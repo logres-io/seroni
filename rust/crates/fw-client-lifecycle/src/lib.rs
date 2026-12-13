@@ -11,9 +11,9 @@
 //! - Explicit lifecycle hooks (`on_onboard`, `on_suspend`, `on_resume`, `on_export`,
 //!   `before_erase`, `on_purge` with [`Kept`] retention accounting) orchestrated over
 //!   `fw-longrun`, `fw-objectstore`, and optional `fw-protect`.
-//! - Platform receiver integration ([`serve_client_lifecycle`], [`serve_client_lifecycle_with_client`]),
-//!   export routes marked `open_to_held_clients`, operators-only admin section `clients`, static
-//!   client mode, and deterministic test driver [`testing::ClientLifecycleTestPlatform`].
+//! - Platform receiver integration (`fw_flowcatalyst::client_lifecycle`), export routes marked
+//!   `open_to_held_clients`, operators-only admin section `clients`, static client mode, and
+//!   deterministic test driver [`testing::ClientLifecycleTestPlatform`].
 
 mod deliver;
 mod gate;
@@ -53,7 +53,7 @@ pub use module::{
 pub use receiver::{
     ANNOUNCEMENT_TYPE, ENDPOINT_NAME, LIFECYCLE_SUBSCRIPTION, LifecycleDefinitions,
     LifecycleEventTypeDef, LifecycleSubscriptionDef, job_code_pattern, lifecycle_definitions,
-    run_kinds, serve_client_lifecycle, serve_client_lifecycle_with_client,
+    run_kinds,
 };
 pub use reconcile::Reconciled;
 pub use runs::{
@@ -62,8 +62,7 @@ pub use runs::{
 };
 pub use source::{
     ClaimAnswer, PLATFORM_ACTIVE, PLATFORM_GONE, PLATFORM_INACTIVE, PLATFORM_SUSPENDED,
-    PlatformLifecycleSource, PlatformOffboarding, PlatformSource, PlatformState, PurgeProof,
-    SourceError,
+    PlatformOffboarding, PlatformSource, PlatformState, PurgeProof, SourceError,
 };
 pub use state::{
     Client, ClientState, EVENT_NAMES, FAILURE_CLAIM_REFUSED, FAILURE_DATE_TOO_NEAR,

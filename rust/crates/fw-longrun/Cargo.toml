@@ -17,7 +17,6 @@ axum = { workspace = true }
 futures = { workspace = true }
 fw-core = { workspace = true }
 fw-db = { workspace = true }
-fw-flowcatalyst = { workspace = true }
 fw-http = { workspace = true }
 fw-locks = { workspace = true }
 fw-objectstore = { workspace = true }
@@ -36,6 +35,7 @@ thiserror = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
+fw-flowcatalyst = { workspace = true, features = ["longrun"] }
 fw-locks = { workspace = true, features = ["postgres"] }
 fw-objectstore = { workspace = true, features = ["routes"] }
 fw-test = { workspace = true }

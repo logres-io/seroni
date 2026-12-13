@@ -19,7 +19,6 @@ futures = { workspace = true }
 fw-admin = { workspace = true }
 fw-core = { workspace = true }
 fw-db = { workspace = true }
-fw-flowcatalyst = { workspace = true }
 fw-http = { workspace = true }
 fw-locks = { workspace = true }
 fw-longrun = { workspace = true, features = ["postgres"] }
@@ -31,9 +30,7 @@ fw-usecase = { workspace = true }
 hex = { workspace = true }
 http = { workspace = true }
 jiff = { workspace = true }
-percent-encoding = { workspace = true }
 regex = { workspace = true }
-reqwest = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
@@ -45,6 +42,7 @@ tracing = { workspace = true }
 
 [dev-dependencies]
 fw-auth = { workspace = true }
+fw-flowcatalyst = { workspace = true, features = ["client-lifecycle"] }
 fw-locks = { workspace = true, features = ["postgres"] }
 fw-objectstore = { workspace = true, features = ["routes"] }
 fw-partitions = { workspace = true }

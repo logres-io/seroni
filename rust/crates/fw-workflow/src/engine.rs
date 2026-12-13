@@ -12,11 +12,10 @@ use fw_core::{
     Problem, StartupError,
 };
 use fw_db::{Db, PgTimestamptz, Tx, number_placeholders};
-use fw_flowcatalyst::{DispatchResult, Receivers};
 use fw_partitions::{Interval, ManagedTable, PartitionKey};
 use fw_usecase::{
-    DispatchJob, ErasedEvent, ErrorCode, INSERT_SQL, ModuleStep, OutboxWriter, PLATFORM_CLIENT,
-    Sink, UseCaseError,
+    DispatchJob, ErasedEvent, ErrorCode, INSERT_SQL, ModuleStep, OutboxDispatchResult,
+    OutboxWorker, OutboxWriter, PLATFORM_CLIENT, Sink, UseCaseError,
 };
 use jiff::{SignedDuration, Timestamp};
 use serde::de::DeserializeOwned;
@@ -1007,6 +1006,58 @@ impl Workflows {
         }
     }
 
+    /// Wires standalone PostgreSQL outbox delivery onto `worker` (`docs/contracts/standalone.md`
+    /// §2.4) so durable workflows run in production without the FlowCatalyst platform.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StartupError`] when `application` is invalid or `worker` already has a handler
+    /// registered for the `workflows` endpoint.
+    pub fn serve_with_outbox(
+        &self,
+        worker: &OutboxWorker,
+        application: &str,
+    ) -> Result<(), StartupError> {
+        let target = worker.dispatch_target(ENDPOINT_NAME);
+        self.deliver_to(application, &target).map_err(|e| {
+            StartupError::new(vec![Problem::new(
+                Some(MODULE_ID.as_str()),
+                Some("serve_with_outbox"),
+                e.to_string(),
+            )])
+        })?;
+        let wf = self.clone();
+        worker
+            .on_dispatch(
+                ENDPOINT_NAME,
+                Arc::new(move |cx, delivery| {
+                    let wf = wf.clone();
+                    Box::pin(async move {
+                        let parsed: WorkflowDelivery = serde_json::from_str(&delivery.payload)
+                            .map_err(|e| format!("malformed workflow delivery: {e}"))?;
+                        match wf.deliver(&cx, &parsed).await {
+                            Ok(WorkflowDisposition::Ack) => Ok(OutboxDispatchResult::Ack),
+                            Ok(WorkflowDisposition::Retry(delay)) => {
+                                Ok(OutboxDispatchResult::Defer {
+                                    delay,
+                                    reason: "workflow run lock busy".to_owned(),
+                                })
+                            }
+                            Err(e) => Err(e.to_string()),
+                        }
+                    })
+                }),
+            )
+            .map_err(|msg| {
+                StartupError::new(vec![Problem::new(
+                    Some(MODULE_ID.as_str()),
+                    Some("serve_with_outbox"),
+                    msg,
+                )])
+            })?;
+        Ok(())
+    }
+
     /// Reads a safe summary view of `run_id` scoped to `cx.client()`.
     ///
     /// # Errors
@@ -1617,64 +1668,6 @@ pub fn workflow_definitions(application: &str, workflows: &Workflows) -> Workflo
         }],
         processes,
     }
-}
-
-/// Wires the receiving half of durable workflows onto `receivers` on named endpoint `workflows`.
-///
-/// # Errors
-///
-/// Returns [`StartupError`] if `receivers` has no `subscription_target_base_url` or handler
-/// registration fails.
-pub fn serve_workflows(
-    receivers: &Receivers,
-    application: &str,
-    workflows: &Workflows,
-) -> Result<WorkflowDefinitions, StartupError> {
-    let target = receivers.dispatch_target(ENDPOINT_NAME).map_err(|e| {
-        StartupError::new(vec![Problem::new(
-            Some(MODULE_ID.as_str()),
-            Some("flowcatalyst.subscription-target-base-url"),
-            e.to_string(),
-        )])
-    })?;
-    workflows.deliver_to(application, &target).map_err(|e| {
-        StartupError::new(vec![Problem::new(
-            Some(MODULE_ID.as_str()),
-            Some("deliver_to"),
-            e.to_string(),
-        )])
-    })?;
-
-    let wf = workflows.clone();
-    receivers
-        .on_dispatch_named(
-            ENDPOINT_NAME,
-            &job_code_pattern(application),
-            Arc::new(move |cx, delivery| {
-                let wf = wf.clone();
-                Box::pin(async move {
-                    let parsed: WorkflowDelivery = match delivery.data {
-                        Some(val) => serde_json::from_value(val)
-                            .map_err(|e| format!("malformed workflow delivery: {e}"))?,
-                        None => serde_json::from_slice(&delivery.meta.raw)
-                            .map_err(|e| format!("malformed workflow delivery: {e}"))?,
-                    };
-                    match wf.deliver(&cx, &parsed).await {
-                        Ok(WorkflowDisposition::Ack) => Ok(DispatchResult::Ack),
-                        Ok(WorkflowDisposition::Retry(d)) => Ok(DispatchResult::Defer(d)),
-                        Err(e) => Err(e.to_string()),
-                    }
-                })
-            }),
-        )
-        .map_err(|e| {
-            StartupError::new(vec![Problem::new(
-                Some(MODULE_ID.as_str()),
-                Some("on_dispatch_named"),
-                e.to_string(),
-            )])
-        })?;
-    Ok(workflow_definitions(application, workflows))
 }
 
 // ---- Internal SQL & state transition helpers ---------------------------------------------------

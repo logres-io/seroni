@@ -97,6 +97,10 @@ type options struct {
 	httpTimeout    time.Duration
 	problems       []string
 	field          *fieldOptions
+	claimsMapper   ClaimsMapper
+	accessAudience string
+	tokenUse       string
+	tokenUseSet    bool
 }
 
 // SessionStore names the session store: auth.MemoryStoreFactory(), authdb.Factory(dbs) (the documented
@@ -201,6 +205,20 @@ func NoRateLimit() Option { return func(o *options) { o.rateLimit, o.rateLimited
 // HTTPTimeout is how long to wait for the platform (discovery, keys, the token endpoint). Default
 // 10 seconds.
 func HTTPTimeout(d time.Duration) Option { return func(o *options) { o.httpTimeout = d } }
+
+// WithClaimsMapper sets a custom [ClaimsMapper] used for both OIDC ID tokens and bearer access
+// tokens. Use this when integrating with a standalone OIDC provider (Keycloak, Auth0, Entra ID,
+// Cognito) whose claim layout differs from FlowCatalyst's.
+func WithClaimsMapper(m ClaimsMapper) Option { return func(o *options) { o.claimsMapper = m } }
+
+// AccessTokenAudience sets the expected aud claim for bearer access tokens (default: auth.issuer).
+func AccessTokenAudience(aud string) Option { return func(o *options) { o.accessAudience = aud } }
+
+// RequireTokenUse sets the required token_use claim on bearer access tokens (default: "api").
+// Pass "" to allow standard OIDC access tokens that do not carry a token_use claim.
+func RequireTokenUse(value string) Option {
+	return func(o *options) { o.tokenUse, o.tokenUseSet = value, true }
+}
 
 // FieldWorkers turns on field-worker authentication (contract section 15): the DPoP scheme is
 // accepted beside Bearer, with application nonces derived from auth.cookie-keys (required) and a
@@ -349,7 +367,14 @@ func (d *Declared) Build(ctx context.Context, b *fw.Boot, opts ...Option) (*Modu
 	if err != nil {
 		return nil, err
 	}
-	tokens := &PlatformTokens{platform: p, clock: b.Clock()}
+	tokens := &PlatformTokens{
+		platform:     p,
+		clock:        b.Clock(),
+		claimsMapper: o.claimsMapper,
+		audience:     o.accessAudience,
+		tokenUse:     o.tokenUse,
+		tokenUseSet:  o.tokenUseSet,
+	}
 	var fieldTokens *FieldTokens
 	var fieldRT *fieldRuntime
 	if o.field != nil && cookieKeys != nil {
@@ -370,7 +395,7 @@ func (d *Declared) Build(ctx context.Context, b *fw.Boot, opts ...Option) (*Modu
 	}
 	rp := &relyingParty{
 		platform: p, clientID: clientID, clientSecret: clientSecret, redirectURI: origin + "/auth/callback",
-		scope: o.scope, theme: o.loginTheme, clock: b.Clock(),
+		scope: o.scope, theme: o.loginTheme, clock: b.Clock(), claimsMapper: o.claimsMapper,
 	}
 	cookies := cookieNames{secure: secure}
 	auths := &authorities{permissions: o.permissions, clients: o.clients, application: o.application, logger: log}

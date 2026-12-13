@@ -8,8 +8,8 @@ use jiff::Timestamp;
 use serde_json::Value;
 
 use crate::jwt::{
-    CheckedJwt, PlatformError, PlatformJwks, check_access_token_audiences, claim_str,
-    claim_strings, principal_of, seconds_to_datetime, verify_jwt,
+    CheckedJwt, ClaimsMapper, PlatformError, PlatformJwks, check_access_token_audiences, claim_str,
+    claim_strings, default_claims_mapper, seconds_to_datetime, verify_jwt,
 };
 use crate::principal::Principal;
 
@@ -53,10 +53,13 @@ pub enum TokenResult {
     Unavailable(String),
 }
 
-/// Verifies FlowCatalyst platform bearer access tokens (`RS256`, `token_use=api`).
+/// Verifies OIDC / FlowCatalyst bearer access tokens (`RS256`, default `token_use=api`).
 pub struct PlatformTokens {
     platform: Arc<PlatformJwks>,
     clock: Arc<dyn Clock>,
+    claims_mapper: ClaimsMapper,
+    audience: Option<String>,
+    required_token_use: Option<String>,
 }
 
 impl PlatformTokens {
@@ -78,13 +81,41 @@ impl PlatformTokens {
             Arc::clone(&clock),
             allow_plain_http,
         )?);
-        Ok(Self { platform, clock })
+        Ok(Self::from_jwks(platform, clock))
     }
 
     /// Creates a verifier sharing an existing [`PlatformJwks`] cache.
     #[must_use]
     pub fn from_jwks(platform: Arc<PlatformJwks>, clock: Arc<dyn Clock>) -> Self {
-        Self { platform, clock }
+        Self {
+            platform,
+            clock,
+            claims_mapper: default_claims_mapper(),
+            audience: None,
+            required_token_use: Some("api".to_owned()),
+        }
+    }
+
+    /// Sets a custom [`ClaimsMapper`] for standalone OIDC providers.
+    #[must_use]
+    pub fn with_claims_mapper(mut self, mapper: ClaimsMapper) -> Self {
+        self.claims_mapper = mapper;
+        self
+    }
+
+    /// Sets the expected `aud` claim on ordinary access tokens (defaults to the issuer URL).
+    #[must_use]
+    pub fn with_audience(mut self, audience: impl Into<String>) -> Self {
+        self.audience = Some(audience.into());
+        self
+    }
+
+    /// Sets the required `token_use` claim on access tokens (defaults to `Some("api")`).
+    /// Pass `None` to accept standard OIDC access tokens that omit `token_use`.
+    #[must_use]
+    pub fn with_required_token_use(mut self, value: Option<String>) -> Self {
+        self.required_token_use = value;
+        self
     }
 
     /// Returns the underlying shared JWKS cache.
@@ -133,14 +164,19 @@ impl PlatformTokens {
             CheckedJwt::Invalid(reason) => return TokenResult::Invalid(reason),
         };
         let issuer = self.platform.issuer();
+        let default_aud = self.audience.as_deref().unwrap_or(issuer);
         let accepted: Vec<&str> = match resource {
-            Some(res) if accept_issuer_audience => vec![res, issuer],
+            Some(res) if accept_issuer_audience => vec![res, default_aud],
             Some(res) => vec![res],
-            None => vec![issuer],
+            None => vec![default_aud],
         };
-        if let Some(reason) =
-            check_access_token_audiences(&claims, issuer, &accepted, self.clock.now())
-        {
+        if let Some(reason) = check_access_token_audiences(
+            &claims,
+            issuer,
+            &accepted,
+            self.required_token_use.as_deref(),
+            self.clock.now(),
+        ) {
             return TokenResult::Invalid(reason);
         }
         let matched_resource = resource.and_then(|res| {
@@ -149,7 +185,7 @@ impl PlatformTokens {
                 .any(|a| a == res)
                 .then(|| res.to_owned())
         });
-        let Some(principal) = principal_of(&claims, true) else {
+        let Some(principal) = (self.claims_mapper)(&claims, true) else {
             return TokenResult::Invalid("sub");
         };
         let exp = claims.get("exp").and_then(Value::as_f64).unwrap_or(0.0);

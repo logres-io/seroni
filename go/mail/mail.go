@@ -42,10 +42,25 @@ type Driver string
 const (
 	// DriverPlatform writes a MAIL row to the application's outbox; the platform sends it.
 	DriverPlatform Driver = "platform"
+	// DriverSMTP writes a MAIL row to the application's outbox; the standalone outbox worker sends
+	// it directly via SMTP (configured under mail.smtp.*). Allowed in every environment.
+	DriverSMTP Driver = "smtp"
 	// DriverLog writes nothing and logs each message once the run commits (its id, type, client,
 	// recipients, subject and text body; the HTML body's length only), so a developer can read a
 	// sign-in link from the console. Refused at start-up unless APP_ENV is local or test.
 	DriverLog Driver = "log"
+)
+
+// SMTPTLSMode controls transport encryption for [DriverSMTP].
+type SMTPTLSMode string
+
+const (
+	// SMTPTLSStartTLS connects plain and upgrades via STARTTLS (default, typically port 587).
+	SMTPTLSStartTLS SMTPTLSMode = "starttls"
+	// SMTPTLSImplicit connects directly over TLS (typically port 465).
+	SMTPTLSImplicit SMTPTLSMode = "tls"
+	// SMTPTLSNone disables TLS; refused at start-up unless APP_ENV is local or test.
+	SMTPTLSNone SMTPTLSMode = "none"
 )
 
 // Addr is an address without a display name.

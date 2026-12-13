@@ -7,6 +7,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import org.jspecify.annotations.Nullable;
 import tools.jackson.databind.JsonNode;
 
 /**
@@ -62,6 +63,20 @@ final class Claims {
    * resource (MCP contract section 4.4).
    */
   static Optional<String> accessToken(JsonNode claims, String issuer, List<String> audiences, Instant now) {
+    return accessToken(claims, issuer, audiences, "api", now);
+  }
+
+  /**
+   * Checks an access token's claims with a configurable {@code token_use} requirement. When {@code
+   * requiredTokenUse} is null or empty, the {@code token_use} check is skipped for standard OIDC
+   * providers that omit it.
+   */
+  static Optional<String> accessToken(
+      JsonNode claims,
+      String issuer,
+      List<String> audiences,
+      @Nullable String requiredTokenUse,
+      Instant now) {
     if (!issuer.equals(Jwt.text(claims, "iss"))) {
       return Optional.of("iss");
     }
@@ -73,7 +88,7 @@ final class Claims {
     if (times.isPresent()) {
       return times;
     }
-    if (!"api".equals(Jwt.text(claims, "token_use"))) {
+    if (requiredTokenUse != null && !requiredTokenUse.isEmpty() && !requiredTokenUse.equals(Jwt.text(claims, "token_use"))) {
       return Optional.of("token_use");
     }
     if (Jwt.text(claims, "sub") == null) {

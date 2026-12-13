@@ -44,6 +44,7 @@ final class RelyingParty {
   private final String scope;
   private final @Nullable String theme;
   private final InstantSource clock;
+  private final ClaimsMapper claimsMapper;
 
   RelyingParty(
       Platform platform,
@@ -53,6 +54,18 @@ final class RelyingParty {
       String scope,
       @Nullable String theme,
       InstantSource clock) {
+    this(platform, clientId, clientSecret, redirectUri, scope, theme, clock, ClaimsMapper.flowCatalyst());
+  }
+
+  RelyingParty(
+      Platform platform,
+      String clientId,
+      @Nullable Secret clientSecret,
+      String redirectUri,
+      String scope,
+      @Nullable String theme,
+      InstantSource clock,
+      ClaimsMapper claimsMapper) {
     this.platform = platform;
     this.clientId = clientId;
     this.clientSecret = clientSecret;
@@ -60,6 +73,7 @@ final class RelyingParty {
     this.scope = scope;
     this.theme = theme;
     this.clock = clock;
+    this.claimsMapper = claimsMapper;
   }
 
   String clientId() {
@@ -130,7 +144,8 @@ final class RelyingParty {
         }
         JsonNode authTime = ok.claims().get("auth_time");
         Instant at = authTime != null && authTime.isNumber() ? Jwt.seconds(authTime) : now;
-        yield new IdToken.Ok(Claims.principal(ok.claims(), false), at);
+        var mapped = claimsMapper.map(ok.claims(), false);
+        yield mapped.isPresent() ? new IdToken.Ok(mapped.get(), at) : new IdToken.Refused("sub");
       }
     };
   }

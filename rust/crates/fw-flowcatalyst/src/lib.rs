@@ -4,12 +4,20 @@
 pub mod admin;
 pub mod catalog;
 pub mod client;
+#[cfg(feature = "client-lifecycle")]
+pub mod client_lifecycle;
 pub mod definitions;
 pub mod gate;
+#[cfg(feature = "longrun")]
+pub mod longrun;
+#[cfg(feature = "mail")]
+pub mod mail;
 pub mod once;
 pub mod receivers;
 pub mod secrets;
 pub mod sync;
+#[cfg(feature = "workflow")]
+pub mod workflow;
 
 pub use admin::{
     AdminAttempt, AdminContextEntry, AdminDispatchJob, AdminDispatchJobDetail, AdminEvent,
@@ -48,3 +56,15 @@ pub use sync::{
     Category, CategoryResult, Outcome, SYNC_ON_BOOT_ACTION, SyncCommand, SyncError, SyncMode,
     SyncOnBoot, SyncReport, register_sync_on_boot, settings, sync,
 };
+
+#[cfg(feature = "client-lifecycle")]
+pub use client_lifecycle::{
+    PlatformLifecycleSource, gate_dispatch, gate_dispatch_for, on_dispatch_gated,
+    on_dispatch_named_gated, serve_client_lifecycle, serve_client_lifecycle_with_client,
+};
+#[cfg(feature = "longrun")]
+pub use longrun::serve_long_runs;
+#[cfg(feature = "mail")]
+pub use mail::{MailOutcomeHandler, mail_outcome_delivery, on_mail_outcomes};
+#[cfg(feature = "workflow")]
+pub use workflow::serve_workflows;

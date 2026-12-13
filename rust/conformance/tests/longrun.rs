@@ -19,12 +19,14 @@ use fw_core::{
     ManualClock, Module, ModuleId, Permission, PrincipalId, Secret, ServiceError, StartupError,
 };
 use fw_db::{DatabaseModule, Databases, Db};
-use fw_flowcatalyst::{ReceiverConfig, Receivers, SignatureGate, TestDelivery, deliver_to};
+use fw_flowcatalyst::{
+    ReceiverConfig, Receivers, SignatureGate, TestDelivery, deliver_to, serve_long_runs,
+};
 use fw_http::{DispatcherConfig, HttpError, Request, Router, TestClient};
 use fw_longrun::testing::LongRunTestPlatform;
 use fw_longrun::{
     CODE_LIMIT, CODE_TIMED_OUT, ENDPOINT_NAME, Ended, Kind, LongRunModule, LongRuns, Progress,
-    RunView, State, StepOutcome, TABLE_NAME, ended_type, migration_set, serve_long_runs, table,
+    RunView, State, StepOutcome, TABLE_NAME, ended_type, migration_set, table,
 };
 use fw_partitions::{Interval, PartitionKey, PartitionManager, PassTrigger};
 use fw_usecase::{

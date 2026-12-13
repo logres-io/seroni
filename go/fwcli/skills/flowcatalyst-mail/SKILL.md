@@ -1,22 +1,26 @@
 ---
 name: flowcatalyst-mail
-description: Use when an application built on the FlowCatalyst framework must send an e-mail (a notification, an invoice notice, a sign-in code) or react to whether one was delivered, bounced or dropped (Go `mail`, Java `framework-data` `Mails`, Rust `fw-mail` `Mails`). Covers declaring message types, building a message and sending it from a use case or a receiver, outcomes on a named dispatch endpoint, the log driver, tests with mailtest, and what never to add (an SMTP client, a provider SDK or credential, attachments, a signed URL in a body).
+description: Use when an application built on the FlowCatalyst framework must send an e-mail (a notification, an invoice notice, a sign-in code) or react to whether one was delivered, bounced or dropped (Go `mail`, Java `framework-data` `Mails`, Rust `fw-mail` `Mails`). Covers declaring message types, building a message and sending it from a use case or a receiver, platform delivery vs standalone `mail.driver=smtp` via the PostgreSQL outbox worker, outcomes on a named dispatch endpoint, the log driver, tests with mailtest, and safety rules (no third-party provider SDKs, no attachments, no signed URLs in bodies, no recipient PII in logs).
 ---
 
 # Sending mail
 
-Mail is always sent by the **platform**. The application declares its **message types** in code
-(synced to the platform), renders each mail itself, and writes it as a `MAIL` row of the outbox in
-the transaction of the change that causes it. Limits, repeat and loop protection, the suppression
-list, pausing and the sender identities are the platform's. Outcomes (sent, delivered, bounced,
-complained, dropped) come back as platform events.
+Applications declare their **message types** in code, render each mail themselves, and write it as a
+`MAIL` row of `outbox_messages` in the transaction of the change that causes it. Two production
+delivery modes share that exact same outbox write path:
 
-**Nothing is sent yet.** The framework's half is built in Go (`mail`, `mail/mailtest`), Java
-(`framework-data` `Mails`; `PlatformMail` and `MailOutcomes` in `framework-flowcatalyst`) and Rust
-(`fw-mail`: `MailType`, `Mail`, `Mails`, `on_mail_outcomes`, `testing::written_mail`); the
-platform's half is not built. Until it is, a `MAIL` row waits in the outbox, `sync` reports
-`MAIL_TYPES` as failed, and no outcome arrives. There is no docs page. Write the code to this shape
-now; locally the `log` driver prints each mail.
+- **`mail.driver=platform`** (default outside `local`/`test`): the **FlowCatalyst platform** relays
+  the `MAIL` outbox row, enforces limits, repeat/loop protection, suppression lists and pausing, and
+  returns delivery outcomes (`sent`, `delivered`, `bounced`, `complained`, `dropped`) as events.
+- **`mail.driver=smtp`** (standalone mode, `docs/contracts/standalone.md` §4): the framework's
+  built-in PostgreSQL outbox worker (`go/outbox`, Java `OutboxWorker`, Rust `fw_usecase::OutboxWorker`)
+  claims the `MAIL` row and delivers it directly over SMTP (`mail.smtp.host`, `mail.smtp.port`,
+  `mail.smtp.from`, `mail.smtp.tls`, optional `mail.smtp.username`/`mail.smtp.password`).
+- **`mail.driver=log`** (default in `local`/`test`, refused elsewhere): writes nothing and logs each
+  message after commit.
+
+With `mail.driver=platform`, the platform's delivery half is still pending; locally use `log` and in
+standalone deployments without the platform use `smtp`.
 
 ## Before you start
 
@@ -36,7 +40,8 @@ now; locally the `log` driver prints each mail.
 | Sync of types | `flowcatalyst.WithMail(declared)` | `PlatformMail.sync()` passed to `Mails.declare` | `Mails::mail_type_definitions` + `mail_type_sync_path` |
 | Message | `mail.New(type, mail.To(...), ...)` | `Mail.builder(type).to(...)...build()` | `Mail::builder(mail_type).to(...)...build()` |
 | In a use case | `mails.Mail(cx, m)` in the plan | `plan.andStep(mails.mail(cx, m))` | `plan.and_step(mails.mail(cx, m)?)` |
-| Outcomes | `flowcatalyst.OnMailOutcomes(fc, flowcatalyst.MailOutcomesEndpoint, h)` | `MailOutcomes.declare(...)` and `fc.serveMailOutcomes(...)` | `on_mail_outcomes(&receivers, MAIL_OUTCOMES_ENDPOINT, h)` |
+| Outcomes | `flowcatalyst.OnMailOutcomes(fc, flowcatalyst.MailOutcomesEndpoint, h)` | `MailOutcomes.declare(...)` and `fc.serveMailOutcomes(...)` | `fw_flowcatalyst::on_mail_outcomes(&receivers, MAIL_OUTCOMES_ENDPOINT, h)` |
+| Standalone SMTP | `worker.ServeMail(mails)` (`mail.driver=smtp`) | `worker.serveMail(mails)` (`mail.driver=smtp`) | `mails.serve_with_outbox(&worker)` (`mail.driver=smtp`) |
 | Refused message | `*mail.InvalidMessageError` | `InvalidMessageException`, `reason()` | `InvalidMessageError` (`InvalidMessageReason`) |
 | Test kit | `mailtest.Written(ctx, db)`; `fakeplatform.MailOutcomeJob` | `WrittenMail.read(ds)`; `ReceiverTesting.Delivery.ofMailOutcome` | `testing::written_mail(db.pool())`; `testing::mail_outcome_delivery` |
 
@@ -103,9 +108,10 @@ The outcomes are `MailSent`, `MailDelivered`, `MailBounced` (`Permanent`), `Mail
 
 ## Rules
 
-- **Never add an SMTP client, a provider SDK (SES, SendGrid, Postmark) or a provider credential.**
-  The platform holds the provider, the sender reputation and the limits; a private sender bypasses
-  all three. Do not add one while the platform's half is missing either.
+- **Never add a third-party provider SDK (SES, SendGrid, Postmark) or ad-hoc mail client.** Use
+  `mail.driver=platform` when connected to FlowCatalyst, or the framework's built-in `mail.driver=smtp`
+  transactional outbox driver when running standalone (`mail.smtp.tls=none` is refused outside
+  `local`/`test`).
 - **Never write a `MAIL` row yourself** (Go `usecase.ItemStep`, Java `ModuleStep.item`, Rust
   `ModuleStep::item`): they are the framework modules' seam, and the builder has already checked
   what the platform would refuse.

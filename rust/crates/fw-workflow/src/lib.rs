@@ -27,7 +27,7 @@ pub use engine::{
     RunView, StartOptions, Started, TransitionView, WaitView, WorkflowConfig, WorkflowDefinitions,
     WorkflowDelivery, WorkflowDisposition, WorkflowEnded, WorkflowError, WorkflowEventTypeDef,
     WorkflowProcessDef, Workflows, ended_event_type, job_code_pattern, migration_set, process_code,
-    serve_workflows, tables, topic_pattern, workflow_definitions,
+    tables, topic_pattern, workflow_definitions,
 };
 pub use kind::{
     DEFAULT_STEP_TIMEOUT, ExternalContext, LastError, MAX_STEP_RETRIES, MAX_STEP_TIMEOUT, RunMeta,

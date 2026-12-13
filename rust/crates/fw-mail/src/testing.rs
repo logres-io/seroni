@@ -1,20 +1,12 @@
-//! Test helpers for asserting on committed `MAIL` outbox rows (matching `go/mail/mailtest`)
-//! and delivering `MailOutcome` events to named dispatch endpoints.
+//! Test helpers for asserting on committed `MAIL` outbox rows (matching `go/mail/mailtest`).
 //!
 //! There is no recording driver (mail contract ruling 2): run tests with `mail.driver=platform`
 //! and the outbox migrations, send through a use case or [`crate::Mails::send`], and inspect
 //! the committed rows with [`written_mail`].
 
-use std::collections::BTreeMap;
-
-use fw_core::ClientId;
-use fw_flowcatalyst::TestDelivery;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 #[cfg(feature = "postgres")]
 use sqlx::{PgPool, Row};
-
-use crate::outcomes::MailOutcome;
 
 /// A recipient address as written in a `MAIL` outbox row's batch item.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -127,51 +119,4 @@ pub async fn written_mail(pool: &PgPool) -> Result<Vec<WrittenMail>, WrittenMail
         });
     }
     Ok(out)
-}
-
-/// Builds a [`TestDelivery`] matching how the platform delivers a [`MailOutcome`] event to a
-/// service's named dispatch endpoint (for use with `fw_flowcatalyst::deliver_to`).
-///
-/// # Errors
-///
-/// Returns an error when `job_id` is empty or the envelope cannot be serialized.
-pub fn mail_outcome_delivery(
-    job_id: &str,
-    client_code: Option<&str>,
-    outcome: &MailOutcome,
-) -> Result<TestDelivery, String> {
-    if job_id.is_empty() {
-        return Err("mail_outcome_delivery requires a non-empty job_id".to_owned());
-    }
-    let event_type = outcome.event_type().to_owned();
-    let effective_client =
-        client_code.filter(|c| !c.is_empty() && *c != ClientId::platform().as_str());
-    let client_id = effective_client.map(|c| format!("clt_{c}"));
-    let client_header = match (&client_id, effective_client) {
-        (Some(cid), Some(cc)) => Some(format!("{cid}:{cc}")),
-        (Some(_) | None, None) | (None, Some(_)) => None,
-    };
-
-    let mut env: BTreeMap<&'static str, Value> = BTreeMap::new();
-    env.insert("id", Value::String(job_id.to_owned()));
-    env.insert("type", Value::String(event_type.clone()));
-    env.insert("attemptNumber", Value::from(1_u32));
-    env.insert(
-        "dataContentType",
-        Value::String("application/json".to_owned()),
-    );
-    if let Some(cid) = client_id {
-        env.insert("clientId", Value::String(cid));
-    }
-    if let Some(cc) = effective_client {
-        env.insert("clientCode", Value::String(cc.to_owned()));
-    }
-    env.insert("data", outcome.to_data_json());
-    let body = serde_json::to_string(&env).map_err(|e| format!("marshal envelope: {e}"))?;
-    Ok(TestDelivery {
-        job_id: job_id.to_owned(),
-        event_type,
-        client_header,
-        body,
-    })
 }

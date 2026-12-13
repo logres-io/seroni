@@ -545,12 +545,26 @@ pub(crate) fn check_id_token(
     None
 }
 
-/// Applies sessions contract section 5.6 (and MCP contract §4.4 for resource audiences) to a
-/// platform `api` access token.
+/// Translates a verified JWT's raw claim map into a [`Principal`] (`docs/contracts/standalone.md` §3).
+///
+/// `with_scopes` is `true` for bearer access tokens and `false` for OIDC ID tokens. Return `None`
+/// to refuse the token with reason `"sub"`.
+pub type ClaimsMapper = Arc<dyn Fn(&Map<String, Value>, bool) -> Option<Principal> + Send + Sync>;
+
+/// Returns the default FlowCatalyst [`ClaimsMapper`].
+#[must_use]
+pub fn default_claims_mapper() -> ClaimsMapper {
+    Arc::new(principal_of)
+}
+
+/// Applies sessions contract section 5.6 (and MCP contract §4.4 for resource audiences) to an
+/// access token. When `required_token_use` is `Some(val)` (default `Some("api")`), `token_use`
+/// must equal `val`; pass `None` for standard OIDC providers that omit `token_use`.
 pub(crate) fn check_access_token_audiences(
     claims: &Map<String, Value>,
     issuer: &str,
     accepted_audiences: &[&str],
+    required_token_use: Option<&str>,
     now: Timestamp,
 ) -> Option<&'static str> {
     if claim_str(claims, "iss") != issuer {
@@ -572,7 +586,10 @@ pub(crate) fn check_access_token_audiences(
     if let Some(r) = check_times_strict(claims, now) {
         return Some(r);
     }
-    if claim_str(claims, "token_use") != "api" {
+    if let Some(expected) = required_token_use
+        && !expected.is_empty()
+        && claim_str(claims, "token_use") != expected
+    {
         return Some("token_use");
     }
     if claim_str(claims, "sub").is_empty() {

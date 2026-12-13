@@ -29,9 +29,8 @@ use fw_client_lifecycle::{
     ClaimAnswer, ClientDetail, ClientLifecycleModule, ClientList, ClientRegistry, ClientState,
     ENDPOINT_NAME, ExportView, FAILURE_DATE_TOO_NEAR, FAILURE_EXPORT_NOT_DONE,
     FAILURE_GONE_WITHOUT_OFFBOARDING, HookOutcome, Kept, PLATFORM_ACTIVE, PLATFORM_GONE,
-    PLATFORM_SUSPENDED, PlatformLifecycleSource, PlatformSource, PlatformState, PurgeProof,
-    SourceError, check_prefix, dispatch_verdict, each, http_verdict, lifecycle_definitions,
-    serve_client_lifecycle,
+    PLATFORM_SUSPENDED, PlatformSource, PlatformState, PurgeProof, SourceError, check_prefix,
+    dispatch_verdict, each, http_verdict, lifecycle_definitions,
 };
 use fw_core::config::Environment;
 use fw_core::health::Health;
@@ -42,8 +41,9 @@ use fw_core::{
 };
 use fw_db::{DatabaseModule, Databases, Db};
 use fw_flowcatalyst::{
-    DispatchResult, PlatformClient, PlatformConfig, ReceiverConfig, Receivers, SignatureGate,
-    TestDelivery, deliver, deliver_to,
+    DispatchResult, PlatformClient, PlatformConfig, PlatformLifecycleSource, ReceiverConfig,
+    Receivers, SignatureGate, TestDelivery, deliver, deliver_to, on_dispatch_gated,
+    serve_client_lifecycle,
 };
 use fw_http::{DispatcherConfig, Request, RouteOptions, Router, TestClient, json_response};
 use fw_locks::MemoryLockStore;
@@ -1358,19 +1358,19 @@ async fn platform_receiver_and_dispatch_gating() {
     // Mount an application dispatch handler gated by the client registry.
     let handled = Arc::new(AtomicUsize::new(0));
     let handled_ref = Arc::clone(&handled);
-    rig.registry
-        .on_dispatch_gated(
-            &receivers,
-            "orders:item:created",
-            Arc::new(move |_cx, _d| {
-                let c = Arc::clone(&handled_ref);
-                Box::pin(async move {
-                    c.fetch_add(1, Ordering::SeqCst);
-                    Ok(DispatchResult::Ack)
-                })
-            }),
-        )
-        .unwrap();
+    on_dispatch_gated(
+        &receivers,
+        &rig.registry,
+        "orders:item:created",
+        Arc::new(move |_cx, _d| {
+            let c = Arc::clone(&handled_ref);
+            Box::pin(async move {
+                c.fetch_add(1, Ordering::SeqCst);
+                Ok(DispatchResult::Ack)
+            })
+        }),
+    )
+    .unwrap();
 
     let mut router = Router::new();
     receivers.mount(&mut router);

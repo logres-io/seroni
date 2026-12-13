@@ -58,10 +58,25 @@ func checkIDToken(claims claimSet, issuer, clientID, nonce string, now time.Time
 	return ""
 }
 
+// ClaimsMapper translates a verified JWT's raw claim map into a [Principal]. withScopes is true
+// for access tokens and false for ID tokens. Return (_, false) to refuse the token with reason
+// "sub".
+//
+// The default mapper ([DefaultClaimsMapper]) reads FlowCatalyst's claim layout (type, tier,
+// client_id, clients, applications, roles). Pass [WithClaimsMapper] / [TokensClaimsMapper] when
+// authenticating against a standalone OIDC provider (Keycloak, Auth0, Entra ID, Cognito, etc.).
+type ClaimsMapper func(claims map[string]any, withScopes bool) (Principal, bool)
+
+// DefaultClaimsMapper is the built-in [ClaimsMapper] for FlowCatalyst tokens.
+func DefaultClaimsMapper(claims map[string]any, withScopes bool) (Principal, bool) {
+	return principalOf(claims, withScopes)
+}
+
 // checkAccessToken applies contract section 5.6 to an access token's claims: aud must contain one
 // of audiences (the issuer on an ordinary route; a resource's URI on a route of that resource, MCP
-// contract section 4.4).
-func checkAccessToken(claims claimSet, issuer string, audiences []string, now time.Time) string {
+// contract section 4.4). When requiredTokenUse is non-empty (default "api"), token_use must equal
+// it; an empty string disables the token_use check for standard OIDC providers that omit it.
+func checkAccessToken(claims claimSet, issuer string, audiences []string, requiredTokenUse string, now time.Time) string {
 	if text(claims, "iss") != issuer {
 		return "iss"
 	}
@@ -74,7 +89,7 @@ func checkAccessToken(claims claimSet, issuer string, audiences []string, now ti
 	if r := times(claims, now); r != "" {
 		return r
 	}
-	if text(claims, "token_use") != "api" {
+	if requiredTokenUse != "" && text(claims, "token_use") != requiredTokenUse {
 		return "token_use"
 	}
 	if text(claims, "sub") == "" {

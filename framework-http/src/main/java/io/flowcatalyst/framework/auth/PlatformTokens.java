@@ -35,10 +35,47 @@ public final class PlatformTokens {
 
   private final Platform platform;
   private final InstantSource clock;
+  private final ClaimsMapper claimsMapper;
+  private final @Nullable String audience;
+  private final @Nullable String requiredTokenUse;
 
   PlatformTokens(Platform platform, InstantSource clock) {
+    this(platform, clock, ClaimsMapper.flowCatalyst(), null, "api");
+  }
+
+  PlatformTokens(
+      Platform platform,
+      InstantSource clock,
+      ClaimsMapper claimsMapper,
+      @Nullable String audience,
+      @Nullable String requiredTokenUse) {
     this.platform = platform;
     this.clock = clock;
+    this.claimsMapper = claimsMapper;
+    this.audience = audience;
+    this.requiredTokenUse = requiredTokenUse;
+  }
+
+  /** Returns a verifier sharing this instance's JWKS cache with a custom {@link ClaimsMapper}. */
+  public PlatformTokens withClaimsMapper(ClaimsMapper mapper) {
+    return new PlatformTokens(platform, clock, mapper, audience, requiredTokenUse);
+  }
+
+  /**
+   * Returns a verifier sharing this instance's JWKS cache expecting {@code aud} on ordinary access
+   * tokens (instead of the issuer URL).
+   */
+  public PlatformTokens withAudience(String audience) {
+    return new PlatformTokens(platform, clock, claimsMapper, audience, requiredTokenUse);
+  }
+
+  /**
+   * Returns a verifier sharing this instance's JWKS cache requiring {@code token_use} to equal
+   * {@code value}. Pass {@code null} or {@code ""} to accept standard OIDC access tokens that omit
+   * {@code token_use}.
+   */
+  public PlatformTokens withRequiredTokenUse(@Nullable String value) {
+    return new PlatformTokens(platform, clock, claimsMapper, audience, value);
   }
 
   /**
@@ -137,21 +174,26 @@ public final class PlatformTokens {
   }
 
   private TokenResult claims(JsonNode claims, @Nullable String resource, boolean alsoIssuer) {
+    String defaultAud = audience == null || audience.isEmpty() ? platform.issuer() : audience;
     List<String> audiences;
     if (resource == null) {
-      audiences = List.of(platform.issuer());
+      audiences = List.of(defaultAud);
     } else if (alsoIssuer) {
-      audiences = List.of(resource, platform.issuer());
+      audiences = List.of(resource, defaultAud);
     } else {
       audiences = List.of(resource);
     }
-    var refused = Claims.accessToken(claims, platform.issuer(), audiences, clock.instant());
+    var refused = Claims.accessToken(claims, platform.issuer(), audiences, requiredTokenUse, clock.instant());
     if (refused.isPresent()) {
       return new TokenResult.Invalid(refused.get());
     }
     String issuedFor = resource != null && Jwt.texts(claims.get("aud")).contains(resource) ? resource : null;
+    var mapped = claimsMapper.map(claims, true);
+    if (mapped.isEmpty()) {
+      return new TokenResult.Invalid("sub");
+    }
     return new TokenResult.Valid(
-        new AccessToken(Claims.principal(claims, true), Jwt.text(claims, "azp"), Jwt.seconds(claims.get("exp")), issuedFor));
+        new AccessToken(mapped.get(), Jwt.text(claims, "azp"), Jwt.seconds(claims.get("exp")), issuedFor));
   }
 
   Platform platform() {

@@ -45,6 +45,11 @@ public final class Mails {
     /** A {@code MAIL} row of the outbox, written with the change; the platform sends it. */
     PLATFORM,
     /**
+     * A {@code MAIL} row of the outbox, written with the change; the standalone outbox worker sends
+     * it directly via SMTP ({@code mail.smtp.*}). Permitted in every environment.
+     */
+    SMTP,
+    /**
      * Nothing is written and nothing is sent: each message is logged once the run commits (its id,
      * type, client, recipients, subject and text body; the HTML body's length only), so a developer
      * can read a sign-in link from the console. Refused unless {@code APP_ENV} is local or test.
@@ -52,11 +57,46 @@ public final class Mails {
     LOG
   }
 
+  /** Transport security mode for {@link Driver#SMTP}. */
+  public enum SmtpTlsMode {
+    /** Plain connection upgraded via STARTTLS (default, typically port 587). */
+    STARTTLS,
+    /** Implicit TLS connection (typically port 465). */
+    TLS,
+    /** Plain SMTP without TLS; refused unless {@code APP_ENV} is local or test. */
+    NONE
+  }
+
   /** {@code mail.driver}; unset, it is {@code log} when {@code APP_ENV} is local or test, otherwise {@code platform}. */
   public static final Setting<Driver> DRIVER =
       Setting.enumOf("mail.driver", List.of(Driver.values()))
           .describedAs(
-              "How mail is sent: platform (a MAIL row of the outbox, sent by the platform) or log (nothing is sent, each message is logged; only when APP_ENV is local or test). Default: log when APP_ENV is local or test, otherwise platform.");
+              "How mail is sent: platform (a MAIL row of the outbox, sent by the platform), smtp (a MAIL row of the outbox, sent by the standalone outbox worker via SMTP), or log (nothing is sent, each message is logged; only when APP_ENV is local or test). Default: log when APP_ENV is local or test, otherwise platform.");
+
+  public static final Setting<String> SMTP_HOST =
+      Setting.string("mail.smtp.host").describedAs("SMTP server hostname when mail.driver is smtp.");
+
+  public static final Setting<Integer> SMTP_PORT =
+      Setting.integer("mail.smtp.port")
+          .withDefault(587)
+          .describedAs("SMTP server port when mail.driver is smtp (1 to 65535; default 587).");
+
+  public static final Setting<String> SMTP_FROM =
+      Setting.string("mail.smtp.from")
+          .describedAs("Sender address (envelope and From header) when mail.driver is smtp.");
+
+  public static final Setting<String> SMTP_USERNAME =
+      Setting.string("mail.smtp.username")
+          .describedAs("Optional SMTP AUTH username when mail.driver is smtp.");
+
+  public static final Setting<io.flowcatalyst.framework.config.Secret> SMTP_PASSWORD =
+      Setting.secret("mail.smtp.password")
+          .describedAs("Optional SMTP AUTH password when mail.driver is smtp.");
+
+  public static final Setting<SmtpTlsMode> SMTP_TLS =
+      Setting.enumOf("mail.smtp.tls", List.of(SmtpTlsMode.values()))
+          .withDefault(SmtpTlsMode.STARTTLS)
+          .describedAs("TLS mode for mail.driver=smtp: starttls (default), tls (implicit TLS), or none (local/test only).");
 
   /**
    * Hands the declared types to what sends them to the platform's sync ({@code PlatformMail.sync()}
@@ -95,6 +135,12 @@ public final class Mails {
     Declarer d = app.module(ID);
     d.claimComponent(ID);
     d.declare(DRIVER);
+    d.declare(SMTP_HOST);
+    d.declare(SMTP_PORT);
+    d.declare(SMTP_FROM);
+    d.declare(SMTP_USERNAME);
+    d.declare(SMTP_PASSWORD);
+    d.declare(SMTP_TLS);
     for (MailType t : types) {
       t.markDeclared();
     }
@@ -127,12 +173,47 @@ public final class Mails {
                   + "'): a deployed service must not print mail to its log and send nothing"));
     }
     DataSource dataSource = database == null ? null : database.dataSource();
-    if (driver == Driver.PLATFORM && (outbox == null || dataSource == null)) {
+    if ((driver == Driver.PLATFORM || driver == Driver.SMTP) && (outbox == null || dataSource == null)) {
       problems.add(
           Problem.of(
               ID,
               DRIVER.key(),
-              "platform writes MAIL rows to the outbox: pass both Database and OutboxWriter to Mails.build"));
+              driver.name().toLowerCase(java.util.Locale.ROOT)
+                  + " writes MAIL rows to the outbox: pass both Database and OutboxWriter to Mails.build"));
+    }
+    SmtpDelivery.Config smtpConfig = null;
+    if (driver == Driver.SMTP) {
+      String host = config.find(SMTP_HOST).map(String::trim).orElse("");
+      int port = config.get(SMTP_PORT);
+      String from = config.find(SMTP_FROM).map(String::trim).orElse("");
+      SmtpTlsMode tlsMode = config.get(SMTP_TLS);
+      if (host.isEmpty()) {
+        problems.add(Problem.of(ID, SMTP_HOST.key(), "required when mail.driver is smtp"));
+      }
+      if (port < 1 || port > 65535) {
+        problems.add(Problem.of(ID, SMTP_PORT.key(), "must be 1 to 65535 (got " + port + ")"));
+      }
+      if (from.isEmpty()) {
+        problems.add(Problem.of(ID, SMTP_FROM.key(), "required when mail.driver is smtp"));
+      } else if (SmtpDelivery.hasCrlf(from)) {
+        problems.add(Problem.of(ID, SMTP_FROM.key(), "must not contain CR or LF characters"));
+      } else {
+        try {
+          SmtpDelivery.extractEnvelopeAddress(from);
+        } catch (IllegalArgumentException e) {
+          problems.add(Problem.of(ID, SMTP_FROM.key(), "must be a valid email address"));
+        }
+      }
+      if (tlsMode == SmtpTlsMode.NONE && !local) {
+        problems.add(
+            Problem.of(
+                ID,
+                SMTP_TLS.key(),
+                "none is allowed only when APP_ENV is local or test (it is '" + env + "')"));
+      }
+      String username = config.find(SMTP_USERNAME).map(String::trim).orElse(null);
+      String password = config.find(SMTP_PASSWORD).map(io.flowcatalyst.framework.config.Secret::reveal).orElse(null);
+      smtpConfig = new SmtpDelivery.Config(host, port, from, username, password, tlsMode);
     }
     String appName = boot.appName();
     Set<String> seen = new HashSet<>();
@@ -159,7 +240,7 @@ public final class Mails {
     if (driver == Driver.LOG) {
       LOG.info("mail: mail.driver is log: no mail is sent, each message is logged");
     }
-    return new Mails(driver, boot.ids(), counter, outbox, dataSource, declared.types());
+    return new Mails(driver, smtpConfig, boot.ids(), counter, outbox, dataSource, declared.types());
   }
 
   private static @Nullable String checkMailType(MailType t, String application) {
@@ -180,6 +261,7 @@ public final class Mails {
   }
 
   private final Driver driver;
+  private final SmtpDelivery.@Nullable Config smtp;
   private final Ids ids;
   private final Counter count;
   private final @Nullable OutboxWriter outbox;
@@ -193,12 +275,36 @@ public final class Mails {
       @Nullable OutboxWriter outbox,
       @Nullable DataSource dataSource,
       List<MailType> types) {
+    this(driver, null, ids, count, outbox, dataSource, types);
+  }
+
+  Mails(
+      Driver driver,
+      SmtpDelivery.@Nullable Config smtp,
+      Ids ids,
+      Counter count,
+      @Nullable OutboxWriter outbox,
+      @Nullable DataSource dataSource,
+      List<MailType> types) {
     this.driver = driver;
+    this.smtp = smtp;
     this.ids = ids;
     this.count = count;
     this.outbox = outbox;
     this.dataSource = dataSource;
     this.types = List.copyOf(types);
+  }
+
+  /**
+   * Sends a {@code MAIL} outbox row's JSON payload via SMTP ({@code docs/contracts/standalone.md}
+   * section 4). Called by {@code OutboxWorker.serveMail(mails)} when {@link #driver()} is {@link
+   * Driver#SMTP}.
+   */
+  public void deliverOutboxItem(String rawJson) throws java.io.IOException {
+    if (driver != Driver.SMTP || smtp == null) {
+      throw new IllegalStateException("mail: deliverOutboxItem requires mail.driver=smtp");
+    }
+    SmtpDelivery.deliverOutboxItem(smtp, rawJson);
   }
 
   /**
@@ -259,7 +365,7 @@ public final class Mails {
   public void send(Tx tx, Context context, Mail mail) throws SQLException {
     String id = ids.generate();
     OutboxWriter w = outbox;
-    if (driver == Driver.PLATFORM && w != null) {
+    if ((driver == Driver.PLATFORM || driver == Driver.SMTP) && w != null) {
       w.writeItem(tx, context, item(context, id, mail));
     }
     counted(context, id, mail);
@@ -277,7 +383,7 @@ public final class Mails {
     String id = ids.generate();
     OutboxWriter w = outbox;
     DataSource ds = dataSource;
-    if (driver == Driver.PLATFORM && w != null && ds != null) {
+    if ((driver == Driver.PLATFORM || driver == Driver.SMTP) && w != null && ds != null) {
       try (Connection connection = ds.getConnection()) {
         connection.setAutoCommit(false);
         connection.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);

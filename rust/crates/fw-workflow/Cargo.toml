@@ -11,7 +11,6 @@ publish.workspace = true
 [dependencies]
 fw-core = { workspace = true }
 fw-db = { workspace = true }
-fw-flowcatalyst = { workspace = true }
 fw-partitions = { workspace = true }
 fw-trace = { workspace = true }
 fw-usecase = { workspace = true }

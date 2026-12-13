@@ -16,7 +16,9 @@ use fw_core::{
     ManualClock, Module, ModuleId, Permission, PrincipalId, Secret, ServiceError, StartupError,
 };
 use fw_db::{DatabaseModule, Databases, Db};
-use fw_flowcatalyst::{ReceiverConfig, Receivers, SignatureGate, TestDelivery, deliver_to};
+use fw_flowcatalyst::{
+    ReceiverConfig, Receivers, SignatureGate, TestDelivery, deliver_to, serve_long_runs,
+};
 use fw_http::{DispatcherConfig, HttpError, Request, Router, TestClient};
 use fw_locks::{Locks, MemoryLockStore};
 use fw_longrun::testing::LongRunTestPlatform;
@@ -26,7 +28,7 @@ use fw_longrun::{
     LOCAL_TARGET, ListOptions, LongRunModule, LongRuns, Progress, RESULT_LINK_EXPIRY, ResultObject,
     RunPage, RunView, StartError, State, StepError, StepOutcome, TABLE_NAME, any_topic_pattern,
     ended_type, job_code_pattern, long_runs_definitions, object_key, object_prefix,
-    operation_specs, own_topic_pattern, serve_long_runs, table,
+    operation_specs, own_topic_pattern, table,
 };
 use fw_objectstore::{MemoryStore, ObjectStores, ObjectStoresModule};
 use fw_partitions::{Interval, PartitionKey, PartitionManager, PassTrigger};

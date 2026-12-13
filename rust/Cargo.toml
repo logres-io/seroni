@@ -96,6 +96,9 @@ percent-encoding = "2"
 mime = "0.3"
 lru = "0.18"
 base64 = "0.22"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+webpki-roots = "1"
 hmac = "0.12"
 hkdf = "0.12"
 ring = "0.17"

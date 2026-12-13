@@ -2,10 +2,7 @@
 //! receiver registration (mail contract section 9).
 
 use std::fmt;
-use std::sync::Arc;
 
-use fw_core::{BoxFuture, Context};
-use fw_flowcatalyst::{Delivery, DeliveryMeta, DispatchResult, Receivers};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -408,16 +405,6 @@ fn optional_bool(
     }
 }
 
-/// Async handler for decoded [`MailOutcome`] events (mail contract section 9).
-///
-/// Deliveries are at-least-once: wrap side effects in `fw_flowcatalyst::claim_once`.
-/// Never log the recipient address in clear.
-pub type MailOutcomeHandler = Arc<
-    dyn Fn(Context, DeliveryMeta, MailOutcome) -> BoxFuture<'static, Result<DispatchResult, String>>
-        + Send
-        + Sync,
->;
-
 /// Subscription definition for receiving platform mail outcome events on a named dispatch
 /// endpoint (mail contract section 9).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -467,61 +454,4 @@ pub fn mail_outcomes_subscription(
             .map(|s| (*s).to_owned())
             .collect(),
     }
-}
-
-/// Registers a typed mail-outcome handler on `receivers` at named dispatch endpoint `endpoint`
-/// for pattern [`MAIL_OUTCOME_PATTERN`] (`platform:mail:*`, mail contract section 9).
-///
-/// - Valid known outcome payloads are decoded into [`MailOutcome`] and passed to `handler`.
-/// - Unknown `platform:mail:*` event types are acknowledged ([`DispatchResult::Ack`]) and logged
-///   at `WARN` with only `event_type` and `job_id` (never payload data or recipient addresses).
-/// - Malformed payloads for known outcome types return [`DispatchResult::Reject`] (HTTP 422),
-///   without logging payload data or recipient addresses.
-///
-/// # Errors
-///
-/// Returns an error when `endpoint` is malformed or `platform:mail:*` is already registered on
-/// `endpoint`.
-pub fn on_mail_outcomes(
-    receivers: &Receivers,
-    endpoint: &str,
-    handler: MailOutcomeHandler,
-) -> Result<(), String> {
-    receivers.on_dispatch_named(
-        endpoint,
-        MAIL_OUTCOME_PATTERN,
-        Arc::new(move |ctx: Context, delivery: Delivery| {
-            let handler = Arc::clone(&handler);
-            Box::pin(async move {
-                let data = match delivery.data {
-                    Some(v) => v,
-                    None if delivery.meta.raw.is_empty() => Value::Object(Map::new()),
-                    None => match serde_json::from_slice::<Value>(&delivery.meta.raw) {
-                        Ok(v) => v,
-                        Err(_) => {
-                            return Ok(DispatchResult::Reject(format!(
-                                "the data of {} does not decode into its mail outcome",
-                                delivery.meta.event_type
-                            )));
-                        }
-                    },
-                };
-                match MailOutcome::parse(&delivery.meta.event_type, &data) {
-                    Ok(Some(outcome)) => handler(ctx, delivery.meta, outcome).await,
-                    Ok(None) => {
-                        tracing::warn!(
-                            event_type = %delivery.meta.event_type,
-                            job_id = %delivery.meta.job_id,
-                            "flowcatalyst: a mail outcome of a type this version does not know was acknowledged"
-                        );
-                        Ok(DispatchResult::Ack)
-                    }
-                    Err(_) => Ok(DispatchResult::Reject(format!(
-                        "the data of {} does not decode into its mail outcome",
-                        delivery.meta.event_type
-                    ))),
-                }
-            })
-        }),
-    )
 }

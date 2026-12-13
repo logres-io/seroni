@@ -25,6 +25,7 @@ type relyingParty struct {
 	scope        string
 	theme        string // "" for none
 	clock        fw.Clock
+	claimsMapper ClaimsMapper
 }
 
 // exchange is the token endpoint's answer to a code: the id_token, or the platform's error code.
@@ -136,7 +137,11 @@ func (rp *relyingParty) verify(ctx context.Context, idToken, nonce string) (veri
 	if at, ok := c.claims["auth_time"].(float64); ok {
 		authTime = seconds(at)
 	}
-	principal, ok := principalOf(c.claims, false)
+	mapper := rp.claimsMapper
+	if mapper == nil {
+		mapper = DefaultClaimsMapper
+	}
+	principal, ok := mapper(c.claims, false)
 	if !ok {
 		return verified{reason: "sub"}, nil
 	}

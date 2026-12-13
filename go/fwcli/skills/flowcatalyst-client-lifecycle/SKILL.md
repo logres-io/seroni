@@ -7,8 +7,8 @@ description: Use when an application built on the FlowCatalyst framework must do
 
 All three languages: Go `clientlifecycle` with the receiving half in `flowcatalyst`; Java
 `framework-data` (`ClientLifecycle`, `ClientRegistry`) with `ClientLifecycleReceiver` in
-`framework-flowcatalyst`; Rust `fw-client-lifecycle` (`ClientLifecycleModule`, `ClientRegistry`,
-`serve_client_lifecycle`).
+`framework-flowcatalyst`; Rust `fw-client-lifecycle` (`ClientLifecycleModule`, `ClientRegistry`)
+with `fw_flowcatalyst::serve_client_lifecycle` (optional `client-lifecycle` feature on `fw-flowcatalyst`).
 
 The platform decides which clients an application serves, which are held and which leave, and by
 when a leaving client's data must be gone. The module keeps the registry `fw_clients` from what the
@@ -34,7 +34,7 @@ Full page: <https://docs.flowcatalyst.tech/framework/core/client-lifecycle/>.
 | Declare and build | `clientlifecycle.Declare(app, web, ...)`, `cl.Build(...)` | `ClientLifecycle.declare(app)...register()`, `ClientLifecycle.builder(...)...mount(routes)` | `app.module(ClientLifecycleModule::new()...)`; `declared.builder().db(db).long_runs(runs)...build(boot)`; `registry.mount(&mut router)` |
 | Exports and purge | `ExportStore`, `ObjectStores`, `PurgePrefix` | `.exportStore`, `.objectStores`, `.purgePrefix` | `.export_store`, `.object_stores`, `.purge_prefix` |
 | Data key & locks | `WithProtector`, `WithLocks` | `.protector`, `.locks` | `.with_protector`, `.with_locks` |
-| Platform half | `flowcatalyst.ServeClientLifecycle(fc, registry)` | `ClientLifecycleReceiver.declare(app)`, `fc.serveClientLifecycle(registry)` | `serve_client_lifecycle(&receivers, &registry, app)` |
+| Platform half | `flowcatalyst.ServeClientLifecycle(fc, registry)` | `ClientLifecycleReceiver.declare(app)`, `fc.serveClientLifecycle(registry)` | `fw_flowcatalyst::serve_client_lifecycle(&receivers, &registry, app)` |
 | Request gate | `authModule.GateClients(registry.Check)` | `auth.resolver().gateClients(registry::check)` | `router.client_gate(registry.gate())` (`ClientGate`) |
 | Existing / static | `AdoptExisting()`, `Static(clients...)` | `.adoptExistingClients()`, `.staticClients(clients...)` | `.adopt_existing()`, `.static_clients(clients)` + `start_static()` |
 

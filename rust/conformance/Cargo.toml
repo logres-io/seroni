@@ -24,7 +24,7 @@ fw-flags = { workspace = true, features = ["postgres", "redis"] }
 fw-partitions = { workspace = true }
 fw-auth = { workspace = true, features = ["postgres", "redis"] }
 fw-admin = { workspace = true }
-fw-flowcatalyst = { workspace = true, features = ["postgres"] }
+fw-flowcatalyst = { workspace = true, features = ["postgres", "longrun", "workflow", "mail", "client-lifecycle"] }
 fw-push = { workspace = true, features = ["postgres", "redis"] }
 fw-i18n = { workspace = true }
 fw-ui = { workspace = true, features = ["push"] }

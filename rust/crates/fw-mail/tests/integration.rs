@@ -8,16 +8,15 @@ use fw_core::config::Environment;
 use fw_core::{AppBuilder, AppName, ApplicationCode, FixedClock, PrincipalId, Secret};
 use fw_flowcatalyst::{
     DispatchResult, ReceiverConfig, Receivers, SignatureGate, TestDelivery, deliver_to,
+    mail_outcome_delivery, on_mail_outcomes,
 };
 use fw_http::{DispatcherConfig, Router, TestClient};
-use fw_mail::testing::mail_outcome_delivery;
 use fw_mail::{
     DEFAULT_REPEAT_WINDOW, MAIL_BOUNCED_EVENT, MAIL_COMPLAINED_EVENT, MAIL_DELIVERED_EVENT,
     MAIL_DROPPED_EVENT, MAIL_OUTCOME_EVENTS, MAIL_OUTCOMES_ENDPOINT, MAIL_SENT_EVENT,
     MAIL_TYPE_PAUSED_EVENT, MAIL_TYPE_RESUMED_EVENT, MailDeliveryOutcome, MailDropReason,
     MailModule, MailOutcome, MailType, check_mail_types_for_application,
     mail_outcomes_subscription, mail_outcomes_subscription_code, mail_type_sync_path,
-    on_mail_outcomes,
 };
 use http::StatusCode;
 use jiff::{SignedDuration, Timestamp};

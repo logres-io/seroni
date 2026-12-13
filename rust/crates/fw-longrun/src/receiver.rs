@@ -1,15 +1,11 @@
-//! FlowCatalyst named dispatch receiver integration (`long-runs`) and definition sync
+//! Long-running operations dispatch endpoint metadata and definition sync types
 //! (`docs/contracts/long-running-operations.md` §§6.1, 10a, 14).
+//!
+//! Platform receiver wiring (`serve_long_runs`) lives in `fw_flowcatalyst::longrun`.
 
-use std::sync::Arc;
-
-use fw_core::{Problem, StartupError};
-use fw_flowcatalyst::{DispatchResult, Receivers};
 use serde::{Deserialize, Serialize};
 
 use crate::event::{ENDED_EVENT_DESCRIPTION, ENDED_EVENT_NAME, ended_type};
-use crate::module::{LongRuns, MODULE_ID};
-use crate::start::Delivery;
 
 /// Named dispatch endpoint dedicated to long-running operations:
 /// `POST {flowcatalyst.receivers.path}/dispatch/long-runs`.
@@ -53,81 +49,4 @@ pub fn long_runs_definitions(application: &str) -> LongRunDefinitions {
             description: ENDED_EVENT_DESCRIPTION.to_owned(),
         }],
     }
-}
-
-/// Wires the receiving half of long-running operations onto `receivers` (contract §6.1):
-///
-/// 1. Refuses if `runs` was built with local delivery (`with_local_delivery`).
-/// 2. Resolves `receivers.dispatch_target("long-runs")` (requires
-///    `flowcatalyst.subscription-target-base-url`).
-/// 3. Calls `runs.deliver_to(application, &target)` so new runs emit jobs targeting this endpoint.
-/// 4. Registers the single handler on the named dispatch endpoint `long-runs` for pattern
-///    `{application}:long-run:*`, mapping `Disposition` to `DispatchResult::Ack` /
-///    `DispatchResult::Defer` and database errors to `503`.
-/// 5. Returns [`LongRunDefinitions`] carrying `{application}:long-run:run:ended` for sync.
-///
-/// # Errors
-///
-/// Returns [`StartupError`] when local delivery is enabled, `subscription_target_base_url` is
-/// missing, the application code or target URL is invalid, or the handler registration fails.
-pub fn serve_long_runs(
-    receivers: &Receivers,
-    application: &str,
-    runs: &LongRuns,
-) -> Result<LongRunDefinitions, StartupError> {
-    if runs.delivers_locally() {
-        return Err(StartupError::new(vec![Problem::new(
-            Some(MODULE_ID.as_str()),
-            Some("serve_long_runs"),
-            "the long-run module was built with with_local_delivery, which delivers the runs' \
-             dispatch jobs in this process; it cannot be used together with the platform's \
-             receiver",
-        )]));
-    }
-
-    let target = receivers.dispatch_target(ENDPOINT_NAME).map_err(|msg| {
-        StartupError::new(vec![Problem::new(
-            Some(MODULE_ID.as_str()),
-            Some("flowcatalyst.subscription-target-base-url"),
-            msg,
-        )])
-    })?;
-
-    runs.deliver_to(application, &target)?;
-
-    let pattern = job_code_pattern(application);
-    let runs_cloned = runs.clone();
-    receivers
-        .on_dispatch_named(
-            ENDPOINT_NAME,
-            &pattern,
-            Arc::new(move |cx, delivery| {
-                let runs = runs_cloned.clone();
-                Box::pin(async move {
-                    let payload: Delivery = match delivery.data {
-                        Some(val) => serde_json::from_value(val)
-                            .map_err(|e| format!("invalid long-run delivery payload: {e}"))?,
-                        None => serde_json::from_slice(&delivery.meta.raw)
-                            .map_err(|e| format!("invalid long-run raw delivery payload: {e}"))?,
-                    };
-                    let disposition = runs
-                        .deliver(&cx, payload)
-                        .await
-                        .map_err(|e| e.to_string())?;
-                    Ok(match disposition.retry_in {
-                        Some(delay) => DispatchResult::Defer(delay),
-                        None => DispatchResult::Ack,
-                    })
-                })
-            }),
-        )
-        .map_err(|msg| {
-            StartupError::new(vec![Problem::new(
-                Some(MODULE_ID.as_str()),
-                Some("serve_long_runs"),
-                msg,
-            )])
-        })?;
-
-    Ok(long_runs_definitions(application))
 }

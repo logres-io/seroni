@@ -30,8 +30,8 @@ use crate::failure::{
 };
 use crate::field::{FieldPermissionResolver, FieldPrincipal, FieldResult, FieldTokens};
 use crate::jwt::{
-    CheckedJwt, PlatformError, PlatformJwks, check_id_token, constant_time_eq, principal_of,
-    seconds_to_datetime, verify_jwt,
+    CheckedJwt, ClaimsMapper, PlatformError, PlatformJwks, check_id_token, constant_time_eq,
+    default_claims_mapper, seconds_to_datetime, verify_jwt,
 };
 use crate::openapi::{
     AuthCsrf, AuthLogout, AuthPrincipal, AuthPrincipalKind, AuthSession, AuthSessionAnonymous,
@@ -94,6 +94,13 @@ pub struct AuthConfig {
     pub permission_mapper: PermissionMapper,
     /// Optional rate limiter + policy protecting `/auth/login` and `/auth/callback`.
     pub login_rate_limit: Option<(Arc<dyn RateLimiter>, RateLimitPolicy)>,
+    /// Custom claim mapper for standalone OIDC providers (defaults to FlowCatalyst claim layout).
+    pub claims_mapper: ClaimsMapper,
+    /// Optional expected `aud` claim on bearer access tokens (defaults to issuer URL).
+    pub access_token_audience: Option<String>,
+    /// Required `token_use` claim on bearer access tokens (defaults to `Some("api")`; set to `None`
+    /// for standard OIDC providers that omit `token_use`).
+    pub required_token_use: Option<String>,
 }
 
 impl AuthConfig {
@@ -116,7 +123,32 @@ impl AuthConfig {
             return_to_policy: same_origin_return_to(),
             permission_mapper: Arc::new(|p| p.scopes.clone()),
             login_rate_limit: None,
+            claims_mapper: default_claims_mapper(),
+            access_token_audience: None,
+            required_token_use: Some("api".to_owned()),
         }
+    }
+
+    /// Sets a custom [`ClaimsMapper`] for standalone OIDC providers.
+    #[must_use]
+    pub fn with_claims_mapper(mut self, mapper: ClaimsMapper) -> Self {
+        self.claims_mapper = mapper;
+        self
+    }
+
+    /// Sets the expected `aud` claim on bearer access tokens (defaults to the issuer URL).
+    #[must_use]
+    pub fn with_access_token_audience(mut self, audience: impl Into<String>) -> Self {
+        self.access_token_audience = Some(audience.into());
+        self
+    }
+
+    /// Sets the required `token_use` claim on bearer access tokens (`None` accepts standard OIDC
+    /// access tokens that omit `token_use`).
+    #[must_use]
+    pub fn with_required_token_use(mut self, value: Option<String>) -> Self {
+        self.required_token_use = value;
+        self
     }
 }
 
@@ -181,7 +213,12 @@ impl AuthService {
             Url::parse("https://localhost").expect("valid URL")
         });
         let csrf = CsrfGuard::sessions_guard(&base_url);
-        let tokens = PlatformTokens::from_jwks(Arc::clone(&platform), Arc::clone(&clock));
+        let mut tokens = PlatformTokens::from_jwks(Arc::clone(&platform), Arc::clone(&clock))
+            .with_claims_mapper(Arc::clone(&cfg.claims_mapper))
+            .with_required_token_use(cfg.required_token_use.clone());
+        if let Some(aud) = &cfg.access_token_audience {
+            tokens = tokens.with_audience(aud.clone());
+        }
         Self {
             cfg,
             platform,
@@ -682,7 +719,7 @@ impl AuthService {
                 details,
             );
         }
-        let Some(principal) = principal_of(&claims, false) else {
+        let Some(principal) = (self.cfg.claims_mapper)(&claims, false) else {
             let mut details = BTreeMap::new();
             details.insert("reason".to_owned(), "sub".to_owned());
             return self.fail_callback(
@@ -813,12 +850,15 @@ impl AuthService {
         {
             return Some(cid);
         }
-        if principal.clients.len() == 1
-            && let Some((_, after)) = principal.clients[0].split_once(':')
-            && !after.is_empty()
-            && let Ok(cid) = ClientId::try_from(after)
-        {
-            return Some(cid);
+        if principal.clients.len() == 1 {
+            let entry = principal.clients[0].as_str();
+            let candidate = entry.split_once(':').map_or(entry, |(_, after)| after);
+            if !candidate.is_empty()
+                && candidate != "*"
+                && let Ok(cid) = ClientId::try_from(candidate)
+            {
+                return Some(cid);
+            }
         }
         if let Some(def) = &self.cfg.default_client {
             return Some(def.clone());
@@ -1734,6 +1774,115 @@ mod tests {
         assert_eq!(
             client_t
                 .send(bearer_req(Method::POST, "/mcp", &other_t))
+                .await
+                .status,
+            401
+        );
+    }
+
+    #[tokio::test]
+    async fn standalone_oidc_claims_mapper_and_audience() {
+        let now: Timestamp = "2026-10-18T12:00:00Z".parse().unwrap();
+        let provider = TestProvider::new(now);
+        let clock = Arc::new(FixedClock::at(now));
+        let platform = Arc::new(
+            PlatformJwks::new(ISSUER, Duration::from_secs(2), clock.clone(), false).unwrap(),
+        );
+        platform.load_static_jwks(&provider.jwks()).await;
+        let store = Arc::new(MemorySessionStore::new(clock.clone()));
+
+        let mapper: ClaimsMapper = Arc::new(|claims, _is_access_token| {
+            let sub = claims.get("sub")?.as_str()?;
+            let org = claims.get("org_id")?.as_str()?;
+            let roles = claims
+                .get("roles")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|v| v.as_str().map(str::to_owned))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            Some(Principal {
+                id: sub.to_owned(),
+                kind: PrincipalKind::User,
+                tier: "CLIENT".to_owned(),
+                home_client: org.to_owned(),
+                clients: vec![org.to_owned()],
+                roles,
+                scopes: vec!["orders:read".to_owned()],
+                email: claims
+                    .get("email")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned(),
+                name: claims
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned(),
+                applications: Vec::new(),
+            })
+        });
+
+        let cfg = AuthConfig::new("app-client", "https://app.example.test")
+            .with_claims_mapper(mapper)
+            .with_access_token_audience("https://api.myapp.example")
+            .with_required_token_use(None);
+        let svc = Arc::new(AuthService::new(cfg, platform, store, clock));
+
+        let mut router = Router::new();
+        svc.mount(&mut router);
+        svc.install_resolvers(&mut router);
+        router.route(
+            Method::GET,
+            "/api/me",
+            Arc::new(|req| {
+                Box::pin(async move {
+                    let cx = req.context().unwrap();
+                    let read_perm = fw_core::Permission::new("orders:read").unwrap();
+                    json_response(
+                        StatusCode::OK,
+                        &json!({
+                            "client": cx.client().as_str(),
+                            "principal": cx.principal().map(|p| p.as_str()),
+                            "hasRead": cx.has_permission(&read_perm),
+                        }),
+                    )
+                })
+            }),
+            RouteOptions::new().require_context(),
+        );
+        let client = TestClient::new(router.build(DispatcherConfig::default()).unwrap());
+
+        // Standard OIDC access token: no FlowCatalyst `token_use`, no `clients`, custom `org_id` + `aud`.
+        let mut overrides = Map::new();
+        overrides.insert("sub".to_owned(), json!("auth0_user_42"));
+        overrides.insert("aud".to_owned(), json!("https://api.myapp.example"));
+        overrides.insert("token_use".to_owned(), Value::Null);
+        overrides.insert("clients".to_owned(), Value::Null);
+        overrides.insert("org_id".to_owned(), json!("globex"));
+        overrides.insert("roles".to_owned(), json!(["member"]));
+        let token = provider.sign_token(overrides);
+
+        let resp = client
+            .send(bearer_req(Method::GET, "/api/me", &token))
+            .await;
+        assert_eq!(resp.status, 200);
+        let body: Value = resp.json().unwrap();
+        assert_eq!(body["client"], "globex");
+        assert_eq!(body["principal"], "auth0_user_42");
+        assert_eq!(body["hasRead"], true);
+
+        // Wrong audience is rejected even when token_use check is disabled.
+        let mut wrong_aud = Map::new();
+        wrong_aud.insert("aud".to_owned(), json!("https://other.example"));
+        wrong_aud.insert("token_use".to_owned(), Value::Null);
+        wrong_aud.insert("org_id".to_owned(), json!("globex"));
+        let bad_tok = provider.sign_token(wrong_aud);
+        assert_eq!(
+            client
+                .send(bearer_req(Method::GET, "/api/me", &bad_tok))
                 .await
                 .status,
             401

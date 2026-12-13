@@ -17,7 +17,7 @@ use fw_client_lifecycle::{
     ANNOUNCEMENT_TYPE, Admission, ClientLifecycleModule, ClientRegistry, ClientState,
     ENDPOINT_NAME, ExportView, HookOutcome, Kept, LIFECYCLE_SUBSCRIPTION, PlatformOffboarding,
     PlatformState, RowFacts, TransitionDecision, decide, dispatch_verdict, event_type,
-    http_verdict, migration_set, serve_client_lifecycle,
+    http_verdict, migration_set,
 };
 use fw_core::config::Environment;
 use fw_core::{
@@ -27,9 +27,10 @@ use fw_core::{
 use fw_db::{DatabaseModule, Databases, Db};
 use fw_flowcatalyst::{
     DispatchResult, ReceiverConfig, Receivers, SignatureGate, TestDelivery, deliver_to,
+    on_dispatch_gated, serve_client_lifecycle, serve_long_runs,
 };
 use fw_http::{DispatcherConfig, HttpError, Request, RouteOptions, Router, TestClient};
-use fw_longrun::{LongRunModule, LongRuns, serve_long_runs, table as longrun_table};
+use fw_longrun::{LongRunModule, LongRuns, table as longrun_table};
 use fw_objectstore::{MemoryStore, ObjectStoreFactory, ObjectStores};
 use fw_partitions::{PartitionManager, PassTrigger};
 use fw_usecase::OutboxModule;
@@ -465,13 +466,13 @@ async fn end_to_end_postgres_client_lifecycle_conformance() {
             assert_eq!(cl_defs.event_types.len(), 14);
 
             // Gated application webhook on default endpoint.
-            registry
-                .on_dispatch_gated(
-                    &recvs,
-                    "orders:sales:order:created",
-                    Arc::new(|_cx, _del| Box::pin(async { Ok(DispatchResult::Ack) })),
-                )
-                .map_err(|e| StartupError::of(Some("flowcatalyst"), None, e))?;
+            on_dispatch_gated(
+                &recvs,
+                &registry,
+                "orders:sales:order:created",
+                Arc::new(|_cx, _del| Box::pin(async { Ok(DispatchResult::Ack) })),
+            )
+            .map_err(|e| StartupError::of(Some("flowcatalyst"), None, e))?;
             recvs.mount(&mut router);
 
             let dispatcher = router

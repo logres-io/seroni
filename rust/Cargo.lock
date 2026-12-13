@@ -1505,9 +1505,7 @@ dependencies = [
  "hex",
  "http",
  "jiff 1.0.1",
- "percent-encoding",
  "regex",
- "reqwest",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -1678,13 +1676,17 @@ dependencies = [
  "bytes",
  "fw-admin",
  "fw-auth",
+ "fw-client-lifecycle",
  "fw-core",
  "fw-db",
  "fw-http",
  "fw-httpclient",
  "fw-locks",
+ "fw-longrun",
+ "fw-mail",
  "fw-openapi-derive",
  "fw-secrets",
+ "fw-workflow",
  "hex",
  "hmac 0.12.1",
  "http",
@@ -1828,6 +1830,7 @@ dependencies = [
 name = "fw-mail"
 version = "0.6.0"
 dependencies = [
+ "base64 0.22.1",
  "fw-core",
  "fw-db",
  "fw-flowcatalyst",
@@ -1836,13 +1839,16 @@ dependencies = [
  "fw-usecase",
  "http",
  "jiff 1.0.1",
+ "rustls",
  "serde",
  "serde_json",
  "sqlx",
  "thiserror",
  "tokio",
+ "tokio-rustls",
  "tracing",
  "tracing-subscriber",
+ "webpki-roots 1.0.12",
 ]
 
 [[package]]
@@ -2142,6 +2148,7 @@ dependencies = [
  "thiserror",
  "tokio",
  "tracing",
+ "url",
 ]
 
 [[package]]
@@ -2150,7 +2157,6 @@ version = "0.6.0"
 dependencies = [
  "fw-core",
  "fw-db",
- "fw-flowcatalyst",
  "fw-partitions",
  "fw-test",
  "fw-trace",

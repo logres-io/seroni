@@ -12,8 +12,9 @@
 //! - Exposed to callers via [`LongRuns::mount`] (`GET {base}/long-runs/{id}`,
 //!   `GET {base}/long-runs`, `POST {base}/long-runs/{id}/cancel`, and optional
 //!   `GET {base}/long-runs/{id}/result` with signed 303 redirects) and [`LongRuns::accepted`].
-//! - Wired to FlowCatalyst's named `long-runs` dispatch endpoint via [`serve_long_runs`] and
-//!   [`long_runs_definitions`], with hourly overdue repair ([`LongRuns::repair`]), optional
+//! - Wired to FlowCatalyst's named `long-runs` dispatch endpoint via
+//!   `fw_flowcatalyst::serve_long_runs` and [`long_runs_definitions`] (or standalone via
+//!   `fw_usecase::outbox_worker`), with hourly overdue repair ([`LongRuns::repair`]), optional
 //!   in-process local delivery (`APP_ENV=local|test` only), and deterministic test support in
 //!   [`testing::LongRunTestPlatform`].
 
@@ -52,8 +53,7 @@ pub use module::{
 };
 pub use push::{LongRunPushes, PUSH_TYPE, any_topic_pattern, own_topic_pattern};
 pub use receiver::{
-    ENDPOINT_NAME, LongRunDefinitions, LongRunEventTypeDef, job_code_pattern,
-    long_runs_definitions, serve_long_runs,
+    ENDPOINT_NAME, LongRunDefinitions, LongRunEventTypeDef, job_code_pattern, long_runs_definitions,
 };
 pub use record::{
     AUDIT_ENTITY_TYPE, ID_PREFIX, ID_PREFIX_STR, ParseStateError, Run, State, TABLE_NAME,

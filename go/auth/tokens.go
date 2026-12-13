@@ -58,14 +58,40 @@ func (Unavailable) tokenResult() {}
 // It is safe for concurrent use; build one per platform and keep it, so the keys are cached. The
 // auth module provides one.
 type PlatformTokens struct {
-	platform *platform
-	clock    fw.Clock
+	platform     *platform
+	clock        fw.Clock
+	claimsMapper ClaimsMapper
+	audience     string
+	tokenUse     string
+	tokenUseSet  bool
 }
 
 // TokensOption configures [NewPlatformTokens].
 type TokensOption func(*tokensOptions)
 
-type tokensOptions struct{ allowHTTP bool }
+type tokensOptions struct {
+	allowHTTP    bool
+	claimsMapper ClaimsMapper
+	audience     string
+	tokenUse     string
+	tokenUseSet  bool
+}
+
+// TokensClaimsMapper sets a custom [ClaimsMapper] for mapping verified JWT claims to a [Principal].
+func TokensClaimsMapper(m ClaimsMapper) TokensOption {
+	return func(o *tokensOptions) { o.claimsMapper = m }
+}
+
+// TokensAudience sets the expected aud claim for ordinary access tokens (default: the issuer URL).
+func TokensAudience(aud string) TokensOption {
+	return func(o *tokensOptions) { o.audience = aud }
+}
+
+// TokensRequireTokenUse sets the required token_use claim on access tokens (default: "api").
+// Pass "" to accept standard OIDC access tokens that do not carry a token_use claim.
+func TokensRequireTokenUse(value string) TokensOption {
+	return func(o *tokensOptions) { o.tokenUse, o.tokenUseSet = value, true }
+}
 
 // AllowPlainHTTP accepts an http:// issuer. For APP_ENV local and test only.
 func AllowPlainHTTP() TokensOption { return func(o *tokensOptions) { o.allowHTTP = true } }
@@ -92,7 +118,14 @@ func NewPlatformTokens(issuer string, timeout time.Duration, clock fw.Clock, log
 	if err != nil {
 		return nil, err
 	}
-	return &PlatformTokens{platform: p, clock: clock}, nil
+	return &PlatformTokens{
+		platform:     p,
+		clock:        clock,
+		claimsMapper: o.claimsMapper,
+		audience:     o.audience,
+		tokenUse:     o.tokenUse,
+		tokenUseSet:  o.tokenUseSet,
+	}, nil
 }
 
 // Verify checks a compact access token (without the Bearer prefix) issued for the platform: its aud
@@ -124,21 +157,33 @@ func (t *PlatformTokens) verify(ctx context.Context, token, resource string, als
 	if c.reason != "" {
 		return Invalid{Reason: c.reason}
 	}
-	audiences := []string{t.platform.issuer}
+	defaultAud := t.platform.issuer
+	if t.audience != "" {
+		defaultAud = t.audience
+	}
+	audiences := []string{defaultAud}
 	if resource != "" {
 		audiences = []string{resource}
 		if alsoIssuer {
-			audiences = append(audiences, t.platform.issuer)
+			audiences = append(audiences, defaultAud)
 		}
 	}
-	if r := checkAccessToken(c.claims, t.platform.issuer, audiences, t.clock.Now()); r != "" {
+	requiredTokenUse := "api"
+	if t.tokenUseSet {
+		requiredTokenUse = t.tokenUse
+	}
+	if r := checkAccessToken(c.claims, t.platform.issuer, audiences, requiredTokenUse, t.clock.Now()); r != "" {
 		return Invalid{Reason: r}
 	}
 	issuedFor := ""
 	if resource != "" && slices.Contains(texts(c.claims["aud"]), resource) {
 		issuedFor = resource
 	}
-	principal, ok := principalOf(c.claims, true)
+	mapper := t.claimsMapper
+	if mapper == nil {
+		mapper = DefaultClaimsMapper
+	}
+	principal, ok := mapper(c.claims, true)
 	if !ok {
 		return Invalid{Reason: "sub"}
 	}

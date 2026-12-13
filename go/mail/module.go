@@ -60,14 +60,20 @@ func NewType(code, name, description string, opts ...TypeOption) Type {
 // Declared is the mail module's declaration, from [Declare]: its setting and the application's
 // message types.
 type Declared struct {
-	driver config.Handle[Driver]
-	types  []Type
+	driver       config.Handle[Driver]
+	smtpHost     config.Handle[string]
+	smtpPort     config.Handle[int]
+	smtpFrom     config.Handle[string]
+	smtpUsername config.Handle[string]
+	smtpPassword config.Handle[config.Secret]
+	smtpTLS      config.Handle[SMTPTLSMode]
+	types        []Type
 }
 
 // Declare declares the mail module (mail contract sections 2 and 6): the setting mail.driver, the
-// claim on the configuration component "mail", and every message type of the application. A type
-// that is not given here cannot be sent. Declare it before Start; the types are checked by
-// [Declared.Build].
+// mail.smtp.* settings for standalone SMTP delivery, the claim on the configuration component
+// "mail", and every message type of the application. A type that is not given here cannot be sent.
+// Declare it before Start; the types are checked by [Declared.Build].
 func Declare(app *fw.App, types ...Type) *Declared {
 	m := app.Module(ModuleID)
 	m.ClaimComponent(ModuleID)
@@ -76,8 +82,21 @@ func Declare(app *fw.App, types ...Type) *Declared {
 	}
 	return &Declared{
 		driver: config.Declare(m, config.Enum("mail.driver",
-			"How mail is sent: platform (a MAIL row of the outbox, sent by the platform) or log (nothing is sent, each message is logged; only when APP_ENV is local or test). Default: log when APP_ENV is local or test, otherwise platform.",
-			DriverPlatform, DriverLog)),
+			"How mail is sent: platform (a MAIL row of the outbox, sent by the platform), smtp (a MAIL row of the outbox, sent by the standalone outbox worker via SMTP), or log (nothing is sent, each message is logged; only when APP_ENV is local or test). Default: log when APP_ENV is local or test, otherwise platform.",
+			DriverPlatform, DriverSMTP, DriverLog)),
+		smtpHost: config.Declare(m, config.String("mail.smtp.host",
+			"SMTP server hostname when mail.driver is smtp.")),
+		smtpPort: config.Declare(m, config.Int("mail.smtp.port",
+			"SMTP server port when mail.driver is smtp (1 to 65535; default 587).").WithDefault(587)),
+		smtpFrom: config.Declare(m, config.String("mail.smtp.from",
+			"Sender address (envelope and From header) when mail.driver is smtp.")),
+		smtpUsername: config.Declare(m, config.String("mail.smtp.username",
+			"Optional SMTP AUTH username when mail.driver is smtp.")),
+		smtpPassword: config.Declare(m, config.SecretValue("mail.smtp.password",
+			"Optional SMTP AUTH password when mail.driver is smtp.")),
+		smtpTLS: config.Declare(m, config.Enum("mail.smtp.tls",
+			"TLS mode for mail.driver=smtp: starttls (default), tls (implicit TLS), or none (local/test only).",
+			SMTPTLSStartTLS, SMTPTLSImplicit, SMTPTLSNone).WithDefault(SMTPTLSStartTLS)),
 		types: slices.Clone(types),
 	}
 }
@@ -101,6 +120,7 @@ func Application(code fw.ApplicationCode) BuildOption {
 // outside a use case ([Mails.Send], [Mails.SendAlone]).
 type Mails struct {
 	driver   Driver
+	smtp     *smtpConfig
 	ids      *fw.Ids
 	log      *slog.Logger
 	count    *metrics.Counter
@@ -155,11 +175,47 @@ func (d *Declared) Build(ctx context.Context, b *fw.Boot, outbox *usecase.Declar
 			driver = DriverLog
 		}
 	}
+	var smtpCfg *smtpConfig
 	switch {
 	case driver == DriverLog && !local:
 		bad("mail.driver", fmt.Sprintf("log is allowed only when APP_ENV is local or test (it is '%s'): a deployed service must not print mail to its log and send nothing", env))
-	case driver == DriverPlatform && (outbox == nil || db == nil):
-		bad("mail.driver", "platform writes MAIL rows to the outbox: mail.Build needs the outbox declaration (usecase.Declare) and the default database instance")
+	case (driver == DriverPlatform || driver == DriverSMTP) && (outbox == nil || db == nil):
+		bad("mail.driver", fmt.Sprintf("%s writes MAIL rows to the outbox: mail.Build needs the outbox declaration (usecase.Declare) and the default database instance", driver))
+	}
+	if driver == DriverSMTP {
+		rawHost, _ := d.smtpHost.Lookup(b)
+		host := strings.TrimSpace(rawHost)
+		port := d.smtpPort.Get(b)
+		rawFrom, _ := d.smtpFrom.Lookup(b)
+		from := strings.TrimSpace(rawFrom)
+		tlsMode := d.smtpTLS.Get(b)
+		if host == "" {
+			bad("mail.smtp.host", "required when mail.driver is smtp")
+		}
+		if port < 1 || port > 65535 {
+			bad("mail.smtp.port", fmt.Sprintf("must be 1 to 65535 (got %d)", port))
+		}
+		if from == "" {
+			bad("mail.smtp.from", "required when mail.driver is smtp")
+		} else if hasCRLF(from) {
+			bad("mail.smtp.from", "must not contain CR or LF characters")
+		} else if _, err := parseEnvelopeAddress(from); err != nil {
+			bad("mail.smtp.from", "must be a valid email address: "+err.Error())
+		}
+		if tlsMode == SMTPTLSNone && !local {
+			bad("mail.smtp.tls", fmt.Sprintf("none is allowed only when APP_ENV is local or test (it is '%s')", env))
+		}
+		rawUser, _ := d.smtpUsername.Lookup(b)
+		user := strings.TrimSpace(rawUser)
+		pass, _ := d.smtpPassword.Lookup(b)
+		smtpCfg = &smtpConfig{
+			host:     host,
+			port:     port,
+			from:     from,
+			username: user,
+			password: pass.Reveal(),
+			tlsMode:  tlsMode,
+		}
 	}
 	count, err := b.Metrics().Counter("fw_mail_messages_total", "Mails written, by message type (the log driver counts too).", "type")
 	if err != nil {
@@ -180,6 +236,7 @@ func (d *Declared) Build(ctx context.Context, b *fw.Boot, outbox *usecase.Declar
 	}
 	return &Mails{
 		driver:   driver,
+		smtp:     smtpCfg,
 		ids:      b.Ids(),
 		log:      log,
 		count:    count,
@@ -280,7 +337,7 @@ func (m *Mails) Send(ctx context.Context, tx pgx.Tx, cx fw.Context, msg Message)
 		trace.String("fw.mail.driver", string(m.driver)))
 	defer span.End()
 	id := m.ids.Generate()
-	if m.driver == DriverPlatform {
+	if m.driver == DriverPlatform || m.driver == DriverSMTP {
 		if err := m.outbox.WriteItem(ctx, dbtx.New(tx), cx, m.item(cx, id, msg)); err != nil {
 			span.Fail(err)
 			return err
@@ -305,7 +362,7 @@ func (m *Mails) SendAlone(ctx context.Context, cx fw.Context, msg Message) error
 		trace.String("fw.mail.driver", string(m.driver)))
 	defer span.End()
 	id := m.ids.Generate()
-	if m.driver == DriverPlatform {
+	if m.driver == DriverPlatform || m.driver == DriverSMTP {
 		err := pgx.BeginTxFunc(ctx, m.db.Pool(), pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
 			return m.outbox.WriteItem(ctx, dbtx.New(tx), cx, m.item(cx, id, msg))
 		})

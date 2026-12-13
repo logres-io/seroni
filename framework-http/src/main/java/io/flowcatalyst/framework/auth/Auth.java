@@ -226,6 +226,9 @@ public final class Auth {
     private Duration httpTimeout = Duration.ofSeconds(10);
     private boolean provideResolver = true;
     private @Nullable FieldOptions field;
+    private ClaimsMapper claimsMapper = ClaimsMapper.flowCatalyst();
+    private @Nullable String accessTokenAudience;
+    private @Nullable String requiredTokenUse = "api";
 
     private Builder(Boot boot) {
       this.boot = boot;
@@ -356,6 +359,28 @@ public final class Auth {
       return this;
     }
 
+    /** Sets a custom {@link ClaimsMapper} for standalone OIDC providers. */
+    public Builder claimsMapper(ClaimsMapper mapper) {
+      this.claimsMapper = mapper;
+      return this;
+    }
+
+    /** Sets the expected {@code aud} claim on bearer access tokens (default: {@code auth.issuer}). */
+    public Builder accessTokenAudience(String audience) {
+      this.accessTokenAudience = audience;
+      return this;
+    }
+
+    /**
+     * Sets the required {@code token_use} claim on bearer access tokens (default: {@code "api"}).
+     * Pass {@code null} or {@code ""} to accept standard OIDC access tokens without {@code
+     * token_use}.
+     */
+    public Builder requireTokenUse(@Nullable String value) {
+      this.requiredTokenUse = value;
+      return this;
+    }
+
     public Service build() {
       Config config = boot.config();
       InstantSource clock = boot.clock();
@@ -403,10 +428,18 @@ public final class Auth {
 
       String origin = CsrfGuard.origin(base);
       Platform platform = new Platform(issuer, httpTimeout, clock, development);
-      PlatformTokens tokens = new PlatformTokens(platform, clock);
+      PlatformTokens tokens =
+          new PlatformTokens(platform, clock, claimsMapper, accessTokenAudience, requiredTokenUse);
       RelyingParty rp =
           new RelyingParty(
-              platform, clientId, secret, origin + "/auth/callback", scope, loginTheme, clock);
+              platform,
+              clientId,
+              secret,
+              origin + "/auth/callback",
+              scope,
+              loginTheme,
+              clock,
+              claimsMapper);
       Cookies cookies = new Cookies(secure);
       Authorities authorities = new Authorities(permissions, clients, application);
       SessionManager manager = new SessionManager(store, clock, idleTimeout, absoluteTimeout);

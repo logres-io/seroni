@@ -22,10 +22,12 @@ func Version() string {
 
 const usage = `fw is the FlowCatalyst framework's tool.
 
-  fw new <directory> [--lang go|java|rust] [--module <go module path>|--group <maven groupId>]
+  fw new <directory> [--lang go|java|rust] [--standalone] [--module <go module path>|--group <maven groupId>]
          --app <application code> --title "<display name>"
          --aggregate <singular> --plural <plural> [--subdomain <segment>] [--port <n>]
       Write a new Go (default), Java or Rust service into a new or empty directory.
+      Pass --standalone to configure the service to run against PostgreSQL and any standard OIDC
+      provider without requiring the FlowCatalyst platform.
       For --lang go, --module is required.
       For --lang java, --group is optional (defaults to com.example.<app>).
       For --lang rust, --app names the Cargo package (and its snake_case crate).
@@ -105,6 +107,7 @@ func runNew(args []string, stdout, stderr io.Writer) error {
 	fs.StringVar(&a.Plural, "plural", "", "the aggregate's plural, in kebab case (work-orders)")
 	fs.StringVar(&a.Subdomain, "subdomain", "", "the event types' second segment (default: the plural)")
 	fs.IntVar(&a.Port, "port", DefaultPort, "the local HTTP port")
+	fs.BoolVar(&a.Standalone, "standalone", false, "configure the service for standalone mode (PostgreSQL + standard OIDC, platform disabled)")
 	fs.StringVar(&phoneApp, "phone-app", "", "not built yet")
 	// the directory comes first; flags follow it
 	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
@@ -159,6 +162,18 @@ func runSkills(args []string, stdout, stderr io.Writer) error {
 // printNext says what to do after fw new: the local loop, and what to ask the platform for.
 func printNext(w io.Writer, dir string, a Answers) {
 	db := strings.ReplaceAll(a.App, "-", "_")
+	if a.Standalone {
+		fmt.Fprintf(w, `Wrote %[1]s (standalone mode, application %[2]s).
+
+Next, in %[1]s:
+  git init && git add . && git commit -m "fw new --standalone"   (fw runs no git command)
+  make check                     what CI runs
+  # Configure PostgreSQL (DATABASE_INSTANCES_MAIN_URL) and your OIDC provider (AUTH_ISSUER, AUTH_CLIENT_ID)
+  # Wire the standalone outbox worker for durable timers, long-runs, workflows, and SMTP mail (docs/contracts/standalone.md)
+  make run                       the service on http://localhost:%[3]d
+`, dir, a.App, a.Port)
+		return
+	}
 	if a.isJava() {
 		fmt.Fprintf(w, `Wrote %[1]s (%[2]s:%[3]s, Java 25, application %[3]s).
 

@@ -16,8 +16,9 @@ Rust `fw-longrun`). Full page: <https://docs.flowcatalyst.tech/framework/core/lo
 ## Before you start
 
 1. Check that the work is a run (the table below). A run is more machinery than most work needs.
-2. A run needs the platform to deliver its jobs: the FlowCatalyst module enabled, its receivers
-   enabled, and `flowcatalyst.subscription-target-base-url` set.
+2. A run's dispatch jobs are delivered either by the FlowCatalyst platform (FlowCatalyst module +
+   receivers + `flowcatalyst.subscription-target-base-url`) or in standalone mode by the framework's
+   PostgreSQL outbox worker (`go/outbox`, Java `OutboxWorker`, Rust `fw_usecase::OutboxWorker`).
 3. A complete example (kind, step, use case, route, wiring) is in the framework's tests:
    `go/longrun/harness_test.go`, Java `framework-data/src/test/java/io/flowcatalyst/framework/longrun/Rig.java`,
    Rust `rust/crates/fw-longrun/tests/`.
@@ -41,7 +42,7 @@ Rust `fw-longrun`). Full page: <https://docs.flowcatalyst.tech/framework/core/lo
 | Step function | `longrun.Handle(runs, kind, step)` | `LongRuns.handle(kind, step)` | `runs.handle(kind, step)` (`StepContext` -> `StepOutcome`) |
 | Start in execute | `longrun.Start(runs, cx, kind, params)` | `runs.start(cx, kind, params)` | `runs.start(cx, &kind, &params)` (`Started::step`, `Started::id`) |
 | `202` route answer | `runs.Accepted(ctx, cx, hdr, id)` | `runs.accepted(cx, id)` | `runs.accepted(cx, id)` |
-| Wiring | `longrun.Declare`; `partitions.WithTable(longrun.Table(ret))`; `Build`; `runs.Routes()`; `flowcatalyst.ServeLongRuns(fc, runs)` | `LongRuns.declare`, `LongRunReceiver.declare`; `LongRuns.table(ret)`; `LongRuns.builder(...)...mount(routes)`; `fc.serveLongRuns(runs)` | `app.module(LongRunModule::new())`; `fw_longrun::table(ret)`; `declared.builder()...build(boot)`; `runs.mount(&mut router)`; `serve_long_runs(&receivers, &runs, app)` |
+| Wiring | `longrun.Declare`; `partitions.WithTable(longrun.Table(ret))`; `Build`; `runs.Routes()`; `flowcatalyst.ServeLongRuns(fc, runs)` (or standalone `worker.ServeLongRuns(runs, app)`) | `LongRuns.declare`, `LongRunReceiver.declare`; `LongRuns.table(ret)`; `LongRuns.builder(...)...mount(routes)`; `fc.serveLongRuns(runs)` (or standalone `worker.serveLongRuns(runs, app)`) | `app.module(LongRunModule::new())`; `fw_longrun::table(ret)`; `declared.builder()...build(boot)`; `runs.mount(&mut router)`; `fw_flowcatalyst::serve_long_runs(&receivers, app, &runs)` (or standalone `runs.serve_with_outbox(&worker, app)`) |
 
 A step, from the framework's tests; the use case that starts the run (`requestExport`, with `started.Step()` in
 its plan) is beside it in `go/longrun/harness_test.go`:
