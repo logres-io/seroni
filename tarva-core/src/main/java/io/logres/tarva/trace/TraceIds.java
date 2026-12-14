@@ -1,44 +1,41 @@
 package io.logres.tarva.trace;
 
-import java.nio.ByteBuffer;
-import java.security.SecureRandom;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * Makes trace and span ids. Safe for concurrent use.
  *
- * <p>The ids are random, not secret: the generator is xoshiro256** with a state seeded from the
- * system's secure random source, or from a given seed in tests, where the same seed makes the same
- * ids.
+ * <p>The ids are random, not secret: unseeded generators use lock-free {@link ThreadLocalRandom},
+ * while {@link #seeded(long)} uses a deterministic xoshiro256** stream for tests.
  */
 public final class TraceIds {
 
+  private final boolean seeded;
   private final ReentrantLock lock = new ReentrantLock();
   private long s0;
   private long s1;
   private long s2;
   private long s3;
 
-  private TraceIds(long s0, long s1, long s2, long s3) {
+  private TraceIds(boolean seeded, long s0, long s1, long s2, long s3) {
+    this.seeded = seeded;
     this.s0 = s0;
     this.s1 = s1;
     this.s2 = s2;
     this.s3 = s3;
-    if ((s0 | s1 | s2 | s3) == 0) {
+    if (seeded && (s0 | s1 | s2 | s3) == 0) {
       this.s0 = 0x9E3779B97F4A7C15L; // the all-zero state never leaves zero
     }
   }
 
   /**
-   * A generator seeded from the system's secure random source.
+   * A lock-free generator backed by {@link ThreadLocalRandom}.
    *
    * @return the generator
    */
   public static TraceIds random() {
-    byte[] bytes = new byte[32];
-    new SecureRandom().nextBytes(bytes);
-    ByteBuffer seed = ByteBuffer.wrap(bytes);
-    return new TraceIds(seed.getLong(), seed.getLong(), seed.getLong(), seed.getLong());
+    return new TraceIds(false, 0, 0, 0, 0);
   }
 
   /**
@@ -58,7 +55,7 @@ public final class TraceIds {
       z = (z ^ (z >>> 27)) * 0x94D049BB133111EBL;
       state[i] = z ^ (z >>> 31);
     }
-    return new TraceIds(state[0], state[1], state[2], state[3]);
+    return new TraceIds(true, state[0], state[1], state[2], state[3]);
   }
 
   /**
@@ -67,6 +64,15 @@ public final class TraceIds {
    * @return an id that is not all zero
    */
   public TraceId traceId() {
+    if (!seeded) {
+      ThreadLocalRandom rng = ThreadLocalRandom.current();
+      long high = rng.nextLong();
+      long low = rng.nextLong();
+      while (high == 0 && low == 0) {
+        low = rng.nextLong();
+      }
+      return new TraceId(high, low);
+    }
     lock.lock();
     try {
       long high = next();
@@ -86,6 +92,14 @@ public final class TraceIds {
    * @return an id that is not all zero
    */
   public SpanId spanId() {
+    if (!seeded) {
+      ThreadLocalRandom rng = ThreadLocalRandom.current();
+      long value = rng.nextLong();
+      while (value == 0) {
+        value = rng.nextLong();
+      }
+      return new SpanId(value);
+    }
     lock.lock();
     try {
       long value = next();

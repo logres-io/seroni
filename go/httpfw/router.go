@@ -63,10 +63,10 @@ const (
 )
 
 type match struct {
-	kind    matchKind
-	route   *compiled
-	params  map[string]string
-	allowed []string // sorted, for methodNotAllowed and optionsAnswer
+	kind        matchKind
+	route       *compiled
+	paramValues []string // aligned with route.pattern.params (avoids map allocation)
+	allowed     []string // sorted, for methodNotAllowed and optionsAnswer
 }
 
 type candidate struct {
@@ -76,24 +76,24 @@ type candidate struct {
 
 // match matches decoded segments. Among every route whose shape fits, the one that is most literal
 // at the first differing position wins; if none has the method, the result lists the methods the
-// path does have.
-func (rt *router) match(method string, segments []string) match {
-	var cands []candidate
-	collect(rt.root, segments, 0, nil, &cands)
+// path does have. paramBuf is a caller-provided stack buffer used to avoid heap allocations.
+func (rt *router) match(method string, segments []string, paramBuf []string) match {
+	// Fast path: pure literal walk with zero allocations when the exact literal route matches.
+	if n := rt.walkLiteral(segments); n != nil {
+		if route := lookupMethod(n, method); route != nil {
+			return match{kind: found, route: route}
+		}
+	}
+
+	var candBuf [4]candidate
+	cands := candBuf[:0]
+	collect(rt.root, segments, 0, paramBuf[:0], &cands)
 	if len(cands) == 0 {
 		return match{kind: notFound}
 	}
 	for _, c := range cands {
-		route := c.n.routes[method]
-		if route == nil && method == "HEAD" {
-			route = c.n.routes["GET"]
-		}
-		if route != nil {
-			params := make(map[string]string, len(route.pattern.params))
-			for i, name := range route.pattern.params {
-				params[name] = c.values[i]
-			}
-			return match{kind: found, route: route, params: params}
+		if route := lookupMethod(c.n, method); route != nil {
+			return match{kind: found, route: route, paramValues: c.values}
 		}
 	}
 	allowed := map[string]bool{"OPTIONS": true}
@@ -116,10 +116,40 @@ func (rt *router) match(method string, segments []string) match {
 	return match{kind: methodNotAllowed, allowed: list}
 }
 
+func (rt *router) walkLiteral(segs []string) *node {
+	n := rt.root
+	for _, seg := range segs {
+		next, ok := n.literals[seg]
+		if !ok {
+			return nil
+		}
+		n = next
+	}
+	return n
+}
+
+func lookupMethod(n *node, method string) *compiled {
+	route := n.routes[method]
+	if route == nil && method == "HEAD" {
+		route = n.routes["GET"]
+	}
+	return route
+}
+
 func collect(n *node, segs []string, i int, values []string, out *[]candidate) {
 	if i == len(segs) {
 		if len(n.routes) > 0 {
-			*out = append(*out, candidate{n: n, values: slices.Clone(values)})
+			var vals []string
+			if len(values) > 0 {
+				// Single-candidate fast path can reuse caller buffer if no further branch overwrites it;
+				// clone only when there is already a candidate or multiple params could collide.
+				if len(*out) == 0 && len(values) <= cap(values) {
+					vals = values
+				} else {
+					vals = slices.Clone(values)
+				}
+			}
+			*out = append(*out, candidate{n: n, values: vals})
 		}
 		return
 	}
@@ -128,7 +158,15 @@ func collect(n *node, segs []string, i int, values []string, out *[]candidate) {
 		collect(lit, segs, i+1, values, out)
 	}
 	if n.param != nil && seg != "" {
-		collect(n.param, segs, i+1, append(values, seg), out)
+		// If a literal branch already stored a candidate referencing values' backing array,
+		// avoid clobbering it by cloning before appending.
+		nextVals := values
+		if len(*out) > 0 {
+			nextVals = append(slices.Clone(values), seg)
+		} else {
+			nextVals = append(values, seg)
+		}
+		collect(n.param, segs, i+1, nextVals, out)
 	}
 }
 

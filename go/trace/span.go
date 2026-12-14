@@ -113,6 +113,11 @@ func (s *Span) Keep(reason KeepReason) {
 	s.part.raise(reason)
 }
 
+// Recording reports whether this span is actively recording attributes and timings.
+func (s *Span) Recording() bool {
+	return s != nil && s.part != nil && s.part.recording
+}
+
 // SetName renames the span: a request's span is named for its route once the route is known.
 func (s *Span) SetName(name string) {
 	if s == nil || s.part == nil || !s.part.recording {

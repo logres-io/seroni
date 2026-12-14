@@ -312,7 +312,7 @@ func Compile(tables []*Routes, opts ...Option) (*Dispatcher, error) {
 		spas     []spaMount
 		binds    []binding
 		problems []fw.Problem
-		bypass   = map[string]bool{}
+		bypass   = map[bypassKey]bool{}
 	)
 	for _, t := range tables {
 		t.mu.Lock()
@@ -324,9 +324,9 @@ func Compile(tables []*Routes, opts ...Option) (*Dispatcher, error) {
 		if t.ownPaths {
 			for _, r := range t.regs {
 				if !strings.Contains(r.pattern.text, "{") {
-					bypass[r.pattern.method+" "+r.pattern.text] = true
+					bypass[bypassKey{method: r.pattern.method, path: r.pattern.text}] = true
 					if r.pattern.method == http.MethodGet {
-						bypass[http.MethodHead+" "+r.pattern.text] = true
+						bypass[bypassKey{method: http.MethodHead, path: r.pattern.text}] = true
 					}
 				}
 			}
@@ -424,6 +424,7 @@ func Compile(tables []*Routes, opts ...Option) (*Dispatcher, error) {
 			return nil, &fw.StartupError{Problems: []fw.Problem{{Module: "http", Message: err.Error()}}}
 		}
 	}
+	d.buildPipelines()
 	return d, nil
 }
 

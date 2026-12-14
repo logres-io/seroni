@@ -1,10 +1,12 @@
 package fw
 
 import (
-	"crypto/rand"
 	"database/sql/driver"
+	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"strconv"
 	"strings"
 )
@@ -229,13 +231,25 @@ func ParseCorrelationID(s string) (CorrelationID, error) {
 func MustCorrelationID(s string) CorrelationID { return must(ParseCorrelationID(s)) }
 
 // NewCorrelationID returns a random correlation id (a version-4 UUID), as the Java framework
-// generates one when a request carries none.
+// generates one when a request carries none. Correlation IDs are random identifiers, not secrets,
+// so per-P math/rand/v2 avoids CSPRNG contention and fmt.Sprintf boxing on every HTTP request.
 func NewCorrelationID() CorrelationID {
 	var b [16]byte
-	_, _ = rand.Read(b[:]) // crypto/rand.Read never fails (Go 1.24+)
+	binary.LittleEndian.PutUint64(b[0:8], rand.Uint64())
+	binary.LittleEndian.PutUint64(b[8:16], rand.Uint64())
 	b[6] = b[6]&0x0f | 0x40
 	b[8] = b[8]&0x3f | 0x80
-	return CorrelationID{v: fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])}
+	var out [36]byte
+	hex.Encode(out[0:8], b[0:4])
+	out[8] = '-'
+	hex.Encode(out[9:13], b[4:6])
+	out[13] = '-'
+	hex.Encode(out[14:18], b[6:8])
+	out[18] = '-'
+	hex.Encode(out[19:23], b[8:10])
+	out[23] = '-'
+	hex.Encode(out[24:36], b[10:16])
+	return CorrelationID{v: string(out[:])}
 }
 
 // String returns the id.

@@ -1,7 +1,7 @@
 package trace
 
 import (
-	crand "crypto/rand"
+	"encoding/binary"
 	"encoding/hex"
 	"math/rand/v2"
 	"sync"
@@ -26,17 +26,15 @@ func (s SpanID) IsZero() bool { return s == SpanID{} }
 func (s SpanID) String() string { return hex.EncodeToString(s[:]) }
 
 // IDs makes trace and span ids. Safe for concurrent use.
+// Unseeded generators use Go's lock-free per-P runtime random source; seeded generators use a
+// deterministic ChaCha8 stream for tests.
 type IDs struct {
 	mu sync.Mutex
-	r  *rand.ChaCha8
+	r  *rand.ChaCha8 // nil when unseeded (lock-free fast path)
 }
 
-// NewIDs returns a generator seeded from the system's random source.
-func NewIDs() *IDs {
-	var seed [32]byte
-	_, _ = crand.Read(seed[:]) // crypto/rand.Read never fails (Go 1.24+)
-	return NewSeededIDs(seed)
-}
+// NewIDs returns a generator backed by the runtime's lock-free random source.
+func NewIDs() *IDs { return &IDs{} }
 
 // NewSeededIDs returns a generator that makes the same ids for the same seed (tests).
 func NewSeededIDs(seed [32]byte) *IDs { return &IDs{r: rand.NewChaCha8(seed)} }
@@ -44,6 +42,13 @@ func NewSeededIDs(seed [32]byte) *IDs { return &IDs{r: rand.NewChaCha8(seed)} }
 // TraceID returns a new trace id.
 func (g *IDs) TraceID() ID {
 	var id ID
+	if g.r == nil {
+		for id.IsZero() {
+			binary.LittleEndian.PutUint64(id[0:8], rand.Uint64())
+			binary.LittleEndian.PutUint64(id[8:16], rand.Uint64())
+		}
+		return id
+	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	for id.IsZero() {
@@ -55,6 +60,12 @@ func (g *IDs) TraceID() ID {
 // SpanID returns a new span id.
 func (g *IDs) SpanID() SpanID {
 	var id SpanID
+	if g.r == nil {
+		for id.IsZero() {
+			binary.LittleEndian.PutUint64(id[0:8], rand.Uint64())
+		}
+		return id
+	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	for id.IsZero() {

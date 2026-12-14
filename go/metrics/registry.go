@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -260,13 +261,17 @@ func cut(v string) string {
 	return v
 }
 
-// seriesKey encodes values so that different combinations never share a key.
-func seriesKey(values []string) string {
-	var b strings.Builder
-	for _, v := range values {
-		fmt.Fprintf(&b, "%d:%s,", len(v), v)
+// appendSeriesKey encodes values into buf so that different combinations never share a key,
+// avoiding fmt.Fprintf and heap allocation on the hot lookup path.
+func appendSeriesKey(buf []byte, values []string) []byte {
+	for _, raw := range values {
+		v := cut(raw)
+		buf = strconv.AppendInt(buf, int64(len(v)), 10)
+		buf = append(buf, ':')
+		buf = append(buf, v...)
+		buf = append(buf, ',')
 	}
-	return b.String()
+	return buf
 }
 
 func (r *registry) snapshot() Snapshot {
@@ -316,17 +321,19 @@ func (f *family[S]) series(values []string) S {
 	if !f.reg.recording {
 		return none
 	}
-	cleaned := make([]string, len(values))
-	for i, v := range values {
-		cleaned[i] = cut(v)
-	}
-	key := seriesKey(cleaned)
+	var keyStack [256]byte
+	keyBytes := appendSeriesKey(keyStack[:0], values)
 	f.mu.RLock()
-	e := f.series_[key]
+	e := f.series_[string(keyBytes)]
 	f.mu.RUnlock()
 	if e != nil {
 		return e.cell
 	}
+	cleaned := make([]string, len(values))
+	for i, v := range values {
+		cleaned[i] = cut(v)
+	}
+	key := string(keyBytes)
 	f.mu.Lock()
 	e = f.series_[key]
 	if e == nil && len(f.series_) < f.reg.maxSeries {

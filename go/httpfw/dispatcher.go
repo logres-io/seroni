@@ -29,27 +29,53 @@ const (
 
 var validCorrelation = regexp.MustCompile(`^[A-Za-z0-9._-]{1,100}$`)
 
+type bypassKey struct {
+	method string
+	path   string
+}
+
 // Dispatcher runs a request through the full pipeline: correlation id, error mapping, access log,
 // global middleware, routing, context resolution, route middleware, handler. It is an
 // http.Handler; the server and httptest both call it.
 type Dispatcher struct {
 	router *router
 	global []Middleware
-	bypass map[string]bool // "METHOD /path" of the server's own routes: no global middleware
+	bypass map[bypassKey]bool // server's own routes: no global middleware
 	spa    *spa.Handler
 	lines  []string
 	opts   options
 	// operations finds the compiled route of a typed operation, for CallOperation.
 	operations map[*opDesc]*compiled
 
+	pipeline       HandlerFunc // pre-compiled normal pipeline (built once in Compile)
+	bypassPipeline HandlerFunc // pre-compiled server-own pipeline (built once in Compile)
+
 	requests  *metrics.Counter
 	durations *metrics.Timer
+}
+
+func (d *Dispatcher) buildPipelines() {
+	wrap := func(base HandlerFunc) HandlerFunc {
+		p := base
+		if d.opts.cors != nil {
+			p = d.opts.cors.step(p)
+		}
+		p = d.accessLog(p)
+		p = d.errorMapping(p)
+		return p
+	}
+	normal := HandlerFunc(d.route)
+	for _, mw := range slices.Backward(d.global) {
+		normal = mw(normal)
+	}
+	d.pipeline = wrap(normal)
+	d.bypassPipeline = wrap(d.route)
 }
 
 // ServeHTTP implements http.Handler.
 func (d *Dispatcher) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	st := &reqState{correlation: correlationOf(r), maxBody: d.opts.maxBody, logger: d.opts.logger, draining: d.opts.drain, dispatcher: d}
-	bypass := d.bypass[r.Method+" "+r.URL.Path]
+	bypass := len(d.bypass) > 0 && d.bypass[bypassKey{method: r.Method, path: r.URL.Path}]
 	ctx := r.Context()
 	if !bypass {
 		caller, _ := trace.Extract(r.Header)
@@ -58,7 +84,7 @@ func (d *Dispatcher) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			origin = trace.LinkedTo(caller, false) // a delivery long after its row was written: a new trace that links back
 		}
 		var span *trace.Span
-		ctx, span = d.opts.tracer.Root(ctx, trace.Server, r.Method+" "+unmatched, origin)
+		ctx, span = d.opts.tracer.Root(ctx, trace.Server, unmatched, origin)
 		st.span, st.sampled = span, caller.Sampled
 	}
 	r = r.WithContext(context.WithValue(ctx, stateKey{}, st))
@@ -70,18 +96,11 @@ func (d *Dispatcher) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.Set("X-Content-Type-Options", "nosniff")
 	rec := &recorder{ResponseWriter: w, head: r.Method == http.MethodHead}
 
-	pipeline := d.route
-	if !bypass {
-		for _, mw := range slices.Backward(d.global) {
-			pipeline = mw(pipeline)
-		}
+	if bypass {
+		_ = d.bypassPipeline(rec, r)
+	} else {
+		_ = d.pipeline(rec, r)
 	}
-	if d.opts.cors != nil {
-		pipeline = d.opts.cors.step(pipeline)
-	}
-	pipeline = d.accessLog(pipeline)
-	pipeline = d.errorMapping(pipeline)
-	_ = pipeline(rec, r)
 	d.endSpan(st, rec, r)
 }
 
@@ -92,19 +111,21 @@ func (d *Dispatcher) endSpan(st *reqState, rec *recorder, r *http.Request) {
 	if st.span == nil {
 		return
 	}
-	status := http.StatusOK
-	if rec.wrote {
-		status = rec.status
-	}
-	route := st.route
-	if route == "" {
-		route = unmatched
-	}
-	st.span.SetName(r.Method + " " + route)
-	st.span.SetAttr(trace.String("http.request.method", r.Method), trace.String("http.route", route),
-		trace.Int("http.response.status_code", int64(status)))
-	if status >= http.StatusInternalServerError {
-		st.span.FailWith("answered "+strconv.Itoa(status), nil)
+	if st.span.Recording() {
+		status := http.StatusOK
+		if rec.wrote {
+			status = rec.status
+		}
+		route := st.route
+		if route == "" {
+			route = unmatched
+		}
+		st.span.SetName(r.Method + " " + route)
+		st.span.SetAttr(trace.String("http.request.method", r.Method), trace.String("http.route", route),
+			trace.Int("http.response.status_code", int64(status)))
+		if status >= http.StatusInternalServerError {
+			st.span.FailWith("answered "+statusString(status), nil)
+		}
 	}
 	st.span.End()
 }
@@ -119,12 +140,51 @@ func TrustCaller(r *http.Request) {
 }
 
 func correlationOf(r *http.Request) fw.CorrelationID {
-	if v := r.Header.Get(correlationHeader); validCorrelation.MatchString(v) {
+	if v := r.Header.Get(correlationHeader); v != "" && validCorrelation.MatchString(v) {
 		if id, err := fw.ParseCorrelationID(v); err == nil {
 			return id
 		}
 	}
 	return fw.NewCorrelationID()
+}
+
+func statusString(code int) string {
+	switch code {
+	case 200:
+		return "200"
+	case 201:
+		return "201"
+	case 204:
+		return "204"
+	case 302:
+		return "302"
+	case 304:
+		return "304"
+	case 400:
+		return "400"
+	case 401:
+		return "401"
+	case 403:
+		return "403"
+	case 404:
+		return "404"
+	case 405:
+		return "405"
+	case 409:
+		return "409"
+	case 422:
+		return "422"
+	case 429:
+		return "429"
+	case 500:
+		return "500"
+	case 502:
+		return "502"
+	case 503:
+		return "503"
+	default:
+		return strconv.Itoa(code)
+	}
 }
 
 // recorder remembers the status written, and drops the body of a HEAD request (the headers, among
@@ -276,13 +336,15 @@ func (d *Dispatcher) accessLog(next HandlerFunc) HandlerFunc {
 			route = unmatched
 		}
 		if d.requests != nil {
-			d.requests.With(r.Method, route, strconv.Itoa(status)).Inc()
+			d.requests.With(r.Method, route, statusString(status)).Inc()
 			d.durations.With(r.Method, route).Record(took)
 		}
-		d.opts.logger.InfoContext(r.Context(), "request", append([]any{
-			slog.String("method", r.Method), slog.String("route", route),
-			slog.Int("status", status), slog.Int64("took_ms", took.Milliseconds()), slog.String("cid", st.correlation.String()),
-		}, outcome(r, err)...)...)
+		if d.opts.logger.Enabled(r.Context(), slog.LevelInfo) {
+			d.opts.logger.InfoContext(r.Context(), "request", append([]any{
+				slog.String("method", r.Method), slog.String("route", route),
+				slog.Int("status", status), slog.Int64("took_ms", took.Milliseconds()), slog.String("cid", st.correlation.String()),
+			}, outcome(r, err)...)...)
+		}
 		return err
 	}
 }
@@ -319,6 +381,35 @@ func rawPath(r *http.Request) string {
 	return target
 }
 
+// splitPathSegments splits path[1:] on '/' into stack-backed buf, percent-decoding only segments
+// containing '%'. Avoids the two heap slice allocations of strings.Split + make([]string).
+func splitPathSegments(rest string, buf []string) ([]string, bool) {
+	segs := buf[:0]
+	hasPct := strings.IndexByte(rest, '%') >= 0
+	for {
+		idx := strings.IndexByte(rest, '/')
+		var raw string
+		if idx < 0 {
+			raw = rest
+		} else {
+			raw = rest[:idx]
+		}
+		if hasPct && strings.IndexByte(raw, '%') >= 0 {
+			dec, ok := decodeSegment(raw, false)
+			if !ok {
+				return nil, false
+			}
+			segs = append(segs, dec)
+		} else {
+			segs = append(segs, raw)
+		}
+		if idx < 0 {
+			return segs, true
+		}
+		rest = rest[idx+1:]
+	}
+}
+
 // route is the innermost framework step: match the path, then answer 404/405/OPTIONS/SPA or run
 // the route.
 func (d *Dispatcher) route(w http.ResponseWriter, r *http.Request) error {
@@ -327,18 +418,15 @@ func (d *Dispatcher) route(w http.ResponseWriter, r *http.Request) error {
 	if !strings.HasPrefix(path, "/") {
 		return NewError(http.StatusNotFound, "NOT_FOUND", "no route for this path")
 	}
-	parts := strings.Split(path[1:], "/")
-	segments := make([]string, len(parts))
-	for i, raw := range parts {
-		seg, ok := decodeSegment(raw, false)
-		if !ok {
-			return NewError(http.StatusBadRequest, "VALIDATION", "request is invalid",
-				Detail{"path", "INVALID_ENCODING: contains an invalid percent-escape"})
-		}
-		segments[i] = seg
+	var segBuf [8]string
+	segments, ok := splitPathSegments(path[1:], segBuf[:0])
+	if !ok {
+		return NewError(http.StatusBadRequest, "VALIDATION", "request is invalid",
+			Detail{"path", "INVALID_ENCODING: contains an invalid percent-escape"})
 	}
 	method := r.Method
-	m := d.router.match(method, segments)
+	var paramBuf [8]string
+	m := d.router.match(method, segments, paramBuf[:0])
 	if m.kind == found {
 		st.maxBody = m.route.maxBody // the route's own limit (MaxBody), checked below and while reading
 	}
@@ -363,8 +451,8 @@ func (d *Dispatcher) route(w http.ResponseWriter, r *http.Request) error {
 		st.route = route.pattern.text
 		st.acceptForms = route.acceptForms
 		st.openToHeld = route.openToHeld
-		for name, v := range m.params {
-			r.SetPathValue(name, v)
+		for i, name := range route.pattern.params {
+			r.SetPathValue(name, m.paramValues[i])
 		}
 		if route.requiresContext {
 			cx, err := d.resolve(r, route)
