@@ -817,7 +817,7 @@ dependencies = [
 
 [[package]]
 name = "cargo-tarva"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "serde",
  "sqlx",
@@ -2108,7 +2108,7 @@ dependencies = [
 
 [[package]]
 name = "locks-demo"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "tarva-core",
  "tarva-db",
@@ -2355,7 +2355,7 @@ checksum = "7c87def4c32ab89d880effc9e097653c8da5d6ef28e6b539d313baaacfbafcbe"
 
 [[package]]
 name = "orders-demo"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -3727,7 +3727,7 @@ dependencies = [
 
 [[package]]
 name = "tarva-admin"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "axum",
  "http",
@@ -3744,7 +3744,7 @@ dependencies = [
 
 [[package]]
 name = "tarva-auth"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -3780,7 +3780,7 @@ dependencies = [
 
 [[package]]
 name = "tarva-client-lifecycle"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "axum",
  "bytes",
@@ -3818,7 +3818,7 @@ dependencies = [
 
 [[package]]
 name = "tarva-client-settings"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "regex",
  "serde",
@@ -3832,7 +3832,7 @@ dependencies = [
 
 [[package]]
 name = "tarva-conformance"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "axum",
  "bytes",
@@ -3879,7 +3879,7 @@ dependencies = [
 
 [[package]]
 name = "tarva-core"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "futures",
  "indexmap 2.14.2",
@@ -3902,7 +3902,7 @@ dependencies = [
 
 [[package]]
 name = "tarva-db"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "hex",
  "jiff 1.0.1",
@@ -3917,7 +3917,7 @@ dependencies = [
 
 [[package]]
 name = "tarva-doclinks"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -3951,7 +3951,7 @@ dependencies = [
 
 [[package]]
 name = "tarva-flags"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "jiff 1.0.1",
  "redis",
@@ -3968,7 +3968,7 @@ dependencies = [
 
 [[package]]
 name = "tarva-http"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -4005,7 +4005,7 @@ dependencies = [
 
 [[package]]
 name = "tarva-httpclient"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -4026,7 +4026,7 @@ dependencies = [
 
 [[package]]
 name = "tarva-i18n"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "http",
  "serde",
@@ -4036,7 +4036,7 @@ dependencies = [
 
 [[package]]
 name = "tarva-locks"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "futures",
  "hex",
@@ -4057,7 +4057,7 @@ dependencies = [
 
 [[package]]
 name = "tarva-logres"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -4096,7 +4096,7 @@ dependencies = [
 
 [[package]]
 name = "tarva-longrun"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "axum",
  "futures",
@@ -4127,7 +4127,7 @@ dependencies = [
 
 [[package]]
 name = "tarva-mail"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "base64 0.22.1",
  "http",
@@ -4152,7 +4152,7 @@ dependencies = [
 
 [[package]]
 name = "tarva-mcp"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -4175,7 +4175,7 @@ dependencies = [
 
 [[package]]
 name = "tarva-measure"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "jiff 1.0.1",
  "num-bigint",
@@ -4188,7 +4188,7 @@ dependencies = [
 
 [[package]]
 name = "tarva-metering"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "axum",
  "http",
@@ -4213,7 +4213,7 @@ dependencies = [
 
 [[package]]
 name = "tarva-objectstore"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "aws-config",
  "aws-sdk-s3",
@@ -4245,7 +4245,7 @@ dependencies = [
 
 [[package]]
 name = "tarva-openapi-derive"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -4254,7 +4254,7 @@ dependencies = [
 
 [[package]]
 name = "tarva-partitions"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "jiff 1.0.1",
  "regex",
@@ -4268,7 +4268,7 @@ dependencies = [
 
 [[package]]
 name = "tarva-process"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -4277,7 +4277,7 @@ dependencies = [
 
 [[package]]
 name = "tarva-protect"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "base64 0.22.1",
  "hex",
@@ -4299,7 +4299,7 @@ dependencies = [
 
 [[package]]
 name = "tarva-push"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -4329,7 +4329,7 @@ dependencies = [
 
 [[package]]
 name = "tarva-ratelimit"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "hex",
  "http",
@@ -4345,7 +4345,7 @@ dependencies = [
 
 [[package]]
 name = "tarva-redis"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "redis",
  "tarva-core",
@@ -4357,7 +4357,7 @@ dependencies = [
 
 [[package]]
 name = "tarva-secrets"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "jiff 1.0.1",
  "lru",
@@ -4372,7 +4372,7 @@ dependencies = [
 
 [[package]]
 name = "tarva-test"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "rand 0.9.5",
  "redis",
@@ -4384,7 +4384,7 @@ dependencies = [
 
 [[package]]
 name = "tarva-trace"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "axum",
  "http",
@@ -4404,7 +4404,7 @@ dependencies = [
 
 [[package]]
 name = "tarva-ui"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -4433,7 +4433,7 @@ dependencies = [
 
 [[package]]
 name = "tarva-usecase"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "futures",
  "jiff 1.0.1",
@@ -4452,7 +4452,7 @@ dependencies = [
 
 [[package]]
 name = "tarva-workflow"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "jiff 1.0.1",
  "regex",
