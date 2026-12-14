@@ -64,6 +64,8 @@ public final class Http {
     d.declare(HttpSettings.PORT);
     d.declare(HttpSettings.MAX_BODY_BYTES);
     d.declare(HttpSettings.MAX_CONNECTIONS);
+    d.declare(HttpSettings.EVENT_LOOPS);
+    d.declare(HttpSettings.IO_TRANSPORT);
     d.declare(HttpSettings.REQUEST_TIMEOUT);
     d.declare(HttpSettings.SHUTDOWN_GRACE);
     d.declare(HttpSettings.METRICS_ENABLED);
@@ -103,6 +105,20 @@ public final class Http {
           Problem.of(
               ID, HttpSettings.MAX_CONNECTIONS.key(), "http.max-connections must not be negative"));
     }
+    int eventLoops = config.get(HttpSettings.EVENT_LOOPS);
+    if (eventLoops < 0 || eventLoops > 64) {
+      problems.add(
+          Problem.of(
+              ID, HttpSettings.EVENT_LOOPS.key(), "http.event-loops must be between 0 and 64"));
+    }
+    String ioTransport = config.get(HttpSettings.IO_TRANSPORT).trim().toLowerCase(Locale.ROOT);
+    if (!ioTransport.equals("nio") && !ioTransport.equals("epoll") && !ioTransport.equals("io_uring")) {
+      problems.add(
+          Problem.of(
+              ID,
+              HttpSettings.IO_TRANSPORT.key(),
+              "http.io-transport must be nio, epoll, or io_uring"));
+    }
     if (!problems.isEmpty()) {
       throw new StartupException(problems);
     }
@@ -119,7 +135,9 @@ public final class Http {
             maxConns,
             config.get(HttpSettings.REQUEST_TIMEOUT),
             config.find(HttpSettings.SHUTDOWN_GRACE).orElse(null),
-            boot.monotonicClock());
+            boot.monotonicClock(),
+            eventLoops,
+            ioTransport);
 
     Routes own = routes.forServer(ID);
     routes.unavailability(boot.unavailability());

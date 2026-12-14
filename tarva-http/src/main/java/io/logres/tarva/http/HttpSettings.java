@@ -47,6 +47,19 @@ public final class HttpSettings {
           .describedAs(
               "Maximum concurrent TCP connections accepted by the HTTP server; 0 means unlimited.");
 
+  /** {@code http.event-loops}: Netty event loop count (0 = auto: 2 on >=4 CPUs, 1 below). */
+  public static final Setting<Integer> EVENT_LOOPS =
+      Setting.integer("http.event-loops")
+          .withDefault(0)
+          .describedAs(
+              "Number of Netty I/O event loops; 0 picks 2 on machines with 4 or more CPUs and 1 below.");
+
+  /** {@code http.io-transport}: Netty transport ({@code nio}, {@code epoll}, or {@code io_uring}). */
+  public static final Setting<String> IO_TRANSPORT =
+      Setting.string("http.io-transport")
+          .withDefault("nio")
+          .describedAs("Netty I/O transport: nio (default), epoll, or io_uring (Linux).");
+
   /** {@code http.request-timeout}: idle timeout for reads. */
   public static final Setting<Duration> REQUEST_TIMEOUT =
       Setting.duration("http.request-timeout")

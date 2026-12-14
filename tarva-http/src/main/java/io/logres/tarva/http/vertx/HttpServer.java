@@ -7,17 +7,22 @@ import io.logres.tarva.http.Method;
 import io.logres.tarva.http.RawRequest;
 import io.logres.tarva.http.Request;
 import io.logres.tarva.http.Response;
+import io.netty.buffer.Unpooled;
 import io.vertx.core.Context;
 import io.vertx.core.Future;
 import io.vertx.core.Vertx;
 import io.vertx.core.VertxOptions;
 import io.vertx.core.buffer.Buffer;
+import io.vertx.core.file.FileSystemOptions;
 import io.vertx.core.http.HttpServerOptions;
 import io.vertx.core.http.HttpServerRequest;
 import io.vertx.core.http.HttpServerResponse;
 import io.vertx.core.http.HttpVersion;
+import io.vertx.core.internal.VertxInternal;
+import io.vertx.core.internal.buffer.BufferInternal;
 import io.vertx.core.net.SocketAddress;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -71,6 +76,8 @@ public final class HttpServer implements io.logres.tarva.http.HttpServer {
   private final @Nullable Duration configuredGrace;
   private Duration shutdownGrace = Duration.ZERO;
   private final MonotonicClock clock;
+  private final int configuredEventLoops;
+  private final String ioTransport;
 
   private final AtomicBoolean draining = new AtomicBoolean();
   private final AtomicInteger activeConnections = new AtomicInteger();
@@ -79,6 +86,7 @@ public final class HttpServer implements io.logres.tarva.http.HttpServer {
 
   private volatile @Nullable Vertx vertx;
   private volatile io.vertx.core.http.@Nullable HttpServer server;
+  private final List<io.vertx.core.http.HttpServer> extraServers = new ArrayList<>();
   private volatile @Nullable ExecutorService executor;
   private volatile int boundPort = -1;
 
@@ -89,7 +97,7 @@ public final class HttpServer implements io.logres.tarva.http.HttpServer {
       Duration requestTimeout,
       @Nullable Duration shutdownGrace,
       MonotonicClock clock) {
-    this(host, port, maxBodyBytes, 0, requestTimeout, shutdownGrace, clock);
+    this(host, port, maxBodyBytes, 0, requestTimeout, shutdownGrace, clock, 0, "nio");
   }
 
   public HttpServer(
@@ -100,6 +108,19 @@ public final class HttpServer implements io.logres.tarva.http.HttpServer {
       Duration requestTimeout,
       @Nullable Duration shutdownGrace,
       MonotonicClock clock) {
+    this(host, port, maxBodyBytes, maxConnections, requestTimeout, shutdownGrace, clock, 0, "nio");
+  }
+
+  public HttpServer(
+      String host,
+      int port,
+      long maxBodyBytes,
+      int maxConnections,
+      Duration requestTimeout,
+      @Nullable Duration shutdownGrace,
+      MonotonicClock clock,
+      int eventLoops,
+      String ioTransport) {
     this.host = host;
     this.requestedPort = port;
     this.maxBodyBytes = maxBodyBytes;
@@ -107,6 +128,8 @@ public final class HttpServer implements io.logres.tarva.http.HttpServer {
     this.requestTimeout = requestTimeout;
     this.configuredGrace = shutdownGrace;
     this.clock = clock;
+    this.configuredEventLoops = eventLoops;
+    this.ioTransport = ioTransport;
   }
 
   /**
@@ -161,7 +184,23 @@ public final class HttpServer implements io.logres.tarva.http.HttpServer {
   public void start(Dispatcher dispatcher, Duration defaultGrace) {
     Duration configured = configuredGrace;
     this.shutdownGrace = configured != null ? configured : defaultGrace;
-    Vertx v = Vertx.vertx(new VertxOptions().setEventLoopPoolSize(1));
+    int loops =
+        requestedPort == 0
+            ? 1
+            : (configuredEventLoops > 0
+                ? configuredEventLoops
+                : (Runtime.getRuntime().availableProcessors() >= 4 ? 2 : 1));
+    Vertx v =
+        IoTransport.vertx(
+            new VertxOptions()
+                .setEventLoopPoolSize(loops)
+                .setWorkerPoolSize(1)
+                .setInternalBlockingPoolSize(1)
+                .setFileSystemOptions(
+                    new FileSystemOptions()
+                        .setFileCachingEnabled(false)
+                        .setClassPathResolvingEnabled(false)),
+            ioTransport);
     ExecutorService exec =
         Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("http-request-", 0).factory());
     int idleMillis = (int) Math.min(Integer.MAX_VALUE, Math.max(1L, requestTimeout.toMillis()));
@@ -170,9 +209,59 @@ public final class HttpServer implements io.logres.tarva.http.HttpServer {
             .setHost(host)
             .setPort(requestedPort)
             .setHttp2ClearTextEnabled(false)
+            .setCompressionSupported(false)
             .setMaxHeaderSize(MAX_REQUEST_HEADER_BYTES)
             .setIdleTimeout(idleMillis)
             .setIdleTimeoutUnit(TimeUnit.MILLISECONDS);
+    io.vertx.core.http.HttpServer s = createServer(v, options, dispatcher, exec);
+    try {
+      s.listen().toCompletionStage().toCompletableFuture().get(30, TimeUnit.SECONDS);
+      if (loops > 1) {
+        for (int i = 1; i < loops; i++) {
+          io.vertx.core.http.HttpServer extra =
+              createServer(v, new HttpServerOptions(options), dispatcher, exec);
+          CompletableFuture<Void> listening = new CompletableFuture<>();
+          ((VertxInternal) v)
+              .createEventLoopContext()
+              .runOnContext(
+                  ignored ->
+                      extra
+                          .listen()
+                          .onSuccess(listened -> listening.complete(null))
+                          .onFailure(listening::completeExceptionally));
+          listening.get(30, TimeUnit.SECONDS);
+          extraServers.add(extra);
+        }
+      }
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      extraServers.clear();
+      exec.shutdown();
+      closeQuietly(v);
+      throw new IllegalStateException(
+          "cannot listen on " + host + ":" + requestedPort + ": interrupted", e);
+    } catch (ExecutionException | TimeoutException e) {
+      extraServers.clear();
+      exec.shutdown();
+      closeQuietly(v);
+      Throwable cause = e instanceof ExecutionException && e.getCause() != null ? e.getCause() : e;
+      throw new IllegalStateException(
+          "cannot listen on " + host + ":" + requestedPort + ": " + rootMessage(cause), cause);
+    }
+    this.vertx = v;
+    this.server = s;
+    this.executor = exec;
+    this.boundPort = s.actualPort();
+    LOG.info(
+        "HTTP server listening on {}:{} (event_loops={}, transport={})",
+        host,
+        this.boundPort,
+        loops,
+        ioTransport);
+  }
+
+  private io.vertx.core.http.HttpServer createServer(
+      Vertx v, HttpServerOptions options, Dispatcher dispatcher, ExecutorService exec) {
     io.vertx.core.http.HttpServer s = v.createHttpServer(options);
     if (maxConnections > 0) {
       s.connectionHandler(
@@ -187,26 +276,7 @@ public final class HttpServer implements io.logres.tarva.http.HttpServer {
     }
     s.invalidRequestHandler(HttpServer::handleInvalidRequest);
     s.requestHandler(req -> handleRequest(req, dispatcher, v, exec));
-    try {
-      s.listen().toCompletionStage().toCompletableFuture().get(30, TimeUnit.SECONDS);
-    } catch (InterruptedException e) {
-      Thread.currentThread().interrupt();
-      exec.shutdown();
-      closeQuietly(v);
-      throw new IllegalStateException(
-          "cannot listen on " + host + ":" + requestedPort + ": interrupted", e);
-    } catch (ExecutionException | TimeoutException e) {
-      exec.shutdown();
-      closeQuietly(v);
-      Throwable cause = e instanceof ExecutionException && e.getCause() != null ? e.getCause() : e;
-      throw new IllegalStateException(
-          "cannot listen on " + host + ":" + requestedPort + ": " + rootMessage(cause), cause);
-    }
-    this.vertx = v;
-    this.server = s;
-    this.executor = exec;
-    this.boundPort = s.actualPort();
-    LOG.info("HTTP server listening on {}:{}", host, this.boundPort);
+    return s;
   }
 
   /** Stops accepting, lets in-flight requests finish up to the grace period, then stops. */
@@ -220,7 +290,12 @@ public final class HttpServer implements io.logres.tarva.http.HttpServer {
     if (s == null || v == null) {
       return;
     }
-    Future<Void> shutdownFuture = s.shutdown(shutdownGrace);
+    List<Future<Void>> shutdownFutures = new ArrayList<>(1 + extraServers.size());
+    shutdownFutures.add(s.shutdown(shutdownGrace));
+    for (io.vertx.core.http.HttpServer extra : extraServers) {
+      shutdownFutures.add(extra.shutdown(shutdownGrace));
+    }
+    extraServers.clear();
     long deadline = clock.nanos() + shutdownGrace.toNanos();
     while (!inFlight.isEmpty() && clock.nanos() < deadline) {
       LockSupport.parkNanos(5_000_000L);
@@ -235,7 +310,7 @@ public final class HttpServer implements io.logres.tarva.http.HttpServer {
       }
     }
     try {
-      shutdownFuture.toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
+      Future.all(shutdownFutures).toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
     } catch (ExecutionException | TimeoutException e) {
@@ -299,8 +374,15 @@ public final class HttpServer implements io.logres.tarva.http.HttpServer {
       return;
     }
     Context requestContext = v.getOrCreateContext();
-    VertxBodyInputStream body = VertxBodyInputStream.attach(requestContext, request);
     String methodName = request.method().name();
+    long contentLength = parseContentLength(request.getHeader("Content-Length"));
+    boolean bodyless =
+        ("GET".equals(methodName) || "HEAD".equals(methodName))
+            && contentLength <= 0
+            && request.getHeader("Transfer-Encoding") == null;
+    @Nullable VertxBodyInputStream vertxBody =
+        bodyless ? null : VertxBodyInputStream.attach(requestContext, request);
+    InputStream body = vertxBody != null ? vertxBody : InputStream.nullInputStream();
     String uri = request.uri();
     String rawPath;
     @Nullable String rawQuery;
@@ -314,9 +396,20 @@ public final class HttpServer implements io.logres.tarva.http.HttpServer {
     }
     Map<String, List<String>> headers = new LinkedHashMap<>();
     for (Map.Entry<String, String> entry : request.headers()) {
-      headers.computeIfAbsent(entry.getKey(), k -> new ArrayList<>()).add(entry.getValue());
+      String k = entry.getKey();
+      String val = entry.getValue();
+      List<String> existing = headers.get(k);
+      if (existing == null) {
+        headers.put(k, List.of(val));
+      } else if (existing.size() == 1) {
+        List<String> multi = new ArrayList<>(2);
+        multi.add(existing.getFirst());
+        multi.add(val);
+        headers.put(k, multi);
+      } else {
+        existing.add(val);
+      }
     }
-    long contentLength = parseContentLength(request.getHeader("Content-Length"));
     String protocol = protocolString(request.version());
     @Nullable String remoteAddress = remoteAddress(request);
 
@@ -350,13 +443,15 @@ public final class HttpServer implements io.logres.tarva.http.HttpServer {
                         .putHeader("Content-Type", "application/json")
                         .putHeader("X-Content-Type-Options", "nosniff")
                         .putHeader("Content-Length", Integer.toString(err.length))
-                        .end(Buffer.buffer(err));
+                        .end(BufferInternal.buffer(Unpooled.wrappedBuffer(err)));
                   } else {
                     request.connection().close();
                   }
                 });
           } finally {
-            body.close();
+            if (vertxBody != null) {
+              vertxBody.close();
+            }
             inFlight.remove(self);
             Thread.interrupted();
           }
@@ -369,7 +464,7 @@ public final class HttpServer implements io.logres.tarva.http.HttpServer {
       String rawPath,
       @Nullable String rawQuery,
       Map<String, List<String>> headers,
-      VertxBodyInputStream body,
+      InputStream body,
       long contentLength,
       String protocol,
       @Nullable String remoteAddress) {
@@ -411,35 +506,36 @@ public final class HttpServer implements io.logres.tarva.http.HttpServer {
       case Response.Body.Empty e -> {
         boolean setZeroLength =
             out.status() != 204 && out.status() != 304 && out.header("Content-Length") == null;
-        awaitOnLoop(
-            requestContext,
-            () -> {
+        requestContext.runOnContext(
+            ignored -> {
               if (resp.ended() || resp.closed()) {
-                return Future.succeededFuture();
+                return;
               }
               applyHead(out, resp);
               if (setZeroLength) {
                 resp.putHeader("Content-Length", "0");
               }
-              return resp.end();
-            },
-            request,
-            closeConnection);
+              Future<Void> done = resp.end();
+              if (closeConnection) {
+                closeAfter(done, request, requestContext);
+              }
+            });
       }
       case Response.Body.Bytes b -> {
         byte[] content = b.content();
-        awaitOnLoop(
-            requestContext,
-            () -> {
+        requestContext.runOnContext(
+            ignored -> {
               if (resp.ended() || resp.closed()) {
-                return Future.succeededFuture();
+                return;
               }
               applyHead(out, resp);
               resp.putHeader("Content-Length", Integer.toString(content.length));
-              return resp.end(Buffer.buffer(content));
-            },
-            request,
-            closeConnection);
+              Future<Void> done =
+                  resp.end(BufferInternal.buffer(Unpooled.wrappedBuffer(content)));
+              if (closeConnection) {
+                closeAfter(done, request, requestContext);
+              }
+            });
       }
       case Response.Body.Stream s -> {
         boolean hasLength = out.header("Content-Length") != null;
@@ -474,6 +570,18 @@ public final class HttpServer implements io.logres.tarva.http.HttpServer {
     for (Response.Header h : out.headers()) {
       resp.headers().add(h.name(), h.value());
     }
+  }
+
+  private static void closeAfter(
+      Future<Void> done, HttpServerRequest request, Context requestContext) {
+    done.onComplete(
+        ar -> {
+          if (request.isEnded()) {
+            request.connection().close();
+          } else {
+            requestContext.owner().setTimer(50, id -> request.connection().close());
+          }
+        });
   }
 
   private interface LoopAction {

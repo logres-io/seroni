@@ -163,20 +163,22 @@ final class FrameworkMiddleware {
         String method = request.method().name();
         requests.labels(method, route, Integer.toString(status)).inc();
         durations.labels(method, route).recordNanos(took);
-        LoggingEventBuilder line = ACCESS.atInfo();
-        if (errorCode != null) {
-          line = line.addKeyValue(ErrorLog.CODE, errorCode);
+        if (ACCESS.isInfoEnabled()) {
+          LoggingEventBuilder line = ACCESS.atInfo();
+          if (errorCode != null) {
+            line = line.addKeyValue(ErrorLog.CODE, errorCode);
+          }
+          if (errorOrigin != null) {
+            line = line.addKeyValue(ErrorLog.ORIGIN, errorOrigin);
+          }
+          line.log(
+              "{} {} {} {}ms cid={}",
+              request.method(),
+              route,
+              status,
+              took / 1_000_000,
+              request.correlationId());
         }
-        if (errorOrigin != null) {
-          line = line.addKeyValue(ErrorLog.ORIGIN, errorOrigin);
-        }
-        line.log(
-            "{} {} {} {}ms cid={}",
-            request.method(),
-            route,
-            status,
-            took / 1_000_000,
-            request.correlationId());
       }
     };
   }

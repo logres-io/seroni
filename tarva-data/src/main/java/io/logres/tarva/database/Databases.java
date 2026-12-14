@@ -145,6 +145,19 @@ public final class Databases implements AutoCloseable {
     // The driver's own limit for one attempt (pgjdbc "loginTimeout", seconds): without it a server
     // that accepts the connection and never answers holds the attempt for ever.
     hikari.addDataSourceProperty("loginTimeout", String.valueOf(loginTimeout.toSeconds()));
+    // Enable server-side prepared statements and statement caching on PostgreSQL so repeated
+    // queries skip parse/bind overhead (Seroni benchmark lesson).
+    if (url.startsWith("jdbc:postgresql:")) {
+      if (!url.contains("prepareThreshold=")) {
+        hikari.addDataSourceProperty("prepareThreshold", "1");
+      }
+      if (!url.contains("preparedStatementCacheQueries=")) {
+        hikari.addDataSourceProperty("preparedStatementCacheQueries", "256");
+      }
+      if (!url.contains("preparedStatementCacheSizeMiB=")) {
+        hikari.addDataSourceProperty("preparedStatementCacheSizeMiB", "5");
+      }
+    }
     // Fail in the check below, with the instance's name, rather than inside the pool constructor.
     hikari.setInitializationFailTimeout(-1);
 
