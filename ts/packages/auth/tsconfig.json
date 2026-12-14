@@ -1,0 +1,16 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist"
+  },
+  "references": [
+    { "path": "../core" },
+    { "path": "../db" },
+    { "path": "../redis" },
+    { "path": "../http" },
+    { "path": "../httpclient" },
+    { "path": "../ratelimit" }
+  ],
+  "include": ["src/**/*.ts"]
+}

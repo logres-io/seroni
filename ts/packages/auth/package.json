@@ -1,0 +1,24 @@
+{
+  "name": "@tarva/auth",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "@tarva/core": "workspace:*",
+    "@tarva/db": "workspace:*",
+    "@tarva/redis": "workspace:*",
+    "@tarva/http": "workspace:*",
+    "@tarva/httpclient": "workspace:*",
+    "@tarva/ratelimit": "workspace:*"
+  },
+  "devDependencies": {
+    "@tarva/runtime": "workspace:*",
+    "@tarva/testing": "workspace:*"
+  }
+}
