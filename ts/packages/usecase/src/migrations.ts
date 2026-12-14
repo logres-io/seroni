@@ -1,0 +1,80 @@
+import type { Migration, MigrationSet } from "@tarva/db";
+
+/**
+ * Exact shared SQL bytes matching `conformance/migrations/outbox.json` (SHA-256 verified).
+ */
+export const OUTBOX_V0001_SQL = `CREATE TABLE outbox_messages (
+    -- Columns required by the Java outbox-processor
+    id VARCHAR(26) PRIMARY KEY,
+    type VARCHAR(20) NOT NULL,
+    message_group VARCHAR(255),
+    payload TEXT NOT NULL,
+    status SMALLINT NOT NULL DEFAULT 0,
+    retry_count SMALLINT NOT NULL DEFAULT 0,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    error_message TEXT,
+
+    -- SDK-specific columns (ignored by the processor)
+    client_id VARCHAR(26),
+    payload_size INTEGER,
+    headers JSONB
+);
+
+-- Partial index for fetching pending items (matches processor expectation)
+CREATE INDEX idx_outbox_messages_pending
+    ON outbox_messages(status, message_group, created_at)
+    WHERE status = 0;
+
+-- Partial index for crash recovery (stuck in-progress items)
+CREATE INDEX idx_outbox_messages_stuck
+    ON outbox_messages(status, created_at)
+    WHERE status = 9;
+
+-- SDK-specific: polling by client
+CREATE INDEX idx_outbox_client_pending
+    ON outbox_messages(client_id, status, created_at);
+`;
+
+export const OUTBOX_V0002_SQL = `-- The SDK table holds client_id as VARCHAR(26), but a client id (a platform client
+-- identifier) may be up to 100 characters. Widening keeps V0001 byte-identical to the SDK file.
+ALTER TABLE outbox_messages ALTER COLUMN client_id TYPE VARCHAR(100);
+`;
+
+export const OUTBOX_V0003_SQL = `-- Partial indexes supporting OutboxWorker claim order, stuck-lease recovery,
+-- message_group in-flight checks, and retention pruning without full table scans.
+CREATE INDEX IF NOT EXISTS idx_outbox_messages_pending_order
+    ON outbox_messages(created_at, id)
+    WHERE status = 0;
+
+CREATE INDEX IF NOT EXISTS idx_outbox_messages_inflight_lease
+    ON outbox_messages(updated_at)
+    WHERE status = 9;
+
+CREATE INDEX IF NOT EXISTS idx_outbox_messages_inflight_group
+    ON outbox_messages(message_group)
+    WHERE status = 9 AND message_group IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_outbox_messages_handled_prune
+    ON outbox_messages(updated_at)
+    WHERE status = 1;
+`;
+
+export const OUTBOX_MIGRATIONS: readonly Migration[] = [
+  { version: 1, description: "create outbox messages", sql: OUTBOX_V0001_SQL },
+  { version: 2, description: "widen outbox client id", sql: OUTBOX_V0002_SQL },
+  { version: 3, description: "outbox worker indexes", sql: OUTBOX_V0003_SQL },
+];
+
+export const OUTBOX_MIGRATION_SET: MigrationSet = {
+  module: "outbox",
+  migrations: OUTBOX_MIGRATIONS,
+};
+
+/** Exact shared SQL bytes from `conformance/sql/outbox/insert.sql`. */
+export const OUTBOX_INSERT_SQL =
+  "INSERT INTO outbox_messages (\n" +
+  "  id, type, message_group, payload, status, created_at, updated_at,\n" +
+  "  client_id, payload_size, headers\n" +
+  ")\n" +
+  "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";

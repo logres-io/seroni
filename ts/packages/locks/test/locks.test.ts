@@ -1,0 +1,162 @@
+import assert from "node:assert/strict";
+import { after, before, describe, it } from "node:test";
+import { Background, HealthRegistry, LockKey, MemoryMetrics } from "@tarva/core";
+import { runMigrations } from "@tarva/db";
+import {
+  LOCKS_MIGRATION_SET,
+  LUA_LOCK_ACQUIRE,
+  LUA_LOCK_REFRESH,
+  LUA_LOCK_RELEASE,
+  SQL_LOCK_ACQUIRE,
+  SQL_LOCK_REFRESH,
+  SQL_LOCK_RELEASE,
+  buildLockContractCases,
+  databaseLockStore,
+  lockGate,
+  memoryLockStore,
+  redisLockStore,
+} from "@tarva/locks";
+import { createSqlClient } from "@tarva/runtime";
+import {
+  acquireTestPostgres,
+  acquireTestRedis,
+  createIsolatedDatabase,
+  readConformanceText,
+} from "@tarva/testing";
+
+let pgHandle: Awaited<ReturnType<typeof acquireTestPostgres>>;
+let redisHandle: Awaited<ReturnType<typeof acquireTestRedis>>;
+
+before(async () => {
+  [pgHandle, redisHandle] = await Promise.all([acquireTestPostgres(), acquireTestRedis()]);
+});
+
+after(() => {
+  pgHandle?.release();
+  redisHandle?.release();
+});
+
+describe("@tarva/locks shared SQL and Lua conformance", () => {
+  it("matches conformance/sql/locks/*.sql byte for byte", () => {
+    assert.equal(SQL_LOCK_ACQUIRE, readConformanceText("sql/locks/acquire.sql"));
+    assert.equal(SQL_LOCK_REFRESH, readConformanceText("sql/locks/refresh.sql"));
+    assert.equal(SQL_LOCK_RELEASE, readConformanceText("sql/locks/release.sql"));
+  });
+
+  it("matches conformance/lua/locks/*.lua byte for byte", () => {
+    assert.equal(LUA_LOCK_ACQUIRE, readConformanceText("lua/locks/acquire.lua"));
+    assert.equal(LUA_LOCK_REFRESH, readConformanceText("lua/locks/refresh.lua"));
+    assert.equal(LUA_LOCK_RELEASE, readConformanceText("lua/locks/release.lua"));
+  });
+});
+
+describe("@tarva/locks contract suite: memory driver", () => {
+  const cases = buildLockContractCases({
+    name: "memory",
+    async createStore() {
+      const mem = memoryLockStore();
+      return {
+        store: mem.store,
+        async expireLease(key) {
+          mem.expireNow(key.stored);
+        },
+        async advancePastLease(ms) {
+          await new Promise((r) => setTimeout(r, ms + 20));
+        },
+        async cleanup() {},
+      };
+    },
+  });
+  for (const c of cases) {
+    it(c.name, () => c.run());
+  }
+});
+
+describe("@tarva/locks contract suite: database driver (PostgreSQL 18)", () => {
+  const cases = buildLockContractCases({
+    name: "database",
+    async createStore() {
+      const iso = await createIsolatedDatabase(pgHandle.baseUrl, createSqlClient);
+      const mig = await runMigrations(iso.db, [LOCKS_MIGRATION_SET]);
+      assert.equal(mig.ok, true);
+      const store = databaseLockStore(iso.db);
+      return {
+        store,
+        async expireLease(key) {
+          await iso.db.execute(
+            "UPDATE fw_lock SET expires_at = clock_timestamp() - interval '1 second' WHERE lock_key = $1",
+            [key.stored],
+          );
+        },
+        async advancePastLease(ms) {
+          await new Promise((r) => setTimeout(r, ms + 30));
+        },
+        async cleanup() {
+          await iso.drop();
+        },
+      };
+    },
+  });
+  for (const c of cases) {
+    it(c.name, () => c.run());
+  }
+});
+
+describe("@tarva/locks contract suite: redis driver (RESP2 TCP)", () => {
+  let prefixSeq = 0;
+  const cases = buildLockContractCases({
+    name: "redis",
+    async createStore() {
+      const redis = redisHandle.connect();
+      const prefix = `fw:testlock:${Date.now()}:${++prefixSeq}:`;
+      const store = redisLockStore(redis, { prefix });
+      return {
+        store,
+        async expireLease(key) {
+          await redis.del(`${prefix}${key.stored}`);
+        },
+        async advancePastLease(ms) {
+          await new Promise((r) => setTimeout(r, ms + 30));
+        },
+        async cleanup() {
+          await redis.close();
+        },
+      };
+    },
+  });
+  for (const c of cases) {
+    it(c.name, () => c.run());
+  }
+});
+
+describe("@tarva/locks lockGate with Background loop", () => {
+  it("skips a gated loop when another replica holds the lock", async () => {
+    const mem = memoryLockStore();
+    const key = LockKey.service("leader-job");
+    const held = await mem.store.tryAcquire(key, 5000);
+    assert.equal(held.ok && held.value.kind, "acquired");
+
+    const health = new HealthRegistry();
+    const metrics = new MemoryMetrics();
+    const bg = new Background({ health, metrics });
+    let ran = 0;
+    bg.loop(
+      "leader-job",
+      { intervalMs: 15, gate: lockGate(mem.store, key, 1000) },
+      async () => {
+        ran++;
+      },
+    );
+    bg.startAll();
+    await new Promise((r) => setTimeout(r, 60));
+    assert.equal(ran, 0);
+
+    // Release -> loop starts executing
+    if (held.ok && held.value.kind === "acquired") {
+      await mem.store.release(held.value.lease);
+    }
+    await new Promise((r) => setTimeout(r, 60));
+    await bg.stopAll(1000);
+    assert.ok(ran >= 1);
+  });
+});
