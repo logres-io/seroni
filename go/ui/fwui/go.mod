@@ -5,8 +5,8 @@ go 1.27
 require (
 	github.com/a-h/templ v0.3.1118
 	github.com/andybalholm/brotli v1.3.0
-	tarva.logres.io/go v0.11.0
-	tarva.logres.io/go/ui v0.11.0
+	tarva.logres.io/go v0.14.0
+	tarva.logres.io/go/ui v0.12.0
 	golang.org/x/net v0.62.0
 )
 

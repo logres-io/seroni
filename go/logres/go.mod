@@ -3,7 +3,7 @@ module tarva.logres.io/go/logres
 go 1.27
 
 require (
-	tarva.logres.io/go v0.12.0
+	tarva.logres.io/go v0.14.0
 	github.com/flowcatalyst/go-sdk v0.13.0
 	github.com/jackc/pgx/v5 v5.13.0
 )
