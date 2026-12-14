@@ -27,10 +27,12 @@ database:
       migrate: true
 ```
 
-- Each instance is a HikariCP pool over the PostgreSQL JDBC driver. `password` is read as a
-  `Secret`.
+- Each instance is a virtual-thread connection pool (`VirtualConnectionPool`, zero platform threads,
+  O(1) `PoolStats`, LIFO idle stack, staggered `maxLifetime` rotation, optional `keepalive` and
+  `leak-detection`) over the PostgreSQL JDBC driver. `password` is read as a `Secret`.
 - `Databases` (the registry) gives `get(name)` and `defaultInstance()`; each instance exposes its
-  `javax.sql.DataSource` and a `ping()` used as its health check (`database:<name>`).
+  `javax.sql.DataSource`, `poolStats()`, and a `ping()` used as its health check
+  (`database:<name>`).
 - Start-up opens one connection per instance and fails, naming the instance and the cause, if it
   cannot. Pools are closed at shutdown.
 
@@ -48,8 +50,8 @@ attempt (TCP connect, TLS, authentication), passed to the PostgreSQL JDBC driver
   (config-and-code contract, section 3.2).
 - Why 10 s: twice the default `connect-timeout` (5 s), so on a normal failure the caller's timeout
   speaks first and the login timeout only bounds what is left behind; it equals the PostgreSQL
-  driver's own default TCP connect limit. The 250 ms floor of `connect-timeout` is HikariCP's; the
-  driver cannot express less than 1 s, hence the different floor.
+  driver's own default TCP connect limit. The 250 ms floor of `connect-timeout` avoids accidental
+  sub-quarter-second timeouts; the driver cannot express less than 1 s, hence the different floor.
 - A start-up that fails on a timeout says so: `cannot connect to database instance '<name>': ...
   (limits: pool.connect-timeout ..., pool.login-timeout ...; the database is not answering, ...)`.
 - Java only. The Go and Rust database modules do not read the key, and need not (owner ruling 2026-10-17: no parity; recorded only).

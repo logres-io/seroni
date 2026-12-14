@@ -1,7 +1,5 @@
 package io.logres.tarva.database;
 
-import com.zaxxer.hikari.HikariDataSource;
-import com.zaxxer.hikari.HikariPoolMXBean;
 import io.logres.tarva.core.MonotonicClock;
 import io.logres.tarva.metrics.Counter;
 import io.logres.tarva.metrics.Gauge;
@@ -49,7 +47,7 @@ final class StatementTracer {
   private final String database;
   private final MonotonicClock clock;
   private final boolean spans;
-  private final HikariDataSource pool;
+  private final @Nullable VirtualConnectionPool pool;
 
   private final Timer durations; // {database, query}
   private final Counter failures; // {database, query}
@@ -79,7 +77,7 @@ final class StatementTracer {
       boolean spans,
       Metrics metrics,
       MonotonicClock clock,
-      HikariDataSource pool) {
+      @Nullable VirtualConnectionPool pool) {
     this.database = database;
     this.clock = clock;
     this.spans = spans;
@@ -297,17 +295,14 @@ final class StatementTracer {
     observe();
   }
 
-  /** Reads the pool's connections by state: after a connection was taken and after one went back. */
+  /** Reads the pool's connections by state in O(1): after a connection was taken and after one went back. */
   void observe() {
-    try {
-      HikariPoolMXBean live = pool.getHikariPoolMXBean();
-      if (live != null) {
-        idle.set(live.getIdleConnections());
-        inUse.set(live.getActiveConnections());
-      }
-      max.set(pool.getMaximumPoolSize());
-    } catch (RuntimeException e) {
-      // a pool that cannot be read is not a reason to fail the statement
+    VirtualConnectionPool live = pool;
+    if (live == null) {
+      return;
     }
+    idle.set(live.idleCount());
+    inUse.set(live.activeCount());
+    max.set(live.maxPoolSize());
   }
 }

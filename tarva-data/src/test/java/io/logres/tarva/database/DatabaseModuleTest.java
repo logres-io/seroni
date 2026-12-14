@@ -5,7 +5,6 @@ import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException
 import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
-import com.zaxxer.hikari.HikariDataSource;
 import io.logres.tarva.core.AppOptions;
 import io.logres.tarva.core.App;
 import io.logres.tarva.core.HealthResult;
@@ -61,9 +60,9 @@ class DatabaseModuleTest {
   }
 
   /** The pool behind the traced data source an instance hands out, reached the JDBC way. */
-  static HikariDataSource pool(Database db) {
+  static VirtualConnectionPool pool(Database db) {
     try {
-      return db.dataSource().unwrap(HikariDataSource.class);
+      return db.dataSource().unwrap(VirtualConnectionPool.class);
     } catch (SQLException e) {
       throw new AssertionError("the data source does not unwrap to its pool", e);
     }
@@ -91,10 +90,12 @@ class DatabaseModuleTest {
     try (Running<Databases> app = start(Map.of())) {
       Database db = app.services().defaultInstance();
       assertThat(db.name()).isEqualTo("main");
-      HikariDataSource pool = pool(db);
-      assertThat(pool.getMaximumPoolSize()).isEqualTo(3);
-      assertThat(pool.getPoolName()).isEqualTo("fw-db-main");
+      VirtualConnectionPool pool = pool(db);
+      assertThat(pool.maxPoolSize()).isEqualTo(3);
+      assertThat(pool.poolName()).isEqualTo("fw-db-main");
       db.ping();
+      assertThat(db.poolStats().max()).isEqualTo(3);
+      assertThat(db.poolStats().totalBorrows()).isPositive();
       assertThat(app.health().check().results()).containsEntry("database:main", new HealthResult.Up());
     }
   }
@@ -208,7 +209,7 @@ class DatabaseModuleTest {
         """
             .formatted(pg.jdbcUrl(), pg.username(), pg.password()));
     failure(Map.of());
-    // The good pool is closed with its Hikari housekeeping threads; nothing should remain.
+    // The good pool is closed and uses zero platform threads; nothing should remain.
     assertThat(
             Thread.getAllStackTraces().keySet().stream()
                 .filter(t -> t.getName().startsWith("fw-db-good")))
@@ -219,7 +220,7 @@ class DatabaseModuleTest {
   void closingTheApplicationClosesThePools() throws IOException {
     yaml("database:\n  instances:\n    " + instance("main") + "\n");
     Running<Databases> app = start(Map.of());
-    HikariDataSource pool = pool(app.services().defaultInstance());
+    VirtualConnectionPool pool = pool(app.services().defaultInstance());
     app.close();
     assertThat(pool.isClosed()).isTrue();
   }
@@ -258,11 +259,11 @@ class DatabaseModuleTest {
     yaml("database:\n  instances:\n    " + instance("main") + "\n");
     try (Running<Databases> app = start(Map.of())) {
       Database db = app.services().defaultInstance();
-      HikariDataSource pool = pool(db);
-      assertThat(pool.getMaximumPoolSize()).isEqualTo(10);
-      assertThat(pool.getMinimumIdle()).isEqualTo(1);
-      assertThat(pool.getConnectionTimeout()).isEqualTo(5000);
-      assertThat(pool.getDataSourceProperties()).containsEntry("loginTimeout", "10");
+      VirtualConnectionPool pool = pool(db);
+      assertThat(pool.maxPoolSize()).isEqualTo(10);
+      assertThat(pool.minIdle()).isEqualTo(1);
+      assertThat(pool.connectionTimeoutMillis()).isEqualTo(5000);
+      assertThat(pool.driverProperties()).containsEntry("loginTimeout", "10");
       assertThat(db.migrates()).isTrue();
     }
   }
@@ -284,8 +285,8 @@ class DatabaseModuleTest {
                 pg.jdbcUrl("other"), pg.username(), pg.password()));
     try (Running<Databases> app = start(Map.of("DATABASE_INSTANCES_SECOND_POOL_MAX", "2"))) {
       Databases dbs = app.services();
-      assertThat(pool(dbs.get("first")).getMaximumPoolSize()).isEqualTo(7);
-      assertThat(pool(dbs.get("second")).getMaximumPoolSize()).isEqualTo(2);
+      assertThat(pool(dbs.get("first")).maxPoolSize()).isEqualTo(7);
+      assertThat(pool(dbs.get("second")).maxPoolSize()).isEqualTo(2);
       assertThat(dbs.get("second").migrates()).isFalse();
     }
   }
@@ -300,7 +301,7 @@ class DatabaseModuleTest {
                 "DATABASE_INSTANCES_MAIN_POOL_MAX", "1",
                 "DATABASE_INSTANCES_MAIN_POOL_MIN_IDLE", "0",
                 "DATABASE_INSTANCES_MAIN_POOL_CONNECT_TIMEOUT", "250ms"))) {
-      assertThat(pool(app.services().defaultInstance()).getConnectionTimeout())
+      assertThat(pool(app.services().defaultInstance()).connectionTimeoutMillis())
           .isEqualTo(250);
     }
     try (Running<Databases> app =
@@ -309,12 +310,12 @@ class DatabaseModuleTest {
                 "DATABASE_INSTANCES_MAIN_POOL_MAX", "1000",
                 "DATABASE_INSTANCES_MAIN_POOL_MIN_IDLE", "0",
                 "DATABASE_INSTANCES_MAIN_POOL_CONNECT_TIMEOUT", "5m"))) {
-      assertThat(pool(app.services().defaultInstance()).getMaximumPoolSize())
+      assertThat(pool(app.services().defaultInstance()).maxPoolSize())
           .isEqualTo(1000);
     }
     // min-idle may equal max
     try (Running<Databases> app = start(Map.of("DATABASE_INSTANCES_MAIN_POOL_MAX", "3", "DATABASE_INSTANCES_MAIN_POOL_MIN_IDLE", "3"))) {
-      assertThat(pool(app.services().defaultInstance()).getMinimumIdle())
+      assertThat(pool(app.services().defaultInstance()).minIdle())
           .isEqualTo(3);
     }
     // just outside every bound fails, naming the key and where it came from

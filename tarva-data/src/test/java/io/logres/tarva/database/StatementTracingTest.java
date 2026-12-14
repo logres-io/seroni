@@ -3,7 +3,6 @@ package io.logres.tarva.database;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
-import com.zaxxer.hikari.HikariDataSource;
 import io.logres.tarva.core.AppOptions;
 import io.logres.tarva.core.App;
 import io.logres.tarva.core.Running;
@@ -648,8 +647,8 @@ class StatementTracingTest {
     try (Running<Databases> app = start(Map.of())) {
       DataSource ds = dataSource(app);
       assertThat(ds).isInstanceOf(TracedDataSource.class);
-      assertThat(ds.isWrapperFor(HikariDataSource.class)).isTrue();
-      assertThat(ds.unwrap(HikariDataSource.class).getPoolName()).isEqualTo("fw-db-main");
+      assertThat(ds.isWrapperFor(VirtualConnectionPool.class)).isTrue();
+      assertThat(ds.unwrap(VirtualConnectionPool.class).poolName()).isEqualTo("fw-db-main");
       assertThat(ds.unwrap(DataSource.class)).as("asked for what it is, the wrapper answers").isSameAs(ds);
       assertThat(ds.isWrapperFor(Runnable.class)).isFalse();
       assertThat(catchThrowable(() -> ds.unwrap(Runnable.class))).isInstanceOf(SQLException.class);

@@ -1,6 +1,5 @@
 package io.logres.tarva.database;
 
-import com.zaxxer.hikari.HikariDataSource;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -9,7 +8,8 @@ import java.sql.Statement;
 import javax.sql.DataSource;
 
 /**
- * One named database instance: a HikariCP pool over the PostgreSQL JDBC driver.
+ * One named database instance: a virtual-thread {@link VirtualConnectionPool} over the PostgreSQL
+ * JDBC driver.
  *
  * <p>Every statement run through {@link #dataSource()} is timed ({@code
  * fw_db_query_duration_seconds}, {@code fw_db_query_errors_total}) and, inside a trace and with
@@ -20,11 +20,11 @@ import javax.sql.DataSource;
 public final class Database implements AutoCloseable {
 
   private final String name;
-  private final HikariDataSource pool;
+  private final VirtualConnectionPool pool;
   private final DataSource dataSource;
   private final boolean migrate;
 
-  Database(String name, HikariDataSource pool, boolean migrate, StatementTracer tracer) {
+  Database(String name, VirtualConnectionPool pool, boolean migrate, StatementTracer tracer) {
     this.name = name;
     this.pool = pool;
     this.dataSource = new TracedDataSource(pool, tracer);
@@ -46,13 +46,22 @@ public final class Database implements AutoCloseable {
    * <p>It is the pool behind a wrapper that times and traces what is run: the connections and
    * statements it gives are wrappers too, and each passes every call on to the pool's own object.
    * The driver and the pool are reached the JDBC way, {@code connection.unwrap(PGConnection.class)}
-   * and {@code dataSource.unwrap(HikariDataSource.class)}; what is run on an unwrapped object is
-   * not seen. A {@code ResultSet} is not wrapped.
+   * and {@code dataSource.unwrap(VirtualConnectionPool.class)}; what is run on an unwrapped object
+   * is not seen. A {@code ResultSet} is not wrapped.
    *
    * @return the data source
    */
   public DataSource dataSource() {
     return dataSource;
+  }
+
+  /**
+   * Live O(1) snapshot of the underlying connection pool's occupancy and lifetime counters.
+   *
+   * @return the pool stats snapshot
+   */
+  public PoolStats poolStats() {
+    return pool.stats();
   }
 
   /**

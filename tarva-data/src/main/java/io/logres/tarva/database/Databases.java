@@ -1,7 +1,5 @@
 package io.logres.tarva.database;
 
-import com.zaxxer.hikari.HikariConfig;
-import com.zaxxer.hikari.HikariDataSource;
 import io.logres.tarva.config.InstanceConfig;
 import io.logres.tarva.config.Secret;
 import io.logres.tarva.core.Boot;
@@ -27,7 +25,7 @@ public final class Databases implements AutoCloseable {
   /** The largest {@code pool.max} accepted. */
   static final int MAX_POOL = 1000;
 
-  /** The shortest {@code pool.connect-timeout} accepted (HikariCP's own minimum). */
+  /** The shortest {@code pool.connect-timeout} accepted. */
   static final Duration MIN_CONNECT_TIMEOUT = Duration.ofMillis(250);
 
   /** The longest {@code pool.connect-timeout} accepted. */
@@ -108,6 +106,10 @@ public final class Databases implements AutoCloseable {
     int minIdle = pool.integer("min-idle", 1);
     Duration connectTimeout = pool.duration("connect-timeout", Duration.ofSeconds(5));
     Duration loginTimeout = pool.duration("login-timeout", DEFAULT_LOGIN_TIMEOUT);
+    Duration idleTimeout = pool.duration("idle-timeout", VirtualConnectionPool.DEFAULT_IDLE_TIMEOUT);
+    Duration maxLifetime = pool.duration("max-lifetime", VirtualConnectionPool.DEFAULT_MAX_LIFETIME);
+    Duration keepalive = pool.duration("keepalive", Duration.ZERO);
+    Duration leakDetection = pool.duration("leak-detection", Duration.ZERO);
     boolean migrate = config.bool("migrate", true);
 
     // Checked before any connection is opened; every problem of the instance at once.
@@ -130,38 +132,58 @@ public final class Databases implements AutoCloseable {
       problems.add(
           outOfRange(pool, "login-timeout", "must be 1s to 5m in whole seconds, was " + loginTimeout));
     }
+    if (idleTimeout.isNegative()) {
+      problems.add(outOfRange(pool, "idle-timeout", "must be >= 0s, was " + idleTimeout));
+    }
+    if (maxLifetime.isNegative()) {
+      problems.add(outOfRange(pool, "max-lifetime", "must be >= 0s, was " + maxLifetime));
+    }
+    if (keepalive.isNegative()) {
+      problems.add(outOfRange(pool, "keepalive", "must be >= 0s, was " + keepalive));
+    }
+    if (leakDetection.isNegative()) {
+      problems.add(outOfRange(pool, "leak-detection", "must be >= 0s, was " + leakDetection));
+    }
     if (!problems.isEmpty()) {
       throw new StartupException(problems);
     }
 
-    HikariConfig hikari = new HikariConfig();
-    hikari.setPoolName("fw-db-" + name);
-    hikari.setJdbcUrl(url);
-    hikari.setUsername(username);
-    hikari.setPassword(password.reveal());
-    hikari.setMaximumPoolSize(max);
-    hikari.setMinimumIdle(minIdle);
-    hikari.setConnectionTimeout(connectTimeout.toMillis());
-    // The driver's own limit for one attempt (pgjdbc "loginTimeout", seconds): without it a server
-    // that accepts the connection and never answers holds the attempt for ever.
-    hikari.addDataSourceProperty("loginTimeout", String.valueOf(loginTimeout.toSeconds()));
+    VirtualConnectionPool.Builder poolBuilder =
+        VirtualConnectionPool.builder(url)
+            .poolName("fw-db-" + name)
+            .username(username)
+            .password(password.reveal())
+            .maxPoolSize(max)
+            .minIdle(minIdle)
+            .connectionTimeout(connectTimeout)
+            .idleTimeout(idleTimeout)
+            .maxLifetime(maxLifetime)
+            .keepaliveTime(keepalive)
+            .leakDetectionThreshold(leakDetection)
+            // The driver's own limit for one attempt (pgjdbc "loginTimeout", seconds): without it a
+            // server that accepts the connection and never answers holds the attempt for ever.
+            .driverProperty("loginTimeout", String.valueOf(loginTimeout.toSeconds()));
     // Enable server-side prepared statements and statement caching on PostgreSQL so repeated
     // queries skip parse/bind overhead (Seroni benchmark lesson).
     if (url.startsWith("jdbc:postgresql:")) {
       if (!url.contains("prepareThreshold=")) {
-        hikari.addDataSourceProperty("prepareThreshold", "1");
+        poolBuilder.driverProperty("prepareThreshold", "1");
       }
       if (!url.contains("preparedStatementCacheQueries=")) {
-        hikari.addDataSourceProperty("preparedStatementCacheQueries", "256");
+        poolBuilder.driverProperty("preparedStatementCacheQueries", "256");
       }
       if (!url.contains("preparedStatementCacheSizeMiB=")) {
-        hikari.addDataSourceProperty("preparedStatementCacheSizeMiB", "5");
+        poolBuilder.driverProperty("preparedStatementCacheSizeMiB", "5");
       }
     }
-    // Fail in the check below, with the instance's name, rather than inside the pool constructor.
-    hikari.setInitializationFailTimeout(-1);
 
-    HikariDataSource pooled = new HikariDataSource(hikari);
+    VirtualConnectionPool pooled;
+    try {
+      pooled = poolBuilder.build();
+    } catch (SQLException e) {
+      throw new IllegalStateException(
+          "cannot connect to database instance '" + name + "': " + e.getMessage(), e);
+    }
     Database db;
     try {
       db = new Database(name, pooled, migrate, new StatementTracer(name, url, spans, metrics, clock, pooled));

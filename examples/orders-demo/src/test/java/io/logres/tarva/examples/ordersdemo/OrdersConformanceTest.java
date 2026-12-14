@@ -1,11 +1,10 @@
 package io.logres.tarva.examples.ordersdemo;
 
-import com.zaxxer.hikari.HikariConfig;
-import com.zaxxer.hikari.HikariDataSource;
 import io.logres.tarva.conformance.Conformance;
 import io.logres.tarva.database.MigrationSet;
 import io.logres.tarva.database.Migrations;
 import io.logres.tarva.database.PostgresFixture;
+import io.logres.tarva.database.VirtualConnectionPool;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.Statement;
@@ -22,11 +21,11 @@ class OrdersConformanceTest {
   @Test
   void migrationHistory() throws Exception {
     try (PostgresFixture pg = PostgresFixture.start()) {
-      HikariConfig config = new HikariConfig();
-      config.setJdbcUrl(pg.jdbcUrl());
-      config.setUsername(pg.username());
-      config.setPassword(pg.password());
-      try (HikariDataSource ds = new HikariDataSource(config)) {
+      try (VirtualConnectionPool ds =
+          VirtualConnectionPool.builder(pg.jdbcUrl())
+              .username(pg.username())
+              .password(pg.password())
+              .build()) {
         Migrations.apply(
             "main",
             ds,

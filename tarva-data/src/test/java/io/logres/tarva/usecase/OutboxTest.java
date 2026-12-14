@@ -167,7 +167,7 @@ class OutboxTest {
         rows(
             "SELECT module, version, description FROM fw_schema_history WHERE module = 'outbox'"
                 + " ORDER BY version");
-    assertThat(applied).extracting(r -> r.get("version")).containsExactly("1", "2");
+    assertThat(applied).extracting(r -> r.get("version")).containsExactly("1", "2", "3");
     assertThat(applied.get(0).get("description")).contains("outbox");
     assertThat(count("outbox_messages")).isZero();
   }

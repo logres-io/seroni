@@ -16,8 +16,8 @@ import org.jspecify.annotations.Nullable;
  * every method of {@link DataSource} is passed to the pool as it is.
  *
  * <p>{@link #unwrap} follows the JDBC rule: asked for an interface this object implements it
- * returns itself, and for anything else it asks the pool, so {@code unwrap(HikariDataSource.class)}
- * still reaches the pool.
+ * returns itself, and for anything else it asks the pool, so {@code
+ * unwrap(VirtualConnectionPool.class)} still reaches the pool.
  */
 final class TracedDataSource implements DataSource {
 

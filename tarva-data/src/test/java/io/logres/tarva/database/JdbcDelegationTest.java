@@ -3,7 +3,6 @@ package io.logres.tarva.database;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
-import com.zaxxer.hikari.HikariDataSource;
 import io.logres.tarva.core.MonotonicClock;
 import io.logres.tarva.metrics.Metrics;
 import io.logres.tarva.trace.Attr;
@@ -75,7 +74,7 @@ class JdbcDelegationTest {
         true,
         Metrics.memory(1000, MonotonicClock.system()),
         MonotonicClock.system(),
-        new HikariDataSource());
+        null);
   }
 
   // ---- a stand-in that records ----------------------------------------------------------------
@@ -398,7 +397,7 @@ class JdbcDelegationTest {
     for (Map.Entry<String, List<String>> e : expected.entrySet()) {
       StatementTracer tracer =
           new StatementTracer(
-              "main", e.getKey(), true, Metrics.memory(1000, MonotonicClock.system()), MonotonicClock.system(), new HikariDataSource());
+              "main", e.getKey(), true, Metrics.memory(1000, MonotonicClock.system()), MonotonicClock.system(), null);
       TraceRig rig = TraceRig.keepingAll();
       Span root = rig.tracer().root(Kind.SERVER, "POST /things", Origin.none());
       root.run(() -> tracer.end(QueryName.of(SQL), tracer.now(), tracer.begin(QueryName.of(SQL), SQL), null, false));
