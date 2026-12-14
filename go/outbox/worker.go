@@ -466,52 +466,87 @@ type claimedRow struct {
 	payload      string
 	retryCount   int
 	clientID     string
+	claimedAt    time.Time
 }
 
 const claimSQL = `
-WITH candidate AS (
-	SELECT id
-	  FROM outbox_messages
-	 WHERE status = 0
-	   AND type = ANY($2)
+WITH eligible AS (
+	SELECT m.id, m.message_group, m.created_at
+	  FROM outbox_messages m
+	 WHERE m.status = 0
+	   AND m.type = ANY($2)
+	   AND m.updated_at <= $1
 	   AND (
-		   (retry_count = 0 AND (
-			   type <> 'DISPATCH_JOB'
-			   OR COALESCE(NULLIF(payload::jsonb->>'scheduledFor', '')::timestamptz, created_at) <= $1
-		   ))
-		   OR (retry_count > 0 AND updated_at <= $1)
+		   m.retry_count > 0
+		   OR m.type <> 'DISPATCH_JOB'
+		   OR NOT pg_input_is_valid(m.payload, 'jsonb')
+		   OR NULLIF(m.payload::jsonb->>'scheduledFor', '') IS NULL
+		   OR NOT pg_input_is_valid(m.payload::jsonb->>'scheduledFor', 'timestamptz')
+		   OR (m.payload::jsonb->>'scheduledFor')::timestamptz <= $1
 	   )
+	   AND (
+		   m.message_group IS NULL
+		   OR m.message_group = ''
+		   OR NOT EXISTS (
+			   SELECT 1
+				 FROM outbox_messages inflight
+				WHERE inflight.status = 9
+				  AND inflight.message_group = m.message_group
+		   )
+	   )
+	 ORDER BY m.created_at, m.id
+	 LIMIT $4
+	 FOR UPDATE OF m SKIP LOCKED
+),
+candidate AS (
+	SELECT id
+	  FROM (
+		  SELECT id,
+				 created_at,
+				 ROW_NUMBER() OVER (
+					 PARTITION BY COALESCE(NULLIF(message_group, ''), id)
+					 ORDER BY created_at, id
+				 ) AS rn
+			FROM eligible
+	  ) ranked
+	 WHERE rn = 1
 	 ORDER BY created_at, id
 	 LIMIT $3
-	 FOR UPDATE SKIP LOCKED
 )
 UPDATE outbox_messages m
    SET status = 9, updated_at = $1
   FROM candidate c
  WHERE m.id = c.id
- RETURNING m.id, m.type, COALESCE(m.message_group, ''), m.payload, m.retry_count, COALESCE(m.client_id, '')`
+ RETURNING m.id, m.type, COALESCE(m.message_group, ''), m.payload, m.retry_count, COALESCE(m.client_id, ''), m.updated_at`
 
 const (
-	markHandledSQL    = `UPDATE outbox_messages SET status = 1, updated_at = $2, error_message = NULL WHERE id = $1 AND status = 9`
-	markRetrySQL      = `UPDATE outbox_messages SET status = 0, retry_count = retry_count + 1, updated_at = $2, error_message = $3 WHERE id = $1 AND status = 9`
-	markDeadLetterSQL = `UPDATE outbox_messages SET status = 2, updated_at = $2, error_message = $3 WHERE id = $1 AND status = 9`
-	recoverStuckSQL   = `UPDATE outbox_messages SET status = 0, retry_count = retry_count + 1, updated_at = $1, error_message = 'lease expired' WHERE status = 9 AND updated_at < $2`
-	pruneHandledSQL   = `DELETE FROM outbox_messages WHERE id IN (SELECT id FROM outbox_messages WHERE status = 1 AND updated_at < $1 LIMIT 1000)`
+	markHandledSQL    = `UPDATE outbox_messages SET status = 1, updated_at = $2, error_message = NULL WHERE id = $1 AND status = 9 AND updated_at = $3`
+	markDeferSQL      = `UPDATE outbox_messages SET status = 0, updated_at = $2, error_message = $3 WHERE id = $1 AND status = 9 AND updated_at = $4`
+	markRetrySQL      = `UPDATE outbox_messages SET status = 0, retry_count = retry_count + 1, updated_at = $2, error_message = $3 WHERE id = $1 AND status = 9 AND updated_at = $4`
+	markDeadLetterSQL = `UPDATE outbox_messages SET status = 2, updated_at = $2, error_message = $3 WHERE id = $1 AND status = 9 AND updated_at = $4`
+	recoverStuckSQL   = `UPDATE outbox_messages
+		SET status = CASE WHEN retry_count + 1 >= $3 THEN 2 ELSE 0 END,
+		    retry_count = LEAST(retry_count + 1, 32767),
+		    updated_at = $1,
+		    error_message = CASE WHEN retry_count + 1 >= $3 THEN 'lease expired (max retries exceeded)' ELSE 'lease expired' END
+		WHERE status = 9 AND updated_at < $2`
+	pruneHandledSQL = `DELETE FROM outbox_messages WHERE id IN (SELECT id FROM outbox_messages WHERE status = 1 AND updated_at < $1 ORDER BY updated_at LIMIT 1000 FOR UPDATE SKIP LOCKED)`
 )
 
 // PollOnce claims up to BatchSize due rows and delivers them with bounded Concurrency.
 // Returns the number of rows claimed.
 func (w *Worker) PollOnce(ctx context.Context) (int, error) {
 	types := w.activeTypes()
-	now := w.clock.Now()
-	rows, err := w.db.Pool().Query(ctx, claimSQL, now, types, w.opts.batchSize)
+	now := w.clock.Now().Truncate(time.Microsecond)
+	scanLimit := min(1024, max(w.opts.batchSize*4, w.opts.batchSize))
+	rows, err := w.db.Pool().Query(ctx, claimSQL, now, types, w.opts.batchSize, scanLimit)
 	if err != nil {
 		return 0, err
 	}
 	var batch []claimedRow
 	for rows.Next() {
 		var r claimedRow
-		if scanErr := rows.Scan(&r.id, &r.rowType, &r.messageGroup, &r.payload, &r.retryCount, &r.clientID); scanErr != nil {
+		if scanErr := rows.Scan(&r.id, &r.rowType, &r.messageGroup, &r.payload, &r.retryCount, &r.clientID, &r.claimedAt); scanErr != nil {
 			rows.Close()
 			return 0, scanErr
 		}
@@ -550,17 +585,18 @@ func (w *Worker) PollOnce(ctx context.Context) (int, error) {
 	return len(batch), nil
 }
 
-// RecoverStuck resets claimed rows whose lease has expired back to pending (status 0).
+// RecoverStuck resets claimed rows whose lease has expired back to pending (status 0),
+// or dead-letters (status 2) rows that have exhausted MaxRetries.
 func (w *Worker) RecoverStuck(ctx context.Context) (int64, error) {
-	now := w.clock.Now()
+	now := w.clock.Now().Truncate(time.Microsecond)
 	cutoff := now.Add(-w.opts.lease)
-	tag, err := w.db.Pool().Exec(ctx, recoverStuckSQL, now, cutoff)
+	tag, err := w.db.Pool().Exec(ctx, recoverStuckSQL, now, cutoff, w.opts.maxRetries)
 	if err != nil {
 		return 0, err
 	}
 	n := tag.RowsAffected()
 	if n > 0 {
-		w.log.WarnContext(ctx, "outbox-worker: recovered stuck in-progress rows", slog.Int64("count", n))
+		w.log.WarnContext(ctx, "outbox-worker: recovered or dead-lettered stuck in-progress rows", slog.Int64("count", n))
 	}
 	return n, nil
 }
@@ -829,20 +865,44 @@ func (w *Worker) buildContext(clientStr, corrStr, rowID string) fw.Context {
 }
 
 func (w *Worker) complete(ctx context.Context, r claimedRow) {
-	if _, err := w.db.Pool().Exec(ctx, markHandledSQL, r.id, w.clock.Now()); err != nil {
+	tag, err := w.db.Pool().Exec(ctx, markHandledSQL, r.id, w.clock.Now().Truncate(time.Microsecond), r.claimedAt)
+	if err != nil {
 		w.log.ErrorContext(ctx, "outbox-worker: failed to mark row handled", slog.String("id", r.id), slog.String("error", err.Error()))
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		w.log.WarnContext(ctx, "outbox-worker: lease lost before marking row handled", slog.String("id", r.id))
 		return
 	}
 	w.deliveries.With(r.rowType, "handled").Inc()
 }
 
 func (w *Worker) deferRow(ctx context.Context, r claimedRow, delay time.Duration, reason string) {
-	nextAt := w.clock.Now().Add(delay)
-	if _, err := w.db.Pool().Exec(ctx, markRetrySQL, r.id, nextAt, truncate(reason, 1000)); err != nil {
+	nextAt := w.clock.Now().Add(delay).Truncate(time.Microsecond)
+	tag, err := w.db.Pool().Exec(ctx, markDeferSQL, r.id, nextAt, truncate(reason, 1000), r.claimedAt)
+	if err != nil {
 		w.log.ErrorContext(ctx, "outbox-worker: failed to defer row", slog.String("id", r.id), slog.String("error", err.Error()))
 		return
 	}
+	if tag.RowsAffected() == 0 {
+		w.log.WarnContext(ctx, "outbox-worker: lease lost before deferring row", slog.String("id", r.id))
+		return
+	}
 	w.deliveries.With(r.rowType, "deferred").Inc()
+}
+
+func (w *Worker) retryRow(ctx context.Context, r claimedRow, delay time.Duration, reason string) {
+	nextAt := w.clock.Now().Add(delay).Truncate(time.Microsecond)
+	tag, err := w.db.Pool().Exec(ctx, markRetrySQL, r.id, nextAt, truncate(reason, 1000), r.claimedAt)
+	if err != nil {
+		w.log.ErrorContext(ctx, "outbox-worker: failed to schedule retry for row", slog.String("id", r.id), slog.String("error", err.Error()))
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		w.log.WarnContext(ctx, "outbox-worker: lease lost before scheduling retry", slog.String("id", r.id))
+		return
+	}
+	w.deliveries.With(r.rowType, "retried").Inc()
 }
 
 func (w *Worker) retryOrDeadLetter(ctx context.Context, r claimedRow, reason string) {
@@ -851,12 +911,17 @@ func (w *Worker) retryOrDeadLetter(ctx context.Context, r claimedRow, reason str
 		return
 	}
 	delay := w.backoffDelay(r.retryCount)
-	w.deferRow(ctx, r, delay, reason)
+	w.retryRow(ctx, r, delay, reason)
 }
 
 func (w *Worker) deadLetter(ctx context.Context, r claimedRow, reason string) {
-	if _, err := w.db.Pool().Exec(ctx, markDeadLetterSQL, r.id, w.clock.Now(), truncate(reason, 1000)); err != nil {
+	tag, err := w.db.Pool().Exec(ctx, markDeadLetterSQL, r.id, w.clock.Now().Truncate(time.Microsecond), truncate(reason, 1000), r.claimedAt)
+	if err != nil {
 		w.log.ErrorContext(ctx, "outbox-worker: failed to dead-letter row", slog.String("id", r.id), slog.String("error", err.Error()))
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		w.log.WarnContext(ctx, "outbox-worker: lease lost before dead-lettering row", slog.String("id", r.id))
 		return
 	}
 	w.deliveries.With(r.rowType, "dead_letter").Inc()

@@ -9,5 +9,9 @@
     "version" : 2,
     "description" : "widen outbox client id",
     "checksum" : "1b37ac2c574dfeeaa3e765ab89979c6d71779b4d3ff135abda2a5e3617a47b88"
+  }, {
+    "version" : 3,
+    "description" : "outbox worker indexes",
+    "checksum" : "2b5b57c7b4ba794ddd89a1766a49a5466a38fb14caf15b32605ab67d015b3911"
   } ]
 }

@@ -9,6 +9,7 @@ conformance/lua/locks/release.lua locks/redislock/lua/release.lua
 conformance/sql/outbox/insert.sql usecase/sql/insert.sql
 tarva-data/src/main/resources/db/migration/outbox/V0001__create_outbox_messages.sql usecase/migrations/V0001__create_outbox_messages.sql
 tarva-data/src/main/resources/db/migration/outbox/V0002__widen_outbox_client_id.sql usecase/migrations/V0002__widen_outbox_client_id.sql
+tarva-data/src/main/resources/db/migration/outbox/V0003__outbox_worker_indexes.sql usecase/migrations/V0003__outbox_worker_indexes.sql
 examples/orders-demo/src/main/resources/db/migration/orders/V0001__create_orders.sql examples/orders-demo/orders/migrations/V0001__create_orders.sql
 tarva-logres/src/main/resources/db/migration/flowcatalyst/V0001__create_dispatch_once.sql logres/migrations/V0001__create_dispatch_once.sql
 tarva-data/src/main/resources/db/migration/auth/V0001__create_session_table.sql auth/authdb/migrations/V0001__create_session_table.sql

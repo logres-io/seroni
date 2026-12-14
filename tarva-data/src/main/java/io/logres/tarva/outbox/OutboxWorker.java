@@ -30,6 +30,7 @@ import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.InstantSource;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -71,39 +72,79 @@ public final class OutboxWorker {
 
   private static final String CLAIM_SQL =
       """
-      WITH candidate AS (
-          SELECT id
-            FROM outbox_messages
-           WHERE status = 0
-             AND type = ANY(?)
+      WITH eligible AS (
+          SELECT m.id, m.message_group, m.created_at
+            FROM outbox_messages m
+           WHERE m.status = 0
+             AND m.type = ANY(?)
+             AND m.updated_at <= ?
              AND (
-                 (retry_count = 0 AND (
-                     type <> 'DISPATCH_JOB'
-                     OR COALESCE(NULLIF(payload::jsonb->>'scheduledFor', '')::timestamptz, created_at) <= ?
-                 ))
-                 OR (retry_count > 0 AND updated_at <= ?)
+                 m.retry_count > 0
+                 OR m.type <> 'DISPATCH_JOB'
+                 OR NOT pg_input_is_valid(m.payload, 'jsonb')
+                 OR NULLIF(m.payload::jsonb->>'scheduledFor', '') IS NULL
+                 OR NOT pg_input_is_valid(m.payload::jsonb->>'scheduledFor', 'timestamptz')
+                 OR (m.payload::jsonb->>'scheduledFor')::timestamptz <= ?
              )
+             AND (
+                 m.message_group IS NULL
+                 OR m.message_group = ''
+                 OR NOT EXISTS (
+                     SELECT 1
+                       FROM outbox_messages inflight
+                      WHERE inflight.status = 9
+                        AND inflight.message_group = m.message_group
+                 )
+             )
+           ORDER BY m.created_at, m.id
+           LIMIT ?
+           FOR UPDATE OF m SKIP LOCKED
+      ),
+      candidate AS (
+          SELECT id
+            FROM (
+                SELECT id,
+                       created_at,
+                       ROW_NUMBER() OVER (
+                           PARTITION BY COALESCE(NULLIF(message_group, ''), id)
+                           ORDER BY created_at, id
+                       ) AS rn
+                  FROM eligible
+            ) ranked
+           WHERE rn = 1
            ORDER BY created_at, id
            LIMIT ?
-           FOR UPDATE SKIP LOCKED
       )
       UPDATE outbox_messages m
          SET status = 9, updated_at = ?
         FROM candidate c
        WHERE m.id = c.id
-       RETURNING m.id, m.type, COALESCE(m.message_group, ''), m.payload, m.retry_count, COALESCE(m.client_id, '')
+       RETURNING m.id, m.type, COALESCE(m.message_group, ''), m.payload, m.retry_count, COALESCE(m.client_id, ''), m.updated_at
       """;
 
   private static final String MARK_HANDLED_SQL =
-      "UPDATE outbox_messages SET status = 1, updated_at = ?, error_message = NULL WHERE id = ? AND status = 9";
+      "UPDATE outbox_messages SET status = 1, updated_at = ?, error_message = NULL WHERE id = ? AND status = 9 AND updated_at = ?";
+  private static final String MARK_DEFER_SQL =
+      "UPDATE outbox_messages SET status = 0, updated_at = ?, error_message = ? WHERE id = ? AND status = 9 AND updated_at = ?";
   private static final String MARK_RETRY_SQL =
-      "UPDATE outbox_messages SET status = 0, retry_count = retry_count + 1, updated_at = ?, error_message = ? WHERE id = ? AND status = 9";
+      "UPDATE outbox_messages SET status = 0, retry_count = retry_count + 1, updated_at = ?, error_message = ? WHERE id = ? AND status = 9 AND updated_at = ?";
   private static final String MARK_DEAD_LETTER_SQL =
-      "UPDATE outbox_messages SET status = 2, updated_at = ?, error_message = ? WHERE id = ? AND status = 9";
+      "UPDATE outbox_messages SET status = 2, updated_at = ?, error_message = ? WHERE id = ? AND status = 9 AND updated_at = ?";
   private static final String RECOVER_STUCK_SQL =
-      "UPDATE outbox_messages SET status = 0, retry_count = retry_count + 1, updated_at = ?, error_message = 'lease expired' WHERE status = 9 AND updated_at < ?";
+      """
+      UPDATE outbox_messages
+         SET status = CASE WHEN retry_count + 1 >= ? THEN 2 ELSE 0 END,
+             retry_count = LEAST(retry_count + 1, 32767),
+             updated_at = ?,
+             error_message = CASE
+                 WHEN retry_count + 1 >= ? THEN 'lease expired (max retries exceeded)'
+                 ELSE 'lease expired'
+             END
+       WHERE status = 9
+         AND updated_at < ?
+      """;
   private static final String PRUNE_HANDLED_SQL =
-      "DELETE FROM outbox_messages WHERE id IN (SELECT id FROM outbox_messages WHERE status = 1 AND updated_at < ? LIMIT 1000)";
+      "DELETE FROM outbox_messages WHERE id IN (SELECT id FROM outbox_messages WHERE status = 1 AND updated_at < ? ORDER BY updated_at LIMIT 1000 FOR UPDATE SKIP LOCKED)";
 
   /** Claimed {@code DISPATCH_JOB} row passed to a {@link DispatchHandler}. */
   public record DispatchDelivery(
@@ -161,7 +202,13 @@ public final class OutboxWorker {
   private record EventSubscription(String pattern, EventHandler handler) {}
 
   private record ClaimedRow(
-      String id, String type, String messageGroup, String payload, int retryCount, String clientId) {}
+      String id,
+      String type,
+      String messageGroup,
+      String payload,
+      int retryCount,
+      String clientId,
+      Timestamp claimedAt) {}
 
   /** Starts a builder for a standalone PostgreSQL outbox worker. */
   public static Builder builder(Boot boot, Database database) {
@@ -507,17 +554,22 @@ public final class OutboxWorker {
     return batch.size();
   }
 
-  /** Resets claimed rows whose lease has expired back to pending ({@code status = 0}). */
+  /**
+   * Resets claimed rows whose lease has expired back to pending ({@code status = 0}), or
+   * dead-letters ({@code status = 2}) rows that have exhausted {@code maxRetries}.
+   */
   public int recoverStuck() throws SQLException {
-    Instant now = clock.instant();
+    Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
     Instant cutoff = now.minus(lease);
     try (Connection conn = dataSource.getConnection();
         PreparedStatement ps = conn.prepareStatement(RECOVER_STUCK_SQL)) {
-      ps.setTimestamp(1, Timestamp.from(now));
-      ps.setTimestamp(2, Timestamp.from(cutoff));
+      ps.setInt(1, maxRetries);
+      ps.setTimestamp(2, Timestamp.from(now));
+      ps.setInt(3, maxRetries);
+      ps.setTimestamp(4, Timestamp.from(cutoff));
       int n = ps.executeUpdate();
       if (n > 0) {
-        LOG.warn("outbox-worker: recovered {} stuck in-progress rows", n);
+        LOG.warn("outbox-worker: recovered or dead-lettered {} stuck in-progress rows", n);
       }
       return n;
     }
@@ -544,8 +596,9 @@ public final class OutboxWorker {
     if (mailHandler != null) {
       types.add("MAIL");
     }
-    Instant now = clock.instant();
+    Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
     Timestamp ts = Timestamp.from(now);
+    int scanLimit = Math.min(1024, Math.max(batchSize * 4, batchSize));
     List<ClaimedRow> batch = new ArrayList<>();
     try (Connection conn = dataSource.getConnection()) {
       boolean prevAuto = conn.getAutoCommit();
@@ -556,10 +609,12 @@ public final class OutboxWorker {
           ps.setArray(1, arr);
           ps.setTimestamp(2, ts);
           ps.setTimestamp(3, ts);
-          ps.setInt(4, batchSize);
-          ps.setTimestamp(5, ts);
+          ps.setInt(4, scanLimit);
+          ps.setInt(5, batchSize);
+          ps.setTimestamp(6, ts);
           try (ResultSet rs = ps.executeQuery()) {
             while (rs.next()) {
+              Timestamp claimed = rs.getTimestamp(7);
               batch.add(
                   new ClaimedRow(
                       rs.getString(1),
@@ -567,7 +622,8 @@ public final class OutboxWorker {
                       rs.getString(3),
                       rs.getString(4),
                       rs.getInt(5),
-                      rs.getString(6)));
+                      rs.getString(6),
+                      claimed != null ? claimed : ts));
             }
           }
         } finally {
@@ -770,26 +826,52 @@ public final class OutboxWorker {
   private void complete(ClaimedRow r) {
     try (Connection conn = dataSource.getConnection();
         PreparedStatement ps = conn.prepareStatement(MARK_HANDLED_SQL)) {
-      ps.setTimestamp(1, Timestamp.from(clock.instant()));
+      ps.setTimestamp(1, Timestamp.from(clock.instant().truncatedTo(ChronoUnit.MICROS)));
       ps.setString(2, r.id());
-      ps.executeUpdate();
-      deliveries.labels(r.type(), "handled").inc();
+      ps.setTimestamp(3, r.claimedAt());
+      if (ps.executeUpdate() > 0) {
+        deliveries.labels(r.type(), "handled").inc();
+      } else {
+        LOG.warn("outbox-worker: lease lost before marking row {} handled", r.id());
+      }
     } catch (SQLException e) {
       LOG.error("outbox-worker: failed to mark row {} handled", r.id(), e);
     }
   }
 
   private void deferRow(ClaimedRow r, Duration delay, String reason) {
-    Instant nextAt = clock.instant().plus(delay);
+    Instant nextAt = clock.instant().plus(delay).truncatedTo(ChronoUnit.MICROS);
+    try (Connection conn = dataSource.getConnection();
+        PreparedStatement ps = conn.prepareStatement(MARK_DEFER_SQL)) {
+      ps.setTimestamp(1, Timestamp.from(nextAt));
+      ps.setString(2, truncate(reason, 1000));
+      ps.setString(3, r.id());
+      ps.setTimestamp(4, r.claimedAt());
+      if (ps.executeUpdate() > 0) {
+        deliveries.labels(r.type(), "deferred").inc();
+      } else {
+        LOG.warn("outbox-worker: lease lost before deferring row {}", r.id());
+      }
+    } catch (SQLException e) {
+      LOG.error("outbox-worker: failed to defer row {}", r.id(), e);
+    }
+  }
+
+  private void retryRow(ClaimedRow r, Duration delay, String reason) {
+    Instant nextAt = clock.instant().plus(delay).truncatedTo(ChronoUnit.MICROS);
     try (Connection conn = dataSource.getConnection();
         PreparedStatement ps = conn.prepareStatement(MARK_RETRY_SQL)) {
       ps.setTimestamp(1, Timestamp.from(nextAt));
       ps.setString(2, truncate(reason, 1000));
       ps.setString(3, r.id());
-      ps.executeUpdate();
-      deliveries.labels(r.type(), "deferred").inc();
+      ps.setTimestamp(4, r.claimedAt());
+      if (ps.executeUpdate() > 0) {
+        deliveries.labels(r.type(), "retried").inc();
+      } else {
+        LOG.warn("outbox-worker: lease lost before scheduling retry for row {}", r.id());
+      }
     } catch (SQLException e) {
-      LOG.error("outbox-worker: failed to defer row {}", r.id(), e);
+      LOG.error("outbox-worker: failed to schedule retry for row {}", r.id(), e);
     }
   }
 
@@ -798,18 +880,22 @@ public final class OutboxWorker {
       deadLetter(r, reason);
       return;
     }
-    deferRow(r, backoffDelay(r.retryCount()), reason);
+    retryRow(r, backoffDelay(r.retryCount()), reason);
   }
 
   private void deadLetter(ClaimedRow r, String reason) {
     try (Connection conn = dataSource.getConnection();
         PreparedStatement ps = conn.prepareStatement(MARK_DEAD_LETTER_SQL)) {
-      ps.setTimestamp(1, Timestamp.from(clock.instant()));
+      ps.setTimestamp(1, Timestamp.from(clock.instant().truncatedTo(ChronoUnit.MICROS)));
       ps.setString(2, truncate(reason, 1000));
       ps.setString(3, r.id());
-      ps.executeUpdate();
-      deliveries.labels(r.type(), "dead_letter").inc();
-      LOG.warn("outbox-worker: dead-lettered row {} ({}): {}", r.id(), r.type(), truncate(reason, 200));
+      ps.setTimestamp(4, r.claimedAt());
+      if (ps.executeUpdate() > 0) {
+        deliveries.labels(r.type(), "dead_letter").inc();
+        LOG.warn("outbox-worker: dead-lettered row {} ({}): {}", r.id(), r.type(), truncate(reason, 200));
+      } else {
+        LOG.warn("outbox-worker: lease lost before dead-lettering row {}", r.id());
+      }
     } catch (SQLException e) {
       LOG.error("outbox-worker: failed to dead-letter row {}", r.id(), e);
     }

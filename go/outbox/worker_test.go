@@ -480,3 +480,161 @@ func TestRecoverStuckAndPruneAndRetries(t *testing.T) {
 		t.Fatalf("Prune = (%d, %v), want >=2", pruned, err)
 	}
 }
+
+func TestPoisonPayloadMessageGroupOrderDeferBudgetAndLeaseFencing(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, "production",
+		outbox.Lease(1*time.Minute),
+		outbox.Backoff(5*time.Second, 20*time.Second),
+		outbox.MaxRetries(2),
+	)
+	ctx := t.Context()
+
+	var mu sync.Mutex
+	var delivered []string
+	var deferCalls atomic.Int32
+
+	if err := r.worker.OnDispatch("safe", func(_ context.Context, _ fw.Context, d outbox.DispatchDelivery) (outbox.DispatchResult, error) {
+		mu.Lock()
+		delivered = append(delivered, d.Code)
+		mu.Unlock()
+		return outbox.Ack{}, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.worker.OnDispatch("poll", func(_ context.Context, _ fw.Context, _ outbox.DispatchDelivery) (outbox.DispatchResult, error) {
+		if deferCalls.Add(1) <= 4 {
+			return outbox.Defer{Delay: 10 * time.Second, Reason: "waiting"}, nil
+		}
+		return outbox.Ack{}, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.worker.OnEvent("orders:*", func(_ context.Context, _ fw.Context, ev outbox.EventDelivery) error {
+		mu.Lock()
+		delivered = append(delivered, "ev:"+ev.Subject)
+		mu.Unlock()
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Poison non-JSON DISPATCH_JOB must NOT crash CLAIM_SQL for other rows
+	t0 := r.clock.Now()
+	if _, err := r.db.Pool().Exec(ctx,
+		`INSERT INTO outbox_messages (id, type, message_group, payload, status, retry_count, created_at, updated_at)
+		 VALUES ('01POISON000000000000000001', 'DISPATCH_JOB', NULL, '{bad-json', 0, 0, $1, $1),
+		        ('01VALID0000000000000000002', 'DISPATCH_JOB', NULL, '{"code":"good-job","targetUrl":"http://standalone.invalid/dispatch/safe","payload":"{}"}', 0, 0, $2, $2)`,
+		t0.Add(-time.Millisecond), t0); err != nil {
+		t.Fatal(err)
+	}
+	n, err := r.worker.PollOnce(ctx)
+	if err != nil || n != 2 {
+		t.Fatalf("PollOnce with poison row = (%d, %v), want (2, nil)", n, err)
+	}
+	var poisonStatus int16
+	if err := r.db.Pool().QueryRow(ctx, `SELECT status FROM outbox_messages WHERE id = '01POISON000000000000000001'`).Scan(&poisonStatus); err != nil {
+		t.Fatal(err)
+	}
+	if poisonStatus != 2 {
+		t.Fatalf("poison status = %d, want 2 (dead-letter)", poisonStatus)
+	}
+
+	// 2. Per-message_group FIFO & exclusivity: two rows in same group run one per poll in order
+	delivered = nil
+	if _, err := r.db.Pool().Exec(ctx,
+		`INSERT INTO outbox_messages (id, type, message_group, payload, status, retry_count, created_at, updated_at)
+		 VALUES ('01GRP000000000000000000001', 'EVENT', 'order:42', '{"type":"orders:created","subject":"first","source":"s","data":"{}"}', 0, 0, $1, $1),
+		        ('01GRP000000000000000000002', 'EVENT', 'order:42', '{"type":"orders:cancelled","subject":"second","source":"s","data":"{}"}', 0, 0, $2, $2)`,
+		t0.Add(-time.Millisecond), t0); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := r.worker.PollOnce(ctx); err != nil || n != 1 {
+		t.Fatalf("first group poll = (%d, %v), want (1, nil)", n, err)
+	}
+	if n, err := r.worker.PollOnce(ctx); err != nil || n != 1 {
+		t.Fatalf("second group poll = (%d, %v), want (1, nil)", n, err)
+	}
+	if len(delivered) != 2 || delivered[0] != "ev:first" || delivered[1] != "ev:second" {
+		t.Fatalf("delivered order = %v, want [ev:first ev:second]", delivered)
+	}
+
+	// 3. Legitimate Defer does NOT burn retry_count (4 defers with MaxRetries=2 still succeeds)
+	if _, err := r.db.Pool().Exec(ctx,
+		`INSERT INTO outbox_messages (id, type, message_group, payload, status, retry_count, created_at, updated_at)
+		 VALUES ('01DEFER0000000000000000001', 'DISPATCH_JOB', NULL, '{"code":"poll","targetUrl":"http://standalone.invalid/dispatch/poll","payload":"{}"}', 0, 0, $1, $1)`,
+		r.clock.Now()); err != nil {
+		t.Fatal(err)
+	}
+	for range 4 {
+		if n, err := r.worker.PollOnce(ctx); err != nil || n != 1 {
+			t.Fatalf("defer poll = (%d, %v), want (1, nil)", n, err)
+		}
+		r.clock.Advance(10 * time.Second)
+	}
+	if n, err := r.worker.PollOnce(ctx); err != nil || n != 1 {
+		t.Fatalf("final poll = (%d, %v), want (1, nil)", n, err)
+	}
+	var deferStatus, deferRetries int16
+	if err := r.db.Pool().QueryRow(ctx, `SELECT status, retry_count FROM outbox_messages WHERE id = '01DEFER0000000000000000001'`).Scan(&deferStatus, &deferRetries); err != nil {
+		t.Fatal(err)
+	}
+	if deferStatus != 1 || deferRetries != 0 {
+		t.Fatalf("defer row (status=%d, retry_count=%d), want (1, 0)", deferStatus, deferRetries)
+	}
+
+	// 4. RecoverStuck dead-letters crash loops once retry_count + 1 >= MaxRetries
+	if _, err := r.db.Pool().Exec(ctx,
+		`INSERT INTO outbox_messages (id, type, message_group, payload, status, retry_count, created_at, updated_at)
+		 VALUES ('01CRASH0000000000000000001', 'DISPATCH_JOB', NULL, '{}', 9, 1, $1, $1)`,
+		r.clock.Now().Add(-5*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if rec, err := r.worker.RecoverStuck(ctx); err != nil || rec != 1 {
+		t.Fatalf("RecoverStuck = (%d, %v), want (1, nil)", rec, err)
+	}
+	var crashStatus, crashRetries int16
+	if err := r.db.Pool().QueryRow(ctx, `SELECT status, retry_count FROM outbox_messages WHERE id = '01CRASH0000000000000000001'`).Scan(&crashStatus, &crashRetries); err != nil {
+		t.Fatal(err)
+	}
+	if crashStatus != 2 || crashRetries != 2 {
+		t.Fatalf("crash loop row (status=%d, retry_count=%d), want (2, 2)", crashStatus, crashRetries)
+	}
+
+	// 5. Lease fencing: stale Worker A completing after Worker B reclaimed does NOT overwrite status=9
+	inHandler := make(chan struct{})
+	releaseA := make(chan struct{})
+	if err := r.worker.OnDispatch("slow", func(_ context.Context, _ fw.Context, _ outbox.DispatchDelivery) (outbox.DispatchResult, error) {
+		close(inHandler)
+		<-releaseA
+		return outbox.Ack{}, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.db.Pool().Exec(ctx,
+		`INSERT INTO outbox_messages (id, type, message_group, payload, status, retry_count, created_at, updated_at)
+		 VALUES ('01FENCE0000000000000000001', 'DISPATCH_JOB', NULL, '{"code":"slow","targetUrl":"http://standalone.invalid/dispatch/slow","payload":"{}"}', 0, 0, $1, $1)`,
+		r.clock.Now()); err != nil {
+		t.Fatal(err)
+	}
+	doneA := make(chan struct{})
+	go func() {
+		defer close(doneA)
+		_, _ = r.worker.PollOnce(ctx)
+	}()
+	<-inHandler
+	if _, err := r.db.Pool().Exec(ctx,
+		`UPDATE outbox_messages SET status = 9, retry_count = 1, updated_at = $1 WHERE id = '01FENCE0000000000000000001'`,
+		r.clock.Now().Add(2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	close(releaseA)
+	<-doneA
+	var fenceStatus, fenceRetries int16
+	if err := r.db.Pool().QueryRow(ctx, `SELECT status, retry_count FROM outbox_messages WHERE id = '01FENCE0000000000000000001'`).Scan(&fenceStatus, &fenceRetries); err != nil {
+		t.Fatal(err)
+	}
+	if fenceStatus != 9 || fenceRetries != 1 {
+		t.Fatalf("fenced row (status=%d, retry_count=%d), want (9, 1)", fenceStatus, fenceRetries)
+	}
+}
