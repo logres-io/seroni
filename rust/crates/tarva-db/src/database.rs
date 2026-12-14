@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use sqlx::postgres::PgPoolOptions;
-use sqlx::{Executor, PgConnection, PgPool, Postgres, Transaction};
+use sqlx::{Connection as _, Executor, PgConnection, PgPool, Postgres, Transaction};
 use tarva_core::config::{
     DriverSpec, InstanceConfig, InstanceSection, InstancesHandle, KeySpec, KeyType,
 };
@@ -471,6 +471,16 @@ async fn open(instance: &InstanceConfig) -> Result<Db, Vec<Problem>> {
         .max_connections(max)
         .min_connections(min)
         .acquire_timeout(timeout)
+        .test_before_acquire(false)
+        .before_acquire(|conn, meta| {
+            Box::pin(async move {
+                if meta.idle_for > Duration::from_millis(500) {
+                    Ok(conn.ping().await.is_ok())
+                } else {
+                    Ok(true)
+                }
+            })
+        })
         .connect_lazy_with(options);
     let db = Db {
         name: Arc::from(name),
