@@ -189,7 +189,7 @@ public final class HttpServer implements io.logres.tarva.http.HttpServer {
             ? 1
             : (configuredEventLoops > 0
                 ? configuredEventLoops
-                : (Runtime.getRuntime().availableProcessors() >= 4 ? 2 : 1));
+                : (Runtime.getRuntime().availableProcessors() >= 2 ? 2 : 1));
     Vertx v =
         IoTransport.vertx(
             new VertxOptions()
