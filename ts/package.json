@@ -1,0 +1,21 @@
+{
+  "name": "@tarva/ts-workspace",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "examples/*"
+  ],
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc -b --noEmit",
+    "clean": "rm -rf packages/*/dist packages/*/tsconfig.tsbuildinfo examples/*/dist examples/*/tsconfig.tsbuildinfo",
+    "test:bun": "bun test",
+    "test:node": "node --test 'packages/*/test/*.test.ts' 'examples/*/test/*.test.ts'"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.3.0",
+    "@types/node": "^24.0.0",
+    "typescript": "^5.8.3"
+  }
+}

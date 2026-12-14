@@ -1,0 +1,18 @@
+{
+  "files": [],
+  "references": [
+    { "path": "./packages/core" },
+    { "path": "./packages/schema" },
+    { "path": "./packages/db" },
+    { "path": "./packages/redis" },
+    { "path": "./packages/locks" },
+    { "path": "./packages/usecase" },
+    { "path": "./packages/http" },
+    { "path": "./packages/ratelimit" },
+    { "path": "./packages/runtime-bun" },
+    { "path": "./packages/runtime-node" },
+    { "path": "./packages/runtime" },
+    { "path": "./packages/testing" },
+    { "path": "./examples/orders-demo" }
+  ]
+}

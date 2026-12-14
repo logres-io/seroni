@@ -1,0 +1,80 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import {
+  Arr,
+  Bool,
+  Int,
+  Lit,
+  Num,
+  Obj,
+  Opt,
+  Str,
+  Union,
+  parseWithSchema,
+  toStandardSchema,
+  type Static,
+} from "@tarva/schema";
+
+describe("@tarva/schema", () => {
+  const OrderDto = Obj({
+    customer: Str({ minLength: 1, maxLength: 100 }),
+    priority: Opt(Union([Lit("low"), Lit("high")])),
+    express: Bool(),
+    discount: Opt(Num({ minimum: 0, maximum: 1 })),
+    lines: Arr(
+      Obj({
+        sku: Str({ pattern: /^[A-Z0-9-]+$/ }),
+        quantity: Int({ minimum: 1 }),
+      }),
+      { minItems: 1 },
+    ),
+  });
+
+  it("validates valid objects and emits closed JSON Schema", () => {
+    const valid: Static<typeof OrderDto> = {
+      customer: "Acme",
+      express: true,
+      lines: [{ sku: "A-1", quantity: 2 }],
+    };
+    const res = parseWithSchema(OrderDto, valid);
+    assert.equal(res.ok, true);
+
+    const js = OrderDto.toJsonSchema();
+    assert.equal(js["type"], "object");
+    assert.equal(js["additionalProperties"], false);
+    assert.deepEqual(js["required"], ["customer", "express", "lines"]);
+  });
+
+  it("refuses unknown properties by default and collects all Violations", () => {
+    const res = parseWithSchema(OrderDto, {
+      customer: "",
+      express: "yes",
+      extraField: 123,
+      lines: [{ sku: "bad sku", quantity: 0 }],
+    });
+    assert.equal(res.ok, false);
+    if (!res.ok) {
+      assert.ok(res.error["customer"]?.startsWith("MIN_LENGTH:"));
+      assert.ok(res.error["express"]?.startsWith("INVALID_TYPE:"));
+      assert.ok(res.error["extraField"]?.startsWith("UNKNOWN_PROPERTY:"));
+      assert.ok(res.error["lines[0].sku"]?.startsWith("PATTERN:"));
+      assert.ok(res.error["lines[0].quantity"]?.startsWith("MINIMUM:"));
+    }
+  });
+
+  it("exposes Standard Schema v1 adapter", () => {
+    const std = toStandardSchema(Obj({ name: Str({ minLength: 2 }) }));
+    assert.equal(std["~standard"].version, 1);
+    assert.equal(std["~standard"].vendor, "tarva");
+
+    const okRes = std["~standard"].validate({ name: "Ada" });
+    assert.equal("value" in okRes, true);
+
+    const badRes = std["~standard"].validate({ name: "A" });
+    assert.equal("issues" in badRes && badRes.issues !== undefined, true);
+    if (badRes.issues) {
+      assert.deepEqual(badRes.issues[0]?.path, ["name"]);
+      assert.ok(badRes.issues[0]?.message.startsWith("MIN_LENGTH:"));
+    }
+  });
+});
