@@ -49,6 +49,14 @@ Plan and rulings: `docs/implementation-plan.md`, `docs/framework-plumbing.md`.
   Error Prone needs on JDK 25 are in `.mvn/jvm.config`; keep them.
 - House rules: values are records; expected outcomes are sealed result types; no reflection or
   scanning for wiring; time from an injected `InstantSource`; SLF4J API only in libraries.
+- Java `var` style (following OpenJDK LVTI guidelines):
+  - **Framework internals (`tarva-*`)**: prefer explicit local types so git diffs, interface types,
+    and NullAway/generic boundaries stay immediately clear without an IDE. Use `var` selectively
+    for noisy nested generics (e.g. `for (var entry : map.entrySet())`) or obvious constructors.
+  - **Docs, examples, and templates**: use `var` on constructors and self-named factories/builders
+    where the RHS literally names the returned type (`var server = new ...`, `var client = TestClient.of(...)`).
+    Keep explicit types on API/query/factory calls where the example teaches the return type
+    (`UseCaseResult<Order> res = ...`, `Optional<...>`, `List<...>`).
 - Docs-only changes need no build here; run `pnpm check` in `../flowcatalyst-docs`.
 - **Rust (`rust/`, un-parked 2026-12-07; `docs/contracts/rust-build.md`).** What CI runs, from `rust/`:
   `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`,
