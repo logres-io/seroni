@@ -26,6 +26,22 @@
         "@tarva/testing": "workspace:*",
       },
     },
+    "packages/auth": {
+      "name": "@tarva/auth",
+      "version": "0.1.0",
+      "dependencies": {
+        "@tarva/core": "workspace:*",
+        "@tarva/db": "workspace:*",
+        "@tarva/http": "workspace:*",
+        "@tarva/httpclient": "workspace:*",
+        "@tarva/ratelimit": "workspace:*",
+        "@tarva/redis": "workspace:*",
+      },
+      "devDependencies": {
+        "@tarva/runtime": "workspace:*",
+        "@tarva/testing": "workspace:*",
+      },
+    },
     "packages/core": {
       "name": "@tarva/core",
       "version": "0.1.0",
@@ -58,6 +74,18 @@
         "@tarva/testing": "workspace:*",
       },
     },
+    "packages/httpclient": {
+      "name": "@tarva/httpclient",
+      "version": "0.1.0",
+      "dependencies": {
+        "@tarva/core": "workspace:*",
+      },
+      "devDependencies": {
+        "@tarva/http": "workspace:*",
+        "@tarva/runtime": "workspace:*",
+        "@tarva/testing": "workspace:*",
+      },
+    },
     "packages/locks": {
       "name": "@tarva/locks",
       "version": "0.1.0",
@@ -69,6 +97,22 @@
       "devDependencies": {
         "@tarva/runtime": "workspace:*",
         "@tarva/testing": "workspace:*",
+      },
+    },
+    "packages/logres": {
+      "name": "@tarva/logres",
+      "version": "0.1.0",
+      "dependencies": {
+        "@tarva/core": "workspace:*",
+        "@tarva/db": "workspace:*",
+        "@tarva/http": "workspace:*",
+        "@tarva/httpclient": "workspace:*",
+        "@tarva/locks": "workspace:*",
+      },
+      "devDependencies": {
+        "@tarva/runtime": "workspace:*",
+        "@tarva/testing": "workspace:*",
+        "@tarva/usecase": "workspace:*",
       },
     },
     "packages/ratelimit": {
@@ -134,6 +178,16 @@
         "@tarva/core": "workspace:*",
       },
     },
+    "packages/secrets": {
+      "name": "@tarva/secrets",
+      "version": "0.1.0",
+      "dependencies": {
+        "@tarva/core": "workspace:*",
+      },
+      "devDependencies": {
+        "@tarva/testing": "workspace:*",
+      },
+    },
     "packages/testing": {
       "name": "@tarva/testing",
       "version": "0.1.0",
@@ -158,13 +212,19 @@
     },
   },
   "packages": {
+    "@tarva/auth": ["@tarva/auth@workspace:packages/auth"],
+
     "@tarva/core": ["@tarva/core@workspace:packages/core"],
 
     "@tarva/db": ["@tarva/db@workspace:packages/db"],
 
     "@tarva/http": ["@tarva/http@workspace:packages/http"],
 
+    "@tarva/httpclient": ["@tarva/httpclient@workspace:packages/httpclient"],
+
     "@tarva/locks": ["@tarva/locks@workspace:packages/locks"],
+
+    "@tarva/logres": ["@tarva/logres@workspace:packages/logres"],
 
     "@tarva/orders-demo": ["@tarva/orders-demo@workspace:examples/orders-demo"],
 
@@ -179,6 +239,8 @@
     "@tarva/runtime-node": ["@tarva/runtime-node@workspace:packages/runtime-node"],
 
     "@tarva/schema": ["@tarva/schema@workspace:packages/schema"],
+
+    "@tarva/secrets": ["@tarva/secrets@workspace:packages/secrets"],
 
     "@tarva/testing": ["@tarva/testing@workspace:packages/testing"],
 
