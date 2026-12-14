@@ -4,8 +4,8 @@ import (
 	"slices"
 
 	"tarva.logres.io/go/admin"
-	"tarva.logres.io/go/logres"
 	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/logres"
 
 	"example.com/sample/service/sampleitem"
 )

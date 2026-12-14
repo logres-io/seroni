@@ -13,6 +13,7 @@ import (
 // TerminalOutcome classifies terminal states of a Process Manager.
 type TerminalOutcome string
 
+// Standard terminal outcomes for a Process Manager state.
 const (
 	OutcomeCompleted TerminalOutcome = "COMPLETED"
 	OutcomeCancelled TerminalOutcome = "CANCELLED"
@@ -22,6 +23,7 @@ const (
 // WhenMissing controls missing-instance handling on incoming events.
 type WhenMissing string
 
+// Policies controlling how events for an unknown process instance are handled.
 const (
 	StartIfMissing  WhenMissing = "START_IF_MISSING"
 	DeferIfMissing  WhenMissing = "DEFER_IF_MISSING"
@@ -31,6 +33,7 @@ const (
 // DecisionOutcome is the wire outcome of a stateless DecisionResponse.
 type DecisionOutcome string
 
+// Wire outcome values returned by DecisionResponse.
 const (
 	DecisionTransition DecisionOutcome = "TRANSITION"
 	DecisionNoOp       DecisionOutcome = "NO_OP"
@@ -148,10 +151,7 @@ func NoOp[S any]() *Decision[S] {
 
 // Defer asks the platform to redeliver the event after delay.
 func Defer[S any](delay time.Duration, reason string) *Decision[S] {
-	secs := int(delay.Seconds())
-	if secs < 1 {
-		secs = 1
-	}
+	secs := max(int(delay.Seconds()), 1)
 	return &Decision[S]{resp: DecisionResponse{Outcome: DecisionDefer, DelaySeconds: secs, Reason: reason}}
 }
 

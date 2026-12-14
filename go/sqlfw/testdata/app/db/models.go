@@ -5,8 +5,8 @@
 package db
 
 import (
-	"tarva.logres.io/go/sqlfw/testdata/app/types"
 	"github.com/jackc/pgx/v5/pgtype"
+	"tarva.logres.io/go/sqlfw/testdata/app/types"
 )
 
 type Thing struct {

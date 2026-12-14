@@ -75,7 +75,7 @@ func TestRunsOnADatabaseTheJavaDemoMigrated(t *testing.T) {
 	}
 	var history int
 	_ = db.Pool().QueryRow(t.Context(), "SELECT count(*) FROM fw_schema_history").Scan(&history)
-	if history != 3 {
-		t.Errorf("%d history rows, want the Java runner's 3 (nothing applied again)", history)
+	if history != 4 {
+		t.Errorf("%d history rows, want the Java runner's 4 (nothing applied again)", history)
 	}
 }

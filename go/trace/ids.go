@@ -44,8 +44,8 @@ func (g *IDs) TraceID() ID {
 	var id ID
 	if g.r == nil {
 		for id.IsZero() {
-			binary.LittleEndian.PutUint64(id[0:8], rand.Uint64())
-			binary.LittleEndian.PutUint64(id[8:16], rand.Uint64())
+			binary.LittleEndian.PutUint64(id[0:8], rand.Uint64())  //nolint:gosec // trace IDs are non-cryptographic correlation identifiers
+			binary.LittleEndian.PutUint64(id[8:16], rand.Uint64()) //nolint:gosec // trace IDs are non-cryptographic correlation identifiers
 		}
 		return id
 	}
@@ -62,7 +62,7 @@ func (g *IDs) SpanID() SpanID {
 	var id SpanID
 	if g.r == nil {
 		for id.IsZero() {
-			binary.LittleEndian.PutUint64(id[0:8], rand.Uint64())
+			binary.LittleEndian.PutUint64(id[0:8], rand.Uint64()) //nolint:gosec // span IDs are non-cryptographic correlation identifiers
 		}
 		return id
 	}

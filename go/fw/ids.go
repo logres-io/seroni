@@ -235,8 +235,8 @@ func MustCorrelationID(s string) CorrelationID { return must(ParseCorrelationID(
 // so per-P math/rand/v2 avoids CSPRNG contention and fmt.Sprintf boxing on every HTTP request.
 func NewCorrelationID() CorrelationID {
 	var b [16]byte
-	binary.LittleEndian.PutUint64(b[0:8], rand.Uint64())
-	binary.LittleEndian.PutUint64(b[8:16], rand.Uint64())
+	binary.LittleEndian.PutUint64(b[0:8], rand.Uint64())  //nolint:gosec // correlation IDs are non-cryptographic request tracing tokens
+	binary.LittleEndian.PutUint64(b[8:16], rand.Uint64()) //nolint:gosec // correlation IDs are non-cryptographic request tracing tokens
 	b[6] = b[6]&0x0f | 0x40
 	b[8] = b[8]&0x3f | 0x80
 	var out [36]byte

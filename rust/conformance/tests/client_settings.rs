@@ -281,7 +281,7 @@ async fn client_settings_migration_and_vectors() {
 
     for script in doc["scripts"].as_array().unwrap() {
         let name = script["name"].as_str().unwrap();
-        pool.execute("TRUNCATE tarva_client_settings")
+        pool.execute("TRUNCATE fw_client_settings")
             .await
             .unwrap();
 
@@ -401,7 +401,7 @@ async fn client_settings_migration_and_vectors() {
                     let version = op.get("version").and_then(Value::as_i64).unwrap_or(1);
                     let json_str = serde_json::to_string(&op["settings"]).unwrap();
                     let res = sqlx::query(
-                        "INSERT INTO tarva_client_settings (client_id, version, settings) VALUES ($1, $2, $3::jsonb) \
+                        "INSERT INTO fw_client_settings (client_id, version, settings) VALUES ($1, $2, $3::jsonb) \
                          ON CONFLICT (client_id) DO UPDATE SET version = EXCLUDED.version, settings = EXCLUDED.settings",
                     )
                     .bind(cid)
@@ -475,7 +475,7 @@ fn json_eq(a: &Value, b: &Value) -> bool {
 
 async fn db_rows(pool: &PgPool) -> Vec<(String, i64, Value)> {
     sqlx::query_as(
-        "SELECT client_id, version, settings FROM tarva_client_settings ORDER BY client_id",
+        "SELECT client_id, version, settings FROM fw_client_settings ORDER BY client_id",
     )
     .fetch_all(pool)
     .await

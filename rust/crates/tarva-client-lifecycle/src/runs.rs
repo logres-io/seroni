@@ -156,8 +156,8 @@ const FRAMEWORK_TABLES: &[FrameworkTable] = &[
             (SELECT id FROM fw_long_runs WHERE client_id = $1 AND id <> $2 LIMIT 1000)",
     },
     FrameworkTable {
-        name: "tarva_client_settings",
-        delete_sql: "DELETE FROM tarva_client_settings WHERE client_id = $1 AND $2 <> ''",
+        name: "fw_client_settings",
+        delete_sql: "DELETE FROM fw_client_settings WHERE client_id = $1 AND $2 <> ''",
     },
     FrameworkTable {
         name: "fw_feature_flag_overrides",

@@ -16,7 +16,7 @@ use thiserror::Error;
 /// Module id of the client-settings migration set.
 pub const MODULE_ID: ModuleId = ModuleId::of("client-settings");
 
-/// Returns the migration set creating `tarva_client_settings`.
+/// Returns the migration set creating `fw_client_settings`.
 pub fn migration_set() -> MigrationSet {
     MigrationSet::new(
         MODULE_ID,
@@ -296,7 +296,7 @@ fn normalize_zero_fraction_numbers(v: &Value) -> Value {
     }
 }
 
-/// PostgreSQL repository for [`ClientSettings`] over `tarva_client_settings`.
+/// PostgreSQL repository for [`ClientSettings`] over `fw_client_settings`.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct ClientSettingsRepository;
 
@@ -311,7 +311,7 @@ impl Repository<ClientSettings> for ClientSettingsRepository {
             return Ok(None);
         }
         let row: Option<(i64, Value)> = sqlx::query_as(
-            "SELECT version, settings FROM tarva_client_settings WHERE client_id = $1",
+            "SELECT version, settings FROM fw_client_settings WHERE client_id = $1",
         )
         .bind(client.as_str())
         .fetch_optional(db.pool())
@@ -350,7 +350,7 @@ impl Repository<ClientSettings> for ClientSettingsRepository {
             ));
         }
         sqlx::query(
-            "INSERT INTO tarva_client_settings (client_id, version, settings) VALUES ($1, 1, $2)",
+            "INSERT INTO fw_client_settings (client_id, version, settings) VALUES ($1, 1, $2)",
         )
         .bind(client.as_str())
         .bind(aggregate.to_json_object())
@@ -372,7 +372,7 @@ impl Repository<ClientSettings> for ClientSettingsRepository {
             ));
         }
         let res = sqlx::query(
-            "UPDATE tarva_client_settings SET version = $3, settings = $4 \
+            "UPDATE fw_client_settings SET version = $3, settings = $4 \
              WHERE client_id = $1 AND version = $2",
         )
         .bind(client.as_str())
@@ -397,7 +397,7 @@ impl Repository<ClientSettings> for ClientSettingsRepository {
             ));
         }
         let res =
-            sqlx::query("DELETE FROM tarva_client_settings WHERE client_id = $1 AND version = $2")
+            sqlx::query("DELETE FROM fw_client_settings WHERE client_id = $1 AND version = $2")
                 .bind(client.as_str())
                 .bind(version.expected.get())
                 .execute(tx.conn())

@@ -10,6 +10,7 @@ import (
 	"time"
 )
 
+// Wildcard source states used in trigger declarations.
 const (
 	FromStart     = "*"
 	FromAnyActive = "ANY_ACTIVE"
@@ -97,11 +98,20 @@ type Spec[S any] struct {
 	mermaid         string
 }
 
-func (s *Spec[S]) Code() string         { return s.code }
-func (s *Spec[S]) Name() string         { return s.name }
-func (s *Spec[S]) Description() string  { return s.description }
+// Code returns the Process Manager's unique code.
+func (s *Spec[S]) Code() string { return s.code }
+
+// Name returns the human-readable name.
+func (s *Spec[S]) Name() string { return s.name }
+
+// Description returns the description.
+func (s *Spec[S]) Description() string { return s.description }
+
+// ScenarioCode returns the associated scenario code, if any.
 func (s *Spec[S]) ScenarioCode() string { return s.scenarioCode }
-func (s *Spec[S]) Mermaid() string      { return s.mermaid }
+
+// Mermaid returns the generated Mermaid state diagram.
+func (s *Spec[S]) Mermaid() string { return s.mermaid }
 
 // HandleDecision evaluates one incoming DecisionRequest against the matching typed Go handler.
 func (s *Spec[S]) HandleDecision(ctx context.Context, req DecisionRequest) (DecisionResponse, error) {
@@ -244,42 +254,53 @@ func Define[S any](code string) *Builder[S] {
 	}
 }
 
-func (b *Builder[S]) Name(name string) *Builder[S]        { b.spec.name = name; return b }
+// Name sets the Process Manager display name.
+func (b *Builder[S]) Name(name string) *Builder[S] { b.spec.name = name; return b }
+
+// Description sets the Process Manager description.
 func (b *Builder[S]) Description(desc string) *Builder[S] { b.spec.description = desc; return b }
 
+// Scenario associates the Process Manager with a scenario code.
 func (b *Builder[S]) Scenario(scenarioCode string) *Builder[S] {
 	b.spec.scenarioCode = scenarioCode
 	return b
 }
 
+// InitialState sets the starting state for new instances.
 func (b *Builder[S]) InitialState(state string) *Builder[S] { b.spec.initialState = state; return b }
 
+// Stage appends a business-facing progress milestone.
 func (b *Builder[S]) Stage(key, label string) *Builder[S] {
 	b.spec.stages = append(b.spec.stages, Stage{Key: key, Label: label})
 	return b
 }
 
+// ClientScoped restricts the Process Manager to the named client codes.
 func (b *Builder[S]) ClientScoped(codes ...string) *Builder[S] {
 	b.spec.availability = "CLIENT_SCOPED"
 	b.spec.clientCodes = append(b.spec.clientCodes, codes...)
 	return b
 }
 
+// DispatchTarget declares an outgoing DispatchJob code and connection.
 func (b *Builder[S]) DispatchTarget(code, conn string) *Builder[S] {
 	b.spec.dispatchTargets = append(b.spec.dispatchTargets, DispatchTarget{Code: code, Connection: conn})
 	return b
 }
 
+// State declares a non-terminal state belonging to stage with an optional timeout.
 func (b *Builder[S]) State(name string, stage string, timeout *StateTimeout) *Builder[S] {
 	b.spec.states[name] = StateDef{Name: name, Stage: stage, Timeout: timeout}
 	return b
 }
 
+// Terminal declares a terminal state with the given outcome.
 func (b *Builder[S]) Terminal(name string, outcome TerminalOutcome) *Builder[S] {
 	b.spec.states[name] = StateDef{Name: name, Terminal: true, Outcome: outcome}
 	return b
 }
 
+// Barrier declares a join barrier that transitions once every flag in requireAll is set.
 func (b *Builder[S]) Barrier(state string, requireAll []string, to, label string) *Builder[S] {
 	b.spec.barriers = append(b.spec.barriers, BarrierDef{State: state, RequireAll: slices.Clone(requireAll), To: to, Label: label})
 	return b
@@ -532,8 +553,10 @@ type Registry struct {
 	defs map[string]Definition
 }
 
+// NewRegistry returns an empty Process Manager registry.
 func NewRegistry() *Registry { return &Registry{defs: map[string]Definition{}} }
 
+// Register adds a Process Manager definition to the registry, rejecting duplicate codes.
 func (r *Registry) Register(d Definition) error {
 	if _, dup := r.defs[d.Code()]; dup {
 		return fmt.Errorf("duplicate process manager %q", d.Code())
@@ -542,11 +565,13 @@ func (r *Registry) Register(d Definition) error {
 	return nil
 }
 
+// Get returns the Process Manager registered under code, if present.
 func (r *Registry) Get(code string) (Definition, bool) {
 	d, ok := r.defs[code]
 	return d, ok
 }
 
+// Definitions returns all registered Process Manager definitions sorted by code.
 func (r *Registry) Definitions() []Definition {
 	codes := make([]string, 0, len(r.defs))
 	for c := range r.defs {

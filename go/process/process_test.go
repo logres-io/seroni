@@ -41,7 +41,7 @@ func TestSpecBuildMermaidAndHandleDecision(t *testing.T) {
 		AllowedNextStates:  []string{"in_transit"},
 		EmitsDispatchCodes: []string{"notify:send-eta"},
 	}, func(_ context.Context, _ process.TypedInstance[tripState], ev tripStarted) (*process.Decision[tripState], error) {
-		return process.GoTo("in_transit", tripState{TripID: ev.TripID, Stops: ev.Stops}).
+		return process.GoTo("in_transit", tripState(ev)).
 			Dispatch("notify:send-eta", map[string]any{"tripId": ev.TripID}, ev.TripID), nil
 	})
 

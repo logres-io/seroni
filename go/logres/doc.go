@@ -1,4 +1,4 @@
-// Package flowcatalyst connects an application built on the Go framework to the FlowCatalyst
+// Package logres connects an application built on the Go framework to the FlowCatalyst
 // platform (flowcatalyst contract): the platform client as the application's service account, the
 // definitions the application declares and the sync that pushes them, the flowcatalyst and outbox
 // health checks, and the two receivers, for dispatch jobs and for scheduled-job firings, that run

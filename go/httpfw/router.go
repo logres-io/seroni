@@ -160,13 +160,11 @@ func collect(n *node, segs []string, i int, values []string, out *[]candidate) {
 	if n.param != nil && seg != "" {
 		// If a literal branch already stored a candidate referencing values' backing array,
 		// avoid clobbering it by cloning before appending.
-		nextVals := values
+		base := values
 		if len(*out) > 0 {
-			nextVals = append(slices.Clone(values), seg)
-		} else {
-			nextVals = append(values, seg)
+			base = slices.Clone(values)
 		}
-		collect(n.param, segs, i+1, nextVals, out)
+		collect(n.param, segs, i+1, append(base, seg), out)
 	}
 }
 
