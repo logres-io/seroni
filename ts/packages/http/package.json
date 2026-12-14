@@ -1,0 +1,19 @@
+{
+  "name": "@tarva/http",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "@tarva/core": "workspace:*",
+    "@tarva/schema": "workspace:*"
+  },
+  "devDependencies": {
+    "@tarva/testing": "workspace:*"
+  }
+}
