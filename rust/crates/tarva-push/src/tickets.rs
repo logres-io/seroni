@@ -18,7 +18,7 @@ use tarva_http::HttpError;
 use crate::topic::{TopicPattern, TopicRule};
 
 /// Required `aud` claim for every push ticket.
-pub const TICKET_AUDIENCE: &str = "tarva-push";
+pub const TICKET_AUDIENCE: &str = "fw-push";
 /// Default minted ticket lifetime (`2m`).
 pub const TICKET_TTL: Duration = Duration::from_secs(120);
 /// Maximum accepted ticket lifetime (`5m`).
@@ -206,7 +206,7 @@ pub struct TicketCnf {
 pub struct TicketClaims {
     /// Issuer (owning application code).
     pub iss: String,
-    /// Audience (`"tarva-push"`).
+    /// Audience (`"fw-push"`).
     pub aud: String,
     /// Client identifier.
     pub client: String,

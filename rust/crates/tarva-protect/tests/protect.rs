@@ -844,7 +844,7 @@ async fn store_failure_refusal_and_lock_contention_return_unavailable() {
     // Held lock -> NotAcquired -> Unavailable.
     store.fail.store(false, Ordering::SeqCst);
     let lock = Lock::new(lock_store as Arc<dyn LockStore>);
-    let lock_key = LockKey::client(&acme, &LockName::parse("tarva-protect:data-key").unwrap());
+    let lock_key = LockKey::client(&acme, &LockName::parse("fw-protect:data-key").unwrap());
     let _held = lock
         .try_acquire(
             &lock_key,

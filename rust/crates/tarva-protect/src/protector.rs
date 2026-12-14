@@ -263,7 +263,7 @@ impl ProtectorBuilder {
         }
 
         let secret_key = format!("secret {}", self.key_ref);
-        let lock_name_text = format!("tarva-protect:{}", self.key_ref);
+        let lock_name_text = format!("fw-protect:{}", self.key_ref);
         let lock_name = match LockName::parse(&lock_name_text) {
             Ok(name) => Some(name),
             Err(_) => {

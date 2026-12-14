@@ -59,14 +59,14 @@ fn declared_in_block(css: &str, header: &str) -> Result<Vec<String>, String> {
 fn embedded_tokens_json_matches_shared_file_and_tokens_css() {
     let shared_path = repo_root().join("ui-kit/theme/tokens.json");
     let crate_copy_path =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../crates/fw-ui/theme/tokens.json");
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../crates/tarva-ui/theme/tokens.json");
 
     let shared_bytes = fs::read(&shared_path).unwrap();
     let crate_copy_bytes = fs::read(&crate_copy_path).unwrap();
 
     assert_eq!(
         crate_copy_bytes, shared_bytes,
-        "rust/crates/fw-ui/theme/tokens.json must be byte-for-byte equal to ui-kit/theme/tokens.json"
+        "rust/crates/tarva-ui/theme/tokens.json must be byte-for-byte equal to ui-kit/theme/tokens.json"
     );
     assert_eq!(
         TOKENS_JSON,

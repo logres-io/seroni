@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use tarva_core::tsid;
 
 const TSID_INSTANT_SHIFT: u32 = 22;
-const ADVISORY_KEY_SALT: &str = "tarva-partitions:";
+const ADVISORY_KEY_SALT: &str = "fw-partitions:";
 const NAME_SUFFIX_LEN: usize = 10; // len("_p20261101")
 
 /// Width of one range partition (all intervals are in UTC).
@@ -234,7 +234,7 @@ pub fn parse_partition_name(table: &str, interval: Interval, name: &str) -> Opti
 }
 
 /// Computes the signed 64-bit PostgreSQL advisory lock key for `schema.table`:
-/// FNV-1a 64-bit hash of UTF-8 bytes of `"tarva-partitions:<schema>.<table>"`.
+/// FNV-1a 64-bit hash of UTF-8 bytes of `"fw-partitions:<schema>.<table>"`.
 pub fn lock_key(schema: &str, table: &str) -> i64 {
     const FNV_OFFSET: u64 = 14_695_981_039_346_656_037;
     const FNV_PRIME: u64 = 1_099_511_628_211;

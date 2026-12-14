@@ -13,7 +13,7 @@ use zeroize::Zeroizing;
 use crate::ring::{KEY_LENGTH, RingKey, decode_b64url_strict, valid_kid};
 
 /// Format prefix opening associated data and HKDF info strings.
-pub(crate) const FORMAT_NAME: &str = "tarva-protect/v1";
+pub(crate) const FORMAT_NAME: &str = "fw-protect/v1";
 
 /// Prefix opening a sealed text: `fwp1.<kid>.<data>`.
 pub(crate) const SEALED_PREFIX: &str = "fwp1";
@@ -33,7 +33,7 @@ impl KeyType for DerivedKeyLen {
 }
 
 /// Derives a 32-byte key for `purpose` (`"seal"` or `"index"`) and field `label` via HKDF-SHA-256
-/// with no salt and info `tarva-protect/v1/<purpose>/<label>`.
+/// with no salt and info `fw-protect/v1/<purpose>/<label>`.
 pub(crate) fn derive_key(
     ring_key: &[u8; KEY_LENGTH],
     purpose: &str,
@@ -52,7 +52,7 @@ pub(crate) fn derive_key(
 }
 
 /// Builds the associated data bound into every sealed text:
-/// `tarva-protect/v1\0<client>\0<label>\0`.
+/// `fw-protect/v1\0<client>\0<label>\0`.
 pub(crate) fn associated_data(client: &str, label: &str) -> Vec<u8> {
     let mut out = Vec::with_capacity(FORMAT_NAME.len() + client.len() + label.len() + 3);
     for part in [FORMAT_NAME, client, label] {
