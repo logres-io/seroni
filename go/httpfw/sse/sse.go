@@ -24,8 +24,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/httpfw"
-	"github.com/flowcatalyst/framework/go/trace"
+	"tarva.logres.io/go/httpfw"
+	"tarva.logres.io/go/trace"
 )
 
 // Defaults of [Options].

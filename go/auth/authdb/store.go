@@ -14,10 +14,10 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/flowcatalyst/framework/go/auth"
-	"github.com/flowcatalyst/framework/go/background"
-	"github.com/flowcatalyst/framework/go/database"
-	"github.com/flowcatalyst/framework/go/fw"
+	"tarva.logres.io/go/auth"
+	"tarva.logres.io/go/background"
+	"tarva.logres.io/go/database"
+	"tarva.logres.io/go/fw"
 )
 
 // ModuleID is the module that contributes the session table's migration set (the Java module's

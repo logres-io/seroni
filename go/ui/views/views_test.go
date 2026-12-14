@@ -15,9 +15,9 @@ import (
 	"github.com/a-h/templ"
 	"golang.org/x/net/html"
 
-	"github.com/flowcatalyst/framework/go/ui/assets"
-	"github.com/flowcatalyst/framework/go/ui/kit"
-	"github.com/flowcatalyst/framework/go/ui/views"
+	"tarva.logres.io/go/ui/assets"
+	"tarva.logres.io/go/ui/kit"
+	"tarva.logres.io/go/ui/views"
 )
 
 const xss = "<script>alert(1)</script>"

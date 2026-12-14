@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/internal/b64url"
+	"tarva.logres.io/go/internal/b64url"
 )
 
 // The 401 codes of GET {base}/push/stream (push contract 6.2).

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/flowcatalyst/framework/go/fw"
+	"tarva.logres.io/go/fw"
 )
 
 // Fake is the in-memory driver implementing both SnapshotSource and Manager for unit tests and

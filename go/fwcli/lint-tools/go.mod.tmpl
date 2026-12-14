@@ -1,4 +1,4 @@
-module github.com/flowcatalyst/framework/go/tools
+module tarva.logres.io/go/tools
 
 go 1.27
 

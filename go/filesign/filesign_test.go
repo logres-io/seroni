@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/filesign"
+	"tarva.logres.io/go/filesign"
 )
 
 func TestSignAndVerifySingleAndMultiFile_ClassicalAndHybrid(t *testing.T) {

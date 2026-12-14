@@ -10,7 +10,7 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/flowcatalyst/framework/go/config"
+	"tarva.logres.io/go/config"
 )
 
 type commandInfo struct {

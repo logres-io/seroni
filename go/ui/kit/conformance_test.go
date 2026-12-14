@@ -14,7 +14,7 @@ import (
 
 	"github.com/a-h/templ"
 
-	"github.com/flowcatalyst/framework/go/ui/htmlnorm"
+	"tarva.logres.io/go/ui/htmlnorm"
 )
 
 // The conformance test renders every fixture in the UI kit's language-neutral
@@ -288,7 +288,7 @@ func fixturesDir(t testing.TB) string {
 	}
 	for {
 		mod, err := os.ReadFile(filepath.Join(dir, "go.mod"))
-		if err == nil && strings.Contains(string(mod), "module github.com/flowcatalyst/framework/go/ui\n") {
+		if err == nil && strings.Contains(string(mod), "module tarva.logres.io/go/ui\n") {
 			return filepath.Join(filepath.Dir(filepath.Dir(dir)), "ui-kit", "fixtures")
 		}
 		parent := filepath.Dir(dir)

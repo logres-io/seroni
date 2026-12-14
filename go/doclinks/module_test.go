@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/flowcatalyst/framework/go/doclinks"
-	"github.com/flowcatalyst/framework/go/fw"
+	"tarva.logres.io/go/doclinks"
+	"tarva.logres.io/go/fw"
 )
 
 func TestBuildReportsEveryProblemAtOnce(t *testing.T) {

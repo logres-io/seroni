@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 
-	"github.com/flowcatalyst/framework/go/errlog"
+	"tarva.logres.io/go/errlog"
 )
 
 // ClientResult is what happened for one client in [EachClient]: the task's value when Err is nil,

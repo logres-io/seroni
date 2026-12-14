@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/internal/b64url"
-	"github.com/flowcatalyst/framework/go/internal/pushrow"
+	"tarva.logres.io/go/internal/b64url"
+	"tarva.logres.io/go/internal/pushrow"
 )
 
 // Ticket facts of push contract section 6.4.

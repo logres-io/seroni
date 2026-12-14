@@ -1,4 +1,4 @@
-module github.com/flowcatalyst/framework/go/ui
+module tarva.logres.io/go/ui
 
 go 1.27
 

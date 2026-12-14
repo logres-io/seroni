@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/fw"
+	"tarva.logres.io/go/fw"
 )
 
 // The pure functions of the partitions contract (sections 2 and 3): intervals, partition names

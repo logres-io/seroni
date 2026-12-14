@@ -36,7 +36,7 @@ import (
 
 	"github.com/a-h/templ"
 
-	"github.com/flowcatalyst/framework/go/ui/i18n"
+	"tarva.logres.io/go/ui/i18n"
 )
 
 // DefaultSpriteURL is the icon sprite path the specs and fixtures use. Pages

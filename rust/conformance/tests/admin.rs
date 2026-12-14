@@ -10,22 +10,22 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
-use fw_admin::{
+use http::{HeaderValue, Method, header};
+use jiff::Timestamp;
+use serde_json::Value;
+use tarva_admin::{
     AdminRegistry, AdminRuntime, AdminSection, PartitionKeyView, PartitionRetentionInput,
     PartitionTableStatusInput, PartitionsAdminBackend, format_iso_duration_seconds,
     project_partition_status, register_config_section, register_partitions_section,
 };
-use fw_conformance::json;
-use fw_core::config::{ConfigUri, Environment, Key, Setting};
-use fw_core::health::Health;
-use fw_core::{
+use tarva_conformance::json;
+use tarva_core::config::{ConfigUri, Environment, Key, Setting};
+use tarva_core::health::Health;
+use tarva_core::{
     AppBuilder, AppName, ApplicationCode, BoxFuture, ClientId, Context, Declarations, Module,
     ModuleId, Permission, Secret,
 };
-use fw_http::{DispatcherConfig, HttpError, Request, Router, TestClient};
-use http::{HeaderValue, Method, header};
-use jiff::Timestamp;
-use serde_json::Value;
+use tarva_http::{DispatcherConfig, HttpError, Request, Router, TestClient};
 
 fn test_runtime(app: &str, env: &str) -> AdminRuntime {
     AdminRuntime {

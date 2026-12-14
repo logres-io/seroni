@@ -19,8 +19,8 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
-	"github.com/flowcatalyst/framework/go/config"
-	"github.com/flowcatalyst/framework/go/fw"
+	"tarva.logres.io/go/config"
+	"tarva.logres.io/go/fw"
 )
 
 // ModuleID is the Redis module's id.

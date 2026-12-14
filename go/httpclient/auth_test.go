@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/httpclient"
+	"tarva.logres.io/go/httpclient"
 )
 
 const secret = "s3cr3t-value-0xDEAD"

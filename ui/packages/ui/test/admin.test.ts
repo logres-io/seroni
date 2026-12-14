@@ -1,7 +1,7 @@
 // The admin skeleton's pure parts and the shell (docs/contracts/admin.md section 6): navigation from the
 // server's sections and the session's permissions, routes that always carry a permission, breadcrumbs,
 // the navigation loader's failed state.
-import { hasPermission } from "@flowcatalyst/api-runtime";
+import { hasPermission } from "@tarva/api-runtime";
 import ui from "@nuxt/ui/vue-plugin";
 import UApp from "@nuxt/ui/components/App.vue";
 import { flushPromises, mount } from "@vue/test-utils";

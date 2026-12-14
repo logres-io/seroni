@@ -1,6 +1,6 @@
 ---
 name: flowcatalyst-use-case
-description: Use when adding or changing anything that writes business data in an application built on the FlowCatalyst framework (Go `usecase`, Java `framework-data` `UseCases`, Rust `fw-usecase` `UseCases`), such as a new command, a change to an aggregate, a domain event, a rule, a handler that saves something. Covers the use case's phases, the plan, events and the audit row, no-change outcomes, conflicts, and what must never be done inside a use case.
+description: Use when adding or changing anything that writes business data in an application built on the FlowCatalyst framework (Go `usecase`, Java `tarva-data` `UseCases`, Rust `tarva-usecase` `UseCases`), such as a new command, a change to an aggregate, a domain event, a rule, a handler that saves something. Covers the use case's phases, the plan, events and the audit row, no-change outcomes, conflicts, and what must never be done inside a use case.
 ---
 
 # Writing a use case
@@ -9,8 +9,8 @@ Every write in a FlowCatalyst application goes through a **use case**. The runne
 transaction and commits the changed aggregates, the domain event, the outbox row and the audit row
 together, or none of them. There is no other way to write business data, and you do not add one.
 
-Full page: <https://docs.flowcatalyst.tech/framework/core/write-path/>.
-Events, the outbox, dispatch jobs and timers: <https://docs.flowcatalyst.tech/framework/core/events-and-outbox/>.
+Full page: <https://docs.logres.io/framework/core/write-path/>.
+Events, the outbox, dispatch jobs and timers: <https://docs.logres.io/framework/core/events-and-outbox/>.
 
 ## Before you start
 
@@ -49,7 +49,7 @@ to `usecase.DefineSpec` (`usecase.Spec[C, E]`, with `usecase.ValidateWith` to re
 validator) or `usecase.DefineLoadedSpec` (`usecase.LoadedSpec[C, A, E]`, with `usecase.NoRecordAuth`
 when permission suffices). In Java use `UseCase.builder(...).validate(validator)`, `CheckResult.allow()`
 / `CheckResult.deny(...)`, `authorizeLoaded(...)`, `Context.requirePrincipal()`, and
-`UseCaseResult.fold(...)` at the HTTP boundary. In Rust (`fw-usecase`) implement `UseCase` or
+`UseCaseResult.fold(...)` at the HTTP boundary. In Rust (`tarva-usecase`) implement `UseCase` or
 `LoadedUseCase` (returning `Grant::require`, `Grant::require_service`, `Grant::public` or
 `Grant::no_record_check`), build plans with `Plan::save`, `Plan::delete`, `Plan::emit` and
 `Plan::and_step` (`ModuleStep`), and execute through `UseCases::run` / `UseCases::run_loaded` (or
@@ -71,8 +71,8 @@ fail where it should be acknowledged.
 - **No side effects in a use case.** No HTTP call, no mail sent, no message, no file write. A retried
   attempt runs all three phases again, and a rolled-back transaction does not unsend anything. Work
   for another system is a **dispatch job in the plan**, done later in a receiver. A mail is a step of
-  the plan too (Go `mails.Mail(cx, m)` for a `mail.New` message; Java `Mails` in `framework-data`;
-  Rust `Mails::mail` in `fw-mail`, skill `flowcatalyst-mail`): the platform sends it once the
+  the plan too (Go `mails.Mail(cx, m)` for a `mail.New` message; Java `Mails` in `tarva-data`;
+  Rust `Mails::mail` in `tarva-mail`, skill `flowcatalyst-mail`): the platform sends it once the
   transaction commits. Usage on a meter is recorded the same way (skill `flowcatalyst-metering`).
 - **No transaction of your own, and no write outside the plan.** A row written on the side has no
   version check, no event and no audit row.
@@ -80,7 +80,7 @@ fail where it should be acknowledged.
   filter on `client_id`. The runner refuses a plan that crosses clients, but a query that forgets
   the filter leaks data.
 - **Every `UPDATE` and `DELETE` of an aggregate matches `id`, `client_id` and `version`.** Without
-  the version guard, concurrent edits overwrite each other silently. In Go, `fwvet`'s
+  the version guard, concurrent edits overwrite each other silently. In Go, `tarvavet`'s
   `versioncheck` analyzer flags `Repository.Update` and `Repository.Delete` implementations that
   touch `pgx.Tx` while discarding `usecase.VersionCheck`.
 - **Model domain commands, not CRUD `PATCH` updates.** The framework intentionally omits a
@@ -91,7 +91,7 @@ fail where it should be acknowledged.
   in-flight DB races, not two people submitting from the same stale screen. Pass the version the
   caller read and check it with `loaded.RequireVersion(expected)` / `usecase.RequireVersion` (Go),
   `aggregate.requireVersion(expected)` / `Aggregate.requireVersion` (Java), or
-  `loaded.require_version(expected)` / `fw_usecase::require_version` (Rust), returning `CONFLICT` /
+  `loaded.require_version(expected)` / `tarva_usecase::require_version` (Rust), returning `CONFLICT` /
   `STALE_AGGREGATE` (HTTP 409) on mismatch.
 - **Something later is a durable timer**, never `time.AfterFunc`, a sleeping goroutine, a scheduled
   executor, `tokio::time::sleep`, or a loop over a due-date table: a dispatch job with a scheduled

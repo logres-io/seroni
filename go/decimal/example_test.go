@@ -3,7 +3,7 @@ package decimal_test
 import (
 	"fmt"
 
-	"github.com/flowcatalyst/framework/go/decimal"
+	"tarva.logres.io/go/decimal"
 )
 
 func ExampleParse() {

@@ -3,7 +3,7 @@ package fw_test
 import (
 	"testing"
 
-	"github.com/flowcatalyst/framework/go/fw"
+	"tarva.logres.io/go/fw"
 )
 
 func TestIDRules(t *testing.T) {

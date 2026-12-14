@@ -5,12 +5,12 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/flowcatalyst/framework/go/database"
-	"github.com/flowcatalyst/framework/go/fwtest"
-	"github.com/flowcatalyst/framework/go/sqlfw"
-	appdb "github.com/flowcatalyst/framework/go/sqlfw/testdata/app/db"
-	"github.com/flowcatalyst/framework/go/sqlfw/testdata/app/jet/public/table"
-	"github.com/flowcatalyst/framework/go/sqlfw/testdata/app/types"
+	"tarva.logres.io/go/database"
+	"tarva.logres.io/go/fwtest"
+	"tarva.logres.io/go/sqlfw"
+	appdb "tarva.logres.io/go/sqlfw/testdata/app/db"
+	"tarva.logres.io/go/sqlfw/testdata/app/jet/public/table"
+	"tarva.logres.io/go/sqlfw/testdata/app/types"
 
 	. "github.com/go-jet/jet/v2/postgres"
 )

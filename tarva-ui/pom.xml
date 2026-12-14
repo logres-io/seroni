@@ -1,0 +1,125 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <parent>
+    <groupId>io.logres</groupId>
+    <artifactId>tarva-parent</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+  </parent>
+  <artifactId>tarva-ui</artifactId>
+  <name>tarva-ui</name>
+  <description>Optional (M-UI): server-rendered pages without a JavaScript build. Precompiled JTE templates for the ui-kit components, a view response helper (full page or Datastar patch), the kit's theme CSS. The framework's primary UI is the shared Nuxt UI package.</description>
+
+  <properties>
+    <!-- The build plugin's version; keep equal to jte.version in tarva-bom (a BOM's properties are not inherited). -->
+    <jte.plugin.version>3.2.4</jte.plugin.version>
+  </properties>
+
+  <dependencies>
+    <dependency>
+      <groupId>io.logres</groupId>
+      <artifactId>tarva-core</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>io.logres</groupId>
+      <artifactId>tarva-http</artifactId>
+    </dependency>
+    <!-- Optional: enables PushLive and LongRunViews without forcing tarva-data onto stateless JTE apps. -->
+    <dependency>
+      <groupId>io.logres</groupId>
+      <artifactId>tarva-data</artifactId>
+      <optional>true</optional>
+    </dependency>
+    <!-- Precompiled templates: only the runtime is needed in production (no compiler, no reflection). -->
+    <dependency>
+      <groupId>gg.jte</groupId>
+      <artifactId>jte-runtime</artifactId>
+    </dependency>
+    <!-- Markdown (kit/Markdown.java): CommonMark + GFM, then the OWASP sanitiser (contract section 11). -->
+    <dependency>
+      <groupId>org.commonmark</groupId>
+      <artifactId>commonmark</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.commonmark</groupId>
+      <artifactId>commonmark-ext-gfm-tables</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.commonmark</groupId>
+      <artifactId>commonmark-ext-gfm-strikethrough</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.commonmark</groupId>
+      <artifactId>commonmark-ext-task-list-items</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.commonmark</groupId>
+      <artifactId>commonmark-ext-autolink</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.commonmark</groupId>
+      <artifactId>commonmark-ext-heading-anchor</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>com.googlecode.owasp-java-html-sanitizer</groupId>
+      <artifactId>owasp-java-html-sanitizer</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>tools.jackson.core</groupId>
+      <artifactId>jackson-databind</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.jsoup</groupId>
+      <artifactId>jsoup</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>io.logres</groupId>
+      <artifactId>tarva-testing</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <resources>
+      <resource>
+        <directory>src/main/resources</directory>
+      </resource>
+      <!-- The kit's message catalogs are shared with the Go kit: ui-kit/messages is their one source. -->
+      <resource>
+        <directory>${project.basedir}/../ui-kit/messages</directory>
+        <targetPath>fw-ui/messages</targetPath>
+      </resource>
+      <!-- The design tokens' list (server-rendered-ui.md section 18) is shared with the Go kit: ui-kit/theme is its one source. -->
+      <resource>
+        <directory>${project.basedir}/../ui-kit/theme</directory>
+        <targetPath>fw-ui/theme</targetPath>
+        <includes>
+          <include>tokens.json</include>
+        </includes>
+      </resource>
+    </resources>
+    <plugins>
+      <!-- Templates are compiled to Java at build time (generate-sources); nothing is compiled at run time. -->
+      <plugin>
+        <groupId>gg.jte</groupId>
+        <artifactId>jte-maven-plugin</artifactId>
+        <version>${jte.plugin.version}</version>
+        <configuration>
+          <sourceDirectory>${project.basedir}/src/main/jte</sourceDirectory>
+          <contentType>Html</contentType>
+        </configuration>
+        <executions>
+          <execution>
+            <id>generate-templates</id>
+            <phase>generate-sources</phase>
+            <goals>
+              <goal>generate</goal>
+            </goals>
+          </execution>
+        </executions>
+      </plugin>
+    </plugins>
+  </build>
+</project>

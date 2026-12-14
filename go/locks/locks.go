@@ -22,8 +22,8 @@ import (
 	"math/rand/v2"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/trace"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/trace"
 )
 
 // Limits on the arguments of every operation (locks contract section 2).

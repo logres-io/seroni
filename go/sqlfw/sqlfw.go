@@ -33,8 +33,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/sqlfw/jetgen"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/sqlfw/jetgen"
 )
 
 // Config configures [Main].

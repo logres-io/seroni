@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/config"
-	"github.com/flowcatalyst/framework/go/metrics"
+	"tarva.logres.io/go/config"
+	"tarva.logres.io/go/metrics"
 )
 
 func newReg(t *testing.T, opts ...metrics.Option) *metrics.Registry {

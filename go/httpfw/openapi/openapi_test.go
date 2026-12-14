@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/httpfw/openapi"
-	"github.com/flowcatalyst/framework/go/httpfw/validate"
+	"tarva.logres.io/go/httpfw/openapi"
+	"tarva.logres.io/go/httpfw/validate"
 )
 
 // ---- a small API to emit ---------------------------------------------------------------------

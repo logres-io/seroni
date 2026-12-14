@@ -10,7 +10,7 @@ import "github.com/a-h/templ"
 import templruntime "github.com/a-h/templ/runtime"
 
 import (
-	"github.com/flowcatalyst/framework/go/ui/i18n"
+	"tarva.logres.io/go/ui/i18n"
 )
 
 // Class lists from alert-dialog.md, radio-group.md and dirty-form.md.

@@ -7,8 +7,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/metrics"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/metrics"
 )
 
 // Why a stream ended (the reason label of fw_push_streams_ended_total).

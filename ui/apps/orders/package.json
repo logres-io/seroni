@@ -1,5 +1,5 @@
 {
-  "name": "@flowcatalyst/orders-web",
+  "name": "@tarva/orders-web",
   "version": "0.0.0",
   "private": true,
   "license": "Apache-2.0",
@@ -15,8 +15,8 @@
     "screenshots": "vite build && SCREENSHOTS=1 playwright test e2e/screenshots.spec.ts"
   },
   "dependencies": {
-    "@flowcatalyst/api-runtime": "link:../../packages/api-runtime",
-    "@flowcatalyst/ui": "link:../../packages/ui",
+    "@tarva/api-runtime": "link:../../packages/api-runtime",
+    "@tarva/ui": "link:../../packages/ui",
     "@fontsource-variable/ibm-plex-sans": "catalog:",
     "@iconify-json/lucide": "catalog:",
     "@internationalized/date": "catalog:",

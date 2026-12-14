@@ -15,12 +15,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/admin"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/httpfw"
-	"github.com/flowcatalyst/framework/go/httpfw/validate"
-	"github.com/flowcatalyst/framework/go/usecase"
-	"github.com/flowcatalyst/framework/go/workflow"
+	"tarva.logres.io/go/admin"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/httpfw"
+	"tarva.logres.io/go/httpfw/validate"
+	"tarva.logres.io/go/usecase"
+	"tarva.logres.io/go/workflow"
 )
 
 // SectionID is the standard admin section id; its UI path is /admin/workflows.

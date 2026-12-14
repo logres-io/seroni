@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/flowcatalyst/framework/go/workflow"
+	"tarva.logres.io/go/workflow"
 )
 
 type mermaidConformance struct {

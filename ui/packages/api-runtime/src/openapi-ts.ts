@@ -3,7 +3,7 @@
 // openapi-ts.config.ts, never by browser code).
 //
 //   // web/openapi-ts.config.ts
-//   import { fwOpenApiConfig } from "@flowcatalyst/api-runtime/openapi-ts";
+//   import { fwOpenApiConfig } from "@tarva/api-runtime/openapi-ts";
 //   export default fwOpenApiConfig({ input: "openapi.json", output: "src/api" });
 //
 // It is the contract's plugin list with two settings added, both found at U2 (docs/ui/u2.md):

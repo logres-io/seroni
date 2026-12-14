@@ -1,5 +1,5 @@
-@import io.flowcatalyst.framework.examples.ordersjte.*
-@import io.flowcatalyst.framework.ui.kit.*
+@import io.logres.tarva.examples.ordersjte.*
+@import io.logres.tarva.ui.kit.*
 @param Order o
 
 ${Kit.drawerContent(

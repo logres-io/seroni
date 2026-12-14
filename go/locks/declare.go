@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/background"
-	"github.com/flowcatalyst/framework/go/fw"
+	"tarva.logres.io/go/background"
+	"tarva.logres.io/go/fw"
 )
 
 // ModuleID is the locks module's id.

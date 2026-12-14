@@ -8,8 +8,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/httpfw"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/httpfw"
 )
 
 // ContextResolver is the real httpfw.ContextResolver (contract section 7.1): a platform bearer

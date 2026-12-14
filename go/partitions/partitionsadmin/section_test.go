@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/fwtest"
-	"github.com/flowcatalyst/framework/go/locks"
-	"github.com/flowcatalyst/framework/go/partitions"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/fwtest"
+	"tarva.logres.io/go/locks"
+	"tarva.logres.io/go/partitions"
 )
 
 func (a answer) list(key string) []map[string]any {

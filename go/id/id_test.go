@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/fwtest"
-	"github.com/flowcatalyst/framework/go/id"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/fwtest"
+	"tarva.logres.io/go/id"
 )
 
 type orderKind struct{}

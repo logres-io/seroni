@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/flowcatalyst/framework/go/fw"
+	"tarva.logres.io/go/fw"
 )
 
 // EvalReason explains which step of the deterministic evaluation order produced a result.

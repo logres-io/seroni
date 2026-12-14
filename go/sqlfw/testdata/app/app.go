@@ -6,7 +6,7 @@ import (
 	"embed"
 	"io/fs"
 
-	"github.com/flowcatalyst/framework/go/fw"
+	"tarva.logres.io/go/fw"
 )
 
 //go:embed migrations/*.sql

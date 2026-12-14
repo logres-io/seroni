@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/internal/conformance"
-	"github.com/flowcatalyst/framework/go/internal/javafmt"
-	"github.com/flowcatalyst/framework/go/partitions"
+	"tarva.logres.io/go/internal/conformance"
+	"tarva.logres.io/go/internal/javafmt"
+	"tarva.logres.io/go/partitions"
 )
 
 const vectorFile = "admin/partitions.json"

@@ -1,5 +1,5 @@
-@import io.flowcatalyst.framework.examples.ordersjte.*
-@import io.flowcatalyst.framework.ui.kit.*
+@import io.logres.tarva.examples.ordersjte.*
+@import io.logres.tarva.ui.kit.*
 @import java.util.List
 @import java.util.Map
 @param Order o

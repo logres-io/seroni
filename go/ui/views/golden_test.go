@@ -9,8 +9,8 @@ import (
 	"regexp"
 	"testing"
 
-	"github.com/flowcatalyst/framework/go/ui/kit"
-	"github.com/flowcatalyst/framework/go/ui/views"
+	"tarva.logres.io/go/ui/kit"
+	"tarva.logres.io/go/ui/views"
 )
 
 // goldenDocument renders the default document (no look option) for one request.

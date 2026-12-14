@@ -8,7 +8,7 @@ package dbq
 import (
 	"context"
 
-	"github.com/flowcatalyst/framework/go/examples/orders-demo/domain"
+	"tarva.logres.io/go/examples/orders-demo/domain"
 )
 
 const deleteLines = `-- name: DeleteLines :exec

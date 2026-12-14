@@ -6,8 +6,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/push"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/push"
 )
 
 // PushType is the type of the push written when a run changes. Its data is

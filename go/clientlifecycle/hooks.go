@@ -9,10 +9,10 @@ import (
 	"slices"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/database"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/trace"
-	"github.com/flowcatalyst/framework/go/usecase"
+	"tarva.logres.io/go/database"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/trace"
+	"tarva.logres.io/go/usecase"
 )
 
 // hookPoint is where in the lifecycle a hook runs (contract section 6).

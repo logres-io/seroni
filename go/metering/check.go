@@ -8,9 +8,9 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/internal/javafmt"
-	"github.com/flowcatalyst/framework/go/trace"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/internal/javafmt"
+	"tarva.logres.io/go/trace"
 )
 
 // WhenUnavailable is what a check answers when the platform cannot be asked (contract section 5).

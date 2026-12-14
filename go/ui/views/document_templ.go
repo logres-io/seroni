@@ -10,9 +10,9 @@ import "github.com/a-h/templ"
 import templruntime "github.com/a-h/templ/runtime"
 
 import (
-	"github.com/flowcatalyst/framework/go/ui/i18n"
-	"github.com/flowcatalyst/framework/go/ui/kit"
-	"github.com/flowcatalyst/framework/go/ui/look"
+	"tarva.logres.io/go/ui/i18n"
+	"tarva.logres.io/go/ui/kit"
+	"tarva.logres.io/go/ui/look"
 )
 
 // documentProps is everything the document needs; Views builds it for one request.

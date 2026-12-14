@@ -1,6 +1,6 @@
 // Shared between the orders list and its drawer route.
 import type { InjectionKey } from "vue";
-import type { StatusColor } from "@flowcatalyst/ui";
+import type { StatusColor } from "@tarva/ui";
 
 /** The list reloads its current page after the drawer changed an order. */
 export const REFRESH_ORDERS: InjectionKey<() => Promise<void>> = Symbol("refresh-orders");

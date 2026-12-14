@@ -1,4 +1,4 @@
-import type { ApiRuntime } from "@flowcatalyst/api-runtime";
+import type { ApiRuntime } from "@tarva/api-runtime";
 import type { App, Plugin } from "vue";
 import { useColorMode } from "./composables/useColorMode.ts";
 import { ADMIN_DATA_KEY, adminData, type AdminDataOptions } from "./admin/data.ts";
@@ -15,7 +15,7 @@ export interface FlowcatalystUiOptions {
 }
 
 /**
- * The @flowcatalyst/ui Vue plugin. Install it after the router and `@nuxt/ui/vue-plugin`:
+ * The @tarva/ui Vue plugin. Install it after the router and `@nuxt/ui/vue-plugin`:
  *
  *   app.use(router).use(ui).use(flowcatalystUi, { api });
  *

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/flowcatalyst/framework/go/protect"
+	"tarva.logres.io/go/protect"
 )
 
 const plaintext = "8001015009087-PLAINTEXT"

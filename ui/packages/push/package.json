@@ -1,5 +1,5 @@
 {
-  "name": "@flowcatalyst/push",
+  "name": "@tarva/push",
   "version": "0.0.0",
   "private": true,
   "description": "FlowCatalyst push reader (docs/contracts/push.md): subscribe, listen over SSE, resume, reset. The core has no DOM and is the source of the copies in the platform's field-js and field-react-native",

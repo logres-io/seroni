@@ -11,7 +11,7 @@ module per aggregate, the schema and checked queries beside it, and nothing that
 itself. Keep the shape: an agent or person reading the service later finds each kind of code in one
 place, and `make check` stays the whole gate. Below the aggregate is called `orders`.
 
-Full page: <https://docs.flowcatalyst.tech/framework/getting-started/>.
+Full page: <https://docs.logres.io/framework/getting-started/>.
 
 ## The map
 
@@ -19,14 +19,14 @@ Full page: <https://docs.flowcatalyst.tech/framework/getting-started/>.
 |---|---|---|---|
 | Record, fields, status | `orders/orders.go`, then migration | `Order.java` (aggregate package) | `src/orders/domain.rs` (or `src/domain.rs`) |
 | Events and definitions | `orders/events.go`, `definitions.go` | `OrderEvents.java`, `Application.java` | `src/orders/events.rs`, `src/lib.rs` |
-| Commands and validation | `orders/commands.go` (`validate.FieldOf`) | command records + `Validator` | command structs + `fw_http::validate::Validator` |
-| Writes to business data | `orders/usecases.go` (`flowcatalyst-use-case`) | `OrderUseCases.java` | `src/orders/usecases.rs` (`fw-usecase`) |
+| Commands and validation | `orders/commands.go` (`validate.FieldOf`) | command records + `Validator` | command structs + `tarva_http::validate::Validator` |
+| Writes to business data | `orders/usecases.go` (`flowcatalyst-use-case`) | `OrderUseCases.java` | `src/orders/usecases.rs` (`tarva-usecase`) |
 | Checked queries | `sql/orders.sql` -> `make generate`; `orders/repository.go` | `src/main/sql/.../*.sql` -> `java-generated/`; `OrderRepository.java` | `sqlx::query!` in `repository.rs` -> `cargo fw sql prepare` (`.sqlx/`) |
 | Tables and columns | `orders/migrations/` (`flowcatalyst-schema`) | `src/main/resources/db/migration/orders/` | `migrations/orders/`, listed in `fw-sql.toml` |
 | JSON operations | `orders/api.go` (`DeclareAPI`, `Bind`) | `OrdersApi.java` (`OpenApi.declare`, `routes.bind`) | `src/orders/api.rs` (`OperationBuilder`, `Router::operation`) |
-| Pages and i18n | `orders/pages.templ`, `pages.go`; `i18n/en.json` | JTE templates; i18n catalogs | `fw-ui` views and `fw-i18n` catalogs |
-| Receivers and timers | `orders/receiver.go` (`flowcatalyst-events-and-dispatch`) | receiver wiring in `Application.java` | `Receivers::on_dispatch_named` (`fw-flowcatalyst`) |
-| Admin section | `orders/admin.go` (`flowcatalyst-admin-pages`) | `OrdersApi` / `AdminPages` | `AdminSection` on `AdminRegistry` (`fw-admin`) |
+| Pages and i18n | `orders/pages.templ`, `pages.go`; `i18n/en.json` | JTE templates; i18n catalogs | `tarva-ui` views and `tarva-i18n` catalogs |
+| Receivers and timers | `orders/receiver.go` (`flowcatalyst-events-and-dispatch`) | receiver wiring in `Application.java` | `Receivers::on_dispatch_named` (`tarva-logres`) |
+| Admin section | `orders/admin.go` (`flowcatalyst-admin-pages`) | `OrdersApi` / `AdminPages` | `AdminSection` on `AdminRegistry` (`tarva-admin`) |
 | Permissions and roles | `orders/permissions.go`; `app/roles.go` | permissions + `Application.java` | permission constants + `RoleDef` in `src/lib.rs` |
 | Config and secrets | `config/application.yaml`; `secrets.local.example.yaml` | `config/application.yaml`; `secrets.local.example.yaml` | `config/application.yaml`; `secrets.local.example.yaml` |
 | Framework modules | `app.Declare`, `app.Build` | `App.create` -> `Boot` in `Application.java` | `declare(&mut AppBuilder)`, `build(&mut Boot, ...)` in `src/lib.rs` |

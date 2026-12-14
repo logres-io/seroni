@@ -3,11 +3,11 @@ allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 allow-panic-in-tests = true
 
-# Wall time comes from the injected `fw_core::Clock` and time zones are always named explicitly.
+# Wall time comes from the injected `tarva_core::Clock` and time zones are always named explicitly.
 disallowed-methods = [
-    { path = "jiff::Timestamp::now", reason = "read the injected fw_core::Clock" },
-    { path = "jiff::ZonedDateTime::now", reason = "read the injected fw_core::Clock and name the zone" },
-    { path = "std::time::SystemTime::now", reason = "read the injected fw_core::Clock" },
+    { path = "jiff::Timestamp::now", reason = "read the injected tarva_core::Clock" },
+    { path = "jiff::ZonedDateTime::now", reason = "read the injected tarva_core::Clock and name the zone" },
+    { path = "std::time::SystemTime::now", reason = "read the injected tarva_core::Clock" },
     { path = "jiff::tz::TimeZone::system", reason = "the host's zone is never used; name the zone (jiff::tz::TimeZone::get)" },
     { path = "jiff::tz::TimeZone::try_system", reason = "the host's zone is never used; name the zone (jiff::tz::TimeZone::get)" },
 ]

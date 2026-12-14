@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/config"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/fwtest"
-	"github.com/flowcatalyst/framework/go/secrets"
+	"tarva.logres.io/go/config"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/fwtest"
+	"tarva.logres.io/go/secrets"
 )
 
 // scripted is a store whose answers the test sets; it knows the alias acme = clt_0ACME once it has

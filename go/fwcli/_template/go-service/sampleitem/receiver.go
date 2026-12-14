@@ -3,10 +3,10 @@ package sampleitem
 import (
 	"context"
 
-	"github.com/flowcatalyst/framework/go/database"
-	"github.com/flowcatalyst/framework/go/flowcatalyst"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/usecase"
+	"tarva.logres.io/go/database"
+	"tarva.logres.io/go/logres"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/usecase"
 )
 
 // ReviewEndpoint is the named dispatch endpoint the review timer is delivered to:
@@ -30,29 +30,29 @@ type Reviewer struct {
 
 // Register registers the handler on the review endpoint. Call it in the build function, before
 // Platform.Routes closes the registry.
-func (r *Reviewer) Register(fc *flowcatalyst.Platform) error {
-	return flowcatalyst.OnDispatchNamed(fc.Receivers(), ReviewEndpoint, ReviewJob, r.Handle)
+func (r *Reviewer) Register(fc *logres.Platform) error {
+	return logres.OnDispatchNamed(fc.Receivers(), ReviewEndpoint, ReviewJob, r.Handle)
 }
 
 // Handle flags the sample item. It answers Ack when the work is done or there is nothing left to
 // do, Reject for a delivery that can never be processed, and an error for a failure that may pass,
 // which the platform retries.
-func (r *Reviewer) Handle(ctx context.Context, cx fw.Context, d flowcatalyst.Delivery[reviewData]) (flowcatalyst.DispatchResult, error) {
+func (r *Reviewer) Handle(ctx context.Context, cx fw.Context, d logres.Delivery[reviewData]) (logres.DispatchResult, error) {
 	if !d.HasData {
-		return flowcatalyst.Reject{Reason: "the delivery names no sample item"}, nil
+		return logres.Reject{Reason: "the delivery names no sample item"}, nil
 	}
 	if _, ok := ParseID(d.Data.ID); !ok {
-		return flowcatalyst.Reject{Reason: "the delivery's sample item id is malformed"}, nil
+		return logres.Reject{Reason: "the delivery's sample item id is malformed"}, nil
 	}
-	_, err := flowcatalyst.Once(ctx, d.Meta, r.DB, "flag-sample-item", func(ctx context.Context, tx *database.Tx) (bool, error) {
+	_, err := logres.Once(ctx, d.Meta, r.DB, "flag-sample-item", func(ctx context.Context, tx *database.Tx) (bool, error) {
 		done, err := r.UseCases.Flag.RunJoined(ctx, cx, FlagCmd{ID: d.Data.ID}, tx)
 		return done.Changed(), err
 	})
 	if ue, ok := usecase.AsError(err); ok && ue.Code() == NotFound.String() {
-		return flowcatalyst.Reject{Reason: "the sample item does not exist"}, nil
+		return logres.Reject{Reason: "the sample item does not exist"}, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	return flowcatalyst.Ack{}, nil
+	return logres.Ack{}, nil
 }

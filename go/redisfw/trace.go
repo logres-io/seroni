@@ -10,9 +10,9 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/metrics"
-	"github.com/flowcatalyst/framework/go/trace"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/metrics"
+	"tarva.logres.io/go/trace"
 )
 
 // redisHook records a CLIENT span and metrics for every Redis command and pipeline without ever

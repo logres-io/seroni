@@ -10,8 +10,8 @@ import (
 	"slices"
 	"strconv"
 
-	"github.com/flowcatalyst/framework/go/httpfw"
-	"github.com/flowcatalyst/framework/go/trace"
+	"tarva.logres.io/go/httpfw"
+	"tarva.logres.io/go/trace"
 )
 
 const noContentText = "Done. The operation returned no content."

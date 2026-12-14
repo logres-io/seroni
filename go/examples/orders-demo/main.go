@@ -23,7 +23,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/flowcatalyst/framework/go/examples/orders-demo/ordersweb"
+	"tarva.logres.io/go/examples/orders-demo/ordersweb"
 )
 
 func main() {

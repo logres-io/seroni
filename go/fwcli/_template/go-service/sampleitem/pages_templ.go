@@ -10,8 +10,8 @@ import "github.com/a-h/templ"
 import templruntime "github.com/a-h/templ/runtime"
 
 import (
-	"github.com/flowcatalyst/framework/go/ui/i18n"
-	"github.com/flowcatalyst/framework/go/ui/kit"
+	"tarva.logres.io/go/ui/i18n"
+	"tarva.logres.io/go/ui/kit"
 )
 
 // listView is what the list page renders.

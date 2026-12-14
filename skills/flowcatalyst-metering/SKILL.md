@@ -1,6 +1,6 @@
 ---
 name: flowcatalyst-metering
-description: Use when an application built on the FlowCatalyst framework must count what a client uses (documents rendered, shipments dispatched, pages, bytes) for the platform's usage statements, or must stop expensive work when a client's quota is used up (Go `metering`, Java `framework-data` `Meters`, Rust `fw-metering` `Meters`). Covers declaring a meter, recording usage in a use case, checking a quota before the work, the drivers, refused usage rows, tests with meteringtest, and what never to build (a usage table, a counter of your own, prices, a USAGE row by hand).
+description: Use when an application built on the FlowCatalyst framework must count what a client uses (documents rendered, shipments dispatched, pages, bytes) for the platform's usage statements, or must stop expensive work when a client's quota is used up (Go `metering`, Java `tarva-data` `Meters`, Rust `tarva-metering` `Meters`). Covers declaring a meter, recording usage in a use case, checking a quota before the work, the drivers, refused usage rows, tests with meteringtest, and what never to build (a usage table, a counter of your own, prices, a USAGE row by hand).
 ---
 
 # Metering usage
@@ -12,9 +12,9 @@ platform whether a client may use more before expensive work. The platform owns 
 quotas (an operator sets them per client) and the statements, and stops at the statement: there are
 no prices anywhere.
 
-Built in Go (`metering`, test kit `metering/meteringtest`), Java (`framework-data` `Meters` and
-`MeteringTestPlatform`; platform half `PlatformMetering` in `framework-flowcatalyst`) and Rust
-(`fw-metering`: `Meter`, `Meters`, `testing::{MeteringTestPlatform, recorded}`). No docs page yet.
+Built in Go (`metering`, test kit `metering/meteringtest`), Java (`tarva-data` `Meters` and
+`MeteringTestPlatform`; platform half `PlatformMetering` in `tarva-logres`) and Rust
+(`tarva-metering`: `Meter`, `Meters`, `testing::{MeteringTestPlatform, recorded}`). No docs page yet.
 
 **It needs the platform's metering half.** That half is built on the platform but not yet deployed.
 A platform without it fails every `USAGE` row its outbox processor meets, and a check against it is
@@ -48,14 +48,14 @@ var ShipmentsDispatched = metering.NewMeter("orders:fulfilment:shipment:dispatch
 	"Shipments dispatched", "One per shipment handed to a carrier.")
 
 declared := metering.Declare(app, ShipmentsDispatched)
-// in the build function, after flowcatalyst.Build:
-meters, err := metering.Build(ctx, b, declared, metering.WithPlatform(flowcatalyst.Metering(platform, declared)),
+// in the build function, after logres.Build:
+meters, err := metering.Build(ctx, b, declared, metering.WithPlatform(logres.Metering(platform, declared)),
 	metering.WithDatabase(db), metering.WithLocks(locks))
 ```
 
-`flowcatalyst.Metering` also adds the meters to `sync` (the category `METERS`).
+`logres.Metering` also adds the meters to `sync` (the category `METERS`).
 
-| Part | Go | Java | Rust (`fw-metering`) |
+| Part | Go | Java | Rust (`tarva-metering`) |
 |---|---|---|---|
 | A meter | `metering.NewMeter(...)` | `new Meter(code, unit, name, desc)` | `Meter::new(code, unit, name, desc)` |
 | Wiring | `metering.Declare`, `metering.Build` (`WithPlatform`, `WithDatabase`, `WithLocks`) | `Meters.declare`, `PlatformMetering.declare`, `Meters.builder(...)` | `app.module(MeteringModule::new(ms))`; `Meters::builder(boot, &d).platform(...).db(&db).locks(&locks).build()` |
@@ -138,6 +138,6 @@ business decision made where the work is.
 - A test shows that a rejected command or a failed run records nothing.
 - A test sets an exceeded answer (`answer` on the test kit) and shows the route answers `429` and the
   work was not done; one with `fail` shows the choice made when the platform cannot be asked.
-- The meter is declared, and the platform half (`flowcatalyst.Metering`, `PlatformMetering`,
+- The meter is declared, and the platform half (`logres.Metering`, `PlatformMetering`,
   `Meters::meter_definitions` + `HttpMeteringPlatform`) is wired so `sync` sends it.
 - An alert exists on `fw_usage_refused_total`.

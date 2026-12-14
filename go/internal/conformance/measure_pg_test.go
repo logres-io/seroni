@@ -6,10 +6,10 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/flowcatalyst/framework/go/decimal"
-	"github.com/flowcatalyst/framework/go/fwtest"
-	"github.com/flowcatalyst/framework/go/money"
-	"github.com/flowcatalyst/framework/go/units"
+	"tarva.logres.io/go/decimal"
+	"tarva.logres.io/go/fwtest"
+	"tarva.logres.io/go/money"
+	"tarva.logres.io/go/units"
 )
 
 // A money value and a quantity are two columns each (measure contract section 5): NUMERIC and CHAR(3) /

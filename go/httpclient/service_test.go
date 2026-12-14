@@ -17,8 +17,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/fwtest"
-	"github.com/flowcatalyst/framework/go/httpclient"
+	"tarva.logres.io/go/fwtest"
+	"tarva.logres.io/go/httpclient"
 )
 
 type order struct {

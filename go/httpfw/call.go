@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/flowcatalyst/framework/go/trace"
+	"tarva.logres.io/go/trace"
 )
 
 // OperationCall is the request of one in-process call of a typed operation ([CallOperation]).

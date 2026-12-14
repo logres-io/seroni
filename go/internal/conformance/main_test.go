@@ -3,7 +3,7 @@ package conformance_test
 import (
 	"testing"
 
-	"github.com/flowcatalyst/framework/go/fwtest"
+	"tarva.logres.io/go/fwtest"
 )
 
 func TestMain(m *testing.M) { fwtest.Main(m) }

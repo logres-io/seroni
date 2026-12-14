@@ -10,8 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/httpfw"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/httpfw"
 )
 
 // startCORS runs a server with GET /api/items (requires a context: the resolver counts its calls and

@@ -13,10 +13,10 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/httpfw"
-	"github.com/flowcatalyst/framework/go/httpfw/validate"
-	"github.com/flowcatalyst/framework/go/mcp"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/httpfw"
+	"tarva.logres.io/go/httpfw/validate"
+	"tarva.logres.io/go/mcp"
 )
 
 type thing struct {

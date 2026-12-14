@@ -8,7 +8,7 @@ import (
 	"net/netip"
 	"strings"
 
-	"github.com/flowcatalyst/framework/go/httpfw"
+	"tarva.logres.io/go/httpfw"
 )
 
 // KeyFunc decides whose budget a request uses. It returns "" when the request has nothing to be

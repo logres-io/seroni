@@ -13,13 +13,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/background"
-	"github.com/flowcatalyst/framework/go/database"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/locks"
-	"github.com/flowcatalyst/framework/go/locks/dblock"
-	"github.com/flowcatalyst/framework/go/locks/redislock"
-	"github.com/flowcatalyst/framework/go/redisfw"
+	"tarva.logres.io/go/background"
+	"tarva.logres.io/go/database"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/locks"
+	"tarva.logres.io/go/locks/dblock"
+	"tarva.logres.io/go/locks/redislock"
+	"tarva.logres.io/go/redisfw"
 )
 
 // declared holds the handles from the declare phase.

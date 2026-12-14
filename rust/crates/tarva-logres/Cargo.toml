@@ -1,0 +1,58 @@
+[package]
+name = "tarva-logres"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "FlowCatalyst platform client, signed webhook receivers, definition sync, platform secrets, and platform admin sections."
+
+[lints]
+workspace = true
+
+[features]
+default = []
+postgres = ["dep:tarva-db", "dep:sqlx"]
+longrun = ["dep:tarva-longrun"]
+workflow = ["dep:tarva-workflow"]
+mail = ["dep:tarva-mail"]
+client-lifecycle = ["dep:tarva-client-lifecycle"]
+
+[dependencies]
+tarva-core = { workspace = true }
+tarva-http = { workspace = true }
+tarva-httpclient = { workspace = true }
+tarva-openapi-derive = { workspace = true }
+tarva-locks = { workspace = true }
+tarva-secrets = { workspace = true }
+tarva-admin = { workspace = true }
+tarva-auth = { workspace = true }
+tarva-db = { workspace = true, optional = true }
+tarva-longrun = { workspace = true, optional = true }
+tarva-workflow = { workspace = true, optional = true }
+tarva-mail = { workspace = true, optional = true }
+tarva-client-lifecycle = { workspace = true, optional = true }
+sqlx = { workspace = true, optional = true }
+hmac = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
+base64 = { workspace = true }
+subtle = { workspace = true }
+reqwest = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+jiff = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+regex = { workspace = true }
+url = { workspace = true }
+percent-encoding = { workspace = true }
+http = { workspace = true }
+axum = { workspace = true }
+bytes = { workspace = true }
+tokio = { workspace = true, features = ["sync", "time", "rt"] }
+tokio-util = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net"] }

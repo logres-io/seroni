@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/internal/dbtx"
-	"github.com/flowcatalyst/framework/go/usecase"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/internal/dbtx"
+	"tarva.logres.io/go/usecase"
 )
 
 func contextForRunClient(cx fw.Context, client fw.ClientID) fw.Context {

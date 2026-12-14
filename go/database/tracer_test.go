@@ -11,10 +11,10 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/flowcatalyst/framework/go/database"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/fwtest"
-	"github.com/flowcatalyst/framework/go/trace"
+	"tarva.logres.io/go/database"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/fwtest"
+	"tarva.logres.io/go/trace"
 )
 
 // Every statement is timed and, with tracing.database, a CLIENT span (tracing contract sections

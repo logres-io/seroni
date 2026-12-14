@@ -8,7 +8,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/flowcatalyst/framework/go/flags"
+	"tarva.logres.io/go/flags"
 )
 
 type conformanceFile struct {

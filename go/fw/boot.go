@@ -10,10 +10,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/background"
-	"github.com/flowcatalyst/framework/go/config"
-	"github.com/flowcatalyst/framework/go/metrics"
-	"github.com/flowcatalyst/framework/go/trace"
+	"tarva.logres.io/go/background"
+	"tarva.logres.io/go/config"
+	"tarva.logres.io/go/metrics"
+	"tarva.logres.io/go/trace"
 )
 
 // Boot is what the application's build function receives: the configured values, the clock,

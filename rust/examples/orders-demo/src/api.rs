@@ -1,10 +1,10 @@
 //! Typed HTTP API declarations and OpenAPI 3.1 emission for `orders-demo`, matching
 //! `conformance/openapi/orders-demo.json` byte-for-byte with Java and Go.
 
-use fw_auth::openapi::{auth_security_schemes, get_auth_session_spec, logout_spec};
-use fw_http::openapi::{ApiSchema, OpenApiInfo, OpenApiInput, OperationSpec, emit};
-use fw_http::{OperationBuilder, validate};
 use serde::{Deserialize, Serialize};
+use tarva_auth::openapi::{auth_security_schemes, get_auth_session_spec, logout_spec};
+use tarva_http::openapi::{ApiSchema, OpenApiInfo, OpenApiInput, OperationSpec, emit};
+use tarva_http::{OperationBuilder, validate};
 
 /// Permission required to read orders.
 pub const READ_PERMISSION: &str = "orders:order:read";

@@ -3,8 +3,8 @@ package usecase_test
 import (
 	"testing"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/usecase"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/usecase"
 )
 
 func TestRequireVersion(t *testing.T) {

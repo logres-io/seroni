@@ -12,8 +12,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/config"
-	"github.com/flowcatalyst/framework/go/trace"
+	"tarva.logres.io/go/config"
+	"tarva.logres.io/go/trace"
 )
 
 // App is an application being declared. Capability packages declare what they need through it

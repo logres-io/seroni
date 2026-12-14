@@ -5,10 +5,10 @@ import (
 	crand "crypto/rand"
 	"slices"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/locks"
-	"github.com/flowcatalyst/framework/go/metrics"
-	"github.com/flowcatalyst/framework/go/secrets"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/locks"
+	"tarva.logres.io/go/metrics"
+	"tarva.logres.io/go/secrets"
 )
 
 // ModuleID is the module's id. The module has no configuration and no table.

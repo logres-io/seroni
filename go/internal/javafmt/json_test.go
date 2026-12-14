@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/internal/javafmt"
+	"tarva.logres.io/go/internal/javafmt"
 )
 
 // jacksonOutput is what Jackson 3.2.3 with the outbox mapper's configuration (the Java

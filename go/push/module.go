@@ -18,16 +18,16 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/flowcatalyst/framework/go/background"
-	"github.com/flowcatalyst/framework/go/config"
-	"github.com/flowcatalyst/framework/go/database"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/httpfw"
-	"github.com/flowcatalyst/framework/go/internal/dbtx"
-	"github.com/flowcatalyst/framework/go/internal/pushrow"
-	"github.com/flowcatalyst/framework/go/locks"
-	"github.com/flowcatalyst/framework/go/partitions"
-	"github.com/flowcatalyst/framework/go/usecase"
+	"tarva.logres.io/go/background"
+	"tarva.logres.io/go/config"
+	"tarva.logres.io/go/database"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/httpfw"
+	"tarva.logres.io/go/internal/dbtx"
+	"tarva.logres.io/go/internal/pushrow"
+	"tarva.logres.io/go/locks"
+	"tarva.logres.io/go/partitions"
+	"tarva.logres.io/go/usecase"
 )
 
 // ModuleID is the push module's id: its migration set and its configuration component.

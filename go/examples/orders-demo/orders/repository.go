@@ -7,11 +7,11 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/flowcatalyst/framework/go/database"
-	"github.com/flowcatalyst/framework/go/examples/orders-demo/domain"
-	"github.com/flowcatalyst/framework/go/examples/orders-demo/internal/dbq"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/usecase"
+	"tarva.logres.io/go/database"
+	"tarva.logres.io/go/examples/orders-demo/domain"
+	"tarva.logres.io/go/examples/orders-demo/internal/dbq"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/usecase"
 )
 
 // Repository stores orders with sqlc's generated queries. The lines belong to the order: they are

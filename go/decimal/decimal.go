@@ -22,7 +22,7 @@ import (
 	"math/big"
 	"strings"
 
-	"github.com/flowcatalyst/framework/go/httpfw/openapi"
+	"tarva.logres.io/go/httpfw/openapi"
 )
 
 // The error codes of this package (measure contract section 6). Every failure is a

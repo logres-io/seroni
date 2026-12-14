@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/process"
+	"tarva.logres.io/go/process"
 )
 
 type tripState struct {

@@ -12,12 +12,12 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/flowcatalyst/framework/go/database"
-	"github.com/flowcatalyst/framework/go/event"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/internal/javafmt"
-	"github.com/flowcatalyst/framework/go/internal/sqltext"
-	"github.com/flowcatalyst/framework/go/trace"
+	"tarva.logres.io/go/database"
+	"tarva.logres.io/go/event"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/internal/javafmt"
+	"tarva.logres.io/go/internal/sqltext"
+	"tarva.logres.io/go/trace"
 )
 
 // OutboxModuleID is the module that contributes the outbox_messages migrations (the Java

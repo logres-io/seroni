@@ -8,10 +8,10 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/database"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/objectstore"
-	"github.com/flowcatalyst/framework/go/usecase"
+	"tarva.logres.io/go/database"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/objectstore"
+	"tarva.logres.io/go/usecase"
 )
 
 // The limits of a kind and their defaults (contract section 4).

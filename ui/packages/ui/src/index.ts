@@ -1,4 +1,4 @@
-// @flowcatalyst/ui: the shared UI package of the FlowCatalyst Java and Go frameworks
+// @tarva/ui: the shared UI package of the FlowCatalyst Java and Go frameworks
 // (docs/go/ui.md). Consumed as TypeScript and Vue source; the application's Vite build compiles it.
 export { flowcatalystUi, type FlowcatalystUiOptions } from "./plugin.ts";
 

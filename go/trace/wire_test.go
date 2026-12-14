@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/trace"
+	"tarva.logres.io/go/trace"
 )
 
 // The wire format of the tracing contract, section 2: W3C Trace Context, level 1.

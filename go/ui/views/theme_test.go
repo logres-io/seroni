@@ -12,10 +12,10 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/flowcatalyst/framework/go/ui/assets"
-	"github.com/flowcatalyst/framework/go/ui/kit"
-	"github.com/flowcatalyst/framework/go/ui/theme"
-	"github.com/flowcatalyst/framework/go/ui/views"
+	"tarva.logres.io/go/ui/assets"
+	"tarva.logres.io/go/ui/kit"
+	"tarva.logres.io/go/ui/theme"
+	"tarva.logres.io/go/ui/views"
 )
 
 const appTheme = ":root { --primary: #4f46e5; --radius-md: 6px; }\n.dark { --primary: #818cf8; }\n"

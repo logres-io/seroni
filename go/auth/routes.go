@@ -9,9 +9,9 @@ import (
 	"slices"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/httpfw"
-	"github.com/flowcatalyst/framework/go/httpfw/sessionapi"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/httpfw"
+	"tarva.logres.io/go/httpfw/sessionapi"
 )
 
 var statePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)

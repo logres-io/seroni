@@ -7,8 +7,8 @@ import (
 	"math/rand/v2"
 	"testing"
 
-	"github.com/flowcatalyst/framework/go/internal/b64url"
-	"github.com/flowcatalyst/framework/go/internal/b64url/b64urltest"
+	"tarva.logres.io/go/internal/b64url"
+	"tarva.logres.io/go/internal/b64url/b64urltest"
 )
 
 // reencodes is what the rule means, written without it: the standard encoder gives the text back.

@@ -16,11 +16,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/httpfw"
-	"github.com/flowcatalyst/framework/go/longrun"
-	"github.com/flowcatalyst/framework/go/objectstore"
-	"github.com/flowcatalyst/framework/go/usecase"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/httpfw"
+	"tarva.logres.io/go/longrun"
+	"tarva.logres.io/go/objectstore"
+	"tarva.logres.io/go/usecase"
 )
 
 type exportParams struct {

@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/flowcatalyst/framework/go/internal/conformance"
-	"github.com/flowcatalyst/framework/go/internal/sqltext"
-	"github.com/flowcatalyst/framework/go/locks/dblock"
-	"github.com/flowcatalyst/framework/go/locks/redislock"
+	"tarva.logres.io/go/internal/conformance"
+	"tarva.logres.io/go/internal/sqltext"
+	"tarva.logres.io/go/locks/dblock"
+	"tarva.logres.io/go/locks/redislock"
 )
 
 // Every copy listed in shared-files.txt equals its source byte for byte (design decision 11).

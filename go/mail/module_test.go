@@ -11,12 +11,12 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/flowcatalyst/framework/go/database"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/internal/dbtx"
-	"github.com/flowcatalyst/framework/go/mail"
-	"github.com/flowcatalyst/framework/go/mail/mailtest"
-	"github.com/flowcatalyst/framework/go/usecase"
+	"tarva.logres.io/go/database"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/internal/dbtx"
+	"tarva.logres.io/go/mail"
+	"tarva.logres.io/go/mail/mailtest"
+	"tarva.logres.io/go/usecase"
 )
 
 // A mail is part of a plan (mail contract section 4): a MAIL row of the outbox written in the use

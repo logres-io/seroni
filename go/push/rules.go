@@ -6,8 +6,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/internal/pushrow"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/internal/pushrow"
 )
 
 // pattern is a topic pattern (push contract 6.3): segments that are literals or placeholders

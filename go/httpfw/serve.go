@@ -14,9 +14,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/config"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/metrics"
+	"tarva.logres.io/go/config"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/metrics"
 )
 
 // Server is the HTTP server: the dispatcher behind net/http's server, with the body limit, the

@@ -10,7 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/flowcatalyst/framework/go/database"
+	"tarva.logres.io/go/database"
 )
 
 // The notification channels of A1.

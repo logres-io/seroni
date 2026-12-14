@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/flowcatalyst/framework/go/fwtest"
+	"tarva.logres.io/go/fwtest"
 
 	"example.com/sample/service/app"
 )

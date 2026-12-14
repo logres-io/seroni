@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/flowcatalyst/framework/go/httpfw"
+	"tarva.logres.io/go/httpfw"
 )
 
 // LoginFailure is why a sign-in did not complete: at /auth/callback (contract section 4.2), or, for

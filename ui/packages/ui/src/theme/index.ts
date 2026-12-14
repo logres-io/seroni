@@ -32,7 +32,7 @@ export const fcColorAliases = [
 ] as const satisfies readonly Exclude<FcColorAlias, "neutral">[];
 
 /**
- * Icons used by @flowcatalyst/ui's own components. The Nuxt UI icon scan only reads the
+ * Icons used by @tarva/ui's own components. The Nuxt UI icon scan only reads the
  * application's own files, so the package lists its icons here and `nuxtUiOptions()` adds them to
  * the client bundle (a unit test checks the list against the sources). Nuxt UI's own icons (its
  * app config's `ui.icons`: loading, close, chevrons, ...) are bundled by its plugin.

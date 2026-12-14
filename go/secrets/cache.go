@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/fw"
+	"tarva.logres.io/go/fw"
 )
 
 // MaxCacheTTL and MaxCacheEntries bound a [CachePolicy].

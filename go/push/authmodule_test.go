@@ -14,15 +14,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/auth"
-	"github.com/flowcatalyst/framework/go/auth/authtest"
-	"github.com/flowcatalyst/framework/go/database"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/fwtest"
-	"github.com/flowcatalyst/framework/go/httpfw"
-	"github.com/flowcatalyst/framework/go/locks"
-	"github.com/flowcatalyst/framework/go/locks/dblock"
-	"github.com/flowcatalyst/framework/go/partitions"
+	"tarva.logres.io/go/auth"
+	"tarva.logres.io/go/auth/authtest"
+	"tarva.logres.io/go/database"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/fwtest"
+	"tarva.logres.io/go/httpfw"
+	"tarva.logres.io/go/locks"
+	"tarva.logres.io/go/locks/dblock"
+	"tarva.logres.io/go/partitions"
 )
 
 // authNode is a node whose subscribes authenticate with the real auth module: sessions, bearer

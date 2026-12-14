@@ -4,8 +4,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/flowcatalyst/framework/go/auth"
-	"github.com/flowcatalyst/framework/go/fw"
+	"tarva.logres.io/go/auth"
+	"tarva.logres.io/go/fw"
 )
 
 type stubRole struct {

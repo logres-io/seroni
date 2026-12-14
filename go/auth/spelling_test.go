@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/fwtest"
-	"github.com/flowcatalyst/framework/go/internal/b64url"
-	"github.com/flowcatalyst/framework/go/internal/b64url/b64urltest"
+	"tarva.logres.io/go/fwtest"
+	"tarva.logres.io/go/internal/b64url"
+	"tarva.logres.io/go/internal/b64url/b64urltest"
 )
 
 // The token-spelling contract (docs/contracts/token-spelling.md) for the auth module: the vectors
@@ -170,7 +170,7 @@ func (v spellingVector) fieldTokenVerifier(t testing.TB) func(string) string {
 		case c.reason != "":
 			return c.reason
 		}
-		if typ, _ := object(strings.SplitN(token, ".", 2)[0])["typ"].(string); typ != fieldTokenType {
+		if typ, _ := object(strings.SplitN(token, ".", 2)[0])["typ"].(string); typ != fieldTokenType && typ != legacyFieldTokenType {
 			return "wrong_typ"
 		}
 		if _, _, reason := tokens.checkClaims(c.claims, clock.Now()); reason != "" {

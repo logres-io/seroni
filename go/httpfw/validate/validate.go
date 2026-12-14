@@ -29,7 +29,7 @@ import (
 	"unicode"
 	"unicode/utf16"
 
-	"github.com/flowcatalyst/framework/go/internal/javafmt"
+	"tarva.logres.io/go/internal/javafmt"
 )
 
 // FieldError is one thing wrong with a request: the field path (name, name.nested, name[2]), a

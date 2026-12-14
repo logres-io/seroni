@@ -15,15 +15,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/admin"
-	"github.com/flowcatalyst/framework/go/database"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/fwtest"
-	"github.com/flowcatalyst/framework/go/httpfw"
-	"github.com/flowcatalyst/framework/go/locks"
-	"github.com/flowcatalyst/framework/go/objectstore"
-	"github.com/flowcatalyst/framework/go/partitions"
-	"github.com/flowcatalyst/framework/go/partitions/partitionsadmin"
+	"tarva.logres.io/go/admin"
+	"tarva.logres.io/go/database"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/fwtest"
+	"tarva.logres.io/go/httpfw"
+	"tarva.logres.io/go/locks"
+	"tarva.logres.io/go/objectstore"
+	"tarva.logres.io/go/partitions"
+	"tarva.logres.io/go/partitions/partitionsadmin"
 )
 
 func TestMain(m *testing.M) {

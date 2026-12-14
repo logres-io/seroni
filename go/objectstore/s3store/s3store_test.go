@@ -21,10 +21,10 @@ import (
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/objectstore"
-	"github.com/flowcatalyst/framework/go/objectstore/objectstoretest"
-	"github.com/flowcatalyst/framework/go/objectstore/s3store"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/objectstore"
+	"tarva.logres.io/go/objectstore/objectstoretest"
+	"tarva.logres.io/go/objectstore/s3store"
 )
 
 const limit = 4096

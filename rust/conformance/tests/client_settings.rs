@@ -7,21 +7,21 @@ mod common;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use fw_client_settings::{
-    ClientSetting, ClientSettings, ClientSettingsError, ClientSettingsRepository,
-    ClientSettingsStore, is_valid_key, migration_set,
-};
-use fw_conformance::json;
-use fw_core::metrics::Metrics;
-use fw_core::{BoxFuture, ClientId, Context, FixedClock, Ids};
-use fw_db::{Db, Tx};
-use fw_usecase::{
-    AuditEntry, Authorized, DomainEvent, ErasedEvent, EventMetadata, EventType, Fresh, Grant,
-    Loaded, Plan, Repository, Sink, SinkError, UseCase, UseCaseError, UseCaseName, UseCases, Valid,
-};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json as json_val};
 use sqlx::{Executor, PgPool};
+use tarva_client_settings::{
+    ClientSetting, ClientSettings, ClientSettingsError, ClientSettingsRepository,
+    ClientSettingsStore, is_valid_key, migration_set,
+};
+use tarva_conformance::json;
+use tarva_core::metrics::Metrics;
+use tarva_core::{BoxFuture, ClientId, Context, FixedClock, Ids};
+use tarva_db::{Db, Tx};
+use tarva_usecase::{
+    AuditEntry, Authorized, DomainEvent, ErasedEvent, EventMetadata, EventType, Fresh, Grant,
+    Loaded, Plan, Repository, Sink, SinkError, UseCase, UseCaseError, UseCaseName, UseCases, Valid,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[allow(clippy::upper_case_acronyms)]
@@ -236,7 +236,7 @@ impl UseCase for SaveSettingsUc {
                 self.ids.generate(),
                 SavedEvent::TYPE,
                 ctx.client().as_str(),
-                fw_core::Clock::now(&*self.clock),
+                tarva_core::Clock::now(&*self.clock),
                 ctx,
             ),
         };
@@ -281,7 +281,9 @@ async fn client_settings_migration_and_vectors() {
 
     for script in doc["scripts"].as_array().unwrap() {
         let name = script["name"].as_str().unwrap();
-        pool.execute("TRUNCATE fw_client_settings").await.unwrap();
+        pool.execute("TRUNCATE tarva_client_settings")
+            .await
+            .unwrap();
 
         let mut named: HashMap<String, (Option<Loaded<ClientSettings>>, ClientSettings)> =
             HashMap::new();
@@ -399,7 +401,7 @@ async fn client_settings_migration_and_vectors() {
                     let version = op.get("version").and_then(Value::as_i64).unwrap_or(1);
                     let json_str = serde_json::to_string(&op["settings"]).unwrap();
                     let res = sqlx::query(
-                        "INSERT INTO fw_client_settings (client_id, version, settings) VALUES ($1, $2, $3::jsonb) \
+                        "INSERT INTO tarva_client_settings (client_id, version, settings) VALUES ($1, $2, $3::jsonb) \
                          ON CONFLICT (client_id) DO UPDATE SET version = EXCLUDED.version, settings = EXCLUDED.settings",
                     )
                     .bind(cid)
@@ -472,8 +474,10 @@ fn json_eq(a: &Value, b: &Value) -> bool {
 }
 
 async fn db_rows(pool: &PgPool) -> Vec<(String, i64, Value)> {
-    sqlx::query_as("SELECT client_id, version, settings FROM fw_client_settings ORDER BY client_id")
-        .fetch_all(pool)
-        .await
-        .unwrap()
+    sqlx::query_as(
+        "SELECT client_id, version, settings FROM tarva_client_settings ORDER BY client_id",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap()
 }

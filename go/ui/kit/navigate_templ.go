@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/ui/i18n"
+	"tarva.logres.io/go/ui/i18n"
 )
 
 // Step is one step of a stepper (stepper.md, "step").

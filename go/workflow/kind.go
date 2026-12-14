@@ -12,10 +12,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/database"
-	"github.com/flowcatalyst/framework/go/event"
-	"github.com/flowcatalyst/framework/go/flags"
-	"github.com/flowcatalyst/framework/go/fw"
+	"tarva.logres.io/go/database"
+	"tarva.logres.io/go/event"
+	"tarva.logres.io/go/flags"
+	"tarva.logres.io/go/fw"
 )
 
 // StateName identifies one state in a workflow's state machine: [a-z][a-z0-9-]{0,62}.

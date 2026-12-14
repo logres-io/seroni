@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/fwtest"
-	"github.com/flowcatalyst/framework/go/internal/conformance"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/fwtest"
+	"tarva.logres.io/go/internal/conformance"
 )
 
 const tsidVector = "tsid/tsid.json"

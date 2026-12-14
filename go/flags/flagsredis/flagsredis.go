@@ -16,9 +16,9 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
-	"github.com/flowcatalyst/framework/go/flags"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/redisfw"
+	"tarva.logres.io/go/flags"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/redisfw"
 )
 
 // DefaultPrefix is the key prefix unless [Prefix] sets one.

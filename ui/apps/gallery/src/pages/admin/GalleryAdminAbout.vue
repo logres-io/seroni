@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // FwAdminAbout on the fake server's about answer.
-import { FwAdminAbout } from "@flowcatalyst/ui";
+import { FwAdminAbout } from "@tarva/ui";
 import { fakeAdminAbout } from "../../fake-server.ts";
 
 const about = fakeAdminAbout();

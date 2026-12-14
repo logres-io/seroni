@@ -13,7 +13,7 @@ import (
 	"context"
 	"strings"
 
-	"github.com/flowcatalyst/framework/go/ui/i18n"
+	"tarva.logres.io/go/ui/i18n"
 )
 
 // PermissionDeniedKind is which of the two cases the dialog shows.

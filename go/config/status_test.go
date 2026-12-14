@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/config"
+	"tarva.logres.io/go/config"
 )
 
 func TestStatusesSayWhereEachValueCameFromAndShowOnlyWhatIsSafe(t *testing.T) {

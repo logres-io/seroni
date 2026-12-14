@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/fwtest"
-	"github.com/flowcatalyst/framework/go/ratelimit"
+	"tarva.logres.io/go/fwtest"
+	"tarva.logres.io/go/ratelimit"
 )
 
 var epoch = time.Date(2026, 10, 15, 12, 0, 0, 0, time.UTC)

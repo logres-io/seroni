@@ -1,4 +1,4 @@
-// Content-Security-Policy support for an SPA built on @flowcatalyst/ui
+// Content-Security-Policy support for an SPA built on @tarva/ui
 // (docs/contracts/static-assets-and-spa.md section 7, docs/go/ui.md sections 5 and 9).
 //
 // This module has no imports, so a test server, a build script and the browser code can all use it.

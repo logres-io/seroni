@@ -30,9 +30,9 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/config"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/httpfw/openapi"
+	"tarva.logres.io/go/config"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/httpfw/openapi"
 )
 
 // ModuleID is the HTTP module's id; it claims the configuration component "http".

@@ -7,9 +7,9 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/errlog"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/trace"
+	"tarva.logres.io/go/errlog"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/trace"
 )
 
 const (

@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/locks"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/locks"
 )
 
 // build runs Build inside a started application and returns its result.

@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/internal/b64url/b64urltest"
+	"tarva.logres.io/go/internal/b64url/b64urltest"
 )
 
 // The token-spelling contract (docs/contracts/token-spelling.md) for push tickets and stream tokens:

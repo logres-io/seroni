@@ -44,13 +44,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/database"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/httpfw"
-	"github.com/flowcatalyst/framework/go/locks"
-	"github.com/flowcatalyst/framework/go/locks/dblock"
-	"github.com/flowcatalyst/framework/go/partitions"
-	"github.com/flowcatalyst/framework/go/push"
+	"tarva.logres.io/go/database"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/httpfw"
+	"tarva.logres.io/go/locks"
+	"tarva.logres.io/go/locks/dblock"
+	"tarva.logres.io/go/partitions"
+	"tarva.logres.io/go/push"
 )
 
 // The demo's one client and topic family.

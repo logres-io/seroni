@@ -21,7 +21,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/fw"
+	"tarva.logres.io/go/fw"
 )
 
 // Type is an event type: four segments, each matching [a-z][a-z0-9-]*.

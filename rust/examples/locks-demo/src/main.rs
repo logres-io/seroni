@@ -5,8 +5,8 @@
 use std::env;
 use std::process::ExitCode;
 
-use fw_core::{AppBuilder, AppName, Boot, launch};
 use locks_demo::{Journal, build, declare, report};
+use tarva_core::{AppBuilder, AppName, Boot, launch};
 
 #[tokio::main]
 async fn main() -> ExitCode {

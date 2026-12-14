@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/flowcatalyst/framework/go/internal/b64url"
+	"tarva.logres.io/go/internal/b64url"
 )
 
 // conformance/document-links/links.json (document-links contract sections 3 and 5.1, step 3): the

@@ -7,7 +7,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/fw"
+	"tarva.logres.io/go/fw"
 )
 
 // AccessToken is a verified platform access token.

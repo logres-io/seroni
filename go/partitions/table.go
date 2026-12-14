@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/fw"
+	"tarva.logres.io/go/fw"
 )
 
 type retentionKind int

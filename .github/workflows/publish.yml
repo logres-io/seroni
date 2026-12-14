@@ -2,7 +2,7 @@
 #
 #   git tag v0.1.0 && git push origin v0.1.0
 #
-# The tag sets the version (v0.1.0 -> 0.1.0) of every module, framework-bom included, then the full
+# The tag sets the version (v0.1.0 -> 0.1.0) of every module, tarva-bom included, then the full
 # build runs (tests need Docker, which GitHub's Ubuntu runners have) and deploys with -Prelease
 # (sources jars). Credentials: the workflow's own GITHUB_TOKEN, scoped to packages:write below; no
 # secret is stored in the repository. Contract: docs/contracts/build.md.
@@ -62,14 +62,14 @@ jobs:
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          sdk=$(sed -n 's/.*<flowcatalyst-sdk.version>\([^<]*\)<\/flowcatalyst-sdk.version>.*/\1/p' framework-bom/pom.xml)
+          sdk=$(sed -n 's/.*<flowcatalyst-sdk.version>\([^<]*\)<\/flowcatalyst-sdk.version>.*/\1/p' tarva-bom/pom.xml)
           if [ -z "$sdk" ]; then
-            echo "could not read flowcatalyst-sdk.version from framework-bom/pom.xml" >&2
+            echo "could not read flowcatalyst-sdk.version from tarva-bom/pom.xml" >&2
             exit 1
           fi
           echo "sdk=$sdk" >> "$GITHUB_OUTPUT"
 
-      # framework-flowcatalyst depends on io.flowcatalyst:flowcatalyst-sdk. From 0.0.30 the
+      # tarva-logres depends on io.flowcatalyst:flowcatalyst-sdk. From 0.0.30 the
       # platform publishes it to GitHub Packages (flowcatalyst/flowcatalyst), but this build still
       # compiles it from the platform repository's tag: it needs no cross-repository package
       # permission and works for versions that were never published. It is NOT published here.
@@ -91,7 +91,7 @@ jobs:
             -DnewVersion=${{ steps.version.outputs.version }} \
             -DprocessAllModules=true \
             -DgenerateBackupPoms=false
-          sed -i "s|<framework.version>0.1.0-SNAPSHOT</framework.version>|<framework.version>${{ steps.version.outputs.version }}</framework.version>|" framework-app-parent/pom.xml
+          sed -i "s|<framework.version>0.1.0-SNAPSHOT</framework.version>|<framework.version>${{ steps.version.outputs.version }}</framework.version>|" tarva-app-parent/pom.xml
 
       # Everything is built and every test runs BEFORE anything is uploaded: Maven deploys module by
       # module, so a test failing in the middle of a single "deploy" run would leave a version

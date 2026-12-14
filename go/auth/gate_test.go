@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/httpfw"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/httpfw"
 )
 
 // The client lifecycle's gate (tenant-lifecycle contract section 8) sits right after the Context is

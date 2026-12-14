@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/longrun"
-	"github.com/flowcatalyst/framework/go/longrun/longruntest"
+	"tarva.logres.io/go/longrun"
+	"tarva.logres.io/go/longrun/longruntest"
 )
 
 // ---- the event of a run that ended ---------------------------------------------------------------

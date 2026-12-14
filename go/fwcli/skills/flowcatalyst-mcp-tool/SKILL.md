@@ -1,6 +1,6 @@
 ---
 name: flowcatalyst-mcp-tool
-description: Use when exposing an existing HTTP operation of an application built on the FlowCatalyst framework to AI agents as an MCP tool (Go `mcp`, Java `framework-http` `Mcp`, Rust `fw-mcp` `McpServer`), which means naming a tool, writing its description for a model, marking it as writing or destructive, the agent's role and permissions, the required rate limit, the `mcp.*` settings and the committed tool list.
+description: Use when exposing an existing HTTP operation of an application built on the FlowCatalyst framework to AI agents as an MCP tool (Go `mcp`, Java `tarva-http` `Mcp`, Rust `tarva-mcp` `McpServer`), which means naming a tool, writing its description for a model, marking it as writing or destructive, the agent's role and permissions, the required rate limit, the `mcp.*` settings and the committed tool list.
 ---
 
 # Exposing an operation as an MCP tool
@@ -10,9 +10,9 @@ for a model. A tool call runs the operation's own route inside the process: the 
 the validation, the route's middleware, the handler, the use case and its audit row. There is no
 second handler for agents, and you do not add one.
 
-Full page: <https://docs.flowcatalyst.tech/framework/web/mcp-tools/>.
-Typed operations: <https://docs.flowcatalyst.tech/framework/web/typed-operations-and-openapi/>.
-The required limit: <https://docs.flowcatalyst.tech/framework/web/rate-limiting/>.
+Full page: <https://docs.logres.io/framework/web/mcp-tools/>.
+Typed operations: <https://docs.logres.io/framework/web/typed-operations-and-openapi/>.
+The required limit: <https://docs.logres.io/framework/web/rate-limiting/>.
 
 ## Before you start
 
@@ -22,7 +22,7 @@ The required limit: <https://docs.flowcatalyst.tech/framework/web/rate-limiting/
 3. Choose the name: `[a-z][a-z0-9_]{0,63}`, unique, chosen for an agent (`cancel_order`), not
    derived from the operation's id.
 4. Find where the application declares its tools. Examples: Go `go/examples/orders-demo/orders/api.go`
-   (`DeclareTools`) and `ordersweb/app.go`; Java `OrdersWeb` in `examples/orders-demo`; Rust `fw-mcp`.
+   (`DeclareTools`) and `ordersweb/app.go`; Java `OrdersWeb` in `examples/orders-demo`; Rust `tarva-mcp`.
 
 ## Naming the tools
 
@@ -43,7 +43,7 @@ func DeclareTools(agents *mcp.Declared) {
 
 Java: `Mcp.declare(app, APPLICATION, tools)` with `McpTool.of(op, "cancel_order", "...").destructive()`,
 mounted via `Mcp.builder(boot, decl).instructions(...).limit(...).mount(routes)`.
-Rust (`fw-mcp`): declare `McpModule` on `AppBuilder`, define tools with
+Rust (`tarva-mcp`): declare `McpModule` on `AppBuilder`, define tools with
 `McpTool::for_operation(spec, "cancel_order", "...").destructive()` (or `.writes()`, `.idempotent()`),
 build `McpServer` (`McpServerBuilder` with `.tools(...)`, `.rate_limit(...)` or `.rate_limiter(...)`)
 and call `server.mount(&mut router)`.
@@ -71,16 +71,16 @@ tables := []*httpfw.Routes{mod.Routes(), rt, agentRoutes}
 ```
 
 Java: `.limit(RateLimit.by(MemoryRateLimiter.create("mcp", new RateLimitPolicy(120, Duration.ofMinutes(1), 30)), KeyResolvers.principal()).build())`
-on `Mcp.builder(boot, decl)`. Rust: pass a principal-keyed `fw_ratelimit` middleware or `RateLimiter`
+on `Mcp.builder(boot, decl)`. Rust: pass a principal-keyed `tarva_ratelimit` middleware or `RateLimiter`
 to `McpServerBuilder::rate_limit` / `rate_limiter`.
 
 The endpoint is off until `mcp.enabled` is true. `mcp.path` is `/mcp`. `mcp.public-url` (canonicalized
-in Rust by `fw_mcp::canonical_resource`) and `mcp.authorization-server` default from auth settings
+in Rust by `tarva_mcp::canonical_resource`) and `mcp.authorization-server` default from auth settings
 and are required without them. `mcp.allowed-origins` lists browser client origins, and
 `mcp.max-result-bytes` (262144) caps a result.
 
 Declare the endpoint to the platform, or no agent can get a token for it: Go
-`flowcatalyst.Build(ctx, b, fcd, flowcatalyst.WithMCP(d.agents))`, Java `.sync(PlatformResources.sync())`
+`logres.Build(ctx, b, fcd, logres.WithMCP(d.agents))`, Java `.sync(PlatformResources.sync())`
 on `Mcp.declare(...)`, Rust `McpServer::resource_definition` included in sync. The sync sends the
 canonical `mcp.public-url` as the application's resource while the endpoint is enabled.
 
@@ -131,7 +131,7 @@ operation's own permission for each tool. A caller is listed only the tools it h
 
 - The tool list is regenerated and committed (`<app> mcp-tools --out web/mcp-tools.json`), and a
   test compares it: Go `TestTheCommittedToolListIsCurrent`, Java `McpTesting.assertCommitted(app, file)`
-  (`-Dmcp.update=true`), Rust `fw_mcp::assert_committed` (`McpServer::manifest_json`).
+  (`-Dmcp.update=true`), Rust `tarva_mcp::assert_committed` (`McpServer::manifest_json`).
 - A test through the endpoint shows reach: which tools a role sees, and `403` for a tool outside the
   role. Mint tokens with `authtest.Provider.AccessToken` (Java `TestOidcProvider.accessToken`) with
   `aud` set to the endpoint's URL.

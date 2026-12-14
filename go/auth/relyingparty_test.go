@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/auth/authtest"
-	"github.com/flowcatalyst/framework/go/fwtest"
+	"tarva.logres.io/go/auth/authtest"
+	"tarva.logres.io/go/fwtest"
 )
 
 const (

@@ -138,7 +138,7 @@ var reservedPackages = []string{
 	// packages the template's files import, in the service and in its tests
 	"admin", "adminui", "auth", "authdb", "bytes", "context", "database", "dblock", "dbq", "ds", "embed",
 	"errors", "event", "filepath", "flowcatalyst", "fmt", "fs", "fw", "fwtest", "fwui", "fakeplatform",
-	"http", "httpfw", "i18n", "id", "io", "json", "kit", "locks", "look", "maps", "os", "pgx",
+	"http", "httpfw", "i18n", "id", "io", "json", "kit", "locks", "logres", "look", "maps", "os", "pgx",
 	"platformadmin", "slices", "sqlfw", "strings", "templ", "testing", "time", "uii18n", "url",
 	"usecase", "usecasetest", "utf8", "validate", "views", "signal", "syscall",
 	// the service's other directories and packages
@@ -283,9 +283,9 @@ func (a Answers) Check(templateNames []string) error {
 	switch {
 	case !appCode.MatchString(a.App):
 		bad("--app %q: an application code is [a-z][a-z0-9-]*, at most 63 characters", a.App)
-	case slices.Contains([]string{"flowcatalyst", "postgres", "template0", "template1"}, strings.ReplaceAll(a.App, "-", "_")) ||
+	case slices.Contains([]string{"flowcatalyst", "logres", "postgres", "template0", "template1"}, strings.ReplaceAll(a.App, "-", "_")) ||
 		strings.HasPrefix(a.App, "pg-"):
-		bad("--app %q: the database fcdev makes is named after it, and that name belongs to PostgreSQL or the platform", a.App)
+		bad("--app %q: the database logres makes is named after it, and that name belongs to PostgreSQL or the platform", a.App)
 	}
 	if err := checkTitle(a.Title); err != nil {
 		bad("--title: %v", err)
@@ -352,8 +352,9 @@ func checkGroup(group string) error {
 	if group == "" {
 		return errors.New("a Maven groupId / Java package prefix (e.g. com.example.orders) is required")
 	}
-	if group == "io.flowcatalyst.framework" || strings.HasPrefix(group, "io.flowcatalyst.framework.") {
-		return errors.New("the service's groupId may not be inside io.flowcatalyst.framework")
+	if group == "io.logres.tarva" || strings.HasPrefix(group, "io.logres.tarva.") ||
+		group == "io.flowcatalyst.framework" || strings.HasPrefix(group, "io.flowcatalyst.framework.") {
+		return errors.New("the service's groupId may not be inside io.logres.tarva")
 	}
 	elems := strings.Split(group, ".")
 	if len(elems) < 2 {
@@ -374,7 +375,7 @@ func checkModule(path string) error {
 	if path == "" {
 		return errors.New("the Go module path of the service is required")
 	}
-	if strings.HasPrefix(path, "github.com/flowcatalyst/framework/") {
+	if strings.HasPrefix(path, "tarva.logres.io/") || strings.HasPrefix(path, "github.com/flowcatalyst/framework/") {
 		return errors.New("the service's module may not be inside the framework's")
 	}
 	elems := strings.Split(path, "/")

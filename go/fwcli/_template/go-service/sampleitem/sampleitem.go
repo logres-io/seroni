@@ -11,9 +11,9 @@ import (
 	"slices"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/id"
-	"github.com/flowcatalyst/framework/go/usecase"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/id"
+	"tarva.logres.io/go/usecase"
 )
 
 // ModuleID is the module's id: the name of its migration set.

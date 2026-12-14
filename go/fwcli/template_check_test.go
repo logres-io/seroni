@@ -44,7 +44,7 @@ func TestTheGeneratedServicePassesItsOwnCheck(t *testing.T) {
 			switch mode {
 			case "worktree":
 				work := "go " + goDirective(t, filepath.Join(goRoot, "go.mod")) + "\n\nuse (\n\t.\n"
-				for _, m := range []string{"", "ui", "ui/fwui", "flowcatalyst"} {
+				for _, m := range []string{"", "ui", "ui/fwui", "logres"} {
 					work += "\t" + filepath.Join(goRoot, m) + "\n"
 				}
 				work += ")\n"
@@ -126,7 +126,7 @@ func goDirective(t *testing.T, path string) string {
 	return ""
 }
 
-var rustGitDep = regexp.MustCompile(`(fw-[a-z-]+)\s*=\s*\{\s*git\s*=\s*"https://github\.com/flowcatalyst/framework"(.*?)\s*\}`)
+var rustGitDep = regexp.MustCompile(`(tarva-[a-z-]+)\s*=\s*\{\s*git\s*=\s*"https://github\.com/logres-io/tarva"(.*?)\s*\}`)
 
 // rustGitPin is a git dependency's pin (tag, rev or branch), which a rewritten dependency drops: a
 // path dependency has none, and the git check names its own commit.
@@ -193,7 +193,7 @@ func TestRustTemplateCheck(t *testing.T) {
 					return `path = "` + filepath.ToSlash(filepath.Join(cratesDir, crate)) + `"`
 				})
 				if updated == string(raw) {
-					t.Fatalf("no fw-* git dependency was found in %s to rewrite", cargoPath)
+					t.Fatalf("no tarva-* git dependency was found in %s to rewrite", cargoPath)
 				}
 				if err := os.WriteFile(cargoPath, []byte(updated), 0o644); err != nil {
 					t.Fatal(err)

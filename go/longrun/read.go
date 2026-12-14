@@ -8,10 +8,10 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/database"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/httpfw"
-	"github.com/flowcatalyst/framework/go/objectstore"
+	"tarva.logres.io/go/database"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/httpfw"
+	"tarva.logres.io/go/objectstore"
 )
 
 // RunView is a run as the routes answer it (contract section 12.1). It never carries the

@@ -13,10 +13,10 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/httpfw"
-	"github.com/flowcatalyst/framework/go/objectstore"
-	"github.com/flowcatalyst/framework/go/trace"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/httpfw"
+	"tarva.logres.io/go/objectstore"
+	"tarva.logres.io/go/trace"
 )
 
 // The outcomes and reasons of a request (contract section 11): the label values of

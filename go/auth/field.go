@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/fw"
+	"tarva.logres.io/go/fw"
 )
 
 // Field workers (sessions-and-login contract section 15): the platform issues a short access token
@@ -22,8 +22,9 @@ import (
 // The application only verifies. Nothing here is on unless the application passes [FieldWorkers].
 
 const (
-	fieldTokenType = "fc-field+jwt" //nolint:gosec // a JOSE typ, not a credential
-	fieldSubPrefix = "fwu_"
+	fieldTokenType       = "logres-field+jwt" //nolint:gosec // a JOSE typ, not a credential
+	legacyFieldTokenType = "fc-field+jwt"     //nolint:gosec // transitional compatibility typ
+	fieldSubPrefix       = "fwu_"
 	// proofWindow is how far a proof's iat may be from the server clock, either way. Field devices
 	// keep bad time; freshness comes from the nonce.
 	proofWindow  = 24 * time.Hour
@@ -210,7 +211,7 @@ func (t *FieldTokens) verify(ctx context.Context, token, proof, method, htu stri
 		return FieldInvalid{c.reason}
 	}
 	now := t.clock.Now()
-	if typ, _ := object(strings.SplitN(token, ".", 2)[0])["typ"].(string); typ != fieldTokenType {
+	if typ, _ := object(strings.SplitN(token, ".", 2)[0])["typ"].(string); typ != fieldTokenType && typ != legacyFieldTokenType {
 		return FieldInvalid{"wrong_typ"}
 	}
 	p, jkt, reason := t.checkClaims(c.claims, now)

@@ -9,23 +9,23 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/flowcatalyst/framework/go/admin"
-	"github.com/flowcatalyst/framework/go/auth"
-	"github.com/flowcatalyst/framework/go/auth/authdb"
-	"github.com/flowcatalyst/framework/go/database"
-	"github.com/flowcatalyst/framework/go/event"
-	"github.com/flowcatalyst/framework/go/flowcatalyst"
-	"github.com/flowcatalyst/framework/go/flowcatalyst/platformadmin"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/httpfw"
-	"github.com/flowcatalyst/framework/go/locks"
-	"github.com/flowcatalyst/framework/go/locks/dblock"
-	"github.com/flowcatalyst/framework/go/ui/fwui"
-	"github.com/flowcatalyst/framework/go/ui/fwui/adminui"
-	uii18n "github.com/flowcatalyst/framework/go/ui/i18n"
-	"github.com/flowcatalyst/framework/go/ui/kit"
-	"github.com/flowcatalyst/framework/go/ui/views"
-	"github.com/flowcatalyst/framework/go/usecase"
+	"tarva.logres.io/go/admin"
+	"tarva.logres.io/go/auth"
+	"tarva.logres.io/go/auth/authdb"
+	"tarva.logres.io/go/database"
+	"tarva.logres.io/go/event"
+	"tarva.logres.io/go/logres"
+	"tarva.logres.io/go/logres/platformadmin"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/httpfw"
+	"tarva.logres.io/go/locks"
+	"tarva.logres.io/go/locks/dblock"
+	"tarva.logres.io/go/ui/fwui"
+	"tarva.logres.io/go/ui/fwui/adminui"
+	uii18n "tarva.logres.io/go/ui/i18n"
+	"tarva.logres.io/go/ui/kit"
+	"tarva.logres.io/go/ui/views"
+	"tarva.logres.io/go/usecase"
 
 	"example.com/sample/service/i18n"
 
@@ -52,7 +52,7 @@ type Declared struct {
 	adm      *admin.Declared
 	section  admin.Section
 	platform []platformadmin.Part
-	fc       *flowcatalyst.Declared
+	fc       *logres.Declared
 	locks    *locks.Declared
 }
 
@@ -76,7 +76,7 @@ func Declare(app *fw.App) Declared {
 	d.platform = []platformadmin.Part{platformadmin.DeclareCatalog(d.adm), platformadmin.DeclareUsers(d.adm), platformadmin.DeclareActivity(d.adm)}
 	d.section = sampleitem.Section(d.web)
 	d.adm.Section(d.section)
-	d.fc = flowcatalyst.Declare(app)
+	d.fc = logres.Declare(app)
 	sampleitem.DefineFor(d.fc)
 	DefineRoles(d.fc)
 	d.fc.AdminDefinitions(d.adm) // after every admin section: it defines their permissions and the admin role
@@ -99,7 +99,7 @@ type Built struct {
 	Ids      *fw.Ids
 	UseCases *sampleitem.UseCases
 	Auth     *auth.Module
-	Platform *flowcatalyst.Platform
+	Platform *logres.Platform
 }
 
 // Build is the one build function: it makes the services in order and returns the server.
@@ -128,8 +128,8 @@ func Build(d Declared, x Deps) fw.BuildFunc {
 
 		// A person's permissions: the roles they hold on the platform, mapped by RoleTable.
 		mapping := auth.ScopesMapper().And(auth.ByRole(RoleTable(d.adm)))
-		fc, err := flowcatalyst.Build(ctx, b, d.fc, flowcatalyst.WithDatabases(dbs), flowcatalyst.WithLocks(all),
-			flowcatalyst.WithPermissionMapping(mapping))
+		fc, err := logres.Build(ctx, b, d.fc, logres.WithDatabases(dbs), logres.WithLocks(all),
+			logres.WithPermissionMapping(mapping))
 		if err != nil {
 			return nil, err
 		}

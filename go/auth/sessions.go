@@ -4,8 +4,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/httpfw"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/httpfw"
 )
 
 // Sessions is the browser session of a request (contract section 7.1, step 3), provided by the

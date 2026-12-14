@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/flowcatalyst/framework/go/config"
-	"github.com/flowcatalyst/framework/go/fw"
+	"tarva.logres.io/go/config"
+	"tarva.logres.io/go/fw"
 )
 
 // Result is what a store found for a (client, name): [Found], [NotFound] or [Refused].

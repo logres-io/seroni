@@ -8,9 +8,9 @@ import (
 	"embed"
 	"io/fs"
 
-	"github.com/flowcatalyst/framework/go/event"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/usecase"
+	"tarva.logres.io/go/event"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/usecase"
 )
 
 // ModuleID is the orders module's id, the module of its migration set (as in Java).

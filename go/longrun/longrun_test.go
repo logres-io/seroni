@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/longrun"
-	"github.com/flowcatalyst/framework/go/objectstore"
-	"github.com/flowcatalyst/framework/go/push"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/longrun"
+	"tarva.logres.io/go/objectstore"
+	"tarva.logres.io/go/push"
 )
 
 // ---- starting -----------------------------------------------------------------------------------

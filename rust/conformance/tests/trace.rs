@@ -1,4 +1,4 @@
-//! Conformance & integration tests for `fw-trace` (`docs/contracts/tracing.md`).
+//! Conformance & integration tests for `tarva-trace` (`docs/contracts/tracing.md`).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::collections::BTreeMap;
@@ -11,15 +11,21 @@ use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{HeaderMap as AxumHeaderMap, StatusCode};
 use axum::routing::post;
-use fw_core::config::Environment;
-use fw_core::health::CheckResult;
-use fw_core::metrics::{Metrics, Snapshot};
-use fw_core::{
+use http::HeaderMap;
+use http::header::{HeaderName, HeaderValue};
+use jiff::{SignedDuration, Timestamp};
+use serde_json::Value;
+use tarva_core::config::Environment;
+use tarva_core::health::CheckResult;
+use tarva_core::metrics::{Metrics, Snapshot};
+use tarva_core::{
     AppBuilder, AppName, ApplicationCode, BoxFuture, CausationId, ClientId, Clock, Context,
     CorrelationId, ExecutionId, FixedClock, ManualClock, Permission, PrincipalId, PrincipalKind,
 };
-use fw_flags::{ClientOverride, FlagState, Flags, TRACING_CAPTURE_KEY, ValueType, tracing_capture};
-use fw_trace::{
+use tarva_flags::{
+    ClientOverride, FlagState, Flags, TRACING_CAPTURE_KEY, ValueType, tracing_capture,
+};
+use tarva_trace::{
     ATTR_QUERY_TEXT, ATTR_TRUNCATED, AttrValue, BuildOptions, CompletedSpan, ExportError,
     ExportQueue, IdGenerator, KeepReason, MAX_ATTRS, MAX_EVENTS, MemoryExporter, OtlpHttpExporter,
     OtlpOptions, QueueOptions, RESULT_DROPPED_QUEUE, RESULT_DROPPED_SEND, RESULT_EXPORTED,
@@ -30,10 +36,6 @@ use fw_trace::{
     outbox_headers, outbox_headers_at, parse_traceparent, scope, sql_span_name, start,
     state_without_written_at, state_written_at, traced, traced_with, valid_tracestate, written_at,
 };
-use http::HeaderMap;
-use http::header::{HeaderName, HeaderValue};
-use jiff::{SignedDuration, Timestamp};
-use serde_json::Value;
 use tokio::net::TcpListener;
 
 const TRACE_HEX: &str = "4bf92f3577b34da6a3ce929d0e0e4736";
@@ -346,7 +348,7 @@ async fn sampling_late_delivery_keep_header_and_tracing_capture_flag_gauges() {
     let clock = Arc::new(ManualClock::starting_at(
         Timestamp::from_second(1_796_290_200).unwrap(),
     ));
-    let decisions: Arc<Mutex<Vec<fw_trace::Decision>>> = Arc::new(Mutex::new(Vec::new()));
+    let decisions: Arc<Mutex<Vec<tarva_trace::Decision>>> = Arc::new(Mutex::new(Vec::new()));
     let decisions_hook = Arc::clone(&decisions);
     let recorder = MemoryExporter::new();
 

@@ -3,7 +3,7 @@ package metering
 import (
 	"context"
 
-	"github.com/flowcatalyst/framework/go/database"
+	"tarva.logres.io/go/database"
 )
 
 // LogPass runs one pass of the log driver, for the tests.

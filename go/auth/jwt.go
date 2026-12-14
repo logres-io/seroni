@@ -11,7 +11,7 @@ import (
 	"math"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/internal/b64url"
+	"tarva.logres.io/go/internal/b64url"
 )
 
 const (

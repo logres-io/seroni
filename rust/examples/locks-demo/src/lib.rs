@@ -5,16 +5,16 @@
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use fw_core::background::LoopOptions;
-use fw_core::config::{Key, Present, Setting, SettingHandle};
-use fw_core::health::HealthReport;
-use fw_core::{AppBuilder, Boot, Declarations, Module, ModuleId, StartupError};
-use fw_db::{DatabaseDeclared, DatabaseModule, Databases};
-use fw_locks::{
+use tarva_core::background::LoopOptions;
+use tarva_core::config::{Key, Present, Setting, SettingHandle};
+use tarva_core::health::HealthReport;
+use tarva_core::{AppBuilder, Boot, Declarations, Module, ModuleId, StartupError};
+use tarva_db::{DatabaseDeclared, DatabaseModule, Databases};
+use tarva_locks::{
     LeaseLength, LockGate, LockKey, LockName, LockStores, Locks, LocksDeclared, LocksModule,
     MaxWait, WithLock,
 };
-use fw_redis::{RedisConnections, RedisDeclared, RedisModule};
+use tarva_redis::{RedisConnections, RedisDeclared, RedisModule};
 
 const DEMO: LockName = LockName::of("locks-demo");
 const HEARTBEAT: LockName = LockName::of("locks-demo-heartbeat");

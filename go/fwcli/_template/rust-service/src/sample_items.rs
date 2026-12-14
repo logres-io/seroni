@@ -6,31 +6,6 @@ use std::fmt::Display;
 use std::sync::Arc;
 use std::time::Duration;
 
-use fw_admin::{AdminOperation, AdminSection};
-use fw_core::{
-    ClientId, Clock, Context, Declarations, Id, IdKind, IdPrefix, Ids, MigrationFile, MigrationSet,
-    Module, ModuleId, Permission,
-};
-use fw_db::{Db, DbError, PgTimestamptz, Tx};
-use fw_flowcatalyst::{Delivery, DispatchHandler, DispatchResult, Receivers, claim_once};
-use fw_http::openapi::{ApiSchema, OperationSpec};
-use fw_http::{
-    HttpError, OperationBuilder, Request, RouteOptions, Router, json_response, map_service_error,
-    validate,
-};
-use fw_ui::kit::display::{
-    BadgeProps, EmptyStateProps, PageHeaderProps, badge, empty_state, page_header,
-};
-use fw_ui::kit::surface::{CardProps, card};
-use fw_ui::kit::table::{
-    TableProps, TbodyProps, TdProps, ThProps, TheadProps, TrProps, table, tbody, td, th, thead, tr,
-};
-use fw_ui::{Html, HtmlBuf, RenderCtx, Views};
-use fw_usecase::{
-    Aggregate, AuditData, Authorized, ConflictPolicy, DispatchJob, DomainEvent, ErrorCode,
-    ErrorKind, EventMetadata, EventType, Events, Fresh, Grant, Loaded, Plan, Repository, UseCase,
-    UseCaseError, UseCaseName, UseCases, Valid, Version, VersionCheck,
-};
 use http::{HeaderValue, Method, StatusCode, header};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
@@ -38,6 +13,31 @@ use sqlx::encode::IsNull;
 use sqlx::error::BoxDynError;
 use sqlx::postgres::{PgArgumentBuffer, PgTypeInfo, PgValueRef};
 use sqlx::{Decode, Encode, Postgres, Type};
+use tarva_admin::{AdminOperation, AdminSection};
+use tarva_core::{
+    ClientId, Clock, Context, Declarations, Id, IdKind, IdPrefix, Ids, MigrationFile, MigrationSet,
+    Module, ModuleId, Permission,
+};
+use tarva_db::{Db, DbError, PgTimestamptz, Tx};
+use tarva_http::openapi::{ApiSchema, OperationSpec};
+use tarva_http::{
+    HttpError, OperationBuilder, Request, RouteOptions, Router, json_response, map_service_error,
+    validate,
+};
+use tarva_logres::{Delivery, DispatchHandler, DispatchResult, Receivers, claim_once};
+use tarva_ui::kit::display::{
+    BadgeProps, EmptyStateProps, PageHeaderProps, badge, empty_state, page_header,
+};
+use tarva_ui::kit::surface::{CardProps, card};
+use tarva_ui::kit::table::{
+    TableProps, TbodyProps, TdProps, ThProps, TheadProps, TrProps, table, tbody, td, th, thead, tr,
+};
+use tarva_ui::{Html, HtmlBuf, RenderCtx, Views};
+use tarva_usecase::{
+    Aggregate, AuditData, Authorized, ConflictPolicy, DispatchJob, DomainEvent, ErrorCode,
+    ErrorKind, EventMetadata, EventType, Events, Fresh, Grant, Loaded, Plan, Repository, UseCase,
+    UseCaseError, UseCaseName, UseCases, Valid, Version, VersionCheck,
+};
 
 /// Permission required to list and read sample items.
 pub const READ_PERMISSION: &str = "sample-app:sample-domain:sample-item:read";
@@ -83,7 +83,7 @@ impl Module for SampleItemsModule {
     fn declare(self, d: &mut Declarations<'_>) {
         d.migrations(migration_set());
         // `fw_dispatch_once`: the review receiver does a delivery's work once.
-        d.migrations(fw_flowcatalyst::migration_set());
+        d.migrations(tarva_logres::migration_set());
     }
 }
 
@@ -272,7 +272,7 @@ pub struct SampleItemOpened {
     /// Display title.
     pub title: SampleItemTitle,
     /// When the record is looked at again (the review timer's instant).
-    #[serde(with = "fw_core::instant_serde")]
+    #[serde(with = "tarva_core::instant_serde")]
     pub review_at: Timestamp,
 }
 
@@ -864,10 +864,10 @@ pub struct SampleItemView {
     /// Optimistic-locking version.
     pub version: i64,
     /// When the record was opened.
-    #[serde(with = "fw_core::instant_serde")]
+    #[serde(with = "tarva_core::instant_serde")]
     pub created_at: Timestamp,
     /// When the record last changed.
-    #[serde(with = "fw_core::instant_serde")]
+    #[serde(with = "tarva_core::instant_serde")]
     pub updated_at: Timestamp,
 }
 
@@ -1217,7 +1217,7 @@ pub fn mount_routes(
         },
     );
 
-    // GET /sample-items — server-rendered UI page using fw-ui
+    // GET /sample-items — server-rendered UI page using tarva-ui
     let page_db = db;
     router.route(
         Method::GET,
@@ -1251,7 +1251,7 @@ pub fn mount_routes(
     );
 }
 
-/// Renders the server-rendered `Sample items` list page using `fw-ui` components.
+/// Renders the server-rendered `Sample items` list page using `tarva-ui` components.
 #[must_use]
 pub fn render_list_page(ctx: &RenderCtx, items: &[SampleItemView]) -> Html {
     let mut b = HtmlBuf::new();

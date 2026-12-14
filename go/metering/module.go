@@ -7,12 +7,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/background"
-	"github.com/flowcatalyst/framework/go/config"
-	"github.com/flowcatalyst/framework/go/database"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/locks"
-	"github.com/flowcatalyst/framework/go/metrics"
+	"tarva.logres.io/go/background"
+	"tarva.logres.io/go/config"
+	"tarva.logres.io/go/database"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/locks"
+	"tarva.logres.io/go/metrics"
 )
 
 // ModuleID is the module's id and its configuration component.

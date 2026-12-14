@@ -4,8 +4,8 @@ import (
 	"encoding/json/v2"
 	"testing"
 
-	"github.com/flowcatalyst/framework/go/money"
-	"github.com/flowcatalyst/framework/go/units"
+	"tarva.logres.io/go/money"
+	"tarva.logres.io/go/units"
 )
 
 type shipmentBody struct {

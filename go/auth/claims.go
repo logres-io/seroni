@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/fw"
+	"tarva.logres.io/go/fw"
 )
 
 // kindOf is the principal kind a type claim names; anything but SERVICE is a user.

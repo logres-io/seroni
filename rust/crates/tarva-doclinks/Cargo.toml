@@ -1,0 +1,49 @@
+[package]
+name = "tarva-doclinks"
+description = "Short-lived bearer document download links over object stores (docs/contracts/document-links.md)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+postgres = []
+
+[dependencies]
+axum = { workspace = true }
+base64 = { workspace = true }
+bytes = { workspace = true }
+tarva-core = { workspace = true }
+tarva-db = { workspace = true }
+tarva-http = { workspace = true }
+tarva-objectstore = { workspace = true }
+tarva-partitions = { workspace = true }
+tarva-usecase = { workspace = true }
+http = { workspace = true }
+jiff = { workspace = true }
+regex = { workspace = true }
+ring = { workspace = true }
+sha2 = { workspace = true }
+sqlx = { workspace = true }
+subtle = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+url = { workspace = true }
+zeroize = { workspace = true }
+
+[dev-dependencies]
+tarva-objectstore = { workspace = true, features = ["routes"] }
+tarva-ratelimit = { workspace = true }
+tarva-test = { workspace = true }
+hex = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+tower = { workspace = true }
+
+[lints]
+workspace = true

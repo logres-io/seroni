@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/flowcatalyst/framework/go/decimal"
+	"tarva.logres.io/go/decimal"
 )
 
 func code(t *testing.T, err error) string {

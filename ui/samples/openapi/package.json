@@ -1,5 +1,5 @@
 {
-  "name": "@flowcatalyst/openapi-sample",
+  "name": "@tarva/openapi-sample",
   "version": "0.0.0",
   "private": true,
   "license": "Apache-2.0",
@@ -15,7 +15,7 @@
     "zod": "catalog:"
   },
   "devDependencies": {
-    "@flowcatalyst/api-runtime": "workspace:*",
+    "@tarva/api-runtime": "workspace:*",
     "@hey-api/openapi-ts": "catalog:",
     "@types/node": "catalog:",
     "@typescript/native": "catalog:",

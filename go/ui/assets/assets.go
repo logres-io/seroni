@@ -37,7 +37,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/flowcatalyst/framework/go/ui/compress"
+	"tarva.logres.io/go/ui/compress"
 )
 
 // DefaultPrefix is the URL path the files are served under unless

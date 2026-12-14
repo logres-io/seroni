@@ -4,8 +4,8 @@
   <modelVersion>4.0.0</modelVersion>
 
   <parent>
-    <groupId>io.flowcatalyst.framework</groupId>
-    <artifactId>framework-app-parent</artifactId>
+    <groupId>io.logres</groupId>
+    <artifactId>tarva-app-parent</artifactId>
     <version>0.13.0</version>
     <relativePath/>
   </parent>
@@ -18,8 +18,8 @@
   <repositories>
     <repository>
       <id>github</id>
-      <name>GitHub Packages: flowcatalyst/framework</name>
-      <url>https://maven.pkg.github.com/flowcatalyst/framework</url>
+      <name>GitHub Packages: logres-io/tarva</name>
+      <url>https://maven.pkg.github.com/logres-io/tarva</url>
       <snapshots>
         <enabled>false</enabled>
       </snapshots>
@@ -29,8 +29,8 @@
   <pluginRepositories>
     <pluginRepository>
       <id>github</id>
-      <name>GitHub Packages: flowcatalyst/framework</name>
-      <url>https://maven.pkg.github.com/flowcatalyst/framework</url>
+      <name>GitHub Packages: logres-io/tarva</name>
+      <url>https://maven.pkg.github.com/logres-io/tarva</url>
       <snapshots>
         <enabled>false</enabled>
       </snapshots>
@@ -39,8 +39,8 @@
 
   <dependencies>
     <dependency>
-      <groupId>io.flowcatalyst.framework</groupId>
-      <artifactId>framework-flowcatalyst</artifactId>
+      <groupId>io.logres</groupId>
+      <artifactId>tarva-logres</artifactId>
     </dependency>
     <!-- An application chooses its logging backend; libraries bring none. -->
     <dependency>
@@ -49,8 +49,8 @@
       <scope>runtime</scope>
     </dependency>
     <dependency>
-      <groupId>io.flowcatalyst.framework</groupId>
-      <artifactId>framework-testing</artifactId>
+      <groupId>io.logres</groupId>
+      <artifactId>tarva-testing</artifactId>
       <scope>test</scope>
     </dependency>
   </dependencies>
@@ -63,8 +63,8 @@
         compile path; check (in verify) fails when the committed code is stale.
       -->
       <plugin>
-        <groupId>io.flowcatalyst.framework</groupId>
-        <artifactId>framework-sql-maven-plugin</artifactId>
+        <groupId>io.logres</groupId>
+        <artifactId>tarva-sql-maven-plugin</artifactId>
         <configuration>
           <migrations>
             <migration>
@@ -102,8 +102,8 @@
       <build>
         <plugins>
           <plugin>
-            <groupId>io.flowcatalyst.framework</groupId>
-            <artifactId>framework-sql-maven-plugin</artifactId>
+            <groupId>io.logres</groupId>
+            <artifactId>tarva-sql-maven-plugin</artifactId>
             <executions>
               <execution>
                 <id>generate-sql</id>

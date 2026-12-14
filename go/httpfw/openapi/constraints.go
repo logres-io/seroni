@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/flowcatalyst/framework/go/httpfw/validate"
+	"tarva.logres.io/go/httpfw/validate"
 )
 
 // constraints holds the constraints of the request bodies' validators by record type and field

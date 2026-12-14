@@ -2,7 +2,7 @@
 // package, and the bundler resolves the package's imports from its real location, that is from this
 // repository's node_modules, outside the consumer's lockfile (Camel feedback 2026-10-16, item c). So
 // everything the source imports is a peerDependency (the consumer installs and pins it) except the
-// sibling packages it links with (@flowcatalyst/api-runtime and @flowcatalyst/push).
+// sibling packages it links with (@tarva/api-runtime and @tarva/push).
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { builtinModules } from "node:module";
 import { dirname, join, resolve } from "node:path";
@@ -55,7 +55,7 @@ function importedPackages(): Set<string> {
 
 describe("dependencies of a package consumed with link:", () => {
   it("the only dependencies are the sibling packages it links with", () => {
-    expect(Object.keys(manifest.dependencies)).toEqual(["@flowcatalyst/api-runtime", "@flowcatalyst/push"]);
+    expect(Object.keys(manifest.dependencies)).toEqual(["@tarva/api-runtime", "@tarva/push"]);
   });
 
   it("every package the source imports is a peer dependency (or one of those siblings)", () => {

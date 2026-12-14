@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/httpfw"
-	"github.com/flowcatalyst/framework/go/internal/pushrow"
+	"tarva.logres.io/go/httpfw"
+	"tarva.logres.io/go/internal/pushrow"
 )
 
 // The stream's timing (http contract 13.5).

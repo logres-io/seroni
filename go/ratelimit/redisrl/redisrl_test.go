@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/fwtest"
-	"github.com/flowcatalyst/framework/go/internal/conformance"
-	"github.com/flowcatalyst/framework/go/ratelimit"
-	"github.com/flowcatalyst/framework/go/ratelimit/redisrl"
-	"github.com/flowcatalyst/framework/go/redisfw"
+	"tarva.logres.io/go/fwtest"
+	"tarva.logres.io/go/internal/conformance"
+	"tarva.logres.io/go/ratelimit"
+	"tarva.logres.io/go/ratelimit/redisrl"
+	"tarva.logres.io/go/redisfw"
 )
 
 func TestMain(m *testing.M) { fwtest.Main(m) }

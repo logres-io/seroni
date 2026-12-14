@@ -3,8 +3,8 @@ package usecase
 import (
 	"context"
 
-	"github.com/flowcatalyst/framework/go/database"
-	"github.com/flowcatalyst/framework/go/fw"
+	"tarva.logres.io/go/database"
+	"tarva.logres.io/go/fw"
 )
 
 // Entity names an aggregate for the audit row: its type ("Order") and id.

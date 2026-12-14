@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/database"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/trace"
-	"github.com/flowcatalyst/framework/go/usecase"
+	"tarva.logres.io/go/database"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/trace"
+	"tarva.logres.io/go/usecase"
 )
 
 // A use-case run is one span beneath the active span (tracing contract section 6).

@@ -1,6 +1,6 @@
 ---
 name: flowcatalyst-flags-and-settings
-description: Use when adding a value that changes how an application built on the FlowCatalyst framework behaves, and deciding where it belongs; the choices are a feature flag, kill switch or gradual rollout (Go `flags`, Java `framework-core` `Flags`, Rust `fw-flags` `Flags`), a per-client business setting (Go `clientsettings`, Java `framework-data` `ClientSettingsStore`, Rust `fw-client-settings` `ClientSetting`), a configuration setting or an application secret (Go `config`, Java `framework-core`, Rust `fw-core`), or a client's credential (Go `secrets`, Java `framework-core`, Rust `fw-secrets` `SecretsResolver`). Covers which one to use and the rules of each.
+description: Use when adding a value that changes how an application built on the FlowCatalyst framework behaves, and deciding where it belongs; the choices are a feature flag, kill switch or gradual rollout (Go `flags`, Java `tarva-core` `Flags`, Rust `tarva-flags` `Flags`), a per-client business setting (Go `clientsettings`, Java `tarva-data` `ClientSettingsStore`, Rust `tarva-client-settings` `ClientSetting`), a configuration setting or an application secret (Go `config`, Java `tarva-core`, Rust `tarva-core`), or a client's credential (Go `secrets`, Java `tarva-core`, Rust `tarva-secrets` `SecretsResolver`). Covers which one to use and the rules of each.
 ---
 
 # Flags, client settings, configuration and secrets
@@ -9,10 +9,10 @@ A value that changes behaviour has exactly one right place, and the place follow
 it, when, and for whom. Choose from the table before you write anything; a value in the wrong place
 is hard to move once deployments or clients depend on it.
 
-Pages: <https://docs.flowcatalyst.tech/framework/core/feature-flags/>,
-<https://docs.flowcatalyst.tech/framework/core/client-settings/>,
-<https://docs.flowcatalyst.tech/framework/core/config/>,
-<https://docs.flowcatalyst.tech/framework/core/secrets/>.
+Pages: <https://docs.logres.io/framework/core/feature-flags/>,
+<https://docs.logres.io/framework/core/client-settings/>,
+<https://docs.logres.io/framework/core/config/>,
+<https://docs.logres.io/framework/core/secrets/>.
 
 ## Which one
 
@@ -38,7 +38,7 @@ flags, and you do not add one.
 
 ## Feature flags
 
-| Step | Go | Java | Rust (`fw-flags`) |
+| Step | Go | Java | Rust (`tarva-flags`) |
 |---|---|---|---|
 | declare | `flags.Bool(key, default)`, `flags.Enum(key, default, allowed...)` | `BoolFlag.of(key, default)`, `EnumFlag.ofEnum(...)` | `FlagDefinition::bool_flag`, `FlagDefinition::enum_flag` |
 | register | `flags.Declare(app, defs...)`, `flags.Build` with `WithDriver` | `Flags.declare(app).flag(...)`, `Flags.build(boot, decl, driver)` | `Flags` backed by `FlagStore` (`PostgresFlagStore`, `RedisFlagStore`, `MemoryFlagStore`) |
@@ -72,9 +72,9 @@ flagHaulLink := flags.Bool("haul-link.auto-dispatch", false).
   is for operators: start-up and sync refuse a client-managed role granting it (including via
   wildcards). Give client administrators `view` and `manage-client` only.
 - **Do not declare the key `tracing-capture`.** The flags module declares it (`flags.TracingCapture`,
-  Java `Flags.TRACING_CAPTURE`, Rust `fw_flags::TRACING_CAPTURE_KEY` / `tracing_capture()`), for
+  Java `Flags.TRACING_CAPTURE`, Rust `tarva_flags::TRACING_CAPTURE_KEY` / `tracing_capture()`), for
   operators only, and a second declaration is refused. Do not build another capture switch.
-- **Name the driver.** The platform driver (`flowcatalyst.PlatformFlags`, `PlatformFlags.driver`)
+- **Name the driver.** The platform driver (`logres.PlatformFlags`, `PlatformFlags.driver`)
   for a service on FlowCatalyst, else database or Redis (`flagsdb.Driver`, `flagsredis.Driver`,
   `DatabaseFlagStores`, `RedisFlagStores`, `PostgresFlagStore`, `RedisFlagStore`). Memory is for
   tests only.
@@ -85,7 +85,7 @@ flagHaulLink := flags.Bool("haul-link.auto-dispatch", false).
 
 A setting has a key, a type, a default and a rule: Go `clientsettings.NewSetting` / `MustSetting`
 with `WithRule`, Java `ClientSetting.of(key, type, default).rule(...)`, Rust `ClientSetting::new(key, default)?.with_rule(...)`
-(`fw-client-settings`). Reading is Go `clientsettings.Read(ctx, store, client, setting)`, Java
+(`tarva-client-settings`). Reading is Go `clientsettings.Read(ctx, store, client, setting)`, Java
 `store.get(client, setting)`, Rust `ClientSettingsStore::get(&client, &setting)`. Writing is a use
 case of your own (Rust uses `ClientSettingsRepository` + `ClientSettings::with` in a `Plan::save`):
 
@@ -108,18 +108,18 @@ saved, err := clientsettings.With(current.Settings(), SLA, m)
 ## Configuration and secrets
 
 - **Declare each setting once, in the code that reads it**: Go `config.Declare`, Java
-  `Setting.string(key)` on `app.module(id).declare`, Rust `fw_core::config::Setting::new` on
+  `Setting.string(key)` on `app.module(id).declare`, Rust `tarva_core::config::Setting::new` on
   `Declarations::setting`. Values are fixed at start-up; there is no hot reload.
 - **Claim your component** (Go `Declarer.ClaimComponent`, Java `Declarer.claimComponent`, Rust
   `Declarations::claim_component`), so a misspelt key under it fails start-up instead of being ignored.
 - **No secret in the repository**: no password, token or key in code, configuration, tests or
   documents. A secret is a setting of type secret (Go `config.SecretValue`, Java `Setting.secret`,
-  Rust `fw_core::Secret`) with no default, set by its environment variable. `config/secrets.local.yaml`
+  Rust `tarva_core::Secret`) with no default, set by its environment variable. `config/secrets.local.yaml`
   is git-ignored and read only when `APP_ENV` is `local` or `test`.
 - **Reveal a secret only where you hand it to the library that needs it**, and never log the
   revealed string. Compare a presented credential with `Matches` / `matches` (constant time), not `==`.
 - **Resolve a client's secret for the client of the `Context`**: Go `resolver.Require(ctx, cx.Client(), ref)`,
-  Java `resolver.require(ctx.client(), ref)`, Rust `SecretsResolver::resolve(cx.client(), &ref)` (`fw-secrets`).
+  Java `resolver.require(ctx.client(), ref)`, Rust `SecretsResolver::resolve(cx.client(), &ref)` (`tarva-secrets`).
   The client never comes from the reference, so an edited reference cannot reach another client's secret.
 - **Do not write a client's credential from application code.** An operator sets it in the store.
 

@@ -11,9 +11,9 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/metrics"
-	"github.com/flowcatalyst/framework/go/trace"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/metrics"
+	"tarva.logres.io/go/trace"
 )
 
 // tracer times every statement of one instance and, with tracing.database on, makes a CLIENT span

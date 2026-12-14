@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/httpfw"
-	"github.com/flowcatalyst/framework/go/httpfw/sse"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/httpfw"
+	"tarva.logres.io/go/httpfw/sse"
 )
 
 // history is an application's event log: what Replay reads.

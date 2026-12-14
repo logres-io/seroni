@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
-# Cut a release of the Go framework's core module (go/), github.com/flowcatalyst/framework/go.
+# Cut a release of the Go framework's core module (go/), tarva.logres.io/go.
 #
 # Usage: scripts/release-go.sh <patch|minor|major|X.Y.Z[-suffix]>
 #        (or: make -C go release-go BUMP=...)
 #
-# A Go module is versioned by its tag alone: github.com/flowcatalyst/framework/go at vX.Y.Z is
+# A Go module is versioned by its tag alone: tarva.logres.io/go at vX.Y.Z is
 # the tag go/vX.Y.Z of this repository (the tag prefix is the module's directory). There is no
 # VERSION file; the bump base is the highest plain go/vX.Y.Z tag, and with none the base is 0.0.0
 # (the first release is cut with an explicit version: BUMP=0.1.0). The repository's own vX.Y.Z
 # tags are the Java release and do not count. On confirm this tags HEAD and pushes main and the
 # tag; consumers (the platform's push gateway) then
-# `go get github.com/flowcatalyst/framework/go@vX.Y.Z`.
+# `go get tarva.logres.io/go@vX.Y.Z`.
 #
-# The nested modules (go/ui, go/ui/fwui, go/flowcatalyst, go/tools) are released on their own and
+# The nested modules (go/ui, go/ui/fwui, go/logres, go/tools) are released on their own and
 # are not part of this tag; go/ui has its own script (release-go-ui.sh).
 #
 # Refused when: the tree is dirty, HEAD is not main, main is behind origin/main, go/go.mod
@@ -29,7 +29,7 @@ bump="${1:-}"
 repo_root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$repo_root"
 
-module="github.com/flowcatalyst/framework/go"
+module="tarva.logres.io/go"
 prefix="go"
 gomod="go/go.mod"
 
@@ -60,8 +60,8 @@ if grep -Eq '^[[:space:]]*replace([[:space:]]|\()' "$gomod"; then
 	echo "✗ $gomod has a replace directive; a consumer ignores it, so the published module would not build." >&2
 	exit 1
 fi
-if grep -Eq 'github\.com/flowcatalyst/framework/go/' <(grep -v '^module' "$gomod"); then
-	echo "✗ $gomod requires a nested framework module (go/ui, go/flowcatalyst, ...); the core must stand alone." >&2
+if grep -Eq 'tarva\.logres\.io/go/' <(grep -v '^module' "$gomod"); then
+	echo "✗ $gomod requires a nested framework module (go/ui, go/logres, ...); the core must stand alone." >&2
 	exit 1
 fi
 
@@ -95,7 +95,7 @@ fi
 
 last_tag=""
 [ "$current" != "0.0.0" ] && last_tag="$prefix/v$current"
-if [ -n "$last_tag" ] && git diff --quiet "$last_tag" HEAD -- go ':!go/ui' ':!go/flowcatalyst' ':!go/tools'; then
+if [ -n "$last_tag" ] && git diff --quiet "$last_tag" HEAD -- go ':!go/ui' ':!go/logres' ':!go/tools'; then
 	echo "✗ the core module has not changed since $last_tag." >&2
 	exit 1
 fi
@@ -109,7 +109,7 @@ echo "  current: ${last_tag:-(none)}"
 echo "  new:     $tag at $(git rev-parse --short HEAD)"
 if [ -n "$last_tag" ]; then
 	echo "  changes since $last_tag:"
-	git log --oneline "$last_tag"..HEAD -- go ':!go/ui' ':!go/flowcatalyst' ':!go/tools' | sed 's/^/    /'
+	git log --oneline "$last_tag"..HEAD -- go ':!go/ui' ':!go/logres' ':!go/tools' | sed 's/^/    /'
 fi
 
 if [ "${RELEASE_DRY_RUN:-}" = "1" ]; then

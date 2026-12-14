@@ -13,7 +13,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/trace"
+	"tarva.logres.io/go/trace"
 )
 
 // The export queue and the OTLP exporter (tracing contract section 8).

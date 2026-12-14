@@ -31,12 +31,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/background"
-	"github.com/flowcatalyst/framework/go/database"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/locks"
-	"github.com/flowcatalyst/framework/go/metrics"
-	"github.com/flowcatalyst/framework/go/objectstore"
+	"tarva.logres.io/go/background"
+	"tarva.logres.io/go/database"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/locks"
+	"tarva.logres.io/go/metrics"
+	"tarva.logres.io/go/objectstore"
 )
 
 // ModuleID is the partitions module's id; it contributes the migration set of fw_partition_archives

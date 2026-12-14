@@ -4,8 +4,8 @@ import (
 	"math/rand/v2"
 	"testing"
 
-	"github.com/flowcatalyst/framework/go/decimal"
-	"github.com/flowcatalyst/framework/go/money"
+	"tarva.logres.io/go/decimal"
+	"tarva.logres.io/go/money"
 )
 
 // Property: whatever the amount, currency, ratios and mode, the parts of Allocate add up exactly to the

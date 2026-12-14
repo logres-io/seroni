@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/internal/javafmt"
-	"github.com/flowcatalyst/framework/go/mail"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/internal/javafmt"
+	"tarva.logres.io/go/mail"
 )
 
 // conformance/mail/messages.json: the message builder's refusals and the exact batch item of a MAIL

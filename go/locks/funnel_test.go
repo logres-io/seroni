@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/locks"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/locks"
 )
 
 func newMem() *locks.Lock { return locks.New(locks.NewMemoryStore(fw.SystemClock())) }

@@ -6,17 +6,17 @@ use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
-use fw_core::{ApplicationCode, ClientId, CorrelationId, PrincipalId};
-use fw_http::openapi::{
-    ApiSchema, Base64Bytes, NamedSecurityScheme, OpenApiInfo, OpenApiInput, Schema, SecurityScheme,
-    TypeSchema, emit,
-};
-use fw_http::{CursorPage, OperationBuilder, validate};
-use fw_measure::Decimal;
 use jiff::Timestamp;
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use tarva_core::{ApplicationCode, ClientId, CorrelationId, PrincipalId};
+use tarva_http::openapi::{
+    ApiSchema, Base64Bytes, NamedSecurityScheme, OpenApiInfo, OpenApiInput, Schema, SecurityScheme,
+    TypeSchema, emit,
+};
+use tarva_http::{CursorPage, OperationBuilder, validate};
+use tarva_measure::Decimal;
 use uuid::Uuid;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, ApiSchema)]
@@ -57,7 +57,7 @@ struct Scalars {
     ratio: f64,
     maybe_ratio: Option<f64>,
     amount: Decimal,
-    #[serde(with = "fw_core::instant_serde")]
+    #[serde(with = "tarva_core::instant_serde")]
     at: Timestamp,
     #[serde(with = "date_text")]
     day: Date,
@@ -147,7 +147,7 @@ struct NoteBody {
 
 #[derive(Debug, Clone, Serialize, Deserialize, ApiSchema)]
 struct Pong {
-    #[serde(with = "fw_core::instant_serde")]
+    #[serde(with = "tarva_core::instant_serde")]
     at: Timestamp,
 }
 

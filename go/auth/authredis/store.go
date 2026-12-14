@@ -13,9 +13,9 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
-	"github.com/flowcatalyst/framework/go/auth"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/redisfw"
+	"tarva.logres.io/go/auth"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/redisfw"
 )
 
 // Prefix is the key prefix.

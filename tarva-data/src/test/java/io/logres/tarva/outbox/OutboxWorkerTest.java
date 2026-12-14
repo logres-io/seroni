@@ -1,0 +1,385 @@
+package io.logres.tarva.outbox;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import io.logres.tarva.context.ClientId;
+import io.logres.tarva.context.Context;
+import io.logres.tarva.context.CorrelationId;
+import io.logres.tarva.core.App;
+import io.logres.tarva.core.AppOptions;
+import io.logres.tarva.core.Running;
+import io.logres.tarva.core.StartupException;
+import io.logres.tarva.database.Database;
+import io.logres.tarva.database.Databases;
+import io.logres.tarva.database.PostgresFixture;
+import io.logres.tarva.mail.Address;
+import io.logres.tarva.mail.Mail;
+import io.logres.tarva.mail.MailType;
+import io.logres.tarva.mail.Mails;
+import io.logres.tarva.usecase.AggregateId;
+import io.logres.tarva.usecase.Authorize;
+import io.logres.tarva.usecase.DispatchJob;
+import io.logres.tarva.usecase.DomainEvent;
+import io.logres.tarva.usecase.EventMetadata;
+import io.logres.tarva.usecase.EventType;
+import io.logres.tarva.usecase.Events;
+import io.logres.tarva.usecase.OutboxWriter;
+import io.logres.tarva.usecase.Plan;
+import io.logres.tarva.usecase.UseCase;
+import io.logres.tarva.usecase.UseCaseResult;
+import io.logres.tarva.usecase.UseCases;
+import java.io.BufferedReader;
+import java.io.BufferedWriter;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.InstantSource;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class OutboxWorkerTest {
+
+  static final MailType WELCOME =
+      MailType.of("orders:accounts:user:welcome", "Welcome", "Sent on sign-up.");
+
+  static {
+    Mails.declare(App.create("orders"), WELCOME);
+  }
+
+  static final EventType CREATED = new EventType("orders", "sales", "order", "created");
+
+  record OrderId(String value) implements AggregateId {}
+
+  record OrderCreated(EventMetadata metadata, String orderId) implements DomainEvent {}
+
+  record Services(Database db, UseCases useCases, Events events, Mails mails, OutboxWorker worker) {}
+
+  static PostgresFixture pg;
+
+  @BeforeAll
+  static void startPg() {
+    pg = PostgresFixture.start();
+  }
+
+  @AfterAll
+  static void stopPg() {
+    if (pg != null) {
+      pg.close();
+    }
+  }
+
+  @BeforeEach
+  void reset() {
+    pg.reset();
+  }
+
+  static final class MutableClock implements InstantSource {
+    private Instant now;
+
+    MutableClock(Instant start) {
+      this.now = start;
+    }
+
+    @Override
+    public Instant instant() {
+      return now;
+    }
+
+    void advance(Duration d) {
+      now = now.plus(d);
+    }
+  }
+
+  static final class FakeSmtp implements AutoCloseable {
+    final ServerSocket server;
+    final Thread loop;
+    final AtomicReference<String> from = new AtomicReference<>("");
+    final List<String> rcpts = new ArrayList<>();
+    final AtomicReference<String> data = new AtomicReference<>("");
+
+    FakeSmtp() throws IOException {
+      this.server = new ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"));
+      this.loop = Thread.ofVirtual().start(this::acceptLoop);
+    }
+
+    int port() {
+      return server.getLocalPort();
+    }
+
+    private void acceptLoop() {
+      while (!server.isClosed()) {
+        try {
+          Socket s = server.accept();
+          Thread.ofVirtual().start(() -> handle(s));
+        } catch (IOException ignored) {
+          return;
+        }
+      }
+    }
+
+    private void handle(Socket s) {
+      try (s;
+          BufferedReader in =
+              new BufferedReader(new InputStreamReader(s.getInputStream(), StandardCharsets.UTF_8));
+          BufferedWriter out =
+              new BufferedWriter(new OutputStreamWriter(s.getOutputStream(), StandardCharsets.UTF_8))) {
+        writeLine(out, "220 fake.local ESMTP");
+        String line;
+        while ((line = in.readLine()) != null) {
+          String upper = line.toUpperCase(java.util.Locale.ROOT);
+          if (upper.startsWith("EHLO") || upper.startsWith("HELO")) {
+            writeLine(out, "250 fake.local");
+          } else if (upper.startsWith("MAIL FROM:")) {
+            from.set(line.substring("MAIL FROM:".length()).trim());
+            writeLine(out, "250 OK");
+          } else if (upper.startsWith("RCPT TO:")) {
+            synchronized (rcpts) {
+              rcpts.add(line.substring("RCPT TO:".length()).trim());
+            }
+            writeLine(out, "250 OK");
+          } else if (upper.equals("DATA")) {
+            writeLine(out, "354 Go ahead");
+            StringBuilder sb = new StringBuilder();
+            String dl;
+            while ((dl = in.readLine()) != null && !dl.equals(".")) {
+              sb.append(dl).append("\r\n");
+            }
+            data.set(sb.toString());
+            writeLine(out, "250 OK");
+          } else if (upper.equals("QUIT")) {
+            writeLine(out, "221 Bye");
+            return;
+          } else {
+            writeLine(out, "250 OK");
+          }
+        }
+      } catch (IOException ignored) {
+        // closed
+      }
+    }
+
+    private static void writeLine(BufferedWriter out, String s) throws IOException {
+      out.write(s);
+      out.write("\r\n");
+      out.flush();
+    }
+
+    @Override
+    public void close() throws IOException {
+      server.close();
+    }
+  }
+
+  @Test
+  void deliversTimersEventsAndSmtpMailAndHandlesRetriesRecoveryAndPrune(@TempDir Path dir)
+      throws Exception {
+    MutableClock clock = new MutableClock(Instant.parse("2026-12-13T10:00:00Z"));
+    Files.writeString(
+        dir.resolve("application.yaml"),
+        """
+        database:
+          instances:
+            main: { url: %s, username: %s, password: %s }
+        """
+            .formatted(pg.jdbcUrl(), pg.username(), pg.password()));
+
+    try (FakeSmtp smtp = new FakeSmtp()) {
+      App app =
+          App.create(
+              "orders",
+              AppOptions.builder()
+                  .configDirectory(dir)
+                  .instantSource(clock)
+                  .environment(
+                      Map.of(
+                          "APP_ENV", "test",
+                          "MAIL_DRIVER", "smtp",
+                          "MAIL_SMTP_HOST", "127.0.0.1",
+                          "MAIL_SMTP_PORT", String.valueOf(smtp.port()),
+                          "MAIL_SMTP_FROM", "Orders <noreply@orders.example>",
+                          "MAIL_SMTP_TLS", "none"))
+                  .build());
+      Databases.declare(app);
+      UseCases.declare(app);
+      Mails.Declared mailDecl = Mails.declare(app, WELCOME);
+
+      Running<Services> running =
+          app.start(
+              boot -> {
+                Database db = Databases.build(boot).defaultInstance();
+                OutboxWriter writer = OutboxWriter.create(boot);
+                UseCases ucs = UseCases.build(boot, db, writer);
+                Events events = Events.create(boot);
+                Mails mails = Mails.build(boot, mailDecl, db, writer);
+                OutboxWorker worker =
+                    OutboxWorker.builder(boot, db)
+                        .withoutLoops()
+                        .lease(Duration.ofMinutes(1))
+                        .retention(Duration.ofHours(24))
+                        .backoff(Duration.ofSeconds(5), Duration.ofSeconds(20))
+                        .maxRetries(2)
+                        .build();
+                worker.serveMail(mails);
+                return new Services(db, ucs, events, mails, worker);
+              });
+
+      try {
+        Services s = running.services();
+        OutboxWorker worker = s.worker();
+
+        AtomicInteger reminderCalls = new AtomicInteger();
+        worker.onDispatch(
+            "reminders",
+            (cx, d) -> {
+              if (reminderCalls.incrementAndGet() == 1) {
+                return DispatchResult.defer(Duration.ofSeconds(30), "not ready");
+              }
+              return DispatchResult.ack();
+            });
+
+        List<String> matchedEvents = new ArrayList<>();
+        worker.onEvent("orders:*", (cx, ev) -> matchedEvents.add(ev.type()));
+
+        Context cx = Context.of(new ClientId("acme")).withCorrelationId(new CorrelationId("corr-1"));
+        Instant futureAt = clock.instant().plus(Duration.ofMinutes(2));
+        Instant expiredAt = clock.instant().minusSeconds(1);
+
+        UseCase<String, OrderCreated> uc =
+            UseCase.named("create-order", String.class, OrderCreated.class)
+                .authorize(Authorize.PUBLIC)
+                .execute(
+                    (context, orderId) -> {
+                      EventMetadata meta = s.events().metadata(context, CREATED, new OrderId(orderId));
+                      DispatchJob timer =
+                          DispatchJob.builder("orders:sales:order:remind", worker.dispatchTarget("reminders"))
+                              .jsonPayload(Map.of("id", "1"))
+                              .scheduledFor(futureAt)
+                              .build();
+                      DispatchJob expired =
+                          DispatchJob.builder("orders:sales:order:expired", worker.dispatchTarget("reminders"))
+                              .jsonPayload(Map.of("id", "2"))
+                              .expiresAt(expiredAt)
+                              .build();
+                      Mail welcomeMail =
+                          Mail.builder(WELCOME)
+                              .to(Address.named("ada@example.com", "Ada"))
+                              .subject("Welcome to Orders")
+                              .text("Hello Ada")
+                              .html("<p>Hello Ada</p>")
+                              .build();
+                      return Plan.emit(new OrderCreated(meta, orderId))
+                          .andDispatch(timer)
+                          .andDispatch(expired)
+                          .andStep(s.mails().mail(context, welcomeMail));
+                    });
+
+        UseCaseResult<OrderCreated> res = s.useCases().run(uc, cx, "ord_1");
+        assertThat(res).isInstanceOf(UseCaseResult.Committed.class);
+
+        // Immediate poll: EVENT + AUDIT_LOG + expired DISPATCH_JOB + MAIL claimed (future timer skipped).
+        assertThat(worker.pollOnce()).isEqualTo(4);
+        assertThat(reminderCalls.get()).isZero();
+        assertThat(matchedEvents).containsExactly("orders:sales:order:created");
+        assertThat(smtp.from.get()).isEqualTo("<noreply@orders.example>");
+        assertThat(smtp.rcpts).containsExactly("<ada@example.com>");
+        assertThat(smtp.data.get()).contains("Subject: Welcome to Orders");
+
+        // Advance +2m -> timer runs and defers +30s.
+        clock.advance(Duration.ofMinutes(2));
+        assertThat(worker.pollOnce()).isEqualTo(1);
+        assertThat(reminderCalls.get()).isEqualTo(1);
+
+        // +15s -> still deferred.
+        clock.advance(Duration.ofSeconds(15));
+        assertThat(worker.pollOnce()).isZero();
+
+        // +20s -> runs and acks.
+        clock.advance(Duration.ofSeconds(20));
+        assertThat(worker.pollOnce()).isEqualTo(1);
+        assertThat(reminderCalls.get()).isEqualTo(2);
+
+        // Stuck lease recovery and retention prune.
+        try (Connection conn = s.db().dataSource().getConnection();
+            PreparedStatement ps =
+                conn.prepareStatement(
+                    "UPDATE outbox_messages SET status = 9, updated_at = ? WHERE type = 'DISPATCH_JOB'")) {
+          ps.setTimestamp(1, java.sql.Timestamp.from(clock.instant().minus(Duration.ofMinutes(2))));
+          ps.executeUpdate();
+        }
+        assertThat(worker.recoverStuck()).isGreaterThanOrEqualTo(1);
+
+        clock.advance(Duration.ofHours(25));
+        assertThat(worker.prune()).isGreaterThanOrEqualTo(2);
+
+        try (Connection conn = s.db().dataSource().getConnection();
+            PreparedStatement ps = conn.prepareStatement("SELECT count(*) FROM outbox_messages WHERE status = 1");
+            ResultSet rs = ps.executeQuery()) {
+          rs.next();
+          assertThat(rs.getInt(1)).isZero();
+        }
+      } finally {
+        running.close();
+      }
+    }
+  }
+
+  @Test
+  void smtpTlsNoneRefusedInProduction(@TempDir Path dir) throws Exception {
+    Files.writeString(
+        dir.resolve("application.yaml"),
+        """
+        database:
+          instances:
+            main: { url: %s, username: %s, password: %s }
+        """
+            .formatted(pg.jdbcUrl(), pg.username(), pg.password()));
+    App app =
+        App.create(
+            "orders",
+            AppOptions.builder()
+                .configDirectory(dir)
+                .environment(
+                    Map.of(
+                        "APP_ENV", "production",
+                        "MAIL_DRIVER", "smtp",
+                        "MAIL_SMTP_HOST", "smtp.example.com",
+                        "MAIL_SMTP_PORT", "587",
+                        "MAIL_SMTP_FROM", "noreply@example.com",
+                        "MAIL_SMTP_TLS", "none"))
+                .build());
+    Databases.declare(app);
+    UseCases.declare(app);
+    Mails.Declared mailDecl = Mails.declare(app, WELCOME);
+
+    assertThatThrownBy(
+            () ->
+                app.start(
+                    boot -> {
+                      Database db = Databases.build(boot).defaultInstance();
+                      OutboxWriter writer = OutboxWriter.create(boot);
+                      Mails.build(boot, mailDecl, db, writer);
+                      return null;
+                    }))
+        .isInstanceOf(StartupException.class);
+  }
+}

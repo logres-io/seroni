@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/flowcatalyst/framework/go/internal/pushrow"
+	"tarva.logres.io/go/internal/pushrow"
 )
 
 // Multi-application hosts (push contract 17.16): one host, such as a platform push gateway, serves

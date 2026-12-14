@@ -7,7 +7,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/flowcatalyst/framework/go/fw"
+	"tarva.logres.io/go/fw"
 )
 
 func TestIDTextAndSQLRoundTrip(t *testing.T) {

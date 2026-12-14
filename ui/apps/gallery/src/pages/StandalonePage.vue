@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // The kit's pages outside the shell (U4). Each demo is its own public route, rendered without the
 // shell, because that is what they are for; this page links to them.
-import { SIGN_IN_FAILURE_MESSAGES } from "@flowcatalyst/ui";
+import { SIGN_IN_FAILURE_MESSAGES } from "@tarva/ui";
 import UPageHeader from "@nuxt/ui/components/PageHeader.vue";
 import { RouterLink } from "vue-router";
 import GallerySection from "../components/GallerySection.vue";

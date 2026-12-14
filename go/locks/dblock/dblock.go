@@ -13,10 +13,10 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/flowcatalyst/framework/go/database"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/internal/sqltext"
-	"github.com/flowcatalyst/framework/go/locks"
+	"tarva.logres.io/go/database"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/internal/sqltext"
+	"tarva.logres.io/go/locks"
 )
 
 // ModuleID is the module that contributes the lock table's migration set (the Java module's id,

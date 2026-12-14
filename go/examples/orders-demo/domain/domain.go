@@ -8,8 +8,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/flowcatalyst/framework/go/id"
-	"github.com/flowcatalyst/framework/go/usecase"
+	"tarva.logres.io/go/id"
+	"tarva.logres.io/go/usecase"
 )
 
 // OrderKind gives order ids their prefix: id.ID[OrderKind] is not id.ID[LineKind].

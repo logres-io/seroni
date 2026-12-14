@@ -1,12 +1,12 @@
-module github.com/flowcatalyst/framework/go/ui/fwui
+module tarva.logres.io/go/ui/fwui
 
 go 1.27
 
 require (
 	github.com/a-h/templ v0.3.1118
 	github.com/andybalholm/brotli v1.3.0
-	github.com/flowcatalyst/framework/go v0.11.0
-	github.com/flowcatalyst/framework/go/ui v0.11.0
+	tarva.logres.io/go v0.11.0
+	tarva.logres.io/go/ui v0.11.0
 	golang.org/x/net v0.62.0
 )
 
@@ -44,8 +44,8 @@ require (
 // The framework's core module is this repository's go/ directory and the ui module is go/ui. A consumer
 // ignores these lines (a replace in a dependency is not applied) and resolves both by version.
 replace (
-	github.com/flowcatalyst/framework/go => ../..
-	github.com/flowcatalyst/framework/go/ui => ..
+	tarva.logres.io/go => ../..
+	tarva.logres.io/go/ui => ..
 )
 
 tool github.com/a-h/templ/cmd/templ

@@ -1,9 +1,9 @@
-// Every test runs with the kit's CSP monitor (@flowcatalyst/ui/e2e, docs/guide/e2e-kit.md): it records
+// Every test runs with the kit's CSP monitor (@tarva/ui/e2e, docs/guide/e2e-kit.md): it records
 // each `securitypolicyviolation` event (installed before any page script runs), each console message
 // about the Content Security Policy, each request to another origin (the Iconify API, a font host, ...)
 // and each uncaught page error. The tests assert all four are empty. The gallery has no backend, so no
 // request may leave its origin.
-import { createTest, expect, openPage } from "@flowcatalyst/ui/e2e";
+import { createTest, expect, openPage } from "@tarva/ui/e2e";
 import type { TestDetails } from "@playwright/test";
 import type { BehaviourId } from "../src/behaviours.ts";
 

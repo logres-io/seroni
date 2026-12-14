@@ -1,5 +1,0 @@
-/** The Redis lock driver (locks contract, section 5, {@code redis}). */
-@NullMarked
-package io.flowcatalyst.framework.locks.redis;
-
-import org.jspecify.annotations.NullMarked;

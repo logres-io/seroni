@@ -7,8 +7,8 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/flowcatalyst/framework/go/httpfw"
-	"github.com/flowcatalyst/framework/go/httpfw/spa"
+	"tarva.logres.io/go/httpfw"
+	"tarva.logres.io/go/httpfw/spa"
 )
 
 const indexHTML = `<!doctype html><title>app</title><div id="app"></div>`

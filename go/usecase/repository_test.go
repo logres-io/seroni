@@ -5,9 +5,9 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/flowcatalyst/framework/go/database"
-	"github.com/flowcatalyst/framework/go/fwtest"
-	"github.com/flowcatalyst/framework/go/usecase/usecasetest"
+	"tarva.logres.io/go/database"
+	"tarva.logres.io/go/fwtest"
+	"tarva.logres.io/go/usecase/usecasetest"
 )
 
 func TestThingRepositoryKeepsTheContract(t *testing.T) {

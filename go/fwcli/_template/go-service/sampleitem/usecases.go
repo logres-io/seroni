@@ -6,11 +6,11 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/flowcatalyst/framework/go/database"
-	"github.com/flowcatalyst/framework/go/event"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/id"
-	"github.com/flowcatalyst/framework/go/usecase"
+	"tarva.logres.io/go/database"
+	"tarva.logres.io/go/event"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/id"
+	"tarva.logres.io/go/usecase"
 )
 
 // The error codes the use cases answer with. A caller reads the code, never the message.

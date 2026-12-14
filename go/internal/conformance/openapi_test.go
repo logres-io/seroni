@@ -3,11 +3,11 @@ package conformance_test
 import (
 	"testing"
 
-	"github.com/flowcatalyst/framework/go/examples/orders-demo/orders"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/httpfw"
-	"github.com/flowcatalyst/framework/go/httpfw/sessionapi"
-	"github.com/flowcatalyst/framework/go/internal/conformance"
+	"tarva.logres.io/go/examples/orders-demo/orders"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/httpfw"
+	"tarva.logres.io/go/httpfw/sessionapi"
+	"tarva.logres.io/go/internal/conformance"
 )
 
 // The session operations and their fixed components are conformance/openapi/auth.json, byte for

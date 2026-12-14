@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/background"
-	"github.com/flowcatalyst/framework/go/errlog"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/trace"
+	"tarva.logres.io/go/background"
+	"tarva.logres.io/go/errlog"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/trace"
 )
 
 // The core's part of the tracing contract: the logging settings and the fields a log line takes

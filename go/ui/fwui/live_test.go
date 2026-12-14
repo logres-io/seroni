@@ -16,16 +16,16 @@ import (
 
 	"github.com/a-h/templ"
 
-	"github.com/flowcatalyst/framework/go/database"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/fwtest"
-	"github.com/flowcatalyst/framework/go/locks"
-	"github.com/flowcatalyst/framework/go/locks/dblock"
-	"github.com/flowcatalyst/framework/go/metrics"
-	"github.com/flowcatalyst/framework/go/partitions"
-	"github.com/flowcatalyst/framework/go/push"
-	"github.com/flowcatalyst/framework/go/ui/fwui"
-	"github.com/flowcatalyst/framework/go/ui/views"
+	"tarva.logres.io/go/database"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/fwtest"
+	"tarva.logres.io/go/locks"
+	"tarva.logres.io/go/locks/dblock"
+	"tarva.logres.io/go/metrics"
+	"tarva.logres.io/go/partitions"
+	"tarva.logres.io/go/push"
+	"tarva.logres.io/go/ui/fwui"
+	"tarva.logres.io/go/ui/views"
 )
 
 func TestMain(m *testing.M) { fwtest.Main(m) }

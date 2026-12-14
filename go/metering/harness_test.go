@@ -13,14 +13,14 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/flowcatalyst/framework/go/database"
-	"github.com/flowcatalyst/framework/go/event"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/fwtest"
-	"github.com/flowcatalyst/framework/go/locks"
-	"github.com/flowcatalyst/framework/go/metering"
-	"github.com/flowcatalyst/framework/go/metering/meteringtest"
-	"github.com/flowcatalyst/framework/go/usecase"
+	"tarva.logres.io/go/database"
+	"tarva.logres.io/go/event"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/fwtest"
+	"tarva.logres.io/go/locks"
+	"tarva.logres.io/go/metering"
+	"tarva.logres.io/go/metering/meteringtest"
+	"tarva.logres.io/go/usecase"
 )
 
 const shipmentsSQL = `CREATE TABLE shipments (id text PRIMARY KEY, client_id text NOT NULL, version bigint NOT NULL)`

@@ -11,9 +11,9 @@ import (
 	"context"
 	"os"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/sqlfw"
-	"github.com/flowcatalyst/framework/go/usecase"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/sqlfw"
+	"tarva.logres.io/go/usecase"
 )
 
 func main() {

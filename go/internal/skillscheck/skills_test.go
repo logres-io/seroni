@@ -45,7 +45,7 @@ var (
 	// inlineCode is a code span in running text.
 	inlineCode = regexp.MustCompile("`([^`\n]+)`")
 	// docsLink is a link to a page of the docs site.
-	docsLink = regexp.MustCompile(`https://docs\.flowcatalyst\.tech(/[A-Za-z0-9/_-]*)`)
+	docsLink = regexp.MustCompile(`https://docs\.(?:logres\.io|flowcatalyst\.tech)(/[A-Za-z0-9/_-]*)`)
 	// skillName is the name of a skill, as a folder and as a reference from another skill.
 	skillName = regexp.MustCompile(`\bflowcatalyst-[a-z]+(?:-[a-z]+)*\b`)
 	// setRow is a row of the README's table of skills.
@@ -279,7 +279,7 @@ func javaHas(t *testing.T, files []string, member string) bool {
 func readJavaTypes(t *testing.T) map[string][]string {
 	t.Helper()
 	types := map[string][]string{}
-	modules, err := filepath.Glob(repoRoot + "/framework-*/src/*/java")
+	modules, err := filepath.Glob(repoRoot + "/tarva-*/src/*/java")
 	if err != nil {
 		t.Fatal(err)
 	}

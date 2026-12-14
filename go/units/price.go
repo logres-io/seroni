@@ -4,9 +4,9 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 
-	"github.com/flowcatalyst/framework/go/decimal"
-	"github.com/flowcatalyst/framework/go/httpfw/openapi"
-	"github.com/flowcatalyst/framework/go/money"
+	"tarva.logres.io/go/decimal"
+	"tarva.logres.io/go/httpfw/openapi"
+	"tarva.logres.io/go/money"
 )
 
 // UnitPrice is a price per unit, a rate (the measure contract's section 4): 0.40 ZAR per KGM. The

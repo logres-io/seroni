@@ -15,13 +15,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/auth"
-	"github.com/flowcatalyst/framework/go/auth/authredis"
-	"github.com/flowcatalyst/framework/go/auth/authtest"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/fwtest"
-	"github.com/flowcatalyst/framework/go/httpfw"
-	"github.com/flowcatalyst/framework/go/redisfw"
+	"tarva.logres.io/go/auth"
+	"tarva.logres.io/go/auth/authredis"
+	"tarva.logres.io/go/auth/authtest"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/fwtest"
+	"tarva.logres.io/go/httpfw"
+	"tarva.logres.io/go/redisfw"
 )
 
 func TestMain(m *testing.M) { fwtest.Main(m) }

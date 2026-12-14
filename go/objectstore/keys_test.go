@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/flowcatalyst/framework/go/internal/conformance"
-	"github.com/flowcatalyst/framework/go/objectstore"
+	"tarva.logres.io/go/internal/conformance"
+	"tarva.logres.io/go/objectstore"
 )
 
 const keysVector = "objectstore/keys.json"

@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/internal/pgembed"
+	"tarva.logres.io/go/internal/pgembed"
 )
 
 // lockedBuffer is written by the launcher and polled by the test.

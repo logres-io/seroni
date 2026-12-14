@@ -1,0 +1,21 @@
+[package]
+name = "tarva-measure"
+description = "Exact decimal arithmetic, ISO 4217 currencies and money, UN/ECE Rec 20 units, quantities, packaging, unit prices, and chargeable weight."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+jiff = { workspace = true }
+tarva-core = { workspace = true }
+num-bigint = { workspace = true }
+num-integer = { workspace = true }
+num-traits = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

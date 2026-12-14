@@ -13,8 +13,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/httpfw"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/httpfw"
 )
 
 // logSink collects log lines so a test can assert what was (and was not) logged.

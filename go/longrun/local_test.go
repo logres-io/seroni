@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/longrun"
+	"tarva.logres.io/go/longrun"
 )
 
 // ---- the local driver -------------------------------------------------------------------------------

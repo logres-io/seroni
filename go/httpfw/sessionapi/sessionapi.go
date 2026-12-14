@@ -14,9 +14,9 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/httpfw"
-	"github.com/flowcatalyst/framework/go/httpfw/openapi"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/httpfw"
+	"tarva.logres.io/go/httpfw/openapi"
 )
 
 // SessionCookie is the production name of the session cookie, documented whatever the

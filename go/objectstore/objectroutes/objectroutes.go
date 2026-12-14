@@ -16,8 +16,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/flowcatalyst/framework/go/httpfw"
-	"github.com/flowcatalyst/framework/go/objectstore"
+	"tarva.logres.io/go/httpfw"
+	"tarva.logres.io/go/objectstore"
 )
 
 // The codes of the routes' refusals.

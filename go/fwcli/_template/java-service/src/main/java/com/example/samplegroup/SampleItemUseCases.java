@@ -1,19 +1,19 @@
 package com.example.samplegroup;
 
-import static io.flowcatalyst.framework.validate.Rules.maxLength;
-import static io.flowcatalyst.framework.validate.Rules.notBlank;
+import static io.logres.tarva.validate.Rules.maxLength;
+import static io.logres.tarva.validate.Rules.notBlank;
 
 import com.example.samplegroup.SampleItemEvents.SampleItemClosed;
 import com.example.samplegroup.SampleItemEvents.SampleItemOpened;
-import io.flowcatalyst.framework.core.Ids;
-import io.flowcatalyst.framework.database.Database;
-import io.flowcatalyst.framework.usecase.Check;
-import io.flowcatalyst.framework.usecase.Decision;
-import io.flowcatalyst.framework.usecase.Events;
-import io.flowcatalyst.framework.usecase.Plan;
-import io.flowcatalyst.framework.usecase.UseCase;
-import io.flowcatalyst.framework.usecase.UseCaseError;
-import io.flowcatalyst.framework.validate.Validator;
+import io.logres.tarva.core.Ids;
+import io.logres.tarva.database.Database;
+import io.logres.tarva.usecase.Check;
+import io.logres.tarva.usecase.Decision;
+import io.logres.tarva.usecase.Events;
+import io.logres.tarva.usecase.Plan;
+import io.logres.tarva.usecase.UseCase;
+import io.logres.tarva.usecase.UseCaseError;
+import io.logres.tarva.validate.Validator;
 import java.time.Instant;
 import java.time.InstantSource;
 import java.util.Optional;

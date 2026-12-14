@@ -4,7 +4,7 @@ import (
 	"math/big"
 	"slices"
 
-	"github.com/flowcatalyst/framework/go/decimal"
+	"tarva.logres.io/go/decimal"
 )
 
 // Packaging holds the levels of one product (the measure contract's section 3.3):

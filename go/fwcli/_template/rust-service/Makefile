@@ -4,8 +4,8 @@
 #   make fmt         format all Rust sources with rustfmt
 #   make lint        run clippy on all targets with warnings denied
 #   make test        run all unit and integration tests
-#   make sql-prepare regenerate .sqlx/ checked-SQL cache against PostgreSQL 18 (needs cargo-fw + sqlx-cli)
-#   make sql-check   verify .sqlx/ matches the migrated schema (needs cargo-fw + sqlx-cli)
+#   make sql-prepare regenerate .sqlx/ checked-SQL cache against PostgreSQL 18 (needs cargo-tarva + sqlx-cli)
+#   make sql-check   verify .sqlx/ matches the migrated schema (needs cargo-tarva + sqlx-cli)
 #   make openapi     regenerate web/openapi.json from the declared HTTP operations
 #   make run         start the service with APP_ENV=local (fcdev start, then fcdev init --framework)
 #   make sync        sync event types and roles with the FlowCatalyst platform

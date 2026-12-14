@@ -7,9 +7,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/flowcatalyst/framework/go/background"
-	"github.com/flowcatalyst/framework/go/database"
-	"github.com/flowcatalyst/framework/go/fw"
+	"tarva.logres.io/go/background"
+	"tarva.logres.io/go/database"
+	"tarva.logres.io/go/fw"
 )
 
 // relayLoop is the relay's loop and lock name (push contract section 3).

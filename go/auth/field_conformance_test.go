@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/fwtest"
+	"tarva.logres.io/go/fwtest"
 )
 
 // TestFieldConformance runs conformance/field/cases.json (contract section 15.9): the platform's

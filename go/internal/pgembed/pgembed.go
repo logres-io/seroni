@@ -20,7 +20,7 @@ import (
 
 	embeddedpostgres "github.com/fergusstrange/embedded-postgres"
 
-	"github.com/flowcatalyst/framework/go/internal/stdoutlock"
+	"tarva.logres.io/go/internal/stdoutlock"
 )
 
 // Ports nobody started here may touch: the platform's development PostgreSQL and its HTTP server.

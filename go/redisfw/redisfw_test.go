@@ -9,9 +9,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/fwtest"
-	"github.com/flowcatalyst/framework/go/trace"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/fwtest"
+	"tarva.logres.io/go/trace"
 )
 
 func TestMain(m *testing.M) { fwtest.Main(m) }

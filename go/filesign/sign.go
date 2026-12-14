@@ -9,7 +9,7 @@ import (
 	"io"
 	"maps"
 
-	"github.com/flowcatalyst/framework/go/fw"
+	"tarva.logres.io/go/fw"
 )
 
 // FileInput describes one streaming file to hash and sign.

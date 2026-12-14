@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/concurrency"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/httpfw"
+	"tarva.logres.io/go/concurrency"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/httpfw"
 )
 
 // Contract section 2.5: the framework's health endpoints are never limited. The server registers

@@ -52,5 +52,5 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.98.1
       - uses: Swatinem/rust-cache@v2
       - run: cargo install sqlx-cli --version 0.8.6 --locked --no-default-features --features rustls,postgres
-      - run: cargo install --locked --git https://github.com/flowcatalyst/framework --tag rust-v0.6.0 cargo-fw
+      - run: cargo install --locked --git https://github.com/logres-io/tarva --tag rust-v0.6.0 cargo-tarva
       - run: make sql-check

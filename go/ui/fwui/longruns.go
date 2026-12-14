@@ -10,12 +10,12 @@ import (
 
 	"github.com/a-h/templ"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/httpfw"
-	"github.com/flowcatalyst/framework/go/longrun"
-	"github.com/flowcatalyst/framework/go/push"
-	"github.com/flowcatalyst/framework/go/ui/kit"
-	"github.com/flowcatalyst/framework/go/ui/views"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/httpfw"
+	"tarva.logres.io/go/longrun"
+	"tarva.logres.io/go/push"
+	"tarva.logres.io/go/ui/kit"
+	"tarva.logres.io/go/ui/views"
 )
 
 // DefaultLongRunPrefix is the path the long-run component's routes hang off unless [LongRunPrefix]

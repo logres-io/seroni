@@ -21,8 +21,8 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/flowcatalyst/framework/go/decimal"
-	"github.com/flowcatalyst/framework/go/httpfw/openapi"
+	"tarva.logres.io/go/decimal"
+	"tarva.logres.io/go/httpfw/openapi"
 )
 
 // The error codes of this package (measure contract section 6).

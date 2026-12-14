@@ -1,7 +1,7 @@
-// The application's @flowcatalyst/api-runtime, provided by the plugin
+// The application's @tarva/api-runtime, provided by the plugin
 // (`app.use(flowcatalystUi, { api })`), and what components read from it: the signed-in session and
 // the permission check (show/hide only; the server checks every operation).
-import type { ApiRuntime, AuthSessionAuthenticated, BrowserSession } from "@flowcatalyst/api-runtime";
+import type { ApiRuntime, AuthSessionAuthenticated, BrowserSession } from "@tarva/api-runtime";
 import { computed, inject, type ComputedRef, type InjectionKey } from "vue";
 
 export const API_RUNTIME_KEY: InjectionKey<ApiRuntime> = Symbol("flowcatalyst-api-runtime");

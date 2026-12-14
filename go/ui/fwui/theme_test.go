@@ -8,12 +8,12 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/flowcatalyst/framework/go/clientsettings"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/ui/fwui"
-	"github.com/flowcatalyst/framework/go/ui/kit"
-	"github.com/flowcatalyst/framework/go/ui/theme"
-	"github.com/flowcatalyst/framework/go/ui/views"
+	"tarva.logres.io/go/clientsettings"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/ui/fwui"
+	"tarva.logres.io/go/ui/kit"
+	"tarva.logres.io/go/ui/theme"
+	"tarva.logres.io/go/ui/views"
 )
 
 var linkRe = regexp.MustCompile(`<link rel="stylesheet" href="([^"]+)"`)

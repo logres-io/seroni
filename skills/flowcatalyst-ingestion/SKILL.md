@@ -72,9 +72,9 @@ target:
 
 ## Docs
 
-- Ingestion overview: https://docs.flowcatalyst.tech/concepts/ingestion/
-- Using Camel Kamelets: https://docs.flowcatalyst.tech/guides/ingestion/kamelets/
-- Writing Java extensions: https://docs.flowcatalyst.tech/guides/ingestion/extensions/
-- Definition files and sets: https://docs.flowcatalyst.tech/guides/ingestion/definitions-and-sets/
-- Ingestor runtime and fleet operations: https://docs.flowcatalyst.tech/platform/ingestor/ and
-  https://docs.flowcatalyst.tech/operations/ingestor-fleet/
+- Ingestion overview: https://docs.logres.io/concepts/ingestion/
+- Using Camel Kamelets: https://docs.logres.io/guides/ingestion/kamelets/
+- Writing Java extensions: https://docs.logres.io/guides/ingestion/extensions/
+- Definition files and sets: https://docs.logres.io/guides/ingestion/definitions-and-sets/
+- Ingestor runtime and fleet operations: https://docs.logres.io/platform/ingestor/ and
+  https://docs.logres.io/operations/ingestor-fleet/

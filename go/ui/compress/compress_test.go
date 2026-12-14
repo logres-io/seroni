@@ -14,9 +14,9 @@ import (
 
 	"github.com/andybalholm/brotli"
 
-	"github.com/flowcatalyst/framework/go/ui/assets"
-	"github.com/flowcatalyst/framework/go/ui/compress"
-	"github.com/flowcatalyst/framework/go/ui/ds"
+	"tarva.logres.io/go/ui/assets"
+	"tarva.logres.io/go/ui/compress"
+	"tarva.logres.io/go/ui/ds"
 )
 
 func TestNegotiate(t *testing.T) {

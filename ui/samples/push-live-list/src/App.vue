@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // A list that stays current over push: `useLiveList` against go/examples/push-demo.
 // The hub is the page's ONE stream; the list declares its topics and applies each tick by version.
-import { providePushHub, useLiveList } from "@flowcatalyst/ui/push";
+import { providePushHub, useLiveList } from "@tarva/ui/push";
 import { computed, ref } from "vue";
 import { BASE_URL, fetchTickets, publish, tickChange, topicFor } from "./demo.ts";
 import type { Tick } from "./demo.ts";

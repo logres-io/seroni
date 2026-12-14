@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/clientlifecycle"
-	"github.com/flowcatalyst/framework/go/clientlifecycle/clientlifecycletest"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/longrun"
-	"github.com/flowcatalyst/framework/go/protect"
+	"tarva.logres.io/go/clientlifecycle"
+	"tarva.logres.io/go/clientlifecycle/clientlifecycletest"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/longrun"
+	"tarva.logres.io/go/protect"
 )
 
 func operator() fw.Context {

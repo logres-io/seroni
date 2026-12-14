@@ -1,4 +1,4 @@
-// @flowcatalyst/api-runtime: the browser runtime of a FlowCatalyst SPA (docs/go/ui.md sections 4
+// @tarva/api-runtime: the browser runtime of a FlowCatalyst SPA (docs/go/ui.md sections 4
 // and 6, docs/contracts/sessions-and-login.md section 4.5, docs/contracts/openapi.md section 11).
 //
 // FIRST import of the application's entry: the Zod configuration below must run before any schema

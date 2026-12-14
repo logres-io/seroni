@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/flowcatalyst/framework/go/config"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/httpfw"
+	"tarva.logres.io/go/config"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/httpfw"
 )
 
 func TestDeclaredAddRoutesCollectsAndDeduplicatesTables(t *testing.T) {

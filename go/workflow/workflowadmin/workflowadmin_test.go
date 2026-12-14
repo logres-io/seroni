@@ -14,17 +14,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/admin"
-	"github.com/flowcatalyst/framework/go/database"
-	"github.com/flowcatalyst/framework/go/event"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/fwtest"
-	"github.com/flowcatalyst/framework/go/httpfw"
-	"github.com/flowcatalyst/framework/go/partitions"
-	"github.com/flowcatalyst/framework/go/usecase"
-	"github.com/flowcatalyst/framework/go/workflow"
-	"github.com/flowcatalyst/framework/go/workflow/workflowadmin"
-	"github.com/flowcatalyst/framework/go/workflow/workflowtest"
+	"tarva.logres.io/go/admin"
+	"tarva.logres.io/go/database"
+	"tarva.logres.io/go/event"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/fwtest"
+	"tarva.logres.io/go/httpfw"
+	"tarva.logres.io/go/partitions"
+	"tarva.logres.io/go/usecase"
+	"tarva.logres.io/go/workflow"
+	"tarva.logres.io/go/workflow/workflowadmin"
+	"tarva.logres.io/go/workflow/workflowtest"
 )
 
 func TestMain(m *testing.M) {

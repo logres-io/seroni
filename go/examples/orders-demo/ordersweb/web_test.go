@@ -14,12 +14,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/flowcatalyst/framework/go/auth"
-	"github.com/flowcatalyst/framework/go/auth/authtest"
-	"github.com/flowcatalyst/framework/go/database"
-	"github.com/flowcatalyst/framework/go/examples/orders-demo/web"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/fwtest"
+	"tarva.logres.io/go/auth"
+	"tarva.logres.io/go/auth/authtest"
+	"tarva.logres.io/go/database"
+	"tarva.logres.io/go/examples/orders-demo/web"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/fwtest"
 )
 
 type site struct {

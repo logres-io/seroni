@@ -1,0 +1,30 @@
+[package]
+name = "tarva-workflow"
+description = "Explicit state-machine durable workflows (docs/contracts/workflows.md)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+tarva-core = { workspace = true }
+tarva-db = { workspace = true }
+tarva-partitions = { workspace = true }
+tarva-trace = { workspace = true }
+tarva-usecase = { workspace = true }
+jiff = { workspace = true }
+regex = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sqlx = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+tarva-test = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+
+[lints]
+workspace = true

@@ -6,11 +6,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/database"
-	"github.com/flowcatalyst/framework/go/flags"
-	"github.com/flowcatalyst/framework/go/flags/flagsdb"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/fwtest"
+	"tarva.logres.io/go/database"
+	"tarva.logres.io/go/flags"
+	"tarva.logres.io/go/flags/flagsdb"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/fwtest"
 )
 
 func TestMain(m *testing.M) {

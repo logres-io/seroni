@@ -5,9 +5,9 @@
 
 use std::fs;
 
-use fw_conformance::{root, text};
-use fw_db::migrations;
-use fw_locks::{migration_set, postgres, redis_store};
+use tarva_conformance::{root, text};
+use tarva_db::migrations;
+use tarva_locks::{migration_set, postgres, redis_store};
 
 #[test]
 fn statements_are_the_shared_bytes() {

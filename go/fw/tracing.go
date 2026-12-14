@@ -11,8 +11,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/config"
-	"github.com/flowcatalyst/framework/go/trace"
+	"tarva.logres.io/go/config"
+	"tarva.logres.io/go/trace"
 )
 
 // TraceExporter is the value of tracing.exporter.

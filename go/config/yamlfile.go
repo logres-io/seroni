@@ -12,7 +12,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/flowcatalyst/framework/go/internal/javafmt"
+	"tarva.logres.io/go/internal/javafmt"
 )
 
 // leaf is one flattened value from a file: nil for an explicit null or an empty mapping, a

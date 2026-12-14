@@ -34,12 +34,12 @@ import (
 
 	"github.com/a-h/templ"
 
-	"github.com/flowcatalyst/framework/go/ui/assets"
-	"github.com/flowcatalyst/framework/go/ui/ds"
-	"github.com/flowcatalyst/framework/go/ui/i18n"
-	"github.com/flowcatalyst/framework/go/ui/kit"
-	"github.com/flowcatalyst/framework/go/ui/look"
-	"github.com/flowcatalyst/framework/go/ui/theme"
+	"tarva.logres.io/go/ui/assets"
+	"tarva.logres.io/go/ui/ds"
+	"tarva.logres.io/go/ui/i18n"
+	"tarva.logres.io/go/ui/kit"
+	"tarva.logres.io/go/ui/look"
+	"tarva.logres.io/go/ui/theme"
 )
 
 // DefaultLoginParam is the query parameter the sign-in page takes the return path in

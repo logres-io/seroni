@@ -5,11 +5,11 @@
 
   <!--
     Shaped like an application outside this repository (MA item 1): no framework parent, only the
-    framework-bom import and the plugin snippet from docs/guide/getting-started.md. Building it in
+    tarva-bom import and the plugin snippet from docs/guide/getting-started.md. Building it in
     the reactor proves the BOM is enough. The version literals move with versions:set
     -DprocessAllModules=true at release time.
   -->
-  <groupId>io.flowcatalyst.framework.examples</groupId>
+  <groupId>io.logres.tarva.examples</groupId>
   <artifactId>locks-demo</artifactId>
   <version>0.1.0-SNAPSHOT</version>
   <name>locks-demo</name>
@@ -25,8 +25,8 @@
   <dependencyManagement>
     <dependencies>
       <dependency>
-        <groupId>io.flowcatalyst.framework</groupId>
-        <artifactId>framework-bom</artifactId>
+        <groupId>io.logres</groupId>
+        <artifactId>tarva-bom</artifactId>
         <version>0.1.0-SNAPSHOT</version>
         <type>pom</type>
         <scope>import</scope>
@@ -36,8 +36,8 @@
 
   <dependencies>
     <dependency>
-      <groupId>io.flowcatalyst.framework</groupId>
-      <artifactId>framework-data</artifactId>
+      <groupId>io.logres</groupId>
+      <artifactId>tarva-data</artifactId>
     </dependency>
     <dependency>
       <groupId>org.jspecify</groupId>
@@ -50,8 +50,8 @@
       <scope>runtime</scope>
     </dependency>
     <dependency>
-      <groupId>io.flowcatalyst.framework</groupId>
-      <artifactId>framework-testing</artifactId>
+      <groupId>io.logres</groupId>
+      <artifactId>tarva-testing</artifactId>
       <scope>test</scope>
     </dependency>
   </dependencies>

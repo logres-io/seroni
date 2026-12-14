@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/database"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/locks"
-	"github.com/flowcatalyst/framework/go/metering"
-	"github.com/flowcatalyst/framework/go/usecase"
+	"tarva.logres.io/go/database"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/locks"
+	"tarva.logres.io/go/metering"
+	"tarva.logres.io/go/usecase"
 )
 
 // Refused USAGE rows (contract section 4, owner ruling 2026-12-04): the platform driver reads its

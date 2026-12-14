@@ -15,7 +15,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/aws/smithy-go"
 
-	"github.com/flowcatalyst/framework/go/objectstore"
+	"tarva.logres.io/go/objectstore"
 )
 
 // The capabilities beside the whole-value operations (object-stores contract sections 12 to 16).

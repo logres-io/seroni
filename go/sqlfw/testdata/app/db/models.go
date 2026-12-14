@@ -5,7 +5,7 @@
 package db
 
 import (
-	"github.com/flowcatalyst/framework/go/sqlfw/testdata/app/types"
+	"tarva.logres.io/go/sqlfw/testdata/app/types"
 	"github.com/jackc/pgx/v5/pgtype"
 )
 

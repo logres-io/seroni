@@ -9,10 +9,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/httpfw"
-	"github.com/flowcatalyst/framework/go/objectstore"
-	"github.com/flowcatalyst/framework/go/objectstore/objectroutes"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/httpfw"
+	"tarva.logres.io/go/objectstore"
+	"tarva.logres.io/go/objectstore/objectroutes"
 )
 
 // other is a driver whose signed URLs are not application routes, as the s3 driver's are not.

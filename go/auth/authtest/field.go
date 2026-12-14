@@ -10,7 +10,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/fw"
+	"tarva.logres.io/go/fw"
 )
 
 // FieldAudience sets the application code the next field tokens are addressed to (aud). Default

@@ -1,0 +1,22 @@
+[package]
+name = "tarva-client-settings"
+description = "Per-client typed settings persisted as JSONB in tarva_client_settings with optimistic locking and use-case integration."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+tarva-core = { workspace = true }
+tarva-db = { workspace = true }
+tarva-usecase = { workspace = true }
+regex = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sqlx = { workspace = true }
+thiserror = { workspace = true }
+
+[lints]
+workspace = true

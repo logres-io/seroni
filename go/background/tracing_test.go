@@ -8,8 +8,8 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/background"
-	"github.com/flowcatalyst/framework/go/trace"
+	"tarva.logres.io/go/background"
+	"tarva.logres.io/go/trace"
 )
 
 // A loop run is the root span of a trace of its own; a run its gate skipped makes none (tracing

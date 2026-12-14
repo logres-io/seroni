@@ -17,7 +17,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/ui/i18n"
+	"tarva.logres.io/go/ui/i18n"
 )
 
 // WeekStart is the first column of a calendar.

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/flowcatalyst/framework/go/errlog"
+	"tarva.logres.io/go/errlog"
 )
 
 type coded struct {

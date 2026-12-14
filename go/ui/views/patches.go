@@ -6,8 +6,8 @@ import (
 
 	"github.com/a-h/templ"
 
-	"github.com/flowcatalyst/framework/go/ui/ds"
-	"github.com/flowcatalyst/framework/go/ui/look"
+	"tarva.logres.io/go/ui/ds"
+	"tarva.logres.io/go/ui/look"
 )
 
 // PageID is the id of the element a page's content is wrapped in; a Datastar page answer morphs it.

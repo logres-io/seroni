@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/locks"
-	"github.com/flowcatalyst/framework/go/protect"
-	"github.com/flowcatalyst/framework/go/secrets"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/locks"
+	"tarva.logres.io/go/protect"
+	"tarva.logres.io/go/secrets"
 )
 
 const (

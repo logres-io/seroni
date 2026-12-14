@@ -15,7 +15,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/flowcatalyst/framework/go/ui/i18n"
+	"tarva.logres.io/go/ui/i18n"
 )
 
 // MultiSelectProps mirrors multi-select.md's Props table: a checklist in a

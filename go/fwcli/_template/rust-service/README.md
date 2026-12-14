@@ -2,17 +2,17 @@
 
 Sample Title is the application `sample-app` on the FlowCatalyst platform: a Rust (edition 2024)
 service on the FlowCatalyst framework, made by `fw new --lang rust`. How the framework works is on
-the docs site, <https://docs.flowcatalyst.tech/framework/>; this file says only what is particular
+the docs site, <https://docs.logres.io/framework/>; this file says only what is particular
 to this service. The rules for working in it, for people and coding agents, are in `AGENTS.md`.
 
 ## Prerequisites
 
 - Rust 1.98.1 (`rust-toolchain.toml` pins the toolchain with `clippy` and `rustfmt`).
 - `fcdev` for running against a local FlowCatalyst platform.
-- Docker (or `FW_TEST_DATABASE_URL`) for running PostgreSQL integration tests via `fw-test`.
+- Docker (or `FW_TEST_DATABASE_URL`) for running PostgreSQL integration tests via `tarva-test`.
 - For changing migrations or checked SQL queries: `sqlx-cli` 0.8.6
   (`cargo install sqlx-cli --version 0.8.6 --locked --no-default-features --features rustls,postgres`)
-  and `cargo-fw` (`cargo install --locked --git https://github.com/flowcatalyst/framework --tag rust-v0.6.0 cargo-fw`).
+  and `cargo-tarva` (`cargo install --locked --git https://github.com/logres-io/tarva --tag rust-v0.6.0 cargo-tarva`).
   Ordinary builds need neither: `.cargo/config.toml` sets `SQLX_OFFLINE = "true"` and reads `.sqlx/`.
 
 ## Verify and generate
@@ -24,7 +24,7 @@ tests (including the OpenAPI drift check), and the `CLAUDE.md` check. `make sql-
 ```sh
 make check       # rules-check, cargo fmt --check, cargo clippy -D warnings, cargo test
 make sql-prepare # regenerate .sqlx/ after a migration or checked query changes
-make sql-check   # verify .sqlx/ matches the migrated schema (needs cargo-fw + sqlx-cli)
+make sql-check   # verify .sqlx/ matches the migrated schema (needs cargo-tarva + sqlx-cli)
 make openapi     # regenerate web/openapi.json after an HTTP operation changes
 make fmt         # format all Rust sources
 ```
@@ -57,9 +57,9 @@ environment variables with `FLOWCATALYST_ENABLED=true`, `FLOWCATALYST_BASE_URL`,
 `FLOWCATALYST_RECEIVERS_SIGNING_SECRET` and `FLOWCATALYST_SUBSCRIPTION_TARGET_BASE_URL` (the
 service's own address as the platform reaches it: the review timer is delivered to
 `{it}/fc/dispatch/sample-items-review`). Every deploy runs `sync`. What to ask for:
-[what the platform needs before the first sync](https://docs.flowcatalyst.tech/framework/flowcatalyst/module/#what-the-platform-needs-before-the-first-sync).
+[what the platform needs before the first sync](https://docs.logres.io/framework/flowcatalyst/module/#what-the-platform-needs-before-the-first-sync).
 
-More on the docs site: [configuration](https://docs.flowcatalyst.tech/framework/core/config/),
-[sessions and login](https://docs.flowcatalyst.tech/framework/web/sessions-and-login/),
-[testing](https://docs.flowcatalyst.tech/framework/testing/testing/),
-[coding agents and the skills](https://docs.flowcatalyst.tech/framework/coding-agents/).
+More on the docs site: [configuration](https://docs.logres.io/framework/core/config/),
+[sessions and login](https://docs.logres.io/framework/web/sessions-and-login/),
+[testing](https://docs.logres.io/framework/testing/testing/),
+[coding agents and the skills](https://docs.logres.io/framework/coding-agents/).

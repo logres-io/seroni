@@ -6,11 +6,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/fwtest"
-	"github.com/flowcatalyst/framework/go/locks"
-	"github.com/flowcatalyst/framework/go/locks/lockstest"
-	"github.com/flowcatalyst/framework/go/locks/redislock"
-	"github.com/flowcatalyst/framework/go/redisfw"
+	"tarva.logres.io/go/fwtest"
+	"tarva.logres.io/go/locks"
+	"tarva.logres.io/go/locks/lockstest"
+	"tarva.logres.io/go/locks/redislock"
+	"tarva.logres.io/go/redisfw"
 )
 
 func TestMain(m *testing.M) { fwtest.Main(m) }

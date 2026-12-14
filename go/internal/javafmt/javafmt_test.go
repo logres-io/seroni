@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/internal/javafmt"
+	"tarva.logres.io/go/internal/javafmt"
 )
 
 // Expected texts are Java's (JDK 25) Double.toString results.

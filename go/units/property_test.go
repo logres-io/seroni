@@ -4,8 +4,8 @@ import (
 	"math/rand/v2"
 	"testing"
 
-	"github.com/flowcatalyst/framework/go/decimal"
-	"github.com/flowcatalyst/framework/go/units"
+	"tarva.logres.io/go/decimal"
+	"tarva.logres.io/go/units"
 )
 
 // Property: converting to another unit of the dimension and back, each at scale 12 with HALF_EVEN, lands

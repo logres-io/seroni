@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/fwtest"
-	"github.com/flowcatalyst/framework/go/internal/conformance"
-	"github.com/flowcatalyst/framework/go/ratelimit"
+	"tarva.logres.io/go/fwtest"
+	"tarva.logres.io/go/internal/conformance"
+	"tarva.logres.io/go/ratelimit"
 )
 
 type vectorPolicy struct {

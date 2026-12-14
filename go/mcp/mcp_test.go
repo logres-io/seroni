@@ -8,12 +8,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/httpfw"
-	"github.com/flowcatalyst/framework/go/mcp"
-	"github.com/flowcatalyst/framework/go/metrics"
-	"github.com/flowcatalyst/framework/go/ratelimit"
-	"github.com/flowcatalyst/framework/go/trace"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/httpfw"
+	"tarva.logres.io/go/mcp"
+	"tarva.logres.io/go/metrics"
+	"tarva.logres.io/go/ratelimit"
+	"tarva.logres.io/go/trace"
 )
 
 // ---- listing ---------------------------------------------------------------------------------------

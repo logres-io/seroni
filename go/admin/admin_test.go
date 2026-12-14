@@ -13,11 +13,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/flowcatalyst/framework/go/admin"
-	"github.com/flowcatalyst/framework/go/config"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/httpfw"
-	"github.com/flowcatalyst/framework/go/httpfw/sessionapi"
+	"tarva.logres.io/go/admin"
+	"tarva.logres.io/go/config"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/httpfw"
+	"tarva.logres.io/go/httpfw/sessionapi"
 )
 
 // permsResolver is the test's ContextResolver: the caller's permissions are in X-Perms, comma

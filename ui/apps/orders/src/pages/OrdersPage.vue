@@ -2,7 +2,7 @@
 // The orders list: URL state from useListState, keyset paging from useCursorPagination, the record
 // drawer as a child route and a create form in FwFormDialog validated by the generated
 // zPlaceOrderBody. Every call goes to the Java demo through the configured client.
-import { ApiRequestError, toServiceError, type ServiceError } from "@flowcatalyst/api-runtime";
+import { ApiRequestError, toServiceError, type ServiceError } from "@tarva/api-runtime";
 import {
   choiceFilter,
   FwCursorPager,
@@ -15,7 +15,7 @@ import {
   useListState,
   usePermissions,
   type FwListColumn,
-} from "@flowcatalyst/ui";
+} from "@tarva/ui";
 import UButton from "@nuxt/ui/components/Button.vue";
 import UFormField from "@nuxt/ui/components/FormField.vue";
 import UInput from "@nuxt/ui/components/Input.vue";

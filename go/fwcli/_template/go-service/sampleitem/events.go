@@ -3,7 +3,7 @@ package sampleitem
 import (
 	"time"
 
-	"github.com/flowcatalyst/framework/go/event"
+	"tarva.logres.io/go/event"
 )
 
 // The event types the use cases write: {application}:{subdomain}:{aggregate}:{event}. They are

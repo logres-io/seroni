@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/auth"
-	"github.com/flowcatalyst/framework/go/auth/storetest"
-	"github.com/flowcatalyst/framework/go/fwtest"
+	"tarva.logres.io/go/auth"
+	"tarva.logres.io/go/auth/storetest"
+	"tarva.logres.io/go/fwtest"
 )
 
 func TestMemoryStoreMeetsTheContract(t *testing.T) {

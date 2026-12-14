@@ -6,10 +6,10 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/flowcatalyst/framework/go/ui/ds"
-	"github.com/flowcatalyst/framework/go/ui/kit"
-	"github.com/flowcatalyst/framework/go/ui/look"
-	"github.com/flowcatalyst/framework/go/ui/views"
+	"tarva.logres.io/go/ui/ds"
+	"tarva.logres.io/go/ui/kit"
+	"tarva.logres.io/go/ui/look"
+	"tarva.logres.io/go/ui/views"
 )
 
 const (

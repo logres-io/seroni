@@ -9,11 +9,11 @@ import (
 
 	"github.com/a-h/templ"
 
-	"github.com/flowcatalyst/framework/go/admin"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/httpfw"
-	"github.com/flowcatalyst/framework/go/ui/fwui/adminui"
-	"github.com/flowcatalyst/framework/go/ui/fwui/examples/orders-demo-templ/internal/orders"
+	"tarva.logres.io/go/admin"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/httpfw"
+	"tarva.logres.io/go/ui/fwui/adminui"
+	"tarva.logres.io/go/ui/fwui/examples/orders-demo-templ/internal/orders"
 )
 
 // application is the demo's application code: its admin permissions are orders:admin:{section}:{action}.

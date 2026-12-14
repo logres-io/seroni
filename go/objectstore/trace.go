@@ -6,9 +6,9 @@ import (
 	"io"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/metrics"
-	"github.com/flowcatalyst/framework/go/trace"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/metrics"
+	"tarva.logres.io/go/trace"
 )
 
 // storeMetrics records operation timings and failures across an application's object stores.

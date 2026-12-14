@@ -7,8 +7,8 @@ import (
 	"slices"
 	"sync/atomic"
 
-	"github.com/flowcatalyst/framework/go/errlog"
-	"github.com/flowcatalyst/framework/go/trace"
+	"tarva.logres.io/go/errlog"
+	"tarva.logres.io/go/trace"
 )
 
 // LogLevel is the value of app.log.level.

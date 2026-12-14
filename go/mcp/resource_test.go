@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/flowcatalyst/framework/go/httpfw"
-	"github.com/flowcatalyst/framework/go/mcp"
+	"tarva.logres.io/go/httpfw"
+	"tarva.logres.io/go/mcp"
 )
 
 // TestTheResourceVectors runs conformance/mcp/resource-uris.json: the canonical form of a resource

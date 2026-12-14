@@ -12,8 +12,8 @@ import templruntime "github.com/a-h/templ/runtime"
 import (
 	"context"
 
-	"github.com/flowcatalyst/framework/go/ui/i18n"
-	"github.com/flowcatalyst/framework/go/ui/look"
+	"tarva.logres.io/go/ui/i18n"
+	"tarva.logres.io/go/ui/look"
 )
 
 // BadgeVariant is badge.md's `variant` option.

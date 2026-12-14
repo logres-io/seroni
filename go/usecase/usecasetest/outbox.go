@@ -4,8 +4,8 @@ import (
 	"encoding/json/v2"
 	"testing"
 
-	"github.com/flowcatalyst/framework/go/database"
-	"github.com/flowcatalyst/framework/go/event"
+	"tarva.logres.io/go/database"
+	"tarva.logres.io/go/event"
 )
 
 // OutboxEvent is one decoded EVENT row from outbox_messages.

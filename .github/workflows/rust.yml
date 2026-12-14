@@ -46,7 +46,7 @@ jobs:
 
   test:
     runs-on: ubuntu-latest
-    # The tests' servers: fw-test uses these instead of starting containers itself.
+    # The tests' servers: tarva-test uses these instead of starting containers itself.
     services:
       postgres:
         image: postgres:18-alpine
@@ -93,7 +93,7 @@ jobs:
         with:
           workspaces: rust
       - run: cargo install sqlx-cli --version 0.8.6 --locked --no-default-features --features rustls,postgres
-      - run: cargo run -p cargo-fw -- sql check
+      - run: cargo run -p cargo-tarva -- sql check
 
   # The application template (`fw new --lang rust`): the service generated with three answer sets,
   # each pointed at this checkout's crates by path, passes its own checks (format, clippy, tests with

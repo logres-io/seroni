@@ -7,8 +7,8 @@ import (
 
 	"github.com/a-h/templ"
 
-	"github.com/flowcatalyst/framework/go/ui/assets"
-	"github.com/flowcatalyst/framework/go/ui/look"
+	"tarva.logres.io/go/ui/assets"
+	"tarva.logres.io/go/ui/look"
 )
 
 // Look is this module's kit as the component kit the views render documents with: the default of

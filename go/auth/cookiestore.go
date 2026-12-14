@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/internal/javafmt"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/internal/javafmt"
 )
 
 // maxCookieValueLength is the length above which a sealed record does not fit in a cookie with

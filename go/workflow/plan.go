@@ -10,11 +10,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/database"
-	"github.com/flowcatalyst/framework/go/flags"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/trace"
-	"github.com/flowcatalyst/framework/go/usecase"
+	"tarva.logres.io/go/database"
+	"tarva.logres.io/go/flags"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/trace"
+	"tarva.logres.io/go/usecase"
 )
 
 // AuditEntityType is the entity type recorded on audit rows when a workflow step is the first

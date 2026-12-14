@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 
-	"github.com/flowcatalyst/framework/go/database"
-	"github.com/flowcatalyst/framework/go/fw"
+	"tarva.logres.io/go/database"
+	"tarva.logres.io/go/fw"
 )
 
 // statementStep is a framework module's own statement as a plan step.

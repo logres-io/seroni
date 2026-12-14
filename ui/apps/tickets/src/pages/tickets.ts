@@ -1,5 +1,5 @@
 // Shared between the tickets list, its drawer route and the SLA page.
-import type { StatusColor } from "@flowcatalyst/ui";
+import type { StatusColor } from "@tarva/ui";
 import type { InjectionKey } from "vue";
 
 /** The list reloads its current page after the drawer changed a ticket. */

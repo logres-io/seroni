@@ -2,7 +2,7 @@
 
 Sample Title is the application `sample-app` on the FlowCatalyst platform: a Go service on the
 FlowCatalyst framework, made by `fw new`. How the framework works is on the docs site,
-<https://docs.flowcatalyst.tech/framework/>; this file says only what is particular to this service.
+<https://docs.logres.io/framework/>; this file says only what is particular to this service.
 The rules for working in it, for people and coding agents, are in `AGENTS.md`.
 
 ## Run it locally
@@ -39,9 +39,9 @@ environment variables, with `FLOWCATALYST_ENABLED=true`, `FLOWCATALYST_BASE_URL`
 `FLOWCATALYST_SUBSCRIPTION_TARGET_BASE_URL` (this service's address as the platform sees it: the
 review timer is delivered to `{it}/fc/dispatch/sample-items-review`). Every deploy runs
 `sample-app sync`. What to ask for, and which setting each answer fills:
-[what the platform needs before the first sync](https://docs.flowcatalyst.tech/framework/flowcatalyst/module/#what-the-platform-needs-before-the-first-sync).
+[what the platform needs before the first sync](https://docs.logres.io/framework/flowcatalyst/module/#what-the-platform-needs-before-the-first-sync).
 
-More on the docs site: [configuration](https://docs.flowcatalyst.tech/framework/core/config/),
-[sessions and login](https://docs.flowcatalyst.tech/framework/web/sessions-and-login/),
-[testing](https://docs.flowcatalyst.tech/framework/testing/testing/),
-[coding agents and the skills](https://docs.flowcatalyst.tech/framework/coding-agents/).
+More on the docs site: [configuration](https://docs.logres.io/framework/core/config/),
+[sessions and login](https://docs.logres.io/framework/web/sessions-and-login/),
+[testing](https://docs.logres.io/framework/testing/testing/),
+[coding agents and the skills](https://docs.logres.io/framework/coding-agents/).

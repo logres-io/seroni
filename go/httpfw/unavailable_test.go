@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/fwtest"
-	"github.com/flowcatalyst/framework/go/httpclient"
-	"github.com/flowcatalyst/framework/go/httpfw"
+	"tarva.logres.io/go/fwtest"
+	"tarva.logres.io/go/httpclient"
+	"tarva.logres.io/go/httpfw"
 )
 
 // unavail is an UnavailableError that is not a circuit refusal.

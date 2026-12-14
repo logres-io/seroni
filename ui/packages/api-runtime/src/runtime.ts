@@ -1,6 +1,6 @@
-// One object an application creates at start-up (main.ts) and hands to @flowcatalyst/ui's plugin:
+// One object an application creates at start-up (main.ts) and hands to @tarva/ui's plugin:
 //
-//   import { createApiRuntime, installSessionGuard } from "@flowcatalyst/api-runtime";  // first import
+//   import { createApiRuntime, installSessionGuard } from "@tarva/api-runtime";  // first import
 //   import { client } from "./api/client.gen";
 //
 //   const api = createApiRuntime({ clients: [client] });

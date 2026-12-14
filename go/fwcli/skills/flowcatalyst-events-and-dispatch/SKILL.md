@@ -1,6 +1,6 @@
 ---
 name: flowcatalyst-events-and-dispatch
-description: Use when an application built on the FlowCatalyst framework must tell another system that something happened, react to an event, queue work for after the commit, or do something later (Go `usecase` and `flowcatalyst`, Java `framework-data` and `framework-flowcatalyst`, Rust `fw-usecase` and `fw-flowcatalyst`). Covers declaring an event type, a dispatch job in a plan, a receiver, a named dispatch endpoint for a subscriber or a process manager, acknowledging a delivery, idempotent handlers, syncing definitions to the platform, and durable timers.
+description: Use when an application built on the FlowCatalyst framework must tell another system that something happened, react to an event, queue work for after the commit, or do something later (Go `usecase` and `flowcatalyst`, Java `tarva-data` and `tarva-logres`, Rust `tarva-usecase` and `tarva-logres`). Covers declaring an event type, a dispatch job in a plan, a receiver, a named dispatch endpoint for a subscriber or a process manager, acknowledging a delivery, idempotent handlers, syncing definitions to the platform, and durable timers.
 ---
 
 # Events, dispatch jobs and receivers
@@ -11,15 +11,15 @@ change. The platform's outbox relay reads those rows, and the platform posts sig
 to your **receivers**. The framework writes the outbox and never delivers it, and a delivery can
 arrive more than once.
 
-Events, the outbox, dispatch jobs and timers: <https://docs.flowcatalyst.tech/framework/core/events-and-outbox/>.
-Receivers: <https://docs.flowcatalyst.tech/framework/flowcatalyst/receivers/>.
-Definitions and the sync: <https://docs.flowcatalyst.tech/framework/flowcatalyst/module/>.
+Events, the outbox, dispatch jobs and timers: <https://docs.logres.io/framework/core/events-and-outbox/>.
+Receivers: <https://docs.logres.io/framework/flowcatalyst/receivers/>.
+Definitions and the sync: <https://docs.logres.io/framework/flowcatalyst/module/>.
 
 ## Before you start
 
 1. Find a receiver and its definitions in the application and copy their shape. The framework's
-   repository has worked examples: Go `go/flowcatalyst/examples/receivers-demo` and
-   `go/flowcatalyst/examples/tickets-trial`, Java `examples/tickets-trial`.
+   repository has worked examples: Go `go/logres/examples/receivers-demo` and
+   `go/logres/examples/tickets-trial`, Java `examples/tickets-trial`.
 2. Choose the mechanism from the table below. Most mistakes here are a wrong choice.
 3. The event or the job is written by a use case: see the skill `flowcatalyst-use-case`.
 
@@ -39,22 +39,22 @@ An event type is `application:domain:aggregate:action`, each segment `[a-z][a-z0
 starts with the application's code, and its target is an absolute URL. A job reaches the handler
 registered for its code, as an event reaches the handler registered for its type.
 
-| Part | Go | Java | Rust (`fw-usecase`, `fw-flowcatalyst`) |
+| Part | Go | Java | Rust (`tarva-usecase`, `tarva-logres`) |
 |---|---|---|---|
 | Event type | `event.MustType("orders:sales:order:placed")` | `new EventType("orders", "sales", "order", "placed")` | `EventType::of("orders:sales:order:placed")` |
 | Job in a plan | `usecase.NewDispatchJob(code, url, opts...)`, `plan.Dispatch(job)` | `DispatchJob.builder(code, url)...build()`, `plan.andDispatch(job)` | `DispatchJob::builder(code, url)...build()`, `plan.and_dispatch(job)` |
-| Handler, default | `flowcatalyst.OnDispatch(fc.Receivers(), pattern, h)` | `receivers.onDispatch(pattern, h)` | `receivers.on_dispatch(pattern, h)` |
-| Handler, named | `flowcatalyst.OnDispatchNamed(fc.Receivers(), endpoint, pattern, h)` | `receivers.onDispatch(endpoint, pattern, h)` | `receivers.on_dispatch_named(endpoint, pattern, h)` |
+| Handler, default | `logres.OnDispatch(fc.Receivers(), pattern, h)` | `receivers.onDispatch(pattern, h)` | `receivers.on_dispatch(pattern, h)` |
+| Handler, named | `logres.OnDispatchNamed(fc.Receivers(), endpoint, pattern, h)` | `receivers.onDispatch(endpoint, pattern, h)` | `receivers.on_dispatch_named(endpoint, pattern, h)` |
 | Own target URL | `fc.DispatchTarget(endpoint)` | `receivers.dispatchTarget(endpoint)` | `receivers.dispatch_target(endpoint)` |
-| Definitions | `d.Definitions(mod).EventTypeOf(...)`, `flowcatalyst.NewSubscription(...).InPool(pool)` | `Definitions.in(app.module(id)).eventType(...)`, `Definition.Subscription.of(...).inPool(pool)` | `Definitions::new()`, `defs.module(id).event_type(...)`, `SubscriptionDef::new(...).in_pool(pool)`, `defs.catalog(...)`, `SyncCommand::new(platform, catalog)` |
+| Definitions | `d.Definitions(mod).EventTypeOf(...)`, `logres.NewSubscription(...).InPool(pool)` | `Definitions.in(app.module(id)).eventType(...)`, `Definition.Subscription.of(...).inPool(pool)` | `Definitions::new()`, `defs.module(id).event_type(...)`, `SubscriptionDef::new(...).in_pool(pool)`, `defs.catalog(...)`, `SyncCommand::new(platform, catalog)` |
 
 A named endpoint is `POST {flowcatalyst.receivers.path}/dispatch/{endpoint}` (prefix `/fc` by
 default); its name matches `[a-z0-9][a-z0-9._-]{0,63}`. A subscription's target is that path,
 resolved against `flowcatalyst.subscription-target-base-url`. The target of a job (or a durable
 timer) to an endpoint of your own is what `Platform.DispatchTarget` (Java `Receivers.dispatchTarget`,
 Rust `Receivers::dispatch_target`) returns. Ask for it once during wiring and pass the string to the
-use case; do not build the URL yourself. In Go `d` is `flowcatalyst.Declare(app)` and `fc` is
-`flowcatalyst.Build`.
+use case; do not build the URL yourself. In Go `d` is `logres.Declare(app)` and `fc` is
+`logres.Build`.
 
 ## Answering a delivery
 
@@ -70,7 +70,7 @@ rows commit together and a repeat is skipped. From the framework's tests (in a h
 arguments are `ctx, d.Meta, db`):
 
 ```go
-res, err := flowcatalyst.Once(t.Context(), deliveryMeta("dj_1"), r.db, "mark-paid", func(ctx context.Context, tx *database.Tx) (string, error) {
+res, err := logres.Once(t.Context(), deliveryMeta("dj_1"), r.db, "mark-paid", func(ctx context.Context, tx *database.Tx) (string, error) {
 	done, err := r.d.RunJoined(ctx, r.cx, paidCmd{ID: "inv_1"}, tx)
 	if err != nil {
 		return "", err
@@ -81,7 +81,7 @@ res, err := flowcatalyst.Once(t.Context(), deliveryMeta("dj_1"), r.db, "mark-pai
 ```
 
 In Java use `d.once(db, name, work)` with `useCases.run(useCase, context, command, Tx.of(connection))`.
-In Rust use `fw_flowcatalyst::claim_once(&mut tx, job_id, name)` and `use_cases.run_joined(&uc, &ctx, cmd, &mut tx)` in one `db.begin_read_committed()` transaction.
+In Rust use `tarva_logres::claim_once(&mut tx, job_id, name)` and `use_cases.run_joined(&uc, &ctx, cmd, &mut tx)` in one `db.begin_read_committed()` transaction.
 
 A delivery carries the job's **context data**, the `{key, value}` strings of its event (or a direct
 job's metadata) in order: Go `DeliveryMeta.ContextValue(key)`, Java `DispatchDelivery.contextValue(key)`,
@@ -148,7 +148,7 @@ In Java: `DispatchJob.builder(...).scheduledFor(due).expiresAt(due.plus(Duration
 
 - A test delivers the job the use case wrote, twice, and asserts one effect: Go `fakeplatform`
   (`JobFromOutbox`, `JobFromEvent`, `Deliver`, `DeliverTo`), Java `ReceiverTesting.deliver` with
-  `ReceiverTesting.Delivery.ofJob` / `ofEvent`, Rust `fw_flowcatalyst::{TestDelivery, deliver, deliver_to}`
+  `ReceiverTesting.Delivery.ofJob` / `ofEvent`, Rust `tarva_logres::{TestDelivery, deliver, deliver_to}`
   (`TestDelivery::of_job` / `of_event`). A handler that reads context data gets it in the test
   (Go `Job.ContextData`, Java `Delivery.withContextData`, Rust `TestDelivery::with_context_data`).
 - A test covers the handler's reject for data it can never process.

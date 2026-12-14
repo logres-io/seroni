@@ -484,10 +484,10 @@ func moduleSet() map[string]string {
 }
 
 // frameworkModule is the core module's path, the prefix of the other three.
-const frameworkModule = "github.com/flowcatalyst/framework/go"
+const frameworkModule = "tarva.logres.io/go"
 
 // javaFrameworkParent is the Maven groupId:artifactId of the Java service parent POM.
-const javaFrameworkParent = "io.flowcatalyst.framework:framework-app-parent"
+const javaFrameworkParent = "io.logres:tarva-app-parent"
 
 // javaModuleSet is the Java parent POM coordinate and version read from the embedded pom.xml.
 func javaModuleSet() map[string]string {
@@ -512,7 +512,7 @@ func javaModuleSet() map[string]string {
 }
 
 // rustFrameworkCrate is the core crate of the Rust framework.
-const rustFrameworkCrate = "fw-core"
+const rustFrameworkCrate = "tarva-core"
 
 // rustModuleSet is the Rust framework source read from the embedded Cargo.toml.tmpl.
 func rustModuleSet() map[string]string {
@@ -536,5 +536,5 @@ func rustModuleSet() map[string]string {
 			}
 		}
 	}
-	panic("fw: the embedded Rust template's Cargo.toml.tmpl has no fw-core git source")
+	panic("fw: the embedded Rust template's Cargo.toml.tmpl has no tarva-core git source")
 }

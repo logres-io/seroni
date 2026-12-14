@@ -3,8 +3,8 @@
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
   <modelVersion>4.0.0</modelVersion>
   <parent>
-    <groupId>io.flowcatalyst.framework</groupId>
-    <artifactId>framework-parent</artifactId>
+    <groupId>io.logres</groupId>
+    <artifactId>tarva-parent</artifactId>
     <version>0.1.0-SNAPSHOT</version>
     <relativePath>../../pom.xml</relativePath>
   </parent>
@@ -19,8 +19,8 @@
 
   <dependencies>
     <dependency>
-      <groupId>io.flowcatalyst.framework</groupId>
-      <artifactId>framework-flowcatalyst</artifactId>
+      <groupId>io.logres</groupId>
+      <artifactId>tarva-logres</artifactId>
     </dependency>
     <!-- An application chooses its logging backend; libraries bring none. -->
     <dependency>
@@ -29,8 +29,8 @@
       <scope>runtime</scope>
     </dependency>
     <dependency>
-      <groupId>io.flowcatalyst.framework</groupId>
-      <artifactId>framework-testing</artifactId>
+      <groupId>io.logres</groupId>
+      <artifactId>tarva-testing</artifactId>
       <scope>test</scope>
     </dependency>
   </dependencies>
@@ -57,8 +57,8 @@
         <configuration>
           <annotationProcessorPaths combine.children="append">
             <path>
-              <groupId>io.flowcatalyst.framework</groupId>
-              <artifactId>framework-errorprone</artifactId>
+              <groupId>io.logres</groupId>
+              <artifactId>tarva-errorprone</artifactId>
               <version>${project.version}</version>
             </path>
           </annotationProcessorPaths>
@@ -71,8 +71,8 @@
         are the ones the application applies, in the order it applies them.
       -->
       <plugin>
-        <groupId>io.flowcatalyst.framework</groupId>
-        <artifactId>framework-sql-maven-plugin</artifactId>
+        <groupId>io.logres</groupId>
+        <artifactId>tarva-sql-maven-plugin</artifactId>
         <version>${project.version}</version>
         <configuration>
           <migrations>
@@ -111,8 +111,8 @@
       <build>
         <plugins>
           <plugin>
-            <groupId>io.flowcatalyst.framework</groupId>
-            <artifactId>framework-sql-maven-plugin</artifactId>
+            <groupId>io.logres</groupId>
+            <artifactId>tarva-sql-maven-plugin</artifactId>
             <executions>
               <execution>
                 <id>generate-sql</id>

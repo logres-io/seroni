@@ -1,15 +1,15 @@
 package com.example.samplegroup;
 
-import static io.flowcatalyst.framework.validate.Rules.maxLength;
-import static io.flowcatalyst.framework.validate.Rules.notBlank;
+import static io.logres.tarva.validate.Rules.maxLength;
+import static io.logres.tarva.validate.Rules.notBlank;
 
-import io.flowcatalyst.framework.admin.AdminSection;
-import io.flowcatalyst.framework.http.NoBody;
-import io.flowcatalyst.framework.http.Operation;
-import io.flowcatalyst.framework.http.PathParam;
-import io.flowcatalyst.framework.http.QueryParam;
-import io.flowcatalyst.framework.http.TypeRef;
-import io.flowcatalyst.framework.validate.Validator;
+import io.logres.tarva.admin.AdminSection;
+import io.logres.tarva.http.NoBody;
+import io.logres.tarva.http.Operation;
+import io.logres.tarva.http.PathParam;
+import io.logres.tarva.http.QueryParam;
+import io.logres.tarva.http.TypeRef;
+import io.logres.tarva.validate.Validator;
 import java.time.Instant;
 import java.util.List;
 import org.jspecify.annotations.Nullable;

@@ -12,9 +12,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/httpclient"
-	"github.com/flowcatalyst/framework/go/httpclient/module"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/httpclient"
+	"tarva.logres.io/go/httpclient/module"
 )
 
 type syncBuf struct {

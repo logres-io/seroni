@@ -10,7 +10,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/flowcatalyst/framework/go/ui/i18n"
+	"tarva.logres.io/go/ui/i18n"
 )
 
 // TestConformance compares the package with conformance/i18n/cases.json, which the

@@ -1,8 +1,8 @@
 //! The events: the same types and JSON keys as the Java demo's records, so the outbox rows are
 //! the same.
 
-use fw_usecase::{DomainEvent, EventMetadata, EventType};
 use serde::Serialize;
+use tarva_usecase::{DomainEvent, EventMetadata, EventType};
 
 use crate::domain::{Cents, CustomerName, LineId, OrderId, Quantity, Sku};
 

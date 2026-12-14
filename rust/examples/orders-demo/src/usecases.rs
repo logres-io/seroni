@@ -4,9 +4,9 @@
 
 use std::time::Duration;
 
-use fw_core::{Context, Ids};
-use fw_db::Db;
-use fw_usecase::{
+use tarva_core::{Context, Ids};
+use tarva_db::Db;
+use tarva_usecase::{
     AuditData, Authorized, ConflictPolicy, ErrorCode, Events, Fresh, Grant, Plan, Repository,
     UseCase, UseCaseError, UseCaseName, Valid,
 };

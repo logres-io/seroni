@@ -7,15 +7,15 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use fw_conformance::json;
-use fw_doclinks::{
+use sha2::{Digest, Sha256};
+use tarva_conformance::json;
+use tarva_doclinks::{
     DEFAULT_EXPIRY, DEFAULT_PATH, ID_PREFIX_STR, MAX_EXPIRY, MAX_USES_LIMIT, MIN_EXPIRY,
     REDIRECT_EXPIRY, RETENTION, SECRET_BYTES, TABLE_NAME, check_base_url, default_refusal_page,
     encode_secret, format_link_url, hash_secret, is_valid_id, migration_set, parse_language,
     parse_secret_query, refusal_headers, table,
 };
-use fw_partitions::{Interval, PartitionKey};
-use sha2::{Digest, Sha256};
+use tarva_partitions::{Interval, PartitionKey};
 
 #[test]
 fn every_conformance_vector_in_links_json_holds() {
@@ -98,7 +98,7 @@ fn migration_matches_go_byte_for_byte() {
     let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let go_path = repo_root.join("go/doclinks/migrations/V0001__create_document_links.sql");
     let rust_path =
-        repo_root.join("rust/crates/fw-doclinks/migrations/V0001__create_document_links.sql");
+        repo_root.join("rust/crates/tarva-doclinks/migrations/V0001__create_document_links.sql");
 
     let go_bytes = fs::read(&go_path).expect("read Go migration file");
     let rust_bytes = fs::read(&rust_path).expect("read Rust migration file");

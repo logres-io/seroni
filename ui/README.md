@@ -3,7 +3,7 @@
 The shared UI of the FlowCatalyst Java and Go frameworks: **Nuxt UI v4 on plain Vue 3 and Vite** (no
 Nuxt, no Nitro), strict TypeScript. Design: [`../docs/go/ui.md`](../docs/go/ui.md). Results with the
 evidence: U0 [`../docs/ui/u0.md`](../docs/ui/u0.md), U1 (components)
-[`../docs/ui/u1.md`](../docs/ui/u1.md), U2 (partials, composables, `@flowcatalyst/api-runtime`)
+[`../docs/ui/u1.md`](../docs/ui/u1.md), U2 (partials, composables, `@tarva/api-runtime`)
 [`../docs/ui/u2.md`](../docs/ui/u2.md), U3 (the orders application on a real backend, and the gaps it found)
 [`../docs/ui/u3.md`](../docs/ui/u3.md). Which Nuxt UI component to use directly and why each `Fw*` part
 exists: [`../docs/ui/nuxt-native.md`](../docs/ui/nuxt-native.md) (Nuxt UI first; a `Fw*` part only for
@@ -16,21 +16,21 @@ ui/
   eslint.config.ts      typescript-eslint strictTypeChecked + eslint-plugin-vue, one config for all
   scripts/              check-licences.ts (and the THIRD-PARTY-NOTICES it writes), api-drift.ts
   THIRD-PARTY-NOTICES   the licences of the shipped bundle, generated from the gallery build
-  packages/ui/          @flowcatalyst/ui: theme (Nuxt UI tokens and variants), Vite plugin, Vue plugin, Fw* parts, partials,
+  packages/ui/          @tarva/ui: theme (Nuxt UI tokens and variants), Vite plugin, Vue plugin, Fw* parts, partials,
                         FwAppShell, composables, the seven standard admin pages (standardAdminPages; the last, platform-config,
                         needs the four *AdminPlatformConfig operations in admin.api and the view/manage/reveal/all-clients
                         permissions) (source only)
-  packages/api-runtime/ @flowcatalyst/api-runtime: the configured hey-api client, the error envelope, the
+  packages/api-runtime/ @tarva/api-runtime: the configured hey-api client, the error envelope, the
                         browser session and its guard, Zod's CSP setting, the shared openapi-ts config,
                         and the generated client of the framework's own endpoints (auth.json)
-  packages/push/        @flowcatalyst/push: the push reader (docs/contracts/push.md sections 6 and 7): PushCore (no DOM; src/core.ts is
+  packages/push/        @tarva/push: the push reader (docs/contracts/push.md sections 6 and 7): PushCore (no DOM; src/core.ts is
                         the one source, the platform's field-js and field-react-native carry synced copies) and PushStream; vectors
                         in conformance/push (source only)
-  apps/gallery/         @flowcatalyst/gallery: the platform behaviour checklist (src/behaviours.ts), on FwAppShell,
+  apps/gallery/         @tarva/gallery: the platform behaviour checklist (src/behaviours.ts), on FwAppShell,
                         a generated orders client against an in-page fake server; strict-CSP server, Playwright
-  apps/orders/          @flowcatalyst/orders-web (U3): the orders application on the Java examples/orders-demo, built into its
+  apps/orders/          @tarva/orders-web (U3): the orders application on the Java examples/orders-demo, built into its
                         web/dist, Playwright against the real backend (../docs/ui/u3.md)
-  apps/tickets/         @flowcatalyst/tickets-web (M4f): the second application, support tickets on the Java examples/tickets-trial,
+  apps/tickets/         @tarva/tickets-web (M4f): the second application, support tickets on the Java examples/tickets-trial,
                         built into its web/dist, Playwright against the real backend (../docs/m4f-trial-service.md)
   samples/push-live-list/  a minimal Vue page that keeps a list current with useLiveList against go/examples/push-demo
   samples/openapi/      a hand-written OpenAPI 3.1 document and the hey-api client generated from it (U0 check)
@@ -60,17 +60,17 @@ Node 24 and pnpm 10.27 (`packageManager`); nothing is installed globally. From `
 | `pnpm gallery:fonts` | the font comparison: builds `dist-fonts/` (the comparison fonts, gallery only), screenshots each font, light and dark, into `apps/gallery/screenshots/fonts/` ([`../docs/ui/fonts.md`](../docs/ui/fonts.md)) |
 | `pnpm gallery:screenshots` | every gallery page, light and dark, desktop and phone, into `apps/gallery/screenshots/` (git-ignored) for review |
 
-Playwright uses the Chromium build in the user cache; `pnpm --filter @flowcatalyst/gallery exec
+Playwright uses the Chromium build in the user cache; `pnpm --filter @tarva/gallery exec
 playwright install chromium` fetches it once if it is missing.
 
-## Using `@flowcatalyst/ui` in an application
+## Using `@tarva/ui` in an application
 
 The package exports TypeScript and Vue source; the application's Vite build compiles it. Outside this
 repository, link it by path:
 
 ```json
 "dependencies": {
-  "@flowcatalyst/ui": "link:../flowcatalyst-framework/ui/packages/ui",
+  "@tarva/ui": "link:../flowcatalyst-framework/ui/packages/ui",
   "@nuxt/ui": "4.11.3", "vue": "3.5.43", "vue-router": "4.6.4", "tailwindcss": "4.3.3",
   "@iconify-json/lucide": "1.2.140"
 }
@@ -79,7 +79,7 @@ repository, link it by path:
 ```ts
 // vite.config.ts
 import ui from "@nuxt/ui/vite";
-import { flowcatalystUi, nuxtUiOptions } from "@flowcatalyst/ui/vite";
+import { flowcatalystUi, nuxtUiOptions } from "@tarva/ui/vite";
 import vue from "@vitejs/plugin-vue";
 import { defineConfig } from "vite";
 
@@ -88,9 +88,9 @@ export default defineConfig({ plugins: [vue(), ui(options), flowcatalystUi(optio
 ```
 
 ```ts
-// main.ts: @flowcatalyst/api-runtime FIRST (it sets Zod to jitless before any schema exists, for the
-// strict CSP), then the router, Nuxt UI and @flowcatalyst/ui; App.vue wraps everything in UApp.
-import { createApiRuntime, installSessionGuard } from "@flowcatalyst/api-runtime";
+// main.ts: @tarva/api-runtime FIRST (it sets Zod to jitless before any schema exists, for the
+// strict CSP), then the router, Nuxt UI and @tarva/ui; App.vue wraps everything in UApp.
+import { createApiRuntime, installSessionGuard } from "@tarva/api-runtime";
 import { client } from "./api/client.gen";
 
 const api = createApiRuntime({ clients: [client] });       // same origin, cookie only, 401 -> sign-in
@@ -102,7 +102,7 @@ createApp(App).use(router).use(ui).use(flowcatalystUi, { api }).mount("#app");
 /* the one CSS entry */
 @import "tailwindcss";
 @import "@nuxt/ui";
-@import "@flowcatalyst/ui/theme.css";
+@import "@tarva/ui/theme.css";
 ```
 
 The application's `tsconfig` maps `#build/ui` and `#build/ui/*` to its own `node_modules/.nuxt-ui/ui`
@@ -111,10 +111,10 @@ The application's `tsconfig` maps `#build/ui` and `#build/ui/*` to its own `node
 scratch consumer at U0: one Vue in the bundle, `vue-tsc` clean, the package's Tailwind classes and icons
 present).
 
-**Push.** `@flowcatalyst/ui` exports `providePushHub`, `usePushTopics`, `useLiveList` and `useLiveRecord`
-(also at `@flowcatalyst/ui/push`, which imports no Nuxt UI); see
+**Push.** `@tarva/ui` exports `providePushHub`, `usePushTopics`, `useLiveList` and `useLiveRecord`
+(also at `@tarva/ui/push`, which imports no Nuxt UI); see
 [`../docs/guide/push.md`](../docs/guide/push.md), "Reading pushes in a Vue app". The application's
-`tsconfig.app.json` references `@flowcatalyst/push`'s declarations project (exception 2 below).
+`tsconfig.app.json` references `@tarva/push`'s declarations project (exception 2 below).
 
 **Everything the package imports is a peer dependency** (2026-10-16). pnpm installs nothing for a
 `link:` package, and the bundler resolves its imports from its real path, which is this repository's
@@ -123,10 +123,10 @@ imports `@fontsource-variable/ibm-plex-sans`, which its lockfile did not contain
 declares `@nuxt/ui`, `tailwindcss`, `vue`, `vue-router`, `zod`, `@vueuse/core`, `reka-ui` and
 `@fontsource-variable/ibm-plex-sans` itself (`strictPeerDependencies` makes a missing one an install
 error), at the versions of this workspace's catalog (`pnpm-workspace.yaml`). The only dependencies are
-`@flowcatalyst/api-runtime` and `@flowcatalyst/push`, which the application links too. `test/peer-dependencies.test.ts` fails
+`@tarva/api-runtime` and `@tarva/push`, which the application links too. `test/peer-dependencies.test.ts` fails
 when the source imports a package that is not a peer.
 
-The strict CSP header the server sends is `strictContentSecurityPolicy()` from `@flowcatalyst/ui/csp`;
+The strict CSP header the server sends is `strictContentSecurityPolicy()` from `@tarva/ui/csp`;
 the only hash in it is `COLOR_MODE_SNIPPET_SHA256`, the pre-paint colour-mode snippet the Vite plugin
 writes into `index.html`. A Java server need not copy it: the plugin also writes `csp-hashes.json`
 (`{"scriptHashes": [...]}`, every inline script of the built html) beside `index.html`, and `Spa` uses
@@ -140,7 +140,7 @@ An application's `web/` generates its client from its committed `openapi.json` w
 
 ```ts
 // web/openapi-ts.config.ts
-import { fwOpenApiConfig } from "@flowcatalyst/api-runtime/openapi-ts";
+import { fwOpenApiConfig } from "@tarva/api-runtime/openapi-ts";
 export default fwOpenApiConfig({ input: "openapi.json", output: "src/api" });
 ```
 
@@ -157,14 +157,14 @@ The generated folder is committed; CI runs `api:drift` (a modified *or new* file
 `packages/api-runtime/tsconfig.generated.json`) from the application's `tsconfig.app.json`, which
 excludes `src/api/*/client/**` and `src/api/*/core/**`. A validated form value (Zod's output) is not assignable to the generated request type under
 `exactOptionalPropertyTypes`: Zod writes an optional property `?: T | undefined`, hey-api `?: T`. Do not
-cast; pass it through `exactOutput(...)` from `@flowcatalyst/api-runtime`, which removes the
+cast; pass it through `exactOutput(...)` from `@tarva/api-runtime`, which removes the
 `undefined`-valued properties (deeply) and says so in the type:
 `const body: IngestionBody = exactOutput(zIngestionBody.parse(form))`. (`z.exactOptional()` in the
 generated schemas would give the exact type too, but then an explicit `undefined` in form state fails
 validation, so the generator keeps `.optional()`.)
 
 Import the envelope type as
-`ErrorEnvelope`/`ServiceError` from `@flowcatalyst/api-runtime`, never the generated `Error` (it shadows
+`ErrorEnvelope`/`ServiceError` from `@tarva/api-runtime`, never the generated `Error` (it shadows
 the global).
 
 ## Which TypeScript runs where
@@ -231,18 +231,18 @@ relative path to this checkout (a relative path breaks when either repository mo
 ```jsonc
 // web/tsconfig.app.json
 {
-  "extends": "@flowcatalyst/ui/tsconfig.base.json",
+  "extends": "@tarva/ui/tsconfig.base.json",
   "compilerOptions": { "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.app.tsbuildinfo", "types": ["vite/client"] },
   "include": ["src/**/*.ts", "src/**/*.vue"],
   "exclude": ["src/api/*/client/**", "src/api/*/core/**"],
   "references": [
     { "path": "./tsconfig.generated.json" },
-    { "path": "./node_modules/@flowcatalyst/api-runtime/tsconfig.generated.json" }
+    { "path": "./node_modules/@tarva/api-runtime/tsconfig.generated.json" }
   ]
 }
 // web/tsconfig.generated.json (the hey-api client folders, exception 1 below)
 {
-  "extends": "@flowcatalyst/ui/tsconfig.generated-client.json",
+  "extends": "@tarva/ui/tsconfig.generated-client.json",
   "compilerOptions": { "outDir": "./node_modules/.tmp/generated", "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.generated.tsbuildinfo" },
   "include": ["src/api/*/client/**/*.ts", "src/api/*/core/**/*.ts"]
 }
@@ -257,11 +257,11 @@ location for every checkout layout. `packages/ui/test/tsconfig-presets.test.ts` 
 **Pitfall: that reference does not cover an import of the runtime.** TypeScript resolves an import of a
 linked package to its real path (`<checkout>/ui/packages/api-runtime/src/...`), not to the
 `node_modules/...` path, and a project reference covers only the files its own `include` matches at the
-path it was given. A consumer that imports `@flowcatalyst/api-runtime` therefore compiles the runtime's
+path it was given. A consumer that imports `@tarva/api-runtime` therefore compiles the runtime's
 generated client under the application's settings, and `exactOptionalPropertyTypes` reports 12 errors in
 the hey-api `client/` and `core/` folders. Reference the project by its real path as well (or instead,
 when the application imports the runtime), for example from a small script that writes or checks the path
-with `fs.realpathSync("node_modules/@flowcatalyst/api-runtime")`:
+with `fs.realpathSync("node_modules/@tarva/api-runtime")`:
 
 ```jsonc
 "references": [{ "path": "../../flowcatalyst-framework/ui/packages/api-runtime/tsconfig.generated.json" }]
@@ -269,7 +269,7 @@ with `fs.realpathSync("node_modules/@flowcatalyst/api-runtime")`:
 
 The same test covers both cases: a consumer importing `createApiRuntime` fails through the
 `node_modules` reference and builds cleanly through the real path. The canonical settings file is
-`packages/api-runtime/tsconfig.base.json`; `ui/tsconfig.base.json` and `@flowcatalyst/ui/tsconfig.base.json`
+`packages/api-runtime/tsconfig.base.json`; `ui/tsconfig.base.json` and `@tarva/ui/tsconfig.base.json`
 both extend it.
 
 ## Strict TypeScript: exceptions
@@ -283,16 +283,16 @@ The settings are `tsconfig.base.json` (the platform SPA's plus `exactOptionalPro
    sample still excludes its whole folder, `samples/openapi/tsconfig.api.json`): it passes
    `T | undefined` to `x?: T` in 12 places. The generated `types.gen.ts`, `sdk.gen.ts`, `zod.gen.ts` and
    `client.gen.ts` compile with the flag on. Because the packages are consumed as source, every project
-   that imports `@flowcatalyst/api-runtime` references its `tsconfig.generated.json`, so the runtime
+   that imports `@tarva/api-runtime` references its `tsconfig.generated.json`, so the runtime
    files are read through their declarations instead of being compiled under the consumer's settings.
 2. **The push reader core** (`packages/push/src/core.ts`) compiles without `noImplicitOverride`
    (`packages/push/tsconfig.app.json`, and `tsconfig.test.json` for the tests): it is copied verbatim
    into the platform's field-js and field-react-native, which do not set the flag, and its `PushError`
    declares `readonly cause?: unknown` over `Error`'s. As with the generated client, the packages are
-   consumed as source, so every project that imports `@flowcatalyst/ui` (which exports the push
+   consumed as source, so every project that imports `@tarva/ui` (which exports the push
    composables) references `packages/push/tsconfig.app.json` (declarations only), and the core is read
    through its declarations instead of being compiled under the consumer's settings. From another
-   repository: `{ "path": "./node_modules/@flowcatalyst/push/tsconfig.app.json" }`, or by the real path
+   repository: `{ "path": "./node_modules/@tarva/push/tsconfig.app.json" }`, or by the real path
    when the imports resolve there (the pitfall above). `packages/push/tsconfig.app.ts7.json` is the same
    project for that package's own TypeScript 7 build.
 3. `vueCompilerOptions.dataAttributes: ["data-*", "aria-*"]`: `strictTemplates` reports any attribute

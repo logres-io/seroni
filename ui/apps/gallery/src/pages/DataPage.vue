@@ -3,7 +3,7 @@
 // documents them (sorting from header buttons, the global filter, column visibility, row selection,
 // pagination with UPagination): a list that loads its rows at once needs no wrapper. Server-paged
 // lists use FwListPage (Orders).
-import { FwStatusBadge, type SortingState, type StatusColor } from "@flowcatalyst/ui";
+import { FwStatusBadge, type SortingState, type StatusColor } from "@tarva/ui";
 import type { TableColumn } from "@nuxt/ui";
 import type { DropdownMenuItem } from "@nuxt/ui/components/DropdownMenu.vue";
 import UAccordion from "@nuxt/ui/components/Accordion.vue";

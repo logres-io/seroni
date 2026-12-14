@@ -6,8 +6,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/flowcatalyst/framework/go/ui/kit"
-	"github.com/flowcatalyst/framework/go/ui/views"
+	"tarva.logres.io/go/ui/kit"
+	"tarva.logres.io/go/ui/views"
 )
 
 // The flash cookie is Secure unless APP_ENV says local or test (and the request is plain HTTP).

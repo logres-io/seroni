@@ -12,22 +12,22 @@ use std::fmt::{Display, Formatter, Result as FmtResult};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use fw_conformance::json;
-use fw_core::metrics::Metrics;
-use fw_core::{
-    BoxFuture, ClientId, Context, FixedClock, Ids, Permission, PrincipalId, PrincipalKind,
-    ServiceError,
-};
-use fw_db::{Db, DbError, Tx};
-use fw_usecase::{
-    Aggregate, Appender, AuditEntry, Authorized, ConflictPolicy, DomainEvent, ErasedEvent,
-    ErrorCode, EventMetadata, EventType, Events, Fresh, Grant, Loaded, LoadedUseCase, Plan,
-    Repository, Sink, SinkError, UseCase, UseCaseError, UseCaseName, UseCases, Valid, VersionCheck,
-};
 use serde::Serialize;
 use serde_json::Value;
 use sqlx::error::{DatabaseError, ErrorKind};
 use sqlx::{Executor, PgPool};
+use tarva_conformance::json;
+use tarva_core::metrics::Metrics;
+use tarva_core::{
+    BoxFuture, ClientId, Context, FixedClock, Ids, Permission, PrincipalId, PrincipalKind,
+    ServiceError,
+};
+use tarva_db::{Db, DbError, Tx};
+use tarva_usecase::{
+    Aggregate, Appender, AuditEntry, Authorized, ConflictPolicy, DomainEvent, ErasedEvent,
+    ErrorCode, EventMetadata, EventType, Events, Fresh, Grant, Loaded, LoadedUseCase, Plan,
+    Repository, Sink, SinkError, UseCase, UseCaseError, UseCaseName, UseCases, Valid, VersionCheck,
+};
 
 const SCENARIO_TABLE_SQL: &str = r#"
 CREATE TABLE thing (id text PRIMARY KEY, client_id text, version bigint, name text, code text UNIQUE);
@@ -229,7 +229,7 @@ impl Repository<Thing> for ThingRepo {
         Ok(row.map(|(id, c, v, name, code)| {
             Loaded::new(
                 ClientId::new(c).unwrap(),
-                fw_usecase::Version::stored(v).unwrap(),
+                tarva_usecase::Version::stored(v).unwrap(),
                 Thing { id, name, code },
             )
         }))
@@ -324,7 +324,7 @@ impl ScnUc {
                 self.ids.generate(),
                 ty,
                 id,
-                fw_core::Clock::now(&*self.clock),
+                tarva_core::Clock::now(&*self.clock),
                 ctx,
             ),
             id: id.to_owned(),
@@ -345,7 +345,7 @@ impl ScnUc {
         if self.spec.execute == "crossClientDelete" {
             let other = Loaded::new(
                 ClientId::new("other").unwrap(),
-                fw_usecase::Version::stored(1).unwrap(),
+                tarva_usecase::Version::stored(1).unwrap(),
                 t,
             );
             return Plan::delete(other, &self.repo, self.ev(ctx, EV_REMOVED, &cmd.id));
@@ -480,7 +480,7 @@ impl UseCase for ScnUc {
         if self.spec.execute.starts_with("crossClient") {
             let fake = Loaded::new(
                 ctx.client().clone(),
-                fw_usecase::Version::stored(1).unwrap(),
+                tarva_usecase::Version::stored(1).unwrap(),
                 Thing {
                     id: cmd.id.clone(),
                     name: cmd.name.clone().unwrap_or_default(),

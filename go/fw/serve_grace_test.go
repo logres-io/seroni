@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/fw"
+	"tarva.logres.io/go/fw"
 )
 
 // graceServe takes a while to return after it is cancelled and says how long it needs.

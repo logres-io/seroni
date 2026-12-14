@@ -3,7 +3,7 @@ package usecase_test
 import (
 	"io"
 
-	"github.com/flowcatalyst/framework/go/metrics"
+	"tarva.logres.io/go/metrics"
 )
 
 func writeMetrics(w io.Writer, e *env) error {

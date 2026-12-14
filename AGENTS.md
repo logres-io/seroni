@@ -1,11 +1,12 @@
 # Working rules for this repository
 
-Java 25, Maven multi-module (`framework-*`, `examples/*`). Application framework for business
-services next to the FlowCatalyst platform. Read `docs/STATUS.md` for what exists.
+Java 25 (`io.logres:tarva-*`, `examples/*`), Go (`tarva.logres.io/go`), Rust (`tarva-*` crates),
+and UI (`@tarva/*`). Tarva — thin, explicit peer application frameworks for business services,
+standalone or integrated with Logres. Read `docs/STATUS.md` for what exists.
 
 ## Documentation is part of the change
 
-- The documentation for using the framework is the docs site, <https://docs.flowcatalyst.tech/framework/>,
+- The documentation for using the framework is the docs site, <https://docs.logres.io/framework/>,
   whose source is the sibling repository `../flowcatalyst-docs` (Astro Starlight; read its `WRITING.md`
   before writing a page). One page per capability, with Go and Java tabs (Go first). There is no guide
   in this repository any more.
@@ -52,16 +53,16 @@ Plan and rulings: `docs/implementation-plan.md`, `docs/framework-plumbing.md`.
 - **Rust (`rust/`, un-parked 2026-12-07; `docs/contracts/rust-build.md`).** What CI runs, from `rust/`:
   `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`,
   `cargo test --workspace --all-features` (Docker, or `FW_TEST_DATABASE_URL` and `FW_TEST_REDIS_URL`),
-  `cargo run -p cargo-fw -- sql check` and `cargo deny check`; and `make -C go rust-template-check`, which
-  generates the service `fw new --lang rust` writes and runs its checks against this checkout. A change to
+  `cargo run -p cargo-tarva -- sql check` and `cargo deny check`; and `make -C go rust-template-check`, which
+  generates the service `tarva new --lang rust` writes and runs its checks against this checkout. A change to
   a crate's API that breaks that service fixes the template (`go/fwcli/_template/rust-service`) in the
   same commit. Time is `jiff`, never `chrono`.
 - **Rust releases are git tags, `rust-vX.Y.Z`, cut by `scripts/release-rust.sh`** (contract section 7;
   owner rulings 2026-12-07). Never run `cargo publish`, never set `publish = true`, never reserve a name
-  on crates.io, and do not rename the `fw-*` crates. One version covers the workspace
+  on crates.io, and do not rename the `tarva-*` crates. One version covers the workspace
   (`[workspace.package]` in `rust/Cargo.toml`); do not give a crate a version of its own. Never tag by
   hand: the script refuses a commit the `rust` workflow has not passed and runs the release check. A
-  service names one tag on every `fw-*` line; do not write a dependency on a branch into the template,
+  service names one tag on every `tarva-*` line; do not write a dependency on a branch into the template,
   a skill or a docs page once a tag exists.
 
 ## Git
@@ -135,10 +136,11 @@ and read only when `APP_ENV` is `local` or `test`.
   - Mount `workflowadmin` for `/api/admin/workflows` (granular RBAC: `view`, `inspect-payload`, `retry`, `cancel`, `signal`; `Cache-Control: no-store` on payload reveal), `adminui.Workflows` for the server-rendered admin UI, and `fwui.NewWorkflows` + `kit.WorkflowProgress` for live business-facing milestone steppers.
   - Not built yet: Java 25 `framework-workflow`, Rust `fw-workflow`, `@flowcatalyst/ui` Vue admin page.
 - **Standalone mode without the platform (built across Go, Java 25, and Rust 2026-12-13; `docs/contracts/standalone.md`):**
-  - Core framework packages never depend on the FlowCatalyst integration module (`go/flowcatalyst`, `framework-flowcatalyst`, `fw-flowcatalyst`). In Rust, `fw-flowcatalyst` depends on `fw-longrun`, `fw-workflow`, `fw-mail`, and `fw-client-lifecycle` behind optional Cargo features (`longrun`, `workflow`, `mail`, `client-lifecycle`), never the reverse.
-  - Standalone services run the built-in PostgreSQL outbox worker (`go/outbox`, Java `io.flowcatalyst.framework.outbox.OutboxWorker`, Rust `fw_usecase::OutboxWorker`) over `outbox_messages` via `FOR UPDATE SKIP LOCKED` (supporting durable timers, retries/defer/dead-letter, crash recovery, retention pruning, `longrun`, `workflow`, in-process event/audit listeners, and SMTP mail). Never run the standalone worker against the same `outbox_messages` table as the platform outbox processor.
-  - Standard OIDC providers (Auth0, Keycloak, Entra ID, Cognito, Okta) are supported via `ClaimsMapper` + configurable access-token `audience` and optional `token_use` check (preserving FlowCatalyst defaults unchanged).
-  - Scaffold standalone projects with `fw new --standalone` (Go, Java, Rust).
+  - Core framework packages never depend on the Logres integration module (`go/logres`, `tarva-logres`, `tarva-logres` crate). In Rust, `tarva-logres` depends on `tarva-longrun`, `tarva-workflow`, `tarva-mail`, and `tarva-client-lifecycle` behind optional Cargo features (`longrun`, `workflow`, `mail`, `client-lifecycle`), never the reverse.
+  - Standalone services run the built-in PostgreSQL outbox worker (`go/outbox`, Java `io.logres.tarva.outbox.OutboxWorker`, Rust `tarva_usecase::OutboxWorker`) over `outbox_messages` via `FOR UPDATE SKIP LOCKED` (supporting durable timers, retries/defer/dead-letter, crash recovery, retention pruning, `longrun`, `workflow`, in-process event/audit listeners, and SMTP mail). Never run the standalone worker against the same `outbox_messages` table as the platform outbox processor.
+  - Standard OIDC providers (Auth0, Keycloak, Entra ID, Cognito, Okta) are supported via `ClaimsMapper` + configurable access-token `audience` and optional `token_use` check (preserving Logres defaults unchanged).
+  - Scaffold standalone projects with `tarva new --standalone` (Go, Java, Rust).
+  - Production wire compatibility: receivers dual-read `X-Logres-Signature`/`X-Logres-Timestamp`/`X-Logres-Client` with fallback to legacy `X-FlowCatalyst-*`, and field-worker token verification accepts both `logres-field+jwt` and legacy `fc-field+jwt`. SQL table names (`fw_*`, `outbox_messages`) and session cookies (`__Host-fw_session`) remain unchanged for zero-downtime upgrades.
 - **Outbound mail (`docs/contracts/mail.md`, `docs/contracts/standalone.md` §4; Go `go/mail`, Java `framework-data` `Mails`, Rust `fw-mail`):**
   - Two production drivers share the same transactional `MAIL` outbox write path: `mail.driver=platform` (platform-mediated delivery, outcomes, limits, suppression) and `mail.driver=smtp` (standalone direct SMTP delivery via the PostgreSQL outbox worker, with `mail.smtp.host`, `port`, `from`, `tls` (`starttls`/`tls`/`none`; `none` refused outside `local|test`), optional `username`/`password`). Never add a third-party provider SDK (SES, SendGrid, Postmark) or ad-hoc SMTP client to an application, and never log recipient addresses or SMTP credentials.
   - A message type is a package-level `mail.NewType("{application}:{subdomain}:{aggregate}:{message}", name, description, mail.RepeatWindow(d))` given to `mail.Declare(app, types...)`; a type that was not declared cannot be sent. Give the declaration to `flowcatalyst.WithMail` so the sync sends the types. In Java a type is a constant `MailType.of(code, name, description).withRepeatWindow(d)` given to `MailModule.builder().type(t)`, with `.sync(PlatformMail.sync())` for the sync.

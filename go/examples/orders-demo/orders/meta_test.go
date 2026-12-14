@@ -1,8 +1,8 @@
 package orders_test
 
 import (
-	"github.com/flowcatalyst/framework/go/event"
-	"github.com/flowcatalyst/framework/go/fw"
+	"tarva.logres.io/go/event"
+	"tarva.logres.io/go/fw"
 )
 
 var seededType = event.MustType("orders:test:order:seeded")

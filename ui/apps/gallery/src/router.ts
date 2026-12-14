@@ -1,5 +1,5 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from "vue-router";
-import { adminRoutes, FwSignedOutPage, FwSignInFailedPage, FwUnavailablePage } from "@flowcatalyst/ui";
+import { adminRoutes, FwSignedOutPage, FwSignInFailedPage, FwUnavailablePage } from "@tarva/ui";
 import { adminPages } from "./admin/pages.ts";
 import { rememberViewer } from "./fake-server.ts";
 import { pages } from "./pages.ts";

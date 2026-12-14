@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/fw"
+	"tarva.logres.io/go/fw"
 )
 
 // memoryStore keeps values in this process only: for tests and throwaway use.

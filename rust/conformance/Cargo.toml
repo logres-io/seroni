@@ -1,5 +1,5 @@
 [package]
-name = "fw-conformance"
+name = "tarva-conformance"
 description = "Runs the shared conformance vectors (../../conformance) against the Rust implementation."
 version.workspace = true
 edition.workspace = true
@@ -11,36 +11,36 @@ publish = false
 serde_json = { workspace = true }
 
 [dev-dependencies]
-fw-core = { workspace = true }
-fw-db = { workspace = true }
-fw-locks = { workspace = true, features = ["postgres", "redis"] }
-fw-measure = { workspace = true }
-fw-http = { workspace = true, features = ["postgres"] }
-fw-ratelimit = { workspace = true, features = ["redis"] }
-fw-httpclient = { workspace = true, features = ["module"] }
-fw-secrets = { workspace = true }
-fw-client-settings = { workspace = true }
-fw-flags = { workspace = true, features = ["postgres", "redis"] }
-fw-partitions = { workspace = true }
-fw-auth = { workspace = true, features = ["postgres", "redis"] }
-fw-admin = { workspace = true }
-fw-flowcatalyst = { workspace = true, features = ["postgres", "longrun", "workflow", "mail", "client-lifecycle"] }
-fw-push = { workspace = true, features = ["postgres", "redis"] }
-fw-i18n = { workspace = true }
-fw-ui = { workspace = true, features = ["push"] }
-fw-trace = { workspace = true }
-fw-protect = { workspace = true }
-fw-mail = { workspace = true, features = ["postgres"] }
-fw-doclinks = { workspace = true, features = ["postgres"] }
-fw-metering = { workspace = true, features = ["postgres"] }
-fw-mcp = { workspace = true }
-fw-longrun = { workspace = true, features = ["postgres"] }
-fw-client-lifecycle = { workspace = true, features = ["postgres"] }
+tarva-core = { workspace = true }
+tarva-db = { workspace = true }
+tarva-locks = { workspace = true, features = ["postgres", "redis"] }
+tarva-measure = { workspace = true }
+tarva-http = { workspace = true, features = ["postgres"] }
+tarva-ratelimit = { workspace = true, features = ["redis"] }
+tarva-httpclient = { workspace = true, features = ["module"] }
+tarva-secrets = { workspace = true }
+tarva-client-settings = { workspace = true }
+tarva-flags = { workspace = true, features = ["postgres", "redis"] }
+tarva-partitions = { workspace = true }
+tarva-auth = { workspace = true, features = ["postgres", "redis"] }
+tarva-admin = { workspace = true }
+tarva-logres = { workspace = true, features = ["postgres", "longrun", "workflow", "mail", "client-lifecycle"] }
+tarva-push = { workspace = true, features = ["postgres", "redis"] }
+tarva-i18n = { workspace = true }
+tarva-ui = { workspace = true, features = ["push"] }
+tarva-trace = { workspace = true }
+tarva-protect = { workspace = true }
+tarva-mail = { workspace = true, features = ["postgres"] }
+tarva-doclinks = { workspace = true, features = ["postgres"] }
+tarva-metering = { workspace = true, features = ["postgres"] }
+tarva-mcp = { workspace = true }
+tarva-longrun = { workspace = true, features = ["postgres"] }
+tarva-client-lifecycle = { workspace = true, features = ["postgres"] }
 axum = { workspace = true }
 tokio-util = { workspace = true }
-fw-objectstore = { workspace = true }
-fw-test = { workspace = true }
-fw-usecase = { workspace = true }
+tarva-objectstore = { workspace = true }
+tarva-test = { workspace = true }
+tarva-usecase = { workspace = true }
 jiff = { workspace = true }
 hex = { workspace = true }
 http = { workspace = true }

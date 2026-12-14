@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/fwtest"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/fwtest"
 )
 
 var user = []string{"X-Client", "acme", "X-Principal", "prn_1", "X-Permissions", "test:order:view"}

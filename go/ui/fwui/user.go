@@ -5,8 +5,8 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/flowcatalyst/framework/go/auth"
-	"github.com/flowcatalyst/framework/go/ui/kit"
+	"tarva.logres.io/go/auth"
+	"tarva.logres.io/go/ui/kit"
 )
 
 // ShellUser is the signed-in user for the app shell, from the request's authentication (auth.Current):

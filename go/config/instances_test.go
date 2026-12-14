@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/flowcatalyst/framework/go/config"
+	"tarva.logres.io/go/config"
 )
 
 var (

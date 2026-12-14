@@ -1,5 +1,5 @@
 {
-  "$comment": "docs/go/ui.md section 3.1: the platform SPA's settings plus exactOptionalPropertyTypes and verbatimModuleSyntax. Every project extends this; a project may add settings, never relax one (exceptions are recorded in ui/README.md). This is the canonical file; it lives in @flowcatalyst/api-runtime because that package's generated-client project must extend it without a path out of the package. Applications extend @flowcatalyst/ui/tsconfig.base.json (which extends this); the workspace's ui/tsconfig.base.json does too.",
+  "$comment": "docs/go/ui.md section 3.1: the platform SPA's settings plus exactOptionalPropertyTypes and verbatimModuleSyntax. Every project extends this; a project may add settings, never relax one (exceptions are recorded in ui/README.md). This is the canonical file; it lives in @tarva/api-runtime because that package's generated-client project must extend it without a path out of the package. Applications extend @tarva/ui/tsconfig.base.json (which extends this); the workspace's ui/tsconfig.base.json does too.",
   "compilerOptions": {
     "target": "ES2023",
     "lib": [

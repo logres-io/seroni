@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // The framework's about page (FwAdminAbout) on the application's generated getAdminAbout.
-import { ApiRequestError, toServiceError } from "@flowcatalyst/api-runtime";
+import { ApiRequestError, toServiceError } from "@tarva/api-runtime";
 import FwAdminAbout from "../../partials/FwAdminAbout.vue";
 import type { AdminAboutView } from "../types.ts";
 import UAlert from "@nuxt/ui/components/Alert.vue";

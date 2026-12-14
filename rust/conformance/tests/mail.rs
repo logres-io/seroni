@@ -4,11 +4,11 @@
 //! control-character escapes).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use fw_conformance::json;
-use fw_core::config::Environment;
-use fw_core::{AppBuilder, AppName, ClientId, Context, CorrelationId, parse_instant};
-use fw_mail::{Address, Mail, MailModule, MailType, item};
 use serde_json::{Map, Value};
+use tarva_conformance::json;
+use tarva_core::config::Environment;
+use tarva_core::{AppBuilder, AppName, ClientId, Context, CorrelationId, parse_instant};
+use tarva_mail::{Address, Mail, MailModule, MailType, item};
 
 /// Expands every `{"repeat": s, "times": n}` object into `s.repeat(n)`, preserving the exact
 /// member insertion order of every other JSON object (`serde_json`'s `preserve_order` feature).
@@ -76,7 +76,7 @@ fn build_vector_mail(
     declared_type: &MailType,
     undeclared_type: &MailType,
     raw_msg: &Value,
-) -> Result<Mail, fw_mail::InvalidMessageError> {
+) -> Result<Mail, tarva_mail::InvalidMessageError> {
     let expanded = expand(raw_msg);
     let obj = expanded.as_object().unwrap();
 

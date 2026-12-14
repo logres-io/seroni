@@ -1,9 +1,9 @@
-module github.com/flowcatalyst/framework/go/mcp/interop
+module tarva.logres.io/go/mcp/interop
 
 go 1.27
 
 require (
-	github.com/flowcatalyst/framework/go v0.0.0
+	tarva.logres.io/go v0.0.0
 	github.com/modelcontextprotocol/go-sdk v1.8.0
 )
 
@@ -19,4 +19,4 @@ require (
 	golang.org/x/time v0.15.0 // indirect
 )
 
-replace github.com/flowcatalyst/framework/go => ../..
+replace tarva.logres.io/go => ../..

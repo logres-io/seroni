@@ -1726,7 +1726,7 @@
       "body" : {
         "error" : "VALIDATION"
       },
-      "messageJava" : "the X-FlowCatalyst-Client header must be {id}:{code}",
+      "messageJava" : "the X-Logres-Client header must be {id}:{code}",
       "handler" : null,
       "delivery" : null,
       "contextClient" : null
@@ -1746,7 +1746,7 @@
       "body" : {
         "error" : "VALIDATION"
       },
-      "messageJava" : "the X-FlowCatalyst-Client header must be {id}:{code}",
+      "messageJava" : "the X-Logres-Client header must be {id}:{code}",
       "handler" : null,
       "delivery" : null,
       "contextClient" : null
@@ -1766,7 +1766,7 @@
       "body" : {
         "error" : "VALIDATION"
       },
-      "messageJava" : "the X-FlowCatalyst-Client header must be {id}:{code}",
+      "messageJava" : "the X-Logres-Client header must be {id}:{code}",
       "handler" : null,
       "delivery" : null,
       "contextClient" : null
@@ -1786,7 +1786,7 @@
       "body" : {
         "error" : "VALIDATION"
       },
-      "messageJava" : "the X-FlowCatalyst-Client header must be {id}:{code}",
+      "messageJava" : "the X-Logres-Client header must be {id}:{code}",
       "handler" : null,
       "delivery" : null,
       "contextClient" : null
@@ -1806,7 +1806,7 @@
       "body" : {
         "error" : "VALIDATION"
       },
-      "messageJava" : "the X-FlowCatalyst-Client header must be {id}:{code}",
+      "messageJava" : "the X-Logres-Client header must be {id}:{code}",
       "handler" : null,
       "delivery" : null,
       "contextClient" : null
@@ -1863,7 +1863,7 @@
       "body" : {
         "error" : "VALIDATION"
       },
-      "messageJava" : "the X-FlowCatalyst-Client header must be {id}:{code}",
+      "messageJava" : "the X-Logres-Client header must be {id}:{code}",
       "handler" : null,
       "delivery" : null,
       "contextClient" : null
@@ -1883,7 +1883,7 @@
       "body" : {
         "error" : "CLIENT_MISMATCH"
       },
-      "messageJava" : "the X-FlowCatalyst-Client header and the envelope's clientCode name different clients",
+      "messageJava" : "the X-Logres-Client header and the envelope's clientCode name different clients",
       "handler" : null,
       "delivery" : null,
       "contextClient" : null
@@ -1937,7 +1937,7 @@
       "body" : {
         "error" : "VALIDATION"
       },
-      "messageJava" : "the X-FlowCatalyst-Client header must be {id}:{code}",
+      "messageJava" : "the X-Logres-Client header must be {id}:{code}",
       "handler" : null,
       "delivery" : null,
       "contextClient" : null

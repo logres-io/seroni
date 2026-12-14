@@ -18,9 +18,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/config"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/objectstore"
+	"tarva.logres.io/go/config"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/objectstore"
 )
 
 // A signing key for tests: the bytes 0 to 31. Not a secret of anything.

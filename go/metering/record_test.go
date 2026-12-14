@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/metering"
-	"github.com/flowcatalyst/framework/go/usecase"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/metering"
+	"tarva.logres.io/go/usecase"
 )
 
 // Record (contract section 3): one USAGE row of the outbox, written in the use case's transaction,

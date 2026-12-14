@@ -5,7 +5,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/fw"
+	"tarva.logres.io/go/fw"
 )
 
 // FieldReplayWindow is how long a proof's jti is remembered: the nonce window (two 5-minute

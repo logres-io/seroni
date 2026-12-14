@@ -3,7 +3,7 @@ package sqltext_test
 import (
 	"testing"
 
-	"github.com/flowcatalyst/framework/go/internal/sqltext"
+	"tarva.logres.io/go/internal/sqltext"
 )
 
 func TestNumber(t *testing.T) {

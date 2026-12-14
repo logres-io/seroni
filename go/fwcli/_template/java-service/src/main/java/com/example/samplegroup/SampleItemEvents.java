@@ -1,8 +1,8 @@
 package com.example.samplegroup;
 
-import io.flowcatalyst.framework.usecase.DomainEvent;
-import io.flowcatalyst.framework.usecase.EventMetadata;
-import io.flowcatalyst.framework.usecase.EventType;
+import io.logres.tarva.usecase.DomainEvent;
+import io.logres.tarva.usecase.EventMetadata;
+import io.logres.tarva.usecase.EventType;
 
 /** Domain events emitted by {@link SampleItemUseCases}. */
 public final class SampleItemEvents {

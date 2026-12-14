@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/auth"
-	"github.com/flowcatalyst/framework/go/ratelimit"
+	"tarva.logres.io/go/auth"
+	"tarva.logres.io/go/ratelimit"
 )
 
 type vectorCase struct {

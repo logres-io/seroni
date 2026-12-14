@@ -4,8 +4,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/httpfw"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/httpfw"
 )
 
 // SectionView is a section in the navigation (admin contract section 4.1).

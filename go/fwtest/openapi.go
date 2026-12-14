@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/flowcatalyst/framework/go/httpfw"
+	"tarva.logres.io/go/httpfw"
 )
 
 // OpenAPI builds the application's OpenAPI document from its declarations, as the openapi command

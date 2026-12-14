@@ -3,9 +3,9 @@ package units_test
 import (
 	"fmt"
 
-	"github.com/flowcatalyst/framework/go/decimal"
-	"github.com/flowcatalyst/framework/go/money"
-	"github.com/flowcatalyst/framework/go/units"
+	"tarva.logres.io/go/decimal"
+	"tarva.logres.io/go/money"
+	"tarva.logres.io/go/units"
 )
 
 func ExampleQuantity_To() {

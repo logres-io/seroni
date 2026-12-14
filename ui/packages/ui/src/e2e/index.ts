@@ -1,4 +1,4 @@
-// @flowcatalyst/ui/e2e: the browser end-to-end kit (docs/guide/e2e-kit.md). The TypeScript half of the
+// @tarva/ui/e2e: the browser end-to-end kit (docs/guide/e2e-kit.md). The TypeScript half of the
 // pair whose Java half is `E2eLauncher` in framework-auth's test-jar. Import it from Playwright
 // configurations and specs only; it needs the peer dependencies @playwright/test and @axe-core/playwright.
 export { axeViolations, WCAG_TAGS } from "./axe.ts";

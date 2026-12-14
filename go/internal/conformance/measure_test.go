@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/decimal"
-	"github.com/flowcatalyst/framework/go/internal/conformance"
-	"github.com/flowcatalyst/framework/go/money"
-	"github.com/flowcatalyst/framework/go/units"
+	"tarva.logres.io/go/decimal"
+	"tarva.logres.io/go/internal/conformance"
+	"tarva.logres.io/go/money"
+	"tarva.logres.io/go/units"
 )
 
 // The measure vectors (conformance/measure/*.json, written by Java's MeasureConformanceTest): every case

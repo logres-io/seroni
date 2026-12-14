@@ -16,13 +16,13 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/auth"
-	"github.com/flowcatalyst/framework/go/auth/authtest"
-	"github.com/flowcatalyst/framework/go/database"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/httpfw"
-	"github.com/flowcatalyst/framework/go/internal/pgembed"
-	"github.com/flowcatalyst/framework/go/ratelimit"
+	"tarva.logres.io/go/auth"
+	"tarva.logres.io/go/auth/authtest"
+	"tarva.logres.io/go/database"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/httpfw"
+	"tarva.logres.io/go/internal/pgembed"
+	"tarva.logres.io/go/ratelimit"
 )
 
 // The browser end-to-end launcher: `orders-demo e2e <app-port> <control-port> [<public-origin>]`.

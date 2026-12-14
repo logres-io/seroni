@@ -18,9 +18,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
-	"github.com/flowcatalyst/framework/go/database"
-	"github.com/flowcatalyst/framework/go/flags"
-	"github.com/flowcatalyst/framework/go/fw"
+	"tarva.logres.io/go/database"
+	"tarva.logres.io/go/flags"
+	"tarva.logres.io/go/fw"
 )
 
 // ModuleID is the migration-set id shared with framework-flags-database (Java).

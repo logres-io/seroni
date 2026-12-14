@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/flowcatalyst/framework/go/database"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/usecase"
+	"tarva.logres.io/go/database"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/usecase"
 )
 
 // usecase.ItemStep (write-path contract section 7, amendment 2026-12-04): a row of outbox_messages

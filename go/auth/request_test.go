@@ -4,8 +4,8 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/flowcatalyst/framework/go/auth"
-	"github.com/flowcatalyst/framework/go/fw"
+	"tarva.logres.io/go/auth"
+	"tarva.logres.io/go/fw"
 )
 
 func clerkApp(t *testing.T, c config) (*app, *browser) {

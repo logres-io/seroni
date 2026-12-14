@@ -16,13 +16,13 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/flowcatalyst/framework/go/database"
-	"github.com/flowcatalyst/framework/go/doclinks"
-	"github.com/flowcatalyst/framework/go/doclinks/doclinkstest"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/mail"
-	"github.com/flowcatalyst/framework/go/mail/mailtest"
-	"github.com/flowcatalyst/framework/go/usecase"
+	"tarva.logres.io/go/database"
+	"tarva.logres.io/go/doclinks"
+	"tarva.logres.io/go/doclinks/doclinkstest"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/mail"
+	"tarva.logres.io/go/mail/mailtest"
+	"tarva.logres.io/go/usecase"
 )
 
 const invoiceKey = "clients/acme/invoices/inv-1.pdf"

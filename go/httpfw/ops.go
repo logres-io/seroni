@@ -15,10 +15,10 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/httpfw/openapi"
-	"github.com/flowcatalyst/framework/go/httpfw/validate"
-	"github.com/flowcatalyst/framework/go/internal/javafmt"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/httpfw/openapi"
+	"tarva.logres.io/go/httpfw/validate"
+	"tarva.logres.io/go/internal/javafmt"
 )
 
 // NoBody is the body type of an operation without a request body and the response type of one

@@ -5,10 +5,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/fwtest"
-	"github.com/flowcatalyst/framework/go/internal/conformance"
-	"github.com/flowcatalyst/framework/go/metrics"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/fwtest"
+	"tarva.logres.io/go/internal/conformance"
+	"tarva.logres.io/go/metrics"
 )
 
 // conformance/outbox/outbox-usage.json is the platform's Go SDK's pinned USAGE rows, copied as

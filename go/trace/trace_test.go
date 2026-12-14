@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/trace"
+	"tarva.logres.io/go/trace"
 )
 
 // Spans, local parts and the keep rule (tracing contract sections 1, 6 and 7).

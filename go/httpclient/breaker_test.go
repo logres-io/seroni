@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/httpclient"
+	"tarva.logres.io/go/httpclient"
 )
 
 // tripAfter is the default policy with a breaker that judges a single attempt, so one failure

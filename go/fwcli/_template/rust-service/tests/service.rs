@@ -6,22 +6,22 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use fw_admin::{AdminRegistry, AdminRuntime, register_config_section};
-use fw_core::config::Environment;
-use fw_core::health::Health;
-use fw_core::{
-    AppBuilder, AppName, ApplicationCode, Boot, ClientId, Clock, Context, FixedClock, Ids,
-    Permission, PrincipalId, ServiceError,
-};
-use fw_flowcatalyst::{
-    CatalogConfig, Category, JobTargetConfig, Outcome, PlatformClient, PlatformConfig, SyncMode,
-    TestDelivery, deliver_to, sync,
-};
-use fw_http::{DispatcherConfig, Request, Router, TestClient};
-use fw_usecase::{DomainEvent, ErrorKind, Events, UseCase};
 use http::{HeaderValue, Method};
 use jiff::Timestamp;
 use serde_json::{Value, json};
+use tarva_admin::{AdminRegistry, AdminRuntime, register_config_section};
+use tarva_core::config::Environment;
+use tarva_core::health::Health;
+use tarva_core::{
+    AppBuilder, AppName, ApplicationCode, Boot, ClientId, Clock, Context, FixedClock, Ids,
+    Permission, PrincipalId, ServiceError,
+};
+use tarva_http::{DispatcherConfig, Request, Router, TestClient};
+use tarva_logres::{
+    CatalogConfig, Category, JobTargetConfig, Outcome, PlatformClient, PlatformConfig, SyncMode,
+    TestDelivery, deliver_to, sync,
+};
+use tarva_usecase::{DomainEvent, ErrorKind, Events, UseCase};
 
 use sample_app::app::{
     APPLICATION_CODE, RECEIVERS_PATH, build, build_views, declare, definitions, openapi_json,
@@ -55,7 +55,7 @@ fn build_test_client() -> TestClient {
             .map(str::to_owned);
         Box::pin(async move {
             let Some(raw_perms) = auth_hdr else {
-                return Err(fw_http::HttpError::unauthenticated("sign in required"));
+                return Err(tarva_http::HttpError::unauthenticated("sign in required"));
             };
             let perms: Vec<Permission> = raw_perms
                 .split(',')
@@ -224,7 +224,7 @@ async fn definitions_are_declared_and_a_dry_run_sync_reports_them() {
 
     // The sign-in maps a person's platform roles to the same permissions.
     let mapper = permission_mapper(&catalog);
-    let editor = fw_auth::Principal {
+    let editor = tarva_auth::Principal {
         roles: vec![format!("{APPLICATION_CODE}:editor")],
         ..test_principal()
     };
@@ -232,7 +232,7 @@ async fn definitions_are_declared_and_a_dry_run_sync_reports_them() {
         mapper(&editor),
         [domain::MANAGE_PERMISSION, domain::READ_PERMISSION]
     );
-    let admin = fw_auth::Principal {
+    let admin = tarva_auth::Principal {
         roles: vec![format!("{APPLICATION_CODE}:admin")],
         ..test_principal()
     };
@@ -333,10 +333,10 @@ async fn http_health_auth_validation_admin_and_ui_routes() {
     );
 }
 
-fn test_principal() -> fw_auth::Principal {
-    fw_auth::Principal {
+fn test_principal() -> tarva_auth::Principal {
+    tarva_auth::Principal {
         id: "user-1".to_owned(),
-        kind: fw_core::PrincipalKind::User,
+        kind: tarva_core::PrincipalKind::User,
         name: String::new(),
         email: String::new(),
         tier: String::new(),
@@ -389,7 +389,7 @@ async fn start_token_endpoint() -> String {
     format!("http://{address}")
 }
 
-async fn outbox_count(db: &fw_db::Db, kind: &str) -> i64 {
+async fn outbox_count(db: &tarva_db::Db, kind: &str) -> i64 {
     let row: (i64,) = sqlx::query_as("SELECT count(*) FROM outbox_messages WHERE type = $1")
         .bind(kind)
         .fetch_one(db.pool())
@@ -404,7 +404,7 @@ async fn outbox_count(db: &fw_db::Db, kind: &str) -> i64 {
 /// sample item once; a delivery for a closed sample item changes nothing.
 #[tokio::test]
 async fn postgres_end_to_end_use_cases_outbox_and_review_timer() {
-    let db = fw_test::postgres()
+    let db = tarva_test::postgres()
         .await
         .unwrap()
         .fresh_database()
@@ -481,7 +481,10 @@ async fn postgres_end_to_end_use_cases_outbox_and_review_timer() {
             .dispatch_target(domain::REVIEW_ENDPOINT)
             .unwrap()
     );
-    assert_eq!(job["scheduledFor"], fw_core::instant_text(opened.review_at));
+    assert_eq!(
+        job["scheduledFor"],
+        tarva_core::instant_text(opened.review_at)
+    );
 
     // A person may not flag a sample item: the use case admits only the service principal.
     let refused = services

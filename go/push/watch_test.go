@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/fwtest"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/fwtest"
 )
 
 // A push committed right after the watch said it is open is delivered, on every driver; one

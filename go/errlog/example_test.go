@@ -7,7 +7,7 @@ import (
 	"log/slog"
 	"os"
 
-	"github.com/flowcatalyst/framework/go/errlog"
+	"tarva.logres.io/go/errlog"
 )
 
 // withoutTime drops the time, so the example's output is fixed.

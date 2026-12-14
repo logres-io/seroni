@@ -5,17 +5,17 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use fw_conformance::json;
-use fw_core::metrics::Metrics;
-use fw_core::{AppBuilder, AppName, Boot, ClientId, Context, FixedClock};
-use fw_locks::MemoryLockStore;
-use fw_protect::{
+use jiff::Timestamp;
+use serde::Deserialize;
+use tarva_conformance::json;
+use tarva_core::metrics::Metrics;
+use tarva_core::{AppBuilder, AppName, Boot, ClientId, Context, FixedClock};
+use tarva_locks::MemoryLockStore;
+use tarva_protect::{
     DEFAULT_KEY_NAME, OpenOutcome, ParsedSecret, ProtectError, ProtectModule, ProtectedField,
     ProtectedValue, Protector, parse_secret,
 };
-use fw_secrets::{MemorySecretStore, MemoryStoreFactory, SecretsModule, SecretsResolver};
-use jiff::Timestamp;
-use serde::Deserialize;
+use tarva_secrets::{MemorySecretStore, MemoryStoreFactory, SecretsModule, SecretsResolver};
 
 #[derive(Deserialize)]
 struct SealVectors {

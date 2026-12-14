@@ -12,10 +12,10 @@ import (
 
 	"github.com/a-h/templ"
 
-	"github.com/flowcatalyst/framework/go/ui/ds"
-	"github.com/flowcatalyst/framework/go/ui/i18n"
-	"github.com/flowcatalyst/framework/go/ui/kit"
-	"github.com/flowcatalyst/framework/go/ui/views"
+	"tarva.logres.io/go/ui/ds"
+	"tarva.logres.io/go/ui/i18n"
+	"tarva.logres.io/go/ui/kit"
+	"tarva.logres.io/go/ui/views"
 )
 
 // The drawer every list page has, and the signal that holds the selected record.

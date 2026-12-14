@@ -17,8 +17,8 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/metrics"
-	"github.com/flowcatalyst/framework/go/trace"
+	"tarva.logres.io/go/metrics"
+	"tarva.logres.io/go/trace"
 )
 
 // Clock gives the wall time; fw.Clock satisfies it.

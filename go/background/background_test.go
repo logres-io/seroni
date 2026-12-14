@@ -12,8 +12,8 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/background"
-	"github.com/flowcatalyst/framework/go/metrics"
+	"tarva.logres.io/go/background"
+	"tarva.logres.io/go/metrics"
 )
 
 // bubbleClock reads time.Now, which inside a synctest bubble is the fake clock.

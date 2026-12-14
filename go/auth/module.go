@@ -13,11 +13,11 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/config"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/httpfw"
-	"github.com/flowcatalyst/framework/go/httpfw/sessionapi"
-	"github.com/flowcatalyst/framework/go/ratelimit"
+	"tarva.logres.io/go/config"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/httpfw"
+	"tarva.logres.io/go/httpfw/sessionapi"
+	"tarva.logres.io/go/ratelimit"
 )
 
 // ModuleID is the auth module's id; it claims the configuration component "auth".

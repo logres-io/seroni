@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/flowcatalyst/framework/go/httpfw"
+	"tarva.logres.io/go/httpfw"
 )
 
 // reportedFailure is a 5xx ServiceError that says its maker already logged it, as the use-case

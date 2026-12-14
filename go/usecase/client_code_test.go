@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/event"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/usecase"
+	"tarva.logres.io/go/event"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/usecase"
 )
 
 // The payloads' clientCode (write-path contract section 7, amended 2026-11-18): an event and an

@@ -1,7 +1,7 @@
 package com.example.samplegroup;
 
-import io.flowcatalyst.framework.context.ClientId;
-import io.flowcatalyst.framework.usecase.Aggregate;
+import io.logres.tarva.context.ClientId;
+import io.logres.tarva.usecase.Aggregate;
 import java.time.Instant;
 
 /**

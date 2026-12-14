@@ -5,10 +5,10 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::time::Duration;
 
-use fw_conformance::json;
-use fw_core::config::{Config, ConfigEnum, Environment, Key, Setting, SettingType, env_name};
-use fw_core::{AppBuilder, AppName, Declarations, Module, ModuleId, Secret};
 use serde_json::{Value, json};
+use tarva_conformance::json;
+use tarva_core::config::{Config, ConfigEnum, Environment, Key, Setting, SettingType, env_name};
+use tarva_core::{AppBuilder, AppName, Declarations, Module, ModuleId, Secret};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Mode {

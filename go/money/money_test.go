@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/decimal"
-	"github.com/flowcatalyst/framework/go/money"
+	"tarva.logres.io/go/decimal"
+	"tarva.logres.io/go/money"
 )
 
 func code(err error) string {

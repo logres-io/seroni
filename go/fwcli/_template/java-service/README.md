@@ -1,15 +1,15 @@
 # Sample Title
 
 Sample Title is the application `sample-app` on the FlowCatalyst platform: a Java 25 service on
-the FlowCatalyst framework (`framework-app-parent`), made by `fw new --lang java`. How the
-framework works is on the docs site, <https://docs.flowcatalyst.tech/framework/>; this file says
+the FlowCatalyst framework (`tarva-app-parent`), made by `fw new --lang java`. How the
+framework works is on the docs site, <https://docs.logres.io/framework/>; this file says
 only what is particular to this service. The rules for working in it, for people and coding
 agents, are in `AGENTS.md`.
 
 ## Prerequisites
 
 - JDK 25 (`./mvnw` uses `.mvn/jvm.config` for Error Prone and NullAway).
-- Maven credentials for GitHub Packages (`https://maven.pkg.github.com/flowcatalyst/framework`) in
+- Maven credentials for GitHub Packages (`https://maven.pkg.github.com/logres-io/tarva`) in
   `~/.m2/settings.xml` under server id `github`.
 - `fcdev` for running against a local FlowCatalyst platform.
 
@@ -56,9 +56,9 @@ creates the application `sample-app`, its service account and its login client (
 with `{public base URL}/auth/callback`), and the deployment sets the values they give as
 environment variables with `FLOWCATALYST_ENABLED=true`, `FLOWCATALYST_BASE_URL` and
 `FLOWCATALYST_SUBSCRIPTION_TARGET_BASE_URL`. Every deploy runs `sync`. What to ask for:
-[what the platform needs before the first sync](https://docs.flowcatalyst.tech/framework/flowcatalyst/module/#what-the-platform-needs-before-the-first-sync).
+[what the platform needs before the first sync](https://docs.logres.io/framework/flowcatalyst/module/#what-the-platform-needs-before-the-first-sync).
 
-More on the docs site: [configuration](https://docs.flowcatalyst.tech/framework/core/config/),
-[sessions and login](https://docs.flowcatalyst.tech/framework/web/sessions-and-login/),
-[testing](https://docs.flowcatalyst.tech/framework/testing/testing/),
-[coding agents and the skills](https://docs.flowcatalyst.tech/framework/coding-agents/).
+More on the docs site: [configuration](https://docs.logres.io/framework/core/config/),
+[sessions and login](https://docs.logres.io/framework/web/sessions-and-login/),
+[testing](https://docs.logres.io/framework/testing/testing/),
+[coding agents and the skills](https://docs.logres.io/framework/coding-agents/).

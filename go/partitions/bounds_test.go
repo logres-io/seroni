@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/internal/conformance"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/internal/conformance"
 )
 
 const boundsVector = "partitions/bounds.json"

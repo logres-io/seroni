@@ -113,12 +113,6 @@ importers:
 
   apps/gallery:
     dependencies:
-      '@flowcatalyst/api-runtime':
-        specifier: workspace:*
-        version: link:../../packages/api-runtime
-      '@flowcatalyst/ui':
-        specifier: workspace:*
-        version: link:../../packages/ui
       '@fontsource-variable/geist':
         specifier: 5.3.0
         version: 5.3.0
@@ -143,6 +137,12 @@ importers:
       '@tanstack/vue-table':
         specifier: 'catalog:'
         version: 8.21.3(vue@3.5.43(@typescript/typescript6@6.0.2))
+      '@tarva/api-runtime':
+        specifier: workspace:*
+        version: link:../../packages/api-runtime
+      '@tarva/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
       '@vueuse/core':
         specifier: 'catalog:'
         version: 14.4.0(vue@3.5.43(@typescript/typescript6@6.0.2))
@@ -192,12 +192,6 @@ importers:
 
   apps/orders:
     dependencies:
-      '@flowcatalyst/api-runtime':
-        specifier: link:../../packages/api-runtime
-        version: link:../../packages/api-runtime
-      '@flowcatalyst/ui':
-        specifier: link:../../packages/ui
-        version: link:../../packages/ui
       '@fontsource-variable/ibm-plex-sans':
         specifier: 'catalog:'
         version: 5.3.0
@@ -210,6 +204,12 @@ importers:
       '@nuxt/ui':
         specifier: 'catalog:'
         version: 4.11.3(5381d10818b58c56bd228d2558632d50)
+      '@tarva/api-runtime':
+        specifier: link:../../packages/api-runtime
+        version: link:../../packages/api-runtime
+      '@tarva/ui':
+        specifier: link:../../packages/ui
+        version: link:../../packages/ui
       '@vueuse/core':
         specifier: 'catalog:'
         version: 14.4.0(vue@3.5.43(@typescript/typescript6@6.0.2))
@@ -259,12 +259,6 @@ importers:
 
   apps/tickets:
     dependencies:
-      '@flowcatalyst/api-runtime':
-        specifier: link:../../packages/api-runtime
-        version: link:../../packages/api-runtime
-      '@flowcatalyst/ui':
-        specifier: link:../../packages/ui
-        version: link:../../packages/ui
       '@fontsource-variable/ibm-plex-sans':
         specifier: 'catalog:'
         version: 5.3.0
@@ -277,6 +271,12 @@ importers:
       '@nuxt/ui':
         specifier: 'catalog:'
         version: 4.11.3(5381d10818b58c56bd228d2558632d50)
+      '@tarva/api-runtime':
+        specifier: link:../../packages/api-runtime
+        version: link:../../packages/api-runtime
+      '@tarva/ui':
+        specifier: link:../../packages/ui
+        version: link:../../packages/ui
       '@vueuse/core':
         specifier: 'catalog:'
         version: 14.4.0(vue@3.5.43(@typescript/typescript6@6.0.2))
@@ -371,10 +371,10 @@ importers:
 
   packages/ui:
     dependencies:
-      '@flowcatalyst/api-runtime':
+      '@tarva/api-runtime':
         specifier: workspace:*
         version: link:../api-runtime
-      '@flowcatalyst/push':
+      '@tarva/push':
         specifier: workspace:*
         version: link:../push
     devDependencies:
@@ -445,12 +445,12 @@ importers:
         specifier: 'catalog:'
         version: 4.6.5
     devDependencies:
-      '@flowcatalyst/api-runtime':
-        specifier: workspace:*
-        version: link:../../packages/api-runtime
       '@hey-api/openapi-ts':
         specifier: 'catalog:'
         version: 0.99.0(@typescript/typescript6@6.0.2)
+      '@tarva/api-runtime':
+        specifier: workspace:*
+        version: link:../../packages/api-runtime
       '@types/node':
         specifier: 'catalog:'
         version: 24.19.1
@@ -466,7 +466,7 @@ importers:
 
   samples/push-live-list:
     dependencies:
-      '@flowcatalyst/ui':
+      '@tarva/ui':
         specifier: link:../../packages/ui
         version: link:../../packages/ui
       vue:

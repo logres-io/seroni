@@ -6,7 +6,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/flowcatalyst/framework/go/database"
+	"tarva.logres.io/go/database"
 )
 
 // Statement is a built SQL statement: go-jet's statements satisfy it. Sql returns the text with

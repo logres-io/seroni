@@ -5,8 +5,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/httpfw"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/httpfw"
 )
 
 // Declared is the admin registry of one application, from [Declare]. Packages register their

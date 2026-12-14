@@ -4,7 +4,7 @@
 # Usage: scripts/check-ui-kit-copy.sh        (or: make -C go ui-copy-check)
 #
 # In a temporary module example.org/ownlook (removed at the end) it
-#   1. requires github.com/flowcatalyst/framework/go/ui with a replace to this checkout's go/ui, and
+#   1. requires tarva.logres.io/go/ui with a replace to this checkout's go/ui, and
 #      takes go/ui's requirements and go.sum as they are, so a warm module cache is enough (the check
 #      runs offline; CI has network);
 #   2. copies every non-test .go file of go/ui/kit (the generated _templ.go files included) to kit/,
@@ -19,7 +19,7 @@ set -euo pipefail
 
 repo_root="$(cd "$(dirname "$0")/.." && pwd)"
 ui="$repo_root/go/ui"
-module="github.com/flowcatalyst/framework/go/ui"
+module="tarva.logres.io/go/ui"
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
@@ -65,10 +65,10 @@ import (
 
 	"github.com/a-h/templ"
 
-	"github.com/flowcatalyst/framework/go/ui/assets"
-	"github.com/flowcatalyst/framework/go/ui/ds"
-	"github.com/flowcatalyst/framework/go/ui/look"
-	"github.com/flowcatalyst/framework/go/ui/views"
+	"tarva.logres.io/go/ui/assets"
+	"tarva.logres.io/go/ui/ds"
+	"tarva.logres.io/go/ui/look"
+	"tarva.logres.io/go/ui/views"
 
 	ownkit "example.org/ownlook/kit"
 )

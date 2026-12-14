@@ -1,5 +1,5 @@
 {
-  "name": "@flowcatalyst/gallery",
+  "name": "@tarva/gallery",
   "version": "0.0.0",
   "private": true,
   "license": "Apache-2.0",
@@ -16,8 +16,8 @@
     "screenshots:fonts": "vite build --mode fonts && playwright test --config playwright.fonts.config.ts"
   },
   "dependencies": {
-    "@flowcatalyst/api-runtime": "workspace:*",
-    "@flowcatalyst/ui": "workspace:*",
+    "@tarva/api-runtime": "workspace:*",
+    "@tarva/ui": "workspace:*",
     "@fontsource-variable/geist": "5.3.0",
     "@fontsource-variable/ibm-plex-sans": "catalog:",
     "@fontsource-variable/inter": "catalog:",

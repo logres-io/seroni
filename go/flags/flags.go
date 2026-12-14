@@ -10,8 +10,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/metrics"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/metrics"
 )
 
 // Default refresh and staleness timings.

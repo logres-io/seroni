@@ -3,7 +3,7 @@
 // useListState, keyset paging from useCursorPagination, the record drawer as a child route, a create
 // form in FwFormDialog validated by the generated zPlaceOrderBody. The calls go to the gallery's fake
 // server (src/fake-server.ts) through the configured client.
-import { ApiRequestError, toServiceError, type ServiceError } from "@flowcatalyst/api-runtime";
+import { ApiRequestError, toServiceError, type ServiceError } from "@tarva/api-runtime";
 import {
   choiceFilter,
   FwCursorPager,
@@ -14,7 +14,7 @@ import {
   useCursorPagination,
   useListState,
   type FwListColumn,
-} from "@flowcatalyst/ui";
+} from "@tarva/ui";
 import UButton from "@nuxt/ui/components/Button.vue";
 import UFormField from "@nuxt/ui/components/FormField.vue";
 import UInput from "@nuxt/ui/components/Input.vue";

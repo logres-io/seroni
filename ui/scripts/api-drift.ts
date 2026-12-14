@@ -1,4 +1,4 @@
-// The drift check lives in @flowcatalyst/api-runtime (bin `fc-api-drift`, packages/api-runtime/bin/api-drift.mjs):
+// The drift check lives in @tarva/api-runtime (bin `fc-api-drift`, packages/api-runtime/bin/api-drift.mjs):
 // an application outside this repository runs it from its dependency, with or without git. This path
 // stays for the workspace's own `drift` scripts.
 //

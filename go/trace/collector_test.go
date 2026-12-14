@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/trace"
+	"tarva.logres.io/go/trace"
 )
 
 // TestExportToARealCollector sends one small trace to the OTLP endpoint named by

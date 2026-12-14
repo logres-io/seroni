@@ -9,8 +9,8 @@ import (
 	"time"
 	"unicode/utf16"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/internal/javafmt"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/internal/javafmt"
 )
 
 // loginLifetime is how long a login record lives (the platform's code lifetime).

@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/id"
-	"github.com/flowcatalyst/framework/go/usecase/usecasetest"
+	"tarva.logres.io/go/id"
+	"tarva.logres.io/go/usecase/usecasetest"
 
 	"example.com/sample/service/sampleitem"
 )

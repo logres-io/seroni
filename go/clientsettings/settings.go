@@ -9,8 +9,8 @@ import (
 	"math"
 	"strconv"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/usecase"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/usecase"
 )
 
 // ErrDecode is wrapped by the error [Get] returns when a stored value does not decode as the

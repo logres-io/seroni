@@ -6,10 +6,10 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/background"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/internal/jobrows"
-	"github.com/flowcatalyst/framework/go/trace"
+	"tarva.logres.io/go/background"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/internal/jobrows"
+	"tarva.logres.io/go/trace"
 )
 
 // Local driver constants ([WithLocalDelivery], docs/contracts/workflows.md section 7).

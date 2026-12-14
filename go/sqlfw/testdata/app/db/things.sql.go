@@ -8,7 +8,7 @@ package db
 import (
 	"context"
 
-	"github.com/flowcatalyst/framework/go/sqlfw/testdata/app/types"
+	"tarva.logres.io/go/sqlfw/testdata/app/types"
 )
 
 const getThing = `-- name: GetThing :one

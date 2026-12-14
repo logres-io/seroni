@@ -19,8 +19,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/database"
-	"github.com/flowcatalyst/framework/go/metering"
+	"tarva.logres.io/go/database"
+	"tarva.logres.io/go/metering"
 )
 
 // Platform stands in for the platform's check. Every check is allowed with no quota unless the test

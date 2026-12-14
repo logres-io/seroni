@@ -6,10 +6,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/metering"
-	"github.com/flowcatalyst/framework/go/metering/meteringtest"
-	"github.com/flowcatalyst/framework/go/usecase"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/metering"
+	"tarva.logres.io/go/metering/meteringtest"
+	"tarva.logres.io/go/usecase"
 )
 
 // Start-up problems (contract section 8), reported together.

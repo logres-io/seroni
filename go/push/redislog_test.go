@@ -9,8 +9,8 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
-	"github.com/flowcatalyst/framework/go/fwtest"
-	"github.com/flowcatalyst/framework/go/redisfw"
+	"tarva.logres.io/go/fwtest"
+	"tarva.logres.io/go/redisfw"
 )
 
 // The tests of A2 only; the contract tests that every driver passes are table-driven over

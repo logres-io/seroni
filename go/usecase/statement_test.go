@@ -5,10 +5,10 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/flowcatalyst/framework/go/database"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/usecase"
-	"github.com/flowcatalyst/framework/go/usecase/usecasetest"
+	"tarva.logres.io/go/database"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/usecase"
+	"tarva.logres.io/go/usecase/usecasetest"
 )
 
 // usecase.Statement (write-path contract section 7, amendment 2026-12-04): a framework module's

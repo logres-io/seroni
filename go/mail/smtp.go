@@ -19,7 +19,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/trace"
+	"tarva.logres.io/go/trace"
 )
 
 type smtpConfig struct {

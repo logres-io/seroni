@@ -16,8 +16,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/database"
-	"github.com/flowcatalyst/framework/go/doclinks"
+	"tarva.logres.io/go/database"
+	"tarva.logres.io/go/doclinks"
 )
 
 // Record is a committed row of fw_document_links. There is no secret: none is stored.

@@ -16,12 +16,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/admin"
-	"github.com/flowcatalyst/framework/go/flags"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/httpfw"
-	"github.com/flowcatalyst/framework/go/httpfw/openapi"
-	"github.com/flowcatalyst/framework/go/httpfw/validate"
+	"tarva.logres.io/go/admin"
+	"tarva.logres.io/go/flags"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/httpfw"
+	"tarva.logres.io/go/httpfw/openapi"
+	"tarva.logres.io/go/httpfw/validate"
 )
 
 // SectionID is the id of the section; its path is /admin/flags.

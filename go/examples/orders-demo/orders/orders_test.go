@@ -8,14 +8,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/database"
-	"github.com/flowcatalyst/framework/go/examples/orders-demo/domain"
-	"github.com/flowcatalyst/framework/go/examples/orders-demo/orders"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/fwtest"
-	"github.com/flowcatalyst/framework/go/id"
-	"github.com/flowcatalyst/framework/go/usecase"
-	"github.com/flowcatalyst/framework/go/usecase/usecasetest"
+	"tarva.logres.io/go/database"
+	"tarva.logres.io/go/examples/orders-demo/domain"
+	"tarva.logres.io/go/examples/orders-demo/orders"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/fwtest"
+	"tarva.logres.io/go/id"
+	"tarva.logres.io/go/usecase"
+	"tarva.logres.io/go/usecase/usecasetest"
 )
 
 func TestMain(m *testing.M) {

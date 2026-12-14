@@ -5,9 +5,9 @@ import (
 	"errors"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/errlog"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/longrun"
+	"tarva.logres.io/go/errlog"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/longrun"
 )
 
 // Reconciled is what one pass of the reconcile did.

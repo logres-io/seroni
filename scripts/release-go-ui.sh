@@ -4,11 +4,11 @@
 # Usage: scripts/release-go-ui.sh <patch|minor|major|X.Y.Z[-suffix]>
 #        (or: make -C go release-go-ui BUMP=...)
 #
-# A Go module is versioned by its tag alone: github.com/flowcatalyst/framework/go/ui
+# A Go module is versioned by its tag alone: tarva.logres.io/go/ui
 # at vX.Y.Z is the tag go/ui/vX.Y.Z of this repository (the tag prefix is the module's
 # directory). There is no VERSION file; the bump base is the highest plain go/ui/vX.Y.Z
 # tag. On confirm this tags HEAD and pushes main and the tag; consumers (the platform)
-# then `go get github.com/flowcatalyst/framework/go/ui@vX.Y.Z`.
+# then `go get tarva.logres.io/go/ui@vX.Y.Z`.
 #
 # Refused when: the tree is dirty, HEAD is not main, main is behind origin/main, go.mod
 # declares another module path or has a replace directive (consumers ignore replace, so
@@ -24,7 +24,7 @@ bump="${1:-}"
 repo_root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$repo_root"
 
-module="github.com/flowcatalyst/framework/go/ui"
+module="tarva.logres.io/go/ui"
 prefix="go/ui"
 gomod="go/ui/go.mod"
 
@@ -55,7 +55,7 @@ if grep -Eq '^[[:space:]]*replace([[:space:]]|\()' "$gomod"; then
 	echo "✗ $gomod has a replace directive; a consumer ignores it, so the published module would not build." >&2
 	exit 1
 fi
-if grep -Eq 'github\.com/flowcatalyst/framework/go([[:space:]]|/)' <(grep -v '^module' "$gomod"); then
+if grep -Eq 'tarva\.logres\.io/go([[:space:]]|/)' <(grep -v '^module' "$gomod"); then
 	echo "✗ $gomod requires a framework module; go/ui must stand alone (fwui is its own module)." >&2
 	exit 1
 fi

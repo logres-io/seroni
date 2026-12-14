@@ -17,16 +17,16 @@ import (
 
 	"github.com/a-h/templ"
 
-	"github.com/flowcatalyst/framework/go/admin"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/httpfw"
-	"github.com/flowcatalyst/framework/go/httpfw/openapi"
-	"github.com/flowcatalyst/framework/go/httpfw/validate"
-	"github.com/flowcatalyst/framework/go/ui/fwui"
-	"github.com/flowcatalyst/framework/go/ui/fwui/adminui"
-	"github.com/flowcatalyst/framework/go/ui/i18n"
-	"github.com/flowcatalyst/framework/go/ui/kit"
-	"github.com/flowcatalyst/framework/go/ui/views"
+	"tarva.logres.io/go/admin"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/httpfw"
+	"tarva.logres.io/go/httpfw/openapi"
+	"tarva.logres.io/go/httpfw/validate"
+	"tarva.logres.io/go/ui/fwui"
+	"tarva.logres.io/go/ui/fwui/adminui"
+	"tarva.logres.io/go/ui/i18n"
+	"tarva.logres.io/go/ui/kit"
+	"tarva.logres.io/go/ui/views"
 )
 
 // ---- stand-in sections: the platform sections' operations, ids, paths and permissions, over canned wire --

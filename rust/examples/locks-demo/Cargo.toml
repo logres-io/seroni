@@ -8,15 +8,15 @@ license.workspace = true
 publish = false
 
 [dependencies]
-fw-core = { workspace = true }
-fw-db = { workspace = true }
-fw-locks = { workspace = true, features = ["postgres", "redis"] }
-fw-redis = { workspace = true }
+tarva-core = { workspace = true }
+tarva-db = { workspace = true }
+tarva-locks = { workspace = true, features = ["postgres", "redis"] }
+tarva-redis = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
 tracing-subscriber = { workspace = true }
 
 [dev-dependencies]
-fw-test = { workspace = true }
+tarva-test = { workspace = true }
 
 [lints]
 workspace = true

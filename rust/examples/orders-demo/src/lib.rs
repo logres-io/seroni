@@ -3,7 +3,7 @@
 //! describes: one type per order state, commands parsed at the edge, checked SQL, `Fresh` and
 //! `Loaded`.
 //!
-//! [`docs/rust/orders-showcase.md`]: https://github.com/flowcatalyst/framework/blob/main/docs/rust/orders-showcase.md
+//! [`docs/rust/orders-showcase.md`]: https://github.com/logres-io/tarva/blob/main/docs/rust/orders-showcase.md
 
 pub mod api;
 pub mod domain;
@@ -11,11 +11,11 @@ pub mod events;
 pub mod repository;
 pub mod usecases;
 
-use fw_core::{
+use tarva_core::{
     AppBuilder, Boot, Declarations, MigrationFile, MigrationSet, Module, ModuleId, StartupError,
 };
-use fw_db::{DatabaseDeclared, DatabaseModule, Databases};
-use fw_usecase::{Events, OutboxModule, UseCases};
+use tarva_db::{DatabaseDeclared, DatabaseModule, Databases};
+use tarva_usecase::{Events, OutboxModule, UseCases};
 
 use crate::usecases::{OrderUseCases, Policies};
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { FwStatusBadge, useFlash, type StatusColor } from "@flowcatalyst/ui";
+import { FwStatusBadge, useFlash, type StatusColor } from "@tarva/ui";
 import UAlert from "@nuxt/ui/components/Alert.vue";
 import UBadge from "@nuxt/ui/components/Badge.vue";
 import UButton from "@nuxt/ui/components/Button.vue";

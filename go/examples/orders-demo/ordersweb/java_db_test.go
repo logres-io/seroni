@@ -8,11 +8,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/flowcatalyst/framework/go/database"
-	"github.com/flowcatalyst/framework/go/examples/orders-demo/orders"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/fwtest"
-	"github.com/flowcatalyst/framework/go/usecase"
+	"tarva.logres.io/go/database"
+	"tarva.logres.io/go/examples/orders-demo/orders"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/fwtest"
+	"tarva.logres.io/go/usecase"
 )
 
 // TestRunsOnADatabaseTheJavaDemoMigrated builds the database the Java orders-demo leaves (the

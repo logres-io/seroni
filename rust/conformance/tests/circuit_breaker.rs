@@ -6,12 +6,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::Duration;
 
-use fw_conformance::json;
-use fw_httpclient::{
+use serde_json::Value;
+use tarva_conformance::json;
+use tarva_httpclient::{
     AcquireOutcome, CircuitBreaker, CircuitBreakerPolicy, CircuitOutcome, CircuitPermit,
     ClientErrorKind,
 };
-use serde_json::Value;
 
 fn overlay_policy(base: &CircuitBreakerPolicy, v: &Value) -> CircuitBreakerPolicy {
     let mut p = base.clone();

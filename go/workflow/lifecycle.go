@@ -6,8 +6,8 @@ import (
 	"encoding/json/v2"
 	"fmt"
 
-	"github.com/flowcatalyst/framework/go/clientlifecycle"
-	"github.com/flowcatalyst/framework/go/fw"
+	"tarva.logres.io/go/clientlifecycle"
+	"tarva.logres.io/go/fw"
 )
 
 type lifecycleCheckpoint struct {

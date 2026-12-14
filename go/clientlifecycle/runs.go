@@ -8,11 +8,11 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/database"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/longrun"
-	"github.com/flowcatalyst/framework/go/objectstore"
-	"github.com/flowcatalyst/framework/go/usecase"
+	"tarva.logres.io/go/database"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/longrun"
+	"tarva.logres.io/go/objectstore"
+	"tarva.logres.io/go/usecase"
 )
 
 // The long-run kinds of the module (contract section 6). A transition kind allows two active runs

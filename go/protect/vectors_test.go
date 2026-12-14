@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/internal/conformance"
-	"github.com/flowcatalyst/framework/go/protect"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/internal/conformance"
+	"tarva.logres.io/go/protect"
 )
 
 // The runner of conformance/protect (data-protection contract section 4): the bytes a Java replica

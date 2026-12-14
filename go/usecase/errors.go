@@ -6,7 +6,7 @@ import (
 	"log/slog"
 	"maps"
 
-	"github.com/flowcatalyst/framework/go/errlog"
+	"tarva.logres.io/go/errlog"
 )
 
 // Name is a use case's name, [a-z][a-z0-9-]*, used in logs, metrics and the audit row.

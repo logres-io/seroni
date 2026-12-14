@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/config"
-	"github.com/flowcatalyst/framework/go/trace"
+	"tarva.logres.io/go/config"
+	"tarva.logres.io/go/trace"
 )
 
 // profilingPath is where the runtime's profiles are served with http.profiling.enabled.

@@ -6,8 +6,8 @@ import (
 	"net/url"
 	"testing"
 
-	"github.com/flowcatalyst/framework/go/httpfw"
-	"github.com/flowcatalyst/framework/go/httpfw/spa"
+	"tarva.logres.io/go/httpfw"
+	"tarva.logres.io/go/httpfw/spa"
 )
 
 func guardApp(t *testing.T, g *httpfw.CSRFGuard, mw ...httpfw.Middleware) *httpfw.Dispatcher {

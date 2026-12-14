@@ -13,16 +13,16 @@ import (
 	"sync"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/background"
-	"github.com/flowcatalyst/framework/go/config"
-	"github.com/flowcatalyst/framework/go/database"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/httpfw"
-	"github.com/flowcatalyst/framework/go/locks"
-	"github.com/flowcatalyst/framework/go/metrics"
-	"github.com/flowcatalyst/framework/go/partitions"
-	"github.com/flowcatalyst/framework/go/push"
-	"github.com/flowcatalyst/framework/go/usecase"
+	"tarva.logres.io/go/background"
+	"tarva.logres.io/go/config"
+	"tarva.logres.io/go/database"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/httpfw"
+	"tarva.logres.io/go/locks"
+	"tarva.logres.io/go/metrics"
+	"tarva.logres.io/go/partitions"
+	"tarva.logres.io/go/push"
+	"tarva.logres.io/go/usecase"
 )
 
 // Module constants (docs/contracts/workflows.md section 2).

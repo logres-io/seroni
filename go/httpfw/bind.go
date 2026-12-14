@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/flowcatalyst/framework/go/config"
-	"github.com/flowcatalyst/framework/go/fw"
+	"tarva.logres.io/go/config"
+	"tarva.logres.io/go/fw"
 )
 
 // Bind registers a typed operation's route (OpenAPI contract section 3). Problems with the

@@ -1,6 +1,6 @@
 # Sample Title. `./mvnw verify` runs what CI runs; run it before every commit.
 #
-#   make check      compile with Error Prone, NullAway and framework-errorprone, run all tests
+#   make check      compile with Error Prone, NullAway and tarva-errorprone, run all tests
 #                   (including OpenAPI drift check), verify checked SQL, and compare CLAUDE.md
 #   make generate   regenerate checked SQL and web/openapi.json after a schema, query or API change
 #   make run        start the service with APP_ENV=local (fcdev start, then fcdev init --framework)

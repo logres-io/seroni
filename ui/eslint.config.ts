@@ -28,7 +28,7 @@ export default defineConfig(
       "packages/api-runtime/bin/**",
       // The push reader core and its two ported test files are verbatim copies of the platform's
       // field-js (the core is the source of the copies there): they follow that repository's lint
-      // rules, and a change here would make the copies differ. The rest of @flowcatalyst/push is linted.
+      // rules, and a change here would make the copies differ. The rest of @tarva/push is linted.
       "packages/push/src/core.ts",
       "packages/push/test/push.test.ts",
       "packages/push/test/push-utf8.test.ts",
@@ -78,7 +78,7 @@ export default defineConfig(
         {
           paths: [
             { name: "primevue", message: "The UI is Nuxt UI (docs/go/ui.md)." },
-            { name: "pinia", message: "No Pinia in @flowcatalyst/ui; state is composables with provide/inject." },
+            { name: "pinia", message: "No Pinia in @tarva/ui; state is composables with provide/inject." },
             { name: "axios", message: "API calls go through the generated client." },
             { name: "ofetch", message: "API calls go through the generated client." },
           ],
@@ -89,7 +89,7 @@ export default defineConfig(
             },
             {
               regex: "^@nuxt/ui/components/color-mode/",
-              message: "Nuxt UI's colour mode is off (strict CSP); use FwColorModeButton / useColorMode from @flowcatalyst/ui.",
+              message: "Nuxt UI's colour mode is off (strict CSP); use FwColorModeButton / useColorMode from @tarva/ui.",
             },
           ],
         },

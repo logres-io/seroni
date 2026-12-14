@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/config"
+	"tarva.logres.io/go/config"
 )
 
 const durationExpected = "a duration such as 500ms, 30s, 5m, 2h, 1d or PT30S"

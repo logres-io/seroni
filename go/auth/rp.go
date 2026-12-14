@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/fw"
+	"tarva.logres.io/go/fw"
 )
 
 var errorCode = regexp.MustCompile(`^[a-z_]{1,64}$`)

@@ -14,8 +14,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/redis/go-redis/v9"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/redisfw"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/redisfw"
 )
 
 // The keys and the channel of A2, under the log's key prefix.

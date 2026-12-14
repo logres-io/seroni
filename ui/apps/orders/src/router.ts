@@ -1,6 +1,6 @@
-import { FwSignedOutPage, FwSignInFailedPage, FwUnavailablePage } from "@flowcatalyst/ui";
+import { FwSignedOutPage, FwSignInFailedPage, FwUnavailablePage } from "@tarva/ui";
 import { createRouter, createWebHistory } from "vue-router";
-import { adminRoutes } from "@flowcatalyst/ui";
+import { adminRoutes } from "@tarva/ui";
 import { adminPages } from "./admin/pages.ts";
 import { READ } from "./pages.ts";
 

@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/auth"
-	"github.com/flowcatalyst/framework/go/fwtest"
+	"tarva.logres.io/go/auth"
+	"tarva.logres.io/go/fwtest"
 )
 
 // Start is the time the fake clock starts at.

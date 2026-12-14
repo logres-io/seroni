@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/database"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/usecase"
+	"tarva.logres.io/go/database"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/usecase"
 )
 
 // usecase.Append (fulfil-go port, item 8): an append-only row (an activity entry, a live-update log

@@ -13,7 +13,7 @@ import (
 	"context"
 	"strings"
 
-	"github.com/flowcatalyst/framework/go/ui/i18n"
+	"tarva.logres.io/go/ui/i18n"
 )
 
 // WorkflowState is a durable workflow run's lifecycle state (docs/contracts/workflows.md section 3.1).

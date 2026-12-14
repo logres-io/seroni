@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/objectstore"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/objectstore"
 )
 
 // The cases of signed URLs, streaming, listing and multipart uploads (contract sections 12 to 16).

@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/httpfw"
-	"github.com/flowcatalyst/framework/go/metering"
-	"github.com/flowcatalyst/framework/go/metering/meteringtest"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/httpfw"
+	"tarva.logres.io/go/metering"
+	"tarva.logres.io/go/metering/meteringtest"
 )
 
 // The check (contract section 5): advisory, cached per client and meter, the failure policy chosen

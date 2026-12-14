@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/flowcatalyst/framework/go/httpfw/validate"
+	"tarva.logres.io/go/httpfw/validate"
 )
 
 type line struct {

@@ -1,4 +1,4 @@
-//! Conformance tests for `fw-client-lifecycle` (`docs/contracts/tenant-lifecycle.md`):
+//! Conformance tests for `tarva-client-lifecycle` (`docs/contracts/tenant-lifecycle.md`):
 //! - Byte-for-byte parity of `V0001__create_client_lifecycle.sql` with Go (`go/clientlifecycle/migrations/`).
 //! - 100% of transition table vectors in `conformance/client-lifecycle/transitions.json`.
 //! - 100% of HTTP and dispatch gate vectors in `conformance/client-lifecycle/gate.json`.
@@ -12,32 +12,32 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use fw_client_lifecycle::testing::ClientLifecycleTestPlatform;
-use fw_client_lifecycle::{
+use http::{Method, StatusCode};
+use jiff::{SignedDuration, Timestamp};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use tarva_client_lifecycle::testing::ClientLifecycleTestPlatform;
+use tarva_client_lifecycle::{
     ANNOUNCEMENT_TYPE, Admission, ClientLifecycleModule, ClientRegistry, ClientState,
     ENDPOINT_NAME, ExportView, HookOutcome, Kept, LIFECYCLE_SUBSCRIPTION, PlatformOffboarding,
     PlatformState, RowFacts, TransitionDecision, decide, dispatch_verdict, event_type,
     http_verdict, migration_set,
 };
-use fw_core::config::Environment;
-use fw_core::{
+use tarva_core::config::Environment;
+use tarva_core::{
     AppBuilder, AppName, ApplicationCode, Boot, ClientId, Clock, Context, Declarations,
     ManualClock, Module, ModuleId, Permission, PrincipalId, Secret, StartupError, TIER_ANCHOR,
 };
-use fw_db::{DatabaseModule, Databases, Db};
-use fw_flowcatalyst::{
+use tarva_db::{DatabaseModule, Databases, Db};
+use tarva_http::{DispatcherConfig, HttpError, Request, RouteOptions, Router, TestClient};
+use tarva_logres::{
     DispatchResult, ReceiverConfig, Receivers, SignatureGate, TestDelivery, deliver_to,
     on_dispatch_gated, serve_client_lifecycle, serve_long_runs,
 };
-use fw_http::{DispatcherConfig, HttpError, Request, RouteOptions, Router, TestClient};
-use fw_longrun::{LongRunModule, LongRuns, table as longrun_table};
-use fw_objectstore::{MemoryStore, ObjectStoreFactory, ObjectStores};
-use fw_partitions::{PartitionManager, PassTrigger};
-use fw_usecase::OutboxModule;
-use http::{Method, StatusCode};
-use jiff::{SignedDuration, Timestamp};
-use serde::Deserialize;
-use serde_json::{Value, json};
+use tarva_longrun::{LongRunModule, LongRuns, table as longrun_table};
+use tarva_objectstore::{MemoryStore, ObjectStoreFactory, ObjectStores};
+use tarva_partitions::{PartitionManager, PassTrigger};
+use tarva_usecase::OutboxModule;
 
 const APP: &str = "orders";
 const SECRET: &str = "conformance-client-lifecycle-secret-1234";
@@ -56,11 +56,11 @@ impl Module for PartitionsMigrationModule {
     type Declared = ();
 
     fn id(&self) -> ModuleId {
-        fw_partitions::MODULE_ID
+        tarva_partitions::MODULE_ID
     }
 
     fn declare(self, d: &mut Declarations<'_>) {
-        d.migrations(fw_partitions::migration_set());
+        d.migrations(tarva_partitions::migration_set());
     }
 }
 
@@ -68,14 +68,14 @@ impl Module for PartitionsMigrationModule {
 fn migration_sql_matches_go_byte_for_byte() {
     let root = repo_root();
     let go_path = root.join("go/clientlifecycle/migrations/V0001__create_client_lifecycle.sql");
-    let rust_path =
-        root.join("rust/crates/fw-client-lifecycle/migrations/V0001__create_client_lifecycle.sql");
+    let rust_path = root
+        .join("rust/crates/tarva-client-lifecycle/migrations/V0001__create_client_lifecycle.sql");
 
     let go_bytes = fs::read(&go_path).expect("read Go migration");
     let rust_bytes = fs::read(&rust_path).expect("read Rust migration");
     assert_eq!(
         rust_bytes, go_bytes,
-        "rust/crates/fw-client-lifecycle/migrations/V0001__create_client_lifecycle.sql must match Go byte-for-byte"
+        "rust/crates/tarva-client-lifecycle/migrations/V0001__create_client_lifecycle.sql must match Go byte-for-byte"
     );
 
     let set = migration_set();
@@ -160,7 +160,7 @@ struct VectorExpect {
 
 fn parse_opt_ts(s: Option<&str>) -> Option<Timestamp> {
     s.filter(|v| !v.is_empty())
-        .map(|v| fw_core::parse_instant(v).expect("valid vector timestamp"))
+        .map(|v| tarva_core::parse_instant(v).expect("valid vector timestamp"))
 }
 
 #[test]
@@ -196,8 +196,8 @@ fn transition_vectors_100_percent() {
                 .as_ref()
                 .map(|o| PlatformOffboarding {
                     id: o.id.clone(),
-                    announced_at: fw_core::parse_instant(&o.announced_at).unwrap(),
-                    offboard_date: fw_core::parse_instant(&o.offboard_date).unwrap(),
+                    announced_at: tarva_core::parse_instant(&o.announced_at).unwrap(),
+                    offboard_date: tarva_core::parse_instant(&o.offboard_date).unwrap(),
                     claimed_at: None,
                 }),
             revision: case.answer.revision,
@@ -331,7 +331,7 @@ fn gate_vectors_100_percent() {
 
 #[tokio::test]
 async fn end_to_end_postgres_client_lifecycle_conformance() {
-    let pg = fw_test::postgres().await.unwrap();
+    let pg = tarva_test::postgres().await.unwrap();
     let test_db = pg.fresh_database().await.unwrap();
     let dir = tempfile::tempdir().unwrap();
     let yaml = format!(
@@ -433,7 +433,9 @@ async fn end_to_end_postgres_client_lifecycle_conformance() {
                 Method::GET,
                 "/api/orders",
                 Arc::new(|_req| {
-                    Box::pin(async { fw_http::json_response(StatusCode::OK, &json!({"ok": true})) })
+                    Box::pin(async {
+                        tarva_http::json_response(StatusCode::OK, &json!({"ok": true}))
+                    })
                 }),
                 RouteOptions::new().require_context(),
             );

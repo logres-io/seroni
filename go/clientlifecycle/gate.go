@@ -7,9 +7,9 @@ import (
 	"slices"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/httpfw"
-	"github.com/flowcatalyst/framework/go/trace"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/httpfw"
+	"tarva.logres.io/go/trace"
 )
 
 // The codes of a refused request (contract section 8). The message names no reason: the reason is

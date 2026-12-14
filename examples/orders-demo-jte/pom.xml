@@ -3,26 +3,26 @@
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
   <modelVersion>4.0.0</modelVersion>
   <parent>
-    <groupId>io.flowcatalyst.framework</groupId>
-    <artifactId>framework-parent</artifactId>
+    <groupId>io.logres</groupId>
+    <artifactId>tarva-parent</artifactId>
     <version>0.1.0-SNAPSHOT</version>
     <relativePath>../../pom.xml</relativePath>
   </parent>
   <artifactId>orders-demo-jte</artifactId>
   <name>orders-demo-jte</name>
-  <description>The orders list, drawer and create form as server-rendered JTE pages (optional module framework-ui). A second entry point beside orders-demo's Nuxt UI single-page application; it shares no code with it and needs no database.</description>
+  <description>The orders list, drawer and create form as server-rendered JTE pages (optional module tarva-ui). A second entry point beside orders-demo's Nuxt UI single-page application; it shares no code with it and needs no database.</description>
 
   <properties>
     <!-- An example: never published. -->
     <maven.deploy.skip>true</maven.deploy.skip>
-    <!-- The build plugin's version; keep equal to jte.version in framework-bom. -->
+    <!-- The build plugin's version; keep equal to jte.version in tarva-bom. -->
     <jte.plugin.version>3.2.4</jte.plugin.version>
   </properties>
 
   <dependencies>
     <dependency>
-      <groupId>io.flowcatalyst.framework</groupId>
-      <artifactId>framework-ui</artifactId>
+      <groupId>io.logres</groupId>
+      <artifactId>tarva-ui</artifactId>
     </dependency>
     <dependency>
       <groupId>gg.jte</groupId>
@@ -48,8 +48,8 @@
         <configuration>
           <annotationProcessorPaths combine.children="append">
             <path>
-              <groupId>io.flowcatalyst.framework</groupId>
-              <artifactId>framework-errorprone</artifactId>
+              <groupId>io.logres</groupId>
+              <artifactId>tarva-errorprone</artifactId>
               <version>${project.version}</version>
             </path>
           </annotationProcessorPaths>

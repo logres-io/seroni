@@ -13,7 +13,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/flowcatalyst/framework/go/objectstore"
+	"tarva.logres.io/go/objectstore"
 )
 
 // Harness supplies the driver under test.

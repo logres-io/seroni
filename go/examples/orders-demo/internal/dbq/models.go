@@ -5,8 +5,8 @@
 package dbq
 
 import (
-	"github.com/flowcatalyst/framework/go/examples/orders-demo/domain"
 	"github.com/jackc/pgx/v5/pgtype"
+	"tarva.logres.io/go/examples/orders-demo/domain"
 )
 
 type Order struct {

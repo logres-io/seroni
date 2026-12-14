@@ -3,8 +3,8 @@ package clientsettings
 import (
 	"context"
 
-	"github.com/flowcatalyst/framework/go/database"
-	"github.com/flowcatalyst/framework/go/fw"
+	"tarva.logres.io/go/database"
+	"tarva.logres.io/go/fw"
 )
 
 // Store reads settings straight from the database, without a cache (contract section 4): an

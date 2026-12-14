@@ -5,8 +5,8 @@ import (
 	"net/url"
 	"testing"
 
-	"github.com/flowcatalyst/framework/go/httpclient"
-	"github.com/flowcatalyst/framework/go/httpclient/httpclienttest"
+	"tarva.logres.io/go/httpclient"
+	"tarva.logres.io/go/httpclient/httpclienttest"
 )
 
 func mustURL(t *testing.T, raw string) *url.URL {

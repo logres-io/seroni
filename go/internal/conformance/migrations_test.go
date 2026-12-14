@@ -7,14 +7,14 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/flowcatalyst/framework/go/clientsettings"
-	"github.com/flowcatalyst/framework/go/database"
-	"github.com/flowcatalyst/framework/go/examples/orders-demo/orders"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/fwtest"
-	"github.com/flowcatalyst/framework/go/internal/conformance"
-	"github.com/flowcatalyst/framework/go/locks/dblock"
-	"github.com/flowcatalyst/framework/go/usecase"
+	"tarva.logres.io/go/clientsettings"
+	"tarva.logres.io/go/database"
+	"tarva.logres.io/go/examples/orders-demo/orders"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/fwtest"
+	"tarva.logres.io/go/internal/conformance"
+	"tarva.logres.io/go/locks/dblock"
+	"tarva.logres.io/go/usecase"
 )
 
 type historyDoc struct {

@@ -5,7 +5,7 @@
 // 9.1 order: `load` returns no cursor, so the subscription must exist before the snapshot).
 import { computed, getCurrentScope, onScopeDispose, shallowRef, toValue, watch } from "vue";
 import type { ComputedRef, MaybeRefOrGetter, ShallowRef } from "vue";
-import type { PushMessage } from "@flowcatalyst/push";
+import type { PushMessage } from "@tarva/push";
 import { usePushHub, whenMounted } from "./hub.ts";
 import type { PushHub, TopicClaim } from "./hub.ts";
 import type { LiveStatus } from "./useLiveList.ts";

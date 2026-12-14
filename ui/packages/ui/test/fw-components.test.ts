@@ -26,8 +26,8 @@ import { announce } from "../src/composables/useAnnouncer.ts";
 import { useDrawerRoute } from "../src/composables/useDrawerRoute.ts";
 import { flowcatalystUi } from "../src/plugin.ts";
 import { usePermissions } from "../src/composables/useSession.ts";
-import type { ApiRuntime } from "@flowcatalyst/api-runtime";
-import { createBrowserSession } from "@flowcatalyst/api-runtime";
+import type { ApiRuntime } from "@tarva/api-runtime";
+import { createBrowserSession } from "@tarva/api-runtime";
 
 const global = { plugins: [ui] };
 

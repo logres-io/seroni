@@ -7,12 +7,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/auth"
-	"github.com/flowcatalyst/framework/go/auth/authdb"
-	"github.com/flowcatalyst/framework/go/auth/storetest"
-	"github.com/flowcatalyst/framework/go/database"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/fwtest"
+	"tarva.logres.io/go/auth"
+	"tarva.logres.io/go/auth/authdb"
+	"tarva.logres.io/go/auth/storetest"
+	"tarva.logres.io/go/database"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/fwtest"
 )
 
 func TestMain(m *testing.M) {

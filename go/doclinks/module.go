@@ -12,13 +12,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/config"
-	"github.com/flowcatalyst/framework/go/database"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/httpfw"
-	"github.com/flowcatalyst/framework/go/metrics"
-	"github.com/flowcatalyst/framework/go/objectstore"
-	"github.com/flowcatalyst/framework/go/partitions"
+	"tarva.logres.io/go/config"
+	"tarva.logres.io/go/database"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/httpfw"
+	"tarva.logres.io/go/metrics"
+	"tarva.logres.io/go/objectstore"
+	"tarva.logres.io/go/partitions"
 )
 
 // ModuleID is the module's id; it claims the configuration component "document-links" and

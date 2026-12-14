@@ -14,9 +14,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/httpfw/openapi"
-	"github.com/flowcatalyst/framework/go/trace"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/httpfw/openapi"
+	"tarva.logres.io/go/trace"
 )
 
 // reqState is what the dispatcher keeps about one request, reached through the request's context.

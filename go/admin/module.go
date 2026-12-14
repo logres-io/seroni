@@ -4,8 +4,8 @@ import (
 	"context"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/httpfw"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/httpfw"
 )
 
 // Build checks the whole registry and binds the skeleton's handlers: the navigation, the about

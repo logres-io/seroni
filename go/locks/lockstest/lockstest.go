@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/locks"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/locks"
 )
 
 // Harness supplies the driver under test.

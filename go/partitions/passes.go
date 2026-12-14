@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/locks"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/locks"
 )
 
 // PassResult is what one table's pass did.

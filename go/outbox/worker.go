@@ -20,15 +20,15 @@ import (
 	"sync"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/background"
-	"github.com/flowcatalyst/framework/go/database"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/longrun"
-	"github.com/flowcatalyst/framework/go/mail"
-	"github.com/flowcatalyst/framework/go/metrics"
-	"github.com/flowcatalyst/framework/go/trace"
-	"github.com/flowcatalyst/framework/go/usecase"
-	"github.com/flowcatalyst/framework/go/workflow"
+	"tarva.logres.io/go/background"
+	"tarva.logres.io/go/database"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/longrun"
+	"tarva.logres.io/go/mail"
+	"tarva.logres.io/go/metrics"
+	"tarva.logres.io/go/trace"
+	"tarva.logres.io/go/usecase"
+	"tarva.logres.io/go/workflow"
 )
 
 const (

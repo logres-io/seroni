@@ -7,8 +7,8 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/flowcatalyst/framework/go/ui/i18n"
-	"github.com/flowcatalyst/framework/go/ui/views"
+	"tarva.logres.io/go/ui/i18n"
+	"tarva.logres.io/go/ui/views"
 )
 
 func appBundle(t *testing.T) *i18n.Bundle {

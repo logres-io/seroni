@@ -5,7 +5,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/fw"
+	"tarva.logres.io/go/fw"
 )
 
 // The client statuses the platform answers (platform's client lifecycle specification, section

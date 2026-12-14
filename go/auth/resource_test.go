@@ -8,8 +8,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/httpfw"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/httpfw"
 )
 
 // the resource the test's route serves, as the MCP endpoint does (MCP contract section 4.4)

@@ -1,6 +1,6 @@
 ---
 name: flowcatalyst-document-link
-description: Use when a mail (or another message) of an application built on the FlowCatalyst framework must give its reader a document without a sign-in, such as an invoice sent to a customer who has no account (Go `doclinks`, Java `framework-data` `DocumentLinks`, Rust `fw-doclinks` `Links`). Covers making the link in the use case that sends the mail, the one route and its rate limit, expiry, use limits and revocation, the client prefix and the client gate, tests with doclinkstest or DocumentLinksTesting, and what never to do (a token table of your own, a signed URL in a body, the link in a log or an event).
+description: Use when a mail (or another message) of an application built on the FlowCatalyst framework must give its reader a document without a sign-in, such as an invoice sent to a customer who has no account (Go `doclinks`, Java `tarva-data` `DocumentLinks`, Rust `tarva-doclinks` `Links`). Covers making the link in the use case that sends the mail, the one route and its rate limit, expiry, use limits and revocation, the client prefix and the client gate, tests with doclinkstest or DocumentLinksTesting, and what never to do (a token table of your own, a signed URL in a body, the link in a log or an event).
 ---
 
 # Giving a document by a link
@@ -10,9 +10,9 @@ secret, stored only as its SHA-256. One route, `GET {path}/{id}`, rate limited, 
 link with a `303` to an object-store read URL made for that request and valid one minute, and every
 other link with one and the same `404` page. The contract is `docs/contracts/document-links.md`.
 
-All three languages: Go `doclinks` (`doclinks/doclinkstest`), Java `framework-data`
-(`io.flowcatalyst.framework.doclinks`, `DocumentLinksTesting`), Rust `fw-doclinks` (`Links`,
-`fw_doclinks::testing`). There is no docs page, as for mail: nothing is sent until the platform
+All three languages: Go `doclinks` (`doclinks/doclinkstest`), Java `tarva-data`
+(`io.logres.tarva.doclinks`, `DocumentLinksTesting`), Rust `tarva-doclinks` (`Links`,
+`tarva_doclinks::testing`). There is no docs page, as for mail: nothing is sent until the platform
 sends mail.
 
 ## Before you start
@@ -43,7 +43,7 @@ DocumentLinks links = DocumentLinks.builder(boot, db, parts, stores)
     .clientGate(registry::onlyActive).mount(routes);
 ```
 
-Rust: declare `app.module(DocumentLinksModule::new())`, include `fw_doclinks::table()` in
+Rust: declare `app.module(DocumentLinksModule::new())`, include `tarva_doclinks::table()` in
 `PartitionManager`, build with `Links::builder(&declared).db(db).stores(stores).limit(limit).clients(gate)`
 and mount with `links.mount(&mut router)`.
 
@@ -133,11 +133,11 @@ error. A revoked link gets the one answer at once.
 ## When you are done
 
 - A use-case test reads the row (`doclinkstest.Records`, `DocumentLinksTesting.records`,
-  `fw_doclinks::testing::records`), extracts the link from the mail (`Find`, `find`) and visits it
+  `tarva_doclinks::testing::records`), extracts the link from the mail (`Find`, `find`) and visits it
   (`Visit`, `visit`): a `303` whose `Location` the object routes serve.
 - A test moves the injected clock past the expiry (never waits) and shows refusal
-  (`doclinkstest.Refused`, `DocumentLinksTesting.isRefused`, `fw_doclinks::testing::refused`).
+  (`doclinkstest.Refused`, `DocumentLinksTesting.isRefused`, `tarva_doclinks::testing::refused`).
 - A revoking use case is tested: the old link is refused, a link made after it in the plan works.
-- `doclinks.Table()` / `DocumentLinks.table()` / `fw_doclinks::table()` is registered with
+- `doclinks.Table()` / `DocumentLinks.table()` / `tarva_doclinks::table()` is registered with
   partitions, or start-up refuses.
 - The mail's bodies carry the link URL; nothing else in the change does.

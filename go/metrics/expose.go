@@ -10,8 +10,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/flowcatalyst/framework/go/config"
-	"github.com/flowcatalyst/framework/go/internal/javafmt"
+	"tarva.logres.io/go/config"
+	"tarva.logres.io/go/internal/javafmt"
 )
 
 // writeSnapshot renders s as the Prometheus text exposition format 0.0.4.

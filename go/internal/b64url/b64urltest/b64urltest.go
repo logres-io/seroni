@@ -16,7 +16,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/flowcatalyst/framework/go/internal/b64url"
+	"tarva.logres.io/go/internal/b64url"
 )
 
 // Alphabet is the base64url alphabet, in value order.

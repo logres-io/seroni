@@ -1,6 +1,6 @@
 ---
 name: flowcatalyst-schema
-description: Use when changing the database of an application built on the FlowCatalyst framework (Go `database`, `sqlfw` and `partitions`; Java `framework-data` `Databases` and `Partitions`, and `framework-sql-maven-plugin`; Rust `fw-db`, `fw-partitions` and `cargo-fw`). Covers a migration, a new table, column or index, a query written as checked SQL, a list query with optional filters, a table that only grows, and the choice between a column and JSONB.
+description: Use when changing the database of an application built on the FlowCatalyst framework (Go `database`, `sqlfw` and `partitions`; Java `tarva-data` `Databases` and `Partitions`, and `tarva-sql-maven-plugin`; Rust `tarva-db`, `tarva-partitions` and `cargo-tarva`). Covers a migration, a new table, column or index, a query written as checked SQL, a list query with optional filters, a table that only grows, and the choice between a column and JSONB.
 ---
 
 # Changing the database
@@ -11,9 +11,9 @@ SQL, a generator or compiler checks it against the migrated schema and writes ty
 metadata, and that output is committed. There is no ORM and no query builder, and you do not add
 one: the SQL you read is the SQL that runs.
 
-Migrations and connections: <https://docs.flowcatalyst.tech/framework/core/database-and-redis/>.
-Checked SQL and dynamic queries: <https://docs.flowcatalyst.tech/framework/core/checked-sql/>.
-Partitioned tables: <https://docs.flowcatalyst.tech/framework/core/partitions/>.
+Migrations and connections: <https://docs.logres.io/framework/core/database-and-redis/>.
+Checked SQL and dynamic queries: <https://docs.logres.io/framework/core/checked-sql/>.
+Partitioned tables: <https://docs.logres.io/framework/core/partitions/>.
 
 ## Before you start
 
@@ -29,7 +29,7 @@ Partitioned tables: <https://docs.flowcatalyst.tech/framework/core/partitions/>.
 |---|---|
 | A table, a column, an index, a constraint | a new migration file |
 | A query whose text is the same every time | checked SQL: add it and regenerate / prepare |
-| A query whose text changes with the input (optional filters, variable `IN` list) | a hand-written dynamic query: Go `database.Filter` or go-jet; Java `Jdbc` (`framework-data`); Rust `sqlx::QueryBuilder` |
+| A query whose text changes with the input (optional filters, variable `IN` list) | a hand-written dynamic query: Go `database.Filter` or go-jet; Java `Jdbc` (`tarva-data`); Rust `sqlx::QueryBuilder` |
 | A table that only grows (readings, history, audit, decisions) | a range-partitioned table, declared to the partition manager |
 | Where a field of a record goes | a column or JSONB (the last table below) |
 
@@ -44,10 +44,10 @@ and `Databases::migrate` applies them on `fw_schema_history`.
 
 ## Checked SQL
 
-| | Go (sqlc) | Java (Maven plugin) | Rust (`cargo-fw` + sqlx) |
+| | Go (sqlc) | Java (Maven plugin) | Rust (`cargo-tarva` + sqlx) |
 |---|---|---|---|
 | Query | `.sql` file; `-- name: FindHeader :one`, `@name` params | `src/main/sql/.../<Class>.sql`; `-- name: ...`, `:snake` params | `sqlx::query!` / `sqlx::query_as!` macros in Rust source |
-| Generate | `go run ./tools/fwsql generate` | `./mvnw io.flowcatalyst.framework:framework-sql-maven-plugin:generate` | `cargo fw sql prepare` (reads `fw-sql.toml`) |
+| Generate | `go run ./tools/fwsql generate` | `./mvnw io.logres.tarva:tarva-sql-maven-plugin:generate` | `cargo fw sql prepare` (reads `fw-sql.toml`) |
 | Commit | generated code and `.fw/schema` | `src/main/java-generated/` | `.sqlx/` offline query cache |
 | Check | `go run ./tools/fwsql check` in CI | plugin's `check` goal (`./mvnw verify`) | `cargo fw sql check` in CI |
 
@@ -70,7 +70,7 @@ UPDATE orders
 The migration creates the partitioned parent and nothing else; code declares the table, its key, its
 interval and its retention, and the partition manager creates partitions ahead and removes old ones.
 
-| Partition on | Go | Java | Rust (`fw-partitions`) | In the migration |
+| Partition on | Go | Java | Rust (`tarva-partitions`) | In the migration |
 |---|---|---|---|---|
 | framework id, `<prefix>_<TSID>` | `partitions.ByID("rdg")` | `Key.byId("rdg")` | `PartitionKey::by_id("rdg")` | `id text COLLATE "C" PRIMARY KEY`, `PARTITION BY RANGE (id)` |
 | a `timestamptz` column | `partitions.ByColumn("recorded_at")` | `Key.byColumn("recorded_at")` | `PartitionKey::by_column("recorded_at")` | `PRIMARY KEY (id, recorded_at)`, `PARTITION BY RANGE (recorded_at)` |
@@ -79,7 +79,7 @@ interval and its retention, and the partition manager creates partitions ahead a
 Go: `partitions.WithTable(partitions.Table{Name: "samples", By: partitions.ByColumn("recorded_at"), Interval: partitions.Week, Ahead: 1, Retention: partitions.DropAfter(30 * 24 * time.Hour)})`
 (retention: `DropAfter`, `ArchiveThenDropAfter`, `KeepForever`). Java: `Table.named("readings").by(Key.byId("rdg")).interval(Interval.MONTH).ahead(3).retention(Retention.dropAfter(...))`
 given to `Partitions.builder(boot, dbs).table(...)`. Rust: `ManagedTable::new("samples", Interval::Week, PartitionKey::by_column("recorded_at")).lookahead(1).retention(Duration::from_secs(30 * 86_400))`
-passed to `PartitionManager::new` (built-in tables: `fw_longrun::table`, `fw_doclinks::table`, `fw_push::log_table`).
+passed to `PartitionManager::new` (built-in tables: `tarva_longrun::table`, `tarva_doclinks::table`, `tarva_push::log_table`).
 
 ## Column or JSONB
 
@@ -114,7 +114,7 @@ passed to `PartitionManager::new` (built-in tables: `fw_longrun::table`, `fw_doc
 - **Create no partition and no `DEFAULT` partition in the migration.** The module creates every
   partition, the first included, and start-up refuses a table that has a default one.
 - **On a table partitioned by id, put `COLLATE "C"` on the id column, give every id the declared
-  prefix, and query a time window with `partitions.IDRange` (Java `Key.idRange`, Rust `fw_partitions::id_range`).**
+  prefix, and query a time window with `partitions.IDRange` (Java `Key.idRange`, Rust `tarva_partitions::id_range`).**
   A function of the id, or a filter on time alone, scans every partition.
 - **A unique constraint on a partitioned table contains the partition key.** Keep a unique business
   key in a small unpartitioned side table written in the same transaction.
@@ -128,7 +128,7 @@ passed to `PartitionManager::new` (built-in tables: `fw_longrun::table`, `fw_doc
 ## When you are done
 
 - The change is one new migration file, and a test starts on real PostgreSQL (Go
-  `fwtest.NewDatabase(t)`, Java `PostgresFixture`, Rust `fw_test::postgres`).
+  `fwtest.NewDatabase(t)`, Java `PostgresFixture`, Rust `tarva_test::postgres`).
 - The generated code or `.sqlx/` is committed and the check passes (Go `go run ./tools/fwsql check`,
   Java `./mvnw verify`, Rust `cargo fw sql check`).
 - A new partitioned table is declared with a retention someone decided, its health check

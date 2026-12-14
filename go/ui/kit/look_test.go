@@ -4,8 +4,8 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/flowcatalyst/framework/go/ui/kit"
-	"github.com/flowcatalyst/framework/go/ui/look"
+	"tarva.logres.io/go/ui/kit"
+	"tarva.logres.io/go/ui/look"
 )
 
 var _ look.Look = kit.Look{}

@@ -5,11 +5,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/httpfw"
-	"github.com/flowcatalyst/framework/go/httpfw/openapi"
-	"github.com/flowcatalyst/framework/go/httpfw/validate"
-	"github.com/flowcatalyst/framework/go/internal/conformance"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/httpfw"
+	"tarva.logres.io/go/httpfw/openapi"
+	"tarva.logres.io/go/httpfw/validate"
+	"tarva.logres.io/go/internal/conformance"
 )
 
 // The fixture API of conformance/openapi/README.md, written in Go with the package-level types the

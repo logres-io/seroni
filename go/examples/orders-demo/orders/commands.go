@@ -1,8 +1,8 @@
 package orders
 
 import (
-	"github.com/flowcatalyst/framework/go/examples/orders-demo/domain"
-	"github.com/flowcatalyst/framework/go/usecase"
+	"tarva.logres.io/go/examples/orders-demo/domain"
+	"tarva.logres.io/go/usecase"
 )
 
 // PlaceOrder places an order for a customer. A command is parsed at the edge, so one that exists

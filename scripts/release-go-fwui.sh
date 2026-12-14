@@ -4,7 +4,7 @@
 # Usage: scripts/release-go-fwui.sh <patch|minor|major|X.Y.Z[-suffix]>
 #        (or: make -C go release-go-fwui BUMP=...; the first release: BUMP=0.1.0)
 #
-# A Go module is versioned by its tag alone: github.com/flowcatalyst/framework/go/ui/fwui
+# A Go module is versioned by its tag alone: tarva.logres.io/go/ui/fwui
 # at vX.Y.Z is the tag go/ui/fwui/vX.Y.Z of this repository. There is no VERSION file;
 # the bump base is the highest plain go/ui/fwui/vX.Y.Z tag.
 #
@@ -28,9 +28,9 @@ bump="${1:-}"
 repo_root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$repo_root"
 
-module="github.com/flowcatalyst/framework/go/ui/fwui"
-core="github.com/flowcatalyst/framework/go"
-ui="github.com/flowcatalyst/framework/go/ui"
+module="tarva.logres.io/go/ui/fwui"
+core="tarva.logres.io/go"
+ui="tarva.logres.io/go/ui"
 prefix="go/ui/fwui"
 dir="go/ui/fwui"
 gomod="$dir/go.mod"
@@ -75,7 +75,7 @@ if ! git merge-base --is-ancestor "$core_tag" HEAD; then
 	exit 1
 fi
 # Only what the core module ships counts: build tooling and docs in go/ are not part of it.
-if ! git diff --quiet "$core_tag" HEAD -- go ':!go/flowcatalyst' ':!go/ui' ':!go/fwcli' ':!go/Makefile' ':!go/tools' ':!go/**/*.md' ':!go/*.md'; then
+if ! git diff --quiet "$core_tag" HEAD -- go ':!go/logres' ':!go/ui' ':!go/fwcli' ':!go/Makefile' ':!go/tools' ':!go/**/*.md' ':!go/*.md'; then
 	echo "✗ the core module changed since $core_tag: release it first (make -C go release-go), then require the new version." >&2
 	exit 1
 fi

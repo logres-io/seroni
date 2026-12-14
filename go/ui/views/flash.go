@@ -8,9 +8,9 @@ import (
 	"regexp"
 	"strconv"
 
-	"github.com/flowcatalyst/framework/go/ui/ds"
-	"github.com/flowcatalyst/framework/go/ui/i18n"
-	"github.com/flowcatalyst/framework/go/ui/look"
+	"tarva.logres.io/go/ui/ds"
+	"tarva.logres.io/go/ui/i18n"
+	"tarva.logres.io/go/ui/look"
 )
 
 // FlashCookie is the cookie that carries a flash message across a redirect (contract section 9).

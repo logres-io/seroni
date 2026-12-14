@@ -3,7 +3,7 @@ package fwtest
 import (
 	"fmt"
 
-	"github.com/flowcatalyst/framework/go/internal/pgembed"
+	"tarva.logres.io/go/internal/pgembed"
 )
 
 // FreePort returns a TCP port on 127.0.0.1 that was free a moment ago, never 15432 or 8080.

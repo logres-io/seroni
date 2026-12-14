@@ -27,7 +27,7 @@
 #                    runs Playwright through the kit (Chromium; needs the ui workspace installed). Ports 4392
 #                    and 4393, so not while the Java suite runs.
 #   e2e-tickets      the tickets SPA's browser suite (ui/apps/tickets/e2e, 24 tests) against the Go tickets-trial
-#                    (flowcatalyst/examples/tickets-trial): builds the SPA, the launcher binary into bin/, and runs
+#                    (logres/examples/tickets-trial): builds the SPA, the launcher binary into bin/, and runs
 #                    Playwright through the kit. Ports 4394 and 4395, so not while the Java tickets suite runs.
 #   e2e-orders-templ the Go server-rendered orders demo (ui/fwui/examples/orders-demo-templ) against the Java demo's
 #                    browser check (examples/orders-demo-jte/e2e/browser-check.mjs, run unchanged). Builds the
@@ -51,14 +51,14 @@
 #                    rust-template-git-check, and asks before tagging and pushing; RELEASE_DRY_RUN=1 checks only)
 #   template-edit    write the template as a service with its own tokens into DIR=<directory>, to change it there
 #                    (make generate, make check); template-save DIR=<directory> copies it back
-#   release-go       tag and push a release of the core module (github.com/flowcatalyst/framework/go): BUMP=patch|
+#   release-go       tag and push a release of the core module (tarva.logres.io/go): BUMP=patch|
 #                    minor|major|X.Y.Z (tag go/vX.Y.Z; the first release needs an explicit BUMP=0.1.0; checks a
 #                    clean main, no replace and no nested framework module in go.mod, build and tests, then asks
 #                    before tagging and pushing; RELEASE_DRY_RUN=1 checks only)
 #   release-go-ui    tag and push a release of the go/ui module: BUMP=patch|minor|major|X.Y.Z (tag go/ui/vX.Y.Z;
 #                    checks a clean main, no replace and no framework require in ui/go.mod, ui-verify and the
 #                    module's tests, then asks before tagging and pushing; RELEASE_DRY_RUN=1 checks only)
-#   release-go-flowcatalyst  tag and push a release of the flowcatalyst module: BUMP=patch|minor|major|X.Y.Z
+#   release-go-logres  tag and push a release of the go/logres module: BUMP=patch|minor|major|X.Y.Z
 #                    (tag go/flowcatalyst/vX.Y.Z; checks a clean main, that go.mod requires a released core
 #                    version, and build, vet and tests as a consumer sees the module (its replace stripped),
 #                    then asks before tagging and pushing; RELEASE_DRY_RUN=1 checks only)
@@ -73,7 +73,7 @@
 #                    build, vet and tests and template-release-check, then asks before tagging and pushing;
 #                    RELEASE_DRY_RUN=1 checks only)
 #   tools            build golangci-lint and NilAway (pinned in tools/go.mod) into bin/
-#   fc-modfile       with FCSDK=<path> set, write flowcatalyst/go.local.work and go.local.mod (not committed):
+#   fc-modfile       with FCSDK=<path> set, write logres/go.local.work and go.local.mod (not committed):
 #                    a replace of the fcsdk module by that checkout, to develop against unreleased fcsdk
 #                    (FCSDK=$(HOME)/Developer/flowcatalyst-go/pkg/fcsdk). By default FCSDK is empty and the
 #                    flowcatalyst module builds from the released fcsdk in go.mod, as a consumer would.
@@ -82,7 +82,7 @@
 
 GO ?= go
 TOOL := $(GO) tool -modfile=$(CURDIR)/tools/go.mod
-MODULE := github.com/flowcatalyst/framework/go
+MODULE := tarva.logres.io/go
 
 # A checkout of the platform repository's fcsdk module, for developing against unreleased fcsdk only (never
 # committed as a replace). Empty by default: go.mod's released version is used.
@@ -90,7 +90,7 @@ FCSDK ?=
 # Run a command in the flowcatalyst module, with the fcsdk checkout when there is one.
 # (a workspace file, not -modfile: golangci-lint and NilAway fail under GOFLAGS=-modfile, and go tool -modfile
 # cannot run in a workspace, so they are built into bin/ first.)
-FC = cd flowcatalyst && if [ -f go.local.work ]; then export GOWORK=$(CURDIR)/flowcatalyst/go.local.work; fi;
+FC = cd logres && if [ -f go.local.work ]; then export GOWORK=$(CURDIR)/logres/go.local.work; fi;
 # Run a command in the ui module (go/ui: templ + Datastar server-rendered UI; its own go.mod, so templ,
 # goldmark, bluemonday and brotli stay out of the core module; it depends on no framework module).
 UI = cd ui &&
@@ -105,7 +105,7 @@ TEMPLATE_ANSWERS = --module example.com/sample/service --app sample-app --title 
 LINT := $(CURDIR)/bin/golangci-lint
 NILAWAY := $(CURDIR)/bin/nilaway
 
-.PHONY: release-go release-go-ui release-go-flowcatalyst release-go-fwui release-go-fwcli release-rust rust-template-check rust-template-git-check rust-template-release-check template-check template-release-check template-edit template-save e2e-orders e2e-orders-templ e2e-tickets go-check fmt fmt-check lint vet nilaway test sql-check go-sync-shared fc-modfile fc-tidy tools ui-generate ui-verify ui-copy-check
+.PHONY: release-go release-go-ui release-go-logres release-go-fwui release-go-fwcli release-rust rust-template-check rust-template-git-check rust-template-release-check template-check template-release-check template-edit template-save e2e-orders e2e-orders-templ e2e-tickets go-check fmt fmt-check lint vet nilaway test sql-check go-sync-shared fc-modfile fc-tidy tools ui-generate ui-verify ui-copy-check
 
 go-check: fc-modfile fmt-check lint vet nilaway test sql-check ui-verify ui-copy-check template-check
 
@@ -115,15 +115,15 @@ tools:
 	$(GO) build -modfile=$(CURDIR)/tools/go.mod -o bin/nilaway go.uber.org/nilaway/cmd/nilaway
 
 fc-modfile:
-	@rm -f flowcatalyst/go.local.mod flowcatalyst/go.local.sum flowcatalyst/go.local.work
+	@rm -f logres/go.local.mod logres/go.local.sum logres/go.local.work
 	@if [ -n "$(FCSDK)" ]; then \
 	  test -d "$(FCSDK)" || { echo "FCSDK=$(FCSDK) is not a directory"; exit 1; }; \
-	  printf 'go 1.27\n\nuse .\n\nreplace github.com/flowcatalyst/go-sdk => %s\n' "$(abspath $(FCSDK))" > flowcatalyst/go.local.work; \
+	  printf 'go 1.27\n\nuse .\n\nreplace github.com/flowcatalyst/go-sdk => %s\n' "$(abspath $(FCSDK))" > logres/go.local.work; \
 	  echo "note: flowcatalyst builds against the fcsdk checkout $(abspath $(FCSDK))"; \
 	fi
 
 fc-tidy:
-	cd flowcatalyst && GOWORK=off go mod tidy
+	cd logres && GOWORK=off go mod tidy
 
 fmt:
 	$(TOOL) gofumpt -w $$(find . -name '*.go' -not -name '*_templ.go' -not -path './tools/*' -not -path '*/testdata/*' -not -path '*/internal/jet/*' -not -path './fwcli/_template/*')
@@ -140,16 +140,16 @@ lint: fc-modfile tools
 	$(FWCLI) $(LINT) run --config ../.golangci.yml ./...
 
 vet: fc-modfile
-	$(GO) build -o bin/fwvet ./cmd/fwvet
-	$(GO) vet -vettool=$(CURDIR)/bin/fwvet ./...
-	$(FC) $(GO) vet -vettool=$(CURDIR)/bin/fwvet ./...
-	$(UI) $(GO) vet -vettool=$(CURDIR)/bin/fwvet ./...
-	$(FWUI) $(GO) vet -vettool=$(CURDIR)/bin/fwvet ./...
-	$(FWCLI) $(GO) vet -vettool=$(CURDIR)/bin/fwvet ./...
+	$(GO) build -o bin/tarvavet ./cmd/tarvavet
+	$(GO) vet -vettool=$(CURDIR)/bin/tarvavet ./...
+	$(FC) $(GO) vet -vettool=$(CURDIR)/bin/tarvavet ./...
+	$(UI) $(GO) vet -vettool=$(CURDIR)/bin/tarvavet ./...
+	$(FWUI) $(GO) vet -vettool=$(CURDIR)/bin/tarvavet ./...
+	$(FWCLI) $(GO) vet -vettool=$(CURDIR)/bin/tarvavet ./...
 
 nilaway: fc-modfile tools
 	$(NILAWAY) -include-pkgs=$(MODULE) ./...
-	$(FC) $(NILAWAY) -include-pkgs=$(MODULE)/flowcatalyst ./...
+	$(FC) $(NILAWAY) -include-pkgs=$(MODULE)/logres ./...
 	$(UI) $(NILAWAY) -include-pkgs=$(MODULE)/ui ./...
 	$(FWUI) $(NILAWAY) -include-pkgs=$(MODULE)/ui/fwui ./...
 	$(FWCLI) $(NILAWAY) -include-pkgs=$(MODULE)/fwcli ./...
@@ -218,7 +218,7 @@ e2e-orders:
 e2e-tickets:
 	cd ../ui/apps/tickets && npx --no-install vite build
 	$(FC) $(GO) build -o $(CURDIR)/bin/tickets-trial ./examples/tickets-trial
-	cd ../ui/apps/tickets && TICKETS_E2E_BINARY=$(CURDIR)/bin/tickets-trial node node_modules/@flowcatalyst/ui/src/e2e/cli.ts playwright test --config ../../../go/flowcatalyst/examples/tickets-trial/e2e/playwright.config.ts
+	cd ../ui/apps/tickets && TICKETS_E2E_BINARY=$(CURDIR)/bin/tickets-trial node node_modules/@flowcatalyst/ui/src/e2e/cli.ts playwright test --config ../../../go/logres/examples/tickets-trial/e2e/playwright.config.ts
 
 e2e-orders-templ:
 	$(FWUI) $(GO) build -o $(CURDIR)/bin/orders-demo-templ ./examples/orders-demo-templ
@@ -240,9 +240,9 @@ release-go-ui:
 	@[ -n "$(BUMP)" ] || { echo "usage: make -C go release-go-ui BUMP=patch|minor|major|X.Y.Z"; exit 2; }
 	@../scripts/release-go-ui.sh "$(BUMP)"
 
-release-go-flowcatalyst:
-	@[ -n "$(BUMP)" ] || { echo "usage: make -C go release-go-flowcatalyst BUMP=patch|minor|major|X.Y.Z (the first release: BUMP=0.1.0)"; exit 2; }
-	@../scripts/release-go-flowcatalyst.sh "$(BUMP)"
+release-go-logres:
+	@[ -n "$(BUMP)" ] || { echo "usage: make -C go release-go-logres BUMP=patch|minor|major|X.Y.Z (the first release: BUMP=0.1.0)"; exit 2; }
+	@../scripts/release-go-logres.sh "$(BUMP)"
 
 release-go-fwui:
 	@[ -n "$(BUMP)" ] || { echo "usage: make -C go release-go-fwui BUMP=patch|minor|major|X.Y.Z (the first release: BUMP=0.1.0)"; exit 2; }

@@ -3,7 +3,7 @@ package clientlifecycle
 import (
 	"context"
 
-	"github.com/flowcatalyst/framework/go/fw"
+	"tarva.logres.io/go/fw"
 )
 
 // Fresh reads a client's row past the cache: the tests' view of the table.

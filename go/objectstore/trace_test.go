@@ -8,9 +8,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/objectstore"
-	"github.com/flowcatalyst/framework/go/trace"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/objectstore"
+	"tarva.logres.io/go/trace"
 )
 
 type spanSink struct {

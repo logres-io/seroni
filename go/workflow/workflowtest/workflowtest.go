@@ -17,10 +17,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/database"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/internal/jobrows"
-	"github.com/flowcatalyst/framework/go/workflow"
+	"tarva.logres.io/go/database"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/internal/jobrows"
+	"tarva.logres.io/go/workflow"
 )
 
 // ServicePrincipal is the principal test deliveries run as.

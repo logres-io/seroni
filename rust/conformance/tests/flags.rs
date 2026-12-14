@@ -1,12 +1,12 @@
 //! `conformance/flags/evaluation.json`: feature flag validation and 4-step deterministic evaluation.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use fw_conformance::json;
-use fw_flags::{
+use serde_json::Value;
+use tarva_conformance::json;
+use tarva_flags::{
     EvalContext, FlagDefinition, FlagState, Flags, Lifecycle, Snapshot, evaluate_state,
     is_valid_enum_value, is_valid_key,
 };
-use serde_json::Value;
 
 fn parse_def(v: &Value) -> FlagDefinition {
     let key = v["key"].as_str().unwrap();

@@ -9,7 +9,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/background"
+	"tarva.logres.io/go/background"
 )
 
 func TestJitterSpreadsTheWaitsAroundTheInterval(t *testing.T) {

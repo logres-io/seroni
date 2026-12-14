@@ -13,7 +13,7 @@ import (
 	"context"
 	"strconv"
 
-	"github.com/flowcatalyst/framework/go/ui/i18n"
+	"tarva.logres.io/go/ui/i18n"
 )
 
 // Class lists from table.md (parts and the users-list per-use overrides).

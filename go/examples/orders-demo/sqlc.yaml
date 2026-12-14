@@ -22,8 +22,8 @@ sql:
         overrides:
           # typed ids: one entry per column (no wildcards), as the platform does
           - column: orders.id
-            go_type: { import: "github.com/flowcatalyst/framework/go/examples/orders-demo/domain", type: OrderID }
+            go_type: { import: "tarva.logres.io/go/examples/orders-demo/domain", type: OrderID }
           - column: order_lines.order_id
-            go_type: { import: "github.com/flowcatalyst/framework/go/examples/orders-demo/domain", type: OrderID }
+            go_type: { import: "tarva.logres.io/go/examples/orders-demo/domain", type: OrderID }
           - column: order_lines.line_id
-            go_type: { import: "github.com/flowcatalyst/framework/go/examples/orders-demo/domain", type: LineID }
+            go_type: { import: "tarva.logres.io/go/examples/orders-demo/domain", type: LineID }

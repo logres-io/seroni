@@ -10,11 +10,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/flowcatalyst/framework/go/admin"
-	"github.com/flowcatalyst/framework/go/flags"
-	"github.com/flowcatalyst/framework/go/flags/flagsadmin"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/httpfw"
+	"tarva.logres.io/go/admin"
+	"tarva.logres.io/go/flags"
+	"tarva.logres.io/go/flags/flagsadmin"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/httpfw"
 )
 
 var (

@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/flowcatalyst/framework/go/config"
-	"github.com/flowcatalyst/framework/go/fw"
+	"tarva.logres.io/go/config"
+	"tarva.logres.io/go/fw"
 )
 
 func TestBuiltInListAndConfigSchemaCommands(t *testing.T) {

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/config"
+	"tarva.logres.io/go/config"
 )
 
 // The defaults of the http.cors.* settings.

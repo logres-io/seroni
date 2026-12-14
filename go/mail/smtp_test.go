@@ -9,8 +9,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/mail"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/mail"
 )
 
 type fakeSMTPServer struct {

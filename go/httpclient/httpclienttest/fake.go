@@ -20,7 +20,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/httpclient"
+	"tarva.logres.io/go/httpclient"
 )
 
 // ErrStrayRequest is returned when a request does not match any registered stub and unmatched

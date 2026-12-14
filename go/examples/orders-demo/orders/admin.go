@@ -3,10 +3,10 @@ package orders
 import (
 	"context"
 
-	"github.com/flowcatalyst/framework/go/admin"
-	"github.com/flowcatalyst/framework/go/examples/orders-demo/internal/dbq"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/httpfw"
+	"tarva.logres.io/go/admin"
+	"tarva.logres.io/go/examples/orders-demo/internal/dbq"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/httpfw"
 )
 
 // AdminView is who may read the orders overview (the Java OrdersAdminModule.VIEW).

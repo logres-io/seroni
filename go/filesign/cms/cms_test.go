@@ -20,8 +20,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/filesign/cms"
-	"github.com/flowcatalyst/framework/go/internal/conformance"
+	"tarva.logres.io/go/filesign/cms"
+	"tarva.logres.io/go/internal/conformance"
 )
 
 type cmsVector struct {

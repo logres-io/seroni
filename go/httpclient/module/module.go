@@ -37,10 +37,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/config"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/httpclient"
-	"github.com/flowcatalyst/framework/go/metrics"
+	"tarva.logres.io/go/config"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/httpclient"
+	"tarva.logres.io/go/metrics"
 )
 
 // ModuleID is the adapter's module id; it claims the component of the same name.

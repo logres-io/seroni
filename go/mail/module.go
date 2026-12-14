@@ -11,14 +11,14 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/flowcatalyst/framework/go/config"
-	"github.com/flowcatalyst/framework/go/database"
-	"github.com/flowcatalyst/framework/go/event"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/internal/dbtx"
-	"github.com/flowcatalyst/framework/go/metrics"
-	"github.com/flowcatalyst/framework/go/trace"
-	"github.com/flowcatalyst/framework/go/usecase"
+	"tarva.logres.io/go/config"
+	"tarva.logres.io/go/database"
+	"tarva.logres.io/go/event"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/internal/dbtx"
+	"tarva.logres.io/go/metrics"
+	"tarva.logres.io/go/trace"
+	"tarva.logres.io/go/usecase"
 )
 
 // ModuleID is the mail module's id and its configuration component.

@@ -1,8 +1,8 @@
 package orders
 
 import (
-	"github.com/flowcatalyst/framework/go/event"
-	"github.com/flowcatalyst/framework/go/examples/orders-demo/domain"
+	"tarva.logres.io/go/event"
+	"tarva.logres.io/go/examples/orders-demo/domain"
 )
 
 // OrderPlaced is the result of place-order. Its JSON keys are the Java record's components, so

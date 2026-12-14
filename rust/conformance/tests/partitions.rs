@@ -7,15 +7,15 @@ mod common;
 use std::sync::Arc;
 use std::time::Duration;
 
-use fw_conformance::json;
-use fw_core::FixedClock;
-use fw_db::{Db, migrations};
-use fw_partitions::{
+use jiff::Timestamp;
+use sqlx::Executor;
+use tarva_conformance::json;
+use tarva_core::FixedClock;
+use tarva_db::{Db, migrations};
+use tarva_partitions::{
     Interval, ManagedTable, PartitionKey, PartitionManager, PassTrigger, id_bound, lock_key,
     migration_set, partition_name,
 };
-use jiff::Timestamp;
-use sqlx::Executor;
 
 #[test]
 fn partition_bounds_and_lock_keys() {

@@ -1,4 +1,4 @@
-// Package look is what the page layer ([github.com/flowcatalyst/framework/go/ui/views]) and a component
+// Package look is what the page layer ([tarva.logres.io/go/ui/views]) and a component
 // kit share: the flash message type and the [Look] interface the views render documents through. The
 // module's own kit implements it (kit.Look), and an application that keeps a copy of the kit under its
 // own import path implements it again, so that both kits agree on these types without the copy having
@@ -14,7 +14,7 @@ import (
 
 	"github.com/a-h/templ"
 
-	"github.com/flowcatalyst/framework/go/ui/assets"
+	"tarva.logres.io/go/ui/assets"
 )
 
 // FlashKind is the kind of a flash message (flash-stack.md's flash message, all four).

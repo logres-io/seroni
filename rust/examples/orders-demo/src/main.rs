@@ -6,11 +6,11 @@ use std::env;
 use std::io::Write;
 use std::process::ExitCode;
 
-use fw_core::{
-    AppBuilder, AppName, Boot, BoxFuture, ClientId, Command, Context, PrincipalId, launch,
-};
 use orders_demo::usecases::{AddLine, CancelOrder, PlaceOrder, Policies};
 use orders_demo::{OrdersApp, build, declare};
+use tarva_core::{
+    AppBuilder, AppName, Boot, BoxFuture, ClientId, Command, Context, PrincipalId, launch,
+};
 
 /// `demo`: one order through its life.
 struct Demo(OrdersApp);
@@ -40,8 +40,8 @@ impl Command for Demo {
                     .await?
                     .into_inner()
                 else {
-                    return Err(fw_usecase::UseCaseError::internal(
-                        fw_usecase::ErrorCode::of("NO_CHANGE"),
+                    return Err(tarva_usecase::UseCaseError::internal(
+                        tarva_usecase::ErrorCode::of("NO_CHANGE"),
                     ));
                 };
                 let order = placed.order_id.clone();
@@ -55,8 +55,8 @@ impl Command for Demo {
                     .await?
                     .into_inner()
                 else {
-                    return Err(fw_usecase::UseCaseError::internal(
-                        fw_usecase::ErrorCode::of("NO_CHANGE"),
+                    return Err(tarva_usecase::UseCaseError::internal(
+                        tarva_usecase::ErrorCode::of("NO_CHANGE"),
                     ));
                 };
                 let Some(cancelled) = app
@@ -69,11 +69,11 @@ impl Command for Demo {
                     .await?
                     .into_inner()
                 else {
-                    return Err(fw_usecase::UseCaseError::internal(
-                        fw_usecase::ErrorCode::of("NO_CHANGE"),
+                    return Err(tarva_usecase::UseCaseError::internal(
+                        tarva_usecase::ErrorCode::of("NO_CHANGE"),
                     ));
                 };
-                Ok::<_, fw_usecase::UseCaseError>((placed, line, cancelled))
+                Ok::<_, tarva_usecase::UseCaseError>((placed, line, cancelled))
             }
             .await;
             match result {

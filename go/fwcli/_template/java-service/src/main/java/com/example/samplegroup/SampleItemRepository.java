@@ -1,10 +1,10 @@
 package com.example.samplegroup;
 
 import com.example.samplegroup.SampleItemSql.FindByIdRow;
-import io.flowcatalyst.framework.context.ClientId;
-import io.flowcatalyst.framework.database.Database;
-import io.flowcatalyst.framework.usecase.Repository;
-import io.flowcatalyst.framework.usecase.Tx;
+import io.logres.tarva.context.ClientId;
+import io.logres.tarva.database.Database;
+import io.logres.tarva.usecase.Repository;
+import io.logres.tarva.usecase.Tx;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.List;

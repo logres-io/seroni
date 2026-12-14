@@ -7,7 +7,7 @@
 # The Rust crates are released by git tag and consumed as git dependencies, never from crates.io
 # (docs/contracts/rust-build.md section 7):
 #
-#   fw-core = { git = "https://github.com/flowcatalyst/framework", tag = "rust-vX.Y.Z" }
+#   tarva-core = { git = "https://github.com/logres-io/tarva", tag = "rust-vX.Y.Z" }
 #
 # One version covers the whole workspace: `version` in [workspace.package] of rust/Cargo.toml. The
 # bump base is the highest plain rust-vX.Y.Z tag; with none it is 0.0.0, and the first release is
@@ -38,7 +38,7 @@ cd "$repo_root"
 
 prefix="rust-v"
 manifest="rust/Cargo.toml"
-repository="https://github.com/flowcatalyst/framework"
+repository="https://github.com/logres-io/tarva"
 # What the workflow `rust` builds: its own path filter (.github/workflows/rust.yml).
 ci_paths=(rust conformance go/fwcli .github/workflows/rust.yml)
 
@@ -167,6 +167,6 @@ esac
 git tag -a "$tag" -m "rust v$new"
 git push origin "$tag"
 echo "✓ $tag pushed. A service depends on it with:"
-echo "    fw-core = { git = \"$repository\", tag = \"$tag\" }"
+echo "    tarva-core = { git = \"$repository\", tag = \"$tag\" }"
 echo "  Next: move the application template to the tag (go/fwcli/_template/rust-service/Cargo.toml.tmpl),"
 echo "  run make -C go rust-template-release-check, and release fwcli (make -C go release-go-fwcli)."

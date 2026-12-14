@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/filesign"
-	"github.com/flowcatalyst/framework/go/internal/conformance"
+	"tarva.logres.io/go/filesign"
+	"tarva.logres.io/go/internal/conformance"
 )
 
 type fcsigVector struct {

@@ -1,6 +1,6 @@
-// FIRST: @flowcatalyst/api-runtime sets Zod to jitless before any schema exists (strict CSP).
-import { createApiRuntime, installSessionGuard } from "@flowcatalyst/api-runtime";
-import { flowcatalystUi } from "@flowcatalyst/ui";
+// FIRST: @tarva/api-runtime sets Zod to jitless before any schema exists (strict CSP).
+import { createApiRuntime, installSessionGuard } from "@tarva/api-runtime";
+import { flowcatalystUi } from "@tarva/ui";
 import ui from "@nuxt/ui/vue-plugin";
 import { createApp } from "vue";
 import { APPLICATION } from "./admin/icons.ts";

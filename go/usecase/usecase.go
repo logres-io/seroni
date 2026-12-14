@@ -6,11 +6,11 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/database"
-	"github.com/flowcatalyst/framework/go/errlog"
-	"github.com/flowcatalyst/framework/go/event"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/trace"
+	"tarva.logres.io/go/database"
+	"tarva.logres.io/go/errlog"
+	"tarva.logres.io/go/event"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/trace"
 )
 
 // UseCase is one business operation (write-path contract section 3): validate the command's

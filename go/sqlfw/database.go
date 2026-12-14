@@ -8,8 +8,8 @@ import (
 	"net/url"
 	"os"
 
-	"github.com/flowcatalyst/framework/go/database"
-	"github.com/flowcatalyst/framework/go/internal/pgembed"
+	"tarva.logres.io/go/database"
+	"tarva.logres.io/go/internal/pgembed"
 )
 
 // withDatabase runs fn with the URL of an empty database migrated by the framework's own runner:

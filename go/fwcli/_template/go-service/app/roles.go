@@ -3,9 +3,9 @@ package app
 import (
 	"slices"
 
-	"github.com/flowcatalyst/framework/go/admin"
-	"github.com/flowcatalyst/framework/go/flowcatalyst"
-	"github.com/flowcatalyst/framework/go/fw"
+	"tarva.logres.io/go/admin"
+	"tarva.logres.io/go/logres"
+	"tarva.logres.io/go/fw"
 
 	"example.com/sample/service/sampleitem"
 )
@@ -37,7 +37,7 @@ var (
 var Roles = []Role{Viewer, Editor}
 
 // DefineRoles declares the roles to the platform.
-func DefineRoles(d *flowcatalyst.Declared) {
+func DefineRoles(d *logres.Declared) {
 	defs := d.Definitions("roles")
 	for _, r := range Roles {
 		perms := make([]string, len(r.Permissions))
@@ -45,7 +45,7 @@ func DefineRoles(d *flowcatalyst.Declared) {
 			perms[i] = p.String()
 		}
 		slices.Sort(perms)
-		defs.Role(flowcatalyst.NewRole(r.Name, perms...).WithDisplayName(r.DisplayName).WithDescription(r.Description))
+		defs.Role(logres.NewRole(r.Name, perms...).WithDisplayName(r.DisplayName).WithDescription(r.Description))
 	}
 }
 

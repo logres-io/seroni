@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/locks"
-	"github.com/flowcatalyst/framework/go/locks/lockstest"
+	"tarva.logres.io/go/locks"
+	"tarva.logres.io/go/locks/lockstest"
 )
 
 func TestMemoryDriverContract(t *testing.T) {

@@ -8,9 +8,9 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
-	"github.com/flowcatalyst/framework/go/flags"
-	"github.com/flowcatalyst/framework/go/flags/flagsredis"
-	"github.com/flowcatalyst/framework/go/fw"
+	"tarva.logres.io/go/flags"
+	"tarva.logres.io/go/flags/flagsredis"
+	"tarva.logres.io/go/fw"
 )
 
 func TestRedisStoreIntegration(t *testing.T) {

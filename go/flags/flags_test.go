@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/flags"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/metrics"
+	"tarva.logres.io/go/flags"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/metrics"
 )
 
 type solverMode string

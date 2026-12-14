@@ -1,8 +1,8 @@
 package sampleitem
 
 import (
-	"github.com/flowcatalyst/framework/go/httpfw/validate"
-	"github.com/flowcatalyst/framework/go/usecase"
+	"tarva.logres.io/go/httpfw/validate"
+	"tarva.logres.io/go/usecase"
 )
 
 // TitleMax is the longest title, in characters; the table's CHECK says the same.

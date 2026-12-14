@@ -178,7 +178,7 @@ func TestTheAnswersAreChecked(t *testing.T) {
 	refused := map[string]func(a *Answers){
 		"no module":               func(a *Answers) { a.Module = "" },
 		"a module without domain": func(a *Answers) { a.Module = "orders" },
-		"the framework's module":  func(a *Answers) { a.Module = "github.com/flowcatalyst/framework/go/x" },
+		"the framework's module":  func(a *Answers) { a.Module = "tarva.logres.io/go/x" },
 		"an upper-case app":       func(a *Answers) { a.App = "Orders" },
 		"a platform database":     func(a *Answers) { a.App = "flowcatalyst" },
 		"a title with a quote":    func(a *Answers) { a.Title = `Say "hi"` },
@@ -317,7 +317,7 @@ func TestSkillsUpdateReplacesOnlyTheFrameworksSkills(t *testing.T) {
 
 func TestSkillsUpdateRefusesAnotherFrameworkVersion(t *testing.T) {
 	dir := t.TempDir()
-	mod := "module example.com/x\n\ngo 1.27\n\nrequire (\n\tgithub.com/flowcatalyst/framework/go v0.0.1\n)\n"
+	mod := "module example.com/x\n\ngo 1.27\n\nrequire (\n\ttarva.logres.io/go v0.0.1\n)\n"
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(mod), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -339,7 +339,7 @@ func TestSkillsUpdateRefusesAnotherFrameworkVersion(t *testing.T) {
 // The template requires the framework's four modules, and nothing replaces them.
 func TestTheTemplateRequiresTheFourModules(t *testing.T) {
 	set := moduleSet()
-	for _, m := range []string{frameworkModule, frameworkModule + "/ui", frameworkModule + "/ui/fwui", frameworkModule + "/flowcatalyst"} {
+	for _, m := range []string{frameworkModule, frameworkModule + "/ui", frameworkModule + "/ui/fwui", frameworkModule + "/logres"} {
 		if !strings.HasPrefix(set[m], "v") {
 			t.Errorf("the template does not require %s", m)
 		}
@@ -572,7 +572,7 @@ func TestNewJavaService(t *testing.T) {
 		if !strings.Contains(string(pom), "<groupId>com.example.fieldpeople</groupId>") ||
 			!strings.Contains(string(pom), "<artifactId>field-people</artifactId>") ||
 			!strings.Contains(string(pom), "<version>0.13.0</version>") ||
-			!strings.Contains(string(pom), "https://maven.pkg.github.com/flowcatalyst/framework") {
+			!strings.Contains(string(pom), "https://maven.pkg.github.com/logres-io/tarva") {
 			t.Errorf("pom.xml:\n%s", pom)
 		}
 		if !strings.Contains(stdout.String(), "./mvnw verify") || !strings.Contains(stdout.String(), "fcdev init --framework --code field-people") {
@@ -898,7 +898,7 @@ func TestNewRustService(t *testing.T) {
 
 func TestRustTemplatePinsFrameworkGitSource(t *testing.T) {
 	set := rustModuleSet()
-	want := "git:https://github.com/flowcatalyst/framework@rust-v0.6.0"
+	want := "git:https://github.com/logres-io/tarva@rust-v0.6.0"
 	if set[rustFrameworkCrate] != want {
 		t.Errorf("rust framework source = %q, want %s", set[rustFrameworkCrate], want)
 	}

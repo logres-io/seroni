@@ -1,6 +1,6 @@
 ---
 name: flowcatalyst-ui-theme
-description: Use when an application built on the FlowCatalyst framework renders server-side pages with the UI kit (Go `go/ui` with `fwui`, Java `framework-ui`, Rust `fw-ui`) and needs its own colours, fonts, corner radii or logo, or a different look for each client. Covers the design tokens, the application's theme file, a client's override kept in a client setting, the logo, and what is not a token yet.
+description: Use when an application built on the FlowCatalyst framework renders server-side pages with the UI kit (Go `go/ui` with `fwui`, Java `tarva-ui`, Rust `tarva-ui`) and needs its own colours, fonts, corner radii or logo, or a different look for each client. Covers the design tokens, the application's theme file, a client's override kept in a client setting, the logo, and what is not a token yet.
 ---
 
 # Your own look on the UI kit: the design tokens
@@ -9,8 +9,8 @@ The kit's look is a list of CSS custom properties, the **design tokens** (`ui-ki
 contract `docs/contracts/server-rendered-ui.md` section 18). A **theme** is one CSS file that sets some of
 them; the kit's stylesheet reads nothing else. A **client's override** is a small set of token values per
 client, kept in a client setting, served as a stylesheet of its own. All three languages have every part below.
-Pages: <https://docs.flowcatalyst.tech/framework/ui/server-rendered/>,
-<https://docs.flowcatalyst.tech/framework/ui/ui-kit/>.
+Pages: <https://docs.logres.io/framework/ui/server-rendered/>,
+<https://docs.logres.io/framework/ui/ui-kit/>.
 
 ## Which one
 
@@ -44,7 +44,7 @@ UiAssets assets = UiAssets.load().withFile("app-theme.css", bytes);
 Views views = Views.builder(assets).theme("app-theme.css").build();
 ```
 
-Rust (`fw-ui`):
+Rust (`tarva-ui`):
 
 ```rust
 let assets = Arc::new(Assets::load().with_theme("app-theme.css", bytes)?);
@@ -58,7 +58,7 @@ defaults keep white text on a solid colour at 4.5:1 or better and a field's bord
 values the same way.
 
 The document links it right after the kit's stylesheet. Start-up fails, naming the line and the rule, when the
-file breaks the grammar (Go `theme.CheckFile`, Java `ThemeFile.check`, Rust `fw_ui::theme::check_file`;
+file breaks the grammar (Go `theme.CheckFile`, Java `ThemeFile.check`, Rust `tarva_ui::theme::check_file`;
 inspect the token list with `theme::tokens`, `theme::lookup`, `theme::check_value`).
 
 ## A client's override
@@ -86,7 +86,7 @@ Views views = Views.builder(assets).clientTheme(cx -> settings.get(cx.client(), 
 views.register(routes); // GET /fw-ui/client/theme.css, with the context resolved
 ```
 
-Rust (`fw-ui` + `fw-client-settings`): validate with `ClientSetting::new("ui.theme", ClientTheme::default())?.with_rule(ClientTheme::problem)`,
+Rust (`tarva-ui` + `tarva-client-settings`): validate with `ClientSetting::new("ui.theme", ClientTheme::default())?.with_rule(ClientTheme::problem)`,
 pass the loader to `ViewsConfig::with_client_theme(...)`, and call `views.register_routes(&mut router)`.
 
 The value, as JSON:
@@ -117,7 +117,7 @@ version for a year and a changed value is a new URL. A client with no tokens get
   the failure is logged without the values. The stylesheet route answers `503` while the source fails.
 - The brand fills the kit's shell only when the shell's props have no brand of their own. A logo on another
   host needs that host in the page policy (Go `views.WithImageSources`, Java `imageSource`, Rust
-  `fw_ui::csp_with_image_sources`).
+  `tarva_ui::csp_with_image_sources`).
 - Not tokens yet (contract rule 5): a few colours written into templates (the warning icons of the form error
   and of alert dialogs, the dark dialog mask, the permission-denied icon circles, the user menu's chevron),
   the select's chevron, fixed pixel sizes, the utilities' focus ring width. Ask for a token; do not override
@@ -127,5 +127,5 @@ version for a year and a changed value is a new URL. A client with no tokens get
 
 - Start-up passes with the theme (the check ran), and the pages look right in light and in dark.
 - A test renders a page for a client with an override and finds its stylesheet link, and one without finds
-  none (the framework's tests: `go/ui/views/theme_test.go`, Java `ViewsThemeTest`, Rust `fw-ui`).
+  none (the framework's tests: `go/ui/views/theme_test.go`, Java `ViewsThemeTest`, Rust `tarva-ui`).
 - The setting refuses a bad value at write time (`views.ClientTheme.Problem`, `ClientTheme::problem`).

@@ -14,7 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/flowcatalyst/framework/go/internal/pgembed"
+	"tarva.logres.io/go/internal/pgembed"
 )
 
 func main() {

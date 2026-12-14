@@ -1,4 +1,4 @@
-//! Conformance tests for `fw-longrun` (`docs/contracts/long-running-operations.md`):
+//! Conformance tests for `tarva-longrun` (`docs/contracts/long-running-operations.md`):
 //! - Byte-for-byte parity of `V0001__create_long_runs.sql` with Go (`go/longrun/migrations/`).
 //! - Partition declaration parity (`fw_long_runs`, weekly, by `run` id, lookahead 4).
 //! - End-to-end PostgreSQL lifecycle conformance (start inside `UseCases::run`, multi-step
@@ -12,31 +12,31 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use fw_core::config::Environment;
-use fw_core::metrics::Metrics;
-use fw_core::{
-    AppBuilder, AppName, ApplicationCode, Boot, ClientId, Clock, Context, Declarations, Ids,
-    ManualClock, Module, ModuleId, Permission, PrincipalId, Secret, ServiceError, StartupError,
-};
-use fw_db::{DatabaseModule, Databases, Db};
-use fw_flowcatalyst::{
-    ReceiverConfig, Receivers, SignatureGate, TestDelivery, deliver_to, serve_long_runs,
-};
-use fw_http::{DispatcherConfig, HttpError, Request, Router, TestClient};
-use fw_longrun::testing::LongRunTestPlatform;
-use fw_longrun::{
-    CODE_LIMIT, CODE_TIMED_OUT, ENDPOINT_NAME, Ended, Kind, LongRunModule, LongRuns, Progress,
-    RunView, State, StepOutcome, TABLE_NAME, ended_type, migration_set, table,
-};
-use fw_partitions::{Interval, PartitionKey, PartitionManager, PassTrigger};
-use fw_usecase::{
-    Authorized, ConflictPolicy, DomainEvent, ErrorKind, EventMetadata, EventType, Grant,
-    ModuleStep, OutboxModule, Plan, UseCase, UseCaseError, UseCaseName, UseCases, Valid,
-};
 use http::{Method, StatusCode};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use tarva_core::config::Environment;
+use tarva_core::metrics::Metrics;
+use tarva_core::{
+    AppBuilder, AppName, ApplicationCode, Boot, ClientId, Clock, Context, Declarations, Ids,
+    ManualClock, Module, ModuleId, Permission, PrincipalId, Secret, ServiceError, StartupError,
+};
+use tarva_db::{DatabaseModule, Databases, Db};
+use tarva_http::{DispatcherConfig, HttpError, Request, Router, TestClient};
+use tarva_logres::{
+    ReceiverConfig, Receivers, SignatureGate, TestDelivery, deliver_to, serve_long_runs,
+};
+use tarva_longrun::testing::LongRunTestPlatform;
+use tarva_longrun::{
+    CODE_LIMIT, CODE_TIMED_OUT, ENDPOINT_NAME, Ended, Kind, LongRunModule, LongRuns, Progress,
+    RunView, State, StepOutcome, TABLE_NAME, ended_type, migration_set, table,
+};
+use tarva_partitions::{Interval, PartitionKey, PartitionManager, PassTrigger};
+use tarva_usecase::{
+    Authorized, ConflictPolicy, DomainEvent, ErrorKind, EventMetadata, EventType, Grant,
+    ModuleStep, OutboxModule, Plan, UseCase, UseCaseError, UseCaseName, UseCases, Valid,
+};
 
 const APP: &str = "orders";
 const SECRET: &str = "conformance-longrun-webhook-secret-9876";
@@ -51,11 +51,11 @@ impl Module for PartitionsMigrationModule {
     type Declared = ();
 
     fn id(&self) -> ModuleId {
-        fw_partitions::MODULE_ID
+        tarva_partitions::MODULE_ID
     }
 
     fn declare(self, d: &mut Declarations<'_>) {
-        d.migrations(fw_partitions::migration_set());
+        d.migrations(tarva_partitions::migration_set());
     }
 }
 
@@ -137,13 +137,14 @@ impl UseCase for StartExport {
 fn migration_sql_matches_go_byte_for_byte() {
     let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let go_path = repo_root.join("go/longrun/migrations/V0001__create_long_runs.sql");
-    let rust_path = repo_root.join("rust/crates/fw-longrun/migrations/V0001__create_long_runs.sql");
+    let rust_path =
+        repo_root.join("rust/crates/tarva-longrun/migrations/V0001__create_long_runs.sql");
 
     let go_bytes = fs::read(&go_path).expect("read Go migration");
     let rust_bytes = fs::read(&rust_path).expect("read Rust migration");
     assert_eq!(
         rust_bytes, go_bytes,
-        "rust/crates/fw-longrun/migrations/V0001__create_long_runs.sql must match Go byte-for-byte"
+        "rust/crates/tarva-longrun/migrations/V0001__create_long_runs.sql must match Go byte-for-byte"
     );
 
     let set = migration_set();
@@ -165,7 +166,7 @@ fn migration_sql_matches_go_byte_for_byte() {
 
 #[tokio::test]
 async fn end_to_end_postgres_lifecycle_conformance() {
-    let pg = fw_test::postgres().await.unwrap();
+    let pg = tarva_test::postgres().await.unwrap();
     let test_db = pg.fresh_database().await.unwrap();
     let dir = tempfile::tempdir().unwrap();
     let yaml = format!(

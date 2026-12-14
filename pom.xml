@@ -3,11 +3,11 @@
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
   <modelVersion>4.0.0</modelVersion>
 
-  <groupId>io.flowcatalyst.framework</groupId>
-  <artifactId>framework-parent</artifactId>
+  <groupId>io.logres</groupId>
+  <artifactId>tarva-parent</artifactId>
   <version>0.1.0-SNAPSHOT</version>
   <packaging>pom</packaging>
-  <name>framework-parent</name>
+  <name>tarva-parent</name>
   <description>Application framework for business services: parent build.</description>
 
   <licenses>
@@ -17,11 +17,11 @@
     </license>
   </licenses>
 
-  <url>https://github.com/flowcatalyst/framework</url>
+  <url>https://github.com/logres-io/tarva</url>
 
   <scm>
-    <url>https://github.com/flowcatalyst/framework</url>
-    <connection>scm:git:https://github.com/flowcatalyst/framework.git</connection>
+    <url>https://github.com/logres-io/tarva</url>
+    <connection>scm:git:https://github.com/logres-io/tarva.git</connection>
     <developerConnection>scm:git:git@github.com:flowcatalyst/framework.git</developerConnection>
   </scm>
 
@@ -31,25 +31,25 @@
     <repository>
       <id>github</id>
       <name>GitHub Packages: flowcatalyst/framework</name>
-      <url>https://maven.pkg.github.com/flowcatalyst/framework</url>
+      <url>https://maven.pkg.github.com/logres-io/tarva</url>
     </repository>
   </distributionManagement>
 
   <modules>
-    <module>framework-bom</module>
-    <module>framework-app-parent</module>
-    <module>framework-errorprone</module>
-    <module>framework-testing</module>
-    <module>framework-core</module>
-    <module>framework-logging-logback</module>
-    <module>framework-http</module>
-    <module>framework-data</module>
-    <module>framework-objectstore-s3</module>
-    <module>framework-filesign-pgp</module>
-    <module>framework-flowcatalyst</module>
-    <module>framework-ui</module>
-    <module>framework-sql</module>
-    <module>framework-sql-maven-plugin</module>
+    <module>tarva-bom</module>
+    <module>tarva-app-parent</module>
+    <module>tarva-errorprone</module>
+    <module>tarva-testing</module>
+    <module>tarva-core</module>
+    <module>tarva-logging-logback</module>
+    <module>tarva-http</module>
+    <module>tarva-data</module>
+    <module>tarva-objectstore-s3</module>
+    <module>tarva-filesign-pgp</module>
+    <module>tarva-logres</module>
+    <module>tarva-ui</module>
+    <module>tarva-sql</module>
+    <module>tarva-sql-maven-plugin</module>
     <module>examples/locks-demo</module>
     <module>examples/orders-demo</module>
     <module>examples/orders-demo-jte</module>
@@ -76,13 +76,13 @@
     <maven-source-plugin.version>3.4.0</maven-source-plugin.version>
   </properties>
 
-  <!-- Every version of a framework artifact and of a library lives in framework-bom (MA item 1);
+  <!-- Every version of a framework artifact and of a library lives in tarva-bom (MA item 1);
        the parent imports it, exactly as an application does. -->
   <dependencyManagement>
     <dependencies>
       <dependency>
-        <groupId>io.flowcatalyst.framework</groupId>
-        <artifactId>framework-bom</artifactId>
+        <groupId>io.logres</groupId>
+        <artifactId>tarva-bom</artifactId>
         <version>${project.version}</version>
         <type>pom</type>
         <scope>import</scope>
@@ -161,12 +161,12 @@
                   <bannedDependencies>
                     <searchTransitive>true</searchTransitive>
                     <excludes>
-                      <exclude>io.flowcatalyst.framework:framework-data</exclude>
+                      <exclude>io.logres.tarva:tarva-data</exclude>
                       <exclude>com.zaxxer:HikariCP</exclude>
                       <exclude>org.postgresql:postgresql</exclude>
                       <exclude>redis.clients:jedis</exclude>
                     </excludes>
-                    <message>framework-http must depend on framework-core only (MA item 8): no write path, database/Redis module, HikariCP, Jedis or PostgreSQL driver.</message>
+                    <message>tarva-http must depend on tarva-core only (MA item 8): no write path, database/Redis module, HikariCP, Jedis or PostgreSQL driver.</message>
                   </bannedDependencies>
                 </rules>
               </configuration>
@@ -203,7 +203,7 @@
                 <arg>-XDcompilePolicy=simple</arg>
                 <arg>--should-stop=ifError=FLOW</arg>
                 <arg>-Xlint:all,-processing</arg>
-                <arg>-Xplugin:ErrorProne -Xep:NullAway:ERROR -XepOpt:NullAway:AnnotatedPackages=io.flowcatalyst.framework -XepOpt:NullAway:JSpecifyMode=true</arg>
+                <arg>-Xplugin:ErrorProne -Xep:NullAway:ERROR -XepOpt:NullAway:AnnotatedPackages=io.logres.tarva -XepOpt:NullAway:JSpecifyMode=true</arg>
               </compilerArgs>
             </configuration>
           </execution>

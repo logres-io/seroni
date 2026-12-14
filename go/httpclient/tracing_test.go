@@ -7,8 +7,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/flowcatalyst/framework/go/httpclient"
-	"github.com/flowcatalyst/framework/go/trace"
+	"tarva.logres.io/go/httpclient"
+	"tarva.logres.io/go/trace"
 )
 
 // Each attempt of an outgoing call is a CLIENT span whose traceparent the attempt carries (tracing

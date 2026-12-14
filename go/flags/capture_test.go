@@ -6,9 +6,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/flowcatalyst/framework/go/flags"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/trace"
+	"tarva.logres.io/go/flags"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/trace"
 )
 
 // The tracing-capture flag keeps every trace of the client it is on for (tracing contract

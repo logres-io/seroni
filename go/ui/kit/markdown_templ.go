@@ -9,7 +9,7 @@ package kit
 import "github.com/a-h/templ"
 import templruntime "github.com/a-h/templ/runtime"
 
-import "github.com/flowcatalyst/framework/go/ui/md"
+import "tarva.logres.io/go/ui/md"
 
 // MarkdownProps mirrors markdown.md's Props table.
 type MarkdownProps struct {

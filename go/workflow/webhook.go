@@ -14,9 +14,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/httpfw"
-	"github.com/flowcatalyst/framework/go/internal/dbtx"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/httpfw"
+	"tarva.logres.io/go/internal/dbtx"
 )
 
 // SignedWebhookURL holds an HMAC-SHA256 signed POST callback URL for external third-party systems.

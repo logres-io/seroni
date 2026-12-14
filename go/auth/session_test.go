@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/auth"
+	"tarva.logres.io/go/auth"
 )
 
 func signedIn(t *testing.T, a *app) *browser {

@@ -23,11 +23,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/clientlifecycle"
-	"github.com/flowcatalyst/framework/go/database"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/internal/jobrows"
-	"github.com/flowcatalyst/framework/go/longrun"
+	"tarva.logres.io/go/clientlifecycle"
+	"tarva.logres.io/go/database"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/internal/jobrows"
+	"tarva.logres.io/go/longrun"
 )
 
 // ServicePrincipal is the principal the deliveries run as: the stand-in for the application's

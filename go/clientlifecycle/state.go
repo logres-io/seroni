@@ -3,8 +3,8 @@ package clientlifecycle
 import (
 	"time"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/usecase"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/usecase"
 )
 
 // State is where a client is in the application (contract section 5).

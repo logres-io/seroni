@@ -6,12 +6,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/flowcatalyst/framework/go/admin"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/httpfw"
-	"github.com/flowcatalyst/framework/go/httpfw/sessionapi"
-	"github.com/flowcatalyst/framework/go/internal/conformance"
-	"github.com/flowcatalyst/framework/go/partitions/partitionsadmin"
+	"tarva.logres.io/go/admin"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/httpfw"
+	"tarva.logres.io/go/httpfw/sessionapi"
+	"tarva.logres.io/go/internal/conformance"
+	"tarva.logres.io/go/partitions/partitionsadmin"
 )
 
 // every operation of the section, by operation id: the request that reaches its handler and what an

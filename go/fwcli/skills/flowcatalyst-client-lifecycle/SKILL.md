@@ -1,14 +1,14 @@
 ---
 name: flowcatalyst-client-lifecycle
-description: Use when an application built on the FlowCatalyst framework must do something when a client (a tenant) arrives, is suspended, returns or leaves, must refuse a suspended client's requests, must hand a leaving client its data and then delete it by a date, or needs the list of clients it serves (Go `clientlifecycle` with `flowcatalyst.ServeClientLifecycle`, Java `framework-data` `ClientLifecycle` with `ClientLifecycleReceiver` in `framework-flowcatalyst`, Rust `fw-client-lifecycle` `ClientRegistry` with `serve_client_lifecycle`). Covers the registry, the gate, the hooks, the export, the purge and its proof, and tests.
+description: Use when an application built on the FlowCatalyst framework must do something when a client (a tenant) arrives, is suspended, returns or leaves, must refuse a suspended client's requests, must hand a leaving client its data and then delete it by a date, or needs the list of clients it serves (Go `clientlifecycle` with `logres.ServeClientLifecycle`, Java `tarva-data` `ClientLifecycle` with `ClientLifecycleReceiver` in `tarva-logres`, Rust `tarva-client-lifecycle` `ClientRegistry` with `serve_client_lifecycle`). Covers the registry, the gate, the hooks, the export, the purge and its proof, and tests.
 ---
 
 # Clients that arrive, are held and leave
 
 All three languages: Go `clientlifecycle` with the receiving half in `flowcatalyst`; Java
-`framework-data` (`ClientLifecycle`, `ClientRegistry`) with `ClientLifecycleReceiver` in
-`framework-flowcatalyst`; Rust `fw-client-lifecycle` (`ClientLifecycleModule`, `ClientRegistry`)
-with `fw_flowcatalyst::serve_client_lifecycle` (optional `client-lifecycle` feature on `fw-flowcatalyst`).
+`tarva-data` (`ClientLifecycle`, `ClientRegistry`) with `ClientLifecycleReceiver` in
+`tarva-logres`; Rust `tarva-client-lifecycle` (`ClientLifecycleModule`, `ClientRegistry`)
+with `tarva_logres::serve_client_lifecycle` (optional `client-lifecycle` feature on `tarva-logres`).
 
 The platform decides which clients an application serves, which are held and which leave, and by
 when a leaving client's data must be gone. The module keeps the registry `fw_clients` from what the
@@ -17,24 +17,24 @@ platform says, refuses requests and holds deliveries for a client that is not se
 for the date with a durable timer, claims it on the platform, destroys the client's data key,
 runs your purge hooks, deletes the framework's rows and your objects, writes a proof and reports it.
 
-Full page: <https://docs.flowcatalyst.tech/framework/core/client-lifecycle/>.
+Full page: <https://docs.logres.io/framework/core/client-lifecycle/>.
 
 ## Before you start
 
 1. The module needs the long-run module, the use-case runner and, with the platform, the
    FlowCatalyst module with its receivers and `flowcatalyst.subscription-target-base-url` set.
 2. Complete examples are in the framework's tests: `go/clientlifecycle/harness_test.go`, Java
-   `framework-data/src/test/java/io/flowcatalyst/framework/clientlifecycle/Rig.java`, Rust
+   `tarva-data/src/test/java/io/flowcatalyst/framework/clientlifecycle/Rig.java`, Rust
    `rust/crates/fw-client-lifecycle/tests/`.
 
 ## The parts
 
-| Part | Go | Java (`ClientLifecycle`) | Rust (`fw-client-lifecycle`) |
+| Part | Go | Java (`ClientLifecycle`) | Rust (`tarva-client-lifecycle`) |
 |---|---|---|---|
 | Declare and build | `clientlifecycle.Declare(app, web, ...)`, `cl.Build(...)` | `ClientLifecycle.declare(app)...register()`, `ClientLifecycle.builder(...)...mount(routes)` | `app.module(ClientLifecycleModule::new()...)`; `declared.builder().db(db).long_runs(runs)...build(boot)`; `registry.mount(&mut router)` |
 | Exports and purge | `ExportStore`, `ObjectStores`, `PurgePrefix` | `.exportStore`, `.objectStores`, `.purgePrefix` | `.export_store`, `.object_stores`, `.purge_prefix` |
 | Data key & locks | `WithProtector`, `WithLocks` | `.protector`, `.locks` | `.with_protector`, `.with_locks` |
-| Platform half | `flowcatalyst.ServeClientLifecycle(fc, registry)` | `ClientLifecycleReceiver.declare(app)`, `fc.serveClientLifecycle(registry)` | `fw_flowcatalyst::serve_client_lifecycle(&receivers, &registry, app)` |
+| Platform half | `logres.ServeClientLifecycle(fc, registry)` | `ClientLifecycleReceiver.declare(app)`, `fc.serveClientLifecycle(registry)` | `tarva_logres::serve_client_lifecycle(&receivers, &registry, app)` |
 | Request gate | `authModule.GateClients(registry.Check)` | `auth.resolver().gateClients(registry::check)` | `router.client_gate(registry.gate())` (`ClientGate`) |
 | Existing / static | `AdoptExisting()`, `Static(clients...)` | `.adoptExistingClients()`, `.staticClients(clients...)` | `.adopt_existing()`, `.static_clients(clients)` + `start_static()` |
 
@@ -81,7 +81,7 @@ A step answers Go `s.Continue(next)` / `s.Done(count)` / `s.Fail(code, message)`
 
 - **Take the list of clients from the registry**: `registry.Active` / `active`, `registry.OnlyActive`
   / `only_active`, or `clientlifecycle.Each` / `ClientRegistry::each` in place of `fw.EachClient` /
-  `fw_core::each_client`. A held client is then left out without extra code.
+  `tarva_core::each_client`. A held client is then left out without extra code.
 - **Only an announced offboarding purges.** A client deleted, deactivated or disabled on the
   platform is held, never erased: a mistake there must not destroy data.
 - **Never start a purge, a claim or a key destruction yourself**, and add no route that does. The
@@ -112,7 +112,7 @@ A step answers Go `s.Continue(next)` / `s.Done(count)` / `s.Fail(code, message)`
 
 Go `clientlifecycletest.New(registry, runs, db, clock, application)`, Java
 `ClientLifecycleTestPlatform.of(registry, runs, dataSource, clock, application)`, and Rust
-`fw_client_lifecycle::testing::ClientLifecycleTestPlatform::new(registry, runs, db, clock, application)`
+`tarva_client_lifecycle::testing::ClientLifecycleTestPlatform::new(registry, runs, db, clock, application)`
 stand in for the platform: `Serve`/`serve`, `Suspend`/`suspend`, `Disable`/`disable`,
 `Offboard`/`offboard`, `CancelOffboarding`/`cancel_offboarding`, then `Announce`/`announce` and
 `Run`/`run` to deliver; move the clock and run again for timers. See `flowcatalyst-testing`.

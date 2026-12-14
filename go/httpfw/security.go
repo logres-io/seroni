@@ -3,7 +3,7 @@ package httpfw
 import (
 	"net/http"
 
-	"github.com/flowcatalyst/framework/go/httpfw/spa"
+	"tarva.logres.io/go/httpfw/spa"
 )
 
 // SecurityHeaders is middleware that puts the static-assets contract's section 6.1 headers on every

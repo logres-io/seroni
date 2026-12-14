@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/fw"
+	"tarva.logres.io/go/fw"
 )
 
 // Testing makes authenticated requests in an application's tests (contract section 9): it creates a

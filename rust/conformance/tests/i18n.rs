@@ -1,16 +1,16 @@
-//! Shared conformance vectors for `fw-i18n` (`conformance/i18n/cases.json`) and embedded UI-kit
+//! Shared conformance vectors for `tarva-i18n` (`conformance/i18n/cases.json`) and embedded UI-kit
 //! message catalogs (`ui-kit/messages/*.json`).
 #![expect(clippy::unwrap_used, reason = "conformance test harness")]
 
 use std::fs;
 use std::path::Path;
 
-use fw_conformance::json;
-use fw_i18n::{
+use serde_json::Value;
+use tarva_conformance::json;
+use tarva_i18n::{
     Args, Bundle, Layer, LocaleConfig, LocaleResolver, format_message, kit, kit_catalogs,
     parse_catalog, placeholders, plural_category,
 };
-use serde_json::Value;
 
 fn args_from_json(v: &Value) -> Args {
     let mut map = Args::new();

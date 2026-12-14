@@ -15,9 +15,9 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/flowcatalyst/framework/go/httpfw"
-	"github.com/flowcatalyst/framework/go/httpfw/spa"
-	"github.com/flowcatalyst/framework/go/internal/conformance"
+	"tarva.logres.io/go/httpfw"
+	"tarva.logres.io/go/httpfw/spa"
+	"tarva.logres.io/go/internal/conformance"
 )
 
 const spaVector = "http/spa.json"

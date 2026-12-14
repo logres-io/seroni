@@ -12,7 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/flowcatalyst/framework/go/objectstore"
+	"tarva.logres.io/go/objectstore"
 )
 
 // archiveContentType is the content type the archive objects are stored with.

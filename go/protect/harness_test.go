@@ -12,13 +12,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowcatalyst/framework/go/config"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/fwtest"
-	"github.com/flowcatalyst/framework/go/locks"
-	"github.com/flowcatalyst/framework/go/metrics"
-	"github.com/flowcatalyst/framework/go/protect"
-	"github.com/flowcatalyst/framework/go/secrets"
+	"tarva.logres.io/go/config"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/fwtest"
+	"tarva.logres.io/go/locks"
+	"tarva.logres.io/go/metrics"
+	"tarva.logres.io/go/protect"
+	"tarva.logres.io/go/secrets"
 )
 
 // The protected fields of the tests' application: declared once, as package-level values.

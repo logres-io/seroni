@@ -7,8 +7,8 @@ import (
 	"context"
 	"os"
 
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/sqlfw"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/sqlfw"
 )
 
 func main() {

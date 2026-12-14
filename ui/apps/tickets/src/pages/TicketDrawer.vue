@@ -3,7 +3,7 @@
 // An agent assigns the ticket and moves it along its status machine from here: the buttons offered are
 // the ones the machine allows from the ticket's status (the server decides again), Resolve and Reopen
 // ask for a note in a form dialog, Close asks first. Anyone with the comment permission comments.
-import { toServiceError, type ServiceError } from "@flowcatalyst/api-runtime";
+import { toServiceError, type ServiceError } from "@tarva/api-runtime";
 import {
   FwDetailField,
   FwDetailList,
@@ -16,7 +16,7 @@ import {
   useDrawerRoute,
   useFlash,
   usePermissions,
-} from "@flowcatalyst/ui";
+} from "@tarva/ui";
 import UAlert from "@nuxt/ui/components/Alert.vue";
 import UBadge from "@nuxt/ui/components/Badge.vue";
 import UButton from "@nuxt/ui/components/Button.vue";

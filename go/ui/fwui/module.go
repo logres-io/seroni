@@ -7,11 +7,11 @@ import (
 	"net/http"
 	"slices"
 
-	"github.com/flowcatalyst/framework/go/errlog"
-	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/httpfw"
-	"github.com/flowcatalyst/framework/go/ui/assets"
-	"github.com/flowcatalyst/framework/go/ui/views"
+	"tarva.logres.io/go/errlog"
+	"tarva.logres.io/go/fw"
+	"tarva.logres.io/go/httpfw"
+	"tarva.logres.io/go/ui/assets"
+	"tarva.logres.io/go/ui/views"
 )
 
 // ModuleID is the UI module's id.

@@ -8,7 +8,7 @@ import (
 	"time"
 	"unicode/utf16"
 
-	"github.com/flowcatalyst/framework/go/internal/javafmt"
+	"tarva.logres.io/go/internal/javafmt"
 )
 
 // JobKind is a dispatch job's kind.

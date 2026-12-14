@@ -1,5 +1,5 @@
 package main
 
-import "github.com/flowcatalyst/framework/go/fw"
+import "tarva.logres.io/go/fw"
 
 func newApp(opts ...fw.Option) *fw.App { return fw.New("locks-demo", opts...) }

@@ -1,3 +1,3 @@
-module github.com/flowcatalyst/framework/go/fwcli
+module tarva.logres.io/go/fwcli
 
 go 1.27

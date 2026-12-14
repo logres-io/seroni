@@ -8,8 +8,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/flowcatalyst/framework/go/config"
-	"github.com/flowcatalyst/framework/go/fw"
+	"tarva.logres.io/go/config"
+	"tarva.logres.io/go/fw"
 )
 
 // ModuleID is the secrets module's id.
@@ -21,7 +21,7 @@ type Declared struct{}
 // Declare declares the secrets module. It declares no setting: stores are code (config-and-code
 // contract section 3.8). It claims the component "secrets", so a leftover secrets: configuration
 // section fails start-up naming where it moved. For per-client secrets stored on the FlowCatalyst
-// platform, use flowcatalyst.PlatformSecrets(client) from github.com/flowcatalyst/framework/go/flowcatalyst.
+// platform, use flowcatalyst.PlatformSecrets(client) from tarva.logres.io/go/logres.
 func Declare(app *fw.App) *Declared {
 	app.Module(ModuleID).ClaimComponent("secrets")
 	return &Declared{}

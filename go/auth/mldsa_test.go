@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/flowcatalyst/framework/go/auth/authtest"
+	"tarva.logres.io/go/auth/authtest"
 )
 
 // signMLDSA is a compact ML-DSA-65 token signed by the test itself (pure, empty context).

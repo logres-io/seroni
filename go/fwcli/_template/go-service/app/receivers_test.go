@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/flowcatalyst/framework/go/flowcatalyst"
-	"github.com/flowcatalyst/framework/go/flowcatalyst/fakeplatform"
+	"tarva.logres.io/go/logres"
+	"tarva.logres.io/go/logres/fakeplatform"
 
 	"example.com/sample/service/sampleitem"
 )
@@ -117,12 +117,12 @@ func TestADeliveryWithoutTheSignatureIsRefused(t *testing.T) {
 	}
 }
 
-// The definitions validate (flowcatalyst.Build refuses the start otherwise, with a *fw.StartupError
+// The definitions validate (logres.Build refuses the start otherwise, with a *fw.StartupError
 // naming each problem), and `sync --dry-run` names what `sync` would send.
 func TestTheSyncWouldSendTheEventTypesAndTheRoles(t *testing.T) {
 	s, p := startWithPlatform(t)
 	p.Clear()
-	report, err := s.built.Platform.Sync(t.Context(), flowcatalyst.SyncDryRun)
+	report, err := s.built.Platform.Sync(t.Context(), logres.SyncDryRun)
 	if err != nil {
 		t.Fatal(err)
 	}

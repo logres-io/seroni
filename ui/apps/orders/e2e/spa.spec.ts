@@ -1,6 +1,6 @@
 // The demo's SPA serving (docs/contracts/static-assets-and-spa.md), seen from the browser's side:
 // the strict policy on the shell and on its API answers' neighbours, caching, the fallback rules.
-import { strictContentSecurityPolicy } from "@flowcatalyst/ui/csp";
+import { strictContentSecurityPolicy } from "@tarva/ui/csp";
 import { expect, test } from "./fixtures.ts";
 
 test("the shell is served with the strict policy the package's helper builds, revalidated by ETag", async ({ request }) => {
