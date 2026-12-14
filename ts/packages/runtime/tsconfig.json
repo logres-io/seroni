@@ -1,0 +1,15 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist"
+  },
+  "references": [
+    { "path": "../core" },
+    { "path": "../db" },
+    { "path": "../http" },
+    { "path": "../runtime-bun" },
+    { "path": "../runtime-node" }
+  ],
+  "include": ["src/**/*.ts"]
+}

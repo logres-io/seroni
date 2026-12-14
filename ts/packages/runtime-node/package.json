@@ -1,0 +1,21 @@
+{
+  "name": "@tarva/runtime-node",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "@tarva/core": "workspace:*",
+    "@tarva/db": "workspace:*",
+    "@tarva/http": "workspace:*",
+    "postgres": "^3.4.5"
+  },
+  "optionalDependencies": {
+    "uWebSockets.js": "github:uNetworking/uWebSockets.js#v20.72.0"
+  }
+}

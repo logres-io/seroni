@@ -1,0 +1,33 @@
+{
+  "name": "@tarva/runtime",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "bun": {
+        "types": "./dist/bun.d.ts",
+        "default": "./dist/bun.js"
+      },
+      "node": {
+        "types": "./dist/node.d.ts",
+        "default": "./dist/node.js"
+      },
+      "default": {
+        "types": "./dist/node.d.ts",
+        "default": "./dist/node.js"
+      }
+    }
+  },
+  "dependencies": {
+    "@tarva/core": "workspace:*",
+    "@tarva/db": "workspace:*",
+    "@tarva/http": "workspace:*",
+    "@tarva/runtime-bun": "workspace:*",
+    "@tarva/runtime-node": "workspace:*"
+  },
+  "devDependencies": {
+    "@tarva/schema": "workspace:*",
+    "@tarva/testing": "workspace:*"
+  }
+}
