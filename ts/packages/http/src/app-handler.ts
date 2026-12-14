@@ -146,9 +146,11 @@ function extractRawTarget(req: Request, rawTarget?: string): { rawPath: string; 
   };
 }
 
+const EMPTY_QUERY: Readonly<Record<string, string>> = Object.freeze({});
+
 function parseQueryRecord(rawQuery: string): Readonly<Record<string, string>> {
+  if (!rawQuery) return EMPTY_QUERY;
   const out: Record<string, string> = {};
-  if (!rawQuery) return out;
   const sp = new URLSearchParams(rawQuery);
   for (const [k, v] of sp.entries()) {
     if (out[k] === undefined) {
@@ -190,6 +192,7 @@ export function compileApp(opts: CompileAppOptions): Result<CompiledHttpApp, Sta
   const router = compiledRes.value;
   const clock = opts.clock ?? systemClock();
   const ids = opts.ids ?? new Ids(clock);
+  const hasLogger = opts.logger !== undefined;
   const logger = opts.logger ?? noopLogger();
   const metrics = opts.metrics ?? new NoopMetrics();
   const maxBodyBytes = opts.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
@@ -417,13 +420,19 @@ export function compileApp(opts: CompileAppOptions): Result<CompiledHttpApp, Sta
     }
 
     const res = await next(state);
-    const out = new Response(res.body, {
-      status: res.status,
-      statusText: res.statusText,
-      headers: res.headers,
-    });
-    out.headers.set("X-Correlation-Id", state.correlationId);
-    out.headers.set("X-Content-Type-Options", "nosniff");
+    let out = res;
+    try {
+      out.headers.set("X-Correlation-Id", state.correlationId);
+      out.headers.set("X-Content-Type-Options", "nosniff");
+    } catch {
+      out = new Response(res.body, {
+        status: res.status,
+        statusText: res.statusText,
+        headers: res.headers,
+      });
+      out.headers.set("X-Correlation-Id", state.correlationId);
+      out.headers.set("X-Content-Type-Options", "nosniff");
+    }
     // Ensure HEAD on SPA / error responses drops body while keeping Content-Length
     if (state.method === "HEAD" && out.body !== null) {
       const buf = await out.arrayBuffer();
@@ -473,21 +482,23 @@ export function compileApp(opts: CompileAppOptions): Result<CompiledHttpApp, Sta
     reqCounter.labels(state.method, state.matchedRoute, String(res.status)).inc();
     reqDuration.labels(state.method, state.matchedRoute).recordMs(durationMs);
 
-    const logFields: Record<string, unknown> = {
-      method: state.method,
-      route: state.matchedRoute,
-      status: res.status,
-      duration_ms: Math.round(durationMs * 100) / 100,
-      correlation_id: state.correlationId,
-    };
-    if (state.traceParent) {
-      logFields["trace_id"] = state.traceParent.traceId;
-      logFields["span_id"] = state.traceParent.parentId;
-    }
-    if (state.errorCode) logFields["error_code"] = state.errorCode;
-    if (state.errorOrigin) logFields["error_origin"] = state.errorOrigin;
+    if (hasLogger) {
+      const logFields: Record<string, unknown> = {
+        method: state.method,
+        route: state.matchedRoute,
+        status: res.status,
+        duration_ms: Math.round(durationMs * 100) / 100,
+        correlation_id: state.correlationId,
+      };
+      if (state.traceParent) {
+        logFields["trace_id"] = state.traceParent.traceId;
+        logFields["span_id"] = state.traceParent.parentId;
+      }
+      if (state.errorCode) logFields["error_code"] = state.errorCode;
+      if (state.errorOrigin) logFields["error_origin"] = state.errorOrigin;
 
-    logger.info("http request", logFields, state.context);
+      logger.info("http request", logFields, state.context);
+    }
     return res;
   };
 

@@ -194,16 +194,29 @@ export function scope(opts: ScopeOptions, routes: readonly Route[]): readonly Ro
 export type HttpHeadersInit = RequestInit["headers"];
 export type HttpBodyInit = RequestInit["body"];
 
+const FAST_TEXT_BODY = Symbol.for("tarva.http.fastTextBody");
+const JSON_CONTENT_TYPE_HEADERS = Object.freeze({ "Content-Type": "application/json" });
+const TEXT_CONTENT_TYPE_HEADERS = Object.freeze({ "Content-Type": "text/plain; charset=utf-8" });
+
+function attachFastTextBody(res: Response, body: string): Response {
+  Object.defineProperty(res, FAST_TEXT_BODY, { value: body, enumerable: false, configurable: true });
+  return res;
+}
+
 export function json(
   status: number,
   body: unknown,
   headers?: HttpHeadersInit,
 ): Response {
+  const payload = JSON.stringify(body);
+  if (headers === undefined) {
+    return attachFastTextBody(new Response(payload, { status, headers: JSON_CONTENT_TYPE_HEADERS }), payload);
+  }
   const h = new Headers(headers);
   if (!h.has("Content-Type")) {
     h.set("Content-Type", "application/json");
   }
-  return new Response(JSON.stringify(body), { status, headers: h });
+  return attachFastTextBody(new Response(payload, { status, headers: h }), payload);
 }
 
 export function text(
@@ -211,11 +224,14 @@ export function text(
   body: string,
   headers?: HttpHeadersInit,
 ): Response {
+  if (headers === undefined) {
+    return attachFastTextBody(new Response(body, { status, headers: TEXT_CONTENT_TYPE_HEADERS }), body);
+  }
   const h = new Headers(headers);
   if (!h.has("Content-Type")) {
     h.set("Content-Type", "text/plain; charset=utf-8");
   }
-  return new Response(body, { status, headers: h });
+  return attachFastTextBody(new Response(body, { status, headers: h }), body);
 }
 
 export function noContent(headers?: HttpHeadersInit): Response {

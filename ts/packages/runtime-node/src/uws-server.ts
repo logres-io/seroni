@@ -32,6 +32,7 @@ interface UwsModule {
 }
 
 const UTF8_DECODER = new TextDecoder();
+const FAST_TEXT_BODY = Symbol.for("tarva.http.fastTextBody");
 
 export async function tryLoadUws(): Promise<UwsModule | undefined> {
   try {
@@ -94,7 +95,27 @@ export function uwsServer(): ServerAdapter {
           const remoteAddress = UTF8_DECODER.decode(new Uint8Array(uwsRes.getRemoteAddressAsText()));
 
           const sendWebResponse = async (webRes: Response): Promise<void> => {
-            const payload = webRes.body === null ? undefined : new Uint8Array(await webRes.arrayBuffer());
+            const fastBody =
+              !webRes.bodyUsed
+                ? (webRes as unknown as Record<symbol, unknown>)[FAST_TEXT_BODY]
+                : undefined;
+            if (typeof fastBody === "string") {
+              if (aborted) return;
+              uwsRes.cork(() => {
+                uwsRes.writeStatus(`${webRes.status}`);
+                webRes.headers.forEach((v, k) => {
+                  uwsRes.writeHeader(k, v);
+                });
+                if (fastBody.length > 0) {
+                  uwsRes.end(fastBody);
+                } else {
+                  uwsRes.end();
+                }
+              });
+              return;
+            }
+            const payload =
+              webRes.body === null ? undefined : new Uint8Array(await webRes.arrayBuffer());
             if (aborted) return;
             uwsRes.cork(() => {
               uwsRes.writeStatus(`${webRes.status}`);
