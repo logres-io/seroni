@@ -281,9 +281,7 @@ async fn client_settings_migration_and_vectors() {
 
     for script in doc["scripts"].as_array().unwrap() {
         let name = script["name"].as_str().unwrap();
-        pool.execute("TRUNCATE fw_client_settings")
-            .await
-            .unwrap();
+        pool.execute("TRUNCATE fw_client_settings").await.unwrap();
 
         let mut named: HashMap<String, (Option<Loaded<ClientSettings>>, ClientSettings)> =
             HashMap::new();
@@ -474,10 +472,8 @@ fn json_eq(a: &Value, b: &Value) -> bool {
 }
 
 async fn db_rows(pool: &PgPool) -> Vec<(String, i64, Value)> {
-    sqlx::query_as(
-        "SELECT client_id, version, settings FROM fw_client_settings ORDER BY client_id",
-    )
-    .fetch_all(pool)
-    .await
-    .unwrap()
+    sqlx::query_as("SELECT client_id, version, settings FROM fw_client_settings ORDER BY client_id")
+        .fetch_all(pool)
+        .await
+        .unwrap()
 }

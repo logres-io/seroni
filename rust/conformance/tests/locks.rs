@@ -25,10 +25,11 @@ fn scripts_are_the_shared_bytes() {
 
 #[test]
 fn the_migration_is_the_java_file() {
-    let java = fs::read(root().join(
-        "../framework-data/src/main/resources/db/migration/locks/V0001__create_lock_table.sql",
-    ))
-    .unwrap();
+    let java =
+        fs::read(root().join(
+            "../tarva-data/src/main/resources/db/migration/locks/V0001__create_lock_table.sql",
+        ))
+        .unwrap();
     let set = migration_set();
     assert_eq!(set.module().as_str(), "locks-database");
     assert_eq!(set.files()[0].bytes(), java.as_slice());

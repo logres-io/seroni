@@ -310,12 +310,11 @@ impl Repository<ClientSettings> for ClientSettingsRepository {
         if id != client.as_str() {
             return Ok(None);
         }
-        let row: Option<(i64, Value)> = sqlx::query_as(
-            "SELECT version, settings FROM fw_client_settings WHERE client_id = $1",
-        )
-        .bind(client.as_str())
-        .fetch_optional(db.pool())
-        .await?;
+        let row: Option<(i64, Value)> =
+            sqlx::query_as("SELECT version, settings FROM fw_client_settings WHERE client_id = $1")
+                .bind(client.as_str())
+                .fetch_optional(db.pool())
+                .await?;
         Ok(match row {
             Some((version, settings)) => {
                 let ver = Version::stored(version)

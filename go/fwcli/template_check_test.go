@@ -48,6 +48,9 @@ func TestTheGeneratedServicePassesItsOwnCheck(t *testing.T) {
 					work += "\t" + filepath.Join(goRoot, m) + "\n"
 				}
 				work += ")\n"
+				if replaces := worktreeReplaces(t, filepath.Join(dir, "go.mod"), goRoot); replaces != "" {
+					work += "\nreplace (\n" + replaces + ")\n"
+				}
 				if err := os.WriteFile(filepath.Join(dir, "go.work"), []byte(work), 0o644); err != nil {
 					t.Fatal(err)
 				}
@@ -106,6 +109,34 @@ func TestTheGeneratedJavaServicePassesMavenVerify(t *testing.T) {
 			t.Logf("./mvnw -B verify passed for %s (%s)", a.Aggregate, mode)
 		})
 	}
+}
+
+// worktreeReplaces emits version-pinned replace lines for each local Tarva module required by the
+// generated go.mod, so workspace builds never fetch an untagged version from the module proxy.
+func worktreeReplaces(t *testing.T, modPath, goRoot string) string {
+	t.Helper()
+	locals := map[string]string{
+		"tarva.logres.io/go":         goRoot,
+		"tarva.logres.io/go/ui":      filepath.Join(goRoot, "ui"),
+		"tarva.logres.io/go/ui/fwui": filepath.Join(goRoot, "ui/fwui"),
+		"tarva.logres.io/go/logres":  filepath.Join(goRoot, "logres"),
+	}
+	f, err := os.Open(modPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	var out strings.Builder
+	s := bufio.NewScanner(f)
+	for s.Scan() {
+		fields := strings.Fields(s.Text())
+		if len(fields) >= 2 {
+			if dir, ok := locals[fields[0]]; ok {
+				out.WriteString("\t" + fields[0] + " " + fields[1] + " => " + dir + "\n")
+			}
+		}
+	}
+	return out.String()
 }
 
 // goDirective is the go line of a go.mod.
