@@ -30,7 +30,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
-          go-version: "1.27.4"
+          go-version: "1.27.5"
           cache-dependency-path: |
             go/go.sum
             go/ui/go.sum
@@ -67,7 +67,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
-          go-version: "1.27.4"
+          go-version: "1.27.5"
           cache-dependency-path: |
             go/go.sum
             go/ui/go.sum
@@ -93,7 +93,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
-          go-version: "1.27.4"
+          go-version: "1.27.5"
           cache-dependency-path: go/go.sum
       # The embedded PostgreSQL binaries: the downloaded archive and the copy pgembed unpacks once per
       # machine. Without the cache every run fetches them from Maven Central, several test processes at
@@ -116,7 +116,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
-          go-version: "1.27.4"
+          go-version: "1.27.5"
           cache-dependency-path: |
             go/go.sum
             go/fwcli/_template/go-service/go.sum.tmpl
@@ -139,11 +139,11 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
-          go-version: "1.27.4"
+          go-version: "1.27.5"
           cache-dependency-path: go/go.sum
       - run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
-      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./... # the flowcatalyst module is its own go.mod
-        working-directory: go/flowcatalyst
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./... # the logres module is its own go.mod
+        working-directory: go/logres
       - run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./... # go/ui is its own go.mod too
         working-directory: go/ui
       - run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./... # go/ui/fwui is its own go.mod too
