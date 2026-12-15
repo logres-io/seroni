@@ -1,5 +1,5 @@
-@import io.logres.tarva.examples.ordersjte.*
-@import io.logres.tarva.ui.kit.*
+@import io.logres.seroni.examples.ordersjte.*
+@import io.logres.seroni.ui.kit.*
 @param Order o
 
 ${Kit.drawerContent(

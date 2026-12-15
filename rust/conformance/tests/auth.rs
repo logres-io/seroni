@@ -11,14 +11,14 @@ use std::time::Duration;
 use http::{HeaderName, HeaderValue, Method};
 use jiff::Timestamp;
 use serde_json::Value;
-use tarva_auth::{
+use seroni_auth::{
     AuthConfig, AuthService, CookieKeys, FieldActor, FieldNonces, FieldResult, FieldTokens,
     MemoryFieldReplayCache, MemorySessionStore, PlatformJwks, RecordKind, redirect_failures_to,
 };
-use tarva_conformance::{json, text};
-use tarva_core::FixedClock;
-use tarva_http::{DispatcherConfig, Request, Router, TestClient};
-use tarva_ratelimit::{MemoryRateLimiter, RateLimitPolicy, RateLimiter};
+use seroni_conformance::{json, text};
+use seroni_core::FixedClock;
+use seroni_http::{DispatcherConfig, Request, Router, TestClient};
+use seroni_ratelimit::{MemoryRateLimiter, RateLimitPolicy, RateLimiter};
 
 #[test]
 fn openapi_auth_document_matches_byte_for_byte() {

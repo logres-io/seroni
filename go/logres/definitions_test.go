@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"tarva.logres.io/go/event"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/logres"
+	"seroni.logres.io/go/event"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/logres"
 )
 
 func problemsFor(err error) []fw.Problem {

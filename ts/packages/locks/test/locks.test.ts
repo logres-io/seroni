@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import { Background, HealthRegistry, LockKey, MemoryMetrics } from "@tarva/core";
-import { runMigrations } from "@tarva/db";
+import { Background, HealthRegistry, LockKey, MemoryMetrics } from "@seroni/core";
+import { runMigrations } from "@seroni/db";
 import {
   LOCKS_MIGRATION_SET,
   LUA_LOCK_ACQUIRE,
@@ -15,14 +15,14 @@ import {
   lockGate,
   memoryLockStore,
   redisLockStore,
-} from "@tarva/locks";
-import { createSqlClient } from "@tarva/runtime";
+} from "@seroni/locks";
+import { createSqlClient } from "@seroni/runtime";
 import {
   acquireTestPostgres,
   acquireTestRedis,
   createIsolatedDatabase,
   readConformanceText,
-} from "@tarva/testing";
+} from "@seroni/testing";
 
 let pgHandle: Awaited<ReturnType<typeof acquireTestPostgres>>;
 let redisHandle: Awaited<ReturnType<typeof acquireTestRedis>>;
@@ -36,7 +36,7 @@ after(() => {
   redisHandle?.release();
 });
 
-describe("@tarva/locks shared SQL and Lua conformance", () => {
+describe("@seroni/locks shared SQL and Lua conformance", () => {
   it("matches conformance/sql/locks/*.sql byte for byte", () => {
     assert.equal(SQL_LOCK_ACQUIRE, readConformanceText("sql/locks/acquire.sql"));
     assert.equal(SQL_LOCK_REFRESH, readConformanceText("sql/locks/refresh.sql"));
@@ -50,7 +50,7 @@ describe("@tarva/locks shared SQL and Lua conformance", () => {
   });
 });
 
-describe("@tarva/locks contract suite: memory driver", () => {
+describe("@seroni/locks contract suite: memory driver", () => {
   const cases = buildLockContractCases({
     name: "memory",
     async createStore() {
@@ -72,7 +72,7 @@ describe("@tarva/locks contract suite: memory driver", () => {
   }
 });
 
-describe("@tarva/locks contract suite: database driver (PostgreSQL 18)", () => {
+describe("@seroni/locks contract suite: database driver (PostgreSQL 18)", () => {
   const cases = buildLockContractCases({
     name: "database",
     async createStore() {
@@ -102,7 +102,7 @@ describe("@tarva/locks contract suite: database driver (PostgreSQL 18)", () => {
   }
 });
 
-describe("@tarva/locks contract suite: redis driver (RESP2 TCP)", () => {
+describe("@seroni/locks contract suite: redis driver (RESP2 TCP)", () => {
   let prefixSeq = 0;
   const cases = buildLockContractCases({
     name: "redis",
@@ -129,7 +129,7 @@ describe("@tarva/locks contract suite: redis driver (RESP2 TCP)", () => {
   }
 });
 
-describe("@tarva/locks lockGate with Background loop", () => {
+describe("@seroni/locks lockGate with Background loop", () => {
   it("skips a gated loop when another replica holds the lock", async () => {
     const mem = memoryLockStore();
     const key = LockKey.service("leader-job");

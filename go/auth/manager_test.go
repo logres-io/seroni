@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/fwtest"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/fwtest"
 )
 
 func newManagerFixture(t *testing.T, idle, absolute time.Duration) (*manager, *fwtest.Clock, *MemoryStore) {

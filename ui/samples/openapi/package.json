@@ -1,5 +1,5 @@
 {
-  "name": "@tarva/openapi-sample",
+  "name": "@seroni/openapi-sample",
   "version": "0.0.0",
   "private": true,
   "license": "Apache-2.0",
@@ -15,7 +15,7 @@
     "zod": "catalog:"
   },
   "devDependencies": {
-    "@tarva/api-runtime": "workspace:*",
+    "@seroni/api-runtime": "workspace:*",
     "@hey-api/openapi-ts": "catalog:",
     "@types/node": "catalog:",
     "@typescript/native": "catalog:",

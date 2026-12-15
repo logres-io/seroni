@@ -7,7 +7,7 @@ import (
 	"errors"
 	"testing"
 
-	"tarva.logres.io/go/fw"
+	"seroni.logres.io/go/fw"
 )
 
 func TestIDTextAndSQLRoundTrip(t *testing.T) {

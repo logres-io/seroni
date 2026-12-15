@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/usecase"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/usecase"
 )
 
 // A dispatch job carries the client it was created for, and the idempotency key and connection only

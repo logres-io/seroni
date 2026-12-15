@@ -7,8 +7,8 @@ import (
 	"log/slog"
 	"regexp"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/secrets"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/secrets"
 )
 
 // DefaultSecretsSection is the platform configuration section the platform secrets driver reads

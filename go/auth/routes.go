@@ -9,9 +9,9 @@ import (
 	"slices"
 	"time"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw"
-	"tarva.logres.io/go/httpfw/sessionapi"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw"
+	"seroni.logres.io/go/httpfw/sessionapi"
 )
 
 var statePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)

@@ -1,8 +1,8 @@
 package sampleitem
 
 import (
-	"tarva.logres.io/go/httpfw/validate"
-	"tarva.logres.io/go/usecase"
+	"seroni.logres.io/go/httpfw/validate"
+	"seroni.logres.io/go/usecase"
 )
 
 // TitleMax is the longest title, in characters; the table's CHECK says the same.

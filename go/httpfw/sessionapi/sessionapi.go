@@ -14,9 +14,9 @@ import (
 	"net/http"
 	"time"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw"
-	"tarva.logres.io/go/httpfw/openapi"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw"
+	"seroni.logres.io/go/httpfw/openapi"
 )
 
 // SessionCookie is the production name of the session cookie, documented whatever the

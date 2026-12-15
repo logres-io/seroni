@@ -14,7 +14,7 @@ import (
 	"unicode"
 	"unicode/utf16"
 
-	"tarva.logres.io/go/fw"
+	"seroni.logres.io/go/fw"
 )
 
 // PlatformClientID is the client of a context that has none from the platform: a dispatch job

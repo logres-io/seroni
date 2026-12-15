@@ -8,7 +8,7 @@
 // `getLongRun` and `cancelLongRun` calls as `load` and `cancel`, and the view is typed here.
 import { computed, getCurrentScope, onScopeDispose, shallowRef, watch } from "vue";
 import type { ComputedRef, ShallowRef } from "vue";
-import type { PushMessage } from "@tarva/push";
+import type { PushMessage } from "@seroni/push";
 import type { PushHub } from "./hub.ts";
 import type { LiveStatus } from "./useLiveList.ts";
 import { useLiveRecord } from "./useLiveRecord.ts";

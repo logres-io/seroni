@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"tarva.logres.io/go/fwtest"
-	"tarva.logres.io/go/logres"
+	"seroni.logres.io/go/fwtest"
+	"seroni.logres.io/go/logres"
 )
 
 func TestMain(m *testing.M) { fwtest.Main(m) }

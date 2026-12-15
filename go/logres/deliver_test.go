@@ -8,13 +8,13 @@ import (
 	"strings"
 	"testing"
 
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/event"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/fwtest"
-	"tarva.logres.io/go/logres"
-	"tarva.logres.io/go/logres/fakeplatform"
-	"tarva.logres.io/go/usecase"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/event"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/fwtest"
+	"seroni.logres.io/go/logres"
+	"seroni.logres.io/go/logres/fakeplatform"
+	"seroni.logres.io/go/usecase"
 )
 
 // The signed-delivery helpers of package fakeplatform (fulfil-go port, item 19), and a dispatch job

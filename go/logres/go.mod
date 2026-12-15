@@ -1,9 +1,9 @@
-module tarva.logres.io/go/logres
+module seroni.logres.io/go/logres
 
 go 1.27
 
 require (
-	tarva.logres.io/go v0.14.0
+	seroni.logres.io/go v0.14.0
 	github.com/flowcatalyst/go-sdk v0.13.0
 	github.com/jackc/pgx/v5 v5.13.0
 )
@@ -36,4 +36,4 @@ require (
 
 // The framework's core module is this repository's go/ directory. A consumer ignores this line (a
 // replace in a dependency is not applied) and resolves the module by version.
-replace tarva.logres.io/go => ../
+replace seroni.logres.io/go => ../

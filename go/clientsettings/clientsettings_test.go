@@ -12,13 +12,13 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/clientsettings"
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/event"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/fwtest"
-	"tarva.logres.io/go/internal/conformance"
-	"tarva.logres.io/go/usecase"
+	"seroni.logres.io/go/clientsettings"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/event"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/fwtest"
+	"seroni.logres.io/go/internal/conformance"
+	"seroni.logres.io/go/usecase"
 )
 
 func TestMain(m *testing.M) {

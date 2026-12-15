@@ -3,7 +3,7 @@
 // says nothing, so a failed click is never silent. At most one message per kind at a time. A 401 is
 // not shown: the runtime is already navigating to sign-in. FwAppShell calls this for the provided
 // runtime; an application without the shell calls it once in its root component.
-import { REQUEST_FAILURE_TEXT, type ApiRuntime } from "@tarva/api-runtime";
+import { REQUEST_FAILURE_TEXT, type ApiRuntime } from "@seroni/api-runtime";
 import { onScopeDispose } from "vue";
 import { useFlash } from "./useFlash.ts";
 

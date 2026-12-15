@@ -10,11 +10,11 @@ import (
 	"strings"
 	"testing"
 
-	"tarva.logres.io/go/admin"
-	"tarva.logres.io/go/flags"
-	"tarva.logres.io/go/flags/flagsadmin"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw"
+	"seroni.logres.io/go/admin"
+	"seroni.logres.io/go/flags"
+	"seroni.logres.io/go/flags/flagsadmin"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw"
 )
 
 var (

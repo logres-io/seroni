@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/locks"
-	"tarva.logres.io/go/protect"
-	"tarva.logres.io/go/secrets"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/locks"
+	"seroni.logres.io/go/protect"
+	"seroni.logres.io/go/secrets"
 )
 
 const (

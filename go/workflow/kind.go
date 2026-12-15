@@ -12,10 +12,10 @@ import (
 	"strings"
 	"time"
 
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/event"
-	"tarva.logres.io/go/flags"
-	"tarva.logres.io/go/fw"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/event"
+	"seroni.logres.io/go/flags"
+	"seroni.logres.io/go/fw"
 )
 
 // StateName identifies one state in a workflow's state machine: [a-z][a-z0-9-]{0,62}.

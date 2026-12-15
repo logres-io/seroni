@@ -9,8 +9,8 @@ import (
 	"math"
 	"strconv"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/usecase"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/usecase"
 )
 
 // ErrDecode is wrapped by the error [Get] returns when a stored value does not decode as the

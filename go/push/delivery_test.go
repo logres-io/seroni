@@ -11,12 +11,12 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/fwtest"
-	"tarva.logres.io/go/internal/pushrow"
-	"tarva.logres.io/go/metrics"
-	"tarva.logres.io/go/redisfw"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/fwtest"
+	"seroni.logres.io/go/internal/pushrow"
+	"seroni.logres.io/go/metrics"
+	"seroni.logres.io/go/redisfw"
 )
 
 var acme = fw.MustClientID("acme")

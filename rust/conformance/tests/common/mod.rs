@@ -2,11 +2,11 @@
 
 use std::str;
 
+use seroni_core::MigrationSet;
+use seroni_db::migrations::{self, checksum};
 use sqlx::PgPool;
-use tarva_core::MigrationSet;
-use tarva_db::migrations::{self, checksum};
 
-use tarva_conformance::json;
+use seroni_conformance::json;
 
 /// A history row: module, version, description, checksum.
 pub(crate) type Row = (String, i32, String, String);
@@ -40,7 +40,7 @@ pub(crate) async fn history(pool: &PgPool) -> Vec<Row> {
 
 /// A connection pool on a fresh, empty database.
 pub(crate) async fn fresh() -> PgPool {
-    let db = tarva_test::postgres()
+    let db = seroni_test::postgres()
         .await
         .unwrap()
         .fresh_database()

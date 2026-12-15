@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import { err } from "@tarva/core";
-import { TestClient, compileApp, json, route } from "@tarva/http";
+import { err } from "@seroni/core";
+import { TestClient, compileApp, json, route } from "@seroni/http";
 import {
   KeyResolvers,
   MemoryRateLimiter,
@@ -14,8 +14,8 @@ import {
   type KeyResolver,
   type PolicyResolver,
   type RateLimiter,
-} from "@tarva/ratelimit";
-import { FakeClock, acquireTestRedis, readConformanceJson } from "@tarva/testing";
+} from "@seroni/ratelimit";
+import { FakeClock, acquireTestRedis, readConformanceJson } from "@seroni/testing";
 
 interface GcraVector {
   scenarios: {
@@ -80,7 +80,7 @@ after(() => {
   redisHandle?.release();
 });
 
-describe("@tarva/ratelimit conformance: gcra.json", () => {
+describe("@seroni/ratelimit conformance: gcra.json", () => {
   const vec = readConformanceJson<GcraVector>("ratelimit/gcra.json");
 
   it("validates policyChecks and limiter names", () => {
@@ -161,7 +161,7 @@ describe("@tarva/ratelimit conformance: gcra.json", () => {
   }
 });
 
-describe("@tarva/ratelimit conformance: http.json", () => {
+describe("@seroni/ratelimit conformance: http.json", () => {
   const vec = readConformanceJson<HttpRateLimitVector>("ratelimit/http.json");
 
   for (const c of vec.cases) {
@@ -283,7 +283,7 @@ describe("@tarva/ratelimit conformance: http.json", () => {
   }
 });
 
-describe("@tarva/ratelimit RedisRateLimiter integration", () => {
+describe("@seroni/ratelimit RedisRateLimiter integration", () => {
   it("enforces shared GCRA budget over Redis with EVALSHA and NOSCRIPT auto-reload", async () => {
     const redis = redisHandle.connect();
     try {

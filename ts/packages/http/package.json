@@ -1,5 +1,5 @@
 {
-  "name": "@tarva/http",
+  "name": "@seroni/http",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -10,10 +10,10 @@
     }
   },
   "dependencies": {
-    "@tarva/core": "workspace:*",
-    "@tarva/schema": "workspace:*"
+    "@seroni/core": "workspace:*",
+    "@seroni/schema": "workspace:*"
   },
   "devDependencies": {
-    "@tarva/testing": "workspace:*"
+    "@seroni/testing": "workspace:*"
   }
 }

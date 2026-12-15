@@ -1,4 +1,4 @@
-//! Conformance tests for `tarva-metering` (`docs/contracts/metering.md` and
+//! Conformance tests for `seroni-metering` (`docs/contracts/metering.md` and
 //! `conformance/outbox/outbox-usage.json`):
 //!
 //! 1. Byte-for-byte `USAGE` outbox payloads against `conformance/outbox/outbox-usage.json`
@@ -19,27 +19,27 @@ use axum::body;
 use jiff::{SignedDuration, Timestamp};
 use serde::Serialize;
 use serde_json::Value;
-use sqlx::PgPool;
-use tarva_conformance::json;
-use tarva_core::config::Environment;
-use tarva_core::metrics::Metrics;
-use tarva_core::{
+use seroni_conformance::json;
+use seroni_core::config::Environment;
+use seroni_core::metrics::Metrics;
+use seroni_core::{
     AppBuilder, AppName, Boot, ClientId, Clock, Context, CorrelationId, ManualClock, ServiceError,
     StartupError, parse_instant,
 };
-use tarva_db::{Db, migrations};
-use tarva_locks::{LockStores, Locks, LocksModule};
-use tarva_metering::testing::{TestMeteringPlatform, recorded};
-use tarva_metering::{
+use seroni_db::{Db, migrations};
+use seroni_locks::{LockStores, Locks, LocksModule};
+use seroni_metering::testing::{TestMeteringPlatform, recorded};
+use seroni_metering::{
     CODE_QUOTA_EXCEEDED, CheckAnswer, CheckQuestion, CheckReply, Meter, MeteringDriver,
     MeteringModule, Meters, PlatformCheckError, QuotaWindow, REFUSAL_COUNTED_KEY,
     REFUSALS_LOOP_NAME, REFUSALS_PER_PASS, RecordOptions, RemainingLimit, SYNC_CATEGORY,
     UNDECLARED_METER, UNKNOWN_CODE, WhenUnavailable, format_usage_payload,
 };
-use tarva_usecase::{
+use seroni_usecase::{
     Authorized, DomainEvent, ErrorCode, EventMetadata, EventType, Grant, Plan, UseCase,
     UseCaseError, UseCaseName, UseCases, Valid, migration_set as outbox_migrations,
 };
+use sqlx::PgPool;
 use tempfile::tempdir;
 
 fn test_now() -> Timestamp {
@@ -109,7 +109,7 @@ async fn try_build_env(opts: EnvOpts<'_>) -> Result<Env, StartupError> {
     let pool = match opts.pool {
         Some(p) => p,
         None => {
-            let test_db = tarva_test::postgres()
+            let test_db = seroni_test::postgres()
                 .await
                 .unwrap()
                 .fresh_database()
@@ -311,7 +311,7 @@ async fn record_usage_row(e: &Env, meter: Meter, tag: &str) -> String {
 }
 
 async fn mark_refused(pool: &PgPool, id: &str, status: i16, message: &str) {
-    let updated = tarva_db::PgTimestamptz(
+    let updated = seroni_db::PgTimestamptz(
         test_now()
             .checked_add(SignedDuration::from_mins(1))
             .unwrap(),
@@ -404,7 +404,7 @@ async fn outbox_usage_invalid_vectors_are_rejected() {
             continue;
         }
 
-        // Cases for inputs that have no way in through tarva-metering's typed Rust API:
+        // Cases for inputs that have no way in through seroni-metering's typed Rust API:
         // - caller-chosen id (the framework generates a TSID)
         // - missing instant (always from injected Clock)
         // - missing correlation id (Context always carries a non-blank CorrelationId)
@@ -1019,7 +1019,7 @@ async fn refusals_loop_counts_once_preserves_columns_and_trace_headers() {
     )
     .await;
 
-    let before: (i16, i16, String, tarva_db::PgTimestamptz) = sqlx::query_as(
+    let before: (i16, i16, String, seroni_db::PgTimestamptz) = sqlx::query_as(
         "SELECT status, retry_count, COALESCE(error_message, ''), updated_at FROM outbox_messages WHERE id = $1",
     )
     .bind(&not_found)
@@ -1049,7 +1049,7 @@ async fn refusals_loop_counts_once_preserves_columns_and_trace_headers() {
     );
 
     // Status, retry_count, error_message, updated_at are completely untouched.
-    let after: (i16, i16, String, tarva_db::PgTimestamptz, Value) = sqlx::query_as(
+    let after: (i16, i16, String, seroni_db::PgTimestamptz, Value) = sqlx::query_as(
         "SELECT status, retry_count, COALESCE(error_message, ''), updated_at, COALESCE(headers, '{}'::jsonb) FROM outbox_messages WHERE id = $1",
     )
     .bind(&not_found)
@@ -1159,7 +1159,7 @@ async fn refusals_loop_caps_per_pass_oldest_first_and_is_safe_across_concurrent_
                 $1::timestamptz + g * interval '1 second' \
            FROM generate_series(1, $2::int) g",
     )
-    .bind(tarva_db::PgTimestamptz(test_now()))
+    .bind(seroni_db::PgTimestamptz(test_now()))
     .bind(total)
     .execute(&e.pool)
     .await

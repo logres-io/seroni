@@ -1,9 +1,9 @@
-// The tickets application's end-to-end helpers on the shared kit (@tarva/ui/e2e, docs/guide/e2e-kit.md):
+// The tickets application's end-to-end helpers on the shared kit (@seroni/ui/e2e, docs/guide/e2e-kit.md):
 // the kit provides the `test` with the CSP monitor, the control server's client, `openPage` and `fetchJson`;
 // this file adds the service's roles, its default person (an agent of acme) and its ticket helpers. The
 // Java side is TicketsE2e in the service's tests (it also moves the clock and plays the platform's part:
 // fire the SLA sweep, deliver the assignment events).
-import { control, expect, fetchJson, openPage, signInAs as signIn, test, type SignInAs } from "@tarva/ui/e2e";
+import { control, expect, fetchJson, openPage, signInAs as signIn, test, type SignInAs } from "@seroni/ui/e2e";
 import type { Page } from "@playwright/test";
 
 export { control, expect, fetchJson, openPage, test };

@@ -1,6 +1,6 @@
-import { ClientId, err, ok, type Result } from "@tarva/core";
-import { createKysely, execKysely, type Db, type DbError, type Tx } from "@tarva/db";
-import { loaded, type Loaded, type Repository, type VersionCheck } from "@tarva/usecase";
+import { ClientId, err, ok, type Result } from "@seroni/core";
+import { createKysely, execKysely, type Db, type DbError, type Tx } from "@seroni/db";
+import { loaded, type Loaded, type Repository, type VersionCheck } from "@seroni/usecase";
 import {
   Cents,
   CustomerName,

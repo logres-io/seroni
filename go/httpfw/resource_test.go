@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw"
 )
 
 // plainResolver resolves every request the same way and knows nothing of resources.

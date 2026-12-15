@@ -7,11 +7,11 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/examples/orders-demo/domain"
-	"tarva.logres.io/go/examples/orders-demo/internal/dbq"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/usecase"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/examples/orders-demo/domain"
+	"seroni.logres.io/go/examples/orders-demo/internal/dbq"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/usecase"
 )
 
 // Repository stores orders with sqlc's generated queries. The lines belong to the order: they are

@@ -1,5 +1,5 @@
 # The shared UI workspace (docs/go/ui.md section 4; owner ruling 2026-10-14: the workspace lives
-# under ui/, the library is @tarva/ui and other repositories consume it with a pnpm `link:`
+# under ui/, the library is @seroni/ui and other repositories consume it with a pnpm `link:`
 # to ui/packages/ui, as TypeScript and Vue source).
 packages:
   - packages/*
@@ -63,7 +63,7 @@ catalog:
   "@fontsource-variable/ibm-plex-sans": 5.3.0
   "@vueuse/core": 14.4.0
   "@internationalized/date": 3.12.4
-  # The version @nuxt/ui 4.11.3 pins; @tarva/ui builds FwToggleGroup on its ToggleGroup.
+  # The version @nuxt/ui 4.11.3 pins; @seroni/ui builds FwToggleGroup on its ToggleGroup.
   "reka-ui": 2.10.5
   # The version @nuxt/ui 4.11.3 resolves; the gallery imports getPaginationRowModel for UTable's
   # pagination, as Nuxt UI's documentation does.

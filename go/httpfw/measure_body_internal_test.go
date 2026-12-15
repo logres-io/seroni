@@ -4,8 +4,8 @@ import (
 	"encoding/json/v2"
 	"testing"
 
-	"tarva.logres.io/go/money"
-	"tarva.logres.io/go/units"
+	"seroni.logres.io/go/money"
+	"seroni.logres.io/go/units"
 )
 
 type shipmentBody struct {

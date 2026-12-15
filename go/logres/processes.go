@@ -10,7 +10,7 @@ import (
 	"net/url"
 	"time"
 
-	"tarva.logres.io/go/process"
+	"seroni.logres.io/go/process"
 )
 
 // ProcessScenario defines a Scenario declaration synced from an application to FlowCatalyst.

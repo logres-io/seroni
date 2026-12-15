@@ -352,9 +352,9 @@ func checkGroup(group string) error {
 	if group == "" {
 		return errors.New("a Maven groupId / Java package prefix (e.g. com.example.orders) is required")
 	}
-	if group == "io.logres.tarva" || strings.HasPrefix(group, "io.logres.tarva.") ||
+	if group == "io.logres.seroni" || strings.HasPrefix(group, "io.logres.seroni.") ||
 		group == "io.flowcatalyst.framework" || strings.HasPrefix(group, "io.flowcatalyst.framework.") {
-		return errors.New("the service's groupId may not be inside io.logres.tarva")
+		return errors.New("the service's groupId may not be inside io.logres.seroni")
 	}
 	elems := strings.Split(group, ".")
 	if len(elems) < 2 {
@@ -375,7 +375,7 @@ func checkModule(path string) error {
 	if path == "" {
 		return errors.New("the Go module path of the service is required")
 	}
-	if strings.HasPrefix(path, "tarva.logres.io/") || strings.HasPrefix(path, "github.com/flowcatalyst/framework/") {
+	if strings.HasPrefix(path, "seroni.logres.io/") || strings.HasPrefix(path, "github.com/flowcatalyst/framework/") {
 		return errors.New("the service's module may not be inside the framework's")
 	}
 	elems := strings.Split(path, "/")

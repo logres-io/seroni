@@ -5,9 +5,9 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"tarva.logres.io/go/admin"
-	"tarva.logres.io/go/auth"
-	"tarva.logres.io/go/fw"
+	"seroni.logres.io/go/admin"
+	"seroni.logres.io/go/auth"
+	"seroni.logres.io/go/fw"
 )
 
 // adminModule is the module name problems and duplicates of the admin definitions are attributed to.

@@ -7,8 +7,8 @@ import (
 	"slices"
 	"time"
 
-	"tarva.logres.io/go/id"
-	"tarva.logres.io/go/usecase"
+	"seroni.logres.io/go/id"
+	"seroni.logres.io/go/usecase"
 )
 
 // TicketKind gives ticket ids their prefix (tkt_ and a TSID).

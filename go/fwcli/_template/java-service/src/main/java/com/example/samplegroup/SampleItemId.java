@@ -1,6 +1,6 @@
 package com.example.samplegroup;
 
-import io.logres.tarva.usecase.AggregateId;
+import io.logres.seroni.usecase.AggregateId;
 
 /**
  * The id of a sample item, {@code sampleitem_} plus a TSID.

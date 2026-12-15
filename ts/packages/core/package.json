@@ -1,5 +1,5 @@
 {
-  "name": "@tarva/core",
+  "name": "@seroni/core",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -10,6 +10,6 @@
     }
   },
   "devDependencies": {
-    "@tarva/testing": "workspace:*"
+    "@seroni/testing": "workspace:*"
   }
 }

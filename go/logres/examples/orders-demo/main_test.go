@@ -16,10 +16,10 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/examples/orders-demo/ordersweb"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/fwtest"
-	"tarva.logres.io/go/internal/pgembed"
+	"seroni.logres.io/go/examples/orders-demo/ordersweb"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/fwtest"
+	"seroni.logres.io/go/internal/pgembed"
 )
 
 func TestMain(m *testing.M) {

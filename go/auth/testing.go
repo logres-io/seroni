@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"tarva.logres.io/go/fw"
+	"seroni.logres.io/go/fw"
 )
 
 // Testing makes authenticated requests in an application's tests (contract section 9): it creates a

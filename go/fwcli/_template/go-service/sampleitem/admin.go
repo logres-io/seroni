@@ -4,11 +4,11 @@ import (
 	"context"
 	"net/http"
 
-	"tarva.logres.io/go/admin"
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw"
-	"tarva.logres.io/go/ui/fwui/adminui"
+	"seroni.logres.io/go/admin"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw"
+	"seroni.logres.io/go/ui/fwui/adminui"
 )
 
 // StatusCount is the sample items of one status, and how many of them are flagged.

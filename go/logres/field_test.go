@@ -12,13 +12,13 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/auth"
-	"tarva.logres.io/go/auth/authtest"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/fwtest"
-	"tarva.logres.io/go/httpfw"
-	"tarva.logres.io/go/logres"
-	"tarva.logres.io/go/push"
+	"seroni.logres.io/go/auth"
+	"seroni.logres.io/go/auth/authtest"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/fwtest"
+	"seroni.logres.io/go/httpfw"
+	"seroni.logres.io/go/logres"
+	"seroni.logres.io/go/push"
 )
 
 const publicBase = "https://app.example"

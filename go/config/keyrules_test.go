@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/config"
+	"seroni.logres.io/go/config"
 )
 
 func TestBetween(t *testing.T) {

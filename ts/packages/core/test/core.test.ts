@@ -38,8 +38,8 @@ import {
   PrincipalId,
   type DeclaredSetting,
   type SettingType,
-} from "@tarva/core";
-import { FakeClock, readConformanceJson } from "@tarva/testing";
+} from "@seroni/core";
+import { FakeClock, readConformanceJson } from "@seroni/testing";
 
 interface TsidVector {
   decode: { text: string; value: string | null; canonical?: boolean }[];
@@ -67,7 +67,7 @@ interface ConfigVector {
   }[];
 }
 
-describe("@tarva/core conformance: tsid.json", () => {
+describe("@seroni/core conformance: tsid.json", () => {
   const vec = readConformanceJson<TsidVector>("tsid/tsid.json");
 
   it("decodes and checks canonicality for every TSID vector", () => {
@@ -115,7 +115,7 @@ describe("@tarva/core conformance: tsid.json", () => {
   });
 });
 
-describe("@tarva/core conformance: config.json", () => {
+describe("@seroni/core conformance: config.json", () => {
   const vec = readConformanceJson<ConfigVector>("config/config.json");
 
   it("maps config keys to environment variable names", () => {
@@ -213,7 +213,7 @@ describe("@tarva/core conformance: config.json", () => {
   }
 });
 
-describe("@tarva/core primitives", () => {
+describe("@seroni/core primitives", () => {
   it("Result helpers and all() collect violations", () => {
     const r = andThen(map(ok(2), (n) => n * 3), (n) => ok(n + 1));
     assert.deepEqual(r, ok(7));

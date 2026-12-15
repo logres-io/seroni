@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"tarva.logres.io/go/decimal"
-	"tarva.logres.io/go/money"
-	"tarva.logres.io/go/units"
+	"seroni.logres.io/go/decimal"
+	"seroni.logres.io/go/money"
+	"seroni.logres.io/go/units"
 )
 
 // The measure types document themselves (measure contract section 5): the same components, byte for

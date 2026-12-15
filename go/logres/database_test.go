@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/fwtest"
-	"tarva.logres.io/go/logres"
-	"tarva.logres.io/go/usecase"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/fwtest"
+	"seroni.logres.io/go/logres"
+	"seroni.logres.io/go/usecase"
 )
 
 // dbRig starts a rig on a database of its own, with the outbox and the module's migrations applied.

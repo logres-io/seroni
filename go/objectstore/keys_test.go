@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"tarva.logres.io/go/internal/conformance"
-	"tarva.logres.io/go/objectstore"
+	"seroni.logres.io/go/internal/conformance"
+	"seroni.logres.io/go/objectstore"
 )
 
 const keysVector = "objectstore/keys.json"

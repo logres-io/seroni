@@ -3,9 +3,9 @@ package units_test
 import (
 	"fmt"
 
-	"tarva.logres.io/go/decimal"
-	"tarva.logres.io/go/money"
-	"tarva.logres.io/go/units"
+	"seroni.logres.io/go/decimal"
+	"seroni.logres.io/go/money"
+	"seroni.logres.io/go/units"
 )
 
 func ExampleQuantity_To() {

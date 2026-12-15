@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/internal/javafmt"
+	"seroni.logres.io/go/internal/javafmt"
 )
 
 // Expected texts are Java's (JDK 25) Double.toString results.

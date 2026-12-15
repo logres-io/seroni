@@ -4,12 +4,12 @@ import (
 	"context"
 	"time"
 
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/event"
-	"tarva.logres.io/go/examples/orders-demo/domain"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/id"
-	"tarva.logres.io/go/usecase"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/event"
+	"seroni.logres.io/go/examples/orders-demo/domain"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/id"
+	"seroni.logres.io/go/usecase"
 )
 
 // principalRequired is the demo's authorization, as in Java: a principal must be acting. With

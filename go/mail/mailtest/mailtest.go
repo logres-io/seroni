@@ -10,7 +10,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 
-	"tarva.logres.io/go/database"
+	"seroni.logres.io/go/database"
 )
 
 // Address is a recipient as the item holds it.

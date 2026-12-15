@@ -1,7 +1,7 @@
 # Working rules for this repository
 
-Java 25 (`io.logres:tarva-*`, `examples/*`), Go (`tarva.logres.io/go`), Rust (`tarva-*` crates),
-and UI (`@tarva/*`). Tarva — thin, explicit peer application frameworks for business services,
+Java 25 (`io.logres:seroni-*`, `examples/*`), Go (`seroni.logres.io/go`), Rust (`seroni-*` crates),
+and UI (`@seroni/*`). Seroni — thin, explicit peer application frameworks for business services,
 standalone or integrated with Logres. Read `docs/STATUS.md` for what exists.
 
 ## Documentation is part of the change
@@ -50,7 +50,7 @@ Plan and rulings: `docs/implementation-plan.md`, `docs/framework-plumbing.md`.
 - House rules: values are records; expected outcomes are sealed result types; no reflection or
   scanning for wiring; time from an injected `InstantSource`; SLF4J API only in libraries.
 - Java `var` style (following OpenJDK LVTI guidelines):
-  - **Framework internals (`tarva-*`)**: prefer explicit local types so git diffs, interface types,
+  - **Framework internals (`seroni-*`)**: prefer explicit local types so git diffs, interface types,
     and NullAway/generic boundaries stay immediately clear without an IDE. Use `var` selectively
     for noisy nested generics (e.g. `for (var entry : map.entrySet())`) or obvious constructors.
   - **Docs, examples, and templates**: use `var` on constructors and self-named factories/builders
@@ -61,16 +61,16 @@ Plan and rulings: `docs/implementation-plan.md`, `docs/framework-plumbing.md`.
 - **Rust (`rust/`, un-parked 2026-12-07; `docs/contracts/rust-build.md`).** What CI runs, from `rust/`:
   `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`,
   `cargo test --workspace --all-features` (Docker, or `FW_TEST_DATABASE_URL` and `FW_TEST_REDIS_URL`),
-  `cargo run -p cargo-tarva -- sql check` and `cargo deny check`; and `make -C go rust-template-check`, which
-  generates the service `tarva new --lang rust` writes and runs its checks against this checkout. A change to
+  `cargo run -p cargo-seroni -- sql check` and `cargo deny check`; and `make -C go rust-template-check`, which
+  generates the service `seroni new --lang rust` writes and runs its checks against this checkout. A change to
   a crate's API that breaks that service fixes the template (`go/fwcli/_template/rust-service`) in the
   same commit. Time is `jiff`, never `chrono`.
 - **Rust releases are git tags, `rust-vX.Y.Z`, cut by `scripts/release-rust.sh`** (contract section 7;
   owner rulings 2026-12-07). Never run `cargo publish`, never set `publish = true`, never reserve a name
-  on crates.io, and do not rename the `tarva-*` crates. One version covers the workspace
+  on crates.io, and do not rename the `seroni-*` crates. One version covers the workspace
   (`[workspace.package]` in `rust/Cargo.toml`); do not give a crate a version of its own. Never tag by
   hand: the script refuses a commit the `rust` workflow has not passed and runs the release check. A
-  service names one tag on every `tarva-*` line; do not write a dependency on a branch into the template,
+  service names one tag on every `seroni-*` line; do not write a dependency on a branch into the template,
   a skill or a docs page once a tag exists.
 
 ## Git
@@ -144,10 +144,10 @@ and read only when `APP_ENV` is `local` or `test`.
   - Mount `workflowadmin` for `/api/admin/workflows` (granular RBAC: `view`, `inspect-payload`, `retry`, `cancel`, `signal`; `Cache-Control: no-store` on payload reveal), `adminui.Workflows` for the server-rendered admin UI, and `fwui.NewWorkflows` + `kit.WorkflowProgress` for live business-facing milestone steppers.
   - Not built yet: Java 25 `framework-workflow`, Rust `fw-workflow`, `@flowcatalyst/ui` Vue admin page.
 - **Standalone mode without the platform (built across Go, Java 25, and Rust 2026-12-13; `docs/contracts/standalone.md`):**
-  - Core framework packages never depend on the Logres integration module (`go/logres`, `tarva-logres`, `tarva-logres` crate). In Rust, `tarva-logres` depends on `tarva-longrun`, `tarva-workflow`, `tarva-mail`, and `tarva-client-lifecycle` behind optional Cargo features (`longrun`, `workflow`, `mail`, `client-lifecycle`), never the reverse.
-  - Standalone services run the built-in PostgreSQL outbox worker (`go/outbox`, Java `io.logres.tarva.outbox.OutboxWorker`, Rust `tarva_usecase::OutboxWorker`) over `outbox_messages` via `FOR UPDATE SKIP LOCKED` (supporting durable timers, retries/defer/dead-letter, crash recovery, retention pruning, `longrun`, `workflow`, in-process event/audit listeners, and SMTP mail). Never run the standalone worker against the same `outbox_messages` table as the platform outbox processor.
+  - Core framework packages never depend on the Logres integration module (`go/logres`, `seroni-logres`, `seroni-logres` crate). In Rust, `seroni-logres` depends on `seroni-longrun`, `seroni-workflow`, `seroni-mail`, and `seroni-client-lifecycle` behind optional Cargo features (`longrun`, `workflow`, `mail`, `client-lifecycle`), never the reverse.
+  - Standalone services run the built-in PostgreSQL outbox worker (`go/outbox`, Java `io.logres.seroni.outbox.OutboxWorker`, Rust `seroni_usecase::OutboxWorker`) over `outbox_messages` via `FOR UPDATE SKIP LOCKED` (supporting durable timers, retries/defer/dead-letter, crash recovery, retention pruning, `longrun`, `workflow`, in-process event/audit listeners, and SMTP mail). Never run the standalone worker against the same `outbox_messages` table as the platform outbox processor.
   - Standard OIDC providers (Auth0, Keycloak, Entra ID, Cognito, Okta) are supported via `ClaimsMapper` + configurable access-token `audience` and optional `token_use` check (preserving Logres defaults unchanged).
-  - Scaffold standalone projects with `tarva new --standalone` (Go, Java, Rust).
+  - Scaffold standalone projects with `seroni new --standalone` (Go, Java, Rust).
   - Production wire compatibility: receivers dual-read `X-Logres-Signature`/`X-Logres-Timestamp`/`X-Logres-Client` with fallback to legacy `X-FlowCatalyst-*`, and field-worker token verification accepts both `logres-field+jwt` and legacy `fc-field+jwt`. SQL table names (`fw_*`, `outbox_messages`) and session cookies (`__Host-fw_session`) remain unchanged for zero-downtime upgrades.
 - **Outbound mail (`docs/contracts/mail.md`, `docs/contracts/standalone.md` §4; Go `go/mail`, Java `framework-data` `Mails`, Rust `fw-mail`):**
   - Two production drivers share the same transactional `MAIL` outbox write path: `mail.driver=platform` (platform-mediated delivery, outcomes, limits, suppression) and `mail.driver=smtp` (standalone direct SMTP delivery via the PostgreSQL outbox worker, with `mail.smtp.host`, `port`, `from`, `tls` (`starttls`/`tls`/`none`; `none` refused outside `local|test`), optional `username`/`password`). Never add a third-party provider SDK (SES, SendGrid, Postmark) or ad-hoc SMTP client to an application, and never log recipient addresses or SMTP credentials.

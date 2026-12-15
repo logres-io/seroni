@@ -8,8 +8,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"tarva.logres.io/go/logres"
-	"tarva.logres.io/go/logres/fakeplatform"
+	"seroni.logres.io/go/logres"
+	"seroni.logres.io/go/logres/fakeplatform"
 )
 
 // PlatformClient.BaseURL and SDK (fulfil-go port, item 11): the platform's address, and a go-sdk

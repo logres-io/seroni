@@ -13,19 +13,19 @@ use bytes::Bytes;
 use http::{HeaderValue, Method, header};
 use jiff::Timestamp;
 use serde_json::Value;
-use tarva_admin::{
+use seroni_admin::{
     AdminRegistry, AdminRuntime, AdminSection, PartitionKeyView, PartitionRetentionInput,
     PartitionTableStatusInput, PartitionsAdminBackend, format_iso_duration_seconds,
     project_partition_status, register_config_section, register_partitions_section,
 };
-use tarva_conformance::json;
-use tarva_core::config::{ConfigUri, Environment, Key, Setting};
-use tarva_core::health::Health;
-use tarva_core::{
+use seroni_conformance::json;
+use seroni_core::config::{ConfigUri, Environment, Key, Setting};
+use seroni_core::health::Health;
+use seroni_core::{
     AppBuilder, AppName, ApplicationCode, BoxFuture, ClientId, Context, Declarations, Module,
     ModuleId, Permission, Secret,
 };
-use tarva_http::{DispatcherConfig, HttpError, Request, Router, TestClient};
+use seroni_http::{DispatcherConfig, HttpError, Request, Router, TestClient};
 
 fn test_runtime(app: &str, env: &str) -> AdminRuntime {
     AdminRuntime {

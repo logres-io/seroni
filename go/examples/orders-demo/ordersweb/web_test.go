@@ -14,12 +14,12 @@ import (
 	"strings"
 	"testing"
 
-	"tarva.logres.io/go/auth"
-	"tarva.logres.io/go/auth/authtest"
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/examples/orders-demo/web"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/fwtest"
+	"seroni.logres.io/go/auth"
+	"seroni.logres.io/go/auth/authtest"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/examples/orders-demo/web"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/fwtest"
 )
 
 type site struct {

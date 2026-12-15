@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/config"
-	"tarva.logres.io/go/metrics"
+	"seroni.logres.io/go/config"
+	"seroni.logres.io/go/metrics"
 )
 
 func newReg(t *testing.T, opts ...metrics.Option) *metrics.Registry {

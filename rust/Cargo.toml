@@ -13,7 +13,7 @@ edition = "2024"
 # The pinned toolchain (rust-toolchain.toml); raised only deliberately, in one commit.
 rust-version = "1.98"
 license = "Apache-2.0"
-repository = "https://github.com/logres-io/tarva"
+repository = "https://github.com/logres-io/seroni"
 # Released by git tag, never to crates.io (docs/contracts/rust-build.md section 7): this refuses a
 # `cargo publish` made by mistake.
 publish = false
@@ -112,42 +112,42 @@ proc-macro2 = "1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "gzip", "deflate", "json"] }
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "postgres", "macros", "json"] }
 redis = { version = "0.29", default-features = false, features = ["tokio-comp", "connection-manager", "script"] }
-# S3 driver of tarva-objectstore. No sigv4a (multi-region access points), nothing else the driver uses.
+# S3 driver of seroni-objectstore. No sigv4a (multi-region access points), nothing else the driver uses.
 aws-config = { version = "1.13", features = ["behavior-version-latest"] }
 aws-sdk-s3 = { version = "1.153", default-features = false, features = ["behavior-version-latest", "rt-tokio", "http-1x", "default-https-client"] }
 testcontainers = "0.27"
 testcontainers-modules = { version = "0.15", default-features = false, features = ["postgres", "redis"] }
 
 # Workspace crates.
-tarva-core = { path = "crates/tarva-core" }
-tarva-db = { path = "crates/tarva-db" }
-tarva-redis = { path = "crates/tarva-redis" }
-tarva-locks = { path = "crates/tarva-locks" }
-tarva-objectstore = { path = "crates/tarva-objectstore" }
-tarva-usecase = { path = "crates/tarva-usecase" }
-tarva-measure = { path = "crates/tarva-measure" }
-tarva-openapi-derive = { path = "crates/tarva-openapi-derive" }
-tarva-http = { path = "crates/tarva-http" }
-tarva-ratelimit = { path = "crates/tarva-ratelimit" }
-tarva-httpclient = { path = "crates/tarva-httpclient" }
-tarva-secrets = { path = "crates/tarva-secrets" }
-tarva-client-settings = { path = "crates/tarva-client-settings" }
-tarva-flags = { path = "crates/tarva-flags" }
-tarva-partitions = { path = "crates/tarva-partitions" }
-tarva-auth = { path = "crates/tarva-auth" }
-tarva-admin = { path = "crates/tarva-admin" }
-tarva-logres = { path = "crates/tarva-logres" }
-tarva-push = { path = "crates/tarva-push" }
-tarva-i18n = { path = "crates/tarva-i18n" }
-tarva-ui = { path = "crates/tarva-ui" }
-tarva-test = { path = "crates/tarva-test" }
-tarva-trace = { path = "crates/tarva-trace" }
-tarva-protect = { path = "crates/tarva-protect" }
-tarva-mail = { path = "crates/tarva-mail" }
-tarva-doclinks = { path = "crates/tarva-doclinks" }
-tarva-metering = { path = "crates/tarva-metering" }
-tarva-mcp = { path = "crates/tarva-mcp" }
-tarva-longrun = { path = "crates/tarva-longrun" }
-tarva-workflow = { path = "crates/tarva-workflow" }
-tarva-process = { path = "crates/tarva-process" }
-tarva-client-lifecycle = { path = "crates/tarva-client-lifecycle" }
+seroni-core = { path = "crates/seroni-core" }
+seroni-db = { path = "crates/seroni-db" }
+seroni-redis = { path = "crates/seroni-redis" }
+seroni-locks = { path = "crates/seroni-locks" }
+seroni-objectstore = { path = "crates/seroni-objectstore" }
+seroni-usecase = { path = "crates/seroni-usecase" }
+seroni-measure = { path = "crates/seroni-measure" }
+seroni-openapi-derive = { path = "crates/seroni-openapi-derive" }
+seroni-http = { path = "crates/seroni-http" }
+seroni-ratelimit = { path = "crates/seroni-ratelimit" }
+seroni-httpclient = { path = "crates/seroni-httpclient" }
+seroni-secrets = { path = "crates/seroni-secrets" }
+seroni-client-settings = { path = "crates/seroni-client-settings" }
+seroni-flags = { path = "crates/seroni-flags" }
+seroni-partitions = { path = "crates/seroni-partitions" }
+seroni-auth = { path = "crates/seroni-auth" }
+seroni-admin = { path = "crates/seroni-admin" }
+seroni-logres = { path = "crates/seroni-logres" }
+seroni-push = { path = "crates/seroni-push" }
+seroni-i18n = { path = "crates/seroni-i18n" }
+seroni-ui = { path = "crates/seroni-ui" }
+seroni-test = { path = "crates/seroni-test" }
+seroni-trace = { path = "crates/seroni-trace" }
+seroni-protect = { path = "crates/seroni-protect" }
+seroni-mail = { path = "crates/seroni-mail" }
+seroni-doclinks = { path = "crates/seroni-doclinks" }
+seroni-metering = { path = "crates/seroni-metering" }
+seroni-mcp = { path = "crates/seroni-mcp" }
+seroni-longrun = { path = "crates/seroni-longrun" }
+seroni-workflow = { path = "crates/seroni-workflow" }
+seroni-process = { path = "crates/seroni-process" }
+seroni-client-lifecycle = { path = "crates/seroni-client-lifecycle" }

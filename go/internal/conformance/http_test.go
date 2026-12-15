@@ -15,9 +15,9 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"tarva.logres.io/go/httpfw"
-	"tarva.logres.io/go/httpfw/spa"
-	"tarva.logres.io/go/internal/conformance"
+	"seroni.logres.io/go/httpfw"
+	"seroni.logres.io/go/httpfw/spa"
+	"seroni.logres.io/go/internal/conformance"
 )
 
 const spaVector = "http/spa.json"

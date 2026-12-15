@@ -1,4 +1,4 @@
-import type { Migration, MigrationSet } from "@tarva/db";
+import type { Migration, MigrationSet } from "@seroni/db";
 
 /**
  * Exact shared migration SQL for locks-database (conformance/migrations/locks-database.json).

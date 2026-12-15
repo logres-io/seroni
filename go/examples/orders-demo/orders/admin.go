@@ -3,10 +3,10 @@ package orders
 import (
 	"context"
 
-	"tarva.logres.io/go/admin"
-	"tarva.logres.io/go/examples/orders-demo/internal/dbq"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw"
+	"seroni.logres.io/go/admin"
+	"seroni.logres.io/go/examples/orders-demo/internal/dbq"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw"
 )
 
 // AdminView is who may read the orders overview (the Java OrdersAdminModule.VIEW).

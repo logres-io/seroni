@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/process"
+	"seroni.logres.io/go/process"
 )
 
 type tripState struct {

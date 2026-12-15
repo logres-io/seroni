@@ -11,12 +11,12 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/internal/dbtx"
-	"tarva.logres.io/go/mail"
-	"tarva.logres.io/go/mail/mailtest"
-	"tarva.logres.io/go/usecase"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/internal/dbtx"
+	"seroni.logres.io/go/mail"
+	"seroni.logres.io/go/mail/mailtest"
+	"seroni.logres.io/go/usecase"
 )
 
 // A mail is part of a plan (mail contract section 4): a MAIL row of the outbox written in the use

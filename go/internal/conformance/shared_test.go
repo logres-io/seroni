@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"tarva.logres.io/go/internal/conformance"
-	"tarva.logres.io/go/internal/sqltext"
-	"tarva.logres.io/go/locks/dblock"
-	"tarva.logres.io/go/locks/redislock"
+	"seroni.logres.io/go/internal/conformance"
+	"seroni.logres.io/go/internal/sqltext"
+	"seroni.logres.io/go/locks/dblock"
+	"seroni.logres.io/go/locks/redislock"
 )
 
 // Every copy listed in shared-files.txt equals its source byte for byte (design decision 11).

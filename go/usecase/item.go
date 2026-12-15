@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/fw"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/fw"
 )
 
 // OutboxItemType is the type of an outbox row that a framework module writes as a plan step: a

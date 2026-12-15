@@ -16,7 +16,7 @@ import (
 	"strings"
 	"testing"
 
-	"tarva.logres.io/go/internal/b64url"
+	"seroni.logres.io/go/internal/b64url"
 )
 
 // Alphabet is the base64url alphabet, in value order.

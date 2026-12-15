@@ -6,9 +6,9 @@ import (
 	"io"
 	"time"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/metrics"
-	"tarva.logres.io/go/trace"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/metrics"
+	"seroni.logres.io/go/trace"
 )
 
 // storeMetrics records operation timings and failures across an application's object stores.

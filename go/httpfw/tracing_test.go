@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw"
-	"tarva.logres.io/go/trace"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw"
+	"seroni.logres.io/go/trace"
 )
 
 // A request is a SERVER span (tracing contract sections 3, 6 and 7).

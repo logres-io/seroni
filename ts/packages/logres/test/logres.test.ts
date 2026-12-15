@@ -7,18 +7,18 @@ import {
   ok,
   type Context,
   type Principal,
-} from "@tarva/core";
-import { runMigrations } from "@tarva/db";
-import { compileApp, TestClient } from "@tarva/http";
-import { ServiceClient, noCircuitBreaker, type HttpTransport, type TransportResponse } from "@tarva/httpclient";
-import { LockStore, memoryLockStore, type LockDriver } from "@tarva/locks";
-import { OUTBOX_MIGRATION_SET } from "@tarva/usecase";
+} from "@seroni/core";
+import { runMigrations } from "@seroni/db";
+import { compileApp, TestClient } from "@seroni/http";
+import { ServiceClient, noCircuitBreaker, type HttpTransport, type TransportResponse } from "@seroni/httpclient";
+import { LockStore, memoryLockStore, type LockDriver } from "@seroni/locks";
+import { OUTBOX_MIGRATION_SET } from "@seroni/usecase";
 import {
   FakeClock,
   acquireTestPostgres,
   createIsolatedDatabase,
   readConformanceJson,
-} from "@tarva/testing";
+} from "@seroni/testing";
 import {
   LOGRES_MIGRATION_SET,
   DispatchResults,
@@ -58,7 +58,7 @@ const DEFAULT_SVC_PRINCIPAL: Principal = {
 // 1. conformance/receivers/signature.json + dual-header precedence
 // ---------------------------------------------------------------------------
 
-describe("@tarva/logres — signature conformance & dual-header precedence", () => {
+describe("@seroni/logres — signature conformance & dual-header precedence", () => {
   interface SignatureConformance {
     now: string;
     hmacVectors: Array<{ name: string; secret: string; timestamp: string; body: string; hex: string }>;
@@ -181,7 +181,7 @@ describe("@tarva/logres — signature conformance & dual-header precedence", () 
 // 2. conformance/receivers/context.json
 // ---------------------------------------------------------------------------
 
-describe("@tarva/logres — context conformance (all 11 cases)", () => {
+describe("@seroni/logres — context conformance (all 11 cases)", () => {
   interface ContextConformance {
     application: string;
     signingSecret: string;
@@ -295,7 +295,7 @@ describe("@tarva/logres — context conformance (all 11 cases)", () => {
 // 3. conformance/receivers/dispatch.json (all 75 cases)
 // ---------------------------------------------------------------------------
 
-describe("@tarva/logres — dispatch conformance (all 75 cases)", () => {
+describe("@seroni/logres — dispatch conformance (all 75 cases)", () => {
   interface DispatchConformance {
     dispatchTimeoutMs: number;
     cases: Array<{
@@ -415,7 +415,7 @@ describe("@tarva/logres — dispatch conformance (all 75 cases)", () => {
 // 4. conformance/receivers/scheduled-jobs.json (all 64 cases)
 // ---------------------------------------------------------------------------
 
-describe("@tarva/logres — scheduled-jobs conformance (all 64 cases)", () => {
+describe("@seroni/logres — scheduled-jobs conformance (all 64 cases)", () => {
   interface ScheduledJobsConformance {
     cases: Array<{
       name: string;
@@ -636,7 +636,7 @@ describe("@tarva/logres — scheduled-jobs conformance (all 64 cases)", () => {
 // 5. conformance/flowcatalyst/job-targets.json (all 11 cases)
 // ---------------------------------------------------------------------------
 
-describe("@tarva/logres — scheduled job targets conformance (all 11 cases)", () => {
+describe("@seroni/logres — scheduled job targets conformance (all 11 cases)", () => {
   interface JobTargetsConformance {
     cases: Array<{
       name: string;
@@ -730,7 +730,7 @@ describe("@tarva/logres — scheduled job targets conformance (all 11 cases)", (
 // 6. Named dispatch endpoints, PostgreSQL `once()`, DRY_RUN sync, Outbox health
 // ---------------------------------------------------------------------------
 
-describe("@tarva/logres — named endpoints, PostgreSQL once(), sync, and outbox health", () => {
+describe("@seroni/logres — named endpoints, PostgreSQL once(), sync, and outbox health", () => {
   it("routes named dispatch endpoints and computes dispatchTarget()", async () => {
     const clock = FakeClock.atIso("2026-10-09T12:00:00Z");
     const secret = "whsec-test-only";

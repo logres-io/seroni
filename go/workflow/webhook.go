@@ -14,9 +14,9 @@ import (
 	"strings"
 	"time"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw"
-	"tarva.logres.io/go/internal/dbtx"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw"
+	"seroni.logres.io/go/internal/dbtx"
 )
 
 // SignedWebhookURL holds an HMAC-SHA256 signed POST callback URL for external third-party systems.

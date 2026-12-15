@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/fwtest"
-	"tarva.logres.io/go/id"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/fwtest"
+	"seroni.logres.io/go/id"
 )
 
 type orderKind struct{}

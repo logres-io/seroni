@@ -4,8 +4,8 @@ import (
 	"context"
 	"time"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw"
 )
 
 // Build checks the whole registry and binds the skeleton's handlers: the navigation, the about

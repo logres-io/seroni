@@ -15,7 +15,7 @@ import (
 	"strconv"
 	"strings"
 
-	"tarva.logres.io/go/ui/i18n"
+	"seroni.logres.io/go/ui/i18n"
 )
 
 // LongRunState is long-run.md's `state` option: a run's state as its view names it.

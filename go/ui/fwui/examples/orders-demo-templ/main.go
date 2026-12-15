@@ -15,12 +15,12 @@ import (
 	"strconv"
 	"strings"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw"
-	"tarva.logres.io/go/ui/fwui"
-	"tarva.logres.io/go/ui/fwui/adminui"
-	"tarva.logres.io/go/ui/fwui/examples/orders-demo-templ/internal/orders"
-	"tarva.logres.io/go/ui/views"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw"
+	"seroni.logres.io/go/ui/fwui"
+	"seroni.logres.io/go/ui/fwui/adminui"
+	"seroni.logres.io/go/ui/fwui/examples/orders-demo-templ/internal/orders"
+	"seroni.logres.io/go/ui/views"
 )
 
 func main() {

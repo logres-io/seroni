@@ -48,7 +48,7 @@ public final class SampleItemSql {
   public static Optional<FindByIdRow> findById(
       Connection connection,
       com.example.samplegroup.SampleItemId id,
-      io.logres.tarva.context.ClientId clientId)
+      io.logres.seroni.context.ClientId clientId)
       throws SQLException {
     try (PreparedStatement ps = connection.prepareStatement(FIND_BY_ID_SQL)) {
       ps.setString(1, id.value());
@@ -107,7 +107,7 @@ public final class SampleItemSql {
    */
   public static List<ListByClientRow> listByClient(
       Connection connection,
-      io.logres.tarva.context.ClientId clientId)
+      io.logres.seroni.context.ClientId clientId)
       throws SQLException {
     try (PreparedStatement ps = connection.prepareStatement(LIST_BY_CLIENT_SQL)) {
       ps.setString(1, clientId.value());
@@ -157,7 +157,7 @@ public final class SampleItemSql {
   public static int insertRow(
       Connection connection,
       com.example.samplegroup.SampleItemId id,
-      io.logres.tarva.context.ClientId clientId,
+      io.logres.seroni.context.ClientId clientId,
       String title,
       com.example.samplegroup.SampleItemStatus status,
       Instant createdAt,
@@ -206,7 +206,7 @@ public final class SampleItemSql {
       com.example.samplegroup.SampleItemStatus status,
       Instant updatedAt,
       com.example.samplegroup.SampleItemId id,
-      io.logres.tarva.context.ClientId clientId,
+      io.logres.seroni.context.ClientId clientId,
       long version)
       throws SQLException {
     try (PreparedStatement ps = connection.prepareStatement(UPDATE_ROW_SQL)) {
@@ -244,7 +244,7 @@ public final class SampleItemSql {
   public static int deleteRow(
       Connection connection,
       com.example.samplegroup.SampleItemId id,
-      io.logres.tarva.context.ClientId clientId,
+      io.logres.seroni.context.ClientId clientId,
       long version)
       throws SQLException {
     try (PreparedStatement ps = connection.prepareStatement(DELETE_ROW_SQL)) {

@@ -18,13 +18,13 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/fwtest"
-	"tarva.logres.io/go/httpfw"
-	"tarva.logres.io/go/locks"
-	"tarva.logres.io/go/logres"
-	"tarva.logres.io/go/trace"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/fwtest"
+	"seroni.logres.io/go/httpfw"
+	"seroni.logres.io/go/locks"
+	"seroni.logres.io/go/logres"
+	"seroni.logres.io/go/trace"
 )
 
 const (

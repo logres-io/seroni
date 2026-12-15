@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"time"
 
-	"tarva.logres.io/go/fw"
+	"seroni.logres.io/go/fw"
 )
 
 // The pure functions of the partitions contract (sections 2 and 3): intervals, partition names

@@ -19,7 +19,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	"tarva.logres.io/go/examples/orders-demo/ordersweb"
+	"seroni.logres.io/go/examples/orders-demo/ordersweb"
 )
 
 func main() {

@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"tarva.logres.io/go/config"
+	"seroni.logres.io/go/config"
 )
 
 // files writes name->content into a fresh "config" directory and returns its path.

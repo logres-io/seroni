@@ -7,11 +7,11 @@ import (
 	"net/http"
 	"slices"
 
-	"tarva.logres.io/go/errlog"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw"
-	"tarva.logres.io/go/ui/assets"
-	"tarva.logres.io/go/ui/views"
+	"seroni.logres.io/go/errlog"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw"
+	"seroni.logres.io/go/ui/assets"
+	"seroni.logres.io/go/ui/views"
 )
 
 // ModuleID is the UI module's id.

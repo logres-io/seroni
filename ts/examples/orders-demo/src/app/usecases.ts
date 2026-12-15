@@ -1,4 +1,4 @@
-import { err, ok, useCaseName, type Ids } from "@tarva/core";
+import { err, ok, useCaseName, type Ids } from "@seroni/core";
 import {
   businessRuleError,
   command,
@@ -13,7 +13,7 @@ import {
   type Events,
   type UseCase,
   type UseCaseError,
-} from "@tarva/usecase";
+} from "@seroni/usecase";
 import {
   ORDERS_WRITE,
   ORDER_CANCELLED_EVENT,

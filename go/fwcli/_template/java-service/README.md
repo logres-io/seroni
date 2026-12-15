@@ -1,7 +1,7 @@
 # Sample Title
 
 Sample Title is the application `sample-app` on the FlowCatalyst platform: a Java 25 service on
-the FlowCatalyst framework (`tarva-app-parent`), made by `fw new --lang java`. How the
+the FlowCatalyst framework (`seroni-app-parent`), made by `fw new --lang java`. How the
 framework works is on the docs site, <https://docs.logres.io/framework/>; this file says
 only what is particular to this service. The rules for working in it, for people and coding
 agents, are in `AGENTS.md`.
@@ -9,7 +9,7 @@ agents, are in `AGENTS.md`.
 ## Prerequisites
 
 - JDK 25 (`./mvnw` uses `.mvn/jvm.config` for Error Prone and NullAway).
-- Maven credentials for GitHub Packages (`https://maven.pkg.github.com/logres-io/tarva`) in
+- Maven credentials for GitHub Packages (`https://maven.pkg.github.com/logres-io/seroni`) in
   `~/.m2/settings.xml` under server id `github`.
 - `fcdev` for running against a local FlowCatalyst platform.
 

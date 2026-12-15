@@ -19,7 +19,7 @@ import (
 	"strings"
 	"time"
 
-	"tarva.logres.io/go/trace"
+	"seroni.logres.io/go/trace"
 )
 
 type smtpConfig struct {

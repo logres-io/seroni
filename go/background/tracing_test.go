@@ -8,8 +8,8 @@ import (
 	"testing/synctest"
 	"time"
 
-	"tarva.logres.io/go/background"
-	"tarva.logres.io/go/trace"
+	"seroni.logres.io/go/background"
+	"seroni.logres.io/go/trace"
 )
 
 // A loop run is the root span of a trace of its own; a run its gate skipped makes none (tracing

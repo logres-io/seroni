@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"tarva.logres.io/go/fw"
+	"seroni.logres.io/go/fw"
 )
 
 // The runtime's profiles behind a bearer token (tracing contract section 10).

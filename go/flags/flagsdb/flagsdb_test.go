@@ -6,11 +6,11 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/flags"
-	"tarva.logres.io/go/flags/flagsdb"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/fwtest"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/flags"
+	"seroni.logres.io/go/flags/flagsdb"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/fwtest"
 )
 
 func TestMain(m *testing.M) {

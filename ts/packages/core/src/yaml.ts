@@ -170,7 +170,7 @@ interface RawLine {
 }
 
 /**
- * Strict, zero-dependency YAML subset parser for Tarva configuration files.
+ * Strict, zero-dependency YAML subset parser for Seroni configuration files.
  * Refuses duplicate keys in the same mapping (matching Rust/TypeScript design).
  */
 export function parseYaml(input: string): Result<YamlObject, string> {

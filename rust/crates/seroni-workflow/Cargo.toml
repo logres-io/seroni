@@ -1,0 +1,30 @@
+[package]
+name = "seroni-workflow"
+description = "Explicit state-machine durable workflows (docs/contracts/workflows.md)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+seroni-core = { workspace = true }
+seroni-db = { workspace = true }
+seroni-partitions = { workspace = true }
+seroni-trace = { workspace = true }
+seroni-usecase = { workspace = true }
+jiff = { workspace = true }
+regex = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sqlx = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+seroni-test = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+
+[lints]
+workspace = true

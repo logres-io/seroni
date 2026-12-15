@@ -7,7 +7,7 @@ import (
 	"slices"
 	"time"
 
-	"tarva.logres.io/go/fw"
+	"seroni.logres.io/go/fw"
 )
 
 // BootErrorPolicy controls start-up behaviour when the initial snapshot load fails (owner ruling

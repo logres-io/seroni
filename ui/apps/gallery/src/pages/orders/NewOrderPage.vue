@@ -3,8 +3,8 @@
 // order dialog: a route of its own, Cancel and Back go to the list, leaving with changes asks first,
 // and the created order's drawer opens over the list. The fake server refuses the customer
 // "Blocked Ltd" with a field error, so the server's errors can be shown.
-import { toServiceError, type ServiceError } from "@tarva/api-runtime";
-import { FwFormPage, FwFormSection } from "@tarva/ui";
+import { toServiceError, type ServiceError } from "@seroni/api-runtime";
+import { FwFormPage, FwFormSection } from "@seroni/ui";
 import UFormField from "@nuxt/ui/components/FormField.vue";
 import UInput from "@nuxt/ui/components/Input.vue";
 import { reactive } from "vue";

@@ -1,6 +1,6 @@
 ---
 name: flowcatalyst-object-store
-description: Use when storing, serving, uploading or downloading a file in an application built on the FlowCatalyst framework (Go `objectstore`, Java `tarva-core` `ObjectStores`, Rust `tarva-objectstore` `ObjectStores`), such as a photo, a document, a report, an export, an upload from a browser or a phone, a download link. Covers put and get, streaming, signed read and write URLs, multipart uploads, listing, keys per client, the drivers and the signing key, and what must never be done with a signed URL.
+description: Use when storing, serving, uploading or downloading a file in an application built on the FlowCatalyst framework (Go `objectstore`, Java `seroni-core` `ObjectStores`, Rust `seroni-objectstore` `ObjectStores`), such as a photo, a document, a report, an export, an upload from a browser or a phone, a download link. Covers put and get, streaming, signed read and write URLs, multipart uploads, listing, keys per client, the drivers and the signing key, and what must never be done with a signed URL.
 ---
 
 # Storing and serving files
@@ -14,8 +14,8 @@ Full page: <https://docs.logres.io/framework/core/object-stores/>.
 
 All three languages have every operation below. In Java the capabilities are static methods of
 `ObjectStoreCapabilities` (`readUrl`, `writeUrl`, `open`, `write`, `list`, `startUpload`, `partUrl`,
-`writePart`, `completeUpload`, `abortUpload`), with `ObjectRoutes.mount` in `tarva-http`. In
-Rust (`tarva-objectstore`) they are free functions (`read_url`, `write_url`, `open_stream`,
+`writePart`, `completeUpload`, `abortUpload`), with `ObjectRoutes.mount` in `seroni-http`. In
+Rust (`seroni-objectstore`) they are free functions (`read_url`, `write_url`, `open_stream`,
 `write_stream`, `list`, `start_upload`, `part_url`, `write_part`, `complete_upload`, `abort_upload`)
 taking `&dyn ObjectStore`, with `routes::mount` (feature `routes`) for signed routes.
 
@@ -52,7 +52,7 @@ u, err := objectstore.WriteURL(ctx, s, k, objectstore.WriteURLOptions{ContentTyp
 SignedUrl u = ObjectStoreCapabilities.writeUrl(s, k, WriteUrlOptions.of("image/jpeg", jpeg.length).withExpiry(Duration.ofMinutes(5)));
 ```
 ```rust
-let u: SignedUrl = tarva_objectstore::write_url(&*s, k, WriteUrlOptions::new("image/jpeg", jpeg.len() as i64).with_expires(Duration::from_secs(300))).await?;
+let u: SignedUrl = seroni_objectstore::write_url(&*s, k, WriteUrlOptions::new("image/jpeg", jpeg.len() as i64).with_expires(Duration::from_secs(300))).await?;
 ```
 
 Give the client the method, the URL and the headers. It sends exactly that request, with a body of
@@ -66,14 +66,14 @@ Pass `page.Next` (Java `page.next()`, Rust `page.next`) as `After` / `after` to 
 
 ## Choosing the driver
 
-| Driver | Go | Java | Rust (`tarva-objectstore`) | Where |
+| Driver | Go | Java | Rust (`seroni-objectstore`) | Where |
 |---|---|---|---|---|
 | `s3` | `s3store.Bucket(bucket, ...)` | `S3ObjectStores.s3(bucket)` | `S3Store` (feature `s3`) | every deployed environment; bucket must already exist |
 | `folder` | `objectstore.Folder(dir)` | `ObjectStoreFactories.folder(dir)` | `FolderStore` | your own machine; refused unless `APP_ENV` is `local` or `test` |
 | `memory` | `objectstore.Memory()` | `ObjectStoreFactories.memory()` | `MemoryStore` | tests |
 
 S3 verifies its own signed URLs. `memory` and `folder` serve theirs from the application: mount
-`objectroutes.New(stores)` (Java `ObjectRoutes.mount(stores, routes)`, Rust `tarva_objectstore::routes::mount(&mut router, stores)`)
+`objectroutes.New(stores)` (Java `ObjectRoutes.mount(stores, routes)`, Rust `seroni_objectstore::routes::mount(&mut router, stores)`)
 and set `object-stores.signed-urls.public-base-url`. `object-stores.signed-urls.key` is a secret, so
 it comes from the environment. Without it a process signs with a random key, allowed only when
 `APP_ENV` is `local` or `test`; set it there too when several processes share one folder.

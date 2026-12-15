@@ -19,7 +19,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"tarva.logres.io/go/logres/fakeplatform"
+	"seroni.logres.io/go/logres/fakeplatform"
 )
 
 const (

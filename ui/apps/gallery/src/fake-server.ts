@@ -3,8 +3,8 @@
 // without a backend. It is a gallery fixture, not a model of the server: it answers the shapes of the
 // document and the error envelope of the http contract, and it reads request bodies with JSON.parse,
 // so what the page sends must be real JSON (the int64 proof). Nothing leaves the page.
-import { hasPermission, type AuthSessionAuthenticated } from "@tarva/api-runtime";
-import type { AdminAboutView, AdminNavigationView, AdminSectionView } from "@tarva/ui";
+import { hasPermission, type AuthSessionAuthenticated } from "@seroni/api-runtime";
+import type { AdminAboutView, AdminNavigationView, AdminSectionView } from "@seroni/ui";
 import { shallowReactive } from "vue";
 import type { OrderLineView, OrderSummaryView, OrderView } from "./api/orders-demo/types.gen.ts";
 

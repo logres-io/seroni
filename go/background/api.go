@@ -17,8 +17,8 @@ import (
 	"log/slog"
 	"time"
 
-	"tarva.logres.io/go/metrics"
-	"tarva.logres.io/go/trace"
+	"seroni.logres.io/go/metrics"
+	"seroni.logres.io/go/trace"
 )
 
 // Clock gives the wall time; fw.Clock satisfies it.

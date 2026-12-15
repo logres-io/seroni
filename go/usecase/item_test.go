@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/usecase"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/usecase"
 )
 
 // usecase.ItemStep (write-path contract section 7, amendment 2026-12-04): a row of outbox_messages

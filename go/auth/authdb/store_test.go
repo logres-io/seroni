@@ -7,12 +7,12 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/auth"
-	"tarva.logres.io/go/auth/authdb"
-	"tarva.logres.io/go/auth/storetest"
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/fwtest"
+	"seroni.logres.io/go/auth"
+	"seroni.logres.io/go/auth/authdb"
+	"seroni.logres.io/go/auth/storetest"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/fwtest"
 )
 
 func TestMain(m *testing.M) {

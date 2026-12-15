@@ -1,3 +1,3 @@
-module tarva.logres.io/go/fwcli
+module seroni.logres.io/go/fwcli
 
 go 1.27

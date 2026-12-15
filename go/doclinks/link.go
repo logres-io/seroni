@@ -15,11 +15,11 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/internal/b64url"
-	"tarva.logres.io/go/objectstore"
-	"tarva.logres.io/go/usecase"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/internal/b64url"
+	"seroni.logres.io/go/objectstore"
+	"seroni.logres.io/go/usecase"
 )
 
 // The reasons of an [InvalidLinkError] (contract section 4.2).

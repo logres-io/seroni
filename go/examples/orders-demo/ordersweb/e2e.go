@@ -16,13 +16,13 @@ import (
 	"sync/atomic"
 	"time"
 
-	"tarva.logres.io/go/auth"
-	"tarva.logres.io/go/auth/authtest"
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw"
-	"tarva.logres.io/go/internal/pgembed"
-	"tarva.logres.io/go/ratelimit"
+	"seroni.logres.io/go/auth"
+	"seroni.logres.io/go/auth/authtest"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw"
+	"seroni.logres.io/go/internal/pgembed"
+	"seroni.logres.io/go/ratelimit"
 )
 
 // The browser end-to-end launcher: `orders-demo e2e <app-port> <control-port> [<public-origin>]`.

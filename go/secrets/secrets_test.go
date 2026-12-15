@@ -15,10 +15,10 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/config"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/fwtest"
-	"tarva.logres.io/go/secrets"
+	"seroni.logres.io/go/config"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/fwtest"
+	"seroni.logres.io/go/secrets"
 )
 
 const value = "s3cr3t-0xBEEF"

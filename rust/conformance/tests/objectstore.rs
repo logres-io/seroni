@@ -8,10 +8,10 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use jiff::Timestamp;
-use tarva_conformance::json;
-use tarva_core::config::Environment;
-use tarva_core::{AppBuilder, AppName, Boot, FixedClock};
-use tarva_objectstore::{
+use seroni_conformance::json;
+use seroni_core::config::Environment;
+use seroni_core::{AppBuilder, AppName, Boot, FixedClock};
+use seroni_objectstore::{
     MAX_DOWNLOAD_NAME_LENGTH, MIN_PART_BYTES, MemoryStore, ObjectStoreError, ObjectStores,
     ObjectStoresModule, Part, ReadUrlOptions, SignedUrl, SignedUrlError, bare_etag,
     check_download_name, check_key, check_parts, check_prefix, read_url,

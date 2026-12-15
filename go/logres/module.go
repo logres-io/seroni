@@ -10,17 +10,17 @@ import (
 	"sync/atomic"
 	"time"
 
-	"tarva.logres.io/go/auth"
-	"tarva.logres.io/go/background"
-	"tarva.logres.io/go/config"
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/flags"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw"
-	"tarva.logres.io/go/locks"
-	"tarva.logres.io/go/mcp"
-	"tarva.logres.io/go/metering"
-	"tarva.logres.io/go/push"
+	"seroni.logres.io/go/auth"
+	"seroni.logres.io/go/background"
+	"seroni.logres.io/go/config"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/flags"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw"
+	"seroni.logres.io/go/locks"
+	"seroni.logres.io/go/mcp"
+	"seroni.logres.io/go/metering"
+	"seroni.logres.io/go/push"
 )
 
 // FlagDefinitions provides declared feature-flag definitions for definition sync.

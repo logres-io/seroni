@@ -8,10 +8,10 @@ import (
 	"net/http"
 	"time"
 
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw"
-	"tarva.logres.io/go/objectstore"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw"
+	"seroni.logres.io/go/objectstore"
 )
 
 // RunView is a run as the routes answer it (contract section 12.1). It never carries the

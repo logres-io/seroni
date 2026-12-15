@@ -2,9 +2,9 @@
 //! `conformance/openapi/orders-demo.json` byte-for-byte with Java and Go.
 
 use serde::{Deserialize, Serialize};
-use tarva_auth::openapi::{auth_security_schemes, get_auth_session_spec, logout_spec};
-use tarva_http::openapi::{ApiSchema, OpenApiInfo, OpenApiInput, OperationSpec, emit};
-use tarva_http::{OperationBuilder, validate};
+use seroni_auth::openapi::{auth_security_schemes, get_auth_session_spec, logout_spec};
+use seroni_http::openapi::{ApiSchema, OpenApiInfo, OpenApiInput, OperationSpec, emit};
+use seroni_http::{OperationBuilder, validate};
 
 /// Permission required to read orders.
 pub const READ_PERMISSION: &str = "orders:order:read";

@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 
-	"tarva.logres.io/go/config"
-	"tarva.logres.io/go/fw"
+	"seroni.logres.io/go/config"
+	"seroni.logres.io/go/fw"
 )
 
 // Result is what a store found for a (client, name): [Found], [NotFound] or [Refused].

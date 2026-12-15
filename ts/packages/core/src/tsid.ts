@@ -87,7 +87,7 @@ function defaultRandomBits(): RandomBitsSource {
 }
 
 /**
- * Monotonic TSID generator matching Tarva's write-path contract section 8:
+ * Monotonic TSID generator matching Seroni's write-path contract section 8:
  * bits 63..22: milliseconds since Unix epoch (42 bits)
  * bits 21..12: random node/entropy bits (10 bits)
  * bits 11..0: monotonic sequence counter (12 bits)

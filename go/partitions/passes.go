@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/locks"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/locks"
 )
 
 // PassResult is what one table's pass did.

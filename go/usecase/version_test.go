@@ -3,8 +3,8 @@ package usecase_test
 import (
 	"testing"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/usecase"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/usecase"
 )
 
 func TestRequireVersion(t *testing.T) {

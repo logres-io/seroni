@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/filesign"
-	"tarva.logres.io/go/internal/conformance"
+	"seroni.logres.io/go/filesign"
+	"seroni.logres.io/go/internal/conformance"
 )
 
 type fcsigVector struct {

@@ -10,8 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw"
 )
 
 // startCORS runs a server with GET /api/items (requires a context: the resolver counts its calls and

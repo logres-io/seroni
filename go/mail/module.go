@@ -11,14 +11,14 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"tarva.logres.io/go/config"
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/event"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/internal/dbtx"
-	"tarva.logres.io/go/metrics"
-	"tarva.logres.io/go/trace"
-	"tarva.logres.io/go/usecase"
+	"seroni.logres.io/go/config"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/event"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/internal/dbtx"
+	"seroni.logres.io/go/metrics"
+	"seroni.logres.io/go/trace"
+	"seroni.logres.io/go/usecase"
 )
 
 // ModuleID is the mail module's id and its configuration component.

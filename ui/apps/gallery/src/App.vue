@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // The gallery runs inside FwAppShell (the package's own shell, U2); public routes (the kit's standalone
 // pages, U4) are rendered without it.
-import { FwAdminShell, FwAppShell, type FwNavItem } from "@tarva/ui";
+import { FwAdminShell, FwAppShell, type FwNavItem } from "@seroni/ui";
 import UApp from "@nuxt/ui/components/App.vue";
 import { computed } from "vue";
 import { RouterView, useRoute } from "vue-router";

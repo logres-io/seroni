@@ -6,10 +6,10 @@ import (
 	"strings"
 	"testing"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/metering"
-	"tarva.logres.io/go/metering/meteringtest"
-	"tarva.logres.io/go/usecase"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/metering"
+	"seroni.logres.io/go/metering/meteringtest"
+	"seroni.logres.io/go/usecase"
 )
 
 // Start-up problems (contract section 8), reported together.

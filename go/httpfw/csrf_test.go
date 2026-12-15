@@ -6,8 +6,8 @@ import (
 	"net/url"
 	"testing"
 
-	"tarva.logres.io/go/httpfw"
-	"tarva.logres.io/go/httpfw/spa"
+	"seroni.logres.io/go/httpfw"
+	"seroni.logres.io/go/httpfw/spa"
 )
 
 func guardApp(t *testing.T, g *httpfw.CSRFGuard, mw ...httpfw.Middleware) *httpfw.Dispatcher {

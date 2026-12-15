@@ -8,11 +8,11 @@ import (
 	pg "github.com/go-jet/jet/v2/postgres"
 	"github.com/jackc/pgx/v5"
 
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/examples/orders-demo/domain"
-	"tarva.logres.io/go/examples/orders-demo/internal/jet/public/table"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/sqlfw"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/examples/orders-demo/domain"
+	"seroni.logres.io/go/examples/orders-demo/internal/jet/public/table"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/sqlfw"
 )
 
 // OrderRow is one row of the order list.

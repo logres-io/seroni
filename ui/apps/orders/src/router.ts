@@ -1,6 +1,6 @@
-import { FwSignedOutPage, FwSignInFailedPage, FwUnavailablePage } from "@tarva/ui";
+import { FwSignedOutPage, FwSignInFailedPage, FwUnavailablePage } from "@seroni/ui";
 import { createRouter, createWebHistory } from "vue-router";
-import { adminRoutes } from "@tarva/ui";
+import { adminRoutes } from "@seroni/ui";
 import { adminPages } from "./admin/pages.ts";
 import { READ } from "./pages.ts";
 

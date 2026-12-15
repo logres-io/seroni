@@ -5,9 +5,9 @@ import (
 	"errors"
 	"time"
 
-	"tarva.logres.io/go/errlog"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/longrun"
+	"seroni.logres.io/go/errlog"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/longrun"
 )
 
 // Reconciled is what one pass of the reconcile did.

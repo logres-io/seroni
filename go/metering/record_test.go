@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/metering"
-	"tarva.logres.io/go/usecase"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/metering"
+	"seroni.logres.io/go/usecase"
 )
 
 // Record (contract section 3): one USAGE row of the outbox, written in the use case's transaction,

@@ -1,6 +1,6 @@
-import type { SqlClient, SqlClientOptions } from "@tarva/db";
-import type { ServerAdapter } from "@tarva/http";
-import { bunServer, bunSqlClient } from "@tarva/runtime-bun";
+import type { SqlClient, SqlClientOptions } from "@seroni/db";
+import type { ServerAdapter } from "@seroni/http";
+import { bunServer, bunSqlClient } from "@seroni/runtime-bun";
 
 export const RUNTIME_NAME = "bun" as const;
 

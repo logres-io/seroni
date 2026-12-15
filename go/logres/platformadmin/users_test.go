@@ -6,11 +6,11 @@ import (
 	"strings"
 	"testing"
 
-	"tarva.logres.io/go/admin"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw"
-	"tarva.logres.io/go/httpfw/sessionapi"
-	"tarva.logres.io/go/logres/platformadmin"
+	"seroni.logres.io/go/admin"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw"
+	"seroni.logres.io/go/httpfw/sessionapi"
+	"seroni.logres.io/go/logres/platformadmin"
 )
 
 func usersOnly(adm *admin.Declared) []platformadmin.Part {

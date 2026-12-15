@@ -16,8 +16,8 @@ import (
 	"strings"
 	"time"
 
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/doclinks"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/doclinks"
 )
 
 // Record is a committed row of fw_document_links. There is no secret: none is stored.

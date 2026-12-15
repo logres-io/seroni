@@ -21,7 +21,7 @@ import (
 	"strings"
 	"time"
 
-	"tarva.logres.io/go/fw"
+	"seroni.logres.io/go/fw"
 )
 
 // Type is an event type: four segments, each matching [a-z][a-z0-9-]*.

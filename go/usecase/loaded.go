@@ -5,9 +5,9 @@ import (
 	"errors"
 	"fmt"
 
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/event"
-	"tarva.logres.io/go/fw"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/event"
+	"seroni.logres.io/go/fw"
 )
 
 // LoadedUseCase is a use case that works on one stored record (write-path contract section 3a):

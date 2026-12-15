@@ -7,9 +7,9 @@ import (
 	"regexp"
 	"time"
 
-	"tarva.logres.io/go/admin"
-	"tarva.logres.io/go/config"
-	"tarva.logres.io/go/fw"
+	"seroni.logres.io/go/admin"
+	"seroni.logres.io/go/config"
+	"seroni.logres.io/go/fw"
 )
 
 // ModuleID is the module's id, and the component it claims.

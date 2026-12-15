@@ -111,15 +111,15 @@ func TestTheGeneratedJavaServicePassesMavenVerify(t *testing.T) {
 	}
 }
 
-// worktreeReplaces emits version-pinned replace lines for each local Tarva module required by the
+// worktreeReplaces emits version-pinned replace lines for each local Seroni module required by the
 // generated go.mod, so workspace builds never fetch an untagged version from the module proxy.
 func worktreeReplaces(t *testing.T, modPath, goRoot string) string {
 	t.Helper()
 	locals := map[string]string{
-		"tarva.logres.io/go":         goRoot,
-		"tarva.logres.io/go/ui":      filepath.Join(goRoot, "ui"),
-		"tarva.logres.io/go/ui/fwui": filepath.Join(goRoot, "ui/fwui"),
-		"tarva.logres.io/go/logres":  filepath.Join(goRoot, "logres"),
+		"seroni.logres.io/go":         goRoot,
+		"seroni.logres.io/go/ui":      filepath.Join(goRoot, "ui"),
+		"seroni.logres.io/go/ui/fwui": filepath.Join(goRoot, "ui/fwui"),
+		"seroni.logres.io/go/logres":  filepath.Join(goRoot, "logres"),
 	}
 	f, err := os.Open(modPath)
 	if err != nil {
@@ -157,7 +157,7 @@ func goDirective(t *testing.T, path string) string {
 	return ""
 }
 
-var rustGitDep = regexp.MustCompile(`(tarva-[a-z-]+)\s*=\s*\{\s*git\s*=\s*"https://github\.com/logres-io/tarva"(.*?)\s*\}`)
+var rustGitDep = regexp.MustCompile(`(seroni-[a-z-]+)\s*=\s*\{\s*git\s*=\s*"https://github\.com/logres-io/seroni"(.*?)\s*\}`)
 
 // rustGitPin is a git dependency's pin (tag, rev or branch), which a rewritten dependency drops: a
 // path dependency has none, and the git check names its own commit.
@@ -224,7 +224,7 @@ func TestRustTemplateCheck(t *testing.T) {
 					return `path = "` + filepath.ToSlash(filepath.Join(cratesDir, crate)) + `"`
 				})
 				if updated == string(raw) {
-					t.Fatalf("no tarva-* git dependency was found in %s to rewrite", cargoPath)
+					t.Fatalf("no seroni-* git dependency was found in %s to rewrite", cargoPath)
 				}
 				if err := os.WriteFile(cargoPath, []byte(updated), 0o644); err != nil {
 					t.Fatal(err)

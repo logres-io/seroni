@@ -1,8 +1,8 @@
 //! `conformance/tsid/tsid.json`, written by the Java `IdsConformanceTest`.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // helpers of a test crate, as tests (clippy.toml)
 
-use tarva_conformance::json;
-use tarva_core::tsid;
+use seroni_conformance::json;
+use seroni_core::tsid;
 
 #[test]
 fn decoding_and_canonical_encoding_match_java() {

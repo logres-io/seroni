@@ -13,7 +13,7 @@ import (
 	"net/url"
 	"strconv"
 
-	"tarva.logres.io/go/ui/kit"
+	"seroni.logres.io/go/ui/kit"
 )
 
 func wfStateVariant(state string) kit.BadgeVariant {

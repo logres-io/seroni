@@ -20,7 +20,7 @@ import (
 	"github.com/go-jet/jet/v2/postgres"
 	_ "github.com/lib/pq" // the driver of the generator's database/sql connection
 
-	"tarva.logres.io/go/internal/stdoutlock"
+	"seroni.logres.io/go/internal/stdoutlock"
 )
 
 // Generate writes the jet table, view and enum code of schema in the database at dsn (a

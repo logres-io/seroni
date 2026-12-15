@@ -5,16 +5,16 @@
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use tarva_core::background::LoopOptions;
-use tarva_core::config::{Key, Present, Setting, SettingHandle};
-use tarva_core::health::HealthReport;
-use tarva_core::{AppBuilder, Boot, Declarations, Module, ModuleId, StartupError};
-use tarva_db::{DatabaseDeclared, DatabaseModule, Databases};
-use tarva_locks::{
+use seroni_core::background::LoopOptions;
+use seroni_core::config::{Key, Present, Setting, SettingHandle};
+use seroni_core::health::HealthReport;
+use seroni_core::{AppBuilder, Boot, Declarations, Module, ModuleId, StartupError};
+use seroni_db::{DatabaseDeclared, DatabaseModule, Databases};
+use seroni_locks::{
     LeaseLength, LockGate, LockKey, LockName, LockStores, Locks, LocksDeclared, LocksModule,
     MaxWait, WithLock,
 };
-use tarva_redis::{RedisConnections, RedisDeclared, RedisModule};
+use seroni_redis::{RedisConnections, RedisDeclared, RedisModule};
 
 const DEMO: LockName = LockName::of("locks-demo");
 const HEARTBEAT: LockName = LockName::of("locks-demo-heartbeat");

@@ -8,8 +8,8 @@ import {
   type ServiceError,
   type StartupError,
   type Violations,
-} from "@tarva/core";
-import type { ObjSchema, SchemaBase, Static } from "@tarva/schema";
+} from "@seroni/core";
+import type { ObjSchema, SchemaBase, Static } from "@seroni/schema";
 
 export type HttpMethod = "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE" | "OPTIONS";
 
@@ -194,7 +194,7 @@ export function scope(opts: ScopeOptions, routes: readonly Route[]): readonly Ro
 export type HttpHeadersInit = RequestInit["headers"];
 export type HttpBodyInit = RequestInit["body"];
 
-const FAST_TEXT_BODY = Symbol.for("tarva.http.fastTextBody");
+const FAST_TEXT_BODY = Symbol.for("seroni.http.fastTextBody");
 const JSON_CONTENT_TYPE_HEADERS = Object.freeze({ "Content-Type": "application/json" });
 const TEXT_CONTENT_TYPE_HEADERS = Object.freeze({ "Content-Type": "text/plain; charset=utf-8" });
 

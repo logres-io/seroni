@@ -3,7 +3,7 @@ package secrets
 import (
 	"testing"
 
-	"tarva.logres.io/go/fw"
+	"seroni.logres.io/go/fw"
 )
 
 func TestTheEncodingNeverMapsTwoReferencesToOneVariable(t *testing.T) {

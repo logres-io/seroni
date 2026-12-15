@@ -10,7 +10,7 @@ import {
   type FieldError,
   type Id,
   type Result,
-} from "@tarva/core";
+} from "@seroni/core";
 
 export type OrderId = Id<"ord">;
 export type LineId = Id<"lin">;

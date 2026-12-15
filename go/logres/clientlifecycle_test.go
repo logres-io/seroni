@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/clientlifecycle"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/fwtest"
-	"tarva.logres.io/go/logres"
-	"tarva.logres.io/go/logres/fakeplatform"
+	"seroni.logres.io/go/clientlifecycle"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/fwtest"
+	"seroni.logres.io/go/logres"
+	"seroni.logres.io/go/logres/fakeplatform"
 )
 
 // The client lifecycle over the platform's wire (tenant-lifecycle contract sections 4, 8 and 9):

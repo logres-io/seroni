@@ -1,5 +1,5 @@
 import postgres from "postgres";
-import { err, ok, type Result } from "@tarva/core";
+import { err, ok, type Result } from "@seroni/core";
 import {
   mapPostgresError,
   normalizePostgresUrl,
@@ -12,7 +12,7 @@ import {
   type SqlRows,
   type SqlTx,
   type SqlValue,
-} from "@tarva/db";
+} from "@seroni/db";
 
 type PostgresJsResult = Array<Record<string, unknown>> & { count?: number };
 

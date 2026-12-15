@@ -3,8 +3,8 @@ package usecase_test
 import (
 	"testing"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/usecase"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/usecase"
 )
 
 // RequireService (fulfil-go port, item 18): a use case only the platform's deliveries, a scheduled

@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/usecase"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/usecase"
 )
 
 // usecase.Append (fulfil-go port, item 8): an append-only row (an activity entry, a live-update log

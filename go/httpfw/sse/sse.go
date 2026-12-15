@@ -24,8 +24,8 @@ import (
 	"strings"
 	"time"
 
-	"tarva.logres.io/go/httpfw"
-	"tarva.logres.io/go/trace"
+	"seroni.logres.io/go/httpfw"
+	"seroni.logres.io/go/trace"
 )
 
 // Defaults of [Options].

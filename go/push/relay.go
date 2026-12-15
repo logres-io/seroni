@@ -7,9 +7,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"tarva.logres.io/go/background"
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/fw"
+	"seroni.logres.io/go/background"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/fw"
 )
 
 // relayLoop is the relay's loop and lock name (push contract section 3).

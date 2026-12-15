@@ -2,7 +2,7 @@
 // The tickets list: URL state from useListState (status and "whose" filters), keyset paging from
 // useCursorPagination, the record drawer as a child route and a create form in FwFormDialog validated
 // by the generated zOpenTicketBody. Every call goes to the Java service through the configured client.
-import { ApiRequestError, toServiceError, type ServiceError } from "@tarva/api-runtime";
+import { ApiRequestError, toServiceError, type ServiceError } from "@seroni/api-runtime";
 import {
   choiceFilter,
   FwCursorPager,
@@ -16,7 +16,7 @@ import {
   useListState,
   usePermissions,
   type FwListColumn,
-} from "@tarva/ui";
+} from "@seroni/ui";
 import UBadge from "@nuxt/ui/components/Badge.vue";
 import UButton from "@nuxt/ui/components/Button.vue";
 import UFormField from "@nuxt/ui/components/FormField.vue";

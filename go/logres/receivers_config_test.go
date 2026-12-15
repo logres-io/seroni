@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"tarva.logres.io/go/logres"
+	"seroni.logres.io/go/logres"
 )
 
 // both registers a dispatch handler and an always-concurrent job handler.

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { ok } from "@tarva/core";
+import { ok } from "@seroni/core";
 import type { SqlClient } from "./sql-client.ts";
 
 export interface SqlClientSuiteHarness {
@@ -15,7 +15,7 @@ export interface SqlClientContractCase {
 
 /**
  * Reusable contract test suite verifying any `SqlClient` adapter (`Bun.SQL`, `postgres.js`, etc.)
- * against Tarva's PostgreSQL guarantees:
+ * against Seroni's PostgreSQL guarantees:
  * - ping & pool stats
  * - parameterized query & execute
  * - READ COMMITTED transactions (commit & rollback)

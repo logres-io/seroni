@@ -5,8 +5,8 @@ import (
 	"slices"
 	"strings"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw"
 )
 
 // APIPrefix is the prefix every admin operation lives under.

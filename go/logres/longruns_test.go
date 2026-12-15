@@ -12,16 +12,16 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/event"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/fwtest"
-	"tarva.logres.io/go/httpfw"
-	"tarva.logres.io/go/logres"
-	"tarva.logres.io/go/logres/fakeplatform"
-	"tarva.logres.io/go/longrun"
-	"tarva.logres.io/go/partitions"
-	"tarva.logres.io/go/usecase"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/event"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/fwtest"
+	"seroni.logres.io/go/httpfw"
+	"seroni.logres.io/go/logres"
+	"seroni.logres.io/go/logres/fakeplatform"
+	"seroni.logres.io/go/longrun"
+	"seroni.logres.io/go/partitions"
+	"seroni.logres.io/go/usecase"
 )
 
 // Long-running operations end to end (long-running operations contract): a run started by a use

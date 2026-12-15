@@ -1,4 +1,4 @@
-//! Shared conformance vectors for `tarva-i18n` (`conformance/i18n/cases.json`) and embedded UI-kit
+//! Shared conformance vectors for `seroni-i18n` (`conformance/i18n/cases.json`) and embedded UI-kit
 //! message catalogs (`ui-kit/messages/*.json`).
 #![expect(clippy::unwrap_used, reason = "conformance test harness")]
 
@@ -6,8 +6,8 @@ use std::fs;
 use std::path::Path;
 
 use serde_json::Value;
-use tarva_conformance::json;
-use tarva_i18n::{
+use seroni_conformance::json;
+use seroni_i18n::{
     Args, Bundle, Layer, LocaleConfig, LocaleResolver, format_message, kit, kit_catalogs,
     parse_catalog, placeholders, plural_category,
 };

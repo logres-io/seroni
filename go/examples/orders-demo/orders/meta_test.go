@@ -1,8 +1,8 @@
 package orders_test
 
 import (
-	"tarva.logres.io/go/event"
-	"tarva.logres.io/go/fw"
+	"seroni.logres.io/go/event"
+	"seroni.logres.io/go/fw"
 )
 
 var seededType = event.MustType("orders:test:order:seeded")

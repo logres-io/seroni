@@ -12,8 +12,8 @@ import templruntime "github.com/a-h/templ/runtime"
 import (
 	"context"
 
-	"tarva.logres.io/go/ui/i18n"
-	"tarva.logres.io/go/ui/look"
+	"seroni.logres.io/go/ui/i18n"
+	"seroni.logres.io/go/ui/look"
 )
 
 // BadgeVariant is badge.md's `variant` option.

@@ -12,7 +12,7 @@ import {
   type EnvironmentPort,
   type Logger,
   type Result,
-} from "@tarva/core";
+} from "@seroni/core";
 
 const SECRET_NAME_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const STORE_NAME_RE = /^[a-z][a-z0-9-]*$/;
@@ -42,7 +42,7 @@ export function isValidSecretName(name: string): boolean {
 }
 
 /**
- * Parses a Tarva per-client secret reference (`name` or `store:name`).
+ * Parses a Seroni per-client secret reference (`name` or `store:name`).
  * Never echoes raw input longer than 200 characters in error messages.
  */
 export function parseSecretRef(text: string): Result<ParsedSecretRef, string> {

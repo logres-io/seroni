@@ -9,8 +9,8 @@ import (
 	"sync"
 	"testing"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/mail"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/mail"
 )
 
 type fakeSMTPServer struct {

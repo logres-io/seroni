@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"tarva.logres.io/go/decimal"
+	"seroni.logres.io/go/decimal"
 )
 
 func code(t *testing.T, err error) string {

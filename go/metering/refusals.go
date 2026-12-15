@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"tarva.logres.io/go/background"
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/fw"
+	"seroni.logres.io/go/background"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/fw"
 )
 
 // Refused USAGE rows (contract section 4, owner ruling 2026-12-04): the framework reads its own

@@ -10,7 +10,7 @@ import (
 	"net/http"
 	"time"
 
-	"tarva.logres.io/go/fw"
+	"seroni.logres.io/go/fw"
 )
 
 // FieldAudience sets the application code the next field tokens are addressed to (aud). Default

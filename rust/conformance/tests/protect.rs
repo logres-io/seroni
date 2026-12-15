@@ -7,15 +7,15 @@ use std::sync::{Arc, Mutex};
 
 use jiff::Timestamp;
 use serde::Deserialize;
-use tarva_conformance::json;
-use tarva_core::metrics::Metrics;
-use tarva_core::{AppBuilder, AppName, Boot, ClientId, Context, FixedClock};
-use tarva_locks::MemoryLockStore;
-use tarva_protect::{
+use seroni_conformance::json;
+use seroni_core::metrics::Metrics;
+use seroni_core::{AppBuilder, AppName, Boot, ClientId, Context, FixedClock};
+use seroni_locks::MemoryLockStore;
+use seroni_protect::{
     DEFAULT_KEY_NAME, OpenOutcome, ParsedSecret, ProtectError, ProtectModule, ProtectedField,
     ProtectedValue, Protector, parse_secret,
 };
-use tarva_secrets::{MemorySecretStore, MemoryStoreFactory, SecretsModule, SecretsResolver};
+use seroni_secrets::{MemorySecretStore, MemoryStoreFactory, SecretsModule, SecretsResolver};
 
 #[derive(Deserialize)]
 struct SealVectors {

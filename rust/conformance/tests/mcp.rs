@@ -1,6 +1,6 @@
 //! MCP conformance suite:
 //! - 100% of vectors in `conformance/mcp/resource-uris.json` (RFC 8707 canonicalization)
-//! - End-to-end `tarva-mcp` + `tarva-auth` RFC 8707 resource enforcement & transition flag.
+//! - End-to-end `seroni-mcp` + `seroni-auth` RFC 8707 resource enforcement & transition flag.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::fs;
@@ -14,15 +14,15 @@ use http::{HeaderValue, Method, StatusCode};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tarva_auth::{AuthConfig, AuthService, MemorySessionStore, PlatformJwks};
-use tarva_conformance::json;
-use tarva_core::FixedClock;
-use tarva_http::openapi::{ApiSchema, OperationSpec};
-use tarva_http::{
+use seroni_auth::{AuthConfig, AuthService, MemorySessionStore, PlatformJwks};
+use seroni_conformance::json;
+use seroni_core::FixedClock;
+use seroni_http::openapi::{ApiSchema, OperationSpec};
+use seroni_http::{
     DispatcherConfig, OperationBuilder, Request, RouteOptions, Router, TestClient, json_response,
 };
-use tarva_mcp::{McpConfig, McpServer, McpTool, ProtectedResource, canonical_resource};
-use tarva_ratelimit::{MemoryRateLimiter, RateLimitPolicy};
+use seroni_mcp::{McpConfig, McpServer, McpTool, ProtectedResource, canonical_resource};
+use seroni_ratelimit::{MemoryRateLimiter, RateLimitPolicy};
 use tempfile::NamedTempFile;
 
 #[test]

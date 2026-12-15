@@ -7,9 +7,9 @@ import {
   type Clock,
   type Principal,
   type Result,
-} from "@tarva/core";
-import type { Db, MigrationSet } from "@tarva/db";
-import type { RedisClient } from "@tarva/redis";
+} from "@seroni/core";
+import type { Db, MigrationSet } from "@seroni/db";
+import type { RedisClient } from "@seroni/redis";
 import { encodeBase64Url } from "./base64url.ts";
 import type { CookieKeys } from "./cookie-keys.ts";
 

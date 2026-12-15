@@ -22,9 +22,9 @@ sql:
         overrides:
           # typed ids: one entry per column (no wildcards), as the platform does
           - column: tickets.id
-            go_type: { import: "tarva.logres.io/go/logres/examples/tickets-trial/domain", type: TicketID }
+            go_type: { import: "seroni.logres.io/go/logres/examples/tickets-trial/domain", type: TicketID }
           - column: ticket_comments.ticket_id
-            go_type: { import: "tarva.logres.io/go/logres/examples/tickets-trial/domain", type: TicketID }
+            go_type: { import: "seroni.logres.io/go/logres/examples/tickets-trial/domain", type: TicketID }
           # instants are time.Time, a nullable one *time.Time
           - db_type: timestamptz
             go_type: time.Time

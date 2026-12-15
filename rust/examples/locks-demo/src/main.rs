@@ -6,7 +6,7 @@ use std::env;
 use std::process::ExitCode;
 
 use locks_demo::{Journal, build, declare, report};
-use tarva_core::{AppBuilder, AppName, Boot, launch};
+use seroni_core::{AppBuilder, AppName, Boot, launch};
 
 #[tokio::main]
 async fn main() -> ExitCode {

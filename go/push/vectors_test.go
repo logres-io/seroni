@@ -11,10 +11,10 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/fwtest"
-	"tarva.logres.io/go/internal/conformance"
-	"tarva.logres.io/go/internal/pushrow"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/fwtest"
+	"seroni.logres.io/go/internal/conformance"
+	"seroni.logres.io/go/internal/pushrow"
 )
 
 // The runner of conformance/push/ (push contract section 13).

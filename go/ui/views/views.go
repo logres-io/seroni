@@ -34,12 +34,12 @@ import (
 
 	"github.com/a-h/templ"
 
-	"tarva.logres.io/go/ui/assets"
-	"tarva.logres.io/go/ui/ds"
-	"tarva.logres.io/go/ui/i18n"
-	"tarva.logres.io/go/ui/kit"
-	"tarva.logres.io/go/ui/look"
-	"tarva.logres.io/go/ui/theme"
+	"seroni.logres.io/go/ui/assets"
+	"seroni.logres.io/go/ui/ds"
+	"seroni.logres.io/go/ui/i18n"
+	"seroni.logres.io/go/ui/kit"
+	"seroni.logres.io/go/ui/look"
+	"seroni.logres.io/go/ui/theme"
 )
 
 // DefaultLoginParam is the query parameter the sign-in page takes the return path in

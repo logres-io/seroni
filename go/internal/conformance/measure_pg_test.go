@@ -6,10 +6,10 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"tarva.logres.io/go/decimal"
-	"tarva.logres.io/go/fwtest"
-	"tarva.logres.io/go/money"
-	"tarva.logres.io/go/units"
+	"seroni.logres.io/go/decimal"
+	"seroni.logres.io/go/fwtest"
+	"seroni.logres.io/go/money"
+	"seroni.logres.io/go/units"
 )
 
 // A money value and a quantity are two columns each (measure contract section 5): NUMERIC and CHAR(3) /

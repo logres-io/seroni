@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/decimal"
-	"tarva.logres.io/go/internal/conformance"
-	"tarva.logres.io/go/money"
-	"tarva.logres.io/go/units"
+	"seroni.logres.io/go/decimal"
+	"seroni.logres.io/go/internal/conformance"
+	"seroni.logres.io/go/money"
+	"seroni.logres.io/go/units"
 )
 
 // The measure vectors (conformance/measure/*.json, written by Java's MeasureConformanceTest): every case

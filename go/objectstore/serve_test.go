@@ -10,10 +10,10 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw"
-	"tarva.logres.io/go/objectstore"
-	"tarva.logres.io/go/objectstore/objectroutes"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw"
+	"seroni.logres.io/go/objectstore"
+	"seroni.logres.io/go/objectstore/objectroutes"
 )
 
 // served is one store named "t" in a started application whose signed routes answer on a real

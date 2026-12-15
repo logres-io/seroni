@@ -10,7 +10,7 @@ import "github.com/a-h/templ"
 import templruntime "github.com/a-h/templ/runtime"
 
 import (
-	"tarva.logres.io/go/ui/i18n"
+	"seroni.logres.io/go/ui/i18n"
 )
 
 // Class lists from dialog.md and sheet.md.

@@ -1,5 +1,5 @@
 [package]
-name = "tarva-conformance"
+name = "seroni-conformance"
 description = "Runs the shared conformance vectors (../../conformance) against the Rust implementation."
 version.workspace = true
 edition.workspace = true
@@ -11,36 +11,36 @@ publish = false
 serde_json = { workspace = true }
 
 [dev-dependencies]
-tarva-core = { workspace = true }
-tarva-db = { workspace = true }
-tarva-locks = { workspace = true, features = ["postgres", "redis"] }
-tarva-measure = { workspace = true }
-tarva-http = { workspace = true, features = ["postgres"] }
-tarva-ratelimit = { workspace = true, features = ["redis"] }
-tarva-httpclient = { workspace = true, features = ["module"] }
-tarva-secrets = { workspace = true }
-tarva-client-settings = { workspace = true }
-tarva-flags = { workspace = true, features = ["postgres", "redis"] }
-tarva-partitions = { workspace = true }
-tarva-auth = { workspace = true, features = ["postgres", "redis"] }
-tarva-admin = { workspace = true }
-tarva-logres = { workspace = true, features = ["postgres", "longrun", "workflow", "mail", "client-lifecycle"] }
-tarva-push = { workspace = true, features = ["postgres", "redis"] }
-tarva-i18n = { workspace = true }
-tarva-ui = { workspace = true, features = ["push"] }
-tarva-trace = { workspace = true }
-tarva-protect = { workspace = true }
-tarva-mail = { workspace = true, features = ["postgres"] }
-tarva-doclinks = { workspace = true, features = ["postgres"] }
-tarva-metering = { workspace = true, features = ["postgres"] }
-tarva-mcp = { workspace = true }
-tarva-longrun = { workspace = true, features = ["postgres"] }
-tarva-client-lifecycle = { workspace = true, features = ["postgres"] }
+seroni-core = { workspace = true }
+seroni-db = { workspace = true }
+seroni-locks = { workspace = true, features = ["postgres", "redis"] }
+seroni-measure = { workspace = true }
+seroni-http = { workspace = true, features = ["postgres"] }
+seroni-ratelimit = { workspace = true, features = ["redis"] }
+seroni-httpclient = { workspace = true, features = ["module"] }
+seroni-secrets = { workspace = true }
+seroni-client-settings = { workspace = true }
+seroni-flags = { workspace = true, features = ["postgres", "redis"] }
+seroni-partitions = { workspace = true }
+seroni-auth = { workspace = true, features = ["postgres", "redis"] }
+seroni-admin = { workspace = true }
+seroni-logres = { workspace = true, features = ["postgres", "longrun", "workflow", "mail", "client-lifecycle"] }
+seroni-push = { workspace = true, features = ["postgres", "redis"] }
+seroni-i18n = { workspace = true }
+seroni-ui = { workspace = true, features = ["push"] }
+seroni-trace = { workspace = true }
+seroni-protect = { workspace = true }
+seroni-mail = { workspace = true, features = ["postgres"] }
+seroni-doclinks = { workspace = true, features = ["postgres"] }
+seroni-metering = { workspace = true, features = ["postgres"] }
+seroni-mcp = { workspace = true }
+seroni-longrun = { workspace = true, features = ["postgres"] }
+seroni-client-lifecycle = { workspace = true, features = ["postgres"] }
 axum = { workspace = true }
 tokio-util = { workspace = true }
-tarva-objectstore = { workspace = true }
-tarva-test = { workspace = true }
-tarva-usecase = { workspace = true }
+seroni-objectstore = { workspace = true }
+seroni-test = { workspace = true }
+seroni-usecase = { workspace = true }
 jiff = { workspace = true }
 hex = { workspace = true }
 http = { workspace = true }

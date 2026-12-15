@@ -12,12 +12,12 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/event"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/internal/javafmt"
-	"tarva.logres.io/go/internal/sqltext"
-	"tarva.logres.io/go/trace"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/event"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/internal/javafmt"
+	"seroni.logres.io/go/internal/sqltext"
+	"seroni.logres.io/go/trace"
 )
 
 // OutboxModuleID is the module that contributes the outbox_messages migrations (the Java

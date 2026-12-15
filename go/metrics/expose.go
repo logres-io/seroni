@@ -10,8 +10,8 @@ import (
 	"strconv"
 	"strings"
 
-	"tarva.logres.io/go/config"
-	"tarva.logres.io/go/internal/javafmt"
+	"seroni.logres.io/go/config"
+	"seroni.logres.io/go/internal/javafmt"
 )
 
 // writeSnapshot renders s as the Prometheus text exposition format 0.0.4.

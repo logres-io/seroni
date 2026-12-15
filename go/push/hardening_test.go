@@ -14,9 +14,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"tarva.logres.io/go/fwtest"
-	"tarva.logres.io/go/locks"
-	"tarva.logres.io/go/metrics"
+	"seroni.logres.io/go/fwtest"
+	"seroni.logres.io/go/locks"
+	"seroni.logres.io/go/metrics"
 )
 
 // The fixes after the first load test (docs/push-load-test-results.md): the relay lock's lease, the

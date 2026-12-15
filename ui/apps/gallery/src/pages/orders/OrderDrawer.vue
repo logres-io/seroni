@@ -3,7 +3,7 @@
 // "Discard changes?" when the note is edited and the user leaves or switches rows). Adding a line is
 // an FwFormDialog on the generated zAddLineBody: unitPriceCents is an int64 and stays a number, so
 // the body is plain JSON (docs/ui/u2.md). Cancelling asks first (useConfirm).
-import { toServiceError, type ServiceError } from "@tarva/api-runtime";
+import { toServiceError, type ServiceError } from "@seroni/api-runtime";
 import {
   FwDetailField,
   FwDetailList,
@@ -15,7 +15,7 @@ import {
   useDirtyForm,
   useDrawerRoute,
   useFlash,
-} from "@tarva/ui";
+} from "@seroni/ui";
 import UButton from "@nuxt/ui/components/Button.vue";
 import UFormField from "@nuxt/ui/components/FormField.vue";
 import UInput from "@nuxt/ui/components/Input.vue";

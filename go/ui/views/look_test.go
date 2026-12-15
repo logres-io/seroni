@@ -11,10 +11,10 @@ import (
 
 	"github.com/a-h/templ"
 
-	"tarva.logres.io/go/ui/assets"
-	"tarva.logres.io/go/ui/ds"
-	"tarva.logres.io/go/ui/look"
-	"tarva.logres.io/go/ui/views"
+	"seroni.logres.io/go/ui/assets"
+	"seroni.logres.io/go/ui/ds"
+	"seroni.logres.io/go/ui/look"
+	"seroni.logres.io/go/ui/views"
 )
 
 type ctxKey struct{}

@@ -19,8 +19,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/aws/smithy-go"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/objectstore"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/objectstore"
 )
 
 var bucketName = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`)

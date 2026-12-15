@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	"tarva.logres.io/go/fw"
+	"seroni.logres.io/go/fw"
 )
 
 func clientIDs(names ...string) []fw.ClientID {

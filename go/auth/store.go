@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"tarva.logres.io/go/fw"
+	"seroni.logres.io/go/fw"
 )
 
 // Kind is the kind of a stored record.

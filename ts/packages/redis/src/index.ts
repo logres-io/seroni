@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import net from "node:net";
 import tls from "node:tls";
-import { err, ok, startupError, type Boot, type Result, type StartupError } from "@tarva/core";
+import { err, ok, startupError, type Boot, type Result, type StartupError } from "@seroni/core";
 
 export type RedisValue = string | number | null | readonly RedisValue[];
 

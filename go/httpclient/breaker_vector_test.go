@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/internal/conformance"
+	"seroni.logres.io/go/internal/conformance"
 )
 
 type vectorPolicy struct {

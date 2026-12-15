@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"tarva.logres.io/go/ui/kit"
+	"seroni.logres.io/go/ui/kit"
 )
 
 // Statuses are the order statuses, in the order the filter lists them.

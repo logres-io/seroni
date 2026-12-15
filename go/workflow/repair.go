@@ -7,9 +7,9 @@ import (
 	"log/slog"
 	"time"
 
-	"tarva.logres.io/go/errlog"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/trace"
+	"seroni.logres.io/go/errlog"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/trace"
 )
 
 // Background repair loop identifiers and service principal.

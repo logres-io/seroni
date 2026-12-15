@@ -1,5 +1,5 @@
 {
-  "name": "@tarva/api-runtime",
+  "name": "@seroni/api-runtime",
   "version": "0.0.0",
   "private": true,
   "description": "FlowCatalyst framework SPA runtime: the configured hey-api fetch client, the error envelope, the browser session and its guard, and the generated client of the framework's own endpoints",

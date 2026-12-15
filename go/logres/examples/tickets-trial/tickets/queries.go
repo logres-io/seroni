@@ -4,10 +4,10 @@ import (
 	"context"
 	"time"
 
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/logres/examples/tickets-trial/domain"
-	"tarva.logres.io/go/logres/examples/tickets-trial/internal/dbq"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/logres/examples/tickets-trial/domain"
+	"seroni.logres.io/go/logres/examples/tickets-trial/internal/dbq"
 )
 
 // Reads for screens, lists and the background jobs: plain typed queries, not aggregates

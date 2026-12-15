@@ -1,8 +1,8 @@
 // The push reader's logic, with no DOM: no EventTarget, no CustomEvent, and no TextDecoder unless the
 // runtime has one. Events go out through the `emit` callback given to PushCore.
 //
-// This file is the source of the push reader core. @tarva/field-js and
-// @tarva/field-react-native, in the platform repository, carry synced copies of it: edit it
+// This file is the source of the push reader core. @seroni/field-js and
+// @seroni/field-react-native, in the platform repository, carry synced copies of it: edit it
 // here, then copy it over theirs unchanged. It imports nothing so it can be copied as is.
 
 /** Codes of a failed push subscribe (docs/contracts/push.md section 6.1), plus the library's own. */

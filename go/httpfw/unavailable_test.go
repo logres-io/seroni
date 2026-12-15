@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/fwtest"
-	"tarva.logres.io/go/httpclient"
-	"tarva.logres.io/go/httpfw"
+	"seroni.logres.io/go/fwtest"
+	"seroni.logres.io/go/httpclient"
+	"seroni.logres.io/go/httpfw"
 )
 
 // unavail is an UnavailableError that is not a circuit refusal.

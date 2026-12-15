@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"tarva.logres.io/go/errlog"
+	"seroni.logres.io/go/errlog"
 )
 
 type coded struct {

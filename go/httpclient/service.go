@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"tarva.logres.io/go/trace"
+	"seroni.logres.io/go/trace"
 )
 
 const maxResponseLimit = int64(1) << 30

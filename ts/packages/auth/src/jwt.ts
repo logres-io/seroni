@@ -10,8 +10,8 @@ import {
   type Principal,
   type PrincipalKind,
   type Result,
-} from "@tarva/core";
-import type { ServiceClient } from "@tarva/httpclient";
+} from "@seroni/core";
+import type { ServiceClient } from "@seroni/httpclient";
 import { decodeBase64UrlCanonical } from "./base64url.ts";
 
 export type JwtAlgorithm = "RS256" | "ES256" | "EdDSA" | "ML-DSA-65";
@@ -83,7 +83,7 @@ export function parseJwkToKey(jwk: Jwk): ParsedJwk | null {
 }
 
 // ---------------------------------------------------------------------------
-// JWKS Cache (static or fetched via @tarva/httpclient ServiceClient)
+// JWKS Cache (static or fetched via @seroni/httpclient ServiceClient)
 // ---------------------------------------------------------------------------
 
 export interface JwksCacheOptions {

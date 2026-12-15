@@ -1,4 +1,4 @@
-import { systemClock, type Clock } from "@tarva/core";
+import { systemClock, type Clock } from "@seroni/core";
 
 export type CircuitState = "CLOSED" | "OPEN" | "HALF_OPEN";
 export type CircuitOutcome = "success" | "failure" | "neutral";

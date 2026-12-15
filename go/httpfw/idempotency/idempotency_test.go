@@ -13,11 +13,11 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/fwtest"
-	"tarva.logres.io/go/httpfw"
-	"tarva.logres.io/go/httpfw/idempotency"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/fwtest"
+	"seroni.logres.io/go/httpfw"
+	"seroni.logres.io/go/httpfw/idempotency"
 )
 
 func TestMain(m *testing.M) {

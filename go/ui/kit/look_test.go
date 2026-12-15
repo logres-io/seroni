@@ -4,8 +4,8 @@ import (
 	"reflect"
 	"testing"
 
-	"tarva.logres.io/go/ui/kit"
-	"tarva.logres.io/go/ui/look"
+	"seroni.logres.io/go/ui/kit"
+	"seroni.logres.io/go/ui/look"
 )
 
 var _ look.Look = kit.Look{}

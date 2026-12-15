@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/locks"
-	"tarva.logres.io/go/locks/lockstest"
+	"seroni.logres.io/go/locks"
+	"seroni.logres.io/go/locks/lockstest"
 )
 
 func TestMemoryDriverContract(t *testing.T) {

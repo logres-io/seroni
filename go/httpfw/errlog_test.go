@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"tarva.logres.io/go/httpfw"
+	"seroni.logres.io/go/httpfw"
 )
 
 // reportedFailure is a 5xx ServiceError that says its maker already logged it, as the use-case

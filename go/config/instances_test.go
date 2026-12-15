@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"tarva.logres.io/go/config"
+	"seroni.logres.io/go/config"
 )
 
 var (

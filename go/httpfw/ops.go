@@ -15,10 +15,10 @@ import (
 	"strings"
 	"sync"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw/openapi"
-	"tarva.logres.io/go/httpfw/validate"
-	"tarva.logres.io/go/internal/javafmt"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw/openapi"
+	"seroni.logres.io/go/httpfw/validate"
+	"seroni.logres.io/go/internal/javafmt"
 )
 
 // NoBody is the body type of an operation without a request body and the response type of one

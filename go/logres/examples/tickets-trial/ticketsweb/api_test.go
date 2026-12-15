@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/ratelimit"
+	"seroni.logres.io/go/ratelimit"
 )
 
 // The typed API of the web application with the real sessions, roles and permission mapping and two

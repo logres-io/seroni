@@ -5,9 +5,9 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/fwtest"
-	"tarva.logres.io/go/usecase/usecasetest"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/fwtest"
+	"seroni.logres.io/go/usecase/usecasetest"
 )
 
 func TestThingRepositoryKeepsTheContract(t *testing.T) {

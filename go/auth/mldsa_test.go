@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"tarva.logres.io/go/auth/authtest"
+	"seroni.logres.io/go/auth/authtest"
 )
 
 // signMLDSA is a compact ML-DSA-65 token signed by the test itself (pure, empty context).

@@ -19,8 +19,8 @@ import (
 	"github.com/ProtonMail/go-crypto/openpgp/clearsign"
 	"github.com/ProtonMail/go-crypto/openpgp/packet"
 
-	"tarva.logres.io/go/filesign/pgp"
-	"tarva.logres.io/go/internal/conformance"
+	"seroni.logres.io/go/filesign/pgp"
+	"seroni.logres.io/go/internal/conformance"
 )
 
 type pgpVector struct {

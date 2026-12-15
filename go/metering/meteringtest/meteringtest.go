@@ -19,8 +19,8 @@ import (
 	"sync"
 	"time"
 
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/metering"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/metering"
 )
 
 // Platform stands in for the platform's check. Every check is allowed with no quota unless the test

@@ -31,12 +31,12 @@ import (
 	"sync"
 	"time"
 
-	"tarva.logres.io/go/background"
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/locks"
-	"tarva.logres.io/go/metrics"
-	"tarva.logres.io/go/objectstore"
+	"seroni.logres.io/go/background"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/locks"
+	"seroni.logres.io/go/metrics"
+	"seroni.logres.io/go/objectstore"
 )
 
 // ModuleID is the partitions module's id; it contributes the migration set of fw_partition_archives

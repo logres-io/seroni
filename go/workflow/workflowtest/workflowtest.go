@@ -17,10 +17,10 @@ import (
 	"strings"
 	"time"
 
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/internal/jobrows"
-	"tarva.logres.io/go/workflow"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/internal/jobrows"
+	"seroni.logres.io/go/workflow"
 )
 
 // ServicePrincipal is the principal test deliveries run as.

@@ -6,11 +6,11 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/event"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/id"
-	"tarva.logres.io/go/usecase"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/event"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/id"
+	"seroni.logres.io/go/usecase"
 )
 
 // The error codes the use cases answer with. A caller reads the code, never the message.

@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"tarva.logres.io/go/fw"
+	"seroni.logres.io/go/fw"
 )
 
 // spec is a tool as the endpoint serves it: what tools/list answers and what a call needs to turn

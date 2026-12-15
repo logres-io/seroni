@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"tarva.logres.io/go/logres"
-	"tarva.logres.io/go/logres/fakeplatform"
+	"seroni.logres.io/go/logres"
+	"seroni.logres.io/go/logres/fakeplatform"
 
 	"example.com/sample/service/sampleitem"
 )

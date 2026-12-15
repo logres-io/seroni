@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/httpfw/openapi"
-	"tarva.logres.io/go/httpfw/validate"
+	"seroni.logres.io/go/httpfw/openapi"
+	"seroni.logres.io/go/httpfw/validate"
 )
 
 // ---- a small API to emit ---------------------------------------------------------------------

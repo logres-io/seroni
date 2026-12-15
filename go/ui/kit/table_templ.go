@@ -13,7 +13,7 @@ import (
 	"context"
 	"strconv"
 
-	"tarva.logres.io/go/ui/i18n"
+	"seroni.logres.io/go/ui/i18n"
 )
 
 // Class lists from table.md (parts and the users-list per-use overrides).

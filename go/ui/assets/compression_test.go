@@ -14,7 +14,7 @@ import (
 
 	"github.com/andybalholm/brotli"
 
-	"tarva.logres.io/go/ui/compress"
+	"seroni.logres.io/go/ui/compress"
 )
 
 func decoded(t *testing.T, coding string, body []byte) []byte {

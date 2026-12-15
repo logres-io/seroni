@@ -1,8 +1,8 @@
 package com.example.samplegroup;
 
-import io.logres.tarva.usecase.DomainEvent;
-import io.logres.tarva.usecase.EventMetadata;
-import io.logres.tarva.usecase.EventType;
+import io.logres.seroni.usecase.DomainEvent;
+import io.logres.seroni.usecase.EventMetadata;
+import io.logres.seroni.usecase.EventType;
 
 /** Domain events emitted by {@link SampleItemUseCases}. */
 public final class SampleItemEvents {

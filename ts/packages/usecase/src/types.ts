@@ -16,17 +16,17 @@ import {
   type PreciseInstant,
   type Result,
   type ServiceError,
-} from "@tarva/core";
-import type { Db, DbError, Tx } from "@tarva/db";
+} from "@seroni/core";
+import type { Db, DbError, Tx } from "@seroni/db";
 
 // --- Sealed symbols (module-private) ---
-const FRESH_SYM: unique symbol = Symbol("tarva.Fresh");
-const LOADED_SYM: unique symbol = Symbol("tarva.Loaded");
-const VALID_SYM: unique symbol = Symbol("tarva.Valid");
-const AUTHORIZED_SYM: unique symbol = Symbol("tarva.Authorized");
-const COMMITTED_SYM: unique symbol = Symbol("tarva.Committed");
-const GRANT_SYM: unique symbol = Symbol("tarva.Grant");
-const PLAN_SYM: unique symbol = Symbol("tarva.Plan");
+const FRESH_SYM: unique symbol = Symbol("seroni.Fresh");
+const LOADED_SYM: unique symbol = Symbol("seroni.Loaded");
+const VALID_SYM: unique symbol = Symbol("seroni.Valid");
+const AUTHORIZED_SYM: unique symbol = Symbol("seroni.Authorized");
+const COMMITTED_SYM: unique symbol = Symbol("seroni.Committed");
+const GRANT_SYM: unique symbol = Symbol("seroni.Grant");
+const PLAN_SYM: unique symbol = Symbol("seroni.Plan");
 
 export type Version = number;
 

@@ -13,7 +13,7 @@ import (
 	"context"
 	"strconv"
 
-	"tarva.logres.io/go/ui/i18n"
+	"seroni.logres.io/go/ui/i18n"
 )
 
 // BarChartProps mirrors chart.md's Props table for a bar chart: amounts per

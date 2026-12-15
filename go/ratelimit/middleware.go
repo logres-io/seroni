@@ -10,9 +10,9 @@ import (
 	"time"
 	"unicode/utf16"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw"
-	"tarva.logres.io/go/metrics"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw"
+	"seroni.logres.io/go/metrics"
 )
 
 const (

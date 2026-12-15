@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"tarva.logres.io/go/errlog"
-	"tarva.logres.io/go/internal/javafmt"
+	"seroni.logres.io/go/errlog"
+	"seroni.logres.io/go/internal/javafmt"
 )
 
 // Detail is one entry of an error's details: a key (a field path) and a string value.

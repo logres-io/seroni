@@ -13,14 +13,14 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/event"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/fwtest"
-	"tarva.logres.io/go/locks"
-	"tarva.logres.io/go/metering"
-	"tarva.logres.io/go/metering/meteringtest"
-	"tarva.logres.io/go/usecase"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/event"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/fwtest"
+	"seroni.logres.io/go/locks"
+	"seroni.logres.io/go/metering"
+	"seroni.logres.io/go/metering/meteringtest"
+	"seroni.logres.io/go/usecase"
 )
 
 const shipmentsSQL = `CREATE TABLE shipments (id text PRIMARY KEY, client_id text NOT NULL, version bigint NOT NULL)`

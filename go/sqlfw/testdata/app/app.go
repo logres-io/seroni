@@ -6,7 +6,7 @@ import (
 	"embed"
 	"io/fs"
 
-	"tarva.logres.io/go/fw"
+	"seroni.logres.io/go/fw"
 )
 
 //go:embed migrations/*.sql

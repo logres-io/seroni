@@ -2,8 +2,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use serde_json::Value;
-use tarva_conformance::json;
-use tarva_flags::{
+use seroni_conformance::json;
+use seroni_flags::{
     EvalContext, FlagDefinition, FlagState, Flags, Lifecycle, Snapshot, evaluate_state,
     is_valid_enum_value, is_valid_key,
 };

@@ -7,12 +7,12 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/id"
-	"tarva.logres.io/go/logres/examples/tickets-trial/domain"
-	"tarva.logres.io/go/logres/examples/tickets-trial/internal/dbq"
-	"tarva.logres.io/go/usecase"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/id"
+	"seroni.logres.io/go/logres/examples/tickets-trial/domain"
+	"seroni.logres.io/go/logres/examples/tickets-trial/internal/dbq"
+	"seroni.logres.io/go/usecase"
 )
 
 // Store is what the use cases load and write tickets with: [Repository], or a test's wrapper.

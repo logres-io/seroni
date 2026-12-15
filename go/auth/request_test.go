@@ -4,8 +4,8 @@ import (
 	"net/http"
 	"testing"
 
-	"tarva.logres.io/go/auth"
-	"tarva.logres.io/go/fw"
+	"seroni.logres.io/go/auth"
+	"seroni.logres.io/go/fw"
 )
 
 func clerkApp(t *testing.T, c config) (*app, *browser) {

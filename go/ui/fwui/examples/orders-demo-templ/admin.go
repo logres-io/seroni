@@ -9,11 +9,11 @@ import (
 
 	"github.com/a-h/templ"
 
-	"tarva.logres.io/go/admin"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw"
-	"tarva.logres.io/go/ui/fwui/adminui"
-	"tarva.logres.io/go/ui/fwui/examples/orders-demo-templ/internal/orders"
+	"seroni.logres.io/go/admin"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw"
+	"seroni.logres.io/go/ui/fwui/adminui"
+	"seroni.logres.io/go/ui/fwui/examples/orders-demo-templ/internal/orders"
 )
 
 // application is the demo's application code: its admin permissions are orders:admin:{section}:{action}.

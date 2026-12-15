@@ -118,7 +118,7 @@ func checkFrameworkVersion(dir string) error {
 		return nil
 	}
 	return fmt.Errorf("%w: go.mod requires %s %s, and this fw (%s) carries the skills of %s. Run the fw released with %s: "+
-		"go run tarva.logres.io/go/fwcli/cmd/tarva@<version> skills update (fw version prints the set a release was made for)",
+		"go run seroni.logres.io/go/fwcli/cmd/seroni@<version> skills update (fw version prints the set a release was made for)",
 		ErrVersionMismatch, frameworkModule, required, Version(), want, required)
 }
 

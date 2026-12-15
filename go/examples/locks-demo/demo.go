@@ -13,13 +13,13 @@ import (
 	"strings"
 	"time"
 
-	"tarva.logres.io/go/background"
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/locks"
-	"tarva.logres.io/go/locks/dblock"
-	"tarva.logres.io/go/locks/redislock"
-	"tarva.logres.io/go/redisfw"
+	"seroni.logres.io/go/background"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/locks"
+	"seroni.logres.io/go/locks/dblock"
+	"seroni.logres.io/go/locks/redislock"
+	"seroni.logres.io/go/redisfw"
 )
 
 // declared holds the handles from the declare phase.

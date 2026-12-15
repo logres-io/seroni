@@ -9,12 +9,12 @@ import (
 
 	"github.com/a-h/templ"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw"
-	"tarva.logres.io/go/push"
-	"tarva.logres.io/go/ui/kit"
-	"tarva.logres.io/go/ui/views"
-	"tarva.logres.io/go/workflow"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw"
+	"seroni.logres.io/go/push"
+	"seroni.logres.io/go/ui/kit"
+	"seroni.logres.io/go/ui/views"
+	"seroni.logres.io/go/workflow"
 )
 
 // DefaultWorkflowPrefix is the path prefix for the business workflow progress live route.

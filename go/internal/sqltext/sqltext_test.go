@@ -3,7 +3,7 @@ package sqltext_test
 import (
 	"testing"
 
-	"tarva.logres.io/go/internal/sqltext"
+	"seroni.logres.io/go/internal/sqltext"
 )
 
 func TestNumber(t *testing.T) {

@@ -18,11 +18,11 @@ yanked = "deny"
 # again. Remove an entry as soon as its crate can be updated or replaced.
 ignore = [
     # astral-tokio-tar is unmaintained (2026-11-03), no fixed release. It comes in only through
-    # testcontainers (0.27 and the latest, 0.28, both require it), so only through tarva-test: test
-    # code and the cargo-tarva developer tool, never an application. testcontainers uses it to copy
-    # files into a container, which tarva-test does not do. Look again 2027-02-18, or when a
+    # testcontainers (0.27 and the latest, 0.28, both require it), so only through seroni-test: test
+    # code and the cargo-seroni developer tool, never an application. testcontainers uses it to copy
+    # files into a container, which seroni-test does not do. Look again 2027-02-18, or when a
     # testcontainers release drops it.
-    { id = "RUSTSEC-2026-0440", reason = "unmaintained, no fix; via testcontainers in tarva-test only; review 2027-02-18" },
+    { id = "RUSTSEC-2026-0440", reason = "unmaintained, no fix; via testcontainers in seroni-test only; review 2027-02-18" },
 ]
 
 [licenses]

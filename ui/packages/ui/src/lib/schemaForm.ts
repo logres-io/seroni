@@ -5,8 +5,8 @@
 // compares the state with the values the form started with, and also what the fields show with what
 // they showed then: a field that commits to the state on blur (UInputNumber) counts as changed while
 // it is typed in (friction F21).
-import type { ServiceError } from "@tarva/api-runtime";
-import { applyServiceError } from "@tarva/api-runtime";
+import type { ServiceError } from "@seroni/api-runtime";
+import { applyServiceError } from "@seroni/api-runtime";
 import type { FormSubmitEvent } from "@nuxt/ui";
 import { computed, nextTick, shallowRef, type ComputedRef, type ShallowRef } from "vue";
 import { useDirtyForm } from "../composables/useDirtyForm.ts";

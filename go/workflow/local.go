@@ -6,10 +6,10 @@ import (
 	"log/slog"
 	"time"
 
-	"tarva.logres.io/go/background"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/internal/jobrows"
-	"tarva.logres.io/go/trace"
+	"seroni.logres.io/go/background"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/internal/jobrows"
+	"seroni.logres.io/go/trace"
 )
 
 // Local driver constants ([WithLocalDelivery], docs/contracts/workflows.md section 7).

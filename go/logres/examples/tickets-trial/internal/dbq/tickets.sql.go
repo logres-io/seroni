@@ -9,7 +9,7 @@ import (
 	"context"
 	"time"
 
-	"tarva.logres.io/go/logres/examples/tickets-trial/domain"
+	"seroni.logres.io/go/logres/examples/tickets-trial/domain"
 )
 
 const commentCount = `-- name: CommentCount :one

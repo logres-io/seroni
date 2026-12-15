@@ -3,12 +3,12 @@ package main
 import (
 	"context"
 
-	"tarva.logres.io/go/admin"
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw"
-	"tarva.logres.io/go/logres"
-	"tarva.logres.io/go/logres/platformadmin"
+	"seroni.logres.io/go/admin"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw"
+	"seroni.logres.io/go/logres"
+	"seroni.logres.io/go/logres/platformadmin"
 )
 
 // extension adds the platform-backed admin sections to the orders demo's admin area: event types

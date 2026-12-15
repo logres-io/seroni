@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"tarva.logres.io/go/clientlifecycle"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/longrun"
+	"seroni.logres.io/go/clientlifecycle"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/longrun"
 )
 
 // The platform's answers about the clients of this application (tenant-lifecycle contract section

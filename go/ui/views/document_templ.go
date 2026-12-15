@@ -10,9 +10,9 @@ import "github.com/a-h/templ"
 import templruntime "github.com/a-h/templ/runtime"
 
 import (
-	"tarva.logres.io/go/ui/i18n"
-	"tarva.logres.io/go/ui/kit"
-	"tarva.logres.io/go/ui/look"
+	"seroni.logres.io/go/ui/i18n"
+	"seroni.logres.io/go/ui/kit"
+	"seroni.logres.io/go/ui/look"
 )
 
 // documentProps is everything the document needs; Views builds it for one request.

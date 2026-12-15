@@ -18,8 +18,8 @@ import {
   type ServiceError,
   type StartupError,
   type StartupProblem,
-} from "@tarva/core";
-import { parseWithSchema } from "@tarva/schema";
+} from "@seroni/core";
+import { parseWithSchema } from "@seroni/schema";
 import { parseTraceParent } from "./middleware.ts";
 import { SegmentTrieRouter, splitAndDecodePath } from "./router.ts";
 import { SpaHandler, type SpaBundle } from "./spa.ts";
@@ -161,7 +161,7 @@ function parseQueryRecord(rawQuery: string): Readonly<Record<string, string>> {
 }
 
 /**
- * Compiles routes into a segment trie and wires Tarva's fixed outer middleware pipeline:
+ * Compiles routes into a segment trie and wires Seroni's fixed outer middleware pipeline:
  * 1) Correlation ID + W3C traceparent + X-Content-Type-Options: nosniff
  * 2) Optional CORS
  * 3) Error envelope mapping (catches throws -> 500 INTERNAL without leaking cause)

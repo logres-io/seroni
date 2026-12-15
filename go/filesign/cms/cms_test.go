@@ -20,8 +20,8 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/filesign/cms"
-	"tarva.logres.io/go/internal/conformance"
+	"seroni.logres.io/go/filesign/cms"
+	"seroni.logres.io/go/internal/conformance"
 )
 
 type cmsVector struct {

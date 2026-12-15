@@ -7,9 +7,9 @@ use std::path::Path;
 
 use jiff::Timestamp;
 use serde_json::Value;
-use tarva_conformance::json;
-use tarva_core::ServiceError;
-use tarva_measure::{
+use seroni_conformance::json;
+use seroni_core::ServiceError;
+use seroni_measure::{
     Currency, Decimal, DensityFactor, ExchangeRate, ISO4217_JSON, MeasureError, Money, Packaging,
     Quantity, RoundingMode, UNITS_JSON, Unit, UnitPrice, UnitRegistry, chargeable_weight,
 };

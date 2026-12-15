@@ -13,9 +13,9 @@ import {
   parseWithSchema,
   toStandardSchema,
   type Static,
-} from "@tarva/schema";
+} from "@seroni/schema";
 
-describe("@tarva/schema", () => {
+describe("@seroni/schema", () => {
   const OrderDto = Obj({
     customer: Str({ minLength: 1, maxLength: 100 }),
     priority: Opt(Union([Lit("low"), Lit("high")])),
@@ -65,7 +65,7 @@ describe("@tarva/schema", () => {
   it("exposes Standard Schema v1 adapter", () => {
     const std = toStandardSchema(Obj({ name: Str({ minLength: 2 }) }));
     assert.equal(std["~standard"].version, 1);
-    assert.equal(std["~standard"].vendor, "tarva");
+    assert.equal(std["~standard"].vendor, "seroni");
 
     const okRes = std["~standard"].validate({ name: "Ada" });
     assert.equal("value" in okRes, true);

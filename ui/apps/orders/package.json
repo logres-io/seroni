@@ -1,5 +1,5 @@
 {
-  "name": "@tarva/orders-web",
+  "name": "@seroni/orders-web",
   "version": "0.0.0",
   "private": true,
   "license": "Apache-2.0",
@@ -15,8 +15,8 @@
     "screenshots": "vite build && SCREENSHOTS=1 playwright test e2e/screenshots.spec.ts"
   },
   "dependencies": {
-    "@tarva/api-runtime": "link:../../packages/api-runtime",
-    "@tarva/ui": "link:../../packages/ui",
+    "@seroni/api-runtime": "link:../../packages/api-runtime",
+    "@seroni/ui": "link:../../packages/ui",
     "@fontsource-variable/ibm-plex-sans": "catalog:",
     "@iconify-json/lucide": "catalog:",
     "@internationalized/date": "catalog:",

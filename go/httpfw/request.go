@@ -14,9 +14,9 @@ import (
 	"strconv"
 	"strings"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw/openapi"
-	"tarva.logres.io/go/trace"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw/openapi"
+	"seroni.logres.io/go/trace"
 )
 
 // reqState is what the dispatcher keeps about one request, reached through the request's context.

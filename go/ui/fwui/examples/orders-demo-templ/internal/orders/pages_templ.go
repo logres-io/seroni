@@ -12,7 +12,7 @@ import templruntime "github.com/a-h/templ/runtime"
 import (
 	"strconv"
 
-	"tarva.logres.io/go/ui/kit"
+	"seroni.logres.io/go/ui/kit"
 )
 
 // OpenOrder selects a record: the click handler of a link whose href is the record's URL. The id

@@ -9,10 +9,10 @@ import (
 	"strings"
 	"testing"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw"
-	"tarva.logres.io/go/objectstore"
-	"tarva.logres.io/go/objectstore/objectroutes"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw"
+	"seroni.logres.io/go/objectstore"
+	"seroni.logres.io/go/objectstore/objectroutes"
 )
 
 // other is a driver whose signed URLs are not application routes, as the s3 driver's are not.

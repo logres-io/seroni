@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/longrun"
+	"seroni.logres.io/go/longrun"
 )
 
 // ---- the local driver -------------------------------------------------------------------------------

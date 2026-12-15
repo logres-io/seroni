@@ -6,7 +6,7 @@ package dbq
 
 import (
 	"github.com/jackc/pgx/v5/pgtype"
-	"tarva.logres.io/go/examples/orders-demo/domain"
+	"seroni.logres.io/go/examples/orders-demo/domain"
 )
 
 type Order struct {

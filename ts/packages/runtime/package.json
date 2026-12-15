@@ -1,5 +1,5 @@
 {
-  "name": "@tarva/runtime",
+  "name": "@seroni/runtime",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -20,14 +20,14 @@
     }
   },
   "dependencies": {
-    "@tarva/core": "workspace:*",
-    "@tarva/db": "workspace:*",
-    "@tarva/http": "workspace:*",
-    "@tarva/runtime-bun": "workspace:*",
-    "@tarva/runtime-node": "workspace:*"
+    "@seroni/core": "workspace:*",
+    "@seroni/db": "workspace:*",
+    "@seroni/http": "workspace:*",
+    "@seroni/runtime-bun": "workspace:*",
+    "@seroni/runtime-node": "workspace:*"
   },
   "devDependencies": {
-    "@tarva/schema": "workspace:*",
-    "@tarva/testing": "workspace:*"
+    "@seroni/schema": "workspace:*",
+    "@seroni/testing": "workspace:*"
   }
 }

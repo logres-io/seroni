@@ -1,4 +1,4 @@
-import { err, ok, type Result } from "@tarva/core";
+import { err, ok, type Result } from "@seroni/core";
 
 const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 

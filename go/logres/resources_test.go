@@ -6,10 +6,10 @@ import (
 	"strings"
 	"testing"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw"
-	"tarva.logres.io/go/logres"
-	"tarva.logres.io/go/mcp"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw"
+	"seroni.logres.io/go/logres"
+	"seroni.logres.io/go/mcp"
 )
 
 // The MCP endpoint as a protected resource (MCP contract section 4.4; the platform's MCP

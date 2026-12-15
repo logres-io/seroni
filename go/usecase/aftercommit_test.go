@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/usecase"
-	"tarva.logres.io/go/usecase/usecasetest"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/usecase"
+	"seroni.logres.io/go/usecase/usecasetest"
 )
 
 // usecase.AfterCommit (write-path contract section 7, amendment 2026-12-04): a step that writes

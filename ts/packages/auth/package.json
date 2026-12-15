@@ -1,5 +1,5 @@
 {
-  "name": "@tarva/auth",
+  "name": "@seroni/auth",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -10,15 +10,15 @@
     }
   },
   "dependencies": {
-    "@tarva/core": "workspace:*",
-    "@tarva/db": "workspace:*",
-    "@tarva/redis": "workspace:*",
-    "@tarva/http": "workspace:*",
-    "@tarva/httpclient": "workspace:*",
-    "@tarva/ratelimit": "workspace:*"
+    "@seroni/core": "workspace:*",
+    "@seroni/db": "workspace:*",
+    "@seroni/redis": "workspace:*",
+    "@seroni/http": "workspace:*",
+    "@seroni/httpclient": "workspace:*",
+    "@seroni/ratelimit": "workspace:*"
   },
   "devDependencies": {
-    "@tarva/runtime": "workspace:*",
-    "@tarva/testing": "workspace:*"
+    "@seroni/runtime": "workspace:*",
+    "@seroni/testing": "workspace:*"
   }
 }

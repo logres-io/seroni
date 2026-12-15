@@ -13,7 +13,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"tarva.logres.io/go/trace"
+	"seroni.logres.io/go/trace"
 )
 
 // The export queue and the OTLP exporter (tracing contract section 8).

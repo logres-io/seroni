@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { useDirtyForm } from "@tarva/ui";
+import { useDirtyForm } from "@seroni/ui";
 import { CalendarDate } from "@internationalized/date";
 import UButton from "@nuxt/ui/components/Button.vue";
 import UCheckbox from "@nuxt/ui/components/Checkbox.vue";

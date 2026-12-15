@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/logres"
-	"tarva.logres.io/go/metering"
-	"tarva.logres.io/go/trace"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/logres"
+	"seroni.logres.io/go/metering"
+	"seroni.logres.io/go/trace"
 )
 
 // logres.Metering (metering contract sections 2 and 5; the platform's metering

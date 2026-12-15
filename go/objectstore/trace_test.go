@@ -8,9 +8,9 @@ import (
 	"sync"
 	"testing"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/objectstore"
-	"tarva.logres.io/go/trace"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/objectstore"
+	"seroni.logres.io/go/trace"
 )
 
 type spanSink struct {

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"tarva.logres.io/go/internal/conformance"
+	"seroni.logres.io/go/internal/conformance"
 )
 
 // The measure packages are value types: they import the standard library, each other and, for their
@@ -14,7 +14,7 @@ import (
 // section 6).
 func TestMeasurePackagesHaveLeafDependencies(t *testing.T) {
 	t.Parallel()
-	const prefix = "tarva.logres.io/go"
+	const prefix = "seroni.logres.io/go"
 	allowed := map[string]bool{
 		prefix + "/decimal": true, prefix + "/money": true, prefix + "/units": true,
 		prefix + "/httpfw/openapi": true, prefix + "/httpfw/validate": true, prefix + "/internal/javafmt": true,

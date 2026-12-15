@@ -6,10 +6,10 @@ import (
 	"net/url"
 	"strings"
 
-	"tarva.logres.io/go/ui/ds"
-	"tarva.logres.io/go/ui/kit"
-	"tarva.logres.io/go/ui/look"
-	"tarva.logres.io/go/ui/views"
+	"seroni.logres.io/go/ui/ds"
+	"seroni.logres.io/go/ui/kit"
+	"seroni.logres.io/go/ui/look"
+	"seroni.logres.io/go/ui/views"
 )
 
 const (

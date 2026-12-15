@@ -7,7 +7,7 @@ import (
 	"regexp"
 	"time"
 
-	"tarva.logres.io/go/logres/fakeplatform"
+	"seroni.logres.io/go/logres/fakeplatform"
 )
 
 // The stand-in for the platform that the tests and the browser launcher point the application at (the

@@ -2,7 +2,7 @@
 // The record drawer of /orders/:id (useDrawerRoute: deep link, Back closes, the list's query kept).
 // Adding a line is an FwFormDialog on the generated zAddLineBody (unitPriceCents is an int64 and
 // stays a number); cancelling asks first (useConfirm) after the reason is typed.
-import { toServiceError, type ServiceError } from "@tarva/api-runtime";
+import { toServiceError, type ServiceError } from "@seroni/api-runtime";
 import {
   FwDetailField,
   FwDetailList,
@@ -15,7 +15,7 @@ import {
   useDrawerRoute,
   useFlash,
   usePermissions,
-} from "@tarva/ui";
+} from "@seroni/ui";
 import UButton from "@nuxt/ui/components/Button.vue";
 import UFormField from "@nuxt/ui/components/FormField.vue";
 import UInput from "@nuxt/ui/components/Input.vue";

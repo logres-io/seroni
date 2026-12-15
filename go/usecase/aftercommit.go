@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"log/slog"
 
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/fw"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/fw"
 )
 
 // afterCommitStep is a function run once the run's writes are committed.

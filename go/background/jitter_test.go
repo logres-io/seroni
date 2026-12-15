@@ -9,7 +9,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"tarva.logres.io/go/background"
+	"seroni.logres.io/go/background"
 )
 
 func TestJitterSpreadsTheWaitsAroundTheInterval(t *testing.T) {

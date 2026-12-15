@@ -9,8 +9,8 @@ import (
 	"time"
 	"unicode/utf16"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/internal/javafmt"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/internal/javafmt"
 )
 
 // loginLifetime is how long a login record lives (the platform's code lifetime).

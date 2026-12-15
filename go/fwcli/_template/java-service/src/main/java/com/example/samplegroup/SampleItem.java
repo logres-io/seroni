@@ -1,7 +1,7 @@
 package com.example.samplegroup;
 
-import io.logres.tarva.context.ClientId;
-import io.logres.tarva.usecase.Aggregate;
+import io.logres.seroni.context.ClientId;
+import io.logres.seroni.usecase.Aggregate;
 import java.time.Instant;
 
 /**

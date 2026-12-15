@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"tarva.logres.io/go/trace"
+	"seroni.logres.io/go/trace"
 )
 
 // OperationCall is the request of one in-process call of a typed operation ([CallOperation]).

@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"tarva.logres.io/go/config"
+	"seroni.logres.io/go/config"
 )
 
 // yamlString loads one string setting "k" from application.yaml text and returns its value.

@@ -9,11 +9,11 @@ import (
 	"strings"
 	"sync"
 
-	"tarva.logres.io/go/config"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw/spa"
-	"tarva.logres.io/go/metrics"
-	"tarva.logres.io/go/trace"
+	"seroni.logres.io/go/config"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw/spa"
+	"seroni.logres.io/go/metrics"
+	"seroni.logres.io/go/trace"
 )
 
 // HandlerFunc is the one handler shape: write the response to w and return nil, or return an error

@@ -5,7 +5,7 @@ import {
   type Result,
   type ServiceError,
   type StartupProblem,
-} from "@tarva/core";
+} from "@seroni/core";
 import type { HttpMethod, Route } from "./types.ts";
 
 export type SegmentKind = "static" | "param" | "wildcard";
@@ -93,7 +93,7 @@ function hexVal(code: number): number {
 }
 
 /**
- * Per-segment percent-decoding matching Tarva's Percent.java byte-for-byte.
+ * Per-segment percent-decoding matching Seroni's Percent.java byte-for-byte.
  */
 export function decodePercentSegment(raw: string): Result<string, ServiceError> {
   if (!raw.includes("%")) return ok(raw);

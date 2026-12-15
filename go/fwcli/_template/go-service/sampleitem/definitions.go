@@ -1,6 +1,6 @@
 package sampleitem
 
-import "tarva.logres.io/go/logres"
+import "seroni.logres.io/go/logres"
 
 // DefineFor declares what the platform is told about sample items, in code: the event types the
 // use cases write, so the platform accepts them and another service can subscribe. `sync` sends

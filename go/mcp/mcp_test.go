@@ -8,12 +8,12 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw"
-	"tarva.logres.io/go/mcp"
-	"tarva.logres.io/go/metrics"
-	"tarva.logres.io/go/ratelimit"
-	"tarva.logres.io/go/trace"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw"
+	"seroni.logres.io/go/mcp"
+	"seroni.logres.io/go/metrics"
+	"seroni.logres.io/go/ratelimit"
+	"seroni.logres.io/go/trace"
 )
 
 // ---- listing ---------------------------------------------------------------------------------------

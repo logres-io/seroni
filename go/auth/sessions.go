@@ -4,8 +4,8 @@ import (
 	"net/http"
 	"time"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw"
 )
 
 // Sessions is the browser session of a request (contract section 7.1, step 3), provided by the

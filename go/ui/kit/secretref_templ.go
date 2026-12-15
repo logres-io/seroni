@@ -12,7 +12,7 @@ import templruntime "github.com/a-h/templ/runtime"
 import (
 	"strings"
 
-	"tarva.logres.io/go/ui/i18n"
+	"seroni.logres.io/go/ui/i18n"
 )
 
 // SecretRefPattern is the HTML pattern of a secret reference: a lowercase,

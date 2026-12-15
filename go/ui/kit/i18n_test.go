@@ -15,7 +15,7 @@ import (
 
 	"github.com/a-h/templ"
 
-	"tarva.logres.io/go/ui/i18n"
+	"seroni.logres.io/go/ui/i18n"
 )
 
 // The kit's user-visible text is the catalog's (docs/contracts/i18n.md sections 4 and 6): every

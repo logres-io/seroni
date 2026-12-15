@@ -7,8 +7,8 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
-	"tarva.logres.io/go/auth"
-	"tarva.logres.io/go/redisfw"
+	"seroni.logres.io/go/auth"
+	"seroni.logres.io/go/redisfw"
 )
 
 // ReplayPrefix is the key prefix of the field-worker proof replay cache: fw:dpop:{jkt}:{jti}.

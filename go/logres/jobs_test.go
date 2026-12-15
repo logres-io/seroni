@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/fwtest"
-	"tarva.logres.io/go/locks"
-	"tarva.logres.io/go/logres"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/fwtest"
+	"seroni.logres.io/go/locks"
+	"seroni.logres.io/go/logres"
 )
 
 const jobCode = "nightly-export"

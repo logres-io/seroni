@@ -17,16 +17,16 @@ import (
 
 	"github.com/a-h/templ"
 
-	"tarva.logres.io/go/admin"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw"
-	"tarva.logres.io/go/httpfw/openapi"
-	"tarva.logres.io/go/httpfw/validate"
-	"tarva.logres.io/go/ui/fwui"
-	"tarva.logres.io/go/ui/fwui/adminui"
-	"tarva.logres.io/go/ui/i18n"
-	"tarva.logres.io/go/ui/kit"
-	"tarva.logres.io/go/ui/views"
+	"seroni.logres.io/go/admin"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw"
+	"seroni.logres.io/go/httpfw/openapi"
+	"seroni.logres.io/go/httpfw/validate"
+	"seroni.logres.io/go/ui/fwui"
+	"seroni.logres.io/go/ui/fwui/adminui"
+	"seroni.logres.io/go/ui/i18n"
+	"seroni.logres.io/go/ui/kit"
+	"seroni.logres.io/go/ui/views"
 )
 
 // ---- stand-in sections: the platform sections' operations, ids, paths and permissions, over canned wire --

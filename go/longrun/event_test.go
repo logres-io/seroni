@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/longrun"
-	"tarva.logres.io/go/longrun/longruntest"
+	"seroni.logres.io/go/longrun"
+	"seroni.logres.io/go/longrun/longruntest"
 )
 
 // ---- the event of a run that ended ---------------------------------------------------------------

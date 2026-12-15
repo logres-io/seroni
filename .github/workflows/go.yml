@@ -12,9 +12,9 @@ name: go
 on:
   push:
     branches: [main]
-    paths: ["go/**", "conformance/**", "ui-kit/**", "tarva-ui/src/main/resources/fw-ui/**", "skills/**", ".github/workflows/go.yml"]
+    paths: ["go/**", "conformance/**", "ui-kit/**", "seroni-ui/src/main/resources/fw-ui/**", "skills/**", ".github/workflows/go.yml"]
   pull_request:
-    paths: ["go/**", "conformance/**", "ui-kit/**", "tarva-ui/src/main/resources/fw-ui/**", "skills/**", ".github/workflows/go.yml"]
+    paths: ["go/**", "conformance/**", "ui-kit/**", "seroni-ui/src/main/resources/fw-ui/**", "skills/**", ".github/workflows/go.yml"]
 
 permissions:
   contents: read

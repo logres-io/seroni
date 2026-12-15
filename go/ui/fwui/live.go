@@ -7,10 +7,10 @@ import (
 	"net/http"
 	"time"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw"
-	"tarva.logres.io/go/push"
-	"tarva.logres.io/go/ui/views"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw"
+	"seroni.logres.io/go/push"
+	"seroni.logres.io/go/ui/views"
 )
 
 // Default timings for [Live].

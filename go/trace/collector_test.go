@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/trace"
+	"seroni.logres.io/go/trace"
 )
 
 // TestExportToARealCollector sends one small trace to the OTLP endpoint named by

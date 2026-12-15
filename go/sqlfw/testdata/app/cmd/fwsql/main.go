@@ -7,8 +7,8 @@ import (
 	"context"
 	"os"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/sqlfw"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/sqlfw"
 )
 
 func main() {

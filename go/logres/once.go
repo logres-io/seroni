@@ -9,9 +9,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/internal/dbtx"
-	"tarva.logres.io/go/locks"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/internal/dbtx"
+	"seroni.logres.io/go/locks"
 )
 
 var handlerNameRe = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,200}$`)

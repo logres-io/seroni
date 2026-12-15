@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import UButton from "@nuxt/ui/components/Button.vue";
 import UPageHeader from "@nuxt/ui/components/PageHeader.vue";
-import { useSession } from "@tarva/ui";
+import { useSession } from "@seroni/ui";
 
 const session = useSession();
 </script>

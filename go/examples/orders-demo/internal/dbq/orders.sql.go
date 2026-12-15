@@ -8,7 +8,7 @@ package dbq
 import (
 	"context"
 
-	"tarva.logres.io/go/examples/orders-demo/domain"
+	"seroni.logres.io/go/examples/orders-demo/domain"
 )
 
 const deleteLines = `-- name: DeleteLines :exec

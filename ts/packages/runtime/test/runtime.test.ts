@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { compileApp, json, route } from "@tarva/http";
-import { RUNTIME_NAME, createServerAdapter } from "@tarva/runtime";
-import { nodeServer } from "@tarva/runtime-node";
-import { Obj, Str } from "@tarva/schema";
+import { compileApp, json, route } from "@seroni/http";
+import { RUNTIME_NAME, createServerAdapter } from "@seroni/runtime";
+import { nodeServer } from "@seroni/runtime-node";
+import { Obj, Str } from "@seroni/schema";
 
-describe(`@tarva/runtime dual-runtime HTTP adapter (${RUNTIME_NAME})`, () => {
+describe(`@seroni/runtime dual-runtime HTTP adapter (${RUNTIME_NAME})`, () => {
   it("resolves active runtime via conditional exports", () => {
     const isBun = typeof (globalThis as { Bun?: unknown }).Bun !== "undefined";
     assert.equal(RUNTIME_NAME, isBun ? "bun" : "node");
@@ -51,10 +51,10 @@ describe(`@tarva/runtime dual-runtime HTTP adapter (${RUNTIME_NAME})`, () => {
       const r2 = await fetch(`${server.url}/echo`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ msg: "hello-tarva" }),
+        body: JSON.stringify({ msg: "hello-seroni" }),
       });
       assert.equal(r2.status, 200);
-      assert.deepEqual(await r2.json(), { echoed: "hello-tarva" });
+      assert.deepEqual(await r2.json(), { echoed: "hello-seroni" });
 
       // Oversized body -> 413
       const r3 = await fetch(`${server.url}/echo`, {

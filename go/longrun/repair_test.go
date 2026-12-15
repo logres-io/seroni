@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/locks"
-	"tarva.logres.io/go/longrun"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/locks"
+	"seroni.logres.io/go/longrun"
 )
 
 // ---- the repair loop --------------------------------------------------------------------------------

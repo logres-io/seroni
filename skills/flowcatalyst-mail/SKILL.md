@@ -1,6 +1,6 @@
 ---
 name: flowcatalyst-mail
-description: Use when an application built on the FlowCatalyst framework must send an e-mail (a notification, an invoice notice, a sign-in code) or react to whether one was delivered, bounced or dropped (Go `mail`, Java `tarva-data` `Mails`, Rust `tarva-mail` `Mails`). Covers declaring message types, building a message and sending it from a use case or a receiver, platform delivery vs standalone `mail.driver=smtp` via the PostgreSQL outbox worker, outcomes on a named dispatch endpoint, the log driver, tests with mailtest, and safety rules (no third-party provider SDKs, no attachments, no signed URLs in bodies, no recipient PII in logs).
+description: Use when an application built on the FlowCatalyst framework must send an e-mail (a notification, an invoice notice, a sign-in code) or react to whether one was delivered, bounced or dropped (Go `mail`, Java `seroni-data` `Mails`, Rust `seroni-mail` `Mails`). Covers declaring message types, building a message and sending it from a use case or a receiver, platform delivery vs standalone `mail.driver=smtp` via the PostgreSQL outbox worker, outcomes on a named dispatch endpoint, the log driver, tests with mailtest, and safety rules (no third-party provider SDKs, no attachments, no signed URLs in bodies, no recipient PII in logs).
 ---
 
 # Sending mail
@@ -13,7 +13,7 @@ delivery modes share that exact same outbox write path:
   the `MAIL` outbox row, enforces limits, repeat/loop protection, suppression lists and pausing, and
   returns delivery outcomes (`sent`, `delivered`, `bounced`, `complained`, `dropped`) as events.
 - **`mail.driver=smtp`** (standalone mode, `docs/contracts/standalone.md` §4): the framework's
-  built-in PostgreSQL outbox worker (`go/outbox`, Java `OutboxWorker`, Rust `tarva_usecase::OutboxWorker`)
+  built-in PostgreSQL outbox worker (`go/outbox`, Java `OutboxWorker`, Rust `seroni_usecase::OutboxWorker`)
   claims the `MAIL` row and delivers it directly over SMTP (`mail.smtp.host`, `mail.smtp.port`,
   `mail.smtp.from`, `mail.smtp.tls`, optional `mail.smtp.username`/`mail.smtp.password`).
 - **`mail.driver=log`** (default in `local`/`test`, refused elsewhere): writes nothing and logs each
@@ -30,17 +30,17 @@ standalone deployments without the platform use `smtp`.
    application's code on the platform, and a name and description for the operator's pages.
 3. Choose the repeat window (0 to 24 hours, default 10 minutes): the platform drops a mail whose
    recipient, subject and bodies were sent within it. `0` for a sign-in code.
-4. Render the bodies in the application, in the recipient's language: templ, JTE or `tarva-ui` with
+4. Render the bodies in the application, in the recipient's language: templ, JTE or `seroni-ui` with
    the i18n catalogs for the HTML, a plain function for the text.
 
-| Part | Go | Java | Rust (`tarva-mail`) |
+| Part | Go | Java | Rust (`seroni-mail`) |
 |---|---|---|---|
 | Type | `mail.NewType(code, name, desc, mail.RepeatWindow(d))` | `MailType.of(code, name, desc).withRepeatWindow(d)` | `MailType::new(code, name, desc)` with repeat window |
 | Declaration and build | `mail.Declare(app, types...)`; `declared.Build(ctx, b, outbox, db)` | `Mails.declare(app, types, PlatformMail.sync())`; `Mails.build(...)` | `app.module(MailModule::new(types))`; `declared.build(boot, opts)` |
 | Sync of types | `logres.WithMail(declared)` | `PlatformMail.sync()` passed to `Mails.declare` | `Mails::mail_type_definitions` + `mail_type_sync_path` |
 | Message | `mail.New(type, mail.To(...), ...)` | `Mail.builder(type).to(...)...build()` | `Mail::builder(mail_type).to(...)...build()` |
 | In a use case | `mails.Mail(cx, m)` in the plan | `plan.andStep(mails.mail(cx, m))` | `plan.and_step(mails.mail(cx, m)?)` |
-| Outcomes | `logres.OnMailOutcomes(fc, logres.MailOutcomesEndpoint, h)` | `MailOutcomes.declare(...)` and `fc.serveMailOutcomes(...)` | `tarva_logres::on_mail_outcomes(&receivers, MAIL_OUTCOMES_ENDPOINT, h)` |
+| Outcomes | `logres.OnMailOutcomes(fc, logres.MailOutcomesEndpoint, h)` | `MailOutcomes.declare(...)` and `fc.serveMailOutcomes(...)` | `seroni_logres::on_mail_outcomes(&receivers, MAIL_OUTCOMES_ENDPOINT, h)` |
 | Standalone SMTP | `worker.ServeMail(mails)` (`mail.driver=smtp`) | `worker.serveMail(mails)` (`mail.driver=smtp`) | `mails.serve_with_outbox(&worker)` (`mail.driver=smtp`) |
 | Refused message | `*mail.InvalidMessageError` | `InvalidMessageException`, `reason()` | `InvalidMessageError` (`InvalidMessageReason`) |
 | Test kit | `mailtest.Written(ctx, db)`; `fakeplatform.MailOutcomeJob` | `WrittenMail.read(ds)`; `ReceiverTesting.Delivery.ofMailOutcome` | `testing::written_mail(db.pool())`; `testing::mail_outcome_delivery` |
@@ -140,7 +140,7 @@ The outcomes are `MailSent`, `MailDelivered`, `MailBounced` (`Permanent`), `Mail
   reference and client. Do not add a recording driver: with `log` nothing is written to read.
 - A test shows that a rejected command or a failed run writes no `MAIL` row.
 - An outcome handler is tested with an outcome job delivered to its endpoint (Go
-  `fakeplatform.DeliverTo`, Java `ReceiverTesting.deliver`, Rust `tarva_logres::deliver_to`);
+  `fakeplatform.DeliverTo`, Java `ReceiverTesting.deliver`, Rust `seroni_logres::deliver_to`);
   the same job twice has one effect.
 - The type is declared, and the sync is wired (`logres.WithMail`, `PlatformMail.sync()`,
   `Mails::mail_type_definitions`).

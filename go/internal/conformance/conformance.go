@@ -23,7 +23,7 @@ import (
 )
 
 // modulePath is the core module's path; Dir looks for its go.mod.
-const modulePath = "tarva.logres.io/go"
+const modulePath = "seroni.logres.io/go"
 
 // Dir returns the absolute path of the repository's conformance/ directory: the sibling of the
 // core module's directory (go/). It fails the test when it cannot be found.

@@ -16,10 +16,10 @@ import (
 	"strings"
 	"time"
 
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/internal/jobrows"
-	"tarva.logres.io/go/longrun"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/internal/jobrows"
+	"seroni.logres.io/go/longrun"
 )
 
 // ServicePrincipal is the principal the deliveries run as: the stand-in for the application's

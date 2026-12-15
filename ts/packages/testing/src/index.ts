@@ -10,10 +10,10 @@ import {
   type Clock,
   type Instant,
   type RandomBitsSource,
-} from "@tarva/core";
-import { createDbHandle, type Db, type SqlClient } from "@tarva/db";
-import { createRedisClient, type RedisClient } from "@tarva/redis";
-import { createSqlClient } from "@tarva/runtime";
+} from "@seroni/core";
+import { createDbHandle, type Db, type SqlClient } from "@seroni/db";
+import { createRedisClient, type RedisClient } from "@seroni/redis";
+import { createSqlClient } from "@seroni/runtime";
 
 /**
  * Controllable wall + monotonic clock for deterministic tests.
@@ -127,11 +127,11 @@ export async function startEphemeralPostgres(): Promise<EphemeralContainer> {
     "-d",
     "--rm",
     "-e",
-    "POSTGRES_USER=tarva",
+    "POSTGRES_USER=seroni",
     "-e",
-    "POSTGRES_PASSWORD=tarva_test_pw",
+    "POSTGRES_PASSWORD=seroni_test_pw",
     "-e",
-    "POSTGRES_DB=tarva_admin",
+    "POSTGRES_DB=seroni_admin",
     "-p",
     "127.0.0.1:0:5432",
     "postgres:18-alpine",
@@ -142,7 +142,7 @@ export async function startEphemeralPostgres(): Promise<EphemeralContainer> {
     execFileSync("docker", ["rm", "-f", containerId], { stdio: "ignore" });
     throw new Error(`Invalid ephemeral Postgres port: ${portLine}`);
   }
-  const url = `postgresql://tarva:tarva_test_pw@127.0.0.1:${port}/tarva_admin`;
+  const url = `postgresql://seroni:seroni_test_pw@127.0.0.1:${port}/seroni_admin`;
 
   // Wait for Postgres to accept connections
   const deadline = Date.now() + 30_000;
@@ -288,7 +288,7 @@ export async function createIsolatedDatabase(
   sqlFactory: (opts: { url: string; maxConnections?: number }) => Promise<SqlClient> = createSqlClient,
 ): Promise<IsolatedDatabase> {
   assertNotForbiddenPort(adminUrl);
-  const dbName = `tarva_t_${randomBytes(6).toString("hex")}`;
+  const dbName = `seroni_t_${randomBytes(6).toString("hex")}`;
   const adminClient = await sqlFactory({ url: adminUrl, maxConnections: 1 });
   const created = await adminClient.execSimple(`CREATE DATABASE "${dbName}"`);
   await adminClient.close();

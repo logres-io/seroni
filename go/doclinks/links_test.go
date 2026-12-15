@@ -16,13 +16,13 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/doclinks"
-	"tarva.logres.io/go/doclinks/doclinkstest"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/mail"
-	"tarva.logres.io/go/mail/mailtest"
-	"tarva.logres.io/go/usecase"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/doclinks"
+	"seroni.logres.io/go/doclinks/doclinkstest"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/mail"
+	"seroni.logres.io/go/mail/mailtest"
+	"seroni.logres.io/go/usecase"
 )
 
 const invoiceKey = "clients/acme/invoices/inv-1.pdf"

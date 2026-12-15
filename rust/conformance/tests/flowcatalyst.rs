@@ -23,23 +23,23 @@ use bytes::Bytes;
 use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
 use jiff::Timestamp;
 use serde_json::{Value, json as json_val};
-use tarva_admin::{AdminRegistry, AdminRuntime};
-use tarva_conformance::json;
-use tarva_core::health::Health;
-use tarva_core::{
+use seroni_admin::{AdminRegistry, AdminRuntime};
+use seroni_conformance::json;
+use seroni_core::health::Health;
+use seroni_core::{
     ApplicationCode, BoxFuture, ClientId, Context, FixedClock, Permission, PrincipalId, Secret,
 };
-use tarva_http::{DispatcherConfig, HttpError, Request, Router, TestClient};
-use tarva_locks::{
+use seroni_http::{DispatcherConfig, HttpError, Request, Router, TestClient};
+use seroni_locks::{
     LeaseLength, Lock, LockKey, LockName, LockStore, LockStoreError, MemoryLockStore,
 };
-use tarva_logres::{
+use seroni_logres::{
     Delivery, DispatchResult, Firing, JobOptions, JobResult, JobTargetConfig, PlatformClient,
     PlatformConfig, ReceiverConfig, Receivers, ScheduledJobDef, SignatureGate, TestDelivery,
     deliver_to, hmac_hex, register_activity_section, register_catalog_sections,
     register_users_section, resolve_job_targets,
 };
-use tarva_usecase::DispatchJob;
+use seroni_usecase::DispatchJob;
 use tokio::net::TcpListener;
 use tokio::sync::Notify;
 use tokio::time::{Instant, sleep, timeout};
@@ -201,7 +201,7 @@ async fn receiver_context_conformance() {
             && is_service
             && principal_opt.is_some();
 
-        let principal_provider: tarva_logres::ServicePrincipalProvider = Arc::new(move || {
+        let principal_provider: seroni_logres::ServicePrincipalProvider = Arc::new(move || {
             let p = principal_opt.clone();
             Box::pin(async move {
                 if token_ok {
@@ -587,7 +587,7 @@ async fn receiver_scheduled_jobs_conformance() {
         let fl = Arc::clone(&failures_left);
         let comps = Arc::clone(&completions);
         let cn = Arc::clone(&comp_notify);
-        let reporter: tarva_logres::CompletionReporter = Arc::new(move |id, st, res| {
+        let reporter: seroni_logres::CompletionReporter = Arc::new(move |id, st, res| {
             let fl = Arc::clone(&fl);
             let comps = Arc::clone(&comps);
             let cn = Arc::clone(&cn);

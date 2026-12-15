@@ -14,8 +14,8 @@ import (
 	"sync"
 	"unicode/utf8"
 
-	"tarva.logres.io/go/config"
-	"tarva.logres.io/go/fw"
+	"seroni.logres.io/go/config"
+	"seroni.logres.io/go/fw"
 )
 
 var fileClientPattern = regexp.MustCompile(`^[A-Za-z0-9_-][A-Za-z0-9._-]*$`)

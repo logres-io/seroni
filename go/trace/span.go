@@ -10,7 +10,7 @@ import (
 	"net/url"
 	"os"
 
-	"tarva.logres.io/go/errlog"
+	"seroni.logres.io/go/errlog"
 )
 
 // Span is one timed piece of work. Its methods are safe for concurrent use and do nothing on a

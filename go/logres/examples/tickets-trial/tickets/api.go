@@ -5,14 +5,14 @@ import (
 	"net/http"
 	"time"
 
-	"tarva.logres.io/go/clientsettings"
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw"
-	"tarva.logres.io/go/httpfw/validate"
-	"tarva.logres.io/go/id"
-	"tarva.logres.io/go/logres/examples/tickets-trial/domain"
-	"tarva.logres.io/go/ratelimit"
+	"seroni.logres.io/go/clientsettings"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw"
+	"seroni.logres.io/go/httpfw/validate"
+	"seroni.logres.io/go/id"
+	"seroni.logres.io/go/logres/examples/tickets-trial/domain"
+	"seroni.logres.io/go/ratelimit"
 )
 
 // ---- wire types ------------------------------------------------------------------------------

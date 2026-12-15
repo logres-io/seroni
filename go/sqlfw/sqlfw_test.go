@@ -16,10 +16,10 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/fwtest"
-	"tarva.logres.io/go/sqlfw"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/fwtest"
+	"seroni.logres.io/go/sqlfw"
 )
 
 const fixture = "testdata/app"
@@ -448,7 +448,7 @@ func TestTheFwsqlCommandBuildsWithoutTheGeneratedCode(t *testing.T) {
 	}
 	tmp := t.TempDir()
 	usesDB := filepath.Join(tmp, "uses_db.go")
-	if err := os.WriteFile(usesDB, []byte("package app\n\nimport _ \"tarva.logres.io/go/sqlfw/testdata/app/db\"\n"), 0o644); err != nil {
+	if err := os.WriteFile(usesDB, []byte("package app\n\nimport _ \"seroni.logres.io/go/sqlfw/testdata/app/db\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	replace := map[string]string{filepath.Join(abs, "uses_db.go"): usesDB}

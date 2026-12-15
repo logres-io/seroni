@@ -1,5 +1,5 @@
-import { err, ok, systemClock, type Clock, type Result } from "@tarva/core";
-import type { RedisClient } from "@tarva/redis";
+import { err, ok, systemClock, type Clock, type Result } from "@seroni/core";
+import type { RedisClient } from "@seroni/redis";
 import {
   gcraStep,
   isValidLimiterName,

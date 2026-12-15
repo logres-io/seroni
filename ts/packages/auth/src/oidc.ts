@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
-import { err, ok, systemClock, type Clock, type Result } from "@tarva/core";
-import type { ServiceClient } from "@tarva/httpclient";
+import { err, ok, systemClock, type Clock, type Result } from "@seroni/core";
+import type { ServiceClient } from "@seroni/httpclient";
 import { encodeBase64Url } from "./base64url.ts";
 
 export interface OidcDiscoveryDocument {

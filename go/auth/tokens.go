@@ -7,7 +7,7 @@ import (
 	"slices"
 	"time"
 
-	"tarva.logres.io/go/fw"
+	"seroni.logres.io/go/fw"
 )
 
 // AccessToken is a verified platform access token.

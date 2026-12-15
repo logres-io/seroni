@@ -6,10 +6,10 @@ import (
 	"sync"
 	"time"
 
-	"tarva.logres.io/go/auth"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw"
-	"tarva.logres.io/go/push"
+	"seroni.logres.io/go/auth"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw"
+	"seroni.logres.io/go/push"
 )
 
 // Field-worker support of the FlowCatalyst module (sessions-and-login contract sections 15.6 and

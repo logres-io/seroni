@@ -6,7 +6,7 @@ import {
   randomBytes,
   timingSafeEqual,
 } from "node:crypto";
-import { err, ok, type Instant, type Result } from "@tarva/core";
+import { err, ok, type Instant, type Result } from "@seroni/core";
 import { decodeBase64UrlCanonical, encodeBase64Url } from "./base64url.ts";
 
 const KID_RE = /^[A-Za-z0-9_-]{1,32}$/;
@@ -22,7 +22,7 @@ export interface CookieKeyEntry {
 }
 
 /**
- * AES-256-GCM cookie key ring compatible with Tarva Java and Go `CookieKeys`
+ * AES-256-GCM cookie key ring compatible with Seroni Java and Go `CookieKeys`
  * (`conformance/auth/issued-before.json` and `conformance/auth/spelling.json`).
  *
  * Format: `"v1.<kid>.<canonical-base64url(iv12 || ciphertext || tag16)>"`

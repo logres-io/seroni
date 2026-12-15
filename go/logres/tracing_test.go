@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/logres"
-	"tarva.logres.io/go/logres/fakeplatform"
-	"tarva.logres.io/go/trace"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/logres"
+	"seroni.logres.io/go/logres/fakeplatform"
+	"seroni.logres.io/go/trace"
 )
 
 // A delivery is a CONSUMER span inside its request's span, and continues the producer's trace

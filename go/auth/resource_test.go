@@ -8,8 +8,8 @@ import (
 	"sync"
 	"testing"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw"
 )
 
 // the resource the test's route serves, as the MCP endpoint does (MCP contract section 4.4)

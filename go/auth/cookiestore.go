@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"time"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/internal/javafmt"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/internal/javafmt"
 )
 
 // maxCookieValueLength is the length above which a sealed record does not fit in a cookie with

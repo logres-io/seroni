@@ -11,7 +11,7 @@
 //
 // An edit page loads its record first: `loading` shows that instead of the form, and the form's
 // starting values are the state as it is when `loading` turns false; `error` says why it could not.
-import type { ServiceError } from "@tarva/api-runtime";
+import type { ServiceError } from "@seroni/api-runtime";
 import UButton from "@nuxt/ui/components/Button.vue";
 import UForm from "@nuxt/ui/components/Form.vue";
 import UPageHeader from "@nuxt/ui/components/PageHeader.vue";

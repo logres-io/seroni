@@ -7,9 +7,9 @@ import {
   type Clock,
   type HealthCheckFn,
   type Result,
-} from "@tarva/core";
-import type { Db } from "@tarva/db";
-import type { ServiceClient } from "@tarva/httpclient";
+} from "@seroni/core";
+import type { Db } from "@seroni/db";
+import type { ServiceClient } from "@seroni/httpclient";
 import type { ScheduledJobCompletionReporter } from "./receivers.ts";
 
 // ---------------------------------------------------------------------------

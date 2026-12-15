@@ -3,8 +3,8 @@ package mail
 import (
 	"encoding/json/jsontext"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/internal/javafmt"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/internal/javafmt"
 )
 
 // Item returns the batch item a MAIL row carries for m with the id id, written for cx's client

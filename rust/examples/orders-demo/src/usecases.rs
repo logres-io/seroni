@@ -4,9 +4,9 @@
 
 use std::time::Duration;
 
-use tarva_core::{Context, Ids};
-use tarva_db::Db;
-use tarva_usecase::{
+use seroni_core::{Context, Ids};
+use seroni_db::Db;
+use seroni_usecase::{
     AuditData, Authorized, ConflictPolicy, ErrorCode, Events, Fresh, Grant, Plan, Repository,
     UseCase, UseCaseError, UseCaseName, Valid,
 };

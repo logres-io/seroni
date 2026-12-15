@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"tarva.logres.io/go/ui/theme"
+	"seroni.logres.io/go/ui/theme"
 )
 
 // repo is the repository root, from this package's directory.

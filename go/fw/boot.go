@@ -10,10 +10,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"tarva.logres.io/go/background"
-	"tarva.logres.io/go/config"
-	"tarva.logres.io/go/metrics"
-	"tarva.logres.io/go/trace"
+	"seroni.logres.io/go/background"
+	"seroni.logres.io/go/config"
+	"seroni.logres.io/go/metrics"
+	"seroni.logres.io/go/trace"
 )
 
 // Boot is what the application's build function receives: the configured values, the clock,

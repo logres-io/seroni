@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 
-	"tarva.logres.io/go/errlog"
+	"seroni.logres.io/go/errlog"
 )
 
 // ClientResult is what happened for one client in [EachClient]: the task's value when Err is nil,

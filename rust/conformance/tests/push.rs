@@ -1,4 +1,4 @@
-//! Shared conformance vectors for `tarva-push` (`conformance/push/*.json`).
+//! Shared conformance vectors for `seroni-push` (`conformance/push/*.json`).
 #![expect(
     clippy::unwrap_used,
     clippy::panic,
@@ -15,20 +15,20 @@ use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json as json_val};
-use sqlx::{query, query_scalar};
-use tarva_conformance::json;
-use tarva_core::{
+use seroni_conformance::json;
+use seroni_core::{
     ClientId, Clock, Context, FixedClock, ManualClock, MigrationSet, Permission, PrincipalId,
     ServiceError,
 };
-use tarva_db::{Db, PgTimestamptz, migrations};
-use tarva_partitions::{PartitionManager, PassTrigger, migration_set as partitions_migration_set};
-use tarva_push::{
+use seroni_db::{Db, PgTimestamptz, migrations};
+use seroni_partitions::{PartitionManager, PassTrigger, migration_set as partitions_migration_set};
+use seroni_push::{
     Credentials, Granter, HEARTBEAT_BYTES, MemoryPushLog, PUSH_MODULE_ID, PostgresPushLog,
     PushEntry, PushLog, ReplayOutcome, STREAM_START_BYTES, TicketKeys, TopicRule, encode_push_data,
     format_auth_expired_event, format_push_event, format_reset_event, format_subscribed_event,
     log_table, migration_set, replay_for, validate_topic, validate_type,
 };
+use sqlx::{query, query_scalar};
 
 fn as_str_list(v: &Value) -> Vec<String> {
     v.as_array()

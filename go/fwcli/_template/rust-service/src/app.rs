@@ -10,27 +10,27 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use jiff::Timestamp;
-use tarva_admin::{AdminRegistry, AdminRuntime, AdminSection, register_config_section};
-use tarva_auth::openapi::{auth_security_schemes, get_auth_session_spec, logout_spec};
-use tarva_auth::{
+use seroni_admin::{AdminRegistry, AdminRuntime, AdminSection, register_config_section};
+use seroni_auth::openapi::{auth_security_schemes, get_auth_session_spec, logout_spec};
+use seroni_auth::{
     AuthConfig, AuthService, MemorySessionStore, PermissionMapper, PlatformJwks,
     PostgresSessionStore, Principal, SessionStore,
 };
-use tarva_core::config::{Optional, Present, SettingHandle};
-use tarva_core::{
+use seroni_core::config::{Optional, Present, SettingHandle};
+use seroni_core::{
     AppBuilder, AppName, ApplicationCode, Boot, DeclarationCommand, Declarations, Module, ModuleId,
     Problem, Secret, StartupError,
 };
-use tarva_db::{DatabaseDeclared, DatabaseModule, Databases, Db};
-use tarva_http::openapi::{OpenApiInfo, OpenApiInput, emit};
-use tarva_http::{Dispatcher, DispatcherConfig, Router};
-use tarva_logres::{
+use seroni_db::{DatabaseDeclared, DatabaseModule, Databases, Db};
+use seroni_http::openapi::{OpenApiInfo, OpenApiInput, emit};
+use seroni_http::{Dispatcher, DispatcherConfig, Router};
+use seroni_logres::{
     Catalog, CatalogConfig, Definitions, JobTargetConfig, PlatformClient, PlatformConfig,
     ReceiverConfig, Receivers, RoleDef, SignatureGate, SyncCommand,
 };
-use tarva_ui::kit::appshell::{AppShellProps, Brand, NavGroup, NavItem};
-use tarva_ui::{Assets, Views, ViewsConfig};
-use tarva_usecase::{DomainEvent, Events, OutboxModule, UseCases};
+use seroni_ui::kit::appshell::{AppShellProps, Brand, NavGroup, NavItem};
+use seroni_ui::{Assets, Views, ViewsConfig};
+use seroni_usecase::{DomainEvent, Events, OutboxModule, UseCases};
 use tokio::net::TcpListener;
 
 use crate::sample_items as domain;
@@ -46,8 +46,8 @@ pub const RECEIVERS_PATH: &str = "/fc";
 
 /// Configuration settings declared by this service.
 pub mod service_settings {
-    use tarva_core::Secret;
-    use tarva_core::config::{Key, Optional, Present, Setting};
+    use seroni_core::Secret;
+    use seroni_core::config::{Key, Optional, Present, Setting};
 
     use super::{APPLICATION_CODE, DEFAULT_PORT};
 
@@ -183,7 +183,7 @@ impl Module for ServiceConfigModule {
         d.claim_component("http");
         d.claim_component("auth");
         d.claim_component("flowcatalyst");
-        d.migrations(tarva_auth::migration_set());
+        d.migrations(seroni_auth::migration_set());
         d.declaration_command(OpenApiCommand);
         ServiceSettingsDeclared {
             http_port: d.setting(service_settings::HTTP_PORT),
@@ -377,7 +377,7 @@ pub fn build_views(plain_http_cookies: bool) -> Result<Arc<Views>, String> {
 /// Returns an error if OpenAPI validation or serialization fails.
 pub fn openapi_json() -> Result<String, String> {
     let app_code = ApplicationCode::try_from(APPLICATION_CODE).map_err(|e| e.to_string())?;
-    let health = Arc::new(tarva_core::health::Health::new(
+    let health = Arc::new(seroni_core::health::Health::new(
         Duration::from_secs(2),
         Vec::new(),
         Vec::new(),

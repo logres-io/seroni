@@ -12,12 +12,12 @@ use orders_demo::repository::summaries;
 use orders_demo::usecases::{AddLine, CancelOrder, PlaceOrder, Policies};
 use orders_demo::{OrdersApp, build, declare};
 use serde_json::Value;
+use seroni_core::config::Environment;
+use seroni_core::{AppBuilder, AppName, Boot, Built, ClientId, Context, PrincipalId, ServiceError};
+use seroni_db::migrations;
+use seroni_test::TestDatabase;
+use seroni_usecase::{ConflictPolicy, ErrorKind, UseCaseError};
 use sqlx::PgPool;
-use tarva_core::config::Environment;
-use tarva_core::{AppBuilder, AppName, Boot, Built, ClientId, Context, PrincipalId, ServiceError};
-use tarva_db::migrations;
-use tarva_test::TestDatabase;
-use tarva_usecase::{ConflictPolicy, ErrorKind, UseCaseError};
 
 struct Demo {
     app: OrdersApp,
@@ -63,7 +63,7 @@ async fn start_on(db: &TestDatabase, policies: Policies) -> Demo {
 }
 
 async fn start(policies: Policies) -> Demo {
-    let db = tarva_test::postgres()
+    let db = seroni_test::postgres()
         .await
         .unwrap()
         .fresh_database()
@@ -364,7 +364,7 @@ fn history_rows(file: &str) -> Vec<(String, i32, String, String)> {
 async fn runs_against_a_database_first_migrated_by_the_java_demo() {
     // The database the Java demo leaves: its runner's history table and rows (from the vectors the
     // Java tests write), the same files applied.
-    let db = tarva_test::postgres()
+    let db = seroni_test::postgres()
         .await
         .unwrap()
         .fresh_database()
@@ -377,7 +377,7 @@ async fn runs_against_a_database_first_migrated_by_the_java_demo() {
         .unwrap();
     let mut java_rows = Vec::new();
     for (set, file) in [
-        (tarva_usecase::migration_set(), "migrations/outbox.json"),
+        (seroni_usecase::migration_set(), "migrations/outbox.json"),
         (orders_demo::migration_set(), "migrations/orders.json"),
     ] {
         let rows = history_rows(file);

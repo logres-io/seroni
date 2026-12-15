@@ -1,6 +1,6 @@
 package sampleitem
 
-import "tarva.logres.io/go/fw"
+import "seroni.logres.io/go/fw"
 
 // The permissions, in the platform's form {application}:{context}:{aggregate}:{action}. Every
 // operation and page names the one it needs, the use cases check it again (a use case also runs

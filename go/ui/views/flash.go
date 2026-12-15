@@ -8,9 +8,9 @@ import (
 	"regexp"
 	"strconv"
 
-	"tarva.logres.io/go/ui/ds"
-	"tarva.logres.io/go/ui/i18n"
-	"tarva.logres.io/go/ui/look"
+	"seroni.logres.io/go/ui/ds"
+	"seroni.logres.io/go/ui/i18n"
+	"seroni.logres.io/go/ui/look"
 )
 
 // FlashCookie is the cookie that carries a flash message across a redirect (contract section 9).

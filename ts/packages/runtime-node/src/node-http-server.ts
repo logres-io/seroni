@@ -1,7 +1,7 @@
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import { err, ok, serviceError, startupError, type Result, type StartupError } from "@tarva/core";
-import { problem, type AppHandler, type ListenOptions, type ListeningServer, type ServerAdapter } from "@tarva/http";
+import { err, ok, serviceError, startupError, type Result, type StartupError } from "@seroni/core";
+import { problem, type AppHandler, type ListenOptions, type ListeningServer, type ServerAdapter } from "@seroni/http";
 
 /**
  * Standard Node.js `node:http` `ServerAdapter`.

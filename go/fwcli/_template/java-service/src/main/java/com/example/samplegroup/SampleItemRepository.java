@@ -1,10 +1,10 @@
 package com.example.samplegroup;
 
 import com.example.samplegroup.SampleItemSql.FindByIdRow;
-import io.logres.tarva.context.ClientId;
-import io.logres.tarva.database.Database;
-import io.logres.tarva.usecase.Repository;
-import io.logres.tarva.usecase.Tx;
+import io.logres.seroni.context.ClientId;
+import io.logres.seroni.database.Database;
+import io.logres.seroni.usecase.Repository;
+import io.logres.seroni.usecase.Tx;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.List;

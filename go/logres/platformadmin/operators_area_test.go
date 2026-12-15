@@ -4,10 +4,10 @@ import (
 	"strings"
 	"testing"
 
-	"tarva.logres.io/go/admin"
-	"tarva.logres.io/go/auth"
-	"tarva.logres.io/go/logres"
-	"tarva.logres.io/go/logres/platformadmin"
+	"seroni.logres.io/go/admin"
+	"seroni.logres.io/go/auth"
+	"seroni.logres.io/go/logres"
+	"seroni.logres.io/go/logres/platformadmin"
 )
 
 // operatorsOnlyAreaOnly declares no platform section: the platform sections are not operators-only,

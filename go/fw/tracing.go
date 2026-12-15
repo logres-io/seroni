@@ -11,8 +11,8 @@ import (
 	"sync"
 	"time"
 
-	"tarva.logres.io/go/config"
-	"tarva.logres.io/go/trace"
+	"seroni.logres.io/go/config"
+	"seroni.logres.io/go/trace"
 )
 
 // TraceExporter is the value of tracing.exporter.

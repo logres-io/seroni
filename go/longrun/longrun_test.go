@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/longrun"
-	"tarva.logres.io/go/objectstore"
-	"tarva.logres.io/go/push"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/longrun"
+	"seroni.logres.io/go/objectstore"
+	"seroni.logres.io/go/push"
 )
 
 // ---- starting -----------------------------------------------------------------------------------

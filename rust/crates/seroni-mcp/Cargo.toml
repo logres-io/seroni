@@ -1,0 +1,33 @@
+[package]
+name = "seroni-mcp"
+description = "MCP tool adapter over typed HTTP operations with RFC 8707 resource indicators (docs/contracts/mcp.md)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+axum = { workspace = true }
+base64 = { workspace = true }
+bytes = { workspace = true }
+seroni-core = { workspace = true }
+seroni-http = { workspace = true }
+seroni-ratelimit = { workspace = true }
+http = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+url = { workspace = true }
+
+[dev-dependencies]
+seroni-auth = { workspace = true }
+jiff = { workspace = true }
+ring = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+
+[lints]
+workspace = true

@@ -1,8 +1,8 @@
 <script setup lang="ts">
 // The demo's own admin section: a plain page on the generated getAdminOrdersOverview. M4e's sections
 // are lists, drawers and forms built from the kit's partials in the same way.
-import { ApiRequestError, toServiceError } from "@tarva/api-runtime";
-import { FwDetailField, FwDetailList } from "@tarva/ui";
+import { ApiRequestError, toServiceError } from "@seroni/api-runtime";
+import { FwDetailField, FwDetailList } from "@seroni/ui";
 import UAlert from "@nuxt/ui/components/Alert.vue";
 import UPageHeader from "@nuxt/ui/components/PageHeader.vue";
 import { onMounted, shallowRef } from "vue";

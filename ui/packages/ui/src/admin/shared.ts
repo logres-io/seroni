@@ -1,6 +1,6 @@
 // What the shared admin data pages have in common: a generated call's result as data or an
 // ApiRequestError, the words for a failed read, and the colours of the states the pages show.
-import { ApiRequestError, toServiceError } from "@tarva/api-runtime";
+import { ApiRequestError, toServiceError } from "@seroni/api-runtime";
 import type { InjectionKey } from "vue";
 import type { StatusColor } from "../types.ts";
 

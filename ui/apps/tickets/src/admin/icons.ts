@@ -1,6 +1,6 @@
 // The admin area's constants that the Vite config also needs: data only, no .vue import (the config is
 // bundled before the Vue plugin runs). The standard pages' permissions and icons come from
-// @tarva/ui; only the service's own section is here.
+// @seroni/ui; only the service's own section is here.
 
 /** The application code of the server's admin modules. */
 export const APPLICATION = "tickets-trial";

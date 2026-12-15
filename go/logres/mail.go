@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"strings"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/mail"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/mail"
 )
 
 // MailTypes provides the application's declared message types for the definition sync: both

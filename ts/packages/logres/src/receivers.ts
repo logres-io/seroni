@@ -20,10 +20,10 @@ import {
   type Logger,
   type Principal,
   type Result,
-} from "@tarva/core";
-import type { Db, DbError, Tx } from "@tarva/db";
-import type { Lease, LockStore } from "@tarva/locks";
-import { json, problem, route, type Route } from "@tarva/http";
+} from "@seroni/core";
+import type { Db, DbError, Tx } from "@seroni/db";
+import type { Lease, LockStore } from "@seroni/locks";
+import { json, problem, route, type Route } from "@seroni/http";
 import { parseJsonNoDuplicateKeys } from "./json-strict.ts";
 import { runDispatchOnce, type OnceResult } from "./migrations.ts";
 import {
@@ -1123,7 +1123,7 @@ export class Receivers {
   }
 
   /**
-   * Returns HTTP routes to mount on `@tarva/http` (`compileApp`).
+   * Returns HTTP routes to mount on `@seroni/http` (`compileApp`).
    */
   routes(): readonly Route[] {
     const out: Route[] = [

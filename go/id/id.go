@@ -18,7 +18,7 @@ import (
 	"fmt"
 	"strings"
 
-	"tarva.logres.io/go/fw"
+	"seroni.logres.io/go/fw"
 )
 
 // Kind names the prefix of a kind of id. Implement it on an empty struct type.

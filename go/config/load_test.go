@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"tarva.logres.io/go/config"
+	"seroni.logres.io/go/config"
 )
 
 func TestSourcesInOrder(t *testing.T) {

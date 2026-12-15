@@ -5,19 +5,19 @@
 use std::time::Duration;
 
 use locks_demo::{Journal, build, declare, report};
-use tarva_core::config::Environment;
-use tarva_core::{AppBuilder, AppName, Boot};
+use seroni_core::config::Environment;
+use seroni_core::{AppBuilder, AppName, Boot};
 use tokio::time;
 
 #[tokio::test]
 async fn three_instances_report_and_shut_down_in_order() {
-    let db = tarva_test::postgres()
+    let db = seroni_test::postgres()
         .await
         .unwrap()
         .fresh_database()
         .await
         .unwrap();
-    let redis = tarva_test::redis().await.unwrap();
+    let redis = seroni_test::redis().await.unwrap();
     // The committed configuration, with the servers overridden by environment variables.
     let mut app = AppBuilder::new(AppName::of("locks-demo"))
         .config_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/config"))

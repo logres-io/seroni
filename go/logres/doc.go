@@ -11,7 +11,7 @@
 //	flowcatalyst.OnDispatch(fc.Receivers(), "orders:billing:invoice:paid", handler)
 //	routes, err := fc.Routes()                               // hand to httpfw.NewServer
 //
-// It is its own module, tarva.logres.io/go/logres, because it is the only
+// It is its own module, seroni.logres.io/go/logres, because it is the only
 // part of the Go framework that imports the platform SDK (fcsdk): an application that never uses
 // FlowCatalyst does not get fcsdk in its module graph. Types of fcsdk never appear in its
 // signatures.

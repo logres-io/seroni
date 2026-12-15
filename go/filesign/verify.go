@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"tarva.logres.io/go/fw"
+	"seroni.logres.io/go/fw"
 )
 
 const maxPayloadJSONDepth = 32

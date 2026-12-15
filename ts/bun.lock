@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "@tarva/ts-workspace",
+      "name": "@seroni/ts-workspace",
       "devDependencies": {
         "@types/bun": "^1.3.0",
         "@types/node": "^24.0.0",
@@ -11,160 +11,160 @@
       },
     },
     "examples/orders-demo": {
-      "name": "@tarva/orders-demo",
+      "name": "@seroni/orders-demo",
       "version": "0.1.0",
       "dependencies": {
-        "@tarva/core": "workspace:*",
-        "@tarva/db": "workspace:*",
-        "@tarva/http": "workspace:*",
-        "@tarva/runtime": "workspace:*",
-        "@tarva/schema": "workspace:*",
-        "@tarva/usecase": "workspace:*",
+        "@seroni/core": "workspace:*",
+        "@seroni/db": "workspace:*",
+        "@seroni/http": "workspace:*",
+        "@seroni/runtime": "workspace:*",
+        "@seroni/schema": "workspace:*",
+        "@seroni/usecase": "workspace:*",
         "kysely": "^0.28.2",
       },
       "devDependencies": {
-        "@tarva/testing": "workspace:*",
+        "@seroni/testing": "workspace:*",
       },
     },
     "packages/auth": {
-      "name": "@tarva/auth",
+      "name": "@seroni/auth",
       "version": "0.1.0",
       "dependencies": {
-        "@tarva/core": "workspace:*",
-        "@tarva/db": "workspace:*",
-        "@tarva/http": "workspace:*",
-        "@tarva/httpclient": "workspace:*",
-        "@tarva/ratelimit": "workspace:*",
-        "@tarva/redis": "workspace:*",
+        "@seroni/core": "workspace:*",
+        "@seroni/db": "workspace:*",
+        "@seroni/http": "workspace:*",
+        "@seroni/httpclient": "workspace:*",
+        "@seroni/ratelimit": "workspace:*",
+        "@seroni/redis": "workspace:*",
       },
       "devDependencies": {
-        "@tarva/runtime": "workspace:*",
-        "@tarva/testing": "workspace:*",
+        "@seroni/runtime": "workspace:*",
+        "@seroni/testing": "workspace:*",
       },
     },
     "packages/core": {
-      "name": "@tarva/core",
+      "name": "@seroni/core",
       "version": "0.1.0",
       "devDependencies": {
-        "@tarva/testing": "workspace:*",
+        "@seroni/testing": "workspace:*",
       },
     },
     "packages/db": {
-      "name": "@tarva/db",
+      "name": "@seroni/db",
       "version": "0.1.0",
       "dependencies": {
-        "@tarva/core": "workspace:*",
+        "@seroni/core": "workspace:*",
         "kysely": "^0.28.2",
       },
       "devDependencies": {
-        "@tarva/locks": "workspace:*",
-        "@tarva/runtime": "workspace:*",
-        "@tarva/testing": "workspace:*",
-        "@tarva/usecase": "workspace:*",
+        "@seroni/locks": "workspace:*",
+        "@seroni/runtime": "workspace:*",
+        "@seroni/testing": "workspace:*",
+        "@seroni/usecase": "workspace:*",
       },
     },
     "packages/http": {
-      "name": "@tarva/http",
+      "name": "@seroni/http",
       "version": "0.1.0",
       "dependencies": {
-        "@tarva/core": "workspace:*",
-        "@tarva/schema": "workspace:*",
+        "@seroni/core": "workspace:*",
+        "@seroni/schema": "workspace:*",
       },
       "devDependencies": {
-        "@tarva/testing": "workspace:*",
+        "@seroni/testing": "workspace:*",
       },
     },
     "packages/httpclient": {
-      "name": "@tarva/httpclient",
+      "name": "@seroni/httpclient",
       "version": "0.1.0",
       "dependencies": {
-        "@tarva/core": "workspace:*",
+        "@seroni/core": "workspace:*",
       },
       "devDependencies": {
-        "@tarva/http": "workspace:*",
-        "@tarva/runtime": "workspace:*",
-        "@tarva/testing": "workspace:*",
+        "@seroni/http": "workspace:*",
+        "@seroni/runtime": "workspace:*",
+        "@seroni/testing": "workspace:*",
       },
     },
     "packages/locks": {
-      "name": "@tarva/locks",
+      "name": "@seroni/locks",
       "version": "0.1.0",
       "dependencies": {
-        "@tarva/core": "workspace:*",
-        "@tarva/db": "workspace:*",
-        "@tarva/redis": "workspace:*",
+        "@seroni/core": "workspace:*",
+        "@seroni/db": "workspace:*",
+        "@seroni/redis": "workspace:*",
       },
       "devDependencies": {
-        "@tarva/runtime": "workspace:*",
-        "@tarva/testing": "workspace:*",
+        "@seroni/runtime": "workspace:*",
+        "@seroni/testing": "workspace:*",
       },
     },
     "packages/logres": {
-      "name": "@tarva/logres",
+      "name": "@seroni/logres",
       "version": "0.1.0",
       "dependencies": {
-        "@tarva/core": "workspace:*",
-        "@tarva/db": "workspace:*",
-        "@tarva/http": "workspace:*",
-        "@tarva/httpclient": "workspace:*",
-        "@tarva/locks": "workspace:*",
+        "@seroni/core": "workspace:*",
+        "@seroni/db": "workspace:*",
+        "@seroni/http": "workspace:*",
+        "@seroni/httpclient": "workspace:*",
+        "@seroni/locks": "workspace:*",
       },
       "devDependencies": {
-        "@tarva/runtime": "workspace:*",
-        "@tarva/testing": "workspace:*",
-        "@tarva/usecase": "workspace:*",
+        "@seroni/runtime": "workspace:*",
+        "@seroni/testing": "workspace:*",
+        "@seroni/usecase": "workspace:*",
       },
     },
     "packages/ratelimit": {
-      "name": "@tarva/ratelimit",
+      "name": "@seroni/ratelimit",
       "version": "0.1.0",
       "dependencies": {
-        "@tarva/core": "workspace:*",
-        "@tarva/http": "workspace:*",
-        "@tarva/redis": "workspace:*",
+        "@seroni/core": "workspace:*",
+        "@seroni/http": "workspace:*",
+        "@seroni/redis": "workspace:*",
       },
       "devDependencies": {
-        "@tarva/testing": "workspace:*",
+        "@seroni/testing": "workspace:*",
       },
     },
     "packages/redis": {
-      "name": "@tarva/redis",
+      "name": "@seroni/redis",
       "version": "0.1.0",
       "dependencies": {
-        "@tarva/core": "workspace:*",
+        "@seroni/core": "workspace:*",
       },
     },
     "packages/runtime": {
-      "name": "@tarva/runtime",
+      "name": "@seroni/runtime",
       "version": "0.1.0",
       "dependencies": {
-        "@tarva/core": "workspace:*",
-        "@tarva/db": "workspace:*",
-        "@tarva/http": "workspace:*",
-        "@tarva/runtime-bun": "workspace:*",
-        "@tarva/runtime-node": "workspace:*",
+        "@seroni/core": "workspace:*",
+        "@seroni/db": "workspace:*",
+        "@seroni/http": "workspace:*",
+        "@seroni/runtime-bun": "workspace:*",
+        "@seroni/runtime-node": "workspace:*",
       },
       "devDependencies": {
-        "@tarva/schema": "workspace:*",
-        "@tarva/testing": "workspace:*",
+        "@seroni/schema": "workspace:*",
+        "@seroni/testing": "workspace:*",
       },
     },
     "packages/runtime-bun": {
-      "name": "@tarva/runtime-bun",
+      "name": "@seroni/runtime-bun",
       "version": "0.1.0",
       "dependencies": {
-        "@tarva/core": "workspace:*",
-        "@tarva/db": "workspace:*",
-        "@tarva/http": "workspace:*",
+        "@seroni/core": "workspace:*",
+        "@seroni/db": "workspace:*",
+        "@seroni/http": "workspace:*",
       },
     },
     "packages/runtime-node": {
-      "name": "@tarva/runtime-node",
+      "name": "@seroni/runtime-node",
       "version": "0.1.0",
       "dependencies": {
-        "@tarva/core": "workspace:*",
-        "@tarva/db": "workspace:*",
-        "@tarva/http": "workspace:*",
+        "@seroni/core": "workspace:*",
+        "@seroni/db": "workspace:*",
+        "@seroni/http": "workspace:*",
         "postgres": "^3.4.5",
       },
       "optionalDependencies": {
@@ -172,79 +172,79 @@
       },
     },
     "packages/schema": {
-      "name": "@tarva/schema",
+      "name": "@seroni/schema",
       "version": "0.1.0",
       "dependencies": {
-        "@tarva/core": "workspace:*",
+        "@seroni/core": "workspace:*",
       },
     },
     "packages/secrets": {
-      "name": "@tarva/secrets",
+      "name": "@seroni/secrets",
       "version": "0.1.0",
       "dependencies": {
-        "@tarva/core": "workspace:*",
+        "@seroni/core": "workspace:*",
       },
       "devDependencies": {
-        "@tarva/testing": "workspace:*",
+        "@seroni/testing": "workspace:*",
       },
     },
     "packages/testing": {
-      "name": "@tarva/testing",
+      "name": "@seroni/testing",
       "version": "0.1.0",
       "dependencies": {
-        "@tarva/core": "workspace:*",
-        "@tarva/db": "workspace:*",
-        "@tarva/redis": "workspace:*",
-        "@tarva/runtime": "workspace:*",
+        "@seroni/core": "workspace:*",
+        "@seroni/db": "workspace:*",
+        "@seroni/redis": "workspace:*",
+        "@seroni/runtime": "workspace:*",
       },
     },
     "packages/usecase": {
-      "name": "@tarva/usecase",
+      "name": "@seroni/usecase",
       "version": "0.1.0",
       "dependencies": {
-        "@tarva/core": "workspace:*",
-        "@tarva/db": "workspace:*",
+        "@seroni/core": "workspace:*",
+        "@seroni/db": "workspace:*",
       },
       "devDependencies": {
-        "@tarva/runtime": "workspace:*",
-        "@tarva/testing": "workspace:*",
+        "@seroni/runtime": "workspace:*",
+        "@seroni/testing": "workspace:*",
       },
     },
   },
   "packages": {
-    "@tarva/auth": ["@tarva/auth@workspace:packages/auth"],
+    "@seroni/auth": ["@seroni/auth@workspace:packages/auth"],
 
-    "@tarva/core": ["@tarva/core@workspace:packages/core"],
+    "@seroni/core": ["@seroni/core@workspace:packages/core"],
 
-    "@tarva/db": ["@tarva/db@workspace:packages/db"],
+    "@seroni/db": ["@seroni/db@workspace:packages/db"],
 
-    "@tarva/http": ["@tarva/http@workspace:packages/http"],
+    "@seroni/http": ["@seroni/http@workspace:packages/http"],
 
-    "@tarva/httpclient": ["@tarva/httpclient@workspace:packages/httpclient"],
+    "@seroni/httpclient": ["@seroni/httpclient@workspace:packages/httpclient"],
 
-    "@tarva/locks": ["@tarva/locks@workspace:packages/locks"],
+    "@seroni/locks": ["@seroni/locks@workspace:packages/locks"],
 
-    "@tarva/logres": ["@tarva/logres@workspace:packages/logres"],
+    "@seroni/logres": ["@seroni/logres@workspace:packages/logres"],
 
-    "@tarva/orders-demo": ["@tarva/orders-demo@workspace:examples/orders-demo"],
+    "@seroni/orders-demo": ["@seroni/orders-demo@workspace:examples/orders-demo"],
 
-    "@tarva/ratelimit": ["@tarva/ratelimit@workspace:packages/ratelimit"],
+    "@seroni/ratelimit": ["@seroni/ratelimit@workspace:packages/ratelimit"],
 
-    "@tarva/redis": ["@tarva/redis@workspace:packages/redis"],
+    "@seroni/redis": ["@seroni/redis@workspace:packages/redis"],
 
-    "@tarva/runtime": ["@tarva/runtime@workspace:packages/runtime"],
+    "@seroni/runtime": ["@seroni/runtime@workspace:packages/runtime"],
 
-    "@tarva/runtime-bun": ["@tarva/runtime-bun@workspace:packages/runtime-bun"],
+    "@seroni/runtime-bun": ["@seroni/runtime-bun@workspace:packages/runtime-bun"],
 
-    "@tarva/runtime-node": ["@tarva/runtime-node@workspace:packages/runtime-node"],
+    "@seroni/runtime-node": ["@seroni/runtime-node@workspace:packages/runtime-node"],
 
-    "@tarva/schema": ["@tarva/schema@workspace:packages/schema"],
+    "@seroni/schema": ["@seroni/schema@workspace:packages/schema"],
 
-    "@tarva/secrets": ["@tarva/secrets@workspace:packages/secrets"],
+    "@seroni/secrets": ["@seroni/secrets@workspace:packages/secrets"],
 
-    "@tarva/testing": ["@tarva/testing@workspace:packages/testing"],
+    "@seroni/testing": ["@seroni/testing@workspace:packages/testing"],
 
-    "@tarva/usecase": ["@tarva/usecase@workspace:packages/usecase"],
+    "@seroni/usecase": ["@seroni/usecase@workspace:packages/usecase"],
 
     "@types/bun": ["@types/bun@1.4.5", "", { "dependencies": { "bun-types": "1.4.5" } }, "sha512-DpgwNI9z0L1S0gtb45QLCWgwCUcMLnsHYMJHQvpNj7erGiCGBvpggltAIeARrtobNMKMuy0UP7i56tKKgwFs/Q=="],
 

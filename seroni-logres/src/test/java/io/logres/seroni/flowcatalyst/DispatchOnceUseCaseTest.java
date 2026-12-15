@@ -1,0 +1,194 @@
+package io.logres.seroni.flowcatalyst;
+
+import static io.logres.seroni.flowcatalyst.Receiving.NOW;
+import static io.logres.seroni.flowcatalyst.Receiving.SECRET;
+import static io.logres.seroni.flowcatalyst.Receiving.TS;
+import static io.logres.seroni.flowcatalyst.Receiving.sign;
+import static org.assertj.core.api.Assertions.assertThat;
+
+import io.logres.seroni.core.AppOptions;
+import io.logres.seroni.core.App;
+import io.logres.seroni.core.Running;
+import io.logres.seroni.database.Database;
+import io.logres.seroni.database.Databases;
+import io.logres.seroni.database.PostgresFixture;
+import io.logres.seroni.http.Routes;
+import io.logres.seroni.http.TestClient;
+import io.logres.seroni.usecase.AggregateId;
+import io.logres.seroni.usecase.DomainEvent;
+import io.logres.seroni.usecase.EventMetadata;
+import io.logres.seroni.usecase.EventType;
+import io.logres.seroni.usecase.Events;
+import io.logres.seroni.usecase.Plan;
+import io.logres.seroni.usecase.Tx;
+import io.logres.seroni.usecase.UseCase;
+import io.logres.seroni.usecase.UseCaseResult;
+import io.logres.seroni.usecase.UseCases;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/**
+ * {@link DispatchDelivery#once} composed with a use case run in its transaction (write-path
+ * contract, section 4a, friction F13): the handler's record, the use case's events and audit row
+ * commit together or not at all.
+ */
+class DispatchOnceUseCaseTest {
+
+  static final String TYPE = "orders:billing:invoice:created";
+  static final EventType SENT = new EventType("orders", "billing", "invoice", "sent");
+
+  record InvoiceId(String value) implements AggregateId {}
+
+  record SendInvoice(String invoiceId) {}
+
+  record InvoiceSent(EventMetadata metadata, String invoiceId) implements DomainEvent {}
+
+  static PostgresFixture pg;
+
+  @TempDir Path dir;
+
+  final AtomicInteger useCaseRuns = new AtomicInteger();
+  FakePlatform platform;
+  Running<Routes> app;
+
+  @BeforeAll
+  static void startPostgres() {
+    pg = PostgresFixture.start();
+  }
+
+  @AfterAll
+  static void stopPostgres() {
+    pg.close();
+  }
+
+  @BeforeEach
+  void setUp() throws IOException {
+    pg.reset();
+    platform = FakePlatform.start();
+    Files.writeString(
+        dir.resolve("application.yaml"),
+        """
+        database:
+          instances:
+            main: { url: %s, username: %s, password: %s }
+        """
+            .formatted(pg.jdbcUrl(), pg.username(), pg.password()));
+  }
+
+  @AfterEach
+  void tearDown() {
+    if (app != null) {
+      app.close();
+    }
+    platform.close();
+  }
+
+  private UseCase<SendInvoice, InvoiceSent> sendInvoice(Events events) {
+    return UseCase.named("send-invoice", SendInvoice.class, InvoiceSent.class)
+        .authorize((ctx, cmd) -> java.util.Optional.empty())
+        .execute(
+            (ctx, cmd) -> {
+              useCaseRuns.incrementAndGet();
+              return Plan.emit(new InvoiceSent(events.metadata(ctx, SENT, new InvoiceId(cmd.invoiceId())), cmd.invoiceId()));
+            });
+  }
+
+  /** The handler: once per job, the use case in the same transaction; optionally fails afterwards. */
+  private void start(boolean failAfterTheUseCase) {
+    AtomicInteger deliveries = new AtomicInteger();
+    App fw =
+        App.create(
+            "orders",
+            AppOptions.builder()
+                .configDirectory(dir)
+                .environment(Receiving.env(platform))
+                .instantSource(() -> NOW)
+                .build());
+    Databases.declare(fw);
+    UseCases.declare(fw);
+    FlowCatalyst.declare(fw);
+    app =
+        fw.start(
+            b -> {
+              Routes routes = new Routes();
+              Database db = Databases.build(b).defaultInstance();
+              UseCases useCases = UseCases.build(b, db);
+              Events events = Events.create(b);
+              FlowCatalyst.Service fc = FlowCatalyst.builder(b).routes(routes).database(db).build();
+              fc.receivers()
+                  .onDispatch(
+                      TYPE,
+                      (ctx, d) -> {
+                        OnceResult<UseCaseResult<InvoiceSent>> once =
+                            d.once(
+                                db,
+                                "send-invoice",
+                                connection -> {
+                                  UseCaseResult<InvoiceSent> result =
+                                      useCases.run(
+                                          sendInvoice(events), ctx, new SendInvoice("42"), Tx.of(connection));
+                                  if (failAfterTheUseCase && deliveries.incrementAndGet() == 1) {
+                                    throw new IllegalStateException("the notification service is down");
+                                  }
+                                  return result;
+                                });
+                        return DispatchResult.ack();
+                      });
+              return routes;
+            });
+  }
+
+  private int deliver(String job) {
+    String body = "{\"id\":\"" + job + "\",\"type\":\"" + TYPE + "\",\"attemptNumber\":1}";
+    return TestClient.of(app.services())
+        .post("/fc/dispatch")
+        .header("X-Dispatch-Job-Id", job)
+        .header("X-Event-Type", TYPE)
+        .header("X-FlowCatalyst-Client", "clt_1:acme")
+        .header("X-FlowCatalyst-Signature", sign(SECRET, TS, body))
+        .header("X-FlowCatalyst-Timestamp", TS)
+        .body(body)
+        .send()
+        .status();
+  }
+
+  private static String count(String table) {
+    return pg.query("SELECT count(*) FROM " + table);
+  }
+
+  @Test
+  void theRecordTheEventAndTheAuditRowCommitTogetherAndARedeliveryDoesNothing() {
+    start(false);
+
+    assertThat(deliver("dj_1")).isEqualTo(200);
+    assertThat(count("fw_dispatch_once")).isEqualTo("1");
+    assertThat(count("outbox_messages WHERE type = 'EVENT'")).isEqualTo("1");
+    assertThat(count("outbox_messages WHERE type = 'AUDIT_LOG'")).isEqualTo("1");
+
+    assertThat(deliver("dj_1")).isEqualTo(200); // the platform delivers it again
+    assertThat(useCaseRuns).hasValue(1);
+    assertThat(count("outbox_messages")).isEqualTo("2");
+  }
+
+  @Test
+  void workThatFailsAfterTheUseCaseRollsTheUseCaseBackAndTheRetryDoesItOnce() {
+    start(true);
+
+    assertThat(deliver("dj_2")).isNotEqualTo(200); // the platform will retry
+    assertThat(count("fw_dispatch_once")).isEqualTo("0");
+    assertThat(count("outbox_messages")).as("the use case's rows were rolled back with the record").isEqualTo("0");
+
+    assertThat(deliver("dj_2")).isEqualTo(200);
+    assertThat(count("fw_dispatch_once")).isEqualTo("1");
+    assertThat(count("outbox_messages WHERE type = 'EVENT'")).isEqualTo("1");
+    assertThat(useCaseRuns).hasValue(2);
+  }
+}

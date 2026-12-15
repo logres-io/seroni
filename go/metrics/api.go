@@ -13,7 +13,7 @@ import (
 	"net/http"
 	"time"
 
-	"tarva.logres.io/go/config"
+	"seroni.logres.io/go/config"
 )
 
 // ContentType is the content type of the Prometheus text exposition format 0.0.4.

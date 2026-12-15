@@ -13,11 +13,11 @@ import (
 	"sync/atomic"
 	"time"
 
-	"tarva.logres.io/go/config"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw"
-	"tarva.logres.io/go/httpfw/sessionapi"
-	"tarva.logres.io/go/ratelimit"
+	"seroni.logres.io/go/config"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw"
+	"seroni.logres.io/go/httpfw/sessionapi"
+	"seroni.logres.io/go/ratelimit"
 )
 
 // ModuleID is the auth module's id; it claims the configuration component "auth".

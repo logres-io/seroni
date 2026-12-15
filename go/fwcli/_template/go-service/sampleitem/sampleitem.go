@@ -11,9 +11,9 @@ import (
 	"slices"
 	"time"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/id"
-	"tarva.logres.io/go/usecase"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/id"
+	"seroni.logres.io/go/usecase"
 )
 
 // ModuleID is the module's id: the name of its migration set.

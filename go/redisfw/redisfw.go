@@ -19,8 +19,8 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
-	"tarva.logres.io/go/config"
-	"tarva.logres.io/go/fw"
+	"seroni.logres.io/go/config"
+	"seroni.logres.io/go/fw"
 )
 
 // ModuleID is the Redis module's id.

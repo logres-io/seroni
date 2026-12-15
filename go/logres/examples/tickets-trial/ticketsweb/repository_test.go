@@ -5,14 +5,14 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/fwtest"
-	"tarva.logres.io/go/id"
-	"tarva.logres.io/go/logres/examples/tickets-trial/domain"
-	"tarva.logres.io/go/logres/examples/tickets-trial/tickets"
-	"tarva.logres.io/go/usecase"
-	"tarva.logres.io/go/usecase/usecasetest"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/fwtest"
+	"seroni.logres.io/go/id"
+	"seroni.logres.io/go/logres/examples/tickets-trial/domain"
+	"seroni.logres.io/go/logres/examples/tickets-trial/tickets"
+	"seroni.logres.io/go/usecase"
+	"seroni.logres.io/go/usecase/usecasetest"
 )
 
 // The ticket repository keeps the write-path contract (section 2): version 1 on insert, find filters by

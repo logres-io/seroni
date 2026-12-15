@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/config"
-	"tarva.logres.io/go/internal/conformance"
+	"seroni.logres.io/go/config"
+	"seroni.logres.io/go/internal/conformance"
 )
 
 type fixedClock struct{ t time.Time }

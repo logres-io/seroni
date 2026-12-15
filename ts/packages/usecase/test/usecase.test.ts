@@ -16,16 +16,16 @@ import {
   parseRfc3339Precise,
   useCaseName,
   type Result,
-} from "@tarva/core";
-import { runMigrations, withTransaction, type Db, type DbError, type Tx } from "@tarva/db";
-import { createSqlClient } from "@tarva/runtime";
+} from "@seroni/core";
+import { runMigrations, withTransaction, type Db, type DbError, type Tx } from "@seroni/db";
+import { createSqlClient } from "@seroni/runtime";
 import {
   FakeClock,
   acquireTestPostgres,
   createIsolatedDatabase,
   readConformanceJson,
   readConformanceText,
-} from "@tarva/testing";
+} from "@seroni/testing";
 import {
   Events,
   Grant,
@@ -58,7 +58,7 @@ import {
   type Repository,
   type UseCase,
   type VersionCheck,
-} from "@tarva/usecase";
+} from "@seroni/usecase";
 
 interface OutboxVectorFile {
   cases: {
@@ -167,7 +167,7 @@ after(() => {
   pgHandle?.release();
 });
 
-describe("@tarva/usecase conformance: outbox SQL, outbox.json, and outbox-timers.json", () => {
+describe("@seroni/usecase conformance: outbox SQL, outbox.json, and outbox-timers.json", () => {
   it("matches conformance/sql/outbox/insert.sql byte for byte", () => {
     assert.equal(OUTBOX_INSERT_SQL, readConformanceText("sql/outbox/insert.sql"));
   });
@@ -324,7 +324,7 @@ describe("@tarva/usecase conformance: outbox SQL, outbox.json, and outbox-timers
     runOutboxVectorFile("outbox/outbox-timers.json"));
 });
 
-describe("@tarva/usecase conformance: scenarios.json (all 54 scenarios)", () => {
+describe("@seroni/usecase conformance: scenarios.json (all 54 scenarios)", () => {
   const vec = readConformanceJson<UseCaseScenarioFile>("usecase/scenarios.json");
 
   interface Thing {
@@ -803,7 +803,7 @@ describe("@tarva/usecase conformance: scenarios.json (all 54 scenarios)", () => 
   });
 });
 
-describe("@tarva/usecase NoChange and standalone OutboxWorker", () => {
+describe("@seroni/usecase NoChange and standalone OutboxWorker", () => {
   it("supports idempotent NoChange without writing to outbox", async () => {
     const iso = await createIsolatedDatabase(pgHandle.baseUrl, createSqlClient);
     try {

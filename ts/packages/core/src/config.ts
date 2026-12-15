@@ -174,7 +174,7 @@ export type RawConfigEntry = {
 };
 
 /**
- * Parses a setting text value (or YAML list) according to Tarva config rules (conformance/config/config.json).
+ * Parses a setting text value (or YAML list) according to Seroni config rules (conformance/config/config.json).
  */
 export function parseConfigValue(
   type: SettingType,

@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/config"
-	"tarva.logres.io/go/protect"
-	"tarva.logres.io/go/trace"
+	"seroni.logres.io/go/config"
+	"seroni.logres.io/go/protect"
+	"seroni.logres.io/go/trace"
 )
 
 type canaryFile struct {

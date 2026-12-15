@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/internal/conformance"
-	"tarva.logres.io/go/protect"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/internal/conformance"
+	"seroni.logres.io/go/protect"
 )
 
 // The runner of conformance/protect (data-protection contract section 4): the bytes a Java replica

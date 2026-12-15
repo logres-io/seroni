@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/config"
+	"seroni.logres.io/go/config"
 )
 
 const durationExpected = "a duration such as 500ms, 30s, 5m, 2h, 1d or PT30S"

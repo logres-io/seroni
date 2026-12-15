@@ -16,8 +16,8 @@ import {
   type Metrics,
   type Result,
   type StartupError,
-} from "@tarva/core";
-import { runMigrations, type Db } from "@tarva/db";
+} from "@seroni/core";
+import { runMigrations, type Db } from "@seroni/db";
 import {
   compileApp,
   healthRoutes,
@@ -26,9 +26,9 @@ import {
   type CompiledHttpApp,
   type ContextResolver,
   type ListeningServer,
-} from "@tarva/http";
-import { createServerAdapter } from "@tarva/runtime";
-import { Events, OUTBOX_MIGRATION_SET, UseCaseRunner } from "@tarva/usecase";
+} from "@seroni/http";
+import { createServerAdapter } from "@seroni/runtime";
+import { Events, OUTBOX_MIGRATION_SET, UseCaseRunner } from "@seroni/usecase";
 import { orderRoutes } from "./api/routes.ts";
 import { addLineUseCase, cancelOrderUseCase, placeOrderUseCase } from "./app/usecases.ts";
 import { ORDERS_MIGRATION_SET } from "./migrations.ts";

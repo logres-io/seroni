@@ -1,0 +1,55 @@
+[package]
+name = "seroni-client-lifecycle"
+description = "Client onboarding, suspension, export, and offboarding lifecycle registry (docs/contracts/tenant-lifecycle.md)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+postgres = []
+
+[dependencies]
+axum = { workspace = true }
+bytes = { workspace = true }
+futures = { workspace = true }
+seroni-admin = { workspace = true }
+seroni-core = { workspace = true }
+seroni-db = { workspace = true }
+seroni-http = { workspace = true }
+seroni-locks = { workspace = true }
+seroni-longrun = { workspace = true, features = ["postgres"] }
+seroni-objectstore = { workspace = true }
+seroni-openapi-derive = { workspace = true }
+seroni-protect = { workspace = true }
+seroni-trace = { workspace = true }
+seroni-usecase = { workspace = true }
+hex = { workspace = true }
+http = { workspace = true }
+jiff = { workspace = true }
+regex = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+sqlx = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["time"] }
+tokio-util = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+seroni-auth = { workspace = true }
+seroni-logres = { workspace = true, features = ["client-lifecycle"] }
+seroni-locks = { workspace = true, features = ["postgres"] }
+seroni-objectstore = { workspace = true, features = ["routes"] }
+seroni-partitions = { workspace = true }
+seroni-secrets = { workspace = true }
+seroni-test = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net"] }
+
+[lints]
+workspace = true

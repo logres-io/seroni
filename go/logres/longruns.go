@@ -3,8 +3,8 @@ package logres
 import (
 	"context"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/longrun"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/longrun"
 )
 
 // ServeLongRuns is the receiving half of long-running operations (long-running operations contract,

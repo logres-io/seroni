@@ -12,14 +12,14 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/errlog"
-	"tarva.logres.io/go/event"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/internal/dbtx"
-	"tarva.logres.io/go/internal/pushrow"
-	"tarva.logres.io/go/metrics"
-	"tarva.logres.io/go/trace"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/errlog"
+	"seroni.logres.io/go/event"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/internal/dbtx"
+	"seroni.logres.io/go/internal/pushrow"
+	"seroni.logres.io/go/metrics"
+	"seroni.logres.io/go/trace"
 )
 
 // The step codes of INTERNAL failures (write-path contract section 4).

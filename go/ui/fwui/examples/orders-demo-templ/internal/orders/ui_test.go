@@ -12,11 +12,11 @@ import (
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
 
-	"tarva.logres.io/go/fwtest"
-	"tarva.logres.io/go/httpfw"
-	"tarva.logres.io/go/ui/assets"
-	"tarva.logres.io/go/ui/fwui/examples/orders-demo-templ/internal/orders"
-	"tarva.logres.io/go/ui/views"
+	"seroni.logres.io/go/fwtest"
+	"seroni.logres.io/go/httpfw"
+	"seroni.logres.io/go/ui/assets"
+	"seroni.logres.io/go/ui/fwui/examples/orders-demo-templ/internal/orders"
+	"seroni.logres.io/go/ui/views"
 )
 
 var now = time.Date(2026, 10, 16, 12, 0, 0, 0, time.UTC)

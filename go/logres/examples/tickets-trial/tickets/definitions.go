@@ -1,6 +1,6 @@
 package tickets
 
-import "tarva.logres.io/go/logres"
+import "seroni.logres.io/go/logres"
 
 // The codes of what the platform is told about.
 const (

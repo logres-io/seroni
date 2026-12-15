@@ -25,7 +25,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"tarva.logres.io/go/fw"
+	"seroni.logres.io/go/fw"
 )
 
 // Signing is how the next id_tokens are signed.

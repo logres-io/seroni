@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"tarva.logres.io/go/fw"
+	"seroni.logres.io/go/fw"
 )
 
 // The signed application routes of the memory and folder drivers (object-stores contract section

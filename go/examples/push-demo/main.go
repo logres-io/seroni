@@ -44,13 +44,13 @@ import (
 	"sync"
 	"time"
 
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw"
-	"tarva.logres.io/go/locks"
-	"tarva.logres.io/go/locks/dblock"
-	"tarva.logres.io/go/partitions"
-	"tarva.logres.io/go/push"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw"
+	"seroni.logres.io/go/locks"
+	"seroni.logres.io/go/locks/dblock"
+	"seroni.logres.io/go/partitions"
+	"seroni.logres.io/go/push"
 )
 
 // The demo's one client and topic family.

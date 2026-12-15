@@ -8,14 +8,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use jiff::Timestamp;
-use sqlx::Executor;
-use tarva_conformance::json;
-use tarva_core::FixedClock;
-use tarva_db::{Db, migrations};
-use tarva_partitions::{
+use seroni_conformance::json;
+use seroni_core::FixedClock;
+use seroni_db::{Db, migrations};
+use seroni_partitions::{
     Interval, ManagedTable, PartitionKey, PartitionManager, PassTrigger, id_bound, lock_key,
     migration_set, partition_name,
 };
+use sqlx::Executor;
 
 #[test]
 fn partition_bounds_and_lock_keys() {

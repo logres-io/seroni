@@ -10,8 +10,8 @@ import {
   type Context,
   type PreciseInstant,
   type Result,
-} from "@tarva/core";
-import type { DbError, Tx } from "@tarva/db";
+} from "@seroni/core";
+import type { DbError, Tx } from "@seroni/db";
 import { OUTBOX_INSERT_SQL } from "./migrations.ts";
 import {
   serializeJson,

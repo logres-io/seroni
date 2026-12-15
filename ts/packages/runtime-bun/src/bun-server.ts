@@ -1,5 +1,5 @@
-import { err, ok, startupError, type Result, type StartupError } from "@tarva/core";
-import type { AppHandler, ListenOptions, ListeningServer, ServerAdapter } from "@tarva/http";
+import { err, ok, startupError, type Result, type StartupError } from "@seroni/core";
+import type { AppHandler, ListenOptions, ListeningServer, ServerAdapter } from "@seroni/http";
 
 export interface BunServerOptions {
   readonly idleTimeoutSeconds?: number;

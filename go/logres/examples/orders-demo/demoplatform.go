@@ -11,7 +11,7 @@ import (
 	"strings"
 	"sync"
 
-	"tarva.logres.io/go/logres/fakeplatform"
+	"seroni.logres.io/go/logres/fakeplatform"
 )
 
 // The stand-in for the platform that answers the reads and writes the demo's admin pages make (the

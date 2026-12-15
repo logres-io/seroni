@@ -15,12 +15,12 @@ import (
 	"strings"
 	"time"
 
-	"tarva.logres.io/go/admin"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw"
-	"tarva.logres.io/go/httpfw/validate"
-	"tarva.logres.io/go/usecase"
-	"tarva.logres.io/go/workflow"
+	"seroni.logres.io/go/admin"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw"
+	"seroni.logres.io/go/httpfw/validate"
+	"seroni.logres.io/go/usecase"
+	"seroni.logres.io/go/workflow"
 )
 
 // SectionID is the standard admin section id; its UI path is /admin/workflows.

@@ -6,7 +6,7 @@ import (
 	"regexp"
 	"sync"
 
-	"tarva.logres.io/go/config"
+	"seroni.logres.io/go/config"
 )
 
 // RevealedSecret is a secret property's plaintext as the platform reveals it (platform-config

@@ -1,4 +1,4 @@
-import type { Migration, MigrationSet } from "@tarva/db";
+import type { Migration, MigrationSet } from "@seroni/db";
 
 /**
  * Exact shared SQL bytes matching `conformance/migrations/orders.json` (SHA-256 verified).

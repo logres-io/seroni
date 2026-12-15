@@ -4,11 +4,11 @@
 # Usage: scripts/release-go-logres.sh <patch|minor|major|X.Y.Z[-suffix]>
 #        (or: make -C go release-go-logres BUMP=...)
 #
-# A Go module is versioned by its tag alone: tarva.logres.io/go/logres
+# A Go module is versioned by its tag alone: seroni.logres.io/go/logres
 # at vX.Y.Z is the tag go/logres/vX.Y.Z of this repository. There is no VERSION file;
 # the bump base is the highest plain go/logres/vX.Y.Z tag.
 #
-# go.mod keeps `replace tarva.logres.io/go => ../` so the module builds
+# go.mod keeps `replace seroni.logres.io/go => ../` so the module builds
 # against the core module in this checkout. A consumer ignores that replace and resolves the
 # core module by the version go.mod requires, so this script checks the module the way a
 # consumer sees it: the replace stripped (a temporary -modfile), the required core version
@@ -28,8 +28,8 @@ bump="${1:-}"
 repo_root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$repo_root"
 
-module="tarva.logres.io/go/logres"
-core="tarva.logres.io/go"
+module="seroni.logres.io/go/logres"
+core="seroni.logres.io/go"
 prefix="go/logres"
 dir="go/logres"
 gomod="$dir/go.mod"

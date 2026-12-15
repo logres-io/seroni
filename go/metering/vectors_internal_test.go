@@ -5,10 +5,10 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/fwtest"
-	"tarva.logres.io/go/internal/conformance"
-	"tarva.logres.io/go/metrics"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/fwtest"
+	"seroni.logres.io/go/internal/conformance"
+	"seroni.logres.io/go/metrics"
 )
 
 // conformance/outbox/outbox-usage.json is the platform's Go SDK's pinned USAGE rows, copied as

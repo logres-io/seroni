@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"tarva.logres.io/go/logres"
+	"seroni.logres.io/go/logres"
 )
 
 var allResources = []string{"roles", "event-types", "connections", "dispatch-pools", "subscriptions", "processes", "scheduled-jobs", "docs"}

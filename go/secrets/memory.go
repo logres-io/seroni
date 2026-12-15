@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"sync"
 
-	"tarva.logres.io/go/config"
-	"tarva.logres.io/go/fw"
+	"seroni.logres.io/go/config"
+	"seroni.logres.io/go/fw"
 )
 
 // MemoryStore keeps secrets in the process: a store that can be written to ([Writer]), for tests and

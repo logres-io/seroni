@@ -17,10 +17,10 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpclient"
-	"tarva.logres.io/go/httpclient/module"
-	"tarva.logres.io/go/metrics"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpclient"
+	"seroni.logres.io/go/httpclient/module"
+	"seroni.logres.io/go/metrics"
 )
 
 type seenRequest struct {

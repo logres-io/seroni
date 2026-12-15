@@ -8,14 +8,14 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/examples/orders-demo/domain"
-	"tarva.logres.io/go/examples/orders-demo/orders"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/fwtest"
-	"tarva.logres.io/go/id"
-	"tarva.logres.io/go/usecase"
-	"tarva.logres.io/go/usecase/usecasetest"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/examples/orders-demo/domain"
+	"seroni.logres.io/go/examples/orders-demo/orders"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/fwtest"
+	"seroni.logres.io/go/id"
+	"seroni.logres.io/go/usecase"
+	"seroni.logres.io/go/usecase/usecasetest"
 )
 
 func TestMain(m *testing.M) {

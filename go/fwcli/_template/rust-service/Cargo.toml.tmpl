@@ -5,21 +5,21 @@ edition = "2024"
 rust-version = "1.98"
 publish = false
 
-# The Tarva framework crates are consumed via git tag (`rust-vX.Y.Z`). To develop against a
-# local checkout of tarva, add a `[patch."https://github.com/logres-io/tarva"]`
-# section here or in `.cargo/config.toml` mapping each `tarva-*` crate to
-# `{ path = "../tarva/rust/crates/tarva-..." }`. Every `tarva-*` line names the same tag;
-# an upgrade moves them together, with the `cargo-tarva` install in README.md and the CI workflow.
+# The Seroni framework crates are consumed via git tag (`rust-vX.Y.Z`). To develop against a
+# local checkout of seroni, add a `[patch."https://github.com/logres-io/seroni"]`
+# section here or in `.cargo/config.toml` mapping each `seroni-*` crate to
+# `{ path = "../seroni/rust/crates/seroni-..." }`. Every `seroni-*` line names the same tag;
+# an upgrade moves them together, with the `cargo-seroni` install in README.md and the CI workflow.
 [dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
-tarva-admin = { git = "https://github.com/logres-io/tarva", tag = "rust-v0.6.0" }
-tarva-auth = { git = "https://github.com/logres-io/tarva", tag = "rust-v0.6.0", features = ["postgres"] }
-tarva-core = { git = "https://github.com/logres-io/tarva", tag = "rust-v0.6.0", features = ["sqlx"] }
-tarva-db = { git = "https://github.com/logres-io/tarva", tag = "rust-v0.6.0" }
-tarva-logres = { git = "https://github.com/logres-io/tarva", tag = "rust-v0.6.0", features = ["postgres"] }
-tarva-http = { git = "https://github.com/logres-io/tarva", tag = "rust-v0.6.0" }
-tarva-ui = { git = "https://github.com/logres-io/tarva", tag = "rust-v0.6.0" }
-tarva-usecase = { git = "https://github.com/logres-io/tarva", tag = "rust-v0.6.0" }
+seroni-admin = { git = "https://github.com/logres-io/seroni", tag = "rust-v0.6.0" }
+seroni-auth = { git = "https://github.com/logres-io/seroni", tag = "rust-v0.6.0", features = ["postgres"] }
+seroni-core = { git = "https://github.com/logres-io/seroni", tag = "rust-v0.6.0", features = ["sqlx"] }
+seroni-db = { git = "https://github.com/logres-io/seroni", tag = "rust-v0.6.0" }
+seroni-logres = { git = "https://github.com/logres-io/seroni", tag = "rust-v0.6.0", features = ["postgres"] }
+seroni-http = { git = "https://github.com/logres-io/seroni", tag = "rust-v0.6.0" }
+seroni-ui = { git = "https://github.com/logres-io/seroni", tag = "rust-v0.6.0" }
+seroni-usecase = { git = "https://github.com/logres-io/seroni", tag = "rust-v0.6.0" }
 http = "1"
 jiff = { version = "1.0.1", default-features = false, features = ["std", "tzdb-bundle-always"] }
 serde = { version = "1.0", features = ["derive"] }
@@ -30,7 +30,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "ansi"] }
 
 [dev-dependencies]
-tarva-test = { git = "https://github.com/logres-io/tarva", tag = "rust-v0.6.0" }
+seroni-test = { git = "https://github.com/logres-io/seroni", tag = "rust-v0.6.0" }
 
 [lints.rust]
 unsafe_code = "deny"

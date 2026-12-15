@@ -15,12 +15,12 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/event"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/internal/conformance"
-	"tarva.logres.io/go/usecase"
-	"tarva.logres.io/go/usecase/usecasetest"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/event"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/internal/conformance"
+	"seroni.logres.io/go/usecase"
+	"seroni.logres.io/go/usecase/usecasetest"
 )
 
 // The scenarios of conformance/usecase/scenarios.json (Java: UseCaseScenariosConformanceTest): a use

@@ -1,7 +1,7 @@
 package push
 
 import (
-	"tarva.logres.io/go/internal/pushrow"
+	"seroni.logres.io/go/internal/pushrow"
 )
 
 // ErrInvalidPush is what every refused topic, type or data matches with errors.Is.

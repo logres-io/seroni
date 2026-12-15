@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/fwtest"
-	"tarva.logres.io/go/internal/conformance"
-	"tarva.logres.io/go/ratelimit"
+	"seroni.logres.io/go/fwtest"
+	"seroni.logres.io/go/internal/conformance"
+	"seroni.logres.io/go/ratelimit"
 )
 
 type vectorPolicy struct {

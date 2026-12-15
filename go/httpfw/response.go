@@ -3,7 +3,7 @@ package httpfw
 import (
 	"net/http"
 
-	"tarva.logres.io/go/internal/javafmt"
+	"seroni.logres.io/go/internal/javafmt"
 )
 
 // JSON answers with v as JSON written as the Java framework's Jackson mapper writes it (a nil

@@ -1,4 +1,4 @@
-// @tarva/push: the push reader (docs/contracts/push.md sections 6, 7 and 9) with no DOM
+// @seroni/push: the push reader (docs/contracts/push.md sections 6, 7 and 9) with no DOM
 // dependency in its core. `PushCore` is the logic; `PushStream` is its EventTarget face.
 export {
   DEFAULT_RETRY_MS,

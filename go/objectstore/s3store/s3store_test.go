@@ -21,10 +21,10 @@ import (
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/objectstore"
-	"tarva.logres.io/go/objectstore/objectstoretest"
-	"tarva.logres.io/go/objectstore/s3store"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/objectstore"
+	"seroni.logres.io/go/objectstore/objectstoretest"
+	"seroni.logres.io/go/objectstore/s3store"
 )
 
 const limit = 4096

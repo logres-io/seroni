@@ -4,7 +4,7 @@ import (
 	"math/big"
 	"slices"
 
-	"tarva.logres.io/go/decimal"
+	"seroni.logres.io/go/decimal"
 )
 
 // Packaging holds the levels of one product (the measure contract's section 3.3):

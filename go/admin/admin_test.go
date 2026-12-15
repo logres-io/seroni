@@ -13,11 +13,11 @@ import (
 	"strings"
 	"testing"
 
-	"tarva.logres.io/go/admin"
-	"tarva.logres.io/go/config"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw"
-	"tarva.logres.io/go/httpfw/sessionapi"
+	"seroni.logres.io/go/admin"
+	"seroni.logres.io/go/config"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw"
+	"seroni.logres.io/go/httpfw/sessionapi"
 )
 
 // permsResolver is the test's ContextResolver: the caller's permissions are in X-Perms, comma

@@ -37,7 +37,7 @@ import (
 	"strings"
 	"sync"
 
-	"tarva.logres.io/go/ui/compress"
+	"seroni.logres.io/go/ui/compress"
 )
 
 // DefaultPrefix is the URL path the files are served under unless

@@ -12,14 +12,14 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/config"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/fwtest"
-	"tarva.logres.io/go/locks"
-	"tarva.logres.io/go/logres"
-	"tarva.logres.io/go/logres/fakeplatform"
-	"tarva.logres.io/go/protect"
-	"tarva.logres.io/go/secrets"
+	"seroni.logres.io/go/config"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/fwtest"
+	"seroni.logres.io/go/locks"
+	"seroni.logres.io/go/logres"
+	"seroni.logres.io/go/logres/fakeplatform"
+	"seroni.logres.io/go/protect"
+	"seroni.logres.io/go/secrets"
 )
 
 const setPath = "/api/config/orders/secrets/ftp-password"

@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/internal/conformance"
-	"tarva.logres.io/go/logres"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/internal/conformance"
+	"seroni.logres.io/go/logres"
 )
 
 // vector is conformance/receivers/context.json, written by the Java test

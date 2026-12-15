@@ -10,19 +10,19 @@ use std::sync::Arc;
 use jiff::Timestamp;
 use serde::Serialize;
 use serde_json::Value;
-use sqlx::PgPool;
-use tarva_conformance::json;
-use tarva_core::{
+use seroni_conformance::json;
+use seroni_core::{
     ApplicationCode, CausationId, ClientId, Context, CorrelationId, ExecutionId, FixedClock, Ids,
     PrincipalId, instant_serde, instant_text, parse_instant, tsid,
 };
-use tarva_db::{Db, migrations};
-use tarva_usecase::push::DEFAULT_MAX_DATA_BYTES;
-use tarva_usecase::{
+use seroni_db::{Db, migrations};
+use seroni_usecase::push::DEFAULT_MAX_DATA_BYTES;
+use seroni_usecase::{
     AuditData, AuditEntry, DispatchJob, DispatchKind, DispatchMode, DispatchQueue, DomainEvent,
     ErasedEvent, EventMetadata, EventType, OutboxItem, OutboxItemType, OutboxWriter, Push, Sink,
     migration_set,
 };
+use sqlx::PgPool;
 
 #[derive(Serialize)]
 struct Line {
@@ -391,8 +391,8 @@ fn instants_are_written_as_java_wrote_them() {
 #[test]
 fn the_insert_statement_is_the_shared_bytes() {
     assert_eq!(
-        tarva_usecase::INSERT_SQL,
-        tarva_conformance::text("sql/outbox/insert.sql")
+        seroni_usecase::INSERT_SQL,
+        seroni_conformance::text("sql/outbox/insert.sql")
     );
 }
 
@@ -428,8 +428,8 @@ async fn an_outbox_migrated_by_java_is_accepted() {
 fn the_outbox_migration_is_the_java_file() {
     let set = migration_set();
     for f in set.files() {
-        let java = fs::read(tarva_conformance::root().join(format!(
-            "../tarva-data/src/main/resources/db/migration/outbox/{}",
+        let java = fs::read(seroni_conformance::root().join(format!(
+            "../seroni-data/src/main/resources/db/migration/outbox/{}",
             f.name()
         )))
         .unwrap();

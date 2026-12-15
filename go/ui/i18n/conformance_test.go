@@ -10,7 +10,7 @@ import (
 	"slices"
 	"testing"
 
-	"tarva.logres.io/go/ui/i18n"
+	"seroni.logres.io/go/ui/i18n"
 )
 
 // TestConformance compares the package with conformance/i18n/cases.json, which the

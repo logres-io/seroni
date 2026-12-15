@@ -14,15 +14,15 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/auth"
-	"tarva.logres.io/go/auth/authtest"
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/fwtest"
-	"tarva.logres.io/go/httpfw"
-	"tarva.logres.io/go/locks"
-	"tarva.logres.io/go/locks/dblock"
-	"tarva.logres.io/go/partitions"
+	"seroni.logres.io/go/auth"
+	"seroni.logres.io/go/auth/authtest"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/fwtest"
+	"seroni.logres.io/go/httpfw"
+	"seroni.logres.io/go/locks"
+	"seroni.logres.io/go/locks/dblock"
+	"seroni.logres.io/go/partitions"
 )
 
 // authNode is a node whose subscribes authenticate with the real auth module: sessions, bearer

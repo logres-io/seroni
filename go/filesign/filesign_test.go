@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/filesign"
+	"seroni.logres.io/go/filesign"
 )
 
 func TestSignAndVerifySingleAndMultiFile_ClassicalAndHybrid(t *testing.T) {

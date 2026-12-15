@@ -3,7 +3,7 @@ package clientlifecycle
 import (
 	"context"
 
-	"tarva.logres.io/go/fw"
+	"seroni.logres.io/go/fw"
 )
 
 // Fresh reads a client's row past the cache: the tests' view of the table.

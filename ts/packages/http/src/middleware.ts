@@ -1,4 +1,4 @@
-import { serviceError } from "@tarva/core";
+import { serviceError } from "@seroni/core";
 import { problem, type HttpMiddleware, type TraceParent } from "./types.ts";
 
 const TRACEPARENT_RE = /^00-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$/;

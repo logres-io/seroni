@@ -7,8 +7,8 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::Duration;
 
 use serde_json::Value;
-use tarva_conformance::json;
-use tarva_httpclient::{
+use seroni_conformance::json;
+use seroni_httpclient::{
     AcquireOutcome, CircuitBreaker, CircuitBreakerPolicy, CircuitOutcome, CircuitPermit,
     ClientErrorKind,
 };

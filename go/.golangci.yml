@@ -90,4 +90,4 @@ formatters:
   settings:
     goimports:
       local-prefixes:
-        - tarva.logres.io/go
+        - seroni.logres.io/go

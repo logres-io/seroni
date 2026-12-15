@@ -9,7 +9,7 @@
 // names any client in a free field; anyone else chooses between the global value and the session's own
 // client (its identifier, which is what the admin module accepts before it has learned the stored id),
 // and a session for no particular client (`_platform`) manages global values only.
-import type { ServiceError } from "@tarva/api-runtime";
+import type { ServiceError } from "@seroni/api-runtime";
 import FwFormDialog from "../../partials/FwFormDialog.vue";
 import UFormField from "@nuxt/ui/components/FormField.vue";
 import UInput from "@nuxt/ui/components/Input.vue";

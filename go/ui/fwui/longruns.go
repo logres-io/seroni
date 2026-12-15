@@ -10,12 +10,12 @@ import (
 
 	"github.com/a-h/templ"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw"
-	"tarva.logres.io/go/longrun"
-	"tarva.logres.io/go/push"
-	"tarva.logres.io/go/ui/kit"
-	"tarva.logres.io/go/ui/views"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw"
+	"seroni.logres.io/go/longrun"
+	"seroni.logres.io/go/push"
+	"seroni.logres.io/go/ui/kit"
+	"seroni.logres.io/go/ui/views"
 )
 
 // DefaultLongRunPrefix is the path the long-run component's routes hang off unless [LongRunPrefix]

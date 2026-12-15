@@ -279,7 +279,7 @@ func javaHas(t *testing.T, files []string, member string) bool {
 func readJavaTypes(t *testing.T) map[string][]string {
 	t.Helper()
 	types := map[string][]string{}
-	modules, err := filepath.Glob(repoRoot + "/tarva-*/src/*/java")
+	modules, err := filepath.Glob(repoRoot + "/seroni-*/src/*/java")
 	if err != nil {
 		t.Fatal(err)
 	}

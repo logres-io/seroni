@@ -1,9 +1,9 @@
-module tarva.logres.io/go/mcp/interop
+module seroni.logres.io/go/mcp/interop
 
 go 1.27
 
 require (
-	tarva.logres.io/go v0.0.0
+	seroni.logres.io/go v0.0.0
 	github.com/modelcontextprotocol/go-sdk v1.8.0
 )
 
@@ -19,4 +19,4 @@ require (
 	golang.org/x/time v0.15.0 // indirect
 )
 
-replace tarva.logres.io/go => ../..
+replace seroni.logres.io/go => ../..

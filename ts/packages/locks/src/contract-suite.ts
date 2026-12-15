@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { ClientId, LockKey } from "@tarva/core";
+import { ClientId, LockKey } from "@seroni/core";
 import type { LockStore } from "./lock-store.ts";
 
 export interface LockSuiteHarness {

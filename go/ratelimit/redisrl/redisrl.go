@@ -15,8 +15,8 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
-	"tarva.logres.io/go/ratelimit"
-	"tarva.logres.io/go/redisfw"
+	"seroni.logres.io/go/ratelimit"
+	"seroni.logres.io/go/redisfw"
 )
 
 // DefaultPrefix is the key prefix unless [Prefix] sets one. A key is <prefix><name>:<key>.

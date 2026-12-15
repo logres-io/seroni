@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/fwtest"
-	"tarva.logres.io/go/ratelimit"
+	"seroni.logres.io/go/fwtest"
+	"seroni.logres.io/go/ratelimit"
 )
 
 var epoch = time.Date(2026, 10, 15, 12, 0, 0, 0, time.UTC)

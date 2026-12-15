@@ -13,8 +13,8 @@ import (
 	"sync"
 	"time"
 
-	"tarva.logres.io/go/flags"
-	"tarva.logres.io/go/fw"
+	"seroni.logres.io/go/flags"
+	"seroni.logres.io/go/fw"
 )
 
 // FlagSyncResult is the platform's response to POST /api/applications/{app}/flags/sync.

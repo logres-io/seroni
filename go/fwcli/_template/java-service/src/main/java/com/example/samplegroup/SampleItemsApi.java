@@ -1,15 +1,15 @@
 package com.example.samplegroup;
 
-import static io.logres.tarva.validate.Rules.maxLength;
-import static io.logres.tarva.validate.Rules.notBlank;
+import static io.logres.seroni.validate.Rules.maxLength;
+import static io.logres.seroni.validate.Rules.notBlank;
 
-import io.logres.tarva.admin.AdminSection;
-import io.logres.tarva.http.NoBody;
-import io.logres.tarva.http.Operation;
-import io.logres.tarva.http.PathParam;
-import io.logres.tarva.http.QueryParam;
-import io.logres.tarva.http.TypeRef;
-import io.logres.tarva.validate.Validator;
+import io.logres.seroni.admin.AdminSection;
+import io.logres.seroni.http.NoBody;
+import io.logres.seroni.http.Operation;
+import io.logres.seroni.http.PathParam;
+import io.logres.seroni.http.QueryParam;
+import io.logres.seroni.http.TypeRef;
+import io.logres.seroni.validate.Validator;
 import java.time.Instant;
 import java.util.List;
 import org.jspecify.annotations.Nullable;

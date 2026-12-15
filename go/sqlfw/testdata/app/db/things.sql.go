@@ -8,7 +8,7 @@ package db
 import (
 	"context"
 
-	"tarva.logres.io/go/sqlfw/testdata/app/types"
+	"seroni.logres.io/go/sqlfw/testdata/app/types"
 )
 
 const getThing = `-- name: GetThing :one

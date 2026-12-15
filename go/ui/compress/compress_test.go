@@ -14,9 +14,9 @@ import (
 
 	"github.com/andybalholm/brotli"
 
-	"tarva.logres.io/go/ui/assets"
-	"tarva.logres.io/go/ui/compress"
-	"tarva.logres.io/go/ui/ds"
+	"seroni.logres.io/go/ui/assets"
+	"seroni.logres.io/go/ui/compress"
+	"seroni.logres.io/go/ui/ds"
 )
 
 func TestNegotiate(t *testing.T) {

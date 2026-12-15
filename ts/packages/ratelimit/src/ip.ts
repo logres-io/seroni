@@ -80,7 +80,7 @@ function isIpv4MappedIpv6(bytes: Uint8Array): boolean {
 }
 
 /**
- * Normalizes an IP literal string into Tarva's rate-limit key format, or returns `null` if invalid.
+ * Normalizes an IP literal string into Seroni's rate-limit key format, or returns `null` if invalid.
  */
 export function normalizeIpLiteral(raw: string | null | undefined): string | null {
   if (!raw) return null;

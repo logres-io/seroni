@@ -1,8 +1,8 @@
 package orders
 
 import (
-	"tarva.logres.io/go/examples/orders-demo/domain"
-	"tarva.logres.io/go/usecase"
+	"seroni.logres.io/go/examples/orders-demo/domain"
+	"seroni.logres.io/go/usecase"
 )
 
 // PlaceOrder places an order for a customer. A command is parsed at the edge, so one that exists

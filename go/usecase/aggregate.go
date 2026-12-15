@@ -3,8 +3,8 @@ package usecase
 import (
 	"context"
 
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/fw"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/fw"
 )
 
 // Entity names an aggregate for the audit row: its type ("Order") and id.

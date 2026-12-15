@@ -1,5 +1,5 @@
 # What `./mvnw verify` runs, on every push and pull request. PostgreSQL is the embedded server
-# PostgresFixture and tarva-sql-maven-plugin start (no service container, no Docker).
+# PostgresFixture and seroni-sql-maven-plugin start (no service container, no Docker).
 name: ci
 
 on:

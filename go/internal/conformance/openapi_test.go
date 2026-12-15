@@ -3,11 +3,11 @@ package conformance_test
 import (
 	"testing"
 
-	"tarva.logres.io/go/examples/orders-demo/orders"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw"
-	"tarva.logres.io/go/httpfw/sessionapi"
-	"tarva.logres.io/go/internal/conformance"
+	"seroni.logres.io/go/examples/orders-demo/orders"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw"
+	"seroni.logres.io/go/httpfw/sessionapi"
+	"seroni.logres.io/go/internal/conformance"
 )
 
 // The session operations and their fixed components are conformance/openapi/auth.json, byte for

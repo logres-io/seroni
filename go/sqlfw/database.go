@@ -8,8 +8,8 @@ import (
 	"net/url"
 	"os"
 
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/internal/pgembed"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/internal/pgembed"
 )
 
 // withDatabase runs fn with the URL of an empty database migrated by the framework's own runner:

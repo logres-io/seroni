@@ -12,9 +12,9 @@ import (
 	"sync"
 	"testing"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpclient"
-	"tarva.logres.io/go/httpclient/module"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpclient"
+	"seroni.logres.io/go/httpclient/module"
 )
 
 type syncBuf struct {

@@ -1,5 +1,5 @@
 {
-  "name": "@tarva/ratelimit",
+  "name": "@seroni/ratelimit",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -10,11 +10,11 @@
     }
   },
   "dependencies": {
-    "@tarva/core": "workspace:*",
-    "@tarva/redis": "workspace:*",
-    "@tarva/http": "workspace:*"
+    "@seroni/core": "workspace:*",
+    "@seroni/redis": "workspace:*",
+    "@seroni/http": "workspace:*"
   },
   "devDependencies": {
-    "@tarva/testing": "workspace:*"
+    "@seroni/testing": "workspace:*"
   }
 }

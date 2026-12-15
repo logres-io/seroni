@@ -6,8 +6,8 @@ import {
   type CryptoPort,
   type Logger,
   type Metrics,
-} from "@tarva/core";
-import { problem, type HttpMiddleware, type HttpRequestState } from "@tarva/http";
+} from "@seroni/core";
+import { problem, type HttpMiddleware, type HttpRequestState } from "@seroni/http";
 import { isUnlimitedPolicy, type RateLimitPolicy } from "./gcra.ts";
 import { normalizeIpLiteral } from "./ip.ts";
 import type { RateLimiter } from "./stores.ts";

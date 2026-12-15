@@ -1,6 +1,6 @@
 import { readdir, readFile, lstat } from "node:fs/promises";
 import path from "node:path";
-import { nodeCrypto, serviceError, type CryptoPort } from "@tarva/core";
+import { nodeCrypto, serviceError, type CryptoPort } from "@seroni/core";
 import { applySecurityHeaders, DEFAULT_SPA_CSP } from "./middleware.ts";
 import { problem, type HttpMethod } from "./types.ts";
 

@@ -9,11 +9,11 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"tarva.logres.io/go/errlog"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/internal/dbtx"
-	"tarva.logres.io/go/trace"
-	"tarva.logres.io/go/usecase"
+	"seroni.logres.io/go/errlog"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/internal/dbtx"
+	"seroni.logres.io/go/trace"
+	"seroni.logres.io/go/usecase"
 )
 
 // How long a delivery is put off (contract section 6.2).

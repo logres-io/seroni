@@ -8,7 +8,7 @@ import {
   type Clock,
   type Result,
   type ServiceError,
-} from "@tarva/core";
+} from "@seroni/core";
 
 export type HeaderEntry = readonly [string, string];
 

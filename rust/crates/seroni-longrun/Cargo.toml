@@ -1,0 +1,47 @@
+[package]
+name = "seroni-longrun"
+description = "Durable multi-step long-running operations (docs/contracts/long-running-operations.md)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+postgres = []
+
+[dependencies]
+axum = { workspace = true }
+futures = { workspace = true }
+seroni-core = { workspace = true }
+seroni-db = { workspace = true }
+seroni-http = { workspace = true }
+seroni-locks = { workspace = true }
+seroni-objectstore = { workspace = true }
+seroni-openapi-derive = { workspace = true }
+seroni-partitions = { workspace = true }
+seroni-push = { workspace = true, features = ["postgres"] }
+seroni-trace = { workspace = true }
+seroni-usecase = { workspace = true }
+http = { workspace = true }
+jiff = { workspace = true }
+regex = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sqlx = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+seroni-logres = { workspace = true, features = ["longrun"] }
+seroni-locks = { workspace = true, features = ["postgres"] }
+seroni-objectstore = { workspace = true, features = ["routes"] }
+seroni-test = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+tokio-util = { workspace = true }
+
+[lints]
+workspace = true

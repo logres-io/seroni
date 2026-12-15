@@ -4,7 +4,7 @@ import (
 	"embed"
 	"io/fs"
 
-	"tarva.logres.io/go/fw"
+	"seroni.logres.io/go/fw"
 )
 
 // ModuleID is the module that contributes the fw_client_settings migration set (the Java module's id).

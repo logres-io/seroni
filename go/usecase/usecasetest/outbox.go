@@ -4,8 +4,8 @@ import (
 	"encoding/json/v2"
 	"testing"
 
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/event"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/event"
 )
 
 // OutboxEvent is one decoded EVENT row from outbox_messages.

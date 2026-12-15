@@ -1,5 +1,5 @@
 {
-  "name": "@tarva/push-live-list-sample",
+  "name": "@seroni/push-live-list-sample",
   "version": "0.0.0",
   "private": true,
   "license": "Apache-2.0",
@@ -11,7 +11,7 @@
     "typecheck": "tsc --build tsconfig.node.json && vue-tsc --build tsconfig.app.json"
   },
   "dependencies": {
-    "@tarva/ui": "link:../../packages/ui",
+    "@seroni/ui": "link:../../packages/ui",
     "vue": "catalog:"
   },
   "devDependencies": {

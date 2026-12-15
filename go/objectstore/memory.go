@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"tarva.logres.io/go/fw"
+	"seroni.logres.io/go/fw"
 )
 
 // memoryStore keeps values in this process only: for tests and throwaway use.

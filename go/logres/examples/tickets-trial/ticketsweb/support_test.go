@@ -5,8 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/fwtest"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/fwtest"
 )
 
 func TestMain(m *testing.M) {

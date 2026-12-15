@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"tarva.logres.io/go/fw"
+	"seroni.logres.io/go/fw"
 )
 
 // Field workers (sessions-and-login contract section 15): the platform issues a short access token

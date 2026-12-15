@@ -12,10 +12,10 @@ import (
 
 	"github.com/a-h/templ"
 
-	"tarva.logres.io/go/ui/ds"
-	"tarva.logres.io/go/ui/i18n"
-	"tarva.logres.io/go/ui/kit"
-	"tarva.logres.io/go/ui/views"
+	"seroni.logres.io/go/ui/ds"
+	"seroni.logres.io/go/ui/i18n"
+	"seroni.logres.io/go/ui/kit"
+	"seroni.logres.io/go/ui/views"
 )
 
 // The drawer every list page has, and the signal that holds the selected record.

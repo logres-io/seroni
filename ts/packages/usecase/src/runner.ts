@@ -14,8 +14,8 @@ import {
   type Result,
   type TimerFamily,
   type UseCaseName,
-} from "@tarva/core";
-import type { Db, DbError, Tx } from "@tarva/db";
+} from "@seroni/core";
+import type { Db, DbError, Tx } from "@seroni/db";
 import { OutboxWriter, type OutboxSink } from "./outbox.ts";
 import {
   _sealAuthorized,
@@ -112,7 +112,7 @@ export interface RunOptions {
 }
 
 /**
- * Executes Tarva use cases inside the full contract envelope:
+ * Executes Seroni use cases inside the full contract envelope:
  * validate -> authorize -> [load -> authorizeLoaded] -> execute -> single READ COMMITTED tx
  * (persist writes in plan order -> outbox events -> dispatch jobs -> audit row -> commit)
  * with ConflictPolicy (fail or retry with 0.5x..1.5x jitter) and savepoint-based `runJoined`.

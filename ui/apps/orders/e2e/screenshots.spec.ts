@@ -1,5 +1,5 @@
 // Screenshots of the application's states, light and dark, desktop and phone, for review. Runs only with
-// SCREENSHOTS=1 (`pnpm --filter @tarva/orders-web screenshots`); the files go to screenshots/
+// SCREENSHOTS=1 (`pnpm --filter @seroni/orders-web screenshots`); the files go to screenshots/
 // (git-ignored).
 import { cancelBehindTheScenes, expect, freshData, openPage, placeOrder, test } from "./fixtures.ts";
 

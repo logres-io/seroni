@@ -16,8 +16,8 @@ import (
 	"strconv"
 	"strings"
 
-	"tarva.logres.io/go/httpfw"
-	"tarva.logres.io/go/objectstore"
+	"seroni.logres.io/go/httpfw"
+	"seroni.logres.io/go/objectstore"
 )
 
 // The codes of the routes' refusals.

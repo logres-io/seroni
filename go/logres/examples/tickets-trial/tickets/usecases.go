@@ -6,13 +6,13 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"tarva.logres.io/go/clientsettings"
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/event"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/id"
-	"tarva.logres.io/go/logres/examples/tickets-trial/domain"
-	"tarva.logres.io/go/usecase"
+	"seroni.logres.io/go/clientsettings"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/event"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/id"
+	"seroni.logres.io/go/logres/examples/tickets-trial/domain"
+	"seroni.logres.io/go/usecase"
 )
 
 // The longest subject, and the longest description, note and comment, which the table's CHECKs repeat.

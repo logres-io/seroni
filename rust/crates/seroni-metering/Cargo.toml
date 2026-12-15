@@ -1,0 +1,43 @@
+[package]
+name = "seroni-metering"
+description = "Per-client usage metering and advisory quota checks (docs/contracts/metering.md)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+postgres = ["dep:seroni-db", "dep:seroni-locks", "dep:sqlx"]
+
+[dependencies]
+seroni-core = { workspace = true }
+seroni-db = { workspace = true, optional = true }
+seroni-http = { workspace = true }
+seroni-locks = { workspace = true, optional = true }
+seroni-usecase = { workspace = true }
+jiff = { workspace = true }
+regex = { workspace = true }
+reqwest = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sqlx = { workspace = true, optional = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["time", "sync"] }
+tracing = { workspace = true }
+
+[dev-dependencies]
+axum = { workspace = true }
+seroni-db = { workspace = true }
+seroni-locks = { workspace = true }
+seroni-metering = { path = ".", features = ["postgres"] }
+seroni-test = { workspace = true }
+http = { workspace = true }
+sqlx = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net"] }
+
+[lints]
+workspace = true

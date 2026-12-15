@@ -1,4 +1,4 @@
-import { err, ok, type Result } from "@tarva/core";
+import { err, ok, type Result } from "@seroni/core";
 import {
   mapPostgresError,
   normalizePostgresUrl,
@@ -11,7 +11,7 @@ import {
   type SqlRows,
   type SqlTx,
   type SqlValue,
-} from "@tarva/db";
+} from "@seroni/db";
 
 interface BunSqlResult extends Array<SqlRow> {
   readonly count?: number;

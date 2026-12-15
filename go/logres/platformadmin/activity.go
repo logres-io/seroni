@@ -9,10 +9,10 @@ import (
 	"strings"
 	"time"
 
-	"tarva.logres.io/go/admin"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw"
-	"tarva.logres.io/go/logres"
+	"seroni.logres.io/go/admin"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw"
+	"seroni.logres.io/go/logres"
 )
 
 const (

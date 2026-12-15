@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"tarva.logres.io/go/admin"
-	"tarva.logres.io/go/logres/platformadmin"
+	"seroni.logres.io/go/admin"
+	"seroni.logres.io/go/logres/platformadmin"
 )
 
 func vectorFile(t *testing.T, name string, into any) {

@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"tarva.logres.io/go/httpfw/validate"
+	"seroni.logres.io/go/httpfw/validate"
 )
 
 // constraints holds the constraints of the request bodies' validators by record type and field

@@ -30,9 +30,9 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"tarva.logres.io/go/config"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw/openapi"
+	"seroni.logres.io/go/config"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw/openapi"
 )
 
 // ModuleID is the HTTP module's id; it claims the configuration component "http".

@@ -7,9 +7,9 @@ import (
 	"slices"
 	"time"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw"
-	"tarva.logres.io/go/trace"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw"
+	"seroni.logres.io/go/trace"
 )
 
 // The codes of a refused request (contract section 8). The message names no reason: the reason is

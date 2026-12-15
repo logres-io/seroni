@@ -6,7 +6,7 @@ import (
 	"net/url"
 	"strings"
 
-	"tarva.logres.io/go/httpfw"
+	"seroni.logres.io/go/httpfw"
 )
 
 // isNavigation is an HTML navigation (contract 7.4): GET or HEAD, no Authorization, and

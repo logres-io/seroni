@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# Cut a release of the Go framework's core module (go/), tarva.logres.io/go.
+# Cut a release of the Go framework's core module (go/), seroni.logres.io/go.
 #
 # Usage: scripts/release-go.sh <patch|minor|major|X.Y.Z[-suffix]>
 #        (or: make -C go release-go BUMP=...)
 #
-# A Go module is versioned by its tag alone: tarva.logres.io/go at vX.Y.Z is
+# A Go module is versioned by its tag alone: seroni.logres.io/go at vX.Y.Z is
 # the tag go/vX.Y.Z of this repository (the tag prefix is the module's directory). There is no
 # VERSION file; the bump base is the highest plain go/vX.Y.Z tag, and with none the base is 0.0.0
 # (the first release is cut with an explicit version: BUMP=0.1.0). The repository's own vX.Y.Z
 # tags are the Java release and do not count. On confirm this tags HEAD and pushes main and the
 # tag; consumers (the platform's push gateway) then
-# `go get tarva.logres.io/go@vX.Y.Z`.
+# `go get seroni.logres.io/go@vX.Y.Z`.
 #
 # The nested modules (go/ui, go/ui/fwui, go/logres, go/tools) are released on their own and
 # are not part of this tag; go/ui has its own script (release-go-ui.sh).
@@ -29,7 +29,7 @@ bump="${1:-}"
 repo_root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$repo_root"
 
-module="tarva.logres.io/go"
+module="seroni.logres.io/go"
 prefix="go"
 gomod="go/go.mod"
 
@@ -60,7 +60,7 @@ if grep -Eq '^[[:space:]]*replace([[:space:]]|\()' "$gomod"; then
 	echo "✗ $gomod has a replace directive; a consumer ignores it, so the published module would not build." >&2
 	exit 1
 fi
-if grep -Eq 'tarva\.logres\.io/go/' <(grep -v '^module' "$gomod"); then
+if grep -Eq 'seroni\.logres\.io/go/' <(grep -v '^module' "$gomod"); then
 	echo "✗ $gomod requires a nested framework module (go/ui, go/logres, ...); the core must stand alone." >&2
 	exit 1
 fi

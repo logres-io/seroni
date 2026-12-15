@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"tarva.logres.io/go/auth"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw"
+	"seroni.logres.io/go/auth"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw"
 )
 
 type fieldPing struct {

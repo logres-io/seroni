@@ -7,8 +7,8 @@ import (
 	"slices"
 	"sync/atomic"
 
-	"tarva.logres.io/go/errlog"
-	"tarva.logres.io/go/trace"
+	"seroni.logres.io/go/errlog"
+	"seroni.logres.io/go/trace"
 )
 
 // LogLevel is the value of app.log.level.

@@ -9,18 +9,18 @@ use std::sync::Arc;
 use http::{HeaderValue, Method};
 use serde::Deserialize;
 use serde_json::Value;
-use tarva_client_settings::{ClientSetting, ClientSettings};
-use tarva_conformance::json;
-use tarva_core::{ClientId, Context};
-use tarva_http::{DispatcherConfig, HttpError, Request, RouteOptions, Router, TestClient};
-use tarva_ui::assets::Assets;
-use tarva_ui::html::Html;
-use tarva_ui::kit::appshell::Brand;
-use tarva_ui::theme::{
+use seroni_client_settings::{ClientSetting, ClientSettings};
+use seroni_conformance::json;
+use seroni_core::{ClientId, Context};
+use seroni_http::{DispatcherConfig, HttpError, Request, RouteOptions, Router, TestClient};
+use seroni_ui::assets::Assets;
+use seroni_ui::html::Html;
+use seroni_ui::kit::appshell::Brand;
+use seroni_ui::theme::{
     ClientTheme, TOKENS_JSON, ThemeValues, check_file, check_token_value, check_value, lookup,
     tokens,
 };
-use tarva_ui::views::{Views, ViewsConfig};
+use seroni_ui::views::{Views, ViewsConfig};
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -59,14 +59,14 @@ fn declared_in_block(css: &str, header: &str) -> Result<Vec<String>, String> {
 fn embedded_tokens_json_matches_shared_file_and_tokens_css() {
     let shared_path = repo_root().join("ui-kit/theme/tokens.json");
     let crate_copy_path =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../crates/tarva-ui/theme/tokens.json");
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../crates/seroni-ui/theme/tokens.json");
 
     let shared_bytes = fs::read(&shared_path).unwrap();
     let crate_copy_bytes = fs::read(&crate_copy_path).unwrap();
 
     assert_eq!(
         crate_copy_bytes, shared_bytes,
-        "rust/crates/tarva-ui/theme/tokens.json must be byte-for-byte equal to ui-kit/theme/tokens.json"
+        "rust/crates/seroni-ui/theme/tokens.json must be byte-for-byte equal to ui-kit/theme/tokens.json"
     );
     assert_eq!(
         TOKENS_JSON,

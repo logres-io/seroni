@@ -8,7 +8,7 @@ import (
 	"reflect"
 	"testing"
 
-	"tarva.logres.io/go/flags"
+	"seroni.logres.io/go/flags"
 )
 
 type conformanceFile struct {

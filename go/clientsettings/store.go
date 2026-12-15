@@ -3,8 +3,8 @@ package clientsettings
 import (
 	"context"
 
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/fw"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/fw"
 )
 
 // Store reads settings straight from the database, without a cache (contract section 4): an

@@ -8,15 +8,15 @@ license.workspace = true
 publish = false
 
 [dependencies]
-tarva-core = { workspace = true }
-tarva-db = { workspace = true }
-tarva-locks = { workspace = true, features = ["postgres", "redis"] }
-tarva-redis = { workspace = true }
+seroni-core = { workspace = true }
+seroni-db = { workspace = true }
+seroni-locks = { workspace = true, features = ["postgres", "redis"] }
+seroni-redis = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
 tracing-subscriber = { workspace = true }
 
 [dev-dependencies]
-tarva-test = { workspace = true }
+seroni-test = { workspace = true }
 
 [lints]
 workspace = true

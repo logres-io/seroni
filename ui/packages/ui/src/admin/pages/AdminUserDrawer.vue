@@ -3,7 +3,7 @@
 // await an invitation, its state with Resend (by email, or as a link shown once) and Revoke, each
 // asked for first (useConfirm). A failure is shown in the platform's words; the invitation link is
 // only ever in the dialog that shows it.
-import { toServiceError } from "@tarva/api-runtime";
+import { toServiceError } from "@seroni/api-runtime";
 import FwDetailField from "../../components/FwDetailField.vue";
 import FwDetailList from "../../components/FwDetailList.vue";
 import FwFormSection from "../../components/FwFormSection.vue";

@@ -3,8 +3,8 @@ package clientlifecycle
 import (
 	"time"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/usecase"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/usecase"
 )
 
 // State is where a client is in the application (contract section 5).

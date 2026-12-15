@@ -1,8 +1,8 @@
 # Sample Title
 
 Sample Title (`sample-app`) is a Java 25 service on the FlowCatalyst framework, made by
-`fw new --lang java`; its parent POM (`tarva-app-parent`) in `pom.xml` pins the framework
-version, Error Prone, NullAway (`@NullMarked`), `tarva-errorprone` guardrails and checked SQL.
+`fw new --lang java`; its parent POM (`seroni-app-parent`) in `pom.xml` pins the framework
+version, Error Prone, NullAway (`@NullMarked`), `seroni-errorprone` guardrails and checked SQL.
 
 - `src/main/java/com/example/samplegroup/Application.java` runs linear assembly (`App.create` ->
   declarations -> `Boot` -> `Running`) and `App.launch` (`serve`, `sync`, `openapi`, `list`,
@@ -16,8 +16,8 @@ version, Error Prone, NullAway (`@NullMarked`), `tarva-errorprone` guardrails an
 ## Commands
 
 - `./mvnw verify` (or `make check`) before every commit: Java 25 compilation with Error Prone,
-  NullAway and all five `tarva-errorprone` checkers, JUnit tests against embedded PostgreSQL,
-  OpenAPI drift check, and `tarva-sql-maven-plugin:check`.
+  NullAway and all five `seroni-errorprone` checkers, JUnit tests against embedded PostgreSQL,
+  OpenAPI drift check, and `seroni-sql-maven-plugin:check`.
 - `./mvnw -Pgenerate-sql -DskipTests package` after changing a migration or `.sql` file; commit
   `src/main/java-generated/`.
 - `./mvnw test -Dtest=ApplicationTest#theCommittedOpenApiDocumentIsCurrent -Dopenapi.update=true`
@@ -39,7 +39,7 @@ version, Error Prone, NullAway (`@NullMarked`), `tarva-errorprone` guardrails an
   (read only when `APP_ENV` is `local` or `test`).
 - Never edit generated files (`src/main/java-generated/`, `web/openapi.json`) by hand. Never pass
   `-Dfw.sql.skip=true` (it skips `add-source` and breaks compilation).
-- Tests run against real embedded PostgreSQL (`PostgresFixture` from `tarva-testing`); do not
+- Tests run against real embedded PostgreSQL (`PostgresFixture` from `seroni-testing`); do not
   mock the database or repository.
 - A no-op returns `Decision.noChange`, never a business-rule error.
 

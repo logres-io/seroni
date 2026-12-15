@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/internal/dbtx"
-	"tarva.logres.io/go/usecase"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/internal/dbtx"
+	"seroni.logres.io/go/usecase"
 )
 
 func contextForRunClient(cx fw.Context, client fw.ClientID) fw.Context {

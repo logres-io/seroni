@@ -15,9 +15,9 @@ import (
 	"github.com/a-h/templ"
 	"golang.org/x/net/html"
 
-	"tarva.logres.io/go/ui/assets"
-	"tarva.logres.io/go/ui/kit"
-	"tarva.logres.io/go/ui/views"
+	"seroni.logres.io/go/ui/assets"
+	"seroni.logres.io/go/ui/kit"
+	"seroni.logres.io/go/ui/views"
 )
 
 const xss = "<script>alert(1)</script>"

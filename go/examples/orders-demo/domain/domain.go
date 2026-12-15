@@ -8,8 +8,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"tarva.logres.io/go/id"
-	"tarva.logres.io/go/usecase"
+	"seroni.logres.io/go/id"
+	"seroni.logres.io/go/usecase"
 )
 
 // OrderKind gives order ids their prefix: id.ID[OrderKind] is not id.ID[LineKind].

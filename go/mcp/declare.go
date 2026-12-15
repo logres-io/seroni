@@ -12,9 +12,9 @@ import (
 	"strings"
 	"sync"
 
-	"tarva.logres.io/go/config"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw"
+	"seroni.logres.io/go/config"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw"
 )
 
 // ModuleID is the MCP module's id; it claims the configuration component "mcp".

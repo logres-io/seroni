@@ -484,10 +484,10 @@ func moduleSet() map[string]string {
 }
 
 // frameworkModule is the core module's path, the prefix of the other three.
-const frameworkModule = "tarva.logres.io/go"
+const frameworkModule = "seroni.logres.io/go"
 
 // javaFrameworkParent is the Maven groupId:artifactId of the Java service parent POM.
-const javaFrameworkParent = "io.logres:tarva-app-parent"
+const javaFrameworkParent = "io.logres:seroni-app-parent"
 
 // javaModuleSet is the Java parent POM coordinate and version read from the embedded pom.xml.
 func javaModuleSet() map[string]string {
@@ -512,7 +512,7 @@ func javaModuleSet() map[string]string {
 }
 
 // rustFrameworkCrate is the core crate of the Rust framework.
-const rustFrameworkCrate = "tarva-core"
+const rustFrameworkCrate = "seroni-core"
 
 // rustModuleSet is the Rust framework source read from the embedded Cargo.toml.tmpl.
 func rustModuleSet() map[string]string {
@@ -536,5 +536,5 @@ func rustModuleSet() map[string]string {
 			}
 		}
 	}
-	panic("fw: the embedded Rust template's Cargo.toml.tmpl has no tarva-core git source")
+	panic("fw: the embedded Rust template's Cargo.toml.tmpl has no seroni-core git source")
 }

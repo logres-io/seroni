@@ -9,7 +9,7 @@ import (
 	"embed"
 	"io/fs"
 
-	"tarva.logres.io/go/fw"
+	"seroni.logres.io/go/fw"
 )
 
 // ModuleID is the tickets module's id, the module of its migration set (as in Java).

@@ -3,11 +3,11 @@ package orders
 import (
 	"net/http"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw"
-	"tarva.logres.io/go/ui/ds"
-	"tarva.logres.io/go/ui/kit"
-	"tarva.logres.io/go/ui/views"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw"
+	"seroni.logres.io/go/ui/ds"
+	"seroni.logres.io/go/ui/kit"
+	"seroni.logres.io/go/ui/views"
 )
 
 // Flashes are the messages a flash key in a redirect may stand for. The text never comes from the

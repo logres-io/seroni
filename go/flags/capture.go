@@ -1,6 +1,6 @@
 package flags
 
-import "tarva.logres.io/go/fw"
+import "seroni.logres.io/go/fw"
 
 // TracingCapture is the switch an operator turns on to keep every trace of one client, or of all
 // (tracing contract section 7): off by default, operators only, never exposed to a client. Every

@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/auth"
-	"tarva.logres.io/go/ratelimit"
+	"seroni.logres.io/go/auth"
+	"seroni.logres.io/go/ratelimit"
 )
 
 type vectorCase struct {

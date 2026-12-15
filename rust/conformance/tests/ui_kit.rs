@@ -1,5 +1,5 @@
 //! Shared UI-kit fixture conformance (`ui-kit/fixtures/`), asset SHA-256 verification,
-//! CSP, Datastar SSE, Markdown sanitization, and XSS sweep tests for `tarva-ui`.
+//! CSP, Datastar SSE, Markdown sanitization, and XSS sweep tests for `seroni-ui`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -10,25 +10,25 @@ use http::{HeaderMap, HeaderValue, Method, StatusCode};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-use sha2::{Digest, Sha256};
-use tarva_ui::assets::{
+use seroni_ui::assets::{
     Assets, CODE_EDITOR_SHA256, DATASTAR_SHA256, DIAGRAM_SHA256, MERMAID_SHA256, SPRITE_ALIAS_PATH,
 };
-use tarva_ui::ds::{
+use seroni_ui::ds::{
     PatchOptions, format_patch_elements, format_patch_signals, format_redirect, is_local_path,
 };
-use tarva_ui::html::{
+use seroni_ui::html::{
     Attrs, BLOCKED_URL, Html, RenderCtx, check_url, validate_id, validate_signal,
 };
-use tarva_ui::htmlnorm::{diff, normalize};
-use tarva_ui::kit::{
+use seroni_ui::htmlnorm::{diff, normalize};
+use seroni_ui::kit::{
     appshell, button, code, codeeditor, diagram, display, form, forms, forms2, interactive, list,
     markdown, multiselect, overlay, password, permissiondenied, picklist, searchselect, secretref,
     surface, table, tablist, tabs, time,
 };
-use tarva_ui::kit::{calendar, chart, dateinput, longrun, navigate};
-use tarva_ui::md::render_markdown;
-use tarva_ui::views::{csp, csp_with_image_sources};
+use seroni_ui::kit::{calendar, chart, dateinput, longrun, navigate};
+use seroni_ui::md::render_markdown;
+use seroni_ui::views::{csp, csp_with_image_sources};
+use sha2::{Digest, Sha256};
 
 #[derive(Debug, Deserialize)]
 struct FixtureDoc {

@@ -5,7 +5,7 @@ import (
 	"sync"
 	"time"
 
-	"tarva.logres.io/go/fw"
+	"seroni.logres.io/go/fw"
 )
 
 // FieldReplayWindow is how long a proof's jti is remembered: the nonce window (two 5-minute

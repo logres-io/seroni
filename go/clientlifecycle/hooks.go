@@ -9,10 +9,10 @@ import (
 	"slices"
 	"time"
 
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/trace"
-	"tarva.logres.io/go/usecase"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/trace"
+	"seroni.logres.io/go/usecase"
 )
 
 // hookPoint is where in the lifecycle a hook runs (contract section 6).

@@ -4,9 +4,9 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 
-	"tarva.logres.io/go/decimal"
-	"tarva.logres.io/go/httpfw/openapi"
-	"tarva.logres.io/go/money"
+	"seroni.logres.io/go/decimal"
+	"seroni.logres.io/go/httpfw/openapi"
+	"seroni.logres.io/go/money"
 )
 
 // UnitPrice is a price per unit, a rate (the measure contract's section 4): 0.40 ZAR per KGM. The

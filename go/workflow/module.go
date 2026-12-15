@@ -13,16 +13,16 @@ import (
 	"sync"
 	"time"
 
-	"tarva.logres.io/go/background"
-	"tarva.logres.io/go/config"
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw"
-	"tarva.logres.io/go/locks"
-	"tarva.logres.io/go/metrics"
-	"tarva.logres.io/go/partitions"
-	"tarva.logres.io/go/push"
-	"tarva.logres.io/go/usecase"
+	"seroni.logres.io/go/background"
+	"seroni.logres.io/go/config"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw"
+	"seroni.logres.io/go/locks"
+	"seroni.logres.io/go/metrics"
+	"seroni.logres.io/go/partitions"
+	"seroni.logres.io/go/push"
+	"seroni.logres.io/go/usecase"
 )
 
 // Module constants (docs/contracts/workflows.md section 2).

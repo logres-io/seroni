@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/flags"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/metrics"
+	"seroni.logres.io/go/flags"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/metrics"
 )
 
 type solverMode string

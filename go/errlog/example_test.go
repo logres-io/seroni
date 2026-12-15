@@ -7,7 +7,7 @@ import (
 	"log/slog"
 	"os"
 
-	"tarva.logres.io/go/errlog"
+	"seroni.logres.io/go/errlog"
 )
 
 // withoutTime drops the time, so the example's output is fixed.

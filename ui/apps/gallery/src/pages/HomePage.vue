@@ -8,7 +8,7 @@ const fromNuxtUi = behaviours.filter((row) => /^U[A-Z]/.test(row.by)).length;
 
 <template>
   <div>
-    <UPageHeader title="FlowCatalyst UI gallery" description="The platform behaviours @tarva/ui provides, on Nuxt UI, under the strict CSP" />
+    <UPageHeader title="FlowCatalyst UI gallery" description="The platform behaviours @seroni/ui provides, on Nuxt UI, under the strict CSP" />
     <p class="mb-4 text-sm text-muted">
       {{ behaviours.length }} behaviours: {{ fromNuxtUi }} by a Nuxt UI component used directly, the others by a FlowCatalyst part
       built on Nuxt UI (docs/ui/nuxt-native.md). Each one is exercised by a Playwright test.

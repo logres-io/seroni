@@ -16,13 +16,13 @@ import (
 	"io/fs"
 	"os"
 
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/examples/orders-demo/orders"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw"
-	"tarva.logres.io/go/locks"
-	"tarva.logres.io/go/locks/dblock"
-	"tarva.logres.io/go/logres"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/examples/orders-demo/orders"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw"
+	"seroni.logres.io/go/locks"
+	"seroni.logres.io/go/locks/dblock"
+	"seroni.logres.io/go/logres"
 )
 
 //go:embed migrations/*.sql

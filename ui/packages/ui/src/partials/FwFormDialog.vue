@@ -10,7 +10,7 @@
 // A field that commits to the state on blur (UInputNumber) counts as changed while it is typed in:
 // the dialog also compares the fields' own drafts with the ones it opened with (friction F21). The
 // form's behaviour is lib/schemaForm.ts, shared with FwFormPage.
-import type { ServiceError } from "@tarva/api-runtime";
+import type { ServiceError } from "@seroni/api-runtime";
 import UButton from "@nuxt/ui/components/Button.vue";
 import UForm from "@nuxt/ui/components/Form.vue";
 import UModal from "@nuxt/ui/components/Modal.vue";

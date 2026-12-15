@@ -10,11 +10,11 @@ import (
 	"strings"
 	"time"
 
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/flags"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/trace"
-	"tarva.logres.io/go/usecase"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/flags"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/trace"
+	"seroni.logres.io/go/usecase"
 )
 
 // AuditEntityType is the entity type recorded on audit rows when a workflow step is the first

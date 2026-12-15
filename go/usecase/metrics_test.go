@@ -3,7 +3,7 @@ package usecase_test
 import (
 	"io"
 
-	"tarva.logres.io/go/metrics"
+	"seroni.logres.io/go/metrics"
 )
 
 func writeMetrics(w io.Writer, e *env) error {

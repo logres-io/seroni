@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/flags"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/logres"
+	"seroni.logres.io/go/flags"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/logres"
 )
 
 type testFlagPlatform struct {

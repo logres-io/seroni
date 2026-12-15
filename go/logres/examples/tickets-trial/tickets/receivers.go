@@ -7,14 +7,14 @@ import (
 	"sync/atomic"
 	"time"
 
-	"tarva.logres.io/go/background"
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpclient/module"
-	"tarva.logres.io/go/locks"
-	"tarva.logres.io/go/logres"
-	"tarva.logres.io/go/secrets"
-	"tarva.logres.io/go/usecase"
+	"seroni.logres.io/go/background"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpclient/module"
+	"seroni.logres.io/go/locks"
+	"seroni.logres.io/go/logres"
+	"seroni.logres.io/go/secrets"
+	"seroni.logres.io/go/usecase"
 )
 
 // The gauges the gauge loop publishes.

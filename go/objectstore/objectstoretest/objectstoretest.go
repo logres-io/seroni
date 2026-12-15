@@ -13,7 +13,7 @@ import (
 	"sync"
 	"testing"
 
-	"tarva.logres.io/go/objectstore"
+	"seroni.logres.io/go/objectstore"
 )
 
 // Harness supplies the driver under test.

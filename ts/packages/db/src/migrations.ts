@@ -6,7 +6,7 @@ import {
   type CryptoPort,
   type Result,
   type StartupError,
-} from "@tarva/core";
+} from "@seroni/core";
 import type { Db } from "./databases.ts";
 
 export interface Migration {
@@ -67,7 +67,7 @@ CREATE TABLE IF NOT EXISTS fw_schema_history (
 `;
 
 /**
- * Runs Tarva migrations on `fw_schema_history`, compatible byte-for-byte with Java, Go, and Rust.
+ * Runs Seroni migrations on `fw_schema_history`, compatible byte-for-byte with Java, Go, and Rust.
  * - Acquires PostgreSQL session advisory lock for the entire run.
  * - Validates duplicate versions, changed checksums, missing applied files, and out-of-order unapplied files.
  * - Runs each unapplied migration file in its own transaction alongside its `fw_schema_history` row.

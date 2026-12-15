@@ -15,7 +15,7 @@ import {
   type Result,
   type ServiceError,
   type TimerFamily,
-} from "@tarva/core";
+} from "@seroni/core";
 import {
   CircuitBreaker,
   classifyFailureKindOutcome,
@@ -462,7 +462,7 @@ class ClientCredentialsTokenCache {
 
         const headers: Record<string, string> = {
           "Content-Type": "application/x-www-form-urlencoded",
-          "User-Agent": "tarva-httpclient",
+          "User-Agent": "seroni-httpclient",
         };
         if (this.#opts.method === "BASIC") {
           const basic = Buffer.from(`${this.#opts.clientId}:${this.#opts.clientSecret()}`, "utf8").toString("base64");
@@ -767,7 +767,7 @@ export class ServiceClient {
     }
 
     const baseHeaders: Record<string, string> = {
-      "User-Agent": "tarva-httpclient",
+      "User-Agent": "seroni-httpclient",
       ...this.#defaultHeaders,
     };
     if (opts.headers) {

@@ -11,7 +11,7 @@ import (
 	"math"
 	"time"
 
-	"tarva.logres.io/go/internal/b64url"
+	"seroni.logres.io/go/internal/b64url"
 )
 
 const (

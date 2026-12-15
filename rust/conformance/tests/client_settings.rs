@@ -9,19 +9,19 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json as json_val};
-use sqlx::{Executor, PgPool};
-use tarva_client_settings::{
+use seroni_client_settings::{
     ClientSetting, ClientSettings, ClientSettingsError, ClientSettingsRepository,
     ClientSettingsStore, is_valid_key, migration_set,
 };
-use tarva_conformance::json;
-use tarva_core::metrics::Metrics;
-use tarva_core::{BoxFuture, ClientId, Context, FixedClock, Ids};
-use tarva_db::{Db, Tx};
-use tarva_usecase::{
+use seroni_conformance::json;
+use seroni_core::metrics::Metrics;
+use seroni_core::{BoxFuture, ClientId, Context, FixedClock, Ids};
+use seroni_db::{Db, Tx};
+use seroni_usecase::{
     AuditEntry, Authorized, DomainEvent, ErasedEvent, EventMetadata, EventType, Fresh, Grant,
     Loaded, Plan, Repository, Sink, SinkError, UseCase, UseCaseError, UseCaseName, UseCases, Valid,
 };
+use sqlx::{Executor, PgPool};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[allow(clippy::upper_case_acronyms)]
@@ -236,7 +236,7 @@ impl UseCase for SaveSettingsUc {
                 self.ids.generate(),
                 SavedEvent::TYPE,
                 ctx.client().as_str(),
-                tarva_core::Clock::now(&*self.clock),
+                seroni_core::Clock::now(&*self.clock),
                 ctx,
             ),
         };

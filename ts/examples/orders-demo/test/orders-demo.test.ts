@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import { createSqlClient } from "@tarva/runtime";
-import { acquireTestPostgres, createIsolatedDatabase } from "@tarva/testing";
+import { createSqlClient } from "@seroni/runtime";
+import { acquireTestPostgres, createIsolatedDatabase } from "@seroni/testing";
 import { buildOrdersApp, migrateOrdersDemo } from "../src/index.ts";
 
 let pgHandle: Awaited<ReturnType<typeof acquireTestPostgres>>;
@@ -14,7 +14,7 @@ after(() => {
   pgHandle?.release();
 });
 
-describe("@tarva/orders-demo end-to-end integration", () => {
+describe("@seroni/orders-demo end-to-end integration", () => {
   it("runs place-order, add-line, get-order, list-orders, cancel-order, optimistic retry, tenant isolation, and outbox rows over real HTTP + PostgreSQL 18", async () => {
     const iso = await createIsolatedDatabase(pgHandle.baseUrl, createSqlClient);
     try {

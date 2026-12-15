@@ -1,12 +1,12 @@
 //! The order aggregate: one type per state, so lines can only be added to an open order.
 
 use serde::Serialize;
+use seroni_core::{Id, IdKind, IdPrefix};
+use seroni_usecase::{Aggregate, ErrorCode, UseCaseError};
 use sqlx::encode::IsNull;
 use sqlx::error::BoxDynError;
 use sqlx::postgres::{PgArgumentBuffer, PgTypeInfo, PgValueRef};
 use sqlx::{Decode, Encode, Postgres, Type};
-use tarva_core::{Id, IdKind, IdPrefix};
-use tarva_usecase::{Aggregate, ErrorCode, UseCaseError};
 
 impl IdKind for Order {
     const PREFIX: IdPrefix = IdPrefix::of("ord");

@@ -5,8 +5,8 @@ import (
 	"strings"
 	"sync"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw"
 )
 
 // Declared is the admin registry of one application, from [Declare]. Packages register their

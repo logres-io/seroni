@@ -18,16 +18,16 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"tarva.logres.io/go/background"
-	"tarva.logres.io/go/config"
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw"
-	"tarva.logres.io/go/internal/dbtx"
-	"tarva.logres.io/go/internal/pushrow"
-	"tarva.logres.io/go/locks"
-	"tarva.logres.io/go/partitions"
-	"tarva.logres.io/go/usecase"
+	"seroni.logres.io/go/background"
+	"seroni.logres.io/go/config"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw"
+	"seroni.logres.io/go/internal/dbtx"
+	"seroni.logres.io/go/internal/pushrow"
+	"seroni.logres.io/go/locks"
+	"seroni.logres.io/go/partitions"
+	"seroni.logres.io/go/usecase"
 )
 
 // ModuleID is the push module's id: its migration set and its configuration component.

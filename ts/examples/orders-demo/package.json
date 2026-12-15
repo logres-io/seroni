@@ -1,5 +1,5 @@
 {
-  "name": "@tarva/orders-demo",
+  "name": "@seroni/orders-demo",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -10,15 +10,15 @@
     }
   },
   "dependencies": {
-    "@tarva/core": "workspace:*",
-    "@tarva/schema": "workspace:*",
-    "@tarva/db": "workspace:*",
-    "@tarva/usecase": "workspace:*",
-    "@tarva/http": "workspace:*",
-    "@tarva/runtime": "workspace:*",
+    "@seroni/core": "workspace:*",
+    "@seroni/schema": "workspace:*",
+    "@seroni/db": "workspace:*",
+    "@seroni/usecase": "workspace:*",
+    "@seroni/http": "workspace:*",
+    "@seroni/runtime": "workspace:*",
     "kysely": "^0.28.2"
   },
   "devDependencies": {
-    "@tarva/testing": "workspace:*"
+    "@seroni/testing": "workspace:*"
   }
 }

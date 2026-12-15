@@ -1,4 +1,4 @@
-import { err, ok, type Result } from "@tarva/core";
+import { err, ok, type Result } from "@seroni/core";
 
 /**
  * Parses JSON strictly, rejecting any object with duplicate keys at any depth.

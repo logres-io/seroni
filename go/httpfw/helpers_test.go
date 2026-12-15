@@ -13,8 +13,8 @@ import (
 	"sync"
 	"testing"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw"
 )
 
 // logSink collects log lines so a test can assert what was (and was not) logged.

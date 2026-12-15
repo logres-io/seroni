@@ -3,8 +3,8 @@ package tickets
 import (
 	"fmt"
 
-	"tarva.logres.io/go/clientsettings"
-	"tarva.logres.io/go/logres/examples/tickets-trial/domain"
+	"seroni.logres.io/go/clientsettings"
+	"seroni.logres.io/go/logres/examples/tickets-trial/domain"
 )
 
 // MinutesMax is the most minutes a priority may be given: 30 days.

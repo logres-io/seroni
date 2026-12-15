@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw"
 )
 
 // recordingTB records a failure instead of ending the test, so OpenAPI's failing path can be seen.

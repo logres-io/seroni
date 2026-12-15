@@ -1,5 +1,5 @@
 {
-  "name": "@tarva/ts-workspace",
+  "name": "@seroni/ts-workspace",
   "private": true,
   "type": "module",
   "workspaces": [

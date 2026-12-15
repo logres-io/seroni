@@ -6,8 +6,8 @@
 #   make fmt        gofumpt and goimports
 #   make run        the service with APP_ENV=local (fcdev start, then fcdev init --framework: README.md)
 #
-# The tools are pinned: golangci-lint, NilAway and gofumpt in tools/lint/go.mod; templ and tarvavet in
-# go.mod (tarvavet from the framework version the service requires). sqlc must be on PATH, at the
+# The tools are pinned: golangci-lint, NilAway and gofumpt in tools/lint/go.mod; templ and seronivet in
+# go.mod (seronivet from the framework version the service requires). sqlc must be on PATH, at the
 # version CI installs.
 
 GO ?= go
@@ -23,7 +23,7 @@ check: fmt-check lint vet nilaway test sql-check templ-check rules-check
 tools:
 	GOWORK=off $(GO) build -modfile=$(CURDIR)/tools/lint/go.mod -o bin/golangci-lint github.com/golangci/golangci-lint/v2/cmd/golangci-lint
 	GOWORK=off $(GO) build -modfile=$(CURDIR)/tools/lint/go.mod -o bin/nilaway go.uber.org/nilaway/cmd/nilaway
-	$(GO) build -o bin/tarvavet tarva.logres.io/go/cmd/tarvavet
+	$(GO) build -o bin/seronivet seroni.logres.io/go/cmd/seronivet
 
 fmt: tools
 	$(LINT_TOOLS) gofumpt -w $(GOFILES)
@@ -37,7 +37,7 @@ lint: tools
 	bin/golangci-lint run ./...
 
 vet: tools
-	$(GO) vet -vettool=$(CURDIR)/bin/tarvavet ./...
+	$(GO) vet -vettool=$(CURDIR)/bin/seronivet ./...
 
 nilaway: tools
 	bin/nilaway -include-pkgs=example.com/sample/service ./...

@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"tarva.logres.io/go/httpfw"
-	"tarva.logres.io/go/internal/pushrow"
+	"seroni.logres.io/go/httpfw"
+	"seroni.logres.io/go/internal/pushrow"
 )
 
 // The stream's timing (http contract 13.5).

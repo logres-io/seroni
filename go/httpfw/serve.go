@@ -14,9 +14,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"tarva.logres.io/go/config"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/metrics"
+	"seroni.logres.io/go/config"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/metrics"
 )
 
 // Server is the HTTP server: the dispatcher behind net/http's server, with the body limit, the

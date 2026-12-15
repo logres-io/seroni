@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/auth"
+	"seroni.logres.io/go/auth"
 )
 
 func signedIn(t *testing.T, a *app) *browser {

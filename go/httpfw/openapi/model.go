@@ -4,7 +4,7 @@ import (
 	"reflect" //nolint:forbidigo // descriptors name the wire types the emitter walks: the JSON edge
 	"slices"
 
-	"tarva.logres.io/go/httpfw/validate"
+	"seroni.logres.io/go/httpfw/validate"
 )
 
 // Info is the document's title and version, given once per application.

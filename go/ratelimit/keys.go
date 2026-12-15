@@ -8,7 +8,7 @@ import (
 	"net/netip"
 	"strings"
 
-	"tarva.logres.io/go/httpfw"
+	"seroni.logres.io/go/httpfw"
 )
 
 // KeyFunc decides whose budget a request uses. It returns "" when the request has nothing to be

@@ -6,8 +6,8 @@ import (
 	"math/big"
 	"time"
 
-	"tarva.logres.io/go/decimal"
-	"tarva.logres.io/go/httpfw/openapi"
+	"seroni.logres.io/go/decimal"
+	"seroni.logres.io/go/httpfw/openapi"
 )
 
 // Money is an amount in a currency, immutable. Equality is numeric amount and currency ([Money.Equal]):

@@ -10,7 +10,7 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"tarva.logres.io/go/config"
+	"seroni.logres.io/go/config"
 )
 
 type commandInfo struct {

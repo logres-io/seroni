@@ -8,9 +8,9 @@ import (
 	"net/http"
 	"time"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/internal/javafmt"
-	"tarva.logres.io/go/trace"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/internal/javafmt"
+	"seroni.logres.io/go/trace"
 )
 
 // WhenUnavailable is what a check answers when the platform cannot be asked (contract section 5).

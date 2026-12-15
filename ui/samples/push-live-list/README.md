@@ -3,7 +3,7 @@
 A minimal Vue page that keeps a list current over push: `providePushHub` makes the page's one stream,
 `useLiveList` follows topics and applies each tick by version. It runs against `go/examples/push-demo`
 (its routes, topics and payloads are described at the top of `src/demo.ts`). The reader is
-`@tarva/push`, the Vue layer is `@tarva/ui/push`; see
+`@seroni/push`, the Vue layer is `@seroni/ui/push`; see
 [`../../../docs/guide/push.md`](../../../docs/guide/push.md), "Reading pushes in a Vue app".
 
 What the page shows:
@@ -31,7 +31,7 @@ section 9.1), and `load` passes both on.
    ```
 
    The demo listens on 127.0.0.1:18100 (and the following ports).
-2. From `ui/`: `pnpm install`, then `pnpm --filter @tarva/push-live-list-sample dev`
+2. From `ui/`: `pnpm install`, then `pnpm --filter @seroni/push-live-list-sample dev`
    (Vite on http://localhost:5177, proxying `/api` to the demo; `PUSH_DEMO_BACKEND` overrides
    `http://127.0.0.1:18100`).
 3. Press "Publish a tick to each": each row's version and time update, and the status reads `live`.

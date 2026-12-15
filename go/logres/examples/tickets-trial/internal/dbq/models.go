@@ -7,7 +7,7 @@ package dbq
 import (
 	"time"
 
-	"tarva.logres.io/go/logres/examples/tickets-trial/domain"
+	"seroni.logres.io/go/logres/examples/tickets-trial/domain"
 )
 
 type OutboxMessage struct {

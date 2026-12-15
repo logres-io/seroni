@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"tarva.logres.io/go/httpfw"
-	"tarva.logres.io/go/mcp"
+	"seroni.logres.io/go/httpfw"
+	"seroni.logres.io/go/mcp"
 )
 
 // TestTheResourceVectors runs conformance/mcp/resource-uris.json: the canonical form of a resource

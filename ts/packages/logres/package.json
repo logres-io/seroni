@@ -1,5 +1,5 @@
 {
-  "name": "@tarva/logres",
+  "name": "@seroni/logres",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -10,15 +10,15 @@
     }
   },
   "dependencies": {
-    "@tarva/core": "workspace:*",
-    "@tarva/db": "workspace:*",
-    "@tarva/locks": "workspace:*",
-    "@tarva/http": "workspace:*",
-    "@tarva/httpclient": "workspace:*"
+    "@seroni/core": "workspace:*",
+    "@seroni/db": "workspace:*",
+    "@seroni/locks": "workspace:*",
+    "@seroni/http": "workspace:*",
+    "@seroni/httpclient": "workspace:*"
   },
   "devDependencies": {
-    "@tarva/runtime": "workspace:*",
-    "@tarva/testing": "workspace:*",
-    "@tarva/usecase": "workspace:*"
+    "@seroni/runtime": "workspace:*",
+    "@seroni/testing": "workspace:*",
+    "@seroni/usecase": "workspace:*"
   }
 }

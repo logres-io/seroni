@@ -1,5 +1,5 @@
 {
-  "name": "@tarva/ui-workspace",
+  "name": "@seroni/ui-workspace",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@10.27.0",
@@ -11,18 +11,18 @@
     "typecheck": "tsc --build && pnpm -r typecheck",
     "lint": "eslint .",
     "test": "pnpm -r test",
-    "gallery:dev": "pnpm --filter @tarva/gallery dev",
-    "gallery:e2e": "pnpm --filter @tarva/gallery e2e",
-    "orders:dev": "pnpm --filter @tarva/orders-web dev",
-    "orders:e2e": "pnpm --filter @tarva/orders-web e2e",
-    "tickets:dev": "pnpm --filter @tarva/tickets-web dev",
-    "tickets:e2e": "pnpm --filter @tarva/tickets-web e2e",
+    "gallery:dev": "pnpm --filter @seroni/gallery dev",
+    "gallery:e2e": "pnpm --filter @seroni/gallery e2e",
+    "orders:dev": "pnpm --filter @seroni/orders-web dev",
+    "orders:e2e": "pnpm --filter @seroni/orders-web e2e",
+    "tickets:dev": "pnpm --filter @seroni/tickets-web dev",
+    "tickets:e2e": "pnpm --filter @seroni/tickets-web e2e",
     "api:drift": "pnpm -r --if-present drift",
     "check": "pnpm build && pnpm typecheck && pnpm lint && pnpm test && pnpm api:drift && pnpm licences && pnpm gallery:e2e && pnpm orders:e2e && pnpm tickets:e2e",
     "licences": "node scripts/check-licences.ts",
     "licences:write": "node scripts/check-licences.ts --write",
-    "gallery:screenshots": "pnpm --filter @tarva/gallery screenshots",
-    "gallery:fonts": "pnpm --filter @tarva/gallery screenshots:fonts"
+    "gallery:screenshots": "pnpm --filter @seroni/gallery screenshots",
+    "gallery:fonts": "pnpm --filter @seroni/gallery screenshots:fonts"
   },
   "devDependencies": {
     "@types/node": "catalog:",

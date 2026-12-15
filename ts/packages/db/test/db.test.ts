@@ -9,15 +9,15 @@ import {
   runMigrations,
   withTransaction,
   type StatementTraceEvent,
-} from "@tarva/db";
-import { LOCKS_MIGRATION_SET } from "@tarva/locks";
-import { RUNTIME_NAME, createSqlClient } from "@tarva/runtime";
+} from "@seroni/db";
+import { LOCKS_MIGRATION_SET } from "@seroni/locks";
+import { RUNTIME_NAME, createSqlClient } from "@seroni/runtime";
 import {
   acquireTestPostgres,
   createIsolatedDatabase,
   readConformanceJson,
-} from "@tarva/testing";
-import { OUTBOX_MIGRATION_SET } from "@tarva/usecase";
+} from "@seroni/testing";
+import { OUTBOX_MIGRATION_SET } from "@seroni/usecase";
 import { ORDERS_MIGRATION_SET } from "../../../examples/orders-demo/src/migrations.ts";
 
 interface MigrationConformance {
@@ -43,7 +43,7 @@ after(() => {
   pgHandle?.release();
 });
 
-describe(`@tarva/db SqlClient contract suite (${RUNTIME_NAME})`, () => {
+describe(`@seroni/db SqlClient contract suite (${RUNTIME_NAME})`, () => {
   const cases = buildSqlClientContractCases({
     name: `${RUNTIME_NAME}-sql`,
     async createClient() {
@@ -64,7 +64,7 @@ describe(`@tarva/db SqlClient contract suite (${RUNTIME_NAME})`, () => {
   }
 });
 
-describe("@tarva/db migrations conformance & Kysely typed SQL", () => {
+describe("@seroni/db migrations conformance & Kysely typed SQL", () => {
   it("reproduces exact fw_schema_history rows for outbox, orders, and locks-database", async () => {
     const iso = await createIsolatedDatabase(pgHandle.baseUrl, createSqlClient);
     try {

@@ -3,7 +3,7 @@ package locks
 import (
 	"fmt"
 
-	"tarva.logres.io/go/fw"
+	"seroni.logres.io/go/fw"
 )
 
 // Key is a lock key: a scope (service or client) and a name matching [A-Za-z0-9._:-]{1,200}

@@ -6,9 +6,9 @@ import (
 	"log/slog"
 	"time"
 
-	"tarva.logres.io/go/background"
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/fw"
+	"seroni.logres.io/go/background"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/fw"
 )
 
 // The log driver (contract section 8).

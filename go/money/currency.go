@@ -21,8 +21,8 @@ import (
 	"fmt"
 	"sync"
 
-	"tarva.logres.io/go/decimal"
-	"tarva.logres.io/go/httpfw/openapi"
+	"seroni.logres.io/go/decimal"
+	"seroni.logres.io/go/httpfw/openapi"
 )
 
 // The error codes of this package (measure contract section 6).

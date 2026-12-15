@@ -9,7 +9,7 @@ import {
   type LoopGate,
   type LoopGateOutcome,
   type Result,
-} from "@tarva/core";
+} from "@seroni/core";
 
 export const MIN_LEASE_MS = 100;
 export const MAX_LEASE_MS = 24 * 60 * 60 * 1000;
@@ -325,7 +325,7 @@ export class Locks {
 }
 
 /**
- * Lock gate for `@tarva/core` Background loops: acquires with `maxWaitMs = 0` so a held
+ * Lock gate for `@seroni/core` Background loops: acquires with `maxWaitMs = 0` so a held
  * lock skips the run rather than blocking, and refreshes the lease while the tick executes.
  */
 export function lockGate(store: LockStore, key: LockKey, leaseMs: number): LoopGate {

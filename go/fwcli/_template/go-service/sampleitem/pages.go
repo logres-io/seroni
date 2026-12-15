@@ -6,15 +6,15 @@ import (
 	"net/http"
 	"net/url"
 
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw"
-	"tarva.logres.io/go/ui/ds"
-	"tarva.logres.io/go/ui/fwui"
-	"tarva.logres.io/go/ui/i18n"
-	"tarva.logres.io/go/ui/kit"
-	"tarva.logres.io/go/ui/look"
-	"tarva.logres.io/go/ui/views"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw"
+	"seroni.logres.io/go/ui/ds"
+	"seroni.logres.io/go/ui/fwui"
+	"seroni.logres.io/go/ui/i18n"
+	"seroni.logres.io/go/ui/kit"
+	"seroni.logres.io/go/ui/look"
+	"seroni.logres.io/go/ui/views"
 )
 
 // ListPath is the list page.

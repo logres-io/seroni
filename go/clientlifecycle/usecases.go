@@ -5,11 +5,11 @@ import (
 	"errors"
 	"time"
 
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/event"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/longrun"
-	"tarva.logres.io/go/usecase"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/event"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/longrun"
+	"seroni.logres.io/go/usecase"
 )
 
 // Event is the event of a transition of the module (contract section 10): its type is

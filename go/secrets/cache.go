@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"tarva.logres.io/go/fw"
+	"seroni.logres.io/go/fw"
 )
 
 // MaxCacheTTL and MaxCacheEntries bound a [CachePolicy].

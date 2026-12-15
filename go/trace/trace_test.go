@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/trace"
+	"seroni.logres.io/go/trace"
 )
 
 // Spans, local parts and the keep rule (tracing contract sections 1, 6 and 7).

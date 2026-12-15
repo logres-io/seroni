@@ -1,6 +1,6 @@
 ---
 name: flowcatalyst-http-operation
-description: Use when adding or changing an HTTP route or JSON endpoint in an application built on the FlowCatalyst framework (Go `httpfw`, Java `tarva-http`, Rust `tarva-http` and `tarva-openapi-derive`), such as a typed operation, its permission, request validation, error answers, an `Idempotency-Key`, a rate limit, and the committed OpenAPI document with the test that compares it.
+description: Use when adding or changing an HTTP route or JSON endpoint in an application built on the FlowCatalyst framework (Go `httpfw`, Java `seroni-http`, Rust `seroni-http` and `seroni-openapi-derive`), such as a typed operation, its permission, request validation, error answers, an `Idempotency-Key`, a rate limit, and the committed OpenAPI document with the test that compares it.
 ---
 
 # Adding an HTTP operation
@@ -46,7 +46,7 @@ AddOrderLineOp = httpfw.Post[AddLineBody, OrderView]("/api/orders/{orderId}/line
 		Error(409, "STALE_AGGREGATE", "the order was changed by someone else; reload it and try again").Build()
 ```
 
-| Step | Go | Java | Rust (`tarva-http`, `tarva-openapi-derive`) |
+| Step | Go | Java | Rust (`seroni-http`, `seroni-openapi-derive`) |
 |---|---|---|---|
 | Describe | `httpfw.Get`, `Post`, `Put`, `Patch`, `Delete`, `PostNoBody` | `Operation.get`, `post`, `put`, `patch`, `delete` | `OperationBuilder::new(method, pattern, id)` -> `OperationSpec`; `#[derive(ApiSchema)]` on wire types |
 | Declare and bind | `web.Operations(...)`, then `rt.Bind(httpfw.Handle(op, h))` | `OpenApi.declare(...)`, then `routes.bind(op, h)` | `router.operation(spec, handler, RouteOptions::default())` (`Router::operation`) |
@@ -70,8 +70,8 @@ A request is checked in a fixed order before the handler runs: the context (`401
 
 | The need | Add to the route |
 |---|---|
-| A client retries a `POST` (an offline queue) | `Idempotency-Key` middleware: Go `httpfw.With(keys.Middleware)`, Java `DatabaseIdempotencyStore` (`tarva-data`), Rust `idempotency_middleware` + `PostgresIdempotencyStore` in `RouteOptions::with_middleware` |
-| "How often may this caller do this?" | rate limit: Go `ratelimit.Middleware(..., ratelimit.Principal())`, Java `RateLimit.by(..., KeyResolvers.principal())`, Rust `tarva_ratelimit::rate_limit_middleware` with `tarva_ratelimit::principal()` in `RouteOptions::with_middleware` |
+| A client retries a `POST` (an offline queue) | `Idempotency-Key` middleware: Go `httpfw.With(keys.Middleware)`, Java `DatabaseIdempotencyStore` (`seroni-data`), Rust `idempotency_middleware` + `PostgresIdempotencyStore` in `RouteOptions::with_middleware` |
+| "How often may this caller do this?" | rate limit: Go `ratelimit.Middleware(..., ratelimit.Principal())`, Java `RateLimit.by(..., KeyResolvers.principal())`, Rust `seroni_ratelimit::rate_limit_middleware` with `seroni_ratelimit::principal()` in `RouteOptions::with_middleware` |
 | One route takes a larger body than `http.max-body-bytes` | the route's own limit: Go `httpfw.MaxBody(n)`, Java `RouteOptions.none().maxBodyBytes(n)`, Rust `RouteOptions { max_body_bytes: Some(n), .. }` |
 
 ## Rules
@@ -87,8 +87,8 @@ A request is checked in a fixed order before the handler runs: the context (`401
   query filters on it. Answer another client's record as not found, so that its existence does not
   leak.
 - **Name validated fields with the framework validator**: Go `validate.For` / `validate.FieldOf`
-  (`validate.Bind`, `validate.BindOptional`), Java `Validator` in `io.logres.tarva.validate`
-  (checked by `tarva-errorprone`), Rust `tarva_http::validate::Validator::<Body>::builder()`
+  (`validate.Bind`, `validate.BindOptional`), Java `Validator` in `io.logres.seroni.validate`
+  (checked by `seroni-errorprone`), Rust `seroni_http::validate::Validator::<Body>::builder()`
   (`.string_field`, `.field`, `.build().describe()`). One spec per field in every language.
 - **Constraints live in the body's validator and nowhere else.** The document and the browser's form
   read the same rules, so a second copy drifts. Share expected errors across use case and operation
@@ -117,7 +117,7 @@ A request is checked in a fixed order before the handler runs: the context (`401
   replica), and deny on a store failure for a security limit. The memory limiter counts per process.
 - **Never read a limit's numbers from the request.** The caller would choose its own limit.
 - **Never edit the OpenAPI document by hand.** It is written from the declarations with the
-  `openapi` command (Rust `Router::emit_openapi` / `tarva_http::openapi::emit`) and committed, so that
+  `openapi` command (Rust `Router::emit_openapi` / `seroni_http::openapi::emit`) and committed, so that
   the web build needs no running server.
 - **Do not wrap the handler in a span or an access log of your own.** The framework makes the
   request's span and its log line. In Go, log with the `ctx` you were given.
@@ -126,7 +126,7 @@ A request is checked in a fixed order before the handler runs: the context (`401
 
 - The document is regenerated and committed (`<app> openapi --out web/openapi.json`), and a test
   fails when it is stale: Java `OpenApiTesting.assertCommitted(app, path)` (`-Dopenapi.update=true`),
-  Rust comparing `Router::emit_openapi` / `tarva_http::openapi::emit` against the committed JSON
+  Rust comparing `Router::emit_openapi` / `seroni_http::openapi::emit` against the committed JSON
   (as in `rust/examples/orders-demo/src/api.rs`), or Go below (`fwtest.OpenAPI(t, web)`).
 - Tests cover the success answer, a `400` that names each bad field, each declared error, `403`
   without the permission and `401` without credentials (skill `flowcatalyst-testing`).

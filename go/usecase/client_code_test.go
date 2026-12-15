@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/event"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/usecase"
+	"seroni.logres.io/go/event"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/usecase"
 )
 
 // The payloads' clientCode (write-path contract section 7, amended 2026-11-18): an event and an

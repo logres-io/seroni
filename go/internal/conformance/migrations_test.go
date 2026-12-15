@@ -7,14 +7,14 @@ import (
 	"strconv"
 	"testing"
 
-	"tarva.logres.io/go/clientsettings"
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/examples/orders-demo/orders"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/fwtest"
-	"tarva.logres.io/go/internal/conformance"
-	"tarva.logres.io/go/locks/dblock"
-	"tarva.logres.io/go/usecase"
+	"seroni.logres.io/go/clientsettings"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/examples/orders-demo/orders"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/fwtest"
+	"seroni.logres.io/go/internal/conformance"
+	"seroni.logres.io/go/locks/dblock"
+	"seroni.logres.io/go/usecase"
 )
 
 type historyDoc struct {

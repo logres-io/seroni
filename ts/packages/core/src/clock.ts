@@ -194,7 +194,7 @@ const NS_PER_HOUR = 60n * NS_PER_MIN;
 const NS_PER_DAY = 24n * NS_PER_HOUR;
 
 /**
- * Parses a Tarva duration string into non-negative nanoseconds (bigint).
+ * Parses a Seroni duration string into non-negative nanoseconds (bigint).
  * Supports short forms (`500ms`, `30s`, `5m`, `2h`, `1d`) and ISO-8601 (`PT30S`, `pt0.5s`,
  * `P1DT2H3M4.000000005S`, `PT1H-30M`). Refuses negative results, empty strings, bare `PT`, etc.
  */

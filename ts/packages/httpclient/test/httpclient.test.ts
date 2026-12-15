@@ -25,10 +25,10 @@ import {
   ok,
   err,
   type Clock,
-} from "@tarva/core";
-import { compileApp, route, json, text } from "@tarva/http";
-import { createServerAdapter } from "@tarva/runtime";
-import { readConformanceJson, FakeClock } from "@tarva/testing";
+} from "@seroni/core";
+import { compileApp, route, json, text } from "@seroni/http";
+import { createServerAdapter } from "@seroni/runtime";
+import { readConformanceJson, FakeClock } from "@seroni/testing";
 
 interface CircuitBreakerConformance {
   defaults: Omit<CircuitBreakerPolicy, "enabled">;
@@ -82,7 +82,7 @@ function hmap(entries: Record<string, string> = {}): ReadonlyMap<string, readonl
   return m;
 }
 
-describe("@tarva/httpclient — circuit breaker conformance", () => {
+describe("@seroni/httpclient — circuit breaker conformance", () => {
   const vectors = readConformanceJson<CircuitBreakerConformance>("httpclient/circuit-breaker.json");
 
   it("matches default policy fields", () => {
@@ -163,7 +163,7 @@ describe("@tarva/httpclient — circuit breaker conformance", () => {
   });
 });
 
-describe("@tarva/httpclient — ServiceClient real-socket & policy tests", () => {
+describe("@seroni/httpclient — ServiceClient real-socket & policy tests", () => {
   it("handles GET/POST JSON, path params, correlation ID, traceparent, redirects, and maxResponseBytes", async () => {
     let seenHeaders: Record<string, string | null> = {};
     const compiled = compileApp({

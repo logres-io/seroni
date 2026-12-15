@@ -10,11 +10,11 @@ import (
 	"strings"
 	"testing"
 
-	"tarva.logres.io/go/admin"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw"
-	"tarva.logres.io/go/httpfw/sessionapi"
-	"tarva.logres.io/go/internal/conformance"
+	"seroni.logres.io/go/admin"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw"
+	"seroni.logres.io/go/httpfw/sessionapi"
+	"seroni.logres.io/go/internal/conformance"
 )
 
 // tierResolver is permsResolver with a tier: X-Perms (absent: not signed in) and X-Tier (absent: none).

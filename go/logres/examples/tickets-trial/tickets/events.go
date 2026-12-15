@@ -3,8 +3,8 @@ package tickets
 import (
 	"time"
 
-	"tarva.logres.io/go/event"
-	"tarva.logres.io/go/logres/examples/tickets-trial/domain"
+	"seroni.logres.io/go/event"
+	"seroni.logres.io/go/logres/examples/tickets-trial/domain"
 )
 
 // The event types (the Java TicketEvents).

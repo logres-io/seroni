@@ -1,6 +1,6 @@
 ---
 name: flowcatalyst-mcp-tool
-description: Use when exposing an existing HTTP operation of an application built on the FlowCatalyst framework to AI agents as an MCP tool (Go `mcp`, Java `tarva-http` `Mcp`, Rust `tarva-mcp` `McpServer`), which means naming a tool, writing its description for a model, marking it as writing or destructive, the agent's role and permissions, the required rate limit, the `mcp.*` settings and the committed tool list.
+description: Use when exposing an existing HTTP operation of an application built on the FlowCatalyst framework to AI agents as an MCP tool (Go `mcp`, Java `seroni-http` `Mcp`, Rust `seroni-mcp` `McpServer`), which means naming a tool, writing its description for a model, marking it as writing or destructive, the agent's role and permissions, the required rate limit, the `mcp.*` settings and the committed tool list.
 ---
 
 # Exposing an operation as an MCP tool
@@ -22,7 +22,7 @@ The required limit: <https://docs.logres.io/framework/web/rate-limiting/>.
 3. Choose the name: `[a-z][a-z0-9_]{0,63}`, unique, chosen for an agent (`cancel_order`), not
    derived from the operation's id.
 4. Find where the application declares its tools. Examples: Go `go/examples/orders-demo/orders/api.go`
-   (`DeclareTools`) and `ordersweb/app.go`; Java `OrdersWeb` in `examples/orders-demo`; Rust `tarva-mcp`.
+   (`DeclareTools`) and `ordersweb/app.go`; Java `OrdersWeb` in `examples/orders-demo`; Rust `seroni-mcp`.
 
 ## Naming the tools
 
@@ -43,7 +43,7 @@ func DeclareTools(agents *mcp.Declared) {
 
 Java: `Mcp.declare(app, APPLICATION, tools)` with `McpTool.of(op, "cancel_order", "...").destructive()`,
 mounted via `Mcp.builder(boot, decl).instructions(...).limit(...).mount(routes)`.
-Rust (`tarva-mcp`): declare `McpModule` on `AppBuilder`, define tools with
+Rust (`seroni-mcp`): declare `McpModule` on `AppBuilder`, define tools with
 `McpTool::for_operation(spec, "cancel_order", "...").destructive()` (or `.writes()`, `.idempotent()`),
 build `McpServer` (`McpServerBuilder` with `.tools(...)`, `.rate_limit(...)` or `.rate_limiter(...)`)
 and call `server.mount(&mut router)`.
@@ -71,11 +71,11 @@ tables := []*httpfw.Routes{mod.Routes(), rt, agentRoutes}
 ```
 
 Java: `.limit(RateLimit.by(MemoryRateLimiter.create("mcp", new RateLimitPolicy(120, Duration.ofMinutes(1), 30)), KeyResolvers.principal()).build())`
-on `Mcp.builder(boot, decl)`. Rust: pass a principal-keyed `tarva_ratelimit` middleware or `RateLimiter`
+on `Mcp.builder(boot, decl)`. Rust: pass a principal-keyed `seroni_ratelimit` middleware or `RateLimiter`
 to `McpServerBuilder::rate_limit` / `rate_limiter`.
 
 The endpoint is off until `mcp.enabled` is true. `mcp.path` is `/mcp`. `mcp.public-url` (canonicalized
-in Rust by `tarva_mcp::canonical_resource`) and `mcp.authorization-server` default from auth settings
+in Rust by `seroni_mcp::canonical_resource`) and `mcp.authorization-server` default from auth settings
 and are required without them. `mcp.allowed-origins` lists browser client origins, and
 `mcp.max-result-bytes` (262144) caps a result.
 
@@ -131,7 +131,7 @@ operation's own permission for each tool. A caller is listed only the tools it h
 
 - The tool list is regenerated and committed (`<app> mcp-tools --out web/mcp-tools.json`), and a
   test compares it: Go `TestTheCommittedToolListIsCurrent`, Java `McpTesting.assertCommitted(app, file)`
-  (`-Dmcp.update=true`), Rust `tarva_mcp::assert_committed` (`McpServer::manifest_json`).
+  (`-Dmcp.update=true`), Rust `seroni_mcp::assert_committed` (`McpServer::manifest_json`).
 - A test through the endpoint shows reach: which tools a role sees, and `403` for a tool outside the
   role. Mint tokens with `authtest.Provider.AccessToken` (Java `TestOidcProvider.accessToken`) with
   `aud` set to the endpoint's URL.

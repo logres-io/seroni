@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"tarva.logres.io/go/background"
-	"tarva.logres.io/go/fw"
+	"seroni.logres.io/go/background"
+	"seroni.logres.io/go/fw"
 )
 
 // ModuleID is the locks module's id.

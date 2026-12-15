@@ -3,7 +3,7 @@
 //! describes: one type per order state, commands parsed at the edge, checked SQL, `Fresh` and
 //! `Loaded`.
 //!
-//! [`docs/rust/orders-showcase.md`]: https://github.com/logres-io/tarva/blob/main/docs/rust/orders-showcase.md
+//! [`docs/rust/orders-showcase.md`]: https://github.com/logres-io/seroni/blob/main/docs/rust/orders-showcase.md
 
 pub mod api;
 pub mod domain;
@@ -11,11 +11,11 @@ pub mod events;
 pub mod repository;
 pub mod usecases;
 
-use tarva_core::{
+use seroni_core::{
     AppBuilder, Boot, Declarations, MigrationFile, MigrationSet, Module, ModuleId, StartupError,
 };
-use tarva_db::{DatabaseDeclared, DatabaseModule, Databases};
-use tarva_usecase::{Events, OutboxModule, UseCases};
+use seroni_db::{DatabaseDeclared, DatabaseModule, Databases};
+use seroni_usecase::{Events, OutboxModule, UseCases};
 
 use crate::usecases::{OrderUseCases, Policies};
 

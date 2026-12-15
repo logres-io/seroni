@@ -12,8 +12,8 @@ import (
 	"testing/synctest"
 	"time"
 
-	"tarva.logres.io/go/background"
-	"tarva.logres.io/go/metrics"
+	"seroni.logres.io/go/background"
+	"seroni.logres.io/go/metrics"
 )
 
 // bubbleClock reads time.Now, which inside a synctest bubble is the fake clock.

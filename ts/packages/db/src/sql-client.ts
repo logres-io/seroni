@@ -1,4 +1,4 @@
-import type { Result } from "@tarva/core";
+import type { Result } from "@seroni/core";
 
 export type SqlValue =
   | string
@@ -174,7 +174,7 @@ export function translateQuestionPlaceholders(sql: string): string {
 const SQLSTATE_RE = /^[0-9A-Z]{5}$/;
 
 /**
- * Extracts the PostgreSQL SQLSTATE code and maps it to Tarva's standardized DbError union.
+ * Extracts the PostgreSQL SQLSTATE code and maps it to Seroni's standardized DbError union.
  * Handles both `postgres.js` (`err.code === "23505"`) and `Bun.SQL` (`err.code === "ERR_POSTGRES_SERVER_ERROR"`, `err.errno === "23505"`).
  */
 export function mapPostgresError(thrown: unknown): DbError {

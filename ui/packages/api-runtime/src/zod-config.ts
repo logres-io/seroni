@@ -4,7 +4,7 @@
 // is caught by Zod but still reported as a violation. `jitless` skips both.
 //
 // This module runs it. It must be evaluated before any schema exists, so an application imports
-// `@tarva/api-runtime` (whose first import is this module) or `@tarva/api-runtime/zod`
+// `@seroni/api-runtime` (whose first import is this module) or `@seroni/api-runtime/zod`
 // as the FIRST import of its entry (main.ts), before its router, pages or generated zod.gen.ts.
 //
 // It also sets the messages a user reads next to a field. Zod's own ("Invalid string: must match

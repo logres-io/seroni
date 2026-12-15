@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/internal/conformance"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/internal/conformance"
 )
 
 const boundsVector = "partitions/bounds.json"

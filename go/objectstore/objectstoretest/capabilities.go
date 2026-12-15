@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/objectstore"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/objectstore"
 )
 
 // The cases of signed URLs, streaming, listing and multipart uploads (contract sections 12 to 16).

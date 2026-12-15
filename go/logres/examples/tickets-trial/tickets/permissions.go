@@ -3,8 +3,8 @@ package tickets
 import (
 	"slices"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/logres"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/logres"
 )
 
 // Application is the application code, as on the platform.

@@ -1,6 +1,6 @@
 @import "tailwindcss";
 @import "@nuxt/ui";
-@import "@tarva/ui/theme.css";
+@import "@seroni/ui/theme.css";
 
 /* The font comparison (src/fonts.ts, docs/ui/fonts.md): `?font=<id>` puts the class on <html>, which
    overrides the theme's --font-sans. Gallery only; the theme's default (IBM Plex Sans) is untouched. The

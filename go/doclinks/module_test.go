@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"tarva.logres.io/go/doclinks"
-	"tarva.logres.io/go/fw"
+	"seroni.logres.io/go/doclinks"
+	"seroni.logres.io/go/fw"
 )
 
 func TestBuildReportsEveryProblemAtOnce(t *testing.T) {

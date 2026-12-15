@@ -3,6 +3,6 @@
 // like (docs/ui/u2.md). The gallery's orders page calls it against an in-page fake server
 // (src/fake-server.ts), so the generated SDK, the configured client and the Zod schemas run in the
 // browser under the strict CSP.
-import { fwOpenApiConfig } from "@tarva/api-runtime/openapi-ts";
+import { fwOpenApiConfig } from "@seroni/api-runtime/openapi-ts";
 
 export default fwOpenApiConfig({ input: "../../../conformance/openapi/orders-demo.json", output: "src/api/orders-demo" });

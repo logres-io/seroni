@@ -5,10 +5,10 @@ import (
 	"errors"
 	"log/slog"
 
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/examples/orders-demo/orders"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/logres"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/examples/orders-demo/orders"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/logres"
 )
 
 var errNoDatabase = errors.New("no database instance is configured")

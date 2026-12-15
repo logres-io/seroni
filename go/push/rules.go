@@ -6,8 +6,8 @@ import (
 	"slices"
 	"strings"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/internal/pushrow"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/internal/pushrow"
 )
 
 // pattern is a topic pattern (push contract 6.3): segments that are literals or placeholders

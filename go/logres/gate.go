@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"tarva.logres.io/go/config"
-	"tarva.logres.io/go/fw"
+	"seroni.logres.io/go/config"
+	"seroni.logres.io/go/fw"
 )
 
 // The signature rules (flowcatalyst contract section 4 and 4a): hex HMAC-SHA256 over the raw

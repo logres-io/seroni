@@ -7,7 +7,7 @@ import {
   type Clock,
   type Result,
   type StartupError,
-} from "@tarva/core";
+} from "@seroni/core";
 import {
   extractSqlOperationName,
   type DbError,

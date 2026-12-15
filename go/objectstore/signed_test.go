@@ -18,9 +18,9 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/config"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/objectstore"
+	"seroni.logres.io/go/config"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/objectstore"
 )
 
 // A signing key for tests: the bytes 0 to 31. Not a secret of anything.

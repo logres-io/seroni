@@ -8,7 +8,7 @@
 // A push has the type `demo.tick`; its data is {"seq": n, "ts": <unix nanoseconds>, "pad": "..."}.
 // The demo has no read endpoint, so this page's rows are "the latest tick per topic", keyed by the
 // topic, with `seq` as the version; the demo publishes whatever `seq` the caller gives.
-import type { LiveChange, PushMessage } from "@tarva/ui/push";
+import type { LiveChange, PushMessage } from "@seroni/ui/push";
 
 export const BASE_URL = "/api";
 

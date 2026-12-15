@@ -13,9 +13,9 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
-	"tarva.logres.io/go/auth"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/redisfw"
+	"seroni.logres.io/go/auth"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/redisfw"
 )
 
 // Prefix is the key prefix.

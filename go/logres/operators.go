@@ -5,9 +5,9 @@ import (
 	"slices"
 	"strings"
 
-	"tarva.logres.io/go/admin"
-	"tarva.logres.io/go/auth"
-	"tarva.logres.io/go/fw"
+	"seroni.logres.io/go/admin"
+	"seroni.logres.io/go/auth"
+	"seroni.logres.io/go/fw"
 )
 
 // WithPermissionMapping gives the module the application's permission mapping, the same value the

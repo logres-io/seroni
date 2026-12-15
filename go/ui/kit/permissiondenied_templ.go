@@ -13,7 +13,7 @@ import (
 	"context"
 	"strings"
 
-	"tarva.logres.io/go/ui/i18n"
+	"seroni.logres.io/go/ui/i18n"
 )
 
 // PermissionDeniedKind is which of the two cases the dialog shows.

@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/push"
-	"tarva.logres.io/go/usecase"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/push"
+	"seroni.logres.io/go/usecase"
 )
 
 // usecase.Push (push contract section 2): a row of fw_push_outbox written in the attempt's

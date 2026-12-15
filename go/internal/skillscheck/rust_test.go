@@ -19,11 +19,11 @@ const (
 var (
 	// rustRef matches a path rooted at a framework Rust crate, including generic turbofish
 	// segments and braced import lists:
-	//   tarva_core::Clock
-	//   tarva_http::openapi::emit
-	//   tarva_http::validate::Validator::<Body>::builder
-	//   tarva_logres::{TestDelivery, deliver, deliver_to}
-	rustRef = regexp.MustCompile(`\b(tarva_[a-z][a-z0-9_]*)::(\{[^}\n]+\}|[A-Za-z_][A-Za-z0-9_]*(?:::(?:<[^>\n]+>::)?(?:[A-Za-z_][A-Za-z0-9_]*|\{[^}\n]+\}))*)`)
+	//   seroni_core::Clock
+	//   seroni_http::openapi::emit
+	//   seroni_http::validate::Validator::<Body>::builder
+	//   seroni_logres::{TestDelivery, deliver, deliver_to}
+	rustRef = regexp.MustCompile(`\b(seroni_[a-z][a-z0-9_]*)::(\{[^}\n]+\}|[A-Za-z_][A-Za-z0-9_]*(?:::(?:<[^>\n]+>::)?(?:[A-Za-z_][A-Za-z0-9_]*|\{[^}\n]+\}))*)`)
 
 	// rustPubDecl matches a public Rust item declaration (excluding pub(crate), pub(super), etc.,
 	// because whitespace must follow pub).
@@ -65,7 +65,7 @@ func readRustAPI(t *testing.T) rustAPI {
 		t.Fatalf("read the Rust crates folder: %v", err)
 	}
 	for _, e := range entries {
-		if !e.IsDir() || !strings.HasPrefix(e.Name(), "tarva-") {
+		if !e.IsDir() || !strings.HasPrefix(e.Name(), "seroni-") {
 			continue
 		}
 		crateName := strings.ReplaceAll(e.Name(), "-", "_")
@@ -95,8 +95,8 @@ func readRustAPI(t *testing.T) rustAPI {
 			t.Fatalf("walk Rust crate %s: %v", e.Name(), err)
 		}
 	}
-	if len(api.rootExports["tarva_core"]) == 0 {
-		t.Fatal("found nothing exported by the crate tarva_core: the walk did not reach the Rust code")
+	if len(api.rootExports["seroni_core"]) == 0 {
+		t.Fatal("found nothing exported by the crate seroni_core: the walk did not reach the Rust code")
 	}
 	return api
 }
@@ -519,12 +519,12 @@ func TestEveryRustCrateIsDocumentedInStatus(t *testing.T) {
 	}
 	var crates []string
 	for _, e := range entries {
-		if e.IsDir() && strings.HasPrefix(e.Name(), "tarva-") {
+		if e.IsDir() && strings.HasPrefix(e.Name(), "seroni-") {
 			crates = append(crates, e.Name())
 		}
 	}
 	if len(crates) == 0 {
-		t.Fatal("rust/crates holds no tarva-* crate")
+		t.Fatal("rust/crates holds no seroni-* crate")
 	}
 
 	statusBytes, err := os.ReadFile(repoStatusFile)

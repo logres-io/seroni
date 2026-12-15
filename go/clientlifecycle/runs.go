@@ -8,11 +8,11 @@ import (
 	"fmt"
 	"time"
 
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/longrun"
-	"tarva.logres.io/go/objectstore"
-	"tarva.logres.io/go/usecase"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/longrun"
+	"seroni.logres.io/go/objectstore"
+	"seroni.logres.io/go/usecase"
 )
 
 // The long-run kinds of the module (contract section 6). A transition kind allows two active runs

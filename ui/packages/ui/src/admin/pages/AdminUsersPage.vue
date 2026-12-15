@@ -3,7 +3,7 @@
 // application's roles, over the generated listAdminUsers / listAdminInvitations, with the record
 // drawer as a child route and the invite form in FwFormDialog. The server pages by cursor and
 // confines everything to this application; the platform's refusals show on the page in its words.
-import { toServiceError, type ServiceError } from "@tarva/api-runtime";
+import { toServiceError, type ServiceError } from "@seroni/api-runtime";
 import FwCursorPager from "../../components/FwCursorPager.vue";
 import FwFormDialog from "../../partials/FwFormDialog.vue";
 import FwListPage from "../../partials/FwListPage.vue";

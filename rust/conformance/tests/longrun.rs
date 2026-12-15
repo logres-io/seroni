@@ -1,4 +1,4 @@
-//! Conformance tests for `tarva-longrun` (`docs/contracts/long-running-operations.md`):
+//! Conformance tests for `seroni-longrun` (`docs/contracts/long-running-operations.md`):
 //! - Byte-for-byte parity of `V0001__create_long_runs.sql` with Go (`go/longrun/migrations/`).
 //! - Partition declaration parity (`fw_long_runs`, weekly, by `run` id, lookahead 4).
 //! - End-to-end PostgreSQL lifecycle conformance (start inside `UseCases::run`, multi-step
@@ -16,24 +16,24 @@ use http::{Method, StatusCode};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tarva_core::config::Environment;
-use tarva_core::metrics::Metrics;
-use tarva_core::{
+use seroni_core::config::Environment;
+use seroni_core::metrics::Metrics;
+use seroni_core::{
     AppBuilder, AppName, ApplicationCode, Boot, ClientId, Clock, Context, Declarations, Ids,
     ManualClock, Module, ModuleId, Permission, PrincipalId, Secret, ServiceError, StartupError,
 };
-use tarva_db::{DatabaseModule, Databases, Db};
-use tarva_http::{DispatcherConfig, HttpError, Request, Router, TestClient};
-use tarva_logres::{
+use seroni_db::{DatabaseModule, Databases, Db};
+use seroni_http::{DispatcherConfig, HttpError, Request, Router, TestClient};
+use seroni_logres::{
     ReceiverConfig, Receivers, SignatureGate, TestDelivery, deliver_to, serve_long_runs,
 };
-use tarva_longrun::testing::LongRunTestPlatform;
-use tarva_longrun::{
+use seroni_longrun::testing::LongRunTestPlatform;
+use seroni_longrun::{
     CODE_LIMIT, CODE_TIMED_OUT, ENDPOINT_NAME, Ended, Kind, LongRunModule, LongRuns, Progress,
     RunView, State, StepOutcome, TABLE_NAME, ended_type, migration_set, table,
 };
-use tarva_partitions::{Interval, PartitionKey, PartitionManager, PassTrigger};
-use tarva_usecase::{
+use seroni_partitions::{Interval, PartitionKey, PartitionManager, PassTrigger};
+use seroni_usecase::{
     Authorized, ConflictPolicy, DomainEvent, ErrorKind, EventMetadata, EventType, Grant,
     ModuleStep, OutboxModule, Plan, UseCase, UseCaseError, UseCaseName, UseCases, Valid,
 };
@@ -51,11 +51,11 @@ impl Module for PartitionsMigrationModule {
     type Declared = ();
 
     fn id(&self) -> ModuleId {
-        tarva_partitions::MODULE_ID
+        seroni_partitions::MODULE_ID
     }
 
     fn declare(self, d: &mut Declarations<'_>) {
-        d.migrations(tarva_partitions::migration_set());
+        d.migrations(seroni_partitions::migration_set());
     }
 }
 
@@ -138,13 +138,13 @@ fn migration_sql_matches_go_byte_for_byte() {
     let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let go_path = repo_root.join("go/longrun/migrations/V0001__create_long_runs.sql");
     let rust_path =
-        repo_root.join("rust/crates/tarva-longrun/migrations/V0001__create_long_runs.sql");
+        repo_root.join("rust/crates/seroni-longrun/migrations/V0001__create_long_runs.sql");
 
     let go_bytes = fs::read(&go_path).expect("read Go migration");
     let rust_bytes = fs::read(&rust_path).expect("read Rust migration");
     assert_eq!(
         rust_bytes, go_bytes,
-        "rust/crates/tarva-longrun/migrations/V0001__create_long_runs.sql must match Go byte-for-byte"
+        "rust/crates/seroni-longrun/migrations/V0001__create_long_runs.sql must match Go byte-for-byte"
     );
 
     let set = migration_set();
@@ -166,7 +166,7 @@ fn migration_sql_matches_go_byte_for_byte() {
 
 #[tokio::test]
 async fn end_to_end_postgres_lifecycle_conformance() {
-    let pg = tarva_test::postgres().await.unwrap();
+    let pg = seroni_test::postgres().await.unwrap();
     let test_db = pg.fresh_database().await.unwrap();
     let dir = tempfile::tempdir().unwrap();
     let yaml = format!(

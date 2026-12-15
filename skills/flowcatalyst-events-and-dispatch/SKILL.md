@@ -1,6 +1,6 @@
 ---
 name: flowcatalyst-events-and-dispatch
-description: Use when an application built on the FlowCatalyst framework must tell another system that something happened, react to an event, queue work for after the commit, or do something later (Go `usecase` and `flowcatalyst`, Java `tarva-data` and `tarva-logres`, Rust `tarva-usecase` and `tarva-logres`). Covers declaring an event type, a dispatch job in a plan, a receiver, a named dispatch endpoint for a subscriber or a process manager, acknowledging a delivery, idempotent handlers, syncing definitions to the platform, and durable timers.
+description: Use when an application built on the FlowCatalyst framework must tell another system that something happened, react to an event, queue work for after the commit, or do something later (Go `usecase` and `flowcatalyst`, Java `seroni-data` and `seroni-logres`, Rust `seroni-usecase` and `seroni-logres`). Covers declaring an event type, a dispatch job in a plan, a receiver, a named dispatch endpoint for a subscriber or a process manager, acknowledging a delivery, idempotent handlers, syncing definitions to the platform, and durable timers.
 ---
 
 # Events, dispatch jobs and receivers
@@ -39,7 +39,7 @@ An event type is `application:domain:aggregate:action`, each segment `[a-z][a-z0
 starts with the application's code, and its target is an absolute URL. A job reaches the handler
 registered for its code, as an event reaches the handler registered for its type.
 
-| Part | Go | Java | Rust (`tarva-usecase`, `tarva-logres`) |
+| Part | Go | Java | Rust (`seroni-usecase`, `seroni-logres`) |
 |---|---|---|---|
 | Event type | `event.MustType("orders:sales:order:placed")` | `new EventType("orders", "sales", "order", "placed")` | `EventType::of("orders:sales:order:placed")` |
 | Job in a plan | `usecase.NewDispatchJob(code, url, opts...)`, `plan.Dispatch(job)` | `DispatchJob.builder(code, url)...build()`, `plan.andDispatch(job)` | `DispatchJob::builder(code, url)...build()`, `plan.and_dispatch(job)` |
@@ -81,7 +81,7 @@ res, err := logres.Once(t.Context(), deliveryMeta("dj_1"), r.db, "mark-paid", fu
 ```
 
 In Java use `d.once(db, name, work)` with `useCases.run(useCase, context, command, Tx.of(connection))`.
-In Rust use `tarva_logres::claim_once(&mut tx, job_id, name)` and `use_cases.run_joined(&uc, &ctx, cmd, &mut tx)` in one `db.begin_read_committed()` transaction.
+In Rust use `seroni_logres::claim_once(&mut tx, job_id, name)` and `use_cases.run_joined(&uc, &ctx, cmd, &mut tx)` in one `db.begin_read_committed()` transaction.
 
 A delivery carries the job's **context data**, the `{key, value}` strings of its event (or a direct
 job's metadata) in order: Go `DeliveryMeta.ContextValue(key)`, Java `DispatchDelivery.contextValue(key)`,
@@ -148,7 +148,7 @@ In Java: `DispatchJob.builder(...).scheduledFor(due).expiresAt(due.plus(Duration
 
 - A test delivers the job the use case wrote, twice, and asserts one effect: Go `fakeplatform`
   (`JobFromOutbox`, `JobFromEvent`, `Deliver`, `DeliverTo`), Java `ReceiverTesting.deliver` with
-  `ReceiverTesting.Delivery.ofJob` / `ofEvent`, Rust `tarva_logres::{TestDelivery, deliver, deliver_to}`
+  `ReceiverTesting.Delivery.ofJob` / `ofEvent`, Rust `seroni_logres::{TestDelivery, deliver, deliver_to}`
   (`TestDelivery::of_job` / `of_event`). A handler that reads context data gets it in the test
   (Go `Job.ContextData`, Java `Delivery.withContextData`, Rust `TestDelivery::with_context_data`).
 - A test covers the handler's reject for data it can never process.

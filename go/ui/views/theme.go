@@ -11,9 +11,9 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"tarva.logres.io/go/ui/ds"
-	"tarva.logres.io/go/ui/kit"
-	"tarva.logres.io/go/ui/theme"
+	"seroni.logres.io/go/ui/ds"
+	"seroni.logres.io/go/ui/kit"
+	"seroni.logres.io/go/ui/theme"
 )
 
 // ClientTheme is a client's override of the application's theme (contract server-rendered-ui.md section 18

@@ -3,7 +3,7 @@ package fw_test
 import (
 	"testing"
 
-	"tarva.logres.io/go/fw"
+	"seroni.logres.io/go/fw"
 )
 
 func TestIDRules(t *testing.T) {

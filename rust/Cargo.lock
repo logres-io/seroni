@@ -816,14 +816,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "cargo-tarva"
+name = "cargo-seroni"
 version = "0.6.1"
 dependencies = [
  "serde",
+ "seroni-core",
+ "seroni-db",
+ "seroni-test",
  "sqlx",
- "tarva-core",
- "tarva-db",
- "tarva-test",
  "tokio",
  "toml",
 ]
@@ -2110,11 +2110,11 @@ dependencies = [
 name = "locks-demo"
 version = "0.6.1"
 dependencies = [
- "tarva-core",
- "tarva-db",
- "tarva-locks",
- "tarva-redis",
- "tarva-test",
+ "seroni-core",
+ "seroni-db",
+ "seroni-locks",
+ "seroni-redis",
+ "seroni-test",
  "tokio",
  "tracing-subscriber",
 ]
@@ -2359,13 +2359,13 @@ version = "0.6.1"
 dependencies = [
  "serde",
  "serde_json",
+ "seroni-auth",
+ "seroni-core",
+ "seroni-db",
+ "seroni-http",
+ "seroni-test",
+ "seroni-usecase",
  "sqlx",
- "tarva-auth",
- "tarva-core",
- "tarva-db",
- "tarva-http",
- "tarva-test",
- "tarva-usecase",
  "tokio",
  "tracing-subscriber",
 ]
@@ -3260,6 +3260,751 @@ dependencies = [
 ]
 
 [[package]]
+name = "seroni-admin"
+version = "0.6.1"
+dependencies = [
+ "axum",
+ "http",
+ "jiff 1.0.1",
+ "regex",
+ "serde",
+ "serde_json",
+ "seroni-core",
+ "seroni-flags",
+ "seroni-http",
+ "seroni-openapi-derive",
+ "seroni-partitions",
+]
+
+[[package]]
+name = "seroni-auth"
+version = "0.6.1"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "bytes",
+ "hex",
+ "hkdf",
+ "hmac 0.12.1",
+ "http",
+ "jiff 1.0.1",
+ "percent-encoding",
+ "rand 0.9.5",
+ "redis",
+ "regex",
+ "reqwest",
+ "ring",
+ "serde",
+ "serde_json",
+ "seroni-core",
+ "seroni-db",
+ "seroni-http",
+ "seroni-httpclient",
+ "seroni-ratelimit",
+ "seroni-redis",
+ "sha2 0.10.9",
+ "sqlx",
+ "subtle",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "url",
+ "zeroize",
+]
+
+[[package]]
+name = "seroni-client-lifecycle"
+version = "0.6.1"
+dependencies = [
+ "axum",
+ "bytes",
+ "futures",
+ "hex",
+ "http",
+ "jiff 1.0.1",
+ "regex",
+ "serde",
+ "serde_json",
+ "seroni-admin",
+ "seroni-auth",
+ "seroni-core",
+ "seroni-db",
+ "seroni-http",
+ "seroni-locks",
+ "seroni-logres",
+ "seroni-longrun",
+ "seroni-objectstore",
+ "seroni-openapi-derive",
+ "seroni-partitions",
+ "seroni-protect",
+ "seroni-secrets",
+ "seroni-test",
+ "seroni-trace",
+ "seroni-usecase",
+ "sha2 0.10.9",
+ "sqlx",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tokio-util",
+ "tracing",
+]
+
+[[package]]
+name = "seroni-client-settings"
+version = "0.6.1"
+dependencies = [
+ "regex",
+ "serde",
+ "serde_json",
+ "seroni-core",
+ "seroni-db",
+ "seroni-usecase",
+ "sqlx",
+ "thiserror",
+]
+
+[[package]]
+name = "seroni-conformance"
+version = "0.6.1"
+dependencies = [
+ "axum",
+ "bytes",
+ "hex",
+ "http",
+ "jiff 1.0.1",
+ "serde",
+ "serde_json",
+ "seroni-admin",
+ "seroni-auth",
+ "seroni-client-lifecycle",
+ "seroni-client-settings",
+ "seroni-core",
+ "seroni-db",
+ "seroni-doclinks",
+ "seroni-flags",
+ "seroni-http",
+ "seroni-httpclient",
+ "seroni-i18n",
+ "seroni-locks",
+ "seroni-logres",
+ "seroni-longrun",
+ "seroni-mail",
+ "seroni-mcp",
+ "seroni-measure",
+ "seroni-metering",
+ "seroni-objectstore",
+ "seroni-partitions",
+ "seroni-protect",
+ "seroni-push",
+ "seroni-ratelimit",
+ "seroni-secrets",
+ "seroni-test",
+ "seroni-trace",
+ "seroni-ui",
+ "seroni-usecase",
+ "sha2 0.10.9",
+ "sqlx",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "uuid",
+]
+
+[[package]]
+name = "seroni-core"
+version = "0.6.1"
+dependencies = [
+ "futures",
+ "indexmap 2.14.2",
+ "jiff 1.0.1",
+ "rand 0.9.5",
+ "serde",
+ "serde_json",
+ "serde_norway",
+ "sha2 0.10.9",
+ "sqlx",
+ "subtle",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
+name = "seroni-db"
+version = "0.6.1"
+dependencies = [
+ "hex",
+ "jiff 1.0.1",
+ "seroni-core",
+ "seroni-test",
+ "sha2 0.10.9",
+ "sqlx",
+ "tempfile",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "seroni-doclinks"
+version = "0.6.1"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "bytes",
+ "hex",
+ "http",
+ "jiff 1.0.1",
+ "regex",
+ "ring",
+ "serde",
+ "serde_json",
+ "seroni-core",
+ "seroni-db",
+ "seroni-http",
+ "seroni-objectstore",
+ "seroni-partitions",
+ "seroni-ratelimit",
+ "seroni-test",
+ "seroni-usecase",
+ "sha2 0.10.9",
+ "sqlx",
+ "subtle",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tower",
+ "tracing",
+ "url",
+ "zeroize",
+]
+
+[[package]]
+name = "seroni-flags"
+version = "0.6.1"
+dependencies = [
+ "jiff 1.0.1",
+ "redis",
+ "regex",
+ "serde",
+ "serde_json",
+ "seroni-core",
+ "seroni-db",
+ "seroni-redis",
+ "sha2 0.10.9",
+ "sqlx",
+ "thiserror",
+]
+
+[[package]]
+name = "seroni-http"
+version = "0.6.1"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "bytes",
+ "futures",
+ "hex",
+ "http",
+ "http-body",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "indexmap 2.14.2",
+ "jiff 1.0.1",
+ "mime",
+ "num-bigint",
+ "percent-encoding",
+ "regex",
+ "serde",
+ "serde_json",
+ "seroni-core",
+ "seroni-db",
+ "seroni-measure",
+ "seroni-openapi-derive",
+ "sha2 0.10.9",
+ "sqlx",
+ "thiserror",
+ "tokio",
+ "tokio-stream",
+ "tokio-util",
+ "tracing",
+ "url",
+ "uuid",
+]
+
+[[package]]
+name = "seroni-httpclient"
+version = "0.6.1"
+dependencies = [
+ "base64 0.22.1",
+ "bytes",
+ "futures",
+ "http",
+ "jiff 1.0.1",
+ "rand 0.9.5",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "seroni-core",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "url",
+ "zeroize",
+]
+
+[[package]]
+name = "seroni-i18n"
+version = "0.6.1"
+dependencies = [
+ "http",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "seroni-locks"
+version = "0.6.1"
+dependencies = [
+ "futures",
+ "hex",
+ "rand 0.9.5",
+ "redis",
+ "seroni-core",
+ "seroni-db",
+ "seroni-locks",
+ "seroni-redis",
+ "seroni-test",
+ "sqlx",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tokio-util",
+ "tracing",
+]
+
+[[package]]
+name = "seroni-logres"
+version = "0.6.1"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "bytes",
+ "hex",
+ "hmac 0.12.1",
+ "http",
+ "jiff 1.0.1",
+ "percent-encoding",
+ "regex",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "seroni-admin",
+ "seroni-auth",
+ "seroni-client-lifecycle",
+ "seroni-core",
+ "seroni-db",
+ "seroni-http",
+ "seroni-httpclient",
+ "seroni-locks",
+ "seroni-longrun",
+ "seroni-mail",
+ "seroni-openapi-derive",
+ "seroni-secrets",
+ "seroni-workflow",
+ "sha2 0.10.9",
+ "sqlx",
+ "subtle",
+ "thiserror",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "url",
+]
+
+[[package]]
+name = "seroni-longrun"
+version = "0.6.1"
+dependencies = [
+ "axum",
+ "futures",
+ "http",
+ "jiff 1.0.1",
+ "regex",
+ "serde",
+ "serde_json",
+ "seroni-core",
+ "seroni-db",
+ "seroni-http",
+ "seroni-locks",
+ "seroni-logres",
+ "seroni-objectstore",
+ "seroni-openapi-derive",
+ "seroni-partitions",
+ "seroni-push",
+ "seroni-test",
+ "seroni-trace",
+ "seroni-usecase",
+ "sqlx",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tokio-util",
+ "tracing",
+]
+
+[[package]]
+name = "seroni-mail"
+version = "0.6.1"
+dependencies = [
+ "base64 0.22.1",
+ "http",
+ "jiff 1.0.1",
+ "rustls",
+ "serde",
+ "serde_json",
+ "seroni-core",
+ "seroni-db",
+ "seroni-http",
+ "seroni-logres",
+ "seroni-test",
+ "seroni-usecase",
+ "sqlx",
+ "thiserror",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
+ "tracing-subscriber",
+ "webpki-roots 1.0.12",
+]
+
+[[package]]
+name = "seroni-mcp"
+version = "0.6.1"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "bytes",
+ "http",
+ "jiff 1.0.1",
+ "ring",
+ "serde",
+ "serde_json",
+ "seroni-auth",
+ "seroni-core",
+ "seroni-http",
+ "seroni-ratelimit",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "url",
+]
+
+[[package]]
+name = "seroni-measure"
+version = "0.6.1"
+dependencies = [
+ "jiff 1.0.1",
+ "num-bigint",
+ "num-integer",
+ "num-traits",
+ "serde",
+ "serde_json",
+ "seroni-core",
+]
+
+[[package]]
+name = "seroni-metering"
+version = "0.6.1"
+dependencies = [
+ "axum",
+ "http",
+ "jiff 1.0.1",
+ "regex",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "seroni-core",
+ "seroni-db",
+ "seroni-http",
+ "seroni-locks",
+ "seroni-metering",
+ "seroni-test",
+ "seroni-usecase",
+ "sqlx",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "seroni-objectstore"
+version = "0.6.1"
+dependencies = [
+ "aws-config",
+ "aws-sdk-s3",
+ "axum",
+ "base64 0.22.1",
+ "bytes",
+ "futures",
+ "hex",
+ "hmac 0.12.1",
+ "http",
+ "http-body-util",
+ "jiff 1.0.1",
+ "rand 0.9.5",
+ "reqwest",
+ "seroni-core",
+ "seroni-http",
+ "seroni-objectstore",
+ "sha2 0.10.9",
+ "subtle",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tokio-util",
+ "tower",
+ "tracing",
+ "url",
+ "zeroize",
+]
+
+[[package]]
+name = "seroni-openapi-derive"
+version = "0.6.1"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "seroni-partitions"
+version = "0.6.1"
+dependencies = [
+ "jiff 1.0.1",
+ "regex",
+ "serde",
+ "seroni-core",
+ "seroni-db",
+ "sqlx",
+ "thiserror",
+ "tracing",
+]
+
+[[package]]
+name = "seroni-process"
+version = "0.6.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "seroni-protect"
+version = "0.6.1"
+dependencies = [
+ "base64 0.22.1",
+ "hex",
+ "jiff 1.0.1",
+ "regex",
+ "ring",
+ "serde",
+ "serde_json",
+ "seroni-core",
+ "seroni-locks",
+ "seroni-secrets",
+ "subtle",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "zeroize",
+]
+
+[[package]]
+name = "seroni-push"
+version = "0.6.1"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "bytes",
+ "futures",
+ "http",
+ "jiff 1.0.1",
+ "rand 0.9.5",
+ "redis",
+ "ring",
+ "serde",
+ "serde_json",
+ "seroni-core",
+ "seroni-db",
+ "seroni-http",
+ "seroni-locks",
+ "seroni-partitions",
+ "seroni-redis",
+ "seroni-test",
+ "sqlx",
+ "thiserror",
+ "tokio",
+ "tokio-stream",
+ "tokio-util",
+ "tracing",
+]
+
+[[package]]
+name = "seroni-ratelimit"
+version = "0.6.1"
+dependencies = [
+ "hex",
+ "http",
+ "redis",
+ "regex",
+ "seroni-core",
+ "seroni-http",
+ "seroni-redis",
+ "sha2 0.10.9",
+ "thiserror",
+ "tracing",
+]
+
+[[package]]
+name = "seroni-redis"
+version = "0.6.1"
+dependencies = [
+ "redis",
+ "seroni-core",
+ "seroni-test",
+ "tempfile",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "seroni-secrets"
+version = "0.6.1"
+dependencies = [
+ "jiff 1.0.1",
+ "lru",
+ "regex",
+ "seroni-core",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "zeroize",
+]
+
+[[package]]
+name = "seroni-test"
+version = "0.6.1"
+dependencies = [
+ "rand 0.9.5",
+ "redis",
+ "sqlx",
+ "testcontainers",
+ "testcontainers-modules",
+ "tokio",
+]
+
+[[package]]
+name = "seroni-trace"
+version = "0.6.1"
+dependencies = [
+ "axum",
+ "http",
+ "jiff 1.0.1",
+ "rand 0.9.5",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "seroni-core",
+ "seroni-flags",
+ "thiserror",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "url",
+]
+
+[[package]]
+name = "seroni-ui"
+version = "0.6.1"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "bytes",
+ "flate2",
+ "hex",
+ "html5ever",
+ "http",
+ "http-body-util",
+ "jiff 1.0.1",
+ "markup5ever_rcdom",
+ "pulldown-cmark",
+ "regex",
+ "serde",
+ "serde_json",
+ "seroni-core",
+ "seroni-http",
+ "seroni-i18n",
+ "seroni-push",
+ "sha2 0.10.9",
+ "thiserror",
+ "tokio",
+ "tokio-stream",
+ "url",
+]
+
+[[package]]
+name = "seroni-usecase"
+version = "0.6.1"
+dependencies = [
+ "futures",
+ "jiff 1.0.1",
+ "rand 0.9.5",
+ "serde",
+ "serde_json",
+ "seroni-core",
+ "seroni-db",
+ "seroni-test",
+ "sqlx",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "url",
+]
+
+[[package]]
+name = "seroni-workflow"
+version = "0.6.1"
+dependencies = [
+ "jiff 1.0.1",
+ "regex",
+ "serde",
+ "serde_json",
+ "seroni-core",
+ "seroni-db",
+ "seroni-partitions",
+ "seroni-test",
+ "seroni-trace",
+ "seroni-usecase",
+ "sqlx",
+ "thiserror",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "sha1"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3723,751 +4468,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.8",
-]
-
-[[package]]
-name = "tarva-admin"
-version = "0.6.1"
-dependencies = [
- "axum",
- "http",
- "jiff 1.0.1",
- "regex",
- "serde",
- "serde_json",
- "tarva-core",
- "tarva-flags",
- "tarva-http",
- "tarva-openapi-derive",
- "tarva-partitions",
-]
-
-[[package]]
-name = "tarva-auth"
-version = "0.6.1"
-dependencies = [
- "axum",
- "base64 0.22.1",
- "bytes",
- "hex",
- "hkdf",
- "hmac 0.12.1",
- "http",
- "jiff 1.0.1",
- "percent-encoding",
- "rand 0.9.5",
- "redis",
- "regex",
- "reqwest",
- "ring",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "sqlx",
- "subtle",
- "tarva-core",
- "tarva-db",
- "tarva-http",
- "tarva-httpclient",
- "tarva-ratelimit",
- "tarva-redis",
- "thiserror",
- "tokio",
- "tracing",
- "url",
- "zeroize",
-]
-
-[[package]]
-name = "tarva-client-lifecycle"
-version = "0.6.1"
-dependencies = [
- "axum",
- "bytes",
- "futures",
- "hex",
- "http",
- "jiff 1.0.1",
- "regex",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "sqlx",
- "tarva-admin",
- "tarva-auth",
- "tarva-core",
- "tarva-db",
- "tarva-http",
- "tarva-locks",
- "tarva-logres",
- "tarva-longrun",
- "tarva-objectstore",
- "tarva-openapi-derive",
- "tarva-partitions",
- "tarva-protect",
- "tarva-secrets",
- "tarva-test",
- "tarva-trace",
- "tarva-usecase",
- "tempfile",
- "thiserror",
- "tokio",
- "tokio-util",
- "tracing",
-]
-
-[[package]]
-name = "tarva-client-settings"
-version = "0.6.1"
-dependencies = [
- "regex",
- "serde",
- "serde_json",
- "sqlx",
- "tarva-core",
- "tarva-db",
- "tarva-usecase",
- "thiserror",
-]
-
-[[package]]
-name = "tarva-conformance"
-version = "0.6.1"
-dependencies = [
- "axum",
- "bytes",
- "hex",
- "http",
- "jiff 1.0.1",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "sqlx",
- "tarva-admin",
- "tarva-auth",
- "tarva-client-lifecycle",
- "tarva-client-settings",
- "tarva-core",
- "tarva-db",
- "tarva-doclinks",
- "tarva-flags",
- "tarva-http",
- "tarva-httpclient",
- "tarva-i18n",
- "tarva-locks",
- "tarva-logres",
- "tarva-longrun",
- "tarva-mail",
- "tarva-mcp",
- "tarva-measure",
- "tarva-metering",
- "tarva-objectstore",
- "tarva-partitions",
- "tarva-protect",
- "tarva-push",
- "tarva-ratelimit",
- "tarva-secrets",
- "tarva-test",
- "tarva-trace",
- "tarva-ui",
- "tarva-usecase",
- "tempfile",
- "tokio",
- "tokio-util",
- "uuid",
-]
-
-[[package]]
-name = "tarva-core"
-version = "0.6.1"
-dependencies = [
- "futures",
- "indexmap 2.14.2",
- "jiff 1.0.1",
- "rand 0.9.5",
- "serde",
- "serde_json",
- "serde_norway",
- "sha2 0.10.9",
- "sqlx",
- "subtle",
- "tempfile",
- "thiserror",
- "tokio",
- "tokio-util",
- "tracing",
- "uuid",
- "zeroize",
-]
-
-[[package]]
-name = "tarva-db"
-version = "0.6.1"
-dependencies = [
- "hex",
- "jiff 1.0.1",
- "sha2 0.10.9",
- "sqlx",
- "tarva-core",
- "tarva-test",
- "tempfile",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "tarva-doclinks"
-version = "0.6.1"
-dependencies = [
- "axum",
- "base64 0.22.1",
- "bytes",
- "hex",
- "http",
- "jiff 1.0.1",
- "regex",
- "ring",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "sqlx",
- "subtle",
- "tarva-core",
- "tarva-db",
- "tarva-http",
- "tarva-objectstore",
- "tarva-partitions",
- "tarva-ratelimit",
- "tarva-test",
- "tarva-usecase",
- "tempfile",
- "thiserror",
- "tokio",
- "tower",
- "tracing",
- "url",
- "zeroize",
-]
-
-[[package]]
-name = "tarva-flags"
-version = "0.6.1"
-dependencies = [
- "jiff 1.0.1",
- "redis",
- "regex",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "sqlx",
- "tarva-core",
- "tarva-db",
- "tarva-redis",
- "thiserror",
-]
-
-[[package]]
-name = "tarva-http"
-version = "0.6.1"
-dependencies = [
- "axum",
- "base64 0.22.1",
- "bytes",
- "futures",
- "hex",
- "http",
- "http-body",
- "http-body-util",
- "hyper",
- "hyper-util",
- "indexmap 2.14.2",
- "jiff 1.0.1",
- "mime",
- "num-bigint",
- "percent-encoding",
- "regex",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "sqlx",
- "tarva-core",
- "tarva-db",
- "tarva-measure",
- "tarva-openapi-derive",
- "thiserror",
- "tokio",
- "tokio-stream",
- "tokio-util",
- "tracing",
- "url",
- "uuid",
-]
-
-[[package]]
-name = "tarva-httpclient"
-version = "0.6.1"
-dependencies = [
- "base64 0.22.1",
- "bytes",
- "futures",
- "http",
- "jiff 1.0.1",
- "rand 0.9.5",
- "reqwest",
- "serde",
- "serde_json",
- "tarva-core",
- "thiserror",
- "tokio",
- "tracing",
- "url",
- "zeroize",
-]
-
-[[package]]
-name = "tarva-i18n"
-version = "0.6.1"
-dependencies = [
- "http",
- "serde",
- "serde_json",
- "thiserror",
-]
-
-[[package]]
-name = "tarva-locks"
-version = "0.6.1"
-dependencies = [
- "futures",
- "hex",
- "rand 0.9.5",
- "redis",
- "sqlx",
- "tarva-core",
- "tarva-db",
- "tarva-locks",
- "tarva-redis",
- "tarva-test",
- "tempfile",
- "thiserror",
- "tokio",
- "tokio-util",
- "tracing",
-]
-
-[[package]]
-name = "tarva-logres"
-version = "0.6.1"
-dependencies = [
- "axum",
- "base64 0.22.1",
- "bytes",
- "hex",
- "hmac 0.12.1",
- "http",
- "jiff 1.0.1",
- "percent-encoding",
- "regex",
- "reqwest",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "sqlx",
- "subtle",
- "tarva-admin",
- "tarva-auth",
- "tarva-client-lifecycle",
- "tarva-core",
- "tarva-db",
- "tarva-http",
- "tarva-httpclient",
- "tarva-locks",
- "tarva-longrun",
- "tarva-mail",
- "tarva-openapi-derive",
- "tarva-secrets",
- "tarva-workflow",
- "thiserror",
- "tokio",
- "tokio-util",
- "tracing",
- "url",
-]
-
-[[package]]
-name = "tarva-longrun"
-version = "0.6.1"
-dependencies = [
- "axum",
- "futures",
- "http",
- "jiff 1.0.1",
- "regex",
- "serde",
- "serde_json",
- "sqlx",
- "tarva-core",
- "tarva-db",
- "tarva-http",
- "tarva-locks",
- "tarva-logres",
- "tarva-objectstore",
- "tarva-openapi-derive",
- "tarva-partitions",
- "tarva-push",
- "tarva-test",
- "tarva-trace",
- "tarva-usecase",
- "tempfile",
- "thiserror",
- "tokio",
- "tokio-util",
- "tracing",
-]
-
-[[package]]
-name = "tarva-mail"
-version = "0.6.1"
-dependencies = [
- "base64 0.22.1",
- "http",
- "jiff 1.0.1",
- "rustls",
- "serde",
- "serde_json",
- "sqlx",
- "tarva-core",
- "tarva-db",
- "tarva-http",
- "tarva-logres",
- "tarva-test",
- "tarva-usecase",
- "thiserror",
- "tokio",
- "tokio-rustls",
- "tracing",
- "tracing-subscriber",
- "webpki-roots 1.0.12",
-]
-
-[[package]]
-name = "tarva-mcp"
-version = "0.6.1"
-dependencies = [
- "axum",
- "base64 0.22.1",
- "bytes",
- "http",
- "jiff 1.0.1",
- "ring",
- "serde",
- "serde_json",
- "tarva-auth",
- "tarva-core",
- "tarva-http",
- "tarva-ratelimit",
- "tempfile",
- "thiserror",
- "tokio",
- "tracing",
- "url",
-]
-
-[[package]]
-name = "tarva-measure"
-version = "0.6.1"
-dependencies = [
- "jiff 1.0.1",
- "num-bigint",
- "num-integer",
- "num-traits",
- "serde",
- "serde_json",
- "tarva-core",
-]
-
-[[package]]
-name = "tarva-metering"
-version = "0.6.1"
-dependencies = [
- "axum",
- "http",
- "jiff 1.0.1",
- "regex",
- "reqwest",
- "serde",
- "serde_json",
- "sqlx",
- "tarva-core",
- "tarva-db",
- "tarva-http",
- "tarva-locks",
- "tarva-metering",
- "tarva-test",
- "tarva-usecase",
- "tempfile",
- "thiserror",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "tarva-objectstore"
-version = "0.6.1"
-dependencies = [
- "aws-config",
- "aws-sdk-s3",
- "axum",
- "base64 0.22.1",
- "bytes",
- "futures",
- "hex",
- "hmac 0.12.1",
- "http",
- "http-body-util",
- "jiff 1.0.1",
- "rand 0.9.5",
- "reqwest",
- "sha2 0.10.9",
- "subtle",
- "tarva-core",
- "tarva-http",
- "tarva-objectstore",
- "tempfile",
- "thiserror",
- "tokio",
- "tokio-util",
- "tower",
- "tracing",
- "url",
- "zeroize",
-]
-
-[[package]]
-name = "tarva-openapi-derive"
-version = "0.6.1"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
-name = "tarva-partitions"
-version = "0.6.1"
-dependencies = [
- "jiff 1.0.1",
- "regex",
- "serde",
- "sqlx",
- "tarva-core",
- "tarva-db",
- "thiserror",
- "tracing",
-]
-
-[[package]]
-name = "tarva-process"
-version = "0.6.1"
-dependencies = [
- "serde",
- "serde_json",
- "thiserror",
-]
-
-[[package]]
-name = "tarva-protect"
-version = "0.6.1"
-dependencies = [
- "base64 0.22.1",
- "hex",
- "jiff 1.0.1",
- "regex",
- "ring",
- "serde",
- "serde_json",
- "subtle",
- "tarva-core",
- "tarva-locks",
- "tarva-secrets",
- "tempfile",
- "thiserror",
- "tokio",
- "tracing",
- "zeroize",
-]
-
-[[package]]
-name = "tarva-push"
-version = "0.6.1"
-dependencies = [
- "axum",
- "base64 0.22.1",
- "bytes",
- "futures",
- "http",
- "jiff 1.0.1",
- "rand 0.9.5",
- "redis",
- "ring",
- "serde",
- "serde_json",
- "sqlx",
- "tarva-core",
- "tarva-db",
- "tarva-http",
- "tarva-locks",
- "tarva-partitions",
- "tarva-redis",
- "tarva-test",
- "thiserror",
- "tokio",
- "tokio-stream",
- "tokio-util",
- "tracing",
-]
-
-[[package]]
-name = "tarva-ratelimit"
-version = "0.6.1"
-dependencies = [
- "hex",
- "http",
- "redis",
- "regex",
- "sha2 0.10.9",
- "tarva-core",
- "tarva-http",
- "tarva-redis",
- "thiserror",
- "tracing",
-]
-
-[[package]]
-name = "tarva-redis"
-version = "0.6.1"
-dependencies = [
- "redis",
- "tarva-core",
- "tarva-test",
- "tempfile",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "tarva-secrets"
-version = "0.6.1"
-dependencies = [
- "jiff 1.0.1",
- "lru",
- "regex",
- "tarva-core",
- "tempfile",
- "thiserror",
- "tokio",
- "tracing",
- "zeroize",
-]
-
-[[package]]
-name = "tarva-test"
-version = "0.6.1"
-dependencies = [
- "rand 0.9.5",
- "redis",
- "sqlx",
- "testcontainers",
- "testcontainers-modules",
- "tokio",
-]
-
-[[package]]
-name = "tarva-trace"
-version = "0.6.1"
-dependencies = [
- "axum",
- "http",
- "jiff 1.0.1",
- "rand 0.9.5",
- "reqwest",
- "serde",
- "serde_json",
- "tarva-core",
- "tarva-flags",
- "thiserror",
- "tokio",
- "tokio-util",
- "tracing",
- "url",
-]
-
-[[package]]
-name = "tarva-ui"
-version = "0.6.1"
-dependencies = [
- "axum",
- "base64 0.22.1",
- "bytes",
- "flate2",
- "hex",
- "html5ever",
- "http",
- "http-body-util",
- "jiff 1.0.1",
- "markup5ever_rcdom",
- "pulldown-cmark",
- "regex",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tarva-core",
- "tarva-http",
- "tarva-i18n",
- "tarva-push",
- "thiserror",
- "tokio",
- "tokio-stream",
- "url",
-]
-
-[[package]]
-name = "tarva-usecase"
-version = "0.6.1"
-dependencies = [
- "futures",
- "jiff 1.0.1",
- "rand 0.9.5",
- "serde",
- "serde_json",
- "sqlx",
- "tarva-core",
- "tarva-db",
- "tarva-test",
- "thiserror",
- "tokio",
- "tracing",
- "url",
-]
-
-[[package]]
-name = "tarva-workflow"
-version = "0.6.1"
-dependencies = [
- "jiff 1.0.1",
- "regex",
- "serde",
- "serde_json",
- "sqlx",
- "tarva-core",
- "tarva-db",
- "tarva-partitions",
- "tarva-test",
- "tarva-trace",
- "tarva-usecase",
- "thiserror",
- "tokio",
- "tracing",
 ]
 
 [[package]]

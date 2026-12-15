@@ -3,10 +3,10 @@ package tickets
 import (
 	"context"
 
-	"tarva.logres.io/go/admin"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw"
-	"tarva.logres.io/go/logres/examples/tickets-trial/domain"
+	"seroni.logres.io/go/admin"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw"
+	"seroni.logres.io/go/logres/examples/tickets-trial/domain"
 )
 
 // StatusCountView is the tickets of one status; Flagged is how many of those the sweep has flagged as

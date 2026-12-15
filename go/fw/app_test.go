@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/background"
-	"tarva.logres.io/go/config"
-	"tarva.logres.io/go/fw"
+	"seroni.logres.io/go/background"
+	"seroni.logres.io/go/config"
+	"seroni.logres.io/go/fw"
 )
 
 type events struct {

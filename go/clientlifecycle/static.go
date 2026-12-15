@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/internal/dbtx"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/internal/dbtx"
 )
 
 // startStatic writes and onboards the clients named in code ([Static]), at start-up (contract

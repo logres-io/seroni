@@ -10,8 +10,8 @@ import (
 	"slices"
 	"strconv"
 
-	"tarva.logres.io/go/httpfw"
-	"tarva.logres.io/go/trace"
+	"seroni.logres.io/go/httpfw"
+	"seroni.logres.io/go/trace"
 )
 
 const noContentText = "Done. The operation returned no content."

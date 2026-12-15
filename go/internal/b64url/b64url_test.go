@@ -7,8 +7,8 @@ import (
 	"math/rand/v2"
 	"testing"
 
-	"tarva.logres.io/go/internal/b64url"
-	"tarva.logres.io/go/internal/b64url/b64urltest"
+	"seroni.logres.io/go/internal/b64url"
+	"seroni.logres.io/go/internal/b64url/b64urltest"
 )
 
 // reencodes is what the rule means, written without it: the standard encoder gives the text back.

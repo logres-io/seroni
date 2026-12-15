@@ -11,12 +11,12 @@ import (
 	"strings"
 	"testing"
 
-	"tarva.logres.io/go/admin"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw"
-	"tarva.logres.io/go/httpfw/validate"
-	"tarva.logres.io/go/ui/fwui"
-	"tarva.logres.io/go/ui/fwui/adminui"
+	"seroni.logres.io/go/admin"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw"
+	"seroni.logres.io/go/httpfw/validate"
+	"seroni.logres.io/go/ui/fwui"
+	"seroni.logres.io/go/ui/fwui/adminui"
 )
 
 type wfTestResolver struct{}

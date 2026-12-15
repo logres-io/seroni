@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"tarva.logres.io/go/fw"
+	"seroni.logres.io/go/fw"
 )
 
 var errorCode = regexp.MustCompile(`^[a-z_]{1,64}$`)

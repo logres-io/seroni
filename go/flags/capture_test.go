@@ -6,9 +6,9 @@ import (
 	"sync"
 	"testing"
 
-	"tarva.logres.io/go/flags"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/trace"
+	"seroni.logres.io/go/flags"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/trace"
 )
 
 // The tracing-capture flag keeps every trace of the client it is on for (tracing contract

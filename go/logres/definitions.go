@@ -8,8 +8,8 @@ import (
 	"strings"
 	"sync"
 
-	"tarva.logres.io/go/event"
-	"tarva.logres.io/go/fw"
+	"seroni.logres.io/go/event"
+	"seroni.logres.io/go/fw"
 )
 
 // The definitions an application declares for the platform (flowcatalyst contract section 2).

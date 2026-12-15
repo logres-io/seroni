@@ -17,12 +17,12 @@ import (
 	"time"
 	"unicode/utf16"
 
-	"tarva.logres.io/go/errlog"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw"
-	"tarva.logres.io/go/internal/javafmt"
-	"tarva.logres.io/go/locks"
-	"tarva.logres.io/go/trace"
+	"seroni.logres.io/go/errlog"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw"
+	"seroni.logres.io/go/internal/javafmt"
+	"seroni.logres.io/go/locks"
+	"seroni.logres.io/go/trace"
 )
 
 const (

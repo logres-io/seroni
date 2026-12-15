@@ -13,7 +13,7 @@
 // and the stream opening is missed until the next load.
 import { computed, getCurrentScope, onScopeDispose, shallowRef, toValue, watch } from "vue";
 import type { ComputedRef, MaybeRefOrGetter, ShallowRef } from "vue";
-import type { PushMessage } from "@tarva/push";
+import type { PushMessage } from "@seroni/push";
 import { usePushHub, whenMounted } from "./hub.ts";
 import type { PushHub, TopicClaim } from "./hub.ts";
 import { versionGreater } from "./version.ts";

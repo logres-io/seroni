@@ -9,9 +9,9 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw"
-	"tarva.logres.io/go/httpfw/validate"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw"
+	"seroni.logres.io/go/httpfw/validate"
 )
 
 // CallOperation: a typed operation's route run in process, for an adapter over typed operations

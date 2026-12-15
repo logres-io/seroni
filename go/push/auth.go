@@ -4,9 +4,9 @@ import (
 	"net/http"
 	"time"
 
-	"tarva.logres.io/go/auth"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw"
+	"seroni.logres.io/go/auth"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw"
 )
 
 // Credentials are who a subscribe request authenticated as.

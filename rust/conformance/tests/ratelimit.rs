@@ -8,10 +8,10 @@ use std::time::Duration;
 
 use http::{HeaderName, HeaderValue, Method, StatusCode};
 use serde_json::{Value, json as json_val};
-use tarva_conformance::json;
-use tarva_core::BoxFuture;
-use tarva_http::{DispatcherConfig, Request, RouteOptions, Router, TestClient, json_response};
-use tarva_ratelimit::{
+use seroni_conformance::json;
+use seroni_core::BoxFuture;
+use seroni_http::{DispatcherConfig, Request, RouteOptions, Router, TestClient, json_response};
+use seroni_ratelimit::{
     Decision, KeyFn, MemoryRateLimiter, OnStoreFailure, PolicyFn, RateLimitError, RateLimitOptions,
     RateLimitPolicy, RateLimiter, check_name, client_address, forwarded_for, header,
     rate_limit_middleware,

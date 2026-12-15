@@ -1,19 +1,19 @@
 package com.example.samplegroup;
 
-import static io.logres.tarva.validate.Rules.maxLength;
-import static io.logres.tarva.validate.Rules.notBlank;
+import static io.logres.seroni.validate.Rules.maxLength;
+import static io.logres.seroni.validate.Rules.notBlank;
 
 import com.example.samplegroup.SampleItemEvents.SampleItemClosed;
 import com.example.samplegroup.SampleItemEvents.SampleItemOpened;
-import io.logres.tarva.core.Ids;
-import io.logres.tarva.database.Database;
-import io.logres.tarva.usecase.Check;
-import io.logres.tarva.usecase.Decision;
-import io.logres.tarva.usecase.Events;
-import io.logres.tarva.usecase.Plan;
-import io.logres.tarva.usecase.UseCase;
-import io.logres.tarva.usecase.UseCaseError;
-import io.logres.tarva.validate.Validator;
+import io.logres.seroni.core.Ids;
+import io.logres.seroni.database.Database;
+import io.logres.seroni.usecase.Check;
+import io.logres.seroni.usecase.Decision;
+import io.logres.seroni.usecase.Events;
+import io.logres.seroni.usecase.Plan;
+import io.logres.seroni.usecase.UseCase;
+import io.logres.seroni.usecase.UseCaseError;
+import io.logres.seroni.validate.Validator;
 import java.time.Instant;
 import java.time.InstantSource;
 import java.util.Optional;

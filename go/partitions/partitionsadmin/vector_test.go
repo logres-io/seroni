@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/internal/conformance"
-	"tarva.logres.io/go/internal/javafmt"
-	"tarva.logres.io/go/partitions"
+	"seroni.logres.io/go/internal/conformance"
+	"seroni.logres.io/go/internal/javafmt"
+	"seroni.logres.io/go/partitions"
 )
 
 const vectorFile = "admin/partitions.json"

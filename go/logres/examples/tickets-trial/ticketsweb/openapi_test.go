@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/logres/examples/tickets-trial/web"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/logres/examples/tickets-trial/web"
 )
 
 // The committed document is current (OpenAPI contract section 9): regenerated from the real

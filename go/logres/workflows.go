@@ -3,8 +3,8 @@ package logres
 import (
 	"context"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/workflow"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/workflow"
 )
 
 // ServeWorkflows is the receiving half of durable workflows (docs/contracts/workflows.md sections 1,

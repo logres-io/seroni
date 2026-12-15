@@ -4,8 +4,8 @@ import (
 	"slices"
 	"testing"
 
-	"tarva.logres.io/go/auth"
-	"tarva.logres.io/go/fw"
+	"seroni.logres.io/go/auth"
+	"seroni.logres.io/go/fw"
 )
 
 type stubRole struct {

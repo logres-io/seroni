@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"time"
 
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/fw"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/fw"
 )
 
 // OutboxCheckName is the name of the outbox health check; PlatformCheckName that of the platform

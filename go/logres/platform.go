@@ -17,8 +17,8 @@ import (
 	"github.com/flowcatalyst/go-sdk/auth"
 	"github.com/flowcatalyst/go-sdk/client"
 
-	"tarva.logres.io/go/config"
-	"tarva.logres.io/go/fw"
+	"seroni.logres.io/go/config"
+	"seroni.logres.io/go/fw"
 )
 
 // ErrDisabled is returned by every method of a disabled [PlatformClient] (flowcatalyst.enabled is

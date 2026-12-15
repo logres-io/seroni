@@ -1,6 +1,6 @@
-import { err, ok, systemClock, type Clock, type Result } from "@tarva/core";
-import type { Db } from "@tarva/db";
-import type { RedisClient } from "@tarva/redis";
+import { err, ok, systemClock, type Clock, type Result } from "@seroni/core";
+import type { Db } from "@seroni/db";
+import type { RedisClient } from "@seroni/redis";
 import { LockStore, type LockDriver, type LockStoreError } from "./lock-store.ts";
 import {
   LUA_LOCK_ACQUIRE,

@@ -5,7 +5,7 @@ import (
 	"errors"
 	"time"
 
-	"tarva.logres.io/go/fw"
+	"seroni.logres.io/go/fw"
 )
 
 // The client statuses the platform answers (platform's client lifecycle specification, section

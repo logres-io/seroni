@@ -1,4 +1,4 @@
-module tarva.logres.io/go/tools
+module seroni.logres.io/go/tools
 
 go 1.27
 

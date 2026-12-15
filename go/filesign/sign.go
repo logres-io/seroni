@@ -9,7 +9,7 @@ import (
 	"io"
 	"maps"
 
-	"tarva.logres.io/go/fw"
+	"seroni.logres.io/go/fw"
 )
 
 // FileInput describes one streaming file to hash and sign.

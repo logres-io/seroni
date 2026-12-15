@@ -6,11 +6,11 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/fwtest"
-	"tarva.logres.io/go/locks"
-	"tarva.logres.io/go/locks/lockstest"
-	"tarva.logres.io/go/locks/redislock"
-	"tarva.logres.io/go/redisfw"
+	"seroni.logres.io/go/fwtest"
+	"seroni.logres.io/go/locks"
+	"seroni.logres.io/go/locks/lockstest"
+	"seroni.logres.io/go/locks/redislock"
+	"seroni.logres.io/go/redisfw"
 )
 
 func TestMain(m *testing.M) { fwtest.Main(m) }

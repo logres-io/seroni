@@ -1,5 +1,5 @@
-import { err, ok, serviceError, startupError, type Result, type StartupError } from "@tarva/core";
-import { problem, type AppHandler, type ListenOptions, type ListeningServer, type ServerAdapter } from "@tarva/http";
+import { err, ok, serviceError, startupError, type Result, type StartupError } from "@seroni/core";
+import { problem, type AppHandler, type ListenOptions, type ListeningServer, type ServerAdapter } from "@seroni/http";
 import { nodeServer } from "./node-http-server.ts";
 
 interface UwsRequest {
@@ -32,7 +32,7 @@ interface UwsModule {
 }
 
 const UTF8_DECODER = new TextDecoder();
-const FAST_TEXT_BODY = Symbol.for("tarva.http.fastTextBody");
+const FAST_TEXT_BODY = Symbol.for("seroni.http.fastTextBody");
 
 export async function tryLoadUws(): Promise<UwsModule | undefined> {
   try {

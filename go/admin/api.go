@@ -4,8 +4,8 @@ import (
 	"slices"
 	"time"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw"
 )
 
 // SectionView is a section in the navigation (admin contract section 4.1).

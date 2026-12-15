@@ -4,8 +4,8 @@ import (
 	"math/rand/v2"
 	"testing"
 
-	"tarva.logres.io/go/decimal"
-	"tarva.logres.io/go/money"
+	"seroni.logres.io/go/decimal"
+	"seroni.logres.io/go/money"
 )
 
 // Property: whatever the amount, currency, ratios and mode, the parts of Allocate add up exactly to the

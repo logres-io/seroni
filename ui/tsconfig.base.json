@@ -1,4 +1,4 @@
 {
-  "$comment": "The canonical settings are packages/api-runtime/tsconfig.base.json (applications extend @tarva/ui/tsconfig.base.json); this file keeps the workspace's relative extends working.",
+  "$comment": "The canonical settings are packages/api-runtime/tsconfig.base.json (applications extend @seroni/ui/tsconfig.base.json); this file keeps the workspace's relative extends working.",
   "extends": "./packages/api-runtime/tsconfig.base.json"
 }

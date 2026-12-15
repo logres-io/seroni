@@ -8,10 +8,10 @@ import (
 	"regexp"
 	"time"
 
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/objectstore"
-	"tarva.logres.io/go/usecase"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/objectstore"
+	"seroni.logres.io/go/usecase"
 )
 
 // The limits of a kind and their defaults (contract section 4).

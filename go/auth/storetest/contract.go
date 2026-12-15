@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/auth"
-	"tarva.logres.io/go/fwtest"
+	"seroni.logres.io/go/auth"
+	"seroni.logres.io/go/fwtest"
 )
 
 // Start is the time the fake clock starts at.

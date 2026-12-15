@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/id"
-	"tarva.logres.io/go/usecase/usecasetest"
+	"seroni.logres.io/go/id"
+	"seroni.logres.io/go/usecase/usecasetest"
 
 	"example.com/sample/service/sampleitem"
 )

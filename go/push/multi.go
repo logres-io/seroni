@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"tarva.logres.io/go/internal/pushrow"
+	"seroni.logres.io/go/internal/pushrow"
 )
 
 // Multi-application hosts (push contract 17.16): one host, such as a platform push gateway, serves

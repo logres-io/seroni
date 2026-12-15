@@ -6,9 +6,9 @@ import (
 	"errors"
 	"fmt"
 
-	"tarva.logres.io/go/config"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/secrets"
+	"seroni.logres.io/go/config"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/secrets"
 )
 
 // SetConfigSecret stores a secret property, replacing whatever is there: PUT

@@ -8,9 +8,9 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
-	"tarva.logres.io/go/flags"
-	"tarva.logres.io/go/flags/flagsredis"
-	"tarva.logres.io/go/fw"
+	"seroni.logres.io/go/flags"
+	"seroni.logres.io/go/flags/flagsredis"
+	"seroni.logres.io/go/fw"
 )
 
 func TestRedisStoreIntegration(t *testing.T) {

@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"log/slog"
 
-	"tarva.logres.io/go/config"
-	"tarva.logres.io/go/fw"
+	"seroni.logres.io/go/config"
+	"seroni.logres.io/go/fw"
 )
 
 // Writer is the optional capability of a store that can also store a secret: the platform driver

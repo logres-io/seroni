@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/internal/pgembed"
+	"seroni.logres.io/go/internal/pgembed"
 )
 
 // lockedBuffer is written by the launcher and polled by the test.

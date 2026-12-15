@@ -33,8 +33,8 @@ import (
 	"slices"
 	"strings"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/sqlfw/jetgen"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/sqlfw/jetgen"
 )
 
 // Config configures [Main].

@@ -1,6 +1,6 @@
 ---
 name: flowcatalyst-long-run
-description: Use when a request in an application built on the FlowCatalyst framework starts work that takes minutes (an export, an import, a bulk change, a report) and the caller wants its progress, its result or a way to cancel it, or when a page must show such work (Go `longrun` with `logres.ServeLongRuns`, Java `tarva-data` `LongRuns` with `LongRunReceiver` in `tarva-logres`, Rust `tarva-longrun` `LongRuns` with `serve_long_runs`). Covers declaring a kind, starting a run inside a use case, the 202 route, bounded steps and their checkpoint, failures, who may read a run, progress pushes, the progress component of the UI kits, large results, the event when a run ends, the repair loop, the local driver and tests.
+description: Use when a request in an application built on the FlowCatalyst framework starts work that takes minutes (an export, an import, a bulk change, a report) and the caller wants its progress, its result or a way to cancel it, or when a page must show such work (Go `longrun` with `logres.ServeLongRuns`, Java `seroni-data` `LongRuns` with `LongRunReceiver` in `seroni-logres`, Rust `seroni-longrun` `LongRuns` with `serve_long_runs`). Covers declaring a kind, starting a run inside a use case, the 202 route, bounded steps and their checkpoint, failures, who may read a run, progress pushes, the progress component of the UI kits, large results, the event when a run ends, the repair loop, the local driver and tests.
 ---
 
 # Work a caller waits minutes for: a run
@@ -10,17 +10,17 @@ platform delivers it as dispatch jobs, and your code does the work one bounded *
 **checkpoint** with each, so a restart goes on where it stopped. Do not build a status table, a polling loop, an
 in-process worker, a workflow engine or a progress page of your own.
 
-All three languages have every part below (Go `longrun`, Java `tarva-data` `LongRuns` + `LongRunReceiver`,
-Rust `tarva-longrun`). Full page: <https://docs.logres.io/framework/core/long-running-operations/>.
+All three languages have every part below (Go `longrun`, Java `seroni-data` `LongRuns` + `LongRunReceiver`,
+Rust `seroni-longrun`). Full page: <https://docs.logres.io/framework/core/long-running-operations/>.
 
 ## Before you start
 
 1. Check that the work is a run (the table below). A run is more machinery than most work needs.
 2. A run's dispatch jobs are delivered either by the FlowCatalyst platform (FlowCatalyst module +
    receivers + `flowcatalyst.subscription-target-base-url`) or in standalone mode by the framework's
-   PostgreSQL outbox worker (`go/outbox`, Java `OutboxWorker`, Rust `tarva_usecase::OutboxWorker`).
+   PostgreSQL outbox worker (`go/outbox`, Java `OutboxWorker`, Rust `seroni_usecase::OutboxWorker`).
 3. A complete example (kind, step, use case, route, wiring) is in the framework's tests:
-   `go/longrun/harness_test.go`, Java `tarva-data/src/test/java/io/flowcatalyst/framework/longrun/Rig.java`,
+   `go/longrun/harness_test.go`, Java `seroni-data/src/test/java/io/flowcatalyst/framework/longrun/Rig.java`,
    Rust `rust/crates/fw-longrun/tests/`.
 
 ## Is it a run
@@ -36,13 +36,13 @@ Rust `tarva-longrun`). Full page: <https://docs.logres.io/framework/core/long-ru
 
 ## The parts
 
-| Part | Go | Java | Rust (`tarva-longrun`) |
+| Part | Go | Java | Rust (`seroni-longrun`) |
 |---|---|---|---|
 | Kind (JSON params, checkpoint, result) | `longrun.NewKind[P, C, R](name, opts...)`; `MaxActive`, `TimeLimit`, `StepAttempts` | `Kind.of(name, P.class, C.class, R.class)`; `maxActive`, `timeLimit`, `stepAttempts` | `Kind::<P, C, R>::new(name)` with `.max_active`, `.time_limit`, `.step_attempts` |
 | Step function | `longrun.Handle(runs, kind, step)` | `LongRuns.handle(kind, step)` | `runs.handle(kind, step)` (`StepContext` -> `StepOutcome`) |
 | Start in execute | `longrun.Start(runs, cx, kind, params)` | `runs.start(cx, kind, params)` | `runs.start(cx, &kind, &params)` (`Started::step`, `Started::id`) |
 | `202` route answer | `runs.Accepted(ctx, cx, hdr, id)` | `runs.accepted(cx, id)` | `runs.accepted(cx, id)` |
-| Wiring | `longrun.Declare`; `partitions.WithTable(longrun.Table(ret))`; `Build`; `runs.Routes()`; `logres.ServeLongRuns(fc, runs)` (or standalone `worker.ServeLongRuns(runs, app)`) | `LongRuns.declare`, `LongRunReceiver.declare`; `LongRuns.table(ret)`; `LongRuns.builder(...)...mount(routes)`; `fc.serveLongRuns(runs)` (or standalone `worker.serveLongRuns(runs, app)`) | `app.module(LongRunModule::new())`; `tarva_longrun::table(ret)`; `declared.builder()...build(boot)`; `runs.mount(&mut router)`; `tarva_logres::serve_long_runs(&receivers, app, &runs)` (or standalone `runs.serve_with_outbox(&worker, app)`) |
+| Wiring | `longrun.Declare`; `partitions.WithTable(longrun.Table(ret))`; `Build`; `runs.Routes()`; `logres.ServeLongRuns(fc, runs)` (or standalone `worker.ServeLongRuns(runs, app)`) | `LongRuns.declare`, `LongRunReceiver.declare`; `LongRuns.table(ret)`; `LongRuns.builder(...)...mount(routes)`; `fc.serveLongRuns(runs)` (or standalone `worker.serveLongRuns(runs, app)`) | `app.module(LongRunModule::new())`; `seroni_longrun::table(ret)`; `declared.builder()...build(boot)`; `runs.mount(&mut router)`; `seroni_logres::serve_long_runs(&receivers, app, &runs)` (or standalone `runs.serve_with_outbox(&worker, app)`) |
 
 A step, from the framework's tests; the use case that starts the run (`requestExport`, with `started.Step()` in
 its plan) is beside it in `go/longrun/harness_test.go`:
@@ -88,7 +88,7 @@ func exportPage(ctx context.Context, cx fw.Context, s *longrun.Step[ExportParams
   credential or secret in the parameters, the checkpoint or the result**: they are stored as written.
 - **Add fields to a kind's types; never rename or repurpose one, and never reuse a kind's name.** Runs queued
   during a deployment still hold the old JSON.
-- **Register the table** with `longrun.Table(ret)` / `LongRuns.table(ret)` / `tarva_longrun::table(ret)`. The
+- **Register the table** with `longrun.Table(ret)` / `LongRuns.table(ret)` / `seroni_longrun::table(ret)`. The
   table grows without bound, so the module refuses to start without it.
 - **A run is read by its starter or by a holder of `ReadAll`** (`CancelAll` to cancel; Rust
   `LongRunModule::read_all` / `cancel_all`); another client always gets `404`. Never expose `runs.Read` /
@@ -97,7 +97,7 @@ func exportPage(ctx context.Context, cx fw.Context, s *longrun.Step[ExportParams
   `LongRunBuilder::with_pushes`) and allow topics with `OwnTopicPattern`/`AnyTopicPattern` (Rust
   `own_topic_pattern`, `any_topic_pattern`).
 - **A large result is an object.** Write under `longrun.ObjectKey(cx.Client(), s.Run, fileName)` (Java
-  `ResultObject.key`, Rust `tarva_longrun::object_key`) and end with `DoneWithObject` / `done_with_object`;
+  `ResultObject.key`, Rust `seroni_longrun::object_key`) and end with `DoneWithObject` / `done_with_object`;
   build with object stores and signed results (`WithSignedResults`, `signedResults`, `with_signed_results`).
   A signed URL is a credential: link to the result route, which redirects.
 - **React to a run's end by subscribing to `{application}:long-run:run:ended`** (`Ended`, `EndedType` /
@@ -120,21 +120,21 @@ the failure, the result link and the cancel button, re-renders on the run's push
 | Kit | Wiring | On the page |
 |---|---|---|
 | Go, server-rendered | `fwui.NewLongRuns(ui, runs, pushes, fwui.LongRunTitle(fn))`; mount `Routes()` | `lr.Show(ctx, cx, id)` or `lr.Component(view)` |
-| Java, server-rendered (`tarva-ui`) | `LongRunViews.builder(views, runs).pushes(pushes).title(fn).build()`, `routes(routes)` | `runViews.show(cx, id)` or `runViews.component(view)` |
+| Java, server-rendered (`seroni-ui`) | `LongRunViews.builder(views, runs).pushes(pushes).title(fn).build()`, `routes(routes)` | `runViews.show(cx, id)` or `runViews.component(view)` |
 | SPA kit (Vue) | `useLongRun({ load, cancel, initial })` over the page's push hub | `<FwLongRun :run="run" title="Orders export" />` |
 
-Server-rendered long-run view helpers exist in Go and Java only; Rust services expose the `tarva-longrun` routes
+Server-rendered long-run view helpers exist in Go and Java only; Rust services expose the `seroni-longrun` routes
 for the SPA kit or render from `LongRuns::view`. Give the component the reader's view (`canCancel` decides the
 button), name the run in the reader's language, and never sign a URL for the page.
 
 ## When you are done
 
 - A test with Go `longruntest.New(runs, db, clock)`, Java `LongRunTestPlatform.of(runs, clock)` or Rust
-  `tarva_longrun::testing::LongRunTestPlatform::new(runs, db, clock)` starts a run, delivers until it ends
+  `seroni_longrun::testing::LongRunTestPlatform::new(runs, db, clock)` starts a run, delivers until it ends
   (`Run` / `run`) and asserts the state, result and rows. Move the clock for retries or deadlines. Use the
   test platform or the local driver, never both.
 - A test delivers one job twice (`Jobs`/`jobs`, `Deliver`/`deliver`) and asserts one effect.
 - A test reads the run as another principal and as another client and gets `404`.
 - A page that shows a run uses the component, and the run's topics are allowed in the push module.
-- The committed OpenAPI document has the run routes (`tarva_longrun::operation_specs` in Rust) and your `202` op.
+- The committed OpenAPI document has the run routes (`seroni_longrun::operation_specs` in Rust) and your `202` op.
 - An alert exists on `fw_longrun_repaired_total`, and a lifecycle rule on `long-runs/` for result objects.

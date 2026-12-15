@@ -1,5 +1,5 @@
-import { err, ok, type Result } from "@tarva/core";
-import { withTransaction, type Db, type DbError, type MigrationSet, type Tx } from "@tarva/db";
+import { err, ok, type Result } from "@seroni/core";
+import { withTransaction, type Db, type DbError, type MigrationSet, type Tx } from "@seroni/db";
 
 const HANDLER_NAME_RE = /^[A-Za-z0-9._:-]{1,200}$/;
 

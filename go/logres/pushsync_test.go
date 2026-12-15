@@ -7,11 +7,11 @@ import (
 	"strings"
 	"testing"
 
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/fwtest"
-	"tarva.logres.io/go/logres"
-	"tarva.logres.io/go/push"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/fwtest"
+	"seroni.logres.io/go/logres"
+	"seroni.logres.io/go/push"
 )
 
 // With push.driver=platform the module also syncs the gateway's topic rules and the public ticket

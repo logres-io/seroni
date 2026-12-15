@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"tarva.logres.io/go/httpfw"
+	"seroni.logres.io/go/httpfw"
 )
 
 // OpenAPI builds the application's OpenAPI document from its declarations, as the openapi command

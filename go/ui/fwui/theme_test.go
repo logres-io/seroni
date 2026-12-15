@@ -8,12 +8,12 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"tarva.logres.io/go/clientsettings"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/ui/fwui"
-	"tarva.logres.io/go/ui/kit"
-	"tarva.logres.io/go/ui/theme"
-	"tarva.logres.io/go/ui/views"
+	"seroni.logres.io/go/clientsettings"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/ui/fwui"
+	"seroni.logres.io/go/ui/kit"
+	"seroni.logres.io/go/ui/theme"
+	"seroni.logres.io/go/ui/views"
 )
 
 var linkRe = regexp.MustCompile(`<link rel="stylesheet" href="([^"]+)"`)

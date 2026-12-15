@@ -4,15 +4,15 @@ import (
 	"context"
 	"net/http"
 
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/examples/orders-demo/domain"
-	"tarva.logres.io/go/examples/orders-demo/internal/dbq"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw"
-	"tarva.logres.io/go/httpfw/validate"
-	"tarva.logres.io/go/id"
-	"tarva.logres.io/go/mcp"
-	"tarva.logres.io/go/usecase"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/examples/orders-demo/domain"
+	"seroni.logres.io/go/examples/orders-demo/internal/dbq"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw"
+	"seroni.logres.io/go/httpfw/validate"
+	"seroni.logres.io/go/id"
+	"seroni.logres.io/go/mcp"
+	"seroni.logres.io/go/usecase"
 )
 
 // The permissions of the orders API (the Java demo's OrdersApi.READ and MANAGE).

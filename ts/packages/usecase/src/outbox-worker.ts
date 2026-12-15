@@ -16,8 +16,8 @@ import {
   type CounterFamily,
   type Logger,
   type Metrics,
-} from "@tarva/core";
-import type { Db } from "@tarva/db";
+} from "@seroni/core";
+import type { Db } from "@seroni/db";
 
 export type OutboxDeliveryResult =
   | { readonly kind: "ack" }

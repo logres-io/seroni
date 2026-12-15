@@ -8,7 +8,7 @@ import (
 	"time"
 	"unicode/utf16"
 
-	"tarva.logres.io/go/internal/javafmt"
+	"seroni.logres.io/go/internal/javafmt"
 )
 
 // JobKind is a dispatch job's kind.

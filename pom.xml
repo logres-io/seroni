@@ -4,10 +4,10 @@
   <modelVersion>4.0.0</modelVersion>
 
   <groupId>io.logres</groupId>
-  <artifactId>tarva-parent</artifactId>
+  <artifactId>seroni-parent</artifactId>
   <version>0.1.0-SNAPSHOT</version>
   <packaging>pom</packaging>
-  <name>tarva-parent</name>
+  <name>seroni-parent</name>
   <description>Application framework for business services: parent build.</description>
 
   <licenses>
@@ -17,11 +17,11 @@
     </license>
   </licenses>
 
-  <url>https://github.com/logres-io/tarva</url>
+  <url>https://github.com/logres-io/seroni</url>
 
   <scm>
-    <url>https://github.com/logres-io/tarva</url>
-    <connection>scm:git:https://github.com/logres-io/tarva.git</connection>
+    <url>https://github.com/logres-io/seroni</url>
+    <connection>scm:git:https://github.com/logres-io/seroni.git</connection>
     <developerConnection>scm:git:git@github.com:flowcatalyst/framework.git</developerConnection>
   </scm>
 
@@ -31,25 +31,25 @@
     <repository>
       <id>github</id>
       <name>GitHub Packages: flowcatalyst/framework</name>
-      <url>https://maven.pkg.github.com/logres-io/tarva</url>
+      <url>https://maven.pkg.github.com/logres-io/seroni</url>
     </repository>
   </distributionManagement>
 
   <modules>
-    <module>tarva-bom</module>
-    <module>tarva-app-parent</module>
-    <module>tarva-errorprone</module>
-    <module>tarva-testing</module>
-    <module>tarva-core</module>
-    <module>tarva-logging-logback</module>
-    <module>tarva-http</module>
-    <module>tarva-data</module>
-    <module>tarva-objectstore-s3</module>
-    <module>tarva-filesign-pgp</module>
-    <module>tarva-logres</module>
-    <module>tarva-ui</module>
-    <module>tarva-sql</module>
-    <module>tarva-sql-maven-plugin</module>
+    <module>seroni-bom</module>
+    <module>seroni-app-parent</module>
+    <module>seroni-errorprone</module>
+    <module>seroni-testing</module>
+    <module>seroni-core</module>
+    <module>seroni-logging-logback</module>
+    <module>seroni-http</module>
+    <module>seroni-data</module>
+    <module>seroni-objectstore-s3</module>
+    <module>seroni-filesign-pgp</module>
+    <module>seroni-logres</module>
+    <module>seroni-ui</module>
+    <module>seroni-sql</module>
+    <module>seroni-sql-maven-plugin</module>
     <module>examples/locks-demo</module>
     <module>examples/orders-demo</module>
     <module>examples/orders-demo-jte</module>
@@ -76,13 +76,13 @@
     <maven-source-plugin.version>3.4.0</maven-source-plugin.version>
   </properties>
 
-  <!-- Every version of a framework artifact and of a library lives in tarva-bom (MA item 1);
+  <!-- Every version of a framework artifact and of a library lives in seroni-bom (MA item 1);
        the parent imports it, exactly as an application does. -->
   <dependencyManagement>
     <dependencies>
       <dependency>
         <groupId>io.logres</groupId>
-        <artifactId>tarva-bom</artifactId>
+        <artifactId>seroni-bom</artifactId>
         <version>${project.version}</version>
         <type>pom</type>
         <scope>import</scope>
@@ -161,12 +161,12 @@
                   <bannedDependencies>
                     <searchTransitive>true</searchTransitive>
                     <excludes>
-                      <exclude>io.logres.tarva:tarva-data</exclude>
+                      <exclude>io.logres.seroni:seroni-data</exclude>
                       <exclude>com.zaxxer:HikariCP</exclude>
                       <exclude>org.postgresql:postgresql</exclude>
                       <exclude>redis.clients:jedis</exclude>
                     </excludes>
-                    <message>tarva-http must depend on tarva-core only (MA item 8): no write path, database/Redis module, HikariCP, Jedis or PostgreSQL driver.</message>
+                    <message>seroni-http must depend on seroni-core only (MA item 8): no write path, database/Redis module, HikariCP, Jedis or PostgreSQL driver.</message>
                   </bannedDependencies>
                 </rules>
               </configuration>
@@ -203,7 +203,7 @@
                 <arg>-XDcompilePolicy=simple</arg>
                 <arg>--should-stop=ifError=FLOW</arg>
                 <arg>-Xlint:all,-processing</arg>
-                <arg>-Xplugin:ErrorProne -Xep:NullAway:ERROR -XepOpt:NullAway:AnnotatedPackages=io.logres.tarva -XepOpt:NullAway:JSpecifyMode=true</arg>
+                <arg>-Xplugin:ErrorProne -Xep:NullAway:ERROR -XepOpt:NullAway:AnnotatedPackages=io.logres.seroni -XepOpt:NullAway:JSpecifyMode=true</arg>
               </compilerArgs>
             </configuration>
           </execution>

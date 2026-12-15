@@ -9,11 +9,11 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"tarva.logres.io/go/config"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/locks"
-	"tarva.logres.io/go/metrics"
-	"tarva.logres.io/go/secrets"
+	"seroni.logres.io/go/config"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/locks"
+	"seroni.logres.io/go/metrics"
+	"seroni.logres.io/go/secrets"
 )
 
 // ErasureWait is how long after a key was destroyed a copy of it can still exist: the platform's

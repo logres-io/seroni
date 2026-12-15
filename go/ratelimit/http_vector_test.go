@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/fwtest"
-	"tarva.logres.io/go/httpfw"
-	"tarva.logres.io/go/internal/conformance"
-	"tarva.logres.io/go/ratelimit"
+	"seroni.logres.io/go/fwtest"
+	"seroni.logres.io/go/httpfw"
+	"seroni.logres.io/go/internal/conformance"
+	"seroni.logres.io/go/ratelimit"
 )
 
 // spyLimiter records the key the middleware asks about and can play a store that is down.

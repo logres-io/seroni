@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/logres"
-	"tarva.logres.io/go/logres/fakeplatform"
-	"tarva.logres.io/go/mail"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/logres"
+	"seroni.logres.io/go/logres/fakeplatform"
+	"seroni.logres.io/go/mail"
 )
 
 // Mail (mail contract sections 2 and 9): the message types are synced after the event types, and

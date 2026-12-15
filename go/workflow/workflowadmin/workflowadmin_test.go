@@ -14,17 +14,17 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/admin"
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/event"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/fwtest"
-	"tarva.logres.io/go/httpfw"
-	"tarva.logres.io/go/partitions"
-	"tarva.logres.io/go/usecase"
-	"tarva.logres.io/go/workflow"
-	"tarva.logres.io/go/workflow/workflowadmin"
-	"tarva.logres.io/go/workflow/workflowtest"
+	"seroni.logres.io/go/admin"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/event"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/fwtest"
+	"seroni.logres.io/go/httpfw"
+	"seroni.logres.io/go/partitions"
+	"seroni.logres.io/go/usecase"
+	"seroni.logres.io/go/workflow"
+	"seroni.logres.io/go/workflow/workflowadmin"
+	"seroni.logres.io/go/workflow/workflowtest"
 )
 
 func TestMain(m *testing.M) {

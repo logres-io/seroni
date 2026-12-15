@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw"
 )
 
 // The client lifecycle's gate (tenant-lifecycle contract section 8) sits right after the Context is

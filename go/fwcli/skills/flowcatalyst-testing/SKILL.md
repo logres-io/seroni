@@ -1,6 +1,6 @@
 ---
 name: flowcatalyst-testing
-description: Use when writing or fixing tests in an application built on the FlowCatalyst framework (Go `fwtest`, `usecase/usecasetest`, `flowcatalyst/fakeplatform`, `auth/authtest`, `longrun/longruntest`, `clientlifecycle/clientlifecycletest`; Java `tarva-testing`, `TestClient` and `AuthTesting` in `tarva-http`, `ReceiverTesting` in `tarva-logres`, `OutboxTesting`, `LongRunTestPlatform`, `MeteringTestPlatform`, `WrittenMail` and `ClientLifecycleTestPlatform` in `tarva-data`; Rust `tarva-test`, `tarva-http` `TestClient`, `tarva-logres`, `tarva-longrun`, `tarva-client-lifecycle`, `tarva-doclinks`, `tarva-mail`, `tarva-metering`), to decide which test kit to use, what a test of a use case, an HTTP operation or a dispatch handler must assert, fixing the clock and the ids, and what a test must never do.
+description: Use when writing or fixing tests in an application built on the FlowCatalyst framework (Go `fwtest`, `usecase/usecasetest`, `flowcatalyst/fakeplatform`, `auth/authtest`, `longrun/longruntest`, `clientlifecycle/clientlifecycletest`; Java `seroni-testing`, `TestClient` and `AuthTesting` in `seroni-http`, `ReceiverTesting` in `seroni-logres`, `OutboxTesting`, `LongRunTestPlatform`, `MeteringTestPlatform`, `WrittenMail` and `ClientLifecycleTestPlatform` in `seroni-data`; Rust `seroni-test`, `seroni-http` `TestClient`, `seroni-logres`, `seroni-longrun`, `seroni-client-lifecycle`, `seroni-doclinks`, `seroni-mail`, `seroni-metering`), to decide which test kit to use, what a test of a use case, an HTTP operation or a dispatch handler must assert, fixing the clock and the ids, and what a test must never do.
 ---
 
 # Testing an application
@@ -8,7 +8,7 @@ description: Use when writing or fixing tests in an application built on the Flo
 Tests run against **real PostgreSQL and Redis**, never a mock database. The version check, the
 client filter, the rollback and the outbox row are the database's own behaviour, and a mock only
 answers what its author expected. Go and Java start an embedded PostgreSQL per test process without
-Docker; Rust `tarva-test` uses `FW_TEST_DATABASE_URL` / `FW_TEST_REDIS_URL` or starts one Testcontainers
+Docker; Rust `seroni-test` uses `FW_TEST_DATABASE_URL` / `FW_TEST_REDIS_URL` or starts one Testcontainers
 `postgres:18-alpine` / `redis:8-alpine` per test binary with a fresh database per test.
 
 Full page: <https://docs.logres.io/framework/testing/testing/>.
@@ -49,8 +49,8 @@ func TestMain(m *testing.M) {
 | An HTTP operation | the route, through the whole pipeline | the success status and body; a `400` naming each bad field; each declared error's status and code; `403` without the permission; `401` without credentials. Not the business rules again |
 | A dispatch handler or scheduled job | a signed delivery, built from the outbox row your use case wrote | the handler's answer; that a second delivery does not repeat its effect; a reject for data it can never process |
 | A repository (Go) | `usecasetest.Repository(t, usecasetest.Harness{...})` | the contract's subtests pass |
-| A long run | Go `longruntest.New`, Java `LongRunTestPlatform.of`, Rust `tarva_longrun::testing::LongRunTestPlatform::new` | the run's end state and what its steps wrote |
-| A client lifecycle hook | Go `clientlifecycletest.New`, Java `ClientLifecycleTestPlatform.of`, Rust `tarva_client_lifecycle::testing::ClientLifecycleTestPlatform::new` | client state; hook rows; after purge, no rows, no objects and one proof (`flowcatalyst-client-lifecycle`) |
+| A long run | Go `longruntest.New`, Java `LongRunTestPlatform.of`, Rust `seroni_longrun::testing::LongRunTestPlatform::new` | the run's end state and what its steps wrote |
+| A client lifecycle hook | Go `clientlifecycletest.New`, Java `ClientLifecycleTestPlatform.of`, Rust `seroni_client_lifecycle::testing::ClientLifecycleTestPlatform::new` | client state; hook rows; after purge, no rows, no objects and one proof (`flowcatalyst-client-lifecycle`) |
 | A page of the SPA | a few journeys with the browser kit, used from a checkout of the framework | the journey; a clean content security policy; axe |
 
 A rejection that writes nothing, from the Java orders example:
@@ -71,17 +71,17 @@ void aRejectedCommandWritesNothing() {
 
 | You need | Go | Java | Rust |
 |---|---|---|---|
-| PostgreSQL | `fwtest.NewDatabase(t)` | `PostgresFixture` (`start()`, `reset()`) | `tarva_test::postgres().await?.fresh_database().await?` |
-| Redis | `fwtest.NewRedis(t)` | `RedisFixture` | `tarva_test::redis().await?` + `unique_prefix()` |
-| Movable clock | `fwtest.NewClock(start)`: `Set`, `Advance` | `AppOptions.builder().instantSource(...)` | `tarva_core::ManualClock` / `FixedClock` |
+| PostgreSQL | `fwtest.NewDatabase(t)` | `PostgresFixture` (`start()`, `reset()`) | `seroni_test::postgres().await?.fresh_database().await?` |
+| Redis | `fwtest.NewRedis(t)` | `RedisFixture` | `seroni_test::redis().await?` + `unique_prefix()` |
+| Movable clock | `fwtest.NewClock(start)`: `Set`, `Advance` | `AppOptions.builder().instantSource(...)` | `seroni_core::ManualClock` / `FixedClock` |
 | Wired app | `fw.WithEnvironment`, `WithConfigDir`, `WithClock` | `AppOptions.builder().environment(...)` | `AppBuilder::{environment, config_dir, clock}` |
-| HTTP without a port | `fwtest.NewClient(handler)` (`As`, `WithBearer`) | `TestClient`, `TestResponse` | `tarva_http::TestClient`, `TestResponse` |
-| Outbound HTTP fake | `httpclienttest.New()` (`OnJSON`, `OnSequence`, `PreventStrayRequests`) | `FakeHttpClients.create()` (`onJson`, `onSequence`, `preventStrayRequests`) | `tarva_httpclient::testing::FakeHttp::new()` (`on_json`, `on_sequence`, `prevent_stray_requests`) |
-| Outbox and audit | `usecasetest.AssertEmitted`, `OutboxEvents`, `AuditLogs` | `OutboxTesting.assertEmitted`, `eventsOf`, `auditLogs` | `tarva-usecase` (`outbox_messages` rows on `Db`) |
-| Signed-in caller | `authtest.Start(clock)`; `Testing().Cookie(...)` | `AuthTesting.of(auth).cookie(...)`; `TestOidcProvider` | `tarva-auth` (`testing::TestFieldDevice`, test resolver) |
-| Platform deliveries | `fakeplatform`: `JobFromOutbox`, `Deliver`, `DeliverTo` | `FakePlatform`, `ReceiverTesting` | `tarva_logres`: `TestDelivery::{of_job, of_event}`, `deliver`, `deliver_to` |
-| Metering / mail / links | `meteringtest`, `mailtest`, `doclinkstest` | `MeteringTestPlatform`, `WrittenMail`, `DocumentLinksTesting` | `tarva_metering::testing`, `tarva_mail::testing`, `tarva_doclinks::testing` |
-| OpenAPI / MCP list | `fwtest.OpenAPI(t, web)` | `OpenApiTesting.assertCommitted`, `McpTesting.assertCommitted` | `Router::emit_openapi`, `tarva_mcp::assert_committed` |
+| HTTP without a port | `fwtest.NewClient(handler)` (`As`, `WithBearer`) | `TestClient`, `TestResponse` | `seroni_http::TestClient`, `TestResponse` |
+| Outbound HTTP fake | `httpclienttest.New()` (`OnJSON`, `OnSequence`, `PreventStrayRequests`) | `FakeHttpClients.create()` (`onJson`, `onSequence`, `preventStrayRequests`) | `seroni_httpclient::testing::FakeHttp::new()` (`on_json`, `on_sequence`, `prevent_stray_requests`) |
+| Outbox and audit | `usecasetest.AssertEmitted`, `OutboxEvents`, `AuditLogs` | `OutboxTesting.assertEmitted`, `eventsOf`, `auditLogs` | `seroni-usecase` (`outbox_messages` rows on `Db`) |
+| Signed-in caller | `authtest.Start(clock)`; `Testing().Cookie(...)` | `AuthTesting.of(auth).cookie(...)`; `TestOidcProvider` | `seroni-auth` (`testing::TestFieldDevice`, test resolver) |
+| Platform deliveries | `fakeplatform`: `JobFromOutbox`, `Deliver`, `DeliverTo` | `FakePlatform`, `ReceiverTesting` | `seroni_logres`: `TestDelivery::{of_job, of_event}`, `deliver`, `deliver_to` |
+| Metering / mail / links | `meteringtest`, `mailtest`, `doclinkstest` | `MeteringTestPlatform`, `WrittenMail`, `DocumentLinksTesting` | `seroni_metering::testing`, `seroni_mail::testing`, `seroni_doclinks::testing` |
+| OpenAPI / MCP list | `fwtest.OpenAPI(t, web)` | `OpenApiTesting.assertCommitted`, `McpTesting.assertCommitted` | `Router::emit_openapi`, `seroni_mcp::assert_committed` |
 
 The contract suites (Go `locks/lockstest`, `objectstore/objectstoretest`, `auth/storetest`; Java
 `LockStoreContract`, `ObjectStoreContract`, `IdempotencyStoreContract`) are for driver authors.
@@ -111,7 +111,7 @@ Application code that takes a lock uses the memory lock store in its tests.
 - **Sign a delivery with the application's clock.** The receiver refuses a timestamp outside its
   tolerance, so build the application with the same clock the test signs with.
 - **Build a delivery from the outbox row, not by hand.** For a named endpoint give its name: Go
-  `fakeplatform.DeliverTo`, Java `ReceiverTesting.deliver`, Rust `tarva_logres::deliver_to`.
+  `fakeplatform.DeliverTo`, Java `ReceiverTesting.deliver`, Rust `seroni_logres::deliver_to`.
 - **A cookie request with an unsafe method sends `Sec-Fetch-Site: same-origin`.** The sessions
   guard refuses it otherwise, and the test would be testing the guard.
 - **Sign a caller in through the kit, never through a back door in the application.** Test helpers

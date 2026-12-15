@@ -16,12 +16,12 @@ import (
 	"sync/atomic"
 	"time"
 
-	"tarva.logres.io/go/auth"
-	"tarva.logres.io/go/auth/authtest"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/internal/pgembed"
-	"tarva.logres.io/go/logres/examples/tickets-trial/tickets"
-	"tarva.logres.io/go/logres/fakeplatform"
+	"seroni.logres.io/go/auth"
+	"seroni.logres.io/go/auth/authtest"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/internal/pgembed"
+	"seroni.logres.io/go/logres/examples/tickets-trial/tickets"
+	"seroni.logres.io/go/logres/fakeplatform"
 )
 
 // The browser end-to-end launcher: `tickets-trial e2e <app-port> <control-port> [--dist <dir>] [<public-origin>]`.

@@ -10,7 +10,7 @@
 // session's client identifier (what the admin module accepts before it has learned the stored id). The
 // list then holds global rows and the own client's rows the module can recognise. A `403 CLIENT_FORBIDDEN`
 // still says why, and the platform's `SECRET_VALUE_MASKED` / `SECRET_VALUE_REQUIRED` land on the value.
-import { toServiceError, type ServiceError } from "@tarva/api-runtime";
+import { toServiceError, type ServiceError } from "@seroni/api-runtime";
 import FwListPage from "../../partials/FwListPage.vue";
 import FwLocalTime from "../../components/FwLocalTime.vue";
 import FwRowActions from "../../components/FwRowActions.vue";

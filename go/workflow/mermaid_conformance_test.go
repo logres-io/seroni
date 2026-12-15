@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"tarva.logres.io/go/workflow"
+	"seroni.logres.io/go/workflow"
 )
 
 type mermaidConformance struct {

@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/locks"
-	"tarva.logres.io/go/metering"
-	"tarva.logres.io/go/usecase"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/locks"
+	"seroni.logres.io/go/metering"
+	"seroni.logres.io/go/usecase"
 )
 
 // Refused USAGE rows (contract section 4, owner ruling 2026-12-04): the platform driver reads its

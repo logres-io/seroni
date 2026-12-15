@@ -9,9 +9,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/internal/javafmt"
-	"tarva.logres.io/go/usecase"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/internal/javafmt"
+	"seroni.logres.io/go/usecase"
 )
 
 // The bounds of a record (contract section 3).

@@ -1,5 +1,5 @@
 [env]
 # The `sqlx::query!` family reads the committed `.sqlx/` instead of asking a database, so an
-# ordinary build never needs one. `cargo run -p cargo-tarva -- sql prepare` overrides it to regenerate
+# ordinary build never needs one. `cargo run -p cargo-seroni -- sql prepare` overrides it to regenerate
 # `.sqlx/` (docs/rust/guide/checked-sql.md).
 SQLX_OFFLINE = "true"

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { FwCodeBlock, FwCodeChips, FwDetailField, FwDetailList, FwFormSection, FwJsonBlock, FwLocalTime, FwStatusBadge } from "@tarva/ui";
+import { FwCodeBlock, FwCodeChips, FwDetailField, FwDetailList, FwFormSection, FwJsonBlock, FwLocalTime, FwStatusBadge } from "@seroni/ui";
 import UButton from "@nuxt/ui/components/Button.vue";
 import UPageHeader from "@nuxt/ui/components/PageHeader.vue";
 import GallerySection from "../components/GallerySection.vue";

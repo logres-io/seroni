@@ -3,7 +3,7 @@
 # (or the local workspace checkout when developing inside flowcatalyst-framework).
 set -euo pipefail
 
-if dir="$(go list -m -f '{{.Dir}}' tarva.logres.io/go 2>/dev/null)" && [[ -n "${dir}" ]]; then
+if dir="$(go list -m -f '{{.Dir}}' seroni.logres.io/go 2>/dev/null)" && [[ -n "${dir}" ]]; then
   if [[ -d "${dir}/docs" ]]; then
     echo "${dir}/docs"
     exit 0
@@ -20,5 +20,5 @@ if [[ -d "${repo_root}/../flowcatalyst-docs/src/content/docs" ]]; then
   exit 0
 fi
 
-echo "flowcatalyst: could not locate module tarva.logres.io/go via go list" >&2
+echo "flowcatalyst: could not locate module seroni.logres.io/go via go list" >&2
 exit 1

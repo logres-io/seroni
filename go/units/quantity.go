@@ -4,8 +4,8 @@ import (
 	"encoding/json/v2"
 	"errors"
 
-	"tarva.logres.io/go/decimal"
-	"tarva.logres.io/go/httpfw/openapi"
+	"seroni.logres.io/go/decimal"
+	"seroni.logres.io/go/httpfw/openapi"
 )
 
 // fraction is an exact ratio of two decimals with a positive denominator: the unrounded result of a

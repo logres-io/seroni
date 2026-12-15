@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/fwtest"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/fwtest"
 )
 
 var user = []string{"X-Client", "acme", "X-Principal", "prn_1", "X-Permissions", "test:order:view"}

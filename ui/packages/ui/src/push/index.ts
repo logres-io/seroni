@@ -1,6 +1,6 @@
 // Push in a Vue application: one stream per page (hub), the two composables that keep a list or a
 // record current over it, and useLongRun, a long-running operation's run kept current over it.
-// Reader core: @tarva/push. Guide: docs/guide/push.md.
+// Reader core: @seroni/push. Guide: docs/guide/push.md.
 export { MAX_TOPICS, createPushHub, providePushHub, usePushHub, usePushTopics } from "./hub.ts";
 export type { PushHub, PushHubOptions, TopicClaim } from "./hub.ts";
 export { REMOVED_MEMORY_LIMIT, rowChange, useLiveList } from "./useLiveList.ts";
@@ -11,5 +11,5 @@ export { FINAL_LONG_RUN_STATES, LONG_RUN_PUSH_TYPE, isFinalLongRunState, longRun
 export type { LongRun, LongRunOptions, LongRunState, LongRunView } from "./useLongRun.ts";
 export { compareVersions, versionGreater } from "./version.ts";
 export type { Version } from "./version.ts";
-export { PushError } from "@tarva/push";
-export type { DeniedTopic, PushMessage, PushStreamState, ResetDetail } from "@tarva/push";
+export { PushError } from "@seroni/push";
+export type { DeniedTopic, PushMessage, PushStreamState, ResetDetail } from "@seroni/push";

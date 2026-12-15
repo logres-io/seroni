@@ -9,8 +9,8 @@ import (
 	"net/url"
 	"time"
 
-	"tarva.logres.io/go/metering"
-	"tarva.logres.io/go/trace"
+	"seroni.logres.io/go/metering"
+	"seroni.logres.io/go/trace"
 )
 
 // The platform's metering endpoints (the platform's metering specification, sections 2 and 5.2).

@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/concurrency"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw"
+	"seroni.logres.io/go/concurrency"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw"
 )
 
 // Contract section 2.5: the framework's health endpoints are never limited. The server registers

@@ -12,10 +12,10 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"tarva.logres.io/go/ui/assets"
-	"tarva.logres.io/go/ui/kit"
-	"tarva.logres.io/go/ui/theme"
-	"tarva.logres.io/go/ui/views"
+	"seroni.logres.io/go/ui/assets"
+	"seroni.logres.io/go/ui/kit"
+	"seroni.logres.io/go/ui/theme"
+	"seroni.logres.io/go/ui/views"
 )
 
 const appTheme = ":root { --primary: #4f46e5; --radius-md: 6px; }\n.dark { --primary: #818cf8; }\n"

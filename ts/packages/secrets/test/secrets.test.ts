@@ -8,8 +8,8 @@ import {
   Secret,
   type LogEntry,
   type Logger,
-} from "@tarva/core";
-import { FakeClock } from "@tarva/testing";
+} from "@seroni/core";
+import { FakeClock } from "@seroni/testing";
 import {
   parseSecretRef,
   envSecretStore,
@@ -35,7 +35,7 @@ function captureLogger(): { logger: Logger; entries: LogEntry[] } {
   return { logger, entries };
 }
 
-describe("@tarva/secrets — SecretRef parsing", () => {
+describe("@seroni/secrets — SecretRef parsing", () => {
   it("parses valid default and store-qualified references", () => {
     const r1 = parseSecretRef("sftp-password");
     assert.equal(r1.ok, true);
@@ -72,7 +72,7 @@ describe("@tarva/secrets — SecretRef parsing", () => {
   });
 });
 
-describe("@tarva/secrets — env driver", () => {
+describe("@seroni/secrets — env driver", () => {
   it("resolves secrets via injective encoding and isolates clients", async () => {
     const store = envSecretStore({
       prefix: "CLIENT_SECRET_",
@@ -133,10 +133,10 @@ describe("@tarva/secrets — env driver", () => {
   });
 });
 
-describe("@tarva/secrets — file driver", () => {
+describe("@seroni/secrets — file driver", () => {
   it("reads regular files, strips one trailing newline, enforces maxBytes/UTF-8, and blocks symlink escape & case aliasing", async () => {
-    const root = mkdtempSync(path.join(tmpdir(), "tarva-secrets-test-"));
-    const outside = mkdtempSync(path.join(tmpdir(), "tarva-secrets-outside-"));
+    const root = mkdtempSync(path.join(tmpdir(), "seroni-secrets-test-"));
+    const outside = mkdtempSync(path.join(tmpdir(), "seroni-secrets-outside-"));
     try {
       mkdirSync(path.join(root, "acme"));
       writeFileSync(path.join(root, "acme", "api-key"), "my-secret\r\n", { mode: 0o600 });
@@ -227,7 +227,7 @@ describe("@tarva/secrets — file driver", () => {
   });
 });
 
-describe("@tarva/secrets — cache, memory store, and SecretResolver", () => {
+describe("@seroni/secrets — cache, memory store, and SecretResolver", () => {
   it("caches found values with TTL & LRU, never caches not-found, evicts on put", async () => {
     const clock = new FakeClock();
     const mem = memorySecretStore();

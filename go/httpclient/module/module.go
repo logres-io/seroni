@@ -37,10 +37,10 @@ import (
 	"sync"
 	"time"
 
-	"tarva.logres.io/go/config"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpclient"
-	"tarva.logres.io/go/metrics"
+	"seroni.logres.io/go/config"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpclient"
+	"seroni.logres.io/go/metrics"
 )
 
 // ModuleID is the adapter's module id; it claims the component of the same name.

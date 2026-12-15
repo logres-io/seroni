@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/clientlifecycle"
-	"tarva.logres.io/go/clientlifecycle/clientlifecycletest"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/longrun"
-	"tarva.logres.io/go/protect"
+	"seroni.logres.io/go/clientlifecycle"
+	"seroni.logres.io/go/clientlifecycle/clientlifecycletest"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/longrun"
+	"seroni.logres.io/go/protect"
 )
 
 func operator() fw.Context {

@@ -1,0 +1,30 @@
+[package]
+name = "seroni-flags"
+description = "Feature flags (strictly BOOL and closed ENUM) with immutable snapshots, deterministic 4-step targeting evaluation, and memory/postgres/redis stores."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+postgres = ["dep:seroni-db", "dep:sqlx"]
+redis = ["dep:seroni-redis", "dep:redis"]
+
+[dependencies]
+jiff = { workspace = true }
+seroni-core = { workspace = true }
+seroni-db = { workspace = true, optional = true }
+seroni-redis = { workspace = true, optional = true }
+redis = { workspace = true, optional = true }
+regex = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+sqlx = { workspace = true, optional = true }
+thiserror = { workspace = true }
+
+[lints]
+workspace = true

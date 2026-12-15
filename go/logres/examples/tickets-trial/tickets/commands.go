@@ -1,8 +1,8 @@
 package tickets
 
 import (
-	"tarva.logres.io/go/logres/examples/tickets-trial/domain"
-	"tarva.logres.io/go/usecase"
+	"seroni.logres.io/go/logres/examples/tickets-trial/domain"
+	"seroni.logres.io/go/usecase"
 )
 
 // OpenTicketCmd opens a ticket.

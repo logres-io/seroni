@@ -8,7 +8,7 @@ use std::process::ExitCode;
 
 use orders_demo::usecases::{AddLine, CancelOrder, PlaceOrder, Policies};
 use orders_demo::{OrdersApp, build, declare};
-use tarva_core::{
+use seroni_core::{
     AppBuilder, AppName, Boot, BoxFuture, ClientId, Command, Context, PrincipalId, launch,
 };
 
@@ -40,8 +40,8 @@ impl Command for Demo {
                     .await?
                     .into_inner()
                 else {
-                    return Err(tarva_usecase::UseCaseError::internal(
-                        tarva_usecase::ErrorCode::of("NO_CHANGE"),
+                    return Err(seroni_usecase::UseCaseError::internal(
+                        seroni_usecase::ErrorCode::of("NO_CHANGE"),
                     ));
                 };
                 let order = placed.order_id.clone();
@@ -55,8 +55,8 @@ impl Command for Demo {
                     .await?
                     .into_inner()
                 else {
-                    return Err(tarva_usecase::UseCaseError::internal(
-                        tarva_usecase::ErrorCode::of("NO_CHANGE"),
+                    return Err(seroni_usecase::UseCaseError::internal(
+                        seroni_usecase::ErrorCode::of("NO_CHANGE"),
                     ));
                 };
                 let Some(cancelled) = app
@@ -69,11 +69,11 @@ impl Command for Demo {
                     .await?
                     .into_inner()
                 else {
-                    return Err(tarva_usecase::UseCaseError::internal(
-                        tarva_usecase::ErrorCode::of("NO_CHANGE"),
+                    return Err(seroni_usecase::UseCaseError::internal(
+                        seroni_usecase::ErrorCode::of("NO_CHANGE"),
                     ));
                 };
-                Ok::<_, tarva_usecase::UseCaseError>((placed, line, cancelled))
+                Ok::<_, seroni_usecase::UseCaseError>((placed, line, cancelled))
             }
             .await;
             match result {

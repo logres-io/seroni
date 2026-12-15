@@ -5,10 +5,10 @@ import (
 	crand "crypto/rand"
 	"slices"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/locks"
-	"tarva.logres.io/go/metrics"
-	"tarva.logres.io/go/secrets"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/locks"
+	"seroni.logres.io/go/metrics"
+	"seroni.logres.io/go/secrets"
 )
 
 // ModuleID is the module's id. The module has no configuration and no table.

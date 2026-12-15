@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/internal/javafmt"
-	"tarva.logres.io/go/mail"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/internal/javafmt"
+	"seroni.logres.io/go/mail"
 )
 
 // conformance/mail/messages.json: the message builder's refusals and the exact batch item of a MAIL

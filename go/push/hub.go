@@ -7,8 +7,8 @@ import (
 	"sync"
 	"time"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/metrics"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/metrics"
 )
 
 // Why a stream ended (the reason label of fw_push_streams_ended_total).

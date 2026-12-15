@@ -7,8 +7,8 @@ import (
 	"sync"
 	"testing"
 
-	"tarva.logres.io/go/httpclient"
-	"tarva.logres.io/go/trace"
+	"seroni.logres.io/go/httpclient"
+	"seroni.logres.io/go/trace"
 )
 
 // Each attempt of an outgoing call is a CLIENT span whose traceparent the attempt carries (tracing

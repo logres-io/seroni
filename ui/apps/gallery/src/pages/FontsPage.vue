@@ -3,7 +3,7 @@
 // and numerals, a form, a code block. The shell around this page (navigation, header, footer) is
 // part of the comparison too. `?font=<id>` (src/fonts.ts) swaps the font for the whole page; the
 // switcher below sets it. Only the dev server and `--mode fonts` have the fonts.
-import { FwCodeBlock, FwStatusBadge, type StatusColor } from "@tarva/ui";
+import { FwCodeBlock, FwStatusBadge, type StatusColor } from "@seroni/ui";
 import type { TableColumn } from "@nuxt/ui";
 import UButton from "@nuxt/ui/components/Button.vue";
 import UFormField from "@nuxt/ui/components/FormField.vue";

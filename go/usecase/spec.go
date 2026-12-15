@@ -4,10 +4,10 @@ import (
 	"context"
 	"fmt"
 
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/event"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw/validate"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/event"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw/validate"
 )
 
 // ValidationFailed is the error code used by [CheckValidator] and [ValidateWith].

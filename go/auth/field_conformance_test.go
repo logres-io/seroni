@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/fwtest"
+	"seroni.logres.io/go/fwtest"
 )
 
 // TestFieldConformance runs conformance/field/cases.json (contract section 15.9): the platform's

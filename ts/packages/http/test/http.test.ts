@@ -11,7 +11,7 @@ import {
   permission,
   PrincipalId,
   serviceError,
-} from "@tarva/core";
+} from "@seroni/core";
 import {
   TestClient,
   compileApp,
@@ -24,9 +24,9 @@ import {
   route,
   scope,
   type HttpMethod,
-} from "@tarva/http";
-import { Int, Obj, Str } from "@tarva/schema";
-import { readConformanceJson } from "@tarva/testing";
+} from "@seroni/http";
+import { Int, Obj, Str } from "@seroni/schema";
+import { readConformanceJson } from "@seroni/testing";
 
 interface SpaVector {
   fixture: Record<string, string>;
@@ -43,7 +43,7 @@ interface SpaVector {
   }[];
 }
 
-describe("@tarva/http routing, middleware, health, and metrics", () => {
+describe("@seroni/http routing, middleware, health, and metrics", () => {
   it("enforces trie precedence, 404, 405 with sorted Allow, OPTIONS 204, HEAD from GET, and duplicates", async () => {
     // Duplicate route fails compileApp naming both
     const dup = compileApp({
@@ -253,7 +253,7 @@ describe("@tarva/http routing, middleware, health, and metrics", () => {
   });
 });
 
-describe("@tarva/http conformance: spa.json (all 86 cases)", () => {
+describe("@seroni/http conformance: spa.json (all 86 cases)", () => {
   const vec = readConformanceJson<SpaVector>("http/spa.json");
   const cryptoPort = nodeCrypto();
 

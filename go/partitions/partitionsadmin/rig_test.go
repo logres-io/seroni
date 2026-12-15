@@ -15,15 +15,15 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/admin"
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/fwtest"
-	"tarva.logres.io/go/httpfw"
-	"tarva.logres.io/go/locks"
-	"tarva.logres.io/go/objectstore"
-	"tarva.logres.io/go/partitions"
-	"tarva.logres.io/go/partitions/partitionsadmin"
+	"seroni.logres.io/go/admin"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/fwtest"
+	"seroni.logres.io/go/httpfw"
+	"seroni.logres.io/go/locks"
+	"seroni.logres.io/go/objectstore"
+	"seroni.logres.io/go/partitions"
+	"seroni.logres.io/go/partitions/partitionsadmin"
 )
 
 func TestMain(m *testing.M) {

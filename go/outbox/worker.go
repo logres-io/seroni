@@ -20,15 +20,15 @@ import (
 	"sync"
 	"time"
 
-	"tarva.logres.io/go/background"
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/longrun"
-	"tarva.logres.io/go/mail"
-	"tarva.logres.io/go/metrics"
-	"tarva.logres.io/go/trace"
-	"tarva.logres.io/go/usecase"
-	"tarva.logres.io/go/workflow"
+	"seroni.logres.io/go/background"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/longrun"
+	"seroni.logres.io/go/mail"
+	"seroni.logres.io/go/metrics"
+	"seroni.logres.io/go/trace"
+	"seroni.logres.io/go/usecase"
+	"seroni.logres.io/go/workflow"
 )
 
 const (

@@ -3,7 +3,7 @@ package metering
 import (
 	"context"
 
-	"tarva.logres.io/go/database"
+	"seroni.logres.io/go/database"
 )
 
 // LogPass runs one pass of the log driver, for the tests.

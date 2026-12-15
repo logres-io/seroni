@@ -6,8 +6,8 @@ import (
 	"encoding/json/v2"
 	"fmt"
 
-	"tarva.logres.io/go/clientlifecycle"
-	"tarva.logres.io/go/fw"
+	"seroni.logres.io/go/clientlifecycle"
+	"seroni.logres.io/go/fw"
 )
 
 type lifecycleCheckpoint struct {

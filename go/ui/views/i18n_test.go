@@ -7,8 +7,8 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"tarva.logres.io/go/ui/i18n"
-	"tarva.logres.io/go/ui/views"
+	"seroni.logres.io/go/ui/i18n"
+	"seroni.logres.io/go/ui/views"
 )
 
 func appBundle(t *testing.T) *i18n.Bundle {

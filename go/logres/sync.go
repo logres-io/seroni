@@ -10,7 +10,7 @@ import (
 
 	fcsync "github.com/flowcatalyst/go-sdk/sync"
 
-	"tarva.logres.io/go/internal/javafmt"
+	"seroni.logres.io/go/internal/javafmt"
 )
 
 // SyncMode says whether a sync sends anything.

@@ -3,7 +3,7 @@ import {
   ok,
   type Result,
   type Violations,
-} from "@tarva/core";
+} from "@seroni/core";
 
 export interface SchemaBase<T> {
   readonly kind: string;
@@ -449,7 +449,7 @@ export function validateSchema<S extends SchemaBase<unknown>>(
 }
 
 /**
- * Converts schema issues to Tarva's Violations map (field path -> "<code>: <message>", first error per field).
+ * Converts schema issues to Seroni's Violations map (field path -> "<code>: <message>", first error per field).
  */
 export function issuesToViolations(issues: readonly SchemaIssue[]): Violations {
   const out: Record<string, string> = {};
@@ -507,7 +507,7 @@ function splitIssuePath(path: string): readonly (string | number)[] {
 }
 
 /**
- * Adapts any `@tarva/schema` builder to Standard Schema v1 (for Nuxt UI / browser forms).
+ * Adapts any `@seroni/schema` builder to Standard Schema v1 (for Nuxt UI / browser forms).
  */
 export function toStandardSchema<S extends SchemaBase<unknown>>(
   schema: S,
@@ -515,7 +515,7 @@ export function toStandardSchema<S extends SchemaBase<unknown>>(
   return {
     "~standard": {
       version: 1,
-      vendor: "tarva",
+      vendor: "seroni",
       validate(value: unknown) {
         const res = validateSchema(schema, value);
         if (res.ok) {

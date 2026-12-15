@@ -10,25 +10,25 @@ import {
   type QueryResult,
   type TransactionSettings,
 } from "kysely";
-import { err, ok, type Result } from "@tarva/core";
+import { err, ok, type Result } from "@seroni/core";
 import type { Db, Tx } from "./databases.ts";
 import type { DbError, SqlValue } from "./sql-client.ts";
 
 /**
- * Thrown internally by the Kysely driver adapter when the underlying Tarva `Db`/`Tx`
+ * Thrown internally by the Kysely driver adapter when the underlying Seroni `Db`/`Tx`
  * returns a `DbError`. Use `execKysely` to catch it cleanly back into `Result<T, DbError>`.
  */
-export class TarvaKyselyDbError extends Error {
+export class SeroniKyselyDbError extends Error {
   readonly dbError: DbError;
 
   constructor(dbError: DbError) {
     super(dbError.message);
-    this.name = "TarvaKyselyDbError";
+    this.name = "SeroniKyselyDbError";
     this.dbError = dbError;
   }
 }
 
-class TarvaKyselyConnection implements DatabaseConnection {
+class SeroniKyselyConnection implements DatabaseConnection {
   readonly #target: Db | Tx;
 
   constructor(target: Db | Tx) {
@@ -41,7 +41,7 @@ class TarvaKyselyConnection implements DatabaseConnection {
       compiledQuery.parameters as readonly SqlValue[],
     );
     if (!res.ok) {
-      throw new TarvaKyselyDbError(res.error);
+      throw new SeroniKyselyDbError(res.error);
     }
     return {
       rows: res.value.rows as R[],
@@ -57,11 +57,11 @@ class TarvaKyselyConnection implements DatabaseConnection {
   }
 }
 
-class TarvaKyselyDriver implements Driver {
-  readonly #conn: TarvaKyselyConnection;
+class SeroniKyselyDriver implements Driver {
+  readonly #conn: SeroniKyselyConnection;
 
   constructor(target: Db | Tx) {
-    this.#conn = new TarvaKyselyConnection(target);
+    this.#conn = new SeroniKyselyConnection(target);
   }
 
   async init(): Promise<void> {}
@@ -75,16 +75,16 @@ class TarvaKyselyDriver implements Driver {
     _settings: TransactionSettings,
   ): Promise<void> {
     throw new Error(
-      "Transactions must be managed by Tarva UseCaseRunner or withTransaction(), not Kysely.transaction()",
+      "Transactions must be managed by Seroni UseCaseRunner or withTransaction(), not Kysely.transaction()",
     );
   }
 
   async commitTransaction(_connection: DatabaseConnection): Promise<void> {
-    throw new Error("Transactions must be managed by Tarva");
+    throw new Error("Transactions must be managed by Seroni");
   }
 
   async rollbackTransaction(_connection: DatabaseConnection): Promise<void> {
-    throw new Error("Transactions must be managed by Tarva");
+    throw new Error("Transactions must be managed by Seroni");
   }
 
   async releaseConnection(_connection: DatabaseConnection): Promise<void> {}
@@ -93,10 +93,10 @@ class TarvaKyselyDriver implements Driver {
 }
 
 /**
- * Lightweight Kysely PostgreSQL dialect wrapping a Tarva `Db` or `Tx`.
+ * Lightweight Kysely PostgreSQL dialect wrapping a Seroni `Db` or `Tx`.
  * Works identically on both `Bun.SQL` (Bun) and `postgres.js` (Node) with zero codegen.
  */
-export class TarvaKyselyDialect implements Dialect {
+export class SeroniKyselyDialect implements Dialect {
   readonly #target: Db | Tx;
 
   constructor(target: Db | Tx) {
@@ -108,7 +108,7 @@ export class TarvaKyselyDialect implements Dialect {
   }
 
   createDriver(): Driver {
-    return new TarvaKyselyDriver(this.#target);
+    return new SeroniKyselyDriver(this.#target);
   }
 
   createIntrospector(db: Kysely<unknown>): PostgresIntrospector {
@@ -121,24 +121,24 @@ export class TarvaKyselyDialect implements Dialect {
 }
 
 /**
- * Creates a compile-time typed Kysely query builder backed by a Tarva `Db` or `Tx`.
- * All queries go through Tarva's `SqlClient` port and statement tracer.
+ * Creates a compile-time typed Kysely query builder backed by a Seroni `Db` or `Tx`.
+ * All queries go through Seroni's `SqlClient` port and statement tracer.
  */
 export function createKysely<DB>(dbOrTx: Db | Tx): Kysely<DB> {
   return new Kysely<DB>({
-    dialect: new TarvaKyselyDialect(dbOrTx),
+    dialect: new SeroniKyselyDialect(dbOrTx),
   });
 }
 
 /**
- * Runs a Kysely query operation and converts any underlying `TarvaKyselyDbError`
- * back into Tarva's `Result<T, DbError>` value.
+ * Runs a Kysely query operation and converts any underlying `SeroniKyselyDbError`
+ * back into Seroni's `Result<T, DbError>` value.
  */
 export async function execKysely<T>(fn: () => Promise<T>): Promise<Result<T, DbError>> {
   try {
     return ok(await fn());
   } catch (thrown: unknown) {
-    if (thrown instanceof TarvaKyselyDbError) {
+    if (thrown instanceof SeroniKyselyDbError) {
       return err(thrown.dbError);
     }
     return err({

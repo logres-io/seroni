@@ -5,7 +5,7 @@ import (
 	"sync"
 	"time"
 
-	"tarva.logres.io/go/fw"
+	"seroni.logres.io/go/fw"
 )
 
 // MemoryStore is the memory store: one process only, lost on restart. For tests and

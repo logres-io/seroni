@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"tarva.logres.io/go/ui/i18n"
+	"seroni.logres.io/go/ui/i18n"
 )
 
 // LocalTimeProps mirrors local-time.md's Props table.

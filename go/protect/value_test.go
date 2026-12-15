@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"tarva.logres.io/go/protect"
+	"seroni.logres.io/go/protect"
 )
 
 const plaintext = "8001015009087-PLAINTEXT"

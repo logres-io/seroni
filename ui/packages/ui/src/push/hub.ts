@@ -1,14 +1,14 @@
 // One push stream for a page (docs/contracts/push.md sections 6 to 8): the application provides a hub
 // once, and every component that wants pushes declares its topics. The hub keeps the union of the
-// topics, reference-counted, and runs ONE PushCore (@tarva/push) for it: the stream starts when
+// topics, reference-counted, and runs ONE PushCore (@seroni/push) for it: the stream starts when
 // the first topic arrives and stops when none are left. A change to the topic set is batched into one
 // `setTopics` per tick, and the core keeps its last id across it, so nothing is lost.
 //
 // Subscribing goes through the application's HTTP (`fetch`, default: same-origin with the session
 // cookie; the framework's CSRF rule is Fetch Metadata and Origin, so no header is needed). The stream
 // GET is `streamFetch` (default `globalThis.fetch`): the stream token is the capability.
-import { PushCore, PushError, topicMatches } from "@tarva/push";
-import type { DeniedTopic, PushMessage, PushStreamOptions, PushStreamState, ResetDetail } from "@tarva/push";
+import { PushCore, PushError, topicMatches } from "@seroni/push";
+import type { DeniedTopic, PushMessage, PushStreamOptions, PushStreamState, ResetDetail } from "@seroni/push";
 import { getCurrentInstance, getCurrentScope, inject, onMounted, onScopeDispose, provide, shallowRef, toValue, watch } from "vue";
 import type { InjectionKey, MaybeRefOrGetter, ShallowRef } from "vue";
 import { compareVersions } from "./version.ts";

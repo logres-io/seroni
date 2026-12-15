@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"tarva.logres.io/go/fw"
+	"seroni.logres.io/go/fw"
 )
 
 // WatchOption configures [Pushes.Watch].

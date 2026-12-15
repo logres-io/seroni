@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/fwtest"
-	"tarva.logres.io/go/internal/conformance"
-	"tarva.logres.io/go/ratelimit"
-	"tarva.logres.io/go/ratelimit/redisrl"
-	"tarva.logres.io/go/redisfw"
+	"seroni.logres.io/go/fwtest"
+	"seroni.logres.io/go/internal/conformance"
+	"seroni.logres.io/go/ratelimit"
+	"seroni.logres.io/go/ratelimit/redisrl"
+	"seroni.logres.io/go/redisfw"
 )
 
 func TestMain(m *testing.M) { fwtest.Main(m) }
@@ -65,7 +65,7 @@ func remaining(t *testing.T, d ratelimit.Decision) int64 {
 }
 
 func TestTheScriptIsTheJavaScriptByteForByte(t *testing.T) {
-	src := conformance.ModuleDir(t) + "/../tarva-data/src/main/java/io/logres/tarva/http/ratelimit/redis/RedisRateLimiter.java"
+	src := conformance.ModuleDir(t) + "/../seroni-data/src/main/java/io/logres/seroni/http/ratelimit/redis/RedisRateLimiter.java"
 	b, err := os.ReadFile(filepath.Clean(src))
 	if err != nil {
 		t.Fatal(err)

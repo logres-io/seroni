@@ -1,0 +1,331 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <!--
+    The bill of materials: the version of every framework artifact and of every library they are
+    built and tested with. An application imports it (scope import) and lists framework modules
+    without versions. seroni-parent imports it too, so this file is the one place versions live.
+
+    No parent on purpose: a BOM that inherited seroni-parent would hand its build configuration
+    (Error Prone, NullAway) to nobody, but its own version would come from the parent; keeping it
+    stand-alone makes what an application imports exactly this file. The version is literal; release
+    with versions:set -DprocessAllModules=true so it moves with the rest (docs/contracts/build.md).
+  -->
+  <groupId>io.logres</groupId>
+  <artifactId>seroni-bom</artifactId>
+  <version>0.1.0-SNAPSHOT</version>
+  <packaging>pom</packaging>
+  <name>seroni-bom</name>
+  <description>Application framework for business services: bill of materials.</description>
+  <url>https://github.com/logres-io/seroni</url>
+
+  <licenses>
+    <license>
+      <name>Apache-2.0</name>
+      <url>https://www.apache.org/licenses/LICENSE-2.0.txt</url>
+    </license>
+  </licenses>
+
+  <scm>
+    <url>https://github.com/logres-io/seroni</url>
+    <connection>scm:git:https://github.com/logres-io/seroni.git</connection>
+    <developerConnection>scm:git:git@github.com:flowcatalyst/framework.git</developerConnection>
+  </scm>
+
+  <!-- GitHub Packages; same as seroni-parent's (this module does not inherit it). -->
+  <distributionManagement>
+    <repository>
+      <id>github</id>
+      <name>GitHub Packages: flowcatalyst/framework</name>
+      <url>https://maven.pkg.github.com/logres-io/seroni</url>
+    </repository>
+  </distributionManagement>
+
+  <properties>
+    <project.build.outputTimestamp>2026-10-08T00:00:00Z</project.build.outputTimestamp>
+
+    <!-- libraries the framework artifacts depend on -->
+    <jspecify.version>1.0.1</jspecify.version>
+    <errorprone-annotations.version>2.52.0</errorprone-annotations.version>
+    <slf4j.version>2.0.20</slf4j.version>
+    <logback.version>1.5.18</logback.version>
+    <snakeyaml-engine.version>3.2</snakeyaml-engine.version>
+    <hikaricp.version>7.1.0</hikaricp.version>
+    <postgresql.version>42.7.14</postgresql.version>
+    <jedis.version>8.0.2</jedis.version>
+    <!-- seroni-objectstore-s3: the version Camel's aws2 components use -->
+    <awssdk.version>2.59.1</awssdk.version>
+    <!-- seroni-filesign-pgp: optional OpenPGP verification module -->
+    <bouncycastle.version>1.80</bouncycastle.version>
+    <jackson.version>3.3.0</jackson.version>
+    <flowcatalyst-sdk.version>0.5.0</flowcatalyst-sdk.version>
+    <vertx.version>5.2.3</vertx.version>
+    <!-- seroni-ui (optional, M-UI): precompiled templates; 3.2.4 released 2026-04-29 -->
+    <jte.version>3.2.5</jte.version>
+    <jsoup.version>1.24.1</jsoup.version>
+    <commonmark.version>0.32.0</commonmark.version>
+    <owasp-html-sanitizer.version>20261110.1</owasp-html-sanitizer.version>
+
+    <!-- test stack the published test-jars (fixtures, contract suites) are compiled against -->
+    <junit.version>6.1.3</junit.version>
+    <assertj.version>3.27.7</assertj.version>
+    <embedded-postgres.version>2.2.3</embedded-postgres.version>
+    <embedded-postgres-binaries.version>18.3.0</embedded-postgres-binaries.version>
+    <testcontainers.version>2.0.5</testcontainers.version>
+    <!-- seroni-http's tests only: JSON Schema validation of the emitted OpenAPI documents -->
+    <json-schema-validator.version>3.0.9</json-schema-validator.version>
+  </properties>
+
+  <dependencyManagement>
+    <dependencies>
+      <dependency>
+        <groupId>io.logres</groupId>
+        <artifactId>seroni-core</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.logres</groupId>
+        <artifactId>seroni-core</artifactId>
+        <version>${project.version}</version>
+        <type>test-jar</type>
+        <scope>test</scope>
+      </dependency>
+      <dependency>
+        <groupId>io.logres</groupId>
+        <artifactId>seroni-errorprone</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.logres</groupId>
+        <artifactId>seroni-testing</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.logres</groupId>
+        <artifactId>seroni-logging-logback</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.logres</groupId>
+        <artifactId>seroni-http</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.logres</groupId>
+        <artifactId>seroni-http</artifactId>
+        <version>${project.version}</version>
+        <type>test-jar</type>
+        <scope>test</scope>
+      </dependency>
+      <dependency>
+        <groupId>io.logres</groupId>
+        <artifactId>seroni-data</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.logres</groupId>
+        <artifactId>seroni-objectstore-s3</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.logres</groupId>
+        <artifactId>seroni-filesign-pgp</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.bouncycastle</groupId>
+        <artifactId>bcpg-jdk18on</artifactId>
+        <version>${bouncycastle.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.bouncycastle</groupId>
+        <artifactId>bcprov-jdk18on</artifactId>
+        <version>${bouncycastle.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.bouncycastle</groupId>
+        <artifactId>bcutil-jdk18on</artifactId>
+        <version>${bouncycastle.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.logres</groupId>
+        <artifactId>seroni-logres</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.logres</groupId>
+        <artifactId>seroni-ui</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.logres</groupId>
+        <artifactId>seroni-sql</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>ch.qos.logback</groupId>
+        <artifactId>logback-classic</artifactId>
+        <version>${logback.version}</version>
+      </dependency>
+
+      <dependency>
+        <groupId>org.jspecify</groupId>
+        <artifactId>jspecify</artifactId>
+        <version>${jspecify.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.google.errorprone</groupId>
+        <artifactId>error_prone_annotations</artifactId>
+        <version>${errorprone-annotations.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.slf4j</groupId>
+        <artifactId>slf4j-api</artifactId>
+        <version>${slf4j.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.slf4j</groupId>
+        <artifactId>slf4j-simple</artifactId>
+        <version>${slf4j.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.snakeyaml</groupId>
+        <artifactId>snakeyaml-engine</artifactId>
+        <version>${snakeyaml-engine.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.zaxxer</groupId>
+        <artifactId>HikariCP</artifactId>
+        <version>${hikaricp.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.postgresql</groupId>
+        <artifactId>postgresql</artifactId>
+        <version>${postgresql.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>redis.clients</groupId>
+        <artifactId>jedis</artifactId>
+        <version>${jedis.version}</version>
+      </dependency>
+
+      <dependency>
+        <groupId>tools.jackson.core</groupId>
+        <artifactId>jackson-core</artifactId>
+        <version>${jackson.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>tools.jackson.core</groupId>
+        <artifactId>jackson-databind</artifactId>
+        <version>${jackson.version}</version>
+      </dependency>
+      <!-- seroni-ui: the template runtime (the compiler is the build plugin's, never on the app's classpath) -->
+      <dependency>
+        <groupId>gg.jte</groupId>
+        <artifactId>jte-runtime</artifactId>
+        <version>${jte.version}</version>
+      </dependency>
+      <!-- seroni-ui: Markdown (contracts/server-rendered-ui.md section 11): commonmark-java with the GFM extensions, then the OWASP sanitiser -->
+      <dependency>
+        <groupId>org.commonmark</groupId>
+        <artifactId>commonmark</artifactId>
+        <version>${commonmark.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.commonmark</groupId>
+        <artifactId>commonmark-ext-gfm-tables</artifactId>
+        <version>${commonmark.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.commonmark</groupId>
+        <artifactId>commonmark-ext-gfm-strikethrough</artifactId>
+        <version>${commonmark.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.commonmark</groupId>
+        <artifactId>commonmark-ext-task-list-items</artifactId>
+        <version>${commonmark.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.commonmark</groupId>
+        <artifactId>commonmark-ext-autolink</artifactId>
+        <version>${commonmark.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.commonmark</groupId>
+        <artifactId>commonmark-ext-heading-anchor</artifactId>
+        <version>${commonmark.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.googlecode.owasp-java-html-sanitizer</groupId>
+        <artifactId>owasp-java-html-sanitizer</artifactId>
+        <version>${owasp-html-sanitizer.version}</version>
+      </dependency>
+      <!-- seroni-ui's tests only: the HTML5 fragment parser behind the fixture normaliser -->
+      <dependency>
+        <groupId>org.jsoup</groupId>
+        <artifactId>jsoup</artifactId>
+        <version>${jsoup.version}</version>
+      </dependency>
+      <!-- The HTTP server and client engine (contracts/http.md, contracts/http-client.md). -->
+      <dependency>
+        <groupId>io.vertx</groupId>
+        <artifactId>vertx-core</artifactId>
+        <version>${vertx.version}</version>
+      </dependency>
+      <!-- The FlowCatalyst SDK. Compile dependency of seroni-logres only; framework-usecase
+           uses it in test scope, to prove outbox payloads are what it writes. -->
+      <dependency>
+        <groupId>io.flowcatalyst</groupId>
+        <artifactId>flowcatalyst-sdk</artifactId>
+        <version>${flowcatalyst-sdk.version}</version>
+      </dependency>
+
+      <dependency>
+        <groupId>org.junit</groupId>
+        <artifactId>junit-bom</artifactId>
+        <version>${junit.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+      <dependency>
+        <groupId>org.assertj</groupId>
+        <artifactId>assertj-core</artifactId>
+        <version>${assertj.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.networknt</groupId>
+        <artifactId>json-schema-validator</artifactId>
+        <version>${json-schema-validator.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.zonky.test.postgres</groupId>
+        <artifactId>embedded-postgres-binaries-bom</artifactId>
+        <version>${embedded-postgres-binaries.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+      <dependency>
+        <groupId>io.zonky.test</groupId>
+        <artifactId>embedded-postgres</artifactId>
+        <version>${embedded-postgres.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.testcontainers</groupId>
+        <artifactId>testcontainers-bom</artifactId>
+        <version>${testcontainers.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+      <dependency>
+        <groupId>software.amazon.awssdk</groupId>
+        <artifactId>bom</artifactId>
+        <version>${awssdk.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+    </dependencies>
+  </dependencyManagement>
+</project>

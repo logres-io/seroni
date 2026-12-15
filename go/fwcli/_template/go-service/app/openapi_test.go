@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"tarva.logres.io/go/fwtest"
+	"seroni.logres.io/go/fwtest"
 
 	"example.com/sample/service/app"
 )

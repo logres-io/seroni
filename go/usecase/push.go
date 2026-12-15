@@ -5,9 +5,9 @@ import (
 	"errors"
 	"fmt"
 
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/internal/pushrow"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/internal/pushrow"
 )
 
 // stepPush is the step code of a push that cannot be written (push contract section 2).

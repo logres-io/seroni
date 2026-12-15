@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"tarva.logres.io/go/internal/javafmt"
+	"seroni.logres.io/go/internal/javafmt"
 )
 
 // Request is one request being described; Send runs it. Not safe for concurrent use; use it once.

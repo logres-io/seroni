@@ -3,7 +3,7 @@ package sampleitem
 import (
 	"time"
 
-	"tarva.logres.io/go/event"
+	"seroni.logres.io/go/event"
 )
 
 // The event types the use cases write: {application}:{subdomain}:{aggregate}:{event}. They are

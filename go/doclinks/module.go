@@ -12,13 +12,13 @@ import (
 	"strings"
 	"time"
 
-	"tarva.logres.io/go/config"
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw"
-	"tarva.logres.io/go/metrics"
-	"tarva.logres.io/go/objectstore"
-	"tarva.logres.io/go/partitions"
+	"seroni.logres.io/go/config"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw"
+	"seroni.logres.io/go/metrics"
+	"seroni.logres.io/go/objectstore"
+	"seroni.logres.io/go/partitions"
 )
 
 // ModuleID is the module's id; it claims the configuration component "document-links" and

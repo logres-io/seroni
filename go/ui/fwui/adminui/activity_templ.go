@@ -12,7 +12,7 @@ import templruntime "github.com/a-h/templ/runtime"
 import (
 	"strconv"
 
-	"tarva.logres.io/go/ui/kit"
+	"seroni.logres.io/go/ui/kit"
 )
 
 func jobVariant(status string) kit.BadgeVariant {

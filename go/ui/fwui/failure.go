@@ -5,11 +5,11 @@ import (
 	"log/slog"
 	"net/http"
 
-	"tarva.logres.io/go/errlog"
-	"tarva.logres.io/go/httpfw"
-	"tarva.logres.io/go/ui/ds"
-	"tarva.logres.io/go/ui/kit"
-	"tarva.logres.io/go/ui/views"
+	"seroni.logres.io/go/errlog"
+	"seroni.logres.io/go/httpfw"
+	"seroni.logres.io/go/ui/ds"
+	"seroni.logres.io/go/ui/kit"
+	"seroni.logres.io/go/ui/views"
 )
 
 // genericFailure is shown for anything that is not an expected failure.

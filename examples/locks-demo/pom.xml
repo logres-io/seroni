@@ -5,11 +5,11 @@
 
   <!--
     Shaped like an application outside this repository (MA item 1): no framework parent, only the
-    tarva-bom import and the plugin snippet from docs/guide/getting-started.md. Building it in
+    seroni-bom import and the plugin snippet from docs/guide/getting-started.md. Building it in
     the reactor proves the BOM is enough. The version literals move with versions:set
     -DprocessAllModules=true at release time.
   -->
-  <groupId>io.logres.tarva.examples</groupId>
+  <groupId>io.logres.seroni.examples</groupId>
   <artifactId>locks-demo</artifactId>
   <version>0.1.0-SNAPSHOT</version>
   <name>locks-demo</name>
@@ -26,7 +26,7 @@
     <dependencies>
       <dependency>
         <groupId>io.logres</groupId>
-        <artifactId>tarva-bom</artifactId>
+        <artifactId>seroni-bom</artifactId>
         <version>0.1.0-SNAPSHOT</version>
         <type>pom</type>
         <scope>import</scope>
@@ -37,7 +37,7 @@
   <dependencies>
     <dependency>
       <groupId>io.logres</groupId>
-      <artifactId>tarva-data</artifactId>
+      <artifactId>seroni-data</artifactId>
     </dependency>
     <dependency>
       <groupId>org.jspecify</groupId>
@@ -51,7 +51,7 @@
     </dependency>
     <dependency>
       <groupId>io.logres</groupId>
-      <artifactId>tarva-testing</artifactId>
+      <artifactId>seroni-testing</artifactId>
       <scope>test</scope>
     </dependency>
   </dependencies>

@@ -5,12 +5,12 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/fwtest"
-	"tarva.logres.io/go/sqlfw"
-	appdb "tarva.logres.io/go/sqlfw/testdata/app/db"
-	"tarva.logres.io/go/sqlfw/testdata/app/jet/public/table"
-	"tarva.logres.io/go/sqlfw/testdata/app/types"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/fwtest"
+	"seroni.logres.io/go/sqlfw"
+	appdb "seroni.logres.io/go/sqlfw/testdata/app/db"
+	"seroni.logres.io/go/sqlfw/testdata/app/jet/public/table"
+	"seroni.logres.io/go/sqlfw/testdata/app/types"
 
 	. "github.com/go-jet/jet/v2/postgres"
 )

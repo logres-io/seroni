@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"tarva.logres.io/go/metrics"
+	"seroni.logres.io/go/metrics"
 )
 
 // NoQueue is the [Policy.MaxQueued] that means "no queue": a request that finds no free permit is

@@ -1,6 +1,6 @@
-import type { SqlClient, SqlClientOptions } from "@tarva/db";
-import type { ServerAdapter } from "@tarva/http";
-import { nodeServer, postgresSqlClient, uwsServer } from "@tarva/runtime-node";
+import type { SqlClient, SqlClientOptions } from "@seroni/db";
+import type { ServerAdapter } from "@seroni/http";
+import { nodeServer, postgresSqlClient, uwsServer } from "@seroni/runtime-node";
 
 export const RUNTIME_NAME = "node" as const;
 

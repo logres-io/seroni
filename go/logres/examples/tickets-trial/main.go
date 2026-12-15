@@ -21,7 +21,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	"tarva.logres.io/go/logres/examples/tickets-trial/ticketsweb"
+	"seroni.logres.io/go/logres/examples/tickets-trial/ticketsweb"
 )
 
 func main() {

@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"tarva.logres.io/go/config"
-	"tarva.logres.io/go/trace"
+	"seroni.logres.io/go/config"
+	"seroni.logres.io/go/trace"
 )
 
 // profilingPath is where the runtime's profiles are served with http.profiling.enabled.

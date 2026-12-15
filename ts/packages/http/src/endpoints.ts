@@ -6,7 +6,7 @@ import {
   type Health,
   type Metrics,
   type Secret,
-} from "@tarva/core";
+} from "@seroni/core";
 import { json, problem, route, type Route } from "./types.ts";
 
 export interface HealthRoutesOptions {

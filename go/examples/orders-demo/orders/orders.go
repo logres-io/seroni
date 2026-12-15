@@ -8,9 +8,9 @@ import (
 	"embed"
 	"io/fs"
 
-	"tarva.logres.io/go/event"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/usecase"
+	"seroni.logres.io/go/event"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/usecase"
 )
 
 // ModuleID is the orders module's id, the module of its migration set (as in Java).

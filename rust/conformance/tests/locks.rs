@@ -5,9 +5,9 @@
 
 use std::fs;
 
-use tarva_conformance::{root, text};
-use tarva_db::migrations;
-use tarva_locks::{migration_set, postgres, redis_store};
+use seroni_conformance::{root, text};
+use seroni_db::migrations;
+use seroni_locks::{migration_set, postgres, redis_store};
 
 #[test]
 fn statements_are_the_shared_bytes() {
@@ -27,7 +27,7 @@ fn scripts_are_the_shared_bytes() {
 fn the_migration_is_the_java_file() {
     let java =
         fs::read(root().join(
-            "../tarva-data/src/main/resources/db/migration/locks/V0001__create_lock_table.sql",
+            "../seroni-data/src/main/resources/db/migration/locks/V0001__create_lock_table.sql",
         ))
         .unwrap();
     let set = migration_set();

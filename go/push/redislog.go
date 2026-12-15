@@ -14,8 +14,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/redis/go-redis/v9"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/redisfw"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/redisfw"
 )
 
 // The keys and the channel of A2, under the log's key prefix.

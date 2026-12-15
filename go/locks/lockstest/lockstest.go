@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/locks"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/locks"
 )
 
 // Harness supplies the driver under test.

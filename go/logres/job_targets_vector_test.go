@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"tarva.logres.io/go/internal/conformance"
-	"tarva.logres.io/go/logres"
+	"seroni.logres.io/go/internal/conformance"
+	"seroni.logres.io/go/logres"
 )
 
 // TestJobTargetVectors runs conformance/flowcatalyst/job-targets.json (Java: JobTargetsConformanceTest):

@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"tarva.logres.io/go/internal/b64url"
-	"tarva.logres.io/go/internal/pushrow"
+	"seroni.logres.io/go/internal/b64url"
+	"seroni.logres.io/go/internal/pushrow"
 )
 
 // Ticket facts of push contract section 6.4.

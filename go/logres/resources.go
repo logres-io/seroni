@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 
-	"tarva.logres.io/go/mcp"
+	"seroni.logres.io/go/mcp"
 )
 
 // WithMCP gives the module the MCP module's declaration (MCP contract section 4.4): while

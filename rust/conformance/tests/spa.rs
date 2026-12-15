@@ -6,11 +6,11 @@ use std::sync::Arc;
 
 use http::{HeaderName, HeaderValue, Method, StatusCode};
 use serde_json::json as json_val;
-use sha2::{Digest, Sha256};
-use tarva_conformance::json;
-use tarva_http::{
+use seroni_conformance::json;
+use seroni_http::{
     DispatcherConfig, Request, RouteOptions, Router, Spa, SpaOptions, TestClient, json_response,
 };
+use sha2::{Digest, Sha256};
 
 #[tokio::test]
 async fn spa_fallback_matches_vectors() {

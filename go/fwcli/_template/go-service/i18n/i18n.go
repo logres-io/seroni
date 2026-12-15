@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"strings"
 
-	"tarva.logres.io/go/ui/i18n"
+	"seroni.logres.io/go/ui/i18n"
 )
 
 //go:embed *.json

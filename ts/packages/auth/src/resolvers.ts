@@ -10,7 +10,7 @@ import {
   type CorrelationId,
   type Result,
   type ServiceError,
-} from "@tarva/core";
+} from "@seroni/core";
 import {
   json,
   noContent,
@@ -19,8 +19,8 @@ import {
   type ContextResolver,
   type HttpRequestState,
   type Route,
-} from "@tarva/http";
-import type { RateLimiter } from "@tarva/ratelimit";
+} from "@seroni/http";
+import type { RateLimiter } from "@seroni/ratelimit";
 import type { CookieKeys } from "./cookie-keys.ts";
 import {
   JwksCache,

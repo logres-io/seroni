@@ -5,11 +5,11 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/httpfw"
-	"tarva.logres.io/go/httpfw/openapi"
-	"tarva.logres.io/go/httpfw/validate"
-	"tarva.logres.io/go/internal/conformance"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/httpfw"
+	"seroni.logres.io/go/httpfw/openapi"
+	"seroni.logres.io/go/httpfw/validate"
+	"seroni.logres.io/go/internal/conformance"
 )
 
 // The fixture API of conformance/openapi/README.md, written in Go with the package-level types the

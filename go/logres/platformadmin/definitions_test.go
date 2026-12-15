@@ -4,8 +4,8 @@ import (
 	"slices"
 	"testing"
 
-	"tarva.logres.io/go/admin"
-	"tarva.logres.io/go/logres"
+	"seroni.logres.io/go/admin"
+	"seroni.logres.io/go/logres"
 )
 
 var adminPermissions = []string{"orders:admin:console:view", "orders:admin:event-types:view", "orders:admin:roles:view"}

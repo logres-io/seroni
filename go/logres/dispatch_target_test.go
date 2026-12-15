@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"tarva.logres.io/go/logres"
-	"tarva.logres.io/go/usecase"
+	"seroni.logres.io/go/logres"
+	"seroni.logres.io/go/usecase"
 )
 
 // The address of a dispatch endpoint of this service, for a dispatch job or a durable timer the

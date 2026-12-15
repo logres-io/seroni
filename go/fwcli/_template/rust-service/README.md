@@ -9,10 +9,10 @@ to this service. The rules for working in it, for people and coding agents, are 
 
 - Rust 1.98.1 (`rust-toolchain.toml` pins the toolchain with `clippy` and `rustfmt`).
 - `fcdev` for running against a local FlowCatalyst platform.
-- Docker (or `FW_TEST_DATABASE_URL`) for running PostgreSQL integration tests via `tarva-test`.
+- Docker (or `FW_TEST_DATABASE_URL`) for running PostgreSQL integration tests via `seroni-test`.
 - For changing migrations or checked SQL queries: `sqlx-cli` 0.8.6
   (`cargo install sqlx-cli --version 0.8.6 --locked --no-default-features --features rustls,postgres`)
-  and `cargo-tarva` (`cargo install --locked --git https://github.com/logres-io/tarva --tag rust-v0.6.0 cargo-tarva`).
+  and `cargo-seroni` (`cargo install --locked --git https://github.com/logres-io/seroni --tag rust-v0.6.0 cargo-seroni`).
   Ordinary builds need neither: `.cargo/config.toml` sets `SQLX_OFFLINE = "true"` and reads `.sqlx/`.
 
 ## Verify and generate
@@ -24,7 +24,7 @@ tests (including the OpenAPI drift check), and the `CLAUDE.md` check. `make sql-
 ```sh
 make check       # rules-check, cargo fmt --check, cargo clippy -D warnings, cargo test
 make sql-prepare # regenerate .sqlx/ after a migration or checked query changes
-make sql-check   # verify .sqlx/ matches the migrated schema (needs cargo-tarva + sqlx-cli)
+make sql-check   # verify .sqlx/ matches the migrated schema (needs cargo-seroni + sqlx-cli)
 make openapi     # regenerate web/openapi.json after an HTTP operation changes
 make fmt         # format all Rust sources
 ```

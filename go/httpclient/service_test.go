@@ -17,8 +17,8 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/fwtest"
-	"tarva.logres.io/go/httpclient"
+	"seroni.logres.io/go/fwtest"
+	"seroni.logres.io/go/httpclient"
 )
 
 type order struct {

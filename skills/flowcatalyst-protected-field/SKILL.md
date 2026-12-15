@@ -1,6 +1,6 @@
 ---
 name: flowcatalyst-protected-field
-description: Use when storing personal data in an application built on the FlowCatalyst framework (Go `protect`, Java `tarva-core` `Protector`, Rust `tarva-protect` `Protector`), which means encrypting a field such as a name, an address, contact details or an identity or account number with a key per client, finding a row by a protected value, showing the value after a permission check, or erasing a client's data. Covers what to protect and what to leave plain, sealing and opening, equality search, every failure, erasure, and what must never be done with a plaintext or the key.
+description: Use when storing personal data in an application built on the FlowCatalyst framework (Go `protect`, Java `seroni-core` `Protector`, Rust `seroni-protect` `Protector`), which means encrypting a field such as a name, an address, contact details or an identity or account number with a key per client, finding a row by a protected value, showing the value after a permission check, or erasing a client's data. Covers what to protect and what to leave plain, sealing and opening, equality search, every failure, erasure, and what must never be done with a plaintext or the key.
 ---
 
 # Protecting a field
@@ -10,7 +10,7 @@ holds the plaintext it holds it in `protect.Value` (Java and Rust `ProtectedValu
 printed, logged or encoded as JSON. Destroying a client's key makes every protected value of that
 client unreadable in the database, in every replica and in every backup, without touching a row.
 
-Go `protect`, Java `tarva-core` (`Protector`) and Rust `tarva-protect` (`Protector`) share the
+Go `protect`, Java `seroni-core` (`Protector`) and Rust `seroni-protect` (`Protector`) share the
 stored form: any one opens what another sealed. Go names are used below; Java and Rust names are
 under "In Java and Rust".
 
@@ -137,7 +137,7 @@ Test Go errors with `errors.Is`; match `ProtectError` variants in Rust.
   `needsReseal`, `destroy`. `open` returns `Opening.Opened` or `Opening.Erased`; failures are
   `ProtectException` (`kind()` is `NO_KEY`, `ERASED`, `UNAVAILABLE`, `MALFORMED`, `READ_ONLY`).
   Tests use `SecretStores.memory(new MemorySecretStore())`.
-- **Rust (`tarva-protect`)**: `app.module(ProtectModule)` and
+- **Rust (`seroni-protect`)**: `app.module(ProtectModule)` and
   `Protector::builder(resolver).fields(...).locks(&locks).build(boot)`. Declare fields with
   `ProtectedField::new` / `ProtectedField::with_normalise`, wrap plaintexts in
   `ProtectedValue::new` (zeroized on drop), and call `Protector::{seal, open, index, search_values,

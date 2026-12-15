@@ -2,7 +2,7 @@
 //! the same.
 
 use serde::Serialize;
-use tarva_usecase::{DomainEvent, EventMetadata, EventType};
+use seroni_usecase::{DomainEvent, EventMetadata, EventType};
 
 use crate::domain::{Cents, CustomerName, LineId, OrderId, Quantity, Sku};
 

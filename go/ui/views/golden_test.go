@@ -9,8 +9,8 @@ import (
 	"regexp"
 	"testing"
 
-	"tarva.logres.io/go/ui/kit"
-	"tarva.logres.io/go/ui/views"
+	"seroni.logres.io/go/ui/kit"
+	"seroni.logres.io/go/ui/views"
 )
 
 // goldenDocument renders the default document (no look option) for one request.

@@ -3,7 +3,7 @@
 use std::env;
 use std::process::ExitCode;
 
-use tarva_core::{Boot, launch};
+use seroni_core::{Boot, launch};
 
 use sample_app::app::{build, new_app};
 

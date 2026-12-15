@@ -7,9 +7,9 @@ import (
 	"sync"
 	"testing"
 
-	"tarva.logres.io/go/admin"
-	"tarva.logres.io/go/auth"
-	"tarva.logres.io/go/logres"
+	"seroni.logres.io/go/admin"
+	"seroni.logres.io/go/auth"
+	"seroni.logres.io/go/logres"
 )
 
 func roleNames(c *logres.Catalog) []string {

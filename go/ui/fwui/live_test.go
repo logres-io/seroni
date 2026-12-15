@@ -16,16 +16,16 @@ import (
 
 	"github.com/a-h/templ"
 
-	"tarva.logres.io/go/database"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/fwtest"
-	"tarva.logres.io/go/locks"
-	"tarva.logres.io/go/locks/dblock"
-	"tarva.logres.io/go/metrics"
-	"tarva.logres.io/go/partitions"
-	"tarva.logres.io/go/push"
-	"tarva.logres.io/go/ui/fwui"
-	"tarva.logres.io/go/ui/views"
+	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/fwtest"
+	"seroni.logres.io/go/locks"
+	"seroni.logres.io/go/locks/dblock"
+	"seroni.logres.io/go/metrics"
+	"seroni.logres.io/go/partitions"
+	"seroni.logres.io/go/push"
+	"seroni.logres.io/go/ui/fwui"
+	"seroni.logres.io/go/ui/views"
 )
 
 func TestMain(m *testing.M) { fwtest.Main(m) }

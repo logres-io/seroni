@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"tarva.logres.io/go/ui/i18n"
+	"seroni.logres.io/go/ui/i18n"
 )
 
 // Step is one step of a stepper (stepper.md, "step").

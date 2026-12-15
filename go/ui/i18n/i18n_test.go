@@ -10,7 +10,7 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"tarva.logres.io/go/ui/i18n"
+	"seroni.logres.io/go/ui/i18n"
 )
 
 func TestParseCatalogRefusesWhatTheContractRefuses(t *testing.T) {

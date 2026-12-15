@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/background"
-	"tarva.logres.io/go/errlog"
-	"tarva.logres.io/go/fw"
-	"tarva.logres.io/go/trace"
+	"seroni.logres.io/go/background"
+	"seroni.logres.io/go/errlog"
+	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/trace"
 )
 
 // The core's part of the tracing contract: the logging settings and the fields a log line takes

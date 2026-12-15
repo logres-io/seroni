@@ -1,6 +1,6 @@
-// One object an application creates at start-up (main.ts) and hands to @tarva/ui's plugin:
+// One object an application creates at start-up (main.ts) and hands to @seroni/ui's plugin:
 //
-//   import { createApiRuntime, installSessionGuard } from "@tarva/api-runtime";  // first import
+//   import { createApiRuntime, installSessionGuard } from "@seroni/api-runtime";  // first import
 //   import { client } from "./api/client.gen";
 //
 //   const api = createApiRuntime({ clients: [client] });

@@ -8,18 +8,18 @@ import {
   ok,
   err,
   type Result,
-} from "@tarva/core";
-import { compileApp, route, json, TestClient } from "@tarva/http";
-import { ServiceClient, noCircuitBreaker, type HttpTransport, type TransportResponse } from "@tarva/httpclient";
-import { MemoryRateLimiter, policyFromMs } from "@tarva/ratelimit";
+} from "@seroni/core";
+import { compileApp, route, json, TestClient } from "@seroni/http";
+import { ServiceClient, noCircuitBreaker, type HttpTransport, type TransportResponse } from "@seroni/httpclient";
+import { MemoryRateLimiter, policyFromMs } from "@seroni/ratelimit";
 import {
   FakeClock,
   readConformanceJson,
   acquireTestPostgres,
   createIsolatedDatabase,
   acquireTestRedis,
-} from "@tarva/testing";
-import { runMigrations } from "@tarva/db";
+} from "@seroni/testing";
+import { runMigrations } from "@seroni/db";
 import {
   AUTH_MIGRATION_SET,
   CookieKeys,
@@ -79,7 +79,7 @@ function hmap(entries: Record<string, string> = {}): ReadonlyMap<string, readonl
 // 1. NEGATIVE SECURITY TESTS (written first!)
 // ---------------------------------------------------------------------------
 
-describe("@tarva/auth — negative JWT security tests", () => {
+describe("@seroni/auth — negative JWT security tests", () => {
   const rsa = generateKeyPairSync("rsa", { modulusLength: 2048 });
   const rsa2 = generateKeyPairSync("rsa", { modulusLength: 2048 });
   const ec = generateKeyPairSync("ec", { namedCurve: "P-256" });
@@ -248,7 +248,7 @@ describe("@tarva/auth — negative JWT security tests", () => {
 // 2. CONFORMANCE VECTORS (spelling, issued-before, mldsa-token, login-failure)
 // ---------------------------------------------------------------------------
 
-describe("@tarva/auth — conformance vectors", () => {
+describe("@seroni/auth — conformance vectors", () => {
   it("passes all 86 segments + accessToken + fieldNonces + sealedCookies in conformance/auth/spelling.json", async () => {
     interface SpellingConformance {
       segments: Array<{ text: string; canonical: boolean; hex?: string; why?: string }>;
@@ -479,7 +479,7 @@ describe("@tarva/auth — conformance vectors", () => {
 // 3. JWKS cache refresh floor, ClaimsMapper (Logres + OIDC), OIDC PKCE, Sessions, Resolvers
 // ---------------------------------------------------------------------------
 
-describe("@tarva/auth — JWKS cache, ClaimsMapper, OIDC PKCE, Sessions, Resolvers", () => {
+describe("@seroni/auth — JWKS cache, ClaimsMapper, OIDC PKCE, Sessions, Resolvers", () => {
   it("JWKS cache fetches via ServiceClient and respects bounded refresh floor on unknown kid", async () => {
     const rsa1 = generateKeyPairSync("rsa", { modulusLength: 2048 });
     const rsa2 = generateKeyPairSync("rsa", { modulusLength: 2048 });

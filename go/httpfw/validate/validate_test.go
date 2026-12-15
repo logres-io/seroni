@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"tarva.logres.io/go/httpfw/validate"
+	"seroni.logres.io/go/httpfw/validate"
 )
 
 type line struct {

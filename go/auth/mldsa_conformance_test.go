@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"tarva.logres.io/go/fwtest"
+	"seroni.logres.io/go/fwtest"
 )
 
 // The vector file conformance/auth/mldsa-token.json: a fixed key set (one RSA key, one ML-DSA-65
