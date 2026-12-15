@@ -72,7 +72,7 @@ func TestTheGeneratedServicePassesItsOwnCheck(t *testing.T) {
 // TestTheGeneratedJavaServicePassesMavenVerify generates Java services with each answer set and
 // runs ./mvnw -B verify (Java 25, Error Prone, NullAway, all five framework-errorprone checkers,
 // embedded PostgreSQL JUnit tests, OpenAPI drift check, and framework-sql-maven-plugin:check).
-// In worktree mode it swaps the parent version from 0.11.0 to 0.1.0-SNAPSHOT (installed locally via
+// In worktree mode it swaps the parent version from 0.15.0 to 0.1.0-SNAPSHOT (installed locally via
 // ./mvnw -q install -DskipTests).
 func TestTheGeneratedJavaServicePassesMavenVerify(t *testing.T) {
 	mode := os.Getenv("FW_TEMPLATE_CHECK")
@@ -95,7 +95,7 @@ func TestTheGeneratedJavaServicePassesMavenVerify(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				updated := strings.Replace(string(raw), "<version>0.11.0</version>", "<version>0.1.0-SNAPSHOT</version>", 1)
+				updated := strings.Replace(string(raw), "<version>0.15.0</version>", "<version>0.1.0-SNAPSHOT</version>", 1)
 				if err := os.WriteFile(pomPath, []byte(updated), 0o644); err != nil {
 					t.Fatal(err)
 				}

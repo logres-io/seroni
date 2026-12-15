@@ -1,5 +1,5 @@
-//! `cargo fw sql prepare` and `cargo fw sql check` (run as `cargo run -p cargo-seroni -- sql prepare`,
-//! or as `cargo fw ...` once installed): the Rust form of the Java `framework-sql-maven-plugin`
+//! `cargo seroni sql prepare` and `cargo seroni sql check` (run as `cargo run -p cargo-seroni -- sql prepare`,
+//! or as `cargo seroni ...` once installed): the Rust form of the Java `seroni-sql-maven-plugin`
 //! goals `generate` and `check` (checked-sql contract section 4).
 //!
 //! Both apply the migration sets listed in `fw-sql.toml` (at the workspace root) with the
@@ -31,12 +31,15 @@ struct SetConfig {
     dir: PathBuf,
 }
 
-const USAGE: &str = "usage: cargo fw sql prepare|check";
+const USAGE: &str = "usage: cargo seroni sql prepare|check";
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    // `cargo fw ...` passes "fw" as the first argument; `cargo run -p cargo-seroni -- ...` does not.
-    let args: Vec<String> = env::args().skip(1).filter(|a| a != "fw").collect();
+    // `cargo seroni ...` passes "seroni" as the first argument; `cargo run -p cargo-seroni -- ...` does not.
+    let args: Vec<String> = env::args()
+        .skip(1)
+        .filter(|a| a != "seroni" && a != "fw")
+        .collect();
     let check = match args
         .iter()
         .map(String::as_str)
@@ -53,7 +56,7 @@ async fn main() -> ExitCode {
     match run(check).await {
         Ok(code) => code,
         Err(e) => {
-            eprintln!("cargo fw sql: {e}");
+            eprintln!("cargo seroni sql: {e}");
             ExitCode::FAILURE
         }
     }
