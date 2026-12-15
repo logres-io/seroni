@@ -21,6 +21,7 @@ import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.LongAdder;
 import javax.sql.DataSource;
 import org.jspecify.annotations.Nullable;
@@ -54,6 +55,9 @@ public final class VirtualConnectionPool implements DataSource, AutoCloseable {
   /** Default idle eviction timeout (10 minutes). */
   public static final Duration DEFAULT_IDLE_TIMEOUT = Duration.ofMinutes(10);
 
+  /** Default number of {@link java.sql.PreparedStatement}s cached per physical connection. */
+  public static final int DEFAULT_STATEMENT_CACHE_SIZE = ConnectionStatementCache.DEFAULT_CAPACITY;
+
   /** A connection reused within this window is trusted without an extra {@code isValid} ping. */
   private static final long TRUSTED_NANOS = TimeUnit.MILLISECONDS.toNanos(500);
 
@@ -72,6 +76,7 @@ public final class VirtualConnectionPool implements DataSource, AutoCloseable {
   private final long maxLifetimeNanos;
   private final long keepaliveNanos;
   private final long leakDetectionNanos;
+  private final int statementCacheSize;
   private final long tendIntervalMillis;
 
   private final Semaphore permits;
@@ -79,6 +84,7 @@ public final class VirtualConnectionPool implements DataSource, AutoCloseable {
   private final AtomicInteger open = new AtomicInteger();
   private final AtomicInteger active = new AtomicInteger();
   private final AtomicInteger opened = new AtomicInteger();
+  private final AtomicLong statementCacheEpoch = new AtomicLong();
   private final LongAdder totalBorrows = new LongAdder();
   private final LongAdder totalTimeouts = new LongAdder();
   private final LongAdder totalCreated = new LongAdder();
@@ -95,15 +101,21 @@ public final class VirtualConnectionPool implements DataSource, AutoCloseable {
     final Connection connection;
     final long createdNanos;
     final long lifetimeNanos;
+    final @Nullable ConnectionStatementCache statementCache;
     volatile long lastUsedNanos;
     volatile long lastValidatedNanos;
     volatile @Nullable AtomicBoolean leakReturned;
     volatile @Nullable Thread leakWatcher;
 
-    PooledEntry(Connection connection, long createdNanos, long lifetimeNanos) {
+    PooledEntry(
+        Connection connection,
+        long createdNanos,
+        long lifetimeNanos,
+        @Nullable ConnectionStatementCache statementCache) {
       this.connection = connection;
       this.createdNanos = createdNanos;
       this.lifetimeNanos = lifetimeNanos;
+      this.statementCache = statementCache;
       this.lastUsedNanos = createdNanos;
       this.lastValidatedNanos = createdNanos;
     }
@@ -127,6 +139,7 @@ public final class VirtualConnectionPool implements DataSource, AutoCloseable {
     private Duration maxLifetime = DEFAULT_MAX_LIFETIME;
     private Duration keepaliveTime = Duration.ZERO;
     private Duration leakDetectionThreshold = Duration.ZERO;
+    private int statementCacheSize = DEFAULT_STATEMENT_CACHE_SIZE;
     private final Map<String, String> driverProperties = new LinkedHashMap<>();
 
     private Builder(String url) {
@@ -184,6 +197,15 @@ public final class VirtualConnectionPool implements DataSource, AutoCloseable {
       return this;
     }
 
+    /**
+     * Maximum number of {@link java.sql.PreparedStatement}s cached per physical connection (default
+     * {@value #DEFAULT_STATEMENT_CACHE_SIZE}). Set to {@code 0} to disable statement caching.
+     */
+    public Builder statementCacheSize(int statementCacheSize) {
+      this.statementCacheSize = statementCacheSize;
+      return this;
+    }
+
     public Builder driverProperty(String key, String value) {
       this.driverProperties.put(
           Objects.requireNonNull(key, "key"), Objects.requireNonNull(value, "value"));
@@ -203,6 +225,10 @@ public final class VirtualConnectionPool implements DataSource, AutoCloseable {
       throw new IllegalArgumentException(
           "minIdle must be 0 to maxPoolSize (" + builder.maxPoolSize + "), was " + builder.minIdle);
     }
+    if (builder.statementCacheSize < 0) {
+      throw new IllegalArgumentException(
+          "statementCacheSize must be >= 0, was " + builder.statementCacheSize);
+    }
     this.poolName = builder.poolName;
     this.url = builder.url;
     this.driver = DriverManager.getDriver(url);
@@ -214,6 +240,7 @@ public final class VirtualConnectionPool implements DataSource, AutoCloseable {
     this.maxLifetimeNanos = builder.maxLifetime.toNanos();
     this.keepaliveNanos = builder.keepaliveTime.toNanos();
     this.leakDetectionNanos = builder.leakDetectionThreshold.toNanos();
+    this.statementCacheSize = builder.statementCacheSize;
 
     this.exposedDriverProperties =
         Collections.unmodifiableMap(new LinkedHashMap<>(builder.driverProperties));
@@ -293,6 +320,19 @@ public final class VirtualConnectionPool implements DataSource, AutoCloseable {
   /** Configured caller wait timeout in milliseconds. */
   public long connectionTimeoutMillis() {
     return connectionTimeoutMillis;
+  }
+
+  /** Configured per-connection prepared statement cache capacity ({@code 0} when disabled). */
+  public int statementCacheSize() {
+    return statementCacheSize;
+  }
+
+  long statementCacheEpoch() {
+    return statementCacheEpoch.get();
+  }
+
+  void invalidateStatementCaches() {
+    statementCacheEpoch.incrementAndGet();
   }
 
   /** Unmodifiable view of the non-secret driver properties configured on this pool. */
@@ -545,12 +585,20 @@ public final class VirtualConnectionPool implements DataSource, AutoCloseable {
       long sooner = (opened.getAndIncrement() & 15) * (maxLifetimeNanos / 640);
       lifetime = Math.max(1L, maxLifetimeNanos - sooner);
     }
-    return new PooledEntry(connection, now, lifetime);
+    ConnectionStatementCache statementCache =
+        statementCacheSize > 0
+            ? new ConnectionStatementCache(
+                connection, statementCacheSize, statementCacheEpoch.get())
+            : null;
+    return new PooledEntry(connection, now, lifetime, statementCache);
   }
 
   private void retire(PooledEntry pooled) {
     open.decrementAndGet();
     totalRetired.increment();
+    if (pooled.statementCache != null) {
+      pooled.statementCache.closeAll();
+    }
     try {
       pooled.connection.close();
     } catch (SQLException e) {

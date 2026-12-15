@@ -80,4 +80,32 @@ class QueryNameTest {
     assertThat(name("{")).isEqualTo("OTHER");
     assertThat(name("{ ? call x }")).isEqualTo("OTHER");
   }
+
+  @Test
+  void namedQueriesAreCachedAndBoundedByEntriesAndSqlLength() {
+    QueryName.clearCacheForTests();
+    String namedSql = "-- name: FindOrderById :one\nSELECT id FROM orders WHERE id = ?";
+    QueryName first = QueryName.of(namedSql);
+    QueryName second = QueryName.of(namedSql);
+    assertThat(second).as("repeat lookup returns the cached instance").isSameAs(first);
+    assertThat(first.label()).isEqualTo("FindOrderById");
+    assertThat(first.span()).isEqualTo("db FindOrderById");
+    assertThat(QueryName.cacheSize()).isEqualTo(1);
+
+    // SQL longer than CACHE_MAX_SQL_LENGTH is classified accurately without being cached.
+    String longSql =
+        "-- name: HugeQuery :many\nSELECT " + "x".repeat(QueryName.CACHE_MAX_SQL_LENGTH + 10);
+    QueryName longFirst = QueryName.of(longSql);
+    QueryName longSecond = QueryName.of(longSql);
+    assertThat(longFirst.label()).isEqualTo("HugeQuery");
+    assertThat(longSecond).as("oversized SQL is not cached").isNotSameAs(longFirst);
+    assertThat(QueryName.cacheSize()).isEqualTo(1);
+
+    // Cache never exceeds CACHE_MAX_ENTRIES.
+    for (int i = 0; i < QueryName.CACHE_MAX_ENTRIES + 100; i++) {
+      String sql = "-- name: Query_" + i + " :one\nSELECT " + i;
+      assertThat(QueryName.of(sql).label()).isEqualTo("Query_" + i);
+    }
+    assertThat(QueryName.cacheSize()).isEqualTo(QueryName.CACHE_MAX_ENTRIES);
+  }
 }

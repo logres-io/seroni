@@ -1,5 +1,7 @@
 package io.logres.seroni.metrics;
 
+import java.util.function.DoubleSupplier;
+
 /** A gauge family: one value per combination of label values that can go up and down. */
 public interface Gauge {
 
@@ -58,6 +60,17 @@ public interface Gauge {
      */
     default void dec(double delta) {
       inc(-delta);
+    }
+
+    /**
+     * Reads this series's value lazily on export instead of pushing on every event.
+     *
+     * <p>Calling {@link #set} or {@link #inc} afterward reverts to the pushed value.
+     *
+     * @param value read on export; must be quick and must not throw
+     */
+    default void supplier(DoubleSupplier value) {
+      set(value.getAsDouble());
     }
   }
 }

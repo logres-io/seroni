@@ -1,5 +1,7 @@
 package io.logres.seroni.database;
 
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -15,6 +17,11 @@ final class QueryName {
   private static final String PREFIX = "-- name: ";
   private static final int LONGEST_WORD = 16;
   private static final int LONGEST_NAME = 100;
+  static final int CACHE_MAX_ENTRIES = 512;
+  static final int CACHE_MAX_SQL_LENGTH = 2048;
+
+  private static final ConcurrentHashMap<String, QueryName> CACHE = new ConcurrentHashMap<>(64);
+  private static final AtomicInteger CACHE_SIZE = new AtomicInteger();
 
   /** A statement that starts with nothing the framework names. */
   static final QueryName OTHER = new QueryName("OTHER");
@@ -95,7 +102,8 @@ final class QueryName {
   }
 
   /**
-   * Names a statement from its text. A keyword costs no allocation.
+   * Names a statement from its text. Results for SQL up to {@value #CACHE_MAX_SQL_LENGTH}
+   * characters are cached in a bounded map so repeated statements skip re-parsing and allocation.
    *
    * @param sql the statement as written; null (which the driver refuses) is {@link #OTHER}
    * @return its name
@@ -104,6 +112,34 @@ final class QueryName {
     if (sql == null) {
       return OTHER;
     }
+    if (sql.length() <= CACHE_MAX_SQL_LENGTH) {
+      QueryName cached = CACHE.get(sql);
+      if (cached != null) {
+        return cached;
+      }
+      QueryName computed = compute(sql);
+      if (CACHE_SIZE.get() < CACHE_MAX_ENTRIES) {
+        QueryName raced = CACHE.putIfAbsent(sql, computed);
+        if (raced != null) {
+          return raced;
+        }
+        CACHE_SIZE.incrementAndGet();
+      }
+      return computed;
+    }
+    return compute(sql);
+  }
+
+  static int cacheSize() {
+    return CACHE.size();
+  }
+
+  static void clearCacheForTests() {
+    CACHE.clear();
+    CACHE_SIZE.set(0);
+  }
+
+  private static QueryName compute(String sql) {
     int from = skipSpace(sql, 0);
     if (sql.startsWith(PREFIX, from)) {
       int start = from + PREFIX.length();

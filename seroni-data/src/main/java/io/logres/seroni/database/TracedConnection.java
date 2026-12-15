@@ -34,7 +34,6 @@ import org.jspecify.annotations.Nullable;
  *   <li>{@code commit}, {@code rollback}, {@code setSavepoint} and {@code releaseSavepoint} are
  *       timed and traced as the statements they send ({@code db COMMIT}, {@code db ROLLBACK},
  *       {@code db SAVEPOINT}, {@code db RELEASE});
- *   <li>{@code close} reads the pool's gauges after the connection went back;
  *   <li>{@code unwrap} and {@code isWrapperFor} follow the JDBC rule: asked for an interface this
  *       object implements they answer for it, and for anything else they ask the pool's connection,
  *       so {@code unwrap(PGConnection.class)} still reaches the driver.
@@ -240,11 +239,7 @@ final class TracedConnection implements Connection {
 
   @Override
   public void close() throws SQLException {
-    try {
-      delegate.close();
-    } finally {
-      tracer.observe();
-    }
+    delegate.close();
   }
 
   @Override

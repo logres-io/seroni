@@ -65,6 +65,41 @@ class MetricsTest {
   }
 
   @Test
+  void labeledGaugeSeriesCanSupplyValuesLazilyOnExport() {
+    AtomicLong idle = new AtomicLong(3);
+    AtomicLong inUse = new AtomicLong(1);
+    Gauge g = metrics.gauge("app_pool_conns", "Pool connections.", "pool", "state");
+    g.labels("main", "idle").supplier(idle::get);
+    g.labels("main", "in_use").supplier(inUse::get);
+    g.labels("main", "max").set(10);
+    g.labels("main", "broken").supplier(() -> { throw new IllegalStateException("boom"); });
+
+    assertThat(family(metrics, "app_pool_conns").samples())
+        .extracting(s -> s.labelValues().get(1) + "=" + s.value())
+        .containsExactly("idle=3.0", "in_use=1.0", "max=10.0");
+
+    idle.set(2);
+    inUse.set(2);
+    assertThat(family(metrics, "app_pool_conns").samples())
+        .extracting(s -> s.labelValues().get(1) + "=" + s.value())
+        .containsExactly("idle=2.0", "in_use=2.0", "max=10.0");
+
+    // Calling set reverts the series back to a pushed value.
+    g.labels("main", "idle").set(99);
+    idle.set(0);
+    assertThat(family(metrics, "app_pool_conns").samples())
+        .extracting(s -> s.labelValues().get(1) + "=" + s.value())
+        .containsExactly("idle=99.0", "in_use=2.0", "max=10.0");
+
+    // No-op driver accepts suppliers without evaluating them.
+    Metrics noop = Metrics.noop();
+    noop.gauge("app_pool_conns", "Pool connections.", "state")
+        .labels("idle")
+        .supplier(() -> { throw new AssertionError("must not be called"); });
+    assertThat(noop.snapshot().families()).isEmpty();
+  }
+
+  @Test
   void timersFillCumulativeBucketsSumAndCount() throws Exception {
     Timer t = metrics.timer("app_job_seconds", "Job time.", List.of(0.1, 1.0), "job");
     Timer.Series s = t.labels("export");

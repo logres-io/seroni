@@ -7,6 +7,7 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
@@ -56,6 +57,11 @@ final class InMemoryMetrics implements Metrics {
 
         @Override
         public void inc(double delta) {}
+
+        @Override
+        public void supplier(DoubleSupplier value) {
+          Objects.requireNonNull(value, "value");
+        }
       };
 
   private final boolean recording;
@@ -112,7 +118,13 @@ final class InMemoryMetrics implements Metrics {
   public Gauge gauge(String name, String help, String... labelNames) {
     checkGaugeName(name);
     Family<GaugeCell> f =
-        register(name, help, MetricsSnapshot.Type.GAUGE, labelNames, List.of(), GaugeCell::new);
+        register(
+            name,
+            help,
+            MetricsSnapshot.Type.GAUGE,
+            labelNames,
+            List.of(),
+            () -> new GaugeCell(name));
     return new Gauge() {
       @Override
       public Series labels(String... values) {
@@ -132,7 +144,13 @@ final class InMemoryMetrics implements Metrics {
     checkGaugeName(name);
     checkHelp(name, help);
     Family<GaugeCell> f =
-        new Family<>(name, help, MetricsSnapshot.Type.GAUGE, List.of(), List.of(), GaugeCell::new);
+        new Family<>(
+            name,
+            help,
+            MetricsSnapshot.Type.GAUGE,
+            List.of(),
+            List.of(),
+            () -> new GaugeCell(name));
     f.callback = value;
     if (families.putIfAbsent(name, f) != null) {
       throw new IllegalArgumentException(
@@ -299,7 +317,7 @@ final class InMemoryMetrics implements Metrics {
 
   /** Something that can describe its current value as a sample. */
   private interface Cell {
-    MetricsSnapshot.Sample sample(List<String> labelValues);
+    MetricsSnapshot.@Nullable Sample sample(List<String> labelValues);
   }
 
   private final class Family<S> {
@@ -425,7 +443,10 @@ final class InMemoryMetrics implements Metrics {
         }
       }
       for (Map.Entry<List<String>, S> e : series.entrySet()) {
-        samples.add(((Cell) e.getValue()).sample(e.getKey()));
+        MetricsSnapshot.Sample sample = ((Cell) e.getValue()).sample(e.getKey());
+        if (sample != null) {
+          samples.add(sample);
+        }
       }
       samples.sort(InMemoryMetrics::compareLabels);
       return new MetricsSnapshot.Family(name, help, type, labelNames, buckets, samples);
@@ -466,20 +487,48 @@ final class InMemoryMetrics implements Metrics {
   }
 
   private static final class GaugeCell implements Gauge.Series, Cell {
+    private final String metricName;
     private final AtomicLong bits = new AtomicLong(Double.doubleToLongBits(0));
+    private final AtomicBoolean supplierWarned = new AtomicBoolean();
+    private volatile @Nullable DoubleSupplier supplier;
+
+    GaugeCell(String metricName) {
+      this.metricName = metricName;
+    }
 
     @Override
     public void set(double value) {
+      supplier = null;
       bits.set(Double.doubleToLongBits(value));
     }
 
     @Override
     public void inc(double delta) {
+      supplier = null;
       bits.updateAndGet(b -> Double.doubleToLongBits(Double.longBitsToDouble(b) + delta));
     }
 
     @Override
-    public MetricsSnapshot.Sample sample(List<String> labelValues) {
+    public void supplier(DoubleSupplier value) {
+      this.supplier = Objects.requireNonNull(value, "value");
+    }
+
+    @Override
+    public MetricsSnapshot.@Nullable Sample sample(List<String> labelValues) {
+      DoubleSupplier s = supplier;
+      if (s != null) {
+        try {
+          return new MetricsSnapshot.Sample(labelValues, s.getAsDouble(), List.of(), 0);
+        } catch (RuntimeException e) {
+          if (supplierWarned.compareAndSet(false, true)) {
+            LOG.warn(
+                "gauge supplier for {} threw {}; series is left out",
+                metricName,
+                e.getClass().getSimpleName());
+          }
+          return null;
+        }
+      }
       return new MetricsSnapshot.Sample(
           labelValues, Double.longBitsToDouble(bits.get()), List.of(), 0);
     }

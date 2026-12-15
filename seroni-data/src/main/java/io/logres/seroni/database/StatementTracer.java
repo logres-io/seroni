@@ -47,14 +47,10 @@ final class StatementTracer {
   private final String database;
   private final MonotonicClock clock;
   private final boolean spans;
-  private final @Nullable VirtualConnectionPool pool;
 
   private final Timer durations; // {database, query}
   private final Counter failures; // {database, query}
   private final Timer.Series waits; // {database}
-  private final Gauge.Series idle; // {database, state}
-  private final Gauge.Series inUse;
-  private final Gauge.Series max;
 
   private final Map<String, Timer.Series> remembered = new ConcurrentHashMap<>();
 
@@ -81,7 +77,6 @@ final class StatementTracer {
     this.database = database;
     this.clock = clock;
     this.spans = spans;
-    this.pool = pool;
     this.durations =
         metrics.timer(
             DURATION,
@@ -97,9 +92,14 @@ final class StatementTracer {
     Gauge connections =
         metrics.gauge(
             CONNECTIONS, "Connections of the pool by state: idle, in_use, max.", "database", "state");
-    this.idle = connections.labels(database, "idle");
-    this.inUse = connections.labels(database, "in_use");
-    this.max = connections.labels(database, "max");
+    Gauge.Series idle = connections.labels(database, "idle");
+    Gauge.Series inUse = connections.labels(database, "in_use");
+    Gauge.Series max = connections.labels(database, "max");
+    if (pool != null) {
+      idle.supplier(pool::idleCount);
+      inUse.supplier(pool::activeCount);
+      max.set(pool.maxPoolSize());
+    }
     this.waits =
         metrics
             .timer(WAIT, "Time a caller waited for a connection from the pool.", "database")
@@ -285,24 +285,11 @@ final class StatementTracer {
   }
 
   /**
-   * Records how long a caller waited for a connection, whether or not it got one, and reads the
-   * pool.
+   * Records how long a caller waited for a connection, whether or not it got one.
    *
    * @param start the reading of {@link #now} when the wait started
    */
   void waited(long start) {
     waits.recordNanos(clock.nanos() - start);
-    observe();
-  }
-
-  /** Reads the pool's connections by state in O(1): after a connection was taken and after one went back. */
-  void observe() {
-    VirtualConnectionPool live = pool;
-    if (live == null) {
-      return;
-    }
-    idle.set(live.idleCount());
-    inUse.set(live.activeCount());
-    max.set(live.maxPoolSize());
   }
 }
