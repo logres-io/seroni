@@ -58,12 +58,17 @@ final class AuthRoutes {
 
   Response login(Request request) {
     String landing = landing(request.query("returnTo"));
+    String prompt = Cookies.sanitizePrompt(request.query("prompt"));
+    String loginHint = Cookies.sanitizeLoginHint(request.query("login_hint"));
+    if (loginHint == null && !"select_account".equals(prompt)) {
+      loginHint = Cookies.decodeLoginHint(Cookies.read(request, cookies.loginHintName()));
+    }
     SessionManager.LoginData login =
         new SessionManager.LoginData(
             SessionHandles.random(32), SessionHandles.random(32), SessionHandles.random(32), landing, clock.instant());
     String url;
     try {
-      url = rp.authorizeUrl(login);
+      url = rp.authorizeUrl(login, loginHint, prompt);
     } catch (PlatformUnavailableException e) {
       LOG.warn("sign-in could not start: {} (correlation id {})", e.getMessage(), request.correlationId());
       // a browser navigation gets the application's failure answer (contract 4.1.1); an API call keeps the envelope
@@ -149,9 +154,17 @@ final class AuthRoutes {
     }
     long maxAge = manager.absoluteTimeout().toSeconds();
     LOG.info("signed in principal {} (correlation id {})", ok.principal().id(), request.correlationId());
-    return noStore(Response.redirect(login.returnTo()))
-        .addHeader("Set-Cookie", cookies.set(cookies.sessionName(), session, maxAge))
-        .addHeader("Set-Cookie", cookies.clear(bindingName));
+    Response response =
+        noStore(Response.redirect(login.returnTo()))
+            .addHeader("Set-Cookie", cookies.set(cookies.sessionName(), session, maxAge))
+            .addHeader("Set-Cookie", cookies.clear(bindingName));
+    String hint = Cookies.sanitizeLoginHint(ok.principal().email());
+    if (hint != null) {
+      response = response.addHeader(
+          "Set-Cookie",
+          cookies.set(cookies.loginHintName(), Cookies.encodeLoginHint(hint), Cookies.LOGIN_HINT_MAX_AGE_SECONDS));
+    }
+    return response;
   }
 
   private Response fail(
@@ -200,7 +213,10 @@ final class AuthRoutes {
     Outcome.Ok<AuthLogout> out = noStore(Outcome.ok(new AuthLogout(true, rp.endSessionUrl(postLogoutRedirectUri))));
     // the clearing cookie goes only to a request that carried a session cookie and passed the CSRF
     // check (security review F2): a cross-site POST cannot make the browser drop a session
-    return handle == null ? out : out.header("Set-Cookie", cookies.clear(cookies.sessionName()));
+    return handle == null
+        ? out
+        : out.header("Set-Cookie", cookies.clear(cookies.sessionName()))
+            .header("Set-Cookie", cookies.clear(cookies.loginHintName()));
   }
 
   private static <R> Outcome.Ok<R> noStore(Outcome.Ok<R> outcome) {

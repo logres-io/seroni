@@ -86,6 +86,12 @@ final class RelyingParty {
   }
 
   String authorizeUrl(SessionManager.LoginData login) throws PlatformUnavailableException {
+    return authorizeUrl(login, null, null);
+  }
+
+  String authorizeUrl(
+      SessionManager.LoginData login, @Nullable String loginHint, @Nullable String prompt)
+      throws PlatformUnavailableException {
     Map<String, String> params = new LinkedHashMap<>();
     params.put("response_type", "code");
     params.put("client_id", clientId);
@@ -97,6 +103,12 @@ final class RelyingParty {
     params.put("code_challenge_method", "S256");
     if (theme != null) {
       params.put("client", theme);
+    }
+    if (loginHint != null && !loginHint.isEmpty()) {
+      params.put("login_hint", loginHint);
+    }
+    if (prompt != null && !prompt.isEmpty()) {
+      params.put("prompt", prompt);
     }
     return withQuery(platform.discovery().authorizationEndpoint().toString(), params);
   }

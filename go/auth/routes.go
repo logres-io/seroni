@@ -45,11 +45,18 @@ func (rt *routes) login(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		requested = "" // a bad returnTo must not break signing in
 	}
+	rawPrompt, _, _ := httpfw.QueryValue(r, "prompt")
+	prompt := sanitizePrompt(rawPrompt)
+	rawHint, _, _ := httpfw.QueryValue(r, "login_hint")
+	loginHint := sanitizeLoginHint(rawHint)
+	if loginHint == "" && prompt != "select_account" {
+		loginHint = decodeLoginHint(readCookie(r, rt.cookies.loginHintName()))
+	}
 	login := loginData{
 		state: random(32), nonce: random(32), codeVerifier: random(32),
 		returnTo: rt.landing(requested), createdAt: rt.clock.Now(),
 	}
-	target, err := rt.rp.authorizeURL(r.Context(), login)
+	target, err := rt.rp.authorizeURLWith(r.Context(), login, loginHint, prompt)
 	if err != nil {
 		if !errors.Is(err, ErrPlatformUnavailable) {
 			return err
@@ -134,6 +141,9 @@ func (rt *routes) callback(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Add("Set-Cookie", rt.cookies.set(rt.cookies.sessionName(), session, int64(rt.manager.absolute/time.Second)))
 	w.Header().Add("Set-Cookie", rt.cookies.clear(binding))
+	if hint := sanitizeLoginHint(v.principal.Email); hint != "" {
+		w.Header().Add("Set-Cookie", rt.cookies.set(rt.cookies.loginHintName(), encodeLoginHint(hint), int64(loginHintLifetime/time.Second)))
+	}
 	httpfw.Redirect(w, login.returnTo)
 	return nil
 }
@@ -205,6 +215,7 @@ func (rt *routes) logout(_ context.Context, _ fw.Context, in httpfw.In[httpfw.No
 		// cleared only when this request carried the cookie and passed the CSRF check: a forged
 		// cross-site POST (which carries no cookie) must not log anyone out
 		in.ResponseHeader.Add("Set-Cookie", rt.cookies.clear(rt.cookies.sessionName()))
+		in.ResponseHeader.Add("Set-Cookie", rt.cookies.clear(rt.cookies.loginHintName()))
 	}
 	in.ResponseHeader.Set("Cache-Control", "no-store")
 	out := sessionapi.AuthLogout{LoggedOut: true}

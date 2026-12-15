@@ -130,7 +130,10 @@ export class OidcClient {
     return ok(doc);
   }
 
-  async createAuthorizationRequest(returnTo?: string | null): Promise<
+  async createAuthorizationRequest(
+    returnTo?: string | null,
+    opts?: { readonly loginHint?: string; readonly prompt?: "select_account" | "login" },
+  ): Promise<
     Result<{ readonly url: string; readonly binding: LoginBinding }, string>
   > {
     const discRes = await this.discover();
@@ -150,6 +153,12 @@ export class OidcClient {
     authUrl.searchParams.set("nonce", nonce);
     authUrl.searchParams.set("code_challenge", pkce.challenge);
     authUrl.searchParams.set("code_challenge_method", pkce.method);
+    if (opts?.loginHint) {
+      authUrl.searchParams.set("login_hint", opts.loginHint);
+    }
+    if (opts?.prompt) {
+      authUrl.searchParams.set("prompt", opts.prompt);
+    }
 
     const binding: LoginBinding = {
       state,

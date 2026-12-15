@@ -55,6 +55,11 @@ type loginData struct {
 
 // authorizeURL is the redirect that starts a login.
 func (rp *relyingParty) authorizeURL(ctx context.Context, login loginData) (string, error) {
+	return rp.authorizeURLWith(ctx, login, "", "")
+}
+
+// authorizeURLWith is authorizeURL carrying optional OIDC login_hint and prompt parameters.
+func (rp *relyingParty) authorizeURLWith(ctx context.Context, login loginData, loginHint, prompt string) (string, error) {
 	d, err := rp.platform.discoveryDoc(ctx)
 	if err != nil {
 		return "", err
@@ -71,6 +76,12 @@ func (rp *relyingParty) authorizeURL(ctx context.Context, login loginData) (stri
 	}
 	if rp.theme != "" {
 		params = append(params, [2]string{"client", rp.theme})
+	}
+	if loginHint != "" {
+		params = append(params, [2]string{"login_hint", loginHint})
+	}
+	if prompt != "" {
+		params = append(params, [2]string{"prompt", prompt})
 	}
 	return withQuery(d.authorizationEndpoint, params), nil
 }

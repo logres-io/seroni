@@ -2,11 +2,15 @@ package auth
 
 import (
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 )
+
+const loginHintLifetime = 30 * 24 * time.Hour
 
 // cookieNames builds the session and login-binding cookies (contract section 5.3): names,
 // attributes and reading. Over https the names carry the __Host- prefix and Secure is sent; over
@@ -18,6 +22,13 @@ func (c cookieNames) sessionName() string {
 		return "__Host-fw_session"
 	}
 	return "fw_session"
+}
+
+func (c cookieNames) loginHintName() string {
+	if c.secure {
+		return "__Host-fw_login_hint"
+	}
+	return "fw_login_hint"
 }
 
 // loginName is the binding cookie of one login: the first 16 hex characters of SHA-256 of the
@@ -70,4 +81,45 @@ func unquote(v string) string {
 		return v[1 : len(v)-1]
 	}
 	return v
+}
+
+func sanitizeLoginHint(raw string) string {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	if s == "" || len(s) > 320 {
+		return ""
+	}
+	for i := range len(s) {
+		if s[i] <= 0x20 || s[i] == 0x7f {
+			return ""
+		}
+	}
+	at := strings.IndexByte(s, '@')
+	if at <= 0 || at >= len(s)-1 || strings.IndexByte(s[at+1:], '@') >= 0 {
+		return ""
+	}
+	return s
+}
+
+func sanitizePrompt(raw string) string {
+	switch strings.TrimSpace(raw) {
+	case "select_account", "login":
+		return strings.TrimSpace(raw)
+	default:
+		return ""
+	}
+}
+
+func encodeLoginHint(email string) string {
+	return base64.RawURLEncoding.EncodeToString([]byte(email))
+}
+
+func decodeLoginHint(raw string) string {
+	if raw == "" || len(raw) > 512 {
+		return ""
+	}
+	b, err := base64.RawURLEncoding.DecodeString(raw)
+	if err != nil {
+		return ""
+	}
+	return sanitizeLoginHint(string(b))
 }

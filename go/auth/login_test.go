@@ -366,3 +366,50 @@ func TestCallbackClearsTheBindingEvenWhenTheStoreFails(t *testing.T) {
 		}
 	}
 }
+
+func TestLoginHintRememberedAcrossExpiryAndClearedOnLogout(t *testing.T) {
+	a := mustStart(t, config{})
+	b := a.browser()
+	cb := b.signIn("/orders?tab=open")
+	if cb.status != 302 || cb.header.Get("Location") != "/orders?tab=open" {
+		t.Fatalf("callback = %d %s", cb.status, cb.header.Get("Location"))
+	}
+	if b.jar["__Host-fw_login_hint"] == "" {
+		t.Fatalf("expected __Host-fw_login_hint cookie after callback, jar=%v", b.jar)
+	}
+
+	// Simulate session expiry (session cookie gone, login_hint cookie remains).
+	delete(b.jar, "__Host-fw_session")
+	reLogin := b.get("/auth/login?returnTo=%2Forders%3Ftab%3Dopen")
+	if reLogin.status != 302 {
+		t.Fatalf("status = %d", reLogin.status)
+	}
+	q := query(t, reLogin.header.Get("Location"))
+	if q["login_hint"] != "ada@example.test" {
+		t.Fatalf("login_hint = %q, want ada@example.test", q["login_hint"])
+	}
+	if q["prompt"] != "" {
+		t.Fatalf("normal expiry must not send prompt, got %q", q["prompt"])
+	}
+
+	// Explicit prompt=select_account forwards prompt and omits the stored login_hint.
+	sw := b.get("/auth/login?prompt=select_account&returnTo=%2Forders")
+	sq := query(t, sw.header.Get("Location"))
+	if sq["prompt"] != "select_account" || sq["login_hint"] != "" {
+		t.Fatalf("switch-account authorize params = %v", sq)
+	}
+
+	// Sign back in and explicitly log out: login_hint cookie must be cleared.
+	b.signIn("/")
+	out := b.post("/auth/logout", "", "Sec-Fetch-Site", "same-origin")
+	if out.status != 200 {
+		t.Fatalf("logout status = %d", out.status)
+	}
+	if b.jar["__Host-fw_login_hint"] != "" {
+		t.Fatalf("expected logout to clear __Host-fw_login_hint, jar=%v", b.jar)
+	}
+	afterLogout := b.get("/auth/login")
+	if aq := query(t, afterLogout.header.Get("Location")); aq["login_hint"] != "" {
+		t.Fatalf("after logout login_hint must be empty, got %q", aq["login_hint"])
+	}
+}

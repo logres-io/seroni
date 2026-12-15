@@ -2,8 +2,10 @@ package io.logres.seroni.auth;
 
 import io.logres.seroni.http.Request;
 import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 import org.jspecify.annotations.Nullable;
 
@@ -12,6 +14,8 @@ import org.jspecify.annotations.Nullable;
  * name sent twice is treated as absent, so a sibling host cannot shadow ours with a second value.
  */
 final class Cookies {
+
+  static final long LOGIN_HINT_MAX_AGE_SECONDS = 30L * 24 * 3600;
 
   private final boolean secure;
 
@@ -25,6 +29,10 @@ final class Cookies {
 
   String sessionName() {
     return secure ? "__Host-fw_session" : "fw_session";
+  }
+
+  String loginHintName() {
+    return secure ? "__Host-fw_login_hint" : "fw_login_hint";
   }
 
   String loginName(String state) {
@@ -71,5 +79,50 @@ final class Cookies {
       return null;
     }
     return found;
+  }
+
+  static @Nullable String sanitizeLoginHint(@Nullable String raw) {
+    if (raw == null) {
+      return null;
+    }
+    String s = raw.trim().toLowerCase(Locale.ROOT);
+    if (s.isEmpty() || s.length() > 320) {
+      return null;
+    }
+    for (int i = 0; i < s.length(); i++) {
+      char c = s.charAt(i);
+      if (c <= 0x20 || c == 0x7f) {
+        return null;
+      }
+    }
+    int at = s.indexOf('@');
+    if (at <= 0 || at >= s.length() - 1 || s.indexOf('@', at + 1) >= 0) {
+      return null;
+    }
+    return s;
+  }
+
+  static @Nullable String sanitizePrompt(@Nullable String raw) {
+    if (raw == null) {
+      return null;
+    }
+    String s = raw.trim();
+    return ("select_account".equals(s) || "login".equals(s)) ? s : null;
+  }
+
+  static String encodeLoginHint(String email) {
+    return Base64.getUrlEncoder().withoutPadding().encodeToString(email.getBytes(StandardCharsets.UTF_8));
+  }
+
+  static @Nullable String decodeLoginHint(@Nullable String raw) {
+    if (raw == null || raw.isEmpty() || raw.length() > 512) {
+      return null;
+    }
+    try {
+      byte[] bytes = Base64.getUrlDecoder().decode(raw);
+      return sanitizeLoginHint(new String(bytes, StandardCharsets.UTF_8));
+    } catch (IllegalArgumentException e) {
+      return null;
+    }
   }
 }

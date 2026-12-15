@@ -311,4 +311,32 @@ class LoginFlowTest {
     assertThat(r.header("Location")).isEqualTo("/signed-out?error=LOGIN_REFUSED");
     assertThat(b.jar).isEmpty();
   }
+
+  @Test
+  void loginHintIsRememberedAcrossExpiryAndClearedOnLogout() {
+    Browser b = t.browser();
+    TestResponse cb = b.signIn("/orders?tab=open");
+    assertThat(cb.status()).isEqualTo(302);
+    assertThat(cb.header("Location")).isEqualTo("/orders?tab=open");
+    assertThat(b.jar).containsKey("__Host-fw_login_hint");
+
+    // Simulate session expiry: session cookie gone, login_hint cookie stays.
+    b.jar.remove("__Host-fw_session");
+    TestResponse reLogin = b.get("/auth/login?returnTo=%2Forders%3Ftab%3Dopen");
+    Map<String, String> q = query(reLogin.header("Location"));
+    assertThat(q).containsEntry("login_hint", "ada@example.test").doesNotContainKey("prompt");
+
+    // Explicit prompt=select_account forwards prompt and omits stored login_hint.
+    TestResponse sw = b.get("/auth/login?prompt=select_account&returnTo=%2Forders");
+    Map<String, String> sq = query(sw.header("Location"));
+    assertThat(sq).containsEntry("prompt", "select_account").doesNotContainKey("login_hint");
+
+    // Explicit logout clears the login_hint cookie too.
+    b.signIn("/");
+    TestResponse out = b.post("/auth/logout", "", "Sec-Fetch-Site", "same-origin");
+    assertThat(out.status()).isEqualTo(200);
+    assertThat(b.jar).doesNotContainKey("__Host-fw_login_hint");
+    TestResponse after = b.get("/auth/login");
+    assertThat(query(after.header("Location"))).doesNotContainKey("login_hint");
+  }
 }

@@ -43,8 +43,42 @@ use crate::store::{RecordKind, SessionStore};
 use crate::tokens::{PlatformTokens, TokenResult};
 
 const LOGIN_LIFETIME_SECS: i64 = 10 * 60;
+const LOGIN_HINT_LIFETIME_SECS: i64 = 30 * 24 * 60 * 60;
 const DEFAULT_ABSOLUTE_SECS: i64 = 8 * 60 * 60;
 const DEFAULT_IDLE_SECS: i64 = 60 * 60;
+
+fn sanitize_login_hint(raw: &str) -> Option<String> {
+    let s = raw.trim().to_ascii_lowercase();
+    if s.is_empty() || s.len() > 320 || s.bytes().any(|b| b <= 0x20 || b == 0x7f) {
+        return None;
+    }
+    let at = s.find('@')?;
+    if at == 0 || at >= s.len() - 1 || s[at + 1..].contains('@') {
+        return None;
+    }
+    Some(s)
+}
+
+fn sanitize_prompt(raw: &str) -> Option<&'static str> {
+    match raw.trim() {
+        "select_account" => Some("select_account"),
+        "login" => Some("login"),
+        _ => None,
+    }
+}
+
+fn encode_login_hint(email: &str) -> String {
+    URL_SAFE_NO_PAD.encode(email.as_bytes())
+}
+
+fn decode_login_hint(raw: &str) -> Option<String> {
+    if raw.is_empty() || raw.len() > 512 {
+        return None;
+    }
+    let bytes = URL_SAFE_NO_PAD.decode(raw).ok()?;
+    let s = std::str::from_utf8(&bytes).ok()?;
+    sanitize_login_hint(s)
+}
 
 fn state_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
@@ -358,6 +392,14 @@ impl AuthService {
         }
     }
 
+    fn login_hint_cookie_name(&self) -> &'static str {
+        if self.cfg.secure_cookies {
+            "__Host-fw_login_hint"
+        } else {
+            "fw_login_hint"
+        }
+    }
+
     fn login_cookie_name(&self, state: &str) -> String {
         let prefix = state.get(..8).unwrap_or(state);
         if self.cfg.secure_cookies {
@@ -429,6 +471,21 @@ impl AuthService {
             return limited;
         }
         let requested = query_param(req.query.as_deref(), "returnTo").unwrap_or_default();
+        let prompt = query_param(req.query.as_deref(), "prompt")
+            .as_deref()
+            .and_then(sanitize_prompt);
+        let explicit_hint = query_param(req.query.as_deref(), "login_hint")
+            .as_deref()
+            .and_then(sanitize_login_hint);
+        let login_hint = explicit_hint.or_else(|| {
+            if prompt == Some("select_account") {
+                None
+            } else {
+                read_cookie(&req.headers, self.login_hint_cookie_name())
+                    .as_deref()
+                    .and_then(decode_login_hint)
+            }
+        });
         let state = random_token(32);
         let nonce = random_token(32);
         let code_verifier = random_token(32);
@@ -469,16 +526,22 @@ impl AuthService {
         };
 
         let callback_uri = format!("{}/auth/callback", self.cfg.public_base_url);
-        let query: String = form_urlencoded::Serializer::new(String::new())
-            .append_pair("response_type", "code")
+        let mut ser = form_urlencoded::Serializer::new(String::new());
+        ser.append_pair("response_type", "code")
             .append_pair("client_id", &self.cfg.client_id)
             .append_pair("redirect_uri", &callback_uri)
             .append_pair("scope", "openid profile email")
             .append_pair("state", &state)
             .append_pair("nonce", &nonce)
             .append_pair("code_challenge", &code_challenge)
-            .append_pair("code_challenge_method", "S256")
-            .finish();
+            .append_pair("code_challenge_method", "S256");
+        if let Some(hint) = login_hint.as_deref() {
+            ser.append_pair("login_hint", hint);
+        }
+        if let Some(p) = prompt {
+            ser.append_pair("prompt", p);
+        }
+        let query: String = ser.finish();
         let sep = if discovery.authorization_endpoint.contains('?') {
             '&'
         } else {
@@ -776,12 +839,23 @@ impl AuthService {
         }
         resp.headers_mut()
             .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        let hint_email = sanitize_login_hint(&sess_record.principal.email);
         let sess_cookie =
             self.format_set_cookie(self.session_cookie_name(), &sess_handle, abs.as_secs());
         if let Ok(val) = HeaderValue::from_str(&sess_cookie) {
             resp.headers_mut().append(header::SET_COOKIE, val);
         }
         self.append_clear(&mut resp, &binding);
+        if let Some(hint) = hint_email {
+            let hint_cookie = self.format_set_cookie(
+                self.login_hint_cookie_name(),
+                &encode_login_hint(&hint),
+                LOGIN_HINT_LIFETIME_SECS,
+            );
+            if let Ok(val) = HeaderValue::from_str(&hint_cookie) {
+                resp.headers_mut().append(header::SET_COOKIE, val);
+            }
+        }
         resp
     }
 
@@ -973,6 +1047,7 @@ impl AuthService {
             .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
         if clear_session {
             self.append_clear(&mut resp, self.session_cookie_name());
+            self.append_clear(&mut resp, self.login_hint_cookie_name());
         }
         resp
     }

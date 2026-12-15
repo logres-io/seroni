@@ -82,7 +82,8 @@ class AuthOverHttpTest {
         assertThat(back.statusCode()).isEqualTo(302);
         HttpResponse<String> callback = get(browser, back.headers().firstValue("Location").orElseThrow());
         assertThat(callback.statusCode()).as(callback.body()).isEqualTo(302);
-        assertThat(callback.headers().allValues("Set-Cookie")).hasSize(2);
+        assertThat(callback.headers().allValues("Set-Cookie")).hasSize(3);
+        assertThat(callback.headers().allValues("Set-Cookie")).anyMatch(c -> c.startsWith("fw_login_hint="));
         assertThat(callback.headers().firstValue("Location")).contains("/page");
 
         assertThat(get(browser, origin + "/page", "Accept", "text/html").statusCode()).isEqualTo(200);
