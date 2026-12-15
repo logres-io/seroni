@@ -29,6 +29,7 @@ export function bunServer(serverOpts?: BunServerOptions): ServerAdapter {
         const server = Bun.serve({
           hostname: host,
           port,
+          ...(opts.reusePort !== undefined ? { reusePort: opts.reusePort } : {}),
           maxRequestBodySize: maxBodyBytes,
           idleTimeout,
           fetch: async (req, srv) => {

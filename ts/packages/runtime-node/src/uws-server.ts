@@ -23,12 +23,14 @@ interface UwsResponse {
 interface UwsApp {
   any(pattern: string, handler: (res: UwsResponse, req: UwsRequest) => void): UwsApp;
   listen(host: string, port: number, cb: (token: unknown) => void): UwsApp;
+  listen(host: string, port: number, options: number, cb: (token: unknown) => void): UwsApp;
 }
 
 interface UwsModule {
   App(): UwsApp;
   us_listen_socket_close(token: unknown): void;
   us_socket_local_port(token: unknown): number;
+  readonly LIBUS_LISTEN_EXCLUSIVE_PORT?: number;
 }
 
 const UTF8_DECODER = new TextDecoder();
@@ -213,7 +215,7 @@ export function uwsServer(): ServerAdapter {
           }
         });
 
-        app.listen(host, port, (listenToken) => {
+        const onListen = (listenToken: unknown): void => {
           if (!listenToken) {
             resolve(
               err(startupError([`uWebSockets.js failed to bind ${host}:${port}`])),
@@ -247,7 +249,16 @@ export function uwsServer(): ServerAdapter {
               },
             }),
           );
-        });
+        };
+
+        if (opts.reusePort === true) {
+          // LIBUS_LISTEN_DEFAULT (0) enables SO_REUSEPORT on non-zero ports in uSockets.
+          app.listen(host, port, 0, onListen);
+        } else if (opts.reusePort === false) {
+          app.listen(host, port, uws.LIBUS_LISTEN_EXCLUSIVE_PORT ?? 1, onListen);
+        } else {
+          app.listen(host, port, onListen);
+        }
       });
     },
   };

@@ -1,5 +1,6 @@
+import cluster from "node:cluster";
 import http from "node:http";
-import type { AddressInfo } from "node:net";
+import type { AddressInfo, ListenOptions as NetListenOptions } from "node:net";
 import { err, ok, serviceError, startupError, type Result, type StartupError } from "@seroni/core";
 import { problem, type AppHandler, type ListenOptions, type ListeningServer, type ServerAdapter } from "@seroni/http";
 
@@ -140,7 +141,19 @@ export function nodeServer(): ServerAdapter {
           resolve(err(startupError([`node:http failed to bind ${host}:${port}: ${e.message}`])));
         });
 
-        server.listen(port, host, () => {
+        const listenOpts: NetListenOptions = { port, host };
+        // Inside a node:cluster worker, Node shares the listening socket via cluster IPC
+        // (and combining reusePort with cluster or macOS libuv throws ENOTSUP/EINVAL).
+        // Outside node:cluster on Linux/FreeBSD, pass reusePort directly to libuv.
+        if (
+          opts.reusePort === true &&
+          !cluster.isWorker &&
+          (process.platform === "linux" || process.platform === "freebsd")
+        ) {
+          listenOpts.reusePort = true;
+        }
+
+        server.listen(listenOpts, () => {
           const addr = server.address() as AddressInfo;
           resolve(
             ok({

@@ -36,6 +36,11 @@ export interface ListenOptions {
   readonly port?: number;
   readonly maxBodyBytes?: number;
   readonly requestTimeoutMs?: number;
+  /**
+   * Allow multiple worker processes to bind the same TCP port (`SO_REUSEPORT`).
+   * Used by multi-worker HTTP clusters (`runCluster` / `serveCluster`).
+   */
+  readonly reusePort?: boolean;
 }
 
 export interface ListeningServer {
