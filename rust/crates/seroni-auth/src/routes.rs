@@ -76,7 +76,7 @@ fn decode_login_hint(raw: &str) -> Option<String> {
         return None;
     }
     let bytes = URL_SAFE_NO_PAD.decode(raw).ok()?;
-    let s = std::str::from_utf8(&bytes).ok()?;
+    let s = str::from_utf8(&bytes).ok()?;
     sanitize_login_hint(s)
 }
 
