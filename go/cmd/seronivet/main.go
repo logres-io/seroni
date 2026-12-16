@@ -16,11 +16,14 @@
 //   - gorecover: application goroutines (go / errgroup.Group.Go) install defer recover().
 //   - workflowdet: workflow state handlers use s.Now() instead of time.Now() and avoid global math/rand.
 //   - versioncheck: Repository Update and Delete methods honor their usecase.VersionCheck parameter.
+//   - auditdata: use-case commands implement AuditData exhaustively (or embed usecase.NoAuditData)
+//     and never audit sensitive fields.
 package main
 
 import (
 	"golang.org/x/tools/go/analysis/unitchecker"
 
+	"seroni.logres.io/go/cmd/seronivet/auditdata"
 	"seroni.logres.io/go/cmd/seronivet/gorecover"
 	"seroni.logres.io/go/cmd/seronivet/logctx"
 	"seroni.logres.io/go/cmd/seronivet/mustliteral"
@@ -41,5 +44,6 @@ func main() {
 		gorecover.Analyzer,
 		workflowdet.Analyzer,
 		versioncheck.Analyzer,
+		auditdata.Analyzer,
 	)
 }

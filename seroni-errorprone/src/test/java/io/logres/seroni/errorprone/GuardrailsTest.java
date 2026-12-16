@@ -185,4 +185,116 @@ class GuardrailsTest {
             """)
         .doTest();
   }
+
+  @Test
+  void auditDataCheckEnforcesFieldClassificationNoAuditDataAndSecretOmission() {
+    CompilationTestHelper.newInstance(AuditDataCheck.class, getClass())
+        .addSourceLines(
+            "io/logres/seroni/config/Secret.java",
+            """
+            package io.logres.seroni.config;
+            public final class Secret { public String reveal() { return "x"; } }
+            """)
+        .addSourceLines(
+            "io/logres/seroni/usecase/AuditData.java",
+            """
+            package io.logres.seroni.usecase;
+            import java.util.Map;
+            public interface AuditData { Map<String, Object> auditData(); }
+            """)
+        .addSourceLines(
+            "io/logres/seroni/usecase/NoAuditData.java",
+            """
+            package io.logres.seroni.usecase;
+            public interface NoAuditData {}
+            """)
+        .addSourceLines(
+            "io/logres/seroni/usecase/AuditOmit.java",
+            """
+            package io.logres.seroni.usecase;
+            import java.lang.annotation.ElementType;
+            import java.lang.annotation.Retention;
+            import java.lang.annotation.RetentionPolicy;
+            import java.lang.annotation.Target;
+            @Retention(RetentionPolicy.CLASS)
+            @Target({ElementType.RECORD_COMPONENT, ElementType.FIELD})
+            public @interface AuditOmit {}
+            """)
+        .addSourceLines(
+            "io/logres/seroni/usecase/UseCase.java",
+            """
+            package io.logres.seroni.usecase;
+            public interface UseCase<C, E> {}
+            """)
+        .addSourceLines(
+            "Sample.java",
+            """
+            import io.logres.seroni.config.Secret;
+            import io.logres.seroni.usecase.AuditData;
+            import io.logres.seroni.usecase.AuditOmit;
+            import io.logres.seroni.usecase.NoAuditData;
+            import io.logres.seroni.usecase.UseCase;
+            import java.util.Map;
+
+            class Sample {
+              record GoodCmd(String customer, @AuditOmit String note, @AuditOmit Secret key)
+                  implements AuditData {
+                @Override
+                public Map<String, Object> auditData() {
+                  return Map.of("customer", customer);
+                }
+              }
+
+              record GoodNoAudit(String id) implements NoAuditData {}
+
+              static final class GoodUseCase implements UseCase<GoodCmd, String> {}
+              static final class GoodNoAuditUseCase implements UseCase<GoodNoAudit, String> {}
+
+              record MissingFieldCmd(
+                  String customer,
+                  // BUG: Diagnostic contains: neither referenced in auditData() nor annotated @AuditOmit
+                  long discount)
+                  implements AuditData {
+                @Override
+                public Map<String, Object> auditData() {
+                  return Map.of("customer", customer);
+                }
+              }
+
+              record OmittedButUsedCmd(@AuditOmit String customer) implements AuditData {
+                @Override
+                // BUG: Diagnostic contains: annotated @AuditOmit but referenced in auditData()
+                public Map<String, Object> auditData() {
+                  return Map.of("customer", customer);
+                }
+              }
+
+              record LeakedSecretCmd(
+                  String customer,
+                  // BUG: Diagnostic contains: must be annotated @AuditOmit
+                  Secret token)
+                  implements AuditData {
+                @Override
+                // BUG: Diagnostic contains: must not reference sensitive field 'token'
+                public Map<String, Object> auditData() {
+                  return Map.of("customer", customer, "token", token.reveal());
+                }
+              }
+
+              record UnannotatedCmd(String id) {}
+
+              // BUG: Diagnostic contains: neither implements AuditData nor NoAuditData
+              static final class BadUseCase implements UseCase<UnannotatedCmd, String> {}
+
+              // BUG: Diagnostic contains: implements both AuditData and NoAuditData
+              record ConflictCmd(String id) implements AuditData, NoAuditData {
+                @Override
+                public Map<String, Object> auditData() {
+                  return Map.of("id", id);
+                }
+              }
+            }
+            """)
+        .doTest();
+  }
 }

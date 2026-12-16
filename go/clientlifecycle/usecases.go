@@ -55,6 +55,7 @@ func EventNames() []string {
 
 // command is the input of every use case of the module; each reads what it needs.
 type command struct {
+	usecase.NoAuditData
 	Client fw.ClientID
 	// apply: the platform's answer
 	Answer PlatformState

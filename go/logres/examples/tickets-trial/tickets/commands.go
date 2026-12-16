@@ -8,7 +8,7 @@ import (
 // OpenTicketCmd opens a ticket.
 type OpenTicketCmd struct {
 	Subject     string
-	Description string
+	Description string `audit:"omit"`
 	Priority    domain.Priority
 }
 
@@ -33,7 +33,7 @@ func (c AssignTicketCmd) AuditData() []usecase.AuditField {
 type ChangeStatusCmd struct {
 	TicketID string
 	Action   domain.Action
-	Note     *string
+	Note     *string `audit:"omit"`
 }
 
 // AuditData records the ticket and the action.
@@ -44,7 +44,7 @@ func (c ChangeStatusCmd) AuditData() []usecase.AuditField {
 // AddCommentCmd comments on a ticket.
 type AddCommentCmd struct {
 	TicketID string
-	Body     string
+	Body     string `audit:"omit"`
 }
 
 // AuditData records the ticket.

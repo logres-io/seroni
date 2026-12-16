@@ -69,9 +69,21 @@ func Field(key string, value any) AuditField { return AuditField{Key: key, Value
 // AuditData is implemented by a command that wants data in its audit row; the fields are written
 // in order as a JSON object (operationData). Commands that do not implement it record only the
 // fact of the operation: keep secrets out.
+//
+// seronivet's auditdata analyzer enforces that every field on a command implementing AuditData is
+// either referenced in AuditData() or explicitly tagged `audit:"omit"`, and that sensitive fields
+// (config.Secret, protect.Value, doclinks.Link) are always tagged `audit:"omit"` and never
+// referenced in AuditData().
 type AuditData interface {
 	AuditData() []AuditField
 }
+
+// NoAuditData is embedded in a command struct that deliberately records no command fields in the
+// audit row's operationData (the standard audit row with entityType, entityId, operation,
+// principalId, performedAt, correlationId, and clientCode is still written automatically).
+// seronivet's auditdata analyzer requires every use-case command struct to either implement
+// [AuditData] or embed NoAuditData.
+type NoAuditData struct{}
 
 // AuditEntry is one audit row as a use-case run produces it.
 type AuditEntry struct {

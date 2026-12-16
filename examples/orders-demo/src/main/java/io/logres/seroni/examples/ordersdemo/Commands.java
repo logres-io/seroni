@@ -1,6 +1,7 @@
 package io.logres.seroni.examples.ordersdemo;
 
 import io.logres.seroni.usecase.AuditData;
+import io.logres.seroni.usecase.AuditOmit;
 import java.util.Map;
 
 /** The commands of the order use cases. */
@@ -28,7 +29,8 @@ public final class Commands {
    * @param quantity how many, positive
    * @param unitPriceCents the price of one, in cents
    */
-  public record AddLine(String orderId, String sku, int quantity, long unitPriceCents)
+  public record AddLine(
+      String orderId, String sku, int quantity, @AuditOmit long unitPriceCents)
       implements AuditData {
     @Override
     public Map<String, Object> auditData() {

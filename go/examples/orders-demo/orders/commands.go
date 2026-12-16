@@ -21,7 +21,7 @@ type AddLine struct {
 	Order     domain.OrderID
 	SKU       domain.SKU
 	Quantity  domain.Quantity
-	UnitPrice domain.Cents
+	UnitPrice domain.Cents `audit:"omit"`
 }
 
 // AuditData records the order, SKU and quantity.

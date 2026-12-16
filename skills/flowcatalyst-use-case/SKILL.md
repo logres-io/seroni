@@ -103,8 +103,17 @@ fail where it should be acknowledged.
   `usecase.WithConflictPolicy` with `usecase.Retry(attempts, backoff)`, Rust
   `UseCase::conflict_policy` returning `ConflictPolicy::retry(attempts, backoff)`). The default,
   fail on a stale version, suits a person who can reload a form.
-- **Audit data is opt-in.** Never put a secret or personal data in it: it is stored and sent to the
-  platform.
+- **Audit data is explicit and checked at compile/vet time.** Never put a secret or personal data in
+  it: it is stored and sent to the platform. Every command either declares its audit fields
+  exhaustively or explicitly opts out:
+  - **Go (`seronivet` `auditdata`):** implement `usecase.AuditData` and either reference every field
+    in `AuditData()` or tag omitted fields `` `audit:"omit"` `` (required for `config.Secret`,
+    `protect.Value`, and `doclinks.Link`), or embed `usecase.NoAuditData` to record no `operationData`.
+  - **Java (`seroni-errorprone` `AuditDataCheck`):** implement `AuditData` and either reference every
+    component/field in `auditData()` or annotate omitted ones with `@AuditOmit` (required for
+    `Secret`, `ProtectedValue`, and `DocumentLink`), or implement `NoAuditData`.
+  - **TypeScript (`@seroni/usecase`):** pass `auditData: auditCommand<Cmd>({ ... })` (exhaustive over
+    `keyof Cmd`, rejecting `Secret`) or `auditData: auditNone()`.
 - **The client id in an event is the client's code** (such as `acme`), not the platform's `clt_...`
   id. An unknown code makes the platform refuse the whole batch.
 - Fields used in `WHERE`, `ORDER BY`, joins or paging are real indexed columns on the aggregate's

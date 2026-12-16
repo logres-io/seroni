@@ -3,3 +3,4 @@ io.logres.seroni.errorprone.NoSink
 io.logres.seroni.errorprone.WriteBoundary
 io.logres.seroni.errorprone.OperationParamDeclared
 io.logres.seroni.errorprone.ConstantIdentifier
+io.logres.seroni.errorprone.AuditDataCheck

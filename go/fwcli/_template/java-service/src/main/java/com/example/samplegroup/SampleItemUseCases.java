@@ -7,6 +7,7 @@ import com.example.samplegroup.SampleItemEvents.SampleItemClosed;
 import com.example.samplegroup.SampleItemEvents.SampleItemOpened;
 import io.logres.seroni.core.Ids;
 import io.logres.seroni.database.Database;
+import io.logres.seroni.usecase.AuditData;
 import io.logres.seroni.usecase.Check;
 import io.logres.seroni.usecase.Decision;
 import io.logres.seroni.usecase.Events;
@@ -16,6 +17,7 @@ import io.logres.seroni.usecase.UseCaseError;
 import io.logres.seroni.validate.Validator;
 import java.time.Instant;
 import java.time.InstantSource;
+import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -30,11 +32,16 @@ public final class SampleItemUseCases {
    *
    * @param title the display title
    */
-  public record OpenSampleItem(String title) {
+  public record OpenSampleItem(String title) implements AuditData {
     /** Shared validation rules for opening a sample item. */
     public static final Validator<OpenSampleItem> V =
         Validator.of(OpenSampleItem.class)
             .field("title", OpenSampleItem::title, notBlank(), maxLength(200));
+
+    @Override
+    public Map<String, Object> auditData() {
+      return Map.of("title", title);
+    }
   }
 
   /**
@@ -42,7 +49,12 @@ public final class SampleItemUseCases {
    *
    * @param id the sample item id
    */
-  public record CloseSampleItem(String id) {}
+  public record CloseSampleItem(String id) implements AuditData {
+    @Override
+    public Map<String, Object> auditData() {
+      return Map.of("id", id);
+    }
+  }
 
   private static final Check<Object> REQUIRE_MANAGE =
       (context, command) -> {

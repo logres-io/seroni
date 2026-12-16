@@ -1,6 +1,7 @@
 package io.logres.seroni.examples.ticketstrial;
 
 import io.logres.seroni.usecase.AuditData;
+import io.logres.seroni.usecase.AuditOmit;
 import java.util.Map;
 import org.jspecify.annotations.Nullable;
 
@@ -16,7 +17,8 @@ public final class Commands {
    * @param description what is wrong
    * @param priority how urgent
    */
-  public record OpenTicket(String subject, String description, Priority priority) implements AuditData {
+  public record OpenTicket(String subject, @AuditOmit String description, Priority priority)
+      implements AuditData {
     @Override
     public Map<String, Object> auditData() {
       return Map.of("subject", subject, "priority", priority.name());
@@ -43,7 +45,9 @@ public final class Commands {
    * @param action what to do
    * @param note the resolution (for resolve) or the reason (for reopen); absent for the others
    */
-  public record ChangeStatus(String ticketId, TicketAction action, @Nullable String note) implements AuditData {
+  public record ChangeStatus(
+      String ticketId, TicketAction action, @AuditOmit @Nullable String note)
+      implements AuditData {
     @Override
     public Map<String, Object> auditData() {
       return Map.of("ticketId", ticketId, "action", action.name());
@@ -56,7 +60,7 @@ public final class Commands {
    * @param ticketId the ticket
    * @param body the text
    */
-  public record AddComment(String ticketId, String body) implements AuditData {
+  public record AddComment(String ticketId, @AuditOmit String body) implements AuditData {
     @Override
     public Map<String, Object> auditData() {
       return Map.of("ticketId", ticketId);
