@@ -1,6 +1,6 @@
 ---
 name: flowcatalyst-flags-and-settings
-description: Use when adding a value that changes how an application built on the FlowCatalyst framework behaves, and deciding where it belongs; the choices are a feature flag, kill switch or gradual rollout (Go `flags`, Java `seroni-core` `Flags`, Rust `seroni-flags` `Flags`), a per-client business setting (Go `clientsettings`, Java `seroni-data` `ClientSettingsStore`, Rust `seroni-client-settings` `ClientSetting`), a configuration setting or an application secret (Go `config`, Java `seroni-core`, Rust `seroni-core`), or a client's credential (Go `secrets`, Java `seroni-core`, Rust `seroni-secrets` `SecretsResolver`). Covers which one to use and the rules of each.
+description: Use when adding a value that changes how an application built on the FlowCatalyst framework behaves, and deciding where it belongs; the choices are a feature flag, kill switch or gradual rollout (Go `flags`, Java `seroni-core` `Flags`, Rust `seroni-flags` `Flags`), a per-client business setting (Go `clientsettings`, Java `seroni-data` `ClientSettingsStore`, Rust `seroni-client-settings` `ClientSetting`), a configuration setting or application secret (Go `config`, Java `seroni-core`, Rust `seroni-core`, TypeScript `@seroni/core`), or a client's credential (Go `secrets`, Java `seroni-core`, Rust `seroni-secrets` `SecretsResolver`, TypeScript `@seroni/secrets`). Covers which one to use and the rules of each.
 ---
 
 # Flags, client settings, configuration and secrets
@@ -37,6 +37,8 @@ flags, and you do not add one.
 3. Choose the key and keep it. Renaming a flag key or a setting key leaves the stored values behind.
 
 ## Feature flags
+
+Feature flags and client settings are built in Go, Java, and Rust (not yet in TypeScript).
 
 | Step | Go | Java | Rust (`seroni-flags`) |
 |---|---|---|---|
@@ -109,17 +111,18 @@ saved, err := clientsettings.With(current.Settings(), SLA, m)
 
 - **Declare each setting once, in the code that reads it**: Go `config.Declare`, Java
   `Setting.string(key)` on `app.module(id).declare`, Rust `seroni_core::config::Setting::new` on
-  `Declarations::setting`. Values are fixed at start-up; there is no hot reload.
+  `Declarations::setting`, TypeScript `Setting` + `loadConfig` (`@seroni/core`). Values are fixed at start-up; there is no hot reload.
 - **Claim your component** (Go `Declarer.ClaimComponent`, Java `Declarer.claimComponent`, Rust
   `Declarations::claim_component`), so a misspelt key under it fails start-up instead of being ignored.
 - **No secret in the repository**: no password, token or key in code, configuration, tests or
   documents. A secret is a setting of type secret (Go `config.SecretValue`, Java `Setting.secret`,
-  Rust `seroni_core::Secret`) with no default, set by its environment variable. `config/secrets.local.yaml`
+  Rust `seroni_core::Secret`, TypeScript `Secret` in `@seroni/core`) with no default, set by its environment variable. `config/secrets.local.yaml`
   is git-ignored and read only when `APP_ENV` is `local` or `test`.
 - **Reveal a secret only where you hand it to the library that needs it**, and never log the
   revealed string. Compare a presented credential with `Matches` / `matches` (constant time), not `==`.
 - **Resolve a client's secret for the client of the `Context`**: Go `resolver.Require(ctx, cx.Client(), ref)`,
-  Java `resolver.require(ctx.client(), ref)`, Rust `SecretsResolver::resolve(cx.client(), &ref)` (`seroni-secrets`).
+  Java `resolver.require(ctx.client(), ref)`, Rust `SecretsResolver::resolve(cx.client(), &ref)` (`seroni-secrets`),
+  TypeScript `SecretResolver` with `envSecretStore` / `fileSecretStore` / `cachedSecretStore` (`@seroni/secrets`).
   The client never comes from the reference, so an edited reference cannot reach another client's secret.
 - **Do not write a client's credential from application code.** An operator sets it in the store.
 

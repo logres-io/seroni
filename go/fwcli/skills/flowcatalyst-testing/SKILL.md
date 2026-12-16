@@ -1,6 +1,6 @@
 ---
 name: flowcatalyst-testing
-description: Use when writing or fixing tests in an application built on the FlowCatalyst framework (Go `fwtest`, `usecase/usecasetest`, `flowcatalyst/fakeplatform`, `auth/authtest`, `longrun/longruntest`, `clientlifecycle/clientlifecycletest`; Java `seroni-testing`, `TestClient` and `AuthTesting` in `seroni-http`, `ReceiverTesting` in `seroni-logres`, `OutboxTesting`, `LongRunTestPlatform`, `MeteringTestPlatform`, `WrittenMail` and `ClientLifecycleTestPlatform` in `seroni-data`; Rust `seroni-test`, `seroni-http` `TestClient`, `seroni-logres`, `seroni-longrun`, `seroni-client-lifecycle`, `seroni-doclinks`, `seroni-mail`, `seroni-metering`), to decide which test kit to use, what a test of a use case, an HTTP operation or a dispatch handler must assert, fixing the clock and the ids, and what a test must never do.
+description: Use when writing or fixing tests in an application built on the FlowCatalyst framework (Go `fwtest`, `usecase/usecasetest`, `logres/fakeplatform`, `auth/authtest`, `longrun/longruntest`, `clientlifecycle/clientlifecycletest`; Java `seroni-testing`, `TestClient` and `AuthTesting` in `seroni-http`, `ReceiverTesting` in `seroni-logres`, `OutboxTesting`, `LongRunTestPlatform`, `MeteringTestPlatform`, `WrittenMail` and `ClientLifecycleTestPlatform` in `seroni-data`; Rust `seroni-test`, `seroni-http` `TestClient`, `seroni-logres`, `seroni-longrun`, `seroni-client-lifecycle`, `seroni-doclinks`, `seroni-mail`, `seroni-metering`; TypeScript `@seroni/testing`, `@seroni/http` `TestClient`, `@seroni/db` `assertQueriesValid`), to decide which test kit to use, what a test must assert, fixing the clock and ids, and what a test must never do.
 ---
 
 # Testing an application
@@ -18,9 +18,10 @@ Browser tests: <https://docs.logres.io/framework/testing/e2e-kit/>.
 ## Before you start
 
 1. Find a test of the same kind in the application and copy its set-up. The orders example in the
-   framework's repository has examples in all three languages: Go `go/examples/orders-demo`
+   framework's repository has examples in all four languages: Go `go/examples/orders-demo`
    (`orders/orders_test.go`, `ordersweb/web_test.go`), Java `examples/orders-demo` (`OrdersDemoTest`,
-   `OrdersApiTest`), Rust `rust/examples/orders-demo/tests/`.
+   `OrdersApiTest`), Rust `rust/examples/orders-demo/tests/`, TypeScript
+   `ts/examples/orders-demo/test/orders-demo.test.ts` (run under `bun run test:bun` and `bun run test:node`).
 2. Choose the level from the table below. Most tests are use-case tests.
 3. In Go, a package whose tests use PostgreSQL or Redis needs a `TestMain` calling `fwtest.Main`
    and `fwtest.Template`, then `fwtest.NewDatabase(t)` clones the template per test:
@@ -69,19 +70,19 @@ void aRejectedCommandWritesNothing() {
 
 ## The kits
 
-| You need | Go | Java | Rust |
-|---|---|---|---|
-| PostgreSQL | `fwtest.NewDatabase(t)` | `PostgresFixture` (`start()`, `reset()`) | `seroni_test::postgres().await?.fresh_database().await?` |
-| Redis | `fwtest.NewRedis(t)` | `RedisFixture` | `seroni_test::redis().await?` + `unique_prefix()` |
-| Movable clock | `fwtest.NewClock(start)`: `Set`, `Advance` | `AppOptions.builder().instantSource(...)` | `seroni_core::ManualClock` / `FixedClock` |
-| Wired app | `fw.WithEnvironment`, `WithConfigDir`, `WithClock` | `AppOptions.builder().environment(...)` | `AppBuilder::{environment, config_dir, clock}` |
-| HTTP without a port | `fwtest.NewClient(handler)` (`As`, `WithBearer`) | `TestClient`, `TestResponse` | `seroni_http::TestClient`, `TestResponse` |
-| Outbound HTTP fake | `httpclienttest.New()` (`OnJSON`, `OnSequence`, `PreventStrayRequests`) | `FakeHttpClients.create()` (`onJson`, `onSequence`, `preventStrayRequests`) | `seroni_httpclient::testing::FakeHttp::new()` (`on_json`, `on_sequence`, `prevent_stray_requests`) |
-| Outbox and audit | `usecasetest.AssertEmitted`, `OutboxEvents`, `AuditLogs` | `OutboxTesting.assertEmitted`, `eventsOf`, `auditLogs` | `seroni-usecase` (`outbox_messages` rows on `Db`) |
-| Signed-in caller | `authtest.Start(clock)`; `Testing().Cookie(...)` | `AuthTesting.of(auth).cookie(...)`; `TestOidcProvider` | `seroni-auth` (`testing::TestFieldDevice`, test resolver) |
-| Platform deliveries | `fakeplatform`: `JobFromOutbox`, `Deliver`, `DeliverTo` | `FakePlatform`, `ReceiverTesting` | `seroni_logres`: `TestDelivery::{of_job, of_event}`, `deliver`, `deliver_to` |
-| Metering / mail / links | `meteringtest`, `mailtest`, `doclinkstest` | `MeteringTestPlatform`, `WrittenMail`, `DocumentLinksTesting` | `seroni_metering::testing`, `seroni_mail::testing`, `seroni_doclinks::testing` |
-| OpenAPI / MCP list | `fwtest.OpenAPI(t, web)` | `OpenApiTesting.assertCommitted`, `McpTesting.assertCommitted` | `Router::emit_openapi`, `seroni_mcp::assert_committed` |
+| You need | Go | Java | Rust | TypeScript (`@seroni/testing`) |
+|---|---|---|---|---|
+| PostgreSQL | `fwtest.NewDatabase(t)` | `PostgresFixture` (`start()`, `reset()`) | `seroni_test::postgres().await?.fresh_database().await?` | `acquireTestPostgres()` + `createIsolatedDatabase(url)` |
+| Redis | `fwtest.NewRedis(t)` | `RedisFixture` | `seroni_test::redis().await?` + `unique_prefix()` | `acquireTestRedis()` |
+| Movable clock | `fwtest.NewClock(start)`: `Set`, `Advance` | `AppOptions.builder().instantSource(...)` | `seroni_core::ManualClock` / `FixedClock` | `FakeClock` (`advanceMs`, `setWallIso`) |
+| Wired app | `fw.WithEnvironment`, `WithConfigDir`, `WithClock` | `AppOptions.builder().environment(...)` | `AppBuilder::{environment, config_dir, clock}` | `App` + explicit `clock` / `ids` |
+| HTTP without a port | `fwtest.NewClient(handler)` (`As`, `WithBearer`) | `TestClient`, `TestResponse` | `seroni_http::TestClient`, `TestResponse` | `TestClient` (`@seroni/http`) |
+| Outbound HTTP fake | `httpclienttest.New()` (`OnJSON`, `OnSequence`, `PreventStrayRequests`) | `FakeHttpClients.create()` (`onJson`, `onSequence`, `preventStrayRequests`) | `seroni_httpclient::testing::FakeHttp::new()` (`on_json`, `on_sequence`, `prevent_stray_requests`) | stub `HttpTransport` injected into `ServiceClient` |
+| Outbox and audit | `usecasetest.AssertEmitted`, `OutboxEvents`, `AuditLogs` | `OutboxTesting.assertEmitted`, `eventsOf`, `auditLogs` | `seroni-usecase` (`outbox_messages` rows on `Db`) | query `outbox_messages` on `Db` |
+| Signed-in caller | `authtest.Start(clock)`; `Testing().Cookie(...)` | `AuthTesting.of(auth).cookie(...)`; `TestOidcProvider` | `seroni-auth` (`testing::TestFieldDevice`, test resolver) | test auth resolver / signed cookie |
+| Platform deliveries | `fakeplatform`: `JobFromOutbox`, `Deliver`, `DeliverTo` | `FakePlatform`, `ReceiverTesting` | `seroni_logres`: `TestDelivery::{of_job, of_event}`, `deliver`, `deliver_to` | signed delivery to `Receivers` routes |
+| Metering / mail / links | `meteringtest`, `mailtest`, `doclinkstest` | `MeteringTestPlatform`, `WrittenMail`, `DocumentLinksTesting` | `seroni_metering::testing`, `seroni_mail::testing`, `seroni_doclinks::testing` | Go, Java, Rust only |
+| OpenAPI / MCP / SQL | `fwtest.OpenAPI(t, web)` | `OpenApiTesting.assertCommitted`, `McpTesting.assertCommitted`, `SqlSchemaCheck.verify` | `Router::emit_openapi`, `seroni_mcp::assert_committed` | `assertQueriesValid(db, queries)` (`@seroni/db`) |
 
 The contract suites (Go `locks/lockstest`, `objectstore/objectstoretest`, `auth/storetest`; Java
 `LockStoreContract`, `ObjectStoreContract`, `IdempotencyStoreContract`) are for driver authors.
@@ -98,7 +99,7 @@ Application code that takes a lock uses the memory lock store in its tests.
 - **Never sleep to wait for time to pass.** Advance the clock and deliver what is due yourself: a
   sleeping test is slow, and it fails on a busy machine.
 - **Ids come from the injected id source** (Go `fw.NewIds(clock)` / `b.Ids()`, Java `Ids`, Rust
-  `Boot::ids` / `AppBuilder::seeded_ids`). Read ids from results; never hard-code one.
+  `Boot::ids` / `AppBuilder::seeded_ids`, TypeScript `deterministicIds(clock)`). Read ids from results; never hard-code one.
 - **Each test starts from its own state.** In Go and Rust take a fresh database per test and a
   unique Redis prefix so tests run in parallel. In Java call `pg.reset()` before each test.
 - **Put `APP_ENV` in the environment map.** Without it the environment is `local`, and `local` and

@@ -10,8 +10,8 @@ platform delivers it as dispatch jobs, and your code does the work one bounded *
 **checkpoint** with each, so a restart goes on where it stopped. Do not build a status table, a polling loop, an
 in-process worker, a workflow engine or a progress page of your own.
 
-All three languages have every part below (Go `longrun`, Java `seroni-data` `LongRuns` + `LongRunReceiver`,
-Rust `seroni-longrun`). Full page: <https://docs.logres.io/framework/core/long-running-operations/>.
+Go, Java, and Rust have every part below (Go `longrun`, Java `seroni-data` `LongRuns` + `LongRunReceiver`,
+Rust `seroni-longrun`; not yet built in TypeScript). Full page: <https://docs.logres.io/framework/core/long-running-operations/>.
 
 ## Before you start
 
@@ -39,10 +39,10 @@ Rust `seroni-longrun`). Full page: <https://docs.logres.io/framework/core/long-r
 | Part | Go | Java | Rust (`seroni-longrun`) |
 |---|---|---|---|
 | Kind (JSON params, checkpoint, result) | `longrun.NewKind[P, C, R](name, opts...)`; `MaxActive`, `TimeLimit`, `StepAttempts` | `Kind.of(name, P.class, C.class, R.class)`; `maxActive`, `timeLimit`, `stepAttempts` | `Kind::<P, C, R>::new(name)` with `.max_active`, `.time_limit`, `.step_attempts` |
-| Step function | `longrun.Handle(runs, kind, step)` | `LongRuns.handle(kind, step)` | `runs.handle(kind, step)` (`StepContext` -> `StepOutcome`) |
+| Step function | `longrun.Handle(runs, kind, step)` | `runs.handle(kind, step)` | `runs.handle(kind, step)` (`StepContext` -> `StepOutcome`) |
 | Start in execute | `longrun.Start(runs, cx, kind, params)` | `runs.start(cx, kind, params)` | `runs.start(cx, &kind, &params)` (`Started::step`, `Started::id`) |
 | `202` route answer | `runs.Accepted(ctx, cx, hdr, id)` | `runs.accepted(cx, id)` | `runs.accepted(cx, id)` |
-| Wiring | `longrun.Declare`; `partitions.WithTable(longrun.Table(ret))`; `Build`; `runs.Routes()`; `logres.ServeLongRuns(fc, runs)` (or standalone `worker.ServeLongRuns(runs, app)`) | `LongRuns.declare`, `LongRunReceiver.declare`; `LongRuns.table(ret)`; `LongRuns.builder(...)...mount(routes)`; `fc.serveLongRuns(runs)` (or standalone `worker.serveLongRuns(runs, app)`) | `app.module(LongRunModule::new())`; `seroni_longrun::table(ret)`; `declared.builder()...build(boot)`; `runs.mount(&mut router)`; `seroni_logres::serve_long_runs(&receivers, app, &runs)` (or standalone `runs.serve_with_outbox(&worker, app)`) |
+| Wiring | `longrun.Declare`; `partitions.WithTable(longrun.Table(ret))`; `Build`; `runs.Routes()`; `logres.ServeLongRuns(fc, runs)` (or standalone `worker.ServeLongRuns(runs)`) | `LongRuns.declare`, `LongRunReceiver.declare`; `LongRuns.table(ret)`; `LongRuns.builder(...)...mount(routes)`; `fc.serveLongRuns(runs)` (or standalone `worker.serveLongRuns(runs)`) | `app.module(LongRunModule::new())`; `seroni_longrun::table(ret)`; `declared.builder()...build(boot)`; `runs.mount(&mut router)`; `seroni_logres::serve_long_runs(&receivers, app, &runs)` (or standalone `runs.serve_with_outbox(&worker, app)`) |
 
 A step, from the framework's tests; the use case that starts the run (`requestExport`, with `started.Step()` in
 its plan) is beside it in `go/longrun/harness_test.go`:

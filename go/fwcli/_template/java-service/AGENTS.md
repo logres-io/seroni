@@ -16,7 +16,7 @@ version, Error Prone, NullAway (`@NullMarked`), `seroni-errorprone` guardrails a
 ## Commands
 
 - `./mvnw verify` (or `make check`) before every commit: Java 25 compilation with Error Prone,
-  NullAway and all five `seroni-errorprone` checkers, JUnit tests against embedded PostgreSQL,
+  NullAway and all six `seroni-errorprone` checkers, JUnit tests against embedded PostgreSQL,
   OpenAPI drift check, and `seroni-sql-maven-plugin:check`.
 - `./mvnw -Pgenerate-sql -DskipTests package` after changing a migration or `.sql` file; commit
   `src/main/java-generated/`.
@@ -27,8 +27,13 @@ version, Error Prone, NullAway (`@NullMarked`), `seroni-errorprone` guardrails a
 
 ## Rules for every change
 
-- Business data is written only by a use case (`UseCase.named`), so validation, authorization,
-  the event, the audit row and the outbox commit together or not at all.
+- Business data is written only by a use case (`UseCase.named`, prefer method references + `.load(...)`),
+  so validation, authorization, the event, audit row and outbox commit together; compose multiple
+  use cases with `UseCases.plan` + `Plan.andPlan`.
+- Every command implements `AuditData` (with `@AuditOmit` for secrets/omissions) or `NoAuditData`.
+- Every mutable aggregate uses optimistic locking (`version` column, `WHERE id = ... AND client_id = ... AND version = ...`,
+  `Aggregate.requireVersion`, and `ConflictPolicy.retry` passed to `useCases.run(..., policy)` on receivers/timers).
+- Use `SqlFilter` + `SqlBuilder` for dynamic SQL, and `@SqlQueries` + `SqlSchemaCheck.verify` for new checked SQL.
 - Time comes from `Boot.clock()` and ids from `Boot.ids()`, so tests with a fixed clock control
   every timestamp written.
 - The client comes from `Context`, never from a request body, path or query; every query on an

@@ -1,6 +1,6 @@
 ---
 name: flowcatalyst-schema
-description: Use when changing the database of an application built on the FlowCatalyst framework (Go `database`, `sqlfw` and `partitions`; Java `seroni-data` `Databases` and `Partitions`, and `seroni-sql-maven-plugin`; Rust `seroni-db`, `seroni-partitions` and `cargo-seroni`). Covers a migration, a new table, column or index, a query written as checked SQL, a list query with optional filters, a table that only grows, and the choice between a column and JSONB.
+description: Use when changing the database of an application built on the FlowCatalyst framework (Go `database`, `sqlfw` and `partitions`; Java `seroni-data` `Databases`, `Partitions`, `SqlFilter`, `SqlBuilder`, `seroni-sql` `@SqlQueries` and `seroni-sql-maven-plugin`; Rust `seroni-db`, `seroni-partitions` and `cargo-seroni`; TypeScript `@seroni/db`). Covers a migration, a new table, column or index, a query written as checked SQL, a list query with optional filters, a table that only grows, and the choice between a column and JSONB.
 ---
 
 # Changing the database
@@ -19,7 +19,7 @@ Partitioned tables: <https://docs.logres.io/framework/core/partitions/>.
 
 1. Find the application's migration directory and its query files and copy their shape. The orders
    example in the framework's repository has both (Go `go/examples/orders-demo`, Java
-   `examples/orders-demo`, Rust `rust/examples/orders-demo`).
+   `examples/orders-demo`, Rust `rust/examples/orders-demo`, TypeScript `ts/examples/orders-demo`).
 2. Find the highest version in your module's migration set. The new file is the next one.
 3. Choose from the table below. A write to business data is the skill `flowcatalyst-use-case`.
 
@@ -29,7 +29,7 @@ Partitioned tables: <https://docs.logres.io/framework/core/partitions/>.
 |---|---|
 | A table, a column, an index, a constraint | a new migration file |
 | A query whose text is the same every time | checked SQL: add it and regenerate / prepare |
-| A query whose text changes with the input (optional filters, variable `IN` list) | a hand-written dynamic query: Go `database.Filter` or go-jet; Java `Jdbc` (`seroni-data`); Rust `sqlx::QueryBuilder` |
+| A query whose text changes with the input (optional filters, variable `IN` list) | a hand-written dynamic query: Go `database.Filter` or go-jet; Java `SqlFilter` + `SqlBuilder` (`seroni-data`); Rust `sqlx::QueryBuilder`; TypeScript `Kysely` via `SeroniKyselyDialect` (`execKysely`, never Kysely transactions) |
 | A table that only grows (readings, history, audit, decisions) | a range-partitioned table, declared to the partition manager |
 | Where a field of a record goes | a column or JSONB (the last table below) |
 
@@ -40,16 +40,17 @@ the module contributes its embedded directory with `app.Module(id).Migrations(fi
 calls `database.Migrate(ctx, b, dbs)`. In Java declare calls
 `MigrationSet.contribute(app.module(id), owner, location)` and `Databases.build(boot)` applies what
 is pending. In Rust a `Module::declare` calls `d.migrations(MigrationSet::new(id, [MigrationFile::embedded(...)]))`
-and `Databases::migrate` applies them on `fw_schema_history`.
+and `Databases::migrate` applies them on `fw_schema_history`. In TypeScript call `runMigrations(db, sets)`
+with each module's `MigrationSet` on `fw_schema_history`.
 
 ## Checked SQL
 
-| | Go (sqlc) | Java (Maven plugin) | Rust (`cargo-seroni` + sqlx) |
-|---|---|---|---|
-| Query | `.sql` file; `-- name: FindHeader :one`, `@name` params | `src/main/sql/.../<Class>.sql`; `-- name: ...`, `:snake` params | `sqlx::query!` / `sqlx::query_as!` macros in Rust source |
-| Generate | `go run ./tools/fwsql generate` | `./mvnw io.logres.seroni:seroni-sql-maven-plugin:generate` | `cargo fw sql prepare` (reads `fw-sql.toml`) |
-| Commit | generated code and `.fw/schema` | `src/main/java-generated/` | `.sqlx/` offline query cache |
-| Check | `go run ./tools/fwsql check` in CI | plugin's `check` goal (`./mvnw verify`) | `cargo fw sql check` in CI |
+| | Go (sqlc) | Java (`@SqlQueries` / legacy plugin) | Rust (`cargo-seroni` + sqlx) | TypeScript (`@seroni/db`) |
+|---|---|---|---|---|
+| Query | `.sql` file; `-- name: FindHeader :one`, `@name` params | `@SqlQueries` interface with `@Sql` / `@SqlFile` (`seroni-sql`), or `.sql` with `seroni-sql-maven-plugin` | `sqlx::query!` / `sqlx::query_as!` macros in Rust source | `defineQueries({...})` with `-- name:` and `:param` |
+| Generate | `go run ./tools/fwsql generate` | compiled by `seroni-sql` into `*Impl` (legacy: `./mvnw io.logres:seroni-sql-maven-plugin:generate`) | `cargo seroni sql prepare` (reads `fw-sql.toml`) | none (typed directly in TS) |
+| Commit | generated code and `.fw/schema` | interface only (legacy plugin: `src/main/java-generated/`) | `.sqlx/` offline query cache | query module |
+| Check | `go run ./tools/fwsql check` in CI | `SqlSchemaCheck.verify` on generated `QUERIES` in tests (legacy: `./mvnw verify`) | `cargo seroni sql check` in CI | `checkQueries` / `assertQueriesValid` against PG 18 |
 
 In Go `tools/fwsql` wraps `sqlfw.Main`. From the Go orders example's query file:
 
@@ -67,8 +68,9 @@ UPDATE orders
 
 ## A table that only grows
 
-The migration creates the partitioned parent and nothing else; code declares the table, its key, its
-interval and its retention, and the partition manager creates partitions ahead and removes old ones.
+Partitions are built in Go, Java, and Rust (not yet in TypeScript). The migration creates the
+partitioned parent and nothing else; code declares the table, its key, its interval and its
+retention, and the partition manager creates partitions ahead and removes old ones.
 
 | Partition on | Go | Java | Rust (`seroni-partitions`) | In the migration |
 |---|---|---|---|---|
@@ -103,12 +105,14 @@ passed to `PartitionManager::new` (built-in tables: `seroni_longrun::table`, `se
 - **Regenerate and commit after every change to a query or a migration, and never edit generated
   code (or `.sqlx/`).** The check compares committed output against the migrated schema and fails CI.
 - **Leave the `-- name:` line at the start of a generated statement.** It names the statement on its
-  trace span and in the `query` metric label. Put nothing before it, and write no such comment on a
-  hand-written statement: that one is named by its first keyword.
-- **In Java never pass `-Dfw.sql.skip=true`.** It also skips `add-source`, so the committed
-  generated sources leave the compile path and the build fails.
+  trace span and in the `query` metric label. Put nothing before it, and write no such comment on an
+  ad-hoc statement (Java `SqlBuilder.named(name, sql)` prepends it safely with a fixed code name).
+- **In Java projects using `seroni-sql-maven-plugin`, never pass `-Dfw.sql.skip=true`.** It skips
+  `add-source`, so the committed generated sources leave the compile path and the build fails.
 - **A dynamic query binds every value as a parameter.** Column names and SQL fragments are constants
-  in the source, never input. With `database.Filter` a column name is a string, so test every filter.
+  in the source, never input. Use `database.Filter` (Go), `SqlFilter` + `SqlBuilder` (Java, with
+  `SqlFilter.escapeLike` and allowlisted `orderBy`), `sqlx::QueryBuilder` (Rust), or `Kysely` (TS),
+  and test every filter branch.
 - **Never clean a growing table with a `DELETE` sweep.** A delete costs as much WAL and vacuum as
   the data it removes; dropping a partition costs the same whatever it holds.
 - **Create no partition and no `DEFAULT` partition in the migration.** The module creates every
@@ -123,14 +127,16 @@ passed to `PartitionManager::new` (built-in tables: `seroni_longrun::table`, `se
 - **Do not partition a deduplication or idempotency table, or a queue.** The first needs a unique
   key without time; the second is emptied as it is delivered. Prune deduplication with batched `DELETE`.
 - **Take connections from the framework** (Go `db.Pool()` / `tx.Conn()`, Java `Database.dataSource()`,
-  Rust `Db::pool` / `Tx::conn`), never from a second pool: statements elsewhere are not traced.
+  Rust `Db::pool` / `Tx::conn`, TypeScript `Db` / `Tx` from `Databases`), never from a second pool:
+  statements elsewhere are not traced.
 
 ## When you are done
 
 - The change is one new migration file, and a test starts on real PostgreSQL (Go
-  `fwtest.NewDatabase(t)`, Java `PostgresFixture`, Rust `seroni_test::postgres`).
-- The generated code or `.sqlx/` is committed and the check passes (Go `go run ./tools/fwsql check`,
-  Java `./mvnw verify`, Rust `cargo fw sql check`).
+  `fwtest.NewDatabase(t)`, Java `PostgresFixture`, Rust `seroni_test::postgres`, TypeScript
+  `acquireTestPostgres`).
+- Checked SQL passes (Go `go run ./tools/fwsql check`, Java `SqlSchemaCheck.verify` or `./mvnw verify`,
+  Rust `cargo seroni sql check`, TypeScript `assertQueriesValid`).
 - A new partitioned table is declared with a retention someone decided, its health check
   `partitions:<table>` is up, and an alert exists on `fw_partition_failures_total`.
 - A new query on an aggregate's table names `client_id`, and what it filters or sorts on is indexed.

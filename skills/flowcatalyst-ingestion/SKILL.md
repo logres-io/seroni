@@ -6,7 +6,7 @@ description: Use when defining FlowCatalyst data ingestions, choosing a source k
 # Data ingestion and Camel Kamelets
 
 Bring external data into FlowCatalyst as dispatch jobs or platform events using definition files
-(`fcdev ingest apply`) and the ingestor runtime.
+(`logres ingest apply`) and the ingestor runtime.
 
 ## Choose the right source kind
 
@@ -57,13 +57,13 @@ target:
   expression (never payload content alone) enables 7-day job/event deduplication across retries and
   lease hand-overs.
 - **Never commit secret values or environment URLs in definition files.** Use `config: <key>` (or
-  `config: true`) and manage values per environment through the console, API or `fcdev ingest config`.
+  `config: true`) and manage values per environment through the console, API or `logres ingest config`.
 - **Keep `INGEST_RUNTIME_ID` unique per running node and set ECS `stopTimeout` to 60 seconds.** Clean
   shutdown releases single-owner leases immediately instead of waiting for lease expiry.
 
 ## Done means
 
-- The ingestion definition passes `fcdev ingest apply --dry-run` with no validation errors.
+- The ingestion definition passes `logres ingest apply --dry-run` with no validation errors.
 - Per-environment config and client secrets (or `aws-sm://` / `aws-ps://` references) are configured
   for every target client.
 - For Kamelet sources, the runtime starts cleanly (verifying all declared `camel:*` dependencies),

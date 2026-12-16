@@ -22,8 +22,11 @@ framework version it requires is in `go.mod` and `.fw/template.json`. Where code
 
 ## Rules for every change
 
-- Business data is written only by a use case (`usecase.Define`), so validation, the permission
-  check, the event, the audit row and the outbox commit together or not at all.
+- Business data is written only by a use case (`usecase.Define`, `usecase.Run`, or `Plan.Merge`
+  to compose multiple use cases in one transaction), so validation, authorization, the event, the
+  audit row and the outbox commit together or not at all.
+- Every command declares explicit audit data (`usecase.AuditData` / `audit:"omit"`, or
+  `usecase.NoAuditData`), checked by `seronivet` `auditdata`.
 - Time comes from the injected clock (`fw.Clock`) and ids from the `Boot`, so a test that fixes the
   clock fixes every instant written.
 - The client comes from the `fw.Context`, never from a request's body, path or query: input naming a

@@ -5,7 +5,7 @@ description: Use when an application built on the FlowCatalyst framework must do
 
 # Clients that arrive, are held and leave
 
-All three languages: Go `clientlifecycle` with the receiving half in `flowcatalyst`; Java
+Go, Java, and Rust (not yet built in TypeScript): Go `clientlifecycle` with the receiving half in `logres`; Java
 `seroni-data` (`ClientLifecycle`, `ClientRegistry`) with `ClientLifecycleReceiver` in
 `seroni-logres`; Rust `seroni-client-lifecycle` (`ClientLifecycleModule`, `ClientRegistry`)
 with `seroni_logres::serve_client_lifecycle` (optional `client-lifecycle` feature on `seroni-logres`).

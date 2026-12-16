@@ -47,7 +47,7 @@ framework, made by `seroni new --lang rust`. Where code lives:
   `make sql-prepare`. Write fixed-shape queries as checked SQL (`sqlx::query!` / `sqlx::query_as!`,
   with `seroni_db::PgTimestamptz` for `TIMESTAMPTZ` columns).
 - Database tests run against real PostgreSQL via `seroni-test`; do not mock the database or repository.
-- A no-op returns `Plan::no_change`, never a business-rule error. Every mutable aggregate root uses optimistic locking (`version` column, `VersionCheck` on `UPDATE`/`DELETE`, `ConflictPolicy::retry` on receivers/timers, `require_version` on caller-supplied versions).
+- A no-op returns `Plan::no_change`, never a business-rule error. Every mutable aggregate root uses optimistic locking (`version` column, `VersionCheck` on `UPDATE`/`DELETE`, `run_with` + `ConflictPolicy::retry` on receivers/timers, `require_version` on caller-supplied versions).
 - Keep `unsafe` forbidden (`unsafe_code = "deny"`) and avoid `unwrap`/`expect`/`panic` in non-test code.
 
 ## Skills

@@ -1,6 +1,6 @@
 ---
 name: flowcatalyst-events-and-dispatch
-description: Use when an application built on the FlowCatalyst framework must tell another system that something happened, react to an event, queue work for after the commit, or do something later (Go `usecase` and `flowcatalyst`, Java `seroni-data` and `seroni-logres`, Rust `seroni-usecase` and `seroni-logres`). Covers declaring an event type, a dispatch job in a plan, a receiver, a named dispatch endpoint for a subscriber or a process manager, acknowledging a delivery, idempotent handlers, syncing definitions to the platform, and durable timers.
+description: Use when an application built on the FlowCatalyst framework must tell another system that something happened, react to an event, queue work for after the commit, or do something later (Go `usecase` and `logres`, Java `seroni-data` and `seroni-logres`, Rust `seroni-usecase` and `seroni-logres`, TypeScript `@seroni/usecase` and `@seroni/logres`). Covers declaring an event type, a dispatch job in a plan, a receiver, a named dispatch endpoint for a subscriber or a process manager, acknowledging a delivery, idempotent handlers, syncing definitions to the platform, and durable timers.
 ---
 
 # Events, dispatch jobs and receivers
@@ -39,14 +39,14 @@ An event type is `application:domain:aggregate:action`, each segment `[a-z][a-z0
 starts with the application's code, and its target is an absolute URL. A job reaches the handler
 registered for its code, as an event reaches the handler registered for its type.
 
-| Part | Go | Java | Rust (`seroni-usecase`, `seroni-logres`) |
-|---|---|---|---|
-| Event type | `event.MustType("orders:sales:order:placed")` | `new EventType("orders", "sales", "order", "placed")` | `EventType::of("orders:sales:order:placed")` |
-| Job in a plan | `usecase.NewDispatchJob(code, url, opts...)`, `plan.Dispatch(job)` | `DispatchJob.builder(code, url)...build()`, `plan.andDispatch(job)` | `DispatchJob::builder(code, url)...build()`, `plan.and_dispatch(job)` |
-| Handler, default | `logres.OnDispatch(fc.Receivers(), pattern, h)` | `receivers.onDispatch(pattern, h)` | `receivers.on_dispatch(pattern, h)` |
-| Handler, named | `logres.OnDispatchNamed(fc.Receivers(), endpoint, pattern, h)` | `receivers.onDispatch(endpoint, pattern, h)` | `receivers.on_dispatch_named(endpoint, pattern, h)` |
-| Own target URL | `fc.DispatchTarget(endpoint)` | `receivers.dispatchTarget(endpoint)` | `receivers.dispatch_target(endpoint)` |
-| Definitions | `d.Definitions(mod).EventTypeOf(...)`, `logres.NewSubscription(...).InPool(pool)` | `Definitions.in(app.module(id)).eventType(...)`, `Definition.Subscription.of(...).inPool(pool)` | `Definitions::new()`, `defs.module(id).event_type(...)`, `SubscriptionDef::new(...).in_pool(pool)`, `defs.catalog(...)`, `SyncCommand::new(platform, catalog)` |
+| Part | Go | Java | Rust (`seroni-usecase`, `seroni-logres`) | TypeScript (`@seroni/usecase`, `@seroni/logres`) |
+|---|---|---|---|---|
+| Event type | `event.MustType("orders:sales:order:placed")` | `new EventType("orders", "sales", "order", "placed")` | `EventType::of("orders:sales:order:placed")` | `eventTypeCode("orders:sales:order:placed")` |
+| Job in a plan | `usecase.NewDispatchJob(code, url, opts...)`, `plan.Dispatch(job)` | `DispatchJob.builder(code, url)...build()`, `plan.andDispatch(job)` | `DispatchJob::builder(code, url)...build()`, `plan.and_dispatch(job)` | `createDispatchJob({...})`, `andDispatch(plan, job)` |
+| Handler, default | `logres.OnDispatch(fc.Receivers(), pattern, h)` | `receivers.onDispatch(pattern, h)` | `receivers.on_dispatch(pattern, h)` | `receivers.onDispatch(pattern, h)` |
+| Handler, named | `logres.OnDispatchNamed(fc.Receivers(), endpoint, pattern, h)` | `receivers.onDispatch(endpoint, pattern, h)` | `receivers.on_dispatch_named(endpoint, pattern, h)` | `receivers.onDispatchNamed(endpoint, pattern, h)` |
+| Own target URL | `fc.DispatchTarget(endpoint)` | `receivers.dispatchTarget(endpoint)` | `receivers.dispatch_target(endpoint)` | `receivers.dispatchTarget(endpoint)` |
+| Definitions | `d.Definitions(mod).EventTypeOf(...)`, `logres.NewSubscription(...).InPool(pool)` | `Definitions.in(app.module(id)).eventType(...)`, `Definition.Subscription.of(...).inPool(pool)` | `Definitions::new()`, `defs.module(id).event_type(...)`, `SubscriptionDef::new(...).in_pool(pool)`, `defs.catalog(...)`, `SyncCommand::new(platform, catalog)` | `DefinitionsCatalog` + `PlatformClient` |
 
 A named endpoint is `POST {flowcatalyst.receivers.path}/dispatch/{endpoint}` (prefix `/fc` by
 default); its name matches `[a-z0-9][a-z0-9._-]{0,63}`. A subscription's target is that path,
@@ -58,35 +58,33 @@ use case; do not build the URL yourself. In Go `d` is `logres.Declare(app)` and 
 
 ## Answering a delivery
 
-| The handler | Go | Java | Rust (`DispatchResult`) | The platform then |
-|---|---|---|---|---|
-| did the work, or nothing left to do | `Ack{}` | `DispatchResult.ack()` | `DispatchResult::Ack` | completes the job |
-| cannot take it yet; wait will end | `Defer{Delay: d}` | `DispatchResult.defer(d)` | `DispatchResult::Defer(d)` | tries later; no attempt spent |
-| can never succeed (bad payload, gone) | `Reject{Reason: r}` | `DispatchResult.reject(r)` | `DispatchResult::Reject(r)` | fails the job for good |
-| hit a failure that may pass | returns error | throws | `Err(msg)` | retries with backoff |
+| The handler | Go | Java | Rust (`DispatchResult`) | TypeScript | The platform then |
+|---|---|---|---|---|---|
+| did the work, or nothing left to do | `Ack{}` | `DispatchResult.ack()` | `DispatchResult::Ack` | `ack` | completes the job |
+| cannot take it yet; wait will end | `Defer{Delay: d}` | `DispatchResult.defer(d)` | `DispatchResult::Defer(d)` | `defer(ms)` | tries later; no attempt spent |
+| can never succeed (bad payload, gone) | `Reject{Reason: r}` | `DispatchResult.reject(r)` | `DispatchResult::Reject(r)` | `reject(reason)` | fails the job for good |
+| hit a failure that may pass | returns error | throws | `Err(msg)` | returns `err` / throws | retries with backoff |
 
-A handler that writes runs its use case inside `once`, so the record of the job and the use case's
-rows commit together and a repeat is skipped. From the framework's tests (in a handler the first
-arguments are `ctx, d.Meta, db`):
+A handler that writes runs its use case inside `once`, so the job record and use-case rows commit
+together and a repeat is skipped (in a handler pass `ctx, d.Meta, db`):
 
 ```go
 res, err := logres.Once(t.Context(), deliveryMeta("dj_1"), r.db, "mark-paid", func(ctx context.Context, tx *database.Tx) (string, error) {
 	done, err := r.d.RunJoined(ctx, r.cx, paidCmd{ID: "inv_1"}, tx)
-	if err != nil {
-		return "", err
-	}
+	if err != nil { return "", err }
 	ev, _ := done.Event()
 	return ev.ID, nil
 })
 ```
 
 In Java use `d.once(db, name, work)` with `useCases.run(useCase, context, command, Tx.of(connection))`.
-In Rust use `seroni_logres::claim_once(&mut tx, job_id, name)` and `use_cases.run_joined(&uc, &ctx, cmd, &mut tx)` in one `db.begin_read_committed()` transaction.
+In Rust use `seroni_logres::claim_once(&mut tx, name, job_id)` and `use_cases.run_joined(&uc, &ctx, cmd, &mut tx)` in one `db.begin_read_committed()` transaction.
+In TypeScript use `delivery.once(db, name, tx => runner.runJoined(...))` (and `delivery.contextValue(key)` for context data).
 
 A delivery carries the job's **context data**, the `{key, value}` strings of its event (or a direct
 job's metadata) in order: Go `DeliveryMeta.ContextValue(key)`, Java `DispatchDelivery.contextValue(key)`,
-Rust `DeliveryMeta::context_value(key)` give the first value of a key. It is empty for a data-only
-subscription and from a platform older than 2026-12-10: reject only a job useless without the key.
+Rust `DeliveryMeta::context_value(key)`, TypeScript `delivery.contextValue(key)` give the first value.
+It is empty for a data-only subscription and from a platform older than 2026-12-10: reject only when useless without it.
 
 ## Durable timers
 
@@ -105,6 +103,7 @@ let job = DispatchJob::builder("orders:sales:payment-reminder", &reminders)
 ```
 
 In Java: `DispatchJob.builder(...).scheduledFor(due).expiresAt(due.plus(Duration.ofHours(24))).idempotencyKey(...).build()`.
+In TypeScript: `createDispatchJob({ code, targetUrl, scheduledFor: due, expiresAt, idempotencyKey })`.
 
 ## Rules
 
@@ -115,8 +114,7 @@ In Java: `DispatchJob.builder(...).scheduledFor(due).expiresAt(due.plus(Duration
 - **Every handler is safe to repeat.** The platform learns the outcome only from your answer, so a
   lost answer means a second delivery. Use `once`, or a use case that decides from the stored state.
 - **A repeat that finds nothing to do is no change and an ack.** Return Go `usecase.NoChange[E]()`,
-  Java `Decision.noChange()`, or Rust `Plan::no_change()`, never a business-rule error: that
-  pollutes the error metrics and fails a redelivery that should be acknowledged.
+  Java `Decision.noChange()`, Rust `Plan::no_change()`, or TS `noChange()`, never a business-rule error.
 - **Give each step in a handler its own `once` name.** The record is keyed by the name and the job
   id, so a second step under the same name is skipped.
 - **A call made inside the work is not undone by a rollback.** Send the job id as the idempotency
@@ -124,7 +122,9 @@ In Java: `DispatchJob.builder(...).scheduledFor(due).expiresAt(due.plus(Duration
 - **Reject only what can never succeed, and fail only what may pass.** An error for a bad payload
   spends every attempt; a reject for a database blip needs an operator to requeue the job.
 - **A use case run by a receiver admits the service principal** (Go `usecase.RequireService(cx)`,
-  Rust `Grant::require_service(ctx)`) and sets a retry conflict policy. A handler has no user.
+  Java `Authorize.SERVICE`, Rust `Grant::require_service(ctx)`, TS service grant) and passes a retry
+  conflict policy to the runner (`usecase.WithConflictPolicy`, Java `ConflictPolicy.retry`, Rust
+  `run_joined_with(..., ConflictPolicy::retry(...))`, TS `retryOnConflict`). A handler has no user.
 - **Declare every event type, subscription and dispatch pool in code, and run `sync` as a deploy
   step** (`app sync`; `app sync --dry-run` validates and sends nothing). The platform delivers only
   types it knows, overwrites console edits on sync, and does not delete removed definitions.

@@ -1,7 +1,7 @@
 # Skills for coding agents
 
-This folder holds **skills** for agents that write Go, Java or Rust applications on the
-FlowCatalyst framework. A skill is one folder with a `SKILL.md`: two fields of front matter
+This folder holds **skills** for agents that write Go, Java, Rust or TypeScript applications on the
+Seroni framework. A skill is one folder with a `SKILL.md`: two fields of front matter
 (`name`, and a `description` that says when to use it) and a short body. An agent reads the
 descriptions of all skills and loads a body only when the task matches, so a skill costs nothing
 until it is needed.
@@ -18,14 +18,16 @@ Copy the folders into the application's repository, in both places agents look:
 - `.claude/skills/<name>/SKILL.md` (Claude Code)
 
 A skill describes the framework at the commit it sits in, including what is built and not yet in a
-release. `fw new` writes every skill into both places, and `fw skills update` (or `fw skills install`
-in a repository that has none) replaces the `flowcatalyst-*` folders with those of the `fw` version
-run; it refuses when the application's `go.mod` requires another version of the framework. `fw`
-embeds the skills of the commit it is built from: `go/internal/conformance/shared-files.txt` copies
-each folder into `go/fwcli/skills/`, so a new skill gets a line there too.
+release. `seroni new` writes every skill into both places, and `seroni skills update` (or
+`seroni skills install` in a repository that has none) replaces the `flowcatalyst-*` folders with
+those of the `seroni` version run; it refuses when the application's `go.mod` requires another
+version of the framework. `seroni` embeds the skills of the commit it is built from:
+`go/internal/conformance/shared-files.txt` copies each folder into `go/fwcli/skills/`, so a new
+skill gets a line there too.
 
-`go/internal/skillscheck` is a test that fails when a skill names a Go or Java API the framework
-does not have, refers to a skill that does not exist, or links a docs page that does not exist.
+`go/internal/skillscheck` is a test that fails when a skill names a Go, Java or Rust API the
+framework does not have, refers to a skill that does not exist, or links a docs page that does not
+exist.
 
 ## Writing one
 
@@ -61,5 +63,5 @@ does not have, refers to a skill that does not exist, or links a docs page that 
 | `flowcatalyst-ui-theme` | the kit's look: the design tokens, the application's theme, a client's override | written |
 | `flowcatalyst-admin-pages` | the admin area of a server-rendered service: the framework's pages and the application's own section | written |
 | `flowcatalyst-client-lifecycle` | clients that arrive, are held and leave; the export and the purge | written |
-| `flowcatalyst-application-layout` | where a change goes in a service made by `fw new`; a second aggregate | written |
+| `flowcatalyst-application-layout` | where a change goes in a service made by `seroni new`; a second aggregate | written |
 | `flowcatalyst-ingestion` | data ingestions, standalone Apache Camel Kamelets, Java extensions, per-env config and secrets | written |

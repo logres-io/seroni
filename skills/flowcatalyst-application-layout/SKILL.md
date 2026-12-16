@@ -1,35 +1,36 @@
 ---
 name: flowcatalyst-application-layout
-description: Use when working out where a change goes in a Go, Java or Rust service made by fw new on the FlowCatalyst framework (wiring, the aggregate's package or module, sql, i18n, config), when adding a second aggregate beside the first, or when wiring a new module or role into the one build function.
+description: Use when working out where a change goes in a Go, Java or Rust service made by seroni new on the FlowCatalyst framework (wiring, the aggregate's package or module, sql, i18n, config), or a TypeScript service following ts/examples/orders-demo, when adding a second aggregate beside the first, or when wiring a new module or role into the one build function.
 ---
 
-# Where things go in a service made by `fw new`
+# Where things go in a service made by `seroni new`
 
-`fw new` writes a service of one shape across `--lang go`, `--lang java` and `--lang rust`: linear
-wiring in one place (`app/`, `Application.java`, or `src/lib.rs` + `src/main.rs`), one package or
-module per aggregate, the schema and checked queries beside it, and nothing that discovers code by
-itself. Keep the shape: an agent or person reading the service later finds each kind of code in one
-place, and `make check` stays the whole gate. Below the aggregate is called `orders`.
+`seroni new` writes a service of one shape across `--lang go`, `--lang java` and `--lang rust`:
+linear wiring in one place (`app/`, `Application.java`, or `src/app.rs` + `src/main.rs`), one
+package or module per aggregate, the schema and checked queries beside it, and nothing that
+discovers code by itself (TypeScript services follow `ts/examples/orders-demo` with `src/domain/`,
+`src/app/`, `src/api/`). Keep the shape: an agent or person reading the service later finds each
+kind of code in one place, and `make check` stays the whole gate. Below the aggregate is called `orders`.
 
 Full page: <https://docs.logres.io/framework/getting-started/>.
 
 ## The map
 
-| A change to | Go (`fw new`) | Java (`--lang java`) | Rust (`--lang rust` / `orders-demo`) |
+| A change to | Go (`seroni new`) | Java (`--lang java`) | Rust (`--lang rust` / `orders-demo`) |
 |---|---|---|---|
-| Record, fields, status | `orders/orders.go`, then migration | `Order.java` (aggregate package) | `src/orders/domain.rs` (or `src/domain.rs`) |
-| Events and definitions | `orders/events.go`, `definitions.go` | `OrderEvents.java`, `Application.java` | `src/orders/events.rs`, `src/lib.rs` |
+| Record, fields, status | `orders/orders.go`, then migration | `Order.java` (aggregate package) | `src/orders/domain.rs` (or `src/sample_items.rs`) |
+| Events and definitions | `orders/events.go`, `definitions.go` | `OrderEvents.java`, `Application.java` | `src/orders/events.rs`, `src/app.rs` |
 | Commands and validation | `orders/commands.go` (`validate.FieldOf`) | command records + `Validator` | command structs + `seroni_http::validate::Validator` |
 | Writes to business data | `orders/usecases.go` (`flowcatalyst-use-case`) | `OrderUseCases.java` | `src/orders/usecases.rs` (`seroni-usecase`) |
-| Checked queries | `sql/orders.sql` -> `make generate`; `orders/repository.go` | `src/main/sql/.../*.sql` -> `java-generated/`; `OrderRepository.java` | `sqlx::query!` in `repository.rs` -> `cargo fw sql prepare` (`.sqlx/`) |
+| Checked queries | `sql/orders.sql` -> `make generate`; `orders/repository.go` | `@SqlQueries` interface + `SqlSchemaCheck.verify` (or `src/main/sql/...` -> `java-generated/`); `OrderRepository.java` | `sqlx::query!` in `repository.rs` -> `cargo seroni sql prepare` (`.sqlx/`) |
 | Tables and columns | `orders/migrations/` (`flowcatalyst-schema`) | `src/main/resources/db/migration/orders/` | `migrations/orders/`, listed in `fw-sql.toml` |
 | JSON operations | `orders/api.go` (`DeclareAPI`, `Bind`) | `OrdersApi.java` (`OpenApi.declare`, `routes.bind`) | `src/orders/api.rs` (`OperationBuilder`, `Router::operation`) |
 | Pages and i18n | `orders/pages.templ`, `pages.go`; `i18n/en.json` | JTE templates; i18n catalogs | `seroni-ui` views and `seroni-i18n` catalogs |
 | Receivers and timers | `orders/receiver.go` (`flowcatalyst-events-and-dispatch`) | receiver wiring in `Application.java` | `Receivers::on_dispatch_named` (`seroni-logres`) |
 | Admin section | `orders/admin.go` (`flowcatalyst-admin-pages`) | `OrdersApi` / `AdminPages` | `AdminSection` on `AdminRegistry` (`seroni-admin`) |
-| Permissions and roles | `orders/permissions.go`; `app/roles.go` | permissions + `Application.java` | permission constants + `RoleDef` in `src/lib.rs` |
+| Permissions and roles | `orders/permissions.go`; `app/roles.go` | permissions + `Application.java` | permission constants + `RoleDef` in `src/app.rs` |
 | Config and secrets | `config/application.yaml`; `secrets.local.example.yaml` | `config/application.yaml`; `secrets.local.example.yaml` | `config/application.yaml`; `secrets.local.example.yaml` |
-| Framework modules | `app.Declare`, `app.Build` | `App.create` -> `Boot` in `Application.java` | `declare(&mut AppBuilder)`, `build(&mut Boot, ...)` in `src/lib.rs` |
+| Framework modules | `app.Declare`, `app.Build` | `App.create` -> `Boot` in `Application.java` | `declare(&mut AppBuilder)`, `build(&mut Boot, ...)` in `src/app.rs` |
 
 ## Adding a second aggregate
 
@@ -39,8 +40,9 @@ Full page: <https://docs.logres.io/framework/getting-started/>.
    via `app.Module(id).Migrations(...)` (Go), `MigrationSet.contribute(...)` (Java), or
    `d.migrations(migration_set())` in `Module::declare` (Rust). Never edit released migrations.
 3. Register the migration set for checked SQL: Go `tools/fwsql/main.go` + `sql/invoices.sql` +
-   `make generate`; Java `src/main/sql/...` + `./mvnw -Pgenerate-sql -DskipTests package`; Rust add
-   an entry to `fw-sql.toml` + `cargo fw sql prepare` (committing `.sqlx/`).
+   `make generate`; Java `@SqlQueries` interface verified with `SqlSchemaCheck.verify` (or legacy
+   `src/main/sql/...` + `./mvnw -Pgenerate-sql -DskipTests package`); Rust add an entry to
+   `fw-sql.toml` + `cargo seroni sql prepare` (committing `.sqlx/`).
 4. Wire declarations beside the first aggregate: migrations, typed operations, admin section and
    platform definitions in the one declare function.
 5. Wire services beside the first in the one build function: use cases on the same runner,
@@ -50,7 +52,7 @@ Full page: <https://docs.logres.io/framework/getting-started/>.
 7. Copy the tests' shape: use cases, repository, operations, receiver. Run `make check` and update
    the committed OpenAPI document.
 
-From the Go template's `app.Build` (Rust `src/lib.rs` follows the same linear `declare` -> `build`
+From the Go template's `app.Build` (Rust `src/app.rs` follows the same linear `declare` -> `build`
 sequence with `Databases::connect`, `dbs.migrate`, `UseCases::build`):
 
 ```go
@@ -65,7 +67,7 @@ useCases, err := sampleitem.NewUseCases(runner, sampleitem.Deps{
 ## Rules
 
 - One package or module per aggregate, and wiring only in the application root (`app/`,
-  `Application.java`, `src/lib.rs`): building services inside another aggregate hides start-up order.
+  `Application.java`, `src/app.rs`): building services inside another aggregate hides start-up order.
 - No DI container, no classpath/package scanning, no `init()` registration: wiring is plain calls
   so a missing piece fails at compile time or start-up.
 - An aggregate does not import another aggregate. When one must react to another, it subscribes to
@@ -77,12 +79,12 @@ useCases, err := sampleitem.NewUseCases(runner, sampleitem.Deps{
 - A table that only grows is partitioned (skill `flowcatalyst-schema`); the template's aggregate
   table is not, because its rows change and stay.
 - Every message a page shows is a key in `i18n/en.json` under the aggregate's prefix.
-- The `flowcatalyst-*` skills are replaced by `fw skills update`; this service's own rules go in
+- The `flowcatalyst-*` skills are replaced by `seroni skills update`; this service's own rules go in
   `AGENTS.md` (kept identical to `CLAUDE.md`, which `make check` compares).
 
 ## Done when
 
-- `make check` passes (`./mvnw verify` in Java; `cargo test`, `cargo clippy`, `cargo fw sql check`
+- `make check` passes (`./mvnw verify` in Java; `cargo test`, `cargo clippy`, `cargo seroni sql check`
   in Rust), and code/OpenAPI generation changes nothing.
 - Built-in declaration commands (`list`, `routes`, `config-schema`, `sync --dry-run`) print
   commands, operations, settings and definitions without starting a database. Run
