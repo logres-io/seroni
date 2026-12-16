@@ -62,9 +62,7 @@ impl HttpClients {
                     match state {
                         CircuitState::Closed => CheckResult::Up,
                         CircuitState::Open => CheckResult::Down("circuit open".to_owned()),
-                        CircuitState::HalfOpen => {
-                            CheckResult::Down("circuit half-open".to_owned())
-                        }
+                        CircuitState::HalfOpen => CheckResult::Down("circuit half-open".to_owned()),
                     }
                 }
             });

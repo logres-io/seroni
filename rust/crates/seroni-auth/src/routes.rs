@@ -2039,15 +2039,23 @@ mod tests {
             Method::GET,
             "/auth/login?returnTo=%2Forders%3Ftab%3Dopen&prompt=select_account&login_hint=ada%40example.test",
         );
-        req.headers
-            .insert(header::HOST, HeaderValue::from_static("secondary.example.test"));
+        req.headers.insert(
+            header::HOST,
+            HeaderValue::from_static("secondary.example.test"),
+        );
         let resp = client.send(req).await;
         assert_eq!(resp.status, 302);
         let loc = resp.header("location").expect("Location header");
-        assert!(loc.starts_with("https://app.example.test/auth/login?"), "got {loc}");
+        assert!(
+            loc.starts_with("https://app.example.test/auth/login?"),
+            "got {loc}"
+        );
         assert!(loc.contains("returnTo=%2Forders%3Ftab%3Dopen"), "got {loc}");
         assert!(loc.contains("prompt=select_account"), "got {loc}");
         assert!(loc.contains("login_hint=ada%40example.test"), "got {loc}");
-        assert!(resp.header("set-cookie").is_none(), "must not set state cookie on secondary host");
+        assert!(
+            resp.header("set-cookie").is_none(),
+            "must not set state cookie on secondary host"
+        );
     }
 }

@@ -146,8 +146,8 @@ func checkAuditDataMethod(pass *analysis.Pass, f *ast.FuncDecl, sig *types.Signa
 
 func checkExecuteCommand(pass *analysis.Pass, f *ast.FuncDecl, sig *types.Signature) {
 	params := sig.Params()
-	for i := range params.Len() {
-		pType := params.At(i).Type()
+	for p := range params.Variables() {
+		pType := p.Type()
 		named, ok := pType.(*types.Named)
 		if !ok || namedTypePath(named) != frameworkPrefix+"/usecase.Authorized" {
 			continue
@@ -211,8 +211,8 @@ func isNoAuditDataField(field *types.Var) bool {
 }
 
 func embedsNoAuditData(st *types.Struct) bool {
-	for i := range st.NumFields() {
-		if isNoAuditDataField(st.Field(i)) {
+	for field := range st.Fields() {
+		if isNoAuditDataField(field) {
 			return true
 		}
 	}
