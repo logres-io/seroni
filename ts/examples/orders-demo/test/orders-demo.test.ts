@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
+import { assertQueriesValid, checkQueries } from "@seroni/db";
 import { createSqlClient } from "@seroni/runtime";
 import { acquireTestPostgres, createIsolatedDatabase } from "@seroni/testing";
-import { buildOrdersApp, migrateOrdersDemo } from "../src/index.ts";
+import { buildOrdersApp, migrateOrdersDemo, orderQueries } from "../src/index.ts";
 
 let pgHandle: Awaited<ReturnType<typeof acquireTestPostgres>>;
 
@@ -15,6 +16,24 @@ after(() => {
 });
 
 describe("@seroni/orders-demo end-to-end integration", () => {
+  it("verifies all orderQueries against the migrated PostgreSQL 18 schema via PREPARE", async () => {
+    const iso = await createIsolatedDatabase(pgHandle.baseUrl, createSqlClient);
+    try {
+      const mig = await migrateOrdersDemo(iso.db);
+      assert.equal(mig.ok, true);
+
+      const checked = await checkQueries(iso.db, orderQueries);
+      assert.equal(
+        checked.ok,
+        true,
+        !checked.ok ? checked.error.map((e) => `${e.queryName}: ${e.message}`).join("; ") : "",
+      );
+      await assertQueriesValid(iso.db, orderQueries);
+    } finally {
+      await iso.drop();
+    }
+  });
+
   it("runs place-order, add-line, get-order, list-orders, cancel-order, optimistic retry, tenant isolation, and outbox rows over real HTTP + PostgreSQL 18", async () => {
     const iso = await createIsolatedDatabase(pgHandle.baseUrl, createSqlClient);
     try {

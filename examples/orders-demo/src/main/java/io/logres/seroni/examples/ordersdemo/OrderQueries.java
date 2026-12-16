@@ -45,18 +45,7 @@ public final class OrderQueries {
    */
   public static List<Summary> summaries(Database db, ClientId client) throws SQLException {
     try (Connection c = db.dataSource().getConnection()) {
-      return OrderSql.summaries(c, client).stream()
-          .map(
-              r ->
-                  new Summary(
-                      r.id().value(),
-                      r.customer(),
-                      r.status(),
-                      r.version(),
-                      (int) r.lineCount(),
-                      r.totalCents(),
-                      r.firstSku()))
-          .toList();
+      return OrderSql.create().summaries(c, client);
     }
   }
 }
