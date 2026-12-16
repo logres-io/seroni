@@ -14,8 +14,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/flowcatalyst/go-sdk/auth"
-	"github.com/flowcatalyst/go-sdk/client"
+	"github.com/logres-io/go-sdk/auth"
+	"github.com/logres-io/go-sdk/client"
 
 	"seroni.logres.io/go/config"
 	"seroni.logres.io/go/fw"
@@ -98,9 +98,9 @@ const (
 type PlatformClient struct {
 	app       fw.ApplicationCode
 	base      string
-	sdk       *client.FlowCatalystClient
-	reporting *client.FlowCatalystClient
-	public    *client.FlowCatalystClient // SDK(): refreshes a rejected token once
+	sdk       *client.LogresClient
+	reporting *client.LogresClient
+	public    *client.LogresClient // SDK(): refreshes a rejected token once
 	tokens    *auth.ClientCredentialsProvider
 	http      *platformHTTP
 	enabled   bool
@@ -124,7 +124,7 @@ func newPlatformClient(baseURL url.URL, app fw.ApplicationCode, clientID string,
 	tokens := auth.NewClientCredentialsProvider(auth.ClientCredentialsConfig{
 		IssuerURL: base, ClientID: clientID, ClientSecret: clientSecret.Reveal(), HTTPClient: httpc,
 	})
-	mk := func(attempts int) *client.FlowCatalystClient {
+	mk := func(attempts int) *client.LogresClient {
 		return client.New(base, client.WithTokenProvider(tokens.Token), client.WithTimeout(timeout),
 			client.WithHTTPClient(httpc), client.WithRetry(attempts, 100*time.Millisecond))
 	}
@@ -152,14 +152,14 @@ func (c *PlatformClient) BaseURL() (string, error) {
 	return c.base, nil
 }
 
-// SDK returns a client of the platform SDK (github.com/flowcatalyst/go-sdk/client) that calls the
+// SDK returns a client of the platform SDK (github.com/logres-io/go-sdk/client) that calls the
 // platform as the application's service account, for the platform APIs this wrapper does not cover
 // (field workers, clients, principals). It uses the token [PlatformClient.AccessToken] caches; a
 // call the platform answers 401 clears that token and is sent once more with a fresh one. The SDK
 // retries 408, 425, 429 and 5xx itself (3 attempts). Its errors are the SDK's (*client.APIError
 // carries the platform's answer: log it, never return it to a caller). The one place an SDK type
 // appears in this package's API; it is the same client for every call.
-func (c *PlatformClient) SDK() (*client.FlowCatalystClient, error) {
+func (c *PlatformClient) SDK() (*client.LogresClient, error) {
 	if !c.enabled {
 		return nil, ErrDisabled
 	}

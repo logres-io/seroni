@@ -3,10 +3,10 @@ package io.logres.seroni.flowcatalyst;
 import io.logres.seroni.config.Secret;
 import io.logres.seroni.context.ApplicationCode;
 import io.logres.seroni.context.PrincipalId;
-import io.flowcatalyst.sdk.FlowCatalystClient;
-import io.flowcatalyst.sdk.error.FlowCatalystException;
-import io.flowcatalyst.sdk.generated.model.CompleteInstanceRequest;
-import io.flowcatalyst.sdk.generated.model.WriteInstanceLogRequest;
+import io.logres.sdk.LogresClient;
+import io.logres.sdk.error.LogresException;
+import io.logres.sdk.generated.model.CompleteInstanceRequest;
+import io.logres.sdk.generated.model.WriteInstanceLogRequest;
 import java.net.URI;
 import java.time.Duration;
 import java.util.List;
@@ -24,8 +24,8 @@ import tools.jackson.databind.JsonNode;
  */
 public final class PlatformClient {
 
-  private final @Nullable FlowCatalystClient sdk;
-  private final @Nullable FlowCatalystClient reporting;
+  private final @Nullable LogresClient sdk;
+  private final @Nullable LogresClient reporting;
   private final @Nullable ApplicationCode application;
   private final @Nullable PlatformHttp http;
   private final @Nullable URI baseUrl;
@@ -41,8 +41,8 @@ public final class PlatformClient {
   private volatile @Nullable Resolved resolved;
 
   private PlatformClient(
-      @Nullable FlowCatalystClient sdk,
-      @Nullable FlowCatalystClient reporting,
+      @Nullable LogresClient sdk,
+      @Nullable LogresClient reporting,
       @Nullable ApplicationCode application,
       @Nullable PlatformHttp http,
       @Nullable URI baseUrl) {
@@ -64,13 +64,13 @@ public final class PlatformClient {
       Secret clientSecret,
       Duration timeout,
       @Nullable URI subscriptionTargetBaseUrl) {
-    FlowCatalystClient main =
+    LogresClient main =
         builder(baseUrl, clientId, clientSecret, timeout, subscriptionTargetBaseUrl).build();
     // The SDK retries 408, 429, 502, 503 and 504 inside every call, with no per-call switch. The
     // scheduled-job reports have their own bounded retry (ScheduledJobRunner), so they use a
     // second client that makes exactly one HTTP call per attempt; otherwise 3 retries of ours
     // would multiply with 3 of the SDK's, up to 16 calls. It has its own token cache.
-    FlowCatalystClient reporting =
+    LogresClient reporting =
         builder(baseUrl, clientId, clientSecret, timeout, subscriptionTargetBaseUrl)
             .retryAttempts(0)
             .build();
@@ -80,23 +80,23 @@ public final class PlatformClient {
     return new PlatformClient(main, reporting, application, http, baseUrl);
   }
 
-  private static String tokenOf(FlowCatalystClient client) {
+  private static String tokenOf(LogresClient client) {
     try {
       return client.tokenManager().getToken();
-    } catch (FlowCatalystException e) {
+    } catch (LogresException e) {
       String message = e.getMessage();
       throw new PlatformException(message == null ? "platform call failed" : message, e);
     }
   }
 
-  private static FlowCatalystClient.Builder builder(
+  private static LogresClient.Builder builder(
       URI baseUrl,
       String clientId,
       Secret clientSecret,
       Duration timeout,
       @Nullable URI subscriptionTargetBaseUrl) {
-    FlowCatalystClient.Builder builder =
-        FlowCatalystClient.builder()
+    LogresClient.Builder builder =
+        LogresClient.builder()
             .baseUrl(baseUrl.toString())
             .clientCredentials(clientId, clientSecret.reveal())
             .timeout(timeout);
@@ -165,7 +165,7 @@ public final class PlatformClient {
   public String accessToken() {
     try {
       return sdk().tokenManager().getToken();
-    } catch (FlowCatalystException e) {
+    } catch (LogresException e) {
       String message = e.getMessage();
       throw new PlatformException(message == null ? "platform call failed" : message, e);
     }
@@ -230,7 +230,7 @@ public final class PlatformClient {
     }
     try {
       reporting().scheduledJobs().completeInstance(instanceId, request);
-    } catch (FlowCatalystException e) {
+    } catch (LogresException e) {
       throw failed(e);
     }
   }
@@ -250,17 +250,17 @@ public final class PlatformClient {
         new WriteInstanceLogRequest().level(level.name()).message(message);
     try {
       reporting().scheduledJobs().logForInstance(instanceId, request);
-    } catch (FlowCatalystException e) {
+    } catch (LogresException e) {
       throw failed(e);
     }
   }
 
-  private static PlatformException failed(FlowCatalystException e) {
+  private static PlatformException failed(LogresException e) {
     String message = e.getMessage();
     PlatformException.Kind kind =
         switch (e.error()) {
-          case io.flowcatalyst.sdk.error.SdkError.Forbidden f -> PlatformException.Kind.FORBIDDEN;
-          case io.flowcatalyst.sdk.error.SdkError.NotFound n -> PlatformException.Kind.NOT_FOUND;
+          case io.logres.sdk.error.SdkError.Forbidden f -> PlatformException.Kind.FORBIDDEN;
+          case io.logres.sdk.error.SdkError.NotFound n -> PlatformException.Kind.NOT_FOUND;
           default -> PlatformException.Kind.OTHER;
         };
     return new PlatformException(kind, message == null ? "platform call failed" : message, e);
@@ -346,7 +346,7 @@ public final class PlatformClient {
       var response =
           sdk().eventTypes()
               .list(
-                  new io.flowcatalyst.sdk.resources.EventTypesResource.Filters(
+                  new io.logres.sdk.resources.EventTypesResource.Filters(
                       status, application, null, subdomain, aggregate));
       List<EventTypeInfo> out = new java.util.ArrayList<>();
       if (response != null && response.getItems() != null) {
@@ -355,7 +355,7 @@ public final class PlatformClient {
         }
       }
       return List.copyOf(out);
-    } catch (FlowCatalystException e) {
+    } catch (LogresException e) {
       throw failed(e);
     }
   }
@@ -371,7 +371,7 @@ public final class PlatformClient {
   public EventTypeInfo eventType(String id) {
     try {
       return eventType(sdk().eventTypes().get(id));
-    } catch (FlowCatalystException e) {
+    } catch (LogresException e) {
       throw failed(e);
     }
   }
@@ -394,7 +394,7 @@ public final class PlatformClient {
         }
       }
       return List.copyOf(out);
-    } catch (FlowCatalystException e) {
+    } catch (LogresException e) {
       throw failed(e);
     }
   }
@@ -410,7 +410,7 @@ public final class PlatformClient {
   public RoleInfo role(String name) {
     try {
       return role(sdk().roles().get(name));
-    } catch (FlowCatalystException e) {
+    } catch (LogresException e) {
       throw failed(e);
     }
   }
@@ -832,7 +832,7 @@ public final class PlatformClient {
     return h;
   }
 
-  private static EventTypeInfo eventType(io.flowcatalyst.sdk.generated.model.EventTypeResponse r) {
+  private static EventTypeInfo eventType(io.logres.sdk.generated.model.EventTypeResponse r) {
     List<SpecVersion> versions = new java.util.ArrayList<>();
     if (r.getSpecVersions() != null) {
       for (var v : r.getSpecVersions()) {
@@ -852,7 +852,7 @@ public final class PlatformClient {
         List.copyOf(versions));
   }
 
-  private static RoleInfo role(io.flowcatalyst.sdk.generated.model.RoleResponse r) {
+  private static RoleInfo role(io.logres.sdk.generated.model.RoleResponse r) {
     return new RoleInfo(
         nz(r.getId()),
         nz(r.getName()),
@@ -880,8 +880,8 @@ public final class PlatformClient {
   }
 
   /** The SDK client that never retries inside a call, for the module's own bounded retries. */
-  private FlowCatalystClient reporting() {
-    FlowCatalystClient client = reporting;
+  private LogresClient reporting() {
+    LogresClient client = reporting;
     if (client == null) {
       throw disabledException();
     }
@@ -889,18 +889,18 @@ public final class PlatformClient {
   }
 
   /**
-   * The FlowCatalyst Java SDK client this wrapper uses ({@code io.flowcatalyst:flowcatalyst-sdk}),
+   * The Logres Java SDK client this wrapper uses ({@code io.logres:logres-sdk}),
    * for the platform APIs the wrapper has no method for. It holds the application's service-account
    * credentials and shares the token cache with {@link #accessToken()} and {@link #clearToken()}: on
    * a {@code 401} it drops the cached token, fetches a new one and sends the request once more. It
    * also retries {@code 408}, {@code 429}, {@code 502}, {@code 503} and {@code 504} inside each call.
-   * Its errors are the SDK's ({@code FlowCatalystException}), not {@link PlatformException}.
+   * Its errors are the SDK's ({@code LogresException}), not {@link PlatformException}.
    *
    * @return the SDK client
    * @throws IllegalStateException when the module is disabled
    */
-  public FlowCatalystClient sdk() {
-    FlowCatalystClient client = sdk;
+  public LogresClient sdk() {
+    LogresClient client = sdk;
     if (client == null) {
       throw disabledException();
     }

@@ -8,7 +8,7 @@ import (
 	"log/slog"
 	"strings"
 
-	fcsync "github.com/flowcatalyst/go-sdk/sync"
+	fcsync "github.com/logres-io/go-sdk/sync"
 
 	"seroni.logres.io/go/internal/javafmt"
 )

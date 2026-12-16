@@ -54,10 +54,10 @@
       <type>test-jar</type>
       <scope>test</scope>
     </dependency>
-    <!-- Outbox payload verification against the FlowCatalyst SDK types. -->
+    <!-- Outbox payload verification against the Logres SDK types. -->
     <dependency>
-      <groupId>io.flowcatalyst</groupId>
-      <artifactId>flowcatalyst-sdk</artifactId>
+      <groupId>io.logres</groupId>
+      <artifactId>logres-sdk</artifactId>
       <scope>test</scope>
     </dependency>
   </dependencies>

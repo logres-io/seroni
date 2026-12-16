@@ -62,22 +62,21 @@ jobs:
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          sdk=$(sed -n 's/.*<flowcatalyst-sdk.version>\([^<]*\)<\/flowcatalyst-sdk.version>.*/\1/p' seroni-bom/pom.xml)
+          sdk=$(sed -n 's/.*<logres-sdk.version>\([^<]*\)<\/logres-sdk.version>.*/\1/p' seroni-bom/pom.xml)
           if [ -z "$sdk" ]; then
-            echo "could not read flowcatalyst-sdk.version from seroni-bom/pom.xml" >&2
+            echo "could not read logres-sdk.version from seroni-bom/pom.xml" >&2
             exit 1
           fi
           echo "sdk=$sdk" >> "$GITHUB_OUTPUT"
 
-      # seroni-logres depends on io.flowcatalyst:flowcatalyst-sdk. From 0.0.30 the
-      # platform publishes it to GitHub Packages (flowcatalyst/flowcatalyst), but this build still
-      # compiles it from the platform repository's tag: it needs no cross-repository package
-      # permission and works for versions that were never published. It is NOT published here.
-      # PLATFORM_REPO_TOKEN is only needed if that repository is private.
-      - name: Check out the FlowCatalyst Java SDK
+      # seroni-logres depends on io.logres:logres-sdk. The platform publishes it to GitHub Packages
+      # (logres-io/logres), and this build compiles it from the platform repository's tag: it needs
+      # no cross-repository package permission and works for versions that were never published. It
+      # is NOT published here. PLATFORM_REPO_TOKEN is only needed if that repository is private.
+      - name: Check out the Logres Java SDK
         uses: actions/checkout@v7
         with:
-          repository: flowcatalyst/flowcatalyst
+          repository: logres-io/logres
           ref: java-sdk/v${{ steps.version.outputs.sdk }}
           path: platform
           token: ${{ secrets.PLATFORM_REPO_TOKEN || github.token }}

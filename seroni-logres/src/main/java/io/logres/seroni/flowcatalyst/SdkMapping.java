@@ -1,8 +1,8 @@
 package io.logres.seroni.flowcatalyst;
 
-import io.flowcatalyst.sdk.sync.Definitions;
-import io.flowcatalyst.sdk.sync.Definitions.DefinitionSet;
-import io.flowcatalyst.sdk.sync.Definitions.PermissionRef;
+import io.logres.sdk.sync.Definitions;
+import io.logres.sdk.sync.Definitions.DefinitionSet;
+import io.logres.sdk.sync.Definitions.PermissionRef;
 import java.util.List;
 
 /** Maps the framework's definition types to the SDK's. The only place SDK definition types are named. */

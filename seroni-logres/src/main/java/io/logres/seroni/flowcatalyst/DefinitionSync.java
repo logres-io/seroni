@@ -2,11 +2,11 @@ package io.logres.seroni.flowcatalyst;
 
 import io.logres.seroni.config.Config;
 import io.logres.seroni.flags.FlagDefinition;
-import io.flowcatalyst.sdk.sync.DefinitionSyncException;
-import io.flowcatalyst.sdk.sync.Definitions.DefinitionSet;
-import io.flowcatalyst.sdk.sync.SyncOptions;
-import io.flowcatalyst.sdk.sync.SyncOptions.SyncCategory;
-import io.flowcatalyst.sdk.sync.SyncResult;
+import io.logres.sdk.sync.DefinitionSyncException;
+import io.logres.sdk.sync.Definitions.DefinitionSet;
+import io.logres.sdk.sync.SyncOptions;
+import io.logres.sdk.sync.SyncOptions.SyncCategory;
+import io.logres.sdk.sync.SyncResult;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.HashSet;

@@ -3,9 +3,9 @@ module seroni.logres.io/go/logres
 go 1.27
 
 require (
-	seroni.logres.io/go v0.16.0
-	github.com/flowcatalyst/go-sdk v0.13.0
 	github.com/jackc/pgx/v5 v5.13.0
+	github.com/logres-io/go-sdk v0.16.0
+	seroni.logres.io/go v0.16.0
 )
 
 require (

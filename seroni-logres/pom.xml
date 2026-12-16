@@ -17,8 +17,8 @@
       <artifactId>seroni-data</artifactId>
     </dependency>
     <dependency>
-      <groupId>io.flowcatalyst</groupId>
-      <artifactId>flowcatalyst-sdk</artifactId>
+      <groupId>io.logres</groupId>
+      <artifactId>logres-sdk</artifactId>
     </dependency>
     <dependency>
       <groupId>tools.jackson.core</groupId>

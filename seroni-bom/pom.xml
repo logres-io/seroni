@@ -60,7 +60,7 @@
     <!-- seroni-filesign-pgp: optional OpenPGP verification module -->
     <bouncycastle.version>1.80</bouncycastle.version>
     <jackson.version>3.3.0</jackson.version>
-    <flowcatalyst-sdk.version>0.5.0</flowcatalyst-sdk.version>
+    <logres-sdk.version>0.8.0</logres-sdk.version>
     <vertx.version>5.2.3</vertx.version>
     <!-- seroni-ui (optional, M-UI): precompiled templates; 3.2.4 released 2026-04-29 -->
     <jte.version>3.2.5</jte.version>
@@ -275,12 +275,12 @@
         <artifactId>vertx-core</artifactId>
         <version>${vertx.version}</version>
       </dependency>
-      <!-- The FlowCatalyst SDK. Compile dependency of seroni-logres only; framework-usecase
+      <!-- The Logres SDK. Compile dependency of seroni-logres only; seroni-data
            uses it in test scope, to prove outbox payloads are what it writes. -->
       <dependency>
-        <groupId>io.flowcatalyst</groupId>
-        <artifactId>flowcatalyst-sdk</artifactId>
-        <version>${flowcatalyst-sdk.version}</version>
+        <groupId>io.logres</groupId>
+        <artifactId>logres-sdk</artifactId>
+        <version>${logres-sdk.version}</version>
       </dependency>
 
       <dependency>
