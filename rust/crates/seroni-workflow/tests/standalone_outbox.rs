@@ -70,10 +70,6 @@ impl UseCase for StartOrder {
     type Command = String;
     type Event = OrderEvent;
 
-    fn conflict_policy(&self) -> ConflictPolicy {
-        ConflictPolicy::Fail
-    }
-
     async fn authorize(
         &self,
         _ctx: &Context,

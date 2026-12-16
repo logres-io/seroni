@@ -798,11 +798,11 @@ public final class ClientRegistry {
     Context cx = base.forClient(client);
     Trace.current().set(Attr.string("fw.client.transition", cause));
     Command cmd = Command.apply(client, a, found, p.adopt() && !filled.get(), false);
-    UseCaseResult<ClientEvent> result = p.useCases().run(cases.apply, cx, cmd);
+    UseCaseResult<ClientEvent> result = p.useCases().run(cases.apply, cx, cmd, LifecycleCases.CONFLICT_POLICY);
     if (result instanceof UseCaseResult.Failed<ClientEvent> f && f.error().code().equals("UNIQUE_VIOLATION")) {
       // another replica (or the fill and an announcement) wrote the client's first row at the same
       // time: the answer is applied again to the row it wrote
-      result = p.useCases().run(cases.apply, cx, cmd);
+      result = p.useCases().run(cases.apply, cx, cmd, LifecycleCases.CONFLICT_POLICY);
     }
     switch (result) {
       case UseCaseResult.Failed<ClientEvent> f -> {
@@ -1091,7 +1091,7 @@ public final class ClientRegistry {
       return PurgeStart.DONE;
     }
     UseCaseResult<ClientEvent> result =
-        p.useCases().run(cases.startPurge, base.forClient(client), Command.startPurge(client, offboarding, forcedBy));
+        p.useCases().run(cases.startPurge, base.forClient(client), Command.startPurge(client, offboarding, forcedBy), LifecycleCases.CONFLICT_POLICY);
     forget(client);
     switch (result) {
       case UseCaseResult.Committed<ClientEvent> c -> changed(client, ClientState.OFFBOARDING, ClientState.PURGING, cause);
@@ -1350,7 +1350,7 @@ public final class ClientRegistry {
           if (code == null) {
             continue;
           }
-          UseCaseResult<ClientEvent> result = p.useCases().run(cases.recordFailure, cx, Command.recordFailure(c.code(), runId, code));
+          UseCaseResult<ClientEvent> result = p.useCases().run(cases.recordFailure, cx, Command.recordFailure(c.code(), runId, code), LifecycleCases.CONFLICT_POLICY);
           forget(c.code());
           switch (result) {
             case UseCaseResult.Committed<ClientEvent> committed -> {
@@ -1509,7 +1509,7 @@ public final class ClientRegistry {
     Context cx = base().forClient(client);
     Instant now = now();
     PlatformState answer = new PlatformState("", client, PlatformState.ACTIVE, true, now, null, 1);
-    UseCaseResult<ClientEvent> applied = p.useCases().run(cases.apply, cx, Command.apply(client, answer, true, false, true));
+    UseCaseResult<ClientEvent> applied = p.useCases().run(cases.apply, cx, Command.apply(client, answer, true, false, true), LifecycleCases.CONFLICT_POLICY);
     if (applied instanceof UseCaseResult.Failed<ClientEvent> f) {
       throw new Refused(f.error());
     }
@@ -1524,7 +1524,7 @@ public final class ClientRegistry {
       runInProcess(cx, h);
     }
     UseCaseResult<ClientEvent> finished =
-        p.useCases().run(cases.finish, cx, Command.finish(client, null, Transitions.ONBOARD, null, List.of(), true));
+        p.useCases().run(cases.finish, cx, Command.finish(client, null, Transitions.ONBOARD, null, List.of(), true), LifecycleCases.CONFLICT_POLICY);
     forget(client);
     switch (finished) {
       case UseCaseResult.Committed<ClientEvent> c -> changed(client, ClientState.ONBOARDING, c.event().state(), "static");
@@ -1695,7 +1695,7 @@ public final class ClientRegistry {
    * @return the use case's result
    */
   public UseCaseResult<ClientEvent> retryTransition(Context cx, ClientId client) {
-    UseCaseResult<ClientEvent> out = p.useCases().run(cases.restart, cx.forClient(client), Command.operator(client, operatorName(cx)));
+    UseCaseResult<ClientEvent> out = p.useCases().run(cases.restart, cx.forClient(client), Command.operator(client, operatorName(cx)), LifecycleCases.CONFLICT_POLICY);
     forget(client);
     return out;
   }
@@ -1710,7 +1710,7 @@ public final class ClientRegistry {
    * @return the use case's result
    */
   public UseCaseResult<ClientEvent> confirmPurgeDate(Context cx, ClientId client) {
-    UseCaseResult<ClientEvent> out = p.useCases().run(cases.confirmDate, cx.forClient(client), Command.operator(client, operatorName(cx)));
+    UseCaseResult<ClientEvent> out = p.useCases().run(cases.confirmDate, cx.forClient(client), Command.operator(client, operatorName(cx)), LifecycleCases.CONFLICT_POLICY);
     forget(client);
     return out;
   }
@@ -1727,7 +1727,7 @@ public final class ClientRegistry {
    *     the platform being unreachable (the timer or the reconcile starts it then)
    */
   public UseCaseResult<ClientEvent> purgeWithoutExport(Context cx, ClientId client) throws Exception {
-    UseCaseResult<ClientEvent> out = p.useCases().run(cases.forcePurge, cx.forClient(client), Command.operator(client, operatorName(cx)));
+    UseCaseResult<ClientEvent> out = p.useCases().run(cases.forcePurge, cx.forClient(client), Command.operator(client, operatorName(cx)), LifecycleCases.CONFLICT_POLICY);
     forget(client);
     if (out instanceof UseCaseResult.Committed<ClientEvent> c) {
       startPurge(base(), client, c.event().offboardingId(), "operator", null);
@@ -1744,7 +1744,7 @@ public final class ClientRegistry {
    * @return the use case's result
    */
   public UseCaseResult<ClientEvent> startExport(Context cx) {
-    UseCaseResult<ClientEvent> out = p.useCases().run(cases.startExport, cx, Command.operator(cx.client(), operatorName(cx)));
+    UseCaseResult<ClientEvent> out = p.useCases().run(cases.startExport, cx, Command.operator(cx.client(), operatorName(cx)), LifecycleCases.CONFLICT_POLICY);
     forget(cx.client());
     return out;
   }

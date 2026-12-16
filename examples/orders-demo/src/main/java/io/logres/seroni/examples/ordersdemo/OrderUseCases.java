@@ -58,6 +58,7 @@ public final class OrderUseCases {
   private final Database database;
   private final Events events;
   private final Ids ids;
+  private final Policies policies;
   private final UseCase<PlaceOrder, OrderPlaced> placeOrder;
   private final UseCase<AddLine, OrderLineAdded> addLine;
   private final UseCase<CancelOrder, OrderCancelled> cancelOrder;
@@ -69,7 +70,7 @@ public final class OrderUseCases {
    * @param database the database the use cases read from
    * @param events makes event metadata
    * @param ids generates order and line ids
-   * @param policies the conflict policies
+   * @param policies the conflict policies callers pass to {@link io.logres.seroni.usecase.UseCases#run}
    */
   public OrderUseCases(
       OrderRepository repository, Database database, Events events, Ids ids, Policies policies) {
@@ -77,9 +78,15 @@ public final class OrderUseCases {
     this.database = database;
     this.events = events;
     this.ids = ids;
+    this.policies = policies;
     this.placeOrder = definePlaceOrder();
-    this.addLine = defineAddLine(policies.addLine());
-    this.cancelOrder = defineCancelOrder(policies.cancel());
+    this.addLine = defineAddLine();
+    this.cancelOrder = defineCancelOrder();
+  }
+
+  /** Conflict policies to pass to the runner when executing order use cases. */
+  public Policies policies() {
+    return policies;
   }
 
   /**
@@ -132,7 +139,7 @@ public final class OrderUseCases {
             });
   }
 
-  private UseCase<AddLine, OrderLineAdded> defineAddLine(ConflictPolicy policy) {
+  private UseCase<AddLine, OrderLineAdded> defineAddLine() {
     return UseCase.named("add-line", AddLine.class, OrderLineAdded.class)
         .validate(
             (context, command) -> {
@@ -150,7 +157,6 @@ public final class OrderUseCases {
               return Optional.empty();
             })
         .authorize(PRINCIPAL_REQUIRED)
-        .conflict(policy)
         .execute(
             (context, command) -> {
               Optional<Order> found = load(context, command.orderId());
@@ -182,7 +188,7 @@ public final class OrderUseCases {
             });
   }
 
-  private UseCase<CancelOrder, OrderCancelled> defineCancelOrder(ConflictPolicy policy) {
+  private UseCase<CancelOrder, OrderCancelled> defineCancelOrder() {
     return UseCase.named("cancel-order", CancelOrder.class, OrderCancelled.class)
         .validate(
             (context, command) ->
@@ -190,7 +196,6 @@ public final class OrderUseCases {
                     ? Optional.of(UseCaseError.validation("REASON_REQUIRED", "A reason is required."))
                     : Optional.empty())
         .authorize(PRINCIPAL_REQUIRED)
-        .conflict(policy)
         .execute(
             (context, command) -> {
               Optional<Order> found = load(context, command.orderId());

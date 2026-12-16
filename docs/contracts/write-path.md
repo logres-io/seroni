@@ -142,10 +142,46 @@ Order inside one attempt: validate, authorize, **load**, **authorizeLoaded**, ex
 6. The loaded value is a plain value of the application's type; the runner does not look at it. The
    plan still has to hold aggregates of the context's client (section 4, step 3).
 
+### 3b. Composing plans and use cases (amendment 2026-12-16)
+
+A use case never owns a transaction or a retry policy: it validates, loads what it needs, enforces
+domain rules, and returns a `Plan` (or `NoChange` / rejection). The **runner** owns the transaction
+and `ConflictPolicy`.
+
+Most commands invoke a single use case and hand it directly to the runner (`UseCases.run` /
+`usecase.Run` / `runner.run`). When one business command must perform mapping or enrichment and
+compose **multiple** use cases into a single atomic transaction:
+
+1. **Plan without committing.** The outer command runs `validate` and `authorize` once for the
+   composite intent, performs any read-only mapping/enrichment outside a transaction, then invokes
+   each sub-use-case's planning phases without opening a transaction:
+   - Go: `usecase.PlanOf(ctx, cx, auth, db, uc, cmd)` (or `PlanLoadedOf`, `d.Plan`) — requires the
+     outer command's sealed `AuthorizedProof`.
+   - Java: `useCases.plan(uc, ctx, cmd)`.
+   - TypeScript: `runner.plan(uc, ctx, auth, cmd)` — requires the outer command's sealed `Authorized`.
+   - Rust: `seroni_usecase::plan_of(&uc, &ctx, auth, db, &cmd)` (or `plan_loaded_of`, `use_cases.plan`).
+   Each runs the sub-use-case's `validate`, optional `load` + `authorizeLoaded`, and `execute`.
+   Coarse authorization belongs to the outer command (supporting least-privilege composite
+   permissions); use the `planAuthorized` / `PlanAuthorizedOf` / `plan_authorized_of` variant when
+   the sub-use-case's own `authorize` check must also run.
+2. **Merge plans into one transaction.** Combine returned plans in order:
+   - Go: `plan1.Merge(plan2, ...)`; inspect step 1's planned event with `plan1.Event()`.
+   - Java: `plan1.andPlan(plan2)` / `plan1.andDecision(decision2)`; inspect with `plan1.result()`.
+   - TypeScript: `andPlan(plan1, decision2)`; inspect with `plan1.primaryEvent`.
+   - Rust: `plan1.and_plan(plan2)`; inspect with `plan1.result()`.
+   All aggregate writes, appends, pushes, module steps, events and dispatch jobs from merged plans
+   execute in order inside the runner's **single** transaction, with **one** audit row naming the
+   outer command and **one** conflict-retry loop covering the entire command.
+3. **`NoChange` merge rules.** Merging a `NoChange` plan into a real plan is a no-op; merging two
+   `NoChange` plans stays `NoChange`; merging a non-empty plan into a `NoChange` plan (which has no
+   result event) is refused as `INTERNAL / MERGE_INTO_NO_CHANGE`.
+
 ## 4. Running a use case
 
-`UseCases.run(useCase, context, command)` returns `UseCaseResult<E>`: `Committed(E event)` or
-`Failed(UseCaseError)`. It never throws for an expected outcome. One attempt:
+`UseCases.run(useCase, context, command)` (or `run(..., policy)` with an explicit `ConflictPolicy`)
+returns `UseCaseResult<E>`: `Committed(E event)` or `Failed(UseCaseError)`. It never throws for an
+expected outcome. The **runner** owns both the transaction and the conflict policy (default
+`ConflictPolicy.fail()`); a use case itself does not carry a conflict policy. One attempt:
 
 1. validate, then authorize; the first error is the result.
 2. execute (with a load phase: load, then the record-level check, then execute; section 3a); `Rejected` is the result.

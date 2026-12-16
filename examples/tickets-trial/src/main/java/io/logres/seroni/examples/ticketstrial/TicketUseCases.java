@@ -255,7 +255,6 @@ public final class TicketUseCases {
                     ? Optional.of(UseCaseError.validation("ASSIGNEE_REQUIRED", "Name who should work on the ticket."))
                     : Optional.empty())
         .authorize(requires(Permissions.WORK))
-        .conflict(policy)
         .load((context, command) -> load(context, command.ticketId()), TICKET_NOT_FOUND)
         .execute(
             (context, command, ticket) -> {
@@ -299,7 +298,6 @@ public final class TicketUseCases {
               return Optional.empty();
             })
         .authorize(requires(Permissions.WORK))
-        .conflict(policy)
         .load((context, command) -> load(context, command.ticketId()), TICKET_NOT_FOUND)
         .execute(
             (context, command, ticket) -> {
@@ -337,7 +335,6 @@ public final class TicketUseCases {
                     ? Optional.of(UseCaseError.validation("BODY_INVALID", "A comment is 1 to " + TEXT_MAX + " characters."))
                     : Optional.empty())
         .authorize(requires(Permissions.COMMENT))
-        .conflict(policy)
         .load((context, command) -> load(context, command.ticketId()), TICKET_NOT_FOUND)
         // The record-level rule: a requester may comment only on the tickets they opened; whoever
         // works tickets, on any. It needs the ticket, so it runs after the load, before execute.
@@ -368,7 +365,6 @@ public final class TicketUseCases {
   private UseCase<FlagSlaBreach, TicketSlaBreached> defineFlagSlaBreach(ConflictPolicy policy) {
     return UseCase.named("flag-sla-breach", FlagSlaBreach.class, TicketSlaBreached.class)
         .authorize(SERVICE_ONLY)
-        .conflict(policy)
         .load((context, command) -> load(context, command.ticketId()), TICKET_NOT_FOUND)
         .execute(
             (context, command, ticket) -> {
@@ -397,7 +393,6 @@ public final class TicketUseCases {
             (context, c) ->
                 TicketSettings.problem(minutes(c)).map(p -> UseCaseError.validation(p.code(), p.message())))
         .authorize(requires(Permissions.SLA_MANAGE))
-        .conflict(policy)
         .execute(
             (context, c) -> {
               // The client's settings row (or an empty one for a client that never set anything), with

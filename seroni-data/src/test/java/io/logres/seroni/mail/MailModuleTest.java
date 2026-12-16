@@ -181,13 +181,12 @@ class MailModuleTest {
     UseCase<String, Issued> uc =
         UseCase.named("issue-invoice", String.class, Issued.class)
             .authorize(Authorize.PUBLIC)
-            .conflict(ConflictPolicy.retry(3, Duration.ofMillis(1)))
             .execute(
                 (cx, in) ->
                     extra.apply(
                         Plan.emit(new Issued(events.metadata(cx, ISSUED, new InvoiceId(in)), in))
                             .andStep(mails().mail(cx, invoiceMail()))));
-    return app.services().useCases().run(uc, ACME, id);
+    return app.services().useCases().run(uc, ACME, id, ConflictPolicy.retry(3, Duration.ofMillis(1)));
   }
 
   @Test

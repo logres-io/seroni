@@ -7,15 +7,16 @@ import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 
 /**
- * A use case, defined once: a name, optional validation, required authorization, execute, and a
- * conflict policy. Run it with {@link UseCases#run}.
+ * A use case, defined once: a name, optional validation, required authorization, and execute. A
+ * use case never owns a transaction or retry policy; {@link UseCases} owns both when running it
+ * ({@link UseCases#run}) or composes multiple use cases without committing ({@link UseCases#plan}
+ * + {@link Plan#andPlan}).
  *
  * <pre>{@code
  * UseCase<CancelOrder, OrderCancelled> cancel =
  *     UseCase.named("cancel-order", CancelOrder.class, OrderCancelled.class)
  *         .validate((ctx, cmd) -> ...)
  *         .authorize((ctx, cmd) -> ...)          // or .authorize(Authorize.PUBLIC)
- *         .conflict(ConflictPolicy.retry(3, Duration.ofMillis(20)))
  *         .execute((ctx, cmd) -> ...);           // returns the finished use case
  * }</pre>
  *
@@ -30,19 +31,16 @@ public final class UseCase<C, E extends DomainEvent> {
   private final @Nullable Check<? super C> validate;
   private final Check<? super C> authorize;
   private final Execute<C, E> execute;
-  private final ConflictPolicy conflict;
 
   private UseCase(
       String name,
       @Nullable Check<? super C> validate,
       Check<? super C> authorize,
-      Execute<C, E> execute,
-      ConflictPolicy conflict) {
+      Execute<C, E> execute) {
     this.name = name;
     this.validate = validate;
     this.authorize = authorize;
     this.execute = execute;
-    this.conflict = conflict;
   }
 
   /**
@@ -85,10 +83,6 @@ public final class UseCase<C, E extends DomainEvent> {
     return execute;
   }
 
-  ConflictPolicy conflict() {
-    return conflict;
-  }
-
   /**
    * Collects the parts of a use case. Authorization is required and comes before execute.
    *
@@ -99,7 +93,6 @@ public final class UseCase<C, E extends DomainEvent> {
     private final String name;
     private @Nullable Check<? super C> validate;
     private @Nullable Check<? super C> authorize;
-    private ConflictPolicy conflict = ConflictPolicy.fail();
 
     private Builder(String name) {
       this.name = name;
@@ -141,17 +134,6 @@ public final class UseCase<C, E extends DomainEvent> {
     }
 
     /**
-     * What to do on a conflict; the default is {@link ConflictPolicy#fail()}.
-     *
-     * @param policy the policy
-     * @return this builder
-     */
-    public Builder<C, E> conflict(ConflictPolicy policy) {
-      this.conflict = policy;
-      return this;
-    }
-
-    /**
      * Adds a load phase: the runner finds the record once per attempt, after validate and
      * authorize, then runs the record-level check and execute with it. A missing record ends the
      * run with {@code whenMissing} and nothing after it runs.
@@ -180,7 +162,7 @@ public final class UseCase<C, E extends DomainEvent> {
                 + name
                 + "' has no authorize step; declare one, or Authorize.PUBLIC if it is open");
       }
-      return new UseCase<>(name, validate, auth, execute, conflict);
+      return new UseCase<>(name, validate, auth, execute);
     }
   }
 

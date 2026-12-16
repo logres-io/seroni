@@ -296,10 +296,6 @@ mod pg_tests {
         type Command = (String, Mail);
         type Event = InvoiceIssuedEvent;
 
-        fn conflict_policy(&self) -> ConflictPolicy {
-            ConflictPolicy::retry(3, Duration::from_millis(1))
-        }
-
         async fn authorize(
             &self,
             _ctx: &Context,
@@ -586,7 +582,12 @@ mod pg_tests {
         let cx = Context::new(ClientId::new("acme").unwrap());
 
         rig.runner
-            .run(&uc, &cx, ("inv_r".to_owned(), inv_mail))
+            .run_with(
+                &uc,
+                &cx,
+                ("inv_r".to_owned(), inv_mail),
+                ConflictPolicy::retry(3, Duration::from_millis(1)),
+            )
             .await
             .unwrap();
 

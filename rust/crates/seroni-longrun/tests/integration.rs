@@ -116,10 +116,6 @@ where
     type Command = ();
     type Event = RunRequested;
 
-    fn conflict_policy(&self) -> ConflictPolicy {
-        ConflictPolicy::Fail
-    }
-
     async fn authorize(
         &self,
         _ctx: &Context,

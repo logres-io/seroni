@@ -47,7 +47,7 @@ pub use repository::Repository;
 pub use seroni_core::instant_text;
 pub use usecase::{
     Attempts, Authorized, Committed, ConflictPolicy, Grant, LoadedUseCase, UseCase, UseCaseName,
-    UseCases, Valid,
+    UseCases, Valid, plan_authorized_of, plan_loaded_authorized_of, plan_loaded_of, plan_of,
 };
 
 /// Contributes the outbox table's migration set (`outbox`: the SDK's file byte for byte, then the

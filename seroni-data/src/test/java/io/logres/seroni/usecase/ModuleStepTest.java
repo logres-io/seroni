@@ -119,7 +119,6 @@ class ModuleStepTest {
   UseCase<Create, ThingEvent> emitting(Function<Plan<ThingEvent>, Plan<ThingEvent>> more) {
     return UseCase.named("emit-thing", Create.class, ThingEvent.class)
         .authorize(Authorize.PUBLIC)
-        .conflict(ConflictPolicy.retry(3, Duration.ofMillis(1)))
         .execute((c, cmd) -> more.apply(Plan.emit(created(c, cmd.id()))));
   }
 
@@ -271,7 +270,8 @@ class ModuleStepTest {
                         .andEmit(created(ctx(), "t2"))
                         .andAppend("x", conflictOnce)),
             ctx(),
-            new Create("t1"));
+            new Create("t1"),
+            ConflictPolicy.retry(3, Duration.ofMillis(1)));
     assertThat(result).isInstanceOf(UseCaseResult.Committed.class);
     assertThat(attempts).hasValue(2);
     assertThat(written).as("written in each attempt's transaction").hasValue(2);

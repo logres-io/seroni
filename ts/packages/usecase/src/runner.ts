@@ -19,9 +19,11 @@ import type { Db, DbError, Tx } from "@seroni/db";
 import { OutboxWriter, type OutboxSink } from "./outbox.ts";
 import {
   _extractAuditData,
+  _isAuthorized,
   _sealAuthorized,
   _sealCommitted,
   _sealValid,
+  authorizationError,
   conflictError,
   internalUseCaseError,
   type AuditRow,
@@ -41,7 +43,6 @@ import {
 
 export interface UseCase<C, E extends DomainEvent, L = undefined> {
   readonly name: UseCaseName;
-  readonly conflict?: ConflictPolicy;
   validate?(ctx: Context, cmd: C): Result<void, UseCaseError>;
   authorize(ctx: Context, cmd: Valid<C>): Promise<Result<Grant, UseCaseError>> | Result<Grant, UseCaseError>;
   load?(
@@ -110,6 +111,8 @@ export interface UseCaseRunnerOptions {
 }
 
 export interface RunOptions {
+  /** Conflict policy for this run; defaults to `failOnConflict()`. Owned by the runner, not the use case. */
+  readonly conflict?: ConflictPolicy;
   readonly signal?: AbortSignal;
   /** Optional observer for conformance testing of retries/waits. */
   readonly onAttempt?: (attempt: number) => void;
@@ -192,6 +195,39 @@ export class UseCaseRunner {
     return this.#executeWithPolicy(uc, ctx, cmd, tx, runOpts);
   }
 
+  /**
+   * Plans a use case without opening or committing a transaction: runs `validate`, optional
+   * `load` + `authorizeLoaded`, and `execute`, returning the `ExecutionDecision<E>` to inspect or
+   * combine with other plans via `andPlan(...)`.
+   *
+   * Requires the outer command's sealed `Authorized` proof (fails closed if missing/forged). The
+   * outer command owns coarse authorization; use `planAuthorized` to also run this use case's own
+   * `authorize` phase.
+   */
+  async plan<C, E extends DomainEvent, L = undefined>(
+    uc: UseCase<C, E, L>,
+    ctx: Context,
+    auth: Authorized<unknown>,
+    cmd: C,
+  ): Promise<Result<ExecutionDecision<E>, UseCaseError>> {
+    if (!_isAuthorized(auth)) {
+      return err(authorizationError("NOT_AUTHORIZED", "Not authorized."));
+    }
+    return this.#planPhases(uc, ctx, cmd, undefined, false);
+  }
+
+  /**
+   * Plans a use case without opening or committing a transaction, running all planning phases
+   * including `authorize` (`validate -> authorize -> [load -> authorizeLoaded] -> execute`).
+   */
+  async planAuthorized<C, E extends DomainEvent, L = undefined>(
+    uc: UseCase<C, E, L>,
+    ctx: Context,
+    cmd: C,
+  ): Promise<Result<ExecutionDecision<E>, UseCaseError>> {
+    return this.#planPhases(uc, ctx, cmd, undefined, true);
+  }
+
   async #executeWithPolicy<C, E extends DomainEvent, L>(
     uc: UseCase<C, E, L>,
     ctx: Context,
@@ -200,7 +236,7 @@ export class UseCaseRunner {
     runOpts?: RunOptions,
   ): Promise<Result<RunOutcome<E>, UseCaseError>> {
     const startMs = this.#clock.monotonicMs();
-    const policy: ConflictPolicy = uc.conflict ?? { kind: "fail" };
+    const policy: ConflictPolicy = runOpts?.conflict ?? { kind: "fail" };
     const maxAttempts = policy.kind === "retry" ? policy.maxAttempts : 1;
 
     let finalResult: Result<RunOutcome<E>, UseCaseError> = err(
@@ -249,12 +285,13 @@ export class UseCaseRunner {
     return finalResult;
   }
 
-  async #runOneAttempt<C, E extends DomainEvent, L>(
+  async #planPhases<C, E extends DomainEvent, L>(
     uc: UseCase<C, E, L>,
     ctx: Context,
     cmd: C,
     joinedTx: Tx | undefined,
-  ): Promise<Result<RunOutcome<E>, UseCaseError>> {
+    runAuthorize: boolean,
+  ): Promise<Result<ExecutionDecision<E>, UseCaseError>> {
     // 1. Validate
     if (uc.validate) {
       try {
@@ -267,13 +304,15 @@ export class UseCaseRunner {
     }
     const valid = _sealValid(cmd);
 
-    // 2. Authorize
-    try {
-      const auth = await uc.authorize(ctx, valid);
-      if (!auth.ok) return auth;
-    } catch (e: unknown) {
-      this.#logInternal(uc.name, "AUTHORIZE", e, ctx);
-      return err(internalUseCaseError("AUTHORIZE", "authorization failed unexpectedly"));
+    // 2. Authorize (when requested)
+    if (runAuthorize) {
+      try {
+        const auth = await uc.authorize(ctx, valid);
+        if (!auth.ok) return auth;
+      } catch (e: unknown) {
+        this.#logInternal(uc.name, "AUTHORIZE", e, ctx);
+        return err(internalUseCaseError("AUTHORIZE", "authorization failed unexpectedly"));
+      }
     }
     const authorized = _sealAuthorized(cmd);
 
@@ -332,6 +371,17 @@ export class UseCaseRunner {
       this.#logInternal(uc.name, "EXECUTE", decisionRes.error, ctx);
       return err(internalUseCaseError("EXECUTE", "database error during execution"));
     }
+    return ok(decisionRes.value);
+  }
+
+  async #runOneAttempt<C, E extends DomainEvent, L>(
+    uc: UseCase<C, E, L>,
+    ctx: Context,
+    cmd: C,
+    joinedTx: Tx | undefined,
+  ): Promise<Result<RunOutcome<E>, UseCaseError>> {
+    const decisionRes = await this.#planPhases(uc, ctx, cmd, joinedTx, true);
+    if (!decisionRes.ok) return decisionRes;
 
     const decision = decisionRes.value;
     if (decision.kind === "no-change") {

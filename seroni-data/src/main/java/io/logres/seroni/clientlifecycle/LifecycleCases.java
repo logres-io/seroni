@@ -60,6 +60,8 @@ final class LifecycleCases {
     startExport = define("start-client-export", (cx, cmd) -> authorizeExport(cx), this::executeStartExport);
   }
 
+  static final ConflictPolicy CONFLICT_POLICY = ConflictPolicy.retry(3, Duration.ofMillis(20));
+
   private UseCase<Command, ClientEvent> define(String name, Check<Object> authorize, Body body) {
     return UseCase.named(name, Command.class, ClientEvent.class)
         .validate(
@@ -68,7 +70,6 @@ final class LifecycleCases {
                     ? Optional.empty()
                     : Optional.of(UseCaseError.validation("CLIENT_MISMATCH", "A client's row is changed for its own client only.")))
         .authorize(authorize)
-        .conflict(ConflictPolicy.retry(3, Duration.ofMillis(20)))
         .execute(
             (cx, cmd) -> body.execute(cx, cmd, ClientRows.REPOSITORY.find(r.database(), cx.client(), () -> cmd.client().value())));
   }

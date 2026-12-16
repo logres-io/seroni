@@ -284,7 +284,8 @@ final class TransitionRuns {
                 r.cases().finish,
                 cx,
                 Command.finish(cx.client(), s.run(), s.params().transition(), cp.keyDestroyedAt(), cp.hooks(), false),
-                s.tx());
+                s.tx(),
+                LifecycleCases.CONFLICT_POLICY);
     switch (result) {
       case UseCaseResult.Committed<ClientEvent> c -> r.changed(cx.client(), c.event().from(), c.event().state(), "run");
       case UseCaseResult.Unchanged<ClientEvent> u -> {
@@ -450,7 +451,7 @@ final class TransitionRuns {
     String offboarding = s.params().offboardingId();
     if (offboarding != null) {
       UseCaseResult<ClientEvent> result =
-          r.useCases().run(r.cases().recordExport, cx, Command.recordExport(cx.client(), offboarding, s.run()), s.tx());
+          r.useCases().run(r.cases().recordExport, cx, Command.recordExport(cx.client(), offboarding, s.run()), s.tx(), LifecycleCases.CONFLICT_POLICY);
       switch (result) {
         case UseCaseResult.Committed<ClientEvent> c -> r.forget(cx.client());
         case UseCaseResult.Unchanged<ClientEvent> u -> {}

@@ -140,9 +140,8 @@ final class Rig implements AutoCloseable {
     UseCase<String, Dispatched> uc =
         UseCase.named("dispatch-shipment", String.class, Dispatched.class)
             .authorize(Authorize.PUBLIC)
-            .conflict(ConflictPolicy.retry(3, Duration.ofMillis(1)))
             .execute(plan::apply);
-    return useCases.run(uc, c, id);
+    return useCases.run(uc, c, id, ConflictPolicy.retry(3, Duration.ofMillis(1)));
   }
 
   /** Records {@code quantity} on {@code meter} for shipment {@code id}, with the reference {@code ref-{id}}. */

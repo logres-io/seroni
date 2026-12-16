@@ -193,17 +193,12 @@ pub struct AddLineUseCase {
     repo: OrderRepository,
     ids: Ids,
     events: Events,
-    policy: ConflictPolicy,
 }
 
 impl UseCase for AddLineUseCase {
     const NAME: UseCaseName = UseCaseName::of("add-line");
     type Command = AddLine;
     type Event = OrderLineAdded;
-
-    fn conflict_policy(&self) -> ConflictPolicy {
-        self.policy
-    }
 
     async fn authorize(
         &self,
@@ -267,17 +262,12 @@ impl UseCase for AddLineUseCase {
 pub struct CancelOrderUseCase {
     repo: OrderRepository,
     events: Events,
-    policy: ConflictPolicy,
 }
 
 impl UseCase for CancelOrderUseCase {
     const NAME: UseCaseName = UseCaseName::of("cancel-order");
     type Command = CancelOrder;
     type Event = OrderCancelled;
-
-    fn conflict_policy(&self) -> ConflictPolicy {
-        self.policy
-    }
 
     async fn authorize(
         &self,
@@ -334,6 +324,8 @@ pub struct OrderUseCases {
     pub add_line: AddLineUseCase,
     /// `cancel-order`.
     pub cancel_order: CancelOrderUseCase,
+    /// Conflict policies passed to [`seroni_usecase::UseCases::run_with`].
+    pub policies: Policies,
 }
 
 impl OrderUseCases {
@@ -351,13 +343,12 @@ impl OrderUseCases {
                 repo,
                 ids,
                 events: events.clone(),
-                policy: policies.add_line,
             },
             cancel_order: CancelOrderUseCase {
                 repo,
                 events,
-                policy: policies.cancel,
             },
+            policies,
         }
     }
 }

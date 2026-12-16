@@ -179,7 +179,7 @@ public final class UseCases {
   }
 
   /**
-   * Runs a use case. Never throws for an expected outcome.
+   * Runs a use case with {@link ConflictPolicy#fail()}. Never throws for an expected outcome.
    *
    * @param <C> the command type
    * @param <E> the result event type
@@ -191,15 +191,38 @@ public final class UseCases {
   @CheckReturnValue
   public <C, E extends DomainEvent> UseCaseResult<E> run(
       UseCase<C, E> useCase, Context context, C command) {
-    return runCounted(useCase, context, command, null);
+    return run(useCase, context, command, ConflictPolicy.fail());
   }
 
   /**
-   * Runs a use case <em>inside the caller's transaction</em> instead of its own: the plan's writes,
-   * the events and the audit row go on {@code joined}'s connection and are committed (or rolled back)
-   * when the caller commits (or rolls back). {@link UseCaseResult.Committed} then means "applied in
-   * your transaction". This is how a use case composes with work that owns the transaction, such as
-   * {@code DispatchDelivery.once} (write-path contract, section 4a).
+   * Runs a use case with an explicit {@link ConflictPolicy}. The runner owns both the transaction
+   * and the retry policy; the use case itself never owns either.
+   *
+   * @param <C> the command type
+   * @param <E> the result event type
+   * @param useCase the use case
+   * @param context who is acting, for which client
+   * @param command the command
+   * @param policy what to do when an attempt hits a stale aggregate, serialization failure or
+   *     deadlock
+   * @return {@link UseCaseResult.Committed} with the result event, or {@link UseCaseResult.Failed}
+   */
+  @CheckReturnValue
+  public <C, E extends DomainEvent> UseCaseResult<E> run(
+      UseCase<C, E> useCase, Context context, C command, ConflictPolicy policy) {
+    if (policy == null) {
+      throw new IllegalArgumentException("conflict policy is required");
+    }
+    return runCounted(useCase, context, command, null, policy);
+  }
+
+  /**
+   * Runs a use case <em>inside the caller's transaction</em> instead of its own, with {@link
+   * ConflictPolicy#fail()}: the plan's writes, the events and the audit row go on {@code joined}'s
+   * connection and are committed (or rolled back) when the caller commits (or rolls back). {@link
+   * UseCaseResult.Committed} then means "applied in your transaction". This is how a use case
+   * composes with work that owns the transaction, such as {@code DispatchDelivery.once}
+   * (write-path contract, section 4a).
    *
    * <p>Each attempt runs under a savepoint: a failed or conflicting attempt is rolled back to it, so
    * the caller's earlier work is kept and the transaction stays usable, and the conflict policy
@@ -218,6 +241,29 @@ public final class UseCases {
   @CheckReturnValue
   public <C, E extends DomainEvent> UseCaseResult<E> run(
       UseCase<C, E> useCase, Context context, C command, Tx joined) {
+    return run(useCase, context, command, joined, ConflictPolicy.fail());
+  }
+
+  /**
+   * Runs a use case inside the caller's transaction with an explicit {@link ConflictPolicy}.
+   *
+   * @param <C> the command type
+   * @param <E> the result event type
+   * @param useCase the use case
+   * @param context who is acting, for which client
+   * @param command the command
+   * @param joined the caller's transaction ({@link Tx#of})
+   * @param policy what to do on a conflict
+   * @return {@link UseCaseResult.Committed} with the result event, or {@link UseCaseResult.Failed}
+   * @throws IllegalArgumentException when the connection is in auto-commit mode or {@code policy}
+   *     is null
+   */
+  @CheckReturnValue
+  public <C, E extends DomainEvent> UseCaseResult<E> run(
+      UseCase<C, E> useCase, Context context, C command, Tx joined, ConflictPolicy policy) {
+    if (policy == null) {
+      throw new IllegalArgumentException("conflict policy is required");
+    }
     try {
       if (joined.connection().getAutoCommit()) {
         throw new IllegalArgumentException(
@@ -226,11 +272,82 @@ public final class UseCases {
     } catch (SQLException e) {
       throw new IllegalArgumentException("the joined connection is not usable", e);
     }
-    return runCounted(useCase, context, command, joined);
+    return runCounted(useCase, context, command, joined, policy);
+  }
+
+  /**
+   * Plans a use case without opening or committing a transaction: runs {@code validate} and {@code
+   * execute} (including {@code load} and {@code authorizeLoaded} when defined), returning the
+   * {@link Decision}. Use inside an authorized composite command to combine multiple use cases via
+   * {@link Plan#andPlan} / {@link Plan#andDecision} and commit them in one transaction.
+   *
+   * <p>The outer command owns coarse authorization; use {@link #planAuthorized} to also run this
+   * use case's own {@code authorize} phase.
+   *
+   * @param <C> the command type
+   * @param <E> the result event type
+   * @param useCase the use case to plan
+   * @param context who is acting, for which client
+   * @param command the input command
+   * @return a {@link Plan}, {@link NoChange}, or {@link Rejected}
+   */
+  @CheckReturnValue
+  public <C, E extends DomainEvent> Decision<E> plan(
+      UseCase<C, E> useCase, Context context, C command) {
+    return planPhases(useCase, context, command, false);
+  }
+
+  /**
+   * Plans a use case without opening or committing a transaction, running its full planning phases
+   * including {@code authorize} ({@code validate}, {@code authorize}, optional {@code load} +
+   * {@code authorizeLoaded}, and {@code execute}).
+   *
+   * @param <C> the command type
+   * @param <E> the result event type
+   * @param useCase the use case to plan
+   * @param context who is acting, for which client
+   * @param command the input command
+   * @return a {@link Plan}, {@link NoChange}, or {@link Rejected}
+   */
+  @CheckReturnValue
+  public <C, E extends DomainEvent> Decision<E> planAuthorized(
+      UseCase<C, E> useCase, Context context, C command) {
+    return planPhases(useCase, context, command, true);
+  }
+
+  private <C, E extends DomainEvent> Decision<E> planPhases(
+      UseCase<C, E> useCase, Context context, C command, boolean runAuthorize) {
+    String step = "VALIDATE";
+    try {
+      Optional<Check<? super C>> validate = useCase.validate();
+      if (validate.isPresent()) {
+        Optional<UseCaseError> error = validate.get().check(context, command);
+        if (error.isPresent()) {
+          return Decision.reject(error.get());
+        }
+      }
+      if (runAuthorize) {
+        step = "AUTHORIZE";
+        Optional<UseCaseError> denied = useCase.authorize().check(context, command);
+        if (denied.isPresent()) {
+          return Decision.reject(denied.get());
+        }
+      }
+      step = "EXECUTE";
+      return useCase.execute().execute(context, command);
+    } catch (PhaseException e) {
+      return Decision.reject(UseCaseError.ofStep(e.step(), e.failure(), false));
+    } catch (Exception e) {
+      return Decision.reject(UseCaseError.ofStep(step, e, false));
+    }
   }
 
   private <C, E extends DomainEvent> UseCaseResult<E> runCounted(
-      UseCase<C, E> useCase, Context context, C command, @Nullable Tx joined) {
+      UseCase<C, E> useCase,
+      Context context,
+      C command,
+      @Nullable Tx joined,
+      ConflictPolicy policy) {
     long start = monotonic.nanos();
     // one span per run, beneath the active span; outside a trace it does nothing
     UseCaseResult<E> result =
@@ -239,7 +356,7 @@ public final class UseCases {
             "usecase " + useCase.name(),
             List.of(),
             span -> {
-              UseCaseResult<E> ran = runAttempts(useCase, context, command, joined, span);
+              UseCaseResult<E> ran = runAttempts(useCase, context, command, joined, policy, span);
               ended(span, ran);
               return ran;
             });
@@ -277,8 +394,12 @@ public final class UseCases {
   }
 
   private <C, E extends DomainEvent> UseCaseResult<E> runAttempts(
-      UseCase<C, E> useCase, Context context, C command, @Nullable Tx joined, Span span) {
-    ConflictPolicy policy = useCase.conflict();
+      UseCase<C, E> useCase,
+      Context context,
+      C command,
+      @Nullable Tx joined,
+      ConflictPolicy policy,
+      Span span) {
     for (int attempt = 1; ; attempt++) {
       Attempt<E> outcome = attempt(useCase, context, command, joined);
       if (outcome instanceof Done<E> done) {

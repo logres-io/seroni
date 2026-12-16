@@ -43,7 +43,6 @@ class UseCaseDefinitionTest {
             .authorize(Authorize.PUBLIC)
             .execute((ctx, cmd) -> Decision.reject(UseCaseError.internal("X")));
     assertThat(useCase.name()).isEqualTo("do-thing");
-    assertThat(useCase.conflict().maxAttempts()).isEqualTo(1);
     assertThat(useCase.validate()).isEmpty();
     assertThat(Authorize.PUBLIC.check(Context.of(new ClientId("a")), new Object())).isEmpty();
   }

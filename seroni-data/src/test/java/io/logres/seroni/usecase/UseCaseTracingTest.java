@@ -130,16 +130,14 @@ class UseCaseTracingTest {
     app.close();
   }
 
-  UseCase<Cmd, ThingEvent> define(ConflictPolicy policy, Execute<Cmd, ThingEvent> execute) {
+  UseCase<Cmd, ThingEvent> define(Execute<Cmd, ThingEvent> execute) {
     return UseCase.named("test-thing", Cmd.class, ThingEvent.class)
         .authorize(Authorize.PUBLIC)
-        .conflict(policy)
         .execute(execute);
   }
 
   UseCase<Cmd, ThingEvent> create() {
     return define(
-        ConflictPolicy.fail(),
         (c, cmd) -> {
           Thing t = Thing.create(new ThingId(cmd.id()), c.client(), cmd.name(), "C-" + cmd.id());
           return Plan.save(t, repo, new ThingEvent(events.metadata(c, CREATED, t.id()), cmd.id(), t.name(), t.code()));
@@ -209,7 +207,7 @@ class UseCaseTracingTest {
   @Test
   void anExpectedOutcomeIsAnAttributeAndNotAnError() {
     UseCase<Cmd, ThingEvent> refused =
-        define(ConflictPolicy.fail(), (c, cmd) -> Decision.reject(UseCaseError.notFound("THING_NOT_FOUND", "There is no such thing.")));
+        define((c, cmd) -> Decision.reject(UseCaseError.notFound("THING_NOT_FOUND", "There is no such thing.")));
     TraceRig rig = tracedRun(() -> {
       var _ = useCases.run(refused, cx, new Cmd("t1", "v1"));
     });
@@ -218,7 +216,7 @@ class UseCaseTracingTest {
     assertThat(TraceRig.str(s, "fw.usecase.outcome")).isEqualTo("not_found");
     assertThat(TraceRig.str(s, "fw.usecase.code")).isEqualTo("THING_NOT_FOUND");
 
-    UseCase<Cmd, ThingEvent> unchanged = define(ConflictPolicy.fail(), (c, cmd) -> Decision.noChange());
+    UseCase<Cmd, ThingEvent> unchanged = define((c, cmd) -> Decision.noChange());
     rig = tracedRun(() -> assertThat(useCases.run(unchanged, cx, new Cmd("t1", "v1"))).isInstanceOf(UseCaseResult.Unchanged.class));
     s = rig.named("usecase test-thing");
     assertThat(s.status()).isEqualTo(Status.UNSET);
@@ -230,7 +228,6 @@ class UseCaseTracingTest {
     List<String> traceOfTheRun = new ArrayList<>();
     UseCase<Cmd, ThingEvent> failing =
         define(
-            ConflictPolicy.fail(),
             (c, cmd) -> {
               traceOfTheRun.add(String.valueOf(MDC.get("trace_id")));
               throw new RatesDownException("rates.internal");
@@ -263,7 +260,6 @@ class UseCaseTracingTest {
     AtomicInteger attempts = new AtomicInteger();
     UseCase<Cmd, ThingEvent> rename =
         define(
-            ConflictPolicy.retry(3, Duration.ofMillis(1)),
             (c, cmd) -> {
               Optional<Thing> found = repo.find(db, c.client(), new ThingId(cmd.id()));
               Thing loaded = found.orElseThrow();
@@ -274,7 +270,7 @@ class UseCaseTracingTest {
               return Plan.save(changed, repo, new ThingEvent(events.metadata(c, CHANGED, changed.id()), cmd.id(), changed.name(), changed.code()));
             });
     TraceRig rig =
-        tracedRun(() -> assertThat(useCases.run(rename, cx, new Cmd("t1", "v2"))).isInstanceOf(UseCaseResult.Committed.class));
+        tracedRun(() -> assertThat(useCases.run(rename, cx, new Cmd("t1", "v2"), ConflictPolicy.retry(3, Duration.ofMillis(1)))).isInstanceOf(UseCaseResult.Committed.class));
     assertThat(rig.spans().stream().filter(s -> s.name().equals("usecase test-thing"))).hasSize(1);
     SpanData s = rig.named("usecase test-thing");
     assertThat(s.events()).hasSize(2);
@@ -288,7 +284,6 @@ class UseCaseTracingTest {
     List<String> seen = new ArrayList<>();
     UseCase<Cmd, ThingEvent> looks =
         define(
-            ConflictPolicy.fail(),
             (c, cmd) -> {
               seen.add(MDC.get("trace_id") + " " + Trace.context().isPresent());
               return Decision.noChange();

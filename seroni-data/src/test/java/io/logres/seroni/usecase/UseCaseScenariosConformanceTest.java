@@ -425,7 +425,7 @@ class UseCaseScenariosConformanceTest {
       }
       ObjectNode expect = JsonVectors.mapper().createObjectNode();
       if (sc.join() == null) {
-        UseCaseResult<ThingEvent> result = w.useCases.run(build(w, sc.uc()), ctx(sc.client()), sc.command());
+        UseCaseResult<ThingEvent> result = w.useCases.run(build(w, sc.uc()), ctx(sc.client()), sc.command(), policyFor(sc.uc()));
         result(expect, result);
       } else {
         runJoined(w, sc, expect);
@@ -502,7 +502,7 @@ class UseCaseScenariosConformanceTest {
       }
       UseCaseResult<ThingEvent> result;
       try {
-        result = w.useCases.run(build(w, sc.uc()), ctx(sc.client()), sc.command(), Tx.of(c));
+        result = w.useCases.run(build(w, sc.uc()), ctx(sc.client()), sc.command(), Tx.of(c), policyFor(sc.uc()));
       } catch (IllegalArgumentException e) {
         expect.put("throws", "IllegalArgumentException");
         return;
@@ -547,6 +547,12 @@ class UseCaseScenariosConformanceTest {
 
   // ---- the use case built from its description ---------------------------------------------
 
+  private ConflictPolicy policyFor(Uc u) {
+    return u.conflict().equals("retry")
+        ? ConflictPolicy.retry(u.maxAttempts(), Duration.ofMillis(5))
+        : ConflictPolicy.fail();
+  }
+
   private UseCase<Cmd, ThingEvent> build(World w, Uc u) {
     UseCase.Builder<Cmd, ThingEvent> b = UseCase.named("scenario", Cmd.class, ThingEvent.class);
     b.validate(
@@ -567,9 +573,6 @@ class UseCaseScenariosConformanceTest {
             default -> Optional.empty();
           };
         });
-    if (u.conflict().equals("retry")) {
-      b.conflict(ConflictPolicy.retry(u.maxAttempts(), Duration.ofMillis(5)));
-    }
     if (u.load().equals("none")) {
       return b.execute((c, cmd) -> execute(w, u, c, cmd, null));
     }

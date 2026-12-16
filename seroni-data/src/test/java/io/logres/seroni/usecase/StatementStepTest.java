@@ -131,7 +131,6 @@ class StatementStepTest {
   UseCase<Create, ThingEvent> deciding(Function<Context, Plan<ThingEvent>> plan) {
     return UseCase.named("statement-thing", Create.class, ThingEvent.class)
         .authorize(Authorize.PUBLIC)
-        .conflict(ConflictPolicy.retry(3, Duration.ofMillis(1)))
         .execute((c, cmd) -> plan.apply(c));
   }
 
@@ -257,7 +256,7 @@ class StatementStepTest {
                             }
                           }));
             });
-    assertThat(useCases.run(uc, ctx(), new Create("x"))).isInstanceOf(UseCaseResult.Committed.class);
+    assertThat(useCases.run(uc, ctx(), new Create("x"), ConflictPolicy.retry(3, Duration.ofMillis(1)))).isInstanceOf(UseCaseResult.Committed.class);
     assertThat(attempts).as("execute ran again").hasValue(2);
     assertThat(written).hasValue(2);
     assertThat(count("SELECT count(*) FROM outbox_messages WHERE type = 'EVENT'")).isEqualTo(1);

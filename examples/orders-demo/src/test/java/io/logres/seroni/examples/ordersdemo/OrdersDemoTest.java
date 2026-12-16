@@ -273,7 +273,12 @@ class OrdersDemoTest {
 
     Future<UseCaseResult<OrderCancelled>> cancel =
         threads.submit(
-            () -> useCases.run(slow.cancelOrder(), context(acme), new CancelOrder(id, "too slow")));
+            () ->
+                useCases.run(
+                    slow.cancelOrder(),
+                    context(acme),
+                    new CancelOrder(id, "too slow"),
+                    slow.policies().cancel()));
     assertThat(repository.loaded.await(20, TimeUnit.SECONDS)).isTrue();
     committed(useCases.run(orders.addLine(), context(acme), new AddLine(id, "BOLT", 2, 50)));
     repository.proceed.countDown();
@@ -296,7 +301,12 @@ class OrdersDemoTest {
 
     Future<UseCaseResult<OrderCancelled>> cancel =
         threads.submit(
-            () -> useCases.run(slow.cancelOrder(), context(acme), new CancelOrder(id, "too slow")));
+            () ->
+                useCases.run(
+                    slow.cancelOrder(),
+                    context(acme),
+                    new CancelOrder(id, "too slow"),
+                    slow.policies().cancel()));
     assertThat(repository.loaded.await(20, TimeUnit.SECONDS)).isTrue();
     committed(useCases.run(orders.addLine(), context(acme), new AddLine(id, "BOLT", 2, 50)));
     repository.proceed.countDown();
@@ -319,7 +329,12 @@ class OrdersDemoTest {
 
     Future<UseCaseResult<OrderLineAdded>> a =
         threads.submit(
-            () -> useCases.run(slow.addLine(), context(acme), new AddLine(id, "FROM-A", 1, 10)));
+            () ->
+                useCases.run(
+                    slow.addLine(),
+                    context(acme),
+                    new AddLine(id, "FROM-A", 1, 10),
+                    slow.policies().addLine()));
     assertThat(repository.loaded.await(20, TimeUnit.SECONDS)).isTrue();
     committed(useCases.run(orders.addLine(), context(acme), new AddLine(id, "FROM-B", 1, 10)));
     repository.proceed.countDown();
@@ -341,7 +356,12 @@ class OrdersDemoTest {
 
     Future<UseCaseResult<OrderLineAdded>> a =
         threads.submit(
-            () -> useCases.run(slow.addLine(), context(acme), new AddLine(id, "FROM-A", 1, 10)));
+            () ->
+                useCases.run(
+                    slow.addLine(),
+                    context(acme),
+                    new AddLine(id, "FROM-A", 1, 10),
+                    slow.policies().addLine()));
     assertThat(repository.loaded.await(20, TimeUnit.SECONDS)).isTrue();
     committed(useCases.run(orders.addLine(), context(acme), new AddLine(id, "FROM-B", 1, 10)));
     int outbox = count("SELECT count(*) FROM outbox_messages");

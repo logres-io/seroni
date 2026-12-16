@@ -212,6 +212,10 @@ export function _sealAuthorized<C>(cmd: C): Authorized<C> {
   return { [AUTHORIZED_SYM]: cmd };
 }
 
+export function _isAuthorized(value: unknown): value is Authorized<unknown> {
+  return typeof value === "object" && value !== null && AUTHORIZED_SYM in value;
+}
+
 export function _sealCommitted<E extends DomainEvent>(event: E): Committed<E> {
   return { [COMMITTED_SYM]: event };
 }
@@ -756,6 +760,29 @@ export function andDispatch<E extends DomainEvent>(plan: Plan<E>, job: DispatchJ
   return {
     ...plan,
     dispatchJobs: [...plan.dispatchJobs, job],
+  };
+}
+
+/**
+ * Merges another decision into `plan`, preserving `plan.primaryEvent` and appending the other
+ * plan's writes, events, and dispatch jobs in order so all commit atomically in one transaction.
+ * Merging a `NoChange` decision returns `plan` unchanged. Neither plan is mutated.
+ */
+export function andPlan<E extends DomainEvent>(
+  plan: Plan<E>,
+  other: ExecutionDecision<DomainEvent>,
+): Plan<E> {
+  if (other.kind === "no-change") {
+    return plan;
+  }
+  const adoptAudit = plan.writes.length === 0 && other.writes.length > 0;
+  return {
+    ...plan,
+    writes: [...plan.writes, ...other.writes],
+    events: [...plan.events, ...other.events],
+    dispatchJobs: [...plan.dispatchJobs, ...other.dispatchJobs],
+    ...(adoptAudit && other.auditEntityType !== undefined ? { auditEntityType: other.auditEntityType } : {}),
+    ...(adoptAudit && other.auditEntityId !== undefined ? { auditEntityId: other.auditEntityId } : {}),
   };
 }
 

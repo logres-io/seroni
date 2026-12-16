@@ -509,7 +509,8 @@ class LinksTest {
                               }));
                 }
                 return p;
-              });
+              },
+              io.logres.seroni.usecase.ConflictPolicy.retry(3, Duration.ofMillis(1)));
       assertThat(result).isInstanceOf(UseCaseResult.Committed.class);
       assertThat(made).hasSize(2);
       assertThat(made.get(0).id()).isNotEqualTo(made.get(1).id());

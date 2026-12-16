@@ -243,10 +243,6 @@ where
     type Command = ();
     type Event = TestEvent;
 
-    fn conflict_policy(&self) -> ConflictPolicy {
-        self.policy
-    }
-
     async fn authorize(
         &self,
         _cx: &Context,
@@ -324,7 +320,7 @@ impl Rig {
             policy,
             plan_fn: f,
         };
-        self.usecases.run(&uc, cx, ()).await.map(|_| ())
+        self.usecases.run_with(&uc, cx, (), policy).await.map(|_| ())
     }
 
     async fn make_link(

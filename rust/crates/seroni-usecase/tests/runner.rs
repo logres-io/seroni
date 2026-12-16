@@ -325,10 +325,6 @@ impl UseCase for RenameThing {
     type Command = Rename;
     type Event = ThingSaved;
 
-    fn conflict_policy(&self) -> ConflictPolicy {
-        self.policy
-    }
-
     async fn authorize(
         &self,
         _ctx: &Context,
@@ -726,13 +722,14 @@ async fn serialization_failures_and_deadlocks_are_conflicts_retried_from_the_sta
         h.repo.finds.store(0, Ordering::SeqCst);
         let done = h
             .runner
-            .run(
+            .run_with(
                 &h.rename(ConflictPolicy::retry(3, Duration::from_millis(25))),
                 &h.ctx,
                 Rename {
                     id: "thg_1".into(),
                     name: format!("nut-{state}"),
                 },
+                ConflictPolicy::retry(3, Duration::from_millis(25)),
             )
             .await
             .unwrap();
@@ -746,13 +743,14 @@ async fn serialization_failures_and_deadlocks_are_conflicts_retried_from_the_sta
     *h.repo.fault.lock().unwrap() = Fault::SqlState("40001", 5);
     assert_error(
         h.runner
-            .run(
+            .run_with(
                 &h.rename(ConflictPolicy::retry(2, Duration::from_millis(1))),
                 &h.ctx,
                 Rename {
                     id: "thg_1".into(),
                     name: "x".into(),
                 },
+                ConflictPolicy::retry(2, Duration::from_millis(1)),
             )
             .await,
         ErrorKind::Conflict,

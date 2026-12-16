@@ -2,7 +2,7 @@ import { all, err, ok, serviceError, type Result, type Violations } from "@seron
 import type { Db } from "@seroni/db";
 import { json, route, validationError, type Route } from "@seroni/http";
 import { Arr, Int, Obj, Str, type Static } from "@seroni/schema";
-import { committed, notFoundError, type DomainEvent, type UseCase, type UseCaseRunner } from "@seroni/usecase";
+import { committed, notFoundError, retryOnConflict, type DomainEvent, type UseCase, type UseCaseRunner } from "@seroni/usecase";
 import {
   CancelReason,
   Cents,
@@ -151,7 +151,9 @@ export function orderRoutes(deps: OrderRouteDeps): readonly Route[] {
       async handler(_req, c) {
         const cmd = toAddLine(c.body, c.params.id);
         if (!cmd.ok) return err(validationError(cmd.error));
-        const res = await deps.runner.run(deps.addLine, c.ctx, cmd.value);
+        const res = await deps.runner.run(deps.addLine, c.ctx, cmd.value, {
+          conflict: retryOnConflict(3, 25),
+        });
         if (!res.ok) return res;
         const ev = committed(res.value);
         return ok(

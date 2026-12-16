@@ -258,11 +258,6 @@ pub trait UseCase: Send + Sync {
     /// The result event.
     type Event: DomainEvent;
 
-    /// The conflict policy (default fail).
-    fn conflict_policy(&self) -> ConflictPolicy {
-        ConflictPolicy::Fail
-    }
-
     /// Checks the command's shape, without loading data.
     ///
     /// # Errors
@@ -312,11 +307,6 @@ pub trait LoadedUseCase: Send + Sync {
     type Event: DomainEvent;
     /// The loaded record passed from `load` to `authorize_loaded` and `execute`.
     type Record: Send + Sync;
-
-    /// The conflict policy (default fail).
-    fn conflict_policy(&self) -> ConflictPolicy {
-        ConflictPolicy::Fail
-    }
 
     /// Checks the command's shape, without loading data.
     ///
@@ -516,7 +506,7 @@ impl UseCases {
         &self.0.db
     }
 
-    /// Runs a [`UseCase`] in its own `READ COMMITTED` transaction.
+    /// Runs a [`UseCase`] in its own `READ COMMITTED` transaction with [`ConflictPolicy::Fail`].
     ///
     /// # Errors
     ///
@@ -528,13 +518,32 @@ impl UseCases {
         ctx: &Context,
         cmd: U::Command,
     ) -> Result<Committed<U::Event>, UseCaseError> {
-        self.record_metrics(U::NAME.as_str(), self.run_plain(uc, ctx, &cmd, None))
-            .await
+        self.run_with(uc, ctx, cmd, ConflictPolicy::Fail).await
+    }
+
+    /// Runs a [`UseCase`] in its own `READ COMMITTED` transaction with an explicit
+    /// [`ConflictPolicy`]. The runner owns both the transaction and retry policy.
+    ///
+    /// # Errors
+    ///
+    /// Same as [`Self::run`].
+    pub async fn run_with<U: UseCase>(
+        &self,
+        uc: &U,
+        ctx: &Context,
+        cmd: U::Command,
+        policy: ConflictPolicy,
+    ) -> Result<Committed<U::Event>, UseCaseError> {
+        self.record_metrics(
+            U::NAME.as_str(),
+            self.run_plain(uc, ctx, &cmd, None, policy),
+        )
+        .await
     }
 
     /// Runs a [`UseCase`] inside the caller's transaction under a savepoint (write-path contract
-    /// section 4a), so it composes with `DispatchDelivery::once`. The runner never commits or
-    /// rolls back `joined`.
+    /// section 4a) with [`ConflictPolicy::Fail`], so it composes with `DispatchDelivery::once`.
+    /// The runner never commits or rolls back `joined`.
     ///
     /// # Errors
     ///
@@ -546,15 +555,33 @@ impl UseCases {
         cmd: U::Command,
         joined: &mut Tx,
     ) -> Result<Committed<U::Event>, UseCaseError> {
+        self.run_joined_with(uc, ctx, cmd, joined, ConflictPolicy::Fail)
+            .await
+    }
+
+    /// Runs a [`UseCase`] inside the caller's transaction under a savepoint with an explicit
+    /// [`ConflictPolicy`].
+    ///
+    /// # Errors
+    ///
+    /// Same as [`Self::run`].
+    pub async fn run_joined_with<U: UseCase>(
+        &self,
+        uc: &U,
+        ctx: &Context,
+        cmd: U::Command,
+        joined: &mut Tx,
+        policy: ConflictPolicy,
+    ) -> Result<Committed<U::Event>, UseCaseError> {
         self.record_metrics(
             U::NAME.as_str(),
-            self.run_plain(uc, ctx, &cmd, Some(joined)),
+            self.run_plain(uc, ctx, &cmd, Some(joined), policy),
         )
         .await
     }
 
     /// Runs a [`LoadedUseCase`] (`validate` -> `authorize` -> `load` -> `authorize_loaded` ->
-    /// `execute`) in its own `READ COMMITTED` transaction.
+    /// `execute`) in its own `READ COMMITTED` transaction with [`ConflictPolicy::Fail`].
     ///
     /// # Errors
     ///
@@ -565,11 +592,32 @@ impl UseCases {
         ctx: &Context,
         cmd: U::Command,
     ) -> Result<Committed<U::Event>, UseCaseError> {
-        self.record_metrics(U::NAME.as_str(), self.run_loaded_inner(uc, ctx, &cmd, None))
+        self.run_loaded_with(uc, ctx, cmd, ConflictPolicy::Fail)
             .await
     }
 
-    /// Runs a [`LoadedUseCase`] inside the caller's transaction under a savepoint.
+    /// Runs a [`LoadedUseCase`] in its own `READ COMMITTED` transaction with an explicit
+    /// [`ConflictPolicy`].
+    ///
+    /// # Errors
+    ///
+    /// Same as [`Self::run_loaded`].
+    pub async fn run_loaded_with<U: LoadedUseCase>(
+        &self,
+        uc: &U,
+        ctx: &Context,
+        cmd: U::Command,
+        policy: ConflictPolicy,
+    ) -> Result<Committed<U::Event>, UseCaseError> {
+        self.record_metrics(
+            U::NAME.as_str(),
+            self.run_loaded_inner(uc, ctx, &cmd, None, policy),
+        )
+        .await
+    }
+
+    /// Runs a [`LoadedUseCase`] inside the caller's transaction under a savepoint with
+    /// [`ConflictPolicy::Fail`].
     ///
     /// # Errors
     ///
@@ -581,11 +629,91 @@ impl UseCases {
         cmd: U::Command,
         joined: &mut Tx,
     ) -> Result<Committed<U::Event>, UseCaseError> {
+        self.run_loaded_joined_with(uc, ctx, cmd, joined, ConflictPolicy::Fail)
+            .await
+    }
+
+    /// Runs a [`LoadedUseCase`] inside the caller's transaction under a savepoint with an explicit
+    /// [`ConflictPolicy`].
+    ///
+    /// # Errors
+    ///
+    /// Same as [`Self::run_loaded`].
+    pub async fn run_loaded_joined_with<U: LoadedUseCase>(
+        &self,
+        uc: &U,
+        ctx: &Context,
+        cmd: U::Command,
+        joined: &mut Tx,
+        policy: ConflictPolicy,
+    ) -> Result<Committed<U::Event>, UseCaseError> {
         self.record_metrics(
             U::NAME.as_str(),
-            self.run_loaded_inner(uc, ctx, &cmd, Some(joined)),
+            self.run_loaded_inner(uc, ctx, &cmd, Some(joined), policy),
         )
         .await
+    }
+
+    /// Plans a [`UseCase`] without opening or committing a transaction (using the outer command's
+    /// [`Authorized`] proof). Combine returned plans with [`Plan::and_plan`].
+    ///
+    /// # Errors
+    ///
+    /// Validation or execution errors from `uc`.
+    pub async fn plan<'a, U: UseCase, C2>(
+        &'a self,
+        uc: &'a U,
+        ctx: &'a Context,
+        auth: Authorized<'_, C2>,
+        cmd: &'a U::Command,
+    ) -> Result<Plan<'a, U::Event>, UseCaseError> {
+        plan_of(uc, ctx, auth, &self.0.db, cmd).await
+    }
+
+    /// Plans a [`UseCase`] without opening or committing a transaction, running its own
+    /// `authorize` phase as well.
+    ///
+    /// # Errors
+    ///
+    /// Validation, authorization, or execution errors from `uc`.
+    pub async fn plan_authorized<'a, U: UseCase>(
+        &'a self,
+        uc: &'a U,
+        ctx: &'a Context,
+        cmd: &'a U::Command,
+    ) -> Result<Plan<'a, U::Event>, UseCaseError> {
+        plan_authorized_of(uc, ctx, &self.0.db, cmd).await
+    }
+
+    /// Plans a [`LoadedUseCase`] without opening or committing a transaction (using the outer
+    /// command's [`Authorized`] proof; still runs `load` and `authorize_loaded`).
+    ///
+    /// # Errors
+    ///
+    /// Validation, load, record authorization, or execution errors from `uc`.
+    pub async fn plan_loaded<'a, U: LoadedUseCase, C2>(
+        &'a self,
+        uc: &'a U,
+        ctx: &'a Context,
+        auth: Authorized<'_, C2>,
+        cmd: &'a U::Command,
+    ) -> Result<Plan<'a, U::Event>, UseCaseError> {
+        plan_loaded_of(uc, ctx, auth, &self.0.db, cmd).await
+    }
+
+    /// Plans a [`LoadedUseCase`] without opening or committing a transaction, running its own
+    /// `authorize` phase as well.
+    ///
+    /// # Errors
+    ///
+    /// Validation, authorization, load, record authorization, or execution errors from `uc`.
+    pub async fn plan_loaded_authorized<'a, U: LoadedUseCase>(
+        &'a self,
+        uc: &'a U,
+        ctx: &'a Context,
+        cmd: &'a U::Command,
+    ) -> Result<Plan<'a, U::Event>, UseCaseError> {
+        plan_loaded_authorized_of(uc, ctx, &self.0.db, cmd).await
     }
 
     async fn record_metrics<E>(
@@ -615,8 +743,8 @@ impl UseCases {
         ctx: &Context,
         cmd: &U::Command,
         mut joined: Option<&mut Tx>,
+        policy: ConflictPolicy,
     ) -> Result<Committed<U::Event>, UseCaseError> {
-        let policy = uc.conflict_policy();
         let mut attempt: u8 = 1;
         loop {
             let outcome = self
@@ -646,8 +774,8 @@ impl UseCases {
         ctx: &Context,
         cmd: &U::Command,
         mut joined: Option<&mut Tx>,
+        policy: ConflictPolicy,
     ) -> Result<Committed<U::Event>, UseCaseError> {
-        let policy = uc.conflict_policy();
         let mut attempt: u8 = 1;
         loop {
             let outcome = self
@@ -782,6 +910,15 @@ impl UseCases {
         mut plan: Plan<'_, E>,
         joined: Option<&mut Tx>,
     ) -> Attempt<E> {
+        if plan.merge_into_no_change {
+            tracing::error!(
+                use_case = name,
+                "BUG: cannot merge a plan with writes or events into a NoChange plan"
+            );
+            return fail(UseCaseError::internal(ErrorCode::of(
+                "MERGE_INTO_NO_CHANGE",
+            )));
+        }
         // Idempotent no-op: no transaction, nothing written.
         let Some(result_event) = plan.result.take() else {
             if !plan.steps.is_empty() || !plan.jobs.is_empty() || !plan.pushes.is_empty() {
@@ -1148,4 +1285,83 @@ async fn rollback_savepoint(tx: &mut Tx, name: &str) {
     if let Err(e) = tx.release_savepoint(name).await {
         tracing::warn!(savepoint = name, error = %e, "release savepoint failed");
     }
+}
+
+/// Plans a [`UseCase`] without opening or committing a transaction: runs `validate` and `execute`
+/// using the outer command's [`Authorized`] proof. Combine multiple plans with [`Plan::and_plan`]
+/// so the runner commits them in one transaction.
+///
+/// # Errors
+///
+/// Validation or execution errors from `uc`.
+pub async fn plan_of<'a, U: UseCase, C2>(
+    uc: &'a U,
+    ctx: &'a Context,
+    _auth: Authorized<'_, C2>,
+    db: &'a Db,
+    cmd: &'a U::Command,
+) -> Result<Plan<'a, U::Event>, UseCaseError> {
+    uc.validate(ctx, cmd)?;
+    uc.execute(ctx, Authorized(cmd), db).await
+}
+
+/// Plans a [`UseCase`] without opening or committing a transaction, running `validate`,
+/// `authorize`, and `execute`.
+///
+/// # Errors
+///
+/// Validation, authorization, or execution errors from `uc`.
+pub async fn plan_authorized_of<'a, U: UseCase>(
+    uc: &'a U,
+    ctx: &'a Context,
+    db: &'a Db,
+    cmd: &'a U::Command,
+) -> Result<Plan<'a, U::Event>, UseCaseError> {
+    uc.validate(ctx, cmd)?;
+    let _grant = uc.authorize(ctx, Valid(cmd)).await?;
+    uc.execute(ctx, Authorized(cmd), db).await
+}
+
+/// Plans a [`LoadedUseCase`] without opening or committing a transaction: runs `validate`,
+/// `load`, `authorize_loaded`, and `execute` using the outer command's [`Authorized`] proof.
+///
+/// # Errors
+///
+/// Validation, load, record authorization, or execution errors from `uc`.
+pub async fn plan_loaded_of<'a, U: LoadedUseCase, C2>(
+    uc: &'a U,
+    ctx: &'a Context,
+    _auth: Authorized<'_, C2>,
+    db: &'a Db,
+    cmd: &'a U::Command,
+) -> Result<Plan<'a, U::Event>, UseCaseError> {
+    uc.validate(ctx, cmd)?;
+    let record = uc
+        .load(ctx, Authorized(cmd), db)
+        .await?
+        .ok_or_else(|| uc.when_missing())?;
+    let _grant = uc.authorize_loaded(ctx, Authorized(cmd), &record).await?;
+    uc.execute(ctx, Authorized(cmd), record, db).await
+}
+
+/// Plans a [`LoadedUseCase`] without opening or committing a transaction, running `validate`,
+/// `authorize`, `load`, `authorize_loaded`, and `execute`.
+///
+/// # Errors
+///
+/// Validation, authorization, load, record authorization, or execution errors from `uc`.
+pub async fn plan_loaded_authorized_of<'a, U: LoadedUseCase>(
+    uc: &'a U,
+    ctx: &'a Context,
+    db: &'a Db,
+    cmd: &'a U::Command,
+) -> Result<Plan<'a, U::Event>, UseCaseError> {
+    uc.validate(ctx, cmd)?;
+    let _grant = uc.authorize(ctx, Valid(cmd)).await?;
+    let record = uc
+        .load(ctx, Authorized(cmd), db)
+        .await?
+        .ok_or_else(|| uc.when_missing())?;
+    let _record_grant = uc.authorize_loaded(ctx, Authorized(cmd), &record).await?;
+    uc.execute(ctx, Authorized(cmd), record, db).await
 }

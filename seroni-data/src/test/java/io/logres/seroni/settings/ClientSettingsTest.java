@@ -127,12 +127,11 @@ class ClientSettingsTest {
   }
 
   /** A use case that sets the SLA, as an application would write it. */
-  private UseCase<Set, Changed> setSla(ConflictPolicy policy) {
+  private UseCase<Set, Changed> setSla() {
     return UseCase.named("set-sla", Set.class, Changed.class)
         .validate(
             (c, cmd) -> SLA.check(cmd.minutes()).map(message -> UseCaseError.validation("SLA_INVALID", message)))
         .authorize(Authorize.PUBLIC)
-        .conflict(policy)
         .execute(
             (c, cmd) -> {
               ClientSettings changed = repo.forClient(db, c.client()).with(SLA, cmd.minutes());
@@ -141,7 +140,7 @@ class ClientSettingsTest {
   }
 
   private UseCaseResult<Changed> run(ClientId client, Minutes minutes) {
-    return useCases.run(setSla(ConflictPolicy.fail()), ctx(client), new Set(minutes));
+    return useCases.run(setSla(), ctx(client), new Set(minutes));
   }
 
   @Test

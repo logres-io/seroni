@@ -366,6 +366,57 @@ public record Plan<E extends DomainEvent>(
     return new Plan<>(result, steps, dispatchJobs, appends, pushes, more);
   }
 
+  /**
+   * Merges another plan into this one, preserving this plan's result event and appending the other
+   * plan's steps, dispatch jobs, appends, pushes and module steps in order. All writes commit
+   * atomically in one transaction. Neither plan is mutated.
+   *
+   * @param other the plan to append
+   * @return the merged plan
+   */
+  public Plan<E> andPlan(Plan<?> other) {
+    int offset = steps.size();
+    List<Step> moreSteps = new ArrayList<>(steps);
+    moreSteps.addAll(other.steps());
+    List<DispatchJob> moreJobs = new ArrayList<>(dispatchJobs);
+    moreJobs.addAll(other.dispatchJobs());
+    List<Appended<?>> moreAppends = new ArrayList<>(appends);
+    for (Appended<?> a : other.appends()) {
+      moreAppends.add(shift(a, offset));
+    }
+    List<Pushed> morePushes = new ArrayList<>(pushes);
+    for (Pushed p : other.pushes()) {
+      morePushes.add(new Pushed(offset + p.after(), p.push()));
+    }
+    List<Placed> moreModules = new ArrayList<>(moduleSteps);
+    for (Placed m : other.moduleSteps()) {
+      moreModules.add(new Placed(offset + m.after(), m.step()));
+    }
+    return new Plan<>(result, moreSteps, moreJobs, moreAppends, morePushes, moreModules);
+  }
+
+  /**
+   * Merges another decision into this plan: a {@link Plan} is merged via {@link #andPlan}, a
+   * {@link NoChange} leaves this plan unchanged, and a {@link Rejected} throws {@link
+   * IllegalArgumentException} (handle rejections before merging).
+   *
+   * @param other the decision to merge
+   * @return the merged plan
+   */
+  public Plan<E> andDecision(Decision<?> other) {
+    return switch (other) {
+      case Plan<?> plan -> andPlan(plan);
+      case NoChange<?> ignored -> this;
+      case Rejected<?> rejected ->
+          throw new IllegalArgumentException(
+              "cannot merge a rejected decision (" + rejected.error().code() + ") into a plan");
+    };
+  }
+
+  private static <R> Appended<R> shift(Appended<R> a, int offset) {
+    return new Appended<>(offset + a.after(), a.row(), a.appender());
+  }
+
   private Plan<E> with(Step step) {
     List<Step> more = new ArrayList<>(steps);
     more.add(step);

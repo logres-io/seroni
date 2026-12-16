@@ -282,6 +282,7 @@ pub(crate) struct Step<'a> {
 pub struct Plan<'a, E> {
     pub(crate) result: Option<E>,
     pub(crate) no_change_reason: Option<String>,
+    pub(crate) merge_into_no_change: bool,
     pub(crate) steps: Vec<Step<'a>>,
     pub(crate) jobs: Vec<DispatchJob>,
     pub(crate) pushes: Vec<Push>,
@@ -307,6 +308,7 @@ impl<'a, E: DomainEvent + 'a> Plan<'a, E> {
         Self {
             result: None,
             no_change_reason: None,
+            merge_into_no_change: false,
             steps: Vec::new(),
             jobs: Vec::new(),
             pushes: Vec::new(),
@@ -319,6 +321,7 @@ impl<'a, E: DomainEvent + 'a> Plan<'a, E> {
         Self {
             result: None,
             no_change_reason: Some(reason.into()),
+            merge_into_no_change: false,
             steps: Vec::new(),
             jobs: Vec::new(),
             pushes: Vec::new(),
@@ -335,6 +338,7 @@ impl<'a, E: DomainEvent + 'a> Plan<'a, E> {
         Self {
             result: Some(event),
             no_change_reason: None,
+            merge_into_no_change: false,
             steps: vec![Step {
                 action: StepAction::Persist(Box::new(Save {
                     write: write.into(),
@@ -356,6 +360,7 @@ impl<'a, E: DomainEvent + 'a> Plan<'a, E> {
         Self {
             result: Some(event),
             no_change_reason: None,
+            merge_into_no_change: false,
             steps: vec![Step {
                 action: StepAction::Persist(Box::new(Delete {
                     loaded: aggregate,
@@ -373,6 +378,7 @@ impl<'a, E: DomainEvent + 'a> Plan<'a, E> {
         Self {
             result: Some(event),
             no_change_reason: None,
+            merge_into_no_change: false,
             steps: vec![Step {
                 action: StepAction::None,
                 event: StepEvent::Result,
@@ -473,6 +479,38 @@ impl<'a, E: DomainEvent + 'a> Plan<'a, E> {
         self
     }
 
+    /// Merges another plan into this one in order: all aggregate writes, appends, module steps,
+    /// events, dispatch jobs and pushes from `other` follow `self`'s own and commit atomically in
+    /// one transaction, with `self`'s result event as the outcome.
+    ///
+    /// Merging a [`Plan::no_change`] is a no-op. Merging a non-empty plan into a `no_change` plan
+    /// is refused by the runner as `INTERNAL / MERGE_INTO_NO_CHANGE`.
+    #[must_use]
+    pub fn and_plan<E2: DomainEvent + 'a>(mut self, mut other: Plan<'a, E2>) -> Self {
+        if other.merge_into_no_change {
+            self.merge_into_no_change = true;
+        }
+        let Some(other_event) = other.result.take() else {
+            return self;
+        };
+        if self.result.is_none() {
+            self.merge_into_no_change = true;
+            return self;
+        }
+        let mut other_event = Some(other_event);
+        for mut step in other.steps {
+            if matches!(step.event, StepEvent::Result) {
+                if let Some(ev) = other_event.take() {
+                    step.event = StepEvent::Other(Box::new(ev));
+                }
+            }
+            self.steps.push(step);
+        }
+        self.jobs.extend(other.jobs);
+        self.pushes.extend(other.pushes);
+        self
+    }
+
     /// Whether this plan is an idempotent no-op.
     #[must_use]
     pub fn is_no_change(&self) -> bool {
@@ -483,5 +521,96 @@ impl<'a, E: DomainEvent + 'a> Plan<'a, E> {
     #[must_use]
     pub fn result(&self) -> Option<&E> {
         self.result.as_ref()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde::Serialize;
+    use seroni_core::{ClientId, Context, Ids, SystemClock};
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::event::{EventMetadata, EventType, Events};
+
+    #[derive(Debug, Serialize)]
+    struct Ev1 {
+        #[serde(skip)]
+        meta: EventMetadata,
+        id: String,
+    }
+    impl DomainEvent for Ev1 {
+        const TYPE: EventType = EventType::of("test:compose:ev1:created");
+        fn metadata(&self) -> &EventMetadata {
+            &self.meta
+        }
+    }
+
+    #[derive(Debug, Serialize)]
+    struct Ev2 {
+        #[serde(skip)]
+        meta: EventMetadata,
+        tag: String,
+    }
+    impl DomainEvent for Ev2 {
+        const TYPE: EventType = EventType::of("test:compose:ev2:created");
+        fn metadata(&self) -> &EventMetadata {
+            &self.meta
+        }
+    }
+
+    fn test_events() -> (Events, Context) {
+        let clock: Arc<dyn seroni_core::Clock> = Arc::new(SystemClock);
+        let ids = Ids::new(Arc::clone(&clock));
+        let events = Events::new(clock, ids);
+        let ctx = Context::new(ClientId::new("acme").unwrap());
+        (events, ctx)
+    }
+
+    #[test]
+    fn and_plan_merges_steps_and_demotes_second_result_event() {
+        let (events, ctx) = test_events();
+        let p1 = Plan::emit(Ev1 {
+            meta: events.metadata::<Ev1>(&ctx, "a"),
+            id: "a".into(),
+        });
+        let p2 = Plan::emit(Ev2 {
+            meta: events.metadata::<Ev2>(&ctx, "b"),
+            tag: "second".into(),
+        });
+        let merged = p1.and_plan(p2);
+        assert!(!merged.is_no_change());
+        assert!(!merged.merge_into_no_change);
+        assert_eq!(merged.result().unwrap().id, "a");
+        assert_eq!(merged.steps.len(), 2);
+        assert!(matches!(merged.steps[0].event, StepEvent::Result));
+        assert!(matches!(merged.steps[1].event, StepEvent::Other(_)));
+    }
+
+    #[test]
+    fn and_plan_handles_no_change_semantics() {
+        let (events, ctx) = test_events();
+        let p1 = Plan::emit(Ev1 {
+            meta: events.metadata::<Ev1>(&ctx, "a"),
+            id: "a".into(),
+        });
+        let noop: Plan<'_, Ev2> = Plan::no_change();
+        let merged = p1.and_plan(noop);
+        assert_eq!(merged.steps.len(), 1);
+        assert!(!merged.merge_into_no_change);
+
+        let noop1: Plan<'_, Ev1> = Plan::no_change();
+        let noop2: Plan<'_, Ev2> = Plan::no_change();
+        let both_noop = noop1.and_plan(noop2);
+        assert!(both_noop.is_no_change());
+        assert!(!both_noop.merge_into_no_change);
+
+        let noop_left: Plan<'_, Ev1> = Plan::no_change();
+        let real_right = Plan::emit(Ev2 {
+            meta: events.metadata::<Ev2>(&ctx, "b"),
+            tag: "second".into(),
+        });
+        let bad = noop_left.and_plan(real_right);
+        assert!(bad.merge_into_no_change);
     }
 }

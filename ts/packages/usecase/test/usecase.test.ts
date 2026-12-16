@@ -553,13 +553,13 @@ describe("@seroni/usecase conformance: scenarios.json (all 54 scenarios)", () =>
         });
 
         const ucSpec = sc.useCase;
+        const ucConflict =
+          ucSpec.conflict.policy === "retry"
+            ? retryOnConflict(ucSpec.conflict.maxAttempts ?? 3, 5)
+            : failOnConflict();
         const uc: UseCase<ThingCmd, DomainEvent, Loaded<Thing> | undefined> = {
           name: useCaseName("scenario"),
           auditData: auditNone(),
-          conflict:
-            ucSpec.conflict.policy === "retry"
-              ? retryOnConflict(ucSpec.conflict.maxAttempts ?? 3, 5)
-              : failOnConflict(),
 
           validate() {
             trace.push("validate");
@@ -687,6 +687,7 @@ describe("@seroni/usecase conformance: scenarios.json (all 54 scenarios)", () =>
         });
 
         const runOpts = {
+          conflict: ucConflict,
           onAttempt: (a: number) => {
             currentAttempt = a;
             attemptsCount++;

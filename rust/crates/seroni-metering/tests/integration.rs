@@ -676,10 +676,6 @@ async fn record_commits_atomically_rolls_back_on_error_and_counts_once_on_retry(
         type Command = String;
         type Event = ShipmentDispatched;
 
-        fn conflict_policy(&self) -> ConflictPolicy {
-            ConflictPolicy::retry(3, Duration::from_millis(1))
-        }
-
         async fn authorize(
             &self,
             _ctx: &Context,
@@ -744,7 +740,12 @@ async fn record_commits_atomically_rolls_back_on_error_and_counts_once_on_retry(
         attempts: AtomicI32::new(0),
     };
     runner
-        .run(&retry_uc, &cx, "shp_9".to_owned())
+        .run_with(
+            &retry_uc,
+            &cx,
+            "shp_9".to_owned(),
+            ConflictPolicy::retry(3, Duration::from_millis(1)),
+        )
         .await
         .unwrap();
     assert_eq!(retry_uc.attempts.load(Ordering::SeqCst), 2);

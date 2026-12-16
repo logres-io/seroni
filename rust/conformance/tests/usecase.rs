@@ -396,10 +396,6 @@ impl UseCase for ScnUc {
     type Command = Cmd;
     type Event = ThingEvent;
 
-    fn conflict_policy(&self) -> ConflictPolicy {
-        self.spec.policy
-    }
-
     fn validate(&self, _ctx: &Context, _cmd: &Self::Command) -> Result<(), UseCaseError> {
         self.do_validate()
     }
@@ -505,10 +501,6 @@ impl LoadedUseCase for ScnUc {
     type Command = Cmd;
     type Event = ThingEvent;
     type Record = Loaded<Thing>;
-
-    fn conflict_policy(&self) -> ConflictPolicy {
-        self.spec.policy
-    }
 
     fn validate(&self, _ctx: &Context, _cmd: &Self::Command) -> Result<(), UseCaseError> {
         self.do_validate()
@@ -722,9 +714,13 @@ async fn scenarios_match_java_and_go() {
                     .unwrap();
             }
             let first = if is_loaded {
-                runner.run_loaded_joined(&uc, &ctx, cmd, &mut tx).await
+                runner
+                    .run_loaded_joined_with(&uc, &ctx, cmd, &mut tx, uc.spec.policy)
+                    .await
             } else {
-                runner.run_joined(&uc, &ctx, cmd, &mut tx).await
+                runner
+                    .run_joined_with(&uc, &ctx, cmd, &mut tx, uc.spec.policy)
+                    .await
             };
             let (attempts_got, trace_got) = {
                 let st = state.lock().unwrap();
@@ -770,9 +766,9 @@ async fn scenarios_match_java_and_go() {
             (first, attempts_got, trace_got)
         } else {
             let res = if is_loaded {
-                runner.run_loaded(&uc, &ctx, cmd).await
+                runner.run_loaded_with(&uc, &ctx, cmd, uc.spec.policy).await
             } else {
-                runner.run(&uc, &ctx, cmd).await
+                runner.run_with(&uc, &ctx, cmd, uc.spec.policy).await
             };
             let (attempts_got, trace_got) = {
                 let st = state.lock().unwrap();

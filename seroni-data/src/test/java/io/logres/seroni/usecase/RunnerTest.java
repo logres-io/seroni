@@ -135,7 +135,6 @@ class RunnerTest {
   UseCase<CreateThing, ThingEvent> create(ConflictPolicy policy) {
     return UseCase.named("create-thing", CreateThing.class, ThingEvent.class)
         .authorize(Authorize.PUBLIC)
-        .conflict(policy)
         .execute(
             (c, cmd) -> {
               runs.incrementAndGet();
@@ -148,7 +147,6 @@ class RunnerTest {
   UseCase<Edit, ThingEvent> edit(ConflictPolicy policy, Gate afterLoad) {
     return UseCase.named("edit-thing", Edit.class, ThingEvent.class)
         .authorize(Authorize.PUBLIC)
-        .conflict(policy)
         .execute(
             (c, cmd) -> {
               runs.incrementAndGet();
@@ -171,7 +169,6 @@ class RunnerTest {
   UseCase<Remove, ThingEvent> remove(ConflictPolicy policy, Gate afterLoad) {
     return UseCase.named("remove-thing", Remove.class, ThingEvent.class)
         .authorize(Authorize.PUBLIC)
-        .conflict(policy)
         .execute(
             (c, cmd) -> {
               runs.incrementAndGet();
@@ -541,14 +538,13 @@ class RunnerTest {
     UseCase<CreateThing, ThingEvent> useCase =
         UseCase.named("create-thing", CreateThing.class, ThingEvent.class)
             .authorize(Authorize.PUBLIC)
-            .conflict(ConflictPolicy.retry(3, Duration.ofMillis(1)))
             .execute(
                 (c, cmd) -> {
                   Thing t = Thing.create(new ThingId(cmd.id()), c.client(), cmd.name(), cmd.code());
                   return Plan.save(t, repo, eventFor(c, THING_CREATED, t)).andAppend(new LogLine(cmd.id(), "refused"), refusing);
                 });
 
-    UseCaseError error = error(useCases.run(useCase, ctx(acme), new CreateThing("t1", "n", "c")));
+    UseCaseError error = error(useCases.run(useCase, ctx(acme), new CreateThing("t1", "n", "c"), ConflictPolicy.retry(3, Duration.ofMillis(1))));
 
     // the error as the write gave it, not INTERNAL; the save before it is rolled back; no retry
     assertThat(error.kind()).isEqualTo(ErrorKind.BUSINESS_RULE);
@@ -682,7 +678,8 @@ class RunnerTest {
               edit(ConflictPolicy.retry(2, Duration.ofMillis(5)), other),
               ctx(acme),
               new Edit("t1", "washer", null),
-              Tx.of(c)));
+              Tx.of(c),
+              ConflictPolicy.retry(2, Duration.ofMillis(5))));
       c.commit();
     }
     assertThat(runs).hasValue(2);
@@ -717,7 +714,6 @@ class RunnerTest {
               trace.add("authorize");
               return Optional.empty();
             })
-        .conflict(policy)
         .load(
             (c, cmd) -> {
               trace.add("load");
@@ -850,7 +846,7 @@ class RunnerTest {
 
     Future<UseCaseResult<ThingEvent>> a =
         threads.submit(
-            () -> useCases.run(loadedEdit(retry, trace, gate, false, false), ctx(acme), new Edit("t1", "washer", null)));
+            () -> useCases.run(loadedEdit(retry, trace, gate, false, false), ctx(acme), new Edit("t1", "washer", null), retry));
     gate.awaitLoaded();
     committed(
         useCases.run(edit(ConflictPolicy.fail(), Gate.NONE), ctx(acme), new Edit("t1", null, "B-2")));
@@ -951,7 +947,7 @@ class RunnerTest {
 
     Future<UseCaseResult<ThingEvent>> a =
         threads.submit(
-            () -> useCases.run(edit(retry, gate), ctx(acme), new Edit("t1", "washer", null)));
+            () -> useCases.run(edit(retry, gate), ctx(acme), new Edit("t1", "washer", null), retry));
     gate.awaitLoaded();
     committed(
         useCases.run(edit(ConflictPolicy.fail(), Gate.NONE), ctx(acme), new Edit("t1", null, "B-2")));
@@ -994,7 +990,8 @@ class RunnerTest {
                 useCases.run(
                     remove(ConflictPolicy.retry(2, Duration.ZERO), gate),
                     ctx(acme),
-                    new Remove("t1")));
+                    new Remove("t1"),
+                    ConflictPolicy.retry(2, Duration.ZERO)));
     gate.awaitLoaded();
     committed(
         useCases.run(edit(ConflictPolicy.fail(), Gate.NONE), ctx(acme), new Edit("t1", "x", null)));
@@ -1015,7 +1012,8 @@ class RunnerTest {
                 useCases.run(
                     remove(ConflictPolicy.retry(2, Duration.ZERO), gate),
                     ctx(acme),
-                    new Remove("t1")));
+                    new Remove("t1"),
+                    ConflictPolicy.retry(2, Duration.ZERO)));
     gate.awaitLoaded();
     committed(useCases.run(remove(ConflictPolicy.fail(), Gate.NONE), ctx(acme), new Remove("t1")));
     gate.release();
@@ -1034,7 +1032,8 @@ class RunnerTest {
             useCases.run(
                 edit(ConflictPolicy.retry(3, Duration.ofMillis(10)), overtaken),
                 ctx(acme),
-                new Edit("t1", "washer", null)));
+                new Edit("t1", "washer", null),
+                ConflictPolicy.retry(3, Duration.ofMillis(10))));
 
     assertThat(error.kind()).isEqualTo(ErrorKind.CONFLICT);
     assertThat(error.code()).isEqualTo("STALE_AGGREGATE");
@@ -1069,7 +1068,8 @@ class RunnerTest {
         useCases.run(
             edit(ConflictPolicy.retry(2, Duration.ZERO), Gate.NONE),
             ctx(acme),
-            new Edit("t1", "washer", null)));
+            new Edit("t1", "washer", null),
+            ConflictPolicy.retry(2, Duration.ZERO)));
     assertThat(calls).hasValue(2);
     assertThat(row("t1")).isEqualTo("2:washer:B-1");
   }
@@ -1093,9 +1093,9 @@ class RunnerTest {
     UseCase<Edit, ThingEvent> yThenX = twoThings("y-then-x", "y", "x", retry);
 
     Future<UseCaseResult<ThingEvent>> a =
-        threads.submit(() -> useCases.run(xThenY, ctx(acme), new Edit("-", "n1", null)));
+        threads.submit(() -> useCases.run(xThenY, ctx(acme), new Edit("-", "n1", null), retry));
     Future<UseCaseResult<ThingEvent>> b =
-        threads.submit(() -> useCases.run(yThenX, ctx(acme), new Edit("-", "n2", null)));
+        threads.submit(() -> useCases.run(yThenX, ctx(acme), new Edit("-", "n2", null), retry));
 
     committed(a.get(60, TimeUnit.SECONDS));
     committed(b.get(60, TimeUnit.SECONDS));
@@ -1109,7 +1109,6 @@ class RunnerTest {
   UseCase<Edit, ThingEvent> twoThings(String name, String first, String second, ConflictPolicy p) {
     return UseCase.named(name, Edit.class, ThingEvent.class)
         .authorize(Authorize.PUBLIC)
-        .conflict(p)
         .execute(
             (c, cmd) -> {
               runs.incrementAndGet();
@@ -1133,7 +1132,8 @@ class RunnerTest {
             useCases.run(
                 create(ConflictPolicy.retry(5, Duration.ZERO)),
                 ctx(acme),
-                new CreateThing("t2", "nut", "B-1")));
+                new CreateThing("t2", "nut", "B-1"),
+                ConflictPolicy.retry(5, Duration.ZERO)));
 
     assertThat(error.kind()).isEqualTo(ErrorKind.CONFLICT);
     assertThat(error.code()).isEqualTo("UNIQUE_VIOLATION");
@@ -1228,7 +1228,8 @@ class RunnerTest {
             useCases.run(
                 edit(ConflictPolicy.retry(3, Duration.ZERO), Gate.NONE),
                 ctx(acme),
-                new Edit("t1", "washer", null)));
+                new Edit("t1", "washer", null),
+                ConflictPolicy.retry(3, Duration.ZERO)));
 
     assertThat(error.kind()).isEqualTo(ErrorKind.INTERNAL);
     assertThat(error.code()).isEqualTo("PERSIST");
@@ -1268,7 +1269,8 @@ class RunnerTest {
             interrupted.run(
                 edit(ConflictPolicy.retry(3, Duration.ofMillis(10)), overtaken),
                 ctx(acme),
-                new Edit("t1", "washer", null)));
+                new Edit("t1", "washer", null),
+                ConflictPolicy.retry(3, Duration.ofMillis(10))));
 
     assertThat(error.code()).isEqualTo("INTERRUPTED");
     assertThat(Thread.interrupted()).isTrue(); // the flag was restored; clear it for later tests

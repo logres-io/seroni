@@ -165,6 +165,10 @@ func attemptOnce[C any, E event.Event](ctx context.Context, d *Defined[C, E], cx
 		log.ErrorContext(ctx, "BUG: Execute returned no plan and no error")
 		return zero, false, "", logged(step, errors.New("no plan"))
 	}
+	if plan.mergeErr != nil {
+		log.ErrorContext(ctx, "BUG: invalid plan merge", slog.String("error", plan.mergeErr.Error()))
+		return zero, false, "", logged("MERGE_INTO_NO_CHANGE", plan.mergeErr)
+	}
 	if plan.noChange {
 		if len(plan.steps) > 0 || len(plan.events) > 0 || len(plan.jobs) > 0 {
 			log.ErrorContext(ctx, "BUG: a NoChange plan must not carry steps, events or dispatch jobs")

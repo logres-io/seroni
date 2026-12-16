@@ -271,18 +271,15 @@ final class Rig implements AutoCloseable {
       this.useCases = s.useCases();
       Events events = s.events();
       AtomicInteger invoices = new AtomicInteger();
-      Function<ConflictPolicy, UseCase<Steps, Issued>> define =
-          policy ->
-              UseCase.named("send-invoice", Steps.class, Issued.class)
-                  .authorize(Authorize.PUBLIC)
-                  .conflict(policy)
-                  .execute(
-                      (cx, steps) -> {
-                        String id = "inv_" + invoices.incrementAndGet();
-                        return steps.addTo(cx, Plan.emit(new Issued(events.metadata(cx, ISSUED, new InvoiceId(id)), id)));
-                      });
-      this.send = define.apply(ConflictPolicy.fail());
-      this.retried = define.apply(ConflictPolicy.retry(3, Duration.ofMillis(1)));
+      this.send =
+          UseCase.named("send-invoice", Steps.class, Issued.class)
+              .authorize(Authorize.PUBLIC)
+              .execute(
+                  (cx, steps) -> {
+                    String id = "inv_" + invoices.incrementAndGet();
+                    return steps.addTo(cx, Plan.emit(new Issued(events.metadata(cx, ISSUED, new InvoiceId(id)), id)));
+                  });
+      this.retried = this.send;
       this.client = TestClient.of(s.routes());
     } catch (RuntimeException e) {
       app.close();

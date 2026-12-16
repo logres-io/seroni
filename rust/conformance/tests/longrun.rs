@@ -101,10 +101,6 @@ impl UseCase for StartExport {
     type Command = ExportParams;
     type Event = ExportStarted;
 
-    fn conflict_policy(&self) -> ConflictPolicy {
-        ConflictPolicy::Fail
-    }
-
     async fn authorize(
         &self,
         _ctx: &Context,

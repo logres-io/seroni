@@ -4,12 +4,10 @@ import {
   auditNone,
   businessRuleError,
   command,
-  failOnConflict,
   freshFor,
   mapLoaded,
   notFoundError,
   requirePermission,
-  retryOnConflict,
   save,
   type DomainEvent,
   type Events,
@@ -45,7 +43,6 @@ export interface OrderUseCaseDeps {
 export function placeOrderUseCase(deps: OrderUseCaseDeps): UseCase<PlaceOrderCmd, DomainEvent> {
   return {
     name: useCaseName("place-order"),
-    conflict: failOnConflict(),
     authorize: (ctx) => requirePermission(ctx, ORDERS_WRITE),
     auditData: auditCommand<PlaceOrderCmd>({ customer: "include" }),
     async execute(ctx, authorized) {
@@ -64,7 +61,6 @@ export function placeOrderUseCase(deps: OrderUseCaseDeps): UseCase<PlaceOrderCmd
 export function addLineUseCase(deps: OrderUseCaseDeps): UseCase<AddLineCmd, DomainEvent> {
   return {
     name: useCaseName("add-line"),
-    conflict: retryOnConflict(3, 25),
     authorize: (ctx) => requirePermission(ctx, ORDERS_WRITE),
     auditData: auditNone(),
     async execute(ctx, authorized, db) {
@@ -93,7 +89,6 @@ export function addLineUseCase(deps: OrderUseCaseDeps): UseCase<AddLineCmd, Doma
 export function cancelOrderUseCase(deps: OrderUseCaseDeps): UseCase<CancelOrderCmd, DomainEvent> {
   return {
     name: useCaseName("cancel-order"),
-    conflict: failOnConflict(),
     authorize: (ctx) => requirePermission(ctx, ORDERS_WRITE),
     auditData: auditCommand<CancelOrderCmd>({ order: "omit", reason: "include" }),
     async execute(ctx, authorized, db) {

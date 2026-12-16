@@ -138,6 +138,20 @@ func exactlyOne(n int64, err error, op string, e Entity) (bool, error) {
 	return true, nil
 }
 
+// AnyPlan is any [*Plan] regardless of its result event type, so [Plan.Merge] can combine plans
+// from multiple use cases into one atomic transaction. Only this package implements it.
+type AnyPlan interface {
+	planParts() planParts
+}
+
+type planParts struct {
+	events   []event.Event
+	steps    []Step
+	jobs     []DispatchJob
+	noChange bool
+	mergeErr error
+}
+
 // Plan is what a use case decided to write: the steps in order, the events (the first is the
 // use case's result) and dispatch jobs. A plan from [NewPlan] carries at least one event; a plan
 // from [NoChange] or [NoChangeBecause] records an idempotent no-op with nothing written.
@@ -148,6 +162,80 @@ type Plan[E event.Event] struct {
 	jobs     []DispatchJob
 	noChange bool
 	reason   string
+	mergeErr error
+}
+
+func (p *Plan[E]) planParts() planParts {
+	if p == nil {
+		return planParts{noChange: true}
+	}
+	return planParts{
+		events:   p.events,
+		steps:    p.steps,
+		jobs:     p.jobs,
+		noChange: p.noChange,
+		mergeErr: p.mergeErr,
+	}
+}
+
+// Event returns the plan's result event and true, or the zero value and false for a nil or
+// [NoChange] plan. Use it when a composite command inspects one use case's planned event before
+// planning the next.
+func (p *Plan[E]) Event() (E, bool) {
+	if p == nil || p.noChange {
+		var zero E
+		return zero, false
+	}
+	return p.first, true
+}
+
+// IsNoChange reports whether the plan is an idempotent [NoChange] outcome.
+func (p *Plan[E]) IsNoChange() bool {
+	return p != nil && p.noChange
+}
+
+// Merge returns a new plan combining p with others in order: all aggregate writes, appends, pushes,
+// module steps, events and dispatch jobs from others follow p's own, and all commit in one
+// transaction with p's first event as the result. Neither p nor any other plan is modified.
+//
+// A nil or [NoChange] entry in others is a no-op. Merging a non-empty plan into a [NoChange] plan
+// (which has no result event) records an error that the runner refuses as
+// INTERNAL / MERGE_INTO_NO_CHANGE.
+func (p *Plan[E]) Merge(others ...AnyPlan) *Plan[E] {
+	if p == nil {
+		return nil
+	}
+	out := &Plan[E]{
+		first:    p.first,
+		events:   append([]event.Event(nil), p.events...),
+		steps:    append([]Step(nil), p.steps...),
+		jobs:     append([]DispatchJob(nil), p.jobs...),
+		noChange: p.noChange,
+		reason:   p.reason,
+		mergeErr: p.mergeErr,
+	}
+	for _, o := range others {
+		if o == nil {
+			continue
+		}
+		parts := o.planParts()
+		if parts.mergeErr != nil && out.mergeErr == nil {
+			out.mergeErr = parts.mergeErr
+		}
+		if parts.noChange {
+			continue
+		}
+		if out.noChange {
+			if out.mergeErr == nil {
+				out.mergeErr = errors.New("cannot merge a plan with writes or events into a NoChange plan")
+			}
+			continue
+		}
+		out.events = append(out.events, parts.events...)
+		out.steps = append(out.steps, parts.steps...)
+		out.jobs = append(out.jobs, parts.jobs...)
+	}
+	return out
 }
 
 // NewPlan returns a plan whose result is first, with the writes in order. A step from [Steps]

@@ -422,7 +422,7 @@ class TicketUseCasesTest {
     TicketUseCases slow = gated(repository, new TicketUseCases.Policies(retry, retry, retry, retry, retry));
 
     Future<UseCaseResult<TicketCommented>> a =
-        threads.submit(() -> useCases.run(slow.addComment(), agent(acme), new AddComment(id, "from A")));
+        threads.submit(() -> useCases.run(slow.addComment(), agent(acme), new AddComment(id, "from A"), retry));
     assertThat(repository.loaded.await(20, TimeUnit.SECONDS)).isTrue();
     committed(useCases.run(tickets.addComment(), agent(acme), new AddComment(id, "from B")));
     repository.proceed.countDown();

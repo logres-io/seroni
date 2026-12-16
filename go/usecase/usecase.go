@@ -40,12 +40,20 @@ type Valid[C any] struct {
 // Command returns the command.
 func (v Valid[C]) Command() C { return v.cmd }
 
+// AuthorizedProof proves that an outer command has already passed its Authorize phase.
+// [Authorized] implements it; only the runner creates a valid one.
+type AuthorizedProof interface {
+	isAuthorized() bool
+}
+
 // Authorized is a command that passed Authorize; Execute receives only this, so business logic
 // never runs on an unauthorised command through the runner. Only the runner makes a non-zero one.
 type Authorized[C any] struct {
 	cmd C
 	ok  bool
 }
+
+func (a Authorized[C]) isAuthorized() bool { return a.ok }
 
 // Command returns the command.
 func (a Authorized[C]) Command() C { return a.cmd }
@@ -239,6 +247,116 @@ func (d *Defined[C, E]) RunJoined(ctx context.Context, cx fw.Context, cmd C, joi
 		return Committed[E]{}, errors.New("usecase: RunJoined needs the transaction of a framework helper such as flowcatalyst.Once")
 	}
 	return d.run(ctx, cx, cmd, joined)
+}
+
+// Plan runs the defined use case's planning phases (Validate, and for a LoadedUseCase Load and
+// AuthorizeLoaded, then Execute) without opening or committing a transaction, so a composite
+// command can combine plans from multiple use cases with [Plan.Merge] and commit them atomically.
+//
+// auth must be the outer command's [Authorized] proof; a nil or zero AuthorizedProof fails closed
+// with AUTHORIZATION / NOT_AUTHORIZED. Use [Defined.PlanAuthorized] to also run this use case's
+// own Authorize phase.
+func (d *Defined[C, E]) Plan(ctx context.Context, cx fw.Context, auth AuthorizedProof, cmd C) (*Plan[E], error) {
+	return planPhases(ctx, cx, auth, d.runner.db, d.uc, cmd, false)
+}
+
+// PlanAuthorized runs all planning phases of the defined use case including its own Authorize
+// phase (Validate, Authorize, [Load, AuthorizeLoaded], Execute) without opening or committing a
+// transaction.
+func (d *Defined[C, E]) PlanAuthorized(ctx context.Context, cx fw.Context, cmd C) (*Plan[E], error) {
+	return planPhases(ctx, cx, nil, d.runner.db, d.uc, cmd, true)
+}
+
+// PlanOf plans a [UseCase] without binding it to a runner or opening a transaction: Validate then
+// Execute, using the outer command's [Authorized] proof. Combine the returned plan with others via
+// [Plan.Merge] so the runner commits them in one transaction.
+func PlanOf[C any, E event.Event](ctx context.Context, cx fw.Context, auth AuthorizedProof, db *database.DB, uc UseCase[C, E], cmd C) (*Plan[E], error) {
+	return planPhases[C, E](ctx, cx, auth, db, plain[C, E]{uc}, cmd, false)
+}
+
+// PlanAuthorizedOf plans a [UseCase] without binding it to a runner or opening a transaction,
+// running its own Validate, Authorize, and Execute phases.
+func PlanAuthorizedOf[C any, E event.Event](ctx context.Context, cx fw.Context, db *database.DB, uc UseCase[C, E], cmd C) (*Plan[E], error) {
+	return planPhases[C, E](ctx, cx, nil, db, plain[C, E]{uc}, cmd, true)
+}
+
+// PlanLoadedOf plans a [LoadedUseCase] without binding it to a runner or opening a transaction:
+// Validate, Load, AuthorizeLoaded, then Execute, using the outer command's [Authorized] proof.
+func PlanLoadedOf[C any, E event.Event, L any](ctx context.Context, cx fw.Context, auth AuthorizedProof, db *database.DB, uc LoadedUseCase[C, E, L], cmd C) (*Plan[E], error) {
+	return planPhases[C, E](ctx, cx, auth, db, loadedPhases[C, E, L]{uc}, cmd, false)
+}
+
+// PlanLoadedAuthorizedOf plans a [LoadedUseCase] without binding it to a runner or opening a
+// transaction, running Validate, Authorize, Load, AuthorizeLoaded, and Execute.
+func PlanLoadedAuthorizedOf[C any, E event.Event, L any](ctx context.Context, cx fw.Context, db *database.DB, uc LoadedUseCase[C, E, L], cmd C) (*Plan[E], error) {
+	return planPhases[C, E](ctx, cx, nil, db, loadedPhases[C, E, L]{uc}, cmd, true)
+}
+
+// Run runs a [UseCase] directly through r in its own transaction (with optional [WithConflictPolicy]).
+// The use case itself never owns a transaction or conflict policy.
+func Run[C any, E event.Event](ctx context.Context, r *Runner, cx fw.Context, uc UseCase[C, E], cmd C, opts ...DefineOption) (Committed[E], error) {
+	d, err := Define(r, uc, opts...)
+	if err != nil {
+		return Committed[E]{}, internal("USECASE_MISCONFIGURED", err)
+	}
+	return d.Run(ctx, cx, cmd)
+}
+
+// RunJoined runs a [UseCase] directly through r inside the caller's transaction under a savepoint.
+func RunJoined[C any, E event.Event](ctx context.Context, r *Runner, cx fw.Context, uc UseCase[C, E], cmd C, joined *database.Tx, opts ...DefineOption) (Committed[E], error) {
+	d, err := Define(r, uc, opts...)
+	if err != nil {
+		return Committed[E]{}, internal("USECASE_MISCONFIGURED", err)
+	}
+	return d.RunJoined(ctx, cx, cmd, joined)
+}
+
+// RunLoaded runs a [LoadedUseCase] directly through r in its own transaction.
+func RunLoaded[C any, E event.Event, L any](ctx context.Context, r *Runner, cx fw.Context, uc LoadedUseCase[C, E, L], cmd C, opts ...DefineOption) (Committed[E], error) {
+	d, err := DefineLoaded(r, uc, opts...)
+	if err != nil {
+		return Committed[E]{}, internal("USECASE_MISCONFIGURED", err)
+	}
+	return d.Run(ctx, cx, cmd)
+}
+
+// RunLoadedJoined runs a [LoadedUseCase] directly through r inside the caller's transaction under a savepoint.
+func RunLoadedJoined[C any, E event.Event, L any](ctx context.Context, r *Runner, cx fw.Context, uc LoadedUseCase[C, E, L], cmd C, joined *database.Tx, opts ...DefineOption) (Committed[E], error) {
+	d, err := DefineLoaded(r, uc, opts...)
+	if err != nil {
+		return Committed[E]{}, internal("USECASE_MISCONFIGURED", err)
+	}
+	return d.RunJoined(ctx, cx, cmd, joined)
+}
+
+func planPhases[C any, E event.Event](ctx context.Context, cx fw.Context, auth AuthorizedProof, db *database.DB, uc phases[C, E], cmd C, runAuthorize bool) (*Plan[E], error) {
+	if cx.IsZero() {
+		return nil, internal("NO_CONTEXT", fw.ErrZeroContext)
+	}
+	if !runAuthorize && (auth == nil || !auth.isAuthorized()) {
+		return nil, Authorization(MustErrorCode("NOT_AUTHORIZED"), "Not authorized.")
+	}
+	if err := uc.Validate(ctx, cx, cmd); err != nil {
+		return nil, err
+	}
+	if runAuthorize {
+		grant, err := uc.Authorize(ctx, cx, Valid[C]{cmd: cmd, ok: true})
+		if err != nil {
+			return nil, err
+		}
+		if !grant.ok {
+			return nil, Authorization(MustErrorCode("NOT_AUTHORIZED"), "Not authorized.")
+		}
+	}
+	step := stepExecute
+	plan, err := uc.run(ctx, cx, Authorized[C]{cmd: cmd, ok: true}, db, &step)
+	if err != nil {
+		return nil, err
+	}
+	if plan == nil {
+		return nil, internal(step, errors.New("no plan"))
+	}
+	return plan, nil
 }
 
 func (d *Defined[C, E]) run(ctx context.Context, cx fw.Context, cmd C, joined *database.Tx) (Committed[E], error) {

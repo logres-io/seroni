@@ -149,10 +149,6 @@ impl UseCase for SubmitExpenseUseCase {
     type Command = ExpenseInput;
     type Event = StartEvent;
 
-    fn conflict_policy(&self) -> ConflictPolicy {
-        ConflictPolicy::Fail
-    }
-
     async fn authorize(
         &self,
         _ctx: &Context,
