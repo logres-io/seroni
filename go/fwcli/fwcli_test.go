@@ -571,7 +571,7 @@ func TestNewJavaService(t *testing.T) {
 		}
 		if !strings.Contains(string(pom), "<groupId>com.example.fieldpeople</groupId>") ||
 			!strings.Contains(string(pom), "<artifactId>field-people</artifactId>") ||
-			!strings.Contains(string(pom), "<version>0.16.0</version>") ||
+			!strings.Contains(string(pom), "<version>0.17.0</version>") ||
 			!strings.Contains(string(pom), "https://maven.pkg.github.com/logres-io/seroni") {
 			t.Errorf("pom.xml:\n%s", pom)
 		}
@@ -586,7 +586,7 @@ func TestNewJavaService(t *testing.T) {
 		if err := json.Unmarshal(raw, &r); err != nil {
 			t.Fatal(err)
 		}
-		if r.Template != "java-service" || r.Answers.Group != "com.example.fieldpeople" || r.Modules[javaFrameworkParent] != "0.16.0" {
+		if r.Template != "java-service" || r.Answers.Group != "com.example.fieldpeople" || r.Modules[javaFrameworkParent] != "0.17.0" {
 			t.Errorf("record %+v", r)
 		}
 	})
@@ -618,8 +618,8 @@ func TestNewJavaService(t *testing.T) {
 
 func TestJavaTemplatePinsAppParentVersion(t *testing.T) {
 	set := javaModuleSet()
-	if set[javaFrameworkParent] != "0.16.0" {
-		t.Errorf("java parent version = %q, want 0.16.0", set[javaFrameworkParent])
+	if set[javaFrameworkParent] != "0.17.0" {
+		t.Errorf("java parent version = %q, want 0.17.0", set[javaFrameworkParent])
 	}
 }
 
