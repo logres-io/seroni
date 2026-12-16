@@ -6,11 +6,16 @@ import io.logres.seroni.http.OperationRequest;
 import io.logres.seroni.http.Outcome;
 import io.logres.seroni.http.Request;
 import io.logres.seroni.http.Response;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.time.InstantSource;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.StringJoiner;
 import java.util.TreeSet;
 import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
@@ -57,6 +62,13 @@ final class AuthRoutes {
   // ---- GET /auth/login ---------------------------------------------------------------------
 
   Response login(Request request) {
+    // If the browser hit /auth/login on a secondary host whose cookies will not
+    // be sent to the canonical callback host, bounce to /auth/login on the
+    // callback host BEFORE creating state or setting a login binding cookie.
+    String canonicalLogin = canonicalLoginRedirect(request, rp.redirectUri());
+    if (canonicalLogin != null) {
+      return noStore(Response.redirect(canonicalLogin));
+    }
     String landing = landing(request.query("returnTo"));
     String prompt = Cookies.sanitizePrompt(request.query("prompt"));
     String loginHint = Cookies.sanitizeLoginHint(request.query("login_hint"));
@@ -169,9 +181,74 @@ final class AuthRoutes {
 
   private Response fail(
       Request request, @Nullable String bindingName, int status, String code, String message, Map<String, String> details) {
-    LOG.info("sign-in failed: {} {} (correlation id {})", code, details, request.correlationId());
+    if ("LOGIN_NOT_STARTED_HERE".equals(code) || "INVALID_STATE".equals(code)) {
+      LOG.info(
+          "sign-in failed: {} {} request_host={} redirect_uri_host={} session_authenticated={} (correlation id {})",
+          code,
+          details,
+          requestHostname(request),
+          uriHostname(rp.redirectUri()),
+          Cookies.read(request, cookies.sessionName()) != null,
+          request.correlationId());
+    } else {
+      LOG.info("sign-in failed: {} {} (correlation id {})", code, details, request.correlationId());
+    }
     Response response = noStore(failures.handle(new LoginFailure(status, code, message, details), request));
     return bindingName == null ? response : response.addHeader("Set-Cookie", cookies.clear(bindingName));
+  }
+
+  private static @Nullable String canonicalLoginRedirect(Request request, String redirectUri) {
+    URI cb;
+    try {
+      cb = URI.create(redirectUri);
+    } catch (IllegalArgumentException e) {
+      return null;
+    }
+    String cbHost = cb.getHost() != null ? cb.getHost().toLowerCase(Locale.ROOT) : "";
+    String reqHost = requestHostname(request);
+    if (cbHost.isEmpty() || reqHost.isEmpty() || cbHost.equals(reqHost) || cb.getScheme() == null) {
+      return null;
+    }
+    String authority = cb.getPort() > 0 ? cbHost + ":" + cb.getPort() : cbHost;
+    String loginPath = request.path() != null && !request.path().isEmpty() ? request.path() : "/auth/login";
+    StringJoiner q = new StringJoiner("&");
+    for (String key : List.of("returnTo", "prompt", "login_hint")) {
+      String val = request.query(key);
+      if (val != null && !val.isEmpty()) {
+        q.add(key + "=" + URLEncoder.encode(val, StandardCharsets.UTF_8));
+      }
+    }
+    String target = cb.getScheme() + "://" + authority + loginPath;
+    return q.length() > 0 ? target + "?" + q : target;
+  }
+
+  private static String requestHostname(Request request) {
+    String raw = request.header("X-Forwarded-Host");
+    if (raw != null && !raw.isBlank()) {
+      int comma = raw.indexOf(',');
+      raw = (comma >= 0 ? raw.substring(0, comma) : raw).trim();
+    } else {
+      raw = request.header("Host");
+      raw = raw != null ? raw.trim() : "";
+    }
+    if (raw.isEmpty()) {
+      return "";
+    }
+    try {
+      String host = URI.create("http://" + raw).getHost();
+      return host != null ? host.toLowerCase(Locale.ROOT) : raw.toLowerCase(Locale.ROOT);
+    } catch (IllegalArgumentException e) {
+      return raw.toLowerCase(Locale.ROOT);
+    }
+  }
+
+  private static String uriHostname(String raw) {
+    try {
+      String host = URI.create(raw).getHost();
+      return host != null ? host.toLowerCase(Locale.ROOT) : "";
+    } catch (IllegalArgumentException e) {
+      return "";
+    }
   }
 
   // ---- GET /auth/session (operation getAuthSession) -----------------------------------------

@@ -268,7 +268,13 @@ export interface AuthRoutesOptions {
 
 function loginFailureResponse(
   req: Request,
-  code: "RATE_LIMITED" | "PLATFORM_UNAVAILABLE" | "LOGIN_FAILED",
+  code:
+    | "RATE_LIMITED"
+    | "PLATFORM_UNAVAILABLE"
+    | "LOGIN_FAILED"
+    | "LOGIN_NOT_STARTED_HERE"
+    | "INVALID_STATE"
+    | "LOGIN_REFUSED",
   status: number,
   message: string,
   failurePage?: string,
@@ -290,6 +296,47 @@ function loginFailureResponse(
     headers["Cache-Control"] = "no-store";
   }
   return problem(serviceError(status, code, message), headers);
+}
+
+function extractRequestHost(req: Request): string {
+  const fwd = req.headers.get("x-forwarded-host");
+  const raw = fwd ? fwd.split(",")[0]?.trim() ?? "" : (req.headers.get("host") ?? "").trim();
+  if (!raw) return "";
+  try {
+    return new URL(`http://${raw}`).hostname.toLowerCase();
+  } catch {
+    return raw.toLowerCase();
+  }
+}
+
+function canonicalLoginRedirect(
+  req: Request,
+  redirectUri: string,
+  loginPath: string,
+  query: Record<string, string | undefined>,
+): string | null {
+  let cb: URL;
+  try {
+    cb = new URL(redirectUri);
+  } catch {
+    return null;
+  }
+  const cbHost = cb.hostname.toLowerCase();
+  const reqHost = extractRequestHost(req);
+  if (!cbHost || !reqHost || cbHost === reqHost) return null;
+  const params = new URLSearchParams();
+  for (const key of ["returnTo", "prompt", "login_hint"]) {
+    const val = query[key];
+    if (typeof val === "string" && val.length > 0) {
+      params.set(key, val);
+    }
+  }
+  const qs = params.toString();
+  return `${cb.origin}${loginPath}${qs ? `?${qs}` : ""}`;
+}
+
+function stateCookieName(baseName: string, state: string): string {
+  return `${baseName}_${state.slice(0, 8)}`;
 }
 
 export function authRoutes(opts: AuthRoutesOptions): readonly Route[] {
@@ -332,8 +379,34 @@ export function authRoutes(opts: AuthRoutesOptions): readonly Route[] {
         const limited = await checkRateLimit(req, c.remote);
         if (limited) return limited;
 
+        // If the browser hit /auth/login on a secondary host whose cookies will
+        // not be sent to the canonical callback host, bounce to /auth/login on
+        // the callback host BEFORE creating state or setting a binding cookie.
+        const canonicalLogin = canonicalLoginRedirect(
+          req,
+          opts.oidc.redirectUri,
+          `${prefix}/login`,
+          c.query,
+        );
+        if (canonicalLogin) {
+          return new Response(null, {
+            status: 302,
+            headers: {
+              Location: canonicalLogin,
+              "Cache-Control": "no-store",
+            },
+          });
+        }
+
         const returnTo = c.query["returnTo"];
-        const startRes = await opts.oidc.createAuthorizationRequest(returnTo);
+        const promptRaw = c.query["prompt"];
+        const prompt =
+          promptRaw === "select_account" || promptRaw === "login" ? promptRaw : undefined;
+        const loginHint = c.query["login_hint"];
+        const startRes = await opts.oidc.createAuthorizationRequest(returnTo, {
+          ...(loginHint ? { loginHint } : {}),
+          ...(prompt ? { prompt } : {}),
+        });
         if (!startRes.ok) {
           return loginFailureResponse(
             req,
@@ -344,8 +417,9 @@ export function authRoutes(opts: AuthRoutesOptions): readonly Route[] {
           );
         }
 
+        const perAttemptCookie = stateCookieName(loginCookieName, startRes.value.binding.state);
         const sealedBinding = opts.cookieKeys.seal("login", JSON.stringify(startRes.value.binding));
-        const setCookie = buildCookieHeader(loginCookieName, sealedBinding, {
+        const setCookie = buildCookieHeader(perAttemptCookie, sealedBinding, {
           maxAgeSec: LOGIN_BINDING_MAX_AGE_SEC,
           secure: secureCookies,
           sameSite: "Lax",
@@ -372,6 +446,11 @@ export function authRoutes(opts: AuthRoutesOptions): readonly Route[] {
         const limited = await checkRateLimit(req, c.remote);
         if (limited) return limited;
 
+        const providerError = c.query["error"];
+        if (providerError) {
+          return loginFailureResponse(req, "LOGIN_REFUSED", 400, "the sign-in was not completed", opts.failurePage);
+        }
+
         const code = c.query["code"];
         const state = c.query["state"];
         if (!code || !state) {
@@ -379,29 +458,57 @@ export function authRoutes(opts: AuthRoutesOptions): readonly Route[] {
         }
 
         const cookies = parseCookieHeader(req.headers.get("cookie"));
-        const rawBinding = cookies.get(loginCookieName);
+        const perAttemptCookie = stateCookieName(loginCookieName, state);
+        let matchedCookieName = perAttemptCookie;
+        let rawBinding = cookies.get(perAttemptCookie);
         if (!rawBinding) {
-          return loginFailureResponse(req, "LOGIN_FAILED", 400, "missing login binding cookie", opts.failurePage);
+          // Rolling-upgrade fallback: read legacy single-slot cookie without
+          // clearing it if state does not match.
+          rawBinding = cookies.get(loginCookieName);
+          matchedCookieName = loginCookieName;
+        }
+        if (!rawBinding) {
+          return loginFailureResponse(
+            req,
+            "LOGIN_NOT_STARTED_HERE",
+            400,
+            "This sign-in was not started in this browser. Start the sign-in again.",
+            opts.failurePage,
+          );
         }
 
         const opened = opts.cookieKeys.open("login", rawBinding);
         if (!opened.ok) {
-          return loginFailureResponse(req, "LOGIN_FAILED", 400, "invalid login binding cookie", opts.failurePage);
+          return loginFailureResponse(req, "INVALID_STATE", 400, "invalid login binding cookie", opts.failurePage);
         }
 
         let binding: LoginBinding;
         try {
           binding = JSON.parse(decoder.decode(opened.value)) as LoginBinding;
         } catch {
-          return loginFailureResponse(req, "LOGIN_FAILED", 400, "malformed login binding", opts.failurePage);
+          return loginFailureResponse(req, "INVALID_STATE", 400, "malformed login binding", opts.failurePage);
         }
 
         const nowSec = Math.floor(Number(clock.now()) / 1000);
-        if (
-          !constantTimeEqualsStr(binding.state, state) ||
-          nowSec - binding.issuedAtSec > LOGIN_BINDING_MAX_AGE_SEC
-        ) {
-          return loginFailureResponse(req, "LOGIN_FAILED", 400, "login state mismatch or expired", opts.failurePage);
+        if (!constantTimeEqualsStr(binding.state, state)) {
+          // Do not clear any binding cookie on mismatch.
+          return loginFailureResponse(req, "INVALID_STATE", 400, "login state mismatch", opts.failurePage);
+        }
+        if (nowSec - binding.issuedAtSec > LOGIN_BINDING_MAX_AGE_SEC) {
+          return loginFailureResponse(
+            req,
+            "INVALID_STATE",
+            400,
+            "this sign-in has expired; start again",
+            opts.failurePage,
+            {
+              "Set-Cookie": buildCookieHeader(matchedCookieName, "", {
+                maxAgeSec: 0,
+                secure: secureCookies,
+                sameSite: "Lax",
+              }),
+            },
+          );
         }
 
         const tokensRes = await opts.oidc.exchangeCode(code, binding.verifier);
@@ -467,7 +574,7 @@ export function authRoutes(opts: AuthRoutesOptions): readonly Route[] {
         headers.set("Cache-Control", "no-store");
         headers.append(
           "Set-Cookie",
-          buildCookieHeader(loginCookieName, "", { maxAgeSec: 0, secure: secureCookies, sameSite: "Lax" }),
+          buildCookieHeader(matchedCookieName, "", { maxAgeSec: 0, secure: secureCookies, sameSite: "Lax" }),
         );
         headers.append(
           "Set-Cookie",

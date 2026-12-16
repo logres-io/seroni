@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"maps"
+	"net/http"
 	"net/url"
 	"strings"
 	"testing"
@@ -411,5 +412,24 @@ func TestLoginHintRememberedAcrossExpiryAndClearedOnLogout(t *testing.T) {
 	afterLogout := b.get("/auth/login")
 	if aq := query(t, afterLogout.header.Get("Location")); aq["login_hint"] != "" {
 		t.Fatalf("after logout login_hint must be empty, got %q", aq["login_hint"])
+	}
+}
+
+func TestLoginRedirectsSecondaryHostToCallbackHost(t *testing.T) {
+	a := mustStart(t, config{})
+	r := a.do(http.MethodGet, "/auth/login?returnTo=%2Forders%3Ftab%3Dopen&prompt=select_account&login_hint=ada%40example.test", "", "Host", "secondary.example")
+	if r.status != 302 {
+		t.Fatalf("status = %d, want 302", r.status)
+	}
+	loc := r.header.Get("Location")
+	if !strings.HasPrefix(loc, "https://app.example/auth/login?") {
+		t.Fatalf("location = %q, want canonical callback host login URL", loc)
+	}
+	q := query(t, loc)
+	if q["returnTo"] != "/orders?tab=open" || q["prompt"] != "select_account" || q["login_hint"] != "ada@example.test" {
+		t.Fatalf("forwarded params = %v", q)
+	}
+	if len(r.cookies()) != 0 {
+		t.Fatalf("secondary-host bounce must not set a login binding cookie, got %v", r.cookies())
 	}
 }

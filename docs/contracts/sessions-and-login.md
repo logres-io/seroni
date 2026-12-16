@@ -86,20 +86,21 @@ All four answer `Cache-Control: no-store`. Errors use the http contract's envelo
 
 ### 4.1 `GET /auth/login?returnTo=<path>`
 
-1. `returnTo` is optional. It is kept only when it is a **same-origin path**: starts with `/`, does
+1. **Canonical host check.** If the incoming request names a host (via `X-Forwarded-Host`, else `Host`) that differs from the host of `{public-base-url}` (the callback host), answer `302` (`Cache-Control: no-store`, setting **no** login binding cookie) to `{public-base-url}/auth/login` carrying any non-empty `returnTo`, `prompt`, and `login_hint` query parameters. This ensures the login binding cookie is always written on the same host that will receive `/auth/callback`.
+2. `returnTo` is optional. It is kept only when it is a **same-origin path**: starts with `/`, does
    not start with `//`, contains no `\`, no character below U+0020 and no U+007F, and is at most
    2048 characters. Anything else is replaced by the default landing (not refused: a bad
    `returnTo` must not break signing in). An application may replace the policy in code; whatever
    the replacement returns is checked against the same rule, and the default landing is used when
    it fails.
-2. Fetch (or reuse) the discovery document (section 5.1). If it cannot be read: `502
+3. Fetch (or reuse) the discovery document (section 5.1). If it cannot be read: `502
    PLATFORM_UNAVAILABLE`, answered as in 4.1.1.
-3. Create a **login record** (section 6.2): `state`, `nonce`, the PKCE `codeVerifier` (each 32
+4. Create a **login record** (section 6.2): `state`, `nonce`, the PKCE `codeVerifier` (each 32
    random bytes from a CSPRNG, base64url without padding; the verifier is 43 characters), the kept
    `returnTo`, `createdAt`. Store it with a lifetime of **10 minutes** (the platform's code
    lifetime).
-4. Set the **login binding cookie** (section 5.3) whose value is the record's handle.
-5. `302` to the authorization endpoint with, in this order: `response_type=code`, `client_id`,
+5. Set the **login binding cookie** (section 5.3) whose value is the record's handle.
+6. `302` to the authorization endpoint with, in this order: `response_type=code`, `client_id`,
    `redirect_uri` (`{public-base-url}/auth/callback`), `scope`, `state`, `nonce`,
    `code_challenge` (base64url of SHA-256 of the ASCII verifier), `code_challenge_method=S256`, and
    `client` when a login theme is set. Values are percent-encoded (`application/x-www-form-urlencoded`

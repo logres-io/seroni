@@ -427,6 +427,47 @@ impl AuthService {
         format!("{name}=; Path=/; HttpOnly{secure}; SameSite=Lax; Max-Age=0")
     }
 
+    fn canonical_login_redirect(&self, req: &Request) -> Option<String> {
+        let cb_url = Url::parse(&self.cfg.public_base_url).ok()?;
+        let cb_host = cb_url.host_str()?.to_ascii_lowercase();
+        let raw_host = req
+            .headers
+            .get("x-forwarded-host")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.split(',').next())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                req.headers
+                    .get(header::HOST)
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+            })?;
+        let req_host = Url::parse(&format!("http://{raw_host}"))
+            .ok()
+            .and_then(|u| u.host_str().map(str::to_ascii_lowercase))
+            .unwrap_or_else(|| raw_host.to_ascii_lowercase());
+        if req_host.is_empty() || req_host == cb_host {
+            return None;
+        }
+        let mut ser = form_urlencoded::Serializer::new(String::new());
+        for key in ["returnTo", "prompt", "login_hint"] {
+            if let Some(val) = query_param(req.query.as_deref(), key)
+                && !val.is_empty()
+            {
+                ser.append_pair(key, &val);
+            }
+        }
+        let query = ser.finish();
+        let base = format!("{}/auth/login", self.cfg.public_base_url);
+        if query.is_empty() {
+            Some(base)
+        } else {
+            Some(format!("{base}?{query}"))
+        }
+    }
+
     fn choose_landing(&self, requested: &str) -> String {
         if let Some(chosen) = (self.cfg.return_to_policy)(requested)
             && is_same_origin_path(&chosen)
@@ -469,6 +510,19 @@ impl AuthService {
     pub async fn handle_login(&self, req: &Request) -> Response<Body> {
         if let Some(limited) = self.check_login_rate_limit(req).await {
             return limited;
+        }
+        // If the browser hit /auth/login on a secondary host whose cookies will
+        // not be sent to the canonical callback host, bounce to /auth/login on
+        // the callback host BEFORE creating state or setting a binding cookie.
+        if let Some(target) = self.canonical_login_redirect(req) {
+            let mut resp = Response::new(Body::empty());
+            *resp.status_mut() = StatusCode::FOUND;
+            if let Ok(val) = HeaderValue::from_str(&target) {
+                resp.headers_mut().insert(header::LOCATION, val);
+            }
+            resp.headers_mut()
+                .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            return resp;
         }
         let requested = query_param(req.query.as_deref(), "returnTo").unwrap_or_default();
         let prompt = query_param(req.query.as_deref(), "prompt")
@@ -1962,5 +2016,38 @@ mod tests {
                 .status,
             401
         );
+    }
+
+    #[tokio::test]
+    async fn login_on_secondary_host_redirects_to_callback_host_before_setting_state() {
+        let now: Timestamp = "2026-10-18T12:00:00Z".parse().unwrap();
+        let provider = TestProvider::new(now);
+        let clock = Arc::new(FixedClock::at(now));
+        let platform = Arc::new(
+            PlatformJwks::new(ISSUER, Duration::from_secs(2), clock.clone(), false).unwrap(),
+        );
+        platform.load_static_jwks(&provider.jwks()).await;
+        let store = Arc::new(MemorySessionStore::new(clock.clone()));
+        let cfg = AuthConfig::new("app-client", "https://app.example.test");
+        let svc = Arc::new(AuthService::new(cfg, platform, store, clock));
+
+        let mut router = Router::new();
+        svc.mount(&mut router);
+        let client = TestClient::new(router.build(DispatcherConfig::default()).unwrap());
+
+        let mut req = Request::new(
+            Method::GET,
+            "/auth/login?returnTo=%2Forders%3Ftab%3Dopen&prompt=select_account&login_hint=ada%40example.test",
+        );
+        req.headers
+            .insert(header::HOST, HeaderValue::from_static("secondary.example.test"));
+        let resp = client.send(req).await;
+        assert_eq!(resp.status, 302);
+        let loc = resp.header("location").expect("Location header");
+        assert!(loc.starts_with("https://app.example.test/auth/login?"), "got {loc}");
+        assert!(loc.contains("returnTo=%2Forders%3Ftab%3Dopen"), "got {loc}");
+        assert!(loc.contains("prompt=select_account"), "got {loc}");
+        assert!(loc.contains("login_hint=ada%40example.test"), "got {loc}");
+        assert!(resp.header("set-cookie").is_none(), "must not set state cookie on secondary host");
     }
 }

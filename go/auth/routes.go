@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/url"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"seroni.logres.io/go/fw"
@@ -41,6 +44,14 @@ func (rt *routes) landing(requested string) string {
 // ---- GET /auth/login ------------------------------------------------------------------------
 
 func (rt *routes) login(w http.ResponseWriter, r *http.Request) error {
+	// If the browser hit /auth/login on a secondary host whose cookies will not
+	// be sent to the canonical callback host, bounce to /auth/login on the
+	// callback host BEFORE creating state or setting a login binding cookie.
+	if target := canonicalLoginRedirect(r, rt.rp.redirectURI); target != "" {
+		w.Header().Set("Cache-Control", "no-store")
+		httpfw.Redirect(w, target)
+		return nil
+	}
 	requested, _, err := httpfw.QueryValue(r, "returnTo")
 	if err != nil {
 		requested = "" // a bad returnTo must not break signing in
@@ -161,12 +172,76 @@ func (rt *routes) platformDown(w http.ResponseWriter, r *http.Request, binding s
 // the binding cookie named by a well-formed state. Failures are logged at INFO with the code and
 // the correlation id, never with a token, a code or the state.
 func (rt *routes) fail(w http.ResponseWriter, r *http.Request, binding string, status int, code, message string, details map[string]string) error {
-	rt.log.InfoContext(r.Context(), "sign-in failed", "code", code, "details", details, "cid", httpfw.CorrelationID(r).String())
+	attrs := []any{"code", code, "details", details, "cid", httpfw.CorrelationID(r).String()}
+	if code == "LOGIN_NOT_STARTED_HERE" || code == "INVALID_STATE" {
+		attrs = append(attrs,
+			"request_host", requestHostname(r),
+			"redirect_uri_host", urlHostname(rt.rp.redirectURI),
+			"session_authenticated", readCookie(r, rt.cookies.sessionName()) != "",
+		)
+	}
+	rt.log.InfoContext(r.Context(), "sign-in failed", attrs...)
 	w.Header().Set("Cache-Control", "no-store")
 	if binding != "" {
 		w.Header().Add("Set-Cookie", rt.cookies.clear(binding))
 	}
 	return rt.failures(w, r, LoginFailure{Status: status, Code: code, Message: message, Details: details})
+}
+
+func requestHostname(r *http.Request) string {
+	raw := strings.TrimSpace(r.Header.Get("X-Forwarded-Host"))
+	if raw != "" {
+		if first, _, ok := strings.Cut(raw, ","); ok {
+			raw = strings.TrimSpace(first)
+		}
+	} else {
+		raw = strings.TrimSpace(r.Host)
+	}
+	if raw == "" {
+		return ""
+	}
+	if h, _, err := net.SplitHostPort(raw); err == nil {
+		return strings.ToLower(strings.Trim(h, "[]"))
+	}
+	return strings.ToLower(strings.Trim(raw, "[]"))
+}
+
+func urlHostname(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	return strings.ToLower(u.Hostname())
+}
+
+// canonicalLoginRedirect returns the login URL on redirectURI's origin when the
+// incoming request arrived on a different host, preserving returnTo, prompt and
+// login_hint; returns "" when hosts match or either host is absent.
+func canonicalLoginRedirect(r *http.Request, redirectURI string) string {
+	u, err := url.Parse(redirectURI)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return ""
+	}
+	cbHost := strings.ToLower(u.Hostname())
+	reqHost := requestHostname(r)
+	if cbHost == "" || reqHost == "" || cbHost == reqHost {
+		return ""
+	}
+	loginPath := r.URL.Path
+	if loginPath == "" {
+		loginPath = "/auth/login"
+	}
+	q := url.Values{}
+	for _, key := range []string{"returnTo", "prompt", "login_hint"} {
+		if v, _, err := httpfw.QueryValue(r, key); err == nil && v != "" {
+			q.Set(key, v)
+		}
+	}
+	target := u.Scheme + "://" + u.Host + loginPath
+	if enc := q.Encode(); enc != "" {
+		target += "?" + enc
+	}
+	return target
 }
 
 // ---- GET /auth/session (operation getAuthSession) -------------------------------------------

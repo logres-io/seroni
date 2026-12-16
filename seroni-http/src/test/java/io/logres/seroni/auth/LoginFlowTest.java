@@ -339,4 +339,21 @@ class LoginFlowTest {
     TestResponse after = b.get("/auth/login");
     assertThat(query(after.header("Location"))).doesNotContainKey("login_hint");
   }
+
+  @Test
+  void loginOnSecondaryHostRedirectsToCallbackHostBeforeSettingState() {
+    TestResponse r =
+        t.client
+            .get("/auth/login?returnTo=%2Forders%3Ftab%3Dopen&prompt=select_account&login_hint=ada%40example.test")
+            .header("Host", "secondary.example")
+            .send();
+    assertThat(r.status()).isEqualTo(302);
+    String loc = r.header("Location");
+    assertThat(loc).startsWith("https://app.example/auth/login?");
+    assertThat(query(loc))
+        .containsEntry("returnTo", "/orders?tab=open")
+        .containsEntry("prompt", "select_account")
+        .containsEntry("login_hint", "ada@example.test");
+    assertThat(r.headerValues("Set-Cookie")).isEmpty();
+  }
 }

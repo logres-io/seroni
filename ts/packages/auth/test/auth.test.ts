@@ -763,6 +763,47 @@ describe("@seroni/auth — JWKS cache, ClaimsMapper, OIDC PKCE, Sessions, Resolv
     // 7. Navigation check helper
     assert.equal(isBrowserNavigation(new Request("https://a.test/x", { headers: { "Sec-Fetch-Mode": "navigate" } })), true);
     assert.equal(isBrowserNavigation(new Request("https://a.test/x", { headers: { "Sec-Fetch-Mode": "cors", Accept: "text/html" } })), false);
+
+    // 8. Secondary host bounces to canonical callback host before setting any state cookie
+    const bounceRes = await tc.send({
+      method: "GET",
+      path: "/auth/login?returnTo=%2Forders%3Ftab%3Dopen&prompt=select_account&login_hint=ada%40example.test",
+      headers: { Host: "secondary.example.test", "Sec-Fetch-Mode": "navigate" },
+    });
+    assert.equal(bounceRes.status, 302);
+    const bounceLoc = new URL(bounceRes.headers.get("location")!);
+    assert.equal(bounceLoc.origin, "https://app.example.test");
+    assert.equal(bounceLoc.pathname, "/auth/login");
+    assert.equal(bounceLoc.searchParams.get("returnTo"), "/orders?tab=open");
+    assert.equal(bounceLoc.searchParams.get("prompt"), "select_account");
+    assert.equal(bounceLoc.searchParams.get("login_hint"), "ada@example.test");
+    assert.equal(bounceRes.headers.get("set-cookie"), null);
+
+    // 9. Concurrent login tabs get separate per-attempt cookies and a mismatch does not break them
+    const tab1 = await tc.send({ method: "GET", path: "/auth/login?returnTo=%2Ftab-1" });
+    const tab2 = await tc.send({ method: "GET", path: "/auth/login?returnTo=%2Ftab-2" });
+    const c1 = tab1.headers.get("set-cookie")!.split(";")[0]!;
+    const c2 = tab2.headers.get("set-cookie")!.split(";")[0]!;
+    assert.notEqual(c1.split("=")[0], c2.split("=")[0], "each attempt gets its own state-prefixed cookie");
+
+    const s1 = new URL(tab1.headers.get("location")!).searchParams.get("state")!;
+    const n1 = new URL(tab1.headers.get("location")!).searchParams.get("nonce")!;
+    const badCb = await tc.send({
+      method: "GET",
+      path: "/auth/callback?code=bogus&state=foreign-state-value",
+      headers: { Cookie: `${c1}; ${c2}` },
+    });
+    assert.equal(badCb.status, 400);
+    assert.equal(badCb.headers.get("set-cookie"), null, "mismatch must not clear live attempt cookies");
+
+    issuedNonce = n1;
+    const okTab1 = await tc.send({
+      method: "GET",
+      path: `/auth/callback?code=auth-code-tab1&state=${encodeURIComponent(s1)}`,
+      headers: { Cookie: `${c1}; ${c2}` },
+    });
+    assert.equal(okTab1.status, 302);
+    assert.equal(okTab1.headers.get("location"), "/tab-1");
   });
 
   it("persists, rotates, and expires sessions in PostgreSQL (fw_session) and Redis", async () => {

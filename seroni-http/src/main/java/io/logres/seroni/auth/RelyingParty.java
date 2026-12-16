@@ -80,6 +80,10 @@ final class RelyingParty {
     return clientId;
   }
 
+  String redirectUri() {
+    return redirectUri;
+  }
+
   /** The PKCE challenge of a verifier: base64url of SHA-256 of its ASCII bytes. */
   static String challenge(String verifier) {
     return Base64.getUrlEncoder().withoutPadding().encodeToString(SessionHandles.sha256(verifier.getBytes(StandardCharsets.US_ASCII)));

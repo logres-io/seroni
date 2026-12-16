@@ -37,6 +37,7 @@ type app struct {
 	store    *auth.MemoryStore
 	server   *httpfw.Server
 	module   *auth.Module
+	baseHost string
 }
 
 type config struct {
@@ -84,7 +85,11 @@ func startApp(t *testing.T, c config) (*app, error) {
 		fw.WithOutput(io.Discard, io.Discard), fw.WithLogger(cmp.Or(c.logger, discard())))
 	web := httpfw.Declare(a)
 	d := auth.Declare(a, web, c.declare...)
-	out := &app{t: t, clock: clock, provider: provider, store: auth.NewMemoryStore(clock)}
+	baseHost := "app.example"
+	if u, err := url.Parse(base); err == nil && u.Host != "" {
+		baseHost = u.Host
+	}
+	out := &app{t: t, clock: clock, provider: provider, store: auth.NewMemoryStore(clock), baseHost: baseHost}
 	factory := c.store
 	if factory == nil {
 		factory = func(context.Context, *fw.Boot) (auth.Store, error) { return out.store, nil }
@@ -223,11 +228,17 @@ func (r response) cookies() []string { return r.header.Values("Set-Cookie") }
 func (a *app) do(method, target, body string, headers ...string) response {
 	a.t.Helper()
 	req := httptest.NewRequest(method, target, strings.NewReader(body))
+	if req.Host == "example.com" && a.baseHost != "" {
+		req.Host = a.baseHost
+	}
 	if body == "" {
 		req.Body = http.NoBody
 		req.ContentLength = 0
 	}
 	for i := 0; i+1 < len(headers); i += 2 {
+		if strings.EqualFold(headers[i], "Host") {
+			req.Host = headers[i+1]
+		}
 		req.Header.Add(headers[i], headers[i+1])
 	}
 	rec := httptest.NewRecorder()
