@@ -9,5 +9,5 @@ import { defineE2eConfig } from "@seroni/ui/e2e";
 export default defineE2eConfig({
   port: 4394,
   control: 4395,
-  backend: { module: "examples/tickets-trial", mainClass: "io.flowcatalyst.framework.examples.ticketstrial.TicketsE2e" },
+  backend: { module: "examples/tickets-trial", mainClass: "io.logres.seroni.examples.ticketstrial.TicketsE2e" },
 });

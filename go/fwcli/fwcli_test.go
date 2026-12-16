@@ -94,13 +94,13 @@ func excerpt(data []byte, i int) string {
 	return string(data[max(0, i-30):min(len(data), i+30)])
 }
 
-// The listing of what fw new writes, and which tokens each template file holds, is committed: a
+// The listing of what seroni new writes, and which tokens each template file holds, is committed: a
 // review of a framework change then shows what it does to a new service. Run
 // go test -run Listing -update to rewrite it.
 func TestTheGeneratedFilesMatchTheListing(t *testing.T) {
 	rep := replacer(twoWords)
 	var b strings.Builder
-	b.WriteString("# fw new's files for the answers twoWords (fwcli_test.go), and the tokens each template file holds.\n")
+	b.WriteString("# seroni new's files for the answers twoWords (fwcli_test.go), and the tokens each template file holds.\n")
 	err := walkTemplate(func(rel string, data []byte) {
 		var held []string
 		if !strings.HasSuffix(rel, "go.sum.tmpl") {
@@ -187,8 +187,8 @@ func TestTheAnswersAreChecked(t *testing.T) {
 		"a reserved package":      func(a *Answers) { a.Aggregate, a.Plural = "event", "events" },
 		"a template name":         func(a *Answers) { a.Aggregate, a.Plural = "status", "statuses" },
 		"a framework table":       func(a *Answers) { a.Aggregate, a.Plural = "fw-lock", "fw-locks" },
-		"fcdev's port":            func(a *Answers) { a.Port = 8080 },
-		"fcdev's database port":   func(a *Answers) { a.Port = 15432 },
+		"logres's port":           func(a *Answers) { a.Port = 8080 },
+		"logres's database port":  func(a *Answers) { a.Port = 15432 },
 		"a privileged port":       func(a *Answers) { a.Port = 80 },
 		"a long aggregate":        func(a *Answers) { a.Aggregate = strings.Repeat("a", maxName+1) },
 	}
@@ -227,7 +227,7 @@ func TestNewWritesOnlyIntoANewOrEmptyDirectory(t *testing.T) {
 	args[1] = target
 	stderr.Reset()
 	if code := Main(args, &stdout, &stderr); code != 0 {
-		t.Fatalf("fw new: %d %s", code, stderr.String())
+		t.Fatalf("seroni new: %d %s", code, stderr.String())
 	}
 	for _, p := range []string{"go.mod", "CLAUDE.md", "order/order.go", ".agents/skills/flowcatalyst-use-case/SKILL.md", ".claude/skills/flowcatalyst-application-layout/SKILL.md", "tools/lint/go.mod"} {
 		if _, err := os.Stat(filepath.Join(target, p)); err != nil {
@@ -248,7 +248,7 @@ func TestNewWritesOnlyIntoANewOrEmptyDirectory(t *testing.T) {
 	if !strings.HasPrefix(string(lint), "module example.com/acme/orders/tools/lint\n") {
 		t.Errorf("tools/lint/go.mod starts %q", strings.SplitN(string(lint), "\n", 2)[0])
 	}
-	if !strings.Contains(stdout.String(), "fcdev init --framework --code orders") {
+	if !strings.Contains(stdout.String(), "logres start") || !strings.Contains(stdout.String(), "logres init --framework --code orders") {
 		t.Errorf("the next steps:\n%s", stdout.String())
 	}
 	var r Record
@@ -510,7 +510,7 @@ func TestJavaAnswersAreChecked(t *testing.T) {
 		"page class collision":     func(a *Answers) { a.Aggregate, a.Plural = "page", "pages" },
 		"same plural":              func(a *Answers) { a.Plural = a.Aggregate },
 		"framework table":          func(a *Answers) { a.Aggregate, a.Plural = "fw-lock", "fw-locks" },
-		"fcdev port":               func(a *Answers) { a.Port = 8080 },
+		"logres port":              func(a *Answers) { a.Port = 8080 },
 	}
 	for name, change := range refused {
 		a := plainJava
@@ -531,7 +531,7 @@ func TestNewJavaService(t *testing.T) {
 			"--aggregate", "repair-person", "--plural", "repair-people",
 		}
 		if code := Main(args, &stdout, &stderr); code != 0 {
-			t.Fatalf("fw new --lang java: %d %s", code, stderr.String())
+			t.Fatalf("seroni new --lang java: %d %s", code, stderr.String())
 		}
 		wantFiles := []string{
 			"pom.xml",
@@ -575,7 +575,7 @@ func TestNewJavaService(t *testing.T) {
 			!strings.Contains(string(pom), "https://maven.pkg.github.com/logres-io/seroni") {
 			t.Errorf("pom.xml:\n%s", pom)
 		}
-		if !strings.Contains(stdout.String(), "./mvnw verify") || !strings.Contains(stdout.String(), "fcdev init --framework --code field-people") {
+		if !strings.Contains(stdout.String(), "./mvnw verify") || !strings.Contains(stdout.String(), "logres start") || !strings.Contains(stdout.String(), "logres init --framework --code field-people") {
 			t.Errorf("next steps:\n%s", stdout.String())
 		}
 		var r Record
@@ -600,7 +600,7 @@ func TestNewJavaService(t *testing.T) {
 			"--aggregate", "order", "--plural", "orders",
 		}
 		if code := Main(args, &stdout, &stderr); code != 0 {
-			t.Fatalf("fw new --lang java --group: %d %s", code, stderr.String())
+			t.Fatalf("seroni new --lang java --group: %d %s", code, stderr.String())
 		}
 		if _, err := os.Stat(filepath.Join(target, "src/main/java/com/acme/orders/Order.java")); err != nil {
 			t.Errorf("expected com/acme/orders/Order.java: %v", err)
@@ -709,7 +709,7 @@ func TestTheGeneratedRustFilesMatchTheListing(t *testing.T) {
 	}
 	slices.SortFunc(entries, func(a, b entry) int { return strings.Compare(a.path, b.path) })
 	var b strings.Builder
-	b.WriteString("# fw new --lang rust files for twoWordsRust (fwcli_test.go), and the tokens each template file holds.\n")
+	b.WriteString("# seroni new --lang rust files for twoWordsRust (fwcli_test.go), and the tokens each template file holds.\n")
 	for _, e := range entries {
 		b.WriteString(e.path + "\t" + e.held + "\n")
 	}
@@ -775,7 +775,7 @@ func TestRustAnswersAreChecked(t *testing.T) {
 		"template type clash":  func(a *Answers) { a.Aggregate, a.Plural = "declared", "declareds" },
 		"same plural":          func(a *Answers) { a.Plural = a.Aggregate },
 		"framework table":      func(a *Answers) { a.Aggregate, a.Plural = "fw-lock", "fw-locks" },
-		"fcdev port":           func(a *Answers) { a.Port = 8080 },
+		"logres port":          func(a *Answers) { a.Port = 8080 },
 	}
 	for name, change := range refused {
 		a := plainRust
@@ -796,7 +796,7 @@ func TestNewRustService(t *testing.T) {
 		"--subdomain", "staff",
 	}
 	if code := Main(args, &stdout, &stderr); code != 0 {
-		t.Fatalf("fw new --lang rust: %d %s", code, stderr.String())
+		t.Fatalf("seroni new --lang rust: %d %s", code, stderr.String())
 	}
 	wantFiles := []string{
 		".cargo/config.toml",
@@ -844,7 +844,7 @@ func TestNewRustService(t *testing.T) {
 	if !strings.Contains(string(mainRS), "use field_people::app::{build, new_app};") {
 		t.Errorf("src/main.rs did not substitute snake_case crate name:\n%s", mainRS)
 	}
-	if !strings.Contains(stdout.String(), "make check") || !strings.Contains(stdout.String(), "fcdev init --framework --code field-people") {
+	if !strings.Contains(stdout.String(), "make check") || !strings.Contains(stdout.String(), "logres start") || !strings.Contains(stdout.String(), "logres init --framework --code field-people") {
 		t.Errorf("next steps:\n%s", stdout.String())
 	}
 	var r Record
@@ -890,9 +890,30 @@ func TestNewRustService(t *testing.T) {
 			t.Errorf("%s: query does not target repair_people: %q", e.Name(), doc.Query)
 		}
 	}
-	// fw skills update works on a Rust repository without go.mod.
+	// seroni skills update works on a Rust repository without go.mod.
 	if _, err := UpdateSkills(target, false); err != nil {
 		t.Errorf("UpdateSkills on Rust service failed: %v", err)
+	}
+}
+
+func TestHelpAndVersionUseSeroniBranding(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if code := Main([]string{"--help"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("seroni --help: code=%d stderr=%s", code, stderr.String())
+	}
+	help := stdout.String()
+	if !strings.Contains(help, "seroni is the Seroni framework's tool.") ||
+		!strings.Contains(help, "seroni new ") ||
+		!strings.Contains(help, "seroni skills update") ||
+		!strings.Contains(help, "seroni version") {
+		t.Errorf("unexpected help output:\n%s", help)
+	}
+	stdout.Reset()
+	if code := Main([]string{"version"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("seroni version: code=%d stderr=%s", code, stderr.String())
+	}
+	if !strings.HasPrefix(stdout.String(), "seroni ") {
+		t.Errorf("unexpected version output:\n%s", stdout.String())
 	}
 }
 

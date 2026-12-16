@@ -49,7 +49,7 @@ func UpdateSkills(dir string, install bool) (SkillsResult, error) {
 				return res, err
 			}
 			if len(have) > 0 {
-				return res, fmt.Errorf("%s already holds the framework's skills: run fw skills update", home)
+				return res, fmt.Errorf("%s already holds the framework's skills: run seroni skills update", home)
 			}
 		}
 	}
@@ -117,8 +117,8 @@ func checkFrameworkVersion(dir string) error {
 	if required == "" || required == want {
 		return nil
 	}
-	return fmt.Errorf("%w: go.mod requires %s %s, and this fw (%s) carries the skills of %s. Run the fw released with %s: "+
-		"go run seroni.logres.io/go/fwcli/cmd/seroni@<version> skills update (fw version prints the set a release was made for)",
+	return fmt.Errorf("%w: go.mod requires %s %s, and this seroni (%s) carries the skills of %s. Run the seroni released with %s: "+
+		"go run seroni.logres.io/go/fwcli/cmd/seroni@<version> skills update (seroni version prints the set a release was made for)",
 		ErrVersionMismatch, frameworkModule, required, Version(), want, required)
 }
 

@@ -1,6 +1,6 @@
 # Sample Title
 
-Sample Title (`sample-app`) is a Go service on the FlowCatalyst framework, made by `fw new`; the
+Sample Title (`sample-app`) is a Go service on the Seroni framework, made by `seroni new`; the
 framework version it requires is in `go.mod` and `.fw/template.json`. Where code lives:
 
 - `main.go` parses the command (serve, `sync`, `openapi`); `app/` declares the modules and holds the
@@ -18,7 +18,7 @@ framework version it requires is in `go.mod` and `.fw/template.json`. Where code
   the tests, the checked SQL, and that every generated file and this file's copy are current.
 - `make generate` after a query, a `.templ` file or an operation changed; commit what it writes.
 - `make run` starts the service with `APP_ENV=local` (README.md says how to get a local platform).
-- Never use port 8080 or 15432 for anything of this service or its tests: they belong to `fcdev`.
+- Never use port 8080 or 15432 for anything of this service or its tests: they belong to `logres`.
 
 ## Rules for every change
 
@@ -64,7 +64,7 @@ Load the one the task needs:
 - `flowcatalyst-client-lifecycle`: clients that arrive, are held and leave.
 - `flowcatalyst-ingestion`: data ingestions, standalone Apache Camel Kamelets, Java extensions, per-environment config and secrets.
 
-The `flowcatalyst-*` folders are replaced by `fw skills update` when the framework version changes;
+The `flowcatalyst-*` folders are replaced by `seroni skills update` when the framework version changes;
 never edit them. A rule of this application goes below, or in a skill with another prefix.
 
 ## This application's rules

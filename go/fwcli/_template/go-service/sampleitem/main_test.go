@@ -16,7 +16,7 @@ import (
 )
 
 // TestMain starts the embedded PostgreSQL once for the package; each test gets a database of its own
-// cloned from a template (fwtest.NewDatabase). No Docker, and never the port of a running fcdev.
+// cloned from a template (fwtest.NewDatabase). No Docker, and never the port of a running logres.
 func TestMain(m *testing.M) { fwtest.Main(m) }
 
 var (

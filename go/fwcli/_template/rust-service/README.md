@@ -1,14 +1,14 @@
 # Sample Title
 
-Sample Title is the application `sample-app` on the FlowCatalyst platform: a Rust (edition 2024)
-service on the FlowCatalyst framework, made by `fw new --lang rust`. How the framework works is on
+Sample Title is the application `sample-app` on the Logres platform: a Rust (edition 2024)
+service on the Seroni framework, made by `seroni new --lang rust`. How the framework works is on
 the docs site, <https://docs.logres.io/framework/>; this file says only what is particular
 to this service. The rules for working in it, for people and coding agents, are in `AGENTS.md`.
 
 ## Prerequisites
 
 - Rust 1.98.1 (`rust-toolchain.toml` pins the toolchain with `clippy` and `rustfmt`).
-- `fcdev` for running against a local FlowCatalyst platform.
+- `logres` for running against a local Logres platform.
 - Docker (or `FW_TEST_DATABASE_URL`) for running PostgreSQL integration tests via `seroni-test`.
 - For changing migrations or checked SQL queries: `sqlx-cli` 0.8.6
   (`cargo install sqlx-cli --version 0.8.6 --locked --no-default-features --features rustls,postgres`)
@@ -32,13 +32,13 @@ make fmt         # format all Rust sources
 ## Run it locally
 
 ```sh
-fcdev start                       # the platform on :8080, its PostgreSQL on :15432
-fcdev init --framework --code sample-app --name "Sample Title" --app-url http://localhost:18091
-make run                          # APP_ENV=local, on http://localhost:18091
+logres start                       # the platform on :8080, its PostgreSQL on :15432
+logres init --framework --code sample-app --name "Sample Title" --app-url http://localhost:18091
+make run                           # APP_ENV=local, on http://localhost:18091
 ```
 
-`fcdev init --framework` creates the application, its service account, its login client (with
-`http://localhost:18091/auth/callback`) and a database `sample_app` in fcdev's PostgreSQL, and
+`logres init --framework` creates the application, its service account, its login client (with
+`http://localhost:18091/auth/callback`) and a database `sample_app` in logres's PostgreSQL, and
 writes every value the service needs to `config/secrets.local.yaml` (git-ignored).
 `config/application-local.yaml` switches the platform on for `make run`. Run `make sync` once the
 platform is up: it sends the event types the use cases write and the roles (`sample-app:viewer`,
@@ -50,7 +50,7 @@ To use a PostgreSQL of your own instead, pass `--no-app-db` and set `database.in
 
 ## On a platform environment
 
-`fw new` registered nothing with the platform. Before the first deploy an anchor administrator
+`seroni new` registered nothing with the platform. Before the first deploy an anchor administrator
 creates the application `sample-app`, its service account and its login client (a public client
 with `{public base URL}/auth/callback`), and the deployment sets the values they give as
 environment variables with `FLOWCATALYST_ENABLED=true`, `FLOWCATALYST_BASE_URL`,

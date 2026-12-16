@@ -33,8 +33,8 @@ func TestStandaloneFlagGeneratesPlatformDisabledLocalConfig(t *testing.T) {
 			}
 			var buf bytes.Buffer
 			printNext(&buf, "svc", a)
-			if strings.Contains(buf.String(), "fcdev start") {
-				t.Fatalf("standalone printNext should not require fcdev:\n%s", buf.String())
+			if strings.Contains(buf.String(), "logres start") || strings.Contains(buf.String(), "fcdev start") {
+				t.Fatalf("standalone printNext should not require logres:\n%s", buf.String())
 			}
 		})
 	}

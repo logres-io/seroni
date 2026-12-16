@@ -7,8 +7,8 @@
 #   make sql-prepare regenerate .sqlx/ checked-SQL cache against PostgreSQL 18 (needs cargo-seroni + sqlx-cli)
 #   make sql-check   verify .sqlx/ matches the migrated schema (needs cargo-seroni + sqlx-cli)
 #   make openapi     regenerate web/openapi.json from the declared HTTP operations
-#   make run         start the service with APP_ENV=local (fcdev start, then fcdev init --framework)
-#   make sync        sync event types and roles with the FlowCatalyst platform
+#   make run         start the service with APP_ENV=local (logres start, then logres init --framework)
+#   make sync        sync event types and roles with the Logres platform
 
 .PHONY: check fmt fmt-check lint test sql-prepare sql-check run openapi sync rules-check
 
@@ -27,10 +27,10 @@ test:
 	cargo test
 
 sql-prepare:
-	cargo fw sql prepare
+	cargo seroni sql prepare
 
 sql-check:
-	cargo fw sql check
+	cargo seroni sql check
 
 openapi:
 	cargo run -- openapi > web/openapi.json

@@ -41,9 +41,9 @@ const (
 	templateRoot     = "_template/go-service"
 	javaTemplateRoot = "_template/java-service"
 	rustTemplateRoot = "_template/rust-service"
-	// aggregateDir is the Go template's aggregate package, which fw renames.
+	// aggregateDir is the Go template's aggregate package, which seroni renames.
 	aggregateDir = "sampleitem"
-	// recordPath is the record of a generation, read by fw skills update.
+	// recordPath is the record of a generation, read by seroni skills update.
 	recordPath = ".fw/template.json"
 )
 
@@ -63,7 +63,7 @@ type file struct {
 	mode fs.FileMode
 }
 
-// render returns every file fw new writes for the answers, in path order.
+// render returns every file seroni new writes for the answers, in path order.
 func render(a Answers) ([]file, error) {
 	if a.isJava() {
 		return renderJava(a)
@@ -139,7 +139,7 @@ func render(a Answers) ([]file, error) {
 
 // applyStandalone adjusts generated configuration files for standalone mode (no platform).
 func applyStandalone(files []file) {
-	const localConfig = `# APP_ENV=local (make run): standalone mode (no FlowCatalyst platform required).
+	const localConfig = `# APP_ENV=local (make run): standalone mode (no Logres platform required).
 # Point database.instances.main.url at your PostgreSQL database, configure any standard OIDC
 # provider under auth.*, and wire the standalone outbox worker (docs/contracts/standalone.md)
 # to deliver durable timers, long-running operations, durable workflows, and SMTP mail.
@@ -153,7 +153,7 @@ flowcatalyst:
 	}
 }
 
-// renderJava returns every file fw new --lang java writes for the answers, in path order.
+// renderJava returns every file seroni new --lang java writes for the answers, in path order.
 func renderJava(a Answers) ([]file, error) {
 	rep := replacer(a)
 	var out []file
@@ -206,7 +206,7 @@ func renderJava(a Answers) ([]file, error) {
 	return out, nil
 }
 
-// renderRust returns every file fw new --lang rust writes for the answers, in path order.
+// renderRust returns every file seroni new --lang rust writes for the answers, in path order.
 func renderRust(a Answers) ([]file, error) {
 	rep := replacer(a)
 	var out []file
@@ -461,7 +461,7 @@ func emptyOrMissing(dir string) error {
 	case err != nil:
 		return err
 	case len(entries) > 0:
-		return fmt.Errorf("%s is not empty: fw new writes only into a new or empty directory", dir)
+		return fmt.Errorf("%s is not empty: seroni new writes only into a new or empty directory", dir)
 	}
 	return nil
 }

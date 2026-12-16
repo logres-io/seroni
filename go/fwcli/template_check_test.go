@@ -174,7 +174,7 @@ var rustGitPin = regexp.MustCompile(`,\s*(?:tag|rev|branch)\s*=\s*"[^"]*"`)
 //     FW_RUST_GIT_REV, from FW_RUST_GIT_URL or, without it, this checkout as a file:// URL. It is
 //     the release check: the crates are consumed as a service consumes them, before the tag exists;
 //   - release (make -C go rust-template-release-check): the template as it is written, against the
-//     tag its Cargo.toml names; what fw new --lang rust writes is what this tested.
+//     tag its Cargo.toml names; what seroni new --lang rust writes is what this tested.
 //
 // The dependencies are resolved fresh in every mode: the generated service has no lock file.
 func TestRustTemplateCheck(t *testing.T) {

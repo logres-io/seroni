@@ -11,14 +11,14 @@ import (
 	"unicode"
 )
 
-// Supported service languages for fw new --lang.
+// Supported service languages for seroni new --lang.
 const (
 	LangGo   = "go"
 	LangJava = "java"
 	LangRust = "rust"
 )
 
-// Answers are what fw new is asked (contract section 4.1). Every one is a flag.
+// Answers are what seroni new is asked (contract section 4.1). Every one is a flag.
 type Answers struct {
 	// Lang is the service language: "go" (or empty, the default), "java" or "rust".
 	Lang string `json:"lang,omitempty"`
@@ -300,7 +300,7 @@ func (a Answers) Check(templateNames []string) error {
 	}
 	switch {
 	case a.Port == 8080 || a.Port == 15432:
-		bad("--port %d belongs to a running fcdev (8080 the platform, 15432 its PostgreSQL)", a.Port)
+		bad("--port %d belongs to a running logres (8080 the platform, 15432 its PostgreSQL)", a.Port)
 	case a.Port < 1024 || a.Port > 65535:
 		bad("--port %d: use a port from 1024 to 65535", a.Port)
 	}

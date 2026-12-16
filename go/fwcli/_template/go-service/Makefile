@@ -4,7 +4,7 @@
 #                   checked SQL, and that the generated files and CLAUDE.md are current
 #   make generate   after a query, a template or an operation changed: sqlc, templ, the OpenAPI document
 #   make fmt        gofumpt and goimports
-#   make run        the service with APP_ENV=local (fcdev start, then fcdev init --framework: README.md)
+#   make run        the service with APP_ENV=local (logres start, then logres init --framework: README.md)
 #
 # The tools are pinned: golangci-lint, NilAway and gofumpt in tools/lint/go.mod; templ and seronivet in
 # go.mod (seronivet from the framework version the service requires). sqlc must be on PATH, at the

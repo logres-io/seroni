@@ -7,7 +7,7 @@
 //	                       store; needs AUTH_ISSUER, AUTH_CLIENT_ID and AUTH_PUBLIC_BASE_URL), the
 //	                       embedded single-page application and the admin area without the sections
 //	                       that read the platform (the Java OrdersWeb); the command of the
-//	                       flowcatalyst module, go/flowcatalyst/examples/orders-demo, has them too
+//	                       logres module, go/logres/examples/orders-demo, has them too
 //	orders-demo e2e        the browser end-to-end launcher (ordersweb/e2e.go): <app-port> <control-port> [--dist dir]
 //	orders-demo openapi    writes the OpenAPI document (--out web/openapi.json), with no
 //	                       configuration or database

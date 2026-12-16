@@ -9,5 +9,5 @@ import { defineE2eConfig } from "@seroni/ui/e2e";
 export default defineE2eConfig({
   port: 4392,
   control: 4393,
-  backend: { module: "examples/orders-demo", mainClass: "io.flowcatalyst.framework.examples.ordersdemo.OrdersE2e" },
+  backend: { module: "examples/orders-demo", mainClass: "io.logres.seroni.examples.ordersdemo.OrdersE2e" },
 });

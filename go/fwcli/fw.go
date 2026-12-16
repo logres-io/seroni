@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-// Version is fw's own version: the module version it was built at (go run ...@vX.Y.Z, go
+// Version is seroni's own version: the module version it was built at (go run ...@vX.Y.Z, go
 // install), or "devel" when built from a checkout.
 func Version() string {
 	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
@@ -20,30 +20,30 @@ func Version() string {
 	return "devel"
 }
 
-const usage = `fw is the FlowCatalyst framework's tool.
+const usage = `seroni is the Seroni framework's tool.
 
-  fw new <directory> [--lang go|java|rust] [--standalone] [--module <go module path>|--group <maven groupId>]
+  seroni new <directory> [--lang go|java|rust] [--standalone] [--module <go module path>|--group <maven groupId>]
          --app <application code> --title "<display name>"
          --aggregate <singular> --plural <plural> [--subdomain <segment>] [--port <n>]
       Write a new Go (default), Java or Rust service into a new or empty directory.
       Pass --standalone to configure the service to run against PostgreSQL and any standard OIDC
-      provider without requiring the FlowCatalyst platform.
+      provider without requiring the Logres platform.
       For --lang go, --module is required.
       For --lang java, --group is optional (defaults to com.example.<app>).
       For --lang rust, --app names the Cargo package (and its snake_case crate).
 
-  fw skills update [--dir <repository>]
+  seroni skills update [--dir <repository>]
       Replace the framework's skills (.agents/skills and .claude/skills, flowcatalyst-*) with
-      this fw's; other skills are left alone.
+      this seroni's; other skills are left alone.
 
-  fw skills install [--dir <repository>]
+  seroni skills install [--dir <repository>]
       The same, for a repository that has none yet.
 
-  fw version
-      This fw's version and the framework modules its templates require.
+  seroni version
+      This seroni's version and the framework modules its templates require.
 `
 
-// Main runs fw with its arguments and returns the exit code.
+// Main runs seroni with its arguments and returns the exit code.
 func Main(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		_, _ = fmt.Fprint(stderr, usage)
@@ -60,16 +60,16 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	case "help", "-h", "--help":
 		_, _ = fmt.Fprint(stdout, usage)
 	default:
-		fmt.Fprintf(stderr, "fw: unknown command %q\n\n%s", args[0], usage)
+		fmt.Fprintf(stderr, "seroni: unknown command %q\n\n%s", args[0], usage)
 		return 2
 	}
 	var usageErr usageError
 	switch {
 	case errors.As(err, &usageErr):
-		fmt.Fprintf(stderr, "fw: %v\n", err)
+		fmt.Fprintf(stderr, "seroni: %v\n", err)
 		return 2
 	case err != nil:
-		fmt.Fprintf(stderr, "fw: %v\n", err)
+		fmt.Fprintf(stderr, "seroni: %v\n", err)
 		return 1
 	}
 	return 0
@@ -78,7 +78,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 type usageError struct{ error }
 
 func printVersion(w io.Writer) {
-	fmt.Fprintf(w, "fw %s\n", Version())
+	fmt.Fprintf(w, "seroni %s\n", Version())
 	set := moduleSet()
 	for _, m := range slices.Sorted(maps.Keys(set)) {
 		fmt.Fprintf(w, "  %s %s\n", m, set[m])
@@ -94,7 +94,7 @@ func printVersion(w io.Writer) {
 }
 
 func runNew(args []string, stdout, stderr io.Writer) error {
-	fs := flag.NewFlagSet("fw new", flag.ContinueOnError)
+	fs := flag.NewFlagSet("seroni new", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var a Answers
 	var phoneApp string
@@ -111,7 +111,7 @@ func runNew(args []string, stdout, stderr io.Writer) error {
 	fs.StringVar(&phoneApp, "phone-app", "", "not built yet")
 	// the directory comes first; flags follow it
 	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
-		return usageError{errors.New("fw new <directory> [--lang go|java|rust] ... : the directory comes first")}
+		return usageError{errors.New("seroni new <directory> [--lang go|java|rust] ... : the directory comes first")}
 	}
 	dir := args[0]
 	if err := fs.Parse(args[1:]); err != nil {
@@ -139,9 +139,9 @@ func runNew(args []string, stdout, stderr io.Writer) error {
 
 func runSkills(args []string, stdout, stderr io.Writer) error {
 	if len(args) == 0 || (args[0] != "update" && args[0] != "install") {
-		return usageError{errors.New("fw skills update | install [--dir <repository>]")}
+		return usageError{errors.New("seroni skills update | install [--dir <repository>]")}
 	}
-	fs := flag.NewFlagSet("fw skills "+args[0], flag.ContinueOnError)
+	fs := flag.NewFlagSet("seroni skills "+args[0], flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	dir := fs.String("dir", ".", "the repository")
 	if err := fs.Parse(args[1:]); err != nil {
@@ -151,7 +151,7 @@ func runSkills(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(stdout, "fw %s: wrote %d skill files", Version(), len(res.Written))
+	fmt.Fprintf(stdout, "seroni %s: wrote %d skill files", Version(), len(res.Written))
 	if len(res.Removed) > 0 {
 		fmt.Fprintf(stdout, "; removed %s", strings.Join(res.Removed, ", "))
 	}
@@ -159,14 +159,14 @@ func runSkills(args []string, stdout, stderr io.Writer) error {
 	return nil
 }
 
-// printNext says what to do after fw new: the local loop, and what to ask the platform for.
+// printNext says what to do after seroni new: the local loop, and what to ask the platform for.
 func printNext(w io.Writer, dir string, a Answers) {
 	db := strings.ReplaceAll(a.App, "-", "_")
 	if a.Standalone {
 		fmt.Fprintf(w, `Wrote %[1]s (standalone mode, application %[2]s).
 
 Next, in %[1]s:
-  git init && git add . && git commit -m "fw new --standalone"   (fw runs no git command)
+  git init && git add . && git commit -m "seroni new --standalone"   (seroni runs no git command)
   make check                     what CI runs
   # Configure PostgreSQL (DATABASE_INSTANCES_MAIN_URL) and your OIDC provider (AUTH_ISSUER, AUTH_CLIENT_ID)
   # Wire the standalone outbox worker for durable timers, long-runs, workflows, and SMTP mail (docs/contracts/standalone.md)
@@ -178,10 +178,10 @@ Next, in %[1]s:
 		fmt.Fprintf(w, `Wrote %[1]s (%[2]s:%[3]s, Java 25, application %[3]s).
 
 Next, in %[1]s:
-  git init && git add . && git commit -m "fw new"   (fw runs no git command)
+  git init && git add . && git commit -m "seroni new"   (seroni runs no git command)
   ./mvnw verify                  what CI runs: Error Prone, NullAway, tests, OpenAPI, checked SQL
-  fcdev start                    a local platform on :8080, its PostgreSQL on :15432
-  fcdev init --framework --code %[3]s --name "%[4]s" --app-url http://localhost:%[5]d
+  logres start                   a local platform on :8080, its PostgreSQL on :15432
+  logres init --framework --code %[3]s --name "%[4]s" --app-url http://localhost:%[5]d
                                  the application, its service account, its login client and its
                                  database %[6]s; writes config/secrets.local.yaml (git-ignored)
   make run                       the service on http://localhost:%[5]d
@@ -202,10 +202,10 @@ and every deploy runs '%[3]s sync'. README.md links the docs pages.
 		fmt.Fprintf(w, `Wrote %[1]s (%[2]s, Rust 2024, application %[2]s).
 
 Next, in %[1]s:
-  git init && git add . && git commit -m "fw new"   (fw runs no git command)
+  git init && git add . && git commit -m "seroni new"   (seroni runs no git command)
   make check                     what CI runs: rustfmt, clippy (-D warnings), tests, OpenAPI
-  fcdev start                    a local platform on :8080, its PostgreSQL on :15432
-  fcdev init --framework --code %[2]s --name "%[3]s" --app-url http://localhost:%[4]d
+  logres start                   a local platform on :8080, its PostgreSQL on :15432
+  logres init --framework --code %[2]s --name "%[3]s" --app-url http://localhost:%[4]d
                                  the application, its service account, its login client and its
                                  database %[5]s; writes config/secrets.local.yaml (git-ignored)
   make run                       the service on http://localhost:%[4]d
@@ -225,10 +225,10 @@ and every deploy runs '%[2]s sync'. README.md links the docs pages.
 	fmt.Fprintf(w, `Wrote %[1]s (%[2]s, application %[3]s).
 
 Next, in %[1]s:
-  git init && git add . && git commit -m "fw new"   (fw runs no git command)
+  git init && git add . && git commit -m "seroni new"   (seroni runs no git command)
   make check                     what CI runs; needs sqlc 1.31.1 on PATH
-  fcdev start                    a local platform on :8080, its PostgreSQL on :15432
-  fcdev init --framework --code %[3]s --name "%[4]s" --app-url http://localhost:%[5]d
+  logres start                   a local platform on :8080, its PostgreSQL on :15432
+  logres init --framework --code %[3]s --name "%[4]s" --app-url http://localhost:%[5]d
                                  the application, its service account, its login client and its
                                  database %[6]s; writes config/secrets.local.yaml (git-ignored)
   make run                       the service on http://localhost:%[5]d

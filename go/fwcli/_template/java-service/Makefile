@@ -3,7 +3,7 @@
 #   make check      compile with Error Prone, NullAway and seroni-errorprone, run all tests
 #                   (including OpenAPI drift check), verify checked SQL, and compare CLAUDE.md
 #   make generate   regenerate checked SQL and web/openapi.json after a schema, query or API change
-#   make run        start the service with APP_ENV=local (fcdev start, then fcdev init --framework)
+#   make run        start the service with APP_ENV=local (logres start, then logres init --framework)
 
 MVNW ?= ./mvnw
 MAIN := com.example.samplegroup.Application

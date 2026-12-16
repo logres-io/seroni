@@ -1,4 +1,4 @@
-# fw new's files for the answers twoWords (fwcli_test.go), and the tokens each template file holds.
+# seroni new's files for the answers twoWords (fwcli_test.go), and the tokens each template file holds.
 .fw/schema/00_outbox__V000001__create_outbox_messages.sql	
 .fw/schema/00_outbox__V000002__widen_outbox_client_id.sql	
 .fw/schema/00_outbox__V000003__outbox_worker_indexes.sql	

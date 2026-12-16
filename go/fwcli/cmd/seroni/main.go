@@ -1,4 +1,4 @@
-// Command fw is the FlowCatalyst framework's tool: fw new, fw skills update, fw version (package
+// Command seroni is the Seroni framework's tool: seroni new, seroni skills update, seroni version (package
 // fwcli). Run it with
 //
 //	go run seroni.logres.io/go/fwcli/cmd/seroni@latest new ...

@@ -1,6 +1,6 @@
 [package]
 name = "cargo-seroni"
-description = "cargo fw sql prepare|check: regenerate or check the committed sqlx query data against the migrated schema."
+description = "cargo seroni sql prepare|check: regenerate or check the committed sqlx query data against the migrated schema."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

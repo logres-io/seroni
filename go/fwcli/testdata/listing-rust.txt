@@ -1,4 +1,4 @@
-# fw new --lang rust files for twoWordsRust (fwcli_test.go), and the tokens each template file holds.
+# seroni new --lang rust files for twoWordsRust (fwcli_test.go), and the tokens each template file holds.
 .cargo/config.toml	
 .github/workflows/ci.yml	
 .gitignore	

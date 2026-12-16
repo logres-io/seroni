@@ -21,7 +21,7 @@ func TestTheCommittedDocumentIsCurrentAndIsTheJavaServicesDocument(t *testing.T)
 		t.Fatalf("the document cannot be written: %v", problems)
 	}
 	if !bytes.Equal(doc, web.OpenAPI()) {
-		t.Fatal("web/openapi.json is stale: run `go run ./examples/tickets-trial openapi --out examples/tickets-trial/web/openapi.json` from go/flowcatalyst")
+		t.Fatal("web/openapi.json is stale: run `go run ./examples/tickets-trial openapi --out examples/tickets-trial/web/openapi.json` from go/logres")
 	}
 	java, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "..", "examples", "tickets-trial", "web", "openapi.json"))
 	if err != nil {

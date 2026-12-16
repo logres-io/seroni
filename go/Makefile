@@ -59,7 +59,7 @@
 #                    checks a clean main, no replace and no framework require in ui/go.mod, ui-verify and the
 #                    module's tests, then asks before tagging and pushing; RELEASE_DRY_RUN=1 checks only)
 #   release-go-logres  tag and push a release of the go/logres module: BUMP=patch|minor|major|X.Y.Z
-#                    (tag go/flowcatalyst/vX.Y.Z; checks a clean main, that go.mod requires a released core
+#                    (tag go/logres/vX.Y.Z; checks a clean main, that go.mod requires a released core
 #                    version, and build, vet and tests as a consumer sees the module (its replace stripped),
 #                    then asks before tagging and pushing; RELEASE_DRY_RUN=1 checks only)
 #   release-go-fwui  tag and push a release of the go/ui/fwui module: BUMP=patch|minor|major|X.Y.Z (tag
@@ -118,7 +118,7 @@ fc-modfile:
 	@rm -f logres/go.local.mod logres/go.local.sum logres/go.local.work
 	@if [ -n "$(FCSDK)" ]; then \
 	  test -d "$(FCSDK)" || { echo "FCSDK=$(FCSDK) is not a directory"; exit 1; }; \
-	  printf 'go 1.27\n\nuse .\n\nreplace github.com/flowcatalyst/go-sdk => %s\n' "$(abspath $(FCSDK))" > logres/go.local.work; \
+	  printf 'go 1.27\n\nuse .\n\nreplace github.com/logres-io/go-sdk => %s\n' "$(abspath $(FCSDK))" > logres/go.local.work; \
 	  echo "note: flowcatalyst builds against the fcsdk checkout $(abspath $(FCSDK))"; \
 	fi
 
@@ -185,7 +185,7 @@ rust-template-release-check:
 
 template-edit:
 	@[ -n "$(DIR)" ] || { echo "usage: make -C go template-edit DIR=<new directory>"; exit 2; }
-	$(FWCLI) $(GO) run ./cmd/fw new $(abspath $(DIR)) $(TEMPLATE_ANSWERS)
+	$(FWCLI) $(GO) run ./cmd/seroni new $(abspath $(DIR)) $(TEMPLATE_ANSWERS)
 
 template-save:
 	@[ -n "$(DIR)" ] || { echo "usage: make -C go template-save DIR=<directory written by template-edit>"; exit 2; }
@@ -213,12 +213,12 @@ ui-verify:
 e2e-orders:
 	cd ../ui/apps/orders && npx --no-install vite build
 	$(FC) $(GO) build -o $(CURDIR)/bin/orders-demo ./examples/orders-demo
-	cd ../ui/apps/orders && ORDERS_E2E_BINARY=$(CURDIR)/bin/orders-demo node node_modules/@flowcatalyst/ui/src/e2e/cli.ts playwright test --config ../../../go/examples/orders-demo/e2e/playwright.config.ts
+	cd ../ui/apps/orders && ORDERS_E2E_BINARY=$(CURDIR)/bin/orders-demo node node_modules/@seroni/ui/src/e2e/cli.ts playwright test --config ../../../go/examples/orders-demo/e2e/playwright.config.ts
 
 e2e-tickets:
 	cd ../ui/apps/tickets && npx --no-install vite build
 	$(FC) $(GO) build -o $(CURDIR)/bin/tickets-trial ./examples/tickets-trial
-	cd ../ui/apps/tickets && TICKETS_E2E_BINARY=$(CURDIR)/bin/tickets-trial node node_modules/@flowcatalyst/ui/src/e2e/cli.ts playwright test --config ../../../go/logres/examples/tickets-trial/e2e/playwright.config.ts
+	cd ../ui/apps/tickets && TICKETS_E2E_BINARY=$(CURDIR)/bin/tickets-trial node node_modules/@seroni/ui/src/e2e/cli.ts playwright test --config ../../../go/logres/examples/tickets-trial/e2e/playwright.config.ts
 
 e2e-orders-templ:
 	$(FWUI) $(GO) build -o $(CURDIR)/bin/orders-demo-templ ./examples/orders-demo-templ

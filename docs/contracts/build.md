@@ -25,7 +25,7 @@ enough, the framework's own build fails.
 
 ## 2. `framework-bom`
 
-- Artifact `io.flowcatalyst.framework:framework-bom`, packaging `pom`, **no parent**. A BOM that
+- Artifact `io.logres:seroni-bom`, packaging `pom`, **no parent**. A BOM that
   inherited `framework-parent` would export whatever the parent's `dependencyManagement` holds and
   tie its version to the parent; stand-alone, what an application imports is exactly this file.
 - Manages: every framework artifact at the BOM's own version (`${project.version}`), the published
@@ -78,8 +78,8 @@ itself (getting started, step 1) until the SDK is published somewhere.
 1. **Publishing the SDK.** Either the platform repository publishes `flowcatalyst-sdk` (preferred:
    it owns the artifact), or this workflow also deploys the SDK jar it builds into this repository's
    package registry. The conservative choice taken: neither; documented.
-2. **Group id and naming**: settled 2026-10-21, kept as published: group id `io.flowcatalyst.framework`,
-   artifacts `framework-*`. Consumers build against these now.
+2. **Group id and naming**: group id `io.logres`,
+   artifacts `seroni-*` (rebranded from `io.flowcatalyst.framework` / `framework-*`).
 3. **First version number**: settled 2026-10-21. `v0.1.0` was tagged first and its publish run failed
    midway (framework-http's rate-limit conformance test depended on the host having an `eth0` network
    interface), leaving ten modules uploaded as 0.1.0; **0.1.0 is incomplete, do not use it**. The release is

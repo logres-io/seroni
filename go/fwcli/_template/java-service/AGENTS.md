@@ -1,7 +1,7 @@
 # Sample Title
 
-Sample Title (`sample-app`) is a Java 25 service on the FlowCatalyst framework, made by
-`fw new --lang java`; its parent POM (`seroni-app-parent`) in `pom.xml` pins the framework
+Sample Title (`sample-app`) is a Java 25 service on the Seroni framework, made by
+`seroni new --lang java`; its parent POM (`seroni-app-parent`) in `pom.xml` pins the framework
 version, Error Prone, NullAway (`@NullMarked`), `seroni-errorprone` guardrails and checked SQL.
 
 - `src/main/java/com/example/samplegroup/Application.java` runs linear assembly (`App.create` ->
@@ -23,7 +23,7 @@ version, Error Prone, NullAway (`@NullMarked`), `seroni-errorprone` guardrails a
 - `./mvnw test -Dtest=ApplicationTest#theCommittedOpenApiDocumentIsCurrent -Dopenapi.update=true`
   after changing an HTTP operation; commit `web/openapi.json`.
 - `make run` starts the service with `APP_ENV=local` on port `18091` (never use 8080 or 15432:
-  they belong to `fcdev`).
+  they belong to `logres`).
 
 ## Rules for every change
 
@@ -67,7 +67,7 @@ one the task needs:
 - `flowcatalyst-client-lifecycle`: clients that arrive, are held and leave.
 - `flowcatalyst-ingestion`: data ingestions, standalone Apache Camel Kamelets, Java extensions, per-environment config and secrets.
 
-The `flowcatalyst-*` folders are replaced by `fw skills update`; never edit them. Keep `CLAUDE.md`
+The `flowcatalyst-*` folders are replaced by `seroni skills update`; never edit them. Keep `CLAUDE.md`
 identical to `AGENTS.md`. A rule of this application goes below.
 
 ## This application's rules

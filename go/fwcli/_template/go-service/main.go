@@ -1,4 +1,4 @@
-// Command sample-app is Sample Title, a service on the FlowCatalyst framework.
+// Command sample-app is Sample Title, a service on the Seroni framework.
 //
 //	go run .           # serve, with config/ (go run . serve says the same)
 //	go run . openapi   # the OpenAPI document (--out web/openapi.json), no database or configuration
