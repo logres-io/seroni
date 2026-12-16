@@ -8,6 +8,7 @@ import {
   ExecutionId,
   Ids,
   PrincipalId,
+  Secret,
   createContext,
   err,
   eventTypeCode,
@@ -34,7 +35,10 @@ import {
   OutboxWorker,
   OutboxWriter,
   UseCaseRunner,
+  _extractAuditData,
   andSave,
+  auditCommand,
+  auditNone,
   authorizationError,
   businessRuleError,
   command,
@@ -551,6 +555,7 @@ describe("@seroni/usecase conformance: scenarios.json (all 54 scenarios)", () =>
         const ucSpec = sc.useCase;
         const uc: UseCase<ThingCmd, DomainEvent, Loaded<Thing> | undefined> = {
           name: useCaseName("scenario"),
+          auditData: auditNone(),
           conflict:
             ucSpec.conflict.policy === "retry"
               ? retryOnConflict(ucSpec.conflict.maxAttempts ?? 3, 5)
@@ -812,6 +817,7 @@ describe("@seroni/usecase NoChange and standalone OutboxWorker", () => {
       const uc: UseCase<{ skip: boolean }, DomainEvent> = {
         name: useCaseName("noop-check"),
         authorize: () => ok(Grant.public()),
+        auditData: auditNone(),
         async execute() {
           return ok(noChange("already applied"));
         },
@@ -940,5 +946,132 @@ describe("@seroni/usecase NoChange and standalone OutboxWorker", () => {
     } finally {
       await iso.drop();
     }
+  });
+});
+
+describe("@seroni/usecase auditCommand and auditNone", () => {
+  interface PaymentCmd {
+    readonly orderId: string;
+    readonly amountCents: number;
+    readonly note?: string;
+    readonly apiKey: Secret;
+    readonly secondaryKey?: Secret;
+    readonly expiresAt: Date;
+  }
+
+  it("extracts included and formatted fields while omitting omitted, undefined, and Secret fields", () => {
+    const spec = auditCommand<PaymentCmd>({
+      orderId: "include",
+      amountCents: "include",
+      note: "include",
+      apiKey: "omit",
+      secondaryKey: "omit",
+      expiresAt: (d) => d.toISOString(),
+    });
+
+    const data = _extractAuditData(spec, {
+      orderId: "ord_1",
+      amountCents: 4200,
+      apiKey: Secret.of("sk-live-secret"),
+      expiresAt: new Date("2026-12-16T00:00:00.000Z"),
+    });
+    assert.deepEqual(data, {
+      orderId: "ord_1",
+      amountCents: 4200,
+      expiresAt: "2026-12-16T00:00:00.000Z",
+    });
+
+    const withNote = _extractAuditData(spec, {
+      orderId: "ord_2",
+      amountCents: 100,
+      note: "rush",
+      apiKey: Secret.of("sk-live-secret"),
+      expiresAt: new Date("2026-12-16T00:00:00.000Z"),
+    });
+    assert.deepEqual(withNote, {
+      orderId: "ord_2",
+      amountCents: 100,
+      note: "rush",
+      expiresAt: "2026-12-16T00:00:00.000Z",
+    });
+
+    // Returns undefined when every field is omitted or undefined
+    const allOmitted = auditCommand<{ readonly a?: string; readonly b: string }>({
+      a: "include",
+      b: "omit",
+    });
+    assert.equal(_extractAuditData(allOmitted, { b: "hidden" }), undefined);
+
+    // Defensive runtime Secret guard even if bypassed via cast
+    const sneaky = auditCommand<{ readonly x: string }>({ x: "include" });
+    assert.equal(
+      _extractAuditData(sneaky, { x: Secret.of("do-not-log") as unknown as string }),
+      undefined,
+    );
+
+    // auditNone() always returns undefined
+    assert.equal(_extractAuditData(auditNone(), { anything: "here" }), undefined);
+  });
+
+  it("enforces exhaustiveness and Secret rejection at compile time", () => {
+    // @ts-expect-error missing required classification for `expiresAt`
+    auditCommand<PaymentCmd>({
+      orderId: "include",
+      amountCents: "include",
+      note: "omit",
+      apiKey: "omit",
+      secondaryKey: "omit",
+    });
+
+    auditCommand<PaymentCmd>({
+      orderId: "include",
+      amountCents: "include",
+      note: "omit",
+      // @ts-expect-error Secret field cannot be "include"
+      apiKey: "include",
+      secondaryKey: "omit",
+      expiresAt: "omit",
+    });
+
+    auditCommand<PaymentCmd>({
+      orderId: "include",
+      amountCents: "include",
+      note: "omit",
+      apiKey: "omit",
+      // @ts-expect-error optional Secret field cannot use a custom formatter
+      secondaryKey: (s: Secret | undefined) => s?.reveal(),
+      expiresAt: "omit",
+    });
+
+    auditCommand<PaymentCmd>({
+      orderId: "include",
+      amountCents: "include",
+      note: "omit",
+      apiKey: "omit",
+      secondaryKey: "omit",
+      // @ts-expect-error non-JSON Date field cannot be "include" without a formatter
+      expiresAt: "include",
+    });
+
+    // @ts-expect-error UseCase requires explicit auditData (auditCommand or auditNone)
+    const _missingAudit: UseCase<{ readonly id: string }, DomainEvent> = {
+      name: useCaseName("missing-audit"),
+      authorize: () => ok(Grant.public()),
+      async execute() {
+        return ok(noChange());
+      },
+    };
+
+    const _rawLambda: UseCase<{ readonly id: string }, DomainEvent> = {
+      name: useCaseName("raw-lambda"),
+      authorize: () => ok(Grant.public()),
+      // @ts-expect-error raw lambda is not a sealed AuditSpec
+      auditData: (cmd) => ({ id: cmd.id }),
+      async execute() {
+        return ok(noChange());
+      },
+    };
+
+    assert.ok(_missingAudit && _rawLambda);
   });
 });

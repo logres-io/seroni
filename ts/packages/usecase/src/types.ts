@@ -1,4 +1,5 @@
 import {
+  Secret,
   comparePreciseInstant,
   err,
   errorKindToHttpStatus,
@@ -27,6 +28,7 @@ const AUTHORIZED_SYM: unique symbol = Symbol("seroni.Authorized");
 const COMMITTED_SYM: unique symbol = Symbol("seroni.Committed");
 const GRANT_SYM: unique symbol = Symbol("seroni.Grant");
 const PLAN_SYM: unique symbol = Symbol("seroni.Plan");
+const AUDIT_SPEC_SYM: unique symbol = Symbol("seroni.AuditSpec");
 
 export type Version = number;
 
@@ -231,6 +233,87 @@ export function committed<E extends DomainEvent>(c: Committed<E>): E {
 export type JsonPrimitive = string | number | boolean | null;
 export type JsonValue = JsonPrimitive | readonly JsonValue[] | { readonly [key: string]: JsonValue | undefined };
 export type JsonObject = { readonly [key: string]: JsonValue | undefined };
+
+/**
+ * Per-field audit classification rule for a command property of type `V`.
+ * - Fields whose type includes `Secret` may ONLY be `"omit"` (refused at compile time otherwise).
+ * - JSON-serializable fields may be `"include"`, `"omit"`, or a custom formatter `(value) => JsonValue | undefined`.
+ * - Non-JSON fields (such as `Date`, `bigint`, or custom objects) must be `"omit"` or explicitly formatted.
+ */
+export type AuditFieldRule<V> = Extract<V, Secret> extends never
+  ? NonNullable<V> extends JsonValue
+    ? "include" | "omit" | ((value: V) => JsonValue | undefined)
+    : "omit" | ((value: V) => JsonValue | undefined)
+  : "omit";
+
+/**
+ * Exhaustive compile-time audit policy covering every key of command `C` (required and optional).
+ * Adding a field to `C` causes a TypeScript error until it is explicitly classified here.
+ */
+export type AuditPolicy<C> = {
+  readonly [K in keyof C]-?: AuditFieldRule<C[K]>;
+};
+
+/**
+ * Sealed specification of how a use case extracts optional `operationData` from its command.
+ * Construct with `auditCommand<Cmd>({ ... })` or `auditNone()`.
+ */
+export interface AuditSpec<C> {
+  readonly [AUDIT_SPEC_SYM]: (cmd: C) => JsonObject | undefined;
+}
+
+/**
+ * Builds an exhaustive, compile-time checked `AuditSpec<C>` from a per-field policy.
+ * Every key of `C` must be classified as `"include"`, `"omit"`, or a formatter function;
+ * `Secret` fields are rejected at compile time (and skipped defensively at runtime) if not `"omit"`.
+ */
+export function auditCommand<C extends object>(policy: AuditPolicy<C>): AuditSpec<C> {
+  const entries = Object.entries(policy) as readonly [
+    string,
+    "include" | "omit" | ((value: unknown) => JsonValue | undefined),
+  ][];
+  return Object.freeze({
+    [AUDIT_SPEC_SYM](cmd: C): JsonObject | undefined {
+      const record = cmd as Record<string, unknown>;
+      const out: Record<string, JsonValue> = {};
+      let hasAny = false;
+      for (const [key, rule] of entries) {
+        if (rule === "omit") continue;
+        const raw = record[key];
+        if (raw === undefined || raw instanceof Secret) continue;
+        if (rule === "include") {
+          out[key] = raw as JsonValue;
+          hasAny = true;
+        } else {
+          const mapped = rule(raw);
+          if (mapped !== undefined && !(mapped instanceof Secret)) {
+            out[key] = mapped;
+            hasAny = true;
+          }
+        }
+      }
+      return hasAny ? out : undefined;
+    },
+  });
+}
+
+const AUDIT_NONE_SPEC: AuditSpec<unknown> = Object.freeze({
+  [AUDIT_SPEC_SYM]: () => undefined,
+});
+
+/**
+ * Explicit opt-out indicating a use case records no command fields in `operationData`
+ * (the standard audit row with `entityType`, `entityId`, `operation`, `principalId`,
+ * `performedAt`, `correlationId`, and `clientCode` is still written automatically).
+ */
+export function auditNone(): AuditSpec<unknown> {
+  return AUDIT_NONE_SPEC;
+}
+
+/** Internal extractor used by `UseCaseRunner`. */
+export function _extractAuditData<C>(spec: AuditSpec<C>, cmd: C): JsonObject | undefined {
+  return spec[AUDIT_SPEC_SYM](cmd);
+}
 
 export interface EventMetadata {
   readonly id: string;

@@ -18,19 +18,20 @@ import {
 import type { Db, DbError, Tx } from "@seroni/db";
 import { OutboxWriter, type OutboxSink } from "./outbox.ts";
 import {
+  _extractAuditData,
   _sealAuthorized,
   _sealCommitted,
   _sealValid,
   conflictError,
   internalUseCaseError,
   type AuditRow,
+  type AuditSpec,
   type Authorized,
   type Committed,
   type ConflictPolicy,
   type DomainEvent,
   type ExecutionDecision,
   type Grant,
-  type JsonObject,
   type NoChange,
   type Plan,
   type RunOutcome,
@@ -60,7 +61,11 @@ export interface UseCase<C, E extends DomainEvent, L = undefined> {
     db: Db | Tx,
     loaded: L,
   ): Promise<Result<ExecutionDecision<E>, UseCaseError | DbError>>;
-  auditData?(cmd: C): JsonObject | undefined;
+  /**
+   * Required explicit audit specification (`auditCommand<C>({ ... })` or `auditNone()`).
+   * Prevents silently drifting from command fields or accidentally omitting audit classification.
+   */
+  readonly auditData: AuditSpec<C>;
 }
 
 function isUseCaseError(e: UseCaseError | DbError): e is UseCaseError {
@@ -497,6 +502,7 @@ export class UseCaseRunner {
     }
 
     // 6d. Audit row
+    const extractedAudit = _extractAuditData(uc.auditData, cmd);
     const auditRow: AuditRow = {
       entityType:
         plan.auditEntityType ??
@@ -505,10 +511,7 @@ export class UseCaseRunner {
       entityId: plan.auditEntityId ?? plan.primaryEvent.meta.subjectId,
       operation: uc.name,
       source: plan.primaryEvent.meta.source,
-      ...(uc.auditData ? (() => {
-        const d = uc.auditData(cmd);
-        return d !== undefined ? { data: d } : {};
-      })() : {}),
+      ...(extractedAudit !== undefined ? { data: extractedAudit } : {}),
     };
     try {
       const audRes = await this.#sink.writeAudit(tx, ctx, auditRow, now);

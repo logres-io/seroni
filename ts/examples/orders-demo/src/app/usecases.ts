@@ -1,5 +1,7 @@
 import { err, ok, useCaseName, type Ids } from "@seroni/core";
 import {
+  auditCommand,
+  auditNone,
   businessRuleError,
   command,
   failOnConflict,
@@ -45,7 +47,7 @@ export function placeOrderUseCase(deps: OrderUseCaseDeps): UseCase<PlaceOrderCmd
     name: useCaseName("place-order"),
     conflict: failOnConflict(),
     authorize: (ctx) => requirePermission(ctx, ORDERS_WRITE),
-    auditData: (cmd) => ({ customer: cmd.customer }),
+    auditData: auditCommand<PlaceOrderCmd>({ customer: "include" }),
     async execute(ctx, authorized) {
       const cmd = command(authorized);
       const id = deps.ids.next("ord");
@@ -64,6 +66,7 @@ export function addLineUseCase(deps: OrderUseCaseDeps): UseCase<AddLineCmd, Doma
     name: useCaseName("add-line"),
     conflict: retryOnConflict(3, 25),
     authorize: (ctx) => requirePermission(ctx, ORDERS_WRITE),
+    auditData: auditNone(),
     async execute(ctx, authorized, db) {
       const cmd = command(authorized);
       const found = await orderRepository.find!(db, ctx.client, cmd.order);
@@ -92,7 +95,7 @@ export function cancelOrderUseCase(deps: OrderUseCaseDeps): UseCase<CancelOrderC
     name: useCaseName("cancel-order"),
     conflict: failOnConflict(),
     authorize: (ctx) => requirePermission(ctx, ORDERS_WRITE),
-    auditData: (cmd) => ({ reason: cmd.reason }),
+    auditData: auditCommand<CancelOrderCmd>({ order: "omit", reason: "include" }),
     async execute(ctx, authorized, db) {
       const cmd = command(authorized);
       const found = await orderRepository.find!(db, ctx.client, cmd.order);
