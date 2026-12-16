@@ -22,6 +22,12 @@ func (c goodCmd) AuditData() []usecase.AuditField {
 	return []usecase.AuditField{usecase.Field("customer", c.Customer)}
 }
 
+type goodDelegateCmd goodCmd
+
+func (c goodDelegateCmd) AuditData() []usecase.AuditField {
+	return goodCmd(c).AuditData()
+}
+
 type goodNoAuditCmd struct {
 	usecase.NoAuditData
 	ID string

@@ -100,6 +100,9 @@ func checkAuditDataMethod(pass *analysis.Pass, f *ast.FuncDecl, sig *types.Signa
 	if embedsNoAuditData(st) {
 		pass.Reportf(f.Name.Pos(), "command %s embeds usecase.NoAuditData and also implements AuditData(); remove one", named.Obj().Name())
 	}
+	if delegatesAuditData(pass, f.Body, recv, named, st) {
+		return
+	}
 
 	referenced := referencedStructFields(pass, f.Body, recv)
 
@@ -299,4 +302,70 @@ func isBlankDiscard(assign *ast.AssignStmt) bool {
 		}
 	}
 	return true
+}
+
+// delegatesAuditData reports whether body is a single-statement delegation of the form
+// `return TargetType(recv).AuditData()` to another named struct type with an identical struct
+// definition (e.g. `type ApproveOrderCmd OrderRef`), whose own AuditData() method is checked.
+func delegatesAuditData(pass *analysis.Pass, body *ast.BlockStmt, recv *types.Var, selfNamed *types.Named, selfStruct *types.Struct) bool {
+	if len(body.List) != 1 || recv == nil {
+		return false
+	}
+	ret, ok := body.List[0].(*ast.ReturnStmt)
+	if !ok || len(ret.Results) != 1 {
+		return false
+	}
+	call, ok := ast.Unparen(ret.Results[0]).(*ast.CallExpr)
+	if !ok || len(call.Args) != 0 {
+		return false
+	}
+	sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "AuditData" {
+		return false
+	}
+	selection := pass.TypesInfo.Selections[sel]
+	if selection == nil || selection.Kind() != types.MethodVal {
+		return false
+	}
+	fn, ok := selection.Obj().(*types.Func)
+	if !ok {
+		return false
+	}
+	sig, ok := fn.Type().(*types.Signature)
+	if !ok || !isAuditDataSig(sig) {
+		return false
+	}
+	conv, ok := ast.Unparen(sel.X).(*ast.CallExpr)
+	if !ok || len(conv.Args) != 1 {
+		return false
+	}
+	if !pass.TypesInfo.Types[conv.Fun].IsType() {
+		return false
+	}
+	if !isRecvExpr(pass, conv.Args[0], recv) {
+		return false
+	}
+	targetNamed, targetStruct := unwrapStructType(pass.TypesInfo.TypeOf(conv))
+	if targetNamed == nil || targetStruct == nil || targetNamed == selfNamed {
+		return false
+	}
+	return types.Identical(selfStruct, targetStruct)
+}
+
+func isRecvExpr(pass *analysis.Pass, expr ast.Expr, recv *types.Var) bool {
+	e := ast.Unparen(expr)
+	switch v := e.(type) {
+	case *ast.Ident:
+		return pass.TypesInfo.Uses[v] == recv
+	case *ast.StarExpr:
+		id, ok := ast.Unparen(v.X).(*ast.Ident)
+		return ok && pass.TypesInfo.Uses[id] == recv
+	case *ast.UnaryExpr:
+		if v.Op.String() != "&" {
+			return false
+		}
+		id, ok := ast.Unparen(v.X).(*ast.Ident)
+		return ok && pass.TypesInfo.Uses[id] == recv
+	}
+	return false
 }
