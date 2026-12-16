@@ -1,15 +1,17 @@
 # Working rules for this repository
 
 Java 25 (`io.logres:seroni-*`, `examples/*`), Go (`seroni.logres.io/go`), Rust (`seroni-*` crates),
-and UI (`@seroni/*`). Seroni — thin, explicit peer application frameworks for business services,
-standalone or integrated with Logres. Read `docs/STATUS.md` for what exists.
+TypeScript (`ts/packages/*`, `@seroni/*` for Bun and Node), and UI (`@seroni/ui`, `@seroni/api-runtime`, `@seroni/push`).
+Seroni — thin, explicit peer application frameworks for business services, standalone or integrated with Logres.
+Read `docs/STATUS.md` for what exists.
 
 ## Documentation is part of the change
 
 - The documentation for using the framework is the docs site, <https://docs.logres.io/framework/>,
-  whose source is the sibling repository `../flowcatalyst-docs` (Astro Starlight; read its `WRITING.md`
-  before writing a page). One page per capability, with Go and Java tabs (Go first). There is no guide
-  in this repository any more.
+  whose canonical source is `../flowcatalyst-go/sites/docs` (published via splitsh-lite to `logres-io/docs`;
+  read its `WRITING.md` before writing a page). One page per capability, with Go, Java, TypeScript, and Rust
+  tabs in that order (Go first; omit languages where a capability is not yet built). There is no guide in this
+  repository any more.
 - `skills/` holds the agent skills an application copies into its own repository (one `SKILL.md` per
   task; `skills/README.md` has the rules for writing one, the site page is `/framework/coding-agents/`).
   A change to an API or a rule that a skill states updates the skill in the same piece of work.
@@ -58,6 +60,13 @@ Plan and rulings: `docs/implementation-plan.md`, `docs/framework-plumbing.md`.
     Keep explicit types on API/query/factory calls where the example teaches the return type
     (`UseCaseResult<Order> res = ...`, `Optional<...>`, `List<...>`).
 - Docs-only changes need no build here; run `pnpm check` in `../flowcatalyst-docs`.
+- **TypeScript (`ts/`, `.github/workflows/ts.yml`).** 16 workspace packages (`@seroni/*` under `ts/packages/*`)
+  plus `examples/orders-demo`, targeting Bun (`Bun.serve` + `Bun.SQL`) and Node 24 (`uWebSockets.js` + `postgres.js`)
+  via conditional exports on `@seroni/runtime`. Strict erasable ESM TypeScript (`tsconfig.base.json`).
+  What CI runs, from `ts/`: `bun install --frozen-lockfile`, `bun run build` (`tsc -b`),
+  `bun run test:bun`, and `bun run test:node` (against PostgreSQL 18 and Redis via `FW_TEST_DATABASE_URL` and
+  `FW_TEST_REDIS_URL`, or ephemeral Docker containers via `@seroni/testing`). Not yet published to npm; consume
+  as workspace packages from a checkout.
 - **Rust (`rust/`, un-parked 2026-12-07; `docs/contracts/rust-build.md`).** What CI runs, from `rust/`:
   `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`,
   `cargo test --workspace --all-features` (Docker, or `FW_TEST_DATABASE_URL` and `FW_TEST_REDIS_URL`),
