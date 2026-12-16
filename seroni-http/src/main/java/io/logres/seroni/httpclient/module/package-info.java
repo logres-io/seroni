@@ -1,6 +1,6 @@
 /**
  * The framework adapter of {@code seroni-httpclient} (http-client contract, section 5):
- * configured service clients as named instances, {@code Context} propagation, metrics and
+ * programmatically registered service clients by name, {@code Context} propagation, metrics and
  * lifecycle.
  */
 @NullMarked

@@ -18,7 +18,7 @@ import org.slf4j.LoggerFactory;
 
 /**
  * Resolves a {@link SecretRef} for the client the caller acts for (secrets contract, section 3).
- * Provided by {@link SecretsModule}.
+ * Built with {@link #builder(Boot)}.
  *
  * <pre>{@code
  * Secret password = resolver.require(ctx.client(), SecretRef.parse("files:sftp-password"));

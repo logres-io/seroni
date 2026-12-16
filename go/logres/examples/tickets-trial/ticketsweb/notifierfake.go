@@ -41,7 +41,7 @@ func StartNotifier() *NotifierFake {
 	return n
 }
 
-// BaseURL is the address to give the application as http-clients.instances.notifier.base-url.
+// BaseURL is the address to give the application as tickets.notifier.base-url.
 func (n *NotifierFake) BaseURL() string { return n.srv.URL }
 
 // Answer sets the status the service answers from now on.

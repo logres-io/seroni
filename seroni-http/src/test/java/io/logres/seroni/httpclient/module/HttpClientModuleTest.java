@@ -6,18 +6,20 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 
 import com.sun.net.httpserver.HttpServer;
 import io.logres.seroni.config.Config;
+import io.logres.seroni.config.Secret;
 import io.logres.seroni.config.Setting;
 import io.logres.seroni.config.SettingStatus;
 import io.logres.seroni.context.ClientId;
 import io.logres.seroni.context.Context;
 import io.logres.seroni.context.CorrelationId;
-import io.logres.seroni.core.AppOptions;
 import io.logres.seroni.core.App;
+import io.logres.seroni.core.AppOptions;
 import io.logres.seroni.core.MonotonicClock;
 import io.logres.seroni.core.Problem;
 import io.logres.seroni.core.Running;
 import io.logres.seroni.core.StartupException;
 import io.logres.seroni.httpclient.Auth;
+import io.logres.seroni.httpclient.ClientCredentials;
 import io.logres.seroni.httpclient.HttpClients;
 import io.logres.seroni.httpclient.RetryPolicy;
 import io.logres.seroni.httpclient.ServiceClient;
@@ -39,13 +41,12 @@ import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.Consumer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-/** The adapter: configured clients, Context propagation, metrics (http-client contract, section 5). */
+/** The adapter: programmatic clients, engine settings, Context propagation, metrics (http-client contract, section 5). */
 class HttpClientModuleTest {
 
   @TempDir Path dir;
@@ -66,6 +67,7 @@ class HttpClientModuleTest {
                   "path", exchange.getRequestURI().getRawPath(),
                   "correlation", String.valueOf(exchange.getRequestHeaders().getFirst("X-Correlation-Id")),
                   "authorization", String.valueOf(exchange.getRequestHeaders().getFirst("Authorization")),
+                  "apiKey", String.valueOf(exchange.getRequestHeaders().getFirst("X-Api-Key")),
                   "client", String.valueOf(exchange.getRequestHeaders().getFirst("X-FlowCatalyst-Client")),
                   "body", body));
           byte[] answer =
@@ -91,23 +93,14 @@ class HttpClientModuleTest {
   }
 
   Running<ServiceClients> start(String yaml, Map<String, String> env) throws IOException {
-    return start(yaml, env, b -> {});
-  }
-
-  Running<ServiceClients> start(String yaml, Map<String, String> env, Consumer<ServiceClients.Builder> customise) throws IOException {
     Files.writeString(dir.resolve("application.yaml"), yaml);
     App fw = App.create("test", AppOptions.builder().configDirectory(dir).environment(env).build());
     ServiceClients.declare(fw);
-    return fw.start(
-        boot -> {
-          ServiceClients.Builder b = ServiceClients.builder(boot);
-          customise.accept(b);
-          return b.build();
-        });
+    return fw.start(ServiceClients::build);
   }
 
-  StartupException failure(String yaml, Map<String, String> env, Consumer<ServiceClients.Builder> customise) {
-    Throwable t = catchThrowable(() -> start(yaml, env, customise).close());
+  StartupException failure(String yaml, Map<String, String> env) {
+    Throwable t = catchThrowable(() -> start(yaml, env).close());
     assertThat(t).isInstanceOf(StartupException.class);
     return (StartupException) t;
   }
@@ -121,33 +114,22 @@ class HttpClientModuleTest {
   }
 
   @Test
-  void aClientNamedInCodeSendsTheCorrelationIdAndIsMeasured() throws IOException {
-    Consumer<ServiceClients.Builder> customise =
-        b ->
-            b.client(
-                "billing",
-                HttpClientOptions.defaults()
-                    .withRequestTimeout(Duration.ofSeconds(5))
-                    .withRetry(RetryPolicy.defaults().withMaxAttempts(2).withBackoff(Duration.ofMillis(1), Duration.ofMillis(5))));
-    try (var app =
-        start(
-            """
-            http-clients:
-              instances:
-                billing:
-                  base-url: %s/api
-            """
-                .formatted(base()),
-            Map.of(),
-            customise)) {
+  void aRegisteredClientSendsTheCorrelationIdAndIsMeasured() throws IOException {
+    try (var app = start("", Map.of())) {
+      ServiceClients clients = app.services();
+      clients.register(
+          ServiceOptions.builder("billing", URI.create(base() + "/api"))
+              .requestTimeout(Duration.ofSeconds(5))
+              .retry(RetryPolicy.defaults().withMaxAttempts(2).withBackoff(Duration.ofMillis(1), Duration.ofMillis(5)))
+              .build());
       Context ctx = Context.of(new ClientId("acme")).withCorrelationId(new CorrelationId("corr-7"));
-      ServiceClient billing = app.services().get("billing", ctx);
+      ServiceClient billing = clients.get("billing", ctx);
       assertThat(billing.get("/invoices/{id}").pathParam("id", "i1").send().status()).isEqualTo(200);
       assertThat(seen.get(0))
           .containsEntry("path", "/api/invoices/i1")
           .containsEntry("correlation", "corr-7")
           .containsEntry("client", "null"); // the client id is not sent to other services
-      assertThat(app.services().get("billing").get("/x").send().status()).isEqualTo(200);
+      assertThat(clients.get("billing").get("/x").send().status()).isEqualTo(200);
       assertThat(seen.get(1)).containsEntry("correlation", "null");
 
       double count = 0;
@@ -165,23 +147,64 @@ class HttpClientModuleTest {
   }
 
   @Test
-  void clientCredentialsComeFromConfigurationWithTheSecretFromTheEnvironment() throws IOException {
-    Consumer<ServiceClients.Builder> customise =
-        b -> b.client("platform", HttpClientOptions.defaults().withAuth(ClientAuth.clientCredentials().withScope("api")));
+  void builderBuildsTheRegistryToo() throws IOException {
+    Files.writeString(dir.resolve("application.yaml"), "");
+    App fw = App.create("test", AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
+    ServiceClients.declare(fw);
+    try (var app = fw.start(boot -> ServiceClients.builder(boot).build())) {
+      ServiceClient c = app.services().register(opts("ping", base()));
+      assertThat(c.get("/x").send().status()).isEqualTo(200);
+    }
+  }
+
+  static final Setting<URI> PLATFORM_URL = Setting.uri("demo.platform.base-url").asRequired();
+  static final Setting<URI> PLATFORM_TOKEN_URL = Setting.uri("demo.platform.token-url").asRequired();
+  static final Setting<String> PLATFORM_CLIENT_ID = Setting.string("demo.platform.client-id").asRequired();
+  static final Setting<Secret> PLATFORM_CLIENT_SECRET = Setting.secret("demo.platform.client-secret").asRequired();
+
+  @Test
+  void urlAndCredentialsComeFromAppDeclaredSettings() throws IOException {
+    Files.writeString(
+        dir.resolve("application.yaml"),
+        """
+        demo:
+          platform:
+            base-url: %1$s
+            token-url: %1$s/oauth/token
+            client-id: orders-service
+        """
+            .formatted(base()));
+    App fw =
+        App.create(
+            "test",
+            AppOptions.builder()
+                .configDirectory(dir)
+                .environment(Map.of("DEMO_PLATFORM_CLIENT_SECRET", "env-secret"))
+                .build());
+    ServiceClients.declare(fw);
+    var demo = fw.module("demo");
+    demo.declare(PLATFORM_URL);
+    demo.declare(PLATFORM_TOKEN_URL);
+    demo.declare(PLATFORM_CLIENT_ID);
+    demo.declare(PLATFORM_CLIENT_SECRET);
     try (var app =
-        start(
-            """
-            http-clients:
-              instances:
-                platform:
-                  base-url: %1$s
-                  auth:
-                    token-url: %1$s/oauth/token
-                    client-id: orders-service
-            """
-                .formatted(base()),
-            Map.of("HTTP_CLIENTS_INSTANCES_PLATFORM_AUTH_CLIENT_SECRET", "env-secret"),
-            customise)) {
+        fw.start(
+            boot -> {
+              ServiceClients clients = ServiceClients.build(boot);
+              Secret secret = boot.config().get(PLATFORM_CLIENT_SECRET);
+              ClientCredentials cc =
+                  ClientCredentials.builder(
+                          boot.config().get(PLATFORM_TOKEN_URL),
+                          boot.config().get(PLATFORM_CLIENT_ID),
+                          secret::reveal)
+                      .scope("api")
+                      .build();
+              clients.register(
+                  ServiceOptions.builder("platform", boot.config().get(PLATFORM_URL))
+                      .auth(Auth.clientCredentials(cc))
+                      .build());
+              return clients;
+            })) {
       app.services().get("platform").get("/api/me").send();
       assertThat(seen.get(0)).containsEntry("path", "/oauth/token");
       assertThat(seen.get(0).get("body")).contains("client_secret=env-secret").contains("scope=api");
@@ -190,65 +213,19 @@ class HttpClientModuleTest {
   }
 
   @Test
-  void eachAuthStrategyReadsItsCredentialsFromItsSection() throws IOException {
-    Consumer<ServiceClients.Builder> customise =
-        b ->
-            b.client("b", HttpClientOptions.defaults().withAuth(ClientAuth.bearer()))
-                .client("u", HttpClientOptions.defaults().withAuth(ClientAuth.basic()))
-                .client("h", HttpClientOptions.defaults().withAuth(ClientAuth.header("X-Api-Key")));
-    String yaml =
-        """
-        http-clients:
-          instances:
-            b: { base-url: %1$s, auth: { token: t-1 } }
-            u: { base-url: %1$s, auth: { username: ann } }
-            h: { base-url: %1$s }
-        """
-            .formatted(base());
-    try (var app =
-        start(yaml, Map.of("HTTP_CLIENTS_INSTANCES_U_AUTH_PASSWORD", "pw", "HTTP_CLIENTS_INSTANCES_H_AUTH_VALUE", "k-1"), customise)) {
+  void eachAuthStrategyWorksWhenRegisteredProgrammatically() throws IOException {
+    try (var app = start("", Map.of())) {
       ServiceClients clients = app.services();
+      clients.register(ServiceOptions.builder("b", URI.create(base())).auth(Auth.bearer(() -> "t-1")).build());
+      clients.register(ServiceOptions.builder("u", URI.create(base())).auth(Auth.basic("ann", () -> "pw")).build());
+      clients.register(
+          ServiceOptions.builder("h", URI.create(base())).auth(Auth.header("X-Api-Key", () -> "k-1")).build());
       clients.get("b").get("/1").send();
       clients.get("u").get("/2").send();
+      clients.get("h").get("/3").send();
       assertThat(seen.get(0)).containsEntry("authorization", "Bearer t-1");
       assertThat(seen.get(1).get("authorization")).startsWith("Basic ");
-    }
-    // a strategy's credential missing fails start-up naming the key
-    StartupException e = failure(yaml, Map.of("HTTP_CLIENTS_INSTANCES_U_AUTH_PASSWORD", "pw"), customise);
-    assertThat(e.getMessage()).contains("http-clients.instances.h.auth.value");
-  }
-
-  @Test
-  void optionDefaultsAndRanges() throws IOException {
-    HttpClientOptions d = HttpClientOptions.defaults();
-    assertThat(d)
-        .isEqualTo(
-            new HttpClientOptions(
-                Duration.ofSeconds(5), Duration.ofSeconds(30), 10L * 1024 * 1024, RetryPolicy.defaults(), ClientAuth.none()));
-    assertThat(d.withMaxResponseBytes(1).maxResponseBytes()).isEqualTo(1);
-    assertThat(d.withMaxResponseBytes(1L << 30).maxResponseBytes()).isEqualTo(1L << 30);
-    assertThat(d.withConnectTimeout(Duration.ofHours(1)).connectTimeout()).isEqualTo(Duration.ofHours(1));
-    assertThatIllegalArgumentException().isThrownBy(() -> d.withMaxResponseBytes(0)).withMessageContaining("maxResponseBytes");
-    assertThatIllegalArgumentException()
-        .isThrownBy(() -> d.withMaxResponseBytes((1L << 30) + 1))
-        .withMessageContaining("maxResponseBytes");
-    assertThatIllegalArgumentException().isThrownBy(() -> d.withConnectTimeout(Duration.ZERO)).withMessageContaining("connectTimeout");
-    assertThatIllegalArgumentException()
-        .isThrownBy(() -> d.withRequestTimeout(Duration.ofHours(1).plusNanos(1)))
-        .withMessageContaining("requestTimeout");
-    assertThatIllegalArgumentException().isThrownBy(() -> ClientAuth.header("Bad Header")).withMessageContaining("header name");
-    assertThatIllegalArgumentException().isThrownBy(() -> ClientAuth.clientCredentials().withScope(" "));
-    App fw = App.create("test", AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
-    ServiceClients.declare(fw);
-    try (var ignored =
-        fw.start(
-            boot -> {
-              assertThatIllegalArgumentException()
-                  .isThrownBy(() -> ServiceClients.builder(boot).client("a", d).client("a", d))
-                  .withMessageContaining("already");
-              return ServiceClients.builder(boot).build();
-            })) {
-      // verified
+      assertThat(seen.get(2)).containsEntry("apiKey", "k-1");
     }
   }
 
@@ -265,9 +242,13 @@ class HttpClientModuleTest {
           exchange.sendResponseHeaders(204, -1);
           exchange.close();
         });
-    Consumer<ServiceClients.Builder> customise =
-        b -> b.client("s", HttpClientOptions.defaults().withRequestTimeout(Duration.ofMillis(200)).withRetry(RetryPolicy.none()));
-    try (var app = start("http-clients:\n  instances:\n    s: { base-url: " + base() + " }\n", Map.of(), customise)) {
+    try (var app = start("", Map.of())) {
+      app.services()
+          .register(
+              ServiceOptions.builder("s", URI.create(base()))
+                  .requestTimeout(Duration.ofMillis(200))
+                  .retry(RetryPolicy.none())
+                  .build());
       long t0 = System.nanoTime();
       Throwable t = catchThrowable(() -> app.services().get("s").get("/slow").send());
       assertThat(t).isNotNull();
@@ -277,7 +258,7 @@ class HttpClientModuleTest {
 
   @Test
   void theRetryPolicyFromCodeDecidesTheAttempts() throws IOException {
-    java.util.concurrent.atomic.AtomicInteger hits = new java.util.concurrent.atomic.AtomicInteger();
+    AtomicInteger hits = new AtomicInteger();
     server.createContext(
         "/busy",
         exchange -> {
@@ -285,89 +266,23 @@ class HttpClientModuleTest {
           exchange.sendResponseHeaders(503, -1);
           exchange.close();
         });
-    Consumer<ServiceClients.Builder> customise =
-        b ->
-            b.client("once", HttpClientOptions.defaults().withRetry(RetryPolicy.none()))
-                .client(
-                    "twice",
-                    HttpClientOptions.defaults()
-                        .withRetry(RetryPolicy.defaults().withMaxAttempts(2).withBackoff(Duration.ofMillis(1), Duration.ofMillis(2))));
-    try (var app =
-        start(
-            "http-clients:\n  instances:\n    once: { base-url: " + base() + " }\n    twice: { base-url: " + base() + " }\n",
-            Map.of(),
-            customise)) {
-      assertThat(app.services().get("once").get("/busy").send().status()).isEqualTo(503);
+    try (var app = start("", Map.of())) {
+      ServiceClients clients = app.services();
+      clients.register(ServiceOptions.builder("once", URI.create(base())).retry(RetryPolicy.none()).build());
+      clients.register(
+          ServiceOptions.builder("twice", URI.create(base()))
+              .retry(RetryPolicy.defaults().withMaxAttempts(2).withBackoff(Duration.ofMillis(1), Duration.ofMillis(2)))
+              .build());
+      assertThat(clients.get("once").get("/busy").send().status()).isEqualTo(503);
       assertThat(hits).hasValue(1);
       hits.set(0);
-      assertThat(app.services().get("twice").get("/busy").send().status()).isEqualTo(503);
+      assertThat(clients.get("twice").get("/busy").send().status()).isEqualTo(503);
       assertThat(hits).hasValue(2);
     }
   }
 
-  static final Setting<Duration> TIMEOUT = Setting.duration("demo.billing-timeout").withDefault(Duration.ofSeconds(30));
-
   @Test
-  void optionsMayComeFromAnApplicationSetting() throws IOException {
-    java.util.concurrent.atomic.AtomicReference<Duration> used = new java.util.concurrent.atomic.AtomicReference<>();
-    Files.writeString(dir.resolve("application.yaml"), "http-clients:\n  instances:\n    billing: { base-url: " + base() + " }\n");
-    App fw =
-        App.create(
-            "test",
-            AppOptions.builder().configDirectory(dir).environment(Map.of("DEMO_BILLING_TIMEOUT", "7s")).build());
-    ServiceClients.declare(fw);
-    fw.module("demo").declare(TIMEOUT);
-    try (var app =
-        fw.start(
-            boot ->
-                ServiceClients.builder(boot)
-                    .client(
-                        "billing",
-                        config -> {
-                          used.set(config.get(TIMEOUT));
-                          return HttpClientOptions.defaults().withRequestTimeout(config.get(TIMEOUT));
-                        })
-                    .build())) {
-      assertThat(app.services().get("billing")).isNotNull();
-      assertThat(used.get()).isEqualTo(Duration.ofSeconds(7));
-    }
-  }
-
-  @Test
-  void unknownKeysUnnamedClientsAndBadValuesFailStartUp() {
-    Consumer<ServiceClients.Builder> one = b -> b.client("x", HttpClientOptions.defaults());
-    // a key no strategy reads
-    assertThat(failure("http-clients:\n  instances:\n    x: { base-url: " + base() + ", timeout: 5s }\n", Map.of(), one).getMessage())
-        .contains("http-clients.instances.x.timeout");
-    // credentials for a strategy the code does not use
-    assertThat(failure("http-clients:\n  instances:\n    x: { base-url: " + base() + ", auth: { token: t } }\n", Map.of(), one).getMessage())
-        .contains("http-clients.instances.x.auth.token");
-    // a section with no client of that name in code
-    assertThat(
-            failure(
-                    "http-clients:\n  instances:\n    x: { base-url: " + base() + " }\n    legacy: { base-url: " + base() + " }\n",
-                    Map.of(),
-                    one)
-                .getMessage())
-        .contains("no client named 'legacy' in code");
-    // a client named in code with no section: its base URL is missing
-    assertThat(failure("", Map.of(), one).getMessage()).contains("http-clients.instances.x.base-url");
-    // a bad base URL, and a token URL over plain http to a non-loopback host
-    assertThat(failure("http-clients:\n  instances:\n    x: { base-url: ftp://x }\n", Map.of(), one).getMessage())
-        .contains("client 'x'");
-    Consumer<ServiceClients.Builder> cc =
-        b -> b.client("x", HttpClientOptions.defaults().withAuth(ClientAuth.clientCredentials()));
-    assertThat(
-            failure(
-                    "http-clients:\n  instances:\n    x: { base-url: " + base() + ", auth: { token-url: http://login.example.com/t, client-id: c, client-secret: s } }\n",
-                    Map.of(),
-                    cc)
-                .getMessage())
-        .contains("client 'x'");
-  }
-
-  @Test
-  void theEngineSettingsAreConfigurationWithTheDefaultsOfBefore() throws IOException {
+  void theEngineSettingsAreConfigurationWithTheirDefaults() throws IOException {
     try (var app = start("", Map.of())) {
       assertThat(settingValue(app.config(), "http-client.event-loops")).isEqualTo("2");
       assertThat(settingValue(app.config(), "http-client.max-connections-per-host")).isEqualTo("50");
@@ -402,7 +317,7 @@ class HttpClientModuleTest {
   @Test
   void anEngineSettingOutOfRangeFailsStartUpNamingTheKeyAndWhereItCameFrom() {
     for (String bad : new String[] {"0", "65", "-1"}) {
-      StartupException e = failure("", Map.of("HTTP_CLIENT_EVENT_LOOPS", bad), b -> {});
+      StartupException e = failure("", Map.of("HTTP_CLIENT_EVENT_LOOPS", bad));
       assertThat(e.problems()).singleElement().satisfies(p -> {
         assertThat(p.key()).isEqualTo("http-client.event-loops");
         assertThat(p.source()).isEqualTo("environment variable HTTP_CLIENT_EVENT_LOOPS");
@@ -410,29 +325,26 @@ class HttpClientModuleTest {
       });
     }
     for (String bad : new String[] {"0", "1001"}) {
-      StartupException e = failure("http-client:\n  max-connections-per-host: " + bad + "\n", Map.of(), b -> {});
+      StartupException e = failure("http-client:\n  max-connections-per-host: " + bad + "\n", Map.of());
       assertThat(e.problems()).singleElement().satisfies(p -> {
         assertThat(p.key()).isEqualTo("http-client.max-connections-per-host");
         assertThat(p.message()).contains("1 to 1000").contains(bad);
       });
     }
     // both wrong: both reported
-    assertThat(
-            failure("http-client: { event-loops: 0, max-connections-per-host: 0 }\n", Map.of(), b -> {})
-                .problems())
+    assertThat(failure("http-client: { event-loops: 0, max-connections-per-host: 0 }\n", Map.of()).problems())
         .hasSize(2);
   }
 
   @Test
-  void aMisspeltHttpClientKeyStillFailsAndTheSettingsAreNoLongerRemovedKeys() {
-    StartupException e = failure("http-client:\n  event-loop: 3\n", Map.of(), b -> {});
+  void aMisspeltHttpClientKeyFailsAsUnknownUnderClaimedComponent() {
+    StartupException e = failure("http-client:\n  event-loop: 3\n", Map.of());
     assertThat(e.problems()).extracting(Problem::key).containsExactly("http-client.event-loop");
-    assertThat(e.getMessage()).doesNotContain("moved to code");
+    assertThat(e.getMessage()).doesNotContain("moved to code").contains("unknown key");
   }
 
   @Test
-  void theRemovedClientKeysFailStartUpNamingTheCode() {
-    Consumer<ServiceClients.Builder> one = b -> b.client("x", HttpClientOptions.defaults());
+  void httpClientsSectionInYamlFailsStartUpAsRemoved() {
     StartupException e =
         failure(
             """
@@ -441,35 +353,29 @@ class HttpClientModuleTest {
               instances:
                 x:
                   base-url: %s
-                  driver: http
-                  connect-timeout: 1s
                   request-timeout: 5s
-                  max-response-bytes: 100
-                  retry: { max-attempts: 2 }
-                  auth: { type: bearer, method: post, scope: s, audience: a, name: X-K }
+                  auth: { token: t }
             """
                 .formatted(base()),
-            Map.of(),
-            one);
+            Map.of());
     assertThat(e.problems())
         .extracting(Problem::key)
         .containsExactlyInAnyOrder(
             "http-clients.default",
-            "http-clients.instances.x.driver",
-            "http-clients.instances.x.connect-timeout",
+            "http-clients.instances.x.base-url",
             "http-clients.instances.x.request-timeout",
-            "http-clients.instances.x.max-response-bytes",
-            "http-clients.instances.x.retry.max-attempts",
-            "http-clients.instances.x.auth.type",
-            "http-clients.instances.x.auth.method",
-            "http-clients.instances.x.auth.scope",
-            "http-clients.instances.x.auth.audience",
-            "http-clients.instances.x.auth.name");
-    assertThat(e.getMessage()).contains("HttpClientOptions.withRetry(RetryPolicy)").contains("HttpClientOptions.withAuth(ClientAuth)");
+            "http-clients.instances.x.auth.token");
+    assertThat(e.problems())
+        .allSatisfy(
+            p ->
+                assertThat(p.message())
+                    .startsWith("moved to code: ")
+                    .contains("ServiceClients.register(ServiceOptions)")
+                    .contains("/framework/core/config/#migrating-older-configuration"));
   }
 
   @Test
-  void clientsBuiltInCodeCanBeRegisteredAndAreMeasuredToo() throws IOException {
+  void clientsBuiltInCodeCanBeRegisteredAndAreMeasured() throws IOException {
     try (var app = start("", Map.of())) {
       ServiceClients clients = app.services();
       ServiceClient own =
@@ -512,29 +418,30 @@ class HttpClientModuleTest {
   }
 
   @Test
-  void aRegisteredClientCanBeRemovedWithItsMetrics() throws IOException {
-    Consumer<ServiceClients.Builder> customise = b -> b.client("fixed", HttpClientOptions.defaults());
-    try (var app = start("http-clients:\n  instances:\n    fixed: { base-url: " + base() + " }\n", Map.of(), customise)) {
+  void anyRegisteredClientCanBeRemovedWithItsMetrics() throws IOException {
+    try (var app = start("", Map.of())) {
       ServiceClients clients = app.services();
-      clients.get("fixed").get("/x").send();
+      ServiceClient billing = clients.register(opts("billing", base()));
+      billing.get("/x").send();
       ServiceClient route = clients.register(opts("route-v1", base()));
       route.get("/x").send();
-      assertThat(measuredServices(app)).containsExactly("fixed", "route-v1");
+      assertThat(measuredServices(app)).containsExactly("billing", "route-v1");
 
       assertThat(clients.unregister("route-v1")).isTrue();
       assertThat(clients.unregister("route-v1")).isFalse();
-      assertThat(clients.names()).containsExactly("fixed");
+      assertThat(clients.names()).containsExactly("billing");
       assertThatIllegalArgumentException().isThrownBy(() -> clients.get("route-v1"));
-      assertThat(measuredServices(app)).containsExactly("fixed");
+      assertThat(measuredServices(app)).containsExactly("billing");
       // a held reference still works, is no longer measured, and leaves no series behind
       assertThat(route.get("/x").send().status()).isEqualTo(200);
-      assertThat(measuredServices(app)).containsExactly("fixed");
+      assertThat(measuredServices(app)).containsExactly("billing");
       // the name is free again
       clients.register(opts("route-v1", base())).get("/x").send();
-      assertThat(measuredServices(app)).containsExactly("fixed", "route-v1");
-      // configured clients are not removable or replaceable
-      assertThatIllegalArgumentException().isThrownBy(() -> clients.unregister("fixed"));
-      assertThatIllegalArgumentException().isThrownBy(() -> clients.replace(opts("fixed", base())));
+      assertThat(measuredServices(app)).containsExactly("billing", "route-v1");
+      // every client is registered the same way, so any client can be replaced or removed
+      ServiceClient replaced = clients.replace(opts("billing", base()));
+      assertThat(replaced).isNotSameAs(billing);
+      assertThat(clients.unregister("billing")).isTrue();
     }
   }
 
@@ -634,9 +541,8 @@ class HttpClientModuleTest {
   @Test
   void theEngineIsClosedAtShutdown() throws IOException {
     ServiceClient client;
-    Consumer<ServiceClients.Builder> customise = b -> b.client("a", HttpClientOptions.defaults());
-    try (var app = start("http-clients:\n  instances:\n    a: { base-url: " + base() + " }\n", Map.of(), customise)) {
-      client = app.services().get("a");
+    try (var app = start("", Map.of())) {
+      client = app.services().register(opts("a", base()));
       assertThat(client.get("/x").send().status()).isEqualTo(200);
     }
     Throwable t = catchThrowable(() -> client.get("/x").send());

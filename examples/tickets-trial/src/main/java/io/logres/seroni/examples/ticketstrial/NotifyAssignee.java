@@ -1,5 +1,6 @@
 package io.logres.seroni.examples.ticketstrial;
 
+import io.logres.seroni.config.Setting;
 import io.logres.seroni.context.Context;
 import io.logres.seroni.flowcatalyst.DispatchDelivery;
 import io.logres.seroni.flowcatalyst.DispatchHandler;
@@ -10,6 +11,7 @@ import io.logres.seroni.httpclient.module.ServiceClients;
 import io.logres.seroni.secrets.SecretRef;
 import io.logres.seroni.secrets.SecretResolver;
 import io.logres.seroni.secrets.SecretResult;
+import java.net.URI;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import org.slf4j.Logger;
@@ -44,8 +46,14 @@ public final class NotifyAssignee implements DispatchHandler {
   /** The reference of a client's key for the notification service (the {@code env} store). */
   static final SecretRef KEY = SecretRef.parse("notify-key");
 
-  /** The named HTTP client; its base URL is {@code http-clients.instances.notifier.base-url}. */
+  /** The named HTTP client; its base URL comes from {@link #BASE_URL}. */
   public static final String CLIENT = "notifier";
+
+  /** {@code tickets.notifier.base-url}: base URL of the notification service. */
+  public static final Setting<URI> BASE_URL =
+      Setting.uri("tickets.notifier.base-url")
+          .asRequired()
+          .describedAs("Base URL of the notification service.");
 
   private final ServiceClients clients;
   private final SecretResolver secrets;

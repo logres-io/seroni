@@ -60,9 +60,10 @@ impl HttpClients {
                 let state = health_client.circuit_breaker().state();
                 async move {
                     match state {
-                        CircuitState::Closed | CircuitState::HalfOpen => CheckResult::Up,
-                        CircuitState::Open => {
-                            CheckResult::Down("circuit breaker is open".to_owned())
+                        CircuitState::Closed => CheckResult::Up,
+                        CircuitState::Open => CheckResult::Down("circuit open".to_owned()),
+                        CircuitState::HalfOpen => {
+                            CheckResult::Down("circuit half-open".to_owned())
                         }
                     }
                 }
@@ -88,15 +89,31 @@ impl HttpClients {
             .unwrap_or_else(|e| e.into_inner())
             .remove(name)
             .is_some();
-        if removed
-            && let Ok(g) = self.metrics.gauge(
-                "fw_httpclient_circuit_state",
-                "Circuit breaker state (0=CLOSED, 1=OPEN, 2=HALF_OPEN).",
+        if removed {
+            if let Ok(g) = self.metrics.gauge(
+                "fw_http_client_circuit_state",
+                "Circuit breaker state by service: 0 closed, 1 open, 2 half-open.",
                 &["service"],
-            )
-        {
-            let _res = g.remove_series("service", name);
-            drop(_res);
+            ) {
+                let _res = g.remove_series("service", name);
+                drop(_res);
+            }
+            if let Ok(c) = self.metrics.counter(
+                "fw_http_client_circuit_opened_total",
+                "Transitions of a service's circuit breaker to open.",
+                &["service"],
+            ) {
+                let _res = c.remove_series("service", name);
+                drop(_res);
+            }
+            if let Ok(c) = self.metrics.counter(
+                "fw_http_client_circuit_rejected_total",
+                "Attempts refused by a service's circuit breaker.",
+                &["service"],
+            ) {
+                let _res = c.remove_series("service", name);
+                drop(_res);
+            }
         }
         removed
     }
@@ -130,30 +147,29 @@ impl CircuitObserver for MetricsObserver {
             CircuitState::HalfOpen => 2.0,
         };
         if let Ok(g) = self.metrics.gauge(
-            "fw_httpclient_circuit_state",
-            "Circuit breaker state (0=CLOSED, 1=OPEN, 2=HALF_OPEN).",
+            "fw_http_client_circuit_state",
+            "Circuit breaker state by service: 0 closed, 1 open, 2 half-open.",
             &["service"],
         ) && let Ok(series) = g.labels(&[change.service.as_str()])
         {
             series.set(val);
         }
-        if let Ok(c) = self.metrics.counter(
-            "fw_httpclient_circuit_transitions_total",
-            "Circuit breaker state transitions.",
-            &["service", "from", "to"],
-        ) && let Ok(series) = c.labels(&[
-            change.service.as_str(),
-            change.from.as_str(),
-            change.to.as_str(),
-        ]) {
+        if change.to == CircuitState::Open
+            && let Ok(c) = self.metrics.counter(
+                "fw_http_client_circuit_opened_total",
+                "Transitions of a service's circuit breaker to open.",
+                &["service"],
+            )
+            && let Ok(series) = c.labels(&[change.service.as_str()])
+        {
             series.inc();
         }
     }
 
     fn on_refused(&self, service: &str) {
         if let Ok(c) = self.metrics.counter(
-            "fw_httpclient_circuit_refused_total",
-            "Outbound HTTP requests refused by an open circuit breaker.",
+            "fw_http_client_circuit_rejected_total",
+            "Attempts refused by a service's circuit breaker.",
             &["service"],
         ) && let Ok(series) = c.labels(&[service])
         {

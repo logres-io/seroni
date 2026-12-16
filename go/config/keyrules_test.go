@@ -78,9 +78,9 @@ func TestRemovedKeysInFiles(t *testing.T) {
 	t.Parallel()
 	got := loadRules(t, rules(), nil, "locks:\n  default: main\n  instances:\n    main: { driver: database }\ndatabase:\n  instances:\n    m: { driver: x, url: u }\n")
 	want := []string{
-		"module 'locks': key 'locks.default' (from FILE): moved to code: locks.DefaultStore(name) (see the guide page migrating-config-to-code)",
-		"module 'locks': key 'locks.instances.main.driver' (from FILE): moved to code: locks.Build(ctx, b, d, locks.WithStore(name, locks.Memory() | dblock.Store(dbs) | redislock.Store(clients))) (see the guide page migrating-config-to-code)",
-		"module 'database': key 'database.instances.m.driver' (from FILE): moved to code: nothing: PostgreSQL is the only database driver (see the guide page migrating-config-to-code)",
+		"module 'locks': key 'locks.default' (from FILE): moved to code: locks.DefaultStore(name) (see /framework/core/config/#migrating-older-configuration)",
+		"module 'locks': key 'locks.instances.main.driver' (from FILE): moved to code: locks.Build(ctx, b, d, locks.WithStore(name, locks.Memory() | dblock.Store(dbs) | redislock.Store(clients))) (see /framework/core/config/#migrating-older-configuration)",
+		"module 'database': key 'database.instances.m.driver' (from FILE): moved to code: nothing: PostgreSQL is the only database driver (see /framework/core/config/#migrating-older-configuration)",
 	}
 	if !equalStrings(got, want) {
 		t.Errorf("got\n%q\nwant\n%q", got, want)
@@ -95,8 +95,8 @@ func TestRemovedKeysInTheEnvironment(t *testing.T) {
 		"REDIS_INSTANCES_UNKNOWN_DRIVER": "redis", // no such instance in the files: never scanned for
 	}, "redis:\n  instances:\n    cache: { url: u }\n")
 	want := []string{
-		"module 'redis': key 'redis.instances.cache.driver' (from environment variable REDIS_INSTANCES_CACHE_DRIVER): moved to code: nothing: one Redis driver (see the guide page migrating-config-to-code)",
-		"module 'locks': key 'locks.default' (from environment variable LOCKS_DEFAULT): moved to code: locks.DefaultStore(name) (see the guide page migrating-config-to-code)",
+		"module 'redis': key 'redis.instances.cache.driver' (from environment variable REDIS_INSTANCES_CACHE_DRIVER): moved to code: nothing: one Redis driver (see /framework/core/config/#migrating-older-configuration)",
+		"module 'locks': key 'locks.default' (from environment variable LOCKS_DEFAULT): moved to code: locks.DefaultStore(name) (see /framework/core/config/#migrating-older-configuration)",
 	}
 	if !equalStrings(got, want) {
 		t.Errorf("got\n%q\nwant\n%q", got, want)

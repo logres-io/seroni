@@ -24,8 +24,8 @@ Full page: <https://docs.logres.io/framework/core/client-lifecycle/>.
 1. The module needs the long-run module, the use-case runner and, with the platform, the
    FlowCatalyst module with its receivers and `flowcatalyst.subscription-target-base-url` set.
 2. Complete examples are in the framework's tests: `go/clientlifecycle/harness_test.go`, Java
-   `seroni-data/src/test/java/io/flowcatalyst/framework/clientlifecycle/Rig.java`, Rust
-   `rust/crates/fw-client-lifecycle/tests/`.
+   `seroni-data/src/test/java/io/logres/seroni/clientlifecycle/Rig.java`, Rust
+   `rust/crates/seroni-client-lifecycle/tests/`.
 
 ## The parts
 

@@ -34,7 +34,7 @@ func (s *syncBuf) String() string {
 	return s.b.String()
 }
 
-func startLogged(t *testing.T, yaml string, opts ...module.BuildOption) (result, *syncBuf, error) {
+func startLogged(t *testing.T, yaml string) (result, *syncBuf, error) {
 	t.Helper()
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "application.yaml"), []byte(yaml), 0o600); err != nil {
@@ -48,7 +48,7 @@ func startLogged(t *testing.T, yaml string, opts ...module.BuildOption) (result,
 	var res result
 	run, err := app.Start(t.Context(), func(ctx context.Context, b *fw.Boot) (fw.Serve, error) {
 		var err error
-		res.clients, err = module.Build(ctx, b, d, opts...)
+		res.clients, err = module.Build(ctx, b, d)
 		res.reg = b.Metrics()
 		return nil, err
 	})
@@ -78,22 +78,21 @@ func hasHealth(t *testing.T, r result, name string) (fw.HealthResult, bool) {
 	return r.run.Health(t.Context()).Result(name)
 }
 
-func TestAConfiguredClientHasTheCircuitBreakerOnWithItsMetricsHealthAndLogs(t *testing.T) {
+func TestARegisteredClientHasTheCircuitBreakerOnWithItsMetricsHealthAndLogs(t *testing.T) {
 	srv := failingServer(t)
+	u := mustURL(t, srv.URL)
 	noRetry := httpclient.NoRetry()
 	p := httpclient.DefaultCircuitBreaker()
 	p.MinimumAttempts, p.WindowSize = 2, 2
-	r, logs, err := startLogged(t, "http-clients:\n  instances:\n    billing:\n      base-url: "+srv.URL+"\n    plain:\n      base-url: "+srv.URL+"\n",
-		module.WithClient("billing", module.DefaultClientOptions().WithRetry(noRetry).WithCircuitBreaker(p)),
-		module.WithClient("plain", module.DefaultClientOptions().WithRetry(noRetry).WithCircuitBreaker(httpclient.NoCircuitBreaker())))
+	r, logs, err := startLogged(t, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	billing, err := r.clients.Get("billing")
+	billing, err := r.clients.Register("billing", u, httpclient.Retry(noRetry), httpclient.CircuitBreaker(p))
 	if err != nil {
 		t.Fatal(err)
 	}
-	plain, err := r.clients.Get("plain")
+	plain, err := r.clients.Register("plain", u, httpclient.Retry(noRetry), httpclient.CircuitBreaker(httpclient.NoCircuitBreaker()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,18 +179,11 @@ func TestAConfiguredClientHasTheCircuitBreakerOnWithItsMetricsHealthAndLogs(t *t
 	}
 }
 
-func TestTheBreakerIsOnByDefaultForConfiguredAndRegisteredClientsUnlessTheOptionsSayOtherwise(t *testing.T) {
+func TestTheBreakerIsOnByDefaultForRegisteredClientsUnlessTheOptionsSayOtherwise(t *testing.T) {
 	srv := failingServer(t)
-	r, _, err := startLogged(t, "http-clients:\n  instances:\n    billing:\n      base-url: "+srv.URL+"\n",
-		module.WithClient("billing", module.DefaultClientOptions()))
+	r, _, err := startLogged(t, "")
 	if err != nil {
 		t.Fatal(err)
-	}
-	if d := module.DefaultClientOptions(); d.CircuitBreaker.FailureRateThreshold != 50 || !d.CircuitBreaker.Enabled() {
-		t.Fatalf("default %+v", d.CircuitBreaker)
-	}
-	if c, err := r.clients.Get("billing"); err != nil || !c.Circuit().Enabled() {
-		t.Error("a configured client has no breaker")
 	}
 	u := mustURL(t, srv.URL)
 	reg, err := r.clients.Register("reg", u)
@@ -231,14 +223,18 @@ func TestTheBreakerIsOnByDefaultForConfiguredAndRegisteredClientsUnlessTheOption
 	}
 }
 
-func TestACircuitBreakerPolicyOutOfRangeIsAStartUpProblemNamingTheClient(t *testing.T) {
+func TestACircuitBreakerPolicyOutOfRangeIsRefusedOnRegister(t *testing.T) {
 	srv := failingServer(t)
+	r, _, err := startLogged(t, "")
+	if err != nil {
+		t.Fatal(err)
+	}
 	bad := httpclient.DefaultCircuitBreaker()
 	bad.HalfOpenProbes = 0
-	_, _, err := startLogged(t, "http-clients:\n  instances:\n    billing:\n      base-url: "+srv.URL+"\n",
-		module.WithClient("billing", module.DefaultClientOptions().WithCircuitBreaker(bad)))
-	mustContain(t, err, "billing", "halfOpenProbes")
-	if err := module.DefaultClientOptions().WithCircuitBreaker(httpclient.CircuitBreakerPolicy{}).Validate(); err == nil {
+	if _, err := r.clients.Register("billing", mustURL(t, srv.URL), httpclient.CircuitBreaker(bad)); err == nil || !strings.Contains(err.Error(), "halfOpenProbes") {
+		t.Fatalf("err = %v, want halfOpenProbes error", err)
+	}
+	if _, err := r.clients.Register("zero", mustURL(t, srv.URL), httpclient.CircuitBreaker(httpclient.CircuitBreakerPolicy{})); err == nil {
 		t.Error("the zero policy was accepted")
 	}
 }

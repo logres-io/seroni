@@ -7,7 +7,7 @@ use super::key::env_name;
 use super::raw::Leaf;
 use crate::problem::Problem;
 
-const GUIDE_HINT: &str = " (see the guide page migrating-config-to-code)";
+const GUIDE_HINT: &str = " (see /framework/core/config/#migrating-older-configuration)";
 
 /// A configuration key whose behaviour moved to code (config-and-code contract section 5).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -134,49 +134,10 @@ pub fn framework_removed_keys() -> Vec<RemovedKey> {
     }
     k("locks", "locks", locks);
 
-    let named =
-        "nothing: clients are named in code via HttpClientModule::builder().client(name, ...)";
-    k("http-clients.default", "http-client", named);
-    k("http-clients.instances.*.driver", "http-client", named);
-    k(
-        "http-clients.instances.*.connect-timeout",
-        "http-client",
-        "the client's options: HttpClientOptions::connect_timeout",
-    );
-    k(
-        "http-clients.instances.*.request-timeout",
-        "http-client",
-        "the client's options: HttpClientOptions::request_timeout",
-    );
-    k(
-        "http-clients.instances.*.max-response-bytes",
-        "http-client",
-        "the client's options: HttpClientOptions::max_response_bytes",
-    );
-    for s in [
-        "max-attempts",
-        "initial-backoff",
-        "max-backoff",
-        "max-retry-after",
-    ] {
-        k(
-            &format!("http-clients.instances.*.retry.{s}"),
-            "http-client",
-            "the client's options: HttpClientOptions::retry (RetryPolicy)",
-        );
-    }
-    k(
-        "http-clients.instances.*.retry",
-        "http-client",
-        "the client's options: HttpClientOptions::retry (RetryPolicy)",
-    );
-    for s in ["type", "method", "scope", "audience", "name"] {
-        k(
-            &format!("http-clients.instances.*.auth.{s}"),
-            "http-client",
-            "the client's options: HttpClientOptions::auth (ClientAuth)",
-        );
-    }
+    let http_clients = "HTTP clients are registered in code with HttpClients::register(...); deployment URLs and secrets come from the application's own declared settings";
+    k("http-clients.default", "http-client", http_clients);
+    k("http-clients.instances.*", "http-client", http_clients);
+    k("http-clients", "http-client", http_clients);
 
     let secrets = "Secrets::builder(boot).store(name, ...).build()";
     k(

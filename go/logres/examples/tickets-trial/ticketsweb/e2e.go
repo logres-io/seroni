@@ -143,7 +143,7 @@ func RunE2E(ctx context.Context, args []string, out io.Writer) error {
 		"FLOWCATALYST_CLIENT_SECRET":                fakeplatform.ClientSecret,
 		"FLOWCATALYST_SUBSCRIPTION_TARGET_BASE_URL": "http://127.0.0.1:" + args[0],
 		"FLOWCATALYST_RECEIVERS_SIGNING_SECRET":     e2eSecret,
-		"HTTP_CLIENTS_INSTANCES_NOTIFIER_BASE_URL":  notifier.BaseURL(),
+		"TICKETS_NOTIFIER_BASE_URL":                 notifier.BaseURL(),
 		"TICKETS_NOTIFY_ACME__NOTIFY_KEY":           e2eAcmeKey,
 		"TICKETS_NOTIFY_GLOBEX__NOTIFY_KEY":         e2eGlobexKey,
 	}

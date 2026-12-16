@@ -24,34 +24,25 @@ final class FrameworkKeys {
 
     // locks
     String stores =
-        "LocksModule.builder().store(name, LockStores.memory() | DatabaseLockStores.database(..) |"
-            + " RedisLockStores.redis(..))";
-    l.add(k("locks.default", "locks", "LocksModule.builder().defaultStore(name)"));
+        "Locks.builder().store(name, Locks.memory(boot) | DatabaseLockStores.store(..) |"
+            + " RedisLockStores.store(..))";
+    l.add(k("locks.default", "locks", "Locks.builder().defaultStore(name)"));
     for (String s : List.of("driver", "database", "connection", "prefix")) {
       l.add(k("locks.instances.*." + s, "locks", stores));
     }
     l.add(k("locks", "locks", stores));
 
     // http-client
-    String named = "nothing: clients are named in code, HttpClientModule.builder().client(name, options)";
-    l.add(k("http-clients.default", "http-client", named));
-    l.add(k("http-clients.instances.*.driver", "http-client", named));
-    l.add(k("http-clients.instances.*.connect-timeout", "http-client", "HttpClientOptions.withConnectTimeout(Duration)"));
-    l.add(k("http-clients.instances.*.request-timeout", "http-client", "HttpClientOptions.withRequestTimeout(Duration)"));
-    l.add(k("http-clients.instances.*.max-response-bytes", "http-client", "HttpClientOptions.withMaxResponseBytes(long)"));
-    for (String s : List.of("max-attempts", "initial-backoff", "max-backoff", "max-retry-after")) {
-      l.add(k("http-clients.instances.*.retry." + s, "http-client", "HttpClientOptions.withRetry(RetryPolicy)"));
-    }
-    l.add(k("http-clients.instances.*.retry", "http-client", "HttpClientOptions.withRetry(RetryPolicy)"));
-    for (String s : List.of("type", "method", "scope", "audience", "name")) {
-      l.add(k("http-clients.instances.*.auth." + s, "http-client", "HttpClientOptions.withAuth(ClientAuth)"));
-    }
+    String httpClients =
+        "ServiceClients.register(ServiceOptions) with app-declared settings for URL and credentials";
+    l.add(k("http-clients.default", "http-client", httpClients));
+    l.add(k("http-clients", "http-client", httpClients));
 
     // secrets
     String secretStores =
-        "SecretsModule.builder().store(name, SecretStores.env(prefix) | SecretStores.file(directory)),"
+        "SecretResolver.builder(boot).store(name, SecretStores.env(prefix) | SecretStores.file(directory)),"
             + " with a CachePolicy";
-    l.add(k("secrets.default", "secrets", "SecretsModule.builder().defaultStore(name)"));
+    l.add(k("secrets.default", "secrets", "SecretResolver.builder(boot).defaultStore(name)"));
     for (String s : List.of("driver", "directory", "prefix", "max-bytes", "cache-ttl", "cache-max")) {
       l.add(k("secrets.instances.*." + s, "secrets", secretStores));
     }

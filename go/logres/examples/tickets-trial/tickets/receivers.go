@@ -28,7 +28,7 @@ const (
 // GaugeInterval is how often the gauges are refreshed.
 const GaugeInterval = 30 * time.Second
 
-// NotifierClient is the named HTTP client; its base URL is http-clients.instances.notifier.base-url.
+// NotifierClient is the named HTTP client; its base URL is tickets.notifier.base-url.
 const NotifierClient = "notifier"
 
 // notifyKey is the reference of a client's key for the notification service (the env store).

@@ -84,7 +84,7 @@ class TicketsPlatformTest {
     env.put("FLOWCATALYST_CLIENT_SECRET", FakePlatform.CLIENT_SECRET);
     env.put("FLOWCATALYST_SUBSCRIPTION_TARGET_BASE_URL", "http://tickets.test");
     env.put("FLOWCATALYST_RECEIVERS_SIGNING_SECRET", Deliveries.SECRET);
-    env.put("HTTP_CLIENTS_INSTANCES_NOTIFIER_BASE_URL", notifier.baseUrl());
+    env.put("TICKETS_NOTIFIER_BASE_URL", notifier.baseUrl());
     env.put("TICKETS_NOTIFY_ACME__NOTIFY_KEY", ACME_KEY); // globex has none
     running =
         TicketsWeb.start(

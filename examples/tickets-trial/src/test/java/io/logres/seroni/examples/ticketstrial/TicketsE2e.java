@@ -85,7 +85,7 @@ public final class TicketsE2e {
     env.put("FLOWCATALYST_CLIENT_SECRET", FakePlatform.CLIENT_SECRET);
     env.put("FLOWCATALYST_SUBSCRIPTION_TARGET_BASE_URL", "http://127.0.0.1:" + appPort);
     env.put("FLOWCATALYST_RECEIVERS_SIGNING_SECRET", Deliveries.SECRET);
-    env.put("HTTP_CLIENTS_INSTANCES_NOTIFIER_BASE_URL", notifier.baseUrl());
+    env.put("TICKETS_NOTIFIER_BASE_URL", notifier.baseUrl());
     env.put("TICKETS_NOTIFY_ACME__NOTIFY_KEY", "key-acme-e2e-only");
     env.put("TICKETS_NOTIFY_GLOBEX__NOTIFY_KEY", "key-globex-e2e-only");
     // The clock moves in the suite: sessions must outlive the hours it skips, and a test run signs in

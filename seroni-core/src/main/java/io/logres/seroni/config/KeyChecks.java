@@ -15,7 +15,7 @@ import org.jspecify.annotations.Nullable;
 final class KeyChecks {
 
   private static final Pattern COMPONENT = Pattern.compile("[a-z][a-z0-9_-]*");
-  private static final String GUIDE = " (see the guide page migrating-config-to-code)";
+  private static final String GUIDE = " (see /framework/core/config/#migrating-older-configuration)";
 
   private KeyChecks() {}
 

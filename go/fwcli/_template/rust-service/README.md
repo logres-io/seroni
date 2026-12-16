@@ -57,7 +57,7 @@ environment variables with `FLOWCATALYST_ENABLED=true`, `FLOWCATALYST_BASE_URL`,
 `FLOWCATALYST_RECEIVERS_SIGNING_SECRET` and `FLOWCATALYST_SUBSCRIPTION_TARGET_BASE_URL` (the
 service's own address as the platform reaches it: the review timer is delivered to
 `{it}/fc/dispatch/sample-items-review`). Every deploy runs `sync`. What to ask for:
-[what the platform needs before the first sync](https://docs.logres.io/framework/flowcatalyst/module/#what-the-platform-needs-before-the-first-sync).
+[what the platform needs before the first sync](https://docs.logres.io/framework/logres/module/#what-the-platform-needs-before-the-first-sync).
 
 More on the docs site: [configuration](https://docs.logres.io/framework/core/config/),
 [sessions and login](https://docs.logres.io/framework/web/sessions-and-login/),

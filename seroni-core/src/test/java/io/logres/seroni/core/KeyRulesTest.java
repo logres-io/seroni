@@ -59,12 +59,32 @@ class KeyRulesTest {
 
   @Test
   void aRemovedKeyInAFileFailsStartUpNamingWhereItWent() throws IOException {
-    file("application.yaml", "locks:\n  default: main\nsecrets:\n  default: env\n");
+    file(
+        "application.yaml",
+        """
+        locks:
+          default: main
+        secrets:
+          default: env
+        http-clients:
+          instances:
+            billing:
+              base-url: https://billing.example.com
+        """);
     StartupException e = failure(createApp());
-    assertThat(e.problems()).extracting(Problem::key).containsExactlyInAnyOrder("locks.default", "secrets.default");
-    assertThat(e.problems()).allSatisfy(p -> assertThat(p.message()).startsWith("moved to code: "));
+    assertThat(e.problems())
+        .extracting(Problem::key)
+        .containsExactlyInAnyOrder("locks.default", "secrets.default", "http-clients.instances.billing.base-url");
+    assertThat(e.problems())
+        .allSatisfy(
+            p ->
+                assertThat(p.message())
+                    .startsWith("moved to code: ")
+                    .contains("/framework/core/config/#migrating-older-configuration"));
     assertThat(e.getMessage())
-        .contains("defaultStore(name)")
+        .contains("Locks.builder().defaultStore(name)")
+        .contains("SecretResolver.builder(boot).defaultStore(name)")
+        .contains("ServiceClients.register(ServiceOptions)")
         .contains("application.yaml");
   }
 
@@ -78,7 +98,7 @@ class KeyRulesTest {
     assertThat(e.getMessage())
         .contains("environment variable HTTP_CLIENTS_DEFAULT")
         .contains("environment variable LOCKS_DEFAULT")
-        .contains("client(name, options)");
+        .contains("ServiceClients.register(ServiceOptions)");
   }
 
   @Test
@@ -109,7 +129,9 @@ class KeyRulesTest {
 
   @Test
   void aOneSegmentPatternIsNotLookedUpInTheEnvironment() {
-    createApp(Map.of("LOCKS", "x", "SECRETS", "y", "RATE_LIMITS", "z")).startAction(b -> {}).close();
+    createApp(Map.of("LOCKS", "x", "SECRETS", "y", "RATE_LIMITS", "z", "HTTP_CLIENTS", "w"))
+        .startAction(b -> {})
+        .close();
   }
 
   @Test

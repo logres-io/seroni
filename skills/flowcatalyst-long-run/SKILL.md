@@ -20,8 +20,8 @@ Rust `seroni-longrun`). Full page: <https://docs.logres.io/framework/core/long-r
    receivers + `flowcatalyst.subscription-target-base-url`) or in standalone mode by the framework's
    PostgreSQL outbox worker (`go/outbox`, Java `OutboxWorker`, Rust `seroni_usecase::OutboxWorker`).
 3. A complete example (kind, step, use case, route, wiring) is in the framework's tests:
-   `go/longrun/harness_test.go`, Java `seroni-data/src/test/java/io/flowcatalyst/framework/longrun/Rig.java`,
-   Rust `rust/crates/fw-longrun/tests/`.
+   `go/longrun/harness_test.go`, Java `seroni-data/src/test/java/io/logres/seroni/longrun/Rig.java`,
+   Rust `rust/crates/seroni-longrun/tests/`.
 
 ## Is it a run
 

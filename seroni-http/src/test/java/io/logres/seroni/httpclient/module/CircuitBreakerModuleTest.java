@@ -27,7 +27,6 @@ import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.Consumer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -82,20 +81,11 @@ class CircuitBreakerModuleTest {
     return "http://127.0.0.1:" + server.getAddress().getPort();
   }
 
-  Running<Services> app(Consumer<ServiceClients.Builder> customise, String yaml) throws IOException {
+  Running<Services> app(String yaml) throws IOException {
     Files.writeString(dir.resolve("application.yaml"), yaml);
     App fw = App.create("test", AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
     ServiceClients.declare(fw);
-    return fw.start(
-        boot -> {
-          ServiceClients.Builder b = ServiceClients.builder(boot);
-          customise.accept(b);
-          return new Services(b.build(), boot.unavailability());
-        });
-  }
-
-  Running<Services> app(String yaml) throws IOException {
-    return app(b -> {}, yaml);
+    return fw.start(boot -> new Services(ServiceClients.build(boot), boot.unavailability()));
   }
 
   ServiceOptions registered(String name) {
@@ -120,18 +110,12 @@ class CircuitBreakerModuleTest {
   }
 
   @Test
-  void theBreakerIsOnByDefaultForConfiguredAndRegisteredClientsAndOptOutIsPossible() throws IOException {
-    try (var app =
-        app(
-            b ->
-                b.client("billing", HttpClientOptions.defaults())
-                    .client("legacy", HttpClientOptions.defaults().withCircuitBreaker(CircuitBreakerPolicy.none())),
-            "http-clients:\n  instances:\n    billing: { base-url: " + base() + " }\n    legacy: { base-url: " + base() + " }\n")) {
+  void theBreakerIsOnByDefaultForRegisteredClientsAndOptOutIsPossible() throws IOException {
+    try (var app = app("")) {
       ServiceClients clients = app.services().clients();
-      assertThat(clients.get("billing").circuit().enabled()).isTrue();
-      assertThat(clients.get("billing").options().circuitBreaker()).isEqualTo(CircuitBreakerPolicy.defaults());
-      assertThat(clients.get("legacy").circuit().enabled()).isFalse();
-      assertThat(clients.register(registered("route")).circuit().enabled()).as("registered: on unless said otherwise").isTrue();
+      ServiceClient route = clients.register(registered("route"));
+      assertThat(route.circuit().enabled()).as("registered: on unless said otherwise").isTrue();
+      assertThat(route.options().circuitBreaker()).isEqualTo(CircuitBreakerPolicy.defaults());
       assertThat(
               clients
                   .register(ServiceOptions.builder("off", URI.create(base())).circuitBreaker(CircuitBreakerPolicy.none()).build())
@@ -139,8 +123,8 @@ class CircuitBreakerModuleTest {
                   .enabled())
           .isFalse();
       // health checks only for clients with a breaker
-      assertThat(app.health().check().results()).containsKeys("http-client:billing", "http-client:route");
-      assertThat(app.health().check().results()).doesNotContainKeys("http-client:legacy", "http-client:off");
+      assertThat(app.health().check().results()).containsKey("http-client:route");
+      assertThat(app.health().check().results()).doesNotContainKey("http-client:off");
     }
   }
 

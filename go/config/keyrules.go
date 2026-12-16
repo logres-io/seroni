@@ -33,7 +33,7 @@ type KeyRules struct {
 	Claims  []ComponentClaim
 }
 
-const guideHint = " (see the guide page migrating-config-to-code)"
+const guideHint = " (see /framework/core/config/#migrating-older-configuration)"
 
 var (
 	removedSegment   = regexp.MustCompile(`^(\*|[a-z][a-z0-9_-]*)$`)
@@ -85,19 +85,10 @@ func FrameworkRemovedKeys() []RemovedKey {
 	}
 	k("locks", "locks", stores)
 
-	named := "nothing: clients are named in code, module.Build(ctx, b, d, module.WithClient(name, module.ClientOptions{...}))"
-	k("http-clients.default", "http-client", named)
-	k("http-clients.instances.*.driver", "http-client", named)
-	k("http-clients.instances.*.connect-timeout", "http-client", "the client's options: module.ClientOptions.ConnectTimeout")
-	k("http-clients.instances.*.request-timeout", "http-client", "the client's options: module.ClientOptions.RequestTimeout")
-	k("http-clients.instances.*.max-response-bytes", "http-client", "the client's options: module.ClientOptions.MaxResponseBytes")
-	for _, s := range []string{"max-attempts", "initial-backoff", "max-backoff", "max-retry-after"} {
-		k("http-clients.instances.*.retry."+s, "http-client", "the client's options: module.ClientOptions.Retry (httpclient.RetryPolicy)")
-	}
-	k("http-clients.instances.*.retry", "http-client", "the client's options: module.ClientOptions.Retry (httpclient.RetryPolicy)")
-	for _, s := range []string{"type", "method", "scope", "audience", "name"} {
-		k("http-clients.instances.*.auth."+s, "http-client", "the client's options: module.ClientAuth (Bearer, Basic, Header, ClientCredentials)")
-	}
+	httpClients := "HTTP clients are registered in code with clients.Register(name, baseURL, ...); deployment URLs and secrets come from the application's own declared settings"
+	k("http-clients.default", "http-client", httpClients)
+	k("http-clients.instances.*", "http-client", httpClients)
+	k("http-clients", "http-client", httpClients)
 
 	secretStores := "secrets.Build(ctx, b, d, secrets.WithStore(name, secrets.Env(prefix) | secrets.File(directory)))"
 	k("secrets.default", "secrets", "secrets.DefaultStore(name)")

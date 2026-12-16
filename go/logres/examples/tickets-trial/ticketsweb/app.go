@@ -9,12 +9,14 @@ package ticketsweb
 import (
 	"context"
 	"io/fs"
+	"net/url"
 	"time"
 
 	"seroni.logres.io/go/admin"
 	"seroni.logres.io/go/auth"
 	"seroni.logres.io/go/auth/authdb"
 	"seroni.logres.io/go/clientsettings"
+	"seroni.logres.io/go/config"
 	"seroni.logres.io/go/database"
 	"seroni.logres.io/go/event"
 	"seroni.logres.io/go/fw"
@@ -49,18 +51,22 @@ func DefaultTuning() Tuning {
 	return Tuning{CommentLimit: CommentLimit, GaugeInterval: tickets.GaugeInterval}
 }
 
+var notifierBaseURLSetting = config.URL("tickets.notifier.base-url",
+	"Base URL of the notification service.").Required()
+
 // Declared is what the application declared.
 type Declared struct {
-	db       *database.Declared
-	outbox   *usecase.Declared
-	settings *clientsettings.Declared
-	web      *httpfw.Declared
-	auth     *auth.Declared
-	adm      *admin.Declared
-	fc       *logres.Declared
-	locks    *locks.Declared
-	secrets  *secrets.Declared
-	clients  *module.Declared
+	db          *database.Declared
+	outbox      *usecase.Declared
+	settings    *clientsettings.Declared
+	web         *httpfw.Declared
+	auth        *auth.Declared
+	adm         *admin.Declared
+	fc          *logres.Declared
+	locks       *locks.Declared
+	secrets     *secrets.Declared
+	clients     *module.Declared
+	notifierURL config.Handle[url.URL]
 }
 
 // OpenAPI writes the document of everything declared, or every problem found; it needs no
@@ -96,6 +102,7 @@ func Declare(app *fw.App) Declared {
 	dblock.Declare(app)
 	d.secrets = secrets.Declare(app)
 	d.clients = module.Declare(app)
+	d.notifierURL = config.Declare(app.Module("tickets-notifier"), notifierBaseURLSetting)
 	return d
 }
 
@@ -176,8 +183,12 @@ func BuildWeb(d Declared, x Deps) fw.BuildFunc {
 		if err != nil {
 			return nil, err
 		}
-		clients, err := module.Build(ctx, b, d.clients, module.WithClient(tickets.NotifierClient, module.DefaultClientOptions()))
+		clients, err := module.Build(ctx, b, d.clients)
 		if err != nil {
+			return nil, err
+		}
+		notifierURL := d.notifierURL.Get(b)
+		if _, err := clients.Register(tickets.NotifierClient, &notifierURL); err != nil {
 			return nil, err
 		}
 		fc, err := logres.Build(ctx, b, d.fc, logres.WithDatabases(dbs), logres.WithLocks(all))

@@ -51,17 +51,19 @@ the same in every deployment.
 
 ## 2. How the code-defined things are given
 
-- **Builders that name instances.** `LocksModule.builder().store(name, LockStoreFactory)`,
-  `SecretsModule.builder().store(name, SecretStoreFactory)`,
-  `HttpClientModule.builder().client(name, HttpClientOptions)`; rate limiters are built with
-  `MemoryRateLimiter.create` / `RedisRateLimiter.create`. Names match `[a-z][a-z0-9-]*`; a name
-  given twice is `IllegalArgumentException`. With exactly one, it is the default; with several,
-  `defaultStore` must name one (otherwise `build()` throws). The registries (`Locks`,
-  `SecretResolver`, `ServiceClients`) keep their API.
+- **Builders and registries that name instances.** `Locks.builder().store(name, ...)` and
+  `SecretResolver.builder(boot).store(name, ...)` build lock and secret store registries; named
+  HTTP clients are registered programmatically on the client registry
+  (`ServiceClients.register(ServiceOptions)` in Java, `clients.Register` in Go, `clients.register`
+  in TypeScript and Rust); rate limiters are built with `MemoryRateLimiter.create` /
+  `RedisRateLimiter.create`. Names match `[a-z][a-z0-9-]*`; a name given twice is
+  `IllegalArgumentException` (or error). For stores, with exactly one it is the default; with
+  several, `defaultStore` must name one (otherwise `build()` throws). The registries (`Locks`,
+  `SecretResolver`, `ServiceClients`) keep their lookup API.
 - **Policy objects are records** with a `defaults()` factory and `withX(...)` copies whose compact
   constructor validates every value (`IllegalArgumentException` naming the field and the range):
-  `HttpClientOptions`, `RetryPolicy`, `ClientAuth`, `CachePolicy`, the store factories
-  (`LockStores`, `DatabaseLockStores`, `RedisLockStores`, `SecretStores`).
+  `ServiceOptions`, `RetryPolicy`, `CircuitBreakerPolicy`, `CachePolicy`, and the store factories
+  (`DatabaseLockStores`, `RedisLockStores`, `SecretStores`).
 - **Driver choice is the factory.** `LockStores.memory()`, `DatabaseLockStores.database()`,
   `RedisLockStores.redis(connection, prefix)`, `SecretStores.env(prefix)`, `SecretStores.file(dir)`.
 - **No container.** The module and lifecycle mechanism is unchanged (`AppBuilder`, modules,
@@ -205,29 +207,26 @@ The database and Redis instances a store uses are configuration (3.2, 3.3).
 A deployment-specific directory or prefix is an application setting read by the store factory
 (`SecretStoreFactory` receives the lookup, section 4).
 
-### 3.9 HTTP clients (code; each client's section holds its URL and credentials)
+### 3.9 HTTP clients (code; no `http-clients` configuration; engine settings remain configuration)
+
+*Amended 2026-12-16:* named HTTP clients are registered purely programmatically —
+`ServiceClients.register(ServiceOptions)` in Java, `clients.Register` in Go, `clients.register` in
+TypeScript and Rust — with deployment-specific base URLs and credentials coming from normal
+application-declared settings (section 4). The entire `http-clients` YAML section (`http-clients.*`,
+including `http-clients.default` and `http-clients.instances.*`) is removed and fails start-up as a
+removed key (section 8). In Java, `HttpClientOptions` and `ClientAuth` are removed; callers build
+`ServiceOptions` directly with `Auth`, `RetryPolicy` and `CircuitBreakerPolicy`.
 
 | Code | Notes |
 |---|---|
-| `HttpClientModule.builder().client(name, HttpClientOptions)` | the client exists because code names it; also `client(name, Function<Config, HttpClientOptions>)` |
-| `HttpClientOptions.defaults().withConnectTimeout`, `withRequestTimeout`, `withMaxResponseBytes` | 5 s, 30 s, 10 MiB; more than 0 and at most 1 h; 1 B to 1 GiB |
-| `HttpClientOptions.withRetry(RetryPolicy)` | `RetryPolicy.defaults().withMaxAttempts(...)`, ranges of the HTTP client contract |
-| `HttpClientOptions.withAuth(ClientAuth)` | `none()`, `bearer()`, `basic()`, `header(name)`, `clientCredentials().withScope(..).withAudience(..).withMethod(..)` |
+| `ServiceClients.register(ServiceOptions)` (Java) / `clients.Register` (Go) / `clients.register` (TS/Rust) | registers a named client with its base URL, timeouts, size limit, retry policy, `Auth` and circuit breaker; `replace`, `unregister` and `registerScoped` work on every registered client |
 
-Config, per client `<n>` named in code, in `http-clients.instances.<n>`: `base-url` (required) and
-the credentials its `ClientAuth` reads: `auth.token` (secret, `bearer`), `auth.username` and
-`auth.password` (secret, `basic`), `auth.value` (secret, `header`), `auth.token-url`,
-`auth.client-id` and `auth.client-secret` (secret, `clientCredentials`). A key the client's
-strategy does not read, a section for a client the code does not name and a stray key under
-`http-clients` fail start-up. A client's section must be in a file; the environment overrides
-single values (`HTTP_CLIENTS_INSTANCES_BILLING_BASE_URL`). The module claims `http-client`.
-
-The engine every named client shares is configuration (owner ruling, 2026-10-14, after the
-decision test of section 1): `http-client.event-loops` (default 2, 1 to 64, environment variable
-`HTTP_CLIENT_EVENT_LOOPS`) and `http-client.max-connections-per-host` (default 50, 1 to 1000,
-`HTTP_CLIENT_MAX_CONNECTIONS_PER_HOST`), declared by `HttpClientModule` as `EVENT_LOOPS` and
-`MAX_CONNECTIONS_PER_HOST`. A value out of range fails start-up naming the key and where it came
-from. They have no builder methods; the builder holds only the named clients.
+The singleton engine every named client shares remains configuration (owner ruling, 2026-10-14,
+after the decision test of section 1): `http-client.max-connections-per-host` (default 50, 1 to
+1000, environment variable `HTTP_CLIENT_MAX_CONNECTIONS_PER_HOST`) and, in Java,
+`http-client.event-loops` (default 2, 1 to 64, `HTTP_CLIENT_EVENT_LOOPS`), declared by
+`ServiceClients.declare(app)` as `EVENT_LOOPS` and `MAX_CONNECTIONS_PER_HOST` under the claimed
+`http-client` component. A value out of range fails start-up naming the key and where it came from.
 
 ### 3.10 Rate limiting, background loops, use cases
 
@@ -240,12 +239,12 @@ Background loops are code (`Background`, `LoopOptions`). Use cases, the outbox w
 An application that wants, for example, a different prefix for its secret store per deployment
 declares **its own** setting in its own component and reads it where the thing is built:
 
-- store factories (`LockStoreFactory`, `SecretStoreFactory`) receive the `Lookup` and can read
-  `Config`;
-- `HttpClientModule.builder().client(name, Function<Config, HttpClientOptions>)` resolves the
-  client's options once configuration is loaded;
-- a rate limiter or a background loop is built in a module's `boot`, where `app.config()` is
-  available.
+- store factories (`LockStoreFactory`, `SecretStoreFactory`) receive the `Boot` / lookup and can
+  read `Config`;
+- named HTTP clients are registered during boot (`ServiceClients.register` in Java,
+  `clients.Register` in Go, `clients.register` in TS/Rust), reading their base URL, credentials and
+  any deployment-specific options from application-declared settings on `config`;
+- a rate limiter or a background loop is built during boot, where `config` is available.
 
 The application's key must not be in a component the framework claims (section 5); choose your
 own component (`orders.*`). Service settings (section 3.1 to 3.6) need none of this: they are
@@ -264,18 +263,18 @@ configuration loading (core contract step 2), before any service is built, when 
   the files. The environment is still never scanned.
 
 The problem names the key, its source and where the thing is defined now:
-`locks.default (config/application.yaml): moved to code: LocksModule.builder().defaultStore(name) (see the guide page migrating-config-to-code)`.
+`locks.default (config/application.yaml): moved to code: Locks.builder().defaultStore(name) (see /framework/core/config/#migrating-older-configuration)`.
 One problem per offending key. A key that some module **declares** is never a removed key. The
 list is the framework's, applied whatever modules are listed, so a leftover key of a module the
 application no longer lists still fails.
 
-**Claimed components.** A module may claim a component in `register`
-(`AppBuilder.claimComponent(name)`): every key under it in a file must then be declared (by any
+**Claimed components.** A module may claim a component during declaration
+(`Declarer.claimComponent(name)`): every key under it in a file must then be declared (by any
 module) or is a removed key; any other key, a misspelt one included, fails start-up as unknown,
 listing the declared keys of that component. Two modules claiming one component fail start-up.
-The framework claims `app` (core), `http` (`JettyHttpModule`), `http-client` (`HttpClientModule`,
-which checks `http-clients` itself, section 3.9), `locks` (`LocksModule`), `secrets`
-(`SecretsModule`), `flowcatalyst` (`FlowCatalystModule`) and `auth` (`AuthModule`). `database`
+The framework claims `app` (core), `http` (`Http`), `http-client` (`ServiceClients`, for the
+singleton engine settings, section 3.9), `locks` (`Locks`), `secrets` (`SecretResolver`),
+`flowcatalyst` (`FlowCatalyst`) and `auth` (`Auth`). `database`
 and `redis` are not claimed: their instance sections are checked by `Instances.build` (unread keys
 fail as unknown). Environment variables are not checked for unknown keys (they cannot be listed
 without scanning).
@@ -298,11 +297,11 @@ From a configuration written before 2026-10-14:
 1. Delete the `locks`, `secrets` and `rate-limits` sections; name the stores in code
    (`LocksModule.builder()`, `SecretsModule.builder()`, section 3.7, 3.8) and drop
    `LocksRedisModule`.
-2. For each HTTP client, keep `base-url` and its credentials in its section, delete the other keys
-   (`driver`, timeouts, `max-response-bytes`, `retry.*`, `auth.type`, `auth.method`, `auth.scope`,
-   `auth.audience`, `auth.name`) and `http-clients.default`, and name the client in code with its
-   policy (section 3.9). `http-client.event-loops` and `.max-connections-per-host` stay
-   configuration, unchanged.
+2. Delete the `http-clients` section; declare normal application settings (e.g.
+   `<app>.<service>.base-url` and credentials) and register each client in code via
+   `ServiceClients.register(ServiceOptions)` (Java), `clients.Register` (Go) or `clients.register`
+   (TS/Rust) (section 3.9). `http-client.max-connections-per-host` and (Java)
+   `http-client.event-loops` stay configuration, unchanged.
 3. Delete `driver` from database and Redis instances.
 4. Everything else stays as it was.
 
@@ -322,12 +321,9 @@ Patterns; `*` is one segment (an instance or client name).
 | Pattern | Defined in code by |
 |---|---|
 | `database.instances.*.driver`, `redis.instances.*.driver` | nothing: one driver each |
-| `locks` (and `locks.default`, `locks.instances.*.driver`, `.database`, `.connection`, `.prefix`) | `LocksModule.builder()` with `LockStores`, `DatabaseLockStores`, `RedisLockStores` |
-| `secrets` (and `secrets.default`, `secrets.instances.*.driver`, `.directory`, `.prefix`, `.max-bytes`, `.cache-ttl`, `.cache-max`) | `SecretsModule.builder()` with `SecretStores`, `CachePolicy` |
-| `http-clients.default`, `http-clients.instances.*.driver` | nothing: clients are named in code |
-| `http-clients.instances.*.connect-timeout`, `.request-timeout`, `.max-response-bytes` | `HttpClientOptions` |
-| `http-clients.instances.*.retry` (and `retry.max-attempts`, `retry.initial-backoff`, `retry.max-backoff`, `retry.max-retry-after`) | `HttpClientOptions.withRetry(RetryPolicy)` |
-| `http-clients.instances.*.auth.type`, `.auth.method`, `.auth.scope`, `.auth.audience`, `.auth.name` | `HttpClientOptions.withAuth(ClientAuth)` |
+| `locks` (and `locks.default`, `locks.instances.*.driver`, `.database`, `.connection`, `.prefix`) | `Locks.builder()` with `Locks.memory(boot)`, `DatabaseLockStores.store(..)`, `RedisLockStores.store(..)` |
+| `secrets` (and `secrets.default`, `secrets.instances.*.driver`, `.directory`, `.prefix`, `.max-bytes`, `.cache-ttl`, `.cache-max`) | `SecretResolver.builder(boot)` with `SecretStores`, `CachePolicy` |
+| `http-clients` (and `http-clients.default`, `http-clients.instances.*`) | `ServiceClients.register(ServiceOptions)` (Java) / `clients.Register` (Go) / `clients.register` (TS/Rust) with app-declared settings for URL and credentials |
 | `rate-limits` (and `rate-limits.default`, `rate-limits.instances.*.driver`, `.limit`, `.period`, `.burst`, `.max-keys`, `.connection`, `.prefix`) | `MemoryRateLimiter.create`, `RedisRateLimiter.create` (MA item 10) |
 
 No key under `app`, `http`, `flowcatalyst`, `database.instances.*` (other than `driver`) or

@@ -110,7 +110,7 @@ public final class Locks {
   /**
    * The default store.
    *
-   * @return the store named by {@code LocksModule.Builder.defaultStore}, or the only one
+   * @return the store named by {@link Builder#defaultStore(String)}, or the only one
    * @throws IllegalStateException when no store is given
    */
   public LockStore defaultInstance() {

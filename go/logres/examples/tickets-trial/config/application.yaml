@@ -25,7 +25,6 @@ flowcatalyst:
 
 # The service that sends the notifications; each client's own key is resolved at the time
 # (TICKETS_NOTIFY_<CLIENT>__NOTIFY_KEY).
-http-clients:
-  instances:
-    notifier:
-      base-url: http://localhost:8099
+tickets:
+  notifier:
+    base-url: http://localhost:8099

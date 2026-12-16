@@ -52,7 +52,7 @@ func startPlatformSite(t *testing.T) *platformSite {
 			"FLOWCATALYST_CLIENT_SECRET":                    fakeplatform.ClientSecret,
 			"FLOWCATALYST_SUBSCRIPTION_TARGET_BASE_URL":     "http://tickets.test",
 			"FLOWCATALYST_RECEIVERS_SIGNING_SECRET":         signingSecret,
-			"HTTP_CLIENTS_INSTANCES_NOTIFIER_BASE_URL":      n.BaseURL(),
+			"TICKETS_NOTIFIER_BASE_URL":                     n.BaseURL(),
 			"TICKETS_NOTIFY_ACME__NOTIFY_KEY":               acmeKey, // globex has none
 			"FLOWCATALYST_RECEIVERS_COMPLETION_RETRY_DELAY": "0s",
 		},

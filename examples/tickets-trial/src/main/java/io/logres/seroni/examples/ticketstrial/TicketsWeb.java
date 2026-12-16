@@ -40,7 +40,7 @@ import io.logres.seroni.http.ratelimit.KeyResolvers;
 import io.logres.seroni.http.ratelimit.MemoryRateLimiter;
 import io.logres.seroni.http.ratelimit.RateLimit;
 import io.logres.seroni.http.ratelimit.RateLimitPolicy;
-import io.logres.seroni.httpclient.module.HttpClientOptions;
+import io.logres.seroni.httpclient.ServiceOptions;
 import io.logres.seroni.httpclient.module.ServiceClients;
 import io.logres.seroni.locks.LockGate;
 import io.logres.seroni.locks.Locks;
@@ -208,6 +208,7 @@ public final class TicketsWeb {
     // (TICKETS_NOTIFY_<CLIENT>__NOTIFY_KEY). The base URL of the service is configuration.
     SecretResolver.declare(app);
     ServiceClients.declare(app);
+    app.module("tickets-web").declare(NotifyAssignee.BASE_URL);
     http.info("tickets-trial", "1")
         .declare(
             TicketsApi.LIST,
@@ -283,10 +284,10 @@ public final class TicketsWeb {
     Locks locks = Locks.builder().store("main", DatabaseLockStores.store(db, boot)).build();
     SecretResolver secrets =
         SecretResolver.builder(boot).store("env", SecretStores.env("TICKETS_NOTIFY_")).build();
-    ServiceClients serviceClients =
-        ServiceClients.builder(boot)
-            .client(NotifyAssignee.CLIENT, HttpClientOptions.defaults())
-            .build();
+    ServiceClients serviceClients = ServiceClients.build(boot);
+    serviceClients.register(
+        ServiceOptions.builder(NotifyAssignee.CLIENT, boot.config().get(NotifyAssignee.BASE_URL))
+            .build());
     FlowCatalyst.Service fc =
         FlowCatalyst.builder(boot)
             .database(db)

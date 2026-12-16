@@ -1,25 +1,20 @@
 package io.logres.seroni.httpclient.module;
 
 import io.logres.seroni.config.Config;
-import io.logres.seroni.config.ConfigException;
 import io.logres.seroni.config.InstanceConfig;
-import io.logres.seroni.config.Secret;
 import io.logres.seroni.config.Setting;
-import io.logres.seroni.config.SettingType;
 import io.logres.seroni.context.Context;
+import io.logres.seroni.core.App;
 import io.logres.seroni.core.Boot;
 import io.logres.seroni.core.Criticality;
 import io.logres.seroni.core.Declarer;
-import io.logres.seroni.core.App;
 import io.logres.seroni.core.Health;
 import io.logres.seroni.core.Problem;
 import io.logres.seroni.core.StartupException;
 import io.logres.seroni.core.Unavailability;
-import io.logres.seroni.httpclient.Auth;
 import io.logres.seroni.httpclient.Circuit;
 import io.logres.seroni.httpclient.CircuitBreakerPolicy;
 import io.logres.seroni.httpclient.CircuitObserver;
-import io.logres.seroni.httpclient.ClientCredentials;
 import io.logres.seroni.httpclient.ClientObserver;
 import io.logres.seroni.httpclient.HttpClientException;
 import io.logres.seroni.httpclient.HttpClients;
@@ -34,14 +29,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.locks.ReentrantLock;
-import java.util.function.Function;
-import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 
 /**
- * The configured service clients, by name, plus clients registered in code.
+ * The registry of named service clients built in code.
  *
  * <pre>{@code
+ * ServiceClients clients = ServiceClients.build(boot);
+ * clients.register(ServiceOptions.builder("billing", boot.config().get(BILLING_URL)).build());
  * ServiceClient billing = clients.get("billing", ctx);
  * }</pre>
  */
@@ -71,21 +66,18 @@ public final class ServiceClients {
   private final HttpClients engine;
   private final ClientMetrics metrics;
   private final ReentrantLock lock = new ReentrantLock();
-  private final Map<String, ServiceClient> clients;
-  private final Map<String, ClientMetrics.Scoped> registered = new HashMap<>();
+  private final Map<String, ServiceClient> clients = new LinkedHashMap<>();
+  private final Map<String, ClientMetrics.Scoped> observers = new HashMap<>();
   private final @Nullable Health health;
   /** The breaker of each client that has one, by name; read by that client's health check. */
   private final Map<String, Circuit> circuits = new HashMap<>();
   /** Names whose health check exists: Health has no removal, so a check is added once per name. */
   private final Set<String> checked = new HashSet<>();
 
-  ServiceClients(
-      HttpClients engine, ClientMetrics metrics, Map<String, ServiceClient> configured, @Nullable Health health) {
+  ServiceClients(HttpClients engine, ClientMetrics metrics, @Nullable Health health) {
     this.engine = engine;
     this.metrics = metrics;
     this.health = health;
-    this.clients = new LinkedHashMap<>(configured);
-    configured.forEach(this::watch);
   }
 
   /**
@@ -141,19 +133,6 @@ public final class ServiceClients {
     }
   }
 
-  /**
-   * A registry with no configured clients, built without an application: for unit tests of code
-   * that registers clients in code ({@link #register}, {@link #replace}, {@link #registerScoped})
-   * and for tools that run outside the framework. Behaves exactly as the one the module provides.
-   *
-   * <pre>{@code
-   * ServiceClients clients = ServiceClients.create(HttpClients.create(), Metrics.memory(1000, MonotonicClock.system()));
-   * }</pre>
-   *
-   * @param engine the HTTP engine the clients are built on
-   * @param metrics where client metrics go ({@code Metrics.memory(...)} in tests)
-   * @return an empty registry
-   */
   /** The engine's validated settings. */
   record Engine(int eventLoops, int maxConnectionsPerHost) {}
 
@@ -219,59 +198,37 @@ public final class ServiceClients {
         AttemptSpans.INSTANCE);
   }
 
-  /** The code's options plus the section's base URL and credentials. */
-  static ServiceOptions serviceOptions(String name, HttpClientOptions o, InstanceConfig section) {
-    ServiceOptions.Builder b =
-        ServiceOptions.builder(name, section.get("base-url", SettingType.URI));
-    b.connectTimeout(o.connectTimeout());
-    b.requestTimeout(o.requestTimeout());
-    b.maxResponseBytes(o.maxResponseBytes());
-    b.retry(o.retry());
-    b.circuitBreaker(o.circuitBreaker());
-    InstanceConfig auth = section.section("auth");
-    b.auth(
-        switch (o.auth()) {
-          case ClientAuth.None none -> Auth.none();
-          case ClientAuth.Bearer bearer -> {
-            Secret token = auth.secret("token");
-            yield Auth.bearer(token::reveal);
-          }
-          case ClientAuth.Basic basic -> {
-            String user = auth.string("username");
-            Secret password = auth.secret("password");
-            yield Auth.basic(user, password::reveal);
-          }
-          case ClientAuth.Header header -> {
-            Secret value = auth.secret("value");
-            yield Auth.header(header.name(), value::reveal);
-          }
-          case ClientAuth.ClientCredentialsGrant grant -> {
-            java.net.URI tokenUrl = auth.get("token-url", SettingType.URI);
-            String clientId = auth.string("client-id");
-            Secret secret = auth.secret("client-secret");
-            ClientCredentials.Builder cc =
-                ClientCredentials.builder(tokenUrl, clientId, secret::reveal);
-            String scope = grant.scope();
-            if (scope != null) {
-              cc.scope(scope);
-            }
-            String audience = grant.audience();
-            if (audience != null) {
-              cc.audience(audience);
-            }
-            cc.method(grant.method());
-            yield Auth.clientCredentials(cc.build());
-          }
-        });
-    return b.build();
-  }
-
   /** Declares {@code http-client} engine settings on an application for linear assembly. */
   public static void declare(App app) {
     Declarer d = app.module(ID);
     d.claimComponent("http-client");
     d.declare(EVENT_LOOPS);
     d.declare(MAX_CONNECTIONS_PER_HOST);
+  }
+
+  /**
+   * Builds the {@link ServiceClients} registry for an application during linear boot, validating
+   * the engine settings, closing the underlying {@link HttpClients} at shutdown, and wiring
+   * metrics, health checks and circuit-open unavailability mapping. Register named clients with
+   * {@link #register(ServiceOptions)}.
+   *
+   * @param boot the boot context
+   * @return the registry
+   */
+  public static ServiceClients build(Boot boot) {
+    Engine eng = engine(boot.config());
+    HttpClients engine =
+        boot.onClose(
+            ID,
+            HttpClients.create(
+                new HttpClients.Settings(
+                    eng.eventLoops(),
+                    eng.maxConnectionsPerHost(),
+                    boot.monotonicClock()::nanos,
+                    boot.clock())));
+    ClientMetrics metrics = new ClientMetrics(boot.metrics());
+    boot.unavailability().add(ServiceClients::unavailable);
+    return new ServiceClients(engine, metrics, boot.health());
   }
 
   /** Starts a linear builder for {@link ServiceClients}. */
@@ -281,116 +238,40 @@ public final class ServiceClients {
 
   /** Linear builder for {@link ServiceClients}. */
   public static final class Builder {
-    private static final String SECTION = "http-clients";
-    private static final Pattern NAME = Pattern.compile("[a-z][a-z0-9-]*");
-
     private final Boot boot;
-    private final Map<String, Function<Config, HttpClientOptions>> clients = new LinkedHashMap<>();
 
     private Builder(Boot boot) {
       this.boot = boot;
     }
 
-    public Builder client(String name, HttpClientOptions options) {
-      return client(name, config -> options);
-    }
-
-    public Builder client(String name, Function<Config, HttpClientOptions> options) {
-      if (name.length() > 100 || !NAME.matcher(name).matches()) {
-        throw new IllegalArgumentException(
-            "client name must match [a-z][a-z0-9-]*, was '" + name + "'");
-      }
-      if (clients.putIfAbsent(name, options) != null) {
-        throw new IllegalArgumentException("client '" + name + "' is already given");
-      }
-      return this;
-    }
-
+    /** Builds the {@link ServiceClients} registry. */
     public ServiceClients build() {
-      Config config = boot.config();
-      Engine eng = engine(config);
-      HttpClients engine =
-          boot.onClose(
-              ID,
-              HttpClients.create(
-                  new HttpClients.Settings(
-                      eng.eventLoops(),
-                      eng.maxConnectionsPerHost(),
-                      boot.monotonicClock()::nanos,
-                      boot.clock())));
-      ClientMetrics metrics = new ClientMetrics(boot.metrics());
-      InstanceConfig top = config.section(SECTION);
-      InstanceConfig instances = top.section("instances");
-      List<Problem> problems = new ArrayList<>();
-      for (String stray : top.keys()) {
-        if (!stray.equals("instances")) {
-          problems.add(
-              new Problem(
-                  ID, SECTION + "." + stray, top.sourceOf(stray), "unknown key", null));
-        }
-      }
-      for (String configured : instances.keys()) {
-        if (!clients.containsKey(configured)) {
-          problems.add(
-              Problem.of(
-                  ID,
-                  SECTION + ".instances." + configured,
-                  "no client named '"
-                      + configured
-                      + "' in code: name it with ServiceClients.builder(boot).client(\""
-                      + configured
-                      + "\", ...) or delete the section; named: "
-                      + (clients.isEmpty() ? "(none)" : String.join(", ", clients.keySet()))));
-        }
-      }
-      Map<String, ServiceClient> built = new LinkedHashMap<>();
-      for (Map.Entry<String, Function<Config, HttpClientOptions>> e : clients.entrySet()) {
-        String name = e.getKey();
-        String path = SECTION + ".instances." + name;
-        InstanceConfig section = instances.section(name);
-        try {
-          ServiceOptions options = serviceOptions(name, e.getValue().apply(config), section);
-          built.put(name, engine.service(observed(options, metrics)));
-        } catch (ConfigException ce) {
-          problems.add(
-              new Problem(
-                  ID,
-                  ce.problem().key(),
-                  ce.problem().source(),
-                  ce.problem().message(),
-                  null));
-        } catch (RuntimeException re) {
-          problems.add(
-              new Problem(ID, path, null, "client '" + name + "': " + re.getMessage(), re));
-        }
-        for (String unknown : section.unreadKeys()) {
-          problems.add(
-              new Problem(
-                  ID,
-                  path + "." + unknown,
-                  section.sourceOf(unknown),
-                  "unknown key for client '"
-                      + name
-                      + "' (its ClientAuth reads only its own credentials)",
-                  null));
-        }
-      }
-      if (!problems.isEmpty()) {
-        throw new StartupException(problems);
-      }
-      boot.unavailability().add(ServiceClients::unavailable);
-      return new ServiceClients(engine, metrics, built, boot.health());
+      return ServiceClients.build(boot);
     }
   }
 
+  /**
+   * A registry with no clients, built without an application: for unit tests of code that registers
+   * clients in code ({@link #register}, {@link #replace}, {@link #registerScoped}) and for tools
+   * that run outside the framework. Behaves as the one {@link #build(Boot)} provides, without
+   * health checks.
+   *
+   * <pre>{@code
+   * ServiceClients clients = ServiceClients.create(HttpClients.create(), Metrics.memory(1000, MonotonicClock.system()));
+   * }</pre>
+   *
+   * @param engine the HTTP engine the clients are built on
+   * @param metrics where client metrics go ({@code Metrics.memory(...)} in tests)
+   * @return an empty registry
+   */
   public static ServiceClients create(HttpClients engine, Metrics metrics) {
-    return new ServiceClients(engine, new ClientMetrics(metrics), Map.of(), null);
+    return new ServiceClients(engine, new ClientMetrics(metrics), null);
   }
 
   /**
    * A client by name.
    *
-   * @param name the instance name under {@code http-clients.instances}, or a registered name
+   * @param name the registered client name
    * @return the client
    * @throws IllegalArgumentException when there is no such client
    */
@@ -421,10 +302,12 @@ public final class ServiceClients {
   }
 
   /**
-   * Adds a client built in code, for example one authenticated with the platform's token. Its
-   * attempts are recorded in the client metrics; the options' own observer is replaced.
+   * Registers a client built in code. Its attempts are recorded in the client metrics (the options'
+   * own observer is replaced), its breaker defaults to {@link CircuitBreakerPolicy#defaults()} when
+   * unset, and an informational health check {@code http-client:<name>} is attached when a breaker
+   * is enabled.
    *
-   * @param options the service
+   * @param options the service options
    * @return the client
    * @throws IllegalArgumentException when the name is taken
    */
@@ -436,7 +319,7 @@ public final class ServiceClients {
       if (clients.putIfAbsent(options.name(), client) != null) {
         throw new IllegalArgumentException("service client '" + options.name() + "' already exists");
       }
-      registered.put(options.name(), observer);
+      observers.put(options.name(), observer);
       watch(options.name(), client);
     } finally {
       lock.unlock();
@@ -445,13 +328,12 @@ public final class ServiceClients {
   }
 
   /**
-   * Adds a client built in code, or swaps the registered client of that name for a new one (for
-   * example when a route's endpoint or credentials changed). The previous client is
-   * {@linkplain #unregister(String) unregistered}.
+   * Registers a client built in code, or swaps the existing client of that name for a new one (for
+   * example when a route's endpoint or credentials changed). Any previous client is {@linkplain
+   * #unregister(String) unregistered}.
    *
-   * @param options the service
+   * @param options the service options
    * @return the new client
-   * @throws IllegalArgumentException when the name belongs to a configured client
    */
   public ServiceClient replace(ServiceOptions options) {
     ClientMetrics.Scoped observer = metrics.scoped();
@@ -459,12 +341,9 @@ public final class ServiceClients {
     String name = options.name();
     lock.lock();
     try {
-      if (clients.containsKey(name) && !registered.containsKey(name)) {
-        throw new IllegalArgumentException("service client '" + name + "' is configured and cannot be replaced");
-      }
       unregister(name);
       clients.put(name, client);
-      registered.put(name, observer);
+      observers.put(name, observer);
       watch(name, client);
     } finally {
       lock.unlock();
@@ -477,20 +356,16 @@ public final class ServiceClients {
    * series (the {@code service} label value), so per-route or per-tenant clients do not
    * accumulate. Calls already in flight finish normally; a reference still held keeps working but
    * is no longer measured, and {@link #get(String)} no longer finds it. The shared connection pool
-   * belongs to the engine and is untouched. Configured clients cannot be removed.
+   * belongs to the engine and is untouched.
    *
    * @param name the client's name
-   * @return true when a registered client was removed, false when there was none by that name
-   * @throws IllegalArgumentException when the name is a configured client
+   * @return true when a client was removed, false when there was none by that name
    */
   public boolean unregister(String name) {
     lock.lock();
     try {
-      ClientMetrics.Scoped observer = registered.remove(name);
+      ClientMetrics.Scoped observer = observers.remove(name);
       if (observer == null) {
-        if (clients.containsKey(name)) {
-          throw new IllegalArgumentException("service client '" + name + "' is configured and cannot be removed");
-        }
         return false;
       }
       clients.remove(name);
@@ -511,7 +386,7 @@ public final class ServiceClients {
    * }
    * }</pre>
    *
-   * @param options the service
+   * @param options the service options
    * @return the handle; closing it unregisters the client (closing twice is harmless)
    * @throws IllegalArgumentException when the name is taken
    */
@@ -555,9 +430,9 @@ public final class ServiceClients {
   }
 
   /**
-   * The names of every client.
+   * The names of every registered client.
    *
-   * @return names, configured first
+   * @return client names
    */
   public Set<String> names() {
     lock.lock();

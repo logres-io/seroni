@@ -247,7 +247,7 @@ async fn removed_keys_and_claimed_components_fail_startup() {
     write(
         &dir,
         "application.yaml",
-        "svc: { name: x }\napp: { unknown-key: 1 }\nlocks: { default: main }\n",
+        "svc: { name: x }\napp: { unknown-key: 1 }\nlocks: { default: main }\nhttp-clients:\n  instances:\n    billing: { base-url: 'https://billing.example.com' }\n",
     );
     let (app, _h) = app(&dir, &[]);
     let e = app.configure().await.unwrap_err();
@@ -258,8 +258,16 @@ async fn removed_keys_and_claimed_components_fail_startup() {
         "{msgs:?}"
     );
     assert!(
+        msgs.iter().any(|m| m.contains("locks.default")
+            && m.contains("moved to code")
+            && m.contains("/framework/core/config/#migrating-older-configuration")),
+        "{msgs:?}"
+    );
+    assert!(
         msgs.iter()
-            .any(|m| m.contains("locks.default") && m.contains("moved to code")),
+            .any(|m| m.contains("http-clients.instances.billing.base-url")
+                && m.contains("moved to code")
+                && m.contains("HttpClients::register")),
         "{msgs:?}"
     );
 }

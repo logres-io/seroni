@@ -12,7 +12,7 @@ Docker; Rust `seroni-test` uses `FW_TEST_DATABASE_URL` / `FW_TEST_REDIS_URL` or 
 `postgres:18-alpine` / `redis:8-alpine` per test binary with a fresh database per test.
 
 Full page: <https://docs.logres.io/framework/testing/testing/>.
-Receivers and signed deliveries: <https://docs.logres.io/framework/flowcatalyst/receivers/>.
+Receivers and signed deliveries: <https://docs.logres.io/framework/logres/receivers/>.
 Browser tests: <https://docs.logres.io/framework/testing/e2e-kit/>.
 
 ## Before you start

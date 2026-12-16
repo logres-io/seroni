@@ -123,54 +123,51 @@ clientSecret)` with `scope`, `audience`, `method` (`POST`, the default: `client_
 
 ## 5. The framework adapter
 
-*Amended 2026-10-14 ([config and code](config-and-code.md), section 3.9): clients are named in code,
-`HttpClientModule.builder().client(name, HttpClientOptions)`, with timeouts, size limit, retry
-and the auth strategy (`ClientAuth`) as code. Configuration keeps, per client,
-`http-clients.instances.<name>.base-url` and the credentials of its auth strategy; the engine
-settings `http-client.*` are builder calls.*
+*Amended 2026-12-16 ([config and code](config-and-code.md), section 3.9): named HTTP clients are
+registered programmatically (`ServiceClients.register(ServiceOptions)` in Java, `clients.Register`
+in Go, `clients.register` in TypeScript and Rust), with deployment-specific base URLs and
+credentials coming from normal application-declared settings. The `http-clients` YAML section
+(`http-clients.*`) is removed and fails start-up as a removed key. Only the singleton engine
+settings (`http-client.max-connections-per-host`, and in Java `http-client.event-loops`) remain
+configuration under the claimed `http-client` component.*
 
-`HttpClientModule` provides `HttpClients` (closed at shutdown) and `ServiceClients`, a registry
-of configured clients (core contract section 2, default driver `http`):
+The adapter (`ServiceClients` in Java, `httpclient` in Go/TS/Rust) owns the shared `HttpClients`
+engine (closed at shutdown), validates the engine settings, and provides a thread-safe registry of
+named clients:
 
-```yaml
-http-clients:
-  instances:
-    billing:
-      base-url: https://billing.example.com
-      request-timeout: 10s
-      retry: { max-attempts: 3, initial-backoff: 200ms }
-      auth: { type: client-credentials, token-url: https://login.example.com/oauth/token,
-              client-id: orders-service, scope: billing }   # client-secret: a secret, from env
-```
-
-- Keys: `base-url` (required), `connect-timeout`, `request-timeout`, `max-response-bytes`,
-  `retry.max-attempts`, `retry.initial-backoff`, `retry.max-backoff`, `retry.max-retry-after`;
-  `auth.type` `none` (default), `bearer` (`auth.token`, secret), `basic` (`auth.username`,
-  `auth.password` secret), `header` (`auth.name`, `auth.value` secret), `client-credentials`
-  (`auth.token-url`, `auth.client-id`, `auth.client-secret` secret, `auth.scope`, `auth.audience`,
-  `auth.method` `post`/`basic`). Unknown keys fail start-up, as for every capability.
-- `ServiceClients.get(name)` returns the configured client; `get(name, Context)` returns it with
-  **`X-Correlation-Id`** set to the context's correlation id on every request (only that: the
-  client id is not sent to other services by default). `register(name, ServiceOptions)` adds a
-  client built in code (for example with `Auth.bearer(platform::accessToken, platform::clearToken)`).
-- Metrics (background-and-metrics contract): `fw_http_client_requests_total{service, method,
+- **Engine configuration** (under claimed component `http-client`):
+  `http-client.max-connections-per-host` (default `50`, `1` to `1000`), and in Java
+  `http-client.event-loops` (default `2`, `1` to `64`). Unknown keys under `http-client` fail
+  start-up; any key under `http-clients` fails start-up as a removed key.
+- **Registration:** `register(ServiceOptions)` (Java) / `Register` (Go) / `register` (TS/Rust)
+  adds a client built in code (for example with its base URL and credentials read from
+  application-declared settings, or with `Auth.bearer(platform::accessToken, platform::clearToken)`).
+- **Lookup and `Context` propagation:** `get(name)` returns the registered client;
+  `get(name, Context)` returns it with **`X-Correlation-Id`** set to the context's correlation id on
+  every request (only that: the client id is not sent to other services by default).
+- **Metrics** (background-and-metrics contract): `fw_http_client_requests_total{service, method,
   outcome}` (`outcome` the status code, or the failure kind in lower case) and
   `fw_http_client_request_duration_seconds{service, method}`, one per attempt.
 
-## 5a. As built (2026-10-10)
+## 5a. As built (2026-10-10; amended 2026-12-16)
 
-- Engine settings of the adapter: `http-client.event-loops` (default 2, 1 to 64) and
-  `http-client.max-connections-per-host` (default 50, 1 to 1000); the library's
-  `HttpClients.Settings` takes the same plus a monotonic and a wall clock (the adapter passes the
-  application's).
+- Engine settings of the adapter: `http-client.max-connections-per-host` (default 50, 1 to 1000) and
+  in Java `http-client.event-loops` (default 2, 1 to 64); the Java library's `HttpClients.Settings`
+  takes the same plus a monotonic and a wall clock (the adapter passes the application's).
+- `ServiceClients.declare(App)` claims `http-client` and declares the engine settings;
+  `ServiceClients.build(Boot)` (and `ServiceClients.builder(Boot).build()`) builds the registry,
+  registers shutdown cleanup, and wires circuit-open unavailability mapping.
 - `ServiceClients.register(ServiceOptions)` returns the client; the options' own observer is
-  replaced by the metrics observer. `ServiceClients.names()` lists configured and registered clients.
-- Registered clients can be removed (2026-10-20): `unregister(name)` (false when absent, throws for
-  a configured client), `replace(options)` (register or swap) and `registerScoped(options)`
-  (`Registration`, `AutoCloseable`). Removal drops the client's `service` series from both client
-  metrics (`Counter.removeSeries` / `Timer.removeSeries`, new default methods that return 0 for a
-  driver keeping no series); a held reference keeps working, unmeasured. Serialised on the
-  registry lock; each client's observer is retired under its own lock so no attempt re-creates a series.
+  replaced by a scoped metrics observer, and clients whose options did not set a circuit breaker
+  get `CircuitBreakerPolicy.defaults()` with an informational health check `http-client:<name>`.
+  `ServiceClients.names()` lists all registered clients.
+- Every client is registered programmatically and can be replaced or removed: `unregister(name)`
+  (returns `false` when absent), `replace(options)` (register or swap) and `registerScoped(options)`
+  (`Registration`, `AutoCloseable`). Removal drops the client's `service` series from all client
+  metrics (`Counter.removeSeries` / `Timer.removeSeries` / `Gauge.removeSeries`, default methods
+  that return 0 for a driver keeping no series); a held reference keeps working, unmeasured.
+  Serialised on the registry lock; each client's observer is retired under its own lock so no
+  attempt re-creates a series.
 - Every request carries `User-Agent: flowcatalyst-framework-httpclient`. Gzip and deflate answers
   are decompressed (the size limit applies to the bytes received).
 - A `RESPONSE_TOO_LARGE` failure is never retried (a larger answer will not get smaller).

@@ -246,7 +246,7 @@ func TestADefaultKeyInASectionWithoutOneIsARemovedKeyWhenTheRulesSayAndNotRead(t
 	rules := config.KeyRules{Removed: []config.RemovedKey{{Pattern: "db.default", Module: "db", MovedTo: "nothing"}}}
 	_, ps := config.Load(config.Sources{Dir: dir, Env: map[string]string{}}, nil, []config.Section{sec}, rules)
 	got := problemTexts(ps)
-	if len(got) != 1 || !strings.HasPrefix(got[0], "module 'db': key 'db.default' (from ") || !strings.HasSuffix(got[0], "application.yaml): moved to code: nothing (see the guide page migrating-config-to-code)") {
+	if len(got) != 1 || !strings.HasPrefix(got[0], "module 'db': key 'db.default' (from ") || !strings.HasSuffix(got[0], "application.yaml): moved to code: nothing (see /framework/core/config/#migrating-older-configuration)") {
 		t.Fatalf("%v", got)
 	}
 }

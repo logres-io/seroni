@@ -12,8 +12,8 @@ to your **receivers**. The framework writes the outbox and never delivers it, an
 arrive more than once.
 
 Events, the outbox, dispatch jobs and timers: <https://docs.logres.io/framework/core/events-and-outbox/>.
-Receivers: <https://docs.logres.io/framework/flowcatalyst/receivers/>.
-Definitions and the sync: <https://docs.logres.io/framework/flowcatalyst/module/>.
+Receivers: <https://docs.logres.io/framework/logres/receivers/>.
+Definitions and the sync: <https://docs.logres.io/framework/logres/module/>.
 
 ## Before you start
 
