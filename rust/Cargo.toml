@@ -8,7 +8,7 @@ members = ["crates/*", "conformance", "examples/*", "tools/*"]
 [workspace.package]
 # The release's version: scripts/release-rust.sh writes it and tags rust-vX.Y.Z on the commit that
 # carries it (docs/contracts/rust-build.md section 7).
-version = "0.7.0"
+version = "0.8.0"
 edition = "2024"
 # The pinned toolchain (rust-toolchain.toml); raised only deliberately, in one commit.
 rust-version = "1.98"
