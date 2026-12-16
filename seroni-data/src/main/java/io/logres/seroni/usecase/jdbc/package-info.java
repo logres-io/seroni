@@ -1,4 +1,7 @@
-/** A small typed JDBC helper for reads and for repositories' explicit SQL (write-path contract, section 9). */
+/**
+ * Small typed JDBC helpers ({@link Jdbc}, {@link SqlFilter}, {@link SqlBuilder}) for reads,
+ * dynamic queries, and repositories' explicit SQL (write-path contract, section 9).
+ */
 @NullMarked
 package io.logres.seroni.usecase.jdbc;
 
