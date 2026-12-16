@@ -172,8 +172,18 @@ export function databaseSessionStore(db: Db, opts: SessionStoreOptions = {}): Se
       const row = res.value.rows[0];
       if (!row) return ok(null);
       const rawData = row["data"];
-      const parsed: SessionData =
-        typeof rawData === "string" ? (JSON.parse(rawData) as SessionData) : (rawData as SessionData);
+      let parsed: SessionData;
+      try {
+        parsed =
+          typeof rawData === "string"
+            ? (JSON.parse(rawData) as SessionData)
+            : (rawData as SessionData);
+      } catch {
+        return ok(null);
+      }
+      if (!parsed || typeof parsed !== "object" || typeof parsed.sessionId !== "string") {
+        return ok(null);
+      }
       const nowSec = Math.floor(Number(clock.now()) / 1000);
       if (isSessionExpired(parsed, nowSec, idleTtlSec, absoluteTtlSec)) {
         await db.execute(`DELETE FROM fw_session WHERE id_hash = $1`, [idHash]);

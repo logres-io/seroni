@@ -346,7 +346,7 @@ export function lockGate(store: LockStore, key: LockKey, leaseMs: number): LoopG
         signal,
       );
       if (!res.ok) {
-        throw new Error(`LockStore unavailable: ${res.error.message}`);
+        return { kind: "failed", reason: `LockStore unavailable: ${res.error.message}` };
       }
       switch (res.value.kind) {
         case "not-acquired":

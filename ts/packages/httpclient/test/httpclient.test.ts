@@ -592,4 +592,103 @@ describe("@seroni/httpclient — ServiceClient real-socket & policy tests", () =
       assert.equal(r.error.service, "timeout-svc");
     }
   });
+
+  it("returns err({ kind: 'closed' }) when called after close()", async () => {
+    let called = false;
+    const transport: HttpTransport = {
+      async send() {
+        called = true;
+        return ok<TransportResponse>({ status: 200, headers: hmap(), body: new Uint8Array() });
+      },
+    };
+    const client = new ServiceClient({
+      name: "closing-svc",
+      baseUrl: "https://svc.example.com",
+      transport,
+      circuitBreaker: noCircuitBreaker(),
+    });
+    client.close();
+    const res = await client.post("/items");
+    assert.equal(called, false);
+    assert.equal(res.ok, false);
+    if (!res.ok) {
+      assert.equal(res.error.kind, "closed");
+      assert.equal(res.error.service, "closing-svc");
+      assert.equal(res.error.method, "POST");
+      assert.equal(res.error.pathTemplate, "/items");
+    }
+  });
+
+  it("returns err({ kind: 'auth' }) when basic, header, or client-credentials secret suppliers throw", async () => {
+    const noopTransport: HttpTransport = {
+      async send() {
+        throw new Error("transport must not be called when auth supplier fails");
+      },
+    };
+
+    const basicClient = new ServiceClient({
+      name: "basic-err",
+      baseUrl: "https://svc.example.com",
+      transport: noopTransport,
+      auth: {
+        kind: "basic",
+        username: "alice",
+        password: () => {
+          throw new Error("vault unreachable");
+        },
+      },
+      circuitBreaker: noCircuitBreaker(),
+    });
+    const basicRes = await basicClient.get("/data");
+    assert.equal(basicRes.ok, false);
+    if (!basicRes.ok) {
+      assert.equal(basicRes.error.kind, "auth");
+      assert.equal(basicRes.error.service, "basic-err");
+      assert.equal(basicRes.error.method, "GET");
+      assert.equal(basicRes.error.pathTemplate, "/data");
+    }
+
+    const hdrClient = new ServiceClient({
+      name: "hdr-err",
+      baseUrl: "https://svc.example.com",
+      transport: noopTransport,
+      auth: {
+        kind: "header",
+        name: "X-API-Key",
+        value: () => {
+          throw new Error("key missing");
+        },
+      },
+      circuitBreaker: noCircuitBreaker(),
+    });
+    const hdrRes = await hdrClient.get("/data");
+    assert.equal(hdrRes.ok, false);
+    if (!hdrRes.ok) {
+      assert.equal(hdrRes.error.kind, "auth");
+      assert.equal(hdrRes.error.service, "hdr-err");
+    }
+
+    const ccClient = new ServiceClient({
+      name: "cc-err",
+      baseUrl: "https://svc.example.com",
+      transport: noopTransport,
+      auth: {
+        kind: "client-credentials",
+        options: {
+          tokenUrl: "https://auth.example.com/oauth/token",
+          clientId: "cid",
+          clientSecret: () => {
+            throw new Error("secret rotated out");
+          },
+        },
+      },
+      circuitBreaker: noCircuitBreaker(),
+    });
+    const ccRes = await ccClient.get("/data");
+    assert.equal(ccRes.ok, false);
+    if (!ccRes.ok) {
+      assert.equal(ccRes.error.kind, "auth");
+      assert.equal(ccRes.error.service, "cc-err");
+    }
+  });
 });

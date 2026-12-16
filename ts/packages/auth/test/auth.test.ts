@@ -318,7 +318,7 @@ describe("@seroni/auth — conformance vectors", () => {
     for (const c of vec.accessToken.resigned) await checkAt(`resigned:${c.name}`, c.value, c.expect);
 
     // 3. FieldNonces spelling cases
-    const fnKeys = CookieKeys.parse(vec.fieldNonces.cookieKeys);
+    const fnKeys = CookieKeys.of(vec.fieldNonces.cookieKeys);
     const nonces = new FieldNonces(fnKeys);
     for (const c of vec.fieldNonces.cases) {
       const nowMs = parseRfc3339(c.now);
@@ -331,7 +331,7 @@ describe("@seroni/auth — conformance vectors", () => {
     }
 
     // 4. SealedCookies spelling cases
-    const scKeys = CookieKeys.parse(vec.sealedCookies.cookieKeys);
+    const scKeys = CookieKeys.of(vec.sealedCookies.cookieKeys);
     for (const c of vec.sealedCookies.cases) {
       const opened = scKeys.open(c.kind, c.issued);
       assert.equal(opened.ok ? "opens" : "refused", c.expect);
@@ -352,7 +352,7 @@ describe("@seroni/auth — conformance vectors", () => {
       fieldNonces: Array<{ now: string; nonce: string }>;
     }
     const vec = readConformanceJson<IssuedBefore>("auth/issued-before.json");
-    const keys = CookieKeys.parse(vec.cookieKeys);
+    const keys = CookieKeys.of(vec.cookieKeys);
     for (const sc of vec.sealedCookies) {
       const opened = keys.open(sc.kind, sc.value);
       assert.equal(opened.ok, true, `failed to open ${sc.issuedBy} ${sc.kind}`);
@@ -404,7 +404,7 @@ describe("@seroni/auth — conformance vectors", () => {
       }>;
     }
     const vec = readConformanceJson<LoginFailureConformance>("auth/login-failure.json");
-    const cookieKeys = CookieKeys.parse("test1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8");
+    const cookieKeys = CookieKeys.of("test1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8");
 
     for (const c of vec.cases) {
       const failTransport: HttpTransport = {
@@ -570,7 +570,7 @@ describe("@seroni/auth — JWKS cache, ClaimsMapper, OIDC PKCE, Sessions, Resolv
     const rsa = generateKeyPairSync("rsa", { modulusLength: 2048 });
     const pubJwk = { ...(rsa.publicKey.export({ format: "jwk" }) as Jwk), kid: "idp-1", alg: "RS256", use: "sig" };
     const clock = new FakeClock(1_760_000_000_000);
-    const cookieKeys = CookieKeys.parse("k1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8");
+    const cookieKeys = CookieKeys.of("k1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8");
 
     let lastCodeVerifier = "";
     let issuedNonce = "";
@@ -889,6 +889,91 @@ describe("@seroni/auth — JWKS cache, ClaimsMapper, OIDC PKCE, Sessions, Resolv
       }
     } finally {
       rd.release();
+    }
+  });
+
+  it("CookieKeys.parse returns Result and CookieKeys.of throws on invalid specs", () => {
+    const valid = CookieKeys.parse("k1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8");
+    assert.equal(valid.ok, true);
+    if (valid.ok) {
+      assert.equal(valid.value.keys().length, 1);
+      assert.equal(valid.value.keys()[0]!.kid, "k1");
+    }
+
+    const badSpecs = [
+      "",
+      "   ",
+      "missingcolon",
+      "k1:a:b",
+      "bad kid!:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "k1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8,k1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "k1:not_valid_length",
+      "k1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=", // non-canonical padding
+    ];
+    for (const spec of badSpecs) {
+      const res = CookieKeys.parse(spec);
+      assert.equal(res.ok, false, `expected CookieKeys.parse('${spec}') to fail`);
+      assert.throws(() => CookieKeys.of(spec), `expected CookieKeys.of('${spec}') to throw`);
+    }
+  });
+
+  it("OidcClient returns err / null instead of throwing on malformed discovery URLs", async () => {
+    const badDiscTransport: HttpTransport = {
+      async send() {
+        return ok<TransportResponse>({
+          status: 200,
+          headers: hmap({ "content-type": "application/json" }),
+          body: new TextEncoder().encode(JSON.stringify({
+            issuer: "https://idp.example.test",
+            authorization_endpoint: "not-a-valid-url",
+            token_endpoint: "https://idp.example.test/oauth/token",
+            jwks_uri: "https://idp.example.test/.well-known/jwks.json",
+            end_session_endpoint: "://also-bad-url",
+          })),
+        });
+      },
+    };
+    const oidc = new OidcClient({
+      issuer: "https://idp.example.test",
+      clientId: "app-1",
+      redirectUri: "https://app.example.test/auth/callback",
+      httpClient: new ServiceClient({
+        name: "oidc-bad-url",
+        baseUrl: "https://idp.example.test",
+        transport: badDiscTransport,
+        circuitBreaker: noCircuitBreaker(),
+      }),
+    });
+
+    const authReq = await oidc.createAuthorizationRequest("/home");
+    assert.equal(authReq.ok, false);
+    if (!authReq.ok) {
+      assert.ok(authReq.error.includes("authorization_endpoint"));
+    }
+
+    const logoutUrl = await oidc.buildLogoutUrl({ idTokenHint: "tok" });
+    assert.equal(logoutUrl, null);
+  });
+
+  it("databaseSessionStore.get returns ok(null) on corrupt JSON payload instead of throwing", async () => {
+    const fakeDb = {
+      name: "fake",
+      async query() {
+        return ok({ rows: [{ data: "{corrupt-json" }], rowCount: 1 });
+      },
+      async execute() {
+        return ok(0);
+      },
+      stats: () => ({ total: 0, idle: 0, active: 0, waiting: 0 }),
+      _client: {} as never,
+      _tracer: undefined,
+      _clock: new FakeClock(1_760_000_000_000),
+    };
+    const store = databaseSessionStore(fakeDb);
+    const res = await store.get("some-session-cookie");
+    assert.equal(res.ok, true);
+    if (res.ok) {
+      assert.equal(res.value, null);
     }
   });
 });

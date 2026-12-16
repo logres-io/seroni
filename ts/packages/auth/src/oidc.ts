@@ -144,7 +144,12 @@ export class OidcClient {
     const nonce = encodeBase64Url(new Uint8Array(randomBytes(24)));
     const safeReturn = sanitizeReturnTo(returnTo);
 
-    const authUrl = new URL(discRes.value.authorization_endpoint);
+    let authUrl: URL;
+    try {
+      authUrl = new URL(discRes.value.authorization_endpoint);
+    } catch {
+      return err("OIDC discovery returned invalid authorization_endpoint URL");
+    }
     authUrl.searchParams.set("response_type", "code");
     authUrl.searchParams.set("client_id", this.clientId);
     authUrl.searchParams.set("redirect_uri", this.redirectUri);
@@ -234,7 +239,12 @@ export class OidcClient {
     if (!discRes.ok || !discRes.value.end_session_endpoint) {
       return null;
     }
-    const url = new URL(discRes.value.end_session_endpoint);
+    let url: URL;
+    try {
+      url = new URL(discRes.value.end_session_endpoint);
+    } catch {
+      return null;
+    }
     if (opts?.idTokenHint) url.searchParams.set("id_token_hint", opts.idTokenHint);
     if (opts?.postLogoutRedirectUri) {
       url.searchParams.set("post_logout_redirect_uri", opts.postLogoutRedirectUri);

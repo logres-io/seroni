@@ -14,6 +14,7 @@ import {
   parseSecretRef,
   envSecretStore,
   fileSecretStore,
+  openFileSecretStore,
   memorySecretStore,
   cachedSecretStore,
   SecretResolver,
@@ -223,6 +224,41 @@ describe("@seroni/secrets — file driver", () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
       rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  it("openFileSecretStore returns StartupError instead of throwing on invalid directory or options", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "seroni-open-secrets-test-"));
+    try {
+      const filePath = path.join(root, "not-a-dir");
+      writeFileSync(filePath, "hello");
+
+      const relRes = openFileSecretStore({ directory: "relative/path" });
+      assert.equal(relRes.ok, false);
+      if (!relRes.ok) assert.equal(relRes.error.kind, "startup-error");
+
+      const missingRes = openFileSecretStore({ directory: path.join(root, "missing") });
+      assert.equal(missingRes.ok, false);
+      if (!missingRes.ok) assert.equal(missingRes.error.kind, "startup-error");
+
+      const notDirRes = openFileSecretStore({ directory: filePath });
+      assert.equal(notDirRes.ok, false);
+      if (!notDirRes.ok) assert.equal(notDirRes.error.kind, "startup-error");
+
+      const badMaxRes = openFileSecretStore({ directory: root, maxBytes: 0 });
+      assert.equal(badMaxRes.ok, false);
+      if (!badMaxRes.ok) assert.equal(badMaxRes.error.kind, "startup-error");
+
+      const validRes = openFileSecretStore({ directory: root });
+      assert.equal(validRes.ok, true);
+      if (validRes.ok) {
+        const res = await validRes.value.find(ClientId.of("acme"), "missing");
+        assert.equal(res.ok && res.value.kind === "not-found", true);
+      }
+
+      assert.throws(() => fileSecretStore({ directory: path.join(root, "missing") }));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
   });
 });

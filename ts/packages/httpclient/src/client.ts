@@ -464,12 +464,24 @@ class ClientCredentialsTokenCache {
           "Content-Type": "application/x-www-form-urlencoded",
           "User-Agent": "seroni-httpclient",
         };
+        let clientSecret: string;
+        try {
+          clientSecret = this.#opts.clientSecret();
+        } catch (e: unknown) {
+          return err({
+            kind: "auth",
+            service: this.#service,
+            method,
+            pathTemplate,
+            message: `${this.#service} ${method} ${pathTemplate}: client_secret supplier failed (${e instanceof Error ? e.name : "Error"})`,
+          });
+        }
         if (this.#opts.method === "BASIC") {
-          const basic = Buffer.from(`${this.#opts.clientId}:${this.#opts.clientSecret()}`, "utf8").toString("base64");
+          const basic = Buffer.from(`${this.#opts.clientId}:${clientSecret}`, "utf8").toString("base64");
           headers["Authorization"] = `Basic ${basic}`;
         } else {
           params.set("client_id", this.#opts.clientId);
-          params.set("client_secret", this.#opts.clientSecret());
+          params.set("client_secret", clientSecret);
         }
 
         const host = new URL(this.#opts.tokenUrl).host;
@@ -723,16 +735,36 @@ export class ServiceClient {
         }
       }
       case "basic": {
-        const encoded = Buffer.from(
-          `${this.#auth.username}:${this.#auth.password()}`,
-          "utf8",
-        ).toString("base64");
-        headers["Authorization"] = `Basic ${encoded}`;
-        return ok(undefined);
+        try {
+          const encoded = Buffer.from(
+            `${this.#auth.username}:${this.#auth.password()}`,
+            "utf8",
+          ).toString("base64");
+          headers["Authorization"] = `Basic ${encoded}`;
+          return ok(undefined);
+        } catch (e: unknown) {
+          return err({
+            kind: "auth",
+            service: this.name,
+            method,
+            pathTemplate,
+            message: `${this.name} ${method} ${pathTemplate}: basic password supplier failed (${e instanceof Error ? e.name : "Error"})`,
+          });
+        }
       }
       case "header": {
-        headers[this.#auth.name] = this.#auth.value();
-        return ok(undefined);
+        try {
+          headers[this.#auth.name] = this.#auth.value();
+          return ok(undefined);
+        } catch (e: unknown) {
+          return err({
+            kind: "auth",
+            service: this.name,
+            method,
+            pathTemplate,
+            message: `${this.name} ${method} ${pathTemplate}: header value supplier failed (${e instanceof Error ? e.name : "Error"})`,
+          });
+        }
       }
       case "client-credentials": {
         const tokRes = await this.#tokenCache!.getToken(method, pathTemplate);
@@ -748,10 +780,16 @@ export class ServiceClient {
     pathTemplate: string,
     opts: RequestOptions = {},
   ): Promise<Result<ClientResponse, HttpClientError>> {
-    if (this.#closed) {
-      throw new Error("the HTTP client engine is closed");
-    }
     const method = rawMethod.toUpperCase();
+    if (this.#closed) {
+      return err({
+        kind: "closed",
+        service: this.name,
+        method,
+        pathTemplate,
+        message: `${this.name} ${method} ${pathTemplate}: the HTTP client engine is closed`,
+      });
+    }
     const resolvedPath = resolvePath(pathTemplate, opts.pathParams);
 
     const basePath = this.#baseParsed.pathname.replace(/\/+$/, "");

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import { Background, HealthRegistry, LockKey, MemoryMetrics } from "@seroni/core";
+import { Background, HealthRegistry, LockKey, MemoryMetrics, err } from "@seroni/core";
 import { runMigrations } from "@seroni/db";
 import {
   LOCKS_MIGRATION_SET,
@@ -10,11 +10,13 @@ import {
   SQL_LOCK_ACQUIRE,
   SQL_LOCK_REFRESH,
   SQL_LOCK_RELEASE,
+  LockStore,
   buildLockContractCases,
   databaseLockStore,
   lockGate,
   memoryLockStore,
   redisLockStore,
+  type LockDriver,
 } from "@seroni/locks";
 import { createSqlClient } from "@seroni/runtime";
 import {
@@ -158,5 +160,52 @@ describe("@seroni/locks lockGate with Background loop", () => {
     await new Promise((r) => setTimeout(r, 60));
     await bg.stopAll(1000);
     assert.ok(ran >= 1);
+  });
+
+  it("returns failed outcome instead of throwing when LockStore is unavailable", async () => {
+    const failingDriver: LockDriver = {
+      id: Symbol("failing-lock-driver"),
+      async tryAcquire() {
+        return err({ kind: "unavailable", message: "backend offline" });
+      },
+      async refresh() {
+        return err({ kind: "unavailable", message: "backend offline" });
+      },
+      async release() {
+        return err({ kind: "unavailable", message: "backend offline" });
+      },
+    };
+    const store = new LockStore(failingDriver);
+    const key = LockKey.service("outage-job");
+    const gate = lockGate(store, key, 1000);
+
+    // Direct gate call returns failed outcome rather than throwing
+    const outcome = await gate.run(new AbortController().signal, async () => {});
+    assert.deepEqual(outcome, {
+      kind: "failed",
+      reason: "LockStore unavailable: backend offline",
+    });
+
+    // Wired into Background loop: records failures and marks health DOWN after downAfterFailures
+    const health = new HealthRegistry();
+    const metrics = new MemoryMetrics();
+    const bg = new Background({ health, metrics });
+    let ran = 0;
+    bg.loop(
+      "outage-job",
+      { intervalMs: 15, downAfterFailures: 2, critical: true, gate },
+      async () => {
+        ran++;
+      },
+    );
+    bg.startAll();
+    await new Promise((r) => setTimeout(r, 70));
+    const report = await health.check();
+    await bg.stopAll(1000);
+
+    assert.equal(ran, 0);
+    assert.equal(report.status, "DOWN");
+    assert.equal(report.checks["background:outage-job"]?.status, "DOWN");
+    assert.ok(report.checks["background:outage-job"]?.reason?.includes("GateFailed"));
   });
 });

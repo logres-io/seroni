@@ -1,6 +1,15 @@
 import { readdir, readFile, lstat } from "node:fs/promises";
 import path from "node:path";
-import { nodeCrypto, serviceError, type CryptoPort } from "@seroni/core";
+import {
+  err,
+  nodeCrypto,
+  ok,
+  serviceError,
+  startupError,
+  type CryptoPort,
+  type Result,
+  type StartupError,
+} from "@seroni/core";
 import { applySecurityHeaders, DEFAULT_SPA_CSP } from "./middleware.ts";
 import { problem, type HttpMethod } from "./types.ts";
 
@@ -117,7 +126,7 @@ export async function createSpaFromDirectory(
   dir: string,
   opts: SpaOptions = {},
   cryptoPort: CryptoPort = nodeCrypto(),
-): Promise<SpaBundle> {
+): Promise<Result<SpaBundle, StartupError>> {
   const rawFiles: Record<string, Uint8Array> = {};
   const walk = async (currentDir: string, relPrefix: string): Promise<void> => {
     const entries = await readdir(currentDir);
@@ -134,8 +143,16 @@ export async function createSpaFromDirectory(
       }
     }
   };
-  await walk(dir, "");
-  return createSpaFromMemory(rawFiles, opts, cryptoPort);
+  try {
+    await walk(dir, "");
+  } catch (e: unknown) {
+    return err(
+      startupError([
+        `spa: cannot load directory '${dir}': ${e instanceof Error ? e.message : String(e)}`,
+      ]),
+    );
+  }
+  return ok(createSpaFromMemory(rawFiles, opts, cryptoPort));
 }
 
 function isCleanSegments(segments: readonly string[]): boolean {

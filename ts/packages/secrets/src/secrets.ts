@@ -6,12 +6,14 @@ import {
   err,
   noopLogger,
   ok,
+  startupError,
   systemClock,
   type ClientId,
   type Clock,
   type EnvironmentPort,
   type Logger,
   type Result,
+  type StartupError,
 } from "@seroni/core";
 
 const SECRET_NAME_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
@@ -198,27 +200,59 @@ export interface FileSecretStoreOptions {
   readonly logger?: Logger;
 }
 
-export function fileSecretStore(opts: FileSecretStoreOptions): SecretStore {
+/**
+ * Opens a file-backed secret store, returning a `StartupError` instead of throwing
+ * if the directory does not exist, is not a directory, cannot be resolved, or options are invalid.
+ */
+export function openFileSecretStore(
+  opts: FileSecretStoreOptions,
+): Result<SecretStore, StartupError> {
   const storeName = opts.name ?? "file";
   if (!path.isAbsolute(opts.directory)) {
-    throw new Error(`file secret store directory must be an absolute path: '${opts.directory}'`);
+    return err(
+      startupError([`file secret store directory must be an absolute path: '${opts.directory}'`]),
+    );
   }
   let dirStat;
+  let realRoot: string;
   try {
     dirStat = statSync(opts.directory);
-  } catch {
-    throw new Error(`file secret store directory does not exist: '${opts.directory}'`);
+    if (!dirStat.isDirectory()) {
+      return err(
+        startupError([`file secret store path is not a directory: '${opts.directory}'`]),
+      );
+    }
+    realRoot = realpathSync(opts.directory);
+  } catch (e: unknown) {
+    const code = (e as NodeJS.ErrnoException | null)?.code;
+    const detail =
+      code === "ENOENT"
+        ? `file secret store directory does not exist: '${opts.directory}'`
+        : `file secret store directory '${opts.directory}' could not be opened: ${e instanceof Error ? e.message : String(e)}`;
+    return err(startupError([detail]));
   }
-  if (!dirStat.isDirectory()) {
-    throw new Error(`file secret store path is not a directory: '${opts.directory}'`);
-  }
-  const realRoot = realpathSync(opts.directory);
   const maxBytes = opts.maxBytes ?? 65_536;
   if (!Number.isInteger(maxBytes) || maxBytes < 1 || maxBytes > 1_048_576) {
-    throw new RangeError("file secret store maxBytes must be between 1 and 1048576");
+    return err(startupError(["file secret store maxBytes must be between 1 and 1048576"]));
   }
 
-  const logger = opts.logger ?? noopLogger();
+  return ok(buildFileSecretStore(storeName, realRoot, maxBytes, opts.logger ?? noopLogger()));
+}
+
+export function fileSecretStore(opts: FileSecretStoreOptions): SecretStore {
+  const res = openFileSecretStore(opts);
+  if (!res.ok) {
+    throw new Error(res.error.problems[0]?.message ?? "invalid file secret store configuration");
+  }
+  return res.value;
+}
+
+function buildFileSecretStore(
+  storeName: string,
+  realRoot: string,
+  maxBytes: number,
+  logger: Logger,
+): SecretStore {
   const warnedWorldReadable = new Set<string>();
 
   return {

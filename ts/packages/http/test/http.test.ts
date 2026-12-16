@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { describe, it } from "node:test";
 import {
   ClientId,
@@ -16,6 +19,7 @@ import {
   TestClient,
   compileApp,
   cors,
+  createSpaFromDirectory,
   createSpaFromMemory,
   csrf,
   healthRoutes,
@@ -325,6 +329,32 @@ describe("@seroni/http conformance: spa.json (all 86 cases)", () => {
         c.expect.bodyLength,
         `SPA case #${i} (${c.request.method} ${c.request.path}) bodyLength`,
       );
+    }
+  });
+
+  it("createSpaFromDirectory returns ok(SpaBundle) for valid dir and StartupError for missing dir", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "seroni-spa-test-"));
+    try {
+      mkdirSync(path.join(dir, "assets"));
+      writeFileSync(path.join(dir, "index.html"), "<!doctype html><h1>hi</h1>");
+      writeFileSync(path.join(dir, "assets", "app.js"), "console.log('ok');");
+
+      const loaded = await createSpaFromDirectory(dir);
+      assert.equal(loaded.ok, true);
+      if (loaded.ok) {
+        assert.ok(loaded.value.index);
+        assert.equal(loaded.value.files.has("index.html"), true);
+        assert.equal(loaded.value.files.has("assets/app.js"), true);
+      }
+
+      const missing = await createSpaFromDirectory(path.join(dir, "does-not-exist"));
+      assert.equal(missing.ok, false);
+      if (!missing.ok) {
+        assert.equal(missing.error.kind, "startup-error");
+        assert.equal(missing.error.problems.length, 1);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

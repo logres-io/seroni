@@ -59,30 +59,48 @@ export class CookieKeys {
   /**
    * Parses `auth.cookie-keys` format: `"kid1:base64url32[,kid2:base64url32,...]"`.
    */
-  static parse(spec: string): CookieKeys {
+  static parse(spec: string): Result<CookieKeys, string> {
     if (!spec || spec.trim().length === 0) {
-      throw new Error("auth.cookie-keys must not be empty");
+      return err("auth.cookie-keys must not be empty");
     }
     const parts = spec.split(",");
     const entries: CookieKeyEntry[] = [];
+    const seenKids = new Set<string>();
     for (const raw of parts) {
       const part = raw.trim();
       const idx = part.indexOf(":");
       if (idx <= 0 || part.indexOf(":", idx + 1) >= 0) {
-        throw new Error("auth.cookie-keys entry must have format '<kid>:<base64url-32-bytes>'");
+        return err("auth.cookie-keys entry must have format '<kid>:<base64url-32-bytes>'");
       }
       const kid = part.slice(0, idx);
+      if (!KID_RE.test(kid)) {
+        return err(`Invalid cookie key id '${kid}'`);
+      }
+      if (seenKids.has(kid)) {
+        return err(`Duplicate cookie key id '${kid}'`);
+      }
       const b64 = part.slice(idx + 1);
       const decoded = decodeBase64UrlCanonical(b64);
       if (!decoded.ok) {
-        throw new Error(`auth.cookie-keys entry '${kid}' key must be canonical base64url`);
+        return err(`auth.cookie-keys entry '${kid}' key must be canonical base64url`);
       }
       if (decoded.value.byteLength !== KEY_BYTES) {
-        throw new Error(`auth.cookie-keys entry '${kid}' key must decode to 32 bytes`);
+        return err(`auth.cookie-keys entry '${kid}' key must decode to 32 bytes`);
       }
+      seenKids.add(kid);
       entries.push({ kid, key: decoded.value });
     }
-    return new CookieKeys(entries);
+    return ok(new CookieKeys(entries));
+  }
+
+  /**
+   * Parses `auth.cookie-keys` format or throws an Error on invalid input.
+   * Use in tests or static wiring; prefer `CookieKeys.parse()` for external configuration.
+   */
+  static of(spec: string): CookieKeys {
+    const res = CookieKeys.parse(spec);
+    if (!res.ok) throw new Error(res.error);
+    return res.value;
   }
 
   static generate(kid = "k1"): CookieKeys {

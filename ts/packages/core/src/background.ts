@@ -17,7 +17,8 @@ export interface LoopTick {
 export type LoopGateOutcome =
   | { readonly kind: "ran"; readonly fencingToken?: bigint }
   | { readonly kind: "skipped"; readonly reason: string }
-  | { readonly kind: "lost" };
+  | { readonly kind: "lost" }
+  | { readonly kind: "failed"; readonly reason: string };
 
 export interface LoopGate {
   run(
@@ -240,6 +241,16 @@ export class Background {
               state.lastErrorClass = "LockLost";
               this.#runsTotal.labels(state.name, "lost").inc();
               this.#runDuration.labels(state.name).recordMs(this.#clock.monotonicMs() - startMs);
+            } else if (gateOutcome.kind === "failed") {
+              state.consecutiveFailures += 1;
+              state.lastErrorClass = "GateFailed";
+              this.#runsTotal.labels(state.name, "failure").inc();
+              this.#runDuration.labels(state.name).recordMs(this.#clock.monotonicMs() - startMs);
+              this.#logger.error("background loop gate failed", {
+                loop: state.name,
+                run: runNo,
+                reason: gateOutcome.reason,
+              });
             } else {
               this.#runDuration.labels(state.name).recordMs(this.#clock.monotonicMs() - startMs);
             }

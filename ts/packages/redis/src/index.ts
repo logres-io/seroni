@@ -460,14 +460,20 @@ export class RedisConnections {
     const problems: string[] = [];
 
     for (const cfg of configs) {
-      const client = createRedisClient(cfg.options);
-      const ping = await client.ping();
-      if (!ping.ok) {
-        await client.close();
-        problems.push(`cannot connect to redis instance '${cfg.name}': ${ping.error.message}`);
-        continue;
+      try {
+        const client = createRedisClient(cfg.options);
+        const ping = await client.ping();
+        if (!ping.ok) {
+          await client.close();
+          problems.push(`cannot connect to redis instance '${cfg.name}': ${ping.error.message}`);
+          continue;
+        }
+        connected.push({ name: cfg.name, client });
+      } catch (e: unknown) {
+        problems.push(
+          `cannot connect to redis instance '${cfg.name}': ${e instanceof Error ? e.message : String(e)}`,
+        );
       }
-      connected.push({ name: cfg.name, client });
     }
 
     if (problems.length > 0) {
