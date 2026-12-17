@@ -9,7 +9,7 @@
 AGENTS.md	aggregatejoined,app,title
 Makefile	module,title
 README.md	app,app_snake,plural,port,title
-app/app.go	aggregatejoined,app,module,plural,plural words,title
+app/app.go	aggregatejoined,app,module,plural words,title
 app/main_test.go	app,module
 app/openapi_test.go	module
 app/receivers_test.go	aggregatejoined,module,plural,plural_snake
@@ -44,6 +44,7 @@ repairperson/repository_test.go	Aggregate,aggregatejoined,module
 repairperson/repairperson.go	Aggregate,aggregate words,aggregatejoined,plural,title
 repairperson/usecases.go	AGGREGATE_UPPER,Aggregate,aggregate,aggregate words,aggregatejoined,app,plural words,subdomain
 repairperson/usecases_test.go	aggregate words,aggregatejoined,module,plural_snake
+repairperson/web.go	aggregatejoined,plural,plural words
 sql/repair_people.sql	Aggregate,Plural,plural words,plural_snake
 sqlc.yaml	Plural,plural_snake
 tools/fwsql/main.go	aggregatejoined,plural,plural words
