@@ -42,6 +42,19 @@
         "@seroni/testing": "workspace:*",
       },
     },
+    "packages/client-settings": {
+      "name": "@seroni/client-settings",
+      "version": "0.1.0",
+      "dependencies": {
+        "@seroni/core": "workspace:*",
+        "@seroni/db": "workspace:*",
+        "@seroni/usecase": "workspace:*",
+      },
+      "devDependencies": {
+        "@seroni/runtime": "workspace:*",
+        "@seroni/testing": "workspace:*",
+      },
+    },
     "packages/core": {
       "name": "@seroni/core",
       "version": "0.1.0",
@@ -61,6 +74,48 @@
         "@seroni/runtime": "workspace:*",
         "@seroni/testing": "workspace:*",
         "@seroni/usecase": "workspace:*",
+      },
+    },
+    "packages/doclinks": {
+      "name": "@seroni/doclinks",
+      "version": "0.1.0",
+      "dependencies": {
+        "@seroni/core": "workspace:*",
+        "@seroni/db": "workspace:*",
+        "@seroni/http": "workspace:*",
+        "@seroni/objectstore": "workspace:*",
+        "@seroni/partitions": "workspace:*",
+        "@seroni/trace": "workspace:*",
+        "@seroni/usecase": "workspace:*",
+      },
+      "devDependencies": {
+        "@seroni/ratelimit": "workspace:*",
+        "@seroni/runtime": "workspace:*",
+        "@seroni/testing": "workspace:*",
+      },
+    },
+    "packages/filesign": {
+      "name": "@seroni/filesign",
+      "version": "0.1.0",
+      "dependencies": {
+        "@seroni/core": "workspace:*",
+      },
+      "devDependencies": {
+        "@seroni/testing": "workspace:*",
+      },
+    },
+    "packages/flags": {
+      "name": "@seroni/flags",
+      "version": "0.1.0",
+      "dependencies": {
+        "@seroni/core": "workspace:*",
+        "@seroni/db": "workspace:*",
+        "@seroni/httpclient": "workspace:*",
+        "@seroni/redis": "workspace:*",
+      },
+      "devDependencies": {
+        "@seroni/runtime": "workspace:*",
+        "@seroni/testing": "workspace:*",
       },
     },
     "packages/http": {
@@ -108,11 +163,155 @@
         "@seroni/http": "workspace:*",
         "@seroni/httpclient": "workspace:*",
         "@seroni/locks": "workspace:*",
+        "@seroni/secrets": "workspace:*",
       },
       "devDependencies": {
         "@seroni/runtime": "workspace:*",
         "@seroni/testing": "workspace:*",
         "@seroni/usecase": "workspace:*",
+      },
+    },
+    "packages/longrun": {
+      "name": "@seroni/longrun",
+      "version": "0.1.0",
+      "dependencies": {
+        "@seroni/core": "workspace:*",
+        "@seroni/db": "workspace:*",
+        "@seroni/http": "workspace:*",
+        "@seroni/logres": "workspace:*",
+        "@seroni/objectstore": "workspace:*",
+        "@seroni/partitions": "workspace:*",
+        "@seroni/trace": "workspace:*",
+        "@seroni/usecase": "workspace:*",
+      },
+      "devDependencies": {
+        "@seroni/locks": "workspace:*",
+        "@seroni/runtime": "workspace:*",
+        "@seroni/testing": "workspace:*",
+      },
+    },
+    "packages/mail": {
+      "name": "@seroni/mail",
+      "version": "0.1.0",
+      "dependencies": {
+        "@seroni/core": "workspace:*",
+        "@seroni/db": "workspace:*",
+        "@seroni/usecase": "workspace:*",
+      },
+      "devDependencies": {
+        "@seroni/runtime": "workspace:*",
+        "@seroni/testing": "workspace:*",
+      },
+    },
+    "packages/measure": {
+      "name": "@seroni/measure",
+      "version": "0.1.0",
+      "dependencies": {
+        "@seroni/core": "workspace:*",
+      },
+      "devDependencies": {
+        "@seroni/testing": "workspace:*",
+      },
+    },
+    "packages/metering": {
+      "name": "@seroni/metering",
+      "version": "0.1.0",
+      "dependencies": {
+        "@seroni/core": "workspace:*",
+        "@seroni/db": "workspace:*",
+        "@seroni/usecase": "workspace:*",
+      },
+      "devDependencies": {
+        "@seroni/runtime": "workspace:*",
+        "@seroni/testing": "workspace:*",
+      },
+    },
+    "packages/objectstore": {
+      "name": "@seroni/objectstore",
+      "version": "0.1.0",
+      "dependencies": {
+        "@seroni/core": "workspace:*",
+        "@seroni/http": "workspace:*",
+        "@seroni/secrets": "workspace:*",
+      },
+      "devDependencies": {
+        "@seroni/testing": "workspace:*",
+      },
+    },
+    "packages/openapi": {
+      "name": "@seroni/openapi",
+      "version": "0.1.0",
+      "dependencies": {
+        "@seroni/core": "workspace:*",
+        "@seroni/http": "workspace:*",
+        "@seroni/schema": "workspace:*",
+      },
+      "devDependencies": {
+        "@seroni/testing": "workspace:*",
+      },
+    },
+    "packages/partitions": {
+      "name": "@seroni/partitions",
+      "version": "0.1.0",
+      "dependencies": {
+        "@seroni/core": "workspace:*",
+        "@seroni/db": "workspace:*",
+        "@seroni/locks": "workspace:*",
+        "@seroni/objectstore": "workspace:*",
+      },
+      "devDependencies": {
+        "@seroni/runtime": "workspace:*",
+        "@seroni/testing": "workspace:*",
+      },
+    },
+    "packages/process": {
+      "name": "@seroni/process",
+      "version": "0.1.0",
+      "dependencies": {
+        "@seroni/core": "workspace:*",
+        "@seroni/http": "workspace:*",
+        "@seroni/logres": "workspace:*",
+      },
+      "devDependencies": {
+        "@seroni/httpclient": "workspace:*",
+        "@seroni/testing": "workspace:*",
+      },
+    },
+    "packages/protect": {
+      "name": "@seroni/protect",
+      "version": "0.1.0",
+      "dependencies": {
+        "@seroni/core": "workspace:*",
+        "@seroni/db": "workspace:*",
+        "@seroni/locks": "workspace:*",
+        "@seroni/secrets": "workspace:*",
+      },
+      "devDependencies": {
+        "@seroni/runtime": "workspace:*",
+        "@seroni/testing": "workspace:*",
+      },
+    },
+    "packages/push-server": {
+      "name": "@seroni/push-server",
+      "version": "0.1.0",
+      "dependencies": {
+        "@seroni/core": "workspace:*",
+        "@seroni/db": "workspace:*",
+        "@seroni/http": "workspace:*",
+        "@seroni/partitions": "workspace:*",
+        "@seroni/redis": "workspace:*",
+        "@seroni/usecase": "workspace:*",
+      },
+      "devDependencies": {
+        "@seroni/locks": "workspace:*",
+        "@seroni/logres": "workspace:*",
+        "@seroni/longrun": "workspace:*",
+        "@seroni/runtime": "workspace:*",
+        "@seroni/runtime-bun": "workspace:*",
+        "@seroni/runtime-node": "workspace:*",
+        "@seroni/schema": "workspace:*",
+        "@seroni/testing": "workspace:*",
+        "@seroni/workflow": "workspace:*",
       },
     },
     "packages/ratelimit": {
@@ -198,6 +397,23 @@
         "@seroni/runtime": "workspace:*",
       },
     },
+    "packages/trace": {
+      "name": "@seroni/trace",
+      "version": "0.1.0",
+      "dependencies": {
+        "@seroni/core": "workspace:*",
+        "@seroni/http": "workspace:*",
+      },
+      "devDependencies": {
+        "@seroni/db": "workspace:*",
+        "@seroni/httpclient": "workspace:*",
+        "@seroni/locks": "workspace:*",
+        "@seroni/logres": "workspace:*",
+        "@seroni/runtime": "workspace:*",
+        "@seroni/testing": "workspace:*",
+        "@seroni/usecase": "workspace:*",
+      },
+    },
     "packages/usecase": {
       "name": "@seroni/usecase",
       "version": "0.1.0",
@@ -210,13 +426,39 @@
         "@seroni/testing": "workspace:*",
       },
     },
+    "packages/workflow": {
+      "name": "@seroni/workflow",
+      "version": "0.1.0",
+      "dependencies": {
+        "@seroni/core": "workspace:*",
+        "@seroni/db": "workspace:*",
+        "@seroni/http": "workspace:*",
+        "@seroni/logres": "workspace:*",
+        "@seroni/partitions": "workspace:*",
+        "@seroni/trace": "workspace:*",
+        "@seroni/usecase": "workspace:*",
+      },
+      "devDependencies": {
+        "@seroni/ratelimit": "workspace:*",
+        "@seroni/runtime": "workspace:*",
+        "@seroni/testing": "workspace:*",
+      },
+    },
   },
   "packages": {
     "@seroni/auth": ["@seroni/auth@workspace:packages/auth"],
 
+    "@seroni/client-settings": ["@seroni/client-settings@workspace:packages/client-settings"],
+
     "@seroni/core": ["@seroni/core@workspace:packages/core"],
 
     "@seroni/db": ["@seroni/db@workspace:packages/db"],
+
+    "@seroni/doclinks": ["@seroni/doclinks@workspace:packages/doclinks"],
+
+    "@seroni/filesign": ["@seroni/filesign@workspace:packages/filesign"],
+
+    "@seroni/flags": ["@seroni/flags@workspace:packages/flags"],
 
     "@seroni/http": ["@seroni/http@workspace:packages/http"],
 
@@ -226,7 +468,27 @@
 
     "@seroni/logres": ["@seroni/logres@workspace:packages/logres"],
 
+    "@seroni/longrun": ["@seroni/longrun@workspace:packages/longrun"],
+
+    "@seroni/mail": ["@seroni/mail@workspace:packages/mail"],
+
+    "@seroni/measure": ["@seroni/measure@workspace:packages/measure"],
+
+    "@seroni/metering": ["@seroni/metering@workspace:packages/metering"],
+
+    "@seroni/objectstore": ["@seroni/objectstore@workspace:packages/objectstore"],
+
+    "@seroni/openapi": ["@seroni/openapi@workspace:packages/openapi"],
+
     "@seroni/orders-demo": ["@seroni/orders-demo@workspace:examples/orders-demo"],
+
+    "@seroni/partitions": ["@seroni/partitions@workspace:packages/partitions"],
+
+    "@seroni/process": ["@seroni/process@workspace:packages/process"],
+
+    "@seroni/protect": ["@seroni/protect@workspace:packages/protect"],
+
+    "@seroni/push-server": ["@seroni/push-server@workspace:packages/push-server"],
 
     "@seroni/ratelimit": ["@seroni/ratelimit@workspace:packages/ratelimit"],
 
@@ -244,7 +506,11 @@
 
     "@seroni/testing": ["@seroni/testing@workspace:packages/testing"],
 
+    "@seroni/trace": ["@seroni/trace@workspace:packages/trace"],
+
     "@seroni/usecase": ["@seroni/usecase@workspace:packages/usecase"],
+
+    "@seroni/workflow": ["@seroni/workflow@workspace:packages/workflow"],
 
     "@types/bun": ["@types/bun@1.4.5", "", { "dependencies": { "bun-types": "1.4.5" } }, "sha512-DpgwNI9z0L1S0gtb45QLCWgwCUcMLnsHYMJHQvpNj7erGiCGBvpggltAIeARrtobNMKMuy0UP7i56tKKgwFs/Q=="],
 
