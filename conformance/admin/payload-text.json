@@ -1,0 +1,16 @@
+{
+  "description": "How a JSON value the platform holds is shown as text in the admin area: the event payload of GET /api/admin/events/{id} (admin contract section 12.2) and the schema of an event type's version (section 11). 'json' is the value's text as the platform sends it. 'text' is what the answer carries: the same JSON on indented lines (two spaces), numbers, escapes and member order exactly as written; a string is its own text; null means the answer has no such field (nothing to show). 'status' 502 is an answer that is not valid JSON or repeats a member name: PLATFORM_ERROR.",
+  "cases": [
+    { "name": "numbers keep their digits", "json": "{\"amount\":10.50,\"id\":12345678901234567890,\"zero\":-0,\"exp\":1E+3}", "status": 200, "text": "{\n  \"amount\": 10.50,\n  \"id\": 12345678901234567890,\n  \"zero\": -0,\n  \"exp\": 1E+3\n}" },
+    { "name": "members keep their order, also names that look like numbers", "json": "{\"b\":1,\"10\":2,\"2\":3}", "status": 200, "text": "{\n  \"b\": 1,\n  \"10\": 2,\n  \"2\": 3\n}" },
+    { "name": "escapes stay as they were written", "json": "{\"a\":\"caf\\u00e9 \\/ <b> \\\"q\\\" \\\\\",\"\\u006b\":\"}],:{[\"}", "status": 200, "text": "{\n  \"a\": \"caf\\u00e9 \\/ <b> \\\"q\\\" \\\\\",\n  \"\\u006b\": \"}],:{[\"\n}" },
+    { "name": "nesting and empty containers", "json": " { \"a\" : [ 1 , [ ] , { } , { \"c\" : [ true , null ] } ] } ", "status": 200, "text": "{\n  \"a\": [\n    1,\n    [],\n    {},\n    {\n      \"c\": [\n        true,\n        null\n      ]\n    }\n  ]\n}" },
+    { "name": "a number alone", "json": "1.0", "status": 200, "text": "1.0" },
+    { "name": "a string is its own text", "json": "\"line\\nnext {\\\"a\\\": 1}\"", "status": 200, "text": "line\nnext {\"a\": 1}" },
+    { "name": "an empty array", "json": "[]", "status": 200, "text": "[]" },
+    { "name": "null is nothing", "json": "null", "status": 200, "text": null },
+    { "name": "an empty string is nothing", "json": "\"\"", "status": 200, "text": null },
+    { "name": "a member named twice", "json": "{\"a\":1,\"a\":2}", "status": 502, "text": null },
+    { "name": "not JSON", "json": "{\"a\":01}", "status": 502, "text": null }
+  ]
+}

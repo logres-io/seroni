@@ -202,8 +202,9 @@ describe("the workflows section", () => {
       assert.equal((one.json["run"] as { currentState: string }).currentState, "wait");
       for (const path of [`${base}/${theirs}`, `${base}/${theirs}/payload`]) {
         const a = await s.send(own, "GET", path);
-        assert.deepEqual([a.status, a.code], [404, "WORKFLOW_NOT_FOUND"], path);
+        assert.deepEqual([a.status, a.code], [404, "NOT_FOUND"], path);
       }
+      assert.equal((await s.send(own, "POST", `${base}/${theirs}/retry`, { reason: "x" })).code, "WORKFLOW_NOT_FOUND");
       const defs = await s.send(own, "GET", `${base}/definitions`);
       assert.deepEqual((defs.json["items"] as { name: string }[]).map((d) => d.name), ["approve"]);
 
@@ -441,8 +442,11 @@ describe("the clients section", () => {
       assert.deepEqual((await s.send(operator, "GET", `${base}/acme`)).json["proofs"], []);
       for (const name of ["nobody", "_platform"]) {
         const a = await s.send(operator, "GET", `${base}/${name}`);
-        assert.deepEqual([a.status, a.code], [404, "CLIENT_NOT_FOUND"], a.text);
+        assert.deepEqual([a.status, a.code], [404, "NOT_FOUND"], a.text);
       }
+
+      assert.equal((await s.send(operator, "POST", `${base}/nobody/retry`)).code, "CLIENT_NOT_FOUND");
+      assert.equal((await s.send(operator, "POST", `${base}/_platform/retry`)).code, "NOT_FOUND");
 
       const none = await s.send(operator, "GET", `${base}/acme/export`);
       assert.deepEqual([none.status, none.code], [404, "NOT_FOUND"]);

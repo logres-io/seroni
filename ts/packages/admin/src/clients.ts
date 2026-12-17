@@ -173,7 +173,8 @@ export interface ClientsAdmin {
   fileRoutes(registry: ClientsAdminPort, logger: Logger): readonly Route[];
 }
 
-const noSuchClient = serviceError(404, "CLIENT_NOT_FOUND", "There is no such client.");
+// As Go answers it. The document says CLIENT_NOT_FOUND, which only the use cases answer.
+const noSuchClient = serviceError(404, "NOT_FOUND", "There is no such client.");
 
 function clientOf(raw: string): Result<ClientId, ServiceError> {
   const c = ClientId.parse(raw);

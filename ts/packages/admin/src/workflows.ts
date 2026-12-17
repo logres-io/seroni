@@ -311,7 +311,8 @@ export function workflowsAdmin(application: ApplicationCode): WorkflowsAdmin {
       const opts = { logger, module: "admin" };
       const failed = (op: string, e: ServiceError): Result<never, ServiceError> =>
         e.httpStatus >= 500 ? internal(logger, op, e.code, e.message) : err(e);
-      const missing = err(serviceError(404, "WORKFLOW_NOT_FOUND", "Workflow run not found."));
+      // As Go answers the two reads. The document says WORKFLOW_NOT_FOUND, which only the actions answer.
+      const missing = err(serviceError(404, "NOT_FOUND", "Workflow run not found."));
       const runAnswer = (op: string, r: Result<RunView, ServiceError>): Result<AdminWorkflowRun, ServiceError> =>
         r.ok ? ok(runOf(r.value)) : failed(op, r.error);
       return [

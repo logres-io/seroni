@@ -386,12 +386,11 @@ export function usersAdmin(application: ApplicationCode): PlatformAdmin {
           async ({ params }) => {
             const userId = pathId(params.id, noInvitation);
             if (!userId.ok) return userId;
-            return callPlatform(platform, logger, {
+            return callPlatform<void>(platform, logger, {
               method: "DELETE",
               path: `${APPLICATION}/invitations/{id}`,
               pathParams: { ...app, id: userId.value },
               notFound: noInvitation,
-              read: () => undefined,
             });
           },
           opts,

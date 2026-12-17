@@ -14,6 +14,8 @@ import { boot, code, logging, must, serve, type LogLine, type Server } from "./h
 interface Fixed {
   readonly status?: number;
   readonly body?: unknown;
+  /** The body as it is, for what `JSON.stringify` cannot write. */
+  readonly text?: string;
 }
 interface Call {
   readonly call: string;
@@ -38,7 +40,7 @@ before(async () => {
       calls.push({ call, search: u.searchParams, headers: req.headers, body: Buffer.concat(chunks).toString("utf8") });
       const a = answers(call) ?? { status: 404, body: { error: "NOT_FOUND" } };
       res.writeHead(a.status ?? 200, { "Content-Type": "application/json" });
-      res.end(a.body === undefined ? "" : JSON.stringify(a.body));
+      res.end(a.text ?? (a.body === undefined ? "" : JSON.stringify(a.body)));
     });
   });
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
@@ -170,8 +172,156 @@ for (const file of ["users", "activity"] as const) {
   });
 }
 
+describe("conformance/admin/payload-text.json", () => {
+  interface TextCase {
+    readonly name: string;
+    readonly json: string;
+    readonly status: number;
+    readonly text: string | null;
+  }
+  const v = readConformanceJson<{ cases: TextCase[] }>("admin/payload-text.json");
+  assert.ok(v.cases.length > 0);
+  for (const c of v.cases) {
+    it(c.name, async () => {
+      answers = (call) => {
+        if (call === "GET /api/events/ev_1") {
+          return { text: `{"id":"ev_1","type":"orders:a:b:c","source":"s","time":"t","data":${c.json}}` };
+        }
+        if (call === "GET /api/event-types/et_1") {
+          return {
+            text: `{"id":"et_1","code":"orders:a:b:c","application":"orders","specVersions":[{"version":"0.9","status":"OLD"},{"version":"1.0","status":"CURRENT","schema":${c.json}}]}`,
+          };
+        }
+        return { body: [] };
+      };
+      const { server: s } = await start();
+      const all = { permissions: ["orders:admin:*:*"] };
+      const event = await s.send(all, "GET", "/api/admin/events/ev_1");
+      const eventType = await s.send(all, "GET", "/api/admin/event-types/et_1");
+      assert.deepEqual([event.status, eventType.status], [c.status, c.status], event.text);
+      if (c.status !== 200) {
+        assert.deepEqual([event.code, eventType.code], ["PLATFORM_ERROR", "PLATFORM_ERROR"]);
+        return;
+      }
+      assert.equal(event.json["data"] ?? null, c.text);
+      const versions = eventType.json["versions"] as { schema?: string }[];
+      assert.equal(versions[0]?.schema, undefined);
+      assert.equal(versions[1]?.schema ?? null, c.text);
+    });
+  }
+});
+
 describe("the sections behind the platform", () => {
   const view = { permissions: ["orders:admin:*:*"] };
+  const invitation = { email: "a@b.c", name: "A", clientId: "acme", roles: ["orders:clerk"] };
+  const operations: readonly (readonly [method: string, path: string, permission: string, body?: unknown])[] = [
+    ["GET", "/api/admin/users", "users:view"],
+    ["GET", "/api/admin/users/prn_1", "users:view"],
+    ["POST", "/api/admin/users", "users:invite", invitation],
+    ["GET", "/api/admin/invitations", "users:view"],
+    ["POST", "/api/admin/invitations/prn_1/resend", "users:resend", {}],
+    ["DELETE", "/api/admin/invitations/prn_1", "users:revoke"],
+    ["GET", "/api/admin/events", "activity:view"],
+    ["GET", "/api/admin/events/ev_1", "activity:view"],
+    ["GET", "/api/admin/dispatch-jobs", "activity:view"],
+    ["GET", "/api/admin/dispatch-jobs/dj_1", "activity:view"],
+  ];
+
+  it("decide the caller's permission before the body is read and before the platform is called", async () => {
+    answers = () => ({ status: 500, body: { error: "boom" } });
+    const { server: s } = await start();
+    const every = [...new Set(operations.map((o) => o[2]))].map((p) => `orders:admin:${p}`);
+    for (const [method, path, permission, body] of operations) {
+      const needed = `orders:admin:${permission}`;
+      const others = { permissions: ["orders:admin:console:view", "billing:admin:*:*", ...every.filter((p) => p !== needed)] };
+      for (const sent of body === undefined ? [undefined] : [body, { nonsense: true }]) {
+        const a = await s.send(others, method, path, sent);
+        assert.deepEqual([a.status, a.code, a.message], [403, "FORBIDDEN", `this needs the permission ${needed}`], path);
+      }
+      assert.equal((await s.send(undefined, method, path, body)).status, 401, path);
+    }
+    assert.deepEqual(calls, []);
+    for (const [method, path, permission, body] of operations) {
+      calls = [];
+      const a = await s.send({ permissions: [`orders:admin:${permission}`] }, method, path, body);
+      assert.deepEqual([a.status, a.code, calls.length], [502, "PLATFORM_ERROR", 1], `${method} ${path}: ${a.text}`);
+    }
+  });
+
+  it("check an invitation before anything is sent", async () => {
+    const { server: s } = await start();
+    for (const wrong of [
+      { email: "nope" }, { name: " " }, { clientId: "" }, { roles: [" "] }, { roles: Array(51).fill("clerk") }, { extra: 1 },
+    ]) {
+      const a = await s.send(view, "POST", "/api/admin/users", { ...invitation, ...wrong });
+      assert.deepEqual([a.status, calls.length], [400, 0], `${JSON.stringify(wrong)}: ${a.text}`);
+    }
+  });
+
+  it("send the filters and the page to the platform", async () => {
+    answers = (call) => ({ body: call.endsWith("/users") ? { users: [], total: 0 } : [] });
+    const { server: s } = await start();
+    const asked = async (path: string): Promise<Record<string, string>> => {
+      assert.equal((await s.send(view, "GET", path)).status, 200);
+      return Object.fromEntries(calls.at(-1)?.search ?? []);
+    };
+    assert.deepEqual(
+      await asked("/api/admin/events?type=orders:a:b:c&subject=s&correlationId=c&clientId=clt_1&limit=10&after=20&until=%20"),
+      { applications: "orders", type: "orders:a:b:c", subject: "s", correlationId: "c", clientId: "clt_1", limit: "11", offset: "20" },
+    );
+    assert.deepEqual(await asked("/api/admin/dispatch-jobs?status=FAILED&code=orders:a:b:c&messageGroup=g&limit=5"), {
+      applications: "orders", statuses: "FAILED", code: "orders:a:b:c", messageGroup: "g", limit: "6", offset: "0",
+    });
+    assert.deepEqual(await asked("/api/admin/users?q=ann&active=false&clientId=acme&roles=orders:clerk,billing:x,short&after=2"), {
+      q: "ann", active: "false", clientId: "acme", roles: "orders:clerk,short", page: "2", pageSize: "50",
+    });
+  });
+
+  it("end on a page that is exactly full", async () => {
+    answers = (call) => ({ body: { [call.endsWith("/users") ? "users" : "invitations"]: [], total: 4 } });
+    const { server: s } = await start();
+    for (const list of ["users", "invitations"]) {
+      assert.equal((await s.send(view, "GET", `/api/admin/${list}?limit=2`)).json["nextCursor"], "1");
+      assert.equal((await s.send(view, "GET", `/api/admin/${list}?limit=2&after=1`)).json["nextCursor"], undefined);
+    }
+  });
+
+  it("refuse a bad cursor, time or status before the platform is asked", async () => {
+    const { server: s } = await start();
+    for (const [path, code] of [
+      ["events?after=-1", "INVALID_CURSOR"], ["events?until=2026-13-01", "INVALID_TIMESTAMP"],
+      ["dispatch-jobs?since=nope", "INVALID_TIMESTAMP"], ["dispatch-jobs?status=completed", "INVALID_STATUS"],
+      ["dispatch-jobs?after=1.5", "INVALID_CURSOR"],
+    ] as const) {
+      const a = await s.send(view, "GET", `/api/admin/${path}`);
+      assert.deepEqual([a.status, a.code], [400, code], path);
+    }
+    assert.deepEqual(calls, []);
+  });
+
+  it("read an answer without a body as a failure, except for a revoke", async () => {
+    answers = () => ({ status: 200 });
+    const { server: s } = await start();
+    assert.equal((await s.send(view, "GET", "/api/admin/events")).code, "PLATFORM_ERROR");
+    assert.equal((await s.send(view, "DELETE", "/api/admin/invitations/prn_1")).status, 204);
+  });
+
+  it("show a target without its credentials, and no job whose code only starts like the application", async () => {
+    const job = (id: string, code: string, targetUrl: string) => ({ id, code, targetUrl, status: "FAILED" });
+    answers = () => ({
+      body: [
+        job("a", "orders", "https://u:p@host.example:8443/hooks/x@y?token=S#f"),
+        job("b", "orders-x:y", "https://h/"),
+        job("c", "orders:a:b:c", "https://h/x@y"),
+      ],
+    });
+    const { server: s } = await start();
+    const a = await s.send(view, "GET", "/api/admin/dispatch-jobs");
+    assert.deepEqual(
+      (a.json["items"] as { id: string; targetUrl: string }[]).map((j) => [j.id, j.targetUrl]),
+      [["a", "https://host.example:8443/hooks/x@y"], ["c", "https://h/x@y"]],
+    );
+  });
 
   it("answer 503 without a platform connection and are refused for another application", async () => {
     const { server: s } = await start(platform(false));

@@ -45,7 +45,8 @@ export interface PlatformCall<T> {
   /** Blank values are not sent. */
   readonly query?: Readonly<Record<string, string | undefined>>;
   readonly json?: unknown;
-  readonly read: (a: AnswerReader) => T;
+  /** Reads the answer; left out for a call whose answer has no body. */
+  readonly read?: (a: AnswerReader) => T;
   /** The answer to a platform 404; without it a 404 is a failed call. */
   readonly notFound?: ServiceError;
   /** `false` for the catalog reads, where a platform refusal carries nothing for the caller. */
@@ -79,7 +80,7 @@ export async function callPlatform<T>(
   const options: PlatformExchangeOptions = {
     query,
     classifyRejected: call.classifyRejected ?? true,
-    expectJson: method !== "DELETE",
+    expectJson: false,
     ...(call.pathParams !== undefined ? { pathParams: call.pathParams } : {}),
     ...(call.json !== undefined ? { json: call.json } : {}),
   };
@@ -87,7 +88,8 @@ export async function callPlatform<T>(
   let kind: string;
   let cause: string;
   if (raw.ok) {
-    const read = readAnswer(raw.value, call.read);
+    if (call.read === undefined) return ok(undefined as T);
+    const read = readAnswer(typeof raw.value === "string" ? raw.value : null, call.read);
     if (read.ok) return read;
     kind = "other";
     cause = read.error;
