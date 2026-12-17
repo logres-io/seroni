@@ -1,0 +1,1 @@
+invalid process spec: code must have 3 colon-separated segments; name is required; initialState "nope" not declared; timeout target "ghost" not found; at least one terminal state is required; trigger x:y:z:w requires correlation extractors; unknown from state "zz"; unknown nextState "q"; at least one trigger must use StartIfMissing; barrier target "gone" not found

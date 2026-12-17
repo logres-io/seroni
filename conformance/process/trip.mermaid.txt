@@ -1,0 +1,6 @@
+stateDiagram-v2
+    [*] --> in_transit : haul∶trips∶trip∶started / dispatch notify∶send-eta
+    in_transit --> completed : haul∶trips∶trip∶completed
+    in_transit --> overdue : ETA +12h
+    overdue --> completed : haul∶trips∶trip∶completed
+    completed --> [*]

@@ -1,0 +1,8 @@
+stateDiagram-v2
+    [*] --> awaiting_pick : fulfil∶orders∶order∶released / dispatch warehouse∶pick-order
+    awaiting_pick --> completed : warehouse∶picking∶order∶picked / dispatch acme-int∶request-qa
+    awaiting_pick --> escalated : pick SLA 4h
+    awaiting_pick --> qa_hold : warehouse∶picking∶order∶picked / dispatch acme-int∶request-qa
+    escalated --> completed : warehouse∶picking∶order∶picked / dispatch acme-int∶request-qa
+    escalated --> qa_hold : warehouse∶picking∶order∶picked / dispatch acme-int∶request-qa
+    completed --> [*]

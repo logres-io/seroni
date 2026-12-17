@@ -1,0 +1,15 @@
+stateDiagram-v2
+    [*] --> start_here : acme∶flow∶order∶placed / dispatch a-d∶x, a∶c, z∶b
+    start_here --> wait : acme∶flow∶order∶paid
+    start_here --> wait : timeout 90m
+    start_here -->  : acme∶flow∶order∶paid
+    start_here --> 😀 : acme∶flow∶order∶paid
+    wait --> done : acme∶flow∶a to b∶c / dispatch a∶b, a b, a　b
+    wait --> done : joined  to  ok
+    wait --> start_here : back  to  again
+    wait --> wait : acme∶flow∶order∶paid
+    wait -->  : acme∶flow∶order∶paid
+    wait -->  : all(paid, picked)
+    wait --> 😀 : acme∶flow∶order∶paid
+    cancelled --> [*]
+    done --> [*]
