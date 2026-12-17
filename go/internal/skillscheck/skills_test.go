@@ -25,6 +25,8 @@ const (
 	javaTemplateDir = goRoot + "/fwcli/_template/java-service"
 	// rustTemplateDir is the Rust application template's files (go/fwcli).
 	rustTemplateDir = goRoot + "/fwcli/_template/rust-service"
+	// tsTemplateDir is the TypeScript application template's files (go/fwcli).
+	tsTemplateDir = goRoot + "/fwcli/_template/ts-service"
 	// embeddedSkills is the copy of the skills fw embeds.
 	embeddedSkills = goRoot + "/fwcli/skills"
 	// docsPages is the docs site's sources, a sibling repository. The link check is skipped when
@@ -448,6 +450,7 @@ func TestTheTemplatesRulesFileAndReadmeNameOnlyWhatExists(t *testing.T) {
 		{"go-service", templateDir},
 		{"java-service", javaTemplateDir},
 		{"rust-service", rustTemplateDir},
+		{"ts-service", tsTemplateDir},
 	} {
 		for _, f := range []string{"AGENTS.md", "README.md"} {
 			t.Run(tpl.name+"/"+f, func(t *testing.T) {

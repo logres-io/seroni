@@ -1,68 +1,55 @@
 # Sample Title
 
 Sample Title (`sample-app`) is a TypeScript service on the Seroni framework, made by
-`seroni new --lang ts`. It runs on Bun (the default) and on Node 24 or later. Where code lives:
+`seroni new --lang ts`; it runs on Bun (the default) and on Node 24 or later. Where code lives:
 
-- `src/main.ts` picks the command (`serve`, `openapi`, `sync`). `src/app.ts` declares the modules,
+- `src/main.ts` picks the command (`serve`, `openapi`, `sync`); `src/app.ts` declares the modules,
   the roles and the event types `sync` sends, and builds the service in one linear function.
-- `src/sample-items/` holds the sample item: `domain.ts` (values, permissions, event types),
-  `repository.ts` (its SQL), `usecases.ts`, `api.ts` (typed operations in route groups), `admin.ts`
-  (its section of the admin area), `review.ts` (the review timer's receiver) and `module.ts` (its
-  migrations). A second aggregate is a second folder beside it, declared and built in `src/app.ts`
-  (skill `flowcatalyst-application-layout`).
-- `migrations/` holds SQL migrations, `config/` the settings, `test/` the tests. `web/openapi.json` is
-  generated and committed. The admin area is JSON operations: TypeScript has no server-rendered page.
+- `src/sample-items/`, the sample item: `domain.ts` (values, permissions, event types), `repository.ts`,
+  `usecases.ts`, `api.ts` (typed operations in route groups), `admin.ts` (its admin section),
+  `review.ts` (the review timer's receiver), `module.ts` (its migrations). A second aggregate is a
+  second folder beside it (skill `flowcatalyst-application-layout`).
+- `migrations/`, `config/`, `test/`; `web/openapi.json` is generated. The admin area is JSON only.
 
 ## Commands
 
-- `make check` before every commit: the type check, the framework's rules (`seroni-lint`), all tests
-  (OpenAPI drift and SQL check included) and `cmp AGENTS.md CLAUDE.md`. `make test RUNTIME=node` runs
-  the tests on Node.
+- `make check` before every commit: types, the framework's rules (`seroni-lint`), all tests (OpenAPI
+  drift and SQL included), `cmp AGENTS.md CLAUDE.md`. `make test RUNTIME=node` tests on Node.
 - `make lint` names each finding's rule. Fix the code; accept a finding only for a true reason, with
-  `// seroni-lint-ignore <rule>: <why>` on its line or the line above. An ignore that matches nothing
-  is a finding too.
-- `make openapi` after changing an HTTP operation; commit `web/openapi.json`.
-- `make install` after changing `package.json`; commit `bun.lock`.
-- `make run` starts the service with `APP_ENV=local` on port `18091` (never use 8080 or 15432:
-  they belong to `logres`).
+  `// seroni-lint-ignore <rule>: <why>` on or above its line; an unused ignore is a finding.
+- `make openapi` after changing an HTTP operation; `make install` after changing `package.json`
+  (commit `bun.lock`); `make run` serves on port `18091` (never 8080 or 15432: they are `logres`'s).
 
 ## Rules for every change
 
 - Business data is written only by a `UseCase` (`@seroni/usecase`), so validation, authorization, the
-  event, the audit row and the outbox commit together or not at all; no write or transaction in an
-  HTTP handler or a step, checked by `seroni-lint` `write-boundary`.
-- Time comes from the injected `Clock` (`boot.clock`) and ids from `boot.ids`; never call `Date.now()`
-  or `new Date()` (`injected-clock`). A workflow handler also takes no random value
+  event, the audit row and the outbox commit together; no write or transaction in an HTTP handler or
+  a step (`write-boundary`).
+- Time comes from the injected `Clock` (`boot.clock`), ids from `boot.ids`; never read the system
+  clock or call `new Date()` (`injected-clock`); a workflow handler takes no random value either
   (`workflow-determinism`).
-- The client comes from the `Context`, never from a request body, path or query; every query on an
-  aggregate table filters on `client_id`.
-- A permission is declared on the operation or its group and checked again in the use case's
-  `authorize`. A role is written once, in `ownRoles` in `src/app.ts`: `sync` declares it to the platform
-  and the sign-in maps it to its permissions. The role `admin` is made from the admin sections.
-- An event type a use case writes is declared in `definitions` in `src/app.ts`, or the platform
-  refuses the event.
-- A deadline or a reminder is a dispatch job with `scheduledFor`, added to the plan with
-  `andDispatch`, never a timer in memory. Its handler is on a named dispatch endpoint of its own,
-  claims the delivery with `delivery.once` and runs a use case with `runJoined` in one transaction.
-- An expected outcome is a `Result`, never an exception. A no-op returns `noChange`, not an error.
-  A `Result` or promise a call returns is used, never dropped (`handled-outcome`): log, count or
-  return its failure.
-- A value from outside (a request, a row, a setting) becomes an id with `parse`, which returns a
-  `Result`; `ClientId.of` and the like are for literals (`literal-of`). A log line where a `Context`
-  is at hand passes it (`log-context`).
-- Every changeable aggregate has a `version` column; its repository's `update` and `delete` put
-  `version = expected` in the `WHERE` (`version-check`).
-- SQL is written with `defineQueries` and named parameters, every write included, and is checked by
-  `test/sql.test.ts`. Kysely is only for a read whose filters, sorting or paging vary: a test runs
-  each combination. Never put SQL together from text. A released migration is never edited.
-- No secret in the repository, a log or an error message: values come from environment variables or
-  `config/secrets.local.yaml` (read only when `APP_ENV` is `local` or `test`). A revealed secret or
-  protected value, or a signed URL, never reaches a log, an error, a span or audit data
-  (`secret-sink`).
+- The client comes from the `Context`, never from a request; every query on an aggregate table
+  filters on `client_id`.
+- A permission is declared on the operation or its group and checked again in `authorize`. A role is
+  written once, in `ownRoles` in `src/app.ts`; the role `admin` is made from the admin sections. An
+  event type a use case writes is declared in `definitions` there, or the platform refuses it.
+- A deadline or reminder is a dispatch job with `scheduledFor` (`andDispatch`), never a timer in
+  memory; its handler, on a named dispatch endpoint of its own, claims it with `delivery.once` and
+  runs a use case with `runJoined`.
+- An expected outcome is a `Result`, never an exception; a no-op returns `noChange`. A `Result` or
+  promise a call returns is used: log, count or return its failure (`handled-outcome`).
+- A value from outside becomes an id with `parse`; `ClientId.of` and the like are for literals
+  (`literal-of`). A log line where a `Context` is at hand passes it (`log-context`).
+- A changeable aggregate has a `version` column, and `update` and `delete` put `version = expected` in
+  the `WHERE` (`version-check`).
+- SQL is `defineQueries` with named parameters, every write included, checked by `test/sql.test.ts`.
+  Kysely is only for a read whose filters, sorting or paging vary, or a batch insert of a variable
+  number of rows; a test runs each form. Never build SQL from text; never edit a released migration.
+- No secret in the repository, a log or an error: values come from the environment or
+  `config/secrets.local.yaml` (only when `APP_ENV` is `local` or `test`). A revealed secret, protected
+  value or signed URL never reaches a log, an error, a span or audit data (`secret-sink`).
 - Types are stripped, not compiled: no `enum`, namespace or parameter property; relative imports end
-  in `.ts`. No `any`. Never edit `web/openapi.json` by hand.
-- Database tests run on a real PostgreSQL (`@seroni/testing`); do not mock the database.
-
+  in `.ts`; no `any`. Database tests run on a real PostgreSQL (`@seroni/testing`), never a mock.
 ## Skills
 
 The skills in `.agents/skills/` and `.claude/skills/` describe this framework version. Load the
