@@ -155,7 +155,7 @@ export function memorySessionStore(opts: SessionStoreOptions = {}): SessionStore
 /** The record travels in the cookie, sealed with `auth.cookie-keys`. Nothing is kept on the server. */
 export function cookieSessionStore(cookieKeys: CookieKeys, opts: SessionStoreOptions = {}): SessionStore {
   const clock = opts.clock ?? systemClock();
-  const decoder = new TextDecoder("utf-8", { fatal: true });
+  const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   const seal = (kind: RecordKind, json: string, expiresAtMs: number): Result<string, string> => {
     let data: unknown;
     try {

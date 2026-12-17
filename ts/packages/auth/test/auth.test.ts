@@ -200,6 +200,16 @@ describe("@seroni/auth — negative JWT security tests", () => {
     if (!r.ok) assert.equal(r.error.reason, "signature");
   });
 
+  it("rejects a validly signed token whose claims begin with a byte order mark", async () => {
+    const [h] = signRsaJwt({ alg: "RS256", typ: "JWT", kid: "rsa-1" }, baseClaims(), rsa.privateKey).split(".");
+    for (const [mark, accepted] of [["", true], ["\uFEFF", false]] as const) {
+      const p = encodeBase64Url(new TextEncoder().encode(mark + JSON.stringify(baseClaims())));
+      const sig = cryptoSign("sha256", Buffer.from(`${h}.${p}`, "ascii"), rsa.privateKey);
+      const r = await verifier.verifyAccessToken(`${h}.${p}.${encodeBase64Url(new Uint8Array(sig))}`);
+      assert.equal(r.ok, accepted);
+    }
+  });
+
   it("rejects tampered payload and tampered signature", async () => {
     const valid = signRsaJwt({ alg: "RS256", typ: "JWT", kid: "rsa-1" }, baseClaims(), rsa.privateKey);
     const [h, p, s] = valid.split(".");

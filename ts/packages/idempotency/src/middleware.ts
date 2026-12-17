@@ -5,12 +5,11 @@ import {
   type Clock,
   type CryptoPort,
   type Logger,
-  type ServiceError,
   instantFromMillis,
   instantToMillis,
   nodeCrypto,
 } from "@seroni/core";
-import { problem, type HttpMiddleware, type HttpRequestState } from "@seroni/http";
+import { problem, readBody, type HttpMiddleware, type HttpRequestState } from "@seroni/http";
 import { databaseKeyStore, type KeyScope, type KeyStore, type KeptAnswer, type KeptRow } from "./store.ts";
 import type { Db } from "@seroni/db";
 
@@ -24,7 +23,7 @@ export const MAX_KEY_LENGTH = 200;
 export const DEFAULT_RETENTION_MS = 24 * 60 * 60 * 1000;
 export const DEFAULT_WAIT_MS = 10_000;
 export const DEFAULT_IN_FLIGHT_TIMEOUT_MS = 5 * 60 * 1000;
-/** The default largest request body the middleware reads (the server's default limit). */
+/** The largest request body read when the route's limit is not known. */
 export const DEFAULT_MAX_BODY_BYTES = 5 * 1024 * 1024;
 /** The default largest answer kept; a larger one is sent on but not kept (its key is freed). */
 export const DEFAULT_MAX_KEPT_BYTES = 8 * 1024 * 1024;
@@ -36,7 +35,7 @@ export interface IdempotencyOptions {
   readonly waitMs?: number;
   /** How long an unfinished reservation holds its key (default 5 min). */
   readonly inFlightTimeoutMs?: number;
-  /** The largest request body read for the hash; the route's own limit is not visible to a middleware. */
+  /** The largest request body read for the hash; by default the route's own limit. */
   readonly maxBodyBytes?: number;
   /** The largest answer kept; a larger one is not kept, like a streamed one. */
   readonly maxKeptBytes?: number;
@@ -79,43 +78,8 @@ export function requestHash(crypto: CryptoPort, method: string, rawPath: string,
   return crypto.sha256Hex(all);
 }
 
-function refuse(state: HttpRequestState, status: number, code: string, message: string): Response {
-  state.errorCode = code;
+function refuse(status: number, code: string, message: string): Response {
   return problem(serviceError(status, code, message));
-}
-
-async function readLimited(
-  req: { readonly headers: { get(name: string): string | null }; readonly body: ReadableStream<Uint8Array> | null },
-  max: number,
-): Promise<Uint8Array | "too-large" | "unreadable"> {
-  const cl = req.headers.get("Content-Length");
-  if (cl !== null && Number.isFinite(Number(cl)) && Number(cl) > max) return "too-large";
-  if (req.body === null) return new Uint8Array(0);
-  const reader = req.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      total += value.byteLength;
-      if (total > max) {
-        // not awaited: the cancel of one branch of a tee settles only when the other is cancelled too
-        void reader.cancel().catch(() => undefined);
-        return "too-large";
-      }
-      chunks.push(value);
-    }
-  } catch {
-    return "unreadable";
-  }
-  const out = new Uint8Array(total);
-  let off = 0;
-  for (const c of chunks) {
-    out.set(c, off);
-    off += c.byteLength;
-  }
-  return out;
 }
 
 const sleep = (ms: number, signal: AbortSignal | undefined): Promise<boolean> =>
@@ -203,7 +167,6 @@ export function idempotencyMiddleware(store: KeyStore, opts: IdempotencyOptions 
   const retentionMs = opts.retentionMs ?? DEFAULT_RETENTION_MS;
   const waitMs = opts.waitMs ?? DEFAULT_WAIT_MS;
   const inFlightMs = opts.inFlightTimeoutMs ?? DEFAULT_IN_FLIGHT_TIMEOUT_MS;
-  const maxBody = opts.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
   const maxKept = opts.maxKeptBytes ?? DEFAULT_MAX_KEPT_BYTES;
 
   const dbFailure = (what: string, e: { readonly message: string }): Error => new Error(`idempotency: ${what}: ${e.message}`);
@@ -224,7 +187,6 @@ export function idempotencyMiddleware(store: KeyStore, opts: IdempotencyOptions 
     // a header sent twice reaches here joined with ", ", which holds a space
     if (!validKey(key)) {
       return refuse(
-        state,
         400,
         "IDEMPOTENCY_KEY_INVALID",
         `an Idempotency-Key is 1 to ${MAX_KEY_LENGTH} printable ASCII characters, sent once`,
@@ -235,17 +197,11 @@ export function idempotencyMiddleware(store: KeyStore, opts: IdempotencyOptions 
       throw new Error(`idempotency: the middleware is on route ${state.matchedRoute}, which resolves no context`);
     }
     if (cx.principal === undefined) {
-      return refuse(state, 400, "IDEMPOTENCY_KEY_UNSUPPORTED", "an Idempotency-Key needs an authenticated caller");
+      return refuse(400, "IDEMPOTENCY_KEY_UNSUPPORTED", "an Idempotency-Key needs an authenticated caller");
     }
-    const body = await readLimited(state.request.clone(), maxBody);
-    if (body === "too-large") {
-      const e: ServiceError = serviceError(413, "PAYLOAD_TOO_LARGE", "request body exceeds maximum size");
-      state.errorCode = e.code;
-      return problem(e, { Connection: "close" });
-    }
-    if (body === "unreadable") {
-      return refuse(state, 400, "BAD_REQUEST", "failed to read request body");
-    }
+    const read = await readBody(state.request.clone(), opts.maxBodyBytes ?? state.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES);
+    if (!read.ok) return problem(read.error);
+    const body = read.value;
     const sc: KeyScope = { client: cx.client, principal: cx.principal.id, key };
     const hash = requestHash(crypto, state.method, state.rawPath, state.rawQuery, body);
     const signal = state.request.signal;
@@ -274,19 +230,18 @@ export function idempotencyMiddleware(store: KeyStore, opts: IdempotencyOptions 
         const row = found.value;
         if (row === undefined) continue; // freed (or expired) since: take it
         if (row.hash !== hash) {
-          return refuse(state, 422, "IDEMPOTENCY_KEY_REUSED", "this Idempotency-Key was used for another request");
+          return refuse(422, "IDEMPOTENCY_KEY_REUSED", "this Idempotency-Key was used for another request");
         }
         if (row.status !== null) return replay(row);
         if (timedOut) {
           return refuse(
-            state,
             409,
             "IDEMPOTENCY_IN_PROGRESS",
             "the first request with this Idempotency-Key is still running; retry shortly",
           );
         }
         if (!(await sleep(poll, signal))) {
-          return refuse(state, 499, "CANCELED", "the request was canceled");
+          return refuse(499, "CANCELED", "the request was canceled");
         }
         poll = Math.min(2 * poll, 250);
       }

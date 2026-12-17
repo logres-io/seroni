@@ -9,6 +9,7 @@ const METRIC_NAME_RE = /^[a-z][a-z0-9_]*$/;
 const LABEL_NAME_RE = /^[a-z][a-z0-9_]*$/;
 
 export interface CounterSeries {
+  /** Adds `amount` (1); one that is negative or not a finite number is ignored, so a recording never throws. */
   inc(amount?: number): void;
 }
 
@@ -248,9 +249,7 @@ export class MemoryMetrics implements Metrics {
       const key = seriesKey(norm);
       return {
         inc: (amount = 1): void => {
-          if (amount < 0 || !Number.isFinite(amount)) {
-            throw new Error("Counter increment must be a finite non-negative number");
-          }
+          if (!(amount >= 0 && Number.isFinite(amount))) return;
           let entry = values.get(key);
           if (!entry) {
             if (values.size >= this.#maxSeries) {
@@ -622,9 +621,12 @@ export function javaDouble(v: number): string {
   if (v === Number.NEGATIVE_INFINITY) return "-Infinity";
   if (v === 0) return Object.is(v, -0) ? "-0.0" : "0.0";
   const a = Math.abs(v);
-  const m = /^(\d)(?:\.(\d+))?e([+-]\d+)$/.exec(a.toExponential());
+  const parse = (text: string): RegExpExecArray | null => /^(\d)(?:\.(\d+))?e([+-]\d+)$/.exec(text);
+  let m = parse(a.toExponential());
+  // Java writes at least two digits, and of those the two nearest the value: 4.9E-324, not 5.0E-324.
+  if (m !== null && m[2] === undefined) m = parse(a.toExponential(1));
   if (m === null) return String(v);
-  const digits = `${m[1]}${m[2] ?? ""}`;
+  const digits = `${m[1]}${(m[2] ?? "").replace(/^0$/, "")}`;
   const exp = Number(m[3]);
   const sign = v < 0 ? "-" : "";
   if (a >= 1e-3 && a < 1e7) {

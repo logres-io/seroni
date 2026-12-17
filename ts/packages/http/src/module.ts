@@ -1,9 +1,9 @@
 import {
   Setting,
   between,
-  err,
+  errorFields,
+  formatNanos,
   ok,
-  startupError,
   type Boot,
   type Declarations,
   type Module,
@@ -11,11 +11,19 @@ import {
   type Serve,
   type SettingHandle,
   type StartupError,
-  type StartupProblem,
 } from "@seroni/core";
 import { compileApp, type CompiledHttpApp } from "./app-handler.ts";
 import { healthRoutes, metricsRoutes } from "./endpoints.ts";
-import { cors } from "./middleware.ts";
+import {
+  DEFAULT_CORS_EXPOSED,
+  DEFAULT_CORS_HEADERS,
+  DEFAULT_CORS_MAX_AGE_SECONDS,
+  DEFAULT_CORS_METHODS,
+  checkCorsMethods,
+  checkCorsOrigins,
+  checkHeaderNames,
+  cors,
+} from "./middleware.ts";
 import type { SpaBundle } from "./spa.ts";
 import type {
   ContextResolver,
@@ -28,23 +36,7 @@ import type {
 export const HTTP_MODULE_ID = "http";
 
 const NS_PER_MS = 1_000_000n;
-
-export const DEFAULT_CORS_METHODS: readonly string[] = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"];
-export const DEFAULT_CORS_HEADERS: readonly string[] = [
-  "Authorization",
-  "Content-Type",
-  "DPoP",
-  "Idempotency-Key",
-  "Last-Event-ID",
-  "X-Correlation-Id",
-  "traceparent",
-  "tracestate",
-];
-export const DEFAULT_CORS_EXPOSED: readonly string[] = [
-  "X-Correlation-Id",
-  "Idempotency-Replayed",
-  "traceparent",
-];
+const DEFAULT_DRAIN_MS = 10_000;
 
 const LITERAL_PATH = /^(\/[A-Za-z0-9._~-]+)+$/;
 
@@ -82,21 +74,22 @@ export const httpSettings = {
   ).optional(),
   corsAllowedOrigins: Setting.stringList(
     "http.cors.allowed-origins",
-    "Origins (scheme://host[:port]) that may call from a browser, or * alone; empty turns CORS off.",
-  ).default([]),
-  corsAllowedMethods: Setting.stringList("http.cors.allowed-methods", "Methods a preflight allows.").default(
-    DEFAULT_CORS_METHODS,
-  ),
-  corsAllowedHeaders: Setting.stringList("http.cors.allowed-headers", "Request headers a preflight allows.").default(
-    DEFAULT_CORS_HEADERS,
-  ),
-  corsExposedHeaders: Setting.stringList(
-    "http.cors.exposed-headers",
-    "Response headers a browser may read.",
-  ).default(DEFAULT_CORS_EXPOSED),
-  corsMaxAge: Setting.duration("http.cors.max-age", "How long a browser may cache a preflight answer.").default(
-    600_000n * NS_PER_MS,
-  ),
+    "Origins (scheme://host[:port]) whose pages may call this API from a browser, or * for any; empty turns CORS off.",
+  )
+    .checked(checkCorsOrigins)
+    .default([]),
+  corsAllowedMethods: Setting.stringList("http.cors.allowed-methods", "Methods a cross-origin request may use.")
+    .checked(checkCorsMethods)
+    .default(DEFAULT_CORS_METHODS),
+  corsAllowedHeaders: Setting.stringList("http.cors.allowed-headers", "Request headers a cross-origin request may send.")
+    .checked(checkHeaderNames)
+    .default(DEFAULT_CORS_HEADERS),
+  corsExposedHeaders: Setting.stringList("http.cors.exposed-headers", "Response headers a cross-origin page may read.")
+    .checked(checkHeaderNames)
+    .default(DEFAULT_CORS_EXPOSED),
+  corsMaxAge: Setting.duration("http.cors.max-age", "How long a browser may keep a preflight's answer.")
+    .checked(between(0n, 24n * 3_600_000n * NS_PER_MS, formatNanos))
+    .default(BigInt(DEFAULT_CORS_MAX_AGE_SECONDS) * 1000n * NS_PER_MS),
 } as const;
 
 export interface HttpBuildOptions {
@@ -115,15 +108,18 @@ export interface HttpServing {
   readonly serve: Serve;
   /** The address after start, undefined before it. */
   url(): string | undefined;
+  /**
+   * Runs `hook` when shutdown begins: after the server has begun to refuse new requests, and before it waits
+   * for the requests in flight. Hooks run one after another, in the order registered; `signal` is aborted
+   * when the grace runs out, and the server then goes on without waiting for them. Every request sees the same moment through `drainSignal`.
+   */
+  beforeDrain(hook: (signal: AbortSignal) => void | Promise<void>): void;
 }
 
 export interface HttpDeclared {
   /** Builds the health and metrics routes, CORS and the compiled application, and the `Serve` that listens. */
   build(boot: Boot, opts: HttpBuildOptions): Result<HttpServing, StartupError>;
 }
-
-const TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
-const ORIGIN = /^[a-z][a-z0-9+.-]*:\/\/[^/\s?#]+$/i;
 
 interface CorsHandles {
   readonly origins: SettingHandle<readonly string[], "present">;
@@ -133,45 +129,17 @@ interface CorsHandles {
   readonly maxAge: SettingHandle<bigint, "present">;
 }
 
-function corsProblems(boot: Boot, c: CorsHandles): { readonly problems: StartupProblem[]; readonly mw?: HttpMiddleware } {
-  const problems: StartupProblem[] = [];
-  const bad = (setting: { readonly key: string }, msg: string): void => {
-    problems.push({
-      module: HTTP_MODULE_ID,
-      key: setting.key,
-      message: `module '${HTTP_MODULE_ID}': key '${setting.key}': ${msg}`,
-    });
-  };
+/** The CORS step of the settings; undefined when no origin is configured. The settings were checked one by one. */
+function corsOf(boot: Boot, c: CorsHandles): HttpMiddleware | undefined {
   const origins = boot.read(c.origins);
-  const methods = boot.read(c.methods);
-  const headers = boot.read(c.headers);
-  const exposed = boot.read(c.exposed);
-  const maxAge = boot.read(c.maxAge);
-  const list = origins.map((o) => o.trim()).filter((o) => o.length > 0);
-  if (list.includes("*") && list.length > 1) bad(httpSettings.corsAllowedOrigins, "* must be the only entry");
-  for (const o of list) {
-    if (o !== "*" && !ORIGIN.test(o)) {
-      bad(httpSettings.corsAllowedOrigins, "an origin is scheme://host[:port] or * alone");
-      break;
-    }
-  }
-  if (methods.length === 0 || methods.some((m) => !TOKEN.test(m.trim()))) {
-    bad(httpSettings.corsAllowedMethods, "a list of HTTP method names");
-  }
-  if (headers.some((h) => !TOKEN.test(h.trim()))) bad(httpSettings.corsAllowedHeaders, "a list of header names");
-  if (exposed.some((h) => !TOKEN.test(h.trim()))) bad(httpSettings.corsExposedHeaders, "a list of header names");
-  if (maxAge < 0n) bad(httpSettings.corsMaxAge, "must not be negative");
-  if (problems.length > 0 || list.length === 0) return { problems };
-  return {
-    problems,
-    mw: cors({
-      allowedOrigins: list,
-      allowedMethods: methods.map((m) => m.trim().toUpperCase()),
-      allowedHeaders: headers.map((h) => h.trim()),
-      exposedHeaders: exposed.map((h) => h.trim()),
-      maxAgeSeconds: Number(maxAge / 1_000_000_000n),
-    }),
-  };
+  if (origins.length === 0) return undefined;
+  return cors({
+    allowedOrigins: origins,
+    allowedMethods: boot.read(c.methods),
+    allowedHeaders: boot.read(c.headers),
+    exposedHeaders: boot.read(c.exposed),
+    maxAgeSeconds: Number(boot.read(c.maxAge) / 1_000_000_000n),
+  });
 }
 
 export const HttpModule: Module<HttpDeclared> = {
@@ -188,7 +156,7 @@ export const HttpModule: Module<HttpDeclared> = {
       metricsPath: d.setting(httpSettings.metricsPath),
       metricsToken: d.setting(httpSettings.metricsBearerToken),
     };
-    const cors: CorsHandles = {
+    const corsHandles: CorsHandles = {
       origins: d.setting(httpSettings.corsAllowedOrigins),
       methods: d.setting(httpSettings.corsAllowedMethods),
       headers: d.setting(httpSettings.corsAllowedHeaders),
@@ -197,10 +165,18 @@ export const HttpModule: Module<HttpDeclared> = {
     };
     return {
       build(boot, opts) {
-        const { problems, mw } = corsProblems(boot, cors);
-        if (problems.length > 0) return err(startupError(problems));
+        const mw = corsOf(boot, corsHandles);
 
         const metricsToken = boot.read(h.metricsToken);
+        const guarded = metricsToken !== undefined && metricsToken.reveal().trim() !== "";
+        if (boot.read(h.metricsEnabled)) {
+          if (!guarded) {
+            boot.logger.warn("the metrics endpoint is enabled without http.metrics.bearer-token", { path: boot.read(h.metricsPath) });
+          }
+          if (!boot.metrics.readable) {
+            boot.logger.warn("the metrics endpoint is enabled but app.metrics.driver records nothing");
+          }
+        }
         let appRef: CompiledHttpApp | undefined;
         const routes: Route[] = [
           ...healthRoutes({ health: boot.health, isDraining: () => appRef?.isDraining() ?? false }),
@@ -208,7 +184,7 @@ export const HttpModule: Module<HttpDeclared> = {
             ? metricsRoutes({
                 metrics: boot.metrics,
                 path: boot.read(h.metricsPath),
-                ...(metricsToken !== undefined && !metricsToken.isEmpty() ? { bearerToken: metricsToken } : {}),
+                ...(guarded ? { bearerToken: metricsToken } : {}),
                 crypto: boot.crypto,
               })
             : []),
@@ -231,6 +207,26 @@ export const HttpModule: Module<HttpDeclared> = {
         const app = compiled.value;
         appRef = app;
 
+        const hooks: ((signal: AbortSignal) => void | Promise<void>)[] = [];
+        /** Runs the hooks in order, for `graceMs` together; one that fails is logged and the next one runs. */
+        const runHooks = async (graceMs: number): Promise<void> => {
+          if (hooks.length === 0) return;
+          const bound = new AbortController();
+          const late = new Promise<void>((resolve) => bound.signal.addEventListener("abort", () => resolve(), { once: true }));
+          const timer = setTimeout(() => bound.abort(), graceMs);
+          try {
+            for (const hook of hooks) {
+              const run = Promise.resolve()
+                .then(() => hook(bound.signal))
+                .catch((e: unknown) => boot.logger.error("a before-drain hook failed", errorFields(e)));
+              await Promise.race([run, late]);
+              if (bound.signal.aborted) return;
+            }
+          } finally {
+            clearTimeout(timer);
+          }
+        };
+
         let listening: ListeningServer | undefined;
         const grace = boot.read(h.grace);
         const serve: Serve = {
@@ -238,7 +234,6 @@ export const HttpModule: Module<HttpDeclared> = {
             const res = await opts.adapter.listen(app.handler, {
               host: boot.read(h.host),
               port: boot.read(h.port),
-              maxBodyBytes: boot.read(h.maxBody),
               requestTimeoutMs: Number(boot.read(h.requestTimeout) / NS_PER_MS),
             });
             if (!res.ok) return res;
@@ -246,13 +241,17 @@ export const HttpModule: Module<HttpDeclared> = {
             boot.logger.info("http: listening", { url: listening.url });
             return ok({
               async close(drainMs) {
+                const graceMs = grace !== undefined ? Number(grace / NS_PER_MS) : (drainMs ?? DEFAULT_DRAIN_MS);
+                const startMs = boot.clock.monotonicMs();
                 app.beginDrain();
-                await res.value.close(grace !== undefined ? Number(grace / NS_PER_MS) : drainMs);
+                await runHooks(graceMs);
+                const spentMs = hooks.length === 0 ? 0 : boot.clock.monotonicMs() - startMs;
+                await res.value.close(Math.max(0, graceMs - spentMs));
               },
             });
           },
         };
-        return ok({ app, serve, url: () => listening?.url });
+        return ok({ app, serve, url: () => listening?.url, beforeDrain: (hook) => void hooks.push(hook) });
       },
     };
   },

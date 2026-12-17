@@ -77,7 +77,7 @@ describe("HttpModule", () => {
     if (!built.ok) return;
     const running = await built.value.serve.start();
     assert.equal(running.ok, true);
-    assert.deepEqual(cap.opts, { host: "0.0.0.0", port: 8080, maxBodyBytes: 5_242_880, requestTimeoutMs: 30_000 });
+    assert.deepEqual(cap.opts, { host: "0.0.0.0", port: 8080, requestTimeoutMs: 30_000 });
     assert.equal(built.value.url(), "http://0.0.0.0:8080");
     assert.equal((await call(cap, "/hello")).status, 200);
     assert.equal((await call(cap, "/health/live")).status, 200);
@@ -116,7 +116,7 @@ describe("HttpModule", () => {
     assert.equal(built.ok, true);
     if (!built.ok) return;
     const running = await built.value.serve.start();
-    assert.deepEqual(cap.opts, { host: "127.0.0.1", port: 0, maxBodyBytes: 100, requestTimeoutMs: 5000 });
+    assert.deepEqual(cap.opts, { host: "127.0.0.1", port: 0, requestTimeoutMs: 5000 });
     assert.equal((await call(cap, "/m/prom")).status, 401);
     const m = await call(cap, "/m/prom", { headers: { authorization: "Bearer metrics-secret-token" } });
     assert.equal(m.status, 200);
@@ -129,8 +129,8 @@ describe("HttpModule", () => {
     assert.equal(pre.headers.get("access-control-max-age"), "90");
     const other = await call(cap, "/hello", { headers: { origin: "https://b.example" } });
     assert.equal(other.headers.get("access-control-allow-origin"), null);
-    const big = await call(cap, "/hello", { method: "POST", body: "x".repeat(500) });
-    assert.notEqual(big.status, 200);
+    const big = await call(cap, "/hello", { method: "POST", headers: { "content-length": "500" }, body: "x".repeat(500) });
+    assert.equal(big.status, 413);
     if (running.ok) await running.value.close(9999);
     assert.equal(cap.closedWith, 2000);
     const st = JSON.stringify(c.configured.config.statuses());
@@ -168,26 +168,58 @@ describe("HttpModule", () => {
       assert.match(c.text, /http\.nope/);
       assert.equal(c.problems >= 2, true);
     }
-    const c2 = await configure(
-      "http:\n  cors:\n    allowed-origins: ['*', 'https://a.example']\n    allowed-methods: ['GE T']\n    allowed-headers: ['bad header']\n",
+    await one(
+      "http:\n  cors:\n    allowed-origins: ['*', 'https://a.example']\n",
+      /key 'http\.cors\.allowed-origins' .*\* allows any origin and cannot be listed with others/,
     );
-    assert.equal(c2.ok, true);
-    if (!c2.ok) return;
-    const r = c2.http.build(c2.configured.boot, { adapter: fakeAdapter({}), routes: [] });
-    assert.equal(r.ok, false);
-    if (!r.ok) {
-      const t = formatStartupError(r.error);
-      assert.match(t, /key 'http\.cors\.allowed-origins': \* must be the only entry/);
-      assert.match(t, /key 'http\.cors\.allowed-methods': a list of HTTP method names/);
-      assert.match(t, /key 'http\.cors\.allowed-headers': a list of header names/);
-      assert.equal(r.error.problems.length, 3);
+    await one("http:\n  cors:\n    allowed-methods: ['BREW']\n", /key 'http\.cors\.allowed-methods' .*'BREW' is not one of GET, HEAD/);
+    await one("http:\n  cors:\n    allowed-headers: ['bad header']\n", /key 'http\.cors\.allowed-headers' .*'bad header' is not a header name/);
+    await one("http:\n  cors:\n    max-age: 25h\n", /key 'http\.cors\.max-age' .*must be 0s? to 24h/);
+    for (const origin of ["app.example.com", "https://app.example.com/path", "https://app.example.com/", "ftp://a.example"]) {
+      await one(`http:\n  cors:\n    allowed-origins: ['${origin}']\n`, /key 'http\.cors\.allowed-origins' .*is not an origin: scheme:\/\/host\[:port\]/);
     }
-    const c3 = await configure("http:\n  cors:\n    allowed-origins: [not-an-origin]\n");
-    assert.equal(c3.ok, true);
-    if (c3.ok) {
-      const r3 = c3.http.build(c3.configured.boot, { adapter: fakeAdapter({}), routes: [] });
-      assert.equal(r3.ok, false);
-    }
+  });
+
+  it("runs the before-drain hooks in order, after new requests are refused and before the server waits", async () => {
+    const c = await configure("");
+    assert.equal(c.ok, true);
+    if (!c.ok) return;
+    const cap: Captured = {};
+    const built = c.http.build(c.configured.boot, { adapter: fakeAdapter(cap), routes: [hello] });
+    assert.equal(built.ok, true);
+    if (!built.ok) return;
+    const seen: string[] = [];
+    built.value.beforeDrain(async () => {
+      seen.push(`first ${(await call(cap, "/hello")).status} ${cap.closedWith === undefined}`);
+    });
+    built.value.beforeDrain(() => {
+      seen.push("throws");
+      throw new Error("a hook failed");
+    });
+    built.value.beforeDrain(() => void seen.push("last"));
+    const running = await built.value.serve.start();
+    assert.equal(running.ok, true);
+    if (running.ok) await running.value.close(5000);
+    assert.deepEqual(seen, ["first 503 true", "throws", "last"]);
+    assert.ok(cap.closedWith !== undefined && cap.closedWith <= 5000);
+  });
+
+  it("a before-drain hook that never ends is left at the end of the grace", async () => {
+    const c = await configure("");
+    assert.equal(c.ok, true);
+    if (!c.ok) return;
+    const cap: Captured = {};
+    const built = c.http.build(c.configured.boot, { adapter: fakeAdapter(cap), routes: [] });
+    assert.equal(built.ok, true);
+    if (!built.ok) return;
+    let aborted = false;
+    built.value.beforeDrain(
+      (signal) => new Promise<void>(() => signal.addEventListener("abort", () => (aborted = true), { once: true })),
+    );
+    const running = await built.value.serve.start();
+    if (running.ok) await running.value.close(5);
+    assert.equal(aborted, true);
+    assert.notEqual(cap.closedWith, undefined);
   });
 
   it("start-up fails with the adapter's error when the port cannot be bound", async () => {

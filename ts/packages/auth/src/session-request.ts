@@ -12,7 +12,7 @@ import {
   type Result,
   type ServiceError,
 } from "@seroni/core";
-import { problem, type HttpMiddleware } from "@seroni/http";
+import { csrfCheck, withHeaders, type HttpMiddleware } from "@seroni/http";
 import { mayActForClient, resolveClientForPrincipal } from "./jwt.ts";
 import type { AuthPrincipal, SessionManager } from "./session-manager.ts";
 
@@ -68,114 +68,8 @@ export function readCookie(request: Request, name: string): string {
   return count === 1 ? found : "";
 }
 
-// ---------------------------------------------------------------------------
-// CSRF (contract 7.2): Fetch Metadata, then Origin, then JSON-only bodies; no token
-// ---------------------------------------------------------------------------
-
-const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
-
-/** The origin of a URL as browsers compare it: scheme and host in lower case, the port unless it is the default. */
-export function originOf(u: URL): string {
-  const scheme = u.protocol.slice(0, -1).toLowerCase();
-  let host = u.hostname.toLowerCase();
-  if (host.includes(":") && !host.startsWith("[")) host = `[${host}]`;
-  const port = u.port;
-  const isDefault = port === "" || (scheme === "https" && port === "443") || (scheme === "http" && port === "80");
-  return isDefault ? `${scheme}://${host}` : `${scheme}://${host}:${port}`;
-}
-
-/** An Origin header value as an origin; `""` when it is not one (no scheme or host, or it has a path). */
-function normalisedOrigin(value: string): string {
-  const v = value.trim();
-  try {
-    const u = new URL(v);
-    if (u.hostname === "" || v.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/]*/i, "") !== "") return "";
-    return originOf(u);
-  } catch {
-    return "";
-  }
-}
-
-function isJsonMedia(contentType: string | null): boolean {
-  if (contentType === null || contentType === "") return false;
-  const media = (contentType.split(";")[0] ?? "").trim().toLowerCase();
-  return media === "application/json" || (media.startsWith("application/") && media.endsWith("+json"));
-}
-
-function isFormMedia(contentType: string | null): boolean {
-  const media = (contentType?.split(";")[0] ?? "").trim().toLowerCase();
-  return media === "application/x-www-form-urlencoded" || media === "multipart/form-data";
-}
-
-function hasBody(request: Request): boolean {
-  const length = request.headers.get("content-length");
-  if (length !== null && length !== "") {
-    const n = Number(length.trim());
-    if (!Number.isFinite(n) || n > 0) return true;
-  }
-  return request.headers.has("transfer-encoding") || request.body !== null;
-}
-
-export interface CsrfGuardOptions {
-  /** `auth.public-base-url`. */
-  readonly publicBaseUrl: string;
-  /** A request with neither `Sec-Fetch-Site` nor `Origin` is refused (default true: the sessions guard). */
-  readonly refuseWithoutProvenance?: boolean;
-  /** A form body is accepted too (a server-rendered form route). */
-  readonly acceptForms?: boolean;
-  readonly logger?: Logger;
-}
-
-/**
- * The platform's F16 rules for unsafe requests authenticated by the session cookie. Returns the
- * refusal (`403 CROSS_ORIGIN_REQUEST` or `415 UNSUPPORTED_MEDIA_TYPE`) or `null`.
- */
-export function csrfCheck(request: Request, opts: CsrfGuardOptions): ServiceError | null {
-  if (SAFE_METHODS.has(request.method.toUpperCase())) return null;
-  const origin = originOf(new URL(opts.publicBaseUrl));
-  const site = request.headers.get("sec-fetch-site");
-  const sent = request.headers.get("origin") ?? "";
-  let allowed: boolean;
-  if (site !== null) {
-    // present, even empty: an empty value is not "none"
-    const s = site.trim().toLowerCase();
-    allowed = s === "same-origin" || s === "none";
-  } else if (sent !== "") {
-    allowed = normalisedOrigin(sent) === origin;
-  } else {
-    allowed = opts.refuseWithoutProvenance === false;
-  }
-  if (!allowed) {
-    const clean = (v: string | null): string =>
-      v === null || v === "" ? "-" : v.slice(0, 100).replace(/[\u0000-\u001f\u007f]/g, "?");
-    opts.logger?.info("refused a cross-origin request", {
-      method: request.method,
-      path: new URL(request.url).pathname,
-      sec_fetch_site: clean(site),
-      origin: clean(sent),
-    });
-    return serviceError(403, "CROSS_ORIGIN_REQUEST", "cross-origin requests are not allowed here");
-  }
-  if (hasBody(request)) {
-    const ct = request.headers.get("content-type");
-    if (!isJsonMedia(ct) && !(opts.acceptForms === true && isFormMedia(ct))) {
-      return serviceError(415, "UNSUPPORTED_MEDIA_TYPE", "content type must be application/json");
-    }
-  }
-  return null;
-}
-
-/** Route middleware for an application's own public unsafe routes (a sign-up form): the same rules, but a request with neither header passes. */
-export function publicFormGuard(opts: Omit<CsrfGuardOptions, "refuseWithoutProvenance" | "acceptForms">): HttpMiddleware {
-  return async (state, next) => {
-    const refusal = csrfCheck(state.request, { ...opts, refuseWithoutProvenance: false });
-    if (refusal !== null) {
-      state.errorCode = refusal.code;
-      return problem(refusal);
-    }
-    return next(state);
-  };
-}
+// The CSRF rules (contract 7.2) are the HTTP layer's, as in Go; these names stay exported here.
+export { csrfCheck, originOf, publicFormGuard, type CsrfGuardOptions } from "@seroni/http";
 
 // ---------------------------------------------------------------------------
 // Permission mapping (contract 7.3)
@@ -305,7 +199,7 @@ export class Sessions {
     const live = await this.#o.manager.session(handle);
     if (!live.ok) {
       this.#o.logger?.error("the session store failed", { error: live.error });
-      return err(serviceError(500, "INTERNAL", "internal error"));
+      return err(serviceError(500, "INTERNAL", "internal error", {}, { logged: true }));
     }
     if (live.value === null) {
       addPendingCookie(request, cookies.clear(cookies.session()));
@@ -363,8 +257,8 @@ export function sessionCookieMiddleware(): HttpMiddleware {
     const res = await next(state);
     const cookies = takePendingCookies(state.request);
     if (cookies.length === 0) return res;
-    const headers = new Headers(res.headers);
-    for (const c of cookies) headers.append("Set-Cookie", c);
-    return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+    return withHeaders(res, (h) => {
+      for (const c of cookies) h.append("Set-Cookie", c);
+    });
   };
 }

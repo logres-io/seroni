@@ -505,6 +505,8 @@ describe("the protocol", () => {
     const t = all();
     const cases: [string, string, number, number][] = [
       ["not JSON", '{"jsonrpc":', 400, -32700],
+      ["a byte order mark", '\uFEFF{"jsonrpc":"2.0","id":1,"method":"ping"}', 400, -32700],
+      ["a repeated member", '{"jsonrpc":"2.0","id":1,"id":2,"method":"ping"}', 400, -32700],
       ["a batch", '[{"jsonrpc":"2.0","id":1,"method":"ping"}]', 400, -32600],
       ["not version 2.0", '{"jsonrpc":"1.0","id":1,"method":"ping"}', 400, -32600],
       ["an object as id", '{"jsonrpc":"2.0","id":{},"method":"ping"}', 400, -32600],

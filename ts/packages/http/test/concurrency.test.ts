@@ -652,7 +652,7 @@ describe("@seroni/http concurrency-limit middleware", () => {
       assert.equal(res.headers.get("Connection"), "close");
       assert.deepEqual(await res.json(), {
         error: "UNAVAILABLE",
-        message: "server is shutting down",
+        message: "the server is shutting down",
       });
     }
     assert.equal(rig.limiter.queued, 0);

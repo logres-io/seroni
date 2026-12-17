@@ -172,6 +172,49 @@ describe("a bound route", () => {
     assert.deepEqual(await body(r), { error: "FORBIDDEN", message: "this needs the permission items:item:manage" });
   });
 
+  it("reads the body strictly: no repeated member, no byte order mark, only UTF-8, up to the route's limit", async () => {
+    const { client } = server();
+    const good = '{"name":"abc","code":"ABC","qty":1}';
+    const send = (body: string | Uint8Array): Promise<Response> => client.send({ method: "POST", path: "/api/items", headers: H, body });
+    assert.equal((await send(good)).status, 201);
+    const latin1 = new Uint8Array([...new TextEncoder().encode('{"name":"')].concat(0xe9, ...new TextEncoder().encode('","code":"ABC","qty":1}')));
+    for (const bad of ['{"name":"abc","name":"abd","code":"ABC","qty":1}', `\uFEFF${good}`, latin1]) {
+      const r = await send(bad);
+      assert.equal(r.status, 400);
+      const answer = (await r.json()) as { details: Record<string, string> };
+      assert.match(Object.values(answer.details).join("|"), /^INVALID_JSON: [^|]+$/);
+    }
+    const over = await send(`${good}${" ".repeat(5 * 1024 * 1024)}`);
+    assert.equal(over.status, 413);
+  });
+
+  it("reports a malformed query next to the other parameter errors, and ignores the query of an operation without one", async () => {
+    const { client } = server();
+    const r = await client.get("/api/items/x?limit=%zz", H);
+    assert.equal(r.status, 400);
+    const { details } = (await r.json()) as { details: Record<string, string> };
+    assert.equal(details["query"], "INVALID_ENCODING: contains an invalid percent-escape");
+    assert.match(details["id"] ?? "", /^INVALID: /);
+    assert.equal((await client.send({ method: "DELETE", path: "/api/items/7?x=%zz", headers: H })).status, 204);
+  });
+
+  it("gives the handler the server's drain, and an in-process call the drain of its caller", async () => {
+    const seen: AbortSignal[] = [];
+    const inner = bind(operation({ id: "inner", method: "GET", path: "/api/inner" }), (i) => (seen.push(i.drainSignal), ok(undefined)));
+    const outer = bind(operation({ id: "outer", method: "GET", path: "/api/outer" }), async (i) => {
+      seen.push(i.drainSignal);
+      await inner.call({ request: i.request });
+      return ok(undefined);
+    });
+    const app = compileApp({ routes: [inner.route, outer.route] });
+    assert.ok(app.ok);
+    assert.equal((await new TestClient(app.value).get("/api/outer")).status, 204);
+    assert.equal(seen.length, 2);
+    assert.equal(seen[0], seen[1]);
+    app.value.beginDrain();
+    assert.equal(seen[0]?.aborted, true);
+  });
+
   it("answers an operators-only operation to ANCHOR only, after the permission", async () => {
     const { client } = server();
     const h = { "x-perms": "items:item:read" };
@@ -639,8 +682,12 @@ describe("operation groups", () => {
     const b = bind(op, () => ok(undefined));
     const app = compileApp({ routes: [b.route] });
     const c = new TestClient(app.ok ? app.value : (undefined as never));
-    const r = await c.send({ method: "POST", path: "/api/small/items", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ a: "long enough" }) });
-    assert.equal(r.status, 413);
+    const send = (body: string): Promise<Response> =>
+      c.send({ method: "POST", path: "/api/small/items", headers: { "Content-Type": "application/json" }, body });
+    // the declared length is refused before any middleware runs
+    assert.equal((await send(JSON.stringify({ a: "long enough" }))).status, 413);
+    assert.deepEqual(order, []);
+    assert.equal((await send('{"a":""}')).status, 204);
     assert.deepEqual(order, ["group", "own"]);
     void mw1;
   });

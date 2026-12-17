@@ -35,7 +35,12 @@ export type AppHandler = (request: Request, info: ConnInfo) => Promise<Response>
 export interface ListenOptions {
   readonly host?: string;
   readonly port?: number;
+  /**
+   * A limit of the server's own, for a handler that is not a compiled application. `compileApp` has its own
+   * limits, per route, so the server gives it every request, however long, and there is no default here.
+   */
   readonly maxBodyBytes?: number;
+  /** How long a request may take to arrive, and an idle connection is kept. Never a limit on the answer: a stream may last. */
   readonly requestTimeoutMs?: number;
   /**
    * Allow multiple worker processes to bind the same TCP port (`SO_REUSEPORT`).
@@ -69,12 +74,16 @@ export interface HttpRequestState {
   readonly rawPath: string;
   readonly rawQuery: string;
   readonly remoteAddress?: string;
+  /** Aborted when the server begins to shut down. */
   readonly drainSignal?: AbortSignal;
   correlationId: CorrelationId;
   traceParent?: TraceParent;
   matchedRoute: string;
   context?: Context;
   params: Readonly<Record<string, string>>;
+  /** The body limit in force: the matched route's, else the application's. */
+  maxBodyBytes?: number;
+  /** The `error` value for the access line, of an answer that was not made by `problem`. */
   errorCode?: string;
   errorOrigin?: string;
   bodyBytes?: Uint8Array;
@@ -133,6 +142,12 @@ export interface HandlerContext<P, Q, B, A extends RouteAuth = RouteAuth> {
   readonly correlation: CorrelationId;
   readonly traceParent?: TraceParent;
   readonly remote?: string;
+  /** The query string as sent; `parseQuery` decodes it with every value of a name. */
+  readonly rawQuery: string;
+  /** This route's body limit; `readBody(request, maxBodyBytes)` enforces it. */
+  readonly maxBodyBytes: number;
+  /** Aborted when the server begins to shut down: a handler that keeps its answer open ends then. */
+  readonly drainSignal: AbortSignal;
   readonly ctx: A extends { readonly context: true } ? Context : Context | undefined;
 }
 
@@ -295,6 +310,8 @@ export type HttpHeadersInit = RequestInit["headers"];
 export type HttpBodyInit = RequestInit["body"];
 
 const FAST_TEXT_BODY = Symbol.for("seroni.http.fastTextBody");
+const STREAMED = Symbol.for("seroni.http.streamed");
+const FAILURE = Symbol.for("seroni.http.failure");
 const JSON_CONTENT_TYPE_HEADERS = Object.freeze({ "Content-Type": "application/json" });
 const TEXT_CONTENT_TYPE_HEADERS = Object.freeze({ "Content-Type": "text/plain; charset=utf-8" });
 
@@ -349,6 +366,17 @@ export function validationError(violations: Violations, message = "request is in
   return serviceError(400, "VALIDATION", message, violations, { kind: "VALIDATION" });
 }
 
+/** JSON text as the other languages write it: the escapes of control characters in capitals. */
+function envelopeText(payload: unknown): string {
+  return JSON.stringify(payload).replace(/\\(?:u[0-9a-f]{4}|.)/g, (m) =>
+    m.length === 6 ? `\\u${m.slice(2).toUpperCase()}` : m,
+  );
+}
+
+/**
+ * The error envelope. A 413 closes the connection, for its body is not read; an error that says when to try
+ * again is answered with `Retry-After`.
+ */
 export function problem(error: ServiceError, extraHeaders?: HttpHeadersInit): Response {
   const payload: Record<string, unknown> = {
     error: error.code,
@@ -359,8 +387,37 @@ export function problem(error: ServiceError, extraHeaders?: HttpHeadersInit): Re
   }
   const h = new Headers(extraHeaders);
   h.set("Content-Type", "application/json");
-  return new Response(JSON.stringify(payload), {
-    status: error.httpStatus,
-    headers: h,
-  });
+  if (error.httpStatus === 413) h.set("Connection", "close");
+  if (error.retryAfterSeconds !== undefined && !h.has("Retry-After")) {
+    h.set("Retry-After", String(Math.max(1, Math.ceil(error.retryAfterSeconds))));
+  }
+  const body = envelopeText(payload);
+  const res = attachFastTextBody(new Response(body, { status: error.httpStatus, headers: h }), body);
+  return Object.defineProperty(res, FAILURE, { value: error, enumerable: false, configurable: true });
+}
+
+/** True for a live stream: an event stream, or a response marked with the idempotency package's `markStreamed`. */
+export function isStreamed(res: Response): boolean {
+  return (res as { readonly [STREAMED]?: boolean })[STREAMED] === true || /^text\/event-stream\b/i.test(res.headers.get("Content-Type") ?? "");
+}
+
+/** The error a response was made from by `problem`, for the access line. */
+export function failureOf(res: Response): ServiceError | undefined {
+  return (res as { readonly [FAILURE]?: ServiceError })[FAILURE];
+}
+
+/** Changes a response's headers in place, or on a copy when they are immutable (a redirect, a fetched answer). */
+export function withHeaders(res: Response, change: (headers: Headers) => void): Response {
+  try {
+    change(res.headers);
+    return res;
+  } catch {
+    const copy = new Response(res.body, { status: res.status, statusText: res.statusText, headers: res.headers });
+    change(copy.headers);
+    for (const mark of [FAST_TEXT_BODY, STREAMED, FAILURE]) {
+      const d = Object.getOwnPropertyDescriptor(res, mark);
+      if (d !== undefined) Object.defineProperty(copy, mark, d);
+    }
+    return copy;
+  }
 }

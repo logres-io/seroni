@@ -14,6 +14,7 @@ import {
 import {
   problem,
   route,
+  withHeaders,
   type ContextResolver,
   type HttpRequestState,
   type ResourceAudience,
@@ -469,7 +470,7 @@ export function authRoutes(opts: AuthRoutesOptions): readonly Route[] {
         const taken = await manager.takeLogin(bindingHandle);
         if (!taken.ok) {
           opts.logger?.error("the session store failed", { error: taken.error });
-          return withHeaders(problem(serviceError(500, "INTERNAL", "internal error")), clearBinding);
+          return appendHeaders(problem(serviceError(500, "INTERNAL", "internal error")), clearBinding);
         }
         const login = taken.value;
         if (login === null || login.state !== state) {
@@ -514,7 +515,10 @@ export function authRoutes(opts: AuthRoutesOptions): readonly Route[] {
         const previous = readCookie(req, cookies.session());
         if (previous !== "") {
           const del = await manager.deleteSession(previous);
-          if (!del.ok) return withHeaders(problem(serviceError(500, "INTERNAL", "internal error")), clearBinding);
+          if (!del.ok) {
+            opts.logger?.error("the session store failed", { error: del.error });
+            return appendHeaders(problem(serviceError(500, "INTERNAL", "internal error")), clearBinding);
+          }
         }
         const authTimeClaim = verified.value.claims["auth_time"];
         const authTimeMs =
@@ -522,7 +526,7 @@ export function authRoutes(opts: AuthRoutesOptions): readonly Route[] {
         const created = await manager.createSession(toAuthPrincipal(verified.value.mapped), authTimeMs);
         if (!created.ok) {
           opts.logger?.error("the session store failed", { error: created.error });
-          return withHeaders(problem(serviceError(500, "INTERNAL", "internal error")), clearBinding);
+          return appendHeaders(problem(serviceError(500, "INTERNAL", "internal error")), clearBinding);
         }
 
         const headers = new Headers();
@@ -536,8 +540,8 @@ export function authRoutes(opts: AuthRoutesOptions): readonly Route[] {
   ];
 }
 
-function withHeaders(res: Response, extra: Record<string, string>): Response {
-  const headers = new Headers(res.headers);
-  for (const [k, v] of Object.entries(extra)) headers.append(k, v);
-  return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+function appendHeaders(res: Response, extra: Record<string, string>): Response {
+  return withHeaders(res, (h) => {
+    for (const [k, v] of Object.entries(extra)) h.append(k, v);
+  });
 }

@@ -40,6 +40,8 @@ export interface ActiveSpan {
   markFailed(message: string, errorType?: string): void;
   /** The caller was verified (a signature passed): its `sampled` flag is honoured (contract section 7 rule 6). */
   trustCaller(): void;
+  /** The request or run this span belongs to is a long-lived stream, so its length does not count as slow. */
+  markStream(): void;
   /** `"call"` for an outgoing request (no `fw` entry), `"row"` for an outbox row written at `nowMs`. */
   carrier(use: "call" | "row", nowMs?: number): TraceCarrier | undefined;
   end(): void;

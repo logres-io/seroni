@@ -60,7 +60,7 @@ export const FIELD_REPLAY_WINDOW_MS = 11 * 60 * 1000;
 
 const ML_DSA_65_SIG_BYTES = 3309;
 const MIN_RSA_MODULUS_BITS = 2048;
-const UTF8_DECODER = new TextDecoder("utf-8", { fatal: true });
+const UTF8_DECODER = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 // NIST P-256 (secp256r1) curve parameters: y^2 = x^3 - 3x + b (mod p)
 const P256_P = 0xffffffff00000001000000000000000000000000ffffffffffffffffffffffffn;

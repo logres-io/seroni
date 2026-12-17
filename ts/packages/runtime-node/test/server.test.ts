@@ -1,4 +1,19 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { nodeServer, tryLoadUws, uwsServer } from "../src/index.ts";
 import { serverSuite } from "./server-suite.ts";
-import { nodeServer } from "../src/index.ts";
 
-serverSuite("nodeServer", nodeServer);
+serverSuite("nodeServer", nodeServer, { refusesUnknownMethods: true });
+
+// The addon is for Node only; a platform it has no binary for uses node:http, which the suite above covers.
+const uws = !("Bun" in globalThis) && (await tryLoadUws()) !== undefined;
+serverSuite("uwsServer", uwsServer, { skip: !uws, idleClosesLast: true, refusesAbsoluteTargets: true });
+
+describe("uwsServer", { skip: !uws }, () => {
+  it("is the engine it says it is", async () => {
+    const res = await uwsServer().listen(async () => new Response("ok"), { port: 0 });
+    assert.ok(res.ok);
+    assert.equal(res.value.engine, "uWebSockets.js");
+    await res.value.close(0);
+  });
+});

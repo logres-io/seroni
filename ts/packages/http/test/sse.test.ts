@@ -247,33 +247,25 @@ describe("sseQueue", () => {
 
 describe("over a real server", () => {
   it("outlives the request timeout and ends when the drain begins", async () => {
-    // node:http, not the default uWebSockets adapter: that one does not send a streamed body before it ends
+    // the adapter `launch` takes by default: uWebSockets.js on Node, Bun.serve on Bun
     const rt = (await import(
       typeof (globalThis as { Bun?: unknown }).Bun !== "undefined" ? "../../runtime/dist/bun.js" : "../../runtime/dist/node.js"
-    )) as { createServerAdapter(o?: { preferNodeHttp?: boolean }): ServerAdapter };
+    )) as { createServerAdapter(): ServerAdapter };
     const live = sseQueue(4);
     let reason = "";
-    // a route handler does not see the drain signal (HandlerContext has none): a route middleware passes it on
-    let drain: AbortSignal | undefined;
     const compiled = compileApp({
       routes: [
         route({
           method: "GET",
           path: "/stream",
-          middleware: [
-            (state, next) => {
-              drain = state.drainSignal;
-              return next(state);
-            },
-          ],
-          handler: (req) =>
-            sseResponse({ request: req, drainSignal: drain }, { live, heartbeatMs: 60_000, onEnd: (r) => (reason = r) }),
+          handler: (req, h) =>
+            sseResponse({ request: req, drainSignal: h.drainSignal }, { live, heartbeatMs: 60_000, onEnd: (r) => (reason = r) }),
         }),
       ],
     });
     assert.equal(compiled.ok, true);
     if (!compiled.ok) return;
-    const listening = await rt.createServerAdapter({ preferNodeHttp: true }).listen(compiled.value.handler, { host: "127.0.0.1", port: 0, requestTimeoutMs: 200 });
+    const listening = await rt.createServerAdapter().listen(compiled.value.handler, { host: "127.0.0.1", port: 0, requestTimeoutMs: 200 });
     assert.equal(listening.ok, true);
     if (!listening.ok) return;
     try {

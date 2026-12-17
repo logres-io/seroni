@@ -342,7 +342,7 @@ describe("Signed HTTP routes tamper matrix, health checks, metrics, bare store, 
       method: "PUT",
       path: wPath,
       headers: { "Content-Type": "text/plain" },
-      body: "12345",
+      body: new Blob(["12345"]).stream(), // a body of unknown length is sent without the header
     });
     assert.equal(noCl.status, 411);
     assert.ok((await noCl.text()).includes("LENGTH_REQUIRED"));

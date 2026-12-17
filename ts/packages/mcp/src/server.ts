@@ -1,6 +1,7 @@
 import {
   activeSpan,
   hasPermission,
+  parseJsonNoDuplicateKeys,
   serviceError,
   withCorrelation,
   type Clock,
@@ -10,7 +11,7 @@ import {
   type Permission,
   type TimerFamily,
 } from "@seroni/core";
-import { problem, type HttpMiddleware, type ResourceAudience, type ResourceResolver, type Route } from "@seroni/http";
+import { problem, readBody, type HttpMiddleware, type ResourceAudience, type ResourceResolver, type Route } from "@seroni/http";
 import type { BoundOperation, OperationResult } from "@seroni/openapi";
 import type { ParamSpec, ToolSpec } from "./schema.ts";
 
@@ -87,7 +88,7 @@ function headerValue(v: string): string {
   if (v.startsWith("=?base64?") && v.endsWith("?=")) {
     try {
       const bin = atob(v.slice("=?base64?".length, -2));
-      return new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from(bin, (ch) => ch.charCodeAt(0)));
+      return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(Uint8Array.from(bin, (ch) => ch.charCodeAt(0)));
     } catch {
       return v;
     }
@@ -104,38 +105,12 @@ function hasBearer(req: Request): boolean {
 const jsonResponse = (status: number, body: unknown, headers?: Record<string, string>): Response =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", ...headers } });
 
-/** The text of the request body, or a response when it is over the limit. */
-async function readBody(req: Request, limit: number): Promise<{ text: string } | { response: Response }> {
-  const tooLarge = (): { response: Response } => ({
-    response: problem(serviceError(413, "PAYLOAD_TOO_LARGE", "request body exceeds maximum size"), { Connection: "close" }),
-  });
-  const declared = Number(req.headers.get("Content-Length"));
-  if (req.headers.has("Content-Length") && Number.isFinite(declared) && declared > limit) return tooLarge();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  if (req.body !== null) {
-    const reader = req.body.getReader();
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      total += value.byteLength;
-      if (total > limit) {
-        await reader.cancel();
-        return tooLarge();
-      }
-      chunks.push(value);
-    }
-  }
-  const bytes = new Uint8Array(total);
-  let at = 0;
-  for (const c of chunks) {
-    bytes.set(c, at);
-    at += c.byteLength;
-  }
+/** The text of the body; undefined when it is not UTF-8. */
+function bodyText(bytes: Uint8Array): string | undefined {
   try {
-    return { text: new TextDecoder("utf-8", { fatal: true }).decode(bytes) };
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
   } catch {
-    return { text: "\u0000" }; // not valid UTF-8: a parse error below
+    return undefined;
   }
 }
 
@@ -383,17 +358,15 @@ export function endpointRoutes(cfg: ServerConfig, deps: ServerDeps): readonly Ro
       return insufficient(cfg.door);
     }
     const body = await readBody(req, cfg.maxBodyBytes);
-    if ("response" in body) return body.response;
+    if (!body.ok) return problem(body.error);
+    const text = bodyText(body.value);
     const idless = { id: undefined, hasId: false };
-    if (body.text.trimStart().startsWith("[")) {
+    if (text?.trimStart().startsWith("[") === true) {
       return fail(idless, "-", 400, CODE_INVALID_REQUEST, "a batch is not accepted; send one message");
     }
-    let msg: unknown;
-    try {
-      msg = JSON.parse(body.text);
-    } catch {
-      return fail(idless, "-", 400, CODE_PARSE_ERROR, "the body is not valid JSON");
-    }
+    const parsed = text === undefined ? undefined : parseJsonNoDuplicateKeys(text);
+    if (parsed?.ok !== true) return fail(idless, "-", 400, CODE_PARSE_ERROR, "the body is not valid JSON");
+    const msg = parsed.value;
     if (!isObj(msg) || (msg["method"] !== undefined && typeof msg["method"] !== "string")) {
       return fail(idless, "-", 400, CODE_INVALID_REQUEST, "the body is not a JSON-RPC message");
     }

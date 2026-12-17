@@ -5,12 +5,14 @@ import {
   MemoryMetrics,
   PrometheusText,
   Secret,
+  carryOrigin,
   errorFields,
   errorText,
   errorType,
   hereOrigin,
   isReported,
   javaDouble,
+  memoryFileSystem,
   memoryLogger,
   originOf,
   serviceError,
@@ -53,11 +55,35 @@ describe("error fields on a log line (tracing contract 9, rule 7)", () => {
   it("describes a ServiceError by its code, kind and origin, never its details", () => {
     const e = serviceError(409, "ORDER_CLOSED", "closed", { secret: "detail" }, { kind: "CONFLICT", origin: "a.B (b.ts:1)" });
     const f = errorFields(e);
-    assert.equal(f["error"], "closed");
+    assert.equal(f["error"], "CONFLICT ORDER_CLOSED: closed");
+    assert.equal(f["error_type"], "UseCaseError");
     assert.equal(f["error_code"], "ORDER_CLOSED");
     assert.equal(f["error_kind"], "CONFLICT");
     assert.equal(f["error_origin"], "a.B (b.ts:1)");
     assert.equal(JSON.stringify(f).includes("detail"), false);
+  });
+
+  it("records where serviceError was called, outside the value's own fields, with the cause in its own keys", () => {
+    function refuse() {
+      return [serviceError(502, "UPSTREAM", "the upstream failed", { a: "b" })] as const;
+    }
+    const [e] = refuse();
+    assert.match(e.origin ?? "", /^refuse \(errlog-metrics\.test\.ts:\d+\)$/);
+    assert.deepEqual(e, { httpStatus: 502, code: "UPSTREAM", message: "the upstream failed", details: { a: "b" } });
+    assert.equal(JSON.stringify(e).includes("errlog"), false);
+    assert.equal({ ...e }.origin, undefined);
+    assert.equal(carryOrigin({ ...e }, e).origin, e.origin);
+    const caused = Object.defineProperty({ ...e, kind: "INTERNAL" }, "cause", { value: new TypeError("no route"), enumerable: false });
+    assert.deepEqual(errorFields(new Error("loading", { cause: caused })), {
+      error: "loading: INTERNAL UPSTREAM: the upstream failed",
+      error_type: "UseCaseError",
+      error_code: "UPSTREAM",
+      error_kind: "INTERNAL",
+      error_cause: "no route",
+      error_cause_type: "TypeError",
+    });
+    assert.equal(errorText(e), "502 UPSTREAM: the upstream failed");
+    assert.equal(errorType({ kind: "deadlock", sqlState: "40P01", message: "m" }), "DbError");
   });
 
   it("never prints a Secret, as the error or as a cause", () => {
@@ -129,8 +155,19 @@ app_requests_total{route="/b",status="200"} 2
       "1.0": 1, "100.0": 100, "1234.5": 1234.5, "0.001": 0.001, "1.0E-4": 0.0001, "9999999.0": 9999999, "1.0E7": 1e7,
       "1.5E10": 1.5e10, "1.23456789E8": 123456789, "1.0E23": 1e23, "0.002": 0.002, "1.7976931348623157E308": Number.MAX_VALUE,
       "0.3333333333333333": 1 / 3, "1.23456789E7": 12345678.9, "0.0": 0, "-0.0": -0,
+      "4.9E-324": Number.MIN_VALUE, "9.9E-324": 1e-323, "2.0E-323": 2e-323, "2.0E-4": 2e-4,
     };
     for (const [w, v] of Object.entries(doubles)) assert.equal(javaDouble(v), w);
+  });
+
+  it("ignores an amount a counter cannot take, and never throws", () => {
+    const m = new MemoryMetrics();
+    const c = m.counter("app_z_total", "Z.");
+    c.inc(2);
+    for (const bad of [-1, NaN, Infinity, -Infinity]) c.inc(bad);
+    c.inc(0.5);
+    const s = m.snapshot().families.find((f) => f.name === "app_z_total")?.series[0];
+    assert.equal(s?.kind === "counter" ? s.value : undefined, 2.5);
   });
 
   it("bounds the series of a family, counts and logs the drops once, and cuts label values by characters", () => {
@@ -153,5 +190,12 @@ app_requests_total{route="/b",status="200"} 2
     m2.counter("app_y_total", "Y.", "k").labels(long).inc();
     const v = m2.snapshot().families.find((f) => f.name === "app_y_total")?.series[0]?.labels["k"];
     assert.equal([...(v ?? "")].length, 200);
+  });
+});
+
+describe("the memory file system", () => {
+  it("gives a file's text as its bytes say, a byte order mark included", async () => {
+    const fs = memoryFileSystem({ "a.json": "\uFEFF{}" });
+    assert.deepEqual(await fs.readText("a.json"), { ok: true, value: "\uFEFF{}" });
   });
 });

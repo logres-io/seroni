@@ -137,7 +137,8 @@ export function parseJsonNoDuplicateKeys(text: string): Result<unknown, string> 
     }
     while (true) {
       skipWs();
-      if (pos >= len || text.charCodeAt(pos) !== 0x22) {
+      if (pos >= len) throw new SyntaxError("unexpected end of JSON");
+      if (text.charCodeAt(pos) !== 0x22) {
         throw new SyntaxError("expected string key in JSON object");
       }
       const key = parseString();
@@ -146,7 +147,8 @@ export function parseJsonNoDuplicateKeys(text: string): Result<unknown, string> 
       }
       seen.add(key);
       skipWs();
-      if (pos >= len || text.charCodeAt(pos) !== 0x3a) {
+      if (pos >= len) throw new SyntaxError("unexpected end of JSON");
+      if (text.charCodeAt(pos) !== 0x3a) {
         throw new SyntaxError("expected ':' after key in JSON object");
       }
       pos++;

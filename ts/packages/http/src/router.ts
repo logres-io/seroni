@@ -83,7 +83,8 @@ export function parseRoutePattern(path: string): Result<
   });
 }
 
-const UTF8_DECODER = new TextDecoder("utf-8", { fatal: true });
+const UTF8_DECODER = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+const UTF8_ENCODER = new TextEncoder();
 
 function hexVal(code: number): number {
   if (code >= 48 && code <= 57) return code - 48;
@@ -93,56 +94,48 @@ function hexVal(code: number): number {
 }
 
 /**
- * Per-segment percent-decoding matching Seroni's Percent.java byte-for-byte.
+ * Decodes the percent-escapes of one path segment or, with `plusIsSpace`, of one query component. Undefined
+ * for a malformed escape or bytes that are not UTF-8.
  */
-export function decodePercentSegment(raw: string): Result<string, ServiceError> {
-  if (!raw.includes("%")) return ok(raw);
-  const bytes: number[] = [];
-  for (let i = 0; i < raw.length; i++) {
-    const ch = raw.charCodeAt(i);
-    if (ch === 37) {
-      // '%'
-      if (i + 2 >= raw.length) {
-        return err(
-          serviceError(400, "VALIDATION", "request is invalid", {
-            path: "INVALID_ENCODING: contains an invalid percent-escape",
-          }),
-        );
-      }
-      const hi = hexVal(raw.charCodeAt(i + 1));
-      const lo = hexVal(raw.charCodeAt(i + 2));
-      if (hi < 0 || lo < 0) {
-        return err(
-          serviceError(400, "VALIDATION", "request is invalid", {
-            path: "INVALID_ENCODING: contains an invalid percent-escape",
-          }),
-        );
-      }
-      bytes.push((hi << 4) | lo);
-      i += 2;
-    } else {
-      const encoded = new TextEncoder().encode(raw[i]!);
-      for (const b of encoded) bytes.push(b);
+export function decodePercent(raw: string, plusIsSpace = false): string | undefined {
+  const text = plusIsSpace ? raw.replaceAll("+", " ") : raw;
+  if (!text.includes("%")) return text;
+  const source = UTF8_ENCODER.encode(text);
+  const bytes = new Uint8Array(source.length);
+  let n = 0;
+  for (let i = 0; i < source.length; i++) {
+    const b = source[i] ?? 0;
+    if (b !== 37) {
+      bytes[n++] = b;
+      continue;
     }
+    const hi = hexVal(source[i + 1] ?? 0);
+    const lo = hexVal(source[i + 2] ?? 0);
+    if (hi < 0 || lo < 0) return undefined;
+    bytes[n++] = (hi << 4) | lo;
+    i += 2;
   }
   try {
-    return ok(UTF8_DECODER.decode(new Uint8Array(bytes)));
+    return UTF8_DECODER.decode(bytes.subarray(0, n));
   } catch {
-    return err(
-      serviceError(400, "VALIDATION", "request is invalid", {
-        path: "INVALID_ENCODING: contains an invalid percent-escape",
-      }),
-    );
+    return undefined;
   }
+}
+
+export function decodePercentSegment(raw: string): Result<string, ServiceError> {
+  const decoded = decodePercent(raw);
+  return decoded !== undefined
+    ? ok(decoded)
+    : err(
+        serviceError(400, "VALIDATION", "request is invalid", {
+          path: "INVALID_ENCODING: contains an invalid percent-escape",
+        }),
+      );
 }
 
 export function splitAndDecodePath(rawPath: string): Result<readonly string[], ServiceError> {
   if (!rawPath.startsWith("/")) {
-    return err(
-      serviceError(400, "VALIDATION", "request is invalid", {
-        path: "INVALID_PATH: must start with '/'",
-      }),
-    );
+    return err(serviceError(404, "NOT_FOUND", "no route for this path"));
   }
   const parts = rawPath.slice(1).split("/");
   const decoded: string[] = [];

@@ -1,3 +1,7 @@
+import { activeSpan } from "@seroni/core";
+import { draining } from "./drain.ts";
+import { parseQuery, rawQueryOf } from "./query.ts";
+
 /** One server-sent event. */
 export interface SseEvent {
   /** Increasing position in its stream; sent as the event's id. Absent or 0 sends no id, and such an event is never skipped as already sent. */
@@ -31,7 +35,7 @@ export interface SseOptions {
 /** The part of a request an event stream reads: `HttpRequestState` fits. */
 export interface SseSource {
   readonly request: { readonly url: string; readonly headers: { get(name: string): string | null }; readonly signal: AbortSignal };
-  /** Aborted when the drain begins. */
+  /** Aborted when the drain begins; without it the signal of the request itself is used (`draining`). */
   readonly drainSignal?: AbortSignal | undefined;
 }
 
@@ -45,11 +49,9 @@ const MAX_INT64 = 9223372036854775807n;
 export function lastEventId(source: Pick<SseSource, "request">): bigint | undefined {
   let raw = (source.request.headers.get("Last-Event-ID") ?? "").trim();
   if (raw === "") {
-    try {
-      raw = (new URL(source.request.url).searchParams.get("lastEventId") ?? "").trim();
-    } catch {
-      return undefined;
-    }
+    const query = parseQuery(rawQueryOf(source.request));
+    if (!query.ok) return undefined;
+    raw = (query.value.get("lastEventId")?.[0] ?? "").trim();
   }
   if (!/^[+-]?\d+$/.test(raw)) return undefined;
   const n = BigInt(raw);
@@ -94,6 +96,8 @@ export function sseResponse(source: SseSource, opts: SseOptions = {}): Response 
   const stop = new AbortController();
   const iterator = opts.live?.[Symbol.asyncIterator]();
   const request = source.request.signal;
+  const drain = source.drainSignal ?? draining(source.request);
+  activeSpan()?.markStream();
   let ended = false;
   let controllerRef: ReadableStreamDefaultController<Uint8Array> | undefined;
 
@@ -118,18 +122,16 @@ export function sseResponse(source: SseSource, opts: SseOptions = {}): Response 
   const onDrain = (): void => finish("drain");
   if (request.aborted) onRequestAbort();
   else request.addEventListener("abort", onRequestAbort, { once: true });
-  if (source.drainSignal?.aborted === true) onDrain();
-  else source.drainSignal?.addEventListener("abort", onDrain, { once: true });
+  if (drain?.aborted === true) onDrain();
+  else drain?.addEventListener("abort", onDrain, { once: true });
   const detach = (): void => {
     request.removeEventListener("abort", onRequestAbort);
-    source.drainSignal?.removeEventListener("abort", onDrain);
+    drain?.removeEventListener("abort", onDrain);
   };
 
-  /** Resolves when the stream is told to stop, with nothing to wait for otherwise. */
-  const stopped = new Promise<"stopped">((resolve) => {
-    if (stop.signal.aborted) resolve("stopped");
-    else stop.signal.addEventListener("abort", () => resolve("stopped"), { once: true });
-  });
+  /** Ends the wait below: the stream stops, an event came, or the heartbeat is due. One slot, so a long stream piles up no listeners. */
+  let wake: (() => void) | undefined;
+  stop.signal.addEventListener("abort", () => wake?.(), { once: true });
 
   async function* frames(): AsyncGenerator<string, void> {
     try {
@@ -158,29 +160,42 @@ export function sseResponse(source: SseSource, opts: SseOptions = {}): Response 
           if (page.length < replayLimit) break;
         }
       }
-      let next: Promise<IteratorResult<SseEvent>> | undefined;
+      let asked = false;
+      let arrived: { readonly event: IteratorResult<SseEvent> } | { readonly failure: unknown } | undefined;
       for (;;) {
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        const beat = new Promise<"beat">((resolve) => {
-          timer = setTimeout(() => resolve("beat"), heartbeatMs);
-          // a heartbeat must not keep a process alive; it is also cleared when the stream stops
-          (timer as { unref?: () => void }).unref?.();
-          stop.signal.addEventListener("abort", () => clearTimeout(timer), { once: true });
-        });
-        let won: "stopped" | "beat" | IteratorResult<SseEvent> | undefined;
-        try {
-          if (iterator !== undefined) next ??= iterator.next();
-          won = await Promise.race(next !== undefined ? [stopped, beat, next] : [stopped, beat]);
-        } finally {
-          clearTimeout(timer);
+        if (iterator !== undefined && !asked) {
+          asked = true;
+          iterator.next().then(
+            (event) => {
+              arrived = { event };
+              wake?.();
+            },
+            (failure: unknown) => {
+              arrived = { failure };
+              wake?.();
+            },
+          );
         }
-        if (won === "stopped") return;
-        if (won === "beat") {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        await new Promise<void>((resolve) => {
+          wake = resolve;
+          if (stop.signal.aborted || arrived !== undefined) return resolve();
+          timer = setTimeout(resolve, heartbeatMs);
+          // a heartbeat must not keep a process alive
+          (timer as { unref?: () => void }).unref?.();
+        });
+        wake = undefined;
+        clearTimeout(timer);
+        if (stop.signal.aborted) return;
+        const got = arrived as { readonly event: IteratorResult<SseEvent> } | { readonly failure: unknown } | undefined;
+        if (got === undefined) {
           yield ": ping\n\n";
           continue;
         }
-        next = undefined;
-        if (won === undefined) return;
+        asked = false;
+        arrived = undefined;
+        if ("failure" in got) throw got.failure;
+        const won = got.event;
         if (won.done === true) throw new EndStream("source");
         const e = won.value;
         if (e.type !== undefined && /[\r\n]/.test(e.type)) {

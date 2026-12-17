@@ -1,5 +1,4 @@
-import { serviceError } from "@seroni/core";
-import { problem, type HttpMiddleware, type TraceParent } from "./types.ts";
+import { HTTP_METHODS, withHeaders, type HttpMiddleware, type TraceParent } from "./types.ts";
 
 const TRACEPARENT_RE = /^00-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$/;
 
@@ -51,112 +50,99 @@ export function applySecurityHeaders(
 
 export function securityHeaders(opts?: SecurityHeadersOptions): HttpMiddleware {
   return async (state, next) => {
-    const res = await next(state);
-    const out = new Response(res.body, { status: res.status, statusText: res.statusText, headers: res.headers });
-    applySecurityHeaders(out.headers, opts);
-    return out;
+    return withHeaders(await next(state), (h) => applySecurityHeaders(h, opts));
   };
 }
 
+/** The defaults of the `http.cors.*` settings. */
+export const DEFAULT_CORS_METHODS: readonly string[] = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"];
+export const DEFAULT_CORS_HEADERS: readonly string[] = [
+  "Authorization",
+  "Content-Type",
+  "DPoP",
+  "Idempotency-Key",
+  "Last-Event-ID",
+  "X-Correlation-Id",
+  "traceparent",
+  "tracestate",
+];
+export const DEFAULT_CORS_EXPOSED: readonly string[] = ["X-Correlation-Id", "Idempotency-Replayed", "traceparent"];
+export const DEFAULT_CORS_MAX_AGE_SECONDS = 600;
+
+/** What is wrong with a list of origins that may call from a browser; undefined when nothing is. */
+export function checkCorsOrigins(origins: readonly string[]): string | undefined {
+  for (const o of origins) {
+    if (o === "*") {
+      if (origins.length > 1) return "* allows any origin and cannot be listed with others";
+      continue;
+    }
+    if (!/^https?:\/\/(\[[0-9A-Fa-f:.]+\]|[^\s/?#@:\\[\]]+)(:\d+)?$/.test(o)) {
+      return `'${o}' is not an origin: scheme://host[:port], nothing after it`;
+    }
+  }
+  return undefined;
+}
+
+export function checkCorsMethods(methods: readonly string[]): string | undefined {
+  const known = new Set<string>(HTTP_METHODS);
+  const bad = methods.find((m) => !known.has(m));
+  return bad === undefined ? undefined : `'${bad}' is not one of GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS`;
+}
+
+export function checkHeaderNames(names: readonly string[]): string | undefined {
+  const bad = names.find((n) => !/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(n));
+  return bad === undefined ? undefined : `'${bad}' is not a header name`;
+}
+
 export interface CorsOptions {
+  /** `scheme://host[:port]` of the pages that may call, or `*` alone for any. */
   readonly allowedOrigins: readonly string[];
   readonly allowedMethods?: readonly string[];
   readonly allowedHeaders?: readonly string[];
   readonly exposedHeaders?: readonly string[];
   readonly maxAgeSeconds?: number;
-  readonly allowCredentials?: boolean;
 }
 
 /**
- * Opt-in CORS middleware with an explicit origin allow-list.
- * Refuses wildcard `*` when `allowCredentials` is true.
+ * The CORS step of the pipeline (`CompileAppOptions.corsMiddleware`): outside the application's middleware
+ * and the context resolution, so a preflight is answered without authenticating it. Credentials are never
+ * allowed: an allowed origin calls with a bearer token. A request from another origin, or without one,
+ * passes through with only `Vary: Origin`. Throws for a list the settings would refuse.
  */
 export function cors(opts: CorsOptions): HttpMiddleware {
-  if (opts.allowCredentials && opts.allowedOrigins.includes("*")) {
-    throw new Error("CORS configuration refuses wildcard '*' origin with allowCredentials=true");
-  }
-  const allowSet = new Set(opts.allowedOrigins);
-  const methods = (opts.allowedMethods ?? ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]).join(", ");
-  const headers = (opts.allowedHeaders ?? ["Content-Type", "Authorization", "X-Correlation-Id", "X-Requested-With"]).join(", ");
-  const exposed = opts.exposedHeaders?.join(", ");
-  const maxAge = opts.maxAgeSeconds ?? 600;
+  const methods = opts.allowedMethods ?? DEFAULT_CORS_METHODS;
+  const headers = opts.allowedHeaders ?? DEFAULT_CORS_HEADERS;
+  const exposed = opts.exposedHeaders ?? DEFAULT_CORS_EXPOSED;
+  const problem =
+    checkCorsOrigins(opts.allowedOrigins) ?? checkCorsMethods(methods) ?? checkHeaderNames([...headers, ...exposed]);
+  if (problem !== undefined) throw new Error(`cors: ${problem}`);
+  const any = opts.allowedOrigins.includes("*");
+  const allow = new Set(opts.allowedOrigins);
+  const maxAge = String(opts.maxAgeSeconds ?? DEFAULT_CORS_MAX_AGE_SECONDS);
 
   return async (state, next) => {
-    const origin = state.request.headers.get("Origin");
-    const allowed = origin !== null && (allowSet.has(origin) || allowSet.has("*"));
-
-    if (state.method === "OPTIONS" && origin !== null && state.request.headers.has("Access-Control-Request-Method")) {
-      const h = new Headers();
-      if (allowed) {
-        h.set("Access-Control-Allow-Origin", allowSet.has("*") ? "*" : origin);
-        h.set("Vary", "Origin");
-        h.set("Access-Control-Allow-Methods", methods);
-        h.set("Access-Control-Allow-Headers", headers);
-        h.set("Access-Control-Max-Age", String(maxAge));
-        if (opts.allowCredentials) {
-          h.set("Access-Control-Allow-Credentials", "true");
-        }
-      }
-      return new Response(null, { status: 204, headers: h });
+    const origin = state.request.headers.get("Origin") ?? "";
+    if (origin === "" || !(any || allow.has(origin))) {
+      return withHeaders(await next(state), (h) => h.append("Vary", "Origin"));
     }
-
-    const res = await next(state);
-    if (!allowed || origin === null) {
-      return res;
+    const allowOrigin = any ? "*" : origin;
+    if (state.method === "OPTIONS" && (state.request.headers.get("Access-Control-Request-Method") ?? "") !== "") {
+      state.matchedRoute = "(preflight)";
+      return new Response(null, {
+        status: 204,
+        headers: {
+          Vary: "Origin",
+          "Access-Control-Allow-Origin": allowOrigin,
+          "Access-Control-Allow-Methods": methods.join(", "),
+          ...(headers.length > 0 ? { "Access-Control-Allow-Headers": headers.join(", ") } : {}),
+          "Access-Control-Max-Age": maxAge,
+        },
+      });
     }
-    const out = new Response(res.body, { status: res.status, statusText: res.statusText, headers: res.headers });
-    out.headers.set("Access-Control-Allow-Origin", allowSet.has("*") ? "*" : origin);
-    out.headers.append("Vary", "Origin");
-    if (exposed) {
-      out.headers.set("Access-Control-Expose-Headers", exposed);
-    }
-    if (opts.allowCredentials) {
-      out.headers.set("Access-Control-Allow-Credentials", "true");
-    }
-    return out;
-  };
-}
-
-export interface CsrfOptions {
-  readonly allowedOrigins: readonly string[];
-  readonly requiredHeader?: string;
-}
-
-const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
-
-/**
- * CSRF protection middleware for cookie-authenticated unsafe methods:
- * verifies Origin (or Referer origin) against the configured allow-list and checks a custom header.
- */
-export function csrf(opts: CsrfOptions): HttpMiddleware {
-  const allowed = new Set(opts.allowedOrigins);
-  const requiredHeader = opts.requiredHeader ?? "X-Requested-With";
-
-  return async (state, next) => {
-    if (SAFE_METHODS.has(state.method)) {
-      return next(state);
-    }
-    const origin = state.request.headers.get("Origin");
-    const referer = state.request.headers.get("Referer");
-    let sourceOrigin: string | undefined;
-    if (origin) {
-      sourceOrigin = origin;
-    } else if (referer) {
-      try {
-        sourceOrigin = new URL(referer).origin;
-      } catch {
-        sourceOrigin = undefined;
-      }
-    }
-
-    if (!sourceOrigin || !allowed.has(sourceOrigin)) {
-      return problem(serviceError(403, "CSRF_FAILED", "request origin is not allowed"));
-    }
-    if (!state.request.headers.get(requiredHeader)) {
-      return problem(
-        serviceError(403, "CSRF_FAILED", `missing required header '${requiredHeader}'`),
-      );
-    }
-    return next(state);
+    return withHeaders(await next(state), (h) => {
+      h.append("Vary", "Origin");
+      h.set("Access-Control-Allow-Origin", allowOrigin);
+      if (exposed.length > 0) h.set("Access-Control-Expose-Headers", exposed.join(", "));
+    });
   };
 }

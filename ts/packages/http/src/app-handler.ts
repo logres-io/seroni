@@ -1,15 +1,20 @@
 import {
   CorrelationId,
+  ErrorKey,
   Ids,
   NoopMetrics,
   composePipeline,
   err,
+  errorFields,
   hasPermission,
+  isReported,
   noopLogger,
   ok,
+  originOf,
   serviceError,
   startupError,
   systemClock,
+  unavailableError,
   withCorrelation,
   type Clock,
   type Logger,
@@ -20,15 +25,30 @@ import {
   type StartupProblem,
 } from "@seroni/core";
 import { parseWithSchema } from "@seroni/schema";
+import {
+  DEFAULT_MAX_BODY_BYTES,
+  bodyTooLarge,
+  declaredLength,
+  decodeJson,
+  isJsonContentType,
+  limitUndeclaredBody,
+  readBody,
+} from "./body.ts";
+import { bindDrain } from "./drain.ts";
 import { parseTraceParent } from "./middleware.ts";
+import { firstValues, parseQuery } from "./query.ts";
 import { isPlatformOperator } from "./group.ts";
 import { SegmentTrieRouter, splitAndDecodePath } from "./router.ts";
 import { SpaHandler, mountSpa, type SpaBundle } from "./spa.ts";
 import {
+  HTTP_METHODS,
+  failureOf,
   isResourceResolver,
+  isStreamed,
   noContent,
   problem,
   validationError,
+  withHeaders,
   type AppHandler,
   type ConnInfo,
   type ContextResolver,
@@ -40,8 +60,6 @@ import {
   type Route,
 } from "./types.ts";
 
-const DEFAULT_MAX_BODY_BYTES = 5 * 1024 * 1024; // 5 MiB
-
 export interface CompileAppOptions {
   readonly routes: readonly Route[];
   readonly globalMiddleware?: readonly HttpMiddleware[];
@@ -50,6 +68,7 @@ export interface CompileAppOptions {
   readonly spa?: SpaBundle;
   /** `APP_ENV`: a SPA with no index.html is a start-up problem unless this is `local` or `test` (a WARN, then 404). */
   readonly appEnv?: string;
+  /** The body limit of a route without one of its own (default 5 MiB). */
   readonly maxBodyBytes?: number;
   readonly clock?: Clock;
   readonly ids?: Ids;
@@ -80,49 +99,40 @@ function isServiceErrorLike(e: unknown): e is ServiceError {
   );
 }
 
-async function readBodyLimited(
-  req: Request,
-  maxBytes: number,
-): Promise<Result<Uint8Array, ServiceError>> {
-  const cl = req.headers.get("Content-Length");
-  if (cl !== null) {
-    const declared = Number(cl);
-    if (Number.isFinite(declared) && declared > maxBytes) {
-      return err(serviceError(413, "PAYLOAD_TOO_LARGE", "request body exceeds maximum size"));
-    }
+/** The errors of a chain, outermost first. */
+function* chain(thrown: unknown): Generator<unknown, void> {
+  const seen = new Set<unknown>();
+  let cur: unknown = thrown;
+  while (cur !== undefined && cur !== null && !seen.has(cur)) {
+    seen.add(cur);
+    yield cur;
+    cur = typeof cur === "object" && "cause" in cur ? cur.cause : undefined;
   }
-  if (!req.body) {
-    return ok(new Uint8Array(0));
-  }
-  const reader = req.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (value) {
-        total += value.byteLength;
-        if (total > maxBytes) {
-          await reader.cancel();
-          return err(serviceError(413, "PAYLOAD_TOO_LARGE", "request body exceeds maximum size"));
-        }
-        chunks.push(value);
-      }
-    }
-  } catch {
-    return err(serviceError(400, "BAD_REQUEST", "failed to read request body"));
-  }
-  if (chunks.length === 0) return ok(new Uint8Array(0));
-  if (chunks.length === 1) return ok(chunks[0]!);
-  const out = new Uint8Array(total);
-  let off = 0;
-  for (const c of chunks) {
-    out.set(c, off);
-    off += c.byteLength;
-  }
-  return ok(out);
 }
+
+/** The expected failure in a thrown error's chain: a `ServiceError`, or a call a circuit breaker refused (`HttpClientError`). */
+function serviceErrorIn(thrown: unknown): ServiceError | undefined {
+  for (const e of chain(thrown)) {
+    if (isServiceErrorLike(e)) return e;
+    const c = e as { readonly kind?: unknown; readonly retryAfterMs?: unknown };
+    if (c.kind === "circuit_open") return unavailableError(typeof c.retryAfterMs === "number" ? c.retryAfterMs : undefined);
+  }
+  return undefined;
+}
+
+/** True when the request failed because its client went away: nobody reads an answer. */
+function clientGone(request: Request, failure: unknown): boolean {
+  if (!request.signal.aborted) return false;
+  for (const e of chain(failure)) {
+    if (e === request.signal.reason || (e instanceof Error && e.name === "AbortError")) return true;
+  }
+  return false;
+}
+
+/** What the access log records for a request the client abandoned. */
+const STATUS_CLIENT_GONE = 499;
+
+const ALL_METHODS: ReadonlySet<string> = new Set(HTTP_METHODS);
 
 function extractRawTarget(req: Request, rawTarget?: string): { rawPath: string; rawQuery: string } {
   if (rawTarget !== undefined) {
@@ -150,27 +160,41 @@ function extractRawTarget(req: Request, rawTarget?: string): { rawPath: string; 
   };
 }
 
-const EMPTY_QUERY: Readonly<Record<string, string>> = Object.freeze({});
+/** Which request failed, never its path or its query, then what failed. */
+function failed(state: HttpRequestState, failure: unknown): Record<string, unknown> {
+  return { correlation_id: state.correlationId, method: state.method, route: state.matchedRoute, ...errorFields(failure) };
+}
 
-function parseQueryRecord(rawQuery: string): Readonly<Record<string, string>> {
-  if (!rawQuery) return EMPTY_QUERY;
-  const out: Record<string, string> = {};
-  const sp = new URLSearchParams(rawQuery);
-  for (const [k, v] of sp.entries()) {
-    if (out[k] === undefined) {
-      out[k] = v;
-    }
+/**
+ * Answers a failure, returned or thrown, and logs it unless it is an expected outcome or was logged already
+ * (http contract section 7). The compiled application does it for every route; a package that runs a
+ * handler itself uses it too.
+ */
+export function answerFailure(logger: Logger, state: HttpRequestState, failure: unknown): Response {
+  if (clientGone(state.request, failure)) {
+    logger.debug("client disconnected", { correlation_id: state.correlationId });
+    return new Response(null, { status: STATUS_CLIENT_GONE });
   }
-  return out;
+  const expected = serviceErrorIn(failure);
+  if (expected === undefined) {
+    logger.error("unhandled error", failed(state, failure), state.context);
+    return problem(serviceError(500, "INTERNAL", "internal error", {}, { origin: originOf(failure) }));
+  }
+  if (expected.unavailable === true) {
+    logger.warn("service unavailable", failed(state, failure), state.context);
+  } else if (expected.httpStatus >= 500 && !isReported(failure)) {
+    logger.error("request failed", failed(state, failure), state.context);
+  }
+  return problem(expected);
 }
 
 /**
  * Compiles routes into a segment trie and wires Seroni's fixed outer middleware pipeline:
  * 1) Correlation ID + W3C traceparent + X-Content-Type-Options: nosniff
- * 2) Optional CORS
- * 3) Error envelope mapping (catches throws -> 500 INTERNAL without leaking cause)
- * 4) Access logging & built-in Prometheus metrics
- * 5) Global middleware -> route matching -> context resolution -> permission check -> route middleware -> validation -> handler
+ * 2) Access log and request metrics, for every answer, failures and preflights included
+ * 3) Optional CORS, so an error answer carries its headers
+ * 4) Error envelope mapping, the one place a failure is logged (catches throws -> 500 INTERNAL without leaking cause)
+ * 5) Global middleware -> route matching -> body limit -> context resolution -> permission check -> route middleware -> validation -> handler
  */
 export function compileApp(opts: CompileAppOptions): Result<CompiledHttpApp, StartupError> {
   const compiledRes = SegmentTrieRouter.compile(opts.routes);
@@ -260,12 +284,14 @@ export function compileApp(opts: CompileAppOptions): Result<CompiledHttpApp, Sta
 
   const terminal = async (state: HttpRequestState): Promise<Response> => {
     const segsRes = splitAndDecodePath(state.rawPath);
-    if (!segsRes.ok) {
-      state.errorCode = segsRes.error.code;
-      return problem(segsRes.error);
-    }
+    if (!segsRes.ok) return problem(segsRes.error);
     const segments = segsRes.value;
     const match = router.match(state.method, segments);
+
+    const limit = (match.kind === "found" ? match.route.route.maxBodyBytes : undefined) ?? maxBodyBytes;
+    state.maxBodyBytes = limit;
+    const declared = declaredLength(state.request);
+    if (declared !== undefined && declared > limit) return problem(bodyTooLarge());
 
     if (match.kind === "not-found") {
       if (spaHandler) {
@@ -275,7 +301,6 @@ export function compileApp(opts: CompileAppOptions): Result<CompiledHttpApp, Sta
           return spaRes;
         }
       }
-      state.errorCode = "NOT_FOUND";
       return problem(serviceError(404, "NOT_FOUND", "no route for this path"));
     }
 
@@ -284,11 +309,9 @@ export function compileApp(opts: CompileAppOptions): Result<CompiledHttpApp, Sta
     }
 
     if (match.kind === "method-not-allowed") {
-      state.errorCode = "METHOD_NOT_ALLOWED";
-      return problem(
-        serviceError(405, "METHOD_NOT_ALLOWED", "method not allowed for this path"),
-        { Allow: match.allowed.join(", ") },
-      );
+      return problem(serviceError(405, "METHOD_NOT_ALLOWED", "method not allowed for this path"), {
+        Allow: match.allowed.join(", "),
+      });
     }
 
     const compiled = match.route;
@@ -298,28 +321,21 @@ export function compileApp(opts: CompileAppOptions): Result<CompiledHttpApp, Sta
 
     // Context resolution
     if (routeDef.auth !== "public" && routeDef.auth.context) {
-      if (!opts.resolver) {
-        state.errorCode = "UNAUTHENTICATED";
-        return problem(serviceError(401, "UNAUTHENTICATED", "authentication required"));
-      }
+      if (!opts.resolver) return problem(serviceError(401, "UNAUTHENTICATED", "authentication required"));
       const ctxRes =
         routeDef.forResource !== undefined && isResourceResolver(opts.resolver)
           ? await opts.resolver.resolveResource(state.request, state.correlationId, state, routeDef.forResource)
           : await opts.resolver.resolve(state.request, state.correlationId, state);
-      if (!ctxRes.ok) {
-        state.errorCode = ctxRes.error.code;
-        return problem(ctxRes.error);
-      }
+      if (!ctxRes.ok) return answerFailure(logger, state, ctxRes.error);
       // Force the request's correlation id into the resolved Context per contract section 6
       const resolvedCtx = withCorrelation(ctxRes.value, state.correlationId);
       state.context = resolvedCtx;
 
-      if (routeDef.auth.permission !== undefined && !hasPermission(resolvedCtx, routeDef.auth.permission)) {
-        state.errorCode = "FORBIDDEN";
-        return problem(serviceError(403, "FORBIDDEN", "insufficient permissions"));
+      const needs = routeDef.auth.permission;
+      if (needs !== undefined && !hasPermission(resolvedCtx, needs)) {
+        return problem(serviceError(403, "FORBIDDEN", `this needs the permission ${needs}`));
       }
       if (routeDef.auth.operatorsOnly === true && !isPlatformOperator(resolvedCtx)) {
-        state.errorCode = "FORBIDDEN";
         return problem(serviceError(403, "FORBIDDEN", "this is for platform operators only"));
       }
     }
@@ -329,105 +345,60 @@ export function compileApp(opts: CompileAppOptions): Result<CompiledHttpApp, Sta
       let validatedParams: unknown = s.params;
       if (routeDef.params) {
         const pRes = parseWithSchema(routeDef.params, s.params);
-        if (!pRes.ok) {
-          s.errorCode = "VALIDATION";
-          return problem(validationError(pRes.error));
-        }
+        if (!pRes.ok) return problem(validationError(pRes.error));
         validatedParams = pRes.value;
       }
 
-      // Query validation
-      const rawQueryObj = parseQueryRecord(s.rawQuery);
-      let validatedQuery: unknown = rawQueryObj;
+      // Without a schema the query is decoded when it is read: a handler that does not read it ignores a malformed one.
+      let validatedQuery: unknown;
       if (routeDef.query) {
-        const qRes = parseWithSchema(routeDef.query, rawQueryObj);
-        if (!qRes.ok) {
-          s.errorCode = "VALIDATION";
-          return problem(validationError(qRes.error));
-        }
+        const raw = parseQuery(s.rawQuery);
+        if (!raw.ok) return problem(raw.error);
+        const qRes = parseWithSchema(routeDef.query, firstValues(raw.value));
+        if (!qRes.ok) return problem(validationError(qRes.error));
         validatedQuery = qRes.value;
       }
+      const readQuery = (): unknown => {
+        if (validatedQuery === undefined) {
+          const raw = parseQuery(s.rawQuery);
+          if (!raw.ok) throw raw.error;
+          validatedQuery = firstValues(raw.value);
+        }
+        return validatedQuery;
+      };
 
       // Body parsing & schema validation
       let validatedBody: unknown = undefined;
       if (routeDef.body) {
-        const ct = (s.request.headers.get("Content-Type") ?? "").toLowerCase();
-        if (!ct.includes("application/json")) {
-          s.errorCode = "UNSUPPORTED_MEDIA_TYPE";
-          return problem(
-            serviceError(415, "UNSUPPORTED_MEDIA_TYPE", "Content-Type must be application/json"),
-          );
+        if (!isJsonContentType(s.request.headers.get("Content-Type"))) {
+          return problem(serviceError(415, "UNSUPPORTED_MEDIA_TYPE", "content type must be application/json"));
         }
-        const limit = routeDef.maxBodyBytes ?? maxBodyBytes;
-        const bytesRes = await readBodyLimited(s.request, limit);
-        if (!bytesRes.ok) {
-          s.errorCode = bytesRes.error.code;
-          return problem(
-            bytesRes.error,
-            bytesRes.error.httpStatus === 413 ? { Connection: "close" } : undefined,
-          );
-        }
-        s.bodyBytes = bytesRes.value;
-        let parsedJson: unknown;
-        try {
-          const textBody = new TextDecoder("utf-8", { fatal: true }).decode(bytesRes.value);
-          parsedJson = JSON.parse(textBody);
-        } catch {
-          s.errorCode = "VALIDATION";
-          return problem(validationError({ $: "INVALID_JSON: malformed JSON body" }));
-        }
-        const bRes = parseWithSchema(routeDef.body, parsedJson);
-        if (!bRes.ok) {
-          s.errorCode = "VALIDATION";
-          return problem(validationError(bRes.error));
-        }
+        const bytes = await readBody(s.request, limit);
+        if (!bytes.ok) return problem(bytes.error);
+        s.bodyBytes = bytes.value;
+        const decoded = decodeJson(bytes.value);
+        if (!decoded.ok) return problem(decoded.error);
+        const bRes = parseWithSchema(routeDef.body, decoded.value);
+        if (!bRes.ok) return problem(validationError(bRes.error));
         validatedBody = bRes.value;
-      } else {
-        // Still enforce body size limit on body-carrying methods even without body schema
-        const limit = routeDef.maxBodyBytes ?? maxBodyBytes;
-        const cl = s.request.headers.get("Content-Length");
-        if (cl !== null && Number(cl) > limit) {
-          s.errorCode = "PAYLOAD_TOO_LARGE";
-          return problem(
-            serviceError(413, "PAYLOAD_TOO_LARGE", "request body exceeds maximum size"),
-            { Connection: "close" },
-          );
-        }
       }
 
       const out = await routeDef.handler(s.request, {
         params: validatedParams,
-        query: validatedQuery,
+        get query() {
+          return readQuery();
+        },
         body: validatedBody,
+        rawQuery: s.rawQuery,
+        maxBodyBytes: limit,
+        drainSignal: drainController.signal,
         correlation: s.correlationId,
         ...(s.traceParent !== undefined ? { traceParent: s.traceParent } : {}),
         ...(s.remoteAddress !== undefined ? { remote: s.remoteAddress } : {}),
         ctx: s.context,
       });
 
-      let res: Response;
-      if (isResultResponse(out)) {
-        if (out.ok) {
-          res = out.value;
-        } else {
-          s.errorCode = out.error.code;
-          s.errorOrigin = out.error.origin;
-          res = problem(out.error);
-        }
-      } else {
-        res = out;
-      }
-
-      // HEAD answered from GET: preserve Content-Length and drop body
-      if (s.method === "HEAD" && routeDef.method === "GET") {
-        const headers = new Headers(res.headers);
-        if (!headers.has("Content-Length") && res.body !== null) {
-          const buf = await res.arrayBuffer();
-          headers.set("Content-Length", String(buf.byteLength));
-        }
-        return new Response(null, { status: res.status, headers });
-      }
-      return res;
+      return !isResultResponse(out) ? out : out.ok ? out.value : answerFailure(logger, s, out.error);
     };
 
     if (routeDef.middleware.length > 0) {
@@ -450,26 +421,14 @@ export function compileApp(opts: CompileAppOptions): Result<CompiledHttpApp, Sta
       state.traceParent = tp;
     }
 
-    const res = await next(state);
-    let out = res;
-    try {
-      out.headers.set("X-Correlation-Id", state.correlationId);
-      out.headers.set("X-Content-Type-Options", "nosniff");
-    } catch {
-      out = new Response(res.body, {
-        status: res.status,
-        statusText: res.statusText,
-        headers: res.headers,
-      });
-      out.headers.set("X-Correlation-Id", state.correlationId);
-      out.headers.set("X-Content-Type-Options", "nosniff");
-    }
-    // Ensure HEAD on SPA / error responses drops body while keeping Content-Length
+    const out = withHeaders(await next(state), (h) => {
+      h.set("X-Correlation-Id", state.correlationId);
+      h.set("X-Content-Type-Options", "nosniff");
+    });
+    // A HEAD has the headers of its GET and no body. A stream may never end, so it is ended and not measured.
     if (state.method === "HEAD" && out.body !== null) {
-      const buf = await out.arrayBuffer();
-      if (!out.headers.has("Content-Length")) {
-        out.headers.set("Content-Length", String(buf.byteLength));
-      }
+      if (out.headers.has("Content-Length") || isStreamed(out)) await out.body.cancel().catch(() => undefined);
+      else out.headers.set("Content-Length", String((await out.arrayBuffer()).byteLength));
       return new Response(null, { status: out.status, headers: out.headers });
     }
     return out;
@@ -480,27 +439,7 @@ export function compileApp(opts: CompileAppOptions): Result<CompiledHttpApp, Sta
     try {
       return await next(state);
     } catch (thrown: unknown) {
-      if (isServiceErrorLike(thrown)) {
-        state.errorCode = thrown.code;
-        state.errorOrigin = thrown.origin;
-        if (thrown.httpStatus >= 500 && !thrown.logged) {
-          logger.error("request failed", {
-            method: state.method,
-            route: state.matchedRoute,
-            correlation_id: state.correlationId,
-            error_code: thrown.code,
-          });
-        }
-        return problem(thrown);
-      }
-      state.errorCode = "INTERNAL";
-      logger.error("unhandled error", {
-        method: state.method,
-        route: state.matchedRoute,
-        correlation_id: state.correlationId,
-        error: thrown instanceof Error ? thrown.message : String(thrown),
-      });
-      return problem(serviceError(500, "INTERNAL", "internal error"));
+      return answerFailure(logger, state, thrown);
     }
   };
 
@@ -508,27 +447,29 @@ export function compileApp(opts: CompileAppOptions): Result<CompiledHttpApp, Sta
   const accessLogMw: HttpMiddleware = async (state, next) => {
     const startMs = clock.monotonicMs();
     const res = await next(state);
-    const durationMs = clock.monotonicMs() - startMs;
+    const tookMs = clock.monotonicMs() - startMs;
 
     reqCounter.labels(state.method, state.matchedRoute, String(res.status)).inc();
-    reqDuration.labels(state.method, state.matchedRoute).recordMs(durationMs);
+    reqDuration.labels(state.method, state.matchedRoute).recordMs(tookMs);
 
     if (hasLogger) {
-      const logFields: Record<string, unknown> = {
+      const fields: Record<string, unknown> = {
         method: state.method,
         route: state.matchedRoute,
         status: res.status,
-        duration_ms: Math.round(durationMs * 100) / 100,
-        correlation_id: state.correlationId,
+        took_ms: Math.trunc(tookMs),
+        cid: state.correlationId,
       };
       if (state.traceParent) {
-        logFields["trace_id"] = state.traceParent.traceId;
-        logFields["span_id"] = state.traceParent.parentId;
+        fields["trace_id"] = state.traceParent.traceId;
+        fields["span_id"] = state.traceParent.parentId;
       }
-      if (state.errorCode) logFields["error_code"] = state.errorCode;
-      if (state.errorOrigin) logFields["error_origin"] = state.errorOrigin;
-
-      logger.info("http request", logFields, state.context);
+      const failure = failureOf(res);
+      const code = state.errorCode ?? failure?.code;
+      if (code !== undefined) fields[ErrorKey.code] = code;
+      const origin = state.errorOrigin ?? originOf(failure);
+      if (origin !== "") fields[ErrorKey.origin] = origin;
+      logger.info("request", fields, state.context);
     }
     return res;
   };
@@ -543,11 +484,11 @@ export function compileApp(opts: CompileAppOptions): Result<CompiledHttpApp, Sta
     }
   }
 
-  const outerMiddlewares: HttpMiddleware[] = [correlationMw];
+  const outerMiddlewares: HttpMiddleware[] = [correlationMw, accessLogMw];
   if (opts.corsMiddleware) {
     outerMiddlewares.push(opts.corsMiddleware);
   }
-  outerMiddlewares.push(errorMappingMw, accessLogMw);
+  outerMiddlewares.push(errorMappingMw);
 
   const globalMiddleware = opts.globalMiddleware ?? [];
   let pipeline: (state: HttpRequestState) => Promise<Response>;
@@ -564,24 +505,27 @@ export function compileApp(opts: CompileAppOptions): Result<CompiledHttpApp, Sta
 
   const handler: AppHandler = async (request: Request, info: ConnInfo): Promise<Response> => {
     const { rawPath, rawQuery } = extractRawTarget(request, info.rawTarget);
-    const method = request.method.toUpperCase() as HttpMethod;
+    const method = request.method.toUpperCase();
 
-    if (draining) {
-      const corr =
-        request.headers.get("X-Correlation-Id") &&
-        CorrelationId.isValid(request.headers.get("X-Correlation-Id")!)
-          ? request.headers.get("X-Correlation-Id")!
-          : ids.generate();
-      return problem(serviceError(503, "UNAVAILABLE", "server is shutting down"), {
-        Connection: "close",
-        "X-Correlation-Id": corr,
-        "X-Content-Type-Options": "nosniff",
-      });
+    // What the pipeline does not see: a request that arrives during the drain, and a method the framework does not route.
+    const outside = draining
+      ? problem(serviceError(503, "UNAVAILABLE", "the server is shutting down"), { Connection: "close" })
+      : !ALL_METHODS.has(method)
+        ? problem(serviceError(405, "METHOD_NOT_ALLOWED", "method not allowed"), { Allow: HTTP_METHODS.join(", ") })
+        : undefined;
+    if (outside !== undefined) {
+      const sent = request.headers.get("X-Correlation-Id");
+      outside.headers.set("X-Correlation-Id", sent !== null && CorrelationId.isValid(sent) ? sent : ids.generate());
+      outside.headers.set("X-Content-Type-Options", "nosniff");
+      return outside;
     }
 
+    let limit = maxBodyBytes;
+    const limited = limitUndeclaredBody(request, () => limit);
+    bindDrain(limited, drainController.signal);
     const state: HttpRequestState = {
-      request,
-      method,
+      request: limited,
+      method: method as HttpMethod,
       rawPath,
       rawQuery,
       ...(info.remoteAddress !== undefined ? { remoteAddress: info.remoteAddress } : {}),
@@ -589,6 +533,12 @@ export function compileApp(opts: CompileAppOptions): Result<CompiledHttpApp, Sta
       correlationId: CorrelationId.of("pending"),
       matchedRoute: "<unmatched>",
       params: {},
+      get maxBodyBytes() {
+        return limit;
+      },
+      set maxBodyBytes(n) {
+        limit = n;
+      },
     };
     return pipeline(state);
   };
@@ -646,6 +596,11 @@ export class TestClient {
     };
     if (body !== null && body !== undefined && method !== "GET" && method !== "HEAD") {
       init.body = body;
+      // a real client declares the length of a body it has whole
+      const length =
+        typeof body === "string" ? new TextEncoder().encode(body).length : body instanceof Uint8Array ? body.length : undefined;
+      if (length !== undefined && !headers.has("Content-Length")) headers.set("Content-Length", String(length));
+      if (body instanceof ReadableStream) (init as { duplex?: "half" }).duplex = "half";
     }
     const req = new Request(url, init);
     return this.#handler(req, {

@@ -1,15 +1,33 @@
 import assert from "node:assert/strict";
 import net from "node:net";
 import { describe, it } from "node:test";
-import type { AppHandler, ServerAdapter } from "@seroni/http";
+import { compileApp, route, sseQueue, sseResponse, type AppHandler, type ListenOptions, type ServerAdapter } from "@seroni/http";
+
+export interface SuiteOptions {
+  readonly skip?: boolean;
+  /** uWebSockets.js cannot close one idle connection: it closes them when the last answer has left. */
+  readonly idleClosesLast?: boolean;
+  /** Bun.serve parses the target and the Host itself, and refuses what is no URL before the handler. */
+  readonly refusesBadTargets?: boolean;
+  /** uWebSockets.js answers 400 itself for a target that is a whole URL. */
+  readonly refusesAbsoluteTargets?: boolean;
+  /** The parser of node:http answers 400 itself for a method it does not know. */
+  readonly refusesUnknownMethods?: boolean;
+  /** Bun.serve sends every stream chunked, whatever Content-Length the answer has. */
+  readonly streamsChunked?: boolean;
+}
 
 /** Behaviour every `ServerAdapter` must share; run by runtime-node and runtime-bun. */
-export function serverSuite(name: string, make: () => ServerAdapter, opts: { skip?: boolean } = {}): void {
+export function serverSuite(name: string, make: () => ServerAdapter, opts: SuiteOptions = {}): void {
   const skip = opts.skip === true;
   const enc = new TextEncoder();
 
-  async function withServer(handler: AppHandler, fn: (url: string, port: number) => Promise<void>): Promise<void> {
-    const res = await make().listen(handler, { port: 0, host: "127.0.0.1" });
+  async function withServer(
+    handler: AppHandler,
+    fn: (url: string, port: number) => Promise<void>,
+    listen: ListenOptions = {},
+  ): Promise<void> {
+    const res = await make().listen(handler, { port: 0, host: "127.0.0.1", ...listen });
     assert.ok(res.ok, JSON.stringify(res));
     try {
       await fn(res.value.url, res.value.port);
@@ -225,16 +243,321 @@ export function serverSuite(name: string, make: () => ServerAdapter, opts: { ski
       idle.sock.once("close", () => (idleClosed = true));
       const t0 = Date.now();
       const closing = res.value.close(8000);
-      await within(new Promise<void>((r) => idle.sock.once("close", () => r())), 2000, "idle connection closed");
-      assert.equal(idleClosed, true);
+      const idleEnd = (): Promise<void> =>
+        idleClosed ? Promise.resolve() : within(new Promise<void>((r) => idle.sock.once("close", () => r())), 2000, "idle connection closed");
+      if (opts.idleClosesLast !== true) await idleEnd();
       release();
       await within(closing, 3000, "close");
+      await idleEnd();
       assert.ok(Date.now() - t0 < 3000, `close took ${Date.now() - t0} ms`);
       if (!busy.sock.destroyed) await within(new Promise<void>((r) => busy.sock.once("close", () => r())), 2000, "busy connection closed");
       const text = busy.read().toLowerCase();
-      assert.ok(text.includes("slow done"), text);
+      assert.match(text, /slow done/);
       assert.ok(text.includes("connection: close"), `the in-flight answer says Connection: close\n${text}`);
       busy.sock.destroy();
+    });
+  });
+
+  /** Sends raw bytes and gives what the server answered once it closed, or once `until` is in it. */
+  function exchange(port: number, parts: readonly (string | Uint8Array)[], until?: string): Promise<string> {
+    const p = new Promise<string>((resolve) => {
+      const sock = net.connect(port, "127.0.0.1");
+      let buf = "";
+      const done = (): void => {
+        sock.destroy();
+        resolve(buf);
+      };
+      sock.on("data", (d) => {
+        buf += d.toString("latin1");
+        if (until !== undefined && buf.includes(until)) done();
+      });
+      sock.on("error", () => undefined);
+      sock.on("close", done);
+      for (const part of parts) sock.write(part);
+    });
+    return within(p, 4000, "the answer");
+  }
+
+  describe(`${name} bodies`, { skip }, () => {
+    const pattern = (n: number): Uint8Array => Uint8Array.from({ length: n }, (_, i) => (i * 31 + (i >> 8)) & 0xff);
+    const same = (a: Uint8Array, b: Uint8Array): boolean => Buffer.from(a.buffer, a.byteOffset, a.byteLength).equals(b);
+    const chunked = (body: Uint8Array, size: number): ReadableStream<Uint8Array> => {
+      let at = 0;
+      return new ReadableStream({
+        async pull(c) {
+          if (at >= body.byteLength) return c.close();
+          // a macrotask between two chunks, so no server takes it for a buffered body
+          await new Promise((r) => setImmediate(r));
+          c.enqueue(body.slice(at, (at += size)));
+        },
+      });
+    };
+
+    it("gives the handler the request body, small or large, with or without a length", async () => {
+      const echo: AppHandler = async (req) => new Response(await req.arrayBuffer(), { headers: { "x-body": String(req.body !== null) } });
+      await withServer(echo, async (url) => {
+        for (const n of [0, 1, 70_000, 6 * 1024 * 1024]) {
+          const body = pattern(n);
+          const sized = await fetch(url, { method: "POST", body });
+          assert.ok(same(new Uint8Array(await sized.arrayBuffer()), body), `${n} bytes`);
+          const streamed = await fetch(url, { method: "POST", body: chunked(body, 50_000), duplex: "half" } as RequestInit);
+          assert.ok(same(new Uint8Array(await streamed.arrayBuffer()), body), `${n} bytes, chunked`);
+        }
+      });
+    });
+
+    it("answers with a stream made from the request body while that still arrives", async () => {
+      const handler: AppHandler = async (req) =>
+        new Response(req.body!.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({ transform: (c, out) => out.enqueue(c.map((b) => b ^ 1)) })));
+      await withServer(handler, async (url) => {
+        // more than either side holds, several at once: the upload pauses while the answer waits for the client
+        const body = pattern(6 * 1024 * 1024);
+        const want = body.map((b) => b ^ 1);
+        const one = async (): Promise<void> => {
+          const res = await fetch(url, { method: "POST", body });
+          assert.ok(same(new Uint8Array(await res.arrayBuffer()), want));
+        };
+        for (let i = 0; i < 3; i++) await within(Promise.all([one(), one(), one(), one()]), 4000, "the echoes");
+      });
+    });
+
+    it("streams a body of a declared length with that length", async () => {
+      const body = pattern(3 * 1024 * 1024 + 7);
+      const handler: AppHandler = async () => new Response(chunked(body, 60_000), { headers: { "content-length": String(body.byteLength) } });
+      await withServer(handler, async (url) => {
+        for (let i = 0; i < 2; i++) {
+          const res = await fetch(url);
+          assert.equal(res.headers.get("content-length"), opts.streamsChunked === true ? null : String(body.byteLength));
+          assert.ok(same(new Uint8Array(await res.arrayBuffer()), body));
+        }
+      });
+    });
+
+    it("an upload the handler did not read does not block the connection for the next request", async () => {
+      const handler: AppHandler = async (req) => {
+        if (req.method === "GET") return new Response("next");
+        const body = enc.encode("ignored");
+        return new Response(chunked(body, 3), { headers: { "content-length": String(body.byteLength) } });
+      };
+      await withServer(handler, async (_url, port) => {
+        const upload = new Uint8Array(1024 * 1024);
+        const text = await exchange(
+          port,
+          [`POST / HTTP/1.1\r\nHost: x\r\nContent-Length: ${upload.byteLength}\r\n\r\n`, upload, "GET / HTTP/1.1\r\nHost: x\r\n\r\n"],
+          "next",
+        );
+        assert.match(text, /next/);
+      });
+    });
+
+    it("a body that fails half way is not a whole answer to the client", async () => {
+      const handler: AppHandler = async () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            async pull(c) {
+              c.enqueue(enc.encode("half"));
+              await new Promise((r) => setTimeout(r, 10));
+              c.error(new Error("the source broke"));
+            },
+          }),
+        );
+      await withServer(handler, async (_url, port) => {
+        const text = await exchange(port, ["GET / HTTP/1.1\r\nHost: x\r\n\r\n"]);
+        assert.match(text, /^HTTP\/1\.1 200 /);
+        assert.doesNotMatch(text, /\r\n0\r\n\r\n$/);
+      });
+    });
+
+    it("the drain waits for a large answer the client is still reading", async () => {
+      const body = pattern(8 * 1024 * 1024);
+      const res = await make().listen(async () => new Response(body as unknown as string), { port: 0, host: "127.0.0.1" });
+      assert.ok(res.ok);
+      const sock = net.connect(res.value.port, "127.0.0.1");
+      let got = 0;
+      const closed = new Promise<void>((r) => sock.once("close", () => r()));
+      sock.write("GET / HTTP/1.1\r\nHost: x\r\n\r\n");
+      await within(new Promise<void>((r) => sock.once("readable", () => r())), 2000, "the first bytes");
+      const closing = res.value.close(4000);
+      await new Promise((r) => setTimeout(r, 30));
+      sock.on("data", (d) => (got += d.byteLength));
+      await within(Promise.all([closing, closed]), 4000, "close");
+      assert.ok(got > body.byteLength, `the client got ${got} of ${body.byteLength} bytes`);
+    });
+
+    it("a slow client gets every byte of a chunked answer, and the server never runs far ahead of it", async () => {
+      const total = 24 * 1024 * 1024;
+      const part = 100_000;
+      let made = 0;
+      const handler: AppHandler = async () =>
+        new Response(
+          new ReadableStream<Uint8Array>(
+            {
+              async pull(c) {
+                await new Promise((r) => setImmediate(r));
+                if (made >= total) return c.close();
+                const n = Math.min(part, total - made);
+                c.enqueue(new Uint8Array(n).fill(65 + (Math.floor(made / part) % 26)));
+                made += n;
+              },
+            },
+            { highWaterMark: 0 },
+          ),
+        );
+      await withServer(handler, async (_url, port) => {
+        const sock = net.connect(port, "127.0.0.1");
+        sock.write("GET / HTTP/1.1\r\nHost: x\r\n\r\n");
+        let got = 0;
+        let letters = 0;
+        let ahead = 0;
+        let tail = "";
+        const ended = new Promise<void>((resolve) => {
+          sock.on("data", (d) => {
+            got += d.byteLength;
+            for (const b of d) if (b >= 65 && b <= 90) letters++;
+            ahead = Math.max(ahead, made - got);
+            tail = (tail + d.toString("latin1")).slice(-8);
+            if (tail.endsWith("\r\n0\r\n\r\n")) resolve();
+            sock.pause();
+            setImmediate(() => sock.resume());
+          });
+        });
+        await within(ended, 4000, "the whole answer");
+        sock.destroy();
+        // a few letters more: the hex digits of the chunk sizes and the header names
+        assert.ok(letters >= total && letters < total + 20_000, `${letters} of ${total}`);
+        assert.ok(ahead < 8 * 1024 * 1024, `the server was ${ahead} bytes ahead`);
+      });
+    });
+
+    it("a request body nobody reads makes the client wait", async () => {
+      let release: () => void = () => {};
+      const gate = new Promise<void>((r) => (release = r));
+      const handler: AppHandler = async () => {
+        await gate;
+        return new Response("done", { headers: { connection: "close" } });
+      };
+      await withServer(handler, async (_url, port) => {
+        const sock = net.connect(port, "127.0.0.1");
+        sock.on("error", () => undefined);
+        const part = new Uint8Array(1024 * 1024);
+        const total = 64;
+        sock.write(`POST / HTTP/1.1\r\nHost: x\r\nContent-Length: ${total * part.byteLength}\r\n\r\n`);
+        for (let i = 0; i < total; i++) sock.write(part);
+        await new Promise((r) => setTimeout(r, 400));
+        const taken = total * part.byteLength - sock.writableLength;
+        assert.ok(taken < 24 * 1024 * 1024, `the server took ${taken} bytes`);
+        release();
+        sock.destroy();
+      });
+    });
+  });
+
+  describe(`${name} limits`, { skip }, () => {
+    const head = "POST /none HTTP/1.1\r\nHost: x\r\n";
+    const big = new Uint8Array(400_000);
+    const framed = Buffer.concat([Buffer.from(`${big.byteLength.toString(16)}\r\n`), big, Buffer.from("\r\n0\r\n\r\n")]);
+    const refused = (text: string): void => {
+      assert.match(text, /^HTTP\/1\.1 413 /);
+      assert.match(text, /connection: close/i);
+      assert.match(text, /x-content-type-options: nosniff/i);
+      assert.ok(text.endsWith('{"error":"PAYLOAD_TOO_LARGE","message":"request body is too large"}'), text);
+    };
+
+    it("a compiled application refuses a body over its limit itself, before it looks for the route", async () => {
+      const app = compileApp({
+        routes: [route({ method: "POST", path: "/read", handler: async (req) => new Response(String((await req.arrayBuffer()).byteLength)) })],
+        maxBodyBytes: 100_000,
+      });
+      assert.ok(app.ok);
+      await withServer(app.value.handler, async (url, port) => {
+        refused(await exchange(port, [`${head}Content-Length: ${big.byteLength}\r\n\r\n`, big], "too large\"}"));
+        refused(await exchange(port, [`${head.replace("/none", "/read")}Transfer-Encoding: chunked\r\n\r\n`, framed], "too large\"}"));
+        assert.equal((await fetch(`${url}/read`, { method: "POST", body: new Uint8Array(100_000) })).status, 200);
+      });
+    });
+
+    it("`maxBodyBytes` limits a handler that is not one", async () => {
+      const raw: AppHandler = async (req) => new Response(String((await req.arrayBuffer()).byteLength));
+      await withServer(
+        raw,
+        async (url, port) => {
+          refused(await exchange(port, [`${head}Content-Length: ${big.byteLength}\r\n\r\n`, big], "too large\"}"));
+          refused(await exchange(port, [`${head}Transfer-Encoding: chunked\r\n\r\n`, framed], "too large\"}"));
+          assert.equal(await (await fetch(url, { method: "POST", body: new Uint8Array(1000) })).text(), "1000");
+        },
+        { maxBodyBytes: 1000 },
+      );
+    });
+  });
+
+  describe(`${name} requests`, { skip }, () => {
+    it("gives the raw target and the method as sent, and answers 400 for a target or Host that is no URL", async () => {
+      const handler: AppHandler = async (req, info) => new Response(`[${req.method} ${info.rawTarget ?? new URL(req.url).pathname}]`);
+      await withServer(handler, async (_url, port) => {
+        const ask = (line: string, host = "x"): Promise<string> =>
+          exchange(port, [`${line} HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n\r\n`], opts.refusesBadTargets === true ? undefined : "]");
+        if (opts.refusesBadTargets === true) {
+          assert.match(await ask("GET /a%2Fb?c"), /\[GET /);
+          return;
+        }
+        assert.match(await ask("GET /a%2Fb?c"), /\[GET \/a%2Fb\?c\]$/);
+        assert.match(await ask("TRACE /t"), /\[TRACE \/t\]$/);
+        if (opts.refusesUnknownMethods !== true) {
+          assert.match(await ask("get /t"), /\[get \/t\]$/);
+          assert.match(await ask("BREW /t"), /\[BREW \/t\]$/);
+        }
+        if (opts.refusesAbsoluteTargets !== true) assert.match(await ask("GET http://other.example.test/p?q=1"), /\[GET \/p\?q=1\]$/);
+        const bad = await exchange(port, ["GET / HTTP/1.1\r\nHost: a b\r\n\r\n"], "}");
+        assert.match(bad, /^HTTP\/1\.1 400 /);
+      });
+    });
+
+    it("a handler that throws is a 500 without its text", async () => {
+      const handler: AppHandler = async () => {
+        throw new Error("password=hunter2");
+      };
+      await withServer(handler, async (url) => {
+        const res = await fetch(url);
+        assert.equal(res.status, 500);
+        assert.deepEqual(await res.json(), { error: "INTERNAL", message: "internal error" });
+        assert.equal(res.headers.get("x-content-type-options"), "nosniff");
+      });
+    });
+  });
+
+  describe(`${name} event streams`, { skip }, () => {
+    it("each event reaches the client as it happens, and the stream ends with the drain", async () => {
+      const live = sseQueue(4);
+      const ends: string[] = [];
+      const app = compileApp({
+        routes: [route({ method: "GET", path: "/live", handler: (req) => sseResponse({ request: req }, { live, heartbeatMs: 60_000, onEnd: (r) => ends.push(r) }) })],
+      });
+      assert.ok(app.ok);
+      const server = await make().listen(app.value.handler, { port: 0, host: "127.0.0.1" });
+      assert.ok(server.ok);
+      const res = await within(fetch(`${server.value.url}/live`), 2000, "headers");
+      assert.equal(res.headers.get("content-type"), "text/event-stream");
+      const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
+      let seen = "";
+      const until = async (text: string): Promise<void> => {
+        while (!seen.includes(text)) {
+          const r = await within(reader.read(), 2000, text);
+          assert.equal(r.done, false);
+          seen += r.value;
+        }
+      };
+      await until("retry: ");
+      for (const id of [1, 2, 3]) {
+        live.offer({ id, data: `event ${id}` });
+        await until(`id: ${id}\ndata: event ${id}\n\n`);
+      }
+      const began = performance.now();
+      app.value.beginDrain();
+      const closing = server.value.close(5000);
+      assert.equal((await within(reader.read(), 2000, "the end")).done, true);
+      await within(closing, 3000, "close");
+      assert.ok(performance.now() - began < 2000);
+      assert.deepEqual(ends, ["drain"]);
     });
   });
 }

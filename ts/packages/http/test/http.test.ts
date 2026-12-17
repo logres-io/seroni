@@ -13,7 +13,6 @@ import {
   ok,
   permission,
   PrincipalId,
-  serviceError,
 } from "@seroni/core";
 import {
   TestClient,
@@ -21,11 +20,11 @@ import {
   cors,
   createSpaFromDirectory,
   createSpaFromMemory,
-  csrf,
   healthRoutes,
   json,
   metricsRoutes,
   route,
+  publicFormGuard,
   scope,
   type HttpMethod,
 } from "@seroni/http";
@@ -190,7 +189,7 @@ describe("@seroni/http routing, middleware, health, and metrics", () => {
         ...scope(
           {
             prefix: "/api",
-            middleware: [csrf({ allowedOrigins: ["https://app.example.com"] })],
+            middleware: [publicFormGuard({ publicBaseUrl: "https://app.example.com" })],
             auth: { context: true, permission: permission("app:items:write") },
           },
           [
@@ -238,14 +237,10 @@ describe("@seroni/http routing, middleware, health, and metrics", () => {
     assert.equal(mAuth.status, 200);
     assert.ok((await mAuth.text()).includes("fw_http_server_requests_total"));
 
-    // CSRF blocks missing Origin / custom header, allows valid ones + CORS header
-    const csrfBlocked = await client.post("/api/items", { name: "x" });
+    // CSRF refuses another origin; the answer to an allowed one carries the CORS header
+    const csrfBlocked = await client.post("/api/items", { name: "x" }, { Origin: "https://other.example.com" });
     assert.equal(csrfBlocked.status, 403);
-    const csrfOk = await client.post(
-      "/api/items",
-      { name: "x" },
-      { Origin: "https://app.example.com", "X-Requested-With": "fetch" },
-    );
+    const csrfOk = await client.post("/api/items", { name: "x" }, { Origin: "https://app.example.com" });
     assert.equal(csrfOk.status, 200);
     assert.equal(csrfOk.headers.get("Access-Control-Allow-Origin"), "https://app.example.com");
 

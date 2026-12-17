@@ -3,6 +3,7 @@ import {
   composePipeline,
   err,
   hasPermission,
+  noopLogger,
   ok,
   serviceError,
   startupError,
@@ -15,11 +16,14 @@ import {
   type StartupError,
 } from "@seroni/core";
 import {
+  answerFailure,
+  draining,
   json,
   noContent,
-  problem,
   inheritPermission,
   isPlatformOperator,
+  parseQuery,
+  readJsonBody,
   resolvePlace,
   validationError,
   type Place,
@@ -298,6 +302,8 @@ export interface HandlerInput<
   readonly ctx: S extends true ? Context : Context | undefined;
   readonly correlation: CorrelationId;
   readonly request: Request;
+  /** Aborted when the server begins to shut down; a handler that keeps its answer open ends then. */
+  readonly drainSignal: AbortSignal;
   readonly traceParent?: TraceParent;
   readonly remote?: string;
 }
@@ -359,8 +365,6 @@ export interface BoundOperation {
    */
   call(input: CallInput): Promise<OperationResult>;
 }
-
-const DEFAULT_MAX_BODY = 5 * 1024 * 1024;
 
 type Violations = Record<string, string>;
 
@@ -457,57 +461,6 @@ function bodyViolations(op: OperationData, input: unknown): Result<unknown, Viol
   return err(out);
 }
 
-async function readBodyText(req: Request, limit: number): Promise<Result<string, ServiceError>> {
-  const declared = Number(req.headers.get("Content-Length"));
-  if (req.headers.has("Content-Length") && Number.isFinite(declared) && declared > limit) {
-    return err(serviceError(413, "PAYLOAD_TOO_LARGE", "request body exceeds maximum size"));
-  }
-  if (req.body === null) return ok("");
-  const reader = req.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      total += value.byteLength;
-      if (total > limit) {
-        await reader.cancel();
-        return err(serviceError(413, "PAYLOAD_TOO_LARGE", "request body exceeds maximum size"));
-      }
-      chunks.push(value);
-    }
-  } catch {
-    return err(serviceError(400, "BAD_REQUEST", "failed to read request body"));
-  }
-  const bytes = new Uint8Array(total);
-  let at = 0;
-  for (const c of chunks) {
-    bytes.set(c, at);
-    at += c.byteLength;
-  }
-  try {
-    return ok(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
-  } catch {
-    return err(validationError({ body: "INVALID_JSON: malformed JSON" }));
-  }
-}
-
-async function readJsonBody(req: Request, limit: number): Promise<Result<unknown, ServiceError>> {
-  const contentType = (req.headers.get("Content-Type") ?? "").toLowerCase();
-  if (!contentType.includes("application/json")) {
-    return err(serviceError(415, "UNSUPPORTED_MEDIA_TYPE", "Content-Type must be application/json"));
-  }
-  const text = await readBodyText(req, limit);
-  if (!text.ok) return text;
-  if (text.value.trim() === "") return err(validationError({ body: "INVALID_JSON: unexpected end of input" }));
-  try {
-    return ok(JSON.parse(text.value) as unknown);
-  } catch {
-    return err(validationError({ body: "INVALID_JSON: malformed JSON" }));
-  }
-}
-
 interface Invocation {
   readonly ctx: Context | undefined;
   readonly pathValues: Readonly<Record<string, string | undefined>>;
@@ -516,9 +469,13 @@ interface Invocation {
   readonly readBody: () => Promise<Result<unknown, ServiceError>>;
   readonly correlation: CorrelationId;
   readonly request: Request;
+  readonly drainSignal: AbortSignal;
   readonly traceParent?: TraceParent;
   readonly remote?: string;
 }
+
+/** The drain of an invocation that no server's request stands behind: it never comes. */
+const NO_DRAIN = new AbortController().signal;
 
 function documentedStatuses(op: OperationData): Set<number> {
   const set = new Set<number>([op.status]);
@@ -544,23 +501,13 @@ function isReply(value: unknown): value is Reply<unknown> {
   );
 }
 
-function isServiceErrorLike(e: unknown): e is ServiceError {
-  return (
-    typeof e === "object" &&
-    e !== null &&
-    typeof (e as ServiceError).httpStatus === "number" &&
-    typeof (e as ServiceError).code === "string" &&
-    typeof (e as ServiceError).message === "string"
-  );
-}
-
 /** Binds an operation to its handler (OpenAPI contract section 3). */
 export function bind<O extends Operation>(op: O, handler: Handler<O>, options: BindOptions = {}): BoundOperation {
   const documented = documentedStatuses(op);
   const warned = new Set<number>();
   const run = handler as unknown as (input: unknown) => Promise<HandlerResult<unknown>> | HandlerResult<unknown>;
-  const limit = op.maxBodyBytes ?? DEFAULT_MAX_BODY;
   const label = op.id !== "" ? op.id : `${op.method} ${op.path}`;
+  const logger = options.logger ?? noopLogger();
 
   async function execute(inv: Invocation): Promise<Result<Response, ServiceError>> {
     if (op.secured && inv.ctx === undefined) {
@@ -589,6 +536,7 @@ export function bind<O extends Operation>(op: O, handler: Handler<O>, options: B
       ctx: inv.ctx,
       correlation: inv.correlation,
       request: inv.request,
+      drainSignal: inv.drainSignal,
       ...(inv.traceParent !== undefined ? { traceParent: inv.traceParent } : {}),
       ...(inv.remote !== undefined ? { remote: inv.remote } : {}),
     });
@@ -606,10 +554,6 @@ export function bind<O extends Operation>(op: O, handler: Handler<O>, options: B
     return ok(json(op.status, payload, headers));
   }
 
-  function toResponse(r: Result<Response, ServiceError>): Response {
-    return r.ok ? r.value : problem(r.error);
-  }
-
   const route: Route = {
     method: op.method as HttpMethod,
     path: op.path,
@@ -618,14 +562,15 @@ export function bind<O extends Operation>(op: O, handler: Handler<O>, options: B
     middleware: op.middleware,
     ...(op.maxBodyBytes !== undefined ? { maxBodyBytes: op.maxBodyBytes } : {}),
     handler: async (req, c) => {
-      const queryValues: Record<string, string[]> = {};
-      for (const [k, v] of new URL(req.url).searchParams.entries()) (queryValues[k] ??= []).push(v);
+      // a malformed query is an error of an operation that declares query parameters, next to its other ones
+      const query = Object.keys(op.query).length > 0 ? parseQuery(c.rawQuery) : ok(new Map<string, readonly string[]>());
       return execute({
         ctx: c.ctx,
         pathValues: c.params as Readonly<Record<string, string>>,
-        queryValues,
-        preErrors: {},
-        readBody: () => readJsonBody(req, limit),
+        queryValues: query.ok ? Object.fromEntries(query.value) : {},
+        preErrors: query.ok ? {} : { ...query.error.details },
+        readBody: () => readJsonBody(req, c.maxBodyBytes),
+        drainSignal: c.drainSignal,
         correlation: c.correlation,
         request: req,
         ...(c.traceParent !== undefined ? { traceParent: c.traceParent } : {}),
@@ -698,32 +643,25 @@ export function bind<O extends Operation>(op: O, handler: Handler<O>, options: B
       params: pathValues,
       ...(ctx !== undefined ? { context: ctx } : {}),
     };
-    const terminal = async (): Promise<Response> =>
-      toResponse(
-        await execute({
-          ctx,
-          pathValues,
-          queryValues,
-          preErrors,
-          readBody: async () =>
-            input.body === undefined ? err(validationError({ body: "NOT_NULL: is required" })) : ok(input.body),
-          correlation,
-          request,
-        }),
-      );
+    const terminal = async (): Promise<Response> => {
+      const out = await execute({
+        ctx,
+        pathValues,
+        queryValues,
+        preErrors,
+        readBody: async () =>
+          input.body === undefined ? err(validationError({ body: "NOT_NULL: is required" })) : ok(input.body),
+        correlation,
+        request,
+        drainSignal: (input.request !== undefined ? draining(input.request) : undefined) ?? NO_DRAIN,
+      });
+      return out.ok ? out.value : answerFailure(logger, state, out.error);
+    };
     let res: Response;
     try {
       res = await composePipeline(op.middleware, terminal)(state);
     } catch (thrown: unknown) {
-      if (isServiceErrorLike(thrown)) {
-        res = problem(thrown);
-      } else {
-        options.logger?.error("unhandled error", {
-          operation: label,
-          error: thrown instanceof Error ? thrown.message : String(thrown),
-        });
-        res = problem(serviceError(500, "INTERNAL", "internal error"));
-      }
+      res = answerFailure(logger, state, thrown);
     }
     const text = await res.text();
     const max = input.maxResponseBytes ?? Number.POSITIVE_INFINITY;

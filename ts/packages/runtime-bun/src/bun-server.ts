@@ -1,55 +1,71 @@
 import { err, ok, startupError, type Result, type StartupError } from "@seroni/core";
-import type { AppHandler, ListenOptions, ListeningServer, ServerAdapter } from "@seroni/http";
+import { isStreamed, limitRequestBodies, withHeaders, type AppHandler, type ListenOptions, type ListeningServer, type ServerAdapter } from "@seroni/http";
 
 export interface BunServerOptions {
   readonly idleTimeoutSeconds?: number;
 }
 
+/** How long a refused upload may go on before its connection is closed, as Go's server has it. */
+const LINGER_MS = 500;
+
+/**
+ * Reads the rest of a refused upload and drops it. Closing while it is on its way resets the connection, and
+ * the client may then lose the answer.
+ */
+async function lingerOn(req: Request): Promise<void> {
+  if (req.body === null || req.body.locked) return;
+  const reader = req.body.getReader();
+  const timer = setTimeout(() => void reader.cancel().catch(() => undefined), LINGER_MS);
+  try {
+    while (!(await reader.read()).done);
+  } catch {
+    // the client went away
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * Native Bun `ServerAdapter` powered by `Bun.serve` (zero-conversion WHATWG Request/Response).
+ *
+ * The idle timeout covers a connection between two requests and an answer of a known length. It does not cut
+ * a handler that is slow, nor a live stream that is silent: an event stream, or an answer marked as streamed.
  */
 export function bunServer(serverOpts?: BunServerOptions): ServerAdapter {
   return {
     engine: "Bun.serve",
     async listen(
-      handler: AppHandler,
+      app: AppHandler,
       opts: ListenOptions = {},
     ): Promise<Result<ListeningServer, StartupError>> {
+      const handler = opts.maxBodyBytes === undefined ? app : limitRequestBodies(app, opts.maxBodyBytes);
       const host = opts.host ?? "127.0.0.1";
       const port = opts.port ?? 0;
-      const maxBodyBytes = opts.maxBodyBytes ?? 5 * 1024 * 1024;
       const idleTimeout =
         serverOpts?.idleTimeoutSeconds ??
         Math.max(1, Math.min(255, Math.ceil((opts.requestTimeoutMs ?? 30_000) / 1000)));
-
-      let inFlight = 0;
       let draining = false;
-      let drainResolve: (() => void) | undefined;
 
       try {
         const server = Bun.serve({
           hostname: host,
           port,
           ...(opts.reusePort !== undefined ? { reusePort: opts.reusePort } : {}),
-          maxRequestBodySize: maxBodyBytes,
+          // The application has the limits. Bun would answer 413 without an envelope; a body that nobody
+          // reads is not buffered, its client waits.
+          maxRequestBodySize: Number.MAX_SAFE_INTEGER,
           idleTimeout,
           fetch: async (req, srv) => {
-            inFlight++;
-            try {
-              const ip = srv.requestIP(req)?.address;
-              const res = await handler(req, ip !== undefined ? { remoteAddress: ip } : {});
-              if (!draining) return res;
-              // While the server drains, an answer says its connection ends with it.
-              const headers = new Headers(res.headers);
-              headers.set("connection", "close");
-              return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
-            } finally {
-              inFlight--;
-              if (inFlight === 0 && drainResolve) {
-                drainResolve();
-              }
-            }
+            // Bun counts the time a handler thinks as idle, and would cut the connection without an answer
+            srv.timeout(req, 0);
+            const ip = srv.requestIP(req)?.address;
+            const res = await handler(req, ip !== undefined ? { remoteAddress: ip } : {});
+            if (res.status === 413) await lingerOn(req);
+            if (!isStreamed(res)) srv.timeout(req, idleTimeout);
+            // While the server drains, an answer says its connection ends with it.
+            return draining ? withHeaders(res, (h) => h.set("connection", "close")) : res;
           },
+          error: () => Response.json({ error: "INTERNAL", message: "internal error" }, { status: 500, headers: { "X-Content-Type-Options": "nosniff" } }),
         });
 
         const boundPort = server.port ?? port;
@@ -60,24 +76,16 @@ export function bunServer(serverOpts?: BunServerOptions): ServerAdapter {
           url: `http://${host}:${boundPort}`,
           async close(drainMs = 10_000): Promise<void> {
             draining = true;
-            // Stop accepting new connections; wait for in-flight up to drainMs
-            server.stop(false);
-            if (inFlight > 0) {
-              let timer: ReturnType<typeof setTimeout> | undefined;
-              try {
-                await Promise.race([
-                  new Promise<void>((resolve) => {
-                    drainResolve = resolve;
-                  }),
-                  new Promise<void>((resolve) => {
-                    timer = setTimeout(resolve, drainMs);
-                  }),
-                ]);
-              } finally {
-                if (timer !== undefined) clearTimeout(timer);
-              }
-            }
-            server.stop(true);
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            await Promise.race([
+              // takes no new connection, and resolves when every answer has left, the streamed ones too
+              server.stop(false),
+              new Promise<void>((resolve) => {
+                timer = setTimeout(resolve, drainMs);
+              }),
+            ]);
+            clearTimeout(timer);
+            void server.stop(true);
           },
         });
       } catch (e: unknown) {

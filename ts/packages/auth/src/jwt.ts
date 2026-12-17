@@ -50,7 +50,7 @@ export interface ParsedJwk {
 }
 
 const ML_DSA_65_SIG_BYTES = 3309;
-const UTF8_DECODER = new TextDecoder("utf-8", { fatal: true });
+const UTF8_DECODER = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 export function parseJwkToKey(jwk: Jwk): ParsedJwk | null {
   if (!jwk || typeof jwk !== "object") return null;

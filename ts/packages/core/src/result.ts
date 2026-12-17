@@ -1,3 +1,5 @@
+import { withOrigin } from "./errlog.ts";
+
 export type Ok<T> = { readonly ok: true; readonly value: T };
 export type Err<E> = { readonly ok: false; readonly error: E };
 export type Result<T, E> = Ok<T> | Err<E>;
@@ -118,6 +120,11 @@ export interface ServiceError {
   readonly details: Readonly<Record<string, string>>;
   readonly kind?: ErrorKind;
   readonly logged?: boolean;
+  /** Answered as `Retry-After`, in whole seconds (at least 1). */
+  readonly retryAfterSeconds?: number;
+  /** Set by `unavailableError`: something the request needs is refused for now, which is logged at WARN. */
+  readonly unavailable?: true;
+  /** Where it was made, for the log: `serviceError` sets it, not enumerable. */
   readonly origin?: string;
 }
 
@@ -128,7 +135,7 @@ export function serviceError(
   details: Readonly<Record<string, string>> = {},
   extra?: { readonly kind?: ErrorKind; readonly logged?: boolean; readonly origin?: string },
 ): ServiceError {
-  return {
+  const error: ServiceError = {
     httpStatus,
     code,
     message,
@@ -137,6 +144,26 @@ export function serviceError(
     ...(extra?.logged !== undefined ? { logged: extra.logged } : {}),
     ...(extra?.origin !== undefined ? { origin: extra.origin } : {}),
   };
+  if (extra?.origin === undefined) withOrigin(error, serviceError);
+  return error;
+}
+
+/**
+ * `503 UNAVAILABLE`: a service the request needs is unavailable, such as behind an open circuit breaker
+ * (resilience contract section 1.8). `retryAfterMs` is answered as `Retry-After`, rounded up, at least 1 s.
+ */
+export function unavailableError(retryAfterMs?: number): ServiceError {
+  const wait = retryAfterMs !== undefined && retryAfterMs > 0 ? Math.ceil(retryAfterMs / 1000) : 1;
+  const error: ServiceError = {
+    httpStatus: 503,
+    code: "UNAVAILABLE",
+    message: "a service this request needs is unavailable",
+    details: {},
+    retryAfterSeconds: wait,
+    unavailable: true,
+  };
+  withOrigin(error, unavailableError);
+  return error;
 }
 
 export type StartupProblem = {

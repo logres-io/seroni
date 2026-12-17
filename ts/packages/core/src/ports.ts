@@ -91,7 +91,7 @@ export function nodeFileSystem(): FileSystemPort {
 
 export function memoryFileSystem(files: Readonly<Record<string, string | Uint8Array>>): FileSystemPort {
   const encoder = new TextEncoder();
-  const decoder = new TextDecoder("utf-8", { fatal: true });
+  const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   const normalized = new Map<string, Uint8Array>();
   for (const [k, v] of Object.entries(files)) {
     const clean = k.replace(/^\.\//, "");

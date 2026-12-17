@@ -785,8 +785,7 @@ export function concurrencyLimit(
           });
           return new Response(null, { status: 499 });
         case "drained":
-          state.errorCode = "UNAVAILABLE";
-          return problem(serviceError(503, "UNAVAILABLE", "server is shutting down"), {
+          return problem(serviceError(503, "UNAVAILABLE", "the server is shutting down"), {
             Connection: "close",
           });
       }
