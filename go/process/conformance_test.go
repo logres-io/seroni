@@ -34,10 +34,14 @@ func tripVector() *process.Builder[vectorState] {
 		InitialState("in_transit").Stage("transit", "In Transit").
 		State("in_transit", "transit", &process.StateTimeout{After: 12 * time.Hour, To: "overdue", Label: "ETA +12h"}).
 		State("overdue", "transit", nil).Terminal("completed", process.OutcomeCompleted).DispatchTarget("notify:send-eta", "notify-app")
-	process.OnEvent(a, "haul:trips:trip:started", process.TriggerConfig{WhenMissing: process.StartIfMissing, Correlate: []process.CorrelationDef{{Key: "trip_id", Path: "$.tripId"}},
-		AllowedNextStates: []string{"in_transit"}, EmitsDispatchCodes: []string{"notify:send-eta"}}, vectorNoOp)
-	process.OnEvent(a, "haul:trips:trip:completed", process.TriggerConfig{From: []string{"in_transit", "overdue"}, WhenMissing: process.IgnoreIfMissing,
-		Correlate: []process.CorrelationDef{{Key: "trip_id", Path: "$.tripId"}}, AllowedNextStates: []string{"completed"}}, vectorNoOp)
+	process.OnEvent(a, "haul:trips:trip:started", process.TriggerConfig{
+		WhenMissing: process.StartIfMissing, Correlate: []process.CorrelationDef{{Key: "trip_id", Path: "$.tripId"}},
+		AllowedNextStates: []string{"in_transit"}, EmitsDispatchCodes: []string{"notify:send-eta"},
+	}, vectorNoOp)
+	process.OnEvent(a, "haul:trips:trip:completed", process.TriggerConfig{
+		From: []string{"in_transit", "overdue"}, WhenMissing: process.IgnoreIfMissing,
+		Correlate: []process.CorrelationDef{{Key: "trip_id", Path: "$.tripId"}}, AllowedNextStates: []string{"completed"},
+	}, vectorNoOp)
 	return a
 }
 
