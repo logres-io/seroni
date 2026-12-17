@@ -5,6 +5,98 @@ import { err, ok, serviceError, startupError, type Result, type StartupError } f
 import { problem, type AppHandler, type ListenOptions, type ListeningServer, type ServerAdapter } from "@seroni/http";
 
 /**
+ * Writes `webRes` to `nodeRes`: headers go out as soon as the body cannot be sized without waiting,
+ * chunks honour backpressure, and a client that went away cancels the body stream.
+ * A body that is already complete when the handler returns keeps a fixed Content-Length.
+ */
+async function writeResponse(method: string, webRes: Response, nodeRes: http.ServerResponse): Promise<void> {
+  const pairs: [string, string][] = [];
+  webRes.headers.forEach((v, k) => {
+    if (k !== "set-cookie") pairs.push([k, v]);
+  });
+  for (const c of webRes.headers.getSetCookie()) pairs.push(["set-cookie", c]);
+  const status = webRes.status;
+  const body = webRes.body;
+  if (body === null || method === "HEAD" || status === 204 || status === 304 || status < 200) {
+    nodeRes.writeHead(status, pairs.flat());
+    nodeRes.end();
+    if (body !== null) await body.cancel().catch(() => {});
+    return;
+  }
+  const reader = body.getReader();
+  const onClose = (): void => {
+    void reader.cancel().catch(() => {});
+  };
+  nodeRes.once("close", onClose);
+  try {
+    // Reads that settle before the next macrotask need no I/O: that is a buffered body.
+    const head: Uint8Array[] = [];
+    let size = 0;
+    let finished = false;
+    // A read that lost the race stays pending and is awaited again, so no chunk is dropped.
+    let pending = reader.read().catch(() => "failed" as const);
+    for (;;) {
+      const r = await Promise.race([
+        pending,
+        new Promise<"slow">((resolve) => setImmediate(() => resolve("slow"))),
+      ]);
+      if (r === "slow") break;
+      if (r === "failed") {
+        nodeRes.destroy();
+        return;
+      }
+      if (r.done) {
+        finished = true;
+        break;
+      }
+      head.push(r.value);
+      size += r.value.byteLength;
+      pending = reader.read().catch(() => "failed" as const);
+      // Never buffer a body that produces without pause; it is a stream, not a sized response.
+      if (size >= 4 * 1024 * 1024) break;
+    }
+    if (finished && !pairs.some(([k]) => k === "content-length")) pairs.push(["content-length", String(size)]);
+    nodeRes.writeHead(status, pairs.flat());
+    for (const c of head) if (!(await write(nodeRes, c))) return;
+    if (finished) {
+      nodeRes.end();
+      return;
+    }
+    nodeRes.flushHeaders();
+    for (;;) {
+      const r = await pending;
+      if (r === "failed") {
+        nodeRes.destroy();
+        return;
+      }
+      if (r.done) break;
+      if (!(await write(nodeRes, r.value))) return;
+      pending = reader.read().catch(() => "failed" as const);
+    }
+    nodeRes.end();
+  } finally {
+    nodeRes.off("close", onClose);
+  }
+}
+
+/** Resolves false when the connection closed before the chunk could be written. */
+function write(res: http.ServerResponse, chunk: Uint8Array): Promise<boolean> {
+  if (res.destroyed) return Promise.resolve(false);
+  if (res.write(chunk)) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const settle = (v: boolean): void => {
+      res.off("drain", onDrain);
+      res.off("close", onClose);
+      resolve(v);
+    };
+    const onDrain = (): void => settle(true);
+    const onClose = (): void => settle(false);
+    res.once("drain", onDrain);
+    res.once("close", onClose);
+  });
+}
+
+/**
  * Standard Node.js `node:http` `ServerAdapter`.
  */
 export function nodeServer(): ServerAdapter {
@@ -88,35 +180,18 @@ export function nodeServer(): ServerAdapter {
             if (bodyBytes && bodyBytes.byteLength > 0) {
               reqInit.body = bodyBytes as unknown as RequestInit["body"];
             }
-            const webReq = new Request(`http://${reqHost}${rawTarget}`, reqInit);
+            const abort = new AbortController();
+            nodeRes.once("close", () => {
+              if (!nodeRes.writableFinished) abort.abort();
+            });
+            const webReq = new Request(`http://${reqHost}${rawTarget}`, { ...reqInit, signal: abort.signal });
             const webRes = await handler(webReq, {
               ...(nodeReq.socket.remoteAddress !== undefined
                 ? { remoteAddress: nodeReq.socket.remoteAddress }
                 : {}),
               rawTarget,
             });
-
-            const setCookies =
-              typeof webRes.headers.getSetCookie === "function" ? webRes.headers.getSetCookie() : [];
-            webRes.headers.forEach((v, k) => {
-              if (k.toLowerCase() !== "set-cookie") {
-                nodeRes.setHeader(k, v);
-              }
-            });
-            if (setCookies.length > 0) {
-              nodeRes.setHeader("Set-Cookie", setCookies);
-            }
-
-            nodeRes.statusCode = webRes.status;
-            if (webRes.body === null) {
-              nodeRes.end();
-            } else {
-              const buf = Buffer.from(await webRes.arrayBuffer());
-              if (!nodeRes.hasHeader("content-length")) {
-                nodeRes.setHeader("Content-Length", buf.byteLength);
-              }
-              nodeRes.end(buf);
-            }
+            await writeResponse(method, webRes, nodeRes);
           } catch {
             if (!nodeRes.headersSent) {
               nodeRes.statusCode = 500;
