@@ -34,10 +34,10 @@ type PlatformSecretsFactory struct {
 // PlatformSecrets is the platform secrets driver over the module's client, reading section
 // [DefaultSecretsSection] with [secrets.DefaultCache]:
 //
-//	fc, err := flowcatalyst.Build(ctx, b, fcd)
+//	fc, err := logres.Build(ctx, b, fcd)
 //	resolver, err := secrets.Build(ctx, b, sd,
-//		secrets.WithStore("platform", flowcatalyst.PlatformSecrets(fc.Client())),
-//		secrets.WithStore("ftp", flowcatalyst.PlatformSecrets(fc.Client()).Section("ftp")),
+//		secrets.WithStore("platform", logres.PlatformSecrets(fc.Client())),
+//		secrets.WithStore("ftp", logres.PlatformSecrets(fc.Client()).Section("ftp")),
 //		secrets.DefaultStore("platform"))
 //
 // The client of a lookup is the platform's client id (clt_...) or the client's identifier (acme):

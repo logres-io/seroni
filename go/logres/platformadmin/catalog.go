@@ -218,7 +218,7 @@ func (c *Catalog) bind(rt *httpfw.Routes, cl caller) error {
 			return err
 		}
 		if app != c.application {
-			return fmt.Errorf("the platform admin sections are for application '%s' but flowcatalyst.application is '%s'", c.application, app)
+			return fmt.Errorf("the platform admin sections are for application '%s' but logres.application is '%s'", c.application, app)
 		}
 	}
 	own := c.application.String()

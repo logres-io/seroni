@@ -30,7 +30,7 @@ scratch client codes `trial-scratch` and `trial-two`, never a real one):
 
 1. `POST /api/applications` `tickets-trial`; `POST /api/clients` twice.
 2. `POST /api/service-accounts` (application `tickets-trial`) -> OAuth client id and secret, and the webhook
-   signing secret (the receivers' `flowcatalyst.receivers.signing-secret`).
+   signing secret (the receivers' `logres.receivers.signing-secret`).
 3. `POST /api/applications/{id}/provision-login-client` (PUBLIC, redirect `<service>/auth/callback`) -> the
    service's `auth.client-id`.
 4. Users through `POST /api/principals/users` (lead, agent in client one, agent in client two); roles assigned

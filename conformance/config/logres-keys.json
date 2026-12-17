@@ -1,0 +1,774 @@
+{
+  "description": "The integration module's settings are logres.<rest>; flowcatalyst.<rest> is the legacy key of each and is still read (config-and-code contract sections 3.5 and 8a). Written 2026-12-17 from the contract text. 'keys' lists every setting the module declares: key, legacyKey, env and legacyEnv (the environment variables the key rule gives), type (string, uri, boolean, duration or secret), default as text when there is one (a duration as a decimal string of nanoseconds, as in config/config.json; a boolean true or false; a uri and a string as written), and secret. A language's module declares exactly this set, compared on key, legacyKey, type, default and secret; a setting added in one language and not here fails there. 'cases' resolve configuration through the module's real declarations: 'files' are file layers in reading order (each 'name' is application.yaml, application-test.yaml or secrets.local.yaml; 'keys' are flat dotted keys, written by the runner as nested YAML, one scalar each), 'environment' is the process environment. The runner always adds APP_ENV=test (so all three file names are read) and gives no other source. How each expect is read: 'values' maps a canonical key to the resolved value as text, in the form of 'keys' (the other settings are not asserted); 'unset' lists canonical keys that have no value; 'secrets' lists canonical keys whose resolved value is a secret (the runner reveals it to compare, and checks that no warning, problem or settings-report text of the case contains the secret's value); 'warnings' is the exact list, ordered as the settings are ordered in 'keys', of legacy-key warnings logged at WARN at start-up: legacyKey, key (canonical) and source, which is the file name of the layer (application.yaml) or the word environment, the highest-precedence source that gave that legacy spelling, one warning per setting; 'problems' is the list of start-up problems, in any order, each naming the keys listed in its 'keys' (the first is the problem's own key; a both-spellings problem names the canonical key then the legacy key; the others appear in the message): a case with problems has no values or warnings, because start-up fails.",
+  "howToRun": "Per language: (1) build the application with only the integration module (and the core), load the declarations' settings and claims through the real configuration loader with the framework's key rules, not the zero rules; (2) assert the module's declared settings equal 'keys' exactly (key, legacyKey, type, default, secret; env and legacyEnv are derived by the core rule, assert them too); the component claims are 'logres' and the legacy component 'flowcatalyst'; (3) per case write the files into an empty directory, set the environment, load, and compare 'values', 'unset', 'secrets', 'warnings' (captured from the framework's logger, level WARN) or 'problems' as described; a case with 'problems' expects load to fail with exactly those problems and no other; a case without 'problems' expects load to succeed.",
+  "component": "logres",
+  "legacyComponent": "flowcatalyst",
+  "moduleId": "flowcatalyst",
+  "keys": [
+    {
+      "key": "logres.enabled",
+      "legacyKey": "flowcatalyst.enabled",
+      "env": "LOGRES_ENABLED",
+      "legacyEnv": "FLOWCATALYST_ENABLED",
+      "type": "boolean",
+      "default": "true",
+      "secret": false
+    },
+    {
+      "key": "logres.base-url",
+      "legacyKey": "flowcatalyst.base-url",
+      "env": "LOGRES_BASE_URL",
+      "legacyEnv": "FLOWCATALYST_BASE_URL",
+      "type": "uri",
+      "secret": false
+    },
+    {
+      "key": "logres.application",
+      "legacyKey": "flowcatalyst.application",
+      "env": "LOGRES_APPLICATION",
+      "legacyEnv": "FLOWCATALYST_APPLICATION",
+      "type": "string",
+      "secret": false
+    },
+    {
+      "key": "logres.client-id",
+      "legacyKey": "flowcatalyst.client-id",
+      "env": "LOGRES_CLIENT_ID",
+      "legacyEnv": "FLOWCATALYST_CLIENT_ID",
+      "type": "string",
+      "secret": false
+    },
+    {
+      "key": "logres.client-secret",
+      "legacyKey": "flowcatalyst.client-secret",
+      "env": "LOGRES_CLIENT_SECRET",
+      "legacyEnv": "FLOWCATALYST_CLIENT_SECRET",
+      "type": "secret",
+      "secret": true
+    },
+    {
+      "key": "logres.timeout",
+      "legacyKey": "flowcatalyst.timeout",
+      "env": "LOGRES_TIMEOUT",
+      "legacyEnv": "FLOWCATALYST_TIMEOUT",
+      "type": "duration",
+      "default": "30000000000",
+      "secret": false
+    },
+    {
+      "key": "logres.subscription-target-base-url",
+      "legacyKey": "flowcatalyst.subscription-target-base-url",
+      "env": "LOGRES_SUBSCRIPTION_TARGET_BASE_URL",
+      "legacyEnv": "FLOWCATALYST_SUBSCRIPTION_TARGET_BASE_URL",
+      "type": "uri",
+      "secret": false
+    },
+    {
+      "key": "logres.sync.on-boot",
+      "legacyKey": "flowcatalyst.sync.on-boot",
+      "env": "LOGRES_SYNC_ON_BOOT",
+      "legacyEnv": "FLOWCATALYST_SYNC_ON_BOOT",
+      "type": "boolean",
+      "default": "false",
+      "secret": false
+    },
+    {
+      "key": "logres.outbox.stale-after",
+      "legacyKey": "flowcatalyst.outbox.stale-after",
+      "env": "LOGRES_OUTBOX_STALE_AFTER",
+      "legacyEnv": "FLOWCATALYST_OUTBOX_STALE_AFTER",
+      "type": "duration",
+      "default": "300000000000",
+      "secret": false
+    },
+    {
+      "key": "logres.receivers.enabled",
+      "legacyKey": "flowcatalyst.receivers.enabled",
+      "env": "LOGRES_RECEIVERS_ENABLED",
+      "legacyEnv": "FLOWCATALYST_RECEIVERS_ENABLED",
+      "type": "boolean",
+      "default": "true",
+      "secret": false
+    },
+    {
+      "key": "logres.receivers.path",
+      "legacyKey": "flowcatalyst.receivers.path",
+      "env": "LOGRES_RECEIVERS_PATH",
+      "legacyEnv": "FLOWCATALYST_RECEIVERS_PATH",
+      "type": "string",
+      "default": "/fc",
+      "secret": false
+    },
+    {
+      "key": "logres.receivers.signing-secret",
+      "legacyKey": "flowcatalyst.receivers.signing-secret",
+      "env": "LOGRES_RECEIVERS_SIGNING_SECRET",
+      "legacyEnv": "FLOWCATALYST_RECEIVERS_SIGNING_SECRET",
+      "type": "secret",
+      "secret": true
+    },
+    {
+      "key": "logres.receivers.bearer-token",
+      "legacyKey": "flowcatalyst.receivers.bearer-token",
+      "env": "LOGRES_RECEIVERS_BEARER_TOKEN",
+      "legacyEnv": "FLOWCATALYST_RECEIVERS_BEARER_TOKEN",
+      "type": "secret",
+      "secret": true
+    },
+    {
+      "key": "logres.receivers.dispatch.signing-secret",
+      "legacyKey": "flowcatalyst.receivers.dispatch.signing-secret",
+      "env": "LOGRES_RECEIVERS_DISPATCH_SIGNING_SECRET",
+      "legacyEnv": "FLOWCATALYST_RECEIVERS_DISPATCH_SIGNING_SECRET",
+      "type": "secret",
+      "secret": true
+    },
+    {
+      "key": "logres.receivers.dispatch.bearer-token",
+      "legacyKey": "flowcatalyst.receivers.dispatch.bearer-token",
+      "env": "LOGRES_RECEIVERS_DISPATCH_BEARER_TOKEN",
+      "legacyEnv": "FLOWCATALYST_RECEIVERS_DISPATCH_BEARER_TOKEN",
+      "type": "secret",
+      "secret": true
+    },
+    {
+      "key": "logres.receivers.scheduled-jobs.signing-secret",
+      "legacyKey": "flowcatalyst.receivers.scheduled-jobs.signing-secret",
+      "env": "LOGRES_RECEIVERS_SCHEDULED_JOBS_SIGNING_SECRET",
+      "legacyEnv": "FLOWCATALYST_RECEIVERS_SCHEDULED_JOBS_SIGNING_SECRET",
+      "type": "secret",
+      "secret": true
+    },
+    {
+      "key": "logres.receivers.scheduled-jobs.bearer-token",
+      "legacyKey": "flowcatalyst.receivers.scheduled-jobs.bearer-token",
+      "env": "LOGRES_RECEIVERS_SCHEDULED_JOBS_BEARER_TOKEN",
+      "legacyEnv": "FLOWCATALYST_RECEIVERS_SCHEDULED_JOBS_BEARER_TOKEN",
+      "type": "secret",
+      "secret": true
+    },
+    {
+      "key": "logres.receivers.require-signature",
+      "legacyKey": "flowcatalyst.receivers.require-signature",
+      "env": "LOGRES_RECEIVERS_REQUIRE_SIGNATURE",
+      "legacyEnv": "FLOWCATALYST_RECEIVERS_REQUIRE_SIGNATURE",
+      "type": "boolean",
+      "default": "true",
+      "secret": false
+    },
+    {
+      "key": "logres.receivers.dispatch-timeout",
+      "legacyKey": "flowcatalyst.receivers.dispatch-timeout",
+      "env": "LOGRES_RECEIVERS_DISPATCH_TIMEOUT",
+      "legacyEnv": "FLOWCATALYST_RECEIVERS_DISPATCH_TIMEOUT",
+      "type": "duration",
+      "default": "25000000000",
+      "secret": false
+    },
+    {
+      "key": "logres.receivers.job-timeout",
+      "legacyKey": "flowcatalyst.receivers.job-timeout",
+      "env": "LOGRES_RECEIVERS_JOB_TIMEOUT",
+      "legacyEnv": "FLOWCATALYST_RECEIVERS_JOB_TIMEOUT",
+      "type": "duration",
+      "default": "600000000000",
+      "secret": false
+    },
+    {
+      "key": "logres.receivers.job-lock-lease",
+      "legacyKey": "flowcatalyst.receivers.job-lock-lease",
+      "env": "LOGRES_RECEIVERS_JOB_LOCK_LEASE",
+      "legacyEnv": "FLOWCATALYST_RECEIVERS_JOB_LOCK_LEASE",
+      "type": "duration",
+      "default": "600000000000",
+      "secret": false
+    },
+    {
+      "key": "logres.receivers.completion-retry-delay",
+      "legacyKey": "flowcatalyst.receivers.completion-retry-delay",
+      "env": "LOGRES_RECEIVERS_COMPLETION_RETRY_DELAY",
+      "legacyEnv": "FLOWCATALYST_RECEIVERS_COMPLETION_RETRY_DELAY",
+      "type": "duration",
+      "default": "1000000000",
+      "secret": false
+    },
+    {
+      "key": "logres.receivers.once-retention",
+      "legacyKey": "flowcatalyst.receivers.once-retention",
+      "env": "LOGRES_RECEIVERS_ONCE_RETENTION",
+      "legacyEnv": "FLOWCATALYST_RECEIVERS_ONCE_RETENTION",
+      "type": "duration",
+      "default": "2592000000000000",
+      "secret": false
+    },
+    {
+      "key": "logres.receivers.once-purge-interval",
+      "legacyKey": "flowcatalyst.receivers.once-purge-interval",
+      "env": "LOGRES_RECEIVERS_ONCE_PURGE_INTERVAL",
+      "legacyEnv": "FLOWCATALYST_RECEIVERS_ONCE_PURGE_INTERVAL",
+      "type": "duration",
+      "default": "3600000000000",
+      "secret": false
+    }
+  ],
+  "cases": [
+    {
+      "name": "nothing set: the defaults, no warning",
+      "environment": {},
+      "expect": {
+        "values": {
+          "logres.timeout": "30000000000",
+          "logres.receivers.path": "/fc",
+          "logres.enabled": "true",
+          "logres.sync.on-boot": "false"
+        },
+        "unset": [
+          "logres.base-url",
+          "logres.application",
+          "logres.client-secret",
+          "logres.subscription-target-base-url"
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "canonical key in a file: its value, no warning",
+      "files": [
+        {
+          "name": "application.yaml",
+          "keys": {
+            "logres.base-url": "https://platform.acme.test",
+            "logres.timeout": "45s"
+          }
+        }
+      ],
+      "environment": {},
+      "expect": {
+        "values": {
+          "logres.base-url": "https://platform.acme.test",
+          "logres.timeout": "45000000000"
+        },
+        "warnings": []
+      }
+    },
+    {
+      "name": "legacy key in a file: its value is read, one warning",
+      "files": [
+        {
+          "name": "application.yaml",
+          "keys": {
+            "flowcatalyst.base-url": "https://platform.acme.test"
+          }
+        }
+      ],
+      "environment": {},
+      "expect": {
+        "values": {
+          "logres.base-url": "https://platform.acme.test"
+        },
+        "warnings": [
+          {
+            "legacyKey": "flowcatalyst.base-url",
+            "key": "logres.base-url",
+            "source": "application.yaml"
+          }
+        ]
+      }
+    },
+    {
+      "name": "both spellings in one file: a problem, even when the values are equal",
+      "files": [
+        {
+          "name": "application.yaml",
+          "keys": {
+            "logres.application": "orders",
+            "flowcatalyst.application": "orders"
+          }
+        }
+      ],
+      "environment": {},
+      "expect": {
+        "problems": [
+          {
+            "keys": [
+              "logres.application",
+              "flowcatalyst.application"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "legacy key in the environment over the canonical key in a file: the environment wins, one warning",
+      "files": [
+        {
+          "name": "application.yaml",
+          "keys": {
+            "logres.application": "from-file"
+          }
+        }
+      ],
+      "environment": {
+        "FLOWCATALYST_APPLICATION": "from-env"
+      },
+      "expect": {
+        "values": {
+          "logres.application": "from-env"
+        },
+        "warnings": [
+          {
+            "legacyKey": "flowcatalyst.application",
+            "key": "logres.application",
+            "source": "environment"
+          }
+        ]
+      }
+    },
+    {
+      "name": "canonical key in the environment over the legacy key in a file: the environment wins, the stale file key still warns",
+      "files": [
+        {
+          "name": "application.yaml",
+          "keys": {
+            "flowcatalyst.application": "from-file"
+          }
+        }
+      ],
+      "environment": {
+        "LOGRES_APPLICATION": "from-env"
+      },
+      "expect": {
+        "values": {
+          "logres.application": "from-env"
+        },
+        "warnings": [
+          {
+            "legacyKey": "flowcatalyst.application",
+            "key": "logres.application",
+            "source": "application.yaml"
+          }
+        ]
+      }
+    },
+    {
+      "name": "canonical key in a later file over the legacy key in an earlier one",
+      "files": [
+        {
+          "name": "application.yaml",
+          "keys": {
+            "flowcatalyst.application": "from-first"
+          }
+        },
+        {
+          "name": "application-test.yaml",
+          "keys": {
+            "logres.application": "from-second"
+          }
+        }
+      ],
+      "environment": {},
+      "expect": {
+        "values": {
+          "logres.application": "from-second"
+        },
+        "warnings": [
+          {
+            "legacyKey": "flowcatalyst.application",
+            "key": "logres.application",
+            "source": "application.yaml"
+          }
+        ]
+      }
+    },
+    {
+      "name": "legacy key in a later file over the canonical key in an earlier one",
+      "files": [
+        {
+          "name": "application.yaml",
+          "keys": {
+            "logres.application": "from-first"
+          }
+        },
+        {
+          "name": "application-test.yaml",
+          "keys": {
+            "flowcatalyst.application": "from-second"
+          }
+        }
+      ],
+      "environment": {},
+      "expect": {
+        "values": {
+          "logres.application": "from-second"
+        },
+        "warnings": [
+          {
+            "legacyKey": "flowcatalyst.application",
+            "key": "logres.application",
+            "source": "application-test.yaml"
+          }
+        ]
+      }
+    },
+    {
+      "name": "both spellings in the environment: a problem, even when the values are equal",
+      "environment": {
+        "LOGRES_APPLICATION": "orders",
+        "FLOWCATALYST_APPLICATION": "orders"
+      },
+      "expect": {
+        "problems": [
+          {
+            "keys": [
+              "logres.application",
+              "flowcatalyst.application"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "both spellings, each in its own file: no problem, the later file wins",
+      "files": [
+        {
+          "name": "application.yaml",
+          "keys": {
+            "logres.timeout": "10s"
+          }
+        },
+        {
+          "name": "secrets.local.yaml",
+          "keys": {
+            "flowcatalyst.timeout": "20s"
+          }
+        }
+      ],
+      "environment": {},
+      "expect": {
+        "values": {
+          "logres.timeout": "20000000000"
+        },
+        "warnings": [
+          {
+            "legacyKey": "flowcatalyst.timeout",
+            "key": "logres.timeout",
+            "source": "secrets.local.yaml"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a secret setting in the legacy spelling in a file: read as a secret, the warning names no value",
+      "files": [
+        {
+          "name": "secrets.local.yaml",
+          "keys": {
+            "flowcatalyst.client-secret": "s3cr3t-acme"
+          }
+        }
+      ],
+      "environment": {},
+      "expect": {
+        "values": {
+          "logres.client-secret": "s3cr3t-acme"
+        },
+        "secrets": [
+          "logres.client-secret"
+        ],
+        "warnings": [
+          {
+            "legacyKey": "flowcatalyst.client-secret",
+            "key": "logres.client-secret",
+            "source": "secrets.local.yaml"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a secret setting in the legacy spelling in the environment",
+      "environment": {
+        "FLOWCATALYST_RECEIVERS_SIGNING_SECRET": "whsec-globex"
+      },
+      "expect": {
+        "values": {
+          "logres.receivers.signing-secret": "whsec-globex"
+        },
+        "secrets": [
+          "logres.receivers.signing-secret"
+        ],
+        "warnings": [
+          {
+            "legacyKey": "flowcatalyst.receivers.signing-secret",
+            "key": "logres.receivers.signing-secret",
+            "source": "environment"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a setting with three key segments in the legacy spelling",
+      "files": [
+        {
+          "name": "application.yaml",
+          "keys": {
+            "flowcatalyst.receivers.scheduled-jobs.bearer-token": "tok-acme"
+          }
+        }
+      ],
+      "environment": {},
+      "expect": {
+        "values": {
+          "logres.receivers.scheduled-jobs.bearer-token": "tok-acme"
+        },
+        "warnings": [
+          {
+            "legacyKey": "flowcatalyst.receivers.scheduled-jobs.bearer-token",
+            "key": "logres.receivers.scheduled-jobs.bearer-token",
+            "source": "application.yaml"
+          }
+        ]
+      }
+    },
+    {
+      "name": "an unknown key under logres is a problem",
+      "files": [
+        {
+          "name": "application.yaml",
+          "keys": {
+            "logres.nonsense": "1"
+          }
+        }
+      ],
+      "environment": {},
+      "expect": {
+        "problems": [
+          {
+            "keys": [
+              "logres.nonsense"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "a misspelt key under logres is a problem",
+      "files": [
+        {
+          "name": "application.yaml",
+          "keys": {
+            "logres.receivrs.path": "/x"
+          }
+        }
+      ],
+      "environment": {},
+      "expect": {
+        "problems": [
+          {
+            "keys": [
+              "logres.receivrs.path"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "an unknown key under flowcatalyst is a problem",
+      "files": [
+        {
+          "name": "application.yaml",
+          "keys": {
+            "flowcatalyst.nonsense": "1"
+          }
+        }
+      ],
+      "environment": {},
+      "expect": {
+        "problems": [
+          {
+            "keys": [
+              "flowcatalyst.nonsense"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "an unknown key under flowcatalyst is a problem beside a good legacy key",
+      "files": [
+        {
+          "name": "application.yaml",
+          "keys": {
+            "flowcatalyst.application": "orders",
+            "flowcatalyst.nonsense": "1"
+          }
+        }
+      ],
+      "environment": {},
+      "expect": {
+        "problems": [
+          {
+            "keys": [
+              "flowcatalyst.nonsense"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "the same setting in the legacy spelling in two sources: one warning, naming the higher-precedence source",
+      "files": [
+        {
+          "name": "application.yaml",
+          "keys": {
+            "flowcatalyst.application": "from-file"
+          }
+        }
+      ],
+      "environment": {
+        "FLOWCATALYST_APPLICATION": "from-env"
+      },
+      "expect": {
+        "values": {
+          "logres.application": "from-env"
+        },
+        "warnings": [
+          {
+            "legacyKey": "flowcatalyst.application",
+            "key": "logres.application",
+            "source": "environment"
+          }
+        ]
+      }
+    },
+    {
+      "name": "the same setting in the legacy spelling in two file layers: one warning, naming the later layer",
+      "files": [
+        {
+          "name": "application.yaml",
+          "keys": {
+            "flowcatalyst.application": "first"
+          }
+        },
+        {
+          "name": "application-test.yaml",
+          "keys": {
+            "flowcatalyst.application": "second"
+          }
+        }
+      ],
+      "environment": {},
+      "expect": {
+        "values": {
+          "logres.application": "second"
+        },
+        "warnings": [
+          {
+            "legacyKey": "flowcatalyst.application",
+            "key": "logres.application",
+            "source": "application-test.yaml"
+          }
+        ]
+      }
+    },
+    {
+      "name": "several settings in the legacy spelling: one warning each, ordered as in keys",
+      "files": [
+        {
+          "name": "application.yaml",
+          "keys": {
+            "flowcatalyst.timeout": "1m",
+            "flowcatalyst.application": "orders",
+            "flowcatalyst.enabled": "false"
+          }
+        }
+      ],
+      "environment": {},
+      "expect": {
+        "values": {
+          "logres.timeout": "60000000000",
+          "logres.application": "orders",
+          "logres.enabled": "false"
+        },
+        "warnings": [
+          {
+            "legacyKey": "flowcatalyst.enabled",
+            "key": "logres.enabled",
+            "source": "application.yaml"
+          },
+          {
+            "legacyKey": "flowcatalyst.application",
+            "key": "logres.application",
+            "source": "application.yaml"
+          },
+          {
+            "legacyKey": "flowcatalyst.timeout",
+            "key": "logres.timeout",
+            "source": "application.yaml"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a value out of range under the legacy spelling is a problem under the canonical key",
+      "files": [
+        {
+          "name": "application.yaml",
+          "keys": {
+            "flowcatalyst.timeout": "0s"
+          }
+        }
+      ],
+      "environment": {},
+      "expect": {
+        "problems": [
+          {
+            "keys": [
+              "logres.timeout"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "a value that does not parse under the legacy spelling in the environment is a problem under the canonical key",
+      "environment": {
+        "FLOWCATALYST_RECEIVERS_ENABLED": "maybe"
+      },
+      "expect": {
+        "problems": [
+          {
+            "keys": [
+              "logres.receivers.enabled"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "a legacy key of one setting beside a canonical key of another: each read, one warning",
+      "files": [
+        {
+          "name": "application.yaml",
+          "keys": {
+            "logres.application": "orders",
+            "flowcatalyst.client-id": "acme-svc"
+          }
+        }
+      ],
+      "environment": {},
+      "expect": {
+        "values": {
+          "logres.application": "orders",
+          "logres.client-id": "acme-svc"
+        },
+        "warnings": [
+          {
+            "legacyKey": "flowcatalyst.client-id",
+            "key": "logres.client-id",
+            "source": "application.yaml"
+          }
+        ]
+      }
+    }
+  ]
+}

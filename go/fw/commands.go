@@ -107,13 +107,27 @@ func (a *App) configSchemaCommand(_ context.Context, args []string, out io.Write
 		return 0
 	}
 	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "KEY\tENV\tTYPE\tDEFAULT\tFLAGS\tMODULE")
+	// the ALSO READ AS column (legacy keys, config-and-code contract section 8a) only when a setting has one
+	alsoRead := slices.ContainsFunc(doc.Settings, func(s schemaEntry) bool { return len(s.LegacyKeys) > 0 })
+	header := "KEY\tENV\tTYPE\tDEFAULT\tFLAGS\tMODULE"
+	if alsoRead {
+		header += "\tALSO READ AS"
+	}
+	_, _ = fmt.Fprintln(tw, header)
 	for _, s := range doc.Settings {
 		def := "-"
 		if s.HasDefault {
 			def = s.Default
 		}
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", s.Key, s.Env, s.Type, def, settingFlags(s.SettingSchema), s.Module)
+		line := fmt.Sprintf("%s\t%s\t%s\t%s\t%s\t%s", s.Key, s.Env, s.Type, def, settingFlags(s.SettingSchema), s.Module)
+		if alsoRead {
+			also := "-"
+			if len(s.LegacyKeys) > 0 {
+				also = strings.Join(s.LegacyKeys, ",")
+			}
+			line += "\t" + also
+		}
+		_, _ = fmt.Fprintln(tw, line)
 	}
 	for _, sec := range doc.Sections {
 		for _, k := range sec.Keys {
@@ -122,7 +136,11 @@ func (a *App) configSchemaCommand(_ context.Context, args []string, out io.Write
 				def = k.Default
 			}
 			fullKey := sec.Path + ".instances.<name>." + k.Key
-			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", fullKey, config.EnvName(fullKey), k.Type, def, settingFlags(k), sec.Module)
+			line := fmt.Sprintf("%s\t%s\t%s\t%s\t%s\t%s", fullKey, config.EnvName(fullKey), k.Type, def, settingFlags(k), sec.Module)
+			if alsoRead {
+				line += "\t-"
+			}
+			_, _ = fmt.Fprintln(tw, line)
 		}
 	}
 	_ = tw.Flush()

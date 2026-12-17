@@ -68,7 +68,7 @@ type Job struct {
 	ContextData []ContextEntry
 }
 
-// ContextEntry is one key and value of a job's context data (flowcatalyst.ContextEntry on the
+// ContextEntry is one key and value of a job's context data (logres.ContextEntry on the
 // receiving side).
 type ContextEntry struct{ Key, Value string }
 
@@ -134,11 +134,11 @@ func Deliver(ctx context.Context, receivers string, s Signing, j Job) (*http.Req
 	return DeliverTo(ctx, receivers, "", s, j)
 }
 
-// endpointRe is the rule of a named dispatch endpoint (flowcatalyst.OnDispatchNamed).
+// endpointRe is the rule of a named dispatch endpoint (logres.OnDispatchNamed).
 var endpointRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 
 // DeliverTo builds the signed POST {receivers}/dispatch/{endpoint} of a job, as the platform sends
-// it to a named dispatch endpoint (one registered with flowcatalyst.OnDispatchNamed): the same
+// it to a named dispatch endpoint (one registered with logres.OnDispatchNamed): the same
 // request as [Deliver], at the endpoint's own route. endpoint "" is the default endpoint; a name
 // that breaks the rule [a-z0-9][a-z0-9._-]{0,63} is an error, as it is when a handler is registered.
 func DeliverTo(ctx context.Context, receivers, endpoint string, s Signing, j Job) (*http.Request, error) {
@@ -252,13 +252,13 @@ func JobFromEvent(jobID, payload string) (Job, error) {
 	}, nil
 }
 
-// MailOutcome is something the platform emits about a mail: a flowcatalyst.MailSent,
+// MailOutcome is something the platform emits about a mail: a logres.MailSent,
 // MailDelivered, MailBounced, MailComplained, MailDropped, MailTypePaused or MailTypeResumed.
 type MailOutcome interface {
 	EventType() string
 }
 
-// MailOutcomeJob is the job the platform delivers to the subscription of flowcatalyst.OnMailOutcomes
+// MailOutcomeJob is the job the platform delivers to the subscription of logres.OnMailOutcomes
 // for an outcome (mail contract section 9): the job id is the platform's (pick one), the code the
 // outcome's event type, the client the one the mail was sent for ("" for a mail of the platform
 // client's context), and the data the outcome as JSON. Deliver it with [DeliverTo] to the endpoint

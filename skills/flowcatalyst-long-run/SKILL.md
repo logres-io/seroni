@@ -17,7 +17,7 @@ Rust `seroni-longrun`; not yet built in TypeScript). Full page: <https://docs.lo
 
 1. Check that the work is a run (the table below). A run is more machinery than most work needs.
 2. A run's dispatch jobs are delivered either by the FlowCatalyst platform (FlowCatalyst module +
-   receivers + `flowcatalyst.subscription-target-base-url`) or in standalone mode by the framework's
+   receivers + `logres.subscription-target-base-url`) or in standalone mode by the framework's
    PostgreSQL outbox worker (`go/outbox`, Java `OutboxWorker`, Rust `seroni_usecase::OutboxWorker`).
 3. A complete example (kind, step, use case, route, wiring) is in the framework's tests:
    `go/longrun/harness_test.go`, Java `java/seroni-data/src/test/java/io/logres/seroni/longrun/Rig.java`,
@@ -77,7 +77,7 @@ func exportPage(ctx context.Context, cx fw.Context, s *longrun.Step[ExportParams
   (Java `Started.plan(event)`, Rust `plan.and_step(started.step())`; the limit fails with `LONG_RUN_LIMIT`).
   `Start` writes nothing itself, so the run exists exactly when the change committed.
 - **Keep a step to a second or two.** A delivery lasts `longrun.delivery-budget` plus one step and must end
-  before `flowcatalyst.receivers.dispatch-timeout`. A page or a batch is a step.
+  before `logres.receivers.dispatch-timeout`. A page or a batch is a step.
 - **Write through `s.Tx`** (Go `s.Tx.Conn()` or `RunJoined`, Java `step.tx()`, Rust `tx` passed to the step
   or `UseCases::run_joined`). A separate transaction commits even when the checkpoint does not.
 - **Keep no state in memory between steps**: the next may run on another replica. A checkpoint is a cursor, not

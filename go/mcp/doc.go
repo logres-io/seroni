@@ -7,7 +7,7 @@
 // OpenAPI document. The agent signs in through the platform; the endpoint accepts only a bearer
 // token issued for it (RFC 8707: its aud is the canonical mcp.public-url, [CanonicalResource]) and
 // gives no tool to a caller without the tool's permission. With the platform, pass the declaration
-// to flowcatalyst.WithMCP so that the sync declares the endpoint as the application's resource.
+// to logres.WithMCP so that the sync declares the endpoint as the application's resource.
 //
 //	agents := mcp.Declare(app, web)                    // declaring: mcp.* settings, the mcp-tools command
 //	agents.Tools(

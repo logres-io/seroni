@@ -329,7 +329,7 @@ func TestSyncingIsRepeatable(t *testing.T) {
 }
 
 func TestSyncWhileDisabledIsRefused(t *testing.T) {
-	r := startRig(t, rigOptions{env: map[string]string{"FLOWCATALYST_ENABLED": "false"}})
+	r := startRig(t, rigOptions{env: map[string]string{"LOGRES_ENABLED": "false"}})
 	if _, err := r.fc.Sync(t.Context(), logres.SyncApply); err == nil || !strings.Contains(err.Error(), "disabled") {
 		t.Fatalf("%v", err)
 	}
@@ -406,7 +406,7 @@ func TestAFailedCategoryExitsWithOneAndStillPrintsTheReport(t *testing.T) {
 }
 
 func TestTheSyncCommandOfADisabledModuleExitsWithTwo(t *testing.T) {
-	r := startRig(t, rigOptions{args: []string{"sync"}, env: map[string]string{"FLOWCATALYST_ENABLED": "false"}})
+	r := startRig(t, rigOptions{args: []string{"sync"}, env: map[string]string{"LOGRES_ENABLED": "false"}})
 	if r.exit != 2 || !strings.Contains(r.out.String(), "disabled") {
 		t.Fatalf("exit %d:\n%s", r.exit, r.out.String())
 	}
@@ -472,12 +472,12 @@ func TestAJobWithNoTargetIsDeliveredToTheServicesOwnReceiverAndAPathIsResolvedAg
 	none := logres.NewScheduledJob("none", "None", "0 0 2 * * *")
 	path := logres.NewScheduledJob("path", "Path", "0 0 2 * * *").Targeting("/custom/run")
 	abs := logres.NewScheduledJob("abs", "Abs", "0 0 2 * * *").Targeting("https://elsewhere.example/jobs")
-	base := map[string]string{"FLOWCATALYST_SUBSCRIPTION_TARGET_BASE_URL": "http://svc.example:8091/"}
+	base := map[string]string{"LOGRES_SUBSCRIPTION_TARGET_BASE_URL": "http://svc.example:8091/"}
 
 	if got := targets(base, true, none, path, abs); !slices.Equal(got, []string{"http://svc.example:8091/fc/scheduled-jobs", "http://svc.example:8091/custom/run", "https://elsewhere.example/jobs"}) {
 		t.Errorf("with a base and a handler: %v", got)
 	}
-	withPath := map[string]string{"FLOWCATALYST_SUBSCRIPTION_TARGET_BASE_URL": "http://svc.example:8091", "FLOWCATALYST_RECEIVERS_PATH": "/hooks"}
+	withPath := map[string]string{"LOGRES_SUBSCRIPTION_TARGET_BASE_URL": "http://svc.example:8091", "LOGRES_RECEIVERS_PATH": "/hooks"}
 	if got := targets(withPath, true, none); !slices.Equal(got, []string{"http://svc.example:8091/hooks/scheduled-jobs"}) {
 		t.Errorf("with receivers.path: %v", got)
 	}

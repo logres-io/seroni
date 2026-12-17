@@ -18,7 +18,7 @@
 //		clientlifecycle.ExportStore(stores, "exports"), clientlifecycle.WithProtector(protector))
 //	clientlifecycle.OnOnboard(registry, "welcome", welcome)
 //	clientlifecycle.OnPurge(registry, "tickets", deleteTickets)
-//	flowcatalyst.ServeClientLifecycle(platform, registry) // the announcements, timers and the gate of deliveries
+//	logres.ServeClientLifecycle(platform, registry) // the announcements, timers and the gate of deliveries
 //	authModule.GateClients(registry.Check)                // the gate of requests
 //
 // Package clientlifecycletest stands in for the platform in an application's tests.

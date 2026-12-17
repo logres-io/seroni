@@ -79,7 +79,7 @@ func TestReceiverContextVector(t *testing.T) {
 			seen := &recorderOf[fw.Context]{}
 			r := startRig(t, rigOptions{
 				platform: p,
-				env:      map[string]string{"FLOWCATALYST_RECEIVERS_SIGNING_SECRET": v.SigningSecret, "FLOWCATALYST_APPLICATION": v.Application},
+				env:      map[string]string{"LOGRES_RECEIVERS_SIGNING_SECRET": v.SigningSecret, "LOGRES_APPLICATION": v.Application},
 				register: func(fc *logres.Platform) error {
 					if err := logres.OnDispatch(fc.Receivers(), vectorDispatchType,
 						func(_ context.Context, cx fw.Context, _ logres.Delivery[map[string]any]) (logres.DispatchResult, error) {

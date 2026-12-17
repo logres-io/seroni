@@ -178,11 +178,11 @@ var (
 func startPlatformFlagsApp(t *testing.T, srv *testFlagPlatform, env map[string]string, opts ...flags.BuildOption) (*logres.Platform, *flags.Flags, *fw.Running) {
 	t.Helper()
 	e := map[string]string{
-		"APP_ENV":                    "test",
-		"FLOWCATALYST_BASE_URL":      srv.server.URL,
-		"FLOWCATALYST_APPLICATION":   "orders",
-		"FLOWCATALYST_CLIENT_ID":     "orders-svc",
-		"FLOWCATALYST_CLIENT_SECRET": "orders-secret",
+		"APP_ENV":              "test",
+		"LOGRES_BASE_URL":      srv.server.URL,
+		"LOGRES_APPLICATION":   "orders",
+		"LOGRES_CLIENT_ID":     "orders-svc",
+		"LOGRES_CLIENT_SECRET": "orders-secret",
 	}
 	maps.Copy(e, env)
 	app := fw.New("orders", fw.WithEnvironment(e), fw.WithConfigDir(t.TempDir()), fw.WithOutput(io.Discard, io.Discard))

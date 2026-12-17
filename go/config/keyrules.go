@@ -31,6 +31,10 @@ type ComponentClaim struct {
 type KeyRules struct {
 	Removed []RemovedKey
 	Claims  []ComponentClaim
+	// LegacyClaims claim a component whose keys are the legacy keys of declared settings: under it
+	// the legacy keys are the declared set, and any other key fails start-up as unknown
+	// (config-and-code contract section 8a, item 9).
+	LegacyClaims []ComponentClaim
 }
 
 const guideHint = " (see /framework/core/config/#migrating-older-configuration)"
@@ -143,10 +147,40 @@ func (l *loader) checkKeyRules(declaredBy map[string]string) {
 		claimedBy[c.Component] = c.Module
 	}
 
+	legacyClaimedBy := map[string]string{}
+	for _, c := range rules.LegacyClaims {
+		if !componentPattern.MatchString(c.Component) {
+			l.problems = append(l.problems, Problem{
+				Module: c.Module, Key: c.Component,
+				Message: "a claimed legacy component must match [a-z][a-z0-9_-]*",
+			})
+			continue
+		}
+		if earlier, dup := claimedBy[c.Component]; dup {
+			l.problems = append(l.problems, Problem{
+				Module: c.Module, Key: c.Component,
+				Message: "legacy component '" + c.Component + "' is a component claimed by module '" + earlier + "'",
+			})
+			continue
+		}
+		if earlier, dup := legacyClaimedBy[c.Component]; dup {
+			l.problems = append(l.problems, Problem{
+				Module: c.Module, Key: c.Component,
+				Message: "legacy component '" + c.Component + "' is already claimed by module '" + earlier + "'",
+			})
+			continue
+		}
+		legacyClaimedBy[c.Component] = c.Module
+	}
+	legacyDeclared := map[string]string{}
+	for lk, owner := range l.legacyOwner {
+		legacyDeclared[lk] = declaredBy[owner]
+	}
+
 	reported := map[string]bool{}
 	for _, key := range l.leaves.order {
 		lf := l.leaves.m[key]
-		if _, declared := declaredBy[key]; declared || l.emptyAboveDeclared(key, lf, declaredBy) {
+		if _, declared := declaredBy[key]; declared || l.emptyAboveDeclared(key, lf, declaredBy, legacyDeclared) {
 			continue
 		}
 		if r, ok := l.removedMatch(key); ok {
@@ -155,6 +189,15 @@ func (l *loader) checkKeyRules(declaredBy map[string]string) {
 			continue
 		}
 		component, _, _ := strings.Cut(key, ".")
+		if claimer, ok := legacyClaimedBy[component]; ok {
+			l.problems = append(l.problems, Problem{
+				Module: claimer, Key: key, Source: lf.source,
+				Message: "unknown key: legacy component '" + component + "' belongs to module '" + claimer +
+					"', which reads " + declaredUnder(component, legacyDeclared),
+			})
+			reported[key] = true
+			continue
+		}
 		if claimer, ok := claimedBy[component]; ok {
 			l.problems = append(l.problems, Problem{
 				Module: claimer, Key: key, Source: lf.source,
@@ -189,13 +232,15 @@ func movedTo(r RemovedKey, key, source string) Problem {
 }
 
 // emptyAboveDeclared is an empty mapping (null) whose key is an ancestor of a declared key.
-func (l *loader) emptyAboveDeclared(key string, lf leaf, declaredBy map[string]string) bool {
+func (l *loader) emptyAboveDeclared(key string, lf leaf, declaredBy, legacyDeclared map[string]string) bool {
 	if lf.value != nil {
 		return false
 	}
-	for d := range declaredBy {
-		if strings.HasPrefix(d, key+".") {
-			return true
+	for _, set := range []map[string]string{declaredBy, legacyDeclared} {
+		for d := range set {
+			if strings.HasPrefix(d, key+".") {
+				return true
+			}
 		}
 	}
 	return false

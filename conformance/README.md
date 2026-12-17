@@ -48,6 +48,7 @@ not compared. A Java-only quirk the vector records is flagged in the case (`note
 |---|---|---|
 | `tsid/` | `framework-core` `IdsConformanceTest` | TSID decoding, canonical encoding, prefixes, the millisecond layout |
 | `config/` | `framework-core` `ConfigConformanceTest` | environment names, value parsing, whole scenarios (sources in order, every problem, collisions) |
+| `config/logres-keys.json` | **written by hand from the contract text** (2026-12-17), not by Java | the integration module's settings are `logres.*` with `flowcatalyst.*` as legacy keys (config-and-code contract sections 3.5 and 8a): `keys`, every setting of the module (key, legacy key, environment names, type, default, secret), which each language's module must declare exactly, and 23 resolution `cases` (files in layers and an environment in; values, the one warning per legacy setting, or the problems out); Go (`go/logres/logres_keys_vector_test.go`) compares, Java and Rust to follow |
 | `sql/locks/` | `framework-locks-database` `LockConformanceTest` | the three lock statements, as the database driver sends them |
 | `lua/locks/` | `framework-locks-redis` `LockScriptConformanceTest` | the three lock scripts, as the Redis driver loads them |
 | `migrations/` | `LockConformanceTest`, `OutboxConformanceTest`, `OrdersConformanceTest` (orders-demo) | the `fw_schema_history` rows the Java runner writes for a migration set |

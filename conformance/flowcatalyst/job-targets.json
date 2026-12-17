@@ -159,7 +159,7 @@
       } ]
     },
     "expect" : {
-      "problem" : "targetUrl '/custom/run' is a path; set flowcatalyst.subscription-target-base-url"
+      "problem" : "targetUrl '/custom/run' is a path; set logres.subscription-target-base-url"
     }
   }, {
     "name" : "a non-http target is refused at start-up",

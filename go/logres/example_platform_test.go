@@ -71,7 +71,7 @@ func ExamplePlatform_DispatchTarget() {
 	_ = target
 }
 
-// Platform.Routes returns the receivers' routes, mounted at flowcatalyst.receivers.path and verified
+// Platform.Routes returns the receivers' routes, mounted at logres.receivers.path and verified
 // by the signing secret, for the HTTP server. Calling it seals the receivers: register every handler
 // first.
 func ExamplePlatform_Routes() {

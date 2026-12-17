@@ -35,10 +35,11 @@ PostgreSQL of their own.
 `seroni new` registered nothing with the platform. Before the first deploy an anchor administrator
 creates the application `sample-app`, its service account and its login client (a public client
 with `{public base URL}/auth/callback`), and the deployment sets the values they give as
-environment variables, with `FLOWCATALYST_ENABLED=true`, `FLOWCATALYST_BASE_URL` and
-`FLOWCATALYST_SUBSCRIPTION_TARGET_BASE_URL` (this service's address as the platform sees it: the
-review timer is delivered to `{it}/fc/dispatch/sample-items-review`). Every deploy runs
-`sample-app sync`. What to ask for, and which setting each answer fills:
+environment variables, with `LOGRES_ENABLED=true`, `LOGRES_BASE_URL` and
+`LOGRES_SUBSCRIPTION_TARGET_BASE_URL` (this service's address as the platform sees it: the
+review timer is delivered to `{it}/fc/dispatch/sample-items-review`). The older spelling
+`flowcatalyst.*` (and `FLOWCATALYST_*`) of these settings is still read, with a warning at start-up. Every
+deploy runs `sample-app sync`. What to ask for, and which setting each answer fills:
 [what the platform needs before the first sync](https://docs.logres.io/framework/logres/module/#what-the-platform-needs-before-the-first-sync).
 
 More on the docs site: [configuration](https://docs.logres.io/framework/core/config/),

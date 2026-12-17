@@ -58,8 +58,8 @@ func startSecrets(t *testing.T, env map[string]string, store func(*logres.Platfo
 	p := fakeplatform.Start()
 	t.Cleanup(p.Close)
 	e := map[string]string{
-		"APP_ENV": "test", "FLOWCATALYST_BASE_URL": p.BaseURL(), "FLOWCATALYST_APPLICATION": "orders",
-		"FLOWCATALYST_CLIENT_ID": fakeplatform.ClientID, "FLOWCATALYST_CLIENT_SECRET": fakeplatform.ClientSecret,
+		"APP_ENV": "test", "LOGRES_BASE_URL": p.BaseURL(), "LOGRES_APPLICATION": "orders",
+		"LOGRES_CLIENT_ID": fakeplatform.ClientID, "LOGRES_CLIENT_SECRET": fakeplatform.ClientSecret,
 	}
 	maps.Copy(e, env)
 	r := &secretsRig{t: t, platform: p, clock: fwtest.NewClock(time.Date(2026, 11, 7, 12, 0, 0, 0, time.UTC)), logs: &lockedBuffer{}}
@@ -282,8 +282,8 @@ func TestNoCacheAsksThePlatformEveryTime(t *testing.T) {
 
 func TestADisabledPlatformFailsStartUp(t *testing.T) {
 	t.Parallel()
-	_, err := startSecrets(t, map[string]string{"FLOWCATALYST_ENABLED": "false"}, defaultStore)
-	if err == nil || !strings.Contains(err.Error(), "flowcatalyst.enabled") {
+	_, err := startSecrets(t, map[string]string{"LOGRES_ENABLED": "false"}, defaultStore)
+	if err == nil || !strings.Contains(err.Error(), "logres.enabled") {
 		t.Errorf("disabled: %v", err)
 	}
 }

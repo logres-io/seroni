@@ -269,7 +269,7 @@ func (a *Activity) bind(rt *httpfw.Routes, cl caller) error {
 			return err
 		}
 		if app != a.application {
-			return fmt.Errorf("the platform activity section is for application '%s' but flowcatalyst.application is '%s'", a.application, app)
+			return fmt.Errorf("the platform activity section is for application '%s' but logres.application is '%s'", a.application, app)
 		}
 	}
 	own := a.application.String()

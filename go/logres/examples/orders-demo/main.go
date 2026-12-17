@@ -4,7 +4,7 @@
 // the platform client. The Java counterpart is OrdersWeb with the platform modules listed.
 //
 //	orders-demo serve      serves the application and its admin area; needs AUTH_ISSUER,
-//	                       AUTH_CLIENT_ID, AUTH_PUBLIC_BASE_URL and the flowcatalyst.* settings
+//	                       AUTH_CLIENT_ID, AUTH_PUBLIC_BASE_URL and the logres.* settings
 //	orders-demo e2e        the browser end-to-end launcher: <app-port> <control-port> [--dist dir];
 //	                       stands up a fake platform of its own and the kit's control endpoints
 //	orders-demo openapi    writes the OpenAPI document (--out file), with no configuration or database;

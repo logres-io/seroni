@@ -102,7 +102,7 @@ func Declare(app *fw.App, types ...Type) *Declared {
 }
 
 // Types returns the declared message types, in the order given, for the definition sync
-// (flowcatalyst.WithMail).
+// (logres.WithMail).
 func (d *Declared) Types() []Type { return slices.Clone(d.types) }
 
 // BuildOption sets what [Declared.Build] checks against.
@@ -269,7 +269,7 @@ func typeProblem(t Type, app string) string {
 // Driver returns the configured driver.
 func (m *Mails) Driver() Driver { return m.driver }
 
-// Types returns the declared message types, for the definition sync (flowcatalyst.WithMail).
+// Types returns the declared message types, for the definition sync (logres.WithMail).
 func (m *Mails) Types() []Type { return slices.Clone(m.types) }
 
 func (m *Mails) checkDeclared(msg Message) error {

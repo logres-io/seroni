@@ -79,8 +79,8 @@ func tryRig(t *testing.T, o rigOptions) (*rig, error) {
 	}
 	env := map[string]string{
 		"APP_ENV": "test", "HTTP_HOST": "127.0.0.1", "HTTP_PORT": "0",
-		"FLOWCATALYST_BASE_URL": p.BaseURL(), "FLOWCATALYST_APPLICATION": "orders",
-		"FLOWCATALYST_CLIENT_ID": fakeplatform.ClientID, "FLOWCATALYST_CLIENT_SECRET": fakeplatform.ClientSecret,
+		"LOGRES_BASE_URL": p.BaseURL(), "LOGRES_APPLICATION": "orders",
+		"LOGRES_CLIENT_ID": fakeplatform.ClientID, "LOGRES_CLIENT_SECRET": fakeplatform.ClientSecret,
 	}
 	maps.Copy(env, o.env)
 	for k, v := range env {

@@ -123,7 +123,7 @@ func TestAnInProgressRowCountsAsUndeliveredAndTerminalFailuresDoNot(t *testing.T
 }
 
 func TestTheOutboxLimitIsASettingAndTheCheckOnlyReads(t *testing.T) {
-	r := dbRig(t, rigOptions{env: map[string]string{"FLOWCATALYST_OUTBOX_STALE_AFTER": "2h"}})
+	r := dbRig(t, rigOptions{env: map[string]string{"LOGRES_OUTBOX_STALE_AFTER": "2h"}})
 	insertOutbox(t, r.db(), "o1", 0, testNow.Add(-time.Hour))
 	if res := outboxCheck(t, r); res.Status != fw.Up {
 		t.Fatalf("%+v", res)
@@ -153,7 +153,7 @@ func TestWithoutTheTableOrADatabaseThereIsNoOutboxCheck(t *testing.T) {
 	if _, ok := r2.health().Result("outbox"); ok {
 		t.Fatal("a check without a database")
 	}
-	r3 := startRig(t, rigOptions{env: map[string]string{"FLOWCATALYST_ENABLED": "false"}})
+	r3 := startRig(t, rigOptions{env: map[string]string{"LOGRES_ENABLED": "false"}})
 	if _, ok := r3.health().Result("outbox"); ok {
 		t.Fatal("a check while disabled")
 	}
@@ -434,7 +434,7 @@ func TestTheRetentionSettingDecidesTheCutoffAndABatchLoopDrains(t *testing.T) {
 	_ = r.run.Shutdown()
 	r2 := startRig(t, rigOptions{
 		dbURL: db.URL, migrate: true, declare: func(app *fw.App) { usecase.Declare(app) },
-		env: map[string]string{"FLOWCATALYST_RECEIVERS_ONCE_RETENTION": "47h"},
+		env: map[string]string{"LOGRES_RECEIVERS_ONCE_RETENTION": "47h"},
 	})
 	waitFor(t, "the purge by the setting", func() bool { return jobsLeft(t, r2.db()) == "j0,j1" })
 }
@@ -481,7 +481,7 @@ func TestWithoutALockStoreTheRunStillDeletes(t *testing.T) {
 
 func TestThePurgeRepeatsAndUsesTheApplicationsClockNotTheDatabases(t *testing.T) {
 	db := fwtest.NewDatabase(t)
-	r := startRig(t, rigOptions{dbURL: db.URL, migrate: true, env: map[string]string{"FLOWCATALYST_RECEIVERS_ONCE_PURGE_INTERVAL": "50ms"}, declare: func(app *fw.App) { usecase.Declare(app) }})
+	r := startRig(t, rigOptions{dbURL: db.URL, migrate: true, env: map[string]string{"LOGRES_RECEIVERS_ONCE_PURGE_INTERVAL": "50ms"}, declare: func(app *fw.App) { usecase.Declare(app) }})
 	// a row from 31 days before the application's (fake, 2026) time: old by that clock, though
 	// the database's own clock is years later
 	insertOnce(t, r.db(), "old-by-app-clock", testNow.Add(-31*24*time.Hour))
@@ -493,7 +493,7 @@ func TestThePurgeRepeatsAndUsesTheApplicationsClockNotTheDatabases(t *testing.T)
 
 func TestThePurgeStopsAtShutdown(t *testing.T) {
 	db := fwtest.NewDatabase(t)
-	r := startRig(t, rigOptions{dbURL: db.URL, migrate: true, env: map[string]string{"FLOWCATALYST_RECEIVERS_ONCE_PURGE_INTERVAL": "20ms"}, declare: func(app *fw.App) { usecase.Declare(app) }})
+	r := startRig(t, rigOptions{dbURL: db.URL, migrate: true, env: map[string]string{"LOGRES_RECEIVERS_ONCE_PURGE_INTERVAL": "20ms"}, declare: func(app *fw.App) { usecase.Declare(app) }})
 	_ = r.run.Shutdown()
 	// the pool is closed by shutdown, so use a new connection
 	d2, err := database.Open(t.Context(), "check", db.URL)

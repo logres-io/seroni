@@ -74,13 +74,13 @@ type rigOptions struct {
 
 func baseEnv(p *fakePlatform) map[string]string {
 	return map[string]string{
-		"APP_ENV":                                       "test",
-		"FLOWCATALYST_BASE_URL":                         p.baseURL(),
-		"FLOWCATALYST_APPLICATION":                      "orders",
-		"FLOWCATALYST_CLIENT_ID":                        fakeClientID,
-		"FLOWCATALYST_CLIENT_SECRET":                    fakeClientSecret,
-		"FLOWCATALYST_RECEIVERS_SIGNING_SECRET":         testSecret,
-		"FLOWCATALYST_RECEIVERS_COMPLETION_RETRY_DELAY": "0s",
+		"APP_ENV":                                 "test",
+		"LOGRES_BASE_URL":                         p.baseURL(),
+		"LOGRES_APPLICATION":                      "orders",
+		"LOGRES_CLIENT_ID":                        fakeClientID,
+		"LOGRES_CLIENT_SECRET":                    fakeClientSecret,
+		"LOGRES_RECEIVERS_SIGNING_SECRET":         testSecret,
+		"LOGRES_RECEIVERS_COMPLETION_RETRY_DELAY": "0s",
 	}
 }
 

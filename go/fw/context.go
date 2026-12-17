@@ -37,7 +37,7 @@ type Actor struct {
 // PlatformClient is the client of a Context that acts for no particular client: a receiver run
 // whose delivery named none, every scheduled-job firing, a request whose principal has no client.
 // It cannot equal a platform client identifier. auth.PlatformClient and
-// flowcatalyst.PlatformClientID are this value.
+// logres.PlatformClientID are this value.
 var PlatformClient = MustClientID("_platform")
 
 // ErrZeroContext is returned when a framework API is given the zero Context.

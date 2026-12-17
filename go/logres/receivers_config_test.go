@@ -45,7 +45,7 @@ func TestOnlyTheSharedSecretServesBothReceivers(t *testing.T) {
 }
 
 func TestADispatchSecretOverridesTheSharedOneForDispatchOnly(t *testing.T) {
-	r := startRig(t, rigOptions{register: both, env: map[string]string{"FLOWCATALYST_RECEIVERS_DISPATCH_SIGNING_SECRET": "dispatch-secret"}})
+	r := startRig(t, rigOptions{register: both, env: map[string]string{"LOGRES_RECEIVERS_DISPATCH_SIGNING_SECRET": "dispatch-secret"}})
 	if r.dispatchWith("dispatch-secret", nil) != 200 || r.dispatchWith(testSecret, nil) != 401 {
 		t.Fatal("dispatch does not use its own secret")
 	}
@@ -55,7 +55,7 @@ func TestADispatchSecretOverridesTheSharedOneForDispatchOnly(t *testing.T) {
 }
 
 func TestAJobsSecretOverridesTheSharedOneForScheduledJobsOnly(t *testing.T) {
-	r := startRig(t, rigOptions{register: both, env: map[string]string{"FLOWCATALYST_RECEIVERS_SCHEDULED_JOBS_SIGNING_SECRET": "jobs-secret"}})
+	r := startRig(t, rigOptions{register: both, env: map[string]string{"LOGRES_RECEIVERS_SCHEDULED_JOBS_SIGNING_SECRET": "jobs-secret"}})
 	if r.jobWith("jobs-secret", nil) != 202 || r.jobWith(testSecret, nil) != 401 {
 		t.Fatal("jobs do not use their own secret")
 	}
@@ -66,9 +66,9 @@ func TestAJobsSecretOverridesTheSharedOneForScheduledJobsOnly(t *testing.T) {
 
 func TestBothOwnSecretsNeedNoSharedSecret(t *testing.T) {
 	r := startRig(t, rigOptions{register: both, env: map[string]string{
-		"FLOWCATALYST_RECEIVERS_SIGNING_SECRET":                "",
-		"FLOWCATALYST_RECEIVERS_DISPATCH_SIGNING_SECRET":       "d",
-		"FLOWCATALYST_RECEIVERS_SCHEDULED_JOBS_SIGNING_SECRET": "j",
+		"LOGRES_RECEIVERS_SIGNING_SECRET":                "",
+		"LOGRES_RECEIVERS_DISPATCH_SIGNING_SECRET":       "d",
+		"LOGRES_RECEIVERS_SCHEDULED_JOBS_SIGNING_SECRET": "j",
 	}})
 	if r.dispatchWith("d", nil) != 200 || r.jobWith("j", nil) != 202 {
 		t.Fatal("own secrets")
@@ -76,56 +76,56 @@ func TestBothOwnSecretsNeedNoSharedSecret(t *testing.T) {
 }
 
 func TestABlankOwnSecretFallsBackToTheSharedOne(t *testing.T) {
-	r := startRig(t, rigOptions{register: both, env: map[string]string{"FLOWCATALYST_RECEIVERS_DISPATCH_SIGNING_SECRET": "   "}})
+	r := startRig(t, rigOptions{register: both, env: map[string]string{"LOGRES_RECEIVERS_DISPATCH_SIGNING_SECRET": "   "}})
 	if r.dispatchWith(testSecret, nil) != 200 {
 		t.Fatal("a blank own secret did not fall back")
 	}
 	// a blank shared secret counts as none
-	_, err := tryRig(t, rigOptions{register: both, env: map[string]string{"FLOWCATALYST_RECEIVERS_SIGNING_SECRET": "  "}})
-	mustFail(t, err, "flowcatalyst.receivers.dispatch.signing-secret", "flowcatalyst.receivers.scheduled-jobs.signing-secret")
+	_, err := tryRig(t, rigOptions{register: both, env: map[string]string{"LOGRES_RECEIVERS_SIGNING_SECRET": "  "}})
+	mustFail(t, err, "logres.receivers.dispatch.signing-secret", "logres.receivers.scheduled-jobs.signing-secret")
 }
 
 func TestBearerTokensHaveTheSameFallbackRules(t *testing.T) {
-	r := startRig(t, rigOptions{register: both, env: map[string]string{"FLOWCATALYST_RECEIVERS_BEARER_TOKEN": "shared-gate"}})
+	r := startRig(t, rigOptions{register: both, env: map[string]string{"LOGRES_RECEIVERS_BEARER_TOKEN": "shared-gate"}})
 	if r.dispatchWith(testSecret, map[string]string{"Authorization": "Bearer shared-gate"}) != 200 ||
 		r.jobWith(testSecret, map[string]string{"Authorization": "Bearer shared-gate"}) != 202 ||
 		r.dispatchWith(testSecret, nil) != 401 || r.jobWith(testSecret, nil) != 401 {
 		t.Fatal("the shared bearer does not gate both receivers")
 	}
 	r2 := startRig(t, rigOptions{register: both, env: map[string]string{
-		"FLOWCATALYST_RECEIVERS_BEARER_TOKEN": "shared-gate", "FLOWCATALYST_RECEIVERS_DISPATCH_BEARER_TOKEN": "dispatch-gate",
+		"LOGRES_RECEIVERS_BEARER_TOKEN": "shared-gate", "LOGRES_RECEIVERS_DISPATCH_BEARER_TOKEN": "dispatch-gate",
 	}})
 	if r2.dispatchWith(testSecret, map[string]string{"Authorization": "Bearer dispatch-gate"}) != 200 ||
 		r2.dispatchWith(testSecret, map[string]string{"Authorization": "Bearer shared-gate"}) != 401 ||
 		r2.jobWith(testSecret, map[string]string{"Authorization": "Bearer shared-gate"}) != 202 {
 		t.Fatal("an own bearer does not replace the shared one for its receiver only")
 	}
-	r3 := startRig(t, rigOptions{register: both, env: map[string]string{"FLOWCATALYST_RECEIVERS_SCHEDULED_JOBS_BEARER_TOKEN": "jobs-gate"}})
+	r3 := startRig(t, rigOptions{register: both, env: map[string]string{"LOGRES_RECEIVERS_SCHEDULED_JOBS_BEARER_TOKEN": "jobs-gate"}})
 	if r3.jobWith(testSecret, nil) != 401 || r3.jobWith(testSecret, map[string]string{"Authorization": "Bearer jobs-gate"}) != 202 || r3.dispatchWith(testSecret, nil) != 200 {
 		t.Fatal("a jobs bearer without a shared one")
 	}
 }
 
 func TestAReceiverWithHandlersNeedsAnEffectiveSecret(t *testing.T) {
-	noSecret := map[string]string{"FLOWCATALYST_RECEIVERS_SIGNING_SECRET": ""}
+	noSecret := map[string]string{"LOGRES_RECEIVERS_SIGNING_SECRET": ""}
 	_, err := tryRig(t, rigOptions{env: noSecret, register: func(fc *logres.Platform) error {
 		return logres.OnDispatch(fc.Receivers(), evt, ack)
 	}})
-	mustFail(t, err, "flowcatalyst.receivers.dispatch.signing-secret", "required while dispatch handlers are registered", "flowcatalyst.receivers.signing-secret")
+	mustFail(t, err, "logres.receivers.dispatch.signing-secret", "required while dispatch handlers are registered", "logres.receivers.signing-secret")
 	_, err = tryRig(t, rigOptions{env: noSecret, register: func(fc *logres.Platform) error {
 		return fc.Receivers().OnScheduledJob(jobCode, logres.JobOptions{AlwaysConcurrent: true}, okJob)
 	}})
-	mustFail(t, err, "flowcatalyst.receivers.scheduled-jobs.signing-secret", "scheduled-job handlers")
+	mustFail(t, err, "logres.receivers.scheduled-jobs.signing-secret", "scheduled-job handlers")
 	_, err = tryRig(t, rigOptions{env: noSecret, register: both})
-	mustFail(t, err, "flowcatalyst.receivers.dispatch.signing-secret", "flowcatalyst.receivers.scheduled-jobs.signing-secret")
+	mustFail(t, err, "logres.receivers.dispatch.signing-secret", "logres.receivers.scheduled-jobs.signing-secret")
 }
 
 func TestAReceiverWithoutHandlersNeedsNoSecretAndIsNotFound(t *testing.T) {
-	noSecret := map[string]string{"FLOWCATALYST_RECEIVERS_SIGNING_SECRET": ""}
+	noSecret := map[string]string{"LOGRES_RECEIVERS_SIGNING_SECRET": ""}
 	// only dispatch has handlers: the job receiver needs nothing, and does not exist
 	r := startRig(t, rigOptions{
 		env: map[string]string{
-			"FLOWCATALYST_RECEIVERS_SIGNING_SECRET": "", "FLOWCATALYST_RECEIVERS_DISPATCH_SIGNING_SECRET": "d",
+			"LOGRES_RECEIVERS_SIGNING_SECRET": "", "LOGRES_RECEIVERS_DISPATCH_SIGNING_SECRET": "d",
 		},
 		register: func(fc *logres.Platform) error { return logres.OnDispatch(fc.Receivers(), evt, ack) },
 	})
@@ -152,7 +152,7 @@ func TestAReceiverWithoutHandlersNeedsNoSecretAndIsNotFound(t *testing.T) {
 
 func TestWithRequireSignatureFalseNoSecretIsNeeded(t *testing.T) {
 	startRig(t, rigOptions{register: both, env: map[string]string{
-		"FLOWCATALYST_RECEIVERS_REQUIRE_SIGNATURE": "false", "FLOWCATALYST_RECEIVERS_SIGNING_SECRET": "",
+		"LOGRES_RECEIVERS_REQUIRE_SIGNATURE": "false", "LOGRES_RECEIVERS_SIGNING_SECRET": "",
 	}})
 }
 
@@ -163,25 +163,25 @@ func TestHandlersWithoutRoutesMountedFailStartUp(t *testing.T) {
 
 func TestDisabledReceiversMountNothingNeedNoSecretAndWarn(t *testing.T) {
 	r := startRig(t, rigOptions{register: both, env: map[string]string{
-		"FLOWCATALYST_RECEIVERS_ENABLED": "false", "FLOWCATALYST_RECEIVERS_SIGNING_SECRET": "",
+		"LOGRES_RECEIVERS_ENABLED": "false", "LOGRES_RECEIVERS_SIGNING_SECRET": "",
 	}})
 	for _, path := range []string{"/fc/dispatch", "/fc/scheduled-jobs"} {
 		if got := r.post(path, "{}", signedHeaders("{}", nil)); got.status != 404 {
 			t.Errorf("%s: %d, want 404 (nothing is mounted)", path, got.status)
 		}
 	}
-	if !r.logs.has("WARN flowcatalyst: handlers are registered") || !r.logs.has("flowcatalyst.receivers.enabled is false") {
+	if !r.logs.has("WARN logres: handlers are registered") || !r.logs.has("logres.receivers.enabled is false") {
 		t.Fatalf("no warning naming the handlers:\n%s", r.logs.all())
 	}
 	// without handlers: no warning
-	r2 := startRig(t, rigOptions{env: map[string]string{"FLOWCATALYST_RECEIVERS_ENABLED": "false", "FLOWCATALYST_RECEIVERS_SIGNING_SECRET": ""}})
+	r2 := startRig(t, rigOptions{env: map[string]string{"LOGRES_RECEIVERS_ENABLED": "false", "LOGRES_RECEIVERS_SIGNING_SECRET": ""}})
 	if r2.logs.has("handlers are registered") {
 		t.Fatal("a warning without handlers")
 	}
 }
 
 func TestThePrefixIsASetting(t *testing.T) {
-	r := startRig(t, rigOptions{register: both, env: map[string]string{"FLOWCATALYST_RECEIVERS_PATH": "/hooks/fc"}})
+	r := startRig(t, rigOptions{register: both, env: map[string]string{"LOGRES_RECEIVERS_PATH": "/hooks/fc"}})
 	h := dispatchHeaders(envelope, evt, nil)
 	if got := r.post("/hooks/fc/dispatch", envelope, h); got.status != 200 {
 		t.Fatalf("%d %s", got.status, got.body)
@@ -193,8 +193,8 @@ func TestThePrefixIsASetting(t *testing.T) {
 
 func TestADisabledModuleMountsNothingAndNeedsNoSettings(t *testing.T) {
 	r := startRig(t, rigOptions{register: both, env: map[string]string{
-		"FLOWCATALYST_ENABLED": "false", "FLOWCATALYST_BASE_URL": "", "FLOWCATALYST_APPLICATION": "", "FLOWCATALYST_CLIENT_ID": "",
-		"FLOWCATALYST_CLIENT_SECRET": "", "FLOWCATALYST_RECEIVERS_SIGNING_SECRET": "",
+		"LOGRES_ENABLED": "false", "LOGRES_BASE_URL": "", "LOGRES_APPLICATION": "", "LOGRES_CLIENT_ID": "",
+		"LOGRES_CLIENT_SECRET": "", "LOGRES_RECEIVERS_SIGNING_SECRET": "",
 	}})
 	if r.fc.Client().Enabled() {
 		t.Fatal("the client is enabled")

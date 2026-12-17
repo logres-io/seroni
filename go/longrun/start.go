@@ -49,7 +49,7 @@ func (s Started) Step() usecase.Step { return s.step }
 // it in a use case's Execute and put [Started.Step] in the plan. It writes nothing itself.
 //
 // It fails when the kind has no step function ([Handle]), when nothing delivers the runs' jobs
-// (flowcatalyst.ServeLongRuns was not called or the FlowCatalyst module is disabled, and the module
+// (logres.ServeLongRuns was not called or the FlowCatalyst module is disabled, and the module
 // was not built with [WithLocalDelivery]), and,
 // as a *usecase.Error (VALIDATION / LONG_RUN_PARAMS_TOO_LARGE), when the parameters are larger than
 // longrun.max-checkpoint-bytes.
@@ -65,7 +65,7 @@ func Start[P, C, R any](r *Runs, cx fw.Context, k Kind[P, C, R], params P) (Star
 		return Started{}, fmt.Errorf("longrun: the kind '%s' has no step function in this application (longrun.Handle in the build function)", k.spec.name)
 	}
 	if _, _, ok := r.endpoint(); !ok {
-		return Started{}, errors.New("longrun: nothing delivers the runs' dispatch jobs: call flowcatalyst.ServeLongRuns in the build function (a run cannot be started while the FlowCatalyst module is disabled, unless APP_ENV is local or test and the module is built with longrun.WithLocalDelivery)")
+		return Started{}, errors.New("longrun: nothing delivers the runs' dispatch jobs: call logres.ServeLongRuns in the build function (a run cannot be started while the Logres module is disabled, unless APP_ENV is local or test and the module is built with longrun.WithLocalDelivery)")
 	}
 	text, err := encode(params)
 	if err != nil {

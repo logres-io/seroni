@@ -23,7 +23,7 @@
 //		partitions.WithTable(longrun.Table(partitions.DropAfter(90*24*time.Hour))))
 //	built, err := runs.Build(ctx, b, db, parts)
 //	err = longrun.Handle(built, Export, exportStep)                    // the work of the kind
-//	err = flowcatalyst.ServeLongRuns(platform, built)                  // the receiving half
+//	err = logres.ServeLongRuns(platform, built)                  // the receiving half
 //
 // In a use case's Execute:
 //
@@ -32,5 +32,5 @@
 //
 // The core module does not import the FlowCatalyst module: this package knows nothing of HTTP
 // deliveries. [Runs.Deliver] takes a decoded payload and a Context and says what to answer;
-// flowcatalyst.ServeLongRuns registers it on the endpoint.
+// logres.ServeLongRuns registers it on the endpoint.
 package longrun

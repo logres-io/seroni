@@ -159,10 +159,21 @@ range-checked (as in 3.2).
 
 Code: nothing (`new JettyHttpModule()`).
 
-### 3.5 FlowCatalyst (`flowcatalyst.*`, claimed)
+### 3.5 Logres integration module (`logres.*`, claimed; legacy `flowcatalyst.*`)
 
-Every key of the [FlowCatalyst contract](flowcatalyst.md) sections 1 and 4 is configuration, with
-the defaults and checks it gives: `enabled` (`true`), `base-url`, `application`, `client-id`,
+*Amended 2026-12-17 (owner ruling):* the module's settings are `logres.<rest>`. Each has the
+spelling `flowcatalyst.<rest>` as its **legacy key** (section 8a): that spelling is **still read**,
+in files and in the environment (`FLOWCATALYST_<REST>` beside `LOGRES_<REST>`), with one deprecation
+warning per setting at start-up. `<rest>` is unchanged. The module claims the component `logres`
+and the legacy component `flowcatalyst` (section 5, 8a item 9), so a misspelt key under either fails
+start-up. The legacy keys are removed only in a major version. **What does not change:** the module
+id `flowcatalyst` (a key of `fw_schema_history`), the tables, the `/fc` default of the receiver path,
+the health check name `flowcatalyst`, wire formats and header names. Where the text below, or a
+contract that says `flowcatalyst.<key>` for one of these settings, was written before that date, read
+`logres.<key>`.
+
+Every key of the [integration module contract](flowcatalyst.md) sections 1 and 4 is configuration,
+with the defaults and checks it gives: `enabled` (`true`), `base-url`, `application`, `client-id`,
 `client-secret` (secret), `timeout` (`30s`, positive), `subscription-target-base-url`,
 `sync.on-boot` (`false`), `outbox.stale-after` (`5m`, positive), and under `receivers`: `enabled`
 (`true`), `path` (`/fc`, literal segments), `require-signature` (`true`), `signing-secret`,
@@ -170,11 +181,17 @@ the defaults and checks it gives: `enabled` (`true`), `base-url`, `application`,
 `scheduled-jobs.signing-secret`, `scheduled-jobs.bearer-token` (secrets), `dispatch-timeout`
 (`25s`, positive), `job-timeout` (`10m`, positive), `job-lock-lease` (`10m`, 1 s to 24 h),
 `completion-retry-delay` (`1s`, 0 to 1 min), `once-retention` (`30d`, positive),
-`once-purge-interval` (`1h`, positive).
+`once-purge-interval` (`1h`, positive). The full list with types and defaults is the `keys` of
+[`conformance/config/logres-keys.json`](../../conformance/config/logres-keys.json); a language's
+module declares exactly those settings (every `flowcatalyst.*` setting of the module, wherever the
+language declares it) and its tests compare.
 
-Code: nothing (`new FlowCatalystModule()`). Read the timeout as any setting,
-`config.get(FlowCatalystModule.TIMEOUT)` (the over-reach's `PlatformClient.timeout()` is removed
-with it).
+Text an operator reads (a setting's description, a problem message, a log line) says "Logres" and
+names the `logres.*` key.
+
+Code: nothing (`new FlowCatalystModule()` in Java; the package and class names do not change).
+Read the timeout as any setting, `config.get(FlowCatalystModule.TIMEOUT)` (the over-reach's
+`PlatformClient.timeout()` is removed with it).
 
 ### 3.6 Sessions and login (`auth.*`, claimed)
 
@@ -274,7 +291,7 @@ module) or is a removed key; any other key, a misspelt one included, fails start
 listing the declared keys of that component. Two modules claiming one component fail start-up.
 The framework claims `app` (core), `http` (`Http`), `http-client` (`ServiceClients`, for the
 singleton engine settings, section 3.9), `locks` (`Locks`), `secrets` (`SecretResolver`),
-`flowcatalyst` (`FlowCatalyst`) and `auth` (`Auth`). `database`
+`logres` (the integration module, which also claims the legacy component `flowcatalyst`, section 8a) and `auth` (`Auth`). `database`
 and `redis` are not claimed: their instance sections are checked by `Instances.build` (unread keys
 fail as unknown). Environment variables are not checked for unknown keys (they cannot be listed
 without scanning).
@@ -326,8 +343,99 @@ Patterns; `*` is one segment (an instance or client name).
 | `http-clients` (and `http-clients.default`, `http-clients.instances.*`) | `ServiceClients.register(ServiceOptions)` (Java) / `clients.Register` (Go) / `clients.register` (TS/Rust) with app-declared settings for URL and credentials |
 | `rate-limits` (and `rate-limits.default`, `rate-limits.instances.*.driver`, `.limit`, `.period`, `.burst`, `.max-keys`, `.connection`, `.prefix`) | `MemoryRateLimiter.create`, `RedisRateLimiter.create` (MA item 10) |
 
-No key under `app`, `http`, `flowcatalyst`, `database.instances.*` (other than `driver`) or
+No key under `app`, `http`, `logres`, `flowcatalyst`, `database.instances.*` (other than `driver`) or
 `redis.instances.*` (other than `driver`) is removed.
+
+## 8a. Legacy keys: a setting read under an older spelling (owner ruling 2026-12-17)
+
+A module renames a setting without breaking a deployment by declaring the old key as a **legacy
+key** of the setting. This is a feature of core configuration: core knows nothing about which module
+uses it. Its first user is the integration module (section 3.5: `flowcatalyst.*` became `logres.*`).
+Vector: [`conformance/config/logres-keys.json`](../../conformance/config/logres-keys.json).
+
+**Declaration.**
+
+1. A declared setting has one **canonical key** and zero or more **legacy keys**. A legacy key has
+   the grammar of a key (core contract section 4). The setting's type, default, range check,
+   `required` and secrecy apply to a value found under any of its spellings.
+2. It is a programming error, found at start-up (reported like a key declared twice, naming both
+   modules when they differ), when a legacy key is the canonical key or
+   a legacy key of any setting (the same setting included), or when its environment variable (item 5)
+   is the environment variable of the canonical key of any setting or of another legacy key.
+3. Core never uses a legacy key as a key: reading a setting by its handle, `Config.get`, the
+   settings report and the generated reference all use the canonical key. Declaring a legacy key
+   does not make it a removed key (section 5): a key that some module declares, in either
+   spelling, is never one.
+
+**Resolution.** The sources are those of the core contract section 4, in the same order. Each
+source is read **on its own** (every file layer on its own, and the environment):
+
+4. In one source, a value given under a legacy key is the value of the canonical key **in that
+   source**. After that the normal precedence between sources applies, unchanged. So an
+   environment variable in the legacy spelling still beats a file that uses the canonical
+   spelling (a deployed override keeps working), and a canonical key in a later file layer beats a
+   legacy key in an earlier one, exactly as if every source had used one spelling.
+5. The environment variable of a legacy key is derived from the legacy key by the rule of the core
+   contract section 4 (upper-cased, `.` and `-` to `_`): `logres.base-url` is read from
+   `LOGRES_BASE_URL`, and its legacy key `flowcatalyst.base-url` from `FLOWCATALYST_BASE_URL`.
+   Environment variables are still looked up by exact name, never scanned.
+6. **A source that gives two spellings of one setting (the canonical key and a legacy key, or two legacy keys) is a start-up problem**: never guess which
+   one is meant, and not even when the two values are equal. A spelling counts as given when its
+   value is not null (a null or empty mapping counts as absent, as for any key); in the
+   environment, when the variable is set (empty included). The problem names the canonical key,
+   the legacy key (or keys) and the source, is reported with the other configuration problems (all at once),
+   and start-up fails.
+   A parse or range failure of a value found under a legacy key is reported under the canonical
+   key, with the source as the legacy spelling gives it (item 8).
+7. **Warning.** A legacy spelling that is used produces **one warning per setting** at start-up,
+   however many sources use it: it is **used** when any source gives the setting under a legacy
+   key, even when a higher-precedence source then overrides the value (a stale spelling is still
+   stale). It is written through the framework's normal logger at `WARN`, once configuration has
+   loaded and before any module is built, with these fields (the wording is not part of the
+   contract): the legacy key, the canonical key, and the source, **never the value**. The source
+   is the highest-precedence source that gave the legacy spelling. When a setting has several
+   legacy keys in use, it is one warning for the setting naming the legacy key of that source.
+   A warning does not fail start-up. A start-up that fails writes no warnings.
+8. **Source text.** Where a source is named (the warning, a problem, the settings report), a value
+   or a problem found under a legacy key names the source as usual and adds the legacy key:
+   `<source> (legacy key flowcatalyst.base-url)`. In the vector the source of a warning is the
+   file's name (`application.yaml`) or `environment`, see the vector.
+
+**Components.**
+
+9. A module that claims a component (section 5) may also **claim a legacy component**. Under a legacy
+   component the closed-component rule of section 5 applies with **the legacy keys as the declared
+   set**: a key under it in a file that is not the legacy key of a declared setting (and is not a
+   removed key) fails start-up as unknown, naming the legacy keys that are read. So with the
+   integration module `flowcatalyst.nonsense: 1` is refused, and so is `logres.nonsense: 1`. A
+   legacy component is claimed at most once and may not be a claimed component; claiming it twice,
+   or claiming one that is claimed, fails start-up (as section 5 for a component). A legacy key
+   that is not under a claimed legacy component is allowed, and is read like any legacy key.
+10. A file that has only an empty mapping at the legacy component (`flowcatalyst:` with nothing
+   under it) is not reported, as for any claimed component.
+
+**Reporting.** Everything that lists settings for an operator shows the canonical key, and shows
+each legacy key as **also read as**:
+
+11. The settings report of a loaded configuration (Go `SettingStatuses`, the admin configuration
+   page): each entry lists its legacy keys, and when the value came from a legacy spelling its
+   source says so (item 8) and a flag says it (`fromLegacyKey`).
+12. The configuration reference and the declaration commands (`config-schema`, its `--json`
+   form): each setting lists its legacy keys and their environment variables (Go: `legacyKeys` and
+   `legacyEnvs`, arrays, absent when there are none; the text table adds a last column `ALSO READ
+   AS` only when some setting has one).
+13. A secret setting's legacy spelling is a secret too: the value is masked wherever the canonical
+   one is, in the settings report, in a problem message and in a warning (which never names a value).
+
+**Removal.** Legacy keys are removed only in a **major version** of the framework. A removal turns
+the key into an ordinary unknown key (or a removed key, section 8, if a pointer is wanted).
+
+**Tests (this section).** Per language: the declaration errors of item 2; every item of Resolution
+(canonical only, legacy only, both in one source, legacy environment over canonical file,
+canonical environment over legacy file, later file layer over earlier, both in the environment);
+one warning per setting however many sources; no warning when nothing is legacy; the component
+claim (unknown key under the canonical and under the legacy component); a secret's legacy spelling
+masked; and the vector.
 
 ## 9. Tests
 

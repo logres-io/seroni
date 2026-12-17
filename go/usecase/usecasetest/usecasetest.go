@@ -127,7 +127,7 @@ func Repository[A any, I comparable](t *testing.T, h Harness[A, I]) {
 
 // Begin starts a READ COMMITTED transaction on db and returns it as the handle
 // [usecase.Defined.RunJoined] takes, for a test that plays the caller owning the transaction
-// (production code gets the handle from flowcatalyst.Once). The test ends it with
+// (production code gets the handle from logres.Once). The test ends it with
 // tx.Conn().Commit or Rollback.
 func Begin(ctx context.Context, db *database.DB) (*database.Tx, error) {
 	tx, err := db.Pool().BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})

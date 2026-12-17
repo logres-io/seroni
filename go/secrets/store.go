@@ -41,7 +41,7 @@ type Store interface {
 }
 
 // StoreFactory makes one store when [Build] runs, from its name and the booted application. The
-// shipped factories are [Env] and [File] (the platform driver is flowcatalyst.PlatformSecrets;
+// shipped factories are [Env] and [File] (the platform driver is logres.PlatformSecrets;
 // [Platform] is its placeholder); an application may write its own.
 type StoreFactory interface {
 	Create(ctx context.Context, name string, b *fw.Boot) (Store, error)

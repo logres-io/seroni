@@ -300,7 +300,11 @@ Every setting is declared once, in code, by the module that reads it, during `re
 | required | yes or no; a required setting with no value after all sources fails start-up |
 | description | text, for tooling |
 
-A key declared twice fails start-up. Instance sections (section 2) are the one exception to
+A key declared twice fails start-up. A declaration may also give **legacy keys**, other spellings of
+the key that are still read: in each source (every file layer, the environment) a value under a legacy
+key is the value of the canonical key in that source, a source giving two spellings fails start-up, and
+a legacy key that is used is one `WARN` per setting at start-up (amended 2026-12-17; the rules are
+[config and code](config-and-code.md) section 8a). Instance sections (section 2) are the one exception to
 "declared in code": their keys are read by the driver factory and checked for unknown keys
 after it runs.
 
@@ -352,14 +356,14 @@ differs:
 | default, files, environment | `mail.smtp.host` (env `MAIL_SMTP_HOST`) |
 | FlowCatalyst platform (M5) | client (tenant-scoped settings only) / `amazing-app:mail` / `smtp.host` |
 
-- The application code comes from `flowcatalyst.application` and is never written in a key. On the
+- The application code comes from `logres.application` (legacy `flowcatalyst.application`) and is never written in a key. On the
   platform it is the scope of the setting (access is checked on application and client, plan
   section 6 of `framework-plumbing.md`); `{application}:{component}` has the same shape as an
   event type's prefix.
 - A setting stored on the platform needs at least two segments. A one-segment key is allowed for
   local sources only; declaring it with a platform store fails start-up.
 - The framework's own components cannot be stored on the platform: `app`, `http`, `database`,
-  `redis`, `locks`, `flowcatalyst`. They are deployment settings (env or files). Declaring a
+  `redis`, `locks`, `logres` (and its legacy component `flowcatalyst`). They are deployment settings (env or files). Declaring a
   platform-stored setting under one of them fails start-up.
 - Scope: a **service**-scoped setting has one value for the application; a **tenant**-scoped
   setting has one value per client. Local sources have no client dimension, so a tenant-scoped

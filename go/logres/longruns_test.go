@@ -124,7 +124,7 @@ func startLongRuns(t *testing.T, dbURL string, env map[string]string, more ...lr
 		boot     *fw.Boot
 		dbs      *database.Databases
 	)
-	all := map[string]string{"FLOWCATALYST_SUBSCRIPTION_TARGET_BASE_URL": "https://orders.example.com"}
+	all := map[string]string{"LOGRES_SUBSCRIPTION_TARGET_BASE_URL": "https://orders.example.com"}
 	maps.Copy(all, env)
 	r, err := tryRig(t, rigOptions{
 		dbURL: dbURL, migrate: true, env: all, define: extra.define, platform: extra.platform,
@@ -457,15 +457,15 @@ func TestALongRunIsCancelledAtItsNextStepAndADeliveryWaitsForTheOneThatHoldsTheR
 }
 
 func TestServeLongRunsNeedsTheTargetBaseURLAndADisabledModuleStartsNoRun(t *testing.T) {
-	_, err := startLongRuns(t, fwtest.NewDatabase(t).URL, map[string]string{"FLOWCATALYST_SUBSCRIPTION_TARGET_BASE_URL": ""})
-	if texts := strings.Join(problemTexts(err), "\n"); err == nil || !strings.Contains(texts, "flowcatalyst.subscription-target-base-url") || !strings.Contains(texts, "long-running operations") {
+	_, err := startLongRuns(t, fwtest.NewDatabase(t).URL, map[string]string{"LOGRES_SUBSCRIPTION_TARGET_BASE_URL": ""})
+	if texts := strings.Join(problemTexts(err), "\n"); err == nil || !strings.Contains(texts, "logres.subscription-target-base-url") || !strings.Contains(texts, "long-running operations") {
 		t.Fatalf("without the base URL: %v", err)
 	}
-	_, err = startLongRuns(t, fwtest.NewDatabase(t).URL, map[string]string{"FLOWCATALYST_RECEIVERS_ENABLED": "false"})
-	if texts := strings.Join(problemTexts(err), "\n"); err == nil || !strings.Contains(texts, "flowcatalyst.receivers.enabled") {
+	_, err = startLongRuns(t, fwtest.NewDatabase(t).URL, map[string]string{"LOGRES_RECEIVERS_ENABLED": "false"})
+	if texts := strings.Join(problemTexts(err), "\n"); err == nil || !strings.Contains(texts, "logres.receivers.enabled") {
 		t.Fatalf("without the receivers: %v", err)
 	}
-	off := mustLongRuns(t, fwtest.NewDatabase(t).URL, map[string]string{"FLOWCATALYST_ENABLED": "false"})
+	off := mustLongRuns(t, fwtest.NewDatabase(t).URL, map[string]string{"LOGRES_ENABLED": "false"})
 	if _, err := off.request.Run(t.Context(), lrAnn, lrParams{Pages: 1}); err == nil {
 		t.Fatal("a run was started with nothing to deliver its jobs")
 	}
@@ -630,7 +630,7 @@ func TestALocalDriverIsRefusedBesideThePlatformsReceiverAndDeliversWhenThePlatfo
 
 	// the platform is off (APP_ENV is test): the local driver is the one deliverer, and a run started
 	// by the use case runs to its end with nothing delivered by hand
-	off := mustLongRuns(t, fwtest.NewDatabase(t).URL, map[string]string{"FLOWCATALYST_ENABLED": "false"},
+	off := mustLongRuns(t, fwtest.NewDatabase(t).URL, map[string]string{"LOGRES_ENABLED": "false"},
 		lrOptions{runs: []longrun.Option{longrun.WithLocalDelivery()}})
 	id := off.start(3)
 	waitFor(t, "the run to succeed", func() bool { return off.run(id).State == longrun.Succeeded })

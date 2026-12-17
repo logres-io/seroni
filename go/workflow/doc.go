@@ -8,7 +8,7 @@
 //
 // Start-up validates the entire state graph (reachability, declared targets, terminal paths) and
 // generates a deterministic Mermaid stateDiagram-v2 ([Spec.Mermaid]) synced to the platform's
-// Process catalog by flowcatalyst.ServeWorkflows and highlighted live per run in adminui.
+// Process catalog by logres.ServeWorkflows and highlighted live per run in adminui.
 //
 // Starting ([Start]), resuming ([Resume]) and cancelling ([Cancel]) are usecase plan steps that
 // commit atomically with domain writes and outbox dispatch jobs. Workflow dispatch jobs omit

@@ -9,7 +9,7 @@ import (
 
 // ServeLongRuns is the receiving half of long-running operations (long-running operations contract,
 // section 6.1). It tells runs where the platform delivers the runs' dispatch jobs,
-// {flowcatalyst.subscription-target-base-url}{flowcatalyst.receivers.path}/dispatch/long-runs, with
+// {logres.subscription-target-base-url}{logres.receivers.path}/dispatch/long-runs, with
 // the application's code on the platform as the first segment of every job's code, and registers
 // the one handler of the named dispatch endpoint "long-runs" for the pattern
 // {application}:long-run:*. The handler gives each delivery to [longrun.Runs.Deliver] with the
@@ -22,7 +22,7 @@ import (
 // event when a run ends, and an application subscribes to it like any other event type of its own.
 //
 // Call it in the build function, after [Build] and longrun's Build and before [Platform.Routes].
-// With flowcatalyst.enabled true it needs flowcatalyst.subscription-target-base-url and the
+// With logres.enabled true it needs logres.subscription-target-base-url and the
 // receivers (a *fw.StartupError otherwise), and it refuses a module built with
 // longrun.WithLocalDelivery: a run has one deliverer. With the module disabled nothing delivers a
 // dispatch job, so it registers nothing, logs a warning, and a run cannot be started (longrun.Start
@@ -31,16 +31,16 @@ import (
 func ServeLongRuns(p *Platform, runs *longrun.Runs) error {
 	if !p.client.Enabled() {
 		if runs.DeliversLocally() {
-			p.log.InfoContext(p.ctx, "flowcatalyst: the module is disabled; the dispatch jobs of long-running operations are delivered in this process (longrun.WithLocalDelivery)")
+			p.log.InfoContext(p.ctx, "logres: the module is disabled; the dispatch jobs of long-running operations are delivered in this process (longrun.WithLocalDelivery)")
 			return nil
 		}
-		p.log.WarnContext(p.ctx, "flowcatalyst: the module is disabled, so nothing delivers the dispatch jobs of long-running operations; a run cannot be started")
+		p.log.WarnContext(p.ctx, "logres: the module is disabled, so nothing delivers the dispatch jobs of long-running operations; a run cannot be started")
 		return nil
 	}
 	if runs.DeliversLocally() {
 		return &fw.StartupError{Problems: []fw.Problem{{
 			Module: ModuleID, Key: "ServeLongRuns",
-			Message: "the long-run module was built with longrun.WithLocalDelivery, which delivers the runs' dispatch jobs in this process; it cannot be used together with the platform's receiver: remove the option, or set flowcatalyst.enabled to false",
+			Message: "the long-run module was built with longrun.WithLocalDelivery, which delivers the runs' dispatch jobs in this process; it cannot be used together with the platform's receiver: remove the option, or set logres.enabled to false",
 		}}}
 	}
 	var problems []fw.Problem

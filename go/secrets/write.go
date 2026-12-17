@@ -11,7 +11,7 @@ import (
 )
 
 // Writer is the optional capability of a store that can also store a secret: the platform driver
-// (flowcatalyst.PlatformSecrets) and the [MemoryStore] of tests have it; the env and file stores do
+// (logres.PlatformSecrets) and the [MemoryStore] of tests have it; the env and file stores do
 // not. A store is asked for it through [Resolver.Writable] and written through [Resolver.Put]; the
 // cache in front of a store passes both on.
 //

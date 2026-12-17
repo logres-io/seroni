@@ -47,7 +47,7 @@ func TestThePlatformDriverNeedsAnEnabledPlatform(t *testing.T) {
 	off := meteringtest.New("orders")
 	off.Disable()
 	_, err := startEnv(t, envOptions{platform: off})
-	if got := problems(err); len(got) != 1 || !strings.Contains(got[0], "metering.driver: the platform driver needs the FlowCatalyst module") {
+	if got := problems(err); len(got) != 1 || !strings.Contains(got[0], "metering.driver: the platform driver needs the Logres module") {
 		t.Fatalf("problems %q", got)
 	}
 }

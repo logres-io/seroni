@@ -74,11 +74,11 @@ func startDemoPlatform() *demoPlatform {
 // Environment points the application at the fake as application orders-demo.
 func (d *demoPlatform) Environment() map[string]string {
 	return map[string]string{
-		"FLOWCATALYST_ENABLED":       "true",
-		"FLOWCATALYST_BASE_URL":      d.fake.BaseURL(),
-		"FLOWCATALYST_APPLICATION":   "orders-demo",
-		"FLOWCATALYST_CLIENT_ID":     fakeplatform.ClientID,
-		"FLOWCATALYST_CLIENT_SECRET": fakeplatform.ClientSecret,
+		"LOGRES_ENABLED":       "true",
+		"LOGRES_BASE_URL":      d.fake.BaseURL(),
+		"LOGRES_APPLICATION":   "orders-demo",
+		"LOGRES_CLIENT_ID":     fakeplatform.ClientID,
+		"LOGRES_CLIENT_SECRET": fakeplatform.ClientSecret,
 	}
 }
 

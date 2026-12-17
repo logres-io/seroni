@@ -45,7 +45,7 @@ var ErrInvalidHandlerName = errors.New("a once handler name must match [A-Za-z0-
 // work gets the open transaction (READ COMMITTED); use tx.Conn() for its queries; it must not
 // commit. The table fw_dispatch_once is created by the module's migration set, applied to the
 // default database instance. Handler names are [A-Za-z0-9._:-]{1,200}. Old rows are purged by
-// [Build] (flowcatalyst.receivers.once-retention).
+// [Build] (logres.receivers.once-retention).
 //
 // A use case joins this transaction with [usecase.Defined.RunJoined], handing it work's tx
 // (write-path contract 4a): its writes, events and audit row go in the same transaction as the

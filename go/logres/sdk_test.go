@@ -18,9 +18,9 @@ import (
 func sdkRig(t *testing.T, p *fakeplatform.Platform) *rig {
 	t.Helper()
 	return startRig(t, rigOptions{env: map[string]string{
-		"FLOWCATALYST_BASE_URL":      p.BaseURL() + "/",
-		"FLOWCATALYST_CLIENT_ID":     fakeplatform.ClientID,
-		"FLOWCATALYST_CLIENT_SECRET": fakeplatform.ClientSecret,
+		"LOGRES_BASE_URL":      p.BaseURL() + "/",
+		"LOGRES_CLIENT_ID":     fakeplatform.ClientID,
+		"LOGRES_CLIENT_SECRET": fakeplatform.ClientSecret,
 	}})
 }
 
@@ -111,7 +111,7 @@ func TestTheSDKClientClearsARejectedTokenAndRetriesOnce(t *testing.T) {
 }
 
 func TestADisabledClientHasNoBaseURLAndNoSDK(t *testing.T) {
-	r := startRig(t, rigOptions{env: map[string]string{"FLOWCATALYST_ENABLED": "false"}})
+	r := startRig(t, rigOptions{env: map[string]string{"LOGRES_ENABLED": "false"}})
 	if _, err := r.fc.Client().BaseURL(); !errors.Is(err, logres.ErrDisabled) {
 		t.Errorf("BaseURL: %v", err)
 	}

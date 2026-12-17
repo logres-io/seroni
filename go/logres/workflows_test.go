@@ -67,7 +67,7 @@ func TestServeWorkflowsSyncsProcessDiagramEndedEventAndDeliversSignedJobs(t *tes
 	)
 	r, err := tryRig(t, rigOptions{
 		dbURL: fwtest.NewDatabase(t).URL, migrate: true,
-		env:           map[string]string{"FLOWCATALYST_SUBSCRIPTION_TARGET_BASE_URL": "https://orders.example.com", "WORKFLOW_REPAIR_INTERVAL": "0s"},
+		env:           map[string]string{"LOGRES_SUBSCRIPTION_TARGET_BASE_URL": "https://orders.example.com", "WORKFLOW_REPAIR_INTERVAL": "0s"},
 		withDatabases: func(d *database.Databases) { dbs = d },
 		declare: func(app *fw.App) {
 			outbox = usecase.Declare(app)
@@ -149,7 +149,7 @@ func TestServeWorkflowsSyncsProcessDiagramEndedEventAndDeliversSignedJobs(t *tes
 	// ServeWorkflows refuses WithLocalDelivery when the platform module is enabled.
 	_, errLocal := tryRig(t, rigOptions{
 		dbURL: fwtest.NewDatabase(t).URL, migrate: true,
-		env:           map[string]string{"FLOWCATALYST_SUBSCRIPTION_TARGET_BASE_URL": "https://orders.example.com", "WORKFLOW_REPAIR_INTERVAL": "0s"},
+		env:           map[string]string{"LOGRES_SUBSCRIPTION_TARGET_BASE_URL": "https://orders.example.com", "WORKFLOW_REPAIR_INTERVAL": "0s"},
 		withDatabases: func(d *database.Databases) { dbs = d },
 		declare: func(app *fw.App) {
 			_ = usecase.Declare(app)

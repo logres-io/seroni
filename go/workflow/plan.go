@@ -158,7 +158,7 @@ func Start[I, D, O any](w *Workflows, cx fw.Context, k Kind[I, D, O], input I, o
 		return Started{}, fmt.Errorf("workflow: kind %q is not registered (call workflow.Register)", k.spec.name)
 	}
 	if _, _, ok := w.endpoint(); !ok {
-		return Started{}, errors.New("workflow: nothing delivers workflow dispatch jobs (call flowcatalyst.ServeWorkflows, or workflow.WithLocalDelivery in local/test)")
+		return Started{}, errors.New("workflow: nothing delivers workflow dispatch jobs (call logres.ServeWorkflows, or workflow.WithLocalDelivery in local/test)")
 	}
 	var cfg startCfg
 	for _, o := range opts {

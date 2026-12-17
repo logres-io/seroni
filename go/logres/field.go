@@ -143,8 +143,8 @@ func (SessionRevoked) fieldRevocation()  {}
 // (or, when the platform revoked every session of a worker or a device, theirs). Call
 // push.Pushes.EndStreams with it from the handler of [OnFieldRevocation]:
 //
-//	flowcatalyst.OnFieldRevocation(receivers, func(ctx context.Context, cx fw.Context, ev flowcatalyst.FieldRevocation) error {
-//		return pushes.EndStreams(ctx, flowcatalyst.PushHolder(ev))
+//	logres.OnFieldRevocation(receivers, func(ctx context.Context, cx fw.Context, ev logres.FieldRevocation) error {
+//		return pushes.EndStreams(ctx, logres.PushHolder(ev))
 //	})
 func PushHolder(event FieldRevocation) push.Holder {
 	switch e := event.(type) {

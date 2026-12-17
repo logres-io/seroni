@@ -24,15 +24,16 @@ type App struct {
 	name string
 	opts appOptions
 
-	mu         sync.Mutex
-	sealed     bool
-	problems   []Problem
-	modules    []string
-	settings   []config.Declared
-	sections   []config.Section
-	claims     []config.ComponentClaim
-	declared   []declaredCommand
-	migrations []MigrationSet
+	mu           sync.Mutex
+	sealed       bool
+	problems     []Problem
+	modules      []string
+	settings     []config.Declared
+	sections     []config.Section
+	claims       []config.ComponentClaim
+	legacyClaims []config.ComponentClaim
+	declared     []declaredCommand
+	migrations   []MigrationSet
 
 	core coreSettings
 }
@@ -193,6 +194,17 @@ func (d *Declarer) ClaimComponent(component string) {
 	defer d.app.mu.Unlock()
 	d.app.mustNotBeSealed("ClaimComponent")
 	d.app.claims = append(d.app.claims, config.ComponentClaim{Module: d.module, Component: component})
+}
+
+// ClaimLegacyComponent claims a legacy component for the declarer's module (config-and-code
+// contract section 8a, item 9): the component whose keys are the legacy keys of the module's
+// settings ([config.Setting.WithLegacyKey]). Under it the legacy keys are the declared set, so any
+// other key fails start-up as unknown. A component may be claimed once, and not as both.
+func (d *Declarer) ClaimLegacyComponent(component string) {
+	d.app.mu.Lock()
+	defer d.app.mu.Unlock()
+	d.app.mustNotBeSealed("ClaimLegacyComponent")
+	d.app.legacyClaims = append(d.app.legacyClaims, config.ComponentClaim{Module: d.module, Component: component})
 }
 
 // MigrationSet is the migrations one module contributes: files named V<version>__<description>.sql

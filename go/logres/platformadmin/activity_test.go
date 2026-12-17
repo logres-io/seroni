@@ -324,7 +324,7 @@ func TestOnlyTheActivityPermissionOpensTheActivitySection(t *testing.T) {
 func TestAPlatformThatIsDisabledAnswers503(t *testing.T) {
 	t.Parallel()
 	r := startRig(t, rigOptions{
-		env: map[string]string{"FLOWCATALYST_ENABLED": "false"},
+		env: map[string]string{"LOGRES_ENABLED": "false"},
 		declare: func(adm *admin.Declared) []platformadmin.Part {
 			return []platformadmin.Part{platformadmin.DeclareActivity(adm)}
 		},

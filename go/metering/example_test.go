@@ -36,7 +36,7 @@ func ExampleNewMeter() {
 func ExampleBuild() {
 	var (
 		d        *metering.Declared
-		platform metering.Platform // flowcatalyst.Metering(platform, d)
+		platform metering.Platform // logres.Metering(platform, d)
 		db       *database.DB
 		lk       *locks.Locks
 	)

@@ -32,7 +32,7 @@ import (
 const ModuleID = "client-lifecycle"
 
 // EndpointName is the named dispatch endpoint the platform's announcements and the module's own
-// timers are delivered to: POST {flowcatalyst.receivers.path}/dispatch/client-lifecycle.
+// timers are delivered to: POST {logres.receivers.path}/dispatch/client-lifecycle.
 const EndpointName = "client-lifecycle"
 
 // AnnouncementType is the platform's announcement that a client's answer changed for this
@@ -205,7 +205,7 @@ func WithLocks(l *locks.Locks) Option { return func(r *Registry) { r.locks = l }
 func AdoptExisting() Option { return func(r *Registry) { r.adopt = true } }
 
 // Static names the clients in code, for an application without the platform
-// (flowcatalyst.enabled false; contract section 4.5): at start-up each is written and onboarded in
+// (logres.enabled false; contract section 4.5): at start-up each is written and onboarded in
 // process. A static client is never suspended or offboarded.
 func Static(clients ...fw.ClientID) Option {
 	return func(r *Registry) { r.static, r.isStatic = slices.Clone(clients), true }
@@ -469,7 +469,7 @@ func checkPrefix(prefix string, c fw.ClientID) string {
 // ConnectPlatform gives the module the platform: source answers what the platform says,
 // application is the application's code on the platform (the first segment of the module's event
 // types and of its jobs' codes), target the absolute address of the named dispatch endpoint
-// client-lifecycle, where the module's timers are delivered. flowcatalyst.ServeClientLifecycle calls
+// client-lifecycle, where the module's timers are delivered. logres.ServeClientLifecycle calls
 // it; a test calls it with the source of package clientlifecycletest. It fails for a module that
 // names its clients in code.
 func (r *Registry) ConnectPlatform(source Source, application, target string) error {

@@ -167,7 +167,7 @@ func (g operatorsOnlyGuard) consoleViewWarning(roles []contributedRole) string {
 			return ""
 		}
 	}
-	return "flowcatalyst: WithoutAdminRole() is set and no declared role grants '" + view + "', so nobody can open the admin area " +
+	return "logres: WithoutAdminRole() is set and no declared role grants '" + view + "', so nobody can open the admin area " +
 		"unless the application's permission mapping gives that permission to a role declared elsewhere (for example a platform role)"
 }
 

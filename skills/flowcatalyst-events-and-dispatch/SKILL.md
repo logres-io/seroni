@@ -48,9 +48,9 @@ registered for its code, as an event reaches the handler registered for its type
 | Own target URL | `fc.DispatchTarget(endpoint)` | `receivers.dispatchTarget(endpoint)` | `receivers.dispatch_target(endpoint)` | `receivers.dispatchTarget(endpoint)` |
 | Definitions | `d.Definitions(mod).EventTypeOf(...)`, `logres.NewSubscription(...).InPool(pool)` | `Definitions.in(app.module(id)).eventType(...)`, `Definition.Subscription.of(...).inPool(pool)` | `Definitions::new()`, `defs.module(id).event_type(...)`, `SubscriptionDef::new(...).in_pool(pool)`, `defs.catalog(...)`, `SyncCommand::new(platform, catalog)` | `DefinitionsCatalog` + `PlatformClient` |
 
-A named endpoint is `POST {flowcatalyst.receivers.path}/dispatch/{endpoint}` (prefix `/fc` by
+A named endpoint is `POST {logres.receivers.path}/dispatch/{endpoint}` (prefix `/fc` by
 default); its name matches `[a-z0-9][a-z0-9._-]{0,63}`. A subscription's target is that path,
-resolved against `flowcatalyst.subscription-target-base-url`. The target of a job (or a durable
+resolved against `logres.subscription-target-base-url` (the settings are `logres.*`; the older spelling `flowcatalyst.*` is still read, with a warning). The target of a job (or a durable
 timer) to an endpoint of your own is what `Platform.DispatchTarget` (Java `Receivers.dispatchTarget`,
 Rust `Receivers::dispatch_target`) returns. Ask for it once during wiring and pass the string to the
 use case; do not build the URL yourself. In Go `d` is `logres.Declare(app)` and `fc` is

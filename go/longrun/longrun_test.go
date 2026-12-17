@@ -94,7 +94,7 @@ func TestAUseCaseThatFailsLeavesNoRunAndNoJob(t *testing.T) {
 func TestStartFailsWithoutAStepFunctionOrAnEndpointAndForLargeParameters(t *testing.T) {
 	r := newRig(t, rigOptions{noEndpoint: true})
 	_, err := longrun.Start(r.runs, acmeAnn, OrdersExport, ExportParams{Pages: 1})
-	if err == nil || !strings.Contains(err.Error(), "flowcatalyst.ServeLongRuns") {
+	if err == nil || !strings.Contains(err.Error(), "logres.ServeLongRuns") {
 		t.Fatalf("no endpoint: %v", err)
 	}
 	if err := r.runs.DeliverTo("orders", "/fc/dispatch/long-runs"); err == nil {

@@ -99,7 +99,7 @@ func TestDispatchVectors(t *testing.T) {
 				return nil
 			}
 			opts := rigOptions{
-				env:      map[string]string{"FLOWCATALYST_RECEIVERS_DISPATCH_TIMEOUT": strconv.Itoa(v.DispatchTimeoutMs) + "ms"},
+				env:      map[string]string{"LOGRES_RECEIVERS_DISPATCH_TIMEOUT": strconv.Itoa(v.DispatchTimeoutMs) + "ms"},
 				register: register,
 			}
 			if len(c.Handlers) == 0 {

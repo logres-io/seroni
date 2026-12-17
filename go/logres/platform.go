@@ -21,9 +21,9 @@ import (
 	"seroni.logres.io/go/fw"
 )
 
-// ErrDisabled is returned by every method of a disabled [PlatformClient] (flowcatalyst.enabled is
+// ErrDisabled is returned by every method of a disabled [PlatformClient] (logres.enabled is
 // false) except Enabled.
-var ErrDisabled = errors.New("the flowcatalyst module is disabled (flowcatalyst.enabled)")
+var ErrDisabled = errors.New("the flowcatalyst module is disabled (logres.enabled)")
 
 // PlatformError is a call to the platform that failed. Its message names what failed without the
 // platform's answer or any credential: it is shown on the unauthenticated health endpoint.
@@ -144,7 +144,7 @@ func newPlatformClient(baseURL url.URL, app fw.ApplicationCode, clientID string,
 	}
 }
 
-// BaseURL returns the platform's address (flowcatalyst.base-url, without a trailing slash).
+// BaseURL returns the platform's address (logres.base-url, without a trailing slash).
 func (c *PlatformClient) BaseURL() (string, error) {
 	if !c.enabled {
 		return "", ErrDisabled
@@ -201,7 +201,7 @@ func (t refreshOn401) RoundTrip(req *http.Request) (*http.Response, error) {
 	return t.next.RoundTrip(again)
 }
 
-// Enabled reports whether the module is active (flowcatalyst.enabled).
+// Enabled reports whether the module is active (logres.enabled).
 func (c *PlatformClient) Enabled() bool { return c.enabled }
 
 // Application returns the application's code on the platform.
@@ -317,7 +317,7 @@ func servicePrincipalOf(token string) (fw.PrincipalID, error) {
 		return fw.PrincipalID{}, refused("its sub claim is missing or is not a principal id ([A-Za-z0-9._:-]{1,128})")
 	}
 	if typ, ok := claims["type"].(string); !ok || typ != "SERVICE" {
-		return fw.PrincipalID{}, refused("its type claim is not SERVICE: the configured credentials (flowcatalyst.client-id) must be the application's service account, not a user's")
+		return fw.PrincipalID{}, refused("its type claim is not SERVICE: the configured credentials (logres.client-id) must be the application's service account, not a user's")
 	}
 	p, err := fw.ParsePrincipalID(sub)
 	if err != nil {

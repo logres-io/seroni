@@ -316,7 +316,7 @@ func TestTheInvitationFieldsAreCheckedBeforeAnythingIsSent(t *testing.T) {
 
 func TestADisabledPlatformAnswers503ForTheUsersSection(t *testing.T) {
 	t.Parallel()
-	r := startRig(t, rigOptions{declare: usersOnly, env: map[string]string{"FLOWCATALYST_ENABLED": "false"}})
+	r := startRig(t, rigOptions{declare: usersOnly, env: map[string]string{"LOGRES_ENABLED": "false"}})
 	a := r.get("/api/admin/users", []string{"orders:admin:users:view"})
 	if a.status != 503 || a.tree()["error"] != "PLATFORM_NOT_CONFIGURED" {
 		t.Fatalf("%d %s", a.status, a.body)

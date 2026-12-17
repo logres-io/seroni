@@ -181,6 +181,19 @@ row of `implementation-plan.md`) or a milestone.
 
 ## Other things to know
 
+- **The integration module's settings are `logres.*` (2026-12-17, owner ruling; Go built, Java and Rust to
+  follow).** `flowcatalyst.<key>` is the legacy spelling of each of the module's 24 settings and is still
+  read, in files and in the environment (`FLOWCATALYST_<KEY>`), with one `WARN` per setting at start-up;
+  a source that gives both spellings fails start-up; the module claims the components `logres` and
+  `flowcatalyst`. The mechanism is core: a setting's legacy keys (Go `config.Setting.WithLegacyKey`,
+  `Declarer.ClaimLegacyComponent`, `config.KeyRules.LegacyClaims`, `Values.LegacyKeyUses`;
+  [config and code](contracts/config-and-code.md) section 8a), and the settings report names the legacy
+  spelling in a value's source. The vector is `conformance/config/logres-keys.json` (24 keys, 23 cases; Go
+  runs it in `go/logres/logres_keys_vector_test.go`). Not renamed: the module id `flowcatalyst`, tables,
+  health check names, `/fc`, header names. What an operator sees: a deployment on `FLOWCATALYST_*` keeps
+  working and logs the warning; setting text and log lines say Logres (`logres: ...` instead of
+  `flowcatalyst: ...`); the `config-schema` JSON has `legacyKeys` and `legacyEnvs`. The legacy keys go in
+  a major version.
 - **The API and contracts review of 2026-12-17** (owner rulings of that day; `AGENTS.md`, "Contracts
   first"). Each language follows its own idiom; what crosses a process or database boundary must
   agree, and four new vectors check it in Go, Java and Rust (TypeScript has runners too):
@@ -285,7 +298,7 @@ row of `implementation-plan.md`) or a milestone.
   audit row (platform work, flowcatalyst contract section 5 item 6).
 - **The framework does not deliver the outbox.** The platform's outbox processor does. Without a
   platform, rows accumulate and nothing consumes them; the `outbox` health check goes down when the
-  oldest undelivered row is older than `flowcatalyst.outbox.stale-after`.
+  oldest undelivered row is older than `logres.outbox.stale-after`.
 - **PostgreSQL only**, but several named database instances may be configured. Only use cases, the
   outbox and migrations are limited to the **default** instance; other instances can be queried
   with `Jdbc`. Redis is standalone only (no Cluster or Sentinel); the Redis lock driver is not

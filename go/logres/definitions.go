@@ -72,7 +72,7 @@ const (
 )
 
 // Subscription delivers event types to a target: an absolute http(s) URL, or a path that resolves
-// against flowcatalyst.subscription-target-base-url.
+// against logres.subscription-target-base-url.
 type Subscription struct {
 	Code, Name, Description, Target string
 	EventTypes                      []string
@@ -157,7 +157,7 @@ func (j ScheduledJob) AllowingConcurrent(v bool) ScheduledJob { j.Concurrent = v
 func (j ScheduledJob) WithPayload(payload any) ScheduledJob { j.Payload = payload; return j }
 
 // Targeting returns a copy delivered to an absolute http(s) URL, or to a path on
-// flowcatalyst.subscription-target-base-url, instead of this service's own scheduled-job receiver (the
+// logres.subscription-target-base-url, instead of this service's own scheduled-job receiver (the
 // default when that base is configured; the platform itself has no default).
 func (j ScheduledJob) Targeting(url string) ScheduledJob { j.TargetURL = url; return j }
 
@@ -444,7 +444,7 @@ func (v *validation) subscription(module string, s Subscription) {
 		v.problem(module, s.Code, "target is blank")
 	case strings.HasPrefix(target, "/"):
 		if !v.targetBase {
-			v.problem(module, s.Code, "target '"+target+"' is a path; set flowcatalyst.subscription-target-base-url or use an absolute URL")
+			v.problem(module, s.Code, "target '"+target+"' is a path; set logres.subscription-target-base-url or use an absolute URL")
 		}
 	case !absoluteHTTP(target):
 		v.problem(module, s.Code, "target must be an absolute http(s) URL or a path starting with '/'")
@@ -471,7 +471,7 @@ func (v *validation) scheduledJob(module string, j ScheduledJob) {
 	case target == "":
 	case strings.HasPrefix(target, "/"):
 		if !v.targetBase {
-			v.problem(module, j.Code, "targetUrl '"+target+"' is a path; set flowcatalyst.subscription-target-base-url or use an absolute URL")
+			v.problem(module, j.Code, "targetUrl '"+target+"' is a path; set logres.subscription-target-base-url or use an absolute URL")
 		}
 	case !absoluteHTTP(target):
 		v.problem(module, j.Code, "targetUrl must be an absolute http(s) URL or a path starting with '/'")

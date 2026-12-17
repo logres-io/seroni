@@ -159,7 +159,7 @@ func outcomeRig(t *testing.T, env map[string]string, endpoint string, got *recor
 	}})
 }
 
-var withTargetBase = map[string]string{"FLOWCATALYST_SUBSCRIPTION_TARGET_BASE_URL": "https://orders.example.com"}
+var withTargetBase = map[string]string{"LOGRES_SUBSCRIPTION_TARGET_BASE_URL": "https://orders.example.com"}
 
 func deliverOutcome(t *testing.T, r *rig, endpoint, jobID string, o fakeplatform.MailOutcome) reply {
 	t.Helper()
@@ -251,7 +251,7 @@ func TestAnOutcomeThatDoesNotDecodeIsRejectedAndAnUnknownOneAcknowledged(t *test
 	if n := len(got.get()); n != 0 {
 		t.Errorf("the handler ran %d times", n)
 	}
-	if !r.logs.has("WARN flowcatalyst: a mail outcome of a type this version does not know was acknowledged") {
+	if !r.logs.has("WARN logres: a mail outcome of a type this version does not know was acknowledged") {
 		t.Error("an unknown outcome is not logged")
 	}
 	codes := []string{}
@@ -266,9 +266,9 @@ func TestAnOutcomeThatDoesNotDecodeIsRejectedAndAnUnknownOneAcknowledged(t *test
 func TestMailOutcomesNeedTheTargetBaseOnlyWhileEnabled(t *testing.T) {
 	var got recorderOf[seenOutcome]
 	_, err := outcomeRig(t, nil, logres.MailOutcomesEndpoint, &got)
-	mustFail(t, err, "flowcatalyst.subscription-target-base-url", "mail outcomes")
+	mustFail(t, err, "logres.subscription-target-base-url", "mail outcomes")
 
-	r, err := outcomeRig(t, map[string]string{"FLOWCATALYST_ENABLED": "false"}, logres.MailOutcomesEndpoint, &got)
+	r, err := outcomeRig(t, map[string]string{"LOGRES_ENABLED": "false"}, logres.MailOutcomesEndpoint, &got)
 	if err != nil {
 		t.Fatal(err)
 	}

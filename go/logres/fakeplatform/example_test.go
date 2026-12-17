@@ -14,7 +14,7 @@ import (
 var signAt = time.Date(2026, 10, 9, 12, 0, 0, 0, time.UTC)
 
 // Start runs the fake platform on a loopback port: give its BaseURL to the application as
-// flowcatalyst.base-url and the fake's ClientID and ClientSecret as its credentials, then set the
+// logres.base-url and the fake's ClientID and ClientSecret as its credentials, then set the
 // answers a test needs and read back what the application sent. It is for tests; Close it when done.
 func ExampleStart() {
 	fp := fakeplatform.Start()

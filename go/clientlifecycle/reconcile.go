@@ -41,7 +41,7 @@ func (r *Registry) Reconcile(ctx context.Context) (Reconciled, error) {
 	}
 	source, _, _ := r.platform()
 	if source == nil {
-		return out, errors.New("clientlifecycle: the module is not connected to the platform (flowcatalyst.ServeClientLifecycle)")
+		return out, errors.New("clientlifecycle: the module is not connected to the platform (logres.ServeClientLifecycle)")
 	}
 	// Read stored rows before listing the platform so a client inserted concurrently while List
 	// is in flight is not in rows and cannot be mistaken for gone.

@@ -104,7 +104,7 @@ func (r *Registry) changed(ctx context.Context, client fw.ClientID, from, to Sta
 // Announced handles the platform's announcement that a client's answer changed (contract section
 // 4.2): the payload is a hint, so the module reads the platform's state for the client named and
 // applies it. base is the delivery's Context (the application's service principal, no client).
-// flowcatalyst.ServeClientLifecycle calls it.
+// logres.ServeClientLifecycle calls it.
 func (r *Registry) Announced(ctx context.Context, base fw.Context, platformID string) (Disposition, error) {
 	source, _, _ := r.platform()
 	if source == nil {

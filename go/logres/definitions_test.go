@@ -118,7 +118,7 @@ func TestADuplicateAcrossModulesNamesBothModules(t *testing.T) {
 }
 
 func TestAPathTargetIsAcceptedWhenABaseURLIsConfigured(t *testing.T) {
-	r := startRig(t, rigOptions{env: map[string]string{"FLOWCATALYST_SUBSCRIPTION_TARGET_BASE_URL": "https://orders.example.com/"}, define: func(d *logres.Declared) {
+	r := startRig(t, rigOptions{env: map[string]string{"LOGRES_SUBSCRIPTION_TARGET_BASE_URL": "https://orders.example.com/"}, define: func(d *logres.Declared) {
 		d.Definitions("sales").Subscription(logres.NewSubscription("hook", "Hook", "/hooks/placed", "orders:sales:order:placed"))
 	}})
 	if len(r.fc.Catalog().Subscriptions()) != 1 {
@@ -169,7 +169,7 @@ func TestEveryOtherRuleOfASubscriptionAJobAndAPool(t *testing.T) {
 		j := logres.NewScheduledJob("j", "J", "0 0 2 * * *")
 		j.TargetURL = "/relative"
 		d.ScheduledJob(j)
-	}, "j", "targetUrl '/relative' is a path; set flowcatalyst.subscription-target-base-url")
+	}, "j", "targetUrl '/relative' is a path; set logres.subscription-target-base-url")
 	bad(func(d *logres.Definitions) {
 		j := logres.NewScheduledJob("j", "J", "0 0 2 * * *")
 		j.TargetURL = "ftp://x/y"
@@ -190,7 +190,7 @@ func TestEveryOtherRuleOfASubscriptionAJobAndAPool(t *testing.T) {
 }
 
 func TestADisabledModuleSkipsValidationAndTheCatalogIsEmpty(t *testing.T) {
-	r := startRig(t, rigOptions{env: map[string]string{"FLOWCATALYST_ENABLED": "false"}, define: func(d *logres.Declared) {
+	r := startRig(t, rigOptions{env: map[string]string{"LOGRES_ENABLED": "false"}, define: func(d *logres.Declared) {
 		d.Definitions("sales").EventType("garbage", "X", "")
 	}})
 	if len(r.fc.Catalog().EventTypes()) != 0 {

@@ -124,7 +124,7 @@ func TestPushSyncFailureIsReportedAndFailsTheSync(t *testing.T) {
 }
 
 func TestSyncOnBootAlsoSyncsThePushGateway(t *testing.T) {
-	r := pushRig(t, rigOptions{env: map[string]string{"FLOWCATALYST_SYNC_ON_BOOT": "true"}})
+	r := pushRig(t, rigOptions{env: map[string]string{"LOGRES_SYNC_ON_BOOT": "true"}})
 	if got := r.platform.syncedResources(); len(got) != 1 || got[0] != "push" {
 		t.Fatalf("synced %v, want only push (no definitions declared)", got)
 	}

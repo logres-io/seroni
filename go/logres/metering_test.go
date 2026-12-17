@@ -220,7 +220,7 @@ func TestThePlatformDriverIsRefusedWhileTheModuleIsDisabled(t *testing.T) {
 	var declared *metering.Declared
 	var boot *fw.Boot
 	_, err := tryRig(t, rigOptions{
-		env:       map[string]string{"FLOWCATALYST_ENABLED": "false", noRefusals: "0s"},
+		env:       map[string]string{"LOGRES_ENABLED": "false", noRefusals: "0s"},
 		declare:   func(app *fw.App) { declared = metering.Declare(app, meterDispatched) },
 		buildOpts: func(b *fw.Boot) []logres.BuildOption { boot = b; return nil },
 		noRoutes:  true,
@@ -229,7 +229,7 @@ func TestThePlatformDriverIsRefusedWhileTheModuleIsDisabled(t *testing.T) {
 			return err
 		},
 	})
-	mustFail(t, err, "metering.driver", "the platform driver needs the FlowCatalyst module")
+	mustFail(t, err, "metering.driver", "the platform driver needs the Logres module")
 }
 
 // usageChecks are the requests to POST /api/usage/check.

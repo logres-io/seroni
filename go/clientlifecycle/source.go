@@ -73,7 +73,7 @@ type Proof struct {
 }
 
 // Source is what the module asks of the platform. The FlowCatalyst module implements it with the
-// application's service account (flowcatalyst.ServeClientLifecycle); package clientlifecycletest
+// application's service account (logres.ServeClientLifecycle); package clientlifecycletest
 // has one a test drives.
 type Source interface {
 	// List answers every client that has an entitlement row for the application.

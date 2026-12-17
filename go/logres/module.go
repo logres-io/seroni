@@ -101,14 +101,14 @@ func (p *Platform) Catalog() *Catalog { return p.catalog }
 func (p *Platform) Receivers() *Receivers { return p.recv }
 
 // DispatchTarget returns the absolute URL of a dispatch endpoint of this service, as the platform
-// must be given it: {flowcatalyst.subscription-target-base-url}{flowcatalyst.receivers.path}/dispatch/{endpoint}
+// must be given it: {logres.subscription-target-base-url}{logres.receivers.path}/dispatch/{endpoint}
 // for a named endpoint (the base without its trailing slashes), and .../dispatch, the default
 // endpoint, when endpoint is "". It is the target of a dispatch job or a durable timer the
 // application sends to an endpoint of its own: call it in the build function and hand the result
 // to the use case as a value, for usecase.NewDispatchJob.
 //
 // A name that breaks the rule of [OnDispatchNamed] is an error, and so is a service without
-// flowcatalyst.subscription-target-base-url: a job's target must be an absolute URL. The base is
+// logres.subscription-target-base-url: a job's target must be an absolute URL. The base is
 // used as it is configured; usecase.NewDispatchJob checks that the result is an http or https URL.
 // It works whether or not the module is enabled, and it does not look at the handlers: nothing ties
 // a job's target to a registered endpoint (owner ruling 2026-12-03), so a name no handler is
@@ -132,7 +132,7 @@ func (p *Platform) DispatchTarget(endpoint string) (string, error) {
 // validated definitions, the receivers' registry, the `sync` command, the `flowcatalyst` and
 // `outbox` health checks (informational) and the purge of old Once records, and registers the
 // start-up and shutdown work. Every missing or malformed setting and every invalid definition is
-// reported at once as a *fw.StartupError. With flowcatalyst.enabled false nothing but the sync
+// reported at once as a *fw.StartupError. With logres.enabled false nothing but the sync
 // command (which exits 2) is made.
 func Build(ctx context.Context, b *fw.Boot, d *Declared, opts ...BuildOption) (*Platform, error) {
 	var cfg buildConfig
@@ -158,9 +158,9 @@ func Build(ctx context.Context, b *fw.Boot, d *Declared, opts ...BuildOption) (*
 			return nil, &fw.StartupError{Problems: guarded}
 		}
 		p.client = disabledClient()
-		p.log.InfoContext(ctx, "flowcatalyst is disabled (flowcatalyst.enabled=false)")
+		p.log.InfoContext(ctx, "flowcatalyst is disabled (logres.enabled=false)")
 		if cfg.pushes != nil && cfg.pushes.UsesPlatform() {
-			p.log.WarnContext(ctx, "flowcatalyst: push.driver is platform but the module is disabled; the push rules and ticket keys are not synced to the gateway")
+			p.log.WarnContext(ctx, "logres: push.driver is platform but the module is disabled; the push rules and ticket keys are not synced to the gateway")
 		}
 		b.OnStarted("flowcatalyst:open", p.open)
 		return p, nil
@@ -213,7 +213,7 @@ func (p *Platform) validateSettings(b *fw.Boot) []fw.Problem {
 	s := p.s
 	var ps []fw.Problem
 	missing := func(key string) {
-		ps = append(ps, fw.Problem{Module: ModuleID, Key: key, Message: "required while flowcatalyst.enabled is true"})
+		ps = append(ps, fw.Problem{Module: ModuleID, Key: key, Message: "required while logres.enabled is true"})
 	}
 	base, hasBase := s.baseURL.Lookup(b)
 	switch {
@@ -237,17 +237,17 @@ func (p *Platform) validateSettings(b *fw.Boot) []fw.Problem {
 func (p *Platform) addOutboxCheck(ctx context.Context, b *fw.Boot) {
 	db := p.defaultDB()
 	if db == nil {
-		p.log.DebugContext(ctx, "flowcatalyst: no database instance, so no 'outbox' health check")
+		p.log.DebugContext(ctx, "logres: no database instance, so no 'outbox' health check")
 		return
 	}
 	present, err := db.TableExists(ctx, outboxTable)
 	if err != nil {
 		// unknown: add the check, which reports the database error rather than hiding it
-		p.log.WarnContext(ctx, fmt.Sprintf("flowcatalyst: could not look for table %s in database instance '%s': %v", outboxTable, db.Name(), err))
+		p.log.WarnContext(ctx, fmt.Sprintf("logres: could not look for table %s in database instance '%s': %v", outboxTable, db.Name(), err))
 		present = true
 	}
 	if !present {
-		p.log.InfoContext(ctx, fmt.Sprintf("flowcatalyst: database instance '%s' has no %s table, so no 'outbox' health check", db.Name(), outboxTable))
+		p.log.InfoContext(ctx, fmt.Sprintf("logres: database instance '%s' has no %s table, so no 'outbox' health check", db.Name(), outboxTable))
 		return
 	}
 	b.Health(OutboxCheckName, fw.Informational, outboxCheck(db, p.s.staleAfter.Get(b), b.Clock()))
@@ -283,11 +283,11 @@ func (p *Platform) addPurge(ctx context.Context, b *fw.Boot) {
 	}
 	present, err := db.TableExists(ctx, purgeTable)
 	if err != nil {
-		p.log.WarnContext(ctx, fmt.Sprintf("flowcatalyst: could not look for table %s: %v; no purge task", purgeTable, err))
+		p.log.WarnContext(ctx, fmt.Sprintf("logres: could not look for table %s: %v; no purge task", purgeTable, err))
 		return
 	}
 	if !present {
-		p.log.InfoContext(ctx, fmt.Sprintf("flowcatalyst: no %s table in '%s', so no purge task", purgeTable, db.Name()))
+		p.log.InfoContext(ctx, fmt.Sprintf("logres: no %s table in '%s', so no purge task", purgeTable, db.Name()))
 		return
 	}
 	retention := p.s.rOnceRetention.Get(b)
@@ -296,13 +296,13 @@ func (p *Platform) addPurge(ctx context.Context, b *fw.Boot) {
 	if lock := p.defaultLock(); lock != nil {
 		key, err := purgeGateKey()
 		if err != nil {
-			p.log.WarnContext(ctx, "flowcatalyst: "+err.Error())
+			p.log.WarnContext(ctx, "logres: "+err.Error())
 			return
 		}
 		// several replicas: the run takes the service lock without waiting and is skipped if it is held
 		gate, err := locks.NewGate(lock, key, 5*time.Minute)
 		if err != nil {
-			p.log.WarnContext(ctx, "flowcatalyst: "+err.Error())
+			p.log.WarnContext(ctx, "logres: "+err.Error())
 			return
 		}
 		opts.Gate = gate
@@ -310,10 +310,10 @@ func (p *Platform) addPurge(ctx context.Context, b *fw.Boot) {
 	b.Loop("flowcatalyst-once-purge", opts, func(ctx context.Context, _ background.Tick) error {
 		n, err := purge.runOnce(ctx)
 		if n > 0 {
-			p.log.InfoContext(ctx, fmt.Sprintf("flowcatalyst: purged %d %s rows older than %v", n, purgeTable, retention))
+			p.log.InfoContext(ctx, fmt.Sprintf("logres: purged %d %s rows older than %v", n, purgeTable, retention))
 		}
 		if err != nil {
-			p.log.WarnContext(ctx, fmt.Sprintf("flowcatalyst: purging %s failed (%v); will retry", purgeTable, err))
+			p.log.WarnContext(ctx, fmt.Sprintf("logres: purging %s failed (%v); will retry", purgeTable, err))
 		}
 		return nil // never stops the task: the next run tries again
 	})
@@ -322,8 +322,8 @@ func (p *Platform) addPurge(ctx context.Context, b *fw.Boot) {
 // Routes returns the receivers' routes, to hand to httpfw.NewServer, and seals the registry: a
 // handler registered later is [ErrSealed]. Only a receiver that has handlers is routed (every
 // method of the other answers 404 as an unknown path, before any signature work), and with
-// flowcatalyst.receivers.enabled false nothing is: start-up then warns which handlers can never be
-// called. The routes are POST {flowcatalyst.receivers.path}/dispatch and
+// logres.receivers.enabled false nothing is: start-up then warns which handlers can never be
+// called. The routes are POST {logres.receivers.path}/dispatch and
 // {path}/scheduled-jobs; deliveries are answered 503 until start-up has checked the registrations.
 func (p *Platform) Routes() (*httpfw.Routes, error) {
 	if p.routes != nil {
@@ -336,13 +336,13 @@ func (p *Platform) Routes() (*httpfw.Routes, error) {
 		return rt, nil
 	}
 	if !p.s.rEnabled.Get(p.b) {
-		p.log.Info(fmt.Sprintf("flowcatalyst: %s is false, so the receiver routes are not mounted", p.s.rEnabled.Setting().Key()))
+		p.log.Info(fmt.Sprintf("logres: %s is false, so the receiver routes are not mounted", p.s.rEnabled.Setting().Key()))
 		return rt, nil
 	}
 	prefix := p.s.rPath.Get(p.b)
 	require := p.s.rRequireSig.Get(p.b)
 	if !require {
-		p.log.Warn(fmt.Sprintf("flowcatalyst: %s is false: unsigned deliveries to %s are accepted. Anyone who can reach these routes can run your handlers.",
+		p.log.Warn(fmt.Sprintf("logres: %s is false: unsigned deliveries to %s are accepted. Anyone who can reach these routes can run your handlers.",
 			p.s.rRequireSig.Setting().Key(), prefix))
 	}
 	deps := func(route string, secret, shared, bearer, sharedBearer config.Handle[config.Secret]) receiverDeps {
@@ -403,13 +403,13 @@ func (p *Platform) open(ctx context.Context) error {
 	have := p.recv.hasDispatch() || p.recv.hasJobs()
 	if !p.client.Enabled() {
 		if have {
-			p.log.WarnContext(ctx, "flowcatalyst: receivers are registered but the module is disabled; nothing is mounted")
+			p.log.WarnContext(ctx, "logres: receivers are registered but the module is disabled; nothing is mounted")
 		}
 		return nil
 	}
 	if !p.s.rEnabled.Get(p.b) {
 		if have {
-			p.log.WarnContext(ctx, fmt.Sprintf("flowcatalyst: handlers are registered (dispatch %v, scheduled jobs %v) but %s is false; nothing is mounted, so the platform cannot deliver to them",
+			p.log.WarnContext(ctx, fmt.Sprintf("logres: handlers are registered (dispatch %v, scheduled jobs %v) but %s is false; nothing is mounted, so the platform cannot deliver to them",
 				p.recv.dispatchPatterns(), p.recv.jobCodes(), p.s.rEnabled.Setting().Key()))
 		}
 	} else if err := p.checkRegistrations(have); err != nil {
@@ -417,10 +417,10 @@ func (p *Platform) open(ctx context.Context) error {
 	}
 	if p.s.rEnabled.Get(p.b) {
 		if p.recv.hasDispatch() {
-			p.log.InfoContext(ctx, fmt.Sprintf("flowcatalyst: dispatch handlers for %v", p.recv.dispatchPatterns()))
+			p.log.InfoContext(ctx, fmt.Sprintf("logres: dispatch handlers for %v", p.recv.dispatchPatterns()))
 		}
 		if p.recv.hasJobs() {
-			p.log.InfoContext(ctx, fmt.Sprintf("flowcatalyst: scheduled-job handlers for %v", p.recv.jobCodes()))
+			p.log.InfoContext(ctx, fmt.Sprintf("logres: scheduled-job handlers for %v", p.recv.jobCodes()))
 		}
 		p.ready.Store(true)
 	}
@@ -428,7 +428,7 @@ func (p *Platform) open(ctx context.Context) error {
 	if p.s.syncOnBoot.Get(p.b) {
 		// the platform is not on the request path: a failed sync is logged, never fatal
 		if _, err := p.Sync(ctx, SyncApply); err != nil {
-			p.log.ErrorContext(ctx, "flowcatalyst: sync on boot failed; the application continues. "+err.Error())
+			p.log.ErrorContext(ctx, "logres: sync on boot failed; the application continues. "+err.Error())
 		}
 	}
 	return nil
@@ -454,7 +454,7 @@ func (p *Platform) checkRegistrations(have bool) error {
 	}
 	if excl := p.recv.exclusiveJobCodes(); len(excl) > 0 && p.defaultLock() == nil {
 		problem("", fmt.Sprintf("scheduled-job handlers %v need the overlap lock, but no lock store is given: build the locks with a default store "+
-			"(dblock.Store or redislock.Store across replicas), pass them with flowcatalyst.WithLocks, or register the handlers with JobOptions{AlwaysConcurrent: true}", excl))
+			"(dblock.Store or redislock.Store across replicas), pass them with logres.WithLocks, or register the handlers with JobOptions{AlwaysConcurrent: true}", excl))
 	}
 	if len(ps) > 0 {
 		return &fw.StartupError{Problems: ps}
@@ -473,15 +473,15 @@ func (p *Platform) startBackground(handlers bool) {
 	ctx := p.ctx
 	p.bg.Go(func() {
 		if err := p.client.VerifyCredentials(ctx); err != nil {
-			p.log.Warn(fmt.Sprintf("flowcatalyst: platform not usable at start-up (%v); the application continues and the '%s' health check reports it", err, PlatformCheckName))
+			p.log.Warn(fmt.Sprintf("logres: platform not usable at start-up (%v); the application continues and the '%s' health check reports it", err, PlatformCheckName))
 			return
 		}
-		p.log.Info("flowcatalyst: platform reachable, credentials accepted")
+		p.log.Info("logres: platform reachable, credentials accepted")
 		if handlers {
 			if id, err := p.client.ServicePrincipal(ctx); err != nil {
-				p.log.Warn(fmt.Sprintf("flowcatalyst: cannot run receiver handlers yet: %v; deliveries are answered 503 until the platform token names the application's service principal", err))
+				p.log.Warn(fmt.Sprintf("logres: cannot run receiver handlers yet: %v; deliveries are answered 503 until the platform token names the application's service principal", err))
 			} else {
-				p.log.Info(fmt.Sprintf("flowcatalyst: receiver handlers run as service principal %s", id))
+				p.log.Info(fmt.Sprintf("logres: receiver handlers run as service principal %s", id))
 			}
 		}
 	})
@@ -500,7 +500,7 @@ func (p *Platform) shutdown(context.Context) error {
 	select {
 	case <-done:
 	case <-t.C:
-		p.log.Warn("flowcatalyst: dispatch handlers still running after the drain; abandoned")
+		p.log.Warn("logres: dispatch handlers still running after the drain; abandoned")
 	}
 	return nil
 }
