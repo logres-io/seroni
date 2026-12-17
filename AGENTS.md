@@ -59,11 +59,15 @@ Owner rulings of 2026-12-17 (from the API and contracts review; the reports and 
   bindings. Until a contract is split, take behaviour from it, not Java's names or shapes.
 - **Decided, not built:** the integration module reads `logres.*` settings first and then
   `flowcatalyst.*` with a deprecation warning (the module id `flowcatalyst` stays: it is a key of
-  `fw_schema_history`). Go use cases keep the interface form (`docs/go/design.md` decision 12, as
-  amended): `Authorize` and `Execute` as methods, the name given to `usecase.Define`, an explicit
-  embed for "nothing to validate" as `NoRecordCheck` is for the record check, `Authorize` taking
-  the command without `Valid[C]`. `Execute` keeps `Authorized[C]`: it is the proof `PlanOf` needs.
-  `usecase.Spec`, `DefineSpec` and `DefineLoadedSpec` are to be removed: write no new code on them.
+  `fw_schema_history`).
+- **Go use cases have one form, the interface** (`docs/go/design.md` decision 12, built
+  2026-12-17): `Validate`, `Authorize` and `Execute` as methods; the name is an argument,
+  `usecase.Define(r, usecase.MustName("place-order"), uc, opts...)`; a use case with nothing to
+  validate embeds `usecase.NoValidation[C]`, as a loaded one embeds `NoRecordCheck[C, L]` for the
+  record check; `Authorize` takes the command `C` (there is no `Valid[C]`); `Execute` takes
+  `Authorized[C]`, the proof `PlanOf` needs. There is no struct-of-functions form (`usecase.Spec`
+  and `DefineSpec` are deleted). The compiled examples in `go/usecase/example_*_test.go` are the
+  reference for how each call is written.
 
 ## Build and test
 
