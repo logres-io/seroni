@@ -1,4 +1,4 @@
-//! Static client onboarding for services running without FlowCatalyst (`flowcatalyst.enabled=false`,
+//! Static client onboarding for services running without FlowCatalyst (`logres.enabled=false`,
 //! `docs/contracts/tenant-lifecycle.md` §4.5).
 
 use std::sync::atomic::Ordering;

@@ -38,6 +38,7 @@ seroni-longrun = { workspace = true, features = ["postgres"] }
 seroni-client-lifecycle = { workspace = true, features = ["postgres"] }
 axum = { workspace = true }
 tokio-util = { workspace = true }
+tracing = { workspace = true }
 seroni-objectstore = { workspace = true }
 seroni-test = { workspace = true }
 seroni-usecase = { workspace = true }

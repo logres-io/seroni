@@ -34,6 +34,7 @@ pub struct Setting<T: SettingType, P = Optional> {
     default: Option<T::Const>,
     required: bool,
     range: Option<&'static str>,
+    legacy: &'static [Key],
     presence: PhantomData<fn() -> (T, P)>,
 }
 
@@ -65,6 +66,7 @@ impl<T: SettingType> Setting<T, Optional> {
             default: None,
             required: false,
             range: None,
+            legacy: &[],
             presence: PhantomData,
         }
     }
@@ -79,6 +81,7 @@ impl<T: SettingType> Setting<T, Optional> {
             default: Some(value),
             required: self.required,
             range: self.range,
+            legacy: self.legacy,
             presence: PhantomData,
         }
     }
@@ -92,6 +95,7 @@ impl<T: SettingType> Setting<T, Optional> {
             default: self.default,
             required: true,
             range: self.range,
+            legacy: self.legacy,
             presence: PhantomData,
         }
     }
@@ -140,6 +144,31 @@ impl<T: SettingType, P> Setting<T, P> {
     pub const fn with_range(mut self, range: &'static str) -> Self {
         self.range = Some(range);
         self
+    }
+
+    /// Declares other spellings of the key that are still read (config-and-code contract section
+    /// 8a). Per source (each file, the environment) a value under a legacy key is the value of
+    /// the canonical key in that source; a source that gives two spellings of the setting fails
+    /// start-up; a legacy key that is used is logged once per setting at `WARN`, never with the
+    /// value. The legacy key's environment variable follows the usual rule. Reading by handle,
+    /// the settings report and the schema all use the canonical key.
+    ///
+    /// ```
+    /// use seroni_core::config::{Key, Optional, Setting};
+    /// const BASE_URL: Setting<String, Optional> = Setting::new(Key::of("logres.base-url"), "platform URL")
+    ///     .with_legacy_keys(&[Key::of("flowcatalyst.base-url")]);
+    /// assert_eq!(BASE_URL.legacy_keys()[0].as_str(), "flowcatalyst.base-url");
+    /// ```
+    #[must_use]
+    pub const fn with_legacy_keys(mut self, keys: &'static [Key]) -> Self {
+        self.legacy = keys;
+        self
+    }
+
+    /// The legacy keys the setting is also read under.
+    #[must_use]
+    pub const fn legacy_keys(&self) -> &'static [Key] {
+        self.legacy
     }
 
     /// The declared range or constraint description, if any.
@@ -197,6 +226,7 @@ pub(crate) trait ErasedSetting: Send + Sync {
     fn is_secret(&self) -> bool;
     fn is_required(&self) -> bool;
     fn description(&self) -> &'static str;
+    fn legacy_keys(&self) -> &'static [Key];
     fn describe(&self) -> String;
     fn default_display(&self) -> Option<String>;
     fn range(&self) -> Option<&'static str>;
@@ -215,6 +245,9 @@ impl<T: SettingType, P: 'static> ErasedSetting for Setting<T, P> {
     }
     fn description(&self) -> &'static str {
         self.description
+    }
+    fn legacy_keys(&self) -> &'static [Key] {
+        self.legacy
     }
     fn describe(&self) -> String {
         T::describe()

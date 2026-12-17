@@ -56,7 +56,7 @@ const SAMPLE_ITEM_NOT_FOUND: ErrorCode = ErrorCode::of("SAMPLE_ITEM_NOT_FOUND");
 pub const REVIEW_JOB: &str = "sample-app:sample-domain:sample-item:review";
 
 /// The named dispatch endpoint the review timer is delivered to
-/// (`POST {flowcatalyst.receivers.path}/dispatch/sample-items-review`). It is this aggregate's
+/// (`POST {logres.receivers.path}/dispatch/sample-items-review`). It is this aggregate's
 /// own, so a failure or a slow delivery here never holds up another consumer.
 pub const REVIEW_ENDPOINT: &str = "sample-items-review";
 

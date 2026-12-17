@@ -47,6 +47,14 @@ pub struct SettingStatus {
     /// Setting description when non-empty.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// The other spellings the setting is also read under ("also read as"; config-and-code
+    /// contract section 8a). Empty for most settings.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub legacy_keys: Vec<String>,
+    /// True when the effective value was given under a legacy spelling; `source` then names the
+    /// legacy key.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub from_legacy_key: bool,
 }
 
 /// A validated URI/URL configuration value whose display representation strips userinfo, query,
@@ -210,6 +218,8 @@ pub(crate) fn build_status(
             value: None,
             withheld: false,
             description: desc,
+            legacy_keys: Vec::new(),
+            from_legacy_key: false,
         };
     };
     let state = if origin == "default" {
@@ -229,6 +239,8 @@ pub(crate) fn build_status(
             value: None,
             withheld: true,
             description: desc,
+            legacy_keys: Vec::new(),
+            from_legacy_key: false,
         };
     }
     SettingStatus {
@@ -242,6 +254,8 @@ pub(crate) fn build_status(
         value: rendered,
         withheld: false,
         description: desc,
+        legacy_keys: Vec::new(),
+        from_legacy_key: false,
     }
 }
 

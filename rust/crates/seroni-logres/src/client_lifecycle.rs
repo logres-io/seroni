@@ -353,7 +353,7 @@ pub fn serve_client_lifecycle(
     let target = receivers.dispatch_target(ENDPOINT_NAME).map_err(|msg| {
         StartupError::new(vec![Problem::new(
             Some(MODULE_ID.as_str()),
-            Some("flowcatalyst.subscription-target-base-url"),
+            Some("logres.subscription-target-base-url"),
             msg,
         )])
     })?;
@@ -458,7 +458,7 @@ pub fn serve_client_lifecycle_with_client(
     if !platform.enabled() {
         return Err(StartupError::new(vec![Problem::new(
             Some(MODULE_ID.as_str()),
-            Some("flowcatalyst.enabled"),
+            Some("logres.enabled"),
             "must be true for the client lifecycle to take its clients from the platform; \
              without the platform, build it with static_clients",
         )]));

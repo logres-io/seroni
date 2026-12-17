@@ -419,11 +419,11 @@ async fn postgres_end_to_end_use_cases_outbox_and_review_timer() {
             ("DATABASE_INSTANCES_MAIN_URL", db.jdbc_url.as_str()),
             ("DATABASE_INSTANCES_MAIN_USERNAME", db.username.as_str()),
             ("DATABASE_INSTANCES_MAIN_PASSWORD", db.password.as_str()),
-            ("FLOWCATALYST_ENABLED", "true"),
-            ("FLOWCATALYST_BASE_URL", platform_url.as_str()),
-            ("FLOWCATALYST_CLIENT_ID", "test-client"),
-            ("FLOWCATALYST_CLIENT_SECRET", "test-only-client-secret"),
-            ("FLOWCATALYST_RECEIVERS_SIGNING_SECRET", SIGNING_SECRET),
+            ("LOGRES_ENABLED", "true"),
+            ("LOGRES_BASE_URL", platform_url.as_str()),
+            ("LOGRES_CLIENT_ID", "test-client"),
+            ("LOGRES_CLIENT_SECRET", "test-only-client-secret"),
+            ("LOGRES_RECEIVERS_SIGNING_SECRET", SIGNING_SECRET),
         ]));
     let declared = declare(&mut app);
     let mut built_services = None;

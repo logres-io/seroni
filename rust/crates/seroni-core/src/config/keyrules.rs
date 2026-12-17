@@ -76,6 +76,9 @@ pub struct KeyRules {
     pub removed: Vec<RemovedKey>,
     /// Claimed components whose unknown keys fail start-up.
     pub claims: Vec<ComponentClaim>,
+    /// Claimed legacy components (config-and-code contract section 8a, item 9): under one, the
+    /// legacy keys of declared settings are the declared set, and any other key fails start-up.
+    pub legacy_claims: Vec<ComponentClaim>,
 }
 
 impl KeyRules {
@@ -91,7 +94,15 @@ impl KeyRules {
         Self {
             removed: framework_removed_keys(),
             claims,
+            legacy_claims: Vec::new(),
         }
+    }
+
+    /// The same rules with these legacy component claims.
+    #[must_use]
+    pub fn with_legacy_claims(mut self, legacy_claims: Vec<ComponentClaim>) -> Self {
+        self.legacy_claims = legacy_claims;
+        self
     }
 }
 
@@ -179,13 +190,15 @@ pub fn framework_removed_keys() -> Vec<RemovedKey> {
     l
 }
 
+/// `legacy_declared` maps each legacy key of a declared setting to the declaring module.
 pub(crate) fn check(
     rules: &KeyRules,
     declared_by: &BTreeMap<String, String>,
+    legacy_declared: &BTreeMap<String, String>,
     sources: &Sources,
     problems: &mut Vec<Problem>,
 ) {
-    if rules.removed.is_empty() && rules.claims.is_empty() {
+    if rules.removed.is_empty() && rules.claims.is_empty() && rules.legacy_claims.is_empty() {
         return;
     }
 
@@ -223,9 +236,46 @@ pub(crate) fn check(
         claimed_by.insert(&c.component, &c.module);
     }
 
+    let mut legacy_claimed_by: BTreeMap<&str, &str> = BTreeMap::new();
+    for c in &rules.legacy_claims {
+        if !is_component_segment(&c.component) {
+            problems.push(Problem::new(
+                Some(&c.module),
+                Some(&c.component),
+                "a claimed legacy component must match [a-z][a-z0-9_-]*",
+            ));
+            continue;
+        }
+        if let Some(earlier) = claimed_by.get(c.component.as_str()) {
+            problems.push(Problem::new(
+                Some(&c.module),
+                Some(&c.component),
+                format!(
+                    "legacy component '{}' is a component claimed by module '{earlier}'",
+                    c.component
+                ),
+            ));
+            continue;
+        }
+        if let Some(earlier) = legacy_claimed_by.get(c.component.as_str()) {
+            problems.push(Problem::new(
+                Some(&c.module),
+                Some(&c.component),
+                format!(
+                    "legacy component '{}' is already claimed by module '{earlier}'",
+                    c.component
+                ),
+            ));
+            continue;
+        }
+        legacy_claimed_by.insert(&c.component, &c.module);
+    }
+
     let mut reported: HashSet<String> = HashSet::new();
     for (key, leaf) in &sources.leaves {
-        if declared_by.contains_key(key) || empty_above_declared(key, leaf, declared_by) {
+        if declared_by.contains_key(key)
+            || empty_above_declared(key, leaf, declared_by, legacy_declared)
+        {
             continue;
         }
         if let Some(r) = rules.removed.iter().find(|r| r.valid() && r.matches(key)) {
@@ -234,6 +284,21 @@ pub(crate) fn check(
             continue;
         }
         let component = key.split('.').next().unwrap_or(key);
+        if let Some(claimer) = legacy_claimed_by.get(component) {
+            problems.push(
+                Problem::new(
+                    Some(claimer),
+                    Some(key),
+                    format!(
+                        "unknown key: legacy component '{component}' belongs to module '{claimer}', which reads {}",
+                        declared_under(component, legacy_declared)
+                    ),
+                )
+                .with_source(leaf.source.clone()),
+            );
+            reported.insert(key.clone());
+            continue;
+        }
         if let Some(claimer) = claimed_by.get(component) {
             problems.push(
                 Problem::new(
@@ -282,12 +347,20 @@ fn moved_to(r: &RemovedKey, key: &str, source: &str) -> Problem {
     .with_source(source)
 }
 
-fn empty_above_declared(key: &str, leaf: &Leaf, declared_by: &BTreeMap<String, String>) -> bool {
+fn empty_above_declared(
+    key: &str,
+    leaf: &Leaf,
+    declared_by: &BTreeMap<String, String>,
+    legacy_declared: &BTreeMap<String, String>,
+) -> bool {
     if leaf.value.is_some() {
         return false;
     }
     let prefix = format!("{key}.");
-    declared_by.keys().any(|d| d.starts_with(&prefix))
+    declared_by
+        .keys()
+        .chain(legacy_declared.keys())
+        .any(|d| d.starts_with(&prefix))
 }
 
 fn declared_under(component: &str, declared_by: &BTreeMap<String, String>) -> String {

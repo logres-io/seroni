@@ -7,7 +7,7 @@ use std::fmt::Write as _;
 use serde::{Deserialize, Serialize};
 
 use super::instances::InstanceSection;
-use super::key::env_name;
+use super::key::{Key, env_name};
 use super::setting::ErasedSetting;
 
 /// Introspectable metadata for one declared configuration setting (used by `config-schema` and
@@ -25,6 +25,13 @@ pub struct SettingSchema {
     pub key: String,
     /// Environment variable name that overrides the setting.
     pub env: String,
+    /// Other spellings of the key that are still read ("also read as"; config-and-code contract
+    /// section 8a). Absent when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub legacy_keys: Vec<String>,
+    /// The environment variables of the legacy keys, in the same order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub legacy_envs: Vec<String>,
     /// Human-readable description of the accepted type.
     #[serde(rename = "type")]
     pub value_type: String,
@@ -89,6 +96,12 @@ pub(crate) fn setting_schema_of(module: &str, setting: &dyn ErasedSetting) -> Se
         module: module.to_owned(),
         key: key.as_str().to_owned(),
         env: key.env_name(),
+        legacy_keys: setting
+            .legacy_keys()
+            .iter()
+            .map(|k| k.as_str().to_owned())
+            .collect(),
+        legacy_envs: setting.legacy_keys().iter().map(Key::env_name).collect(),
         value_type: setting.describe(),
         has_default: default.is_some(),
         default,
@@ -115,6 +128,8 @@ pub(crate) fn section_schema_of(module: &str, section: &InstanceSection) -> Sect
                     module: String::new(),
                     key: spec.path().to_owned(),
                     env: env_name(spec.path()),
+                    legacy_keys: Vec::new(),
+                    legacy_envs: Vec::new(),
                     value_type: spec.key_type().describe().to_owned(),
                     default: None,
                     has_default: false,
@@ -156,6 +171,17 @@ pub(crate) fn write_json_string(out: &mut String, value: &str) {
     out.push('"');
 }
 
+fn write_json_array(out: &mut String, items: &[String]) {
+    out.push('[');
+    for (i, item) in items.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        write_json_string(out, item);
+    }
+    out.push(']');
+}
+
 fn write_setting_schema_json(out: &mut String, schema: &SettingSchema) {
     out.push('{');
     let mut first = true;
@@ -177,6 +203,13 @@ fn write_setting_schema_json(out: &mut String, schema: &SettingSchema) {
 
     push_key(out, "env");
     write_json_string(out, &schema.env);
+
+    if !schema.legacy_keys.is_empty() {
+        push_key(out, "legacyKeys");
+        write_json_array(out, &schema.legacy_keys);
+        push_key(out, "legacyEnvs");
+        write_json_array(out, &schema.legacy_envs);
+    }
 
     push_key(out, "type");
     write_json_string(out, &schema.value_type);
@@ -285,15 +318,18 @@ pub(crate) fn render_config_schema_table(
     settings: &[SettingSchema],
     sections: &[SectionSchema],
 ) -> String {
-    let mut rows: Vec<[String; 6]> = Vec::with_capacity(settings.len() + 1);
-    rows.push([
-        "KEY".to_owned(),
-        "ENV".to_owned(),
-        "TYPE".to_owned(),
-        "DEFAULT".to_owned(),
-        "FLAGS".to_owned(),
-        "MODULE".to_owned(),
-    ]);
+    // The ALSO READ AS column (legacy keys, config-and-code contract section 8a) only when some
+    // setting has one.
+    let also_read = settings.iter().any(|s| !s.legacy_keys.is_empty());
+    let mut rows: Vec<Vec<String>> = Vec::with_capacity(settings.len() + 1);
+    let mut header: Vec<String> = ["KEY", "ENV", "TYPE", "DEFAULT", "FLAGS", "MODULE"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    if also_read {
+        header.push("ALSO READ AS".to_owned());
+    }
+    rows.push(header);
     for s in settings {
         let def = if s.has_default {
             s.default
@@ -304,14 +340,22 @@ pub(crate) fn render_config_schema_table(
         } else {
             "-".to_owned()
         };
-        rows.push([
+        let mut row = vec![
             s.key.clone(),
             s.env.clone(),
             s.value_type.clone(),
             def,
             setting_flags(s),
             s.module.clone(),
-        ]);
+        ];
+        if also_read {
+            row.push(if s.legacy_keys.is_empty() {
+                "-".to_owned()
+            } else {
+                s.legacy_keys.join(",")
+            });
+        }
+        rows.push(row);
     }
     for sec in sections {
         for k in &sec.keys {
@@ -321,14 +365,18 @@ pub(crate) fn render_config_schema_table(
             } else {
                 "-".to_owned()
             };
-            rows.push([
+            let mut row = vec![
                 full_key.clone(),
                 env_name(&full_key),
                 k.value_type.clone(),
                 def,
                 setting_flags(k),
                 sec.module.clone(),
-            ]);
+            ];
+            if also_read {
+                row.push("-".to_owned());
+            }
+            rows.push(row);
         }
     }
     format_aligned_table(&rows)
@@ -344,17 +392,18 @@ fn setting_flags(s: &SettingSchema) -> String {
 }
 
 /// Formats rows into left-aligned columns separated by two spaces, trimming trailing whitespace.
-pub(crate) fn format_aligned_table<const N: usize>(rows: &[[String; N]]) -> String {
-    let mut widths = [0usize; N];
+pub(crate) fn format_aligned_table<R: AsRef<[String]>>(rows: &[R]) -> String {
+    let n = rows.first().map_or(0, |r| r.as_ref().len());
+    let mut widths = vec![0usize; n];
     for row in rows {
-        for (i, cell) in row.iter().enumerate() {
+        for (i, cell) in row.as_ref().iter().enumerate() {
             widths[i] = widths[i].max(cell.chars().count());
         }
     }
     let mut out = String::new();
     for row in rows {
-        for (i, cell) in row.iter().enumerate() {
-            if i + 1 == N {
+        for (i, cell) in row.as_ref().iter().enumerate() {
+            if i + 1 == n {
                 out.push_str(cell);
             } else {
                 out.push_str(cell);

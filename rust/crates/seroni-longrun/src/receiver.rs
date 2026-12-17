@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::event::{ENDED_EVENT_DESCRIPTION, ENDED_EVENT_NAME, ended_type};
 
 /// Named dispatch endpoint dedicated to long-running operations:
-/// `POST {flowcatalyst.receivers.path}/dispatch/long-runs`.
+/// `POST {logres.receivers.path}/dispatch/long-runs`.
 pub const ENDPOINT_NAME: &str = "long-runs";
 
 /// Returns the dispatch-code pattern handled by the `long-runs` endpoint:

@@ -191,6 +191,8 @@ pub struct DeclaredSnapshot {
     pub sections: Vec<SectionSchema>,
     /// Claimed top-level configuration components sorted by component name.
     pub claimed_components: Vec<ComponentClaim>,
+    /// Claimed legacy components (config-and-code contract section 8a) sorted by component name.
+    pub claimed_legacy_components: Vec<ComponentClaim>,
 }
 
 impl DeclaredSnapshot {
@@ -302,6 +304,7 @@ pub(crate) struct DeclState {
     pub(crate) sections: Vec<DeclaredSection>,
     pub(crate) migrations: Vec<MigrationSet>,
     pub(crate) claims: Vec<ComponentClaim>,
+    pub(crate) legacy_claims: Vec<ComponentClaim>,
     pub(crate) declaration_commands: Vec<(ModuleId, Arc<dyn DeclarationCommand>)>,
     pub(crate) declared_boot_commands: Vec<CommandInfo>,
     pub(crate) problems: Vec<Problem>,
@@ -356,12 +359,20 @@ impl DeclState {
                 .then_with(|| a.module.cmp(&b.module))
         });
 
+        let mut claimed_legacy_components = self.legacy_claims.clone();
+        claimed_legacy_components.sort_by(|a, b| {
+            a.component
+                .cmp(&b.component)
+                .then_with(|| a.module.cmp(&b.module))
+        });
+
         DeclaredSnapshot {
             modules: self.modules.clone(),
             commands,
             settings: self.setting_schemas(),
             sections: self.section_schemas(),
             claimed_components,
+            claimed_legacy_components,
         }
     }
 
@@ -442,6 +453,17 @@ impl<'a> Declarations<'a> {
     /// undeclared key under `<component>.*` in a config file fails start-up.
     pub fn claim_component(&mut self, component: &'static str) {
         self.state.claims.push(ComponentClaim {
+            module: self.module.as_str().to_owned(),
+            component: component.to_owned(),
+        });
+    }
+
+    /// Claims a legacy component (config-and-code contract section 8a, item 9): the top-level
+    /// component of the legacy keys of this module's settings. Under it the legacy keys are the
+    /// declared set, so any other key under `<component>.*` in a config file fails start-up as
+    /// unknown. A legacy component is claimed at most once and may not be a claimed component.
+    pub fn claim_legacy_component(&mut self, component: &'static str) {
+        self.state.legacy_claims.push(ComponentClaim {
             module: self.module.as_str().to_owned(),
             component: component.to_owned(),
         });

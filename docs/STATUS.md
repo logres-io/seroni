@@ -181,8 +181,7 @@ row of `implementation-plan.md`) or a milestone.
 
 ## Other things to know
 
-- **The integration module's settings are `logres.*` (2026-12-17, owner ruling; Go built, Java and Rust to
-  follow).** `flowcatalyst.<key>` is the legacy spelling of each of the module's 24 settings and is still
+- **The integration module's settings are `logres.*` (2026-12-17, owner ruling; Go, Java and Rust built).** `flowcatalyst.<key>` is the legacy spelling of each of the module's 24 settings and is still
   read, in files and in the environment (`FLOWCATALYST_<KEY>`), with one `WARN` per setting at start-up;
   a source that gives both spellings fails start-up; the module claims the components `logres` and
   `flowcatalyst`. The mechanism is core: a setting's legacy keys (Go `config.Setting.WithLegacyKey`,
@@ -193,7 +192,24 @@ row of `implementation-plan.md`) or a milestone.
   health check names, `/fc`, header names. What an operator sees: a deployment on `FLOWCATALYST_*` keeps
   working and logs the warning; setting text and log lines say Logres (`logres: ...` instead of
   `flowcatalyst: ...`); the `config-schema` JSON has `legacyKeys` and `legacyEnvs`. The legacy keys go in
-  a major version.
+  a major version. Java: `Setting.withLegacyKey`, `Declarer.claimLegacyComponent`, `KeyRules.legacyClaims`,
+  `Config.legacyKeyUses()` (logged as one `WARN` per setting by the application), `SettingStatus.legacyKeys()` and
+  `fromLegacyKey()`; the text `config-schema` gains an `ALSO READ AS` column when a setting has a legacy key (it has
+  no `--json` form); `FlowCatalyst.declare` claims `logres` and the legacy component `flowcatalyst`; the vector runs in
+  `LogresKeysVectorConformanceTest` (24 keys, 23 cases). Java also checks `logres.timeout` as a positive duration when
+  configuration loads (as Go does), so a bad value under either spelling is a start-up problem under `logres.timeout`
+  even with `logres.enabled=false`. The Java admin configuration page (`/api/admin/config`) shows the legacy spelling
+  only in a value's `source` text, as its wire shape has no field for it (as in Go).
+  Rust: `Setting::with_legacy_keys(&[Key])`, `Declarations::claim_legacy_component`, `KeyRules::legacy_claims`,
+  `Config::legacy_key_uses()` (logged as one `WARN` per setting by `AppBuilder::configure`, only once start-up
+  cannot fail on configuration), `SettingStatus::{legacy_keys, from_legacy_key}`, `SettingSchema::{legacy_keys,
+  legacy_envs}` (the text `config-schema` gains `ALSO READ AS`), and `DeclaredSnapshot::claimed_legacy_components`.
+  The Rust crate had no module declaring these settings (only `sync.on-boot`; applications declared the rest, as the
+  service template does), so `seroni_logres::LogresSettings` (module id `flowcatalyst`, claims `logres` and
+  `flowcatalyst`) now declares all 24; the vector runs in `rust/conformance/tests/config_logres_keys.rs` (24 keys, 22 of
+  23 cases honoured). The Rust loader checks no ranges, so `flowcatalyst.timeout: 0s` loads (with its warning) instead
+  of failing under `logres.timeout`; the runner pins that one case in `NOT_HONOURED`, and the contract's ranges for these
+  settings are not applied in Rust yet.
 - **The API and contracts review of 2026-12-17** (owner rulings of that day; `AGENTS.md`, "Contracts
   first"). Each language follows its own idiom; what crosses a process or database boundary must
   agree, and four new vectors check it in Go, Java and Rust (TypeScript has runners too):

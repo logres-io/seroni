@@ -18,20 +18,6 @@ use crate::definitions::{
     ProcessDef, PushRuleDef, PushSyncDef, ResourceDef, RoleDef, SubscriptionDef,
 };
 
-/// Settings declared for FlowCatalyst definition sync.
-pub mod settings {
-    use seroni_core::config::{Key, Present, Setting};
-
-    /// `flowcatalyst.sync.on-boot` (boolean, default `false`, env `FLOWCATALYST_SYNC_ON_BOOT`):
-    /// sync definitions to the platform at start-up in the `started` phase. Normally the deploy
-    /// runs `sync` instead.
-    pub const SYNC_ON_BOOT: Setting<bool, Present> = Setting::new(
-        Key::of("flowcatalyst.sync.on-boot"),
-        "Sync definitions to the platform at start-up. Normally the deploy runs 'sync' instead.",
-    )
-    .default(false);
-}
-
 /// Name of the [`Boot::on_started`] action registered by [`register_sync_on_boot`].
 pub const SYNC_ON_BOOT_ACTION: &str = "flowcatalyst:sync-on-boot";
 
@@ -283,8 +269,8 @@ impl SyncReport {
 /// Why a sync did not succeed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SyncError {
-    /// `flowcatalyst.enabled` is false: nothing was sent.
-    #[error("flowcatalyst is disabled (flowcatalyst.enabled=false); nothing to sync")]
+    /// `logres.enabled` is false: nothing was sent.
+    #[error("Logres is disabled (logres.enabled=false); nothing to sync")]
     Disabled,
     /// At least one category failed, after all of them were attempted. The report says which.
     #[error("definition sync failed: {}", failed_categories(.0))]
@@ -867,13 +853,13 @@ impl Command for SyncCommand {
 }
 
 /// Runs [`sync`] synchronously during the application's `started` phase when both
-/// `flowcatalyst.enabled` and `flowcatalyst.sync.on-boot` are true (flowcatalyst contract
+/// `logres.enabled` and `logres.sync.on-boot` are true (flowcatalyst contract
 /// sections 2 and 4a).
 ///
 /// Matches the Go and Java contract rule: the platform is not on the request path, so a failed
 /// sync on boot is logged at `ERROR` and **never stops start-up** (every category is still
-/// attempted). When `flowcatalyst.sync.on-boot` is `false` (the default) or
-/// `flowcatalyst.enabled` is `false`, nothing is sent.
+/// attempted). When `logres.sync.on-boot` is `false` (the default) or
+/// `logres.enabled` is `false`, nothing is sent.
 #[derive(Clone)]
 pub struct SyncOnBoot {
     platform: Arc<PlatformClient>,
@@ -883,7 +869,7 @@ pub struct SyncOnBoot {
 
 impl SyncOnBoot {
     /// Creates a [`SyncOnBoot`] hook from an explicit boolean (for example read from
-    /// [`settings::SYNC_ON_BOOT`]).
+    /// [`crate::settings::SYNC_ON_BOOT`]).
     #[must_use]
     pub const fn new(platform: Arc<PlatformClient>, catalog: Arc<Catalog>, enabled: bool) -> Self {
         Self {
@@ -893,7 +879,7 @@ impl SyncOnBoot {
         }
     }
 
-    /// Creates a [`SyncOnBoot`] hook reading [`settings::SYNC_ON_BOOT`] from `boot.config()`.
+    /// Creates a [`SyncOnBoot`] hook reading [`crate::settings::SYNC_ON_BOOT`] from `boot.config()`.
     #[must_use]
     pub fn from_config(
         boot: &Boot,
@@ -905,8 +891,8 @@ impl SyncOnBoot {
         Self::new(platform, catalog, enabled)
     }
 
-    /// Reports whether this hook will run a sync on boot (both `flowcatalyst.sync.on-boot` and
-    /// `flowcatalyst.enabled` are true).
+    /// Reports whether this hook will run a sync on boot (both `logres.sync.on-boot` and
+    /// `logres.enabled` are true).
     #[must_use]
     pub fn is_active(&self) -> bool {
         self.enabled && self.platform.enabled()
@@ -938,7 +924,7 @@ impl SyncOnBoot {
         if let Err(ref err) = res {
             tracing::error!(
                 error = %err,
-                "flowcatalyst: sync on boot failed; the application continues"
+                "logres: sync on boot failed; the application continues"
             );
         }
         Some(res)
@@ -955,10 +941,10 @@ impl fmt::Debug for SyncOnBoot {
     }
 }
 
-/// Registers FlowCatalyst sync-on-boot on `boot` using the declared [`settings::SYNC_ON_BOOT`]
+/// Registers FlowCatalyst sync-on-boot on `boot` using the declared [`crate::settings::SYNC_ON_BOOT`]
 /// handle (flowcatalyst contract sections 2 and 4a).
 ///
-/// When both `flowcatalyst.enabled` and `flowcatalyst.sync.on-boot` are true, runs the full
+/// When both `logres.enabled` and `logres.sync.on-boot` are true, runs the full
 /// [`sync`] (all categories in one report) synchronously during `started`; a failed sync is
 /// logged at `ERROR` and never stops start-up. Skips cleanly when either setting is false.
 pub fn register_sync_on_boot(

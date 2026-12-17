@@ -6,6 +6,13 @@
 //! `test`; environment variables named after the key. `APP_ENV` defaults to `local`. Every problem
 //! (malformed or missing values, duplicate declarations, two keys reading one environment
 //! variable, instance sections) is collected into one start-up report.
+//!
+//! A setting can also be read under older spellings (legacy keys, config-and-code contract
+//! section 8a): see [`Setting::with_legacy_keys`]. Each source is read on its own and a legacy
+//! key in it is the canonical key in that source; one source giving two spellings of a setting
+//! fails start-up; a legacy key that is used is reported once per setting through
+//! [`Config::legacy_key_uses`] (the application logs it at `WARN` once configuration has
+//! loaded).
 
 mod duration;
 mod instances;
@@ -18,7 +25,7 @@ mod status;
 mod types;
 
 use std::any::Any;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::env;
 use std::fmt;
 use std::path::Path;
@@ -44,7 +51,7 @@ pub(crate) use schema::{
 pub(crate) use setting::{ErasedSetting, Resolved};
 
 use crate::problem::Problem;
-use raw::{Leaves, Raw, read_yaml};
+use raw::{Leaves, Raw, merge_leaf, read_yaml};
 
 /// Where environment variables come from: the process, or a fixed map (tests). Variables are read
 /// by exact name only; the environment is never listed.
@@ -108,6 +115,21 @@ pub(crate) struct DeclaredSection {
     pub(crate) section: InstanceSection,
 }
 
+/// A legacy key of a setting that a source gave (config-and-code contract section 8a, item 7):
+/// one per setting however many sources used it. The value is never part of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LegacyKeyUse {
+    /// The module that declared the setting.
+    pub module: String,
+    /// The canonical key.
+    pub key: String,
+    /// The legacy spelling that was used.
+    pub legacy_key: String,
+    /// The highest-precedence source that gave the legacy spelling: the file path, or
+    /// `environment variable NAME`.
+    pub source: String,
+}
+
 /// Resolved configuration: typed values for declared settings and checked instance sections.
 /// Values do not change while running.
 pub struct Config {
@@ -116,6 +138,7 @@ pub struct Config {
     secrets: Vec<&'static str>,
     sections: HashMap<&'static str, ConfiguredInstances>,
     statuses: Vec<SettingStatus>,
+    legacy_uses: Vec<LegacyKeyUse>,
 }
 
 impl fmt::Debug for Config {
@@ -175,6 +198,13 @@ impl Config {
     pub fn statuses(&self) -> &[SettingStatus] {
         &self.statuses
     }
+
+    /// The legacy keys that were used, one per setting, in declaration order (config-and-code
+    /// contract section 8a). The application logs each at `WARN` before any module is built.
+    #[must_use]
+    pub fn legacy_key_uses(&self) -> &[LegacyKeyUse] {
+        &self.legacy_uses
+    }
 }
 
 /// Loads and validates configuration with key rules. Every problem is returned.
@@ -191,33 +221,25 @@ pub(crate) fn load(
         .filter(|e| !e.trim().is_empty())
         .unwrap_or_else(|| "local".to_owned());
 
-    let mut leaves = Leaves::new();
-    read_yaml(
-        &directory.join("application.yaml"),
-        &mut leaves,
-        &mut problems,
-    );
-    read_yaml(
-        &directory.join(format!("application-{env_name_value}.yaml")),
-        &mut leaves,
-        &mut problems,
-    );
+    let mut file_names = vec![
+        "application.yaml".to_owned(),
+        format!("application-{env_name_value}.yaml"),
+    ];
     if env_name_value == "local" || env_name_value == "test" {
-        read_yaml(
-            &directory.join("secrets.local.yaml"),
-            &mut leaves,
-            &mut problems,
-        );
+        file_names.push("secrets.local.yaml".to_owned());
     }
-    let sources = Sources {
-        leaves,
-        env: environment.clone(),
-    };
+    // Each file is read on its own (config-and-code contract section 8a, item 4).
+    let layers: Vec<Leaves> = file_names
+        .iter()
+        .map(|name| {
+            let mut own = Leaves::new();
+            read_yaml(&directory.join(name), &mut own, &mut problems);
+            own
+        })
+        .collect();
 
     let mut declared_by: BTreeMap<String, String> = BTreeMap::new();
-    let mut values: HashMap<&'static str, Box<dyn Any + Send + Sync>> = HashMap::new();
-    let mut secrets = Vec::new();
-    let mut statuses = Vec::new();
+    let mut accepted: Vec<&Declared> = Vec::new();
     for d in declarations {
         let key = d.setting.key();
         if let Some(first) = declared_by.get(key.as_str()) {
@@ -229,16 +251,184 @@ pub(crate) fn load(
             continue;
         }
         declared_by.insert(key.as_str().to_owned(), d.module.clone());
+        accepted.push(d);
+    }
+
+    // Legacy keys: each is the spelling of one setting only, and never the key of another.
+    let mut legacy_owner: BTreeMap<String, (&'static str, String)> = BTreeMap::new();
+    for d in &accepted {
+        let key = d.setting.key();
+        for lk in d.setting.legacy_keys() {
+            let lk = lk.as_str();
+            if lk == key.as_str() {
+                problems.push(Problem::new(
+                    Some(&d.module),
+                    Some(key.as_str()),
+                    "declares itself as its legacy key",
+                ));
+            } else if let Some(module) = declared_by.get(lk) {
+                problems.push(Problem::new(
+                    Some(&d.module),
+                    Some(key.as_str()),
+                    format!(
+                        "legacy key '{lk}' is the key of a setting declared by module '{module}'"
+                    ),
+                ));
+            } else if let Some((owner, module)) = legacy_owner.get(lk) {
+                problems.push(Problem::new(
+                    Some(&d.module),
+                    Some(key.as_str()),
+                    format!(
+                        "legacy key '{lk}' is already a legacy key of '{owner}' (module '{module}')"
+                    ),
+                ));
+            } else {
+                legacy_owner.insert(lk.to_owned(), (key.as_str(), d.module.clone()));
+            }
+        }
+    }
+    let legacy_declared: BTreeMap<String, String> = legacy_owner
+        .iter()
+        .map(|(lk, (_, module))| (lk.clone(), module.clone()))
+        .collect();
+    let with_legacy: HashSet<&'static str> = legacy_owner.values().map(|(c, _)| *c).collect();
+
+    // The layers, lowest precedence first, with legacy spellings read as the canonical key.
+    let mut used: HashMap<&str, Vec<(String, String)>> = HashMap::new();
+    let mut leaves = Leaves::new();
+    for own in layers {
+        let mut given: BTreeMap<&'static str, Vec<String>> = BTreeMap::new();
+        for (key, leaf) in &own {
+            if leaf.value.is_none() {
+                continue;
+            }
+            let canonical = match legacy_owner.get(key) {
+                Some((c, _)) => Some(*c),
+                None => with_legacy.get(key.as_str()).copied(),
+            };
+            if let Some(canonical) = canonical {
+                given.entry(canonical).or_default().push(key.clone());
+            }
+        }
+        let mut clash: HashSet<&'static str> = HashSet::new();
+        for (canonical, mut spellings) in given {
+            if spellings.len() < 2 {
+                continue;
+            }
+            // the canonical key first, so the text reads the same however the file is ordered
+            spellings.sort_by_key(|k| k != canonical);
+            clash.insert(canonical);
+            let module = declared_by.get(canonical).map(String::as_str);
+            let source = own
+                .get(spellings[0].as_str())
+                .map(|l| l.source.clone())
+                .unwrap_or_default();
+            let names: Vec<String> = spellings.iter().map(|k| format!("'{k}'")).collect();
+            problems.push(
+                Problem::new(
+                    module,
+                    Some(canonical),
+                    format!(
+                        "given under more than one spelling: {}; give it once, as '{canonical}'",
+                        names.join(" and ")
+                    ),
+                )
+                .with_source(source),
+            );
+        }
+        for (mut key, mut leaf) in own {
+            if let Some((canonical, _)) = legacy_owner.get(&key) {
+                if leaf.value.is_none() || clash.contains(canonical) {
+                    continue; // a null legacy key says nothing; a clash is already reported
+                }
+                used.entry(canonical)
+                    .or_default()
+                    .push((key.clone(), leaf.source.clone()));
+                leaf.legacy = Some(key);
+                key = (*canonical).to_owned();
+            }
+            merge_leaf(&mut leaves, key, leaf);
+        }
+    }
+
+    // The environment: the canonical variable and the legacy variables are all read; two set is a
+    // problem (item 6).
+    for d in &accepted {
+        let legacy = d.setting.legacy_keys();
+        if legacy.is_empty() {
+            continue;
+        }
+        let key = d.setting.key();
+        let mut set: Vec<(&'static str, String)> = Vec::new();
+        if environment.get(&key.env_name()).is_some() {
+            set.push((key.as_str(), key.env_name()));
+        }
+        for lk in legacy {
+            let var = lk.env_name();
+            if environment.get(&var).is_some() {
+                used.entry(key.as_str()).or_default().push((
+                    lk.as_str().to_owned(),
+                    format!("environment variable {var}"),
+                ));
+                set.push((lk.as_str(), var));
+            }
+        }
+        if set.len() > 1 {
+            let vars: Vec<&str> = set.iter().map(|(_, v)| v.as_str()).collect();
+            let keys: Vec<String> = set.iter().map(|(k, _)| format!("'{k}'")).collect();
+            problems.push(
+                Problem::new(
+                    Some(&d.module),
+                    Some(key.as_str()),
+                    format!(
+                        "given under more than one spelling: environment variables {} (keys {}); set only '{key}'",
+                        vars.join(" and "),
+                        keys.join(" and ")
+                    ),
+                )
+                .with_source("environment"),
+            );
+        }
+    }
+
+    let sources = Sources {
+        leaves,
+        env: environment.clone(),
+    };
+
+    let mut values: HashMap<&'static str, Box<dyn Any + Send + Sync>> = HashMap::new();
+    let mut secrets = Vec::new();
+    let mut statuses = Vec::new();
+    for d in &accepted {
         if d.setting.is_secret() {
-            secrets.push(key.as_str());
+            secrets.push(d.setting.key().as_str());
         }
         if let Some(st) = resolve(d, &sources, &mut values, &mut problems) {
             statuses.push(st);
         }
     }
+    let legacy_uses: Vec<LegacyKeyUse> = accepted
+        .iter()
+        .filter_map(|d| {
+            let key = d.setting.key().as_str();
+            let (legacy_key, source) = used.get(key)?.last()?;
+            Some(LegacyKeyUse {
+                module: d.module.clone(),
+                key: key.to_owned(),
+                legacy_key: legacy_key.clone(),
+                source: source.clone(),
+            })
+        })
+        .collect();
 
     check_environment_names(declarations, &sources.leaves, &mut problems);
-    keyrules::check(rules, &declared_by, &sources, &mut problems);
+    keyrules::check(
+        rules,
+        &declared_by,
+        &legacy_declared,
+        &sources,
+        &mut problems,
+    );
 
     let mut configured = HashMap::new();
     let mut seen_sections: HashMap<&'static str, &str> = HashMap::new();
@@ -266,6 +456,7 @@ pub(crate) fn load(
             secrets,
             sections: configured,
             statuses,
+            legacy_uses,
         })
     } else {
         Err(problems)
@@ -280,18 +471,53 @@ fn resolve(
 ) -> Option<SettingStatus> {
     let key = d.setting.key();
     let env_var = key.env_name();
-    let from_env = sources
-        .env
-        .get(&env_var)
-        .map(|v| (Raw::Text(v), format!("environment variable {env_var}")));
-    let from_file = || {
-        sources
-            .leaves
-            .get(key.as_str())
-            .and_then(|leaf| leaf.value.clone().map(|v| (v, leaf.source.clone())))
+    // The canonical variable, then the legacy variables, then the files (where a legacy key was
+    // already read as the canonical key). Each says which legacy key gave the value, if any.
+    let from_env = || {
+        if let Some(v) = sources.env.get(&env_var) {
+            return Some((
+                Raw::Text(v),
+                format!("environment variable {env_var}"),
+                None,
+            ));
+        }
+        d.setting.legacy_keys().iter().find_map(|lk| {
+            let var = lk.env_name();
+            sources.env.get(&var).map(|v| {
+                (
+                    Raw::Text(v),
+                    format!("environment variable {var} (legacy key {lk})"),
+                    Some(lk.as_str().to_owned()),
+                )
+            })
+        })
     };
-    let found = from_env.or_else(from_file);
-    match d.setting.resolve(found.as_ref().map(|(raw, _)| raw)) {
+    let from_file = || {
+        sources.leaves.get(key.as_str()).and_then(|leaf| {
+            let value = leaf.value.clone()?;
+            Some(match &leaf.legacy {
+                Some(lk) => (
+                    value,
+                    format!("{} (legacy key {lk})", leaf.source),
+                    Some(lk.clone()),
+                ),
+                None => (value, leaf.source.clone(), None),
+            })
+        })
+    };
+    let found = from_env().or_else(from_file);
+    let from_legacy = found.as_ref().is_some_and(|(_, _, lk)| lk.is_some());
+    let decorate = |mut st: SettingStatus| {
+        st.legacy_keys = d
+            .setting
+            .legacy_keys()
+            .iter()
+            .map(|k| k.as_str().to_owned())
+            .collect();
+        st.from_legacy_key = from_legacy;
+        st
+    };
+    match d.setting.resolve(found.as_ref().map(|(raw, _, _)| raw)) {
         Resolved::Value {
             boxed,
             display,
@@ -301,9 +527,9 @@ fn resolve(
             let origin = if from_default {
                 "default".to_owned()
             } else {
-                found.map_or_else(|| "default".to_owned(), |(_, src)| src)
+                found.map_or_else(|| "default".to_owned(), |(_, src, _)| src)
             };
-            Some(status::build_status(
+            Some(decorate(status::build_status(
                 &d.module,
                 key.as_str(),
                 d.setting.describe(),
@@ -312,10 +538,10 @@ fn resolve(
                 d.setting.description(),
                 Some(origin),
                 Some(display),
-            ))
+            )))
         }
         Resolved::Malformed => {
-            if let Some((raw, source)) = found {
+            if let Some((raw, source, _)) = found {
                 let found_text = if d.setting.is_secret() {
                     String::new()
                 } else {
@@ -347,7 +573,7 @@ fn resolve(
             ));
             None
         }
-        Resolved::Missing { required: false } => Some(status::build_status(
+        Resolved::Missing { required: false } => Some(decorate(status::build_status(
             &d.module,
             key.as_str(),
             d.setting.describe(),
@@ -356,7 +582,7 @@ fn resolve(
             d.setting.description(),
             None,
             None,
-        )),
+        ))),
     }
 }
 
@@ -400,6 +626,15 @@ fn check_environment_names(
             Some(&d.module),
             problems,
         );
+        for lk in d.setting.legacy_keys() {
+            claim(
+                lk.env_name(),
+                lk.as_str(),
+                format!("a legacy key of '{key}', declared by module '{}'", d.module),
+                Some(&d.module),
+                problems,
+            );
+        }
     }
     for (key, leaf) in leaves {
         if !(key.starts_with("instances.") || key.contains(".instances.")) {
