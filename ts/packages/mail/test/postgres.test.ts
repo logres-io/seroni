@@ -14,6 +14,8 @@ import {
   memoryLogger,
   ok,
   useCaseName,
+  withActiveSpan,
+  type ActiveSpan,
   type MetricsSnapshot,
 } from "@seroni/core";
 import { runMigrations, withTransaction, type DbError } from "@seroni/db";
@@ -511,7 +513,7 @@ describe("PostgreSQL 18 outbox & standalone SMTP integration", () => {
       assert.ok(commands.includes("RCPT TO:<finance@acme.example>"));
       assert.ok(commands.includes("RCPT TO:<audit@acme.example>"));
       assert.ok(data.includes("Subject: Invoice #42"));
-      assert.ok(data.includes("Reply-To: <support@orders.example>"));
+      assert.ok(data.includes("Reply-To: support@orders.example\r\n"));
       assert.ok(data.includes("multipart/alternative"));
       // Bcc must never appear in MIME headers
       assert.ok(!data.includes("audit@acme.example"));
@@ -591,6 +593,84 @@ describe("PostgreSQL 18 outbox & standalone SMTP integration", () => {
       assert.equal(row.ok, true);
       assert.equal(Number(row.value.rows[0]!["status"]), 2);
       assert.equal(row.value.rows[0]!["error_message"], "EXPIRED");
+    } finally {
+      await smtpServer.close();
+      await iso.drop();
+    }
+  });
+
+  it("writes the writer's trace context in headers, and works a row whose worker died", async () => {
+    const iso = await freshDb();
+    const smtpServer = await startMockSmtp();
+    try {
+      const clock = FakeClock.atIso("2026-12-13T12:00:00Z");
+      const invoiceSent = defineMailType("orders:billing:invoice:sent", "Invoice sent");
+      const app = App.declare({
+        name: "orders",
+        fs: memoryFileSystem({}),
+        env: memoryEnvironment({
+          APP_ENV: "test",
+          MAIL_DRIVER: "smtp",
+          MAIL_SMTP_HOST: "127.0.0.1",
+          MAIL_SMTP_PORT: String(smtpServer.port),
+          MAIL_SMTP_FROM: "Orders <noreply@orders.example>",
+          MAIL_SMTP_TLS: "none",
+        }),
+        clock,
+        logger: memoryLogger(clock),
+      });
+      app.module(outboxMigrationModule);
+      const decl = app.module(mailModule({ types: [invoiceSent] }));
+      const cfg = await app.configure();
+      assert.ok(cfg.ok);
+      const mailsRes = decl.build(cfg.value.boot, iso.db);
+      assert.ok(mailsRes.ok, JSON.stringify(mailsRes));
+      const mails = mailsRes.value;
+      const cx = createContext({ client: ClientId.of("acme"), correlation: CorrelationId.of("corr-1") });
+      const msg = createMail(invoiceSent, { to: [addr("ada@example.com")], subject: "S", text: "T" });
+      assert.ok(msg.ok);
+
+      const names: string[] = [];
+      const span = {
+        isRecording: () => true,
+        startChild: (_kind: string, name: string) => {
+          names.push(name);
+          return span;
+        },
+        startLinkedRoot: () => span,
+        setAttributes: () => {},
+        recordEvent: () => {},
+        rename: () => {},
+        markFailed: () => {},
+        trustCaller: () => {},
+        carrier: (use: string) => ({ traceparent: "tp", tracestate: `fw=${use}` }),
+        end: () => {},
+      } as unknown as ActiveSpan;
+      const sent = await withActiveSpan(span, () => mails.sendAlone(cx, msg.value));
+      assert.ok(sent.ok, JSON.stringify(sent));
+      assert.equal(names[0], "mail send");
+      const row = async () => {
+        const res = await iso.db.query(
+          "SELECT status, retry_count, error_message, headers::text AS headers FROM outbox_messages WHERE type = 'MAIL'",
+        );
+        assert.ok(res.ok);
+        return res.value.rows[0]!;
+      };
+      assert.deepEqual(JSON.parse(String((await row())["headers"])), { traceparent: "tp", tracestate: "fw=row" });
+
+      // A worker claimed the row and died: nothing is sent before the lease ends, and then it is.
+      await iso.db.execute("UPDATE outbox_messages SET status = 9 WHERE type = 'MAIL'");
+      clock.advanceMs(60_000);
+      const early = await processPendingMailBatch(iso.db, mails, { clock });
+      assert.deepEqual(early, { ok: true, value: 0 });
+      clock.advanceMs(5 * 60_000);
+      const late = await processPendingMailBatch(iso.db, mails, { clock });
+      assert.deepEqual(late, { ok: true, value: 1 });
+      const done = await row();
+      assert.equal(Number(done["status"]), 1);
+      assert.equal(Number(done["retry_count"]), 1);
+      assert.ok(smtpServer.captured.commands.includes("MAIL FROM:<noreply@orders.example>"));
+      assert.ok(smtpServer.captured.data.startsWith("From: Orders <noreply@orders.example>\r\n"));
     } finally {
       await smtpServer.close();
       await iso.drop();

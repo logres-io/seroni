@@ -8,13 +8,20 @@ import {
   formatRfc3339,
   formatUtcMicros,
   ok,
+  type Clock,
   type Context,
   type Instant,
   type PreciseInstant,
   type Result,
 } from "@seroni/core";
 import type { DbError, Tx } from "@seroni/db";
-import { andStep, type DomainEvent, type Plan } from "@seroni/usecase";
+import {
+  OUTBOX_INSERT_WITH_HEADERS_SQL,
+  andStep,
+  outboxTraceHeaders,
+  type DomainEvent,
+  type Plan,
+} from "@seroni/usecase";
 import {
   invalidQuantityError,
   invalidReferenceError,
@@ -34,7 +41,7 @@ export const MAX_QUANTITY = 1_000_000_000_000;
 /** Longest accepted reference string in Unicode code points (`200`). */
 export const MAX_REFERENCE_LENGTH = 200;
 
-/** Longest accepted correlation id in characters (`100`). */
+/** Longest accepted correlation id, in bytes of UTF-8 (`100`). */
 export const MAX_CORRELATION_LENGTH = 100;
 
 /** Longest accepted usage row id / idempotency key (`64`). */
@@ -52,11 +59,6 @@ export interface RecordOptions {
    * covered by an application's erasure.
    */
   readonly reference?: string;
-  /**
-   * Optional trace headers (`traceparent`, `tracestate`) written to `outbox_messages.headers`
-   * (never in the payload).
-   */
-  readonly headers?: Readonly<Record<string, string>>;
 }
 
 /** Input fields for {@link formatUsagePayload}. */
@@ -108,8 +110,11 @@ export function validateReference(
   return ok(reference);
 }
 
+/** The other languages write `\\u001F`; an escaped backslash followed by a `u` is text and stays. */
 function uppercaseUnicodeEscapes(json: string): string {
-  return json.replace(/\\u[0-9a-f]{4}/g, (match) => `\\u${match.slice(2).toUpperCase()}`);
+  return json.replace(/\\(?:u([0-9a-f]{4})|.)/g, (match, hex?: string) =>
+    hex === undefined ? match : `\\u${hex.toUpperCase()}`,
+  );
 }
 
 /**
@@ -151,8 +156,6 @@ const USAGE_STEP_SYM: unique symbol = Symbol("seroni.metering.UsageStep");
  * - Attach to a `@seroni/usecase` {@link Plan} with {@link andRecordUsage}: the runner writes the
  *   row in the attempt's transaction and counts it once after the commit, never for an attempt
  *   that rolled back.
- * - Or write directly inside an active transaction via `step.write(tx)` and call
- *   `step.afterCommit()` once that transaction has committed.
  */
 export interface UsageStep {
   readonly [USAGE_STEP_SYM]: true;
@@ -172,8 +175,6 @@ export interface UsageStep {
   readonly correlationId: string;
   /** Optional entity reference (never personal data). */
   readonly reference?: string;
-  /** Optional trace headers stored in `outbox_messages.headers` (never in `payload`). */
-  readonly headers?: Readonly<Record<string, string>>;
   /** Exact wire JSON payload matching `conformance/outbox/outbox-usage.json`. */
   readonly payload: string;
   /** Active metering driver that produced this step. */
@@ -182,10 +183,7 @@ export interface UsageStep {
   readonly _context: Context;
   /** Writes the `USAGE` row into `outbox_messages` inside `tx`. */
   write(tx: Tx): Promise<Result<void, DbError>>;
-  /**
-   * Records post-commit accounting (`fw_usage_recorded_total{meter}`, and INFO log when using
-   * the `log` driver without a database). Idempotent: safe to call multiple times, executes once.
-   */
+  /** Counts the row (`fw_usage_recorded_total{meter}`), once, after the commit. */
   afterCommit(): void;
 }
 
@@ -196,23 +194,10 @@ export interface CreateUsageStepParams {
   readonly occurredAt: Instant;
   readonly ctx: Context;
   readonly reference?: string;
-  readonly headers?: Readonly<Record<string, string>>;
   readonly driver: MeteringDriver;
-  readonly writeToOutbox: boolean;
+  readonly clock: Clock;
   readonly onCommit: () => void;
 }
-
-/**
- * Inserts one `USAGE` row into `outbox_messages`. Uses `$10::text::jsonb` so JSON string
- * parameters are parsed as a JSONB object (never double-encoded as a JSONB string scalar by
- * `Bun.SQL` or `postgres.js`).
- */
-const USAGE_OUTBOX_INSERT_SQL =
-  "INSERT INTO outbox_messages (\n" +
-  "  id, type, message_group, payload, status, created_at, updated_at,\n" +
-  "  client_id, payload_size, headers\n" +
-  ")\n" +
-  "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::text::jsonb)";
 
 export function createUsageStep(params: CreateUsageStepParams): UsageStep {
   const clientCode = params.ctx.client;
@@ -227,11 +212,6 @@ export function createUsageStep(params: CreateUsageStepParams): UsageStep {
     ...(params.reference !== undefined ? { reference: params.reference } : {}),
   });
 
-  const headersJson =
-    params.headers !== undefined && Object.keys(params.headers).length > 0
-      ? JSON.stringify(params.headers)
-      : null;
-
   let committed = false;
 
   return Object.freeze({
@@ -244,17 +224,14 @@ export function createUsageStep(params: CreateUsageStepParams): UsageStep {
     clientCode,
     correlationId,
     ...(params.reference !== undefined ? { reference: params.reference } : {}),
-    ...(params.headers !== undefined ? { headers: params.headers } : {}),
     payload,
     driver: params.driver,
     _context: params.ctx,
     async write(tx: Tx): Promise<Result<void, DbError>> {
-      if (!params.writeToOutbox) {
-        return ok(undefined);
-      }
-      const ts = formatUtcMicros(params.occurredAt);
+      const now = params.clock.now();
+      const ts = formatUtcMicros(now);
       const payloadSize = Buffer.byteLength(payload, "utf8");
-      const res = await tx.execute(USAGE_OUTBOX_INSERT_SQL, [
+      const res = await tx.execute(OUTBOX_INSERT_WITH_HEADERS_SQL, [
         params.id,
         OUTBOX_TYPE_USAGE,
         null,
@@ -264,7 +241,7 @@ export function createUsageStep(params: CreateUsageStepParams): UsageStep {
         ts,
         clientCode,
         payloadSize,
-        headersJson,
+        outboxTraceHeaders(now),
       ]);
       if (!res.ok) return res;
       return ok(undefined);
@@ -294,6 +271,7 @@ export function andRecordUsage<E extends DomainEvent>(
   for (const step of steps) {
     current = andStep(current, {
       client: step._context.client,
+      stage: "outbox",
       write: (tx) => step.write(tx),
       afterCommit: () => step.afterCommit(),
     });

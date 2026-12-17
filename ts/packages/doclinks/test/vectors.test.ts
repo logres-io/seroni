@@ -189,6 +189,8 @@ describe("migration, table declaration, and static helpers", () => {
     assert.ok(checkBaseUrl("https://app.example.test?", true));
     assert.ok(checkBaseUrl("https://app.example.test#", true));
     assert.ok(checkBaseUrl("/relative/path", true));
+    assert.ok(checkBaseUrl("https:app.example.test", true));
+    assert.ok(checkBaseUrl("https:///app.example.test", true));
 
     assert.equal(linkBase("https://app.example.test/", "/d"), "https://app.example.test/d");
     assert.equal(linkBase("https://app.example.test", "/d"), "https://app.example.test/d");
@@ -259,6 +261,10 @@ describe("migration, table declaration, and static helpers", () => {
       _tracer: undefined,
       _clock: clock,
     };
+
+    const bare = await dlDeclared.build(cfg.value.boot, {} as never);
+    assert.ok(!bare.ok);
+    assert.equal(bare.error.problems.length, 4);
 
     const linksRes = await dlDeclared.build(cfg.value.boot, {
       db: fakeDb,

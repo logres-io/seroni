@@ -39,6 +39,7 @@ import {
   type FlagValue,
 } from "./flag.ts";
 import {
+  decodeRules,
   flagNotFoundError,
   flagUnavailableError,
   flagValidationError,
@@ -225,11 +226,9 @@ function decodeFlagRow(row: SqlRow): Result<ManagedFlag, ServiceError> {
 
   let rules: Rule[] = [];
   if (row["rules"] !== null && row["rules"] !== undefined) {
-    const rulesRes = parseJsonText<Rule[]>(row["rules"], `rules for '${key}'`);
+    const rulesRes = parseJsonText<unknown>(row["rules"], `rules for '${key}'`);
     if (!rulesRes.ok) return rulesRes;
-    if (Array.isArray(rulesRes.value)) {
-      rules = rulesRes.value;
-    }
+    rules = decodeRules(rulesRes.value);
   }
 
   const reviewAfterRaw = row["review_after"];
@@ -277,11 +276,9 @@ function decodeOverrideRow(row: SqlRow): Result<ClientOverride, ServiceError> {
 
   let subRules: Rule[] = [];
   if (row["sub_rules"] !== null && row["sub_rules"] !== undefined) {
-    const subRes = parseJsonText<Rule[]>(row["sub_rules"], "override sub_rules");
+    const subRes = parseJsonText<unknown>(row["sub_rules"], "override sub_rules");
     if (!subRes.ok) return subRes;
-    if (Array.isArray(subRes.value)) {
-      subRules = subRes.value;
-    }
+    subRules = decodeRules(subRes.value);
   }
 
   return ok({

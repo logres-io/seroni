@@ -1,10 +1,13 @@
 import {
   Setting,
+  childSpan,
   err,
   formatUtcMicros,
+  instantFromMillis,
   ok,
   parseRfc3339,
   startupError,
+  systemClock,
   type ApplicationCode,
   type Boot,
   type Clock,
@@ -12,6 +15,7 @@ import {
   type CounterFamily,
   type Declarations,
   type Ids,
+  type Instant,
   type Logger,
   type Module,
   type Result,
@@ -22,8 +26,9 @@ import {
 } from "@seroni/core";
 import { withTransaction, type Db, type DbError, type Tx } from "@seroni/db";
 import {
-  OUTBOX_INSERT_SQL,
+  OUTBOX_INSERT_WITH_HEADERS_SQL,
   andStep,
+  outboxTraceHeaders,
   type DomainEvent,
   type Plan,
 } from "@seroni/usecase";
@@ -39,6 +44,7 @@ import {
   type Mail,
   type MailType,
 } from "./message.ts";
+import { envelopeAddress } from "./mime.ts";
 import {
   SmtpTlsMode,
   containsCrlf,
@@ -333,12 +339,7 @@ function buildMails(
     }
 
     const from = (boot.read(handles.smtpFrom) ?? "").trim();
-    if (
-      from.length === 0 ||
-      !from.includes("@") ||
-      /\s/.test(from) ||
-      containsCrlf(from)
-    ) {
+    if (from.length === 0 || containsCrlf(from) || envelopeAddress(from) === undefined) {
       problems.push({
         module: MAIL_MODULE_ID,
         key: "mail.smtp.from",
@@ -355,8 +356,8 @@ function buildMails(
       });
     }
 
-    const rawUser = boot.read(handles.smtpUsername);
-    const username = rawUser !== undefined && rawUser.length > 0 ? rawUser : undefined;
+    const rawUser = (boot.read(handles.smtpUsername) ?? "").trim();
+    const username = rawUser.length > 0 ? rawUser : undefined;
     const password = boot.read(handles.smtpPassword);
 
     smtpCfg = {
@@ -537,9 +538,10 @@ async function insertMailOutboxRow(
   ctx: Context,
   item: MailOutboxItem,
 ): Promise<Result<void, DbError>> {
-  const ts = formatUtcMicros(clock.now());
+  const now = clock.now();
+  const ts = formatUtcMicros(now);
   const payloadSize = Buffer.byteLength(item.payload, "utf8");
-  const res = await tx.execute(OUTBOX_INSERT_SQL, [
+  const res = await tx.execute(OUTBOX_INSERT_WITH_HEADERS_SQL, [
     item.id,
     item.type,
     null,
@@ -549,7 +551,7 @@ async function insertMailOutboxRow(
     ts,
     ctx.client,
     payloadSize,
-    null,
+    outboxTraceHeaders(now),
   ]);
   if (!res.ok) return res;
   return ok(undefined);
@@ -567,6 +569,7 @@ export function andMail<E extends DomainEvent>(
 ): Plan<E> {
   return andStep(plan, {
     client: ctx.client,
+    stage: "outbox",
     async write(tx) {
       const res = await step.write(tx);
       if (res.ok) return res;
@@ -704,7 +707,23 @@ export class Mails {
   async send(tx: Tx, ctx: Context, mail: Mail): Promise<Result<void, MailError>> {
     const check = this.#checkDeclared(mail);
     if (!check.ok) return check;
+    return this.#inSpan(mail, () => this.#send(tx, ctx, mail));
+  }
 
+  /** The span the row's `headers` name, as Go's `mail send`. */
+  #inSpan(
+    mail: Mail,
+    fn: () => Promise<Result<void, MailError>>,
+  ): Promise<Result<void, MailError>> {
+    const attrs = { "fw.mail.type": mail.mailType.code, "fw.mail.driver": this.#driver };
+    return childSpan("INTERNAL", "mail send", attrs, async (span) => {
+      const res = await fn();
+      if (!res.ok) span?.markFailed("the mail was not written");
+      return res;
+    });
+  }
+
+  async #send(tx: Tx, ctx: Context, mail: Mail): Promise<Result<void, MailError>> {
     const id = this.#ids.generate();
     const report = buildReportData(this.#driver, ctx, id, mail);
     if (this.#driver === MailDriver.PLATFORM || this.#driver === MailDriver.SMTP) {
@@ -729,7 +748,10 @@ export class Mails {
   async sendAlone(ctx: Context, mail: Mail): Promise<Result<void, MailError>> {
     const check = this.#checkDeclared(mail);
     if (!check.ok) return check;
+    return this.#inSpan(mail, () => this.#sendAlone(ctx, mail));
+  }
 
+  async #sendAlone(ctx: Context, mail: Mail): Promise<Result<void, MailError>> {
     const id = this.#ids.generate();
     const report = buildReportData(this.#driver, ctx, id, mail);
     if (this.#driver === MailDriver.PLATFORM || this.#driver === MailDriver.SMTP) {
@@ -803,9 +825,9 @@ WITH candidate AS (
       FROM outbox_messages
      WHERE status = 0
        AND type = 'MAIL'
-       AND (retry_count = 0 OR updated_at <= $1::timestamptz)
+       AND updated_at <= $1::timestamptz
      ORDER BY created_at, id
-     LIMIT $2
+     LIMIT 1
      FOR UPDATE SKIP LOCKED
 )
 UPDATE outbox_messages m
@@ -815,21 +837,35 @@ UPDATE outbox_messages m
  RETURNING m.id, m.payload, m.retry_count
 `;
 
+// The statuses, messages and bounds of go/outbox/worker.go. A row is finished only by the claim that holds it.
+const RECOVER_MAIL_SQL = `
+UPDATE outbox_messages
+   SET status = CASE WHEN retry_count + 1 >= $3::int THEN 2 ELSE 0 END,
+       retry_count = LEAST(retry_count + 1, 32767),
+       updated_at = $1::timestamptz,
+       error_message = CASE WHEN retry_count + 1 >= $3::int THEN 'lease expired (max retries exceeded)' ELSE 'lease expired' END
+ WHERE status = 9 AND type = 'MAIL' AND updated_at < $2::timestamptz
+`;
+const HELD = "WHERE id = $1 AND status = 9 AND updated_at = $3::timestamptz";
+const MAIL_HANDLED_SQL = `UPDATE outbox_messages SET status = 1, updated_at = $2::timestamptz, error_message = NULL ${HELD}`;
+const MAIL_RETRY_SQL = `UPDATE outbox_messages SET status = 0, retry_count = retry_count + 1, updated_at = $2::timestamptz, error_message = $4 ${HELD}`;
+const MAIL_DEAD_LETTER_SQL = `UPDATE outbox_messages SET status = 2, updated_at = $2::timestamptz, error_message = $4 ${HELD}`;
+
 export interface ProcessMailBatchOptions {
   readonly batchSize?: number;
   readonly baseBackoffMs?: number;
   readonly maxBackoffMs?: number;
   readonly maxRetries?: number;
+  /** How long a claimed row may stay unfinished before it is tried again (default 5 minutes). */
+  readonly leaseMs?: number;
   readonly clock?: Clock;
 }
 
 /**
- * Claims and delivers up to `batchSize` pending `MAIL` rows from `outbox_messages` via SMTP
- * (`docs/contracts/standalone.md` §§2 & 4). Returns the number of rows processed.
- *
- * - Expired messages (`expiresAt <= now`) are marked dead-letter (`status = 2, error_message = 'EXPIRED'`).
- * - Successful SMTP deliveries are marked handled (`status = 1`).
- * - Failed deliveries retry with exponential backoff up to `maxRetries`, then dead-letter (`status = 2`).
+ * Delivers up to `batchSize` pending `MAIL` rows of `outbox_messages` over SMTP, one claim at a time
+ * (`docs/contracts/standalone.md` sections 2 and 4), and returns how many it took. A failed delivery is
+ * retried with exponential backoff up to `maxRetries`, then dead-lettered (`status = 2`), as is a message
+ * past its `expiresAt` (`EXPIRED`).
  */
 export async function processPendingMailBatch(
   db: Db,
@@ -852,67 +888,68 @@ export async function processPendingMailBatch(
     );
   }
 
+  const clock = opts?.clock ?? systemClock();
   const batchSize = opts?.batchSize ?? 16;
   const baseBackoffMs = opts?.baseBackoffMs ?? 5_000;
   const maxBackoffMs = opts?.maxBackoffMs ?? 5 * 60 * 1000;
   const maxRetries = opts?.maxRetries ?? 10;
-  const nowMs = opts?.clock ? opts.clock.now() : Date.now();
-  const nowStr = formatUtcMicros(nowMs as never);
+  const leaseMs = opts?.leaseMs ?? 5 * 60 * 1000;
 
-  const claimed = await db.query(CLAIM_MAIL_SQL, [nowStr, batchSize]);
-  if (!claimed.ok) return claimed;
+  const start = clock.now();
+  const recovered = await db.execute(RECOVER_MAIL_SQL, [
+    formatUtcMicros(start),
+    formatUtcMicros(instantFromMillis(start - leaseMs)),
+    maxRetries,
+  ]);
+  if (!recovered.ok) return recovered;
 
-  const rows = claimed.value.rows;
-  for (const row of rows) {
+  let taken = 0;
+  while (taken < batchSize) {
+    const now = clock.now();
+    const claimedAt = formatUtcMicros(now);
+    const claimed = await db.query(CLAIM_MAIL_SQL, [claimedAt]);
+    if (!claimed.ok) return claimed;
+    const row = claimed.value.rows[0];
+    if (row === undefined) break;
+    taken++;
     const id = String(row["id"]);
     const payload = String(row["payload"]);
     const retryCount = Number(row["retry_count"] ?? 0);
 
-    let expired = false;
-    try {
-      const parsed = JSON.parse(payload) as Record<string, unknown>;
-      if (typeof parsed["expiresAt"] === "string") {
-        const exp = parseRfc3339(parsed["expiresAt"]);
-        if (exp.ok && exp.value <= nowMs) {
-          expired = true;
-        }
-      }
-    } catch {
-      // malformed JSON will be handled below
-    }
-
-    if (expired) {
-      await db.execute(
-        "UPDATE outbox_messages SET status = 2, updated_at = $1::timestamptz, error_message = 'EXPIRED' WHERE id = $2",
-        [nowStr, id],
-      );
-      continue;
-    }
-
-    const res = await mails.deliverOutboxItem(payload);
+    const res = isExpired(payload, now) ? err("EXPIRED") : await mails.deliverOutboxItem(payload);
+    const doneAt = clock.now();
+    let finished: Result<unknown, DbError>;
     if (res.ok) {
-      await db.execute(
-        "UPDATE outbox_messages SET status = 1, updated_at = $1::timestamptz, error_message = NULL WHERE id = $2",
-        [nowStr, id],
-      );
+      finished = await db.execute(MAIL_HANDLED_SQL, [id, formatUtcMicros(doneAt), claimedAt]);
+    } else if (res.error === "EXPIRED" || retryCount + 1 >= maxRetries) {
+      finished = await db.execute(MAIL_DEAD_LETTER_SQL, [
+        id,
+        formatUtcMicros(doneAt),
+        claimedAt,
+        res.error.slice(0, 1000),
+      ]);
     } else {
-      const nextRetry = retryCount + 1;
-      const errMsg = res.error.slice(0, 1000);
-      if (nextRetry >= maxRetries) {
-        await db.execute(
-          "UPDATE outbox_messages SET status = 2, updated_at = $1::timestamptz, error_message = $2 WHERE id = $3",
-          [nowStr, errMsg, id],
-        );
-      } else {
-        const delayMs = Math.min(baseBackoffMs * Math.pow(2, Math.min(retryCount, 20)), maxBackoffMs);
-        const nextAt = formatUtcMicros((nowMs + Math.max(1, Math.trunc(delayMs))) as never);
-        await db.execute(
-          "UPDATE outbox_messages SET status = 0, retry_count = $1, updated_at = $2::timestamptz, error_message = $3 WHERE id = $4",
-          [nextRetry, nextAt, errMsg, id],
-        );
-      }
+      const delayMs = Math.min(baseBackoffMs * 2 ** Math.min(retryCount, 20), maxBackoffMs);
+      const nextAt = instantFromMillis(doneAt + Math.max(1, Math.trunc(delayMs)));
+      finished = await db.execute(MAIL_RETRY_SQL, [
+        id,
+        formatUtcMicros(nextAt),
+        claimedAt,
+        res.error.slice(0, 1000),
+      ]);
     }
+    if (!finished.ok) return finished;
   }
+  return ok(taken);
+}
 
-  return ok(rows.length);
+function isExpired(payload: string, now: Instant): boolean {
+  try {
+    const parsed = JSON.parse(payload) as Record<string, unknown>;
+    if (typeof parsed["expiresAt"] !== "string") return false;
+    const exp = parseRfc3339(parsed["expiresAt"]);
+    return exp.ok && exp.value <= now;
+  } catch {
+    return false; // deliverOutboxItem refuses a payload that cannot be read
+  }
 }

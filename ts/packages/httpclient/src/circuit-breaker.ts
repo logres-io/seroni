@@ -118,8 +118,17 @@ export function classifyFailureKindOutcome(kind: string): CircuitOutcome {
   }
 }
 
+export interface CircuitChangeInfo {
+  readonly openDurationMs?: number;
+  /** The window at the moment a closed circuit opened; 0 when a probe reopened it. */
+  readonly windowAttempts?: number;
+  readonly windowFailures?: number;
+  /** True when {@link CircuitBreaker.reset} closed it. */
+  readonly reset?: boolean;
+}
+
 export interface CircuitBreakerObserver {
-  onStateChange?(from: CircuitState, to: CircuitState, info?: { readonly openDurationMs?: number }): void;
+  onStateChange?(from: CircuitState, to: CircuitState, info?: CircuitChangeInfo): void;
   onRejected?(): void;
 }
 
@@ -169,7 +178,7 @@ export class CircuitBreaker {
     this.#halfOpenSuccesses = 0;
     this.#window = [];
     if (prev !== "CLOSED") {
-      this.#observer?.onStateChange?.(prev, "CLOSED");
+      this.#observer?.onStateChange?.(prev, "CLOSED", { reset: true });
     }
   }
 
@@ -231,7 +240,7 @@ export class CircuitBreaker {
           count >= this.policy.minimumAttempts &&
           failures * 100 >= this.policy.failureRateThreshold * count
         ) {
-          this.#open(now);
+          this.#open(now, count, failures);
         }
       }
       return;
@@ -250,7 +259,7 @@ export class CircuitBreaker {
     }
   }
 
-  #open(nowMs: number): void {
+  #open(nowMs: number, windowAttempts = 0, windowFailures = 0): void {
     const prev = this.#state;
     this.#opens++;
     const mult = Math.pow(2, Math.min(this.#opens - 1, 30));
@@ -261,7 +270,7 @@ export class CircuitBreaker {
     this.#probesInFlight = 0;
     this.#halfOpenSuccesses = 0;
     this.#window = [];
-    this.#observer?.onStateChange?.(prev, "OPEN", { openDurationMs: dur });
+    this.#observer?.onStateChange?.(prev, "OPEN", { openDurationMs: dur, windowAttempts, windowFailures });
   }
 
   #close(): void {

@@ -584,6 +584,57 @@ describe("@seroni/partitions PostgreSQL 18 integration", () => {
     }
   });
 
+  it("archives a partition larger than one fetch, each row once and in one object", async () => {
+    const iso = await createIsolatedDatabase(pgHandle.baseUrl, createSqlClient);
+    try {
+      assert.equal((await runMigrations(iso.db, [PARTITIONS_MIGRATION_SET])).ok, true);
+      const ddl = await iso.client.execSimple(
+        "CREATE TABLE readings (id int NOT NULL, at timestamptz NOT NULL, PRIMARY KEY (id, at)) PARTITION BY RANGE (at);",
+      );
+      assert.equal(ddl.ok, true);
+      const clock = FakeClock.atIso("2026-10-15T00:00:00Z");
+      const store = new MemoryArchiveStore();
+      const metrics = new MemoryMetrics();
+      const built = await buildPartitions({
+        databases: iso.db,
+        clock,
+        metrics,
+        objectStores: new Map([["cold", store]]),
+        tables: [
+          {
+            name: "readings",
+            by: byColumn("at"),
+            interval: Interval.MONTH,
+            ahead: 1,
+            retention: archiveThenDropAfter(31 * DAY_MS, "cold"),
+          },
+        ],
+      });
+      assert.ok(built.ok);
+      const ins = await iso.db.execute(
+        "INSERT INTO readings SELECT g, '2026-10-02T00:00:00Z' FROM generate_series(1, 1000) g",
+      );
+      assert.equal(ins.ok, true);
+      clock.setWallIso("2026-12-05T00:00:00Z");
+      const passed = await built.value.pass();
+      assert.ok(passed.ok, passed.ok ? "" : passed.error.message);
+      assert.deepEqual(store.keys(), ["partitions/public.readings/readings_p20261001.ndjson.gz"]);
+      const text = gunzipSync(store.getRaw(store.keys()[0]!)!.content).toString("utf8");
+      const got = text.trimEnd().split("\n").map((l) => (JSON.parse(l) as { id: number }).id);
+      assert.deepEqual(got.sort((a, b) => a - b), Array.from({ length: 1000 }, (_, i) => i + 1));
+      const listed = await built.value.archives("readings");
+      assert.ok(listed.ok);
+      assert.equal(listed.value[0]!.rows, 1000);
+
+      // Series carry the qualified name only
+      for (const f of metrics.snapshot().families) {
+        for (const series of f.series) assert.equal(series.labels["table"], "public.readings", f.name);
+      }
+    } finally {
+      await iso.drop();
+    }
+  });
+
   it("supports ensure/ensureAs with alreadyDue, refusals, stray detection, manual runPass, V0002 fallback, and lock-gated background loop", async () => {
     const iso = await createIsolatedDatabase(pgHandle.baseUrl, createSqlClient);
     const isoSecondary = await createIsolatedDatabase(pgHandle.baseUrl, createSqlClient);
@@ -660,6 +711,7 @@ describe("@seroni/partitions PostgreSQL 18 integration", () => {
       const opCtx = createContext({
         client: ClientId.PLATFORM,
         correlation: CorrelationId.of("corr-123"),
+        tier: "ANCHOR",
         principal: {
           id: PrincipalId.of("prn_OP1"),
           kind: "user",
@@ -769,6 +821,8 @@ describe("@seroni/partitions PostgreSQL 18 integration", () => {
             r.level === "info" &&
             r.msg === "partitions: manual pass" &&
             r.fields["principal"] === "prn_OP1" &&
+            r.fields["principal_kind"] === "USER" &&
+            r.fields["tier"] === "ANCHOR" &&
             r.fields["outcome"] === "ok",
         ),
       );

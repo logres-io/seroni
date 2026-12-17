@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import {
   ClientId,
+  err,
+  ok,
   Secret,
   type LogEntry,
   type Logger,
@@ -143,6 +145,7 @@ describe("@seroni/secrets — file driver", () => {
       writeFileSync(path.join(root, "acme", "api-key"), "my-secret\r\n", { mode: 0o600 });
       writeFileSync(path.join(root, "acme", "empty"), "\n", { mode: 0o600 });
       writeFileSync(path.join(root, "acme", "too-big"), "x".repeat(200), { mode: 0o600 });
+      writeFileSync(path.join(root, "acme", "with-bom"), "\ufeffp4ss", { mode: 0o600 });
       writeFileSync(path.join(root, "acme", "bad-utf8"), Buffer.from([0xff, 0xfe, 0x80]), { mode: 0o600 });
       writeFileSync(path.join(root, "acme", "world-read"), "public-ish", { mode: 0o644 });
       chmodSync(path.join(root, "acme", "world-read"), 0o644);
@@ -322,6 +325,77 @@ describe("@seroni/secrets — cache, memory store, and SecretResolver", () => {
     assert.equal(reads, readsBefore);
     await resolver.require(c1, "k2"); // miss
     assert.equal(reads, readsBefore + 1);
+  });
+
+  function scripted() {
+    const state = {
+      calls: 0,
+      value: "v1",
+      fail: false,
+      during: undefined as undefined | (() => void | Promise<void>),
+    };
+    const store: SecretStore = {
+      name: "scripted",
+      canonical: (c) => (c === "acme" ? ClientId.of("clt_0ACME") : c),
+      async find() {
+        state.calls++;
+        const answer = state.value;
+        const failing = state.fail;
+        await state.during?.();
+        return failing
+          ? err({ kind: "io", store: "scripted", message: "secret store 'scripted' could not be read" })
+          : ok({ kind: "found", value: Secret.of(answer) });
+      },
+    };
+    return { state, store };
+  }
+  const acme = ClientId.of("acme");
+  const stored = ClientId.of("clt_0ACME");
+  const revealed = (r: Awaited<ReturnType<SecretStore["find"]>>): string =>
+    r.ok && r.value.kind === "found" ? r.value.value.reveal() : "none";
+
+  it("serves the last value while the store fails, only within the window", async () => {
+    const { state, store } = scripted();
+    const clock = new FakeClock();
+    const { logger, entries } = captureLogger();
+    const cached = cachedSecretStore(store, { ttlMs: 60_000, staleIfErrorMs: 300_000, clock, logger });
+    assert.equal(revealed(await cached.find(acme, "k")), "v1");
+    state.fail = true;
+    clock.advanceMs(120_000);
+    assert.equal(revealed(await cached.find(acme, "k")), "v1");
+    assert.equal(state.calls, 2);
+    assert.equal(entries.filter((e) => e.level === "warn").length, 1);
+    assert.equal(JSON.stringify(entries).includes("v1"), false);
+    state.during = () => clock.advanceMs(300_000);
+    assert.equal((await cached.find(acme, "k")).ok, false);
+  });
+
+  it("makes one call for concurrent misses, and keeps an answer older than an evict out", async () => {
+    const { state, store } = scripted();
+    const cached = cachedSecretStore(store, { clock: new FakeClock() });
+    let open = (): void => {};
+    const gate = new Promise<void>((resolve) => (open = resolve));
+    state.during = () => gate;
+    const waiting = [cached.find(acme, "k"), cached.find(stored, "k"), cached.find(acme, "k")];
+    cached.evict?.(acme, "k");
+    state.value = "v2";
+    open();
+    assert.deepEqual((await Promise.all(waiting)).map(revealed), ["v1", "v1", "v1"]);
+    assert.equal(state.calls, 1);
+    assert.equal(revealed(await cached.find(acme, "k")), "v2");
+    assert.equal(state.calls, 2);
+  });
+
+  it("shares one entry between an alias and the stored client id, evicted under either", async () => {
+    const { state, store } = scripted();
+    const cached = cachedSecretStore(store, { clock: new FakeClock() });
+    for (const c of [acme, stored]) assert.equal(revealed(await cached.find(c, "k")), "v1");
+    assert.equal(state.calls, 1);
+    for (const c of [acme, stored]) {
+      state.value = `rotated-${c}`;
+      cached.evict?.(c, "k");
+      for (const reader of [acme, stored]) assert.equal(revealed(await cached.find(reader, "k")), `rotated-${c}`);
+    }
   });
 
   it("refuses writes on read-only stores and empty values", async () => {

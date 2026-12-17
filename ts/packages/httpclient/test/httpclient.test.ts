@@ -1,3 +1,5 @@
+import { createServer, type IncomingMessage } from "node:http";
+import type { AddressInfo } from "node:net";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -26,6 +28,7 @@ import {
   err,
   type Clock,
 } from "@seroni/core";
+import { parseRetryAfterMs } from "../src/retry-after.ts";
 import { compileApp, route, json, text } from "@seroni/http";
 import { createServerAdapter } from "@seroni/runtime";
 import { readConformanceJson, FakeClock } from "@seroni/testing";
@@ -689,6 +692,163 @@ describe("@seroni/httpclient — ServiceClient real-socket & policy tests", () =
     if (!ccRes.ok) {
       assert.equal(ccRes.error.kind, "auth");
       assert.equal(ccRes.error.service, "cc-err");
+    }
+  });
+});
+
+interface RequestVectors {
+  userAgent: string;
+  targets: Array<{
+    name: string;
+    base: string;
+    path: string;
+    params: Record<string, string>;
+    query?: Array<[string, string]>;
+    target: string;
+  }>;
+  refusedPaths: Array<{ path: string; params?: Record<string, string> }>;
+  forms: Array<{ name: string; pairs: Array<[string, string]>; body: string }>;
+  grants: Array<{
+    name: string;
+    method: "post" | "basic";
+    clientId: string;
+    clientSecret: string;
+    scope?: string;
+    audience?: string;
+    body: string;
+    authorizationPair?: string;
+  }>;
+  idempotencyKeys: Array<{ key: string; accepted: boolean }>;
+  retryAfter: { now: string; cases: Array<{ value: string; ms: number | null }> };
+}
+
+describe("@seroni/httpclient — conformance/httpclient/requests.json", () => {
+  const v = readConformanceJson<RequestVectors>("httpclient/requests.json");
+
+  it("writes every request as Go does, over a real socket", async () => {
+    const got = { uri: "", body: "", agent: "", auth: undefined as string | undefined };
+    const read = async (req: IncomingMessage): Promise<string> => {
+      const parts: Buffer[] = [];
+      for await (const c of req) parts.push(c as Buffer);
+      return Buffer.concat(parts).toString("utf8");
+    };
+    const server = createServer((req, res) => {
+      void read(req).then((body) => {
+        if (req.url === "/token") {
+          got.body = body;
+          got.auth = req.headers.authorization;
+          res.end('{"access_token":"t"}');
+          return;
+        }
+        got.uri = req.url ?? "";
+        got.agent = req.headers["user-agent"] ?? "";
+        if (body !== "") got.body = body;
+        res.end();
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const client = (base: string, more: Partial<ConstructorParameters<typeof ServiceClient>[0]> = {}) =>
+      new ServiceClient({ name: "vectors", baseUrl: origin + base, ...more });
+    try {
+      for (const c of v.targets) {
+        const query: Record<string, string[]> = {};
+        for (const [k, item] of c.query ?? []) (query[k] ??= []).push(item);
+        const r = await client(c.base).get(c.path, { pathParams: c.params, query });
+        assert.ok(r.ok, c.name);
+        assert.deepEqual([got.uri, got.agent], [c.target, v.userAgent], c.name);
+      }
+      for (const c of v.forms) {
+        assert.ok((await client("").post("/form", { form: Object.fromEntries(c.pairs) })).ok, c.name);
+        assert.equal(got.body, c.body, c.name);
+      }
+      for (const c of v.grants) {
+        const r = await client("", {
+          auth: {
+            kind: "client-credentials",
+            options: {
+              tokenUrl: `${origin}/token`,
+              clientId: c.clientId,
+              clientSecret: () => c.clientSecret,
+              method: c.method === "basic" ? "BASIC" : "POST",
+              ...(c.scope !== undefined ? { scope: c.scope } : {}),
+              ...(c.audience !== undefined ? { audience: c.audience } : {}),
+            },
+          },
+        }).get("/x");
+        assert.ok(r.ok, c.name);
+        assert.equal(got.body, c.body, c.name);
+        const pair = c.authorizationPair;
+        assert.equal(got.auth, pair && `Basic ${Buffer.from(pair).toString("base64")}`, c.name);
+      }
+      for (const c of v.idempotencyKeys) {
+        const send = client("").post("/x", { idempotencyKey: c.key });
+        if (c.accepted) assert.ok((await send).ok);
+        else await assert.rejects(send, RangeError);
+      }
+    } finally {
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
+  it("refuses every refused path before sending", async () => {
+    let sent = 0;
+    const client = new ServiceClient({
+      name: "refusals",
+      baseUrl: "https://svc.example.com",
+      transport: {
+        async send() {
+          sent++;
+          return ok<TransportResponse>({ status: 200, headers: hmap(), body: new Uint8Array() });
+        },
+      },
+    });
+    for (const c of v.refusedPaths) {
+      await assert.rejects(client.get(c.path, { pathParams: c.params ?? {} }), RangeError, JSON.stringify(c));
+    }
+    assert.equal(sent, 0);
+  });
+
+  it("reads Retry-After as Go does", () => {
+    const now = Date.parse(v.retryAfter.now);
+    for (const c of v.retryAfter.cases) {
+      assert.equal(parseRetryAfterMs(c.value, now) ?? null, c.ms, c.value);
+    }
+  });
+
+  it("writes one header whatever the case of a default, and keeps a refused token's replacement", async () => {
+    const seen: Array<Readonly<Record<string, string>>> = [];
+    let tokens = 0;
+    const transport: HttpTransport = {
+      async send(req) {
+        if (req.url.endsWith("/token")) {
+          tokens++;
+          const body = new TextEncoder().encode(JSON.stringify({ access_token: `t${tokens}`, expires_in: 300 }));
+          return ok<TransportResponse>({ status: 200, headers: hmap(), body });
+        }
+        seen.push(req.headers);
+        const refused = req.headers["Authorization"] === "Bearer t1";
+        return ok<TransportResponse>({ status: refused ? 401 : 200, headers: hmap(), body: new Uint8Array() });
+      },
+    };
+    const client = new ServiceClient({
+      name: "headers",
+      baseUrl: "https://svc.example.com",
+      transport,
+      defaultHeaders: { authorization: "stale", "user-agent": "custom" },
+      auth: {
+        kind: "client-credentials",
+        options: { tokenUrl: "https://auth.example.com/token", clientId: "acme", clientSecret: () => "x" },
+      },
+    });
+    const both = await Promise.all([client.get("/a"), client.get("/b")]);
+    assert.deepEqual(both.map((r) => r.ok && r.value.status), [200, 200]);
+    assert.equal(tokens, 2);
+    for (const h of seen) {
+      const names = Object.keys(h).map((n) => n.toLowerCase());
+      assert.equal(new Set(names).size, names.length);
+      assert.equal(h["user-agent"], "custom");
     }
   });
 });

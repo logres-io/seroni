@@ -16,6 +16,7 @@ import {
   type Metrics,
 } from "@seroni/core";
 import { FakeClock, deterministicIds, readConformanceJson } from "@seroni/testing";
+import type { Db } from "@seroni/db";
 import {
   CODE_QUOTA_EXCEEDED,
   CODE_UNAVAILABLE,
@@ -186,6 +187,9 @@ describe("Meter declaration, validation, and platform sync definitions", () => {
   });
 });
 
+/** For tests that never reach the database the log driver is built with. */
+const untouchedDb = {} as Db;
+
 describe("Conformance vectors: conformance/outbox/outbox-usage.json", () => {
   interface UsageVectorFile {
     readonly cases: readonly {
@@ -294,7 +298,7 @@ describe("Conformance vectors: conformance/outbox/outbox-usage.json", () => {
       const cfg = await app.configure();
       assert.equal(cfg.ok, true);
       if (!cfg.ok) continue;
-      const built = buildMeters({ boot: cfg.value.boot, declared });
+      const built = buildMeters({ boot: cfg.value.boot, declared, db: untouchedDb });
       assert.equal(built.ok, true);
       if (!built.ok) continue;
       const meters = built.value;
@@ -317,6 +321,23 @@ describe("Conformance vectors: conformance/outbox/outbox-usage.json", () => {
         assert.equal(res.error.code, c.code, `error code mismatch for "${c.name}"`);
       }
     }
+  });
+});
+
+describe("USAGE payload escaping", () => {
+  it("writes control characters with upper-case hex and leaves a backslash the text holds alone", () => {
+    const reference = "C:\\u00ab\u001f";
+    const payload = formatUsagePayload({
+      id: "0ABCDEFGHJKMT",
+      meter: SHIPMENTS_DISPATCHED.code,
+      quantity: 1,
+      occurredAt: FakeClock.atIso("2026-12-04T10:15:30Z").now(),
+      clientCode: "acme",
+      correlationId: "c",
+      reference,
+    });
+    assert.equal((JSON.parse(payload) as { reference: string }).reference, reference);
+    assert.ok(payload.includes("\\u001F"), payload);
   });
 });
 
@@ -458,6 +479,7 @@ describe("Recording validation, idempotency, and log driver", () => {
     const built = buildMeters({
       boot: { ...boot, ids: detIds },
       declared,
+      db: untouchedDb,
     });
     assert.equal(built.ok, true);
     if (!built.ok) return;
@@ -552,14 +574,8 @@ describe("Recording validation, idempotency, and log driver", () => {
       1,
     );
 
-    const logRecs = logger.records.filter((r) => r.msg === "usage recorded (log driver)");
-    assert.equal(logRecs.length, 1);
-    assert.equal(logRecs[0]!.level, "info");
-    assert.equal(logRecs[0]!.fields["meter"], SHIPMENTS_DISPATCHED.code);
-    assert.equal(logRecs[0]!.fields["quantity"], 5);
-    assert.equal(logRecs[0]!.fields["client"], "acme");
-    assert.equal(logRecs[0]!.fields["id"], s1.value.id);
-    assert.equal(logRecs[0]!.fields["reference"], undefined);
+    // The log driver's INFO line is the metering-log loop's, for a committed row.
+    assert.equal(logger.records.length, 0);
   });
 });
 
@@ -830,7 +846,7 @@ describe("Advisory quota checks, caching, timeouts, and refusals", () => {
     assert.equal(cfg.ok, true);
     if (!cfg.ok) return;
 
-    const built = buildMeters({ boot: cfg.value.boot, declared });
+    const built = buildMeters({ boot: cfg.value.boot, declared, db: untouchedDb });
     assert.equal(built.ok, true);
     if (!built.ok) return;
 

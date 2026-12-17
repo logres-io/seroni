@@ -1,4 +1,12 @@
-import { err, ok, systemClock, type Clock, type Result } from "@seroni/core";
+import {
+  err,
+  noopLogger,
+  ok,
+  systemClock,
+  type Clock,
+  type Logger,
+  type Result,
+} from "@seroni/core";
 import type { RedisClient } from "@seroni/redis";
 import {
   gcraStep,
@@ -6,6 +14,7 @@ import {
   type RateLimitDecision,
   type RateLimitPolicy,
 } from "./gcra.ts";
+import { warnThrottle } from "./throttle.ts";
 
 export type RateLimitStoreError = {
   readonly kind: "store-error";
@@ -58,6 +67,7 @@ export const LUA_GCRA_SCRIPT =
 export interface MemoryRateLimiterOptions {
   readonly maxKeys?: number;
   readonly clock?: Clock;
+  readonly logger?: Logger;
 }
 
 export class MemoryRateLimiter implements RateLimiter {
@@ -70,12 +80,22 @@ export class MemoryRateLimiter implements RateLimiter {
   readonly #buckets = new Map<string, bigint>();
   #overflowTat: bigint | undefined;
   #lastPurgeAt: bigint | undefined;
+  readonly #logger: Logger;
+  readonly #fullWarnDue: () => boolean;
 
-  private constructor(name: string, policy: RateLimitPolicy, maxKeys: number, clock: Clock) {
+  private constructor(
+    name: string,
+    policy: RateLimitPolicy,
+    maxKeys: number,
+    clock: Clock,
+    logger: Logger,
+  ) {
     this.name = name;
     this.policy = policy;
     this.#maxKeys = maxKeys;
     this.#clock = clock;
+    this.#logger = logger;
+    this.#fullWarnDue = warnThrottle(clock);
   }
 
   static create(
@@ -90,7 +110,13 @@ export class MemoryRateLimiter implements RateLimiter {
     if (!Number.isInteger(maxKeys) || maxKeys < 1 || maxKeys > MAX_ALLOWED_KEYS) {
       throw new RangeError(`maxKeys must be between 1 and ${MAX_ALLOWED_KEYS}`);
     }
-    return new MemoryRateLimiter(name, policy, maxKeys, opts?.clock ?? systemClock());
+    return new MemoryRateLimiter(
+      name,
+      policy,
+      maxKeys,
+      opts?.clock ?? systemClock(),
+      opts?.logger ?? noopLogger(),
+    );
   }
 
   /** Synchronous acquire helper useful for deterministic conformance tests. */
@@ -118,6 +144,12 @@ export class MemoryRateLimiter implements RateLimiter {
     }
 
     if (this.#buckets.size >= this.#maxKeys) {
+      if (this.#fullWarnDue()) {
+        this.#logger.warn("rate limiter is full; new callers share one overflow bucket", {
+          limiter: this.name,
+          max_keys: this.#maxKeys,
+        });
+      }
       const step = gcraStep(this.#overflowTat, now, policy, cost);
       if (step.nextTat !== undefined) {
         this.#overflowTat = step.nextTat;

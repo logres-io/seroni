@@ -161,12 +161,33 @@ async function parseS3Error(res: Response): Promise<S3HttpError> {
   } catch {
     // ignore
   }
+  return s3ErrorFrom(res, body);
+}
+
+function s3ErrorFrom(res: Response, body: string): S3HttpError {
   const code =
     extractXmlTag(body, "Code") ??
     (res.status === 404 ? "NotFound" : `HTTP_${res.status}`);
   const message =
     extractXmlTag(body, "Message") ?? (res.statusText || `S3 responded with status ${res.status}`);
   return { status: res.status, code, message };
+}
+
+/** A missing key, and not a missing bucket, which is a failure. */
+function isAbsent(e: S3HttpError): boolean {
+  return e.code === "NoSuchKey" || (e.status === 404 && e.code === "NotFound");
+}
+
+/** S3 may answer 200 to CompleteMultipartUpload and then report the failure in the body. */
+async function completionError(res: Response): Promise<S3HttpError | undefined> {
+  if (!res.ok) return parseS3Error(res);
+  let body: string;
+  try {
+    body = await res.text();
+  } catch {
+    return { status: res.status, code: "IncompleteAnswer", message: "the answer broke off" };
+  }
+  return /<Error[\s>]/.test(body) ? s3ErrorFrom(res, body) : undefined;
 }
 
 /**
@@ -267,7 +288,8 @@ export class S3ObjectStore implements ObjectStore, Presigner, Streamer, Lister, 
       credentialsProvider = envCredentialsProvider(envPort);
     }
 
-    const pathStyle = opts.forcePathStyle ?? endpointUrl !== undefined;
+    // A bucket name with a dot is no host name the certificate of *.s3.<region>.amazonaws.com covers.
+    const pathStyle = opts.forcePathStyle ?? (endpointUrl !== undefined || bucket.includes("."));
     const store = new S3ObjectStore({
       name,
       bucket,
@@ -472,7 +494,7 @@ export class S3ObjectStore implements ObjectStore, Presigner, Streamer, Lister, 
     const resp = res.value;
     if (!resp.ok) {
       const s3Err = await parseS3Error(resp);
-      if (resp.status === 404 || s3Err.code === "NoSuchKey") {
+      if (isAbsent(s3Err)) {
         return ok(undefined);
       }
       return err(this.#fail("read", key, `${s3Err.code}: ${s3Err.message}`));
@@ -578,8 +600,9 @@ export class S3ObjectStore implements ObjectStore, Presigner, Streamer, Lister, 
     if (!res.ok) {
       return err(this.#fail("delete", key, res.error.message, res.error.cause));
     }
-    if (!res.value.ok && res.value.status !== 404) {
+    if (!res.value.ok) {
       const s3Err = await parseS3Error(res.value);
+      if (isAbsent(s3Err)) return ok(undefined);
       return err(this.#fail("delete", key, `${s3Err.code}: ${s3Err.message}`));
     }
     await res.value.arrayBuffer().catch(() => {});
@@ -699,7 +722,7 @@ export class S3ObjectStore implements ObjectStore, Presigner, Streamer, Lister, 
     const resp = res.value;
     if (!resp.ok) {
       const s3Err = await parseS3Error(resp);
-      if (resp.status === 404 || s3Err.code === "NoSuchKey") {
+      if (isAbsent(s3Err)) {
         return ok(undefined);
       }
       if (resp.status === 416 || s3Err.code === "InvalidRange") {
@@ -897,12 +920,11 @@ export class S3ObjectStore implements ObjectStore, Presigner, Streamer, Lister, 
       await abortIfStarted();
       return err(this.#fail("write", key, completeRes.error.message, completeRes.error.cause));
     }
-    if (!completeRes.value.ok) {
-      const s3Err = await parseS3Error(completeRes.value);
+    const s3Err = await completionError(completeRes.value);
+    if (s3Err !== undefined) {
       await abortIfStarted();
       return err(this.#fail("write", key, `${s3Err.code}: ${s3Err.message}`));
     }
-    await completeRes.value.arrayBuffer().catch(() => {});
     return ok(undefined);
   }
 
@@ -1152,8 +1174,8 @@ export class S3ObjectStore implements ObjectStore, Presigner, Streamer, Lister, 
         ),
       );
     }
-    if (!completeRes.value.ok) {
-      const s3Err = await parseS3Error(completeRes.value);
+    const s3Err = await completionError(completeRes.value);
+    if (s3Err !== undefined) {
       if (s3Err.code === "NoSuchUpload") {
         return err(uploadNotFoundError(this.name, upload.key));
       }
@@ -1172,7 +1194,6 @@ export class S3ObjectStore implements ObjectStore, Presigner, Streamer, Lister, 
         this.#fail("complete the upload of", upload.key, `${s3Err.code}: ${s3Err.message}`),
       );
     }
-    await completeRes.value.arrayBuffer().catch(() => {});
     return ok(total);
   }
 
@@ -1188,7 +1209,7 @@ export class S3ObjectStore implements ObjectStore, Presigner, Streamer, Lister, 
     if (!res.ok) {
       return err(this.#fail("abort the upload of", upload.key, res.error.message, res.error.cause));
     }
-    if (!res.value.ok && res.value.status !== 404) {
+    if (!res.value.ok) {
       const s3Err = await parseS3Error(res.value);
       if (s3Err.code !== "NoSuchUpload") {
         return err(
@@ -1246,7 +1267,7 @@ export class S3ObjectStore implements ObjectStore, Presigner, Streamer, Lister, 
             this.#failStore("abort an unfinished upload", delRes.error.message, delRes.error.cause),
           );
         }
-        if (!delRes.value.ok && delRes.value.status !== 404) {
+        if (!delRes.value.ok) {
           const s3Err = await parseS3Error(delRes.value);
           if (s3Err.code !== "NoSuchUpload") {
             return err(

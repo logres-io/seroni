@@ -21,6 +21,7 @@ import {
   type FlagDefinition,
 } from "./flag.ts";
 import {
+  decodeRules,
   cloneFlagDefinition,
   flagConflictError,
   flagLockedError,
@@ -166,7 +167,7 @@ function wireToSnapshot(wire: PlatformSnapshotWire, rev: string): Snapshot {
           ...(ov.clientIdentifier !== undefined ? { clientIdentifier: ov.clientIdentifier } : {}),
           ...(ov.locked !== undefined ? { locked: ov.locked } : {}),
           ...(ov.value !== undefined && ov.value !== null ? { value: ov.value } : {}),
-          ...(ov.subRules !== undefined ? { subRules: [...ov.subRules] } : {}),
+          subRules: decodeRules(ov.subRules),
         };
       }
     }
@@ -178,7 +179,7 @@ function wireToSnapshot(wire: PlatformSnapshotWire, rev: string): Snapshot {
         ? { defaultValue: f.defaultValue }
         : {}),
       salt: f.salt ?? "",
-      rules: f.rules ? [...f.rules] : [],
+      rules: decodeRules(f.rules),
       clientOverrides: overrides,
     });
   }

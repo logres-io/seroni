@@ -430,7 +430,7 @@ export class FolderObjectStore
             ),
           );
         }
-        await fh.write(chunk);
+        await fh.writeFile(chunk); // unlike write, it never stops short
         hasher?.update(chunk);
       }
 
@@ -765,17 +765,16 @@ export class FolderObjectStore
     }
 
     const nodeStream = createReadStream(stRes.value.fullPath, { start, end });
+    const chunks = nodeStream[Symbol.asyncIterator]() as AsyncIterator<Buffer>;
+    // Pulled, never pushed: a slow reader must not collect the file in memory.
     const body = new ReadableStream<Uint8Array>({
-      start(controller) {
-        nodeStream.on("data", (chunk: Buffer | string) => {
-          const bytes =
-            typeof chunk === "string"
-              ? new TextEncoder().encode(chunk)
-              : new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength);
-          controller.enqueue(bytes);
-        });
-        nodeStream.on("end", () => controller.close());
-        nodeStream.on("error", (e) => controller.error(e));
+      async pull(controller) {
+        const next = await chunks.next();
+        if (next.done === true) {
+          controller.close();
+          return;
+        }
+        controller.enqueue(new Uint8Array(next.value.buffer, next.value.byteOffset, next.value.byteLength));
       },
       cancel() {
         nodeStream.destroy();
@@ -894,7 +893,7 @@ export class FolderObjectStore
         );
       }
       const secs = Number(lines[2]);
-      if (!Number.isFinite(secs)) {
+      if (!/^-?\d{1,15}$/.test(lines[2]!)) {
         return err(
           storeFailureError(
             this.name,

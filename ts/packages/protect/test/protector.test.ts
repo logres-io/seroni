@@ -32,11 +32,11 @@ import {
   formatErasureMarker,
   memoryKeyStore,
   memoryProtectLock,
-  sealBytes,
   type MemoryKeyStore,
   type ProtectLock,
   type Protector,
 } from "../src/index.ts";
+import { sealBytes } from "../src/crypto.ts";
 
 function makeCtx(client: string) {
   return createContext({

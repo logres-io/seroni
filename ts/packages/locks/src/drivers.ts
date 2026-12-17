@@ -143,6 +143,9 @@ export function databaseLockStore(db: Db, clock: Clock = systemClock()): LockSto
   return new LockStore(driver, { clock });
 }
 
+/** Longest key prefix a Redis lock store takes, in characters. */
+const MAX_PREFIX_LENGTH = 100;
+
 /**
  * Redis lock driver using the exact shared Lua scripts from `conformance/lua/locks/`.
  */
@@ -151,6 +154,9 @@ export function redisLockStore(
   opts?: { readonly prefix?: string; readonly clock?: Clock },
 ): LockStore {
   const prefix = opts?.prefix ?? "fw:lock:";
+  if (prefix.trim() === "" || [...prefix].length > MAX_PREFIX_LENGTH) {
+    throw new RangeError(`the Redis lock prefix must be 1 to ${MAX_PREFIX_LENGTH} characters and not blank`);
+  }
   const fenceKey = `${prefix}__fence`;
   const id = Symbol(`redis-lock-store:${prefix}`);
 

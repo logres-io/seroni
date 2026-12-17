@@ -286,7 +286,7 @@ export interface FlagsAdminServiceOptions {
   readonly application: ApplicationCode | string;
   /**
    * Predicate deciding whether `ctx` belongs to a platform operator (ANCHOR).
-   * Defaults to `ClientId.isPlatform(ctx.client)`.
+   * Defaults to the tier `ANCHOR`.
    */
   readonly isPlatformOperator?: (ctx: Context) => boolean;
 }
@@ -337,7 +337,7 @@ function rulesFromWire(
       });
     }
     const rollout: Rollout | undefined =
-      r.rollout !== undefined
+      r.rollout !== undefined && r.rollout !== null
         ? {
             percent: r.rollout.percent,
             ...(r.rollout.bucketBy !== undefined ? { bucketBy: r.rollout.bucketBy } : {}),
@@ -427,7 +427,7 @@ export class FlagsAdminService {
     this.#flags = flags;
     this.#managePerm = adminManagePermission(opts.application);
     this.#isPlatformOperator =
-      opts.isPlatformOperator ?? ((ctx) => ClientId.isPlatform(ctx.client));
+      opts.isPlatformOperator ?? ((ctx) => ctx.tier === "ANCHOR");
   }
 
   #isOperatorManager(ctx: Context): boolean {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import { err } from "@seroni/core";
-import { TestClient, compileApp, json, route } from "@seroni/http";
+import { ClientId, PrincipalId, createContext, err, memoryLogger } from "@seroni/core";
+import { TestClient, compileApp, json, route, type HttpRequestState } from "@seroni/http";
 import {
   KeyResolvers,
   MemoryRateLimiter,
@@ -47,14 +47,14 @@ interface HttpRateLimitVector {
     name: string;
     policy: { limit: number; periodNanos: number; burst: number };
     resolver: "literal" | "clientAddress" | "forwardedFor" | "header";
-    trustedProxies?: number;
-    header?: string;
+    trusted?: number;
+    headerName?: string;
     cost: number;
     headers: boolean;
     onStoreFailure: "ALLOW" | "DENY";
     storeDown: boolean;
     policyResolver: boolean;
-    buildError?: boolean;
+    buildError?: string;
     requests: {
       at: number;
       remote: string | null;
@@ -69,6 +69,17 @@ interface HttpRateLimitVector {
     }[];
   }[];
 }
+
+/**
+ * Address spellings in which the vector records Java's wider InetAddress.ofLiteral
+ * (rate-limiting contract section 6), with the key Go's netip and this package give.
+ */
+const LITERAL_DIFFERENCES: ReadonlyMap<string, string> = new Map([
+  ["010.001.001.001", "-"],
+  ["1.2.3", "-"],
+  ["2130706433", "-"],
+  ["fe80::1%nosuchif0", "ip6:fe80000000000000::/64"],
+]);
 
 let redisHandle: Awaited<ReturnType<typeof acquireTestRedis>>;
 
@@ -176,9 +187,9 @@ describe("@seroni/ratelimit conformance: http.json", () => {
       if (c.buildError) {
         assert.throws(() => {
           if (c.resolver === "forwardedFor") {
-            KeyResolvers.forwardedFor(c.trustedProxies ?? 0);
+            KeyResolvers.forwardedFor(c.trusted!);
           } else if (c.resolver === "header") {
-            KeyResolvers.header(c.header ?? "");
+            KeyResolvers.header(c.headerName!);
           }
         });
         return;
@@ -202,9 +213,9 @@ describe("@seroni/ratelimit conformance: http.json", () => {
       } else if (c.resolver === "clientAddress") {
         keyResolver = KeyResolvers.clientAddress();
       } else if (c.resolver === "forwardedFor") {
-        keyResolver = KeyResolvers.forwardedFor(c.trustedProxies ?? 1);
+        keyResolver = KeyResolvers.forwardedFor(c.trusted!);
       } else {
-        keyResolver = KeyResolvers.header(c.header ?? "X-Api-Key");
+        keyResolver = KeyResolvers.header(c.headerName!);
       }
 
       const policyResolver: PolicyResolver | undefined = c.policyResolver
@@ -245,13 +256,10 @@ describe("@seroni/ratelimit conformance: http.json", () => {
       if (!appRes.ok) return;
       const client = new TestClient(appRes.value);
 
+      let diverged = false;
       for (let i = 0; i < c.requests.length; i++) {
         const reqSpec = c.requests[i]!;
         const exp = c.expect[i]!;
-        // Skip Java-only quirky InetAddress.ofLiteral cases explicitly flagged as javaLiteralCase
-        // (documented difference in conformance/ratelimit/http.json description)
-        if (exp.javaLiteralCase) continue;
-
         clock.setMonotonicNanos(BigInt(reqSpec.at));
         observedKey = null;
 
@@ -268,7 +276,17 @@ describe("@seroni/ratelimit conformance: http.json", () => {
         });
 
         assert.equal(res.status, exp.status, `case '${c.name}' req ${i} status`);
+        const address = reqSpec.headers[0]?.[1] ?? reqSpec.remote ?? "";
+        const differs = exp.javaLiteralCase === true && LITERAL_DIFFERENCES.has(address);
+        if (differs) {
+          assert.notEqual(LITERAL_DIFFERENCES.get(address), exp.key, "no longer a difference: remove it");
+          assert.equal(observedKey, LITERAL_DIFFERENCES.get(address), `case '${c.name}' req ${i} key`);
+          diverged = true;
+          continue;
+        }
         assert.equal(observedKey, exp.key, `case '${c.name}' req ${i} key`);
+        // After a differing key the buckets hold other counts than the recorded ones
+        if (diverged) continue;
 
         for (const hName of ["Retry-After", "RateLimit-Limit", "RateLimit-Remaining", "RateLimit-Reset"]) {
           const actualVal = res.headers.get(hName);
@@ -281,6 +299,44 @@ describe("@seroni/ratelimit conformance: http.json", () => {
       }
     });
   }
+});
+
+describe("@seroni/ratelimit keys and warnings", () => {
+  it("spells the client and principal keys as every other language does", () => {
+    const context = createContext({
+      client: ClientId.of("acme"),
+      principal: { id: PrincipalId.of("usr_1"), kind: "user", permissions: [] },
+    });
+    const state = { context } as unknown as HttpRequestState;
+    assert.equal(KeyResolvers.client()(state), "c:acme");
+    assert.equal(KeyResolvers.principal()(state), "p:usr_1");
+  });
+
+  it("warns at most once a minute while the store is down and while the key map is full", async () => {
+    const clock = new FakeClock();
+    const logger = memoryLogger(clock);
+    const policy = policyFromMs(2, 10_000, 2);
+    const down: RateLimiter = {
+      name: "down",
+      policy,
+      supportsPerRequestPolicy: true,
+      async acquire() {
+        return err({ kind: "store-error", message: "down" });
+      },
+    };
+    const mw = rateLimitMiddleware({ limiter: down, keyResolver: () => "k", logger, clock });
+    const state = {} as unknown as HttpRequestState;
+    const next = async (): Promise<Response> => new Response("ok");
+    for (let i = 0; i < 5; i++) assert.equal((await mw(state, next)).status, 200);
+    assert.equal(logger.records.length, 1);
+    clock.advanceMs(60_000);
+    await mw(state, next);
+    assert.equal(logger.records.length, 2);
+
+    const full = MemoryRateLimiter.create("full", policy, { maxKeys: 1, clock, logger });
+    for (const key of ["a", "b", "c"]) full.acquireSync(key);
+    assert.equal(logger.records.length, 3);
+  });
 });
 
 describe("@seroni/ratelimit RedisRateLimiter integration", () => {

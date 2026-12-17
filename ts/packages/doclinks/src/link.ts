@@ -240,16 +240,6 @@ export class RevokeStep {
     Object.freeze(this);
   }
 
-  /**
-   * Executes the revocation statement directly inside a caller-owned transaction `tx`, returning
-   * the number of rows revoked.
-   */
-  async execute(tx: Tx): Promise<Result<number, DbError>> {
-    const res = await this.#revoke(tx);
-    if (res.ok) this.#report(res.value);
-    return res;
-  }
-
   #revoke(tx: Tx): Promise<Result<number, DbError>> {
     const sql =
       this.#payload.kind === "by-id" ? REVOKE_BY_ID_SQL : REVOKE_BY_REFERENCE_SQL;

@@ -3,6 +3,8 @@ import {
   nodeCrypto,
   noopLogger,
   serviceError,
+  systemClock,
+  type Clock,
   type CryptoPort,
   type Logger,
   type Metrics,
@@ -11,6 +13,7 @@ import { problem, type HttpMiddleware, type HttpRequestState } from "@seroni/htt
 import { isUnlimitedPolicy, type RateLimitPolicy } from "./gcra.ts";
 import { normalizeIpLiteral } from "./ip.ts";
 import type { RateLimiter } from "./stores.ts";
+import { warnThrottle } from "./throttle.ts";
 
 export type KeyResolver = (state: HttpRequestState) => string | null | undefined;
 export type PolicyResolver = (state: HttpRequestState) => RateLimitPolicy | null | undefined;
@@ -29,6 +32,7 @@ export const KeyResolvers = {
       const header = state.request.headers.get("X-Forwarded-For");
       if (header !== null && header.trim().length > 0) {
         const entries = header.split(",").map((e) => e.trim());
+        while (entries.at(-1) === "") entries.pop();
         if (entries.length >= trustedProxies) {
           const chosen = entries[entries.length - trustedProxies];
           const normalized = normalizeIpLiteral(chosen);
@@ -53,11 +57,11 @@ export const KeyResolvers = {
   },
 
   client(): KeyResolver {
-    return (state) => (state.context ? `client:${state.context.client}` : null);
+    return (state) => (state.context ? `c:${state.context.client}` : null);
   },
 
   principal(): KeyResolver {
-    return (state) => (state.context?.principal ? `principal:${state.context.principal.id}` : null);
+    return (state) => (state.context?.principal ? `p:${state.context.principal.id}` : null);
   },
 } as const;
 
@@ -92,6 +96,7 @@ export interface RateLimitMiddlewareOptions {
   readonly metrics?: Metrics;
   readonly logger?: Logger;
   readonly crypto?: CryptoPort;
+  readonly clock?: Clock;
   /** Optional observer hook (used by conformance tests to verify the resolved key). */
   readonly onKeyEvaluated?: (key: string) => void;
 }
@@ -112,6 +117,9 @@ export function rateLimitMiddleware(opts: RateLimitMiddlewareOptions): HttpMiddl
   const cryptoPort = opts.crypto ?? nodeCrypto();
   const logger = opts.logger ?? noopLogger();
   const metrics = opts.metrics ?? new NoopMetrics();
+  const clock = opts.clock ?? systemClock();
+  const storeWarnDue = warnThrottle(clock);
+  const policyWarnDue = warnThrottle(clock);
 
   const limitedCounter = metrics.counter(
     "fw_http_rate_limited_total",
@@ -140,10 +148,12 @@ export function rateLimitMiddleware(opts: RateLimitMiddlewareOptions): HttpMiddl
         resolved = opts.policyResolver(state);
       } catch (e: unknown) {
         policyFailureCounter.labels(opts.limiter.name).inc();
-        logger.warn("rate limit policy resolver threw", {
-          limiter: opts.limiter.name,
-          error: e instanceof Error ? e.message : String(e),
-        });
+        if (policyWarnDue()) {
+          logger.warn("rate limit policy resolver threw", {
+            limiter: opts.limiter.name,
+            error: e instanceof Error ? e.message : String(e),
+          });
+        }
         if (onStoreFailure === "DENY") {
           return problem(serviceError(503, "UNAVAILABLE", "rate limiting is unavailable"));
         }
@@ -156,11 +166,13 @@ export function rateLimitMiddleware(opts: RateLimitMiddlewareOptions): HttpMiddl
         }
         if (resolved.burst < cost) {
           policyFailureCounter.labels(opts.limiter.name).inc();
-          logger.warn("rate limit policy burst is below request cost", {
-            limiter: opts.limiter.name,
-            burst: resolved.burst,
-            cost,
-          });
+          if (policyWarnDue()) {
+            logger.warn("rate limit policy burst is below request cost", {
+              limiter: opts.limiter.name,
+              burst: resolved.burst,
+              cost,
+            });
+          }
           if (onStoreFailure === "DENY") {
             return problem(serviceError(503, "UNAVAILABLE", "rate limiting is unavailable"));
           }
@@ -176,10 +188,12 @@ export function rateLimitMiddleware(opts: RateLimitMiddlewareOptions): HttpMiddl
     const decisionRes = await opts.limiter.acquire(key, cost, effectivePolicy);
     if (!decisionRes.ok) {
       storeFailureCounter.labels(opts.limiter.name).inc();
-      logger.warn("rate limit store unavailable", {
-        limiter: opts.limiter.name,
-        error: decisionRes.error.message,
-      });
+      if (storeWarnDue()) {
+        logger.warn("rate limit store unavailable", {
+          limiter: opts.limiter.name,
+          error: decisionRes.error.message,
+        });
+      }
       if (onStoreFailure === "DENY") {
         return problem(serviceError(503, "UNAVAILABLE", "rate limiting is unavailable"));
       }

@@ -33,6 +33,7 @@ import {
   type Lifecycle,
 } from "./flag.ts";
 import {
+  decodeRules,
   flagNotFoundError,
   flagUnavailableError,
   flagValidationError,
@@ -130,7 +131,10 @@ function recordToManaged(rec: StoredRecord): Result<ManagedFlag, ServiceError> {
   }
 
   const defaultValue = vt === ValueType.BOOL ? Boolean(rec.defaultBool) : String(rec.defaultEnum ?? "");
-  const overrides: Record<string, ClientOverride> = rec.overrides ? { ...rec.overrides } : {};
+  const overrides: Record<string, ClientOverride> = {};
+  for (const [cid, ov] of Object.entries(rec.overrides ?? {})) {
+    overrides[cid] = { ...ov, subRules: decodeRules(ov.subRules) };
+  }
 
   return ok({
     definition: {
@@ -155,7 +159,7 @@ function recordToManaged(rec: StoredRecord): Result<ManagedFlag, ServiceError> {
         ? { defaultValue: rec.defaultValue }
         : {}),
       salt: rec.salt ?? rec.key,
-      rules: rec.rules ? [...rec.rules] : [],
+      rules: decodeRules(rec.rules),
       clientOverrides: overrides,
     },
     version: Number(rec.version ?? 1),

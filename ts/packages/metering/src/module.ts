@@ -183,19 +183,12 @@ export interface BuildMetersOptions {
   readonly platform?: MeteringPlatform;
   /**
    * PostgreSQL database whose `outbox_messages` table the `metering-refusals` loop scans
-   * (required under `metering.driver=platform` unless `metering.refusals.interval=0s`;
-   * optional under `metering.driver=log`, where providing it enables the `metering-log` loop).
+   * (`metering.driver=platform`, unless `metering.refusals.interval=0s`) or the `metering-log` loop
+   * works (`metering.driver=log`). Required whenever one of them runs.
    */
   readonly db?: Db;
   /** Optional `LoopGate` gating `metering-refusals` across replicas (`fw-metering-refusals`). */
   readonly lockGate?: LoopGate;
-}
-
-/** One item passed to `Meters.recordBatch`. */
-export interface BatchRecordEntry {
-  readonly meter: Meter;
-  readonly quantity: number;
-  readonly options?: RecordOptions;
 }
 
 interface MetersInternalConfig {
@@ -203,7 +196,6 @@ interface MetersInternalConfig {
   readonly meters: ReadonlyMap<string, Meter>;
   readonly orderedMeters: readonly Meter[];
   readonly platform: MeteringPlatform | undefined;
-  readonly hasLogLoop: boolean;
   readonly ids: Ids;
   readonly clock: Clock;
   readonly logger: Logger;
@@ -215,15 +207,13 @@ interface MetersInternalConfig {
 }
 
 /**
- * Built usage metering service: `record`, `recordInTx`, `recordCommitted`, `recordBatch`,
- * `runUseCase`, `runUseCaseDecision`, `check`, and outbox maintenance passes.
+ * Built usage metering service: `record`, `check`, and the outbox maintenance passes.
  */
 export class Meters {
   readonly #driver: MeteringDriver;
   readonly #meters: ReadonlyMap<string, Meter>;
   readonly #orderedMeters: readonly Meter[];
   readonly #platform: MeteringPlatform | undefined;
-  readonly #hasLogLoop: boolean;
   readonly #ids: Ids;
   readonly #clock: Clock;
   readonly #logger: Logger;
@@ -239,7 +229,6 @@ export class Meters {
     this.#meters = cfg.meters;
     this.#orderedMeters = cfg.orderedMeters;
     this.#platform = cfg.platform;
-    this.#hasLogLoop = cfg.hasLogLoop;
     this.#ids = cfg.ids;
     this.#clock = cfg.clock;
     this.#logger = cfg.logger;
@@ -294,17 +283,8 @@ export class Meters {
    * Builds a {@link UsageStep} recording `quantity` on `meter` for `ctx.client`
    * (`docs/contracts/metering.md` section 3).
    *
-   * - Under `platform` driver: writes one `USAGE` row to `outbox_messages` (status `0`,
-   *   `message_group = null`) and increments `fw_usage_recorded_total{meter}` on `afterCommit()`.
-   * - Under `log` driver:
-   *   - When built with `db`: writes one `USAGE` row to `outbox_messages` (consumed by
-   *     `metering-log` loop which marks status `1` and logs INFO), and increments
-   *     `fw_usage_recorded_total{meter}` on `afterCommit()`.
-   *   - When built without `db`: logs one `INFO` line and increments
-   *     `fw_usage_recorded_total{meter}` on `afterCommit()`.
-   *
-   * Attach to a `@seroni/usecase` plan via `andRecordUsage(plan, step)`, or write directly in a
-   * transaction with `step.write(tx)` followed by `step.afterCommit()` after commit.
+   * Attach it to the use case's plan with `andRecordUsage(plan, step)`: usage is recorded only with the
+   * change that caused it.
    */
   record(
     ctx: Context,
@@ -320,19 +300,15 @@ export class Meters {
     if (!refRes.ok) return refRes;
 
     const corr = ctx.correlation;
-    if (corr.trim().length === 0 || corr.length > MAX_CORRELATION_LENGTH) {
-      return err(invalidCorrelationIdError(corr.trim().length === 0 ? 0 : corr.length, MAX_CORRELATION_LENGTH));
+    const corrBytes = corr.trim().length === 0 ? 0 : Buffer.byteLength(corr, "utf8");
+    if (corrBytes === 0 || corrBytes > MAX_CORRELATION_LENGTH) {
+      return err(invalidCorrelationIdError(corrBytes, MAX_CORRELATION_LENGTH));
     }
 
     const id = this.#ids.generate();
     const occurredAt = this.#clock.now();
     const meterCode = declared.code;
-    const clientCode = ctx.client;
     const recorded = this.#recorded;
-    const logger = this.#logger;
-    const writeToOutbox = this.#driver === MeteringDriver.PLATFORM || this.#hasLogLoop;
-    const logInAfterCommit = this.#driver === MeteringDriver.LOG && !this.#hasLogLoop;
-
     const step = createUsageStep({
       id,
       meter: meterCode,
@@ -340,114 +316,12 @@ export class Meters {
       occurredAt,
       ctx,
       ...(refRes.value !== undefined ? { reference: refRes.value } : {}),
-      ...(options?.headers !== undefined ? { headers: options.headers } : {}),
       driver: this.#driver,
-      writeToOutbox,
-      onCommit: () => {
-        recorded.labels(meterCode).inc();
-        if (logInAfterCommit) {
-          logger.info("usage recorded (log driver)", {
-            module: "metering",
-            meter: meterCode,
-            quantity,
-            client: clientCode,
-            id,
-          });
-        }
-      },
+      clock: this.#clock,
+      onCommit: () => recorded.labels(meterCode).inc(),
     });
 
     return ok(step);
-  }
-
-  /**
-   * Validates and writes one `USAGE` row inside an existing transaction `tx`.
-   * The caller must invoke `step.afterCommit()` only after `tx` has committed.
-   */
-  async recordInTx(
-    tx: Tx,
-    ctx: Context,
-    meter: Meter,
-    quantity: number,
-    options?: RecordOptions,
-  ): Promise<Result<UsageStep, MeteringError>> {
-    const stepRes = this.record(ctx, meter, quantity, options);
-    if (!stepRes.ok) return stepRes;
-    const writeRes = await stepRes.value.write(tx);
-    if (!writeRes.ok) {
-      return err(databaseError(writeRes.error.message, writeRes.error));
-    }
-    return ok(stepRes.value);
-  }
-
-  /**
-   * Validates, writes, and commits one usage record in its own `READ COMMITTED` transaction,
-   * counting `fw_usage_recorded_total{meter}` only after the transaction commits.
-   */
-  async recordCommitted(
-    db: Db,
-    ctx: Context,
-    meter: Meter,
-    quantity: number,
-    options?: RecordOptions,
-  ): Promise<Result<UsageStep, MeteringError>> {
-    const stepRes = this.record(ctx, meter, quantity, options);
-    if (!stepRes.ok) return stepRes;
-    const step = stepRes.value;
-
-    const txRes = await withTransaction<void, MeteringError>(
-      db,
-      async (tx) => {
-        const w = await step.write(tx);
-        if (!w.ok) return err(databaseError(w.error.message, w.error));
-        return ok(undefined);
-      },
-      (dbErr) => databaseError(dbErr.message, dbErr),
-    );
-    if (!txRes.ok) return txRes;
-
-    step.afterCommit();
-    return ok(step);
-  }
-
-  /**
-   * Validates ALL entries upfront, then writes every `USAGE` row atomically in one
-   * `READ COMMITTED` transaction and counts `fw_usage_recorded_total{meter}` only after commit.
-   * If any entry is invalid or the transaction fails, zero rows are written and zero metrics are
-   * incremented.
-   */
-  async recordBatch(
-    db: Db,
-    ctx: Context,
-    entries: readonly BatchRecordEntry[],
-  ): Promise<Result<readonly UsageStep[], MeteringError>> {
-    const steps: UsageStep[] = [];
-    for (const entry of entries) {
-      const stepRes = this.record(ctx, entry.meter, entry.quantity, entry.options);
-      if (!stepRes.ok) return stepRes;
-      steps.push(stepRes.value);
-    }
-    if (steps.length === 0) {
-      return ok([]);
-    }
-
-    const txRes = await withTransaction<void, MeteringError>(
-      db,
-      async (tx) => {
-        for (const step of steps) {
-          const w = await step.write(tx);
-          if (!w.ok) return err(databaseError(w.error.message, w.error));
-        }
-        return ok(undefined);
-      },
-      (dbErr) => databaseError(dbErr.message, dbErr),
-    );
-    if (!txRes.ok) return txRes;
-
-    for (const step of steps) {
-      step.afterCommit();
-    }
-    return ok(steps);
   }
 
   /**
@@ -673,6 +547,9 @@ export function buildMeters(opts: BuildMetersOptions): Result<Meters, StartupErr
         `the log driver is allowed only when APP_ENV is local or test (it is '${env}'); elsewhere usage goes to the platform`,
       );
     }
+    if (opts.db === undefined) {
+      add(driverKey, "the log driver reads the USAGE rows of the outbox: build with the db option");
+    }
   } else {
     if (opts.platform !== undefined && opts.platform.enabled()) {
       appCode = opts.platform.application();
@@ -754,14 +631,12 @@ export function buildMeters(opts: BuildMetersOptions): Result<Meters, StartupErr
   }
 
   const serveRefusals = driver === MeteringDriver.PLATFORM && refusalsIntervalNs > 0n;
-  const hasLogLoop = driver === MeteringDriver.LOG && opts.db !== undefined;
 
   const meters = new Meters({
     driver,
     meters: metersMap,
     orderedMeters,
     platform: opts.platform,
-    hasLogLoop,
     ids: boot.ids,
     clock: boot.clock,
     logger: boot.logger,
@@ -793,7 +668,7 @@ export function buildMeters(opts: BuildMetersOptions): Result<Meters, StartupErr
 
   if (driver === MeteringDriver.LOG) {
     boot.logger.info(
-      "metering: the log driver logs each recorded usage after commit and allows every check; in production usage goes to the platform",
+      "metering: the log driver logs each USAGE row in place of delivery and allows every check; in production usage goes to the platform",
       { module: "metering", environment: boot.appEnv },
     );
     if (opts.db !== undefined) {

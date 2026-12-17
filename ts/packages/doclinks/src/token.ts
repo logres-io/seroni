@@ -156,6 +156,7 @@ export function checkBaseUrl(raw: string, allowHttp: boolean): string | undefine
   }
   if (
     !u.host ||
+    !/^[a-z][a-z0-9+.-]*:\/\/[^/]/i.test(raw) ||
     u.username !== "" ||
     u.password !== "" ||
     u.search !== "" ||

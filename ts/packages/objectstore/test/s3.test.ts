@@ -468,6 +468,53 @@ describe("S3 driver with AWS SigV4 verification", () => {
     assert.ok(capturedAuth.includes("/eu-west-1/s3/aws4_request"));
   });
 
+  async function answering(answer: (method: string, url: string) => Response, bucket = "acme-files") {
+    const urls: string[] = [];
+    const res = await S3ObjectStore.create("stub", bucket, {
+      region: "eu-west-1",
+      credentials: TEST_CREDS,
+      verifyAtStartup: false,
+      fetchFn: (async (input, init) => {
+        urls.push(String(input));
+        return answer(init?.method ?? "GET", String(input));
+      }) as typeof fetch,
+      clock: mock.clock,
+    });
+    assert.ok(res.ok);
+    return { store: res.value, urls };
+  }
+
+  it("a missing bucket is a failure, not a missing value", async () => {
+    const { store } = await answering(
+      () => new Response("<Error><Code>NoSuchBucket</Code><Message>gone</Message></Error>", { status: 404 }),
+    );
+    for (const r of [await store.get("a.txt"), await store.openStream("a.txt"), await store.delete("a.txt")]) {
+      assert.ok(!r.ok && r.error.kind === "store-failure" && r.error.message.includes("NoSuchBucket"));
+    }
+  });
+
+  it("a completion that fails inside a 200 answer is a failure", async () => {
+    const tag = '"0123"';
+    const { store } = await answering((method, url) => {
+      if (method === "GET" && url.includes("uploadId=")) {
+        return new Response(
+          `<ListPartsResult><IsTruncated>false</IsTruncated><Part><PartNumber>1</PartNumber><ETag>${tag}</ETag><Size>3</Size></Part></ListPartsResult>`,
+        );
+      }
+      return new Response(
+        '<?xml version="1.0" encoding="UTF-8"?>\n\n<Error><Code>InternalError</Code><Message>try again</Message></Error>',
+      );
+    });
+    const done = await store.completeUpload({ key: "a.bin", id: "u1" }, [{ number: 1, etag: tag }]);
+    assert.ok(!done.ok && done.error.kind === "store-failure" && done.error.message.includes("InternalError"));
+  });
+
+  it("a bucket name with a dot is addressed in the path, as the AWS SDKs do", async () => {
+    const { store, urls } = await answering(() => new Response(null), "files.acme");
+    assert.ok((await store.put("a.txt", new Uint8Array([1]))).ok);
+    assert.deepEqual(urls, ["https://s3.eu-west-1.amazonaws.com/files.acme/a.txt"]);
+  });
+
   it("put/get/head/delete with prefix isolation and binary/octet-stream normalization", async () => {
     const payload = new TextEncoder().encode('{"ok":true}');
     assert.equal((await store.putObject("2026/a.json", payload, "application/json")).ok, true);

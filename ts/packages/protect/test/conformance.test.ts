@@ -17,6 +17,7 @@ import {
   memoryProtectLock,
   parseSecret,
 } from "../src/index.ts";
+import { sealBytes } from "../src/crypto.ts";
 
 interface KeyRingVector {
   readonly name: string;
@@ -129,18 +130,20 @@ describe("conformance/protect/seal.json", () => {
         const protector = built.value;
         const ctx = makeCtx(tc.client);
 
-        const nonce = new Uint8Array(Buffer.from(tc.nonce, "hex"));
-        const sealedRes = await protector.sealWithNonceForConformance(
-          ctx,
-          field,
-          ProtectedValue.of(tc.plaintext),
-          nonce,
+        // The protector offers no call that seals with a chosen nonce
+        const ring = parseSecret(tc.ring);
+        assert.ok(ring.ok && ring.value.kind === "ring");
+        const sealed = sealBytes(
+          ring.value.ring._current()!,
+          tc.client,
+          tc.field,
+          new Uint8Array(Buffer.from(tc.nonce, "hex")),
+          new Uint8Array(Buffer.from(tc.plaintext, "utf8")),
         );
-        assert.equal(sealedRes.ok, true, sealedRes.ok ? "" : sealedRes.error.message);
-        assert.equal(sealedRes.value, tc.sealed);
+        assert.equal(sealed, tc.sealed);
 
         // Round-trip open through public API
-        const openedRes = await protector.open(ctx, field, sealedRes.value);
+        const openedRes = await protector.open(ctx, field, sealed);
         assert.equal(openedRes.ok, true, openedRes.ok ? "" : openedRes.error.message);
         assert.equal(openedRes.value.kind, "opened");
         assert.equal(openedRes.value.value.reveal(), tc.plaintext);

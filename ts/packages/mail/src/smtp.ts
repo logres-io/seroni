@@ -1,10 +1,12 @@
 import net from "node:net";
 import tls from "node:tls";
-import { err, ok, type Result, type Secret } from "@seroni/core";
+import { childSpan, err, ok, type Result, type Secret } from "@seroni/core";
+import { buildMimeMessage, envelopeAddress } from "./mime.ts";
 
 const IO_TIMEOUT_MS = 30_000;
-const BOUNDARY_PREFIX = "seroni-mail-part-";
 const MAX_RESPONSE_LINES = 64;
+/** The only hosts a password is sent to without TLS. */
+const LOCAL_HOSTS: ReadonlySet<string> = new Set(["localhost", "127.0.0.1", "::1"]);
 
 /** Configured TLS mode for `mail.smtp.tls` (`docs/contracts/standalone.md` §4). */
 export const SmtpTlsMode = {
@@ -122,108 +124,14 @@ function parseOutboxPayload(payloadJson: string): Result<OutboxMailPayload, stri
   });
 }
 
-function isAsciiPlain(value: string): boolean {
-  for (let i = 0; i < value.length; i++) {
-    const c = value.charCodeAt(i);
-    if (c >= 0x80 || c === 0x22 || c === 0x5c) return false;
-  }
-  return true;
-}
-
-function encodeHeaderValue(value: string): string {
-  if (isAsciiPlain(value)) {
-    return value;
-  }
-  const b64 = Buffer.from(value, "utf8").toString("base64");
-  return `=?UTF-8?B?${b64}?=`;
-}
-
-function formatAddress(addr: OutboxAddress): string {
-  if (addr.name !== undefined && addr.name.trim().length > 0) {
-    return `${encodeHeaderValue(addr.name)} <${addr.address}>`;
-  }
-  return `<${addr.address}>`;
-}
-
-function formatAddresses(list: readonly OutboxAddress[]): string {
-  return list.map(formatAddress).join(", ");
-}
-
-function wrapBase64(text: string): string {
-  const encoded = Buffer.from(text, "utf8").toString("base64");
-  if (encoded.length <= 76) return encoded;
-  const chunks: string[] = [];
-  for (let offset = 0; offset < encoded.length; offset += 76) {
-    chunks.push(encoded.slice(offset, offset + 76));
-  }
-  return chunks.join("\r\n");
-}
-
-function sanitizeBoundary(id: string): string {
-  const clean = id.replace(/[^A-Za-z0-9]/g, "").slice(0, 32);
-  return clean.length > 0 ? clean : "default";
-}
-
-/** Builds an RFC 5322 / MIME 1.0 message body from an outbox payload (never includes `Bcc:`). */
-export function buildMimeMessage(from: string, payload: OutboxMailPayload): string {
-  const lines: string[] = [];
-  lines.push(`From: <${from}>`);
-  lines.push(`To: ${formatAddresses(payload.to)}`);
-  if (payload.cc.length > 0) {
-    lines.push(`Cc: ${formatAddresses(payload.cc)}`);
-  }
-  if (payload.replyTo !== undefined && payload.replyTo.length > 0) {
-    lines.push(`Reply-To: <${payload.replyTo}>`);
-  }
-  lines.push(`Subject: ${encodeHeaderValue(payload.subject)}`);
-  if (payload.id.length > 0 && !containsCrlf(payload.id)) {
-    lines.push(`Message-ID: <${payload.id}@standalone.invalid>`);
-  }
-  lines.push("MIME-Version: 1.0");
-
-  const hasText = payload.text !== undefined && payload.text.length > 0;
-  const hasHtml = payload.html !== undefined && payload.html.length > 0;
-
-  if (hasText && hasHtml) {
-    const boundary = `${BOUNDARY_PREFIX}${sanitizeBoundary(payload.id)}`;
-    lines.push(`Content-Type: multipart/alternative; boundary="${boundary}"`);
-    lines.push("");
-    lines.push(`--${boundary}`);
-    lines.push("Content-Type: text/plain; charset=UTF-8");
-    lines.push("Content-Transfer-Encoding: base64");
-    lines.push("");
-    lines.push(wrapBase64(payload.text!));
-    lines.push(`--${boundary}`);
-    lines.push("Content-Type: text/html; charset=UTF-8");
-    lines.push("Content-Transfer-Encoding: base64");
-    lines.push("");
-    lines.push(wrapBase64(payload.html!));
-    lines.push(`--${boundary}--`);
-  } else if (hasText) {
-    lines.push("Content-Type: text/plain; charset=UTF-8");
-    lines.push("Content-Transfer-Encoding: base64");
-    lines.push("");
-    lines.push(wrapBase64(payload.text!));
-  } else if (hasHtml) {
-    lines.push("Content-Type: text/html; charset=UTF-8");
-    lines.push("Content-Transfer-Encoding: base64");
-    lines.push("");
-    lines.push(wrapBase64(payload.html!));
-  } else {
-    lines.push("Content-Type: text/plain; charset=UTF-8");
-    lines.push("");
-  }
-
-  return lines.join("\r\n");
-}
-
 function dotStuff(mimeBody: string): string {
   const parts = mimeBody.split("\r\n");
   const out: string[] = [];
   for (const line of parts) {
     out.push(line.startsWith(".") ? `.${line}` : line);
   }
-  return `${out.join("\r\n")}\r\n.\r\n`;
+  const stuffed = out.join("\r\n");
+  return `${stuffed}${stuffed.endsWith("\r\n") ? "" : "\r\n"}.\r\n`;
 }
 
 interface PendingRead {
@@ -502,8 +410,22 @@ export async function deliverOutboxJsonSmtp(
   if (payload.to.length === 0) {
     return err("mail outbox payload has no 'to' recipients");
   }
-  if (containsCrlf(cfg.from)) {
-    return err("mail.smtp.from contains CR or LF");
+  return childSpan(
+    "CLIENT",
+    "mail smtp",
+    { "fw.mail.type": payload.type, "fw.mail.id": payload.id },
+    async (span) => {
+      const res = await deliver(cfg, payload);
+      if (!res.ok) span?.markFailed("the message was not sent");
+      return res;
+    },
+  );
+}
+
+async function deliver(cfg: SmtpConfig, payload: OutboxMailPayload): Promise<Result<void, string>> {
+  const envelopeFrom = containsCrlf(cfg.from) ? undefined : envelopeAddress(cfg.from);
+  if (envelopeFrom === undefined) {
+    return err("mail.smtp.from is not a valid address");
   }
   if (containsCrlf(payload.subject)) {
     return err("mail subject contains CR or LF");
@@ -559,6 +481,9 @@ export async function deliverOutboxJsonSmtp(
     }
 
     if (cfg.username !== undefined && cfg.username.length > 0) {
+      if (cfg.tls === SmtpTlsMode.NONE && !LOCAL_HOSTS.has(cfg.host)) {
+        return err("smtp AUTH PLAIN refused: the connection is not encrypted");
+      }
       const password = cfg.password !== undefined ? cfg.password.reveal() : "";
       const rawAuth = Buffer.concat([
         Buffer.from([0]),
@@ -573,7 +498,7 @@ export async function deliverOutboxJsonSmtp(
       if (!authResp.ok) return authResp;
     }
 
-    const mf = await conn.sendCmd(`MAIL FROM:<${cfg.from}>`, "MAIL FROM");
+    const mf = await conn.sendCmd(`MAIL FROM:<${envelopeFrom}>`, "MAIL FROM");
     if (!mf.ok) return mf;
     const mfResp = await conn.expectCode(250, "MAIL FROM");
     if (!mfResp.ok) return mfResp;

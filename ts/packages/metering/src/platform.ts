@@ -4,9 +4,11 @@
  */
 
 import {
+  childSpan,
   err,
   ok,
   parseRfc3339,
+  type ActiveSpan,
   type Instant,
   type Result,
   type Secret,
@@ -269,6 +271,15 @@ export interface HttpMeteringPlatformOptions {
   readonly fetch?: typeof globalThis.fetch;
 }
 
+function callHeaders(span: ActiveSpan | undefined): Record<string, string> {
+  const carrier = span?.carrier("call");
+  if (carrier === undefined) return {};
+  return {
+    traceparent: carrier.traceparent,
+    ...(carrier.tracestate !== "" ? { tracestate: carrier.tracestate } : {}),
+  };
+}
+
 /** HTTP implementation of {@link MeteringPlatform} calling `POST {baseUrl}/api/usage/check`. */
 export class HttpMeteringPlatform implements MeteringPlatform {
   readonly #application: string;
@@ -313,11 +324,37 @@ export class HttpMeteringPlatform implements MeteringPlatform {
     if (!this.#enabled) {
       return err(platformUnavailableError("platform metering client is disabled"));
     }
+    const attrs = {
+      "http.request.method": "POST",
+      "server.address": URL.canParse(this.#baseUrl) ? new URL(this.#baseUrl).host : "",
+      "fw.http.service": "flowcatalyst",
+      "fw.http.path": USAGE_CHECK_PATH,
+      "fw.http.attempt": 1,
+    };
+    return childSpan("CLIENT", "POST flowcatalyst", attrs, async (span) => {
+      const res = await this.#ask(question, timeoutMs, signal, span);
+      if (res.ok) {
+        span?.setAttributes({ "http.response.status_code": 200 });
+      } else if (res.error.kind === "refused") {
+        span?.setAttributes({ "http.response.status_code": res.error.status });
+      } else {
+        span?.markFailed("the usage check was not answered");
+      }
+      return res;
+    });
+  }
 
+  async #ask(
+    question: CheckQuestion,
+    timeoutMs: number,
+    signal: AbortSignal | undefined,
+    span: ActiveSpan | undefined,
+  ): Promise<Result<CheckReply, PlatformCheckError>> {
     const url = `${this.#baseUrl}${USAGE_CHECK_PATH}`;
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
       Accept: "application/json",
+      ...callHeaders(span),
     };
     if (this.#bearerToken !== undefined) {
       headers["Authorization"] = `Bearer ${this.#bearerToken.reveal()}`;

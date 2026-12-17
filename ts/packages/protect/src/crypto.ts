@@ -19,9 +19,6 @@ export const FORMAT_NAME = "fw-protect/v1";
 /** Prefix opening a sealed text: `fwp1.<kid>.<data>`. */
 export const SEALED_PREFIX = "fwp1";
 
-/** Prefix opening an envelope-wrapped key ring at rest: `fwpw1.<data>`. */
-export const ENVELOPE_PREFIX = "fwpw1";
-
 /** AES-256-GCM nonce length in bytes (96 bits). */
 export const NONCE_SIZE = 12;
 
@@ -30,15 +27,15 @@ export const TAG_SIZE = 16;
 
 const EMPTY_SALT = new Uint8Array(0);
 const ZERO_BYTE = new Uint8Array([0]);
-const STRICT_UTF8_DECODER = new TextDecoder("utf-8", { fatal: true });
+const STRICT_UTF8_DECODER = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 /**
- * Derives a 32-byte key for `purpose` (`"seal"`, `"index"`, or `"wrap"`) and `label` via
+ * Derives a 32-byte key for `purpose` (`"seal"` or `"index"`) and `label` via
  * HKDF-SHA-256 with no salt and info `fw-protect/v1/<purpose>/<label>`.
  */
 export function deriveKey(
   ringKey: Uint8Array,
-  purpose: "seal" | "index" | "wrap",
+  purpose: "seal" | "index",
   label: string,
 ): Uint8Array {
   const info = `${FORMAT_NAME}/${purpose}/${label}`;
@@ -57,17 +54,6 @@ export function associatedData(client: string, label: string): Uint8Array {
     Buffer.from(client, "utf8"),
     ZERO_BYTE,
     Buffer.from(label, "utf8"),
-    ZERO_BYTE,
-  ]);
-}
-
-function envelopeAssociatedData(client: string, secretName: string): Uint8Array {
-  return Buffer.concat([
-    Buffer.from(`${FORMAT_NAME}/wrap`, "utf8"),
-    ZERO_BYTE,
-    Buffer.from(client, "utf8"),
-    ZERO_BYTE,
-    Buffer.from(secretName, "utf8"),
     ZERO_BYTE,
   ]);
 }
@@ -172,74 +158,4 @@ export function indexText(ringKey: RingKey, label: string, normalised: string): 
   const key = deriveKey(ringKey.key, "index", label);
   const mac = createHmac("sha256", key).update(normalised, "utf8").digest();
   return `${ringKey.kid}.${encodeBase64UrlNoPad(mac)}`;
-}
-
-/**
- * Envelope-encrypts a secret payload (such as a client's key ring or erasure marker) at rest
- * using a 32-byte master key (KEK), HKDF-SHA-256 per secret name, and AES-256-GCM bound to
- * `(client, secretName)`. Format: `fwpw1.<base64url(nonce || ciphertext || tag)>`.
- */
-export function wrapEnvelope(
-  masterKey: Uint8Array,
-  client: string,
-  secretName: string,
-  plaintext: string,
-  nonce: Uint8Array = generateNonce(),
-): string {
-  if (masterKey.byteLength !== KEY_LENGTH) {
-    throw new RangeError(`Master key must be ${KEY_LENGTH} bytes, got ${masterKey.byteLength}`);
-  }
-  if (nonce.byteLength !== NONCE_SIZE) {
-    throw new RangeError(`AES-256-GCM nonce must be ${NONCE_SIZE} bytes, got ${nonce.byteLength}`);
-  }
-  const kek = deriveKey(masterKey, "wrap", secretName);
-  const cipher = createCipheriv("aes-256-gcm", kek, nonce, { authTagLength: TAG_SIZE });
-  cipher.setAAD(envelopeAssociatedData(client, secretName));
-  const part1 = cipher.update(plaintext, "utf8");
-  const part2 = cipher.final();
-  const tag = cipher.getAuthTag();
-  const combined = Buffer.concat([nonce, part1, part2, tag]);
-  return `${ENVELOPE_PREFIX}.${encodeBase64UrlNoPad(combined)}`;
-}
-
-/**
- * Envelope-decrypts a `fwpw1.<data>` payload wrapped by {@link wrapEnvelope}.
- * Returns `null` if format, key, AAD, tag, or UTF-8 validation fails.
- */
-export function unwrapEnvelope(
-  masterKey: Uint8Array,
-  client: string,
-  secretName: string,
-  wrapped: string,
-): string | null {
-  if (masterKey.byteLength !== KEY_LENGTH) {
-    return null;
-  }
-  const dotIdx = wrapped.indexOf(".");
-  if (dotIdx < 0 || wrapped.indexOf(".", dotIdx + 1) >= 0) {
-    return null;
-  }
-  const prefix = wrapped.slice(0, dotIdx);
-  const encoded = wrapped.slice(dotIdx + 1);
-  if (prefix !== ENVELOPE_PREFIX) {
-    return null;
-  }
-  const data = decodeBase64UrlStrict(encoded);
-  if (data === null || data.byteLength < NONCE_SIZE + TAG_SIZE) {
-    return null;
-  }
-  const nonce = data.subarray(0, NONCE_SIZE);
-  const ciphertext = data.subarray(NONCE_SIZE, data.byteLength - TAG_SIZE);
-  const tag = data.subarray(data.byteLength - TAG_SIZE);
-  const kek = deriveKey(masterKey, "wrap", secretName);
-
-  try {
-    const decipher = createDecipheriv("aes-256-gcm", kek, nonce, { authTagLength: TAG_SIZE });
-    decipher.setAAD(envelopeAssociatedData(client, secretName));
-    decipher.setAuthTag(tag);
-    const plain = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
-    return decodeUtf8Strict(new Uint8Array(plain.buffer, plain.byteOffset, plain.byteLength));
-  } catch {
-    return null;
-  }
 }

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, symlink, truncate, writeFile } from "node:fs/promises";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
@@ -627,6 +627,28 @@ describe("folder driver security & env restrictions", () => {
       const rel = await FolderObjectStore.open("s", "relative/path", "local");
       assert.equal(rel.ok, false);
       if (!rel.ok) assert.ok(rel.error.includes("absolute"));
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("a stream is read from the file as fast as its reader takes it", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "seroni-obj-slow-"));
+    try {
+      const opened = await FolderObjectStore.open("slow", dir, "test");
+      assert.ok(opened.ok);
+      const size = 4 * 1024 * 1024;
+      assert.ok((await opened.value.put("big.bin", new Uint8Array(size).fill(7))).ok);
+      const stream = await opened.value.openStream("big.bin");
+      assert.ok(stream.ok && stream.value);
+      const reader = stream.value.body.getReader();
+      const first = await reader.read();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      // Nobody asked for more: the rest is still in the file, so cutting the file short shows.
+      await truncate(path.join(dir, "big.bin"), 1024 * 1024);
+      let total = first.value?.byteLength ?? 0;
+      for (let next = await reader.read(); !next.done; next = await reader.read()) total += next.value.byteLength;
+      assert.ok(total < size, `${total} bytes were read ahead`);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

@@ -17,8 +17,10 @@ import {
   type LoopGate,
   type Metrics,
   type Result,
+  withActiveSpan,
+  type ActiveSpan,
 } from "@seroni/core";
-import { runMigrations, type Db, type DbError, type Tx } from "@seroni/db";
+import { runMigrations, withTransaction, type Db, type DbError, type Tx } from "@seroni/db";
 import { createSqlClient } from "@seroni/runtime";
 import {
   FakeClock,
@@ -46,6 +48,7 @@ import {
   type Repository,
   type UseCase,
   type VersionCheck,
+  notFoundError,
 } from "@seroni/usecase";
 import {
   OUTBOX_TYPE_USAGE,
@@ -60,6 +63,7 @@ import {
   newMeter,
   recordedUsage,
   toUseCaseError,
+  type UsageStep,
 } from "../src/index.ts";
 
 const SHIPMENTS_DISPATCHED = newMeter(
@@ -203,6 +207,13 @@ class ShipmentRepo implements Repository<Shipment, string> {
   }
 }
 
+/** What the runner does with a step of a plan. */
+async function commitUsage(db: Db, step: UsageStep): Promise<void> {
+  const res = await withTransaction<void, DbError>(db, (tx) => step.write(tx), (e) => e);
+  assert.ok(res.ok, JSON.stringify(res));
+  step.afterCommit();
+}
+
 describe("PostgreSQL 18 integration: outbox recording, UseCaseRunner, log driver, and refusals", () => {
   let pg: Awaited<ReturnType<typeof acquireTestPostgres>>;
 
@@ -225,7 +236,7 @@ describe("PostgreSQL 18 integration: outbox recording, UseCaseRunner, log driver
     return iso;
   }
 
-  it("writes USAGE outbox rows atomically via recordCommitted and recordBatch", async () => {
+  it("writes the USAGE row Go writes: no group, the writer's trace context in headers only", async () => {
     const iso = await freshDb();
     try {
       const clock = FakeClock.atIso("2026-12-04T10:15:30.120Z");
@@ -256,70 +267,38 @@ describe("PostgreSQL 18 integration: outbox recording, UseCaseRunner, log driver
       if (!built.ok) return;
       const meters = built.value;
 
-      // Single committed record with traceparent header
-      const recRes = await meters.recordCommitted(iso.db, clientCtx("acme", "corr-42"), SHIPMENTS_DISPATCHED, 3, {
+      const span = {
+        startChild: () => span,
+        isRecording: () => false,
+        carrier: (use: string) => ({ traceparent: "tp", tracestate: `fw=${use}` }),
+        setAttributes: () => {},
+        markFailed: () => {},
+        end: () => {},
+      } as unknown as ActiveSpan;
+      const step = meters.record(clientCtx("acme", "corr-42"), SHIPMENTS_DISPATCHED, 3, {
         reference: "ship_<7>&",
-        headers: { traceparent: "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01" },
       });
-      assert.equal(recRes.ok, true);
-      if (!recRes.ok) return;
+      assert.ok(step.ok);
+      clock.advanceMs(250); // the row is written later than the usage happened
+      await withActiveSpan(span, () => commitUsage(iso.db, step.value));
 
-      // Verify raw row columns (message_group NULL, traceparent in headers JSONB object and NOT in payload)
       const rawRow = await iso.db.query(
-        "SELECT id, type, message_group, status, client_id, payload_size, headers, jsonb_typeof(headers) AS headers_type, payload FROM outbox_messages WHERE id = $1",
-        [recRes.value.id],
+        "SELECT type, message_group, status, client_id, payload_size, headers::text AS headers, jsonb_typeof(headers) AS headers_type, payload, (extract(epoch FROM created_at) * 1000)::bigint::text AS created_ms FROM outbox_messages WHERE id = $1",
+        [step.value.id],
       );
-      assert.equal(rawRow.ok, true);
-      if (!rawRow.ok) return;
+      assert.ok(rawRow.ok);
       const row = rawRow.value.rows[0]!;
       assert.equal(row["type"], OUTBOX_TYPE_USAGE);
       assert.equal(row["message_group"], null);
       assert.equal(Number(row["status"]), 0);
       assert.equal(row["client_id"], "acme");
-      assert.equal(Number(row["payload_size"]), Buffer.byteLength(recRes.value.payload, "utf8"));
-      assert.equal(String(row["payload"]).includes("traceparent"), false);
+      assert.equal(row["payload"], step.value.payload);
+      assert.equal(Number(row["payload_size"]), Buffer.byteLength(step.value.payload, "utf8"));
       assert.equal(row["headers_type"], "object");
-      const hdrs =
-        typeof row["headers"] === "string"
-          ? (JSON.parse(row["headers"]) as Record<string, unknown>)
-          : (row["headers"] as Record<string, unknown>);
-      assert.equal(
-        hdrs["traceparent"],
-        "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
-      );
-
-      // Invalid batch item writes ZERO rows (all-or-nothing upfront validation)
-      const badBatch = await meters.recordBatch(iso.db, clientCtx("acme", "corr-bad"), [
-        { meter: SHIPMENTS_DISPATCHED, quantity: 2 },
-        { meter: PAGES_RENDERED, quantity: 0 },
-      ]);
-      assert.equal(badBatch.ok, false);
-
-      // Valid batch writes all rows in one transaction
-      const goodBatch = await meters.recordBatch(iso.db, clientCtx("globex", "corr-batch"), [
-        { meter: SHIPMENTS_DISPATCHED, quantity: 2, options: { reference: "ord-1" } },
-        { meter: PAGES_RENDERED, quantity: 14, options: { reference: "doc-9" } },
-      ]);
-      assert.equal(goodBatch.ok, true);
-
-      const all = await recordedUsage(iso.db);
-      assert.equal(all.ok, true);
-      if (!all.ok) return;
-      assert.equal(all.value.length, 3);
-      assert.equal(all.value[0]!.meter, SHIPMENTS_DISPATCHED.code);
-      assert.equal(all.value[0]!.quantity, 3);
-      assert.equal(all.value[0]!.reference, "ship_<7>&");
-      assert.equal(all.value[1]!.clientCode, "globex");
-      assert.equal(all.value[1]!.quantity, 2);
-      assert.equal(all.value[2]!.meter, PAGES_RENDERED.code);
-      assert.equal(all.value[2]!.quantity, 14);
-
+      assert.deepEqual(JSON.parse(String(row["headers"])), { traceparent: "tp", tracestate: "fw=row" });
+      assert.equal(Number(row["created_ms"]), step.value.occurredAt + 250);
       assert.equal(
         counterValue(boot.metrics, "fw_usage_recorded_total", { meter: SHIPMENTS_DISPATCHED.code }),
-        2,
-      );
-      assert.equal(
-        counterValue(boot.metrics, "fw_usage_recorded_total", { meter: PAGES_RENDERED.code }),
         1,
       );
     } finally {
@@ -452,6 +431,7 @@ describe("PostgreSQL 18 integration: outbox recording, UseCaseRunner, log driver
         load(ctx, auth, db) {
           return repo.find(db, ctx.client, command(auth).id);
         },
+        whenMissing: () => notFoundError("SHIPMENT_NOT_FOUND", "No such shipment."),
         async execute(ctx, auth, _db, loadedShip) {
           const cmd = command(auth);
           const ev = events.of(ctx, SHIPMENT_EVENT_TYPE, cmd.id, { note: cmd.note });
@@ -474,7 +454,7 @@ describe("PostgreSQL 18 integration: outbox recording, UseCaseRunner, log driver
           onAttempt: (a) => attempts.push(a),
         },
       );
-      assert.equal(rRetry.ok, true);
+      assert.equal(rRetry.ok, true, JSON.stringify(rRetry));
       assert.deepEqual(attempts, [1, 2]);
       rows = await recordedUsage(iso.db);
       assert.equal(rows.ok && rows.value.length, 3); // 2 from before + EXACTLY 1 from retry!
@@ -569,11 +549,11 @@ describe("PostgreSQL 18 integration: outbox recording, UseCaseRunner, log driver
       if (!built.ok) return;
       const meters = built.value;
 
-      const rec = await meters.recordCommitted(iso.db, clientCtx("acme", "corr-log"), SHIPMENTS_DISPATCHED, 9, {
+      const rec = meters.record(clientCtx("acme", "corr-log"), SHIPMENTS_DISPATCHED, 9, {
         reference: "private-ref-99",
       });
-      assert.equal(rec.ok, true);
-      if (!rec.ok) return;
+      assert.ok(rec.ok);
+      await commitUsage(iso.db, rec.value);
 
       // Before pass: status = 0
       const before = await recordedUsage(iso.db);

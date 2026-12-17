@@ -60,6 +60,7 @@ export const RateLimitModule: Module<RateLimitDeclared> = {
               out.push(
                 MemoryRateLimiter.create(s.name, policy, {
                   clock: boot.clock,
+                  logger: boot.logger,
                   ...(s.maxKeys !== undefined ? { maxKeys: s.maxKeys } : {}),
                 }),
               );

@@ -1,15 +1,14 @@
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
 import { after, before, describe, it } from "node:test";
 import {
   ClientId,
   CorrelationId,
   MemoryMetrics,
-  Secret,
   createContext,
   formatRfc3339,
 } from "@seroni/core";
 import { runMigrations } from "@seroni/db";
+import { LOCKS_MIGRATION_SET, databaseLockStore } from "@seroni/locks";
 import { SecretResolver, cachedSecretStore } from "@seroni/secrets";
 import {
   FakeClock,
@@ -19,16 +18,10 @@ import {
 } from "@seroni/testing";
 import {
   DEFAULT_KEY_NAME,
-  ENVELOPE_PREFIX,
-  KeyRing,
-  PROTECT_MIGRATION_SET,
   ProtectedField,
   ProtectedValue,
   createProtector,
-  postgresKeyStore,
-  postgresProtectLock,
-  unwrapEnvelope,
-  wrapEnvelope,
+  memoryKeyStore,
 } from "../src/index.ts";
 
 function makeCtx(client: string) {
@@ -38,21 +31,15 @@ function makeCtx(client: string) {
   });
 }
 
-describe("PostgreSQL 18 key store, envelope encryption, migrations, and advisory lock", () => {
+describe("protector over the shared database lock", () => {
   let pg: Awaited<ReturnType<typeof acquireTestPostgres>>;
   let iso: IsolatedDatabase;
 
   before(async () => {
     pg = await acquireTestPostgres();
     iso = await createIsolatedDatabase(pg.baseUrl);
-    const mig = await runMigrations(iso.db, [PROTECT_MIGRATION_SET]);
+    const mig = await runMigrations(iso.db, [LOCKS_MIGRATION_SET]);
     assert.equal(mig.ok, true, mig.ok ? "" : mig.error.problems.map((p) => p.message).join("; "));
-    assert.equal(mig.value.length, 1);
-
-    // Re-running migrations must be idempotent
-    const mig2 = await runMigrations(iso.db, [PROTECT_MIGRATION_SET]);
-    assert.equal(mig2.ok, true);
-    assert.equal(mig2.value.length, 0);
   });
 
   after(async () => {
@@ -60,13 +47,12 @@ describe("PostgreSQL 18 key store, envelope encryption, migrations, and advisory
     if (pg) pg.release();
   });
 
-  it("envelope-encrypts key rings at rest with masterKey and runs full seal/open/rotate/erase lifecycle", async () => {
-    const masterKey = new Uint8Array(randomBytes(32));
-    const store = postgresKeyStore(iso.db, { name: "pg", masterKey });
+  it("runs the full seal, open, rotate and erase lifecycle", async () => {
+    const store = memoryKeyStore({ name: "mem" });
     const clock = FakeClock.atIso("2026-12-03T12:00:00Z");
     const resolver = new SecretResolver({
-      stores: { pg: cachedSecretStore(store, { ttlMs: 5 * 60 * 1000, clock }) },
-      defaultStore: "pg",
+      stores: { mem: cachedSecretStore(store, { ttlMs: 5 * 60 * 1000, clock }) },
+      defaultStore: "mem",
     });
     const metrics = new MemoryMetrics();
 
@@ -76,7 +62,7 @@ describe("PostgreSQL 18 key store, envelope encryption, migrations, and advisory
     const built = createProtector({
       resolver,
       fields: [idField, emailField],
-      lock: postgresProtectLock(iso.db, clock),
+      lock: databaseLockStore(iso.db),
       clock,
       metrics,
     });
@@ -86,7 +72,7 @@ describe("PostgreSQL 18 key store, envelope encryption, migrations, and advisory
     const acme = ClientId.of("acme");
     const ctx = makeCtx("acme");
 
-    // 1. Concurrent first-write auto-provisioning under PostgreSQL advisory lock
+    // 1. Concurrent first-write auto-provisioning under the lock
     const concurrent = await Promise.all(
       Array.from({ length: 6 }, async (_, i) => {
         const plain = `800101500908${i}`;
@@ -108,32 +94,12 @@ describe("PostgreSQL 18 key store, envelope encryption, migrations, and advisory
       assert.equal(opened.value.value.reveal(), item.plain);
     }
 
-    // 2. Verify database row is envelope-encrypted at rest (fwpw1.<data>, wrapped=true, no plaintext kid/key)
-    const rawRow = await iso.db.query(
-      "SELECT secret_data, wrapped FROM fw_protect_keys WHERE client_id = $1 AND secret_name = $2",
-      [acme, DEFAULT_KEY_NAME],
-    );
-    assert.equal(rawRow.ok, true);
-    assert.equal(rawRow.value.rows.length, 1);
-    const secretData = String(rawRow.value.rows[0]!["secret_data"]);
-    const wrapped = rawRow.value.rows[0]!["wrapped"];
-    assert.equal(wrapped, true);
-    assert.equal(secretData.startsWith(`${ENVELOPE_PREFIX}.`), true);
-    assert.equal(secretData.includes(firstKid), false, "envelope ciphertext must not expose kid");
-
-    // Verify unwrapEnvelope works with the right masterKey and rejects wrong key/client
-    const unwrapped = unwrapEnvelope(masterKey, acme, DEFAULT_KEY_NAME, secretData);
-    assert.ok(unwrapped !== null);
-    assert.equal(unwrapped.startsWith(`${firstKid}:`), true);
-    assert.equal(unwrapEnvelope(new Uint8Array(randomBytes(32)), acme, DEFAULT_KEY_NAME, secretData), null);
-    assert.equal(unwrapEnvelope(masterKey, "other-client", DEFAULT_KEY_NAME, secretData), null);
-
-    // 3. Blind index before rotation
+    // 2. Blind index before rotation
     const idxOld = await protector.index(ctx, emailField, ProtectedValue.of("  Zoe@Example.COM "));
     assert.equal(idxOld.ok, true);
     assert.equal(idxOld.value.startsWith(`${firstKid}.`), true);
 
-    // 4. Key rotation via postgresKeyStore.rotateKey (transactional SELECT FOR UPDATE)
+    // 3. Key rotation in the key store
     const rotated = await store.rotateKey(acme);
     assert.equal(rotated.ok, true, rotated.ok ? "" : rotated.error.message);
     const secondKid = rotated.value.keyId;
@@ -165,7 +131,7 @@ describe("PostgreSQL 18 key store, envelope encryption, migrations, and advisory
     assert.ok(resealed.value !== null);
     assert.equal(resealed.value.startsWith(`fwp1.${secondKid}.`), true);
 
-    // 5. Retire firstKid: oldSealed reads as erased, resealed still opens
+    // 4. Retire firstKid: oldSealed reads as erased, resealed still opens
     const retired = await store.retireKey(acme, firstKid);
     assert.equal(retired.ok, true);
     assert.deepEqual(retired.value.kids, [secondKid]);
@@ -180,7 +146,7 @@ describe("PostgreSQL 18 key store, envelope encryption, migrations, and advisory
     assert.equal(openNewAfterRetire.value.kind, "opened");
     assert.equal(openNewAfterRetire.value.value.reveal(), concurrent[0]!.plain);
 
-    // 6. Cryptographic erasure via destroy()
+    // 5. Cryptographic erasure via destroy()
     const erased = await protector.destroy(ctx);
     assert.equal(erased.ok, true);
     assert.equal(erased.value.already, false);
@@ -196,7 +162,7 @@ describe("PostgreSQL 18 key store, envelope encryption, migrations, and advisory
     assert.equal(writeAfterDestroy.ok, false);
     assert.equal(writeAfterDestroy.error.kind, "erased");
 
-    // 7. Operator deletes marker to re-onboard client under a brand-new random kid
+    // 6. Operator deletes marker to re-onboard client under a brand-new random kid
     const deleted = await store.delete(acme);
     assert.equal(deleted.ok, true);
     assert.equal(deleted.value, true);
@@ -217,52 +183,5 @@ describe("PostgreSQL 18 key store, envelope encryption, migrations, and advisory
     assert.equal(newOpens.ok, true);
     assert.equal(newOpens.value.kind, "opened");
     assert.equal(newOpens.value.value.reveal(), "re-onboarded");
-  });
-
-  it("supports atomic putIfAbsent and rejects wrong masterKey as unavailable", async () => {
-    const masterKeyHex = randomBytes(32).toString("hex");
-    const store = postgresKeyStore(iso.db, {
-      name: "pg-hex",
-      masterKey: Secret.of(masterKeyHex),
-    });
-    const client = ClientId.of("globex");
-
-    const ring1 = KeyRing.generate();
-    const ring2 = KeyRing.generate();
-
-    const first = await store.putIfAbsent(client, DEFAULT_KEY_NAME, Secret.of(ring1.encode()));
-    assert.equal(first.ok, true);
-    assert.equal(first.value.created, true);
-
-    const second = await store.putIfAbsent(client, DEFAULT_KEY_NAME, Secret.of(ring2.encode()));
-    assert.equal(second.ok, true);
-    assert.equal(second.value.created, false);
-
-    // First key won and was never overwritten
-    const found = await store.find(client, DEFAULT_KEY_NAME);
-    assert.equal(found.ok, true);
-    assert.equal(found.value.kind, "found");
-    assert.equal(found.value.value.reveal(), ring1.encode());
-
-    // Wrong masterKey makes Protector return unavailable (never leaks or overwrites)
-    const wrongStore = postgresKeyStore(iso.db, {
-      name: "pg-wrong",
-      masterKey: new Uint8Array(randomBytes(32)),
-    });
-    const field = ProtectedField.of("customer.name");
-    const built = createProtector({
-      keyStore: wrongStore,
-      fields: [field],
-      lock: postgresProtectLock(iso.db),
-    });
-    assert.equal(built.ok, true);
-    const openFail = await built.value.seal(makeCtx("globex"), field, ProtectedValue.of("alice"));
-    assert.equal(openFail.ok, false);
-    assert.equal(openFail.error.kind, "unavailable");
-
-    // Envelope helper round-trip sanity check
-    const mk = new Uint8Array(Buffer.from(masterKeyHex, "hex"));
-    const env = wrapEnvelope(mk, "globex", DEFAULT_KEY_NAME, "hello");
-    assert.equal(unwrapEnvelope(mk, "globex", DEFAULT_KEY_NAME, env), "hello");
   });
 });

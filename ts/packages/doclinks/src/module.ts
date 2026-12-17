@@ -100,14 +100,14 @@ export interface PartitionRegistry {
 
 /** Code-supplied dependencies and runtime options for building `Links` (contract §12). */
 export interface BuildLinksOptions {
-  /** Required: database containing `fw_document_links` (the default database instance). */
-  readonly db?: Db;
-  /** Required: partition manager with `table()` (`fw_document_links`) registered. */
-  readonly partitions?: PartitionRegistry;
-  /** Required: application object stores. */
-  readonly stores?: ObjectStores;
-  /** Required: rate-limiting middleware for the public route (e.g. `rateLimitMiddleware`). */
-  readonly limit?: HttpMiddleware;
+  /** The database containing `fw_document_links` (the default database instance). */
+  readonly db: Db;
+  /** The partition manager with `table()` (`fw_document_links`) registered. */
+  readonly partitions: PartitionRegistry;
+  /** The application's object stores. */
+  readonly stores: ObjectStores;
+  /** The rate-limiting middleware for the public route (e.g. `rateLimitMiddleware`). */
+  readonly limit: HttpMiddleware;
   /** Optional: client-lifecycle active gate (`ClientGate`). */
   readonly clients?: ClientGate;
   /** Optional: custom language-only refusal HTML page renderer. */
@@ -181,7 +181,8 @@ const PROBE_CLIENT = ClientId.of("client-prefix-check");
 async function buildLinks(
   declared: DocumentLinksDeclared,
   boot: Boot,
-  opts: BuildLinksOptions,
+  // Partial: a caller that is not type-checked gets a start-up problem for what it left out.
+  opts: Partial<BuildLinksOptions>,
 ): Promise<Result<Links, StartupError>> {
   const problems: StartupProblem[] = [];
   const add = (key: string, message: string): void => {

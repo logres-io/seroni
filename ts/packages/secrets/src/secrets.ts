@@ -32,7 +32,7 @@ const FORBIDDEN_ENV_PREFIXES: readonly string[] = [
   "SECRETS_",
 ];
 
-const STRICT_UTF8_DECODER = new TextDecoder("utf-8", { fatal: true });
+const STRICT_UTF8_DECODER = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 export interface ParsedSecretRef {
   readonly store: string | null;
@@ -111,6 +111,10 @@ export interface SecretStore {
   readonly inMemory?: boolean;
   find(client: ClientId, name: string): Promise<Result<SecretResult, SecretStoreError>>;
   put?(client: ClientId, name: string, value: Secret): Promise<Result<void, SecretStoreError>>;
+  /** The stored id of a client known under an alias, so that both names share one cache entry. */
+  canonical?(client: ClientId): ClientId;
+  /** True for a store that keeps its own cache: the module puts no second one over it. */
+  readonly caches?: boolean;
   evict?(client: ClientId, name: string): void;
   evictAll?(): void;
 }
@@ -479,86 +483,156 @@ export function memorySecretStore(opts?: { readonly name?: string }): MemorySecr
 // ---------------------------------------------------------------------------
 
 export interface CachePolicyOptions {
-  /** Cache TTL in milliseconds (default 300_000 = 5m, 0 disables caching, max 86_400_000 = 24h). */
   readonly ttlMs?: number;
-  /** Maximum cached entries (default 10_000, 1..1_000_000). */
   readonly maxEntries?: number;
+  /** How long after the ttl the last value is still served while the store fails. 0 turns it off. */
+  readonly staleIfErrorMs?: number;
   readonly clock?: Clock;
+  readonly logger?: Logger;
 }
 
 const DEFAULT_CACHE_TTL_MS = 5 * 60 * 1000;
+const DEFAULT_STALE_IF_ERROR_MS = 5 * 60 * 1000;
 const MAX_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_CACHE_MAX = 10_000;
 const MAX_CACHE_MAX = 1_000_000;
 
 interface CacheEntry {
+  readonly client: ClientId;
+  readonly name: string;
   readonly value: Secret;
   readonly expiresAtMs: number;
+  readonly staleUntilMs: number;
 }
 
+interface Flight {
+  readonly client: ClientId;
+  readonly name: string;
+  readonly answer: Promise<Result<SecretResult, SecretStoreError>>;
+}
+
+/**
+ * Wraps a store with a bounded LRU cache. "Not found" is never cached, concurrent misses make one
+ * call, and while the store fails the last value is served for `staleIfErrorMs`.
+ */
 export function cachedSecretStore(inner: SecretStore, opts: CachePolicyOptions = {}): SecretStore {
   const ttlMs = opts.ttlMs ?? DEFAULT_CACHE_TTL_MS;
   const maxEntries = opts.maxEntries ?? DEFAULT_CACHE_MAX;
+  const staleMs = opts.staleIfErrorMs ?? DEFAULT_STALE_IF_ERROR_MS;
   if (!Number.isFinite(ttlMs) || ttlMs < 0 || ttlMs > MAX_CACHE_TTL_MS) {
     throw new RangeError("secret cache ttlMs must be between 0 and 24h");
   }
   if (!Number.isInteger(maxEntries) || maxEntries < 1 || maxEntries > MAX_CACHE_MAX) {
     throw new RangeError("secret cache maxEntries must be between 1 and 1000000");
   }
-  if (ttlMs === 0) {
-    return inner;
+  if (!Number.isFinite(staleMs) || staleMs < 0 || staleMs > MAX_CACHE_TTL_MS) {
+    throw new RangeError("secret cache staleIfErrorMs must be between 0 and 24h");
   }
+  if (ttlMs === 0) return inner;
 
   const clock = opts.clock ?? systemClock();
+  const logger = opts.logger ?? noopLogger();
   const cache = new Map<string, CacheEntry>();
+  const inFlight = new Map<string, Flight>();
+  // Moved by every evict, so a lookup that began before it keeps its answer out of the cache.
+  let epoch = 0;
+
+  const canonical = (client: ClientId): ClientId => inner.canonical?.(client) ?? client;
   const makeKey = (client: ClientId, name: string): string => `${client}\0${name}`;
 
-  const evict = (client: ClientId, name: string): void => {
-    cache.delete(makeKey(client, name));
-    inner.evict?.(client, name);
+  const drop = (client: ClientId, name: string): void => {
+    const stored = canonical(client);
+    const same = (e: { readonly client: ClientId; readonly name: string }): boolean =>
+      e.name === name && (e.client === client || e.client === stored);
+    epoch++;
+    for (const [k, e] of cache) if (same(e)) cache.delete(k);
+    for (const [k, f] of inFlight) if (same(f)) inFlight.delete(k);
   };
 
-  const evictAll = (): void => {
-    cache.clear();
-    inner.evictAll?.();
+  const ask = async (
+    key: string,
+    client: ClientId,
+    name: string,
+    old: CacheEntry | undefined,
+  ): Promise<Result<SecretResult, SecretStoreError>> => {
+    const started = epoch;
+    const res = await inner.find(client, name);
+    if (!res.ok) {
+      const leftMs = old === undefined ? 0 : old.staleUntilMs - clock.monotonicMs();
+      if (old === undefined || epoch !== started || leftMs <= 0) return res;
+      logger.warn("secret store could not be read; serving the last value", {
+        store: inner.name,
+        client,
+        name,
+        reason: res.error.message,
+        stale_for_ms: leftMs,
+      });
+      return ok({ kind: "found", value: old.value });
+    }
+    if (res.value.kind !== "found") {
+      cache.delete(key);
+      return res;
+    }
+    if (epoch !== started) return res;
+    const now = clock.monotonicMs();
+    const stored = canonical(client); // the store may have learned the alias from this answer
+    cache.delete(key);
+    cache.delete(makeKey(stored, name));
+    cache.set(makeKey(stored, name), {
+      client: stored,
+      name,
+      value: res.value.value,
+      expiresAtMs: now + ttlMs,
+      staleUntilMs: now + ttlMs + staleMs,
+    });
+    while (cache.size > maxEntries) {
+      const oldest = cache.keys().next().value;
+      if (oldest === undefined) break;
+      cache.delete(oldest);
+    }
+    return res;
   };
 
   const store: SecretStore = {
     name: inner.name,
-    writable: inner.writable,
+    ...(inner.writable !== undefined ? { writable: inner.writable } : {}),
+    canonical,
     async find(client: ClientId, name: string): Promise<Result<SecretResult, SecretStoreError>> {
-      const k = makeKey(client, name);
+      const stored = canonical(client);
+      const key = makeKey(stored, name);
       const now = clock.monotonicMs();
-      const existing = cache.get(k);
+      const existing = cache.get(key);
+      let old: CacheEntry | undefined;
       if (existing) {
         if (now < existing.expiresAtMs) {
-          // LRU refresh: move to end
-          cache.delete(k);
-          cache.set(k, existing);
+          cache.delete(key);
+          cache.set(key, existing);
           return ok({ kind: "found", value: existing.value });
         }
-        cache.delete(k);
+        if (now < existing.staleUntilMs) old = existing;
+        else cache.delete(key);
       }
-
-      const res = await inner.find(client, name);
-      if (res.ok && res.value.kind === "found") {
-        if (cache.size >= maxEntries) {
-          const oldestKey = cache.keys().next().value;
-          if (oldestKey !== undefined) {
-            cache.delete(oldestKey);
-          }
-        }
-        cache.set(k, {
-          value: res.value.value,
-          expiresAtMs: clock.monotonicMs() + ttlMs,
-        });
+      const running = inFlight.get(key);
+      if (running) return running.answer;
+      const flight: Flight = { client: stored, name, answer: ask(key, client, name, old) };
+      inFlight.set(key, flight);
+      try {
+        return await flight.answer;
+      } finally {
+        if (inFlight.get(key) === flight) inFlight.delete(key);
       }
-      return res;
     },
-    evict,
-    evictAll,
+    evict(client: ClientId, name: string): void {
+      drop(client, name);
+      inner.evict?.(client, name);
+    },
+    evictAll(): void {
+      epoch++;
+      cache.clear();
+      inFlight.clear();
+      inner.evictAll?.();
+    },
   };
-
   if (inner.put) {
     const innerPut = inner.put.bind(inner);
     return {
@@ -567,13 +641,12 @@ export function cachedSecretStore(inner: SecretStore, opts: CachePolicyOptions =
         try {
           return await innerPut(client, name, value);
         } finally {
-          // Always drop cached value whether or not the write succeeded
-          cache.delete(makeKey(client, name));
+          drop(client, name);
+          inner.evict?.(client, name);
         }
       },
     };
   }
-
   return store;
 }
 

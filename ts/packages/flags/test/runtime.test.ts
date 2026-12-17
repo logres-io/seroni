@@ -93,6 +93,7 @@ function operatorCtx(perms: readonly string[] = ["haullink:admin:flags:manage"])
   return createContext({
     client: PLATFORM_CLIENT_ID,
     correlation: CORR,
+    tier: "ANCHOR",
     principal: {
       id: PrincipalId.of("prn_op1"),
       kind: "user",
@@ -429,6 +430,11 @@ describe("FlagsAdminService governance, permissions, and summary helpers", () =>
     const op = operatorCtx();
     const acme = clientCtx(ACME);
     const beta = clientCtx(BETA);
+
+    // The tier makes an operator, not the platform client
+    assert.equal(evalContextFromContext(op).tier, "ANCHOR");
+    const { tier: _tier, ...untiered } = op;
+    assert.equal((await admin.update(untiered, flagPickupPin.key, { killed: true })).ok, false);
 
     // Operator sets global rule + overrides for both ACME and BETA
     must(

@@ -25,6 +25,7 @@ import {
   type CircuitBreakerPolicy,
   type CircuitState,
 } from "./circuit-breaker.ts";
+import { parseRetryAfterMs } from "./retry-after.ts";
 
 export type HttpClientErrorKind =
   | "connect"
@@ -218,11 +219,7 @@ export function fetchTransport(): HttpTransport {
         }
         const causeCode = (thrown as { cause?: { code?: string }; code?: string })?.cause?.code ??
           (thrown as { code?: string })?.code ?? "";
-        const isConnect =
-          causeCode === "ECONNREFUSED" ||
-          causeCode === "ENOTFOUND" ||
-          causeCode === "EHOSTUNREACH" ||
-          causeCode === "ConnectionRefused";
+        const isConnect = CONNECT_CODES.has(causeCode);
         return err({
           kind: isConnect ? "connect" : "io",
           service: meta.service,
@@ -322,7 +319,56 @@ const HEADER_NAME_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 const FORBIDDEN_HEADERS = new Set(["host", "content-length", "transfer-encoding", "connection"]);
 const IDEMPOTENT_METHODS = new Set(["GET", "HEAD", "OPTIONS", "PUT", "DELETE"]);
 const UTF8_ENCODER = new TextEncoder();
-const UTF8_DECODER = new TextDecoder("utf-8", { fatal: false });
+const UTF8_DECODER = new TextDecoder("utf-8", { fatal: false, ignoreBOM: true });
+const USER_AGENT = "flowcatalyst-framework-httpclient";
+const CONNECT_CODES: ReadonlySet<string> = new Set([
+  "ECONNREFUSED",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "EADDRNOTAVAIL",
+  "ETIMEDOUT",
+  "UND_ERR_CONNECT_TIMEOUT",
+  "ConnectionRefused",
+  "FailedToOpenSocket",
+]);
+const MAX_SERVICE_NAME_LENGTH = 100;
+const MAX_IDEMPOTENCY_KEY_BYTES = 255;
+const MAX_TOKEN_ANSWER_BYTES = 64 * 1024;
+const DEFAULT_TOKEN_LIFETIME_SEC = 300;
+const HEADER_VALUE_FORBIDDEN_RE = /[\r\n\0]/;
+const PLACEHOLDER_RE = /\{([A-Za-z][A-Za-z0-9]*)\}/g;
+const LITERAL_PATH_RE =
+  /^[A-Za-z0-9\-._~!$&'()*+,;=:@]*(?:%[0-9A-Fa-f]{2}[A-Za-z0-9\-._~!$&'()*+,;=:@]*)*$/;
+
+/** Percent-encodes every UTF-8 byte except the unreserved characters. */
+function percentEncode(value: string): string {
+  return encodeURIComponent(value.toWellFormed()).replace(
+    /[!'()*]/g,
+    (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+}
+
+/** application/x-www-form-urlencoded, as {@link URLSearchParams} writes one value. */
+function formEscape(value: string): string {
+  return new URLSearchParams([["", value]]).toString().slice(1);
+}
+
+/** A credential that cannot be a header value is an auth failure, and its text is never quoted. */
+function checkedCredential(value: string): string {
+  if (HEADER_VALUE_FORBIDDEN_RE.test(value)) throw new RangeError("not a header value");
+  return value;
+}
+
+/** Sets a header whatever the case a lower layer wrote it in. */
+function setHeader(headers: Record<string, string>, name: string, value: string): void {
+  const lower = name.toLowerCase();
+  for (const k of Object.keys(headers)) {
+    if (k !== name && k.toLowerCase() === lower) delete headers[k];
+  }
+  headers[name] = value;
+}
 
 function validateHeader(name: string, value: string): void {
   if (!HEADER_NAME_RE.test(name)) {
@@ -331,7 +377,7 @@ function validateHeader(name: string, value: string): void {
   if (FORBIDDEN_HEADERS.has(name.toLowerCase())) {
     throw new RangeError(`Header '${name}' is controlled by the HTTP client`);
   }
-  if (/[\r\n\0]/.test(value)) {
+  if (HEADER_VALUE_FORBIDDEN_RE.test(value)) {
     throw new RangeError(`Header '${name}' value contains forbidden control characters`);
   }
 }
@@ -352,6 +398,9 @@ function validateTokenUrl(raw: string): URL {
   const loopback = u.hostname === "localhost" || u.hostname === "127.0.0.1" || u.hostname === "::1" || u.hostname === "[::1]";
   if (u.protocol !== "https:" && !(u.protocol === "http:" && loopback)) {
     throw new RangeError("tokenUrl must be https, or http to a loopback address");
+  }
+  if (u.username || u.password) {
+    throw new RangeError("tokenUrl must not carry user info");
   }
   return u;
 }
@@ -376,19 +425,24 @@ function resolvePath(pathTemplate: string, pathParams?: Readonly<Record<string, 
     if (seg === "." || seg === "..") {
       throw new RangeError(`Request path must not contain '.' or '..' segments: ${pathTemplate}`);
     }
-    const m = /^\{([A-Za-z0-9_.-]+)\}$/.exec(seg);
-    if (m) {
-      const name = m[1]!;
-      const val = pathParams?.[name];
-      if (val === undefined || val.length === 0 || val === "." || val === "..") {
-        throw new RangeError(`Missing or invalid path parameter '${name}'`);
-      }
-      used.add(name);
-      resolved.push(encodeURIComponent(val));
-    } else {
-      resolved.push(seg);
+    if (!LITERAL_PATH_RE.test(seg.replace(PLACEHOLDER_RE, ""))) {
+      throw new RangeError(`Request path contains a character that must be percent-encoded: ${pathTemplate}`);
     }
+    resolved.push(
+      seg.replace(PLACEHOLDER_RE, (_whole, name: string) => {
+        if (used.has(name)) {
+          throw new RangeError(`Placeholder '${name}' appears twice in '${pathTemplate}'`);
+        }
+        const val = pathParams?.[name];
+        if (val === undefined || val.length === 0 || val === "." || val === "..") {
+          throw new RangeError(`Missing or invalid path parameter '${name}'`);
+        }
+        used.add(name);
+        return percentEncode(val);
+      }),
+    );
   }
+
   if (pathParams) {
     for (const k of Object.keys(pathParams)) {
       if (!used.has(k)) {
@@ -397,19 +451,6 @@ function resolvePath(pathTemplate: string, pathParams?: Readonly<Record<string, 
     }
   }
   return `/${resolved.join("/")}`;
-}
-
-function parseRetryAfterMs(raw: string | undefined, nowMs: number): number | undefined {
-  if (!raw) return undefined;
-  const trimmed = raw.trim();
-  if (/^\d+$/.test(trimmed)) {
-    return Number(trimmed) * 1000;
-  }
-  const dateMs = Date.parse(trimmed);
-  if (Number.isFinite(dateMs)) {
-    return Math.max(0, dateMs - nowMs);
-  }
-  return undefined;
 }
 
 function defaultSleep(ms: number, signal?: AbortSignal): Promise<boolean> {
@@ -449,6 +490,7 @@ class ClientCredentialsTokenCache {
     timeoutMs: number,
   ) {
     validateTokenUrl(opts.tokenUrl);
+    if (opts.clientId.trim().length === 0) throw new RangeError("clientId must not be blank");
     this.#service = service;
     this.#opts = opts;
     this.#transport = transport;
@@ -456,9 +498,9 @@ class ClientCredentialsTokenCache {
     this.#timeoutMs = timeoutMs;
   }
 
-  clear(): void {
-    this.#cachedToken = undefined;
-    this.#expiresAtMs = 0;
+  /** Drops the token a 401 refused, unless another call already replaced it. */
+  invalidate(used: string): void {
+    if (this.#cachedToken === used) this.#cachedToken = undefined;
   }
 
   async getToken(method: string, pathTemplate: string): Promise<Result<string, HttpClientError>> {
@@ -479,7 +521,8 @@ class ClientCredentialsTokenCache {
 
         const headers: Record<string, string> = {
           "Content-Type": "application/x-www-form-urlencoded",
-          "User-Agent": "seroni-httpclient",
+          Accept: "application/json",
+          "User-Agent": USER_AGENT,
         };
         let clientSecret: string;
         try {
@@ -494,14 +537,16 @@ class ClientCredentialsTokenCache {
           });
         }
         if (this.#opts.method === "BASIC") {
-          const basic = Buffer.from(`${this.#opts.clientId}:${clientSecret}`, "utf8").toString("base64");
+          const pair = `${formEscape(this.#opts.clientId)}:${formEscape(clientSecret)}`;
+          const basic = Buffer.from(pair, "utf8").toString("base64");
           headers["Authorization"] = `Basic ${basic}`;
         } else {
           params.set("client_id", this.#opts.clientId);
           params.set("client_secret", clientSecret);
         }
 
-        const host = new URL(this.#opts.tokenUrl).host;
+        const host = new URL(this.#opts.tokenUrl).hostname;
+        const startedMs = this.#clock.now();
         const res = await this.#transport.send(
           {
             method: "POST",
@@ -509,7 +554,7 @@ class ClientCredentialsTokenCache {
             headers,
             body: UTF8_ENCODER.encode(params.toString()),
             timeoutMs: this.#timeoutMs,
-            maxResponseBytes: 1024 * 1024,
+            maxResponseBytes: MAX_TOKEN_ANSWER_BYTES,
           },
           { service: this.#service, pathTemplate: "/oauth/token" },
         );
@@ -533,7 +578,9 @@ class ClientCredentialsTokenCache {
         }
         let parsed: Record<string, unknown>;
         try {
-          parsed = JSON.parse(UTF8_DECODER.decode(res.value.body)) as Record<string, unknown>;
+          const tree: unknown = JSON.parse(UTF8_DECODER.decode(res.value.body));
+          if (typeof tree !== "object" || tree === null) throw new SyntaxError("not an object");
+          parsed = tree as Record<string, unknown>;
         } catch {
           return err({
             kind: "auth",
@@ -544,7 +591,10 @@ class ClientCredentialsTokenCache {
           });
         }
         const tokenType = parsed["token_type"];
-        if (typeof tokenType === "string" && tokenType.toLowerCase() !== "bearer") {
+        if (
+          tokenType !== undefined &&
+          (typeof tokenType !== "string" || tokenType.toLowerCase() !== "bearer")
+        ) {
           return err({
             kind: "auth",
             service: this.#service,
@@ -554,7 +604,11 @@ class ClientCredentialsTokenCache {
           });
         }
         const accessToken = parsed["access_token"];
-        if (typeof accessToken !== "string" || accessToken.length === 0) {
+        if (
+          typeof accessToken !== "string" ||
+          accessToken.trim().length === 0 ||
+          HEADER_VALUE_FORBIDDEN_RE.test(accessToken)
+        ) {
           return err({
             kind: "auth",
             service: this.#service,
@@ -563,13 +617,19 @@ class ClientCredentialsTokenCache {
             message: `${this.#service} ${method} ${pathTemplate}: missing access_token from ${host}`,
           });
         }
-        const expiresInSec =
-          typeof parsed["expires_in"] === "number" && parsed["expires_in"] > 0
-            ? parsed["expires_in"]
-            : 300;
-        const skewSec = Math.min(30, expiresInSec / 10);
+        const expiresIn = parsed["expires_in"] ?? DEFAULT_TOKEN_LIFETIME_SEC;
+        if (typeof expiresIn !== "number" || expiresIn < 1) {
+          return err({
+            kind: "auth",
+            service: this.#service,
+            method,
+            pathTemplate,
+            message: `${this.#service} ${method} ${pathTemplate}: invalid expires_in from ${host}`,
+          });
+        }
+        const lifetimeSec = Math.trunc(Math.min(expiresIn, 2 ** 31 - 1));
         this.#cachedToken = accessToken;
-        this.#expiresAtMs = this.#clock.now() + Math.max(1, expiresInSec - skewSec) * 1000;
+        this.#expiresAtMs = startedMs + (lifetimeSec - Math.min(30, lifetimeSec / 10)) * 1000;
         return ok(accessToken);
       } finally {
         this.#inFlight = undefined;
@@ -604,7 +664,7 @@ export class ServiceClient {
   #closed = false;
 
   constructor(opts: ServiceClientOptions) {
-    if (!SERVICE_NAME_RE.test(opts.name)) {
+    if (opts.name.length > MAX_SERVICE_NAME_LENGTH || !SERVICE_NAME_RE.test(opts.name)) {
       throw new RangeError(`Invalid service name '${opts.name}'`);
     }
     this.name = opts.name;
@@ -618,6 +678,10 @@ export class ServiceClient {
       throw new RangeError("retry.maxAttempts must be 1..10");
     }
     this.#auth = opts.auth ?? { kind: "none" };
+    if (this.#auth.kind === "basic" && this.#auth.username.includes(":")) {
+      throw new RangeError("a basic-auth user cannot contain ':'");
+    }
+    if (this.#auth.kind === "header") validateHeader(this.#auth.name, "");
     this.#clock = opts.clock ?? systemClock();
     this.#logger = opts.logger ?? noopLogger();
     this.#sleep = opts.sleep ?? defaultSleep;
@@ -668,21 +732,26 @@ export class ServiceClient {
         "service",
       );
       this.#circuitStateGauge.labels(this.name).set(0);
+      this.#circuitOpenedCounter.labels(this.name).inc(0);
+      this.#circuitRejectedCounter.labels(this.name).inc(0);
     }
 
     this.circuit = new CircuitBreaker(cbPolicy, {
       clock: this.#clock,
       observer: {
-        onStateChange: (_from, to, info) => {
+        onStateChange: (from, to, info) => {
           this.#circuitStateGauge?.labels(this.name).set(stateToGauge(to));
           if (to === "OPEN") {
             this.#circuitOpenedCounter?.labels(this.name).inc();
-            this.#logger.warn("http client circuit opened", {
+            this.#logger.warn("circuit opened", {
               service: this.name,
-              open_duration_ms: info?.openDurationMs,
+              window_attempts: info?.windowAttempts ?? 0,
+              window_failures: info?.windowFailures ?? 0,
+              open_for_ms: info?.openDurationMs,
+              from,
             });
           } else if (to === "CLOSED") {
-            this.#logger.info("http client circuit closed", { service: this.name });
+            this.#logger.info("circuit closed", { service: this.name, reset: info?.reset ?? false });
           }
         },
         onRejected: () => {
@@ -739,7 +808,7 @@ export class ServiceClient {
       case "bearer": {
         try {
           const tok = await this.#auth.token();
-          headers["Authorization"] = `Bearer ${tok}`;
+          setHeader(headers, "Authorization", checkedCredential(`Bearer ${tok}`));
           return ok(undefined);
         } catch (e: unknown) {
           return err({
@@ -757,7 +826,7 @@ export class ServiceClient {
             `${this.#auth.username}:${this.#auth.password()}`,
             "utf8",
           ).toString("base64");
-          headers["Authorization"] = `Basic ${encoded}`;
+          setHeader(headers, "Authorization", `Basic ${encoded}`);
           return ok(undefined);
         } catch (e: unknown) {
           return err({
@@ -771,7 +840,7 @@ export class ServiceClient {
       }
       case "header": {
         try {
-          headers[this.#auth.name] = this.#auth.value();
+          setHeader(headers, this.#auth.name, checkedCredential(this.#auth.value()));
           return ok(undefined);
         } catch (e: unknown) {
           return err({
@@ -786,7 +855,7 @@ export class ServiceClient {
       case "client-credentials": {
         const tokRes = await this.#tokenCache!.getToken(method, pathTemplate);
         if (!tokRes.ok) return tokRes;
-        headers["Authorization"] = `Bearer ${tokRes.value}`;
+        setHeader(headers, "Authorization", `Bearer ${tokRes.value}`);
         return ok(undefined);
       }
     }
@@ -811,52 +880,56 @@ export class ServiceClient {
 
     const basePath = this.#baseParsed.pathname.replace(/\/+$/, "");
     const targetUrl = new URL(`${this.#baseParsed.origin}${basePath}${resolvedPath}`);
-    if (opts.query) {
-      for (const [k, v] of Object.entries(opts.query)) {
-        if (Array.isArray(v)) {
-          for (const item of v) targetUrl.searchParams.append(k, item);
-        } else {
-          targetUrl.searchParams.append(k, v as string);
-        }
+    const query: string[] = [];
+    for (const [k, v] of Object.entries(opts.query ?? {})) {
+      for (const item of typeof v === "string" ? [v] : v) {
+        query.push(`${percentEncode(k)}=${percentEncode(item)}`);
       }
     }
+    if (query.length > 0) targetUrl.search = `?${query.join("&")}`;
 
     const baseHeaders: Record<string, string> = {
-      "User-Agent": "seroni-httpclient",
-      ...this.#defaultHeaders,
+      "User-Agent": USER_AGENT,
     };
+    for (const [k, v] of Object.entries(this.#defaultHeaders)) setHeader(baseHeaders, k, v);
     if (opts.headers) {
       for (const [k, v] of Object.entries(opts.headers)) {
         validateHeader(k, v);
-        baseHeaders[k] = v;
+        setHeader(baseHeaders, k, v);
       }
     }
     if (opts.idempotencyKey !== undefined) {
       validateHeader("Idempotency-Key", opts.idempotencyKey);
-      baseHeaders["Idempotency-Key"] = opts.idempotencyKey;
+      if (
+        opts.idempotencyKey.trim().length === 0 ||
+        UTF8_ENCODER.encode(opts.idempotencyKey).length > MAX_IDEMPOTENCY_KEY_BYTES
+      ) {
+        throw new RangeError(`an idempotency key is 1 to ${MAX_IDEMPOTENCY_KEY_BYTES} characters`);
+      }
+      setHeader(baseHeaders, "Idempotency-Key", opts.idempotencyKey);
     }
     if (opts.context) {
-      baseHeaders["X-Correlation-Id"] = opts.context.correlation;
+      setHeader(baseHeaders, "X-Correlation-Id", opts.context.correlation);
     }
     if (opts.traceparent) {
       validateHeader("traceparent", opts.traceparent);
-      baseHeaders["traceparent"] = opts.traceparent;
+      setHeader(baseHeaders, "traceparent", opts.traceparent);
     }
 
     let body: Uint8Array | undefined;
     if (opts.json !== undefined) {
       body = UTF8_ENCODER.encode(JSON.stringify(opts.json));
-      baseHeaders["Content-Type"] = opts.contentType ?? "application/json";
+      setHeader(baseHeaders, "Content-Type", opts.contentType ?? "application/json");
     } else if (opts.form !== undefined) {
       const sp = new URLSearchParams();
       for (const [k, v] of Object.entries(opts.form)) {
         sp.set(k, v);
       }
       body = UTF8_ENCODER.encode(sp.toString());
-      baseHeaders["Content-Type"] = "application/x-www-form-urlencoded";
+      setHeader(baseHeaders, "Content-Type", "application/x-www-form-urlencoded");
     } else if (opts.body !== undefined) {
       body = opts.body;
-      if (opts.contentType) baseHeaders["Content-Type"] = opts.contentType;
+      if (opts.contentType) setHeader(baseHeaders, "Content-Type", opts.contentType);
     }
 
     const hasIdempotencyHeader =
@@ -938,9 +1011,9 @@ export class ServiceClient {
         }
         const carried = span.carrier("call");
         if (carried !== undefined) {
-          if (opts.traceparent === undefined) headers["traceparent"] = carried.traceparent;
+          if (opts.traceparent === undefined) setHeader(headers, "traceparent", carried.traceparent);
           if (carried.tracestate.length > 0 && opts.traceparent === undefined) {
-            headers["tracestate"] = carried.tracestate;
+            setHeader(headers, "tracestate", carried.tracestate);
           }
         }
       }
@@ -1013,10 +1086,11 @@ export class ServiceClient {
         });
 
         // 401 single retry outside retry count for client-credentials or bearer with onUnauthorized
+        lastResult = ok(resp);
         if (resp.status === 401 && !authRefreshed) {
           if (this.#auth.kind === "client-credentials") {
             authRefreshed = true;
-            this.#tokenCache!.clear();
+            this.#tokenCache!.invalidate((headers["Authorization"] ?? "").slice("Bearer ".length));
             attempt--; // does not consume retry budget per http-client.md §5a
             continue;
           }
@@ -1028,7 +1102,6 @@ export class ServiceClient {
           }
         }
 
-        lastResult = ok(resp);
         const shouldRetryStatus = this.#retry.retryOnStatuses.includes(resp.status);
         if (!shouldRetryStatus || attempt >= maxAttempts) {
           return lastResult;

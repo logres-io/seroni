@@ -21,6 +21,8 @@ export interface SecretsCachePolicy {
   readonly ttlMs?: number;
   /** 1 to 1 000 000; default 10 000. */
   readonly maxEntries?: number;
+  /** Default 5 minutes; 0 turns serving the last value of a failing store off. */
+  readonly staleIfErrorMs?: number;
 }
 
 export interface SecretsBuildOptions {
@@ -73,10 +75,18 @@ export const SecretsModule: Module<SecretsDeclared> = {
         if (!Number.isInteger(maxEntries) || maxEntries < 1 || maxEntries > 1_000_000) {
           bad("the cache size must be 1 to 1000000 entries");
         }
+        const staleIfErrorMs = opts.cache?.staleIfErrorMs ?? 300_000;
+        if (!Number.isFinite(staleIfErrorMs) || staleIfErrorMs < 0 || staleIfErrorMs > DAY_MS) {
+          bad("the cache staleIfError must be 0 to 24h");
+        }
         if (problems.length > 0) return err(startupError(problems));
         const stores: Record<string, SecretStore> = {};
         for (const n of names) {
-          stores[n] = cachedSecretStore(opts.stores[n]!, { ttlMs, maxEntries, clock: boot.clock });
+          const store = opts.stores[n]!;
+          stores[n] =
+            store.caches === true
+              ? store
+              : cachedSecretStore(store, { ttlMs, maxEntries, staleIfErrorMs, clock: boot.clock, logger: boot.logger });
         }
         return ok(new SecretResolver({ stores, ...(opts.default !== undefined ? { defaultStore: opts.default } : {}) }));
       },

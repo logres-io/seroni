@@ -27,7 +27,6 @@ import {
   type SecretStoreError,
 } from "@seroni/secrets";
 import {
-  NONCE_SIZE,
   decodeUtf8Strict,
   generateNonce,
   indexText,
@@ -74,8 +73,8 @@ export interface ProtectorOptions {
    */
   readonly resolver?: SecretResolver;
   /**
-   * Convenience shorthand: wraps a single `SecretStore` (such as `memoryKeyStore` or
-   * `postgresKeyStore`) into a `SecretResolver` automatically when `resolver` is not supplied.
+   * Convenience shorthand: wraps a single `SecretStore` (such as `memoryKeyStore`)
+   * into a `SecretResolver` automatically when `resolver` is not supplied.
    */
   readonly keyStore?: SecretStore;
   /** All protected fields declared by the application. Undeclared fields are refused. */
@@ -88,7 +87,7 @@ export interface ProtectorOptions {
   /**
    * Shared lock required whenever the target secret store is writable
    * (`docs/contracts/data-protection.md` §7). Structurally compatible with `@seroni/locks`'s
-   * `LockStore`, `memoryProtectLock()`, and `postgresProtectLock(db)`.
+   * `LockStore` and `memoryProtectLock()`.
    */
   readonly lock?: ProtectLock;
   /**
@@ -241,36 +240,7 @@ export class Protector {
     const textErr = this.#checkText(field, value.reveal());
     if (textErr !== null) return err(textErr);
 
-    const res = await this.#sealImpl(ctx.client, field, value, null);
-    this.#countResult(OP_SEAL, res);
-    return res;
-  }
-
-  /**
-   * Conformance test hook: seals with an explicit 12-byte nonce instead of drawing random bytes.
-   *
-   * Not for production application code; applications must always call {@link seal}.
-   * @internal
-   */
-  async sealWithNonceForConformance(
-    ctx: Context,
-    field: ProtectedField,
-    value: ProtectedValue,
-    nonce: Uint8Array,
-  ): Promise<Result<string, ProtectError>> {
-    const fieldErr = this.#checkField(field);
-    if (fieldErr !== null) return err(fieldErr);
-    const textErr = this.#checkText(field, value.reveal());
-    if (textErr !== null) return err(textErr);
-    if (nonce.byteLength !== NONCE_SIZE) {
-      return err({
-        kind: "invalid-argument",
-        code: "INVALID_ARGUMENT",
-        message: `nonce must be ${NONCE_SIZE} bytes, got ${nonce.byteLength}`,
-      });
-    }
-
-    const res = await this.#sealImpl(ctx.client, field, value, nonce);
+    const res = await this.#sealImpl(ctx.client, field, value);
     this.#countResult(OP_SEAL, res);
     return res;
   }
@@ -806,7 +776,6 @@ export class Protector {
     client: ClientId,
     field: ProtectedField,
     value: ProtectedValue,
-    explicitNonce: Uint8Array | null,
   ): Promise<Result<string, ProtectError>> {
     const keysRes = await this.#writeKeys(client);
     if (!keysRes.ok) return keysRes;
@@ -814,7 +783,7 @@ export class Protector {
     if (!current) {
       return err(unavailableError(client, "the key ring is empty"));
     }
-    const nonce = explicitNonce ?? generateNonce();
+    const nonce = generateNonce();
     const plaintext = Buffer.from(value.reveal(), "utf8");
     return ok(sealBytes(current, client, field.label, nonce, plaintext));
   }

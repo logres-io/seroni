@@ -191,6 +191,7 @@ interface Rig {
     reference: string,
     opts?: LinkOptions,
   ): Promise<DocumentLink>;
+  revoke(ctx: Context, which: Revocation): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -374,6 +375,22 @@ async function buildRig(opts: RigOptions = {}): Promise<
     return created;
   };
 
+  const revoke = async (ctx: Context, which: Revocation): Promise<void> => {
+    const uc: UseCase<Record<string, never>, DomainEvent> = {
+      name: useCaseName("revoke-doc"),
+      auditData: auditNone(),
+      authorize: () => ok(Grant.public()),
+      async execute(cx) {
+        const stepRes = links.revoke(cx, which);
+        assert.ok(stepRes.ok);
+        const ev = events.of(cx, eventTypeCode("billing:invoice:invoice:revoked"), "1", {});
+        return ok(stepRes.value.addTo(emit(ev)));
+      },
+    };
+    const r = await runner.run(uc, ctx, {});
+    assert.ok(r.ok);
+  };
+
   return ok({
     iso,
     db: iso.db,
@@ -390,6 +407,7 @@ async function buildRig(opts: RigOptions = {}): Promise<
     capturedSpans,
     put,
     createAndCommit,
+    revoke,
     async close() {
       await stores.close();
       await iso.drop();
@@ -871,28 +889,12 @@ describe("doclinks integration (PostgreSQL 18 + HTTP + ObjectStore)", () => {
       );
 
       // Beta cannot revoke Acme's link by id or by shared reference
-      const runRevoke = async (ctx: Context, which: Revocation): Promise<void> => {
-        const uc: UseCase<Record<string, never>, DomainEvent> = {
-          name: useCaseName("revoke-doc"),
-          auditData: auditNone(),
-          authorize: () => ok(Grant.public()),
-          async execute(cx) {
-            const stepRes = rig.links.revoke(cx, which);
-            assert.ok(stepRes.ok);
-            const ev = rig.events.of(cx, eventTypeCode("billing:invoice:invoice:revoked"), "1", {});
-            return ok(stepRes.value.addTo(emit(ev)));
-          },
-        };
-        const r = await rig.runner.run(uc, ctx, {});
-        assert.ok(r.ok);
-      };
-
-      await runRevoke(beta, Revocation.byId(a1.id));
+      await rig.revoke(beta, Revocation.byId(a1.id));
       assert.equal((await doclinkstest.visit(rig.client, a1.url())).status, 303);
       assert.equal(getCounterValue(rig.boot.metrics, "fw_document_links_revoked_total"), 0);
 
       // Acme revokes a2 by id
-      await runRevoke(makeCtx("acme", "corr-revoke-id"), Revocation.byId(a2.id));
+      await rig.revoke(makeCtx("acme", "corr-revoke-id"), Revocation.byId(a2.id));
       assert.equal(doclinkstest.refused(await doclinkstest.visit(rig.client, a2.url())), true);
       assert.equal(getCounterValue(rig.boot.metrics, "fw_document_links_revoked_total"), 1);
 
@@ -974,9 +976,7 @@ describe("doclinks integration (PostgreSQL 18 + HTTP + ObjectStore)", () => {
       assert.equal((await doclinkstest.visit(rig.client, usedUpLink.url())).status, 303);
 
       // Revoke revokedLink
-      const revRes = rig.links.revoke(acme, Revocation.byId(revokedLink.id));
-      assert.ok(revRes.ok);
-      await withTransaction(rig.db, (tx) => revRes.value.execute(tx), (e) => e);
+      await rig.revoke(acme, Revocation.byId(revokedLink.id));
 
       // Advance past expiredLink's expiry
       rig.clock.advanceMs(MIN_EXPIRY_MS + 1000);

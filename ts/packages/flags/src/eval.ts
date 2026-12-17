@@ -87,11 +87,12 @@ export function evalContextFromContext(
   const principalKind =
     extra?.principalKind ??
     (ctx.principal !== undefined ? ctx.principal.kind.toUpperCase() : undefined);
+  const tier = extra?.tier ?? ctx.tier;
   return Object.freeze({
     client: ctx.client,
     ...(ctx.principal !== undefined ? { principal: ctx.principal.id } : {}),
     ...(principalKind !== undefined ? { principalKind } : {}),
-    ...(extra?.tier !== undefined ? { tier: extra.tier } : {}),
+    ...(tier !== undefined ? { tier } : {}),
     ...(extra?.roles !== undefined ? { roles: [...extra.roles] } : {}),
     ...(extra?.attrs !== undefined ? { attrs: { ...extra.attrs } } : {}),
   });
@@ -213,7 +214,7 @@ function isValidAttribute(attr: string): boolean {
     default:
       if (attr.startsWith("attr.")) {
         const name = attr.slice("attr.".length);
-        return name.length > 0 && name.length <= 64;
+        return name.length > 0 && Buffer.byteLength(name, "utf8") <= 64;
       }
       return false;
   }
@@ -252,7 +253,7 @@ export function validateRollout(rollout: Rollout): Result<void, ServiceError> {
   }
   if (by.startsWith("attr.")) {
     const name = by.slice("attr.".length);
-    if (name.length > 0 && name.length <= 64) {
+    if (name.length > 0 && Buffer.byteLength(name, "utf8") <= 64) {
       return ok(undefined);
     }
   }
@@ -294,6 +295,8 @@ export interface ParsedSemver {
   readonly pre: readonly string[];
 }
 
+const MAX_UINT64 = (1n << 64n) - 1n;
+
 function parseSemverNum(raw: string): bigint | undefined {
   if (raw.length === 0) return undefined;
   if (raw.length > 1 && raw.charCodeAt(0) === 48) return undefined; // leading zero
@@ -301,7 +304,8 @@ function parseSemverNum(raw: string): bigint | undefined {
     const c = raw.charCodeAt(i);
     if (c < 48 || c > 57) return undefined;
   }
-  return BigInt(raw);
+  const n = BigInt(raw);
+  return n <= MAX_UINT64 ? n : undefined;
 }
 
 /**

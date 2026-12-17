@@ -29,6 +29,7 @@ import {
   auditNone,
   command,
   failOnConflict,
+  notFoundError,
   remove,
   retryOnConflict,
   validationUseCaseError,
@@ -741,6 +742,7 @@ describe("@seroni/client-settings PostgreSQL 18 conformance & integration", () =
       async load(ctx, _auth, db) {
         return repo.forClient(db, ctx.client);
       },
+      whenMissing: () => notFoundError("SETTINGS_NOT_FOUND", "No such settings."),
       async execute(ctx, auth, _db, current) {
         if (!injected) {
           injected = true;

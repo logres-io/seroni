@@ -131,6 +131,19 @@ describe("@seroni/locks contract suite: redis driver (RESP2 TCP)", () => {
   }
 });
 
+describe("@seroni/locks redis prefix", () => {
+  it("refuses a blank prefix and one over 100 characters", async () => {
+    const redis = redisHandle.connect();
+    try {
+      assert.throws(() => redisLockStore(redis, { prefix: " " }), RangeError);
+      assert.throws(() => redisLockStore(redis, { prefix: "x".repeat(101) }), RangeError);
+      redisLockStore(redis, { prefix: "x".repeat(100) });
+    } finally {
+      await redis.close();
+    }
+  });
+});
+
 describe("@seroni/locks lockGate with Background loop", () => {
   it("skips a gated loop when another replica holds the lock", async () => {
     const mem = memoryLockStore();

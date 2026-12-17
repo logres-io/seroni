@@ -182,6 +182,18 @@ export interface FlagsDriver {
   readonly manager?: FlagManager;
 }
 
+/**
+ * Rules read from a store. Go writes `null` for an empty `clauses` (a rollout-only rule) or
+ * `values`; both are read as the empty list.
+ */
+export function decodeRules(raw: unknown): Rule[] {
+  if (!Array.isArray(raw)) return [];
+  return (raw as Rule[]).map((r) => ({
+    ...r,
+    clauses: (r.clauses ?? []).map((c) => ({ ...c, values: c.values ?? [] })),
+  }));
+}
+
 /** Deep-clones a list of rules so callers cannot mutate internal store state. */
 export function cloneRules(rules: readonly Rule[] | undefined): Rule[] {
   if (!rules || rules.length === 0) return [];

@@ -13,7 +13,9 @@ import {
   Mail,
   MailType,
   addr,
+  buildMimeMessage,
   createMail,
+  envelopeAddress,
   escapeJacksonJsonString,
   formatInvalidMessageError,
   mailItemJson,
@@ -426,5 +428,30 @@ describe("additional message validation & edge cases", () => {
     assert.ok(!rendered.includes("Confidential Code"));
     assert.ok(!rendered.includes("Top secret"));
     assert.ok(rendered.includes("test:billing:invoice:extra"));
+  });
+});
+
+describe("conformance/mail/smtp.json", () => {
+  const vector = readConformanceJson<{
+    readonly cases: readonly {
+      readonly name: string;
+      readonly from: string;
+      readonly payload: Parameters<typeof buildMimeMessage>[1];
+      readonly envelope: string;
+      readonly message: string;
+    }[];
+    readonly invalidFrom: readonly string[];
+  }>("mail/smtp.json");
+
+  for (const c of vector.cases) {
+    it(`sends what Go sends: ${c.name}`, () => {
+      assert.equal(envelopeAddress(c.from), c.envelope);
+      assert.equal(buildMimeMessage(c.from, { ...c.payload, cc: c.payload.cc ?? [] }, "BOUNDARY"), c.message);
+    });
+  }
+
+  it("refuses the from addresses Go refuses", () => {
+    assert.ok(vector.invalidFrom.length > 0);
+    for (const from of vector.invalidFrom) assert.equal(envelopeAddress(from), undefined, from);
   });
 });

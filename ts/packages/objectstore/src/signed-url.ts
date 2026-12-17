@@ -49,7 +49,7 @@ const SIGNED_PARAMS = [
 ] as const;
 
 const UTF8_ENCODER = new TextEncoder();
-const UTF8_DECODER = new TextDecoder("utf-8", { fatal: true });
+const UTF8_DECODER = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 export interface SigningKey {
   readonly kid: string;

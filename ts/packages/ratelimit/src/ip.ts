@@ -22,10 +22,7 @@ function parseIpv4Bytes(raw: string): readonly [number, number, number, number] 
 function parseIpv6Bytes(raw: string): Uint8Array | null {
   // Reject zone IDs or whitespace
   if (raw.includes("%") || raw.length === 0 || raw.length > 45) return null;
-  let input = raw;
-  if (input.startsWith("[") && input.endsWith("]")) {
-    input = input.slice(1, -1);
-  }
+  const input = raw;
   if (!input.includes(":")) return null;
 
   const doubleColonParts = input.split("::");
@@ -84,24 +81,23 @@ function isIpv4MappedIpv6(bytes: Uint8Array): boolean {
  */
 export function normalizeIpLiteral(raw: string | null | undefined): string | null {
   if (!raw) return null;
-  let trimmed = raw.trim();
-  if (trimmed.length === 0 || trimmed.length > 64) return null;
-
-  // Strip optional brackets around IPv6 literal (e.g. `[2001:db8::1]`)
-  if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
-    trimmed = trimmed.slice(1, -1);
-    // Brackets are only valid for IPv6
-    if (!trimmed.includes(":")) return null;
+  if (raw.length > 64) return null;
+  let literal = raw;
+  if (literal.startsWith("[") && literal.endsWith("]")) {
+    literal = literal.slice(1, -1);
   }
 
   // Try IPv4 first
-  const v4 = parseIpv4Bytes(trimmed);
+  const v4 = parseIpv4Bytes(literal);
   if (v4) {
     return `ip:${v4[0]}.${v4[1]}.${v4[2]}.${v4[3]}`;
   }
 
   // Try IPv6
-  const v6 = parseIpv6Bytes(trimmed);
+  // A zone names an interface of the sender, not another host
+  const zone = literal.indexOf("%");
+  if (zone === literal.length - 1) return null;
+  const v6 = parseIpv6Bytes(zone > 0 ? literal.slice(0, zone) : literal);
   if (v6) {
     if (isIpv4MappedIpv6(v6)) {
       return `ip:${v6[12]}.${v6[13]}.${v6[14]}.${v6[15]}`;

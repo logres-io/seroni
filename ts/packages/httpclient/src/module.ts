@@ -8,6 +8,7 @@ import {
   type Result,
   type StartupError,
 } from "@seroni/core";
+import { DEFAULT_CIRCUIT_BREAKER_POLICY } from "./circuit-breaker.ts";
 import { ServiceClients, type ServiceClient, type ServiceClientOptions } from "./client.ts";
 
 export const HTTP_CLIENT_MODULE_ID = "http-client";
@@ -46,6 +47,7 @@ export class BootedServiceClients extends ServiceClients {
       metrics: this.#boot.metrics,
       logger: this.#boot.logger,
       health: this.#boot.health,
+      circuitBreaker: DEFAULT_CIRCUIT_BREAKER_POLICY,
       ...opts,
     });
   }

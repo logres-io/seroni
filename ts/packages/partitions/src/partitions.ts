@@ -149,10 +149,10 @@ interface Target {
   rel: string;
   qualified: string;
   readonly store: ArchiveObjectStore | undefined;
-  aheadMetric: GaugeSeries;
-  droppedMetric: CounterSeries;
-  archivedMetric: CounterSeries;
-  rowsMetric: CounterSeries;
+  aheadMetric?: GaugeSeries;
+  droppedMetric?: CounterSeries;
+  archivedMetric?: CounterSeries;
+  rowsMetric?: CounterSeries;
 }
 
 interface ArchivePart {
@@ -511,6 +511,12 @@ async function putVerified(
   return ok(undefined);
 }
 
+/** Rows one FETCH of an archive reads. */
+const ARCHIVE_FETCH_ROWS = 200;
+
+/** Characters gathered before they go to the compressor. */
+const ARCHIVE_WRITE_CHARS = 64 * 1024;
+
 /**
  * Compresses NDJSON lines into a complete gzip segment, flushing incrementally so segment
  * splitting works cleanly both for large 16 MiB segments and small test segment sizes.
@@ -518,10 +524,10 @@ async function putVerified(
 class GzipSegmentBuffer {
   readonly #chunks: Buffer[] = [];
   #compressedBytes = 0;
-  #gz = createGzip({ chunkSize: 1024 });
+  readonly #gz: ReturnType<typeof createGzip>;
   #rowCount = 0;
   #error: Error | undefined;
-  #endPromise: Promise<void>;
+  readonly #endPromise: Promise<void>;
 
   constructor(segmentBytes: number) {
     this.#gz = createGzip({
@@ -554,10 +560,15 @@ class GzipSegmentBuffer {
     return this.#compressedBytes;
   }
 
-  async writeLine(line: string, forceFlush: boolean): Promise<void> {
+  async writeLines(lines: readonly string[], forceFlush: boolean): Promise<void> {
     if (this.#error) throw this.#error;
-    this.#gz.write(`${line}\n`, "utf8");
-    this.#rowCount++;
+    await new Promise<void>((resolve, reject) => {
+      this.#gz.write(`${lines.join("\n")}\n`, "utf8", (e?: Error | null) => {
+        if (e) reject(e);
+        else resolve();
+      });
+    });
+    this.#rowCount += lines.length;
     if (forceFlush) {
       await new Promise<void>((resolve, reject) => {
         this.#gz.flush(zlibConstants.Z_SYNC_FLUSH, (e?: Error | null) => {
@@ -1478,7 +1489,7 @@ ON CONFLICT (table_name) DO UPDATE SET
         count++;
       }
     }
-    tg.aheadMetric.set(count);
+    tg.aheadMetric?.set(count);
   }
 
   async #retain(
@@ -1627,7 +1638,7 @@ ON CONFLICT (table_name) DO UPDATE SET
         return { archived: true, failedStep: Step.RETENTION, error: `drop: ${dropRes.error}` };
       }
 
-      tg.droppedMetric.inc();
+      tg.droppedMetric?.inc();
       this.#logger.info("partition dropped", { table: tg.qualified, partition: name });
       return { archived: true };
     }
@@ -1643,7 +1654,7 @@ ON CONFLICT (table_name) DO UPDATE SET
       return { archived: false, failedStep: Step.RETENTION, error: `drop: ${dropRes.error}` };
     }
 
-    tg.droppedMetric.inc();
+    tg.droppedMetric?.inc();
     this.#logger.info("partition dropped", { table: tg.qualified, partition: name });
     return { archived: false };
   }
@@ -1688,31 +1699,14 @@ ON CONFLICT (table_name) DO UPDATE SET
       return err("no object store configured for archive");
     }
 
-    // Read rows in a read-only REPEATABLE READ transaction.
-    const rowsRes = await withTransaction<readonly string[], string>(
-      tg.db,
-      async (tx) => {
-        const roRes = await tx.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");
-        if (!roRes.ok) return err(formatDbError(roRes.error));
-
-        const qRes = await tx.query(
-          `SELECT row_to_json(t)::text AS row_json FROM ${targetChildIdent(tg, name)} t`,
-        );
-        if (!qRes.ok) return err(formatDbError(qRes.error));
-        return ok(qRes.value.rows.map((r) => asString(r["row_json"])));
-      },
-      (dbErr) => formatDbError(dbErr),
-    );
-    if (!rowsRes.ok) {
-      return rowsRes;
-    }
-
-    const lines = rowsRes.value;
     const parts: ArchivePart[] = [];
     let totalRows = 0;
-    const smallSegmentMode = this.#segmentBytes <= 64 * 1024;
+    // Zlib holds back output of its own: a small segment needs a sync flush per line to be measured.
+    const smallSegmentMode = this.#segmentBytes <= ARCHIVE_WRITE_CHARS;
 
     let seg = new GzipSegmentBuffer(this.#segmentBytes);
+    let pending: string[] = [];
+    let pendingChars = 0;
     const flushSegment = async (): Promise<Result<void, string>> => {
       const { content, rows } = await seg.finish();
       const key = archivePartKey(tg.schema, tg.rel, name, parts.length + 1);
@@ -1729,22 +1723,50 @@ ON CONFLICT (table_name) DO UPDATE SET
       return ok(undefined);
     };
 
-    try {
-      for (const line of lines) {
-        await seg.writeLine(line, smallSegmentMode);
-        totalRows++;
-        if (seg.compressedBytes >= this.#segmentBytes) {
-          const fl = await flushSegment();
-          if (!fl.ok) return fl;
+    const writePending = async (): Promise<Result<void, string>> => {
+      if (pending.length === 0) return ok(undefined);
+      await seg.writeLines(pending, smallSegmentMode);
+      pending = [];
+      pendingChars = 0;
+      return seg.compressedBytes >= this.#segmentBytes ? flushSegment() : ok(undefined);
+    };
+
+    // A cursor, never the whole partition in memory
+    const read = await withTransaction<void, string>(
+      tg.db,
+      async (tx) => {
+        const roRes = await tx.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");
+        if (!roRes.ok) return err(formatDbError(roRes.error));
+        const curRes = await tx.execute(
+          `DECLARE fw_partition_archive NO SCROLL CURSOR FOR SELECT row_to_json(t)::text AS row_json FROM ${targetChildIdent(tg, name)} t`,
+        );
+        if (!curRes.ok) return err(formatDbError(curRes.error));
+        try {
+          for (;;) {
+            const batch = await tx.query(`FETCH FORWARD ${ARCHIVE_FETCH_ROWS} FROM fw_partition_archive`);
+            if (!batch.ok) return err(formatDbError(batch.error));
+            for (const row of batch.value.rows) {
+              const line = asString(row["row_json"]);
+              pending.push(line);
+              pendingChars += line.length;
+              totalRows++;
+              if (smallSegmentMode || pendingChars >= ARCHIVE_WRITE_CHARS) {
+                const wr = await writePending();
+                if (!wr.ok) return wr;
+              }
+            }
+            if (batch.value.rows.length < ARCHIVE_FETCH_ROWS) break;
+          }
+          const wr = await writePending();
+          if (!wr.ok) return wr;
+          return seg.rowCount > 0 || parts.length === 0 ? await flushSegment() : ok(undefined);
+        } catch (e: unknown) {
+          return err(e instanceof Error ? e.message : String(e));
         }
-      }
-      if (seg.rowCount > 0 || parts.length === 0) {
-        const fl = await flushSegment();
-        if (!fl.ok) return fl;
-      }
-    } catch (e: unknown) {
-      return err(e instanceof Error ? e.message : String(e));
-    }
+      },
+      (dbErr) => formatDbError(dbErr),
+    );
+    if (!read.ok) return read;
 
     const manifestRes = await this.#recordManifest(tg, name, parts, this.#clock.now());
     if (!manifestRes.ok) {
@@ -1761,8 +1783,8 @@ ON CONFLICT (table_name) DO UPDATE SET
       }
     }
 
-    tg.archivedMetric.inc();
-    tg.rowsMetric.inc(totalRows);
+    tg.archivedMetric?.inc();
+    tg.rowsMetric?.inc(totalRows);
     this.#logger.info("partition archived", {
       table: tg.qualified,
       partition: name,
@@ -1826,7 +1848,8 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
       table,
       outcome,
       principal: by?.principal?.id ?? "",
-      ...(by?.principal?.kind !== undefined ? { principal_kind: by.principal.kind } : {}),
+      ...(by?.principal?.kind !== undefined ? { principal_kind: by.principal.kind.toUpperCase() } : {}),
+      ...(by?.tier !== undefined ? { tier: by.tier } : {}),
       ...(by?.correlation !== undefined ? { correlation_id: by.correlation } : {}),
       ...extra,
     };
@@ -1953,8 +1976,6 @@ export async function buildPartitions(
       db = opts.databases;
     }
 
-    const noopGauge = aheadFamily.labels(t.name);
-    const noopCounter = droppedFamily.labels(t.name);
     const tg: Target = {
       decl: t,
       db,
@@ -1962,10 +1983,6 @@ export async function buildPartitions(
       rel: "",
       qualified: t.name,
       store,
-      aheadMetric: noopGauge,
-      droppedMetric: noopCounter,
-      archivedMetric: noopCounter,
-      rowsMetric: noopCounter,
     };
     candidates.push(tg);
     byName.set(t.name, tg);

@@ -194,6 +194,18 @@ describe("PostgresFlagStore (PostgreSQL 18)", () => {
       assert.equal(flags.evalEnum({ client: BETA, tier: "ANCHOR" }, flagSolver).value, "vroom");
       assert.equal(flags.evalEnum({ client: BETA, tier: "CLIENT" }, flagSolver).value, "integral");
 
+      // Go writes null for the empty clauses of a rollout-only rule
+      const nullClauses = `[{"id":"all","clauses":null,"rollout":{"percent":100},"value":true}]`;
+      must(
+        await iso.db.execute(
+          `UPDATE fw_feature_flag_overrides SET sub_rules = $1::text::jsonb WHERE flag_key = $2`,
+          [nullClauses, flagLocating.key],
+        ),
+      );
+      must(await store.updateFlag(op, flagLocating.key, { killed: false }));
+      must(await flags.refresh());
+      assert.equal(flags.evalBool({ client: ACME }, flagLocating).ruleId, "all");
+
       // Re-syncing preserves runtime overrides and marks removed flag as orphaned
       must(await store.syncDefinitions([flagLocating.definition]));
       const afterSyncLoc = must(await store.getFlag(flagLocating.key));
