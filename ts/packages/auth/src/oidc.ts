@@ -40,6 +40,8 @@ export interface OidcClientOptions {
   readonly redirectUri: string;
   readonly scopes?: readonly string[];
   readonly httpClient: ServiceClient;
+  /** The login client's secret for a CONFIDENTIAL client (HTTP Basic on the token endpoint); absent for a PUBLIC one. */
+  readonly clientSecret?: () => string;
   readonly clock?: Clock;
   /** Discovery document cache TTL (default 15m). */
   readonly discoveryTtlMs?: number;
@@ -82,6 +84,7 @@ export class OidcClient {
   readonly redirectUri: string;
   readonly #scopes: readonly string[];
   readonly #httpClient: ServiceClient;
+  readonly #clientSecret: (() => string) | undefined;
   readonly #clock: Clock;
   readonly #discoveryTtlMs: number;
 
@@ -94,6 +97,7 @@ export class OidcClient {
     this.redirectUri = opts.redirectUri;
     this.#scopes = opts.scopes ?? ["openid", "profile", "email"];
     this.#httpClient = opts.httpClient;
+    this.#clientSecret = opts.clientSecret;
     this.#clock = opts.clock ?? systemClock();
     this.#discoveryTtlMs = opts.discoveryTtlMs ?? 15 * 60_000;
   }
@@ -140,8 +144,8 @@ export class OidcClient {
     if (!discRes.ok) return discRes;
 
     const pkce = generatePkce();
-    const state = encodeBase64Url(new Uint8Array(randomBytes(24)));
-    const nonce = encodeBase64Url(new Uint8Array(randomBytes(24)));
+    const state = encodeBase64Url(new Uint8Array(randomBytes(32)));
+    const nonce = encodeBase64Url(new Uint8Array(randomBytes(32)));
     const safeReturn = sanitizeReturnTo(returnTo);
 
     let authUrl: URL;
@@ -175,6 +179,14 @@ export class OidcClient {
     return ok({ url: authUrl.toString(), binding });
   }
 
+  /** `Authorization: Basic` of a confidential client (RFC 6749 section 2.3.1: id and secret form-encoded), else none. */
+  #tokenHeaders(): Readonly<Record<string, string>> {
+    const secret = this.#clientSecret?.() ?? "";
+    if (secret.length === 0) return {};
+    const enc = (v: string): string => new URLSearchParams({ v }).toString().slice(2);
+    return { Authorization: `Basic ${Buffer.from(`${enc(this.clientId)}:${enc(secret)}`, "utf8").toString("base64")}` };
+  }
+
   async exchangeCode(code: string, verifier: string): Promise<Result<OidcTokenResponse, string>> {
     const discRes = await this.discover();
     if (!discRes.ok) return discRes;
@@ -185,6 +197,7 @@ export class OidcClient {
     }
 
     const res = await this.#httpClient.post(tokenPath, {
+      headers: this.#tokenHeaders(),
       form: {
         grant_type: "authorization_code",
         client_id: this.clientId,
@@ -214,6 +227,7 @@ export class OidcClient {
     }
 
     const res = await this.#httpClient.post(tokenPath, {
+      headers: this.#tokenHeaders(),
       form: {
         grant_type: "refresh_token",
         client_id: this.clientId,
@@ -245,6 +259,7 @@ export class OidcClient {
     } catch {
       return null;
     }
+    url.searchParams.set("client_id", this.clientId);
     if (opts?.idTokenHint) url.searchParams.set("id_token_hint", opts.idTokenHint);
     if (opts?.postLogoutRedirectUri) {
       url.searchParams.set("post_logout_redirect_uri", opts.postLogoutRedirectUri);

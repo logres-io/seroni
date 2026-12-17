@@ -90,6 +90,38 @@ export interface ContextResolver {
   ): Promise<Result<Context, ServiceError>>;
 }
 
+/**
+ * The audience a route's bearer tokens must name when the route is a protected resource of its own
+ * (RFC 8707 resource indicators; MCP contract section 4.4), such as the MCP endpoint.
+ */
+export interface ResourceAudience {
+  /** The resource's canonical URI: a token is accepted when its `aud` is this string. */
+  readonly resource: string;
+  /**
+   * Names the transition setting while it is on: a token issued for the platform (its `aud` the
+   * issuer) is accepted too. Empty otherwise.
+   */
+  readonly issuerAllowedBy: string;
+}
+
+/**
+ * A `ContextResolver` that also resolves the Context of a route marked `forResource`. The auth
+ * module's resolver is one. Only a platform bearer token opens such a route; a session cookie or
+ * a field credential is 401.
+ */
+export interface ResourceResolver extends ContextResolver {
+  resolveResource(
+    request: Request,
+    correlationId: CorrelationId,
+    state: HttpRequestState,
+    audience: ResourceAudience,
+  ): Promise<Result<Context, ServiceError>>;
+}
+
+export function isResourceResolver(r: ContextResolver | undefined): r is ResourceResolver {
+  return r !== undefined && typeof (r as { resolveResource?: unknown }).resolveResource === "function";
+}
+
 export type RouteAuth =
   | "public"
   | { readonly context: true; readonly permission?: Permission; readonly operatorsOnly?: true };
@@ -128,6 +160,8 @@ export interface RouteSpec<
   readonly body?: BS;
   readonly response?: Readonly<Record<number, SchemaBase<unknown>>>;
   readonly auth?: A;
+  /** Marks a protected resource: it requires a Context, resolved by `ResourceResolver.resolveResource`. */
+  readonly forResource?: ResourceAudience;
   readonly middleware?: readonly HttpMiddleware[];
   readonly maxBodyBytes?: number;
   readonly bypassGlobalMiddleware?: boolean;
@@ -149,6 +183,8 @@ export interface Route {
   readonly body?: SchemaBase<unknown>;
   readonly response?: Readonly<Record<number, SchemaBase<unknown>>>;
   readonly auth: RouteAuth;
+  /** Set by the `forResource` route option. */
+  readonly forResource?: ResourceAudience;
   readonly middleware: readonly HttpMiddleware[];
   readonly maxBodyBytes?: number;
   readonly bypassGlobalMiddleware?: boolean;
@@ -202,6 +238,10 @@ export function route<
   } else if (spec.path === undefined) {
     problems.push("give path or at");
   }
+  if (spec.forResource !== undefined) {
+    if (spec.forResource.resource.trim() === "") problems.push("forResource: the resource is empty");
+    if (auth === "public") auth = { context: true };
+  }
   return {
     method: spec.method,
     path,
@@ -211,6 +251,7 @@ export function route<
     ...(spec.body !== undefined ? { body: spec.body } : {}),
     ...(spec.response !== undefined ? { response: spec.response } : {}),
     auth,
+    ...(spec.forResource !== undefined ? { forResource: spec.forResource } : {}),
     middleware: [...middleware],
     ...(maxBodyBytes !== undefined ? { maxBodyBytes } : {}),
     ...(spec.bypassGlobalMiddleware !== undefined

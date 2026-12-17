@@ -15,3 +15,6 @@ export * from "./sql-text.ts";
 export * from "./background.ts";
 export * from "./pipeline.ts";
 export * from "./app.ts";
+export * from "./json-strict.ts";
+export * from "./dispatch-consumer.ts";
+export * from "./errlog.ts";

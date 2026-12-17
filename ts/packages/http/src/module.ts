@@ -218,6 +218,7 @@ export const HttpModule: Module<HttpDeclared> = {
           routes,
           ...(opts.resolver !== undefined ? { resolver: opts.resolver } : {}),
           ...(opts.spa !== undefined ? { spa: opts.spa } : {}),
+          appEnv: boot.appEnv,
           ...(opts.globalMiddleware !== undefined ? { globalMiddleware: opts.globalMiddleware } : {}),
           ...(mw !== undefined ? { corsMiddleware: mw } : {}),
           maxBodyBytes: boot.read(h.maxBody),

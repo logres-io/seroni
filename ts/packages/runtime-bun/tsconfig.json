@@ -7,7 +7,8 @@
   "references": [
     { "path": "../core" },
     { "path": "../db" },
-    { "path": "../http" }
+    { "path": "../http" },
+    { "path": "../runtime-node" }
   ],
   "include": ["src/**/*.ts"]
 }

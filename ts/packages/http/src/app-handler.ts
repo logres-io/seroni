@@ -25,6 +25,7 @@ import { isPlatformOperator } from "./group.ts";
 import { SegmentTrieRouter, splitAndDecodePath } from "./router.ts";
 import { SpaHandler, mountSpa, type SpaBundle } from "./spa.ts";
 import {
+  isResourceResolver,
   noContent,
   problem,
   validationError,
@@ -47,6 +48,8 @@ export interface CompileAppOptions {
   readonly corsMiddleware?: HttpMiddleware;
   readonly resolver?: ContextResolver;
   readonly spa?: SpaBundle;
+  /** `APP_ENV`: a SPA with no index.html is a start-up problem unless this is `local` or `test` (a WARN, then 404). */
+  readonly appEnv?: string;
   readonly maxBodyBytes?: number;
   readonly clock?: Clock;
   readonly ids?: Ids;
@@ -187,6 +190,12 @@ export function compileApp(opts: CompileAppOptions): Result<CompiledHttpApp, Sta
         message: `http[${r.module}]: route ${r.method} ${r.path} requires a Context but no ContextResolver was provided`,
       });
     }
+    if (r.forResource !== undefined && opts.resolver !== undefined && !isResourceResolver(opts.resolver)) {
+      problems.push({
+        module: r.module,
+        message: `http[${r.module}]: route ${r.method} ${r.path} accepts only tokens issued for its resource (forResource), but the ContextResolver has no resolveResource`,
+      });
+    }
   }
 
   if (problems.length > 0 || !compiledRes.ok) {
@@ -219,6 +228,20 @@ export function compileApp(opts: CompileAppOptions): Result<CompiledHttpApp, Sta
     const mounted = mountSpa(opts.spa, router.routes);
     if (mounted.problems.length > 0) {
       return err(startupError(mounted.problems.map((message) => ({ module: "http", message }))));
+    }
+    if (opts.spa.index === undefined) {
+      if (opts.appEnv === "local" || opts.appEnv === "test") {
+        opts.logger?.warn("SPA not built: run the web build; serving 404", {});
+      } else {
+        return err(
+          startupError([
+            {
+              module: "http",
+              message: "the SPA has no index.html (frontend not built): run the web build and rebuild",
+            },
+          ]),
+        );
+      }
     }
     spaHandler = new SpaHandler(opts.spa, mounted.extraPrefixes);
   }
@@ -279,7 +302,10 @@ export function compileApp(opts: CompileAppOptions): Result<CompiledHttpApp, Sta
         state.errorCode = "UNAUTHENTICATED";
         return problem(serviceError(401, "UNAUTHENTICATED", "authentication required"));
       }
-      const ctxRes = await opts.resolver.resolve(state.request, state.correlationId, state);
+      const ctxRes =
+        routeDef.forResource !== undefined && isResourceResolver(opts.resolver)
+          ? await opts.resolver.resolveResource(state.request, state.correlationId, state, routeDef.forResource)
+          : await opts.resolver.resolve(state.request, state.correlationId, state);
       if (!ctxRes.ok) {
         state.errorCode = ctxRes.error.code;
         return problem(ctxRes.error);

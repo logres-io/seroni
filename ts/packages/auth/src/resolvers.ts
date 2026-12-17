@@ -1,4 +1,3 @@
-import { timingSafeEqual } from "node:crypto";
 import {
   createContext,
   err,
@@ -8,40 +7,36 @@ import {
   type Clock,
   type Context,
   type CorrelationId,
+  type Logger,
   type Result,
   type ServiceError,
 } from "@seroni/core";
 import {
-  json,
-  noContent,
   problem,
   route,
   type ContextResolver,
   type HttpRequestState,
+  type ResourceAudience,
+  type ResourceResolver,
   type Route,
 } from "@seroni/http";
-import type { RateLimiter } from "@seroni/ratelimit";
-import type { CookieKeys } from "./cookie-keys.ts";
+import { KeyResolvers, normalizeRateLimitKey, type KeyResolver, type RateLimiter } from "@seroni/ratelimit";
+import { isDpopRequest, type FieldWorkerContextResolver } from "./field.ts";
+import { JwksCache, JwtVerifier, resolveClientForPrincipal, toAuthPrincipal, type ClaimsMapper, type JwtAlgorithm } from "./jwt.ts";
+import { sanitizeReturnTo, type OidcClient } from "./oidc.ts";
+import { isSameOriginPath, type SessionManager } from "./session-manager.ts";
 import {
-  JwksCache,
-  JwtVerifier,
-  resolveClientForPrincipal,
-  type ClaimsMapper,
-  type JwtAlgorithm,
-} from "./jwt.ts";
-import { sanitizeReturnTo, type LoginBinding, type OidcClient } from "./oidc.ts";
-import {
-  generateCsrfToken,
-  generateSessionId,
-  type SessionData,
-  type SessionStore,
-} from "./sessions.ts";
+  CookieNames,
+  DEFAULT_LOGIN_COOKIE,
+  DEFAULT_SESSION_COOKIE,
+  Sessions,
+  corePrincipal,
+  readCookie,
+  scopesMapper,
+  type PermissionMapper,
+} from "./session-request.ts";
 
-export const DEFAULT_SESSION_COOKIE = "__Host-fw_session";
-export const DEFAULT_LOGIN_COOKIE = "__Host-fw_login";
-
-const UNSAFE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
-const LOGIN_BINDING_MAX_AGE_SEC = 600; // 10 minutes
+export { DEFAULT_LOGIN_COOKIE, DEFAULT_SESSION_COOKIE };
 
 /**
  * Browser navigation detection per `docs/contracts/sessions-and-login.md` §4.1.1 & §8
@@ -76,30 +71,6 @@ export function parseCookieHeader(header: string | null): ReadonlyMap<string, st
   return map;
 }
 
-function buildCookieHeader(
-  name: string,
-  value: string,
-  opts: {
-    readonly maxAgeSec?: number;
-    readonly secure?: boolean;
-    readonly sameSite?: "Lax" | "Strict" | "None";
-    readonly httpOnly?: boolean;
-  },
-): string {
-  const parts = [`${name}=${value}`, "Path=/"];
-  if (opts.httpOnly !== false) parts.push("HttpOnly");
-  if (opts.secure !== false) parts.push("Secure");
-  parts.push(`SameSite=${opts.sameSite ?? "Lax"}`);
-  if (opts.maxAgeSec !== undefined) parts.push(`Max-Age=${Math.max(0, Math.floor(opts.maxAgeSec))}`);
-  return parts.join("; ");
-}
-
-function constantTimeEqualsStr(a: string, b: string): boolean {
-  const ab = Buffer.from(a, "utf8");
-  const bb = Buffer.from(b, "utf8");
-  if (ab.byteLength !== bb.byteLength) return false;
-  return timingSafeEqual(ab, bb);
-}
 
 // ---------------------------------------------------------------------------
 // BearerContextResolver
@@ -108,21 +79,62 @@ function constantTimeEqualsStr(a: string, b: string): boolean {
 export interface BearerContextResolverOptions {
   readonly verifier: JwtVerifier;
   readonly clientHeader?: string;
+  /** Permissions for a token's principal (default: its `scope`). */
+  readonly permissions?: PermissionMapper;
+  readonly logger?: Logger;
 }
 
-export class BearerContextResolver implements ContextResolver {
+export class BearerContextResolver implements ResourceResolver {
   readonly #verifier: JwtVerifier;
   readonly #clientHeader: string;
+  readonly #permissions: PermissionMapper;
+  readonly #logger: Logger | undefined;
+  #issuerWarned = false;
 
   constructor(opts: BearerContextResolverOptions) {
     this.#verifier = opts.verifier;
     this.#clientHeader = opts.clientHeader ?? "X-Client-Id";
+    this.#permissions = opts.permissions ?? scopesMapper;
+    this.#logger = opts.logger;
   }
 
-  async resolve(
+  resolve(
     request: Request,
     correlationId: CorrelationId,
     _state: HttpRequestState,
+  ): Promise<Result<Context, ServiceError>> {
+    return this.#resolveWith(this.#verifier, request, correlationId);
+  }
+
+  /**
+   * For a route marked `forResource` (MCP contract 4.4): only a bearer token issued for the
+   * resource (its `aud` is the canonical URI) opens it. A token issued for the platform is refused
+   * unless `audience.issuerAllowedBy` names the transition setting; the first one accepted is
+   * reported at WARN. A session cookie or a field credential is 401.
+   */
+  async resolveResource(
+    request: Request,
+    correlationId: CorrelationId,
+    _state: HttpRequestState,
+    audience: ResourceAudience,
+  ): Promise<Result<Context, ServiceError>> {
+    const first = await this.#resolveWith(this.#verifier.forAudience(audience.resource), request, correlationId);
+    if (first.ok || audience.issuerAllowedBy === "" || first.error.details["reason"] !== "audience") return first;
+    const second = await this.#resolveWith(this.#verifier.forAudience(this.#verifier.audience), request, correlationId);
+    if (second.ok && !this.#issuerWarned) {
+      this.#issuerWarned = true;
+      this.#logger?.warn(
+        `a token issued for the platform, not for this resource, was accepted because ${audience.issuerAllowedBy} is true; the agent must ask the platform for a token with resource=${audience.resource}. The setting is a transition and is removed in the release after next`,
+        { resource: audience.resource },
+      );
+    }
+    return second.ok ? second : first;
+  }
+
+  async #resolveWith(
+    verifier: JwtVerifier,
+    request: Request,
+    correlationId: CorrelationId,
   ): Promise<Result<Context, ServiceError>> {
     const authHeader = request.headers.get("authorization");
     if (!authHeader) {
@@ -133,7 +145,7 @@ export class BearerContextResolver implements ContextResolver {
       return err(serviceError(401, "UNAUTHENTICATED", "Authorization header must use Bearer scheme"));
     }
     const token = authHeader.slice(spaceIdx + 1);
-    const verified = await this.#verifier.verifyAccessToken(token);
+    const verified = await verifier.verifyAccessToken(token);
     if (!verified.ok) {
       return err(
         serviceError(401, "INVALID_TOKEN", "bearer token is invalid", {
@@ -142,47 +154,42 @@ export class BearerContextResolver implements ContextResolver {
       );
     }
 
-    const clientRes = resolveClientForPrincipal(
-      verified.value.mapped,
-      request.headers.get(this.#clientHeader),
-    );
+    const mapped = verified.value.mapped;
+    const clientRes = resolveClientForPrincipal(mapped, request.headers.get(this.#clientHeader));
     if (!clientRes.ok) {
-      return err(serviceError(403, "FORBIDDEN", clientRes.error));
+      return err(serviceError(403, "CLIENT_NOT_PERMITTED", clientRes.error));
     }
+    const auth = toAuthPrincipal(mapped);
+    const principal = corePrincipal(auth, this.#permissions(auth), this.#logger);
+    if (!principal.ok) return principal;
 
     return ok(
       createContext({
         client: clientRes.value,
-        principal: verified.value.mapped.principal,
+        principal: principal.value,
         correlation: correlationId,
+        ...(auth.tier !== undefined ? { tier: auth.tier } : {}),
       }),
     );
   }
 }
 
 // ---------------------------------------------------------------------------
-// SessionContextResolver (with CSRF protection on unsafe methods)
+// SessionContextResolver (the browser session; CSRF rules inside Sessions)
 // ---------------------------------------------------------------------------
 
 export interface SessionContextResolverOptions {
-  readonly sessions: SessionStore;
-  readonly cookieName?: string;
-  readonly csrfHeader?: string;
-  readonly enforceCsrf?: boolean;
-  readonly clock?: Clock;
+  readonly sessions: Sessions;
+  readonly logger?: Logger;
 }
 
 export class SessionContextResolver implements ContextResolver {
-  readonly #sessions: SessionStore;
-  readonly #cookieName: string;
-  readonly #csrfHeader: string;
-  readonly #enforceCsrf: boolean;
+  readonly #sessions: Sessions;
+  readonly #logger: Logger | undefined;
 
   constructor(opts: SessionContextResolverOptions) {
     this.#sessions = opts.sessions;
-    this.#cookieName = opts.cookieName ?? DEFAULT_SESSION_COOKIE;
-    this.#csrfHeader = opts.csrfHeader ?? "X-CSRF-Token";
-    this.#enforceCsrf = opts.enforceCsrf ?? true;
+    this.#logger = opts.logger;
   }
 
   async resolve(
@@ -190,46 +197,50 @@ export class SessionContextResolver implements ContextResolver {
     correlationId: CorrelationId,
     _state: HttpRequestState,
   ): Promise<Result<Context, ServiceError>> {
-    const cookies = parseCookieHeader(request.headers.get("cookie"));
-    const cookieVal = cookies.get(this.#cookieName);
-    if (!cookieVal) {
-      return err(serviceError(401, "UNAUTHENTICATED", "no active session"));
-    }
-
-    const sessionRes = await this.#sessions.get(cookieVal);
-    if (!sessionRes.ok || !sessionRes.value) {
-      return err(serviceError(401, "UNAUTHENTICATED", "session is invalid or expired"));
-    }
-
-    const session = sessionRes.value;
-    if (this.#enforceCsrf && UNSAFE_METHODS.has(request.method.toUpperCase())) {
-      const provided = request.headers.get(this.#csrfHeader) ?? "";
-      if (!provided || !constantTimeEqualsStr(provided, session.csrfToken)) {
-        return err(serviceError(403, "CSRF_INVALID", "missing or invalid CSRF token"));
-      }
-    }
-
+    const cur = await this.#sessions.current(request);
+    if (!cur.ok) return cur;
+    if (cur.value === null) return err(serviceError(401, "UNAUTHENTICATED", "no active session"));
+    const a = cur.value;
+    const principal = corePrincipal(a.principal, a.permissions, this.#logger);
+    if (!principal.ok) return principal;
     return ok(
       createContext({
-        client: session.clientId,
-        principal: session.principal,
+        client: a.client,
+        principal: principal.value,
         correlation: correlationId,
+        ...(a.principal.tier !== undefined ? { tier: a.principal.tier } : {}),
       }),
     );
   }
 }
 
 // ---------------------------------------------------------------------------
-// CombinedContextResolver (Bearer takes precedence; never falls back if sent)
+// CombinedContextResolver (Bearer / optional DPoP takes precedence; never falls back)
 // ---------------------------------------------------------------------------
 
-export class CombinedContextResolver implements ContextResolver {
+export class CombinedContextResolver implements ResourceResolver {
   readonly #bearer: BearerContextResolver;
   readonly #session: SessionContextResolver;
+  readonly #field: FieldWorkerContextResolver | undefined;
 
-  constructor(bearer: BearerContextResolver, session: SessionContextResolver) {
+  constructor(
+    bearer: BearerContextResolver,
+    session: SessionContextResolver,
+    field?: FieldWorkerContextResolver,
+  ) {
     this.#bearer = bearer;
     this.#session = session;
+    this.#field = field;
+  }
+
+  /** A protected resource is opened by a bearer token issued for it and by nothing else. */
+  resolveResource(
+    request: Request,
+    correlationId: CorrelationId,
+    state: HttpRequestState,
+    audience: ResourceAudience,
+  ): Promise<Result<Context, ServiceError>> {
+    return this.#bearer.resolveResource(request, correlationId, state, audience);
   }
 
   async resolve(
@@ -237,6 +248,9 @@ export class CombinedContextResolver implements ContextResolver {
     correlationId: CorrelationId,
     state: HttpRequestState,
   ): Promise<Result<Context, ServiceError>> {
+    if (this.#field && isDpopRequest(request)) {
+      return this.#field.resolve(request, correlationId, state);
+    }
     if (request.headers.has("authorization")) {
       return this.#bearer.resolve(request, correlationId, state);
     }
@@ -245,25 +259,28 @@ export class CombinedContextResolver implements ContextResolver {
 }
 
 // ---------------------------------------------------------------------------
-// Auth HTTP Routes (/auth/login, /auth/callback, /auth/logout, /api/me)
+// Login routes (/auth/login, /auth/callback). /auth/session and /auth/logout are the typed
+// operations of session-api.ts.
 // ---------------------------------------------------------------------------
 
 export interface AuthRoutesOptions {
   readonly oidc: OidcClient;
-  readonly cookieKeys: CookieKeys;
-  readonly sessions: SessionStore;
+  readonly manager: SessionManager;
+  readonly cookies: CookieNames;
   readonly jwks?: JwksCache;
   readonly allowedAlgs?: readonly JwtAlgorithm[];
   readonly claimsMapper?: ClaimsMapper;
-  readonly sessionCookieName?: string;
-  readonly loginCookieName?: string;
-  readonly secureCookies?: boolean;
-  readonly sessionTtlSec?: number;
   readonly failurePage?: string;
   readonly rateLimiter?: RateLimiter;
+  /**
+   * Which client address the login limit counts (contract section 8). Default: the TCP peer
+   * (`KeyResolvers.clientAddress()`), which behind a proxy is the proxy; pass
+   * `KeyResolvers.forwardedFor(n)` there.
+   */
+  readonly rateLimitKey?: KeyResolver;
+  readonly logger?: Logger;
   readonly clock?: Clock;
   readonly prefix?: string;
-  readonly mePath?: string;
 }
 
 function loginFailureResponse(
@@ -286,6 +303,7 @@ function loginFailureResponse(
     return new Response(null, {
       status: 302,
       headers: {
+        ...(extraHeaders ?? {}),
         Location: loc,
         "Cache-Control": "no-store",
       },
@@ -335,35 +353,36 @@ function canonicalLoginRedirect(
   return `${cb.origin}${loginPath}${qs ? `?${qs}` : ""}`;
 }
 
-function stateCookieName(baseName: string, state: string): string {
-  return `${baseName}_${state.slice(0, 8)}`;
-}
+const STATE_RE = /^[A-Za-z0-9_-]{43}$/;
+const LOGIN_MAX_AGE_SEC = 600;
 
 export function authRoutes(opts: AuthRoutesOptions): readonly Route[] {
   const prefix = (opts.prefix ?? "/auth").replace(/\/+$/, "");
-  const mePath = opts.mePath ?? "/api/me";
-  const sessionCookieName = opts.sessionCookieName ?? DEFAULT_SESSION_COOKIE;
-  const loginCookieName = opts.loginCookieName ?? DEFAULT_LOGIN_COOKIE;
-  const secureCookies = opts.secureCookies ?? true;
-  const sessionTtlSec = opts.sessionTtlSec ?? 8 * 3600;
+  const cookies = opts.cookies;
+  const manager = opts.manager;
   const clock = opts.clock ?? systemClock();
-  const decoder = new TextDecoder("utf-8", { fatal: true });
 
+  const keyOf = opts.rateLimitKey ?? KeyResolvers.clientAddress();
+  let warnedForwarded = false;
   const checkRateLimit = async (req: Request, remote?: string): Promise<Response | null> => {
     if (!opts.rateLimiter) return null;
-    const key = `login:${remote ?? "unknown"}`;
+    if (opts.rateLimitKey === undefined && !warnedForwarded && req.headers.has("x-forwarded-for")) {
+      warnedForwarded = true;
+      opts.logger?.warn(
+        "auth: a login request carries X-Forwarded-For but the login limit counts the TCP peer, so behind a proxy every user shares one bucket; pass rateLimitKey: KeyResolvers.forwardedFor(n)",
+      );
+    }
+    // The resolvers read only the request and the peer address.
+    const key = normalizeRateLimitKey(
+      keyOf({ request: req, ...(remote !== undefined ? { remoteAddress: remote } : {}) } as HttpRequestState),
+    );
     const acquired = await opts.rateLimiter.acquire(key);
     if (!acquired.ok) return null;
     if (!acquired.value.allowed) {
       const retrySec = Math.max(1, Math.ceil(Number(acquired.value.retryAfterNanos) / 1_000_000_000));
-      return loginFailureResponse(
-        req,
-        "RATE_LIMITED",
-        429,
-        "too many login attempts",
-        opts.failurePage,
-        { "Retry-After": String(retrySec) },
-      );
+      return loginFailureResponse(req, "RATE_LIMITED", 429, "too many login attempts", opts.failurePage, {
+        "Retry-After": String(retrySec),
+      });
     }
     return null;
   };
@@ -379,58 +398,42 @@ export function authRoutes(opts: AuthRoutesOptions): readonly Route[] {
         const limited = await checkRateLimit(req, c.remote);
         if (limited) return limited;
 
-        // If the browser hit /auth/login on a secondary host whose cookies will
-        // not be sent to the canonical callback host, bounce to /auth/login on
-        // the callback host BEFORE creating state or setting a binding cookie.
-        const canonicalLogin = canonicalLoginRedirect(
-          req,
-          opts.oidc.redirectUri,
-          `${prefix}/login`,
-          c.query,
-        );
+        // If the browser hit /auth/login on a secondary host whose cookies will not be sent to
+        // the canonical callback host, bounce to /auth/login there BEFORE creating state.
+        const canonicalLogin = canonicalLoginRedirect(req, opts.oidc.redirectUri, `${prefix}/login`, c.query);
         if (canonicalLogin) {
-          return new Response(null, {
-            status: 302,
-            headers: {
-              Location: canonicalLogin,
-              "Cache-Control": "no-store",
-            },
-          });
+          return new Response(null, { status: 302, headers: { Location: canonicalLogin, "Cache-Control": "no-store" } });
         }
 
         const returnTo = c.query["returnTo"];
         const promptRaw = c.query["prompt"];
-        const prompt =
-          promptRaw === "select_account" || promptRaw === "login" ? promptRaw : undefined;
+        const prompt = promptRaw === "select_account" || promptRaw === "login" ? promptRaw : undefined;
         const loginHint = c.query["login_hint"];
         const startRes = await opts.oidc.createAuthorizationRequest(returnTo, {
           ...(loginHint ? { loginHint } : {}),
           ...(prompt ? { prompt } : {}),
         });
         if (!startRes.ok) {
-          return loginFailureResponse(
-            req,
-            "PLATFORM_UNAVAILABLE",
-            502,
-            "identity provider is unavailable",
-            opts.failurePage,
-          );
+          return loginFailureResponse(req, "PLATFORM_UNAVAILABLE", 502, "identity provider is unavailable", opts.failurePage);
         }
-
-        const perAttemptCookie = stateCookieName(loginCookieName, startRes.value.binding.state);
-        const sealedBinding = opts.cookieKeys.seal("login", JSON.stringify(startRes.value.binding));
-        const setCookie = buildCookieHeader(perAttemptCookie, sealedBinding, {
-          maxAgeSec: LOGIN_BINDING_MAX_AGE_SEC,
-          secure: secureCookies,
-          sameSite: "Lax",
-          httpOnly: true,
+        const b = startRes.value.binding;
+        const handle = await manager.createLogin({
+          state: b.state,
+          nonce: b.nonce,
+          codeVerifier: b.verifier,
+          returnTo: b.returnTo,
+          createdAtMs: manager.now(),
         });
+        if (!handle.ok) {
+          opts.logger?.error("the session store failed", { error: handle.error });
+          return problem(serviceError(500, "INTERNAL", "internal error"));
+        }
         return new Response(null, {
           status: 302,
           headers: {
             Location: startRes.value.url,
             "Cache-Control": "no-store",
-            "Set-Cookie": setCookie,
+            "Set-Cookie": cookies.set(cookies.login(b.state), handle.value, LOGIN_MAX_AGE_SEC),
           },
         });
       },
@@ -446,85 +449,48 @@ export function authRoutes(opts: AuthRoutesOptions): readonly Route[] {
         const limited = await checkRateLimit(req, c.remote);
         if (limited) return limited;
 
-        const providerError = c.query["error"];
-        if (providerError) {
-          return loginFailureResponse(req, "LOGIN_REFUSED", 400, "the sign-in was not completed", opts.failurePage);
+        const state = c.query["state"] ?? "";
+        if (!STATE_RE.test(state)) {
+          return loginFailureResponse(req, "LOGIN_FAILED", 400, "the sign-in answer is incomplete", opts.failurePage);
         }
-
-        const code = c.query["code"];
-        const state = c.query["state"];
-        if (!code || !state) {
-          return loginFailureResponse(req, "LOGIN_FAILED", 400, "missing code or state", opts.failurePage);
-        }
-
-        const cookies = parseCookieHeader(req.headers.get("cookie"));
-        const perAttemptCookie = stateCookieName(loginCookieName, state);
-        let matchedCookieName = perAttemptCookie;
-        let rawBinding = cookies.get(perAttemptCookie);
-        if (!rawBinding) {
-          // Rolling-upgrade fallback: read legacy single-slot cookie without
-          // clearing it if state does not match.
-          rawBinding = cookies.get(loginCookieName);
-          matchedCookieName = loginCookieName;
-        }
-        if (!rawBinding) {
+        const binding = cookies.login(state);
+        const clearBinding = { "Set-Cookie": cookies.clear(binding) };
+        const bindingHandle = readCookie(req, binding);
+        if (bindingHandle === "") {
           return loginFailureResponse(
             req,
             "LOGIN_NOT_STARTED_HERE",
             400,
             "This sign-in was not started in this browser. Start the sign-in again.",
             opts.failurePage,
+            clearBinding,
           );
         }
-
-        const opened = opts.cookieKeys.open("login", rawBinding);
-        if (!opened.ok) {
-          return loginFailureResponse(req, "INVALID_STATE", 400, "invalid login binding cookie", opts.failurePage);
+        const taken = await manager.takeLogin(bindingHandle);
+        if (!taken.ok) {
+          opts.logger?.error("the session store failed", { error: taken.error });
+          return withHeaders(problem(serviceError(500, "INTERNAL", "internal error")), clearBinding);
+        }
+        const login = taken.value;
+        if (login === null || login.state !== state) {
+          return loginFailureResponse(req, "INVALID_STATE", 400, "this sign-in has expired or was already used; start again", opts.failurePage, clearBinding);
         }
 
-        let binding: LoginBinding;
-        try {
-          binding = JSON.parse(decoder.decode(opened.value)) as LoginBinding;
-        } catch {
-          return loginFailureResponse(req, "INVALID_STATE", 400, "malformed login binding", opts.failurePage);
+        if (c.query["error"]) {
+          return loginFailureResponse(req, "LOGIN_REFUSED", 400, "the sign-in was not completed", opts.failurePage, clearBinding);
+        }
+        const code = c.query["code"];
+        if (!code || code.length > 512) {
+          return loginFailureResponse(req, "LOGIN_FAILED", 400, "the sign-in answer is incomplete", opts.failurePage, clearBinding);
         }
 
-        const nowSec = Math.floor(Number(clock.now()) / 1000);
-        if (!constantTimeEqualsStr(binding.state, state)) {
-          // Do not clear any binding cookie on mismatch.
-          return loginFailureResponse(req, "INVALID_STATE", 400, "login state mismatch", opts.failurePage);
-        }
-        if (nowSec - binding.issuedAtSec > LOGIN_BINDING_MAX_AGE_SEC) {
-          return loginFailureResponse(
-            req,
-            "INVALID_STATE",
-            400,
-            "this sign-in has expired; start again",
-            opts.failurePage,
-            {
-              "Set-Cookie": buildCookieHeader(matchedCookieName, "", {
-                maxAgeSec: 0,
-                secure: secureCookies,
-                sameSite: "Lax",
-              }),
-            },
-          );
-        }
-
-        const tokensRes = await opts.oidc.exchangeCode(code, binding.verifier);
+        const tokensRes = await opts.oidc.exchangeCode(code, login.codeVerifier);
         if (!tokensRes.ok) {
-          return loginFailureResponse(
-            req,
-            "PLATFORM_UNAVAILABLE",
-            502,
-            "failed to exchange authorization code",
-            opts.failurePage,
-          );
+          return loginFailureResponse(req, "PLATFORM_UNAVAILABLE", 502, "failed to exchange authorization code", opts.failurePage, clearBinding);
         }
-
         const tokens = tokensRes.value;
         if (!tokens.id_token || !opts.jwks) {
-          return loginFailureResponse(req, "LOGIN_FAILED", 502, "missing id_token or JWKS", opts.failurePage);
+          return loginFailureResponse(req, "LOGIN_FAILED", 502, "missing id_token or JWKS", opts.failurePage, clearBinding);
         }
 
         const idVerifier = new JwtVerifier({
@@ -538,106 +504,40 @@ export function authRoutes(opts: AuthRoutesOptions): readonly Route[] {
         });
         const verified = await idVerifier.verifyIdToken(tokens.id_token, {
           clientId: opts.oidc.clientId,
-          expectedNonce: binding.nonce,
+          expectedNonce: login.nonce,
         });
         if (!verified.ok) {
-          return loginFailureResponse(req, "LOGIN_FAILED", 401, "ID token verification failed", opts.failurePage);
+          return loginFailureResponse(req, "LOGIN_FAILED", 401, "ID token verification failed", opts.failurePage, clearBinding);
         }
 
-        const clientRes = resolveClientForPrincipal(verified.value.mapped);
-        if (!clientRes.ok) {
-          return loginFailureResponse(req, "LOGIN_FAILED", 403, clientRes.error, opts.failurePage);
+        // Rotation: a session cookie present at the callback is deleted first.
+        const previous = readCookie(req, cookies.session());
+        if (previous !== "") {
+          const del = await manager.deleteSession(previous);
+          if (!del.ok) return withHeaders(problem(serviceError(500, "INTERNAL", "internal error")), clearBinding);
         }
-
-        const newSession: SessionData = {
-          sessionId: generateSessionId(),
-          principal: verified.value.mapped.principal,
-          clientId: clientRes.value,
-          clients: verified.value.mapped.clients,
-          createdAtSec: nowSec,
-          lastActivitySec: nowSec,
-          expiresAtSec: nowSec + sessionTtlSec,
-          csrfToken: generateCsrfToken(),
-          ...(tokens.refresh_token ? { refreshToken: tokens.refresh_token } : {}),
-          ...(tokens.id_token ? { idToken: tokens.id_token } : {}),
-        };
-
-        // Always rotate any prior session on login (prevents session fixation)
-        const existingSessionCookie = cookies.get(sessionCookieName) ?? null;
-        const saved = await opts.sessions.rotate(existingSessionCookie, newSession);
-        if (!saved.ok) {
-          return loginFailureResponse(req, "PLATFORM_UNAVAILABLE", 502, "failed to save session", opts.failurePage);
+        const authTimeClaim = verified.value.claims["auth_time"];
+        const authTimeMs =
+          typeof authTimeClaim === "number" && Number.isFinite(authTimeClaim) ? Math.floor(authTimeClaim) * 1000 : manager.now();
+        const created = await manager.createSession(toAuthPrincipal(verified.value.mapped), authTimeMs);
+        if (!created.ok) {
+          opts.logger?.error("the session store failed", { error: created.error });
+          return withHeaders(problem(serviceError(500, "INTERNAL", "internal error")), clearBinding);
         }
 
         const headers = new Headers();
-        headers.set("Location", sanitizeReturnTo(binding.returnTo));
+        headers.set("Location", isSameOriginPath(login.returnTo) ? login.returnTo : sanitizeReturnTo(login.returnTo));
         headers.set("Cache-Control", "no-store");
-        headers.append(
-          "Set-Cookie",
-          buildCookieHeader(matchedCookieName, "", { maxAgeSec: 0, secure: secureCookies, sameSite: "Lax" }),
-        );
-        headers.append(
-          "Set-Cookie",
-          buildCookieHeader(sessionCookieName, saved.value, {
-            maxAgeSec: sessionTtlSec,
-            secure: secureCookies,
-            sameSite: "Lax",
-          }),
-        );
+        headers.append("Set-Cookie", cookies.set(cookies.session(), created.value, manager.absoluteMs / 1000));
+        headers.append("Set-Cookie", cookies.clear(binding));
         return new Response(null, { status: 302, headers });
       },
     }),
-
-    // POST /auth/logout
-    route({
-      method: "POST",
-      path: `${prefix}/logout`,
-      module: "auth",
-      auth: "public",
-      handler: async (req) => {
-        const cookies = parseCookieHeader(req.headers.get("cookie"));
-        const existing = cookies.get(sessionCookieName);
-        if (existing) {
-          await opts.sessions.delete(existing);
-        }
-        const headers = new Headers();
-        headers.set("Cache-Control", "no-store");
-        headers.append(
-          "Set-Cookie",
-          buildCookieHeader(sessionCookieName, "", { maxAgeSec: 0, secure: secureCookies, sameSite: "Lax" }),
-        );
-        return noContent(headers);
-      },
-    }),
-
-    // GET /api/me
-    route({
-      method: "GET",
-      path: mePath,
-      module: "auth",
-      auth: "public",
-      handler: async (req) => {
-        const cookies = parseCookieHeader(req.headers.get("cookie"));
-        const cookieVal = cookies.get(sessionCookieName);
-        if (!cookieVal) {
-          return problem(serviceError(401, "UNAUTHENTICATED", "no active session"));
-        }
-        const sessionRes = await opts.sessions.get(cookieVal);
-        if (!sessionRes.ok || !sessionRes.value) {
-          return problem(serviceError(401, "UNAUTHENTICATED", "session is invalid or expired"));
-        }
-        const s = sessionRes.value;
-        return json(
-          200,
-          {
-            principal: s.principal,
-            client: s.clientId,
-            clients: s.clients,
-            csrfToken: s.csrfToken,
-          },
-          { "Cache-Control": "no-store" },
-        );
-      },
-    }),
   ];
+}
+
+function withHeaders(res: Response, extra: Record<string, string>): Response {
+  const headers = new Headers(res.headers);
+  for (const [k, v] of Object.entries(extra)) headers.append(k, v);
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
 }

@@ -355,7 +355,13 @@ export class SpaHandler {
 
     const index = this.#bundle.index;
     if (!index) {
-      return this.#notFound();
+      // local and test only (compileApp refuses elsewhere): the plain-text answer of the contract, section 3
+      return this.#secure(
+        new Response(
+          "Frontend not built into this application. Run the web build (pnpm --dir web build) and rebuild.\n",
+          { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } },
+        ),
+      );
     }
 
     // 4. Root or /index.html

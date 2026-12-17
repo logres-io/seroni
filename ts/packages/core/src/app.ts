@@ -30,8 +30,10 @@ import {
   err,
   formatStartupError,
   ok,
+  startupError,
   type Result,
   type StartupError,
+  type StartupProblem,
 } from "./result.ts";
 import { createSpanControl, type SpanControl } from "./spans.ts";
 import { Ids } from "./tsid.ts";
@@ -55,11 +57,24 @@ export interface Declarations {
       readonly sql: string;
     }[],
   ): void;
+  /**
+   * Claims a command that `launch` runs right after declaration when it is the first argument, before
+   * configuration is read: no configuration file, environment, database or network is needed.
+   * `run` writes to `out` and returns the exit code. A name claimed twice, or `serve`, is a start-up problem.
+   */
+  declarationCommand(name: string, run: DeclarationCommandRun): void;
   /** Claims a component: any key under it that no module declares fails start-up as unknown. */
   claimComponent(component: string): void;
   /** Declares an instance section (`<path>.default`, `<path>.instances.<name>.<key>`), read with `boot.config.instances(path)`. */
   instances(section: Omit<InstanceSectionSpec, "module">): InstancesHandle;
 }
+
+/** What a declaration-phase command writes to: the process's standard output unless a test gives its own. */
+export interface CommandOutput {
+  write(text: string): void;
+}
+
+export type DeclarationCommandRun = (args: readonly string[], out: CommandOutput) => Promise<number>;
 
 export interface Module<Handles> {
   readonly id: string;
@@ -127,6 +142,12 @@ export interface Configured {
 
 export interface Declaring {
   module<H>(mod: Module<H>): H;
+  /** The declaration-phase command named `name`, if a module claimed it. */
+  declarationCommand(name: string): DeclarationCommandRun | undefined;
+  /** The names of the declaration-phase commands, in the order they were claimed. */
+  declarationCommandNames(): readonly string[];
+  /** Mistakes found while declaring (a command claimed twice); `configure` and `launch` report them. */
+  readonly problems: readonly StartupProblem[];
   configure(): Promise<Result<Configured, StartupError>>;
 }
 
@@ -160,6 +181,8 @@ export const App = {
     const migrationSets: MigrationSetRef[] = [];
     const sections: InstanceSectionSpec[] = [];
     const claims: ComponentClaim[] = [{ module: "core", component: "app" }];
+    const declarationCommands = new Map<string, { readonly module: string; readonly run: DeclarationCommandRun }>();
+    const declarationProblems: StartupProblem[] = [];
 
     const registerSetting = <T, P extends Presence>(
       moduleId: string,
@@ -184,6 +207,20 @@ export const App = {
           migrations: (migs) => {
             migrationSets.push({ module: mod.id, migrations: migs });
           },
+          declarationCommand: (name, run) => {
+            const first = declarationCommands.get(name);
+            if (name === "serve") {
+              declarationProblems.push({ module: mod.id, key: `command ${name}`, message: "the name 'serve' is reserved" });
+            } else if (first !== undefined) {
+              declarationProblems.push({
+                module: mod.id,
+                key: `command ${name}`,
+                message: `claimed twice (first by module '${first.module}')`,
+              });
+            } else {
+              declarationCommands.set(name, { module: mod.id, run });
+            }
+          },
           claimComponent: (component) => {
             claims.push({ module: mod.id, component });
           },
@@ -195,7 +232,12 @@ export const App = {
         return mod.declare(d);
       },
 
+      declarationCommand: (name) => declarationCommands.get(name)?.run,
+      declarationCommandNames: () => [...declarationCommands.keys()],
+      problems: declarationProblems,
+
       async configure(): Promise<Result<Configured, StartupError>> {
+        if (declarationProblems.length > 0) return err(startupError(declarationProblems));
         const fs = opts.fs ?? nodeFileSystem();
         const env = opts.env ?? processEnvironment();
         const clock = opts.clock ?? systemClock();
@@ -285,6 +327,21 @@ export async function launch(
   args: readonly string[],
   build: (boot: Boot) => Promise<Result<Serve, StartupError>>,
 ): Promise<number> {
+  // a declaration-phase command runs before anything is configured or built
+  const first = args[0];
+  const declared = first !== undefined ? app.declarationCommand(first) : undefined;
+  if (declared !== undefined) {
+    if (app.problems.length > 0) {
+      process.stderr.write(`${formatStartupError(startupError(app.problems))}\n`);
+      return 1;
+    }
+    try {
+      return await declared(args.slice(1), { write: (text) => void process.stdout.write(text) });
+    } catch (e: unknown) {
+      process.stderr.write(`command ${first} failed: ${e instanceof Error ? e.message : String(e)}\n`);
+      return 1;
+    }
+  }
   const configuredRes = await app.configure();
   if (!configuredRes.ok) {
     process.stderr.write(`${formatStartupError(configuredRes.error)}\n`);
@@ -323,6 +380,13 @@ export async function launch(
     } finally {
       await runShutdown();
     }
+  }
+
+  if (firstArg !== undefined && firstArg !== "serve") {
+    const known = ["serve", ...app.declarationCommandNames(), ...commands.keys()];
+    process.stderr.write(`Unknown command "${firstArg}" (available: ${[...new Set(known)].sort().join(", ")})\n`);
+    await runShutdown();
+    return 2;
   }
 
   // Run started hooks in order

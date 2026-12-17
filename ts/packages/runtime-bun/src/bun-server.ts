@@ -23,6 +23,7 @@ export function bunServer(serverOpts?: BunServerOptions): ServerAdapter {
         Math.max(1, Math.min(255, Math.ceil((opts.requestTimeoutMs ?? 30_000) / 1000)));
 
       let inFlight = 0;
+      let draining = false;
       let drainResolve: (() => void) | undefined;
 
       try {
@@ -36,7 +37,12 @@ export function bunServer(serverOpts?: BunServerOptions): ServerAdapter {
             inFlight++;
             try {
               const ip = srv.requestIP(req)?.address;
-              return await handler(req, ip !== undefined ? { remoteAddress: ip } : {});
+              const res = await handler(req, ip !== undefined ? { remoteAddress: ip } : {});
+              if (!draining) return res;
+              // While the server drains, an answer says its connection ends with it.
+              const headers = new Headers(res.headers);
+              headers.set("connection", "close");
+              return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
             } finally {
               inFlight--;
               if (inFlight === 0 && drainResolve) {
@@ -53,6 +59,7 @@ export function bunServer(serverOpts?: BunServerOptions): ServerAdapter {
           port: boundPort,
           url: `http://${host}:${boundPort}`,
           async close(drainMs = 10_000): Promise<void> {
+            draining = true;
             // Stop accepting new connections; wait for in-flight up to drainMs
             server.stop(false);
             if (inFlight > 0) {

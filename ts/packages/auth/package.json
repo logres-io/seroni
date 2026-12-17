@@ -15,7 +15,8 @@
     "@seroni/redis": "workspace:*",
     "@seroni/http": "workspace:*",
     "@seroni/httpclient": "workspace:*",
-    "@seroni/ratelimit": "workspace:*"
+    "@seroni/ratelimit": "workspace:*",
+    "@seroni/openapi": "workspace:*"
   },
   "devDependencies": {
     "@seroni/runtime": "workspace:*",

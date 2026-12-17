@@ -9,11 +9,18 @@ import { problem, type AppHandler, type ListenOptions, type ListeningServer, typ
  * chunks honour backpressure, and a client that went away cancels the body stream.
  * A body that is already complete when the handler returns keeps a fixed Content-Length.
  */
-async function writeResponse(method: string, webRes: Response, nodeRes: http.ServerResponse): Promise<void> {
+async function writeResponse(
+  method: string,
+  webRes: Response,
+  nodeRes: http.ServerResponse,
+  closeConnection: boolean,
+): Promise<void> {
   const pairs: [string, string][] = [];
   webRes.headers.forEach((v, k) => {
-    if (k !== "set-cookie") pairs.push([k, v]);
+    if (k !== "set-cookie" && !(closeConnection && k === "connection")) pairs.push([k, v]);
   });
+  // While the server drains, an answer says the connection ends with it (Go's Server.Shutdown).
+  if (closeConnection) pairs.push(["connection", "close"]);
   for (const c of webRes.headers.getSetCookie()) pairs.push(["set-cookie", c]);
   const status = webRes.status;
   const body = webRes.body;
@@ -52,8 +59,10 @@ async function writeResponse(method: string, webRes: Response, nodeRes: http.Ser
       head.push(r.value);
       size += r.value.byteLength;
       pending = reader.read().catch(() => "failed" as const);
-      // Never buffer a body that produces without pause; it is a stream, not a sized response.
-      if (size >= 4 * 1024 * 1024) break;
+      // Never buffer a body that produces without pause; it is a stream, not a sized response. The
+      // cap counts chunks as well as bytes: a runtime that detaches or empties a chunk's bytes
+      // on read must not let an endless source grow `head` without limit.
+      if (size >= 4 * 1024 * 1024 || head.length >= 256) break;
     }
     if (finished && !pairs.some(([k]) => k === "content-length")) pairs.push(["content-length", String(size)]);
     nodeRes.writeHead(status, pairs.flat());
@@ -112,12 +121,14 @@ export function nodeServer(): ServerAdapter {
       const timeoutMs = opts.requestTimeoutMs ?? 30_000;
 
       let inFlight = 0;
+      let draining = false;
       let drainResolve: (() => void) | undefined;
 
       return new Promise((resolve) => {
         const server = http.createServer(async (nodeReq, nodeRes) => {
           inFlight++;
           try {
+            if (draining) nodeRes.shouldKeepAlive = false;
             const method = (nodeReq.method ?? "GET").toUpperCase();
             const rawTarget = nodeReq.url ?? "/";
 
@@ -191,7 +202,7 @@ export function nodeServer(): ServerAdapter {
                 : {}),
               rawTarget,
             });
-            await writeResponse(method, webRes, nodeRes);
+            await writeResponse(method, webRes, nodeRes, draining);
           } catch {
             if (!nodeRes.headersSent) {
               nodeRes.statusCode = 500;
@@ -202,7 +213,20 @@ export function nodeServer(): ServerAdapter {
               nodeRes.end();
             }
           } finally {
+            // The request is done when its answer has left, not when the handler returned: closing
+            // the connections after the drain must not cut an answer that is still being flushed.
+            if (!nodeRes.writableFinished && !nodeRes.destroyed) {
+              await new Promise<void>((r) => {
+                nodeRes.once("finish", () => r());
+                nodeRes.once("close", () => r());
+              });
+            }
             inFlight--;
+            // A connection that just became idle while draining ends now, not at the drain bound.
+            if (draining && typeof server.closeIdleConnections === "function") {
+              if (nodeRes.writableFinished) setImmediate(() => server.closeIdleConnections());
+              else nodeRes.once("finish", () => setImmediate(() => server.closeIdleConnections()));
+            }
             if (inFlight === 0 && drainResolve) {
               drainResolve();
             }
@@ -237,6 +261,7 @@ export function nodeServer(): ServerAdapter {
               port: addr.port,
               url: `http://${host}:${addr.port}`,
               async close(drainMs = 10_000): Promise<void> {
+                draining = true;
                 const closePromise = new Promise<void>((resClose) => {
                   server.close(() => resClose());
                 });

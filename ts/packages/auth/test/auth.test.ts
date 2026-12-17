@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { generateKeyPairSync, sign as cryptoSign, createHmac } from "node:crypto";
+import { generateKeyPairSync, randomUUID, sign as cryptoSign, createHmac } from "node:crypto";
 import {
   ClientId,
   CorrelationId,
@@ -30,9 +30,12 @@ import {
   oidcClaimsMapper,
   decodeBase64UrlCanonical,
   encodeBase64Url,
-  cookieSessionStore,
-  databaseSessionStore,
-  redisSessionStore,
+  CookieNames,
+  SessionManager,
+  Sessions,
+  bindSessionApi,
+  memorySessionStore,
+  sessionCookieMiddleware,
   OidcClient,
   BearerContextResolver,
   SessionContextResolver,
@@ -40,7 +43,6 @@ import {
   authRoutes,
   isBrowserNavigation,
   type Jwk,
-  type SessionData,
 } from "../src/index.ts";
 
 // ---------------------------------------------------------------------------
@@ -434,13 +436,13 @@ describe("@seroni/auth — conformance vectors", () => {
       const limiter = MemoryRateLimiter.create("login", policyFromMs(1, 60_000, 1));
       if (c.condition === "RATE_LIMITED") {
         // Exhaust budget for 127.0.0.1
-        await limiter.acquire("login:127.0.0.1");
+        await limiter.acquire("ip:127.0.0.1");
       }
 
       const routes = authRoutes({
         oidc: oidcClient,
-        cookieKeys,
-        sessions: cookieSessionStore(cookieKeys),
+        manager: new SessionManager(memorySessionStore()),
+        cookies: new CookieNames(true),
         failurePage: vec.failurePage,
         rateLimiter: c.condition === "RATE_LIMITED" ? limiter : undefined,
       });
@@ -542,7 +544,8 @@ describe("@seroni/auth — JWKS cache, ClaimsMapper, OIDC PKCE, Sessions, Resolv
     assert.equal(logres.principal.id, "prn_01XYZ");
     assert.equal(logres.principal.kind, "user");
     assert.deepEqual(logres.clients, ["acme", "beta"]);
-    assert.deepEqual(logres.principal.permissions, ["orders:order:write"]);
+    assert.deepEqual(logres.roles, ["orders:order:write"], "roles stay roles");
+    assert.deepEqual(logres.principal.permissions, [], "a role is not a permission");
 
     // Standard OIDC mapper (e.g., Auth0 / Keycloak)
     const mapper = oidcClaimsMapper({
@@ -607,8 +610,9 @@ describe("@seroni/auth — JWKS cache, ClaimsMapper, OIDC PKCE, Sessions, Resolv
               aud: "my-app",
               sub: "usr_42",
               type: "USER",
-              clients: ["acme"],
-              roles: ["orders:order:read", "orders:order:write"],
+              client_id: "clt_acme",
+              clients: ["clt_acme:acme"],
+              roles: ["orders:operator"],
               nonce: issuedNonce,
               iat: nowSec,
               exp: nowSec + 3600,
@@ -623,7 +627,7 @@ describe("@seroni/auth — JWKS cache, ClaimsMapper, OIDC PKCE, Sessions, Resolv
               sub: "usr_42",
               type: "USER",
               clients: ["acme"],
-              roles: ["orders:order:read", "orders:order:write"],
+              scope: "orders:order:read orders:order:write",
               token_use: "api",
               iat: nowSec,
               exp: nowSec + 3600,
@@ -659,7 +663,10 @@ describe("@seroni/auth — JWKS cache, ClaimsMapper, OIDC PKCE, Sessions, Resolv
       httpClient,
       clock,
     });
-    const sessions = cookieSessionStore(cookieKeys, { clock });
+    const store = memorySessionStore({ clock });
+    const manager = new SessionManager(store, { clock });
+    const cookies = new CookieNames(true);
+    const sessionsApi = new Sessions({ manager, cookies, publicBaseUrl: "https://app.example.test" });
     const jwtVerifier = new JwtVerifier({
       issuer: "https://idp.example.test",
       audience: "https://idp.example.test",
@@ -668,17 +675,18 @@ describe("@seroni/auth — JWKS cache, ClaimsMapper, OIDC PKCE, Sessions, Resolv
     });
 
     const bearerResolver = new BearerContextResolver({ verifier: jwtVerifier });
-    const sessionResolver = new SessionContextResolver({ sessions, clock });
+    const sessionResolver = new SessionContextResolver({ sessions: sessionsApi });
     const resolver = new CombinedContextResolver(bearerResolver, sessionResolver);
 
     const routes = [
       ...authRoutes({
         oidc,
-        cookieKeys,
-        sessions,
+        manager,
+        cookies,
         jwks: JwksCache.fromStatic([pubJwk]),
         clock,
       }),
+      ...bindSessionApi({ sessions: sessionsApi, endSessionUrl: () => oidc.buildLogoutUrl() }).map((o) => o.route),
       route({
         method: "POST",
         path: "/api/action",
@@ -687,7 +695,7 @@ describe("@seroni/auth — JWKS cache, ClaimsMapper, OIDC PKCE, Sessions, Resolv
       }),
     ];
 
-    const compiled = compileApp({ routes, resolver, clock });
+    const compiled = compileApp({ routes, resolver, clock, globalMiddleware: [sessionCookieMiddleware()] });
     assert.equal(compiled.ok, true);
     if (!compiled.ok) return;
     const tc = new TestClient(compiled.value.handler);
@@ -720,33 +728,59 @@ describe("@seroni/auth — JWKS cache, ClaimsMapper, OIDC PKCE, Sessions, Resolv
     const sessionCookiePair = setCookies.find((c) => c.startsWith("__Host-fw_session="))!.split(";")[0]!;
     assert.ok(sessionCookiePair);
 
-    // 3. GET /api/me returns principal + csrfToken
-    const meRes = await tc.send({
-      method: "GET",
-      path: "/api/me",
-      headers: { Cookie: sessionCookiePair },
-    });
+    const same = { "Sec-Fetch-Site": "same-origin", "Content-Type": "application/json" };
+
+    // 3. GET /auth/session returns the principal, roles apart from permissions, and the CSRF mode
+    const meRes = await tc.send({ method: "GET", path: "/auth/session", headers: { Cookie: sessionCookiePair } });
     assert.equal(meRes.status, 200);
-    const meBody = (await meRes.json()) as { principal: { id: string }; csrfToken: string };
-    assert.equal(meBody.principal.id, "usr_42");
-    assert.ok(meBody.csrfToken.length >= 16);
+    assert.equal(meRes.headers.get("cache-control"), "no-store");
+    const me = (await meRes.json()) as Record<string, unknown>;
+    assert.equal((me["principal"] as { id: string }).id, "usr_42");
+    assert.deepEqual(me["roles"], ["orders:operator"]);
+    assert.deepEqual(me["permissions"], [], "a session gets no permissions from the default mapping");
+    assert.deepEqual(me["csrf"], { mode: "fetch-metadata", jsonBodies: true });
+    const anon = await tc.send({ method: "GET", path: "/auth/session" });
+    assert.deepEqual(await anon.json(), { authenticated: false, loginUrl: "/auth/login" });
 
-    // 4. POST /api/action WITHOUT CSRF token is rejected (403)
-    const noCsrf = await tc.send({
+    // 4. An unsafe request with the session cookie but no Sec-Fetch-Site or Origin is refused, in the platform's code
+    const noOrigin = await tc.send({ method: "POST", path: "/api/action", headers: { Cookie: sessionCookiePair } });
+    assert.equal(noOrigin.status, 403);
+    assert.equal(((await noOrigin.json()) as { error?: string }).error, "CROSS_ORIGIN_REQUEST");
+    const crossSite = await tc.send({
       method: "POST",
       path: "/api/action",
-      headers: { Cookie: sessionCookiePair },
+      headers: { Cookie: sessionCookiePair, "Sec-Fetch-Site": "cross-site", "Content-Type": "application/json" },
     });
-    assert.equal(noCsrf.status, 403);
-
-    // 5. POST /api/action WITH matching X-CSRF-Token succeeds
-    const withCsrf = await tc.send({
+    assert.equal(crossSite.status, 403);
+    const wrongOrigin = await tc.send({
       method: "POST",
       path: "/api/action",
-      headers: { Cookie: sessionCookiePair, "X-CSRF-Token": meBody.csrfToken },
+      headers: { Cookie: sessionCookiePair, Origin: "https://evil.example.test" },
     });
-    assert.equal(withCsrf.status, 200);
-    assert.deepEqual(await withCsrf.json(), { actor: "usr_42", client: "acme" });
+    assert.equal(wrongOrigin.status, 403);
+
+    // 5. Same-origin passes; a form body is 415; no token header is ever asked for
+    const withOrigin = await tc.send({
+      method: "POST",
+      path: "/api/action",
+      headers: { Cookie: sessionCookiePair, Origin: "https://app.example.test" },
+    });
+    assert.equal(withOrigin.status, 200);
+    assert.deepEqual(await withOrigin.json(), { actor: "usr_42", client: "acme" });
+    const form = await tc.send({
+      method: "POST",
+      path: "/api/action",
+      headers: { Cookie: sessionCookiePair, "Sec-Fetch-Site": "same-origin", "Content-Type": "application/x-www-form-urlencoded" },
+      body: "a=1",
+    });
+    assert.equal(form.status, 415);
+
+    // 5b. Logout: the cookie is cleared only when the request carried it and passed the CSRF check
+    const forged = await tc.send({ method: "POST", path: "/auth/logout", headers: { Cookie: sessionCookiePair, "Sec-Fetch-Site": "cross-site" } });
+    assert.equal(forged.status, 403);
+    assert.equal(forged.headers.get("set-cookie"), null);
+    const stillThere = await tc.send({ method: "GET", path: "/auth/session", headers: { Cookie: sessionCookiePair } });
+    assert.equal(((await stillThere.json()) as { authenticated: boolean }).authenticated, true);
 
     // 6. Invalid Bearer header does NOT fall back to valid session cookie!
     const badBearerWithCookie = await tc.send({
@@ -754,7 +788,7 @@ describe("@seroni/auth — JWKS cache, ClaimsMapper, OIDC PKCE, Sessions, Resolv
       path: "/api/action",
       headers: {
         Cookie: sessionCookiePair,
-        "X-CSRF-Token": meBody.csrfToken,
+        "Sec-Fetch-Site": "same-origin",
         Authorization: "Bearer invalid.jwt.token",
       },
     });
@@ -804,92 +838,19 @@ describe("@seroni/auth — JWKS cache, ClaimsMapper, OIDC PKCE, Sessions, Resolv
     });
     assert.equal(okTab1.status, 302);
     assert.equal(okTab1.headers.get("location"), "/tab-1");
-  });
 
-  it("persists, rotates, and expires sessions in PostgreSQL (fw_session) and Redis", async () => {
-    const clock = new FakeClock(1_760_000_000_000);
-    const makeSession = (id: string): SessionData => ({
-      sessionId: id,
-      principal: { id: "usr_1" as never, kind: "user", permissions: [] },
-      clientId: ClientId.of("acme"),
-      clients: ["acme"],
-      createdAtSec: Math.floor(clock.now() / 1000),
-      lastActivitySec: Math.floor(clock.now() / 1000),
-      expiresAtSec: Math.floor(clock.now() / 1000) + 3600,
-      csrfToken: "csrf-token-1234567890",
-    });
-
-    // PostgreSQL fw_session
-    const pg = await acquireTestPostgres();
-    try {
-      const iso = await createIsolatedDatabase(pg.baseUrl);
-      try {
-        const mig = await runMigrations(iso.db, [AUTH_MIGRATION_SET]);
-        assert.equal(mig.ok, true);
-        const store = databaseSessionStore(iso.db, { clock, idleTtlMs: 60_000, absoluteTtlMs: 3600_000 });
-
-        const putRes = await store.put(makeSession("sess-1"));
-        assert.equal(putRes.ok, true);
-        if (!putRes.ok) return;
-        const cookieVal = putRes.value;
-
-        const got = await store.get(cookieVal);
-        assert.equal(got.ok, true);
-        if (got.ok) {
-          assert.ok(got.value);
-          assert.equal(got.value.principal.id, "usr_1");
-        }
-
-        // Rotation invalidates old session ID
-        const rot = await store.rotate(cookieVal, makeSession("sess-2"));
-        assert.equal(rot.ok, true);
-        if (!rot.ok) return;
-        const oldGot = await store.get(cookieVal);
-        assert.equal(oldGot.ok && oldGot.value === null, true);
-        const newGot = await store.get(rot.value);
-        assert.equal(newGot.ok && newGot.value?.sessionId === "sess-2", true);
-
-        // Idle expiry enforced
-        clock.advanceMs(61_000);
-        const expired = await store.get(rot.value);
-        assert.equal(expired.ok && expired.value === null, true);
-      } finally {
-        await iso.drop();
-      }
-    } finally {
-      pg.release();
-    }
-
-    // Redis session store
-    const rd = await acquireTestRedis();
-    try {
-      const redis = rd.connect();
-      try {
-        const rClock = new FakeClock(1_760_000_000_000);
-        const store = redisSessionStore(redis, { clock: rClock, idleTtlMs: 60_000, absoluteTtlMs: 3600_000 });
-        const putRes = await store.put(makeSession("rsess-1"));
-        assert.equal(putRes.ok, true);
-        if (!putRes.ok) return;
-        const got = await store.get(putRes.value);
-        assert.equal(got.ok && got.value?.sessionId === "rsess-1", true);
-
-        const rot = await store.rotate(putRes.value, makeSession("rsess-2"));
-        assert.equal(rot.ok, true);
-        if (!rot.ok) return;
-        const oldGot = await store.get(putRes.value);
-        assert.equal(oldGot.ok && oldGot.value === null, true);
-        const newGot = await store.get(rot.value);
-        assert.equal(newGot.ok && newGot.value?.sessionId === "rsess-2", true);
-
-        await store.delete(rot.value);
-        const deleted = await store.get(rot.value);
-        assert.equal(deleted.ok && deleted.value === null, true);
-      } finally {
-        await redis.close();
-      }
-    } finally {
-      rd.release();
-    }
+    // 10. Logout answers 200 {loggedOut, endSessionUrl}, clears the cookie, and the old cookie is dead
+    const out = await tc.send({ method: "POST", path: "/auth/logout", headers: { Cookie: sessionCookiePair, ...same } });
+    assert.equal(out.status, 200);
+    const outBody = (await out.json()) as { loggedOut: boolean; endSessionUrl?: string };
+    assert.equal(outBody.loggedOut, true);
+    assert.ok(outBody.endSessionUrl?.startsWith("https://idp.example.test/oauth/logout"));
+    assert.ok(out.headers.getSetCookie().some((c) => c.startsWith("__Host-fw_session=;") && c.includes("Max-Age=0")));
+    const dead = await tc.send({ method: "GET", path: "/auth/session", headers: { Cookie: sessionCookiePair } });
+    assert.equal(((await dead.json()) as { authenticated: boolean }).authenticated, false);
+    const withoutCookie = await tc.send({ method: "POST", path: "/auth/logout", headers: same });
+    assert.equal(withoutCookie.status, 200);
+    assert.equal(withoutCookie.headers.get("set-cookie"), null);
   });
 
   it("CookieKeys.parse returns Result and CookieKeys.of throws on invalid specs", () => {
@@ -953,27 +914,5 @@ describe("@seroni/auth — JWKS cache, ClaimsMapper, OIDC PKCE, Sessions, Resolv
 
     const logoutUrl = await oidc.buildLogoutUrl({ idTokenHint: "tok" });
     assert.equal(logoutUrl, null);
-  });
-
-  it("databaseSessionStore.get returns ok(null) on corrupt JSON payload instead of throwing", async () => {
-    const fakeDb = {
-      name: "fake",
-      async query() {
-        return ok({ rows: [{ data: "{corrupt-json" }], rowCount: 1 });
-      },
-      async execute() {
-        return ok(0);
-      },
-      stats: () => ({ total: 0, idle: 0, active: 0, waiting: 0 }),
-      _client: {} as never,
-      _tracer: undefined,
-      _clock: new FakeClock(1_760_000_000_000),
-    };
-    const store = databaseSessionStore(fakeDb);
-    const res = await store.get("some-session-cookie");
-    assert.equal(res.ok, true);
-    if (res.ok) {
-      assert.equal(res.value, null);
-    }
   });
 });

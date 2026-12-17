@@ -5,6 +5,7 @@ import { noopLogger } from "./logger.ts";
 import type { CounterFamily, Metrics, TimerFamily } from "./metrics.ts";
 import { NoopMetrics } from "./metrics.ts";
 import type { Result } from "./result.ts";
+import { errorFields } from "./errlog.ts";
 import { spanErrorType, withActiveSpan, withoutActiveSpan, type SpanRoots } from "./spans.ts";
 
 export interface LoopTick {
@@ -248,6 +249,7 @@ export class Background {
             this.#logger.error("background loop run returned error", {
               loop: state.name,
               run: runNo,
+              ...errorFields(res.error),
             });
             return;
           }
@@ -293,7 +295,7 @@ export class Background {
           this.#logger.error("background loop run threw", {
             loop: state.name,
             run: runNo,
-            error: errName,
+            ...errorFields(thrown),
           });
           // Per TypeScript capability rules: a thrown Error from a task is treated like Java Error
           // only if it's a fatal programming error; normal errors are logged and continue unless marked fatal.

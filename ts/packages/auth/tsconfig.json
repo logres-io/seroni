@@ -9,6 +9,7 @@
     { "path": "../db" },
     { "path": "../redis" },
     { "path": "../http" },
+    { "path": "../openapi" },
     { "path": "../httpclient" },
     { "path": "../ratelimit" }
   ],

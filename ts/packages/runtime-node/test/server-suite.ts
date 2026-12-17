@@ -132,16 +132,22 @@ export function serverSuite(name: string, make: () => ServerAdapter, opts: { ski
     });
 
     it("pauses the body while the client does not read (backpressure)", async () => {
+      // Finite on purpose: 1000 chunks of 64 KiB. A server that ignored backpressure would pull
+      // them all; the test fails by count, never by exhausting memory.
+      const total = 1000;
       let pulls = 0;
-      const chunk = new Uint8Array(64 * 1024);
       const handler: AppHandler = () =>
         Promise.resolve(
           new Response(
             new ReadableStream<Uint8Array>(
               {
                 pull(c) {
+                  if (pulls >= total) {
+                    c.close();
+                    return;
+                  }
                   pulls++;
-                  c.enqueue(chunk);
+                  c.enqueue(new Uint8Array(64 * 1024));
                 },
               },
               { highWaterMark: 0 },
@@ -156,8 +162,8 @@ export function serverSuite(name: string, make: () => ServerAdapter, opts: { ski
         await new Promise((r) => setTimeout(r, 400));
         const first = pulls;
         await new Promise((r) => setTimeout(r, 300));
-        // A client that never reads stalls the producer; an unbounded loop would pull thousands of times.
-        assert.ok(pulls < 2000, `pulled ${pulls} chunks without a reader`);
+        assert.ok(pulls < total, `pulled all ${pulls} chunks for a client that reads nothing`);
+        assert.ok(pulls <= 400, `pulled ${pulls} chunks (about ${pulls * 64} KiB) for a client that reads nothing`);
         assert.ok(pulls - first < 5, `still pulling: ${first} -> ${pulls}`);
         sock.destroy();
       });
@@ -183,6 +189,52 @@ export function serverSuite(name: string, make: () => ServerAdapter, opts: { ski
       await within(res.value.close(150), 5000, "close");
       assert.ok(Date.now() - started < 4000);
       await reader.cancel().catch(() => {});
+    });
+
+    it("close() ends an idle keep-alive connection at once, and answers an in-flight request with Connection: close", async () => {
+      let release: () => void = () => {};
+      const gate = new Promise<void>((r) => (release = r));
+      let started: () => void = () => {};
+      const startedP = new Promise<void>((r) => (started = r));
+      const handler: AppHandler = async (req) => {
+        if (new URL(req.url).pathname === "/slow") {
+          started();
+          await gate;
+          return new Response("slow done");
+        }
+        return new Response("hi");
+      };
+      const res = await make().listen(handler, { port: 0, host: "127.0.0.1" });
+      assert.ok(res.ok);
+      const port = res.value.port;
+      const raw = (path: string): Promise<{ sock: net.Socket; read: () => string }> =>
+        new Promise((resolve) => {
+          const sock = net.connect(port, "127.0.0.1", () => {
+            let buf = "";
+            sock.on("data", (d) => (buf += d.toString()));
+            sock.write(`GET ${path} HTTP/1.1\r\nHost: x\r\nConnection: keep-alive\r\n\r\n`);
+            resolve({ sock, read: () => buf });
+          });
+        });
+      // one idle keep-alive connection (its request is answered), one request held open
+      const idle = await raw("/");
+      await within(new Promise<void>((r) => idle.sock.once("data", () => r())), 2000, "idle answer");
+      const busy = await raw("/slow");
+      await within(startedP, 2000, "slow request");
+      let idleClosed = false;
+      idle.sock.once("close", () => (idleClosed = true));
+      const t0 = Date.now();
+      const closing = res.value.close(8000);
+      await within(new Promise<void>((r) => idle.sock.once("close", () => r())), 2000, "idle connection closed");
+      assert.equal(idleClosed, true);
+      release();
+      await within(closing, 3000, "close");
+      assert.ok(Date.now() - t0 < 3000, `close took ${Date.now() - t0} ms`);
+      if (!busy.sock.destroyed) await within(new Promise<void>((r) => busy.sock.once("close", () => r())), 2000, "busy connection closed");
+      const text = busy.read().toLowerCase();
+      assert.ok(text.includes("slow done"), text);
+      assert.ok(text.includes("connection: close"), `the in-flight answer says Connection: close\n${text}`);
+      busy.sock.destroy();
     });
   });
 }

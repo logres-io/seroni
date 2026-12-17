@@ -132,8 +132,21 @@ function normalizeLabelValues(
   }
   return raw.map((v) => {
     if (v === null || v === undefined) return "";
-    return v.length > 200 ? v.slice(0, 200) : v;
+    return cutLabelValue(v);
   });
+}
+
+/** Cuts a label value to 200 characters (code points, as Go and Java count them), never inside a surrogate pair. */
+function cutLabelValue(v: string): string {
+  if (v.length <= 200) return v;
+  let n = 0;
+  for (let i = 0; i < v.length; ) {
+    if (n === 200) return v.slice(0, i);
+    const cp = v.codePointAt(i) ?? 0;
+    i += cp > 0xffff ? 2 : 1;
+    n++;
+  }
+  return v;
 }
 
 function seriesKey(values: readonly string[]): string {
@@ -186,7 +199,7 @@ export class MemoryMetrics implements Metrics {
     this.#logger = opts?.logger ?? noopLogger();
     this.#dropped = this.counter(
       "fw_metrics_dropped_series_total",
-      "Number of metric series dropped due to cardinality limit",
+      "Recordings dropped because a metric reached app.metrics.max-series.",
       "metric",
     );
   }
@@ -602,15 +615,36 @@ function escapeLabelValue(val: string): string {
   return val.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n");
 }
 
+/** Java's `Double.toString` (JDK 19 and later): the shortest round-trip digits, plain from 1e-3 up to 1e7, else `d.dddE<exp>`. */
+export function javaDouble(v: number): string {
+  if (Number.isNaN(v)) return "NaN";
+  if (v === Number.POSITIVE_INFINITY) return "Infinity";
+  if (v === Number.NEGATIVE_INFINITY) return "-Infinity";
+  if (v === 0) return Object.is(v, -0) ? "-0.0" : "0.0";
+  const a = Math.abs(v);
+  const m = /^(\d)(?:\.(\d+))?e([+-]\d+)$/.exec(a.toExponential());
+  if (m === null) return String(v);
+  const digits = `${m[1]}${m[2] ?? ""}`;
+  const exp = Number(m[3]);
+  const sign = v < 0 ? "-" : "";
+  if (a >= 1e-3 && a < 1e7) {
+    if (exp >= 0) {
+      const intPart = digits.length > exp + 1 ? digits.slice(0, exp + 1) : digits.padEnd(exp + 1, "0");
+      const frac = digits.length > exp + 1 ? digits.slice(exp + 1) : "0";
+      return `${sign}${intPart}.${frac}`;
+    }
+    return `${sign}0.${"0".repeat(-exp - 1)}${digits}`;
+  }
+  return `${sign}${digits.slice(0, 1)}.${digits.length > 1 ? digits.slice(1) : "0"}E${exp}`;
+}
+
+/** A sample value as the exposition writes it: integral values below 1e15 without a fraction, others as Java's `Double.toString`. */
 function formatNumber(n: number): string {
   if (Number.isNaN(n)) return "NaN";
   if (n === Number.POSITIVE_INFINITY) return "+Inf";
   if (n === Number.NEGATIVE_INFINITY) return "-Inf";
-  if (Object.is(n, -0)) return "0";
-  if (Number.isInteger(n) && Math.abs(n) < 1e15) {
-    return String(n);
-  }
-  return String(n);
+  if (Number.isInteger(n) && Math.abs(n) < 1e15) return Object.is(n, -0) ? "0" : String(n);
+  return javaDouble(n);
 }
 
 function formatLabels(
@@ -635,7 +669,6 @@ export const PrometheusText = {
   write(snapshot: MetricsSnapshot): string {
     const lines: string[] = [];
     for (const fam of snapshot.families) {
-      if (fam.series.length === 0) continue;
       lines.push(`# HELP ${fam.name} ${escapeHelp(fam.help)}`);
       lines.push(`# TYPE ${fam.name} ${fam.type}`);
       for (const s of fam.series) {

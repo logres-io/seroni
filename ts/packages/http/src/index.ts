@@ -7,3 +7,4 @@ export * from "./spa.ts";
 export * from "./endpoints.ts";
 export * from "./app-handler.ts";
 export * from "./module.ts";
+export * from "./sse.ts";
