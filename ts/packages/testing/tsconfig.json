@@ -7,6 +7,7 @@
   "references": [
     { "path": "../core" },
     { "path": "../db" },
+    { "path": "../http" },
     { "path": "../redis" },
     { "path": "../runtime" }
   ],

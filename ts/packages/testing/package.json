@@ -12,6 +12,7 @@
   "dependencies": {
     "@seroni/core": "workspace:*",
     "@seroni/db": "workspace:*",
+    "@seroni/http": "workspace:*",
     "@seroni/redis": "workspace:*",
     "@seroni/runtime": "workspace:*"
   }

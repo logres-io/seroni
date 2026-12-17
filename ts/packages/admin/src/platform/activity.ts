@@ -1,17 +1,16 @@
 import type { ApplicationCode, Logger, Permission, Result, ServiceError } from "@seroni/core";
 import { err, ok, parseRfc3339, serviceError } from "@seroni/core";
+import type { PlatformDispatchJob } from "@seroni/logres";
 import { Arr, Bool, Dflt, Int, Int32, Opt, Rec, Str, bind, operation } from "@seroni/openapi";
 import type { Static } from "@seroni/schema";
 import { adminPermission, adminSection } from "../section.ts";
 import { clampLimit, pageOfSchema } from "../wire.ts";
-import type { AnswerReader } from "./answer.ts";
 import {
   INVALID_CURSOR,
   PLATFORM_ERRORS,
   callPlatform,
   checkApplication,
   cursorOf,
-  opt,
   pathId,
   type AdminPlatformPort,
   type PlatformAdmin,
@@ -85,81 +84,10 @@ export function activityView(application: ApplicationCode): Permission {
   return adminPermission(application, "activity", "view");
 }
 
-const readEvent = (a: AnswerReader) => ({
-  id: a.str("id"),
-  type: a.str("type"),
-  source: a.str("source"),
-  subject: a.str("subject"),
-  time: a.str("time"),
-  messageGroup: a.str("messageGroup"),
-  correlationId: a.str("correlationId"),
-  clientId: a.str("clientId"),
-});
-const readJob = (a: AnswerReader) => ({
-  id: a.str("id"),
-  eventId: a.str("eventId"),
-  subscriptionId: a.str("subscriptionId"),
-  clientId: a.str("clientId"),
-  code: a.str("code"),
-  status: a.str("status"),
-  kind: a.str("kind"),
-  targetUrl: a.str("targetUrl"),
-  mode: a.str("mode"),
-  messageGroup: a.str("messageGroup"),
-  descriptor: a.str("descriptor"),
-  createdAt: a.str("createdAt"),
-  lastAttemptAt: a.str("lastAttemptAt"),
-  completedAt: a.str("completedAt"),
-  attemptCount: a.int("attemptCount"),
-  protocol: a.str("protocol"),
-  retryStrategy: a.str("retryStrategy"),
-  lastError: a.str("lastError"),
-  timeoutSeconds: a.optInt("timeoutSeconds"),
-  maxRetries: a.optInt("maxRetries"),
-});
-const readAttempt = (a: AnswerReader) => ({
-  attemptNumber: a.int("attemptNumber"),
-  attemptedAt: a.str("attemptedAt"),
-  completedAt: a.str("completedAt"),
-  durationMillis: a.optInt("durationMillis"),
-  responseCode: a.optInt("responseCode"),
-  responseBody: a.str("responseBody"),
-  success: a.bool("success"),
-  errorMessage: a.str("errorMessage"),
-  errorType: a.str("errorType"),
-});
-
-function eventOf(e: ReturnType<typeof readEvent>): Static<typeof Event> {
-  return {
-    id: e.id,
-    type: e.type,
-    source: e.source,
-    ...opt("subject", e.subject),
-    time: e.time,
-    ...opt("messageGroup", e.messageGroup),
-    ...opt("correlationId", e.correlationId),
-    ...opt("clientId", e.clientId),
-  };
-}
-
-function jobOf(j: ReturnType<typeof readJob>): Static<typeof Job> {
-  return {
-    id: j.id,
-    ...opt("eventId", j.eventId),
-    ...opt("subscriptionId", j.subscriptionId),
-    ...opt("clientId", j.clientId),
-    code: j.code,
-    status: j.status,
-    kind: j.kind,
-    targetUrl: withoutSecrets(j.targetUrl),
-    mode: j.mode,
-    ...opt("messageGroup", j.messageGroup),
-    ...opt("descriptor", j.descriptor),
-    createdAt: j.createdAt,
-    ...opt("lastAttemptAt", j.lastAttemptAt),
-    ...opt("completedAt", j.completedAt),
-    attemptCount: j.attemptCount,
-  };
+/** What a list shows of a job: the members of the read of one job are left out. */
+function jobOf(j: PlatformDispatchJob): Static<typeof Job> {
+  const { protocol: _p, retryStrategy: _r, lastError: _e, timeoutSeconds: _t, maxRetries: _m, ...listed } = j;
+  return { ...listed, targetUrl: withoutSecrets(j.targetUrl) };
 }
 
 /** A target URL without user info, query or fragment: they often carry the subscriber's credential. */
@@ -321,22 +249,19 @@ export function activityAdmin(application: ApplicationCode): PlatformAdmin {
             if (!until.ok) return until;
             const type = query.type ?? "";
             if (type.trim() !== "" && !ownsEvent({ type })) return ok({ items: [] });
-            const found = await callPlatform(platform, logger, {
-              path: "/api/events",
-              query: {
-                applications: application,
+            const found = await callPlatform(platform, logger, (p) =>
+              p.events({
                 type,
-                subject: query.subject,
-                correlationId: query.correlationId,
-                clientId: query.clientId,
+                ...(query.subject !== undefined ? { subject: query.subject } : {}),
+                ...(query.correlationId !== undefined ? { correlationId: query.correlationId } : {}),
+                ...(query.clientId !== undefined ? { clientId: query.clientId } : {}),
                 since: since.value,
                 until: until.value,
-                limit: String(limit + 1),
-                offset: String(offset.value),
-              },
-              read: (a) => a.items(readEvent),
-            });
-            return found.ok ? ok(pageOfRows(found.value, ownsEvent, eventOf, offset.value, limit)) : found;
+                limit: limit + 1,
+                offset: offset.value,
+              }),
+            );
+            return found.ok ? ok(pageOfRows(found.value, ownsEvent, (e) => e, offset.value, limit)) : found;
           },
           opts,
         ),
@@ -345,32 +270,18 @@ export function activityAdmin(application: ApplicationCode): PlatformAdmin {
           async ({ params: p }) => {
             const id = pathId(p.id, noEvent);
             if (!id.ok) return id;
-            const found = await callPlatform(platform, logger, {
-              path: "/api/events/{id}",
-              pathParams: { id: id.value },
-              notFound: noEvent,
-              read: (a) => ({
-                event: readEvent(a),
-                data: a.jsonText("data"),
-                context: a.list("contextData", (c) => ({ key: c.str("key"), value: c.str("value") })),
-                causationId: a.str("causationId"),
-              }),
-            });
+            const found = await callPlatform(platform, logger, (c) => c.event(id.value), { notFound: noEvent });
             if (!found.ok) return found;
             if (!ownsEvent(found.value.event)) return err(noEvent);
-            const jobs = await callPlatform(platform, logger, {
-              path: "/api/dispatch-jobs/event/{id}",
-              pathParams: { id: id.value },
-              read: (a) => a.items(readJob),
-            });
+            const jobs = await callPlatform(platform, logger, (c) => c.dispatchJobsOfEvent(id.value));
             if (!jobs.ok) return jobs;
-            const data = cut(found.value.data, DATA_LIMIT);
+            const data = cut(found.value.data ?? "", DATA_LIMIT);
             return ok({
-              event: eventOf(found.value.event),
+              event: found.value.event,
               ...(data.text === "" ? {} : { data: data.text }),
               dataTruncated: data.truncated,
-              context: found.value.context,
-              ...opt("causationId", found.value.causationId),
+              context: [...found.value.context],
+              ...(found.value.causationId !== undefined ? { causationId: found.value.causationId } : {}),
               dispatchJobs: jobs.value.filter(ownsJob).map(jobOf),
             });
           },
@@ -394,21 +305,18 @@ export function activityAdmin(application: ApplicationCode): PlatformAdmin {
             const until = timeOf(query.until);
             if (!until.ok) return until;
             if (code.trim() !== "" && !code.startsWith(own)) return ok({ items: [] });
-            const found = await callPlatform(platform, logger, {
-              path: "/api/dispatch-jobs",
-              query: {
-                applications: application,
-                statuses: status,
+            const found = await callPlatform(platform, logger, (p) =>
+              p.dispatchJobs({
+                statuses: [status],
                 code,
-                clientId: query.clientId,
-                messageGroup: query.messageGroup,
+                ...(query.clientId !== undefined ? { clientId: query.clientId } : {}),
+                ...(query.messageGroup !== undefined ? { messageGroup: query.messageGroup } : {}),
                 since: since.value,
                 until: until.value,
-                limit: String(limit + 1),
-                offset: String(offset.value),
-              },
-              read: (a) => a.items(readJob),
-            });
+                limit: limit + 1,
+                offset: offset.value,
+              }),
+            );
             return found.ok ? ok(pageOfRows(found.value, ownsJob, jobOf, offset.value, limit)) : found;
           },
           opts,
@@ -418,43 +326,30 @@ export function activityAdmin(application: ApplicationCode): PlatformAdmin {
           async ({ params: p }) => {
             const id = pathId(p.id, noJob);
             if (!id.ok) return id;
-            const found = await callPlatform(platform, logger, {
-              path: "/api/dispatch-jobs/{id}",
-              pathParams: { id: id.value },
-              notFound: noJob,
-              read: readJob,
-            });
+            const found = await callPlatform(platform, logger, (c) => c.dispatchJob(id.value), { notFound: noJob });
             if (!found.ok) return found;
             const job = found.value;
+            const { protocol, retryStrategy, lastError, timeoutSeconds, maxRetries } = job;
             // The attempts of another application's job are not even asked for.
             if (!ownsJob(job)) return err(noJob);
-            const attempts = await callPlatform(platform, logger, {
-              path: "/api/dispatch-jobs/{id}/attempts",
-              pathParams: { id: id.value },
+            const attempts = await callPlatform(platform, logger, (c) => c.dispatchJobAttempts(id.value), {
               notFound: noJob,
-              read: (a) => a.items(readAttempt),
             });
             if (!attempts.ok) return attempts;
             return ok({
               job: jobOf(job),
-              ...opt("protocol", job.protocol),
-              ...(job.timeoutSeconds !== undefined ? { timeoutSeconds: job.timeoutSeconds } : {}),
-              ...(job.maxRetries !== undefined ? { maxRetries: job.maxRetries } : {}),
-              ...opt("retryStrategy", job.retryStrategy),
-              ...opt("lastError", job.lastError),
+              ...(protocol !== undefined ? { protocol } : {}),
+              ...(timeoutSeconds !== undefined ? { timeoutSeconds } : {}),
+              ...(maxRetries !== undefined ? { maxRetries } : {}),
+              ...(retryStrategy !== undefined ? { retryStrategy } : {}),
+              ...(lastError !== undefined ? { lastError } : {}),
               attempts: attempts.value.map((a) => {
-                const body = cut(a.responseBody, BODY_LIMIT);
+                const { responseBody, ...attempt } = a;
+                const body = cut(responseBody, BODY_LIMIT);
                 return {
-                  attemptNumber: a.attemptNumber,
-                  attemptedAt: a.attemptedAt,
-                  ...opt("completedAt", a.completedAt),
-                  ...(a.durationMillis !== undefined ? { durationMillis: a.durationMillis } : {}),
-                  ...(a.responseCode !== undefined ? { responseCode: a.responseCode } : {}),
+                  ...attempt,
                   ...(body.text === "" ? {} : { responseBody: body.text }),
                   responseBodyTruncated: body.truncated,
-                  success: a.success,
-                  ...opt("errorMessage", a.errorMessage),
-                  ...opt("errorType", a.errorType),
                 };
               }),
             });

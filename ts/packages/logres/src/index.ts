@@ -6,5 +6,6 @@ export * from "./platform-http.ts";
 export * from "./platform.ts";
 export * from "./platform-secrets.ts";
 export * from "./platform-config.ts";
+export * from "./platform-admin.ts";
 export * from "./module.ts";
 export type { ContributedDefinitions, ServeOn, ServingPlatform } from "./serve.ts";

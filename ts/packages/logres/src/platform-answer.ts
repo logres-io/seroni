@@ -1,5 +1,4 @@
-import type { Result } from "@seroni/core";
-import { err, ok, parseJsonNoDuplicateKeys } from "@seroni/core";
+import { err, ok, parseJsonNoDuplicateKeys, type Result } from "@seroni/core";
 import { indentJson, itemTexts, memberText } from "./json-text.ts";
 
 /**
@@ -8,6 +7,8 @@ import { indentJson, itemTexts, memberText } from "./json-text.ts";
  */
 export interface AnswerReader {
   str(key: string): string;
+  /** `{ [key]: text }`, or nothing when the platform sent no text or a blank one. */
+  opt<K extends string>(key: K): { readonly [P in K]?: string };
   bool(key: string): boolean;
   int(key: string): number;
   optInt(key: string): number | undefined;
@@ -50,6 +51,10 @@ class Reader implements AnswerReader {
 
   str(key: string): string {
     return this.#typed(this.#field(key), (v) => typeof v === "string", "");
+  }
+  opt<K extends string>(key: K): { readonly [P in K]?: string } {
+    const text = this.str(key);
+    return (text.trim() === "" ? {} : { [key]: text }) as { readonly [P in K]?: string };
   }
   bool(key: string): boolean {
     return this.#typed(this.#field(key), (v) => typeof v === "boolean", false);

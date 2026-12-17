@@ -7,6 +7,7 @@ import {
   Ids,
   instantFromMillis,
   parseRfc3339,
+  systemClock,
   type Clock,
   type Instant,
   type RandomBitsSource,
@@ -145,9 +146,10 @@ export async function startEphemeralPostgres(): Promise<EphemeralContainer> {
   const url = `postgresql://seroni:seroni_test_pw@127.0.0.1:${port}/seroni_admin`;
 
   // Wait for Postgres to accept connections
-  const deadline = Date.now() + 30_000;
+  const clock = systemClock();
+  const deadline = clock.monotonicMs() + 30_000;
   let ready = false;
-  while (Date.now() < deadline) {
+  while (clock.monotonicMs() < deadline) {
     try {
       const client = await createSqlClient({ url, maxConnections: 1, connectTimeoutMs: 1000 });
       const ping = await client.ping();
@@ -196,9 +198,10 @@ export async function startEphemeralRedis(): Promise<EphemeralContainer> {
   }
   const url = `redis://127.0.0.1:${port}/0`;
 
-  const deadline = Date.now() + 20_000;
+  const clock = systemClock();
+  const deadline = clock.monotonicMs() + 20_000;
   let ready = false;
-  while (Date.now() < deadline) {
+  while (clock.monotonicMs() < deadline) {
     const client = createRedisClient({ url, timeoutMs: 1000 });
     const ping = await client.ping();
     await client.close();
@@ -310,12 +313,14 @@ export async function createIsolatedDatabase(
     async drop(): Promise<void> {
       await client.close();
       const cleaner = await sqlFactory({ url: adminUrl, maxConnections: 1 });
-      await cleaner.execSimple(
+      // a database that is left behind must not fail the test that used it
+      void (await cleaner.execSimple(
         `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '${dbName}' AND pid <> pg_backend_pid(); DROP DATABASE IF EXISTS "${dbName}";`,
-      );
+      ));
       await cleaner.close();
     },
   };
 }
 
 export * from "./test-certificates.ts";
+export * from "./http-client.ts";

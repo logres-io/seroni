@@ -1,9 +1,8 @@
 import type { ApplicationCode, Logger, Result, ServiceError, StartupError } from "@seroni/core";
 import { err, ok, serviceError, startupError } from "@seroni/core";
-import type { PlatformClient, PlatformError, PlatformExchangeOptions } from "@seroni/logres";
+import { PlatformAdminClient, type PlatformClient, type PlatformError } from "@seroni/logres";
 import type { BoundOperation } from "@seroni/openapi";
 import type { AdminSection } from "../section.ts";
-import { readAnswer, type AnswerReader } from "./answer.ts";
 
 /** What the platform sections call; `PlatformClient` has it. */
 export type AdminPlatformPort = Pick<PlatformClient, "exchange" | "enabled" | "application">;
@@ -38,19 +37,11 @@ export function checkApplication(
       );
 }
 
-export interface PlatformCall<T> {
-  readonly method?: "GET" | "POST" | "DELETE";
-  readonly path: string;
-  readonly pathParams?: Readonly<Record<string, string>>;
-  /** Blank values are not sent. */
-  readonly query?: Readonly<Record<string, string | undefined>>;
-  readonly json?: unknown;
-  /** Reads the answer; left out for a call whose answer has no body. */
-  readonly read?: (a: AnswerReader) => T;
+export interface PlatformCallOptions {
   /** The answer to a platform 404; without it a 404 is a failed call. */
   readonly notFound?: ServiceError;
-  /** `false` for the catalog reads, where a platform refusal carries nothing for the caller. */
-  readonly classifyRejected?: boolean;
+  /** The call changes something on the platform. */
+  readonly change?: true;
 }
 
 function rejected(e: PlatformError): ServiceError {
@@ -62,7 +53,8 @@ function rejected(e: PlatformError): ServiceError {
 export async function callPlatform<T>(
   platform: AdminPlatformPort,
   logger: Logger,
-  call: PlatformCall<T>,
+  call: (p: PlatformAdminClient) => Promise<Result<T, PlatformError>>,
+  options: PlatformCallOptions = {},
 ): Promise<Result<T, ServiceError>> {
   if (!platform.enabled) {
     return err(
@@ -73,38 +65,17 @@ export async function callPlatform<T>(
       ),
     );
   }
-  const method = call.method ?? "GET";
-  const query = Object.fromEntries(
-    Object.entries(call.query ?? {}).filter((q): q is [string, string] => q[1] !== undefined && q[1].trim() !== ""),
-  );
-  const options: PlatformExchangeOptions = {
-    query,
-    classifyRejected: call.classifyRejected ?? true,
-    expectJson: false,
-    ...(call.pathParams !== undefined ? { pathParams: call.pathParams } : {}),
-    ...(call.json !== undefined ? { json: call.json } : {}),
-  };
-  const raw = await platform.exchange(method, call.path, options);
-  let kind: string;
-  let cause: string;
-  if (raw.ok) {
-    if (call.read === undefined) return ok(undefined as T);
-    const read = readAnswer(typeof raw.value === "string" ? raw.value : null, call.read);
-    if (read.ok) return read;
-    kind = "other";
-    cause = read.error;
-  } else {
-    if (raw.error.kind === "not_found" && call.notFound !== undefined) return err(call.notFound);
-    if (raw.error.kind === "rejected") return err(rejected(raw.error));
-    kind = raw.error.kind;
-    cause = raw.error.message;
-  }
+  const answer = await call(new PlatformAdminClient(platform));
+  if (answer.ok) return answer;
+  const { kind, message: cause } = answer.error;
+  if (kind === "not_found" && options.notFound !== undefined) return err(options.notFound);
+  if (kind === "rejected") return err(rejected(answer.error));
   // The cause can name hosts: it goes to the log, not to the caller.
   logger.warn("an admin call to the platform failed", { kind, error: cause });
   const message =
     kind !== "forbidden"
       ? "the platform could not be reached or answered with an error"
-      : method === "GET"
+      : options.change !== true
         ? "the platform refused this read for the application's service account; it needs the platform's view permission for this resource"
         : "the platform refused this change for the application's service account; it needs the platform's permission to manage this resource";
   return err(serviceError(502, "PLATFORM_ERROR", message, {}, { logged: true }));
@@ -129,8 +100,3 @@ export const INVALID_CURSOR = {
   code: "INVALID_CURSOR",
   message: "the cursor is not one this server gave",
 } as const;
-
-/** `{ [key]: text }`, or nothing when the platform sent no text or a blank one. */
-export function opt<K extends string>(key: K, text: string): { readonly [P in K]?: string } {
-  return (text.trim() === "" ? {} : { [key]: text }) as { readonly [P in K]?: string };
-}

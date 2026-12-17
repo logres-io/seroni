@@ -1,15 +1,14 @@
 import type { ApplicationCode, Logger, Permission } from "@seroni/core";
 import { err, ok, serviceError } from "@seroni/core";
+import type { PlatformEventType, PlatformRole } from "@seroni/logres";
 import { Arr, Bool, Dflt, Enum, Int32, Opt, Rec, Str, bind, operation } from "@seroni/openapi";
 import type { Static } from "@seroni/schema";
 import { adminPermission, adminSection } from "../section.ts";
 import { pageOf, pageOfSchema } from "../wire.ts";
-import type { AnswerReader } from "./answer.ts";
 import {
   PLATFORM_ERRORS,
   callPlatform,
   checkApplication,
-  opt,
   type AdminPlatformPort,
   type PlatformAdmin,
 } from "./call.ts";
@@ -50,42 +49,12 @@ export function rolesView(application: ApplicationCode): Permission {
   return adminPermission(application, "roles", "view");
 }
 
-const readEventType = (a: AnswerReader) => ({
-  id: a.str("id"),
-  code: a.str("code"),
-  name: a.str("name"),
-  description: a.str("description"),
-  application: a.str("application"),
-  subdomain: a.str("subdomain"),
-  aggregate: a.str("aggregate"),
-  event: a.str("eventName"),
-  status: a.str("status"),
-  versions: a.list("specVersions", (v) => ({
-    version: v.str("version"),
-    status: v.str("status"),
-    schema: v.jsonText("schema"),
-  })),
-});
-type EventTypeInfo = ReturnType<typeof readEventType>;
-
-const readRole = (a: AnswerReader) => ({
-  id: a.str("id"),
-  name: a.str("name"),
-  application: a.str("applicationCode"),
-  displayName: a.str("displayName"),
-  description: a.str("description"),
-  source: a.str("source"),
-  clientManaged: a.bool("clientManaged"),
-  permissions: a.strings("permissions"),
-});
-type RoleInfo = ReturnType<typeof readRole>;
-
-function eventTypeOf(e: EventTypeInfo): Static<typeof EventType> {
+function eventTypeOf(e: PlatformEventType): Static<typeof EventType> {
   return {
     id: e.id,
     code: e.code,
     name: e.name,
-    ...opt("description", e.description),
+    ...(e.description !== undefined ? { description: e.description } : {}),
     subdomain: e.subdomain,
     aggregate: e.aggregate,
     event: e.event,
@@ -94,19 +63,19 @@ function eventTypeOf(e: EventTypeInfo): Static<typeof EventType> {
   };
 }
 
-function roleOf(r: RoleInfo): Static<typeof Role> {
+function roleOf(r: PlatformRole): Static<typeof Role> {
   return {
     id: r.id,
     name: r.name,
     displayName: r.displayName,
-    ...opt("description", r.description),
+    ...(r.description !== undefined ? { description: r.description } : {}),
     source: r.source,
     clientManaged: r.clientManaged,
     permissionCount: r.permissions.length,
   };
 }
 
-function ownsRole(own: string, r: RoleInfo): boolean {
+function ownsRole(own: string, r: PlatformRole): boolean {
   const owner = r.application.trim() === "" ? r.name.split(":", 1)[0] : r.application;
   return owner === own && r.name.startsWith(`${own}:`);
 }
@@ -175,12 +144,13 @@ export function eventTypesAdmin(application: ApplicationCode): PlatformAdmin {
           list,
           async ({ query }) => {
             const { status, subdomain, aggregate } = query;
-            const found = await callPlatform(platform, logger, {
-              path: "/api/event-types",
-              query: { application, subdomain, aggregate, status },
-              classifyRejected: false,
-              read: (a) => a.list("items", readEventType),
-            });
+            const found = await callPlatform(platform, logger, (p) =>
+              p.eventTypes({
+                ...(status !== undefined ? { status } : {}),
+                ...(subdomain !== undefined ? { subdomain } : {}),
+                ...(aggregate !== undefined ? { aggregate } : {}),
+              }),
+            );
             if (!found.ok) return found;
             // Filtered here too, so the answer is right whatever the platform does with the filters.
             const items = found.value
@@ -190,7 +160,7 @@ export function eventTypesAdmin(application: ApplicationCode): PlatformAdmin {
                   (status === undefined || sameText(status, e.status)) &&
                   (subdomain === undefined || subdomain === e.subdomain) &&
                   (aggregate === undefined || aggregate === e.aggregate) &&
-                  matches(query.q, e.code, e.name, e.description),
+                  matches(query.q, e.code, e.name, e.description ?? ""),
               )
               .map(eventTypeOf)
               .sort(byKey((e) => e.code));
@@ -201,22 +171,12 @@ export function eventTypesAdmin(application: ApplicationCode): PlatformAdmin {
         bind(
           get,
           async ({ params }) => {
-            const found = await callPlatform(platform, logger, {
-              path: "/api/event-types/{id}",
-              pathParams: { id: params.id },
-              classifyRejected: false,
-              notFound: noSuch,
-              read: readEventType,
-            });
+            const found = await callPlatform(platform, logger, (p) => p.eventType(params.id), { notFound: noSuch });
             if (!found.ok) return found;
             if (found.value.application !== application) return err(noSuch);
             return ok({
               eventType: eventTypeOf(found.value),
-              versions: found.value.versions.map((v) => ({
-                version: v.version,
-                status: v.status,
-                ...opt("schema", v.schema),
-              })),
+              versions: [...found.value.versions],
             });
           },
           opts,
@@ -273,18 +233,14 @@ export function rolesAdmin(application: ApplicationCode): PlatformAdmin {
         bind(
           list,
           async ({ query }) => {
-            const found = await callPlatform(platform, logger, {
-              path: "/api/roles",
-              classifyRejected: false,
-              read: (a) => a.list("roles", readRole),
-            });
+            const found = await callPlatform(platform, logger, (p) => p.roles());
             if (!found.ok) return found;
             const items = found.value
               .filter(
                 (r) =>
                   ownsRole(application, r) &&
                   (query.source === undefined || sameText(query.source, r.source)) &&
-                  matches(query.q, r.name, r.displayName, r.description),
+                  matches(query.q, r.name, r.displayName, r.description ?? ""),
               )
               .map(roleOf)
               .sort(byKey((r) => r.name));
@@ -296,13 +252,7 @@ export function rolesAdmin(application: ApplicationCode): PlatformAdmin {
           get,
           async ({ params }) => {
             if (!params.name.startsWith(`${application}:`)) return err(noSuch);
-            const found = await callPlatform(platform, logger, {
-              path: "/api/roles/{name}",
-              pathParams: { name: params.name },
-              classifyRejected: false,
-              notFound: noSuch,
-              read: readRole,
-            });
+            const found = await callPlatform(platform, logger, (p) => p.role(params.name), { notFound: noSuch });
             if (!found.ok) return found;
             if (!ownsRole(application, found.value)) return err(noSuch);
             return ok({ role: roleOf(found.value), permissions: [...found.value.permissions].sort() });

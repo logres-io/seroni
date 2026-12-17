@@ -31,6 +31,14 @@
     "./field": {
       "types": "./dist/field.d.ts",
       "default": "./dist/field.js"
+    },
+    "./mail": {
+      "types": "./dist/mail.d.ts",
+      "default": "./dist/mail.js"
+    },
+    "./testing": {
+      "types": "./dist/testing/index.d.ts",
+      "default": "./dist/testing/index.js"
     }
   },
   "dependencies": {
@@ -46,6 +54,7 @@
     "@seroni/client-lifecycle": "workspace:*",
     "@seroni/flags": "workspace:*",
     "@seroni/longrun": "workspace:*",
+    "@seroni/mail": "workspace:*",
     "@seroni/process": "workspace:*",
     "@seroni/workflow": "workspace:*"
   },
@@ -62,6 +71,9 @@
     "@seroni/longrun": {
       "optional": true
     },
+    "@seroni/mail": {
+      "optional": true
+    },
     "@seroni/process": {
       "optional": true
     },
@@ -74,6 +86,7 @@
     "@seroni/client-lifecycle": "workspace:*",
     "@seroni/flags": "workspace:*",
     "@seroni/longrun": "workspace:*",
+    "@seroni/mail": "workspace:*",
     "@seroni/process": "workspace:*",
     "@seroni/runtime": "workspace:*",
     "@seroni/testing": "workspace:*",

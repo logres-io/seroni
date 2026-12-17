@@ -1,17 +1,16 @@
-import type { ApplicationCode, Logger, Permission } from "@seroni/core";
+import type { ApplicationCode, Logger, Permission, Secret } from "@seroni/core";
 import { err, ok, serviceError } from "@seroni/core";
+import type { PlatformUser } from "@seroni/logres";
 import { Arr, Bool, Dflt, Enum, Int32, Opt, Rec, Str, Text, bind, operation, reply } from "@seroni/openapi";
 import type { Static } from "@seroni/schema";
 import { adminPermission, adminSection } from "../section.ts";
 import { clampLimit, pageOfSchema } from "../wire.ts";
-import type { AnswerReader } from "./answer.ts";
 import {
   INVALID_CURSOR,
   PLATFORM_ERRORS,
   callPlatform,
   checkApplication,
   cursorOf,
-  opt,
   pathId,
   type AdminPlatformPort,
   type PlatformAdmin,
@@ -66,36 +65,17 @@ export function usersRevoke(application: ApplicationCode): Permission {
   return adminPermission(application, "users", "revoke");
 }
 
-const readUser = (a: AnswerReader) => ({
-  id: a.str("id"),
-  email: a.str("email"),
-  name: a.str("name"),
-  active: a.bool("active"),
-  clientId: a.str("clientId"),
-  idpType: a.str("idpType"),
-  roles: a.strings("roles"),
-  invitation: a.str("invitation"),
-  lastLoginAt: a.str("lastLoginAt"),
-  createdAt: a.str("createdAt"),
-});
-const readInvitation = (a: AnswerReader) => ({
-  userId: a.str("userId"),
-  email: a.str("email"),
-  name: a.str("name"),
-  clientId: a.str("clientId"),
-  roles: a.strings("roles"),
-  status: a.str("status"),
-  createdAt: a.str("createdAt"),
-  expiresAt: a.str("expiresAt"),
-});
-
 /** The next platform page number as text, absent on the last page. */
 function next(page: number, size: number, total: number): { readonly nextCursor?: string } {
   return (page + 1) * size < total ? { nextCursor: String(page + 1) } : {};
 }
 
+/** The link is in the answer only when the caller asked for it. */
+function shown(asked: boolean, link: Secret | undefined): { readonly inviteLink?: string } {
+  return asked && link !== undefined ? { inviteLink: link.reveal() } : {};
+}
+
 const NO_STORE = { "Cache-Control": "no-store" };
-const APPLICATION = "/api/applications/{app}";
 const INVITATION_NOT_FOUND = {
   status: 404,
   code: "INVITATION_NOT_FOUND",
@@ -207,18 +187,7 @@ export function usersAdmin(application: ApplicationCode): PlatformAdmin {
   const ownRoles = (roles: readonly string[]): string[] => roles.filter((r) => r.startsWith(own));
   // A name without a colon is a short one the platform resolves inside the application.
   const mayGrant = (role: string): boolean => !role.includes(":") || role.startsWith(own);
-  const userOf = (u: ReturnType<typeof readUser>): Static<typeof User> => ({
-    id: u.id,
-    email: u.email,
-    name: u.name,
-    active: u.active,
-    clientId: u.clientId,
-    idpType: u.idpType,
-    roles: ownRoles(u.roles),
-    ...opt("invitation", u.invitation),
-    ...opt("lastLoginAt", u.lastLoginAt),
-    createdAt: u.createdAt,
-  });
+  const userOf = (u: PlatformUser): Static<typeof User> => ({ ...u, roles: ownRoles(u.roles) });
 
   return {
     section: adminSection({
@@ -234,7 +203,6 @@ export function usersAdmin(application: ApplicationCode): PlatformAdmin {
       const same = checkApplication(application, platform);
       if (!same.ok) return same;
       const opts = { logger, module: "admin" };
-      const app = { app: application };
       const noUser = serviceError(404, "USER_NOT_FOUND", "there is no such user");
       const noInvitation = serviceError(404, "INVITATION_NOT_FOUND", "there is no such invitation");
       return ok([
@@ -251,21 +219,18 @@ export function usersAdmin(application: ApplicationCode): PlatformAdmin {
             const roles = wanted.filter(mayGrant);
             // Only the application's own roles can narrow its list; a foreign name matches nothing.
             if (wanted.length > 0 && roles.length === 0) return ok({ items: [] });
-            const found = await callPlatform(platform, logger, {
-              path: `${APPLICATION}/users`,
-              pathParams: app,
-              query: {
-                q: query.q,
-                active: query.active === undefined ? undefined : String(query.active),
-                clientId: query.clientId,
-                roles: roles.join(","),
-                page: String(page.value),
-                pageSize: String(limit),
-              },
-              read: (a) => ({ users: a.list("users", readUser), total: a.int("total") }),
-            });
+            const found = await callPlatform(platform, logger, (p) =>
+              p.users({
+                ...(query.q !== undefined ? { q: query.q } : {}),
+                ...(query.active !== undefined ? { active: query.active } : {}),
+                ...(query.clientId !== undefined ? { clientId: query.clientId } : {}),
+                roles,
+                page: page.value,
+                pageSize: limit,
+              }),
+            );
             if (!found.ok) return found;
-            return ok({ items: found.value.users.map(userOf), ...next(page.value, limit, found.value.total) });
+            return ok({ items: found.value.items.map(userOf), ...next(page.value, limit, found.value.total) });
           },
           opts,
         ),
@@ -274,12 +239,7 @@ export function usersAdmin(application: ApplicationCode): PlatformAdmin {
           async ({ params }) => {
             const userId = pathId(params.id, noUser);
             if (!userId.ok) return userId;
-            const found = await callPlatform(platform, logger, {
-              path: `${APPLICATION}/users/{id}`,
-              pathParams: { ...app, id: userId.value },
-              notFound: noUser,
-              read: readUser,
-            });
+            const found = await callPlatform(platform, logger, (p) => p.user(userId.value), { notFound: noUser });
             return found.ok ? ok(userOf(found.value)) : found;
           },
           opts,
@@ -297,27 +257,27 @@ export function usersAdmin(application: ApplicationCode): PlatformAdmin {
               );
             }
             const link = body.returnInviteLink === true;
-            const made = await callPlatform(platform, logger, {
-              method: "POST",
-              path: `${APPLICATION}/users`,
-              pathParams: app,
-              json: {
-                email: body.email.trim(),
-                name: body.name.trim(),
-                clientId: body.clientId.trim(),
-                roles: body.roles,
-                sendInvitation: body.sendInvitation ?? true,
-                returnInviteLink: link,
-              },
-              read: (a) => ({ id: a.str("id"), sent: a.bool("invitationSent"), link: a.str("inviteLink") }),
-            });
+            const made = await callPlatform(
+              platform,
+              logger,
+              (p) =>
+                p.invite({
+                  email: body.email.trim(),
+                  name: body.name.trim(),
+                  clientId: body.clientId.trim(),
+                  roles: body.roles,
+                  sendInvitation: body.sendInvitation ?? true,
+                  returnInviteLink: link,
+                }),
+              { change: true },
+            );
             if (!made.ok) return made;
             return ok(
               reply(
                 {
                   id: made.value.id,
-                  invitationSent: made.value.sent,
-                  ...(link ? opt("inviteLink", made.value.link) : {}),
+                  invitationSent: made.value.invitationSent,
+                  ...shown(link, made.value.inviteLink),
                 },
                 NO_STORE,
               ),
@@ -331,23 +291,19 @@ export function usersAdmin(application: ApplicationCode): PlatformAdmin {
             const limit = clampLimit(query.limit);
             const page = cursorOf(query.after);
             if (!page.ok) return page;
-            const found = await callPlatform(platform, logger, {
-              path: `${APPLICATION}/invitations`,
-              pathParams: app,
-              query: { status: query.status, page: String(page.value), pageSize: String(limit) },
-              read: (a) => ({ invitations: a.list("invitations", readInvitation), total: a.int("total") }),
-            });
+            const found = await callPlatform(platform, logger, (p) =>
+              p.invitations({
+                ...(query.status !== undefined ? { status: query.status } : {}),
+                page: page.value,
+                pageSize: limit,
+              }),
+            );
             if (!found.ok) return found;
             return ok({
-              items: found.value.invitations.map((i) => ({
-                userId: i.userId,
-                email: i.email,
-                name: i.name,
-                clientId: i.clientId,
+              items: found.value.items.map((i) => ({
+                ...i,
                 roles: ownRoles(i.roles),
                 status: i.status === "EXPIRED" ? ("EXPIRED" as const) : ("PENDING" as const),
-                createdAt: i.createdAt,
-                ...opt("expiresAt", i.expiresAt),
               })),
               ...next(page.value, limit, found.value.total),
             });
@@ -360,20 +316,18 @@ export function usersAdmin(application: ApplicationCode): PlatformAdmin {
             const userId = pathId(params.id, noInvitation);
             if (!userId.ok) return userId;
             const link = body.returnInviteLink === true;
-            const sent = await callPlatform(platform, logger, {
-              method: "POST",
-              path: `${APPLICATION}/invitations/{id}/resend`,
-              pathParams: { ...app, id: userId.value },
-              json: { sendInvitation: !link, returnInviteLink: link },
-              notFound: noInvitation,
-              read: (a) => ({ expiresAt: a.str("expiresAt"), link: a.str("inviteLink") }),
-            });
+            const sent = await callPlatform(
+              platform,
+              logger,
+              (p) => p.resendInvitation(userId.value, { sendInvitation: !link, returnInviteLink: link }),
+              { notFound: noInvitation, change: true },
+            );
             if (!sent.ok) return sent;
             return ok(
               reply(
                 {
-                  ...opt("expiresAt", sent.value.expiresAt),
-                  ...(link ? opt("inviteLink", sent.value.link) : {}),
+                  ...(sent.value.expiresAt !== undefined ? { expiresAt: sent.value.expiresAt } : {}),
+                  ...shown(link, sent.value.inviteLink),
                 },
                 NO_STORE,
               ),
@@ -386,11 +340,9 @@ export function usersAdmin(application: ApplicationCode): PlatformAdmin {
           async ({ params }) => {
             const userId = pathId(params.id, noInvitation);
             if (!userId.ok) return userId;
-            return callPlatform<void>(platform, logger, {
-              method: "DELETE",
-              path: `${APPLICATION}/invitations/{id}`,
-              pathParams: { ...app, id: userId.value },
+            return callPlatform(platform, logger, (p) => p.revokeInvitation(userId.value), {
               notFound: noInvitation,
+              change: true,
             });
           },
           opts,

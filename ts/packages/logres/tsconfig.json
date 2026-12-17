@@ -16,7 +16,8 @@
     { "path": "../client-lifecycle" },
     { "path": "../process" },
     { "path": "../flags" },
-    { "path": "../auth" }
+    { "path": "../auth" },
+    { "path": "../mail" }
   ],
   "include": ["src/**/*.ts"]
 }
