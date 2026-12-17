@@ -3,13 +3,15 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { createServer } from "node:net";
 import { after, before, describe, it } from "node:test";
 import { SessionManager, databaseSessionStore } from "@seroni/auth";
+import type { TestLoginProvider } from "@seroni/auth/testing";
 import { createSqlClient } from "@seroni/runtime";
 import { acquireTestPostgres, createIsolatedDatabase, type IsolatedDatabase } from "@seroni/testing";
-import { demoEnvironment, signIn, startProvider, type Provider } from "./harness.ts";
+import { assertEmitted } from "@seroni/usecase/testing";
+import { demoEnvironment, signIn, startProvider } from "./harness.ts";
 
 let pg: Awaited<ReturnType<typeof acquireTestPostgres>>;
 let iso: IsolatedDatabase | undefined;
-let provider: Provider | undefined;
+let provider: TestLoginProvider | undefined;
 let child: ChildProcess | undefined;
 
 // The hook also runs when the test fails or times out, the exit handler when the run is stopped.
@@ -81,7 +83,7 @@ describe("orders-demo main.ts as a real process", () => {
     assert.equal(up, true, `the process did not come up:\n${output}`);
 
     assert.equal((await fetch(`${base}/api/orders`)).status, 401);
-    const session = await signIn(new SessionManager(databaseSessionStore(iso.db)), "acme", ["orders-demo:clerk"]);
+    const session = await signIn({ manager: new SessionManager(databaseSessionStore(iso.db)), secureCookies: false }, "acme", ["orders-demo:clerk"]);
     const headers = { ...session, "Content-Type": "application/json" };
     const placed = await fetch(`${base}/api/orders`, { method: "POST", headers, body: JSON.stringify({ customer: "Acme Corp" }) });
     assert.equal(placed.status, 201);
@@ -90,8 +92,8 @@ describe("orders-demo main.ts as a real process", () => {
     const metrics = await fetch(`${base}/metrics`);
     assert.equal(metrics.status, 200);
     // the migrations of the registered sets ran against the database named by the environment
-    const rows = await iso.db.query("SELECT count(*)::int AS n FROM outbox_messages");
-    assert.equal(rows.ok && Number(rows.value.rows[0]?.["n"]) >= 1, true);
+    const placedEvent = await assertEmitted<{ readonly orderId: string }>(iso.db, "orders:sales:order:placed");
+    assert.equal(placedEvent.data.orderId, id);
 
     // stop it by its own process id, with the signal a deploy sends
     demo.kill("SIGTERM");

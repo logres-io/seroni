@@ -1,18 +1,33 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import { formatStartupError, memoryEnvironment, noopLogger } from "@seroni/core";
+import type { TestLoginProvider } from "@seroni/auth/testing";
+import { Ids, formatStartupError, memoryEnvironment, noopLogger, type Result } from "@seroni/core";
 import { assertQueriesValid } from "@seroni/db";
 import { TestClient } from "@seroni/http";
 import { createSqlClient } from "@seroni/runtime";
 import {
   FakeClock,
+  HttpTestClient,
   acquireTestPostgres,
   createIsolatedDatabase,
   readConformanceJson,
   type IsolatedDatabase,
 } from "@seroni/testing";
-import { declareOrdersDemo, orderQueries, type OrdersDemo } from "../src/index.ts";
-import { demoEnvironment, signIn, startProvider, type Provider } from "./harness.ts";
+import { buildRepositoryContractCases } from "@seroni/usecase/testing";
+import {
+  Cents,
+  CustomerName,
+  LineId,
+  OrderId,
+  Quantity,
+  Sku,
+  declareOrdersDemo,
+  orderQueries,
+  orderRepository,
+  type OrderLine,
+  type OrdersDemo,
+} from "../src/index.ts";
+import { demoEnvironment, signIn, startProvider } from "./harness.ts";
 
 // The HTTP behaviour of Go's orders-demo (go/examples/orders-demo/ordersweb/web_test.go), against a
 // real PostgreSQL.
@@ -38,7 +53,7 @@ interface ErrorBody {
 const clock = FakeClock.atIso("2026-01-05T08:00:00Z");
 let postgres: Awaited<ReturnType<typeof acquireTestPostgres>>;
 let database: IsolatedDatabase;
-let provider: Provider;
+let provider: TestLoginProvider;
 let demo: OrdersDemo;
 let client: TestClient;
 let shutdown: () => Promise<void> = async () => {};
@@ -47,7 +62,7 @@ let clerk: Readonly<Record<string, string>>;
 before(async () => {
   postgres = await acquireTestPostgres();
   database = await createIsolatedDatabase(postgres.baseUrl, createSqlClient);
-  provider = await startProvider();
+  provider = await startProvider({ clock });
   const declared = declareOrdersDemo({
     clock,
     logger: noopLogger(),
@@ -63,13 +78,22 @@ before(async () => {
   if (!built.ok) throw new Error(formatStartupError(built.error));
   demo = built.value;
   client = new TestClient(demo.http.app);
-  clerk = await signIn(demo.auth.manager, "demo", ["orders-demo:clerk"]);
+  clerk = await signIn(demo.auth, "demo", ["orders-demo:clerk"]);
 });
 after(async () => {
   await shutdown();
   await provider?.close();
   await database?.drop();
   postgres?.release();
+});
+
+const ids = new Ids(clock);
+const value = <T>(parsed: Result<T, unknown>): T => (parsed.ok ? parsed.value : assert.fail("a fixture is malformed"));
+const line = (sku: string): OrderLine => ({
+  id: value(LineId.parse(ids.next("lin"))),
+  sku: value(Sku.parse(sku)),
+  quantity: value(Quantity.parse(2)),
+  unitPrice: value(Cents.parse(150)),
 });
 
 const json = async <T>(answer: Response): Promise<T> => (await answer.json()) as T;
@@ -84,6 +108,19 @@ describe("the orders API", () => {
   it("has SQL that PostgreSQL prepares against the migrated schema", async () => {
     await assertQueriesValid(demo.db, orderQueries);
   });
+
+  for (const c of buildRepositoryContractCases({
+    name: "orders",
+    repository: orderRepository,
+    db: () => demo.db,
+    create: () => {
+      const id = value(OrderId.parse(ids.next("ord")));
+      return { id, aggregate: { status: "OPEN" as const, id, customer: value(CustomerName.parse("Ada")), lines: [line("BOLT"), line("NUT")] } };
+    },
+    change: (order) => ({ ...order, customer: value(CustomerName.parse("Grace")), lines: [line("SCREW"), ...order.lines.slice(1)] }),
+  })) {
+    it(c.name, () => c.run());
+  }
 
   it("places an order and adds lines to it", async () => {
     const placed = await client.post("/api/orders", { customer: " Ada Lovelace " }, clerk);
@@ -146,7 +183,7 @@ describe("the orders API", () => {
 
   it("answers 404 for an order that is not there, a malformed id and another client's order", async () => {
     const { id } = await place("Private");
-    const other = await signIn(demo.auth.manager, "other", ["orders-demo:clerk"]);
+    const other = await signIn(demo.auth, "other", ["orders-demo:clerk"]);
     for (const [path, headers] of [
       ["/api/orders/ord_00000000000XX", clerk],
       ["/api/orders/nonsense", clerk],
@@ -176,7 +213,7 @@ describe("the orders API", () => {
   });
 
   it("lists a client's orders by page and by status", async () => {
-    const headers = await signIn(demo.auth.manager, "pages", ["orders-demo:clerk"]);
+    const headers = await signIn(demo.auth, "pages", ["orders-demo:clerk"]);
     const ids = [(await place("One", headers)).id, (await place("Two", headers)).id, (await place("Three", headers)).id];
     await client.post(`/api/orders/${ids[0]}/lines`, { sku: "B-1", quantity: 1, unitPriceCents: 5 }, headers);
     await client.post(`/api/orders/${ids[0]}/lines`, { sku: "A-1", quantity: 2, unitPriceCents: 5 }, headers);
@@ -208,7 +245,7 @@ describe("the orders API", () => {
   });
 
   it("writes the events and audit rows the other languages write", async () => {
-    const headers = await signIn(demo.auth.manager, "outbox", ["orders-demo:clerk"]);
+    const headers = await signIn(demo.auth, "outbox", ["orders-demo:clerk"]);
     const { id } = await place("Ada Lovelace", headers);
     clock.advanceMs(1); // the rows are read back by their time
     const added = await client.post(`/api/orders/${id}/lines`, { sku: "PUNCH", quantity: 5, unitPriceCents: 3 }, headers);
@@ -294,7 +331,7 @@ describe("sessions and roles", () => {
   });
 
   it("takes an access token of the platform, for what its scopes allow", async () => {
-    const token = provider.accessToken(clock.now(), {
+    const token = provider.accessToken({
       sub: "prn_agent",
       tier: "CLIENT",
       clients: ["clt_demo:demo"],
@@ -306,12 +343,12 @@ describe("sessions and roles", () => {
   });
 
   it("lets a viewer read but not write, and a person without a role do neither", async () => {
-    const viewer = await signIn(demo.auth.manager, "demo", ["orders-demo:viewer"]);
+    const viewer = await signIn(demo.auth, "demo", ["orders-demo:viewer"]);
     assert.equal((await client.get("/api/orders", viewer)).status, 200);
     const refused = await client.post("/api/orders", { customer: "X" }, viewer);
     assert.equal(refused.status, 403);
     assert.equal((await json<ErrorBody>(refused)).error, "FORBIDDEN");
-    const none = await signIn(demo.auth.manager, "demo", []);
+    const none = await signIn(demo.auth, "demo", []);
     assert.equal((await client.get("/api/orders", none)).status, 403);
   });
 
@@ -346,7 +383,7 @@ describe("sessions and roles", () => {
   });
 
   it("signs out only a request of its own pages", async () => {
-    const headers = await signIn(demo.auth.manager, "demo", ["orders-demo:viewer"]);
+    const headers = await signIn(demo.auth, "demo", ["orders-demo:viewer"]);
     const cookie = { Cookie: headers["Cookie"] ?? "" };
     for (const sent of [cookie, { ...cookie, "Sec-Fetch-Site": "cross-site" }, { ...cookie, Origin: "http://evil.example" }]) {
       const forged = await client.post("/auth/logout", undefined, sent);
@@ -359,7 +396,7 @@ describe("sessions and roles", () => {
     assert.equal(out.status, 200);
     const body = await json<{ loggedOut: boolean; endSessionUrl: string }>(out);
     assert.equal(body.loggedOut, true);
-    assert.equal(new URL(body.endSessionUrl).pathname, "/oauth/logout");
+    assert.equal(new URL(body.endSessionUrl).pathname, "/auth/oidc/session/end");
     assert.match(out.headers.get("set-cookie") ?? "", /^fw_session=; .*Max-Age=0/);
     assert.equal((await client.get("/api/orders", headers)).status, 401);
 
@@ -371,5 +408,25 @@ describe("sessions and roles", () => {
     const answer = await client.get("/auth/login");
     assert.equal(answer.status, 302);
     assert.equal(answer.headers.get("location")?.startsWith(`${provider.issuer}/oauth/authorize?`), true);
+  });
+
+  it("signs a person in through the platform, and her roles open the orders", async () => {
+    provider.signInAs({ sub: "prn_grace", tier: "CLIENT", clients: ["clt_demo:demo"], roles: ["orders-demo:viewer"] });
+    const browser = new HttpTestClient(demo.http.app).sameOrigin();
+    const started = await browser.get("/auth/login?returnTo=/orders");
+    const finished = await browser.get(await provider.authorize(started.headers.get("location") ?? ""));
+    assert.deepEqual([finished.status, finished.headers.get("location")], [302, "/orders"]);
+    await (await browser.get("/api/orders")).expect(200);
+    await (await browser.post("/api/orders", { customer: "X" })).refused(403, "FORBIDDEN");
+  });
+
+  it("refuses a sign-in whose id_token another key signed", async () => {
+    provider.misbehave({ signature: "other-key" });
+    const browser = new HttpTestClient(demo.http.app);
+    const started = await browser.get("/auth/login");
+    const finished = await browser.get(await provider.authorize(started.headers.get("location") ?? ""));
+    provider.misbehave({});
+    assert.equal(finished.status, 401);
+    assert.equal(browser.cookies.has("fw_session"), false);
   });
 });
