@@ -14,6 +14,7 @@ export * from "./spans.ts";
 export * from "./sql-text.ts";
 export * from "./background.ts";
 export * from "./pipeline.ts";
+export { textTable } from "./commands.ts";
 export * from "./app.ts";
 export * from "./json-strict.ts";
 export * from "./dispatch-consumer.ts";

@@ -1,0 +1,4 @@
+COMMAND        PHASE        MODULE
+config-schema  declaration  core
+list           declaration  core
+serve          default      core

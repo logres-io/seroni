@@ -1,0 +1,29 @@
+KEY                                ENV                                TYPE                                                    DEFAULT    FLAGS     MODULE
+app.health.critical                APP_HEALTH_CRITICAL                a list of strings (YAML list, or comma-separated text)  []         -         core
+app.health.informational           APP_HEALTH_INFORMATIONAL           a list of strings (YAML list, or comma-separated text)  []         -         core
+app.health.timeout                 APP_HEALTH_TIMEOUT                 a duration such as 500ms, 30s, 5m, 2h, 1d or PT30S      2s         -         core
+app.log.format                     APP_LOG_FORMAT                     one of json, text                                       json       -         core
+app.log.level                      APP_LOG_LEVEL                      one of debug, info, warn, error                         info       -         core
+app.metrics.driver                 APP_METRICS_DRIVER                 one of MEMORY, NOOP                                     MEMORY     -         core
+app.metrics.max-series             APP_METRICS_MAX_SERIES             an integer                                              1000       -         core
+app.shutdown.drain                 APP_SHUTDOWN_DRAIN                 a duration such as 500ms, 30s, 5m, 2h, 1d or PT30S      10s        -         core
+svc.empty                          SVC_EMPTY                          a string                                                           -         svc
+svc.name                           SVC_NAME                           a string                                                -          required  svc
+svc.on                             SVC_ON                             true or false                                           true       -         svc
+svc.short                          SVC_SHORT                          a duration such as 500ms, 30s, 5m, 2h, 1d or PT30S      1.5ms      -         svc
+svc.size                           SVC_SIZE                           a long integer                                          5242880    -         svc
+svc.tags                           SVC_TAGS                           a list of strings (YAML list, or comma-separated text)  [a b]      -         svc
+svc.token                          SVC_TOKEN                          a string                                                -          secret    svc
+svc.url                            SVC_URL                            a URI                                                   -          -         svc
+svc.wait                           SVC_WAIT                           a duration such as 500ms, 30s, 5m, 2h, 1d or PT30S      1h30m1.5s  -         svc
+tracing.database                   TRACING_DATABASE                   true or false                                           true       -         core
+tracing.exporter                   TRACING_EXPORTER                   one of none, otlp, log                                  none       -         core
+tracing.max-part-age               TRACING_MAX_PART_AGE               a duration such as 500ms, 30s, 5m, 2h, 1d or PT30S      10m0s      -         core
+tracing.max-spans                  TRACING_MAX_SPANS                  an integer                                              512        -         core
+tracing.otlp.endpoint              TRACING_OTLP_ENDPOINT              a URI                                                   -          -         core
+tracing.otlp.headers               TRACING_OTLP_HEADERS               a string                                                -          secret    core
+tracing.queue-size                 TRACING_QUEUE_SIZE                 an integer                                              2048       -         core
+tracing.sample-ratio               TRACING_SAMPLE_RATIO               a string                                                0.1        -         core
+tracing.slow-threshold             TRACING_SLOW_THRESHOLD             a duration such as 500ms, 30s, 5m, 2h, 1d or PT30S      2s         -         core
+stores.instances.<name>.pass-word  STORES_INSTANCES_<NAME>_PASS_WORD  a string                                                -          secret    svc
+stores.instances.<name>.url        STORES_INSTANCES_<NAME>_URL        a string                                                -          required  svc

@@ -1,6 +1,8 @@
 import { Background } from "./background.ts";
 import { systemClock, type Clock } from "./clock.ts";
+import { configSchemaText, listText } from "./commands.ts";
 import {
+  between,
   FRAMEWORK_REMOVED_KEYS,
   loadConfig,
   Setting,
@@ -14,7 +16,7 @@ import {
   type SettingSpec,
 } from "./config.ts";
 import { HealthRegistry, type Health } from "./health.ts";
-import { jsonLogger, type Logger } from "./logger.ts";
+import { jsonLogger, textLogger, type Logger } from "./logger.ts";
 import { MemoryMetrics, NoopMetrics, type Metrics } from "./metrics.ts";
 import {
   nodeCrypto,
@@ -126,6 +128,7 @@ export interface AppDeclareOptions {
   readonly clock?: Clock;
   readonly crypto?: CryptoPort;
   readonly signals?: SignalsPort;
+  /** Used as it is: `app.log.level` and `app.log.format` then do not apply. */
   readonly logger?: Logger;
 }
 
@@ -151,36 +154,55 @@ export interface Declaring {
   configure(): Promise<Result<Configured, StartupError>>;
 }
 
-const APP_SHUTDOWN_DRAIN = Setting.duration("app.shutdown.drain", "Graceful shutdown drain timeout").default(
-  15_000_000_000n,
-);
-const APP_HEALTH_TIMEOUT = Setting.duration("app.health.timeout", "Health check timeout").default(
-  5_000_000_000n,
-);
-const APP_HEALTH_CRITICAL = Setting.stringList(
-  "app.health.critical",
-  "Health checks forced to critical",
-).default([]);
-const APP_HEALTH_INFO = Setting.stringList(
-  "app.health.informational",
-  "Health checks forced to informational",
-).default([]);
-const APP_METRICS_DRIVER = Setting.enum(
-  "app.metrics.driver",
-  ["memory", "noop"] as const,
-  "Metrics driver",
-).default("memory");
-const APP_METRICS_MAX_SERIES = Setting.integer(
-  "app.metrics.max-series",
-  "Maximum series per metric family",
-).default(1000);
+const CORE = "core";
+const SECOND = 1_000_000_000n;
+
+const coreSettings = {
+  drain: Setting.duration(
+    "app.shutdown.drain",
+    "Time each shutdown step may take before it is logged as overrun.",
+  ).default(10n * SECOND),
+  healthTimeout: Setting.duration(
+    "app.health.timeout",
+    "Time each health check may take before it reports TimedOut.",
+  ).default(2n * SECOND),
+  critical: Setting.stringList(
+    "app.health.critical",
+    "Names of health checks that decide readiness, whatever their module asked for.",
+  ).default([]),
+  informational: Setting.stringList(
+    "app.health.informational",
+    "Names of health checks that are reported but never make the application not ready.",
+  ).default([]),
+  metricsDriver: Setting.enum(
+    "app.metrics.driver",
+    ["MEMORY", "NOOP"],
+    "Metrics driver: memory (readable, Prometheus endpoint) or noop.",
+  ).default("MEMORY"),
+  maxSeries: Setting.integer(
+    "app.metrics.max-series",
+    "Most series one metric may hold (1 to 100000); further label combinations are dropped.",
+  )
+    .checked(between(1, 100_000))
+    .default(1000),
+  logLevel: Setting.enum(
+    "app.log.level",
+    ["debug", "info", "warn", "error"],
+    "Lowest level the framework's logger writes: debug, info, warn or error.",
+  ).default("info"),
+  logFormat: Setting.enum(
+    "app.log.format",
+    ["json", "text"],
+    "Format of the framework's log lines: json, or text (local and test only).",
+  ).default("json"),
+} as const;
 
 export const App = {
   declare(opts: AppDeclareOptions): Declaring {
     const declarations: DeclaredSetting[] = [];
     const migrationSets: MigrationSetRef[] = [];
     const sections: InstanceSectionSpec[] = [];
-    const claims: ComponentClaim[] = [{ module: "core", component: "app" }];
+    const claims: ComponentClaim[] = [{ module: CORE, component: "app" }];
     const declarationCommands = new Map<string, { readonly module: string; readonly run: DeclarationCommandRun }>();
     const declarationProblems: StartupProblem[] = [];
 
@@ -192,12 +214,31 @@ export const App = {
       return { key: spec.key, spec };
     };
 
-    const hDrain = registerSetting("core", APP_SHUTDOWN_DRAIN);
-    const hHealthTimeout = registerSetting("core", APP_HEALTH_TIMEOUT);
-    const hHealthCritical = registerSetting("core", APP_HEALTH_CRITICAL);
-    const hHealthInfo = registerSetting("core", APP_HEALTH_INFO);
-    const hMetricsDriver = registerSetting("core", APP_METRICS_DRIVER);
-    const hMetricsMaxSeries = registerSetting("core", APP_METRICS_MAX_SERIES);
+    const core = {
+      drain: registerSetting(CORE, coreSettings.drain),
+      healthTimeout: registerSetting(CORE, coreSettings.healthTimeout),
+      critical: registerSetting(CORE, coreSettings.critical),
+      informational: registerSetting(CORE, coreSettings.informational),
+      metricsDriver: registerSetting(CORE, coreSettings.metricsDriver),
+      maxSeries: registerSetting(CORE, coreSettings.maxSeries),
+      logLevel: registerSetting(CORE, coreSettings.logLevel),
+      logFormat: registerSetting(CORE, coreSettings.logFormat),
+    };
+    declarationCommands.set("list", {
+      module: CORE,
+      run: async (args, out) => {
+        const declared = [...declarationCommands].map(([name, c]) => ({ name, module: c.module, phase: "declaration" as const }));
+        out.write(listText([{ name: "serve", module: CORE, phase: "default" }, ...declared], args));
+        return 0;
+      },
+    });
+    declarationCommands.set("config-schema", {
+      module: CORE,
+      run: async (args, out) => {
+        out.write(configSchemaText(declarations, sections, args));
+        return 0;
+      },
+    });
 
     return {
       module<H>(mod: Module<H>): H {
@@ -243,7 +284,6 @@ export const App = {
         const clock = opts.clock ?? systemClock();
         const cryptoPort = opts.crypto ?? nodeCrypto();
         const signals = opts.signals ?? processSignals();
-        const logger = opts.logger ?? jsonLogger({ clock });
 
         const cfgRes = await loadConfig({
           declarations,
@@ -257,19 +297,37 @@ export const App = {
         if (!cfgRes.ok) return cfgRes;
         const config = cfgRes.value;
 
-        const drainMs = Number(config.get(hDrain) / 1_000_000n);
-        const healthTimeoutMs = Number(config.get(hHealthTimeout) / 1_000_000n);
+        const problems: StartupProblem[] = [];
+        const problem = (key: string, message: string): void => {
+          problems.push({ module: CORE, key, message: `module '${CORE}': key '${key}': ${message}` });
+        };
+        const critical = config.get(core.critical);
+        const informational = config.get(core.informational);
+        for (const name of informational) {
+          if (critical.includes(name)) {
+            problem("app.health.informational", `names check '${name}', which app.health.critical names too`);
+          }
+        }
+        const format = config.get(core.logFormat);
+        if (opts.logger === undefined && format === "text" && config.appEnv !== "local" && config.appEnv !== "test") {
+          problem("app.log.format", `text is allowed only when APP_ENV is local or test, and it is ${config.appEnv}`);
+        }
+        if (problems.length > 0) return err(startupError(problems));
+        // a logger given in code is used as it is
+        const logger =
+          opts.logger ?? (format === "text" ? textLogger : jsonLogger)({ clock, level: config.get(core.logLevel) });
+
+        const drainMs = Number(config.get(core.drain) / 1_000_000n);
         const health = new HealthRegistry({
-          timeoutMs: healthTimeoutMs,
-          criticalOverrides: config.get(hHealthCritical),
-          informationalOverrides: config.get(hHealthInfo),
+          timeoutMs: Number(config.get(core.healthTimeout) / 1_000_000n),
+          criticalOverrides: critical,
+          informationalOverrides: informational,
         });
 
-        const metricsDriver = config.get(hMetricsDriver);
         const metrics: Metrics =
-          metricsDriver === "noop"
+          config.get(core.metricsDriver) === "NOOP"
             ? new NoopMetrics()
-            : new MemoryMetrics({ maxSeries: config.get(hMetricsMaxSeries), logger });
+            : new MemoryMetrics({ maxSeries: config.get(core.maxSeries), logger });
 
         const background = new Background({ health, metrics, logger, clock });
         const ids = new Ids(clock);

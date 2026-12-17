@@ -184,6 +184,12 @@ export function startupError(problems: readonly (string | StartupProblem)[]): St
   };
 }
 
+/** One line per problem. A message that does not name its key itself gets the module and key in front. */
 export function formatStartupError(error: StartupError): string {
-  return error.problems.map((p) => p.message).join("\n");
+  return error.problems
+    .map((p) => {
+      if (p.key === undefined || p.message.includes(p.key)) return p.message;
+      return `${p.module !== undefined ? `module '${p.module}': ` : ""}key '${p.key}': ${p.message}`;
+    })
+    .join("\n");
 }

@@ -27,15 +27,18 @@ export interface Clock {
 export function systemClock(): Clock {
   return {
     now(): Instant {
+      // seroni-lint-ignore injected-clock: this is the system Clock that the others are injected in place of
       return instantFromMillis(Date.now());
     },
     monotonicMs(): number {
+      // seroni-lint-ignore injected-clock: this is the system Clock that the others are injected in place of
       return performance.now();
     },
     monotonicNanos(): bigint {
       if (typeof process !== "undefined" && typeof process.hrtime?.bigint === "function") {
         return process.hrtime.bigint();
       }
+      // seroni-lint-ignore injected-clock: this is the system Clock that the others are injected in place of
       return BigInt(Math.round(performance.now() * 1_000_000));
     },
   };

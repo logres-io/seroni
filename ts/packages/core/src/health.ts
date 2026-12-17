@@ -45,7 +45,7 @@ export class HealthRegistry implements Health {
   readonly #informationalOverrides: ReadonlySet<string>;
 
   constructor(opts?: HealthOptions) {
-    this.#timeoutMs = opts?.timeoutMs ?? 5000;
+    this.#timeoutMs = opts?.timeoutMs ?? 2000;
     this.#criticalOverrides = new Set(opts?.criticalOverrides ?? []);
     this.#informationalOverrides = new Set(opts?.informationalOverrides ?? []);
   }

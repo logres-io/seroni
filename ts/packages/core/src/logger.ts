@@ -39,6 +39,27 @@ function sanitizeValue(v: unknown): unknown {
   return v;
 }
 
+/**
+ * The fields of a `Context` on a log line (tracing contract section 9): `client`, `correlation_id`, and
+ * the principal, its kind, the actor, the application, the causation and execution ids when present.
+ * Never a permission, an email or a name.
+ */
+export function contextLogFields(ctx: Context): Record<string, string> {
+  const out: Record<string, string> = { client: ctx.client, correlation_id: ctx.correlation };
+  if (ctx.principal !== undefined) {
+    out["principal"] = ctx.principal.id;
+    out["principal_kind"] = ctx.principal.kind.toUpperCase();
+  }
+  if (ctx.actor !== undefined) {
+    out["actor"] = ctx.actor.id;
+    out["actor_type"] = ctx.actor.type;
+  }
+  if (ctx.application !== undefined) out["application"] = ctx.application;
+  if (ctx.causation !== undefined) out["causation_id"] = ctx.causation;
+  if (ctx.execution !== undefined) out["execution_id"] = ctx.execution;
+  return out;
+}
+
 function buildRecord(
   clock: Clock,
   level: LogLevel,
@@ -46,15 +67,7 @@ function buildRecord(
   fields?: Readonly<Record<string, unknown>>,
   ctx?: Context,
 ): LogRecord {
-  const merged: Record<string, unknown> = {};
-  if (ctx) {
-    merged["client_id"] = ctx.client;
-    merged["correlation_id"] = ctx.correlation;
-    if (ctx.principal) merged["principal_id"] = ctx.principal.id;
-    if (ctx.application) merged["application"] = ctx.application;
-    if (ctx.causation) merged["causation_id"] = ctx.causation;
-    if (ctx.execution) merged["execution_id"] = ctx.execution;
-  }
+  const merged: Record<string, unknown> = ctx !== undefined ? contextLogFields(ctx) : {};
   if (fields) {
     for (const [k, v] of Object.entries(fields)) {
       if (v !== undefined) {
@@ -70,63 +83,45 @@ function buildRecord(
   };
 }
 
-export function jsonLogger(opts?: {
+export interface LoggerOptions {
+  /** The lowest level written (default `info`). */
   readonly level?: LogLevel;
   readonly clock?: Clock;
+  /** Where a line goes; the standard error stream when absent, so that a command's output stays its own. */
   readonly write?: (line: string) => void;
-}): Logger {
-  const minRank = LEVEL_RANK[opts?.level ?? "info"];
-  const clock = opts?.clock ?? systemClock();
-  const write = opts?.write ?? ((line: string) => process.stdout.write(`${line}\n`));
-
-  function emit(
-    level: LogLevel,
-    msg: string,
-    fields?: Readonly<Record<string, unknown>>,
-    ctx?: Context,
-  ): void {
-    if (LEVEL_RANK[level] < minRank) return;
-    const rec = buildRecord(clock, level, msg, fields, ctx);
-    write(JSON.stringify({ ts: rec.ts, level: rec.level, msg: rec.msg, ...rec.fields }));
-  }
-
-  return {
-    debug: (msg, fields, ctx) => emit("debug", msg, fields, ctx),
-    info: (msg, fields, ctx) => emit("info", msg, fields, ctx),
-    warn: (msg, fields, ctx) => emit("warn", msg, fields, ctx),
-    error: (msg, fields, ctx) => emit("error", msg, fields, ctx),
-  };
 }
 
-export function textLogger(opts?: {
-  readonly level?: LogLevel;
-  readonly clock?: Clock;
-  readonly write?: (line: string) => void;
-}): Logger {
+function lineLogger(opts: LoggerOptions | undefined, format: (rec: LogRecord) => string): Logger {
   const minRank = LEVEL_RANK[opts?.level ?? "info"];
   const clock = opts?.clock ?? systemClock();
-  const write = opts?.write ?? ((line: string) => process.stdout.write(`${line}\n`));
+  const write = opts?.write ?? ((line: string) => process.stderr.write(`${line}\n`));
+  const at =
+    (level: LogLevel): Logger["info"] =>
+    (msg, fields, ctx) => {
+      if (LEVEL_RANK[level] >= minRank) write(format(buildRecord(clock, level, msg, fields, ctx)));
+    };
+  return { debug: at("debug"), info: at("info"), warn: at("warn"), error: at("error") };
+}
 
-  function emit(
-    level: LogLevel,
-    msg: string,
-    fields?: Readonly<Record<string, unknown>>,
-    ctx?: Context,
-  ): void {
-    if (LEVEL_RANK[level] < minRank) return;
-    const rec = buildRecord(clock, level, msg, fields, ctx);
-    const kv = Object.entries(rec.fields)
-      .map(([k, v]) => `${k}=${typeof v === "string" ? v : JSON.stringify(v)}`)
-      .join(" ");
-    write(`${rec.ts} ${level.toUpperCase()} ${rec.msg}${kv ? ` ${kv}` : ""}`);
-  }
+/** One JSON object per line: `time`, `level` (`INFO`), `msg`, then the fields, as Go's and Java's loggers write it. */
+export function jsonLogger(opts?: LoggerOptions): Logger {
+  return lineLogger(opts, (rec) =>
+    JSON.stringify({ time: rec.ts, level: rec.level.toUpperCase(), msg: rec.msg, ...rec.fields }),
+  );
+}
 
-  return {
-    debug: (msg, fields, ctx) => emit("debug", msg, fields, ctx),
-    info: (msg, fields, ctx) => emit("info", msg, fields, ctx),
-    warn: (msg, fields, ctx) => emit("warn", msg, fields, ctx),
-    error: (msg, fields, ctx) => emit("error", msg, fields, ctx),
-  };
+function textValue(v: unknown): string {
+  const s = typeof v === "string" ? v : (JSON.stringify(v) ?? String(v));
+  return s === "" || /[\s"=\p{C}]/u.test(s) ? JSON.stringify(s) : s;
+}
+
+/** `time=... level=INFO msg="..." key=value`, for a terminal. */
+export function textLogger(opts?: LoggerOptions): Logger {
+  return lineLogger(opts, (rec) =>
+    Object.entries({ time: rec.ts, level: rec.level.toUpperCase(), msg: rec.msg, ...rec.fields })
+      .map(([k, v]) => `${textValue(k)}=${textValue(v)}`)
+      .join(" "),
+  );
 }
 
 export function noopLogger(): Logger {

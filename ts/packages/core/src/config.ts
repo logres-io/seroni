@@ -24,6 +24,8 @@ export interface SettingSpec<T = unknown, P extends Presence = Presence> {
   readonly hasDefault: boolean;
   readonly defaultValue?: T;
   readonly enumValues?: readonly string[];
+  /** A string that must be a URI (`Setting.url`). */
+  readonly format?: "uri";
   /** Range check of a resolved value (default included): a problem message, or undefined when it passes. */
   check?(value: T): string | undefined;
   readonly _presence?: P;
@@ -66,6 +68,7 @@ class SettingBuilder<T> {
       type: this.#spec.type,
       description: this.#spec.description,
       ...(this.#spec.enumValues !== undefined ? { enumValues: this.#spec.enumValues } : {}),
+      ...(this.#spec.format !== undefined ? { format: this.#spec.format } : {}),
       ...(this.#spec.check !== undefined ? { check: this.#spec.check } : {}),
       hasDefault: true,
       defaultValue: value,
@@ -79,6 +82,7 @@ class SettingBuilder<T> {
       type: this.#spec.type,
       description: this.#spec.description,
       ...(this.#spec.enumValues !== undefined ? { enumValues: this.#spec.enumValues } : {}),
+      ...(this.#spec.format !== undefined ? { format: this.#spec.format } : {}),
       ...(this.#spec.check !== undefined ? { check: this.#spec.check } : {}),
       required: true,
       hasDefault: false,
@@ -154,6 +158,17 @@ export const Setting = {
       hasDefault: false,
     });
   },
+  /** A URI, absolute or not, kept as text. */
+  url(key: string, description = ""): SettingBuilder<string> {
+    return new SettingBuilder<string>({
+      key,
+      type: "string",
+      format: "uri",
+      description,
+      required: false,
+      hasDefault: false,
+    });
+  },
   enum<const E extends readonly string[]>(
     key: string,
     values: E,
@@ -181,6 +196,17 @@ export type RawConfigEntry = {
   readonly list?: readonly string[];
   readonly source: string;
 };
+
+/** Go's and Java's check: no space, control or never-allowed character, and every `%` with two hex digits. */
+function isUri(text: string): boolean {
+  if (/[\u0000-\u0020\u007f-\u009f"<>\\^`{|}\p{Z}]|%(?![0-9a-fA-F]{2})/u.test(text)) return false;
+  try {
+    new URL(text, "http://base.invalid");
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Parses a setting text value (or YAML list) according to Seroni config rules (conformance/config/config.json).
@@ -249,6 +275,13 @@ export function parseConfigValue(
       return err(`one of ${allowed.join(", ")}`);
     }
   }
+}
+
+function parseSetting(spec: SettingSpec<unknown, Presence>, raw: string | readonly string[]): Result<unknown, string> {
+  const parsed = parseConfigValue(spec.type, raw, spec.enumValues);
+  if (spec.format !== "uri" || !parsed.ok) return parsed;
+  const text = (parsed.value as string).trim();
+  return isUri(text) ? ok(text) : err("a URI");
 }
 
 export interface DeclaredSetting {
@@ -489,7 +522,7 @@ export async function loadConfig(opts: LoadConfigOptions): Promise<Result<Config
       continue;
     }
 
-    const parsed = parseConfigValue(spec.type, chosenRaw, spec.enumValues);
+    const parsed = parseSetting(spec, chosenRaw);
     if (!parsed.ok) {
       const foundText =
         spec.type === "secret"
@@ -882,7 +915,7 @@ function checkSection(args: {
       let has = false;
       let origin = "default";
       if (found !== undefined) {
-        const parsed = parseConfigValue(spec.type, found.raw, spec.enumValues);
+        const parsed = parseSetting(spec, found.raw);
         if (!parsed.ok) {
           const shown =
             spec.type === "secret"
@@ -995,6 +1028,77 @@ export const FRAMEWORK_REMOVED_KEYS: readonly RemovedKey[] = (() => {
   k("rate-limits", "rate-limit", limiters);
   return l;
 })();
+
+/** Go's text of a duration (`time.Duration.String`): 10s, 5m0s, 1h30m0s, 500ms, 1.5s. */
+function goDuration(ns: bigint): string {
+  if (ns === 0n) return "0s";
+  const sign = ns < 0n ? "-" : "";
+  const abs = ns < 0n ? -ns : ns;
+  const fraction = (value: bigint, unit: bigint): string => {
+    const rest = value % unit;
+    const digits = rest === 0n ? "" : `.${rest.toString().padStart(unit.toString().length - 1, "0").replace(/0+$/, "")}`;
+    return `${value / unit}${digits}`;
+  };
+  if (abs < 1_000n) return `${sign}${abs}ns`;
+  if (abs < 1_000_000n) return `${sign}${fraction(abs, 1_000n)}\u00b5s`;
+  if (abs < 1_000_000_000n) return `${sign}${fraction(abs, 1_000_000n)}ms`;
+  const minutes = abs / 60_000_000_000n;
+  const seconds = `${fraction(abs % 60_000_000_000n, 1_000_000_000n)}s`;
+  if (minutes === 0n) return `${sign}${seconds}`;
+  if (minutes < 60n) return `${sign}${minutes}m${seconds}`;
+  return `${sign}${minutes / 60n}h${minutes % 60n}m${seconds}`;
+}
+
+function typeText(spec: SettingSpec<unknown, Presence>): string {
+  switch (spec.type) {
+    case "string":
+      return spec.format === "uri" ? "a URI" : "a string";
+    case "secret":
+      return "a string";
+    case "integer":
+      return "an integer";
+    case "long":
+      return "a long integer";
+    case "boolean":
+      return "true or false";
+    case "duration":
+      return "a duration such as 500ms, 30s, 5m, 2h, 1d or PT30S";
+    case "stringList":
+      return "a list of strings (YAML list, or comma-separated text)";
+    case "enum":
+      return `one of ${(spec.enumValues ?? []).join(", ")}`;
+  }
+}
+
+/** A declared setting as the `config-schema` command prints it: Go's keys, in Go's order. */
+export interface SettingSchema {
+  readonly key: string;
+  readonly env: string;
+  readonly type: string;
+  /** Never given for a secret. */
+  readonly default?: string;
+  readonly hasDefault: boolean;
+  readonly required: boolean;
+  readonly secret: boolean;
+  readonly description?: string;
+}
+
+export function schemaOf(spec: SettingSpec<unknown, Presence>): SettingSchema {
+  const secret = spec.type === "secret";
+  const hasDefault = spec.hasDefault && !secret;
+  const v = spec.defaultValue;
+  const text = typeof v === "bigint" ? goDuration(v) : Array.isArray(v) ? `[${v.join(" ")}]` : String(v);
+  return {
+    key: spec.key,
+    env: keyToEnvName(spec.key),
+    type: typeText(spec),
+    ...(hasDefault && text !== "" ? { default: text } : {}),
+    hasDefault,
+    required: spec.required,
+    secret,
+    ...(spec.description !== "" ? { description: spec.description } : {}),
+  };
+}
 
 /** Nanoseconds as a short duration: 250ms, 5s, 1m30s, 2h. */
 export function formatNanos(ns: bigint): string {

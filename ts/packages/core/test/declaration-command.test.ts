@@ -83,6 +83,6 @@ describe("an unknown command", () => {
       launch(a, ["nope"], async () => ({ ok: true as const, value: { async start() { served = true; return err(startupError(["x"])); } } })),
     );
     assert.deepEqual([r.code, served], [2, false]);
-    assert.ok(r.stderr.includes('Unknown command "nope" (available: hello, serve)'), r.stderr);
+    assert.ok(r.stderr.includes('Unknown command "nope" (available: config-schema, hello, list, serve)'), r.stderr);
   });
 });

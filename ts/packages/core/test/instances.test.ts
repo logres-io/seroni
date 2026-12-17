@@ -238,6 +238,6 @@ describe("removed keys and claimed components", () => {
     assert.equal(st?.value, "5");
     const drain = r.value.config.statuses().find((s) => s.key === "app.shutdown.drain");
     assert.equal(drain?.state, "DEFAULT");
-    assert.equal(drain?.value, "PT15S");
+    assert.equal(drain?.value, "PT10S");
   });
 });
