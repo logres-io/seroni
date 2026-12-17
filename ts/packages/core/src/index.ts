@@ -10,6 +10,8 @@ export * from "./config.ts";
 export * from "./logger.ts";
 export * from "./health.ts";
 export * from "./metrics.ts";
+export * from "./spans.ts";
+export * from "./sql-text.ts";
 export * from "./background.ts";
 export * from "./pipeline.ts";
 export * from "./app.ts";

@@ -35,6 +35,7 @@ import {
   parseYaml,
   permission,
   hasPermission,
+  permissionMatches,
   PrincipalId,
   type DeclaredSetting,
   type SettingType,
@@ -264,6 +265,11 @@ describe("@seroni/core primitives", () => {
     });
     assert.equal(hasPermission(ctx, permission("orders:orders:write")), true);
     assert.equal(hasPermission(ctx, permission("billing:invoices:write")), false);
+    // Same number of segments: one `*` is one segment, never "everything".
+    assert.equal(permissionMatches("*", "orders:order:read"), false);
+    assert.equal(permissionMatches("orders:*", "orders:order:read"), false);
+    assert.equal(permissionMatches("orders:*:*", "orders:order:read"), true);
+    assert.equal(permissionMatches("*", ""), false);
     assert.equal(LockKey.service("sync").stored, "svc:sync");
     assert.equal(LockKey.client(ClientId.of("acme"), "run").stored, "client:acme:run");
   });

@@ -5,11 +5,13 @@ import {
   systemClock,
   type Boot,
   type Clock,
+  type Metrics,
   type Result,
+  type SpanControl,
   type StartupError,
 } from "@seroni/core";
+import { connectionTarget, dbPoolGauge, dbStatementMetrics, observeStatement, type DbInstrumentation } from "./observe.ts";
 import {
-  extractSqlOperationName,
   type DbError,
   type PoolStats,
   type SqlClient,
@@ -34,6 +36,8 @@ export interface Db {
   readonly _client: SqlClient;
   readonly _tracer: StatementTracer | undefined;
   readonly _clock: Clock;
+  /** Timing, spans and the statement tracer of this handle (set by `createDbHandle`). */
+  readonly _obs?: DbInstrumentation;
 }
 
 /**
@@ -46,116 +50,73 @@ export interface Tx {
   execSimple(sql: string): Promise<Result<void, DbError>>;
 }
 
-function wrapTracedTx(
-  database: string,
-  rawTx: SqlTx,
-  tracer: StatementTracer | undefined,
-  clock: Clock,
-): Tx {
-  if (!tracer) {
-    return {
-      database,
-      query: (sql, params) => rawTx.query(sql, params),
-      execute: (sql, params) => rawTx.execute(sql, params),
-      execSimple: (sql) => rawTx.execSimple(sql),
-    };
-  }
+function instrumentTx(obs: DbInstrumentation, rawTx: SqlTx): Tx {
   return {
-    database,
-    async query(sql, params) {
-      const t0 = clock.monotonicMs();
-      const res = await rawTx.query(sql, params);
-      tracer({
-        database,
-        sql,
-        operation: extractSqlOperationName(sql),
-        durationMs: clock.monotonicMs() - t0,
-        ok: res.ok,
-        ...(res.ok ? {} : { errorKind: res.error.kind }),
-      });
-      return res;
-    },
-    async execute(sql, params) {
-      const t0 = clock.monotonicMs();
-      const res = await rawTx.execute(sql, params);
-      tracer({
-        database,
-        sql,
-        operation: extractSqlOperationName(sql),
-        durationMs: clock.monotonicMs() - t0,
-        ok: res.ok,
-        ...(res.ok ? {} : { errorKind: res.error.kind }),
-      });
-      return res;
-    },
-    async execSimple(sql) {
-      const t0 = clock.monotonicMs();
-      const res = await rawTx.execSimple(sql);
-      tracer({
-        database,
-        sql,
-        operation: extractSqlOperationName(sql),
-        durationMs: clock.monotonicMs() - t0,
-        ok: res.ok,
-        ...(res.ok ? {} : { errorKind: res.error.kind }),
-      });
-      return res;
-    },
+    database: obs.database,
+    query: (sql, params) => observeStatement(obs, sql, true, () => rawTx.query(sql, params)),
+    execute: (sql, params) => observeStatement(obs, sql, true, () => rawTx.execute(sql, params)),
+    execSimple: (sql) => observeStatement(obs, sql, true, () => rawTx.execSimple(sql)),
   };
 }
 
-export function createDbHandle(
-  name: string,
-  client: SqlClient,
-  opts?: { readonly tracer?: StatementTracer; readonly clock?: Clock },
-): Db {
+/** A transaction a framework owner (the runner, `withTransaction`) opened: statements, then `commit` or `rollback`. */
+export interface OwnedTx extends Tx {
+  commit(): Promise<Result<void, DbError>>;
+  rollback(): Promise<Result<void, DbError>>;
+}
+
+/**
+ * Begins a READ COMMITTED transaction whose statements, `BEGIN`, `COMMIT` and `ROLLBACK` are spans
+ * and timings like any other (tracing contract section 6.1). For framework transaction owners only.
+ */
+export async function openTx(db: Db): Promise<Result<OwnedTx, DbError>> {
+  const obs = db._obs ?? { database: db.name, clock: db._clock ?? systemClock(), ...(db._tracer !== undefined ? { tracer: db._tracer } : {}) };
+  const begun = await observeStatement(obs, "BEGIN", false, () => db._client.begin("read committed"));
+  if (!begun.ok) return begun;
+  const rawTx = begun.value;
+  return ok({
+    ...instrumentTx(obs, rawTx),
+    commit: () => observeStatement(obs, "COMMIT", false, () => rawTx.commit()),
+    rollback: () => observeStatement(obs, "ROLLBACK", false, () => rawTx.rollback()),
+  });
+}
+
+export interface DbHandleOptions {
+  readonly tracer?: StatementTracer;
+  readonly clock?: Clock;
+  /** Registers `fw_db_query_duration_seconds` and `fw_db_query_errors_total`. */
+  readonly metrics?: Metrics;
+  /** `tracing.database` and friends; without it a statement under an active span is a span. */
+  readonly spans?: SpanControl;
+  /** The connection URL: its database and host become `db.namespace` and `server.address` on spans. */
+  readonly url?: string;
+}
+
+export function createDbHandle(name: string, client: SqlClient, opts?: DbHandleOptions): Db {
   const tracer = opts?.tracer;
   const clock = opts?.clock ?? systemClock();
-
-  if (!tracer) {
-    return {
-      name,
-      query: (sql, params) => client.query(sql, params),
-      execute: (sql, params) => client.execute(sql, params),
-      stats: () => client.stats(),
-      _client: client,
-      _tracer: undefined,
-      _clock: clock,
-    };
-  }
-
+  const stmt = opts?.metrics !== undefined ? dbStatementMetrics(opts.metrics) : undefined;
+  const target = opts?.url !== undefined ? connectionTarget(opts.url) : {};
+  const obs: DbInstrumentation = {
+    database: name,
+    clock,
+    ...target,
+    ...(opts?.metrics !== undefined
+      ? { pool: { connections: dbPoolGauge(opts.metrics), stats: () => client.stats() } }
+      : {}),
+    ...(tracer !== undefined ? { tracer } : {}),
+    ...(opts?.spans !== undefined ? { spans: opts.spans } : {}),
+    ...(stmt !== undefined ? { durations: stmt.durations, failures: stmt.failures } : {}),
+  };
   return {
     name,
-    async query(sql, params) {
-      const t0 = clock.monotonicMs();
-      const res = await client.query(sql, params);
-      tracer({
-        database: name,
-        sql,
-        operation: extractSqlOperationName(sql),
-        durationMs: clock.monotonicMs() - t0,
-        ok: res.ok,
-        ...(res.ok ? {} : { errorKind: res.error.kind }),
-      });
-      return res;
-    },
-    async execute(sql, params) {
-      const t0 = clock.monotonicMs();
-      const res = await client.execute(sql, params);
-      tracer({
-        database: name,
-        sql,
-        operation: extractSqlOperationName(sql),
-        durationMs: clock.monotonicMs() - t0,
-        ok: res.ok,
-        ...(res.ok ? {} : { errorKind: res.error.kind }),
-      });
-      return res;
-    },
+    query: (sql, params) => observeStatement(obs, sql, true, () => client.query(sql, params)),
+    execute: (sql, params) => observeStatement(obs, sql, true, () => client.execute(sql, params)),
     stats: () => client.stats(),
     _client: client,
     _tracer: tracer,
     _clock: clock,
+    _obs: obs,
   };
 }
 
@@ -168,26 +129,25 @@ export async function withTransaction<T, E>(
   fn: (tx: Tx) => Promise<Result<T, E>>,
   mapBeginOrCommitErr: (dbErr: DbError) => E,
 ): Promise<Result<T, E>> {
-  const txRes = await db._client.begin("read committed");
+  const txRes = await openTx(db);
   if (!txRes.ok) {
     return err(mapBeginOrCommitErr(txRes.error));
   }
-  const rawTx = txRes.value;
-  const tx = wrapTracedTx(db.name, rawTx, db._tracer, db._clock);
+  const tx = txRes.value;
   try {
     const res = await fn(tx);
     if (!res.ok) {
-      await rawTx.rollback();
+      await tx.rollback();
       return res;
     }
-    const commitRes = await rawTx.commit();
+    const commitRes = await tx.commit();
     if (!commitRes.ok) {
-      await rawTx.rollback();
+      await tx.rollback();
       return err(mapBeginOrCommitErr(commitRes.error));
     }
     return res;
   } catch (thrown: unknown) {
-    await rawTx.rollback();
+    await tx.rollback();
     throw thrown;
   }
 }
@@ -247,6 +207,9 @@ export class Databases {
         const db = createDbHandle(cfg.name, client, {
           ...(opts?.tracer !== undefined ? { tracer: opts.tracer } : {}),
           ...(opts?.boot?.clock !== undefined ? { clock: opts.boot.clock } : {}),
+          ...(opts?.boot !== undefined ? { metrics: opts.boot.metrics } : {}),
+          ...(opts?.boot?.spans !== undefined ? { spans: opts.boot.spans } : {}),
+          url: cfg.options.url,
         });
         connected.push({ name: cfg.name, db, client, migrate: cfg.migrate ?? true });
       } catch (e: unknown) {
@@ -300,4 +263,47 @@ export class Databases {
       await entry.db._client.close();
     }
   }
+}
+
+/** Whether a table (or other relation), optionally schema-qualified, exists. */
+export async function tableExists(db: Db, qualifiedName: string): Promise<Result<boolean, DbError>> {
+  const res = await db.query("SELECT to_regclass($1) IS NOT NULL AS found", [qualifiedName]);
+  if (!res.ok) return res;
+  return ok(res.value.rows[0]?.["found"] === true);
+}
+
+/**
+ * Fails unless a table exists: for a capability that needs a table on an instance other than the
+ * default one, where migrations do not run (database contract section 2). `needer` says who needs
+ * it, for the message.
+ */
+export async function requireTable(
+  db: Db,
+  qualifiedName: string,
+  needer: string,
+): Promise<Result<void, StartupError>> {
+  const found = await tableExists(db, qualifiedName);
+  if (!found.ok) {
+    return err(
+      startupError([
+        {
+          module: "database",
+          message: `cannot check for table '${qualifiedName}' in database instance '${db.name}': ${found.error.message}`,
+        },
+      ]),
+    );
+  }
+  if (!found.value) {
+    return err(
+      startupError([
+        {
+          module: "database",
+          message:
+            `${needer} needs table '${qualifiedName}' in database instance '${db.name}', but it does not exist; ` +
+            "migrations do not run on this instance, so create the table yourself or use the default database instance",
+        },
+      ]),
+    );
+  }
+  return ok(undefined);
 }

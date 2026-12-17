@@ -11,6 +11,7 @@ import {
   type StartupError,
 } from "@seroni/core";
 import { applySecurityHeaders, DEFAULT_SPA_CSP } from "./middleware.ts";
+import type { CompiledRoute } from "./router.ts";
 import { problem, type HttpMethod } from "./types.ts";
 
 const CONTENT_TYPES: Readonly<Record<string, string>> = {
@@ -79,6 +80,37 @@ export interface SpaBundle {
   readonly csp: string;
   readonly files: ReadonlyMap<string, SpaFile>;
   readonly index: SpaFile | undefined;
+  /** Mistakes in the prefix, API prefixes or assets directory; `compileApp` reports them at start-up. */
+  readonly problems?: readonly string[];
+}
+
+const SEGMENT_RE = /^[A-Za-z0-9._~-]+$/;
+
+function segmentProblem(value: string, what: string): string | undefined {
+  return SEGMENT_RE.test(value) && !value.startsWith(".")
+    ? undefined
+    : `spa: ${what} must be one segment of [A-Za-z0-9._~-] not starting with '.': '${value}'`;
+}
+
+function optionProblems(opts: SpaOptions, prefixSegments: readonly string[]): string[] {
+  const out: string[] = [];
+  const prefix = opts.prefix ?? "/";
+  if (prefix !== "" && prefix !== "/" && !prefix.startsWith("/")) {
+    out.push(`spa: an SPA prefix starts with '/': '${prefix}'`);
+  }
+  for (const seg of prefixSegments) {
+    const p = segmentProblem(seg, "an SPA prefix segment");
+    if (p !== undefined) out.push(p);
+  }
+  for (const a of opts.apiPrefixes ?? []) {
+    const p = segmentProblem(a, "an API prefix");
+    if (p !== undefined) out.push(p);
+  }
+  if (opts.assetsDirectory !== undefined) {
+    const p = segmentProblem(opts.assetsDirectory, "the assets directory");
+    if (p !== undefined) out.push(p);
+  }
+  return out;
 }
 
 function normalizePrefix(prefix = "/"): { segments: readonly string[]; text: string } {
@@ -110,7 +142,8 @@ export function createSpaFromMemory(
     });
   }
   const { segments, text } = normalizePrefix(opts.prefix);
-  const apiPrefixes = new Set<string>(["api", "auth", "health", ...(opts.apiPrefixes ?? [])]);
+  const apiPrefixes = new Set<string>(["api", "auth", ...(opts.apiPrefixes ?? [])]);
+  const problems = optionProblems(opts, segments);
   return {
     prefix: segments,
     prefixText: text,
@@ -119,6 +152,7 @@ export function createSpaFromMemory(
     csp: opts.csp ?? DEFAULT_SPA_CSP,
     files,
     index: files.get("index.html"),
+    ...(problems.length > 0 ? { problems } : {}),
   };
 }
 
@@ -153,6 +187,58 @@ export async function createSpaFromDirectory(
     );
   }
   return ok(createSpaFromMemory(rawFiles, opts, cryptoPort));
+}
+
+/**
+ * Checks the SPA against the route table (contract section 2) and derives the API prefixes the
+ * routes add (section 5): only a route that can match under the SPA's prefix counts, and only the
+ * segment after the prefix, so `/orders/{id}` does not reserve `/app/orders` for an SPA at `/app`.
+ */
+export function mountSpa(
+  bundle: SpaBundle,
+  routes: readonly CompiledRoute[],
+): { readonly extraPrefixes: readonly string[]; readonly problems: readonly string[] } {
+  const problems: string[] = [...(bundle.problems ?? [])];
+  const k = bundle.prefix.length;
+  const where = bundle.prefixText;
+  const origin = new Map<string, string>();
+  for (const a of ["api", "auth"]) origin.set(a, "always an API prefix");
+  for (const a of bundle.apiPrefixes) if (!origin.has(a)) origin.set(a, "SpaOptions.apiPrefixes");
+  const fromRoutes: string[] = [];
+  for (const c of routes) {
+    const segs = c.segments;
+    if (segs.length < k) continue;
+    let covered = true;
+    for (let i = 0; i < k; i++) {
+      const sg = segs[i]!;
+      if (sg.kind === "static" && sg.value !== bundle.prefix[i]) covered = false;
+    }
+    if (!covered) continue;
+    const label = `${c.route.method} ${c.route.path} (module '${c.route.module}')`;
+    const next = segs[k];
+    const atPrefix = segs.length === k || (segs.length === k + 1 && next?.kind === "static" && next.value === "");
+    if (atPrefix) {
+      problems.push(`route ${label} shadows the SPA's index.html at ${where}; move the route under an API prefix`);
+    } else if (next !== undefined && next.kind !== "static") {
+      problems.push(
+        `route ${label} has a parameter as its first segment under the SPA's prefix ${where}: every first segment would be an API prefix`,
+      );
+    } else if (next !== undefined) {
+      fromRoutes.push(next.value);
+      if (!origin.has(next.value)) origin.set(next.value, `route ${label}`);
+    }
+  }
+  const heads = new Set<string>();
+  for (const name of bundle.files.keys()) heads.add(name.split("/")[0]!);
+  const here = where === "/" ? "/" : `${where}/`;
+  for (const [prefix, from] of origin) {
+    if (heads.has(prefix)) {
+      problems.push(
+        `API prefix '${prefix}' (${from}) hides the SPA's files under ${here}${prefix}: every one of them would answer the JSON 404`,
+      );
+    }
+  }
+  return { extraPrefixes: fromRoutes, problems };
 }
 
 function isCleanSegments(segments: readonly string[]): boolean {

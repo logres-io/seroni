@@ -33,6 +33,7 @@ export function memoryLockStore(clock: Clock = systemClock()): MemoryLockStoreHa
 
   const driver: LockDriver = {
     id,
+    inMemory: true,
     async tryAcquire(storedKey, owner, leaseMs) {
       const now = clock.monotonicMs();
       const existing = entries.get(storedKey);

@@ -242,5 +242,243 @@ export function buildLockContractCases(harness: LockSuiteHarness): readonly Lock
         });
       },
     },
+    {
+      name: `${harness.name}: funnel admits slots holders and then reports busy`,
+      async run() {
+        await withHarness(async ({ store }) => {
+          const key = LockKey.service("funnel-fill");
+          const seen = new Set<string>();
+          for (let i = 0; i < 3; i++) {
+            const acq = await store.tryAcquireFunnel(key, 3, 5000);
+            assert.equal(acq.ok && acq.value.kind, "acquired");
+            if (acq.ok && acq.value.kind === "acquired") {
+              seen.add(acq.value.lease.key.stored);
+            }
+          }
+          assert.equal(seen.size, 3);
+          const fourth = await store.tryAcquireFunnel(key, 3, 5000);
+          assert.equal(fourth.ok && fourth.value.kind, "busy");
+        });
+      },
+    },
+    {
+      name: `${harness.name}: funnel slot freed by release is taken by a waiter and times out when full`,
+      async run() {
+        await withHarness(async ({ store }) => {
+          const key = LockKey.service("funnel-wait");
+          const first = await store.tryAcquireFunnel(key, 2, 5000);
+          const second = await store.tryAcquireFunnel(key, 2, 5000);
+          assert.equal(first.ok && first.value.kind, "acquired");
+          assert.equal(second.ok && second.value.kind, "acquired");
+          if (!first.ok || first.value.kind !== "acquired") return;
+          if (!second.ok || second.value.kind !== "acquired") return;
+
+          const leaseA = first.value.lease;
+          const leaseB = second.value.lease;
+
+          // Times out when all slots stay held
+          const timedOut = await store.acquireFunnel(key, 2, 5000, 45);
+          assert.equal(timedOut.ok && timedOut.value.kind, "busy");
+
+          // Release one slot after 30ms -> waiter acquires that exact slot
+          setTimeout(() => {
+            void store.release(leaseA);
+          }, 30);
+          const waited = await store.acquireFunnel(key, 2, 5000, 2000);
+          assert.equal(waited.ok && waited.value.kind, "acquired");
+          if (waited.ok && waited.value.kind === "acquired") {
+            assert.equal(waited.value.lease.key.stored, leaseA.key.stored);
+            await store.release(waited.value.lease);
+          }
+          await store.release(leaseB);
+        });
+      },
+    },
+    {
+      name: `${harness.name}: funnel never exceeds slots concurrent holders`,
+      async run() {
+        await withHarness(async ({ store }) => {
+          const key = LockKey.service("funnel-race");
+          const slots = 3;
+          const workers = 12;
+          let inside = 0;
+          let peak = 0;
+          let ran = 0;
+
+          await Promise.all(
+            Array.from({ length: workers }, async () => {
+              const res = await store.withFunnel(key, slots, 5000, 10_000, async () => {
+                inside++;
+                if (inside > peak) peak = inside;
+                await new Promise((r) => setTimeout(r, 25));
+                inside--;
+                ran++;
+                return "ok";
+              });
+              assert.equal(res.ok && res.value.kind, "completed");
+            }),
+          );
+
+          assert.equal(ran, workers);
+          assert.ok(peak <= slots, `peak concurrency ${peak} exceeded ${slots}`);
+          assert.ok(peak >= 2, `expected concurrent holders >= 2, got ${peak}`);
+        });
+      },
+    },
+    {
+      name: `${harness.name}: funnel slot keys carry scope and suffix and work with ordinary lock operations`,
+      async run() {
+        await withHarness(async ({ store }) => {
+          const svc = LockKey.service("funnel-keys");
+          const clientA = LockKey.client(ClientId.of("client-a"), "funnel-keys");
+          const clientB = LockKey.client(ClientId.of("client-b"), "funnel-keys");
+
+          const s = await store.tryAcquireFunnel(svc, 1, 5000);
+          const ca = await store.tryAcquireFunnel(clientA, 1, 5000);
+          const cb = await store.tryAcquireFunnel(clientB, 1, 5000);
+
+          assert.equal(s.ok && s.value.kind, "acquired");
+          assert.equal(ca.ok && ca.value.kind, "acquired");
+          assert.equal(cb.ok && cb.value.kind, "acquired");
+          if (!s.ok || s.value.kind !== "acquired") return;
+          if (!ca.ok || ca.value.kind !== "acquired") return;
+          if (!cb.ok || cb.value.kind !== "acquired") return;
+
+          assert.equal(s.value.lease.key.stored, "svc:funnel-keys:slot:0");
+          assert.equal(ca.value.lease.key.stored, "client:client-a:funnel-keys:slot:0");
+          assert.equal(ca.value.lease.key.scope, "client");
+          assert.equal(ca.value.lease.key.clientId, ClientId.of("client-a"));
+          assert.equal(cb.value.lease.key.stored, "client:client-b:funnel-keys:slot:0");
+
+          // Slot lease is an ordinary lock of that name
+          const busy = await store.tryAcquire(s.value.lease.key, 5000);
+          assert.equal(busy.ok && busy.value.kind, "busy");
+
+          const ref = await store.refresh(s.value.lease, 5000);
+          assert.equal(ref.ok && ref.value.kind, "refreshed");
+
+          const rel = await store.release(s.value.lease);
+          assert.equal(rel.ok && rel.value.kind, "released");
+
+          const free = await store.tryAcquire(s.value.lease.key, 5000);
+          assert.equal(free.ok && free.value.kind, "acquired");
+          if (free.ok && free.value.kind === "acquired") {
+            await store.release(free.value.lease);
+          }
+          await store.release(ca.value.lease);
+          await store.release(cb.value.lease);
+        });
+      },
+    },
+    {
+      name: `${harness.name}: withFunnel refreshes, detects loss, releases on throw, and reports not-acquired`,
+      async run() {
+        await withHarness(async ({ store, expireLease }) => {
+          const key = LockKey.service("funnel-with");
+
+          // 1) Refreshes beyond lease length and releases afterwards
+          let busyDuring = false;
+          const res = await store.withFunnel(key, 1, 150, 0, async (lease) => {
+            assert.ok(lease.fencingToken >= 1n);
+            await new Promise((r) => setTimeout(r, 260));
+            const check = await store.tryAcquireFunnel(key, 1, 5000);
+            busyDuring = check.ok && check.value.kind === "busy";
+            return "done";
+          });
+          assert.equal(res.ok && res.value.kind, "completed");
+          if (res.ok && res.value.kind === "completed") {
+            assert.equal(res.value.value, "done");
+          }
+          assert.equal(busyDuring, true);
+
+          // 2) NotAcquired when full (action does not run)
+          const held = await store.tryAcquireFunnel(key, 1, 5000);
+          assert.equal(held.ok && held.value.kind, "acquired");
+          if (!held.ok || held.value.kind !== "acquired") return;
+          let ran = false;
+          const fullRes = await store.withFunnel(key, 1, 5000, 0, async () => {
+            ran = true;
+            return 1;
+          });
+          assert.equal(fullRes.ok && fullRes.value.kind, "not-acquired");
+          assert.equal(ran, false);
+          await store.release(held.value.lease);
+
+          // 3) Loss detected during action
+          let sawAbort = false;
+          const lostRes = await store.withFunnel(key, 1, 120, 0, async (lease, lostSignal) => {
+            await expireLease(lease.key);
+            await new Promise<void>((resolve) => {
+              if (lostSignal.aborted) {
+                sawAbort = true;
+                resolve();
+                return;
+              }
+              lostSignal.addEventListener(
+                "abort",
+                () => {
+                  sawAbort = true;
+                  resolve();
+                },
+                { once: true },
+              );
+              setTimeout(resolve, 400);
+            });
+            return "partial";
+          });
+          assert.equal(sawAbort, true);
+          assert.equal(lostRes.ok && lostRes.value.kind, "lost");
+
+          // 4) Release after action throws
+          await assert.rejects(
+            () =>
+              store.withFunnel(key, 1, 5000, 0, async () => {
+                throw new Error("funnel-boom");
+              }),
+            /funnel-boom/,
+          );
+          const afterThrow = await store.tryAcquireFunnel(key, 1, 5000);
+          assert.equal(afterThrow.ok && afterThrow.value.kind, "acquired");
+          if (afterThrow.ok && afterThrow.value.kind === "acquired") {
+            await store.release(afterThrow.value.lease);
+          }
+        });
+      },
+    },
+    {
+      name: `${harness.name}: funnel argument limits reject invalid slots, lease, maxWait, and over-length slot keys`,
+      async run() {
+        await withHarness(async ({ store }) => {
+          const key = LockKey.service("funnel-args");
+          for (const badSlots of [0, -1, 101, 1.5, Number.NaN]) {
+            await assert.rejects(() => store.tryAcquireFunnel(key, badSlots, 1000));
+            await assert.rejects(() => store.acquireFunnel(key, badSlots, 1000, 0));
+            await assert.rejects(() =>
+              store.withFunnel(key, badSlots, 1000, 0, async () => "x"),
+            );
+          }
+          await assert.rejects(() => store.tryAcquireFunnel(key, 1, 99));
+          await assert.rejects(() => store.tryAcquireFunnel(key, 1, 24 * 60 * 60 * 1000 + 1));
+          await assert.rejects(() => store.acquireFunnel(key, 1, 1000, -1));
+          await assert.rejects(() =>
+            store.acquireFunnel(key, 1, 1000, 24 * 60 * 60 * 1000 + 1),
+          );
+
+          // ":slot:0" is 7 characters: a 193-char name fits (200), 194 does not
+          const fits1 = await store.tryAcquireFunnel(LockKey.service("a".repeat(193)), 1, 1000);
+          assert.equal(fits1.ok && fits1.value.kind, "acquired");
+          await assert.rejects(() =>
+            store.tryAcquireFunnel(LockKey.service("a".repeat(194)), 1, 1000),
+          );
+
+          // With 11 slots the longest suffix is ":slot:10" (8 chars): 192 fits, 193 does not
+          const fits11 = await store.tryAcquireFunnel(LockKey.service("b".repeat(192)), 11, 1000);
+          assert.equal(fits11.ok && fits11.value.kind, "acquired");
+          await assert.rejects(() =>
+            store.tryAcquireFunnel(LockKey.service("b".repeat(193)), 11, 1000),
+          );
+        });
+      },
+    },
   ];
 }

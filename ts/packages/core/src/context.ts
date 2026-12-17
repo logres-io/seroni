@@ -20,6 +20,8 @@ export type Context = {
   readonly client: ClientId;
   readonly principal?: Principal;
   readonly application?: ApplicationCode;
+  /** `ANCHOR`, `PARTNER` or `CLIENT`, from the token or session; absent for a field worker. Operators-only gates read it. */
+  readonly tier?: string;
   readonly correlation: CorrelationId;
   readonly causation?: CausationId;
   readonly execution?: ExecutionId;
@@ -30,6 +32,7 @@ export function createContext(opts: {
   readonly correlation: CorrelationId;
   readonly principal?: Principal;
   readonly application?: ApplicationCode;
+  readonly tier?: string;
   readonly causation?: CausationId;
   readonly execution?: ExecutionId;
 }): Context {
@@ -38,6 +41,7 @@ export function createContext(opts: {
     correlation: opts.correlation,
     ...(opts.principal !== undefined ? { principal: opts.principal } : {}),
     ...(opts.application !== undefined ? { application: opts.application } : {}),
+    ...(opts.tier !== undefined && opts.tier.trim() !== "" ? { tier: opts.tier.trim() } : {}),
     ...(opts.causation !== undefined ? { causation: opts.causation } : {}),
     ...(opts.execution !== undefined ? { execution: opts.execution } : {}),
   });
@@ -51,10 +55,11 @@ export function withCorrelation(ctx: Context, correlation: CorrelationId): Conte
 }
 
 /**
- * Checks whether a principal holds a permission (exact match or wildcard segment match).
+ * The same number of `:`-separated segments, each held one `*` or equal (core contract). A bare `*`
+ * is one segment, so it does not grant everything.
  */
 export function permissionMatches(granted: string, required: string): boolean {
-  if (granted === required || granted === "*") return true;
+  if (required === "") return false;
   const gParts = granted.split(":");
   const rParts = required.split(":");
   if (gParts.length !== rParts.length) return false;

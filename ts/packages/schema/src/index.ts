@@ -9,6 +9,11 @@ export interface SchemaBase<T> {
   readonly kind: string;
   readonly _type?: T;
   readonly optional?: boolean;
+  /**
+   * Validation for a kind this package does not know: called by `validateSchema` (also inside
+   * objects, arrays, unions and optionals) with the value, its path and a sink for issues.
+   */
+  check?(value: unknown, path: string, issues: SchemaIssue[]): void;
   toJsonSchema(): Readonly<Record<string, unknown>>;
 }
 
@@ -432,6 +437,10 @@ function checkValue(
           }
         }
       }
+      return;
+    }
+    default: {
+      schema.check?.(value, path || "$", issues);
     }
   }
 }

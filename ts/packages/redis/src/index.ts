@@ -510,3 +510,5 @@ export class RedisConnections {
     }
   }
 }
+
+export * from "./module.ts";

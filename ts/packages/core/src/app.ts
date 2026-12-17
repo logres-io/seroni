@@ -1,10 +1,14 @@
 import { Background } from "./background.ts";
 import { systemClock, type Clock } from "./clock.ts";
 import {
+  FRAMEWORK_REMOVED_KEYS,
   loadConfig,
   Setting,
+  type ComponentClaim,
   type ConfigSnapshot,
   type DeclaredSetting,
+  type InstanceSectionSpec,
+  type InstancesHandle,
   type Presence,
   type SettingHandle,
   type SettingSpec,
@@ -29,6 +33,7 @@ import {
   type Result,
   type StartupError,
 } from "./result.ts";
+import { createSpanControl, type SpanControl } from "./spans.ts";
 import { Ids } from "./tsid.ts";
 
 export interface MigrationSetRef {
@@ -50,6 +55,10 @@ export interface Declarations {
       readonly sql: string;
     }[],
   ): void;
+  /** Claims a component: any key under it that no module declares fails start-up as unknown. */
+  claimComponent(component: string): void;
+  /** Declares an instance section (`<path>.default`, `<path>.instances.<name>.<key>`), read with `boot.config.instances(path)`. */
+  instances(section: Omit<InstanceSectionSpec, "module">): InstancesHandle;
 }
 
 export interface Module<Handles> {
@@ -77,6 +86,8 @@ export interface Boot {
   readonly config: ConfigSnapshot;
   readonly health: Health;
   readonly background: Background;
+  /** Read live by the packages that make spans; `buildTracing` sets it. */
+  readonly spans?: SpanControl;
   readonly metrics: Metrics;
   readonly ids: Ids;
   readonly clock: Clock;
@@ -147,6 +158,8 @@ export const App = {
   declare(opts: AppDeclareOptions): Declaring {
     const declarations: DeclaredSetting[] = [];
     const migrationSets: MigrationSetRef[] = [];
+    const sections: InstanceSectionSpec[] = [];
+    const claims: ComponentClaim[] = [{ module: "core", component: "app" }];
 
     const registerSetting = <T, P extends Presence>(
       moduleId: string,
@@ -171,6 +184,13 @@ export const App = {
           migrations: (migs) => {
             migrationSets.push({ module: mod.id, migrations: migs });
           },
+          claimComponent: (component) => {
+            claims.push({ module: mod.id, component });
+          },
+          instances: (section) => {
+            sections.push({ ...section, module: mod.id });
+            return { path: section.path };
+          },
         };
         return mod.declare(d);
       },
@@ -187,6 +207,9 @@ export const App = {
           declarations,
           fs,
           env,
+          sections,
+          claims,
+          removed: FRAMEWORK_REMOVED_KEYS,
           ...(opts.configDir !== undefined ? { configDir: opts.configDir } : {}),
         });
         if (!cfgRes.ok) return cfgRes;
@@ -219,6 +242,7 @@ export const App = {
           config,
           health,
           background,
+          spans: createSpanControl(),
           metrics,
           ids,
           clock,

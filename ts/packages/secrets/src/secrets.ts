@@ -107,6 +107,8 @@ export interface SecretStoreError {
 export interface SecretStore {
   readonly name: string;
   readonly writable?: boolean;
+  /** True for a store that keeps secrets in the process; `SecretsModule.build` refuses it outside local and test. */
+  readonly inMemory?: boolean;
   find(client: ClientId, name: string): Promise<Result<SecretResult, SecretStoreError>>;
   put?(client: ClientId, name: string, value: Secret): Promise<Result<void, SecretStoreError>>;
   evict?(client: ClientId, name: string): void;
@@ -430,6 +432,7 @@ export function memorySecretStore(opts?: { readonly name?: string }): MemorySecr
   return {
     name: storeName,
     writable: true,
+    inMemory: true,
     async find(client: ClientId, name: string): Promise<Result<SecretResult, SecretStoreError>> {
       const bad = validateNameForLookup(storeName, client, name);
       if (bad) return ok({ kind: "refused", reason: bad.message });

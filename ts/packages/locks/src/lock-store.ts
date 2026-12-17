@@ -1,8 +1,9 @@
 import {
-  err,
   nodeCrypto,
   ok,
+  startChildSpan,
   systemClock,
+  type ActiveSpan,
   type Clock,
   type CryptoPort,
   type LockKey,
@@ -10,6 +11,7 @@ import {
   type LoopGateOutcome,
   type Result,
 } from "@seroni/core";
+import { Funnel, assertFunnelSlots, funnelSlotKey } from "./funnel.ts";
 
 export const MIN_LEASE_MS = 100;
 export const MAX_LEASE_MS = 24 * 60 * 60 * 1000;
@@ -49,6 +51,8 @@ export type WithLock<T> =
 
 export interface LockDriver {
   readonly id: symbol;
+  /** True for the in-process driver: only correct for one process. */
+  readonly inMemory?: boolean;
   tryAcquire(
     storedKey: string,
     owner: string,
@@ -132,6 +136,11 @@ export class LockStore {
     return this.#driver.id;
   }
 
+  /** Whether the lock is held in this process only (the memory driver). */
+  get inMemory(): boolean {
+    return this.#driver.inMemory === true;
+  }
+
   async tryAcquire(key: LockKey, leaseMs: number): Promise<Result<Acquire, LockStoreError>> {
     assertLeaseMs(leaseMs);
     const owner = this.#crypto.randomHex(16); // 128 random bits
@@ -160,25 +169,120 @@ export class LockStore {
   ): Promise<Result<Acquire, LockStoreError>> {
     assertLeaseMs(leaseMs);
     assertMaxWaitMs(maxWaitMs);
+    return this.#retryTry(key, maxWaitMs, () => this.tryAcquire(key, leaseMs), signal);
+  }
+
+  /**
+   * Tries once to acquire one of `slots` funnel slots (`1..=100`) on `key` (resilience contract
+   * section 2a), starting at a random slot and wrapping around. The returned lease's key is the
+   * acquired slot's key (`<key>:slot:<n>`), and `refresh` / `release` work on it unchanged.
+   * A store failure ends the try immediately without trying remaining slots.
+   */
+  async tryAcquireFunnel(
+    key: LockKey,
+    slots: number,
+    leaseMs: number,
+  ): Promise<Result<Acquire, LockStoreError>> {
+    assertLeaseMs(leaseMs);
+    assertFunnelSlots(key, slots);
+    const start = Math.floor(Math.random() * slots);
+    for (let i = 0; i < slots; i++) {
+      const slotKey = funnelSlotKey(key, (start + i) % slots);
+      const attempt = await this.tryAcquire(slotKey, leaseMs);
+      if (!attempt.ok) return attempt;
+      if (attempt.value.kind === "acquired") return attempt;
+    }
+    return ok({ kind: "busy" });
+  }
+
+  /**
+   * Acquires one of `slots` funnel slots on `key`, repeating `tryAcquireFunnel` with the locks
+   * backoff (10 ms doubling to 250 ms, with jitter) until a slot is acquired or `maxWaitMs`
+   * elapses. Waiters poll with no queue and no fairness.
+   */
+  async acquireFunnel(
+    key: LockKey,
+    slots: number,
+    leaseMs: number,
+    maxWaitMs: number,
+    signal?: AbortSignal,
+  ): Promise<Result<Acquire, LockStoreError>> {
+    assertLeaseMs(leaseMs);
+    assertMaxWaitMs(maxWaitMs);
+    assertFunnelSlots(key, slots);
+    return this.#retryTry(key, maxWaitMs, () => this.tryAcquireFunnel(key, slots, leaseMs), signal);
+  }
+
+  /**
+   * Runs `action` while holding one of `slots` funnel slots on `key`, refreshing and releasing
+   * the slot's lease exactly as {@link withLock} does.
+   */
+  async withFunnel<T>(
+    key: LockKey,
+    slots: number,
+    leaseMs: number,
+    maxWaitMs: number,
+    action: (lease: Lease, lost: AbortSignal) => Promise<T>,
+    signal?: AbortSignal,
+  ): Promise<Result<WithLock<T>, LockStoreError>> {
+    const acquired = await this.acquireFunnel(key, slots, leaseMs, maxWaitMs, signal);
+    if (!acquired.ok) return acquired;
+    if (acquired.value.kind === "busy") {
+      return ok({ kind: "not-acquired" });
+    }
+    return this.#runHeld(acquired.value.lease, leaseMs, action);
+  }
+
+  /** Creates a bound {@link Funnel} handle for `(key, slots)` on this lock store. */
+  funnel(key: LockKey, slots: number): Funnel {
+    return new Funnel(this, key, slots);
+  }
+
+  /**
+   * An acquire that has to wait is a span, `lock service` or `lock client`, from its first refusal to
+   * its end (tracing contract section 6.1); one that gets the key at once makes none.
+   */
+  async #retryTry(
+    key: LockKey,
+    maxWaitMs: number,
+    attempt: () => Promise<Result<Acquire, LockStoreError>>,
+    signal?: AbortSignal,
+  ): Promise<Result<Acquire, LockStoreError>> {
     const deadlineMs = this.#clock.monotonicMs() + maxWaitMs;
     let backoffMs = 10;
+    let span: ActiveSpan | undefined;
 
     while (true) {
       if (signal?.aborted) {
+        span?.end();
         return ok({ kind: "busy" });
       }
-      const attempt = await this.tryAcquire(key, leaseMs);
-      if (!attempt.ok) return attempt;
-      if (attempt.value.kind === "acquired") return attempt;
+      const res = await attempt();
+      if (!res.ok) {
+        span?.markFailed("the lock store failed", "LockStoreError");
+        span?.end();
+        return res;
+      }
+      if (res.value.kind === "acquired") {
+        span?.setAttributes({ "fw.lock.acquired": true });
+        span?.end();
+        return res;
+      }
 
       const remaining = deadlineMs - this.#clock.monotonicMs();
       if (remaining <= 0) {
+        span?.setAttributes({ "fw.lock.acquired": false });
+        span?.end();
         return ok({ kind: "busy" });
       }
-      const jittered = Math.max(1, Math.round(backoffMs * (0.5 + Math.random())));
+      span ??= startChildSpan("INTERNAL", `lock ${key.scope}`, { "fw.lock.key": key.name });
+      const jittered = Math.max(1, Math.round(backoffMs * (0.5 + Math.random() * 0.5)));
       const waitMs = Math.min(jittered, remaining);
       const completed = await sleepAbortable(waitMs, signal);
-      if (!completed) return ok({ kind: "busy" });
+      if (!completed) {
+        span?.end();
+        return ok({ kind: "busy" });
+      }
       backoffMs = Math.min(250, backoffMs * 2);
     }
   }
@@ -231,25 +335,36 @@ export class LockStore {
     if (acquired.value.kind === "busy") {
       return ok({ kind: "not-acquired" });
     }
+    return this.#runHeld(acquired.value.lease, leaseMs, action);
+  }
 
-    let currentLease = acquired.value.lease;
+  async #runHeld<T>(
+    firstLease: Lease,
+    leaseMs: number,
+    action: (lease: Lease, lost: AbortSignal) => Promise<T>,
+  ): Promise<Result<WithLock<T>, LockStoreError>> {
+    let currentLease = firstLease;
     const lostController = new AbortController();
     let lost = false;
     let actionFinished = false;
     const refreshIntervalMs = Math.max(20, Math.floor(leaseMs / 3));
+    const retryIntervalMs = Math.max(10, Math.min(refreshIntervalMs, 250));
+    let nextWaitMs = refreshIntervalMs;
 
     const refresherStop = new AbortController();
     const refresher = (async () => {
       while (!actionFinished && !refresherStop.signal.aborted) {
-        const waited = await sleepAbortable(refreshIntervalMs, refresherStop.signal);
+        const waited = await sleepAbortable(nextWaitMs, refresherStop.signal);
         if (!waited || actionFinished) break;
         const ref = await this.refresh(currentLease, leaseMs);
+        if (actionFinished) break;
         if (!ref.ok) {
           if (currentLease.expiredLocally(this.#clock)) {
             lost = true;
             lostController.abort();
             break;
           }
+          nextWaitMs = retryIntervalMs;
           continue;
         }
         if (ref.value.kind === "lost") {
@@ -258,6 +373,7 @@ export class LockStore {
           break;
         }
         currentLease = ref.value.lease;
+        nextWaitMs = refreshIntervalMs;
       }
     })();
 

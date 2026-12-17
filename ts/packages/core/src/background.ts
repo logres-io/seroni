@@ -5,6 +5,7 @@ import { noopLogger } from "./logger.ts";
 import type { CounterFamily, Metrics, TimerFamily } from "./metrics.ts";
 import { NoopMetrics } from "./metrics.ts";
 import type { Result } from "./result.ts";
+import { spanErrorType, withActiveSpan, withoutActiveSpan, type SpanRoots } from "./spans.ts";
 
 export interface LoopTick {
   readonly loop: string;
@@ -67,6 +68,7 @@ export class Background {
   readonly #runDuration: TimerFamily;
   #started = false;
   #stopping = false;
+  #spanRoots: SpanRoots | undefined;
 
   constructor(opts: {
     readonly health: Health;
@@ -89,6 +91,11 @@ export class Background {
       "Duration of background loop runs in seconds",
       ["loop"],
     );
+  }
+
+  /** Gives each loop run a root span `loop {name}` (contract section 6.1). Set by `buildTracing`; without it a run makes none. */
+  setSpanRoots(roots: SpanRoots | undefined): void {
+    this.#spanRoots = roots;
   }
 
   loop(name: string, opts: LoopOptions, task: LoopTask): void {
@@ -192,7 +199,12 @@ export class Background {
   }
 
   #startLoop(state: LoopState): void {
-    state.donePromise = (async () => {
+    // started from wherever the application called startAll: a run is a root, not part of that trace
+    state.donePromise = withoutActiveSpan(() => this.#loopBody(state));
+  }
+
+  #loopBody(state: LoopState): Promise<void> {
+    return (async () => {
       const initialDelay = state.opts.initialDelayMs ?? 0;
       if (initialDelay > 0) {
         await this.#sleep(state, initialDelay);
@@ -215,8 +227,21 @@ export class Background {
             signal: combined,
             stopping: () => combined.aborted,
           };
-          const res = await state.task(tick);
+          const span = this.#spanRoots?.root("INTERNAL", `loop ${state.name}`, { "fw.loop": state.name });
+          let res: void | Result<void, unknown>;
+          try {
+            res = span !== undefined ? await withActiveSpan(span, () => state.task(tick)) : await state.task(tick);
+          } catch (e: unknown) {
+            // a run cut short by the loop's own stop is not a failure
+            if (span !== undefined && !(combined.aborted && e instanceof Error && e.name === "AbortError")) {
+              span.markFailed("the run failed", spanErrorType(e));
+            }
+            span?.end();
+            throw e;
+          }
           if (res && typeof res === "object" && "ok" in res && !res.ok) {
+            span?.markFailed("the run failed", "ResultError");
+            span?.end();
             state.consecutiveFailures += 1;
             state.lastErrorClass = "ResultError";
             this.#runsTotal.labels(state.name, "failure").inc();
@@ -226,6 +251,7 @@ export class Background {
             });
             return;
           }
+          span?.end();
           state.consecutiveFailures = 0;
           state.lastErrorClass = undefined;
           this.#runsTotal.labels(state.name, "success").inc();

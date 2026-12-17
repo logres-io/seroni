@@ -21,8 +21,9 @@ import {
 } from "@seroni/core";
 import { parseWithSchema } from "@seroni/schema";
 import { parseTraceParent } from "./middleware.ts";
+import { isPlatformOperator } from "./group.ts";
 import { SegmentTrieRouter, splitAndDecodePath } from "./router.ts";
-import { SpaHandler, type SpaBundle } from "./spa.ts";
+import { SpaHandler, mountSpa, type SpaBundle } from "./spa.ts";
 import {
   noContent,
   problem,
@@ -177,6 +178,9 @@ export function compileApp(opts: CompileAppOptions): Result<CompiledHttpApp, Sta
   }
 
   for (const r of opts.routes) {
+    for (const message of r.problems ?? []) {
+      problems.push({ module: r.module, message: `http[${r.module}]: route ${r.method} ${r.path}: ${message}` });
+    }
     if (r.auth !== "public" && r.auth.context && !opts.resolver) {
       problems.push({
         module: r.module,
@@ -210,20 +214,17 @@ export function compileApp(opts: CompileAppOptions): Result<CompiledHttpApp, Sta
     ["method", "route"],
   );
 
-  // Collect first literal segments of registered routes for SPA API-prefix exclusion
   let spaHandler: SpaHandler | undefined;
   if (opts.spa) {
-    const firstSegments: string[] = [];
-    for (const c of router.routes) {
-      const first = c.segments[0];
-      if (first && first.kind === "static" && first.value.length > 0) {
-        firstSegments.push(first.value);
-      }
+    const mounted = mountSpa(opts.spa, router.routes);
+    if (mounted.problems.length > 0) {
+      return err(startupError(mounted.problems.map((message) => ({ module: "http", message }))));
     }
-    spaHandler = new SpaHandler(opts.spa, firstSegments);
+    spaHandler = new SpaHandler(opts.spa, mounted.extraPrefixes);
   }
 
   let draining = false;
+  const drainController = new AbortController();
 
   // Log registered routes at start-up
   for (const c of router.routes) {
@@ -290,6 +291,10 @@ export function compileApp(opts: CompileAppOptions): Result<CompiledHttpApp, Sta
       if (routeDef.auth.permission !== undefined && !hasPermission(resolvedCtx, routeDef.auth.permission)) {
         state.errorCode = "FORBIDDEN";
         return problem(serviceError(403, "FORBIDDEN", "insufficient permissions"));
+      }
+      if (routeDef.auth.operatorsOnly === true && !isPlatformOperator(resolvedCtx)) {
+        state.errorCode = "FORBIDDEN";
+        return problem(serviceError(403, "FORBIDDEN", "this is for platform operators only"));
       }
     }
 
@@ -502,12 +507,34 @@ export function compileApp(opts: CompileAppOptions): Result<CompiledHttpApp, Sta
     return res;
   };
 
-  const pipelineMiddlewares: HttpMiddleware[] = [correlationMw];
-  if (opts.corsMiddleware) {
-    pipelineMiddlewares.push(opts.corsMiddleware);
+  const bypassGlobalRoutes = new Set<string>();
+  for (const c of router.routes) {
+    if (c.route.bypassGlobalMiddleware) {
+      bypassGlobalRoutes.add(`${c.route.method} ${c.route.path}`);
+      if (c.route.method === "GET") {
+        bypassGlobalRoutes.add(`HEAD ${c.route.path}`);
+      }
+    }
   }
-  pipelineMiddlewares.push(errorMappingMw, accessLogMw, ...(opts.globalMiddleware ?? []));
-  const pipeline = composePipeline(pipelineMiddlewares, terminal);
+
+  const outerMiddlewares: HttpMiddleware[] = [correlationMw];
+  if (opts.corsMiddleware) {
+    outerMiddlewares.push(opts.corsMiddleware);
+  }
+  outerMiddlewares.push(errorMappingMw, accessLogMw);
+
+  const globalMiddleware = opts.globalMiddleware ?? [];
+  let pipeline: (state: HttpRequestState) => Promise<Response>;
+  if (globalMiddleware.length > 0 && bypassGlobalRoutes.size > 0) {
+    const withGlobal = composePipeline(globalMiddleware, terminal);
+    const dispatchGlobal = (state: HttpRequestState): Promise<Response> =>
+      bypassGlobalRoutes.has(`${state.method} ${state.rawPath}`)
+        ? terminal(state)
+        : withGlobal(state);
+    pipeline = composePipeline(outerMiddlewares, dispatchGlobal);
+  } else {
+    pipeline = composePipeline([...outerMiddlewares, ...globalMiddleware], terminal);
+  }
 
   const handler: AppHandler = async (request: Request, info: ConnInfo): Promise<Response> => {
     const { rawPath, rawQuery } = extractRawTarget(request, info.rawTarget);
@@ -532,6 +559,7 @@ export function compileApp(opts: CompileAppOptions): Result<CompiledHttpApp, Sta
       rawPath,
       rawQuery,
       ...(info.remoteAddress !== undefined ? { remoteAddress: info.remoteAddress } : {}),
+      drainSignal: drainController.signal,
       correlationId: CorrelationId.of("pending"),
       matchedRoute: "<unmatched>",
       params: {},
@@ -543,7 +571,10 @@ export function compileApp(opts: CompileAppOptions): Result<CompiledHttpApp, Sta
     handler,
     router,
     beginDrain() {
-      draining = true;
+      if (!draining) {
+        draining = true;
+        drainController.abort();
+      }
     },
     isDraining() {
       return draining;
@@ -558,6 +589,7 @@ export interface TestRequestOptions {
   readonly body?: HttpBodyInit;
   readonly json?: unknown;
   readonly remoteAddress?: string;
+  readonly signal?: AbortSignal;
 }
 
 /**
@@ -581,7 +613,11 @@ export class TestClient {
       body = JSON.stringify(opts.json);
     }
     const url = `http://localhost${opts.path.startsWith("/") ? opts.path : `/${opts.path}`}`;
-    const init: RequestInit = { method, headers };
+    const init: RequestInit = {
+      method,
+      headers,
+      ...(opts.signal !== undefined ? { signal: opts.signal } : {}),
+    };
     if (body !== null && body !== undefined && method !== "GET" && method !== "HEAD") {
       init.body = body;
     }

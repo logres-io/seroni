@@ -9,7 +9,8 @@ import {
   type StartupError,
   type Violations,
 } from "@seroni/core";
-import type { ObjSchema, SchemaBase, Static } from "@seroni/schema";
+import { Obj, type ObjSchema, type SchemaBase, type Static } from "@seroni/schema";
+import { inheritPermission, resolvePlace, type Place } from "./group.ts";
 
 export type HttpMethod = "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE" | "OPTIONS";
 
@@ -68,6 +69,7 @@ export interface HttpRequestState {
   readonly rawPath: string;
   readonly rawQuery: string;
   readonly remoteAddress?: string;
+  readonly drainSignal?: AbortSignal;
   correlationId: CorrelationId;
   traceParent?: TraceParent;
   matchedRoute: string;
@@ -90,7 +92,7 @@ export interface ContextResolver {
 
 export type RouteAuth =
   | "public"
-  | { readonly context: true; readonly permission?: Permission };
+  | { readonly context: true; readonly permission?: Permission; readonly operatorsOnly?: true };
 
 export interface HandlerContext<P, Q, B, A extends RouteAuth = RouteAuth> {
   readonly params: P;
@@ -113,9 +115,13 @@ export interface RouteSpec<
   QS extends ObjSchema<Record<string, SchemaBase<unknown>>> | undefined = undefined,
   BS extends SchemaBase<unknown> | undefined = undefined,
   A extends RouteAuth = "public",
+  G extends Readonly<Record<string, SchemaBase<unknown>>> = Readonly<Record<never, never>>,
 > {
   readonly method: HttpMethod;
-  readonly path: P;
+  /** Give `path` or `at`. */
+  readonly path?: P;
+  /** The place in a group (`group.at("/cancel")`); the full path is resolved here, never at mount time. */
+  readonly at?: Place<G>;
   readonly module?: string;
   readonly params?: PS;
   readonly query?: QS;
@@ -124,8 +130,10 @@ export interface RouteSpec<
   readonly auth?: A;
   readonly middleware?: readonly HttpMiddleware[];
   readonly maxBodyBytes?: number;
+  readonly bypassGlobalMiddleware?: boolean;
   readonly handler: RouteHandler<
-    PS extends SchemaBase<unknown> ? Static<PS> : Readonly<Record<string, string>>,
+    (PS extends SchemaBase<unknown> ? Static<PS> : Readonly<Record<string, string>>) &
+      Static<ObjSchema<G>>,
     QS extends SchemaBase<unknown> ? Static<QS> : Readonly<Record<string, string>>,
     BS extends SchemaBase<unknown> ? Static<BS> : unknown,
     A
@@ -143,6 +151,9 @@ export interface Route {
   readonly auth: RouteAuth;
   readonly middleware: readonly HttpMiddleware[];
   readonly maxBodyBytes?: number;
+  readonly bypassGlobalMiddleware?: boolean;
+  /** Mistakes found when the route was made; `compileApp` reports them with the other start-up problems. */
+  readonly problems?: readonly string[];
   readonly handler: RouteHandler<unknown, unknown, unknown, RouteAuth>;
 }
 
@@ -152,18 +163,60 @@ export function route<
   QS extends ObjSchema<Record<string, SchemaBase<unknown>>> | undefined = undefined,
   BS extends SchemaBase<unknown> | undefined = undefined,
   A extends RouteAuth = "public",
->(spec: RouteSpec<P, PS, QS, BS, A>): Route {
+  G extends Readonly<Record<string, SchemaBase<unknown>>> = Readonly<Record<never, never>>,
+>(spec: RouteSpec<P, PS, QS, BS, A, G>): Route {
+  const problems: string[] = [];
+  let path = spec.path ?? "";
+  let params: ObjSchema<Record<string, SchemaBase<unknown>>> | undefined = spec.params;
+  let auth: RouteAuth = spec.auth ?? "public";
+  let middleware: readonly HttpMiddleware[] = spec.middleware ?? [];
+  let maxBodyBytes = spec.maxBodyBytes;
+  let module = spec.module;
+  if (spec.at !== undefined) {
+    if (spec.path !== undefined) problems.push("give path or at, not both");
+    const r = resolvePlace(spec.at);
+    const g = r.group;
+    path = r.path;
+    problems.push(...r.problems);
+    if (Object.keys(g.params).length > 0) {
+      params = Obj({ ...g.params, ...(spec.params?.properties ?? {}) });
+    }
+    for (const name of r.undeclared) {
+      if (spec.params === undefined || !Object.hasOwn(spec.params.properties, name)) {
+        problems.push(`{${name}} in the prefix ${g.prefix} is not declared (params of the group)`);
+      }
+    }
+    const own = auth === "public" ? undefined : auth;
+    const inherited = inheritPermission(spec.method, r.path, own?.permission, g);
+    if (inherited.problem !== undefined) problems.push(inherited.problem);
+    if (own !== undefined || g.secured || g.permission !== undefined || g.operatorsOnly) {
+      auth = {
+        context: true,
+        ...(inherited.permission !== undefined ? { permission: inherited.permission } : {}),
+        ...(own?.operatorsOnly === true || g.operatorsOnly ? { operatorsOnly: true } : {}),
+      };
+    }
+    middleware = [...g.middleware, ...middleware];
+    maxBodyBytes ??= g.maxBodyBytes;
+    module ??= g.module;
+  } else if (spec.path === undefined) {
+    problems.push("give path or at");
+  }
   return {
     method: spec.method,
-    path: spec.path,
-    module: spec.module ?? "app",
-    ...(spec.params !== undefined ? { params: spec.params } : {}),
+    path,
+    module: module ?? "app",
+    ...(params !== undefined ? { params } : {}),
     ...(spec.query !== undefined ? { query: spec.query } : {}),
     ...(spec.body !== undefined ? { body: spec.body } : {}),
     ...(spec.response !== undefined ? { response: spec.response } : {}),
-    auth: spec.auth ?? "public",
-    middleware: spec.middleware ? [...spec.middleware] : [],
-    ...(spec.maxBodyBytes !== undefined ? { maxBodyBytes: spec.maxBodyBytes } : {}),
+    auth,
+    middleware: [...middleware],
+    ...(maxBodyBytes !== undefined ? { maxBodyBytes } : {}),
+    ...(spec.bypassGlobalMiddleware !== undefined
+      ? { bypassGlobalMiddleware: spec.bypassGlobalMiddleware }
+      : {}),
+    ...(problems.length > 0 ? { problems } : {}),
     handler: spec.handler as RouteHandler<unknown, unknown, unknown, RouteAuth>,
   };
 }
@@ -186,6 +239,7 @@ function joinRoutePrefix(prefix: string | undefined, path: string): string {
  * Pure route composition: returns a new array with prefix prepended,
  * middleware wrapped outside each route's own middleware, and auth attached.
  */
+/** @deprecated Prefixing a list of routes at mount time is replaced by groups: `group({ prefix })` and `route({ at: g.at("/x") })`. */
 export function scope(opts: ScopeOptions, routes: readonly Route[]): readonly Route[] {
   return routes.map((r) => ({
     ...r,

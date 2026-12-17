@@ -21,6 +21,7 @@ export function healthRoutes(opts: HealthRoutesOptions): readonly Route[] {
       path: "/health/live",
       module: "http",
       auth: "public",
+      bypassGlobalMiddleware: true,
       handler: () => json(200, { status: "UP" }),
     }),
     route({
@@ -28,6 +29,7 @@ export function healthRoutes(opts: HealthRoutesOptions): readonly Route[] {
       path: "/health/ready",
       module: "http",
       auth: "public",
+      bypassGlobalMiddleware: true,
       handler: async () => {
         if (opts.isDraining?.()) {
           return json(503, { status: "DOWN", reason: "draining" });
@@ -60,6 +62,7 @@ export function metricsRoutes(opts: MetricsRouteOptions): readonly Route[] {
       path: routePath,
       module: "http",
       auth: "public",
+      bypassGlobalMiddleware: true,
       handler: (req) => {
         if (opts.bearerToken) {
           const authHeader = req.headers.get("Authorization") ?? "";

@@ -4,6 +4,7 @@ import {
   noopLogger,
   ok,
   serviceError,
+  startChildSpan,
   systemClock,
   type Clock,
   type Context,
@@ -35,6 +36,22 @@ export type HttpClientErrorKind =
   | "canceled"
   | "closed"
   | "circuit_open";
+
+/** Fixed phrases for a failed attempt's span: an error's own text can name an address, so it is never recorded. */
+function describeFailure(kind: HttpClientErrorKind): string {
+  switch (kind) {
+    case "connect":
+      return "could not connect";
+    case "timeout":
+      return "timed out";
+    case "response_too_large":
+      return "the response is larger than the maximum";
+    case "io":
+      return "the exchange failed";
+    default:
+      return "the call failed";
+  }
+}
 
 export interface HttpClientError {
   readonly kind: HttpClientErrorKind;
@@ -881,6 +898,7 @@ export class ServiceClient {
 
     let lastResult: Result<ClientResponse, HttpClientError> | undefined;
     let authRefreshed = false;
+    let sent = 0;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       const headers = { ...baseHeaders };
@@ -903,20 +921,61 @@ export class ServiceClient {
         });
       }
 
+      // One CLIENT span per attempt, whose traceparent the attempt carries, so the service's own span is
+      // its child and a retried call is several sibling spans (tracing contract section 6.1).
+      sent++;
+      const span = startChildSpan("CLIENT", `${method} ${this.name}`);
+      if (span !== undefined) {
+        if (span.isRecording()) {
+          span.setAttributes({
+            "http.request.method": method,
+            "server.address": targetUrl.hostname,
+            "fw.http.service": this.name,
+            "fw.http.path": pathTemplate,
+            "fw.http.attempt": sent,
+            "http.request.resend_count": sent > 1 ? sent - 1 : undefined,
+          });
+        }
+        const carried = span.carrier("call");
+        if (carried !== undefined) {
+          if (opts.traceparent === undefined) headers["traceparent"] = carried.traceparent;
+          if (carried.tracestate.length > 0 && opts.traceparent === undefined) {
+            headers["tracestate"] = carried.tracestate;
+          }
+        }
+      }
       const startMs = this.#clock.monotonicMs();
-      const rawRes = await this.#transport.send(
-        {
-          method,
-          url: targetUrl.toString(),
-          headers,
-          ...(body !== undefined ? { body } : {}),
-          timeoutMs,
-          maxResponseBytes: this.#maxResponseBytes,
-          ...(opts.signal !== undefined ? { signal: opts.signal } : {}),
-        },
-        { service: this.name, pathTemplate },
-      );
+      let rawRes: Awaited<ReturnType<HttpTransport["send"]>>;
+      try {
+        rawRes = await this.#transport.send(
+          {
+            method,
+            url: targetUrl.toString(),
+            headers,
+            ...(body !== undefined ? { body } : {}),
+            timeoutMs,
+            maxResponseBytes: this.#maxResponseBytes,
+            ...(opts.signal !== undefined ? { signal: opts.signal } : {}),
+          },
+          { service: this.name, pathTemplate },
+        );
+      } catch (thrown: unknown) {
+        span?.markFailed("the call failed", "Error");
+        span?.end();
+        throw thrown;
+      }
       const durMs = this.#clock.monotonicMs() - startMs;
+      if (span !== undefined) {
+        if (!rawRes.ok) {
+          if (rawRes.error.kind !== "canceled") {
+            span.markFailed(describeFailure(rawRes.error.kind), `HttpClientError.${rawRes.error.kind}`);
+          }
+        } else {
+          span.setAttributes({ "http.response.status_code": rawRes.value.status });
+          if (rawRes.value.status >= 500) span.markFailed(`answered ${rawRes.value.status}`);
+        }
+        span.end();
+      }
 
       if (!rawRes.ok) {
         this.circuit.record(permit, classifyFailureKindOutcome(rawRes.error.kind));

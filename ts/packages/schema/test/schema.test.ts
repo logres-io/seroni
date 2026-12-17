@@ -11,6 +11,8 @@ import {
   Str,
   Union,
   parseWithSchema,
+  validateSchema,
+  type SchemaBase,
   toStandardSchema,
   type Static,
 } from "@seroni/schema";
@@ -76,5 +78,30 @@ describe("@seroni/schema", () => {
       assert.deepEqual(badRes.issues[0]?.path, ["name"]);
       assert.ok(badRes.issues[0]?.message.startsWith("MIN_LENGTH:"));
     }
+  });
+});
+
+describe("custom kind check hook", () => {
+  const Even: SchemaBase<number> = {
+    kind: "even",
+    toJsonSchema: () => ({ type: "integer" }),
+    check(value, path, issues) {
+      if (typeof value !== "number" || value % 2 !== 0) {
+        issues.push({ path, code: "NOT_EVEN", message: "must be even" });
+      }
+    },
+  };
+
+  it("runs inside objects, arrays and optionals", () => {
+    const s = Obj({ a: Even, b: Arr(Even), c: Opt(Even) });
+    assert.equal(validateSchema(s, { a: 2, b: [2, 4] }).ok, true);
+    const bad = validateSchema(s, { a: 3, b: [2, 5], c: 1 });
+    assert.equal(bad.ok, false);
+    if (!bad.ok) assert.deepEqual(bad.error.map((i) => i.path), ["a", "b[1]", "c"]);
+  });
+
+  it("a kind with no check still passes", () => {
+    const Plain: SchemaBase<unknown> = { kind: "plain", toJsonSchema: () => ({}) };
+    assert.equal(validateSchema(Obj({ a: Plain }), { a: 1 }).ok, true);
   });
 });
