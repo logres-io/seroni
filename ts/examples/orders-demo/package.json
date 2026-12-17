@@ -10,13 +10,14 @@
     }
   },
   "dependencies": {
+    "@seroni/auth": "workspace:*",
     "@seroni/core": "workspace:*",
     "@seroni/schema": "workspace:*",
     "@seroni/db": "workspace:*",
     "@seroni/usecase": "workspace:*",
     "@seroni/http": "workspace:*",
-    "@seroni/runtime": "workspace:*",
-    "kysely": "^0.28.2"
+    "@seroni/openapi": "workspace:*",
+    "@seroni/runtime": "workspace:*"
   },
   "devDependencies": {
     "@seroni/testing": "workspace:*"

@@ -18,42 +18,43 @@ export type LineId = Id<"lin">;
 export const OrderId = { parse: idParser("ord") } as const;
 export const LineId = { parse: idParser("lin") } as const;
 
+/** The field length limits, shared by the domain and the HTTP operations. */
+export const MAX_CUSTOMER_LENGTH = 200;
+export const MAX_SKU_LENGTH = 64;
+export const MAX_REASON_LENGTH = 500;
+
+const MAX_INT32 = 2 ** 31 - 1;
+/** Counted as the other languages count them: code points, not UTF-16 units. */
+const lengthOf = (text: string): number => [...text].length;
+
 export type CustomerName = Brand<string, "CustomerName">;
 export const CustomerName = {
   parse(raw: unknown): Result<CustomerName, FieldError> {
-    if (typeof raw !== "string") {
-      return err(fieldError("CUSTOMER_REQUIRED", "A customer is required."));
+    const text = typeof raw === "string" ? raw.trim() : "";
+    if (text === "") return err(fieldError("CUSTOMER_REQUIRED", "A customer is required."));
+    if (lengthOf(text) > MAX_CUSTOMER_LENGTH) {
+      return err(fieldError("CUSTOMER_TOO_LONG", `At most ${MAX_CUSTOMER_LENGTH} characters.`));
     }
-    const s = raw.trim();
-    if (s.length === 0) {
-      return err(fieldError("CUSTOMER_REQUIRED", "A customer is required."));
-    }
-    if (s.length > 200) {
-      return err(fieldError("CUSTOMER_TOO_LONG", "Customer name must be at most 200 characters."));
-    }
-    return ok(unsafeBrand<CustomerName>(s));
+    return ok(unsafeBrand<CustomerName>(text));
   },
 } as const;
 
 export type Sku = Brand<string, "Sku">;
 export const Sku = {
   parse(raw: unknown): Result<Sku, FieldError> {
-    if (typeof raw !== "string") {
-      return err(fieldError("SKU_REQUIRED", "A SKU is required."));
+    if (typeof raw !== "string" || raw.trim() === "") return err(fieldError("SKU_REQUIRED", "A sku is required."));
+    if (lengthOf(raw) > MAX_SKU_LENGTH) {
+      return err(fieldError("SKU_TOO_LONG", `At most ${MAX_SKU_LENGTH} characters.`));
     }
-    const s = raw.trim();
-    if (s.length === 0 || s.length > 20) {
-      return err(fieldError("SKU_INVALID", "SKU must be 1 to 20 characters."));
-    }
-    return ok(unsafeBrand<Sku>(s));
+    return ok(unsafeBrand<Sku>(raw));
   },
 } as const;
 
 export type Quantity = Brand<number, "Quantity">;
 export const Quantity = {
   parse(raw: unknown): Result<Quantity, FieldError> {
-    if (typeof raw !== "number" || !Number.isInteger(raw) || raw < 1 || raw > 1_000_000) {
-      return err(fieldError("QUANTITY_INVALID", "Quantity must be an integer between 1 and 1000000."));
+    if (typeof raw !== "number" || !Number.isInteger(raw) || raw < 1 || raw > MAX_INT32) {
+      return err(fieldError("QUANTITY_INVALID", "The quantity must be positive."));
     }
     return ok(unsafeBrand<Quantity>(raw));
   },
@@ -63,7 +64,7 @@ export type Cents = Brand<number, "Cents">;
 export const Cents = {
   parse(raw: unknown): Result<Cents, FieldError> {
     if (typeof raw !== "number" || !Number.isSafeInteger(raw) || raw < 0) {
-      return err(fieldError("UNIT_PRICE_INVALID", "Unit price must be a non-negative integer."));
+      return err(fieldError("PRICE_INVALID", "The price must not be negative."));
     }
     return ok(unsafeBrand<Cents>(raw));
   },
@@ -72,23 +73,26 @@ export const Cents = {
 export type CancelReason = Brand<string, "CancelReason">;
 export const CancelReason = {
   parse(raw: unknown): Result<CancelReason, FieldError> {
-    if (typeof raw !== "string") {
-      return err(fieldError("REASON_REQUIRED", "A cancellation reason is required."));
+    if (typeof raw !== "string" || raw.trim() === "") {
+      return err(fieldError("REASON_REQUIRED", "A reason is required."));
     }
-    const s = raw.trim();
-    if (s.length === 0) {
-      return err(fieldError("REASON_REQUIRED", "A cancellation reason is required."));
+    if (lengthOf(raw) > MAX_REASON_LENGTH) {
+      return err(fieldError("REASON_TOO_LONG", `At most ${MAX_REASON_LENGTH} characters.`));
     }
-    return ok(unsafeBrand<CancelReason>(s));
+    return ok(unsafeBrand<CancelReason>(raw));
   },
 } as const;
 
-export const ORDERS_READ = permission("orders:orders:read");
-export const ORDERS_WRITE = permission("orders:orders:write");
+/** Reads orders. */
+export const ORDERS_READ = permission("orders:order:read");
+/** Places and changes orders. */
+export const ORDERS_MANAGE = permission("orders:order:manage");
 
 export const ORDER_PLACED_EVENT = eventTypeCode("orders:sales:order:placed");
 export const ORDER_LINE_ADDED_EVENT = eventTypeCode("orders:sales:order:line-added");
 export const ORDER_CANCELLED_EVENT = eventTypeCode("orders:sales:order:cancelled");
+
+export const ORDER_STATUSES = ["OPEN", "CANCELLED"] as const;
 
 export interface OrderLine {
   readonly id: LineId;
@@ -98,14 +102,14 @@ export interface OrderLine {
 }
 
 export interface OpenOrder {
-  readonly status: "open";
+  readonly status: "OPEN";
   readonly id: OrderId;
   readonly customer: CustomerName;
   readonly lines: readonly OrderLine[];
 }
 
 export interface CancelledOrder {
-  readonly status: "cancelled";
+  readonly status: "CANCELLED";
   readonly id: OrderId;
   readonly customer: CustomerName;
   readonly lines: readonly OrderLine[];
@@ -113,8 +117,8 @@ export interface CancelledOrder {
 
 export type Order = OpenOrder | CancelledOrder;
 
+/** Why an order refuses a change. */
 export interface DomainRejection {
-  readonly kind: "business-rule" | "not-found";
   readonly code: string;
   readonly message: string;
 }
@@ -124,14 +128,14 @@ export interface PlaceOrderCmd {
 }
 
 export interface AddLineCmd {
-  readonly order: OrderId;
+  readonly orderId: OrderId;
   readonly sku: Sku;
   readonly quantity: Quantity;
   readonly unitPrice: Cents;
 }
 
 export interface CancelOrderCmd {
-  readonly order: OrderId;
+  readonly orderId: OrderId;
   readonly reason: CancelReason;
 }
 
@@ -152,14 +156,17 @@ export interface LineAddedData {
 export interface OrderCancelledData {
   readonly orderId: OrderId;
   readonly reason: CancelReason;
+  readonly lineCount: number;
 }
+
+const NOT_OPEN: DomainRejection = { code: "ORDER_NOT_OPEN", message: "The order is cancelled and cannot change." };
 
 export function placeOrder(
   id: OrderId,
   customer: CustomerName,
 ): { readonly next: OpenOrder; readonly data: OrderPlacedData } {
   return {
-    next: { status: "open", id, customer, lines: [] },
+    next: { status: "OPEN", id, customer, lines: [] },
     data: { orderId: id, customer },
   };
 }
@@ -170,13 +177,9 @@ export function addOrderLine(
   lineId: LineId,
 ): Result<{ readonly next: OpenOrder; readonly data: LineAddedData }, DomainRejection> {
   switch (order.status) {
-    case "cancelled":
-      return err({
-        kind: "business-rule",
-        code: "ORDER_NOT_OPEN",
-        message: "The order is not open.",
-      });
-    case "open": {
+    case "CANCELLED":
+      return err(NOT_OPEN);
+    case "OPEN": {
       const line: OrderLine = {
         id: lineId,
         sku: cmd.sku,
@@ -207,15 +210,11 @@ export function cancelOrder(
   reason: CancelReason,
 ): Result<{ readonly next: CancelledOrder; readonly data: OrderCancelledData }, DomainRejection> {
   switch (order.status) {
-    case "cancelled":
-      return err({
-        kind: "business-rule",
-        code: "ORDER_ALREADY_CANCELLED",
-        message: "The order is already cancelled.",
-      });
-    case "open": {
+    case "CANCELLED":
+      return err(NOT_OPEN);
+    case "OPEN": {
       const next: CancelledOrder = {
-        status: "cancelled",
+        status: "CANCELLED",
         id: order.id,
         customer: order.customer,
         lines: order.lines,
@@ -225,16 +224,9 @@ export function cancelOrder(
         data: {
           orderId: order.id,
           reason,
+          lineCount: order.lines.length,
         },
       });
     }
   }
-}
-
-export function orderTotalCents(order: Order): number {
-  let total = 0;
-  for (const line of order.lines) {
-    total += line.quantity * line.unitPrice;
-  }
-  return total;
 }

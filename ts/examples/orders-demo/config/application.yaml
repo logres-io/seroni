@@ -1,0 +1,17 @@
+# Settings of the orders demo. The environment overrides every key here
+# (DATABASE_INSTANCES_MAIN_URL, DATABASE_INSTANCES_MAIN_PASSWORD, HTTP_PORT, ...).
+#
+# Sign-in has no default: `serve` needs AUTH_ISSUER, AUTH_CLIENT_ID, AUTH_PUBLIC_BASE_URL and
+# AUTH_COOKIE_KEYS (<kid>:<base64url of 32 random bytes>, a secret) from the environment.
+http:
+  host: 127.0.0.1
+  port: 8081
+  metrics:
+    enabled: true
+
+database:
+  instances:
+    main:
+      url: jdbc:postgresql://127.0.0.1:5432/orders
+      pool:
+        max: 10

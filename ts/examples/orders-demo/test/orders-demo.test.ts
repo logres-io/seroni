@@ -1,180 +1,375 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import { assertQueriesValid, checkQueries } from "@seroni/db";
+import { formatStartupError, memoryEnvironment, noopLogger } from "@seroni/core";
+import { assertQueriesValid } from "@seroni/db";
+import { TestClient } from "@seroni/http";
 import { createSqlClient } from "@seroni/runtime";
-import { acquireTestPostgres, createIsolatedDatabase } from "@seroni/testing";
-import { buildOrdersApp, migrateOrdersDemo, orderQueries } from "../src/index.ts";
+import {
+  FakeClock,
+  acquireTestPostgres,
+  createIsolatedDatabase,
+  readConformanceJson,
+  type IsolatedDatabase,
+} from "@seroni/testing";
+import { declareOrdersDemo, orderQueries, type OrdersDemo } from "../src/index.ts";
+import { demoEnvironment, signIn, startProvider, type Provider } from "./harness.ts";
 
-let pgHandle: Awaited<ReturnType<typeof acquireTestPostgres>>;
+// The HTTP behaviour of Go's orders-demo (go/examples/orders-demo/ordersweb/web_test.go), against a
+// real PostgreSQL.
+
+interface OrderBody {
+  readonly id: string;
+  readonly customer: string;
+  readonly status: string;
+  readonly version: number;
+  readonly totalCents: number;
+  readonly lines: readonly { readonly sku: string; readonly totalCents: number }[];
+}
+interface PageBody {
+  readonly items: readonly { readonly id: string; readonly status: string; readonly firstSku?: string; readonly lineCount: number }[];
+  readonly nextCursor?: string;
+}
+interface ErrorBody {
+  readonly error: string;
+  readonly message: string;
+  readonly details?: Readonly<Record<string, string>>;
+}
+
+const clock = FakeClock.atIso("2026-01-05T08:00:00Z");
+let postgres: Awaited<ReturnType<typeof acquireTestPostgres>>;
+let database: IsolatedDatabase;
+let provider: Provider;
+let demo: OrdersDemo;
+let client: TestClient;
+let shutdown: () => Promise<void> = async () => {};
+let clerk: Readonly<Record<string, string>>;
 
 before(async () => {
-  pgHandle = await acquireTestPostgres();
+  postgres = await acquireTestPostgres();
+  database = await createIsolatedDatabase(postgres.baseUrl, createSqlClient);
+  provider = await startProvider();
+  const declared = declareOrdersDemo({
+    clock,
+    logger: noopLogger(),
+    env: memoryEnvironment(demoEnvironment(database, provider.issuer)),
+  });
+  const configured = await declared.app.configure();
+  if (!configured.ok) throw new Error(formatStartupError(configured.error));
+  const { boot, shutdownHooks } = configured.value;
+  shutdown = async () => {
+    for (const hook of [...shutdownHooks].reverse()) await hook.fn();
+  };
+  const built = await declared.build(boot);
+  if (!built.ok) throw new Error(formatStartupError(built.error));
+  demo = built.value;
+  client = new TestClient(demo.http.app);
+  clerk = await signIn(demo.auth.manager, "demo", ["orders-demo:clerk"]);
+});
+after(async () => {
+  await shutdown();
+  await provider?.close();
+  await database?.drop();
+  postgres?.release();
 });
 
-after(() => {
-  pgHandle?.release();
-});
+const json = async <T>(answer: Response): Promise<T> => (await answer.json()) as T;
 
-describe("@seroni/orders-demo end-to-end integration", () => {
-  it("verifies all orderQueries against the migrated PostgreSQL 18 schema via PREPARE", async () => {
-    const iso = await createIsolatedDatabase(pgHandle.baseUrl, createSqlClient);
-    try {
-      const mig = await migrateOrdersDemo(iso.db);
-      assert.equal(mig.ok, true);
+async function place(customer: string, headers = clerk): Promise<OrderBody> {
+  const answer = await client.post("/api/orders", { customer }, headers);
+  assert.equal(answer.status, 201);
+  return json<OrderBody>(answer);
+}
 
-      const checked = await checkQueries(iso.db, orderQueries);
-      assert.equal(
-        checked.ok,
-        true,
-        !checked.ok ? checked.error.map((e) => `${e.queryName}: ${e.message}`).join("; ") : "",
-      );
-      await assertQueriesValid(iso.db, orderQueries);
-    } finally {
-      await iso.drop();
+describe("the orders API", () => {
+  it("has SQL that PostgreSQL prepares against the migrated schema", async () => {
+    await assertQueriesValid(demo.db, orderQueries);
+  });
+
+  it("places an order and adds lines to it", async () => {
+    const placed = await client.post("/api/orders", { customer: " Ada Lovelace " }, clerk);
+    assert.equal(placed.status, 201);
+    const order = await json<OrderBody>(placed);
+    assert.equal(placed.headers.get("location"), `/api/orders/${order.id}`);
+    assert.deepEqual(order, {
+      id: order.id,
+      customer: "Ada Lovelace",
+      status: "OPEN",
+      version: 1,
+      lines: [],
+      totalCents: 0,
+    });
+
+    const added = await client.post(
+      `/api/orders/${order.id}/lines`,
+      { sku: "ENGINE", quantity: 2, unitPriceCents: 60_000 },
+      clerk,
+    );
+    assert.equal(added.status, 200);
+    const changed = await json<OrderBody>(added);
+    assert.deepEqual([changed.version, changed.totalCents, changed.lines[0]?.totalCents], [2, 120_000, 120_000]);
+    assert.deepEqual(await json(await client.get(`/api/orders/${order.id}`, clerk)), changed);
+
+    // lines keep their order, and the largest price is stored as it is
+    const last = await client.post(
+      `/api/orders/${order.id}/lines`,
+      { sku: "A-BOLT", quantity: 10_000, unitPriceCents: 100_000_000 },
+      clerk,
+    );
+    const { lines, totalCents } = await json<OrderBody>(last);
+    assert.deepEqual([lines.map((line) => line.sku), totalCents], [["ENGINE", "A-BOLT"], 1_000_000_120_000]);
+  });
+
+  it("keeps both of two lines added at once", async () => {
+    const { id } = await place("Concurrent");
+    const add = (sku: string): Promise<Response> =>
+      client.post(`/api/orders/${id}/lines`, { sku, quantity: 1, unitPriceCents: 100 }, clerk);
+    const answers = await Promise.all([add("BOLT-10"), add("NUT-10")]);
+    assert.deepEqual(answers.map((a) => a.status), [200, 200]);
+    const order = await json<OrderBody>(await client.get(`/api/orders/${id}`, clerk));
+    assert.deepEqual([order.version, order.lines.length], [3, 2]);
+  });
+
+  it("reports every invalid field at once", async () => {
+    const { id } = await place("Invalid");
+    const answer = await client.post(
+      `/api/orders/${id}/lines`,
+      { sku: "lower case", quantity: 0, unitPriceCents: -5 },
+      clerk,
+    );
+    assert.equal(answer.status, 400);
+    assert.deepEqual((await json<ErrorBody>(answer)).details, {
+      sku: "PATTERN: has an invalid format",
+      quantity: "OUT_OF_RANGE: must be between 1 and 10000",
+      unitPriceCents: "OUT_OF_RANGE: must be between 0 and 100000000",
+    });
+  });
+
+  it("answers 404 for an order that is not there, a malformed id and another client's order", async () => {
+    const { id } = await place("Private");
+    const other = await signIn(demo.auth.manager, "other", ["orders-demo:clerk"]);
+    for (const [path, headers] of [
+      ["/api/orders/ord_00000000000XX", clerk],
+      ["/api/orders/nonsense", clerk],
+      [`/api/orders/${id}`, other],
+    ] as const) {
+      const answer = await client.get(path, headers);
+      assert.equal(answer.status, 404, path);
+      assert.deepEqual(await json(answer), { error: "ORDER_NOT_FOUND", message: "There is no such order." });
     }
   });
 
-  it("runs place-order, add-line, get-order, list-orders, cancel-order, optimistic retry, tenant isolation, and outbox rows over real HTTP + PostgreSQL 18", async () => {
-    const iso = await createIsolatedDatabase(pgHandle.baseUrl, createSqlClient);
-    try {
-      const mig = await migrateOrdersDemo(iso.db);
-      assert.equal(mig.ok, true);
-
-      const appRes = buildOrdersApp({ db: iso.db });
-      assert.equal(appRes.ok, true);
-      if (!appRes.ok) return;
-      const app = appRes.value;
-
-      const srvRes = await app.listen(0, "127.0.0.1");
-      assert.equal(srvRes.ok, true);
-      if (!srvRes.ok) return;
-      const server = srvRes.value;
-
-      try {
-        const acmeHeaders = {
-          "Content-Type": "application/json",
-          "X-Client-Id": "acme",
-          "X-Principal-Id": "usr_alice",
-          "X-Permissions": "orders:orders:read,orders:orders:write",
-        };
-        const betaHeaders = {
-          "Content-Type": "application/json",
-          "X-Client-Id": "beta",
-          "X-Principal-Id": "usr_bob",
-          "X-Permissions": "orders:orders:read,orders:orders:write",
-        };
-
-        // 1. Health endpoint
-        const h = await fetch(`${server.url}/health/ready`);
-        assert.equal(h.status, 200);
-        assert.equal(((await h.json()) as { status: string }).status, "UP");
-
-        // 2. Unauthenticated -> 401
-        const unauth = await fetch(`${server.url}/api/orders`);
-        assert.equal(unauth.status, 401);
-
-        // 3. Validation error on blank customer -> 400 VALIDATION
-        const badPlace = await fetch(`${server.url}/api/orders`, {
-          method: "POST",
-          headers: acmeHeaders,
-          body: JSON.stringify({ customer: "   " }),
-        });
-        assert.equal(badPlace.status, 400);
-        const badBody = (await badPlace.json()) as { error: string; details: Record<string, string> };
-        assert.equal(badBody.error, "VALIDATION");
-        assert.ok(badBody.details["customer"]?.startsWith("CUSTOMER_REQUIRED:"));
-
-        // 4. Place order -> 201
-        const placed = await fetch(`${server.url}/api/orders`, {
-          method: "POST",
-          headers: acmeHeaders,
-          body: JSON.stringify({ customer: "Acme Corp" }),
-        });
-        assert.equal(placed.status, 201);
-        const placedBody = (await placed.json()) as { orderId: string; customer: string };
-        assert.ok(placedBody.orderId.startsWith("ord_"));
-        assert.equal(placedBody.customer, "Acme Corp");
-        const orderId = placedBody.orderId;
-
-        // 5. Add two lines concurrently (exercises optimistic concurrency retry policy!)
-        const [l1, l2] = await Promise.all([
-          fetch(`${server.url}/api/orders/${orderId}/lines`, {
-            method: "POST",
-            headers: acmeHeaders,
-            body: JSON.stringify({ sku: "BOLT-10", quantity: 3, unitPriceCents: 250 }),
-          }),
-          fetch(`${server.url}/api/orders/${orderId}/lines`, {
-            method: "POST",
-            headers: acmeHeaders,
-            body: JSON.stringify({ sku: "NUT-10", quantity: 5, unitPriceCents: 100 }),
-          }),
-        ]);
-        assert.equal(l1.status, 200);
-        assert.equal(l2.status, 200);
-
-        // 6. Get order via Kysely read query -> version 3, both lines, totalCents = 1250
-        const got = await fetch(`${server.url}/api/orders/${orderId}`, { headers: acmeHeaders });
-        assert.equal(got.status, 200);
-        const orderView = (await got.json()) as {
-          orderId: string;
-          version: number;
-          status: string;
-          totalCents: number;
-          lines: { sku: string }[];
-        };
-        assert.equal(orderView.orderId, orderId);
-        assert.equal(orderView.version, 3);
-        assert.equal(orderView.status, "open");
-        assert.equal(orderView.totalCents, 1250);
-        assert.equal(orderView.lines.length, 2);
-
-        // 7. Tenant isolation: beta cannot see acme's order -> 404
-        const cross = await fetch(`${server.url}/api/orders/${orderId}`, { headers: betaHeaders });
-        assert.equal(cross.status, 404);
-
-        // 8. List orders for acme
-        const listed = await fetch(`${server.url}/api/orders`, { headers: acmeHeaders });
-        assert.equal(listed.status, 200);
-        const listBody = (await listed.json()) as { orders: { id: string }[] };
-        assert.equal(listBody.orders.length, 1);
-        assert.equal(listBody.orders[0]?.id, orderId);
-
-        // 9. Cancel order -> 200, then adding a line to cancelled order -> 409 ORDER_NOT_OPEN
-        const cancelled = await fetch(`${server.url}/api/orders/${orderId}/cancel`, {
-          method: "POST",
-          headers: acmeHeaders,
-          body: JSON.stringify({ reason: "customer request" }),
-        });
-        assert.equal(cancelled.status, 200);
-
-        const afterCancel = await fetch(`${server.url}/api/orders/${orderId}/lines`, {
-          method: "POST",
-          headers: acmeHeaders,
-          body: JSON.stringify({ sku: "LATE-1", quantity: 1, unitPriceCents: 50 }),
-        });
-        assert.equal(afterCancel.status, 409);
-        const rejBody = (await afterCancel.json()) as { error: string };
-        assert.equal(rejBody.error, "ORDER_NOT_OPEN");
-
-        // 10. Verify outbox_messages has 4 EVENT rows + 4 AUDIT_LOG rows for acme
-        const outboxRows = await iso.db.query(
-          "SELECT type, client_id, payload FROM outbox_messages ORDER BY created_at, id",
-        );
-        assert.equal(outboxRows.ok, true);
-        if (outboxRows.ok) {
-          const eventRows = outboxRows.value.rows.filter((r) => r["type"] === "EVENT");
-          const auditRows = outboxRows.value.rows.filter((r) => r["type"] === "AUDIT_LOG");
-          assert.equal(eventRows.length, 4);
-          assert.equal(auditRows.length, 4);
-          for (const r of outboxRows.value.rows) {
-            assert.equal(r["client_id"], "acme");
-          }
-        }
-      } finally {
-        await server.close(1000);
-      }
-    } finally {
-      await iso.drop();
+  it("refuses to change a cancelled order", async () => {
+    const { id } = await place("Grace");
+    const cancelled = await client.post(`/api/orders/${id}/cancel`, { reason: "changed my mind" }, clerk);
+    assert.equal(cancelled.status, 200);
+    assert.equal((await json<OrderBody>(cancelled)).status, "CANCELLED");
+    for (const answer of [
+      await client.post(`/api/orders/${id}/lines`, { sku: "X", quantity: 1, unitPriceCents: 1 }, clerk),
+      await client.post(`/api/orders/${id}/cancel`, { reason: "again" }, clerk),
+    ]) {
+      assert.equal(answer.status, 409);
+      assert.deepEqual(await json(answer), {
+        error: "ORDER_NOT_OPEN",
+        message: "The order is cancelled and cannot change.",
+      });
     }
+  });
+
+  it("lists a client's orders by page and by status", async () => {
+    const headers = await signIn(demo.auth.manager, "pages", ["orders-demo:clerk"]);
+    const ids = [(await place("One", headers)).id, (await place("Two", headers)).id, (await place("Three", headers)).id];
+    await client.post(`/api/orders/${ids[0]}/lines`, { sku: "B-1", quantity: 1, unitPriceCents: 5 }, headers);
+    await client.post(`/api/orders/${ids[0]}/lines`, { sku: "A-1", quantity: 2, unitPriceCents: 5 }, headers);
+    await client.post(`/api/orders/${ids[1]}/cancel`, { reason: "no" }, headers);
+    const page = async (query: string): Promise<PageBody> => {
+      const answer = await client.get(`/api/orders${query}`, headers);
+      assert.equal(answer.status, 200);
+      return json<PageBody>(answer);
+    };
+
+    const all = await page("");
+    assert.deepEqual(all.items.map((o) => o.id), ids);
+    assert.equal("nextCursor" in all, false);
+    assert.deepEqual([all.items[0]?.firstSku, all.items[0]?.lineCount], ["A-1", 2]);
+    assert.equal("firstSku" in (all.items[1] ?? {}), false);
+
+    const first = await page("?limit=2");
+    assert.deepEqual([first.items.map((o) => o.id), first.nextCursor], [ids.slice(0, 2), ids[1]]);
+    const last = await page(`?limit=2&after=${first.nextCursor}`);
+    assert.deepEqual([last.items.map((o) => o.id), "nextCursor" in last], [ids.slice(2), false]);
+    assert.deepEqual((await page("?status=OPEN")).items.map((o) => o.id), [ids[0], ids[2]]);
+    assert.deepEqual((await page(`?status=OPEN&after=${ids[0]}`)).items.map((o) => o.id), [ids[2]]);
+
+    const bad = await client.get("/api/orders?status=PENDING&limit=many", headers);
+    assert.equal(bad.status, 400);
+    const { details } = await json<ErrorBody>(bad);
+    assert.match(details?.["status"] ?? "", /must be one of: OPEN, CANCELLED/);
+    assert.match(details?.["limit"] ?? "", /must be an integer/);
+  });
+
+  it("writes the events and audit rows the other languages write", async () => {
+    const headers = await signIn(demo.auth.manager, "outbox", ["orders-demo:clerk"]);
+    const { id } = await place("Ada Lovelace", headers);
+    clock.advanceMs(1); // the rows are read back by their time
+    const added = await client.post(`/api/orders/${id}/lines`, { sku: "PUNCH", quantity: 5, unitPriceCents: 3 }, headers);
+    const lineId = (await json<{ lines: { lineId: string }[] }>(added)).lines[0]?.lineId;
+    clock.advanceMs(1);
+    await client.post(`/api/orders/${id}/cancel`, { reason: "changed my mind" }, headers);
+
+    const read = await demo.db.query(
+      "SELECT * FROM outbox_messages WHERE client_id = 'outbox' ORDER BY created_at, type = 'AUDIT_LOG'",
+    );
+    assert.ok(read.ok);
+    const rows = read.value.rows;
+    const payloadOf = (row: Readonly<Record<string, unknown>>): Record<string, unknown> => {
+      const { payload } = row;
+      return (typeof payload === "string" ? JSON.parse(payload) : payload) as Record<string, unknown>;
+    };
+    const written = rows.map((row) => {
+      const payload = payloadOf(row);
+      return row["type"] === "EVENT" ? [payload["type"], payload["data"]] : [payload["operation"], payload["operationData"]];
+    });
+    // The data is text in the payload, so the order of its keys is part of what is compared.
+    assert.deepEqual(written, [
+      ["orders:sales:order:placed", `{"orderId":"${id}","customer":"Ada Lovelace"}`],
+      ["place-order", `{"customer":"Ada Lovelace"}`],
+      [
+        "orders:sales:order:line-added",
+        `{"orderId":"${id}","lineId":"${lineId}","sku":"PUNCH","quantity":5,"unitPriceCents":3,"lineCount":1}`,
+      ],
+      ["add-line", `{"orderId":"${id}","sku":"PUNCH","quantity":5}`],
+      ["orders:sales:order:cancelled", `{"orderId":"${id}","reason":"changed my mind","lineCount":1}`],
+      ["cancel-order", `{"orderId":"${id}","reason":"changed my mind"}`],
+    ]);
+
+    // The vector's first case is a placed order with its audit row: the same columns, and payloads
+    // with the same members. The demo's context has no causation, execution or application.
+    const vector = readConformanceJson<{
+      cases: readonly { rows: readonly Readonly<Record<string, unknown>>[] }[];
+    }>("outbox/outbox.json").cases[0]?.rows;
+    assert.ok(vector);
+    const absent = new Set(["causationId", "applicationCode"]);
+    for (const [i, want] of vector.entries()) {
+      const got = rows[i] ?? {};
+      const columns = Object.keys(want).filter((c) => c !== "payloadText");
+      assert.deepEqual(Object.keys(got).sort(), columns.sort());
+      for (const same of ["type", "status", "retry_count", "headers", "error_message"]) {
+        assert.equal(got[same], want[same], same);
+      }
+      const members = Object.keys(payloadOf(want)).filter((name) => !absent.has(name));
+      assert.deepEqual(Object.keys(payloadOf(got)).sort(), members.sort());
+    }
+    const event = payloadOf(rows[0] ?? {});
+    assert.deepEqual(
+      [rows[0]?.["message_group"], event["messageGroup"], event["source"], event["subject"], event["clientCode"]],
+      [`sales:order:${id}`, `sales:order:${id}`, "orders:sales", `sales.order.${id}`, "outbox"],
+    );
+    assert.equal(rows[1]?.["message_group"], null);
+    const audit = payloadOf(rows[1] ?? {});
+    assert.deepEqual(
+      [audit["entityType"], audit["entityId"], audit["principalId"], audit["source"], audit["performedAt"]],
+      ["Order", id, "prn_ada", "orders:sales", "2026-01-05T08:00:00Z"],
+    );
+  });
+
+  it("records its migration as conformance/migrations/orders.json has it", async () => {
+    const vector = readConformanceJson<{ module: string; rows: readonly unknown[] }>("migrations/orders.json");
+    const history = await demo.db.query(
+      `SELECT version::int AS version, description, checksum FROM fw_schema_history
+       WHERE module = '${vector.module}' ORDER BY version`,
+    );
+    assert.ok(history.ok);
+    assert.deepEqual(history.value.rows.map((row) => ({ ...row })), vector.rows);
+  });
+});
+
+describe("sessions and roles", () => {
+  it("answers 401 without a session and for a wrong token", async () => {
+    const without = await client.get("/api/orders");
+    assert.equal(without.status, 401);
+    assert.equal((await json<ErrorBody>(without)).error, "UNAUTHENTICATED");
+    assert.equal((await client.get("/api/orders", { Authorization: "Bearer nope" })).status, 401);
+    // the header the demo once trusted opens nothing
+    assert.equal((await client.get("/api/orders", { "X-Client-Id": "demo" })).status, 401);
+  });
+
+  it("takes an access token of the platform, for what its scopes allow", async () => {
+    const token = provider.accessToken(clock.now(), {
+      sub: "prn_agent",
+      tier: "CLIENT",
+      clients: ["clt_demo:demo"],
+      scope: "orders:order:read",
+    });
+    const headers = { Authorization: `Bearer ${token}` };
+    assert.equal((await client.get("/api/orders", headers)).status, 200);
+    assert.equal((await client.post("/api/orders", { customer: "X" }, headers)).status, 403);
+  });
+
+  it("lets a viewer read but not write, and a person without a role do neither", async () => {
+    const viewer = await signIn(demo.auth.manager, "demo", ["orders-demo:viewer"]);
+    assert.equal((await client.get("/api/orders", viewer)).status, 200);
+    const refused = await client.post("/api/orders", { customer: "X" }, viewer);
+    assert.equal(refused.status, 403);
+    assert.equal((await json<ErrorBody>(refused)).error, "FORBIDDEN");
+    const none = await signIn(demo.auth.manager, "demo", []);
+    assert.equal((await client.get("/api/orders", none)).status, 403);
+  });
+
+  it("refuses a write with the cookie that is not from its own pages", async () => {
+    const cookie = { Cookie: clerk["Cookie"] ?? "" };
+    for (const sent of [cookie, { ...cookie, "Sec-Fetch-Site": "cross-site" }]) {
+      const answer = await client.post("/api/orders", { customer: "X" }, sent);
+      assert.equal(answer.status, 403);
+      assert.equal((await json<ErrorBody>(answer)).error, "CROSS_ORIGIN_REQUEST");
+    }
+  });
+
+  it("describes the session, or where to sign in", async () => {
+    const anonymous = await client.get("/auth/session");
+    assert.equal(anonymous.headers.get("cache-control"), "no-store");
+    assert.deepEqual(await json(anonymous), { authenticated: false, loginUrl: "/auth/login" });
+    const answer = await client.get("/auth/session", clerk);
+    assert.deepEqual(await json(answer), {
+      authenticated: true,
+      principal: { id: "prn_ada", kind: "USER", name: "Ada Lovelace", email: "ada@example.com" },
+      tier: "CLIENT",
+      client: "demo",
+      clients: ["clt_demo:demo"],
+      applications: ["*"],
+      roles: ["orders-demo:clerk"],
+      permissions: ["orders:order:manage", "orders:order:read"],
+      authTime: "2026-01-05T08:00:00Z",
+      expiresAt: "2026-01-05T16:00:00Z",
+      idleExpiresAt: "2026-01-05T08:30:00Z",
+      csrf: { mode: "fetch-metadata", jsonBodies: true },
+    });
+  });
+
+  it("signs out only a request of its own pages", async () => {
+    const headers = await signIn(demo.auth.manager, "demo", ["orders-demo:viewer"]);
+    const cookie = { Cookie: headers["Cookie"] ?? "" };
+    for (const sent of [cookie, { ...cookie, "Sec-Fetch-Site": "cross-site" }, { ...cookie, Origin: "http://evil.example" }]) {
+      const forged = await client.post("/auth/logout", undefined, sent);
+      assert.equal(forged.status, 403);
+      assert.equal((await json<ErrorBody>(forged)).error, "CROSS_ORIGIN_REQUEST");
+    }
+    assert.equal((await client.get("/api/orders", headers)).status, 200);
+
+    const out = await client.post("/auth/logout", undefined, { ...cookie, Origin: "http://localhost:8081" });
+    assert.equal(out.status, 200);
+    const body = await json<{ loggedOut: boolean; endSessionUrl: string }>(out);
+    assert.equal(body.loggedOut, true);
+    assert.equal(new URL(body.endSessionUrl).pathname, "/oauth/logout");
+    assert.match(out.headers.get("set-cookie") ?? "", /^fw_session=; .*Max-Age=0/);
+    assert.equal((await client.get("/api/orders", headers)).status, 401);
+
+    const nobody = await client.post("/auth/logout");
+    assert.deepEqual([nobody.status, nobody.headers.get("set-cookie")], [200, null]);
+  });
+
+  it("starts the sign-in at the platform", async () => {
+    const answer = await client.get("/auth/login");
+    assert.equal(answer.status, 302);
+    assert.equal(answer.headers.get("location")?.startsWith(`${provider.issuer}/oauth/authorize?`), true);
   });
 });

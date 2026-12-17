@@ -1,148 +1,115 @@
+import { fileURLToPath } from "node:url";
 import {
-  ClientId,
-  HealthRegistry,
-  Ids,
-  MemoryMetrics,
-  PrincipalId,
-  createContext,
-  err,
-  noopLogger,
+  AuthModule,
+  authSecurity,
+  byRole,
+  scopesMapper,
+  sessionOperations,
+  unionMappers,
+  type AuthBuilt,
+} from "@seroni/auth";
+import {
+  App,
   ok,
-  permission,
-  serviceError,
-  systemClock,
-  type Clock,
-  type Logger,
-  type Metrics,
+  type AppDeclareOptions,
+  type Boot,
+  type Declaring,
   type Result,
   type StartupError,
 } from "@seroni/core";
-import { runMigrations, type Db } from "@seroni/db";
-import {
-  compileApp,
-  healthRoutes,
-  metricsRoutes,
-  scope,
-  type CompiledHttpApp,
-  type ContextResolver,
-  type ListeningServer,
-} from "@seroni/http";
-import { createServerAdapter } from "@seroni/runtime";
-import { Events, OUTBOX_MIGRATION_SET, UseCaseRunner } from "@seroni/usecase";
-import { orderRoutes } from "./api/routes.ts";
+import { DatabaseModule, type Db } from "@seroni/db";
+import { HttpModule, type HttpServing } from "@seroni/http";
+import { OpenApiModule, serveOperations, type DocumentSpec } from "@seroni/openapi";
+import { createServerAdapter, createSqlClient } from "@seroni/runtime";
+import { Events, OutboxModule, UseCaseRunner } from "@seroni/usecase";
+import { bindOrderOperations, orderOperations } from "./api/routes.ts";
 import { addLineUseCase, cancelOrderUseCase, placeOrderUseCase } from "./app/usecases.ts";
+import { ORDERS_MANAGE, ORDERS_READ } from "./domain/orders.ts";
 import { ORDERS_MIGRATION_SET } from "./migrations.ts";
 
+/** The demo's OpenAPI document: conformance/openapi/orders-demo.json, byte for byte. */
+export const ordersDocument: DocumentSpec = {
+  info: { title: "orders-demo", version: "1" },
+  operations: [...orderOperations, ...sessionOperations],
+  security: authSecurity,
+};
+
+/** What each platform role of the demo grants. */
+const roles = {
+  "orders-demo:clerk": [ORDERS_READ, ORDERS_MANAGE],
+  "orders-demo:viewer": [ORDERS_READ],
+};
+
+export interface OrdersDemo {
+  readonly db: Db;
+  readonly auth: AuthBuilt;
+  readonly http: HttpServing;
+}
+
+export interface DeclaredOrdersDemo {
+  readonly app: Declaring;
+  build(boot: Boot): Promise<Result<OrdersDemo, StartupError>>;
+}
+
 /**
- * Simple header-based test/demo ContextResolver reading `X-Client-Id`, `X-Principal-Id`,
- * and comma-separated `X-Permissions`.
+ * The service in one linear function: the modules are declared, then built from the configuration.
+ * The options are for tests: an environment, a clock and a logger of their own.
  */
-export function headerContextResolver(): ContextResolver {
+export function declareOrdersDemo(
+  options: Pick<AppDeclareOptions, "env" | "clock" | "logger"> = {},
+): DeclaredOrdersDemo {
+  const app = App.declare({
+    name: "orders-demo",
+    configDir: fileURLToPath(new URL("../config", import.meta.url)),
+    ...options,
+  });
+  const database = app.module(DatabaseModule);
+  app.module(OutboxModule);
+  app.module({
+    id: ORDERS_MIGRATION_SET.module,
+    declare: (d) => d.migrations(ORDERS_MIGRATION_SET.migrations),
+  });
+  const http = app.module(HttpModule);
+  const auth = app.module(AuthModule);
+  // `openapi` and `routes` run before configuration is read
+  app.module(OpenApiModule).document(ordersDocument);
+
   return {
-    async resolve(req, correlationId) {
-      const rawClient = req.headers.get("X-Client-Id");
-      if (!rawClient) {
-        return err(serviceError(401, "UNAUTHENTICATED", "missing X-Client-Id header"));
-      }
-      const clientRes = ClientId.parse(rawClient);
-      if (!clientRes.ok) {
-        return err(serviceError(401, "UNAUTHENTICATED", "invalid X-Client-Id header"));
-      }
-      const rawPrincipal = req.headers.get("X-Principal-Id") ?? "usr_demo";
-      const rawPerms = req.headers.get("X-Permissions") ?? "orders:orders:read,orders:orders:write";
-      const perms = rawPerms
-        .split(",")
-        .map((p) => p.trim())
-        .filter((p) => p.length > 0)
-        .map((p) => permission(p));
-      return ok(
-        createContext({
-          client: clientRes.value,
-          correlation: correlationId,
-          principal: {
-            id: PrincipalId.of(rawPrincipal),
-            kind: "user",
-            permissions: perms,
-          },
+    app,
+    async build(boot) {
+      const databases = await database.build(boot, createSqlClient);
+      if (!databases.ok) return databases;
+      const db = databases.value.defaultDb();
+      const { ids, clock, metrics, logger } = boot;
+
+      const signIn = auth.build(boot, {
+        sessions: { database: db },
+        // an access token brings its scopes, a person what the roles grant here
+        permissionMapper: unionMappers(scopesMapper, byRole(roles)),
+      });
+      if (!signIn.ok) return signIn;
+
+      const events = new Events(ids, clock);
+      const routes = serveOperations(
+        orderOperations,
+        bindOrderOperations({
+          db,
+          runner: new UseCaseRunner({ db, clock, ids, metrics, logger }),
+          placeOrder: placeOrderUseCase({ ids, events }),
+          addLine: addLineUseCase({ ids, events }),
+          cancelOrder: cancelOrderUseCase({ ids, events }),
+          logger,
         }),
       );
+      if (!routes.ok) return routes;
+
+      const serving = http.build(boot, {
+        adapter: createServerAdapter(),
+        routes: [...routes.value, ...signIn.value.routes],
+        resolver: signIn.value.resolver,
+        globalMiddleware: signIn.value.globalMiddleware,
+      });
+      return serving.ok ? ok({ db, auth: signIn.value, http: serving.value }) : serving;
     },
   };
-}
-
-export interface BuildOrdersAppOptions {
-  readonly db: Db;
-  readonly resolver?: ContextResolver;
-  readonly clock?: Clock;
-  readonly ids?: Ids;
-  readonly metrics?: Metrics;
-  readonly logger?: Logger;
-}
-
-export interface OrdersDemoApp {
-  readonly httpApp: CompiledHttpApp;
-  readonly health: HealthRegistry;
-  readonly metrics: Metrics;
-  readonly runner: UseCaseRunner;
-  listen(port?: number, host?: string): Promise<Result<ListeningServer, StartupError>>;
-}
-
-export async function migrateOrdersDemo(db: Db): Promise<Result<void, StartupError>> {
-  const res = await runMigrations(db, [OUTBOX_MIGRATION_SET, ORDERS_MIGRATION_SET]);
-  if (!res.ok) return res;
-  return ok(undefined);
-}
-
-export function buildOrdersApp(opts: BuildOrdersAppOptions): Result<OrdersDemoApp, StartupError> {
-  const clock = opts.clock ?? systemClock();
-  const ids = opts.ids ?? new Ids(clock);
-  const metrics = opts.metrics ?? new MemoryMetrics();
-  const logger = opts.logger ?? noopLogger();
-  const health = new HealthRegistry();
-  health.add("database:main", "critical", async () => {
-    const p = await opts.db._client.ping();
-    return p.ok ? { status: "up" } : { status: "down", reason: p.error.kind };
-  });
-
-  const events = new Events(ids, clock);
-  const runner = new UseCaseRunner({ db: opts.db, clock, ids, metrics, logger });
-  const deps = {
-    db: opts.db,
-    runner,
-    placeOrder: placeOrderUseCase({ ids, events }),
-    addLine: addLineUseCase({ ids, events }),
-    cancelOrder: cancelOrderUseCase({ ids, events }),
-  };
-
-  let compiledApp: CompiledHttpApp | undefined;
-  const routes = [
-    ...healthRoutes({
-      health,
-      isDraining: () => compiledApp?.isDraining() ?? false,
-    }),
-    ...metricsRoutes({ metrics }),
-    ...scope({ prefix: "/api", auth: { context: true } }, orderRoutes(deps)),
-  ];
-
-  const appRes = compileApp({
-    routes,
-    resolver: opts.resolver ?? headerContextResolver(),
-    clock,
-    ids,
-    metrics,
-    logger,
-  });
-  if (!appRes.ok) return appRes;
-  compiledApp = appRes.value;
-
-  return ok({
-    httpApp: compiledApp,
-    health,
-    metrics,
-    runner,
-    async listen(port = 0, host = "127.0.0.1") {
-      const adapter = createServerAdapter();
-      return adapter.listen(compiledApp!.handler, { host, port });
-    },
-  });
 }

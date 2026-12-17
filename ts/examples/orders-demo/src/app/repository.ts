@@ -14,6 +14,7 @@ import {
   Cents,
   CustomerName,
   LineId,
+  ORDER_STATUSES,
   OrderId,
   Quantity,
   Sku,
@@ -21,25 +22,21 @@ import {
   type OrderLine,
 } from "../domain/orders.ts";
 
-/**
- * Compile-time Kysely schema for dynamic queries and variable-length batch inserts
- * against the `orders` and `order_lines` tables.
- */
-export interface OrdersDatabase {
-  orders: {
-    id: string;
-    client_id: string;
-    version: string | number;
-    customer: string;
-    status: string;
+/** The columns the list query builds on, for Kysely; the other statements are checked SQL. */
+interface OrdersDatabase {
+  readonly orders: {
+    readonly id: string;
+    readonly client_id: string;
+    readonly version: string;
+    readonly customer: string;
+    readonly status: string;
   };
-  order_lines: {
-    order_id: string;
-    position: number;
-    line_id: string;
-    sku: string;
-    quantity: number;
-    unit_price_cents: string | number;
+  readonly order_lines: {
+    readonly order_id: string;
+    readonly position: number;
+    readonly sku: string;
+    readonly quantity: number;
+    readonly unit_price_cents: number;
   };
 }
 
@@ -48,14 +45,25 @@ interface OrderHeadRow {
   readonly client: ClientId;
   readonly version: number;
   readonly customer: CustomerName;
-  readonly status: "open" | "cancelled";
+  readonly status: Order["status"];
 }
 
 export interface OrderSummaryRow {
-  readonly id: string;
+  readonly id: OrderId;
   readonly version: number;
   readonly customer: string;
-  readonly status: string;
+  readonly status: Order["status"];
+  readonly lineCount: number;
+  readonly totalCents: number;
+  /** Absent for an order without lines. */
+  readonly firstSku?: string;
+}
+
+/** A page of the list: the orders after an id, at most `limit` of them. */
+export interface OrderFilter {
+  readonly status?: Order["status"];
+  readonly after?: string;
+  readonly limit: number;
 }
 
 function parseHeadRow(row: SqlRow): Result<OrderHeadRow, DbError> {
@@ -69,16 +77,36 @@ function parseHeadRow(row: SqlRow): Result<OrderHeadRow, DbError> {
   if (!Number.isInteger(version) || version < 1) {
     return err({ kind: "other", message: `corrupt orders.version: ${String(row["version"])}` });
   }
-  const status = row["status"];
-  if (status !== "open" && status !== "cancelled") {
-    return err({ kind: "other", message: `corrupt orders.status: ${String(status)}` });
-  }
+  const status = parseStatus(row["status"]);
+  if (!status.ok) return status;
   return ok({
     id: id.value,
     client: client.value,
     version,
     customer: customer.value,
-    status,
+    status: status.value,
+  });
+}
+
+function parseStatus(raw: unknown): Result<Order["status"], DbError> {
+  const status = ORDER_STATUSES.find((s) => s === raw);
+  return status === undefined ? err({ kind: "other", message: "corrupt orders.status" }) : ok(status);
+}
+
+function parseSummaryRow(row: SqlRow): Result<OrderSummaryRow, DbError> {
+  const id = OrderId.parse(String(row["id"] ?? ""));
+  if (!id.ok) return err({ kind: "other", message: `corrupt orders.id: ${id.error.message}` });
+  const status = parseStatus(row["status"]);
+  if (!status.ok) return status;
+  const firstSku = row["first_sku"];
+  return ok({
+    id: id.value,
+    version: Number(row["version"]),
+    customer: String(row["customer"] ?? ""),
+    status: status.value,
+    lineCount: Number(row["line_count"]),
+    totalCents: Number(row["total_cents"]),
+    ...(typeof firstSku === "string" ? { firstSku } : {}),
   });
 }
 
@@ -100,16 +128,16 @@ function parseLineRow(row: SqlRow): Result<OrderLine, DbError> {
 }
 
 function toLoadedOrder(head: OrderHeadRow, lines: readonly OrderLine[]): Loaded<Order> {
-  if (head.status === "open") {
+  if (head.status === "OPEN") {
     return loaded(head.client, head.version, {
-      status: "open",
+      status: "OPEN",
       id: head.id,
       customer: head.customer,
       lines,
     });
   }
   return loaded(head.client, head.version, {
-    status: "cancelled",
+    status: "CANCELLED",
     id: head.id,
     customer: head.customer,
     lines,
@@ -160,6 +188,19 @@ export const orderQueries = defineQueries({
     SET version = :nextVersion, customer = :customer, status = :status
     WHERE id = :id AND client_id = :clientId AND version = :expectedVersion
   `),
+  // an array parameter is written out as one placeholder for each value, hence ARRAY[...]
+  insertOrderLines: sqlQuery.exec<{
+    readonly orderId: OrderId;
+    readonly lineIds: readonly LineId[];
+    readonly skus: readonly Sku[];
+    readonly quantities: readonly Quantity[];
+    readonly unitPrices: readonly Cents[];
+  }>(`
+    INSERT INTO order_lines (order_id, position, line_id, sku, quantity, unit_price_cents)
+    SELECT :orderId, l.position - 1, l.line_id, l.sku, l.quantity, l.unit_price_cents
+    FROM unnest(ARRAY[:lineIds]::text[], ARRAY[:skus]::text[], ARRAY[:quantities]::integer[], ARRAY[:unitPrices]::bigint[])
+      WITH ORDINALITY AS l (line_id, sku, quantity, unit_price_cents, position)
+  `),
   deleteOrderLines: sqlQuery.exec<{ readonly orderId: OrderId }>(`
     DELETE FROM order_lines
     WHERE order_id = :orderId
@@ -172,53 +213,22 @@ export const orderQueries = defineQueries({
     DELETE FROM orders
     WHERE id = :id AND client_id = :clientId AND version = :expectedVersion
   `),
-  listOrdersForClient: sqlQuery.many<{ readonly clientId: ClientId }, OrderSummaryRow>(
-    `
-      SELECT id, version, customer, status
-      FROM orders
-      WHERE client_id = :clientId
-      ORDER BY id ASC
-    `,
-    (row): OrderSummaryRow => ({
-      id: String(row["id"] ?? ""),
-      version: Number(row["version"]),
-      customer: String(row["customer"] ?? ""),
-      status: String(row["status"] ?? ""),
-    }),
-  ),
 });
 
-async function insertOrderLinesBatch(
-  tx: Tx,
-  orderId: OrderId,
-  lines: readonly OrderLine[],
-): Promise<Result<void, DbError>> {
+async function insertLines(tx: Tx, orderId: OrderId, lines: readonly OrderLine[]): Promise<Result<void, DbError>> {
   if (lines.length === 0) return ok(undefined);
-  // Variable-length multi-row batch insert stays on Kysely's dynamic query builder.
-  const kdb = createKysely<OrdersDatabase>(tx);
-  const res = await execKysely(() =>
-    kdb
-      .insertInto("order_lines")
-      .values(
-        lines.map((l, idx) => ({
-          order_id: orderId,
-          position: idx,
-          line_id: l.id,
-          sku: l.sku,
-          quantity: l.quantity,
-          unit_price_cents: l.unitPrice,
-        })),
-      )
-      .execute(),
-  );
-  if (!res.ok) return res;
-  return ok(undefined);
+  return orderQueries.insertOrderLines(tx, {
+    orderId,
+    lineIds: lines.map((line) => line.id),
+    skus: lines.map((line) => line.sku),
+    quantities: lines.map((line) => line.quantity),
+    unitPrices: lines.map((line) => line.unitPrice),
+  });
 }
 
 /**
  * Typed SQL repository for `Order`, enforcing tenant scoping (`client_id`)
- * and optimistic concurrency (`version`) on every mutation.
- * Static queries use `defineQueries` (`orderQueries`); dynamic batch inserts use Kysely.
+ * and optimistic concurrency (`version`) on every mutation, all of it checked SQL (`orderQueries`).
  */
 export const orderRepository: Repository<Order, OrderId> = {
   entityType: "Order",
@@ -244,7 +254,7 @@ export const orderRepository: Repository<Order, OrderId> = {
     });
     if (!headRes.ok) return headRes;
 
-    return insertOrderLinesBatch(tx, order.id, order.lines);
+    return insertLines(tx, order.id, order.lines);
   },
 
   async update(
@@ -267,7 +277,7 @@ export const orderRepository: Repository<Order, OrderId> = {
     const delLines = await orderQueries.deleteOrderLines(tx, { orderId: order.id });
     if (!delLines.ok) return delLines;
 
-    const insLines = await insertOrderLinesBatch(tx, order.id, order.lines);
+    const insLines = await insertLines(tx, order.id, order.lines);
     if (!insLines.ok) return insLines;
 
     return ok(1);
@@ -288,11 +298,37 @@ export const orderRepository: Repository<Order, OrderId> = {
 };
 
 /**
- * Typed SQL read query listing orders for a tenant.
+ * One page of a client's orders, in the order they were placed. The filters are optional, so Kysely
+ * builds the statement; no check reads it, so the tests run every combination of the filters.
  */
-export async function listOrdersForClient(
+export async function listOrders(
   db: Db,
   client: ClientId,
+  filter: OrderFilter,
 ): Promise<Result<readonly OrderSummaryRow[], DbError>> {
-  return orderQueries.listOrdersForClient(db, { clientId: client });
+  let query = createKysely<OrdersDatabase>(db)
+    .selectFrom("orders as o")
+    .leftJoin("order_lines as l", "l.order_id", "o.id")
+    .select(["o.id", "o.customer", "o.status", "o.version"])
+    .select(({ eb, fn }) => [
+      fn.count("l.position").as("line_count"),
+      fn.coalesce(fn.sum(eb("l.quantity", "*", eb.ref("l.unit_price_cents"))), eb.lit(0)).as("total_cents"),
+      fn.min("l.sku").as("first_sku"),
+    ])
+    .where("o.client_id", "=", client)
+    .groupBy("o.id")
+    .orderBy("o.id")
+    .limit(filter.limit);
+  if (filter.status !== undefined) query = query.where("o.status", "=", filter.status);
+  if (filter.after !== undefined) query = query.where("o.id", ">", filter.after);
+
+  const rows = await execKysely(() => query.execute());
+  if (!rows.ok) return rows;
+  const page: OrderSummaryRow[] = [];
+  for (const row of rows.value) {
+    const summary = parseSummaryRow(row);
+    if (!summary.ok) return summary;
+    page.push(summary.value);
+  }
+  return ok(page);
 }
