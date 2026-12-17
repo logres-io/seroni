@@ -1,0 +1,27 @@
+{
+  "name": "@seroni/longrun",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "@seroni/core": "workspace:*",
+    "@seroni/db": "workspace:*",
+    "@seroni/http": "workspace:*",
+    "@seroni/logres": "workspace:*",
+    "@seroni/objectstore": "workspace:*",
+    "@seroni/partitions": "workspace:*",
+    "@seroni/trace": "workspace:*",
+    "@seroni/usecase": "workspace:*"
+  },
+  "devDependencies": {
+    "@seroni/locks": "workspace:*",
+    "@seroni/runtime": "workspace:*",
+    "@seroni/testing": "workspace:*"
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "name": "@seroni/process",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./testkit": {
+      "types": "./dist/testkit.d.ts",
+      "default": "./dist/testkit.js"
+    }
+  },
+  "dependencies": {
+    "@seroni/core": "workspace:*",
+    "@seroni/http": "workspace:*",
+    "@seroni/logres": "workspace:*"
+  },
+  "devDependencies": {
+    "@seroni/httpclient": "workspace:*",
+    "@seroni/testing": "workspace:*"
+  }
+}
