@@ -23,7 +23,7 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	ordersweb.ConfigDir = filepath.Join("..", "..", "..", "..", "examples", "orders-demo", "config")
+	ordersweb.ConfigDir = filepath.Join("..", "..", "..", "..", "java", "examples", "orders-demo", "config")
 	fwtest.Main(m)
 }
 

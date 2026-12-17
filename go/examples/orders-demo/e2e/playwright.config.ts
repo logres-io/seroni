@@ -30,7 +30,7 @@ export default {
   outputDir: join(here, "test-results"),
   webServer: {
     // exec: the shell is replaced, so the signal Playwright sends reaches the launcher itself.
-    command: `cd ${join(repo, "go/examples/orders-demo")} && exec ${binary} e2e ${String(port)} ${String(control)} --dist ${join(repo, "examples/orders-demo/web/dist")}`,
+    command: `cd ${join(repo, "go/examples/orders-demo")} && exec ${binary} e2e ${String(port)} ${String(control)} --dist ${join(repo, "java/examples/orders-demo/web/dist")}`,
     url: `http://127.0.0.1:${String(control)}/control/ready`,
     reuseExistingServer: false,
     timeout: 300_000,

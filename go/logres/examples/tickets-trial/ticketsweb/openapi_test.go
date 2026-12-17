@@ -23,11 +23,11 @@ func TestTheCommittedDocumentIsCurrentAndIsTheJavaServicesDocument(t *testing.T)
 	if !bytes.Equal(doc, web.OpenAPI()) {
 		t.Fatal("web/openapi.json is stale: run `go run ./examples/tickets-trial openapi --out examples/tickets-trial/web/openapi.json` from go/logres")
 	}
-	java, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "..", "examples", "tickets-trial", "web", "openapi.json"))
+	java, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "..", "java", "examples", "tickets-trial", "web", "openapi.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(doc, java) {
-		t.Fatal("the document differs from examples/tickets-trial/web/openapi.json, the Java service's")
+		t.Fatal("the document differs from java/examples/tickets-trial/web/openapi.json, the Java service's")
 	}
 }
