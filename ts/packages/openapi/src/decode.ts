@@ -1,103 +1,28 @@
-import type { SchemaBase, SchemaIssue } from "@seroni/schema";
+import {
+  checkLength,
+  checkRange,
+  checkSize,
+  decodeObject,
+  decodeValue,
+  integerText,
+  isPlainObject,
+  joinPath,
+  type DecodeContext,
+  type DecodeIssue,
+  type Decoded,
+  type SchemaBase,
+  type SchemaIssue,
+} from "@seroni/schema";
 import type { AnyRec, Known } from "./kinds.ts";
 
+export type { Decoded };
 /** One thing wrong with a value: the field path (`name`, `a.b`, `tags[2]`), a code and a message that never holds the value. */
-export interface Issue {
-  readonly path: string;
-  readonly code: string;
-  readonly message: string;
-}
+export type Issue = DecodeIssue;
 
-export interface Decoded {
-  /** The value with absent and null optional properties left out; meaningful only when there are no issues. */
-  readonly value: unknown;
-  /** A decode failure (type, unknown property): the one error of the request. */
-  readonly stop?: Issue;
-  /** Every rule that failed; empty when `stop` is set or the value is valid. */
-  readonly violations: readonly Issue[];
-}
-
-interface State {
-  readonly violations: Issue[];
-  stop?: Issue;
-}
+export { joinPath };
 
 const INT32_MIN = -2147483648;
 const INT32_MAX = 2147483647;
-
-function wrong(path: string, st: State, message = "wrong type or format"): undefined {
-  st.stop ??= { path, code: "INVALID_JSON", message };
-  return undefined;
-}
-
-function violate(st: State, path: string, code: string, message: string): void {
-  st.violations.push({ path, code, message });
-}
-
-export function joinPath(base: string, key: string): string {
-  return base === "" ? key : `${base}.${key}`;
-}
-
-function indexPath(base: string, index: number): string {
-  return `${base}[${index}]`;
-}
-
-/** Java's `Double.toString` for a whole number prints `1.0`; the messages of a double range follow. */
-function doubleText(n: number): string {
-  return Number.isInteger(n) && Math.abs(n) < 1e7 ? `${n}.0` : String(n);
-}
-
-function between(min: number | undefined, max: number | undefined, text: (n: number) => string): string {
-  if (min !== undefined && max !== undefined) return `must be between ${text(min)} and ${text(max)}`;
-  if (min !== undefined) return `must be at least ${text(min)}`;
-  return `must be at most ${text(max as number)}`;
-}
-
-function rangeCheck(
-  value: number,
-  min: number | undefined,
-  max: number | undefined,
-  path: string,
-  st: State,
-  text: (n: number) => string,
-): void {
-  if ((min !== undefined && value < min) || (max !== undefined && value > max)) {
-    violate(st, path, "OUT_OF_RANGE", between(min, max, text));
-  }
-}
-
-function sizeCheck(
-  length: number,
-  min: number | undefined,
-  max: number | undefined,
-  path: string,
-  st: State,
-): void {
-  if ((min !== undefined && length < min) || (max !== undefined && length > max)) {
-    const message =
-      min !== undefined && max !== undefined
-        ? `must have between ${min} and ${max} items`
-        : min !== undefined
-          ? `must have at least ${min} items`
-          : `must have at most ${max} items`;
-    violate(st, path, "SIZE", message);
-  }
-}
-
-function lengthChecks(
-  value: string,
-  min: number | undefined,
-  max: number | undefined,
-  path: string,
-  st: State,
-): void {
-  if (min !== undefined && value.length < min) {
-    violate(st, path, "TOO_SHORT", `must be at least ${min} characters`);
-  }
-  if (max !== undefined && value.length > max) {
-    violate(st, path, "TOO_LONG", `must be at most ${max} characters`);
-  }
-}
 
 function validDate(y: number, m: number, d: number): boolean {
   if (m < 1 || m > 12 || d < 1) return false;
@@ -111,7 +36,6 @@ const DATE_TIME =
 const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const DURATION = /^[+-]?P(?=[\dT])(?:\d+D)?(?:T(?=\d)(?:\d+H)?(?:\d+M)?(?:\d+(?:\.\d{1,9})?S)?)?$/i;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const DECIMAL = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
 const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 
 function validFormat(format: string, value: string): boolean {
@@ -135,212 +59,177 @@ function validFormat(format: string, value: string): boolean {
       return DURATION.test(value);
     case "uuid":
       return UUID.test(value);
-    case "decimal":
-      return DECIMAL.test(value);
     default:
       return BASE64.test(value);
   }
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+/** What Go reads for an absent or null member of each format: the zero value of its Go type, as Go writes it. */
+const FORMAT_ZERO: Readonly<Record<string, string>> = {
+  "date-time": "0001-01-01T00:00:00Z",
+  decimal: "0",
+  bytes: "",
+  date: "",
+  duration: "",
+  uuid: "",
+};
+
+/** Go's decimal.Parse: an optional minus, digits, and a fraction only with digits after the point. */
+const PLAIN_DECIMAL = /^-?\d+(?:\.\d+)?$/;
+
+const INT64_MIN = -(2n ** 63n);
+const INT64_MAX = 2n ** 63n - 1n;
+
+/** A 64-bit integer from JSON text (exactly, beyond a double's range) or from a value in memory; undefined when it is not one. */
+function toInt64(cx: DecodeContext, value: unknown, path: string): bigint | undefined {
+  let n: bigint;
+  if (typeof value === "bigint") n = value;
+  else if (typeof value === "number") {
+    const text = cx.numberText(path);
+    if (text !== undefined) {
+      if (/[.eE]/.test(text)) return undefined;
+      n = BigInt(text);
+    } else if (Number.isSafeInteger(value)) n = BigInt(value);
+    else return undefined;
+  } else return undefined;
+  return n < INT64_MIN || n > INT64_MAX ? undefined : n;
+}
+
+function rangeText(min: bigint | number | undefined, max: bigint | number | undefined): string {
+  if (min !== undefined && max !== undefined) return `must be between ${min} and ${max}`;
+  return min !== undefined ? `must be at least ${min}` : `must be at most ${max}`;
 }
 
 function sortedValuesText(values: readonly string[]): string {
   return [...new Set(values)].sort().join(", ");
 }
 
-function walkRecord(
-  rec: AnyRec,
-  value: unknown,
-  path: string,
-  st: State,
-  skip?: string,
-): Record<string, unknown> | undefined {
-  if (!isPlainObject(value)) return wrong(path, st);
-  const props = rec.properties;
-  for (const key of Object.keys(value)) {
-    if (key !== skip && !Object.hasOwn(props, key)) {
-      return wrong(joinPath(path, key), st, "unknown property");
-    }
-  }
-  const out: [string, unknown][] = [];
-  if (rec.discriminator !== undefined) out.push([rec.discriminator.property, rec.discriminator.value]);
-  for (const [key, prop] of Object.entries(props)) {
-    const at = joinPath(path, key);
-    const raw = Object.hasOwn(value, key) ? value[key] : undefined;
-    if (raw === undefined || raw === null) {
-      if (prop.kind !== "optional") violate(st, at, "NOT_NULL", "is required");
-      continue;
-    }
-    const decoded = walk(prop, raw, at, st);
-    if (st.stop !== undefined) return undefined;
-    if (decoded !== undefined) out.push([key, decoded]);
-  }
-  return Object.fromEntries(out);
+function decodeRecord(cx: DecodeContext, rec: AnyRec, value: unknown, path: string, skip?: string): unknown {
+  const out = decodeObject(cx, rec.properties, false, value, path, skip);
+  if (out === undefined || rec.discriminator === undefined) return out;
+  return { [rec.discriminator.property]: rec.discriminator.value, ...out };
 }
 
-function walk(schema: SchemaBase<unknown>, value: unknown, path: string, st: State): unknown {
+/**
+ * The `decode` hook of this package's kinds; `@seroni/schema`'s walker does the rest. `value` is
+ * undefined when the member is absent or null: a type with a zero value reads it, one without
+ * (a format, an enum, a union) is `NOT_NULL`.
+ */
+export function decodeKind(schema: SchemaBase<unknown>, value: unknown, path: string, cx: DecodeContext): unknown {
   const s = schema as Known;
   switch (s.kind) {
-    case "optional":
-      return value === undefined || value === null ? undefined : walk(s.inner, value, path, st);
     case "doc":
     case "default":
-      return walk(s.inner, value, path, st);
+      return cx.walk(s.inner, value, path);
     case "lazy":
-      return walk(s.get(), value, path, st);
+      return cx.walk(s.get(), value, path);
     case "check": {
-      const before = st.violations.length;
-      const out = walk(s.inner, value, path, st);
-      if (st.stop === undefined && st.violations.length === before && !s.rule.valid(out as never)) {
-        violate(st, path, s.rule.code, s.rule.message);
+      const before = cx.violationCount;
+      const out = cx.walk(s.inner, value, path);
+      if (!cx.stopped && !cx.cut(value) && cx.violationCount === before && !s.rule.valid(out as never)) {
+        cx.violate(path, s.rule.code, s.rule.message);
       }
       return out;
     }
-    case "string": {
-      if (typeof value !== "string") return wrong(path, st);
-      lengthChecks(value, s.options.minLength, s.options.maxLength, path, st);
-      if (s.options.pattern !== undefined && !s.options.pattern.test(value)) {
-        violate(st, path, "PATTERN", "has an invalid format");
-      }
-      return value;
-    }
     case "text": {
-      if (typeof value !== "string") return wrong(path, st);
+      const v = value ?? "";
+      if (typeof v !== "string") return cx.wrongAfterReading(path, v);
       const o = s.options;
-      if (o.notBlank === true && !/\S/u.test(value)) violate(st, path, "NOT_BLANK", "must not be blank");
-      lengthChecks(value, o.minLength, o.maxLength, path, st);
-      if (s.regex !== undefined && !s.regex.test(value)) violate(st, path, "PATTERN", "has an invalid format");
-      if (s.rawRegex !== undefined && !s.rawRegex.test(value)) {
-        violate(st, path, "PATTERN", "has an invalid format");
+      if (o.notBlank === true && !/\S/u.test(v)) cx.violate(path, "NOT_BLANK", "must not be blank");
+      checkLength(cx, v, o.minLength, o.maxLength, path);
+      if (s.regex !== undefined && !s.regex.test(v)) cx.violate(path, "PATTERN", "has an invalid format");
+      if (s.rawRegex !== undefined && !s.rawRegex.test(v)) cx.violate(path, "PATTERN", "has an invalid format");
+      if (o.oneOf !== undefined && !o.oneOf.includes(v)) {
+        cx.violate(path, "NOT_ONE_OF", `must be one of: ${sortedValuesText(o.oneOf)}`);
       }
-      if (o.oneOf !== undefined && !o.oneOf.includes(value)) {
-        violate(st, path, "NOT_ONE_OF", `must be one of: ${sortedValuesText(o.oneOf)}`);
-      }
-      return value;
-    }
-    case "integer": {
-      if (typeof value !== "number" || !Number.isSafeInteger(value)) return wrong(path, st);
-      rangeCheck(value, s.options.minimum, s.options.maximum, path, st, String);
-      return value;
+      return v;
     }
     case "int32": {
-      if (typeof value !== "number" || !Number.isInteger(value) || value < INT32_MIN || value > INT32_MAX) {
-        return wrong(path, st);
+      const v = value ?? 0;
+      if (typeof v !== "number" || !Number.isInteger(v) || v < INT32_MIN || v > INT32_MAX || !integerText(cx, path)) {
+        return cx.wrongAfterReading(path, v);
       }
-      rangeCheck(value, s.options.minimum, s.options.maximum, path, st, String);
-      return value;
+      checkRange(cx, v, s.options.minimum, s.options.maximum, path);
+      return v;
     }
-    case "number": {
-      if (typeof value !== "number" || !Number.isFinite(value)) return wrong(path, st);
-      rangeCheck(value, s.options.minimum, s.options.maximum, path, st, doubleText);
-      return value;
-    }
-    case "boolean":
-      return typeof value === "boolean" ? value : wrong(path, st);
-    case "literal":
-      return value === s.value ? value : wrong(path, st);
     case "format": {
-      if (s.format === "decimal" && typeof value === "number") {
-        return Number.isFinite(value) ? String(value) : wrong(path, st);
+      if (value === undefined) return FORMAT_ZERO[s.format];
+      if (typeof value !== "string") return cx.wrongAfterReading(path, value);
+      if (s.format === "decimal") {
+        return PLAIN_DECIMAL.test(value) ? value : cx.wrong(path, "not a plain decimal number", "DECIMAL_INVALID");
       }
-      return typeof value === "string" && validFormat(s.format, value) ? value : wrong(path, st);
+      return validFormat(s.format, value) ? value : cx.wrong(path);
     }
     case "enum":
-      return typeof value === "string" && s.values.includes(value) ? value : wrong(path, st);
-    case "json":
-      return value;
-    case "array":
-    case "unique": {
-      if (!Array.isArray(value)) return wrong(path, st);
-      sizeCheck(
-        value.length,
-        s.options.minItems,
-        s.options.maxItems,
-        path,
-        st,
-      );
-      const out: unknown[] = [];
-      for (let i = 0; i < value.length; i++) {
-        const item = walk(s.item, value[i], indexPath(path, i), st);
-        if (st.stop !== undefined) return undefined;
-        out.push(item);
+      // Go reads an absent or null enum member as its zero value, "", and accepts it; a sent "" is refused
+      if (value === undefined) return "";
+      return typeof value === "string" && s.values.includes(value) ? value : cx.wrongAfterReading(path, value);
+    case "int64": {
+      if (value === undefined) return 0n;
+      const n = toInt64(cx, value, path);
+      if (n === undefined) return cx.wrongAfterReading(path, value);
+      const o = s.options;
+      if ((o.minimum !== undefined && n < BigInt(o.minimum)) || (o.maximum !== undefined && n > BigInt(o.maximum))) {
+        cx.violate(path, "OUT_OF_RANGE", rangeText(o.minimum, o.maximum));
       }
-      if (s.kind === "unique" && new Set(out.map((v) => JSON.stringify(v))).size !== out.length) {
-        violate(st, path, "NOT_UNIQUE", "must not repeat an item");
+      return n;
+    }
+    case "json":
+      return value ?? null;
+    case "unique": {
+      const v = value ?? [];
+      if (!Array.isArray(v)) return cx.wrong(path);
+      checkSize(cx, v.length, s.options.minItems, s.options.maxItems, path);
+      const out: unknown[] = [];
+      for (let i = 0; i < v.length; i++) {
+        out.push(cx.walk(s.item, v[i], `${path}[${i}]`));
+        if (cx.stopped) return undefined;
+      }
+      if (new Set(out.map((x) => JSON.stringify(x))).size !== out.length) {
+        cx.violate(path, "NOT_UNIQUE", "must not repeat an item");
       }
       return out;
     }
     case "map": {
-      if (!isPlainObject(value)) return wrong(path, st);
+      const v = value ?? {};
+      if (!isPlainObject(v)) return cx.wrong(path);
       const out: [string, unknown][] = [];
-      for (const [key, item] of Object.entries(value)) {
-        const decoded = walk(s.value, item, joinPath(path, key), st);
-        if (st.stop !== undefined) return undefined;
-        out.push([key, decoded]);
+      for (const key of cx.keys(v)) {
+        out.push([key, cx.walk(s.value, v[key], joinPath(path, key))]);
+        if (cx.stopped) return undefined;
       }
       return Object.fromEntries(out);
     }
     case "record":
-      return walkRecord(s, value, path, st);
+      return decodeRecord(cx, s, value, path);
     case "disc": {
-      if (!isPlainObject(value)) return wrong(path, st);
-      const at = joinPath(path, s.property);
+      // as Go reads an absent or null member of an interface type: nil, accepted
+      if (value === undefined) return null;
+      if (!isPlainObject(value)) return cx.wrong(path);
       const tag = value[s.property];
       const variant = typeof tag === "string" && Object.hasOwn(s.variants, tag) ? s.variants[tag] : undefined;
-      if (variant === undefined) return wrong(at, st);
-      return walkRecord(variant, value, path, st, s.property);
+      if (variant === undefined) {
+        return cx.cut(tag) || (tag === undefined && cx.cut(value)) ? undefined : cx.wrong(joinPath(path, s.property));
+      }
+      return decodeRecord(cx, variant, value, path, s.property);
     }
     case "oneof": {
+      if (value === undefined) return null;
+      if (cx.cut(value)) return undefined;
       for (const variant of s.variants) {
-        const sub: State = { violations: [] };
-        const out = walkRecord(variant, value, path, sub);
-        if (sub.stop === undefined && sub.violations.length === 0) return out;
+        const t = cx.trial((sub) => decodeRecord(sub, variant, value, path));
+        if (t.clean) return t.value;
       }
-      return wrong(path, st);
+      return cx.wrong(path);
     }
-    case "object": {
-      if (!isPlainObject(value)) return wrong(path, st);
-      const out: [string, unknown][] = [];
-      for (const [key, prop] of Object.entries(s.properties)) {
-        const at = joinPath(path, key);
-        const raw = Object.hasOwn(value, key) ? value[key] : undefined;
-        if (raw === undefined || raw === null) {
-          if (prop.kind !== "optional") violate(st, at, "NOT_NULL", "is required");
-          continue;
-        }
-        const decoded = walk(prop, raw, at, st);
-        if (st.stop !== undefined) return undefined;
-        if (decoded !== undefined) out.push([key, decoded]);
-      }
-      if (!s.additionalProperties) {
-        for (const key of Object.keys(value)) {
-          if (!Object.hasOwn(s.properties, key)) return wrong(joinPath(path, key), st, "unknown property");
-        }
-      }
-      return Object.fromEntries(out);
-    }
-    case "union": {
-      for (const variant of s.variants) {
-        const sub: State = { violations: [] };
-        const out = walk(variant, value, path, sub);
-        if (sub.stop === undefined && sub.violations.length === 0) return out;
-      }
-      return wrong(path, st);
-    }
+    default:
+      return cx.wrong(path);
   }
 }
 
-/** Decodes and validates a JSON value against a schema, in the two phases of HTTP contract section 7. */
+/** Decodes and validates a value against a schema, in the two phases of HTTP contract section 7. */
 export function decode(schema: SchemaBase<unknown>, input: unknown): Decoded {
-  const st: State = { violations: [] };
-  const value = walk(schema, input, "", st);
-  return {
-    value,
-    ...(st.stop !== undefined ? { stop: st.stop } : {}),
-    violations: st.stop !== undefined ? [] : st.violations,
-  };
+  return decodeValue(schema, input);
 }
 
 /** The issues of a value for `@seroni/schema`'s `check` hook: `base` is where the value sits ("" for the root). */

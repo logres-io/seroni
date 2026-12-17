@@ -47,20 +47,21 @@ describe("@seroni/schema", () => {
     assert.deepEqual(js["required"], ["customer", "express", "lines"]);
   });
 
-  it("refuses unknown properties by default and collects all Violations", () => {
-    const res = parseWithSchema(OrderDto, {
+  it("refuses an unknown property alone, and otherwise collects every rule with the contract's codes", () => {
+    const unknown = parseWithSchema(OrderDto, {
       customer: "",
       express: "yes",
       extraField: 123,
       lines: [{ sku: "bad sku", quantity: 0 }],
     });
+    // the first decode failure in document order is the one error
+    assert.deepEqual(unknown.ok ? {} : unknown.error, { express: "INVALID_JSON: wrong type or format" });
+    const res = parseWithSchema(OrderDto, { customer: "", express: true, lines: [{ sku: "bad sku", quantity: 0 }] });
     assert.equal(res.ok, false);
     if (!res.ok) {
-      assert.ok(res.error["customer"]?.startsWith("MIN_LENGTH:"));
-      assert.ok(res.error["express"]?.startsWith("INVALID_TYPE:"));
-      assert.ok(res.error["extraField"]?.startsWith("UNKNOWN_PROPERTY:"));
+      assert.ok(res.error["customer"]?.startsWith("TOO_SHORT:"));
       assert.ok(res.error["lines[0].sku"]?.startsWith("PATTERN:"));
-      assert.ok(res.error["lines[0].quantity"]?.startsWith("MINIMUM:"));
+      assert.ok(res.error["lines[0].quantity"]?.startsWith("OUT_OF_RANGE:"));
     }
   });
 
@@ -76,7 +77,7 @@ describe("@seroni/schema", () => {
     assert.equal("issues" in badRes && badRes.issues !== undefined, true);
     if (badRes.issues) {
       assert.deepEqual(badRes.issues[0]?.path, ["name"]);
-      assert.ok(badRes.issues[0]?.message.startsWith("MIN_LENGTH:"));
+      assert.ok(badRes.issues[0]?.message.startsWith("TOO_SHORT:"));
     }
   });
 });

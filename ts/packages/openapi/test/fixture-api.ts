@@ -13,6 +13,7 @@ import {
   Duration,
   Enum,
   Int,
+  Int64,
   Int32,
   Json,
   MapOf,
@@ -206,7 +207,7 @@ export const getWidgetShape = operation({
   path: "/api/widgets/{id}/shapes/{index}",
   tags: ["shapes"],
   params: { id: Str(), index: Int32() },
-  query: { after: Int() },
+  query: { after: Int64() },
   response: Shape,
   auth: context,
 });
@@ -224,7 +225,7 @@ export const getWidgetByColour = operation({
   id: "getWidgetByColour",
   method: "GET",
   path: "/api/colours/{colour}/{version}",
-  params: { version: Int(), colour: Colour },
+  params: { version: Int64(), colour: Colour },
   response: Widget,
   auth: context,
 });

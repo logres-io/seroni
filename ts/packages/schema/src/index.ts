@@ -4,6 +4,10 @@ import {
   type Result,
   type Violations,
 } from "@seroni/core";
+import { decodeValue, type DecodeContext } from "./decode.ts";
+
+export * from "./decode.ts";
+export { PENDING, fieldPath, readJson, type JsonFailure, type JsonMarks, type JsonRead } from "./json.ts";
 
 export interface SchemaBase<T> {
   readonly kind: string;
@@ -14,6 +18,11 @@ export interface SchemaBase<T> {
    * objects, arrays, unions and optionals) with the value, its path and a sink for issues.
    */
   check?(value: unknown, path: string, issues: SchemaIssue[]): void;
+  /**
+   * The whole decoding of a kind this package does not know (HTTP contract section 7.1), preferred
+   * to `check`: `value` is undefined when the member is absent or null.
+   */
+  decode?(value: unknown, path: string, cx: DecodeContext): unknown;
   toJsonSchema(): Readonly<Record<string, unknown>>;
 }
 
@@ -60,6 +69,10 @@ export interface IntSchema extends SchemaBase<number> {
   readonly options: NumOptions;
 }
 
+/**
+ * A whole number held exactly as a JS number: from -(2^53 - 1) to 2^53 - 1. A larger integer that
+ * int64 holds is OUT_OF_RANGE; a member that takes Go's whole int64 range is `Int64` (@seroni/openapi).
+ */
 export function Int(options: NumOptions = {}): IntSchema {
   return {
     kind: "integer",
@@ -168,8 +181,9 @@ export function Arr<S extends SchemaBase<unknown>>(
   };
 }
 
+/** One of the variants; null when the member is absent or null. */
 export interface UnionSchema<T extends readonly SchemaBase<unknown>[]>
-  extends SchemaBase<Static<T[number]>> {
+  extends SchemaBase<Static<T[number]> | null> {
   readonly kind: "union";
   readonly variants: T;
 }
@@ -260,201 +274,15 @@ export interface SchemaIssue {
   readonly message: string;
 }
 
-function joinPath(base: string, seg: string): string {
-  return base.length === 0 ? seg : `${base}.${seg}`;
-}
-
-function joinIndex(base: string, idx: number): string {
-  return `${base}[${idx}]`;
-}
-
-function checkValue(
-  schema: SchemaBase<unknown>,
-  value: unknown,
-  path: string,
-  issues: SchemaIssue[],
-): void {
-  const s = schema as AnySchema;
-  switch (s.kind) {
-    case "optional": {
-      if (value === undefined) return;
-      checkValue(s.inner, value, path, issues);
-      return;
-    }
-    case "string": {
-      if (typeof value !== "string") {
-        issues.push({ path: path || "$", code: "INVALID_TYPE", message: "must be a string" });
-        return;
-      }
-      if (s.options.minLength !== undefined && value.length < s.options.minLength) {
-        issues.push({
-          path: path || "$",
-          code: "MIN_LENGTH",
-          message: `must be at least ${s.options.minLength} characters`,
-        });
-        return;
-      }
-      if (s.options.maxLength !== undefined && value.length > s.options.maxLength) {
-        issues.push({
-          path: path || "$",
-          code: "MAX_LENGTH",
-          message: `must be at most ${s.options.maxLength} characters`,
-        });
-        return;
-      }
-      if (s.options.pattern !== undefined && !s.options.pattern.test(value)) {
-        issues.push({
-          path: path || "$",
-          code: "PATTERN",
-          message: "does not match required format",
-        });
-      }
-      return;
-    }
-    case "integer": {
-      if (typeof value !== "number" || !Number.isInteger(value) || !Number.isSafeInteger(value)) {
-        issues.push({ path: path || "$", code: "INVALID_TYPE", message: "must be an integer" });
-        return;
-      }
-      if (s.options.minimum !== undefined && value < s.options.minimum) {
-        issues.push({
-          path: path || "$",
-          code: "MINIMUM",
-          message: `must be at least ${s.options.minimum}`,
-        });
-        return;
-      }
-      if (s.options.maximum !== undefined && value > s.options.maximum) {
-        issues.push({
-          path: path || "$",
-          code: "MAXIMUM",
-          message: `must be at most ${s.options.maximum}`,
-        });
-      }
-      return;
-    }
-    case "number": {
-      if (typeof value !== "number" || !Number.isFinite(value)) {
-        issues.push({ path: path || "$", code: "INVALID_TYPE", message: "must be a number" });
-        return;
-      }
-      if (s.options.minimum !== undefined && value < s.options.minimum) {
-        issues.push({
-          path: path || "$",
-          code: "MINIMUM",
-          message: `must be at least ${s.options.minimum}`,
-        });
-        return;
-      }
-      if (s.options.maximum !== undefined && value > s.options.maximum) {
-        issues.push({
-          path: path || "$",
-          code: "MAXIMUM",
-          message: `must be at most ${s.options.maximum}`,
-        });
-      }
-      return;
-    }
-    case "boolean": {
-      if (typeof value !== "boolean") {
-        issues.push({ path: path || "$", code: "INVALID_TYPE", message: "must be a boolean" });
-      }
-      return;
-    }
-    case "literal": {
-      if (value !== s.value) {
-        issues.push({
-          path: path || "$",
-          code: "INVALID_LITERAL",
-          message: `must equal ${JSON.stringify(s.value)}`,
-        });
-      }
-      return;
-    }
-    case "array": {
-      if (!Array.isArray(value)) {
-        issues.push({ path: path || "$", code: "INVALID_TYPE", message: "must be an array" });
-        return;
-      }
-      if (s.options.minItems !== undefined && value.length < s.options.minItems) {
-        issues.push({
-          path: path || "$",
-          code: "MIN_ITEMS",
-          message: `must contain at least ${s.options.minItems} items`,
-        });
-      }
-      if (s.options.maxItems !== undefined && value.length > s.options.maxItems) {
-        issues.push({
-          path: path || "$",
-          code: "MAX_ITEMS",
-          message: `must contain at most ${s.options.maxItems} items`,
-        });
-      }
-      for (let i = 0; i < value.length; i++) {
-        checkValue(s.item, value[i], joinIndex(path || "$", i), issues);
-      }
-      return;
-    }
-    case "union": {
-      for (const variant of s.variants) {
-        const sub: SchemaIssue[] = [];
-        checkValue(variant, value, path, sub);
-        if (sub.length === 0) return;
-      }
-      issues.push({
-        path: path || "$",
-        code: "INVALID_UNION",
-        message: "does not match any allowed variant",
-      });
-      return;
-    }
-    case "object": {
-      if (typeof value !== "object" || value === null || Array.isArray(value)) {
-        issues.push({ path: path || "$", code: "INVALID_TYPE", message: "must be an object" });
-        return;
-      }
-      const record = value as Record<string, unknown>;
-      for (const [k, propSchema] of Object.entries(s.properties)) {
-        const propPath = joinPath(path, k);
-        const hasProp = Object.prototype.hasOwnProperty.call(record, k);
-        const propVal = record[k];
-        if (!hasProp || propVal === undefined) {
-          if (propSchema.kind !== "optional") {
-            issues.push({ path: propPath, code: "REQUIRED", message: "is required" });
-          }
-          continue;
-        }
-        checkValue(propSchema, propVal, propPath, issues);
-      }
-      if (!s.additionalProperties) {
-        for (const k of Object.keys(record)) {
-          if (!Object.prototype.hasOwnProperty.call(s.properties, k)) {
-            issues.push({
-              path: joinPath(path, k),
-              code: "UNKNOWN_PROPERTY",
-              message: "is not an allowed property",
-            });
-          }
-        }
-      }
-      return;
-    }
-    default: {
-      schema.check?.(value, path || "$", issues);
-    }
-  }
-}
-
+/** Validates a value in memory: a decode failure is the one issue, else every rule that failed. The root's path is `$`. */
 export function validateSchema<S extends SchemaBase<unknown>>(
   schema: S,
   input: unknown,
 ): Result<Static<S>, readonly SchemaIssue[]> {
-  const issues: SchemaIssue[] = [];
-  checkValue(schema, input, "", issues);
-  if (issues.length > 0) {
-    return err(issues);
-  }
-  return ok(input as Static<S>);
+  const d = decodeValue(schema, input);
+  const found = d.stop !== undefined ? [d.stop] : d.violations;
+  if (found.length > 0) return err(found.map((i) => (i.path === "" ? { ...i, path: "$" } : i)));
+  return ok(d.value as Static<S>);
 }
 
 /**

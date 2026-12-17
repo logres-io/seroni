@@ -1,4 +1,5 @@
 import { err, ok, startupError, type Result, type StartupError } from "@seroni/core";
+import { stringifyJson } from "@seroni/http";
 import type { SchemaBase } from "@seroni/schema";
 import { decode } from "./decode.ts";
 import type { AnyRec, Known } from "./kinds.ts";
@@ -216,7 +217,7 @@ export function createEmitter(problems: string[]): Emitter {
   const components = new Map<string, Component>();
   const byIdentity = new Map<SchemaBase<unknown>, string>();
   const errorNode = canonical(errorSchema());
-  components.set(ERROR_COMPONENT, { node: errorNode, text: JSON.stringify(errorNode) });
+  components.set(ERROR_COMPONENT, { node: errorNode, text: stringifyJson(errorNode) });
 
   const problem = (message: string): void => {
     problems.push(message);
@@ -233,7 +234,7 @@ export function createEmitter(problems: string[]): Emitter {
     const existing = components.get(name);
     if (existing === undefined) components.set(name, { node: {}, text: "" });
     const node = canonical(body());
-    const text = JSON.stringify(node);
+    const text = stringifyJson(node);
     if (existing !== undefined) {
       if (existing.text !== text) {
         problem(
@@ -320,6 +321,12 @@ export function createEmitter(problems: string[]): Emitter {
       case "text":
         return textNode(s, path);
       case "integer": {
+        const out: Node = { type: "integer", format: "int64" };
+        if (s.options.minimum !== undefined) out["minimum"] = s.options.minimum;
+        if (s.options.maximum !== undefined) out["maximum"] = s.options.maximum;
+        return out;
+      }
+      case "int64": {
         const out: Node = { type: "integer", format: "int64" };
         if (s.options.minimum !== undefined) out["minimum"] = s.options.minimum;
         if (s.options.maximum !== undefined) out["maximum"] = s.options.maximum;
@@ -478,7 +485,7 @@ export function queryShape(s: SchemaBase<unknown>): QueryShape {
   return { element: cur, required, list: false, hasDefault, defaultValue };
 }
 
-const SCALAR_KINDS = new Set(["string", "text", "int32", "integer", "enum", "boolean"]);
+const SCALAR_KINDS = new Set(["string", "text", "int32", "integer", "int64", "enum", "boolean"]);
 
 export function isScalarParam(s: SchemaBase<unknown>): boolean {
   return SCALAR_KINDS.has(bareKind(s).kind);
@@ -705,7 +712,7 @@ export function emitDocument(spec: DocumentSpec): Result<string, StartupError> {
     components,
   };
   if (tags.size > 0) doc["tags"] = sortedKeys(tags).map((name) => ({ name }));
-  return ok(`${JSON.stringify(doc, null, 2)}\n`);
+  return ok(`${stringifyJson(doc, 2)}\n`);
 }
 
 /**

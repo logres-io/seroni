@@ -23,7 +23,10 @@ import {
   inheritPermission,
   isPlatformOperator,
   parseQuery,
-  readJsonBody,
+  decodeJsonBody,
+  decodedBody,
+  isJsonContentType,
+  readBody,
   resolvePlace,
   validationError,
   type Place,
@@ -33,7 +36,7 @@ import {
   type Route,
   type TraceParent,
 } from "@seroni/http";
-import type { ObjSchema, SchemaBase, Static } from "@seroni/schema";
+import type { OptSchema, SchemaBase, Static } from "@seroni/schema";
 import { decode } from "./decode.ts";
 import {
   bareKind,
@@ -43,6 +46,7 @@ import {
   type DeclaredError,
   type OperationData,
 } from "./emit.ts";
+import type { DefaultSchema, DocSchema, EnumSchema } from "./kinds.ts";
 
 export type Method = "GET" | "PUT" | "POST" | "DELETE" | "PATCH";
 type ParamMap = Readonly<Record<string, SchemaBase<unknown>>>;
@@ -296,7 +300,23 @@ export function operation<
 
 // ---- handlers ----------------------------------------------------------------------------------------
 
-export type ParamsOf<P extends ParamMap> = Static<ObjSchema<P>>;
+/** A parameter's value: an enum parameter is one of its values, since a missing one is REQUIRED. */
+type ParamValue<S extends SchemaBase<unknown>> =
+  S extends OptSchema<infer I>
+    ? ParamValue<I> | undefined
+    : S extends DefaultSchema<infer I> | DocSchema<infer I>
+      ? ParamValue<I>
+      : S extends EnumSchema<infer V>
+        ? V
+        : Static<S>;
+type OptionalParams<P extends ParamMap> = {
+  [K in keyof P]: P[K] extends OptSchema<SchemaBase<unknown>> ? K : never;
+}[keyof P];
+export type ParamsOf<P extends ParamMap> = {
+  readonly [K in Exclude<keyof P, OptionalParams<P>>]: ParamValue<P[K]>;
+} & {
+  readonly [K in OptionalParams<P>]?: Exclude<ParamValue<P[K]>, undefined>;
+};
 export type ResponseOf<R> = R extends SchemaBase<unknown> ? Static<R> : void;
 export type BodyOf<B> = B extends SchemaBase<unknown> ? Static<B> : undefined;
 
@@ -382,6 +402,8 @@ type Violations = Record<string, string>;
 export { isPlatformOperator };
 
 const INT_TEXT = /^[+-]?\d+$/;
+const INT64_MIN = -(2n ** 63n);
+const INT64_MAX = 2n ** 63n - 1n;
 
 function parseScalar(schema: SchemaBase<unknown>, raw: string): Result<unknown, string> {
   const s = bareKind(schema);
@@ -392,7 +414,18 @@ function parseScalar(schema: SchemaBase<unknown>, raw: string): Result<unknown, 
     case "integer": {
       const n = INT_TEXT.test(raw) ? Number(raw) : Number.NaN;
       const fits = s.kind === "int32" ? Number.isInteger(n) && n >= -2147483648 && n <= 2147483647 : Number.isSafeInteger(n);
+      if (!fits && s.kind === "integer" && Number.isInteger(n) && BigInt(raw) >= INT64_MIN && BigInt(raw) <= INT64_MAX) {
+        return err(n > 0 ? `INVALID: must be at most ${Number.MAX_SAFE_INTEGER}` : `INVALID: must be at least ${-Number.MAX_SAFE_INTEGER}`);
+      }
       if (!fits) return err("INVALID: must be an integer");
+      const d = decode(schema, n);
+      return d.stop !== undefined || d.violations.length > 0
+        ? err(`INVALID: ${(d.stop ?? d.violations[0])?.message ?? "is invalid"}`)
+        : ok(n);
+    }
+    case "int64": {
+      const n = INT_TEXT.test(raw) ? BigInt(raw) : undefined;
+      if (n === undefined || n < INT64_MIN || n > INT64_MAX) return err("INVALID: must be an integer");
       const d = decode(schema, n);
       return d.stop !== undefined || d.violations.length > 0
         ? err(`INVALID: ${(d.stop ?? d.violations[0])?.message ?? "is invalid"}`)
@@ -459,25 +492,13 @@ function parseParams(
   return { params, query, errors };
 }
 
-function bodyViolations(op: OperationData, input: unknown): Result<unknown, Violations> {
-  if (op.body === undefined) return ok(undefined);
-  const d = decode(op.body, input);
-  const found = d.stop !== undefined ? [d.stop] : d.violations;
-  if (found.length === 0) return ok(d.value);
-  const out: Violations = {};
-  for (const i of found) {
-    const field = i.path === "" ? "body" : i.path;
-    out[field] ??= `${i.code}: ${i.message}`;
-  }
-  return err(out);
-}
-
 interface Invocation {
   readonly ctx: Context | undefined;
   readonly pathValues: Readonly<Record<string, string | undefined>>;
   readonly queryValues: Readonly<Record<string, readonly string[]>>;
   readonly preErrors: Violations;
-  readonly readBody: () => Promise<Result<unknown, ServiceError>>;
+  /** The body decoded and validated; called only for an operation that has one. */
+  readonly body: (schema: SchemaBase<unknown>) => Promise<Result<unknown, ServiceError>>;
   readonly correlation: CorrelationId;
   readonly request: Request;
   readonly drainSignal: AbortSignal;
@@ -534,10 +555,8 @@ export function bind<O extends Operation>(op: O, handler: Handler<O>, options: B
     if (Object.keys(parsed.errors).length > 0) return err(validationError(parsed.errors));
     let body: unknown;
     if (op.body !== undefined) {
-      const raw = await inv.readBody();
-      if (!raw.ok) return raw;
-      const checked = bodyViolations(op, raw.value);
-      if (!checked.ok) return err(validationError(checked.error));
+      const checked = await inv.body(op.body);
+      if (!checked.ok) return checked;
       body = checked.value;
     }
     const out = await run({
@@ -582,7 +601,13 @@ export function bind<O extends Operation>(op: O, handler: Handler<O>, options: B
         pathValues: c.params as Readonly<Record<string, string>>,
         queryValues: query.ok ? Object.fromEntries(query.value) : {},
         preErrors: query.ok ? {} : { ...query.error.details },
-        readBody: () => readJsonBody(req, c.maxBodyBytes),
+        body: async (schema) => {
+          if (!isJsonContentType(req.headers.get("Content-Type"))) {
+            return err(serviceError(415, "UNSUPPORTED_MEDIA_TYPE", "content type must be application/json"));
+          }
+          const bytes = await readBody(req, c.maxBodyBytes);
+          return bytes.ok ? decodeJsonBody(schema, bytes.value) : bytes;
+        },
         drainSignal: c.drainSignal,
         correlation: c.correlation,
         request: req,
@@ -609,7 +634,7 @@ export function bind<O extends Operation>(op: O, handler: Handler<O>, options: B
     const pathValues: Record<string, string> = {};
     for (const [name, v] of Object.entries(input.path ?? {})) {
       if (!Object.hasOwn(op.params, name)) preErrors[name] = "INVALID: is not a path parameter of this operation";
-      else if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") pathValues[name] = String(v);
+      else if (typeof v === "string" || typeof v === "number" || typeof v === "bigint" || typeof v === "boolean") pathValues[name] = String(v);
       else preErrors[name] = "INVALID: must be a string, a number or a boolean";
     }
     const queryValues: Record<string, string[]> = {};
@@ -622,7 +647,7 @@ export function bind<O extends Operation>(op: O, handler: Handler<O>, options: B
       const items = Array.isArray(v) ? (v as unknown[]) : [v];
       const texts: string[] = [];
       for (const item of items) {
-        if (typeof item === "string" || typeof item === "number" || typeof item === "boolean") texts.push(String(item));
+        if (typeof item === "string" || typeof item === "number" || typeof item === "bigint" || typeof item === "boolean") texts.push(String(item));
         else preErrors[name] = "INVALID: must be a string, a number or a boolean";
       }
       queryValues[name] = texts;
@@ -662,8 +687,8 @@ export function bind<O extends Operation>(op: O, handler: Handler<O>, options: B
         pathValues,
         queryValues,
         preErrors,
-        readBody: async () =>
-          input.body === undefined ? err(validationError({ body: "NOT_NULL: is required" })) : ok(input.body),
+        body: async (schema) =>
+          input.body === undefined ? err(validationError({ body: "NOT_NULL: is required" })) : decodedBody(decode(schema, input.body)),
         correlation,
         request,
         drainSignal: (input.request !== undefined ? draining(input.request) : undefined) ?? NO_DRAIN,

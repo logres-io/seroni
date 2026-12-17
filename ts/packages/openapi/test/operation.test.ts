@@ -305,7 +305,7 @@ describe("a bound route", () => {
   it("reports a missing required field, and accepts null for an optional one", async () => {
     const { client } = server();
     const r = await client.send({ method: "POST", path: "/api/items", headers: H, body: JSON.stringify({ code: "ABC", qty: 1 }) });
-    assert.deepEqual(((await body(r)) as { details: unknown }).details, { name: "NOT_NULL: is required" });
+    assert.deepEqual(((await body(r)) as { details: unknown }).details, { name: "NOT_BLANK: must not be blank" });
     const seen: Seen = {};
     const s = server(seen);
     const ok201 = await s.client.send({ method: "POST", path: "/api/items", headers: H, body: JSON.stringify({ name: "a", code: "ABC", qty: 1, note: undefined, ratio: null }) });
@@ -536,11 +536,12 @@ describe("the check hook of @seroni/schema", () => {
   it("validates my kinds inside a plain Obj and Arr, with the contract's codes", () => {
     const s = Obj({ a: Text({ notBlank: true }), b: Arr(Int32({ minimum: 1 })), c: Opt(DateTime()) });
     assert.equal(validateSchema(s, { a: "x", b: [1] }).ok, true);
-    const bad = validateSchema(s, { a: " ", b: [0], c: "nope" });
+    const bad = validateSchema(s, { a: " ", b: [0] });
     assert.equal(bad.ok, false);
-    if (!bad.ok) {
-      assert.deepEqual(bad.error.map((i) => [i.path, i.code]), [["a", "NOT_BLANK"], ["b[0]", "OUT_OF_RANGE"], ["c", "INVALID_JSON"]]);
-    }
+    if (!bad.ok) assert.deepEqual(bad.error.map((i) => [i.path, i.code]), [["a", "NOT_BLANK"], ["b[0]", "OUT_OF_RANGE"]]);
+    // a decode failure is the one issue
+    const wrong = validateSchema(s, { a: " ", b: [0], c: "nope" });
+    assert.ok(!wrong.ok && JSON.stringify(wrong.error.map((i) => [i.path, i.code])) === '[["c","INVALID_JSON"]]');
   });
 });
 

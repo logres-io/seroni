@@ -1,11 +1,12 @@
 import type {
   AnySchema,
+  DecodeContext,
   ObjSchema,
   SchemaBase,
   SchemaIssue,
   Static,
 } from "@seroni/schema";
-import { decodeIssues } from "./decode.ts";
+import { decodeIssues, decodeKind } from "./decode.ts";
 import { inlineSchema } from "./emit.ts";
 
 /** A rule the declaration cannot express: it runs after the type's own rules and documents nothing. */
@@ -13,6 +14,11 @@ export interface CustomRule<T> {
   readonly code: string;
   readonly message: string;
   readonly valid: (value: T) => boolean;
+}
+
+/** A custom rule whose test is a type guard: the value the handler sees is `N`. */
+export interface NarrowingRule<T, N extends T> extends CustomRule<T> {
+  readonly valid: (value: T) => value is N;
 }
 
 export interface TextOptions {
@@ -44,6 +50,17 @@ export interface Int32Schema extends SchemaBase<number> {
   readonly options: Int32Options;
 }
 
+export interface Int64Options {
+  readonly minimum?: bigint | number;
+  readonly maximum?: bigint | number;
+}
+
+/** A 64-bit integer as a `bigint`: the whole range Go's int64 accepts, read and written exactly. */
+export interface Int64Schema extends SchemaBase<bigint> {
+  readonly kind: "int64";
+  readonly options: Int64Options;
+}
+
 export type FormatName = "date-time" | "date" | "duration" | "uuid" | "decimal" | "bytes";
 
 export interface FormatSchema extends SchemaBase<string> {
@@ -51,7 +68,12 @@ export interface FormatSchema extends SchemaBase<string> {
   readonly format: FormatName;
 }
 
-export interface EnumSchema<V extends string> extends SchemaBase<V> {
+/**
+ * One of the declared values, or `""` when a body leaves the member out or sends null (Go's zero
+ * value). A rule that refuses `""` narrows the type: `Check(e, { ..., valid: (v) => v !== "" })`. A
+ * path or query parameter is always one of the values.
+ */
+export interface EnumSchema<V extends string> extends SchemaBase<V | ""> {
   readonly kind: "enum";
   readonly values: readonly V[];
 }
@@ -92,15 +114,17 @@ type VariantStatic<D extends string, V extends Record<string, AnyRec>> = {
   [K in keyof V & string]: { readonly [P in D]: K } & Static<V[K]>;
 }[keyof V & string];
 
+/** A tagged union; null when a body leaves it out or sends null (Go's nil interface). */
 export interface DiscSchema<D extends string, V extends Record<string, AnyRec>>
-  extends SchemaBase<VariantStatic<D, V>> {
+  extends SchemaBase<VariantStatic<D, V> | null> {
   readonly kind: "disc";
   readonly name: string;
   readonly property: D;
   readonly variants: Readonly<Record<string, AnyRec>>;
 }
 
-export interface OneOfSchema<V extends readonly AnyRec[]> extends SchemaBase<Static<V[number]>> {
+/** One of the records; null when a body leaves it out or sends null (Go's nil interface). */
+export interface OneOfSchema<V extends readonly AnyRec[]> extends SchemaBase<Static<V[number]> | null> {
   readonly kind: "oneof";
   readonly name: string;
   readonly variants: V;
@@ -123,7 +147,7 @@ export interface DocSchema<S extends SchemaBase<unknown>> extends SchemaBase<Sta
   readonly description: string;
 }
 
-export interface CheckSchema<S extends SchemaBase<unknown>> extends SchemaBase<Static<S>> {
+export interface CheckSchema<S extends SchemaBase<unknown>, T extends Static<S> = Static<S>> extends SchemaBase<T> {
   readonly kind: "check";
   readonly inner: S;
   readonly rule: CustomRule<Static<S>>;
@@ -133,6 +157,7 @@ export type Known =
   | AnySchema
   | TextSchema
   | Int32Schema
+  | Int64Schema
   | FormatSchema
   | EnumSchema<string>
   | MapSchema<SchemaBase<unknown>>
@@ -146,11 +171,12 @@ export type Known =
   | DocSchema<SchemaBase<unknown>>
   | CheckSchema<SchemaBase<unknown>>;
 
-function build<S extends SchemaBase<unknown>>(fields: Omit<S, "check" | "toJsonSchema">): S {
+function build<S extends SchemaBase<unknown>>(fields: Omit<S, "check" | "decode" | "toJsonSchema">): S {
   const self: Record<string, unknown> = { ...fields };
   self["check"] = (value: unknown, path: string, issues: SchemaIssue[]): void => {
     for (const issue of decodeIssues(self as unknown as S, value, path)) issues.push(issue);
   };
+  self["decode"] = (value: unknown, path: string, cx: DecodeContext): unknown => decodeKind(self as unknown as S, value, path, cx);
   self["toJsonSchema"] = (): Readonly<Record<string, unknown>> => inlineSchema(self as unknown as S);
   return self as unknown as S;
 }
@@ -185,6 +211,14 @@ export function Int32(options: Int32Options = {}): Int32Schema {
   return build<Int32Schema>({ kind: "int32", options });
 }
 
+/**
+ * A 64-bit integer as a `bigint` (`int64`), for values past 2^53 (ids, amounts in minor units).
+ * `Int` from `@seroni/schema` is the same on the wire but a `number`, for ordinary counts.
+ */
+export function Int64(options: Int64Options = {}): Int64Schema {
+  return build<Int64Schema>({ kind: "int64", options });
+}
+
 function format(name: FormatName): FormatSchema {
   return build<FormatSchema>({ kind: "format", format: name });
 }
@@ -195,7 +229,7 @@ export const DateOnly = (): FormatSchema => format("date");
 /** An ISO-8601 duration such as `PT5M`. */
 export const Duration = (): FormatSchema => format("duration");
 export const Uuid = (): FormatSchema => format("uuid");
-/** A decimal written as a JSON string; a JSON number is accepted and becomes its text. */
+/** A decimal written as a JSON string in Go's plain form (`-?digits[.digits]`); other text is `DECIMAL_INVALID`, a JSON number is refused. */
 export const Decimal = (): FormatSchema => format("decimal");
 /** Base64 text (`contentEncoding: base64`). */
 export const Bytes = (): FormatSchema => format("bytes");
@@ -275,7 +309,12 @@ export function Doc<S extends SchemaBase<unknown>>(inner: S, description: string
   return build<DocSchema<S>>({ kind: "doc", inner, description });
 }
 
-/** Adds a rule the document cannot describe; it runs when the value is otherwise valid. */
+/**
+ * Adds a rule the document cannot describe; it runs when the value is otherwise valid. A rule whose
+ * test is a type guard gives the narrower type.
+ */
+export function Check<S extends SchemaBase<unknown>, N extends Static<S>>(inner: S, rule: NarrowingRule<Static<S>, N>): CheckSchema<S, N>;
+export function Check<S extends SchemaBase<unknown>>(inner: S, rule: CustomRule<Static<S>>): CheckSchema<S>;
 export function Check<S extends SchemaBase<unknown>>(inner: S, rule: CustomRule<Static<S>>): CheckSchema<S> {
   return build<CheckSchema<S>>({ kind: "check", inner, rule });
 }
@@ -314,6 +353,7 @@ function label(s: Known): string {
     case "text":
       return "String";
     case "integer":
+    case "int64":
       return "Int64";
     case "int32":
       return "Int32";

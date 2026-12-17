@@ -24,12 +24,12 @@ import {
   type StartupError,
   type StartupProblem,
 } from "@seroni/core";
-import { parseWithSchema } from "@seroni/schema";
+import { decodeValue, type ObjSchema, type SchemaBase } from "@seroni/schema";
 import {
   DEFAULT_MAX_BODY_BYTES,
   bodyTooLarge,
   declaredLength,
-  decodeJson,
+  decodeJsonBody,
   isJsonContentType,
   limitUndeclaredBody,
   readBody,
@@ -349,8 +349,8 @@ export function compileApp(opts: CompileAppOptions): Result<CompiledHttpApp, Sta
       // Params validation
       let validatedParams: unknown = s.params;
       if (routeDef.params) {
-        const pRes = parseWithSchema(routeDef.params, s.params);
-        if (!pRes.ok) return problem(validationError(pRes.error));
+        const pRes = checkParameters(routeDef.params, s.params);
+        if (!pRes.ok) return problem(pRes.error);
         validatedParams = pRes.value;
       }
 
@@ -359,8 +359,8 @@ export function compileApp(opts: CompileAppOptions): Result<CompiledHttpApp, Sta
       if (routeDef.query) {
         const raw = parseQuery(s.rawQuery);
         if (!raw.ok) return problem(raw.error);
-        const qRes = parseWithSchema(routeDef.query, firstValues(raw.value));
-        if (!qRes.ok) return problem(validationError(qRes.error));
+        const qRes = checkParameters(routeDef.query, firstValues(raw.value));
+        if (!qRes.ok) return problem(qRes.error);
         validatedQuery = qRes.value;
       }
       const readQuery = (): unknown => {
@@ -381,11 +381,9 @@ export function compileApp(opts: CompileAppOptions): Result<CompiledHttpApp, Sta
         const bytes = await readBody(s.request, limit);
         if (!bytes.ok) return problem(bytes.error);
         s.bodyBytes = bytes.value;
-        const decoded = decodeJson(bytes.value);
+        const decoded = decodeJsonBody(routeDef.body, bytes.value);
         if (!decoded.ok) return problem(decoded.error);
-        const bRes = parseWithSchema(routeDef.body, decoded.value);
-        if (!bRes.ok) return problem(validationError(bRes.error));
-        validatedBody = bRes.value;
+        validatedBody = decoded.value;
       }
 
       const out = await routeDef.handler(s.request, {
@@ -627,4 +625,22 @@ export class TestClient {
       ...(headers ? { headers } : {}),
     });
   }
+}
+
+/**
+ * Path or query values against a route's schema: a missing required one is `REQUIRED`, a bad one
+ * `INVALID` (http contract section 7.1), the rules' codes otherwise; all of them in one 400.
+ */
+function checkParameters(
+  schema: ObjSchema<Record<string, SchemaBase<unknown>>>,
+  values: Readonly<Record<string, string | undefined>>,
+): Result<unknown, ServiceError> {
+  const details: Record<string, string> = {};
+  for (const [name, prop] of Object.entries(schema.properties)) {
+    if (prop.kind !== "optional" && values[name] === undefined) details[name] = "REQUIRED: is required";
+  }
+  const d = decodeValue(schema, values);
+  if (d.stop !== undefined) details[d.stop.path === "" ? "query" : d.stop.path] ??= `INVALID: ${d.stop.message}`;
+  for (const v of d.violations) details[v.path] ??= `${v.code}: ${v.message}`;
+  return Object.keys(details).length > 0 ? err(validationError(details)) : ok(d.value);
 }

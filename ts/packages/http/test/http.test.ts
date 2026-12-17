@@ -147,13 +147,14 @@ describe("@seroni/http routing, middleware, health, and metrics", () => {
     });
     assert.equal(r415.status, 415);
 
-    // 400 VALIDATION on unknown field / bad field
+    // 400 VALIDATION: an unknown member is the one decode failure; a bad field is its rule
     const r400 = await client.post("/orders/123", { qty: 0, extra: true });
     assert.equal(r400.status, 400);
     const body400 = (await r400.json()) as { error: string; details: Record<string, string> };
     assert.equal(body400.error, "VALIDATION");
-    assert.ok(body400.details["qty"]);
-    assert.ok(body400.details["extra"]);
+    assert.deepEqual(body400.details, { extra: "INVALID_JSON: unknown property" });
+    const rule400 = (await (await client.post("/orders/123", { qty: 0 })).json()) as { details: Record<string, string> };
+    assert.deepEqual(rule400.details, { qty: "OUT_OF_RANGE: must be at least 1" });
 
     // Uncaught throw -> 500 INTERNAL without leaking error message
     const r500 = await client.get("/boom");

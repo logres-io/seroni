@@ -1,11 +1,18 @@
 import {
   err,
   ok,
-  parseJsonNoDuplicateKeys,
   serviceError,
   type Result,
   type ServiceError,
 } from "@seroni/core";
+import {
+  decodeJson as decodeSchemaJson,
+  fieldPath,
+  readJson,
+  type DecodeIssue,
+  type Decoded,
+  type SchemaBase,
+} from "@seroni/schema";
 import { problem, validationError, type AppHandler } from "./types.ts";
 
 /** `http.max-body-bytes` when nothing is set. */
@@ -130,18 +137,32 @@ export function isJsonContentType(contentType: string | null): boolean {
   return (contentType?.split(";")[0] ?? "").trim().toLowerCase() === "application/json";
 }
 
-/** Decodes JSON strictly (http contract section 7): one `INVALID_JSON` detail, which never repeats the text. */
+/** A decode failure as the one detail of a 400 (http contract section 7.1): its key is the member being read, `body` outside one. */
+export function invalidBody(issue: DecodeIssue): ServiceError {
+  return validationError({ [issue.path === "" ? "body" : issue.path]: `${issue.code}: ${issue.message}` });
+}
+
+/** The 400 of a decoded body: the decode failure alone, else the first failed rule of each field. */
+export function decodedBody(d: Decoded): Result<unknown, ServiceError> {
+  if (d.stop !== undefined) return err(invalidBody(d.stop));
+  if (d.violations.length === 0) return ok(d.value);
+  const details: Record<string, string> = {};
+  for (const v of d.violations) details[v.path === "" ? "body" : v.path] ??= `${v.code}: ${v.message}`;
+  return err(validationError(details));
+}
+
+/**
+ * Decodes JSON strictly (http contract section 7): duplicate names, bad escapes and invalid UTF-8
+ * are refused; a failure is one `INVALID_JSON` detail at the member being read, which never repeats the text.
+ */
 export function decodeJson(bytes: Uint8Array): Result<unknown, ServiceError> {
-  const invalid = (why: string): Result<never, ServiceError> => err(validationError({ body: `INVALID_JSON: ${why}` }));
-  let text: string;
-  try {
-    text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
-  } catch {
-    return invalid("malformed JSON");
-  }
-  const parsed = parseJsonNoDuplicateKeys(text);
-  if (parsed.ok) return parsed;
-  return invalid(/unexpected end|unterminated/.test(parsed.error) ? "unexpected end of input" : "malformed JSON");
+  const read = readJson(bytes);
+  return read.ok ? ok(read.value) : err(invalidBody({ path: fieldPath(read.failure.at), code: "INVALID_JSON", message: read.failure.message }));
+}
+
+/** Decodes and validates a JSON body against its schema (http contract sections 7 and 7.1). */
+export function decodeJsonBody(schema: SchemaBase<unknown>, bytes: Uint8Array): Result<unknown, ServiceError> {
+  return decodedBody(decodeSchemaJson(schema, bytes));
 }
 
 /** A JSON request body: 415 for another content type, then as `readBody`, then 400 for text that is not JSON. */

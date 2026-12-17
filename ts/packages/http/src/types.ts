@@ -348,12 +348,24 @@ function attachFastTextBody(res: Response, body: string): Response {
   return res;
 }
 
+const rawJson = (JSON as unknown as { rawJSON(text: string): unknown }).rawJSON;
+
+/** `JSON.stringify` that writes a `bigint` as the exact JSON number it is (a 64-bit id or amount). */
+export function stringifyJson(value: unknown, indent?: number): string {
+  try {
+    return JSON.stringify(value, null, indent);
+  } catch (e: unknown) {
+    if (!(e instanceof TypeError) || !/bigint/i.test(e.message)) throw e;
+    return JSON.stringify(value, (_k, v: unknown) => (typeof v === "bigint" ? rawJson(v.toString()) : v), indent);
+  }
+}
+
 export function json(
   status: number,
   body: unknown,
   headers?: HttpHeadersInit,
 ): Response {
-  const payload = JSON.stringify(body);
+  const payload = stringifyJson(body);
   if (headers === undefined) {
     return attachFastTextBody(new Response(payload, { status, headers: JSON_CONTENT_TYPE_HEADERS }), payload);
   }
