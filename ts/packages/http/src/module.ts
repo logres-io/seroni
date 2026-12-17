@@ -1,9 +1,11 @@
 import {
   Setting,
   between,
+  err,
   errorFields,
   formatNanos,
   ok,
+  startupError,
   type Boot,
   type Declarations,
   type Module,
@@ -11,6 +13,7 @@ import {
   type Serve,
   type SettingHandle,
   type StartupError,
+  type StartupProblem,
 } from "@seroni/core";
 import { compileApp, type CompiledHttpApp } from "./app-handler.ts";
 import { healthRoutes, metricsRoutes } from "./endpoints.ts";
@@ -24,6 +27,7 @@ import {
   checkHeaderNames,
   cors,
 } from "./middleware.ts";
+import { PROFILING_PATH, profilingRoutes, runtimeProfiler, type RuntimeProfiler } from "./profiling.ts";
 import type { SpaBundle } from "./spa.ts";
 import type {
   ContextResolver,
@@ -49,6 +53,12 @@ export const httpSettings = {
   maxBodyBytes: Setting.long("http.max-body-bytes", "Largest request body accepted, in bytes; larger requests get 413.")
     .checked(between(0, Number.MAX_SAFE_INTEGER))
     .default(5_242_880),
+  maxConnections: Setting.integer(
+    "http.max-connections",
+    "Maximum concurrent TCP connections accepted by the HTTP server; 0 means unlimited.",
+  )
+    .checked(between(0, 1_000_000))
+    .default(0),
   requestTimeout: Setting.duration(
     "http.request-timeout",
     "Time a request may take to be read, and an idle connection to be kept.",
@@ -71,6 +81,14 @@ export const httpSettings = {
   metricsBearerToken: Setting.secret(
     "http.metrics.bearer-token",
     "When set, the metrics endpoint requires 'Authorization: Bearer <token>'.",
+  ).optional(),
+  profilingEnabled: Setting.boolean(
+    "http.profiling.enabled",
+    "Serve the runtime's profiles under /debug/pprof; needs http.profiling.bearer-token.",
+  ).default(false),
+  profilingBearerToken: Setting.secret(
+    "http.profiling.bearer-token",
+    "The token the profiling endpoints require as 'Authorization: Bearer <token>'.",
   ).optional(),
   corsAllowedOrigins: Setting.stringList(
     "http.cors.allowed-origins",
@@ -100,6 +118,8 @@ export interface HttpBuildOptions {
   readonly resolver?: ContextResolver;
   readonly spa?: SpaBundle;
   readonly globalMiddleware?: readonly HttpMiddleware[];
+  /** What takes the profiles of `http.profiling.enabled`; `runtimeProfiler()` unless a test gives its own. */
+  readonly profiler?: RuntimeProfiler;
 }
 
 export interface HttpServing {
@@ -117,7 +137,7 @@ export interface HttpServing {
 }
 
 export interface HttpDeclared {
-  /** Builds the health and metrics routes, CORS and the compiled application, and the `Serve` that listens. */
+  /** Builds the health, metrics and profiling routes, CORS and the compiled application, and the `Serve` that listens. */
   build(boot: Boot, opts: HttpBuildOptions): Result<HttpServing, StartupError>;
 }
 
@@ -150,11 +170,14 @@ export const HttpModule: Module<HttpDeclared> = {
       host: d.setting(httpSettings.host),
       port: d.setting(httpSettings.port),
       maxBody: d.setting(httpSettings.maxBodyBytes),
+      maxConnections: d.setting(httpSettings.maxConnections),
       requestTimeout: d.setting(httpSettings.requestTimeout),
       grace: d.setting(httpSettings.shutdownGrace),
       metricsEnabled: d.setting(httpSettings.metricsEnabled),
       metricsPath: d.setting(httpSettings.metricsPath),
       metricsToken: d.setting(httpSettings.metricsBearerToken),
+      profiling: d.setting(httpSettings.profilingEnabled),
+      profilingToken: d.setting(httpSettings.profilingBearerToken),
     };
     const corsHandles: CorsHandles = {
       origins: d.setting(httpSettings.corsAllowedOrigins),
@@ -166,6 +189,31 @@ export const HttpModule: Module<HttpDeclared> = {
     return {
       build(boot, opts) {
         const mw = corsOf(boot, corsHandles);
+
+        const problems: StartupProblem[] = [];
+        const problem = (key: string, message: string): void => {
+          problems.push({ module: HTTP_MODULE_ID, key, message: `module '${HTTP_MODULE_ID}': key '${key}': ${message}` });
+        };
+        const maxConnections = boot.read(h.maxConnections);
+        const maxStreams = boot.config.getRaw("push.max-streams");
+        if (maxConnections > 0 && typeof maxStreams === "number" && maxConnections < maxStreams) {
+          problem(
+            h.maxConnections.key,
+            `must be at least push.max-streams (${maxStreams}) when non-zero, was ${maxConnections}`,
+          );
+        }
+        const profilingToken = boot.read(h.profilingToken);
+        let profiler: RuntimeProfiler | undefined;
+        const profiling: Route[] = [];
+        if (boot.read(h.profiling)) {
+          if (profilingToken === undefined || profilingToken.reveal().trim() === "") {
+            problem(h.profilingToken.key, "is required when http.profiling.enabled is true");
+          } else {
+            profiler = opts.profiler ?? runtimeProfiler();
+            profiling.push(...profilingRoutes({ bearerToken: profilingToken, profiler, crypto: boot.crypto }));
+            boot.logger.warn("the profiling endpoints are enabled", { path: PROFILING_PATH });
+          }
+        }
 
         const metricsToken = boot.read(h.metricsToken);
         const guarded = metricsToken !== undefined && metricsToken.reveal().trim() !== "";
@@ -188,6 +236,7 @@ export const HttpModule: Module<HttpDeclared> = {
                 crypto: boot.crypto,
               })
             : []),
+          ...profiling,
           ...opts.routes,
         ];
         const compiled = compileApp({
@@ -203,7 +252,8 @@ export const HttpModule: Module<HttpDeclared> = {
           metrics: boot.metrics,
           logger: boot.logger,
         });
-        if (!compiled.ok) return compiled;
+        if (!compiled.ok) problems.push(...compiled.error.problems);
+        if (!compiled.ok || problems.length > 0) return err(startupError(problems));
         const app = compiled.value;
         appRef = app;
 
@@ -231,9 +281,22 @@ export const HttpModule: Module<HttpDeclared> = {
         const grace = boot.read(h.grace);
         const serve: Serve = {
           async start() {
+            const missing = await profiler?.unavailable();
+            if (missing !== undefined) {
+              return err(
+                startupError([
+                  {
+                    module: HTTP_MODULE_ID,
+                    key: h.profiling.key,
+                    message: `module '${HTTP_MODULE_ID}': key '${h.profiling.key}': this runtime cannot take profiles: ${missing}`,
+                  },
+                ]),
+              );
+            }
             const res = await opts.adapter.listen(app.handler, {
               host: boot.read(h.host),
               port: boot.read(h.port),
+              ...(maxConnections > 0 ? { maxConnections } : {}),
               requestTimeoutMs: Number(boot.read(h.requestTimeout) / NS_PER_MS),
             });
             if (!res.ok) return res;

@@ -7,7 +7,7 @@ import {
   type Metrics,
   type Secret,
 } from "@seroni/core";
-import { json, problem, route, type Route } from "./types.ts";
+import { json, problem, route, text, type Route } from "./types.ts";
 
 export interface HealthRoutesOptions {
   readonly health: Health;
@@ -45,6 +45,16 @@ export function healthRoutes(opts: HealthRoutesOptions): readonly Route[] {
   ];
 }
 
+/**
+ * True when the request presents exactly one `Authorization: Bearer <token>` with this token, compared as
+ * digests in constant time (Go's rule for the metrics and profiling endpoints).
+ */
+export function bearerIs(req: Request, token: Secret, crypto: CryptoPort): boolean {
+  // two headers arrive joined with a comma, and then match no token
+  const sent = /^bearer (.*)$/i.exec(req.headers.get("Authorization") ?? "")?.[1];
+  return sent !== undefined && token.matches(sent, crypto);
+}
+
 export interface MetricsRouteOptions {
   readonly metrics: Metrics;
   readonly path?: string;
@@ -64,23 +74,11 @@ export function metricsRoutes(opts: MetricsRouteOptions): readonly Route[] {
       auth: "public",
       bypassGlobalMiddleware: true,
       handler: (req) => {
-        if (opts.bearerToken) {
-          const authHeader = req.headers.get("Authorization") ?? "";
-          if (!authHeader.startsWith("Bearer ")) {
-            return problem(serviceError(401, "UNAUTHENTICATED", "missing or invalid bearer token"));
-          }
-          const supplied = authHeader.slice("Bearer ".length);
-          if (!opts.bearerToken.matches(supplied, cryptoPort)) {
-            return problem(serviceError(401, "UNAUTHENTICATED", "missing or invalid bearer token"));
-          }
+        if (opts.bearerToken !== undefined && !bearerIs(req, opts.bearerToken, cryptoPort)) {
+          return problem(serviceError(401, "UNAUTHENTICATED", "a bearer token is required"));
         }
         const body = PrometheusText.write(opts.metrics.snapshot());
-        return new Response(body, {
-          status: 200,
-          headers: {
-            "Content-Type": "text/plain; version=0.0.4; charset=utf-8",
-          },
-        });
+        return text(200, body, { "Content-Type": "text/plain; version=0.0.4; charset=utf-8" });
       },
     }),
   ];

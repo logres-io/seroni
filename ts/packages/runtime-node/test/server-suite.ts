@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import net from "node:net";
 import { describe, it } from "node:test";
+import { noopLogger, type Logger } from "@seroni/core";
 import { compileApp, route, sseQueue, sseResponse, type AppHandler, type ListenOptions, type ServerAdapter } from "@seroni/http";
 
 export interface SuiteOptions {
@@ -15,6 +16,8 @@ export interface SuiteOptions {
   readonly refusesUnknownMethods?: boolean;
   /** Bun.serve sends every stream chunked, whatever Content-Length the answer has. */
   readonly streamsChunked?: boolean;
+  /** Bun.serve cannot limit its connections, so it refuses http.max-connections. */
+  readonly refusesMaxConnections?: boolean;
 }
 
 /** Behaviour every `ServerAdapter` must share; run by runtime-node and runtime-bun. */
@@ -321,6 +324,40 @@ export function serverSuite(name: string, make: () => ServerAdapter, opts: Suite
       });
     });
 
+    it("goes on with an echo whose upload was paused while the answer waited for a client that read late", async () => {
+      // the client sends it all at once and reads only later: the answer fills the client's window and a write
+      // waits, the upload goes on until more than uws-server's 16 MiB is queued and is then paused while that write
+      // waits; then the client reads, and everything must move again (uWebSockets.js gives no writable event to a
+      // paused connection, so its server asks by itself)
+      const handler: AppHandler = async (req) =>
+        new Response(req.body!.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({ transform: (c, out) => out.enqueue(c.map((b) => b ^ 1)) })));
+      await withServer(handler, async (_url, port) => {
+        const body = pattern(32 * 1024 * 1024);
+        for (let round = 0; round < 1; round++) {
+          const sock = net.connect(port, "127.0.0.1");
+          sock.setNoDelay(true);
+          sock.pause();
+          await new Promise<void>((r) => sock.once("connect", () => r()));
+          sock.write(`POST / HTTP/1.1\r\nHost: x\r\nContent-Length: ${body.byteLength}\r\nConnection: close\r\n\r\n`);
+          sock.write(body);
+          await new Promise((r) => setTimeout(r, 300));
+          let got = 0;
+          const done = new Promise<void>((resolve, reject) => {
+            sock.on("data", (d: Buffer) => void (got += d.byteLength));
+            sock.on("end", () => resolve());
+            sock.on("error", reject);
+          });
+          sock.resume();
+          try {
+            await within(done, 6000, `the echo (${got} bytes so far)`);
+          } finally {
+            sock.destroy();
+          }
+          assert.ok(got > body.byteLength, `${got} bytes`);
+        }
+      });
+    });
+
     it("streams a body of a declared length with that length", async () => {
       const body = pattern(3 * 1024 * 1024 + 7);
       const handler: AppHandler = async () => new Response(chunked(body, 60_000), { headers: { "content-length": String(body.byteLength) } });
@@ -558,6 +595,121 @@ export function serverSuite(name: string, make: () => ServerAdapter, opts: Suite
       await within(closing, 3000, "close");
       assert.ok(performance.now() - began < 2000);
       assert.deepEqual(ends, ["drain"]);
+    });
+  });
+
+  describe(`${name} the end of an answer`, { skip }, () => {
+    const lines = (): { logger: Logger; of(message: string): Record<string, unknown>[] } => {
+      const seen: { message: string; fields: Record<string, unknown> }[] = [];
+      const logger: Logger = {
+        ...noopLogger(),
+        info: (message, fields) => void seen.push({ message, fields: { ...fields } }),
+        error: (message, fields) => void seen.push({ message, fields: { ...fields } }),
+        child: () => logger,
+      };
+      return { logger, of: (m) => seen.filter((l) => l.message === m).map((l) => l.fields) };
+    };
+
+    it("writes the access line when the client went away in the middle of a stream", async () => {
+      const log = lines();
+      let cancelled = false;
+      const app = compileApp({
+        logger: log.logger,
+        routes: [
+          route({
+            method: "GET",
+            path: "/endless",
+            handler: () =>
+              new Response(
+                new ReadableStream<Uint8Array>({
+                  pull: async (c) => {
+                    await new Promise((r) => setTimeout(r, 2));
+                    c.enqueue(enc.encode("tick;"));
+                  },
+                  cancel: () => void (cancelled = true),
+                }),
+              ),
+          }),
+        ],
+      });
+      assert.ok(app.ok);
+      await withServer(app.value.handler, async (url) => {
+        const ac = new AbortController();
+        const res = await within(fetch(`${url}/endless`, { signal: ac.signal }), 2000, "headers");
+        const reader = res.body!.getReader();
+        await within(reader.read(), 2000, "a chunk");
+        assert.deepEqual(log.of("request"), []);
+        ac.abort();
+        await reader.read().catch(() => undefined);
+        const deadline = performance.now() + 2000;
+        while (log.of("request").length === 0 && performance.now() < deadline) await new Promise((r) => setTimeout(r, 5));
+        const [line] = log.of("request");
+        assert.equal(line?.["status"], 200);
+        assert.equal(line?.["error_code"], undefined);
+        assert.deepEqual(log.of("error after the response began"), []);
+        assert.ok(cancelled || performance.now() < deadline, "the source is cancelled");
+      });
+    });
+
+    it("sends a body that was complete with its length, though the access line watched it", async () => {
+      const log = lines();
+      const app = compileApp({
+        logger: log.logger,
+        routes: [route({ method: "GET", path: "/hello", handler: () => new Response("hello") })],
+      });
+      assert.ok(app.ok);
+      await withServer(app.value.handler, async (url) => {
+        const res = await fetch(`${url}/hello`);
+        assert.equal(res.headers.get("content-length"), "5");
+        assert.equal(await res.text(), "hello");
+        assert.equal(log.of("request").length, 1);
+      });
+    });
+  });
+
+  describe(`${name} http.max-connections`, { skip }, () => {
+    it(opts.refusesMaxConnections === true ? "is refused at start-up" : "closes a connection beyond the limit and counts them back", async () => {
+      const handler: AppHandler = async () => new Response("ok");
+      if (opts.refusesMaxConnections === true) {
+        const res = await make().listen(handler, { port: 0, host: "127.0.0.1", maxConnections: 2 });
+        assert.equal(res.ok, false);
+        if (!res.ok) assert.match(res.error.problems[0]?.message ?? "", /key 'http\.max-connections': .*cannot limit its connections/);
+        return;
+      }
+      await withServer(
+        handler,
+        async (_url, port) => {
+          const open = (): Promise<{ sock: net.Socket; answer: Promise<string> }> =>
+            new Promise((resolve) => {
+              const sock = net.connect(port, "127.0.0.1", () => {
+                let text = "";
+                const answer = new Promise<string>((done) => {
+                  sock.on("data", (d) => {
+                    text += d.toString();
+                    if (text.endsWith("ok")) done(text);
+                  });
+                  sock.on("close", () => done(text));
+                  sock.on("error", () => undefined);
+                });
+                sock.write("GET / HTTP/1.1\r\nHost: x\r\n\r\n");
+                resolve({ sock, answer });
+              });
+            });
+          const a = await open();
+          const b = await open();
+          assert.match(await within(a.answer, 2000, "the first"), /^HTTP\/1\.1 200/);
+          assert.match(await within(b.answer, 2000, "the second"), /^HTTP\/1\.1 200/);
+          const c = await open();
+          assert.equal(await within(c.answer, 2000, "the third"), "", "the third is closed unanswered");
+          a.sock.destroy();
+          await new Promise((r) => setTimeout(r, 50));
+          const d = await open();
+          assert.match(await within(d.answer, 2000, "one after a close"), /^HTTP\/1\.1 200/);
+          b.sock.destroy();
+          d.sock.destroy();
+        },
+        { maxConnections: 2 },
+      );
     });
   });
 }

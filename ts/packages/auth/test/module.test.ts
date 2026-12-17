@@ -314,6 +314,97 @@ describe("AuthModule", () => {
     assert.equal(st.tokenAuth, undefined);
   });
 
+  it("a login theme rides on the authorize URL, and the default landing replaces an unusable returnTo", async () => {
+    const c = await configure(GOOD);
+    if (!c.ok) return assert.fail(c.text);
+    const st: IdpState = { tokenAuth: undefined, nonce: "", tokenCalls: 0 };
+    const built = c.auth.build(c.configured.boot, { ...opts(st), loginTheme: "acme", defaultLanding: "/orders" });
+    if (!built.ok) return assert.fail(formatStartupError(built.error));
+    const app = compileApp({ routes: built.value.routes, resolver: built.value.resolver, clock });
+    if (!app.ok) return assert.fail("compile");
+    const tc = new TestClient(app.value.handler);
+    const signIn = async (returnTo: string): Promise<string | null> => {
+      const login = await tc.send({ method: "GET", path: `/auth/login${returnTo}`, headers: { "Sec-Fetch-Mode": "navigate" } });
+      const loc = new URL(login.headers.get("location")!);
+      assert.equal(loc.searchParams.get("client"), "acme");
+      st.nonce = loc.searchParams.get("nonce")!;
+      const cb = await tc.send({
+        method: "GET",
+        path: `/auth/callback?code=c1&state=${encodeURIComponent(loc.searchParams.get("state")!)}`,
+        headers: { Cookie: login.headers.get("set-cookie")!.split(";")[0]!, "Sec-Fetch-Mode": "navigate" },
+      });
+      return cb.headers.get("location");
+    };
+    assert.equal(await signIn(""), "/orders");
+    assert.equal(await signIn("?returnTo=https%3A%2F%2Fevil.example%2F"), "/orders");
+    assert.equal(await signIn("?returnTo=%2F%2Fevil.example"), "/orders");
+    assert.equal(await signIn("?returnTo=%2Fhome"), "/home");
+
+    const plain = c.auth.build(c.configured.boot, opts(st));
+    if (!plain.ok) return assert.fail(formatStartupError(plain.error));
+    const plainApp = compileApp({ routes: plain.value.routes, resolver: plain.value.resolver, clock });
+    if (!plainApp.ok) return assert.fail("compile");
+    const login = await new TestClient(plainApp.value.handler).send({ method: "GET", path: "/auth/login", headers: { "Sec-Fetch-Mode": "navigate" } });
+    assert.equal(new URL(login.headers.get("location")!).searchParams.has("client"), false);
+
+    const refused = c.auth.build(c.configured.boot, { ...opts(st), loginTheme: "Acme Corp", defaultLanding: "https://evil.example/" });
+    assert.equal(refused.ok, false);
+    if (!refused.ok) {
+      const text = formatStartupError(refused.error);
+      assert.match(text, /a login theme is a client identifier: Acme Corp/);
+      assert.match(text, /the default landing must be a same-origin path: https:\/\/evil\.example\//);
+    }
+    for (const theme of ["-acme", "acme-", "a".repeat(65)]) {
+      assert.equal(c.auth.build(c.configured.boot, { ...opts(st), loginTheme: theme }).ok, false, theme);
+    }
+    assert.equal(c.auth.build(c.configured.boot, { ...opts(st), loginTheme: "a".repeat(64) }).ok, true);
+  });
+
+  it("a route declared with acceptForms takes a form body from the session cookie after the provenance rules; no other does", async () => {
+    const c = await configure(GOOD);
+    if (!c.ok) return assert.fail(c.text);
+    const st: IdpState = { tokenAuth: undefined, nonce: "", tokenCalls: 0 };
+    const built = c.auth.build(c.configured.boot, opts(st));
+    if (!built.ok) return assert.fail(formatStartupError(built.error));
+    const made = (): Response => json(201, {});
+    const app = compileApp({
+      routes: [
+        ...built.value.routes,
+        route({ method: "POST", path: "/ui/things", auth: { context: true }, acceptForms: true, handler: made }),
+        route({ method: "POST", path: "/api/things", auth: { context: true }, handler: made }),
+      ],
+      resolver: built.value.resolver,
+      globalMiddleware: built.value.globalMiddleware,
+      clock,
+    });
+    if (!app.ok) return assert.fail("compile");
+    const tc = new TestClient(app.value.handler);
+    const login = await tc.send({ method: "GET", path: "/auth/login", headers: { "Sec-Fetch-Mode": "navigate" } });
+    const loc = new URL(login.headers.get("location")!);
+    st.nonce = loc.searchParams.get("nonce")!;
+    const cb = await tc.send({
+      method: "GET",
+      path: `/auth/callback?code=c1&state=${encodeURIComponent(loc.searchParams.get("state")!)}`,
+      headers: { Cookie: login.headers.get("set-cookie")!.split(";")[0]!, "Sec-Fetch-Mode": "navigate" },
+    });
+    const session = cb.headers.getSetCookie().find((x) => x.startsWith("__Host-fw_session="))!.split(";")[0]!;
+    const post = async (path: string, type: string, more: Record<string, string>): Promise<{ status: number; error?: string }> => {
+      const r = await tc.send({ method: "POST", path, body: "a=b", headers: { Cookie: session, "Content-Type": type, ...more } });
+      const text = await r.text();
+      return { status: r.status, ...(text.startsWith("{") ? { error: (JSON.parse(text) as { error?: string }).error } : {}) };
+    };
+    const urlencoded = "application/x-www-form-urlencoded";
+    for (const type of [urlencoded, "multipart/form-data; boundary=x"]) {
+      assert.equal((await post("/ui/things", type, { "Sec-Fetch-Site": "same-origin" })).status, 201, type);
+    }
+    assert.equal((await post("/ui/things", urlencoded, { Origin: "https://app.example.test" })).status, 201);
+    for (const more of [{ "Sec-Fetch-Site": "cross-site" }, { Origin: "https://evil.example" }, {}]) {
+      assert.deepEqual(await post("/ui/things", urlencoded, more), { status: 403, error: "CROSS_ORIGIN_REQUEST" }, JSON.stringify(more));
+    }
+    assert.equal((await post("/ui/things", "text/plain", { "Sec-Fetch-Site": "same-origin" })).status, 415);
+    assert.equal((await post("/api/things", urlencoded, { "Sec-Fetch-Site": "same-origin" })).status, 415);
+  });
+
   it("env overrides YAML", async () => {
     const c = await configure(GOOD, { AUTH_CLIENT_ID: "from-env" });
     if (!c.ok) return assert.fail(c.text);

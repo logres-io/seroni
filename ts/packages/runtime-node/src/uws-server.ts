@@ -43,6 +43,8 @@ interface UwsResponse {
 }
 
 interface UwsApp {
+  /** Called with 1 for a connection as it opens, and -1 as it closes. */
+  filter(cb: (res: UwsResponse, count: number) => void): UwsApp;
   any(pattern: string, handler: (res: UwsResponse, req: UwsRequest) => void): UwsApp;
   listen(host: string, port: number, cb: (token: unknown) => void): UwsApp;
   listen(host: string, port: number, options: number, cb: (token: unknown) => void): UwsApp;
@@ -386,6 +388,15 @@ export function uwsServer(): ServerAdapter {
 
       return new Promise((resolve) => {
         const server = uws.App();
+
+        const most = opts.maxConnections ?? 0;
+        if (most > 0) {
+          let connections = 0;
+          server.filter((conn, count) => {
+            connections += count;
+            if (count > 0 && connections > most) conn.close();
+          });
+        }
 
         server.any("/*", (uwsRes, uwsReq) => {
           // the engine's request is only valid until this returns

@@ -1,4 +1,4 @@
-import type { Declarations, Module } from "@seroni/core";
+import { textTable, type Declarations, type Module } from "@seroni/core";
 import { openapiCommand } from "./document.ts";
 import type { DocumentSpec } from "./emit.ts";
 
@@ -25,17 +25,12 @@ export const OpenApiModule: Module<OpenApiDeclared> = {
   id: OPENAPI_MODULE_ID,
   declare(d: Declarations): OpenApiDeclared {
     let spec: DocumentSpec | undefined;
-    const unset = (out: { write(t: string): void }): number => {
-      process.stderr.write("no OpenAPI document was declared (OpenApiModule.document)\n");
-      void out;
-      return 1;
-    };
+    // without a document Go prints what is missing (no info), and so does this
     d.declarationCommand("openapi", async (args, out) =>
-      spec === undefined ? unset(out) : openapiCommand(spec, { stdout: (t) => out.write(t) }).run(args),
+      openapiCommand(spec ?? { operations: [] }, { stdout: (t) => out.write(t) }).run(args),
     );
     d.declarationCommand("routes", async (args, out) => {
-      if (spec === undefined) return unset(out);
-      const rows: RouteRow[] = spec.operations
+      const rows: RouteRow[] = [...(spec?.operations ?? [])]
         .map((op) => ({
           method: op.method,
           pattern: op.path,
@@ -50,10 +45,7 @@ export const OpenApiModule: Module<OpenApiDeclared> = {
       }
       const table: string[][] = [["METHOD", "PATTERN", "ID", "PERMISSION", "OPERATORS_ONLY"]];
       for (const r of rows) table.push([r.method, r.pattern, r.id || "-", r.permission || "-", String(r.operatorsOnly)]);
-      const widths = table[0]!.map((_, i) => Math.max(...table.map((row) => (row[i] ?? "").length)));
-      for (const row of table) {
-        out.write(`${row.map((c, i) => (i === row.length - 1 ? c : c.padEnd((widths[i] ?? 0) + 2))).join("")}\n`);
-      }
+      out.write(textTable(table));
       return 0;
     });
     return {

@@ -43,6 +43,11 @@ export interface ListenOptions {
   /** How long a request may take to arrive, and an idle connection is kept. Never a limit on the answer: a stream may last. */
   readonly requestTimeoutMs?: number;
   /**
+   * The most connections open at a time, idle ones too; 0 or absent for no limit. One more is closed as it
+   * arrives. It counts for this process. A server that cannot limit them refuses to start.
+   */
+  readonly maxConnections?: number;
+  /**
    * Allow multiple worker processes to bind the same TCP port (`SO_REUSEPORT`).
    * Used by multi-worker HTTP clusters (`runCluster` / `serveCluster`).
    */
@@ -83,6 +88,9 @@ export interface HttpRequestState {
   params: Readonly<Record<string, string>>;
   /** The body limit in force: the matched route's, else the application's. */
   maxBodyBytes?: number;
+  /** The matched route's `acceptForms` and `openToHeldClients`, set before its Context is resolved. */
+  acceptForms?: boolean;
+  openToHeldClients?: boolean;
   /** The `error` value for the access line, of an answer that was not made by `problem`. */
   errorCode?: string;
   errorOrigin?: string;
@@ -179,6 +187,17 @@ export interface RouteSpec<
   readonly forResource?: ResourceAudience;
   readonly middleware?: readonly HttpMiddleware[];
   readonly maxBodyBytes?: number;
+  /**
+   * Server-rendered pages post to this route: the session cookie's cross-origin check takes a form body
+   * (`application/x-www-form-urlencoded`, `multipart/form-data`) here besides JSON. The provenance rules
+   * come first and stay the same.
+   */
+  readonly acceptForms?: boolean;
+  /**
+   * A client the application holds (suspended, or announced to leave) may still call this route: the
+   * gate of the client lifecycle reads it. Without a gate it changes nothing.
+   */
+  readonly openToHeldClients?: boolean;
   readonly bypassGlobalMiddleware?: boolean;
   readonly handler: RouteHandler<
     (PS extends SchemaBase<unknown> ? Static<PS> : Readonly<Record<string, string>>) &
@@ -202,6 +221,8 @@ export interface Route {
   readonly forResource?: ResourceAudience;
   readonly middleware: readonly HttpMiddleware[];
   readonly maxBodyBytes?: number;
+  readonly acceptForms?: boolean;
+  readonly openToHeldClients?: boolean;
   readonly bypassGlobalMiddleware?: boolean;
   /** Mistakes found when the route was made; `compileApp` reports them with the other start-up problems. */
   readonly problems?: readonly string[];
@@ -222,6 +243,8 @@ export function route<
   let auth: RouteAuth = spec.auth ?? "public";
   let middleware: readonly HttpMiddleware[] = spec.middleware ?? [];
   let maxBodyBytes = spec.maxBodyBytes;
+  let acceptForms = spec.acceptForms;
+  let openToHeld = spec.openToHeldClients;
   let module = spec.module;
   if (spec.at !== undefined) {
     if (spec.path !== undefined) problems.push("give path or at, not both");
@@ -249,6 +272,8 @@ export function route<
     }
     middleware = [...g.middleware, ...middleware];
     maxBodyBytes ??= g.maxBodyBytes;
+    acceptForms ??= g.acceptForms;
+    openToHeld ??= g.openToHeldClients;
     module ??= g.module;
   } else if (spec.path === undefined) {
     problems.push("give path or at");
@@ -269,6 +294,8 @@ export function route<
     ...(spec.forResource !== undefined ? { forResource: spec.forResource } : {}),
     middleware: [...middleware],
     ...(maxBodyBytes !== undefined ? { maxBodyBytes } : {}),
+    ...(acceptForms === true ? { acceptForms } : {}),
+    ...(openToHeld === true ? { openToHeldClients: true } : {}),
     ...(spec.bypassGlobalMiddleware !== undefined
       ? { bypassGlobalMiddleware: spec.bypassGlobalMiddleware }
       : {}),
@@ -312,6 +339,7 @@ export type HttpBodyInit = RequestInit["body"];
 const FAST_TEXT_BODY = Symbol.for("seroni.http.fastTextBody");
 const STREAMED = Symbol.for("seroni.http.streamed");
 const FAILURE = Symbol.for("seroni.http.failure");
+const WHOLE = Symbol.for("seroni.http.whole");
 const JSON_CONTENT_TYPE_HEADERS = Object.freeze({ "Content-Type": "application/json" });
 const TEXT_CONTENT_TYPE_HEADERS = Object.freeze({ "Content-Type": "text/plain; charset=utf-8" });
 
@@ -396,7 +424,12 @@ export function problem(error: ServiceError, extraHeaders?: HttpHeadersInit): Re
   return Object.defineProperty(res, FAILURE, { value: error, enumerable: false, configurable: true });
 }
 
-/** True for a live stream: an event stream, or a response marked with the idempotency package's `markStreamed`. */
+/** Marks an answer that lasts by design: `isStreamed` is then true for it. */
+export function markStreamed(res: Response): Response {
+  return Object.defineProperty(res, STREAMED, { value: true, enumerable: false, configurable: true });
+}
+
+/** True for a live stream: an event stream, or a response marked with `markStreamed`. */
 export function isStreamed(res: Response): boolean {
   return (res as { readonly [STREAMED]?: boolean })[STREAMED] === true || /^text\/event-stream\b/i.test(res.headers.get("Content-Type") ?? "");
 }
@@ -406,18 +439,35 @@ export function failureOf(res: Response): ServiceError | undefined {
   return (res as { readonly [FAILURE]?: ServiceError })[FAILURE];
 }
 
+/** Marks an answer whose body is complete, so nothing waits for its end. */
+export function wholeBody(res: Response): Response {
+  return Object.defineProperty(res, WHOLE, { value: true, enumerable: false, configurable: true });
+}
+
+/** True when the framework made the body whole: `json`, `text`, `problem`, or `wholeBody`. */
+export function fixedBody(res: Response): boolean {
+  const marks = res as { readonly [WHOLE]?: boolean; readonly [FAST_TEXT_BODY]?: string };
+  return marks[WHOLE] === true || marks[FAST_TEXT_BODY] !== undefined;
+}
+
+/** A copy with another body, or the same one. What says how the body was made is kept only with that body. */
+export function rebuilt(res: Response, body: ReadableStream<Uint8Array> | Uint8Array | null): Response {
+  const copy = new Response(body as HttpBodyInit, { status: res.status, statusText: res.statusText, headers: res.headers });
+  for (const mark of body === res.body ? [FAST_TEXT_BODY, WHOLE, STREAMED, FAILURE] : [STREAMED, FAILURE]) {
+    const d = Object.getOwnPropertyDescriptor(res, mark);
+    if (d !== undefined) Object.defineProperty(copy, mark, d);
+  }
+  return copy;
+}
+
 /** Changes a response's headers in place, or on a copy when they are immutable (a redirect, a fetched answer). */
 export function withHeaders(res: Response, change: (headers: Headers) => void): Response {
   try {
     change(res.headers);
     return res;
   } catch {
-    const copy = new Response(res.body, { status: res.status, statusText: res.statusText, headers: res.headers });
+    const copy = rebuilt(res, res.body);
     change(copy.headers);
-    for (const mark of [FAST_TEXT_BODY, STREAMED, FAILURE]) {
-      const d = Object.getOwnPropertyDescriptor(res, mark);
-      if (d !== undefined) Object.defineProperty(copy, mark, d);
-    }
     return copy;
   }
 }

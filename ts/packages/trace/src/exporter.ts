@@ -23,7 +23,7 @@ import type { SpanSink } from "./tracer.ts";
 export const DEFAULT_QUEUE_SIZE = 2048;
 /** Default maximum spans per exported batch (contract §8). */
 export const DEFAULT_BATCH_SIZE = 512;
-/** Default periodic flush interval (`tracing.export-interval`: 5s, contract §8). */
+/** Default periodic flush interval (5s, contract §8). */
 export const DEFAULT_EXPORT_INTERVAL_MS = 5_000;
 /** Default per-batch export timeout (10s). */
 export const DEFAULT_EXPORT_TIMEOUT_MS = 10_000;
@@ -182,7 +182,6 @@ export interface QueueOptions {
 
 interface QueueMetrics {
   readonly spansTotal: CounterFamily;
-  readonly droppedSpansTotal: CounterFamily;
   readonly exportDuration: TimerFamily;
 }
 
@@ -192,10 +191,6 @@ function registerQueueMetrics(metrics: Metrics): QueueMetrics {
       "fw_tracing_spans_total",
       "Spans by what became of them.",
       "result",
-    ),
-    droppedSpansTotal: metrics.counter(
-      "fw_tracing_dropped_spans_total",
-      "Spans dropped because the bounded export queue was full or export failed.",
     ),
     exportDuration: metrics.timer(
       "fw_tracing_export_duration_seconds",
@@ -215,8 +210,8 @@ function sleepMs(ms: number): Promise<void> {
 /**
  * Non-blocking bounded export queue sitting between `Tracer` and a `SpanExporter` (contract §8).
  *
- * `keep()` never blocks: overflow spans are dropped immediately and recorded in
- * `fw_tracing_dropped_spans_total` and `fw_tracing_spans_total{result="dropped_queue"}`.
+ * `keep()` never blocks: overflow spans are dropped immediately and counted in
+ * `fw_tracing_spans_total{result="dropped_queue"}`.
  */
 export class ExportQueue {
   readonly #exporter: SpanExporter;
@@ -427,9 +422,6 @@ export class ExportQueue {
     if (count === 0) return;
     if (this.#metrics !== undefined) {
       this.#metrics.spansTotal.labels(result).inc(count);
-      if (result === RESULT_DROPPED_QUEUE || result === RESULT_DROPPED_SEND) {
-        this.#metrics.droppedSpansTotal.inc(count);
-      }
     }
     if (this.#counted !== undefined) {
       this.#counted(result, count);

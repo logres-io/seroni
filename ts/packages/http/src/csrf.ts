@@ -49,6 +49,18 @@ function hasBody(request: Request): boolean {
   return length !== null && length !== "" ? !/^\s*0+\s*$/.test(length) : request.body !== null;
 }
 
+const FORMS = Symbol.for("seroni.http.acceptForms");
+
+/** Ties the matched route's `acceptForms` to the request, for `isFormRoute`. */
+export function bindFormRoute(request: Request): void {
+  Object.defineProperty(request, FORMS, { value: true, enumerable: false, configurable: true });
+}
+
+/** True when the request was matched to a route that takes form bodies (`acceptForms`). The sessions guard reads it. */
+export function isFormRoute(request: Request): boolean {
+  return (request as { readonly [FORMS]?: boolean })[FORMS] === true;
+}
+
 export interface CsrfGuardOptions {
   /** `auth.public-base-url`. */
   readonly publicBaseUrl: string;

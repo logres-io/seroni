@@ -255,6 +255,14 @@ describe("generateCookieKey", () => {
     assert.ok(CookieKeys.parse(a.value).ok);
     for (const bad of ["", "a b", "a:b", "k".repeat(17)]) assert.equal(generateCookieKey(bad).ok, false, bad);
   });
+
+  it("takes a key id of at most 16 characters, as the contract and Go (sessions-and-login.md)", () => {
+    const sixteen = generateCookieKey("k".repeat(16));
+    assert.ok(sixteen.ok && CookieKeys.parse(sixteen.value).ok);
+    const seventeen = `${"k".repeat(17)}:${"A".repeat(43)}`;
+    assert.equal(CookieKeys.parse(seventeen).ok, false);
+    assert.throws(() => new CookieKeys([{ kid: "k".repeat(17), key: new Uint8Array(32) }]));
+  });
 });
 
 describe("the session store contract", () => {

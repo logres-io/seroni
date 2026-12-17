@@ -12,7 +12,7 @@ import {
 } from "@seroni/core";
 import { applySecurityHeaders, DEFAULT_SPA_CSP } from "./middleware.ts";
 import type { CompiledRoute } from "./router.ts";
-import { problem, type HttpMethod } from "./types.ts";
+import { problem, type HttpMethod, wholeBody, withHeaders } from "./types.ts";
 
 const CONTENT_TYPES: Readonly<Record<string, string>> = {
   ".html": "text/html; charset=utf-8",
@@ -282,13 +282,7 @@ export class SpaHandler {
   }
 
   #secure(res: Response): Response {
-    const out = new Response(res.body, {
-      status: res.status,
-      statusText: res.statusText,
-      headers: res.headers,
-    });
-    applySecurityHeaders(out.headers, { contentSecurityPolicy: this.#bundle.csp });
-    return out;
+    return withHeaders(res, (h) => void applySecurityHeaders(h, { contentSecurityPolicy: this.#bundle.csp }));
   }
 
   #notFound(): Response {
@@ -314,7 +308,7 @@ export class SpaHandler {
       "Content-Length": String(file.bytes.byteLength),
     });
     const body = method === "HEAD" ? null : new Uint8Array(file.bytes);
-    return this.#secure(new Response(body, { status: 200, headers: h }));
+    return this.#secure(wholeBody(new Response(body, { status: 200, headers: h })));
   }
 
   /**

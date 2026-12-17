@@ -12,7 +12,7 @@ import {
   type Result,
   type ServiceError,
 } from "@seroni/core";
-import { csrfCheck, withHeaders, type HttpMiddleware } from "@seroni/http";
+import { csrfCheck, isFormRoute, withHeaders, type HttpMiddleware } from "@seroni/http";
 import { mayActForClient, resolveClientForPrincipal } from "./jwt.ts";
 import type { AuthPrincipal, SessionManager } from "./session-manager.ts";
 
@@ -177,6 +177,7 @@ export class Sessions {
   csrf(request: Request): ServiceError | null {
     return csrfCheck(request, {
       publicBaseUrl: this.#o.publicBaseUrl,
+      acceptForms: isFormRoute(request),
       ...(this.#o.logger !== undefined ? { logger: this.#o.logger } : {}),
     });
   }

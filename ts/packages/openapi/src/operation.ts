@@ -89,6 +89,9 @@ export interface OperationSpec<
   /** Route middleware, run after the context is resolved and before the permission check. */
   readonly middleware?: readonly HttpMiddleware[];
   readonly maxBodyBytes?: number;
+  /** The route options of `@seroni/http`; in a group, the group's unless given here. */
+  readonly acceptForms?: boolean;
+  readonly openToHeldClients?: boolean;
 }
 
 /** A typed operation: a value written once, declared for the document and bound to a handler. */
@@ -108,6 +111,8 @@ export interface Operation<
   readonly permission?: Permission;
   readonly middleware: readonly HttpMiddleware[];
   readonly maxBodyBytes?: number;
+  readonly acceptForms?: boolean;
+  readonly openToHeldClients?: boolean;
 }
 
 const ID_RE = /^[a-z][A-Za-z0-9]*$/;
@@ -224,6 +229,8 @@ export function operation<
   let errors = [...(spec.errors ?? [])];
   let middleware = [...(spec.middleware ?? [])];
   let maxBodyBytes = spec.maxBodyBytes;
+  let acceptForms = spec.acceptForms;
+  let openToHeldClients = spec.openToHeldClients;
   let secured = own !== "public";
   let permission = own !== "public" ? own.permission : undefined;
   let operatorsOnly = own !== "public" && own.operatorsOnly === true;
@@ -249,6 +256,8 @@ export function operation<
     ];
     middleware = [...g.middleware, ...middleware];
     maxBodyBytes ??= g.maxBodyBytes;
+    acceptForms ??= g.acceptForms;
+    openToHeldClients ??= g.openToHeldClients;
   } else if (spec.path === undefined) {
     problems.push("give path or at");
   }
@@ -279,6 +288,8 @@ export function operation<
     middleware,
     ...(group !== undefined ? { group } : {}),
     ...(maxBodyBytes !== undefined ? { maxBodyBytes } : {}),
+    ...(acceptForms === true ? { acceptForms } : {}),
+    ...(openToHeldClients === true ? { openToHeldClients } : {}),
   };
   return Object.freeze(out) as unknown as Operation<P & G, Q, B, R, GS extends true ? true : A extends "public" ? false : true>;
 }
@@ -561,6 +572,8 @@ export function bind<O extends Operation>(op: O, handler: Handler<O>, options: B
     auth: op.secured ? { context: true } : "public",
     middleware: op.middleware,
     ...(op.maxBodyBytes !== undefined ? { maxBodyBytes: op.maxBodyBytes } : {}),
+    ...(op.acceptForms === true ? { acceptForms: true } : {}),
+    ...(op.openToHeldClients === true ? { openToHeldClients: true } : {}),
     handler: async (req, c) => {
       // a malformed query is an error of an operation that declares query parameters, next to its other ones
       const query = Object.keys(op.query).length > 0 ? parseQuery(c.rawQuery) : ok(new Map<string, readonly string[]>());

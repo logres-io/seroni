@@ -1,6 +1,7 @@
 import { activeSpan } from "@seroni/core";
 import { draining } from "./drain.ts";
 import { parseQuery, rawQueryOf } from "./query.ts";
+import { markStreamed } from "./types.ts";
 
 /** One server-sent event. */
 export interface SseEvent {
@@ -239,12 +240,12 @@ export function sseResponse(source: SseSource, opts: SseOptions = {}): Response 
     },
     new CountQueuingStrategy({ highWaterMark: 1 }),
   );
-  const res = new Response(body, {
-    status: 200,
-    headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", "X-Accel-Buffering": "no" },
-  });
-  Object.defineProperty(res, Symbol.for("seroni.http.streamed"), { value: true, enumerable: false, configurable: true });
-  return res;
+  return markStreamed(
+    new Response(body, {
+      status: 200,
+      headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", "X-Accel-Buffering": "no" },
+    }),
+  );
 }
 
 /**

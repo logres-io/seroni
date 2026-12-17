@@ -1,7 +1,11 @@
-import type { HttpMiddleware, HttpRequestState } from "@seroni/http";
+import { isStreamed, whenAnswered, withHeaders, type HttpMiddleware, type HttpRequestState } from "@seroni/http";
 import { attrInt, attrStr, SpanKind, withSpan } from "./span.ts";
 import { applyTraceKeep, rootOptionsFromIncoming, type Tracer } from "./tracer.ts";
 import { extractHeaders, formatTraceparent, HEADER_TRACEPARENT } from "./wire.ts";
+
+function typeOf(error: unknown): string {
+  return error instanceof Error ? error.constructor?.name || error.name || "Error" : typeof error;
+}
 
 export interface TraceMiddlewareOptions {
   /** Application name used for `{application}:admin:tracing:capture` permission checks. */
@@ -67,10 +71,7 @@ export function traceMiddleware(
         rootSpan.setAttr(attrStr("fw.correlation_id", state.correlationId));
       }
 
-      const contentType = response.headers.get("content-type") ?? "";
-      if (contentType.toLowerCase().includes("text/event-stream")) {
-        rootSpan.markStream();
-      }
+      if (isStreamed(response)) rootSpan.markStream();
 
       if (response.status >= 500) {
         // Contract §6.3: fixed framework message, never raw error text.
@@ -78,23 +79,20 @@ export function traceMiddleware(
       }
 
       // Write traceparent on every response (errors and 404s included, contract §3).
-      const finalCtx = rootSpan.context();
-      const tp = formatTraceparent(finalCtx);
-      const outHeaders = new Headers(response.headers);
-      outHeaders.set(HEADER_TRACEPARENT, tp);
-      return new Response(response.body, {
-        status: response.status,
-        statusText: response.statusText,
-        headers: outHeaders,
+      const tp = formatTraceparent(rootSpan.context());
+      const out = withHeaders(response, (h) => h.set(HEADER_TRACEPARENT, tp));
+      // the span lasts as long as the answer: a stream's ends with the stream
+      return whenAnswered(out, state.request.signal, (failure) => {
+        if (failure !== undefined && !state.request.signal.aborted) {
+          rootSpan.failWithType("the handler failed", typeOf(failure.error));
+        }
+        rootSpan.end();
       });
     } catch (error: unknown) {
-      const errorType =
-        error instanceof Error ? error.constructor?.name || error.name || "Error" : typeof error;
       // Contract §6.3: fixed framework message, never raw error text.
-      rootSpan.failWithType("the handler failed", errorType);
-      throw error;
-    } finally {
+      rootSpan.failWithType("the handler failed", typeOf(error));
       rootSpan.end();
+      throw error;
     }
   };
 }

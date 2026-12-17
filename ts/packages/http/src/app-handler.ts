@@ -34,6 +34,8 @@ import {
   limitUndeclaredBody,
   readBody,
 } from "./body.ts";
+import { whenAnswered } from "./answered.ts";
+import { bindFormRoute } from "./csrf.ts";
 import { bindDrain } from "./drain.ts";
 import { parseTraceParent } from "./middleware.ts";
 import { firstValues, parseQuery } from "./query.ts";
@@ -318,6 +320,9 @@ export function compileApp(opts: CompileAppOptions): Result<CompiledHttpApp, Sta
     const routeDef = compiled.route;
     state.matchedRoute = routeDef.path;
     state.params = match.params;
+    state.acceptForms = routeDef.acceptForms === true;
+    state.openToHeldClients = routeDef.openToHeldClients === true;
+    if (state.acceptForms) bindFormRoute(state.request);
 
     // Context resolution
     if (routeDef.auth !== "public" && routeDef.auth.context) {
@@ -410,12 +415,8 @@ export function compileApp(opts: CompileAppOptions): Result<CompiledHttpApp, Sta
   // Fixed outer middleware:
   // 1) Correlation ID + traceparent + nosniff
   const correlationMw: HttpMiddleware = async (state, next) => {
-    const rawHeader = state.request.headers.get("X-Correlation-Id");
-    if (rawHeader !== null && CorrelationId.isValid(rawHeader)) {
-      state.correlationId = CorrelationId.of(rawHeader);
-    } else {
-      state.correlationId = CorrelationId.of(ids.generate());
-    }
+    const sent = CorrelationId.parse(state.request.headers.get("X-Correlation-Id") ?? "");
+    state.correlationId = sent.ok ? sent.value : CorrelationId.of(ids.generate());
     const tp = parseTraceParent(state.request.headers.get("traceparent"));
     if (tp) {
       state.traceParent = tp;
@@ -443,20 +444,26 @@ export function compileApp(opts: CompileAppOptions): Result<CompiledHttpApp, Sta
     }
   };
 
-  // 3) Access log & metrics
+  // 3) Access log & metrics, at the end of the answer: a stream's line says how long it lasted.
   const accessLogMw: HttpMiddleware = async (state, next) => {
     const startMs = clock.monotonicMs();
     const res = await next(state);
-    const tookMs = clock.monotonicMs() - startMs;
+    const status = res.status;
+    const failure = failureOf(res);
+    return whenAnswered(res, state.request.signal, (broken) => {
+      const tookMs = clock.monotonicMs() - startMs;
+      reqCounter.labels(state.method, state.matchedRoute, String(status)).inc();
+      reqDuration.labels(state.method, state.matchedRoute).recordMs(tookMs);
 
-    reqCounter.labels(state.method, state.matchedRoute, String(res.status)).inc();
-    reqDuration.labels(state.method, state.matchedRoute).recordMs(tookMs);
-
-    if (hasLogger) {
+      const fault = broken !== undefined && !clientGone(state.request, broken.error) ? broken : undefined;
+      if (fault !== undefined) {
+        logger.error("error after the response began", failed(state, fault.error), state.context);
+      }
+      if (!hasLogger) return;
       const fields: Record<string, unknown> = {
         method: state.method,
         route: state.matchedRoute,
-        status: res.status,
+        status,
         took_ms: Math.trunc(tookMs),
         cid: state.correlationId,
       };
@@ -464,14 +471,13 @@ export function compileApp(opts: CompileAppOptions): Result<CompiledHttpApp, Sta
         fields["trace_id"] = state.traceParent.traceId;
         fields["span_id"] = state.traceParent.parentId;
       }
-      const failure = failureOf(res);
-      const code = state.errorCode ?? failure?.code;
+      const cause = fault === undefined ? failure : serviceErrorIn(fault.error);
+      const code = fault !== undefined ? (cause?.code ?? "INTERNAL") : (state.errorCode ?? cause?.code);
       if (code !== undefined) fields[ErrorKey.code] = code;
-      const origin = state.errorOrigin ?? originOf(failure);
+      const origin = fault !== undefined ? originOf(fault.error) : (state.errorOrigin ?? originOf(cause));
       if (origin !== "") fields[ErrorKey.origin] = origin;
       logger.info("request", fields, state.context);
-    }
-    return res;
+    });
   };
 
   const bypassGlobalRoutes = new Set<string>();

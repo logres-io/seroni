@@ -6,7 +6,7 @@ import { serverSuite } from "../../runtime-node/test/server-suite.ts";
 
 // Bun.serve exists only on Bun; on Node the whole suite reports as skipped.
 const skip = !("Bun" in globalThis);
-serverSuite("bunServer", () => bunServer(), { skip, refusesBadTargets: true, streamsChunked: true });
+serverSuite("bunServer", () => bunServer(), { skip, refusesBadTargets: true, streamsChunked: true, refusesMaxConnections: true });
 
 describe("bunServer idle timeout", { skip }, () => {
   it("cuts an idle connection, not a slow handler nor a silent event stream", { timeout: 10_000 }, async () => {

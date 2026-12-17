@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { err, ok, systemClock, type Clock, type Result } from "@seroni/core";
 import type { ServiceClient } from "@seroni/httpclient";
 import { encodeBase64Url } from "./base64url.ts";
+import { isSameOriginPath } from "./session-manager.ts";
 
 export interface OidcDiscoveryDocument {
   readonly issuer: string;
@@ -39,6 +40,10 @@ export interface OidcClientOptions {
   readonly clientId: string;
   readonly redirectUri: string;
   readonly scopes?: readonly string[];
+  /** `client=` on the authorize URL: the platform's login theme. */
+  readonly loginTheme?: string;
+  /** Where to land without a usable `returnTo`; default `/`. */
+  readonly defaultLanding?: string;
   readonly httpClient: ServiceClient;
   /** The login client's secret for a CONFIDENTIAL client (HTTP Basic on the token endpoint); absent for a PUBLIC one. */
   readonly clientSecret?: () => string;
@@ -54,12 +59,9 @@ export function generatePkce(): PkcePair {
   return { verifier, challenge, method: "S256" };
 }
 
+/** `raw` when it is a path of this origin (contract 4.1), else `fallback`. */
 export function sanitizeReturnTo(raw: string | null | undefined, fallback = "/"): string {
-  if (!raw || typeof raw !== "string") return fallback;
-  // Must be a relative path starting with single '/' (never '//evil.com' or '/\evil.com' or CRLF)
-  if (!raw.startsWith("/") || raw.startsWith("//") || raw.startsWith("/\\")) return fallback;
-  if (raw.includes("\r") || raw.includes("\n") || raw.includes("\0")) return fallback;
-  return raw;
+  return typeof raw === "string" && isSameOriginPath(raw) ? raw : fallback;
 }
 
 function endpointPathFromUrl(issuerBaseUrl: string, endpointUrl: string): string | null {
@@ -87,6 +89,8 @@ export class OidcClient {
   readonly #clientSecret: (() => string) | undefined;
   readonly #clock: Clock;
   readonly #discoveryTtlMs: number;
+  readonly #defaultLanding: string;
+  readonly #loginTheme: string | undefined;
 
   #cachedDiscovery: OidcDiscoveryDocument | undefined;
   #discoveryFetchedAtMs = -Infinity;
@@ -99,6 +103,8 @@ export class OidcClient {
     this.#httpClient = opts.httpClient;
     this.#clientSecret = opts.clientSecret;
     this.#clock = opts.clock ?? systemClock();
+    this.#defaultLanding = opts.defaultLanding ?? "/";
+    this.#loginTheme = opts.loginTheme;
     this.#discoveryTtlMs = opts.discoveryTtlMs ?? 15 * 60_000;
   }
 
@@ -146,7 +152,7 @@ export class OidcClient {
     const pkce = generatePkce();
     const state = encodeBase64Url(new Uint8Array(randomBytes(32)));
     const nonce = encodeBase64Url(new Uint8Array(randomBytes(32)));
-    const safeReturn = sanitizeReturnTo(returnTo);
+    const safeReturn = sanitizeReturnTo(returnTo, this.#defaultLanding);
 
     let authUrl: URL;
     try {
@@ -162,6 +168,7 @@ export class OidcClient {
     authUrl.searchParams.set("nonce", nonce);
     authUrl.searchParams.set("code_challenge", pkce.challenge);
     authUrl.searchParams.set("code_challenge_method", pkce.method);
+    if (this.#loginTheme !== undefined) authUrl.searchParams.set("client", this.#loginTheme);
     if (opts?.loginHint) {
       authUrl.searchParams.set("login_hint", opts.loginHint);
     }

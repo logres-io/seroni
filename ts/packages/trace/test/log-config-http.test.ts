@@ -10,6 +10,8 @@ import {
   PrincipalId,
   createContext,
   err,
+  formatStartupError,
+  memoryFileSystem,
   memoryLogger,
   permission,
   type EnvironmentPort,
@@ -82,7 +84,7 @@ describe("logFields and tracingLogger", () => {
     assert.equal(outside["client"], "acme");
     assert.equal(outside["correlation_id"], "corr-42");
     assert.equal(outside["principal"], "usr_123");
-    assert.equal(outside["principal_kind"], "user");
+    assert.equal(outside["principal_kind"], "USER");
     assert.equal(outside["application"], "orders");
     assert.equal(outside["causation_id"], "evt-1");
     assert.equal(outside["execution_id"], "exec-1");
@@ -129,6 +131,56 @@ describe("TracingModule config parsing and buildTracing", () => {
       if (!res.ok) {
         assert.equal(res.error.includes("secret_tok_99"), false);
       }
+    }
+  });
+
+  it("reads Go's keys only, with OpenTelemetry's variables as the endpoint's fallback", async () => {
+    const resolve = async (env: Record<string, string>, yaml = "") => {
+      const app = App.declare({
+        name: "orders",
+        fs: memoryFileSystem(yaml === "" ? {} : { "config/application.yaml": yaml }),
+        env: mapEnv({ APP_ENV: "test", ...env }),
+      });
+      const handles = app.module(TracingModule);
+      const cfg = await app.configure();
+      return cfg.ok ? resolveTracingConfig(handles, cfg.value.config, "orders", false, cfg.value.boot.env) : cfg;
+    };
+    const otlp = { TRACING_EXPORTER: "otlp" };
+    const general = { OTEL_EXPORTER_OTLP_ENDPOINT: " http://general.example.com:4318 " };
+    const traces = { OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: "http://traces.example.com/own" };
+    const endpoint = async (env: Record<string, string>): Promise<string | undefined> => {
+      const r = await resolve(env);
+      if (!r.ok) return assert.fail(formatStartupError(r.error));
+      assert.equal(r.value.serviceName, "orders");
+      return r.value.otlpEndpoint;
+    };
+    assert.equal(await endpoint({ ...otlp, ...general }), "http://general.example.com:4318/v1/traces");
+    assert.equal(await endpoint({ ...otlp, ...general, ...traces }), "http://traces.example.com/own");
+    assert.equal(
+      await endpoint({ ...otlp, ...general, ...traces, TRACING_OTLP_ENDPOINT: "https://own.example.com" }),
+      "https://own.example.com/v1/traces",
+    );
+    assert.equal(await endpoint(general), undefined); // an endpoint alone turns nothing on
+
+    const none = await resolve({ ...otlp, OTEL_EXPORTER_OTLP_ENDPOINT: "  " });
+    assert.ok(!none.ok);
+    assert.equal(
+      formatStartupError(none.error),
+      "module 'tracing': key 'tracing.otlp.endpoint': is required by tracing.exporter otlp",
+    );
+
+    for (const old of ["enabled", "endpoint", "export-interval", "max-queue", "sample-rate", "service-name"]) {
+      const r = await resolve({}, `tracing:\n  ${old}: "1"\n`);
+      assert.ok(!r.ok, old);
+      assert.match(formatStartupError(r.error), new RegExp(`key 'tracing\\.${old}' .*unknown key`));
+    }
+    for (const [env, text] of [
+      ["TRACING_SAMPLE_RATIO", /must be a number from 0 to 1, was x/],
+      ["TRACING_QUEUE_SIZE", /expected an integer/],
+    ] as const) {
+      const r = await resolve({ [env]: "x" });
+      assert.ok(!r.ok);
+      assert.match(formatStartupError(r.error), text);
     }
   });
 
@@ -266,6 +318,9 @@ describe("traceMiddleware with @seroni/http", () => {
     const res503 = await handler(new Request("http://localhost/boom"), {});
     assert.equal(res503.status, 503);
     assert.ok(parseTraceparent(res503.headers.get(HEADER_TRACEPARENT) ?? ""));
+    // a streamed body: its span ends with the answer, when the body has been sent
+    assert.equal(recorder.find("GET /boom"), undefined);
+    assert.equal(await res503.text(), "secret internal failure details");
     const boomSpan = recorder.find("GET /boom");
     assert.ok(boomSpan);
     assert.equal(boomSpan.status, SpanStatus.ERROR);

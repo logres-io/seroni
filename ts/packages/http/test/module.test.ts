@@ -8,15 +8,18 @@ import {
   memoryFileSystem,
   noopLogger,
   ok,
+  Setting,
   type Configured,
 } from "@seroni/core";
 import {
   HttpModule,
   json,
   route,
+  runtimeProfiler,
   type AppHandler,
   type HttpDeclared,
   type ListenOptions,
+  type RuntimeProfiler,
   type ServerAdapter,
 } from "@seroni/http";
 
@@ -232,5 +235,148 @@ describe("HttpModule", () => {
     const started = await built.value.serve.start();
     assert.equal(started.ok, false);
     if (!started.ok) assert.match(formatStartupError(started.error), /address in use/);
+  });
+});
+
+describe("http.max-connections", () => {
+  it("is passed to the server when set, and must leave room for push.max-streams", async () => {
+    const c = await configure("http:\n  max-connections: 50\n");
+    assert.ok(c.ok);
+    const cap: Captured = {};
+    const built = c.http.build(c.configured.boot, { adapter: fakeAdapter(cap), routes: [hello] });
+    assert.ok(built.ok);
+    await built.value.serve.start();
+    assert.equal(cap.opts?.maxConnections, 50);
+
+    // push.max-streams is read when a module declares it, as Go reads it
+    const app = App.declare({
+      name: "httptest",
+      fs: memoryFileSystem({ "config/application.yaml": "http:\n  max-connections: 10\npush:\n  max-streams: 20\n" }),
+      env: memoryEnvironment({ APP_ENV: "test" }),
+      logger: noopLogger(),
+    });
+    const http = app.module(HttpModule);
+    app.module({ id: "push", declare: (d) => void d.setting(Setting.integer("push.max-streams", "Open streams.").default(50_000)) });
+    const low = await app.configure();
+    assert.ok(low.ok);
+    const refused = http.build(low.value.boot, { adapter: fakeAdapter({}), routes: [hello] });
+    assert.equal(refused.ok, false);
+    if (!refused.ok) {
+      assert.match(
+        formatStartupError(refused.error),
+        /key 'http\.max-connections': must be at least push\.max-streams \(20\) when non-zero, was 10/,
+      );
+    }
+    const bad = await configure("http:\n  max-connections: -1\n");
+    assert.equal(bad.ok, false);
+  });
+});
+
+describe("profiling", () => {
+  const fake = (): RuntimeProfiler & { cpuMs: number[]; release(): void } => {
+    let release = (): void => undefined;
+    const cpuMs: number[] = [];
+    return {
+      cpuMs,
+      release: () => release(),
+      unavailable: async () => undefined,
+      cpu: (ms, signal) =>
+        new Promise((resolve) => {
+          cpuMs.push(ms);
+          release = () => resolve('{"nodes":[]}');
+          signal.addEventListener("abort", () => resolve("{}"), { once: true });
+        }),
+      heap: () => new Response("{\"snapshot\":{}}").body!,
+    };
+  };
+  const on = "http:\n  profiling:\n    enabled: true\n    bearer-token: pprof-token-0123456789\n";
+
+  it("is off by default, and needs a token when on", async () => {
+    const off = await configure("");
+    assert.ok(off.ok);
+    const cap: Captured = {};
+    const built = off.http.build(off.configured.boot, { adapter: fakeAdapter(cap), routes: [hello] });
+    assert.ok(built.ok);
+    await built.value.serve.start();
+    assert.equal((await call(cap, "/debug/pprof/heap")).status, 404);
+
+    for (const yaml of ["http:\n  profiling:\n    enabled: true\n", "http:\n  profiling:\n    enabled: true\n    bearer-token: '  '\n"]) {
+      const c = await configure(yaml);
+      assert.ok(c.ok);
+      const r = c.http.build(c.configured.boot, { adapter: fakeAdapter({}), routes: [hello] });
+      assert.equal(r.ok, false);
+      if (!r.ok) {
+        assert.match(formatStartupError(r.error), /key 'http\.profiling\.bearer-token': is required when http\.profiling\.enabled is true/);
+      }
+    }
+  });
+
+  it("answers behind the token: 401 first, then the seconds, one CPU profile at a time", async () => {
+    const c = await configure(on);
+    assert.ok(c.ok);
+    const cap: Captured = {};
+    const profiler = fake();
+    const built = c.http.build(c.configured.boot, { adapter: fakeAdapter(cap), routes: [hello], profiler });
+    assert.ok(built.ok);
+    assert.ok((await built.value.serve.start()).ok);
+    const auth = { authorization: "Bearer pprof-token-0123456789" };
+    for (const h of [{}, { authorization: "Bearer wrong" }, { authorization: "Basic pprof-token-0123456789" }]) {
+      const r = await call(cap, "/debug/pprof/profile?seconds=0", { headers: h });
+      assert.equal(r.status, 401);
+      assert.equal(await r.text(), '{"error":"UNAUTHENTICATED","message":"a bearer token is required"}');
+    }
+    const twice = new Headers([["authorization", "Bearer pprof-token-0123456789"], ["authorization", "Bearer pprof-token-0123456789"]]);
+    assert.equal((await call(cap, "/debug/pprof/heap", { headers: twice })).status, 401);
+    assert.equal((await call(cap, "/debug/pprof/heap", { headers: { authorization: "bearer pprof-token-0123456789" } })).status, 200);
+
+    for (const s of ["0", "61", "1.5", "x"]) {
+      const r = await call(cap, `/debug/pprof/profile?seconds=${s}`, { headers: auth });
+      assert.equal(r.status, 400, s);
+      assert.match(await r.text(), /seconds must be a whole number from 1 to 60/);
+    }
+    const first = call(cap, "/debug/pprof/profile?seconds=2", { headers: auth });
+    await new Promise((r) => setImmediate(r));
+    const busy = await call(cap, "/debug/pprof/profile", { headers: auth });
+    assert.equal(busy.status, 409);
+    assert.equal(((await busy.json()) as { error: string }).error, "PROFILE_RUNNING");
+    profiler.release();
+    const done = await first;
+    assert.equal(done.status, 200);
+    assert.equal(done.headers.get("content-type"), "application/octet-stream");
+    assert.equal(await done.text(), '{"nodes":[]}');
+    assert.deepEqual(profiler.cpuMs, [2000]);
+    const again = call(cap, "/debug/pprof/profile", { headers: auth });
+    await new Promise((r) => setImmediate(r));
+    profiler.release();
+    assert.equal((await again).status, 200);
+    assert.deepEqual(profiler.cpuMs, [2000, 30_000]);
+    assert.equal((await call(cap, "/debug/pprof/goroutine", { headers: auth })).status, 404);
+  });
+
+  it("refuses to start, by name, on a runtime that cannot take a profile", async () => {
+    const c = await configure(on);
+    assert.ok(c.ok);
+    const built = c.http.build(c.configured.boot, {
+      adapter: fakeAdapter({}),
+      routes: [hello],
+      profiler: { ...fake(), unavailable: async () => "Profiler.enable is not supported" },
+    });
+    assert.ok(built.ok);
+    const started = await built.value.serve.start();
+    assert.equal(started.ok, false);
+    if (!started.ok) {
+      assert.match(formatStartupError(started.error), /key 'http\.profiling\.enabled': this runtime cannot take profiles: Profiler\.enable is not supported/);
+    }
+  });
+
+  it("the runtime's own profiler takes a CPU profile and a heap snapshot on this runtime", async () => {
+    const p = runtimeProfiler();
+    assert.equal(await p.unavailable(), undefined);
+    const profile = JSON.parse(await p.cpu(5, new AbortController().signal)) as { nodes: unknown[] };
+    assert.ok(Array.isArray(profile.nodes));
+    const reader = p.heap().getReader();
+    const first = await reader.read();
+    assert.match(new TextDecoder().decode(first.value).slice(0, 20), /^\{"snapshot":/);
+    await reader.cancel();
   });
 });

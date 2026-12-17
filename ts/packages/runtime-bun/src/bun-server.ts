@@ -1,5 +1,5 @@
 import { err, ok, startupError, type Result, type StartupError } from "@seroni/core";
-import { isStreamed, limitRequestBodies, withHeaders, type AppHandler, type ListenOptions, type ListeningServer, type ServerAdapter } from "@seroni/http";
+import { isStreamed, isWatched, limitRequestBodies, readReady, rebuilt, withHeaders, type AppHandler, type ListenOptions, type ListeningServer, type ServerAdapter } from "@seroni/http";
 
 export interface BunServerOptions {
   readonly idleTimeoutSeconds?: number;
@@ -26,6 +26,34 @@ async function lingerOn(req: Request): Promise<void> {
 }
 
 /**
+ * Bun sends every stream chunked. A body that the application watches to its end is a stream, so one that
+ * was complete all the same is made whole again, and keeps its length.
+ */
+async function settled(res: Response): Promise<Response> {
+  if (!isWatched(res) || isStreamed(res) || res.body === null) return res;
+  const body = await readReady(res.body);
+  if (body.state === "whole") return rebuilt(res, body.chunks.length === 1 ? body.chunks[0]! : Buffer.concat(body.chunks));
+  let at = 0;
+  return rebuilt(
+    res,
+    new ReadableStream<Uint8Array>(
+      {
+        async pull(controller) {
+          const ready = body.chunks[at++];
+          if (ready !== undefined) return controller.enqueue(ready);
+          const r = body.state === "failed" ? { kind: "failed" as const } : await body.next();
+          if (r.kind === "chunk") controller.enqueue(r.value);
+          else if (r.kind === "end") controller.close();
+          else controller.error(new Error("the answer's body failed"));
+        },
+        cancel: body.cancel,
+      },
+      { highWaterMark: 0 },
+    ),
+  );
+}
+
+/**
  * Native Bun `ServerAdapter` powered by `Bun.serve` (zero-conversion WHATWG Request/Response).
  *
  * The idle timeout covers a connection between two requests and an answer of a known length. It does not cut
@@ -45,6 +73,18 @@ export function bunServer(serverOpts?: BunServerOptions): ServerAdapter {
         serverOpts?.idleTimeoutSeconds ??
         Math.max(1, Math.min(255, Math.ceil((opts.requestTimeoutMs ?? 30_000) / 1000)));
       let draining = false;
+      if ((opts.maxConnections ?? 0) > 0) {
+        return err(
+          startupError([
+            {
+              module: "http",
+              key: "http.max-connections",
+              message:
+                "module 'http': key 'http.max-connections': Bun.serve cannot limit its connections; set it to 0, or run on Node.js",
+            },
+          ]),
+        );
+      }
 
       try {
         const server = Bun.serve({
@@ -59,7 +99,7 @@ export function bunServer(serverOpts?: BunServerOptions): ServerAdapter {
             // Bun counts the time a handler thinks as idle, and would cut the connection without an answer
             srv.timeout(req, 0);
             const ip = srv.requestIP(req)?.address;
-            const res = await handler(req, ip !== undefined ? { remoteAddress: ip } : {});
+            const res = await settled(await handler(req, ip !== undefined ? { remoteAddress: ip } : {}));
             if (res.status === 413) await lingerOn(req);
             if (!isStreamed(res)) srv.timeout(req, idleTimeout);
             // While the server drains, an answer says its connection ends with it.

@@ -34,7 +34,7 @@ import {
   SessionContextResolver,
   authRoutes,
 } from "./resolvers.ts";
-import { SessionManager } from "./session-manager.ts";
+import { isSameOriginPath, SessionManager } from "./session-manager.ts";
 import { bindSessionApi } from "./session-api.ts";
 import { CookieNames, Sessions, sessionCookieMiddleware, type PermissionMapper } from "./session-request.ts";
 import {
@@ -110,6 +110,10 @@ export interface AuthBuildOptions {
    * a browser session gets none). Roles stay roles: use `byRole` to grant permissions by role.
    */
   readonly permissionMapper?: PermissionMapper;
+  /** The platform's login theme: a client identifier, sent as `client=` on the authorize URL. Default none. */
+  readonly loginTheme?: string;
+  /** Where a browser lands after signing in when it gave no usable `returnTo`: a path of this origin. Default `/`. */
+  readonly defaultLanding?: string;
   /** Where the browser goes after the platform's end-session page; default none. */
   readonly postLogoutRedirectUri?: string;
   readonly allowedAlgs?: readonly JwtAlgorithm[];
@@ -180,6 +184,8 @@ interface AuthHandles {
   readonly cookieKeys: SettingHandle<import("@seroni/core").Secret, "optional">;
 }
 
+const LOGIN_THEME = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/;
+
 function buildAuth(h: AuthHandles, boot: Boot, opts: AuthBuildOptions): Result<AuthBuilt, StartupError> {
   const problems: StartupProblem[] = [];
   const bad = (key: string, message: string): void => {
@@ -220,6 +226,14 @@ function buildAuth(h: AuthHandles, boot: Boot, opts: AuthBuildOptions): Result<A
   if (!scopes.includes("openid")) bad("", "the scopes must contain openid");
   if (scopes.includes("offline_access")) {
     bad("", "offline_access is not supported: sessions keep no refresh token");
+  }
+
+  const { loginTheme, defaultLanding } = opts;
+  if (loginTheme !== undefined && (loginTheme.length > 64 || !LOGIN_THEME.test(loginTheme))) {
+    bad("", `a login theme is a client identifier: ${loginTheme}`);
+  }
+  if (defaultLanding !== undefined && !isSameOriginPath(defaultLanding)) {
+    bad("", `the default landing must be a same-origin path: ${defaultLanding}`);
   }
 
   // TypeScript seals the login record of a sign-in in a cookie, so the keys are needed whatever the store.
@@ -295,6 +309,8 @@ function buildAuth(h: AuthHandles, boot: Boot, opts: AuthBuildOptions): Result<A
     clientId,
     redirectUri: `${base.origin}/auth/callback`,
     scopes,
+    ...(loginTheme !== undefined ? { loginTheme } : {}),
+    ...(defaultLanding !== undefined ? { defaultLanding } : {}),
     httpClient: platform,
     clock: boot.clock,
     ...(secret.trim() !== "" ? { clientSecret: () => secret } : {}),

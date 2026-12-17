@@ -1,5 +1,5 @@
 import { serviceError } from "@seroni/core";
-import { problem } from "@seroni/http";
+import { problem, readReady } from "@seroni/http";
 
 /*
  * What the two Node servers share: the WHATWG request made from what the engine parsed, and the writing of
@@ -8,10 +8,8 @@ import { problem } from "@seroni/http";
 
 /** A declared body up to this size is read before the handler runs, which is cheaper than a stream. */
 export const COLLECT_BYTES = 64 * 1024;
-/** What a streamed body, either way, holds at most before its source is paused or the answer's head is sent. */
+/** What a streamed request body holds at most before its source is paused. */
 const REQUEST_BUFFER_BYTES = 64 * 1024;
-const HEAD_BYTES = 4 * 1024 * 1024;
-const HEAD_CHUNKS = 256;
 
 const FAST_TEXT_BODY = Symbol.for("seroni.http.fastTextBody");
 /** The methods the WHATWG `Request` refuses; the application answers them 405 like any other. */
@@ -175,9 +173,6 @@ export interface Sink {
   onGone(listener: () => void): void;
 }
 
-const FAILED = Symbol("failed");
-const SLOW = Symbol("slow");
-
 /**
  * Writes `res` to `sink`. A body that is complete when the handler returns keeps a fixed length; any other
  * is streamed, its headers first, at the speed of the client. A client that goes away cancels the body.
@@ -210,32 +205,13 @@ export async function sendResponse(method: string, res: Response, draining: bool
     return;
   }
 
-  const reader = res.body.getReader();
-  const next = (): Promise<{ readonly done: boolean; readonly value?: Uint8Array } | typeof FAILED> => reader.read().catch(() => FAILED);
-  const gone = (): void => void reader.cancel().catch(() => undefined);
-  sink.onGone(gone);
-
-  // Reads that settle before the next macrotask need no I/O: that is a buffered body. The cap counts chunks
-  // as well as bytes, so an endless source of small or empty chunks is a stream too.
-  const first: Uint8Array[] = [];
-  let size = 0;
-  // a read that lost the race stays pending and is awaited again, so no chunk is dropped
-  let pending = next();
-  let finished = false;
-  while (size < HEAD_BYTES && first.length < HEAD_CHUNKS) {
-    const r = await Promise.race([pending, new Promise<typeof SLOW>((resolve) => setImmediate(resolve, SLOW))]);
-    if (r === SLOW) break;
-    if (r === FAILED) return sink.cut();
-    if (r.done) {
-      finished = true;
-      break;
-    }
-    first.push(r.value!);
-    size += r.value!.byteLength;
-    pending = next();
-  }
-  if (finished && (length === undefined || length === size)) {
-    await sink.whole(head, first.length === 1 ? first[0]! : Buffer.concat(first), size);
+  let cancel = (): void => undefined;
+  sink.onGone(() => cancel());
+  const body = await readReady(res.body, (c) => (cancel = c));
+  if (body.state === "failed") return sink.cut();
+  const { chunks, size } = body;
+  if (body.state === "whole" && (length === undefined || length === size)) {
+    await sink.whole(head, chunks.length === 1 ? chunks[0]! : Buffer.concat(chunks), size);
     return;
   }
 
@@ -250,13 +226,12 @@ export async function sendResponse(method: string, res: Response, draining: bool
     }
     return sink.write(chunk);
   };
-  for (const c of first) if (!(await put(c))) return gone();
-  while (!finished) {
-    const r = await pending;
-    if (r === FAILED) return sink.cut();
-    if (r.done) break;
-    if (!(await put(r.value!))) return gone();
-    pending = next();
+  for (const c of chunks) if (!(await put(c))) return cancel();
+  while (body.state === "open") {
+    const r = await body.next();
+    if (r.kind === "failed") return sink.cut();
+    if (r.kind === "end") break;
+    if (!(await put(r.value))) return cancel();
   }
   if (length !== undefined && sent !== length) return sink.cut();
   sink.end();

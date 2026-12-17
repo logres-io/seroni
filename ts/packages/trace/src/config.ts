@@ -1,11 +1,14 @@
 import {
+  between,
   err,
+  formatNanos,
   ok,
   Setting,
   startupError,
   type Boot,
   type ConfigSnapshot,
   type Declarations,
+  type EnvironmentPort,
   type Module,
   type Result,
   type Secret,
@@ -15,7 +18,6 @@ import {
   type StartupProblem,
 } from "@seroni/core";
 import {
-  DEFAULT_EXPORT_INTERVAL_MS,
   DEFAULT_QUEUE_SIZE,
   ExportQueue,
   LogExporter,
@@ -46,78 +48,61 @@ const ONE_DAY_NS = 86_400n * ONE_SECOND_NS;
 export const TRACE_EXPORTER_KINDS = ["none", "otlp", "log"] as const;
 export type TraceExporterKind = (typeof TRACE_EXPORTER_KINDS)[number];
 
+const ratioText = (raw: string): string | undefined =>
+  parseSampleRatio(raw) === undefined ? `must be a number from 0 to 1, was ${raw}` : undefined;
+
 /** Declared configuration settings for `@seroni/trace` (`docs/contracts/tracing.md` §7–§8). */
 export const tracingSettings = {
-  ENABLED: Setting.boolean(
-    "tracing.enabled",
-    "Whether tracing export is enabled when an OTLP endpoint is configured.",
-  ).default(false),
-
   EXPORTER: Setting.enum(
     "tracing.exporter",
     TRACE_EXPORTER_KINDS,
     "Where kept spans go: none (nothing is recorded), otlp, or log (local and test only).",
   ).default("none"),
 
-  OTLP_ENDPOINT: Setting.string(
+  OTLP_ENDPOINT: Setting.url(
     "tracing.otlp.endpoint",
-    "The collector's absolute http or https URL; /v1/traces is used when it has no path.",
-  ).optional(),
-
-  ENDPOINT: Setting.string(
-    "tracing.endpoint",
-    "Collector http or https URL alias used when tracing.otlp.endpoint is unset.",
+    "The collector's http or https URL; /v1/traces is used when it has no path. Required by the otlp exporter unless OTEL_EXPORTER_OTLP_TRACES_ENDPOINT or OTEL_EXPORTER_OTLP_ENDPOINT is set.",
   ).optional(),
 
   OTLP_HEADERS: Setting.secret(
     "tracing.otlp.headers",
-    "Headers sent with every OTLP export, as Name=value pairs separated by commas.",
+    "Headers sent with every export, as Name=value pairs separated by commas.",
   ).optional(),
 
   SAMPLE_RATIO: Setting.string(
     "tracing.sample-ratio",
-    "Share of traces kept whatever happens in them, a number from 0 to 1 (default 0.1).",
-  ).optional(),
-
-  SAMPLE_RATE: Setting.string(
-    "tracing.sample-rate",
-    "Alias for tracing.sample-ratio, a number from 0 to 1 (default 0.1).",
-  ).optional(),
-
-  SERVICE_NAME: Setting.string(
-    "tracing.service-name",
-    "Service name reported in OTLP resource attributes (defaults to the application name).",
-  ).optional(),
+    "Share of traces kept whatever happens in them, a number from 0 to 1.",
+  )
+    .checked(ratioText)
+    .default(String(DEFAULT_SAMPLE_RATIO)),
 
   SLOW_THRESHOLD: Setting.duration(
     "tracing.slow-threshold",
     "A request, delivery or run that lasted at least this long is kept; 0 turns the rule off.",
-  ).default(BigInt(DEFAULT_SLOW_THRESHOLD_MS) * 1_000_000n),
+  )
+    .checked(between(0n, ONE_DAY_NS, formatNanos))
+    .default(BigInt(DEFAULT_SLOW_THRESHOLD_MS) * 1_000_000n),
 
   QUEUE_SIZE: Setting.integer(
     "tracing.queue-size",
-    "Most kept spans waiting to be exported (1 to 1000000); more are dropped and counted.",
-  ).optional(),
-
-  MAX_QUEUE: Setting.integer(
-    "tracing.max-queue",
-    "Alias for tracing.queue-size (1 to 1000000, default 2048).",
-  ).optional(),
-
-  EXPORT_INTERVAL: Setting.duration(
-    "tracing.export-interval",
-    "How often queued spans are exported when a batch has not yet filled.",
-  ).default(BigInt(DEFAULT_EXPORT_INTERVAL_MS) * 1_000_000n),
+    "Most kept spans that wait to be exported; more are dropped and counted.",
+  )
+    .checked(between(1, MAX_QUEUE_LIMIT))
+    .default(DEFAULT_QUEUE_SIZE),
 
   MAX_SPANS: Setting.integer(
     "tracing.max-spans",
     "Most spans recorded for one request, delivery or run; later ones are dropped and counted.",
-  ).default(DEFAULT_MAX_SPANS),
+  )
+    .checked(between(1, MAX_SPANS_LIMIT))
+    .default(DEFAULT_MAX_SPANS),
 
   MAX_PART_AGE: Setting.duration(
     "tracing.max-part-age",
     "How long the spans of one run are held before they are decided on what they hold.",
-  ).default(BigInt(DEFAULT_MAX_PART_AGE_MS) * 1_000_000n),
+  )
+    .checked(between(ONE_SECOND_NS, ONE_DAY_NS, formatNanos))
+    .default(BigInt(DEFAULT_MAX_PART_AGE_MS) * 1_000_000n),
 
   DATABASE: Setting.boolean(
     "tracing.database",
@@ -126,40 +111,29 @@ export const tracingSettings = {
 } as const;
 
 export interface TracingHandles {
-  readonly enabled: SettingHandle<boolean, "present">;
   readonly exporter: SettingHandle<TraceExporterKind, "present">;
   readonly otlpEndpoint: SettingHandle<string, "optional">;
-  readonly endpoint: SettingHandle<string, "optional">;
   readonly otlpHeaders: SettingHandle<Secret, "optional">;
-  readonly sampleRatio: SettingHandle<string, "optional">;
-  readonly sampleRate: SettingHandle<string, "optional">;
-  readonly serviceName: SettingHandle<string, "optional">;
+  readonly sampleRatio: SettingHandle<string, "present">;
   readonly slowThreshold: SettingHandle<bigint, "present">;
-  readonly queueSize: SettingHandle<number, "optional">;
-  readonly maxQueue: SettingHandle<number, "optional">;
-  readonly exportInterval: SettingHandle<bigint, "present">;
+  readonly queueSize: SettingHandle<number, "present">;
   readonly maxSpans: SettingHandle<number, "present">;
   readonly maxPartAge: SettingHandle<bigint, "present">;
   readonly database: SettingHandle<boolean, "present">;
 }
 
-/** Framework module declaring `tracing.*` settings. */
+/** Framework module declaring the `tracing.*` settings; any other key under `tracing` fails start-up. */
 export const TracingModule: Module<TracingHandles> = {
   id: MODULE_ID,
   declare(d: Declarations): TracingHandles {
+    d.claimComponent("tracing");
     return {
-      enabled: d.setting(tracingSettings.ENABLED),
       exporter: d.setting(tracingSettings.EXPORTER),
       otlpEndpoint: d.setting(tracingSettings.OTLP_ENDPOINT),
-      endpoint: d.setting(tracingSettings.ENDPOINT),
       otlpHeaders: d.setting(tracingSettings.OTLP_HEADERS),
       sampleRatio: d.setting(tracingSettings.SAMPLE_RATIO),
-      sampleRate: d.setting(tracingSettings.SAMPLE_RATE),
-      serviceName: d.setting(tracingSettings.SERVICE_NAME),
       slowThreshold: d.setting(tracingSettings.SLOW_THRESHOLD),
       queueSize: d.setting(tracingSettings.QUEUE_SIZE),
-      maxQueue: d.setting(tracingSettings.MAX_QUEUE),
-      exportInterval: d.setting(tracingSettings.EXPORT_INTERVAL),
       maxSpans: d.setting(tracingSettings.MAX_SPANS),
       maxPartAge: d.setting(tracingSettings.MAX_PART_AGE),
       database: d.setting(tracingSettings.DATABASE),
@@ -175,13 +149,12 @@ export interface TracingConfig {
   readonly serviceName: string;
   readonly slowThresholdMs: number;
   readonly queueSize: number;
-  readonly exportIntervalMs: number;
   readonly maxSpans: number;
   readonly maxPartAgeMs: number;
   readonly database: boolean;
 }
 
-/** Parses a `tracing.sample-ratio` / `tracing.sample-rate` text value in `0.0..=1.0`. */
+/** Parses a `tracing.sample-ratio` text value in `0.0..=1.0`. */
 export function parseSampleRatio(raw: string): number | undefined {
   const trimmed = raw.trim();
   if (trimmed.length === 0) return undefined;
@@ -221,105 +194,36 @@ function isLocalOrTest(env: string): boolean {
   return env === "local" || env === "test";
 }
 
+/** The collector's address: `tracing.otlp.endpoint`, else OpenTelemetry's own environment variables. */
+function rawOtlpEndpoint(
+  handles: TracingHandles,
+  config: ConfigSnapshot,
+  env: EnvironmentPort | undefined,
+): string | undefined {
+  const set = config.get(handles.otlpEndpoint);
+  if (set !== undefined) return set;
+  for (const name of ["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "OTEL_EXPORTER_OTLP_ENDPOINT"]) {
+    const found = env?.get(name)?.trim();
+    if (found !== undefined && found !== "") return found;
+  }
+  return undefined;
+}
+
 /**
  * Resolves and validates tracing configuration from `handles` and `config`, collecting every
- * configuration problem into one `StartupError`.
+ * configuration problem into one `StartupError`. `env` is where the `OTEL_EXPORTER_OTLP_*ENDPOINT`
+ * fallbacks are read.
  */
 export function resolveTracingConfig(
   handles: TracingHandles,
   config: ConfigSnapshot,
-  defaultServiceName: string,
+  serviceName: string,
   hasCustomExporter = false,
+  environment?: EnvironmentPort,
 ): Result<TracingConfig, StartupError> {
   const problems: StartupProblem[] = [];
   const env = config.appEnv;
-
-  const enabled = config.get(handles.enabled);
-  const rawExporter = config.get(handles.exporter);
-  const rawEndpointVal = config.get(handles.otlpEndpoint) ?? config.get(handles.endpoint);
-  const rawEndpoint =
-    rawEndpointVal !== undefined && rawEndpointVal.trim().length > 0
-      ? rawEndpointVal.trim()
-      : undefined;
-
-  let exporter: TraceExporterKind = rawExporter;
-  if (rawExporter === "none" && enabled && rawEndpoint !== undefined) {
-    exporter = "otlp";
-  }
-
-  let sampleRatio = DEFAULT_SAMPLE_RATIO;
-  const rawRatio = config.get(handles.sampleRatio) ?? config.get(handles.sampleRate);
-  if (rawRatio !== undefined) {
-    const parsed = parseSampleRatio(rawRatio);
-    if (parsed !== undefined) {
-      sampleRatio = parsed;
-    } else {
-      problems.push({
-        module: MODULE_ID,
-        key: "tracing.sample-ratio",
-        message: `must be a number from 0 to 1, was ${rawRatio}`,
-      });
-    }
-  }
-
-  const slowNs = config.get(handles.slowThreshold);
-  if (slowNs > ONE_DAY_NS) {
-    problems.push({
-      module: MODULE_ID,
-      key: "tracing.slow-threshold",
-      message: "must be between 0s and 24h",
-    });
-  }
-
-  const rawQueue = config.get(handles.queueSize) ?? config.get(handles.maxQueue);
-  let queueSize = DEFAULT_QUEUE_SIZE;
-  if (rawQueue !== undefined) {
-    if (Number.isInteger(rawQueue) && rawQueue >= 1 && rawQueue <= MAX_QUEUE_LIMIT) {
-      queueSize = rawQueue;
-    } else {
-      problems.push({
-        module: MODULE_ID,
-        key: "tracing.queue-size",
-        message: `must be between 1 and ${MAX_QUEUE_LIMIT}`,
-      });
-    }
-  }
-
-  const rawMaxSpans = config.get(handles.maxSpans);
-  let maxSpans = DEFAULT_MAX_SPANS;
-  if (Number.isInteger(rawMaxSpans) && rawMaxSpans >= 1 && rawMaxSpans <= MAX_SPANS_LIMIT) {
-    maxSpans = rawMaxSpans;
-  } else {
-    problems.push({
-      module: MODULE_ID,
-      key: "tracing.max-spans",
-      message: `must be between 1 and ${MAX_SPANS_LIMIT}`,
-    });
-  }
-
-  const maxPartAgeNs = config.get(handles.maxPartAge);
-  if (maxPartAgeNs < ONE_SECOND_NS || maxPartAgeNs > ONE_DAY_NS) {
-    problems.push({
-      module: MODULE_ID,
-      key: "tracing.max-part-age",
-      message: "must be between 1s and 24h",
-    });
-  }
-
-  const exportIntervalNs = config.get(handles.exportInterval);
-  if (exportIntervalNs <= 0n || exportIntervalNs > ONE_DAY_NS) {
-    problems.push({
-      module: MODULE_ID,
-      key: "tracing.export-interval",
-      message: "must be greater than 0s and at most 24h",
-    });
-  }
-
-  const rawServiceName = config.get(handles.serviceName);
-  const serviceName =
-    rawServiceName !== undefined && rawServiceName.trim().length > 0
-      ? rawServiceName.trim()
-      : defaultServiceName;
+  const exporter = config.get(handles.exporter);
 
   let otlpEndpoint: string | undefined;
   let otlpHeaders: Record<string, string> = {};
@@ -334,6 +238,7 @@ export function resolveTracingConfig(
         });
       }
     } else if (exporter === "otlp") {
+      const rawEndpoint = rawOtlpEndpoint(handles, config, environment);
       if (rawEndpoint === undefined) {
         problems.push({
           module: MODULE_ID,
@@ -348,7 +253,7 @@ export function resolveTracingConfig(
           problems.push({
             module: MODULE_ID,
             key: "tracing.otlp.endpoint",
-            message: epRes.error.message,
+            message: epRes.error.message.replace(/^trace: the OTLP endpoint /, ""),
           });
         }
       }
@@ -376,13 +281,12 @@ export function resolveTracingConfig(
     exporter,
     ...(otlpEndpoint !== undefined ? { otlpEndpoint } : {}),
     otlpHeaders,
-    sampleRatio,
+    sampleRatio: parseSampleRatio(config.get(handles.sampleRatio)) ?? DEFAULT_SAMPLE_RATIO,
     serviceName,
-    slowThresholdMs: Number(slowNs / 1_000_000n),
-    queueSize,
-    exportIntervalMs: Number(exportIntervalNs / 1_000_000n),
-    maxSpans,
-    maxPartAgeMs: Number(maxPartAgeNs / 1_000_000n),
+    slowThresholdMs: Number(config.get(handles.slowThreshold) / 1_000_000n),
+    queueSize: config.get(handles.queueSize),
+    maxSpans: config.get(handles.maxSpans),
+    maxPartAgeMs: Number(config.get(handles.maxPartAge) / 1_000_000n),
     database: config.get(handles.database),
   });
 }
@@ -394,6 +298,8 @@ export interface BuildTracingOptions {
   readonly flags?: CaptureFlagReader;
   /** Optional application version reported as `service.version`. */
   readonly serviceVersion?: string;
+  /** How often waiting spans are sent when no batch fills (default 5 s). */
+  readonly exportIntervalMs?: number;
   /** Optional deterministic ID generator (for tests). */
   readonly ids?: IdGenerator;
 }
@@ -420,8 +326,13 @@ export function buildTracing(
     boot.config,
     boot.appName,
     opts?.exporter !== undefined,
+    boot.env,
   );
   if (!cfgRes.ok) return cfgRes;
+  const interval = opts?.exportIntervalMs;
+  if (interval !== undefined && !(Number.isFinite(interval) && interval > 0)) {
+    return err(startupError([{ module: MODULE_ID, message: `${MODULE_ID}: exportIntervalMs must be positive` }]));
+  }
   const config = cfgRes.value;
 
   let exporter: SpanExporter | undefined = opts?.exporter;
@@ -477,7 +388,7 @@ export function buildTracing(
       exporter,
       clock: boot.clock,
       maxQueue: config.queueSize,
-      exportIntervalMs: config.exportIntervalMs,
+      ...(interval !== undefined ? { exportIntervalMs: interval } : {}),
       metrics: boot.metrics,
       logger: boot.logger,
     });

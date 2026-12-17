@@ -9,7 +9,7 @@ import {
 import { err, ok, type Instant, type Result } from "@seroni/core";
 import { decodeBase64UrlCanonical, encodeBase64Url } from "./base64url.ts";
 
-const KID_RE = /^[A-Za-z0-9_-]{1,32}$/;
+const KID_RE = /^[A-Za-z0-9_-]{1,16}$/;
 const IV_BYTES = 12;
 const TAG_BYTES = 16;
 const KEY_BYTES = 32;

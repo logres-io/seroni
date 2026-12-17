@@ -32,6 +32,9 @@ export interface GroupOptions<GP extends ParamMap, A extends GroupAuth | undefin
   /** Run outside an operation's own middleware. */
   readonly middleware?: readonly HttpMiddleware[];
   readonly maxBodyBytes?: number;
+  /** As a route's own, which can say otherwise. */
+  readonly acceptForms?: boolean;
+  readonly openToHeldClients?: boolean;
   /** Schemas of the parameters in the prefix; an operation does not declare them again. */
   readonly params?: GP;
 }
@@ -47,6 +50,8 @@ export interface GroupData {
   readonly errors: readonly GroupError[];
   readonly middleware: readonly HttpMiddleware[];
   readonly maxBodyBytes?: number;
+  readonly acceptForms?: boolean;
+  readonly openToHeldClients?: boolean;
   readonly params: ParamMap;
   readonly problems: readonly string[];
 }
@@ -93,6 +98,8 @@ function extend(parent: GroupData | undefined, o: GroupOptions<ParamMap, GroupAu
   const permission = o.auth?.permission ?? parent?.permission;
   const maxBodyBytes = o.maxBodyBytes ?? parent?.maxBodyBytes;
   const module = o.module ?? parent?.module;
+  const acceptForms = o.acceptForms ?? parent?.acceptForms;
+  const openToHeldClients = o.openToHeldClients ?? parent?.openToHeldClients;
   return Object.freeze({
     prefix: (parent?.prefix ?? "") + own,
     ...(module !== undefined ? { module } : {}),
@@ -103,6 +110,8 @@ function extend(parent: GroupData | undefined, o: GroupOptions<ParamMap, GroupAu
     errors: Object.freeze(errors),
     middleware: Object.freeze([...(parent?.middleware ?? []), ...(o.middleware ?? [])]),
     ...(maxBodyBytes !== undefined ? { maxBodyBytes } : {}),
+    ...(acceptForms !== undefined ? { acceptForms } : {}),
+    ...(openToHeldClients !== undefined ? { openToHeldClients } : {}),
     params: Object.freeze({ ...(parent?.params ?? {}), ...(o.params ?? {}) }),
     problems: Object.freeze([...(parent?.problems ?? []), ...prefixProblems(own)]),
   });

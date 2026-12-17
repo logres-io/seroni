@@ -1,4 +1,4 @@
-import type { Context, Logger } from "@seroni/core";
+import { contextLogFields, type Context, type Logger } from "@seroni/core";
 import { current } from "./span.ts";
 
 /**
@@ -16,24 +16,7 @@ export function logFields(ctx?: Context): Record<string, string> {
     fields["trace_id"] = sc.traceId;
     fields["span_id"] = sc.spanId;
   }
-  if (ctx !== undefined) {
-    fields["client"] = ctx.client;
-    fields["correlation_id"] = ctx.correlation;
-    if (ctx.principal !== undefined) {
-      fields["principal"] = ctx.principal.id;
-      fields["principal_kind"] = ctx.principal.kind;
-    }
-    if (ctx.application !== undefined) {
-      fields["application"] = ctx.application;
-    }
-    if (ctx.causation !== undefined) {
-      fields["causation_id"] = ctx.causation;
-    }
-    if (ctx.execution !== undefined) {
-      fields["execution_id"] = ctx.execution;
-    }
-  }
-  return fields;
+  return ctx === undefined ? fields : { ...fields, ...contextLogFields(ctx) };
 }
 
 /**

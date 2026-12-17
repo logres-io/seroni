@@ -332,8 +332,13 @@ describe("OtlpHttpExporter and ExportQueue against local node:http server", () =
     assert.equal(queue.queuedLen(), 3);
 
     const snap = metrics.snapshot();
-    const dropped = snap.families.find((f) => f.name === "fw_tracing_dropped_spans_total");
-    assert.equal(dropped?.series[0]?.kind === "counter" && dropped.series[0].value, 2);
+    const spans = snap.families.find((f) => f.name === "fw_tracing_spans_total");
+    const dropped = spans?.series.find((x) => x.labels["result"] === RESULT_DROPPED_QUEUE);
+    assert.equal(dropped?.kind === "counter" && dropped.value, 2);
+    assert.deepEqual(
+      snap.families.map((f) => f.name).filter((n) => n.startsWith("fw_tracing_")).sort(),
+      ["fw_tracing_export_duration_seconds", "fw_tracing_spans_total"], // Go's names, and no others
+    );
 
     // LogExporter logs one debug line per span
     const logger = memoryLogger(clock);

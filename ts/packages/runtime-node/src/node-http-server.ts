@@ -184,6 +184,8 @@ export function nodeServer(): ServerAdapter {
         server.requestTimeout = timeoutMs;
         server.keepAliveTimeout = timeoutMs;
 
+        if (opts.maxConnections !== undefined && opts.maxConnections > 0) server.maxConnections = opts.maxConnections;
+
         server.once("error", (e: Error) => {
           resolve(err(startupError([`node:http failed to bind ${host}:${port}: ${e.message}`])));
         });
