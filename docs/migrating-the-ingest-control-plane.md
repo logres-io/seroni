@@ -1,6 +1,6 @@
 # Migrating the ingest control plane
 
-The first application built on the framework is `inhance/mono-repo`: `apps/ingest-runtime` (a
+The first application built on the framework is `acme/mono-repo`: `apps/ingest-runtime` (a
 Camel-based ingestor) and `apps/ingest-control-plane`, which holds the ingestions, tells runtimes
 which are active and records what they report. This page is the migration guide for the control
 plane's **operator side**: the `/api/v1/ingestions` API and the pages an operator uses. It takes the
@@ -19,7 +19,7 @@ flowcatalyst-token](migrating-from-flowcatalyst-token.md)).
 ## What was found (2026-10-16)
 
 Read before the steps: **the control plane's tree already contains almost all of this migration.**
-`inhance/mono-repo` has one commit (`c3bdfa5`, "Initial commit"), so the before-and-after cannot be
+`acme/mono-repo` has one commit (`c3bdfa5`, "Initial commit"), so the before-and-after cannot be
 shown as a diff. The "before" in this page is taken from the earlier migration page (the fixed
 bearer, the basic login, `AdminAuth` as a route middleware, `admin-api.flowcatalyst.*` settings, a
 placeholder page, `libs/java/flowcatalyst-token`); the "after" is what the files hold now. The
@@ -300,9 +300,9 @@ in the application's own `web/` and linking the shared packages by path.
 | `web/.gitignore` | `node_modules/`, `dist/` |
 
 The `link:` paths read `../../../../../flowcatalyst-framework/ui/packages/...`: five levels up from
-`web/` is the directory that holds `inhance/` and `flowcatalyst-framework/` side by side (the
+`web/` is the directory that holds `acme/` and `flowcatalyst-framework/` side by side (the
 mono-repo's own README says "beside this repository", which is one level off: it is beside
-`inhance/`). The packages export their TypeScript and Vue source and the consumer's Vite compiles
+`acme/`). The packages export their TypeScript and Vue source and the consumer's Vite compiles
 them; until they are published to GitHub Packages (owner ruling, 2026-10-14), CI checks the
 framework out at a pinned commit.
 
@@ -440,7 +440,7 @@ same harness.
 `ui/apps/orders/scripts/start-backend.ts` and `examples/orders-demo`'s `OrdersE2e`. Nothing is
 published for it (gap 1), so it is copied and renamed:
 
-1. `src/test/java/com/inhance/ingest/controlplane/ControlPlaneE2e.java`: starts
+1. `src/test/java/com/acme/ingest/controlplane/ControlPlaneE2e.java`: starts
    `ControlPlane.builder()` with `configDirectory(Path.of("config"))` and an environment map (as
    `AdminApiTest.start` builds one, plus `AUTH_CLIENT_ID`, `AUTH_PUBLIC_BASE_URL` set to the origin the
    browser sees, `HTTP_PORT`), against `PostgresFixture` (Testcontainers) and a `TestOidcProvider`
@@ -481,7 +481,7 @@ needs `web/dist` for Maven to copy). Not run in Firefox or WebKit (nor are the f
 
 The mono-repo has no pipeline today. The order that makes every guard run:
 
-1. Check out the mono-repo **and** the framework (pinned commit or tag, beside `inhance/`, as the
+1. Check out the mono-repo **and** the framework (pinned commit or tag, beside `acme/`, as the
    `link:` paths expect), build the framework: `./mvnw -q -DskipTests install` there.
 2. `pnpm --dir web install --frozen-lockfile`
 3. `pnpm --dir web generate`, then fail on drift of `web/src/api/ingest` (see below), then `pnpm
@@ -543,7 +543,7 @@ reads it through the browser only):
 | Role mapping missing or the role renamed | signed-in people see Not permitted; the API gives `403` | `PermissionMapper.byRole` is the only place; `AdminApiTest` covers it |
 | Role changes lag | sessions keep no platform token | at most 8 hours (the absolute timeout); shorten with `.absoluteTimeout(...)` |
 | The colour-mode hash drifts from the package | the pre-paint snippet is blocked; the page flashes the wrong colour | `WebModuleTest` fails first |
-| The framework is not published and the `link:` paths are relative | an application cannot be built on a machine without the framework checkout beside `inhance/` | CI pins the framework commit; later GitHub Packages |
+| The framework is not published and the `link:` paths are relative | an application cannot be built on a machine without the framework checkout beside `acme/` | CI pins the framework commit; later GitHub Packages |
 | The wire changed for API clients | typed operations omit nulls, answer `201`/`204`, `409 STALE`/`CODE_TAKEN`, new `403 CROSS_ORIGIN_REQUEST` and `415` for cookie calls that are not same-origin JSON | compare with the README's description of the operator API; the runtime API did not change |
 | Shared `operator` principal | no actor on an operator's change | decision 4 |
 | One address behind a proxy trips the sign-in limiter | 20 a minute per address by default | forwarded-address key |

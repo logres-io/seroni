@@ -134,10 +134,10 @@ func TestTheDriverRevealsTheSecretAtTheClientsScopeOfTheSection(t *testing.T) {
 		t.Fatalf("calls %+v", calls)
 	}
 	// a client identifier is passed through for the platform to resolve
-	if _, err := r.require(fw.MustClientID("bevco")); err != nil {
+	if _, err := r.require(fw.MustClientID("globex")); err != nil {
 		t.Fatal(err)
 	}
-	if calls := r.reveals(); len(calls) != 2 || calls[1].Query != "clientId=bevco" {
+	if calls := r.reveals(); len(calls) != 2 || calls[1].Query != "clientId=globex" {
 		t.Errorf("identifier: %+v", calls)
 	}
 }

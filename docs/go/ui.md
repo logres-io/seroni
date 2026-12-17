@@ -13,7 +13,7 @@ and the shared admin pages) talking to a typed JSON API, served by either backen
 therefore decided (section 15). The Java JTE + Datastar stack (`framework-ui`, M-UI, the `ui-kit/`
 specs' markup and fixtures) becomes an **optional module** for applications that want
 server-rendered pages without a JavaScript build; lower priority, not built now. The first consumer
-is the Java control plane of the first application (`inhance/mono-repo`,
+is the Java control plane of the first application (`acme/mono-repo`,
 `apps/ingest-control-plane`). Two contracts, written once for both backends, replace this page's
 Go-only sketches: [`../contracts/static-assets-and-spa.md`](../contracts/static-assets-and-spa.md)
 (section 9 here) and [`../contracts/openapi.md`](../contracts/openapi.md) (sections 6 and 7 here).
@@ -219,7 +219,7 @@ The UI is **TypeScript in a pnpm workspace rooted at `ui/` in this repository** 
 The workspace holds the shared packages, the gallery and the OpenAPI sample. An example's SPA
 (`examples/orders-demo/web`, `go/examples/orders-demo/web`) is **not** a workspace member: it has its
 own install and lockfile and links the package by path, exactly like an application outside this
-repository (the first is the Java control plane in `inhance/mono-repo`), until publishing is
+repository (the first is the Java control plane in `acme/mono-repo`), until publishing is
 decided (decision 33). The Maven and Cargo builds ignore `ui/`; `go/` stays a pure Go tree apart
 from the example's `web/` folder.
 

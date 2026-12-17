@@ -342,11 +342,11 @@
     {
       "name": "a longer value",
       "ring": "k1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
-      "client": "bevco",
+      "client": "globex",
       "field": "customer.address",
       "nonce": "ffffffffffffffffffffffff",
       "plaintext": "12 Long Street, Cape Town, 8001, South Africa",
-      "sealed": "fwp1.k1.________________0w0ZYITdqE7aiW-zi1GY81QAwHshPzNqaLT-SCFZEmXBtpOwbfz9z-0jfVkvvre5nRYuO51kUFObftlSuQ"
+      "sealed": "fwp1.k1.________________0w0ZYITdqE7aiW-zi1GY81QAwHshPzNqaLT-SCFZEmXBtpOwbfz9z-0jfVkvd88KYTlM--t2WaqPUf2ffA"
     },
     {
       "name": "the current key of a ring of two seals",

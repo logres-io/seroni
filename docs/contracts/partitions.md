@@ -500,7 +500,7 @@ section 13 stays as it is; this adds to it.
 - It is mounted on a host, the adapter an application writes over its own page site (`Get`, `Post`, `Page`,
   `Stream`): `partitionspage.Mount(host, Config{Application, Base, Service, Clock})`. `Service` is the five
   calls of sections 10 and 12 (`Status`, `TableStatus`, `Archives`, `RunPass`, `EnsureAs`), which
-  `*partitions.Partitions` satisfies. This is the shape of `inhance/mono-repo`'s
+  `*partitions.Partitions` satisfies. This is the shape of `acme/mono-repo`'s
   `libs/go/adminpages/partitionpages`, which its three applications mount; those pages are in that
   organisation's kit and stay there, so the pages exist once per kit (accepted by the same ruling).
 - The gate moves into `partitionsadmin`: `MayView(cx, app)` and `MayManage(cx, app)`, the permission and the

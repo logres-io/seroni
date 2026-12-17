@@ -259,10 +259,10 @@ class PlatformSecretsWriteTest {
           .isEqualTo(ProtectException.Kind.ERASED);
       // the platform is down: unavailable, and no key is made for a client that has none
       platform.respondTo("GET", "/api/config/orders/secrets/data-key/secret", 503, "{\"error\":\"UNAVAILABLE\"}");
-      Context bevco = Context.of(new ClientId("bevco"));
-      assertThat(catchThrowableOfType(ProtectException.class, () -> protector.seal(bevco, IDENTITY_NUMBER, ProtectedValue.of(number))).kind())
+      Context globex = Context.of(new ClientId("globex"));
+      assertThat(catchThrowableOfType(ProtectException.class, () -> protector.seal(globex, IDENTITY_NUMBER, ProtectedValue.of(number))).kind())
           .isEqualTo(ProtectException.Kind.UNAVAILABLE);
-      assertThat(held.value("data-key", "bevco")).isEmpty();
+      assertThat(held.value("data-key", "globex")).isEmpty();
       assertThat(logs.text()).doesNotContain(kidAndKey[1]).doesNotContain(number);
     }
   }

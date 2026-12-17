@@ -87,7 +87,7 @@ platform: everything here uses fields the platform already accepts.
 
 ### B3. httpfw gaps fulfil-go built itself [6]
 Lift fulfil-go's versions where they are sound (read them in
-`/Users/andrewgraaff/Developer/inhance/mono-repo-fulfil-go/apps/fulfil-go/server/internal/`: streams,
+`/Users/andrewgraaff/Developer/acme/mono-repo-fulfil-go/apps/fulfil-go/server/internal/`: streams,
 idempotency, app):
 - an SSE writer: heartbeats, `Last-Event-ID` replay through an application-supplied source, closes on B1;
 - inbound `Idempotency-Key` middleware (storage via the framework's database, a framework migration set);

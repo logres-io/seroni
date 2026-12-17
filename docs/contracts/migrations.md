@@ -20,7 +20,7 @@ This contract makes the runner a public engine with a status read, a `migrate` c
 sets on any database instance, adoption, guarded files, an operators-only admin section, and a page in both
 UIs.
 
-**What the first applications built for themselves** (read 2026-11-17 in `inhance/mono-repo`; it is the
+**What the first applications built for themselves** (read 2026-11-17 in `acme/mono-repo`; it is the
 evidence for sections 6, 7 and 11). Pinpoint has its own `migrate` command with `--dry-run`, which reads the
 history table itself to list what is pending; its own `baseline` command, which writes history rows by hand
 "with the runner's own row shape and checksums" to take over a database another tool created; and a guard
@@ -315,7 +315,7 @@ are built first: drawn with the framework's own kit, `go/ui/kit`, in the package
 
 **Who shows them.** A host that draws with the framework's kit: the FlowCatalyst platform's own pages do, and
 the owner wants them to show migrations and partitions as the applications do (section 17, ruling 9). The
-applications of `inhance/mono-repo` (Pinpoint, Haul, fulfil-go) draw with their organisation's own copy of the
+applications of `acme/mono-repo` (Pinpoint, Haul, fulfil-go) draw with their organisation's own copy of the
 kit, passed to the views through `look.Look` ([own kit](https://docs.flowcatalyst.tech/framework/ui/server-rendered/)), and import no component
 of the framework's; they get their own pages in that kit, beside their partitions pages in
 `libs/go/adminpages`, shared by the three. The same pages are therefore written twice, once per kit. That

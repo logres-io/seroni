@@ -29,7 +29,7 @@ application concerns that sit on top of these types.
 - Go has no decimal type at all (go/milestones.md says `Decimal` is not provided). No decimal
   library is in any framework or platform go.mod. The rule is standard library first
   (go/design.md).
-- Real integration code (mono-repo `bevco/functions/yard-trip-processor`) carries weights in kg to
+- Real integration code (a yard-trip processor in a customer's repository) carries weights in kg to
   four decimals (17264.8407), volumes in m3, distances in km, pallet counts, and ZAR charges with
   a per-kg rate basis (`CPKG`, rate 0.4). It parses all of them to `double` today.
 

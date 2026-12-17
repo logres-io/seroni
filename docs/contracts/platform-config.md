@@ -297,7 +297,7 @@ Differences from the text above, and why:
    not included). The platform returns the whole list, the filter is applied here.
 5. **The driver takes a client id or a client identifier** (amended 2026-10-23, after the platform started resolving
    both): a `ClientId` that matches neither `clt_[A-Za-z0-9]{1,60}` nor a slug is `Refused` without a call; an
-   application that names its clients by code (`acme`, `bevco`) passes the code through unchanged. An empty `value` in a `200` is an undecodable answer.
+   application that names its clients by code (`acme`, `globex`) passes the code through unchanged. An empty `value` in a `200` is an undecodable answer.
 6. **Core changes**: `SecretStores.cached` became public so the driver outside core can use the cache; the placeholder
    `SecretStores.platform()` still exists and fails start-up naming `PlatformSecrets.store()`.
 7. The failure cause of a driver error is dropped (a decoder's message can quote what it read); the message is the

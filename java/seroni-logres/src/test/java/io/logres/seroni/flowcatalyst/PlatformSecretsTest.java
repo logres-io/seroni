@@ -136,10 +136,10 @@ class PlatformSecretsTest {
 
   @Test
   void aClientIdentifierIsPassedThroughForThePlatformToResolve() {
-    Secret secret = resolver().require(new ClientId("bevco"), SecretRef.of("ftp-password"));
+    Secret secret = resolver().require(new ClientId("globex"), SecretRef.of("ftp-password"));
 
     assertThat(secret.reveal()).isEqualTo(VALUE);
-    assertThat(reveals().getFirst().query()).isEqualTo("clientId=bevco");
+    assertThat(reveals().getFirst().query()).isEqualTo("clientId=globex");
   }
 
   @Test

@@ -1,7 +1,7 @@
 # Specification: Process Managers, Scenarios & Per-Client Flow Selection
 
 Status: **Approved 2026-12-11 — implementation in progress**  
-Scope: `flowcatalyst-go` (platform coordinator, Scenarios, `INTEGRATION` ownership, console UI), `ingestor` / `function-api` (JVM Function SDK), `flowcatalyst-framework` (Go/Java/Rust in-app Process Managers & SDK client), `inhance/mono-repo` (dedicated `Processes` admin pages & Scenario Picker UI).
+Scope: `flowcatalyst-go` (platform coordinator, Scenarios, `INTEGRATION` ownership, console UI), `ingestor` / `function-api` (JVM Function SDK), `flowcatalyst-framework` (Go/Java/Rust in-app Process Managers & SDK client), `acme/mono-repo` (dedicated `Processes` admin pages & Scenario Picker UI).
 
 ---
 
@@ -612,8 +612,8 @@ Every Process Manager version deterministically generates a **Mermaid v12-safe**
      - Audited payload reveal + operator actions (**Retry Failed**, **Cancel Instance**, **Inject Test/Manual Event**).
 - **Scenarios (`/ui/processes/scenarios`)**: Lists all application-declared Scenarios, their default flow, and a matrix of which clients have custom overrides (including active draining run counts).
 
-### 9.2 Application Admin & Client Settings (`flowcatalyst-framework` + `inhance/mono-repo`)
-- **Dedicated `Processes` admin section (`libs/go/adminpages/processpages`)**: Completely separate from `Workflows`, supporting both `ScopeClient` and `ScopeAllClients` (`ANCHOR` operator view), using the Inhance UI kit (`kit.GridPage`, `kit.EditDrawer`, `kit.StatusPill`, `kit.WorkflowProgress` / milestone stepper, Mermaid diagram).
+### 9.2 Application Admin & Client Settings (`flowcatalyst-framework` + `acme/mono-repo`)
+- **Dedicated `Processes` admin section (`libs/go/adminpages/processpages`)**: Completely separate from `Workflows`, supporting both `ScopeClient` and `ScopeAllClients` (`ANCHOR` operator view), using the Acme UI kit (`kit.GridPage`, `kit.EditDrawer`, `kit.StatusPill`, `kit.WorkflowProgress` / milestone stepper, Mermaid diagram).
 - **Embeddable Scenario Flow Picker (`processpages.ScenarioSettings`)**: Drop-in page/section for application Client Settings (e.g., Fulfil, Haul, Tower) that lists the app's Scenarios, displays candidate flows (Default, Shared variants, `client_code` custom JVM Functions) with inline Mermaid previews, shows any draining counts, and saves the client's binding to the platform.
 
 ---
@@ -628,9 +628,9 @@ Every Process Manager version deterministically generates a **Mermaid v12-safe**
 5. Platform Console UI: upgrade `/ui/processes` with **Runs** + drawer (linked to Events & Dispatch Jobs) and **Scenarios** client-override matrix.
 6. End-to-end test: real JVM Function Process Manager + Declarative Process Manager competing on one Scenario with per-client override, out-of-order `Defer`, dynamic key binding, join barrier, timeout, and in-flight draining on switch.
 
-### Phase 2 — Framework In-App Process Managers & Inhance UI (`flowcatalyst-framework` + `inhance/mono-repo`)
+### Phase 2 — Framework In-App Process Managers & Acme UI (`flowcatalyst-framework` + `acme/mono-repo`)
 1. `go/process` (Go), Java `framework-data` (`ProcessManager`), and Rust `fw-process` for heavy/DB-coupled self-hosted in-app Process Managers + `flowcatalyst.ServeProcessManagers` + `Scenario` declaration sync + client-binding SDK methods.
-2. Dedicated `processpages` admin UI + embeddable `ScenarioSettings` flow picker in `inhance/mono-repo` (`libs/go/adminpages/processpages`).
+2. Dedicated `processpages` admin UI + embeddable `ScenarioSettings` flow picker in `acme/mono-repo` (`libs/go/adminpages/processpages`).
 3. Docs & marketing updates (`docs.flowcatalyst.tech`, `flowcatalyst.tech`), conformance vectors (shared Mermaid + graph validation vectors across Go/Java/Rust), and releases.
 
 ---
@@ -638,5 +638,5 @@ Every Process Manager version deterministically generates a **Mermaid v12-safe**
 ## Open Questions to Confirm Before Phase 1
 
 1. **Manual / Non-Event Triggers:** Besides subscribed Events and state Timeouts, do you also want **Cron / Scheduled Triggers** (e.g., *"every morning at 06:00 start or poke a reconciliation process"*) and/or **HTTP/API Start Triggers** in Phase 1, or start with Events + Timeouts + Operator Inject/Retry?
-2. **Client-Specific Custom Flows (`client_code`) Ownership:** Should a customer's custom JVM Function Process Manager live under a per-customer `INTEGRATION` application (e.g. `acme-integration`) with `clientScoped("acme")`, OR also allow a shared `INTEGRATION` app (e.g. `inhance-client-flows`) to publish multiple client-scoped functions each tagged with its own `clientScoped("<clientCode>")`? *(The spec above supports both cleanly!)*
+2. **Client-Specific Custom Flows (`client_code`) Ownership:** Should a customer's custom JVM Function Process Manager live under a per-customer `INTEGRATION` application (e.g. `acme-integration`) with `clientScoped("acme")`, OR also allow a shared `INTEGRATION` app (e.g. `acme-client-flows`) to publish multiple client-scoped functions each tagged with its own `clientScoped("<clientCode>")`? *(The spec above supports both cleanly!)*
 3. **Declarative Expression Syntax:** For declarative payload mappings and guards (`"${keys.order_id}"`, `"${event.totalCents >= 100000}"`), do you prefer keeping it intentionally minimal (JSONPath extraction + `${...}` template substitution + simple equality/comparison guards, pushing anything richer to a JVM Function) so we never accidentally build a messy scripting language?

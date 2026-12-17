@@ -253,10 +253,10 @@ func TestProtectedFieldsKeepTheirKeysOnThePlatform(t *testing.T) {
 	}
 	// the platform is down: unavailable, and no key is made for a client that has none
 	p.RespondTo("GET", "/api/config/orders/secrets/data-key/secret", 503, `{"error":"UNAVAILABLE"}`)
-	if _, err := protector.Seal(ctx, fw.ContextFor(fw.MustClientID("bevco")), identityNumber, protect.NewValue(number)); !errors.Is(err, protect.ErrUnavailable) {
+	if _, err := protector.Seal(ctx, fw.ContextFor(fw.MustClientID("globex")), identityNumber, protect.NewValue(number)); !errors.Is(err, protect.ErrUnavailable) {
 		t.Fatalf("seal while the platform is down: %v", err)
 	}
-	if held.value("data-key", "bevco") != "" {
+	if held.value("data-key", "globex") != "" {
 		t.Fatal("a key was made while the platform could not be read")
 	}
 	if text := logs.String(); strings.Contains(text, material) || strings.Contains(text, number) {

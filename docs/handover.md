@@ -142,7 +142,7 @@ rewritten at hand-off and can lag the code in between.
   | `database.instances.<n>.driver`, `redis.instances.<n>.driver` | delete |
   | `rate-limits.*` (ignored since MA 10) | now fails start-up |
 
-  `inhance/mono-repo` needs (re-checked against the final state): ingest-runtime
+  `acme/mono-repo` needs (re-checked against the final state): ingest-runtime
   `IngestRuntime.builder()` lists `SecretsModule.builder().store("env",
   SecretStores.env("INGEST_SECRET_")).build()` instead of `new SecretsModule()`, and its
   `config/application.yaml` loses the `secrets:` section and the comment naming
@@ -177,7 +177,7 @@ rewritten at hand-off and can lag the code in between.
   the session and no refresh; JDK HTTP client rather than `framework-httpclient`; `/auth/session`
   answers 200; http only in local/test; CSRF on logout; sessions get no permissions until roles are
   mapped; `Context.permissions`). Not verified against a real platform or a real browser.
-- The first application is `inhance/mono-repo` (not under `flowcatalyst-apps`): `apps/ingest-runtime`
+- The first application is `acme/mono-repo` (not under `flowcatalyst-apps`): `apps/ingest-runtime`
   (Camel) and `apps/ingest-control-plane`, with `libs/java/flowcatalyst-token` to be retired by the
   migration page's steps (not done; app-side work).
 - ~~Open owner decision for M-UI~~ **Decided 2026-10-14: Nuxt UI, shared** (section "UI direction"
@@ -333,7 +333,7 @@ instead of the baseline. Go already defaulted to strict.
 | default `Csp.baseline()` (`frame-ancestors 'none'; object-src 'none'; base-uri 'self'`) | default `Csp.strict()`; `Csp.baseline()` is the explicit opt-in |
 | an inline script with the default | blocked: pass its hash, `Csp.strict("sha256-...")` (`COLOR_MODE_SNIPPET_SHA256` of `@flowcatalyst/ui/csp` for the shared UI package) |
 
-`inhance/mono-repo` impact (read-only here, so stated, not edited): `apps/ingest-control-plane`
+`acme/mono-repo` impact (read-only here, so stated, not edited): `apps/ingest-control-plane`
 serves a placeholder `GET /` page and no SPA through `Spa` yet, so nothing changes until it mounts
 one; the Camel `ingest-runtime` has no SPA. When the control plane mounts its Nuxt UI SPA it either
 passes the colour-mode hash or, for an interim server-rendered page with inline scripts or styles,
@@ -347,7 +347,7 @@ UI package** (components, page partials and pages extending Nuxt UI, plus the sh
 talking to a typed JSON API. The JTE + Datastar stack (`framework-ui`, M-UI, the `ui-kit/` specs and
 fixtures) becomes an **optional module** for applications that want server-rendered pages without a
 JavaScript build: lower priority, not built now ("we can add JTE later if needed"). The first
-consumer is the Camel-based application's control plane (`inhance/mono-repo`,
+consumer is the Camel-based application's control plane (`acme/mono-repo`,
 `apps/ingest-control-plane`: five operator endpoints under `/api/v1/ingestions`, a placeholder
 `GET /` page, request and response records whose `Source`, `Split` and `DispatchTarget` are sealed
 interfaces with Jackson type names).

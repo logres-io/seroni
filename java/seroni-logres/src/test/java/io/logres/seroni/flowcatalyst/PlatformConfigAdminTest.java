@@ -406,7 +406,7 @@ class PlatformConfigAdminTest {
 
   @Test
   void aUserWithoutAllClientsMayNameOnlyTheirOwnClientAndNothingElseIsCalled() {
-    for (String other : List.of("clt_9", "bevco", "ORDERS", "_platform")) {
+    for (String other : List.of("clt_9", "globex", "ORDERS", "_platform")) {
       TestResponse put = sendAs("PUT", "/api/admin/platform-config/ftp/password?clientId=" + other, MANAGE, SET_BODY);
       assertThat(put.status()).as(other).isEqualTo(403);
       assertThat(put.tree().get("error").asString()).isEqualTo("CLIENT_FORBIDDEN");

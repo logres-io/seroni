@@ -18,7 +18,7 @@ owner rulings. Java 25 first (ruled 2026-10-08). Each capability is specified in
 | MS | **Static assets and the SPA fallback** (contract [`contracts/static-assets-and-spa.md`](contracts/static-assets-and-spa.md), written 2026-10-14, mirrors the platform's F16 handler): `framework-http` serves one built SPA from a classpath root or a directory as the router's fallback; API prefixes derived from the routes answer the JSON 404; missing assets 404; `405` for other methods; `index.html` `no-cache` + ETag, hashed assets `immutable`; nosniff, Referrer-Policy, X-Frame-Options and the baseline CSP; Maven copies `web/dist`, never runs Node. Guide deliverable: a page on serving an SPA | M3 | **Built** 2026-10-14 (`Spa`, `Csp`, `Routes.spa`, `SpaTesting` in `framework-http`; `nosniff` on every response; the `conformance/http/spa.json` vector; guide `guide/static-assets-and-spa.md`). Strict CSP stays opt-in until U0 |
 | MO | **Typed operations and the OpenAPI document** (contract [`contracts/openapi.md`](contracts/openapi.md), written 2026-10-14, shared with Go): `Operation` values declared in `register` and bound in `boot`, `Outcome<R>` results, permissions on operations; an emitter from records, enums and sealed interfaces with constraints from the `Validator`; the error envelope and implied statuses; security schemes from the resolving module; deterministic OpenAPI 3.1; the declaration-phase `openapi` command (core amendment); `OpenApiTesting.assertCommitted`; `/auth/session` and `/auth/logout` as operations (sessions contract 4.5); the `conformance/openapi/` vectors; the hey-api client generation and drift checks. Guide deliverable: a page on typed operations and the generated client | M3, M4c | **Built** 2026-10-14 (commits d91242b, 7de03a0); the TypeScript generation and drift check move to MU U3 |
 | MU | **The shared UI package** (owner ruling 2026-10-14: Nuxt UI v4 on plain Vue 3 and Vite, strict TypeScript, no Nuxt or Nitro, the primary UI of the Java and Go frameworks; design in [`go/ui.md`](go/ui.md), now shared): U0 (**built 2026-10-14**, [`ui/u0.md`](ui/u0.md)) the pnpm workspace rooted at `ui/` (`ui/packages/ui`, `ui/apps/gallery`, `ui/samples/openapi`), tsconfig and type-aware lint, Nuxt UI wired without Nuxt, the theme from `ui-kit/theme/tokens.css`, bundled icons, the gallery under the CSP with axe; U1 the components (**built 2026-10-14**, [`ui/u1.md`](ui/u1.md)); U2 the shell, list, drawer and form partials, the composables and `@flowcatalyst/api-runtime` (**built 2026-10-14**, [`ui/u2.md`](ui/u2.md)); U3 the Java `examples/orders-demo` SPA on its generated client, served by MS; U4 the session guard and the signed-out, not-permitted and error pages on the built M4c endpoints | U0 to U2: none (may start at once); U3: MS, MO; U4: U3 | **U0, U1, U2 built** (2026-10-14, commits 48a545b, bbed2bb, 9b712b7; [`ui/u1.md`](ui/u1.md), [`ui/u2.md`](ui/u2.md)); U3 and U4 next |
-| MC | **Control plane migration guide:** a guide page taking the first application's Java control plane (`inhance/mono-repo`, `apps/ingest-control-plane`) from its placeholder `GET /` page and plain routes to typed operations, a committed document, a `web/` SPA on `@flowcatalyst/ui` (ingestions list, record drawer, the form for the sealed `Source`/`Split`/`DispatchTarget` unions) served by MS, and the CI order (web build, then Maven). The application-side work is the application's | MO, MU (U3, U4) | **Written** 2026-10-16 ([guide](migrating-the-ingest-control-plane.md)); the control plane already holds most of it, the open items are listed there |
+| MC | **Control plane migration guide:** a guide page taking the first application's Java control plane (`acme/mono-repo`, `apps/ingest-control-plane`) from its placeholder `GET /` page and plain routes to typed operations, a committed document, a `web/` SPA on `@flowcatalyst/ui` (ingestions list, record drawer, the form for the sealed `Source`/`Split`/`DispatchTarget` unions) served by MS, and the CI order (web build, then Maven). The application-side work is the application's | MO, MU (U3, U4) | **Written** 2026-10-16 ([guide](migrating-the-ingest-control-plane.md)); the control plane already holds most of it, the open items are listed there |
 | M-UI | **`framework-ui`, optional (owner ruling 2026-10-14):** JTE templates (precompiled, no reflection) for the `ui-kit/` components and a view response helper that returns a full page or a Datastar element patch from one template, for applications that want server-rendered pages without a JavaScript build. No longer the framework's UI (the shared Nuxt UI package, MU, is); lower priority, not built now ("we can add JTE later if needed"). `ui-kit/` stays its specification and fixtures | M3 | **Built** 2026-10-16 (owner-approved; optional, secondary to the Nuxt UI package; guide `guide/ui-jte.md`) |
 | M4d | **Admin skeleton** (guide deliverable: a page on the built-in admin area: what ships, permissions and roles, how to add and replace pages): server side, the `admin` module's typed operations under `/api/admin` (or the application's API prefix) with `admin:*` permissions and roles declared and synced, start-up fails if an admin operation has no required permission; client side, **shared `@flowcatalyst/ui` pages** (shell, navigation from the session's permissions, permission gating) that an application mounts in its SPA and can replace. Built once for Java and Go (owner ruling 2026-10-14) | M4c, MO, MU | Not started |
 | M4e | **Admin pages, one slice each, as shared `@flowcatalyst/ui` pages over typed operations:** users and invitations, event types, config and secret status, then scoped events and dispatch jobs (needs a scoped read endpoint on the platform and read methods in the Java SDK) | M4d | **Built** 2026-10-16 (all four slices, after the platform's F20); since 2026-10-18 the data pages live in `@flowcatalyst/ui` (F18). See STATUS |
@@ -60,7 +60,7 @@ tests. Nothing is built; it waits on the owner decisions in `go/design.md` secti
 
 **UI direction (owner ruling 2026-11-17, reversing the one below):** the frameworks' **default UI is the
 server-rendered kit**, the Go implementation first (`go/ui` with templ and Datastar; Java `framework-ui` with
-JTE). Every application on the Go framework is built on it (Pinpoint, Haul and fulfil-go in `inhance/mono-repo`,
+JTE). Every application on the Go framework is built on it (Pinpoint, Haul and fulfil-go in `acme/mono-repo`,
 each with its organisation's own copy of the kit, and the platform's own pages); none has a Vue page. The shared
 Nuxt UI package stays, as the second option, and its admin pages with it. New pages are specified for the
 server-rendered kit first ([migration management](contracts/migrations.md), section 11, is the first). The pages
@@ -74,7 +74,7 @@ shared admin pages) talking to a typed JSON API that each application describes 
 OpenAPI document. The JTE + Datastar stack (`framework-ui`, M-UI, the `ui-kit/` specs and fixtures)
 becomes an **optional module** for applications that want server-rendered pages without a JavaScript
 build: lower priority, not built now. The first consumer is the Java control plane of the first
-application (`inhance/mono-repo`, `apps/ingest-control-plane`). Work order: the contracts (done
+application (`acme/mono-repo`, `apps/ingest-control-plane`). Work order: the contracts (done
 2026-10-14) -> MS -> MO -> MU (U0 to U4) -> M4d and M4e as shared pages -> MC -> M-UI later if
 needed; estimates in [`handover.md`](handover.md), "UI direction".
 
@@ -125,8 +125,9 @@ one rule for where each lives:
 > provider calls, a switch an operator needs in one place. Everything else is the application's, and
 > the framework's job is to make it direct to write.
 
-Not added, by ruling: a query builder (sqlc for static queries; `database.Filter` and go-jet for
-dynamic ones), an ORM, a container, discovery or macros. Each item below gets its contract before
+Not added, by ruling: a query builder as the way queries are written (checked SQL for static queries
+and every fixed write; a typed builder only for a dynamic read query or an insert of a variable number
+of rows: `database.Filter` and go-jet in Go, Kysely in TypeScript, by rulings of 2026-12-17), an ORM, a container, discovery or macros. Each item below gets its contract before
 its code, Go first unless ruled otherwise.
 
 | # | Capability | Framework | Platform | State |
@@ -151,7 +152,7 @@ Within N7 the presigned URLs come first: mail has no attachments and links to th
 
 ### The React Native app type and the update server (read 2026-12-03)
 
-Read in `inhance/mono-repo`: three phone apps (`apps/fulfil-go/mobile`, `apps/yard/mobile`,
+Read in `acme/mono-repo`: three phone apps (`apps/fulfil-go/mobile`, `apps/yard/mobile`,
 `apps/gatehouse/mobile`) on Expo SDK 58 and React Native 0.88, Expo used as a library only (local
 `expo prebuild`, Gradle and Xcode; the repository's rule is "No EAS").
 
