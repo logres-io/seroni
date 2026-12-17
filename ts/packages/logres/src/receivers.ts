@@ -12,9 +12,14 @@ import {
   formatRfc3339,
   noopLogger,
   ok,
+  activeSpan,
   parseRfc3339,
   serviceError,
+  spanErrorType,
   systemClock,
+  trustVerifiedCaller,
+  withActiveSpan,
+  type ActiveSpan,
   type Clock,
   type Context,
   type Logger,
@@ -30,6 +35,7 @@ import {
   HEADER_LEGACY_CLIENT,
   HEADER_LOGRES_CLIENT,
   gateFailureToServiceError,
+  isVerifiedDelivery,
   resolveDualHeader,
   resolveSingleHeader,
   verifyReceiverGate,
@@ -168,7 +174,12 @@ export interface ReceiversOptions {
   readonly application: string;
   readonly prefix?: string;
   readonly subscriptionTargetBaseUrl?: string;
+  /** What a delivery to either receiver must prove. */
   readonly gate: ReceiverGateConfig;
+  /** Replaces `gate` for the dispatch receiver (its deliveries may be signed by another service account). */
+  readonly dispatchGate?: ReceiverGateConfig;
+  /** Replaces `gate` for the scheduled-job receiver. */
+  readonly scheduledJobsGate?: ReceiverGateConfig;
   readonly tokenProvider?: ServiceTokenProvider;
   /** Optional pre-resolved service principal (convenience for tests/standalone). */
   readonly servicePrincipal?: Principal;
@@ -320,6 +331,25 @@ function formatNormalizedUtcIso(epochMs: number): string {
   return base.endsWith(".000Z") ? `${base.slice(0, -5)}Z` : base;
 }
 
+/** The first outcome of a run goes on the job's span: a failure is an error, a skip because another run holds the lock is an outcome. */
+function recordJobOutcome(
+  span: ActiveSpan | undefined,
+  payload: { readonly status: "SUCCESS" | "FAILURE"; readonly result?: unknown },
+): void {
+  if (span === undefined) return;
+  if (payload.status === "SUCCESS") {
+    span.setAttributes({ "fw.job.outcome": "success" });
+    return;
+  }
+  const r = payload.result;
+  if (typeof r === "object" && r !== null && (r as { skipped?: unknown }).skipped === true) {
+    span.setAttributes({ "fw.job.outcome": "skipped" });
+    return;
+  }
+  span.setAttributes({ "fw.job.outcome": "failure" });
+  span.markFailed("the job failed", "JobFailure");
+}
+
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -332,7 +362,8 @@ export class Receivers {
   readonly application: ApplicationCode;
   readonly prefix: string;
   readonly #subscriptionTargetBaseUrl: string | undefined;
-  readonly #gate: ReceiverGateConfig;
+  readonly #dispatchGate: ReceiverGateConfig;
+  readonly #jobsGate: ReceiverGateConfig;
   readonly #tokenProvider: ServiceTokenProvider | undefined;
   readonly #staticPrincipal: Principal | undefined;
   readonly #lockStore: LockStore | undefined;
@@ -358,7 +389,8 @@ export class Receivers {
     this.application = ApplicationCode.of(opts.application);
     this.prefix = normalizePrefix(opts.prefix ?? "/fc");
     this.#subscriptionTargetBaseUrl = opts.subscriptionTargetBaseUrl?.replace(/\/+$/, "");
-    this.#gate = opts.gate;
+    this.#dispatchGate = opts.dispatchGate ?? opts.gate;
+    this.#jobsGate = opts.scheduledJobsGate ?? opts.gate;
     this.#tokenProvider = opts.tokenProvider;
     this.#staticPrincipal = opts.servicePrincipal;
     this.#lockStore = opts.lockStore;
@@ -423,6 +455,23 @@ export class Receivers {
 
   hasScheduledJobHandlers(): boolean {
     return this.#scheduledJobHandlers.size > 0;
+  }
+
+  /** The registered dispatch patterns; one of a named endpoint is `{endpoint}/{pattern}`. */
+  dispatchPatterns(): readonly string[] {
+    return [
+      ...this.#defaultDispatchHandlers.keys(),
+      ...[...this.#namedDispatchHandlers].flatMap(([e, table]) => [...table.keys()].map((p) => `${e}/${p}`)),
+    ];
+  }
+
+  scheduledJobCodes(): readonly string[] {
+    return [...this.#scheduledJobHandlers.keys()];
+  }
+
+  /** The jobs that may need the overlap lock: all but those registered `alwaysConcurrent`. */
+  exclusiveJobCodes(): readonly string[] {
+    return [...this.#scheduledJobHandlers].filter(([, r]) => !r.alwaysConcurrent).map(([code]) => code);
   }
 
   /**
@@ -496,7 +545,7 @@ export class Receivers {
 
     // 3. Signature + optional Bearer gate
     const gateRes = verifyReceiverGate(
-      { ...this.#gate, clock: this.#gate.clock ?? this.#clock },
+      { ...this.#dispatchGate, clock: this.#dispatchGate.clock ?? this.#clock },
       headers,
       bodyBytes,
     );
@@ -504,6 +553,8 @@ export class Receivers {
       this.#logger.warn("receiver authentication refused", { reason: gateRes.error.reason });
       return problem(gateFailureToServiceError(gateRes.error));
     }
+    // a delivery whose signature (or bearer) passed may keep the trace its caller kept
+    if (isVerifiedDelivery(this.#dispatchGate, headers)) trustVerifiedCaller();
 
     // 4. Required dispatch headers + optional dual client header
     const { map, fromWhatwg } = collectHeaderMap(headers);
@@ -705,13 +756,31 @@ export class Receivers {
       }, this.#dispatchTimeoutMs);
     });
 
+    // the handler is a CONSUMER span inside the request's (tracing contract section 6.1)
+    const span = activeSpan()?.startChild(
+      "CONSUMER",
+      endpoint ? `dispatch ${endpoint} ${matched.pattern}` : `dispatch ${matched.pattern}`,
+      {
+        "fw.dispatch.job_id": jobId,
+        "fw.dispatch.event_type": eventType,
+        "fw.client": ctx.client,
+        "fw.correlation_id": ctx.correlation,
+        "fw.application": ctx.application,
+        "fw.principal": ctx.principal?.id,
+      },
+    );
+    const run = (): Promise<DispatchResult | null | undefined> =>
+      Promise.resolve().then(() => matched.handler(ctx, delivery, controller.signal));
+
     let result: DispatchResult | null | undefined | "__timeout__";
     try {
       result = await Promise.race([
-        Promise.resolve().then(() => matched.handler(ctx, delivery, controller.signal)),
+        span !== undefined ? withActiveSpan(span, run) : run(),
         timeoutPromise,
       ]);
     } catch (thrown: unknown) {
+      span?.markFailed("the handler failed", spanErrorType(thrown));
+      span?.end();
       if (timer !== undefined) clearTimeout(timer);
       this.#logger.error("dispatch handler threw", {
         job_id: jobId,
@@ -724,15 +793,21 @@ export class Receivers {
     }
 
     if (timedOut || result === "__timeout__") {
+      span?.markFailed("the handler did not finish in time");
+      span?.end();
       this.#logger.error("dispatch handler timed out", { job_id: jobId, correlation });
       return problem(serviceError(503, "UNAVAILABLE", "the handler did not finish in time"));
     }
 
     if (!result) {
+      span?.markFailed("the handler failed");
+      span?.end();
       this.#logger.error("dispatch handler returned null", { job_id: jobId, correlation });
       return problem(serviceError(503, "UNAVAILABLE", "the handler failed"));
     }
 
+    span?.setAttributes({ "fw.dispatch.result": result.kind });
+    span?.end();
     if (result.kind === "ack") {
       return json(200, { ack: true });
     }
@@ -764,13 +839,15 @@ export class Receivers {
 
     // 1. Signature gate
     const gateRes = verifyReceiverGate(
-      { ...this.#gate, clock: this.#gate.clock ?? this.#clock },
+      { ...this.#jobsGate, clock: this.#jobsGate.clock ?? this.#clock },
       headers,
       bodyBytes,
     );
     if (!gateRes.ok) {
+      this.#logger.warn("receiver authentication refused", { reason: gateRes.error.reason });
       return problem(gateFailureToServiceError(gateRes.error));
     }
+    if (isVerifiedDelivery(this.#jobsGate, headers)) trustVerifiedCaller();
 
     // 2. Strict JSON body with unique keys
     const rawBody = new TextDecoder("utf-8").decode(bodyBytes);
@@ -890,8 +967,23 @@ export class Receivers {
       correlationId: correlation,
     } as const;
 
-    // 5. Launch asynchronous execution and immediately return 202 {"ok":true}
-    const task = this.#runScheduledJobAsync(ctx, reg, firingBase);
+    // 5. Launch asynchronous execution and immediately return 202 {"ok":true}.
+    // The run outlives the 202, so it is a root of its own that links to this request and is kept
+    // when the request was (tracing contract section 6.1).
+    const jobSpan = activeSpan()?.startLinkedRoot("CONSUMER", `job ${jobCode}`, {
+      "fw.job.code": jobCode,
+      "fw.job.instance_id": instanceId,
+      "fw.client": ctx.client,
+      "fw.correlation_id": ctx.correlation,
+      "fw.application": ctx.application,
+      "fw.principal": ctx.principal?.id,
+    });
+    const task =
+      jobSpan === undefined
+        ? this.#runScheduledJobAsync(ctx, reg, firingBase)
+        : withActiveSpan(jobSpan, () => this.#runScheduledJobAsync(ctx, reg, firingBase)).finally(() =>
+            jobSpan.end(),
+          );
     this.#backgroundTasks.add(task);
     void task.finally(() => this.#backgroundTasks.delete(task));
 
@@ -903,13 +995,14 @@ export class Receivers {
     tracksCompletion: boolean,
     payload: { readonly status: "SUCCESS" | "FAILURE"; readonly result?: unknown },
   ): Promise<void> {
+    recordJobOutcome(activeSpan(), payload);
     if (!tracksCompletion || !this.#completionReporter) return;
     // 1 initial attempt + 3 retries = 4 total attempts
     for (let attempt = 1; attempt <= 4; attempt++) {
       const res = await this.#completionReporter.complete(instanceId, payload);
       if (res.ok) return;
       if (attempt < 4) {
-        await sleep(this.#completionRetryDelayMs);
+        await sleep(this.#completionRetryDelayMs * 2 ** (attempt - 1));
       }
     }
     this.#logger.error("scheduled job completion report failed after retries", {

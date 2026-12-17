@@ -78,3 +78,11 @@ export const OUTBOX_INSERT_SQL =
   "  client_id, payload_size, headers\n" +
   ")\n" +
   "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+
+/**
+ * The same insert for a row that carries the writer's trace context in `headers`. Bound as text and
+ * cast, because Bun.SQL JSON-encodes a string bound straight to a `jsonb` parameter a second time.
+ * A row written outside a trace uses `OUTBOX_INSERT_SQL` unchanged.
+ */
+export const OUTBOX_INSERT_WITH_HEADERS_SQL =
+  OUTBOX_INSERT_SQL.slice(0, OUTBOX_INSERT_SQL.lastIndexOf("?")) + "?::text::jsonb)";

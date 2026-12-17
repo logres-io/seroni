@@ -260,3 +260,25 @@ export function verifyReceiverGate(
 
   return ok(undefined);
 }
+
+/**
+ * Whether a delivery that passed `verifyReceiverGate` was actually authenticated, so its trace
+ * `sampled` flag may be honoured (tracing contract section 7 rule 6): the configured bearer token
+ * matched, or its signature was checked. A delivery accepted unsigned because
+ * `requireSignature` is false proves nothing.
+ */
+export function isVerifiedDelivery(
+  config: ReceiverGateConfig,
+  headers: Headers | readonly HeaderEntry[],
+): boolean {
+  const bearer = config.bearerToken;
+  if (bearer !== undefined && bearer !== null && bearer.length > 0) return true;
+  const secret = config.signingSecret;
+  if (secret === undefined || secret === null || secret.length === 0) return false;
+  if (config.requireSignature ?? true) return true;
+  const fromWhatwg = !Array.isArray(headers);
+  const map = collectHeaders(headers);
+  const sig = resolveDualHeader(map, HEADER_LOGRES_SIGNATURE, HEADER_LEGACY_SIGNATURE, fromWhatwg);
+  const ts = resolveDualHeader(map, HEADER_LOGRES_TIMESTAMP, HEADER_LEGACY_TIMESTAMP, fromWhatwg);
+  return !(sig.kind === "absent" && ts.kind === "absent");
+}

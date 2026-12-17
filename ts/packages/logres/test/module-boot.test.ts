@@ -1,0 +1,553 @@
+import assert from "node:assert/strict";
+import { after, afterEach, before, describe, it } from "node:test";
+import {
+  App,
+  LockKey,
+  formatStartupError,
+  memoryEnvironment,
+  memoryFileSystem,
+  memoryLogger,
+  ok,
+  type HealthReport,
+  type MemoryLogger,
+  type StartupError,
+} from "@seroni/core";
+import { runMigrations, type Db, type MigrationSet } from "@seroni/db";
+import { TestClient, compileApp } from "@seroni/http";
+import type { HttpTransport, TransportResponse } from "@seroni/httpclient";
+import { memoryLockStore } from "@seroni/locks";
+import {
+  DispatchResults,
+  FlowCatalystModule,
+  JobResults,
+  LOGRES_MIGRATION_SET,
+  computeSignatureHex,
+  type FlowCatalystBuildOptions,
+  type FlowCatalystBuilt,
+  type PushGatewaySource,
+  type Receivers,
+} from "@seroni/logres";
+import { FakeClock, acquireTestPostgres, createIsolatedDatabase, type IsolatedDatabase } from "@seroni/testing";
+import { OUTBOX_MIGRATION_SET } from "@seroni/usecase";
+
+const NOW = "2026-12-17T10:00:00Z";
+const TS = "2026-12-17T10:00:00.000Z";
+const SHARED = "shared-hunter1";
+const EVENT = "orders:billing:invoice:created";
+const JOB = "nightly-close";
+
+const serviceToken = ((): string => {
+  const part = (v: unknown): string => Buffer.from(JSON.stringify(v)).toString("base64url");
+  return `${part({ alg: "none" })}.${part({ type: "SERVICE", sub: "prn_orders" })}.x`;
+})();
+
+interface Call {
+  readonly path: string;
+  readonly body: string;
+}
+
+class FakePlatform implements HttpTransport {
+  readonly calls: Call[] = [];
+  /** Status per last path segments, e.g. `push/sync`; 200 otherwise. */
+  readonly statuses = new Map<string, number>();
+
+  async send(req: Parameters<HttpTransport["send"]>[0]): ReturnType<HttpTransport["send"]> {
+    const path = new URL(req.url).pathname;
+    const body = typeof req.body === "string" ? req.body : req.body instanceof Uint8Array ? new TextDecoder().decode(req.body) : "";
+    if (path !== "/oauth/token") this.calls.push({ path, body });
+    const status = [...this.statuses].find(([k]) => path.endsWith(k))?.[1] ?? 200;
+    const answer = path === "/oauth/token" ? { access_token: serviceToken, expires_in: 3600, token_type: "Bearer" } : {};
+    return ok<TransportResponse>({
+      status,
+      headers: new Map<string, readonly string[]>([["content-type", ["application/json"]]]),
+      body: new TextEncoder().encode(JSON.stringify(answer)),
+    });
+  }
+
+  syncs(): readonly string[] {
+    return this.calls.map((c) => c.path).filter((p) => p.endsWith("/sync"));
+  }
+}
+
+interface Booted {
+  readonly built: FlowCatalystBuilt;
+  readonly platform: FakePlatform;
+  readonly log: MemoryLogger;
+  readonly clock: FakeClock;
+  health(): Promise<HealthReport>;
+  startLoops(): void;
+  dispatch(secret: string, headers?: Record<string, string>): Promise<number>;
+  fire(secret: string, headers?: Record<string, string>): Promise<number>;
+  post(path: string, body: string, headers?: Record<string, string>): Promise<Response>;
+  stop(): Promise<void>;
+}
+
+interface BootOptions {
+  readonly env?: Record<string, string>;
+  readonly register?: (r: Receivers) => void;
+  readonly build?: Partial<FlowCatalystBuildOptions>;
+  readonly platform?: FakePlatform;
+  readonly clock?: FakeClock;
+}
+
+/** Stops what a failed test left running: a loop's timer would keep the process alive. */
+const running = new Set<() => Promise<void>>();
+afterEach(async () => {
+  for (const stop of running) await stop();
+});
+
+/** Declares, configures, builds and runs the start-up hooks, as `launch` does, over a fake platform. */
+async function tryBoot(o: BootOptions = {}): Promise<Booted | StartupError> {
+  const clock = o.clock ?? FakeClock.atIso(NOW);
+  const log = memoryLogger(clock);
+  const platform = o.platform ?? new FakePlatform();
+  const app = App.declare({
+    name: "fctest",
+    fs: memoryFileSystem({}),
+    env: memoryEnvironment({
+      APP_ENV: "test",
+      FLOWCATALYST_BASE_URL: "https://platform.example.test",
+      FLOWCATALYST_APPLICATION: "orders",
+      FLOWCATALYST_CLIENT_ID: "orders-sa",
+      FLOWCATALYST_CLIENT_SECRET: "client-hunter2",
+      FLOWCATALYST_RECEIVERS_SIGNING_SECRET: SHARED,
+      ...(o.env ?? {}),
+    }),
+    logger: log,
+    clock,
+  });
+  const mod = app.module(FlowCatalystModule);
+  const cfg = await app.configure();
+  if (!cfg.ok) return cfg.error;
+  const built = mod.build(cfg.value.boot, { transport: platform, ...(o.build ?? {}) });
+  if (!built.ok) return built.error;
+  const compiled = compileApp({ routes: built.value.routes, clock });
+  assert.ok(compiled.ok);
+  const http = new TestClient(compiled.value.handler);
+  o.register?.(built.value.receivers);
+  const stop = async (): Promise<void> => {
+    running.delete(stop);
+    await cfg.value.boot.background.stopAll(1_000);
+    for (const h of [...cfg.value.shutdownHooks].reverse()) await h.fn();
+  };
+  running.add(stop);
+  for (const h of cfg.value.startHooks) {
+    const r = await h.fn();
+    if (!r.ok) {
+      await stop();
+      return r.error;
+    }
+  }
+  const post = (path: string, body: string, headers: Record<string, string> = {}): Promise<Response> =>
+    http.send({ method: "POST", path, body, headers: { "content-type": "application/json", ...headers } });
+  const signed = (secret: string, body: string): Record<string, string> => ({
+    "X-Logres-Signature": computeSignatureHex(secret, TS, body),
+    "X-Logres-Timestamp": TS,
+  });
+  return {
+    built: built.value,
+    platform,
+    log,
+    clock,
+    health: () => cfg.value.boot.health.check(),
+    startLoops: () => cfg.value.boot.background.startAll(),
+    dispatch: async (secret, headers = {}) => {
+      const body = '{"invoice":"inv_1"}';
+      const id = { "X-Dispatch-Job-Id": "dj_1", "X-Event-Type": EVENT };
+      return (await post("/fc/dispatch", body, { ...signed(secret, body), ...id, ...headers })).status;
+    },
+    fire: async (secret, headers = {}) => {
+      const body = JSON.stringify({
+        jobId: "sj_1",
+        jobCode: JOB,
+        instanceId: "sji_1",
+        firedAt: NOW,
+        triggerKind: "CRON",
+        tracksCompletion: true,
+        concurrent: true,
+      });
+      return (await post("/fc/scheduled-jobs", body, { ...signed(secret, body), ...headers })).status;
+    },
+    post,
+    stop,
+  };
+}
+
+async function boot(o: BootOptions = {}): Promise<Booted> {
+  const b = await tryBoot(o);
+  if (!("built" in b)) return assert.fail(formatStartupError(b));
+  return b;
+}
+
+async function refused(o: BootOptions): Promise<StartupError> {
+  const b = await tryBoot(o);
+  if ("built" in b) return assert.fail("start-up did not fail");
+  return b;
+}
+
+const onDispatch = (r: Receivers): void => void r.onDispatch(EVENT, async () => DispatchResults.ack());
+const onJob = (r: Receivers): void =>
+  void r.onScheduledJob(JOB, async () => JobResults.success(), { alwaysConcurrent: true });
+const both = (r: Receivers): void => {
+  onDispatch(r);
+  onJob(r);
+};
+const bearer = (t: string): Record<string, string> => ({ Authorization: `Bearer ${t}` });
+
+const DISPATCH_SECRET = "FLOWCATALYST_RECEIVERS_DISPATCH_SIGNING_SECRET";
+const JOBS_SECRET = "FLOWCATALYST_RECEIVERS_SCHEDULED_JOBS_SIGNING_SECRET";
+const SHARED_SECRET = "FLOWCATALYST_RECEIVERS_SIGNING_SECRET";
+const DISPATCH_KEY = "flowcatalyst.receivers.dispatch.signing-secret";
+const JOBS_KEY = "flowcatalyst.receivers.scheduled-jobs.signing-secret";
+
+async function statuses(b: Booted, calls: readonly (() => Promise<number>)[]): Promise<readonly number[]> {
+  const out: number[] = [];
+  for (const c of calls) out.push(await c());
+  await b.stop();
+  return out;
+}
+
+describe("the receivers' secrets", () => {
+  it("the shared secret serves both receivers; a signed delivery reaches its handler as the service principal", async () => {
+    const seen: string[] = [];
+    const b = await boot({
+      register: (r) => {
+        r.onDispatch(EVENT, async (ctx, d) => {
+          seen.push(`${d.jobId} ${JSON.stringify(d.data)} ${ctx.principal.id}`);
+          return DispatchResults.ack();
+        });
+        r.onScheduledJob(JOB, async () => JobResults.success({ closed: 3 }), { alwaysConcurrent: true });
+      },
+    });
+    const got = await statuses(b, [
+      () => b.dispatch(SHARED),
+      () => b.fire(SHARED),
+      () => b.dispatch("other"),
+      () => b.fire("other"),
+    ]);
+    assert.deepEqual(got, [200, 202, 401, 401]);
+    assert.deepEqual(seen, ['dj_1 {"invoice":"inv_1"} prn_orders']);
+    const done = b.platform.calls.filter((c) => c.path === "/api/scheduled-jobs/instances/sji_1/complete");
+    assert.equal(done.length, 1);
+    assert.deepEqual(JSON.parse(done[0]?.body ?? ""), { status: "SUCCESS", result: { closed: 3 } });
+  });
+
+  it("an own secret replaces the shared one for that receiver only", async () => {
+    const d = await boot({ register: both, env: { [DISPATCH_SECRET]: "d-hunter3" } });
+    assert.deepEqual(
+      await statuses(d, [
+        () => d.dispatch("d-hunter3"),
+        () => d.dispatch(SHARED),
+        () => d.fire(SHARED),
+        () => d.fire("d-hunter3"),
+      ]),
+      [200, 401, 202, 401],
+    );
+    const j = await boot({ register: both, env: { [JOBS_SECRET]: "j-hunter4" } });
+    assert.deepEqual(
+      await statuses(j, [
+        () => j.fire("j-hunter4"),
+        () => j.fire(SHARED),
+        () => j.dispatch(SHARED),
+        () => j.dispatch("j-hunter4"),
+      ]),
+      [202, 401, 200, 401],
+    );
+  });
+
+  it("two own secrets need no shared one, and a blank own secret falls back", async () => {
+    const own = await boot({ register: both, env: { [SHARED_SECRET]: "", [DISPATCH_SECRET]: "d", [JOBS_SECRET]: "j" } });
+    assert.deepEqual(await statuses(own, [() => own.dispatch("d"), () => own.fire("j")]), [200, 202]);
+    const blank = await boot({ register: both, env: { [DISPATCH_SECRET]: "   " } });
+    assert.deepEqual(await statuses(blank, [() => blank.dispatch(SHARED)]), [200]);
+  });
+
+  it("bearer tokens fall back in the same way", async () => {
+    const shared = "FLOWCATALYST_RECEIVERS_BEARER_TOKEN";
+    const a = await boot({ register: both, env: { [shared]: "gate" } });
+    assert.deepEqual(
+      await statuses(a, [
+        () => a.dispatch(SHARED, bearer("gate")),
+        () => a.fire(SHARED, bearer("gate")),
+        () => a.dispatch(SHARED),
+        () => a.fire(SHARED),
+      ]),
+      [200, 202, 401, 401],
+    );
+    const b = await boot({
+      register: both,
+      env: { [shared]: "gate", FLOWCATALYST_RECEIVERS_DISPATCH_BEARER_TOKEN: "d-gate" },
+    });
+    assert.deepEqual(
+      await statuses(b, [
+        () => b.dispatch(SHARED, bearer("d-gate")),
+        () => b.dispatch(SHARED, bearer("gate")),
+        () => b.fire(SHARED, bearer("gate")),
+      ]),
+      [200, 401, 202],
+    );
+    const c = await boot({ register: both, env: { FLOWCATALYST_RECEIVERS_SCHEDULED_JOBS_BEARER_TOKEN: "j-gate" } });
+    assert.deepEqual(
+      await statuses(c, [() => c.fire(SHARED), () => c.fire(SHARED, bearer("j-gate")), () => c.dispatch(SHARED)]),
+      [401, 202, 200],
+    );
+  });
+
+  it("start-up fails for each receiver that has handlers and no secret, all at once, under its own key", async () => {
+    const none = { [SHARED_SECRET]: "  " };
+    const d = await refused({ register: onDispatch, env: none });
+    assert.deepEqual(d.problems.map((p) => [p.key, p.message]), [
+      [
+        DISPATCH_KEY,
+        "required while dispatch handlers are registered and flowcatalyst.receivers.require-signature is true (or set the shared flowcatalyst.receivers.signing-secret)",
+      ],
+    ]);
+    const j = await refused({ register: onJob, env: none });
+    assert.deepEqual(j.problems.map((p) => p.key), [JOBS_KEY]);
+    assert.match(j.problems[0]?.message ?? "", /^required while scheduled-job handlers are registered/);
+    const b = await refused({ register: both, env: none });
+    assert.deepEqual(b.problems.map((p) => p.key), [DISPATCH_KEY, JOBS_KEY]);
+  });
+
+  it("a receiver without handlers needs no secret and answers 404 before any signature work", async () => {
+    const b = await boot({ register: onDispatch, env: { [SHARED_SECRET]: "", [DISPATCH_SECRET]: "d" } });
+    const r = await b.post("/fc/scheduled-jobs", "{}");
+    assert.equal(r.status, 404);
+    assert.match(await r.text(), /"NOT_FOUND"/);
+    await b.stop();
+    const empty = await boot({ env: { [SHARED_SECRET]: "" } });
+    assert.equal((await empty.post("/fc/dispatch", "{}")).status, 404);
+    await empty.stop();
+  });
+
+  it("no secret is needed with require-signature false (warned), nor while the receivers are off (warned)", async () => {
+    const open = await boot({
+      register: both,
+      env: { [SHARED_SECRET]: "", FLOWCATALYST_RECEIVERS_REQUIRE_SIGNATURE: "false" },
+    });
+    assert.equal((await open.post("/fc/dispatch", "{}", { "X-Dispatch-Job-Id": "dj_1", "X-Event-Type": EVENT })).status, 200);
+    assert.ok(open.log.records.some((r) => r.level === "warn" && /require-signature is false/.test(r.msg)));
+    await open.stop();
+    const off = await boot({ register: both, env: { [SHARED_SECRET]: "", FLOWCATALYST_RECEIVERS_ENABLED: "false" } });
+    assert.deepEqual(off.built.routes, []);
+    const w = off.log.records.find((r) => /receivers\.enabled is false/.test(r.msg));
+    assert.deepEqual([w?.level, w?.fields["dispatch"], w?.fields["scheduled_jobs"]], ["warn", EVENT, JOB]);
+    await off.stop();
+  });
+
+  it("a job that may not overlap needs a lock store", async () => {
+    const register = (r: Receivers): void => void r.onScheduledJob(JOB, async () => JobResults.success());
+    const e = await refused({ register });
+    assert.match(e.problems[0]?.message ?? "", /scheduled-job handlers \[nightly-close\] need the overlap lock/);
+    await (await boot({ register, build: { lockStore: memoryLockStore().store } })).stop();
+  });
+
+  it("no secret reaches the log or a start-up error", async () => {
+    const env = { [DISPATCH_SECRET]: "d-hunter3", FLOWCATALYST_RECEIVERS_BEARER_TOKEN: "b-hunter5" };
+    const b = await boot({ register: both, env });
+    await b.dispatch("wrong");
+    await b.stop();
+    assert.ok(b.log.records.some((r) => r.level === "warn"));
+    assert.equal(JSON.stringify(b.log.records).includes("hunter"), false);
+  });
+});
+
+const ROLES = { roles: [{ name: "clerk", displayName: "Clerk", permissions: [] }] };
+
+function pushes(usesPlatform: boolean): PushGatewaySource {
+  return {
+    usesPlatform,
+    gatewaySync: () => ({
+      rules: [{ pattern: "orders:order:{id}", requires: ["orders:sales:order:view"] }, { pattern: "orders:news", public: true }],
+      keys: { keys: [{ kty: "OKP", crv: "Ed25519", kid: "k1", x: "abc" }] },
+    }),
+  };
+}
+
+describe("sync on boot and the push gateway", () => {
+  const env = { FLOWCATALYST_SYNC_ON_BOOT: "true" };
+
+  it("does not sync unless asked; asked, it sends the definitions, then the push rules and public keys", async () => {
+    const quiet = await boot({ build: { definitions: ROLES, pushes: pushes(true) } });
+    assert.deepEqual(quiet.platform.syncs(), []);
+    await quiet.stop();
+    const b = await boot({ env, build: { definitions: ROLES, pushes: pushes(true) } });
+    assert.deepEqual(b.platform.syncs(), ["/api/applications/orders/roles/sync", "/api/applications/orders/push/sync"]);
+    assert.deepEqual(JSON.parse(b.platform.calls.find((c) => c.path.endsWith("/push/sync"))?.body ?? ""), {
+      rules: [{ pattern: "orders:order:{id}", requires: ["orders:sales:order:view"] }, { pattern: "orders:news", public: true }],
+      keys: { keys: [{ kty: "OKP", crv: "Ed25519", kid: "k1", x: "abc" }] },
+    });
+    assert.ok(b.log.records.some((r) => r.level === "info" && r.msg === "flowcatalyst: synced on boot"));
+    await b.stop();
+  });
+
+  it("a failed sync is logged with its category and start-up goes on", async () => {
+    const platform = new FakePlatform();
+    platform.statuses.set("/push/sync", 400);
+    const b = await boot({ env, platform, register: onDispatch, build: { definitions: ROLES, pushes: pushes(true) } });
+    const e = b.log.records.filter((r) => r.level === "error");
+    assert.equal(e.length, 1);
+    assert.equal(e[0]?.msg, "flowcatalyst: sync on boot failed; the application continues");
+    assert.match(String(e[0]?.fields["problems"]), /^push: /);
+    assert.equal(await b.dispatch(SHARED), 200);
+    await b.stop();
+  });
+
+  it("the sync command sends the push category, a dry run sends nothing, and a refusal exits 1", async () => {
+    const b = await boot({ build: { pushes: pushes(true) } });
+    assert.equal(await b.built.sync(["--dry-run"]), 0);
+    assert.deepEqual(b.platform.syncs(), []);
+    assert.equal(await b.built.sync(), 0);
+    assert.deepEqual(b.platform.syncs(), ["/api/applications/orders/push/sync"]);
+    b.platform.statuses.set("/push/sync", 400);
+    assert.equal(await b.built.sync(), 1);
+    await b.stop();
+  });
+
+  it("another push driver syncs nothing; a disabled module warns; rules given twice are refused", async () => {
+    const other = await boot({ env, build: { pushes: pushes(false) } });
+    assert.deepEqual(other.platform.syncs(), []);
+    await other.stop();
+    const off = { FLOWCATALYST_ENABLED: "false" };
+    const warned = (b: Booted): boolean => b.log.records.some((r) => r.level === "warn" && /not synced to the gateway/.test(r.msg));
+    const disabled = await boot({ env: off, build: { pushes: pushes(true) } });
+    assert.equal(warned(disabled), true);
+    await disabled.stop();
+    const disabledOther = await boot({ env: off, build: { pushes: pushes(false) } });
+    assert.equal(warned(disabledOther), false);
+    await disabledOther.stop();
+    const twice = await refused({
+      build: { pushes: pushes(true), definitions: { push: { rules: [], keys: { keys: [] } } } },
+    });
+    assert.match(twice.problems[0]?.message ?? "", /push rules are given twice/);
+  });
+});
+
+describe("the outbox check and the purge of fw_dispatch_once", () => {
+  let pg: Awaited<ReturnType<typeof acquireTestPostgres>>;
+  before(async () => {
+    pg = await acquireTestPostgres();
+  });
+  after(() => pg.release());
+
+  async function withDb(sets: readonly MigrationSet[], fn: (iso: IsolatedDatabase) => Promise<void>): Promise<void> {
+    const iso = await createIsolatedDatabase(pg.baseUrl);
+    try {
+      const mig = await runMigrations(iso.db, sets);
+      assert.ok(mig.ok, JSON.stringify(mig));
+      await fn(iso);
+    } finally {
+      await iso.drop();
+    }
+  }
+
+  const exec = async (db: Db, sql: string, params: readonly unknown[] = []): Promise<void> => {
+    const r = await db.execute(sql, params);
+    assert.ok(r.ok, JSON.stringify(r));
+  };
+  const jobs = async (db: Db): Promise<readonly string[]> => {
+    const r = await db.query("SELECT job_id FROM fw_dispatch_once ORDER BY job_id");
+    assert.ok(r.ok);
+    return r.value.rows.map((x) => String(x["job_id"]));
+  };
+  async function until(what: string, cond: () => boolean | Promise<boolean>): Promise<void> {
+    for (let i = 0; i < 1_000; i++) {
+      if (await cond()) return;
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    assert.fail(`timed out: ${what}`);
+  }
+
+  it("the outbox check is down only for an undelivered row strictly older than stale-after", async () => {
+    await withDb([LOGRES_MIGRATION_SET, OUTBOX_MIGRATION_SET], async ({ db }) => {
+      const b = await boot({ build: { db }, env: { FLOWCATALYST_OUTBOX_STALE_AFTER: "2m" } });
+      const status = async (): Promise<string | undefined> => (await b.health()).checks["outbox"]?.status;
+      assert.equal(await status(), "UP");
+      const put = (id: string, st: number): Promise<void> =>
+        exec(
+          db,
+          `INSERT INTO outbox_messages (id, type, message_group, payload, status, created_at, updated_at, client_id, payload_size)
+           VALUES ($1, 'EVENT', 'g', '{}', $2, '2026-12-17T09:58:00Z', '2026-12-17T09:58:00Z', 'acme', 2)`,
+          [id, st],
+        );
+      await put("pending", 0);
+      assert.equal(await status(), "UP", "exactly stale-after old");
+      b.clock.advanceMs(1);
+      const report = await b.health();
+      assert.equal(report.checks["outbox"]?.status, "DOWN");
+      assert.equal(report.checks["outbox"]?.informational, true);
+      for (const [st, want] of [[9, "DOWN"], [1, "UP"], [3, "UP"]] as const) {
+        await exec(db, "UPDATE outbox_messages SET status = $1", [st]);
+        assert.equal(await status(), want, `status ${st}`);
+      }
+      await b.stop();
+    });
+  });
+
+  it("without the tables there is neither check nor loop, and the log says so", async () => {
+    await withDb([], async ({ db }) => {
+      const b = await boot({ build: { db } });
+      const names = Object.keys((await b.health()).checks);
+      assert.deepEqual(names, ["flowcatalyst"]);
+      assert.ok(b.log.records.some((r) => /no outbox_messages table/.test(r.msg)));
+      assert.ok(b.log.records.some((r) => /no fw_dispatch_once table/.test(r.msg)));
+      await b.stop();
+    });
+  });
+
+  it("the purge runs at start-up and every interval, by the application's clock, and skips while another replica holds the lock", async () => {
+    await withDb([LOGRES_MIGRATION_SET], async ({ db }) => {
+      const at = (job: string, iso: string): Promise<void> =>
+        exec(db, "INSERT INTO fw_dispatch_once (handler, job_id, processed_at) VALUES ('h', $1, $2::timestamptz)", [job, iso]);
+      await at("old", "2026-12-16T09:59:59Z");
+      await at("edge", "2026-12-16T10:00:00Z");
+      await at("new", "2026-12-17T09:00:00Z");
+      const clock = FakeClock.atIso(NOW);
+      const locks = memoryLockStore(clock);
+      const b = await boot({
+        clock,
+        build: { db, lockStore: locks.store },
+        env: { FLOWCATALYST_RECEIVERS_ONCE_RETENTION: "1d", FLOWCATALYST_RECEIVERS_ONCE_PURGE_INTERVAL: "1m" },
+      });
+      assert.deepEqual(await jobs(db), ["edge", "new", "old"], "nothing before the loops start");
+      b.startLoops();
+      await until("first purge", async () => (await jobs(db)).length === 2);
+      assert.deepEqual(await jobs(db), ["edge", "new"]);
+      const line = b.log.records.find((r) => /purged old fw_dispatch_once rows/.test(r.msg));
+      assert.equal(line?.fields["rows"], 1);
+      await b.stop();
+
+      clock.advanceMs(1);
+      const held = await locks.store.withLock(LockKey.service("fw-dispatch-once-purge"), 60_000, 0, async () => {
+        const other = await boot({
+          clock,
+          build: { db, lockStore: locks.store },
+          env: { FLOWCATALYST_RECEIVERS_ONCE_RETENTION: "1d" },
+        });
+        other.startLoops();
+        await new Promise((r) => setTimeout(r, 50));
+        await other.stop();
+        return jobs(db);
+      });
+      assert.ok(held.ok, JSON.stringify(held));
+      assert.match(JSON.stringify(held), /"edge"/, "purged while the lock was held elsewhere");
+
+      const after = await boot({ clock, build: { db }, env: { FLOWCATALYST_RECEIVERS_ONCE_RETENTION: "1d" } });
+      after.startLoops();
+      await until("purge without a lock store", async () => (await jobs(db)).length === 1);
+      assert.deepEqual(await jobs(db), ["new"]);
+      await after.stop();
+    });
+  });
+
+  it("a failing purge is logged and the loop stays up", async () => {
+    await withDb([LOGRES_MIGRATION_SET], async ({ db }) => {
+      const b = await boot({ build: { db } });
+      await exec(db, "ALTER TABLE fw_dispatch_once RENAME COLUMN processed_at TO gone");
+      b.startLoops();
+      await until("the warning", () => b.log.records.some((r) => /purging fw_dispatch_once failed/.test(r.msg)));
+      assert.equal((await b.health()).checks["background:flowcatalyst-once-purge"]?.status, "UP");
+      await b.stop();
+    });
+  });
+});

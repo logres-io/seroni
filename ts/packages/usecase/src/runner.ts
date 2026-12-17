@@ -4,7 +4,10 @@ import {
   err,
   noopLogger,
   ok,
+  startChildSpan,
   systemClock,
+  withActiveSpan,
+  type ActiveSpan,
   type Clock,
   type Context,
   type CounterFamily,
@@ -15,7 +18,7 @@ import {
   type TimerFamily,
   type UseCaseName,
 } from "@seroni/core";
-import type { Db, DbError, Tx } from "@seroni/db";
+import { openTx, type Db, type DbError, type Tx } from "@seroni/db";
 import { OutboxWriter, type OutboxSink } from "./outbox.ts";
 import {
   _extractAuditData,
@@ -34,6 +37,7 @@ import {
   type DomainEvent,
   type ExecutionDecision,
   type Grant,
+  type ModuleStep,
   type NoChange,
   type Plan,
   type RunOutcome,
@@ -98,6 +102,24 @@ function instantToPrecise(ms: number): PreciseInstant {
 function deriveEntityTypeFromEvent(event: DomainEvent): string {
   const parts = event.type.split(":");
   return parts[2] ?? "Entity";
+}
+
+/**
+ * Records how a run ended. Only an INTERNAL failure is an error on the span: a validation failure, a
+ * refusal, a business rule, NotFound, a conflict and NoChange are outcomes (tracing contract section
+ * 6.3). The message is fixed; the error's own text never reaches the span.
+ */
+function endRunSpan<E extends DomainEvent>(span: ActiveSpan, res: Result<RunOutcome<E>, UseCaseError>): void {
+  if (res.ok) {
+    span.setAttributes({ "fw.usecase.outcome": res.value.kind === "no-change" ? "no_change" : "committed" });
+  } else {
+    span.setAttributes({
+      "fw.usecase.outcome": res.error.kind.toLowerCase(),
+      "fw.usecase.code": res.error.code,
+    });
+    if (res.error.kind === "INTERNAL") span.markFailed("the run failed", "UseCaseError");
+  }
+  span.end();
 }
 
 export interface UseCaseRunnerOptions {
@@ -235,6 +257,30 @@ export class UseCaseRunner {
     joinedTx: Tx | undefined,
     runOpts?: RunOptions,
   ): Promise<Result<RunOutcome<E>, UseCaseError>> {
+    // One span per run; a conflict retry is an event on it, not a new span (tracing contract section 6.1).
+    const span = startChildSpan("INTERNAL", `usecase ${uc.name}`);
+    if (span === undefined) return this.#executeRun(uc, ctx, cmd, joinedTx, runOpts, undefined);
+    try {
+      const res = await withActiveSpan(span, () =>
+        this.#executeRun(uc, ctx, cmd, joinedTx, runOpts, span),
+      );
+      endRunSpan(span, res);
+      return res;
+    } catch (e: unknown) {
+      span.markFailed("the run failed", e instanceof Error ? e.constructor.name || e.name : typeof e);
+      span.end();
+      throw e;
+    }
+  }
+
+  async #executeRun<C, E extends DomainEvent, L>(
+    uc: UseCase<C, E, L>,
+    ctx: Context,
+    cmd: C,
+    joinedTx: Tx | undefined,
+    runOpts: RunOptions | undefined,
+    span: ActiveSpan | undefined,
+  ): Promise<Result<RunOutcome<E>, UseCaseError>> {
     const startMs = this.#clock.monotonicMs();
     const policy: ConflictPolicy = runOpts?.conflict ?? { kind: "fail" };
     const maxAttempts = policy.kind === "retry" ? policy.maxAttempts : 1;
@@ -257,6 +303,7 @@ export class UseCaseRunner {
         error.kind === "CONFLICT" && error.code === "STALE_AGGREGATE";
 
       if (isRetryableConflict && policy.kind === "retry" && attempt < maxAttempts) {
+        span?.recordEvent("retry", { attempt });
         const jitterFactor = 0.5 + Math.random(); // 0.5x to 1.5x
         const waitMs = Math.max(1, Math.round(policy.backoffMs * jitterFactor));
         runOpts?.onWait?.(waitMs);
@@ -392,13 +439,24 @@ export class UseCaseRunner {
 
     // 5. Cross-client invariant check (never retried)
     for (const step of plan.writes) {
-      if (step.aggregate.client !== ctx.client) {
+      const client = step.kind === "module" ? step.step.client : step.aggregate.client;
+      if (client !== ctx.client) {
         this.#logger.error("cross-client write refused", {
           usecase: uc.name,
           expected_client: ctx.client,
-          actual_client: step.aggregate.client,
+          actual_client: client,
         }, ctx);
         return err(internalUseCaseError("CROSS_CLIENT_WRITE", "aggregate belongs to another client"));
+      }
+    }
+    for (const step of plan.writes) {
+      if (step.kind !== "module" || !step.step.check) continue;
+      try {
+        const checked = step.step.check();
+        if (!checked.ok) return err(this.#reportRefusal(uc.name, "EXECUTE", checked.error, ctx));
+      } catch (e: unknown) {
+        this.#logInternal(uc.name, "EXECUTE", e, ctx);
+        return err(internalUseCaseError("EXECUTE", "a module step's check threw unexpectedly"));
       }
     }
 
@@ -415,28 +473,22 @@ export class UseCaseRunner {
     cmd: C,
     plan: Plan<E>,
   ): Promise<Result<RunOutcome<E>, UseCaseError>> {
-    const txRes = await this.#db._client.begin("read committed");
+    const txRes = await openTx(this.#db);
     if (!txRes.ok) {
       this.#logInternal(uc.name, "BEGIN", txRes.error, ctx);
       return err(internalUseCaseError("BEGIN", "could not begin database transaction"));
     }
-    const rawTx = txRes.value;
-    const tx: Tx = {
-      database: this.#db.name,
-      query: (s, p) => rawTx.query(s, p),
-      execute: (s, p) => rawTx.execute(s, p),
-      execSimple: (s) => rawTx.execSimple(s),
-    };
+    const tx = txRes.value;
 
     const applied = await this.#applyPlanSteps(uc, ctx, cmd, plan, tx);
     if (!applied.ok) {
-      await rawTx.rollback();
+      await tx.rollback();
       return applied;
     }
 
-    const commitRes = await rawTx.commit();
+    const commitRes = await tx.commit();
     if (!commitRes.ok) {
-      await rawTx.rollback();
+      await tx.rollback();
       if (commitRes.error.kind === "serialization" || commitRes.error.kind === "deadlock") {
         return err(conflictError("STALE_AGGREGATE", "transaction conflict on commit"));
       }
@@ -444,6 +496,7 @@ export class UseCaseRunner {
       return err(internalUseCaseError("COMMIT", "could not commit database transaction"));
     }
 
+    this.#runAfterCommit(uc.name, plan, ctx);
     return ok({ kind: "committed", committed: _sealCommitted(plan.primaryEvent) });
   }
 
@@ -474,6 +527,7 @@ export class UseCaseRunner {
       return err(internalUseCaseError("COMMIT", "could not release savepoint"));
     }
 
+    this.#runAfterCommit(uc.name, plan, ctx);
     return ok({ kind: "committed", committed: _sealCommitted(plan.primaryEvent) });
   }
 
@@ -487,7 +541,11 @@ export class UseCaseRunner {
     // 6a. Persist writes in plan order
     for (const step of plan.writes) {
       try {
-        if (step.kind === "insert") {
+        if (step.kind === "module") {
+          if (step.step.stage === "push") continue;
+          const r = await this.#writeModuleStep(uc.name, "PERSIST", step.step, tx, ctx);
+          if (!r.ok) return r;
+        } else if (step.kind === "insert") {
           const r = await step.repo.insert(tx, ctx.client, step.aggregate.value);
           if (!r.ok) return err(this.#mapPersistDbError(uc.name, r.error, ctx));
         } else if (step.kind === "update") {
@@ -551,7 +609,19 @@ export class UseCaseRunner {
       }
     }
 
-    // 6d. Audit row
+    // 6d. Pushes to clients (push contract section 2)
+    for (const step of plan.writes) {
+      if (step.kind !== "module" || step.step.stage !== "push") continue;
+      try {
+        const r = await this.#writeModuleStep(uc.name, "PUSH", step.step, tx, ctx);
+        if (!r.ok) return r;
+      } catch (e: unknown) {
+        this.#logInternal(uc.name, "PUSH", e, ctx);
+        return err(internalUseCaseError("PUSH", "push write threw unexpectedly"));
+      }
+    }
+
+    // 6e. Audit row
     const extractedAudit = _extractAuditData(uc.auditData, cmd);
     const auditRow: AuditRow = {
       entityType:
@@ -577,7 +647,47 @@ export class UseCaseRunner {
     return ok(undefined);
   }
 
-  #mapPersistDbError(name: string, dbErr: DbError, ctx: Context): UseCaseError {
+  async #writeModuleStep(
+    name: string,
+    code: "PERSIST" | "PUSH",
+    step: ModuleStep,
+    tx: Tx,
+    ctx: Context,
+  ): Promise<Result<void, UseCaseError>> {
+    if (!step.write) return ok(undefined);
+    const r = await step.write(tx);
+    if (r.ok) return ok(undefined);
+    if (isUseCaseError(r.error)) return err(this.#reportRefusal(name, code, r.error, ctx));
+    return err(this.#mapPersistDbError(name, r.error, ctx, code));
+  }
+
+  /** An expected refusal is returned as it is; an `INTERNAL` one is also logged, once. */
+  #reportRefusal(name: string, step: string, error: UseCaseError, ctx: Context): UseCaseError {
+    if (error.kind === "INTERNAL") this.#logInternal(name, step, error, ctx);
+    return error;
+  }
+
+  #runAfterCommit(name: string, plan: Plan<DomainEvent>, ctx: Context): void {
+    for (const write of plan.writes) {
+      if (write.kind !== "module" || !write.step.afterCommit) continue;
+      try {
+        write.step.afterCommit();
+      } catch (e: unknown) {
+        this.#logger.error(
+          "an after-commit function threw; the run stays committed",
+          { usecase: name, error: e instanceof Error ? e.message : String(e) },
+          ctx,
+        );
+      }
+    }
+  }
+
+  #mapPersistDbError(
+    name: string,
+    dbErr: DbError,
+    ctx: Context,
+    code: "PERSIST" | "PUSH" = "PERSIST",
+  ): UseCaseError {
     if (dbErr.kind === "unique-violation") {
       const details: Record<string, string> = {};
       if (dbErr.constraint.length > 0) {
@@ -588,8 +698,8 @@ export class UseCaseRunner {
     if (dbErr.kind === "serialization" || dbErr.kind === "deadlock") {
       return conflictError("STALE_AGGREGATE", "concurrent transaction conflict");
     }
-    this.#logInternal(name, "PERSIST", dbErr, ctx);
-    return internalUseCaseError("PERSIST", "database error while persisting");
+    this.#logInternal(name, code, dbErr, ctx);
+    return internalUseCaseError(code, "database error while persisting");
   }
 
   #logInternal(name: string, step: string, cause: unknown, ctx: Context): void {

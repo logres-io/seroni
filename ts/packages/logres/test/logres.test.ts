@@ -665,9 +665,9 @@ describe("@seroni/logres — scheduled job targets conformance (all 11 cases)", 
         async send(req) {
           if (req.url.endsWith("/scheduled-jobs/sync")) {
             const parsed = JSON.parse(new TextDecoder().decode(req.body)) as {
-              scheduledJobs: Array<{ code: string; targetUrl?: string }>;
+              jobs: Array<{ code: string; targetUrl?: string }>;
             };
-            sentJobs = parsed.scheduledJobs;
+            sentJobs = parsed.jobs;
           }
           return ok<TransportResponse>({ status: 200, headers: hmap(), body: new Uint8Array() });
         },
@@ -819,7 +819,10 @@ describe("@seroni/logres — named endpoints, PostgreSQL once(), sync, and outbo
     assert.equal(dry.ok, true);
     assert.equal(calledPaths.length, 0);
     if (dry.ok) {
-      assert.equal(dry.value.categories.every((c) => c.status === "WOULD_SYNC"), true);
+      assert.equal(dry.value.categories.length, 13);
+      const nonSkipped = dry.value.categories.filter((c) => c.status !== "SKIPPED");
+      assert.equal(nonSkipped.length, 5);
+      assert.equal(nonSkipped.every((c) => c.status === "WOULD_SYNC"), true);
     }
 
     const applied = await platform.sync(catalog, { mode: "APPLY", hasAnyScheduledJobHandler: true });

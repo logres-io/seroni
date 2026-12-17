@@ -11,6 +11,7 @@ import {
   ok,
   permission,
   useCaseName,
+  type Logger,
 } from "@seroni/core";
 import type { Db, DbClient, DbError, Tx } from "@seroni/db";
 import { FakeClock } from "@seroni/testing";
@@ -19,6 +20,9 @@ import {
   Grant,
   UseCaseRunner,
   andPlan,
+  andStep,
+  businessRuleError,
+  emit,
   auditNone,
   command,
   committed,
@@ -31,6 +35,7 @@ import {
   type AuditRow,
   type Authorized,
   type DomainEvent,
+  type ModuleStep,
   type OutboxSink,
   type Repository,
   type UseCase,
@@ -247,5 +252,129 @@ describe("Seroni TS Plan composition & runner-owned conflict policy", () => {
     assert.equal(attempts, 2);
     assert.equal(mem.rollbacks, 1);
     assert.equal(mem.commits, 1);
+  });
+
+  describe("module steps (write-path contract section 7)", () => {
+    const repo: Repository<Item, string> = {
+      entityType: "Item",
+      async insert() { log.push("insert"); return ok(undefined); },
+      async update() { return ok(1); },
+      async delete() { return ok(1); },
+    };
+    const log: string[] = [];
+    const audits: AuditRow[] = [];
+    const sink: OutboxSink = {
+      async writeEvents() { log.push("events"); return ok(undefined); },
+      async writeDispatchJobs() { log.push("jobs"); return ok(undefined); },
+      async writeAudit(_tx, _ctx, row) { log.push("audit"); audits.push(row); return ok(undefined); },
+    };
+
+    async function runWith(steps: readonly ModuleStep[], withSave = false, conflict = false) {
+      log.length = 0;
+      audits.length = 0;
+      const mem = makeInMemoryDb(conflict);
+      const errors: Array<{ msg: string; fields: Record<string, unknown> }> = [];
+      const logger = {
+        debug() {}, info() {}, warn() {},
+        error(msg: string, fields: Record<string, unknown>) { errors.push({ msg, fields }); },
+      } as unknown as Logger;
+      const runner = new UseCaseRunner({ db: mem.db, sink, clock, ids, logger, sleep: async () => true });
+      const uc: UseCase<string, DomainEvent> = {
+        name: useCaseName("with-steps"),
+        authorize: () => ok(Grant.public()),
+        auditData: auditNone(),
+        async execute(c) {
+          const ev = events.of(c, FIRST, "i1", {});
+          const steps1 = steps.reduce((p, s) => andStep(p, s), emit(ev));
+          return ok(
+            withSave
+              ? andPlan(steps1, save(freshFor(c, { id: "saved-1", name: "n" }), repo, events.of(c, SECOND, "saved-1", {})))
+              : steps1,
+          );
+        },
+      };
+      const res = await runner.run(uc, ctx, "x", { conflict: retryOnConflict(3, 1) });
+      return { res, mem, errors };
+    }
+    const step = (name: string, over: Partial<ModuleStep> = {}): ModuleStep => ({
+      client: ctx.client,
+      async write() { log.push(name); return ok(undefined); },
+      afterCommit() { log.push(`${name}:after`); },
+      ...over,
+    });
+
+    it("writes in plan order, pushes after the events, and calls back after the commit", async () => {
+      const { res, mem } = await runWith([step("push", { stage: "push" }), step("a"), step("b")], true);
+      assert.equal(res.ok, true);
+      assert.equal(mem.commits, 1);
+      assert.deepEqual(log, ["a", "b", "insert", "events", "push", "audit", "push:after", "a:after", "b:after"]);
+    });
+
+    it("is not the audit subject without an auditEntity, also when a plan with an aggregate is merged after it", async () => {
+      await runWith([step("a")], true);
+      assert.deepEqual(audits.map((a) => [a.entityType, a.entityId]), [["Item", "saved-1"]]);
+      await runWith([step("a")]);
+      assert.deepEqual(audits.map((a) => a.entityId), ["i1"]);
+    });
+
+    it("is the audit subject when it names its record and nothing with a subject comes before it", async () => {
+      const run = step("run", { auditEntity: { type: "WorkflowRun", id: "wfr_1" } });
+      const later = step("later", { auditEntity: { type: "LongRun", id: "lr_1" } });
+      await runWith([step("plain"), run, later]);
+      assert.deepEqual(audits.map((a) => [a.entityType, a.entityId, a.operation]), [["WorkflowRun", "wfr_1", "with-steps"]]);
+      await runWith([run], true);
+      assert.deepEqual(audits.map((a) => [a.entityType, a.entityId]), [["WorkflowRun", "wfr_1"]]);
+
+      const saved = save(freshFor(ctx, { id: "s1", name: "n" }), repo, events.of(ctx, FIRST, "s1", {}));
+      const after = andStep(saved, run);
+      assert.deepEqual([after.auditEntityType, after.auditEntityId], ["Item", "s1"]);
+      const merged = andPlan(emit(events.of(ctx, FIRST, "e1", {})), andStep(emit(events.of(ctx, FIRST, "e2", {})), run));
+      assert.deepEqual([merged.auditEntityType, merged.auditEntityId], ["WorkflowRun", "wfr_1"]);
+    });
+
+    it("returns a refusal from a write as the result, rolled back, not retried and not logged", async () => {
+      const refused = businessRuleError("LIMIT_REACHED", "too many");
+      const { res, mem, errors } = await runWith([step("a"), step("b", { write: async () => err(refused) })]);
+      assert.deepEqual(res, err(refused));
+      assert.equal(mem.rollbacks, 1);
+      assert.equal(mem.commits, 0);
+      assert.deepEqual(log, ["a"]);
+      assert.deepEqual(errors, []);
+    });
+
+    it("maps a database error by its stage, and retries a serialization failure", async () => {
+      const broken: DbError = { kind: "other", message: "boom" };
+      const a = await runWith([step("a", { write: async () => err(broken) })]);
+      assert.equal(!a.res.ok && a.res.error.code, "PERSIST");
+      const p = await runWith([step("p", { stage: "push", write: async () => err(broken) })]);
+      assert.equal(!p.res.ok && p.res.error.code, "PUSH");
+      assert.equal(p.errors.length, 1);
+      assert.ok(!p.res.ok && !p.res.error.message.includes("boom"));
+
+      const retried = await runWith([step("a")], false, true);
+      assert.equal(retried.res.ok, true);
+      assert.deepEqual(log, ["a", "events", "audit", "a", "events", "audit", "a:after"]);
+    });
+
+    it("refuses before the transaction: a failing check, and another client's step", async () => {
+      const bad = { kind: "INTERNAL", httpStatus: 500, code: "INVALID_PUSH", message: "m", details: {} } as const;
+      const c = await runWith([step("a", { check: () => err(bad) })]);
+      assert.equal(!c.res.ok && c.res.error.code, "INVALID_PUSH");
+      assert.equal(c.errors.length, 1);
+      const x = await runWith([step("a", { client: ClientId.of("globex") })]);
+      assert.equal(!x.res.ok && x.res.error.code, "CROSS_CLIENT_WRITE");
+      assert.deepEqual(log, []);
+      assert.equal(c.mem.rollbacks + x.mem.rollbacks, 0);
+    });
+
+    it("stays committed when an after-commit function throws, and runs the next one", async () => {
+      const { res, errors } = await runWith([
+        step("a", { afterCommit() { throw new Error("late"); } }),
+        step("b"),
+      ]);
+      assert.equal(res.ok, true);
+      assert.equal(log.at(-1), "b:after");
+      assert.equal(errors.length, 1);
+    });
   });
 });

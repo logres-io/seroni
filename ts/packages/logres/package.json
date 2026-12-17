@@ -14,7 +14,8 @@
     "@seroni/db": "workspace:*",
     "@seroni/locks": "workspace:*",
     "@seroni/http": "workspace:*",
-    "@seroni/httpclient": "workspace:*"
+    "@seroni/httpclient": "workspace:*",
+    "@seroni/secrets": "workspace:*"
   },
   "devDependencies": {
     "@seroni/runtime": "workspace:*",

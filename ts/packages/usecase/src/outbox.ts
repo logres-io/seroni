@@ -5,14 +5,16 @@ import {
   formatRfc3339,
   formatUtcMicros,
   ok,
+  activeSpan,
   systemClock,
   type Clock,
   type Context,
+  type Instant,
   type PreciseInstant,
   type Result,
 } from "@seroni/core";
 import type { DbError, Tx } from "@seroni/db";
-import { OUTBOX_INSERT_SQL } from "./migrations.ts";
+import { OUTBOX_INSERT_SQL, OUTBOX_INSERT_WITH_HEADERS_SQL } from "./migrations.ts";
 import {
   serializeJson,
   type AuditRow,
@@ -109,6 +111,8 @@ function buildDispatchJobPayloadText(ctx: Context, job: DispatchJob, jobId: stri
   if (job.idempotencyKey !== undefined) obj["idempotencyKey"] = job.idempotencyKey;
   if (job.scheduledFor !== undefined) obj["scheduledFor"] = formatRfc3339(job.scheduledFor);
   if (job.expiresAt !== undefined) obj["expiresAt"] = formatRfc3339(job.expiresAt);
+  if (job.dispatchPoolCode !== undefined) obj["dispatchPoolCode"] = job.dispatchPoolCode;
+  if (job.connectionCode !== undefined) obj["connectionCode"] = job.connectionCode;
 
   return serializeJson(obj, false);
 }
@@ -138,6 +142,19 @@ function buildAuditPayloadText(ctx: Context, audit: AuditRow, now: PreciseInstan
 }
 
 /**
+ * The value of an outbox row's `headers` column, for a row of any type: the context of the span that
+ * writes the row, with the instant it was written in the tracestate (tracing contract section 5).
+ * `null` outside a trace. Never part of the payload. For the modules that write outbox rows of their
+ * own.
+ */
+export function outboxTraceHeaders(now: Instant | PreciseInstant): string | null {
+  const ms = typeof now === "number" ? now : Number(now.epochSeconds) * 1000;
+  const carrier = activeSpan()?.carrier("row", ms);
+  if (carrier === undefined) return null;
+  return JSON.stringify({ traceparent: carrier.traceparent, tracestate: carrier.tracestate });
+}
+
+/**
  * Writes EVENT, DISPATCH_JOB, and AUDIT_LOG rows into `outbox_messages`
  * using the exact shared `conformance/sql/outbox/insert.sql` and producing
  * byte-for-byte identical payloads to Java/Go/Rust (`conformance/outbox/outbox.json`
@@ -162,7 +179,7 @@ export class OutboxWriter implements OutboxSink {
   ): Promise<Result<void, DbError>> {
     const ts = formatUtcMicros(now);
     const payloadSize = Buffer.byteLength(payloadText, "utf8");
-    const res = await tx.execute(OUTBOX_INSERT_SQL, [
+    const res = await tx.execute(headers === null ? OUTBOX_INSERT_SQL : OUTBOX_INSERT_WITH_HEADERS_SQL, [
       id,
       type,
       messageGroup,
@@ -194,6 +211,7 @@ export class OutboxWriter implements OutboxSink {
         payloadText,
         now,
         ctx.client,
+        outboxTraceHeaders(now),
       );
       if (!res.ok) return res;
     }
@@ -217,6 +235,7 @@ export class OutboxWriter implements OutboxSink {
         payloadText,
         now,
         ctx.client,
+        outboxTraceHeaders(now),
       );
       if (!res.ok) return res;
     }
@@ -231,7 +250,7 @@ export class OutboxWriter implements OutboxSink {
   ): Promise<Result<void, DbError>> {
     const id = this.#ids.generate();
     const payloadText = buildAuditPayloadText(ctx, audit, now);
-    return this.#insertRow(tx, id, "AUDIT_LOG", null, payloadText, now, ctx.client);
+    return this.#insertRow(tx, id, "AUDIT_LOG", null, payloadText, now, ctx.client, outboxTraceHeaders(now));
   }
 }
 

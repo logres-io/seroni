@@ -2,6 +2,8 @@ import { err, ok, type Result } from "@seroni/core";
 import { withTransaction, type Db, type DbError, type MigrationSet, type Tx } from "@seroni/db";
 
 const HANDLER_NAME_RE = /^[A-Za-z0-9._:-]{1,200}$/;
+const PURGE_BATCH = 5_000;
+const PURGE_MAX_BATCHES = 200;
 
 export const LOGRES_MIGRATION_SET: MigrationSet = {
   module: "flowcatalyst",
@@ -80,14 +82,24 @@ export async function runDispatchOnce<T>(
 }
 
 /**
- * Deletes `fw_dispatch_once` rows older than `olderThanIso` (RFC 3339 timestamp).
+ * Deletes `fw_dispatch_once` rows older than `olderThanIso` (RFC 3339 timestamp), a batch per
+ * statement and at most 200 batches; returns how many.
  */
 export async function purgeDispatchOnce(
   db: Db,
   olderThanIso: string,
+  batchSize = PURGE_BATCH,
 ): Promise<Result<number, DbError>> {
-  return db.execute(
-    `DELETE FROM fw_dispatch_once WHERE processed_at < $1::timestamptz`,
-    [olderThanIso],
-  );
+  let total = 0;
+  for (let i = 0; i < PURGE_MAX_BATCHES; i++) {
+    const res = await db.execute(
+      `DELETE FROM fw_dispatch_once WHERE ctid IN
+         (SELECT ctid FROM fw_dispatch_once WHERE processed_at < $1::timestamptz LIMIT $2)`,
+      [olderThanIso, batchSize],
+    );
+    if (!res.ok) return res;
+    total += res.value;
+    if (res.value < batchSize) break;
+  }
+  return ok(total);
 }

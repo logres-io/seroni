@@ -419,6 +419,10 @@ export interface DispatchJobInput {
   readonly idempotencyKey?: string;
   readonly scheduledFor?: Instant | PreciseInstant | string;
   readonly expiresAt?: Instant | PreciseInstant | string;
+  /** Names a dispatch pool by its code; not together with `dispatchPoolId`. */
+  readonly dispatchPoolCode?: string;
+  /** Names a connection by its code; not together with `connectionId`. */
+  readonly connectionCode?: string;
 }
 
 export interface DispatchJob {
@@ -449,6 +453,8 @@ export interface DispatchJob {
   readonly idempotencyKey?: string;
   readonly scheduledFor?: PreciseInstant;
   readonly expiresAt?: PreciseInstant;
+  readonly dispatchPoolCode?: string;
+  readonly connectionCode?: string;
 }
 
 const JOB_CODE_RE = /^([a-z][a-z0-9-]*):(.+)$/;
@@ -571,6 +577,17 @@ export function createDispatchJob(input: DispatchJobInput): Result<DispatchJob, 
     return err("connectionId must match [0-9A-Za-z_-]{1,17}");
   }
 
+  for (const [idName, id, codeName, code] of [
+    ["dispatchPoolId", input.dispatchPoolId, "dispatchPoolCode", input.dispatchPoolCode],
+    ["connectionId", input.connectionId, "connectionCode", input.connectionCode],
+  ] as const) {
+    if (code === undefined) continue;
+    if (id !== undefined) return err(`${idName} and ${codeName} cannot both be set`);
+    if (code.trim().length === 0 || code.length > 100) {
+      return err(`${codeName} must be 1 to 100 characters`);
+    }
+  }
+
   let scheduledFor: PreciseInstant | undefined;
   if (input.scheduledFor !== undefined) {
     const r = toPreciseInstant(input.scheduledFor);
@@ -619,12 +636,50 @@ export function createDispatchJob(input: DispatchJobInput): Result<DispatchJob, 
     ...(input.idempotencyKey !== undefined ? { idempotencyKey: input.idempotencyKey } : {}),
     ...(scheduledFor !== undefined ? { scheduledFor } : {}),
     ...(expiresAt !== undefined ? { expiresAt } : {}),
+    ...(input.dispatchPoolCode !== undefined ? { dispatchPoolCode: input.dispatchPoolCode } : {}),
+    ...(input.connectionCode !== undefined ? { connectionCode: input.connectionCode } : {}),
   });
 }
 
 // --- Plans & Steps ---
 
+/**
+ * A step a framework module adds to a {@link Plan} with {@link andStep} (write-path contract
+ * section 7, amendments 2026-12-04): the module's own statement in the attempt's transaction, a
+ * callback after the commit, or both. It is the audit subject only when it names an `auditEntity`.
+ *
+ * Applications call the owning module (`@seroni/mail`, `@seroni/workflow`, ...) instead of making
+ * one directly.
+ */
+export interface ModuleStep {
+  /** The client the step was made for; another client than the run's is `CROSS_CLIENT_WRITE`. */
+  readonly client: ClientId;
+  /**
+   * When `write` runs: `persist` (default) in plan order with the aggregate writes, `push` after
+   * the events and the dispatch jobs. It also names the step code of an unexpected failure.
+   */
+  readonly stage?: "persist" | "push";
+  /**
+   * Set by a module whose step inserts or changes a record of its own (a workflow run, a long run):
+   * the run's audit row names it, unless an aggregate or another such step comes before it.
+   */
+  readonly auditEntity?: { readonly type: string; readonly id: string };
+  /** Runs before the transaction opens, for a mistake that can be found without the database. */
+  check?(): Result<void, UseCaseError>;
+  /**
+   * Writes inside the attempt's transaction. A `UseCaseError` refuses the run and is its result
+   * (contract section 4); a `DbError` is mapped as a failed aggregate write is.
+   */
+  write?(tx: Tx): Promise<Result<void, UseCaseError | DbError>>;
+  /**
+   * Runs once after the commit (after the savepoint is released in a joined run), in plan order.
+   * A throw is logged and the run stays committed.
+   */
+  afterCommit?(): void;
+}
+
 export type WriteStep =
+  | { readonly kind: "module"; readonly step: ModuleStep }
   | {
       readonly kind: "insert";
       readonly aggregate: Fresh<unknown>;
@@ -763,6 +818,20 @@ export function andDispatch<E extends DomainEvent>(plan: Plan<E>, job: DispatchJ
   };
 }
 
+/** Adds a framework module's step after the steps added so far. */
+export function andStep<E extends DomainEvent>(plan: Plan<E>, step: ModuleStep): Plan<E> {
+  const entity = hasAuditSubject(plan) ? undefined : step.auditEntity;
+  return {
+    ...plan,
+    writes: [...plan.writes, { kind: "module", step }],
+    ...(entity !== undefined ? { auditEntityType: entity.type, auditEntityId: entity.id } : {}),
+  };
+}
+
+function hasAuditSubject(plan: Plan<DomainEvent>): boolean {
+  return plan.writes.some((w) => w.kind !== "module" || w.step.auditEntity !== undefined);
+}
+
 /**
  * Merges another decision into `plan`, preserving `plan.primaryEvent` and appending the other
  * plan's writes, events, and dispatch jobs in order so all commit atomically in one transaction.
@@ -775,7 +844,7 @@ export function andPlan<E extends DomainEvent>(
   if (other.kind === "no-change") {
     return plan;
   }
-  const adoptAudit = plan.writes.length === 0 && other.writes.length > 0;
+  const adoptAudit = !hasAuditSubject(plan) && hasAuditSubject(other);
   return {
     ...plan,
     writes: [...plan.writes, ...other.writes],

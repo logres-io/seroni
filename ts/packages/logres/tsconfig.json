@@ -9,7 +9,8 @@
     { "path": "../db" },
     { "path": "../locks" },
     { "path": "../http" },
-    { "path": "../httpclient" }
+    { "path": "../httpclient" },
+    { "path": "../secrets" }
   ],
   "include": ["src/**/*.ts"]
 }

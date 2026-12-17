@@ -16,6 +16,8 @@ import {
   ok,
   parseRfc3339Precise,
   useCaseName,
+  withActiveSpan,
+  type ActiveSpan,
   type Result,
 } from "@seroni/core";
 import { runMigrations, withTransaction, type Db, type DbError, type Tx } from "@seroni/db";
@@ -326,6 +328,79 @@ describe("@seroni/usecase conformance: outbox SQL, outbox.json, and outbox-timer
 
   it("matches conformance/outbox/outbox-timers.json byte for byte", () =>
     runOutboxVectorFile("outbox/outbox-timers.json"));
+
+  it("writes dispatchPoolCode and connectionCode last, and refuses a code beside its id", async () => {
+    const base = { code: "orders:tick", targetUrl: "https://orders.test/fc/dispatch" };
+    const job = createDispatchJob({
+      ...base,
+      id: "job1",
+      scheduledFor: "2026-12-06T09:30:00Z",
+      dispatchPoolCode: "workflows",
+      connectionCode: "app-conn",
+    });
+    assert.ok(job.ok);
+    const payloads: unknown[] = [];
+    const tx = {
+      database: "main",
+      async execute(_sql: string, params: readonly unknown[]) {
+        payloads.push(params[3]);
+        return ok(1);
+      },
+    } as unknown as Parameters<OutboxWriter["writeDispatchJobs"]>[0];
+    const ctx = createContext({ client: ClientId.of("acme"), correlation: CorrelationId.of("corr-1") });
+    const res = await new OutboxWriter().writeDispatchJobs(tx, ctx, [job.value], { epochSeconds: 0n, nanos: 0 });
+    assert.ok(res.ok);
+    assert.ok(
+      String(payloads[0]).endsWith(
+        `"scheduledFor":"2026-12-06T09:30:00Z","dispatchPoolCode":"workflows","connectionCode":"app-conn"}`,
+      ),
+      String(payloads[0]),
+    );
+
+    const refused = (extra: object): string => {
+      const r = createDispatchJob({ ...base, ...extra });
+      return r.ok ? "accepted" : r.error;
+    };
+    assert.equal(refused({ dispatchPoolId: "dpl_1", dispatchPoolCode: "p" }), "dispatchPoolId and dispatchPoolCode cannot both be set");
+    assert.equal(refused({ connectionId: "con_1", connectionCode: "c" }), "connectionId and connectionCode cannot both be set");
+    for (const code of ["", "  ", "x".repeat(101)]) {
+      assert.equal(refused({ dispatchPoolCode: code }), "dispatchPoolCode must be 1 to 100 characters");
+      assert.equal(refused({ connectionCode: code }), "connectionCode must be 1 to 100 characters");
+    }
+    assert.equal(refused({ dispatchPoolCode: "x".repeat(100) }), "accepted");
+  });
+
+  it("writes the trace context on every row written inside a trace, the audit row included", async () => {
+    const rows: { type: unknown; headers: unknown; sql: string }[] = [];
+    const tx = {
+      database: "main",
+      async execute(sql: string, params: readonly unknown[]) {
+        rows.push({ type: params[1], headers: params[9], sql });
+        return ok(1);
+      },
+    } as unknown as Parameters<OutboxWriter["writeAudit"]>[0];
+    const span = {
+      carrier: (use: string, nowMs?: number) => ({ traceparent: `00-${use}`, tracestate: `fw=t:${nowMs}` }),
+    } as unknown as ActiveSpan;
+    const ctx = createContext({ client: ClientId.of("acme"), correlation: CorrelationId.of("corr-1") });
+    const now = { epochSeconds: 7n, nanos: 0 };
+    const writer = new OutboxWriter();
+    const job = createDispatchJob({ code: "orders:tick", targetUrl: "https://orders.test/fc/dispatch" });
+    assert.ok(job.ok);
+    const ev = new Events(new Ids(new FakeClock()), new FakeClock()).of(ctx, eventTypeCode("orders:a:b:done"), "b1", {});
+    const audit: AuditRow = { entityType: "B", entityId: "b1", operation: "do-it", source: "orders:a" };
+    await withActiveSpan(span, async () => {
+      await writer.writeEvents(tx, ctx, [ev], now);
+      await writer.writeDispatchJobs(tx, ctx, [job.value], now);
+      await writer.writeAudit(tx, ctx, audit, now);
+    });
+    const expected = JSON.stringify({ traceparent: "00-row", tracestate: "fw=t:7000" });
+    assert.deepEqual(rows.map((r) => [r.type, r.headers]), [["EVENT", expected], ["DISPATCH_JOB", expected], ["AUDIT_LOG", expected]]);
+    assert.ok(rows.every((r) => r.sql.includes("?::text::jsonb")));
+
+    await writer.writeAudit(tx, ctx, audit, now);
+    assert.equal(rows[3]?.headers, null);
+  });
 });
 
 describe("@seroni/usecase conformance: scenarios.json (all 54 scenarios)", () => {
