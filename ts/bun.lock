@@ -14,17 +14,56 @@
       "name": "@seroni/orders-demo",
       "version": "0.1.0",
       "dependencies": {
+        "@seroni/auth": "workspace:*",
         "@seroni/core": "workspace:*",
         "@seroni/db": "workspace:*",
         "@seroni/http": "workspace:*",
+        "@seroni/openapi": "workspace:*",
         "@seroni/runtime": "workspace:*",
         "@seroni/schema": "workspace:*",
         "@seroni/usecase": "workspace:*",
-        "kysely": "^0.28.2",
       },
       "devDependencies": {
         "@seroni/testing": "workspace:*",
       },
+    },
+    "packages/admin": {
+      "name": "@seroni/admin",
+      "version": "0.1.0",
+      "dependencies": {
+        "@seroni/core": "workspace:*",
+        "@seroni/http": "workspace:*",
+        "@seroni/openapi": "workspace:*",
+        "@seroni/schema": "workspace:*",
+      },
+      "devDependencies": {
+        "@seroni/client-lifecycle": "workspace:*",
+        "@seroni/db": "workspace:*",
+        "@seroni/flags": "workspace:*",
+        "@seroni/httpclient": "workspace:*",
+        "@seroni/logres": "workspace:*",
+        "@seroni/longrun": "workspace:*",
+        "@seroni/objectstore": "workspace:*",
+        "@seroni/partitions": "workspace:*",
+        "@seroni/runtime": "workspace:*",
+        "@seroni/testing": "workspace:*",
+        "@seroni/usecase": "workspace:*",
+        "@seroni/workflow": "workspace:*",
+      },
+      "peerDependencies": {
+        "@seroni/client-lifecycle": "workspace:*",
+        "@seroni/flags": "workspace:*",
+        "@seroni/logres": "workspace:*",
+        "@seroni/partitions": "workspace:*",
+        "@seroni/workflow": "workspace:*",
+      },
+      "optionalPeers": [
+        "@seroni/client-lifecycle",
+        "@seroni/flags",
+        "@seroni/logres",
+        "@seroni/partitions",
+        "@seroni/workflow",
+      ],
     },
     "packages/auth": {
       "name": "@seroni/auth",
@@ -34,11 +73,34 @@
         "@seroni/db": "workspace:*",
         "@seroni/http": "workspace:*",
         "@seroni/httpclient": "workspace:*",
+        "@seroni/openapi": "workspace:*",
         "@seroni/ratelimit": "workspace:*",
         "@seroni/redis": "workspace:*",
       },
       "devDependencies": {
         "@seroni/runtime": "workspace:*",
+        "@seroni/testing": "workspace:*",
+      },
+    },
+    "packages/client-lifecycle": {
+      "name": "@seroni/client-lifecycle",
+      "version": "0.1.0",
+      "dependencies": {
+        "@seroni/core": "workspace:*",
+        "@seroni/db": "workspace:*",
+        "@seroni/http": "workspace:*",
+        "@seroni/httpclient": "workspace:*",
+        "@seroni/locks": "workspace:*",
+        "@seroni/longrun": "workspace:*",
+        "@seroni/objectstore": "workspace:*",
+        "@seroni/protect": "workspace:*",
+        "@seroni/usecase": "workspace:*",
+      },
+      "devDependencies": {
+        "@seroni/logres": "workspace:*",
+        "@seroni/partitions": "workspace:*",
+        "@seroni/runtime": "workspace:*",
+        "@seroni/secrets": "workspace:*",
         "@seroni/testing": "workspace:*",
       },
     },
@@ -141,6 +203,19 @@
         "@seroni/testing": "workspace:*",
       },
     },
+    "packages/idempotency": {
+      "name": "@seroni/idempotency",
+      "version": "0.1.0",
+      "dependencies": {
+        "@seroni/core": "workspace:*",
+        "@seroni/db": "workspace:*",
+        "@seroni/http": "workspace:*",
+      },
+      "devDependencies": {
+        "@seroni/runtime": "workspace:*",
+        "@seroni/testing": "workspace:*",
+      },
+    },
     "packages/locks": {
       "name": "@seroni/locks",
       "version": "0.1.0",
@@ -166,10 +241,32 @@
         "@seroni/secrets": "workspace:*",
       },
       "devDependencies": {
+        "@seroni/auth": "workspace:*",
+        "@seroni/client-lifecycle": "workspace:*",
+        "@seroni/flags": "workspace:*",
+        "@seroni/longrun": "workspace:*",
+        "@seroni/process": "workspace:*",
         "@seroni/runtime": "workspace:*",
         "@seroni/testing": "workspace:*",
         "@seroni/usecase": "workspace:*",
+        "@seroni/workflow": "workspace:*",
       },
+      "peerDependencies": {
+        "@seroni/auth": "workspace:*",
+        "@seroni/client-lifecycle": "workspace:*",
+        "@seroni/flags": "workspace:*",
+        "@seroni/longrun": "workspace:*",
+        "@seroni/process": "workspace:*",
+        "@seroni/workflow": "workspace:*",
+      },
+      "optionalPeers": [
+        "@seroni/auth",
+        "@seroni/client-lifecycle",
+        "@seroni/flags",
+        "@seroni/longrun",
+        "@seroni/process",
+        "@seroni/workflow",
+      ],
     },
     "packages/longrun": {
       "name": "@seroni/longrun",
@@ -178,7 +275,6 @@
         "@seroni/core": "workspace:*",
         "@seroni/db": "workspace:*",
         "@seroni/http": "workspace:*",
-        "@seroni/logres": "workspace:*",
         "@seroni/objectstore": "workspace:*",
         "@seroni/partitions": "workspace:*",
         "@seroni/trace": "workspace:*",
@@ -186,6 +282,7 @@
       },
       "devDependencies": {
         "@seroni/locks": "workspace:*",
+        "@seroni/logres": "workspace:*",
         "@seroni/runtime": "workspace:*",
         "@seroni/testing": "workspace:*",
       },
@@ -200,6 +297,22 @@
       },
       "devDependencies": {
         "@seroni/runtime": "workspace:*",
+        "@seroni/testing": "workspace:*",
+      },
+    },
+    "packages/mcp": {
+      "name": "@seroni/mcp",
+      "version": "0.1.0",
+      "dependencies": {
+        "@seroni/auth": "workspace:*",
+        "@seroni/core": "workspace:*",
+        "@seroni/http": "workspace:*",
+        "@seroni/openapi": "workspace:*",
+      },
+      "devDependencies": {
+        "@seroni/ratelimit": "workspace:*",
+        "@seroni/runtime": "workspace:*",
+        "@seroni/schema": "workspace:*",
         "@seroni/testing": "workspace:*",
       },
     },
@@ -269,11 +382,8 @@
       "version": "0.1.0",
       "dependencies": {
         "@seroni/core": "workspace:*",
-        "@seroni/http": "workspace:*",
-        "@seroni/logres": "workspace:*",
       },
       "devDependencies": {
-        "@seroni/httpclient": "workspace:*",
         "@seroni/testing": "workspace:*",
       },
     },
@@ -300,6 +410,7 @@
         "@seroni/http": "workspace:*",
         "@seroni/partitions": "workspace:*",
         "@seroni/redis": "workspace:*",
+        "@seroni/runtime-node": "workspace:*",
         "@seroni/usecase": "workspace:*",
       },
       "devDependencies": {
@@ -308,7 +419,6 @@
         "@seroni/longrun": "workspace:*",
         "@seroni/runtime": "workspace:*",
         "@seroni/runtime-bun": "workspace:*",
-        "@seroni/runtime-node": "workspace:*",
         "@seroni/schema": "workspace:*",
         "@seroni/testing": "workspace:*",
         "@seroni/workflow": "workspace:*",
@@ -355,6 +465,7 @@
         "@seroni/core": "workspace:*",
         "@seroni/db": "workspace:*",
         "@seroni/http": "workspace:*",
+        "@seroni/runtime-node": "workspace:*",
       },
     },
     "packages/runtime-node": {
@@ -433,12 +544,12 @@
         "@seroni/core": "workspace:*",
         "@seroni/db": "workspace:*",
         "@seroni/http": "workspace:*",
-        "@seroni/logres": "workspace:*",
         "@seroni/partitions": "workspace:*",
         "@seroni/trace": "workspace:*",
         "@seroni/usecase": "workspace:*",
       },
       "devDependencies": {
+        "@seroni/logres": "workspace:*",
         "@seroni/ratelimit": "workspace:*",
         "@seroni/runtime": "workspace:*",
         "@seroni/testing": "workspace:*",
@@ -446,7 +557,11 @@
     },
   },
   "packages": {
+    "@seroni/admin": ["@seroni/admin@workspace:packages/admin"],
+
     "@seroni/auth": ["@seroni/auth@workspace:packages/auth"],
+
+    "@seroni/client-lifecycle": ["@seroni/client-lifecycle@workspace:packages/client-lifecycle"],
 
     "@seroni/client-settings": ["@seroni/client-settings@workspace:packages/client-settings"],
 
@@ -464,6 +579,8 @@
 
     "@seroni/httpclient": ["@seroni/httpclient@workspace:packages/httpclient"],
 
+    "@seroni/idempotency": ["@seroni/idempotency@workspace:packages/idempotency"],
+
     "@seroni/locks": ["@seroni/locks@workspace:packages/locks"],
 
     "@seroni/logres": ["@seroni/logres@workspace:packages/logres"],
@@ -471,6 +588,8 @@
     "@seroni/longrun": ["@seroni/longrun@workspace:packages/longrun"],
 
     "@seroni/mail": ["@seroni/mail@workspace:packages/mail"],
+
+    "@seroni/mcp": ["@seroni/mcp@workspace:packages/mcp"],
 
     "@seroni/measure": ["@seroni/measure@workspace:packages/measure"],
 
