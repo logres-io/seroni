@@ -95,7 +95,8 @@ A request is checked in a fixed order before the handler runs: the context (`401
   operation. Never prefix routes when they are mounted: the path is fixed where the operation is
   written.
 - **A write states its own permission.** A group's permission is the read permission; an
-  operation that changes data names the permission it needs, so it never inherits a weaker one.
+  operation that changes data names the permission it needs. A POST, PUT, PATCH or DELETE in a
+  group with a permission that sets none is a start-up problem: the service does not start.
 - **Each domain has one declare and one build** (`DeclareWeb` and `Web.Build` in the examples):
   the declare declares its operations and tools, the build binds them and adds its route table
   with `AddRoutes`. The application calls them one line per domain, in order; never register

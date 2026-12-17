@@ -1,6 +1,7 @@
 package httpfw
 
 import (
+	"net/http"
 	"slices"
 	"strings"
 
@@ -207,8 +208,16 @@ func applyGroup(d *opDesc, g *groupDesc, suffix string) {
 	}
 	d.tags = tags
 	d.path = append(slices.Clone(g.path), d.path...)
-	if d.permission == (fw.Permission{}) {
-		d.permission = g.permission
+	if d.permission == (fw.Permission{}) && g.permission != (fw.Permission{}) {
+		if isWrite(d.method) {
+			// A write never takes the group's permission: a group's is the read one, and a write
+			// that forgot its own would be open to everyone who may read (contract 14.4).
+			d.problems = append(d.problems, d.method+" "+g.prefix+suffix+
+				" is a write in a group with the permission "+g.permission.String()+
+				", and a write states its own: add .Permission(...) to it")
+		} else {
+			d.permission = g.permission
+		}
 	}
 	d.operatorsOnly = d.operatorsOnly || g.operatorsOnly
 	var errs []openapi.DeclaredError
@@ -220,4 +229,13 @@ func applyGroup(d *opDesc, g *groupDesc, suffix string) {
 		}
 	}
 	d.errors = append(errs, d.errors...)
+}
+
+// isWrite reports whether the method changes state: POST, PUT, PATCH or DELETE.
+func isWrite(method string) bool {
+	switch method {
+	case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+		return true
+	}
+	return false
 }

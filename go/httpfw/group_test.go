@@ -133,6 +133,44 @@ func TestGroupMistakesAreStartupProblemsAndNeverPanics(t *testing.T) {
 	}
 }
 
+func TestAWriteNeverTakesTheGroupsPermission(t *testing.T) {
+	t.Parallel()
+	okBody := func(context.Context, fw.Context, httpfw.In[itemBody]) (itemView, error) { return itemView{}, nil }
+	okNone := func(context.Context, fw.Context, httpfw.In[httpfw.NoBody]) (itemView, error) { return itemView{}, nil }
+	seal := httpfw.Post[itemBody, itemView](box.At("/seal"), itemRules).ID("sealBox").Build()
+	drop := httpfw.Delete[itemView](box.At("")).ID("dropBox").Build()
+
+	rt := httpfw.NewRoutes("writes")
+	rt.Bind(httpfw.Handle(seal, okBody))
+	rt.Bind(httpfw.Handle(drop, okNone))
+	_, err := httpfw.Compile([]*httpfw.Routes{rt},
+		httpfw.WithResolver(fixedContext()), httpfw.WithDeclared(seal, drop))
+	if err == nil {
+		t.Fatal("want start-up problems for writes without a permission of their own")
+	}
+	for _, want := range []string{
+		"POST /api/boxes/{id}/seal is a write in a group with the permission " + read.String(),
+		"DELETE /api/boxes/{id} is a write in a group with the permission " + read.String(),
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("missing %q in\n%s", want, err.Error())
+		}
+	}
+
+	// A write in a group with no permission is checked as any other operation is.
+	plain := httpfw.NewGroup("/api/notes").Tag("notes")
+	note := httpfw.Post[itemBody, itemView](plain.At(""), itemRules).ID("addNote").Build()
+	if got := note.Info().Permission; got != (fw.Permission{}) {
+		t.Errorf("addNote permission = %v, want none", got)
+	}
+	ok := httpfw.NewRoutes("notes")
+	ok.Bind(httpfw.Handle(note, okBody))
+	if _, err := httpfw.Compile([]*httpfw.Routes{ok},
+		httpfw.WithResolver(fixedContext()), httpfw.WithDeclared(note)); err != nil {
+		t.Errorf("a write in a group without a permission: %v", err)
+	}
+}
+
 func TestTheZeroGroupIsARootWithNoDefaults(t *testing.T) {
 	t.Parallel()
 	var root httpfw.Group

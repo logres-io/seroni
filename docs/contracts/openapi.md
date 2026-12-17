@@ -687,7 +687,7 @@ owner may reverse them.
 9. **Byte-identical documents across Java and Go** for the fixture API, rather than "equivalent
    after normalisation".
 
-## 14. Operation groups (amendment of 2026-12-17; owner-approved, ruling 14.4 open)
+## 14. Operation groups (amendment of 2026-12-17; owner-approved)
 
 *Built in Go (`httpfw.Group`, `go/httpfw/group.go`). Java, Rust and TypeScript: not built.*
 
@@ -711,7 +711,8 @@ composition of an application linear and explicit.
    - its pattern is the prefix followed by the suffix;
    - the group's tags come first, then its own (a repeated tag once);
    - the group's path parameters are added to its own;
-   - the group's permission applies when the operation sets none of its own;
+   - the group's permission applies when the operation sets none of its own, to reads only:
+     a write in a group with a permission must set its own (14.4);
    - operators-only on the group cannot be lifted by an operation;
    - the group's errors are documented, and an operation's error with the same status and code
      replaces the group's;
@@ -771,11 +772,12 @@ TypeScript (to build): `const order = orders.group({ prefix: "/:orderId", params
 `route({ at: order.at("/cancel"), ... })` (or an operation value once TypeScript has typed
 operations); `scope({ prefix })` is deprecated by rule 4.
 
-### 14.4 Open ruling: a group's permission and writes
+### 14.4 Ruling: a write never takes its group's permission
 
-As built, a group's permission applies to every operation of the group that sets none of its own,
-writes included, and the `routes` command lists each operation's effective permission. The
-framework's skills tell an application to give a group the read permission and every write its own,
-so a write never inherits a weaker one. Open for the owner: whether to enforce that rule (a start-up
-problem, or a `seronivet` check, for a POST, PUT, PATCH or DELETE that inherits its permission), or
-to leave it to the skills and review.
+Owner ruling of 2026-12-17. A group's permission is the read permission of a collection or an
+aggregate. An operation whose method is POST, PUT, PATCH or DELETE, in a group that has a
+permission, must set its own; if it sets none, that is a start-up problem naming the method and the
+path, and the service does not start. It never falls back to the group's, so a write that forgot its
+permission cannot be called by everyone who may read. A GET takes the group's permission as before.
+A write in a group with no permission is checked as any other operation is. Every implementation
+reports the same problem.
