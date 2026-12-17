@@ -34,8 +34,8 @@ use seroni_longrun::{
 };
 use seroni_partitions::{Interval, PartitionKey, PartitionManager, PassTrigger};
 use seroni_usecase::{
-    Authorized, ConflictPolicy, DomainEvent, ErrorKind, EventMetadata, EventType, Grant,
-    ModuleStep, OutboxModule, Plan, UseCase, UseCaseError, UseCaseName, UseCases, Valid,
+    Authorized, DomainEvent, ErrorKind, EventMetadata, EventType, Grant, ModuleStep, OutboxModule,
+    Plan, UseCase, UseCaseError, UseCaseName, UseCases, Valid,
 };
 
 const APP: &str = "orders";

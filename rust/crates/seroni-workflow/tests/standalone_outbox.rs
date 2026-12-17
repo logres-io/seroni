@@ -15,9 +15,9 @@ use seroni_core::{
 use seroni_db::{Db, PgTimestamptz, migrations};
 use seroni_partitions::{PartitionManager, PassTrigger};
 use seroni_usecase::{
-    Authorized, ConflictPolicy, DispatchJob, DomainEvent, ErrorCode, EventMetadata, EventType,
-    Grant, OutboxDispatchResult, OutboxModule, OutboxWorker, OutboxWorkerOptions, OutboxWriter,
-    Plan, Sink, UseCase, UseCaseError, UseCaseName, UseCases, Valid,
+    Authorized, DispatchJob, DomainEvent, ErrorCode, EventMetadata, EventType, Grant,
+    OutboxDispatchResult, OutboxModule, OutboxWorker, OutboxWorkerOptions, OutboxWriter, Plan,
+    Sink, UseCase, UseCaseError, UseCaseName, UseCases, Valid,
 };
 use seroni_workflow::{
     RunState, StartOptions, StateOptions, Transition, WorkflowConfig, WorkflowKind, WorkflowSpec,

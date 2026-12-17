@@ -14,8 +14,8 @@ use seroni_core::{ClientId, Clock, Context, Ids, ManualClock, PrincipalId, parse
 use seroni_db::{Db, migrations};
 use seroni_partitions::{PartitionManager, PassTrigger};
 use seroni_usecase::{
-    Authorized, ConflictPolicy, DispatchJob, DomainEvent, ErrorCode, EventMetadata, EventType,
-    Grant, Plan, UseCase, UseCaseError, UseCaseName, UseCases, Valid,
+    Authorized, DispatchJob, DomainEvent, ErrorCode, EventMetadata, EventType, Grant, Plan,
+    UseCase, UseCaseError, UseCaseName, UseCases, Valid,
 };
 use seroni_workflow::testing::WorkflowTestPlatform;
 use seroni_workflow::{

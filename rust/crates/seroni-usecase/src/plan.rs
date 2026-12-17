@@ -499,10 +499,10 @@ impl<'a, E: DomainEvent + 'a> Plan<'a, E> {
         }
         let mut other_event = Some(other_event);
         for mut step in other.steps {
-            if matches!(step.event, StepEvent::Result) {
-                if let Some(ev) = other_event.take() {
-                    step.event = StepEvent::Other(Box::new(ev));
-                }
+            if matches!(step.event, StepEvent::Result)
+                && let Some(ev) = other_event.take()
+            {
+                step.event = StepEvent::Other(Box::new(ev));
             }
             self.steps.push(step);
         }

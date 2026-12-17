@@ -4,7 +4,6 @@
 
 use std::fmt::Display;
 use std::sync::Arc;
-use std::time::Duration;
 
 use http::{HeaderValue, Method, StatusCode, header};
 use jiff::{SignedDuration, Timestamp};
@@ -30,8 +29,8 @@ use seroni_ui::kit::table::{
 };
 use seroni_ui::{Html, HtmlBuf, RenderCtx, Views};
 use seroni_usecase::{
-    Aggregate, AuditData, Authorized, ConflictPolicy, DispatchJob, DomainEvent, ErrorCode,
-    ErrorKind, EventMetadata, EventType, Events, Fresh, Grant, Loaded, Plan, Repository, UseCase,
+    Aggregate, AuditData, Authorized, DispatchJob, DomainEvent, ErrorCode, ErrorKind,
+    EventMetadata, EventType, Events, Fresh, Grant, Loaded, Plan, Repository, UseCase,
     UseCaseError, UseCaseName, UseCases, Valid, Version, VersionCheck,
 };
 use sqlx::encode::IsNull;
@@ -630,10 +629,6 @@ impl UseCase for CloseSampleItemUseCase {
     type Command = CloseSampleItem;
     type Event = SampleItemClosed;
 
-    fn conflict_policy(&self) -> ConflictPolicy {
-        ConflictPolicy::Fail
-    }
-
     async fn authorize(
         &self,
         ctx: &Context,
@@ -684,11 +679,6 @@ impl UseCase for FlagSampleItemUseCase {
     const NAME: UseCaseName = UseCaseName::of("flag-sample-item");
     type Command = FlagSampleItem;
     type Event = SampleItemFlagged;
-
-    // Nobody is waiting to reload a form, so a conflict is tried again.
-    fn conflict_policy(&self) -> ConflictPolicy {
-        ConflictPolicy::retry(3, Duration::from_millis(25))
-    }
 
     // Only the application's service principal, which a receiver runs as.
     async fn authorize(

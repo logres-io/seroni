@@ -93,7 +93,12 @@ impl Demo {
         Ok(self
             .app
             .use_cases
-            .run_with(&self.app.orders.add_line, ctx, cmd, self.app.orders.policies.add_line)
+            .run_with(
+                &self.app.orders.add_line,
+                ctx,
+                cmd,
+                self.app.orders.policies.add_line,
+            )
             .await?
             .into_inner()
             .unwrap()
@@ -105,7 +110,12 @@ impl Demo {
         Ok(self
             .app
             .use_cases
-            .run_with(&self.app.orders.cancel_order, ctx, cmd, self.app.orders.policies.cancel)
+            .run_with(
+                &self.app.orders.cancel_order,
+                ctx,
+                cmd,
+                self.app.orders.policies.cancel,
+            )
             .await?
             .into_inner()
             .unwrap()
@@ -323,7 +333,12 @@ async fn concurrent_line_additions_all_land_under_retry_and_the_version_counts_t
             tokio::spawn(async move {
                 let cmd = AddLine::parse(order, &format!("SKU-{i}"), 1, 10).unwrap();
                 app.use_cases
-                    .run_with(&app.orders.add_line, &ctx, cmd, app.orders.policies.add_line)
+                    .run_with(
+                        &app.orders.add_line,
+                        &ctx,
+                        cmd,
+                        app.orders.policies.add_line,
+                    )
                     .await
                     .map(|_| ())
             })

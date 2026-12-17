@@ -344,10 +344,7 @@ impl OrderUseCases {
                 ids,
                 events: events.clone(),
             },
-            cancel_order: CancelOrderUseCase {
-                repo,
-                events,
-            },
+            cancel_order: CancelOrderUseCase { repo, events },
             policies,
         }
     }

@@ -231,7 +231,6 @@ impl DomainEvent for TestEvent {
 struct StepUseCase<F> {
     clock: Arc<ManualClock>,
     ids: Ids,
-    policy: ConflictPolicy,
     plan_fn: F,
 }
 
@@ -317,10 +316,12 @@ impl Rig {
         let uc = StepUseCase {
             clock: Arc::clone(&self.clock),
             ids: self.ids.clone(),
-            policy,
             plan_fn: f,
         };
-        self.usecases.run_with(&uc, cx, (), policy).await.map(|_| ())
+        self.usecases
+            .run_with(&uc, cx, (), policy)
+            .await
+            .map(|_| ())
     }
 
     async fn make_link(

@@ -37,9 +37,11 @@ func (createFirstUC) Name() usecase.Name { return usecase.MustName("create-first
 func (createFirstUC) Validate(context.Context, fw.Context, itemCmd) error {
 	return nil
 }
+
 func (createFirstUC) Authorize(_ context.Context, _ fw.Context, _ usecase.Valid[itemCmd]) (usecase.Grant, error) {
 	return usecase.Public(), nil
 }
+
 func (u createFirstUC) Execute(ctx context.Context, cx fw.Context, a usecase.Authorized[itemCmd], db *database.DB) (*usecase.Plan[thingEvent], error) {
 	return u.execute(ctx, cx, a.Command(), db)
 }
@@ -98,9 +100,11 @@ func (u compositeUC) Name() usecase.Name { return u.name }
 func (compositeUC) Validate(context.Context, fw.Context, compositeCmd) error {
 	return nil
 }
+
 func (compositeUC) Authorize(_ context.Context, _ fw.Context, _ usecase.Valid[compositeCmd]) (usecase.Grant, error) {
 	return usecase.Public(), nil
 }
+
 func (u compositeUC) Execute(ctx context.Context, cx fw.Context, a usecase.Authorized[compositeCmd], db *database.DB) (*usecase.Plan[thingEvent], error) {
 	c := a.Command()
 	// Plan use case 1 (no transaction open yet)

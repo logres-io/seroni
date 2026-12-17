@@ -312,7 +312,6 @@ impl UseCase for CreateThing {
 struct RenameThing {
     repo: Arc<Things>,
     events: Events,
-    policy: ConflictPolicy,
 }
 
 struct Rename {
@@ -432,11 +431,10 @@ impl Harness {
         }
     }
 
-    fn rename(&self, policy: ConflictPolicy) -> RenameThing {
+    fn rename(&self) -> RenameThing {
         RenameThing {
             repo: Arc::clone(&self.repo),
             events: self.events.clone(),
-            policy,
         }
     }
 
@@ -676,7 +674,7 @@ async fn a_stale_aggregate_fails_under_fail_and_rolls_back() {
     assert_error(
         h.runner
             .run(
-                &h.rename(ConflictPolicy::Fail),
+                &h.rename(),
                 &h.ctx,
                 Rename {
                     id: "thg_1".into(),
@@ -691,7 +689,7 @@ async fn a_stale_aggregate_fails_under_fail_and_rolls_back() {
     assert_error(
         h.runner
             .run(
-                &h.rename(ConflictPolicy::Fail),
+                &h.rename(),
                 &h.ctx,
                 Rename {
                     id: "thg_1".into(),
@@ -723,7 +721,7 @@ async fn serialization_failures_and_deadlocks_are_conflicts_retried_from_the_sta
         let done = h
             .runner
             .run_with(
-                &h.rename(ConflictPolicy::retry(3, Duration::from_millis(25))),
+                &h.rename(),
                 &h.ctx,
                 Rename {
                     id: "thg_1".into(),
@@ -744,7 +742,7 @@ async fn serialization_failures_and_deadlocks_are_conflicts_retried_from_the_sta
     assert_error(
         h.runner
             .run_with(
-                &h.rename(ConflictPolicy::retry(2, Duration::from_millis(1))),
+                &h.rename(),
                 &h.ctx,
                 Rename {
                     id: "thg_1".into(),
@@ -783,7 +781,7 @@ async fn a_concurrent_change_makes_the_older_load_stale() {
         .unwrap();
     h.runner
         .run(
-            &h.rename(ConflictPolicy::Fail),
+            &h.rename(),
             &h.ctx,
             Rename {
                 id: "thg_1".into(),
@@ -825,7 +823,7 @@ async fn another_client_cannot_see_the_aggregate() {
     assert_error(
         h.runner
             .run(
-                &h.rename(ConflictPolicy::Fail),
+                &h.rename(),
                 &other,
                 Rename {
                     id: "thg_1".into(),

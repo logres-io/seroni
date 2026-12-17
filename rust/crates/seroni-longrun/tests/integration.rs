@@ -39,8 +39,8 @@ use seroni_objectstore::{MemoryStore, ObjectStores, ObjectStoresModule};
 use seroni_partitions::{Interval, PartitionKey, PartitionManager, PassTrigger};
 use seroni_push::{Granter, MemoryPushLog, PushHub, TopicRule};
 use seroni_usecase::{
-    Authorized, ConflictPolicy, DomainEvent, ErrorCode, ErrorKind, EventMetadata, EventType, Grant,
-    ModuleStep, OutboxModule, Plan, UseCase, UseCaseError, UseCaseName, UseCases, Valid,
+    Authorized, DomainEvent, ErrorCode, ErrorKind, EventMetadata, EventType, Grant, ModuleStep,
+    OutboxModule, Plan, UseCase, UseCaseError, UseCaseName, UseCases, Valid,
 };
 use sqlx::Row;
 
