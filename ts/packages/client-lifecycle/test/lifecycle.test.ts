@@ -925,16 +925,30 @@ describe("client-lifecycle live PostgreSQL 18 integration", () => {
     assert.equal(((await rBadConfirm.json()) as { error: string }).error, "CONFIRMATION_MISMATCH");
     const op = { "x-test-client": "_platform", "x-test-operator": "true", "x-test-perms": managePermission("orders") };
     const purge = "/api/admin/clients/acme/purge-without-export";
-    const missing = await client.post(purge, {}, op);
-    assert.equal(missing.status, 400);
-    assert.deepEqual(await missing.json(), {
-      error: "VALIDATION",
-      message: "request is invalid",
-      details: { confirm: "REQUIRED: is required" },
-    });
-    const notJson = await client.send({ method: "POST", path: purge, body: "{", headers: { ...op, "Content-Type": "application/json" } });
-    assert.equal(notJson.status, 400);
-    assert.equal(((await notJson.json()) as { details: Record<string, string> }).details["body"], "INVALID_JSON: unexpected end of input");
+    // the typed operation's reading (Go's PurgeWithoutExportBody, MaxLength(100)) and http contract 7.1:
+    // a missing or null confirm, or a null document, is "", which is not the client's code
+    const send = (body: string, contentType = "application/json") =>
+      client.send({ method: "POST", path: purge, body, headers: { ...op, "Content-Type": contentType } });
+    const answer = async (r: Response) => [r.status, (await r.json()) as { error: string; details?: Record<string, string> }] as const;
+    for (const body of ["{}", '{"confirm":null}', "null"]) {
+      const [status, b] = await answer(await send(body));
+      assert.deepEqual([status, b.error], [422, "CONFIRMATION_MISMATCH"], body);
+    }
+    const codes = (b: { details?: Record<string, string> }) =>
+      Object.fromEntries(Object.entries(b.details ?? {}).map(([k, v]) => [k, v.split(":")[0]]));
+    for (const [body, key, code] of [
+      ['{"confirm":7}', "confirm", "INVALID_JSON"],
+      ['{"confirm":"acme","extra":1}', "extra", "INVALID_JSON"],
+      ['["acme"]', "body", "INVALID_JSON"],
+      ["{", "body", "INVALID_JSON"],
+      [JSON.stringify({ confirm: "x".repeat(101) }), "confirm", "TOO_LONG"],
+    ] as const) {
+      const [status, b] = await answer(await send(body));
+      assert.deepEqual([status, b.error, codes(b)], [400, "VALIDATION", { [key]: code }], body);
+    }
+    assert.equal((await answer(await send(JSON.stringify({ confirm: "x".repeat(100) }))))[0], 422);
+    const [plain, plainBody] = await answer(await send('{"confirm":"acme"}', "text/plain"));
+    assert.deepEqual([plain, plainBody.error], [415, "UNSUPPORTED_MEDIA_TYPE"]);
     // the body is checked before the client is looked up, as a typed operation does
     const unknown = await client.post("/api/admin/clients/globex/purge-without-export", { confirm: "globex" }, op);
     // the use case's code, as Go's; a read of the row is the plain NOT_FOUND

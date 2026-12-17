@@ -14,8 +14,8 @@ import {
   DateTime,
   Int,
   Int32,
-  Json,
   MapOf,
+  OneOf,
   Opt,
   Rec,
   Str,
@@ -25,33 +25,18 @@ import {
   operation,
   type BoundOperation,
 } from "@seroni/openapi";
-import type { DecodeContext, OptSchema, SchemaBase } from "@seroni/schema";
+import type { OptSchema, SchemaBase } from "@seroni/schema";
 import { adminSection, type AdminSection } from "./section.ts";
 import { internal } from "./wire.ts";
 
-type FlagValue = boolean | string;
-
-const flagValue = (v: unknown, path: string, cx: DecodeContext): unknown =>
-  typeof v === "boolean" || typeof v === "string" ? v : cx.wrongAfterReading(path, v);
-
 /**
- * A boolean or a string, as Go's FlagValue: absent or null is no value (null), another type is
- * INVALID_JSON. The document writes `{}`: the emitter has no union of scalars.
+ * A boolean or a string, as Go's FlagValue (the component `FlagValue`, oneOf boolean and string):
+ * absent or null is no value (null), another type is INVALID_JSON.
  */
-const Value = (): SchemaBase<FlagValue | null> => {
-  const json = Json();
-  return {
-    kind: json.kind,
-    toJsonSchema: json.toJsonSchema,
-    decode: (v: unknown, path: string, cx: DecodeContext): unknown => (v === undefined ? null : flagValue(v, path, cx)),
-  };
-};
-
-/** An optional FlagValue: absent or null is no member. */
-const OptValue = (): OptSchema<SchemaBase<FlagValue>> => {
-  const json = Json();
-  return Opt({ kind: json.kind, toJsonSchema: json.toJsonSchema, decode: flagValue });
-};
+const FlagValue = OneOf("FlagValue", [Bool(), Str()]);
+const Value = (): typeof FlagValue => FlagValue;
+/** An optional FlagValue: absent or null is no member, so its type has no null. */
+const OptValue = (): OptSchema<SchemaBase<boolean | string>> => Opt(FlagValue as SchemaBase<unknown> as SchemaBase<boolean | string>);
 
 const Rule = Rec("AdminFlagRule", {
   id: Str(),

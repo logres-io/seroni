@@ -405,11 +405,19 @@ const INT_TEXT = /^[+-]?\d+$/;
 const INT64_MIN = -(2n ** 63n);
 const INT64_MAX = 2n ** 63n - 1n;
 
+/** The value with the schema's own rules and its Checks run on it, a failure as `INVALID: <message>`. */
+function checked(schema: SchemaBase<unknown>, value: unknown): Result<unknown, string> {
+  const d = decode(schema, value);
+  return d.stop !== undefined || d.violations.length > 0
+    ? err(`INVALID: ${(d.stop ?? d.violations[0])?.message ?? "is invalid"}`)
+    : ok(value);
+}
+
 function parseScalar(schema: SchemaBase<unknown>, raw: string): Result<unknown, string> {
   const s = bareKind(schema);
   switch (s.kind) {
     case "enum":
-      return s.values.includes(raw) ? ok(raw) : err(`INVALID: must be one of: ${s.values.join(", ")}`);
+      return s.values.includes(raw) ? checked(schema, raw) : err(`INVALID: must be one of: ${s.values.join(", ")}`);
     case "int32":
     case "integer": {
       const n = INT_TEXT.test(raw) ? Number(raw) : Number.NaN;
@@ -417,28 +425,17 @@ function parseScalar(schema: SchemaBase<unknown>, raw: string): Result<unknown, 
       if (!fits && s.kind === "integer" && Number.isInteger(n) && BigInt(raw) >= INT64_MIN && BigInt(raw) <= INT64_MAX) {
         return err(n > 0 ? `INVALID: must be at most ${Number.MAX_SAFE_INTEGER}` : `INVALID: must be at least ${-Number.MAX_SAFE_INTEGER}`);
       }
-      if (!fits) return err("INVALID: must be an integer");
-      const d = decode(schema, n);
-      return d.stop !== undefined || d.violations.length > 0
-        ? err(`INVALID: ${(d.stop ?? d.violations[0])?.message ?? "is invalid"}`)
-        : ok(n);
+      return fits ? checked(schema, n) : err("INVALID: must be an integer");
     }
     case "int64": {
       const n = INT_TEXT.test(raw) ? BigInt(raw) : undefined;
       if (n === undefined || n < INT64_MIN || n > INT64_MAX) return err("INVALID: must be an integer");
-      const d = decode(schema, n);
-      return d.stop !== undefined || d.violations.length > 0
-        ? err(`INVALID: ${(d.stop ?? d.violations[0])?.message ?? "is invalid"}`)
-        : ok(n);
+      return checked(schema, n);
     }
     case "boolean":
-      return raw === "true" ? ok(true) : raw === "false" ? ok(false) : err("INVALID: must be true or false");
-    default: {
-      const d = decode(schema, raw);
-      return d.stop !== undefined || d.violations.length > 0
-        ? err(`INVALID: ${(d.stop ?? d.violations[0])?.message ?? "is invalid"}`)
-        : ok(raw);
-    }
+      return raw === "true" || raw === "false" ? checked(schema, raw === "true") : err("INVALID: must be true or false");
+    default:
+      return checked(schema, raw);
   }
 }
 
@@ -476,6 +473,9 @@ function parseParams(
         if (r.ok) list.push(r.value);
         else errors[name] ??= r.error;
       }
+      // the rules around the element (queryShape looks through them), on the whole list
+      const c = errors[name] === undefined ? checked(schema, list) : ok(list);
+      if (!c.ok) errors[name] = c.error;
       query[name] = list;
       continue;
     }
@@ -486,8 +486,9 @@ function parseParams(
       continue;
     }
     const r = parseScalar(shape.element, first);
-    if (r.ok) query[name] = r.value;
-    else errors[name] ??= r.error;
+    const c = r.ok ? checked(schema, r.value) : r;
+    if (c.ok) query[name] = c.value;
+    else errors[name] ??= c.error;
   }
   return { params, query, errors };
 }

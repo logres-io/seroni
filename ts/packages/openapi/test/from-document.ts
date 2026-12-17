@@ -12,8 +12,8 @@ import {
   Doc,
   Duration,
   Enum,
-  Int,
   Int32,
+  Int64,
   Json,
   Lit,
   MapOf,
@@ -111,7 +111,8 @@ export function fromDocument(doc: J): {
       case "boolean":
         return Bool();
       case "integer":
-        return n["format"] === "int32" ? Int32(bounds(n)) : Int(bounds(n));
+        // the document's int64 is Go's: the whole range, so Int64 (Int documents its own range in a request)
+        return n["format"] === "int32" ? Int32(bounds(n)) : Int64(bounds(n));
       case "number":
         return Num(bounds(n));
       case "array": {

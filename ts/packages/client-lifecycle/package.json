@@ -17,6 +17,7 @@
     "@seroni/locks": "workspace:*",
     "@seroni/longrun": "workspace:*",
     "@seroni/objectstore": "workspace:*",
+    "@seroni/openapi": "workspace:*",
     "@seroni/protect": "workspace:*",
     "@seroni/usecase": "workspace:*"
   },

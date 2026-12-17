@@ -123,8 +123,8 @@ export interface DiscSchema<D extends string, V extends Record<string, AnyRec>>
   readonly variants: Readonly<Record<string, AnyRec>>;
 }
 
-/** One of the records; null when a body leaves it out or sends null (Go's nil interface). */
-export interface OneOfSchema<V extends readonly AnyRec[]> extends SchemaBase<Static<V[number]> | null> {
+/** One of the variants, tried in order; null when a body leaves it out or sends null (Go's nil interface). */
+export interface OneOfSchema<V extends readonly SchemaBase<unknown>[]> extends SchemaBase<Static<V[number]> | null> {
   readonly kind: "oneof";
   readonly name: string;
   readonly variants: V;
@@ -165,7 +165,7 @@ export type Known =
   | UniqueSchema<SchemaBase<unknown>>
   | AnyRec
   | DiscSchema<string, Record<string, AnyRec>>
-  | OneOfSchema<readonly AnyRec[]>
+  | OneOfSchema<readonly SchemaBase<unknown>[]>
   | LazySchema<unknown>
   | DefaultSchema<SchemaBase<unknown>>
   | DocSchema<SchemaBase<unknown>>
@@ -289,8 +289,12 @@ export function Disc<const D extends string, const V extends Record<string, AnyR
   return build<DiscSchema<D, V>>({ kind: "disc", name, property, variants: copies });
 }
 
-/** A union without a discriminator (the session answer): a `oneOf` of record components, in the given order. */
-export function OneOf<const V extends readonly AnyRec[]>(name: string, variants: V): OneOfSchema<V> {
+/**
+ * A union without a discriminator, the component `name`: a `oneOf` of the variants in the given order,
+ * records (the session answer) or scalars (`OneOf("FlagValue", [Bool(), Str()])`, as Go's `openapi.OneOf`).
+ * A value is read as the first variant that takes it whole.
+ */
+export function OneOf<const V extends readonly SchemaBase<unknown>[]>(name: string, variants: V): OneOfSchema<V> {
   return build<OneOfSchema<V>>({ kind: "oneof", name, variants });
 }
 

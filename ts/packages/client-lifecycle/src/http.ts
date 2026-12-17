@@ -10,7 +10,8 @@ import {
   type Result,
   type ServiceError,
 } from "@seroni/core";
-import { json, problem, readJsonBody, route, validationError, type Route } from "@seroni/http";
+import { decodeJsonBody, isJsonContentType, json, problem, readBody, route, type Route } from "@seroni/http";
+import { Rec, Text } from "@seroni/openapi";
 import type { UseCaseError } from "@seroni/usecase";
 import {
   clientGateMiddleware,
@@ -206,18 +207,18 @@ const noSuchClient = (): Response =>
 const operatorsOnly = (message = "this is for platform operators only"): Response =>
   problem(serviceError(403, "FORBIDDEN", message));
 
-/** The `confirm` of the body `{"confirm":"<client code>"}`. */
+/** `@seroni/admin`'s typed body of the purge (Go's PurgeWithoutExportBody: MaxLength(100)). */
+const PurgeBody = Rec("AdminClientPurgeWithoutExportBody", { confirm: Text({ maxLength: 100 }) });
+
+/** The `confirm` of the body `{"confirm":"<client code>"}`, read as the typed operation reads it. */
 async function readConfirm(req: Request, limit: number): Promise<Result<string, ServiceError>> {
-  const body = await readJsonBody(req, limit);
-  if (!body.ok) return body;
-  const v = body.value;
-  if (v === null || typeof v !== "object" || Array.isArray(v)) {
-    return err(validationError({ body: "INVALID_TYPE: must be an object" }));
+  if (!isJsonContentType(req.headers.get("Content-Type"))) {
+    return err(serviceError(415, "UNSUPPORTED_MEDIA_TYPE", "content type must be application/json"));
   }
-  const confirm = (v as { readonly confirm?: unknown }).confirm;
-  if (confirm === undefined) return err(validationError({ confirm: "REQUIRED: is required" }));
-  if (typeof confirm !== "string") return err(validationError({ confirm: "INVALID_TYPE: must be a string" }));
-  return ok(confirm);
+  const bytes = await readBody(req, limit);
+  if (!bytes.ok) return bytes;
+  const body = decodeJsonBody(PurgeBody, bytes.value);
+  return body.ok ? ok((body.value as { readonly confirm: string }).confirm) : body;
 }
 
 /** Starts an export of `ctx`'s client: `202` with the run and its `Location`. */

@@ -79,4 +79,25 @@ describe("the document of the admin operations", () => {
     assert.deepEqual([of("/api/admin/partitions"), of("/api/admin/clients"), of("/api/admin/flags")], [5, 8, 3]);
     assert.equal(operators.length, 16);
   });
+
+  // Go's flagsadmin.FlagValue.JSONSchema: openapi.OneOf(bool, string); no shared vector covers the
+  // flags section, so Go's emitted document was compared by hand on 2026-12-17 (identical)
+  it("writes a flag value as Go's FlagValue component: oneOf boolean and string", () => {
+    const doc = documentOf(declareAdmin({ application: app, config: true, sections: [flagsAdmin(app).section] }).operations);
+    const schemas = doc.components["schemas"] as Record<string, { properties?: Record<string, unknown>; required?: string[] }>;
+    assert.deepEqual(schemas["FlagValue"], { oneOf: [{ type: "boolean" }, { type: "string" }] });
+    const ref = { $ref: "#/components/schemas/FlagValue" };
+    for (const [component, property, required] of [
+      ["AdminFlag", "codeDefault", true],
+      ["AdminFlag", "defaultOverride", false],
+      ["AdminFlagRule", "value", true],
+      ["AdminFlagClientOverride", "value", false],
+      ["AdminFlagClientOverrideBody", "value", false],
+      ["AdminFlagSimulateResult", "value", true],
+      ["AdminFlagUpdateBody", "defaultOverride", false],
+    ] as const) {
+      assert.deepEqual(schemas[component]?.properties?.[property], ref, `${component}.${property}`);
+      assert.equal(schemas[component]?.required?.includes(property) ?? false, required, `${component}.${property}`);
+    }
+  });
 });

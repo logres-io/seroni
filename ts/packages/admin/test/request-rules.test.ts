@@ -40,6 +40,24 @@ describe("the partitions ensure body (Go: validate.Custom NotNull on From and To
   it("accepts any other instant, a nanosecond after the zero one too", () => {
     assert.deepEqual(answer(ensure, '{"from":"2026-06-10T00:00:00Z","to":"2026-06-20T00:00:00Z"}'), {});
     assert.deepEqual(answer(ensure, '{"from":"0001-01-01T00:00:00.000000001Z","to":"2026-06-20T00:00:00Z"}'), {});
+    assert.deepEqual(answer(ensure, '{"from":"0050-01-01T00:00:00Z","to":"0099-12-31T23:59:59Z"}'), {});
+  });
+
+  // what Go's json/v2 decoder of a time.Time does (go1.27, probed 2026-12-17)
+  it("reads the digits past nanoseconds and drops them: the zero instant stays zero", () => {
+    assert.deepEqual(answer(ensure, '{"from":"0001-01-01T00:00:00.0000000009Z","to":"2026-06-20T00:00:00Z"}'), {
+      from: "NotNull: must be given",
+    });
+    assert.deepEqual(answer(ensure, '{"from":"0001-01-01T00:00:00.0000000019Z","to":"2026-06-20T00:00:00Z"}'), {});
+    assert.deepEqual(answer(ensure, '{"from":"0000-12-31T23:00:00-01:00","to":"2026-06-20T00:00:00Z"}'), {
+      from: "NotNull: must be given",
+    });
+  });
+
+  it("refuses a lower-case t or z, as Go's decoder does, before any rule", () => {
+    for (const from of ["0001-01-01t00:00:00z", "0001-01-01T00:00:00z", "2026-06-10t00:00:00Z"]) {
+      assert.deepEqual(answer(ensure, `{"from":"${from}","to":"2026-06-20T00:00:00Z"}`), ["from", "INVALID_JSON"], from);
+    }
   });
 });
 

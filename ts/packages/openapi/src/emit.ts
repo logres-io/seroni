@@ -198,8 +198,22 @@ interface Component {
 }
 
 export interface Emitter {
-  schema(s: SchemaBase<unknown>, path: string): Node;
+  /** `read`: the schema describes what a request carries, so a bound of the reader is documented. */
+  schema(s: SchemaBase<unknown>, path: string, read?: boolean): Node;
   readonly components: ReadonlyMap<string, Component>;
+}
+
+/**
+ * `Int` holds a JS number, so a request's integer past 2^53 is OUT_OF_RANGE; a schema that is read
+ * from a request says so. Where only a response holds one, the bare int64 stays (Go's document).
+ */
+const SAFE = Number.MAX_SAFE_INTEGER;
+
+/** The components a request reaches: an emitter given them documents Int's range in exactly those. */
+function requestComponents(read: readonly SchemaBase<unknown>[]): ReadonlySet<string> {
+  const em = createEmitter([]);
+  for (const s of read) em.schema(s, "", true);
+  return new Set(em.components.keys());
 }
 
 /** The kind of a schema through the wrappers that add no shape of their own (doc, check, lazy). */
@@ -213,8 +227,9 @@ export function bareKind(s: SchemaBase<unknown>): Known {
   return cur;
 }
 
-export function createEmitter(problems: string[]): Emitter {
+export function createEmitter(problems: string[], read?: ReadonlySet<string>): Emitter {
   const components = new Map<string, Component>();
+  let reading = false;
   const byIdentity = new Map<SchemaBase<unknown>, string>();
   const errorNode = canonical(errorSchema());
   components.set(ERROR_COMPONENT, { node: errorNode, text: stringifyJson(errorNode) });
@@ -233,8 +248,11 @@ export function createEmitter(problems: string[]): Emitter {
     byIdentity.set(s, name);
     const existing = components.get(name);
     if (existing === undefined) components.set(name, { node: {}, text: "" });
-    const node = canonical(body());
-    const text = stringifyJson(node);
+    const outer = reading;
+    if (read !== undefined) reading = read.has(name);
+    const built = canonical(body());
+    reading = outer;
+    const text = stringifyJson(built);
     if (existing !== undefined) {
       if (existing.text !== text) {
         problem(
@@ -242,7 +260,7 @@ export function createEmitter(problems: string[]): Emitter {
         );
       }
     } else {
-      components.set(name, { node, text });
+      components.set(name, { node: built, text });
     }
     return ref(name);
   }
@@ -265,7 +283,7 @@ export function createEmitter(problems: string[]): Emitter {
         continue;
       }
       const optional = (prop as Known).kind === "optional";
-      properties[key] = schema(prop, here);
+      properties[key] = node(prop, here);
       if (!optional) required.push(key);
     }
     const body: Node = { type: "object", properties };
@@ -308,7 +326,17 @@ export function createEmitter(problems: string[]): Emitter {
     return out;
   }
 
-  function schema(input: SchemaBase<unknown>, path: string): Node {
+  function schema(input: SchemaBase<unknown>, path: string, read = false): Node {
+    const outer = reading;
+    reading = read;
+    try {
+      return node(input, path);
+    } finally {
+      reading = outer;
+    }
+  }
+
+  function node(input: SchemaBase<unknown>, path: string): Node {
     const s = input as Known;
     switch (s.kind) {
       case "string": {
@@ -322,8 +350,14 @@ export function createEmitter(problems: string[]): Emitter {
         return textNode(s, path);
       case "integer": {
         const out: Node = { type: "integer", format: "int64" };
-        if (s.options.minimum !== undefined) out["minimum"] = s.options.minimum;
-        if (s.options.maximum !== undefined) out["maximum"] = s.options.maximum;
+        const { minimum, maximum } = s.options;
+        if (reading) {
+          out["minimum"] = Math.max(minimum ?? -SAFE, -SAFE);
+          out["maximum"] = Math.min(maximum ?? SAFE, SAFE);
+        } else {
+          if (minimum !== undefined) out["minimum"] = minimum;
+          if (maximum !== undefined) out["maximum"] = maximum;
+        }
         return out;
       }
       case "int64": {
@@ -363,28 +397,28 @@ export function createEmitter(problems: string[]): Emitter {
         return {};
       case "array":
       case "unique": {
-        const out: Node = { type: "array", items: schema(s.item, `${path}[]`) };
+        const out: Node = { type: "array", items: node(s.item, `${path}[]`) };
         if (s.options.minItems !== undefined) out["minItems"] = s.options.minItems;
         if (s.options.maxItems !== undefined) out["maxItems"] = s.options.maxItems;
         if (s.kind === "unique") out["uniqueItems"] = true;
         return out;
       }
       case "map":
-        return { type: "object", additionalProperties: schema(s.value, `${path}{}`) };
+        return { type: "object", additionalProperties: node(s.value, `${path}{}`) };
       case "optional":
-        return schema(s.inner, path);
+        return node(s.inner, path);
       case "doc": {
-        const out = schema(s.inner, path);
+        const out = node(s.inner, path);
         out["description"] = s.description;
         return out;
       }
       case "check":
-        return schema(s.inner, path);
+        return node(s.inner, path);
       case "lazy":
-        return schema(s.get(), path);
+        return node(s.get(), path);
       case "default":
         problem(`${path}: a default belongs to a query parameter, not to a record property`);
-        return schema(s.inner, path);
+        return node(s.inner, path);
       case "record":
         return component(s, s.name, path, () => recBody(s, path));
       case "disc":
@@ -407,7 +441,10 @@ export function createEmitter(problems: string[]): Emitter {
         return component(s, s.name, path, () => {
           if (s.variants.length < 2) problem(`${path}: a oneOf needs at least two variants`);
           return {
-            oneOf: s.variants.map((v) => component(v, v.name, `${path}.${v.name}`, () => recBody(v, `${path}.${v.name}`))),
+            oneOf: s.variants.map((v, i) => {
+              const k = v as Known;
+              return k.kind === "record" ? node(k, `${path}.${k.name}`) : node(k, `${path}[${i}]`);
+            }),
           };
         });
       case "object":
@@ -429,7 +466,7 @@ export function createEmitter(problems: string[]): Emitter {
 export function inlineSchema(s: SchemaBase<unknown>): Node {
   const problems: string[] = [];
   const em = createEmitter(problems);
-  const node = canonical(em.schema(s, ""));
+  const node = canonical(em.schema(s, "", true));
   const name = typeof node["$ref"] === "string" ? (node["$ref"] as string).slice(REF_PREFIX.length) : undefined;
   return name !== undefined ? (em.components.get(name)?.node ?? node) : node;
 }
@@ -491,6 +528,11 @@ export function isScalarParam(s: SchemaBase<unknown>): boolean {
   return SCALAR_KINDS.has(bareKind(s).kind);
 }
 
+/** What a request of the operation carries: its parameters and its body. */
+function readSchemas(op: OperationData): SchemaBase<unknown>[] {
+  return [...Object.values(op.params), ...Object.values(op.query), ...(op.body !== undefined ? [op.body] : [])];
+}
+
 function patternNames(path: string): string[] {
   return [...path.matchAll(PATH_NAME)].map((m) => m[1] as string);
 }
@@ -514,7 +556,7 @@ export function buildOperation(
       problems.push(`${label}.path.${name}: a path parameter is a string, an int32, an int64 or an enum`);
       continue;
     }
-    parameters.push({ name, in: "path", required: true, schema: canonical(em.schema(p, `${label}.path.${name}`)) });
+    parameters.push({ name, in: "path", required: true, schema: canonical(em.schema(p, `${label}.path.${name}`, true)) });
   }
   for (const [name, q] of Object.entries(op.query)) {
     const shape = queryShape(q);
@@ -523,7 +565,7 @@ export function buildOperation(
       problems.push(`${here}: a query parameter is a string, an int32, an int64, a boolean or an enum, or a list of one`);
       continue;
     }
-    const element = em.schema(shape.element, here);
+    const element = em.schema(shape.element, here, true);
     const param: Node = { name, in: "query", required: shape.required && !shape.list };
     if (shape.list) {
       param["style"] = "form";
@@ -544,7 +586,7 @@ export function buildOperation(
   }
   if (parameters.length > 0) o["parameters"] = parameters;
   if (op.body !== undefined) {
-    const s = em.schema(op.body, `${label}.body`);
+    const s = em.schema(op.body, `${label}.body`, true);
     if (Object.keys(s).length > 0 && s["$ref"] === undefined) {
       problems.push(`${label}.body: a request body is a record or a union`);
     }
@@ -639,7 +681,7 @@ export function emitDocument(spec: DocumentSpec): Result<string, StartupError> {
   if (spec.info === undefined && spec.operationsOnly !== true) {
     problems.push("the document has no info: give a title and a version");
   }
-  const em = createEmitter(problems);
+  const em = createEmitter(problems, requestComponents(spec.operations.flatMap(readSchemas)));
   const order = schemeOrder([...securityByName.keys()]);
   const paths = new Map<string, Map<string, Node>>();
   const ids = new Map<string, OperationData>();
@@ -721,18 +763,18 @@ export function emitDocument(spec: DocumentSpec): Result<string, StartupError> {
  */
 export function describeOperation(op: OperationData): Result<OperationModel, StartupError> {
   const problems: string[] = [...op.problems];
-  const em = createEmitter(problems);
+  const em = createEmitter(problems, requestComponents(readSchemas(op)));
   const label = op.id !== "" ? op.id : `${op.method} ${op.path}`;
   const path: ParamModel[] = [];
   for (const name of patternNames(op.path)) {
     const p = op.params[name];
     if (p === undefined) continue;
-    path.push({ name, required: true, list: false, schema: canonical(em.schema(p, `${label}.path.${name}`)) });
+    path.push({ name, required: true, list: false, schema: canonical(em.schema(p, `${label}.path.${name}`, true)) });
   }
   const query: ParamModel[] = [];
   for (const [name, q] of Object.entries(op.query)) {
     const shape = queryShape(q);
-    const element = em.schema(shape.element, `${label}.query.${name}`);
+    const element = em.schema(shape.element, `${label}.query.${name}`, true);
     if (shape.hasDefault) element["default"] = shape.defaultValue;
     query.push({
       name,
@@ -741,7 +783,7 @@ export function describeOperation(op: OperationData): Result<OperationModel, Sta
       schema: canonical(shape.list ? { type: "array", items: element } : element),
     });
   }
-  const body = op.body !== undefined ? canonical(em.schema(op.body, `${label}.body`)) : undefined;
+  const body = op.body !== undefined ? canonical(em.schema(op.body, `${label}.body`, true)) : undefined;
   const response = op.response !== undefined ? canonical(em.schema(op.response, `${label}.response`)) : undefined;
   if (problems.length > 0) return err(startupError([...new Set(problems)]));
   const reached: Record<string, Node> = {};

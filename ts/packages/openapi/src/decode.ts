@@ -31,8 +31,9 @@ function validDate(y: number, m: number, d: number): boolean {
   return d <= days;
 }
 
+/** Go's decoder of a time.Time: upper-case `T` and `Z` only, any number of fraction digits. */
 const DATE_TIME =
-  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(?:Z|[+-](\d{2}):(\d{2}))$/;
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|[+-](\d{2}):(\d{2}))$/;
 const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const DURATION = /^[+-]?P(?=[\dT])(?:\d+D)?(?:T(?=\d)(?:\d+H)?(?:\d+M)?(?:\d+(?:\.\d{1,9})?S)?)?$/i;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -217,7 +218,9 @@ export function decodeKind(schema: SchemaBase<unknown>, value: unknown, path: st
       if (value === undefined) return null;
       if (cx.cut(value)) return undefined;
       for (const variant of s.variants) {
-        const t = cx.trial((sub) => decodeRecord(sub, variant, value, path));
+        const t = cx.trial((sub) =>
+          (variant as Known).kind === "record" ? decodeRecord(sub, variant as AnyRec, value, path) : sub.walk(variant, value, path),
+        );
         if (t.clean) return t.value;
       }
       return cx.wrong(path);

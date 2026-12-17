@@ -12,6 +12,7 @@
     { "path": "../locks" },
     { "path": "../longrun" },
     { "path": "../objectstore" },
+    { "path": "../openapi" },
     { "path": "../protect" },
     { "path": "../usecase" }
   ],
