@@ -125,6 +125,8 @@ function resolvePlatformClient(opts: PlatformSecretStoreOptions): PlatformClient
 export class PlatformSecretStore implements SecretStore {
   readonly name: string;
   readonly writable = true as const;
+  /** It keeps its own cache, so the secrets module puts no second one over it. */
+  readonly caches = true as const;
   readonly section: string;
 
   readonly #platform: PlatformClient;

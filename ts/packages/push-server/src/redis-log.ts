@@ -62,7 +62,11 @@ function entriesOf(v: RedisValue): Entry[] {
  * between the two logs a row again: the hub drops the second by its outbox id.
  *
  * `follow` returns at once: the hub polls every `push.relay.interval`. There is no blocking read,
- * because the framework's Redis client is one FIFO connection that a blocked XREAD would hold.
+ * because a blocked XREAD would hold one of the instance's `pool.max` connections all the time.
+ *
+ * The client's connections run side by side, so commands sent together have no order. Here each one
+ * waits for the answer of the one before: entries are in the order of the rows, and `prune` deletes
+ * only ids it has read.
  * `end` is a control entry in the stream (the hubs of every instance read it) and a PUBLISH on
  * `<prefix>fw:push:end` for hosts that subscribe.
  */

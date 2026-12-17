@@ -1,11 +1,13 @@
 import {
   Secret,
+  carryOrigin,
   comparePreciseInstant,
   err,
   errorKindToHttpStatus,
   hasPermission,
   ok,
   parseRfc3339Precise,
+  withOrigin,
   type ClientId,
   type Clock,
   type Context,
@@ -55,14 +57,27 @@ export function useCaseError(
   message: string,
   details: Readonly<Record<string, string>> = {},
 ): UseCaseError {
+  return make(useCaseError, kind, code, message, details);
+}
+
+/** `maker` is the exported constructor, so the error's origin is where that one was called. */
+function make(
+  maker: (...args: never[]) => unknown,
+  kind: ErrorKind,
+  code: string,
+  message: string,
+  details: Readonly<Record<string, string>> = {},
+): UseCaseError {
   if (code !== "" && !ERROR_CODE_RE.test(code)) throw new TypeError(`an error code must be UPPER_SNAKE: "${code}"`);
-  return {
+  const error: UseCaseError = {
     kind,
     httpStatus: errorKindToHttpStatus(kind),
     code: code === "" ? "UNSPECIFIED" : code,
     message,
     details,
   };
+  withOrigin(error, maker);
+  return error;
 }
 
 export function validationUseCaseError(
@@ -70,7 +85,7 @@ export function validationUseCaseError(
   message: string,
   details: Readonly<Record<string, string>> = {},
 ): UseCaseError {
-  return useCaseError("VALIDATION", code, message, details);
+  return make(validationUseCaseError, "VALIDATION", code, message, details);
 }
 
 export function authorizationError(
@@ -78,11 +93,11 @@ export function authorizationError(
   message: string,
   details: Readonly<Record<string, string>> = {},
 ): UseCaseError {
-  return useCaseError("AUTHORIZATION", code, message, details);
+  return make(authorizationError, "AUTHORIZATION", code, message, details);
 }
 
 export function notFoundError(code: string, message: string): UseCaseError {
-  return useCaseError("NOT_FOUND", code, message);
+  return make(notFoundError, "NOT_FOUND", code, message);
 }
 
 export function conflictError(
@@ -90,7 +105,7 @@ export function conflictError(
   message: string,
   details: Readonly<Record<string, string>> = {},
 ): UseCaseError {
-  return useCaseError("CONFLICT", code, message, details);
+  return make(conflictError, "CONFLICT", code, message, details);
 }
 
 export function businessRuleError(
@@ -98,7 +113,7 @@ export function businessRuleError(
   message: string,
   details: Readonly<Record<string, string>> = {},
 ): UseCaseError {
-  return useCaseError("BUSINESS_RULE", code, message, details);
+  return make(businessRuleError, "BUSINESS_RULE", code, message, details);
 }
 
 /**
@@ -106,12 +121,12 @@ export function businessRuleError(
  * which the runner logs and no caller sees.
  */
 export function internalUseCaseError(code: string, cause?: unknown): UseCaseError {
-  const error = useCaseError("INTERNAL", code, `The operation could not be completed (${code}).`);
+  const error = make(internalUseCaseError, "INTERNAL", code, `The operation could not be completed (${code}).`);
   return cause === undefined ? error : _withCause(error, cause);
 }
 
 export function _withCause(error: UseCaseError, cause: unknown): UseCaseError {
-  return Object.defineProperty({ ...error }, "cause", { value: cause, enumerable: false });
+  return Object.defineProperty(carryOrigin({ ...error }, error), "cause", { value: cause, enumerable: false });
 }
 
 /**

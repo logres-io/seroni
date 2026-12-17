@@ -9,6 +9,7 @@ import {
   PrincipalId,
   createContext,
   err,
+  errorFields,
   formatRfc3339,
   noopLogger,
   ok,
@@ -29,7 +30,7 @@ import {
 } from "@seroni/core";
 import type { Db, DbError, Tx } from "@seroni/db";
 import type { Lease, LockStore } from "@seroni/locks";
-import { json, problem, route, type Route } from "@seroni/http";
+import { json, problem, readBody, route, type Route } from "@seroni/http";
 import { runDispatchOnce, type OnceResult } from "./migrations.ts";
 import {
   HEADER_LEGACY_CLIENT,
@@ -299,8 +300,9 @@ export function servicePrincipalOf(token: string): Result<Principal, string> {
   if (parts.length !== 3 || parts.includes("")) return refused("it is not a JWT (three non-empty dot-separated segments)");
   const payload = parts[1]!.replace(/=+$/, "");
   if (!/^[A-Za-z0-9_-]+$/.test(payload)) return refused("its payload is not base64url");
-  const claims = parseJsonNoDuplicateKeys(Buffer.from(payload, "base64url").toString("utf8"));
-  if (!claims.ok || claims.value === null || typeof claims.value !== "object" || Array.isArray(claims.value)) {
+  const text = strictText(Buffer.from(payload, "base64url"));
+  const claims = text === undefined ? undefined : parseJsonNoDuplicateKeys(text);
+  if (claims?.ok !== true || claims.value === null || typeof claims.value !== "object" || Array.isArray(claims.value)) {
     return refused("its payload is not one JSON object with unique keys");
   }
   const { sub, type } = claims.value as { readonly sub?: unknown; readonly type?: unknown };
@@ -312,6 +314,15 @@ export function servicePrincipalOf(token: string): Result<Principal, string> {
     );
   }
   return ok(Object.freeze({ id: id.value, kind: "service" as const, permissions: Object.freeze([]) }));
+}
+
+/** The bytes as text, or undefined when they are not UTF-8. A byte order mark is kept: JSON does not allow one. */
+function strictText(bytes: Uint8Array): string | undefined {
+  try {
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    return undefined;
+  }
 }
 
 function collectHeaderMap(headers: Headers | readonly HeaderEntry[]): {
@@ -543,15 +554,13 @@ export class Receivers {
     }
   }
 
-  async #resolveServicePrincipal(): Promise<Principal | null> {
+  async #resolveServicePrincipal(): Promise<Result<Principal, string>> {
     if (this.#staticPrincipal) {
-      return this.#staticPrincipal.kind === "service" ? this.#staticPrincipal : null;
+      return this.#staticPrincipal.kind === "service" ? ok(this.#staticPrincipal) : err("the configured principal is not a service");
     }
-    if (!this.#tokenProvider) return null;
-    const tokRes = await this.#tokenProvider();
-    if (!tokRes.ok) return null;
-    const principal = servicePrincipalOf(tokRes.value);
-    return principal.ok ? principal.value : null;
+    if (!this.#tokenProvider) return err("no platform access token is configured");
+    const token = await this.#tokenProvider();
+    return token.ok ? servicePrincipalOf(token.value) : err(`no platform access token: ${errorFields(token.error)["error"] ?? ""}`);
   }
 
   #resolveCorrelation(raw: string | null | undefined): CorrelationId {
@@ -630,7 +639,8 @@ export class Receivers {
 
     const jobId = jobIdHdr.value;
     const eventType = eventTypeHdr.value;
-    const rawBody = new TextDecoder("utf-8").decode(bodyBytes);
+    const text = strictText(bodyBytes);
+    const rawBody = text ?? new TextDecoder("utf-8", { ignoreBOM: true }).decode(bodyBytes);
 
     // 5. Parse envelope vs data-only
     let dataOnly = true;
@@ -645,9 +655,9 @@ export class Receivers {
     // Peek with standard JSON.parse to detect envelope vs data-only
     let looseParsed: unknown = undefined;
     let isJson = false;
-    if (rawBody.length > 0) {
+    if (text !== undefined && text.length > 0) {
       try {
-        looseParsed = JSON.parse(rawBody);
+        looseParsed = JSON.parse(text);
         isJson = true;
       } catch {
         isJson = false;
@@ -743,14 +753,20 @@ export class Receivers {
     }
 
     // 7. Resolve service principal
-    const principal = await this.#resolveServicePrincipal();
-    if (!principal) {
+    const acting = await this.#resolveServicePrincipal();
+    if (!acting.ok) {
+      this.#logger.error("dispatch job not run: no service principal", {
+        job_id: jobId,
+        event_type: eventType,
+        error: acting.error,
+      });
       return problem(
         serviceError(503, "UNAVAILABLE", "the application's service principal is not available"),
       );
     }
 
     // 8. Build Context & DispatchDelivery
+    const principal = acting.value;
     const client = headerClient ? ClientId.of(headerClient.code) : PLATFORM_CLIENT;
     const correlation = this.#resolveCorrelation(envelopeCorrelation);
     const ctx = createContext({
@@ -771,7 +787,7 @@ export class Receivers {
         this.#logger.error("dispatch job not run: the client's state could not be read", {
           job_id: jobId,
           event_type: eventType,
-          error: thrown instanceof Error ? thrown.message : String(thrown),
+          ...errorFields(thrown),
         });
         return problem(serviceError(503, "UNAVAILABLE", "the client's state could not be read"));
       }
@@ -842,8 +858,9 @@ export class Receivers {
       if (timer !== undefined) clearTimeout(timer);
       this.#logger.error("dispatch handler threw", {
         job_id: jobId,
+        event_type: eventType,
         correlation,
-        error: thrown instanceof Error ? thrown.name : "Error",
+        ...errorFields(thrown),
       });
       return problem(serviceError(503, "UNAVAILABLE", "the handler failed"));
     } finally {
@@ -896,7 +913,10 @@ export class Receivers {
     if (isVerifiedDelivery(this.#jobsGate, headers)) trustVerifiedCaller();
 
     // 2. Strict JSON body with unique keys
-    const rawBody = new TextDecoder("utf-8").decode(bodyBytes);
+    const rawBody = strictText(bodyBytes);
+    if (rawBody === undefined) {
+      return problem(serviceError(400, "VALIDATION", "body must be a JSON object with unique keys"));
+    }
     if (rawBody.trim().length === 0) {
       return problem(serviceError(400, "VALIDATION", "empty request body"));
     }
@@ -982,8 +1002,13 @@ export class Receivers {
     }
 
     // 4. Resolve service principal before accepting
-    const principal = await this.#resolveServicePrincipal();
-    if (!principal) {
+    const acting = await this.#resolveServicePrincipal();
+    if (!acting.ok) {
+      this.#logger.error("scheduled job not run: no service principal", {
+        job_code: jobCode,
+        instance_id: instanceId,
+        error: acting.error,
+      });
       return problem(
         serviceError(503, "UNAVAILABLE", "the application's service principal is not available"),
       );
@@ -992,7 +1017,7 @@ export class Receivers {
     const correlation = this.#resolveCorrelation(rawCorrelation);
     const ctx = createContext({
       client: PLATFORM_CLIENT,
-      principal,
+      principal: acting.value,
       application: this.application,
       correlation,
       causation: CausationId.of(instanceId),
@@ -1061,8 +1086,10 @@ export class Receivers {
     reg: { readonly handler: ScheduledJobHandler; readonly alwaysConcurrent: boolean },
     base: Omit<ScheduledJobFiring, "fencingToken">,
   ): Promise<void> {
+    const run = { job_code: base.jobCode, instance_id: base.instanceId, correlation: base.correlationId };
     // alwaysConcurrent handler rejects exclusive firing
     if (reg.alwaysConcurrent && !base.concurrent) {
+      this.#logger.error("scheduled job not run: it is registered alwaysConcurrent, and the platform asked for an exclusive run", run);
       await this.#reportCompletion(base.instanceId, base.tracksCompletion, {
         status: "FAILURE",
         result: { skipped: true, reason: "not-registered-for-exclusive-run" },
@@ -1085,6 +1112,7 @@ export class Receivers {
       const key = LockKey.service(`scheduled-job:${base.jobCode}`);
       const acq = await this.#lockStore.tryAcquire(key, this.#jobLockLeaseMs);
       if (!acq.ok) {
+        this.#logger.error("scheduled job not run: the overlap lock could not be taken", { ...run, ...errorFields(acq.error) });
         await this.#reportCompletion(base.instanceId, base.tracksCompletion, {
           status: "FAILURE",
           result: { error: "the overlap lock could not be taken; the job did not run" },
@@ -1092,6 +1120,7 @@ export class Receivers {
         return;
       }
       if (acq.value.kind === "busy") {
+        this.#logger.info("scheduled job skipped: another run holds its lock", run);
         await this.#reportCompletion(base.instanceId, base.tracksCompletion, {
           status: "FAILURE",
           result: { skipped: true, reason: "lock-held" },
@@ -1175,6 +1204,7 @@ export class Receivers {
     }
 
     if (lockLost || handlerRes === "__lock_lost__") {
+      this.#logger.error("scheduled job lost its overlap lock while running; the run is reported as failed", run);
       await this.#reportCompletion(base.instanceId, base.tracksCompletion, {
         status: "FAILURE",
         result: { error: "the overlap lock was lost while the job ran" },
@@ -1183,6 +1213,7 @@ export class Receivers {
     }
 
     if (timedOut || handlerRes === "__timeout__") {
+      this.#logger.error("scheduled job timed out", { ...run, timeout_ms: timeoutMs });
       await this.#reportCompletion(base.instanceId, base.tracksCompletion, {
         status: "FAILURE",
         result: { error: `timed out after ${formatDurationCompact(timeoutMs)}` },
@@ -1191,6 +1222,7 @@ export class Receivers {
     }
 
     if (didThrow) {
+      this.#logger.error("scheduled job failed", { ...run, ...errorFields(thrownError) });
       let msg = "Error";
       if (thrownError instanceof Error) {
         msg = thrownError.message && thrownError.message.trim().length > 0
@@ -1207,6 +1239,7 @@ export class Receivers {
     }
 
     if (!handlerRes) {
+      this.#logger.error("scheduled job handler returned no result", run);
       await this.#reportCompletion(base.instanceId, base.tracksCompletion, {
         status: "FAILURE",
         result: { error: "the handler returned no result" },
@@ -1271,9 +1304,10 @@ export class Receivers {
         path: `${this.prefix}/dispatch`,
         module: "flowcatalyst",
         auth: "public",
-        handler: async (req) => {
-          const bytes = new Uint8Array(await req.arrayBuffer());
-          return this.handleDispatch(req.headers, bytes);
+        handler: async (req, c) => {
+          const bytes = await readBody(req, c.maxBodyBytes);
+          if (!bytes.ok) return bytes;
+          return this.handleDispatch(req.headers, bytes.value);
         },
       }),
       route({
@@ -1282,8 +1316,9 @@ export class Receivers {
         module: "flowcatalyst",
         auth: "public",
         handler: async (req, c) => {
-          const bytes = new Uint8Array(await req.arrayBuffer());
-          return this.handleDispatch(req.headers, bytes, c.params["endpoint"]);
+          const bytes = await readBody(req, c.maxBodyBytes);
+          if (!bytes.ok) return bytes;
+          return this.handleDispatch(req.headers, bytes.value, c.params["endpoint"]);
         },
       }),
       route({
@@ -1291,9 +1326,10 @@ export class Receivers {
         path: `${this.prefix}/scheduled-jobs`,
         module: "flowcatalyst",
         auth: "public",
-        handler: async (req) => {
-          const bytes = new Uint8Array(await req.arrayBuffer());
-          return this.handleScheduledJob(req.headers, bytes);
+        handler: async (req, c) => {
+          const bytes = await readBody(req, c.maxBodyBytes);
+          if (!bytes.ok) return bytes;
+          return this.handleScheduledJob(req.headers, bytes.value);
         },
       }),
     ];

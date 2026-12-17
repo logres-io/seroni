@@ -127,12 +127,12 @@ export function resolveDualHeader(
 
   const p = checkSingle(primaryVals);
   if (p === "duplicate") return { kind: "duplicate" };
-  const l = checkSingle(legacyVals);
-  if (l === "duplicate") return { kind: "duplicate" };
-
+  // a header of the first family settles it: the other family is not looked at
   if (p !== "absent") {
     return { kind: "present", value: p, source: "primary" };
   }
+  const l = checkSingle(legacyVals);
+  if (l === "duplicate") return { kind: "duplicate" };
   if (l !== "absent") {
     return { kind: "present", value: l, source: "legacy" };
   }

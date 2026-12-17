@@ -1,7 +1,9 @@
 import {
   Ids,
   NoopMetrics,
+  carryOrigin,
   err,
+  errorFields,
   noopLogger,
   ok,
   startChildSpan,
@@ -124,16 +126,9 @@ function attemptConflict(): UseCaseError {
   return Object.defineProperty(staleAggregate(), CONFLICT_SYM, { value: true, enumerable: false });
 }
 
-function causeText(cause: unknown): string {
-  if (cause instanceof Error) return cause.message;
-  if (typeof cause === "object" && cause !== null && "message" in cause) return String(cause.message);
-  return String(cause);
-}
-
-function causeType(cause: unknown): string {
-  if (cause instanceof Error) return cause.constructor.name || cause.name;
-  if (isUseCaseError(cause)) return "UseCaseError";
-  return isDbError(cause) ? "DbError" : typeof cause;
+/** An `INTERNAL` the runner has just logged. The copy has no origin: the code says where the runner was. */
+function runnerFailure(code: string, cause: unknown): UseCaseError {
+  return _withCause({ ...internalUseCaseError(code), logged: true }, cause);
 }
 
 function defaultSleep(ms: number, signal?: AbortSignal): Promise<boolean> {
@@ -633,7 +628,7 @@ export class UseCaseRunner {
       } catch (e: unknown) {
         this.#logger.error(
           "an after-commit function threw; the run stays committed",
-          { usecase: name, error: e instanceof Error ? e.message : String(e) },
+          { usecase: name, ...errorFields(e) },
           ctx,
         );
       }
@@ -650,7 +645,7 @@ export class UseCaseRunner {
     if (isUseCaseError(cause)) {
       if (cause.kind !== "INTERNAL" || cause.logged === true) return cause;
       this.#logFailure(name, step, cause, ctx);
-      return _withCause({ ...cause, logged: true }, cause.cause);
+      return _withCause(carryOrigin({ ...cause, logged: true }, cause), cause.cause);
     }
     if (isDbError(cause)) {
       if (cause.kind === "serialization" || cause.kind === "deadlock") return attemptConflict();
@@ -663,32 +658,18 @@ export class UseCaseRunner {
       }
     }
     this.#logFailure(name, step, cause, ctx);
-    return _withCause({ ...internalUseCaseError(step), logged: true }, cause);
+    return runnerFailure(step, cause);
   }
 
   /** An `INTERNAL` with a code of the runner's own, logged. */
   #internal(name: string, code: string, cause: unknown, ctx: Context): UseCaseError {
     this.#logFailure(name, code, cause, ctx);
-    return _withCause({ ...internalUseCaseError(code), logged: true }, cause);
+    return runnerFailure(code, cause);
   }
 
   /** The fields are those of the tracing contract's section 9, rule 7. */
   #logFailure(name: string, step: string, failure: unknown, ctx: Context): void {
-    const error = isUseCaseError(failure) ? failure : undefined;
-    this.#logger.error(
-      "use case failed",
-      {
-        usecase: name,
-        step,
-        error: error !== undefined ? `${error.kind} ${error.code}: ${error.message}` : causeText(failure),
-        error_type: causeType(failure),
-        ...(error !== undefined ? { error_kind: error.kind, error_code: error.code } : {}),
-        ...(error?.cause !== undefined
-          ? { error_cause: causeText(error.cause), error_cause_type: causeType(error.cause) }
-          : {}),
-      },
-      ctx,
-    );
+    this.#logger.error("use case failed", { usecase: name, step, ...errorFields(failure) }, ctx);
   }
 }
 

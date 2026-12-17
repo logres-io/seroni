@@ -255,7 +255,9 @@ describe("the outcome of a failed step (write-path contract section 4)", () => {
       "RATES_UNAVAILABLE", "The operation could not be completed (RATES_UNAVAILABLE).", true,
     ]);
     assert.ok(!JSON.stringify(e).includes("secret"));
-    assert.deepEqual(r.logs, [
+    const { error_origin: origin, ...fields } = r.logs[0]?.fields ?? {};
+    assert.match(String(origin), /outcomes\.test\.ts:\d+/);
+    assert.deepEqual([{ ...r.logs[0], fields }, ...r.logs.slice(1)], [
       {
         level: "error",
         msg: "use case failed",

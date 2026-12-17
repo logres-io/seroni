@@ -80,7 +80,7 @@ describe("@seroni/logres — signature conformance & dual-header precedence", ()
     }
   });
 
-  it("passes all 42 cases in conformance/receivers/signature.json", () => {
+  it("passes every case in conformance/receivers/signature.json", () => {
     const clock = FakeClock.atIso(vec.now);
     for (const c of vec.cases) {
       const res = verifyReceiverGate(

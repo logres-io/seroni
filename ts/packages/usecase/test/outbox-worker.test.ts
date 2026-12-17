@@ -6,6 +6,7 @@ import {
   PrometheusText,
   memoryEnvironment,
   memoryFileSystem,
+  memoryLogger,
   noopLogger,
   ok,
   withActiveSpan,
@@ -85,10 +86,11 @@ describe("the standalone outbox worker's rows, as Go's worker leaves them", () =
   });
 
   it("a failure backs off, then dead-letters with the error when the attempts are used", async () => {
-    const { worker, clock } = await given({ maxRetries: 3 });
+    const logger = memoryLogger();
+    const { worker, clock } = await given({ maxRetries: 3, logger });
     await row("j1", "DISPATCH_JOB", job());
     worker.onDispatch("timers", async () => {
-      throw new Error("no answer");
+      throw new TypeError("no answer");
     });
     await worker.processBatch();
     assert.deepEqual(await state("j1"), [0, 1, "no answer", "10:00:05"]);
@@ -98,6 +100,8 @@ describe("the standalone outbox worker's rows, as Go's worker leaves them", () =
     clock.advanceMs(10_000);
     await worker.processBatch();
     assert.deepEqual(await state("j1"), [2, 2, "no answer", "10:00:15"]);
+    const dead = logger.records.filter((r) => r.msg === "outbox-worker: dead-lettered row");
+    assert.deepEqual(dead.map((r) => [r.fields["id"], r.fields["error"], r.fields["error_type"]]), [["j1", "no answer", "TypeError"]]);
   });
 
   it("dead-letters a payload that is not JSON, and still delivers the rows behind it", async () => {

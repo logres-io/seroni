@@ -52,7 +52,7 @@ export function verifyStreamToken(
   if (raw === undefined) return invalid;
   let v: unknown;
   try {
-    v = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(raw));
+    v = JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(raw));
   } catch {
     return invalid;
   }

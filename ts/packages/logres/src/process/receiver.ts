@@ -9,7 +9,7 @@ import {
   type Logger,
   type Result,
 } from "@seroni/core";
-import { problem, route, json, type Route } from "@seroni/http";
+import { problem, readBody, route, json, type Route } from "@seroni/http";
 import {
   PROTOCOL_VERSION,
   parseDecisionRequest,
@@ -131,8 +131,9 @@ export class ProcessReceiver {
         module: "process",
         auth: "public",
         handler: async (req, c) => {
-          const bytes = new Uint8Array(await req.arrayBuffer());
-          return this.handleDecide(req.headers, bytes, c.params["code"] ?? "");
+          const bytes = await readBody(req, c.maxBodyBytes);
+          if (!bytes.ok) return bytes;
+          return this.handleDecide(req.headers, bytes.value, c.params["code"] ?? "");
         },
       }),
     ];
@@ -142,7 +143,7 @@ export class ProcessReceiver {
 function readRequest(bytes: Uint8Array): Result<DecisionRequest, string> {
   let text: string;
   try {
-    text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
   } catch {
     return err("the request body is not UTF-8");
   }

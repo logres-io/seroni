@@ -9,6 +9,8 @@ import {
   childSpan,
   createContext,
   err,
+  errorFields,
+  errorText,
   formatUtcMicros,
   noopLogger,
   ok,
@@ -550,12 +552,13 @@ export class OutboxWorker {
     outcome: "handled" | "deferred" | "retried" | "dead_letter",
     sql: string,
     delayMs: number,
-    ...reason: readonly string[]
+    reason?: string,
+    thrown?: unknown,
   ): Promise<void> {
     const at = formatUtcMicros((this.#clock.now() + Math.trunc(delayMs)) as never);
-    const res = await this.#db.execute(sql, [row.id, at, row.claimedAt, ...reason.map(shortReason)]);
+    const res = await this.#db.execute(sql, [row.id, at, row.claimedAt, ...(reason !== undefined ? [shortReason(reason)] : [])]);
     if (!res.ok) {
-      this.#logger.error("outbox-worker: failed to mark row", { id: row.id, outcome, error: res.error.message });
+      this.#logger.error("outbox-worker: failed to mark row", { id: row.id, outcome, ...errorFields(res.error) });
       return;
     }
     if (res.value === 0) {
@@ -567,7 +570,8 @@ export class OutboxWorker {
       this.#logger.warn("outbox-worker: dead-lettered row", {
         id: row.id,
         type: row.type,
-        reason: reason.join("").slice(0, 200),
+        reason: (reason ?? "").slice(0, 200),
+        ...errorFields(thrown),
       });
     }
   }
@@ -576,16 +580,16 @@ export class OutboxWorker {
     return this.#finish(row, "handled", MARK_HANDLED_SQL, 0);
   }
 
-  #markDeadLetter(row: ClaimedRow, reason: string): Promise<void> {
-    return this.#finish(row, "dead_letter", MARK_DEAD_LETTER_SQL, 0, reason);
+  #markDeadLetter(row: ClaimedRow, reason: string, thrown?: unknown): Promise<void> {
+    return this.#finish(row, "dead_letter", MARK_DEAD_LETTER_SQL, 0, reason, thrown);
   }
 
   #markDeferred(row: ClaimedRow, delayMs: number, reason: string): Promise<void> {
     return this.#finish(row, "deferred", MARK_DEFERRED_SQL, delayMs > 0 ? delayMs : this.#baseBackoffMs, reason);
   }
 
-  #retryOrDeadLetter(row: ClaimedRow, reason: string): Promise<void> {
-    if (row.retry_count + 1 >= this.#maxRetries) return this.#markDeadLetter(row, reason);
+  #retryOrDeadLetter(row: ClaimedRow, reason: string, thrown: unknown): Promise<void> {
+    if (row.retry_count + 1 >= this.#maxRetries) return this.#markDeadLetter(row, reason, thrown);
     return this.#finish(row, "retried", MARK_RETRY_SQL, this.#backoffMs(row.retry_count), reason);
   }
 
@@ -594,10 +598,10 @@ export class OutboxWorker {
     return Math.min(exp, this.#maxBackoffMs);
   }
 
-  /** A failed attempt: tried again after a backoff, or dead-lettered when it was the last. */
+  /** A failed attempt: tried again after a backoff with the failure on the row, or dead-lettered, and then logged, when it was the last. */
   #failed(row: ClaimedRow, span: ActiveSpan | undefined, thrown: unknown): Promise<void> {
     span?.markFailed("the handler failed", spanErrorType(thrown));
-    return this.#retryOrDeadLetter(row, thrown instanceof Error ? thrown.message : String(thrown));
+    return this.#retryOrDeadLetter(row, errorText(thrown) || String(thrown), thrown);
   }
 
   async #processRow(row: ClaimedRow, signal: AbortSignal, span: ActiveSpan | undefined): Promise<void> {

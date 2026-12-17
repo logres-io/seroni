@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
 import { test } from "node:test";
 import { readConformanceJson } from "@seroni/testing";
 import {
@@ -287,6 +288,15 @@ test("issued-before: tickets and stream tokens issued by Go and Java still verif
       signStreamToken(v.streamSecret, { client: t.client, principal: t.principal, device: t.device, session: t.session, topics: t.topics, exp: t.exp }),
       t.token,
     );
+  }
+});
+
+test("a stream token whose claims begin with a byte order mark is invalid, signed or not", () => {
+  const claims = JSON.stringify({ v: 1, c: "acme", t: ["fulfil:order:1"], exp: tv.now + 5 });
+  for (const [text, want] of [[claims, "valid"], [`\uFEFF${claims}`, "STREAM_TOKEN_INVALID"]] as const) {
+    const payload = Buffer.from(text).toString("base64url");
+    const mac = createHmac("sha256", TEST_SECRET).update(`fw-push-stream:${payload}`).digest("base64url");
+    assert.equal(tokenAnswer(`${payload}.${mac}`), want);
   }
 });
 

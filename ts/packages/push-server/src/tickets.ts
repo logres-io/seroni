@@ -186,7 +186,7 @@ export const MALFORMED_TICKET = Symbol("malformed ticket");
 function asObject(text: Uint8Array): Record<string, unknown> | undefined {
   let v: unknown;
   try {
-    v = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(text));
+    v = JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(text));
   } catch {
     return undefined;
   }
