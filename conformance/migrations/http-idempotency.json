@@ -1,0 +1,9 @@
+{
+  "description" : "The fw_schema_history rows the Go migration runner writes for the set of module http-idempotency (applied_at left out). A TypeScript run of the same set writes the same rows, so a Go and a TypeScript replica can share the table fw_idempotency_keys.",
+  "module" : "http-idempotency",
+  "rows" : [ {
+    "version" : 1,
+    "description" : "create idempotency keys",
+    "checksum" : "e8863162bbb5b356dee69a91d0e1601a4c689f3d00cb3523dab1701ef7559493"
+  } ]
+}

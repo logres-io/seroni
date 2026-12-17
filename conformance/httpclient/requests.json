@@ -1,0 +1,286 @@
+{
+  "comment": "How a service client writes a request, and what it refuses before sending one (docs/contracts/http-client.md sections 2 to 4). Every base is http://HOST; target is what follows the host on the request line.",
+  "userAgent": "flowcatalyst-framework-httpclient",
+  "targets": [
+    {
+      "name": "a value is one percent-encoded segment",
+      "base": "/api",
+      "path": "/orders/{id}",
+      "params": {
+        "id": "a/b?c#d%e f"
+      },
+      "target": "/api/orders/a%2Fb%3Fc%23d%25e%20f"
+    },
+    {
+      "name": "only unreserved characters stay as they are",
+      "base": "",
+      "path": "/x/{v}",
+      "params": {
+        "v": "aZ09-._~!$&'()*+,;=:@"
+      },
+      "target": "/x/aZ09-._~%21%24%26%27%28%29%2A%2B%2C%3B%3D%3A%40"
+    },
+    {
+      "name": "UTF-8",
+      "base": "",
+      "path": "/x/{v}",
+      "params": {
+        "v": "é😀"
+      },
+      "target": "/x/%C3%A9%F0%9F%98%80"
+    },
+    {
+      "name": "a placeholder inside a segment",
+      "base": "/v1/",
+      "path": "/files/{name}.csv",
+      "params": {
+        "name": "may 1"
+      },
+      "target": "/v1/files/may%201.csv"
+    },
+    {
+      "name": "two placeholders in one segment",
+      "base": "",
+      "path": "/r/{from}-{to}",
+      "params": {
+        "from": "a",
+        "to": "b"
+      },
+      "target": "/r/a-b"
+    },
+    {
+      "name": "a value that looks like a placeholder is data",
+      "base": "",
+      "path": "/r/{a}/{b}",
+      "params": {
+        "a": "{b}",
+        "b": "$1"
+      },
+      "target": "/r/%7Bb%7D/%241"
+    },
+    {
+      "name": "literal characters stay",
+      "base": "",
+      "path": "/a%20b/c:do;v=1,2",
+      "params": {},
+      "target": "/a%20b/c:do;v=1,2"
+    },
+    {
+      "name": "the query encodes a space as %20, not +",
+      "base": "",
+      "path": "/q",
+      "params": {},
+      "query": [
+        [
+          "text",
+          "a b+c&d=e~*'"
+        ],
+        [
+          "n",
+          "1"
+        ],
+        [
+          "n",
+          "2"
+        ],
+        [
+          "e",
+          ""
+        ]
+      ],
+      "target": "/q?text=a%20b%2Bc%26d%3De~%2A%27&n=1&n=2&e="
+    }
+  ],
+  "refusedPaths": [
+    {
+      "path": "orders"
+    },
+    {
+      "path": "/a//b"
+    },
+    {
+      "path": "/a?b=1"
+    },
+    {
+      "path": "/a#b"
+    },
+    {
+      "path": "/a\\b"
+    },
+    {
+      "path": "/a/../b"
+    },
+    {
+      "path": "/./a"
+    },
+    {
+      "path": "/a b"
+    },
+    {
+      "path": "/é"
+    },
+    {
+      "path": "/a%2"
+    },
+    {
+      "path": "/a/{id"
+    },
+    {
+      "path": "/a/{1d}",
+      "params": {
+        "1d": "x"
+      }
+    },
+    {
+      "path": "/{id}/{id}",
+      "params": {
+        "id": "x"
+      }
+    },
+    {
+      "path": "/{id}"
+    },
+    {
+      "path": "/{id}",
+      "params": {
+        "id": ""
+      }
+    },
+    {
+      "path": "/{id}",
+      "params": {
+        "id": "."
+      }
+    },
+    {
+      "path": "/{id}",
+      "params": {
+        "id": ".."
+      }
+    },
+    {
+      "path": "/a",
+      "params": {
+        "id": "x"
+      }
+    }
+  ],
+  "forms": [
+    {
+      "name": "form encoding",
+      "pairs": [
+        [
+          "a b",
+          "x+y&z"
+        ],
+        [
+          "t",
+          "~*-._'é"
+        ]
+      ],
+      "body": "a+b=x%2By%26z&t=%7E*-._%27%C3%A9"
+    }
+  ],
+  "grants": [
+    {
+      "name": "post: the credentials follow the scope and the audience in the form",
+      "method": "post",
+      "clientId": "acme svc",
+      "clientSecret": "p:w+d/é",
+      "scope": "read write",
+      "audience": "https://api.example.com",
+      "body": "grant_type=client_credentials&scope=read+write&audience=https%3A%2F%2Fapi.example.com&client_id=acme+svc&client_secret=p%3Aw%2Bd%2F%C3%A9"
+    },
+    {
+      "name": "basic: id and secret are form-encoded before base64 (RFC 6749 section 2.3.1)",
+      "method": "basic",
+      "clientId": "acme svc",
+      "clientSecret": "p:w+d/é",
+      "body": "grant_type=client_credentials",
+      "authorizationPair": "acme+svc:p%3Aw%2Bd%2F%C3%A9"
+    }
+  ],
+  "idempotencyKeys": [
+    {
+      "key": "k-1",
+      "accepted": true
+    },
+    {
+      "key": "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk",
+      "accepted": true
+    },
+    {
+      "key": "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk",
+      "accepted": false
+    },
+    {
+      "key": " ",
+      "accepted": false
+    },
+    {
+      "key": "a\nb",
+      "accepted": false
+    }
+  ],
+  "retryAfter": {
+    "now": "2026-12-03T10:00:00Z",
+    "cases": [
+      {
+        "value": "5",
+        "ms": 5000
+      },
+      {
+        "value": " 7 ",
+        "ms": 7000
+      },
+      {
+        "value": "0",
+        "ms": 0
+      },
+      {
+        "value": "999999999",
+        "ms": 999999999000
+      },
+      {
+        "value": "1000000000",
+        "ms": null
+      },
+      {
+        "value": "Thu, 03 Dec 2026 10:00:30 GMT",
+        "ms": 30000
+      },
+      {
+        "value": "Thu, 3 Dec 2026 10:00:30 GMT",
+        "ms": 30000
+      },
+      {
+        "value": "Thu, 03 Dec 2026 09:00:00 GMT",
+        "ms": 0
+      },
+      {
+        "value": "",
+        "ms": null
+      },
+      {
+        "value": "-1",
+        "ms": null
+      },
+      {
+        "value": "1.5",
+        "ms": null
+      },
+      {
+        "value": "soon",
+        "ms": null
+      },
+      {
+        "value": "2026-12-03T10:00:30Z",
+        "ms": null
+      },
+      {
+        "value": "2026",
+        "ms": 2026000
+      }
+    ]
+  }
+}

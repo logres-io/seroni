@@ -1,0 +1,121 @@
+{
+  "description": "What mail.driver=smtp (standalone contract section 4) sends for a MAIL row: 'from' is the setting mail.smtp.from, 'payload' the row's payload, 'envelope' the address of MAIL FROM and 'message' the DATA before dot-stuffing, with the random multipart boundary written as BOUNDARY. 'invalidFrom' are values of mail.smtp.from refused at start-up. Written from go/mail 2026-12-17; read by go/mail/smtp_vector_internal_test.go and ts/packages/mail.",
+  "cases": [
+    {
+      "name": "text only, no display name",
+      "from": "noreply@orders.example",
+      "payload": {
+        "id": "0MAILID000001",
+        "subject": "Invoice 1001",
+        "text": "Hello Ada!",
+        "to": [
+          {
+            "address": "ada@example.com"
+          }
+        ],
+        "type": "orders:billing:invoice:issued"
+      },
+      "envelope": "noreply@orders.example",
+      "message": "From: noreply@orders.example\r\nTo: <ada@example.com>\r\nSubject: Invoice 1001\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\nHello Ada!"
+    },
+    {
+      "name": "text and HTML, cc, a reply-to, names; bcc is in no header",
+      "from": "Orders <noreply@orders.example>",
+      "payload": {
+        "bcc": [
+          {
+            "address": "audit@example.com"
+          }
+        ],
+        "cc": [
+          {
+            "address": "finance@example.com"
+          }
+        ],
+        "html": "<p class=\"x\">Hello <b>Ada</b></p>\n",
+        "id": "0MAILID000002",
+        "replyTo": "support@orders.example",
+        "subject": "Invoice #42 = paid?",
+        "text": "Hello.\r\n.A leading dot\nand a bare line feed ",
+        "to": [
+          {
+            "address": "ada@example.com",
+            "name": "Ada"
+          },
+          {
+            "address": "bob@example.com",
+            "name": "Acme, Inc. (\"ops\")"
+          }
+        ],
+        "type": "orders:billing:invoice:issued"
+      },
+      "envelope": "noreply@orders.example",
+      "message": "From: Orders <noreply@orders.example>\r\nTo: \"Ada\" <ada@example.com>, \"Acme, Inc. (\\\"ops\\\")\" <bob@example.com>\r\nCc: <finance@example.com>\r\nReply-To: support@orders.example\r\nSubject: Invoice #42 = paid?\r\nMIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary=\"BOUNDARY\"\r\n\r\n--BOUNDARY\r\nContent-Transfer-Encoding: quoted-printable\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nHello.\r\n.A leading dot\r\nand a bare line feed=20\r\n--BOUNDARY\r\nContent-Transfer-Encoding: quoted-printable\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p class=3D\"x\">Hello <b>Ada</b></p>\r\n\r\n--BOUNDARY--\r\n"
+    },
+    {
+      "name": "HTML only, words beyond ASCII in the subject and the names",
+      "from": "\"Orders, Ltd\" <noreply@orders.example>",
+      "payload": {
+        "html": "<p>50 € für Zoë 😀</p>",
+        "id": "0MAILID000003",
+        "subject": "Rechnung für März_2027? 😀",
+        "to": [
+          {
+            "address": "jose@example.com",
+            "name": "José Núñez"
+          },
+          {
+            "address": "zoe@example.com",
+            "name": "Zoë (Acme)"
+          }
+        ],
+        "type": "orders:billing:invoice:issued"
+      },
+      "envelope": "noreply@orders.example",
+      "message": "From: \"Orders, Ltd\" <noreply@orders.example>\r\nTo: =?utf-8?q?Jos=C3=A9_N=C3=BA=C3=B1ez?= <jose@example.com>, =?utf-8?b?Wm/DqyAoQWNtZSk=?= <zoe@example.com>\r\nSubject: =?utf-8?q?Rechnung_f=C3=BCr_M=C3=A4rz=5F2027=3F_=F0=9F=98=80?=\r\nMIME-Version: 1.0\r\nContent-Type: text/html; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n<p>50 =E2=82=AC f=C3=BCr Zo=C3=AB =F0=9F=98=80</p>"
+    },
+    {
+      "name": "long lines, long words, trailing blanks and tabs",
+      "from": "<noreply@orders.example>",
+      "payload": {
+        "id": "0MAILID000004",
+        "subject": "Größe über alles, Größe über alles, Größe über alles, Größe über alles, Größe über alles, Größe über alles, Größe über alles, Größe über alles, Größe über alles, ",
+        "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\nzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz=\nends in a tab\t\nends in a blank \r\n\r\n\rbare\rreturns\nGröße über alles, Größe über alles, Größe über alles, Größe über alles, Größe über alles, Größe über alles, Größe über alles, Größe über alles, Größe über alles, ",
+        "to": [
+          {
+            "address": "o'brien.x+tag@example.com",
+            "name": "Größe über alles, Größe über alles, Größe über alles, Größe über alles, Größ"
+          }
+        ],
+        "type": "orders:billing:invoice:issued"
+      },
+      "envelope": "noreply@orders.example",
+      "message": "From: <noreply@orders.example>\r\nTo: =?utf-8?b?R3LDtsOfZSDDvGJlciBhbGxlcywgR3LDtsOfZSDDvGJlciBhbGxlcywgR3I=?= =?utf-8?b?w7bDn2Ugw7xiZXIgYWxsZXMsIEdyw7bDn2Ugw7xiZXIgYWxsZXMsIEdyw7Y=?= =?utf-8?b?w58=?= <o'brien.x+tag@example.com>\r\nSubject: =?utf-8?q?Gr=C3=B6=C3=9Fe_=C3=BCber_alles,_Gr=C3=B6=C3=9Fe_=C3=BCber_alle?= =?utf-8?q?s,_Gr=C3=B6=C3=9Fe_=C3=BCber_alles,_Gr=C3=B6=C3=9Fe_=C3=BCber_a?= =?utf-8?q?lles,_Gr=C3=B6=C3=9Fe_=C3=BCber_alles,_Gr=C3=B6=C3=9Fe_=C3=BCbe?= =?utf-8?q?r_alles,_Gr=C3=B6=C3=9Fe_=C3=BCber_alles,_Gr=C3=B6=C3=9Fe_?= =?utf-8?q?=C3=BCber_alles,_Gr=C3=B6=C3=9Fe_=C3=BCber_alles,_?=\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\r\nyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy=\r\ny\r\nzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz=\r\n=3D\r\nends in a tab=09\r\nends in a blank=20\r\n\r\n\r\nbare\r\nreturns\r\nGr=C3=B6=C3=9Fe =C3=BCber alles, Gr=C3=B6=C3=9Fe =C3=BCber alles, Gr=C3=B6=\r\n=C3=9Fe =C3=BCber alles, Gr=C3=B6=C3=9Fe =C3=BCber alles, Gr=C3=B6=C3=9Fe =\r\n=C3=BCber alles, Gr=C3=B6=C3=9Fe =C3=BCber alles, Gr=C3=B6=C3=9Fe =C3=BCber=\r\n alles, Gr=C3=B6=C3=9Fe =C3=BCber alles, Gr=C3=B6=C3=9Fe =C3=BCber alles,=\r\n=20"
+    },
+    {
+      "name": "an unusual local part is quoted in the header",
+      "from": "noreply@orders.example",
+      "payload": {
+        "id": "0MAILID000005",
+        "subject": "Tab\tand ",
+        "text": "x",
+        "to": [
+          {
+            "address": ".dots..here@example.com"
+          }
+        ],
+        "type": "orders:billing:invoice:issued"
+      },
+      "envelope": "noreply@orders.example",
+      "message": "From: noreply@orders.example\r\nTo: <\".dots..here\"@example.com>\r\nSubject: =?utf-8?q?Tab=09and_=7F?=\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\nx"
+    }
+  ],
+  "invalidFrom": [
+    "",
+    "orders.example",
+    "Orders noreply@orders.example",
+    "Orders <noreply>",
+    "a@b.example, c@d.example",
+    "Orders <noreply@orders.example"
+  ]
+}

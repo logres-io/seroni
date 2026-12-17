@@ -22,3 +22,5 @@ the package passing them is a cross-check and not a tautology. The Go runner is
 `go/protect/vectors_test.go` and the Java runner
 `framework-protect/src/test/java/io/flowcatalyst/framework/protect/ProtectVectorsTest.java`; each runs
 every case through the built module.
+
+The two "leading byte order mark" cases were added on 2026-12-17 with the TypeScript package and checked by `go/protect`.

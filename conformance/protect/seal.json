@@ -289,6 +289,17 @@
       "expect": {
         "outcome": "malformed"
       }
+    },
+    {
+      "name": "a leading byte order mark is kept",
+      "ring": "k1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "client": "acme",
+      "field": "customer.identity-number",
+      "sealed": "fwp1.k1.sLGys7S1tre4ubq7g3_aF5GaM-s5QgZqvYw9cu4ed_42xRc",
+      "expect": {
+        "outcome": "opened",
+        "plaintext": "\ufeff8001"
+      }
     }
   ],
   "seal": [
@@ -363,6 +374,15 @@
       "nonce": "a0a1a2a3a4a5a6a7a8a9aaab",
       "plaintext": "62001234567",
       "sealed": "fwp1.k1.oKGio6SlpqeoqaqrtlOLqdDA7AOjdwSrL1QOdUHd-RItPJvAYfd4"
+    },
+    {
+      "name": "a leading byte order mark is kept",
+      "ring": "k1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "client": "acme",
+      "field": "customer.identity-number",
+      "nonce": "b0b1b2b3b4b5b6b7b8b9babb",
+      "plaintext": "\ufeff8001",
+      "sealed": "fwp1.k1.sLGys7S1tre4ubq7g3_aF5GaM-s5QgZqvYw9cu4ed_42xRc"
     }
   ]
 }

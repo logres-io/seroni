@@ -12,6 +12,7 @@ import (
 	"seroni.logres.io/go/examples/orders-demo/orders"
 	"seroni.logres.io/go/fw"
 	"seroni.logres.io/go/fwtest"
+	"seroni.logres.io/go/httpfw/idempotency"
 	"seroni.logres.io/go/internal/conformance"
 	"seroni.logres.io/go/locks/dblock"
 	"seroni.logres.io/go/usecase"
@@ -31,10 +32,11 @@ type historyRow struct {
 // migrationSets maps each migration vector to the Go set it describes.
 func migrationSets() map[string]fw.MigrationSet {
 	return map[string]fw.MigrationSet{
-		"migrations/locks-database.json":  {Module: dblock.ModuleID, Files: dblock.Migrations()},
-		"migrations/outbox.json":          {Module: usecase.OutboxModuleID, Files: usecase.OutboxMigrations()},
-		"migrations/orders.json":          {Module: orders.ModuleID, Files: orders.Migrations()},
-		"migrations/client-settings.json": {Module: clientsettings.ModuleID, Files: clientsettings.Migrations()},
+		"migrations/locks-database.json":   {Module: dblock.ModuleID, Files: dblock.Migrations()},
+		"migrations/outbox.json":           {Module: usecase.OutboxModuleID, Files: usecase.OutboxMigrations()},
+		"migrations/orders.json":           {Module: orders.ModuleID, Files: orders.Migrations()},
+		"migrations/client-settings.json":  {Module: clientsettings.ModuleID, Files: clientsettings.Migrations()},
+		"migrations/http-idempotency.json": {Module: idempotency.ModuleID, Files: idempotency.Migrations()},
 	}
 }
 
