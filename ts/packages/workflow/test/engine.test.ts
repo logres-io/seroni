@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { after, before, describe, it } from "node:test";
+import { after, afterEach, before, describe, it } from "node:test";
 import { err, ok, type Context } from "@seroni/core";
 import { acquireTestPostgres } from "@seroni/testing";
 import { andStep, businessRuleError, emit } from "@seroni/usecase";
@@ -13,8 +13,11 @@ const rigs: Rig[] = [];
 before(async () => {
   pg = await acquireTestPostgres();
 });
-after(async () => {
-  for (const r of rigs) await r.close();
+// Each rig holds its own pool: closing them only at the end runs the server out of connections.
+afterEach(async () => {
+  for (const r of rigs.splice(0).reverse()) await r.close();
+});
+after(() => {
   pg.release();
 });
 

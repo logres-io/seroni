@@ -66,6 +66,9 @@ function buildEventPayloadText(ctx: Context, event: DomainEvent): string {
   if (ctx.principal !== undefined) {
     contextData.push({ key: "principalId", value: ctx.principal.id });
   }
+  if (ctx.actor !== undefined) {
+    contextData.push({ key: "operatorId", value: ctx.actor.id }, { key: "operatorType", value: ctx.actor.type });
+  }
   if (ctx.execution !== undefined) {
     contextData.push({ key: "executionId", value: ctx.execution });
   }
@@ -123,8 +126,10 @@ function buildAuditPayloadText(ctx: Context, audit: AuditRow, now: PreciseInstan
     entityId: audit.entityId,
     operation: audit.operation,
   };
-  if (audit.data !== undefined && Object.keys(audit.data).length > 0) {
-    obj["operationData"] = serializeJson(audit.data, false);
+  // the platform's audit row has no operator field: it rides in the operation data
+  const operator = ctx.actor !== undefined ? { operatorId: ctx.actor.id, operatorType: ctx.actor.type } : undefined;
+  if (audit.data !== undefined || operator !== undefined) {
+    obj["operationData"] = serializeJson({ ...audit.data, ...operator }, false);
   }
   if (ctx.principal !== undefined) {
     obj["principalId"] = ctx.principal.id;

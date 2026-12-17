@@ -2,7 +2,7 @@ import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import { ClientId, PLATFORM_CLIENT_ID, type Logger } from "@seroni/core";
+import { ClientId, PLATFORM_CLIENT_ID, permissionMatches as corePermissionMatches, type Logger } from "@seroni/core";
 import { ServiceClient, noCircuitBreaker, noRetry } from "@seroni/httpclient";
 import { FakeClock } from "@seroni/testing";
 import {
@@ -10,6 +10,8 @@ import {
   PlatformConfigAdmin,
   PlatformConfigClient,
   PlatformSecretStore,
+  hasPermission,
+  permissionMatches,
   platformConfigPermissions,
   sanitizeOnBehalfOf,
 } from "../src/index.ts";
@@ -249,6 +251,14 @@ describe("@seroni/logres — PlatformConfigClient & PlatformConfigAdmin", () => 
     const revDenied = await admin.reveal(manageOnly, { section: "secrets", property: "k1", clientId: "acme" });
     assert.equal(revDenied.ok, false);
     if (!revDenied.ok) assert.equal(revDenied.error.httpStatus, 403);
+    // a pattern grants only a permission of as many segments (core and admin contracts)
+    for (const held of ["*", "orders:*", "orders:admin:*", "orders:admin:*:*:*"]) {
+      const wide = await admin.list({ principalId: "prn_u1", client: "acme", permissions: [held] });
+      assert.equal(!wide.ok && wide.error.httpStatus, 403, held);
+    }
+    assert.equal(hasPermission(["orders:admin:*:view"], perms.view), true);
+    assert.equal(hasPermission(["orders:admin:*:view"], perms.manage), false);
+    assert.equal(permissionMatches, corePermissionMatches);
     assert.equal(requests.length, 0);
 
     // 2. INVALID_NAME, SECRET_VALUE_MASKED, SECRET_VALUE_REQUIRED before any platform call

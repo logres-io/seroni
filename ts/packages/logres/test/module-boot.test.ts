@@ -28,6 +28,10 @@ import {
   type Receivers,
 } from "@seroni/logres";
 import { FakeClock, acquireTestPostgres, createIsolatedDatabase, type IsolatedDatabase } from "@seroni/testing";
+import { defineBoolFlag } from "@seroni/flags";
+import type { Runs } from "@seroni/longrun";
+import { platformFlags } from "@seroni/logres/flags";
+import { serveLongRuns } from "@seroni/logres/longrun";
 import { OUTBOX_MIGRATION_SET } from "@seroni/usecase";
 
 const NOW = "2026-12-17T10:00:00Z";
@@ -36,10 +40,11 @@ const SHARED = "shared-hunter1";
 const EVENT = "orders:billing:invoice:created";
 const JOB = "nightly-close";
 
-const serviceToken = ((): string => {
+const tokenOf = (claims: Record<string, unknown>): string => {
   const part = (v: unknown): string => Buffer.from(JSON.stringify(v)).toString("base64url");
-  return `${part({ alg: "none" })}.${part({ type: "SERVICE", sub: "prn_orders" })}.x`;
-})();
+  return `${part({ alg: "none" })}.${part(claims)}.x`;
+};
+const serviceToken = tokenOf({ type: "SERVICE", sub: "prn_orders" });
 
 interface Call {
   readonly path: string;
@@ -48,6 +53,8 @@ interface Call {
 
 class FakePlatform implements HttpTransport {
   readonly calls: Call[] = [];
+  /** What `/oauth/token` gives. */
+  token = serviceToken;
   /** Status per last path segments, e.g. `push/sync`; 200 otherwise. */
   readonly statuses = new Map<string, number>();
 
@@ -56,7 +63,7 @@ class FakePlatform implements HttpTransport {
     const body = typeof req.body === "string" ? req.body : req.body instanceof Uint8Array ? new TextDecoder().decode(req.body) : "";
     if (path !== "/oauth/token") this.calls.push({ path, body });
     const status = [...this.statuses].find(([k]) => path.endsWith(k))?.[1] ?? 200;
-    const answer = path === "/oauth/token" ? { access_token: serviceToken, expires_in: 3600, token_type: "Bearer" } : {};
+    const answer = path === "/oauth/token" ? { access_token: this.token, expires_in: 3600, token_type: "Bearer" } : {};
     return ok<TransportResponse>({
       status,
       headers: new Map<string, readonly string[]>([["content-type", ["application/json"]]]),
@@ -549,5 +556,136 @@ describe("the outbox check and the purge of fw_dispatch_once", () => {
       assert.equal((await b.health()).checks["background:flowcatalyst-once-purge"]?.status, "UP");
       await b.stop();
     });
+  });
+});
+
+describe("the platform's credentials", () => {
+  const withToken = (token: string): FakePlatform => Object.assign(new FakePlatform(), { token });
+  const logged = (b: Booted): readonly string[] =>
+    b.log.records.filter((r) => /platform not usable|credentials accepted|receiver handlers/.test(r.msg)).map((r) => `${r.level} ${r.msg}`);
+  const check = async (b: Booted): Promise<readonly unknown[]> => {
+    const c = (await b.health()).checks["flowcatalyst"];
+    return [c?.status, c?.informational];
+  };
+
+  it("good ones are logged with the principal handlers run as; without handlers there is none to name", async () => {
+    const b = await boot({ register: onDispatch });
+    assert.deepEqual(await check(b), ["UP", true]);
+    await b.stop();
+    assert.deepEqual(logged(b), [
+      "info flowcatalyst: platform reachable, credentials accepted",
+      "info flowcatalyst: receiver handlers run as the application's service principal",
+    ]);
+    assert.ok(b.log.records.some((r) => r.fields["principal"] === "prn_orders"));
+    const none = await boot();
+    await none.stop();
+    assert.equal(logged(none).length, 1);
+  });
+
+  it("a token that names no service principal: the check is down while there are handlers, and says why", async () => {
+    const user = tokenOf({ type: "USER", sub: "prn_ann" });
+    const b = await boot({ register: onDispatch, platform: withToken(user) });
+    assert.deepEqual(await check(b), ["DOWN", true]);
+    assert.equal(await b.dispatch(SHARED), 503);
+    await b.stop();
+    assert.match(logged(b)[1] ?? "", /^warn flowcatalyst: cannot run receiver handlers yet/);
+    assert.equal(JSON.stringify(b.log.records).includes(user), false);
+    const none = await boot({ platform: withToken(user) });
+    assert.deepEqual(await check(none), ["UP", true], "nothing here runs as it");
+    await none.stop();
+  });
+
+  it("refused ones never stop the start-up: a warning and the health check", async () => {
+    const platform = new FakePlatform();
+    platform.statuses.set("/oauth/token", 401);
+    const b = await boot({ register: onDispatch, platform });
+    assert.deepEqual(await check(b), ["DOWN", true]);
+    await b.stop();
+    assert.match(logged(b)[0] ?? "", /^warn flowcatalyst: platform not usable at start-up/);
+    assert.equal(JSON.stringify(b.log.records).includes("hunter"), false);
+  });
+});
+
+describe("connecting a module", () => {
+  /** What `serveLongRuns` uses of the built runs. */
+  function runs(local = false) {
+    const targets: string[] = [];
+    const fake = {
+      module: "longrun",
+      endpoint: "long-runs",
+      jobPattern: (app: string) => `${app}:long-run:*`,
+      deliversLocally: () => local,
+      deliverTo: (app: string, target: string) => (targets.push(`${app} ${target}`), ok(undefined)),
+      consume: async () => ok({ kind: "defer", delayMs: 5_000 }),
+    };
+    return { targets, runs: fake as unknown as Runs };
+  }
+  const BASE = { FLOWCATALYST_SUBSCRIPTION_TARGET_BASE_URL: "https://orders.example.test" };
+
+  it("long runs: their jobs' target, the deliveries, and the end event in the sync", async () => {
+    const b = await boot({ env: BASE, build: { definitions: ROLES } });
+    const r = runs();
+    const served = serveLongRuns(b.built, r.runs);
+    assert.ok(served.ok, JSON.stringify(served));
+    assert.deepEqual(r.targets, ["orders https://orders.example.test/fc/dispatch/long-runs"]);
+    const body = "{}";
+    const res = await b.post("/fc/dispatch/long-runs", body, {
+      "X-Logres-Signature": computeSignatureHex(SHARED, TS, body),
+      "X-Logres-Timestamp": TS,
+      "X-Dispatch-Job-Id": "dj_1",
+      "X-Event-Type": "orders:long-run:run:step",
+    });
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), { ack: false, delaySeconds: 5 });
+    assert.equal(await b.built.sync(), 0);
+    const sent = b.platform.calls.find((c) => c.path.endsWith("/event-types/sync"));
+    assert.match(sent?.body ?? "", /"orders:long-run:run:ended"/);
+    const again = serveLongRuns(b.built, runs().runs);
+    assert.ok(!again.ok);
+    await b.stop();
+  });
+
+  it("is refused with all missing settings at once, and for a module that delivers its own jobs", async () => {
+    const b = await boot({ env: { FLOWCATALYST_RECEIVERS_ENABLED: "false" } });
+    const res = serveLongRuns(b.built, runs().runs);
+    assert.ok(!res.ok);
+    assert.deepEqual(res.error.problems.map((p) => p.key), [
+      "flowcatalyst.subscription-target-base-url",
+      "flowcatalyst.receivers.enabled",
+    ]);
+    const local = serveLongRuns(b.built, runs(true).runs);
+    assert.ok(!local.ok);
+    assert.match(local.error.problems[0]?.message ?? "", /localDelivery/);
+    await b.stop();
+  });
+
+  it("with the platform disabled nothing is registered, and the log says who delivers", async () => {
+    const off = { FLOWCATALYST_ENABLED: "false" };
+    for (const [local, want] of [[true, "info"], [false, "warn"]] as const) {
+      const b = await boot({ env: off });
+      const r = runs(local);
+      assert.ok(serveLongRuns(b.built, r.runs).ok);
+      assert.deepEqual(r.targets, []);
+      assert.equal(b.log.records.find((l) => /dispatch jobs of long-running operations/.test(l.msg))?.level, want);
+      await b.stop();
+    }
+  });
+
+  it("platformFlags is the flags module's platform driver over the module's client; a disabled module refuses it", async () => {
+    const b = await boot();
+    const driver = platformFlags(b.built);
+    assert.ok(driver.ok);
+    assert.equal(driver.value.name, "platform");
+    const flag = defineBoolFlag("checkout.v2", false);
+    assert.ok(flag.ok);
+    const synced = await driver.value.manager?.syncDefinitions([flag.value.definition]);
+    assert.equal(synced?.ok, true, JSON.stringify(synced));
+    assert.deepEqual(b.platform.syncs(), ["/api/applications/orders/flags/sync"]);
+    await b.stop();
+    const disabled = await boot({ env: { FLOWCATALYST_ENABLED: "false" } });
+    const refusal = platformFlags(disabled.built);
+    assert.ok(!refusal.ok);
+    assert.equal(refusal.error.problems[0]?.key, "flowcatalyst.enabled");
+    await disabled.stop();
   });
 });

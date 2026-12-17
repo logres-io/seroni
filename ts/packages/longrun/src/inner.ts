@@ -31,7 +31,13 @@ export interface RunPush {
 export interface RunPushes {
   /** The push module's application code: the first segment of every topic. */
   readonly application: string;
-  publish(tx: Tx, ctx: Context, push: RunPush): Promise<Result<void, DbError | { readonly message: string }>>;
+  publish(
+    tx: Tx,
+    ctx: Context,
+    push: RunPush,
+    /** Takes what must happen only once `tx` has committed. */
+    onCommit: (fn: () => void) => void,
+  ): Promise<Result<void, DbError | { readonly message: string }>>;
 }
 
 /**

@@ -9,6 +9,7 @@ import {
   SYNC_CATEGORIES,
   canonicalResourceUri,
   formatSyncReport,
+  validateDefinitionsCatalog,
   type DefinitionsCatalog,
 } from "../src/index.ts";
 
@@ -419,6 +420,44 @@ describe("@seroni/logres — full 13-category definition sync & client-managed r
       assert.equal(resCat.status, "FAILED");
       assert.equal(resCat.error?.includes("RESOURCE_TAKEN"), true);
       assert.equal(resCat.error?.includes("another application holds it"), true);
+    }
+  });
+});
+
+describe("definitions the platform would refuse", () => {
+  // go/logres/definitions.go: refused at start-up, all of them at once
+  it("names every missing and impossible field", () => {
+    const res = validateDefinitionsCatalog({
+      application: "orders",
+      scheduledJobs: [
+        { code: "nightly" } as never,
+        { code: "weekly", name: " ", cron: "0 0 2 * * 1", timeoutSeconds: -1, deliveryMaxAttempts: 1.5 },
+      ],
+      dispatchPools: [{ code: "fast", name: "Fast", rateLimit: -1, concurrency: -1 }],
+      subscriptions: [
+        { code: "s", name: "S", eventTypes: ["orders:a:b:c"], target: "https://x.example.test/", maxRetries: -1, timeoutSeconds: -1, mode: "LATER" as never },
+      ],
+      flags: [
+        { key: "a", valueType: "BOOL", defaultValue: false, lifecycle: "SOON" as never, governance: "ANYONE" as never },
+      ],
+    });
+    assert.ok(!res.ok);
+    const found = res.error.join("\n");
+    for (const want of [
+      "scheduledJob 'nightly': name is blank",
+      "scheduledJob 'nightly': a scheduled job needs at least one cron expression",
+      "scheduledJob 'weekly': name is blank",
+      "scheduledJob 'weekly': timeoutSeconds must be positive",
+      "scheduledJob 'weekly': deliveryMaxAttempts must be positive",
+      "dispatch pool 'fast': rateLimit must be positive",
+      "dispatch pool 'fast': concurrency must be positive",
+      "subscription 's': maxRetries must be positive",
+      "subscription 's': timeoutSeconds must be positive",
+      "subscription 's': mode must be IMMEDIATE or BLOCK_ON_ERROR",
+      "flag 'a': invalid lifecycle 'SOON'",
+      "flag 'a': invalid governance 'ANYONE'",
+    ]) {
+      assert.ok(found.includes(want), `${want}\nin\n${found}`);
     }
   });
 });

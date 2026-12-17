@@ -54,7 +54,7 @@ describe("OutboxModule", () => {
       const health = await c.configured.boot.health.check();
       const names = Object.keys(health.checks);
       assert.equal(names.some((x) => x.includes("outbox-worker")), true, names.join(","));
-      assert.equal(names.some((x) => x.includes("outbox-worker-prune")), false, "retention 0 registers no prune loop");
+      assert.equal(names.some((x) => x.includes("outbox-prune")), false, "retention 0 registers no prune loop");
     } finally {
       await iso.drop();
     }
@@ -67,7 +67,7 @@ describe("OutboxModule", () => {
       if (!c.ok) return assert.fail(c.text);
       const res = c.mod.buildWorker(c.configured.boot, iso.db, {
         batchSize: 0,
-        concurrency: 1.5,
+        concurrency: 65,
         leaseMs: -1,
         retentionMs: -5,
         baseBackoffMs: 10_000,
@@ -78,7 +78,7 @@ describe("OutboxModule", () => {
         const t = formatStartupError(res.error);
         assert.match(t, /batchSize must be a whole number/);
         assert.match(t, /concurrency must be a whole number/);
-        assert.match(t, /leaseMs must be positive/);
+        assert.match(t, /leaseMs must be at least 10000/);
         assert.match(t, /retentionMs must be 0/);
         assert.match(t, /maxBackoffMs is shorter than baseBackoffMs/);
         assert.equal(res.error.problems.length, 5);

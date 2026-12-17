@@ -113,7 +113,7 @@ export function startRun<I, D, O>(
     return err(
       internalUseCaseError(
         "WORKFLOW_NO_DELIVERY",
-        "nothing delivers the workflows' dispatch jobs: call serveWorkflows in the build function, or build with localDelivery when APP_ENV is local or test",
+        "nothing delivers the workflows' dispatch jobs: call serveWorkflows (platform) or OutboxWorker.serve (standalone) in the build function, or build with localDelivery when APP_ENV is local or test",
       ),
     );
   }

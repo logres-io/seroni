@@ -20,7 +20,7 @@ export type OutboxWorkerTuning = Omit<OutboxWorkerOptions, "clock" | "metrics" |
 export interface OutboxDeclared {
   /**
    * Builds the standalone outbox worker on `db` and registers its loops (`outbox-worker`,
-   * `outbox-worker-recovery`, and `outbox-worker-prune` unless retention is 0) on the application's
+   * `outbox-recovery`, and `outbox-prune` unless retention is 0) on the application's
    * background; register the handlers on the result. Never run it beside the platform's own
    * outbox processor on the same table.
    */
@@ -35,24 +35,17 @@ export const OutboxModule: Module<OutboxDeclared> = {
     return {
       buildWorker(boot, db, tuning) {
         const problems: string[] = [];
-        const positive = (name: string, v: number | undefined): void => {
-          if (v !== undefined && !(Number.isFinite(v) && v > 0)) problems.push(`outbox worker: ${name} must be positive`);
+        const range = (name: string, v: number | undefined, lo: number, hi: number, what: string): void => {
+          if (v !== undefined && !(Number.isInteger(v) && v >= lo && v <= hi)) problems.push(`outbox worker: ${name} must be ${what}`);
         };
-        const whole = (name: string, v: number | undefined): void => {
-          if (v !== undefined && !(Number.isInteger(v) && v >= 1)) {
-            problems.push(`outbox worker: ${name} must be a whole number of at least 1`);
-          }
-        };
-        positive("pollIntervalMs", tuning?.pollIntervalMs);
-        whole("batchSize", tuning?.batchSize);
-        whole("concurrency", tuning?.concurrency);
-        positive("leaseMs", tuning?.leaseMs);
-        positive("baseBackoffMs", tuning?.baseBackoffMs);
-        positive("maxBackoffMs", tuning?.maxBackoffMs);
-        whole("maxRetries", tuning?.maxRetries);
-        if (tuning?.retentionMs !== undefined && !(Number.isFinite(tuning.retentionMs) && tuning.retentionMs >= 0)) {
-          problems.push("outbox worker: retentionMs must be 0 (no pruning) or positive");
-        }
+        range("pollIntervalMs", tuning?.pollIntervalMs, 50, 60_000, "from 50 to 60000");
+        range("batchSize", tuning?.batchSize, 1, 256, "a whole number from 1 to 256");
+        range("concurrency", tuning?.concurrency, 1, 64, "a whole number from 1 to 64");
+        range("leaseMs", tuning?.leaseMs, 10_000, Infinity, "at least 10000");
+        range("baseBackoffMs", tuning?.baseBackoffMs, 1, Infinity, "positive");
+        range("maxBackoffMs", tuning?.maxBackoffMs, 1, Infinity, "positive");
+        range("maxRetries", tuning?.maxRetries, 1, Infinity, "a whole number of at least 1");
+        range("retentionMs", tuning?.retentionMs, 0, Infinity, "0 (no pruning) or positive");
         const base = tuning?.baseBackoffMs ?? 5_000;
         const max = tuning?.maxBackoffMs ?? 5 * 60_000;
         if (max < base) problems.push("outbox worker: maxBackoffMs is shorter than baseBackoffMs");
@@ -61,6 +54,7 @@ export const OutboxModule: Module<OutboxDeclared> = {
         }
         if (problems.length > 0) return err(startupError(problems));
         const worker = new OutboxWorker(db, {
+          application: boot.appName,
           ...tuning,
           clock: boot.clock,
           metrics: boot.metrics,

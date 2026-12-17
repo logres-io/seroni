@@ -2,6 +2,7 @@ import {
   err,
   noopLogger,
   ok,
+  parseJsonNoDuplicateKeys,
   serviceError,
   systemClock,
   type Clock,
@@ -10,14 +11,18 @@ import {
 } from "@seroni/core";
 import { problem, route, json, type Route } from "@seroni/http";
 import {
+  PROTOCOL_VERSION,
+  parseDecisionRequest,
+  type DecisionError,
+  type DecisionRequest,
+  type ProcessRegistry,
+} from "@seroni/process";
+import {
   gateFailureToServiceError,
   verifyReceiverGate,
   type HeaderEntry,
   type ReceiverGateConfig,
-} from "@seroni/logres";
-import { PROTOCOL_VERSION, parseDecisionRequest, type DecisionError, type DecisionRequest } from "./decision.ts";
-import { parseJsonText } from "./json.ts";
-import type { ProcessRegistry } from "./registry.ts";
+} from "../signature.ts";
 
 export const DEFAULT_PREFIX = "/fc";
 
@@ -141,7 +146,7 @@ function readRequest(bytes: Uint8Array): Result<DecisionRequest, string> {
   } catch {
     return err("the request body is not UTF-8");
   }
-  const parsed = parseJsonText(text);
+  const parsed = parseJsonNoDuplicateKeys(text);
   if (!parsed.ok) return err("the request is not valid JSON");
   const req = parseDecisionRequest(parsed.value);
   if (!req.ok) return err(`invalid decision request: ${req.error.join("; ")}`);

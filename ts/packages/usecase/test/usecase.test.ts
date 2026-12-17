@@ -1071,18 +1071,18 @@ describe("@seroni/usecase auditCommand and auditNone", () => {
       expiresAt: "2026-12-16T00:00:00.000Z",
     });
 
-    // Returns undefined when every field is omitted or undefined
+    // A command that has audit data always writes operationData, also when it is empty (as Go does)
     const allOmitted = auditCommand<{ readonly a?: string; readonly b: string }>({
       a: "include",
       b: "omit",
     });
-    assert.equal(_extractAuditData(allOmitted, { b: "hidden" }), undefined);
+    assert.deepEqual(_extractAuditData(allOmitted, { b: "hidden" }), {});
 
     // Defensive runtime Secret guard even if bypassed via cast
     const sneaky = auditCommand<{ readonly x: string }>({ x: "include" });
-    assert.equal(
+    assert.deepEqual(
       _extractAuditData(sneaky, { x: Secret.of("do-not-log") as unknown as string }),
-      undefined,
+      {},
     );
 
     // auditNone() always returns undefined

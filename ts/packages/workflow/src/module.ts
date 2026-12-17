@@ -7,6 +7,8 @@ import {
   type Context,
   type CounterFamily,
   type Declarations,
+  type DispatchAnswer,
+  type DispatchConsumer,
   type LoopGate,
   type Module,
   type Result,
@@ -21,6 +23,7 @@ import type { HttpMiddleware, Route } from "@seroni/http";
 import { Events, OutboxWriter, internalUseCaseError, type UseCaseError } from "@seroni/usecase";
 import {
   DEFAULT_WEBHOOK_PREFIX,
+  ENDPOINT_NAME,
   LOCAL_LOOP_NAME,
   LOCAL_POLL_INTERVAL_MS,
   LOCAL_TARGET,
@@ -28,6 +31,7 @@ import {
   PARTITIONED_TABLES,
   REPAIR_FIRST_DELAY_MS,
   REPAIR_LOOP_NAME,
+  jobCodePattern,
 } from "./constants.ts";
 import type { EngineCore } from "./core.ts";
 import type { TokenRef, WorkflowBuilder, WorkflowKind } from "./definition.ts";
@@ -56,7 +60,7 @@ import {
   type RunView,
 } from "./read.ts";
 import { repairPass } from "./repair.ts";
-import type { Delivery } from "./jobs.ts";
+import { parseDelivery, type Delivery } from "./jobs.ts";
 import type { WorkflowPushes } from "./push.ts";
 import { mermaidOf } from "./definition.ts";
 import { buildWebhookRoutes, mintWebhookUrl, type SignedWebhookURL, type WebhookConfig } from "./webhook.ts";
@@ -274,7 +278,7 @@ async function buildWorkflows(
   if (local && !isLocal) {
     add(
       "localDelivery",
-      `local workflow delivery is allowed only when APP_ENV is local or test (it is '${env}'); in every other environment the platform delivers the jobs (serveWorkflows)`,
+      `local workflow delivery is allowed only when APP_ENV is local or test (it is '${env}'); in every other environment the platform delivers the jobs (serveWorkflows), or the standalone outbox worker (OutboxWorker.serve)`,
     );
   }
 
@@ -369,7 +373,9 @@ async function buildWorkflows(
  * The built durable-workflow engine: registers kinds, starts, resumes and cancels runs as plan
  * steps, runs the states (`deliver`), reads runs, and carries the operator interventions.
  */
-export class Workflows {
+export class Workflows implements DispatchConsumer {
+  readonly module = MODULE_ID;
+  readonly endpoint = ENDPOINT_NAME;
   readonly #core: EngineCore;
   readonly #driver: LocalDriver | undefined;
   readonly #webhook: WebhookConfig | undefined;
@@ -438,12 +444,33 @@ export class Workflows {
   }
 
   /**
-   * Runs what one dispatch job asks for. The receiving half (`serveWorkflows`) calls it. An error
+   * Runs what one dispatch job asks for. An error
    * means the delivery could not be recorded (the platform delivers the job again).
    */
   async deliver(ctx: Context, delivery: Delivery, signal?: AbortSignal): Promise<Result<Disposition, DeliverFailure>> {
     const res = await deliverRun(this.#core, ctx, delivery, signal);
     return res.ok ? ok(res.value.answer) : err(res.error);
+  }
+
+  jobPattern(application: string): string {
+    return jobCodePattern(application);
+  }
+
+  /**
+   * Handles the body of one dispatch job: `deliver` behind the checks of the payload. What delivers
+   * the jobs calls it (`OutboxWorker.serve`, `serveWorkflows` of the platform integration).
+   */
+  async consume(
+    ctx: Context,
+    payload: unknown,
+    signal?: AbortSignal,
+  ): Promise<Result<DispatchAnswer, { readonly message: string }>> {
+    const job = parseDelivery(payload);
+    if (!job.ok) return ok({ kind: "reject", reason: job.error });
+    const out = await this.deliver(ctx, job.value, signal);
+    if (!out.ok) return out;
+    const delayMs = out.value.retryInMs ?? 0;
+    return ok(delayMs > 0 ? { kind: "defer", delayMs } : { kind: "ack" });
   }
 
   /** Tells the engine where the platform delivers its jobs; refused when it delivers them itself. */

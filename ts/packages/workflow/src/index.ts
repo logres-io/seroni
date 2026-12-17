@@ -55,7 +55,6 @@ export type {
   TransitionView,
   WaitView,
 } from "./read.ts";
-export { serveWorkflows, workflowDefinitions, type WorkflowDefinitions } from "./receiver.ts";
 export { WorkflowTestPlatform, workflowtest, type TestJob } from "./testing.ts";
 export { SignedWebhookURL } from "./webhook.ts";
 export type { Delivery } from "./jobs.ts";

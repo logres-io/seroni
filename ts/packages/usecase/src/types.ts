@@ -39,18 +39,27 @@ export interface VersionCheck {
 
 export interface UseCaseError extends ServiceError {
   readonly kind: ErrorKind;
+  /**
+   * What went wrong underneath, for the log only (write-path contract section 5). Not enumerable, so
+   * it is never part of a copy, of JSON or of the HTTP envelope.
+   */
+  readonly cause?: unknown;
 }
 
+const ERROR_CODE_RE = /^[A-Z][A-Z0-9_]*$/;
+
+/** Throws on a code that is not UPPER_SNAKE, a mistake in the code that made it; no code is `UNSPECIFIED`. */
 export function useCaseError(
   kind: ErrorKind,
   code: string,
   message: string,
   details: Readonly<Record<string, string>> = {},
 ): UseCaseError {
+  if (code !== "" && !ERROR_CODE_RE.test(code)) throw new TypeError(`an error code must be UPPER_SNAKE: "${code}"`);
   return {
     kind,
     httpStatus: errorKindToHttpStatus(kind),
-    code,
+    code: code === "" ? "UNSPECIFIED" : code,
     message,
     details,
   };
@@ -92,8 +101,43 @@ export function businessRuleError(
   return useCaseError("BUSINESS_RULE", code, message, details);
 }
 
-export function internalUseCaseError(code: string, message: string): UseCaseError {
-  return useCaseError("INTERNAL", code, message);
+/**
+ * An `INTERNAL` error (500). Its message is fixed text naming the code; what went wrong is `cause`,
+ * which the runner logs and no caller sees.
+ */
+export function internalUseCaseError(code: string, cause?: unknown): UseCaseError {
+  const error = useCaseError("INTERNAL", code, `The operation could not be completed (${code}).`);
+  return cause === undefined ? error : _withCause(error, cause);
+}
+
+export function _withCause(error: UseCaseError, cause: unknown): UseCaseError {
+  return Object.defineProperty({ ...error }, "cause", { value: cause, enumerable: false });
+}
+
+/**
+ * `CONFLICT` / `STALE_AGGREGATE` for a version the caller read that is not the stored one
+ * (`current` 0: the record does not exist yet). The runner never retries it.
+ */
+export function staleAggregateError(expected: Version, current: Version): UseCaseError {
+  return conflictError(
+    "STALE_AGGREGATE",
+    current === 0
+      ? `The record does not exist yet (expected version ${expected}).`
+      : `The record changed since version ${expected} (current version is ${current}); reload and try again.`,
+    { expected: String(expected), current: String(current) },
+  );
+}
+
+/**
+ * Checks the version a command carries against the record found, for an edit made from a page read
+ * earlier (write-path contract section 2a). No `expected` is no check; a missing record is version 0.
+ */
+export function requireVersion(
+  expected: Version | undefined,
+  found: Loaded<unknown> | undefined,
+): Result<void, UseCaseError> {
+  const current = found?.version ?? 0;
+  return expected === undefined || expected === current ? ok(undefined) : err(staleAggregateError(expected, current));
 }
 
 // --- Persistence wrappers (Fresh / Loaded) ---
@@ -146,11 +190,19 @@ export function mapLoaded<A>(l: Loaded<A>, fn: (value: A) => A): Loaded<A> {
 }
 
 export interface Repository<A, I = unknown> {
+  /** The audit row's entity type. */
   readonly entityType?: string;
+  /** The audit row's entity id; without it, the aggregate's own `id`, and only without one the event's subject. */
+  entityId?(aggregate: A): string;
   find?(db: Db | Tx, client: ClientId, id: I): Promise<Result<Loaded<A> | undefined, DbError>>;
   insert(tx: Tx, client: ClientId, aggregate: A): Promise<Result<void, DbError>>;
   update(tx: Tx, client: ClientId, aggregate: A, check: VersionCheck): Promise<Result<number, DbError>>;
   delete(tx: Tx, client: ClientId, aggregate: A, check: VersionCheck): Promise<Result<number, DbError>>;
+}
+
+/** Stores rows that are only ever inserted; a row carries its own client. */
+export interface Appender<R> {
+  append(tx: Tx, row: R): Promise<Result<void, UseCaseError | DbError>>;
 }
 
 // --- Sealed command / result / grant tokens ---
@@ -163,8 +215,14 @@ export interface Authorized<C> {
   readonly [AUTHORIZED_SYM]: C;
 }
 
+/**
+ * A run that succeeded: a committed plan, or (`changed` false) a use case that answered `noChange`
+ * and wrote nothing. Read the event with {@link committed} or {@link committedEvent}.
+ */
 export interface Committed<E extends DomainEvent = DomainEvent> {
-  readonly [COMMITTED_SYM]: E;
+  readonly [COMMITTED_SYM]: E | undefined;
+  readonly changed: boolean;
+  readonly noChangeReason?: string;
 }
 
 export interface NoChange {
@@ -195,12 +253,26 @@ export const Grant = {
 export function requirePermission(
   ctx: Context,
   required: Permission,
-  code = "FORBIDDEN",
+  code = "PERMISSION_REQUIRED",
 ): Result<Grant, UseCaseError> {
   if (!hasPermission(ctx, required)) {
-    return err(authorizationError(code, `Missing required permission '${required}'.`));
+    return err(authorizationError(code, `The permission ${required} is required.`));
   }
   return ok(Object.freeze({ [GRANT_SYM]: "permission" as const }));
+}
+
+/**
+ * Grants only a service principal (a delivery, a scheduled job, the application's own service),
+ * whatever permissions anyone else holds.
+ */
+export function requireService(ctx: Context): Result<Grant, UseCaseError> {
+  return ctx.principal?.kind === "service"
+    ? ok(Grant.service())
+    : err(authorizationError("SERVICE_REQUIRED", "Only a service may do this."));
+}
+
+export function _isGrant(value: unknown): value is Grant {
+  return typeof value === "object" && value !== null && GRANT_SYM in value;
 }
 
 /** Internal seals used only by UseCaseRunner. */
@@ -217,7 +289,11 @@ export function _isAuthorized(value: unknown): value is Authorized<unknown> {
 }
 
 export function _sealCommitted<E extends DomainEvent>(event: E): Committed<E> {
-  return { [COMMITTED_SYM]: event };
+  return { [COMMITTED_SYM]: event, changed: true };
+}
+
+export function _sealUnchanged<E extends DomainEvent>(reason?: string): Committed<E> {
+  return { [COMMITTED_SYM]: undefined, changed: false, ...(reason !== undefined ? { noChangeReason: reason } : {}) };
 }
 
 export function validCommand<C>(v: Valid<C>): C {
@@ -228,7 +304,15 @@ export function command<C>(a: Authorized<C>): C {
   return a[AUTHORIZED_SYM];
 }
 
+/** The committed event. Throws when nothing changed: check `changed`, or use {@link committedEvent}. */
 export function committed<E extends DomainEvent>(c: Committed<E>): E {
+  const event = c[COMMITTED_SYM];
+  if (event === undefined) throw new Error("the use case changed nothing, so there is no committed event");
+  return event;
+}
+
+/** The committed event, or `undefined` when nothing changed. */
+export function committedEvent<E extends DomainEvent>(c: Committed<E>): E | undefined {
   return c[COMMITTED_SYM];
 }
 
@@ -280,23 +364,20 @@ export function auditCommand<C extends object>(policy: AuditPolicy<C>): AuditSpe
     [AUDIT_SPEC_SYM](cmd: C): JsonObject | undefined {
       const record = cmd as Record<string, unknown>;
       const out: Record<string, JsonValue> = {};
-      let hasAny = false;
       for (const [key, rule] of entries) {
         if (rule === "omit") continue;
         const raw = record[key];
         if (raw === undefined || raw instanceof Secret) continue;
         if (rule === "include") {
           out[key] = raw as JsonValue;
-          hasAny = true;
         } else {
           const mapped = rule(raw);
           if (mapped !== undefined && !(mapped instanceof Secret)) {
             out[key] = mapped;
-            hasAny = true;
           }
         }
       }
-      return hasAny ? out : undefined;
+      return out;
     },
   });
 }
@@ -457,8 +538,15 @@ export interface DispatchJob {
   readonly connectionCode?: string;
 }
 
-const JOB_CODE_RE = /^([a-z][a-z0-9-]*):(.+)$/;
+const JOB_CODE_RE = /^([a-z][a-z0-9-]*):[^ \t\n\v\f\r][^\n\r\u0085\u2028\u2029]*$/;
 const JOB_ID_RE = /^[0-9A-Za-z_-]{1,17}$/;
+/** Blank as the other languages read it; a no-break space is not blank. */
+const BLANK_RE = /^[\t-\r\x1c-\x20\u1680\u2000-\u2006\u2008-\u200a\u2028\u2029\u205f\u3000]*$/;
+const JOB_METADATA_MAX = 100;
+
+function badLength(v: string, max: number): boolean {
+  return v.length > max || BLANK_RE.test(v);
+}
 
 function toPreciseInstant(input: Instant | PreciseInstant | string): Result<PreciseInstant, string> {
   if (typeof input === "string") {
@@ -473,15 +561,34 @@ function toPreciseInstant(input: Instant | PreciseInstant | string): Result<Prec
   return ok(input);
 }
 
+/** Escapes as the other languages do: `\\u001F`, with upper-case hex digits. */
+function jsonString(s: string): string {
+  const text = JSON.stringify(s);
+  return text.includes("\\u")
+    ? text.replace(/\\(?:u([0-9a-f]{4})|.)/g, (all, hex: string | undefined) =>
+        hex === undefined ? all : `\\u${hex.toUpperCase()}`,
+      )
+    : text;
+}
+
+/** A fraction below 0.001 or from 10 million is written as Java's `Double.toString` does (`1.23456789E7`). */
+function jsonNumber(n: number): string {
+  if (!Number.isFinite(n)) throw new TypeError("NaN and infinities cannot be written as JSON");
+  const abs = Math.abs(n);
+  if (Number.isInteger(n) || (abs >= 1e-3 && abs < 1e7)) return JSON.stringify(n);
+  const [digits = "", exponent = ""] = n.toExponential().split("e");
+  return `${digits.includes(".") ? digits : `${digits}.0`}E${Number(exponent)}`;
+}
+
 /**
  * Deterministic compact JSON serializer matching Jackson / Go / Rust outbox conformance:
  * omits `undefined` values (and optionally omits `null` values in event data when requested).
  */
 export function serializeJson(value: unknown, omitNullObjectValues = false): string {
   if (value === null) return "null";
-  if (typeof value === "boolean" || typeof value === "number" || typeof value === "string") {
-    return JSON.stringify(value);
-  }
+  if (typeof value === "string") return jsonString(value);
+  if (typeof value === "number") return jsonNumber(value);
+  if (typeof value === "boolean") return value ? "true" : "false";
   if (Array.isArray(value)) {
     return `[${value.map((v) => serializeJson(v, omitNullObjectValues)).join(",")}]`;
   }
@@ -490,11 +597,16 @@ export function serializeJson(value: unknown, omitNullObjectValues = false): str
     for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
       if (v === undefined) continue;
       if (omitNullObjectValues && v === null) continue;
-      parts.push(`${JSON.stringify(k)}:${serializeJson(v, omitNullObjectValues)}`);
+      parts.push(`${jsonString(k)}:${serializeJson(v, omitNullObjectValues)}`);
     }
     return `{${parts.join(",")}}`;
   }
   return JSON.stringify(value);
+}
+
+function validTargetUrl(raw: string): boolean {
+  const authority = /^https?:\/\/([^/?#]+)/i.exec(raw)?.[1];
+  return authority !== undefined && !authority.includes("@") && URL.canParse(raw);
 }
 
 /**
@@ -510,71 +622,70 @@ export function createDispatchJob(input: DispatchJobInput): Result<DispatchJob, 
   }
   const appSegment = codeMatch[1]!;
 
-  // targetUrl: absolute http(s) URL with host and no user info
-  let parsedUrl: URL;
-  try {
-    parsedUrl = new URL(input.targetUrl);
-  } catch {
-    return err("dispatch job targetUrl must be an absolute http(s) URL with a host and no user info");
-  }
-  if (
-    (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") ||
-    parsedUrl.hostname.length === 0 ||
-    parsedUrl.username.length > 0 ||
-    parsedUrl.password.length > 0
-  ) {
+  if (!validTargetUrl(input.targetUrl)) {
     return err("dispatch job targetUrl must be an absolute http(s) URL with a host and no user info");
   }
 
-  if (input.id !== undefined && !JOB_ID_RE.test(input.id)) {
-    return err("id must match [0-9A-Za-z_-]{1,17}");
+  const source = input.source ?? appSegment;
+  for (const [name, v] of [
+    ["source", source],
+    ["subject", input.subject],
+    ["externalId", input.externalId],
+    ["messageGroup", input.messageGroup],
+    ["descriptor", input.descriptor],
+  ] as const) {
+    if (v !== undefined && badLength(v, 255)) return err(`${name} must be 1 to 255 characters`);
   }
 
-  if (input.sequence !== undefined && (!Number.isInteger(input.sequence) || input.sequence < 1)) {
-    return err("sequence must be at least 1 (the platform turns 0 into its default)");
+  let payload = "{}";
+  let contentType = input.contentType ?? "application/json";
+  if (input.payloadText !== undefined) {
+    payload = input.payloadText;
+    contentType = input.contentType ?? "text/plain";
+  } else if (input.jsonPayload !== undefined) {
+    try {
+      payload = serializeJson(input.jsonPayload, false);
+    } catch (e: unknown) {
+      return err(`dispatch job payload: ${e instanceof Error ? e.message : "not writable as JSON"}`);
+    }
+  }
+  if (badLength(contentType, 100)) return err("payloadContentType must be 1 to 100 characters");
+
+  for (const name of [
+    "id",
+    "eventId",
+    "platformClientId",
+    "subscriptionId",
+    "serviceAccountId",
+    "dispatchPoolId",
+    "connectionId",
+  ] as const) {
+    const v = input[name];
+    if (v !== undefined && !JOB_ID_RE.test(v)) return err(`${name} must match [0-9A-Za-z_-]{1,17}`);
   }
 
-  const source = input.source !== undefined ? input.source : appSegment;
-  if (source.trim().length === 0 || source.length > 255) {
-    return err("source must be 1 to 255 characters");
-  }
-
-  let metadata: { key: string; value: string }[] | undefined;
-  if (input.metadata !== undefined && input.metadata.length > 0) {
-    metadata = [];
-    for (const [k, v] of input.metadata) {
-      if (k.trim().length === 0) {
-        return err("metadata keys must not be blank");
-      }
-      metadata.push({ key: k, value: v });
+  for (const name of ["sequence", "timeoutSeconds", "maxRetries"] as const) {
+    const v = input[name];
+    if (v !== undefined && (!Number.isInteger(v) || v < 1)) {
+      return err(`${name} must be at least 1 (the platform turns 0 into its default)`);
     }
   }
 
-  let payload: string;
-  let contentType: string;
-  if (input.payloadText !== undefined) {
-    payload = input.payloadText;
-    contentType = input.contentType !== undefined ? input.contentType : "text/plain";
-  } else if (input.jsonPayload !== undefined) {
-    payload = serializeJson(input.jsonPayload, false);
-    contentType = input.contentType ?? "application/json";
-  } else {
-    payload = "{}";
-    contentType = input.contentType ?? "application/json";
+  const { kind = "TASK", mode, queue } = input;
+  if (kind !== "EVENT" && kind !== "TASK") {
+    return err(`dispatch job kind must be EVENT or TASK: ${String(kind)}`);
   }
-  if (contentType.trim().length === 0 || contentType.length > 100) {
-    return err("payloadContentType must be 1 to 100 characters");
+  if (mode !== undefined && mode !== "IMMEDIATE" && mode !== "NEXT_ON_ERROR" && mode !== "BLOCK_ON_ERROR") {
+    return err(`dispatch job mode must be IMMEDIATE, NEXT_ON_ERROR or BLOCK_ON_ERROR: ${String(mode)}`);
+  }
+  if (queue !== undefined && queue !== "DEFAULT" && queue !== "HIGH_PRIORITY") {
+    return err(`dispatch job queue must be DEFAULT or HIGH_PRIORITY: ${queue}`);
   }
 
   if (input.idempotencyKey !== undefined) {
-    const byteLen = Buffer.byteLength(input.idempotencyKey, "utf8");
-    if (input.idempotencyKey.trim().length === 0 || byteLen > 100) {
+    if (BLANK_RE.test(input.idempotencyKey) || Buffer.byteLength(input.idempotencyKey, "utf8") > 100) {
       return err("idempotencyKey must not be blank and at most 100 bytes (UTF-8)");
     }
-  }
-
-  if (input.connectionId !== undefined && !JOB_ID_RE.test(input.connectionId)) {
-    return err("connectionId must match [0-9A-Za-z_-]{1,17}");
   }
 
   for (const [idName, id, codeName, code] of [
@@ -583,9 +694,7 @@ export function createDispatchJob(input: DispatchJobInput): Result<DispatchJob, 
   ] as const) {
     if (code === undefined) continue;
     if (id !== undefined) return err(`${idName} and ${codeName} cannot both be set`);
-    if (code.trim().length === 0 || code.length > 100) {
-      return err(`${codeName} must be 1 to 100 characters`);
-    }
+    if (badLength(code, 100)) return err(`${codeName} must be 1 to 100 characters`);
   }
 
   let scheduledFor: PreciseInstant | undefined;
@@ -608,9 +717,14 @@ export function createDispatchJob(input: DispatchJobInput): Result<DispatchJob, 
     }
   }
 
+  // a key given again keeps its first position and takes the new value
+  const metadata = [...new Map(input.metadata ?? [])].map(([key, value]) => ({ key, value }));
+  if (metadata.length > JOB_METADATA_MAX) return err(`at most ${JOB_METADATA_MAX} metadata entries`);
+  if (metadata.some((m) => BLANK_RE.test(m.key))) return err("metadata keys must not be blank");
+
   return ok({
     ...(input.id !== undefined ? { id: input.id } : {}),
-    kind: input.kind ?? "TASK",
+    kind,
     code: input.code,
     source,
     ...(input.subject !== undefined ? { subject: input.subject } : {}),
@@ -629,7 +743,7 @@ export function createDispatchJob(input: DispatchJobInput): Result<DispatchJob, 
     ...(input.sequence !== undefined ? { sequence: input.sequence } : {}),
     ...(input.timeoutSeconds !== undefined ? { timeoutSeconds: input.timeoutSeconds } : {}),
     ...(input.maxRetries !== undefined ? { maxRetries: input.maxRetries } : {}),
-    ...(metadata !== undefined ? { metadata } : {}),
+    ...(metadata.length > 0 ? { metadata } : {}),
     ...(input.queue !== undefined ? { queue: input.queue } : {}),
     ...(input.descriptor !== undefined ? { descriptor: input.descriptor } : {}),
     ...(input.connectionId !== undefined ? { connectionId: input.connectionId } : {}),
@@ -655,10 +769,11 @@ export interface ModuleStep {
   /** The client the step was made for; another client than the run's is `CROSS_CLIENT_WRITE`. */
   readonly client: ClientId;
   /**
-   * When `write` runs: `persist` (default) in plan order with the aggregate writes, `push` after
-   * the events and the dispatch jobs. It also names the step code of an unexpected failure.
+   * The step code of an unexpected failure: `persist` (default, `PERSIST`); `outbox` (`OUTBOX`) for
+   * a step that writes an outbox row of its own type; `push` (`PUSH`). Every step runs in plan order
+   * with the aggregate writes, before the events and the dispatch jobs.
    */
-  readonly stage?: "persist" | "push";
+  readonly stage?: "persist" | "outbox" | "push";
   /**
    * Set by a module whose step inserts or changes a record of its own (a workflow run, a long run):
    * the run's audit row names it, unless an aggregate or another such step comes before it.
@@ -680,6 +795,7 @@ export interface ModuleStep {
 
 export type WriteStep =
   | { readonly kind: "module"; readonly step: ModuleStep }
+  | { readonly kind: "append"; readonly row: unknown; readonly appender: Appender<unknown> }
   | {
       readonly kind: "insert";
       readonly aggregate: Fresh<unknown>;
@@ -695,6 +811,24 @@ export type WriteStep =
       readonly aggregate: Loaded<unknown>;
       readonly repo: Repository<unknown, unknown>;
     };
+
+function ownId(aggregate: unknown): string | undefined {
+  const id = (aggregate as { readonly id?: unknown } | null | undefined)?.id;
+  return typeof id === "number" || (typeof id === "string" && id !== "") ? String(id) : undefined;
+}
+
+/** The audit subject an aggregate step gives. */
+function aggregateSubject<A>(
+  repo: Repository<A, unknown>,
+  aggregate: A,
+  event: DomainEvent | undefined,
+): { readonly auditEntityType?: string; readonly auditEntityId?: string } {
+  const id = repo.entityId?.(aggregate) ?? ownId(aggregate) ?? event?.meta.subjectId;
+  return {
+    ...(repo.entityType !== undefined ? { auditEntityType: repo.entityType } : {}),
+    ...(id !== undefined ? { auditEntityId: id } : {}),
+  };
+}
 
 export interface Plan<E extends DomainEvent = DomainEvent> {
   readonly [PLAN_SYM]: true;
@@ -729,8 +863,7 @@ export function save<A, E extends DomainEvent>(
     writes: [step],
     events: [event],
     dispatchJobs: [],
-    ...(repo.entityType !== undefined ? { auditEntityType: repo.entityType } : {}),
-    auditEntityId: event.meta.subjectId,
+    ...aggregateSubject(repo, wrapper.value, event),
   };
 }
 
@@ -751,8 +884,7 @@ export function remove<A, E extends DomainEvent>(
     writes: [step],
     events: [event],
     dispatchJobs: [],
-    ...(repo.entityType !== undefined ? { auditEntityType: repo.entityType } : {}),
-    auditEntityId: event.meta.subjectId,
+    ...aggregateSubject(repo, wrapper.value, event),
   };
 }
 
@@ -783,6 +915,7 @@ export function andSave<A, E extends DomainEvent>(
     ...plan,
     writes: [...plan.writes, step],
     events: event ? [...plan.events, event] : plan.events,
+    ...(hasAuditSubject(plan) ? {} : aggregateSubject(repo, wrapper.value, event)),
   };
 }
 
@@ -801,6 +934,19 @@ export function andRemove<A, E extends DomainEvent>(
     ...plan,
     writes: [...plan.writes, step],
     events: event ? [...plan.events, event] : plan.events,
+    ...(hasAuditSubject(plan) ? {} : aggregateSubject(repo, wrapper.value, event)),
+  };
+}
+
+/**
+ * Adds a row that is only ever inserted, written in plan order: never version-checked and never the
+ * audit subject. It belongs to an aggregate change, so a plan of appends with no aggregate step is
+ * refused (`INTERNAL` / `APPEND_ONLY_PLAN`).
+ */
+export function andAppend<R, E extends DomainEvent>(plan: Plan<E>, row: R, appender: Appender<R>): Plan<E> {
+  return {
+    ...plan,
+    writes: [...plan.writes, { kind: "append", row, appender: appender as Appender<unknown> }],
   };
 }
 
@@ -829,7 +975,9 @@ export function andStep<E extends DomainEvent>(plan: Plan<E>, step: ModuleStep):
 }
 
 function hasAuditSubject(plan: Plan<DomainEvent>): boolean {
-  return plan.writes.some((w) => w.kind !== "module" || w.step.auditEntity !== undefined);
+  return plan.writes.some((w) =>
+    w.kind === "module" ? w.step.auditEntity !== undefined : w.kind !== "append",
+  );
 }
 
 /**

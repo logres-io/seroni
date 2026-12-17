@@ -140,9 +140,9 @@ export interface ProcessDef {
 
 export interface ScheduledJobDef {
   readonly code: string;
-  readonly name?: string;
+  readonly name: string;
   readonly description?: string;
-  /** Single six-field cron expression (convenience form). */
+  /** The one six-field cron expression of a job with a single one; every job needs `cron` or `crons`. */
   readonly cron?: string;
   /** One or more six-field cron expressions (seconds first). */
   readonly crons?: readonly string[];
@@ -546,7 +546,7 @@ export function checkClientManagedRoleConflicts(
         let exactMatch = false;
         for (const held of src.held) {
           if (permissionMatches(held, perm)) {
-            if (held.toLowerCase() === perm.toLowerCase()) {
+            if (held === perm) {
               exactMatch = true;
               matchedBy = held;
               break;
@@ -605,6 +605,9 @@ const FLAG_ENUM_VAL_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 const PUSH_SEG_RE = /^[0-9A-Za-z_.-]+$/;
 const PUSH_PLACEHOLDER_RE = /^\{[a-z][A-Za-z0-9]*\}$/;
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+const FLAG_LIFECYCLES: ReadonlySet<string> = new Set(["RELEASE", "EXPERIMENT", "KILL_SWITCH", "PERMANENT"] satisfies FlagLifecycle[]);
+const FLAG_GOVERNANCES: ReadonlySet<string> = new Set(["OPERATORS_ONLY", "CLIENT_MANAGED"] satisfies FlagGovernance[]);
 
 const MAX_MAIL_REPEAT_WINDOW_SECONDS = 24 * 60 * 60;
 const MAX_FLAG_DESCRIPTION_CHARS = 500;
@@ -698,6 +701,11 @@ export function validateDefinitionsCatalog(
     } else if (requireOwnApp && parts[0] !== app) {
       problems.push(`${what} '${value}' must start with application '${app}'`);
     }
+  };
+
+  /** 0 and absent are the platform's default. */
+  const checkCount = (what: string, field: string, value: number | undefined): void => {
+    if (value !== undefined && (!Number.isInteger(value) || value < 0)) problems.push(`${what}: ${field} must be positive`);
   };
 
   // 1. Permissions (declared catalog entries)
@@ -801,6 +809,8 @@ export function validateDefinitionsCatalog(
     if (pool.name.trim().length === 0) {
       problems.push(`dispatch pool '${pool.code}': name is blank`);
     }
+    checkCount(`dispatch pool '${pool.code}'`, "rateLimit", pool.rateLimit);
+    checkCount(`dispatch pool '${pool.code}'`, "concurrency", pool.concurrency);
     if (checkUnique("dispatch pool", pool.code)) {
       dispatchPools.push(pool);
     }
@@ -830,6 +840,11 @@ export function validateDefinitionsCatalog(
     const poolCode = s.dispatchPoolCode ?? s.dispatchPool;
     if (poolCode && !CODE_RE.test(poolCode)) {
       problems.push(`subscription '${s.code}': dispatchPoolCode '${poolCode}' is invalid`);
+    }
+    checkCount(`subscription '${s.code}'`, "maxRetries", s.maxRetries);
+    checkCount(`subscription '${s.code}'`, "timeoutSeconds", s.timeoutSeconds);
+    if (s.mode !== undefined && s.mode !== "IMMEDIATE" && s.mode !== "BLOCK_ON_ERROR") {
+      problems.push(`subscription '${s.code}': mode must be IMMEDIATE or BLOCK_ON_ERROR`);
     }
     const target = s.target.trim();
     if (target.length === 0) {
@@ -876,7 +891,13 @@ export function validateDefinitionsCatalog(
     if (!CODE_RE.test(job.code)) {
       problems.push(`scheduledJob '${job.code}': code must match ^[a-z][a-z0-9_-]*$`);
     }
+    if (job.name === undefined || job.name.trim() === "") problems.push(`scheduledJob '${job.code}': name is blank`);
     const crons = job.crons ? [...job.crons] : job.cron ? [job.cron] : [];
+    if (crons.length === 0) {
+      problems.push(`scheduledJob '${job.code}': a scheduled job needs at least one cron expression`);
+    }
+    checkCount(`scheduledJob '${job.code}'`, "timeoutSeconds", job.timeoutSeconds);
+    checkCount(`scheduledJob '${job.code}'`, "deliveryMaxAttempts", job.deliveryMaxAttempts);
     for (const c of crons) {
       if (c.trim().split(/\s+/).length !== 6) {
         problems.push(
@@ -982,6 +1003,12 @@ export function validateDefinitionsCatalog(
     }
     if (f.reviewAfter && !ISO_DATE_RE.test(f.reviewAfter)) {
       problems.push(`flag '${f.key}': reviewAfter must be YYYY-MM-DD`);
+    }
+    if (f.lifecycle !== undefined && !FLAG_LIFECYCLES.has(f.lifecycle)) {
+      problems.push(`flag '${f.key}': invalid lifecycle '${f.lifecycle}'`);
+    }
+    if (f.governance !== undefined && !FLAG_GOVERNANCES.has(f.governance)) {
+      problems.push(`flag '${f.key}': invalid governance '${f.governance}'`);
     }
     if (f.valueType === "BOOL") {
       if (typeof f.defaultValue !== "boolean") {
@@ -1213,10 +1240,9 @@ export function buildSyncBody(catalog: ValidatedCatalog, category: SyncCategory)
     case "scheduledJobs":
       return {
         jobs: catalog.scheduledJobs.map((j) => {
-          const item: Record<string, unknown> = { code: j.code };
-          if (j.name && j.name.length > 0) item["name"] = j.name;
+          const item: Record<string, unknown> = { code: j.code, name: j.name };
           if (j.description && j.description.length > 0) item["description"] = j.description;
-          if (j.resolvedCrons.length > 0) item["crons"] = [...j.resolvedCrons];
+          item["crons"] = [...j.resolvedCrons];
           if (j.timezone && j.timezone.length > 0) item["timezone"] = j.timezone;
           if (j.payload !== undefined) item["payload"] = j.payload;
           if (j.concurrent === true) item["concurrent"] = true;

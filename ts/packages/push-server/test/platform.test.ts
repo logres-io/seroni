@@ -102,16 +102,16 @@ describe("platform driver", () => {
         const step = rig.pushes.pushOf(ctxOf("acme", null), made.value);
         const checked = step.check?.();
         assert.equal(checked?.ok, false, JSON.stringify(p));
-        assert.match(checked && !checked.ok ? checked.error.message : "", new RegExp(p.code));
+        assert.match(checked && !checked.ok ? String(checked.error.cause) : "", new RegExp(p.code));
       } else {
         assert.equal(made.error.reason, p.code, JSON.stringify(p));
       }
     }
     const ctx = ctxOf("acme", null);
     const bad = rig.pushes.pushOf(ctx, must(pushOf("fulfil:order:1", "order.updated", {})), { pushId: "not valid!" });
-    assert.match(String(bad.check?.().ok === false && (bad.check() as { error: { message: string } }).error.message), /PUSH_ID_INVALID/);
+    assert.match(String(bad.check?.().ok === false && (bad.check() as { error: { cause: string } }).error.cause), /PUSH_ID_INVALID/);
     const bad2 = rig.pushes.pushOf(ctx, must(pushOf("fulfil:order:1", "order.updated", {})), { clientCode: "" });
-    assert.match(String(bad2.check?.().ok === false && (bad2.check() as { error: { message: string } }).error.message), /CLIENT_INVALID/);
+    assert.match(String(bad2.check?.().ok === false && (bad2.check() as { error: { cause: string } }).error.cause), /CLIENT_INVALID/);
     assert.equal(InvalidPushReason.PUSH_ID_INVALID, "PUSH_ID_INVALID");
     await rig.stop();
   });
@@ -152,7 +152,7 @@ describe("platform driver", () => {
     const step = rig.pushes.pushOf(ctxOf("acme", null), must(pushOf("fulfil:order:1", "order.updated", {})), { pushId: "abc" });
     const r = step.check?.();
     assert.equal(r?.ok, false);
-    assert.match(r && !r.ok ? r.error.message : "", /OPTION_UNSUPPORTED/);
+    assert.match(r && !r.ok ? String(r.error.cause) : "", /OPTION_UNSUPPORTED/);
     assert.equal(encodeDataText("{}", 10).ok, true);
     await rig.stop();
   });

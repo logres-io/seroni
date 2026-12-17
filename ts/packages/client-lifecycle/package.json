@@ -1,0 +1,30 @@
+{
+  "name": "@seroni/client-lifecycle",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "@seroni/core": "workspace:*",
+    "@seroni/db": "workspace:*",
+    "@seroni/http": "workspace:*",
+    "@seroni/httpclient": "workspace:*",
+    "@seroni/locks": "workspace:*",
+    "@seroni/longrun": "workspace:*",
+    "@seroni/objectstore": "workspace:*",
+    "@seroni/protect": "workspace:*",
+    "@seroni/usecase": "workspace:*"
+  },
+  "devDependencies": {
+    "@seroni/logres": "workspace:*",
+    "@seroni/partitions": "workspace:*",
+    "@seroni/runtime": "workspace:*",
+    "@seroni/secrets": "workspace:*",
+    "@seroni/testing": "workspace:*"
+  }
+}

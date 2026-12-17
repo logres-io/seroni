@@ -3,8 +3,8 @@ import { after, afterEach, before, describe, it } from "node:test";
 import { PrincipalId } from "@seroni/core";
 import { compileApp, TestClient } from "@seroni/http";
 import { Receivers, computeSignatureHex } from "@seroni/logres";
+import { serveLongRuns } from "@seroni/logres/longrun";
 import { acquireTestPostgres } from "@seroni/testing";
-import { serveLongRuns } from "../src/index.ts";
 import {
   acmeAnn,
   acmeBob,

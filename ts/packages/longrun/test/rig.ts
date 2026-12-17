@@ -97,9 +97,17 @@ export interface LogLine {
 export class FakePushes implements RunPushes {
   readonly application = "orders";
   readonly pushes: RunPush[] = [];
+  /** What a driver without an outbox sends: only after the commit. */
+  readonly sent: RunPush[] = [];
   failNext = false;
 
-  async publish(_tx: Tx, _ctx: Context, push: RunPush): Promise<Result<void, { message: string }>> {
+  async publish(
+    _tx: Tx,
+    _ctx: Context,
+    push: RunPush,
+    onCommit: (fn: () => void) => void,
+  ): Promise<Result<void, { message: string }>> {
+    onCommit(() => this.sent.push(push));
     if (this.failNext) {
       this.failNext = false;
       return { ok: false, error: { message: "the push store is down" } };

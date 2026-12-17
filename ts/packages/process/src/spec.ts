@@ -1,4 +1,4 @@
-import { err, ok, startupError, type Result, type StartupError } from "@seroni/core";
+import { err, ok, parseJsonNoDuplicateKeys, startupError, type Result, type StartupError } from "@seroni/core";
 import {
   Decision,
   decisionError,
@@ -10,7 +10,6 @@ import {
   type TerminalOutcome,
   type WhenMissing,
 } from "./decision.ts";
-import { parseJsonText } from "./json.ts";
 import {
   canonicalJson,
   compareCodePoints,
@@ -317,7 +316,7 @@ export class ProcessSpec<S> implements ProcessDefinition {
 
   /** Reads a JSON request body, answers it and returns the response body. */
   async handleDecisionJson(body: string): Promise<Result<string, DecisionError>> {
-    const parsedJson = parseJsonText(body);
+    const parsedJson = parseJsonNoDuplicateKeys(body);
     if (!parsedJson.ok) return err(decisionError("MALFORMED_REQUEST", "the request is not valid JSON"));
     const req = parseDecisionRequest(parsedJson.value);
     if (!req.ok) {

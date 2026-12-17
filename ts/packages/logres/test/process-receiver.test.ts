@@ -4,16 +4,11 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { memoryLogger, type Logger } from "@seroni/core";
 import { compileApp, TestClient } from "@seroni/http";
-import { computeSignatureHex } from "@seroni/logres";
+import { Decision, ProcessRegistry, defineProcess } from "@seroni/process";
 import { FakeClock } from "@seroni/testing";
-import {
-  Decision,
-  ProcessReceiver,
-  ProcessRegistry,
-  decidePath,
-  defineProcess,
-} from "../src/index.ts";
-import { acmeSpec, unwrap } from "./fixtures.ts";
+import { acmeSpec, unwrap } from "../../process/test/fixtures.ts";
+import { Receivers, computeSignatureHex } from "../src/index.ts";
+import { ProcessReceiver, decidePath } from "../src/process/index.ts";
 
 const SECRET = "whsec-test-only";
 const ISO = "2026-12-11T10:00:00.000Z";
@@ -324,7 +319,6 @@ describe("POST /fc/process/{code}/decide", () => {
   });
 
   it("can be mounted next to the dispatch receivers' routes without a path clash", async () => {
-    const { Receivers } = await import("@seroni/logres");
     const clock = FakeClock.atIso("2026-12-11T10:00:00Z");
     const registry = new ProcessRegistry();
     registry.register(acmeSpec());

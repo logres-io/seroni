@@ -7,6 +7,8 @@ import {
   type Context,
   type CounterFamily,
   type Declarations,
+  type DispatchAnswer,
+  type DispatchConsumer,
   type LoopGate,
   type Module,
   type Permission,
@@ -23,6 +25,7 @@ import type { ObjectStores } from "@seroni/objectstore";
 import { Events, OutboxWriter, type UseCaseError } from "@seroni/usecase";
 import {
   DEFAULT_BASE_PATH,
+  ENDPOINT_NAME,
   LOCAL_LOOP_NAME,
   LOCAL_POLL_INTERVAL_MS,
   LOCAL_TARGET,
@@ -30,6 +33,7 @@ import {
   REPAIR_FIRST_DELAY_MS,
   REPAIR_LOOP_NAME,
   TABLE_NAME,
+  jobCodePattern,
 } from "./constants.ts";
 import type { DeliveryGate, RunPushes, RunsInner } from "./inner.ts";
 import { createDispatchJobCheck } from "./jobs-check.ts";
@@ -52,7 +56,7 @@ import { repairPass } from "./repair.ts";
 import type { RunRecord, RunState } from "./record.ts";
 import { startRun, type Started } from "./start.ts";
 import { deliverGated, type DeliverFailure, type Disposition } from "./worker.ts";
-import type { Delivery } from "./jobs.ts";
+import { parseDelivery, type Delivery } from "./jobs.ts";
 
 const NS_PER_MS = 1_000_000n;
 const ms = (ns: bigint): number => Number(ns / NS_PER_MS);
@@ -243,7 +247,7 @@ async function buildRuns(
   if (local && env !== "local" && env !== "test") {
     add(
       MODULE_ID,
-      `localDelivery delivers the runs' dispatch jobs in this process and is allowed only when APP_ENV is local or test (it is '${env}'); in every other environment the platform delivers them (serveLongRuns)`,
+      `localDelivery delivers the runs' dispatch jobs in this process and is allowed only when APP_ENV is local or test (it is '${env}'); in every other environment the platform delivers them (serveLongRuns), or the standalone outbox worker (OutboxWorker.serve)`,
     );
   }
 
@@ -404,7 +408,9 @@ function toRun(rec: RunRecord): Run {
  * The built module: starts runs (`start`), runs their steps (`deliver`), reads and cancels them
  * (`view`, `list`, `cancel`, `read`, and the `routes()`).
  */
-export class Runs {
+export class Runs implements DispatchConsumer {
+  readonly module = MODULE_ID;
+  readonly endpoint = ENDPOINT_NAME;
   readonly #r: RunsInner;
   readonly #driver: LocalDriver | undefined;
   readonly #routes: readonly Route[];
@@ -469,7 +475,7 @@ export class Runs {
   }
 
   /**
-   * Runs what one dispatch job asks for. The receiving half (`serveLongRuns`) calls it. An error
+   * Runs what one dispatch job asks for. An error
    * means the delivery could not be recorded (answer 503 and the platform delivers the job again);
    * a step that fails is recorded on the run and tried again by a follow-up job.
    */
@@ -480,6 +486,28 @@ export class Runs {
   ): Promise<Result<Disposition, DeliverFailure>> {
     const res = await deliverGated(this.#r, ctx, delivery, signal);
     return res.ok ? ok(res.value.answer) : err(res.error);
+  }
+
+  jobPattern(application: string): string {
+    return jobCodePattern(application);
+  }
+
+  /**
+   * Handles the body of one dispatch job: `deliver` behind the checks of the payload. What delivers
+   * the jobs calls it (`OutboxWorker.serve`, `serveLongRuns` of the platform integration).
+   */
+  async consume(
+    ctx: Context,
+    payload: unknown,
+    signal?: AbortSignal,
+  ): Promise<Result<DispatchAnswer, { readonly message: string }>> {
+    const job = parseDelivery(payload);
+    if (!job.ok) return ok({ kind: "reject", reason: job.error });
+    const out = await this.deliver(ctx, job.value, signal);
+    if (!out.ok) return out;
+    if (out.value.rejected !== undefined) return ok({ kind: "reject", reason: out.value.rejected });
+    const delayMs = out.value.retryInMs ?? 0;
+    return ok(delayMs > 0 ? { kind: "defer", delayMs } : { kind: "ack" });
   }
 
   /**

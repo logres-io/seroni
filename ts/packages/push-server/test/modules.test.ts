@@ -55,18 +55,18 @@ async function countOf(db: Db, sql: string): Promise<number> {
 }
 
 describe("pushes.forModules()", () => {
-  it("with the memory driver sends after the commit a caller announces, and at once for a caller that announces none", async () => {
+  it("with the memory driver sends what it wrote only once the caller says it committed", async () => {
     const rig = await makeRig({ driver: "memory" });
     const port = rig.pushes.forModules();
     assert.equal(port.application, "fulfil");
     const hooks: (() => void)[] = [];
     assert.deepEqual(await port.publish({} as Tx, ctx, PUSH, (fn) => hooks.push(fn)), ok(undefined));
     assert.equal(rig.pushes.cursor(), "0", "not before the commit");
+    // a caller that rolls back runs none of them
+    assert.deepEqual(await port.publish({} as Tx, ctx, { ...PUSH, topic: "fulfil:thing:2" }, () => {}), ok(undefined));
     for (const h of hooks) h();
-    assert.deepEqual(await port.publish({} as Tx, ctx, PUSH), ok(undefined));
     const seen = (await rig.pushes.log?.readAfter(0n, 10)) ?? [];
     assert.deepEqual(seen.map((e) => [e.topic, e.type, e.client, e.data]), [
-      ["fulfil:thing:1", "thing.changed", "acme", `{"id":"1"}`],
       ["fulfil:thing:1", "thing.changed", "acme", `{"id":"1"}`],
     ]);
     await rig.stop();
@@ -76,16 +76,16 @@ describe("pushes.forModules()", () => {
     withDb(async (iso) => {
       const rig = await makeRig({ driver: "postgres", db: iso.db, partitions: { tables: () => ["fw_push_log"] } as never });
       const port = rig.pushes.forModules();
-      await inTx(iso.db, (tx) => port.publish(tx, ctx, PUSH), false);
+      await inTx(iso.db, (tx) => port.publish(tx, ctx, PUSH, () => {}), false);
       assert.equal(await countOf(iso.db, "SELECT count(*)::int AS n FROM fw_push_outbox"), 0);
-      await inTx(iso.db, (tx) => port.publish(tx, ctx, PUSH), true);
+      await inTx(iso.db, (tx) => port.publish(tx, ctx, PUSH, () => {}), true);
       assert.equal(await countOf(iso.db, "SELECT count(*)::int AS n FROM fw_push_outbox WHERE client = 'acme'"), 1);
       await rig.stop();
     }));
 
   it("refuses a push that is not valid, without its data", async () => {
     const rig = await makeRig({ driver: "memory" });
-    const res = await rig.pushes.forModules().publish({} as Tx, ctx, { ...PUSH, topic: "Not A Topic", data: { card: "4111" } });
+    const res = await rig.pushes.forModules().publish({} as Tx, ctx, { ...PUSH, topic: "Not A Topic", data: { card: "4111" } }, () => {});
     assert.ok(!res.ok);
     assert.ok(!res.error.message.includes("4111"));
     await rig.stop();
@@ -106,7 +106,7 @@ describe("the PUSH row of the platform driver", () => {
         markFailed: () => {},
         end: () => {},
       } as unknown as ActiveSpan;
-      await withActiveSpan(span, () => inTx(iso.db, (tx) => port.publish(tx, ctx, PUSH), true));
+      await withActiveSpan(span, () => inTx(iso.db, (tx) => port.publish(tx, ctx, PUSH, () => {}), true));
       const spied = (tx: Tx): Tx => ({
         ...tx,
         execute: (sql, params) => {
@@ -114,7 +114,7 @@ describe("the PUSH row of the platform driver", () => {
           return tx.execute(sql, params);
         },
       });
-      await inTx(iso.db, (tx) => port.publish(spied(tx), ctx, PUSH), true);
+      await inTx(iso.db, (tx) => port.publish(spied(tx), ctx, PUSH, () => {}), true);
       const rows = await iso.db.query(
         "SELECT headers->>'traceparent' AS tp, headers->>'tracestate' AS ts, jsonb_typeof(headers) AS t FROM outbox_messages ORDER BY ctid",
       );

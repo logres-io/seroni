@@ -7,6 +7,30 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./client-lifecycle": {
+      "types": "./dist/client-lifecycle.d.ts",
+      "default": "./dist/client-lifecycle.js"
+    },
+    "./longrun": {
+      "types": "./dist/longrun.d.ts",
+      "default": "./dist/longrun.js"
+    },
+    "./process": {
+      "types": "./dist/process/index.d.ts",
+      "default": "./dist/process/index.js"
+    },
+    "./workflow": {
+      "types": "./dist/workflow.d.ts",
+      "default": "./dist/workflow.js"
+    },
+    "./flags": {
+      "types": "./dist/flags.d.ts",
+      "default": "./dist/flags.js"
+    },
+    "./field": {
+      "types": "./dist/field.d.ts",
+      "default": "./dist/field.js"
     }
   },
   "dependencies": {
@@ -17,9 +41,43 @@
     "@seroni/httpclient": "workspace:*",
     "@seroni/secrets": "workspace:*"
   },
+  "peerDependencies": {
+    "@seroni/auth": "workspace:*",
+    "@seroni/client-lifecycle": "workspace:*",
+    "@seroni/flags": "workspace:*",
+    "@seroni/longrun": "workspace:*",
+    "@seroni/process": "workspace:*",
+    "@seroni/workflow": "workspace:*"
+  },
+  "peerDependenciesMeta": {
+    "@seroni/auth": {
+      "optional": true
+    },
+    "@seroni/client-lifecycle": {
+      "optional": true
+    },
+    "@seroni/flags": {
+      "optional": true
+    },
+    "@seroni/longrun": {
+      "optional": true
+    },
+    "@seroni/process": {
+      "optional": true
+    },
+    "@seroni/workflow": {
+      "optional": true
+    }
+  },
   "devDependencies": {
+    "@seroni/auth": "workspace:*",
+    "@seroni/client-lifecycle": "workspace:*",
+    "@seroni/flags": "workspace:*",
+    "@seroni/longrun": "workspace:*",
+    "@seroni/process": "workspace:*",
     "@seroni/runtime": "workspace:*",
     "@seroni/testing": "workspace:*",
-    "@seroni/usecase": "workspace:*"
+    "@seroni/usecase": "workspace:*",
+    "@seroni/workflow": "workspace:*"
   }
 }

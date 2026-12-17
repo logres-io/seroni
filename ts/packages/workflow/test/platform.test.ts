@@ -1,9 +1,10 @@
 import { createHmac } from "node:crypto";
 import assert from "node:assert/strict";
-import { after, before, describe, it } from "node:test";
+import { after, afterEach, before, describe, it } from "node:test";
 import { PrincipalId, ok, type Context } from "@seroni/core";
 import { TestClient, compileApp, type HttpMiddleware } from "@seroni/http";
-import { DispatchResults, Receivers } from "@seroni/logres";
+import { Receivers } from "@seroni/logres";
+import { serveWorkflows } from "@seroni/logres/workflow";
 import { KeyResolvers, MemoryRateLimiter, createRateLimitPolicy, rateLimitMiddleware } from "@seroni/ratelimit";
 import { acquireTestPostgres } from "@seroni/testing";
 import { emit } from "@seroni/usecase";
@@ -11,7 +12,6 @@ import {
   SignedWebhookURL,
   defineKind,
   defineToken,
-  serveWorkflows,
   type WorkflowBuilder,
   type Workflows,
 } from "../src/index.ts";
@@ -23,8 +23,11 @@ const rigs: Rig[] = [];
 before(async () => {
   pg = await acquireTestPostgres();
 });
-after(async () => {
-  for (const r of rigs) await r.close();
+// Each rig holds its own pool: closing them only at the end runs the server out of connections.
+afterEach(async () => {
+  for (const r of rigs.splice(0).reverse()) await r.close();
+});
+after(() => {
   pg.release();
 });
 
@@ -374,7 +377,6 @@ describe("signed delivery through the real receivers", () => {
     const res2 = await rc.handleDispatch(again.headers, again.bytes, "workflows");
     assert.equal(res2.status, 200);
     assert.equal((await view(r, C1, id)).state, "WAITING");
-    void DispatchResults;
   });
 
   it("serveWorkflows is refused beside local delivery", async () => {

@@ -689,7 +689,7 @@ describe("@seroni/logres — scheduled job targets conformance (all 11 cases)", 
       const syncRes = await platform.sync(
         {
           application: "orders",
-          scheduledJobs: c.setup.jobs,
+          scheduledJobs: c.setup.jobs.map((j) => ({ ...j, name: j.code, cron: "0 0 2 * * *" })),
         },
         { mode: "APPLY", hasAnyScheduledJobHandler: c.setup.handlers.length > 0 },
       );
@@ -812,7 +812,7 @@ describe("@seroni/logres — named endpoints, PostgreSQL once(), sync, and outbo
       eventTypes: [{ code: "orders:order:placed:v1", name: "Order Placed" }],
       dispatchPools: [{ code: "orders-default", name: "Orders Default" }],
       subscriptions: [{ code: "sub-1", name: "Sub 1", eventTypes: ["orders:order:placed:v1"], target: "https://orders.example.test/fc/dispatch" }],
-      scheduledJobs: [{ code: "nightly", cron: "0 0 2 * * *" }],
+      scheduledJobs: [{ code: "nightly", name: "Nightly", cron: "0 0 2 * * *" }],
     };
 
     const dry = await platform.sync(catalog, { mode: "DRY_RUN", hasAnyScheduledJobHandler: true });

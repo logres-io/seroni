@@ -5,9 +5,7 @@
     "outDir": "dist"
   },
   "references": [
-    { "path": "../core" },
-    { "path": "../http" },
-    { "path": "../logres" }
+    { "path": "../core" }
   ],
   "include": ["src/**/*.ts"]
 }

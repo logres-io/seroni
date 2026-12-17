@@ -10,6 +10,7 @@
     { "path": "../http" },
     { "path": "../partitions" },
     { "path": "../redis" },
+    { "path": "../runtime-node" },
     { "path": "../usecase" }
   ],
   "include": ["src/**/*.ts"]

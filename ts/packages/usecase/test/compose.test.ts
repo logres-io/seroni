@@ -214,7 +214,10 @@ describe("Seroni TS Plan composition & runner-owned conflict policy", () => {
     // planAuthorized enforces the sub-use-case's own authorize check
     const denied = await runner.planAuthorized(createSecond, ctx, { id: "x", name: "y" });
     assert.equal(denied.ok, false);
-    if (!denied.ok) assert.equal(denied.error.code, "FORBIDDEN");
+    if (!denied.ok) assert.deepEqual(
+      [denied.error.code, denied.error.message],
+      ["PERMISSION_REQUIRED", "The permission test:second:write is required."],
+    );
   });
 
   it("retries via RunOptions.conflict when commit hits serialization conflict", async () => {
@@ -303,11 +306,11 @@ describe("Seroni TS Plan composition & runner-owned conflict policy", () => {
       ...over,
     });
 
-    it("writes in plan order, pushes after the events, and calls back after the commit", async () => {
+    it("writes every step in plan order, pushes too, before the events, and calls back after the commit", async () => {
       const { res, mem } = await runWith([step("push", { stage: "push" }), step("a"), step("b")], true);
       assert.equal(res.ok, true);
       assert.equal(mem.commits, 1);
-      assert.deepEqual(log, ["a", "b", "insert", "events", "push", "audit", "push:after", "a:after", "b:after"]);
+      assert.deepEqual(log, ["push", "a", "b", "insert", "events", "audit", "push:after", "a:after", "b:after"]);
     });
 
     it("is not the audit subject without an auditEntity, also when a plan with an aggregate is merged after it", async () => {
@@ -315,6 +318,15 @@ describe("Seroni TS Plan composition & runner-owned conflict policy", () => {
       assert.deepEqual(audits.map((a) => [a.entityType, a.entityId]), [["Item", "saved-1"]]);
       await runWith([step("a")]);
       assert.deepEqual(audits.map((a) => a.entityId), ["i1"]);
+    });
+
+    it("the audit row names the aggregate by its own id when the repository does not, not by the event's subject", () => {
+      const about = events.of(ctx, FIRST, "another-record", {});
+      assert.equal(save(freshFor(ctx, { id: "s1", name: "n" }), repo, about).auditEntityId, "s1");
+      const named = { ...repo, entityId: (i: Item) => `item-${i.id}` };
+      assert.equal(save(freshFor(ctx, { id: "s1", name: "n" }), named, about).auditEntityId, "item-s1");
+      const anonymous = repo as unknown as Repository<{ name: string }, string>;
+      assert.equal(save(freshFor(ctx, { name: "n" }), anonymous, about).auditEntityId, "another-record");
     });
 
     it("is the audit subject when it names its record and nothing with a subject comes before it", async () => {

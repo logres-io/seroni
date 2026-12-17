@@ -1,4 +1,4 @@
-import { err, ok, type Result } from "@seroni/core";
+import { err, ok, permissionMatches, type Result } from "@seroni/core";
 import type { ClientResponse } from "@seroni/httpclient";
 import { isValidSecretName } from "@seroni/secrets";
 
@@ -253,41 +253,9 @@ export class ClientAliasCache {
 // Platform Permission Wildcard Matching (flowcatalyst.md §2, admin.md §3a)
 // ---------------------------------------------------------------------------
 
-/**
- * Matches a granted permission (which may contain `*` segment wildcards or trailing `*`)
- * against a required concrete permission, following the FlowCatalyst permission rule.
- */
-export function permissionMatches(granted: string, required: string): boolean {
-  const g = granted.trim().toLowerCase();
-  const r = required.trim().toLowerCase();
-  if (g.length === 0 || r.length === 0) return false;
-  if (g === r || g === "*") return true;
+export { permissionMatches };
 
-  const gParts = g.split(":");
-  const rParts = r.split(":");
-
-  if (gParts.length === rParts.length) {
-    for (let i = 0; i < gParts.length; i++) {
-      if (gParts[i] !== "*" && gParts[i] !== rParts[i]) {
-        return false;
-      }
-    }
-    return true;
-  }
-
-  // Trailing wildcard (e.g. "orders:admin:*" matching "orders:admin:platform-config:view")
-  if (gParts.length < rParts.length && gParts[gParts.length - 1] === "*") {
-    for (let i = 0; i < gParts.length - 1; i++) {
-      if (gParts[i] !== "*" && gParts[i] !== rParts[i]) {
-        return false;
-      }
-    }
-    return true;
-  }
-
-  return false;
-}
-
+/** Whether a held permission, or a pattern of as many segments, grants the required one. */
 export function hasPermission(held: readonly string[], required: string): boolean {
   for (const h of held) {
     if (permissionMatches(h, required)) return true;

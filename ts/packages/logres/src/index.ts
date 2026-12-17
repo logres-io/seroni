@@ -1,10 +1,10 @@
 export * from "./migrations.ts";
-export * from "./json-strict.ts";
+export { parseJsonNoDuplicateKeys } from "@seroni/core";
 export * from "./signature.ts";
 export * from "./receivers.ts";
 export * from "./platform-http.ts";
 export * from "./platform.ts";
 export * from "./platform-secrets.ts";
 export * from "./platform-config.ts";
-export * from "./platform-flags.ts";
 export * from "./module.ts";
+export type { ContributedDefinitions, ServeOn, ServingPlatform } from "./serve.ts";

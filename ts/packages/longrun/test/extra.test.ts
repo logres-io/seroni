@@ -3,8 +3,9 @@ import { createHmac } from "node:crypto";
 import { after, afterEach, before, describe, it } from "node:test";
 import { PrincipalId, err, ok, type LoopGate } from "@seroni/core";
 import { Receivers } from "@seroni/logres";
+import { serveLongRuns } from "@seroni/logres/longrun";
 import { acquireTestPostgres } from "@seroni/testing";
-import { serveLongRuns, type Disposition } from "../src/index.ts";
+import type { Disposition } from "../src/index.ts";
 import { acmeAnn, buildRig, httpClient, setAdminUrl, type Rig } from "./rig.ts";
 
 let release: () => void = () => {};

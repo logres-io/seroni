@@ -14,14 +14,13 @@ export interface ModulePushes {
   /**
    * Writes a push for `ctx`'s client in `tx`; an error means the transaction must be rolled back.
    * Only the `memory` driver has work to do after the commit. It registers that work with
-   * `onCommit`; a caller that passes none has its push sent at once, before its commit, and also
-   * when it then rolls back.
+   * `onCommit`, which must run it once `tx` has committed and never when it is rolled back.
    */
   publish(
     tx: Tx,
     ctx: Context,
     push: { readonly topic: string; readonly type: string; readonly data: JsonObject },
-    onCommit?: (fn: () => void) => void,
+    onCommit: (fn: () => void) => void,
   ): Promise<Result<void, DbError | { readonly message: string }>>;
 }
 
@@ -33,9 +32,7 @@ export function modulePushes(pushes: Pushes): ModulePushes {
       if (!made.ok) return made;
       const step = await pushes.publish(tx, ctx, made.value);
       if (!step.ok) return err(step.error);
-      const after = (): void => step.value.afterCommit?.();
-      if (onCommit === undefined) after();
-      else onCommit(after);
+      onCommit(() => step.value.afterCommit?.());
       return ok(undefined);
     },
   };

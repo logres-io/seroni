@@ -65,11 +65,24 @@ export async function pushRun(
   rec: RunRecord,
   nowMs: number,
   always: boolean,
+  onCommit: (fn: () => void) => void,
 ): Promise<PushFailure | undefined> {
   const topic = topicOf(r, rec.principal, rec.id);
   if (topic === undefined || r.pushes === undefined) return undefined;
   if (!always && rec.pushedAt !== undefined && nowMs - rec.pushedAt < r.pushEveryMs) return undefined;
-  const published = await r.pushes.publish(tx, ctx, { topic, type: PUSH_TYPE, data: pushDataOf(rec) });
+  const published = await r.pushes.publish(tx, ctx, { topic, type: PUSH_TYPE, data: pushDataOf(rec) }, (fn) =>
+    onCommit(() => {
+      try {
+        fn();
+      } catch (e: unknown) {
+        r.logger.error(
+          "long run: a push failed after its change committed",
+          { run: rec.id, error_type: e instanceof Error ? e.name : typeof e },
+          ctx,
+        );
+      }
+    }),
+  );
   if (!published.ok) return { message: published.error.message };
   const marked = await tx.execute(MARK_PUSHED, [rec.id, rec.client, formatMs(nowMs)]);
   if (!marked.ok) return { message: marked.error.message };

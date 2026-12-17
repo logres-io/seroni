@@ -13,6 +13,7 @@ import {
   noopLogger,
   ok,
   activeSpan,
+  parseJsonNoDuplicateKeys,
   parseRfc3339,
   serviceError,
   spanErrorType,
@@ -29,7 +30,6 @@ import {
 import type { Db, DbError, Tx } from "@seroni/db";
 import type { Lease, LockStore } from "@seroni/locks";
 import { json, problem, route, type Route } from "@seroni/http";
-import { parseJsonNoDuplicateKeys } from "./json-strict.ts";
 import { runDispatchOnce, type OnceResult } from "./migrations.ts";
 import {
   HEADER_LEGACY_CLIENT,
@@ -114,6 +114,14 @@ export type DispatchHandler = (
   delivery: DispatchDelivery,
   signal: AbortSignal,
 ) => Promise<DispatchResult | null | undefined> | DispatchResult | null | undefined;
+
+/** Asked before a dispatch handler runs (the client lifecycle's gate); set by `Receivers.gateClients`. */
+export interface DeliveryGate {
+  /** A delivery the gate is not asked about; `endpoint` is empty for the default one. */
+  exempt(endpoint: string, eventType: string): boolean;
+  /** `undefined` runs the handler, a result is the answer without running it. A throw is a 503. */
+  admit(ctx: Context): Promise<DispatchResult | undefined>;
+}
 
 // ---------------------------------------------------------------------------
 // Scheduled Job types
@@ -278,27 +286,32 @@ function matchPattern(
   return null;
 }
 
-function decodeServicePrincipalFromJwt(token: string): Principal | null {
+const SERVICE_SUB_RE = /^[A-Za-z0-9._:-]{1,128}$/;
+
+/**
+ * The application's service principal: the `sub` of its own client-credentials token (flowcatalyst
+ * contract section 4b). The token comes straight from the platform's token endpoint, so its
+ * signature is not checked. The error says why it names none, never the token.
+ */
+export function servicePrincipalOf(token: string): Result<Principal, string> {
+  const refused = (why: string): Result<never, string> => err(`the platform access token names no service principal: ${why}`);
   const parts = token.split(".");
-  if (parts.length !== 3) return null;
-  try {
-    const b64 = parts[1]!.replace(/-/g, "+").replace(/_/g, "/");
-    const padded = b64 + "=".repeat((4 - (b64.length % 4)) % 4);
-    const jsonStr = Buffer.from(padded, "base64").toString("utf8");
-    const claims = JSON.parse(jsonStr) as Record<string, unknown>;
-    if (claims["type"] !== "SERVICE") return null;
-    const sub = claims["sub"];
-    if (typeof sub !== "string" || sub.trim().length === 0) return null;
-    const parsedSub = PrincipalId.parse(sub);
-    if (!parsedSub.ok) return null;
-    return Object.freeze({
-      id: parsedSub.value,
-      kind: "service",
-      permissions: Object.freeze([]),
-    });
-  } catch {
-    return null;
+  if (parts.length !== 3 || parts.includes("")) return refused("it is not a JWT (three non-empty dot-separated segments)");
+  const payload = parts[1]!.replace(/=+$/, "");
+  if (!/^[A-Za-z0-9_-]+$/.test(payload)) return refused("its payload is not base64url");
+  const claims = parseJsonNoDuplicateKeys(Buffer.from(payload, "base64url").toString("utf8"));
+  if (!claims.ok || claims.value === null || typeof claims.value !== "object" || Array.isArray(claims.value)) {
+    return refused("its payload is not one JSON object with unique keys");
   }
+  const { sub, type } = claims.value as { readonly sub?: unknown; readonly type?: unknown };
+  const id = typeof sub === "string" && SERVICE_SUB_RE.test(sub) ? PrincipalId.parse(sub) : undefined;
+  if (id?.ok !== true) return refused("its sub claim is missing or is not a principal id ([A-Za-z0-9._:-]{1,128})");
+  if (type !== "SERVICE") {
+    return refused(
+      "its type claim is not SERVICE: the configured credentials (flowcatalyst.client-id) must be the application's service account, not a user's",
+    );
+  }
+  return ok(Object.freeze({ id: id.value, kind: "service" as const, permissions: Object.freeze([]) }));
 }
 
 function collectHeaderMap(headers: Headers | readonly HeaderEntry[]): {
@@ -350,6 +363,22 @@ function recordJobOutcome(
   span.markFailed("the job failed", "JobFailure");
 }
 
+/** The HTTP answer the platform reads a dispatch result from. */
+function dispatchAnswer(result: DispatchResult): Response {
+  switch (result.kind) {
+    case "ack":
+      return json(200, { ack: true });
+    case "defer": {
+      const ms = result.delayMs ?? DEFAULT_DEFER_MS;
+      return json(200, { ack: false, delaySeconds: Math.max(0, Math.min(0xffffffff, Math.ceil(ms / 1000))) });
+    }
+    case "reject":
+      return problem(serviceError(422, "REJECTED", cleanRejectReason(result.reason)), {
+        "FlowCatalyst-Outcome": "reject",
+      });
+  }
+}
+
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -377,6 +406,7 @@ export class Receivers {
   readonly #logger: Logger;
 
   #ready: boolean;
+  #clientGate: DeliveryGate | undefined;
   readonly #defaultDispatchHandlers = new Map<string, DispatchHandler>();
   readonly #namedDispatchHandlers = new Map<string, Map<string, DispatchHandler>>();
   readonly #scheduledJobHandlers = new Map<
@@ -435,6 +465,12 @@ export class Receivers {
     return this;
   }
 
+  /** Puts `gate` in front of every dispatch delivery that names a client; a second one replaces the first. */
+  gateClients(gate: DeliveryGate): this {
+    this.#clientGate = gate;
+    return this;
+  }
+
   onScheduledJob(
     jobCode: string,
     handler: ScheduledJobHandler,
@@ -474,6 +510,11 @@ export class Receivers {
     return [...this.#scheduledJobHandlers].filter(([, r]) => !r.alwaysConcurrent).map(([code]) => code);
   }
 
+  /** Whether `flowcatalyst.subscription-target-base-url` is set, which `dispatchTarget` needs. */
+  get hasTargetBase(): boolean {
+    return this.#subscriptionTargetBaseUrl !== undefined && this.#subscriptionTargetBaseUrl !== "";
+  }
+
   /**
    * Computes the absolute dispatch target URL for the default or a named endpoint
    * per `docs/contracts/flowcatalyst.md` §4 ("dispatchTarget").
@@ -509,7 +550,8 @@ export class Receivers {
     if (!this.#tokenProvider) return null;
     const tokRes = await this.#tokenProvider();
     if (!tokRes.ok) return null;
-    return decodeServicePrincipalFromJwt(tokRes.value);
+    const principal = servicePrincipalOf(tokRes.value);
+    return principal.ok ? principal.value : null;
   }
 
   #resolveCorrelation(raw: string | null | undefined): CorrelationId {
@@ -720,6 +762,22 @@ export class Receivers {
       execution: ExecutionId.of(jobId),
     });
 
+    const gate = this.#clientGate;
+    if (gate !== undefined && client !== PLATFORM_CLIENT && !gate.exempt(endpoint ?? "", eventType)) {
+      let answer: DispatchResult | undefined;
+      try {
+        answer = await gate.admit(ctx);
+      } catch (thrown: unknown) {
+        this.#logger.error("dispatch job not run: the client's state could not be read", {
+          job_id: jobId,
+          event_type: eventType,
+          error: thrown instanceof Error ? thrown.message : String(thrown),
+        });
+        return problem(serviceError(503, "UNAVAILABLE", "the client's state could not be read"));
+      }
+      if (answer !== undefined) return dispatchAnswer(answer);
+    }
+
     const delivery: DispatchDelivery = {
       jobId,
       eventType,
@@ -808,19 +866,7 @@ export class Receivers {
 
     span?.setAttributes({ "fw.dispatch.result": result.kind });
     span?.end();
-    if (result.kind === "ack") {
-      return json(200, { ack: true });
-    }
-    if (result.kind === "defer") {
-      const ms = result.delayMs ?? DEFAULT_DEFER_MS;
-      const delaySeconds = Math.max(0, Math.min(0xffffffff, Math.ceil(ms / 1000)));
-      return json(200, { ack: false, delaySeconds });
-    }
-    // reject
-    const cleaned = cleanRejectReason(result.reason);
-    return problem(serviceError(422, "REJECTED", cleaned), {
-      "FlowCatalyst-Outcome": "reject",
-    });
+    return dispatchAnswer(result);
   }
 
   /**

@@ -13,8 +13,9 @@ import {
   type Command,
   type Declarations,
   type Module,
+  type Principal,
   type Result,
-  type Secret,
+  Secret,
   type SettingHandle,
   type StartupError,
   type StartupProblem,
@@ -37,7 +38,8 @@ import {
   type PushRuleDef,
   type SyncReport,
 } from "./definitions.ts";
-import { Receivers, type ServiceTokenProvider } from "./receivers.ts";
+import { Receivers, servicePrincipalOf, type ServiceTokenProvider } from "./receivers.ts";
+import type { ContributedDefinitions, ServingPlatform } from "./serve.ts";
 import type { ReceiverGateConfig } from "./signature.ts";
 
 export const FLOWCATALYST_MODULE_ID = "flowcatalyst";
@@ -180,10 +182,12 @@ export interface FlowCatalystBuildOptions {
   readonly transport?: HttpTransport;
 }
 
-export interface FlowCatalystBuilt {
-  readonly enabled: boolean;
+/** The `serve*` functions of the sub-paths (`@seroni/logres/longrun`, ...) connect a module to it. */
+export interface FlowCatalystBuilt extends ServingPlatform {
   readonly platform: PlatformClient;
-  readonly receivers: Receivers;
+  /** The application's client-credentials token, cached until shortly before it expires. */
+  accessToken(): Promise<Result<Secret, string>>;
+  hasSubscription(code: string): boolean;
   /** The receivers' routes; none when the platform or the receivers are off. */
   readonly routes: readonly Route[];
   /** Runs the `sync` command in process (what `sync [--dry-run]` calls). */
@@ -303,7 +307,7 @@ function buildFlowCatalyst(
   }
 
   const app = application !== "" && APPLICATION.test(application) ? application : "app";
-  const catalog: DefinitionsCatalog = {
+  let catalog: DefinitionsCatalog = {
     application: app,
     ...(opts.definitions ?? {}),
     ...(gateway !== undefined ? { push: { rules: gateway.rules, keys: gateway.keys as PushJwks } } : {}),
@@ -467,10 +471,40 @@ function buildFlowCatalyst(
       );
     }
   } else {
-    boot.health.add("flowcatalyst", "informational", async () => {
+    const hasHandlers = (): boolean => receivers.dispatchPatterns().length > 0 || receivers.hasScheduledJobHandlers();
+    const principal = async (): Promise<Result<Principal, string>> => {
       const t = await tokens();
+      return t.ok ? servicePrincipalOf(t.value) : t;
+    };
+    let open = false;
+    let checking: Promise<void> = Promise.resolve();
+    // with receiver handlers open the check also needs the service principal: without one no handler runs
+    boot.health.add("flowcatalyst", "informational", async () => {
+      const t = open && hasHandlers() ? await principal() : await tokens();
       return t.ok ? { status: "up" } : { status: "down", reason: t.error };
     });
+    /** Learns early, and in the log, whether the credentials work; start-up never waits for it or fails by it. */
+    const checkCredentials = async (): Promise<void> => {
+      const t = await tokens();
+      if (!t.ok) {
+        boot.logger.warn(
+          "flowcatalyst: platform not usable at start-up; the application continues and the 'flowcatalyst' health check reports it",
+          { error: t.error },
+        );
+        return;
+      }
+      boot.logger.info("flowcatalyst: platform reachable, credentials accepted");
+      if (!open || !hasHandlers()) return;
+      const p = await principal();
+      if (p.ok) {
+        boot.logger.info("flowcatalyst: receiver handlers run as the application's service principal", { principal: p.value.id });
+      } else {
+        boot.logger.warn(
+          "flowcatalyst: cannot run receiver handlers yet; deliveries are answered 503 until the platform token names the application's service principal",
+          { error: p.error },
+        );
+      }
+    };
     /** Runs before the loops start: which tables this database has decides what is watched and purged. */
     const watchDatabase = async (db: Db): Promise<void> => {
       const outbox = await tableExists(db, "outbox_messages");
@@ -532,7 +566,9 @@ function buildFlowCatalyst(
         const missing = registrationProblems();
         if (missing.length > 0) return err(startupError(missing));
         receivers.setReady(true);
+        open = true;
       }
+      checking = checkCredentials();
       if (boot.read(h.syncOnBoot)) {
         // the platform is not on the request path: a failed sync is logged, never fatal
         const res = await runSync(false);
@@ -550,10 +586,40 @@ function buildFlowCatalyst(
     boot.onShutdown("flowcatalyst", async () => {
       receivers.setReady(false);
       await receivers.drainBackground();
+      await checking;
     });
   }
 
-  return ok({ enabled, platform, receivers, routes: receiversOn ? receivers.routes() : [], sync });
+  /** `more` after `own`, without the codes `own` has. */
+  const merged = <T extends { readonly code: string }>(own: readonly T[] = [], more: readonly T[] = []): readonly T[] => {
+    const known = new Set(own.map((d) => d.code));
+    return [...own, ...more.filter((d) => !known.has(d.code))];
+  };
+  return ok({
+    enabled,
+    receiversEnabled: boot.read(h.rEnabled),
+    platform,
+    receivers,
+    logger: boot.logger,
+    routes: receiversOn ? receivers.routes() : [],
+    sync,
+    async accessToken() {
+      const t = await tokens();
+      return t.ok ? ok(Secret.of(t.value)) : t;
+    },
+    hasSubscription: (code) => (catalog.subscriptions ?? []).some((s) => s.code === code),
+    contribute(more: ContributedDefinitions) {
+      // a category nobody declares stays absent: an empty one would be synced, and delete what is there
+      catalog = {
+        ...catalog,
+        ...(more.eventTypes !== undefined ? { eventTypes: merged(catalog.eventTypes, more.eventTypes) } : {}),
+        ...(more.processes !== undefined && more.processes.length > 0
+          ? { processes: merged(catalog.processes, more.processes) }
+          : {}),
+        ...(more.subscriptions !== undefined ? { subscriptions: merged(catalog.subscriptions, more.subscriptions) } : {}),
+      };
+    },
+  });
 }
 
 export const FlowCatalystModule: Module<FlowCatalystDeclared> = {

@@ -9,7 +9,7 @@ import {
   type Plan,
   type UseCaseError,
 } from "@seroni/usecase";
-import { CODE_LIMIT, CODE_PARAMS_TOO_LARGE, ID_PREFIX } from "./constants.ts";
+import { AUDIT_ENTITY_TYPE, CODE_LIMIT, CODE_PARAMS_TOO_LARGE, ID_PREFIX } from "./constants.ts";
 import type { RunsInner } from "./inner.ts";
 import { deadlineJob, preciseOf, workJob } from "./jobs.ts";
 import type { Kind } from "./kind.ts";
@@ -59,7 +59,7 @@ export function startRun<P, C, R>(
     return err(
       internalUseCaseError(
         "LONG_RUN_NO_DELIVERY",
-        "nothing delivers the runs' dispatch jobs: call serveLongRuns in the build function, or build with localDelivery when APP_ENV is local or test",
+        "nothing delivers the runs' dispatch jobs: call serveLongRuns (platform) or OutboxWorker.serve (standalone) in the build function, or build with localDelivery when APP_ENV is local or test",
       ),
     );
   }
@@ -126,6 +126,6 @@ export function startRun<P, C, R>(
 
   return ok({
     id,
-    addTo: (plan) => andStep(plan, { client: ctx.client, write }),
+    addTo: (plan) => andStep(plan, { client: ctx.client, auditEntity: { type: AUDIT_ENTITY_TYPE, id }, write }),
   });
 }

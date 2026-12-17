@@ -15,6 +15,7 @@
     "@seroni/http": "workspace:*",
     "@seroni/partitions": "workspace:*",
     "@seroni/redis": "workspace:*",
+    "@seroni/runtime-node": "workspace:*",
     "@seroni/usecase": "workspace:*"
   },
   "devDependencies": {
@@ -23,7 +24,6 @@
     "@seroni/longrun": "workspace:*",
     "@seroni/runtime": "workspace:*",
     "@seroni/runtime-bun": "workspace:*",
-    "@seroni/runtime-node": "workspace:*",
     "@seroni/schema": "workspace:*",
     "@seroni/testing": "workspace:*",
     "@seroni/workflow": "workspace:*"

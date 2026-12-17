@@ -276,6 +276,17 @@ describe("long runs: the module", () => {
     assert.equal(v.value.topic, undefined);
   });
 
+  it("the audit row of a use case that starts a run names the run", async () => {
+    const rig = await rigOf();
+    const id = await rig.startExport(acmeAnn(), 1);
+    assert.ok(id.ok);
+    const audits = await rig.rows("SELECT payload::text AS p FROM outbox_messages WHERE type = 'AUDIT_LOG'");
+    assert.deepEqual(
+      audits.map((r) => JSON.parse(String(r["p"]))).map((a) => [a.entityType, a.entityId, a.operation]),
+      [["LongRun", id.value, "request-export"]],
+    );
+  });
+
   it("a push that fails rolls back the step and it is delivered again", async () => {
     const rig = await rigOf({ pushes: true });
     const id = await rig.startExport(acmeAnn(), 1);
@@ -286,8 +297,11 @@ describe("long runs: the module", () => {
     const first = await rig.platform.deliver(work);
     assert.ok(!first.ok); // 503: the platform delivers again
     assert.equal((await rig.run(acmeAnn(), id.value)).state, "QUEUED");
+    assert.deepEqual(rig.pushes.sent, [], "a step that rolled back sends nothing");
     const second = await rig.platform.deliver(work);
     assert.ok(second.ok);
+    assert.ok(rig.pushes.pushes.length > 0);
+    assert.deepEqual(rig.pushes.sent, rig.pushes.pushes);
     assert.equal((await rig.run(acmeAnn(), id.value)).state, "SUCCEEDED");
     assert.equal(await rig.count("SELECT count(*) AS n FROM export_pages"), 1);
   });

@@ -10,6 +10,11 @@ export const ID_PREFIX = "run";
 /** Named dispatch endpoint the runs' jobs are delivered to: `POST {receivers.path}/dispatch/long-runs`. */
 export const ENDPOINT_NAME = "long-runs";
 
+/** The dispatch-code pattern of every job of the runs of one application: `{application}:long-run:*`. */
+export function jobCodePattern(application: string): string {
+  return `${application}:long-run:*`;
+}
+
 /** Path the routes are served under unless the module is given another. */
 export const DEFAULT_BASE_PATH = "/api";
 

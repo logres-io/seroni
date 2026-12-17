@@ -10,7 +10,13 @@
     { "path": "../locks" },
     { "path": "../http" },
     { "path": "../httpclient" },
-    { "path": "../secrets" }
+    { "path": "../secrets" },
+    { "path": "../longrun" },
+    { "path": "../workflow" },
+    { "path": "../client-lifecycle" },
+    { "path": "../process" },
+    { "path": "../flags" },
+    { "path": "../auth" }
   ],
   "include": ["src/**/*.ts"]
 }

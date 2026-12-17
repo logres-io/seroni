@@ -1,5 +1,6 @@
 import { err, ok, type Result } from "@seroni/core";
-import type { PlatformClient, PlatformError } from "@seroni/logres";
+import type { PlatformError } from "../platform-http.ts";
+import type { PlatformClient } from "../platform.ts";
 
 /** A Scenario an application declares: a named slot clients can fill with a flow (contract section 3.1). */
 export interface ProcessScenario {

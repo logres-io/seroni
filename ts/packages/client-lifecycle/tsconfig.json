@@ -1,0 +1,19 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist"
+  },
+  "references": [
+    { "path": "../core" },
+    { "path": "../db" },
+    { "path": "../http" },
+    { "path": "../httpclient" },
+    { "path": "../locks" },
+    { "path": "../longrun" },
+    { "path": "../objectstore" },
+    { "path": "../protect" },
+    { "path": "../usecase" }
+  ],
+  "include": ["src/**/*.ts"]
+}

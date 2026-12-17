@@ -2,17 +2,17 @@ import { after, before, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import { PlatformClient, type DefinitionsCatalog } from "@seroni/logres";
 import { ServiceClient, noCircuitBreaker, noRetry } from "@seroni/httpclient";
+import { ProcessRegistry } from "@seroni/process";
+import { acmeSpec, fulfilmentSpec, richBuilder, tripSpec, unwrap } from "../../process/test/fixtures.ts";
+import { PlatformClient, type DefinitionsCatalog } from "../src/index.ts";
 import {
   ProcessManagerClient,
-  ProcessRegistry,
   declareProcessManagers,
   parseScenarioCandidates,
   processCatalogEntry,
   type ProcessScenario,
-} from "../src/index.ts";
-import { acmeSpec, fulfilmentSpec, richBuilder, tripSpec, unwrap } from "./fixtures.ts";
+} from "../src/process/index.ts";
 
 interface Recorded {
   method: string;

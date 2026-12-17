@@ -283,7 +283,7 @@ async function turnBody(
   if (rec.state === "QUEUED") {
     await one(tx.execute(MARK_RUNNING, [rec.id, rec.client, formatMs(now)]));
     rec.state = "RUNNING";
-    await pushOrAbort(r, ctx, tx, rec, now, true);
+    await pushOrAbort(r, ctx, tx, rec, now, true, after);
     after.push(() => r.metrics.started.labels(rec.kind).inc());
     return { again: true, answer: ACK, kind: rec.kind, state: "RUNNING", ended: false };
   }
@@ -297,8 +297,9 @@ async function pushOrAbort(
   rec: RunRecord,
   now: number,
   always: boolean,
+  after: After,
 ): Promise<void> {
-  const failed = await pushRun(r, ctx, tx, rec, now, always);
+  const failed = await pushRun(r, ctx, tx, rec, now, always, (fn) => void after.push(fn));
   if (failed !== undefined) throw failure("push", failed.message);
 }
 
@@ -350,7 +351,7 @@ async function step(
     rec.state = "SUCCEEDED";
     rec.steps += 1;
     if (rec.total > 0) rec.done = rec.total; // a run that succeeded is whole
-    await finish(r, ctx, tx, rec, undefined, now);
+    await finish(r, ctx, tx, rec, undefined, now, after);
     const number = rec.steps - 1;
     after.push(() => {
       spanStep(number, "succeeded");
@@ -393,7 +394,7 @@ async function step(
   rec.steps += 1;
   rec.done = out.done;
   rec.total = out.total;
-  await pushOrAbort(r, ctx, tx, rec, now, false);
+  await pushOrAbort(r, ctx, tx, rec, now, false, after);
   const number = rec.steps - 1;
   after.push(() => {
     spanStep(number, "continued");
@@ -453,7 +454,7 @@ async function endRun(
   );
   rec.state = state;
   rec.steps += stepsTaken;
-  await finish(r, ctx, tx, rec, code, now);
+  await finish(r, ctx, tx, rec, code, now, after);
   after.push(() => reportEnded(r, ctx, rec, code, now));
   return { again: false, answer: ACK, kind: rec.kind, state, ended: true };
 }
@@ -469,8 +470,9 @@ async function finish(
   rec: RunRecord,
   code: string | undefined,
   now: number,
+  after: After,
 ): Promise<void> {
-  await pushOrAbort(r, ctx, tx, rec, now, true);
+  await pushOrAbort(r, ctx, tx, rec, now, true, after);
   const bad = await emitEnded(r, ctx, tx, rec, code, now);
   if (bad !== undefined) throw failure("database", bad.message);
 }
@@ -532,7 +534,7 @@ async function failed(
         return here;
       }
       rec.state = "FAILED";
-      await finish(r, ctx, tx, rec, code, now);
+      await finish(r, ctx, tx, rec, code, now, after);
       after.push(() => {
         r.logger.error("long run: a step failed and the run is failed", fields, ctx);
         reportEnded(r, ctx, rec, code, now);

@@ -14,12 +14,9 @@
     }
   },
   "dependencies": {
-    "@seroni/core": "workspace:*",
-    "@seroni/http": "workspace:*",
-    "@seroni/logres": "workspace:*"
+    "@seroni/core": "workspace:*"
   },
   "devDependencies": {
-    "@seroni/httpclient": "workspace:*",
     "@seroni/testing": "workspace:*"
   }
 }

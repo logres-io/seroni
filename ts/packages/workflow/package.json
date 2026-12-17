@@ -13,12 +13,12 @@
     "@seroni/core": "workspace:*",
     "@seroni/db": "workspace:*",
     "@seroni/http": "workspace:*",
-    "@seroni/logres": "workspace:*",
     "@seroni/partitions": "workspace:*",
     "@seroni/trace": "workspace:*",
     "@seroni/usecase": "workspace:*"
   },
   "devDependencies": {
+    "@seroni/logres": "workspace:*",
     "@seroni/ratelimit": "workspace:*",
     "@seroni/runtime": "workspace:*",
     "@seroni/testing": "workspace:*"
