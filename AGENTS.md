@@ -41,6 +41,30 @@ Contracts live in `docs/contracts/` and are written before the code; the code is
 text. Amend a contract when the build finds it wrong, in the same commit as the fix.
 Plan and rulings: `docs/implementation-plan.md`, `docs/framework-plumbing.md`.
 
+Owner rulings of 2026-12-17 (from the API and contracts review; the reports and the list are in
+`../flowcatalyst-notes/plans-archive/seroni-api-review-2026-12-17/`):
+
+- **Each framework follows its own language's idiom**, even if that means separate documentation
+  for each language. Do not copy another language's API shape (names, builders, the module model)
+  into a port. What must agree between the languages is what crosses a process or database
+  boundary: wire formats, stored rows, SQL, config keys and environment names, error codes and
+  defaults, as the vectors in `conformance/` check them.
+- **Where a contract was silent, Go's answer is the rule** (ruling on the `undecided` cases of the
+  HTTP error and definition-sync vectors). It is written into the contract when it is adopted:
+  `http.md` section 7.1 (rule codes, inclusive bounds, the key of a decode failure, `null`, content
+  type), `flowcatalyst.md` section 2 ("What the sync sends"). A vector's `undecided` list holds what
+  is still open; runners skip it, and an entry moves to `cases` only on a ruling.
+- **The contracts are to be split to match** (decided, not done): the normative part specifies
+  that behaviour, with a vector where one is possible, and API shape moves to per-language
+  bindings. Until a contract is split, take behaviour from it, not Java's names or shapes.
+- **Decided, not built:** the integration module reads `logres.*` settings first and then
+  `flowcatalyst.*` with a deprecation warning (the module id `flowcatalyst` stays: it is a key of
+  `fw_schema_history`). Go use cases keep the interface form (`docs/go/design.md` decision 12, as
+  amended): `Authorize` and `Execute` as methods, the name given to `usecase.Define`, an explicit
+  embed for "nothing to validate" as `NoRecordCheck` is for the record check, `Authorize` taking
+  the command without `Valid[C]`. `Execute` keeps `Authorized[C]`: it is the proof `PlanOf` needs.
+  `usecase.Spec`, `DefineSpec` and `DefineLoadedSpec` are to be removed: write no new code on them.
+
 ## Build and test
 
 - `(cd java && ./mvnw -q verify)` runs everything and needs Docker (Testcontainers PostgreSQL 18 and Redis; the
@@ -260,5 +284,5 @@ and read only when `APP_ENV` is `local` or `test`.
   - `testdata/listing.txt` in `go/fwcli` lists every generated file and its tokens: rewrite it with `go test -run Listing -update` and review the diff.
   - Not built: the React Native app type (contract section 9.5 lists what must exist first; `--phone-app` is refused), Java, a `release-go-fwcli` target, a server-rendered sign-out in `fwui` (the template's `app/signout.go` works around it).
 - **Planned, not built** (each needs its contract first; do not hand-build a private substitute, and do not write docs pages for them): the application template's React Native app type.
-- **Not wanted, by ruling:** a query builder, an ORM, a container, discovery or macro code generation, and (2026-12-03) a task or fan-out helper: several things at once is an `errgroup` written out with a limit and a `recover` (`docs/go/design.md` section 1.5, `go/fw/concurrent_example_test.go`); in Java `PerClient.each` stays in order. Static queries are checked SQL (sqlc in Go, the Maven plugin in Java); dynamic ones use `database.Filter` or go-jet.
+- **Not wanted, by ruling:** an ORM, a query builder as the way queries are written, a container, discovery or macro code generation, and (2026-12-03) a task or fan-out helper: several things at once is an `errgroup` written out with a limit and a `recover` (`docs/go/design.md` section 1.5, `go/fw/concurrent_example_test.go`); in Java `PerClient.each` stays in order. Static queries, and every write of an aggregate root, are checked SQL (sqlc in Go, the Maven plugin in Java, the sqlx macros in Rust, `defineQueries` in TypeScript). A typed builder is allowed only for a statement whose shape depends on the input: a dynamic read query (optional filters, sorting, paging) and an insert of a variable number of rows: `database.Filter` or go-jet in Go, `SqlFilter` + `SqlBuilder` in Java, `sqlx::QueryBuilder` in Rust, and Kysely through `createKysely` / `execKysely` in TypeScript (owner rulings 2026-12-17: Kysely is scoped as go-jet is; a builder may also build a variable-length batch insert). A builder never owns a transaction or a migration: a batch insert runs in the transaction the runner hands the repository. Never write an aggregate's update or delete, or its single-row insert, with a builder: the `id`, `client_id` and `version` match must be SQL a reviewer reads.
 - **Phone apps:** over-the-air updates are the platform's app updates (the Expo Updates protocol, published with `fcdev updates publish`). The framework serves none and an application does not host its own.

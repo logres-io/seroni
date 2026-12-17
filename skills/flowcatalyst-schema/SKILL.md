@@ -8,8 +8,10 @@ description: Use when changing the database of an application built on the FlowC
 PostgreSQL is the only database. The schema changes only through **migrations**: plain SQL files
 that every replica applies at start-up. A query with a fixed shape is **checked SQL**: you write the
 SQL, a generator or compiler checks it against the migrated schema and writes typed code or offline
-metadata, and that output is committed. There is no ORM and no query builder, and you do not add
-one: the SQL you read is the SQL that runs.
+metadata, and that output is committed. There is no ORM, and you do not add one: the SQL you read is
+the SQL that runs. A typed builder (go-jet in Go, Kysely in TypeScript) is only for a statement whose shape
+changes with the input: a read query with optional filters, or an insert of a variable number of
+rows. An aggregate's update, delete or single-row insert is never written with it.
 
 Migrations and connections: <https://docs.logres.io/framework/core/database-and-redis/>.
 Checked SQL and dynamic queries: <https://docs.logres.io/framework/core/checked-sql/>.

@@ -715,8 +715,13 @@ dispatch-job `metadata` shape there. Until then `@fw/flowcatalyst` carries a min
 - **Compiled validators** (TypeBox `Compile`, Ajv). Code generation at run time.
 - **AsyncLocalStorage for the context.** Design rule 2 (`Context` is passed explicitly), and its
   scriptc support is unknown.
-- **An ORM or query builder** (Drizzle, Kysely, Prisma). Repositories are explicit SQL, as in Java
-  and Rust; a query builder would also own the migration table.
+- **An ORM, or a query builder as the way queries are written** (Drizzle, Prisma, Kysely's own
+  migrations and transactions). Repositories are explicit SQL, as in Java and Rust: static queries
+  and every write of an aggregate root are checked SQL (`defineQueries`). Amended by owner ruling
+  2026-12-17: Kysely is allowed, scoped as go-jet is in Go, for a statement whose shape depends on
+  the input only: a dynamic read query (optional filters, sorting, paging) and an insert of a
+  variable number of rows, through `createKysely` / `execKysely` on the framework's `Db` or `Tx`.
+  It never owns the migration table or a transaction.
 - **libpq through FFI** as the long-term driver. FFI calls are synchronous (section 1.1).
 - **Decorator-based routing or validation** (NestJS style). Decorators are out of the subset.
 
