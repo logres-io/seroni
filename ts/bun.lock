@@ -216,6 +216,27 @@
         "@seroni/testing": "workspace:*",
       },
     },
+    "packages/lint": {
+      "name": "@seroni/lint",
+      "version": "0.1.0",
+      "dependencies": {
+        "@seroni/core": "workspace:*",
+      },
+      "devDependencies": {
+        "@seroni/db": "workspace:*",
+        "@seroni/doclinks": "workspace:*",
+        "@seroni/http": "workspace:*",
+        "@seroni/objectstore": "workspace:*",
+        "@seroni/openapi": "workspace:*",
+        "@seroni/protect": "workspace:*",
+        "@seroni/schema": "workspace:*",
+        "@seroni/usecase": "workspace:*",
+        "@seroni/workflow": "workspace:*",
+      },
+      "peerDependencies": {
+        "typescript": ">=5.8 <6",
+      },
+    },
     "packages/locks": {
       "name": "@seroni/locks",
       "version": "0.1.0",
@@ -245,6 +266,7 @@
         "@seroni/client-lifecycle": "workspace:*",
         "@seroni/flags": "workspace:*",
         "@seroni/longrun": "workspace:*",
+        "@seroni/mail": "workspace:*",
         "@seroni/process": "workspace:*",
         "@seroni/runtime": "workspace:*",
         "@seroni/testing": "workspace:*",
@@ -256,6 +278,7 @@
         "@seroni/client-lifecycle": "workspace:*",
         "@seroni/flags": "workspace:*",
         "@seroni/longrun": "workspace:*",
+        "@seroni/mail": "workspace:*",
         "@seroni/process": "workspace:*",
         "@seroni/workflow": "workspace:*",
       },
@@ -264,6 +287,7 @@
         "@seroni/client-lifecycle",
         "@seroni/flags",
         "@seroni/longrun",
+        "@seroni/mail",
         "@seroni/process",
         "@seroni/workflow",
       ],
@@ -505,6 +529,7 @@
       "dependencies": {
         "@seroni/core": "workspace:*",
         "@seroni/db": "workspace:*",
+        "@seroni/http": "workspace:*",
         "@seroni/redis": "workspace:*",
         "@seroni/runtime": "workspace:*",
       },
@@ -581,6 +606,8 @@
     "@seroni/httpclient": ["@seroni/httpclient@workspace:packages/httpclient"],
 
     "@seroni/idempotency": ["@seroni/idempotency@workspace:packages/idempotency"],
+
+    "@seroni/lint": ["@seroni/lint@workspace:packages/lint"],
 
     "@seroni/locks": ["@seroni/locks@workspace:packages/locks"],
 
