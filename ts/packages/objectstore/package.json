@@ -1,0 +1,20 @@
+{
+  "name": "@seroni/objectstore",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "@seroni/core": "workspace:*",
+    "@seroni/http": "workspace:*",
+    "@seroni/secrets": "workspace:*"
+  },
+  "devDependencies": {
+    "@seroni/testing": "workspace:*"
+  }
+}
