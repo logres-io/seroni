@@ -229,3 +229,60 @@ describe("Conformance: filesign/pgp.json", () => {
     });
   }
 });
+
+interface PgpKeysVector {
+  now: string;
+  cases: {
+    name: string;
+    publicKeyAsc: string;
+    inline: boolean;
+    signatureBase64: string;
+    payloadBase64: string;
+    expect: string;
+  }[];
+}
+
+describe("Conformance: filesign/pgp-keys.json", () => {
+  const vec = readConformanceJson<PgpKeysVector>("filesign/pgp-keys.json");
+  assert.ok(vec.cases.length >= 12, `expected >= 12 pgp-keys cases, got ${vec.cases.length}`);
+  for (const tc of vec.cases) {
+    it(tc.name, async () => {
+      const ring = pgp.parseKeyRing(tc.publicKeyAsc);
+      assert.ok(ring.ok, ring.ok ? "" : ring.error.message);
+      const sig = new Uint8Array(Buffer.from(tc.signatureBase64, "base64"));
+      const payload = new Uint8Array(Buffer.from(tc.payloadBase64, "base64"));
+      const opts = { keyRing: ring.value, verifyTime: vec.now };
+      let reason: string;
+      if (tc.inline) {
+        const res = await pgp.verifyInline(sig, opts);
+        reason = res.ok ? "valid" : res.error.reason;
+        if (res.ok) assert.deepEqual(Buffer.from(res.value.payload), Buffer.from(payload));
+      } else {
+        const res = await pgp.verifyDetached(sig, payload, opts);
+        reason = res.ok ? "valid" : res.error.reason;
+      }
+      assert.equal(reason, tc.expect);
+    });
+  }
+});
+
+interface CmsChainsVector {
+  now: string;
+  payloadBase64: string;
+  cases: { name: string; rootPem: string; signatureBase64: string; expect: string }[];
+}
+
+describe("Conformance: filesign/cms-chains.json", () => {
+  const vec = readConformanceJson<CmsChainsVector>("filesign/cms-chains.json");
+  assert.ok(vec.cases.length >= 16, `expected >= 16 cms-chains cases, got ${vec.cases.length}`);
+  const payload = new Uint8Array(Buffer.from(vec.payloadBase64, "base64"));
+  for (const tc of vec.cases) {
+    it(tc.name, { timeout: 10_000 }, async () => {
+      const roots = cms.parseCertificatesPem(tc.rootPem);
+      assert.ok(roots.ok, roots.ok ? "" : roots.error.message);
+      const sig = new Uint8Array(Buffer.from(tc.signatureBase64, "base64"));
+      const res = await cms.verifyDetached(sig, payload, { roots: roots.value, verifyTime: vec.now });
+      assert.equal(res.ok ? "valid" : res.error.reason, tc.expect, res.ok ? "" : res.error.detail);
+    });
+  }
+});

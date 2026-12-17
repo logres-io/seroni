@@ -452,6 +452,61 @@ describe("fc-file-sig/v1 signed ZIP bundles", () => {
   });
 });
 
+describe("fc-file-sig/v1 bytes that Go also reads and writes", () => {
+  it("exports an ML-DSA-65 key as the seed alone, the only form that Go's x509 reads", () => {
+    const key = must(generateMlDsa65Key("pq-1"));
+    const pem = key.toPrivateKeyPem();
+    const der = Buffer.from(pem.replace(/-----[^-]+-----|\s/g, ""), "base64");
+    assert.equal(der.byteLength, 54);
+    const again = must(parsePrivateKeyPem("pq-1", pem));
+    assert.deepEqual(again.publicKey().toJwk(), key.publicKey().toJwk());
+  });
+
+  it("verifies a ZIP that holds an empty file", async () => {
+    const key = must(generateEd25519Key("ed-1"));
+    const keys = must(KeySet.fromSigners([key]));
+    const zip = must(
+      await createSignedZip([key], [{ path: "empty.csv", data: "" }, { path: "a.csv", data: "a" }], {
+        issuer: "https://acme.example.test",
+      }),
+    );
+    const res = await verifySignedZip(zip.zipBytes, keys);
+    assert.ok(res.ok, res.ok ? "" : res.error.message);
+  });
+
+  it("refuses a byte order mark in a payload, a key set and a ZIP entry name", async () => {
+    const key = must(generateEd25519Key("ed-1"));
+    const keys = must(KeySet.fromSigners([key]));
+    const bom = "\ufeff";
+    const digest = must(await digestFile("a.csv", undefined, "a"));
+    const payload = JSON.stringify({
+      version: VERSION,
+      issuer: "https://acme.example.test",
+      issuedAt: "2026-06-01T12:00:00Z",
+      clientId: null, // a null member is an absent one
+      files: [digest],
+    });
+    const good = await verifyEnvelope(keys, signRawPayload([key], payload));
+    assert.ok(good.ok, good.ok ? "" : good.error.message);
+    const marked = await verifyEnvelope(keys, signRawPayload([key], bom + payload));
+    assert.equal(marked.ok ? "valid" : marked.error.reason, VerificationReason.MALFORMED);
+    assert.equal(parseJwks(new TextEncoder().encode(bom + JSON.stringify(keys.toJwks()))).ok, false);
+
+    // Three bytes are free in the name "xxxa.csv": put the mark there in both headers.
+    const zip = must(
+      await createSignedZip([key], [{ path: "xxxa.csv", data: "a" }], {
+        issuer: "https://acme.example.test",
+      }),
+    );
+    const bytes = Buffer.from(zip.zipBytes);
+    for (let at = bytes.indexOf("xxxa.csv"); at >= 0; at = bytes.indexOf("xxxa.csv", at + 1)) {
+      bytes.set([0xef, 0xbb, 0xbf], at);
+    }
+    const res = await verifySignedZip(new Uint8Array(bytes), keys);
+    assert.equal(res.ok ? "valid" : res.error.reason, VerificationReason.INVALID_PATH);
+  });
+});
+
 describe("fc-file-sig/v1 HTTP headers and JWKSFetcher", () => {
   it("formats Content-Digest, X-FC-Signature-Manifest, and serves JWKS responses", async () => {
     const ed = must(generateEd25519Key("http-ed-1"));

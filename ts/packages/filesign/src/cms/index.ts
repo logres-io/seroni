@@ -683,8 +683,9 @@ function parseRsaPssSaltLen(
   hashInfo: DigestInfo,
   allowSha1: boolean,
 ): Result<number, CmsVerificationError> {
-  let saltLen: number = cryptoConstants.RSA_PSS_SALTLEN_AUTO;
-  if (params === null) return ok(saltLen);
+  if (params === null) return ok(cryptoConstants.RSA_PSS_SALTLEN_AUTO);
+  // RFC 4055: parameters without a saltLength mean 20 bytes.
+  let saltLen: number = 20;
 
   if (params.tagClass !== ASN1_CLASS_UNIVERSAL || params.tagNumber !== TAG_SEQUENCE) {
     return err(cmsRefuse(CmsReason.MALFORMED, "RSA-PSS params is not SEQUENCE"));
@@ -752,7 +753,7 @@ function parseRsaPssSaltLen(
       if (sl < 0) {
         return err(cmsRefuse(CmsReason.MALFORMED, `negative RSA-PSS saltLength ${sl}`));
       }
-      if (sl > 0) saltLen = sl;
+      saltLen = sl > 0 ? sl : cryptoConstants.RSA_PSS_SALTLEN_AUTO;
     } else if (field.tagNumber === 3) {
       // trailerField
       const tfRes = decodeIntegerBigInt(innerRes.value.valueBytes);
@@ -852,75 +853,88 @@ function isWithinValidity(cert: ParsedCertificate, verifyTimeMs: number): boolea
   return verifyTimeMs >= cert.notBefore.getTime() && verifyTimeMs <= cert.notAfter.getTime();
 }
 
+// An attacker can send hundreds of certificates that all name each other as issuer, so the
+// search for a chain stops after this many signature checks, as Go's does.
+const MAX_CHAIN_SIGNATURE_CHECKS = 100;
+const MAX_INTERMEDIATES = 10;
+
+function isSignedBy(child: ParsedCertificate, issuer: ParsedCertificate): boolean {
+  if (!child.strongSignature) return false;
+  try {
+    return child.x509.verify(issuer.x509.publicKey);
+  } catch {
+    return false;
+  }
+}
+
 function verifyChainToRoots(
   leaf: ParsedCertificate,
   roots: readonly ParsedCertificate[],
   intermediates: readonly ParsedCertificate[],
   verifyTimeMs: number,
 ): Result<void, CmsVerificationError> {
-  const maxDepth = 10;
-  let sawExpired = false;
+  const untrusted = (detail: string) => err(cmsRefuse(CmsReason.UNTRUSTED_SIGNER, detail));
+  if (leaf.hasUnknownCriticalExtension) {
+    return untrusted("signer certificate has an unknown critical extension");
+  }
+  if (!isWithinValidity(leaf, verifyTimeMs)) {
+    return err(cmsRefuse(CmsReason.CERT_EXPIRED, "signer certificate is not valid at this time"));
+  }
+  if (roots.some((root) => bytesEqual(root.raw, leaf.raw))) return ok(undefined);
 
+  let sawExpired = false;
+  let checks = 0;
+
+  // `namesBelow`: a certificate below in the chain carries names that a name constraint limits.
   const search = (
     current: ParsedCertificate,
     intermCount: number,
+    namesBelow: boolean,
     visited: Set<string>,
   ): boolean => {
-    // Check direct issuance by any explicit root
-    for (const root of roots) {
-      if (!bytesEqual(current.rawIssuer, root.rawSubject)) continue;
-      if (!root.isCa && !bytesEqual(current.raw, root.raw)) continue;
-      if (root.keyUsage !== null && (root.keyUsage & KEY_USAGE_KEY_CERT_SIGN) === 0) continue;
-      if (root.maxPathLen !== null && intermCount > root.maxPathLen) continue;
-      let sigOk = false;
-      try {
-        sigOk = current.x509.verify(root.x509.publicKey);
-      } catch {
-        sigOk = false;
+    const mayIssue = (issuer: ParsedCertificate, isRoot: boolean): boolean => {
+      if (!bytesEqual(current.rawIssuer, issuer.rawSubject)) return false;
+      if (++checks > MAX_CHAIN_SIGNATURE_CHECKS) return false;
+      if (isRoot ? !issuer.mayBeAnchor : !issuer.isCa) return false;
+      if (issuer.keyUsage !== null && (issuer.keyUsage & KEY_USAGE_KEY_CERT_SIGN) === 0) {
+        return false;
       }
-      if (!sigOk) continue;
-      if (!isWithinValidity(current, verifyTimeMs) || !isWithinValidity(root, verifyTimeMs)) {
+      if (issuer.maxPathLen !== null && intermCount > issuer.maxPathLen) return false;
+      if (issuer.hasUnknownCriticalExtension) return false;
+      // Name constraints are not evaluated here, so a chain that would need it is refused.
+      if (issuer.hasNameConstraints && namesBelow) return false;
+      if (!isSignedBy(current, issuer)) return false;
+      if (!isWithinValidity(issuer, verifyTimeMs)) {
         sawExpired = true;
-        continue;
+        return false;
       }
       return true;
-    }
+    };
 
-    if (intermCount >= maxDepth) return false;
+    for (const root of roots) {
+      if (mayIssue(root, true)) return true;
+    }
+    if (intermCount >= MAX_INTERMEDIATES) return false;
     for (const inter of intermediates) {
-      if (visited.has(inter.sha256Hex)) continue;
-      if (!bytesEqual(current.rawIssuer, inter.rawSubject)) continue;
-      if (!inter.isCa) continue;
-      if (inter.keyUsage !== null && (inter.keyUsage & KEY_USAGE_KEY_CERT_SIGN) === 0) continue;
-      if (inter.maxPathLen !== null && intermCount > inter.maxPathLen) continue;
-      let sigOk = false;
-      try {
-        sigOk = current.x509.verify(inter.x509.publicKey);
-      } catch {
-        sigOk = false;
-      }
-      if (!sigOk) continue;
-      if (!isWithinValidity(current, verifyTimeMs) || !isWithinValidity(inter, verifyTimeMs)) {
-        sawExpired = true;
-        continue;
-      }
+      if (checks > MAX_CHAIN_SIGNATURE_CHECKS) return false;
+      if (visited.has(inter.sha256Hex) || !mayIssue(inter, false)) continue;
       visited.add(inter.sha256Hex);
-      if (search(inter, intermCount + 1, visited)) return true;
+      if (search(inter, intermCount + 1, namesBelow || inter.hasSubjectAltName, visited)) {
+        return true;
+      }
       visited.delete(inter.sha256Hex);
     }
     return false;
   };
 
-  const visited = new Set<string>([leaf.sha256Hex]);
-  if (!search(leaf, 0, visited)) {
-    if (sawExpired) {
-      return err(cmsRefuse(CmsReason.CERT_EXPIRED, "signer certificate chain expired"));
-    }
-    return err(
-      cmsRefuse(CmsReason.UNTRUSTED_SIGNER, "certificate chain verification failed"),
-    );
+  if (search(leaf, 0, leaf.hasSubjectAltName, new Set([leaf.sha256Hex]))) return ok(undefined);
+  if (checks > MAX_CHAIN_SIGNATURE_CHECKS) {
+    return untrusted("certificate chain needs too many signature checks");
   }
-  return ok(undefined);
+  if (sawExpired) {
+    return err(cmsRefuse(CmsReason.CERT_EXPIRED, "signer certificate chain expired"));
+  }
+  return untrusted("certificate chain verification failed");
 }
 
 function verifyCertTrust(

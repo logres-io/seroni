@@ -504,6 +504,67 @@ export const KEY_USAGE_CRL_SIGN = 1 << 6;
 const OID_EXT_SUBJECT_KEY_ID = "2.5.29.14";
 const OID_EXT_KEY_USAGE = "2.5.29.15";
 const OID_EXT_BASIC_CONSTRAINTS = "2.5.29.19";
+const OID_EXT_SUBJECT_ALT_NAME = "2.5.29.17";
+const OID_EXT_NAME_CONSTRAINTS = "2.5.29.30";
+
+// The critical extensions a chain may carry. Any other critical extension says something
+// this verifier does not understand, so a certificate with one is refused (RFC 5280, 4.2).
+const UNDERSTOOD_EXTENSIONS: ReadonlySet<string> = new Set([
+  OID_EXT_KEY_USAGE,
+  OID_EXT_SUBJECT_ALT_NAME,
+  OID_EXT_BASIC_CONSTRAINTS,
+  OID_EXT_NAME_CONSTRAINTS,
+  "2.5.29.31", // cRLDistributionPoints
+  "2.5.29.32", // certificatePolicies
+  "2.5.29.33", // policyMappings
+  "2.5.29.35", // authorityKeyIdentifier
+  "2.5.29.36", // policyConstraints
+  "2.5.29.37", // extKeyUsage
+  "2.5.29.54", // inhibitAnyPolicy
+]);
+
+const OID_RSASSA_PSS_SIG = "1.2.840.113549.1.1.10";
+
+// The algorithms a certificate in a chain may be signed with: no MD5 and no SHA-1.
+const CERT_SIGNATURE_OIDS: ReadonlySet<string> = new Set([
+  "1.2.840.113549.1.1.11", // sha256WithRSAEncryption
+  "1.2.840.113549.1.1.12",
+  "1.2.840.113549.1.1.13",
+  "1.2.840.10045.4.3.2", // ecdsa-with-SHA256
+  "1.2.840.10045.4.3.3",
+  "1.2.840.10045.4.3.4",
+  "1.3.101.112", // Ed25519
+  "2.16.840.1.101.3.4.3.17", // ML-DSA
+  "2.16.840.1.101.3.4.3.18",
+  "2.16.840.1.101.3.4.3.19",
+]);
+
+const PSS_HASH_OIDS: ReadonlySet<string> = new Set([
+  "2.16.840.1.101.3.4.2.1", // SHA-256
+  "2.16.840.1.101.3.4.2.2",
+  "2.16.840.1.101.3.4.2.3",
+]);
+
+function isStrongCertSignature(algorithm: DerElement): boolean {
+  const parts = parseDerChildren(algorithm.valueBytes);
+  if (!parts.ok || parts.value.length === 0) return false;
+  const oid = decodeOid(parts.value[0]!.valueBytes);
+  if (!oid.ok) return false;
+  if (oid.value !== OID_RSASSA_PSS_SIG) return CERT_SIGNATURE_OIDS.has(oid.value);
+  // RSA-PSS names its hash in [0]; without it the hash is SHA-1.
+  const params = parts.value[1];
+  if (params === undefined) return false;
+  const fields = parseDerChildren(params.valueBytes);
+  if (!fields.ok) return false;
+  const hashField = fields.value.find((f) => f.tagClass === ASN1_CLASS_CONTEXT && f.tagNumber === 0);
+  if (hashField === undefined) return false;
+  const hashAlg = parseDerSingle(hashField.valueBytes);
+  if (!hashAlg.ok) return false;
+  const hashParts = parseDerChildren(hashAlg.value.valueBytes);
+  if (!hashParts.ok || hashParts.value.length === 0) return false;
+  const hashOid = decodeOid(hashParts.value[0]!.valueBytes);
+  return hashOid.ok && PSS_HASH_OIDS.has(hashOid.value);
+}
 
 export interface ParsedCertificate {
   readonly x509: X509Certificate;
@@ -520,6 +581,14 @@ export interface ParsedCertificate {
   readonly keyUsage: number | null;
   readonly isCa: boolean;
   readonly maxPathLen: number | null;
+  /** True when this certificate may sign other certificates as a trust anchor. */
+  readonly mayBeAnchor: boolean;
+  /** False when the certificate is signed with MD5, SHA-1 or an algorithm nobody checks. */
+  readonly strongSignature: boolean;
+  /** True when a critical extension is present that this verifier does not understand. */
+  readonly hasUnknownCriticalExtension: boolean;
+  readonly hasNameConstraints: boolean;
+  readonly hasSubjectAltName: boolean;
 }
 
 /**
@@ -546,12 +615,17 @@ export function parseX509CertDer(der: Uint8Array): Result<ParsedCertificate, str
   const tbs = tbsChildrenRes.value;
 
   let idx = 0;
+  let version = 1;
   // Optional version [0] EXPLICIT
   if (
     idx < tbs.length &&
     tbs[idx]!.tagClass === ASN1_CLASS_CONTEXT &&
     tbs[idx]!.tagNumber === 0
   ) {
+    const versionElem = parseDerSingle(tbs[idx]!.valueBytes);
+    const value = versionElem.ok ? decodeIntegerBigInt(versionElem.value.valueBytes) : versionElem;
+    if (!value.ok) return err("malformed X.509 version");
+    version = Number(value.value) + 1;
     idx++;
   }
   // serialNumber, signature, issuer, validity, subject, subjectPublicKeyInfo
@@ -580,6 +654,10 @@ export function parseX509CertDer(der: Uint8Array): Result<ParsedCertificate, str
   let keyUsage: number | null = null;
   let isCa = false;
   let maxPathLen: number | null = null;
+  let hasBasicConstraints = false;
+  let hasUnknownCriticalExtension = false;
+  let hasNameConstraints = false;
+  let hasSubjectAltName = false;
 
   // Look for [3] EXPLICIT Extensions
   for (let i = idx + 6; i < tbs.length; i++) {
@@ -595,6 +673,16 @@ export function parseX509CertDer(der: Uint8Array): Result<ParsedCertificate, str
         const oidRes = decodeOid(partsRes.value[0]!.valueBytes);
         if (!oidRes.ok) continue;
         const oid = oidRes.value;
+        const criticalElem = partsRes.value[1]!;
+        const critical =
+          partsRes.value.length > 2 &&
+          criticalElem.tagClass === ASN1_CLASS_UNIVERSAL &&
+          criticalElem.tagNumber === TAG_BOOLEAN &&
+          criticalElem.valueBytes.byteLength > 0 &&
+          criticalElem.valueBytes[0] !== 0;
+        if (critical && !UNDERSTOOD_EXTENSIONS.has(oid)) hasUnknownCriticalExtension = true;
+        if (oid === OID_EXT_NAME_CONSTRAINTS) hasNameConstraints = true;
+        if (oid === OID_EXT_SUBJECT_ALT_NAME) hasSubjectAltName = true;
         // extnValue is the last element (OCTET STRING)
         const valOctet = partsRes.value[partsRes.value.length - 1]!;
         if (
@@ -632,6 +720,7 @@ export function parseX509CertDer(der: Uint8Array): Result<ParsedCertificate, str
             }
           }
         } else if (oid === OID_EXT_BASIC_CONSTRAINTS) {
+          hasBasicConstraints = true;
           const bcElem = parseDerSingle(valOctet.valueBytes);
           if (bcElem.ok) {
             const bcChildren = parseDerChildren(bcElem.value.valueBytes);
@@ -670,5 +759,11 @@ export function parseX509CertDer(der: Uint8Array): Result<ParsedCertificate, str
     keyUsage,
     isCa,
     maxPathLen,
+    // Version 1 certificates have no extensions to say it with: old internal CAs are such.
+    mayBeAnchor: hasBasicConstraints ? isCa : version !== 3,
+    strongSignature: isStrongCertSignature(certChildrenRes.value[1]!),
+    hasUnknownCriticalExtension,
+    hasNameConstraints,
+    hasSubjectAltName,
   });
 }

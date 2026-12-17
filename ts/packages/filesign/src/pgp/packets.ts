@@ -28,6 +28,8 @@ export const HASH_SHA256 = 8;
 export const HASH_SHA384 = 9;
 export const HASH_SHA512 = 10;
 export const HASH_SHA224 = 11;
+export const HASH_SHA3_256 = 12;
+export const HASH_SHA3_512 = 14;
 
 export const SIG_TYPE_BINARY = 0x00;
 export const SIG_TYPE_TEXT = 0x01;
@@ -40,16 +42,22 @@ export const SIG_TYPE_PRIMARY_BINDING = 0x19;
 export const SIG_TYPE_DIRECT_KEY = 0x1f;
 export const SIG_TYPE_KEY_REVOCATION = 0x20;
 export const SIG_TYPE_SUBKEY_REVOCATION = 0x28;
+export const SIG_TYPE_CERT_REVOCATION = 0x30;
 
 export const SUBPACKET_CREATION_TIME = 2;
 export const SUBPACKET_SIG_EXPIRATION = 3;
+export const SUBPACKET_EXPORTABLE = 4;
 export const SUBPACKET_KEY_EXPIRATION = 9;
 export const SUBPACKET_ISSUER_KEY_ID = 16;
+export const SUBPACKET_NOTATION = 20;
+export const SUBPACKET_PRIMARY_USER_ID = 25;
 export const SUBPACKET_KEY_FLAGS = 27;
+export const SUBPACKET_REVOCATION_REASON = 29;
+export const SUBPACKET_EMBEDDED_SIGNATURE = 32;
 export const SUBPACKET_ISSUER_FINGERPRINT = 33;
 
 const MIN_RSA_BITS = 2048;
-const UTF8_DECODER = new TextDecoder("utf-8");
+const UTF8_DECODER = new TextDecoder("utf-8", { ignoreBOM: true });
 
 export interface RawPacket {
   readonly tag: number;
@@ -496,7 +504,13 @@ export interface ParsedSignature {
   readonly creationTimeSec: number | null;
   readonly sigExpirationSec: number | null;
   readonly keyExpirationSec: number | null;
+  /** Null without a key flags subpacket; such a key may not sign. */
   readonly keyFlags: number | null;
+  readonly isPrimaryUserId: boolean;
+  readonly revocationReason: number | null;
+  readonly hasCriticalNotation: boolean;
+  /** The subkey's own signature over the primary key (RFC 9580, 5.2.3.34). */
+  readonly embeddedSignature: ParsedSignature | null;
   readonly issuerKeyIdHex: string | null;
   readonly issuerFingerprintHex: string | null;
 }
@@ -505,6 +519,16 @@ function readUint32BE(buf: Uint8Array, off: number): number {
   return ((buf[off]! << 24) | (buf[off + 1]! << 16) | (buf[off + 2]! << 8) | buf[off + 3]!) >>> 0;
 }
 
+// The subpackets that may be critical. Any other critical one changes what the signature
+// means in a way nobody here understands, so the signature does not count.
+const UNDERSTOOD_SUBPACKETS: ReadonlySet<number> = new Set([
+  2, 3, 4, 5, 6, 9, 11, 16, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 32, 33, 35, 39,
+]);
+
+/**
+ * Reads a signature packet. An error that starts with "unsupported" means the packet is to be
+ * passed over; any other error means it is broken.
+ */
 export function parseSignaturePacket(body: Uint8Array): Result<ParsedSignature, string> {
   if (body.byteLength < 6) return err("truncated signature packet");
   const version = body[0]!;
@@ -570,6 +594,10 @@ export function parseSignaturePacket(body: Uint8Array): Result<ParsedSignature, 
   let sigExpirationSec: number | null = null;
   let keyExpirationSec: number | null = null;
   let keyFlags: number | null = null;
+  let isPrimaryUserId = false;
+  let revocationReason: number | null = null;
+  let hasCriticalNotation = false;
+  let embeddedSignature: ParsedSignature | null = null;
   let issuerKeyIdHex: string | null = null;
   let issuerFingerprintHex: string | null = null;
 
@@ -582,13 +610,36 @@ export function parseSignaturePacket(body: Uint8Array): Result<ParsedSignature, 
     } else if (sp.type === SUBPACKET_KEY_EXPIRATION && sp.data.byteLength === 4) {
       const v = readUint32BE(sp.data, 0);
       keyExpirationSec = v === 0 ? null : v;
-    } else if (sp.type === SUBPACKET_KEY_FLAGS && sp.data.byteLength >= 1) {
-      keyFlags = sp.data[0]!;
+    } else if (sp.type === SUBPACKET_KEY_FLAGS) {
+      keyFlags = sp.data[0] ?? 0;
+    } else if (sp.type === SUBPACKET_PRIMARY_USER_ID && sp.data.byteLength === 1) {
+      isPrimaryUserId = sp.data[0] !== 0;
+    } else if (sp.type === SUBPACKET_REVOCATION_REASON && sp.data.byteLength >= 1) {
+      revocationReason = sp.data[0]!;
+    } else if (sp.type === SUBPACKET_NOTATION && sp.critical) {
+      hasCriticalNotation = true;
+    } else if (sp.type === SUBPACKET_EXPORTABLE && sp.data[0] === 0) {
+      return err("unsupported non-exportable certification");
+    } else if (sp.critical && !UNDERSTOOD_SUBPACKETS.has(sp.type)) {
+      return err(`unsupported critical signature subpacket ${sp.type}`);
     } else if (sp.type === SUBPACKET_ISSUER_KEY_ID && sp.data.byteLength === 8) {
       issuerKeyIdHex = bytesToHex(sp.data).toUpperCase();
     } else if (sp.type === SUBPACKET_ISSUER_FINGERPRINT && sp.data.byteLength >= 21) {
       issuerFingerprintHex = bytesToHex(sp.data.subarray(1));
     }
+  }
+  for (const sp of [...hashedRes.value, ...unhashedRes.value]) {
+    if (sp.type !== SUBPACKET_EMBEDDED_SIGNATURE) continue;
+    // Such a signature is always of type 0x19, which itself may not embed another one.
+    if (embeddedSignature !== null || sigType === SIG_TYPE_PRIMARY_BINDING) {
+      return err("unexpected embedded signature");
+    }
+    const embeddedRes = parseSignaturePacket(sp.data);
+    if (!embeddedRes.ok) return err(embeddedRes.error);
+    if (embeddedRes.value.sigType !== SIG_TYPE_PRIMARY_BINDING) {
+      return err("embedded signature has the wrong type");
+    }
+    embeddedSignature = embeddedRes.value;
   }
   for (const sp of unhashedRes.value) {
     if (
@@ -622,6 +673,10 @@ export function parseSignaturePacket(body: Uint8Array): Result<ParsedSignature, 
     sigExpirationSec,
     keyExpirationSec,
     keyFlags,
+    isPrimaryUserId,
+    revocationReason,
+    hasCriticalNotation,
+    embeddedSignature,
     issuerKeyIdHex,
     issuerFingerprintHex,
   });

@@ -1,3 +1,4 @@
+import { constants as bufferConstants } from "node:buffer";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { deflateRawSync, inflateRawSync } from "node:zlib";
 import { err, ok, parseRfc3339, type Result } from "@seroni/core";
@@ -21,7 +22,8 @@ import {
 import { verifyEnvelope } from "./verify.ts";
 
 const UTF8_ENCODER = new TextEncoder();
-const UTF8_DECODER = new TextDecoder("utf-8", { fatal: true });
+// Bytes that are not UTF-8, and a byte order mark, stay visible: validatePath refuses them.
+const ENTRY_NAME_DECODER = new TextDecoder("utf-8", { ignoreBOM: true });
 
 const SIG_LFH = 0x04034b50;
 const SIG_CDH = 0x02014b50;
@@ -273,6 +275,23 @@ export async function createSignedZip(
     localOffset: 0,
   });
 
+  const archiveBytes = entries.reduce(
+    (sum, e) => sum + 76 + 2 * e.nameBytes.byteLength + e.compSize,
+    22,
+  );
+  if (
+    entries.length >= 0xffff ||
+    archiveBytes >= 0xffffffff ||
+    entries.some((e) => e.uncompSize >= 0xffffffff)
+  ) {
+    // Larger archives need ZIP64 records, which this writer does not have.
+    return err(
+      verificationError(
+        VerificationReason.MALFORMED,
+        "signed zip is limited to 65533 files and 4 GiB",
+      ),
+    );
+  }
   const zipBytes = buildZipArchive(entries);
   return ok({
     zipBytes,
@@ -289,6 +308,20 @@ interface ParsedZipEntry {
   readonly uncompSize: number;
   readonly localOffset: number;
   readonly isDir: boolean;
+}
+
+function isDirectoryMode(creator: number, externalAttr: number): boolean {
+  switch (creator) {
+    case 3: // Unix
+    case 19: // macOS
+      return ((externalAttr >>> 16) & 0xf000) === 0x4000;
+    case 0: // FAT
+    case 11: // NTFS
+    case 14: // VFAT
+      return (externalAttr & 0x10) !== 0;
+    default:
+      return false;
+  }
 }
 
 function parseZipEntries(zipBytes: Uint8Array): Result<ParsedZipEntry[], VerificationError> {
@@ -377,14 +410,7 @@ function parseZipEntries(zipBytes: Uint8Array): Result<ParsedZipEntry[], Verific
       );
     }
 
-    let name: string;
-    try {
-      name = UTF8_DECODER.decode(zipBytes.subarray(nameStart, extraStart));
-    } catch {
-      return err(
-        verificationError(VerificationReason.MALFORMED, "open zip: invalid UTF-8 entry name"),
-      );
-    }
+    const name = ENTRY_NAME_DECODER.decode(zipBytes.subarray(nameStart, extraStart));
 
     // Parse ZIP64 extra field (0x0001) if needed
     if (uncompSize === 0xffffffff || compSize === 0xffffffff || localOffset === 0xffffffff) {
@@ -414,8 +440,7 @@ function parseZipEntries(zipBytes: Uint8Array): Result<ParsedZipEntry[], Verific
       }
     }
 
-    const unixMode = (versionMadeBy >>> 8) === 3 ? (externalAttr >>> 16) & 0xf000 : 0;
-    const isDir = name.endsWith("/") || unixMode === 0x4000;
+    const isDir = name.endsWith("/") || isDirectoryMode(versionMadeBy >>> 8, externalAttr);
 
     entries.push({ name, method, crc, compSize, uncompSize, localOffset, isDir });
     pos = nextPos;
@@ -467,7 +492,11 @@ function extractZipEntry(
     plain = compressed;
   } else if (entry.method === METHOD_DEFLATE) {
     try {
-      const buf = inflateRawSync(compressed, { maxOutputLength: maxBytes });
+      // Zero is not a valid limit, so an empty file is inflated with room for one byte; the
+      // caller compares the exact size.
+      const buf = inflateRawSync(compressed, {
+        maxOutputLength: Math.min(Math.max(maxBytes, 1), bufferConstants.MAX_LENGTH),
+      });
       plain = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
     } catch (e) {
       const code = (e as NodeJS.ErrnoException | undefined)?.code;
@@ -572,17 +601,17 @@ export async function verifySignedZip(
 
   // Exact bijection check
   const manifestPaths = new Set(vm.payload.files.map((f) => f.path));
-  for (const name of entries.keys()) {
-    if (!manifestPaths.has(name)) {
-      return err(
-        verificationError(
-          VerificationReason.UNEXPECTED_FILE,
-          `unsigned entry "${name}" present in zip`,
-        ),
-      );
-    }
-  }
   if (entries.size !== vm.payload.files.length) {
+    for (const name of entries.keys()) {
+      if (!manifestPaths.has(name)) {
+        return err(
+          verificationError(
+            VerificationReason.UNEXPECTED_FILE,
+            `unsigned entry "${name}" present in zip`,
+          ),
+        );
+      }
+    }
     return err(
       verificationError(
         VerificationReason.FILE_MISSING,

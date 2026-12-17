@@ -29,6 +29,7 @@ import {
   SUBPACKET_ISSUER_FINGERPRINT,
   SUBPACKET_ISSUER_KEY_ID,
   SUBPACKET_KEY_EXPIRATION,
+  SUBPACKET_KEY_FLAGS,
   SUBPACKET_SIG_EXPIRATION,
 } from "../src/pgp/packets.ts";
 
@@ -280,7 +281,8 @@ function createTestIdentity(
   const keyHashData = concat(new Uint8Array([0x99]), u16be(pubPacketBody.byteLength), pubPacketBody);
   const uidHashData = concat(new Uint8Array([0xb4]), u32be(uidBytes.byteLength), uidBytes);
 
-  const extraSubs: Uint8Array[] = [];
+  // A key signs files only when its self-signature says so.
+  const extraSubs: Uint8Array[] = [encodeSubpacket(SUBPACKET_KEY_FLAGS, new Uint8Array([0x03]))];
   if (opts.keyExpirationSec !== undefined) {
     extraSubs.push(encodeSubpacket(SUBPACKET_KEY_EXPIRATION, u32be(opts.keyExpirationSec)));
   }
@@ -585,7 +587,7 @@ describe("OpenPGP security policies (hashes, trailing packets, expiry, revocatio
       verifyTime: nowDate,
     });
     assert.equal(revRes.ok, false);
-    if (!revRes.ok) assert.equal(revRes.error.reason, pgp.PgpReason.UNTRUSTED_SIGNER);
+    if (!revRes.ok) assert.equal(revRes.error.reason, pgp.PgpReason.INVALID_SIGNATURE);
 
     // 4. RSA 1024-bit key refused
     const weakRsa = createTestIdentity("rsa-1024", creationSec);

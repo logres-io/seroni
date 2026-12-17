@@ -41,7 +41,7 @@ import {
 } from "./types.ts";
 
 const UTF8_ENCODER = new TextEncoder();
-const UTF8_DECODER = new TextDecoder("utf-8", { fatal: true });
+const UTF8_DECODER = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const DOMAIN_PREFIX_BYTES = UTF8_ENCODER.encode(DOMAIN_PREFIX);
 const SHA256_BYTES = 32;
 const SHA512_BYTES = 64;
@@ -90,6 +90,9 @@ export function parseEnvelope(
     return err(verificationError(VerificationReason.MALFORMED, "envelope must be a JSON object"));
   }
   const obj = raw as Record<string, unknown>;
+  if (obj["version"] !== undefined && obj["version"] !== null && typeof obj["version"] !== "string") {
+    return err(verificationError(VerificationReason.MALFORMED, "envelope version must be a string"));
+  }
   const version = typeof obj["version"] === "string" ? obj["version"] : "";
   if (version !== VERSION) {
     return err(
@@ -165,12 +168,17 @@ function resolveNowMs(opts: VerifyOptions): Result<number, VerificationError> {
   return ok(instantToMillis(opts.now));
 }
 
+// A null member is an absent one, as in Go's JSON reader.
+function withoutNulls(obj: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(obj).filter(([, value]) => value !== null));
+}
+
 function parseValidatedPayload(
   payloadBytes: Uint8Array,
 ): Result<Payload, VerificationError> {
   const strictRes = parsePayloadJsonStrict(payloadBytes);
   if (!strictRes.ok) return strictRes;
-  const obj = strictRes.value;
+  const obj = withoutNulls(strictRes.value);
 
   const version = typeof obj["version"] === "string" ? obj["version"] : "";
   if (version !== VERSION) {
@@ -220,7 +228,6 @@ function parseValidatedPayload(
   let metadata: Record<string, string> | undefined;
   if (obj["metadata"] !== undefined) {
     if (
-      obj["metadata"] === null ||
       typeof obj["metadata"] !== "object" ||
       Array.isArray(obj["metadata"])
     ) {
@@ -248,7 +255,7 @@ function parseValidatedPayload(
     if (item === null || typeof item !== "object" || Array.isArray(item)) {
       return err(verificationError(VerificationReason.MALFORMED, "file entry must be an object"));
     }
-    const f = item as Record<string, unknown>;
+    const f = withoutNulls(item as Record<string, unknown>);
     const path = typeof f["path"] === "string" ? f["path"] : "";
     const pathRes = validatePath(path);
     if (!pathRes.ok) return pathRes;

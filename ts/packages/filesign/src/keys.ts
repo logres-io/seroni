@@ -33,7 +33,7 @@ export const MLDSA65_PUB_BYTES = 1952;
 export const MLDSA65_SIG_BYTES = 3309;
 const MAX_JWKS_BODY_BYTES = 1024 * 1024; // 1 MiB
 const UTF8_ENCODER = new TextEncoder();
-const UTF8_DECODER = new TextDecoder("utf-8", { fatal: true });
+const UTF8_DECODER = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 export interface PublicJwk {
   readonly kty: string;
@@ -167,6 +167,19 @@ export class PublicKey {
 /**
  * Private signing key for outbound `fc-file-sig/v1` signing.
  */
+// PrivateKeyInfo { 0, { id-ml-dsa-65 }, OCTET STRING { [0] seed } } up to the 32 seed bytes.
+const MLDSA65_SEED_PKCS8_PREFIX = Buffer.from("3034020100300b060960864801650304031204228020", "hex");
+
+// OpenSSL writes the seed and the expanded key; Go's x509 reads the seed-only form alone.
+function mlDsa65SeedPem(key: KeyObject): string {
+  const jwk = key.export({ format: "jwk" }) as Record<string, unknown>;
+  const seed = Buffer.from(String(jwk["priv"] ?? ""), "base64url");
+  if (seed.byteLength !== 32) throw new Error("filesign: ML-DSA-65 key has no seed to export");
+  const b64 = Buffer.concat([MLDSA65_SEED_PKCS8_PREFIX, seed]).toString("base64");
+  const lines = b64.match(/.{1,64}/g) ?? [];
+  return `-----BEGIN PRIVATE KEY-----\n${lines.join("\n")}\n-----END PRIVATE KEY-----\n`;
+}
+
 export class SigningKey {
   readonly kid: string;
   readonly alg: Algorithm;
@@ -191,6 +204,7 @@ export class SigningKey {
   }
 
   toPrivateKeyPem(): string {
+    if (this.alg === ALG_ML_DSA_65) return mlDsa65SeedPem(this.#key);
     return this.#key.export({ type: "pkcs8", format: "pem" }) as string;
   }
 

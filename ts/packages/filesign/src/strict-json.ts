@@ -21,7 +21,7 @@ const FILE_DIGEST_CANONICAL_KEYS = new Set([
   "contentType",
 ]);
 
-const UTF8_DECODER = new TextDecoder("utf-8", { fatal: true });
+const UTF8_DECODER = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 class JsonValidator {
   readonly #text: string;

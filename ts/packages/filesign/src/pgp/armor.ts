@@ -145,7 +145,14 @@ export interface ClearsignedBlock {
   readonly remainder: string;
 }
 
-const UTF8_ENCODER = new TextEncoder();
+const ALLOWED_HASH_NAMES: ReadonlySet<string> = new Set([
+  "MD5", "SHA1", "RIPEMD160", "SHA224", "SHA256", "SHA384", "SHA512", "SHA3-256", "SHA3-512",
+]);
+
+function encodeLatin1(text: string): Uint8Array {
+  const buf = Buffer.from(text, "latin1");
+  return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+}
 
 function trimTrailingSpaceAndTab(line: string): string {
   let end = line.length;
@@ -161,11 +168,10 @@ function trimTrailingSpaceAndTab(line: string): string {
 }
 
 /**
- * Decodes an RFC 4880 §7 clearsigned OpenPGP ASCII message.
+ * Decodes an RFC 4880 §7 clearsigned OpenPGP message. `text` holds one character per byte.
  */
 export function decodeClearsigned(text: string): Result<ClearsignedBlock, string> {
-  const normalized = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
-  const lines = normalized.split("\n");
+  const lines = text.replace(/\r\n/g, "\n").split("\n");
 
   let i = 0;
   while (i < lines.length && lines[i]!.trim().length === 0) {
@@ -185,7 +191,10 @@ export function decodeClearsigned(text: string): Result<ClearsignedBlock, string
       i++;
       break;
     }
-    if (!line.includes(":")) {
+    // The headers are not signed, so nothing but the hash names may stand there.
+    const header = /^\s*Hash\s*:([\x20-\x7e]*)$/.exec(line);
+    const names = header === null ? [] : header[1]!.split(",").map((n) => n.trim().toUpperCase());
+    if (names.length === 0 || names.some((name) => !ALLOWED_HASH_NAMES.has(name))) {
       return err("malformed clearsign header line");
     }
     i++;
@@ -221,8 +230,9 @@ export function decodeClearsigned(text: string): Result<ClearsignedBlock, string
   }
 
   const canonicalLines = rawLines.map(trimTrailingSpaceAndTab);
-  const signedBytes = UTF8_ENCODER.encode(canonicalLines.join("\r\n"));
-  const plaintext = UTF8_ENCODER.encode(rawLines.join("\n"));
+  const signedBytes = encodeLatin1(canonicalLines.join("\r\n"));
+  // Spaces at the end of a line are not signed, so they are not returned either.
+  const plaintext = encodeLatin1(canonicalLines.join("\n"));
 
   return ok({
     plaintext,

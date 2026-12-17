@@ -16,6 +16,9 @@ import {
   HASH_SHA1,
   HASH_SHA256,
   HASH_SHA384,
+  HASH_SHA224,
+  HASH_SHA3_256,
+  HASH_SHA3_512,
   HASH_SHA512,
   PACKET_COMPRESSED,
   PACKET_LITERAL,
@@ -29,7 +32,9 @@ import {
   PUBKEY_EDDSA_LEGACY,
   PUBKEY_RSA,
   PUBKEY_RSA_SIGN_ONLY,
+  SIG_TYPE_BINARY,
   SIG_TYPE_CASUAL_CERT,
+  SIG_TYPE_CERT_REVOCATION,
   SIG_TYPE_DIRECT_KEY,
   SIG_TYPE_GENERIC_CERT,
   SIG_TYPE_KEY_REVOCATION,
@@ -83,17 +88,23 @@ function pgpRefuse(reason: PgpReason, detail: string): PgpVerificationError {
 
 export interface PgpSubkey {
   readonly key: ParsedPublicKey;
-  readonly expirationSec: number | null;
-  readonly revoked: boolean;
-  readonly canSign: boolean;
+  /** The newest binding signature by the primary key. */
+  readonly binding: ParsedSignature;
+  readonly revocations: readonly ParsedSignature[];
 }
 
 export interface PgpEntity {
   readonly primaryKey: ParsedPublicKey;
+  /** The user ids that the primary key itself signed. */
   readonly identities: readonly string[];
   readonly subkeys: readonly PgpSubkey[];
-  readonly expirationSec: number | null;
-  readonly revoked: boolean;
+  /**
+   * The self-signature that says what the primary key may do and until when. Null when the
+   * primary key is too weak or of an unsupported kind, so nothing it signed can be checked.
+   */
+  readonly selfSignature: ParsedSignature | null;
+  /** Revocations of the key and of the user id that `selfSignature` belongs to. */
+  readonly revocations: readonly ParsedSignature[];
 }
 
 export interface PgpKeyRing {
@@ -121,25 +132,34 @@ export interface PgpInlineResult {
   readonly payload: Uint8Array;
 }
 
-type NodeHashAlg = "sha1" | "sha256" | "sha384" | "sha512";
+type NodeHashAlg = "sha1" | "sha224" | "sha256" | "sha384" | "sha512" | "sha3-256" | "sha3-512";
 
-function hashAlgToNode(
+const NODE_HASHES: ReadonlyMap<number, NodeHashAlg> = new Map<number, NodeHashAlg>([
+  [HASH_SHA1, "sha1"],
+  [HASH_SHA224, "sha224"],
+  [HASH_SHA256, "sha256"],
+  [HASH_SHA384, "sha384"],
+  [HASH_SHA512, "sha512"],
+  [HASH_SHA3_256, "sha3-256"],
+  [HASH_SHA3_512, "sha3-512"],
+]);
+
+/** Which hashes a file signature may use. Signatures inside a key may also use the others. */
+function checkHashPolicy(
   hashAlg: number,
   allowSha1: boolean,
-): Result<NodeHashAlg, PgpVerificationError> {
-  if (hashAlg === HASH_SHA256) return ok("sha256");
-  if (hashAlg === HASH_SHA384) return ok("sha384");
-  if (hashAlg === HASH_SHA512) return ok("sha512");
+): Result<void, PgpVerificationError> {
+  if (hashAlg === HASH_SHA256 || hashAlg === HASH_SHA384 || hashAlg === HASH_SHA512) {
+    return ok(undefined);
+  }
   if (hashAlg === HASH_SHA1) {
-    if (!allowSha1) {
-      return err(
-        pgpRefuse(
-          PgpReason.UNSUPPORTED_ALG,
-          "weak PGP hash algorithm SHA-1 refused (set allowLegacySha1 to opt in)",
-        ),
-      );
-    }
-    return ok("sha1");
+    if (allowSha1) return ok(undefined);
+    return err(
+      pgpRefuse(
+        PgpReason.UNSUPPORTED_ALG,
+        "weak PGP hash algorithm SHA-1 refused (set allowLegacySha1 to opt in)",
+      ),
+    );
   }
   return err(
     pgpRefuse(
@@ -147,14 +167,6 @@ function hashAlgToNode(
       `unsupported or weak PGP hash algorithm ${hashAlg} refused`,
     ),
   );
-}
-
-function hashAlgToNodeForKeyMeta(hashAlg: number): NodeHashAlg | null {
-  if (hashAlg === HASH_SHA256) return "sha256";
-  if (hashAlg === HASH_SHA384) return "sha384";
-  if (hashAlg === HASH_SHA512) return "sha512";
-  if (hashAlg === HASH_SHA1) return "sha1";
-  return null;
 }
 
 function encodeKeyForSigHash(key: ParsedPublicKey): Uint8Array {
@@ -179,10 +191,11 @@ function encodeKeyForSigHash(key: ParsedPublicKey): Uint8Array {
 function verifySignatureOverBuffers(
   key: ParsedPublicKey,
   sig: ParsedSignature,
-  nodeHash: NodeHashAlg,
   parts: readonly Uint8Array[],
 ): boolean {
-  if (key.keyObject === null || key.rsaWeak) return false;
+  const nodeHash = NODE_HASHES.get(sig.hashAlgo);
+  if (nodeHash === undefined || key.keyObject === null || key.rsaWeak) return false;
+  if (key.pubKeyAlgo !== sig.pubKeyAlgo) return false;
   const sigBytesRes = extractSignatureBytes(sig, key);
   if (!sigBytesRes.ok) return false;
   const sigBytes = sigBytesRes.value;
@@ -196,7 +209,7 @@ function verifySignatureOverBuffers(
   const digest = hasher.digest();
 
   const gotLeft16 = (digest[0]! << 8) | digest[1]!;
-  if (gotLeft16 !== sig.left16) return false;
+  if (sig.version === 6 && gotLeft16 !== sig.left16) return false;
 
   try {
     if (sig.pubKeyAlgo === PUBKEY_EDDSA_LEGACY || sig.pubKeyAlgo === PUBKEY_ED25519) {
@@ -218,6 +231,200 @@ function verifySignatureOverBuffers(
     return false;
   }
   return false;
+}
+
+function isIssuedBy(sig: ParsedSignature, key: ParsedPublicKey): boolean {
+  if (sig.issuerFingerprintHex !== null) return sig.issuerFingerprintHex === key.fingerprintHex;
+  return sig.issuerKeyIdHex !== null && sig.issuerKeyIdHex === key.keyIdHex;
+}
+
+function isNewer(sig: ParsedSignature, than: ParsedSignature | null): boolean {
+  return than === null || (sig.creationTimeSec ?? 0) > (than.creationTimeSec ?? 0);
+}
+
+interface Identity {
+  readonly name: string;
+  selfSignature: ParsedSignature | null;
+  readonly revocations: ParsedSignature[];
+}
+
+// The user id whose self-signature speaks for the key: not revoked, marked primary, newest.
+function primaryIdentity(identities: Iterable<Identity>): Identity | null {
+  let best: Identity | null = null;
+  for (const next of identities) {
+    if (best === null) best = next;
+    else if (next.revocations.length !== best.revocations.length) {
+      if (next.revocations.length < best.revocations.length) best = next;
+    } else if (best.selfSignature === null) best = next;
+    else if (next.selfSignature === null) continue;
+    else if (next.selfSignature.isPrimaryUserId !== best.selfSignature.isPrimaryUserId) {
+      if (next.selfSignature.isPrimaryUserId) best = next;
+    } else if (isNewer(next.selfSignature, best.selfSignature)) best = next;
+  }
+  return best;
+}
+
+function encodeUserIdForSigHash(uid: Uint8Array): Uint8Array {
+  const out = new Uint8Array(5 + uid.byteLength);
+  out[0] = 0xb4;
+  new DataView(out.buffer).setUint32(1, uid.byteLength, false);
+  out.set(uid, 5);
+  return out;
+}
+
+const USER_ID_SIGNATURES: ReadonlySet<number> = new Set([
+  SIG_TYPE_GENERIC_CERT,
+  SIG_TYPE_PERSONA_CERT,
+  SIG_TYPE_CASUAL_CERT,
+  SIG_TYPE_POSITIVE_CERT,
+  SIG_TYPE_CERT_REVOCATION,
+]);
+
+type Item =
+  | { readonly kind: "user-id"; readonly body: Uint8Array }
+  | { readonly kind: "subkey"; readonly key: ParsedPublicKey }
+  | { readonly kind: "signature"; readonly sig: ParsedSignature };
+
+/** The packets of one key, without those that are to be passed over. */
+function readItems(packets: readonly RawPacket[]): Result<Item[], string> {
+  const items: Item[] = [];
+  for (const p of packets) {
+    if (p.tag === PACKET_USER_ID) {
+      items.push({ kind: "user-id", body: p.body });
+    } else if (p.tag === PACKET_PUBLIC_SUBKEY) {
+      const res = parsePublicKeyPacket(p.body);
+      if (res.ok) items.push({ kind: "subkey", key: res.value });
+      else if (!res.error.startsWith("unsupported")) return err(`parse subkey: ${res.error}`);
+    } else if (p.tag === PACKET_SIGNATURE) {
+      const res = parseSignaturePacket(p.body);
+      if (res.ok) {
+        if (NODE_HASHES.has(res.value.hashAlgo)) items.push({ kind: "signature", sig: res.value });
+      } else if (!res.error.startsWith("unsupported")) {
+        return err(`parse signature: ${res.error}`);
+      }
+    }
+  }
+  return ok(items);
+}
+
+/**
+ * Builds one key from its packets. Everything the key says about itself must be signed by the
+ * primary key, or the whole key is refused: anyone can append packets to a public key.
+ */
+function buildEntity(packets: readonly RawPacket[]): Result<PgpEntity, string> {
+  const primaryRes = parsePublicKeyPacket(packets[0]!.body);
+  if (!primaryRes.ok) return err(`parse primary key: ${primaryRes.error}`);
+  const primary = primaryRes.value;
+  const itemsRes = readItems(packets.slice(1));
+  if (!itemsRes.ok) return itemsRes;
+  const items = itemsRes.value;
+
+  if (primary.keyObject === null || primary.rsaWeak) {
+    const names = items.flatMap((item) => (item.kind === "user-id" ? [decodeUserId(item.body)] : []));
+    return ok({
+      primaryKey: primary,
+      identities: [...new Set(names)],
+      subkeys: [],
+      selfSignature: null,
+      revocations: [],
+    });
+  }
+
+  const primaryBytes = encodeKeyForSigHash(primary);
+  const identities = new Map<string, Identity>();
+  const subkeys: PgpSubkey[] = [];
+  const revocations: ParsedSignature[] = [];
+  let directSignature: ParsedSignature | null = null;
+
+  let i = 0;
+  const nextSignature = (): ParsedSignature | null => {
+    const item = items[i];
+    if (item === undefined || item.kind !== "signature") return null;
+    i++;
+    return item.sig;
+  };
+  while (i < items.length) {
+    const item = items[i++]!;
+    if (item.kind === "signature") {
+      const sig = item.sig;
+      if (sig.sigType === SIG_TYPE_KEY_REVOCATION) {
+        if (!verifySignatureOverBuffers(primary, sig, [primaryBytes])) {
+          return err("revocation signature is not by the primary key");
+        }
+        revocations.push(sig);
+      } else if (
+        sig.sigType === SIG_TYPE_DIRECT_KEY &&
+        isIssuedBy(sig, primary) &&
+        isNewer(sig, directSignature)
+      ) {
+        directSignature = sig;
+      }
+    } else if (item.kind === "user-id") {
+      const identity: Identity = {
+        name: decodeUserId(item.body),
+        selfSignature: null,
+        revocations: [],
+      };
+      const signed = [primaryBytes, encodeUserIdForSigHash(item.body)];
+      for (let sig = nextSignature(); sig !== null; sig = nextSignature()) {
+        if (!USER_ID_SIGNATURES.has(sig.sigType)) return err("user ID signature with wrong type");
+        if (!isIssuedBy(sig, primary)) continue; // someone else's certification
+        if (!verifySignatureOverBuffers(primary, sig, signed)) {
+          return err("user ID self-signature is invalid");
+        }
+        if (sig.sigType === SIG_TYPE_CERT_REVOCATION) identity.revocations.push(sig);
+        else if (isNewer(sig, identity.selfSignature)) identity.selfSignature = sig;
+        identities.set(identity.name, identity);
+      }
+    } else {
+      const signed = [primaryBytes, encodeKeyForSigHash(item.key)];
+      const subkeyRevocations: ParsedSignature[] = [];
+      let binding: ParsedSignature | null = null;
+      for (let sig = nextSignature(); sig !== null; sig = nextSignature()) {
+        if (sig.sigType !== SIG_TYPE_SUBKEY_BINDING && sig.sigType !== SIG_TYPE_SUBKEY_REVOCATION) {
+          return err("subkey signature with wrong type");
+        }
+        if (!verifySignatureOverBuffers(primary, sig, signed)) {
+          return err("subkey signature is invalid");
+        }
+        if (maySign(sig) && item.key.keyObject !== null) {
+          // Without the subkey's own signature, a key could claim another person's subkey.
+          const cross = sig.embeddedSignature;
+          if (cross === null || !verifySignatureOverBuffers(item.key, cross, signed)) {
+            return err("signing subkey has no valid cross-signature");
+          }
+        }
+        if (sig.sigType === SIG_TYPE_SUBKEY_REVOCATION) subkeyRevocations.push(sig);
+        else if (isNewer(sig, binding)) binding = sig;
+      }
+      if (binding === null) return err("subkey is not signed by the primary key");
+      subkeys.push({ key: item.key, binding, revocations: subkeyRevocations });
+    }
+  }
+
+  let selfSignature: ParsedSignature | null;
+  if (primary.version === 6) {
+    if (
+      directSignature === null ||
+      !verifySignatureOverBuffers(primary, directSignature, [primaryBytes])
+    ) {
+      return err("v6 key has no valid direct-key signature");
+    }
+    selfSignature = directSignature;
+  } else {
+    const identity = primaryIdentity(identities.values());
+    if (identity === null) return err("key has no user ID signed by its primary key");
+    selfSignature = identity.selfSignature;
+    revocations.push(...identity.revocations);
+  }
+  if (selfSignature === null) return err("key has no valid self-signature");
+  return ok({
+    primaryKey: primary,
+    identities: [...identities.keys()],
+    subkeys,
+    selfSignature,
+    revocations,
+  });
 }
 
 /**
@@ -270,173 +477,111 @@ export function parseKeyRing(
   }
 
   const entities: PgpEntity[] = [];
-  let i = 0;
-  while (i < allPackets.length) {
-    const pkt = allPackets[i]!;
-    if (pkt.tag !== PACKET_PUBLIC_KEY) {
-      return err(
-        pgpRefuse(PgpReason.MALFORMED, `expected Public-Key packet (tag 6), got tag ${pkt.tag}`),
-      );
-    }
-    const primaryRes = parsePublicKeyPacket(pkt.body);
-    if (!primaryRes.ok) {
-      return err(pgpRefuse(PgpReason.MALFORMED, `parse primary key: ${primaryRes.error}`));
-    }
-    const primary = primaryRes.value;
-    const primaryHashBytes = encodeKeyForSigHash(primary);
-    i++;
-
-    const identities: string[] = [];
-    const subkeys: PgpSubkey[] = [];
-    let primaryExpSec: number | null = null;
-    let primaryRevoked = false;
-
-    let currentUidBytes: Uint8Array | null = null;
-    let currentSubkey: {
-      key: ParsedPublicKey;
-      expirationSec: number | null;
-      revoked: boolean;
-      canSign: boolean;
-    } | null = null;
-
-    while (i < allPackets.length && allPackets[i]!.tag !== PACKET_PUBLIC_KEY) {
-      const p = allPackets[i]!;
-      i++;
-      if (p.tag === PACKET_USER_ID) {
-        currentSubkey = null;
-        currentUidBytes = p.body;
-        const uid = decodeUserId(p.body);
-        if (!identities.includes(uid)) {
-          identities.push(uid);
-        }
-      } else if (p.tag === PACKET_PUBLIC_SUBKEY) {
-        currentUidBytes = null;
-        const subRes = parsePublicKeyPacket(p.body);
-        if (!subRes.ok) {
-          return err(pgpRefuse(PgpReason.MALFORMED, `parse subkey: ${subRes.error}`));
-        }
-        currentSubkey = {
-          key: subRes.value,
-          expirationSec: null,
-          revoked: false,
-          canSign: false,
-        };
-        subkeys.push(currentSubkey);
-      } else if (p.tag === PACKET_SIGNATURE) {
-        const sigRes = parseSignaturePacket(p.body);
-        if (!sigRes.ok) continue;
-        const sig = sigRes.value;
-        const nodeHash = hashAlgToNodeForKeyMeta(sig.hashAlgo);
-        if (nodeHash === null) continue;
-
-        if (sig.sigType === SIG_TYPE_KEY_REVOCATION) {
-          if (verifySignatureOverBuffers(primary, sig, nodeHash, [primaryHashBytes])) {
-            primaryRevoked = true;
-          }
-        } else if (sig.sigType === SIG_TYPE_DIRECT_KEY) {
-          if (verifySignatureOverBuffers(primary, sig, nodeHash, [primaryHashBytes])) {
-            if (sig.keyExpirationSec !== null) {
-              primaryExpSec = sig.keyExpirationSec;
-            }
-          }
-        } else if (
-          currentUidBytes !== null &&
-          (sig.sigType === SIG_TYPE_GENERIC_CERT ||
-            sig.sigType === SIG_TYPE_PERSONA_CERT ||
-            sig.sigType === SIG_TYPE_CASUAL_CERT ||
-            sig.sigType === SIG_TYPE_POSITIVE_CERT)
-        ) {
-          const uidHdr = new Uint8Array(5 + currentUidBytes.byteLength);
-          uidHdr[0] = 0xb4;
-          uidHdr[1] = (currentUidBytes.byteLength >>> 24) & 0xff;
-          uidHdr[2] = (currentUidBytes.byteLength >>> 16) & 0xff;
-          uidHdr[3] = (currentUidBytes.byteLength >>> 8) & 0xff;
-          uidHdr[4] = currentUidBytes.byteLength & 0xff;
-          uidHdr.set(currentUidBytes, 5);
-          if (verifySignatureOverBuffers(primary, sig, nodeHash, [primaryHashBytes, uidHdr])) {
-            if (sig.keyExpirationSec !== null) {
-              primaryExpSec = sig.keyExpirationSec;
-            }
-          }
-        } else if (currentSubkey !== null && sig.sigType === SIG_TYPE_SUBKEY_BINDING) {
-          const subHashBytes = encodeKeyForSigHash(currentSubkey.key);
-          if (
-            verifySignatureOverBuffers(primary, sig, nodeHash, [primaryHashBytes, subHashBytes])
-          ) {
-            if (sig.keyExpirationSec !== null) {
-              currentSubkey.expirationSec = sig.keyExpirationSec;
-            }
-            if (sig.keyFlags !== null && (sig.keyFlags & 0x02) !== 0) {
-              currentSubkey.canSign = true;
-            }
-          }
-        } else if (currentSubkey !== null && sig.sigType === SIG_TYPE_SUBKEY_REVOCATION) {
-          const subHashBytes = encodeKeyForSigHash(currentSubkey.key);
-          if (
-            verifySignatureOverBuffers(primary, sig, nodeHash, [primaryHashBytes, subHashBytes])
-          ) {
-            currentSubkey.revoked = true;
-          }
-        }
-      }
-    }
-
-    entities.push({
-      primaryKey: primary,
-      identities,
-      subkeys,
-      expirationSec: primaryExpSec,
-      revoked: primaryRevoked,
-    });
+  let lastError = "key ring contains no keys";
+  let start = 0;
+  if (allPackets.length > 0 && allPackets[0]!.tag !== PACKET_PUBLIC_KEY) {
+    lastError = `expected Public-Key packet (tag 6), got tag ${allPackets[0]!.tag}`;
   }
-
+  while (start < allPackets.length) {
+    if (allPackets[start]!.tag !== PACKET_PUBLIC_KEY) {
+      start++;
+      continue;
+    }
+    let next = start + 1;
+    while (next < allPackets.length && allPackets[next]!.tag !== PACKET_PUBLIC_KEY) next++;
+    // A key that cannot be read is left out, so one bad key does not disable the ring.
+    const entityRes = buildEntity(allPackets.slice(start, next));
+    if (entityRes.ok) entities.push(entityRes.value);
+    else lastError = entityRes.error;
+    start = next;
+  }
   if (entities.length === 0) {
-    return err(pgpRefuse(PgpReason.MALFORMED, "key ring contains no keys"));
+    return err(pgpRefuse(PgpReason.MALFORMED, `parse key ring: ${lastError}`));
   }
   return ok({ entities });
+}
+
+const KEY_FLAG_SIGN = 0x02;
+
+function maySign(sig: ParsedSignature): boolean {
+  return sig.keyFlags !== null && (sig.keyFlags & KEY_FLAG_SIGN) !== 0;
 }
 
 interface MatchedSigningKey {
   readonly entity: PgpEntity;
   readonly signingKey: ParsedPublicKey;
-  readonly expirationSec: number | null;
-  readonly revoked: boolean;
+  readonly subkey: PgpSubkey | null;
 }
 
-function findSigningKey(
-  keyRing: PgpKeyRing,
-  issuerFpHex: string | null,
-  issuerKeyIdHex: string | null,
-): MatchedSigningKey | null {
+/** Finds the key that a signature names, if that key is allowed to sign files. */
+function findSigningKey(keyRing: PgpKeyRing, sig: ParsedSignature): MatchedSigningKey | null {
   for (const entity of keyRing.entities) {
-    const pk = entity.primaryKey;
-    const matchPrimary =
-      (issuerFpHex !== null && pk.fingerprintHex === issuerFpHex) ||
-      (issuerKeyIdHex !== null && pk.keyIdHex === issuerKeyIdHex);
-    if (matchPrimary) {
-      return {
-        entity,
-        signingKey: pk,
-        expirationSec: entity.expirationSec,
-        revoked: entity.revoked,
-      };
+    const { primaryKey, selfSignature } = entity;
+    if (isIssuedBy(sig, primaryKey) && (selfSignature === null || maySign(selfSignature))) {
+      return { entity, signingKey: primaryKey, subkey: null };
     }
-    for (const sub of entity.subkeys) {
-      const sk = sub.key;
-      const matchSub =
-        (issuerFpHex !== null && sk.fingerprintHex === issuerFpHex) ||
-        (issuerKeyIdHex !== null && sk.keyIdHex === issuerKeyIdHex);
-      if (matchSub) {
-        return {
-          entity,
-          signingKey: sk,
-          expirationSec: sub.expirationSec ?? entity.expirationSec,
-          revoked: entity.revoked || sub.revoked,
-        };
+    for (const subkey of entity.subkeys) {
+      if (isIssuedBy(sig, subkey.key) && maySign(subkey.binding)) {
+        return { entity, signingKey: subkey.key, subkey };
       }
     }
   }
   return null;
+}
+
+function isSignatureExpired(sig: ParsedSignature, nowSec: number): boolean {
+  if (sig.creationTimeSec === null) return false;
+  if (sig.creationTimeSec > nowSec) return true; // not valid yet
+  return sig.sigExpirationSec !== null && nowSec > sig.creationTimeSec + sig.sigExpirationSec;
+}
+
+function isKeyExpired(key: ParsedPublicKey, selfSig: ParsedSignature, nowSec: number): boolean {
+  if (key.creationTimeSec > nowSec) return true;
+  return (
+    selfSig.keyExpirationSec !== null && nowSec > key.creationTimeSec + selfSig.keyExpirationSec
+  );
+}
+
+const REVOCATION_KEY_COMPROMISED = 2;
+
+function isRevoked(revocations: readonly ParsedSignature[], nowSec: number): boolean {
+  // A compromised key is revoked also for the time before the revocation.
+  return revocations.some(
+    (r) => r.revocationReason === REVOCATION_KEY_COMPROMISED || !isSignatureExpired(r, nowSec),
+  );
+}
+
+/** What else must hold once the signature itself has proved right. */
+function checkTrust(
+  matched: MatchedSigningKey,
+  selfSignature: ParsedSignature,
+  sig: ParsedSignature,
+  nowSec: number,
+): Result<void, PgpVerificationError> {
+  const refuse = (detail: string) => err(pgpRefuse(PgpReason.INVALID_SIGNATURE, detail));
+  const { entity, subkey } = matched;
+  const signatures = [sig, selfSignature];
+  if (subkey !== null) {
+    signatures.push(subkey.binding);
+    if (subkey.binding.embeddedSignature !== null) signatures.push(subkey.binding.embeddedSignature);
+  }
+  if (signatures.some((s) => s.hasCriticalNotation)) return refuse("unknown critical notation");
+  if (
+    isRevoked(entity.revocations, nowSec) ||
+    (subkey !== null && isRevoked(subkey.revocations, nowSec))
+  ) {
+    return refuse("PGP signing key is revoked");
+  }
+  if (
+    isKeyExpired(entity.primaryKey, selfSignature, nowSec) ||
+    (subkey !== null && isKeyExpired(subkey.key, subkey.binding, nowSec))
+  ) {
+    return refuse("PGP signing key is expired");
+  }
+  if (signatures.some((s) => isSignatureExpired(s, nowSec))) {
+    return refuse("PGP signature is expired or not valid yet");
+  }
+  return ok(undefined);
 }
 
 function resolveVerifyTimeSec(opts: PgpVerifyOptions): Result<number, PgpVerificationError> {
@@ -497,9 +642,33 @@ function canonicalizeTextChunk(
     } else {
       out.push(b);
     }
-    state.prevCR = b === 0x0d;
+    state.prevCR = b === 0x0d && !state.prevCR;
   }
   return new Uint8Array(out);
+}
+
+/** Of several signatures, takes the first one made by a key in the ring. */
+function chooseSignature(
+  packets: readonly RawPacket[],
+  keyRing: PgpKeyRing,
+): Result<ParsedSignature, PgpVerificationError> {
+  if (packets.length === 0) {
+    return err(pgpRefuse(PgpReason.MALFORMED, "no OpenPGP signature packet found"));
+  }
+  for (const packet of packets) {
+    if (packet.tag !== PACKET_SIGNATURE) {
+      return err(pgpRefuse(PgpReason.MALFORMED, `unexpected packet ${packet.tag} in PGP signature`));
+    }
+    const sigRes = parseSignaturePacket(packet.body);
+    if (!sigRes.ok) {
+      if (sigRes.error.startsWith("unsupported")) continue;
+      return err(pgpRefuse(PgpReason.MALFORMED, `parse PGP signature packet: ${sigRes.error}`));
+    }
+    if (findSigningKey(keyRing, sigRes.value) !== null) return sigRes;
+  }
+  return err(
+    pgpRefuse(PgpReason.UNTRUSTED_SIGNER, "PGP signature does not match any key in keyRing"),
+  );
 }
 
 async function verifySignatureAgainstStream(
@@ -512,31 +681,43 @@ async function verifySignatureAgainstStream(
   if (!keyRing || keyRing.entities.length === 0) {
     return err(pgpRefuse(PgpReason.NO_TRUST_ANCHOR, "caller must configure keyRing"));
   }
-  const allowSha1 = opts.allowLegacySha1 === true;
-  const hashRes = hashAlgToNode(sig.hashAlgo, allowSha1);
-  if (!hashRes.ok) return hashRes;
-  const nodeHash = hashRes.value;
-
-  const matched = findSigningKey(keyRing, sig.issuerFingerprintHex, sig.issuerKeyIdHex);
+  const matched = findSigningKey(keyRing, sig);
   if (matched === null) {
     return err(
       pgpRefuse(PgpReason.UNTRUSTED_SIGNER, "PGP signature does not match any key in keyRing"),
     );
   }
-  if (matched.revoked) {
-    return err(pgpRefuse(PgpReason.UNTRUSTED_SIGNER, "PGP signing key is revoked"));
-  }
-  if (matched.signingKey.rsaWeak) {
+  const { entity, signingKey } = matched;
+  if (entity.primaryKey.rsaWeak || signingKey.rsaWeak) {
     return err(
       pgpRefuse(PgpReason.UNSUPPORTED_ALG, "PGP RSA signing key must be at least 2048 bits"),
     );
   }
-  if (matched.signingKey.keyObject === null) {
+  if (signingKey.keyObject === null || entity.selfSignature === null) {
     return err(
       pgpRefuse(
         PgpReason.UNSUPPORTED_ALG,
-        `unsupported PGP signing key algorithm ${matched.signingKey.pubKeyAlgo}`,
+        `unsupported PGP signing key algorithm ${signingKey.pubKeyAlgo}`,
       ),
+    );
+  }
+  const hashPolicy = checkHashPolicy(sig.hashAlgo, opts.allowLegacySha1 === true);
+  const nodeHash = NODE_HASHES.get(sig.hashAlgo);
+  if (nodeHash === undefined) {
+    return hashPolicy.ok
+      ? err(pgpRefuse(PgpReason.UNSUPPORTED_ALG, `unknown PGP hash algorithm ${sig.hashAlgo}`))
+      : hashPolicy;
+  }
+  // A signature of another type says something about a key. Taken for a file signature, it
+  // would make the bytes of that key pass as a signed file.
+  if (sig.sigType !== SIG_TYPE_BINARY && sig.sigType !== SIG_TYPE_TEXT) {
+    return err(
+      pgpRefuse(PgpReason.INVALID_SIGNATURE, `PGP signature type ${sig.sigType} is not for files`),
+    );
+  }
+  if (sig.pubKeyAlgo !== signingKey.pubKeyAlgo) {
+    return err(
+      pgpRefuse(PgpReason.INVALID_SIGNATURE, "PGP signature and key use different algorithms"),
     );
   }
 
@@ -544,23 +725,7 @@ async function verifySignatureAgainstStream(
   if (!verifyTimeRes.ok) return verifyTimeRes;
   const nowSec = verifyTimeRes.value;
 
-  // Check key expiration
-  if (
-    matched.expirationSec !== null &&
-    nowSec > matched.signingKey.creationTimeSec + matched.expirationSec
-  ) {
-    return err(pgpRefuse(PgpReason.INVALID_SIGNATURE, "PGP signing key is expired"));
-  }
-  // Check signature expiration
-  if (
-    sig.creationTimeSec !== null &&
-    sig.sigExpirationSec !== null &&
-    nowSec > sig.creationTimeSec + sig.sigExpirationSec
-  ) {
-    return err(pgpRefuse(PgpReason.INVALID_SIGNATURE, "PGP signature is expired"));
-  }
-
-  const sigBytesRes = extractSignatureBytes(sig, matched.signingKey);
+  const sigBytesRes = extractSignatureBytes(sig, signingKey);
   if (!sigBytesRes.ok) {
     return err(pgpRefuse(PgpReason.INVALID_SIGNATURE, sigBytesRes.error));
   }
@@ -603,16 +768,16 @@ async function verifySignatureAgainstStream(
 
   const digest = hasher.digest();
   const gotLeft16 = (digest[0]! << 8) | digest[1]!;
-  if (gotLeft16 !== sig.left16) {
+  if (sig.version === 6 && gotLeft16 !== sig.left16) {
     return err(pgpRefuse(PgpReason.INVALID_SIGNATURE, "PGP signature digest prefix mismatch"));
   }
 
   let valid = false;
   try {
     if (sig.pubKeyAlgo === PUBKEY_EDDSA_LEGACY || sig.pubKeyAlgo === PUBKEY_ED25519) {
-      valid = cryptoVerify(null, digest, matched.signingKey.keyObject, sigBytes);
+      valid = cryptoVerify(null, digest, signingKey.keyObject, sigBytes);
     } else if (verifier !== null) {
-      valid = verifier.verify(matched.signingKey.keyObject, sigBytes);
+      valid = verifier.verify(signingKey.keyObject, sigBytes);
     }
   } catch {
     valid = false;
@@ -622,7 +787,10 @@ async function verifySignatureAgainstStream(
     return err(pgpRefuse(PgpReason.INVALID_SIGNATURE, "PGP signature verification failed"));
   }
 
-  return buildVerified(matched.entity, inline, opts);
+  const trustRes = checkTrust(matched, entity.selfSignature, sig, nowSec);
+  if (!trustRes.ok) return trustRes;
+  if (!hashPolicy.ok) return hashPolicy;
+  return buildVerified(entity, inline, opts);
 }
 
 /**
@@ -681,31 +849,8 @@ export async function verifyDetached(
   if (!pktsRes.ok) {
     return err(pgpRefuse(PgpReason.MALFORMED, `parse PGP signature: ${pktsRes.error}`));
   }
-  let pkts = pktsRes.value;
-  if (pkts.length === 1 && pkts[0]!.tag === PACKET_COMPRESSED) {
-    const decompRes = decompressPacket(pkts[0]!.body, MAX_DETACHED_BYTES);
-    if (!decompRes.ok) {
-      if (decompRes.error === "packet_too_large") {
-        return err(pgpRefuse(PgpReason.ENVELOPE_TOO_LARGE, "compressed PGP signature exceeds limit"));
-      }
-      if (decompRes.error.startsWith("unsupported_compression")) {
-        return err(pgpRefuse(PgpReason.UNSUPPORTED_ALG, decompRes.error));
-      }
-      return err(pgpRefuse(PgpReason.MALFORMED, decompRes.error));
-    }
-    const innerRes = parsePackets(decompRes.value, MAX_DETACHED_BYTES);
-    if (!innerRes.ok) return err(pgpRefuse(PgpReason.MALFORMED, innerRes.error));
-    pkts = innerRes.value;
-  }
-
-  const sigPkt = pkts.find((p) => p.tag === PACKET_SIGNATURE);
-  if (!sigPkt) {
-    return err(pgpRefuse(PgpReason.MALFORMED, "no OpenPGP signature packet found"));
-  }
-  const sigRes = parseSignaturePacket(sigPkt.body);
-  if (!sigRes.ok) {
-    return err(pgpRefuse(PgpReason.MALFORMED, `parse PGP signature packet: ${sigRes.error}`));
-  }
+  const sigRes = chooseSignature(pktsRes.value, opts.keyRing);
+  if (!sigRes.ok) return sigRes;
 
   return verifySignatureAgainstStream(sigRes.value, payload, opts, false);
 }
@@ -744,7 +889,8 @@ export async function verifyInline(
 
   // 1. Clearsigned ASCII message (-----BEGIN PGP SIGNED MESSAGE-----)
   if (head.startsWith("-----BEGIN PGP SIGNED MESSAGE-----")) {
-    const text = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("utf8");
+    // One character per byte: a message in another charset than UTF-8 is signed as it is.
+    const text = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("latin1");
     const csRes = decodeClearsigned(text);
     if (!csRes.ok) {
       return err(pgpRefuse(PgpReason.MALFORMED, csRes.error));
@@ -755,17 +901,13 @@ export async function verifyInline(
       );
     }
     const pktsRes = parsePackets(csRes.value.signatureBytes, MAX_DETACHED_BYTES);
-    if (!pktsRes.ok || pktsRes.value.length === 0 || pktsRes.value[0]!.tag !== PACKET_SIGNATURE) {
+    if (!pktsRes.ok) {
       return err(pgpRefuse(PgpReason.MALFORMED, "missing signature packet in clearsigned message"));
     }
-    const sigRes = parseSignaturePacket(pktsRes.value[0]!.body);
-    if (!sigRes.ok) {
-      return err(pgpRefuse(PgpReason.MALFORMED, sigRes.error));
-    }
-    // Note: signedBytes is already canonicalized with CRLF per RFC 4880 §7.1!
-    // Force binary-mode hashing on already-canonicalized signedBytes so CRLF is not double-processed.
+    const sigRes = chooseSignature(pktsRes.value, opts.keyRing);
+    if (!sigRes.ok) return sigRes;
     const verifiedRes = await verifySignatureAgainstStream(
-      { ...sigRes.value, sigType: 0x00 },
+      sigRes.value,
       csRes.value.signedBytes,
       opts,
       true,
@@ -855,7 +997,7 @@ export async function verifyInline(
   const ops = opsRes.value;
 
   const allowSha1 = opts.allowLegacySha1 === true;
-  const opsHashCheck = hashAlgToNode(ops.hashAlgo, allowSha1);
+  const opsHashCheck = checkHashPolicy(ops.hashAlgo, allowSha1);
   if (!opsHashCheck.ok) return opsHashCheck;
 
   const litRes = parseLiteralPacket(pkts[1]!.body);
@@ -869,7 +1011,7 @@ export async function verifyInline(
   const sig = sigRes.value;
 
   // Enforce hash policy on BOTH OnePassSignature and trailing Signature packet!
-  const sigHashCheck = hashAlgToNode(sig.hashAlgo, allowSha1);
+  const sigHashCheck = checkHashPolicy(sig.hashAlgo, allowSha1);
   if (!sigHashCheck.ok) return sigHashCheck;
 
   if (ops.hashAlgo !== sig.hashAlgo) {
