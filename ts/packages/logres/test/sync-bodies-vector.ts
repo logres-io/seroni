@@ -32,7 +32,7 @@ const MEMBERS: Readonly<Record<string, readonly string[]>> = {
   permissions: ["code", "description"],
   roles: ["name", "displayName", "description", "permissions", "clientManaged"],
   eventTypes: ["code", "name", "description"],
-  connections: ["code", "name"],
+  connections: ["code", "name", "description"],
   dispatchPools: ["code", "name", "description", "concurrency", "rateLimit"],
   subscriptions: [
     "code", "name", "description", "target", "eventTypes", "connectionCode", "sharedConnection", "dispatchPoolCode", "mode",
@@ -43,7 +43,7 @@ const MEMBERS: Readonly<Record<string, readonly string[]>> = {
     "code", "name", "description", "crons", "timezone", "payload", "concurrent", "tracksCompletion", "timeoutSeconds",
     "deliveryMaxAttempts", "targetUrl",
   ],
-  docs: ["slug", "content"],
+  docs: ["slug", "content", "title"],
 };
 
 interface Sent {
@@ -135,7 +135,7 @@ export function syncBodiesSuite(v: SyncBodiesVector): void {
     });
     for (const c of v.cases) {
       it(c.name, async () => {
-        assert.ok(c.expect.requests.length > 0);
+        // a case without requests is real: the sync runs and sends nothing
         const sent = await run(c);
         assert.deepEqual(sent.map((s) => s.key).sort(), c.expect.requests.map((r) => `${r.method} ${r.path}`).sort());
         for (const want of c.expect.requests) {

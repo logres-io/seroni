@@ -76,7 +76,8 @@ export interface AdminRuleWire {
   readonly id: string;
   readonly clauses: readonly AdminClauseWire[];
   readonly rollout?: AdminRolloutWire;
-  readonly value: FlagValue;
+  /** null when a request left it out: Go's zero FlagValue, which the flag's own check refuses. */
+  readonly value: FlagValue | null;
 }
 
 /** Wire representation of one client override. */

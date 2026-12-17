@@ -11,7 +11,6 @@ import {
 import {
   Arr,
   Bool,
-  Check,
   DateTime,
   Int,
   Int32,
@@ -26,19 +25,33 @@ import {
   operation,
   type BoundOperation,
 } from "@seroni/openapi";
-import type { SchemaBase } from "@seroni/schema";
+import type { DecodeContext, OptSchema, SchemaBase } from "@seroni/schema";
 import { adminSection, type AdminSection } from "./section.ts";
 import { internal } from "./wire.ts";
 
 type FlagValue = boolean | string;
 
-/** A boolean or a string. The document writes `{}`: the emitter has no union of scalars. */
-const Value = (): SchemaBase<FlagValue> =>
-  Check(Json(), {
-    code: "INVALID",
-    message: "must be a boolean or a string",
-    valid: (v: unknown) => typeof v === "boolean" || typeof v === "string",
-  }) as unknown as SchemaBase<FlagValue>;
+const flagValue = (v: unknown, path: string, cx: DecodeContext): unknown =>
+  typeof v === "boolean" || typeof v === "string" ? v : cx.wrongAfterReading(path, v);
+
+/**
+ * A boolean or a string, as Go's FlagValue: absent or null is no value (null), another type is
+ * INVALID_JSON. The document writes `{}`: the emitter has no union of scalars.
+ */
+const Value = (): SchemaBase<FlagValue | null> => {
+  const json = Json();
+  return {
+    kind: json.kind,
+    toJsonSchema: json.toJsonSchema,
+    decode: (v: unknown, path: string, cx: DecodeContext): unknown => (v === undefined ? null : flagValue(v, path, cx)),
+  };
+};
+
+/** An optional FlagValue: absent or null is no member. */
+const OptValue = (): OptSchema<SchemaBase<FlagValue>> => {
+  const json = Json();
+  return Opt({ kind: json.kind, toJsonSchema: json.toJsonSchema, decode: flagValue });
+};
 
 const Rule = Rec("AdminFlagRule", {
   id: Str(),
@@ -50,7 +63,7 @@ const ClientOverride = Rec("AdminFlagClientOverride", {
   clientId: Str(),
   clientIdentifier: Opt(Str()),
   locked: Bool(),
-  value: Opt(Value()),
+  value: OptValue(),
   subRules: Opt(Arr(Rule)),
 });
 const Flag = Rec("AdminFlag", {
@@ -65,7 +78,7 @@ const Flag = Rec("AdminFlag", {
   reviewAfter: Opt(Str()),
   inCode: Bool(),
   killed: Bool(),
-  defaultOverride: Opt(Value()),
+  defaultOverride: OptValue(),
   rules: Opt(Arr(Rule)),
   clientOverrides: Arr(ClientOverride),
   version: Int(),
@@ -74,14 +87,14 @@ const Flag = Rec("AdminFlag", {
 const FlagList = Rec("AdminFlagList", { items: Arr(Flag) });
 const UpdateBody = Rec("AdminFlagUpdateBody", {
   killed: Opt(Bool()),
-  defaultOverride: Opt(Value()),
+  defaultOverride: OptValue(),
   setDefault: Opt(Bool()),
   clearDefault: Opt(Bool()),
   rules: Opt(Arr(Rule)),
   setRules: Opt(Bool()),
 });
 const OverrideBody = Rec("AdminFlagClientOverrideBody", {
-  value: Opt(Value()),
+  value: OptValue(),
   setValue: Opt(Bool()),
   clearValue: Opt(Bool()),
   subRules: Opt(Arr(Rule)),

@@ -11,7 +11,7 @@ import {
   type Context,
 } from "@seroni/core";
 import { TestClient, compileApp, type ContextResolver, type HttpMethod } from "@seroni/http";
-import { Bool, Int, Int32, Opt, Rec, Str, Text, bind, operation, serveOperations, type BoundOperation } from "@seroni/openapi";
+import { Bool, Int32, Int64, Opt, Rec, Str, Text, bind, operation, serveOperations, type BoundOperation } from "@seroni/openapi";
 import { useCaseError, type ErrorKind } from "@seroni/usecase";
 
 /*
@@ -81,8 +81,8 @@ function fixture(): { readonly bound: readonly BoundOperation[]; readonly ran: S
     bind(operation({ ...get, id: "operators", path: "/fixture/operators", auth: { context: true, operatorsOnly: true } }), done("operators")),
     bind(operation({ ...post, id: "create", path: "/fixture/things" }), done("create")),
     bind(operation({ ...post, id: "limited", path: "/fixture/limited", maxBodyBytes: 64 }), done("limited")),
-    bind(operation({ ...get, id: "read", path: "/fixture/things/{id}", params: { id: Int() } }), done("read")),
-    bind(operation({ method: "DELETE", id: "remove", path: "/fixture/things/{id}", params: { id: Int() } }), () => {
+    bind(operation({ ...get, id: "read", path: "/fixture/things/{id}", params: { id: Int64() } }), done("read")),
+    bind(operation({ method: "DELETE", id: "remove", path: "/fixture/things/{id}", params: { id: Int64() } }), () => {
       ran.add("remove");
       return ok(undefined);
     }),

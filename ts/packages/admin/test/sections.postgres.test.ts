@@ -120,6 +120,10 @@ describe("the flags section", () => {
       assert.equal(seen.json["value"], false);
       assert.equal((await s.send(operator, "DELETE", "/api/admin/flags/old-flag")).status, 204);
       assert.equal((await s.send(operator, "POST", "/api/admin/flags/locating/simulate", { client: " " })).code, "VALIDATION");
+      // a rule without a value decodes (Go's zero FlagValue) and the flag's own check refuses it
+      const valueless = await s.send(operator, "PATCH", "/api/admin/flags/locating", { rules: [{ id: "r1", clauses: [] }], setRules: true });
+      assert.deepEqual([valueless.status, valueless.code], [400, "VALIDATION"], valueless.text);
+      assert.match(valueless.text, /rule 'r1': value null is invalid for flag 'locating'/);
 
       const everything: Caller = { tier: "CLIENT", client: "acme", permissions: ["orders:admin:*:*"] };
       await refuses(s, everything, "PATCH", "/api/admin/flags/locating", /platform operators/, { killed: true });

@@ -1,6 +1,6 @@
 import type { ApplicationCode, Context, Logger, Permission, Result, ServiceError, StartupError } from "@seroni/core";
 import { hasPermission, ok } from "@seroni/core";
-import { Arr, Enum, Opt, Rec, Str, Text, bind, operation, reply, type BoundOperation } from "@seroni/openapi";
+import { Arr, Check, Enum, Opt, Rec, Str, Text, bind, operation, reply, type BoundOperation } from "@seroni/openapi";
 import {
   PlatformConfigAdmin as ConfigFacade,
   platformConfigPermissions,
@@ -24,7 +24,8 @@ const Item = Rec("ConfigItem", {
 const List = Rec("ConfigList", { items: Arr(Item) });
 const SetBody = Rec("SetBody", {
   value: Text({ notBlank: true, maxLength: 65_536 }),
-  valueType: ValueType,
+  // a missing type is refused as Go's validate.OneOf refuses an enum's zero value
+  valueType: Check(ValueType, { code: "NOT_ONE_OF", message: "must be one of: PLAIN, SECRET", valid: (v) => v !== "" }),
   description: Opt(Text({ maxLength: 500 })),
 });
 const Revealed = Rec("RevealedValue", {

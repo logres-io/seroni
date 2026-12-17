@@ -3,6 +3,7 @@ import { err, formatRfc3339, ok, parseRfc3339, serviceError } from "@seroni/core
 import {
   Arr,
   Bool,
+  Check,
   DateTime,
   Dflt,
   Duration,
@@ -16,6 +17,8 @@ import {
   bind,
   operation,
   type BoundOperation,
+  type CheckSchema,
+  type FormatSchema,
 } from "@seroni/openapi";
 import {
   MAX_ARCHIVE_PAGE,
@@ -127,7 +130,11 @@ const PassResults = Rec("AdminPartitionPassResults", {
     }),
   ),
 });
-const EnsureBody = Rec("AdminPartitionEnsureBody", { from: DateTime(), to: DateTime() });
+// Go's time.Time.IsZero: the instant 0001-01-01T00:00:00Z at any offset, with no fraction
+const ZERO_INSTANT = Date.parse("0001-01-01T00:00:00Z");
+const given = (t: string): boolean => Date.parse(t) !== ZERO_INSTANT || /\.\d*[1-9]/.test(t);
+const GivenInstant = (): CheckSchema<FormatSchema> => Check(DateTime(), { code: "NotNull", message: "must be given", valid: given });
+const EnsureBody = Rec("AdminPartitionEnsureBody", { from: GivenInstant(), to: GivenInstant() });
 const EnsureResult = Rec("AdminPartitionEnsureResult", { created: Int32(), alreadyDue: Int32() });
 
 const NOT_FOUND = { status: 404, code: "PARTITION_TABLE_NOT_FOUND", message: "no declared table has this name" };
