@@ -1,0 +1,80 @@
+package concurrency_test
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"time"
+
+	"seroni.logres.io/go/concurrency"
+	"seroni.logres.io/go/httpfw"
+	"seroni.logres.io/go/metrics"
+	"seroni.logres.io/go/ratelimit"
+)
+
+// New builds a limiter: a number of permits (MaxConcurrent), a bounded first-in-first-out queue and
+// how long a queued request may wait. Zero values mean the defaults; NoQueue means no queue.
+func ExampleNew() {
+	api, err := concurrency.New("api", concurrency.Policy{MaxConcurrent: 200, MaxQueued: 200, MaxWait: time.Second})
+	fmt.Println(api.Name(), api.Policy().MaxConcurrent, api.Policy().MaxQueued, api.Policy().MaxWait, err)
+
+	exports, _ := concurrency.New("exports", concurrency.Policy{MaxConcurrent: 4, MaxQueued: concurrency.NoQueue})
+	fmt.Println(exports.Policy().MaxQueued, exports.Policy().MaxWait)
+
+	_, err = concurrency.New("api", concurrency.Policy{})
+	fmt.Println(err)
+	// Output:
+	// api 200 200 1s <nil>
+	// 0 0s
+	// invalid concurrency policy: MaxConcurrent must be 1 to 100000
+}
+
+// Middleware turns a limiter into route middleware; give it to Routes.Use or httpfw.With. One
+// limiter may guard many routes, which then share its permits. Here a limiter with one permit and
+// no queue refuses the second request, made while the first is still running, with 503 OVERLOADED.
+func ExampleMiddleware() {
+	limiter, _ := concurrency.New("reports", concurrency.Policy{MaxConcurrent: 1, MaxQueued: concurrency.NoQueue})
+	limit, err := concurrency.Middleware(limiter)
+	if err != nil {
+		panic(err)
+	}
+
+	inside := make(chan struct{})
+	release := make(chan struct{})
+	slow := limit(func(w http.ResponseWriter, _ *http.Request) error {
+		close(inside)
+		<-release // a long report
+		return nil
+	})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = slow(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/reports/1", nil))
+	}()
+	<-inside
+
+	// The middleware returns the refusal; the framework's error mapping writes it as the response.
+	err = limit(func(http.ResponseWriter, *http.Request) error { return nil })(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/reports/2", nil))
+	var refused *httpfw.Error
+	fmt.Println(errors.As(err, &refused), refused.Status(), refused.Code())
+	close(release)
+	<-done
+	// Output: true 503 OVERLOADED
+}
+
+// PerKey caps what one key (a client, a principal, an address) may hold, running and queued
+// together, so one tenant cannot fill the permits; beyond it the answer is 429
+// CONCURRENCY_LIMITED. WithMetrics, WithLogger and WithClock are the other options.
+func ExampleMiddleware_perKey() {
+	limiter, _ := concurrency.New("api", concurrency.Policy{MaxConcurrent: 100, MaxQueued: 100, MaxWait: 500 * time.Millisecond})
+	reg, _ := metrics.NewRegistry()
+
+	limit, err := concurrency.Middleware(limiter,
+		concurrency.PerKey(ratelimit.Client(), 20), // one client holds at most 20 of the 200
+		concurrency.WithMetrics(reg),
+	)
+	var _ httpfw.Middleware = limit
+	fmt.Println(err)
+	// Output: <nil>
+}
