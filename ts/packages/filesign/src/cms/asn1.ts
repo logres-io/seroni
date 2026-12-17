@@ -1,5 +1,5 @@
 import { X509Certificate, createHash } from "node:crypto";
-import { err, ok, type Result } from "@seroni/core";
+import { err, ok, utcMillis, type Result } from "@seroni/core";
 import {
   parseNameConstraints,
   parseSubjectNames,
@@ -469,7 +469,7 @@ export function decodeAsn1Time(elem: DerElement): Result<Date, string> {
     if (!m) return err(`invalid GeneralizedTime "${str}"`);
     const fracMs = m[7] ? Number(m[7].slice(0, 3).padEnd(3, "0")) : 0;
     const ms =
-      Date.UTC(
+      utcMillis(
         Number(m[1]),
         Number(m[2]) - 1,
         Number(m[3]),

@@ -124,8 +124,20 @@ export function formatUtcMicros(input: Instant | PreciseInstant): string {
   return `${year}-${month}-${day}T${hour}:${minute}:${second}.${padN(micros, 6)}Z`;
 }
 
+/**
+ * Epoch milliseconds of a UTC calendar time, as `Date.UTC` but for every year: `Date.UTC` reads the
+ * years 0 to 99 as 1900 to 1999. Out-of-range fields roll over as they do there.
+ */
+export function utcMillis(year: number, monthIndex: number, day: number, hour = 0, minute = 0, second = 0, ms = 0): number {
+  const d = new Date(0);
+  d.setUTCFullYear(year, monthIndex, day);
+  d.setUTCHours(hour, minute, second, ms);
+  return d.getTime();
+}
+
+// Go's time.Parse: any number of fraction digits, the ones past nanoseconds dropped
 const RFC3339_RE =
-  /^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?([Zz]|([+-])(\d{2}):(\d{2}))$/;
+  /^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?([Zz]|([+-])(\d{2}):(\d{2}))$/;
 
 export function parseRfc3339Precise(text: string): Result<PreciseInstant, string> {
   const m = RFC3339_RE.exec(text.trim());
@@ -144,7 +156,7 @@ export function parseRfc3339Precise(text: string): Result<PreciseInstant, string
   if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59) {
     return err(`Out-of-range RFC 3339 instant: ${text}`);
   }
-  const utcMs = Date.UTC(year, month - 1, day, hour, minute, second);
+  const utcMs = utcMillis(year, month - 1, day, hour, minute, second);
   const check = new Date(utcMs);
   if (
     check.getUTCFullYear() !== year ||
@@ -165,7 +177,7 @@ export function parseRfc3339Precise(text: string): Result<PreciseInstant, string
     offsetSeconds = sign * (offH * 3600 + offM * 60);
   }
 
-  const nanos = fracRaw.length > 0 ? Number(fracRaw.padEnd(9, "0")) : 0;
+  const nanos = fracRaw.length > 0 ? Number(fracRaw.slice(0, 9).padEnd(9, "0")) : 0;
   const epochSeconds = BigInt(Math.trunc(utcMs / 1000) - offsetSeconds);
   return ok({ epochSeconds, nanos });
 }

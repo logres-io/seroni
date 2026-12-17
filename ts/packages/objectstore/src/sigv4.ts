@@ -3,6 +3,7 @@ import {
   err,
   instantToMillis,
   ok,
+  utcMillis,
   type ClientId,
   type Clock,
   type EnvironmentPort,
@@ -375,7 +376,7 @@ export function presignS3Url(input: PresignS3UrlInput): {
 export function parseAmzDate(amzDate: string): number | undefined {
   const m = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/.exec(amzDate);
   if (!m) return undefined;
-  return Date.UTC(
+  return utcMillis(
     Number(m[1]),
     Number(m[2]) - 1,
     Number(m[3]),

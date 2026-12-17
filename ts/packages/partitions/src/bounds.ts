@@ -1,4 +1,4 @@
-import { encodeTsid, instantFromMillis, type Instant } from "@seroni/core";
+import { encodeTsid, instantFromMillis, utcMillis, type Instant } from "@seroni/core";
 
 const TSID_INSTANT_SHIFT = 22n;
 const ADVISORY_KEY_SALT = "fw-partitions:";
@@ -67,15 +67,15 @@ export function intervalStart(interval: Interval, t: Instant | number): Instant 
   const day = d.getUTCDate();
   switch (interval) {
     case "day":
-      return instantFromMillis(Date.UTC(y, m, day));
+      return instantFromMillis(utcMillis(y, m, day));
     case "week": {
       const mondayOffset = (d.getUTCDay() + 6) % 7; // Monday = 0, Sunday = 6
-      return instantFromMillis(Date.UTC(y, m, day - mondayOffset));
+      return instantFromMillis(utcMillis(y, m, day - mondayOffset));
     }
     case "month":
-      return instantFromMillis(Date.UTC(y, m, 1));
+      return instantFromMillis(utcMillis(y, m, 1));
     case "year":
-      return instantFromMillis(Date.UTC(y, 0, 1));
+      return instantFromMillis(utcMillis(y, 0, 1));
   }
 }
 
@@ -87,13 +87,13 @@ export function intervalNext(interval: Interval, start: Instant | number): Insta
   const day = d.getUTCDate();
   switch (interval) {
     case "day":
-      return instantFromMillis(Date.UTC(y, m, day + 1));
+      return instantFromMillis(utcMillis(y, m, day + 1));
     case "week":
-      return instantFromMillis(Date.UTC(y, m, day + 7));
+      return instantFromMillis(utcMillis(y, m, day + 7));
     case "month":
-      return instantFromMillis(Date.UTC(y, m + 1, 1));
+      return instantFromMillis(utcMillis(y, m + 1, 1));
     case "year":
-      return instantFromMillis(Date.UTC(y + 1, 0, 1));
+      return instantFromMillis(utcMillis(y + 1, 0, 1));
   }
 }
 
@@ -240,7 +240,7 @@ export function parsePartitionName(
   if (month < 1 || month > 12 || day < 1 || day > 31) {
     return null;
   }
-  const ms = Date.UTC(year, month - 1, day);
+  const ms = utcMillis(year, month - 1, day);
   const check = new Date(ms);
   if (
     check.getUTCFullYear() !== year ||

@@ -3,6 +3,7 @@ import {
   err,
   ok,
   serviceError,
+  utcMillis,
   type Result,
   type ServiceError,
 } from "@seroni/core";
@@ -38,7 +39,7 @@ export function isValidIsoDate(value: string): boolean {
   const month = Number(m[2]);
   const day = Number(m[3]);
   if (month < 1 || month > 12 || day < 1 || day > 31) return false;
-  const d = new Date(Date.UTC(year, month - 1, day));
+  const d = new Date(utcMillis(year, month - 1, day));
   return (
     d.getUTCFullYear() === year &&
     d.getUTCMonth() === month - 1 &&

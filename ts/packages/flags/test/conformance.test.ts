@@ -243,6 +243,10 @@ describe("contract invariants: SQL migration, tracing-capture, semver, rollout, 
     assert.equal(isValidIsoDate("2026-02-29"), false);
     assert.equal(isValidIsoDate("2024-02-29"), true);
     assert.equal(isValidIsoDate("not-a-date"), false);
+    // every year Go's time.Parse(time.DateOnly) accepts, not the 1900s Date.UTC makes of 0 to 99
+    assert.equal(isValidIsoDate("0050-01-01"), true);
+    assert.equal(isValidIsoDate("0000-02-29"), true);
+    assert.equal(isValidIsoDate("0001-02-29"), false);
 
     const boolOk = defineBoolFlag("my.bool", false, {
       description: "Test",
