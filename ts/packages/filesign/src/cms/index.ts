@@ -43,6 +43,7 @@ import {
   type DerElement,
   type ParsedCertificate,
 } from "./asn1.ts";
+import { NameChecker, type SubjectNames } from "./name-constraints.ts";
 
 export { berToDer, parseX509CertDer, type ParsedCertificate };
 
@@ -867,6 +868,10 @@ function isSignedBy(child: ParsedCertificate, issuer: ParsedCertificate): boolea
   }
 }
 
+function withNames(below: readonly SubjectNames[], cert: ParsedCertificate): readonly SubjectNames[] {
+  return cert.subjectNames === null ? below : [...below, cert.subjectNames];
+}
+
 function verifyChainToRoots(
   leaf: ParsedCertificate,
   roots: readonly ParsedCertificate[],
@@ -885,11 +890,12 @@ function verifyChainToRoots(
   let sawExpired = false;
   let checks = 0;
 
-  // `namesBelow`: a certificate below in the chain carries names that a name constraint limits.
+  const nameChecker = new NameChecker();
+  // `below`: the names of the certificates under the issuer, which its name constraints limit.
   const search = (
     current: ParsedCertificate,
     intermCount: number,
-    namesBelow: boolean,
+    below: readonly SubjectNames[],
     visited: Set<string>,
   ): boolean => {
     const mayIssue = (issuer: ParsedCertificate, isRoot: boolean): boolean => {
@@ -901,8 +907,13 @@ function verifyChainToRoots(
       }
       if (issuer.maxPathLen !== null && intermCount > issuer.maxPathLen) return false;
       if (issuer.hasUnknownCriticalExtension) return false;
-      // Name constraints are not evaluated here, so a chain that would need it is refused.
-      if (issuer.hasNameConstraints && namesBelow) return false;
+      const { nameConstraints } = issuer;
+      if (
+        nameConstraints !== null &&
+        below.some((names) => nameChecker.violation(nameConstraints, names) !== undefined)
+      ) {
+        return false;
+      }
       if (!isSignedBy(current, issuer)) return false;
       if (!isWithinValidity(issuer, verifyTimeMs)) {
         sawExpired = true;
@@ -919,7 +930,7 @@ function verifyChainToRoots(
       if (checks > MAX_CHAIN_SIGNATURE_CHECKS) return false;
       if (visited.has(inter.sha256Hex) || !mayIssue(inter, false)) continue;
       visited.add(inter.sha256Hex);
-      if (search(inter, intermCount + 1, namesBelow || inter.hasSubjectAltName, visited)) {
+      if (search(inter, intermCount + 1, withNames(below, inter), visited)) {
         return true;
       }
       visited.delete(inter.sha256Hex);
@@ -927,7 +938,7 @@ function verifyChainToRoots(
     return false;
   };
 
-  if (search(leaf, 0, leaf.hasSubjectAltName, new Set([leaf.sha256Hex]))) return ok(undefined);
+  if (search(leaf, 0, withNames([], leaf), new Set([leaf.sha256Hex]))) return ok(undefined);
   if (checks > MAX_CHAIN_SIGNATURE_CHECKS) {
     return untrusted("certificate chain needs too many signature checks");
   }

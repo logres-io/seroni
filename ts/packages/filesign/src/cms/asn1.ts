@@ -1,5 +1,11 @@
 import { X509Certificate, createHash } from "node:crypto";
 import { err, ok, type Result } from "@seroni/core";
+import {
+  parseNameConstraints,
+  parseSubjectNames,
+  type NameConstraints,
+  type SubjectNames,
+} from "./name-constraints.ts";
 
 const MAX_BER_DEPTH = 64;
 
@@ -587,8 +593,9 @@ export interface ParsedCertificate {
   readonly strongSignature: boolean;
   /** True when a critical extension is present that this verifier does not understand. */
   readonly hasUnknownCriticalExtension: boolean;
-  readonly hasNameConstraints: boolean;
-  readonly hasSubjectAltName: boolean;
+  /** The limits this certificate puts on the names of those below it. */
+  readonly nameConstraints: NameConstraints | null;
+  readonly subjectNames: SubjectNames | null;
 }
 
 /**
@@ -656,8 +663,9 @@ export function parseX509CertDer(der: Uint8Array): Result<ParsedCertificate, str
   let maxPathLen: number | null = null;
   let hasBasicConstraints = false;
   let hasUnknownCriticalExtension = false;
-  let hasNameConstraints = false;
-  let hasSubjectAltName = false;
+  let nameConstraints: NameConstraints | null = null;
+  let subjectNames: SubjectNames | null = null;
+  const seenExtensions = new Set<string>();
 
   // Look for [3] EXPLICIT Extensions
   for (let i = idx + 6; i < tbs.length; i++) {
@@ -673,6 +681,8 @@ export function parseX509CertDer(der: Uint8Array): Result<ParsedCertificate, str
         const oidRes = decodeOid(partsRes.value[0]!.valueBytes);
         if (!oidRes.ok) continue;
         const oid = oidRes.value;
+        if (seenExtensions.has(oid)) return err(`X.509 certificate has extension ${oid} twice`);
+        seenExtensions.add(oid);
         const criticalElem = partsRes.value[1]!;
         const critical =
           partsRes.value.length > 2 &&
@@ -681,8 +691,6 @@ export function parseX509CertDer(der: Uint8Array): Result<ParsedCertificate, str
           criticalElem.valueBytes.byteLength > 0 &&
           criticalElem.valueBytes[0] !== 0;
         if (critical && !UNDERSTOOD_EXTENSIONS.has(oid)) hasUnknownCriticalExtension = true;
-        if (oid === OID_EXT_NAME_CONSTRAINTS) hasNameConstraints = true;
-        if (oid === OID_EXT_SUBJECT_ALT_NAME) hasSubjectAltName = true;
         // extnValue is the last element (OCTET STRING)
         const valOctet = partsRes.value[partsRes.value.length - 1]!;
         if (
@@ -691,7 +699,17 @@ export function parseX509CertDer(der: Uint8Array): Result<ParsedCertificate, str
         ) {
           continue;
         }
-        if (oid === OID_EXT_SUBJECT_KEY_ID) {
+        if (oid === OID_EXT_NAME_CONSTRAINTS) {
+          const parsed = parseNameConstraints(valOctet.valueBytes);
+          if (!parsed.ok) return parsed;
+          nameConstraints = parsed.value.constraints;
+          if (critical && !parsed.value.evaluated) hasUnknownCriticalExtension = true;
+        } else if (oid === OID_EXT_SUBJECT_ALT_NAME) {
+          const parsed = parseSubjectNames(valOctet.valueBytes);
+          if (!parsed.ok) return parsed;
+          subjectNames = parsed.value.names;
+          if (critical && !parsed.value.evaluated) hasUnknownCriticalExtension = true;
+        } else if (oid === OID_EXT_SUBJECT_KEY_ID) {
           const skiRes = parseDerSingle(valOctet.valueBytes);
           if (
             skiRes.ok &&
@@ -763,7 +781,7 @@ export function parseX509CertDer(der: Uint8Array): Result<ParsedCertificate, str
     mayBeAnchor: hasBasicConstraints ? isCa : version !== 3,
     strongSignature: isStrongCertSignature(certChildrenRes.value[1]!),
     hasUnknownCriticalExtension,
-    hasNameConstraints,
-    hasSubjectAltName,
+    nameConstraints,
+    subjectNames,
   });
 }

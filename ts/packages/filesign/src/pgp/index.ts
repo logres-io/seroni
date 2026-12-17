@@ -973,26 +973,33 @@ export async function verifyInline(
     pkts = innerRes.value;
   }
 
-  // Expect: [One-Pass Signature, Literal Data, Signature] (exact, no trailing packets!)
-  if (pkts.length < 3) {
+  // One-pass signatures, the data, then their signatures in reverse order; every signer signs the
+  // data itself. As in Go, the innermost signer is the one that counts.
+  const signers = pkts.findIndex((p) => p.tag !== PACKET_ONE_PASS_SIG);
+  if (signers <= 0) {
     return err(pgpRefuse(PgpReason.MALFORMED, "PGP message is not signed"));
   }
-  if (pkts[0]!.tag !== PACKET_ONE_PASS_SIG) {
-    return err(pgpRefuse(PgpReason.MALFORMED, "PGP message is not signed"));
-  }
-  if (pkts[1]!.tag !== PACKET_LITERAL) {
+  if (pkts[signers]!.tag !== PACKET_LITERAL) {
     return err(pgpRefuse(PgpReason.MALFORMED, "expected literal data packet"));
   }
-  if (pkts[2]!.tag !== PACKET_SIGNATURE) {
+  const trailing = pkts.slice(signers + 1);
+  if (trailing.length < signers || trailing.slice(0, signers).some((p) => p.tag !== PACKET_SIGNATURE)) {
     return err(pgpRefuse(PgpReason.MALFORMED, "missing trailing signature packet"));
   }
-  if (pkts.length > 3) {
+  if (trailing.length > signers) {
     return err(
       pgpRefuse(PgpReason.MALFORMED, "unexpected trailing packet after inline PGP signature"),
     );
   }
 
-  const opsRes = parseOnePassSigPacket(pkts[0]!.body);
+  for (const outer of pkts.slice(0, signers - 1)) {
+    const parsed = parseOnePassSigPacket(outer.body);
+    if (!parsed.ok) return err(pgpRefuse(PgpReason.MALFORMED, parsed.error));
+    if (!parsed.value.nested) {
+      return err(pgpRefuse(PgpReason.INVALID_SIGNATURE, "a PGP signer follows the last one"));
+    }
+  }
+  const opsRes = parseOnePassSigPacket(pkts[signers - 1]!.body);
   if (!opsRes.ok) return err(pgpRefuse(PgpReason.MALFORMED, opsRes.error));
   const ops = opsRes.value;
 
@@ -1000,13 +1007,13 @@ export async function verifyInline(
   const opsHashCheck = checkHashPolicy(ops.hashAlgo, allowSha1);
   if (!opsHashCheck.ok) return opsHashCheck;
 
-  const litRes = parseLiteralPacket(pkts[1]!.body);
+  const litRes = parseLiteralPacket(pkts[signers]!.body);
   if (!litRes.ok) return err(pgpRefuse(PgpReason.MALFORMED, litRes.error));
   if (litRes.value.data.byteLength > maxBytes) {
     return err(pgpRefuse(PgpReason.ENVELOPE_TOO_LARGE, "PGP plaintext exceeds max size"));
   }
 
-  const sigRes = parseSignaturePacket(pkts[2]!.body);
+  const sigRes = parseSignaturePacket(trailing[0]!.body);
   if (!sigRes.ok) return err(pgpRefuse(PgpReason.MALFORMED, sigRes.error));
   const sig = sigRes.value;
 
@@ -1018,6 +1025,21 @@ export async function verifyInline(
     return err(
       pgpRefuse(PgpReason.INVALID_SIGNATURE, "One-Pass Signature hash does not match Signature"),
     );
+  }
+
+  const { keyRing } = opts;
+  if (findSigningKey(keyRing, sig) === null) {
+    const outerIsKnown = trailing.slice(1).some((p) => {
+      const outer = parseSignaturePacket(p.body);
+      return outer.ok && findSigningKey(keyRing, outer.value) !== null;
+    });
+    if (outerIsKnown) {
+      return err(
+        pgpRefuse(PgpReason.INVALID_SIGNATURE, "the innermost PGP signer is not in keyRing"),
+      );
+    }
+  } else if (sig.issuerKeyIdHex !== null && ops.keyIdHex !== null && sig.issuerKeyIdHex !== ops.keyIdHex) {
+    return err(pgpRefuse(PgpReason.INVALID_SIGNATURE, "PGP signature is not by the signer it names"));
   }
 
   const verifiedRes = await verifySignatureAgainstStream(sig, litRes.value.data, opts, true);

@@ -449,6 +449,10 @@ describe("fc-file-sig/v1 signed ZIP bundles", () => {
     const mfRes = await verifySignedZip(missingFileZip, ks);
     assert.equal(mfRes.ok, false);
     if (!mfRes.ok) assert.equal(mfRes.error.reason, VerificationReason.FILE_MISSING);
+
+    // Bytes in front of the archive are signed by nobody, and a program could be there
+    const led = await verifySignedZip(Buffer.concat([Buffer.from("#!/bin/sh\nexit 0\n"), res.zipBytes]), ks);
+    assert.ok(!led.ok && led.error.reason === VerificationReason.MALFORMED);
   });
 });
 
