@@ -11,11 +11,11 @@
   },
   "dependencies": {
     "@seroni/core": "workspace:*",
-    "@seroni/db": "workspace:*",
     "@seroni/locks": "workspace:*",
     "@seroni/secrets": "workspace:*"
   },
   "devDependencies": {
+    "@seroni/db": "workspace:*",
     "@seroni/runtime": "workspace:*",
     "@seroni/testing": "workspace:*"
   }

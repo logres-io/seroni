@@ -271,6 +271,26 @@ export interface HttpMeteringPlatformOptions {
   readonly fetch?: typeof globalThis.fetch;
 }
 
+const MAX_ANSWER_BYTES = 16 * 1024 * 1024;
+
+/** The body as it was sent: `Response.text()` has no limit and drops a byte order mark. */
+async function answerText(resp: Response): Promise<string> {
+  if (resp.body === null) return "";
+  const reader = resp.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return new TextDecoder("utf-8", { ignoreBOM: true }).decode(Buffer.concat(chunks));
+    total += value.byteLength;
+    if (total > MAX_ANSWER_BYTES) {
+      await reader.cancel().catch(() => undefined);
+      throw new Error("the platform's answer is too long");
+    }
+    chunks.push(value);
+  }
+}
+
 function callHeaders(span: ActiveSpan | undefined): Record<string, string> {
   const carrier = span?.carrier("call");
   if (carrier === undefined) return {};
@@ -401,7 +421,7 @@ export class HttpMeteringPlatform implements MeteringPlatform {
 
     let bodyText: string;
     try {
-      bodyText = await resp.text();
+      bodyText = await answerText(resp);
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : String(e);
       return err(platformUnavailableError(msg));

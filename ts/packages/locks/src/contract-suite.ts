@@ -391,9 +391,9 @@ export function buildLockContractCases(harness: LockSuiteHarness): readonly Lock
 
           // 1) Refreshes beyond lease length and releases afterwards
           let busyDuring = false;
-          const res = await store.withFunnel(key, 1, 150, 0, async (lease) => {
+          const res = await store.withFunnel(key, 1, 900, 0, async (lease) => {
             assert.ok(lease.fencingToken >= 1n);
-            await new Promise((r) => setTimeout(r, 260));
+            await new Promise((r) => setTimeout(r, 1300));
             const check = await store.tryAcquireFunnel(key, 1, 5000);
             busyDuring = check.ok && check.value.kind === "busy";
             return "done";

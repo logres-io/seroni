@@ -91,6 +91,7 @@ export const RedisModule: Module<RedisDeclared> = {
               url: inst.get(redisKeys.url),
               ...(password !== undefined && password !== "" ? { password } : {}),
               timeoutMs: Number(inst.get(redisKeys.timeout) / MS),
+              poolMax: inst.get(redisKeys.poolMax),
             },
           });
         }

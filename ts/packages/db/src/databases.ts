@@ -10,7 +10,7 @@ import {
   type SpanControl,
   type StartupError,
 } from "@seroni/core";
-import { connectionTarget, dbPoolGauge, dbStatementMetrics, observeStatement, type DbInstrumentation } from "./observe.ts";
+import { connectionTarget, dbPoolGauge, dbPoolWait, dbStatementMetrics, observeStatement, type DbInstrumentation } from "./observe.ts";
 import {
   type DbError,
   type PoolStats,
@@ -195,7 +195,12 @@ export class Databases {
 
     for (const cfg of configs) {
       try {
-        const client = await factory(cfg.options);
+        const client = await factory({
+          ...(opts?.boot !== undefined
+            ? { onPoolWait: dbPoolWait(opts.boot.metrics, opts.boot.clock, cfg.name) }
+            : {}),
+          ...cfg.options,
+        });
         const pingRes = await client.ping();
         if (!pingRes.ok) {
           await client.close();

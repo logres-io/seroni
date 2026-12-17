@@ -51,6 +51,7 @@ export const LocksModule: Module<LocksDeclared> = {
           bad(`several lock stores are given (${names.join(", ")}) so one must be named as the default`);
         }
         if (problems.length > 0) return err(startupError(problems));
+        for (const store of Object.values(opts.stores)) store.bindLogger(boot.logger);
         boot.logger.info("locks: stores", { stores: names.join(",") });
         return ok(
           new Locks(

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import net from "node:net";
 import tls from "node:tls";
 import { err, ok, startupError, type Boot, type Result, type StartupError } from "@seroni/core";
+import { redisCommandMetrics, type RedisCommandObserver } from "./observe.ts";
 
 export type RedisValue = string | number | null | readonly RedisValue[];
 
@@ -34,6 +35,10 @@ export interface RedisClientOptions {
   readonly url: string;
   readonly password?: string;
   readonly timeoutMs?: number;
+  /** Most connections open at the same time (`pool.max`, default 16). */
+  readonly poolMax?: number;
+  /** Told of each command; `RedisConnections.connect` gives one for the command metrics. */
+  readonly observer?: RedisCommandObserver;
 }
 
 interface ParsedUrl {
@@ -164,187 +169,281 @@ function parseRespValue(buf: Buffer, offset: number): ParseFrame {
   }
 }
 
-interface PendingRequest {
-  readonly resolve: (res: Result<RedisValue, RedisError>) => void;
+const CLOSED: RedisError = { kind: "connection", message: "Redis client is closed" };
+
+function connectionError(e: unknown): RedisError {
+  return { kind: "connection", message: e instanceof Error ? e.message : String(e) };
+}
+
+/** One connection with at most one command under way, as go-redis uses each connection of its pool. */
+class RespConnection {
+  readonly #sock: net.Socket;
+  readonly #timeoutMs: number;
+  #recvBuf: Buffer = Buffer.alloc(0);
+  #pending: ((res: Result<RedisValue, RedisError>) => void) | undefined;
+  /** Called once, when the connection is no longer usable. */
+  onEnd: () => void = () => {};
+
+  private constructor(sock: net.Socket, timeoutMs: number) {
+    this.#sock = sock;
+    this.#timeoutMs = timeoutMs;
+    sock.on("data", (data: Buffer | string) => {
+      this.#onData(typeof data === "string" ? Buffer.from(data, "utf8") : data);
+    });
+    sock.on("error", (e: Error) => {
+      this.#settle(err(connectionError(e)));
+    });
+    sock.on("close", () => {
+      this.#settle(err({ kind: "connection", message: "Redis connection closed" }));
+      this.onEnd();
+    });
+  }
+
+  /** Connects, then sends AUTH and SELECT, so a caller never sees a connection in the wrong database. */
+  static async open(
+    target: ParsedUrl,
+    timeoutMs: number,
+  ): Promise<Result<RespConnection, RedisError>> {
+    let sock: net.Socket;
+    try {
+      sock = await connectSocket(target, timeoutMs);
+    } catch (e: unknown) {
+      return err(connectionError(e));
+    }
+    const conn = new RespConnection(sock, timeoutMs);
+    const handshake: string[][] = [];
+    if (target.password !== undefined && target.password.length > 0) {
+      handshake.push(
+        target.username !== undefined && target.username.length > 0
+          ? ["AUTH", target.username, target.password]
+          : ["AUTH", target.password],
+      );
+    }
+    if (target.db > 0) handshake.push(["SELECT", String(target.db)]);
+    for (const args of handshake) {
+      const res = await conn.exec(args);
+      if (!res.ok) {
+        conn.destroy();
+        return res;
+      }
+    }
+    return ok(conn);
+  }
+
+  get usable(): boolean {
+    return !this.#sock.destroyed;
+  }
+
+  destroy(): void {
+    this.#sock.destroy();
+  }
+
+  #settle(res: Result<RedisValue, RedisError>): void {
+    const pending = this.#pending;
+    this.#pending = undefined;
+    pending?.(res);
+  }
+
+  #onData(chunk: Buffer): void {
+    if (this.#pending === undefined) {
+      // A reply nobody asked for: the stream can no longer be trusted to be in step.
+      this.destroy();
+      return;
+    }
+    this.#recvBuf = this.#recvBuf.byteLength === 0 ? chunk : Buffer.concat([this.#recvBuf, chunk]);
+    const frame = parseRespValue(this.#recvBuf, 0);
+    if (!frame.done) return;
+    const left = this.#recvBuf.byteLength - frame.consumed;
+    this.#recvBuf = Buffer.alloc(0);
+    if (left > 0) this.destroy();
+    this.#settle(
+      frame.isError
+        ? err({ kind: "command", message: frame.errorMessage ?? "Redis command error" })
+        : ok(frame.value),
+    );
+  }
+
+  exec(args: readonly string[]): Promise<Result<RedisValue, RedisError>> {
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        // The reply may still come; a connection that waits for one cannot be used again.
+        this.destroy();
+        this.#settle(
+          err({ kind: "timeout", message: `Redis command timed out after ${this.#timeoutMs}ms` }),
+        );
+      }, this.#timeoutMs);
+      this.#pending = (res) => {
+        clearTimeout(timer);
+        resolve(res);
+      };
+      if (!this.usable) {
+        this.#settle(err({ kind: "connection", message: "Redis connection closed" }));
+        return;
+      }
+      try {
+        this.#sock.write(encodeRespCommand(args));
+      } catch (e: unknown) {
+        this.#settle(err(connectionError(e)));
+      }
+    });
+  }
+}
+
+function connectSocket(target: ParsedUrl, timeoutMs: number): Promise<net.Socket> {
+  return new Promise((resolve, reject) => {
+    const address = { host: target.host, port: target.port };
+    const socket = target.tls ? tls.connect(address) : net.createConnection(address);
+    const timer = setTimeout(() => {
+      socket.destroy();
+      reject(new Error(`Redis connect timeout after ${timeoutMs}ms`));
+    }, timeoutMs);
+    const onError = (e: Error): void => {
+      clearTimeout(timer);
+      reject(e);
+    };
+    socket.setNoDelay(true);
+    socket.once("error", onError);
+    socket.once(target.tls ? "secureConnect" : "connect", () => {
+      clearTimeout(timer);
+      socket.off("error", onError);
+      resolve(socket);
+    });
+  });
+}
+
+const DEFAULT_POOL_MAX = 16;
+/** go-redis waits this much longer than the read timeout for a connection of a full pool. */
+const POOL_WAIT_EXTRA_MS = 1000;
+
+type Slot = Result<RespConnection, RedisError>;
+
+interface Waiter {
+  readonly resolve: (slot: Slot | "open") => void;
   readonly timer: ReturnType<typeof setTimeout>;
 }
 
 /**
- * Pure TypeScript RESP2 Redis TCP client over `node:net` (runs identically on Bun and Node).
+ * A Redis client over `node:net` (RESP2), the same on Bun and Node, with a pool of at most
+ * `poolMax` connections. Each command has a connection to itself while it runs, so commands sent
+ * at the same time have no order; a command that finds the pool full waits its turn.
  */
 export class RespRedisClient implements RedisClient {
   readonly #parsed: ParsedUrl;
   readonly #timeoutMs: number;
+  readonly #poolMax: number;
+  readonly #observer: RedisCommandObserver | undefined;
   readonly #shaCache = new Map<string, string>();
-  #socket: net.Socket | undefined;
-  #connecting: Promise<Result<net.Socket, RedisError>> | undefined;
-  #recvBuf: Buffer = Buffer.alloc(0);
-  #queue: PendingRequest[] = [];
+  readonly #conns = new Set<RespConnection>();
+  readonly #idle: RespConnection[] = [];
+  readonly #waiters: Waiter[] = [];
+  /** Connections being opened; they count towards the limit. */
+  #opening = 0;
   #closed = false;
 
   constructor(opts: RedisClientOptions) {
     this.#parsed = parseRedisUrl(opts);
     this.#timeoutMs = Math.max(1, opts.timeoutMs ?? 2000);
-  }
-
-  #failAllPending(error: RedisError): void {
-    const items = this.#queue;
-    this.#queue = [];
-    for (const req of items) {
-      clearTimeout(req.timer);
-      req.resolve(err(error));
+    this.#poolMax = opts.poolMax ?? DEFAULT_POOL_MAX;
+    this.#observer = opts.observer;
+    if (!Number.isInteger(this.#poolMax) || this.#poolMax < 1) {
+      throw new RangeError(`poolMax must be an integer of at least 1, was ${this.#poolMax}`);
     }
   }
 
-  #onData(chunk: Buffer): void {
-    this.#recvBuf = this.#recvBuf.byteLength === 0 ? chunk : Buffer.concat([this.#recvBuf, chunk]);
-    while (this.#queue.length > 0) {
-      const frame = parseRespValue(this.#recvBuf, 0);
-      if (!frame.done) break;
-      this.#recvBuf = this.#recvBuf.subarray(frame.consumed);
-      const pending = this.#queue.shift()!;
-      clearTimeout(pending.timer);
-      if (frame.isError) {
-        pending.resolve(
-          err({ kind: "command", message: frame.errorMessage ?? "Redis command error" }),
-        );
-      } else {
-        pending.resolve(ok(frame.value));
-      }
-    }
-  }
-
-  async #ensureConnected(): Promise<Result<net.Socket, RedisError>> {
-    if (this.#closed) {
-      return err({ kind: "connection", message: "Redis client is closed" });
-    }
-    if (this.#socket && !this.#socket.destroyed) {
-      return ok(this.#socket);
-    }
-    if (this.#connecting) {
-      return this.#connecting;
-    }
-
-    this.#connecting = (async (): Promise<Result<net.Socket, RedisError>> => {
-      try {
-        const sock = await new Promise<net.Socket>((resolve, reject) => {
-          const timer = setTimeout(() => {
-            socket.destroy();
-            reject(new Error(`Redis connect timeout after ${this.#timeoutMs}ms`));
-          }, this.#timeoutMs);
-
-          const onConnect = (): void => {
-            clearTimeout(timer);
-            socket.off("error", onError);
-            resolve(socket);
-          };
-          const onError = (e: Error): void => {
-            clearTimeout(timer);
-            socket.off("connect", onConnect);
-            reject(e);
-          };
-
-          const socket = this.#parsed.tls
-            ? tls.connect({
-                host: this.#parsed.host,
-                port: this.#parsed.port,
-              })
-            : net.createConnection({
-                host: this.#parsed.host,
-                port: this.#parsed.port,
-              });
-
-          socket.setNoDelay(true);
-          socket.once(this.#parsed.tls ? "secureConnect" : "connect", onConnect);
-          socket.once("error", onError);
-        });
-
-        this.#recvBuf = Buffer.alloc(0);
-
-        sock.on("data", (data: Buffer | string) => {
-          const buf = typeof data === "string" ? Buffer.from(data, "utf8") : data;
-          this.#onData(buf);
-        });
-        sock.on("error", (e: Error) => {
-          this.#socket = undefined;
-          this.#failAllPending({ kind: "connection", message: e.message });
-        });
-        sock.on("close", () => {
-          this.#socket = undefined;
-          this.#failAllPending({ kind: "connection", message: "Redis connection closed" });
-        });
-
-        // Perform AUTH / SELECT if configured
-        if (this.#parsed.password !== undefined && this.#parsed.password.length > 0) {
-          const authArgs =
-            this.#parsed.username !== undefined && this.#parsed.username.length > 0
-              ? ["AUTH", this.#parsed.username, this.#parsed.password]
-              : ["AUTH", this.#parsed.password];
-          const authRes = await this.#sendOnSocket(sock, authArgs);
-          if (!authRes.ok) {
-            sock.destroy();
-            this.#socket = undefined;
-            return authRes;
-          }
-        }
-        if (this.#parsed.db > 0) {
-          const selRes = await this.#sendOnSocket(sock, ["SELECT", String(this.#parsed.db)]);
-          if (!selRes.ok) {
-            sock.destroy();
-            this.#socket = undefined;
-            return selRes;
-          }
-        }
-
-        if (this.#closed) {
-          sock.destroy();
-          return err({ kind: "connection", message: "Redis client is closed" });
-        }
-        // Only now: a command sent between AUTH and SELECT would run in database 0.
-        this.#socket = sock;
-        return ok(sock);
-      } catch (e: unknown) {
-        return err({
-          kind: "connection",
-          message: e instanceof Error ? e.message : String(e),
-        });
-      } finally {
-        this.#connecting = undefined;
-      }
-    })();
-
-    return this.#connecting;
-  }
-
-  #sendOnSocket(sock: net.Socket, args: readonly string[]): Promise<Result<RedisValue, RedisError>> {
-    return new Promise((resolve) => {
-      const timer = setTimeout(() => {
-        const idx = this.#queue.indexOf(entry);
-        if (idx >= 0) this.#queue.splice(idx, 1);
-        sock.destroy();
-        resolve(err({ kind: "timeout", message: `Redis command timed out after ${this.#timeoutMs}ms` }));
-      }, this.#timeoutMs);
-
-      const entry: PendingRequest = { resolve, timer };
-      this.#queue.push(entry);
-
-      try {
-        sock.write(encodeRespCommand(args));
-      } catch (e: unknown) {
-        clearTimeout(timer);
-        const idx = this.#queue.indexOf(entry);
-        if (idx >= 0) this.#queue.splice(idx, 1);
-        resolve(
-          err({ kind: "connection", message: e instanceof Error ? e.message : String(e) }),
-        );
-      }
+  async #acquire(): Promise<Slot> {
+    if (this.#closed) return err(CLOSED);
+    const idle = this.#popIdle();
+    if (idle !== undefined) return ok(idle);
+    if (this.#conns.size + this.#opening < this.#poolMax) return this.#open();
+    const slot = await new Promise<Slot | "open">((resolve) => {
+      const waitMs = this.#timeoutMs + POOL_WAIT_EXTRA_MS;
+      const waiter: Waiter = {
+        resolve,
+        timer: setTimeout(() => {
+          const i = this.#waiters.indexOf(waiter);
+          if (i >= 0) this.#waiters.splice(i, 1);
+          resolve(
+            err({
+              kind: "timeout",
+              message: `no Redis connection was free within ${waitMs}ms (pool.max ${this.#poolMax})`,
+            }),
+          );
+        }, waitMs),
+      };
+      this.#waiters.push(waiter);
     });
+    if (slot !== "open") return slot;
+    this.#opening--; // the place #serveWaiter kept for this caller
+    return this.#closed ? err(CLOSED) : this.#open();
+  }
+
+  /** The connection used last, leaving out those that have ended and whose "close" is still to come. */
+  #popIdle(): RespConnection | undefined {
+    for (;;) {
+      const conn = this.#idle.pop();
+      if (conn === undefined || conn.usable) return conn;
+    }
+  }
+
+  async #open(): Promise<Slot> {
+    this.#opening++;
+    const res = await RespConnection.open(this.#parsed, this.#timeoutMs);
+    this.#opening--;
+    if (!res.ok) {
+      this.#serveWaiter();
+      return res;
+    }
+    const conn = res.value;
+    if (this.#closed) {
+      conn.destroy();
+      return err(CLOSED);
+    }
+    if (!conn.usable) {
+      this.#serveWaiter();
+      return err({ kind: "connection", message: "Redis connection closed" });
+    }
+    this.#conns.add(conn);
+    conn.onEnd = () => {
+      this.#conns.delete(conn);
+      const i = this.#idle.indexOf(conn);
+      if (i >= 0) this.#idle.splice(i, 1);
+      this.#serveWaiter();
+    };
+    return ok(conn);
+  }
+
+  /** Gives the longest waiting caller an idle connection, or a place to open one. */
+  #serveWaiter(): void {
+    if (this.#closed || this.#waiters.length === 0) return;
+    const idle = this.#popIdle();
+    if (idle === undefined && this.#conns.size + this.#opening >= this.#poolMax) return;
+    const waiter = this.#waiters.shift()!;
+    clearTimeout(waiter.timer);
+    if (idle !== undefined) {
+      waiter.resolve(ok(idle));
+      return;
+    }
+    this.#opening++;
+    waiter.resolve("open");
   }
 
   async command(...args: readonly string[]): Promise<Result<RedisValue, RedisError>> {
-    const connRes = await this.#ensureConnected();
-    if (!connRes.ok) return connRes;
-    return this.#sendOnSocket(connRes.value, args);
+    const done = this.#observer?.start(args[0] ?? "");
+    const res = await this.#run(args);
+    done?.(res.ok ? undefined : res.error);
+    return res;
+  }
+
+  async #run(args: readonly string[]): Promise<Result<RedisValue, RedisError>> {
+    const slot = await this.#acquire();
+    if (!slot.ok) return slot;
+    const conn = slot.value;
+    const res = await conn.exec(args);
+    if (conn.usable && !this.#closed) {
+      this.#idle.push(conn);
+      this.#serveWaiter();
+    }
+    return res;
   }
 
   async ping(): Promise<Result<string, RedisError>> {
@@ -418,12 +517,12 @@ export class RespRedisClient implements RedisClient {
 
   async close(): Promise<void> {
     this.#closed = true;
-    const sock = this.#socket;
-    this.#socket = undefined;
-    if (sock && !sock.destroyed) {
-      sock.destroy();
+    for (const waiter of this.#waiters.splice(0)) {
+      clearTimeout(waiter.timer);
+      waiter.resolve(err(CLOSED));
     }
-    this.#failAllPending({ kind: "connection", message: "Redis client closed" });
+    this.#idle.length = 0;
+    for (const conn of this.#conns) conn.destroy();
   }
 }
 
@@ -468,7 +567,10 @@ export class RedisConnections {
 
     for (const cfg of configs) {
       try {
-        const client = createRedisClient(cfg.options);
+        const client = createRedisClient({
+          ...(opts?.boot ? { observer: redisCommandMetrics(opts.boot.metrics, opts.boot.clock, cfg.name) } : {}),
+          ...cfg.options,
+        });
         const ping = await client.ping();
         if (!ping.ok) {
           await client.close();
@@ -519,3 +621,4 @@ export class RedisConnections {
 }
 
 export * from "./module.ts";
+export * from "./observe.ts";

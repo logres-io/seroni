@@ -1014,6 +1014,13 @@ describe("HttpMeteringPlatform", () => {
       assert.equal(r7.ok, false);
       if (!r7.ok) assert.equal(r7.error.kind, "unavailable");
 
+      // A byte order mark is not JSON, and an answer without an end is not read to the end
+      for (const body of ['\ufeff{"outcome":"ALLOWED"}', `${" ".repeat(17 * 1024 * 1024)}{"outcome":"ALLOWED"}`]) {
+        nextBody = body;
+        const res = await client.check(q, 10_000);
+        assert.ok(!res.ok && res.error.kind === "unavailable");
+      }
+
       // 8. Timeout -> Unavailable
       nextStatus = 200;
       nextBody = JSON.stringify({ outcome: "ALLOWED" });

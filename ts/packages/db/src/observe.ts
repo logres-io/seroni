@@ -60,6 +60,19 @@ export function dbPoolGauge(metrics: Metrics): GaugeFamily {
   );
 }
 
+export const DB_POOL_WAIT_METRIC = "fw_db_pool_wait_duration_seconds";
+
+/** The `onPoolWait` of an instance's client: it times every wait, a failed one included. */
+export function dbPoolWait(metrics: Metrics, clock: Clock, database: string): () => () => void {
+  const waits = metrics
+    .timer(DB_POOL_WAIT_METRIC, "Time a caller waited for a connection from the pool.", ["database"])
+    .labels(database);
+  return () => {
+    const start = clock.monotonicMs();
+    return () => waits.recordMs(clock.monotonicMs() - start);
+  };
+}
+
 function observePool(obs: DbInstrumentation): void {
   if (obs.pool === undefined) return;
   const s = obs.pool.stats();

@@ -63,7 +63,13 @@ export interface SqlClientOptions {
   readonly password?: string;
   readonly maxConnections?: number;
   readonly minIdle?: number;
+  /** How long a caller waits for a connection, and the limit of one attempt to connect. */
   readonly connectTimeoutMs?: number;
+  /**
+   * Called when a caller asks the pool for a connection; what it returns is called when the caller
+   * has one or failed to get one (`fw_db_pool_wait_duration_seconds`).
+   */
+  readonly onPoolWait?: () => () => void;
 }
 
 export interface SqlClient extends SqlExecutor {

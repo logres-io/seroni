@@ -6,7 +6,6 @@
   },
   "references": [
     { "path": "../core" },
-    { "path": "../db" },
     { "path": "../locks" },
     { "path": "../secrets" }
   ],

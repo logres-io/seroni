@@ -1,5 +1,6 @@
 import {
   nodeCrypto,
+  noopLogger,
   ok,
   startChildSpan,
   systemClock,
@@ -7,6 +8,7 @@ import {
   type Clock,
   type CryptoPort,
   type LockKey,
+  type Logger,
   type LoopGate,
   type LoopGateOutcome,
   type Result,
@@ -125,15 +127,25 @@ export class LockStore {
   readonly #driver: LockDriver;
   readonly #clock: Clock;
   readonly #crypto: CryptoPort;
+  #logger: Logger;
 
-  constructor(driver: LockDriver, opts?: { readonly clock?: Clock; readonly crypto?: CryptoPort }) {
+  constructor(
+    driver: LockDriver,
+    opts?: { readonly clock?: Clock; readonly crypto?: CryptoPort; readonly logger?: Logger },
+  ) {
     this.#driver = driver;
+    this.#logger = opts?.logger ?? noopLogger();
     this.#clock = opts?.clock ?? systemClock();
     this.#crypto = opts?.crypto ?? nodeCrypto();
   }
 
   get id(): symbol {
     return this.#driver.id;
+  }
+
+  /** The logger of failed refreshes and releases; `LocksModule` gives every store the application's. */
+  bindLogger(logger: Logger): void {
+    this.#logger = logger;
   }
 
   /** Whether the lock is held in this process only (the memory driver). */
@@ -357,9 +369,21 @@ export class LockStore {
         const waited = await sleepAbortable(nextWaitMs, refresherStop.signal);
         if (!waited || actionFinished) break;
         const ref = await this.refresh(currentLease, leaseMs);
-        if (actionFinished) break;
         if (!ref.ok) {
-          if (currentLease.expiredLocally(this.#clock)) {
+          const fields = {
+            module: "locks",
+            key: currentLease.key.stored,
+            error: ref.error.message,
+          };
+          const expired = currentLease.expiredLocally(this.#clock);
+          this.#logger.warn(
+            expired
+              ? "lock lost: refresh kept failing until the lease deadline"
+              : "refreshing lock failed; will retry until its deadline",
+            fields,
+          );
+          if (actionFinished) break;
+          if (expired) {
             lost = true;
             lostController.abort();
             break;
@@ -367,6 +391,7 @@ export class LockStore {
           nextWaitMs = retryIntervalMs;
           continue;
         }
+        if (actionFinished) break;
         if (ref.value.kind === "lost") {
           lost = true;
           lostController.abort();
@@ -393,8 +418,14 @@ export class LockStore {
       refresherStop.abort();
       await refresher;
       if (!lost) {
-        // Release failure is ignored per contract section 4 step 4
-        await this.release(currentLease).catch(() => {});
+        const released = await this.release(currentLease);
+        if (!released.ok) {
+          this.#logger.warn("could not release lock", {
+            module: "locks",
+            key: currentLease.key.stored,
+            error: released.error.message,
+          });
+        }
       }
     }
 

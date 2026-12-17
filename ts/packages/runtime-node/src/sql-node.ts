@@ -14,10 +14,19 @@ import {
   type SqlValue,
 } from "@seroni/db";
 
-type PostgresJsResult = Array<Record<string, unknown>> & { count?: number };
+type PostgresJsResult = Array<Record<string, unknown>> & { count?: number; command?: string };
+
+/** The part of a postgres.js connection used here: it calls `onclose` when the connection has ended. */
+interface PostgresJsConnection {
+  onclose?: (() => void) | null;
+}
 
 interface PostgresJsReserved {
-  unsafe(sql: string, params?: unknown[], opts?: { simple?: boolean }): Promise<PostgresJsResult>;
+  unsafe(
+    sql: string,
+    params?: unknown[],
+    opts?: { simple?: boolean; onexecute?: (connection: PostgresJsConnection) => boolean },
+  ): Promise<PostgresJsResult>;
   release(): void;
 }
 
@@ -45,14 +54,60 @@ function normalizeRow(row: Record<string, unknown>): SqlRow {
   return out;
 }
 
-class PostgresJsTx implements SqlTx {
+/**
+ * A reserved connection and whether the server has ended it. postgres.js has then already put the
+ * connection back with the closed ones: a statement sent on it would never be answered, and
+ * `release` would hand the dead connection to the next caller, so neither may happen. `onDone` is
+ * called once, at the release or at that end, whichever comes first.
+ */
+class Reserved {
   readonly #conn: PostgresJsReserved;
-  readonly #onRelease: () => void;
+  readonly #onDone: () => void;
+  #ended = false;
+  #released = false;
+
+  constructor(conn: PostgresJsReserved, onDone: () => void) {
+    this.#conn = conn;
+    this.#onDone = onDone;
+  }
+
+  /** The first statement; it also starts watching for the end of the connection. */
+  begin(sql: string): Promise<PostgresJsResult> {
+    return this.#conn.unsafe(sql, [], {
+      onexecute: (connection) => {
+        connection.onclose = () => {
+          if (this.#ended || this.#released) return;
+          this.#ended = true;
+          this.#onDone();
+        };
+        return true;
+      },
+    });
+  }
+
+  unsafe(sql: string, params?: unknown[], opts?: { simple?: boolean }): Promise<PostgresJsResult> {
+    if (this.#ended) {
+      return Promise.reject(
+        Object.assign(new Error("the database ended the connection"), { code: "CONNECTION_CLOSED" }),
+      );
+    }
+    return this.#conn.unsafe(sql, params, opts);
+  }
+
+  release(): void {
+    if (this.#ended || this.#released) return;
+    this.#released = true;
+    this.#conn.release();
+    this.#onDone();
+  }
+}
+
+class PostgresJsTx implements SqlTx {
+  readonly #conn: Reserved;
   #finished = false;
 
-  constructor(conn: PostgresJsReserved, onRelease: () => void) {
+  constructor(conn: Reserved) {
     this.#conn = conn;
-    this.#onRelease = onRelease;
   }
 
   async query(sql: string, params: readonly SqlValue[] = []): Promise<Result<SqlRows, DbError>> {
@@ -86,13 +141,16 @@ class PostgresJsTx implements SqlTx {
     if (this.#finished) return ok(undefined);
     this.#finished = true;
     try {
-      await this.#conn.unsafe("COMMIT");
+      const res = await this.#conn.unsafe("COMMIT");
+      // What PostgreSQL answers when a statement failed before: nothing was stored (pgx's text).
+      if (res.command === "ROLLBACK") {
+        return err({ kind: "other", message: "commit unexpectedly resulted in rollback" });
+      }
       return ok(undefined);
     } catch (e: unknown) {
       return err(mapPostgresError(e));
     } finally {
       this.#conn.release();
-      this.#onRelease();
     }
   }
 
@@ -106,8 +164,79 @@ class PostgresJsTx implements SqlTx {
       return err(mapPostgresError(e));
     } finally {
       this.#conn.release();
-      this.#onRelease();
     }
+  }
+}
+
+/**
+ * The places of the pool: each statement and each transaction has a connection to itself. Without
+ * this, postgres.js sends a statement that finds no free connection behind another one's, where it
+ * waits for that one however long it takes, and nobody can tell how long it waited.
+ */
+class Places {
+  readonly #max: number;
+  readonly #waitMs: number;
+  readonly #waiting: ((error: DbError | undefined) => void)[] = [];
+  #taken = 0;
+  #closed = false;
+  #onEmpty: (() => void) | undefined;
+
+  constructor(max: number, waitMs: number) {
+    this.#max = max;
+    this.#waitMs = waitMs;
+  }
+
+  get taken(): number {
+    return this.#taken;
+  }
+
+  get waiting(): number {
+    return this.#waiting.length;
+  }
+
+  /** The error when no place became free in time; otherwise the caller must `leave`. */
+  async enter(): Promise<DbError | undefined> {
+    if (this.#closed) return { kind: "connection", message: "the database pool is closed" };
+    if (this.#taken < this.#max) {
+      this.#taken++;
+      return undefined;
+    }
+    return new Promise((resolve) => {
+      const settle = (error: DbError | undefined): void => {
+        clearTimeout(timer);
+        resolve(error);
+      };
+      const timer = setTimeout(() => {
+        this.#waiting.splice(this.#waiting.indexOf(settle), 1);
+        resolve({
+          kind: "connection",
+          message: `no database connection was free within ${this.#waitMs}ms (pool.connect-timeout; pool.max is ${this.#max})`,
+        });
+      }, this.#waitMs);
+      this.#waiting.push(settle);
+    });
+  }
+
+  leave(): void {
+    const next = this.#waiting.shift();
+    if (next !== undefined) next(undefined);
+    else if (--this.#taken === 0) this.#onEmpty?.();
+  }
+
+  /** Refuses new and waiting callers, then waits at most `ms` for those that have a connection. */
+  async close(ms: number): Promise<void> {
+    this.#closed = true;
+    for (const settle of this.#waiting.splice(0)) {
+      settle({ kind: "connection", message: "the database pool is closed" });
+    }
+    if (this.#taken === 0) return;
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, ms);
+      this.#onEmpty = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+    });
   }
 }
 
@@ -117,12 +246,20 @@ class PostgresJsTx implements SqlTx {
 export async function postgresSqlClient(opts: SqlClientOptions): Promise<SqlClient> {
   const url = normalizePostgresUrl(opts);
   const max = opts.maxConnections ?? 16;
-  const connectTimeoutSec = Math.max(1, Math.ceil((opts.connectTimeoutMs ?? 5000) / 1000));
+  const connectTimeoutMs = opts.connectTimeoutMs ?? 5000;
+  const connectTimeoutSec = Math.max(1, Math.ceil(connectTimeoutMs / 1000));
+  const places = new Places(max, connectTimeoutMs);
+  // postgres.js does not say how many connections are open. It opens one only when a statement
+  // finds none idle, so it is the most that were in use at once, less those that ended since.
+  let opened = 0;
 
   const client = postgres(url, {
     max,
     connect_timeout: connectTimeoutSec,
     onnotice: () => {},
+    onclose: () => {
+      opened = Math.max(0, opened - 1);
+    },
     types: {
       // Preserve microsecond precision on timestamptz/timestamp/date without JS Date truncation
       date: {
@@ -134,24 +271,57 @@ export async function postgresSqlClient(opts: SqlClientOptions): Promise<SqlClie
     },
   }) as unknown as PostgresJsClient;
 
-  let active = 0;
+  const minIdle = Math.min(opts.minIdle ?? 0, max);
+  let warming = false;
+  let closed = false;
+
+  /**
+   * Opens what is missing from `minIdle` idle connections, after a statement that worked: a
+   * database that does not answer is not asked again and again. postgres.js keeps what it has open.
+   */
+  const keepIdle = async (): Promise<void> => {
+    const want = Math.min(minIdle, max - places.taken);
+    if (closed || warming || opened - places.taken >= want) return;
+    warming = true;
+    // Held together, or the one connection that is idle would be taken for each of them.
+    const held = await Promise.allSettled(
+      Array.from({ length: want }, async () => {
+        const conn = new Reserved(await client.reserve(), () => {});
+        await conn.begin("SELECT 1");
+        return conn;
+      }),
+    );
+    opened = Math.max(opened, places.taken + held.filter((h) => h.status === "fulfilled").length);
+    for (const h of held) if (h.status === "fulfilled") h.value.release();
+    warming = false;
+  };
+
+  const single = async (run: () => Promise<PostgresJsResult>): Promise<Result<SqlRows, DbError>> => {
+    const waited = opts.onPoolWait?.();
+    const refused = await places.enter();
+    waited?.();
+    if (refused !== undefined) return err(refused);
+    let res: PostgresJsResult;
+    try {
+      res = await run();
+      opened = Math.max(opened, places.taken);
+    } catch (e: unknown) {
+      return err(mapPostgresError(e));
+    } finally {
+      places.leave();
+    }
+    void keepIdle();
+    const rows = Array.from(res, normalizeRow);
+    return ok({ rows, rowCount: res.count ?? rows.length });
+  };
 
   const sqlClient: SqlClient = {
     engine: "postgres.js",
 
-    async query(sql: string, params: readonly SqlValue[] = []): Promise<Result<SqlRows, DbError>> {
-      active++;
-      try {
-        const pgSql = translateQuestionPlaceholders(sql);
-        const bound = params.map(normalizeParam);
-        const res = await client.unsafe(pgSql, bound);
-        const rows = Array.from(res, normalizeRow);
-        return ok({ rows, rowCount: res.count ?? rows.length });
-      } catch (e: unknown) {
-        return err(mapPostgresError(e));
-      } finally {
-        active--;
-      }
+    query(sql: string, params: readonly SqlValue[] = []): Promise<Result<SqlRows, DbError>> {
+      return single(async () =>
+        client.unsafe(translateQuestionPlaceholders(sql), params.map(normalizeParam)),
+      );
     },
 
     async execute(sql: string, params: readonly SqlValue[] = []): Promise<Result<number, DbError>> {
@@ -161,40 +331,37 @@ export async function postgresSqlClient(opts: SqlClientOptions): Promise<SqlClie
     },
 
     async execSimple(sql: string): Promise<Result<void, DbError>> {
-      active++;
-      try {
-        await client.unsafe(sql, [], { simple: true });
-        return ok(undefined);
-      } catch (e: unknown) {
-        return err(mapPostgresError(e));
-      } finally {
-        active--;
-      }
+      const res = await single(async () => client.unsafe(sql, [], { simple: true }));
+      return res.ok ? ok(undefined) : res;
     },
 
     async begin(isolation: "read committed" = "read committed"): Promise<Result<SqlTx, DbError>> {
-      active++;
-      let conn: PostgresJsReserved;
+      const waited = opts.onPoolWait?.();
+      const refused = await places.enter();
+      if (refused !== undefined) {
+        waited?.();
+        return err(refused);
+      }
+      let conn: Reserved;
       try {
-        conn = await client.reserve();
+        conn = new Reserved(await client.reserve(), () => {
+          places.leave();
+          void keepIdle();
+        });
+        opened = Math.max(opened, places.taken);
       } catch (e: unknown) {
-        active--;
+        places.leave();
         return err(mapPostgresError(e));
+      } finally {
+        waited?.();
       }
       try {
-        const isoSql =
-          isolation === "read committed"
-            ? "BEGIN ISOLATION LEVEL READ COMMITTED"
-            : "BEGIN";
-        await conn.unsafe(isoSql);
-        return ok(
-          new PostgresJsTx(conn, () => {
-            active--;
-          }),
+        await conn.begin(
+          isolation === "read committed" ? "BEGIN ISOLATION LEVEL READ COMMITTED" : "BEGIN",
         );
+        return ok(new PostgresJsTx(conn));
       } catch (e: unknown) {
         conn.release();
-        active--;
         return err(mapPostgresError(e));
       }
     },
@@ -231,17 +398,15 @@ export async function postgresSqlClient(opts: SqlClientOptions): Promise<SqlClie
     },
 
     stats(): PoolStats {
-      return {
-        total: Math.max(active, 1),
-        active,
-        idle: Math.max(0, max - active),
-        waiting: 0,
-        max,
-      };
+      const active = places.taken;
+      const total = Math.max(opened, active);
+      return { total, active, idle: total - active, waiting: places.waiting, max };
     },
 
     async close(): Promise<void> {
-      await client.end({ timeout: 5 });
+      closed = true;
+      await places.close(5000);
+      await client.end({ timeout: places.taken === 0 ? 5 : 0 });
     },
   };
   return sqlClient;

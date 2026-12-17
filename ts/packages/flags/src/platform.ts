@@ -39,6 +39,9 @@ import {
   type WatchError,
 } from "./source.ts";
 
+/** The longest event of the watch stream that is kept in memory. */
+const MAX_WATCH_EVENT_CHARS = 256 * 1024;
+
 /** Platform response to `POST /api/applications/{app}/flags/sync`. */
 export interface FlagSyncResult {
   readonly applicationCode: string;
@@ -383,7 +386,7 @@ export class PlatformFlagStore implements SnapshotSource, FlagManager {
     }
 
     const reader = response.body.getReader();
-    const decoder = new TextDecoder("utf-8");
+    const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
     let buffer = "";
     let eventName = "";
     let dataLines: string[] = [];
@@ -432,6 +435,9 @@ export class PlatformFlagStore implements SnapshotSource, FlagManager {
               dataLines.push(line.slice("data:".length).trim());
             }
             nl = buffer.indexOf("\n");
+          }
+          if (buffer.length + dataLines.reduce((sum, l) => sum + l.length, 0) > MAX_WATCH_EVENT_CHARS) {
+            throw new Error("an event of the stream is too long");
           }
         }
       }

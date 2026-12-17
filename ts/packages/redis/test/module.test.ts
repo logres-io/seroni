@@ -78,6 +78,57 @@ describe("RedisModule", () => {
     else await conns.value.close();
   });
 
+  it("applies pool.max: commands sent at the same time share that many connections", async () => {
+    const c = await configure(`redis:\n  instances:\n    main: { url: '${REDIS_URL}', pool: { max: 2 } }\n`);
+    assert.ok(c.ok);
+    const conns = await c.redis.connect(c.configured.boot);
+    assert.ok(conns.ok);
+    const redis = conns.value.defaultInstance();
+    const ids = await Promise.all(Array.from({ length: 6 }, () => redis.command("CLIENT", "ID")));
+    assert.equal(new Set(ids.map((r) => (r.ok ? r.value : r.error.message))).size, 2);
+    await conns.value.close();
+  });
+
+  it("times each command by instance and name, and counts the failures but not a missing key", async () => {
+    const c = await configure(`redis:\n  instances:\n    main: { url: '${REDIS_URL}' }\n`);
+    assert.ok(c.ok);
+    const conns = await c.redis.connect(c.configured.boot);
+    assert.ok(conns.ok);
+    const redis = conns.value.defaultInstance();
+    const key = `seroni-mod-${crypto.randomUUID()}:k`;
+    assert.deepEqual(await redis.get(key), { ok: true, value: null });
+    assert.ok((await redis.command("set", key, "text")).ok);
+    assert.ok(!(await redis.command("INCR", key)).ok);
+    await redis.del(key);
+    await conns.value.close();
+    assert.ok(!(await redis.get(key)).ok);
+
+    const { families } = c.configured.boot.metrics.snapshot();
+    const of = (name: string) => families.find((f) => f.name === name)?.series ?? [];
+    const series = (name: string) =>
+      of(name)
+        .map((s) => [s.labels["instance"], s.labels["command"], s.kind === "histogram" ? s.count : s.value])
+        .sort();
+    assert.deepEqual(series("fw_redis_command_duration_seconds"), [
+      ["main", "DEL", 1],
+      ["main", "GET", 2],
+      ["main", "INCR", 1],
+      ["main", "PING", 1],
+      ["main", "SET", 1],
+    ]);
+    assert.deepEqual(series("fw_redis_command_errors_total"), [
+      ["main", "GET", 1],
+      ["main", "INCR", 1],
+    ]);
+    const ping = of("fw_redis_command_duration_seconds").find((s) => s.labels["command"] === "PING");
+    assert.ok(ping?.kind === "histogram");
+    assert.deepEqual(
+      ping.buckets.map((b) => b.le),
+      [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10],
+    );
+    assert.ok(!JSON.stringify(families).includes(key));
+  });
+
   it("refuses each wrong value and reports them together", async () => {
     const c = await configure(
       [

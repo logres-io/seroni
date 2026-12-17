@@ -686,4 +686,40 @@ describe("PlatformFlagStore SSE watch credentials", () => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
+
+  it("ignores a first line that a byte order mark hides, and ends a stream whose line has no end", async () => {
+    const answers = ['\ufeffdata: {"revision":"r1"}\n\n', 'data: {"revision":"r2"}\n\n'];
+    let closed = false;
+    const server = http.createServer((_req, res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      const next = answers.shift();
+      if (next !== undefined) return void res.end(next);
+      res.on("close", () => {
+        closed = true;
+      });
+      const more = (): void => {
+        while (!closed && res.write("x".repeat(16_384)));
+        if (!closed) res.once("drain", more);
+      };
+      more();
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const port = (server.address() as AddressInfo).port;
+    try {
+      const client = new ServiceClient({ name: "platform", baseUrl: `http://127.0.0.1:${port}`, retry: noRetry() });
+      const store = new PlatformFlagStore({ client, application: APP_CODE, unauthenticatedStream: true });
+      let changes = 0;
+      const watch = () => store.watch(() => void changes++, new AbortController().signal);
+      await watch();
+      assert.equal(changes, 0);
+      await watch();
+      assert.equal(changes, 1);
+      const endless = await watch();
+      assert.ok(!endless.ok && endless.error.kind === "error");
+      assert.match(JSON.stringify(endless.error), /too long/);
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
 });
