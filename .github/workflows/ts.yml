@@ -1,12 +1,15 @@
-# The TypeScript framework (ts/): typecheck, build, and tests + conformance on both Bun and Node.
+# The TypeScript framework (ts/): typecheck, build, tests + conformance on both Bun and Node, and the
+# application template (seroni new --lang ts). Runs when ts/, the vectors, the template (go/fwcli), the
+# script that packs the framework or this file change. scripts/release-ts.sh tags a release only on a
+# commit this workflow passed (keep its ci_paths equal to the paths here).
 name: ts
 
 on:
   push:
     branches: [main]
-    paths: ["ts/**", "conformance/**", ".github/workflows/ts.yml"]
+    paths: ["ts/**", "conformance/**", "go/fwcli/**", "scripts/pack-ts.sh", ".github/workflows/ts.yml"]
   pull_request:
-    paths: ["ts/**", "conformance/**", ".github/workflows/ts.yml"]
+    paths: ["ts/**", "conformance/**", "go/fwcli/**", "scripts/pack-ts.sh", ".github/workflows/ts.yml"]
 
 permissions:
   contents: read
@@ -24,6 +27,8 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run build
       - run: bun run typecheck
+      # the framework's own rules (@seroni/lint) over every package and example
+      - run: bun run lint
 
   test-bun:
     runs-on: ubuntu-latest
@@ -79,3 +84,34 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run build
       - run: bun run test:node
+
+  # The application template (`seroni new --lang ts`): the service generated with three answer sets, each
+  # installed from tarballs of this checkout packed as a release packs them, passes its own checks (types,
+  # tests with PostgreSQL) on Bun and on Node.
+  template:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 5s
+          --health-retries 20
+    env:
+      FW_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.27.4"
+          # go/fwcli has no dependencies, so there is no go.sum to key a cache on.
+          cache: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: make -C go ts-template-check
+        working-directory: .

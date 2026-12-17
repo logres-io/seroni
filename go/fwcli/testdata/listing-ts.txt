@@ -1,0 +1,31 @@
+# seroni new --lang ts files for twoWordsTS (typescript_test.go), and the tokens each template file holds.
+.github/workflows/ci.yml	
+.gitignore	
+AGENTS.md	aggregate words,app,plural,port,title
+Makefile	title
+README.md	app,app_snake,plural,port,title
+bunfig.toml	
+config/application-local.yaml	
+config/application.yaml	app,app_snake,plural,port,title
+config/secrets.local.example.yaml	
+migrations/V0001__create_repair_people.sql	plural words,plural_snake
+package.json	app
+src/app.ts	AGGREGATE_UPPER,Aggregate,Aggregate words,Plural,aggregate words,aggregateCamel,app,plural,plural words,pluralCamel
+src/main.ts	
+src/repair-people/admin.ts	Plural,Plural words,aggregateCamel,plural,plural words,pluralCamel
+src/repair-people/api.ts	AGGREGATE_UPPER,Aggregate,Plural,aggregate words,aggregateCamel,plural,plural words,pluralCamel
+src/repair-people/domain.ts	AGGREGATE_UPPER,Aggregate,aggregate,aggregate words,aggregatejoined,app,plural,plural words,subdomain
+src/repair-people/module.ts	Plural,plural,plural words,plural_snake
+src/repair-people/repository.ts	AGGREGATE_UPPER,Aggregate,Plural,aggregate words,aggregateCamel,plural words,plural_snake
+src/repair-people/review.ts	Aggregate,aggregate,aggregate words,plural
+src/repair-people/usecases.ts	AGGREGATE_UPPER,Aggregate,aggregate,aggregate words,aggregateCamel,app,subdomain
+test/harness.ts	app
+test/repair-people-domain.test.ts	AGGREGATE_UPPER,Aggregate,aggregate words,plural
+test/service.test.ts	AGGREGATE_UPPER,Aggregate,aggregate words,aggregateCamel,aggregatejoined,app,plural,plural words
+test/sql.test.ts	aggregateCamel,plural
+tsconfig.json	
+web/openapi.json	AGGREGATE_UPPER,Aggregate,Plural,aggregate,aggregate words,aggregateCamel,app,plural,plural words,subdomain
+# and from elsewhere
+.fw/template.json
+CLAUDE.md
+.agents/skills/ and .claude/skills/: flowcatalyst-admin-pages flowcatalyst-application-layout flowcatalyst-client-lifecycle flowcatalyst-document-link flowcatalyst-events-and-dispatch flowcatalyst-flags-and-settings flowcatalyst-http-operation flowcatalyst-ingestion flowcatalyst-long-run flowcatalyst-mail flowcatalyst-mcp-tool flowcatalyst-metering flowcatalyst-object-store flowcatalyst-protected-field flowcatalyst-schema flowcatalyst-testing flowcatalyst-ui-theme flowcatalyst-use-case

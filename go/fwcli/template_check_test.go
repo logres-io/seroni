@@ -248,3 +248,71 @@ func TestRustTemplateCheck(t *testing.T) {
 		})
 	}
 }
+
+// tsRelease is a framework package in the TypeScript template's package.json.
+var tsRelease = regexp.MustCompile(`https://github\.com/logres-io/seroni/releases/download/ts-v[^/"]+/seroni-([a-z-]+?)-\d[^/"]*\.tgz`)
+
+// TestTSTemplateCheck generates the TypeScript service with each answer set, installs it and runs its
+// own make check on Bun, then its type check and tests on Node (contract section 11), with PostgreSQL
+// (Docker, or FW_TEST_DATABASE_URL). FW_TEMPLATE_CHECK says where the @seroni/* packages come from:
+//
+//   - worktree (make -C go ts-template-check): tarballs of this checkout's ts/packages, packed by
+//     scripts/pack-ts.sh as a release packs them, so a framework change that breaks a new service
+//     fails here. It is the release check too (scripts/release-ts.sh);
+//   - release (make -C go ts-template-release-check): the template as it is written, with the release
+//     its package.json names; what seroni new --lang ts writes is what this tested.
+//
+// It needs bun and node on PATH and, for the third-party packages bun has not cached, the registry.
+// The dependencies are resolved fresh in both modes: the generated service has no lock file.
+func TestTSTemplateCheck(t *testing.T) {
+	mode := os.Getenv("FW_TEMPLATE_CHECK")
+	if mode != "worktree" && mode != "release" {
+		t.Skip("set FW_TEMPLATE_CHECK=worktree or release (make -C go ts-template-check) to generate and check the TypeScript service")
+	}
+	run := func(t *testing.T, dir string, args ...string) {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), args[0], args[1:]...) //nolint:gosec // the arguments are this test's own
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s failed: %v\n%s", strings.Join(args, " "), err, out)
+		}
+		t.Logf("%s: passed\n%s", strings.Join(args, " "), out)
+	}
+	const version = "0.0.0-worktree"
+	var tarballs string
+	if mode == "worktree" {
+		script, err := filepath.Abs(filepath.Join("..", "..", "scripts", "pack-ts.sh"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		tarballs = t.TempDir()
+		run(t, ".", script, "--out", tarballs, "--base", "file://"+filepath.ToSlash(tarballs), "--version", version)
+	}
+	for _, a := range []Answers{plainTS, twoWordsTS, idCardsTS} {
+		t.Run(a.Aggregate, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "svc")
+			if err := Generate(dir, a); err != nil {
+				t.Fatal(err)
+			}
+			if mode == "worktree" {
+				manifest := filepath.Join(dir, "package.json")
+				raw, err := os.ReadFile(manifest)
+				if err != nil {
+					t.Fatal(err)
+				}
+				local := "file://" + filepath.ToSlash(tarballs) + "/seroni-${1}-" + version + ".tgz"
+				updated := tsRelease.ReplaceAllString(string(raw), local)
+				if updated == string(raw) || strings.Contains(updated, "releases/download") {
+					t.Fatalf("%s: not every @seroni/* dependency was pointed at %s", manifest, tarballs)
+				}
+				if err := os.WriteFile(manifest, []byte(updated), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			run(t, dir, "make", "install")
+			run(t, dir, "make", "check")
+			run(t, dir, "make", "lint", "test", "RUNTIME=node")
+		})
+	}
+}

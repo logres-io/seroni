@@ -22,15 +22,16 @@ func Version() string {
 
 const usage = `seroni is the Seroni framework's tool.
 
-  seroni new <directory> [--lang go|java|rust] [--standalone] [--module <go module path>|--group <maven groupId>]
+  seroni new <directory> [--lang go|java|rust|ts] [--standalone] [--module <go module path>|--group <maven groupId>]
          --app <application code> --title "<display name>"
          --aggregate <singular> --plural <plural> [--subdomain <segment>] [--port <n>]
-      Write a new Go (default), Java or Rust service into a new or empty directory.
+      Write a new Go (default), Java, Rust or TypeScript service into a new or empty directory.
       Pass --standalone to configure the service to run against PostgreSQL and any standard OIDC
       provider without requiring the Logres platform.
       For --lang go, --module is required.
       For --lang java, --group is optional (defaults to com.example.<app>).
       For --lang rust, --app names the Cargo package (and its snake_case crate).
+      For --lang ts, --app names the package; the service runs on Bun (default) and on Node 24.
 
   seroni skills update [--dir <repository>]
       Replace the framework's skills (.agents/skills and .claude/skills, flowcatalyst-*) with
@@ -91,6 +92,10 @@ func printVersion(w io.Writer) {
 	for _, m := range slices.Sorted(maps.Keys(rustSet)) {
 		fmt.Fprintf(w, "  %s %s\n", m, rustSet[m])
 	}
+	tsSet := tsModuleSet()
+	for _, m := range slices.Sorted(maps.Keys(tsSet)) {
+		fmt.Fprintf(w, "  %s %s\n", m, tsSet[m])
+	}
 }
 
 func runNew(args []string, stdout, stderr io.Writer) error {
@@ -98,7 +103,7 @@ func runNew(args []string, stdout, stderr io.Writer) error {
 	fs.SetOutput(stderr)
 	var a Answers
 	var phoneApp string
-	fs.StringVar(&a.Lang, "lang", "", "the service language: go (default), java or rust")
+	fs.StringVar(&a.Lang, "lang", "", "the service language: go (default), java, rust or ts")
 	fs.StringVar(&a.Module, "module", "", "the Go module path of the service (with --lang go)")
 	fs.StringVar(&a.Group, "group", "", "the Maven groupId and Java package prefix (with --lang java; default: com.example.<app>)")
 	fs.StringVar(&a.App, "app", "", "the application's code on the platform")
@@ -111,7 +116,7 @@ func runNew(args []string, stdout, stderr io.Writer) error {
 	fs.StringVar(&phoneApp, "phone-app", "", "not built yet")
 	// the directory comes first; flags follow it
 	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
-		return usageError{errors.New("seroni new <directory> [--lang go|java|rust] ... : the directory comes first")}
+		return usageError{errors.New("seroni new <directory> [--lang go|java|rust|ts] ... : the directory comes first")}
 	}
 	dir := args[0]
 	if err := fs.Parse(args[1:]); err != nil {
@@ -163,15 +168,19 @@ func runSkills(args []string, stdout, stderr io.Writer) error {
 func printNext(w io.Writer, dir string, a Answers) {
 	db := strings.ReplaceAll(a.App, "-", "_")
 	if a.Standalone {
+		install := ""
+		if a.isTS() {
+			install = "  make install                   the packages; then commit bun.lock\n"
+		}
 		fmt.Fprintf(w, `Wrote %[1]s (standalone mode, application %[2]s).
 
 Next, in %[1]s:
   git init && git add . && git commit -m "seroni new --standalone"   (seroni runs no git command)
-  make check                     what CI runs
+%[4]s  make check                     what CI runs
   # Configure PostgreSQL (DATABASE_INSTANCES_MAIN_URL) and your OIDC provider (AUTH_ISSUER, AUTH_CLIENT_ID)
   # Wire the standalone outbox worker for durable timers, long-runs, workflows, and SMTP mail (docs/contracts/standalone.md)
   make run                       the service on http://localhost:%[3]d
-`, dir, a.App, a.Port)
+`, dir, a.App, a.Port, install)
 		return
 	}
 	if a.isJava() {
@@ -219,6 +228,32 @@ On a platform environment, an anchor administrator creates:
                                                  -> auth.client-id (auth.issuer, auth.public-base-url)
   - the outbox relay pointed at the service's database
 and every deploy runs '%[2]s sync'. README.md links the docs pages.
+`, dir, a.App, a.Title, a.Port, db, "the application "+a.App)
+		return
+	}
+	if a.isTS() {
+		fmt.Fprintf(w, `Wrote %[1]s (%[2]s, TypeScript, application %[2]s).
+
+Next, in %[1]s:
+  git init && git add . && git commit -m "seroni new"   (seroni runs no git command)
+  make install                   the packages; then commit bun.lock
+  make check                     what CI runs: types, framework rules, tests, SQL, OpenAPI
+  logres start                   a local platform on :8080, its PostgreSQL on :15432
+  logres init --framework --code %[2]s --name "%[3]s" --app-url http://localhost:%[4]d
+                                 the application, its service account, its login client and its
+                                 database %[5]s; writes config/secrets.local.yaml (git-ignored)
+  make run                       the service on http://localhost:%[4]d
+  make sync                      the event types and roles, once the platform is up
+
+On a platform environment, an anchor administrator creates:
+  - %-44[6]s -> flowcatalyst.application
+  - its service account                          -> flowcatalyst.client-id, flowcatalyst.client-secret,
+                                                    flowcatalyst.receivers.signing-secret, .bearer-token
+  - its login client, a public client with {public base URL}/auth/callback
+                                                 -> auth.client-id (auth.issuer, auth.public-base-url)
+  - the outbox relay pointed at the service's database
+you make a key for its cookies with 'make cookie-key' (-> auth.cookie-keys), and every deploy runs
+'bun src/main.ts sync'. README.md links the docs pages.
 `, dir, a.App, a.Title, a.Port, db, "the application "+a.App)
 		return
 	}

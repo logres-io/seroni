@@ -610,7 +610,7 @@ func TestNewJavaService(t *testing.T) {
 			"new", filepath.Join(t.TempDir(), "bad"), "--lang", "python",
 			"--app", "orders", "--title", "Orders", "--aggregate", "order", "--plural", "orders",
 		}
-		if code := Main(badArgs, &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), "must be go, java or rust") {
+		if code := Main(badArgs, &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), "must be go, java, rust or ts") {
 			t.Errorf("unknown --lang: code=%d stderr=%s", code, stderr.String())
 		}
 	})

@@ -1,0 +1,4 @@
+# APP_ENV=local (make run): the platform is on, the logres started by `logres start`. Its credentials
+# are in secrets.local.yaml, written by `logres init --framework`.
+flowcatalyst:
+  enabled: true

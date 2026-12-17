@@ -8,7 +8,7 @@ import (
 )
 
 func TestStandaloneFlagGeneratesPlatformDisabledLocalConfig(t *testing.T) {
-	for _, base := range []Answers{plain, plainJava, plainRust} {
+	for _, base := range []Answers{plain, plainJava, plainRust, plainTS} {
 		a := base
 		a.Standalone = true
 		lang := a.Lang

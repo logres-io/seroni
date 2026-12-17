@@ -49,6 +49,17 @@
 #                    rust-vX.Y.Z; the first release needs BUMP=0.1.0; writes the version when the manifest does
 #                    not say it yet and stops; then checks a clean pushed main, the rust workflow's success and
 #                    rust-template-git-check, and asks before tagging and pushing; RELEASE_DRY_RUN=1 checks only)
+#   ts-template-check  generate the TypeScript application template (`seroni new --lang ts`) with three answer
+#                    sets, install each from tarballs of this checkout's ts/packages (scripts/pack-ts.sh) and
+#                    run the service's checks on Bun and on Node, with the tests that need PostgreSQL (Docker
+#                    or FW_TEST_DATABASE_URL; needs bun, node and the packages installed in ts/). It is the
+#                    TypeScript release check too
+#   ts-template-release-check  the same with the template as written: the release its package.json names
+#   release-ts       tag a release of the TypeScript framework (ts/) and create the GitHub release with its
+#                    tarballs: BUMP=patch|minor|major|X.Y.Z (tag ts-vX.Y.Z; the first release needs BUMP=0.1.0;
+#                    writes the version when the packages do not say it yet and stops; then checks a clean
+#                    pushed main, the ts workflow's success and ts-template-check, and asks before tagging,
+#                    pushing and releasing; RELEASE_DRY_RUN=1 checks and packs only)
 #   template-edit    write the template as a service with its own tokens into DIR=<directory>, to change it there
 #                    (make generate, make check); template-save DIR=<directory> copies it back
 #   release-go       tag and push a release of the core module (seroni.logres.io/go): BUMP=patch|
@@ -105,7 +116,7 @@ TEMPLATE_ANSWERS = --module example.com/sample/service --app sample-app --title 
 LINT := $(CURDIR)/bin/golangci-lint
 NILAWAY := $(CURDIR)/bin/nilaway
 
-.PHONY: release-go release-go-ui release-go-logres release-go-fwui release-go-fwcli release-rust rust-template-check rust-template-git-check rust-template-release-check template-check template-release-check template-edit template-save e2e-orders e2e-orders-templ e2e-tickets go-check fmt fmt-check lint vet nilaway test sql-check go-sync-shared fc-modfile fc-tidy tools ui-generate ui-verify ui-copy-check
+.PHONY: release-ts ts-template-check ts-template-release-check release-go release-go-ui release-go-logres release-go-fwui release-go-fwcli release-rust rust-template-check rust-template-git-check rust-template-release-check template-check template-release-check template-edit template-save e2e-orders e2e-orders-templ e2e-tickets go-check fmt fmt-check lint vet nilaway test sql-check go-sync-shared fc-modfile fc-tidy tools ui-generate ui-verify ui-copy-check
 
 go-check: fc-modfile fmt-check lint vet nilaway test sql-check ui-verify ui-copy-check template-check
 
@@ -183,6 +194,12 @@ rust-template-git-check:
 rust-template-release-check:
 	$(FWCLI) FW_TEMPLATE_CHECK=release $(GO) test -count=1 -timeout 60m -run TestRustTemplateCheck .
 
+ts-template-check:
+	$(FWCLI) FW_TEMPLATE_CHECK=worktree $(GO) test -count=1 -timeout 30m -run TestTSTemplateCheck .
+
+ts-template-release-check:
+	$(FWCLI) FW_TEMPLATE_CHECK=release $(GO) test -count=1 -timeout 30m -run TestTSTemplateCheck .
+
 template-edit:
 	@[ -n "$(DIR)" ] || { echo "usage: make -C go template-edit DIR=<new directory>"; exit 2; }
 	$(FWCLI) $(GO) run ./cmd/seroni new $(abspath $(DIR)) $(TEMPLATE_ANSWERS)
@@ -255,3 +272,7 @@ release-go-fwcli:
 release-rust:
 	@[ -n "$(BUMP)" ] || { echo "usage: make -C go release-rust BUMP=patch|minor|major|X.Y.Z (the first release: BUMP=0.1.0)"; exit 2; }
 	@../scripts/release-rust.sh "$(BUMP)"
+
+release-ts:
+	@[ -n "$(BUMP)" ] || { echo "usage: make -C go release-ts BUMP=patch|minor|major|X.Y.Z (the first release: BUMP=0.1.0)"; exit 2; }
+	@../scripts/release-ts.sh "$(BUMP)"

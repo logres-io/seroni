@@ -71,6 +71,9 @@ func render(a Answers) ([]file, error) {
 	if a.isRust() {
 		return renderRust(a)
 	}
+	if a.isTS() {
+		return renderTS(a)
+	}
 	rep := replacer(a)
 	var out []file
 	err := fs.WalkDir(templateFS, templateRoot, func(p string, d fs.DirEntry, err error) error {
@@ -424,6 +427,8 @@ func Generate(dir string, a Answers) error {
 		names = javaTemplateNames()
 	case a.isRust():
 		names = rustTemplateNames()
+	case a.isTS():
+		// checkTSNames compares every identifier of the template
 	default:
 		var err error
 		names, err = templateNames()
