@@ -1,5 +1,5 @@
 import { err, ok, startupError, type Result, type StartupError } from "@seroni/core";
-import { isStreamed, isWatched, limitRequestBodies, readReady, rebuilt, withHeaders, type AppHandler, type ListenOptions, type ListeningServer, type ServerAdapter } from "@seroni/http";
+import { declaredLength, isStreamed, isWatched, limitRequestBodies, readReady, rebuilt, withHeaders, type AppHandler, type ListenOptions, type ListeningServer, type ServerAdapter } from "@seroni/http";
 
 export interface BunServerOptions {
   readonly idleTimeoutSeconds?: number;
@@ -23,6 +23,79 @@ async function lingerOn(req: Request): Promise<void> {
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * Go's server reads at most this much of an upload that the handler left, so the connection can take the next
+ * request; with more left, the answer says the connection ends (net/http's maxPostHandlerReadBytes).
+ */
+const DRAIN_BYTES = 256 * 1024;
+
+function once<T>(make: () => T): () => T {
+  let made: { value: T } | undefined;
+  return () => (made ??= { value: make() }).value;
+}
+
+interface Upload {
+  /**
+   * Whether the connection ends after the answer for an upload that nobody took, as Go decides it: a declared
+   * one of `DRAIN_BYTES` or more, or an undeclared one past them, which is read up to there first.
+   */
+  leftTooMuch(): Promise<boolean>;
+  /** Reads the rest for a moment, so that closing does not reset the connection under the answer. */
+  linger(): Promise<void>;
+}
+
+/**
+ * Watches an upload long enough to matter; Bun drops a shorter rest itself. An upload that the handler took is
+ * left to Bun as well: a streamed answer may still be reading it, so nothing here may read it, and closing with
+ * it on its way could lose the answer. Its getter says whether `req.body` was taken.
+ */
+function watchUpload(req: Request): Upload | undefined {
+  const declared = declaredLength(req);
+  if (declared === undefined ? !req.headers.has("transfer-encoding") : declared < DRAIN_BYTES) return undefined;
+  const native = Object.getOwnPropertyDescriptor(Request.prototype, "body")?.get;
+  if (native === undefined) return undefined;
+  const source = once(() => native.call(req) as ReadableStream<Uint8Array> | null);
+  const reader = once(() => source()!.getReader());
+  let given = false;
+  let taken = 0;
+  let ended = false;
+  const read = async (): Promise<Uint8Array | undefined> => {
+    const r = await reader().read();
+    if (r.done) ended = true;
+    else taken += r.value.byteLength;
+    return r.value;
+  };
+  Object.defineProperty(req, "body", {
+    configurable: true,
+    get: () => {
+      given = true;
+      return source();
+    },
+  });
+  return {
+    async leftTooMuch() {
+      if (given || req.bodyUsed || source() === null) return false;
+      if (declared !== undefined) return declared >= DRAIN_BYTES;
+      try {
+        while ((await read()) !== undefined) if (taken > DRAIN_BYTES) return true;
+        return false;
+      } catch {
+        return true;
+      }
+    },
+    async linger() {
+      const timer = setTimeout(() => void reader().cancel().catch(() => undefined), LINGER_MS);
+      try {
+        while (!ended) await read();
+      } catch {
+        // the client went away
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+  };
 }
 
 /**
@@ -99,11 +172,17 @@ export function bunServer(serverOpts?: BunServerOptions): ServerAdapter {
             // Bun counts the time a handler thinks as idle, and would cut the connection without an answer
             srv.timeout(req, 0);
             const ip = srv.requestIP(req)?.address;
+            const upload = watchUpload(req);
             const res = await settled(await handler(req, ip !== undefined ? { remoteAddress: ip } : {}));
+            let close = draining;
             if (res.status === 413) await lingerOn(req);
+            else if (!close && upload !== undefined && (await upload.leftTooMuch())) {
+              close = true;
+              await upload.linger();
+            }
             if (!isStreamed(res)) srv.timeout(req, idleTimeout);
             // While the server drains, an answer says its connection ends with it.
-            return draining ? withHeaders(res, (h) => h.set("connection", "close")) : res;
+            return close ? withHeaders(res, (h) => h.set("connection", "close")) : res;
           },
           error: () => Response.json({ error: "INTERNAL", message: "internal error" }, { status: 500, headers: { "X-Content-Type-Options": "nosniff" } }),
         });

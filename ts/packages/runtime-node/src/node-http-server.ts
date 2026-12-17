@@ -3,7 +3,7 @@ import http from "node:http";
 import type { AddressInfo, ListenOptions as NetListenOptions } from "node:net";
 import { err, ok, startupError, type Result, type StartupError } from "@seroni/core";
 import { declaredLength, limitRequestBodies, type AppHandler, type ListenOptions, type ListeningServer, type ServerAdapter } from "@seroni/http";
-import { COLLECT_BYTES, InFlight, RequestAbort, badRequest, internalError, pushedBody, sendResponse, webRequest, type Head, type PushedBody, type Sink } from "./exchange.ts";
+import { COLLECT_BYTES, InFlight, RequestAbort, badRequest, internalError, leftTooMuch, pushedBody, sendResponse, webRequest, type Head, type PushedBody, type Sink } from "./exchange.ts";
 
 /** How long a refused upload may go on before its connection is closed, as Go's server has it. */
 const LINGER_MS = 500;
@@ -14,10 +14,16 @@ class NodeSink implements Sink {
   readonly #res: http.ServerResponse;
   /** The request body, when the handler got it as a stream. */
   body: PushedBody | undefined;
+  readonly #declared: number | undefined;
 
-  constructor(req: http.IncomingMessage, res: http.ServerResponse) {
+  constructor(req: http.IncomingMessage, res: http.ServerResponse, declared: number | undefined) {
     this.#req = req;
     this.#res = res;
+    this.#declared = declared;
+  }
+
+  leftTooMuch(): Promise<boolean> {
+    return leftTooMuch(this.body, this.#declared);
   }
 
   /** What the handler left of the body is dropped as it comes. */
@@ -142,14 +148,14 @@ export function nodeServer(): ServerAdapter {
         const server = http.createServer(async (nodeReq, nodeRes) => {
           inFlight.enter();
           const method = nodeReq.method ?? "GET";
-          const sink = new NodeSink(nodeReq, nodeRes);
+          const headers = headersOf(nodeReq);
+          const declared = declaredLength({ headers });
+          const sink = new NodeSink(nodeReq, nodeRes, declared);
           const abort = new RequestAbort();
           nodeRes.once("close", () => {
             if (!nodeRes.writableFinished) abort.abort();
           });
           try {
-            const headers = headersOf(nodeReq);
-            const declared = declaredLength({ headers });
             const hasBody = (declared ?? 0) > 0 || headers.has("transfer-encoding");
             let body: Uint8Array | ReadableStream<Uint8Array> | undefined;
             if (hasBody && declared !== undefined && declared <= collect) body = await collectBody(nodeReq);

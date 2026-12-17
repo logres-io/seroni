@@ -7,7 +7,7 @@ serverSuite("nodeServer", nodeServer, { refusesUnknownMethods: true });
 
 // The addon is for Node only; a platform it has no binary for uses node:http, which the suite above covers.
 const uws = !("Bun" in globalThis) && (await tryLoadUws()) !== undefined;
-serverSuite("uwsServer", uwsServer, { skip: !uws, idleClosesLast: true, refusesAbsoluteTargets: true });
+serverSuite("uwsServer", uwsServer, { skip: !uws, idleClosesLast: true, refusesAbsoluteTargets: true, dropsPipelinedRequests: true, keepsConnectionAfterStream: true });
 
 describe("uwsServer", { skip: !uws }, () => {
   it("is the engine it says it is", async () => {

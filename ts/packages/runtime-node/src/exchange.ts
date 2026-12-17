@@ -25,12 +25,49 @@ export interface PushedBody {
   fail(reason: Error): void;
   /** The answer is complete: what still comes is dropped, and a read fails. */
   drop(): void;
+  /** The source has come to its end. */
+  readonly ended: boolean;
+  /** Bytes pushed and not read yet. Once the reader has taken all of an ended body, a queue's worth too many. */
+  readonly queued: number;
+  /** Bytes the reader took. */
+  readonly taken: number;
+  /**
+   * Drops the body and reads on: true when the rest, with what the reader left queued, ends within `most`
+   * bytes; false past them, or when the source fails.
+   */
+  rest(most: number): Promise<boolean>;
+}
+
+/**
+ * Go's server reads at most this much of an upload that the handler left, so the connection can take the next
+ * request; with more left, the answer says the connection ends (net/http's maxPostHandlerReadBytes).
+ */
+export const DRAIN_BYTES = 256 * 1024;
+
+/**
+ * Whether the connection ends after the answer for what the handler left of its upload, as Go decides it: a
+ * declared rest of `DRAIN_BYTES` or more, or an undeclared one past them. An undeclared rest that nobody took is
+ * read first, as Go does; one that a handler or a streamed answer may still be reading ends the connection.
+ */
+export async function leftTooMuch(body: PushedBody | undefined, declared: number | undefined): Promise<boolean> {
+  // what the engine has received counts as left as long as nobody read it, as Go counts what it buffered
+  if (body === undefined) return false;
+  if (declared !== undefined) return declared - body.taken >= DRAIN_BYTES;
+  if (body.stream.locked || body.taken > 0) return !body.ended || body.queued > DRAIN_BYTES;
+  return !(await body.rest(DRAIN_BYTES));
 }
 
 /** A body the engine pushes. A reader that falls behind pauses the source; once cancelled, the rest is dropped. */
 export function pushedBody(source: { pause(queued: number): unknown; resume(): unknown }): PushedBody {
   let ctl: ReadableStreamDefaultController<Uint8Array> | undefined;
+  /** Kept after the end, for what is still queued. */
+  let queue: ReadableStreamDefaultController<Uint8Array> | undefined;
   let paused = false;
+  let pushed = 0;
+  let ended = false;
+  /** Counts what comes once the body is dropped, for `rest`. */
+  let after: { n: number; most: number; settle(ends: boolean): void } | undefined;
+  const queued = (): number => (queue === undefined ? 0 : REQUEST_BUFFER_BYTES - (queue.desiredSize ?? REQUEST_BUFFER_BYTES));
   const resume = (): void => {
     if (!paused) return;
     paused = false;
@@ -39,12 +76,13 @@ export function pushedBody(source: { pause(queued: number): unknown; resume(): u
   const drop = (): void => {
     ctl?.error(new Error("the request has been answered"));
     ctl = undefined;
+    queue = undefined;
     resume();
   };
   const stream = new ReadableStream<Uint8Array>(
     {
       start(c) {
-        ctl = c;
+        ctl = queue = c;
       },
       pull: resume,
       cancel: () => drop(),
@@ -54,6 +92,8 @@ export function pushedBody(source: { pause(queued: number): unknown; resume(): u
   return {
     stream,
     push(chunk) {
+      pushed += chunk.byteLength;
+      if (after !== undefined && (after.n += chunk.byteLength) > after.most) after.settle(false);
       if (ctl === undefined) return;
       ctl.enqueue(chunk);
       // asked again at each chunk, for a source may go on for a while
@@ -64,14 +104,42 @@ export function pushedBody(source: { pause(queued: number): unknown; resume(): u
       }
     },
     end() {
+      ended = true;
       ctl?.close();
       ctl = undefined;
+      after?.settle(true);
     },
     fail(reason) {
       ctl?.error(reason);
       ctl = undefined;
+      queue = undefined;
+      after?.settle(false);
     },
     drop,
+    get ended() {
+      return ended;
+    },
+    get queued() {
+      return queued();
+    },
+    get taken() {
+      return pushed - queued();
+    },
+    rest(most) {
+      const n = queued();
+      drop();
+      if (ended || n > most) return Promise.resolve(ended && n <= most);
+      return new Promise<boolean>((resolve) => {
+        after = {
+          n,
+          most,
+          settle: (ends) => {
+            after = undefined;
+            resolve(ends);
+          },
+        };
+      });
+    },
   };
 }
 
@@ -171,6 +239,8 @@ export interface Sink {
   cut(): void;
   /** Called at once when the client goes away. */
   onGone(listener: () => void): void;
+  /** See `leftTooMuch`. */
+  leftTooMuch(): Promise<boolean>;
 }
 
 /**
@@ -192,16 +262,18 @@ export async function sendResponse(method: string, res: Response, draining: bool
   if (cookies) for (const c of res.headers.getSetCookie()) headers.push(["set-cookie", c]);
   const status = res.status;
   const head: Head = { status, headers, close };
+  // asked when the answer begins, as Go does
+  const headOf = async (): Promise<Head> => (!close && (await sink.leftTooMuch()) ? { ...head, close: true } : head);
 
   const bodiless = method === "HEAD" || status === 204 || status === 304;
   if (bodiless || res.body === null) {
-    await sink.whole(head, undefined, bodiless ? (status === 204 ? undefined : length) : 0);
+    await sink.whole(await headOf(), undefined, bodiless ? (status === 204 ? undefined : length) : 0);
     await res.body?.cancel().catch(() => undefined);
     return;
   }
   const fast = res.bodyUsed ? undefined : (res as unknown as Record<symbol, unknown>)[FAST_TEXT_BODY];
   if (typeof fast === "string") {
-    await sink.whole(head, fast, undefined);
+    await sink.whole(await headOf(), fast, undefined);
     return;
   }
 
@@ -211,11 +283,11 @@ export async function sendResponse(method: string, res: Response, draining: bool
   if (body.state === "failed") return sink.cut();
   const { chunks, size } = body;
   if (body.state === "whole" && (length === undefined || length === size)) {
-    await sink.whole(head, chunks.length === 1 ? chunks[0]! : Buffer.concat(chunks), size);
+    await sink.whole(await headOf(), chunks.length === 1 ? chunks[0]! : Buffer.concat(chunks), size);
     return;
   }
 
-  sink.start(head, length);
+  sink.start(await headOf(), length);
   let sent = 0;
   const put = async (chunk: Uint8Array): Promise<boolean> => {
     if (chunk.byteLength === 0) return true;

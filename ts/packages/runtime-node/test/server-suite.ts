@@ -18,6 +18,16 @@ export interface SuiteOptions {
   readonly streamsChunked?: boolean;
   /** Bun.serve cannot limit its connections, so it refuses http.max-connections. */
   readonly refusesMaxConnections?: boolean;
+  /**
+   * Bun.serve and uWebSockets.js close a connection on which a request arrives while an answer is still on its
+   * way: the pipelined request goes unanswered, and the answer is lost with it.
+   */
+  readonly dropsPipelinedRequests?: boolean;
+  /**
+   * uWebSockets.js cannot end a connection after a streamed answer (its `end(…, true)` then writes the
+   * Connection header into the body): the header alone tells the client to close.
+   */
+  readonly keepsConnectionAfterStream?: boolean;
 }
 
 /** Behaviour every `ServerAdapter` must share; run by runtime-node and runtime-bun. */
@@ -370,20 +380,86 @@ export function serverSuite(name: string, make: () => ServerAdapter, opts: Suite
       });
     });
 
-    it("an upload the handler did not read does not block the connection for the next request", async () => {
-      const handler: AppHandler = async (req) => {
-        if (req.method === "GET") return new Response("next");
-        const body = enc.encode("ignored");
-        return new Response(chunked(body, 3), { headers: { "content-length": String(body.byteLength) } });
-      };
-      await withServer(handler, async (_url, port) => {
-        const upload = new Uint8Array(1024 * 1024);
-        const text = await exchange(
-          port,
-          [`POST / HTTP/1.1\r\nHost: x\r\nContent-Length: ${upload.byteLength}\r\n\r\n`, upload, "GET / HTTP/1.1\r\nHost: x\r\n\r\n"],
-          "next",
-        );
-        assert.match(text, /next/);
+    // Go's server reads at most 256 KiB of what a handler left of an upload (net/http's maxPostHandlerReadBytes):
+    // with a declared rest of that much or more, or an undeclared one past it, the connection ends after the answer.
+    const DRAIN = 256 * 1024;
+    const unread: AppHandler = async (req) => {
+      if (req.method === "GET") return new Response("next");
+      const path = new URL(req.url).pathname;
+      if (path === "/read") await req.arrayBuffer();
+      // the upload has come whole before the answer, and still counts as left
+      if (path === "/late") await new Promise((r) => setTimeout(r, 30));
+      if (path === "/most") {
+        // takes more than 200 KiB, and leaves the rest
+        const reader = req.body!.getReader();
+        for (let n = 0; n <= 200 * 1024; ) n += (await reader.read()).value?.byteLength ?? Infinity;
+      }
+      const body = enc.encode("ignored");
+      return path === "/stream" ? new Response(chunked(body, 3), { headers: { "content-length": String(body.byteLength) } }) : new Response(body);
+    };
+    const upload = (path: string, n: number, framing: "declared" | "chunked"): readonly (string | Uint8Array)[] => {
+      const body = new Uint8Array(n);
+      if (framing === "declared") return [`POST ${path} HTTP/1.1\r\nHost: x\r\nContent-Length: ${n}\r\n\r\n`, body];
+      const parts: (string | Uint8Array)[] = [`POST ${path} HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n`];
+      for (let at = 0; at < n; at += 16_384) parts.push(`${Math.min(16_384, n - at).toString(16)}\r\n`, body.subarray(at, at + 16_384), "\r\n");
+      return [...parts, "0\r\n\r\n"];
+    };
+    /**
+     * Sends a request with its upload, then the next request on the same connection once the whole answer has
+     * come, as a keep-alive client does. Not pipelined: see `dropsPipelinedRequests`.
+     */
+    const thenNext = async (port: number, parts: readonly (string | Uint8Array)[]): Promise<{ answer: string; rest: string }> => {
+      const sock = net.connect(port, "127.0.0.1");
+      let text = "";
+      let sent = -1;
+      const over = new Promise<void>((resolve) => {
+        sock.on("data", (d: Buffer) => {
+          text += d.toString("latin1");
+          if (sent < 0 && /(\r\n\r\nignored|\r\n0\r\n\r\n)$/.test(text)) {
+            sent = text.length;
+            sock.write("GET / HTTP/1.1\r\nHost: x\r\n\r\n");
+          }
+          if (sent >= 0 && text.endsWith("next")) resolve();
+        });
+        sock.on("error", () => undefined);
+        sock.on("close", () => resolve());
+      });
+      for (const part of parts) sock.write(part);
+      try {
+        await within(over, 4000, "the answers");
+      } finally {
+        sock.destroy();
+      }
+      assert.ok(sent >= 0, `no whole answer: ${JSON.stringify(text.slice(0, 300))}`);
+      return { answer: text.slice(0, sent), rest: text.slice(sent) };
+    };
+    const head = (answer: string): string => answer.slice(0, answer.indexOf("\r\n\r\n") + 2);
+
+    it("reads on to the end of an upload of which the handler left less than 256 KiB, and keeps the connection", async () => {
+      await withServer(unread, async (_url, port) => {
+        for (const parts of [upload("/stream", DRAIN - 1, "declared"), upload("/stream", DRAIN, "chunked"), upload("/read", 4 * DRAIN, "declared"), upload("/most", DRAIN + 200 * 1024, "declared")]) {
+          const { answer, rest } = await thenNext(port, parts);
+          assert.match(answer, /^HTTP\/1\.1 200 /);
+          assert.doesNotMatch(head(answer), /\r\nconnection: close\r\n/i, String(parts[0]));
+          assert.match(rest, /^HTTP\/1\.1 200 [\s\S]*\r\n\r\nnext$/, String(parts[0]));
+        }
+      });
+    });
+
+    it("ends the connection after the answer when the handler left 256 KiB or more of an upload", async () => {
+      await withServer(unread, async (_url, port) => {
+        // rounds, for whether an upload has come whole before the answer depends on how the engine reads it
+        for (let round = 0; round < 5; round++) {
+          for (const path of ["/", "/stream", "/late"]) {
+            for (const parts of [upload(path, DRAIN, "declared"), upload(path, DRAIN + 1, "chunked"), upload(path, 4 * DRAIN, "declared")]) {
+              const { answer, rest } = await thenNext(port, parts);
+              assert.match(answer, /^HTTP\/1\.1 200 /);
+              assert.match(head(answer), /\r\nconnection: close\r\n/i, `${String(parts[0])} ${parts.length}`);
+              if (path === "/stream" && opts.keepsConnectionAfterStream === true) continue;
+              assert.equal(rest, "", String(parts[0]));
+            }
+          }
+        }
       });
     });
 
@@ -524,6 +600,25 @@ export function serverSuite(name: string, make: () => ServerAdapter, opts: Suite
         },
         { maxBodyBytes: 1000 },
       );
+    });
+  });
+
+  describe(`${name} pipelining`, { skip }, () => {
+    it("answers a request pipelined behind one whose answer is not ready yet", async () => {
+      const handler: AppHandler = async (req) => {
+        if (new URL(req.url).pathname === "/next") return new Response("next");
+        await new Promise((r) => setTimeout(r, 20));
+        return new Response("first");
+      };
+      await withServer(handler, async (_url, port) => {
+        const text = await exchange(port, ["GET /first HTTP/1.1\r\nHost: x\r\n\r\nGET /next HTTP/1.1\r\nHost: x\r\n\r\n"], "next");
+        if (opts.dropsPipelinedRequests === true) {
+          // the known defect, kept in sight: when this fails, the engine has learnt it and the flag goes
+          assert.doesNotMatch(text, /next$/);
+          return;
+        }
+        assert.match(text, /^HTTP\/1\.1 200 [\s\S]*\r\n\r\nfirstHTTP\/1\.1 200 [\s\S]*\r\n\r\nnext$/);
+      });
     });
   });
 

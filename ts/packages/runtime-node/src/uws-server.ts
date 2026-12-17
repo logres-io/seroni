@@ -7,6 +7,7 @@ import {
   RequestAbort,
   badRequest,
   internalError,
+  leftTooMuch,
   pushedBody,
   sendResponse,
   webRequest,
@@ -104,7 +105,7 @@ class UwsExchange implements Sink {
   #settled: (() => void) | undefined;
   #body: PushedBody | undefined;
   #received: boolean;
-  readonly #declared: boolean;
+  readonly #uploadLength: number | undefined;
   #length: number | undefined;
   #sent = 0;
   #started = false;
@@ -112,10 +113,10 @@ class UwsExchange implements Sink {
   #backlog = false;
   endedWithBacklog = false;
 
-  constructor(res: UwsResponse, hasBody: boolean, declared: boolean) {
+  constructor(res: UwsResponse, hasBody: boolean, declared: number | undefined) {
     this.#res = res;
     this.#received = !hasBody;
-    this.#declared = declared;
+    this.#uploadLength = declared;
     res.onAborted(() => {
       this.#over = true;
       this.abort.abort();
@@ -186,6 +187,10 @@ class UwsExchange implements Sink {
     return body.stream;
   }
 
+  leftTooMuch(): Promise<boolean> {
+    return this.#over ? Promise.resolve(false) : leftTooMuch(this.#body, this.#uploadLength);
+  }
+
   onGone(listener: () => void): void {
     if (this.#over) listener();
     else this.#gone = listener;
@@ -208,10 +213,9 @@ class UwsExchange implements Sink {
       this.#over = true;
       return sent;
     }
-    // Closing with an upload still on its way resets the connection, and the client may lose the answer. A
-    // rest of a known length is dropped as it comes, and the header tells the client to close; one without
-    // an end gets a moment.
-    if (head.close && !this.#received && !this.#declared) {
+    // Closing with an upload still on its way resets the connection, and the client may lose the answer: the
+    // rest gets a moment to come.
+    if (head.close && !this.#received) {
       await new Promise<void>((resolve) => {
         const timer = setTimeout(resolve, LINGER_MS);
         this.#settled = () => {
@@ -221,13 +225,11 @@ class UwsExchange implements Sink {
       });
       if (this.#over) return false;
     }
-    const closeNow = head.close && (this.#received || !this.#declared);
     this.#res.cork(() => {
       this.#head(head);
-      if (head.close && !closeNow) this.#res.writeHeader("connection", "close");
-      if (body !== undefined) this.#res.end(body, closeNow);
-      else if (length === 0) this.#res.end("", closeNow);
-      else this.#res.endWithoutBody(length, closeNow);
+      if (body !== undefined) this.#res.end(body, head.close);
+      else if (length === 0) this.#res.end("", head.close);
+      else this.#res.endWithoutBody(length, head.close);
     });
     this.#over = true;
     return true;
@@ -410,7 +412,7 @@ export function uwsServer(): ServerAdapter {
 
           const declared = declaredLength({ headers });
           const hasBody = (declared ?? 0) > 0 || headers.has("transfer-encoding");
-          const exchange = new UwsExchange(uwsRes, hasBody, declared !== undefined);
+          const exchange = new UwsExchange(uwsRes, hasBody, declared);
 
           const run = async (body: Uint8Array | ReadableStream<Uint8Array> | undefined): Promise<void> => {
             inFlight.enter();
