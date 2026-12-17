@@ -1,4 +1,5 @@
 import {
+  childSpan,
   composePipeline,
   err,
   hasPermission,
@@ -633,7 +634,17 @@ export function bind<O extends Operation>(op: O, handler: Handler<O>, options: B
     },
   };
 
-  async function call(input: CallInput): Promise<OperationResult> {
+  /** The in-process invocation, in an INTERNAL span `call {METHOD} {pattern}` as Go's `httpfw.Call` makes it. */
+  function call(input: CallInput): Promise<OperationResult> {
+    return childSpan("INTERNAL", `call ${op.method} ${op.path}`, { "http.route": op.path }, async (span) => {
+      const r = await invoke(input);
+      span?.setAttributes({ "http.response.status_code": r.status });
+      if (r.status >= 500) span?.markFailed(`answered ${r.status}`);
+      return r;
+    });
+  }
+
+  async function invoke(input: CallInput): Promise<OperationResult> {
     const ctx = input.context;
     const correlation = ctx?.correlation ?? ("in-process" as CorrelationId);
     const preErrors: Violations = {};

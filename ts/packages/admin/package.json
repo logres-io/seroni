@@ -1,0 +1,70 @@
+{
+  "name": "@seroni/admin",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./partitions": {
+      "types": "./dist/partitions.d.ts",
+      "default": "./dist/partitions.js"
+    },
+    "./flags": {
+      "types": "./dist/flags.d.ts",
+      "default": "./dist/flags.js"
+    },
+    "./workflows": {
+      "types": "./dist/workflows.d.ts",
+      "default": "./dist/workflows.js"
+    },
+    "./clients": {
+      "types": "./dist/clients.d.ts",
+      "default": "./dist/clients.js"
+    },
+    "./platform": {
+      "types": "./dist/platform/index.d.ts",
+      "default": "./dist/platform/index.js"
+    },
+    "./platform-config": {
+      "types": "./dist/platform-config.d.ts",
+      "default": "./dist/platform-config.js"
+    }
+  },
+  "dependencies": {
+    "@seroni/core": "workspace:*",
+    "@seroni/http": "workspace:*",
+    "@seroni/openapi": "workspace:*",
+    "@seroni/schema": "workspace:*"
+  },
+  "peerDependencies": {
+    "@seroni/client-lifecycle": "workspace:*",
+    "@seroni/flags": "workspace:*",
+    "@seroni/logres": "workspace:*",
+    "@seroni/partitions": "workspace:*",
+    "@seroni/workflow": "workspace:*"
+  },
+  "peerDependenciesMeta": {
+    "@seroni/client-lifecycle": { "optional": true },
+    "@seroni/flags": { "optional": true },
+    "@seroni/logres": { "optional": true },
+    "@seroni/partitions": { "optional": true },
+    "@seroni/workflow": { "optional": true }
+  },
+  "devDependencies": {
+    "@seroni/client-lifecycle": "workspace:*",
+    "@seroni/db": "workspace:*",
+    "@seroni/flags": "workspace:*",
+    "@seroni/httpclient": "workspace:*",
+    "@seroni/logres": "workspace:*",
+    "@seroni/longrun": "workspace:*",
+    "@seroni/objectstore": "workspace:*",
+    "@seroni/partitions": "workspace:*",
+    "@seroni/runtime": "workspace:*",
+    "@seroni/testing": "workspace:*",
+    "@seroni/usecase": "workspace:*",
+    "@seroni/workflow": "workspace:*"
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist"
+  },
+  "references": [
+    { "path": "../core" },
+    { "path": "../schema" },
+    { "path": "../http" },
+    { "path": "../openapi" },
+    { "path": "../partitions" },
+    { "path": "../flags" },
+    { "path": "../workflow" },
+    { "path": "../client-lifecycle" },
+    { "path": "../logres" }
+  ],
+  "include": ["src/**/*.ts"]
+}

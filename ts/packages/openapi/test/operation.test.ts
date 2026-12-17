@@ -699,3 +699,42 @@ function emitFor(ops: Parameters<typeof buildDocument>[0]["operations"]): string
   assert.equal(r.ok, true, JSON.stringify(r));
   return r.ok ? r.value : "";
 }
+
+describe("the in-process call span", () => {
+  it("makes an INTERNAL span `call {METHOD} {pattern}` with the route and the status, failed from 500", async () => {
+    const { withActiveSpan } = await import("@seroni/core");
+    interface Rec2 { kind: string; name: string; attrs: Record<string, unknown>; failed: boolean; ended: boolean }
+    const recs: Rec2[] = [];
+    const fake = (kind: string, name: string, attrs: Record<string, unknown> | undefined): import("@seroni/core").ActiveSpan => {
+      const rec: Rec2 = { kind, name, attrs: { ...attrs }, failed: false, ended: false };
+      recs.push(rec);
+      return {
+        isRecording: () => true,
+        startChild: (k, n, a) => fake(k, n, a),
+        startLinkedRoot: (k, n, a) => fake(k, n, a),
+        setAttributes: (a) => void Object.assign(rec.attrs, a),
+        recordEvent: () => {},
+        rename: () => {},
+        markFailed: () => void (rec.failed = true),
+        trustCaller: () => {},
+        carrier: () => undefined,
+        end: () => void (rec.ended = true),
+      };
+    };
+    const ok200 = bind(ping, () => ok({ id: "p", name: "" }));
+    const boom = bind(ping, () => {
+      throw new Error("boom");
+    });
+    const root = fake("SERVER", "root", undefined);
+    await withActiveSpan(root, async () => {
+      assert.equal((await ok200.call({})).status, 200);
+      assert.equal((await boom.call({})).status, 500);
+    });
+    const calls = recs.filter((r) => r.name === "call POST /api/ping");
+    assert.equal(calls.length, 2);
+    assert.deepEqual(calls.map((c) => [c.kind, c.attrs["http.route"], c.attrs["http.response.status_code"], c.failed, c.ended]), [
+      ["INTERNAL", "/api/ping", 200, false, true],
+      ["INTERNAL", "/api/ping", 500, true, true],
+    ]);
+  });
+});

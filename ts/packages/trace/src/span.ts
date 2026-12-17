@@ -297,7 +297,7 @@ function classifyLeakingError(err: unknown): string | undefined {
       return "[REDACTED]";
     }
     if (current instanceof SyntaxError) {
-      return "JSON error";
+      return "invalid JSON syntax";
     }
     if (current instanceof URIError) {
       return "URL error";
@@ -320,11 +320,13 @@ function classifyLeakingError(err: unknown): string | undefined {
       ) {
         return "DNS lookup error";
       }
+      // Go names the operation ("file open error", "network dial error"), never the path or the address
       if (typeof rec["path"] === "string" || (code !== undefined && FILE_CODES.has(code))) {
-        return "file error";
+        return syscall !== undefined && /^[a-z]{2,12}$/.test(syscall) ? `file ${syscall} error` : "file error";
       }
       if ((code !== undefined && NET_CODES.has(code)) || syscall === "connect") {
-        return "network error";
+        const op = syscall === "connect" ? "dial" : syscall;
+        return op !== undefined && /^[a-z]{2,12}$/.test(op) ? `network ${op} error` : "network error";
       }
       if (
         /pg|postgres|sql|database/i.test(name) ||
@@ -483,8 +485,13 @@ export class Span implements ActiveSpan {
    * Marks this span as `ERROR` with a message truncated to 200 UTF-8 bytes, and marks the local
    * part as failed (ensuring the entire part is kept).
    */
-  fail(message: string): void {
+  fail(message: string | Error): void {
     if (this.#inner === undefined || !this.#inner.part.recording || this.#inner.seq === 0) return;
+    // an error object is scrubbed as `failError` does; a string is the caller's own text (Go's FailWith)
+    if (typeof message !== "string") {
+      this.failError(message);
+      return;
+    }
     this.#inner.part.fail(this.#inner.seq, message);
   }
 

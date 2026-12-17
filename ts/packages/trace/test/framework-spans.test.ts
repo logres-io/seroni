@@ -51,7 +51,6 @@ import {
   andStep,
   auditNone,
   command,
-  conflictError,
   createDispatchJob,
   freshFor,
   internalUseCaseError,
@@ -250,7 +249,7 @@ function createWidget(f: Fixture, behaviour: { staleOnce?: boolean; internal?: b
         plan = andStep(plan, {
           client: c.client,
           async write() {
-            return attempts++ === 0 ? err(conflictError("STALE_AGGREGATE", "stale")) : ok(undefined);
+            return attempts++ === 0 ? err({ kind: "serialization", sqlState: "40001", message: "stale" }) : ok(undefined);
           },
         });
       }
