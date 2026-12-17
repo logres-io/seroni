@@ -162,60 +162,66 @@ var (
 	afterParam    = httpfw.Query[string]("after").Optional()
 )
 
+// The tickets API in groups: the ticket collection, one ticket inside it, and the client's SLA
+// policy. A group holds what its operations share (the prefix, the tag, the read permission, the
+// path parameter and the 404), so each operation below says only what is its own.
+var (
+	// Tickets is the client's tickets: /api/tickets.
+	Tickets = httpfw.NewGroup("/api/tickets").Tag("tickets").Permission(Read)
+
+	// Ticket is one ticket: /api/tickets/{ticketId}.
+	Ticket = Tickets.Group("/{ticketId}").Path(ticketIDParam).
+		Error(404, "TICKET_NOT_FOUND", "there is no such ticket")
+
+	// SLAPolicy is the client's SLA policy: /api/sla-policy.
+	SLAPolicy = httpfw.NewGroup("/api/sla-policy").Tag("sla").Permission(Read)
+)
+
 // The tickets API as typed operations: values written once, declared by [DeclareAPI] and bound by
 // [API.Bind].
 var (
 	// ListOp is GET /api/tickets.
-	ListOp = httpfw.Get[Page[TicketSummaryView]]("/api/tickets").
-		ID("listTickets").Summary("List the client's tickets, newest first").Tag("tickets").
-		Query(statusParam, assigneeParam, requesterPar, limitParam, afterParam).Permission(Read).Build()
+	ListOp = httpfw.Get[Page[TicketSummaryView]](Tickets.At("")).
+		ID("listTickets").Summary("List the client's tickets, newest first").
+		Query(statusParam, assigneeParam, requesterPar, limitParam, afterParam).Build()
 
 	// GetOp is GET /api/tickets/{ticketId}.
-	GetOp = httpfw.Get[TicketView]("/api/tickets/{ticketId}").
-		ID("getTicket").Summary("Read a ticket with its comments").Tag("tickets").
-		Path(ticketIDParam).Permission(Read).
-		Error(404, "TICKET_NOT_FOUND", "there is no such ticket").Build()
+	GetOp = httpfw.Get[TicketView](Ticket.At("")).
+		ID("getTicket").Summary("Read a ticket with its comments").Build()
 
 	// OpenOp is POST /api/tickets.
-	OpenOp = httpfw.Post[OpenTicketBody, TicketView]("/api/tickets", openTicketRules).
-		ID("openTicket").Summary("Open a ticket").Tag("tickets").
+	OpenOp = httpfw.Post[OpenTicketBody, TicketView](Tickets.At(""), openTicketRules).
+		ID("openTicket").Summary("Open a ticket").
 		Status(http.StatusCreated).Permission(OpenTicket).Build()
 
 	// AssignOp is POST /api/tickets/{ticketId}/assign.
-	AssignOp = httpfw.Post[AssignBody, TicketView]("/api/tickets/{ticketId}/assign", assignRules).
-			ID("assignTicket").Summary("Give a ticket to someone").Tag("tickets").
-			Path(ticketIDParam).Permission(Work).
-			Error(404, "TICKET_NOT_FOUND", "there is no such ticket").
+	AssignOp = httpfw.Post[AssignBody, TicketView](Ticket.At("/assign"), assignRules).
+			ID("assignTicket").Summary("Give a ticket to someone").Permission(Work).
 			Error(409, "TICKET_NOT_ASSIGNABLE", "a resolved or closed ticket cannot be assigned").
 			Error(409, "ALREADY_ASSIGNED", "the ticket is already assigned to that person").
 			Error(409, "STALE_AGGREGATE", "the ticket was changed by someone else; reload it and try again").Build()
 
 	// TransitionOp is POST /api/tickets/{ticketId}/transition.
-	TransitionOp = httpfw.Post[TransitionBody, TicketView]("/api/tickets/{ticketId}/transition", transitionRules).
-			ID("transitionTicket").Summary("Move a ticket along its status machine").Tag("tickets").
-			Path(ticketIDParam).Permission(Work).
-			Error(404, "TICKET_NOT_FOUND", "there is no such ticket").
+	TransitionOp = httpfw.Post[TransitionBody, TicketView](Ticket.At("/transition"), transitionRules).
+			ID("transitionTicket").Summary("Move a ticket along its status machine").Permission(Work).
 			Error(409, "ILLEGAL_TRANSITION", "the action is not allowed from the ticket's status").
 			Error(409, "ASSIGNEE_REQUIRED", "a ticket must be assigned before work starts on it").
 			Error(409, "STALE_AGGREGATE", "the ticket was changed by someone else; reload it and try again").Build()
 
 	// CommentOp is POST /api/tickets/{ticketId}/comments.
-	CommentOp = httpfw.Post[CommentBody, TicketView]("/api/tickets/{ticketId}/comments", commentRules).
-			ID("commentOnTicket").Summary("Comment on a ticket").Tag("tickets").
-			Path(ticketIDParam).Permission(Comment).
+	CommentOp = httpfw.Post[CommentBody, TicketView](Ticket.At("/comments"), commentRules).
+			ID("commentOnTicket").Summary("Comment on a ticket").Permission(Comment).
 			Error(403, "NOT_YOUR_TICKET", "a requester may comment only on tickets they opened").
-			Error(404, "TICKET_NOT_FOUND", "there is no such ticket").
 			Error(409, "TICKET_CLOSED", "a closed ticket cannot change").
 			Error(429, "RATE_LIMITED", "too many comments from one person; wait and try again").Build()
 
 	// GetSLAOp is GET /api/sla-policy.
-	GetSLAOp = httpfw.Get[SlaPolicyView]("/api/sla-policy").
-			ID("getSlaPolicy").Summary("Read the client's SLA policy (the defaults until it sets one)").Tag("sla").
-			Permission(Read).Build()
+	GetSLAOp = httpfw.Get[SlaPolicyView](SLAPolicy.At("")).
+			ID("getSlaPolicy").Summary("Read the client's SLA policy (the defaults until it sets one)").Build()
 
 	// SetSLAOp is PUT /api/sla-policy.
-	SetSLAOp = httpfw.Put[SetSlaPolicyBody, SlaPolicyView]("/api/sla-policy", setSLARules).
-			ID("setSlaPolicy").Summary("Set the client's SLA policy; tickets opened afterwards use it").Tag("sla").
+	SetSLAOp = httpfw.Put[SetSlaPolicyBody, SlaPolicyView](SLAPolicy.At(""), setSLARules).
+			ID("setSlaPolicy").Summary("Set the client's SLA policy; tickets opened afterwards use it").
 			Permission(SLAManage).
 			Error(409, "STALE_AGGREGATE", "the policy was changed by someone else; reload it and try again").Build()
 )

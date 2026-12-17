@@ -125,38 +125,44 @@ var (
 	after   = httpfw.Query[string]("after").Optional()
 )
 
+// The orders API in two groups: the order collection, and one order inside it. A group holds what
+// its operations share (the prefix, the tag, the read permission, the path parameter and the 404),
+// so each operation below says only what is its own.
+var (
+	// Orders is the client's orders: /api/orders.
+	Orders = httpfw.NewGroup("/api/orders").Tag("orders").Permission(Read)
+
+	// Order is one order: /api/orders/{orderId}.
+	Order = Orders.Group("/{orderId}").Path(orderID).
+		Error(404, "ORDER_NOT_FOUND", "there is no such order")
+)
+
 // The orders API as typed operations: values written once, declared by [DeclareAPI] and bound by
 // [API.Bind].
 var (
 	// ListOrdersOp is GET /api/orders.
-	ListOrdersOp = httpfw.Get[Page[OrderSummaryView]]("/api/orders").
-			ID("listOrders").Summary("List the client's orders").Tag("orders").
-			Query(status, limit, after).Permission(Read).Build()
+	ListOrdersOp = httpfw.Get[Page[OrderSummaryView]](Orders.At("")).
+			ID("listOrders").Summary("List the client's orders").
+			Query(status, limit, after).Build()
 
 	// GetOrderOp is GET /api/orders/{orderId}.
-	GetOrderOp = httpfw.Get[OrderView]("/api/orders/{orderId}").
-			ID("getOrder").Summary("Read an order").Tag("orders").
-			Path(orderID).Permission(Read).
-			Error(404, "ORDER_NOT_FOUND", "there is no such order").Build()
+	GetOrderOp = httpfw.Get[OrderView](Order.At("")).
+			ID("getOrder").Summary("Read an order").Build()
 
 	// PlaceOrderOp is POST /api/orders.
-	PlaceOrderOp = httpfw.Post[PlaceOrderBody, OrderView]("/api/orders", placeOrderRules).
-			ID("placeOrder").Summary("Place an order").Tag("orders").
+	PlaceOrderOp = httpfw.Post[PlaceOrderBody, OrderView](Orders.At(""), placeOrderRules).
+			ID("placeOrder").Summary("Place an order").
 			Status(http.StatusCreated).Permission(Manage).Build()
 
 	// AddOrderLineOp is POST /api/orders/{orderId}/lines.
-	AddOrderLineOp = httpfw.Post[AddLineBody, OrderView]("/api/orders/{orderId}/lines", addLineRules).
-			ID("addOrderLine").Summary("Add a line to an open order").Tag("orders").
-			Path(orderID).Permission(Manage).
-			Error(404, "ORDER_NOT_FOUND", "there is no such order").
+	AddOrderLineOp = httpfw.Post[AddLineBody, OrderView](Order.At("/lines"), addLineRules).
+			ID("addOrderLine").Summary("Add a line to an open order").Permission(Manage).
 			Error(409, "ORDER_NOT_OPEN", "the order is cancelled and cannot change").
 			Error(409, "STALE_AGGREGATE", "the order was changed by someone else; reload it and try again").Build()
 
 	// CancelOrderOp is POST /api/orders/{orderId}/cancel.
-	CancelOrderOp = httpfw.Post[CancelOrderBody, OrderView]("/api/orders/{orderId}/cancel", cancelOrderRules).
-			ID("cancelOrder").Summary("Cancel an open order").Tag("orders").
-			Path(orderID).Permission(Manage).
-			Error(404, "ORDER_NOT_FOUND", "there is no such order").
+	CancelOrderOp = httpfw.Post[CancelOrderBody, OrderView](Order.At("/cancel"), cancelOrderRules).
+			ID("cancelOrder").Summary("Cancel an open order").Permission(Manage).
 			Error(409, "ORDER_NOT_OPEN", "the order is already cancelled").
 			Error(409, "STALE_AGGREGATE", "the order was changed by someone else; reload it and try again").Build()
 )

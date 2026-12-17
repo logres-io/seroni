@@ -42,6 +42,7 @@ type Declared struct {
 	agents *mcp.Declared
 	adm    *admin.Declared
 	ext    Extension
+	orders orders.Web
 }
 
 // OpenAPI writes the document of everything declared, or every problem found; it needs no
@@ -87,17 +88,17 @@ var NoPlatform Extension = noPlatform{}
 func Declare(app *fw.App, ext Extension) Declared {
 	d := DeclareScenario(app)
 	d.web = httpfw.Declare(app)
-	orders.DeclareAPI(d.web)
 	authdb.Declare(app)
 	d.auth = auth.Declare(app, d.web)
 	d.agents = mcp.Declare(app, d.web)
-	orders.DeclareTools(d.agents)
+	// the domains: one line each (this demo has one)
+	d.orders = orders.DeclareWeb(d.web, d.agents)
 	if ext != nil {
 		d.ext = ext
 		d.adm = admin.Declare(d.web, fw.MustApplicationCode("orders-demo"))
 		ext.Declare(app, d.web, d.adm)
 		d.adm.Config()
-		d.adm.Section(orders.AdminSection(d.web))
+		d.orders.DeclareAdmin(d.adm)
 		ext.Finish(d.adm)
 	}
 	return d
@@ -176,9 +177,9 @@ func BuildWeb(d Declared, x Deps) fw.BuildFunc {
 		if err != nil {
 			return nil, err
 		}
-		rt := httpfw.NewRoutes("orders-api")
-		api := &orders.API{Service: svc, DB: db, Store: orders.Repository{}}
-		api.Bind(rt)
+		d.web.AddRoutes(mod.Routes())
+		// the domains: one line each, in the order they were declared
+		d.orders.Build(&orders.API{Service: svc, DB: db, Store: orders.Repository{}})
 		// the orders operations as tools for agents; mcp.enabled turns the endpoint on. An agent gets
 		// 120 requests a minute, counted per principal
 		agentBudget, err := ratelimit.NewMemory("mcp", ratelimit.MustPolicy(120, time.Minute, 30))
@@ -193,21 +194,17 @@ func BuildWeb(d Declared, x Deps) fw.BuildFunc {
 		if err != nil {
 			return nil, err
 		}
-		tables := []*httpfw.Routes{mod.Routes(), rt, agentRoutes}
+		d.web.AddRoutes(agentRoutes)
 		if d.adm != nil {
-			api.BindAdmin(rt)
 			adminRoutes, err := d.adm.Build(b)
 			if err != nil {
 				return nil, err
 			}
-			tables = append(tables, adminRoutes)
 			extRoutes, err := d.ext.Build(ctx, b, dbs)
 			if err != nil {
 				return nil, err
 			}
-			if extRoutes != nil {
-				tables = append(tables, extRoutes)
-			}
+			d.web.AddRoutes(adminRoutes, extRoutes)
 		}
 		dist := x.SPA
 		if dist == nil {
@@ -217,8 +214,10 @@ func BuildWeb(d Declared, x Deps) fw.BuildFunc {
 		if err != nil {
 			return nil, err
 		}
-		rt.SPA(site)
-		srv, err := httpfw.NewServer(b, d.web, tables, httpfw.WithResolver(mod.Resolver()))
+		app := httpfw.NewRoutes("spa")
+		app.SPA(site)
+		d.web.AddRoutes(app)
+		srv, err := httpfw.NewServer(b, d.web, nil, httpfw.WithResolver(mod.Resolver()))
 		if err != nil {
 			return nil, err
 		}

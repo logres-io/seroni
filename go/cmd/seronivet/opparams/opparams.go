@@ -43,7 +43,8 @@ func run(pass *analysis.Pass) (any, error) {
 		return nil, nil
 	}
 	paramInits := collectParamInits(pass, ins)
-	ops := collectOps(pass, ins, paramInits)
+	groupInits := collectGroupInits(pass, ins)
+	ops := collectOps(pass, ins, paramInits, groupInits)
 	funcs := collectFuncs(pass, ins)
 
 	ins.Preorder([]ast.Node{(*ast.CallExpr)(nil)}, func(n ast.Node) {
@@ -109,13 +110,13 @@ func collectParamInits(pass *analysis.Pass, ins *inspector.Inspector) map[*types
 
 // collectOps records every variable or struct field assigned from an httpfw operation builder
 // ending in .Build().
-func collectOps(pass *analysis.Pass, ins *inspector.Inspector, paramInits map[*types.Var]paramKey) map[*types.Var]*opDecl {
+func collectOps(pass *analysis.Pass, ins *inspector.Inspector, paramInits map[*types.Var]paramKey, groupInits map[*types.Var]ast.Expr) map[*types.Var]*opDecl {
 	ops := map[*types.Var]*opDecl{}
 	record := func(v *types.Var, rhs ast.Expr) {
 		if v == nil || !isOperationType(v.Type()) {
 			return
 		}
-		d, ok := parseOpBuilder(pass, rhs, paramInits)
+		d, ok := parseOpBuilder(pass, rhs, paramInits, groupInits)
 		if !ok {
 			if existing, exists := ops[v]; exists {
 				existing.ambiguous = true
@@ -174,7 +175,7 @@ func collectFuncs(pass *analysis.Pass, ins *inspector.Inspector) map[*types.Func
 	return out
 }
 
-func parseOpBuilder(pass *analysis.Pass, expr ast.Expr, paramInits map[*types.Var]paramKey) (*opDecl, bool) {
+func parseOpBuilder(pass *analysis.Pass, expr ast.Expr, paramInits map[*types.Var]paramKey, groupInits map[*types.Var]ast.Expr) (*opDecl, bool) {
 	expr = ast.Unparen(expr)
 	call, ok := expr.(*ast.CallExpr)
 	if !ok {
@@ -214,18 +215,113 @@ func parseOpBuilder(pass *analysis.Pass, expr ast.Expr, paramInits map[*types.Va
 			cur = ast.Unparen(fun.X)
 		case *ast.IndexExpr:
 			if isHTTPFWRoot(pass, fun.X) {
-				return d, true
+				return d, addGroupParams(pass, c, d, paramInits, groupInits)
 			}
 			return nil, false
 		case *ast.IndexListExpr:
 			if isHTTPFWRoot(pass, fun.X) {
-				return d, true
+				return d, addGroupParams(pass, c, d, paramInits, groupInits)
 			}
 			return nil, false
 		default:
 			return nil, false
 		}
 	}
+}
+
+// collectGroupInits maps package and local httpfw.Group variables to the expression they are
+// initialised from, so an operation declared at group.At(...) can see the group's .Path(...).
+func collectGroupInits(pass *analysis.Pass, ins *inspector.Inspector) map[*types.Var]ast.Expr {
+	out := map[*types.Var]ast.Expr{}
+	ins.Preorder([]ast.Node{(*ast.ValueSpec)(nil), (*ast.AssignStmt)(nil)}, func(n ast.Node) {
+		switch s := n.(type) {
+		case *ast.ValueSpec:
+			for i, name := range s.Names {
+				if i < len(s.Values) {
+					if v, ok := pass.TypesInfo.Defs[name].(*types.Var); ok && isHTTPFWType(v.Type(), "Group") {
+						out[v] = s.Values[i]
+					}
+				}
+			}
+		case *ast.AssignStmt:
+			for i, lhs := range s.Lhs {
+				if i < len(s.Rhs) {
+					if v, _ := varOf(pass, lhs); v != nil && isHTTPFWType(v.Type(), "Group") {
+						out[v] = s.Rhs[i]
+					}
+				}
+			}
+		}
+	})
+	return out
+}
+
+// addGroupParams adds the path parameters of the group an operation is declared in (its first
+// argument is group.At(...)). It returns false, making the operation ambiguous, when the group
+// cannot be followed to httpfw.NewGroup in this package: no report is better than a false one.
+func addGroupParams(pass *analysis.Pass, root *ast.CallExpr, d *opDecl, paramInits map[*types.Var]paramKey, groupInits map[*types.Var]ast.Expr) bool {
+	if len(root.Args) == 0 {
+		return true
+	}
+	at, ok := ast.Unparen(root.Args[0]).(*ast.CallExpr)
+	if !ok {
+		return true // a pattern string
+	}
+	sel, ok := ast.Unparen(at.Fun).(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "At" || !isHTTPFWType(pass.TypesInfo.TypeOf(sel.X), "Group") {
+		return true
+	}
+	return walkGroup(pass, sel.X, d, paramInits, groupInits, map[*types.Var]bool{})
+}
+
+func walkGroup(pass *analysis.Pass, expr ast.Expr, d *opDecl, paramInits map[*types.Var]paramKey, groupInits map[*types.Var]ast.Expr, seen map[*types.Var]bool) bool {
+	for {
+		expr = ast.Unparen(expr)
+		if v, _ := varOf(pass, expr); v != nil {
+			init, ok := groupInits[v]
+			if !ok || seen[v] {
+				return false
+			}
+			seen[v] = true
+			expr = init
+			continue
+		}
+		c, ok := expr.(*ast.CallExpr)
+		if !ok {
+			return false
+		}
+		sel, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr)
+		if !ok {
+			return false
+		}
+		if fn, _ := pass.TypesInfo.Uses[sel.Sel].(*types.Func); fn != nil && fn.Pkg() != nil &&
+			fn.Pkg().Path() == httpfwPkg && fn.Name() == "NewGroup" {
+			return true
+		}
+		if sel.Sel.Name == "Path" {
+			for _, arg := range c.Args {
+				if v, _ := varOf(pass, arg); v != nil {
+					d.vars[v] = true
+					if k, ok := paramInits[v]; ok {
+						d.keys[k] = true
+					}
+				}
+				if k, ok := extractParamKey(pass, arg, paramInits); ok {
+					d.keys[k] = true
+				}
+			}
+		}
+		expr = sel.X
+	}
+}
+
+func isHTTPFWType(t types.Type, name string) bool {
+	if t == nil {
+		return false
+	}
+	named, ok := t.(*types.Named)
+	return ok && named.Obj() != nil && named.Obj().Pkg() != nil &&
+		named.Obj().Pkg().Path() == httpfwPkg && named.Obj().Name() == name
 }
 
 func isHTTPFWRoot(pass *analysis.Pass, expr ast.Expr) bool {

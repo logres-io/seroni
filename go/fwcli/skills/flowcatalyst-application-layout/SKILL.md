@@ -24,7 +24,7 @@ Full page: <https://docs.logres.io/framework/getting-started/>.
 | Writes to business data | `orders/usecases.go` (`flowcatalyst-use-case`) | `OrderUseCases.java` | `src/orders/usecases.rs` (`seroni-usecase`) |
 | Checked queries | `sql/orders.sql` -> `make generate`; `orders/repository.go` | `@SqlQueries` interface + `SqlSchemaCheck.verify` (or `src/main/sql/...` -> `java-generated/`); `OrderRepository.java` | `sqlx::query!` in `repository.rs` -> `cargo seroni sql prepare` (`.sqlx/`) |
 | Tables and columns | `orders/migrations/` (`flowcatalyst-schema`) | `src/main/resources/db/migration/orders/` | `migrations/orders/`, listed in `fw-sql.toml` |
-| JSON operations | `orders/api.go` (`DeclareAPI`, `Bind`) | `OrdersApi.java` (`OpenApi.declare`, `routes.bind`) | `src/orders/api.rs` (`OperationBuilder`, `Router::operation`) |
+| JSON operations | `orders/api.go` (`httpfw.NewGroup`, `DeclareAPI`, `Bind`); `orders/web.go` (`DeclareWeb`, `Web.Build`) | `OrdersApi.java` (`OpenApi.declare`, `routes.bind`) | `src/orders/api.rs` (`OperationBuilder`, `Router::operation`) |
 | Pages and i18n | `orders/pages.templ`, `pages.go`; `i18n/en.json` | JTE templates; i18n catalogs | `seroni-ui` views and `seroni-i18n` catalogs |
 | Receivers and timers | `orders/receiver.go` (`flowcatalyst-events-and-dispatch`) | receiver wiring in `Application.java` | `Receivers::on_dispatch_named` (`seroni-logres`) |
 | Admin section | `orders/admin.go` (`flowcatalyst-admin-pages`) | `OrdersApi` / `AdminPages` | `AdminSection` on `AdminRegistry` (`seroni-admin`) |
@@ -44,9 +44,13 @@ Full page: <https://docs.logres.io/framework/getting-started/>.
    `src/main/sql/...` + `./mvnw -Pgenerate-sql -DskipTests package`); Rust add an entry to
    `fw-sql.toml` + `cargo seroni sql prepare` (committing `.sqlx/`).
 4. Wire declarations beside the first aggregate: migrations, typed operations, admin section and
-   platform definitions in the one declare function.
+   platform definitions in the one declare function. In Go the web side is one line,
+   `d.invoices = invoices.DeclareWeb(d.web, d.adm)`, with the operations in their own
+   `httpfw.NewGroup("/api/invoices")`.
 5. Wire services beside the first in the one build function: use cases on the same runner,
-   repository, receivers registered before routing freezes, routes mounted on the same router. Ask
+   repository, receivers registered before routing freezes, routes mounted on the same router. In
+   Go the web side is one line, `d.invoices.Build(invoices.WebDeps{...})`, which binds the
+   operations and adds the domain's route table. Ask
    for each dispatch target once (`DispatchTarget` / `dispatch_target`) and pass it as a value.
 6. Grant the new permissions to roles in the one roles list so `sync` declares them to the platform.
 7. Copy the tests' shape: use cases, repository, operations, receiver. Run `make check` and update

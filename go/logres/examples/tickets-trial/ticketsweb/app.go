@@ -67,6 +67,7 @@ type Declared struct {
 	secrets     *secrets.Declared
 	clients     *module.Declared
 	notifierURL config.Handle[url.URL]
+	tickets     tickets.Web
 }
 
 // OpenAPI writes the document of everything declared, or every problem found; it needs no
@@ -89,12 +90,12 @@ func DeclareCore(app *fw.App) Declared {
 func Declare(app *fw.App) Declared {
 	d := DeclareCore(app)
 	d.web = httpfw.Declare(app)
-	tickets.DeclareAPI(d.web)
 	authdb.Declare(app)
 	d.auth = auth.Declare(app, d.web)
 	d.adm = admin.Declare(d.web, fw.MustApplicationCode(tickets.Application))
 	d.adm.Config()
-	d.adm.Section(tickets.AdminSection())
+	// the domains: one line each (this trial has one)
+	d.tickets = tickets.DeclareWeb(d.web, d.adm)
 	d.fc = logres.Declare(app)
 	tickets.DefineFor(d.fc)
 	d.fc.AdminDefinitions(d.adm)
@@ -224,12 +225,12 @@ func BuildWeb(d Declared, x Deps) fw.BuildFunc {
 			return nil, err
 		}
 
-		rt := httpfw.NewRoutes("tickets-api")
+		d.web.AddRoutes(mod.Routes())
+		// the domains: one line each, in the order they were declared
 		api := &tickets.API{Service: svc, DB: db, Store: store, Clock: b.Clock(), CommentLimit: tuning.CommentLimit}
-		if err := api.Bind(rt); err != nil {
+		if err := d.tickets.Build(api); err != nil {
 			return nil, err
 		}
-		api.BindAdmin(rt)
 		adminRoutes, err := d.adm.Build(b)
 		if err != nil {
 			return nil, err
@@ -246,8 +247,10 @@ func BuildWeb(d Declared, x Deps) fw.BuildFunc {
 		if err != nil {
 			return nil, err
 		}
-		rt.SPA(site)
-		srv, err := httpfw.NewServer(b, d.web, []*httpfw.Routes{mod.Routes(), rt, adminRoutes, receiverRoutes}, httpfw.WithResolver(mod.Resolver()))
+		app := httpfw.NewRoutes("spa")
+		app.SPA(site)
+		d.web.AddRoutes(adminRoutes, receiverRoutes, app)
+		srv, err := httpfw.NewServer(b, d.web, nil, httpfw.WithResolver(mod.Resolver()))
 		if err != nil {
 			return nil, err
 		}

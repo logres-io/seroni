@@ -173,6 +173,8 @@ type opDesc struct {
 	problems                                  []string
 	documented                                map[int]bool
 	warned                                    *sync.Map
+	group                                     string        // the group's prefix; "" outside a group
+	groupOpts                                 []RouteOption // the group's route options, applied by Handle
 }
 
 // Described is a typed operation of any body and response type, as Declared takes it.
@@ -195,6 +197,8 @@ type OperationInfo struct {
 	// OperatorsOnly is true when the operation is for platform operators only (ANCHOR tier) in
 	// addition to its permission.
 	OperatorsOnly bool
+	// Group is the prefix of the [Group] the operation was declared in, "" when none.
+	Group string
 }
 
 // label names the operation in problems.
@@ -219,7 +223,10 @@ func (o Operation[B, R]) descriptor() *opDesc { return o.d }
 
 // Info implements [Described].
 func (o Operation[B, R]) Info() OperationInfo {
-	return OperationInfo{Method: o.d.method, Pattern: o.d.pattern, ID: o.d.id, Permission: o.d.permission, OperatorsOnly: o.d.operatorsOnly}
+	return OperationInfo{
+		Method: o.d.method, Pattern: o.d.pattern, ID: o.d.id, Permission: o.d.permission,
+		OperatorsOnly: o.d.operatorsOnly, Group: o.d.group,
+	}
 }
 
 // ID returns the operation id.
@@ -230,13 +237,19 @@ func (o Operation[B, R]) ID() string { return o.d.id }
 // start-up problems when the routes are compiled and by the openapi command, so a package-level
 // variable never fails initialisation.
 type Builder[B, R any] struct {
-	d opDesc
-	v *validate.Validator[B]
+	d      opDesc
+	v      *validate.Validator[B]
+	group  *groupDesc // nil outside a group
+	suffix string
 }
 
-func newBuilder[B, R any](method, pattern string, v *validate.Validator[B]) *Builder[B, R] {
+func newBuilder[B, R any, P Pattern](method string, at P, v *validate.Validator[B]) *Builder[B, R] {
 	b := &Builder[B, R]{v: v}
-	b.d.method, b.d.pattern = method, pattern
+	pattern, group := resolve(at)
+	if r, ok := any(at).(Route); ok {
+		b.suffix = r.suffix
+	}
+	b.d.method, b.d.pattern, b.group = method, pattern, group
 	b.d.respType = reflect.TypeFor[R]()
 	b.d.hasResp = b.d.respType != noBodyType
 	if v != nil {
@@ -246,33 +259,33 @@ func newBuilder[B, R any](method, pattern string, v *validate.Validator[B]) *Bui
 }
 
 // Get declares a GET operation.
-func Get[R any](pattern string) *Builder[NoBody, R] {
+func Get[R any, P Pattern](pattern P) *Builder[NoBody, R] {
 	return newBuilder[NoBody, R]("GET", pattern, nil)
 }
 
 // Delete declares a DELETE operation.
-func Delete[R any](pattern string) *Builder[NoBody, R] {
+func Delete[R any, P Pattern](pattern P) *Builder[NoBody, R] {
 	return newBuilder[NoBody, R]("DELETE", pattern, nil)
 }
 
 // PostNoBody declares a POST operation without a request body (logout): a body sent to it is not
 // read.
-func PostNoBody[R any](pattern string) *Builder[NoBody, R] {
+func PostNoBody[R any, P Pattern](pattern P) *Builder[NoBody, R] {
 	return newBuilder[NoBody, R]("POST", pattern, nil)
 }
 
 // Post declares a POST operation whose body is a B, decoded and validated by v.
-func Post[B, R any](pattern string, v *validate.Validator[B]) *Builder[B, R] {
+func Post[B, R any, P Pattern](pattern P, v *validate.Validator[B]) *Builder[B, R] {
 	return newBuilder[B, R]("POST", pattern, v)
 }
 
 // Put declares a PUT operation whose body is a B.
-func Put[B, R any](pattern string, v *validate.Validator[B]) *Builder[B, R] {
+func Put[B, R any, P Pattern](pattern P, v *validate.Validator[B]) *Builder[B, R] {
 	return newBuilder[B, R]("PUT", pattern, v)
 }
 
 // Patch declares a PATCH operation whose body is a B.
-func Patch[B, R any](pattern string, v *validate.Validator[B]) *Builder[B, R] {
+func Patch[B, R any, P Pattern](pattern P, v *validate.Validator[B]) *Builder[B, R] {
 	return newBuilder[B, R]("PATCH", pattern, v)
 }
 
@@ -380,6 +393,7 @@ func (b *Builder[B, R]) Build() Operation[B, R] {
 	d := b.d // a copy: later calls on the builder do not change the operation
 	d.path, d.query = slices.Clone(d.path), slices.Clone(d.query)
 	d.tags, d.errors = slices.Clone(d.tags), slices.Clone(d.errors)
+	applyGroup(&d, b.group, b.suffix)
 	if d.permission != (fw.Permission{}) || d.operatorsOnly {
 		d.requiresContext = true
 	}
@@ -389,7 +403,7 @@ func (b *Builder[B, R]) Build() Operation[B, R] {
 			d.status = http.StatusNoContent
 		}
 	}
-	d.problems = checkDescriptor(&d)
+	d.problems = append(d.problems, checkDescriptor(&d)...)
 	d.documented = map[int]bool{}
 	d.warned = &sync.Map{}
 	if d.validator != nil || len(d.path) > 0 || len(d.query) > 0 {
@@ -558,6 +572,7 @@ func Handle[B, R any](op Operation[B, R], h OperationHandler[B, R], opts ...Rout
 		}
 		return writeResult(w, d, out, in.ResponseHeader)
 	}
+	opts = append(slices.Clone(d.groupOpts), opts...)
 	var ro routeOptions
 	for _, o := range opts {
 		o.apply(&ro)

@@ -686,3 +686,96 @@ owner may reverse them.
    the dump.
 9. **Byte-identical documents across Java and Go** for the fixture API, rather than "equivalent
    after normalisation".
+
+## 14. Operation groups (amendment of 2026-12-17; owner-approved, ruling 14.4 open)
+
+*Built in Go (`httpfw.Group`, `go/httpfw/group.go`). Java, Rust and TypeScript: not built.*
+
+A **group** is a set of typed operations that share a path prefix and defaults: a bounded context
+(`/api/orders`) or an aggregate inside one (`/api/orders/{orderId}`). It removes the repetition of a
+prefix, a tag, a permission and the common errors from every operation of a domain, and it keeps the
+composition of an application linear and explicit.
+
+### 14.1 Rules (every language)
+
+1. **A group is a value.** It is built from a prefix and extended by methods that return a new
+   group; extending a group never changes a group already derived from it. A group nests: a child's
+   prefix is its parent's followed by its own, and it starts with every default of its parent.
+2. **What a group carries:** a prefix (literal or parameter segments, starting with `/`, not ending
+   with `/`), tags, path-parameter declarations for the parameters in its prefix, a permission,
+   operators-only, documented errors, and route options (middleware, rate limit, body limit,
+   accept-forms, open-to-held-clients).
+3. **An operation is declared at a place in a group** (`group.at(suffix)`, the suffix empty or
+   starting with `/`) where it would otherwise take a pattern. When the operation is built it takes
+   the group's defaults:
+   - its pattern is the prefix followed by the suffix;
+   - the group's tags come first, then its own (a repeated tag once);
+   - the group's path parameters are added to its own;
+   - the group's permission applies when the operation sets none of its own;
+   - operators-only on the group cannot be lifted by an operation;
+   - the group's errors are documented, and an operation's error with the same status and code
+     replaces the group's;
+   - the group's route options are applied when the operation is bound, before the options given
+     to the binding.
+4. **The prefix is resolved when the operation is built, never when it is bound or mounted.** An
+   operation remains one value with one path: the document, the `routes` command, MCP tools and
+   tests see the path the router serves. Prefixing a list of routes at mount time (TypeScript's
+   `scope({ prefix })`) is replaced by groups and is not added to other languages.
+5. **A group registers nothing.** Its operations reach the server only through the application's
+   declaration (`Declared.Operations` in Go) and binding (`Routes.Bind`), like any other operation.
+   No scanning, no self-registration, no global registry.
+6. **Mistakes are start-up problems**, collected with the operation's own (a malformed prefix or
+   suffix, a parameter in the prefix that is not declared); building a group or an operation never
+   throws or panics.
+7. A declared operation of a group that is not bound is reported with its group: "operation
+   cancelOrder of the group /api/orders/{orderId} is declared but not bound: is the build of the
+   module that declares it called?".
+8. **The document is unchanged by grouping.** An API declared with groups and the same API declared
+   operation by operation produce byte-identical documents (conformance: section 10's vectors are
+   re-declared with groups in each language's tests).
+
+### 14.2 The application: one Declare and one Build per domain
+
+Groups pair with a convention, not a framework type: each domain (bounded context) has a declare
+step that declares its operations (and MCP tools) and a build step that binds its handlers and adds
+its route table (`Declared.AddRoutes` in Go). The application's own declare and build call them one
+after another, so the list of domains reads top to bottom and deleting a line removes a domain's
+routes, document entries and tools together. A sub-domain is the same pair one level down, called
+from its parent's.
+
+### 14.3 Shapes
+
+Go (built):
+
+```go
+var (
+	Orders = httpfw.NewGroup("/api/orders").Tag("orders").Permission(Read).ErrorSpec(StaleOrder)
+	Order  = Orders.Group("/{orderId}").Path(orderID).ErrorSpec(OrderNotFound)
+
+	CancelOrderOp = httpfw.Post[CancelOrderBody, OrderView](Order.At("/cancel"), cancelRules).
+			ID("cancelOrder").Permission(Manage).ErrorSpec(OrderNotOpen).Build()
+)
+```
+
+`httpfw.Get`, `Post` and the others take a pattern string or a `Route` from `Group.At`; existing
+calls with a string are unchanged. `OperationInfo.Group` is the group's prefix.
+
+Java (to build): `OperationGroup ORDERS = OperationGroup.at("/api/orders").tag("orders")...;
+ORDER = ORDERS.group("/{orderId}").path(ORDER_ID)...; Operation.post(ORDER.at("/cancel"),
+CancelOrderBody.V, OrderView.class)`.
+
+Rust (to build): `let order = OperationGroup::new("/api/orders/{orderId}")...;
+order.post("/cancel", "cancelOrder")` returning the existing `OperationBuilder`.
+
+TypeScript (to build): `const order = orders.group({ prefix: "/:orderId", params: ... })` and
+`route({ at: order.at("/cancel"), ... })` (or an operation value once TypeScript has typed
+operations); `scope({ prefix })` is deprecated by rule 4.
+
+### 14.4 Open ruling: a group's permission and writes
+
+As built, a group's permission applies to every operation of the group that sets none of its own,
+writes included, and the `routes` command lists each operation's effective permission. The
+framework's skills tell an application to give a group the read permission and every write its own,
+so a write never inherits a weaker one. Open for the owner: whether to enforce that rule (a start-up
+problem, or a `seronivet` check, for a POST, PUT, PATCH or DELETE that inherits its permission), or
+to leave it to the skills and review.

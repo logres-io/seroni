@@ -37,3 +37,22 @@ func (a *api) bind(rt *httpfw.Routes) {
 		return httpfw.NoBody{}, nil
 	}))
 }
+
+var (
+	items = httpfw.NewGroup("/api/boxes").Tag("boxes")
+	item  = items.Group("/{id}").Path(idParam)
+
+	openOp = httpfw.Get[httpfw.NoBody](item.At("/open")).ID("openBox").Build()
+	sealOp = httpfw.Get[httpfw.NoBody](items.At("/seal")).ID("sealBox").Build()
+)
+
+func (a *api) bindGroups(rt *httpfw.Routes) {
+	rt.Bind(httpfw.Handle(openOp, func(_ context.Context, _ fw.Context, in httpfw.In[httpfw.NoBody]) (httpfw.NoBody, error) {
+		_ = idParam.Value(in.Params) // declared by the group
+		return httpfw.NoBody{}, nil
+	}))
+	rt.Bind(httpfw.Handle(sealOp, func(_ context.Context, _ fw.Context, in httpfw.In[httpfw.NoBody]) (httpfw.NoBody, error) {
+		_ = idParam.Value(in.Params) // want `parameter idParam is read via Value\(in\.Params\) but not declared on operation sealOp`
+		return httpfw.NoBody{}, nil
+	}))
+}

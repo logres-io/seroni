@@ -72,7 +72,12 @@ func checkOperations(o options, binds []binding) []fw.Problem {
 	}
 	for _, d := range declaredDescs(o) {
 		if !bound[d] {
-			add("", "operation "+d.label(), "operation "+d.label()+" is declared but not bound (Routes.Bind in build)")
+			msg := "operation " + d.label() + " is declared but not bound (Routes.Bind in build)"
+			if d.group != "" {
+				msg = "operation " + d.label() + " of the group " + d.group + " is declared but not bound: " +
+					"is the build of the module that declares it called? (Routes.Bind in build)"
+			}
+			add("", "operation "+d.label(), msg)
 		}
 	}
 	return problems

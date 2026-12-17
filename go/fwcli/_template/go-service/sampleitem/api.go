@@ -42,18 +42,22 @@ var (
 	afterParam  = httpfw.Query[string]("after").Optional()
 )
 
+// SampleItems is the group of the JSON operations: the prefix, the tag and the read permission
+// they share. A write names its own permission.
+var SampleItems = httpfw.NewGroup("/api/sample-items").Tag("sample-items").Permission(Read)
+
 // The JSON operations: values written once, declared by [DeclareAPI] for the OpenAPI document and
-// bound by [API.Bind]. Each names its permission and the errors it can answer with.
+// bound by [API.Bind]. Each names the errors it can answer with.
 var (
 	// ListOp is GET /api/sample-items.
-	ListOp = httpfw.Get[Page[View]]("/api/sample-items").
-		ID("listSampleItems").Summary("List the client's sample items, newest first").Tag("sample-items").
-		Query(statusParam, limitParam, afterParam).Permission(Read).
+	ListOp = httpfw.Get[Page[View]](SampleItems.At("")).
+		ID("listSampleItems").Summary("List the client's sample items, newest first").
+		Query(statusParam, limitParam, afterParam).
 		Error(http.StatusBadRequest, BadCursor, "after is not the id of a sample item").Build()
 
 	// OpenOp is POST /api/sample-items.
-	OpenOp = httpfw.Post[OpenBody, View]("/api/sample-items", OpenRules).
-		ID("openSampleItem").Summary("Open a sample item").Tag("sample-items").
+	OpenOp = httpfw.Post[OpenBody, View](SampleItems.At(""), OpenRules).
+		ID("openSampleItem").Summary("Open a sample item").
 		Status(http.StatusCreated).Permission(Manage).Build()
 )
 

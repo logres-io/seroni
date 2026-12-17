@@ -50,7 +50,7 @@ type Declared struct {
 	ui       *fwui.Declared
 	auth     *auth.Declared
 	adm      *admin.Declared
-	section  admin.Section
+	items    sampleitem.Web
 	platform []platformadmin.Part
 	fc       *logres.Declared
 	locks    *locks.Declared
@@ -67,15 +67,14 @@ func Declare(app *fw.App) Declared {
 	sampleitem.Declare(app)
 	d.web = httpfw.Declare(app)
 	d.web.Info(Application, "1")
-	sampleitem.DeclareAPI(d.web)
 	d.ui = fwui.Declare(app)
 	authdb.Declare(app)
 	d.auth = auth.Declare(app, d.web)
 	d.adm = admin.Declare(d.web, fw.MustApplicationCode(Application))
 	d.adm.Config()
 	d.platform = []platformadmin.Part{platformadmin.DeclareCatalog(d.adm), platformadmin.DeclareUsers(d.adm), platformadmin.DeclareActivity(d.adm)}
-	d.section = sampleitem.Section(d.web)
-	d.adm.Section(d.section)
+	// the domains: one line each
+	d.items = sampleitem.DeclareWeb(d.web, d.adm)
 	d.fc = logres.Declare(app)
 	sampleitem.DefineFor(d.fc)
 	DefineRoles(d.fc)
@@ -178,9 +177,6 @@ func Build(d Declared, x Deps) fw.BuildFunc {
 			httpfw.Redirect(w, sampleitem.ListPath)
 			return nil
 		})
-		(&sampleitem.Pages{UI: ui, UseCases: useCases, DB: db, Store: store}).Register(pages)
-		api := httpfw.NewRoutes("sample-items")
-		(&sampleitem.API{UseCases: useCases, DB: db, Store: store}).Bind(api)
 
 		// The admin area: the framework's operations and pages, and the sample items' section.
 		adminOps, err := d.adm.Build(b)
@@ -195,15 +191,15 @@ func Build(d Declared, x Deps) fw.BuildFunc {
 		if err != nil {
 			return nil, err
 		}
-		ownAdmin := httpfw.NewRoutes("sample-items-admin")
-		(&sampleitem.Admin{DB: db, Pages: adminPages}).Bind(ownAdmin, d.section)
+		// the domains: one line each, in the order they were declared
+		d.items.Build(sampleitem.WebDeps{UseCases: useCases, DB: db, Store: store, UI: ui, AdminPages: adminPages})
 
 		receivers, err := fc.Routes()
 		if err != nil {
 			return nil, err
 		}
 		srv, err := httpfw.NewServer(b, d.web,
-			[]*httpfw.Routes{sessions.Routes(), ui.Routes(), pages, api, adminOps, platformOps, adminPages.Routes(), ownAdmin, receivers},
+			[]*httpfw.Routes{sessions.Routes(), ui.Routes(), pages, adminOps, platformOps, adminPages.Routes(), receivers},
 			httpfw.WithResolver(sessions.Resolver()))
 		if err != nil {
 			return nil, err

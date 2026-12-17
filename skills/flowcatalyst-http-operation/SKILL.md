@@ -39,17 +39,26 @@ Rate limits: <https://docs.logres.io/framework/web/rate-limiting/>.
 ## The operation
 
 ```go
-AddOrderLineOp = httpfw.Post[AddLineBody, OrderView]("/api/orders/{orderId}/lines", addLineRules).
-		ID("addOrderLine").Summary("Add a line to an open order").Tag("orders").
-		Path(orderID).Permission(Manage).
-		Error(404, "ORDER_NOT_FOUND", "there is no such order").
+var (
+	// Orders is the order collection; Order is one order inside it.
+	Orders = httpfw.NewGroup("/api/orders").Tag("orders").Permission(Read)
+	Order  = Orders.Group("/{orderId}").Path(orderID).
+		Error(404, "ORDER_NOT_FOUND", "there is no such order")
+)
+
+AddOrderLineOp = httpfw.Post[AddLineBody, OrderView](Order.At("/lines"), addLineRules).
+		ID("addOrderLine").Summary("Add a line to an open order").Permission(Manage).
 		Error(409, "ORDER_NOT_OPEN", "the order is cancelled and cannot change").
 		Error(409, "STALE_AGGREGATE", "the order was changed by someone else; reload it and try again").Build()
 ```
 
+A **group** (Go `httpfw.NewGroup`; Java, Rust and TypeScript not yet) holds what a domain's
+operations share: the prefix, the tag, the read permission, the path parameter of an aggregate and
+its `404`. The operation is still one value with its full path, `/api/orders/{orderId}/lines`.
+
 | Step | Go | Java | Rust (`seroni-http`, `seroni-openapi-derive`) | TypeScript (`@seroni/http`, `@seroni/schema`) |
 |---|---|---|---|---|
-| Describe | `httpfw.Get`, `Post`, `Put`, `Patch`, `Delete`, `PostNoBody` | `Operation.get`, `post`, `put`, `patch`, `delete` | `OperationBuilder::new(method, pattern, id)` -> `OperationSpec`; `#[derive(ApiSchema)]` on wire types | `route({ method, path, module, params?, query?, body?, response?, auth?, handler })` |
+| Describe | `httpfw.Get`, `Post`, `Put`, `Patch`, `Delete`, `PostNoBody`, given a pattern or `group.At(suffix)` | `Operation.get`, `post`, `put`, `patch`, `delete` | `OperationBuilder::new(method, pattern, id)` -> `OperationSpec`; `#[derive(ApiSchema)]` on wire types | `route({ method, path, module, params?, query?, body?, response?, auth?, handler })` |
 | Declare and bind | `web.Operations(...)`, then `rt.Bind(httpfw.Handle(op, h))` | `OpenApi.declare(...)`, then `routes.bind(op, h)` | `router.operation(spec, handler, RouteOptions::default())` (`Router::operation`) | `scope(opts, routes)` passed to `compileApp(...)` |
 | Read the request | `in.Body`, `param.Value(in.Params)`, `fw.Context` | `r.body()`, `r.path(P)`, `r.query(P)`, `r.context()` | `req.json()`, `req.path_param(k)`, `req.query_param(k)`, `req.context()` | `ctx.body`, `ctx.params`, `ctx.query`, `ctx.context` |
 | Answer | response value, or error | `Outcome.ok(v)`, `noContent()`, `failed(...)` | `json_response`, `no_content_response`, or `Err(HttpError)` | `ok(json(status, body))`, `ok(noContent())`, or `err(serviceError(...))` |
@@ -81,6 +90,16 @@ A request is checked in a fixed order before the handler runs: the context (`401
   check, no event and no audit row.
 - **Declare and bind in the same change.** An operation declared but not bound, bound but not
   declared, bound twice, or sharing an id stops start-up.
+- **One group per collection or aggregate, in the domain's package.** Put what every operation of
+  it shares on the group; never repeat the prefix, the tag or the aggregate's `404` on each
+  operation. Never prefix routes when they are mounted: the path is fixed where the operation is
+  written.
+- **A write states its own permission.** A group's permission is the read permission; an
+  operation that changes data names the permission it needs, so it never inherits a weaker one.
+- **Each domain has one declare and one build** (`DeclareWeb` and `Web.Build` in the examples):
+  the declare declares its operations and tools, the build binds them and adds its route table
+  with `AddRoutes`. The application calls them one line per domain, in order; never register
+  routes from `init` or a registry.
 - **Every operation names a permission**, unless it is open on purpose. The check runs before the
   request is read, so a caller without it learns nothing. Never open a route with a feature flag
   in place of the permission.
