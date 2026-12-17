@@ -48,6 +48,7 @@ import {
   exportRoutes,
   forClient,
   gateContextResolver,
+  isRouteOpenToHeldClients,
   managePermission,
   viewPermission,
   withOperatorTier,
@@ -819,6 +820,14 @@ describe("client-lifecycle live PostgreSQL 18 integration", () => {
           middleware: [clientGateMiddleware(reg)],
           handler: () => json(200, { ok: true }),
         }),
+        route({
+          method: "GET",
+          path: "/api/account",
+          auth: { context: true },
+          openToHeldClients: true,
+          middleware: [clientGateMiddleware(reg)],
+          handler: () => json(200, { ok: true }),
+        }),
         ...exportRoutes(reg),
         ...adminRoutes(reg, "orders"),
       ],
@@ -838,6 +847,10 @@ describe("client-lifecycle live PostgreSQL 18 integration", () => {
     assert.equal(rSusp.status, 403);
     const suspBody = (await rSusp.json()) as { error: string };
     assert.equal(suspBody.error, CODE_SUSPENDED);
+
+    // a route declared open to held clients lets a suspended client through
+    assert.equal((await client.get("/api/account", { "x-test-client": "acme" })).status, 200);
+    assert.ok(exportRoutes(reg).every(isRouteOpenToHeldClients));
 
     // Operator passes gate on /api/orders even when suspended
     const rSuspOp = await client.get("/api/orders", {
@@ -878,6 +891,7 @@ describe("client-lifecycle live PostgreSQL 18 integration", () => {
       "x-test-perms": viewPermission("orders"),
     });
     assert.equal(rAdminNonOp.status, 403);
+    assert.deepEqual(await rAdminNonOp.json(), { error: "FORBIDDEN", message: "this is for platform operators only" });
 
     // Admin list & detail for operator
     const rAdminList = await client.get("/api/admin/clients", {
@@ -909,9 +923,35 @@ describe("client-lifecycle live PostgreSQL 18 integration", () => {
     );
     assert.equal(rBadConfirm.status, 422);
     assert.equal(((await rBadConfirm.json()) as { error: string }).error, "CONFIRMATION_MISMATCH");
+    const op = { "x-test-client": "_platform", "x-test-operator": "true", "x-test-perms": managePermission("orders") };
+    const purge = "/api/admin/clients/acme/purge-without-export";
+    const missing = await client.post(purge, {}, op);
+    assert.equal(missing.status, 400);
+    assert.deepEqual(await missing.json(), {
+      error: "VALIDATION",
+      message: "request is invalid",
+      details: { confirm: "REQUIRED: is required" },
+    });
+    const notJson = await client.send({ method: "POST", path: purge, body: "{", headers: { ...op, "Content-Type": "application/json" } });
+    assert.equal(notJson.status, 400);
+    assert.equal(((await notJson.json()) as { details: Record<string, string> }).details["body"], "INVALID_JSON: unexpected end of input");
+    // the body is checked before the client is looked up, as a typed operation does
+    const unknown = await client.post("/api/admin/clients/globex/purge-without-export", { confirm: "globex" }, op);
+    // the use case's code, as Go's; a read of the row is the plain NOT_FOUND
+    assert.deepEqual(await unknown.json(), { error: "CLIENT_NOT_FOUND", message: "There is no such client." });
+    const view = { ...op, "x-test-perms": viewPermission("orders") };
+    assert.deepEqual(await (await client.get("/api/admin/clients/globex", view)).json(), { error: "NOT_FOUND", message: "There is no such client." });
+    assert.deepEqual(await (await client.get("/api/admin/clients/_platform", view)).json(), { error: "NOT_FOUND", message: "There is no such client." });
 
     // gateContextResolver seam also gates requests
     const gatedResolver = gateContextResolver(rawResolver, reg);
+    // a route open to held clients passes the resolver's gate too
+    const heldApp = compileApp({
+      resolver: gatedResolver,
+      routes: [route({ method: "GET", path: "/api/held", auth: { context: true }, openToHeldClients: true, handler: () => json(200, {}) })],
+    });
+    assert.ok(heldApp.ok);
+    assert.equal((await new TestClient(heldApp.value).get("/api/held", { "x-test-client": "acme" })).status, 200);
     const gatedApp = compileApp({
       resolver: gatedResolver,
       routes: [

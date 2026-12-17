@@ -520,7 +520,8 @@ export class FlagsAdminService {
       signal,
     );
     if (!updatedRes.ok) return updatedRes;
-    await this.#flags.refresh(signal);
+    // the write is made; a failed refresh is logged and counted by refresh itself, as Go's Refresh is
+    void (await this.#flags.refresh(signal));
     return ok(projectFlag(updatedRes.value, ctx, true));
   }
 
@@ -576,7 +577,8 @@ export class FlagsAdminService {
       signal,
     );
     if (!updatedRes.ok) return updatedRes;
-    await this.#flags.refresh(signal);
+    // the write is made; a failed refresh is logged and counted by refresh itself, as Go's Refresh is
+    void (await this.#flags.refresh(signal));
     return ok(projectFlag(updatedRes.value, ctx, isOp));
   }
 
@@ -610,7 +612,8 @@ export class FlagsAdminService {
 
     const updatedRes = await manager.deleteClientOverride(ctx, key, clientId, signal);
     if (!updatedRes.ok) return updatedRes;
-    await this.#flags.refresh(signal);
+    // the write is made; a failed refresh is logged and counted by refresh itself, as Go's Refresh is
+    void (await this.#flags.refresh(signal));
     return ok(projectFlag(updatedRes.value, ctx, isOp));
   }
 
@@ -659,7 +662,8 @@ export class FlagsAdminService {
     if (!manager) return err(flagReadOnlyError());
     const delRes = await manager.deleteOrphan(ctx, key, signal);
     if (!delRes.ok) return delRes;
-    await this.#flags.refresh(signal);
+    // the write is made; a failed refresh is logged and counted by refresh itself, as Go's Refresh is
+    void (await this.#flags.refresh(signal));
     return ok(undefined);
   }
 

@@ -3,7 +3,7 @@ import {
   err,
   noopLogger,
   ok,
-  serviceError,
+  unavailableError,
   startChildSpan,
   systemClock,
   type Clock,
@@ -65,11 +65,7 @@ export interface HttpClientError {
 }
 
 export function circuitOpenToServiceError(e: HttpClientError): ServiceError {
-  const retrySecs =
-    e.retryAfterMs !== undefined ? Math.max(1, Math.ceil(e.retryAfterMs / 1000)) : 1;
-  return serviceError(503, "UNAVAILABLE", "a service this request needs is unavailable", {
-    retryAfterSeconds: String(retrySecs),
-  });
+  return unavailableError(e.retryAfterMs);
 }
 
 export interface TransportRequest {

@@ -238,7 +238,7 @@ function parseWireClientState(raw: unknown): Result<PlatformState, SourceError> 
 
 function decodeJsonBody(body: Uint8Array): Result<unknown, SourceError> {
   try {
-    const text = new TextDecoder("utf-8", { fatal: true }).decode(body);
+    const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(body);
     return ok(JSON.parse(text));
   } catch (e: unknown) {
     return err(

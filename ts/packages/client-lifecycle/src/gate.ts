@@ -11,10 +11,12 @@ import {
   type ServiceError,
 } from "@seroni/core";
 import {
+  isResourceResolver,
   problem,
   type ContextResolver,
   type HttpMiddleware,
   type HttpRequestState,
+  type ResourceResolver,
   type Route,
 } from "@seroni/http";
 import { ClientStates, type ClientState } from "./state.ts";
@@ -219,20 +221,17 @@ export function forClient(ctx: Context, client: ClientId): Context {
 // Route open-to-held-clients marker & HTTP gate middleware / resolver seam
 // ---------------------------------------------------------------------------
 
-const OPEN_TO_HELD_ROUTES = new WeakSet<Route>();
-
 /**
- * Marks `route` as open to clients in `SUSPENDED` or `OFFBOARDING` states (contract §8 & §9.2).
- * Export routes carry this mark automatically.
+ * `route` open to clients in `SUSPENDED` or `OFFBOARDING` states (contract §8 & §9.2), as its option
+ * `openToHeldClients: true` makes it. Export routes are.
  */
 export function openToHeldClients(r: Route): Route {
-  OPEN_TO_HELD_ROUTES.add(r);
-  return r;
+  return { ...r, openToHeldClients: true };
 }
 
-/** Reports whether `r` was marked open to held clients via {@link openToHeldClients}. */
+/** Reports whether `r` is open to held clients. */
 export function isRouteOpenToHeldClients(r: Route): boolean {
-  return OPEN_TO_HELD_ROUTES.has(r);
+  return r.openToHeldClients === true;
 }
 
 /** Minimal interface implemented by `ClientRegistry` for HTTP gate integration. */
@@ -243,7 +242,8 @@ export interface ClientGateChecker {
 export interface ClientGateMiddlewareOptions {
   /**
    * Whether the current request is open to held (`SUSPENDED` / `OFFBOARDING`) clients.
-   * May be a static boolean or a predicate over `HttpRequestState`.
+   * May be a static boolean or a predicate over `HttpRequestState`; the matched route's
+   * `openToHeldClients` when absent.
    */
   readonly openToHeld?: boolean | ((state: HttpRequestState) => boolean);
 }
@@ -263,7 +263,9 @@ export function clientGateMiddleware(
       return next(state);
     }
     const open =
-      typeof opts.openToHeld === "function" ? opts.openToHeld(state) : (opts.openToHeld ?? false);
+      typeof opts.openToHeld === "function"
+        ? opts.openToHeld(state)
+        : (opts.openToHeld ?? state.openToHeldClients === true);
     const checkRes = await gate.check(ctx, open);
     if (!checkRes.ok) {
       state.errorCode = checkRes.error.code;
@@ -276,31 +278,36 @@ export function clientGateMiddleware(
 /**
  * Wraps a `ContextResolver` so that right after resolving a `Context`, every non-platform
  * client passes through the client lifecycle gate (matching Go `auth.Module.GateClients` and
- * Java `AuthContextResolver.gateClients`).
+ * Java `AuthContextResolver.gateClients`). A route with `openToHeldClients` lets a held client through.
+ * Routes of a resource of their own (`forResource`, the MCP endpoint) are gated too.
  */
-export function gateContextResolver(
-  resolver: ContextResolver,
+export function gateContextResolver<R extends ContextResolver>(
+  resolver: R,
   gate: ClientGateChecker,
   opts?: {
     readonly openToHeld?: (state: HttpRequestState) => boolean;
   },
-): ContextResolver {
-  return {
-    async resolve(request, correlationId, state) {
-      const resolved = await resolver.resolve(request, correlationId, state);
-      if (!resolved.ok) return resolved;
-      const ctx = resolved.value;
-      if (ClientId.isPlatform(ctx.client)) {
-        return resolved;
-      }
-      const open = opts?.openToHeld ? opts.openToHeld(state) : false;
-      const checkRes = await gate.check(ctx, open);
-      if (!checkRes.ok) {
-        return err(httpRefusalToServiceError(checkRes.error));
-      }
-      return resolved;
-    },
+): R extends ResourceResolver ? ResourceResolver : ContextResolver {
+  const gated = async (
+    resolved: Result<Context, ServiceError>,
+    state: HttpRequestState,
+  ): Promise<Result<Context, ServiceError>> => {
+    if (!resolved.ok || ClientId.isPlatform(resolved.value.client)) return resolved;
+    const open = opts?.openToHeld ? opts.openToHeld(state) : state.openToHeldClients === true;
+    const checkRes = await gate.check(resolved.value, open);
+    return checkRes.ok ? resolved : err(httpRefusalToServiceError(checkRes.error));
   };
+  const out: ContextResolver = {
+    resolve: async (request, correlationId, state) =>
+      gated(await resolver.resolve(request, correlationId, state), state),
+  };
+  if (!isResourceResolver(resolver)) return out as never;
+  const both: ResourceResolver = {
+    ...out,
+    resolveResource: async (request, correlationId, state, audience) =>
+      gated(await resolver.resolveResource(request, correlationId, state, audience), state),
+  };
+  return both as never;
 }
 
 // ---------------------------------------------------------------------------

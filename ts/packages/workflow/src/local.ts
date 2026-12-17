@@ -27,13 +27,19 @@ export function localContext(application: string, job: JobRow, principal: string
   const correlation = CorrelationId.parse(job.correlationId);
   if (!correlation.ok) return err(correlation.error.message);
   const app = ApplicationCode.parse(application);
+  const id = PrincipalId.parse(principal);
+  if (!id.ok) return err(id.error.message);
+  const causation = CausationId.parse(job.id);
+  if (!causation.ok) return err(causation.error.message);
+  const execution = ExecutionId.parse(job.id);
+  if (!execution.ok) return err(execution.error.message);
   return ok(
     createContext({
       client: client.value,
       correlation: correlation.value,
-      principal: { id: PrincipalId.of(principal), kind: "service", permissions: [] },
-      causation: CausationId.of(job.id),
-      execution: ExecutionId.of(job.id),
+      principal: { id: id.value, kind: "service", permissions: [] },
+      causation: causation.value,
+      execution: execution.value,
       ...(app.ok ? { application: app.value } : {}),
     }),
   );

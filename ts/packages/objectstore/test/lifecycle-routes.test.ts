@@ -354,6 +354,7 @@ describe("Signed HTTP routes tamper matrix, health checks, metrics, bare store, 
       body: new Uint8Array(1001),
     });
     assert.equal(tooLarge.status, 413);
+    assert.deepEqual(await tooLarge.json(), { error: "PAYLOAD_TOO_LARGE", message: "request body is too large" });
 
     const trimmedCt = await client.send({
       method: "PUT",

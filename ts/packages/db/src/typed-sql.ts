@@ -712,11 +712,14 @@ export async function checkQueries(
           error: prepRes.error,
           message: prepRes.error.message,
         });
-        await tx.execSimple("ROLLBACK TO SAVEPOINT seroni_check_sp");
-        await tx.execSimple("RELEASE SAVEPOINT seroni_check_sp");
-      } else {
-        await tx.execSimple(`DEALLOCATE ${stmtName}`);
-        await tx.execSimple("RELEASE SAVEPOINT seroni_check_sp");
+      }
+      const tidied = await tx.execSimple(
+        prepRes.ok ? `DEALLOCATE ${stmtName}; RELEASE SAVEPOINT seroni_check_sp` : "ROLLBACK TO SAVEPOINT seroni_check_sp; RELEASE SAVEPOINT seroni_check_sp",
+      );
+      // the next query would fail on the broken transaction and be blamed for it
+      if (!tidied.ok) {
+        failures.push({ queryName: q.name, sql: q.checkSql, error: tidied.error, message: tidied.error.message });
+        break;
       }
     }
   } finally {

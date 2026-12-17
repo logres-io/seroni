@@ -47,7 +47,7 @@ import {
 const JOB_ID_RE = /^[A-Za-z0-9._:-]{1,128}$/;
 const EVENT_TYPE_RE = /^[A-Za-z0-9._:-]{1,255}$/;
 const CLIENT_PART_RE = /^[A-Za-z0-9._-]{1,100}$/;
-const ENDPOINT_NAME_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+const ENDPOINT_NAME_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const SCHEDULED_JOB_CODE_RE = /^[A-Za-z0-9._:-]{1,186}$/;
 const CORRELATION_PRINTABLE_RE = /^[\x21-\x7e]{1,200}$/;
 const PATTERN_RE = /^(\*|[A-Za-z0-9._:-]+(\*?)?)$/;
@@ -61,6 +61,29 @@ const DEFAULT_JOB_LOCK_LEASE_MS = 10 * 60_000;
 const DEFAULT_COMPLETION_RETRY_DELAY_MS = 1_000;
 
 export const PLATFORM_CLIENT = ClientId.PLATFORM;
+
+const malformedEndpoint = (endpoint: string): string =>
+  `dispatch endpoint '${endpoint.slice(0, 200)}' is malformed: use [a-z0-9][a-z0-9._-]{0,63}`;
+
+/**
+ * The Context of a receiver run (contract section 4b): the service principal acts, the delivered
+ * job or scheduled-job instance is the cause and the execution, and it has no permissions.
+ */
+function deliveryContext(
+  clientCode: string | undefined,
+  principal: Principal,
+  application: ApplicationCode,
+  correlation: CorrelationId,
+  cause: string,
+): Result<Context, string> {
+  const client = clientCode === undefined ? ok(PLATFORM_CLIENT) : ClientId.parse(clientCode);
+  if (!client.ok) return err(client.error.message);
+  const causation = CausationId.parse(cause);
+  if (!causation.ok) return err(causation.error.message);
+  const execution = ExecutionId.parse(cause);
+  if (!execution.ok) return err(execution.error.message);
+  return ok(createContext({ client: client.value, principal, application, correlation, causation: causation.value, execution: execution.value }));
+}
 
 // ---------------------------------------------------------------------------
 // Dispatch types
@@ -427,6 +450,7 @@ export class Receivers {
   readonly #backgroundTasks = new Set<Promise<void>>();
 
   constructor(opts: ReceiversOptions) {
+    // seroni-lint-ignore literal-of: a malformed code is a mistake in the code that builds this; the module has checked its setting
     this.application = ApplicationCode.of(opts.application);
     this.prefix = normalizePrefix(opts.prefix ?? "/fc");
     this.#subscriptionTargetBaseUrl = opts.subscriptionTargetBaseUrl?.replace(/\/+$/, "");
@@ -460,9 +484,7 @@ export class Receivers {
   }
 
   onDispatchNamed(endpoint: string, pattern: string, handler: DispatchHandler): this {
-    if (!ENDPOINT_NAME_RE.test(endpoint)) {
-      throw new Error(`Invalid dispatch endpoint name '${endpoint}'`);
-    }
+    if (!ENDPOINT_NAME_RE.test(endpoint)) throw new Error(malformedEndpoint(endpoint));
     validatePattern(pattern);
     let map = this.#namedDispatchHandlers.get(endpoint);
     if (!map) {
@@ -539,9 +561,7 @@ export class Receivers {
     if (endpoint === undefined || endpoint === "") {
       return `${this.#subscriptionTargetBaseUrl}${this.prefix}/dispatch`;
     }
-    if (!ENDPOINT_NAME_RE.test(endpoint)) {
-      throw new Error(`Invalid dispatch endpoint name '${endpoint}'`);
-    }
+    if (!ENDPOINT_NAME_RE.test(endpoint)) throw new Error(malformedEndpoint(endpoint));
     return `${this.#subscriptionTargetBaseUrl}${this.prefix}/dispatch/${endpoint}`;
   }
 
@@ -767,16 +787,14 @@ export class Receivers {
 
     // 8. Build Context & DispatchDelivery
     const principal = acting.value;
-    const client = headerClient ? ClientId.of(headerClient.code) : PLATFORM_CLIENT;
     const correlation = this.#resolveCorrelation(envelopeCorrelation);
-    const ctx = createContext({
-      client,
-      principal,
-      application: this.application,
-      correlation,
-      causation: CausationId.of(jobId),
-      execution: ExecutionId.of(jobId),
-    });
+    const made = deliveryContext(headerClient?.code, principal, this.application, correlation, jobId);
+    if (!made.ok) {
+      this.#logger.error("dispatch job not run: its context could not be made", { job_id: jobId, event_type: eventType, error: made.error });
+      return problem(serviceError(503, "UNAVAILABLE", "the handler failed"));
+    }
+    const ctx = made.value;
+    const { client } = ctx;
 
     const gate = this.#clientGate;
     if (gate !== undefined && client !== PLATFORM_CLIENT && !gate.exempt(endpoint ?? "", eventType)) {
@@ -1015,14 +1033,12 @@ export class Receivers {
     }
 
     const correlation = this.#resolveCorrelation(rawCorrelation);
-    const ctx = createContext({
-      client: PLATFORM_CLIENT,
-      principal: acting.value,
-      application: this.application,
-      correlation,
-      causation: CausationId.of(instanceId),
-      execution: ExecutionId.of(instanceId),
-    });
+    const made = deliveryContext(undefined, acting.value, this.application, correlation, instanceId);
+    if (!made.ok) {
+      this.#logger.error("scheduled job not run: its context could not be made", { job_code: jobCode, instance_id: instanceId, error: made.error });
+      return problem(serviceError(503, "UNAVAILABLE", "the handler failed"));
+    }
+    const ctx = made.value;
 
     const firingBase = {
       jobId,
@@ -1089,7 +1105,7 @@ export class Receivers {
     const run = { job_code: base.jobCode, instance_id: base.instanceId, correlation: base.correlationId };
     // alwaysConcurrent handler rejects exclusive firing
     if (reg.alwaysConcurrent && !base.concurrent) {
-      this.#logger.error("scheduled job not run: it is registered alwaysConcurrent, and the platform asked for an exclusive run", run);
+      this.#logger.error("scheduled job not run: it is registered alwaysConcurrent, and the platform asked for an exclusive run", run, ctx);
       await this.#reportCompletion(base.instanceId, base.tracksCompletion, {
         status: "FAILURE",
         result: { skipped: true, reason: "not-registered-for-exclusive-run" },
@@ -1112,7 +1128,7 @@ export class Receivers {
       const key = LockKey.service(`scheduled-job:${base.jobCode}`);
       const acq = await this.#lockStore.tryAcquire(key, this.#jobLockLeaseMs);
       if (!acq.ok) {
-        this.#logger.error("scheduled job not run: the overlap lock could not be taken", { ...run, ...errorFields(acq.error) });
+        this.#logger.error("scheduled job not run: the overlap lock could not be taken", { ...run, ...errorFields(acq.error) }, ctx);
         await this.#reportCompletion(base.instanceId, base.tracksCompletion, {
           status: "FAILURE",
           result: { error: "the overlap lock could not be taken; the job did not run" },
@@ -1120,7 +1136,7 @@ export class Receivers {
         return;
       }
       if (acq.value.kind === "busy") {
-        this.#logger.info("scheduled job skipped: another run holds its lock", run);
+        this.#logger.info("scheduled job skipped: another run holds its lock", run, ctx);
         await this.#reportCompletion(base.instanceId, base.tracksCompletion, {
           status: "FAILURE",
           result: { skipped: true, reason: "lock-held" },
@@ -1200,11 +1216,15 @@ export class Receivers {
           lease = stillValid.value.lease;
         }
       }
-      await this.#lockStore.release(lease);
+      // as Go's locks.With: a release that fails is logged, and the lease runs out by itself
+      const released = await this.#lockStore.release(lease);
+      if (!released.ok) {
+        this.#logger.warn("could not release lock", { ...run, key: lease.key.stored, ...errorFields(released.error) }, ctx);
+      }
     }
 
     if (lockLost || handlerRes === "__lock_lost__") {
-      this.#logger.error("scheduled job lost its overlap lock while running; the run is reported as failed", run);
+      this.#logger.error("scheduled job lost its overlap lock while running; the run is reported as failed", run, ctx);
       await this.#reportCompletion(base.instanceId, base.tracksCompletion, {
         status: "FAILURE",
         result: { error: "the overlap lock was lost while the job ran" },
@@ -1213,7 +1233,7 @@ export class Receivers {
     }
 
     if (timedOut || handlerRes === "__timeout__") {
-      this.#logger.error("scheduled job timed out", { ...run, timeout_ms: timeoutMs });
+      this.#logger.error("scheduled job timed out", { ...run, timeout_ms: timeoutMs }, ctx);
       await this.#reportCompletion(base.instanceId, base.tracksCompletion, {
         status: "FAILURE",
         result: { error: `timed out after ${formatDurationCompact(timeoutMs)}` },
@@ -1222,7 +1242,7 @@ export class Receivers {
     }
 
     if (didThrow) {
-      this.#logger.error("scheduled job failed", { ...run, ...errorFields(thrownError) });
+      this.#logger.error("scheduled job failed", { ...run, ...errorFields(thrownError) }, ctx);
       let msg = "Error";
       if (thrownError instanceof Error) {
         msg = thrownError.message && thrownError.message.trim().length > 0
@@ -1239,7 +1259,7 @@ export class Receivers {
     }
 
     if (!handlerRes) {
-      this.#logger.error("scheduled job handler returned no result", run);
+      this.#logger.error("scheduled job handler returned no result", run, ctx);
       await this.#reportCompletion(base.instanceId, base.tracksCompletion, {
         status: "FAILURE",
         result: { error: "the handler returned no result" },

@@ -523,10 +523,10 @@ async function deliver(cfg: SmtpConfig, payload: OutboxMailPayload): Promise<Res
     const bodyResp = await conn.expectCode(250, "DATA body");
     if (!bodyResp.ok) return bodyResp;
 
+    // The 250 above made the message the server's (RFC 5321 section 4.1.1.4): a QUIT that fails
+    // must not fail the send, or the mail would be sent again.
     const quitSend = await conn.sendCmd("QUIT", "QUIT");
-    if (quitSend.ok) {
-      await conn.readResponseCode("QUIT");
-    }
+    if (quitSend.ok) void (await conn.readResponseCode("QUIT"));
 
     return ok(undefined);
   } finally {

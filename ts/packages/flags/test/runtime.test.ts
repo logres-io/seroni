@@ -11,6 +11,7 @@ import {
   PrincipalId,
   createContext,
   err,
+  memoryFileSystem,
   memoryLogger,
   ok,
   permission,
@@ -395,15 +396,42 @@ describe("createFlagsModule and buildFlags startup invariants", () => {
     const app2 = App.declare({
       name: "demo",
       fs: emptyFs(),
-      env: envFrom({ APP_ENV: "test", FLAGS_BOOT_ERROR: "fail-boot" }),
+      env: envFrom({ APP_ENV: "test" }),
     });
     const h2 = app2.module(createFlagsModule([flagLocating]));
     const c2 = must(await app2.configure());
     const f2 = await buildFlags(c2.boot, h2, {
       driver: { name: "failing", source: failingSource },
+      bootError: "fail_boot",
     });
     assert.equal(f2.ok, false);
     assert.ok(f2.error.problems.some((p) => p.message.includes("initial refresh failed")));
+  });
+
+  it("has no configuration of its own: a key under flags fails start-up", async () => {
+    for (const key of ["boot-error", "poll-interval", "stale-threshold"]) {
+      const app = App.declare({
+        name: "demo",
+        fs: memoryFileSystem({ "config/application.yaml": `flags:\n  ${key}: "1"\n` }),
+        env: envFrom({ APP_ENV: "test" }),
+      });
+      app.module(createFlagsModule([flagLocating]));
+      const cfg = await app.configure();
+      assert.ok(!cfg.ok);
+      assert.match(cfg.error.problems[0]!.message, new RegExp(`'flags\\.${key}' .*unknown key: .*set in code`));
+    }
+  });
+
+  it("refuses an interval that is not positive", async () => {
+    const app = App.declare({ name: "demo", fs: emptyFs(), env: envFrom({ APP_ENV: "test" }) });
+    const handles = app.module(createFlagsModule([flagLocating]));
+    const cfg = must(await app.configure());
+    const r = await buildFlags(cfg.boot, handles, { driver: memoryFlagsDriver(), pollIntervalMs: 0, staleThresholdMs: -1 });
+    assert.ok(!r.ok);
+    assert.deepEqual(
+      r.error.problems.map((p) => p.message),
+      ["flags: poll interval must be positive", "flags: stale threshold must be positive"],
+    );
   });
 });
 

@@ -78,8 +78,11 @@ interface LogLine {
   readonly fields: Record<string, unknown>;
 }
 
-/** Runs one use case in which `failure` happens at `step`, `times` times. */
-function rig(step?: Step, failure?: DbError, times = Number.POSITIVE_INFINITY) {
+/**
+ * Runs one use case in which `failure` happens at `step`, `times` times; `undo` is how the release of
+ * a savepoint rolled back to ends.
+ */
+function rig(step?: Step, failure?: DbError, times = Number.POSITIVE_INFINITY, undo?: DbError) {
   let left = step === undefined ? 0 : times;
   const at = <T>(here: Step, value: T): Result<T, DbError> => {
     if (here !== step || left <= 0) return ok(value);
@@ -95,8 +98,10 @@ function rig(step?: Step, failure?: DbError, times = Number.POSITIVE_INFINITY) {
   const logger = { debug() {}, info: line("info"), warn: line("warn"), error: line("error") } as unknown as Logger;
 
   const simple = async (text: string) => {
+    const afterRollback = sql.at(-1)?.startsWith("ROLLBACK TO") === true;
     sql.push(text);
     if (text.startsWith("SAVEPOINT")) return at("BEGIN", undefined);
+    if (text.startsWith("RELEASE") && afterRollback) return undo === undefined ? ok(undefined) : err(undo);
     if (text.startsWith("RELEASE")) return at("SAVEPOINT", undefined);
     return ok(undefined);
   };
@@ -212,6 +217,15 @@ describe("the outcome of a failed step (write-path contract section 4)", () => {
     await r.runner.runJoined(r.uc(), ctx, "x", r.tx);
     assert.deepEqual(r.sql.map((s) => s.replace(/ fw_sp_\d+$/, "")), [
       "SAVEPOINT", "RELEASE SAVEPOINT", "ROLLBACK TO SAVEPOINT", "RELEASE SAVEPOINT",
+    ]);
+  });
+
+  it("logs a savepoint it rolled back to and could not give back, as Go logs a failed rollback", async () => {
+    const r = rig("SAVEPOINT", BROKEN, 1, BROKEN);
+    await r.runner.runJoined(r.uc(), ctx, "x", r.tx);
+    const warned = r.logs.filter((l) => l.level === "warn");
+    assert.deepEqual(warned.map((l) => [l.msg, l.fields["usecase"], l.fields["error"]]), [
+      ["rollback to savepoint failed", "try-it", "secret boom"],
     ]);
   });
 

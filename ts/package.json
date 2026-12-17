@@ -9,6 +9,7 @@
   "scripts": {
     "build": "tsc -b",
     "typecheck": "tsc -b --noEmit",
+    "lint": "node packages/lint/dist/cli.js tsconfig.json",
     "clean": "rm -rf packages/*/dist packages/*/tsconfig.tsbuildinfo examples/*/dist examples/*/tsconfig.tsbuildinfo",
     "test:bun": "bun test",
     "test:node": "node --test 'packages/*/test/*.test.ts' 'examples/*/test/*.test.ts'"

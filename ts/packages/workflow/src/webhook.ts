@@ -173,7 +173,7 @@ export function buildWebhookRoutes(core: EngineCore, cfg: WebhookConfig): readon
         const body = await readLimited(req, core.maxPayload);
         if (body === "failed") return reply(400);
         if (body === "too-large") return reply(413);
-        let text = new TextDecoder().decode(body);
+        let text = new TextDecoder("utf-8", { ignoreBOM: true }).decode(body);
         if (text === "") text = "{}";
         try {
           JSON.parse(text);

@@ -1028,7 +1028,7 @@ export class ClientRegistry implements ClientGateChecker {
     if (!listRes.ok) {
       this.#i.logger.warn(
         "client lifecycle: the platform could not be asked about a client with no row",
-        { client, error: listRes.error.message },
+        { client, error: listRes.error.message }, ctx,
       );
       return { served: false, asked: false };
     }
@@ -1039,7 +1039,7 @@ export class ClientRegistry implements ClientGateChecker {
       if (!applyRes.ok) {
         this.#i.logger.warn(
           "client lifecycle: a client found by the recheck could not be applied",
-          { client },
+          { client }, ctx,
         );
         return { served: false, asked: true };
       }
@@ -1070,7 +1070,7 @@ export class ClientRegistry implements ClientGateChecker {
     if (!oneRes.ok) {
       this.#i.logger.warn(
         "client lifecycle: the platform could not be asked about an announced client; deferred",
-        { platform_id: platformId, error: oneRes.error.message },
+        { platform_id: platformId, error: oneRes.error.message }, base,
       );
       return ok(DeliveryDispositions.defer(RETRY_LATER_MS));
     }
@@ -1103,7 +1103,7 @@ export class ClientRegistry implements ClientGateChecker {
         this.#i.logger.warn("client lifecycle: an announced change was refused; deferred", {
           client,
           code: applyRes.error.error.code,
-        });
+        }, base);
         return ok(DeliveryDispositions.defer(RETRY_LATER_MS));
       }
       return applyRes;
@@ -1131,7 +1131,7 @@ export class ClientRegistry implements ClientGateChecker {
         if (!res.ok) {
           this.#i.logger.warn(
             "client lifecycle: the export of a cancelled offboarding could not be deleted yet",
-            { client: ctx.client },
+            { client: ctx.client }, ctx,
           );
           return ok(DeliveryDispositions.defer(RETRY_LATER_MS));
         }
@@ -1142,7 +1142,7 @@ export class ClientRegistry implements ClientGateChecker {
         if (!res.ok) {
           this.#i.logger.warn(
             "client lifecycle: the report of a purge did not reach the platform; it is repeated",
-            { client: ctx.client },
+            { client: ctx.client }, ctx,
           );
           return ok(DeliveryDispositions.defer(RETRY_LATER_MS));
         }
@@ -1151,7 +1151,7 @@ export class ClientRegistry implements ClientGateChecker {
       default:
         this.#i.logger.warn("client lifecycle: a job of an unknown kind; acknowledged", {
           kind: job.kind,
-        });
+        }, ctx);
         return ok(DeliveryDispositions.ack());
     }
   }
@@ -1667,7 +1667,7 @@ export class ClientRegistry implements ClientGateChecker {
       return err(notFoundError("NOT_FOUND", "The export's files are gone."));
     }
     try {
-      const text = new TextDecoder("utf-8", { fatal: true }).decode(objRes.value.content);
+      const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(objRes.value.content);
       return ok(JSON.parse(text) as Manifest);
     } catch {
       return err(internalUseCaseError("INTERNAL", "invalid export manifest JSON"));
@@ -1731,7 +1731,7 @@ export class ClientRegistry implements ClientGateChecker {
     if (reason === FAILURE_IDENTIFIER_REUSED) {
       this.#i.logger.error(
         "client lifecycle: the platform gives a known client code to another client; refused",
-        { client, failure_code: FAILURE_IDENTIFIER_REUSED },
+        { client, failure_code: FAILURE_IDENTIFIER_REUSED }, base,
       );
     } else if (reason === NO_CHANGE_PLATFORM_COLUMNS) {
       const recorded = await this.#recordPlatformColumns(client, answer, found);
@@ -1838,7 +1838,7 @@ export class ClientRegistry implements ClientGateChecker {
         this.forget(client);
         this.#i.logger.error(
           "client lifecycle: the purge is due and the offboarding export has not succeeded; it waits for an operator",
-          { client, failure_code: FAILURE_EXPORT_NOT_DONE },
+          { client, failure_code: FAILURE_EXPORT_NOT_DONE }, base,
         );
       }
       return ok("done");
@@ -1852,14 +1852,14 @@ export class ClientRegistry implements ClientGateChecker {
       this.#i.logger.warn("client lifecycle: could not claim offboarding on platform; deferred", {
         client,
         error: claimRes.error.message,
-      });
+      }, base);
       return ok("unavailable");
     }
 
     if (claimRes.value !== ClaimAnswers.ACCEPTED) {
       this.#i.logger.warn(
         "client lifecycle: the platform refused the claim of an offboarding; the purge does not start",
-        { client, answer: claimRes.value, failure_code: FAILURE_CLAIM_REFUSED },
+        { client, answer: claimRes.value, failure_code: FAILURE_CLAIM_REFUSED }, base,
       );
       const updated: Client = {
         ...c,

@@ -11,7 +11,9 @@ import {
   classifyFailureKindOutcome,
   ServiceClient,
   ServiceClients,
+  circuitOpenToServiceError,
   type CircuitBreakerPolicy,
+  type HttpClientError,
   type CircuitOutcome,
   type CircuitPermit,
   type HttpTransport,
@@ -850,5 +852,18 @@ describe("@seroni/httpclient — conformance/httpclient/requests.json", () => {
       assert.equal(new Set(names).size, names.length);
       assert.equal(h["user-agent"], "custom");
     }
+  });
+});
+
+describe("circuitOpenToServiceError", () => {
+  it("is core's 503 UNAVAILABLE with the wait rounded up", () => {
+    const open: HttpClientError = { kind: "circuit_open", service: "rates", method: "GET", pathTemplate: "/rates", message: "open" };
+    const e = circuitOpenToServiceError({ ...open, retryAfterMs: 1500 });
+    assert.equal(e.httpStatus, 503);
+    assert.equal(e.code, "UNAVAILABLE");
+    assert.equal(e.retryAfterSeconds, 2);
+    assert.equal(e.unavailable, true);
+    assert.deepEqual(e.details, {});
+    assert.equal(circuitOpenToServiceError(open).retryAfterSeconds, 1);
   });
 });

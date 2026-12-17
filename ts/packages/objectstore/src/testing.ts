@@ -478,7 +478,8 @@ const CAPABILITIES: Readonly<Record<string, CapabilityCase>> = {
       must(await store.delete(want[0]!));
       assert.deepEqual(keys(await list({ prefix: `${base}/` })), want.slice(1));
     } finally {
-      await abortUpload(store, unfinished);
+      // tidying up after the case: what it checks has been decided
+      void (await abortUpload(store, unfinished));
     }
   },
 

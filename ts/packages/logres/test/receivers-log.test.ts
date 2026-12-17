@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { Ids, PrincipalId, err, memoryLogger, ok, serviceError, type MemoryLogger, type Principal } from "@seroni/core";
+import { Ids, PrincipalId, err, type LockKey, memoryLogger, ok, serviceError, type MemoryLogger, type Principal } from "@seroni/core";
 import { TestClient, compileApp } from "@seroni/http";
-import { memoryLockStore, type LockStore } from "@seroni/locks";
+import { memoryLockStore, type Lease, type LockStore } from "@seroni/locks";
 import { FakeClock } from "@seroni/testing";
 import {
   JobResults,
@@ -133,6 +133,32 @@ describe("what a receiver logs", () => {
     const refused = await one(() => JobResults.success(), { concurrent: false }, { lockStore: broken as unknown as LockStore });
     assert.match(String(refused["msg"]), /the overlap lock could not be taken/);
     assert.match(String(refused["error"]), /connection refused/);
+  });
+
+  it("a run whose lock could not be given back: a warning with its key and the reason, and the run completes", async () => {
+    const { store } = memoryLockStore(FakeClock.atIso(NOW));
+    const stuck = {
+      tryAcquire: (key: LockKey, leaseMs: number) => store.tryAcquire(key, leaseMs),
+      refresh: (lease: Lease, leaseMs: number) => store.refresh(lease, leaseMs),
+      release: async () => err({ kind: "unavailable", message: "connection reset" }),
+    };
+    const r = rig({ lockStore: stuck as unknown as LockStore });
+    let ran = 0;
+    r.receivers.onScheduledJob("nightly", () => {
+      ran++;
+      return JobResults.success();
+    });
+    assert.equal((await r.fire({ concurrent: false })).status, 202);
+    assert.equal(ran, 1);
+    assert.deepEqual(errors(r.log), []);
+    const warned = r.log.records.filter((w) => w.level === "warn");
+    assert.equal(warned.length, 1, JSON.stringify(warned));
+    assert.equal(warned[0]?.msg, "could not release lock");
+    assert.equal(warned[0]?.fields["job_code"], "nightly");
+    assert.match(String(warned[0]?.fields["key"]), /nightly/);
+    assert.match(String(warned[0]?.fields["error"]), /connection reset/);
+    // the line carries the run's context, as the other lines of a run
+    assert.equal(warned[0]?.fields["causation_id"], "ins_1");
   });
 });
 

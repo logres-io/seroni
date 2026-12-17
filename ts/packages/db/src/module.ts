@@ -162,7 +162,7 @@ export const DatabaseModule: Module<DatabaseDeclared> = {
         boot.logger.info("database: migrate is false on the default instance, so no migration is applied");
         return ok(undefined);
       }
-      const res = await runMigrations(dbs.defaultDb(), boot.migrationSets, boot.crypto);
+      const res = await runMigrations(dbs.defaultDb(), boot.migrationSets, boot.crypto, boot.logger);
       return res.ok ? ok(undefined) : err(res.error);
     };
     return {

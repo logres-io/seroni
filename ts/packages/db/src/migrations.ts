@@ -1,9 +1,11 @@
 import {
   err,
+  noopLogger,
   nodeCrypto,
   ok,
   startupError,
   type CryptoPort,
+  type Logger,
   type Result,
   type StartupError,
 } from "@seroni/core";
@@ -71,11 +73,13 @@ CREATE TABLE IF NOT EXISTS fw_schema_history (
  * - Acquires PostgreSQL session advisory lock for the entire run.
  * - Validates duplicate versions, changed checksums, missing applied files, and out-of-order unapplied files.
  * - Runs each unapplied migration file in its own transaction alongside its `fw_schema_history` row.
+ * - `logger` hears of a lock it could not give back; the lock ends with the connection.
  */
 export async function runMigrations(
   db: Db,
   sets: readonly MigrationSet[],
   cryptoPort: CryptoPort = nodeCrypto(),
+  logger: Logger = noopLogger(),
 ): Promise<Result<readonly AppliedMigration[], StartupError>> {
   const problems: string[] = [];
 
@@ -145,9 +149,20 @@ export async function runMigrations(
       ]),
     );
   } finally {
-    await conn.execSimple(`SELECT pg_advisory_unlock(${MIGRATION_LOCK_KEY})`);
+    // as Go: logged, and the session's lock ends when the pool closes the connection
+    const unlocked = await conn.execSimple(`SELECT pg_advisory_unlock(${MIGRATION_LOCK_KEY})`);
+    if (!unlocked.ok) logger.warn("could not release the migration advisory lock", { error: unlocked.error.message });
     await conn.rollback();
   }
+}
+
+/**
+ * Ends the transaction of a migration that failed, whose failure is what is reported. A ROLLBACK
+ * that fails leaves the session in its transaction; the unlock after it fails then, and is logged.
+ */
+async function abandon(conn: SqlTx): Promise<void> {
+  // seroni-lint-ignore handled-outcome: the migration's own failure is returned; this one is logged by the unlock
+  await conn.execSimple("ROLLBACK");
 }
 
 interface NormalizedSet {
@@ -262,7 +277,7 @@ async function migrateOn(
       }
       const execRes = await conn.execSimple(mig.sql);
       if (!execRes.ok) {
-        await conn.execSimple("ROLLBACK");
+        await abandon(conn);
         return err(
           startupError([
             `migrations[${set.module}]: V${mig.version} (${mig.description}) failed: ${execRes.error.message}`,
@@ -275,7 +290,7 @@ async function migrateOn(
         [set.module, mig.version, mig.description, mig.checksum],
       );
       if (!insRes.ok) {
-        await conn.execSimple("ROLLBACK");
+        await abandon(conn);
         return err(
           startupError([
             `migrations[${set.module}]: failed to record history for V${mig.version}: ${insRes.error.message}`,
@@ -284,7 +299,7 @@ async function migrateOn(
       }
       const commitRes = await conn.execSimple("COMMIT");
       if (!commitRes.ok) {
-        await conn.execSimple("ROLLBACK");
+        await abandon(conn);
         return err(
           startupError([
             `migrations[${set.module}]: failed to commit V${mig.version}: ${commitRes.error.message}`,

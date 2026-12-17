@@ -636,7 +636,8 @@ export class PlatformFlagStore implements SnapshotSource, FlagManager {
     });
     if (!res.ok) return err(mapHttpClientError(res.error));
     if (!res.value.isSuccess) return err(mapPlatformResponseError(res.value, key));
-    await this.load("", signal);
+    // the flag is deleted; a reload that fails leaves the old snapshot until the next one, as Go's DeleteOrphan
+    void (await this.load("", signal));
     return ok(undefined);
   }
 

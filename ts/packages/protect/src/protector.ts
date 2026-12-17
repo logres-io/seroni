@@ -420,7 +420,7 @@ export class Protector {
           kids,
           destroyed_at: formatRfc3339(at),
           complete_after: formatRfc3339(doneAt),
-        });
+        }, ctx);
 
         return ok(
           Object.freeze({

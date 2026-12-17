@@ -1,4 +1,5 @@
 import {
+  ApplicationCode,
   LockKey,
   Setting,
   between,
@@ -46,7 +47,6 @@ export const FLOWCATALYST_MODULE_ID = "flowcatalyst";
 
 const MS = 1_000_000n;
 const LITERAL_PATH = /^(\/[A-Za-z0-9._~-]+)+$/;
-const APPLICATION = /^[a-z][a-z0-9-]*$/;
 const positive = (v: bigint): string | undefined => (v > 0n ? undefined : "must be positive");
 
 /** The `flowcatalyst.*` settings (flowcatalyst contract sections 1 and 4; config-and-code section 3.5). */
@@ -301,12 +301,12 @@ function buildFlowCatalyst(
     if (baseUrl === "") bad("flowcatalyst.base-url", "required while flowcatalyst.enabled is true");
     else if (!isHttpUrl(baseUrl)) bad("flowcatalyst.base-url", "must be an absolute http or https URL");
     if (application === "") bad("flowcatalyst.application", "required while flowcatalyst.enabled is true");
-    else if (!APPLICATION.test(application)) bad("flowcatalyst.application", "must match [a-z][a-z0-9-]*");
+    else if (!ApplicationCode.parse(application).ok) bad("flowcatalyst.application", "must match [a-z][a-z0-9-]*");
     if (clientId === "") bad("flowcatalyst.client-id", "required while flowcatalyst.enabled is true");
     if (clientSecret === "") bad("flowcatalyst.client-secret", "required while flowcatalyst.enabled is true");
   }
 
-  const app = application !== "" && APPLICATION.test(application) ? application : "app";
+  const app = ApplicationCode.parse(application).ok ? application : "app";
   let catalog: DefinitionsCatalog = {
     application: app,
     ...(opts.definitions ?? {}),

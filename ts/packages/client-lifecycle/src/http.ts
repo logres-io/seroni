@@ -1,18 +1,20 @@
 import {
   ClientId,
+  err,
   formatRfc3339,
+  ok,
   permission,
   serviceError,
   type Context,
   type Permission,
   type Result,
+  type ServiceError,
 } from "@seroni/core";
-import { json, problem, route, type Route } from "@seroni/http";
+import { json, problem, readJsonBody, route, validationError, type Route } from "@seroni/http";
 import type { UseCaseError } from "@seroni/usecase";
 import {
   clientGateMiddleware,
   forClient,
-  openToHeldClients,
 } from "./gate.ts";
 import { MODULE_ID } from "./migrations.ts";
 import type { ClientRegistry } from "./registry.ts";
@@ -23,6 +25,7 @@ import { hookCountJson, type HookCountJson, type PurgeRecord } from "./store.ts"
 /** Admin section id for client lifecycle (`clients`, contract §13). */
 export const SECTION_ID = "clients";
 export const ADMIN_BASE_PATH = "/api/admin/clients";
+const PURGE = "/purge-without-export";
 
 /** Returns the admin view permission: `{application}:admin:clients:view`. */
 export function viewPermission(application: string): Permission {
@@ -198,7 +201,24 @@ function downloadToResponse(dl: ExportFileDownload): Response {
 }
 
 const noSuchClient = (): Response =>
-  problem(serviceError(404, "CLIENT_NOT_FOUND", "There is no such client."));
+  problem(serviceError(404, "NOT_FOUND", "There is no such client."));
+
+const operatorsOnly = (message = "this is for platform operators only"): Response =>
+  problem(serviceError(403, "FORBIDDEN", message));
+
+/** The `confirm` of the body `{"confirm":"<client code>"}`. */
+async function readConfirm(req: Request, limit: number): Promise<Result<string, ServiceError>> {
+  const body = await readJsonBody(req, limit);
+  if (!body.ok) return body;
+  const v = body.value;
+  if (v === null || typeof v !== "object" || Array.isArray(v)) {
+    return err(validationError({ body: "INVALID_TYPE: must be an object" }));
+  }
+  const confirm = (v as { readonly confirm?: unknown }).confirm;
+  if (confirm === undefined) return err(validationError({ confirm: "REQUIRED: is required" }));
+  if (typeof confirm !== "string") return err(validationError({ confirm: "INVALID_TYPE: must be a string" }));
+  return ok(confirm);
+}
 
 /** Starts an export of `ctx`'s client: `202` with the run and its `Location`. */
 async function startExport(registry: ClientRegistry, ctx: Context): Promise<Response> {
@@ -241,7 +261,8 @@ export function exportRoutes(registry: ClientRegistry): readonly Route[] {
   const shared = {
     module: MODULE_ID,
     auth: { context: true, permission },
-    middleware: [clientGateMiddleware(registry, { openToHeld: true })],
+    middleware: [clientGateMiddleware(registry)],
+    openToHeldClients: true,
   } as const;
   return [
     route({ ...shared, method: "POST", path, handler: (_req, c) => startExport(registry, c.ctx) }),
@@ -252,7 +273,7 @@ export function exportRoutes(registry: ClientRegistry): readonly Route[] {
       path: `${path}/files/{hook}/{name}`,
       handler: (_req, c) => readExportFile(registry, c.ctx, c.params),
     }),
-  ].map(openToHeldClients);
+  ];
 }
 
 /**
@@ -277,9 +298,7 @@ export function adminRoutes(
       module: MODULE_ID,
       auth: { context: true, permission: perm },
       handler: async (req, c) =>
-        registry.isOperator(c.ctx)
-          ? handler(c.ctx, req)
-          : problem(serviceError(403, "OPERATORS_ONLY", "This is for platform operators only.")),
+        registry.isOperator(c.ctx) ? handler(c.ctx, req) : operatorsOnly(),
     });
   /** An operator's route about the client in its path; the handler's Context is for that client. */
   const clientRoute = (
@@ -289,7 +308,7 @@ export function adminRoutes(
     handler: (
       ctx: Context,
       client: ClientId,
-      req: Request,
+      confirm: string,
       params: Readonly<Record<string, string>>,
     ) => Promise<Response>,
   ): Route =>
@@ -300,11 +319,14 @@ export function adminRoutes(
       auth: { context: true, permission: perm },
       handler: async (req, c) => {
         if (!registry.isOperator(c.ctx)) {
-          return problem(serviceError(403, "OPERATORS_ONLY", "This is for platform operators only."));
+          return operatorsOnly();
         }
+        // a typed operation's order (Go's): the body is read before the client is looked up
+        const confirm = path === PURGE ? await readConfirm(req, c.maxBodyBytes) : ok("");
+        if (!confirm.ok) return problem(confirm.error);
         const client = ClientId.parse(c.params["client"] ?? "");
         if (!client.ok || ClientId.isPlatform(client.value)) return noSuchClient();
-        return handler(forClient(c.ctx, client.value), client.value, req, c.params);
+        return handler(forClient(c.ctx, client.value), client.value, confirm.value, c.params);
       },
     });
 
@@ -348,20 +370,10 @@ export function adminRoutes(
     ),
     clientRoute("POST", "/export", manage, (ctx) => startExport(registry, ctx)),
     clientRoute("GET", "/export", manage, (ctx) => readExport(registry, ctx)),
-    clientRoute("GET", "/export/files/{hook}/{name}", manage, (ctx, _client, _req, params) =>
+    clientRoute("GET", "/export/files/{hook}/{name}", manage, (ctx, _client, _confirm, params) =>
       readExportFile(registry, ctx, params),
     ),
-    clientRoute("POST", "/purge-without-export", manage, async (ctx, client, req) => {
-      let body: unknown;
-      try {
-        body = await req.json();
-      } catch {
-        return problem(serviceError(400, "VALIDATION", "malformed JSON body"));
-      }
-      const confirm =
-        body !== null && typeof body === "object"
-          ? (body as { readonly confirm?: unknown }).confirm
-          : undefined;
+    clientRoute("POST", PURGE, manage, async (ctx, client, confirm) => {
       if (confirm !== client) {
         return problem(
           serviceError(422, "CONFIRMATION_MISMATCH", "Type the client's code to confirm."),

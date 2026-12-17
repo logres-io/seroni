@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { ClientId, LockKey } from "@seroni/core";
-import type { LockStore } from "./lock-store.ts";
+import type { Lease, LockStore } from "./lock-store.ts";
 
 export interface LockSuiteHarness {
   readonly name: string;
@@ -22,6 +22,11 @@ export interface LockContractCase {
  * section 3, 4, and 6 across memory, database, and redis drivers.
  */
 export function buildLockContractCases(harness: LockSuiteHarness): readonly LockContractCase[] {
+  // a held lease is given back: a store that cannot is broken too
+  const release = async (store: LockStore, lease: Lease): Promise<void> => {
+    const released = await store.release(lease);
+    assert.equal(released.ok && released.value.kind, "released", `release of ${lease.key.stored}`);
+  };
   const withHarness = async (
     fn: (h: Awaited<ReturnType<LockSuiteHarness["createStore"]>>) => Promise<void>,
   ): Promise<void> => {
@@ -161,7 +166,7 @@ export function buildLockContractCases(harness: LockSuiteHarness): readonly Lock
           const waited = await store.acquire(key, 5000, 1000);
           assert.equal(waited.ok && waited.value.kind, "acquired");
           if (waited.ok && waited.value.kind === "acquired") {
-            await store.release(waited.value.lease);
+            await release(store, waited.value.lease);
           }
         });
       },
@@ -187,7 +192,7 @@ export function buildLockContractCases(harness: LockSuiteHarness): readonly Lock
           const checkFree = await store.tryAcquire(key, 5000);
           assert.equal(checkFree.ok && checkFree.value.kind, "acquired");
           if (checkFree.ok && checkFree.value.kind === "acquired") {
-            await store.release(checkFree.value.lease);
+            await release(store, checkFree.value.lease);
           }
 
           // 2) Loss detected during action
@@ -239,7 +244,7 @@ export function buildLockContractCases(harness: LockSuiteHarness): readonly Lock
           const afterThrow = await store.tryAcquire(key, 5000);
           assert.equal(afterThrow.ok && afterThrow.value.kind, "acquired");
           if (afterThrow.ok && afterThrow.value.kind === "acquired") {
-            await store.release(afterThrow.value.lease);
+            await release(store, afterThrow.value.lease);
           }
         });
       },
@@ -301,9 +306,9 @@ export function buildLockContractCases(harness: LockSuiteHarness): readonly Lock
           assert.equal(waited.ok && waited.value.kind, "acquired");
           if (waited.ok && waited.value.kind === "acquired") {
             assert.equal(waited.value.lease.key.stored, leaseA.key.stored);
-            await store.release(waited.value.lease);
+            await release(store, waited.value.lease);
           }
-          await store.release(leaseB);
+          await release(store, leaseB);
         });
       },
     },
@@ -376,10 +381,10 @@ export function buildLockContractCases(harness: LockSuiteHarness): readonly Lock
           const free = await store.tryAcquire(s.value.lease.key, 5000);
           assert.equal(free.ok && free.value.kind, "acquired");
           if (free.ok && free.value.kind === "acquired") {
-            await store.release(free.value.lease);
+            await release(store, free.value.lease);
           }
-          await store.release(ca.value.lease);
-          await store.release(cb.value.lease);
+          await release(store, ca.value.lease);
+          await release(store, cb.value.lease);
         });
       },
     },
@@ -415,7 +420,7 @@ export function buildLockContractCases(harness: LockSuiteHarness): readonly Lock
           });
           assert.equal(fullRes.ok && fullRes.value.kind, "not-acquired");
           assert.equal(ran, false);
-          await store.release(held.value.lease);
+          await release(store, held.value.lease);
 
           // 3) Loss detected during action
           let sawAbort = false;
@@ -453,7 +458,7 @@ export function buildLockContractCases(harness: LockSuiteHarness): readonly Lock
           const afterThrow = await store.tryAcquireFunnel(key, 1, 5000);
           assert.equal(afterThrow.ok && afterThrow.value.kind, "acquired");
           if (afterThrow.ok && afterThrow.value.kind === "acquired") {
-            await store.release(afterThrow.value.lease);
+            await release(store, afterThrow.value.lease);
           }
         });
       },

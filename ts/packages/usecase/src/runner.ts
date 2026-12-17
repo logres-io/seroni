@@ -545,13 +545,15 @@ export class UseCaseRunner {
     const spRes = await tx.execSimple(`SAVEPOINT ${sp}`);
     if (!spRes.ok) return err(this.#failure(uc.name, "BEGIN", spRes.error, ctx));
 
+    // As Go: a rollback that fails is logged; the caller's transaction then fails at its next statement.
     const rollback = async (): Promise<void> => {
-      const rb = await tx.execSimple(`ROLLBACK TO SAVEPOINT ${sp}`);
-      if (!rb.ok) {
-        this.#logger.warn("rollback to savepoint failed", { usecase: uc.name, error: rb.error.message }, ctx);
-        return;
+      for (const sql of [`ROLLBACK TO SAVEPOINT ${sp}`, `RELEASE SAVEPOINT ${sp}`]) {
+        const rb = await tx.execSimple(sql);
+        if (!rb.ok) {
+          this.#logger.warn("rollback to savepoint failed", { usecase: uc.name, error: rb.error.message }, ctx);
+          return;
+        }
       }
-      await tx.execSimple(`RELEASE SAVEPOINT ${sp}`);
     };
 
     const applied = await this.#applyPlanSteps(uc, ctx, cmd, plan, tx);

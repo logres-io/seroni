@@ -1,14 +1,11 @@
 import {
-  Setting,
   err,
   ok,
   startupError,
   type Boot,
-  type ConfigSnapshot,
   type Declarations,
   type Module,
   type Result,
-  type SettingHandle,
   type StartupError,
   type StartupProblem,
 } from "@seroni/core";
@@ -20,48 +17,15 @@ import {
   type FlagDeclaration,
   type FlagDefinition,
 } from "./flag.ts";
-import {
-  DEFAULT_POLL_INTERVAL_MS,
-  DEFAULT_STALE_THRESHOLD_MS,
-  Flags,
-} from "./flags.ts";
+import { Flags } from "./flags.ts";
 import { FLAGS_MIGRATIONS } from "./postgres.ts";
-import { DEFAULT_REDIS_PREFIX, MAX_REDIS_PREFIX_LENGTH } from "./redis.ts";
 import type { FlagsDriver } from "./source.ts";
 
 /** Cold-start error policy when initial snapshot refresh fails (`docs/contracts/flags.md` §5.1). */
 export const BOOT_ERROR_POLICIES = ["use_defaults_and_retry", "fail_boot"] as const;
 export type BootErrorPolicy = (typeof BOOT_ERROR_POLICIES)[number];
 
-/** Declared configuration settings for `@seroni/flags`. */
-export const flagsSettings = {
-  POLL_INTERVAL: Setting.duration(
-    "flags.poll-interval",
-    "Periodic fallback polling interval for feature flag snapshots.",
-  ).default(BigInt(DEFAULT_POLL_INTERVAL_MS) * 1_000_000n),
-
-  STALE_THRESHOLD: Setting.duration(
-    "flags.stale-threshold",
-    "Snapshot age after which the informational flags health check reports degraded.",
-  ).default(BigInt(DEFAULT_STALE_THRESHOLD_MS) * 1_000_000n),
-
-  BOOT_ERROR: Setting.enum(
-    "flags.boot-error",
-    BOOT_ERROR_POLICIES,
-    "Cold-start behavior when initial snapshot load fails: use_defaults_and_retry or fail_boot.",
-  ).default("use_defaults_and_retry"),
-
-  REDIS_PREFIX: Setting.string(
-    "flags.redis.prefix",
-    "Key and Pub/Sub channel prefix for the Redis feature-flag driver.",
-  ).default(DEFAULT_REDIS_PREFIX),
-} as const;
-
 export interface FlagsHandles {
-  readonly pollInterval: SettingHandle<bigint, "present">;
-  readonly staleThreshold: SettingHandle<bigint, "present">;
-  readonly bootError: SettingHandle<BootErrorPolicy, "present">;
-  readonly redisPrefix: SettingHandle<string, "present">;
   readonly definitions: readonly FlagDefinition[];
   readonly declarationProblems: readonly StartupProblem[];
 }
@@ -72,8 +36,8 @@ export interface FlagsModuleOptions {
 }
 
 /**
- * Creates the `@seroni/flags` framework module declaring `flags.*` settings, validating
- * application flag declarations, and appending the built-in `tracing-capture` flag
+ * Creates the `@seroni/flags` framework module: it claims the `flags` component, validates the
+ * application's flag declarations, and appends the built-in `tracing-capture` flag
  * (`docs/contracts/flags.md` §2).
  *
  * Applications declaring `tracing-capture` themselves or duplicate keys fail startup cleanly in
@@ -86,11 +50,7 @@ export function createFlagsModule(
   return {
     id: MODULE_ID,
     declare(d: Declarations): FlagsHandles {
-      const pollInterval = d.setting(flagsSettings.POLL_INTERVAL);
-      const staleThreshold = d.setting(flagsSettings.STALE_THRESHOLD);
-      const bootError = d.setting(flagsSettings.BOOT_ERROR);
-      const redisPrefix = d.setting(flagsSettings.REDIS_PREFIX);
-
+      d.claimComponent("flags"); // no key under it: the behaviour is set in code
       if (opts?.registerMigrations) {
         d.migrations(FLAGS_MIGRATIONS);
       }
@@ -127,10 +87,6 @@ export function createFlagsModule(
       }
 
       return {
-        pollInterval,
-        staleThreshold,
-        bootError,
-        redisPrefix,
         definitions: validDefs,
         declarationProblems: problems,
       };
@@ -138,69 +94,14 @@ export function createFlagsModule(
   };
 }
 
-export interface ResolvedFlagsConfig {
-  readonly pollIntervalMs: number;
-  readonly staleThresholdMs: number;
-  readonly bootError: BootErrorPolicy;
-  readonly redisPrefix: string;
-}
-
-/** Resolves and validates `flags.*` settings into a `ResolvedFlagsConfig`. */
-export function resolveFlagsConfig(
-  handles: FlagsHandles,
-  config: ConfigSnapshot,
-): Result<ResolvedFlagsConfig, StartupError> {
-  const problems: StartupProblem[] = [...handles.declarationProblems];
-
-  const pollNs = config.get(handles.pollInterval);
-  if (pollNs <= 0n) {
-    problems.push({
-      module: MODULE_ID,
-      key: "flags.poll-interval",
-      message: "must be greater than 0s",
-    });
-  }
-
-  const staleNs = config.get(handles.staleThreshold);
-  if (staleNs <= 0n) {
-    problems.push({
-      module: MODULE_ID,
-      key: "flags.stale-threshold",
-      message: "must be greater than 0s",
-    });
-  }
-
-  const redisPrefix = config.get(handles.redisPrefix);
-  let prefixLen = 0;
-  for (const _ of redisPrefix) prefixLen++;
-  if (redisPrefix.trim().length === 0 || prefixLen > MAX_REDIS_PREFIX_LENGTH) {
-    problems.push({
-      module: MODULE_ID,
-      key: "flags.redis.prefix",
-      message: `must not be blank and must be at most ${MAX_REDIS_PREFIX_LENGTH} characters`,
-    });
-  }
-
-  if (problems.length > 0) {
-    return err(startupError(problems));
-  }
-
-  return ok({
-    pollIntervalMs: Number(pollNs / 1_000_000n),
-    staleThresholdMs: Number(staleNs / 1_000_000n),
-    bootError: config.get(handles.bootError),
-    redisPrefix,
-  });
-}
-
 export interface BuildFlagsOptions {
   /** Backing flag driver (`memoryFlagsDriver`, `postgresFlagsDriver`, `redisFlagsDriver`, `platformFlagsDriver`). */
   readonly driver?: FlagsDriver;
-  /** Override `flags.poll-interval` (ms). */
+  /** Fallback polling interval (default 30 s). */
   readonly pollIntervalMs?: number;
-  /** Override `flags.stale-threshold` (ms). */
+  /** Snapshot age after which the informational health check reports down (default 5 min). */
   readonly staleThresholdMs?: number;
-  /** Override `flags.boot-error`. */
+  /** Cold start when the first load fails (default `use_defaults_and_retry`). */
   readonly bootError?: BootErrorPolicy;
   /** Whether to call `driver.manager.syncDefinitions` at boot (default `true` when manager present). */
   readonly syncDefinitions?: boolean;
@@ -224,13 +125,11 @@ export async function buildFlags(
   handles: FlagsHandles,
   opts: BuildFlagsOptions = {},
 ): Promise<Result<Flags, StartupError>> {
-  const cfgRes = resolveFlagsConfig(handles, boot.config);
-  if (!cfgRes.ok) return cfgRes;
-  const cfg = cfgRes.value;
-
+  const problems: StartupProblem[] = [...handles.declarationProblems];
   if (!opts.driver) {
     return err(
       startupError([
+        ...problems,
         {
           module: MODULE_ID,
           key: "flags.driver",
@@ -241,9 +140,8 @@ export async function buildFlags(
     );
   }
 
-  const pollIntervalMs = opts.pollIntervalMs ?? cfg.pollIntervalMs;
-  const staleThresholdMs = opts.staleThresholdMs ?? cfg.staleThresholdMs;
-  const bootError = opts.bootError ?? cfg.bootError;
+  if (problems.length > 0) return err(startupError(problems));
+  const bootError = opts.bootError ?? "use_defaults_and_retry";
 
   if (opts.syncDefinitions !== false && opts.driver.manager && handles.definitions.length > 0) {
     const syncRes = await opts.driver.manager.syncDefinitions(handles.definitions);
@@ -272,8 +170,8 @@ export async function buildFlags(
     clock: boot.clock,
     logger: boot.logger,
     metrics: boot.metrics,
-    pollIntervalMs,
-    staleThresholdMs,
+    ...(opts.pollIntervalMs !== undefined ? { pollIntervalMs: opts.pollIntervalMs } : {}),
+    ...(opts.staleThresholdMs !== undefined ? { staleThresholdMs: opts.staleThresholdMs } : {}),
   });
   if (!flagsRes.ok) return flagsRes;
   const flags = flagsRes.value;

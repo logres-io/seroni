@@ -77,7 +77,7 @@ export class ClientLifecycleTestPlatform {
   #runs: Runs;
   readonly #db: Db;
   readonly #clock: Clock;
-  readonly #clients = new Map<string, TestClientEntry>();
+  readonly #clients = new Map<ClientId, TestClientEntry>();
   readonly #byId = new Map<string, ClientId>();
   readonly #offboardings = new Map<string, TestOffboarding>();
   readonly #announce: string[] = [];
@@ -172,7 +172,7 @@ export class ClientLifecycleTestPlatform {
             entry.state = rest;
             this.#revision += 1;
             this.#reports.push({
-              client: ClientId.of(code),
+              client: code,
               offboardingId,
               proof,
               reportedAt: now,
@@ -351,10 +351,8 @@ export class ClientLifecycleTestPlatform {
   }
 
   #serviceContext(client: ClientId, correlationId?: string): Context {
-    const corr =
-      correlationId && CorrelationId.isValid(correlationId)
-        ? CorrelationId.of(correlationId)
-        : CorrelationId.of("cor_test");
+    const sent = CorrelationId.parse(correlationId ?? "");
+    const corr = sent.ok ? sent.value : CorrelationId.of("cor_test");
     return createContext({
       client,
       correlation: corr,

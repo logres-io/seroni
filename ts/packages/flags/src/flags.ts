@@ -173,8 +173,7 @@ export class Flags {
     if (!Number.isFinite(pollIntervalMs) || pollIntervalMs <= 0) {
       problems.push({
         module: MODULE_ID,
-        key: "flags.poll-interval",
-        message: "poll interval must be positive",
+        message: "flags: poll interval must be positive",
       });
     }
 
@@ -182,8 +181,7 @@ export class Flags {
     if (!Number.isFinite(staleThresholdMs) || staleThresholdMs <= 0) {
       problems.push({
         module: MODULE_ID,
-        key: "flags.stale-threshold",
-        message: "stale threshold must be positive",
+        message: "flags: stale threshold must be positive",
       });
     }
 
@@ -373,7 +371,8 @@ export class Flags {
       while (!signal.aborted) {
         const slept = await sleepAbortable(this.#pollIntervalMs, signal);
         if (!slept || signal.aborted) return;
-        await this.refresh(signal);
+        // refresh logs and counts a failure and keeps the previous snapshot; the next tick tries again
+        void (await this.refresh(signal));
       }
     };
 

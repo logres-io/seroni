@@ -16,10 +16,12 @@ export function platformFlags(
     return refusal("flowcatalyst.enabled", "must be true for feature flags to come from the platform; without it, use another flags driver");
   }
   const { platform } = built;
+  const application = ApplicationCode.parse(platform.application);
+  if (!application.ok) return refusal("flowcatalyst.application", application.error.message);
   return ok(
     platformFlagsDriver({
       client: platform.httpClient,
-      application: ApplicationCode.of(platform.application),
+      application: application.value,
       definitions,
       ...(platform.clock !== undefined ? { clock: platform.clock } : {}),
       async streamHeaders() {

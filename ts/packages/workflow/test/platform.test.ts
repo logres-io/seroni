@@ -443,6 +443,9 @@ describe("signed webhooks", () => {
     assert.equal(big.status, 413);
     const badJson = await client.send({ method: "POST", path: url.pathname, body: "{nope", headers: { "Content-Type": "application/json" } });
     assert.equal(badJson.status, 400);
+    // a byte order mark is not JSON, as Go's json.Valid has it
+    const bom = await client.send({ method: "POST", path: url.pathname, body: '\uFEFF{"approved":true,"by":"ext"}', headers: { "Content-Type": "application/json" } });
+    assert.equal(bom.status, 400);
     const good = await client.send({ method: "POST", path: url.pathname, json: { approved: true, by: "ext" } });
     assert.equal(good.status, 202);
     assert.equal(good.headers.get("Cache-Control"), "no-store");

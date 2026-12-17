@@ -1,5 +1,5 @@
 import { err, ok, serviceError, type Result, type ServiceError } from "@seroni/core";
-import { route, type Route } from "@seroni/http";
+import { bodyTooLarge, route, type Route } from "@seroni/http";
 import { openStream, writePart, writeStream } from "./capabilities.ts";
 import type { ObjectStoreError } from "./errors.ts";
 import type { SignedRequest } from "./signed-url.ts";
@@ -163,9 +163,7 @@ export function objectStoreRoutes(stores: ObjectStores): readonly Route[] {
         );
       }
       if (contentLength > maxBodyBytes) {
-        return err(
-          serviceError(413, "PAYLOAD_TOO_LARGE", "request body exceeds maximum size"),
-        );
+        return err(bodyTooLarge());
       }
       if (contentLength !== signed.size) {
         return err(
