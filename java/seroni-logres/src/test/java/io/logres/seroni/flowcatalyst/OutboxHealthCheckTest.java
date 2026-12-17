@@ -71,10 +71,10 @@ class OutboxHealthCheckTest {
 
   private Map<String, String> env(String... extra) {
     Map<String, String> env = new HashMap<>();
-    env.put("FLOWCATALYST_BASE_URL", platform.baseUrl());
-    env.put("FLOWCATALYST_APPLICATION", "orders");
-    env.put("FLOWCATALYST_CLIENT_ID", FakePlatform.CLIENT_ID);
-    env.put("FLOWCATALYST_CLIENT_SECRET", FakePlatform.CLIENT_SECRET);
+    env.put("LOGRES_BASE_URL", platform.baseUrl());
+    env.put("LOGRES_APPLICATION", "orders");
+    env.put("LOGRES_CLIENT_ID", FakePlatform.CLIENT_ID);
+    env.put("LOGRES_CLIENT_SECRET", FakePlatform.CLIENT_SECRET);
     for (int i = 0; i < extra.length; i += 2) {
       env.put(extra[i], extra[i + 1]);
     }
@@ -188,7 +188,7 @@ class OutboxHealthCheckTest {
 
   @Test
   void theLimitIsASetting() {
-    try (Running<FlowCatalyst.Service> app = start(true, true, env("FLOWCATALYST_OUTBOX_STALE_AFTER", "30s"))) {
+    try (Running<FlowCatalyst.Service> app = start(true, true, env("LOGRES_OUTBOX_STALE_AFTER", "30s"))) {
       insert("r1", 0, NOW.minusSeconds(31));
       assertThat(outbox(app)).isInstanceOf(HealthResult.Down.class);
     }
@@ -227,7 +227,7 @@ class OutboxHealthCheckTest {
 
   @Test
   void aDisabledModuleAddsNoCheck() {
-    try (Running<FlowCatalyst.Service> app = start(true, true, Map.of("FLOWCATALYST_ENABLED", "false"))) {
+    try (Running<FlowCatalyst.Service> app = start(true, true, Map.of("LOGRES_ENABLED", "false"))) {
       assertThat(app.health().check().results()).doesNotContainKey("outbox");
     }
   }
@@ -244,10 +244,10 @@ class OutboxHealthCheckTest {
 
   @Test
   void aNonPositiveLimitFailsStartUp() {
-    Throwable t = catchThrowable(() -> start(true, true, env("FLOWCATALYST_OUTBOX_STALE_AFTER", "0s")).close());
+    Throwable t = catchThrowable(() -> start(true, true, env("LOGRES_OUTBOX_STALE_AFTER", "0s")).close());
     assertThat(t).isInstanceOf(StartupException.class);
     assertThat(((StartupException) t).problems())
         .extracting(Problem::key)
-        .containsExactly("flowcatalyst.outbox.stale-after");
+        .containsExactly("logres.outbox.stale-after");
   }
 }

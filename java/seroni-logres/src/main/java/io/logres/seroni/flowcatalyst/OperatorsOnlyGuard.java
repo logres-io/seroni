@@ -181,7 +181,7 @@ final class OperatorsOnlyGuard {
         return null;
       }
     }
-    return "flowcatalyst: withoutAdminRole() is set and no declared role grants '"
+    return "logres: withoutAdminRole() is set and no declared role grants '"
         + view
         + "', so nobody can open the admin area unless the application's permission mapping gives that permission"
         + " to a role declared elsewhere (for example a platform role)";

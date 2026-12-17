@@ -78,12 +78,12 @@ class TicketsPlatformTest {
     env.put("AUTH_ISSUER", provider.issuer().toString());
     env.put("AUTH_CLIENT_ID", "tickets-web");
     env.put("AUTH_PUBLIC_BASE_URL", "http://127.0.0.1:4411");
-    env.put("FLOWCATALYST_ENABLED", "true");
-    env.put("FLOWCATALYST_BASE_URL", platform.baseUrl());
-    env.put("FLOWCATALYST_CLIENT_ID", FakePlatform.CLIENT_ID);
-    env.put("FLOWCATALYST_CLIENT_SECRET", FakePlatform.CLIENT_SECRET);
-    env.put("FLOWCATALYST_SUBSCRIPTION_TARGET_BASE_URL", "http://tickets.test");
-    env.put("FLOWCATALYST_RECEIVERS_SIGNING_SECRET", Deliveries.SECRET);
+    env.put("LOGRES_ENABLED", "true");
+    env.put("LOGRES_BASE_URL", platform.baseUrl());
+    env.put("LOGRES_CLIENT_ID", FakePlatform.CLIENT_ID);
+    env.put("LOGRES_CLIENT_SECRET", FakePlatform.CLIENT_SECRET);
+    env.put("LOGRES_SUBSCRIPTION_TARGET_BASE_URL", "http://tickets.test");
+    env.put("LOGRES_RECEIVERS_SIGNING_SECRET", Deliveries.SECRET);
     env.put("TICKETS_NOTIFIER_BASE_URL", notifier.baseUrl());
     env.put("TICKETS_NOTIFY_ACME__NOTIFY_KEY", ACME_KEY); // globex has none
     running =

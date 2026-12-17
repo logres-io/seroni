@@ -52,7 +52,7 @@ final class ServiceTokens {
     JsonNode type = claims.get("type");
     if (type == null || !type.isString() || !SERVICE.equals(type.asString())) {
       throw refused(
-          "its type claim is not SERVICE: the configured credentials (flowcatalyst.client-id) must"
+          "its type claim is not SERVICE: the configured credentials (logres.client-id) must"
               + " be the application's service account, not a user's");
     }
     return new PrincipalId(sub.asString());

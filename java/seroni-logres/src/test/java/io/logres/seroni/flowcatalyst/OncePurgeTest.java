@@ -70,7 +70,7 @@ class OncePurgeTest {
   /** Starts the app with a purge interval so long that only the first run happens. */
   private void start(String... env) {
     String[] all = new String[env.length + 2];
-    all[0] = "FLOWCATALYST_RECEIVERS_ONCE_PURGE_INTERVAL";
+    all[0] = "LOGRES_RECEIVERS_ONCE_PURGE_INTERVAL";
     all[1] = "1h";
     System.arraycopy(env, 0, all, 2, env.length);
     app = Receiving.start(dir, Receiving.env(platform, all), () -> NOW, MonotonicClock.system(), true, true, null);
@@ -123,7 +123,7 @@ class OncePurgeTest {
     app.close();
     row("a", NOW.minus(Duration.ofHours(3)));
     row("b", NOW.minus(Duration.ofMinutes(30)));
-    start("FLOWCATALYST_RECEIVERS_ONCE_RETENTION", "1h");
+    start("LOGRES_RECEIVERS_ONCE_RETENTION", "1h");
     awaitJobs("b");
   }
 
@@ -176,7 +176,7 @@ class OncePurgeTest {
 
   @Test
   void theBackgroundTaskRunsRepeatedlyAndStopsAtShutdown() throws Exception {
-    start("FLOWCATALYST_RECEIVERS_ONCE_PURGE_INTERVAL", "50ms");
+    start("LOGRES_RECEIVERS_ONCE_PURGE_INTERVAL", "50ms");
     // Rows added while the app runs are purged by a later run.
     row("late", NOW.minus(Duration.ofDays(90)));
     awaitJobs("");
@@ -191,17 +191,17 @@ class OncePurgeTest {
   void nonPositiveRetentionOrIntervalFailsStartUp() {
     for (String[] bad :
         new String[][] {
-          {"FLOWCATALYST_RECEIVERS_ONCE_RETENTION", "0s"},
-          {"FLOWCATALYST_RECEIVERS_ONCE_PURGE_INTERVAL", "0s"}
+          {"LOGRES_RECEIVERS_ONCE_RETENTION", "0s"},
+          {"LOGRES_RECEIVERS_ONCE_PURGE_INTERVAL", "0s"}
         }) {
       Throwable t = catchThrowable(() -> start(bad));
       assertThat(t).isInstanceOf(StartupException.class);
       assertThat(((StartupException) t).problems())
           .extracting(Problem::key)
           .containsExactly(
-              bad[0].equals("FLOWCATALYST_RECEIVERS_ONCE_RETENTION")
-                  ? "flowcatalyst.receivers.once-retention"
-                  : "flowcatalyst.receivers.once-purge-interval");
+              bad[0].equals("LOGRES_RECEIVERS_ONCE_RETENTION")
+                  ? "logres.receivers.once-retention"
+                  : "logres.receivers.once-purge-interval");
       app = null;
     }
   }

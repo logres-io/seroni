@@ -11,6 +11,14 @@ import org.jspecify.annotations.Nullable;
  */
 record Sources(Map<String, Leaf> leaves, Map<String, String> env) {
 
-  /** One flattened value from a file; a null value marks an empty mapping or an explicit null. */
-  record Leaf(@Nullable Object value, String source) {}
+  /**
+   * One flattened value from a file; a null value marks an empty mapping or an explicit null.
+   * {@code legacyKey} is the legacy spelling the value was given under, when it was (the leaf is
+   * then stored under the canonical key).
+   */
+  record Leaf(@Nullable Object value, String source, @Nullable String legacyKey) {
+    Leaf(@Nullable Object value, String source) {
+      this(value, source, null);
+    }
+  }
 }

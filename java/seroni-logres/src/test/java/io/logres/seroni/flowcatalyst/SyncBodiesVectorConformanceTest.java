@@ -298,12 +298,12 @@ class SyncBodiesVectorConformanceTest {
     List<FakePlatform.Recorded> sent;
     try (FakePlatform platform = FakePlatform.start()) {
       Map<String, String> env = Receiving.env(platform);
-      env.put("FLOWCATALYST_APPLICATION", code);
+      env.put("LOGRES_APPLICATION", code);
       if (base != null) {
-        env.put("FLOWCATALYST_SUBSCRIPTION_TARGET_BASE_URL", base);
+        env.put("LOGRES_SUBSCRIPTION_TARGET_BASE_URL", base);
       }
       if (receiversPath != null) {
-        env.put("FLOWCATALYST_RECEIVERS_PATH", receiversPath);
+        env.put("LOGRES_RECEIVERS_PATH", receiversPath);
       }
       App fw =
           App.create(

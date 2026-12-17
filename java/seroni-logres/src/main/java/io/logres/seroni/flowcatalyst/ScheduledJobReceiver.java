@@ -78,7 +78,7 @@ final class ScheduledJobReceiver implements Handler {
     Optional<Receivers.JobRegistration> handler = receivers.jobHandler(firing.jobCode());
     if (handler.isEmpty()) {
       LOG.warn(
-          "flowcatalyst: no handler for scheduled job {} (instance {})",
+          "logres: no handler for scheduled job {} (instance {})",
           firing.jobCode(),
           firing.instanceId());
       return HttpErrors.notFound("no handler for scheduled job " + firing.jobCode());
@@ -89,7 +89,7 @@ final class ScheduledJobReceiver implements Handler {
       principal = servicePrincipal.get();
     } catch (RuntimeException e) {
       LOG.error(
-          "flowcatalyst: scheduled job {} instance {} was not run: {} ({}); answered 503, the"
+          "logres: scheduled job {} instance {} was not run: {} ({}); answered 503, the"
               + " platform redelivers",
           firing.jobCode(),
           firing.instanceId(),

@@ -87,11 +87,11 @@ final class OncePurge {
       try {
         long deleted = runOnce();
         if (deleted > 0) {
-          LOG.info("flowcatalyst: purged {} fw_dispatch_once rows older than {}", deleted, retention);
+          LOG.info("logres: purged {} fw_dispatch_once rows older than {}", deleted, retention);
         }
       } catch (RuntimeException | SQLException e) {
         // Never stops the task: the next run tries again.
-        LOG.warn("flowcatalyst: purging {} failed ({}); will retry", TABLE, e.toString());
+        LOG.warn("logres: purging {} failed ({}); will retry", TABLE, e.toString());
       }
       try {
         Thread.sleep(interval);

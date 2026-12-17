@@ -27,10 +27,10 @@ final class Contributor {
   /** Environment pointing the module at a fake platform, as application {@code orders}. */
   static Map<String, String> env(FakePlatform platform) {
     Map<String, String> env = new HashMap<>();
-    env.put("FLOWCATALYST_BASE_URL", platform.baseUrl());
-    env.put("FLOWCATALYST_APPLICATION", "orders");
-    env.put("FLOWCATALYST_CLIENT_ID", FakePlatform.CLIENT_ID);
-    env.put("FLOWCATALYST_CLIENT_SECRET", FakePlatform.CLIENT_SECRET);
+    env.put("LOGRES_BASE_URL", platform.baseUrl());
+    env.put("LOGRES_APPLICATION", "orders");
+    env.put("LOGRES_CLIENT_ID", FakePlatform.CLIENT_ID);
+    env.put("LOGRES_CLIENT_SECRET", FakePlatform.CLIENT_SECRET);
     return env;
   }
 }

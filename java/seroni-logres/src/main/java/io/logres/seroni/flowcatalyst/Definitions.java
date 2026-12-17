@@ -16,7 +16,7 @@ import io.logres.seroni.usecase.EventType;
  * }</pre>
  *
  * <p>Nothing is checked here: settings are not readable during declaration, and a code must be
- * compared with {@code flowcatalyst.application}. All definitions are validated together when the
+ * compared with {@code logres.application}. All definitions are validated together when the
  * application starts (see {@link DefinitionCatalog}), and every problem names the module that
  * contributed it.
  */

@@ -305,7 +305,7 @@ class PlatformAdminTest {
   @Test
   void withoutAPlatformConnectionTheAnswerIs503() {
     app.close();
-    app = starting(Map.of("FLOWCATALYST_ENABLED", "false"));
+    app = starting(Map.of("LOGRES_ENABLED", "false"));
     client = TestClient.of(app.services(), permsResolver());
 
     TestResponse r = get("/api/admin/roles", ROLES);

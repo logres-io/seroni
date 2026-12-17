@@ -54,8 +54,9 @@ To use a PostgreSQL of your own instead, pass `--no-app-db` and set `database.in
 `seroni new` registered nothing with the platform. Before the first deploy an anchor administrator
 creates the application `sample-app`, its service account and its login client (a public client
 with `{public base URL}/auth/callback`), and the deployment sets the values they give as
-environment variables with `FLOWCATALYST_ENABLED=true`, `FLOWCATALYST_BASE_URL` and
-`FLOWCATALYST_SUBSCRIPTION_TARGET_BASE_URL`. Every deploy runs `sync`. What to ask for:
+environment variables with `LOGRES_ENABLED=true`, `LOGRES_BASE_URL` and
+`LOGRES_SUBSCRIPTION_TARGET_BASE_URL` (the older `FLOWCATALYST_*` names are still read, with a
+warning at start-up). Every deploy runs `sync`. What to ask for:
 [what the platform needs before the first sync](https://docs.logres.io/framework/logres/module/#what-the-platform-needs-before-the-first-sync).
 
 More on the docs site: [configuration](https://docs.logres.io/framework/core/config/),

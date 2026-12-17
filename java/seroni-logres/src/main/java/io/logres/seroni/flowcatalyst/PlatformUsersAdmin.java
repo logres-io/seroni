@@ -69,7 +69,7 @@ final class PlatformUsersAdmin {
       throw new IllegalStateException(
           "PlatformUsersAdmin is for application '"
               + application.value()
-              + "' but flowcatalyst.application is '"
+              + "' but logres.application is '"
               + client.application().value()
               + "'");
     }

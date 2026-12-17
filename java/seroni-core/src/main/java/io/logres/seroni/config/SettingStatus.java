@@ -23,6 +23,9 @@ import org.jspecify.annotations.Nullable;
  * @param value the value as text, or null when {@code withheld} or {@code state} is UNSET
  * @param withheld whether there is a value that is deliberately not shown
  * @param description the setting's description, possibly empty
+ * @param legacyKeys the other spellings the setting is also read under (shown as "also read as")
+ * @param fromLegacyKey whether the value came from a legacy spelling; {@code source} then ends with
+ *     {@code (legacy key ...)}
  */
 public record SettingStatus(
     String module,
@@ -34,7 +37,9 @@ public record SettingStatus(
     String source,
     @Nullable String value,
     boolean withheld,
-    String description) {
+    String description,
+    List<String> legacyKeys,
+    boolean fromLegacyKey) {
 
   /** Where the effective value comes from. */
   public enum State {
@@ -56,9 +61,15 @@ public record SettingStatus(
    * @param setting the setting
    * @param parsed the effective typed value, or null when there is none
    * @param source where it came from
+   * @param fromLegacyKey whether the value was given under a legacy key
    * @return the status; a secret or credential-named value is withheld
    */
-  static SettingStatus of(String module, Setting<?> setting, @Nullable Object parsed, String source) {
+  static SettingStatus of(
+      String module,
+      Setting<?> setting,
+      @Nullable Object parsed,
+      String source,
+      boolean fromLegacyKey) {
     State state;
     if (parsed == null) {
       state = State.UNSET;
@@ -82,7 +93,9 @@ public record SettingStatus(
         source,
         shown,
         parsed != null && hide,
-        setting.description());
+        setting.description(),
+        setting.legacyKeys(),
+        fromLegacyKey);
   }
 
   private static String render(Object value) {

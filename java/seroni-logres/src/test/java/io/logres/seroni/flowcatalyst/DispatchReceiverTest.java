@@ -202,7 +202,7 @@ class DispatchReceiverTest {
               }
               return DispatchResult.ack();
             },
-            "FLOWCATALYST_RECEIVERS_DISPATCH_TIMEOUT",
+            "LOGRES_RECEIVERS_DISPATCH_TIMEOUT",
             "200ms");
     long started = System.nanoTime();
     TestResponse r = deliver(client);
@@ -324,19 +324,19 @@ class DispatchReceiverTest {
     TestClient client =
         start(
             (ctx, d) -> DispatchResult.ack(),
-            "FLOWCATALYST_RECEIVERS_REQUIRE_SIGNATURE",
+            "LOGRES_RECEIVERS_REQUIRE_SIGNATURE",
             "false",
-            "FLOWCATALYST_RECEIVERS_SIGNING_SECRET",
+            "LOGRES_RECEIVERS_SIGNING_SECRET",
             null);
     assertThat(unsigned(client, TYPE).body(ENVELOPE).send().status()).isEqualTo(200);
     assertThat(logs.text())
-        .contains("flowcatalyst.receivers.require-signature is false: unsigned deliveries to /fc are accepted");
+        .contains("logres.receivers.require-signature is false: unsigned deliveries to /fc are accepted");
   }
 
   @Test
   void aSignedDeliveryIsStillVerifiedWhenSignaturesAreNotRequired() {
     TestClient client =
-        start((ctx, d) -> DispatchResult.ack(), "FLOWCATALYST_RECEIVERS_REQUIRE_SIGNATURE", "false");
+        start((ctx, d) -> DispatchResult.ack(), "LOGRES_RECEIVERS_REQUIRE_SIGNATURE", "false");
     TestResponse r =
         unsigned(client, TYPE)
             .header("X-FlowCatalyst-Signature", sign("wrong", TS, ENVELOPE))
@@ -350,7 +350,7 @@ class DispatchReceiverTest {
   @Test
   void theBearerGateIsEnforcedWhenConfigured() {
     TestClient client =
-        start((ctx, d) -> DispatchResult.ack(), "FLOWCATALYST_RECEIVERS_BEARER_TOKEN", "bearer-test-only");
+        start((ctx, d) -> DispatchResult.ack(), "LOGRES_RECEIVERS_BEARER_TOKEN", "bearer-test-only");
     TestResponse missing = deliver(client);
     assertThat(missing.status()).isEqualTo(401);
     assertThat(missing.tree().get("details").get("reason").asString()).isEqualTo("MISSING_BEARER");
@@ -762,9 +762,9 @@ class DispatchReceiverTest {
     StartupException e =
         failure(
             r -> r.onDispatch(TYPE, (ctx, d) -> DispatchResult.ack()),
-            "FLOWCATALYST_RECEIVERS_SIGNING_SECRET",
+            "LOGRES_RECEIVERS_SIGNING_SECRET",
             null);
-    assertThat(e.problems()).extracting(Problem::key).containsExactly("flowcatalyst.receivers.dispatch.signing-secret");
+    assertThat(e.problems()).extracting(Problem::key).containsExactly("logres.receivers.dispatch.signing-secret");
   }
 
   @Test
@@ -772,14 +772,14 @@ class DispatchReceiverTest {
     StartupException e =
         failure(
             r -> r.onDispatch(TYPE, (ctx, d) -> DispatchResult.ack()),
-            "FLOWCATALYST_RECEIVERS_SIGNING_SECRET",
+            "LOGRES_RECEIVERS_SIGNING_SECRET",
             "   ");
-    assertThat(e.problems()).extracting(Problem::key).containsExactly("flowcatalyst.receivers.dispatch.signing-secret");
+    assertThat(e.problems()).extracting(Problem::key).containsExactly("logres.receivers.dispatch.signing-secret");
   }
 
   @Test
   void withoutHandlersNoSecretIsNeededAndTheRouteAnswersNotFound() {
-    TestClient client = start(r -> {}, "FLOWCATALYST_RECEIVERS_SIGNING_SECRET", null);
+    TestClient client = start(r -> {}, "LOGRES_RECEIVERS_SIGNING_SECRET", null);
     TestResponse r = deliver(client);
     assertThat(r.status()).isEqualTo(404);
     assertThat(r.tree().get("error").asString()).isEqualTo("NOT_FOUND");
@@ -811,19 +811,19 @@ class DispatchReceiverTest {
     StartupException e =
         failure(
             r -> {},
-            "FLOWCATALYST_RECEIVERS_PATH",
+            "LOGRES_RECEIVERS_PATH",
             "/fc/",
-            "FLOWCATALYST_RECEIVERS_DISPATCH_TIMEOUT",
+            "LOGRES_RECEIVERS_DISPATCH_TIMEOUT",
             "0s");
     assertThat(e.problems())
         .extracting(Problem::key)
-        .containsExactlyInAnyOrder("flowcatalyst.receivers.path", "flowcatalyst.receivers.dispatch-timeout");
+        .containsExactlyInAnyOrder("logres.receivers.path", "logres.receivers.dispatch-timeout");
   }
 
   @Test
   void thePrefixIsASetting() {
     TestClient client =
-        start((ctx, d) -> DispatchResult.ack(), "FLOWCATALYST_RECEIVERS_PATH", "/hooks/flowcatalyst");
+        start((ctx, d) -> DispatchResult.ack(), "LOGRES_RECEIVERS_PATH", "/hooks/flowcatalyst");
     TestResponse r =
         client
             .post("/hooks/flowcatalyst/dispatch")
@@ -909,7 +909,7 @@ class DispatchReceiverTest {
     app =
         Receiving.start(
             dir,
-            Map.of("FLOWCATALYST_ENABLED", "false"),
+            Map.of("LOGRES_ENABLED", "false"),
             () -> NOW,
             r ->
                 r.onDispatch(

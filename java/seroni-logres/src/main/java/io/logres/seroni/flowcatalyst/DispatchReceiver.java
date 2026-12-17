@@ -160,7 +160,7 @@ final class DispatchReceiver implements Handler {
       // The signature covers the envelope's clientCode but not the client header: when they
       // disagree the header is not what the platform sent, so the job is refused for good.
       LOG.warn(
-          "flowcatalyst: refused dispatch job {} ({}): the {} header names client {}, the signed envelope another (correlation {})",
+          "logres: refused dispatch job {} ({}): the {} header names client {}, the signed envelope another (correlation {})",
           jobId,
           type,
           CLIENT_HEADER,
@@ -172,7 +172,7 @@ final class DispatchReceiver implements Handler {
 
     Optional<Receivers.DispatchMatch> handler = receivers.dispatchMatch(endpoint, type);
     if (handler.isEmpty()) {
-      LOG.warn("flowcatalyst: no dispatch handler for {} on {} (job {}); rejected", type, activeRoute, jobId);
+      LOG.warn("logres: no dispatch handler for {} on {} (job {}); rejected", type, activeRoute, jobId);
       return reject(new DispatchResult.Reject("no handler for " + type));
     }
     // Never run a handler without the application's service principal (owner ruling 2026-10-12).
@@ -181,7 +181,7 @@ final class DispatchReceiver implements Handler {
       principal = servicePrincipal.get();
     } catch (RuntimeException e) {
       LOG.error(
-          "flowcatalyst: dispatch job {} ({}) was not run: {} ({}); answered 503, the platform retries",
+          "logres: dispatch job {} ({}) was not run: {} ({}); answered 503, the platform retries",
           jobId,
           type,
           NO_PRINCIPAL,
@@ -211,7 +211,7 @@ final class DispatchReceiver implements Handler {
         }
         ErrorLog.add(LOG.atError(), e)
             .log(
-                "flowcatalyst: dispatch job {} ({}) was not run: the client's state could not be read; answered 503,"
+                "logres: dispatch job {} ({}) was not run: the client's state could not be read; answered 503,"
                     + " the platform retries",
                 jobId,
                 type);
@@ -266,7 +266,7 @@ final class DispatchReceiver implements Handler {
       span.failWith("the handler did not finish in time", null);
       span.end();
       LOG.error(
-          "flowcatalyst: dispatch handler for {} did not finish within {} (job {}, correlation {});"
+          "logres: dispatch handler for {} did not finish within {} (job {}, correlation {});"
               + " interrupted it and answered 503, the platform retries",
           delivery.eventType(),
           timeout,
@@ -277,7 +277,7 @@ final class DispatchReceiver implements Handler {
       Throwable cause = e.getCause();
       ErrorLog.add(LOG.atError(), cause == null ? e : cause)
           .log(
-              "flowcatalyst: dispatch handler for {} failed (job {}, correlation {}); answered 503,"
+              "logres: dispatch handler for {} failed (job {}, correlation {}); answered 503,"
                   + " the platform retries",
               delivery.eventType(),
               jobId,
@@ -290,7 +290,7 @@ final class DispatchReceiver implements Handler {
     }
     if (result == null) {
       LOG.error(
-          "flowcatalyst: dispatch handler for {} returned null (job {}, correlation {}); answered 503",
+          "logres: dispatch handler for {} returned null (job {}, correlation {}); answered 503",
           delivery.eventType(),
           jobId,
           ctx.correlationId());

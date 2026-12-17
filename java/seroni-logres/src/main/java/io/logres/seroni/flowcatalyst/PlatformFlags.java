@@ -61,7 +61,7 @@ public final class PlatformFlags {
   public static Flags.BootDriverFactory driver(PlatformClient client) {
     return (boot, definitions) -> {
       if (!client.isEnabled()) {
-        throw new IllegalStateException("the flowcatalyst module is disabled (flowcatalyst.enabled)");
+        throw new IllegalStateException("the logres module is disabled (logres.enabled)");
       }
       PlatformFlagsDriver drv = new PlatformFlagsDriver(client, definitions, boot.clock());
       return new Flags.Driver(drv, drv, "platform");

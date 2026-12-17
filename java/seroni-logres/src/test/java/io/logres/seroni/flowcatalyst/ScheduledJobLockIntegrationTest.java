@@ -229,7 +229,7 @@ class ScheduledJobLockIntegrationTest {
               }
               return JobResult.success();
             },
-            "FLOWCATALYST_RECEIVERS_JOB_LOCK_LEASE",
+            "LOGRES_RECEIVERS_JOB_LOCK_LEASE",
             "3s");
     fire(client, "i1");
     assertThat(inside.await(10, TimeUnit.SECONDS)).isTrue();

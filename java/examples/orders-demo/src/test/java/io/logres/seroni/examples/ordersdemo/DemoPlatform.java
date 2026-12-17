@@ -128,11 +128,11 @@ final class DemoPlatform {
    */
   static Map<String, String> env(FakePlatform platform) {
     return Map.of(
-        "FLOWCATALYST_ENABLED", "true",
-        "FLOWCATALYST_BASE_URL", platform.baseUrl(),
-        "FLOWCATALYST_APPLICATION", "orders-demo",
-        "FLOWCATALYST_CLIENT_ID", FakePlatform.CLIENT_ID,
-        "FLOWCATALYST_CLIENT_SECRET", FakePlatform.CLIENT_SECRET);
+        "LOGRES_ENABLED", "true",
+        "LOGRES_BASE_URL", platform.baseUrl(),
+        "LOGRES_APPLICATION", "orders-demo",
+        "LOGRES_CLIENT_ID", FakePlatform.CLIENT_ID,
+        "LOGRES_CLIENT_SECRET", FakePlatform.CLIENT_SECRET);
   }
 
   private static String eventType(String id, String code, String name, String application, String status, boolean versions) {

@@ -42,6 +42,17 @@ public final class Declarer {
     app.claimComponent(moduleId, Objects.requireNonNull(component, "component"));
   }
 
+  /**
+   * Claims a legacy component (config-and-code contract, section 8a, item 9): the first segment of
+   * the legacy keys that some of this module's settings are also read under (for example {@code
+   * flowcatalyst} for the legacy keys {@code flowcatalyst.base-url}). Under it the legacy keys are
+   * the declared set: any other key in a file fails start-up as unknown. A legacy component is
+   * claimed at most once and may not be a claimed component.
+   */
+  public void claimLegacyComponent(String component) {
+    app.claimLegacyComponent(moduleId, Objects.requireNonNull(component, "component"));
+  }
+
   /** Contributes a declaration-phase item (such as a {@code MigrationSet} or OpenAPI operation). */
   public <T> void contribute(Class<T> type, T item) {
     app.contribute(

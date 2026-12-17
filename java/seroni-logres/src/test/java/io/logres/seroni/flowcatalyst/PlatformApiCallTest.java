@@ -45,10 +45,10 @@ class PlatformApiCallTest {
                 .configDirectory(dir)
                 .environment(
                     Map.of(
-                        "FLOWCATALYST_BASE_URL", platform.baseUrl(),
-                        "FLOWCATALYST_APPLICATION", "orders",
-                        "FLOWCATALYST_CLIENT_ID", FakePlatform.CLIENT_ID,
-                        "FLOWCATALYST_CLIENT_SECRET", FakePlatform.CLIENT_SECRET))
+                        "LOGRES_BASE_URL", platform.baseUrl(),
+                        "LOGRES_APPLICATION", "orders",
+                        "LOGRES_CLIENT_ID", FakePlatform.CLIENT_ID,
+                        "LOGRES_CLIENT_SECRET", FakePlatform.CLIENT_SECRET))
                 .build());
     FlowCatalyst.declare(fw);
     ServiceClients.declare(fw);
@@ -80,10 +80,10 @@ class PlatformApiCallTest {
                 .configDirectory(dir)
                 .environment(
                     Map.of(
-                        "FLOWCATALYST_BASE_URL", platform.baseUrl(),
-                        "FLOWCATALYST_APPLICATION", "orders",
-                        "FLOWCATALYST_CLIENT_ID", FakePlatform.CLIENT_ID,
-                        "FLOWCATALYST_CLIENT_SECRET", FakePlatform.CLIENT_SECRET))
+                        "LOGRES_BASE_URL", platform.baseUrl(),
+                        "LOGRES_APPLICATION", "orders",
+                        "LOGRES_CLIENT_ID", FakePlatform.CLIENT_ID,
+                        "LOGRES_CLIENT_SECRET", FakePlatform.CLIENT_SECRET))
                 .build());
     FlowCatalyst.declare(fw);
     return fw.start(b -> FlowCatalyst.builder(b).build().client());
@@ -148,7 +148,7 @@ class PlatformApiCallTest {
             "orders",
             AppOptions.builder()
                 .configDirectory(dir)
-                .environment(Map.of("FLOWCATALYST_ENABLED", "false"))
+                .environment(Map.of("LOGRES_ENABLED", "false"))
                 .build());
     FlowCatalyst.declare(fw);
     try (Running<PlatformClient> app = fw.start(b -> FlowCatalyst.builder(b).build().client())) {

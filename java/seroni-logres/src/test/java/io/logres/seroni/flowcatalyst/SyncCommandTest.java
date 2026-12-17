@@ -105,7 +105,7 @@ class SyncCommandTest {
 
   @Test
   void disabledExitsWithTwo() {
-    Outcome o = run(Map.of("FLOWCATALYST_ENABLED", "false"));
+    Outcome o = run(Map.of("LOGRES_ENABLED", "false"));
 
     assertThat(o.code()).isEqualTo(2);
     assertThat(o.output()).contains("disabled");

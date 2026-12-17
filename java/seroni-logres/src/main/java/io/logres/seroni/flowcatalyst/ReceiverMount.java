@@ -59,7 +59,7 @@ final class ReceiverMount {
       @Nullable Locks locks) {
     if (!config.get(FlowCatalyst.RECEIVERS_ENABLED)) {
       LOG.info(
-          "flowcatalyst: {} is false, so the receiver routes are not mounted",
+          "logres: {} is false, so the receiver routes are not mounted",
           FlowCatalyst.RECEIVERS_ENABLED.key());
       return null;
     }
@@ -122,13 +122,13 @@ final class ReceiverMount {
       throw new StartupException(problems);
     }
     if (routes == null) {
-      LOG.debug("flowcatalyst: no HTTP module, so no receivers are mounted");
+      LOG.debug("logres: no HTTP module, so no receivers are mounted");
       return null;
     }
     boolean requireSignature = config.get(FlowCatalyst.RECEIVERS_REQUIRE_SIGNATURE);
     if (!requireSignature) {
       LOG.warn(
-          "flowcatalyst: {} is false: unsigned deliveries to {} are accepted. Anyone who can reach"
+          "logres: {} is false: unsigned deliveries to {} are accepted. Anyone who can reach"
               + " these routes can run your handlers.",
           FlowCatalyst.RECEIVERS_REQUIRE_SIGNATURE.key(),
           prefix);
@@ -207,11 +207,11 @@ final class ReceiverMount {
     }
     try {
       if (!db.tableExists(OncePurge.TABLE)) {
-        LOG.info("flowcatalyst: no {} table in '{}', so no purge task", OncePurge.TABLE, db.name());
+        LOG.info("logres: no {} table in '{}', so no purge task", OncePurge.TABLE, db.name());
         return null;
       }
     } catch (SQLException e) {
-      LOG.warn("flowcatalyst: could not look for table {}: {}; no purge task", OncePurge.TABLE, e.getMessage());
+      LOG.warn("logres: could not look for table {}: {}; no purge task", OncePurge.TABLE, e.getMessage());
       return null;
     }
     OncePurge purge =
@@ -241,7 +241,7 @@ final class ReceiverMount {
     boolean any = receivers.hasDispatchHandlers() || jobs;
     if (!client.isEnabled()) {
       if (any) {
-        LOG.warn("flowcatalyst: receivers are registered but the module is disabled; nothing is mounted");
+        LOG.warn("logres: receivers are registered but the module is disabled; nothing is mounted");
       }
       return;
     }
@@ -249,7 +249,7 @@ final class ReceiverMount {
     if (!config.get(FlowCatalyst.RECEIVERS_ENABLED)) {
       if (any) {
         LOG.warn(
-            "flowcatalyst: handlers are registered (dispatch {}, scheduled jobs {}) but {} is false;"
+            "logres: handlers are registered (dispatch {}, scheduled jobs {}) but {} is false;"
                 + " nothing is mounted, so the platform cannot deliver to them",
             receivers.dispatchPatterns().stream().sorted().toList(),
             receivers.jobCodes().stream().sorted().toList(),
@@ -299,11 +299,11 @@ final class ReceiverMount {
     }
     if (receivers.hasDispatchHandlers()) {
       LOG.info(
-          "flowcatalyst: dispatch handlers for {}",
+          "logres: dispatch handlers for {}",
           receivers.dispatchPatterns().stream().sorted().toList());
     }
     if (jobs) {
-      LOG.info("flowcatalyst: scheduled-job handlers for {}", receivers.jobCodes().stream().sorted().toList());
+      LOG.info("logres: scheduled-job handlers for {}", receivers.jobCodes().stream().sorted().toList());
     }
     receivers.markReady();
     if (any) {
@@ -322,10 +322,10 @@ final class ReceiverMount {
         .start(
             () -> {
               try {
-                LOG.info("flowcatalyst: receiver handlers run as service principal {}", client.servicePrincipal());
+                LOG.info("logres: receiver handlers run as service principal {}", client.servicePrincipal());
               } catch (RuntimeException e) {
                 LOG.warn(
-                    "flowcatalyst: cannot run receiver handlers yet: {}; deliveries are answered 503"
+                    "logres: cannot run receiver handlers yet: {}; deliveries are answered 503"
                         + " until the platform token names the application's service principal",
                     e.getMessage());
               }

@@ -43,7 +43,7 @@ import tools.jackson.databind.JsonNode;
  * flowcatalyst.ServeClientLifecycle}.
  *
  * <p>Start-up refuses it for a registry that names its clients in code, with the platform disabled,
- * without {@code flowcatalyst.subscription-target-base-url}, and with the receivers disabled.
+ * without {@code logres.subscription-target-base-url}, and with the receivers disabled.
  */
 public final class ClientLifecycleReceiver {
 

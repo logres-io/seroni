@@ -247,7 +247,7 @@ class OrdersAdminTest {
     assertThat(r.status()).isEqualTo(200);
     JsonNode secret = null;
     for (JsonNode s : r.tree().get("settings")) {
-      if (s.get("key").asString().equals("flowcatalyst.client-secret")) {
+      if (s.get("key").asString().equals("logres.client-secret")) {
         secret = s;
       }
     }

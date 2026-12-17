@@ -139,8 +139,8 @@ class ClientLifecycleReceiverTest {
     Map<String, String> env =
         Receiving.env(
             platform,
-            "FLOWCATALYST_SUBSCRIPTION_TARGET_BASE_URL", "https://orders.example.com",
-            "FLOWCATALYST_RECEIVERS_SIGNING_SECRET", secret,
+            "LOGRES_SUBSCRIPTION_TARGET_BASE_URL", "https://orders.example.com",
+            "LOGRES_RECEIVERS_SIGNING_SECRET", secret,
             "APP_ENV", "test",
             "LONGRUN_REPAIR_INTERVAL", "0s",
             "CLIENT_LIFECYCLE_MIN_WAIT", "0s",

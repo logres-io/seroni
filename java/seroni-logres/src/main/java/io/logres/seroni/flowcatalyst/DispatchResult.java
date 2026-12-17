@@ -13,7 +13,7 @@ import java.time.Duration;
  *       ({@code 422} with {@code FlowCatalyst-Outcome: reject}).
  * </ul>
  *
- * <p>A handler that throws, or runs past {@code flowcatalyst.receivers.dispatch-timeout}, is a
+ * <p>A handler that throws, or runs past {@code logres.receivers.dispatch-timeout}, is a
  * transient error ({@code 503}): the platform retries it with its own backoff. A handler that
  * wants a terminal failure returns {@link #reject(String)}.
  */

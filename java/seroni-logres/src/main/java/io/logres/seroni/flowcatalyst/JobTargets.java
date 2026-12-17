@@ -20,10 +20,10 @@ final class JobTargets {
   /**
    * Captures the settings and the registry the target depends on.
    *
-   * @param base {@code flowcatalyst.subscription-target-base-url}, when set
-   * @param receiversEnabled {@code flowcatalyst.receivers.enabled}
+   * @param base {@code logres.subscription-target-base-url}, when set
+   * @param receiversEnabled {@code logres.receivers.enabled}
    * @param hasJobHandlers whether any scheduled-job handler is registered
-   * @param receiversPath {@code flowcatalyst.receivers.path}
+   * @param receiversPath {@code logres.receivers.path}
    */
   JobTargets(
       @Nullable URI base, boolean receiversEnabled, boolean hasJobHandlers, String receiversPath) {

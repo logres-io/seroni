@@ -302,7 +302,7 @@ class PlatformMeteringTest {
 
   @Test
   void thePlatformDriverNeedsTheModuleEnabled() {
-    Map<String, String> env = new HashMap<>(Map.of("APP_ENV", "test", "FLOWCATALYST_ENABLED", "false", "METERING_REFUSALS_INTERVAL", "0s"));
+    Map<String, String> env = new HashMap<>(Map.of("APP_ENV", "test", "LOGRES_ENABLED", "false", "METERING_REFUSALS_INTERVAL", "0s"));
     Throwable thrown =
         catchThrowable(
             () -> {

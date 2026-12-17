@@ -14,7 +14,7 @@ import java.util.Optional;
 
 /**
  * The {@code outbox} health check (flowcatalyst contract, section 3): down when the oldest row not
- * yet delivered has waited longer than {@code flowcatalyst.outbox.stale-after}.
+ * yet delivered has waited longer than {@code logres.outbox.stale-after}.
  *
  * <p>Delivery is the platform's outbox processor; this check is how an operator learns that the
  * processor is not running, or cannot keep up. It only reads: it never claims, updates or deletes
