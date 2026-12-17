@@ -8,9 +8,9 @@ order, the final newline): the Go emitter must write the same file for the same 
 |---|---|---|
 | `fixture.json` | `framework-http` `OpenApiConformanceTest` (`OpenApiFixture`) | the fixture API below |
 | `auth.json` | `framework-auth` `AuthOpenApiTest` | `getAuthSession` and `logout` with their fixed components (sessions contract section 4.5), the `session` and `bearer` schemes; info `flowcatalyst-auth` / `1` |
-| `orders-demo.json` | `examples/orders-demo` `OrdersOpenApiTest` | a sample application: the orders API and the auth operations, byte-equal to `examples/orders-demo/web/openapi.json` |
+| `orders-demo.json` | `java/examples/orders-demo` `OrdersOpenApiTest` | a sample application: the orders API and the auth operations, byte-equal to `java/examples/orders-demo/web/openapi.json` |
 
-Rewrite with `./mvnw -q verify -Dconformance.update=true` (the orders-demo file also needs
+Rewrite with `(cd java && ./mvnw -q verify -Dconformance.update=true)` (the orders-demo file also needs
 `-Dopenapi.update=true`, which rewrites its committed `web/openapi.json` first).
 
 ## The fixture API (`fixture.json`)

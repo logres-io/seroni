@@ -19,7 +19,7 @@ Definitions and the sync: <https://docs.logres.io/framework/logres/module/>.
 
 1. Find a receiver and its definitions in the application and copy their shape. The framework's
    repository has worked examples: Go `go/logres/examples/receivers-demo` and
-   `go/logres/examples/tickets-trial`, Java `examples/tickets-trial`.
+   `go/logres/examples/tickets-trial`, Java `java/examples/tickets-trial`.
 2. Choose the mechanism from the table below. Most mistakes here are a wrong choice.
 3. The event or the job is written by a use case: see the skill `flowcatalyst-use-case`.
 

@@ -17,7 +17,7 @@ const backend = process.env["TICKETS_BACKEND"] ?? "http://127.0.0.1:18081";
 export default defineConfig({
   plugins: [vue(), ui(options), flowcatalystUi(options)],
   base: "/",
-  build: { outDir: "../../../examples/tickets-trial/web/dist", emptyOutDir: true, assetsDir: "assets", sourcemap: false },
+  build: { outDir: "../../../java/examples/tickets-trial/web/dist", emptyOutDir: true, assetsDir: "assets", sourcemap: false },
   server: {
     port: 5176,
     strictPort: true,

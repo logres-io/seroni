@@ -17,7 +17,7 @@ const backend = process.env["ORDERS_BACKEND"] ?? "http://127.0.0.1:18080";
 export default defineConfig({
   plugins: [vue(), ui(options), flowcatalystUi(options)],
   base: "/",
-  build: { outDir: "../../../examples/orders-demo/web/dist", emptyOutDir: true, assetsDir: "assets", sourcemap: false },
+  build: { outDir: "../../../java/examples/orders-demo/web/dist", emptyOutDir: true, assetsDir: "assets", sourcemap: false },
   server: {
     port: 5175,
     strictPort: true,

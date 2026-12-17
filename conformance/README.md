@@ -11,8 +11,8 @@ that runs the Java code on every input of its files and compares the result with
 expected output; run with `-Dconformance.update=true` it writes the file instead:
 
 ```
-./mvnw -q verify -Dconformance.update=true        # rewrite every vector
-git diff conformance/                              # review, then commit
+(cd java && ./mvnw -q verify -Dconformance.update=true)   # rewrite every vector
+git diff conformance/                                     # review, then commit
 ```
 
 The Rust tests (`rust/conformance`) only compare. A Rust mismatch therefore means Rust is wrong,

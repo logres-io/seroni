@@ -429,7 +429,7 @@ fn the_outbox_migration_is_the_java_file() {
     let set = migration_set();
     for f in set.files() {
         let java = fs::read(seroni_conformance::root().join(format!(
-            "../seroni-data/src/main/resources/db/migration/outbox/{}",
+            "../java/seroni-data/src/main/resources/db/migration/outbox/{}",
             f.name()
         )))
         .unwrap();

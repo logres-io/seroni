@@ -27,7 +27,7 @@ fn scripts_are_the_shared_bytes() {
 fn the_migration_is_the_java_file() {
     let java =
         fs::read(root().join(
-            "../seroni-data/src/main/resources/db/migration/locks/V0001__create_lock_table.sql",
+            "../java/seroni-data/src/main/resources/db/migration/locks/V0001__create_lock_table.sql",
         ))
         .unwrap();
     let set = migration_set();

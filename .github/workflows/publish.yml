@@ -23,6 +23,10 @@ permissions:
   contents: read
   packages: write
 
+defaults:
+  run:
+    working-directory: java
+
 concurrency:
   group: publish-${{ github.ref }}
   cancel-in-progress: false
@@ -82,7 +86,7 @@ jobs:
           token: ${{ secrets.PLATFORM_REPO_TOKEN || github.token }}
 
       - name: Install the SDK into the local repository
-        run: ./mvnw -B -f platform/clients/java-sdk/pom.xml install -DskipTests
+        run: ./mvnw -B -f ../platform/clients/java-sdk/pom.xml install -DskipTests
 
       - name: Set the version of every module
         run: |

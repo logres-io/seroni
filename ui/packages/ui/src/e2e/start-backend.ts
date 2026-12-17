@@ -27,10 +27,11 @@ export interface BackendOptions {
   readonly root?: string;
 }
 
-/** The nearest directory from `start` upwards that holds the Maven wrapper. */
+/** The nearest directory from `start` upwards that holds the Maven wrapper (either directly or in `java/`). */
 export function findRepositoryRoot(start: string): string {
   for (let dir = resolve(start); ; dir = dirname(dir)) {
     if (existsSync(join(dir, "mvnw"))) return dir;
+    if (existsSync(join(dir, "java", "mvnw"))) return join(dir, "java");
     if (dirname(dir) === dir) throw new Error(`no mvnw above ${start}: pass root`);
   }
 }

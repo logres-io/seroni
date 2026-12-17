@@ -22,7 +22,7 @@ The required limit: <https://docs.logres.io/framework/web/rate-limiting/>.
 3. Choose the name: `[a-z][a-z0-9_]{0,63}`, unique, chosen for an agent (`cancel_order`), not
    derived from the operation's id.
 4. Find where the application declares its tools. Examples: Go `go/examples/orders-demo/orders/api.go`
-   (`DeclareTools`) and `ordersweb/app.go`; Java `OrdersWeb` in `examples/orders-demo`; Rust `seroni-mcp`.
+   (`DeclareTools`) and `ordersweb/app.go`; Java `OrdersWeb` in `java/examples/orders-demo`; Rust `seroni-mcp`.
 
 ## Naming the tools
 

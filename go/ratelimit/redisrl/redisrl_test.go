@@ -65,7 +65,7 @@ func remaining(t *testing.T, d ratelimit.Decision) int64 {
 }
 
 func TestTheScriptIsTheJavaScriptByteForByte(t *testing.T) {
-	src := conformance.ModuleDir(t) + "/../seroni-data/src/main/java/io/logres/seroni/http/ratelimit/redis/RedisRateLimiter.java"
+	src := conformance.ModuleDir(t) + "/../java/seroni-data/src/main/java/io/logres/seroni/http/ratelimit/redis/RedisRateLimiter.java"
 	b, err := os.ReadFile(filepath.Clean(src))
 	if err != nil {
 		t.Fatal(err)

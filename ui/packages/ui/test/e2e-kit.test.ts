@@ -132,6 +132,15 @@ describe("the backend launcher's commands", () => {
     mkdirSync(deep, { recursive: true });
     expect(findRepositoryRoot(deep)).toBe(root);
   });
+
+  it("finds a Maven wrapper nested under java/ when searching upwards", () => {
+    const root = mkdtempSync(join(tmpdir(), "fc-e2e-kit-java-"));
+    mkdirSync(join(root, "java"), { recursive: true });
+    writeFileSync(join(root, "java", "mvnw"), "");
+    const deep = join(root, "ui", "apps", "orders");
+    mkdirSync(deep, { recursive: true });
+    expect(findRepositoryRoot(deep)).toBe(join(root, "java"));
+  });
 });
 
 describe("the Playwright runner command", () => {

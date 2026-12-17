@@ -20,7 +20,7 @@ Rate limits: <https://docs.logres.io/framework/web/rate-limiting/>.
 1. Find an operation of the same kind in the application and copy its shape. The orders example in
    the framework's repository has list, read and write operations (Go
    `go/examples/orders-demo/orders/api.go`, Java `OrdersApi` and `OrdersWeb` in
-   `examples/orders-demo`, Rust `rust/examples/orders-demo/src/api.rs`, TypeScript
+   `java/examples/orders-demo`, Rust `rust/examples/orders-demo/src/api.rs`, TypeScript
    `ts/examples/orders-demo/src/api/`).
 2. Decide the id: `[a-z][A-Za-z0-9]*`, unique. It becomes the function name in the generated
    client. Do not rename an existing one.

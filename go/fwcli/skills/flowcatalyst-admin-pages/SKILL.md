@@ -46,7 +46,7 @@ srv, err := httpfw.NewServer(b, web,
 	httpfw.WithResolver(demoAdministrator{}))
 ```
 
-Java, from `OrdersJteDemo` in `examples/orders-demo-jte`:
+Java, from `OrdersJteDemo` in `java/examples/orders-demo-jte`:
 
 ```java
 AdminRegistry registry = admin.mount(b, routes);

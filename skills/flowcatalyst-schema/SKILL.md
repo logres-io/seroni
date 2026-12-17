@@ -19,7 +19,7 @@ Partitioned tables: <https://docs.logres.io/framework/core/partitions/>.
 
 1. Find the application's migration directory and its query files and copy their shape. The orders
    example in the framework's repository has both (Go `go/examples/orders-demo`, Java
-   `examples/orders-demo`, Rust `rust/examples/orders-demo`, TypeScript `ts/examples/orders-demo`).
+   `java/examples/orders-demo`, Rust `rust/examples/orders-demo`, TypeScript `ts/examples/orders-demo`).
 2. Find the highest version in your module's migration set. The new file is the next one.
 3. Choose from the table below. A write to business data is the skill `flowcatalyst-use-case`.
 

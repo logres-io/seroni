@@ -16,7 +16,7 @@ Events, the outbox, dispatch jobs and timers: <https://docs.logres.io/framework/
 
 1. Find a use case of the same kind in the application and copy its shape. The orders example in
    the framework's repository has one of each kind (Go `go/examples/orders-demo/orders`, Java
-   `examples/orders-demo`, Rust `rust/examples/orders-demo`, TypeScript `ts/examples/orders-demo`).
+   `java/examples/orders-demo`, Rust `rust/examples/orders-demo`, TypeScript `ts/examples/orders-demo`).
 2. Decide the name: `[a-z][a-z0-9-]*`. It appears in logs, metrics and the audit row. Do not rename
    an existing one.
 3. Decide the event the change produces. A plan needs at least one event.

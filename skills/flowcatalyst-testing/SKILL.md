@@ -19,7 +19,7 @@ Browser tests: <https://docs.logres.io/framework/testing/e2e-kit/>.
 
 1. Find a test of the same kind in the application and copy its set-up. The orders example in the
    framework's repository has examples in all four languages: Go `go/examples/orders-demo`
-   (`orders/orders_test.go`, `ordersweb/web_test.go`), Java `examples/orders-demo` (`OrdersDemoTest`,
+   (`orders/orders_test.go`, `ordersweb/web_test.go`), Java `java/examples/orders-demo` (`OrdersDemoTest`,
    `OrdersApiTest`), Rust `rust/examples/orders-demo/tests/`, TypeScript
    `ts/examples/orders-demo/test/orders-demo.test.ts` (run under `bun run test:bun` and `bun run test:node`).
 2. Choose the level from the table below. Most tests are use-case tests.

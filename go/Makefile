@@ -30,7 +30,7 @@
 #                    (logres/examples/tickets-trial): builds the SPA, the launcher binary into bin/, and runs
 #                    Playwright through the kit. Ports 4394 and 4395, so not while the Java tickets suite runs.
 #   e2e-orders-templ the Go server-rendered orders demo (ui/fwui/examples/orders-demo-templ) against the Java demo's
-#                    browser check (examples/orders-demo-jte/e2e/browser-check.mjs, run unchanged). Builds the
+#                    browser check (java/examples/orders-demo-jte/e2e/browser-check.mjs, run unchanged). Builds the
 #                    binary into bin/, starts it on a free 127.0.0.1 port (never 8080 or 15432), runs the check
 #                    (Playwright and Chromium from the ui workspace) and stops the server by its PID.
 #   template-check   generate the application template (fwcli, `fw new`) with two answer sets into temporary
@@ -228,7 +228,7 @@ e2e-orders-templ:
 	i=0; until curl -fs "http://127.0.0.1:$$port/health/live" >/dev/null 2>&1; do \
 	  i=$$((i+1)); if [ $$i -gt 100 ] || ! kill -0 $$pid 2>/dev/null; then echo "e2e-orders-templ: the demo did not start (bin/orders-demo-templ.log)"; kill $$pid 2>/dev/null; exit 1; fi; sleep 0.1; \
 	done; \
-	BASE_URL=http://127.0.0.1:$$port node ../examples/orders-demo-jte/e2e/browser-check.mjs; status=$$?; \
+	BASE_URL=http://127.0.0.1:$$port node ../java/examples/orders-demo-jte/e2e/browser-check.mjs; status=$$?; \
 	kill $$pid 2>/dev/null; wait $$pid 2>/dev/null; \
 	exit $$status
 

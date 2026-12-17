@@ -1,6 +1,6 @@
 # Working rules for this repository
 
-Java 25 (`io.logres:seroni-*`, `examples/*`), Go (`seroni.logres.io/go`), Rust (`seroni-*` crates),
+Java 25 (`java/`, `io.logres:seroni-*`, `java/examples/*`), Go (`go/`, `seroni.logres.io/go`), Rust (`rust/`, `seroni-*` crates),
 TypeScript (`ts/packages/*`, `@seroni/*` for Bun and Node), and UI (`@seroni/ui`, `@seroni/api-runtime`, `@seroni/push`).
 Seroni — thin, explicit peer application frameworks for business services, standalone or integrated with Logres.
 Read `docs/STATUS.md` for what exists.
@@ -43,23 +43,23 @@ Plan and rulings: `docs/implementation-plan.md`, `docs/framework-plumbing.md`.
 
 ## Build and test
 
-- `./mvnw -q verify` runs everything and needs Docker (Testcontainers PostgreSQL 18 and Redis; the
+- `(cd java && ./mvnw -q verify)` runs everything and needs Docker (Testcontainers PostgreSQL 18 and Redis; the
   `orders-demo` checked-SQL `check` goal also starts a container).
 - Count tests from the reports, never from memory:
-  `find . -path '*/surefire-reports/TEST-*.xml' -exec grep -ho '<testsuite [^>]*' {} + | grep -o ' tests="[0-9]*"' | grep -o '[0-9]*' | paste -sd+ - | bc`
+  `find java -path '*/surefire-reports/TEST-*.xml' -exec grep -ho '<testsuite [^>]*' {} + | grep -o ' tests="[0-9]*"' | grep -o '[0-9]*' | paste -sd+ - | bc`
 - Error Prone with NullAway is an error in main code; every package is `@NullMarked`. The JVM flags
-  Error Prone needs on JDK 25 are in `.mvn/jvm.config`; keep them.
+  Error Prone needs on JDK 25 are in `java/.mvn/jvm.config`; keep them.
 - House rules: values are records; expected outcomes are sealed result types; no reflection or
   scanning for wiring; time from an injected `InstantSource`; SLF4J API only in libraries.
 - Java `var` style (following OpenJDK LVTI guidelines):
-  - **Framework internals (`seroni-*`)**: prefer explicit local types so git diffs, interface types,
+  - **Framework internals (`java/seroni-*`)**: prefer explicit local types so git diffs, interface types,
     and NullAway/generic boundaries stay immediately clear without an IDE. Use `var` selectively
     for noisy nested generics (e.g. `for (var entry : map.entrySet())`) or obvious constructors.
   - **Docs, examples, and templates**: use `var` on constructors and self-named factories/builders
     where the RHS literally names the returned type (`var server = new ...`, `var client = TestClient.of(...)`).
     Keep explicit types on API/query/factory calls where the example teaches the return type
     (`UseCaseResult<Order> res = ...`, `Optional<...>`, `List<...>`).
-- Docs-only changes need no build here; run `pnpm check` in `../flowcatalyst-docs`.
+- Docs-only changes need no build here; run `pnpm check` in `../flowcatalyst-go/sites/docs` (the canonical docs source; `../flowcatalyst-docs` is an outdated copy).
 - **TypeScript (`ts/`, `.github/workflows/ts.yml`).** 16 workspace packages (`@seroni/*` under `ts/packages/*`)
   plus `examples/orders-demo`, targeting Bun (`Bun.serve` + `Bun.SQL`) and Node 24 (`uWebSockets.js` + `postgres.js`)
   via conditional exports on `@seroni/runtime`. Strict erasable ESM TypeScript (`tsconfig.base.json`).
@@ -192,7 +192,7 @@ and read only when `APP_ENV` is `local` or `test`.
   - The rule is on the route (`httpfw.ForResource` / `RouteOptions.forResource`), resolved by the auth module's resolver (`httpfw.ResourceResolver` / `ResourceResolver`): do not serve the endpoint behind a resolver of your own that skips it, and never accept the issuer there yourself. `mcp.accept-issuer-audience` (default false) is a one-release transition for agents that do not send `resource` yet, logged at WARN once; it is removed in the release after next, so do not build on it.
   - Declare the endpoint to the platform with the other definitions, or no agent can get a token for it: Go `flowcatalyst.Build(..., flowcatalyst.WithMCP(agents))`, Java `McpModule.builder(...).sync(PlatformResources.sync())`. The sync sends the canonical `mcp.public-url` as the application's resource (category `RESOURCES`, last), and nothing while `mcp.enabled` is false; `RESOURCE_TAKEN` and `RESOURCE_RESERVED` fail the sync with what to do. The canonical form is `mcp.CanonicalResource` / `ResourceUris.canonical`, checked by `conformance/mcp/resource-uris.json`; do not compare resource URIs any other way.
   - `Build` needs a rate limit (`mcp.Options{Limit: ...}`; Java `McpModule.Builder.limit`, a route middleware or a provider of one; keyed by principal; the Redis limiter with more than one replica). The endpoint is off unless `mcp.enabled` is true.
-  - Commit the output of the `mcp-tools` command and compare it in a test, like the OpenAPI document (`go/examples/orders-demo/web/mcp-tools.json`; Java `McpTesting.assertCommitted`, `examples/orders-demo/web/mcp-tools.json`, the same bytes).
+  - Commit the output of the `mcp-tools` command and compare it in a test, like the OpenAPI document (`go/examples/orders-demo/web/mcp-tools.json`; Java `McpTesting.assertCommitted`, `java/examples/orders-demo/web/mcp-tools.json`, the same bytes).
   - Do not add an MCP SDK to the framework's module; the official SDK's client is used only by the interoperability tests in `go/mcp/interop`, a module of its own, and `framework-mcp-interop`, a test-only module nothing depends on.
   - Not built: self-registration of agent applications (platform work), and withdrawing the resource when the endpoint is turned off for good (contract section 14); resources, prompts, streams and the stdio transport are out of scope.
 - **Long-running operations (built in Go 2026-12-03, `go/longrun`; Java 2026-12-04, `framework-longrun` and `LongRunReceiverModule` in `framework-flowcatalyst`; `docs/contracts/long-running-operations.md`, section 23 for Java, the site page `/framework/core/long-running-operations/`):**
