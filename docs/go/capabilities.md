@@ -60,7 +60,7 @@ func (c Context) LogAttrs() []slog.Attr
 
 type ClientID struct{ v string }                           // [A-Za-z0-9._-]{1,100}
 func ParseClientID(s string) (ClientID, error)
-func MustClientID(s string) ClientID                       // literals; checked by fwvet
+func MustClientID(s string) ClientID                       // literals; checked by seronivet
 func (id ClientID) String() string
 func (id ClientID) IsZero() bool
 // PrincipalID, ApplicationCode ([a-z][a-z0-9-]*), CorrelationID, CausationID, ExecutionID likewise.

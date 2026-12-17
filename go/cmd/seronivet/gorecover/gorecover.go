@@ -1,4 +1,4 @@
-// Package gorecover is the fwvet analyzer that ensures goroutines launched in application code
+// Package gorecover is the seronivet analyzer that ensures goroutines launched in application code
 // (via go statements or errgroup.Group.Go) install a defer with recover(), so a panic inside a
 // spawned goroutine cannot crash the whole multi-tenant process.
 package gorecover

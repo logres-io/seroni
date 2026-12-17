@@ -1,4 +1,4 @@
-// Package opparams is the fwvet analyzer that checks typed HTTP parameters: every PathParam,
+// Package opparams is the seronivet analyzer that checks typed HTTP parameters: every PathParam,
 // QueryParam, OptionalQuery or ListQuery whose Value(in.Params) is called inside a handler bound
 // with httpfw.Handle must be declared on that operation via .Path(...) or .Query(...), catching
 // request-time panics at lint time.

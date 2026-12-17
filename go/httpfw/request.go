@@ -204,7 +204,9 @@ func readBody(r *http.Request) ([]byte, error) {
 
 // ReadBody reads the whole request body, up to http.max-body-bytes: a body over the limit is a 413
 // PAYLOAD_TOO_LARGE error, a body that cannot be read a 400 VALIDATION one. For a handler that
-// needs the exact bytes (a signature is computed over them) rather than a decoded value.
+// needs the exact bytes (a signature is computed over them) rather than a decoded value. The
+// request must have come through the framework's server, which is where the limit is set: with any
+// other *http.Request it panics.
 func ReadBody(r *http.Request) ([]byte, error) { return readBody(r) }
 
 // requireJSON refuses a request whose content type is not application/json.
@@ -219,7 +221,8 @@ func requireJSON(r *http.Request) error {
 // DecodeJSON reads the request body as a T: 415 unless the content type is application/json, 413
 // over the body limit, and 400 VALIDATION with one INVALID_JSON detail (the path of the member,
 // never its value) for malformed JSON, a wrong type or an unknown member. It does not validate T;
-// typed operations do that with their validator.
+// typed operations do that with their validator. The request must have come through the
+// framework's server (the body limit is set there): with any other *http.Request it panics.
 func DecodeJSON[T any](r *http.Request) (T, error) {
 	var v T
 	if err := requireJSON(r); err != nil {

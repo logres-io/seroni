@@ -1,4 +1,4 @@
-// Package writeboundary is the fwvet analyzer enforcing the write-path boundary: HTTP handlers do
+// Package writeboundary is the seronivet analyzer enforcing the write-path boundary: HTTP handlers do
 // not write directly to the database, and usecase Execute methods do not perform writes or open
 // transactions (all writes belong in the returned usecase.Plan).
 package writeboundary

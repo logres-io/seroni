@@ -1,4 +1,4 @@
-// Package versioncheck is the fwvet analyzer checking that usecase.Repository Update and Delete
+// Package versioncheck is the seronivet analyzer checking that usecase.Repository Update and Delete
 // methods honor their usecase.VersionCheck parameter instead of discarding it.
 package versioncheck
 

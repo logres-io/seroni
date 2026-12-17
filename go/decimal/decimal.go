@@ -98,7 +98,7 @@ func Parse(s string) (Decimal, error) {
 	return Decimal{unscaled: u, scale: scale}, nil
 }
 
-// MustParse is [Parse] for constants; it panics on bad text (fwvet checks the literal).
+// MustParse is [Parse] for constants; it panics on bad text (seronivet checks the literal).
 func MustParse(s string) Decimal {
 	d, err := Parse(s)
 	if err != nil {

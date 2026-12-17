@@ -7,7 +7,7 @@
 #   fmt              rewrite the sources with gofumpt
 #   fmt-check        fail when a file is not gofumpt-formatted
 #   lint             golangci-lint (.golangci.yml) on all five modules (core, flowcatalyst, ui, ui/fwui, fwcli)
-#   vet              go vet with the framework's analyzers (cmd/fwvet)
+#   vet              go vet with the framework's analyzers (cmd/seronivet)
 #   nilaway          NilAway over the framework's packages
 #   test             go test -race on all four modules (PostgreSQL and Redis come from fwtest)
 #   ui-generate      templ generate in the ui and ui/fwui modules (the generated *_templ.go files are committed)

@@ -1,4 +1,4 @@
-// Package logctx is the fwvet analyzer for log calls that leave out the context. A log line takes
+// Package logctx is the seronivet analyzer for log calls that leave out the context. A log line takes
 // its trace id, its span id and the Context's fields from the context it is logged with (tracing
 // contract section 9), so a function that has a context logs with it: log.InfoContext(ctx, ...),
 // not log.Info(...).

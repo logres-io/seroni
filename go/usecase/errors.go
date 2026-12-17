@@ -20,7 +20,7 @@ func ParseName(s string) (Name, error) {
 	return Name{v: s}, nil
 }
 
-// MustName is [ParseName] for literals; it panics on a bad name (fwvet checks it).
+// MustName is [ParseName] for literals; it panics on a bad name (the seronivet analyzer reports a bad literal when the code is vetted: make vet).
 func MustName(s string) Name {
 	n, err := ParseName(s)
 	if err != nil {
@@ -52,7 +52,7 @@ func ParseErrorCode(s string) (ErrorCode, error) {
 	return ErrorCode{v: s}, nil
 }
 
-// MustErrorCode is [ParseErrorCode] for literals; it panics on a bad code (fwvet checks it).
+// MustErrorCode is [ParseErrorCode] for literals; it panics on a bad code (the seronivet analyzer reports a bad literal when the code is vetted: make vet).
 func MustErrorCode(s string) ErrorCode {
 	c, err := ParseErrorCode(s)
 	if err != nil {

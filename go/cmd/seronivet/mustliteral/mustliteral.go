@@ -1,4 +1,4 @@
-// Package mustliteral is the fwvet analyzer for the framework's Must... functions. Must... is for
+// Package mustliteral is the seronivet analyzer for the framework's Must... functions. Must... is for
 // literals in source: its argument must be a constant, and the constant must be accepted by the
 // matching Parse... function, which this analyzer runs at lint time. A misspelt literal is then
 // reported in the editor and in CI instead of panicking when the package initialises.
@@ -63,7 +63,7 @@ func run(pass *analysis.Pass) (any, error) {
 			}
 			check, known := checks[full]
 			if !known {
-				pass.Reportf(call.Pos(), "fwvet does not know how to check %s; add it to cmd/fwvet/mustliteral/checks.go", full)
+				pass.Reportf(call.Pos(), "seronivet does not know how to check %s; add it to cmd/seronivet/mustliteral/checks.go", full)
 				return
 			}
 			tv, ok := pass.TypesInfo.Types[call.Args[0]]

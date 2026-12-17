@@ -46,7 +46,7 @@ func ParseType(s string) (Type, error) {
 	return Type{application: parts[0], domain: parts[1], aggregate: parts[2], action: parts[3]}, nil
 }
 
-// MustType is [ParseType] for literals; it panics on a malformed type (fwvet checks it).
+// MustType is [ParseType] for literals; it panics on a malformed type (the seronivet analyzer reports a bad literal when the code is vetted: make vet).
 func MustType(s string) Type {
 	t, err := ParseType(s)
 	if err != nil {

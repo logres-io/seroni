@@ -1,4 +1,4 @@
-// Package workflowdet is the fwvet analyzer checking durable workflow state handlers for direct
+// Package workflowdet is the seronivet analyzer checking durable workflow state handlers for direct
 // wall-clock (time.Now) or global random (math/rand, math/rand/v2) calls. Workflow handlers must
 // read time from s.Now() (the application's injected clock) so tests can time-travel sleeps and
 // timeouts deterministically (docs/contracts/workflows.md section 12).

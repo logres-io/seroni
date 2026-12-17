@@ -1,7 +1,7 @@
-// Command fwvet runs the framework's analyzers: checks Go's compiler cannot make, run at lint
+// Command seronivet runs the framework's analyzers: checks Go's compiler cannot make, run at lint
 // time (docs/go/design.md section 1.7). Use it with go vet:
 //
-//	go build -o bin/fwvet ./cmd/fwvet && go vet -vettool=$(pwd)/bin/fwvet ./...
+//	go build -o bin/seronivet ./cmd/seronivet && go vet -vettool=$(pwd)/bin/seronivet ./...
 //
 // Analyzers:
 //

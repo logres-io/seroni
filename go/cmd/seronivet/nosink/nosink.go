@@ -1,4 +1,4 @@
-// Package nosink is the fwvet analyzer that keeps revealed secrets, protected PII values and
+// Package nosink is the seronivet analyzer that keeps revealed secrets, protected PII values and
 // signed URLs out of logs, errors and trace spans.
 package nosink
 

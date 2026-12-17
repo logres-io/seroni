@@ -4,7 +4,7 @@
 // adapter that names clients in code, reads their URLs and credentials from configuration, records
 // metrics and propagates the correlation id is package httpclient/module.
 //
-//	engine := httpclient.NewEngine()
+//	engine, err := httpclient.NewEngine()
 //	defer engine.Close()
 //	orders, err := engine.Service("orders", baseURL, httpclient.Retry(httpclient.DefaultRetry()))
 //	order, err := httpclient.ReceiveJSON[Order](ctx, orders.Get("/orders/{id}").PathParam("id", "42"))

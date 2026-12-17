@@ -34,7 +34,7 @@ const NotifierClient = "notifier"
 // notifyKey is the reference of a client's key for the notification service (the env store).
 var notifyKey = mustRef("notify-key")
 
-// mustRef is secrets.MustParseRef, which fwvet's literal check does not know yet (friction G76-7).
+// mustRef is secrets.MustParseRef, which seronivet's literal check does not know yet (friction G76-7).
 func mustRef(name string) secrets.Ref {
 	r, err := secrets.NewRef("", name)
 	if err != nil {
