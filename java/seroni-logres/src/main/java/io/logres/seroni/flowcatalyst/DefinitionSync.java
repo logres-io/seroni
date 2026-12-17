@@ -64,7 +64,7 @@ public final class DefinitionSync {
     PROCESSES,
     /** Scheduled jobs. */
     SCHEDULED_JOBS,
-    /** Documentation pages; the Java SDK cannot sync these yet, so they are always skipped. */
+    /** Documentation pages, sent only when at least one page is declared. */
     DOCS,
     /** Feature flags declared via {@code Flags}. */
     FLAGS,
@@ -241,16 +241,13 @@ public final class DefinitionSync {
         new Step(
             Category.DOCS,
             catalog.docs().stream().map(Definition.Doc::slug).toList(),
-            null,
-            null));
+            SyncCategory.DOCS,
+            SyncResult::docs));
   }
 
   private static CategoryResult dryRun(Step step) {
     if (step.codes().isEmpty()) {
       return new CategoryResult(step.category(), CategoryResult.Outcome.SKIPPED, 0, 0, 0, 0, List.of(), null);
-    }
-    if (step.sdk() == null) {
-      return docsSkipped(step);
     }
     return new CategoryResult(
         step.category(), CategoryResult.Outcome.WOULD_SYNC, step.codes().size(), 0, 0, 0, step.codes(), null);
@@ -263,7 +260,7 @@ public final class DefinitionSync {
     SyncCategory sdkCategory = step.sdk();
     Function<SyncResult, SyncResult.Category> pick = step.pick();
     if (sdkCategory == null || pick == null) {
-      return docsSkipped(step);
+      throw new IllegalStateException("no SDK category for " + step.category());
     }
     Set<SyncCategory> skip = new HashSet<>(EnumSet.allOf(SyncCategory.class));
     skip.remove(sdkCategory);
@@ -329,14 +326,6 @@ public final class DefinitionSync {
         0,
         List.of(),
         message == null ? e.getClass().getSimpleName() : message);
-  }
-
-  private static CategoryResult docsSkipped(Step step) {
-    String message =
-        step.codes().size()
-            + " documentation page(s) not sent: the Java SDK has no docs sync yet";
-    LOG.warn("sync: {}", message);
-    return new CategoryResult(step.category(), CategoryResult.Outcome.SKIPPED, 0, 0, 0, 0, List.of(), message);
   }
 
   /** Permissions reach the platform only through roles, so one no role grants is lost. */

@@ -241,9 +241,11 @@ func (d *Definitions) Subscription(s Subscription) *Definitions { d.reg.add(d.mo
 
 // Connection declares a connection.
 func (d *Definitions) Connection(code, name string) *Definitions {
-	d.reg.add(d.module, Connection{Code: code, Name: name})
-	return d
+	return d.ConnectionOf(Connection{Code: code, Name: name})
 }
+
+// ConnectionOf declares a connection with every member, including its description.
+func (d *Definitions) ConnectionOf(c Connection) *Definitions { d.reg.add(d.module, c); return d }
 
 // DispatchPool declares a dispatch pool.
 func (d *Definitions) DispatchPool(p DispatchPool) *Definitions { d.reg.add(d.module, p); return d }
@@ -256,9 +258,11 @@ func (d *Definitions) Process(p Process) *Definitions { d.reg.add(d.module, p); 
 
 // Docs declares a documentation page.
 func (d *Definitions) Docs(slug, content string) *Definitions {
-	d.reg.add(d.module, Doc{Slug: slug, Content: content})
-	return d
+	return d.DocsOf(Doc{Slug: slug, Content: content})
 }
+
+// DocsOf declares a documentation page with every member, including its title.
+func (d *Definitions) DocsOf(doc Doc) *Definitions { d.reg.add(d.module, doc); return d }
 
 // Catalog is the validated set of definitions: codes unique across modules, in contribution order.
 type Catalog struct {

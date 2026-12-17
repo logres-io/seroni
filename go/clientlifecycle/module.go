@@ -188,7 +188,10 @@ func PurgePrefix(store string, prefix func(fw.ClientID) string) Option {
 func ObjectStores(stores *objectstore.Stores) Option { return func(r *Registry) { r.stores = stores } }
 
 // WithProtector makes the purge destroy the client's data key (contract section 9.4, step 4) with
-// the data-protection module. An application with protected fields must give it.
+// the data-protection module. An application with protected fields must give it: Build refuses an
+// application that declared the protection module (protect.Declare) and gave no protector, because
+// its purge would report the client erased and leave the key. An application whose clients are
+// [Static] is exempt: it never purges.
 func WithProtector(p *protect.Protector) Option { return func(r *Registry) { r.protector = p } }
 
 // WithLocks puts the reconcile behind the service lock [ReconcileLockName], so that one replica
@@ -311,6 +314,9 @@ func (d *Declared) Build(ctx context.Context, b *fw.Boot, db *database.DB, runne
 	}
 	for _, o := range opts {
 		o(r)
+	}
+	if r.protector == nil && !r.isStatic && b.ModuleDeclared(protect.ModuleID) {
+		add(ModuleID, "the application declares protected fields (protect.Declare) and the client lifecycle was built without clientlifecycle.WithProtector: a purge would report the client erased and leave its data key (contract section 9.4, step 4)")
 	}
 	if r.minWait == 0 && r.environment != "local" && r.environment != "test" {
 		add("client-lifecycle.min-wait", "may be 0s only when APP_ENV is local or test (it is '"+r.environment+"'): one mistaken or stolen account on the platform must not be able to erase a client within the hour")

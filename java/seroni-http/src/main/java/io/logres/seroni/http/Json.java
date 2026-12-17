@@ -13,6 +13,8 @@ import tools.jackson.core.StreamReadFeature;
 import tools.jackson.core.exc.StreamReadException;
 import tools.jackson.core.exc.UnexpectedEndOfInputException;
 import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.cfg.CoercionAction;
+import tools.jackson.databind.cfg.CoercionInputShape;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.cfg.DateTimeFeature;
 import tools.jackson.databind.exc.InvalidNullException;
@@ -54,6 +56,15 @@ public final class Json {
         .enable(DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES)
         .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
         .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+        // A number or a boolean where a text is expected is a wrong type (http contract section 7),
+        // not a text: Jackson would otherwise read 5 as "5".
+        .withCoercionConfig(
+            String.class,
+            c -> {
+              c.setCoercion(CoercionInputShape.Integer, CoercionAction.Fail);
+              c.setCoercion(CoercionInputShape.Float, CoercionAction.Fail);
+              c.setCoercion(CoercionInputShape.Boolean, CoercionAction.Fail);
+            })
         .disable(DateTimeFeature.WRITE_DATES_AS_TIMESTAMPS);
   }
 
@@ -107,7 +118,32 @@ public final class Json {
 
   private static String pathOf(JacksonException e) {
     StringBuilder sb = new StringBuilder();
-    for (JacksonException.Reference ref : e.getPath()) {
+    appendReferences(sb, e.getPath());
+    if (sb.isEmpty() && e instanceof StreamReadException sre && sre.processor() != null) {
+      // The tokenizer failed (the text is cut off, or not JSON): the databind path is empty, so
+      // name the member the parser was reading, which is the key of the detail (ruling 2026-12-17).
+      java.util.ArrayDeque<String> names = new java.util.ArrayDeque<>();
+      for (tools.jackson.core.TokenStreamContext ctx = sre.processor().streamReadContext();
+          ctx != null;
+          ctx = ctx.getParent()) {
+        if (ctx.inObject() && ctx.currentName() != null) {
+          names.addFirst(ctx.currentName());
+        } else if (ctx.inArray() && ctx.getCurrentIndex() >= 0) {
+          names.addFirst("[" + ctx.getCurrentIndex() + "]");
+        }
+      }
+      for (String n : names) {
+        if (!sb.isEmpty() && !n.startsWith("[")) {
+          sb.append('.');
+        }
+        sb.append(n);
+      }
+    }
+    return sb.isEmpty() ? "body" : sb.toString();
+  }
+
+  private static void appendReferences(StringBuilder sb, List<JacksonException.Reference> refs) {
+    for (JacksonException.Reference ref : refs) {
       String name = ref.getPropertyName();
       if (name != null) {
         if (!sb.isEmpty()) {
@@ -118,6 +154,5 @@ public final class Json {
         sb.append('[').append(ref.getIndex()).append(']');
       }
     }
-    return sb.isEmpty() ? "body" : sb.toString();
   }
 }

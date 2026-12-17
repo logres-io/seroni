@@ -386,6 +386,19 @@ public final class ClientLifecycle {
           problems.add(Problem.of(ID, key, prob));
         }
       }
+      // Clients named in code are never offboarded (contract section 4.5), so no purge runs and the
+      // key step is never needed.
+      if (protector == null
+          && statics == null
+          && boot.declarations().moduleIds().contains(Protector.ID)) {
+        problems.add(
+            Problem.of(
+                ID,
+                null,
+                "the application has the data-protection module but no protector was handed to the client lifecycle"
+                    + " module: a purge would report success and leave the client's data key. Pass it with"
+                    + " ClientLifecycle.builder(...).protector(protector)"));
+      }
       if (!problems.isEmpty()) {
         throw new StartupException(problems);
       }

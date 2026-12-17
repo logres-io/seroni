@@ -89,6 +89,9 @@ static final Operation<IngestionBody, IngestionView> CREATE =
   `default`) or `.list()` (`QueryParam<List<T>>`, empty when absent). Query names match
   `[A-Za-z][A-Za-z0-9_.-]*`. A missing required value is `REQUIRED: is required`, a bad one `INVALID:
   ...`, all parameter errors in one `400 VALIDATION`.
+  *Added 2026-12-17 (owner ruling; `conformance/http/errors.json`):* an integer parameter is an
+  optional sign and decimal digits that fit the type, so `+7` and `007` are integers and a value
+  too large for 64 bits is `INVALID`.
 - The response may also be a sealed interface (a union), not only a record.
 
 ## 3. Declaring and binding (Java)

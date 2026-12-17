@@ -47,9 +47,10 @@ pub use gate::{
 pub use once::{FLOWCATALYST_MODULE_ID, claim_once, migration_set, purge_once_before};
 pub use receivers::{
     CompletionReporter, ContextEntry, Delivery, DeliveryClient, DeliveryMeta, DispatchHandler,
-    DispatchResult, Firing, JobHandler, JobOptions, JobResult, ReceiverConfig, Receivers,
-    ServicePrincipalProvider, TestDelivery, deliver, deliver_to, deliver_to_path,
-    resolve_dispatch_target,
+    DispatchResult, FIELD_DEVICE_REVOKED_EVENT, FIELD_SESSION_REVOKED_EVENT,
+    FIELD_WORKER_SUSPENDED_EVENT, FieldRevocation, FieldRevocationHandler, Firing, JobHandler,
+    JobOptions, JobResult, ReceiverConfig, Receivers, ServicePrincipalProvider, TestDelivery,
+    deliver, deliver_to, deliver_to_path, resolve_dispatch_target,
 };
 pub use secrets::{DEFAULT_SECRETS_SECTION, PlatformSecretStore};
 pub use sync::{

@@ -179,7 +179,8 @@ fn full_definitions() -> Definitions {
         .scheduled_job(
             ScheduledJobDef::new("nightly-close", "Nightly close", "0 0 2 * * *")
                 .in_zone("Africa/Johannesburg")
-                .with_payload(json!({"dryRun": false})),
+                .with_payload(json!({"dryRun": false}))
+                .tracking(true),
         )
         .docs("overview", "# Orders\n\nWhat the service does.");
     defs.module("roles")

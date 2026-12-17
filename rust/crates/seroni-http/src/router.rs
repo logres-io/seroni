@@ -6,11 +6,13 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::convert::Infallible;
 use std::io::Error as IoError;
 use std::net::SocketAddr;
+use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::body::Body;
 use bytes::Bytes;
+use futures::FutureExt;
 use http::header::{ALLOW, CONTENT_LENGTH, CONTENT_TYPE};
 use http::{HeaderMap, HeaderName, HeaderValue, Method, Response, StatusCode};
 use http_body_util::BodyExt;
@@ -37,8 +39,9 @@ use crate::spa::{MountedSpa, RouteSummary, Spa, extract_if_none_match};
 
 /// Correlation ID header name.
 pub const CORRELATION_HEADER: &str = "X-Correlation-Id";
-/// Default global request body size limit (`1 MiB`).
-pub const DEFAULT_MAX_BODY_BYTES: usize = 1024 * 1024;
+/// Default global request body size limit (`5 MiB`, the default of `http.max-body-bytes` in the
+/// http contract, section 8).
+pub const DEFAULT_MAX_BODY_BYTES: usize = 5 * 1024 * 1024;
 
 /// Framework HTTP request passed to handlers and middleware.
 pub struct Request {
@@ -392,6 +395,18 @@ pub enum CallOperationError {
     },
 }
 
+/// Checks a route's required permission against the caller. A permission string that does not
+/// parse never matches: the route is closed (403), not served open.
+fn check_permission(ctx: &Context, perm: &str) -> Result<(), HttpError> {
+    match Permission::try_from(perm) {
+        Ok(parsed) if ctx.has_permission(&parsed) => Ok(()),
+        _ => Err(HttpError::forbidden(
+            "FORBIDDEN",
+            format!("requires permission {perm}"),
+        )),
+    }
+}
+
 /// Per-route options.
 #[derive(Clone, Default)]
 pub struct RouteOptions {
@@ -731,6 +746,14 @@ impl Router {
                     r.method, r.pattern, prev
                 ));
             }
+            if let Some(perm) = &r.options.permission
+                && Permission::try_from(perm.as_str()).is_err()
+            {
+                problems.push(format!(
+                    "route {} {} requires permission {perm:?}, which is not a valid permission",
+                    r.method, r.pattern
+                ));
+            }
             if let Some(res_uri) = &r.options.for_resource {
                 if res_uri.trim().is_empty() {
                     problems.push(format!(
@@ -1066,19 +1089,13 @@ impl Dispatcher {
             }
 
             if let Some(ctx) = cx {
-                if let Some(perm) = &route.options.permission
-                    && let Ok(parsed_perm) = Permission::try_from(perm.as_str())
-                    && !ctx.has_permission(&parsed_perm)
-                {
-                    return Err(HttpError::forbidden(
-                        "FORBIDDEN",
-                        format!("requires permission {perm}"),
-                    ));
+                if let Some(perm) = &route.options.permission {
+                    check_permission(&ctx, perm)?;
                 }
                 if route.options.operators_only && !ctx.is_platform_operator() {
                     return Err(HttpError::forbidden(
                         "FORBIDDEN",
-                        "this operation is for platform operators only",
+                        "this is for platform operators only",
                     ));
                 }
                 req.set_context(ctx);
@@ -1184,9 +1201,15 @@ impl Dispatcher {
                 Box::new(move |req: Request| mw(req, next))
             });
 
-        let resp = match chain(req).await {
-            Ok(r) => r,
-            Err(err) => err.into_response(),
+        // A handler that panics is an uncaught failure: answered `500 INTERNAL`, never unwound
+        // through the server (http contract section 5); the cause is logged, never returned.
+        let resp = match AssertUnwindSafe(chain(req)).catch_unwind().await {
+            Ok(Ok(r)) => r,
+            Ok(Err(err)) => err.into_response(),
+            Err(_) => {
+                tracing::error!(correlation_id = %corr_id, "unhandled panic in a request handler");
+                HttpError::internal().into_response()
+            }
         };
 
         let status = resp.status().as_u16();
@@ -1439,19 +1462,13 @@ async fn dispatch_routed(dispatcher: &Dispatcher, mut req: Request) -> HandlerRe
             {
                 gate.check(&ctx, route.options.open_to_held_clients).await?;
             }
-            if let Some(perm) = &route.options.permission
-                && let Ok(parsed_perm) = Permission::try_from(perm.as_str())
-                && !ctx.has_permission(&parsed_perm)
-            {
-                return Err(HttpError::forbidden(
-                    "FORBIDDEN",
-                    format!("requires permission {perm}"),
-                ));
+            if let Some(perm) = &route.options.permission {
+                check_permission(&ctx, perm)?;
             }
             if route.options.operators_only && !ctx.is_platform_operator() {
                 return Err(HttpError::forbidden(
                     "FORBIDDEN",
-                    "this operation is for platform operators only",
+                    "this is for platform operators only",
                 ));
             }
             req.set_context(ctx);
@@ -2042,5 +2059,67 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(err, CallOperationError::NotBound(_)));
+    }
+    fn permission_router(perm: &str, held: Option<&str>) -> Router {
+        let held = held.map(|h| Permission::try_from(h).unwrap());
+        let mut router = Router::new();
+        router.context_resolver(Arc::new(move |_req| {
+            let held = held.clone();
+            Box::pin(async move {
+                let cx = Context::new(ClientId::try_from("acme").unwrap());
+                Ok(match held {
+                    Some(p) => cx.with_permissions(vec![p]),
+                    None => cx,
+                })
+            })
+        }));
+        router.route(
+            Method::GET,
+            "/guarded",
+            Arc::new(|_req| {
+                Box::pin(async move { json_response(StatusCode::OK, &json!({ "ok": true })) })
+            }),
+            RouteOptions::new().require_permission(perm),
+        );
+        router
+    }
+
+    #[tokio::test]
+    async fn unparseable_route_permission_is_a_startup_problem() {
+        let router = permission_router("orders::write", None);
+        let problems = router
+            .build(DispatcherConfig::default())
+            .err()
+            .expect("an unparseable permission must fail the build");
+        assert!(
+            problems.iter().any(|p| p.contains("orders::write")),
+            "{problems:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn valid_route_permission_is_enforced_both_ways() {
+        let perm = "orders:sales:order:write";
+        let held = permission_router(perm, Some(perm))
+            .build(DispatcherConfig::default())
+            .unwrap();
+        let r = TestClient::new(held)
+            .send(Request::new(Method::GET, "/guarded"))
+            .await;
+        assert_eq!(r.status, 200);
+        let missing = permission_router(perm, None)
+            .build(DispatcherConfig::default())
+            .unwrap();
+        let r = TestClient::new(missing)
+            .send(Request::new(Method::GET, "/guarded"))
+            .await;
+        assert_eq!(r.status, 403);
+    }
+
+    #[test]
+    fn check_permission_fails_closed_on_an_unparseable_value() {
+        let cx = Context::new(ClientId::try_from("acme").unwrap());
+        let err = check_permission(&cx, "orders::write").unwrap_err();
+        assert_eq!(err.http_status(), StatusCode::FORBIDDEN);
     }
 }

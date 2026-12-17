@@ -573,7 +573,13 @@ public final class Request {
       throw Json.toValidation(e);
     }
     if (value == null) {
-      throw ValidationException.of("body", "INVALID_JSON", "a body is required");
+      // A JSON null document is an object with no members (ruling 2026-12-17): the validation
+      // rules answer, not the decoder.
+      try {
+        value = mapper.readValue("{}", validator.type());
+      } catch (JacksonException e) {
+        throw Json.toValidation(e);
+      }
     }
     return validator.check(value);
   }

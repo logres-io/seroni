@@ -75,6 +75,16 @@ final class Rig implements AutoCloseable {
   static final String EXPORT_PERM = "orders:client:data:export";
   static final String MANAGE = "orders:admin:clients:manage";
 
+  /** How the application relates to the protection module. */
+  enum Protection {
+    /** Declared, built and handed to the lifecycle module. */
+    HANDED,
+    /** Declared and built, but not handed to the lifecycle module. */
+    FORGOTTEN,
+    /** Not declared at all. */
+    ABSENT
+  }
+
   /** What the rig is started with. */
   record Options(
       Map<String, String> env,
@@ -83,37 +93,48 @@ final class Rig implements AutoCloseable {
       boolean noHooks,
       boolean noExport,
       @Nullable Function<ClientId, String> prefix,
-      List<ClientId> serving) {
+      List<ClientId> serving,
+      Protection protection) {
 
     static Options defaults() {
-      return new Options(Map.of(), null, false, false, false, null, List.of());
+      return new Options(Map.of(), null, false, false, false, null, List.of(), Protection.HANDED);
     }
 
     Options env(String key, String value) {
       Map<String, String> m = new LinkedHashMap<>(env);
       m.put(key, value);
-      return new Options(m, statics, adopt, noHooks, noExport, prefix, serving);
+      return new Options(m, statics, adopt, noHooks, noExport, prefix, serving, protection);
     }
 
     Options statics(ClientId... clients) {
-      return new Options(env, List.of(clients), adopt, noHooks, noExport, prefix, serving);
+      return new Options(env, List.of(clients), adopt, noHooks, noExport, prefix, serving, protection);
     }
 
     Options adopting() {
-      return new Options(env, statics, true, noHooks, noExport, prefix, serving);
+      return new Options(env, statics, true, noHooks, noExport, prefix, serving, protection);
     }
 
     Options withoutHooks() {
-      return new Options(env, statics, adopt, true, noExport, prefix, serving);
+      return new Options(env, statics, adopt, true, noExport, prefix, serving, protection);
     }
 
     Options prefix(Function<ClientId, String> value) {
-      return new Options(env, statics, adopt, noHooks, noExport, value, serving);
+      return new Options(env, statics, adopt, noHooks, noExport, value, serving, protection);
+    }
+
+    /** The application declares the protection module but does not hand its protector over. */
+    Options protectorForgotten() {
+      return new Options(env, statics, adopt, noHooks, noExport, prefix, serving, Protection.FORGOTTEN);
+    }
+
+    /** The application has no protection module at all. */
+    Options withoutProtection() {
+      return new Options(env, statics, adopt, noHooks, noExport, prefix, serving, Protection.ABSENT);
     }
 
     /** Clients the platform serves before the module starts: its first listing holds them. */
     Options serving(ClientId... clients) {
-      return new Options(env, statics, adopt, noHooks, noExport, prefix, List.of(clients));
+      return new Options(env, statics, adopt, noHooks, noExport, prefix, List.of(clients), protection);
     }
   }
 
@@ -121,7 +142,7 @@ final class Rig implements AutoCloseable {
       Database db,
       Partitions partitions,
       ObjectStores stores,
-      Protector protector,
+      @Nullable Protector protector,
       LongRuns runs,
       ClientRegistry registry) {}
 
@@ -130,7 +151,7 @@ final class Rig implements AutoCloseable {
   final ClientRegistry registry;
   final LongRuns runs;
   final ObjectStores stores;
-  final Protector protector;
+  final @Nullable Protector protector;
   final DataSource dataSource;
   final @Nullable ClientLifecycleTestPlatform platform;
 
@@ -180,7 +201,9 @@ final class Rig implements AutoCloseable {
     ObjectStores.declare(fw);
     SecretResolver.declare(fw);
     Locks.declare(fw);
-    Protector.declare(fw);
+    if (o.protection() != Protection.ABSENT) {
+      Protector.declare(fw);
+    }
     LongRuns.Declared lrDecl = LongRuns.declare(fw);
     ClientLifecycle.Declared clDecl = ClientLifecycle.declare(fw).exportPermission(EXPORT_PERM).register();
     DocumentLinks.declare(fw);
@@ -209,13 +232,16 @@ final class Rig implements AutoCloseable {
                       .store("keys", SecretStores.memory(new MemorySecretStore()))
                       .build();
               LockStore lockStore = Locks.memory(b);
-              Protector prot = Protector.builder(b, secrets).field(NOTE).locks(lockStore).build();
+              Protector prot =
+                  o.protection() == Protection.ABSENT
+                      ? null
+                      : Protector.builder(b, secrets).field(NOTE).locks(lockStore).build();
               LongRuns runs =
                   LongRuns.builder(b, lrDecl, db, partitions).objectStores(stores).mount(routes);
               ClientLifecycle.Builder clb =
                   ClientLifecycle.builder(b, clDecl, db, runs, useCases, events)
                       .objectStores(stores)
-                      .protector(prot)
+                      .protector(o.protection() == Protection.HANDED ? prot : null)
                       .locks(lockStore)
                       .purgePrefix("files", prefix);
               if (!o.noExport()) {
@@ -238,7 +264,7 @@ final class Rig implements AutoCloseable {
                           .build())
                   .clientGate(registry::onlyActive)
                   .mount(routes);
-              if (!o.noHooks()) {
+              if (!o.noHooks() && prot != null) {
                 registerHooks(registry, prot, !o.noExport());
               }
               if (statics == null) {

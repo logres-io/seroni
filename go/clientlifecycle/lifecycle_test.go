@@ -561,6 +561,26 @@ func TestStartUpRefusesAPrefixWithoutTheClientSegment(t *testing.T) {
 	}
 }
 
+// An application that declared protected fields and built the lifecycle without the protector
+// would purge a client, report it erased and leave its data key: start-up refuses it.
+func TestStartUpRefusesProtectedFieldsWithoutTheProtector(t *testing.T) {
+	_, err := tryRig(t, rigOptions{noProtector: true})
+	if err == nil || !strings.Contains(err.Error(), "clientlifecycle.WithProtector") {
+		t.Fatalf("start-up: %v", err)
+	}
+	var startup *fw.StartupError
+	if !errors.As(err, &startup) {
+		t.Fatalf("start-up error is %T, want *fw.StartupError", err)
+	}
+}
+
+// Static clients are never offboarded, so no purge runs and no key is left behind.
+func TestStartUpAllowsStaticClientsWithoutTheProtector(t *testing.T) {
+	if _, err := tryRig(t, rigOptions{noProtector: true, static: []fw.ClientID{fw.MustClientID("acme")}}); err != nil {
+		t.Fatalf("start-up: %v", err)
+	}
+}
+
 type wrappedSource struct {
 	base clientlifecycle.Source
 	list func(ctx context.Context, base clientlifecycle.Source) ([]clientlifecycle.PlatformState, error)

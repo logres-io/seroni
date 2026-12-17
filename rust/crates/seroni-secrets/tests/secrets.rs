@@ -66,7 +66,10 @@ async fn ref_parsing_env_file_and_cache() {
     fs::write(client_dir.join("empty"), "\n").unwrap();
 
     let mut env_map = HashMap::new();
-    env_map.insert("APP_ACME_API_KEY".to_owned(), "env-secret\r\n".to_owned());
+    env_map.insert(
+        "CLIENT_SECRET_ACME__API_KEY".to_owned(),
+        "env-secret".to_owned(),
+    );
 
     let mut builder = AppBuilder::new(AppName::of("test"));
     let _decl = builder.module(SecretsModule);
@@ -79,7 +82,10 @@ async fn ref_parsing_env_file_and_cache() {
         .unwrap()
         .build(async move |boot: &mut Boot| {
             let resolver = SecretsResolver::builder()
-                .store("env", EnvStoreFactory::new("APP").with_map(env_map))
+                .store(
+                    "env",
+                    EnvStoreFactory::new("CLIENT_SECRET_").with_map(env_map),
+                )
                 .store(
                     "files",
                     FileStoreFactory::new(&dir_path).with_cache(CachePolicy::no_cache()),
@@ -191,7 +197,10 @@ async fn put_cache_invalidation_and_readonly_stores() {
                         stale_if_error: Duration::from_secs(60),
                     }),
                 )
-                .store("env", EnvStoreFactory::new("APP").with_map(HashMap::new()))
+                .store(
+                    "env",
+                    EnvStoreFactory::new("CLIENT_SECRET_").with_map(HashMap::new()),
+                )
                 .store(
                     "files",
                     FileStoreFactory::new(&dir_path).with_cache(CachePolicy::no_cache()),

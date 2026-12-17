@@ -168,6 +168,91 @@ class SignatureConformanceTest {
     // 9 nothing at all
     c.add(new B("requireSignature true: no headers at all").build());
     c.add(new B("requireSignature true: timestamp only").h("X-FlowCatalyst-Timestamp", ts).build());
+    // 10 the X-Logres-* family: read first, the X-FlowCatalyst-* family is the fallback, per header.
+    // The platform sends both families with the same values; the timestamp is ISO-8601 UTC with
+    // exactly three fractional digits and a Z (Go "2006-01-02T15:04:05.000Z"), e.g. 2026-10-09T12:00:00.000Z.
+    String good = sign(SECRET, ts, BODY);
+    String bad = sign("another-secret", ts, BODY);
+    c.add(
+        new B("X-Logres only, valid, timestamp as the platform sends it (ISO-8601 UTC, 3 fraction digits, Z)")
+            .h("X-Logres-Signature", good)
+            .h("X-Logres-Timestamp", ts)
+            .build());
+    c.add(
+        new B("both families, same valid values, as the platform sends them")
+            .h("X-Logres-Signature", good)
+            .h("X-Logres-Timestamp", ts)
+            .h("X-FlowCatalyst-Signature", good)
+            .h("X-FlowCatalyst-Timestamp", ts)
+            .build());
+    c.add(
+        new B("both families: X-Logres valid, X-FlowCatalyst wrong signature (X-Logres wins)")
+            .h("X-Logres-Signature", good)
+            .h("X-Logres-Timestamp", ts)
+            .h("X-FlowCatalyst-Signature", bad)
+            .h("X-FlowCatalyst-Timestamp", ts)
+            .build());
+    c.add(
+        new B("both families: X-Logres wrong signature, X-FlowCatalyst valid (X-Logres wins, refused)")
+            .h("X-Logres-Signature", bad)
+            .h("X-Logres-Timestamp", ts)
+            .h("X-FlowCatalyst-Signature", good)
+            .h("X-FlowCatalyst-Timestamp", ts)
+            .build());
+    c.add(
+        new B("mixed families: X-Logres-Signature with X-FlowCatalyst-Timestamp only")
+            .h("X-Logres-Signature", good)
+            .h("X-FlowCatalyst-Timestamp", ts)
+            .build());
+    c.add(
+        new B("mixed families: X-FlowCatalyst-Signature with X-Logres-Timestamp only")
+            .h("X-FlowCatalyst-Signature", good)
+            .h("X-Logres-Timestamp", ts)
+            .build());
+    c.add(
+        new B("X-Logres-Signature sent twice")
+            .h("X-Logres-Signature", good)
+            .h("X-Logres-Signature", good)
+            .h("X-Logres-Timestamp", ts)
+            .build());
+    c.add(
+        new B("X-Logres-Timestamp sent twice")
+            .h("X-Logres-Signature", good)
+            .h("X-Logres-Timestamp", ts)
+            .h("X-Logres-Timestamp", ts)
+            .build());
+    c.add(
+        new B("X-Logres-Signature once, X-FlowCatalyst-Signature twice: only the family read counts")
+            .h("X-Logres-Signature", good)
+            .h("X-Logres-Timestamp", ts)
+            .h("X-FlowCatalyst-Signature", good)
+            .h("X-FlowCatalyst-Signature", good)
+            .build());
+    c.add(
+        new B("X-Logres header names are case-insensitive: lower-case")
+            .h("x-logres-signature", good)
+            .h("x-logres-timestamp", ts)
+            .build());
+    c.add(
+        new B("X-Logres header names are case-insensitive: upper-case")
+            .h("X-LOGRES-SIGNATURE", good)
+            .h("X-LOGRES-TIMESTAMP", ts)
+            .build());
+    c.add(
+        new B("requireSignature false: only an X-Logres-Signature header is refused")
+            .require(false)
+            .h("X-Logres-Signature", good)
+            .build());
+    c.add(
+        new B("requireSignature false: X-Logres signed and right")
+            .require(false)
+            .h("X-Logres-Signature", good)
+            .h("X-Logres-Timestamp", ts)
+            .build());
+    c.add(
+        new B("requireSignature true: only an X-Logres-Timestamp header")
+            .h("X-Logres-Timestamp", ts)
+            .build());
     return c;
   }
 
@@ -194,7 +279,13 @@ class SignatureConformanceTest {
             + " X-FlowCatalyst-Timestamp header string followed by the raw body bytes; the timestamp is ISO-8601"
             + " (Instant) or ASCII-digit Unix seconds, at most 64 characters, compared in whole seconds: refused"
             + " when older than now-300 or later than now+60. A signature that is not 64 characters is refused"
-            + " before hashing; upper-case hex is lower-cased first and accepted. Headers are an ordered list of"
+            + " before hashing; upper-case hex is lower-cased first and accepted. Dual-read rule: the platform sends X-Logres-Signature and X-Logres-Timestamp and, with the same"
+            + " values, the legacy X-FlowCatalyst-Signature and X-FlowCatalyst-Timestamp; the gate reads each of the"
+            + " two values from X-Logres-* when that header is present and falls back to X-FlowCatalyst-* only when"
+            + " it is absent, per header (so one from each family is read as sent); the HMAC is over the timestamp"
+            + " value actually read. A header present in the family being read more than once is refused with"
+            + " DUPLICATE_HEADER (the other family is then not looked at). The platform's timestamp is ISO-8601 UTC"
+            + " with exactly three fraction digits and a Z. Headers are an ordered list of"
             + " [name, value] (names compare case-insensitively) so one can be sent twice. expect.accepted is"
             + " the gate's answer; when refused, status is 401 and the envelope is {error: UNAUTHENTICATED,"
             + " message: 'the delivery could not be authenticated', details: {reason}}; reason is one of the"

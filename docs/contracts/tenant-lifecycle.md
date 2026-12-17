@@ -549,6 +549,12 @@ no route outside the admin section starts one. Whoever starts it, the order is f
    (telling a third party to forget a person).
 4. **The client's key is destroyed** ([data protection](data-protection.md) section 8), when the
    application has protected fields. `key_destroyed_at` is written.
+   *Added 2026-12-17:* the module destroys the key with the data-protection module's protector,
+   which the application hands to it when it builds the module. An application that declared the
+   data-protection module and built the client lifecycle without the protector does not start:
+   its purge would report the client erased and leave the key. An application without the
+   data-protection module is unaffected, and so is one whose clients are named in code (section
+   4.5), which never purges.
 5. **`OnPurge` hooks**, in reverse order: the application's rows, in bounded batches by the
    `Context`'s client.
 6. **The framework's own rows for the client**: each framework module that keeps rows per client

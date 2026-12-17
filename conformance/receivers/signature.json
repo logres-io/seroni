@@ -1,5 +1,5 @@
 {
-  "description" : "The receiver gate (flowcatalyst contract section 4, 'Signature check', and 4a slice 4). Setup per case: signing secret (null = none configured), optional bearer token, requireSignature, and the clock 'now'. The signature is lowercase hex HMAC-SHA256, keyed with the secret as UTF-8, over the raw X-FlowCatalyst-Timestamp header string followed by the raw body bytes; the timestamp is ISO-8601 (Instant) or ASCII-digit Unix seconds, at most 64 characters, compared in whole seconds: refused when older than now-300 or later than now+60. A signature that is not 64 characters is refused before hashing; upper-case hex is lower-cased first and accepted. Headers are an ordered list of [name, value] (names compare case-insensitively) so one can be sent twice. expect.accepted is the gate's answer; when refused, status is 401 and the envelope is {error: UNAUTHENTICATED, message: 'the delivery could not be authenticated', details: {reason}}; reason is one of the codes in expect. hmacVectors are the signature function alone.",
+  "description" : "The receiver gate (flowcatalyst contract section 4, 'Signature check', and 4a slice 4). Setup per case: signing secret (null = none configured), optional bearer token, requireSignature, and the clock 'now'. The signature is lowercase hex HMAC-SHA256, keyed with the secret as UTF-8, over the raw X-FlowCatalyst-Timestamp header string followed by the raw body bytes; the timestamp is ISO-8601 (Instant) or ASCII-digit Unix seconds, at most 64 characters, compared in whole seconds: refused when older than now-300 or later than now+60. A signature that is not 64 characters is refused before hashing; upper-case hex is lower-cased first and accepted. Dual-read rule: the platform sends X-Logres-Signature and X-Logres-Timestamp and, with the same values, the legacy X-FlowCatalyst-Signature and X-FlowCatalyst-Timestamp; the gate reads each of the two values from X-Logres-* when that header is present and falls back to X-FlowCatalyst-* only when it is absent, per header (so one from each family is read as sent); the HMAC is over the timestamp value actually read. A header present in the family being read more than once is refused with DUPLICATE_HEADER (the other family is then not looked at). The platform's timestamp is ISO-8601 UTC with exactly three fraction digits and a Z. Headers are an ordered list of [name, value] (names compare case-insensitively) so one can be sent twice. expect.accepted is the gate's answer; when refused, status is 401 and the envelope is {error: UNAUTHENTICATED, message: 'the delivery could not be authenticated', details: {reason}}; reason is one of the codes in expect. hmacVectors are the signature function alone.",
   "howToRun" : "For each hmacVectors entry compute hex(HMAC-SHA256(secret, timestamp + body)) and compare. For each case build the gate from setup, present headers (in order) and body at the clock 'now', and compare accepted, status and details.reason with expect. Regenerate from Java with -Dconformance.update=true (SignatureConformanceTest).",
   "now" : "2026-10-09T12:00:00Z",
   "hmacVectors" : [ {
@@ -582,6 +582,184 @@
       "requireSignature" : true
     },
     "headers" : [ [ "X-FlowCatalyst-Timestamp", "2026-10-09T12:00:00.000Z" ] ],
+    "body" : "{\"n\":1}",
+    "expect" : {
+      "accepted" : false,
+      "status" : 401,
+      "reason" : "MISSING_SIGNATURE"
+    }
+  }, {
+    "name" : "X-Logres only, valid, timestamp as the platform sends it (ISO-8601 UTC, 3 fraction digits, Z)",
+    "setup" : {
+      "signingSecret" : "whsec-test-only",
+      "bearerToken" : null,
+      "requireSignature" : true
+    },
+    "headers" : [ [ "X-Logres-Signature", "2aa07194d8b7416783dd03e9fc9003ffe7fb7562f03f9b3a1e7ff43993d7391f" ], [ "X-Logres-Timestamp", "2026-10-09T12:00:00.000Z" ] ],
+    "body" : "{\"n\":1}",
+    "expect" : {
+      "accepted" : true
+    }
+  }, {
+    "name" : "both families, same valid values, as the platform sends them",
+    "setup" : {
+      "signingSecret" : "whsec-test-only",
+      "bearerToken" : null,
+      "requireSignature" : true
+    },
+    "headers" : [ [ "X-Logres-Signature", "2aa07194d8b7416783dd03e9fc9003ffe7fb7562f03f9b3a1e7ff43993d7391f" ], [ "X-Logres-Timestamp", "2026-10-09T12:00:00.000Z" ], [ "X-FlowCatalyst-Signature", "2aa07194d8b7416783dd03e9fc9003ffe7fb7562f03f9b3a1e7ff43993d7391f" ], [ "X-FlowCatalyst-Timestamp", "2026-10-09T12:00:00.000Z" ] ],
+    "body" : "{\"n\":1}",
+    "expect" : {
+      "accepted" : true
+    }
+  }, {
+    "name" : "both families: X-Logres valid, X-FlowCatalyst wrong signature (X-Logres wins)",
+    "setup" : {
+      "signingSecret" : "whsec-test-only",
+      "bearerToken" : null,
+      "requireSignature" : true
+    },
+    "headers" : [ [ "X-Logres-Signature", "2aa07194d8b7416783dd03e9fc9003ffe7fb7562f03f9b3a1e7ff43993d7391f" ], [ "X-Logres-Timestamp", "2026-10-09T12:00:00.000Z" ], [ "X-FlowCatalyst-Signature", "ab3bb70ce5ac887020aa05c6bd32e82f094b2e73fcf8cc555687acf92fe7700d" ], [ "X-FlowCatalyst-Timestamp", "2026-10-09T12:00:00.000Z" ] ],
+    "body" : "{\"n\":1}",
+    "expect" : {
+      "accepted" : true
+    }
+  }, {
+    "name" : "both families: X-Logres wrong signature, X-FlowCatalyst valid (X-Logres wins, refused)",
+    "setup" : {
+      "signingSecret" : "whsec-test-only",
+      "bearerToken" : null,
+      "requireSignature" : true
+    },
+    "headers" : [ [ "X-Logres-Signature", "ab3bb70ce5ac887020aa05c6bd32e82f094b2e73fcf8cc555687acf92fe7700d" ], [ "X-Logres-Timestamp", "2026-10-09T12:00:00.000Z" ], [ "X-FlowCatalyst-Signature", "2aa07194d8b7416783dd03e9fc9003ffe7fb7562f03f9b3a1e7ff43993d7391f" ], [ "X-FlowCatalyst-Timestamp", "2026-10-09T12:00:00.000Z" ] ],
+    "body" : "{\"n\":1}",
+    "expect" : {
+      "accepted" : false,
+      "status" : 401,
+      "reason" : "INVALID_SIGNATURE"
+    }
+  }, {
+    "name" : "mixed families: X-Logres-Signature with X-FlowCatalyst-Timestamp only",
+    "setup" : {
+      "signingSecret" : "whsec-test-only",
+      "bearerToken" : null,
+      "requireSignature" : true
+    },
+    "headers" : [ [ "X-Logres-Signature", "2aa07194d8b7416783dd03e9fc9003ffe7fb7562f03f9b3a1e7ff43993d7391f" ], [ "X-FlowCatalyst-Timestamp", "2026-10-09T12:00:00.000Z" ] ],
+    "body" : "{\"n\":1}",
+    "expect" : {
+      "accepted" : true
+    }
+  }, {
+    "name" : "mixed families: X-FlowCatalyst-Signature with X-Logres-Timestamp only",
+    "setup" : {
+      "signingSecret" : "whsec-test-only",
+      "bearerToken" : null,
+      "requireSignature" : true
+    },
+    "headers" : [ [ "X-FlowCatalyst-Signature", "2aa07194d8b7416783dd03e9fc9003ffe7fb7562f03f9b3a1e7ff43993d7391f" ], [ "X-Logres-Timestamp", "2026-10-09T12:00:00.000Z" ] ],
+    "body" : "{\"n\":1}",
+    "expect" : {
+      "accepted" : true
+    }
+  }, {
+    "name" : "X-Logres-Signature sent twice",
+    "setup" : {
+      "signingSecret" : "whsec-test-only",
+      "bearerToken" : null,
+      "requireSignature" : true
+    },
+    "headers" : [ [ "X-Logres-Signature", "2aa07194d8b7416783dd03e9fc9003ffe7fb7562f03f9b3a1e7ff43993d7391f" ], [ "X-Logres-Signature", "2aa07194d8b7416783dd03e9fc9003ffe7fb7562f03f9b3a1e7ff43993d7391f" ], [ "X-Logres-Timestamp", "2026-10-09T12:00:00.000Z" ] ],
+    "body" : "{\"n\":1}",
+    "expect" : {
+      "accepted" : false,
+      "status" : 401,
+      "reason" : "DUPLICATE_HEADER"
+    }
+  }, {
+    "name" : "X-Logres-Timestamp sent twice",
+    "setup" : {
+      "signingSecret" : "whsec-test-only",
+      "bearerToken" : null,
+      "requireSignature" : true
+    },
+    "headers" : [ [ "X-Logres-Signature", "2aa07194d8b7416783dd03e9fc9003ffe7fb7562f03f9b3a1e7ff43993d7391f" ], [ "X-Logres-Timestamp", "2026-10-09T12:00:00.000Z" ], [ "X-Logres-Timestamp", "2026-10-09T12:00:00.000Z" ] ],
+    "body" : "{\"n\":1}",
+    "expect" : {
+      "accepted" : false,
+      "status" : 401,
+      "reason" : "DUPLICATE_HEADER"
+    }
+  }, {
+    "name" : "X-Logres-Signature once, X-FlowCatalyst-Signature twice: only the family read counts",
+    "setup" : {
+      "signingSecret" : "whsec-test-only",
+      "bearerToken" : null,
+      "requireSignature" : true
+    },
+    "headers" : [ [ "X-Logres-Signature", "2aa07194d8b7416783dd03e9fc9003ffe7fb7562f03f9b3a1e7ff43993d7391f" ], [ "X-Logres-Timestamp", "2026-10-09T12:00:00.000Z" ], [ "X-FlowCatalyst-Signature", "2aa07194d8b7416783dd03e9fc9003ffe7fb7562f03f9b3a1e7ff43993d7391f" ], [ "X-FlowCatalyst-Signature", "2aa07194d8b7416783dd03e9fc9003ffe7fb7562f03f9b3a1e7ff43993d7391f" ] ],
+    "body" : "{\"n\":1}",
+    "expect" : {
+      "accepted" : true
+    }
+  }, {
+    "name" : "X-Logres header names are case-insensitive: lower-case",
+    "setup" : {
+      "signingSecret" : "whsec-test-only",
+      "bearerToken" : null,
+      "requireSignature" : true
+    },
+    "headers" : [ [ "x-logres-signature", "2aa07194d8b7416783dd03e9fc9003ffe7fb7562f03f9b3a1e7ff43993d7391f" ], [ "x-logres-timestamp", "2026-10-09T12:00:00.000Z" ] ],
+    "body" : "{\"n\":1}",
+    "expect" : {
+      "accepted" : true
+    }
+  }, {
+    "name" : "X-Logres header names are case-insensitive: upper-case",
+    "setup" : {
+      "signingSecret" : "whsec-test-only",
+      "bearerToken" : null,
+      "requireSignature" : true
+    },
+    "headers" : [ [ "X-LOGRES-SIGNATURE", "2aa07194d8b7416783dd03e9fc9003ffe7fb7562f03f9b3a1e7ff43993d7391f" ], [ "X-LOGRES-TIMESTAMP", "2026-10-09T12:00:00.000Z" ] ],
+    "body" : "{\"n\":1}",
+    "expect" : {
+      "accepted" : true
+    }
+  }, {
+    "name" : "requireSignature false: only an X-Logres-Signature header is refused",
+    "setup" : {
+      "signingSecret" : "whsec-test-only",
+      "bearerToken" : null,
+      "requireSignature" : false
+    },
+    "headers" : [ [ "X-Logres-Signature", "2aa07194d8b7416783dd03e9fc9003ffe7fb7562f03f9b3a1e7ff43993d7391f" ] ],
+    "body" : "{\"n\":1}",
+    "expect" : {
+      "accepted" : false,
+      "status" : 401,
+      "reason" : "MISSING_TIMESTAMP"
+    }
+  }, {
+    "name" : "requireSignature false: X-Logres signed and right",
+    "setup" : {
+      "signingSecret" : "whsec-test-only",
+      "bearerToken" : null,
+      "requireSignature" : false
+    },
+    "headers" : [ [ "X-Logres-Signature", "2aa07194d8b7416783dd03e9fc9003ffe7fb7562f03f9b3a1e7ff43993d7391f" ], [ "X-Logres-Timestamp", "2026-10-09T12:00:00.000Z" ] ],
+    "body" : "{\"n\":1}",
+    "expect" : {
+      "accepted" : true
+    }
+  }, {
+    "name" : "requireSignature true: only an X-Logres-Timestamp header",
+    "setup" : {
+      "signingSecret" : "whsec-test-only",
+      "bearerToken" : null,
+      "requireSignature" : true
+    },
+    "headers" : [ [ "X-Logres-Timestamp", "2026-10-09T12:00:00.000Z" ] ],
     "body" : "{\"n\":1}",
     "expect" : {
       "accepted" : false,

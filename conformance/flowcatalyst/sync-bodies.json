@@ -1,0 +1,2205 @@
+{
+  "description": "The requests the definition sync sends (flowcatalyst contract section 2): per case an application, the definitions it declares, and the full list of sync requests (method, path, JSON body) that sending them makes. The vector fixes what is on the wire, not how a language declares it. SOURCES: every body was validated by a script against the platform's locked API description (flowcatalyst-go api/openapi.lock.json, read at platform commit 461e3af7: required members, member names, additionalProperties false on every item) and the wire rules are those of the lock file and of contract section 2. Bodies checked per category (POST /api/applications/{appCode}/<resource>/sync; operation id, request schema, item schema): roles: syncRoles, SyncRolesRequest, SyncRoleInputRequest; event-types: syncEventTypes, SyncEventTypesRequest, SyncEventTypeInputRequest; connections: syncConnections, SyncConnectionsRequest, SyncConnectionInputRequest; dispatch-pools: syncDispatchPools, SyncDispatchPoolsRequest, SyncDispatchPoolInputRequest; subscriptions: syncSubscriptions, SyncSubscriptionsRequest, SyncSubscriptionInputRequest (bindings SyncSubscriptionEventTypeRequest); processes: syncProcesses, SyncProcessesRequest, SyncProcessInputRequest; scheduled-jobs: syncScheduledJobs, SyncScheduledJobsRequest, SyncScheduledJobInputRequest; docs: syncAppDocs, SyncDocsRequest, SyncDocInputRequest. Permissions have no endpoint: they travel only inside role bodies (contract section 2 and the Go declaring API's rule); a declared permission no role grants is not sent. Out of scope of this vector (other categories the module can also sync): mail types, push, flags, meters, resources, the admin sections' definitions, client-scoped definitions (clientId), principals, openapi, searchable keys.\n\nINPUT. application: code (the application code, flowcatalyst.application; it is the second path segment after /api/applications), optional subscriptionTargetBaseUrl (flowcatalyst.subscription-target-base-url, absent = not set), optional receiversPath (flowcatalyst.receivers.path, default '/fc'), optional handlers (codes for which the service registers a scheduled-job handler; any non-empty list means 'the service has a scheduled-job handler'; receivers are enabled). definitions: language-neutral, every member named as on the wire. A member that is absent was not declared. permissions: [{code, description}]. roles: [{name, displayName, description, permissions: [codes], clientManaged}] (name without the 'app:' prefix; every permission a role names is also in permissions). eventTypes: [{code, name, description}]. connections: [{code, name, description}]. dispatchPools: [{code, name, description, concurrency, rateLimit}] (rateLimit is per minute). subscriptions: [{code, name, description, target, eventTypes: [event type codes], connectionCode, sharedConnection, dispatchPoolCode, mode (IMMEDIATE or BLOCK_ON_ERROR), maxRetries, timeoutSeconds, dataOnly}]; connectionCode is one of the application's own connections unless sharedConnection is true. processes: [{code, name, description, body, diagramType, tags}]. scheduledJobs: [{code, name, description, crons (six fields, seconds first), timezone, payload (any JSON value), concurrent, tracksCompletion, timeoutSeconds, deliveryMaxAttempts, targetUrl}]. docs: [{slug, content, title}]. Mapping to a declaration: each language's own declaring API for the category (Go: Definitions.EventType, Permission, Role, Connection or ConnectionOf, DispatchPool, Subscription, Process, ScheduledJob, Docs or DocsOf; Java and Rust their equivalents); the category and member names above are the wire's, not a language's. Items are always declared in the order of their list, under one module. Declared codes are valid as the application's code requires (event type, permission and process codes start with the application code).\n\nEXPECT. expect.requests is the full list of requests the sync sends for the case, without the OAuth token request. Each request is the HTTP method, the path (the query string is compared by the rule in ABSENT EQUALS) and the complete body, compared as a parsed JSON value (member order and whitespace are free; after the ABSENT EQUALS step every member listed is required and no other member may be present; arrays are compared in order). WHICH REQUESTS: one request per category that has at least one declared item, none for a category without items (decided 2026-12-17: an empty category is never sent as an empty list, which for docs would remove every page; an application that declares nothing, or only permissions no role grants, sends no sync request at all). ORDER BETWEEN CATEGORIES: the contract does not fix it (the order of contract section 2's Rust paragraph is that implementation's), so a runner compares the requests as a set keyed by 'METHOD path', and applies expect.order: each pair [a, b] names two resources (the path segment before /sync), and when both were sent a's request is sent before b's, because a subscription's connection and dispatch pool must exist first. The requests are listed in the order Go and Rust send them (roles, event types, connections, dispatch pools, subscriptions, processes, scheduled jobs, docs). ORDER OF ITEMS: declaration order (decided 2026-12-17), across modules in the order they contributed; nothing is sorted; the order of the members of one item (permissions of a role, crons, event types, tags) is declaration order too.\n\nWIRE RULES (the lock file and contract section 2). One request per category, body {<list>: [item, ...]} with the list named roles, eventTypes, connections, pools (dispatch pools), subscriptions, processes, jobs (scheduled jobs) or docs. An item carries the members of its input under the same names, except: a subscription's eventTypes become [{eventTypeCode: <code>}, ...] (no filter, no other member); a role's permissions is a list of permission codes, and a role with none has no permissions member; the target of a subscription (and the targetUrl of a job) is trimmed, and a path starting with '/' is resolved against subscriptionTargetBaseUrl (the base without trailing slashes, then the path; contract section 2, 'Scheduled-job targets'); a job that declares no target, with subscriptionTargetBaseUrl set, receivers enabled and ANY scheduled-job handler registered in the service (not necessarily one for this job; contract section 2), is sent targetUrl {base without trailing slashes}{receiversPath}/scheduled-jobs; with no base the declared target is sent as declared, or none. An optional member that was not declared is absent from the item in the expected bodies. Whether a runner's actual request may carry such a member at its zero value is decided by 'absentEquals' (below), not by a general rule. A payload is any JSON value, sent as given. Top-level request members other than the list are never sent (no clientId, archiveUnlisted or $schema).\n\nUNDECIDED. The top-level array 'undecided' holds inputs for which the contract and the lock file do not decide the wire (name, application, definitions, observedGo, question); runners skip it. It is empty: its six entries were decided on 2026-12-17 (owner ruling: Go's answer is the rule). Five are cases now. The sixth has no case because nothing is sent: NO FILTER. No framework offers a filter on a subscription's event type; the platform refuses a non-empty one with 400 FILTER_NOT_SUPPORTED, so a binding is always {eventTypeCode} alone. A connection declares code and name and may declare a description (externalId is not offered); a documentation page declares slug and content and may declare a title.\n\nABSENT EQUALS (decided; was an undecided question). The platform's request types read an omitted member and an explicit false or [] identically: the members are non-pointer bool or slice fields of the platform's request structs, and its handlers do not distinguish them. 'absentEquals.members' lists, per resource, the member (a JSON path inside the body; '[]' means every item of that list; no '[]' means the top of the body), the value that equals absence, and the platform struct and field it was read from. 'absentEquals.query' lists the query parameters, per resource, whose given value equals absence (removeUnlisted=false). Before comparing, a runner removes from BOTH the expected and the actual request every listed member of that resource that carries the listed value; then bodies are equal as parsed JSON with no extras, as before. A query string made only of listed pairs for that resource equals no query string; any other query string, or a listed parameter with another value (removeUnlisted=true), is a failure. The list is closed: it names every member that equals absence; no other member (a string, an empty string, a pointer-typed member, 0, null) may differ from the expected body. 'absentEquals.notListed' says what was deliberately left out and why. A runner that meets an entry it does not understand fails.\n\nALLOWED DIFFERENCES. 'allowedDifferences' lists deliberate differences per language, each with a reason. No language has an allowed difference today (the list is empty); an entry, when there is one, is applied as the howToRun says.",
+  "howToRun": "For each case in 'cases': configure the application from 'application' (code, subscription-target-base-url, receivers.path), declare the 'definitions' with the language's real declaring API (a category or member you cannot declare is a failure of the runner, not something to skip), register a scheduled-job handler for each code in application.handlers, then run the real sync (apply) against a fake platform that records the method, path, query string and body of every request it receives and answers each sync request as the platform would (200 with created counts; the token request is answered and not counted). Compare the recorded sync requests with expect.requests: the same set of 'METHOD path' keys (a request the vector does not list fails, a listed one not sent fails, one sent twice fails), every body equal as a parsed JSON value, every query string empty after removing the 'absentEquals.query' pairs of its resource, every body equal after the 'absentEquals.members' step of the description (applied to both sides), and every pair in expect.order sent in that order. Fail on an empty 'cases' and on an input member the runner does not know how to declare. A case whose expect.requests is empty is a real case: the sync must run and send no sync request at all. Skip 'undecided' (check only that each entry has a name and a question). Go: go/logres sync_bodies_vector_test.go (TestSyncBodiesVectors). The vector was written by hand from the lock file and the contract, not by Java: Java and Rust compare, and a mismatch is read against the lock file first. ALLOWED DIFFERENCES: for the language it runs, a runner drops the request named in the matching 'allowedDifferences' entry from expect.requests before comparing (no language has an entry today, so nothing is dropped; a request a runner sends that was dropped would still be a failure). A runner must not apply another language's entries: Go and Rust compare the docs request.",
+  "cases": [
+    {
+      "name": "roles, minimal: a name only",
+      "application": {
+        "code": "orders"
+      },
+      "definitions": {
+        "roles": [
+          {
+            "name": "clerk"
+          }
+        ]
+      },
+      "expect": {
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/api/applications/orders/roles/sync",
+            "body": {
+              "roles": [
+                {
+                  "name": "clerk"
+                }
+              ]
+            }
+          }
+        ],
+        "order": [
+          [
+            "connections",
+            "subscriptions"
+          ],
+          [
+            "dispatch-pools",
+            "subscriptions"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "event types, minimal: code and name",
+      "application": {
+        "code": "orders"
+      },
+      "definitions": {
+        "eventTypes": [
+          {
+            "code": "orders:sales:order:placed",
+            "name": "Order placed"
+          }
+        ]
+      },
+      "expect": {
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/api/applications/orders/event-types/sync",
+            "body": {
+              "eventTypes": [
+                {
+                  "code": "orders:sales:order:placed",
+                  "name": "Order placed"
+                }
+              ]
+            }
+          }
+        ],
+        "order": [
+          [
+            "connections",
+            "subscriptions"
+          ],
+          [
+            "dispatch-pools",
+            "subscriptions"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "connections, minimal: code and name",
+      "application": {
+        "code": "orders"
+      },
+      "definitions": {
+        "connections": [
+          {
+            "code": "erp",
+            "name": "ERP"
+          }
+        ]
+      },
+      "expect": {
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/api/applications/orders/connections/sync",
+            "body": {
+              "connections": [
+                {
+                  "code": "erp",
+                  "name": "ERP"
+                }
+              ]
+            }
+          }
+        ],
+        "order": [
+          [
+            "connections",
+            "subscriptions"
+          ],
+          [
+            "dispatch-pools",
+            "subscriptions"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "dispatch pools, minimal: code and name",
+      "application": {
+        "code": "orders"
+      },
+      "definitions": {
+        "dispatchPools": [
+          {
+            "code": "fast",
+            "name": "Fast"
+          }
+        ]
+      },
+      "expect": {
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/api/applications/orders/dispatch-pools/sync",
+            "body": {
+              "pools": [
+                {
+                  "code": "fast",
+                  "name": "Fast"
+                }
+              ]
+            }
+          }
+        ],
+        "order": [
+          [
+            "connections",
+            "subscriptions"
+          ],
+          [
+            "dispatch-pools",
+            "subscriptions"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "subscriptions, minimal: code, name, target and one event type",
+      "application": {
+        "code": "orders"
+      },
+      "definitions": {
+        "subscriptions": [
+          {
+            "code": "on-placed",
+            "name": "On placed",
+            "target": "https://orders.example.com/hooks/placed",
+            "eventTypes": [
+              "orders:sales:order:placed"
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/api/applications/orders/subscriptions/sync",
+            "body": {
+              "subscriptions": [
+                {
+                  "code": "on-placed",
+                  "name": "On placed",
+                  "target": "https://orders.example.com/hooks/placed",
+                  "eventTypes": [
+                    {
+                      "eventTypeCode": "orders:sales:order:placed"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ],
+        "order": [
+          [
+            "connections",
+            "subscriptions"
+          ],
+          [
+            "dispatch-pools",
+            "subscriptions"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "processes, minimal: code and name",
+      "application": {
+        "code": "orders"
+      },
+      "definitions": {
+        "processes": [
+          {
+            "code": "orders:sales:checkout",
+            "name": "Checkout"
+          }
+        ]
+      },
+      "expect": {
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/api/applications/orders/processes/sync",
+            "body": {
+              "processes": [
+                {
+                  "code": "orders:sales:checkout",
+                  "name": "Checkout"
+                }
+              ]
+            }
+          }
+        ],
+        "order": [
+          [
+            "connections",
+            "subscriptions"
+          ],
+          [
+            "dispatch-pools",
+            "subscriptions"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "scheduled jobs, minimal: code, name and one cron",
+      "application": {
+        "code": "orders"
+      },
+      "definitions": {
+        "scheduledJobs": [
+          {
+            "code": "nightly",
+            "name": "Nightly",
+            "crons": [
+              "0 0 2 * * *"
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/api/applications/orders/scheduled-jobs/sync",
+            "body": {
+              "jobs": [
+                {
+                  "code": "nightly",
+                  "name": "Nightly",
+                  "crons": [
+                    "0 0 2 * * *"
+                  ]
+                }
+              ]
+            }
+          }
+        ],
+        "order": [
+          [
+            "connections",
+            "subscriptions"
+          ],
+          [
+            "dispatch-pools",
+            "subscriptions"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "docs, minimal: slug and content",
+      "application": {
+        "code": "orders"
+      },
+      "definitions": {
+        "docs": [
+          {
+            "slug": "guide",
+            "content": "# Guide"
+          }
+        ]
+      },
+      "expect": {
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/api/applications/orders/docs/sync",
+            "body": {
+              "docs": [
+                {
+                  "slug": "guide",
+                  "content": "# Guide"
+                }
+              ]
+            }
+          }
+        ],
+        "order": [
+          [
+            "connections",
+            "subscriptions"
+          ],
+          [
+            "dispatch-pools",
+            "subscriptions"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "roles, every optional member",
+      "application": {
+        "code": "orders"
+      },
+      "definitions": {
+        "permissions": [
+          {
+            "code": "orders:sales:order:read",
+            "description": "Read orders"
+          },
+          {
+            "code": "orders:sales:order:write",
+            "description": "Write orders"
+          }
+        ],
+        "roles": [
+          {
+            "name": "clerk",
+            "displayName": "Order clerk",
+            "description": "Takes and amends orders.",
+            "permissions": [
+              "orders:sales:order:read",
+              "orders:sales:order:write"
+            ],
+            "clientManaged": true
+          }
+        ]
+      },
+      "expect": {
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/api/applications/orders/roles/sync",
+            "body": {
+              "roles": [
+                {
+                  "name": "clerk",
+                  "displayName": "Order clerk",
+                  "description": "Takes and amends orders.",
+                  "permissions": [
+                    "orders:sales:order:read",
+                    "orders:sales:order:write"
+                  ],
+                  "clientManaged": true
+                }
+              ]
+            }
+          }
+        ],
+        "order": [
+          [
+            "connections",
+            "subscriptions"
+          ],
+          [
+            "dispatch-pools",
+            "subscriptions"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "event types, every optional member",
+      "application": {
+        "code": "orders"
+      },
+      "definitions": {
+        "eventTypes": [
+          {
+            "code": "orders:sales:order:placed",
+            "name": "Order placed",
+            "description": "A customer placed an order."
+          }
+        ]
+      },
+      "expect": {
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/api/applications/orders/event-types/sync",
+            "body": {
+              "eventTypes": [
+                {
+                  "code": "orders:sales:order:placed",
+                  "name": "Order placed",
+                  "description": "A customer placed an order."
+                }
+              ]
+            }
+          }
+        ],
+        "order": [
+          [
+            "connections",
+            "subscriptions"
+          ],
+          [
+            "dispatch-pools",
+            "subscriptions"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "dispatch pools, every optional member",
+      "application": {
+        "code": "orders"
+      },
+      "definitions": {
+        "dispatchPools": [
+          {
+            "code": "fast",
+            "name": "Fast",
+            "description": "The fast lane.",
+            "concurrency": 5,
+            "rateLimit": 300
+          }
+        ]
+      },
+      "expect": {
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/api/applications/orders/dispatch-pools/sync",
+            "body": {
+              "pools": [
+                {
+                  "code": "fast",
+                  "name": "Fast",
+                  "description": "The fast lane.",
+                  "concurrency": 5,
+                  "rateLimit": 300
+                }
+              ]
+            }
+          }
+        ],
+        "order": [
+          [
+            "connections",
+            "subscriptions"
+          ],
+          [
+            "dispatch-pools",
+            "subscriptions"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "subscriptions, every optional member (an own connection)",
+      "application": {
+        "code": "orders"
+      },
+      "definitions": {
+        "subscriptions": [
+          {
+            "code": "on-placed",
+            "name": "On placed",
+            "description": "Tells the warehouse.",
+            "target": "https://orders.example.com/hooks/placed",
+            "eventTypes": [
+              "orders:sales:order:placed"
+            ],
+            "connectionCode": "erp",
+            "dispatchPoolCode": "fast",
+            "mode": "BLOCK_ON_ERROR",
+            "maxRetries": 7,
+            "timeoutSeconds": 45,
+            "dataOnly": true
+          }
+        ]
+      },
+      "expect": {
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/api/applications/orders/subscriptions/sync",
+            "body": {
+              "subscriptions": [
+                {
+                  "code": "on-placed",
+                  "name": "On placed",
+                  "description": "Tells the warehouse.",
+                  "target": "https://orders.example.com/hooks/placed",
+                  "eventTypes": [
+                    {
+                      "eventTypeCode": "orders:sales:order:placed"
+                    }
+                  ],
+                  "connectionCode": "erp",
+                  "dispatchPoolCode": "fast",
+                  "mode": "BLOCK_ON_ERROR",
+                  "maxRetries": 7,
+                  "timeoutSeconds": 45,
+                  "dataOnly": true
+                }
+              ]
+            }
+          }
+        ],
+        "order": [
+          [
+            "connections",
+            "subscriptions"
+          ],
+          [
+            "dispatch-pools",
+            "subscriptions"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "subscriptions, a shared connection and mode IMMEDIATE",
+      "application": {
+        "code": "orders"
+      },
+      "definitions": {
+        "subscriptions": [
+          {
+            "code": "on-placed",
+            "name": "On placed",
+            "target": "https://orders.example.com/hooks/placed",
+            "eventTypes": [
+              "orders:sales:order:placed"
+            ],
+            "connectionCode": "partner-gateway",
+            "sharedConnection": true,
+            "mode": "IMMEDIATE"
+          }
+        ]
+      },
+      "expect": {
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/api/applications/orders/subscriptions/sync",
+            "body": {
+              "subscriptions": [
+                {
+                  "code": "on-placed",
+                  "name": "On placed",
+                  "target": "https://orders.example.com/hooks/placed",
+                  "eventTypes": [
+                    {
+                      "eventTypeCode": "orders:sales:order:placed"
+                    }
+                  ],
+                  "connectionCode": "partner-gateway",
+                  "sharedConnection": true,
+                  "mode": "IMMEDIATE"
+                }
+              ]
+            }
+          }
+        ],
+        "order": [
+          [
+            "connections",
+            "subscriptions"
+          ],
+          [
+            "dispatch-pools",
+            "subscriptions"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "processes, every optional member",
+      "application": {
+        "code": "orders"
+      },
+      "definitions": {
+        "processes": [
+          {
+            "code": "orders:sales:checkout",
+            "name": "Checkout",
+            "description": "How an order is taken.",
+            "body": "graph TD\n  A[Cart] --> B[Pay]",
+            "diagramType": "mermaid",
+            "tags": [
+              "sales",
+              "checkout"
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/api/applications/orders/processes/sync",
+            "body": {
+              "processes": [
+                {
+                  "code": "orders:sales:checkout",
+                  "name": "Checkout",
+                  "description": "How an order is taken.",
+                  "body": "graph TD\n  A[Cart] --> B[Pay]",
+                  "diagramType": "mermaid",
+                  "tags": [
+                    "sales",
+                    "checkout"
+                  ]
+                }
+              ]
+            }
+          }
+        ],
+        "order": [
+          [
+            "connections",
+            "subscriptions"
+          ],
+          [
+            "dispatch-pools",
+            "subscriptions"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "scheduled jobs, every optional member",
+      "application": {
+        "code": "orders"
+      },
+      "definitions": {
+        "scheduledJobs": [
+          {
+            "code": "nightly",
+            "name": "Nightly",
+            "description": "Rolls the day up.",
+            "crons": [
+              "0 0 2 * * *"
+            ],
+            "timezone": "Africa/Johannesburg",
+            "payload": {
+              "batch": 500,
+              "dryRun": false,
+              "tags": [
+                "a",
+                "b"
+              ]
+            },
+            "concurrent": true,
+            "tracksCompletion": true,
+            "timeoutSeconds": 600,
+            "deliveryMaxAttempts": 5,
+            "targetUrl": "https://jobs.example.com/run/nightly"
+          }
+        ]
+      },
+      "expect": {
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/api/applications/orders/scheduled-jobs/sync",
+            "body": {
+              "jobs": [
+                {
+                  "code": "nightly",
+                  "name": "Nightly",
+                  "description": "Rolls the day up.",
+                  "crons": [
+                    "0 0 2 * * *"
+                  ],
+                  "timezone": "Africa/Johannesburg",
+                  "payload": {
+                    "batch": 500,
+                    "dryRun": false,
+                    "tags": [
+                      "a",
+                      "b"
+                    ]
+                  },
+                  "concurrent": true,
+                  "tracksCompletion": true,
+                  "timeoutSeconds": 600,
+                  "deliveryMaxAttempts": 5,
+                  "targetUrl": "https://jobs.example.com/run/nightly"
+                }
+              ]
+            }
+          }
+        ],
+        "order": [
+          [
+            "connections",
+            "subscriptions"
+          ],
+          [
+            "dispatch-pools",
+            "subscriptions"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "a permission no role grants is not sent; the role carries the granted ones",
+      "application": {
+        "code": "orders"
+      },
+      "definitions": {
+        "permissions": [
+          {
+            "code": "orders:sales:order:read",
+            "description": "Read orders"
+          },
+          {
+            "code": "orders:sales:order:orphan",
+            "description": "Granted by no role"
+          }
+        ],
+        "roles": [
+          {
+            "name": "viewer",
+            "permissions": [
+              "orders:sales:order:read"
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/api/applications/orders/roles/sync",
+            "body": {
+              "roles": [
+                {
+                  "name": "viewer",
+                  "permissions": [
+                    "orders:sales:order:read"
+                  ]
+                }
+              ]
+            }
+          }
+        ],
+        "order": [
+          [
+            "connections",
+            "subscriptions"
+          ],
+          [
+            "dispatch-pools",
+            "subscriptions"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "the application code is the second path segment under /api/applications",
+      "application": {
+        "code": "acme-shop"
+      },
+      "definitions": {
+        "eventTypes": [
+          {
+            "code": "acme-shop:sales:order:placed",
+            "name": "Order placed"
+          }
+        ],
+        "docs": [
+          {
+            "slug": "guide",
+            "content": "# Guide"
+          }
+        ]
+      },
+      "expect": {
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/api/applications/acme-shop/event-types/sync",
+            "body": {
+              "eventTypes": [
+                {
+                  "code": "acme-shop:sales:order:placed",
+                  "name": "Order placed"
+                }
+              ]
+            }
+          },
+          {
+            "method": "POST",
+            "path": "/api/applications/acme-shop/docs/sync",
+            "body": {
+              "docs": [
+                {
+                  "slug": "guide",
+                  "content": "# Guide"
+                }
+              ]
+            }
+          }
+        ],
+        "order": [
+          [
+            "connections",
+            "subscriptions"
+          ],
+          [
+            "dispatch-pools",
+            "subscriptions"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "a path target of a subscription resolves against the base; an absolute one is as declared",
+      "application": {
+        "code": "orders",
+        "subscriptionTargetBaseUrl": "http://svc.example:8091//"
+      },
+      "definitions": {
+        "subscriptions": [
+          {
+            "code": "abs",
+            "name": "Absolute",
+            "target": "https://elsewhere.example/hooks",
+            "eventTypes": [
+              "orders:sales:order:placed"
+            ]
+          },
+          {
+            "code": "rel",
+            "name": "Relative",
+            "target": "/hooks/placed",
+            "eventTypes": [
+              "orders:sales:order:placed"
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/api/applications/orders/subscriptions/sync",
+            "body": {
+              "subscriptions": [
+                {
+                  "code": "abs",
+                  "name": "Absolute",
+                  "target": "https://elsewhere.example/hooks",
+                  "eventTypes": [
+                    {
+                      "eventTypeCode": "orders:sales:order:placed"
+                    }
+                  ]
+                },
+                {
+                  "code": "rel",
+                  "name": "Relative",
+                  "target": "http://svc.example:8091/hooks/placed",
+                  "eventTypes": [
+                    {
+                      "eventTypeCode": "orders:sales:order:placed"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ],
+        "order": [
+          [
+            "connections",
+            "subscriptions"
+          ],
+          [
+            "dispatch-pools",
+            "subscriptions"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "a job with no target and a registered handler is sent the service's own receiver; a path target resolves",
+      "application": {
+        "code": "orders",
+        "subscriptionTargetBaseUrl": "http://svc.example:8091",
+        "receiversPath": "/hooks",
+        "handlers": [
+          "nightly"
+        ]
+      },
+      "definitions": {
+        "scheduledJobs": [
+          {
+            "code": "nightly",
+            "name": "Nightly",
+            "crons": [
+              "0 0 2 * * *"
+            ]
+          },
+          {
+            "code": "reindex",
+            "name": "Reindex",
+            "crons": [
+              "0 0 3 * * *"
+            ],
+            "targetUrl": "/custom/reindex"
+          },
+          {
+            "code": "weekly",
+            "name": "Weekly",
+            "crons": [
+              "0 0 4 * * 1"
+            ],
+            "targetUrl": "https://jobs.example.com/weekly"
+          }
+        ]
+      },
+      "expect": {
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/api/applications/orders/scheduled-jobs/sync",
+            "body": {
+              "jobs": [
+                {
+                  "code": "nightly",
+                  "name": "Nightly",
+                  "crons": [
+                    "0 0 2 * * *"
+                  ],
+                  "targetUrl": "http://svc.example:8091/hooks/scheduled-jobs"
+                },
+                {
+                  "code": "reindex",
+                  "name": "Reindex",
+                  "crons": [
+                    "0 0 3 * * *"
+                  ],
+                  "targetUrl": "http://svc.example:8091/custom/reindex"
+                },
+                {
+                  "code": "weekly",
+                  "name": "Weekly",
+                  "crons": [
+                    "0 0 4 * * 1"
+                  ],
+                  "targetUrl": "https://jobs.example.com/weekly"
+                }
+              ]
+            }
+          }
+        ],
+        "order": [
+          [
+            "connections",
+            "subscriptions"
+          ],
+          [
+            "dispatch-pools",
+            "subscriptions"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "characters that need JSON escaping in names, descriptions, bodies and contents",
+      "application": {
+        "code": "orders"
+      },
+      "definitions": {
+        "permissions": [
+          {
+            "code": "orders:sales:order:read",
+            "description": "He said \"go\" \\ and left\nthen\ttabbed; café 日本 😀 <b>&amp;</b>   \u0001"
+          }
+        ],
+        "roles": [
+          {
+            "name": "clerk",
+            "displayName": "He said \"go\" \\ and left\nthen\ttabbed; café 日本 😀 <b>&amp;</b>   \u0001",
+            "description": "He said \"go\" \\ and left\nthen\ttabbed; café 日本 😀 <b>&amp;</b>   \u0001",
+            "permissions": [
+              "orders:sales:order:read"
+            ]
+          }
+        ],
+        "eventTypes": [
+          {
+            "code": "orders:sales:order:placed",
+            "name": "He said \"go\" \\ and left\nthen\ttabbed; café 日本 😀 <b>&amp;</b>   \u0001",
+            "description": "He said \"go\" \\ and left\nthen\ttabbed; café 日本 😀 <b>&amp;</b>   \u0001"
+          }
+        ],
+        "connections": [
+          {
+            "code": "erp",
+            "name": "He said \"go\" \\ and left\nthen\ttabbed; café 日本 😀 <b>&amp;</b>   \u0001"
+          }
+        ],
+        "dispatchPools": [
+          {
+            "code": "fast",
+            "name": "He said \"go\" \\ and left\nthen\ttabbed; café 日本 😀 <b>&amp;</b>   \u0001",
+            "description": "He said \"go\" \\ and left\nthen\ttabbed; café 日本 😀 <b>&amp;</b>   \u0001"
+          }
+        ],
+        "subscriptions": [
+          {
+            "code": "on-placed",
+            "name": "He said \"go\" \\ and left\nthen\ttabbed; café 日本 😀 <b>&amp;</b>   \u0001",
+            "description": "He said \"go\" \\ and left\nthen\ttabbed; café 日本 😀 <b>&amp;</b>   \u0001",
+            "target": "https://orders.example.com/hooks/placed",
+            "eventTypes": [
+              "orders:sales:order:placed"
+            ]
+          }
+        ],
+        "processes": [
+          {
+            "code": "orders:sales:checkout",
+            "name": "He said \"go\" \\ and left\nthen\ttabbed; café 日本 😀 <b>&amp;</b>   \u0001",
+            "description": "He said \"go\" \\ and left\nthen\ttabbed; café 日本 😀 <b>&amp;</b>   \u0001",
+            "body": "He said \"go\" \\ and left\nthen\ttabbed; café 日本 😀 <b>&amp;</b>   \u0001",
+            "tags": [
+              "He said \"go\" \\ and left\nthen\ttabbed; café 日本 😀 <b>&amp;</b>   \u0001"
+            ]
+          }
+        ],
+        "scheduledJobs": [
+          {
+            "code": "nightly",
+            "name": "He said \"go\" \\ and left\nthen\ttabbed; café 日本 😀 <b>&amp;</b>   \u0001",
+            "description": "He said \"go\" \\ and left\nthen\ttabbed; café 日本 😀 <b>&amp;</b>   \u0001",
+            "crons": [
+              "0 0 2 * * *"
+            ],
+            "payload": {
+              "text": "He said \"go\" \\ and left\nthen\ttabbed; café 日本 😀 <b>&amp;</b>   \u0001",
+              "He said \"go\" \\ and left\nthen\ttabbed; café 日本 😀 <b>&amp;</b>   \u0001": [
+                "He said \"go\" \\ and left\nthen\ttabbed; café 日本 😀 <b>&amp;</b>   \u0001"
+              ]
+            }
+          }
+        ],
+        "docs": [
+          {
+            "slug": "guide",
+            "content": "He said \"go\" \\ and left\nthen\ttabbed; café 日本 😀 <b>&amp;</b>   \u0001\n\n```mermaid\ngraph TD\n```\n"
+          }
+        ]
+      },
+      "expect": {
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/api/applications/orders/roles/sync",
+            "body": {
+              "roles": [
+                {
+                  "name": "clerk",
+                  "displayName": "He said \"go\" \\ and left\nthen\ttabbed; café 日本 😀 <b>&amp;</b>   \u0001",
+                  "description": "He said \"go\" \\ and left\nthen\ttabbed; café 日本 😀 <b>&amp;</b>   \u0001",
+                  "permissions": [
+                    "orders:sales:order:read"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "method": "POST",
+            "path": "/api/applications/orders/event-types/sync",
+            "body": {
+              "eventTypes": [
+                {
+                  "code": "orders:sales:order:placed",
+                  "name": "He said \"go\" \\ and left\nthen\ttabbed; café 日本 😀 <b>&amp;</b>   \u0001",
+                  "description": "He said \"go\" \\ and left\nthen\ttabbed; café 日本 😀 <b>&amp;</b>   \u0001"
+                }
+              ]
+            }
+          },
+          {
+            "method": "POST",
+            "path": "/api/applications/orders/connections/sync",
+            "body": {
+              "connections": [
+                {
+                  "code": "erp",
+                  "name": "He said \"go\" \\ and left\nthen\ttabbed; café 日本 😀 <b>&amp;</b>   \u0001"
+                }
+              ]
+            }
+          },
+          {
+            "method": "POST",
+            "path": "/api/applications/orders/dispatch-pools/sync",
+            "body": {
+              "pools": [
+                {
+                  "code": "fast",
+                  "name": "He said \"go\" \\ and left\nthen\ttabbed; café 日本 😀 <b>&amp;</b>   \u0001",
+                  "description": "He said \"go\" \\ and left\nthen\ttabbed; café 日本 😀 <b>&amp;</b>   \u0001"
+                }
+              ]
+            }
+          },
+          {
+            "method": "POST",
+            "path": "/api/applications/orders/subscriptions/sync",
+            "body": {
+              "subscriptions": [
+                {
+                  "code": "on-placed",
+                  "name": "He said \"go\" \\ and left\nthen\ttabbed; café 日本 😀 <b>&amp;</b>   \u0001",
+                  "description": "He said \"go\" \\ and left\nthen\ttabbed; café 日本 😀 <b>&amp;</b>   \u0001",
+                  "target": "https://orders.example.com/hooks/placed",
+                  "eventTypes": [
+                    {
+                      "eventTypeCode": "orders:sales:order:placed"
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "method": "POST",
+            "path": "/api/applications/orders/processes/sync",
+            "body": {
+              "processes": [
+                {
+                  "code": "orders:sales:checkout",
+                  "name": "He said \"go\" \\ and left\nthen\ttabbed; café 日本 😀 <b>&amp;</b>   \u0001",
+                  "description": "He said \"go\" \\ and left\nthen\ttabbed; café 日本 😀 <b>&amp;</b>   \u0001",
+                  "body": "He said \"go\" \\ and left\nthen\ttabbed; café 日本 😀 <b>&amp;</b>   \u0001",
+                  "tags": [
+                    "He said \"go\" \\ and left\nthen\ttabbed; café 日本 😀 <b>&amp;</b>   \u0001"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "method": "POST",
+            "path": "/api/applications/orders/scheduled-jobs/sync",
+            "body": {
+              "jobs": [
+                {
+                  "code": "nightly",
+                  "name": "He said \"go\" \\ and left\nthen\ttabbed; café 日本 😀 <b>&amp;</b>   \u0001",
+                  "description": "He said \"go\" \\ and left\nthen\ttabbed; café 日本 😀 <b>&amp;</b>   \u0001",
+                  "crons": [
+                    "0 0 2 * * *"
+                  ],
+                  "payload": {
+                    "text": "He said \"go\" \\ and left\nthen\ttabbed; café 日本 😀 <b>&amp;</b>   \u0001",
+                    "He said \"go\" \\ and left\nthen\ttabbed; café 日本 😀 <b>&amp;</b>   \u0001": [
+                      "He said \"go\" \\ and left\nthen\ttabbed; café 日本 😀 <b>&amp;</b>   \u0001"
+                    ]
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "method": "POST",
+            "path": "/api/applications/orders/docs/sync",
+            "body": {
+              "docs": [
+                {
+                  "slug": "guide",
+                  "content": "He said \"go\" \\ and left\nthen\ttabbed; café 日本 😀 <b>&amp;</b>   \u0001\n\n```mermaid\ngraph TD\n```\n"
+                }
+              ]
+            }
+          }
+        ],
+        "order": [
+          [
+            "connections",
+            "subscriptions"
+          ],
+          [
+            "dispatch-pools",
+            "subscriptions"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "the largest items: a role with five permissions, a subscription with four event types, a job with two crons",
+      "application": {
+        "code": "orders"
+      },
+      "definitions": {
+        "permissions": [
+          {
+            "code": "orders:sales:order:approve",
+            "description": "approve"
+          },
+          {
+            "code": "orders:sales:order:cancel",
+            "description": "cancel"
+          },
+          {
+            "code": "orders:sales:order:read",
+            "description": "read"
+          },
+          {
+            "code": "orders:sales:order:refund",
+            "description": "refund"
+          },
+          {
+            "code": "orders:sales:order:write",
+            "description": "write"
+          }
+        ],
+        "roles": [
+          {
+            "name": "manager",
+            "displayName": "Manager",
+            "description": "Everything on orders.",
+            "permissions": [
+              "orders:sales:order:approve",
+              "orders:sales:order:cancel",
+              "orders:sales:order:read",
+              "orders:sales:order:refund",
+              "orders:sales:order:write"
+            ],
+            "clientManaged": true
+          }
+        ],
+        "subscriptions": [
+          {
+            "code": "audit",
+            "name": "Audit",
+            "target": "https://orders.example.com/hooks/placed",
+            "eventTypes": [
+              "orders:sales:order:cancelled",
+              "orders:sales:order:placed",
+              "orders:sales:order:shipped",
+              "orders:billing:invoice:issued"
+            ],
+            "connectionCode": "erp",
+            "dispatchPoolCode": "fast",
+            "mode": "BLOCK_ON_ERROR",
+            "maxRetries": 10,
+            "timeoutSeconds": 120,
+            "dataOnly": true,
+            "description": "Everything that happens to an order."
+          }
+        ],
+        "processes": [
+          {
+            "code": "orders:sales:checkout",
+            "name": "Checkout",
+            "description": "d",
+            "body": "graph TD\n A-->B",
+            "diagramType": "mermaid",
+            "tags": [
+              "a",
+              "b",
+              "c"
+            ]
+          }
+        ],
+        "scheduledJobs": [
+          {
+            "code": "twice-daily",
+            "name": "Twice daily",
+            "crons": [
+              "0 0 6 * * *",
+              "0 0 18 * * *"
+            ],
+            "timezone": "UTC",
+            "payload": {
+              "nested": {
+                "list": [
+                  1,
+                  2,
+                  {
+                    "k": "v"
+                  }
+                ],
+                "flag": true
+              },
+              "n": 0
+            },
+            "concurrent": true,
+            "tracksCompletion": true,
+            "timeoutSeconds": 3600,
+            "deliveryMaxAttempts": 1,
+            "targetUrl": "https://jobs.example.com/twice"
+          }
+        ]
+      },
+      "expect": {
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/api/applications/orders/roles/sync",
+            "body": {
+              "roles": [
+                {
+                  "name": "manager",
+                  "displayName": "Manager",
+                  "description": "Everything on orders.",
+                  "permissions": [
+                    "orders:sales:order:approve",
+                    "orders:sales:order:cancel",
+                    "orders:sales:order:read",
+                    "orders:sales:order:refund",
+                    "orders:sales:order:write"
+                  ],
+                  "clientManaged": true
+                }
+              ]
+            }
+          },
+          {
+            "method": "POST",
+            "path": "/api/applications/orders/subscriptions/sync",
+            "body": {
+              "subscriptions": [
+                {
+                  "code": "audit",
+                  "name": "Audit",
+                  "target": "https://orders.example.com/hooks/placed",
+                  "eventTypes": [
+                    {
+                      "eventTypeCode": "orders:sales:order:cancelled"
+                    },
+                    {
+                      "eventTypeCode": "orders:sales:order:placed"
+                    },
+                    {
+                      "eventTypeCode": "orders:sales:order:shipped"
+                    },
+                    {
+                      "eventTypeCode": "orders:billing:invoice:issued"
+                    }
+                  ],
+                  "connectionCode": "erp",
+                  "dispatchPoolCode": "fast",
+                  "mode": "BLOCK_ON_ERROR",
+                  "maxRetries": 10,
+                  "timeoutSeconds": 120,
+                  "dataOnly": true,
+                  "description": "Everything that happens to an order."
+                }
+              ]
+            }
+          },
+          {
+            "method": "POST",
+            "path": "/api/applications/orders/processes/sync",
+            "body": {
+              "processes": [
+                {
+                  "code": "orders:sales:checkout",
+                  "name": "Checkout",
+                  "description": "d",
+                  "body": "graph TD\n A-->B",
+                  "diagramType": "mermaid",
+                  "tags": [
+                    "a",
+                    "b",
+                    "c"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "method": "POST",
+            "path": "/api/applications/orders/scheduled-jobs/sync",
+            "body": {
+              "jobs": [
+                {
+                  "code": "twice-daily",
+                  "name": "Twice daily",
+                  "crons": [
+                    "0 0 6 * * *",
+                    "0 0 18 * * *"
+                  ],
+                  "timezone": "UTC",
+                  "payload": {
+                    "nested": {
+                      "list": [
+                        1,
+                        2,
+                        {
+                          "k": "v"
+                        }
+                      ],
+                      "flag": true
+                    },
+                    "n": 0
+                  },
+                  "concurrent": true,
+                  "tracksCompletion": true,
+                  "timeoutSeconds": 3600,
+                  "deliveryMaxAttempts": 1,
+                  "targetUrl": "https://jobs.example.com/twice"
+                }
+              ]
+            }
+          }
+        ],
+        "order": [
+          [
+            "connections",
+            "subscriptions"
+          ],
+          [
+            "dispatch-pools",
+            "subscriptions"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "an application declaring every category, two or three items each",
+      "application": {
+        "code": "orders",
+        "subscriptionTargetBaseUrl": "http://svc.example:8091",
+        "handlers": [
+          "nightly"
+        ]
+      },
+      "definitions": {
+        "permissions": [
+          {
+            "code": "orders:billing:invoice:read",
+            "description": "Read invoices"
+          },
+          {
+            "code": "orders:sales:order:read",
+            "description": "Read orders"
+          },
+          {
+            "code": "orders:sales:order:write",
+            "description": "Write orders"
+          }
+        ],
+        "roles": [
+          {
+            "name": "admin",
+            "displayName": "Administrator",
+            "permissions": [
+              "orders:billing:invoice:read",
+              "orders:sales:order:read",
+              "orders:sales:order:write"
+            ]
+          },
+          {
+            "name": "clerk",
+            "description": "Takes orders.",
+            "permissions": [
+              "orders:sales:order:read",
+              "orders:sales:order:write"
+            ],
+            "clientManaged": true
+          },
+          {
+            "name": "viewer",
+            "permissions": [
+              "orders:sales:order:read"
+            ]
+          }
+        ],
+        "eventTypes": [
+          {
+            "code": "orders:billing:invoice:issued",
+            "name": "Invoice issued"
+          },
+          {
+            "code": "orders:sales:order:placed",
+            "name": "Order placed",
+            "description": "A customer placed an order."
+          },
+          {
+            "code": "orders:sales:order:shipped",
+            "name": "Order shipped"
+          }
+        ],
+        "connections": [
+          {
+            "code": "erp",
+            "name": "ERP"
+          },
+          {
+            "code": "warehouse",
+            "name": "Warehouse"
+          }
+        ],
+        "dispatchPools": [
+          {
+            "code": "bulk",
+            "name": "Bulk",
+            "concurrency": 2
+          },
+          {
+            "code": "fast",
+            "name": "Fast",
+            "rateLimit": 300,
+            "concurrency": 5
+          }
+        ],
+        "subscriptions": [
+          {
+            "code": "on-invoice",
+            "name": "On invoice",
+            "target": "/hooks/invoice",
+            "eventTypes": [
+              "orders:billing:invoice:issued"
+            ],
+            "connectionCode": "erp"
+          },
+          {
+            "code": "on-placed",
+            "name": "On placed",
+            "target": "https://orders.example.com/hooks/placed",
+            "eventTypes": [
+              "orders:sales:order:placed",
+              "orders:sales:order:shipped"
+            ],
+            "dispatchPoolCode": "fast",
+            "mode": "BLOCK_ON_ERROR",
+            "maxRetries": 3
+          },
+          {
+            "code": "on-shipped",
+            "name": "On shipped",
+            "description": "Tells the carrier.",
+            "target": "https://carrier.example/hooks",
+            "eventTypes": [
+              "orders:sales:order:shipped"
+            ],
+            "connectionCode": "warehouse",
+            "timeoutSeconds": 30,
+            "dataOnly": true
+          }
+        ],
+        "processes": [
+          {
+            "code": "orders:billing:invoicing",
+            "name": "Invoicing",
+            "body": "graph TD\n A-->B"
+          },
+          {
+            "code": "orders:sales:checkout",
+            "name": "Checkout",
+            "tags": [
+              "sales"
+            ]
+          }
+        ],
+        "scheduledJobs": [
+          {
+            "code": "nightly",
+            "name": "Nightly",
+            "crons": [
+              "0 0 2 * * *"
+            ],
+            "tracksCompletion": true
+          },
+          {
+            "code": "reindex",
+            "name": "Reindex",
+            "crons": [
+              "0 0 3 * * *"
+            ],
+            "timezone": "Africa/Johannesburg",
+            "targetUrl": "https://jobs.example.com/reindex"
+          },
+          {
+            "code": "weekly",
+            "name": "Weekly",
+            "description": "Mondays.",
+            "crons": [
+              "0 0 4 * * 1"
+            ],
+            "payload": {
+              "week": true
+            },
+            "timeoutSeconds": 900
+          }
+        ],
+        "docs": [
+          {
+            "slug": "faq",
+            "content": "# FAQ"
+          },
+          {
+            "slug": "guide",
+            "content": "# Guide\ntext"
+          },
+          {
+            "slug": "runbook",
+            "content": "# Runbook"
+          }
+        ]
+      },
+      "expect": {
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/api/applications/orders/roles/sync",
+            "body": {
+              "roles": [
+                {
+                  "name": "admin",
+                  "displayName": "Administrator",
+                  "permissions": [
+                    "orders:billing:invoice:read",
+                    "orders:sales:order:read",
+                    "orders:sales:order:write"
+                  ]
+                },
+                {
+                  "name": "clerk",
+                  "description": "Takes orders.",
+                  "permissions": [
+                    "orders:sales:order:read",
+                    "orders:sales:order:write"
+                  ],
+                  "clientManaged": true
+                },
+                {
+                  "name": "viewer",
+                  "permissions": [
+                    "orders:sales:order:read"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "method": "POST",
+            "path": "/api/applications/orders/event-types/sync",
+            "body": {
+              "eventTypes": [
+                {
+                  "code": "orders:billing:invoice:issued",
+                  "name": "Invoice issued"
+                },
+                {
+                  "code": "orders:sales:order:placed",
+                  "name": "Order placed",
+                  "description": "A customer placed an order."
+                },
+                {
+                  "code": "orders:sales:order:shipped",
+                  "name": "Order shipped"
+                }
+              ]
+            }
+          },
+          {
+            "method": "POST",
+            "path": "/api/applications/orders/connections/sync",
+            "body": {
+              "connections": [
+                {
+                  "code": "erp",
+                  "name": "ERP"
+                },
+                {
+                  "code": "warehouse",
+                  "name": "Warehouse"
+                }
+              ]
+            }
+          },
+          {
+            "method": "POST",
+            "path": "/api/applications/orders/dispatch-pools/sync",
+            "body": {
+              "pools": [
+                {
+                  "code": "bulk",
+                  "name": "Bulk",
+                  "concurrency": 2
+                },
+                {
+                  "code": "fast",
+                  "name": "Fast",
+                  "rateLimit": 300,
+                  "concurrency": 5
+                }
+              ]
+            }
+          },
+          {
+            "method": "POST",
+            "path": "/api/applications/orders/subscriptions/sync",
+            "body": {
+              "subscriptions": [
+                {
+                  "code": "on-invoice",
+                  "name": "On invoice",
+                  "target": "http://svc.example:8091/hooks/invoice",
+                  "eventTypes": [
+                    {
+                      "eventTypeCode": "orders:billing:invoice:issued"
+                    }
+                  ],
+                  "connectionCode": "erp"
+                },
+                {
+                  "code": "on-placed",
+                  "name": "On placed",
+                  "target": "https://orders.example.com/hooks/placed",
+                  "eventTypes": [
+                    {
+                      "eventTypeCode": "orders:sales:order:placed"
+                    },
+                    {
+                      "eventTypeCode": "orders:sales:order:shipped"
+                    }
+                  ],
+                  "dispatchPoolCode": "fast",
+                  "mode": "BLOCK_ON_ERROR",
+                  "maxRetries": 3
+                },
+                {
+                  "code": "on-shipped",
+                  "name": "On shipped",
+                  "description": "Tells the carrier.",
+                  "target": "https://carrier.example/hooks",
+                  "eventTypes": [
+                    {
+                      "eventTypeCode": "orders:sales:order:shipped"
+                    }
+                  ],
+                  "connectionCode": "warehouse",
+                  "timeoutSeconds": 30,
+                  "dataOnly": true
+                }
+              ]
+            }
+          },
+          {
+            "method": "POST",
+            "path": "/api/applications/orders/processes/sync",
+            "body": {
+              "processes": [
+                {
+                  "code": "orders:billing:invoicing",
+                  "name": "Invoicing",
+                  "body": "graph TD\n A-->B"
+                },
+                {
+                  "code": "orders:sales:checkout",
+                  "name": "Checkout",
+                  "tags": [
+                    "sales"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "method": "POST",
+            "path": "/api/applications/orders/scheduled-jobs/sync",
+            "body": {
+              "jobs": [
+                {
+                  "code": "nightly",
+                  "name": "Nightly",
+                  "crons": [
+                    "0 0 2 * * *"
+                  ],
+                  "tracksCompletion": true,
+                  "targetUrl": "http://svc.example:8091/fc/scheduled-jobs"
+                },
+                {
+                  "code": "reindex",
+                  "name": "Reindex",
+                  "crons": [
+                    "0 0 3 * * *"
+                  ],
+                  "timezone": "Africa/Johannesburg",
+                  "targetUrl": "https://jobs.example.com/reindex"
+                },
+                {
+                  "code": "weekly",
+                  "name": "Weekly",
+                  "description": "Mondays.",
+                  "crons": [
+                    "0 0 4 * * 1"
+                  ],
+                  "payload": {
+                    "week": true
+                  },
+                  "timeoutSeconds": 900,
+                  "targetUrl": "http://svc.example:8091/fc/scheduled-jobs"
+                }
+              ]
+            }
+          },
+          {
+            "method": "POST",
+            "path": "/api/applications/orders/docs/sync",
+            "body": {
+              "docs": [
+                {
+                  "slug": "faq",
+                  "content": "# FAQ"
+                },
+                {
+                  "slug": "guide",
+                  "content": "# Guide\ntext"
+                },
+                {
+                  "slug": "runbook",
+                  "content": "# Runbook"
+                }
+              ]
+            }
+          }
+        ],
+        "order": [
+          [
+            "connections",
+            "subscriptions"
+          ],
+          [
+            "dispatch-pools",
+            "subscriptions"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "nothing declared sends no request",
+      "application": {
+        "code": "orders"
+      },
+      "definitions": {},
+      "expect": {
+        "requests": [],
+        "order": [
+          [
+            "connections",
+            "subscriptions"
+          ],
+          [
+            "dispatch-pools",
+            "subscriptions"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "only a permission declared sends no request",
+      "application": {
+        "code": "orders"
+      },
+      "definitions": {
+        "permissions": [
+          {
+            "code": "orders:sales:order:read",
+            "description": "Read orders"
+          }
+        ]
+      },
+      "expect": {
+        "requests": [],
+        "order": [
+          [
+            "connections",
+            "subscriptions"
+          ],
+          [
+            "dispatch-pools",
+            "subscriptions"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "items are sent in the order they were declared, not sorted",
+      "application": {
+        "code": "orders"
+      },
+      "definitions": {
+        "roles": [
+          {
+            "name": "viewer"
+          },
+          {
+            "name": "admin"
+          },
+          {
+            "name": "clerk"
+          }
+        ],
+        "eventTypes": [
+          {
+            "code": "orders:sales:order:shipped",
+            "name": "Order shipped"
+          },
+          {
+            "code": "orders:billing:invoice:issued",
+            "name": "Invoice issued"
+          },
+          {
+            "code": "orders:sales:order:placed",
+            "name": "Order placed"
+          }
+        ],
+        "docs": [
+          {
+            "slug": "runbook",
+            "content": "r"
+          },
+          {
+            "slug": "faq",
+            "content": "f"
+          }
+        ]
+      },
+      "expect": {
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/api/applications/orders/roles/sync",
+            "body": {
+              "roles": [
+                {
+                  "name": "viewer"
+                },
+                {
+                  "name": "admin"
+                },
+                {
+                  "name": "clerk"
+                }
+              ]
+            }
+          },
+          {
+            "method": "POST",
+            "path": "/api/applications/orders/event-types/sync",
+            "body": {
+              "eventTypes": [
+                {
+                  "code": "orders:sales:order:shipped",
+                  "name": "Order shipped"
+                },
+                {
+                  "code": "orders:billing:invoice:issued",
+                  "name": "Invoice issued"
+                },
+                {
+                  "code": "orders:sales:order:placed",
+                  "name": "Order placed"
+                }
+              ]
+            }
+          },
+          {
+            "method": "POST",
+            "path": "/api/applications/orders/docs/sync",
+            "body": {
+              "docs": [
+                {
+                  "slug": "runbook",
+                  "content": "r"
+                },
+                {
+                  "slug": "faq",
+                  "content": "f"
+                }
+              ]
+            }
+          }
+        ],
+        "order": [
+          [
+            "connections",
+            "subscriptions"
+          ],
+          [
+            "dispatch-pools",
+            "subscriptions"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "a connection with a description",
+      "application": {
+        "code": "orders"
+      },
+      "definitions": {
+        "connections": [
+          {
+            "code": "erp",
+            "name": "ERP",
+            "description": "The ERP."
+          }
+        ]
+      },
+      "expect": {
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/api/applications/orders/connections/sync",
+            "body": {
+              "connections": [
+                {
+                  "code": "erp",
+                  "name": "ERP",
+                  "description": "The ERP."
+                }
+              ]
+            }
+          }
+        ],
+        "order": [
+          [
+            "connections",
+            "subscriptions"
+          ],
+          [
+            "dispatch-pools",
+            "subscriptions"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "a documentation page with a title",
+      "application": {
+        "code": "orders"
+      },
+      "definitions": {
+        "docs": [
+          {
+            "slug": "guide",
+            "title": "The guide",
+            "content": "no heading here"
+          }
+        ]
+      },
+      "expect": {
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/api/applications/orders/docs/sync",
+            "body": {
+              "docs": [
+                {
+                  "slug": "guide",
+                  "title": "The guide",
+                  "content": "no heading here"
+                }
+              ]
+            }
+          }
+        ],
+        "order": [
+          [
+            "connections",
+            "subscriptions"
+          ],
+          [
+            "dispatch-pools",
+            "subscriptions"
+          ]
+        ]
+      }
+    }
+  ],
+  "undecided": [],
+  "absentEquals": {
+    "members": [
+      {
+        "resource": "roles",
+        "member": "roles[].permissions",
+        "value": [],
+        "source": "flowcatalyst-go internal/platform/sdksync/api.go syncRoleInputRequest.Permissions []string (omitempty); role/operations/sync.go SyncRoles compares len(in.Permissions)==0 or SameSet, and stores append([]string(nil), in.Permissions...): empty and nil are one request"
+      },
+      {
+        "resource": "roles",
+        "member": "roles[].clientManaged",
+        "value": false,
+        "source": "flowcatalyst-go internal/platform/sdksync/api.go syncRoleInputRequest.ClientManaged bool (omitempty); role/operations/sync.go SyncRoleInput.ClientManaged bool"
+      },
+      {
+        "resource": "subscriptions",
+        "member": "subscriptions[].sharedConnection",
+        "value": false,
+        "source": "flowcatalyst-go internal/platform/sdksync/api.go syncSubscriptionInputRequest.SharedConnection bool (omitempty); subscription/operations/sync.go SyncSubscriptionInput.SharedConnection bool"
+      },
+      {
+        "resource": "subscriptions",
+        "member": "subscriptions[].dataOnly",
+        "value": false,
+        "source": "flowcatalyst-go internal/platform/sdksync/api.go syncSubscriptionInputRequest.DataOnly bool (omitempty); subscription/operations/sync.go SyncSubscriptionInput.DataOnly bool"
+      },
+      {
+        "resource": "scheduled-jobs",
+        "member": "jobs[].concurrent",
+        "value": false,
+        "source": "flowcatalyst-go internal/platform/sdksync/api.go syncScheduledJobInputRequest.Concurrent bool (omitempty)"
+      },
+      {
+        "resource": "scheduled-jobs",
+        "member": "jobs[].tracksCompletion",
+        "value": false,
+        "source": "flowcatalyst-go internal/platform/sdksync/api.go syncScheduledJobInputRequest.TracksCompletion bool (omitempty)"
+      },
+      {
+        "resource": "scheduled-jobs",
+        "member": "archiveUnlisted",
+        "value": false,
+        "source": "flowcatalyst-go internal/platform/sdksync/api.go syncScheduledJobsRequest.ArchiveUnlisted bool (omitempty), top of the body"
+      }
+    ],
+    "query": [
+      {
+        "resource": "roles",
+        "parameter": "removeUnlisted",
+        "value": "false",
+        "source": "flowcatalyst-go internal/platform/sdksync/api.go syncRolesInput.RemoveUnlisted bool `query:\"removeUnlisted\"`"
+      },
+      {
+        "resource": "event-types",
+        "parameter": "removeUnlisted",
+        "value": "false",
+        "source": "flowcatalyst-go internal/platform/sdksync/api.go syncEventTypesInput.RemoveUnlisted bool `query:\"removeUnlisted\"`"
+      },
+      {
+        "resource": "connections",
+        "parameter": "removeUnlisted",
+        "value": "false",
+        "source": "flowcatalyst-go internal/platform/sdksync/api.go syncConnectionsInput.RemoveUnlisted bool `query:\"removeUnlisted\"`"
+      },
+      {
+        "resource": "dispatch-pools",
+        "parameter": "removeUnlisted",
+        "value": "false",
+        "source": "flowcatalyst-go internal/platform/sdksync/api.go syncDispatchPoolsInput.RemoveUnlisted bool `query:\"removeUnlisted\"`"
+      },
+      {
+        "resource": "subscriptions",
+        "parameter": "removeUnlisted",
+        "value": "false",
+        "source": "flowcatalyst-go internal/platform/sdksync/api.go syncSubscriptionsInput.RemoveUnlisted bool `query:\"removeUnlisted\"`"
+      },
+      {
+        "resource": "processes",
+        "parameter": "removeUnlisted",
+        "value": "false",
+        "source": "flowcatalyst-go internal/platform/sdksync/api.go syncProcessesInput.RemoveUnlisted bool `query:\"removeUnlisted\"`"
+      }
+    ],
+    "notListed": "processes[].tags (as []): syncProcessInputRequest.Tags []string, but process/operations/sync.go treats nil and empty differently when it creates a process (`if in.Tags != nil { p.Tags = in.Tags }`), so absent and [] are not declared equal. Strings (even empty) and pointer members (*string, *int32) are not listed. Resources without removeUnlisted in the lock file (scheduled-jobs, docs) have no query entry."
+  },
+  "allowedDifferences": []
+}

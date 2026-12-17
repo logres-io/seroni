@@ -642,7 +642,10 @@ async fn read_only_store_returns_no_key_and_read_only_on_destroy() {
         .unwrap()
         .build(async move |boot: &mut Boot| {
             let resolver = SecretsResolver::builder()
-                .store("env", EnvStoreFactory::new("APP").with_map(HashMap::new()))
+                .store(
+                    "env",
+                    EnvStoreFactory::new("CLIENT_SECRET_").with_map(HashMap::new()),
+                )
                 .build(boot)?;
             // Read-only store does NOT require a lock!
             let protector = Protector::builder(resolver)

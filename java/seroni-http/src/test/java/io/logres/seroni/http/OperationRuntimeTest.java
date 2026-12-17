@@ -279,7 +279,7 @@ class OperationRuntimeTest {
         c.post("/things").header("X-Perms", "t:thing:write").jsonBody("{\"name\":\"a\",\"price\":1,\"secret\":\"s3cr3t\"}").send();
 
     assertThat(malformed.status()).isEqualTo(400);
-    assertThat(malformed.tree().get("details").get("body").asString()).startsWith("INVALID_JSON");
+    assertThat(malformed.tree().get("details").get("name").asString()).startsWith("INVALID_JSON");
     assertThat(unknown.status()).isEqualTo(400);
     assertThat(unknown.tree().get("details").get("secret").asString()).isEqualTo("INVALID_JSON: unknown property");
     assertThat(unknown.body()).doesNotContain("s3cr3t");

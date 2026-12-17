@@ -99,6 +99,9 @@ type rigOptions struct {
 	prefix func(fw.ClientID) string
 	// serving names clients the platform serves before the module starts: its first listing holds them.
 	serving []fw.ClientID
+	// noProtector builds the module without clientlifecycle.WithProtector, though the rig's
+	// application declares a protected field
+	noProtector bool
 }
 
 type rig struct {
@@ -196,9 +199,9 @@ func tryRig(t *testing.T, o rigOptions) (*rig, error) {
 		if err != nil {
 			return nil, err
 		}
-		opts := []clientlifecycle.Option{
-			clientlifecycle.WithProtector(r.prot),
-			clientlifecycle.ObjectStores(r.stores),
+		opts := []clientlifecycle.Option{clientlifecycle.ObjectStores(r.stores)}
+		if !o.noProtector {
+			opts = append(opts, clientlifecycle.WithProtector(r.prot))
 		}
 		prefix := o.prefix
 		if prefix == nil {

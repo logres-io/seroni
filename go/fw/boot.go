@@ -93,6 +93,16 @@ func (b *Boot) SettingStatuses() []config.SettingStatus { return b.values.Status
 // Instances returns the checked instances of a declared instance section.
 func (b *Boot) Instances(h InstancesHandle) config.Instances { return b.values.Instances(h.path) }
 
+// ModuleDeclared reports whether the application declared a module with this id (a capability's
+// Declare ran). A module's Build asks it about a module it works with, to refuse a build that
+// leaves the two unconnected: the client lifecycle refuses to be built without the protector of an
+// application that declared protected fields.
+func (b *Boot) ModuleDeclared(id string) bool {
+	b.app.mu.Lock()
+	defer b.app.mu.Unlock()
+	return slices.Contains(b.app.modules, id)
+}
+
 // MigrationSets returns the migration sets declared by the application's modules, in module
 // declaration order.
 func (b *Boot) MigrationSets() []MigrationSet {

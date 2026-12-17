@@ -1,0 +1,1912 @@
+{
+ "description": "What a client receives when a request is refused or fails: status, the error envelope, the headers that are part of the contract. Sources: http contract sections 2 to 7 and 13.3, write-path contract section 5, openapi contract sections 2, 3 and 6 (typed operations). Each language builds the same small API, `fixture`, in its own idiom with its own API, installs the fixture's context resolver, and sends every `cases[].request` to it in process (no socket). A request is a method, a path with its query string exactly as sent (percent-escapes are not decoded by the runner), an ordered list of [name, value] headers and a body (a string, the exact bytes; empty means no body; the runner sets the Content-Length itself). `route` names the fixture route the case is about (`none`: a request that matches no route); a runner fails a case that names a route the fixture does not have. `contract` names the contract sentence the expectation comes from (a note, not compared). \n\nHow `expect` is read. `status`: the response status, exact. `handled`: whether the fixture handler of `route` ran (the fixture counts its handler calls per route and the runner clears the counts before each case); it is required in every case, because a refusal must happen before the handler. `handled` is true when the fixture handler's own business logic ran: a refusal made by the framework, or by the typed operation's decoding of the body, its validation or its parsing of a path parameter, counts as not handled. A language whose framework does not decode typed bodies or path parameters, so that its fixture handler does that work itself, counts a call only after those checks passed, and says so in its runner; such a runner checks the envelope a hand-written handler produces, not the framework's decoding. The route `boom` fails with an error the framework did not expect and maps to `500`: a language whose handler type can only return the framework's own HTTP error hands the unexpected error to the framework's mapper inside the handler, and says so in its runner. `headers`: response headers that must be present with exactly that value (names case-insensitive); two are compared by their meaning: `Content-Type` by its media type (the text before any `;`, lower-cased), and `Allow` as the comma-separated list of methods, each trimmed, in the order given (the contract says sorted; the space after the comma is not part of the contract). Exactly one of `body`, `json` and `empty` says what the response body is: `empty` (true): zero bytes; `json`: the body parsed as JSON equals this value (key order and whitespace are free); `body`: the body is the error envelope, below. `bodyMustNotContain`: strings that must not occur anywhere in the response body bytes. \n\nThe envelope (http contract section 5): the body is a JSON object whose members are only `error`, `message` and `details`; `error` and `message` are strings (`message` is always present and not empty); `details`, when present, is a non-empty object of string values, and is omitted when there are none. In `expect.body`: `error` is compared exactly. `message` is compared exactly and is given only where the contract fixes the text (`request is invalid` for a failed validation, `internal error` for a 500, `this is for platform operators only`, and the message a use-case error carries); `messageGo` is Go's wording where the contract fixes none, is a note and is never compared (a runner in another language may add `messageJava`, `messageRust`, `messageTs` the same way). `details` (an object) is compared exactly, key and value: used where the details are passed through from a use-case error. A validation failure's details are `field path -> \"<CODE>: <message>\"` (http contract section 7) and the wording after `<CODE>: ` is not part of the contract, so these have three weaker forms: `detailCodes` (an object, field path -> CODE: the keys are exactly the keys of the details, and each value is `<CODE>: <text>` with that CODE before the first `: ` and a non-empty text after it); `detailKeys` (a list: the keys of the details are exactly these, each value shaped `<UPPER_SNAKE>: <text>`, the code itself not compared because no contract fixes the codes of the built-in rules); `singleDetailCode` (the details have exactly one entry, whatever its key, whose value is `<CODE>: <text>` with that CODE). A `body` with none of the four detail forms means the response has no `details` member. \n\nChecks made on every case, not repeated in each `expect`: every response carries `X-Content-Type-Options: nosniff` (http contract section 4, amended 2026-10-14), and every answer whose `expect` is a `body` envelope has the media type `application/json` (section 5). \n\nNot in this vector: what the server does before the framework sees a request (a malformed request line, 431, 503 while draining, `Connection: close` after a 413), CORS, rate limits, idempotency, the SPA fallback (`spa.json`), and a body refused while it is read because its length was not declared. \n\nDecided 2026-12-17 (owner ruling: where the contracts were silent, Go's answer is the rule; the rules are written into http contract sections 2, 7 and 13.3 and openapi contract section 2). The codes of the built-in rules are NOT_BLANK, TOO_LONG and OUT_OF_RANGE. A range and a maximum length include their bounds. A decode failure is one INVALID_JSON detail whose key is the path of the member the decoder was reading (`name` for a document cut off after `\"name\":`, the member's path for a wrong type or an unknown member) and `body` when the failure is not inside a member (text that is not JSON, no body at all, a value at the root that is not an object). A `null` document is read as an object with no members, and a `null` for a string member as an absent member, so the rules answer, not the decoder. A missing integer member is read as 0. The JSON content type is matched by its media type, without regard to letter case or parameters. A body over the route's limit is 413 before its content type is looked at. A path with a malformed percent-escape is 400 VALIDATION with INVALID_ENCODING at `path`. OPTIONS to a path that matches no route is 404. An integer path parameter is an optional sign and decimal digits (`+7` and `007` are integers). `undecided` holds requests whose answer the contracts do not fix, or fix ambiguously; a runner skips them and each carries what Go answered (`observedGo`) and the `question` for the owner. It is empty: the 21 entries it held were decided on 2026-12-17 and are in `cases` (17 as new cases, 4 folded into cases that already sent the same request). The forms `detailKeys` and `singleDetailCode` remain described above and no case uses them now.",
+ "howToRun": "1. Build the fixture API (`fixture`) with the framework's own HTTP layer: the eleven routes, the context resolver, nothing else (no CORS, no rate limit, no idempotency, no SPA; the global body limit is the framework's default). Declare the routes as typed operations (OpenAPI contract section 2) so that `permission`, `operatorsOnly`, typed path and query parameters and a body validator are the framework's own, not hand-written checks. 2. Per case: clear the handler counts, send `request` to the framework in process, and compare the response as `expect` says. A case fails on the first thing that differs; report which. 3. Fail the whole run when `cases` is empty, when a case names a `route` that is neither `none` nor in `fixture.routes`, when the fixture you built differs from `fixture.routes` (ids, methods, patterns), and when an `expect` has a member this document does not describe. 4. Skip `undecided`. Go runs this in `go/httpfw/errors_vector_test.go`. Nothing generates this file: it is written from the contracts by hand, and when a language's answer differs from a case the contract decides, not the language.",
+ "fixture": {
+  "description": "A small API of eleven routes, all typed operations (OpenAPI contract section 2). Every handler that does not fail answers `200` with the body `{\"ok\":true}` (11 bytes, compact) unless the route says otherwise. `requires`: `nothing` (public: no context is resolved, the resolver is not called), `context` (the route requires a context: the resolver runs and its failure is the answer), `permission` (requires a context and the permission named in `permission`), `operators` (requires a context and is operators-only, with no permission of its own: openapi contract section 3, `operatorsOnly()`). Every handler records that it ran, under its route id; a handler that is not reached records nothing. The context resolver (http contract section 6) is installed once for the whole fixture and reads test headers, see `testHeaders`. Start-up checks must pass: every operation has an id (the route id) and is bound.",
+  "testHeaders": {
+   "principal": "X-Test-Principal: the principal id (a non-blank string such as usr_1). Absent: the request has no credentials and the resolver fails with a 401 whose code is UNAUTHENTICATED (any message), by the framework's own means (Go httpfw.Unauthenticated; Java HttpException(401, \"UNAUTHENTICATED\", ...)).",
+   "client": "X-Test-Client: the client id of the context. Absent: acme.",
+   "permissions": "X-Test-Permissions: the permissions the context holds, comma-separated, each trimmed, empty items ignored (each a framework permission string such as fixture:thing:write). Absent: none.",
+   "tier": "X-Test-Tier: the context's tier, as given, exactly (ANCHOR, CLIENT, PARTNER, anchor, ...). Absent: the context has no tier.",
+   "note": "The resolver runs only for routes whose `requires` is not `nothing`."
+  },
+  "body": "The body of `create`, `guarded` and `limited` is one JSON object `{\"name\": string, \"count\": integer}` decoded and validated as http contract section 7 says: unknown members and values of the wrong type are refused by the decoder; `name` must not be blank (a missing or null name fails) and has at most 10 characters; `count` is a 32-bit integer from 1 to 99 (a missing count is read as 0). The field names in `details` are `name` and `count`. The bounds are inclusive: 10 characters and the counts 1 and 99 are accepted.",
+  "fail": "`fail` is `GET /fixture/fail/{kind}` with the path parameter `kind` (a string) and four optional string query parameters: `code`, `message`, `detailKey`, `detailValue`. Its handler fails with a use-case error (write-path contract section 5) of the kind named by `kind` (one of VALIDATION, AUTHORIZATION, NOT_FOUND, CONFLICT, BUSINESS_RULE, INTERNAL), with the code `code`, the message `message`, and, when `detailKey` is present, the one detail `detailKey` -> `detailValue` (otherwise no details). It fails the way the language's use cases fail (returns or throws the use-case error), so that the framework maps it as it maps a use case's error; it is not built from an HTTP status. The vector's requests use percent-escapes (`%20`) in the query; the framework decodes them.",
+  "routes": [
+   {
+    "id": "open",
+    "method": "GET",
+    "pattern": "/fixture/open",
+    "requires": "nothing",
+    "success": "200 {\"ok\":true}"
+   },
+   {
+    "id": "secure",
+    "method": "GET",
+    "pattern": "/fixture/secure",
+    "requires": "context",
+    "success": "200 {\"ok\":true}"
+   },
+   {
+    "id": "guarded",
+    "method": "POST",
+    "pattern": "/fixture/guarded",
+    "requires": "permission",
+    "permission": "fixture:thing:write",
+    "body": "thing",
+    "success": "200 {\"ok\":true}"
+   },
+   {
+    "id": "operators",
+    "method": "GET",
+    "pattern": "/fixture/operators",
+    "requires": "operators",
+    "success": "200 {\"ok\":true}"
+   },
+   {
+    "id": "create",
+    "method": "POST",
+    "pattern": "/fixture/things",
+    "requires": "nothing",
+    "body": "thing",
+    "success": "200 {\"ok\":true}"
+   },
+   {
+    "id": "limited",
+    "method": "POST",
+    "pattern": "/fixture/limited",
+    "requires": "nothing",
+    "body": "thing",
+    "maxBodyBytes": 64,
+    "success": "200 {\"ok\":true}"
+   },
+   {
+    "id": "read",
+    "method": "GET",
+    "pattern": "/fixture/things/{id}",
+    "requires": "nothing",
+    "pathParam": "id: 64-bit signed integer",
+    "success": "200 {\"ok\":true}"
+   },
+   {
+    "id": "remove",
+    "method": "DELETE",
+    "pattern": "/fixture/things/{id}",
+    "requires": "nothing",
+    "pathParam": "id: 64-bit signed integer",
+    "success": "204, no body (a NoBody response)"
+   },
+   {
+    "id": "fail",
+    "method": "GET",
+    "pattern": "/fixture/fail/{kind}",
+    "requires": "nothing",
+    "pathParam": "kind: string",
+    "queryParams": [
+     "code",
+     "message",
+     "detailKey",
+     "detailValue"
+    ],
+    "handler": "fails with a use-case error, see `fixture.fail`"
+   },
+   {
+    "id": "boom",
+    "method": "GET",
+    "pattern": "/fixture/boom",
+    "requires": "nothing",
+    "handler": "fails with an unexpected error that is not a service error: an ordinary exception or error value whose text is `db down: password=hunter2`"
+   },
+   {
+    "id": "panic",
+    "method": "GET",
+    "pattern": "/fixture/panic",
+    "requires": "nothing",
+    "handler": "panics or throws an unchecked exception whose text is `kaboom: password=hunter2`"
+   }
+  ]
+ },
+ "cases": [
+  {
+   "name": "a path that matches no route is 404 NOT_FOUND",
+   "contract": "http 2 (no route for the path), 5",
+   "route": "none",
+   "request": {
+    "method": "GET",
+    "path": "/fixture/nowhere",
+    "headers": [],
+    "body": ""
+   },
+   "expect": {
+    "status": 404,
+    "handled": false,
+    "body": {
+     "error": "NOT_FOUND",
+     "messageGo": "no route for this path"
+    }
+   }
+  },
+  {
+   "name": "a trailing slash is a different path: no redirect, 404",
+   "contract": "http 2 (a trailing slash is a different path from none; the router never redirects)",
+   "route": "none",
+   "request": {
+    "method": "GET",
+    "path": "/fixture/open/",
+    "headers": [],
+    "body": ""
+   },
+   "expect": {
+    "status": 404,
+    "handled": false,
+    "body": {
+     "error": "NOT_FOUND",
+     "messageGo": "no route for this path"
+    }
+   }
+  },
+  {
+   "name": "an empty path segment does not match a parameter: 404",
+   "contract": "http 2 (a {name} segment matches one non-empty segment)",
+   "route": "none",
+   "request": {
+    "method": "GET",
+    "path": "/fixture/things/",
+    "headers": [],
+    "body": ""
+   },
+   "expect": {
+    "status": 404,
+    "handled": false,
+    "body": {
+     "error": "NOT_FOUND",
+     "messageGo": "no route for this path"
+    }
+   }
+  },
+  {
+   "name": "the correlation id of a valid request is echoed on a 404",
+   "contract": "http 6 (echoed on every response including errors and 404s)",
+   "route": "none",
+   "request": {
+    "method": "GET",
+    "path": "/fixture/nowhere",
+    "headers": [
+     [
+      "X-Correlation-Id",
+      "abc-123"
+     ]
+    ],
+    "body": ""
+   },
+   "expect": {
+    "status": 404,
+    "handled": false,
+    "headers": {
+     "X-Correlation-Id": "abc-123"
+    },
+    "body": {
+     "error": "NOT_FOUND",
+     "messageGo": "no route for this path"
+    }
+   }
+  },
+  {
+   "name": "a known path with another method is 405 METHOD_NOT_ALLOWED with Allow (GET route)",
+   "contract": "http 2 (405 with Allow: sorted, HEAD when GET is, OPTIONS always), 5",
+   "route": "open",
+   "request": {
+    "method": "POST",
+    "path": "/fixture/open",
+    "headers": [],
+    "body": ""
+   },
+   "expect": {
+    "status": 405,
+    "handled": false,
+    "headers": {
+     "Allow": "GET, HEAD, OPTIONS"
+    },
+    "body": {
+     "error": "METHOD_NOT_ALLOWED",
+     "messageGo": "method not allowed for this path"
+    }
+   }
+  },
+  {
+   "name": "405 Allow of a POST-only route is OPTIONS and POST",
+   "contract": "http 2",
+   "route": "create",
+   "request": {
+    "method": "DELETE",
+    "path": "/fixture/things",
+    "headers": [],
+    "body": ""
+   },
+   "expect": {
+    "status": 405,
+    "handled": false,
+    "headers": {
+     "Allow": "OPTIONS, POST"
+    },
+    "body": {
+     "error": "METHOD_NOT_ALLOWED",
+     "messageGo": "method not allowed for this path"
+    }
+   }
+  },
+  {
+   "name": "405 Allow of a path with GET and DELETE routes",
+   "contract": "http 2",
+   "route": "read",
+   "request": {
+    "method": "PUT",
+    "path": "/fixture/things/7",
+    "headers": [],
+    "body": ""
+   },
+   "expect": {
+    "status": 405,
+    "handled": false,
+    "headers": {
+     "Allow": "DELETE, GET, HEAD, OPTIONS"
+    },
+    "body": {
+     "error": "METHOD_NOT_ALLOWED",
+     "messageGo": "method not allowed for this path"
+    }
+   }
+  },
+  {
+   "name": "OPTIONS to a known path with no OPTIONS route is 204 with Allow",
+   "contract": "http 2 (answered 204 with Allow)",
+   "route": "open",
+   "request": {
+    "method": "OPTIONS",
+    "path": "/fixture/open",
+    "headers": [],
+    "body": ""
+   },
+   "expect": {
+    "status": 204,
+    "handled": false,
+    "headers": {
+     "Allow": "GET, HEAD, OPTIONS"
+    },
+    "empty": true
+   }
+  },
+  {
+   "name": "OPTIONS to a path with two routes lists both methods",
+   "contract": "http 2",
+   "route": "read",
+   "request": {
+    "method": "OPTIONS",
+    "path": "/fixture/things/7",
+    "headers": [],
+    "body": ""
+   },
+   "expect": {
+    "status": 204,
+    "handled": false,
+    "headers": {
+     "Allow": "DELETE, GET, HEAD, OPTIONS"
+    },
+    "empty": true
+   }
+  },
+  {
+   "name": "HEAD is answered from GET, no body, with the Content-Length of the GET body",
+   "contract": "http 2 (HEAD answered from GET with the body dropped; Content-Length the GET body would have had, amended 2026-10-14)",
+   "route": "open",
+   "request": {
+    "method": "HEAD",
+    "path": "/fixture/open",
+    "headers": [],
+    "body": ""
+   },
+   "expect": {
+    "status": 200,
+    "handled": true,
+    "headers": {
+     "Content-Length": "11"
+    },
+    "empty": true
+   }
+  },
+  {
+   "name": "control: GET of the open route is 200",
+   "contract": "fixture",
+   "route": "open",
+   "request": {
+    "method": "GET",
+    "path": "/fixture/open",
+    "headers": [],
+    "body": ""
+   },
+   "expect": {
+    "status": 200,
+    "handled": true,
+    "json": {
+     "ok": true
+    }
+   }
+  },
+  {
+   "name": "control: a valid body is accepted",
+   "contract": "http 7",
+   "route": "create",
+   "request": {
+    "method": "POST",
+    "path": "/fixture/things",
+    "headers": [
+     [
+      "Content-Type",
+      "application/json"
+     ]
+    ],
+    "body": "{\"name\":\"widget\",\"count\":3}"
+   },
+   "expect": {
+    "status": 200,
+    "handled": true,
+    "json": {
+     "ok": true
+    }
+   }
+  },
+  {
+   "name": "malformed JSON is 400 VALIDATION with one INVALID_JSON detail at the member being read",
+   "contract": "http 5 (malformed JSON: 400 VALIDATION), 7 (a decode failure is one error, code INVALID_JSON; failure response: message 'request is invalid'); ruling 2026-12-17 (the codes of the built-in rules; the key of a decode failure)",
+   "route": "create",
+   "request": {
+    "method": "POST",
+    "path": "/fixture/things",
+    "headers": [
+     [
+      "Content-Type",
+      "application/json"
+     ]
+    ],
+    "body": "{\"name\":"
+   },
+   "expect": {
+    "status": 400,
+    "handled": false,
+    "body": {
+     "error": "VALIDATION",
+     "message": "request is invalid",
+     "detailCodes": {
+      "name": "INVALID_JSON"
+     }
+    }
+   }
+  },
+  {
+   "name": "a missing required string is 400 VALIDATION naming name",
+   "contract": "http 7 (notBlank on null fails; details keyed by field path); ruling 2026-12-17 (the codes of the built-in rules; the key of a decode failure)",
+   "route": "create",
+   "request": {
+    "method": "POST",
+    "path": "/fixture/things",
+    "headers": [
+     [
+      "Content-Type",
+      "application/json"
+     ]
+    ],
+    "body": "{\"count\":3}"
+   },
+   "expect": {
+    "status": 400,
+    "handled": false,
+    "body": {
+     "error": "VALIDATION",
+     "message": "request is invalid",
+     "detailCodes": {
+      "name": "NOT_BLANK"
+     }
+    }
+   }
+  },
+  {
+   "name": "a blank string is 400 VALIDATION naming name",
+   "contract": "http 7; ruling 2026-12-17 (the codes of the built-in rules; the key of a decode failure)",
+   "route": "create",
+   "request": {
+    "method": "POST",
+    "path": "/fixture/things",
+    "headers": [
+     [
+      "Content-Type",
+      "application/json"
+     ]
+    ],
+    "body": "{\"name\":\"   \",\"count\":3}"
+   },
+   "expect": {
+    "status": 400,
+    "handled": false,
+    "body": {
+     "error": "VALIDATION",
+     "message": "request is invalid",
+     "detailCodes": {
+      "name": "NOT_BLANK"
+     }
+    }
+   }
+  },
+  {
+   "name": "a string over its maximum length is 400 VALIDATION naming name",
+   "contract": "http 7 (maxLength); ruling 2026-12-17 (the codes of the built-in rules; the key of a decode failure)",
+   "route": "create",
+   "request": {
+    "method": "POST",
+    "path": "/fixture/things",
+    "headers": [
+     [
+      "Content-Type",
+      "application/json"
+     ]
+    ],
+    "body": "{\"name\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"count\":3}"
+   },
+   "expect": {
+    "status": 400,
+    "handled": false,
+    "body": {
+     "error": "VALIDATION",
+     "message": "request is invalid",
+     "detailCodes": {
+      "name": "TOO_LONG"
+     }
+    }
+   }
+  },
+  {
+   "name": "an integer below its range is 400 VALIDATION naming count",
+   "contract": "http 7 (range); ruling 2026-12-17 (the codes of the built-in rules; the key of a decode failure)",
+   "route": "create",
+   "request": {
+    "method": "POST",
+    "path": "/fixture/things",
+    "headers": [
+     [
+      "Content-Type",
+      "application/json"
+     ]
+    ],
+    "body": "{\"name\":\"widget\",\"count\":0}"
+   },
+   "expect": {
+    "status": 400,
+    "handled": false,
+    "body": {
+     "error": "VALIDATION",
+     "message": "request is invalid",
+     "detailCodes": {
+      "count": "OUT_OF_RANGE"
+     }
+    }
+   }
+  },
+  {
+   "name": "an integer above its range is 400 VALIDATION naming count",
+   "contract": "http 7 (range); ruling 2026-12-17 (the codes of the built-in rules; the key of a decode failure)",
+   "route": "create",
+   "request": {
+    "method": "POST",
+    "path": "/fixture/things",
+    "headers": [
+     [
+      "Content-Type",
+      "application/json"
+     ]
+    ],
+    "body": "{\"name\":\"widget\",\"count\":500}"
+   },
+   "expect": {
+    "status": 400,
+    "handled": false,
+    "body": {
+     "error": "VALIDATION",
+     "message": "request is invalid",
+     "detailCodes": {
+      "count": "OUT_OF_RANGE"
+     }
+    }
+   }
+  },
+  {
+   "name": "every failed field is reported, not the first",
+   "contract": "http 7 (Validator collects all field errors); ruling 2026-12-17 (the codes of the built-in rules; the key of a decode failure)",
+   "route": "create",
+   "request": {
+    "method": "POST",
+    "path": "/fixture/things",
+    "headers": [
+     [
+      "Content-Type",
+      "application/json"
+     ]
+    ],
+    "body": "{\"name\":\"\",\"count\":0}"
+   },
+   "expect": {
+    "status": 400,
+    "handled": false,
+    "body": {
+     "error": "VALIDATION",
+     "message": "request is invalid",
+     "detailCodes": {
+      "name": "NOT_BLANK",
+      "count": "OUT_OF_RANGE"
+     }
+    }
+   }
+  },
+  {
+   "name": "a value of the wrong type is INVALID_JSON at its path and is not echoed",
+   "contract": "http 7 (decode failure: wrong type; field = the JSON path; code INVALID_JSON; the message never echoes the offending value)",
+   "route": "create",
+   "request": {
+    "method": "POST",
+    "path": "/fixture/things",
+    "headers": [
+     [
+      "Content-Type",
+      "application/json"
+     ]
+    ],
+    "body": "{\"name\":\"widget\",\"count\":\"seventeen\"}"
+   },
+   "expect": {
+    "status": 400,
+    "handled": false,
+    "body": {
+     "error": "VALIDATION",
+     "message": "request is invalid",
+     "detailCodes": {
+      "count": "INVALID_JSON"
+     }
+    },
+    "bodyMustNotContain": [
+     "seventeen"
+    ]
+   }
+  },
+  {
+   "name": "a number where a string is expected is INVALID_JSON at its path",
+   "contract": "http 7",
+   "route": "create",
+   "request": {
+    "method": "POST",
+    "path": "/fixture/things",
+    "headers": [
+     [
+      "Content-Type",
+      "application/json"
+     ]
+    ],
+    "body": "{\"name\":5,\"count\":3}"
+   },
+   "expect": {
+    "status": 400,
+    "handled": false,
+    "body": {
+     "error": "VALIDATION",
+     "message": "request is invalid",
+     "detailCodes": {
+      "name": "INVALID_JSON"
+     }
+    }
+   }
+  },
+  {
+   "name": "an unknown member is refused: INVALID_JSON at its path",
+   "contract": "http 7 (fail on unknown properties = true; decode failure for an unknown property; field = the JSON path)",
+   "route": "create",
+   "request": {
+    "method": "POST",
+    "path": "/fixture/things",
+    "headers": [
+     [
+      "Content-Type",
+      "application/json"
+     ]
+    ],
+    "body": "{\"name\":\"widget\",\"count\":3,\"extra\":true}"
+   },
+   "expect": {
+    "status": 400,
+    "handled": false,
+    "body": {
+     "error": "VALIDATION",
+     "message": "request is invalid",
+     "detailCodes": {
+      "extra": "INVALID_JSON"
+     }
+    }
+   }
+  },
+  {
+   "name": "a body without a content type is 415 UNSUPPORTED_MEDIA_TYPE",
+   "contract": "http 7 (requires Content-Type: application/json, else 415), 5",
+   "route": "create",
+   "request": {
+    "method": "POST",
+    "path": "/fixture/things",
+    "headers": [],
+    "body": "{\"name\":\"widget\",\"count\":3}"
+   },
+   "expect": {
+    "status": 415,
+    "handled": false,
+    "body": {
+     "error": "UNSUPPORTED_MEDIA_TYPE",
+     "messageGo": "content type must be application/json"
+    }
+   }
+  },
+  {
+   "name": "a body of another content type is 415 UNSUPPORTED_MEDIA_TYPE",
+   "contract": "http 7, 5",
+   "route": "create",
+   "request": {
+    "method": "POST",
+    "path": "/fixture/things",
+    "headers": [
+     [
+      "Content-Type",
+      "text/plain"
+     ]
+    ],
+    "body": "{\"name\":\"widget\",\"count\":3}"
+   },
+   "expect": {
+    "status": 415,
+    "handled": false,
+    "body": {
+     "error": "UNSUPPORTED_MEDIA_TYPE",
+     "messageGo": "content type must be application/json"
+    }
+   }
+  },
+  {
+   "name": "the content type is checked before the body is decoded",
+   "contract": "openapi 3 (order: permission, parameters, then the body: 415, then 400)",
+   "route": "create",
+   "request": {
+    "method": "POST",
+    "path": "/fixture/things",
+    "headers": [
+     [
+      "Content-Type",
+      "text/plain"
+     ]
+    ],
+    "body": "not json"
+   },
+   "expect": {
+    "status": 415,
+    "handled": false,
+    "body": {
+     "error": "UNSUPPORTED_MEDIA_TYPE",
+     "messageGo": "content type must be application/json"
+    }
+   }
+  },
+  {
+   "name": "a body of exactly the route's limit is accepted",
+   "contract": "http 13.3 (413 when the body is over the route's limit)",
+   "route": "limited",
+   "request": {
+    "method": "POST",
+    "path": "/fixture/limited",
+    "headers": [
+     [
+      "Content-Type",
+      "application/json"
+     ]
+    ],
+    "body": "{\"name\":\"widget\",\"count\":3}                                     "
+   },
+   "expect": {
+    "status": 200,
+    "handled": true,
+    "json": {
+     "ok": true
+    }
+   }
+  },
+  {
+   "name": "a body one byte over the route's limit is 413 PAYLOAD_TOO_LARGE",
+   "contract": "http 13.3, 5",
+   "route": "limited",
+   "request": {
+    "method": "POST",
+    "path": "/fixture/limited",
+    "headers": [
+     [
+      "Content-Type",
+      "application/json"
+     ]
+    ],
+    "body": "{\"name\":\"widget\",\"count\":3}                                      "
+   },
+   "expect": {
+    "status": 413,
+    "handled": false,
+    "body": {
+     "error": "PAYLOAD_TOO_LARGE",
+     "messageGo": "request body is too large"
+    }
+   }
+  },
+  {
+   "name": "another route keeps the larger global limit for the same body",
+   "contract": "http 13.3 (other routes keep the global limit; default 5 MiB, section 8)",
+   "route": "create",
+   "request": {
+    "method": "POST",
+    "path": "/fixture/things",
+    "headers": [
+     [
+      "Content-Type",
+      "application/json"
+     ]
+    ],
+    "body": "{\"name\":\"widget\",\"count\":3}                                      "
+   },
+   "expect": {
+    "status": 200,
+    "handled": true,
+    "json": {
+     "ok": true
+    }
+   }
+  },
+  {
+   "name": "no credentials on a route that needs a context is 401 UNAUTHENTICATED",
+   "contract": "http 5, 6 (the resolver answers 401 UNAUTHENTICATED)",
+   "route": "secure",
+   "request": {
+    "method": "GET",
+    "path": "/fixture/secure",
+    "headers": [],
+    "body": ""
+   },
+   "expect": {
+    "status": 401,
+    "handled": false,
+    "body": {
+     "error": "UNAUTHENTICATED",
+     "messageGo": "no credentials"
+    }
+   }
+  },
+  {
+   "name": "control: credentials on a route that needs a context",
+   "contract": "http 6",
+   "route": "secure",
+   "request": {
+    "method": "GET",
+    "path": "/fixture/secure",
+    "headers": [
+     [
+      "X-Test-Principal",
+      "usr_1"
+     ]
+    ],
+    "body": ""
+   },
+   "expect": {
+    "status": 200,
+    "handled": true,
+    "json": {
+     "ok": true
+    }
+   }
+  },
+  {
+   "name": "no credentials on a permission route is 401, not 403",
+   "contract": "openapi 3 (permission 'after the 401')",
+   "route": "guarded",
+   "request": {
+    "method": "POST",
+    "path": "/fixture/guarded",
+    "headers": [
+     [
+      "Content-Type",
+      "application/json"
+     ]
+    ],
+    "body": "{\"name\":\"widget\",\"count\":3}"
+   },
+   "expect": {
+    "status": 401,
+    "handled": false,
+    "body": {
+     "error": "UNAUTHENTICATED",
+     "messageGo": "no credentials"
+    }
+   }
+  },
+  {
+   "name": "credentials without the permission are 403 FORBIDDEN",
+   "contract": "openapi 3 (permission(p): 403 FORBIDDEN, the same answer as Auth.require); openapi 6 (403 FORBIDDEN)",
+   "route": "guarded",
+   "request": {
+    "method": "POST",
+    "path": "/fixture/guarded",
+    "headers": [
+     [
+      "X-Test-Principal",
+      "usr_1"
+     ],
+     [
+      "Content-Type",
+      "application/json"
+     ]
+    ],
+    "body": "{\"name\":\"widget\",\"count\":3}"
+   },
+   "expect": {
+    "status": 403,
+    "handled": false,
+    "body": {
+     "error": "FORBIDDEN",
+     "messageGo": "this needs the permission fixture:thing:write"
+    }
+   }
+  },
+  {
+   "name": "credentials with other permissions only are 403 FORBIDDEN",
+   "contract": "openapi 3",
+   "route": "guarded",
+   "request": {
+    "method": "POST",
+    "path": "/fixture/guarded",
+    "headers": [
+     [
+      "X-Test-Principal",
+      "usr_1"
+     ],
+     [
+      "X-Test-Permissions",
+      "fixture:thing:read,other:thing:write"
+     ],
+     [
+      "Content-Type",
+      "application/json"
+     ]
+    ],
+    "body": "{\"name\":\"widget\",\"count\":3}"
+   },
+   "expect": {
+    "status": 403,
+    "handled": false,
+    "body": {
+     "error": "FORBIDDEN",
+     "messageGo": "this needs the permission fixture:thing:write"
+    }
+   }
+  },
+  {
+   "name": "control: with the permission the request is served",
+   "contract": "openapi 3",
+   "route": "guarded",
+   "request": {
+    "method": "POST",
+    "path": "/fixture/guarded",
+    "headers": [
+     [
+      "X-Test-Principal",
+      "usr_1"
+     ],
+     [
+      "X-Test-Permissions",
+      "fixture:thing:write"
+     ],
+     [
+      "Content-Type",
+      "application/json"
+     ]
+    ],
+    "body": "{\"name\":\"widget\",\"count\":3}"
+   },
+   "expect": {
+    "status": 200,
+    "handled": true,
+    "json": {
+     "ok": true
+    }
+   }
+  },
+  {
+   "name": "the permission is checked before the content type and the body",
+   "contract": "openapi 3 (a caller without the permission learns nothing about the body rules; 'before the request is read')",
+   "route": "guarded",
+   "request": {
+    "method": "POST",
+    "path": "/fixture/guarded",
+    "headers": [
+     [
+      "X-Test-Principal",
+      "usr_1"
+     ],
+     [
+      "Content-Type",
+      "text/plain"
+     ]
+    ],
+    "body": "not json"
+   },
+   "expect": {
+    "status": 403,
+    "handled": false,
+    "body": {
+     "error": "FORBIDDEN",
+     "messageGo": "this needs the permission fixture:thing:write"
+    }
+   }
+  },
+  {
+   "name": "with the permission an invalid body is 400 as on any route",
+   "contract": "openapi 3, http 7; ruling 2026-12-17 (the codes of the built-in rules; the key of a decode failure)",
+   "route": "guarded",
+   "request": {
+    "method": "POST",
+    "path": "/fixture/guarded",
+    "headers": [
+     [
+      "X-Test-Principal",
+      "usr_1"
+     ],
+     [
+      "X-Test-Permissions",
+      "fixture:thing:write"
+     ],
+     [
+      "Content-Type",
+      "application/json"
+     ]
+    ],
+    "body": "{\"name\":\"widget\",\"count\":0}"
+   },
+   "expect": {
+    "status": 400,
+    "handled": false,
+    "body": {
+     "error": "VALIDATION",
+     "message": "request is invalid",
+     "detailCodes": {
+      "count": "OUT_OF_RANGE"
+     }
+    }
+   }
+  },
+  {
+   "name": "operators-only: no credentials is 401",
+   "contract": "openapi 3 (operatorsOnly: 'after the 401')",
+   "route": "operators",
+   "request": {
+    "method": "GET",
+    "path": "/fixture/operators",
+    "headers": [],
+    "body": ""
+   },
+   "expect": {
+    "status": 401,
+    "handled": false,
+    "body": {
+     "error": "UNAUTHENTICATED",
+     "messageGo": "no credentials"
+    }
+   }
+  },
+  {
+   "name": "operators-only: a CLIENT tier is 403 FORBIDDEN with the contract's text",
+   "contract": "openapi 3 (a Context whose tier is not exactly ANCHOR gets 403 FORBIDDEN 'this is for platform operators only')",
+   "route": "operators",
+   "request": {
+    "method": "GET",
+    "path": "/fixture/operators",
+    "headers": [
+     [
+      "X-Test-Principal",
+      "usr_1"
+     ],
+     [
+      "X-Test-Tier",
+      "CLIENT"
+     ]
+    ],
+    "body": ""
+   },
+   "expect": {
+    "status": 403,
+    "handled": false,
+    "body": {
+     "error": "FORBIDDEN",
+     "message": "this is for platform operators only"
+    }
+   }
+  },
+  {
+   "name": "operators-only: a PARTNER tier is 403 FORBIDDEN",
+   "contract": "openapi 3",
+   "route": "operators",
+   "request": {
+    "method": "GET",
+    "path": "/fixture/operators",
+    "headers": [
+     [
+      "X-Test-Principal",
+      "usr_1"
+     ],
+     [
+      "X-Test-Tier",
+      "PARTNER"
+     ]
+    ],
+    "body": ""
+   },
+   "expect": {
+    "status": 403,
+    "handled": false,
+    "body": {
+     "error": "FORBIDDEN",
+     "message": "this is for platform operators only"
+    }
+   }
+  },
+  {
+   "name": "operators-only: no tier is 403 FORBIDDEN",
+   "contract": "openapi 3",
+   "route": "operators",
+   "request": {
+    "method": "GET",
+    "path": "/fixture/operators",
+    "headers": [
+     [
+      "X-Test-Principal",
+      "usr_1"
+     ]
+    ],
+    "body": ""
+   },
+   "expect": {
+    "status": 403,
+    "handled": false,
+    "body": {
+     "error": "FORBIDDEN",
+     "message": "this is for platform operators only"
+    }
+   }
+  },
+  {
+   "name": "operators-only: the tier must be exactly ANCHOR (not 'anchor')",
+   "contract": "openapi 3 (not exactly ANCHOR)",
+   "route": "operators",
+   "request": {
+    "method": "GET",
+    "path": "/fixture/operators",
+    "headers": [
+     [
+      "X-Test-Principal",
+      "usr_1"
+     ],
+     [
+      "X-Test-Tier",
+      "anchor"
+     ]
+    ],
+    "body": ""
+   },
+   "expect": {
+    "status": 403,
+    "handled": false,
+    "body": {
+     "error": "FORBIDDEN",
+     "message": "this is for platform operators only"
+    }
+   }
+  },
+  {
+   "name": "control: operators-only as an ANCHOR is served",
+   "contract": "openapi 3",
+   "route": "operators",
+   "request": {
+    "method": "GET",
+    "path": "/fixture/operators",
+    "headers": [
+     [
+      "X-Test-Principal",
+      "usr_1"
+     ],
+     [
+      "X-Test-Tier",
+      "ANCHOR"
+     ]
+    ],
+    "body": ""
+   },
+   "expect": {
+    "status": 200,
+    "handled": true,
+    "json": {
+     "ok": true
+    }
+   }
+  },
+  {
+   "name": "control: a valid integer path parameter",
+   "contract": "openapi 2",
+   "route": "read",
+   "request": {
+    "method": "GET",
+    "path": "/fixture/things/7",
+    "headers": [],
+    "body": ""
+   },
+   "expect": {
+    "status": 200,
+    "handled": true,
+    "json": {
+     "ok": true
+    }
+   }
+  },
+  {
+   "name": "a percent-encoded segment is decoded before it is typed",
+   "contract": "http 2 (percent-decoding per segment after splitting)",
+   "route": "read",
+   "request": {
+    "method": "GET",
+    "path": "/fixture/things/%37",
+    "headers": [],
+    "body": ""
+   },
+   "expect": {
+    "status": 200,
+    "handled": true,
+    "json": {
+     "ok": true
+    }
+   }
+  },
+  {
+   "name": "a malformed integer path parameter is 400 VALIDATION naming it, INVALID",
+   "contract": "http 7 (a bad parameter value throws ValidationException naming the parameter), 5 (bad parameter: 400 VALIDATION); openapi 2 (a bad one 'INVALID: ...')",
+   "route": "read",
+   "request": {
+    "method": "GET",
+    "path": "/fixture/things/abc",
+    "headers": [],
+    "body": ""
+   },
+   "expect": {
+    "status": 400,
+    "handled": false,
+    "body": {
+     "error": "VALIDATION",
+     "message": "request is invalid",
+     "detailCodes": {
+      "id": "INVALID"
+     }
+    }
+   }
+  },
+  {
+   "name": "an integer too large for 64 bits is a bad path parameter",
+   "contract": "openapi 2",
+   "route": "read",
+   "request": {
+    "method": "GET",
+    "path": "/fixture/things/99999999999999999999",
+    "headers": [],
+    "body": ""
+   },
+   "expect": {
+    "status": 400,
+    "handled": false,
+    "body": {
+     "error": "VALIDATION",
+     "message": "request is invalid",
+     "detailCodes": {
+      "id": "INVALID"
+     }
+    }
+   }
+  },
+  {
+   "name": "a malformed path parameter of DELETE is the same 400",
+   "contract": "openapi 2",
+   "route": "remove",
+   "request": {
+    "method": "DELETE",
+    "path": "/fixture/things/x1",
+    "headers": [],
+    "body": ""
+   },
+   "expect": {
+    "status": 400,
+    "handled": false,
+    "body": {
+     "error": "VALIDATION",
+     "message": "request is invalid",
+     "detailCodes": {
+      "id": "INVALID"
+     }
+    }
+   }
+  },
+  {
+   "name": "control: DELETE with a valid id is 204 with no body",
+   "contract": "openapi 2 (NoBody is 204)",
+   "route": "remove",
+   "request": {
+    "method": "DELETE",
+    "path": "/fixture/things/7",
+    "headers": [],
+    "body": ""
+   },
+   "expect": {
+    "status": 204,
+    "handled": true,
+    "empty": true
+   }
+  },
+  {
+   "name": "a use-case error of kind VALIDATION is 400 with its code, message and details",
+   "contract": "http 5 (use-case results map by ErrorKind: status from the kind, error = code, message = message, details = details); write-path 5 (kind table)",
+   "route": "fail",
+   "request": {
+    "method": "GET",
+    "path": "/fixture/fail/VALIDATION?code=FIXTURE_VALIDATION&message=the%20validation%20thing&detailKey=thing&detailValue=7",
+    "headers": [],
+    "body": ""
+   },
+   "expect": {
+    "status": 400,
+    "handled": true,
+    "body": {
+     "error": "FIXTURE_VALIDATION",
+     "message": "the validation thing",
+     "details": {
+      "thing": "7"
+     }
+    }
+   }
+  },
+  {
+   "name": "a use-case error of kind AUTHORIZATION is 403 with its code, message and details",
+   "contract": "http 5 (use-case results map by ErrorKind: status from the kind, error = code, message = message, details = details); write-path 5 (kind table)",
+   "route": "fail",
+   "request": {
+    "method": "GET",
+    "path": "/fixture/fail/AUTHORIZATION?code=FIXTURE_AUTHORIZATION&message=the%20authorization%20thing&detailKey=thing&detailValue=7",
+    "headers": [],
+    "body": ""
+   },
+   "expect": {
+    "status": 403,
+    "handled": true,
+    "body": {
+     "error": "FIXTURE_AUTHORIZATION",
+     "message": "the authorization thing",
+     "details": {
+      "thing": "7"
+     }
+    }
+   }
+  },
+  {
+   "name": "a use-case error of kind NOT_FOUND is 404 with its code, message and details",
+   "contract": "http 5 (use-case results map by ErrorKind: status from the kind, error = code, message = message, details = details); write-path 5 (kind table)",
+   "route": "fail",
+   "request": {
+    "method": "GET",
+    "path": "/fixture/fail/NOT_FOUND?code=FIXTURE_NOT_FOUND&message=the%20not_found%20thing&detailKey=thing&detailValue=7",
+    "headers": [],
+    "body": ""
+   },
+   "expect": {
+    "status": 404,
+    "handled": true,
+    "body": {
+     "error": "FIXTURE_NOT_FOUND",
+     "message": "the not_found thing",
+     "details": {
+      "thing": "7"
+     }
+    }
+   }
+  },
+  {
+   "name": "a use-case error of kind CONFLICT is 409 with its code, message and details",
+   "contract": "http 5 (use-case results map by ErrorKind: status from the kind, error = code, message = message, details = details); write-path 5 (kind table)",
+   "route": "fail",
+   "request": {
+    "method": "GET",
+    "path": "/fixture/fail/CONFLICT?code=FIXTURE_CONFLICT&message=the%20conflict%20thing&detailKey=thing&detailValue=7",
+    "headers": [],
+    "body": ""
+   },
+   "expect": {
+    "status": 409,
+    "handled": true,
+    "body": {
+     "error": "FIXTURE_CONFLICT",
+     "message": "the conflict thing",
+     "details": {
+      "thing": "7"
+     }
+    }
+   }
+  },
+  {
+   "name": "a use-case error of kind BUSINESS_RULE is 409 with its code, message and details",
+   "contract": "http 5 (use-case results map by ErrorKind: status from the kind, error = code, message = message, details = details); write-path 5 (kind table)",
+   "route": "fail",
+   "request": {
+    "method": "GET",
+    "path": "/fixture/fail/BUSINESS_RULE?code=FIXTURE_BUSINESS_RULE&message=the%20business_rule%20thing&detailKey=thing&detailValue=7",
+    "headers": [],
+    "body": ""
+   },
+   "expect": {
+    "status": 409,
+    "handled": true,
+    "body": {
+     "error": "FIXTURE_BUSINESS_RULE",
+     "message": "the business_rule thing",
+     "details": {
+      "thing": "7"
+     }
+    }
+   }
+  },
+  {
+   "name": "a use-case error of kind INTERNAL is 500 with its code, message and details",
+   "contract": "http 5 (use-case results map by ErrorKind: status from the kind, error = code, message = message, details = details); write-path 5 (kind table)",
+   "route": "fail",
+   "request": {
+    "method": "GET",
+    "path": "/fixture/fail/INTERNAL?code=FIXTURE_INTERNAL&message=the%20internal%20thing&detailKey=thing&detailValue=7",
+    "headers": [],
+    "body": ""
+   },
+   "expect": {
+    "status": 500,
+    "handled": true,
+    "body": {
+     "error": "FIXTURE_INTERNAL",
+     "message": "the internal thing",
+     "details": {
+      "thing": "7"
+     }
+    }
+   }
+  },
+  {
+   "name": "a use-case error of kind NOT_FOUND without details has no details member",
+   "contract": "http 5 (details omitted when empty)",
+   "route": "fail",
+   "request": {
+    "method": "GET",
+    "path": "/fixture/fail/NOT_FOUND?code=BARE_NOT_FOUND&message=nothing%20more",
+    "headers": [],
+    "body": ""
+   },
+   "expect": {
+    "status": 404,
+    "handled": true,
+    "body": {
+     "error": "BARE_NOT_FOUND",
+     "message": "nothing more"
+    }
+   }
+  },
+  {
+   "name": "a use-case error of kind CONFLICT without details has no details member",
+   "contract": "http 5 (details omitted when empty)",
+   "route": "fail",
+   "request": {
+    "method": "GET",
+    "path": "/fixture/fail/CONFLICT?code=BARE_CONFLICT&message=nothing%20more",
+    "headers": [],
+    "body": ""
+   },
+   "expect": {
+    "status": 409,
+    "handled": true,
+    "body": {
+     "error": "BARE_CONFLICT",
+     "message": "nothing more"
+    }
+   }
+  },
+  {
+   "name": "an unexpected error is 500 INTERNAL 'internal error' and says nothing of the cause",
+   "contract": "http 5 (uncaught exception: 500 INTERNAL, message 'internal error'; cause never returned)",
+   "route": "boom",
+   "request": {
+    "method": "GET",
+    "path": "/fixture/boom",
+    "headers": [],
+    "body": ""
+   },
+   "expect": {
+    "status": 500,
+    "handled": true,
+    "body": {
+     "error": "INTERNAL",
+     "message": "internal error"
+    },
+    "bodyMustNotContain": [
+     "hunter2",
+     "db down"
+    ]
+   }
+  },
+  {
+   "name": "a panic or thrown failure is the same 500 INTERNAL",
+   "contract": "http 5",
+   "route": "panic",
+   "request": {
+    "method": "GET",
+    "path": "/fixture/panic",
+    "headers": [],
+    "body": ""
+   },
+   "expect": {
+    "status": 500,
+    "handled": true,
+    "body": {
+     "error": "INTERNAL",
+     "message": "internal error"
+    },
+    "bodyMustNotContain": [
+     "hunter2",
+     "kaboom"
+    ]
+   }
+  },
+  {
+   "name": "the correlation id is echoed on a 500",
+   "contract": "http 6",
+   "route": "boom",
+   "request": {
+    "method": "GET",
+    "path": "/fixture/boom",
+    "headers": [
+     [
+      "X-Correlation-Id",
+      "req-9.a_b"
+     ]
+    ],
+    "body": ""
+   },
+   "expect": {
+    "status": 500,
+    "handled": true,
+    "headers": {
+     "X-Correlation-Id": "req-9.a_b"
+    },
+    "body": {
+     "error": "INTERNAL",
+     "message": "internal error"
+    }
+   }
+  },
+  {
+   "name": "text that is not JSON is INVALID_JSON at body",
+   "contract": "http 7; ruling 2026-12-17 (Go's answer adopted)",
+   "route": "create",
+   "request": {
+    "method": "POST",
+    "path": "/fixture/things",
+    "headers": [
+     [
+      "Content-Type",
+      "application/json"
+     ]
+    ],
+    "body": "garbage"
+   },
+   "expect": {
+    "status": 400,
+    "handled": false,
+    "body": {
+     "error": "VALIDATION",
+     "message": "request is invalid",
+     "detailCodes": {
+      "body": "INVALID_JSON"
+     }
+    }
+   }
+  },
+  {
+   "name": "an empty body with the JSON content type is INVALID_JSON at body",
+   "contract": "http 7: 'requires Content-Type: application/json, decodes, validates'; ruling 2026-12-17 (Go's answer adopted)",
+   "route": "create",
+   "request": {
+    "method": "POST",
+    "path": "/fixture/things",
+    "headers": [
+     [
+      "Content-Type",
+      "application/json"
+     ]
+    ],
+    "body": ""
+   },
+   "expect": {
+    "status": 400,
+    "handled": false,
+    "body": {
+     "error": "VALIDATION",
+     "message": "request is invalid",
+     "detailCodes": {
+      "body": "INVALID_JSON"
+     }
+    }
+   }
+  },
+  {
+   "name": "a JSON array where the object is expected is INVALID_JSON at body",
+   "contract": "http 7; ruling 2026-12-17 (Go's answer adopted)",
+   "route": "create",
+   "request": {
+    "method": "POST",
+    "path": "/fixture/things",
+    "headers": [
+     [
+      "Content-Type",
+      "application/json"
+     ]
+    ],
+    "body": "[]"
+   },
+   "expect": {
+    "status": 400,
+    "handled": false,
+    "body": {
+     "error": "VALIDATION",
+     "message": "request is invalid",
+     "detailCodes": {
+      "body": "INVALID_JSON"
+     }
+    }
+   }
+  },
+  {
+   "name": "a null document is read as an object with no members",
+   "contract": "http 7; ruling 2026-12-17 (Go's answer adopted)",
+   "route": "create",
+   "request": {
+    "method": "POST",
+    "path": "/fixture/things",
+    "headers": [
+     [
+      "Content-Type",
+      "application/json"
+     ]
+    ],
+    "body": "null"
+   },
+   "expect": {
+    "status": 400,
+    "handled": false,
+    "body": {
+     "error": "VALIDATION",
+     "message": "request is invalid",
+     "detailCodes": {
+      "name": "NOT_BLANK",
+      "count": "OUT_OF_RANGE"
+     }
+    }
+   }
+  },
+  {
+   "name": "a null for a string member is read as absent: the rule's code, not INVALID_JSON",
+   "contract": "http 7: 'A rule on a null value other than notNull/notBlank passes'; 'fail on null for primitives'; ruling 2026-12-17 (Go's answer adopted)",
+   "route": "create",
+   "request": {
+    "method": "POST",
+    "path": "/fixture/things",
+    "headers": [
+     [
+      "Content-Type",
+      "application/json"
+     ]
+    ],
+    "body": "{\"name\":null,\"count\":3}"
+   },
+   "expect": {
+    "status": 400,
+    "handled": false,
+    "body": {
+     "error": "VALIDATION",
+     "message": "request is invalid",
+     "detailCodes": {
+      "name": "NOT_BLANK"
+     }
+    }
+   }
+  },
+  {
+   "name": "a missing integer member is read as 0 and the range rule decides",
+   "contract": "http 7: 'fail on null for primitives'; a missing member of a record; ruling 2026-12-17 (Go's answer adopted)",
+   "route": "create",
+   "request": {
+    "method": "POST",
+    "path": "/fixture/things",
+    "headers": [
+     [
+      "Content-Type",
+      "application/json"
+     ]
+    ],
+    "body": "{\"name\":\"widget\"}"
+   },
+   "expect": {
+    "status": 400,
+    "handled": false,
+    "body": {
+     "error": "VALIDATION",
+     "message": "request is invalid",
+     "detailCodes": {
+      "count": "OUT_OF_RANGE"
+     }
+    }
+   }
+  },
+  {
+   "name": "a range includes its lower bound",
+   "contract": "http 7: Rules.range(lo, hi) (not stated whether inclusive); ruling 2026-12-17 (Go's answer adopted)",
+   "route": "create",
+   "request": {
+    "method": "POST",
+    "path": "/fixture/things",
+    "headers": [
+     [
+      "Content-Type",
+      "application/json"
+     ]
+    ],
+    "body": "{\"name\":\"widget\",\"count\":1}"
+   },
+   "expect": {
+    "status": 200,
+    "handled": true,
+    "json": {
+     "ok": true
+    }
+   }
+  },
+  {
+   "name": "a range includes its upper bound",
+   "contract": "http 7: Rules.range(lo, hi); ruling 2026-12-17 (Go's answer adopted)",
+   "route": "create",
+   "request": {
+    "method": "POST",
+    "path": "/fixture/things",
+    "headers": [
+     [
+      "Content-Type",
+      "application/json"
+     ]
+    ],
+    "body": "{\"name\":\"widget\",\"count\":99}"
+   },
+   "expect": {
+    "status": 200,
+    "handled": true,
+    "json": {
+     "ok": true
+    }
+   }
+  },
+  {
+   "name": "a maximum length is met by exactly that many characters",
+   "contract": "http 7: Rules.maxLength(n); ruling 2026-12-17 (Go's answer adopted)",
+   "route": "create",
+   "request": {
+    "method": "POST",
+    "path": "/fixture/things",
+    "headers": [
+     [
+      "Content-Type",
+      "application/json"
+     ]
+    ],
+    "body": "{\"name\":\"xxxxxxxxxx\",\"count\":3}"
+   },
+   "expect": {
+    "status": 200,
+    "handled": true,
+    "json": {
+     "ok": true
+    }
+   }
+  },
+  {
+   "name": "one character over the maximum length is TOO_LONG",
+   "contract": "http 7: Rules.maxLength(n); ruling 2026-12-17 (Go's answer adopted)",
+   "route": "create",
+   "request": {
+    "method": "POST",
+    "path": "/fixture/things",
+    "headers": [
+     [
+      "Content-Type",
+      "application/json"
+     ]
+    ],
+    "body": "{\"name\":\"xxxxxxxxxxx\",\"count\":3}"
+   },
+   "expect": {
+    "status": 400,
+    "handled": false,
+    "body": {
+     "error": "VALIDATION",
+     "message": "request is invalid",
+     "detailCodes": {
+      "name": "TOO_LONG"
+     }
+    }
+   }
+  },
+  {
+   "name": "a charset parameter on the JSON content type is accepted",
+   "contract": "http 7: 'requires Content-Type: application/json (else 415)'; ruling 2026-12-17 (Go's answer adopted)",
+   "route": "create",
+   "request": {
+    "method": "POST",
+    "path": "/fixture/things",
+    "headers": [
+     [
+      "Content-Type",
+      "application/json; charset=utf-8"
+     ]
+    ],
+    "body": "{\"name\":\"widget\",\"count\":3}"
+   },
+   "expect": {
+    "status": 200,
+    "handled": true,
+    "json": {
+     "ok": true
+    }
+   }
+  },
+  {
+   "name": "the JSON content type is matched without regard to letter case",
+   "contract": "http 7; ruling 2026-12-17 (Go's answer adopted)",
+   "route": "create",
+   "request": {
+    "method": "POST",
+    "path": "/fixture/things",
+    "headers": [
+     [
+      "Content-Type",
+      "Application/JSON"
+     ]
+    ],
+    "body": "{\"name\":\"widget\",\"count\":3}"
+   },
+   "expect": {
+    "status": 200,
+    "handled": true,
+    "json": {
+     "ok": true
+    }
+   }
+  },
+  {
+   "name": "the length is refused before the content type: 413, not 415",
+   "contract": "http 13.3 (413 before the handler, by Content-Length) and openapi 3 (415 then 400); the order of 413 and 415 is not stated; ruling 2026-12-17 (Go's answer adopted)",
+   "route": "limited",
+   "request": {
+    "method": "POST",
+    "path": "/fixture/limited",
+    "headers": [
+     [
+      "Content-Type",
+      "text/plain"
+     ]
+    ],
+    "body": "{\"name\":\"widget\",\"count\":3}                                        "
+   },
+   "expect": {
+    "status": 413,
+    "handled": false,
+    "body": {
+     "error": "PAYLOAD_TOO_LARGE",
+     "messageGo": "request body is too large"
+    }
+   }
+  },
+  {
+   "name": "a malformed percent-escape in a path is 400 VALIDATION, INVALID_ENCODING at path",
+   "contract": "http 2: 'Percent-decoding happens per segment after splitting'; ruling 2026-12-17 (Go's answer adopted)",
+   "route": "read",
+   "request": {
+    "method": "GET",
+    "path": "/fixture/things/%zz",
+    "headers": [],
+    "body": ""
+   },
+   "expect": {
+    "status": 400,
+    "handled": false,
+    "body": {
+     "error": "VALIDATION",
+     "message": "request is invalid",
+     "detailCodes": {
+      "path": "INVALID_ENCODING"
+     }
+    }
+   }
+  },
+  {
+   "name": "OPTIONS to a path that matches no route is 404 NOT_FOUND",
+   "contract": "http 2: only a known path is answered 204 with Allow; ruling 2026-12-17 (Go's answer adopted)",
+   "route": "none",
+   "request": {
+    "method": "OPTIONS",
+    "path": "/fixture/nowhere",
+    "headers": [],
+    "body": ""
+   },
+   "expect": {
+    "status": 404,
+    "handled": false,
+    "body": {
+     "error": "NOT_FOUND",
+     "messageGo": "no route for this path"
+    }
+   }
+  },
+  {
+   "name": "an integer path parameter may carry a leading plus",
+   "contract": "openapi 2: PathParam.longInt (what counts as an integer is not stated); ruling 2026-12-17 (Go's answer adopted)",
+   "route": "read",
+   "request": {
+    "method": "GET",
+    "path": "/fixture/things/+7",
+    "headers": [],
+    "body": ""
+   },
+   "expect": {
+    "status": 200,
+    "handled": true,
+    "json": {
+     "ok": true
+    }
+   }
+  },
+  {
+   "name": "an integer path parameter may carry leading zeros",
+   "contract": "openapi 2; ruling 2026-12-17 (Go's answer adopted)",
+   "route": "read",
+   "request": {
+    "method": "GET",
+    "path": "/fixture/things/007",
+    "headers": [],
+    "body": ""
+   },
+   "expect": {
+    "status": 200,
+    "handled": true,
+    "json": {
+     "ok": true
+    }
+   }
+  }
+ ],
+ "undecided": []
+}

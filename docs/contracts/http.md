@@ -60,6 +60,10 @@ routes.add(Method.PUT, "/orders/{id}", handler, RouteOptions.requiresContext());
   answered `204` with `Allow`. There was no CORS handling (the platform has none either).
   *Amended 2026-11-07, section 13.4:* CORS is configurable, off by default, and never allows
   credentials.
+- *Added 2026-12-17 (owner ruling; `conformance/http/errors.json`).* An `OPTIONS` request to a
+  path that matches no route is `404 NOT_FOUND`, like any other method. A path with a segment that
+  is not valid percent-encoding (`/things/%zz`) is `400 VALIDATION` with the one detail
+  `path` -> `INVALID_ENCODING: ...`; it is not a `404`.
 - Route patterns are listed at start-up in the log at INFO, one line per route.
 
 ## 3. Request and response
@@ -224,6 +228,50 @@ CreateOrder body = request.json(CreateOrder.V);
 - Path and query parameters: `request.pathInt(name)`, `pathLong`, `queryInt(name, default)`,
   `queryLong`, `queryBool`, `queryEnum(name, Class, default)`, and `queryRequired(name)`; a bad
   value throws `ValidationException` naming the parameter.
+
+### 7.1 What a client sees, in every language (added 2026-12-17, owner ruling)
+
+Before this section the points below were not written down and each language had its own answer.
+The owner ruled that Go's answer is the rule. They are checked by `conformance/http/errors.json`.
+
+- **The codes of the built-in rules** are part of the contract, because a client reads them from
+  `details`. The wording after `<CODE>: ` is not.
+
+  | Rule | Code |
+  |---|---|
+  | `notNull` | `NOT_NULL` |
+  | `notBlank` | `NOT_BLANK` |
+  | `minLength` | `TOO_SHORT` |
+  | `maxLength` | `TOO_LONG` |
+  | `pattern` | `PATTERN` |
+  | `range` | `OUT_OF_RANGE` |
+  | `size` | `SIZE` |
+  | a JSON decode failure | `INVALID_JSON` |
+  | a bad path or query value | `INVALID` |
+  | a missing required parameter | `REQUIRED` |
+  | a malformed percent-escape | `INVALID_ENCODING` |
+
+  The vector checks `NOT_BLANK`, `TOO_LONG`, `OUT_OF_RANGE`, `INVALID_JSON`, `INVALID` and
+  `INVALID_ENCODING`; the other codes are Go's and are the rule until a vector says otherwise.
+- **Bounds are inclusive.** `range(1, 99)` accepts 1 and 99; `maxLength(10)` accepts ten
+  characters and refuses eleven. Length is counted in UTF-16 code units, as Java's
+  `String.length()` counts and as Go's `validate` package does, not in bytes; the two differ from a
+  count of code points only outside the Basic Multilingual Plane, which the vector does not use.
+- **The key of a decode failure.** A decode failure is one `INVALID_JSON` detail. Its key is the
+  path of the member the decoder was reading when it failed: the member of the wrong type, the
+  unknown member, or the member whose value was cut off (`{"name":` fails at `name`). When the
+  failure is not inside a member the key is `body`: text that is not JSON, no body at all, and a
+  value at the root that is not an object (`[]`).
+- **`null`.** A `null` document is read as an object with no members, and a `null` for a string
+  member as an absent member. So the rules answer (`NOT_BLANK` and so on), not the decoder.
+- **A missing number** is read as 0, and the rules run on it: with `range(1, 99)` a missing member
+  is `OUT_OF_RANGE`. A member that may be left out is declared optional in the language's own way.
+  What an explicit `null` for a number does is not decided (Java refuses it in the decoder, "fail on
+  null for primitives" above; Go reads 0).
+- **The content type** is matched by its media type, without regard to letter case or parameters:
+  `application/json; charset=utf-8` and `Application/JSON` are the JSON content type.
+- **A body over the limit is `413` first.** The length is checked before the content type is looked
+  at, so a too-large body of another content type is `413`, not `415` (section 13.3).
 
 *Amended 2026-12-03 (owner ruling): the field's name and its getter.* The name given to `field` is
 text, and nothing ties it to the getter beside it; a line copied and half edited then checks one

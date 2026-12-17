@@ -59,6 +59,29 @@ Modules contribute definitions during `register` through `Definitions`:
 platform's patterns at `register` (event type `{app}:{domain}:{aggregate}:{action}`; the app
 segment must equal `flowcatalyst.application`); a bad one fails start-up.
 
+**What the sync sends (added 2026-12-17, owner ruling; `conformance/flowcatalyst/sync-bodies.json`).**
+The requests are the same from every language; how a definition is declared is each language's own.
+
+- One request per category that has at least one declared item, and none for a category without
+  items. An empty category is never sent as an empty list: for docs the platform reads an empty
+  list as "remove every page". An application that declares nothing, or only permissions that no
+  role grants, sends no sync request at all. A permission travels only inside the roles that grant
+  it; one that no role grants is not sent, and the sync warns.
+- Items are sent in the order they were declared, module by module in the order the modules
+  contributed. Nothing is sorted.
+- An optional member that was not declared is left out of the item. A boolean or a list whose value
+  is the platform's default (`false`, `[]`) may be sent or left out: the platform reads both the
+  same way, and the vector lists each such member under `absentEquals`.
+- A connection declares a code and a name, and may declare a description (Go
+  `Definitions.ConnectionOf(Connection{...})`). `externalId` is not offered.
+- A documentation page declares a slug and its content, and may declare a title (Go
+  `Definitions.DocsOf(Doc{...})`); without one the platform takes the first `# ` heading, then the
+  slug.
+- No framework offers a filter on a subscription's event type. The platform refuses a non-empty one
+  with `400 FILTER_NOT_SUPPORTED`, so a binding is always `{"eventTypeCode": ...}` alone.
+- A scheduled job does not track completion unless it says so (`tracksCompletion` defaults to
+  `false` in every language; Rust defaulted to `true` before 2026-12-17).
+
 - `DefinitionSync.run(mode)` pushes the set with the SDK's `DefinitionSynchronizer`
   (`/api/applications/{app}/…/sync`). Modes: `APPLY` and `DRY_RUN` (reports what would change,
   writes nothing). It returns a per-category result and throws `SyncException` on any category
@@ -122,11 +145,16 @@ segment must equal `flowcatalyst.application`); a bad one fails start-up.
   `SyncOnBoot`): runs synchronously in `started` when both `flowcatalyst.enabled` and
   `flowcatalyst.sync.on-boot` are true, logs failures at `ERROR` without stopping start-up, and
   skips cleanly when disabled. Still not built in Rust: automatic addition of a module's event
-  types (such as the long-run end event) to the catalog for the application; a conformance vector
-  for the sync bodies.
-- **Docs sync:** the platform has `POST /api/applications/{appCode}/docs/sync` but the Java SDK
-  has no docs category. Platform/SDK work: add it to the SDK; until then `docs(...)` definitions
-  are accepted and skipped with a warning.
+  types (such as the long-run end event) to the catalog for the application. *2026-12-17:* the sync
+  bodies have their vector (`conformance/flowcatalyst/sync-bodies.json`, run by Go, Java and Rust);
+  a connection's description and a docs page's title are declared with
+  `ModuleDefinitions::connection_described` and `docs_titled`.
+- **Docs sync:** `POST /api/applications/{appCode}/docs/sync`. *Amended 2026-12-17:* every
+  language sends it. Before, the Java SDK had no docs category and Java accepted `docs(...)`
+  definitions and skipped them with a warning; the SDK has had the category since 0.8.0, and Java
+  now sends the pages (`Definitions.docs(slug, content)` or `docs(slug, content, title)`). A
+  category with no page sends nothing, because the platform reads an empty list as "remove every
+  page".
 - **Scheduled-job targets (2026-10-19, finding G77-1).** The platform has no default target for a
   job: one synced without `targetUrl` fails every firing with `No target URL configured for job`.
   With `flowcatalyst.subscription-target-base-url` set, a job that declares no target (null or
@@ -187,6 +215,19 @@ a handler. The platform treats 401/403 as terminal for a dispatch job (fail fast
 secret surfaces immediately rather than as retries. Note (fact sheet 2, 3): when the platform
 cannot resolve credentials it sends **unsigned**; with `require-signature` true those are
 rejected, which is the intended outcome.
+
+*Added 2026-12-17: the two header families.* The platform sends every delivery with two families
+of headers that carry the same values: `X-Logres-Signature` and `X-Logres-Timestamp`, and the
+earlier `X-FlowCatalyst-Signature` and `X-FlowCatalyst-Timestamp` (its timestamp is ISO-8601 UTC
+with three fraction digits, `2026-10-09T12:00:00.000Z`). A receiver reads each value from
+`X-Logres-*` when that header is present and from `X-FlowCatalyst-*` otherwise. The fallback is
+per header, not per family: a delivery with `X-Logres-Signature` and only `X-FlowCatalyst-Timestamp`
+verifies. It follows that when both families are present only `X-Logres-*` counts: a right
+`X-Logres-*` pair with a wrong `X-FlowCatalyst-*` pair is accepted, and the reverse is refused. A
+header sent twice is refused only in the family being read. Everything above (the tolerance, the
+64-character signature, the bearer gate, `require-signature`) applies to the values so read. This
+paragraph records what the Go, Java and Rust receivers already did, identically, when it was
+written; `conformance/receivers/signature.json` has had the cases since the same day.
 
 ### Dispatch jobs: `POST {prefix}/dispatch`
 

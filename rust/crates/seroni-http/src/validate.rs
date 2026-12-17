@@ -258,7 +258,7 @@ pub fn min_length(min: usize) -> Rule<str> {
     })
 }
 
-/// Requires at most `max` UTF-16 code units.
+/// Requires at most `max` UTF-16 code units (not bytes, not code points: "😀" counts 2); `max` itself is allowed.
 pub fn max_length(max: usize) -> Rule<str> {
     Rule::new(Constraint::MaxLength(max), move |v: &str, out| {
         if utf16_len(v) > max {
@@ -471,11 +471,12 @@ impl<T: 'static> Validator<T> {
         let mut seen: BTreeMap<String, String> = BTreeMap::new();
         for e in errors {
             seen.entry(e.field.clone()).or_insert_with(|| {
-                details.push((e.field, e.message.clone()));
-                e.message
+                let detail = format!("{}: {}", e.code, e.message);
+                details.push((e.field, detail.clone()));
+                detail
             });
         }
-        Err(HttpError::validation("request validation failed").with_details(details))
+        Err(HttpError::validation("request is invalid").with_details(details))
     }
 
     /// Returns the type-erased constraint description for the OpenAPI emitter.
@@ -627,5 +628,24 @@ impl<T: 'static> ValidatorBuilder<T> {
             checks: Arc::new(self.checks),
             fields: Arc::new(self.fields),
         }
+    }
+}
+
+#[cfg(test)]
+mod length_tests {
+    use super::{Violations, max_length};
+
+    #[test]
+    fn length_counts_utf16_code_units_and_includes_the_bound() {
+        // "😀" is outside the BMP: two UTF-16 code units (one char, four bytes).
+        let rule = max_length(2);
+        let refused = |s: &str| {
+            let mut v = Violations::new();
+            rule.check(s, &mut v);
+            !v.is_empty()
+        };
+        assert!(!refused("😀"));
+        assert!(!refused("ab"));
+        assert!(refused("😀a"));
     }
 }

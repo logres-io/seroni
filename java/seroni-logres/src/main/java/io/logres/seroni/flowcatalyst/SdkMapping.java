@@ -39,7 +39,11 @@ final class SdkMapping {
                         new Definitions.Process(
                             p.code(), p.name(), p.description(), p.body(), p.diagramType(), p.tags()))
                 .toList())
-        .withScheduledJobs(catalog.scheduledJobs().stream().map(j -> scheduledJob(j, targets)).toList());
+        .withScheduledJobs(catalog.scheduledJobs().stream().map(j -> scheduledJob(j, targets)).toList())
+        .withDocs(
+            catalog.docs().stream()
+                .map(d -> new Definitions.Doc(d.slug(), d.title(), d.content()))
+                .toList());
   }
 
   private static Definitions.Role role(Definition.Role r) {

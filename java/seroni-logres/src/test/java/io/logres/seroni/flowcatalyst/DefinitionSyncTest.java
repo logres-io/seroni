@@ -33,7 +33,8 @@ class DefinitionSyncTest {
           "dispatch-pools",
           "subscriptions",
           "processes",
-          "scheduled-jobs");
+          "scheduled-jobs",
+          "docs");
 
   @BeforeEach
   void startPlatform() {
@@ -101,7 +102,10 @@ class DefinitionSyncTest {
         assertThat(r.path()).startsWith("/api/applications/orders/");
         assertThat(r.headers().get("authorization")).startsWith("Bearer ");
         assertThat(platform.issued(r.headers().get("authorization").substring("Bearer ".length()))).isTrue();
-        if (!r.isSyncOf("scheduled-jobs")) {
+        if (r.isSyncOf("docs") || r.isSyncOf("scheduled-jobs")) {
+          // these two carry no removeUnlisted query: docs sync has no such parameter
+          assertThat(r.query()).doesNotContain("removeUnlisted=true");
+        } else {
           assertThat(r.query()).isEqualTo("removeUnlisted=false");
         }
       }
@@ -114,8 +118,8 @@ class DefinitionSyncTest {
       assertThat(roles.outcome()).isEqualTo(Outcome.SYNCED);
       assertThat(roles.created()).isEqualTo(1);
       assertThat(roles.codes()).containsExactly("clerk");
-      assertThat(report.of(Category.DOCS).outcome()).isEqualTo(Outcome.SKIPPED);
-      assertThat(report.of(Category.DOCS).message()).contains("no docs sync");
+      assertThat(report.of(Category.DOCS).outcome()).isEqualTo(Outcome.SYNCED);
+      assertThat(report.of(Category.DOCS).sent()).isEqualTo(1);
     }
   }
 
@@ -164,8 +168,11 @@ class DefinitionSyncTest {
       assertThat(job.get("tracksCompletion").asBoolean()).isTrue();
       assertThat(job.has("clientId")).isFalse();
 
-      // the Java SDK has no docs category: nothing is sent for them
-      assertThat(platform.requests()).noneMatch(r -> r.path().contains("/docs/"));
+      // the docs category is sent, with the declared pages and no title that was not declared
+      JsonNode doc = call("docs").json().get("docs").get(0);
+      assertThat(doc.get("slug").asString()).isEqualTo("guide");
+      assertThat(doc.get("content").asString()).isEqualTo("# Guide\ntext");
+      assertThat(doc.has("title")).isFalse();
     }
   }
 
@@ -220,7 +227,7 @@ class DefinitionSyncTest {
       assertThat(report.of(Category.ROLES).codes()).containsExactly("clerk");
       assertThat(report.of(Category.SUBSCRIPTIONS).codes()).containsExactly("on-placed");
       assertThat(report.of(Category.EVENT_TYPES).sent()).isEqualTo(1);
-      assertThat(report.of(Category.DOCS).outcome()).isEqualTo(Outcome.SKIPPED);
+      assertThat(report.of(Category.DOCS).outcome()).isEqualTo(Outcome.WOULD_SYNC);
       assertThat(report.describe()).anyMatch(l -> l.contains("WOULD_SYNC") && l.contains("clerk"));
     }
   }
@@ -258,7 +265,7 @@ class DefinitionSyncTest {
 
       assertThat(t).isInstanceOf(SyncException.class);
       SyncReport report = ((SyncException) t).report();
-      assertThat(report.categories().stream().filter(r -> r.outcome() == Outcome.FAILED)).hasSize(7);
+      assertThat(report.categories().stream().filter(r -> r.outcome() == Outcome.FAILED)).hasSize(8);
       assertThat(report.of(Category.ROLES).message()).contains("credentials");
       assertThat(platform.syncRequests()).isEmpty();
     }
@@ -271,6 +278,22 @@ class DefinitionSyncTest {
 
       assertThat(platform.syncRequests()).isEmpty();
       assertThat(report.categories()).allMatch(r -> r.outcome() == Outcome.SKIPPED);
+    }
+  }
+
+  @Test
+  void aConnectionDescriptionAndADocTitleAreSentWhenDeclared() {
+    Contributor only =
+        Contributor.of(
+            "orders",
+            d -> d.connection("main", "Main", "The main connection").docs("guide", "text", "The guide"));
+    try (Running<FlowCatalyst.Service> app = start(Contributor.env(platform), only)) {
+      app.services().sync().run(Mode.APPLY);
+
+      JsonNode connection = call("connections").json().get("connections").get(0);
+      assertThat(connection.get("description").asString()).isEqualTo("The main connection");
+      assertThat(call("docs").json().get("docs").get(0).get("title").asString()).isEqualTo("The guide");
+      assertThat(platform.syncRequests()).hasSize(2);
     }
   }
 
@@ -291,7 +314,7 @@ class DefinitionSyncTest {
       sync.run(Mode.APPLY);
       sync.run(Mode.APPLY);
 
-      assertThat(platform.syncRequests()).hasSize(14);
+      assertThat(platform.syncRequests()).hasSize(16);
     }
   }
 

@@ -24,8 +24,9 @@ pub struct ScheduledJobDef {
     /// Whether overlapping executions are permitted.
     #[serde(default)]
     pub concurrent: bool,
-    /// Whether the platform tracks completion callbacks.
-    #[serde(default = "default_true")]
+    /// Whether the platform tracks completion callbacks. Defaults to `false`, as in the Go and
+    /// Java frameworks; opt in with [`ScheduledJobDef::tracking`].
+    #[serde(default)]
     pub tracks_completion: bool,
     /// Further cron expressions (six fields, seconds first); the job fires on each.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -47,10 +48,6 @@ pub struct ScheduledJobDef {
     pub delivery_max_attempts: u32,
 }
 
-const fn default_true() -> bool {
-    true
-}
-
 impl ScheduledJobDef {
     /// Creates a new scheduled job definition.
     #[must_use]
@@ -65,7 +62,7 @@ impl ScheduledJobDef {
             cron_expression: cron_expression.into(),
             target_url: None,
             concurrent: false,
-            tracks_completion: true,
+            tracks_completion: false,
             additional_crons: Vec::new(),
             description: String::new(),
             timezone: String::new(),
@@ -1108,4 +1105,16 @@ pub fn check_client_managed_role_conflicts(
         }
     }
     problems
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ScheduledJobDef;
+
+    #[test]
+    fn a_scheduled_job_does_not_track_completion_unless_asked() {
+        let job = ScheduledJobDef::new("nightly", "Nightly", "0 0 2 * * *");
+        assert!(!job.tracks_completion);
+        assert!(job.tracking(true).tracks_completion);
+    }
 }

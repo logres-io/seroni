@@ -170,6 +170,91 @@ pub type DispatchHandler = Arc<
     dyn Fn(Context, Delivery) -> BoxFuture<'static, Result<DispatchResult, String>> + Send + Sync,
 >;
 
+/// Event type of a field-worker suspension, as the platform writes it.
+pub const FIELD_WORKER_SUSPENDED_EVENT: &str = "platform:iam:field-worker:suspended";
+/// Event type of a field-device revocation, as the platform writes it.
+pub const FIELD_DEVICE_REVOKED_EVENT: &str = "platform:iam:field-device:revoked";
+/// Event type of a field-session revocation, as the platform writes it.
+pub const FIELD_SESSION_REVOKED_EVENT: &str = "platform:iam:field-session:revoked";
+
+/// A field revocation the platform announced. The events are for application state (cached work
+/// assignments, open gate sessions), not for token validity: access tokens expire on their own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FieldRevocation {
+    /// The worker was suspended and every session of the worker revoked.
+    WorkerSuspended {
+        /// The suspended worker.
+        worker_id: String,
+        /// The worker's client, when the platform sent it.
+        client_id: Option<String>,
+    },
+    /// The device was revoked for good.
+    DeviceRevoked {
+        /// The revoked device.
+        device_id: String,
+        /// The device's client, when the platform sent it.
+        client_id: Option<String>,
+    },
+    /// Sessions were revoked. `session_id` is the login family (the token's `sid`) and is set only
+    /// when one family was revoked (a refresh-token reuse); an administrator revoking all sessions
+    /// of a worker or a device gives `worker_id` or `device_id` and no `session_id`.
+    SessionRevoked {
+        /// The revoked login family, when exactly one was revoked.
+        session_id: Option<String>,
+        /// The worker whose sessions were revoked, when the platform sent it.
+        worker_id: Option<String>,
+        /// The device whose sessions were revoked, when the platform sent it.
+        device_id: Option<String>,
+        /// The client, when the platform sent it.
+        client_id: Option<String>,
+        /// The platform's reason (`REUSE`, `ADMIN`, ...), when sent.
+        reason: Option<String>,
+    },
+}
+
+impl FieldRevocation {
+    /// Builds the revocation of `event_type` from its data, or `None` when the data lacks the
+    /// identifier the event is about (`workerId`; `deviceId`; at least one of `familyId`,
+    /// `workerId` and `deviceId`).
+    fn from_event(event_type: &str, data: &Value) -> Option<Self> {
+        let field = |k: &str| {
+            data.get(k)
+                .and_then(Value::as_str)
+                .filter(|v| !v.is_empty())
+                .map(str::to_owned)
+        };
+        match event_type {
+            FIELD_WORKER_SUSPENDED_EVENT => Some(Self::WorkerSuspended {
+                worker_id: field("workerId")?,
+                client_id: field("clientId"),
+            }),
+            FIELD_DEVICE_REVOKED_EVENT => Some(Self::DeviceRevoked {
+                device_id: field("deviceId")?,
+                client_id: field("clientId"),
+            }),
+            FIELD_SESSION_REVOKED_EVENT => {
+                let (session_id, worker_id, device_id) =
+                    (field("familyId"), field("workerId"), field("deviceId"));
+                if session_id.is_none() && worker_id.is_none() && device_id.is_none() {
+                    return None;
+                }
+                Some(Self::SessionRevoked {
+                    session_id,
+                    worker_id,
+                    device_id,
+                    client_id: field("clientId"),
+                    reason: field("reason"),
+                })
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Async handler of a [`FieldRevocation`]; an `Err` is transient and the platform delivers again.
+pub type FieldRevocationHandler =
+    Arc<dyn Fn(Context, FieldRevocation) -> BoxFuture<'static, Result<(), String>> + Send + Sync>;
+
 /// Scheduled-job firing passed to handlers.
 #[derive(Debug, Clone)]
 pub struct Firing {
@@ -818,13 +903,46 @@ impl Receivers {
         Ok(())
     }
 
-    /// Registers a handler for field-worker revocation events (`platform:field:session:revoked`).
+    /// Registers a handler for the platform's three field revocation events
+    /// ([`FIELD_WORKER_SUSPENDED_EVENT`], [`FIELD_DEVICE_REVOKED_EVENT`],
+    /// [`FIELD_SESSION_REVOKED_EVENT`]; `docs/contracts/sessions-and-login.md` section 15.7).
+    ///
+    /// The handler gets a [`FieldRevocation`] built from the event data. `Ok(())` acknowledges; an
+    /// `Err` is a transient failure and the platform delivers again. An event whose data lacks the
+    /// identifier it is about is rejected, since it can never succeed. The application must also
+    /// declare a subscription to the three event types.
     ///
     /// # Errors
     ///
-    /// Returns an error if already registered.
-    pub fn on_field_revocation(&self, handler: DispatchHandler) -> Result<(), String> {
-        self.on_dispatch("platform:field:session:revoked", handler)
+    /// Returns an error if any of the three event types already has a handler.
+    pub fn on_field_revocation(&self, handler: FieldRevocationHandler) -> Result<(), String> {
+        for event_type in [
+            FIELD_WORKER_SUSPENDED_EVENT,
+            FIELD_DEVICE_REVOKED_EVENT,
+            FIELD_SESSION_REVOKED_EVENT,
+        ] {
+            let handler = Arc::clone(&handler);
+            self.on_dispatch(
+                event_type,
+                Arc::new(move |ctx, delivery| {
+                    let handler = Arc::clone(&handler);
+                    Box::pin(async move {
+                        let Some(event) = delivery
+                            .data
+                            .as_ref()
+                            .and_then(|d| FieldRevocation::from_event(event_type, d))
+                        else {
+                            return Ok(DispatchResult::Reject(format!(
+                                "the data of {event_type} does not say which worker, device or session it is about"
+                            )));
+                        };
+                        handler(ctx, event).await?;
+                        Ok(DispatchResult::Ack)
+                    })
+                }),
+            )?;
+        }
+        Ok(())
     }
 
     /// Stops accepting new scheduled jobs, cancels running jobs, and waits up to `drain`.
@@ -1858,6 +1976,116 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[tokio::test]
+    async fn field_revocation_registers_all_three_platform_codes() {
+        let recv = make_receivers(Some("https://orders.example.com"), "/fc");
+        let seen: Arc<Mutex<Vec<FieldRevocation>>> = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&seen);
+        recv.on_field_revocation(Arc::new(move |_ctx, ev| {
+            let sink = Arc::clone(&sink);
+            Box::pin(async move {
+                sink.lock().unwrap().push(ev);
+                Ok(())
+            })
+        }))
+        .unwrap();
+        // A second registration collides on the same codes.
+        assert!(
+            recv.on_field_revocation(Arc::new(|_c, _e| Box::pin(async { Ok(()) })))
+                .is_err()
+        );
+
+        let mut router = Router::new();
+        recv.mount(&mut router);
+        let client = TestClient::new(router.build(DispatcherConfig::default()).unwrap());
+        let job = |id: &str, code: &str, payload: &str| {
+            TestDelivery::of_job(
+                &serde_json::json!({
+                    "id": id, "kind": "TASK", "code": code, "source": "platform",
+                    "targetUrl": "https://orders.example.com/fc/dispatch",
+                    "payload": payload, "payloadContentType": "application/json",
+                    "dataOnly": false, "correlationId": "corr-1", "clientCode": "acme"
+                })
+                .to_string(),
+            )
+            .unwrap()
+        };
+        let cases = [
+            (
+                FIELD_WORKER_SUSPENDED_EVENT,
+                r#"{"workerId":"w1","clientId":"c1"}"#,
+            ),
+            (
+                FIELD_DEVICE_REVOKED_EVENT,
+                r#"{"deviceId":"d1","clientId":"c1"}"#,
+            ),
+            (
+                FIELD_SESSION_REVOKED_EVENT,
+                r#"{"familyId":"f1","clientId":"c1","reason":"REUSE"}"#,
+            ),
+        ];
+        for (i, (code, payload)) in cases.iter().enumerate() {
+            let r = deliver(
+                &client,
+                SECRET,
+                test_now(),
+                &job(&format!("dj_{i}"), code, payload),
+            )
+            .await
+            .unwrap();
+            assert_eq!(r.status, 200, "{code}");
+        }
+        // Data lacking the identifier the event is about is rejected (422), never delivered.
+        let r = deliver(
+            &client,
+            SECRET,
+            test_now(),
+            &job(
+                "dj_bad",
+                FIELD_WORKER_SUSPENDED_EVENT,
+                r#"{"clientId":"c1"}"#,
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(r.status, 422);
+        // The code the old registration used is not bound.
+        let r = deliver(
+            &client,
+            SECRET,
+            test_now(),
+            &job(
+                "dj_old",
+                "platform:field:session:revoked",
+                r#"{"workerId":"w1"}"#,
+            ),
+        )
+        .await
+        .unwrap();
+        assert_ne!(r.status, 200);
+
+        assert_eq!(
+            seen.lock().unwrap().clone(),
+            vec![
+                FieldRevocation::WorkerSuspended {
+                    worker_id: "w1".into(),
+                    client_id: Some("c1".into())
+                },
+                FieldRevocation::DeviceRevoked {
+                    device_id: "d1".into(),
+                    client_id: Some("c1".into())
+                },
+                FieldRevocation::SessionRevoked {
+                    session_id: Some("f1".into()),
+                    worker_id: None,
+                    device_id: None,
+                    client_id: Some("c1".into()),
+                    reason: Some("REUSE".into())
+                },
+            ]
+        );
     }
 
     #[tokio::test]

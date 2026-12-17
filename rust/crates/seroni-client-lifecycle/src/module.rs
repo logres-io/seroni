@@ -583,6 +583,18 @@ impl<'a> ClientRegistryBuilder<'a> {
             .iter()
             .any(|s| s.key == "flowcatalyst.enabled" && s.value.as_deref() == Some("true"));
         let fc_enabled = self.platform_enabled.unwrap_or(fc_enabled_from_cfg);
+        if !self.is_static
+            && self.protector.is_none()
+            && boot.module_declared(seroni_protect::MODULE_ID)
+        {
+            add(
+                "protector",
+                "the application declares protected fields and the client lifecycle was built without \
+                 the protector (with_protector): a purge would report the client erased and leave its \
+                 data key (contract section 9.4, step 4)"
+                    .to_owned(),
+            );
+        }
         if self.is_static && fc_enabled {
             add(
                 "static_clients",

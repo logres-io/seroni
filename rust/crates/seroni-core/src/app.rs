@@ -657,6 +657,17 @@ impl Boot {
         self.drain
     }
 
+    /// Whether the application declared the module with this id (its `AppBuilder::module` call ran).
+    ///
+    /// A module's build asks it about a module it works with, to refuse a build that leaves the two
+    /// unconnected: the client lifecycle refuses to be built without the protector of an
+    /// application that declared the protection module, because a purge would otherwise report the
+    /// client erased and leave its data key.
+    #[must_use]
+    pub fn module_declared(&self, id: ModuleId) -> bool {
+        self.snapshot.modules.contains(&id)
+    }
+
     /// A token cancelled when shutdown begins (a child of the application's root token).
     #[must_use]
     pub fn shutdown_token(&self) -> CancellationToken {

@@ -38,6 +38,12 @@ Full page: <https://docs.logres.io/framework/core/client-lifecycle/>.
 | Request gate | `authModule.GateClients(registry.Check)` | `auth.resolver().gateClients(registry::check)` | `router.client_gate(registry.gate())` (`ClientGate`) |
 | Existing / static | `AdoptExisting()`, `Static(clients...)` | `.adoptExistingClients()`, `.staticClients(clients...)` | `.adopt_existing()`, `.static_clients(clients)` + `start_static()` |
 
+**The protector is required when the application protects fields.** An application that declares
+protected fields (`protect.Declare`, Java `Protector.declare`, Rust `ProtectModule`) must hand its
+protector to the client lifecycle. Without it a purge would report the client erased and leave its
+data key, so start-up refuses the application (tenant-lifecycle contract section 9.4, step 4). An
+application with static clients is exempt: it never purges.
+
 ## Hooks
 
 In Java (`onOnboard`, `onSuspend`, `onResume`, `onExport`, `beforeErase`, `onPurge`) and Rust

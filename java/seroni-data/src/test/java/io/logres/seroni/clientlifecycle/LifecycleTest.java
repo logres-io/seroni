@@ -203,7 +203,7 @@ class LifecycleTest {
       assertThat(files.get("clients/beta/a.txt")).as("another client's file").isPresent();
       assertThat(list(r.stores.get("exports"), "clients/acme/")).as("the export").isEmpty();
       // the key is destroyed: nothing more can be sealed for the client
-      assertThatThrownBy(() -> r.protector.seal(user(ACME), NOTE, ProtectedValue.of("x"))).isNotNull();
+      assertThatThrownBy(() -> java.util.Objects.requireNonNull(r.protector).seal(user(ACME), NOTE, ProtectedValue.of("x"))).isNotNull();
       List<PurgeRecord> proofs = r.registry.proofs(ACME);
       assertThat(proofs).hasSize(1);
       PurgeRecord p = proofs.get(0);
@@ -512,6 +512,33 @@ class LifecycleTest {
     assertThatThrownBy(() -> Rig.start(Rig.Options.defaults().withoutHooks().prefix(c -> "all/"), dir).close())
         .isInstanceOf(StartupException.class)
         .hasMessageContaining("whole segment");
+  }
+
+  @Test
+  void startUpRefusesProtectionThatTheLifecycleModuleWasNotHanded() {
+    // the application has the data-protection module but forgot .protector(...): a purge would
+    // report success and leave the client's data key, so start-up refuses
+    assertThatThrownBy(
+            () -> Rig.start(Rig.Options.defaults().withoutHooks().protectorForgotten(), dir).close())
+        .isInstanceOf(StartupException.class)
+        .hasMessageContaining("client-lifecycle")
+        .hasMessageContaining("protector");
+  }
+
+  @Test
+  void startUpAcceptsStaticClientsWithoutAProtector() throws Exception {
+    // clients named in code are never offboarded, so no purge runs and no key step is needed
+    try (Rig r = Rig.start(Rig.Options.defaults().withoutHooks().statics(ACME).protectorForgotten(), dir)) {
+      assertThat(r.registry).isNotNull();
+    }
+  }
+
+  @Test
+  void startUpAcceptsNoProtectionModuleAndNoProtector() throws Exception {
+    try (Rig r = Rig.start(Rig.Options.defaults().withoutHooks().withoutProtection(), dir)) {
+      assertThat(r.protector).isNull();
+      assertThat(r.registry).isNotNull();
+    }
   }
 
   @Test

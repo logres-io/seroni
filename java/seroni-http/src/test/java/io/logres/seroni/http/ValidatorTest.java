@@ -194,6 +194,26 @@ class ValidatorTest {
   }
 
   @Test
+  void aDocumentCutOffAfterAMemberNameKeysTheDetailByThatMember() {
+    TestResponse r = post("{\"customer\":");
+    assertThat(r.status()).isEqualTo(400);
+    assertThat(r.tree().get("details").get("customer").asString()).startsWith("INVALID_JSON: ");
+  }
+
+  @Test
+  void textThatIsNotJsonKeysTheDetailByBody() {
+    TestResponse r = post("not json");
+    assertThat(r.tree().get("details").get("body").asString()).startsWith("INVALID_JSON: ");
+  }
+
+  @Test
+  void aNullDocumentIsReadAsAnObjectWithNoMembers() {
+    TestResponse r = post("null");
+    assertThat(r.status()).isEqualTo(400);
+    assertThat(r.tree().get("details").get("customer").asString()).startsWith("NOT_BLANK");
+  }
+
+  @Test
   void nullForAPrimitiveFails() {
     TestResponse r = post(VALID.replace("\"quantity\":3", "\"quantity\":null"));
     assertThat(r.status()).isEqualTo(400);

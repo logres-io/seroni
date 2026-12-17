@@ -2165,3 +2165,87 @@ async fn reconcile_confirms_with_one_before_marking_client_gone() {
         Some(FAILURE_GONE_WITHOUT_OFFBOARDING)
     );
 }
+
+/// Builds the lifecycle module with or without the protection module declared, with or without
+/// the protector, and in static-clients mode or not; returns the start-up error text, if any.
+async fn build_with_protection(
+    declare_protect: bool,
+    give_protector: bool,
+    is_static: bool,
+) -> Option<String> {
+    let pg = seroni_test::postgres().await.unwrap();
+    let test_db = pg.fresh_database().await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let yaml = format!(
+        "database:\n  default: main\n  instances:\n    main:\n      url: \"{}\"\n",
+        test_db.url
+    );
+    fs::write(dir.path().join("application.yaml"), yaml).unwrap();
+
+    let clock = Arc::new(ManualClock::starting_at(base_time()));
+    let env_pairs = BTreeMap::from([("APP_ENV", "test"), ("LONGRUN_REPAIR_INTERVAL", "0s")]);
+    let mut app = AppBuilder::new(AppName::of(APP))
+        .config_dir(dir.path())
+        .clock(clock.clone())
+        .environment(Environment::from_pairs(env_pairs));
+    let db_decl = app.module(DatabaseModule);
+    app.module(PartitionsMigrationModule);
+    app.module(OutboxModule);
+    if declare_protect {
+        app.module(ProtectModule);
+    }
+    let lr_decl = app.module(LongRunModule::new());
+    let cl_decl = app.module(ClientLifecycleModule::new());
+    let configured = app.configure().await.unwrap();
+    let clock_c = Arc::clone(&clock);
+    let res = configured
+        .build(async move |boot: &mut Boot| {
+            let dbs = Databases::connect(boot, &db_decl).await?;
+            dbs.migrate(boot).await?;
+            let db = dbs.default_db().unwrap().clone();
+            let parts = PartitionManager::new(
+                db.clone(),
+                vec![longrun_table(SignedDuration::from_hours(90 * 24))],
+                clock_c,
+            )
+            .map_err(|e| StartupError::of(Some("partitions"), None, e.to_string()))?;
+            let runs = lr_decl
+                .builder()
+                .db(db.clone())
+                .partitions(&parts)
+                .build(boot)?;
+            let mut rb = cl_decl.builder().db(db).long_runs(runs);
+            if is_static {
+                rb = rb.static_clients([cid("alpha")]);
+            }
+            if give_protector {
+                let resolver = SecretsResolverBuilder::default()
+                    .instance("mem", Arc::new(MemorySecretStore::new()))
+                    .build(boot)?;
+                let protector = Protector::builder(resolver)
+                    .field(customer_name_field())
+                    .memory_lock(Arc::new(MemoryLockStore::new()))
+                    .build(boot)?;
+                rb = rb.with_protector(protector);
+            }
+            rb.build(boot).await?;
+            Ok(())
+        })
+        .await;
+    res.err().map(|e| e.to_string())
+}
+
+#[tokio::test]
+async fn startup_refuses_protected_fields_without_the_protector() {
+    // The protection module is declared and no protector was given: a purge would leave the key.
+    let err = build_with_protection(true, false, false)
+        .await
+        .expect("must be a start-up error");
+    assert!(err.contains("without the protector"), "{err}");
+    // Static clients never purge: exempt.
+    assert_eq!(build_with_protection(true, false, true).await, None);
+    // No protection module: unaffected.
+    assert_eq!(build_with_protection(false, false, false).await, None);
+    // With the protector it builds.
+    assert_eq!(build_with_protection(true, true, false).await, None);
+}

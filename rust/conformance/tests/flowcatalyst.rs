@@ -1,6 +1,6 @@
 //! FlowCatalyst conformance suites:
 //! - `conformance/flowcatalyst/job-targets.json`
-//! - `conformance/receivers/signature.json` (42 cases + HMAC vectors)
+//! - `conformance/receivers/signature.json` (cases + HMAC vectors)
 //! - `conformance/receivers/context.json` (11 cases)
 //! - `conformance/receivers/dispatch.json` (75 cases)
 //! - `conformance/receivers/scheduled-jobs.json` (64 cases)

@@ -117,6 +117,18 @@ public final class Definitions {
   }
 
   /**
+   * Declares a connection with a description.
+   *
+   * @param code the connection code
+   * @param name display name
+   * @param description what the connection is for
+   * @return this
+   */
+  public Definitions connection(String code, String name, String description) {
+    return add(new Definition.Connection(code, name, description));
+  }
+
+  /**
    * Declares a dispatch pool.
    *
    * @param pool the pool
@@ -147,8 +159,7 @@ public final class Definitions {
   }
 
   /**
-   * Declares a documentation page. The Java SDK cannot sync documentation yet, so the page is
-   * accepted and skipped, with a warning, when syncing.
+   * Declares a documentation page; the platform derives its title from the first heading.
    *
    * @param slug URL-safe kebab-case page id
    * @param content Markdown
@@ -156,6 +167,18 @@ public final class Definitions {
    */
   public Definitions docs(String slug, String content) {
     return add(new Definition.Doc(slug, content, null));
+  }
+
+  /**
+   * Declares a documentation page with a title.
+   *
+   * @param slug URL-safe kebab-case page id
+   * @param content Markdown
+   * @param title the page title
+   * @return this
+   */
+  public Definitions docs(String slug, String content, String title) {
+    return add(new Definition.Doc(slug, content, title));
   }
 
   private Definitions add(Definition definition) {

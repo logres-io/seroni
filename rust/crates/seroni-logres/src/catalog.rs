@@ -252,10 +252,15 @@ impl ModuleDefinitions<'_> {
 
     /// Declares a connection.
     pub fn connection(self, code: &str, name: &str) -> Self {
+        self.connection_described(code, name, "")
+    }
+
+    /// Declares a connection with a description (an empty one is not sent).
+    pub fn connection_described(self, code: &str, name: &str, description: &str) -> Self {
         self.with(Def::Connection(ConnectionDef {
             code: code.to_owned(),
             name: name.to_owned(),
-            description: String::new(),
+            description: description.to_owned(),
         }))
     }
 
@@ -276,10 +281,16 @@ impl ModuleDefinitions<'_> {
 
     /// Declares a documentation page.
     pub fn docs(self, slug: &str, content: &str) -> Self {
+        self.docs_titled(slug, "", content)
+    }
+
+    /// Declares a documentation page with a title (an empty one lets the platform take the
+    /// content's first heading).
+    pub fn docs_titled(self, slug: &str, title: &str, content: &str) -> Self {
         self.with(Def::Doc(DocDef {
             slug: slug.to_owned(),
             content: content.to_owned(),
-            title: String::new(),
+            title: title.to_owned(),
         }))
     }
 
