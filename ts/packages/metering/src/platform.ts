@@ -146,7 +146,7 @@ function truncateChars(s: string, maxChars: number): string {
 
 /** Parses the JSON response body of `POST /api/usage/check`. */
 export function parseCheckReply(raw: string | Uint8Array): Result<CheckReply, PlatformCheckError> {
-  const text = typeof raw === "string" ? raw : new TextDecoder().decode(raw);
+  const text = typeof raw === "string" ? raw : new TextDecoder("utf-8", { ignoreBOM: true }).decode(raw);
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);

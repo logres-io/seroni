@@ -8,6 +8,7 @@ import {
   type StartupError,
 } from "@seroni/core";
 import type { Db } from "./databases.ts";
+import type { SqlTx } from "./sql-client.ts";
 
 export interface Migration {
   readonly version: number;
@@ -51,9 +52,8 @@ export function migrationChecksum(sql: string | Uint8Array, cryptoPort: CryptoPo
   return cryptoPort.sha256Hex(sql);
 }
 
-// Fixed 64-bit PostgreSQL advisory lock key for fw_schema_history migrations.
-const MIGRATION_ADVISORY_LOCK_KEY = "74617276615f6d69"; // hex -> signed bigint via parseInt
-const MIGRATION_LOCK_BIGINT = BigInt(`0x${MIGRATION_ADVISORY_LOCK_KEY}`).toString();
+/** The bytes of "FW_MIGRA": the lock that the Go and Java runners take on the same database. */
+export const MIGRATION_LOCK_KEY = 0x46575f4d49475241n;
 
 const CREATE_HISTORY_SQL = `
 CREATE TABLE IF NOT EXISTS fw_schema_history (
@@ -61,7 +61,7 @@ CREATE TABLE IF NOT EXISTS fw_schema_history (
   version     INTEGER     NOT NULL,
   description TEXT        NOT NULL,
   checksum    TEXT        NOT NULL,
-  applied_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  applied_at  TIMESTAMPTZ NOT NULL,
   PRIMARY KEY (module, version)
 );
 `;
@@ -124,175 +124,183 @@ export async function runMigrations(
     return err(startupError(problems));
   }
 
-  // Acquire advisory lock on a dedicated transaction/connection so concurrent replicas serialize.
-  // Use pg_advisory_lock / pg_advisory_unlock on a dedicated held transaction for lock lifetime,
-  // OR run history check + apply under a session lock. Because `SqlClient` pools connections,
-  // acquiring `pg_advisory_xact_lock` inside a dedicated lock connection kept open during migration
-  // guarantees the lock stays pinned to that exact session until we commit/release it!
-  const lockTxRes = await db._client.begin("read committed");
-  if (!lockTxRes.ok) {
-    return err(startupError([`migrations: failed to acquire lock connection: ${lockTxRes.error.message}`]));
+  // Everything runs on one connection, so a pool of one is enough and no transaction stays idle
+  // while a migration runs. `begin` is the only way to pin a connection; its transaction ends at
+  // once, and the session lock is what serializes the replicas.
+  const pinned = await db._client.begin("read committed");
+  if (!pinned.ok) {
+    return err(startupError([`migrations: failed to acquire lock connection: ${pinned.error.message}`]));
   }
-  const lockTx = lockTxRes.value;
-
-  const newlyApplied: AppliedMigration[] = [];
-
+  const conn = pinned.value;
   try {
-    const lockRes = await lockTx.query(`SELECT pg_advisory_xact_lock(${MIGRATION_LOCK_BIGINT})`);
-    if (!lockRes.ok) {
-      await lockTx.rollback();
-      return err(startupError([`migrations: failed to acquire advisory lock: ${lockRes.error.message}`]));
+    const started = await conn.execSimple(`COMMIT; SELECT pg_advisory_lock(${MIGRATION_LOCK_KEY})`);
+    if (!started.ok) {
+      return err(startupError([`migrations: failed to acquire advisory lock: ${started.error.message}`]));
     }
-
-    // Ensure history table exists
-    const createRes = await db._client.execSimple(CREATE_HISTORY_SQL);
-    if (!createRes.ok) {
-      await lockTx.rollback();
-      return err(
-        startupError([`migrations: failed to create fw_schema_history: ${createRes.error.message}`]),
-      );
-    }
-
-    // Read existing history
-    const histRes = await db._client.query(
-      "SELECT module, version, description, checksum FROM fw_schema_history ORDER BY module, version",
-    );
-    if (!histRes.ok) {
-      await lockTx.rollback();
-      return err(
-        startupError([`migrations: failed to read fw_schema_history: ${histRes.error.message}`]),
-      );
-    }
-
-    const appliedByModule = new Map<
-      string,
-      Map<number, { description: string; checksum: string }>
-    >();
-    for (const row of histRes.value.rows) {
-      const mod = String(row["module"]);
-      const ver = Number(row["version"]);
-      const desc = String(row["description"]);
-      const csum = String(row["checksum"]);
-      let modMap = appliedByModule.get(mod);
-      if (!modMap) {
-        modMap = new Map();
-        appliedByModule.set(mod, modMap);
-      }
-      modMap.set(ver, { description: desc, checksum: csum });
-    }
-
-    // Validate all sets against existing history before applying any pending migration
-    const pendingBySet: {
-      module: string;
-      migrations: { version: number; description: string; sql: string; checksum: string }[];
-    }[] = [];
-
-    for (const set of normalizedSets) {
-      const applied = appliedByModule.get(set.module) ?? new Map();
-      const fileByVer = new Map(set.migrations.map((m) => [m.version, m]));
-
-      let highestApplied = 0;
-      for (const [ver, hist] of applied.entries()) {
-        if (ver > highestApplied) highestApplied = ver;
-        const file = fileByVer.get(ver);
-        if (!file) {
-          problems.push(
-            `migrations[${set.module}]: applied version ${ver} ('${hist.description}') is missing from migration set`,
-          );
-        } else if (file.checksum !== hist.checksum) {
-          problems.push(
-            `migrations[${set.module}]: version ${ver} ('${file.description}') checksum mismatch: expected ${hist.checksum}, found ${file.checksum}`,
-          );
-        }
-      }
-
-      const pending: { version: number; description: string; sql: string; checksum: string }[] = [];
-      for (const mig of set.migrations) {
-        if (applied.has(mig.version)) continue;
-        if (mig.version < highestApplied) {
-          problems.push(
-            `migrations[${set.module}]: unapplied version ${mig.version} ('${mig.description}') is below highest applied version ${highestApplied}`,
-          );
-          continue;
-        }
-        pending.push(mig);
-      }
-
-      if (pending.length > 0) {
-        pendingBySet.push({ module: set.module, migrations: pending });
-      }
-    }
-
-    if (problems.length > 0) {
-      await lockTx.rollback();
-      return err(startupError(problems));
-    }
-
-    // Apply each pending migration in its own transaction along with its fw_schema_history row
-    for (const set of pendingBySet) {
-      for (const mig of set.migrations) {
-        const txRes = await db._client.begin("read committed");
-        if (!txRes.ok) {
-          await lockTx.rollback();
-          return err(
-            startupError([
-              `migrations[${set.module}]: failed to begin transaction for V${mig.version} (${mig.description}): ${txRes.error.message}`,
-            ]),
-          );
-        }
-        const tx = txRes.value;
-        const execRes = await tx.execSimple(mig.sql);
-        if (!execRes.ok) {
-          await tx.rollback();
-          await lockTx.rollback();
-          return err(
-            startupError([
-              `migrations[${set.module}]: V${mig.version} (${mig.description}) failed: ${execRes.error.message}`,
-            ]),
-          );
-        }
-        const insRes = await tx.execute(
-          "INSERT INTO fw_schema_history (module, version, description, checksum) VALUES ($1, $2, $3, $4)",
-          [set.module, mig.version, mig.description, mig.checksum],
-        );
-        if (!insRes.ok) {
-          await tx.rollback();
-          await lockTx.rollback();
-          return err(
-            startupError([
-              `migrations[${set.module}]: failed to record history for V${mig.version}: ${insRes.error.message}`,
-            ]),
-          );
-        }
-        const commitRes = await tx.commit();
-        if (!commitRes.ok) {
-          await tx.rollback();
-          await lockTx.rollback();
-          return err(
-            startupError([
-              `migrations[${set.module}]: failed to commit V${mig.version}: ${commitRes.error.message}`,
-            ]),
-          );
-        }
-        newlyApplied.push({
-          module: set.module,
-          version: mig.version,
-          description: mig.description,
-          checksum: mig.checksum,
-        });
-      }
-    }
-
-    await lockTx.commit();
-    return ok(newlyApplied);
+    return await migrateOn(conn, normalizedSets);
   } catch (thrown: unknown) {
-    await lockTx.rollback();
     return err(
       startupError([
         `migrations: unexpected failure: ${thrown instanceof Error ? thrown.message : String(thrown)}`,
       ]),
     );
+  } finally {
+    await conn.execSimple(`SELECT pg_advisory_unlock(${MIGRATION_LOCK_KEY})`);
+    await conn.rollback();
   }
+}
+
+interface NormalizedSet {
+  readonly module: string;
+  readonly migrations: readonly NormalizedMigration[];
+}
+
+interface NormalizedMigration {
+  readonly version: number;
+  readonly description: string;
+  readonly sql: string;
+  readonly checksum: string;
+}
+
+async function migrateOn(
+  conn: SqlTx,
+  normalizedSets: readonly NormalizedSet[],
+): Promise<Result<readonly AppliedMigration[], StartupError>> {
+  const problems: string[] = [];
+  const newlyApplied: AppliedMigration[] = [];
+
+  const createRes = await conn.execSimple(CREATE_HISTORY_SQL);
+  if (!createRes.ok) {
+    return err(
+      startupError([`migrations: failed to create fw_schema_history: ${createRes.error.message}`]),
+    );
+  }
+
+  // Read existing history
+  const histRes = await conn.query(
+    "SELECT module, version, description, checksum FROM fw_schema_history ORDER BY module, version",
+  );
+  if (!histRes.ok) {
+    return err(
+      startupError([`migrations: failed to read fw_schema_history: ${histRes.error.message}`]),
+    );
+  }
+
+  const appliedByModule = new Map<
+    string,
+    Map<number, { description: string; checksum: string }>
+  >();
+  for (const row of histRes.value.rows) {
+    const mod = String(row["module"]);
+    const ver = Number(row["version"]);
+    const desc = String(row["description"]);
+    const csum = String(row["checksum"]);
+    let modMap = appliedByModule.get(mod);
+    if (!modMap) {
+      modMap = new Map();
+      appliedByModule.set(mod, modMap);
+    }
+    modMap.set(ver, { description: desc, checksum: csum });
+  }
+
+  // Validate all sets against existing history before applying any pending migration
+  const pendingBySet: {
+    module: string;
+    migrations: { version: number; description: string; sql: string; checksum: string }[];
+  }[] = [];
+
+  for (const set of normalizedSets) {
+    const applied = appliedByModule.get(set.module) ?? new Map();
+    const fileByVer = new Map(set.migrations.map((m) => [m.version, m]));
+
+    let highestApplied = 0;
+    for (const [ver, hist] of applied.entries()) {
+      if (ver > highestApplied) highestApplied = ver;
+      const file = fileByVer.get(ver);
+      if (!file) {
+        problems.push(
+          `migrations[${set.module}]: applied version ${ver} ('${hist.description}') is missing from migration set`,
+        );
+      } else if (file.checksum !== hist.checksum) {
+        problems.push(
+          `migrations[${set.module}]: version ${ver} ('${file.description}') checksum mismatch: expected ${hist.checksum}, found ${file.checksum}`,
+        );
+      }
+    }
+
+    const pending: { version: number; description: string; sql: string; checksum: string }[] = [];
+    for (const mig of set.migrations) {
+      if (applied.has(mig.version)) continue;
+      if (mig.version < highestApplied) {
+        problems.push(
+          `migrations[${set.module}]: unapplied version ${mig.version} ('${mig.description}') is below highest applied version ${highestApplied}`,
+        );
+        continue;
+      }
+      pending.push(mig);
+    }
+
+    if (pending.length > 0) {
+      pendingBySet.push({ module: set.module, migrations: pending });
+    }
+  }
+
+  if (problems.length > 0) {
+    return err(startupError(problems));
+  }
+
+  // Apply each pending migration in its own transaction along with its fw_schema_history row
+  for (const set of pendingBySet) {
+    for (const mig of set.migrations) {
+      const txRes = await conn.execSimple("BEGIN ISOLATION LEVEL READ COMMITTED");
+      if (!txRes.ok) {
+        return err(
+          startupError([
+            `migrations[${set.module}]: failed to begin transaction for V${mig.version} (${mig.description}): ${txRes.error.message}`,
+          ]),
+        );
+      }
+      const execRes = await conn.execSimple(mig.sql);
+      if (!execRes.ok) {
+        await conn.execSimple("ROLLBACK");
+        return err(
+          startupError([
+            `migrations[${set.module}]: V${mig.version} (${mig.description}) failed: ${execRes.error.message}`,
+          ]),
+        );
+      }
+      const insRes = await conn.execute(
+        "INSERT INTO fw_schema_history (module, version, description, checksum, applied_at) " +
+          "VALUES ($1, $2, $3, $4, now())",
+        [set.module, mig.version, mig.description, mig.checksum],
+      );
+      if (!insRes.ok) {
+        await conn.execSimple("ROLLBACK");
+        return err(
+          startupError([
+            `migrations[${set.module}]: failed to record history for V${mig.version}: ${insRes.error.message}`,
+          ]),
+        );
+      }
+      const commitRes = await conn.execSimple("COMMIT");
+      if (!commitRes.ok) {
+        await conn.execSimple("ROLLBACK");
+        return err(
+          startupError([
+            `migrations[${set.module}]: failed to commit V${mig.version}: ${commitRes.error.message}`,
+          ]),
+        );
+      }
+      newlyApplied.push({
+        module: set.module,
+        version: mig.version,
+        description: mig.description,
+        checksum: mig.checksum,
+      });
+    }
+  }
+
+  return ok(newlyApplied);
 }
 
 export async function readSchemaHistory(

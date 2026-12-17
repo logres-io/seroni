@@ -190,6 +190,11 @@ describe("@seroni/secrets — file driver", () => {
         assert.equal(big.error.message.includes("xxxx"), false);
       }
 
+      // A byte order mark is part of the value, as Go reads it
+      const bom = await store.find(acme, "with-bom");
+      assert.ok(bom.ok && bom.value.kind === "found");
+      assert.equal(bom.value.value.matches("\ufeffp4ss"), true);
+
       // Invalid UTF-8 -> error
       const badUtf8 = await store.find(acme, "bad-utf8");
       assert.equal(badUtf8.ok, false);

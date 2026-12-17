@@ -48,10 +48,15 @@ interface ParsedUrl {
 function parseRedisUrl(opts: RedisClientOptions): ParsedUrl {
   const u = new URL(opts.url);
   const useTls = u.protocol === "rediss:";
-  const host = u.hostname || "127.0.0.1";
+  const host = (u.hostname || "127.0.0.1").replace(/^\[(.*)\]$/, "$1");
   const port = u.port ? Number(u.port) : 6379;
-  const username = u.username ? decodeURIComponent(u.username) : undefined;
-  const urlPass = u.password ? decodeURIComponent(u.password) : undefined;
+  let username = u.username ? decodeURIComponent(u.username) : undefined;
+  let urlPass = u.password ? decodeURIComponent(u.password) : undefined;
+  // redis://secret@host: one word before the "@" is the password.
+  if (username !== undefined && urlPass === undefined) {
+    urlPass = username;
+    username = undefined;
+  }
   const password = opts.password !== undefined ? opts.password : urlPass;
   const pathDb = u.pathname.replace(/^\//, "");
   const db = pathDb.length > 0 ? Number(pathDb) : 0;
@@ -134,20 +139,17 @@ function parseRespValue(buf: Buffer, offset: number): ParseFrame {
       }
       const items: RedisValue[] = [];
       let cursor = nextPos;
+      let errorMessage: string | undefined;
       for (let i = 0; i < count; i++) {
         const sub = parseRespValue(buf, cursor);
         if (!sub.done) return { done: false };
-        if (sub.isError) {
-          return {
-            done: true,
-            consumed: cursor + sub.consumed - offset,
-            isError: true,
-            value: null,
-            errorMessage: sub.errorMessage ?? "Redis error",
-          };
-        }
+        // Read on after an error: the rest of the array would be taken for the next reply.
+        if (sub.isError) errorMessage ??= sub.errorMessage ?? "Redis error";
         items.push(sub.value);
         cursor += sub.consumed;
+      }
+      if (errorMessage !== undefined) {
+        return { done: true, consumed: cursor - offset, isError: true, value: null, errorMessage };
       }
       return { done: true, consumed: cursor - offset, isError: false, value: items };
     }
@@ -182,7 +184,7 @@ export class RespRedisClient implements RedisClient {
 
   constructor(opts: RedisClientOptions) {
     this.#parsed = parseRedisUrl(opts);
-    this.#timeoutMs = opts.timeoutMs ?? 2000;
+    this.#timeoutMs = Math.max(1, opts.timeoutMs ?? 2000);
   }
 
   #failAllPending(error: RedisError): void {
@@ -257,7 +259,6 @@ export class RespRedisClient implements RedisClient {
           socket.once("error", onError);
         });
 
-        this.#socket = sock;
         this.#recvBuf = Buffer.alloc(0);
 
         sock.on("data", (data: Buffer | string) => {
@@ -295,6 +296,12 @@ export class RespRedisClient implements RedisClient {
           }
         }
 
+        if (this.#closed) {
+          sock.destroy();
+          return err({ kind: "connection", message: "Redis client is closed" });
+        }
+        // Only now: a command sent between AUTH and SELECT would run in database 0.
+        this.#socket = sock;
         return ok(sock);
       } catch (e: unknown) {
         return err({

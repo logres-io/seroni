@@ -5,6 +5,8 @@ import {
   createDbHandle,
   createKysely,
   execKysely,
+  MIGRATION_LOCK_KEY,
+  normalizePostgresUrl,
   readSchemaHistory,
   runMigrations,
   withTransaction,
@@ -120,6 +122,57 @@ describe("@seroni/db migrations conformance & Kysely typed SQL", () => {
     } finally {
       await iso.drop();
     }
+  });
+
+  it("runs beside the Go and Java runners: their lock, their table, and a pool of one", async () => {
+    const iso = await createIsolatedDatabase(pgHandle.baseUrl, createSqlClient);
+    const single = await createSqlClient({ url: iso.url, maxConnections: 1 });
+    try {
+      const vec = readConformanceJson<MigrationConformance>("migrations/locks-database.json");
+      assert.equal(Buffer.from(MIGRATION_LOCK_KEY.toString(16), "hex").toString("latin1"), "FW_MIGRA");
+      // The table as Go and Java make it: `applied_at` has no default.
+      const made = await iso.client.execSimple(
+        "CREATE TABLE fw_schema_history (module text NOT NULL, version int NOT NULL, description text NOT NULL, " +
+          "checksum text NOT NULL, applied_at timestamptz NOT NULL, PRIMARY KEY (module, version))",
+      );
+      assert.ok(made.ok);
+
+      const other = await iso.client.begin();
+      assert.ok(other.ok);
+      const locked = await other.value.query(`SELECT pg_advisory_lock(${MIGRATION_LOCK_KEY})`);
+      assert.ok(locked.ok);
+      let done = false;
+      const run = runMigrations(createDbHandle("main", single), [LOCKS_MIGRATION_SET]).then((r) => {
+        done = true;
+        return r;
+      });
+      await new Promise((r) => setTimeout(r, 100));
+      assert.equal(done, false, "did not wait for the lock of another runner");
+      const unlocked = await other.value.query(`SELECT pg_advisory_unlock(${MIGRATION_LOCK_KEY})`);
+      assert.ok(unlocked.ok);
+      await other.value.rollback();
+
+      const res = await run;
+      assert.ok(res.ok, res.ok ? "" : res.error.message);
+      assert.equal(res.value.length, vec.rows.length);
+      const left = await iso.client.query(
+        "SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND database = " +
+          "(SELECT oid FROM pg_database WHERE datname = current_database())",
+      );
+      assert.ok(left.ok);
+      assert.equal(left.value.rows[0]?.["n"], 0);
+    } finally {
+      await single.close();
+      await iso.drop();
+    }
+  });
+
+  it("passes a username and password with a % to the driver unchanged", () => {
+    const url = new URL(
+      normalizePostgresUrl({ url: "jdbc:postgresql://db.example.test/app", username: "a%b", password: "p%41@/:" }),
+    );
+    assert.equal(decodeURIComponent(url.username), "a%b");
+    assert.equal(decodeURIComponent(url.password), "p%41@/:");
   });
 
   it("supports Kysely typed SQL over Db and Tx with tracing and 23505 error mapping", async () => {

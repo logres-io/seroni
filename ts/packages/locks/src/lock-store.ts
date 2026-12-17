@@ -399,6 +399,10 @@ export class LockStore {
     }
 
     if (lost) {
+      // An error that is not the cancellation itself is the action's own and must reach the caller.
+      if (didThrow && !isCancellation(actionThrown, lostController.signal)) {
+        throw actionThrown;
+      }
       if (hasValue) {
         return ok({ kind: "lost", value: actionValue as T });
       }
@@ -409,6 +413,10 @@ export class LockStore {
     }
     return ok({ kind: "completed", value: actionValue as T });
   }
+}
+
+function isCancellation(thrown: unknown, signal: AbortSignal): boolean {
+  return thrown === signal.reason || (thrown instanceof Error && thrown.name === "AbortError");
 }
 
 export class Locks {

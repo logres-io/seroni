@@ -215,6 +215,19 @@ export function buildLockContractCases(harness: LockSuiteHarness): readonly Lock
           assert.equal(sawAbort, true);
           assert.equal(lostRes.ok && lostRes.value.kind, "lost");
 
+          // The action's own error is not hidden by the loss; its cancellation is the loss.
+          const loseThen = (e: (signal: AbortSignal) => unknown) =>
+            store.withLock(key, 120, 0, async (_lease, lostSignal) => {
+              await expireLease(key);
+              await new Promise<void>((resolve) => {
+                lostSignal.addEventListener("abort", () => resolve(), { once: true });
+              });
+              throw e(lostSignal);
+            });
+          await assert.rejects(() => loseThen(() => new Error("after the loss")), /after the loss/);
+          const cancelled = await loseThen((s) => s.reason);
+          assert.equal(cancelled.ok && cancelled.value.kind, "lost");
+
           // 3) Release after action throws
           await assert.rejects(
             () =>

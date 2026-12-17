@@ -94,10 +94,10 @@ export function normalizePostgresUrl(opts: SqlClientOptions): string {
   }
   const u = new URL(raw);
   if (opts.username !== undefined) {
-    u.username = opts.username;
+    u.username = encodeURIComponent(opts.username); // the setter leaves a "%" as it is
   }
   if (opts.password !== undefined) {
-    u.password = opts.password;
+    u.password = encodeURIComponent(opts.password);
   }
   return u.toString();
 }
@@ -171,7 +171,7 @@ export function translateQuestionPlaceholders(sql: string): string {
   return out;
 }
 
-const SQLSTATE_RE = /^[0-9A-Z]{5}$/;
+const SQLSTATE_RE = /^(?!EPIPE$)[0-9A-Z]{5}$/;
 
 /**
  * Extracts the PostgreSQL SQLSTATE code and maps it to Seroni's standardized DbError union.
@@ -254,6 +254,7 @@ export function mapPostgresError(thrown: unknown): DbError {
   if (
     code === "ECONNREFUSED" ||
     code === "ECONNRESET" ||
+    code === "EPIPE" ||
     code === "ETIMEDOUT" ||
     code === "57P01" ||
     code === "08000" ||
