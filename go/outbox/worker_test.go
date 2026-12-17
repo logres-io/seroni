@@ -54,14 +54,11 @@ type runPlanCmd struct {
 }
 
 type runPlanUC struct {
+	usecase.NoValidation[runPlanCmd]
 	events *event.Factory
 }
 
-func (runPlanUC) Name() usecase.Name { return usecase.MustName("test-outbox-step") }
-
-func (runPlanUC) Validate(context.Context, fw.Context, runPlanCmd) error { return nil }
-
-func (runPlanUC) Authorize(context.Context, fw.Context, usecase.Valid[runPlanCmd]) (usecase.Grant, error) {
+func (runPlanUC) Authorize(context.Context, fw.Context, runPlanCmd) (usecase.Grant, error) {
 	return usecase.Public(), nil
 }
 
@@ -198,7 +195,7 @@ func newRig(t *testing.T, envName string, workerOpts ...outbox.Option) *testRig 
 
 func (r *testRig) runPlan(cx fw.Context, cmd runPlanCmd) {
 	r.t.Helper()
-	def, err := usecase.Define(r.runner, runPlanUC{events: r.events})
+	def, err := usecase.Define(r.runner, usecase.MustName("test-outbox-step"), runPlanUC{events: r.events})
 	if err != nil {
 		r.t.Fatal(err)
 	}

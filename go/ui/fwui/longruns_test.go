@@ -64,15 +64,12 @@ type exportRequested struct {
 func (e exportRequested) Metadata() event.Metadata { return e.Meta }
 
 type requestExport struct {
+	usecase.NoValidation[exportParams]
 	runs   *longrun.Runs
 	events *event.Factory
 }
 
-func (requestExport) Name() usecase.Name { return usecase.MustName("request-orders-export") }
-
-func (requestExport) Validate(context.Context, fw.Context, exportParams) error { return nil }
-
-func (requestExport) Authorize(context.Context, fw.Context, usecase.Valid[exportParams]) (usecase.Grant, error) {
+func (requestExport) Authorize(context.Context, fw.Context, exportParams) (usecase.Grant, error) {
 	return usecase.Public(), nil
 }
 
@@ -193,7 +190,7 @@ func newLongRunRig(t *testing.T) *longRunRig {
 		if err != nil {
 			return nil, err
 		}
-		if r.export, err = usecase.Define(runner, requestExport{runs: runs, events: event.NewFactory(b.Clock(), b.Ids())}); err != nil {
+		if r.export, err = usecase.Define(runner, usecase.MustName("request-orders-export"), requestExport{runs: runs, events: event.NewFactory(b.Clock(), b.Ids())}); err != nil {
 			return nil, err
 		}
 		ui, err := uiDecl.Build(b)

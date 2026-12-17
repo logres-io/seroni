@@ -30,15 +30,11 @@ type itemCmd struct {
 }
 
 type createFirstUC struct {
+	usecase.NoValidation[itemCmd]
 	execute func(ctx context.Context, cx fw.Context, c itemCmd, db *database.DB) (*usecase.Plan[thingEvent], error)
 }
 
-func (createFirstUC) Name() usecase.Name { return usecase.MustName("create-first") }
-func (createFirstUC) Validate(context.Context, fw.Context, itemCmd) error {
-	return nil
-}
-
-func (createFirstUC) Authorize(_ context.Context, _ fw.Context, _ usecase.Valid[itemCmd]) (usecase.Grant, error) {
+func (createFirstUC) Authorize(_ context.Context, _ fw.Context, _ itemCmd) (usecase.Grant, error) {
 	return usecase.Public(), nil
 }
 
@@ -52,8 +48,6 @@ type createSecondUC struct {
 	perm   fw.Permission
 }
 
-func (createSecondUC) Name() usecase.Name { return usecase.MustName("create-second") }
-
 func (createSecondUC) Validate(_ context.Context, _ fw.Context, c itemCmd) error {
 	if c.Name == "" {
 		return usecase.Validation(usecase.MustErrorCode("NAME_REQUIRED"), "Name is required.")
@@ -61,7 +55,7 @@ func (createSecondUC) Validate(_ context.Context, _ fw.Context, c itemCmd) error
 	return nil
 }
 
-func (u createSecondUC) Authorize(_ context.Context, cx fw.Context, _ usecase.Valid[itemCmd]) (usecase.Grant, error) {
+func (u createSecondUC) Authorize(_ context.Context, cx fw.Context, _ itemCmd) (usecase.Grant, error) {
 	if u.perm.String() != "" {
 		return usecase.Require(cx, u.perm)
 	}
@@ -91,17 +85,12 @@ type compositeCmd struct {
 }
 
 type compositeUC struct {
-	name   usecase.Name
+	usecase.NoValidation[compositeCmd]
 	first  createFirstUC
 	second createSecondUC
 }
 
-func (u compositeUC) Name() usecase.Name { return u.name }
-func (compositeUC) Validate(context.Context, fw.Context, compositeCmd) error {
-	return nil
-}
-
-func (compositeUC) Authorize(_ context.Context, _ fw.Context, _ usecase.Valid[compositeCmd]) (usecase.Grant, error) {
+func (compositeUC) Authorize(_ context.Context, _ fw.Context, _ compositeCmd) (usecase.Grant, error) {
 	return usecase.Public(), nil
 }
 
@@ -140,12 +129,11 @@ func TestPlanMergeCommitsAtomicallyWithOneAuditRow(t *testing.T) {
 	second := createSecondUC{events: e.events, repo: repo, perm: fw.MustPermission("test:second:write")}
 
 	comp := compositeUC{
-		name:   usecase.MustName("create-pair"),
 		first:  first,
 		second: second,
 	}
 
-	got, err := usecase.Run(t.Context(), e.runner, e.cx, comp, compositeCmd{
+	got, err := usecase.Run(t.Context(), e.runner, e.cx, usecase.MustName("create-pair"), comp, compositeCmd{
 		firstID:    "t1",
 		firstName:  "alpha",
 		secondID:   "t2",
@@ -186,7 +174,7 @@ func TestPlanMergeRollsBackBothOnConflictAndRetriesWholeCommand(t *testing.T) {
 	e := newEnv(t, usecase.WithWait(func(context.Context, time.Duration) error { return nil }))
 	repo := thingRepo{}
 	// Seed t2 so step 2 updates it
-	_, err := usecase.Run(t.Context(), e.runner, e.cx, createFirstUC{
+	_, err := usecase.Run(t.Context(), e.runner, e.cx, usecase.MustName("create-first"), createFirstUC{
 		execute: func(_ context.Context, cx fw.Context, c itemCmd, _ *database.DB) (*usecase.Plan[thingEvent], error) {
 			ev := thingEvent{Meta: e.events.Metadata(cx, thingCreated, c.ID), ID: c.ID, Name: c.Name}
 			return usecase.NewPlan(ev, usecase.Insert(usecase.NewFresh(cx, thing{id: c.ID, name: c.Name}), repo)), nil
@@ -222,7 +210,7 @@ func TestPlanMergeRollsBackBothOnConflictAndRetriesWholeCommand(t *testing.T) {
 	}
 
 	retryPolicy := usecase.MustRetry(3, time.Millisecond)
-	_, err = usecase.Run(t.Context(), e.runner, e.cx, comp, itemCmd{ID: "t1", Name: "x"}, usecase.WithConflictPolicy(retryPolicy))
+	_, err = usecase.Run(t.Context(), e.runner, e.cx, usecase.MustName("create-first"), comp, itemCmd{ID: "t1", Name: "x"}, usecase.WithConflictPolicy(retryPolicy))
 	if err != nil {
 		t.Fatalf("expected retry to succeed, got %v", err)
 	}
@@ -253,10 +241,10 @@ func TestPlanMergeNoChangeSemantics(t *testing.T) {
 		},
 	}
 	second := createSecondUC{events: e.events, repo: repo}
-	comp := compositeUC{name: usecase.MustName("merge-noop"), first: first, second: second}
+	comp := compositeUC{first: first, second: second}
 
 	// 1. Real plan + NoChange plan -> commits step 1 only
-	got, err := usecase.Run(t.Context(), e.runner, e.cx, comp, compositeCmd{
+	got, err := usecase.Run(t.Context(), e.runner, e.cx, usecase.MustName("merge-noop"), comp, compositeCmd{
 		firstID: "t1", firstName: "only-first", secondID: "t2", secondName: "skip",
 	})
 	if err != nil {
@@ -267,7 +255,7 @@ func TestPlanMergeNoChangeSemantics(t *testing.T) {
 	}
 
 	// 2. NoChange + NoChange -> stays NoChange
-	got, err = usecase.Run(t.Context(), e.runner, e.cx, comp, compositeCmd{
+	got, err = usecase.Run(t.Context(), e.runner, e.cx, usecase.MustName("merge-noop"), comp, compositeCmd{
 		firstID: "t3", firstName: "noop", secondID: "t4", secondName: "skip",
 	})
 	if err != nil {
@@ -278,7 +266,7 @@ func TestPlanMergeNoChangeSemantics(t *testing.T) {
 	}
 
 	// 3. NoChange + Real plan -> refused as INTERNAL / MERGE_INTO_NO_CHANGE
-	_, err = usecase.Run(t.Context(), e.runner, e.cx, comp, compositeCmd{
+	_, err = usecase.Run(t.Context(), e.runner, e.cx, usecase.MustName("merge-noop"), comp, compositeCmd{
 		firstID: "t5", firstName: "noop", secondID: "t6", secondName: "has-write",
 	})
 	ue, ok := usecase.AsError(err)
@@ -298,6 +286,13 @@ func TestPlanOfEnforcesAuthorizationAndValidation(t *testing.T) {
 		t.Fatalf("nil auth err = %v, want AUTHORIZATION", err)
 	}
 
+	// A zero Authorized proof (not made by the runner) fails closed too
+	_, err = usecase.PlanOf(t.Context(), e.cx, usecase.Authorized[itemCmd]{}, e.db, second, itemCmd{ID: "t1", Name: "ok"})
+	ue, ok = usecase.AsError(err)
+	if !ok || ue.Kind() != usecase.KindAuthorization || ue.Code() != "NOT_AUTHORIZED" {
+		t.Fatalf("zero Authorized err = %v, want AUTHORIZATION / NOT_AUTHORIZED", err)
+	}
+
 	// PlanAuthorizedOf runs the sub-use-case's own Authorize check and refuses missing permission
 	_, err = usecase.PlanAuthorizedOf(t.Context(), e.cx, e.db, second, itemCmd{ID: "t1", Name: "ok"})
 	ue, ok = usecase.AsError(err)
@@ -307,7 +302,6 @@ func TestPlanOfEnforcesAuthorizationAndValidation(t *testing.T) {
 
 	// Validation error from sub-use-case propagates through outer command
 	comp := compositeUC{
-		name: usecase.MustName("validate-sub"),
 		first: createFirstUC{
 			execute: func(_ context.Context, cx fw.Context, c itemCmd, _ *database.DB) (*usecase.Plan[thingEvent], error) {
 				ev := thingEvent{Meta: e.events.Metadata(cx, thingCreated, c.ID), ID: c.ID, Name: c.Name}
@@ -316,7 +310,7 @@ func TestPlanOfEnforcesAuthorizationAndValidation(t *testing.T) {
 		},
 		second: second,
 	}
-	_, err = usecase.Run(t.Context(), e.runner, e.cx, comp, compositeCmd{
+	_, err = usecase.Run(t.Context(), e.runner, e.cx, usecase.MustName("validate-sub"), comp, compositeCmd{
 		firstID: "t1", firstName: "a", secondID: "t2", secondName: "",
 	})
 	ue, ok = usecase.AsError(err)

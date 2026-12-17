@@ -79,12 +79,9 @@ type command struct {
 
 // lifecycleCase is a use case of the module: the row is loaded once, then execute decides.
 type lifecycleCase struct {
-	name      usecase.Name
 	authorize func(cx fw.Context) (usecase.Grant, error)
 	execute   func(ctx context.Context, cx fw.Context, cmd command, row usecase.Loaded[Client], found bool) (*usecase.Plan[Event], error)
 }
-
-func (u lifecycleCase) Name() usecase.Name { return u.name }
 
 func (u lifecycleCase) Validate(_ context.Context, cx fw.Context, cmd command) error {
 	if cmd.Client != cx.Client() {
@@ -93,7 +90,7 @@ func (u lifecycleCase) Validate(_ context.Context, cx fw.Context, cmd command) e
 	return nil
 }
 
-func (u lifecycleCase) Authorize(_ context.Context, cx fw.Context, _ usecase.Valid[command]) (usecase.Grant, error) {
+func (u lifecycleCase) Authorize(_ context.Context, cx fw.Context, _ command) (usecase.Grant, error) {
 	return u.authorize(cx)
 }
 
@@ -120,11 +117,11 @@ func (r *Registry) defineUseCases(runner *usecase.Runner) error {
 		return err
 	}
 	policy := usecase.WithConflictPolicy(retry)
-	define := func(dst **usecase.Defined[command, Event], u lifecycleCase) {
+	define := func(dst **usecase.Defined[command, Event], name usecase.Name, u lifecycleCase) {
 		if err != nil {
 			return
 		}
-		*dst, err = usecase.Define(runner, u, policy)
+		*dst, err = usecase.Define(runner, name, u, policy)
 	}
 	operator := func(cx fw.Context) (usecase.Grant, error) {
 		if !cx.IsPlatformOperator() {
@@ -136,15 +133,15 @@ func (r *Registry) defineUseCases(runner *usecase.Runner) error {
 		}
 		return usecase.Require(cx, perm)
 	}
-	define(&r.uc.apply, lifecycleCase{name: usecase.MustName("apply-client-state"), authorize: internal, execute: r.executeApply})
-	define(&r.uc.finish, lifecycleCase{name: usecase.MustName("finish-client-transition"), authorize: internal, execute: r.executeFinish})
-	define(&r.uc.startPurge, lifecycleCase{name: usecase.MustName("start-client-purge"), authorize: internal, execute: r.executeStartPurge})
-	define(&r.uc.recordExport, lifecycleCase{name: usecase.MustName("record-client-export"), authorize: internal, execute: r.executeRecordExport})
-	define(&r.uc.recordFailure, lifecycleCase{name: usecase.MustName("record-client-transition-failure"), authorize: internal, execute: r.executeRecordFailure})
-	define(&r.uc.restart, lifecycleCase{name: usecase.MustName("restart-client-transition"), authorize: operator, execute: r.executeRestart})
-	define(&r.uc.confirmDate, lifecycleCase{name: usecase.MustName("confirm-client-purge-date"), authorize: operator, execute: r.executeConfirmDate})
-	define(&r.uc.forcePurge, lifecycleCase{name: usecase.MustName("force-client-purge"), authorize: operator, execute: r.executeForcePurge})
-	define(&r.uc.startExport, lifecycleCase{name: usecase.MustName("start-client-export"), authorize: r.authorizeExport, execute: r.executeStartExport})
+	define(&r.uc.apply, usecase.MustName("apply-client-state"), lifecycleCase{authorize: internal, execute: r.executeApply})
+	define(&r.uc.finish, usecase.MustName("finish-client-transition"), lifecycleCase{authorize: internal, execute: r.executeFinish})
+	define(&r.uc.startPurge, usecase.MustName("start-client-purge"), lifecycleCase{authorize: internal, execute: r.executeStartPurge})
+	define(&r.uc.recordExport, usecase.MustName("record-client-export"), lifecycleCase{authorize: internal, execute: r.executeRecordExport})
+	define(&r.uc.recordFailure, usecase.MustName("record-client-transition-failure"), lifecycleCase{authorize: internal, execute: r.executeRecordFailure})
+	define(&r.uc.restart, usecase.MustName("restart-client-transition"), lifecycleCase{authorize: operator, execute: r.executeRestart})
+	define(&r.uc.confirmDate, usecase.MustName("confirm-client-purge-date"), lifecycleCase{authorize: operator, execute: r.executeConfirmDate})
+	define(&r.uc.forcePurge, usecase.MustName("force-client-purge"), lifecycleCase{authorize: operator, execute: r.executeForcePurge})
+	define(&r.uc.startExport, usecase.MustName("start-client-export"), lifecycleCase{authorize: r.authorizeExport, execute: r.executeStartExport})
 	return err
 }
 

@@ -68,14 +68,13 @@ type startEvt struct {
 func (e startEvt) Metadata() event.Metadata { return e.Meta }
 
 type startUC struct {
+	usecase.NoValidation[map[string]string]
 	wf     *workflow.Workflows
 	kind   workflow.Kind[map[string]string, map[string]string, string]
 	events *event.Factory
 }
 
-func (startUC) Name() usecase.Name                                            { return usecase.MustName("start-admin-test") }
-func (startUC) Validate(context.Context, fw.Context, map[string]string) error { return nil }
-func (startUC) Authorize(context.Context, fw.Context, usecase.Valid[map[string]string]) (usecase.Grant, error) {
+func (startUC) Authorize(context.Context, fw.Context, map[string]string) (usecase.Grant, error) {
 	return usecase.Public(), nil
 }
 
@@ -169,7 +168,7 @@ func TestWorkflowAdminOperationsAndRBAC(t *testing.T) {
 		if err != nil {
 			return nil, err
 		}
-		start, err = usecase.Define(runner, startUC{wf: wf, kind: kind, events: event.NewFactory(b.Clock(), b.Ids())})
+		start, err = usecase.Define(runner, usecase.MustName("start-admin-test"), startUC{wf: wf, kind: kind, events: event.NewFactory(b.Clock(), b.Ids())})
 		if err != nil {
 			return nil, err
 		}

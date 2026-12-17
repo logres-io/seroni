@@ -84,27 +84,27 @@ type Service struct {
 
 // NewService defines the six use cases on the runner.
 func NewService(r *usecase.Runner, d Deps, p Policies) (*Service, error) {
-	open, err := usecase.Define(r, openTicket{d})
+	open, err := usecase.Define(r, usecase.MustName("open-ticket"), openTicket{d})
 	if err != nil {
 		return nil, err
 	}
-	assign, err := usecase.DefineLoaded(r, assignTicket{Deps: d}, usecase.WithConflictPolicy(p.Assign))
+	assign, err := usecase.DefineLoaded(r, usecase.MustName("assign-ticket"), assignTicket{Deps: d}, usecase.WithConflictPolicy(p.Assign))
 	if err != nil {
 		return nil, err
 	}
-	change, err := usecase.DefineLoaded(r, changeStatus{Deps: d}, usecase.WithConflictPolicy(p.Change))
+	change, err := usecase.DefineLoaded(r, usecase.MustName("change-status"), changeStatus{Deps: d}, usecase.WithConflictPolicy(p.Change))
 	if err != nil {
 		return nil, err
 	}
-	comment, err := usecase.DefineLoaded(r, addComment{Deps: d}, usecase.WithConflictPolicy(p.Comment))
+	comment, err := usecase.DefineLoaded(r, usecase.MustName("add-comment"), addComment{Deps: d}, usecase.WithConflictPolicy(p.Comment))
 	if err != nil {
 		return nil, err
 	}
-	flag, err := usecase.DefineLoaded(r, flagSLABreach{Deps: d}, usecase.WithConflictPolicy(p.Flag))
+	flag, err := usecase.DefineLoaded(r, usecase.MustName("flag-sla-breach"), flagSLABreach{Deps: d}, usecase.WithConflictPolicy(p.Flag))
 	if err != nil {
 		return nil, err
 	}
-	policy, err := usecase.Define(r, setSLAPolicy{d}, usecase.WithConflictPolicy(p.Policy))
+	policy, err := usecase.Define(r, usecase.MustName("set-sla-policy"), setSLAPolicy{d}, usecase.WithConflictPolicy(p.Policy))
 	if err != nil {
 		return nil, err
 	}
@@ -148,8 +148,6 @@ func loadTicket(ctx context.Context, store Store, cx fw.Context, db *database.DB
 
 type openTicket struct{ Deps }
 
-func (openTicket) Name() usecase.Name { return usecase.MustName("open-ticket") }
-
 func (openTicket) Validate(_ context.Context, _ fw.Context, c OpenTicketCmd) error {
 	switch {
 	case strings.TrimSpace(c.Subject) == "":
@@ -162,7 +160,7 @@ func (openTicket) Validate(_ context.Context, _ fw.Context, c OpenTicketCmd) err
 	return nil
 }
 
-func (openTicket) Authorize(_ context.Context, cx fw.Context, _ usecase.Valid[OpenTicketCmd]) (usecase.Grant, error) {
+func (openTicket) Authorize(_ context.Context, cx fw.Context, _ OpenTicketCmd) (usecase.Grant, error) {
 	return requires(cx, OpenTicket)
 }
 
@@ -196,8 +194,6 @@ type assignTicket struct {
 	usecase.NoRecordCheck[AssignTicketCmd, usecase.Loaded[domain.Ticket]]
 }
 
-func (assignTicket) Name() usecase.Name { return usecase.MustName("assign-ticket") }
-
 func (assignTicket) Validate(_ context.Context, _ fw.Context, c AssignTicketCmd) error {
 	if strings.TrimSpace(c.AssigneeID) == "" || utf8.RuneCountInString(c.AssigneeID) > 100 {
 		return usecase.Validation(AssigneeRequiredVal, "Name who should work on the ticket.")
@@ -205,7 +201,7 @@ func (assignTicket) Validate(_ context.Context, _ fw.Context, c AssignTicketCmd)
 	return nil
 }
 
-func (assignTicket) Authorize(_ context.Context, cx fw.Context, _ usecase.Valid[AssignTicketCmd]) (usecase.Grant, error) {
+func (assignTicket) Authorize(_ context.Context, cx fw.Context, _ AssignTicketCmd) (usecase.Grant, error) {
 	return requires(cx, Work)
 }
 
@@ -238,8 +234,6 @@ type changeStatus struct {
 	usecase.NoRecordCheck[ChangeStatusCmd, usecase.Loaded[domain.Ticket]]
 }
 
-func (changeStatus) Name() usecase.Name { return usecase.MustName("change-status") }
-
 func (changeStatus) Validate(_ context.Context, _ fw.Context, c ChangeStatusCmd) error {
 	needsNote := c.Action == domain.Resolve || c.Action == domain.Reopen
 	if needsNote && (c.Note == nil || strings.TrimSpace(*c.Note) == "") {
@@ -254,7 +248,7 @@ func (changeStatus) Validate(_ context.Context, _ fw.Context, c ChangeStatusCmd)
 	return nil
 }
 
-func (changeStatus) Authorize(_ context.Context, cx fw.Context, _ usecase.Valid[ChangeStatusCmd]) (usecase.Grant, error) {
+func (changeStatus) Authorize(_ context.Context, cx fw.Context, _ ChangeStatusCmd) (usecase.Grant, error) {
 	return requires(cx, Work)
 }
 
@@ -295,8 +289,6 @@ func (u changeStatus) Execute(_ context.Context, cx fw.Context, a usecase.Author
 
 type addComment struct{ Deps }
 
-func (addComment) Name() usecase.Name { return usecase.MustName("add-comment") }
-
 func (addComment) Validate(_ context.Context, _ fw.Context, c AddCommentCmd) error {
 	if strings.TrimSpace(c.Body) == "" || utf8.RuneCountInString(c.Body) > TextMax {
 		return usecase.Validation(BodyInvalid, "A comment is 1 to 4000 characters.")
@@ -304,7 +296,7 @@ func (addComment) Validate(_ context.Context, _ fw.Context, c AddCommentCmd) err
 	return nil
 }
 
-func (addComment) Authorize(_ context.Context, cx fw.Context, _ usecase.Valid[AddCommentCmd]) (usecase.Grant, error) {
+func (addComment) Authorize(_ context.Context, cx fw.Context, _ AddCommentCmd) (usecase.Grant, error) {
 	return requires(cx, Comment)
 }
 
@@ -338,16 +330,13 @@ func (u addComment) Execute(_ context.Context, cx fw.Context, a usecase.Authoriz
 // ---- flag-sla-breach -------------------------------------------------------------------------
 
 type flagSLABreach struct {
+	usecase.NoValidation[FlagSLABreachCmd]
 	Deps
 	// No record-level rule: stated, not defaulted (friction G76-3).
 	usecase.NoRecordCheck[FlagSLABreachCmd, usecase.Loaded[domain.Ticket]]
 }
 
-func (flagSLABreach) Name() usecase.Name { return usecase.MustName("flag-sla-breach") }
-
-func (flagSLABreach) Validate(context.Context, fw.Context, FlagSLABreachCmd) error { return nil }
-
-func (flagSLABreach) Authorize(_ context.Context, cx fw.Context, _ usecase.Valid[FlagSLABreachCmd]) (usecase.Grant, error) {
+func (flagSLABreach) Authorize(_ context.Context, cx fw.Context, _ FlagSLABreachCmd) (usecase.Grant, error) {
 	return usecase.RequireService(cx)
 }
 
@@ -376,8 +365,6 @@ func (u flagSLABreach) Execute(_ context.Context, cx fw.Context, _ usecase.Autho
 
 type setSLAPolicy struct{ Deps }
 
-func (setSLAPolicy) Name() usecase.Name { return usecase.MustName("set-sla-policy") }
-
 func (setSLAPolicy) Validate(_ context.Context, _ fw.Context, c SetSLAPolicyCmd) error {
 	if p, bad := c.Minutes.Check(); bad {
 		code, err := usecase.ParseErrorCode(p.Code)
@@ -389,7 +376,7 @@ func (setSLAPolicy) Validate(_ context.Context, _ fw.Context, c SetSLAPolicyCmd)
 	return nil
 }
 
-func (setSLAPolicy) Authorize(_ context.Context, cx fw.Context, _ usecase.Valid[SetSLAPolicyCmd]) (usecase.Grant, error) {
+func (setSLAPolicy) Authorize(_ context.Context, cx fw.Context, _ SetSLAPolicyCmd) (usecase.Grant, error) {
 	return requires(cx, SLAManage)
 }
 

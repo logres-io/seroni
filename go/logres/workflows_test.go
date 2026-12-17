@@ -25,14 +25,13 @@ type wfStartedEvt struct {
 func (e wfStartedEvt) Metadata() event.Metadata { return e.Meta }
 
 type wfStartUC struct {
+	usecase.NoValidation[struct{}]
 	wf     *workflow.Workflows
 	kind   workflow.Kind[struct{}, struct{}, string]
 	events *event.Factory
 }
 
-func (wfStartUC) Name() usecase.Name                                   { return usecase.MustName("start-order-approval") }
-func (wfStartUC) Validate(context.Context, fw.Context, struct{}) error { return nil }
-func (wfStartUC) Authorize(context.Context, fw.Context, usecase.Valid[struct{}]) (usecase.Grant, error) {
+func (wfStartUC) Authorize(context.Context, fw.Context, struct{}) (usecase.Grant, error) {
 	return usecase.Public(), nil
 }
 
@@ -96,7 +95,7 @@ func TestServeWorkflowsSyncsProcessDiagramEndedEventAndDeliversSignedJobs(t *tes
 			if err != nil {
 				return err
 			}
-			start, err = usecase.Define(runner, wfStartUC{wf: wf, kind: kind, events: event.NewFactory(boot.Clock(), boot.Ids())})
+			start, err = usecase.Define(runner, usecase.MustName("start-order-approval"), wfStartUC{wf: wf, kind: kind, events: event.NewFactory(boot.Clock(), boot.Ids())})
 			return err
 		},
 	})

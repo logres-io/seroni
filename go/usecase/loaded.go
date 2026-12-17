@@ -14,18 +14,18 @@ import (
 // after Authorize (which sees the command and the caller only) the runner calls Load, then the
 // record-level check if the use case has one, and Execute receives the record that was checked.
 // Order inside one attempt: Validate, Authorize, Load, AuthorizeLoaded, Execute. Register it with
-// [DefineLoaded]. Like [UseCase] it has Authorize, so one without it does not compile.
+// [DefineLoaded], which takes the name; like [UseCase] it has no Name method and has Authorize,
+// so one without Authorize does not compile.
 //
 // The record-level check, AuthorizeLoaded, is part of the interface, so a use case that forgets it
 // or declares it with a drifted signature does not compile. One with nothing to check embeds
 // [NoRecordCheck], which says so.
 type LoadedUseCase[C any, E event.Event, L any] interface {
-	// Name names the use case for logs, metrics and the audit row.
-	Name() Name
 	// Validate checks the command without loading data; nil when there is nothing to check.
+	// Embed [NoValidation] when there is nothing to check.
 	Validate(ctx context.Context, cx fw.Context, cmd C) error
 	// Authorize is the permission-level check, as for [UseCase]; a caller refused here causes no read.
-	Authorize(ctx context.Context, cx fw.Context, cmd Valid[C]) (Grant, error)
+	Authorize(ctx context.Context, cx fw.Context, cmd C) (Grant, error)
 	// Load finds the record once per attempt, filtered by the Context's client (another client's
 	// record is missing). found=false ends the run with [LoadedUseCase.WhenMissing]'s error
 	// (conventionally NOT_FOUND); the record check and Execute do not run. An error is INTERNAL / LOAD.
@@ -80,9 +80,9 @@ func (p loadedPhases[C, E, L]) run(ctx context.Context, cx fw.Context, cmd Autho
 
 // DefineLoaded registers a [LoadedUseCase] with the runner; the returned [Defined] runs it like any
 // other. It fails for a zero name, a zero policy, or a use case whose WhenMissing is nil.
-func DefineLoaded[C any, E event.Event, L any](r *Runner, uc LoadedUseCase[C, E, L], opts ...DefineOption) (*Defined[C, E], error) {
+func DefineLoaded[C any, E event.Event, L any](r *Runner, name Name, uc LoadedUseCase[C, E, L], opts ...DefineOption) (*Defined[C, E], error) {
 	if uc.WhenMissing() == nil {
-		return nil, fmt.Errorf("usecase.DefineLoaded %s: WhenMissing returns no error", uc.Name())
+		return nil, fmt.Errorf("usecase.DefineLoaded %s: WhenMissing returns no error", name)
 	}
-	return define[C, E](r, loadedPhases[C, E, L]{uc}, opts)
+	return define[C, E](r, name, loadedPhases[C, E, L]{uc}, opts)
 }

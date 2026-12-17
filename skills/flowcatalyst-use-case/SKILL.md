@@ -18,7 +18,8 @@ Events, the outbox, dispatch jobs and timers: <https://docs.logres.io/framework/
    the framework's repository has one of each kind (Go `go/examples/orders-demo/orders`, Java
    `java/examples/orders-demo`, Rust `rust/examples/orders-demo`, TypeScript `ts/examples/orders-demo`).
 2. Decide the name: `[a-z][a-z0-9-]*`. It appears in logs, metrics and the audit row. Do not rename
-   an existing one.
+   an existing one. In Go it is the argument of `usecase.Define` (`usecase.MustName("add-line")`),
+   not a method of the use case.
 3. Decide the event the change produces. A plan needs at least one event.
 
 ## The three phases
@@ -35,18 +36,21 @@ In Go a use case implements `usecase.UseCase[C, E]`:
 
 ```go
 type UseCase[C any, E event.Event] interface {
-	Name() Name
 	Validate(ctx context.Context, cx fw.Context, cmd C) error
-	Authorize(ctx context.Context, cx fw.Context, cmd Valid[C]) (Grant, error)
+	Authorize(ctx context.Context, cx fw.Context, cmd C) (Grant, error)
 	Execute(ctx context.Context, cx fw.Context, cmd Authorized[C], db *database.DB) (*Plan[E], error)
 }
 ```
 
+A Go use case with nothing to validate embeds `usecase.NoValidation[C]` instead of writing an empty
+`Validate`; `Execute`, `Load` and `AuthorizeLoaded` receive `usecase.Authorized[C]`, the proof only
+the runner makes.
+
 `Authorize` returns `usecase.Require(cx, permission)`, `usecase.RequireService(cx)` for a receiver
 or scheduled job, or `usecase.Public()` for an operation that is open on purpose. In Go implement
-`usecase.UseCase[C, E]` / `usecase.LoadedUseCase[C, E, L]` or pass a struct literal to
-`usecase.DefineSpec` (`usecase.Spec[C, E]`, with `usecase.ValidateWith`) or `usecase.DefineLoadedSpec`
-(`usecase.LoadedSpec[C, E, L]`, with `usecase.NoRecordAuth`). In Java prefer a per-use-case class
+`usecase.UseCase[C, E]` / `usecase.LoadedUseCase[C, E, L]` (there is no struct-of-functions form:
+a missing `Authorize` there compiled and was refused only at run time) and register it with
+`usecase.Define(runner, name, uc)` / `usecase.DefineLoaded(runner, name, uc)`. In Java prefer a per-use-case class
 wired with method references on `UseCase.named(name, Cmd.class, Event.class)` (`.validate(validator)`,
 `.authorize(...)` / `Authorize.PUBLIC` / `Authorize.SERVICE`, `.load(this::load, NOT_FOUND)`,
 `.authorizeLoaded(this::authorizeLoaded)`, `.execute(this::execute)`) over large inline lambdas;

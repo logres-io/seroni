@@ -15,30 +15,31 @@ import (
 
 // UseCase is one business operation (write-path contract section 3): validate the command's
 // shape, authorize the caller, then execute, which loads what it needs once and returns a plan.
-// The interface has all four methods, so a use case without an authorization step does not
-// compile. Register it with [Define].
+// The interface has all three methods, so a use case without an authorization step does not
+// compile; the name (for logs, metrics and the audit row) is an argument of [Define], not a method.
+// A use case with nothing to validate embeds [NoValidation].
 type UseCase[C any, E event.Event] interface {
-	// Name names the use case for logs, metrics and the audit row.
-	Name() Name
 	// Validate checks the command without loading data; nil when there is nothing to check.
-	// Return a *Error (usually VALIDATION) to refuse.
+	// Return a *Error (usually VALIDATION) to refuse. Embed [NoValidation] when there is nothing
+	// to check.
 	Validate(ctx context.Context, cx fw.Context, cmd C) error
 	// Authorize decides whether the caller may run it: a Grant from Public or Require, or an
-	// error (usually an AUTHORIZATION *Error).
-	Authorize(ctx context.Context, cx fw.Context, cmd Valid[C]) (Grant, error)
+	// error (usually an AUTHORIZATION *Error). It runs after Validate, so the command has passed it.
+	Authorize(ctx context.Context, cx fw.Context, cmd C) (Grant, error)
 	// Execute loads what it needs (once), applies the rules and returns the plan to write, or a
 	// *Error. It never begins, commits or writes anything itself.
 	Execute(ctx context.Context, cx fw.Context, cmd Authorized[C], db *database.DB) (*Plan[E], error)
 }
 
-// Valid is a command that passed Validate. Only the runner makes a non-zero one.
-type Valid[C any] struct {
-	cmd C
-	ok  bool
-}
+// NoValidation is the explicit "this use case has nothing to validate": embed it and the Validate
+// requirement is met by a method that accepts every command. It is a choice made in the use case's
+// declaration, visible in review; a use case that defines its own Validate with a drifted
+// signature does not compile, because the method declared on the outer type shadows the promoted
+// one and the interface is then not satisfied.
+type NoValidation[C any] struct{}
 
-// Command returns the command.
-func (v Valid[C]) Command() C { return v.cmd }
+// Validate accepts every command.
+func (NoValidation[C]) Validate(context.Context, fw.Context, C) error { return nil }
 
 // AuthorizedProof proves that an outer command has already passed its Authorize phase.
 // [Authorized] implements it; only the runner creates a valid one.
@@ -176,9 +177,8 @@ type Defined[C any, E event.Event] struct {
 // or Load, AuthorizeLoaded and Execute) as one step that records which phase it is in, so a failure
 // carries that phase's code.
 type phases[C any, E event.Event] interface {
-	Name() Name
 	Validate(ctx context.Context, cx fw.Context, cmd C) error
-	Authorize(ctx context.Context, cx fw.Context, cmd Valid[C]) (Grant, error)
+	Authorize(ctx context.Context, cx fw.Context, cmd C) (Grant, error)
 	// run executes after Authorize; it sets *step before each phase it calls.
 	run(ctx context.Context, cx fw.Context, cmd Authorized[C], db *database.DB, step *string) (*Plan[E], error)
 }
@@ -191,16 +191,16 @@ func (p plain[C, E]) run(ctx context.Context, cx fw.Context, cmd Authorized[C], 
 	return p.Execute(ctx, cx, cmd, db)
 }
 
-// Define registers a use case with the runner. It fails for a zero name or a zero policy.
-func Define[C any, E event.Event](r *Runner, uc UseCase[C, E], opts ...DefineOption) (*Defined[C, E], error) {
-	return define[C, E](r, plain[C, E]{uc}, opts)
+// Define registers a use case with the runner under name, which names it in logs, metrics and the
+// audit row. It fails for a zero name or a zero policy.
+func Define[C any, E event.Event](r *Runner, name Name, uc UseCase[C, E], opts ...DefineOption) (*Defined[C, E], error) {
+	return define[C, E](r, name, plain[C, E]{uc}, opts)
 }
 
-func define[C any, E event.Event](r *Runner, uc phases[C, E], opts []DefineOption) (*Defined[C, E], error) {
+func define[C any, E event.Event](r *Runner, name Name, uc phases[C, E], opts []DefineOption) (*Defined[C, E], error) {
 	if r == nil {
 		return nil, fmt.Errorf("usecase.Define: no runner")
 	}
-	name := uc.Name()
 	if name.IsZero() {
 		return nil, fmt.Errorf("usecase.Define: the use case has the zero Name")
 	}
@@ -292,10 +292,10 @@ func PlanLoadedAuthorizedOf[C any, E event.Event, L any](ctx context.Context, cx
 	return planPhases[C, E](ctx, cx, nil, db, loadedPhases[C, E, L]{uc}, cmd, true)
 }
 
-// Run runs a [UseCase] directly through r in its own transaction (with optional [WithConflictPolicy]).
+// Run runs a [UseCase] directly through r under name, in its own transaction (with optional [WithConflictPolicy]).
 // The use case itself never owns a transaction or conflict policy.
-func Run[C any, E event.Event](ctx context.Context, r *Runner, cx fw.Context, uc UseCase[C, E], cmd C, opts ...DefineOption) (Committed[E], error) {
-	d, err := Define(r, uc, opts...)
+func Run[C any, E event.Event](ctx context.Context, r *Runner, cx fw.Context, name Name, uc UseCase[C, E], cmd C, opts ...DefineOption) (Committed[E], error) {
+	d, err := Define(r, name, uc, opts...)
 	if err != nil {
 		return Committed[E]{}, internal("USECASE_MISCONFIGURED", err)
 	}
@@ -303,8 +303,8 @@ func Run[C any, E event.Event](ctx context.Context, r *Runner, cx fw.Context, uc
 }
 
 // RunJoined runs a [UseCase] directly through r inside the caller's transaction under a savepoint.
-func RunJoined[C any, E event.Event](ctx context.Context, r *Runner, cx fw.Context, uc UseCase[C, E], cmd C, joined *database.Tx, opts ...DefineOption) (Committed[E], error) {
-	d, err := Define(r, uc, opts...)
+func RunJoined[C any, E event.Event](ctx context.Context, r *Runner, cx fw.Context, name Name, uc UseCase[C, E], cmd C, joined *database.Tx, opts ...DefineOption) (Committed[E], error) {
+	d, err := Define(r, name, uc, opts...)
 	if err != nil {
 		return Committed[E]{}, internal("USECASE_MISCONFIGURED", err)
 	}
@@ -312,8 +312,8 @@ func RunJoined[C any, E event.Event](ctx context.Context, r *Runner, cx fw.Conte
 }
 
 // RunLoaded runs a [LoadedUseCase] directly through r in its own transaction.
-func RunLoaded[C any, E event.Event, L any](ctx context.Context, r *Runner, cx fw.Context, uc LoadedUseCase[C, E, L], cmd C, opts ...DefineOption) (Committed[E], error) {
-	d, err := DefineLoaded(r, uc, opts...)
+func RunLoaded[C any, E event.Event, L any](ctx context.Context, r *Runner, cx fw.Context, name Name, uc LoadedUseCase[C, E, L], cmd C, opts ...DefineOption) (Committed[E], error) {
+	d, err := DefineLoaded(r, name, uc, opts...)
 	if err != nil {
 		return Committed[E]{}, internal("USECASE_MISCONFIGURED", err)
 	}
@@ -321,8 +321,8 @@ func RunLoaded[C any, E event.Event, L any](ctx context.Context, r *Runner, cx f
 }
 
 // RunLoadedJoined runs a [LoadedUseCase] directly through r inside the caller's transaction under a savepoint.
-func RunLoadedJoined[C any, E event.Event, L any](ctx context.Context, r *Runner, cx fw.Context, uc LoadedUseCase[C, E, L], cmd C, joined *database.Tx, opts ...DefineOption) (Committed[E], error) {
-	d, err := DefineLoaded(r, uc, opts...)
+func RunLoadedJoined[C any, E event.Event, L any](ctx context.Context, r *Runner, cx fw.Context, name Name, uc LoadedUseCase[C, E, L], cmd C, joined *database.Tx, opts ...DefineOption) (Committed[E], error) {
+	d, err := DefineLoaded(r, name, uc, opts...)
 	if err != nil {
 		return Committed[E]{}, internal("USECASE_MISCONFIGURED", err)
 	}
@@ -340,7 +340,7 @@ func planPhases[C any, E event.Event](ctx context.Context, cx fw.Context, auth A
 		return nil, err
 	}
 	if runAuthorize {
-		grant, err := uc.Authorize(ctx, cx, Valid[C]{cmd: cmd, ok: true})
+		grant, err := uc.Authorize(ctx, cx, cmd)
 		if err != nil {
 			return nil, err
 		}

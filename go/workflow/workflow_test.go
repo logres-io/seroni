@@ -178,14 +178,11 @@ type runStepCmd struct {
 }
 
 type runStepUC struct {
+	usecase.NoValidation[runStepCmd]
 	events *event.Factory
 }
 
-func (runStepUC) Name() usecase.Name { return usecase.MustName("test-workflow-step") }
-
-func (runStepUC) Validate(context.Context, fw.Context, runStepCmd) error { return nil }
-
-func (runStepUC) Authorize(context.Context, fw.Context, usecase.Valid[runStepCmd]) (usecase.Grant, error) {
+func (runStepUC) Authorize(context.Context, fw.Context, runStepCmd) (usecase.Grant, error) {
 	return usecase.Public(), nil
 }
 
@@ -200,7 +197,7 @@ func (u runStepUC) Execute(_ context.Context, cx fw.Context, a usecase.Authorize
 
 func runPlanStep(t *testing.T, rig *wfRig, cx fw.Context, subject string, step usecase.Step) error {
 	t.Helper()
-	def, err := usecase.Define(rig.runner, runStepUC{events: rig.events})
+	def, err := usecase.Define(rig.runner, usecase.MustName("test-workflow-step"), runStepUC{events: rig.events})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -92,7 +92,7 @@ func insertAll(t *testing.T, db *database.DB, client fw.ClientID, list ...domain
 				return nil, err
 			}
 			for _, o := range list {
-				d, err := usecase.Define(runner, seed{o: o})
+				d, err := usecase.Define(runner, usecase.MustName("seed"), seed{o: o})
 				if err != nil {
 					return nil, err
 				}
@@ -109,13 +109,14 @@ func insertAll(t *testing.T, db *database.DB, client fw.ClientID, list ...domain
 }
 
 // seed is a use case that inserts one given order (test data through the real write path).
-type seed struct{ o domain.Order }
+type seed struct {
+	usecase.NoValidation[struct{}]
+	o domain.Order
+}
 
 type seeded struct{ fwMeta }
 
-func (seed) Name() usecase.Name                                   { return usecase.MustName("seed") }
-func (seed) Validate(context.Context, fw.Context, struct{}) error { return nil }
-func (seed) Authorize(context.Context, fw.Context, usecase.Valid[struct{}]) (usecase.Grant, error) {
+func (seed) Authorize(context.Context, fw.Context, struct{}) (usecase.Grant, error) {
 	return usecase.Public(), nil
 }
 

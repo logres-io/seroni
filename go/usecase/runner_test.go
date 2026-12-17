@@ -132,8 +132,6 @@ type testCase struct {
 	attempts  *atomic.Int32
 }
 
-func (testCase) Name() usecase.Name { return usecase.MustName("test-thing") }
-
 func (u testCase) Validate(_ context.Context, _ fw.Context, c cmd) error {
 	if u.validate != nil {
 		return u.validate(c)
@@ -141,7 +139,7 @@ func (u testCase) Validate(_ context.Context, _ fw.Context, c cmd) error {
 	return nil
 }
 
-func (u testCase) Authorize(_ context.Context, cx fw.Context, _ usecase.Valid[cmd]) (usecase.Grant, error) {
+func (u testCase) Authorize(_ context.Context, cx fw.Context, _ cmd) (usecase.Grant, error) {
 	if u.authorize != nil {
 		return u.authorize(cx)
 	}
@@ -197,7 +195,7 @@ func newEnv(t *testing.T, opts ...usecase.RunnerOption) *env {
 
 func (e *env) define(t *testing.T, uc testCase, opts ...usecase.DefineOption) *usecase.Defined[cmd, thingEvent] {
 	t.Helper()
-	d, err := usecase.Define(e.runner, uc, opts...)
+	d, err := usecase.Define(e.runner, usecase.MustName("test-thing"), uc, opts...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -493,7 +491,7 @@ func TestAuditFailureAndBeginFailure(t *testing.T) {
 	e := newEnv(t)
 	type badCmdUseCase = usecase.UseCase[badAudit, thingEvent]
 	var uc badCmdUseCase = auditUseCase{e: e}
-	d, err := usecase.Define(e.runner, uc)
+	d, err := usecase.Define(e.runner, usecase.MustName("bad-audit"), uc)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -508,13 +506,12 @@ func TestAuditFailureAndBeginFailure(t *testing.T) {
 	wantError(t, err, usecase.KindInternal, "BEGIN")
 }
 
-type auditUseCase struct{ e *env }
+type auditUseCase struct {
+	usecase.NoValidation[badAudit]
+	e *env
+}
 
-func (auditUseCase) Name() usecase.Name { return usecase.MustName("bad-audit") }
-
-func (auditUseCase) Validate(context.Context, fw.Context, badAudit) error { return nil }
-
-func (auditUseCase) Authorize(context.Context, fw.Context, usecase.Valid[badAudit]) (usecase.Grant, error) {
+func (auditUseCase) Authorize(context.Context, fw.Context, badAudit) (usecase.Grant, error) {
 	return usecase.Public(), nil
 }
 
@@ -606,7 +603,7 @@ func TestDefineAndPolicyRules(t *testing.T) {
 		t.Error("a negative backoff was accepted")
 	}
 	e := newEnv(t)
-	if _, err := usecase.Define(e.runner, testCase{}, usecase.WithConflictPolicy(usecase.ConflictPolicy{})); err == nil {
+	if _, err := usecase.Define(e.runner, usecase.MustName("test-thing"), testCase{}, usecase.WithConflictPolicy(usecase.ConflictPolicy{})); err == nil {
 		t.Error("the zero ConflictPolicy was accepted")
 	}
 	if _, err := usecase.ParseName("Place_Order"); err == nil {

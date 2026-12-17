@@ -284,16 +284,13 @@ func TestAFiringRunsItsJob(t *testing.T) {
 // ---- a job keeps its client: written in client C's context, received in C's -----------------------
 
 type notifyThing struct {
+	usecase.NoValidation[paidCmd]
 	events *event.Factory
 	seen   *recorderOf[string] // the client of each run's Context
 	job    bool                // plan the dispatch job
 }
 
-func (notifyThing) Name() usecase.Name { return usecase.MustName("notify-thing") }
-
-func (notifyThing) Validate(context.Context, fw.Context, paidCmd) error { return nil }
-
-func (notifyThing) Authorize(context.Context, fw.Context, usecase.Valid[paidCmd]) (usecase.Grant, error) {
+func (notifyThing) Authorize(context.Context, fw.Context, paidCmd) (usecase.Grant, error) {
 	return usecase.Public(), nil
 }
 
@@ -339,11 +336,11 @@ func TestAJobWrittenInAClientsContextIsReceivedInThatClientsContext(t *testing.T
 		t.Fatal(err)
 	}
 	events := event.NewFactory(boot.Clock(), boot.Ids())
-	create, err := usecase.Define(runner, notifyThing{events: events, seen: created, job: true})
+	create, err := usecase.Define(runner, usecase.MustName("notify-thing"), notifyThing{events: events, seen: created, job: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if receive, err = usecase.Define(runner, notifyThing{events: events, seen: received}); err != nil {
+	if receive, err = usecase.Define(runner, usecase.MustName("notify-thing"), notifyThing{events: events, seen: received}); err != nil {
 		t.Fatal(err)
 	}
 

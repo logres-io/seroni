@@ -39,17 +39,13 @@ type wfStartEvt struct {
 func (e wfStartEvt) Metadata() event.Metadata { return e.Meta }
 
 type wfStartUC struct {
+	usecase.NoValidation[map[string]string]
 	wf     *workflow.Workflows
 	kind   workflow.Kind[map[string]string, map[string]string, string]
 	events *event.Factory
 }
 
-func (wfStartUC) Name() usecase.Name { return usecase.MustName("start-live-workflow") }
-func (wfStartUC) Validate(context.Context, fw.Context, map[string]string) error {
-	return nil
-}
-
-func (wfStartUC) Authorize(context.Context, fw.Context, usecase.Valid[map[string]string]) (usecase.Grant, error) {
+func (wfStartUC) Authorize(context.Context, fw.Context, map[string]string) (usecase.Grant, error) {
 	return usecase.Public(), nil
 }
 
@@ -74,17 +70,13 @@ type wfSignalEvt struct {
 func (e wfSignalEvt) Metadata() event.Metadata { return e.Meta }
 
 type wfSignalUC struct {
+	usecase.NoValidation[wfSignalCmd]
 	wf     *workflow.Workflows
 	token  workflow.Token[string]
 	events *event.Factory
 }
 
-func (wfSignalUC) Name() usecase.Name { return usecase.MustName("signal-live-workflow") }
-func (wfSignalUC) Validate(context.Context, fw.Context, wfSignalCmd) error {
-	return nil
-}
-
-func (wfSignalUC) Authorize(context.Context, fw.Context, usecase.Valid[wfSignalCmd]) (usecase.Grant, error) {
+func (wfSignalUC) Authorize(context.Context, fw.Context, wfSignalCmd) (usecase.Grant, error) {
 	return usecase.Public(), nil
 }
 
@@ -206,10 +198,10 @@ func TestWorkflowsLiveComponentRendersStagesStreamsUpdatesAndEnds(t *testing.T) 
 			return nil, err
 		}
 		ef := event.NewFactory(b.Clock(), b.Ids())
-		if startUC, err = usecase.Define(runner, wfStartUC{wf: wf, kind: kind, events: ef}); err != nil {
+		if startUC, err = usecase.Define(runner, usecase.MustName("start-live-workflow"), wfStartUC{wf: wf, kind: kind, events: ef}); err != nil {
 			return nil, err
 		}
-		if signalUC, err = usecase.Define(runner, wfSignalUC{wf: wf, token: sigApprove, events: ef}); err != nil {
+		if signalUC, err = usecase.Define(runner, usecase.MustName("signal-live-workflow"), wfSignalUC{wf: wf, token: sigApprove, events: ef}); err != nil {
 			return nil, err
 		}
 		ui, err := uiDecl.Build(b)

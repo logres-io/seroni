@@ -149,7 +149,7 @@ func attemptOnce[C any, E event.Event](ctx context.Context, d *Defined[C, E], cx
 		return zero, false, "", failure(log, step, err)
 	}
 	step = stepAuthorize
-	grant, err := d.uc.Authorize(ctx, cx, Valid[C]{cmd: cmd, ok: true})
+	grant, err := d.uc.Authorize(ctx, cx, cmd)
 	if err != nil {
 		return zero, false, "", failure(log, step, err)
 	}

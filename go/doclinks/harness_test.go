@@ -65,15 +65,12 @@ type plan func(cx fw.Context) ([]usecase.Step, error)
 
 // sendInvoice is a use case whose Execute is the test's.
 type sendInvoice struct {
+	usecase.NoValidation[plan]
 	events *event.Factory
 	ids    *fw.Ids
 }
 
-func (sendInvoice) Name() usecase.Name { return usecase.MustName("send-invoice") }
-
-func (sendInvoice) Validate(context.Context, fw.Context, plan) error { return nil }
-
-func (sendInvoice) Authorize(context.Context, fw.Context, usecase.Valid[plan]) (usecase.Grant, error) {
+func (sendInvoice) Authorize(context.Context, fw.Context, plan) (usecase.Grant, error) {
 	return usecase.Public(), nil
 }
 
@@ -251,14 +248,14 @@ func tryRig(t *testing.T, o rigOptions) (*rig, error) {
 			return nil, err
 		}
 		uc := sendInvoice{events: event.NewFactory(b.Clock(), b.Ids()), ids: b.Ids()}
-		if r.send, err = usecase.Define(runner, uc); err != nil {
+		if r.send, err = usecase.Define(runner, usecase.MustName("send-invoice"), uc); err != nil {
 			return nil, err
 		}
 		retry, err := usecase.Retry(3, time.Millisecond)
 		if err != nil {
 			return nil, err
 		}
-		if r.retried, err = usecase.Define(runner, uc, usecase.WithConflictPolicy(retry)); err != nil {
+		if r.retried, err = usecase.Define(runner, usecase.MustName("send-invoice"), uc, usecase.WithConflictPolicy(retry)); err != nil {
 			return nil, err
 		}
 		r.handler, err = httpfw.Compile([]*httpfw.Routes{links.Routes(), objectroutes.New(r.stores)},

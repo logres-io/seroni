@@ -18,7 +18,6 @@ type open struct {
 	usecase.NoRecordCheck[string, int]
 }
 
-func (open) Name() usecase.Name                                 { return usecase.MustName("open") }
 func (open) Validate(context.Context, fw.Context, string) error { return nil }
 func (open) Load(context.Context, fw.Context, usecase.Authorized[string], *database.DB) (int, bool, error) {
 	return 0, true, nil
@@ -29,5 +28,5 @@ func (open) Execute(context.Context, fw.Context, usecase.Authorized[string], int
 }
 
 func define(r *usecase.Runner) {
-	_, _ = usecase.DefineLoaded[string, ev, int](r, open{})
+	_, _ = usecase.DefineLoaded[string, ev, int](r, usecase.MustName("open"), open{})
 }

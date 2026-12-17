@@ -119,8 +119,6 @@ type requestExport struct {
 	events *event.Factory
 }
 
-func (requestExport) Name() usecase.Name { return usecase.MustName("request-orders-export") }
-
 func (requestExport) Validate(_ context.Context, _ fw.Context, cmd RequestExport) error {
 	if cmd.Pages < 1 {
 		return usecase.Validation(usecase.MustErrorCode("PAGES_INVALID"), "An export has at least one page.")
@@ -128,7 +126,7 @@ func (requestExport) Validate(_ context.Context, _ fw.Context, cmd RequestExport
 	return nil
 }
 
-func (requestExport) Authorize(context.Context, fw.Context, usecase.Valid[RequestExport]) (usecase.Grant, error) {
+func (requestExport) Authorize(context.Context, fw.Context, RequestExport) (usecase.Grant, error) {
 	return usecase.Public(), nil
 }
 
@@ -209,15 +207,12 @@ type ReportRequested struct {
 func (e ReportRequested) Metadata() event.Metadata { return e.Meta }
 
 type requestReport struct {
+	usecase.NoValidation[ReportParams]
 	runs   *longrun.Runs
 	events *event.Factory
 }
 
-func (requestReport) Name() usecase.Name { return usecase.MustName("request-orders-report") }
-
-func (requestReport) Validate(context.Context, fw.Context, ReportParams) error { return nil }
-
-func (requestReport) Authorize(context.Context, fw.Context, usecase.Valid[ReportParams]) (usecase.Grant, error) {
+func (requestReport) Authorize(context.Context, fw.Context, ReportParams) (usecase.Grant, error) {
 	return usecase.Public(), nil
 }
 
@@ -471,10 +466,10 @@ func tryRig(t *testing.T, o rigOptions) (*rig, error) {
 			return nil, err
 		}
 		events := event.NewFactory(b.Clock(), b.Ids())
-		if r.export, err = usecase.Define(runner, requestExport{runs: runs, events: events}); err != nil {
+		if r.export, err = usecase.Define(runner, usecase.MustName("request-orders-export"), requestExport{runs: runs, events: events}); err != nil {
 			return nil, err
 		}
-		if r.report, err = usecase.Define(runner, requestReport{runs: runs, events: events}); err != nil {
+		if r.report, err = usecase.Define(runner, usecase.MustName("request-orders-report"), requestReport{runs: runs, events: events}); err != nil {
 			return nil, err
 		}
 		own := httpfw.NewRoutes("orders")

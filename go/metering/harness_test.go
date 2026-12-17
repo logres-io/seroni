@@ -98,14 +98,11 @@ func (shipmentRepo) Delete(context.Context, *database.Tx, fw.ClientID, shipment,
 
 // dispatch is a use case whose Execute the test sets.
 type dispatch struct {
+	usecase.NoValidation[string]
 	execute func(ctx context.Context, cx fw.Context, id string) (*usecase.Plan[shipmentEvent], error)
 }
 
-func (dispatch) Name() usecase.Name { return usecase.MustName("dispatch-shipment") }
-
-func (dispatch) Validate(context.Context, fw.Context, string) error { return nil }
-
-func (dispatch) Authorize(context.Context, fw.Context, usecase.Valid[string]) (usecase.Grant, error) {
+func (dispatch) Authorize(context.Context, fw.Context, string) (usecase.Grant, error) {
 	return usecase.Public(), nil
 }
 
@@ -225,7 +222,7 @@ func (e *env) define(t *testing.T, execute func(ctx context.Context, cx fw.Conte
 	opts ...usecase.DefineOption,
 ) *usecase.Defined[string, shipmentEvent] {
 	t.Helper()
-	d, err := usecase.Define(e.runner, dispatch{execute: execute}, opts...)
+	d, err := usecase.Define(e.runner, usecase.MustName("dispatch-shipment"), dispatch{execute: execute}, opts...)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -50,15 +50,12 @@ type lrRequested struct {
 func (e lrRequested) Metadata() event.Metadata { return e.Meta }
 
 type lrRequest struct {
+	usecase.NoValidation[lrParams]
 	runs   *longrun.Runs
 	events *event.Factory
 }
 
-func (lrRequest) Name() usecase.Name { return usecase.MustName("request-orders-export") }
-
-func (lrRequest) Validate(context.Context, fw.Context, lrParams) error { return nil }
-
-func (lrRequest) Authorize(context.Context, fw.Context, usecase.Valid[lrParams]) (usecase.Grant, error) {
+func (lrRequest) Authorize(context.Context, fw.Context, lrParams) (usecase.Grant, error) {
 	return usecase.Public(), nil
 }
 
@@ -190,7 +187,7 @@ func startLongRuns(t *testing.T, dbURL string, env map[string]string, more ...lr
 					return err
 				}
 			}
-			if lr.request, err = usecase.Define(runner, lrRequest{runs: runs, events: event.NewFactory(boot.Clock(), boot.Ids())}); err != nil {
+			if lr.request, err = usecase.Define(runner, usecase.MustName("request-orders-export"), lrRequest{runs: runs, events: event.NewFactory(boot.Clock(), boot.Ids())}); err != nil {
 				return err
 			}
 			api, err := httpfw.Compile([]*httpfw.Routes{runs.Routes()}, httpfw.WithResolver(lrResolver{}), httpfw.WithClock(boot.Clock()))

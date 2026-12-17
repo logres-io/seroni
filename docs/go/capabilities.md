@@ -223,9 +223,7 @@ func (p *Plan[E]) Emit(ev event.Event) *Plan[E]
 func (p *Plan[E]) Dispatch(job DispatchJob) *Plan[E]
 
 // --- use cases ---------------------------------------------------------------------
-type Valid[C any] struct{ cmd C }                                        // only the runner makes one
-func (v Valid[C]) Command() C
-type Authorized[C any] struct{ cmd C }
+type Authorized[C any] struct{ cmd C }                                   // only the runner makes one
 func (a Authorized[C]) Command() C
 
 type Grant struct{ ok bool }
@@ -233,14 +231,13 @@ func Public() Grant                                                      // Auth
 // cx.Require(permission) (Grant, error) arrives with permissions on Context (M4c)
 
 type UseCase[C any, E event.Event] interface {
-	Name() Name
-	Validate(ctx context.Context, cx fw.Context, cmd C) error            // nil when there is nothing to check
-	Authorize(ctx context.Context, cx fw.Context, cmd Valid[C]) (Grant, error)
+	Validate(ctx context.Context, cx fw.Context, cmd C) error            // embed NoValidation[C] when there is nothing to check
+	Authorize(ctx context.Context, cx fw.Context, cmd C) (Grant, error)
 	Execute(ctx context.Context, cx fw.Context, cmd Authorized[C], db *database.DB) (*Plan[E], error)
 }
 
 type Defined[C any, E event.Event] struct{ /* the use case, its policy, the runner */ }
-func Define[C any, E event.Event](r *Runner, uc UseCase[C, E], opts ...DefineOption) (*Defined[C, E], error)
+func Define[C any, E event.Event](r *Runner, name Name, uc UseCase[C, E], opts ...DefineOption) (*Defined[C, E], error)
 func WithConflictPolicy(p ConflictPolicy) DefineOption
 func (d *Defined[C, E]) Run(ctx context.Context, cx fw.Context, cmd C) (Committed[E], error) // error is *Error
 
@@ -286,8 +283,8 @@ column, the payload text and size; `payload_size` is the UTF-8 byte length, as J
 | `Aggregate.client()` and `version()` on the domain record | `Fresh[A]` / `Loaded[A]` hold them | the aggregate knows nothing of storage; insert versus update is a type |
 | runner checks `version() == 0` | `Insert` takes `Fresh`, `Update` and `Delete` take `Loaded` | a loaded aggregate cannot be inserted, nor a new one updated |
 | `CROSS_CLIENT_WRITE` for every aggregate | impossible for `Fresh` (built from the context's client); still checked for `Loaded` (the row's `client_id`) | catches a repository whose `Find` forgot `client_id = $` |
-| `UseCase.named(..)...execute(..)`, a missing `authorize` throws at definition | an interface: a missing `Authorize` method does not compile | compile time |
-| any caller can run a phase function | `Valid[C]` and `Authorized[C]` have unexported fields; only the runner makes a non-zero one | `Execute` is reachable only through `Run` (a test can still pass a zero `Authorized`; it then gets the zero command) |
+| `UseCase.named(..)...execute(..)`, a missing `authorize` throws at definition | an interface (`Validate`, `Authorize`, `Execute`; the name is an argument of `Define`): a missing `Authorize` method does not compile | compile time |
+| any caller can run a phase function | `Authorized[C]` has unexported fields; only the runner makes a non-zero one | `Execute` is reachable only through `Run` (a test can still pass a zero `Authorized`; it then gets the zero command) |
 | `Plan.save(...).andSave(...)` | `NewPlan(event, Insert(...), Update(...))` | Go methods cannot have type parameters, so steps are values built by generic functions |
 | `UseCaseResult.Committed / Failed` | `(Committed[E], error)` with `*Error` | Go's two return values |
 | an exception in a phase | an `error` (wrapped as `INTERNAL` with the step code unless it is a `*Error`) or a recovered panic (`INTERNAL`, step code) | errors are values; panics are bugs |

@@ -245,8 +245,6 @@ var (
 	typeRemoved = event.MustType("things:stock:thing:removed")
 )
 
-func (u scnUseCase) Name() usecase.Name { return usecase.MustName("scenario") }
-
 func (u scnUseCase) Validate(_ context.Context, _ fw.Context, _ scnCommand) error {
 	u.st.record("validate")
 	switch u.c.UseCase.Validate {
@@ -258,7 +256,7 @@ func (u scnUseCase) Validate(_ context.Context, _ fw.Context, _ scnCommand) erro
 	return nil
 }
 
-func (u scnUseCase) Authorize(_ context.Context, _ fw.Context, _ usecase.Valid[scnCommand]) (usecase.Grant, error) {
+func (u scnUseCase) Authorize(_ context.Context, _ fw.Context, _ scnCommand) (usecase.Grant, error) {
 	u.st.record("authorize")
 	switch u.c.UseCase.Authorize {
 	case "refuse":
@@ -501,11 +499,11 @@ func runScenario(t *testing.T, c *scnCase) {
 	var d *usecase.Defined[scnCommand, scnEvent]
 	switch {
 	case c.UseCase.Load == "none":
-		d, err = usecase.Define(e.runner, usecase.UseCase[scnCommand, scnEvent](base), policy)
+		d, err = usecase.Define(e.runner, usecase.MustName("scenario"), usecase.UseCase[scnCommand, scnEvent](base), policy)
 	case c.UseCase.AuthorizeLoaded == "none":
-		d, err = usecase.DefineLoaded(e.runner, usecase.LoadedUseCase[scnCommand, scnEvent, scnRecord](scnUnchecked{scnLoaded: scnLoaded{base}}), policy)
+		d, err = usecase.DefineLoaded(e.runner, usecase.MustName("scenario"), usecase.LoadedUseCase[scnCommand, scnEvent, scnRecord](scnUnchecked{scnLoaded: scnLoaded{base}}), policy)
 	default:
-		d, err = usecase.DefineLoaded(e.runner, usecase.LoadedUseCase[scnCommand, scnEvent, scnRecord](scnChecked{scnLoaded{base}}), policy)
+		d, err = usecase.DefineLoaded(e.runner, usecase.MustName("scenario"), usecase.LoadedUseCase[scnCommand, scnEvent, scnRecord](scnChecked{scnLoaded{base}}), policy)
 	}
 	if err != nil {
 		t.Fatal(err)
@@ -741,7 +739,7 @@ func TestDefineLoadedNeedsAWhenMissingError(t *testing.T) {
 	st := &scnState{faults: map[string]map[int]string{}}
 	c := &scnCase{}
 	uc := noMissing{scnUnchecked{scnLoaded: scnLoaded{scnUseCase{c: c, st: st, repo: scnRepo{st: st}, events: e.events}}}}
-	if _, err := usecase.DefineLoaded(e.runner, usecase.LoadedUseCase[scnCommand, scnEvent, scnRecord](uc)); err == nil {
+	if _, err := usecase.DefineLoaded(e.runner, usecase.MustName("scenario"), usecase.LoadedUseCase[scnCommand, scnEvent, scnRecord](uc)); err == nil {
 		t.Fatal("a loaded use case with no WhenMissing error was defined")
 	}
 }

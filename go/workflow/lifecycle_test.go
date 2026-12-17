@@ -158,7 +158,7 @@ func TestClientLifecycleExportAndPurge(t *testing.T) {
 		t.Fatal("test rig did not initialize")
 	}
 
-	stepDef, err := usecase.Define(runner, runStepUC{events: events})
+	stepDef, err := usecase.Define(runner, usecase.MustName("test-workflow-step"), runStepUC{events: events})
 	if err != nil {
 		t.Fatal(err)
 	}

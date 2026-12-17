@@ -23,19 +23,14 @@ func principalRequired(cx fw.Context) (usecase.Grant, error) {
 
 // PlaceOrderUseCase places an order.
 type PlaceOrderUseCase struct {
+	usecase.NoValidation[PlaceOrder]
 	Orders Store
 	Ids    *fw.Ids
 	Events *event.Factory
 }
 
-// Name returns place-order.
-func (PlaceOrderUseCase) Name() usecase.Name { return usecase.MustName("place-order") }
-
-// Validate has nothing to check: the command was parsed at the edge.
-func (PlaceOrderUseCase) Validate(context.Context, fw.Context, PlaceOrder) error { return nil }
-
 // Authorize requires a principal.
-func (PlaceOrderUseCase) Authorize(_ context.Context, cx fw.Context, _ usecase.Valid[PlaceOrder]) (usecase.Grant, error) {
+func (PlaceOrderUseCase) Authorize(_ context.Context, cx fw.Context, _ PlaceOrder) (usecase.Grant, error) {
 	return principalRequired(cx)
 }
 
@@ -51,19 +46,14 @@ func (u PlaceOrderUseCase) Execute(_ context.Context, cx fw.Context, a usecase.A
 
 // AddLineUseCase adds a line to an open order.
 type AddLineUseCase struct {
+	usecase.NoValidation[AddLine]
 	Orders Store
 	Ids    *fw.Ids
 	Events *event.Factory
 }
 
-// Name returns add-line.
-func (AddLineUseCase) Name() usecase.Name { return usecase.MustName("add-line") }
-
-// Validate has nothing to check.
-func (AddLineUseCase) Validate(context.Context, fw.Context, AddLine) error { return nil }
-
 // Authorize requires a principal.
-func (AddLineUseCase) Authorize(_ context.Context, cx fw.Context, _ usecase.Valid[AddLine]) (usecase.Grant, error) {
+func (AddLineUseCase) Authorize(_ context.Context, cx fw.Context, _ AddLine) (usecase.Grant, error) {
 	return principalRequired(cx)
 }
 
@@ -96,18 +86,13 @@ func (u AddLineUseCase) Execute(ctx context.Context, cx fw.Context, a usecase.Au
 
 // CancelOrderUseCase cancels an open order.
 type CancelOrderUseCase struct {
+	usecase.NoValidation[CancelOrder]
 	Orders Store
 	Events *event.Factory
 }
 
-// Name returns cancel-order.
-func (CancelOrderUseCase) Name() usecase.Name { return usecase.MustName("cancel-order") }
-
-// Validate has nothing to check.
-func (CancelOrderUseCase) Validate(context.Context, fw.Context, CancelOrder) error { return nil }
-
 // Authorize requires a principal.
-func (CancelOrderUseCase) Authorize(_ context.Context, cx fw.Context, _ usecase.Valid[CancelOrder]) (usecase.Grant, error) {
+func (CancelOrderUseCase) Authorize(_ context.Context, cx fw.Context, _ CancelOrder) (usecase.Grant, error) {
 	return principalRequired(cx)
 }
 
@@ -171,15 +156,15 @@ func NewService(r *usecase.Runner, ids *fw.Ids, events *event.Factory) (*Service
 
 // NewServiceWith defines the use cases on a store with policies (tests).
 func NewServiceWith(r *usecase.Runner, ids *fw.Ids, events *event.Factory, store Store, p Policies) (*Service, error) {
-	place, err := usecase.Define(r, PlaceOrderUseCase{Orders: store, Ids: ids, Events: events})
+	place, err := usecase.Define(r, usecase.MustName("place-order"), PlaceOrderUseCase{Orders: store, Ids: ids, Events: events})
 	if err != nil {
 		return nil, err
 	}
-	add, err := usecase.Define(r, AddLineUseCase{Orders: store, Ids: ids, Events: events}, usecase.WithConflictPolicy(p.AddLine))
+	add, err := usecase.Define(r, usecase.MustName("add-line"), AddLineUseCase{Orders: store, Ids: ids, Events: events}, usecase.WithConflictPolicy(p.AddLine))
 	if err != nil {
 		return nil, err
 	}
-	cancel, err := usecase.Define(r, CancelOrderUseCase{Orders: store, Events: events}, usecase.WithConflictPolicy(p.Cancel))
+	cancel, err := usecase.Define(r, usecase.MustName("cancel-order"), CancelOrderUseCase{Orders: store, Events: events}, usecase.WithConflictPolicy(p.Cancel))
 	if err != nil {
 		return nil, err
 	}

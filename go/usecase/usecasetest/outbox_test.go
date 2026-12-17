@@ -35,6 +35,25 @@ type orderPlaced struct {
 
 func (e orderPlaced) Metadata() event.Metadata { return e.Meta }
 
+// placeOrder is a small use case that places one order.
+type placeOrder struct {
+	usecase.NoValidation[string]
+	events *event.Factory
+}
+
+func (placeOrder) Authorize(context.Context, fw.Context, string) (usecase.Grant, error) {
+	return usecase.Public(), nil
+}
+
+func (u placeOrder) Execute(_ context.Context, cx fw.Context, cmd usecase.Authorized[string], _ *database.DB) (*usecase.Plan[orderPlaced], error) {
+	ev := orderPlaced{
+		Meta:     u.events.Metadata(cx, orderPlacedType, "ord_1"),
+		OrderID:  "ord_1",
+		Customer: cmd.Command(),
+	}
+	return usecase.NewPlan(ev), nil
+}
+
 func TestOutboxHelpersDecodeEventsAndAuditLogs(t *testing.T) {
 	t.Parallel()
 	tdb := fwtest.NewDatabase(t)
@@ -61,20 +80,7 @@ func TestOutboxHelpersDecodeEventsAndAuditLogs(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = running.Shutdown() })
 
-	uc, err := usecase.DefineSpec(runner, usecase.Spec[string, orderPlaced]{
-		Name: usecase.MustName("place-order"),
-		Authorize: func(context.Context, fw.Context, usecase.Valid[string]) (usecase.Grant, error) {
-			return usecase.Public(), nil
-		},
-		Execute: func(_ context.Context, cx fw.Context, cmd usecase.Authorized[string], _ *database.DB) (*usecase.Plan[orderPlaced], error) {
-			ev := orderPlaced{
-				Meta:     events.Metadata(cx, orderPlacedType, "ord_1"),
-				OrderID:  "ord_1",
-				Customer: cmd.Command(),
-			}
-			return usecase.NewPlan(ev), nil
-		},
-	})
+	uc, err := usecase.Define(runner, usecase.MustName("place-order"), placeOrder{events: events})
 	if err != nil {
 		t.Fatal(err)
 	}

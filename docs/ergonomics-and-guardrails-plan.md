@@ -190,7 +190,7 @@ var transitionRules = validate.For(func(b *TransitionBody) []validate.FieldRule 
 
 ### B. Go use-case & wiring ergonomics
 
-1. **Declarative `usecase.Spec` / `LoadedSpec`:** Add a struct-based constructor beside the
+1. **Declarative `usecase.Spec` / `LoadedSpec`** (*removed 2026-12-17: the struct form was built and then deleted, because a nil `Authorize` compiled and was refused only at run time, which the interface exists to prevent; see design decision 12*)**:** Add a struct-based constructor beside the
    interface (`usecase.DefineLoadedSpec(runner, usecase.LoadedSpec[C, E, L]{...})`) so a use case
    reads top-to-bottom in ~20 lines instead of 7 disjoint methods and `NoRecordCheck` embedding,
    while still refusing a missing `Authorize` or `AuthorizeLoaded` (`usecase.NoRecordAuth` for

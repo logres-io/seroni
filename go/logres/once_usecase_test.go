@@ -51,13 +51,12 @@ func (paidRepo) Delete(context.Context, *database.Tx, fw.ClientID, paid, usecase
 	return 0, nil
 }
 
-type markPaid struct{ events *event.Factory }
+type markPaid struct {
+	usecase.NoValidation[paidCmd]
+	events *event.Factory
+}
 
-func (markPaid) Name() usecase.Name { return usecase.MustName("mark-paid") }
-
-func (markPaid) Validate(context.Context, fw.Context, paidCmd) error { return nil }
-
-func (markPaid) Authorize(context.Context, fw.Context, usecase.Valid[paidCmd]) (usecase.Grant, error) {
+func (markPaid) Authorize(context.Context, fw.Context, paidCmd) (usecase.Grant, error) {
 	return usecase.Public(), nil
 }
 
@@ -90,7 +89,7 @@ func newOnceUseCaseRig(t *testing.T) onceUseCaseRig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d, err := usecase.Define(runner, markPaid{events: event.NewFactory(boot.Clock(), boot.Ids())})
+	d, err := usecase.Define(runner, usecase.MustName("mark-paid"), markPaid{events: event.NewFactory(boot.Clock(), boot.Ids())})
 	if err != nil {
 		t.Fatal(err)
 	}

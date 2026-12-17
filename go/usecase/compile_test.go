@@ -82,3 +82,37 @@ func TestMissingOrDriftedAuthorizeLoadedIsACompileError(t *testing.T) {
 		}
 	}
 }
+
+// A use case with nothing to validate says so by embedding usecase.NoValidation. One that has
+// neither the embed nor its own Validate does not compile, and neither does one that embeds it and
+// declares its own Validate with a drifted signature: the outer method shadows the promoted one, so
+// the interface is not satisfied (it never falls back to accepting every command).
+func TestMissingOrDriftedValidateIsACompileError(t *testing.T) {
+	t.Parallel()
+	load := func(dir string) []packages.Error {
+		t.Helper()
+		pkgs, err := packages.Load(&packages.Config{Mode: packages.NeedTypes | packages.NeedSyntax | packages.NeedTypesInfo}, "./testdata/"+dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var errs []packages.Error
+		for _, p := range pkgs {
+			errs = append(errs, p.Errors...)
+		}
+		return errs
+	}
+	if errs := load("novalidation"); len(errs) != 0 {
+		t.Fatalf("the control does not compile: %v", errs)
+	}
+	for _, dir := range []string{"novalidationmissing", "validatedrift"} {
+		found := false
+		for _, e := range load(dir) {
+			if strings.Contains(e.Msg, "Validate") {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("%s compiled", dir)
+		}
+	}
+}

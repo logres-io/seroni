@@ -186,15 +186,12 @@ func (c issue) AuditData() []usecase.AuditField {
 type planOf func(steps ...usecase.Step) *usecase.Plan[issued]
 
 type issueCase struct {
+	usecase.NoValidation[issue]
 	r       *rig
 	execute func(cx fw.Context, c issue, plan planOf) (*usecase.Plan[issued], error)
 }
 
-func (issueCase) Name() usecase.Name { return usecase.MustName("issue-invoice") }
-
-func (issueCase) Validate(context.Context, fw.Context, issue) error { return nil }
-
-func (issueCase) Authorize(context.Context, fw.Context, usecase.Valid[issue]) (usecase.Grant, error) {
+func (issueCase) Authorize(context.Context, fw.Context, issue) (usecase.Grant, error) {
 	return usecase.Public(), nil
 }
 
@@ -206,7 +203,7 @@ func (u issueCase) Execute(_ context.Context, cx fw.Context, a usecase.Authorize
 
 func (r *rig) define(execute func(cx fw.Context, c issue, plan planOf) (*usecase.Plan[issued], error), opts ...usecase.DefineOption) *usecase.Defined[issue, issued] {
 	r.t.Helper()
-	d, err := usecase.Define(r.runner, issueCase{r: r, execute: execute}, opts...)
+	d, err := usecase.Define(r.runner, usecase.MustName("issue-invoice"), issueCase{r: r, execute: execute}, opts...)
 	if err != nil {
 		r.t.Fatal(err)
 	}

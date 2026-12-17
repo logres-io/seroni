@@ -145,13 +145,12 @@ type settingsChanged struct {
 
 func (e settingsChanged) Metadata() event.Metadata { return e.Meta }
 
-type saveUseCase struct{ events *event.Factory }
+type saveUseCase struct {
+	usecase.NoValidation[saveCmd]
+	events *event.Factory
+}
 
-func (saveUseCase) Name() usecase.Name { return usecase.MustName("save-client-settings") }
-
-func (saveUseCase) Validate(context.Context, fw.Context, saveCmd) error { return nil }
-
-func (saveUseCase) Authorize(context.Context, fw.Context, usecase.Valid[saveCmd]) (usecase.Grant, error) {
+func (saveUseCase) Authorize(context.Context, fw.Context, saveCmd) (usecase.Grant, error) {
 	return usecase.Public(), nil
 }
 
@@ -186,7 +185,7 @@ func newRig(t *testing.T) *rig {
 		if err != nil {
 			return nil, err
 		}
-		r.save, err = usecase.Define(runner, saveUseCase{events: event.NewFactory(b.Clock(), b.Ids())})
+		r.save, err = usecase.Define(runner, usecase.MustName("save-client-settings"), saveUseCase{events: event.NewFactory(b.Clock(), b.Ids())})
 		return nil, err
 	})
 	if err != nil {

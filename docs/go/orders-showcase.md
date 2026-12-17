@@ -262,16 +262,13 @@ client (`CROSS_CLIENT_WRITE`).
 
 ```go
 type AddLineUseCase struct {
+	usecase.NoValidation[AddLine]  // parsed at the edge: nothing more to validate
 	Orders OrderRepository
 	Ids    *fw.Ids
 	Events *event.Factory              // metadata from the context and the application clock
 }
 
-func (AddLineUseCase) Name() usecase.Name { return usecase.MustName("add-line") }
-
-func (AddLineUseCase) Validate(context.Context, fw.Context, AddLine) error { return nil }  // parsed at the edge
-
-func (AddLineUseCase) Authorize(_ context.Context, cx fw.Context, _ usecase.Valid[AddLine]) (usecase.Grant, error) {
+func (AddLineUseCase) Authorize(_ context.Context, cx fw.Context, _ AddLine) (usecase.Grant, error) {
 	return cx.Require(OrdersWrite)     // AUTHORIZATION when the principal lacks it (M4c)
 }
 
@@ -317,7 +314,7 @@ retry, err := usecase.Retry(3, 25*time.Millisecond)
 if err != nil {
 	return nil, err
 }
-addLine, err := usecase.Define(runner, AddLineUseCase{Orders: repo, Ids: b.Ids(), Events: events},
+addLine, err := usecase.Define(runner, usecase.MustName("add-line"), AddLineUseCase{Orders: repo, Ids: b.Ids(), Events: events},
 	usecase.WithConflictPolicy(retry))
 ```
 

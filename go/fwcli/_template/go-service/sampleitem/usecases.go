@@ -58,11 +58,11 @@ type UseCases struct {
 
 // NewUseCases defines the three use cases on the runner.
 func NewUseCases(r *usecase.Runner, d Deps) (*UseCases, error) {
-	opened, err := usecase.Define(r, openUseCase{d})
+	opened, err := usecase.Define(r, usecase.MustName("open-sample-item"), openUseCase{d})
 	if err != nil {
 		return nil, err
 	}
-	closed, err := usecase.DefineLoaded(r, closeUseCase{Deps: d})
+	closed, err := usecase.DefineLoaded(r, usecase.MustName("close-sample-item"), closeUseCase{Deps: d})
 	if err != nil {
 		return nil, err
 	}
@@ -71,7 +71,7 @@ func NewUseCases(r *usecase.Runner, d Deps) (*UseCases, error) {
 	if err != nil {
 		return nil, err
 	}
-	flagged, err := usecase.DefineLoaded(r, flagUseCase{Deps: d}, usecase.WithConflictPolicy(retry))
+	flagged, err := usecase.DefineLoaded(r, usecase.MustName("flag-sample-item"), flagUseCase{Deps: d}, usecase.WithConflictPolicy(retry))
 	if err != nil {
 		return nil, err
 	}
@@ -96,10 +96,6 @@ func load(ctx context.Context, store Store, cx fw.Context, db *database.DB, raw 
 
 type openUseCase struct{ Deps }
 
-func (openUseCase) Name() usecase.Name {
-	return usecase.MustName("open-sample-item")
-}
-
 func (openUseCase) Validate(_ context.Context, _ fw.Context, c OpenCmd) error {
 	switch title := strings.TrimSpace(c.Title); {
 	case title == "":
@@ -110,7 +106,7 @@ func (openUseCase) Validate(_ context.Context, _ fw.Context, c OpenCmd) error {
 	return nil
 }
 
-func (openUseCase) Authorize(_ context.Context, cx fw.Context, _ usecase.Valid[OpenCmd]) (usecase.Grant, error) {
+func (openUseCase) Authorize(_ context.Context, cx fw.Context, _ OpenCmd) (usecase.Grant, error) {
 	return usecase.Require(cx, Manage)
 }
 
@@ -135,18 +131,13 @@ func (u openUseCase) Execute(_ context.Context, cx fw.Context, a usecase.Authori
 // ---- close --------------------------------------------------------------------------------------
 
 type closeUseCase struct {
+	usecase.NoValidation[CloseCmd]
 	Deps
 	// Whoever may manage the client's sample items may close any of them.
 	usecase.NoRecordCheck[CloseCmd, usecase.Loaded[SampleItem]]
 }
 
-func (closeUseCase) Name() usecase.Name {
-	return usecase.MustName("close-sample-item")
-}
-
-func (closeUseCase) Validate(context.Context, fw.Context, CloseCmd) error { return nil }
-
-func (closeUseCase) Authorize(_ context.Context, cx fw.Context, _ usecase.Valid[CloseCmd]) (usecase.Grant, error) {
+func (closeUseCase) Authorize(_ context.Context, cx fw.Context, _ CloseCmd) (usecase.Grant, error) {
 	return usecase.Require(cx, Manage)
 }
 
@@ -170,19 +161,14 @@ func (u closeUseCase) Execute(_ context.Context, cx fw.Context, _ usecase.Author
 // ---- flag ---------------------------------------------------------------------------------------
 
 type flagUseCase struct {
+	usecase.NoValidation[FlagCmd]
 	Deps
 	// The receiver acts for the delivery's client: any of its sample items.
 	usecase.NoRecordCheck[FlagCmd, usecase.Loaded[SampleItem]]
 }
 
-func (flagUseCase) Name() usecase.Name {
-	return usecase.MustName("flag-sample-item")
-}
-
-func (flagUseCase) Validate(context.Context, fw.Context, FlagCmd) error { return nil }
-
 // Authorize admits only the application's service principal, which a receiver runs as.
-func (flagUseCase) Authorize(_ context.Context, cx fw.Context, _ usecase.Valid[FlagCmd]) (usecase.Grant, error) {
+func (flagUseCase) Authorize(_ context.Context, cx fw.Context, _ FlagCmd) (usecase.Grant, error) {
 	return usecase.RequireService(cx)
 }
 
