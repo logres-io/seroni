@@ -575,7 +575,9 @@ func Handle[B, R any](op Operation[B, R], h OperationHandler[B, R], opts ...Rout
 	opts = append(slices.Clone(d.groupOpts), opts...)
 	var ro routeOptions
 	for _, o := range opts {
-		o.apply(&ro)
+		if o != nil {
+			o.apply(&ro)
+		}
 	}
 	return Binding{desc: d, handler: run, opts: opts, options: ro}
 }
