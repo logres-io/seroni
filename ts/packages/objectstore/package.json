@@ -7,11 +7,16 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./testing": {
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
     }
   },
   "dependencies": {
     "@seroni/core": "workspace:*",
     "@seroni/http": "workspace:*",
+    "@seroni/httpclient": "workspace:*",
     "@seroni/secrets": "workspace:*"
   },
   "devDependencies": {

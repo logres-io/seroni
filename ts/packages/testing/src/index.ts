@@ -317,3 +317,5 @@ export async function createIsolatedDatabase(
     },
   };
 }
+
+export * from "./test-certificates.ts";

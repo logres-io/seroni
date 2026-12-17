@@ -216,6 +216,8 @@ export interface SignS3RequestInput {
   readonly region: string;
   readonly credentials: AwsCredentials;
   readonly now: Instant;
+  /** The AWS service the request is for (default `s3`; `sts` for a role). */
+  readonly service?: string;
 }
 
 export interface SignedS3Request {
@@ -229,7 +231,8 @@ export interface SignedS3Request {
 export function signS3Request(input: SignS3RequestInput): SignedS3Request {
   const method = input.method.toUpperCase();
   const { amzDate, dateStamp } = formatAmzDate(input.now);
-  const scope = `${dateStamp}/${input.region}/s3/aws4_request`;
+  const service = input.service ?? "s3";
+  const scope = `${dateStamp}/${input.region}/${service}/aws4_request`;
 
   const host = input.url.host;
   const headersToSign: Record<string, string> = {
@@ -267,7 +270,12 @@ export function signS3Request(input: SignS3RequestInput): SignedS3Request {
     `${scope}\n` +
     `${sha256Hex(canonicalRequest)}`;
 
-  const signingKey = deriveSigningKey(input.credentials.secretAccessKey, dateStamp, input.region);
+  const signingKey = deriveSigningKey(
+    input.credentials.secretAccessKey,
+    dateStamp,
+    input.region,
+    service,
+  );
   const signature = createHmac("sha256", signingKey).update(stringToSign, "utf8").digest("hex");
 
   const authorization =

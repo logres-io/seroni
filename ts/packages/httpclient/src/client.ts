@@ -26,6 +26,7 @@ import {
   type CircuitState,
 } from "./circuit-breaker.ts";
 import { parseRetryAfterMs } from "./retry-after.ts";
+import { tlsFetch, type TlsOptions } from "./tls.ts";
 
 export type HttpClientErrorKind =
   | "connect"
@@ -95,12 +96,91 @@ export interface HttpTransport {
 }
 
 /**
+ * Lets `max` requests to one origin run at a time. fetch has no connection limit to set, and a
+ * request uses at most one connection, so no more than `max` connections to the origin are in use.
+ */
+class HostGate {
+  readonly #max: number;
+  readonly #hosts = new Map<string, { running: number; readonly waiting: (() => void)[] }>();
+
+  constructor(max: number) {
+    this.#max = max;
+  }
+
+  /** Waits for a place; false when `signal` ended the wait. After true the caller must `leave`. */
+  async enter(origin: string, signal: AbortSignal): Promise<boolean> {
+    let host = this.#hosts.get(origin);
+    if (host === undefined) {
+      host = { running: 0, waiting: [] };
+      this.#hosts.set(origin, host);
+    }
+    if (host.running < this.#max) {
+      host.running++;
+      return true;
+    }
+    const { waiting } = host;
+    return new Promise<boolean>((resolve) => {
+      const onAbort = (): void => {
+        const i = waiting.indexOf(admit);
+        if (i >= 0) waiting.splice(i, 1);
+        resolve(false);
+      };
+      // The place of the request that left goes to this one, so `running` stays as it is.
+      const admit = (): void => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(true);
+      };
+      waiting.push(admit);
+      signal.addEventListener("abort", onAbort, { once: true });
+    });
+  }
+
+  leave(origin: string): void {
+    const host = this.#hosts.get(origin);
+    if (host === undefined) return;
+    const next = host.waiting.shift();
+    if (next !== undefined) next();
+    else if (--host.running === 0) this.#hosts.delete(origin);
+  }
+}
+
+export const DEFAULT_MAX_CONNECTIONS_PER_HOST = 50;
+
+export interface FetchTransportOptions {
+  /** 1 to 1000, default 50: the `http-client.max-connections-per-host` setting. */
+  readonly maxConnectionsPerHost?: number;
+  /** A private certificate authority, a client certificate. A `RangeError` when it cannot be used. */
+  readonly tls?: TlsOptions;
+}
+
+export interface FetchTransport extends HttpTransport {
+  /** This transport with another TLS configuration; the two share the connection limit. */
+  withTls(tls: TlsOptions): FetchTransport;
+}
+
+/**
  * Standard WHATWG `fetch()` transport adapter (works identically on Bun and Node).
  * Never follows redirects (`redirect: "manual"`), enforces per-attempt timeouts via AbortController,
- * and streams responses with a strict byte limit.
+ * and streams responses with a strict byte limit. A request over the connection limit waits for
+ * its turn, and the wait counts towards its timeout.
  */
-export function fetchTransport(): HttpTransport {
+export function fetchTransport(opts: FetchTransportOptions = {}): FetchTransport {
+  const max = opts.maxConnectionsPerHost ?? DEFAULT_MAX_CONNECTIONS_PER_HOST;
+  if (!Number.isInteger(max) || max < 1 || max > 1000) {
+    throw new RangeError("maxConnectionsPerHost must be 1 to 1000");
+  }
+  return gatedTransport(new HostGate(max), opts.tls);
+}
+
+function gatedTransport(gate: HostGate, tls: TlsOptions | undefined): FetchTransport {
+  let secured: typeof fetch | undefined;
+  if (tls !== undefined) {
+    const made = tlsFetch(tls);
+    if (!made.ok) throw new RangeError(`tls: ${made.error}`);
+    secured = made.value;
+  }
   return {
+    withTls: (other) => gatedTransport(gate, other),
     async send(req, meta): Promise<Result<TransportResponse, HttpClientError>> {
       const controller = new AbortController();
       let timedOut = false;
@@ -124,7 +204,11 @@ export function fetchTransport(): HttpTransport {
         req.signal.addEventListener("abort", onCallerAbort, { once: true });
       }
 
+      const origin = new URL(req.url).origin;
+      let entered = false;
       try {
+        entered = await gate.enter(origin, controller.signal);
+        if (!entered) throw new Error("no connection was free");
         const init: RequestInit = {
           method: req.method,
           headers: req.headers,
@@ -135,7 +219,7 @@ export function fetchTransport(): HttpTransport {
           init.body = req.body as unknown as RequestInit["body"];
         }
 
-        const res = await fetch(req.url, init);
+        const res = await (secured ?? fetch)(req.url, init);
         const outHeaders = new Map<string, string[]>();
         res.headers.forEach((v, k) => {
           const lower = k.toLowerCase();
@@ -219,7 +303,7 @@ export function fetchTransport(): HttpTransport {
         }
         const causeCode = (thrown as { cause?: { code?: string }; code?: string })?.cause?.code ??
           (thrown as { code?: string })?.code ?? "";
-        const isConnect = CONNECT_CODES.has(causeCode);
+        const isConnect = CONNECT_CODES.has(causeCode) || HANDSHAKE_CODE_RE.test(causeCode);
         return err({
           kind: isConnect ? "connect" : "io",
           service: meta.service,
@@ -228,6 +312,7 @@ export function fetchTransport(): HttpTransport {
           message: `${meta.service} ${req.method} ${meta.pathTemplate}: ${isConnect ? "connection failed" : "transport error"}`,
         });
       } finally {
+        if (entered) gate.leave(origin);
         clearTimeout(timer);
         req.signal?.removeEventListener("abort", onCallerAbort);
       }
@@ -301,6 +386,8 @@ export interface ServiceClientOptions {
   readonly name: string;
   readonly baseUrl: string;
   readonly transport?: HttpTransport;
+  /** For this client's calls, its token requests included. Not together with `transport`. */
+  readonly tls?: TlsOptions;
   readonly requestTimeoutMs?: number;
   readonly maxResponseBytes?: number;
   readonly retry?: RetryPolicy;
@@ -333,6 +420,9 @@ const CONNECT_CODES: ReadonlySet<string> = new Set([
   "ConnectionRefused",
   "FailedToOpenSocket",
 ]);
+/** A certificate that is not accepted, or no TLS at all: the connection was never made. */
+const HANDSHAKE_CODE_RE =
+  /^(?:CERT_|UNABLE_TO_|SELF_SIGNED_CERT|DEPTH_ZERO_|INVALID_CA$|ERR_TLS_|ERR_SSL_WRONG_VERSION|EPROTO$)/;
 const MAX_SERVICE_NAME_LENGTH = 100;
 const MAX_IDEMPOTENCY_KEY_BYTES = 255;
 const MAX_TOKEN_ANSWER_BYTES = 64 * 1024;
@@ -670,7 +760,10 @@ export class ServiceClient {
     this.name = opts.name;
     this.#baseParsed = validateBaseUrl(opts.baseUrl);
     this.baseUrl = opts.baseUrl.replace(/\/+$/, "");
-    this.#transport = opts.transport ?? fetchTransport();
+    if (opts.tls !== undefined && opts.transport !== undefined) {
+      throw new RangeError("give tls to the transport, not to the client beside it");
+    }
+    this.#transport = opts.transport ?? fetchTransport(opts.tls !== undefined ? { tls: opts.tls } : {});
     this.#requestTimeoutMs = opts.requestTimeoutMs ?? 30_000;
     this.#maxResponseBytes = opts.maxResponseBytes ?? 10 * 1024 * 1024;
     this.#retry = opts.retry ?? DEFAULT_RETRY_POLICY;

@@ -345,6 +345,7 @@
       "dependencies": {
         "@seroni/core": "workspace:*",
         "@seroni/http": "workspace:*",
+        "@seroni/httpclient": "workspace:*",
         "@seroni/secrets": "workspace:*",
       },
       "devDependencies": {
@@ -392,11 +393,11 @@
       "version": "0.1.0",
       "dependencies": {
         "@seroni/core": "workspace:*",
-        "@seroni/db": "workspace:*",
         "@seroni/locks": "workspace:*",
         "@seroni/secrets": "workspace:*",
       },
       "devDependencies": {
+        "@seroni/db": "workspace:*",
         "@seroni/runtime": "workspace:*",
         "@seroni/testing": "workspace:*",
       },

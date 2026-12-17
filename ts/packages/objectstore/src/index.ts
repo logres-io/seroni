@@ -8,6 +8,8 @@ export * from "./capabilities.ts";
 export * from "./memory.ts";
 export * from "./folder.ts";
 export * from "./sigv4.ts";
+export * from "./aws-credentials.ts";
+export type { AwsRetryOptions } from "./aws-retry.ts";
 export * from "./s3.ts";
 export * from "./stores.ts";
 export * from "./routes.ts";

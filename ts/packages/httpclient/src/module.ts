@@ -1,7 +1,9 @@
 import {
   Setting,
   between,
+  err,
   ok,
+  startupError,
   type Boot,
   type Declarations,
   type Module,
@@ -9,7 +11,14 @@ import {
   type StartupError,
 } from "@seroni/core";
 import { DEFAULT_CIRCUIT_BREAKER_POLICY } from "./circuit-breaker.ts";
-import { ServiceClients, type ServiceClient, type ServiceClientOptions } from "./client.ts";
+import {
+  DEFAULT_MAX_CONNECTIONS_PER_HOST,
+  ServiceClients,
+  fetchTransport,
+  type FetchTransport,
+  type ServiceClient,
+  type ServiceClientOptions,
+} from "./client.ts";
 
 export const HTTP_CLIENT_MODULE_ID = "http-client";
 
@@ -20,35 +29,48 @@ export const httpClientSettings = {
     "Most connections to one host (1 to 1000).",
   )
     .checked(between(1, 1000))
-    .default(50),
+    .default(DEFAULT_MAX_CONNECTIONS_PER_HOST),
 } as const;
 
 /**
+ * Bun runs at most this many fetches at a time in the whole process and holds the others back
+ * without a word. It reads BUN_CONFIG_MAX_HTTP_REQUESTS from the process itself, so this does too.
+ */
+function runtimeRequestLimit(): number | undefined {
+  if (process.versions["bun"] === undefined) return undefined;
+  const raw = process.env["BUN_CONFIG_MAX_HTTP_REQUESTS"] ?? "";
+  const n = /^\d+$/.test(raw) ? Number(raw) : 0;
+  return n >= 1 && n <= 65_535 ? n : 256;
+}
+
+/**
  * The registry of named clients: `register` fills the clock, metrics, logger and health of the
- * application where the options leave them out, and every client is closed at shutdown.
+ * application where the options leave them out, and every client is closed at shutdown. The
+ * clients share one transport, so the connection limit holds for a host that several of them call.
  */
 export class BootedServiceClients extends ServiceClients {
-  /**
-   * The configured limit. The fetch transport keeps no pool of its own, so it is reported
-   * (and range-checked) here but applied only by a transport that has one.
-   */
   readonly maxConnectionsPerHost: number;
   readonly #boot: Boot;
+  readonly #transport: FetchTransport;
 
   constructor(boot: Boot, maxConnectionsPerHost: number) {
     super();
     this.#boot = boot;
     this.maxConnectionsPerHost = maxConnectionsPerHost;
+    this.#transport = fetchTransport({ maxConnectionsPerHost });
   }
 
   override register(opts: ServiceClientOptions): ServiceClient {
+    const { tls, ...rest } = opts;
+    const own = tls !== undefined && rest.transport === undefined;
     return super.register({
+      transport: own ? this.#transport.withTls(tls) : this.#transport,
       clock: this.#boot.clock,
       metrics: this.#boot.metrics,
       logger: this.#boot.logger,
       health: this.#boot.health,
       circuitBreaker: DEFAULT_CIRCUIT_BREAKER_POLICY,
-      ...opts,
+      ...(own ? rest : opts),
     });
   }
 }
@@ -64,7 +86,21 @@ export const HttpClientModule: Module<HttpClientDeclared> = {
     const max = d.setting(httpClientSettings.maxConnectionsPerHost);
     return {
       build(boot) {
-        const clients = new BootedServiceClients(boot, boot.read(max));
+        const limit = boot.read(max);
+        const possible = runtimeRequestLimit();
+        if (possible !== undefined && limit > possible) {
+          const key = httpClientSettings.maxConnectionsPerHost.key;
+          return err(
+            startupError([
+              {
+                module: HTTP_CLIENT_MODULE_ID,
+                key,
+                message: `module '${HTTP_CLIENT_MODULE_ID}': key '${key}': Bun runs at most ${possible} requests at a time, so ${limit} cannot take effect; lower it, or start the process with BUN_CONFIG_MAX_HTTP_REQUESTS=${limit} or more`,
+              },
+            ]),
+          );
+        }
+        const clients = new BootedServiceClients(boot, limit);
         boot.onShutdown("http-clients", async () => {
           clients.closeAll();
         });
