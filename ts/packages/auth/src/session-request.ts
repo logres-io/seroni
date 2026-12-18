@@ -35,6 +35,11 @@ export class CookieNames {
     return this.secure ? "__Host-fw_session" : "fw_session";
   }
 
+  /** The remembered login hint (`login-hint.ts`): it outlives the session, and logout clears it. */
+  loginHint(): string {
+    return this.secure ? "__Host-fw_login_hint" : "fw_login_hint";
+  }
+
   /** The binding cookie of one login: first 16 hex characters of SHA-256 of the state. */
   login(state: string): string {
     const h = createHash("sha256").update(state, "utf8").digest("hex").slice(0, 16);

@@ -162,6 +162,7 @@ export function bindSessionApi(deps: SessionApiDeps): readonly BoundOperation[] 
         // cleared only when this request carried the cookie and passed the CSRF check: a forged
         // cross-site POST (which carries no cookie) must not log anyone out
         headers.append("Set-Cookie", sessions.cookies.clear(sessions.cookies.session()));
+        headers.append("Set-Cookie", sessions.cookies.clear(sessions.cookies.loginHint()));
       }
       const end = await deps.endSessionUrl();
       return ok(reply({ loggedOut: true as const, ...(end !== null ? { endSessionUrl: end } : {}) }, headers));
