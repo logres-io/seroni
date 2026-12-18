@@ -157,7 +157,15 @@ describe("locales", () => {
     assert.equal(normalizeTag("EN_latn_za"), "en-Latn-ZA");
     assert.equal(normalizeTag(" zh-hant-TW "), "zh-Hant-TW");
     for (const bad of ["e", "engl", "1a", "en--za", "en-toolongsubtag", "en-z@"]) assert.equal(normalizeTag(bad), "", bad);
-    assert.deepEqual(parseAcceptLanguage("af;q=0.5, en;Q=0.9, *;q=1, zu;q=1e-1, xx;q=inf, ;q=1"), ["en", "af", "zu"]);
+    assert.deepEqual(parseAcceptLanguage("af;q=0.5, en;Q=0.9, *;q=1, zu;q=0.1, xx;q=inf, ;q=1"), ["en", "af", "zu"]);
+  });
+
+  it("read a quality by RFC 9110's grammar only", () => {
+    const kept = (q: string): boolean => parseAcceptLanguage(`af;q=${q}`).length === 1;
+    for (const good of ["1", "1.", "1.000", "0.5", "0.123", "0.001"]) assert.ok(kept(good), good);
+    for (const bad of ["0", "0.", "0.000", "1.001", "0.1234", "1e-1", "+0.5", ".5", "nan", "NaN", "0x1p-1", "inf", "2", "-0.5", ""]) {
+      assert.ok(!kept(bad), bad);
+    }
   });
 });
 

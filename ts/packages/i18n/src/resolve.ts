@@ -61,11 +61,13 @@ export class LocaleResolver<R extends HasHeaders = Request> {
   }
 }
 
-const QUALITY = /^[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/;
+/** RFC 9110 section 12.4.2: `qvalue = ( "0" [ "." 0*3DIGIT ] ) / ( "1" [ "." 0*3("0") ] )`. */
+const QUALITY = /^(?:0(?:\.[0-9]{0,3})?|1(?:\.0{0,3})?)$/;
 
 /**
  * The tags of an `Accept-Language` header in quality order, ties in their order. Entries with `q=0`, a quality
- * that is not a number from 0 to 1, `*` and malformed tags are left out.
+ * outside RFC 9110's grammar (0 to 1 with at most three decimals: no sign, exponent, NaN or hex), `*` and
+ * malformed tags are left out.
  */
 export function parseAcceptLanguage(header: string): string[] {
   const entries: { tag: string; q: number }[] = [];
@@ -78,8 +80,7 @@ export function parseAcceptLanguage(header: string): string[] {
       const eq = p.indexOf("=");
       if (eq < 0 || p.slice(0, eq).trim().toLowerCase() !== "q") continue;
       const v = p.slice(eq + 1).trim();
-      const f = QUALITY.test(v) ? Number(v) : Number.NaN;
-      q = Number.isNaN(f) || f < 0 || f > 1 ? -1 : f;
+      q = QUALITY.test(v) ? Number(v) : -1;
     }
     const n = normalizeTag(tag);
     if (n === "" || q <= 0) continue;
