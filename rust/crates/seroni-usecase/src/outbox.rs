@@ -32,6 +32,19 @@ const TYPE_AUDIT_LOG: &str = "AUDIT_LOG";
 const TYPE_DISPATCH_JOB: &str = "DISPATCH_JOB";
 const TYPE_PUSH: &str = "PUSH";
 
+/// Writes a `PUSH` row and wakes the platform's outbox processor in one statement: the notification
+/// is delivered when the transaction commits and not before. The columns are those of
+/// [`INSERT_SQL`]; the placeholders are numbered and cast because a `SELECT` list does not infer
+/// their types.
+const INSERT_PUSH_SQL: &str = "WITH woken AS (SELECT pg_notify('fc_outbox_push', ''))
+INSERT INTO outbox_messages (
+  id, type, message_group, payload, status, created_at, updated_at,
+  client_id, payload_size, headers
+)
+SELECT $1::text, $2::text, $3::text, $4::text, $5::smallint, $6::timestamptz, $7::timestamptz,
+  $8::text, $9::integer, $10::jsonb
+FROM woken";
+
 /// The longest `outbox_messages.id` (`VARCHAR(26)`).
 pub const MAX_OUTBOX_ITEM_ID: usize = 26;
 
@@ -227,7 +240,8 @@ pub trait Sink: Send + Sync {
         Box::pin(async { Err::<(), SinkError>("this sink does not write dispatch jobs".into()) })
     }
 
-    /// Writes platform `PUSH` outbox rows (for `push.driver=platform`).
+    /// Writes `PUSH` outbox rows, one statement each, that also wake the platform's outbox
+    /// processor when the transaction commits. The Logres push gateway delivers them.
     fn write_pushes<'a>(
         &'a self,
         _tx: &'a mut Tx,
@@ -430,10 +444,14 @@ impl OutboxWriter {
     }
 
     async fn insert(&self, tx: &mut Tx, rows: Vec<Row>) -> Result<(), SinkError> {
+        self.insert_with(&self.insert, tx, rows).await
+    }
+
+    async fn insert_with(&self, sql: &str, tx: &mut Tx, rows: Vec<Row>) -> Result<(), SinkError> {
         let now = PgTimestamptz(self.clock.now());
         for row in rows {
             let size = i32::try_from(row.payload.len())?;
-            sqlx::query(&self.insert)
+            sqlx::query(sql)
                 .bind(&row.id)
                 .bind(row.kind)
                 .bind(row.group.as_deref())
@@ -517,11 +535,7 @@ impl Sink for OutboxWriter {
                     headers: None,
                 });
             }
-            self.insert(tx, rows).await?;
-            sqlx::query("SELECT pg_notify('fc_outbox_push', '')")
-                .execute(tx.conn())
-                .await?;
-            Ok(())
+            self.insert_with(INSERT_PUSH_SQL, tx, rows).await
         })
     }
 

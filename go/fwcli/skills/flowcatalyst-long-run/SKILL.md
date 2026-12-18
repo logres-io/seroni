@@ -94,7 +94,8 @@ func exportPage(ctx context.Context, cx fw.Context, s *longrun.Step[ExportParams
 - **A run is read by its starter or by a holder of `ReadAll`** (`CancelAll` to cancel; Rust
   `LongRunModule::read_all` / `cancel_all`); another client always gets `404`. Never expose `runs.Read` /
   `LongRuns::read` to callers: it applies the client rule only. Server code uses `View`/`List`/`Cancel`.
-- **Progress is a push, not a poll.** Wire pushes (`longrun.WithPushes`, Java `pushes(pushes)`, Rust
+- **Progress is a push.** A push is a `PUSH` row of the outbox that the Logres push gateway delivers to
+  the browser's stream; the service hosts no stream. Wire pushes (`longrun.WithPushes`, Java `pushes(pushes)`, Rust
   `LongRunBuilder::with_pushes`) and allow topics with `OwnTopicPattern`/`AnyTopicPattern` (Rust
   `own_topic_pattern`, `any_topic_pattern`).
 - **A large result is an object.** Write under `longrun.ObjectKey(cx.Client(), s.Run, fileName)` (Java
@@ -116,12 +117,13 @@ func exportPage(ctx context.Context, cx fw.Context, s *longrun.Step[ExportParams
 ## Show a run on a page: the progress component
 
 Do not render the view yourself or poll the read route: the kits' component shows the state, the bar, the count,
-the failure, the result link and the cancel button, re-renders on the run's pushes and stops when the run ends.
+the failure, the result link and the cancel button, and stops when the run ends. The SPA kit's component
+re-renders on the run's pushes, from the gateway; the server-rendered components refresh on their poll.
 
 | Kit | Wiring | On the page |
 |---|---|---|
 | Go, server-rendered | `fwui.NewLongRuns(ui, runs, pushes, fwui.LongRunTitle(fn))`; mount `Routes()` | `lr.Show(ctx, cx, id)` or `lr.Component(view)` |
-| Java, server-rendered (`seroni-ui`) | `LongRunViews.builder(views, runs).pushes(pushes).title(fn).build()`, `routes(routes)` | `runViews.show(cx, id)` or `runViews.component(view)` |
+| Java, server-rendered (`seroni-ui`) | `LongRunViews.builder(views, runs).title(fn).build()`, `routes(routes)` | `runViews.show(cx, id)` or `runViews.component(view)` |
 | SPA kit (Vue) | `useLongRun({ load, cancel, initial })` over the page's push hub | `<FwLongRun :run="run" title="Orders export" />` |
 
 Server-rendered long-run view helpers exist in Go and Java only; Rust services expose the `seroni-longrun` routes

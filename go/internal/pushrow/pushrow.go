@@ -1,6 +1,7 @@
-// Package pushrow checks a push to clients and writes it to fw_push_outbox (push contract sections 1
-// and 2). It is shared by the use-case runner (usecase.Push) and package push (Publish), so the two
-// write the same row with the same checks.
+// Package pushrow checks a push to clients (push contract sections 1 and 2) and, for a push host
+// such as the platform's gateway, writes it to fw_push_outbox. The checks are shared by the use-case
+// runner (usecase.Push) and package push (Publish), so the two refuse the same pushes; a service
+// writes no fw_push_outbox row, its push is a PUSH row of its own outbox (push contract section 18).
 package pushrow
 
 import (
@@ -35,11 +36,10 @@ const (
 	DataTooLarge  = "DATA_TOO_LARGE"
 )
 
-// The reasons only the platform driver's outbox row has (the codes of the platform's ingest).
+// The reasons only the PUSH outbox row has (the codes of the platform's ingest).
 const (
-	IDInvalid         = "PUSH_ID_INVALID"
-	ClientInvalid     = "CLIENT_INVALID"
-	OptionUnsupported = "OPTION_UNSUPPORTED"
+	IDInvalid     = "PUSH_ID_INVALID"
+	ClientInvalid = "CLIENT_INVALID"
 )
 
 // MaxGroupLength is the longest outbox message group.

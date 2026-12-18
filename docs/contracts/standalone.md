@@ -102,7 +102,7 @@ managers run from these deliveries and from nothing else in production.
 
 | Capability | Without a consumer |
 |---|---|
-| `push` | `push.driver=postgres` or `redis`: its own log and relay, no outbox row (the gateway's own engine; whether a service may still choose it is not decided) |
+| `push` | nothing: the `PUSH` rows are written and wait for the platform's poller; a service hosts no stream ([push](push.md) section 18) |
 | `metering` | `metering.driver=log`, `APP_ENV` `local` and `test` only |
 | `longrun`, `workflow` | local delivery, `APP_ENV` `local` and `test` only |
 | `mail` | `log` in `APP_ENV` `local` and `test`; `smtp` and `custom` anywhere (section 4) |

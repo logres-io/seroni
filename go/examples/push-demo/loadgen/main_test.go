@@ -167,3 +167,54 @@ func TestVerifyFindsAMissingPush(t *testing.T) {
 		t.Fatalf("loss %v", l)
 	}
 }
+
+// only serves everything but the paths under refuse: the demo server (tickets and publishing) and
+// the push gateway (subscribe and stream) are two hosts.
+func only(h http.Handler, refuse string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, refuse) {
+			http.NotFound(w, r)
+			return
+		}
+		h.ServeHTTP(w, r)
+	})
+}
+
+func TestStreamsCanBeOpenedOnAnotherHostThanTheDemoServer(t *testing.T) {
+	t.Parallel()
+	f := &fake{streams: map[int]chan string{}}
+	app := httptest.NewServer(only(f.handler(), "/api/push"))
+	defer app.Close()
+	gateway := httptest.NewServer(only(f.handler(), "/api/demo"))
+	defer gateway.Close()
+	split := func(u string) (string, int) {
+		h, p, _ := net.SplitHostPort(strings.TrimPrefix(u, "http://"))
+		n, _ := strconv.Atoi(p)
+		return h, n
+	}
+	appHost, appPort := split(app.URL)
+	gwHost, gwPort := split(gateway.URL)
+	c := &config{
+		mode: "fanout", host: appHost, port: appPort, ports: 1, streamHost: gwHost, streamPort: gwPort, streamPorts: 1,
+		debugPort: 1, streams: 10, topics: 1, rate: 50,
+		duration: time.Second, warmup: 300 * time.Millisecond, settle: time.Second, connectConc: 4,
+		retry: 200 * time.Millisecond, track: true, rampStallMax: 10 * time.Second,
+	}
+	g := newGen(c)
+	if got, want := g.addr(0), gateway.Listener.Addr().String(); got != want {
+		t.Fatalf("stream address %s, want the gateway's %s", got, want)
+	}
+	if got, want := g.base(0), app.URL; got != want {
+		t.Fatalf("demo base %s, want %s", got, want)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	res, err := g.execute(ctx)
+	cancel()
+	g.wg.Wait()
+	if err != nil {
+		t.Fatalf("execute: %v (%v)", err, res.Loss)
+	}
+	if res.Loss["missing"] != 0 || res.Loss["expectedDeliveries"] == 0 || res.Loss["expectedDeliveries"] != res.Loss["received"] {
+		t.Fatalf("loss %v", res.Loss)
+	}
+}

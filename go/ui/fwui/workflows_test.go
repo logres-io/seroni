@@ -100,7 +100,6 @@ func TestWorkflowsLiveComponentRendersStagesStreamsUpdatesAndEnds(t *testing.T) 
 		{Module: usecase.OutboxModuleID, Files: usecase.OutboxMigrations()},
 		{Module: dblock.ModuleID, Files: dblock.Migrations()},
 		{Module: partitions.ModuleID, Files: partitions.Migrations()},
-		{Module: push.ModuleID, Files: push.Migrations()},
 		{Module: workflow.ModuleID, Files: workflow.Migrations()},
 	}, slog.New(slog.DiscardHandler)); err != nil {
 		t.Fatal(err)
@@ -113,9 +112,6 @@ func TestWorkflowsLiveComponentRendersStagesStreamsUpdatesAndEnds(t *testing.T) 
 	env := map[string]string{
 		"APP_ENV":                     "test",
 		"DATABASE_INSTANCES_MAIN_URL": dbURL,
-		"PUSH_DRIVER":                 "postgres",
-		"PUSH_RELAY_INTERVAL":         "50ms",
-		"PUSH_STREAM_SECRET":          base64.RawURLEncoding.EncodeToString(seed),
 		"PUSH_TICKET_KEY":             "test:" + base64.RawURLEncoding.EncodeToString(seed),
 		"WORKFLOW_REPAIR_INTERVAL":    "0s",
 	}
@@ -161,12 +157,11 @@ func TestWorkflowsLiveComponentRendersStagesStreamsUpdatesAndEnds(t *testing.T) 
 		if err != nil {
 			return nil, err
 		}
-		partOpts := append([]partitions.Option{partitions.WithTable(push.LogTable())}, workflow.WithTables(partitions.DropAfter(90*24*time.Hour))...)
-		parts, err := partitions.Build(ctx, b, partsDecl, dbs, partOpts...)
+		parts, err := partitions.Build(ctx, b, partsDecl, dbs, workflow.WithTables(partitions.DropAfter(90*24*time.Hour))...)
 		if err != nil {
 			return nil, err
 		}
-		pushes, err := pushDecl.Build(ctx, b, db, lks, push.LogPartitions(parts))
+		pushes, err := pushDecl.Build(ctx, b, db, lks)
 		if err != nil {
 			return nil, err
 		}
@@ -215,7 +210,7 @@ func TestWorkflowsLiveComponentRendersStagesStreamsUpdatesAndEnds(t *testing.T) 
 				}
 				return k
 			}),
-			fwui.WorkflowLive(fwui.WithDebounce(20*time.Millisecond), fwui.WithFallbackPoll(0)),
+			fwui.WorkflowLive(fwui.WithFallbackPoll(20*time.Millisecond)),
 		)
 		if err != nil {
 			return nil, err

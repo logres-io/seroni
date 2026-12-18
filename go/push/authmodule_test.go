@@ -45,7 +45,7 @@ func startAuthNode(t *testing.T) *authNode {
 	provider.FieldAudience("test")
 	env := map[string]string{
 		"APP_ENV": "test", "HTTP_HOST": "127.0.0.1", "HTTP_PORT": "0",
-		"PUSH_STREAM_SECRET": testSecret, "PUSH_TICKET_KEY": testKeyCurrent, "PUSH_RELAY_INTERVAL": "50ms",
+		"PUSH_DRIVER": driverPostgres, "PUSH_STREAM_SECRET": testSecret, "PUSH_TICKET_KEY": testKeyCurrent, "PUSH_RELAY_INTERVAL": "50ms",
 		"AUTH_ISSUER": provider.Issuer(), "AUTH_CLIENT_ID": "app-client", "AUTH_PUBLIC_BASE_URL": authOrigin,
 		"AUTH_COOKIE_KEYS": "k1:" + base64.RawURLEncoding.EncodeToString([]byte(strings.Repeat("k", 32))),
 	}
@@ -94,7 +94,7 @@ func startAuthNode(t *testing.T) *authNode {
 		if err != nil {
 			return nil, err
 		}
-		p, err := pd.Build(ctx, b, db, lk, Authenticate(AuthModule(am)), LogPartitions(parts))
+		p, err := pd.Build(ctx, b, db, lk, Authenticate(AuthModule(am)), LogPartitions(parts), hostedBuild)
 		if err != nil {
 			return nil, err
 		}

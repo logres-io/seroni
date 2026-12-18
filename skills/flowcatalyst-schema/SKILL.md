@@ -83,7 +83,7 @@ retention, and the partition manager creates partitions ahead and removes old on
 Go: `partitions.WithTable(partitions.Table{Name: "samples", By: partitions.ByColumn("recorded_at"), Interval: partitions.Week, Ahead: 1, Retention: partitions.DropAfter(30 * 24 * time.Hour)})`
 (retention: `DropAfter`, `ArchiveThenDropAfter`, `KeepForever`). Java: `Table.named("readings").by(Key.byId("rdg")).interval(Interval.MONTH).ahead(3).retention(Retention.dropAfter(...))`
 given to `Partitions.builder(boot, dbs).table(...)`. Rust: `ManagedTable::new("samples", Interval::Week, PartitionKey::by_column("recorded_at")).lookahead(1).retention(Duration::from_secs(30 * 86_400))`
-passed to `PartitionManager::new` (built-in tables: `seroni_longrun::table`, `seroni_doclinks::table`, `seroni_push::log_table`).
+passed to `PartitionManager::new` (built-in tables: `seroni_longrun::table`, `seroni_doclinks::table`).
 
 ## Column or JSONB
 

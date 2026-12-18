@@ -30,7 +30,7 @@ import (
 	"seroni.logres.io/go/usecase"
 )
 
-// ModuleID is the push module's id: its migration set and its configuration component.
+// ModuleID is the push module's id and its configuration component.
 const ModuleID = "push"
 
 // platformClient is how a stream token and a ticket name the platform client.
@@ -39,8 +39,10 @@ var platformClient = fw.PlatformClient.String()
 //go:embed migrations/*.sql
 var migrationFiles embed.FS
 
-// Migrations returns the module's migration set: fw_push_outbox, fw_push_log (partitioned by day on
-// logged_at since V0002) and fw_push_log_head.
+// Migrations returns the files of the tables a push host keeps: fw_push_outbox, fw_push_log
+// (partitioned by day on logged_at since V0002) and fw_push_log_head. The module contributes no
+// migration set of its own: a service holds no such table (push contract section 18), and the
+// platform's push gateway creates them with its own migrations, copying these files.
 func Migrations() fs.FS {
 	sub, err := fs.Sub(migrationFiles, "migrations")
 	if err != nil {
@@ -58,7 +60,8 @@ const (
 	DriverRedis    Driver = "redis"
 	// DriverPlatform publishes through the platform's push gateway (push contract section 12 and
 	// amendment 17.17): the module writes PUSH rows to the application's outbox, serves no routes
-	// and runs no relay, hub or retention loop.
+	// and runs no relay, hub or retention loop. It is the only driver of a service (push contract
+	// section 18) and the default of push.driver.
 	DriverPlatform Driver = "platform"
 )
 
@@ -88,19 +91,15 @@ type Declared struct {
 type DeclareOption func(*declareOptions)
 
 type declareOptions struct {
-	externalMigrations bool
-	optionalTicketKey  bool
+	optionalTicketKey bool
+	hostedMigrations  bool // the tests' seam (hostedForTest): contribute the host's migration set
 }
 
-// ExternalMigrations leaves the module's migration set out: the host creates fw_push_outbox,
-// fw_push_log and fw_push_log_head itself, byte for byte as the files of go/push/migrations, in
-// their order (a host with migrations of its own, such as the platform gateway, copies the files
-// into its set). The module then applies nothing and does not check the tables; a missing table
-// fails at the first publish or log read. The host still registers [LogTable] with its partition
-// manager when push.driver is postgres.
-func ExternalMigrations() DeclareOption {
-	return func(o *declareOptions) { o.externalMigrations = true }
-}
+// ExternalMigrations is accepted and changes nothing: the module contributes no migration set (a
+// service holds no push table, push contract section 18), so there is none to leave out. The
+// platform gateway, which keeps fw_push_outbox, fw_push_log and fw_push_log_head, creates them
+// with migrations of its own, byte for byte as the files of [Migrations], in their order.
+func ExternalMigrations() DeclareOption { return func(*declareOptions) {} }
 
 // OptionalTicketKey makes push.ticket.key optional, for a host that mints no tickets (a
 // multi-application gateway, [MultiApplication]). Without a key [Pushes.Ticket] fails and
@@ -118,10 +117,11 @@ func atLeastOne(v int) string {
 // DeclareWith is a deprecated alias for [Declare], which now accepts options directly.
 func DeclareWith(app *fw.App, opts ...DeclareOption) *Declared { return Declare(app, opts...) }
 
-// Declare declares the push module (push contract section 10): the settings push.*, the claim on
-// the configuration component "push" (a misspelt key under it fails start-up) and the migration set
-// (module push, applied to the default database instance). Options such as [ExternalMigrations] and
-// [OptionalTicketKey] may be passed directly.
+// Declare declares the push module (push contract section 10): the settings push.* and the claim
+// on the configuration component "push" (a misspelt key under it fails start-up). It declares no
+// migration set. A service uses three of the settings, push.driver (only platform), push.max-data-bytes
+// and push.ticket.key; the others belong to a host and are ignored, with one warning, when set
+// (push contract section 18). Options such as [OptionalTicketKey] may be passed directly.
 func Declare(app *fw.App, opts ...DeclareOption) *Declared {
 	var do declareOptions
 	for _, f := range opts {
@@ -129,7 +129,7 @@ func Declare(app *fw.App, opts ...DeclareOption) *Declared {
 	}
 	m := app.Module(ModuleID)
 	m.ClaimComponent("push")
-	if !do.externalMigrations {
+	if do.hostedMigrations {
 		m.Migrations(Migrations())
 	}
 	ticketKey := config.SecretValue("push.ticket.key",
@@ -138,37 +138,37 @@ func Declare(app *fw.App, opts ...DeclareOption) *Declared {
 		ticketKey = ticketKey.Required()
 	}
 	return &Declared{
-		driver: config.Declare(m, config.Enum("push.driver", "Where the push log lives: postgres (fw_push_log), redis (a Redis stream), or platform (the platform's push gateway holds it; the application writes PUSH rows to its outbox).",
-			DriverPostgres, DriverRedis, DriverPlatform).WithDefault(DriverPostgres)),
+		driver: config.Declare(m, config.Enum("push.driver", "Where the push log lives. A service has one value, platform, the default: the platform's push gateway holds the log and delivers, and the application writes PUSH rows to its outbox. postgres (fw_push_log) and redis (a Redis stream) are the drivers of a multi-application host such as the push gateway, whose default, when this is not set, is postgres; a service that sets either fails to start.",
+			DriverPostgres, DriverRedis, DriverPlatform).WithDefault(DriverPlatform)),
 		redisInstance: config.Declare(m, config.String("push.redis-instance",
-			"The Redis instance of the redis driver (default: the default instance).")),
+			"A host setting, ignored by a service. The Redis instance of the redis driver (default: the default instance).")),
 		retention: config.Declare(m, config.Duration("push.retention",
-			"How long the log keeps a push for clients that resume (10m to 24h).").
+			"A host setting, ignored by a service. How long the log keeps a push for clients that resume (10m to 24h).").
 			WithDefault(24*time.Hour).Checked(config.Between(10*time.Minute, 24*time.Hour))),
 		maxDataBytes: config.Declare(m, config.Int("push.max-data-bytes",
 			"Largest push data, in bytes of JSON (1 to 65536).").WithDefault(pushrow.DefaultMaxDataBytes).Checked(config.Between(1, pushrow.MaxDataBytes))),
 		maxTopics: config.Declare(m, config.Int("push.max-topics",
-			"Most topics one subscribe may ask for (1 to 1000).").WithDefault(100).Checked(config.Between(1, 1000))),
+			"A host setting, ignored by a service. Most topics one subscribe may ask for (1 to 1000).").WithDefault(100).Checked(config.Between(1, 1000))),
 		relayBatch: config.Declare(m, config.Int("push.relay.batch",
-			"Most outbox rows one relay run moves (1 to 5000).").WithDefault(500).Checked(config.Between(1, 5000))),
+			"A host setting, ignored by a service. Most outbox rows one relay run moves (1 to 5000).").WithDefault(500).Checked(config.Between(1, 5000))),
 		relayInterval: config.Declare(m, config.Duration("push.relay.interval",
-			"Longest wait between relay runs, and the hubs' poll (50ms to 10s).").
+			"A host setting, ignored by a service. Longest wait between relay runs, and the hubs' poll (50ms to 10s).").
 			WithDefault(time.Second).Checked(config.Between(50*time.Millisecond, 10*time.Second))),
 		relayLease: config.Declare(m, config.Duration("push.relay.lease",
-			"The relay lock's lease: how long pushes wait to be logged after the relay's instance died; refreshed every third of it (1s to 60s).").
+			"A host setting, ignored by a service. The relay lock's lease: how long pushes wait to be logged after the relay's instance died; refreshed every third of it (1s to 60s).").
 			WithDefault(5*time.Second).Checked(config.Between(time.Second, time.Minute))),
 		streamBuffer: config.Declare(m, config.Int("push.stream.buffer",
-			"Pushes a stream may fall behind before it is ended (16 to 10000).").WithDefault(256).Checked(config.Between(16, 10_000))),
+			"A host setting, ignored by a service. Pushes a stream may fall behind before it is ended (16 to 10000).").WithDefault(256).Checked(config.Between(16, 10_000))),
 		maxLifetime: config.Declare(m, config.Duration("push.stream.max-lifetime",
-			"Longest life of a stream token (1m to 24h).").WithDefault(time.Hour).Checked(config.Between(time.Minute, 24*time.Hour))),
+			"A host setting, ignored by a service. Longest life of a stream token (1m to 24h).").WithDefault(time.Hour).Checked(config.Between(time.Minute, 24*time.Hour))),
 		recent: config.Declare(m, config.Int("push.recent",
-			"Recent pushes each instance keeps in memory for replays (0 to 1000000).").WithDefault(10_000).Checked(config.Between(0, 1_000_000))),
+			"A host setting, ignored by a service. Recent pushes each instance keeps in memory for replays (0 to 1000000).").WithDefault(10_000).Checked(config.Between(0, 1_000_000))),
 		maxStreams: config.Declare(m, config.Int("push.max-streams",
-			"Most streams open on one instance (at least 1).").WithDefault(50_000).Checked(atLeastOne)),
+			"A host setting, ignored by a service. Most streams open on one instance (at least 1).").WithDefault(50_000).Checked(atLeastOne)),
 		maxPerPrincipal: config.Declare(m, config.Int("push.max-streams-per-principal",
-			"Most streams of one principal on one instance (at least 1).").WithDefault(20).Checked(atLeastOne)),
+			"A host setting, ignored by a service. Most streams of one principal on one instance (at least 1).").WithDefault(20).Checked(atLeastOne)),
 		streamSecret: config.Declare(m, config.SecretValue("push.stream.secret",
-			"The key that signs stream tokens (HMAC-SHA256), at least 32 characters, the same on every instance. Required unless push.driver is platform (checked by Build).")),
+			"A host setting, ignored by a service. The key that signs stream tokens (HMAC-SHA256), at least 32 characters, the same on every instance. Required unless push.driver is platform (checked by Build).")),
 		ticketKey: config.Declare(m, ticketKey),
 	}
 }
@@ -209,6 +209,9 @@ type options struct {
 	redisLog func(ctx context.Context, b *fw.Boot, instance string) (Log, error)
 	multi    *multiApp
 	parts    *partitions.Partitions
+	// hostSingle lets the package's own tests build a single-application host; no exported
+	// option sets it, because a service does not host (push contract section 18).
+	hostSingle bool
 }
 
 // Authenticate sets how a subscribe request is authenticated: [AuthModule] for the auth module.
@@ -283,7 +286,37 @@ type Pushes struct {
 	drainOnce   sync.Once
 }
 
-// Build builds the module: db is the default database instance (the outbox, and the A1 log), lk
+// hostSettingKeys are the settings only a host reads: a service that sets one has it ignored, with
+// one warning (push contract section 18). A test keeps the list equal to the declared settings
+// other than push.driver, push.max-data-bytes and push.ticket.key.
+var hostSettingKeys = []string{
+	"push.redis-instance", "push.retention", "push.max-topics", "push.relay.batch", "push.relay.interval",
+	"push.relay.lease", "push.stream.buffer", "push.stream.max-lifetime", "push.recent", "push.max-streams",
+	"push.max-streams-per-principal", "push.stream.secret",
+}
+
+// problemServiceDriver is the start-up problem of a service whose push.driver is postgres or redis.
+const problemServiceDriver = "a service does not host push streams (ruling 2026-12-18): remove push.driver or set it to platform; the Logres push gateway delivers"
+
+// settingsSet returns which of keys a file or the environment gave a value, in the order of keys.
+func settingsSet(b *fw.Boot, keys []string) []string {
+	var set []string
+	for _, st := range b.SettingStatuses() {
+		if st.State == config.StateSet && slices.Contains(keys, st.Key) {
+			set = append(set, st.Key)
+		}
+	}
+	slices.SortFunc(set, func(x, y string) int { return slices.Index(keys, x) - slices.Index(keys, y) })
+	return set
+}
+
+// Build builds the module. Only a multi-application host ([MultiApplication], the platform's push
+// gateway) hosts streams. Any other application is a service (push contract section 18): its
+// push.driver is platform, which is its default; postgres or redis is a start-up problem on
+// push.driver. A service holds no log, hub, relay, route or migration; every host setting it sets
+// is ignored, with one warning naming the keys. What follows is the host's build.
+//
+// db is the default database instance (the outbox, and the A1 log), lk
 // the lock instances (the relay is gated by svc:push-relay on the default one). It registers the
 // loops push-relay (gated, with the lease push.relay.lease; a relay that stops cleanly releases the
 // lock) and push-retention (every minute it moves the log's retention edge to the clock less
@@ -298,11 +331,19 @@ func (d *Declared) Build(ctx context.Context, b *fw.Boot, db *database.DB, lk *l
 		f(&o)
 	}
 	driver := d.driver.Get(b)
-	platform := driver == DriverPlatform
 	var problems []fw.Problem
 	bad := func(key, msg string) {
 		problems = append(problems, fw.Problem{Module: ModuleID, Key: key, Message: msg})
 	}
+	host := o.multi != nil || o.hostSingle
+	if o.multi != nil && !slices.Contains(settingsSet(b, []string{"push.driver"}), "push.driver") {
+		driver = DriverPostgres // the default of a host; the default of a service is platform
+	}
+	if !host && driver != DriverPlatform {
+		bad("push.driver", problemServiceDriver)
+		driver = DriverPlatform // the one problem; the checks of the host's drivers add none
+	}
+	platform := driver == DriverPlatform
 	for _, msg := range d.problems {
 		bad("", msg)
 	}
@@ -354,6 +395,9 @@ func (d *Declared) Build(ctx context.Context, b *fw.Boot, db *database.DB, lk *l
 		}
 	}
 	if platform {
+		if ignored := settingsSet(b, hostSettingKeys); !host && len(ignored) > 0 {
+			b.Logger(ModuleID).WarnContext(ctx, "push: a service does not host push streams (ruling 2026-12-18); these host settings are ignored: "+strings.Join(ignored, ", "))
+		}
 		if o.auth != nil {
 			b.Logger(ModuleID).WarnContext(ctx, "push: push.driver=platform serves no routes; Authenticate(...) is not used")
 		}
@@ -481,14 +525,10 @@ var ErrPlatformDriver = errors.New("push: push.driver is platform, the platform'
 func (p *Pushes) Rules() []Rule { return append([]Rule(nil), p.granter.rules...) }
 
 // RunnerOption passes push.max-data-bytes to the use-case runner, so usecase.Push refuses what
-// Publish refuses, and with push.driver=platform makes the runner write pushes as PUSH rows of the
-// outbox: usecase.NewRunner(b, outbox, db, pushes.RunnerOption()).
+// Publish refuses: usecase.NewRunner(b, outbox, db, pushes.RunnerOption()). The runner writes every
+// push as a PUSH row of the application's outbox, whatever the options it is given.
 func (p *Pushes) RunnerOption() usecase.RunnerOption {
-	size := usecase.WithPushMaxDataBytes(p.cfg.maxData)
-	if p.platform == nil {
-		return size
-	}
-	return func(r *usecase.Runner) { size(r); usecase.WithPlatformPushes()(r) }
+	return usecase.WithPushMaxDataBytes(p.cfg.maxData)
 }
 
 // Publish writes a push in a transaction the caller owns (push contract section 2), for cx's

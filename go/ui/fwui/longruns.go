@@ -35,8 +35,9 @@ const DefaultLongRunPrefix = "/ui"
 //	panel, err := lr.Show(ctx, cx, id) // in a page handler: the run under the read rule
 //
 // Both routes require a Context and read the run as the caller (longrun's read rule, 404 for a run
-// the caller may not read); the cancel route applies the cancel rule. The stream watches the topic
-// the view names, so nothing polls while pushes are written.
+// the caller may not read); the cancel route applies the cancel rule. The stream renders the run
+// again at [Live]'s poll interval ([WithFallbackPoll]): a service does not host push streams (push
+// contract section 18), so the poll is what shows a run's progress.
 type LongRuns struct {
 	mod    *Module
 	runs   *longrun.Runs
@@ -69,8 +70,8 @@ func LongRunLive(opts ...LiveOption) LongRunOption {
 var longRunPrefix = regexp.MustCompile(`^(/[A-Za-z0-9_-]+)*$`)
 
 // NewLongRuns builds the component over the long-run module. pushes is the push module that the
-// long-run module was built with (longrun.WithPushes); nil, or a view without a topic, makes the
-// stream fall back to [Live]'s slow interval.
+// long-run module was built with (longrun.WithPushes), handed to [Live]; the stream is refreshed
+// by [Live]'s poll whether it is nil or not.
 func NewLongRuns(mod *Module, runs *longrun.Runs, pushes *push.Pushes, opts ...LongRunOption) (*LongRuns, error) {
 	if mod == nil || runs == nil {
 		return nil, errors.New("fwui: NewLongRuns needs the UI module and the long-run module")

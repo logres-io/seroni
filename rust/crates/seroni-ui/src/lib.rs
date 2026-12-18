@@ -1,5 +1,5 @@
 //! Server-rendered UI kit, Datastar 1.0 SSE adapter, GFM Markdown sanitization, CSP,
-//! flash cookies, embedded assets, HTML5 fragment normalizer, and `PushLive` bridge
+//! flash cookies, embedded assets, HTML5 fragment normalizer, and the live-refresh bridge
 //! (`docs/contracts/server-rendered-ui.md`).
 
 pub mod assets;
@@ -7,7 +7,6 @@ pub mod ds;
 pub mod html;
 pub mod htmlnorm;
 pub mod kit;
-#[cfg(feature = "push")]
 pub mod live;
 pub mod md;
 pub mod theme;
@@ -26,8 +25,7 @@ pub use html::{
     validate_path, validate_signal,
 };
 pub use htmlnorm::{diff, normalize};
-#[cfg(feature = "push")]
-pub use live::{DEFAULT_LIVE_DEBOUNCE, DEFAULT_LIVE_FALLBACK_POLL, LiveOptions, live_stream};
+pub use live::{DEFAULT_LIVE_FALLBACK_POLL, LiveOptions, live_stream};
 pub use md::render_markdown;
 pub use theme::{
     CLIENT_THEME_FILE_NAME, ClientTheme, MAX_BRAND_LOGO_HEIGHT, MAX_BRAND_LOGO_SVG,

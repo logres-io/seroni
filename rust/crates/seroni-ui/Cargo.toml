@@ -1,16 +1,12 @@
 [package]
 name = "seroni-ui"
-description = "Server-rendered HTML UI kit, Datastar 1.0 SSE adapter, GFM Markdown sanitization, CSP, flash cookies, embedded assets, and PushLive bridge."
+description = "Server-rendered HTML UI kit, Datastar 1.0 SSE adapter, GFM Markdown sanitization, CSP, flash cookies, embedded assets, and the live-refresh bridge."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
-
-[features]
-default = []
-push = ["dep:seroni-push"]
 
 [dependencies]
 axum = { workspace = true }
@@ -21,7 +17,6 @@ flate2 = { workspace = true }
 seroni-core = { workspace = true }
 seroni-http = { workspace = true }
 seroni-i18n = { workspace = true }
-seroni-push = { workspace = true, optional = true }
 hex = { workspace = true }
 html5ever = { workspace = true }
 http = { workspace = true }
@@ -36,6 +31,9 @@ thiserror = { workspace = true }
 tokio = { workspace = true, features = ["sync", "time"] }
 tokio-stream = { workspace = true, features = ["sync"] }
 url = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt", "macros", "time"] }
 
 [lints]
 workspace = true

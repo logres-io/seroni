@@ -11,12 +11,10 @@ import io.logres.seroni.http.RouteOptions;
 import io.logres.seroni.http.Routes;
 import io.logres.seroni.longrun.LongRuns;
 import io.logres.seroni.longrun.RunView;
-import io.logres.seroni.push.Pushes;
 import io.logres.seroni.ui.kit.Kit;
 import io.logres.seroni.ui.kit.Markup;
 import io.logres.seroni.ui.kit.Props;
 import java.sql.SQLException;
-import java.util.List;
 import java.util.Objects;
 import java.util.function.Function;
 import org.jspecify.annotations.Nullable;
@@ -27,9 +25,9 @@ import org.jspecify.annotations.Nullable;
  * and serves the two routes the component calls, both requiring a {@link Context}:
  *
  * <ul>
- *   <li>{@code GET {prefix}/long-runs/{id}/live}: a Datastar stream ({@link PushLive}) watching the
- *       topic the view names; it renders the component on connect and after each burst of pushes,
- *       and ends after it rendered a final state. A run that is final when the stream is asked for
+ *   <li>{@code GET {prefix}/long-runs/{id}/live}: a Datastar stream ({@link PushLive}); it renders
+ *       the component on connect and on each fallback poll (a service does not host push streams,
+ *       push contract section 18), and ends after it rendered a final state. A run that is final when the stream is asked for
  *       is answered {@code 204}, which ends the browser's retries.
  *   <li>{@code POST {prefix}/long-runs/{id}/cancel}: {@link LongRuns#cancel}, then the component
  *       patched with the view it answers; a refusal is a flash message.
@@ -38,11 +36,10 @@ import org.jspecify.annotations.Nullable;
  * <p>Both read the run through {@link LongRuns#view} and {@link LongRuns#cancel}, so the read rule
  * ({@code 404}) and the cancel rule ({@code 403}) are the module's own. {@code framework-longrun} is
  * an optional dependency of {@code seroni-ui}: an application that uses this class declares it
- * (and {@code framework-push} for pushes) itself.
+ * itself.
  *
  * <pre>{@code
  * LongRunViews runViews = LongRunViews.builder(views, app.get(LongRuns.class))
- *     .pushes(app.get(Pushes.class))
  *     .title(kind -> kind.equals("orders-export") ? "Orders export" : "Background work")
  *     .build();
  * runViews.routes(routes);
@@ -60,7 +57,6 @@ public final class LongRunViews {
 
   private final Views views;
   private final LongRuns runs;
-  private final @Nullable Pushes pushes;
   private final String prefix;
   private final @Nullable Function<String, String> title;
   private final PushLive.Options live;
@@ -68,7 +64,6 @@ public final class LongRunViews {
   private LongRunViews(Builder b) {
     this.views = b.views;
     this.runs = b.runs;
-    this.pushes = b.pushes;
     this.prefix = b.prefix;
     this.title = b.title;
     this.live = b.live;
@@ -89,7 +84,6 @@ public final class LongRunViews {
   public static final class Builder {
     private final Views views;
     private final LongRuns runs;
-    private @Nullable Pushes pushes;
     private String prefix = DEFAULT_PREFIX;
     private @Nullable Function<String, String> title;
     private PushLive.Options live = PushLive.Options.defaults();
@@ -97,17 +91,6 @@ public final class LongRunViews {
     private Builder(Views views, LongRuns runs) {
       this.views = Objects.requireNonNull(views);
       this.runs = Objects.requireNonNull(runs);
-    }
-
-    /**
-     * The push module the stream watches; without it the stream renders on the fallback interval.
-     *
-     * @param value the push module, or null
-     * @return this builder
-     */
-    public Builder pushes(@Nullable Pushes value) {
-      this.pushes = value;
-      return this;
     }
 
     /**
@@ -140,7 +123,7 @@ public final class LongRunViews {
     }
 
     /**
-     * The stream's options (debounce, fallback poll); the default is {@link
+     * The stream's options (the fallback poll); the default is {@link
      * PushLive.Options#defaults()}. {@code withoutInitialRender} is ignored: the stream always
      * renders on connect.
      *
@@ -272,15 +255,9 @@ public final class LongRunViews {
     if (first.state().terminal()) {
       return Response.noContent();
     }
-    String topic = first.topic();
-    Pushes watched = topic == null || topic.isEmpty() ? null : pushes;
-    List<String> topics = watched == null ? List.of() : List.of(Objects.requireNonNull(topic));
     return PushLive.streamUntil(
         request,
         views,
-        watched,
-        cx,
-        topics,
         patches ->
             switch (runs.view(cx, id)) {
               case Outcome.Ok<RunView> ok -> {

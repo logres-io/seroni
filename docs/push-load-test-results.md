@@ -1,5 +1,11 @@
 # Push to clients: load test results (local, 2026-11-08)
 
+> **2026-12-18.** A service no longer hosts push streams ([push contract](contracts/push.md) section 18):
+> these results measure the host, which is now only the platform's gateway. The demo
+> (`go/examples/push-demo`) is a multi-application host of one application, and the load generator takes
+> `-stream-host`, `-stream-port` and `-stream-ports` to open its streams on another address (the gateway)
+> while tickets, publishing and health stay on the demo.
+
 First run of the load test of [push contract](contracts/push.md) section 11, on the Go module
 (`go/push`, the `postgres` log driver). **This is a single-machine local run: the load generator,
 the server and PostgreSQL share one Mac and its CPU. It is not the contract's target (one 8 GB

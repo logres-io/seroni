@@ -19,7 +19,7 @@ use crate::error::{ErrorCode, ErrorKind, UseCaseError};
 use crate::event::{DomainEvent, ErasedEvent};
 use crate::outbox::{AuditData, AuditEntry, OutboxWriter, Sink, SinkError};
 use crate::plan::{Applied, Plan, Step, StepAction, StepEvent};
-use crate::push::{DEFAULT_MAX_DATA_BYTES, insert_hosted_push};
+use crate::push::DEFAULT_MAX_DATA_BYTES;
 
 /// A use-case name, `[a-z][a-z0-9-]*`, for logs, metrics and the audit row; checked during
 /// constant evaluation.
@@ -372,7 +372,6 @@ struct Inner {
     runs: Counter,
     durations: Timer,
     push_max_data_bytes: usize,
-    platform_pushes: bool,
     savepoint_seq: AtomicU64,
 }
 
@@ -450,7 +449,6 @@ impl UseCases {
             runs,
             durations,
             push_max_data_bytes: DEFAULT_MAX_DATA_BYTES,
-            platform_pushes: false,
             savepoint_seq: AtomicU64::new(1),
         })))
     }
@@ -465,23 +463,6 @@ impl UseCases {
             runs: self.0.runs.clone(),
             durations: self.0.durations.clone(),
             push_max_data_bytes: max_bytes,
-            platform_pushes: self.0.platform_pushes,
-            savepoint_seq: AtomicU64::new(1),
-        }))
-    }
-
-    /// Configures `push.driver=platform` mode (writes `PUSH` rows to `outbox_messages` via the sink
-    /// instead of `fw_push_outbox`).
-    #[must_use]
-    pub fn with_platform_pushes(&self, enabled: bool) -> Self {
-        Self(Arc::new(Inner {
-            db: self.0.db.clone(),
-            sink: Arc::clone(&self.0.sink),
-            clock: Arc::clone(&self.0.clock),
-            runs: self.0.runs.clone(),
-            durations: self.0.durations.clone(),
-            push_max_data_bytes: self.0.push_max_data_bytes,
-            platform_pushes: enabled,
             savepoint_seq: AtomicU64::new(1),
         }))
     }
@@ -988,7 +969,7 @@ impl UseCases {
 
         // Push validation before opening a transaction.
         for push in &plan.pushes {
-            if let Err(e) = push.validate(self.0.push_max_data_bytes, self.0.platform_pushes) {
+            if let Err(e) = push.validate(self.0.push_max_data_bytes) {
                 tracing::error!(use_case = name, reason = e.reason, message = %e.message, "BUG: invalid push planned");
                 return fail(UseCaseError::internal(ErrorCode::of("INVALID_PUSH")));
             }
@@ -1118,25 +1099,9 @@ impl UseCases {
                 .map_err(|e| ("OUTBOX", sink_failure(e)))?;
         }
         if !plan.pushes.is_empty() {
-            if self.0.platform_pushes {
-                sink.write_pushes(tx, ctx, &plan.pushes)
-                    .await
-                    .map_err(|e| ("PUSH", sink_failure(e)))?;
-            } else {
-                let now = self.0.clock.now();
-                for push in &plan.pushes {
-                    insert_hosted_push(
-                        tx,
-                        push.topic(),
-                        push.event_type(),
-                        ctx.client(),
-                        push.data_json(),
-                        now,
-                    )
-                    .await
-                    .map_err(|e| ("PUSH", UseCaseError::failure(e)))?;
-                }
-            }
+            sink.write_pushes(tx, ctx, &plan.pushes)
+                .await
+                .map_err(|e| ("PUSH", sink_failure(e)))?;
         }
         sink.write_audit(tx, audit)
             .await

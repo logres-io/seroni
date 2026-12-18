@@ -47,8 +47,6 @@ type Runner struct {
 	runs      *metrics.Counter
 	durations *metrics.Timer
 	pushMax   int // push.max-data-bytes
-	// platformPush writes a push as a PUSH row of the outbox (push.driver=platform)
-	platformPush bool
 }
 
 // RunnerOption configures [NewRunner].
@@ -353,7 +351,7 @@ func attrsAny(attrs []slog.Attr) []any {
 	return out
 }
 
-// write applies the plan's steps in order (a push as a row of fw_push_outbox, step code PUSH; an
+// write applies the plan's steps in order (a push as a PUSH row of outbox_messages, step code PUSH; an
 // outbox item as a row of outbox_messages, step code OUTBOX; an after-commit step is skipped), then the events, the dispatch jobs and the audit row on
 // tx, setting *step before each. false means an aggregate was stale (a conflict). The caller owns the
 // transaction: begin, commit or release, and rollback.

@@ -3,7 +3,6 @@ package httpfw_test
 import (
 	"bytes"
 	"context"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -101,7 +100,9 @@ func TestRoutesDeclarationCommandListsOperations(t *testing.T) {
 	}
 }
 
-func TestMaxConnectionsRefusesValueBelowPushMaxStreams(t *testing.T) {
+// A service ignores push.max-streams (it hosts no stream), so the HTTP server does not read it: a
+// connection limit below it starts.
+func TestMaxConnectionsIsNotCheckedAgainstPushMaxStreams(t *testing.T) {
 	t.Parallel()
 	app := fw.New("demo", fw.WithEnvironment(map[string]string{
 		"APP_ENV":              "test",
@@ -112,14 +113,11 @@ func TestMaxConnectionsRefusesValueBelowPushMaxStreams(t *testing.T) {
 	web := httpfw.Declare(app)
 	_ = config.Declare(app.Module("push-stub"), config.Int("push.max-streams", "max push streams").WithDefault(100))
 
-	_, err := app.Start(t.Context(), func(_ context.Context, b *fw.Boot) (fw.Serve, error) {
+	run, err := app.Start(t.Context(), func(_ context.Context, b *fw.Boot) (fw.Serve, error) {
 		return httpfw.NewServer(b, web, nil)
 	})
-	se, ok := errors.AsType[*fw.StartupError](err)
-	if !ok {
-		t.Fatalf("expected *fw.StartupError, got %T %v", err, err)
+	if err != nil {
+		t.Fatalf("a connection limit below push.max-streams was refused: %v", err)
 	}
-	if len(se.Problems) != 1 || se.Problems[0].Key != "http.max-connections" {
-		t.Fatalf("problems = %+v", se.Problems)
-	}
+	t.Cleanup(func() { _ = run.Shutdown() })
 }

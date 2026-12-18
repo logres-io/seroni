@@ -21,7 +21,6 @@ use seroni_db::Db;
 use seroni_locks::{LeaseLength, LockGate, Locks};
 use seroni_objectstore::ObjectStores;
 use seroni_partitions::{Interval, ManagedTable, PartitionKey, PartitionManager};
-use seroni_push::PushHub;
 use seroni_usecase::{DispatchJob, OutboxWriter};
 
 use crate::kind::{
@@ -363,17 +362,11 @@ impl<'a> LongRunBuilder<'a> {
         self
     }
 
-    /// Enables `long-run.changed` push notifications using `pushes` (contract §10).
+    /// Enables `long-run.changed` push notifications, published through the service's push module
+    /// (contract §10; push contract section 18).
     #[must_use]
     pub fn with_pushes(mut self, pushes: LongRunPushes) -> Self {
         self.pushes = Some(pushes);
-        self
-    }
-
-    /// Convenience for [`Self::with_pushes`] using an in-process [`PushHub`].
-    #[must_use]
-    pub fn with_push_hub(mut self, application: impl Into<String>, hub: Arc<PushHub>) -> Self {
-        self.pushes = Some(LongRunPushes::hub(application, hub));
         self
     }
 

@@ -16,7 +16,12 @@
 //	broadcast  -streams streams on one topic, -bcast-count pushes -bcast-gap apart; time to the last receiver
 //	restart    fanout, and at -restart-at run -restart-cmd (it must kill -9 and start the server again);
 //	           time until every stream is back, pushes lost, resets seen
+//// The streams are opened on the demo server by default. With -stream-host (and -stream-port,
+// -stream-ports) they are opened on another host that serves /api/push/subscriptions and
+// /api/push/stream, such as the platform's push gateway; the tickets and the pushes still come from
+// the demo server (-host, -port), which must then share the gateway's database and ticket key.
 //
+
 // See docs/push-load-test-results.md for the method and loadtest.sh for the processes.
 package main
 
@@ -45,9 +50,13 @@ import (
 )
 
 type config struct {
-	mode         string
-	host         string
-	port, ports  int
+	mode        string
+	host        string
+	port, ports int
+	// the stream side, when it is not the application's: the platform's push gateway
+	streamHost   string
+	streamPort   int
+	streamPorts  int
 	debugPort    int
 	streams      int
 	topics       int
@@ -80,6 +89,9 @@ func main() {
 	flag.StringVar(&c.host, "host", "127.0.0.1", "server address")
 	flag.IntVar(&c.port, "port", 18100, "first server port")
 	flag.IntVar(&c.ports, "ports", 8, "number of consecutive server ports connections are spread over")
+	flag.StringVar(&c.streamHost, "stream-host", "", "where /api/push/subscriptions and /api/push/stream are served, when it is not -host (the platform's push gateway)")
+	flag.IntVar(&c.streamPort, "stream-port", 0, "first stream port (default -port)")
+	flag.IntVar(&c.streamPorts, "stream-ports", 0, "number of consecutive stream ports (default -ports)")
 	flag.IntVar(&c.debugPort, "debug-port", 18199, "the server's debug port (stats, pprof)")
 	flag.IntVar(&c.streams, "streams", 1000, "streams to open")
 	flag.IntVar(&c.topics, "topics", 0, "topics (default: one per stream; 1 for broadcast)")
@@ -200,11 +212,35 @@ func newGen(c *config) *gen {
 	return g
 }
 
-func (g *gen) addr(i int) string {
-	return net.JoinHostPort(g.c.host, strconv.Itoa(g.c.port+i%g.c.ports))
+// streamTarget is where the streams are opened: the push gateway given with -stream-host (and
+// -stream-port, -stream-ports), else the demo server itself.
+func (c config) streamTarget() (host string, port, ports int) {
+	host, port, ports = c.streamHost, c.streamPort, c.streamPorts
+	if host == "" {
+		host = c.host
+	}
+	if port <= 0 {
+		port = c.port
+	}
+	if ports <= 0 {
+		ports = c.ports
+	}
+	return host, port, ports
 }
 
-func (g *gen) base(i int) string { return "http://" + g.addr(i) }
+// addr is the address stream i is subscribed and read on.
+func (g *gen) addr(i int) string {
+	host, port, ports := g.c.streamTarget()
+	return net.JoinHostPort(host, strconv.Itoa(port+i%ports))
+}
+
+// base is the URL of the demo server's port i (tickets, publishing, health, metrics).
+func (g *gen) base(i int) string {
+	return "http://" + net.JoinHostPort(g.c.host, strconv.Itoa(g.c.port+i%g.c.ports))
+}
+
+// streamBase is the URL of the host that serves stream i.
+func (g *gen) streamBase(i int) string { return "http://" + g.addr(i) }
 
 func topicName(k int) string { return "pushdemo:t:" + strconv.Itoa(k) }
 
@@ -522,7 +558,8 @@ func (g *gen) dial(ctx context.Context, s *stream) (net.Conn, error) {
 	}
 	var lastErr error
 	for try := range 6 {
-		lp := 25000 + (int(s.id)/g.c.ports+try*997)%24000
+		_, _, streamPorts := g.c.streamTarget()
+		lp := 25000 + (int(s.id)/streamPorts+try*997)%24000
 		d := net.Dialer{
 			Timeout:   20 * time.Second,
 			LocalAddr: &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: lp},
@@ -732,7 +769,7 @@ func (g *gen) subscribe(ctx context.Context, s *stream) error {
 		return err
 	}
 	body, _ := json.Marshal(map[string]any{"topics": []string{topicName(g.topicOf(s))}, "tickets": []string{t}})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, g.base(int(s.id))+"/api/push/subscriptions", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, g.streamBase(int(s.id))+"/api/push/subscriptions", bytes.NewReader(body))
 	if err != nil {
 		return err
 	}

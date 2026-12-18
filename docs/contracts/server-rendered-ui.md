@@ -375,7 +375,10 @@ Rules it adds:
    `204` to a stream asked for a run that has ended.
 3. Refused, as section 3 rule 5 refuses a variant: an unknown state, a negative count, a live or cancel path that
    is not a local path.
-4. **The stream's first render waits for its push watch to be open** (amended 2026-12-04): the live bridge
+4. **Superseded 2026-12-18** ([push](push.md) section 18): a service has no in-process push stream, so
+   the live bridge has no watch. It renders on connect and then on its poll (by default every 15
+   seconds). The rule as it stood, for the record: **the stream's first render waits for its push watch
+   to be open** (amended 2026-12-04): the live bridge
    (Go `fwui.Live`, Java `PushLive.stream`) starts the watch, waits until the watch says it is open (push
    contract amendment 19, for at most two seconds) and only then renders, so a change made after that render's
    read always reaches the page. This holds for every caller of the bridge, not only this component.

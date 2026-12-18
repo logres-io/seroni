@@ -783,7 +783,10 @@ Decided in the build (2026-12-04), not ruled by the owner:
    result. A `QUEUED` run, and a run whose total is unknown, has an indeterminate bar, never a bar at 0.
 5. **Numbers are plain digits** ("300 of 1000"), so both kits render the same text in every language.
 6. **The live route answers `204` for a final run**, which is what stops Datastar's `retry: 'always'`.
-7. **The bridge starts its push watch before its first render** (`fwui.Live` and `PushLive.stream`
+7. **Superseded 2026-12-18** ([push](push.md) section 18): the server-rendered component's stream has no
+   push watch; it renders on connect and on its poll. Progress is still written as a push (a `PUSH`
+   row), which the SPA kit's component receives from the gateway. The decision as it stood: **the bridge
+   starts its push watch before its first render** (`fwui.Live` and `PushLive.stream`
    both, for every caller): a push written between the first render's read and the watch would
    otherwise not be shown until the next push, and for a run's last push the stream would stay open
    until the browser's next retry. The watch is opened on another goroutine or thread, and the

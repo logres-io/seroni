@@ -166,7 +166,7 @@ public final class UseCases {
   /**
    * Sets the largest push data the runner writes ({@code push.max-data-bytes}, push contract
    * section 10; the default is {@link Push#DEFAULT_MAX_DATA_BYTES}). The push module sets it when
-   * it starts; a plan with a push over it fails as {@code INTERNAL} / {@code INVALID_PUSH}.
+   * it is built with {@code Pushes.Builder#useCases}; a plan with a push over it fails as {@code INTERNAL} / {@code INVALID_PUSH}.
    *
    * @param bytes 1 to {@link Push#MAX_DATA_BYTES}
    * @throws IllegalArgumentException when out of range
@@ -637,9 +637,11 @@ public final class UseCases {
       }
       if (nextPush < pushes.size() && pushes.get(nextPush).after() == i + 1) {
         step[0] = "PUSH";
+        List<Push> due = new ArrayList<>();
         while (nextPush < pushes.size() && pushes.get(nextPush).after() == i + 1) {
-          PushOutbox.insert(tx.connection(), pushes.get(nextPush++).push(), context.client(), clock.instant());
+          due.add(pushes.get(nextPush++).push());
         }
+        sink.writePushes(tx, context, due);
         step[0] = "PERSIST";
       }
       while (nextModule < modules.size() && modules.get(nextModule).after() == i + 1) {

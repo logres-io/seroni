@@ -1,14 +1,13 @@
 package io.logres.seroni.push;
 
-import io.logres.seroni.context.Context;
 import java.util.List;
-import org.jspecify.annotations.Nullable;
 
 /**
  * Says who may subscribe to the topics of a pattern without a ticket (push contract, 6.3). It is
- * data, not a callback, so a gateway can apply it too. {@code {principal}} must equal the context's
- * principal id, {@code {client}} the context's client, any other {@code {name}} matches one
- * segment, and every required permission must be held. A rule with neither {@code {principal}} nor
+ * data, not a callback: the service declares it and the sync sends it to the Logres push gateway,
+ * which applies it. {@code {principal}} must equal the subscriber's principal id, {@code {client}}
+ * the subscriber's client, any other {@code {name}} matches one segment, and every required
+ * permission must be held. A rule with neither {@code {principal}} nor
  * a required permission is refused ({@link #of}): a topic open to anyone is declared on purpose,
  * with {@link #open}.
  */
@@ -46,7 +45,7 @@ public final class Rule {
       throw new IllegalArgumentException(
           "push rule "
               + pattern
-              + ": a push rule needs a {principal} placeholder or a required permission; declare a deliberately open topic with PushModule.Builder.publicTopic");
+              + ": a push rule needs a {principal} placeholder or a required permission; declare a deliberately open topic with Pushes.Builder#publicTopic");
     }
     return new Rule(parsed, needs, false);
   }
@@ -92,44 +91,5 @@ public final class Rule {
 
   String application() {
     return pattern.application();
-  }
-
-  /**
-   * Whether the rule lets a context subscribe to a topic. A request without credentials (a null
-   * context) is allowed only by an open rule without {@code {principal}} or {@code {client}}.
-   *
-   * @param context the request's context, null for none
-   * @param topic the topic
-   * @return true when allowed
-   */
-  public boolean allows(@Nullable Context context, String topic) {
-    if (context == null && !open) {
-      return false;
-    }
-    String[] segs = topic.split(":", -1);
-    List<String> expected = pattern.segments();
-    if (segs.length != expected.size()) {
-      return false;
-    }
-    for (int i = 0; i < segs.length; i++) {
-      String s = expected.get(i);
-      if (s.equals("{principal}")) {
-        if (context == null || context.principal() == null || !context.principal().value().equals(segs[i])) {
-          return false;
-        }
-      } else if (s.equals("{client}")) {
-        if (context == null || !context.client().value().equals(segs[i])) {
-          return false;
-        }
-      } else if (!TopicPattern.isPlaceholder(s) && !s.equals(segs[i])) {
-        return false;
-      }
-    }
-    for (String permission : requires) {
-      if (context == null || !context.hasPermission(permission)) {
-        return false;
-      }
-    }
-    return true;
   }
 }

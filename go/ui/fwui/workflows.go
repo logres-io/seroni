@@ -21,7 +21,8 @@ import (
 const DefaultWorkflowPrefix = "/ui"
 
 // Workflows renders a durable workflow's business-facing milestone stepper ([kit.WorkflowProgress])
-// and serves its live Datastar SSE stream over push updates while the run is active.
+// and serves its live Datastar SSE stream, refreshed at [Live]'s poll interval, while the run is
+// active.
 type Workflows struct {
 	mod    *Module
 	wf     *workflow.Workflows

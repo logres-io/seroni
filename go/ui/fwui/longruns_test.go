@@ -122,7 +122,6 @@ func newLongRunRig(t *testing.T) *longRunRig {
 		{Module: usecase.OutboxModuleID, Files: usecase.OutboxMigrations()},
 		{Module: dblock.ModuleID, Files: dblock.Migrations()},
 		{Module: partitions.ModuleID, Files: partitions.Migrations()},
-		{Module: push.ModuleID, Files: push.Migrations()},
 		{Module: longrun.ModuleID, Files: longrun.Migrations()},
 	}, slog.New(slog.DiscardHandler)); err != nil {
 		t.Fatal(err)
@@ -134,9 +133,7 @@ func newLongRunRig(t *testing.T) *longRunRig {
 	}
 	env := map[string]string{
 		"APP_ENV": "test", "DATABASE_INSTANCES_MAIN_URL": dbURL,
-		"PUSH_DRIVER": "postgres", "PUSH_RELAY_INTERVAL": "50ms",
-		"PUSH_STREAM_SECRET": base64.RawURLEncoding.EncodeToString(seed),
-		"PUSH_TICKET_KEY":    "test:" + base64.RawURLEncoding.EncodeToString(seed),
+		"PUSH_TICKET_KEY": "test:" + base64.RawURLEncoding.EncodeToString(seed),
 		// one step per delivery, and a push for every step: the test moves the run a step at a time
 		"LONGRUN_DELIVERY_BUDGET": "0s", "LONGRUN_PROGRESS_INTERVAL": "0s", "LONGRUN_REPAIR_INTERVAL": "0s",
 	}
@@ -167,11 +164,11 @@ func newLongRunRig(t *testing.T) *longRunRig {
 			return nil, err
 		}
 		parts, err := partitions.Build(ctx, b, partsDecl, dbs,
-			partitions.WithTable(push.LogTable()), partitions.WithTable(longrun.Table(partitions.DropAfter(90*24*time.Hour))))
+			partitions.WithTable(longrun.Table(partitions.DropAfter(90*24*time.Hour))))
 		if err != nil {
 			return nil, err
 		}
-		pushes, err := pushDecl.Build(ctx, b, db, lks, push.LogPartitions(parts))
+		pushes, err := pushDecl.Build(ctx, b, db, lks)
 		if err != nil {
 			return nil, err
 		}
@@ -198,8 +195,8 @@ func newLongRunRig(t *testing.T) *longRunRig {
 			return nil, err
 		}
 		r.ui = ui
-		// the component: a title by kind, a short debounce for the test, and no fallback interval,
-		// so that every render after the first is a push's
+		// the component: a title by kind and a short poll, which is what renders a run's progress
+		// (a service hosts no push stream)
 		r.lr, err = fwui.NewLongRuns(ui, runs, pushes,
 			fwui.LongRunTitle(func(_ context.Context, kind string) string {
 				if kind == ordersExport.Name() {
@@ -207,7 +204,7 @@ func newLongRunRig(t *testing.T) *longRunRig {
 				}
 				return ""
 			}),
-			fwui.LongRunLive(fwui.WithDebounce(20*time.Millisecond), fwui.WithFallbackPoll(0)))
+			fwui.LongRunLive(fwui.WithFallbackPoll(20*time.Millisecond)))
 		if err != nil {
 			return nil, err
 		}
@@ -299,7 +296,7 @@ func (r *longRunRig) request(ctx context.Context, method, path, client, principa
 	return resp
 }
 
-func TestALongRunsComponentIsPatchedByItsPushesAndEndsWithTheRun(t *testing.T) {
+func TestALongRunsComponentIsPatchedByItsPollAndEndsWithTheRun(t *testing.T) {
 	r := newLongRunRig(t)
 	id := r.start(3)
 
@@ -329,7 +326,7 @@ func TestALongRunsComponentIsPatchedByItsPushesAndEndsWithTheRun(t *testing.T) {
 		}
 	}
 
-	// each step pushes; each push re-renders the component from the read route
+	// each step changes the run; the poll re-renders the component from the read route
 	r.step()
 	stream.until(t, "1 of 3")
 	r.step()

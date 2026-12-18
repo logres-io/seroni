@@ -202,7 +202,8 @@ func ExampleDeliveryClient_IsZero() {
 }
 
 // OnFieldRevocation receives the platform's field-worker revocation events. Type-switch on the
-// event; PushHolder names the push streams the revocation ends.
+// event. A service hosts no push stream (the gateway ends the streams of a revoked field login
+// itself), so there is nothing to end here.
 func ExampleOnFieldRevocation() {
 	register := func(fc *logres.Platform) error {
 		return logres.OnFieldRevocation(fc.Receivers(),
@@ -219,13 +220,6 @@ func ExampleOnFieldRevocation() {
 			})
 	}
 	_ = register
-}
-
-// PushHolder names the push streams a field revocation ends, to hand to the push module.
-func ExamplePushHolder() {
-	h := logres.PushHolder(logres.DeviceRevoked{DeviceID: "dev_1", ClientID: "acme"})
-	fmt.Println(h.Device)
-	// Output: dev_1
 }
 
 // RequireLiveField is route middleware for an action that cannot wait for a field access token to

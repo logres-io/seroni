@@ -6,12 +6,9 @@ import (
 	"fmt"
 	"net/http"
 
-	"seroni.logres.io/go/auth"
 	"seroni.logres.io/go/database"
 	"seroni.logres.io/go/fw"
 	"seroni.logres.io/go/httpfw"
-	"seroni.logres.io/go/locks"
-	"seroni.logres.io/go/partitions"
 	"seroni.logres.io/go/push"
 )
 
@@ -50,28 +47,46 @@ func ExampleNewRule() {
 	// <nil>
 }
 
-// Declare runs at declaration time and states the topics the application's subscribers may use;
-// Build, in the build function, needs the database, the locks and the log's partitions (the
-// default PostgreSQL log is a table partitioned by day), and Authenticate names how a subscribe
-// request signs in. The routes are served beside the application's own.
+// Declare runs at declaration time and states the topics the application's subscribers may use; it
+// declares no migration set. Build, in the build function, needs only the database: a service does
+// not host push streams (the Logres push gateway delivers), so push.driver is platform, which is
+// its default, and Build takes no locks, no partitions and no authenticator. A push is a PUSH row of
+// the application's outbox, and the topic rules and the ticket keys reach the gateway with the sync.
 func ExampleDeclared_Build() {
-	setup := func(app *fw.App, web *httpfw.Declared, b *fw.Boot, db *database.DB, lk *locks.Locks, parts *partitions.Partitions, module *auth.Module) {
+	setup := func(app *fw.App, b *fw.Boot, db *database.DB) {
 		pd := push.Declare(app)
 		pd.Topic("shipping:shipment:{id}", push.Requires("shipping:shipment:read"))
 		pd.Topic("shipping:driver:{principal}:jobs")
 
-		build := func(ctx context.Context) (*httpfw.Server, error) {
-			pushes, err := pd.Build(ctx, b, db, lk,
-				push.LogPartitions(parts), push.Authenticate(push.AuthModule(module)), push.BasePath("/api"))
-			if err != nil {
-				return nil, err
-			}
-			return httpfw.NewServer(b, web, []*httpfw.Routes{module.Routes(), pushes.Routes()},
-				httpfw.WithResolver(module.Resolver()))
+		build := func(ctx context.Context) (*push.Pushes, error) {
+			return pd.Build(ctx, b, db, nil)
 		}
 		_ = build
 	}
 	_ = setup
+}
+
+// GatewaySync is what the application sends to the platform's push gateway: the declared topic
+// rules and the JWKS of the public ticket keys. The flowcatalyst module sends it with `sync` and,
+// when flowcatalyst.sync.on-boot is set, at start-up.
+func ExamplePushes_GatewaySync() {
+	describe := func(pushes *push.Pushes) {
+		body := pushes.GatewaySync()
+		for _, r := range body.Rules {
+			fmt.Println(r.Pattern, r.Requires, r.Public)
+		}
+	}
+	_ = describe
+}
+
+// A service is built on the platform driver, whose log and streams the gateway owns: its pushes are
+// PUSH rows of its outbox, it serves no push route, and it has no cursor.
+func ExamplePushes_UsesPlatform() {
+	check := func(pushes *push.Pushes) {
+		fmt.Println(pushes.UsesPlatform(), pushes.HasCursor(), pushes.Cursor() == "")
+		fmt.Println(errors.Is(pushes.EndPrincipal(context.Background(), "usr_1"), push.ErrPlatformDriver))
+	}
+	_ = check
 }
 
 // Publish writes the push in the transaction of the change it announces, so it is sent only if
@@ -100,17 +115,4 @@ func ExamplePushes_Ticket() {
 	}
 	rt := httpfw.NewRoutes("tickets")
 	rt.HandleContext("GET /api/shipments/s-1/ticket", handler)
-}
-
-// Watch follows topics in-process, with the same client isolation and limits as a stream: a
-// server-side consumer, such as a page that keeps itself current, rather than a browser.
-func ExamplePushes_Watch() {
-	follow := func(ctx context.Context, pushes *push.Pushes, cx fw.Context) {
-		err := pushes.Watch(ctx, cx, []string{"shipping:shipment:s-1"}, func(e push.Entry) error {
-			fmt.Println(e.Type, e.Data)
-			return nil
-		}, push.OnOpen(func() { fmt.Println("watching") }))
-		_ = err
-	}
-	_ = follow
 }

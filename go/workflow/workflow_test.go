@@ -25,6 +25,8 @@ import (
 	"seroni.logres.io/go/fwtest"
 	"seroni.logres.io/go/httpfw"
 	"seroni.logres.io/go/partitions"
+	"seroni.logres.io/go/push"
+	"seroni.logres.io/go/push/pushtest"
 	"seroni.logres.io/go/usecase"
 	"seroni.logres.io/go/workflow"
 	"seroni.logres.io/go/workflow/workflowtest"
@@ -64,8 +66,11 @@ type wfRig struct {
 type rigOptions struct {
 	localDelivery bool
 	webhooks      bool
-	env           map[string]string
-	register      func(wf *workflow.Workflows) error
+	// pushes builds the push module (a service: its pushes are PUSH rows of the outbox) and gives
+	// it to the workflow module
+	pushes   bool
+	env      map[string]string
+	register func(wf *workflow.Workflows) error
 }
 
 func newRig(t *testing.T, opts rigOptions) *wfRig {
@@ -80,6 +85,9 @@ func newRig(t *testing.T, opts rigOptions) *wfRig {
 		"DATABASE_INSTANCES_MAIN_URL":      dbURL,
 		"WORKFLOW_REPAIR_INTERVAL":         "0s",
 		"WORKFLOW_WEBHOOK_PUBLIC_BASE_URL": "https://orders.example.com",
+	}
+	if opts.pushes {
+		env["PUSH_TICKET_KEY"] = "test-2026-a:5BgJptHbkz4uIeRqgLz3Ws_38Ovwi1uCpSdyW45yMdc" // a test key (conformance/push/tickets.json)
 	}
 	maps.Copy(env, opts.env)
 
@@ -101,6 +109,11 @@ func newRig(t *testing.T, opts rigOptions) *wfRig {
 	outboxDecl := usecase.Declare(app)
 	partDecl := partitions.Declare(app)
 	wfDecl := workflow.Declare(app)
+	var pushDecl *push.Declared
+	if opts.pushes {
+		pushDecl = push.Declare(app)
+		pushDecl.Topic(workflow.TopicPattern("orders"), push.Requires("orders:workflow:view"))
+	}
 
 	rig := &wfRig{clock: clock}
 
@@ -128,6 +141,13 @@ func newRig(t *testing.T, opts rigOptions) *wfRig {
 		if opts.webhooks {
 			noopLimit := func(next httpfw.HandlerFunc) httpfw.HandlerFunc { return next }
 			bopts = append(bopts, workflow.WithWebhooks(noopLimit))
+		}
+		if pushDecl != nil {
+			pushes, err := pushDecl.Build(ctx, b, db, nil)
+			if err != nil {
+				return nil, err
+			}
+			bopts = append(bopts, workflow.WithPushes(pushes))
 		}
 		wf, err := wfDecl.Build(ctx, b, db, parts, bopts...)
 		if err != nil {
@@ -700,5 +720,44 @@ func TestOperatorRetryCancelAndSignal(t *testing.T) {
 	v2, _, _ := rig.wf.View(ctx, cx, s2.ID())
 	if v2.State != workflow.StateCancelled || v2.CancelReason != "account closed" {
 		t.Fatalf("expected CANCELLED with reason, got %s (%q)", v2.State, v2.CancelReason)
+	}
+}
+
+// A workflow's progress is pushed through the push module: each change of a run writes a PUSH row
+// of the outbox, in the transaction of the change, on the run's topic (a service hosts no stream).
+func TestWorkflowProgressIsWrittenAsPushRowsOfTheOutbox(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	kind := workflow.NewKind[struct{}, struct{}, struct{}]("push-flow", workflow.InitialState("work"))
+	spec := workflow.Define(kind, func(struct{}) struct{} { return struct{}{} }).
+		TxState("work", func(*workflow.TxContext[struct{}]) (workflow.Transition[struct{}], error) {
+			return workflow.Complete(struct{}{}, struct{}{}), nil
+		}, workflow.Terminal())
+	rig := newRig(t, rigOptions{pushes: true, register: func(wf *workflow.Workflows) error { return workflow.Register(wf, spec) }})
+	cx := fw.ContextFor(fw.MustClientID("acme")).WithPrincipal(fw.MustPrincipalID("usr_op"))
+
+	s, err := workflow.Start(rig.wf, cx, kind, struct{}{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runPlanStep(t, rig, cx, s.ID(), s.Step()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rig.platform.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := pushtest.Written(ctx, rig.db)
+	if err != nil || len(rows) == 0 {
+		t.Fatalf("PUSH rows %+v, %v", rows, err)
+	}
+	topic := "orders:workflow:" + s.ID()
+	last := rows[len(rows)-1]
+	for _, r := range rows {
+		if r.Push.Topic != topic || r.Push.Type != workflow.PushType || r.ClientID != "acme" || r.MessageGroup != topic {
+			t.Errorf("PUSH row %+v: want topic %s, type %s, client acme", r, topic, workflow.PushType)
+		}
+	}
+	if !strings.Contains(string(last.Push.Data), `"state":"COMPLETED"`) {
+		t.Errorf("the last push does not show the run completed: %s", last.Push.Data)
 	}
 }

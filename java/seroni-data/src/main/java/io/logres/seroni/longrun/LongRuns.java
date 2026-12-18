@@ -795,8 +795,8 @@ public final class LongRuns {
   /**
    * The push topic pattern of the runs a subscriber started itself: {@code
    * {application}:long-run:{principal}:{run}}. Declare it with the push module to let every signed-in
-   * principal follow its own runs and nobody else's: {@code
-   * PushModule.builder().topic(LongRuns.ownTopicPattern("orders"))}.
+   * principal follow its own runs and nobody else's (the gateway applies the rule): {@code
+   * Pushes.builder(...).topic(LongRuns.ownTopicPattern("orders"), ...)}.
    *
    * @param application the application's code
    * @return the pattern

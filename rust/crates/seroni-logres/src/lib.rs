@@ -13,6 +13,8 @@ pub mod longrun;
 #[cfg(feature = "mail")]
 pub mod mail;
 pub mod once;
+#[cfg(feature = "push")]
+pub mod push;
 pub mod receivers;
 pub mod secrets;
 pub mod sync;

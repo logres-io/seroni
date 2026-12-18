@@ -56,21 +56,4 @@ record TopicPattern(String text, List<String> segments) {
   boolean has(String placeholder) {
     return segments.contains(placeholder);
   }
-
-  /**
-   * Whether the topic has the pattern's shape, every placeholder matching any one segment (a
-   * ticket's patterns, 6.4).
-   */
-  boolean matchesAny(List<String> topic) {
-    if (topic.size() != segments.size()) {
-      return false;
-    }
-    for (int i = 0; i < segments.size(); i++) {
-      String s = segments.get(i);
-      if (!isPlaceholder(s) && !s.equals(topic.get(i))) {
-        return false;
-      }
-    }
-    return true;
-  }
 }

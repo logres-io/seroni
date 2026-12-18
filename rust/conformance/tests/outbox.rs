@@ -489,7 +489,7 @@ async fn push_outbox_rows_match_byte_for_byte() {
             .map(push_from_vector)
             .collect();
         for p in &pushes {
-            p.validate(DEFAULT_MAX_DATA_BYTES, true).unwrap();
+            p.validate(DEFAULT_MAX_DATA_BYTES).unwrap();
         }
         let entry = audit(&ctx, now, &case["audit"]);
         let clock = Arc::new(FixedClock::at(now));
@@ -518,7 +518,7 @@ fn invalid_pushes_are_refused_with_expected_codes() {
     {
         let push = push_from_vector(case);
         let err = push
-            .validate(DEFAULT_MAX_DATA_BYTES, true)
+            .validate(DEFAULT_MAX_DATA_BYTES)
             .expect_err(&format!("expected failure for {case}"));
         assert_eq!(err.reason, case["code"].as_str().unwrap(), "{case}");
     }

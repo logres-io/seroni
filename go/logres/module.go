@@ -48,11 +48,12 @@ type buildConfig struct {
 // as category [CategoryFlags].
 func WithFlags(f FlagDefinitions) BuildOption { return func(c *buildConfig) { c.flags = f } }
 
-// WithPushes gives the module the push module: with push.driver=platform, sync (and sync on boot)
-// also sends the push gateway its topic rules and the public ticket keys, as
-// POST /api/applications/{app}/push/sync (the platform's push-gateway specification section 8;
-// push contract amendment 17.17), a category PUSH after the definitions. With any other driver it
-// does nothing.
+// WithPushes gives the module the push module: sync (and sync on boot) also sends the push gateway
+// its topic rules and the public ticket keys, as POST /api/applications/{app}/push/sync (the
+// platform's push-gateway specification section 8; push contract amendment 17.17), a category PUSH
+// after the definitions. A service's push.driver is always platform (push contract section 18); a
+// module built with a push host, whose driver is postgres or redis, sends nothing. The streams a
+// revoked field login holds are ended by the gateway itself.
 func WithPushes(p *push.Pushes) BuildOption { return func(c *buildConfig) { c.pushes = p } }
 
 // WithDatabases lets the module watch the outbox (the outbox health check, on the default instance,

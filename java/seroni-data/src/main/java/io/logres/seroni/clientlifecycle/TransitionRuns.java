@@ -119,7 +119,7 @@ final class TransitionRuns {
 
   /**
    * The framework tables the purge deletes the client's rows of. The tables kept by a retention of
-   * their own (outbox_messages, fw_dispatch_once, fw_push_log, fw_push_outbox) are left to it
+   * their own (outbox_messages, fw_dispatch_once) are left to it
    * (section 9.6).
    */
   static final List<FrameworkTable> FRAMEWORK_TABLES =

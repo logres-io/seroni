@@ -34,11 +34,14 @@ import tools.jackson.databind.node.ObjectNode;
  * {@code conformance/migrations/outbox.json} (the history of the outbox migration set), which the
  * Rust implementation reads, and {@code conformance/outbox/outbox-timers.json} (scheduled and
  * bounded dispatch jobs, section 7a amendment 2026-12-03), which Go reads and Rust does not yet.
+ * {@code conformance/outbox/outbox-push.json} (the {@code PUSH} rows, push contract section 18) is
+ * written by Go and only compared here, with its {@code invalidPushes}.
  */
 class OutboxConformanceTest {
 
   private static final String FILE = "outbox/outbox.json";
   private static final String TIMERS_FILE = "outbox/outbox-timers.json";
+  private static final String PUSH_FILE = "outbox/outbox-push.json";
   private final ObjectMapper json = Json.newMapper();
 
   record Line(String sku, int quantity) {}
@@ -70,6 +73,58 @@ class OutboxConformanceTest {
   @Test
   void timerVectors() throws Exception {
     vectors(TIMERS_FILE, false);
+  }
+
+  @Test
+  void pushVectors() throws Exception {
+    ObjectNode doc = JsonVectors.read(PUSH_FILE);
+    try (PostgresFixture pg = PostgresFixture.start()) {
+      HikariConfig config = new HikariConfig();
+      config.setJdbcUrl(pg.jdbcUrl());
+      config.setUsername(pg.username());
+      config.setPassword(pg.password());
+      try (HikariDataSource ds = new HikariDataSource(config)) {
+        Migrations.apply(
+            "main",
+            ds,
+            List.of(new MigrationSet("outbox", OutboxConformanceTest.class.getClassLoader(), "db/migration/outbox")));
+        for (JsonNode c : doc.get("cases")) {
+          ObjectNode row = (ObjectNode) c;
+          row.set("rows", write(ds, row));
+        }
+      }
+    }
+    for (JsonNode c : doc.get("invalidPushes")) {
+      Throwable refused =
+          org.assertj.core.api.Assertions.catchThrowable(
+              () -> {
+                Push push = invalidPush(c);
+                push.checkFits(Push.DEFAULT_MAX_DATA_BYTES);
+              });
+      org.assertj.core.api.Assertions.assertThat(refused).as(c.toString()).isInstanceOf(InvalidPushException.class);
+      org.assertj.core.api.Assertions.assertThat(((InvalidPushException) refused).reason()).as(c.toString()).isEqualTo(c.get("code").asString());
+    }
+    JsonVectors.check(PUSH_FILE, doc);
+  }
+
+  /** A push as an {@code invalidPushes} case builds it: data as JSON text, or padded to a size. */
+  private static Push invalidPush(JsonNode c) {
+    String data;
+    if (c.has("dataText")) {
+      data = c.get("dataText").asString();
+    } else if (c.has("padBytes")) {
+      data = "{\"p\":\"" + "x".repeat(c.get("padBytes").asInt()) + "\"}";
+    } else {
+      data = JsonVectors.mapper().writeValueAsString(c.get("data"));
+    }
+    Push push = new Push(c.get("topic").asString(), c.get("type").asString(), data);
+    if (c.has("id")) {
+      push = push.withId(c.get("id").asString());
+    }
+    if (c.has("clientCode")) {
+      push = push.withClientCode(c.get("clientCode").asString());
+    }
+    return push;
   }
 
   private void vectors(String file, boolean checkHistory) throws Exception {
@@ -127,6 +182,25 @@ class OutboxConformanceTest {
     for (JsonNode j : c.get("dispatchJobs")) {
       jobs.add(dispatchJob(j));
     }
+    List<Push> pushes = new ArrayList<>();
+    if (c.has("pushes")) {
+      for (JsonNode p : c.get("pushes")) {
+        Push push = Push.ofJson(p.get("topic").asString(), p.get("type").asString(), JsonVectors.mapper().writeValueAsString(p.get("data")));
+        if (p.has("id")) {
+          push = push.withId(p.get("id").asString());
+        }
+        if (p.has("clientCode")) {
+          push = push.withClientCode(p.get("clientCode").asString());
+        }
+        if (p.has("messageGroup")) {
+          push = push.withMessageGroup(p.get("messageGroup").asString());
+        }
+        if (p.path("ungrouped").asBoolean(false)) {
+          push = push.withoutMessageGroup();
+        }
+        pushes.add(push);
+      }
+    }
     JsonNode a = c.get("audit");
     Map<String, Object> data = null;
     if (a.has("data")) {
@@ -158,6 +232,9 @@ class OutboxConformanceTest {
       writer.writeEvents(tx, context, events);
       if (!jobs.isEmpty()) {
         writer.writeDispatchJobs(tx, context, jobs);
+      }
+      if (!pushes.isEmpty()) {
+        writer.writePushes(tx, context, pushes);
       }
       writer.writeAudit(tx, audit);
       conn.commit();
@@ -266,7 +343,7 @@ class OutboxConformanceTest {
         String payload = rs.getString(12);
         ObjectNode parsed = (ObjectNode) json.readTree(payload);
         for (String nested : List.of("data", "operationData")) {
-          if (parsed.has(nested)) {
+          if (parsed.has(nested) && parsed.get(nested).isString()) {
             parsed.set(nested, json.readTree(parsed.get(nested).asString()));
           }
         }

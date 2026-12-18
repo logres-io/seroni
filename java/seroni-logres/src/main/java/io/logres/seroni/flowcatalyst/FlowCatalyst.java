@@ -20,6 +20,7 @@ import io.logres.seroni.flags.FlagDefinition;
 import io.logres.seroni.http.Routes;
 import io.logres.seroni.locks.Locks;
 import io.logres.seroni.longrun.LongRuns;
+import io.logres.seroni.push.Pushes;
 import java.io.PrintStream;
 import java.net.URI;
 import java.sql.SQLException;
@@ -404,6 +405,7 @@ public final class FlowCatalyst {
     private @Nullable Locks locks;
     private AdminDefinitions.Options adminRole = AdminDefinitions.Options.DEFAULTS;
     private @Nullable PermissionMapper permissionMapping;
+    private @Nullable Pushes pushes;
 
     private Builder(Boot boot) {
       this.boot = boot;
@@ -421,6 +423,20 @@ public final class FlowCatalyst {
 
     public Builder locks(@Nullable Locks locks) {
       this.locks = locks;
+      return this;
+    }
+
+    /**
+     * Hands over the push module whose topic rules and ticket keys the sync sends the push gateway
+     * (category {@link DefinitionSync.Category#PUSH}), by the {@code sync} command and, when {@code
+     * flowcatalyst.sync.on-boot} is set, at start-up. With the module disabled they are not synced
+     * (one warning at start-up).
+     *
+     * @param pushes the push module, or null for none
+     * @return this builder
+     */
+    public Builder pushes(@Nullable Pushes pushes) {
+      this.pushes = pushes;
       return this;
     }
 
@@ -472,7 +488,8 @@ public final class FlowCatalyst {
               boot.contributions(PlatformMetering.MeterDefinition.class),
               boot.contributions(PlatformMail.MailTypeDefinition.class),
               boot.contributions(PlatformResources.ResourceSource.class),
-              config);
+              config,
+              pushes);
 
       boot.command(
           new Boot.BootCommand() {
@@ -520,6 +537,10 @@ public final class FlowCatalyst {
 
       if (!client.isEnabled()) {
         LOG.info("flowcatalyst is disabled (flowcatalyst.enabled=false)");
+        if (pushes != null) {
+          LOG.warn(
+              "flowcatalyst is disabled (flowcatalyst.enabled=false): the push rules and ticket keys are not synced to the push gateway");
+        }
         boot.onStarted(ID, () -> ReceiverMount.open(boot, client, receivers, locks));
         return new Service(boot, client, receivers, catalog, sync);
       }

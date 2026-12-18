@@ -1088,7 +1088,8 @@ a second place to hold them, in four languages, served nobody. So:
 4. **Settings.** `push.max-data-bytes` and `push.ticket.key` (a secret, required). `push.driver` is
    still read: its only value for a service is `platform`, which is also the default; `postgres` and
    `redis` are a start-up problem that names this ruling (in Go, unless the module is a
-   multi-application host, whose default stays `postgres`). Every other `push.*` setting of section 10
+   multi-application host, whose default stays `postgres`). The key is read so that an old value gets
+   that text and not a generic "not one of" error. Every other `push.*` setting of section 10
    is a host setting; a service that sets one is not refused (the value is ignored with one warning), so
    a configuration file written before the ruling still starts.
 5. **No local stand-in.** There is no memory, log or test driver. With no platform running the rows
@@ -1107,7 +1108,8 @@ a second place to hold them, in four languages, served nobody. So:
 8. **Tables.** A service's module contributes no migrations. A database that ran the `push` migration
    set keeps `fw_push_outbox`, `fw_push_log` and `fw_push_log_head` unused; they may be dropped by hand.
    The set stays in the Go module for a host.
-9. **Vectors.** Every language runs `topics.json` (its topic, type, data and rule-declaration cases),
+9. **Vectors.** Every language runs `topics.json` (its topic, type, data and pattern cases; the
+   `rules` cases evaluate a rule against a Context, which is the host's),
    the JWKS case of `tickets.json`, `outbox/outbox-push.json`, and the new `mint.json`: a fixed seed,
    clock and claims, and the exact ticket each language must mint (Ed25519 signatures are
    deterministic), so that the gateway verifies a ticket whichever language signed it. `wire.json`,
@@ -1116,4 +1118,35 @@ a second place to hold them, in four languages, served nobody. So:
 10. **Before production.** The gateway's load and isolation tests on the target environment
     (`docs/push-gateway-spec.md` of the platform repository) are not done; they and their fixes come
     before an application built on this framework goes to production.
+11. **As built (2026-12-18), and what earlier sections no longer describe.**
+    - **Go.** `Build` without `MultiApplication` is a service: default driver `platform`, the hosted
+      drivers refused, no migration set (`ExternalMigrations` stays as a no-op, `Migrations()` stays for
+      a host), one warning for host settings that are set. Every `usecase.Push` step is a `PUSH` row:
+      `usecase.WithPlatformPushes` and the `OPTION_UNSUPPORTED` refusal of amendment 17 are gone, and
+      `Pushes.RunnerOption()` carries only the data limit. `Pushes.Watch`, `push.OnOpen` (amendment 19)
+      and `logres.PushHolder` are removed; `Cursor`, `HasCursor`, `EndStreams` and `EndPrincipal` stay
+      for the host and answer empty, false and `ErrPlatformDriver` to a service. `fwui.Live` keeps its
+      signature and polls (`WithDebounce` is removed). Test helper: `pushtest.Written`. The host's own
+      tests run through an unexported seam. `go/examples/push-demo` is a multi-application host of one
+      application, and its load generator can aim its streams at another address (the gateway).
+    - **Java.** `Pushes.declare(app)`, `Pushes.builder(boot, database)` with `topic`, `publicTopic`,
+      `useCases`, `outbox`; `publish`, `publishAlone`, `ticket`, `ticketWith`, `jwks`, `rules`;
+      `Push.withId`, `withClientCode`, `withMessageGroup`, `withoutMessageGroup`;
+      `OutboxWriter.writePushes`; the sync as `DefinitionSync.Category.PUSH` through
+      `FlowCatalyst.Builder.pushes`. `PushLive.stream` keeps its signature and polls. The host, the Redis
+      driver, the migrations and `PushHolders` are deleted. Test helper: `OutboxTesting.pushes`.
+    - **Rust.** `seroni_push::PushModule` (`topic`, `public_topic`, `rule`) and a built `Pushes`
+      (`publish`, `publish_batch`, the `_alone` forms, `ticket`, `ticket_with`, `jwks`, `gateway_sync`,
+      `configure_runner`); the runner always writes `PUSH` rows (`with_platform_pushes` is gone);
+      `seroni-logres` feature `push` with `ModuleDefinitions::pushes`; `seroni_ui::live_stream` polls.
+      The hub, the logs, the wire and the migrations are deleted. Test helper:
+      `seroni_test::outbox_pushes`. **Gap, not built:** Rust workflows publish no progress push (they
+      never did).
+    - **TypeScript.** `pushModule(rules)`, `buildPushes`, `Pushes` (`push`, `andPush`, `publish`,
+      `publishBatch`, the `Alone` forms, `ticket`, `jwks`, `gatewaySync`); the hub, the logs, the memory
+      driver and the migrations are deleted. Test helper: `writtenPushes` in `@seroni/testing`. The
+      browser client's tests run against an in-test gateway that speaks `wire.json`.
+    - In every language `push.driver` is read as text so that `postgres`, `redis` and `memory` get the
+      ruling's message; the twelve host settings of section 10 stay declared, ignored, and named in one
+      warning when set.
 

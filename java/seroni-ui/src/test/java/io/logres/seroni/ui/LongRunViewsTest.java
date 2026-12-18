@@ -18,8 +18,6 @@ import io.logres.seroni.http.Outcome;
 import io.logres.seroni.http.Routes;
 import io.logres.seroni.http.TestClient;
 import io.logres.seroni.http.TestResponse;
-import io.logres.seroni.locks.LockStore;
-import io.logres.seroni.locks.database.DatabaseLockStores;
 import io.logres.seroni.longrun.Kind;
 import io.logres.seroni.longrun.LongRunTestPlatform;
 import io.logres.seroni.longrun.LongRuns;
@@ -160,13 +158,9 @@ class LongRunViewsTest {
     SecureRandom random = new SecureRandom();
     byte[] seed = new byte[32];
     random.nextBytes(seed);
-    byte[] secret = new byte[48];
-    random.nextBytes(secret);
     Map<String, String> env = new LinkedHashMap<>();
     env.put("APP_ENV", "test");
     env.put("PUSH_TICKET_KEY", "test:" + Base64.getUrlEncoder().withoutPadding().encodeToString(seed));
-    env.put("PUSH_STREAM_SECRET", Base64.getUrlEncoder().withoutPadding().encodeToString(secret));
-    env.put("PUSH_RELAY_INTERVAL", "50ms");
     env.put("LONGRUN_REPAIR_INTERVAL", "0s");
     // one step per delivery and a push for every step, so each delivery is one change on the page
     env.put("LONGRUN_DELIVERY_BUDGET", "0s");
@@ -184,7 +178,6 @@ class LongRunViewsTest {
     Databases.declare(fw);
     UseCases.declare(fw);
     Partitions.declare(fw);
-    DatabaseLockStores.declare(fw);
     Pushes.declare(fw);
     LongRuns.Declared longRunsDecl = LongRuns.declare(fw);
     app =
@@ -193,22 +186,19 @@ class LongRunViewsTest {
               Routes routes = new Routes();
               Databases dbs = Databases.build(b);
               Database db = dbs.defaultInstance();
-              LockStore lockStore = DatabaseLockStores.store(db, b);
               Partitions partitions =
                   Partitions.builder(b, dbs)
                       .table(LongRuns.table(Retention.dropAfter(Duration.ofDays(90))))
-                      .table(Pushes.logTable())
                       .build();
               UseCases useCases = UseCases.build(b, db);
               Events events = Events.create(b);
               Pushes pushes =
-                  Pushes.builder(b, db, lockStore)
+                  Pushes.builder(b, db)
                       .application(new ApplicationCode("orders"))
-                      .partitions(partitions)
                       .useCases(useCases)
                       .topic(LongRuns.ownTopicPattern("orders"))
                       .topic(LongRuns.anyTopicPattern("orders"), READ_ALL)
-                      .mount(routes, null);
+                      .build();
               LongRuns all =
                   LongRuns.builder(b, longRunsDecl, db, partitions)
                       .readAll(READ_ALL)
@@ -244,9 +234,8 @@ class LongRunViewsTest {
     Views views = Views.builder(UiAssets.load()).build();
     runViews =
         LongRunViews.builder(views, runs)
-            .pushes(rig.pushes())
             .title(kind -> kind.equals("orders-export") ? "Orders export" : "")
-            .live(PushLive.Options.defaults().withDebounce(Duration.ofMillis(20)).withFallbackPoll(Duration.ZERO))
+            .live(PushLive.Options.defaults().withFallbackPoll(Duration.ofMillis(100)))
             .build();
     Routes routes = rig.routes();
     runViews.routes(routes);
@@ -310,15 +299,16 @@ class LongRunViewsTest {
   // ---- the tests ------------------------------------------------------------------------------
 
   @Test
-  void aPushReRendersTheComponentAndTheStreamEndsWithTheRun() throws Exception {
+  void thePollReRendersTheComponentAndTheStreamEndsWithTheRun() throws Exception {
     start();
     String id = startExport(ACME_ANN, 3);
     String live = runViews.livePath(id);
     CompletableFuture<TestResponse> stream =
         CompletableFuture.supplyAsync(() -> as(client.get(live), "acme", "usr_ann").send());
-    // the stream's watch is open before the first change is written
-    Thread.sleep(700);
-    // each delivery is one change: RUNNING, then a step, then the end; the page sees each on a push
+    // the stream renders the queued run on connect, before the first change is written
+    Thread.sleep(500);
+    // each delivery is one change: RUNNING, then a step, then the end; the page sees each on a poll
+    // (a service hosts no push stream)
     int delivered = 0;
     while (view(ACME_ANN, id).state() != State.SUCCEEDED) {
       assertThat(deliverNext(id)).as("a job to deliver").isTrue();
@@ -336,7 +326,7 @@ class LongRunViewsTest {
         .contains("Orders export")
         .contains("data-live-url=\"" + live + "\"")
         .contains("data-action=\"" + runViews.cancelPath(id) + "\"");
-    // a push re-rendered it while it ran: a step's count reached the page
+    // a poll re-rendered it while it ran: a step's count reached the page
     assertThat(patches).anySatisfy(p -> assertThat(p).contains("data-state=\"running\"").contains("of 3"));
     // the last render is the final state, without the live hook or the button; then the stream ended
     assertThat(patches.getLast())
