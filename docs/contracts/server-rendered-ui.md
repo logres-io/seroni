@@ -292,6 +292,32 @@ sanitises with a user-generated-content policy that also keeps heading ids, `lan
 source is removed by the sanitiser. Go: goldmark + bluemonday (the platform's `md`). Java: an equivalent; the
 `markdown` fixtures decide.
 
+### 11.1 Ids from the content (owner ruling 2026-12-18)
+
+Markdown from a user must not be able to carry the id of one of the page's own elements (the flash stack, a Datastar
+patch target, a dialog): a live update or a `getElementById` would land on the user's element instead (DOM
+clobbering, UI spoofing). As GitHub does, everything the content names is prefixed with `user-content-`, in all four
+languages. The rules (stated with examples in `ui-kit/components/markdown.md`, "Ids from the content"):
+
+1. Every `id` in the output starts with `user-content-`: the generated heading ids (`# Setup` is
+   `id="user-content-setup"`; a repeat is numbered on the unprefixed id, then prefixed: `user-content-setup-1`) and
+   every `id` from raw HTML that the policy keeps. The prefix is added always, once per rendering, even to an id that
+   already starts with it; rendering the output of a rendering is not a goal.
+2. Every `name` the policy keeps gets the same prefix (`name` on `map`).
+3. An `href` on `a` or `area` that is a fragment alone (`#x`) becomes `#user-content-x`, the fragment prefixed as
+   written; a link with anything before the `#`, and `#` alone, are unchanged. `usemap` on `img` follows the same rule,
+   and each id in a table cell's `headers` is prefixed.
+4. The prefix is applied after sanitising, to the values of the attributes the sanitiser kept, by a pass over parsed
+   markup (never a pattern over the HTML text); the value is escaped as before, and nothing the sanitiser removed or
+   refused comes back.
+5. The page's own anchors to the content (a table of contents built from the headings; none exists yet) use the
+   prefixed ids. The page's own ids never start with `user-content-`.
+
+The policy that decides which ids, names, `usemap` and `headers` are kept is Go's (bluemonday's UGC policy plus the
+additions above: `id` on any kept element, `name` on `map`, `usemap` on `img`, `headers` on `td` and `th`); the
+fixtures `markdown/user-content-headings`, `user-content-raw-html` and `user-content-table-headers` decide. Built in Go
+(`go/ui/md`, `prefixUserContent` over the sanitiser's tokens); Java, Rust and TypeScript to follow.
+
 ## 12. Compression (ruling R3; Go, Java, Rust and TypeScript)
 
 Off by default; switched on in code (Go: `compress.Handler(next, ...)`; Java: `routes.use(ResponseCompression.middleware())`;

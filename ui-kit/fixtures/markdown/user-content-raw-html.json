@@ -1,0 +1,4 @@
+{
+  "props": {"source": "<div id=\"flash-stack\">Saved.</div>\n\nGo to <a id=\"top\" href=\"#top\">the top</a> or <a href=\"https://example.com/#top\">elsewhere</a>.\n\n<map name=\"plan\"><area href=\"#top\" alt=\"Top\" shape=\"rect\" coords=\"0,0,10,10\"></map><img src=\"/plan.png\" alt=\"Plan\" usemap=\"#plan\">\n"},
+  "source": "markdown.md: ids from the content, rules 1 to 3 (owner ruling 2026-12-18): an id or name in raw HTML that the policy keeps gets user-content-, so a page id such as flash-stack cannot be taken; an in-page href and a usemap follow it"
+}

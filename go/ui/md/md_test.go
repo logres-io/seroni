@@ -1,11 +1,15 @@
 package md
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
+
+	"golang.org/x/net/html"
 )
 
 func render(t *testing.T, src string) string {
@@ -57,7 +61,7 @@ func TestHTMLSanitises(t *testing.T) {
 func TestHTMLKeepsStructure(t *testing.T) {
 	out := render(t, "# Title\n\n| a | b |\n|---|:-:|\n| 1 | 2 |\n\n```go\nfmt.Println(\"x\")\n```\n\n[ok](https://example.com) and `inline`\n\n- [x] done\n")
 	for _, want := range []string{
-		`<h1 id="title">Title</h1>`,
+		`<h1 id="user-content-title">Title</h1>`,
 		"<table>",
 		`<th style="text-align:center">b</th>`,
 		`<code class="language-go">`,
@@ -109,7 +113,8 @@ func TestDocuments(t *testing.T) {
 				}
 			}
 			check("heading count", strings.Count(out, "<h")-strings.Count(out, "<hr"), strings.Count(inFences(src, headingLine), "\n#"))
-			check("every heading has an id", len(regexp.MustCompile(`<h[1-6] id="`).FindAllString(out, -1)), strings.Count(out, "<h")-strings.Count(out, "<hr"))
+			check("every heading has a prefixed id", len(regexp.MustCompile(`<h[1-6] id="user-content-`).FindAllString(out, -1)), strings.Count(out, "<h")-strings.Count(out, "<hr"))
+			checkUserContent(t, out, true)
 			check("tables", strings.Count(out, "<table>"), countTables(src))
 			check("code fences", strings.Count(out, "<pre>"), countFences(src))
 			if strings.Contains(out, "<script") {
@@ -163,4 +168,117 @@ func countFences(src string) int {
 		}
 	}
 	return n
+}
+
+// The rules of markdown.md, "Ids from the content" (owner ruling 2026-12-18).
+func TestUserContentPrefix(t *testing.T) {
+	cases := map[string]struct{ src, want string }{
+		"rule 1: a heading's id": {
+			"# Setup\n", `<h1 id="user-content-setup">Setup</h1>`,
+		},
+		"rule 1: a repeated heading is numbered before the prefix": {
+			"# Setup\n\n## Setup\n", `<h2 id="user-content-setup-1">Setup</h2>`,
+		},
+		"rule 1: always prefixed, even when it starts with the prefix": {
+			"# user-content-x\n", `<h1 id="user-content-user-content-x">`,
+		},
+		"rule 1: an id in raw HTML": {
+			`<p id="flash">x</p>`, `<p id="user-content-flash">x</p>`,
+		},
+		"rule 1: a raw id on a link": {
+			`<a id="top" href="/a">t</a>`, `<a id="user-content-top" href="/a">t</a>`,
+		},
+		"rule 2: a name the policy keeps": {
+			`<map name="m"></map>`, `<map name="user-content-m">`,
+		},
+		"rule 3: an in-page link": {
+			"[go](#setup)", `<a href="#user-content-setup">go</a>`,
+		},
+		"rule 3: an absolute link with a fragment stays": {
+			"[go](https://example.com/page#setup)", `<a href="https://example.com/page#setup">go</a>`,
+		},
+		"rule 3: a relative link with a fragment stays": {
+			"[go](/docs#setup)", `<a href="/docs#setup">go</a>`,
+		},
+		"rule 3: an encoded fragment keeps its encoding": {
+			"[go](#caf%C3%A9)", `<a href="#user-content-caf%C3%A9">go</a>`,
+		},
+		"rule 3: an area link": {
+			`<map name="m"><area href="#top" shape="rect" coords="1,2,3,4"></map>`, `<area href="#user-content-top"`,
+		},
+		"rule 3: usemap": {
+			`<img src="/a.png" usemap="#m">`, `usemap="#user-content-m"`,
+		},
+		"rule 3: a cell's headers": {
+			`<table><tr><td headers="a  b">1</td></tr></table>`, `<td headers="user-content-a user-content-b">`,
+		},
+		"rule 4: the value is escaped as before": {
+			`<span id="a&amp;b">z</span>`, `<span id="user-content-a&amp;b">z</span>`,
+		},
+		"rule 4: a refused id is not given one": {
+			`<p id="">x</p>`, `<p>x</p>`,
+		},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			out := render(t, c.src)
+			if !strings.Contains(out, c.want) {
+				t.Errorf("output lacks %q:\n%s", c.want, out)
+			}
+			checkUserContent(t, out, false)
+		})
+	}
+}
+
+// A tag the rules do not touch is written byte for byte as the sanitiser wrote it.
+func TestUserContentPrefixLeavesOtherTagsAlone(t *testing.T) {
+	src := "<input type=checkbox disabled checked> [x](/a) `c`\n\n| a |\n|:-:|\n| 1 |\n"
+	var buf strings.Builder
+	if err := converter.Convert([]byte(src), &buf); err != nil {
+		t.Fatal(err)
+	}
+	sanitised := policy.Sanitize(buf.String())
+	if got := prefixUserContent(sanitised); got != sanitised {
+		t.Errorf("changed a tag with no id:\n%s\n%s", sanitised, got)
+	}
+}
+
+// checkUserContent fails when any id or name in out lacks the prefix, or an
+// in-page link or usemap points at a fragment without it, or (for a whole
+// document) an in-page link points at an id the document does not have.
+func checkUserContent(t *testing.T, out string, document bool) {
+	t.Helper()
+	ids := map[string]bool{}
+	var fragments []string
+	z := html.NewTokenizer(strings.NewReader(out))
+	for tt := z.Next(); tt != html.ErrorToken; tt = z.Next() {
+		if tt != html.StartTagToken && tt != html.SelfClosingTagToken {
+			continue
+		}
+		tok := z.Token()
+		for _, a := range tok.Attr {
+			switch a.Key {
+			case "id", "name":
+				if !strings.HasPrefix(a.Val, UserContentPrefix) {
+					t.Errorf("<%s %s=%q> lacks the prefix", tok.Data, a.Key, a.Val)
+				}
+				ids[a.Val] = true
+			case "href", "usemap":
+				if len(a.Val) > 1 && a.Val[0] == '#' {
+					if !strings.HasPrefix(a.Val, "#"+UserContentPrefix) {
+						t.Errorf("<%s %s=%q> lacks the prefix", tok.Data, a.Key, a.Val)
+					}
+					fragments = append(fragments, a.Val[1:])
+				}
+			}
+		}
+	}
+	if !document {
+		return
+	}
+	for _, f := range fragments {
+		if !ids[f] {
+			t.Errorf("in-page link to %q, which is not one of %v", f, slices.Sorted(maps.Keys(ids)))
+		}
+	}
 }

@@ -28,3 +28,5 @@ fmt.Println("hello")
 ---
 
 #### Deep heading
+
+Back to [Setup](#setup) or on to [the rules](#rules).

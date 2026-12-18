@@ -1,0 +1,4 @@
+{
+  "props": {"source": "# Setup\n\nSee [the steps](#steps), [the second setup](#setup-1), [the guide](https://example.com/guide#setup) and [the docs](/docs#setup).\n\n## Steps\n\n## Setup\n"},
+  "source": "markdown.md: ids from the content, rules 1 and 3 (owner ruling 2026-12-18): heading ids get user-content-, a repeat is numbered before the prefix, an in-page link follows its id, a link with anything before the # stays"
+}
