@@ -149,6 +149,16 @@ type Current = Result<SessionAuthenticated | null, ServiceError>;
 
 const CURRENT = new WeakMap<Request, Promise<Current>>();
 const PENDING_COOKIES = new WeakMap<Request, string[]>();
+const SIGNED_IN = new WeakMap<Request, SessionAuthenticated>();
+
+/**
+ * The signed-in session of a request, once {@link Sessions.current} has read it (the context resolver does,
+ * before a handler runs): Go `auth.Current(r.Context())`, for what has no `await`, such as the app shell's user.
+ * `undefined` when the request has no signed-in session or it was not read.
+ */
+export function sessionOfRequest(request: Request): SessionAuthenticated | undefined {
+  return SIGNED_IN.get(request);
+}
 
 /**
  * The browser session of a request, read once per request: the CSRF rules first on an unsafe method,
@@ -185,7 +195,10 @@ export class Sessions {
   current(request: Request): Promise<Current> {
     let p = CURRENT.get(request);
     if (p === undefined) {
-      p = this.#read(request);
+      p = this.#read(request).then((read) => {
+        if (read.ok && read.value !== null) SIGNED_IN.set(request, read.value);
+        return read;
+      });
       CURRENT.set(request, p);
     }
     return p;
