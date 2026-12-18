@@ -29,9 +29,24 @@ export class Fixture {
     this.#props = this.#track(props, "") as Record<string, unknown>;
   }
 
-  /** The props, as the component's props type (the fixture is the test's data; the proxy records what is read). */
-  props<P>(): P {
-    return this.#props as P;
+  /**
+   * The props, as the component's props type (the fixture is the test's data; the proxy records what is read).
+   * `extra` adds what the renderer supplies itself (named slots, a function built from a template string) without
+   * reading the fixture's props: never write `{ ...f.props(), footer }`, which reads every prop and so turns the
+   * strict check off.
+   */
+  props<P>(extra?: Readonly<Record<string, unknown>>): P {
+    if (extra === undefined) return this.#props as P;
+    const props = this.#props;
+    return new Proxy(props, {
+      get: (target, k, receiver) => (typeof k === "string" && Object.hasOwn(extra, k) ? extra[k] : Reflect.get(target, k, receiver)),
+      has: (target, k) => (typeof k === "string" && Object.hasOwn(extra, k)) || Reflect.has(target, k),
+      ownKeys: (target) => [...new Set([...Reflect.ownKeys(target), ...Object.keys(extra)])],
+      getOwnPropertyDescriptor: (target, k) =>
+        typeof k === "string" && Object.hasOwn(extra, k)
+          ? { value: extra[k], enumerable: true, configurable: true, writable: false }
+          : Reflect.getOwnPropertyDescriptor(target, k),
+    }) as P;
   }
 
   /** A named slot as raw markup (`default` is the children), or `undefined` when the fixture does not fill it. */

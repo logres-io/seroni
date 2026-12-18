@@ -78,3 +78,21 @@ describe("kit base", () => {
     assert.throws(() => openConfirm("1abc"), RenderRefused);
   });
 });
+
+describe("fixture props", () => {
+  it("fail a prop the component never reads, also when the renderer adds slots", async () => {
+    const { mkdtempSync, writeFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const { tmpdir } = await import("node:os");
+    const { Fixture } = await import("./fixture.ts");
+    const dir = mkdtempSync(join(tmpdir(), "kit-fixture-"));
+    const path = join(dir, "case.json");
+    writeFileSync(path, JSON.stringify({ props: { title: "t", varaint: "x", items: [{ a: 1, b: 2 }] }, slots: { footer: "<b>f</b>" } }));
+    const f = new Fixture(path);
+    const p = f.props<{ title: string; footer: unknown; items: { a: number }[] }>({ footer: f.slot("footer") });
+    assert.equal(p.title, "t");
+    assert.ok(p.footer !== undefined);
+    assert.equal(p.items[0]!.a, 1);
+    assert.deepEqual(f.leftovers(), ["prop varaint", "prop items[].b"]);
+  });
+});
