@@ -540,6 +540,13 @@
         "@seroni/runtime": "workspace:*",
       },
     },
+    "packages/theme": {
+      "name": "@seroni/theme",
+      "version": "0.1.0",
+      "devDependencies": {
+        "@seroni/testing": "workspace:*",
+      },
+    },
     "packages/trace": {
       "name": "@seroni/trace",
       "version": "0.1.0",
@@ -661,6 +668,8 @@
     "@seroni/secrets": ["@seroni/secrets@workspace:packages/secrets"],
 
     "@seroni/testing": ["@seroni/testing@workspace:packages/testing"],
+
+    "@seroni/theme": ["@seroni/theme@workspace:packages/theme"],
 
     "@seroni/trace": ["@seroni/trace@workspace:packages/trace"],
 
