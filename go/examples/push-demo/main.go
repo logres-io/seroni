@@ -4,8 +4,11 @@
 // (pushdemo:t:{id}), a ticket endpoint and a publish endpoint, listening on several ports at once.
 // A service does not host push streams (push contract section 18), so the demo is built as the one
 // kind of host that still may. The load generator in ./loadgen drives it; docs/push-load-test-results.md
-// records a run. To load the platform's push gateway instead, point the generator's -stream-host at
-// it: the demo then only mints tickets (with a key the gateway holds for pushdemo) and publishes.
+// records a run. This demo writes its pushes to its own log, so they reach only its own streams: it
+// measures a host. The whole chain through the platform's gateway (PUSH rows, the outbox poller, the
+// gateway's ingest, its log, the stream) is driven by the same generator with ./service as the
+// publisher, a real service, and the generator's -stream-host naming the gateway; gateway-loadtest.sh
+// starts those processes.
 //
 // The postgres driver's log, fw_push_log, is a table partitioned by day: the demo registers it with
 // the partition manager (push.LogTable) and gives the built partitions to the push module

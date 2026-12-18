@@ -1,6 +1,8 @@
 #!/bin/sh
 # Starts and stops the processes of the push load test: an embedded PostgreSQL (./pgdb) and the
 # demo server (./main.go), each recorded by PID in $PUSHLOAD_DIR. Only those PIDs are ever signalled.
+# This measures a host. The run through the platform's push gateway (the service publisher in
+# ./service, the outbox poller, the gateway) is gateway-loadtest.sh.
 #
 #   loadtest.sh build          build push-demo, pgdb and loadgen into $PUSHLOAD_DIR/bin
 #   loadtest.sh start          start PostgreSQL (once) and the server; wait until it is ready

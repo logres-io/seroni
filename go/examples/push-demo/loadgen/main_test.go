@@ -168,6 +168,20 @@ func TestVerifyFindsAMissingPush(t *testing.T) {
 	}
 }
 
+func TestAPushWhoseCountDoesNotRiseIsOutOfOrder(t *testing.T) {
+	t.Parallel()
+	g := newGen(&config{topics: 1, streams: 1, track: true})
+	s := &stream{}
+	g.streams = []*stream{s}
+	for i, n := range []int{1, 2, 4, 3, 5, 5} { // 3 after 4, and 5 twice
+		g.onPush(s, fmt.Appendf(nil, `{"topic":"pushdemo:t:0","data":{"seq":%d,"ts":1700000000000000000,"n":%d,"pad":""}}`, i+1, n))
+	}
+	g.onPush(s, []byte(`{"topic":"pushdemo:t:0","data":{"seq":7,"ts":1700000000000000000}}`)) // the demo server's: no n, not judged
+	if l := g.verify(); l["outOfOrder"] != 2 || l["received"] != 7 {
+		t.Fatalf("loss %v, want 2 out of order of 7", l)
+	}
+}
+
 // only serves everything but the paths under refuse: the demo server (tickets and publishing) and
 // the push gateway (subscribe and stream) are two hosts.
 func only(h http.Handler, refuse string) http.Handler {
