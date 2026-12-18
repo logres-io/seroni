@@ -1,0 +1,2354 @@
+{
+  "description": "The observable record a workflow run leaves, for fourteen small runs: the run's row, its ledger rows, the wake jobs, the workflow.changed pushes, the run:ended event, the delivery answers and the external state's idempotency key per attempt. Every language's workflow engine must leave exactly this record (workflows contract; written 2026-12-18 from Go and TypeScript, which agreed on all fourteen, after Java and Rust were found to differ in the ledger and no shared test had caught it). The workflow kinds are defined in code by each runner, the same in each: the reference is go/workflow/ledger_vector_test.go. Four records follow the owner's ruling of 2026-12-18 and not what Go and TypeScript did before it: a Fatal error with no error target says 'State failed permanently.'; a cancel's reason is stored only in cancel_reason; a run that passes its deadline or its maximum number of transitions gets a SYSTEM/FAILED ledger row that is counted, and its error_step is empty because no state's own execution failed. See 'kinds', 'setup', 'steps' and 'masking'.",
+  "setup": "Application code 'orders'. Each run is started at t0 inside a use case for client 'acme' by principal 'usr_1', with the push module given to the workflow module. The application clock is fixed and moves only at an 'advance' step. workflow.progress-interval is the default (1s), so with a clock that does not move a throttled push is skipped: that is part of the record. The repair loop is off (workflow.repair-interval 0s). Wake jobs go to a receiver of application 'orders'; the target URL is not compared. The use case that starts, resumes or cancels may emit an event of its own (the reference emits orders:test:wf:acted): it is not part of the record. Every kind has input {} and data {\"n\": <number>} starting at 0; the output is {\"ok\": <bool>} with \"late\": true added only where a kind says so.",
+  "kinds": {
+    "p-tx": "Stages prep 'Preparing' and done 'Done'. Transactional state a (stage prep) sets n+1 and goes to b; b (stage done) sets n+1 and completes {ok:true}.",
+    "p-ext-once": "External state call, Retries(3) with the single backoff 10s, its only declared target done: the first attempt fails with the plain error 'flaky', the second sets n+1 and goes to done. done is terminal and completes {ok:true} with the data unchanged.",
+    "p-exhausted": "As p-ext-once but Retries(2), and every attempt fails with the plain error 'boom'.",
+    "p-exhausted-target": "As p-exhausted, with OnPermanentFailure(refund). refund is terminal and completes {ok:false} with the data unchanged.",
+    "p-fatal": "As p-ext-once (Retries(3)), but the first attempt fails with Fatal('card_declined', 'declined').",
+    "p-fatal-target": "As p-fatal, with OnPermanentFailure(refund) as in p-exhausted-target.",
+    "p-sleep": "a sets n+1 and sleeps 1h to b; b sets n+1 and completes {ok:true}.",
+    "p-deadline": "As p-sleep but a sleeps 2h, and the kind has DefaultTimeout(1h).",
+    "p-wait": "a sets n+1 and goes to the wait state w. w waits on the token approval:k1 with a timeout of 1h to late (TimeoutTo(late)); w is terminal. Its signal handler sets n+1 and completes {ok: <the payload's approved>}. late sets n+1 and completes {ok:false, late:true}.",
+    "p-loop": "a and b each set n+1 and go to each other for ever; MaxTransitions(3)."
+  },
+  "steps": {
+    "run": "Deliver every wake job that is due, in outbox order, until none is due. Each job is delivered with the job's client, the test platform's service principal svc_workflowtest (it appears in the end event's contextData), the job row's correlation, causation and execution ids and the application of the job's code; a job answered with a retry delay is not delivered again before that delay has passed on the application clock.",
+    "advance:<duration>": "Move the clock (10s, 31s, 1h).",
+    "resume": "Resume the wait with the token approval:k1 and the payload {\"approved\": true}, inside a use case for acme by usr_1.",
+    "cancel": "Cancel the run inside a use case for acme by usr_1, with the reason 'no longer needed'.",
+    "ghost": "Set the run's workflow column to 'ghost', a kind this process has not registered, before the first delivery.",
+    "deliver": "Take the first wake job not yet acknowledged, in outbox order, deliver it once, whether or not it is due, with only the job's client and the service principal svc_workflowtest (no correlation, causation, execution or application), and record the answer in 'dispositions' as 'retryInMs=<ms>' (0 for an acknowledgement)."
+  },
+  "masking": "Before comparing: the run id is written RUN wherever it appears. Timestamp columns are read as epoch milliseconds and written as whole-second offsets from t0 ('+0s', '+10s', '+3600s'); RFC 3339 times inside payloads become the same offsets, and so does a deadline job's ':dl:<unix seconds>'. Every other row value is compared as text, as Postgres casts it. 'run' and 'transitions' hold exactly the columns that appear in 'expect'. 'wakeJobs' are the DISPATCH_JOB rows in outbox order, each with only idempotencyKey, scheduledFor, code, payload (the job's inner payload string parsed as JSON) and messageGroup (the row's message_group). 'pushes' are the PUSH rows' payloads without pushId, plus messageGroup. 'events' are the engine's EVENT payloads without correlationId, causationId and deduplicationId, with 'data' parsed from its JSON string, the executionId context value written '(generated)', and the row's message_group added as rowMessageGroup. 'externalKeys' are '<attempt>:<key>', one per call of the external handler. 'failures' are the errors any step returned: none in any run.",
+  "runs": {
+    "tx-then-terminal": {
+      "kind": "p-tx",
+      "steps": [
+        "run"
+      ],
+      "expect": {
+        "run": {
+          "cancel_reason": null,
+          "cancel_requested_at": null,
+          "current_state": "b",
+          "data": "{\"n\": 2}",
+          "deadline_at": null,
+          "dispatch_seq": "1",
+          "error_code": null,
+          "error_message": null,
+          "error_step": null,
+          "finished_at": "+0s",
+          "output": "{\"ok\": true}",
+          "progress_pushed_at": "+0s",
+          "stage": "done",
+          "started_at": "+0s",
+          "state": "COMPLETED",
+          "state_attempts": "0",
+          "transitions": "2",
+          "wake_at": null,
+          "workflow": "p-tx"
+        },
+        "transitions": [
+          {
+            "actor_id": null,
+            "attempts": "1",
+            "detail": null,
+            "duration_ms": "0",
+            "error_code": null,
+            "error_message": null,
+            "finished_at": "+0s",
+            "next_state": "b",
+            "outcome": "GOTO",
+            "seq": "1",
+            "signal_token": null,
+            "started_at": "+0s",
+            "state_kind": "TX",
+            "state_name": "a"
+          },
+          {
+            "actor_id": null,
+            "attempts": "1",
+            "detail": null,
+            "duration_ms": "0",
+            "error_code": null,
+            "error_message": null,
+            "finished_at": "+0s",
+            "next_state": null,
+            "outcome": "COMPLETED",
+            "seq": "2",
+            "signal_token": null,
+            "started_at": "+0s",
+            "state_kind": "TX",
+            "state_name": "b"
+          }
+        ],
+        "wakeJobs": [
+          {
+            "idempotencyKey": "RUN:w:1",
+            "scheduledFor": null,
+            "code": "orders:workflow:p-tx",
+            "payload": {
+              "run": "RUN",
+              "seq": 1
+            },
+            "messageGroup": null
+          }
+        ],
+        "pushes": [
+          {
+            "topic": "orders:workflow:RUN",
+            "type": "workflow.changed",
+            "data": {
+              "id": "RUN",
+              "workflow": "p-tx",
+              "state": "RUNNING",
+              "currentState": "a",
+              "stage": "prep",
+              "transitions": 0
+            },
+            "clientCode": "acme",
+            "messageGroup": "orders:workflow:RUN"
+          },
+          {
+            "topic": "orders:workflow:RUN",
+            "type": "workflow.changed",
+            "data": {
+              "id": "RUN",
+              "workflow": "p-tx",
+              "state": "COMPLETED",
+              "currentState": "b",
+              "stage": "done",
+              "transitions": 2
+            },
+            "clientCode": "acme",
+            "messageGroup": "orders:workflow:RUN"
+          }
+        ],
+        "events": [
+          {
+            "specVersion": "1.0",
+            "type": "orders:workflow:run:ended",
+            "source": "orders:workflow",
+            "subject": "workflow.run.RUN",
+            "data": {
+              "id": "RUN",
+              "workflow": "p-tx",
+              "version": 1,
+              "state": "COMPLETED",
+              "currentState": "b",
+              "startedBy": "usr_1",
+              "createdAt": "+0s",
+              "startedAt": "+0s",
+              "finishedAt": "+0s"
+            },
+            "messageGroup": "workflow:run:RUN",
+            "clientCode": "acme",
+            "contextData": [
+              {
+                "key": "principalId",
+                "value": "svc_workflowtest"
+              },
+              {
+                "key": "executionId",
+                "value": "(generated)"
+              }
+            ],
+            "rowMessageGroup": "workflow:run:RUN"
+          }
+        ],
+        "dispositions": [],
+        "externalKeys": [],
+        "failures": []
+      }
+    },
+    "permanent-failure-exhausted-no-target": {
+      "kind": "p-exhausted",
+      "steps": [
+        "run",
+        "advance:10s",
+        "run",
+        "advance:10s",
+        "run"
+      ],
+      "expect": {
+        "run": {
+          "cancel_reason": null,
+          "cancel_requested_at": null,
+          "current_state": "call",
+          "data": "{\"n\": 0}",
+          "deadline_at": null,
+          "dispatch_seq": "2",
+          "error_code": "STEP_FAILED",
+          "error_message": "State failed after exhausting retries.",
+          "error_step": "call",
+          "finished_at": "+10s",
+          "output": null,
+          "progress_pushed_at": "+10s",
+          "stage": null,
+          "started_at": "+0s",
+          "state": "FAILED",
+          "state_attempts": "2",
+          "transitions": "2",
+          "wake_at": null,
+          "workflow": "p-exhausted"
+        },
+        "transitions": [
+          {
+            "actor_id": null,
+            "attempts": "1",
+            "detail": null,
+            "duration_ms": "0",
+            "error_code": "STEP_FAILED",
+            "error_message": null,
+            "finished_at": "+0s",
+            "next_state": null,
+            "outcome": "RETRY",
+            "seq": "1",
+            "signal_token": null,
+            "started_at": "+0s",
+            "state_kind": "EXTERNAL",
+            "state_name": "call"
+          },
+          {
+            "actor_id": null,
+            "attempts": "2",
+            "detail": null,
+            "duration_ms": "0",
+            "error_code": "STEP_FAILED",
+            "error_message": "State failed after exhausting retries.",
+            "finished_at": "+10s",
+            "next_state": null,
+            "outcome": "FAILED",
+            "seq": "2",
+            "signal_token": null,
+            "started_at": "+10s",
+            "state_kind": "EXTERNAL",
+            "state_name": "call"
+          }
+        ],
+        "wakeJobs": [
+          {
+            "idempotencyKey": "RUN:w:1",
+            "scheduledFor": null,
+            "code": "orders:workflow:p-exhausted",
+            "payload": {
+              "run": "RUN",
+              "seq": 1
+            },
+            "messageGroup": null
+          },
+          {
+            "idempotencyKey": "RUN:w:2",
+            "scheduledFor": "+10s",
+            "code": "orders:workflow:p-exhausted",
+            "payload": {
+              "run": "RUN",
+              "seq": 2
+            },
+            "messageGroup": null
+          }
+        ],
+        "pushes": [
+          {
+            "topic": "orders:workflow:RUN",
+            "type": "workflow.changed",
+            "data": {
+              "id": "RUN",
+              "workflow": "p-exhausted",
+              "state": "RUNNING",
+              "currentState": "call",
+              "transitions": 0
+            },
+            "clientCode": "acme",
+            "messageGroup": "orders:workflow:RUN"
+          },
+          {
+            "topic": "orders:workflow:RUN",
+            "type": "workflow.changed",
+            "data": {
+              "id": "RUN",
+              "workflow": "p-exhausted",
+              "state": "RETRYING",
+              "currentState": "call",
+              "transitions": 1
+            },
+            "clientCode": "acme",
+            "messageGroup": "orders:workflow:RUN"
+          },
+          {
+            "topic": "orders:workflow:RUN",
+            "type": "workflow.changed",
+            "data": {
+              "id": "RUN",
+              "workflow": "p-exhausted",
+              "state": "FAILED",
+              "currentState": "call",
+              "transitions": 2
+            },
+            "clientCode": "acme",
+            "messageGroup": "orders:workflow:RUN"
+          }
+        ],
+        "events": [
+          {
+            "specVersion": "1.0",
+            "type": "orders:workflow:run:ended",
+            "source": "orders:workflow",
+            "subject": "workflow.run.RUN",
+            "data": {
+              "id": "RUN",
+              "workflow": "p-exhausted",
+              "version": 1,
+              "state": "FAILED",
+              "currentState": "call",
+              "errorCode": "STEP_FAILED",
+              "startedBy": "usr_1",
+              "createdAt": "+0s",
+              "startedAt": "+0s",
+              "finishedAt": "+10s"
+            },
+            "messageGroup": "workflow:run:RUN",
+            "clientCode": "acme",
+            "contextData": [
+              {
+                "key": "principalId",
+                "value": "svc_workflowtest"
+              },
+              {
+                "key": "executionId",
+                "value": "(generated)"
+              }
+            ],
+            "rowMessageGroup": "workflow:run:RUN"
+          }
+        ],
+        "dispositions": [],
+        "externalKeys": [
+          "1:RUN:call:0",
+          "2:RUN:call:0"
+        ],
+        "failures": []
+      }
+    },
+    "permanent-failure-exhausted-with-target": {
+      "kind": "p-exhausted-target",
+      "steps": [
+        "run",
+        "advance:10s",
+        "run",
+        "advance:10s",
+        "run"
+      ],
+      "expect": {
+        "run": {
+          "cancel_reason": null,
+          "cancel_requested_at": null,
+          "current_state": "refund",
+          "data": "{\"n\": 0}",
+          "deadline_at": null,
+          "dispatch_seq": "3",
+          "error_code": null,
+          "error_message": null,
+          "error_step": null,
+          "finished_at": "+10s",
+          "output": "{\"ok\": false}",
+          "progress_pushed_at": "+10s",
+          "stage": null,
+          "started_at": "+0s",
+          "state": "COMPLETED",
+          "state_attempts": "0",
+          "transitions": "3",
+          "wake_at": null,
+          "workflow": "p-exhausted-target"
+        },
+        "transitions": [
+          {
+            "actor_id": null,
+            "attempts": "1",
+            "detail": null,
+            "duration_ms": "0",
+            "error_code": "STEP_FAILED",
+            "error_message": null,
+            "finished_at": "+0s",
+            "next_state": null,
+            "outcome": "RETRY",
+            "seq": "1",
+            "signal_token": null,
+            "started_at": "+0s",
+            "state_kind": "EXTERNAL",
+            "state_name": "call"
+          },
+          {
+            "actor_id": null,
+            "attempts": "2",
+            "detail": null,
+            "duration_ms": "0",
+            "error_code": "STEP_FAILED",
+            "error_message": "State failed permanently; entering compensation state.",
+            "finished_at": "+10s",
+            "next_state": "refund",
+            "outcome": "FAILED",
+            "seq": "2",
+            "signal_token": null,
+            "started_at": "+10s",
+            "state_kind": "EXTERNAL",
+            "state_name": "call"
+          },
+          {
+            "actor_id": null,
+            "attempts": "1",
+            "detail": null,
+            "duration_ms": "0",
+            "error_code": null,
+            "error_message": null,
+            "finished_at": "+10s",
+            "next_state": null,
+            "outcome": "COMPLETED",
+            "seq": "3",
+            "signal_token": null,
+            "started_at": "+10s",
+            "state_kind": "TX",
+            "state_name": "refund"
+          }
+        ],
+        "wakeJobs": [
+          {
+            "idempotencyKey": "RUN:w:1",
+            "scheduledFor": null,
+            "code": "orders:workflow:p-exhausted-target",
+            "payload": {
+              "run": "RUN",
+              "seq": 1
+            },
+            "messageGroup": null
+          },
+          {
+            "idempotencyKey": "RUN:w:2",
+            "scheduledFor": "+10s",
+            "code": "orders:workflow:p-exhausted-target",
+            "payload": {
+              "run": "RUN",
+              "seq": 2
+            },
+            "messageGroup": null
+          },
+          {
+            "idempotencyKey": "RUN:w:3",
+            "scheduledFor": null,
+            "code": "orders:workflow:p-exhausted-target",
+            "payload": {
+              "run": "RUN",
+              "seq": 3
+            },
+            "messageGroup": null
+          }
+        ],
+        "pushes": [
+          {
+            "topic": "orders:workflow:RUN",
+            "type": "workflow.changed",
+            "data": {
+              "id": "RUN",
+              "workflow": "p-exhausted-target",
+              "state": "RUNNING",
+              "currentState": "call",
+              "transitions": 0
+            },
+            "clientCode": "acme",
+            "messageGroup": "orders:workflow:RUN"
+          },
+          {
+            "topic": "orders:workflow:RUN",
+            "type": "workflow.changed",
+            "data": {
+              "id": "RUN",
+              "workflow": "p-exhausted-target",
+              "state": "RETRYING",
+              "currentState": "call",
+              "transitions": 1
+            },
+            "clientCode": "acme",
+            "messageGroup": "orders:workflow:RUN"
+          },
+          {
+            "topic": "orders:workflow:RUN",
+            "type": "workflow.changed",
+            "data": {
+              "id": "RUN",
+              "workflow": "p-exhausted-target",
+              "state": "RUNNING",
+              "currentState": "refund",
+              "transitions": 2
+            },
+            "clientCode": "acme",
+            "messageGroup": "orders:workflow:RUN"
+          },
+          {
+            "topic": "orders:workflow:RUN",
+            "type": "workflow.changed",
+            "data": {
+              "id": "RUN",
+              "workflow": "p-exhausted-target",
+              "state": "COMPLETED",
+              "currentState": "refund",
+              "transitions": 3
+            },
+            "clientCode": "acme",
+            "messageGroup": "orders:workflow:RUN"
+          }
+        ],
+        "events": [
+          {
+            "specVersion": "1.0",
+            "type": "orders:workflow:run:ended",
+            "source": "orders:workflow",
+            "subject": "workflow.run.RUN",
+            "data": {
+              "id": "RUN",
+              "workflow": "p-exhausted-target",
+              "version": 1,
+              "state": "COMPLETED",
+              "currentState": "refund",
+              "startedBy": "usr_1",
+              "createdAt": "+0s",
+              "startedAt": "+0s",
+              "finishedAt": "+10s"
+            },
+            "messageGroup": "workflow:run:RUN",
+            "clientCode": "acme",
+            "contextData": [
+              {
+                "key": "principalId",
+                "value": "svc_workflowtest"
+              },
+              {
+                "key": "executionId",
+                "value": "(generated)"
+              }
+            ],
+            "rowMessageGroup": "workflow:run:RUN"
+          }
+        ],
+        "dispositions": [],
+        "externalKeys": [
+          "1:RUN:call:0",
+          "2:RUN:call:0"
+        ],
+        "failures": []
+      }
+    },
+    "permanent-failure-fatal-no-target": {
+      "kind": "p-fatal",
+      "steps": [
+        "run"
+      ],
+      "expect": {
+        "run": {
+          "cancel_reason": null,
+          "cancel_requested_at": null,
+          "current_state": "call",
+          "data": "{\"n\": 0}",
+          "deadline_at": null,
+          "dispatch_seq": "1",
+          "error_code": "card_declined",
+          "error_message": "State failed permanently.",
+          "error_step": "call",
+          "finished_at": "+0s",
+          "output": null,
+          "progress_pushed_at": "+0s",
+          "stage": null,
+          "started_at": "+0s",
+          "state": "FAILED",
+          "state_attempts": "1",
+          "transitions": "1",
+          "wake_at": null,
+          "workflow": "p-fatal"
+        },
+        "transitions": [
+          {
+            "actor_id": null,
+            "attempts": "1",
+            "detail": null,
+            "duration_ms": "0",
+            "error_code": "card_declined",
+            "error_message": "State failed permanently.",
+            "finished_at": "+0s",
+            "next_state": null,
+            "outcome": "FAILED",
+            "seq": "1",
+            "signal_token": null,
+            "started_at": "+0s",
+            "state_kind": "EXTERNAL",
+            "state_name": "call"
+          }
+        ],
+        "wakeJobs": [
+          {
+            "idempotencyKey": "RUN:w:1",
+            "scheduledFor": null,
+            "code": "orders:workflow:p-fatal",
+            "payload": {
+              "run": "RUN",
+              "seq": 1
+            },
+            "messageGroup": null
+          }
+        ],
+        "pushes": [
+          {
+            "topic": "orders:workflow:RUN",
+            "type": "workflow.changed",
+            "data": {
+              "id": "RUN",
+              "workflow": "p-fatal",
+              "state": "RUNNING",
+              "currentState": "call",
+              "transitions": 0
+            },
+            "clientCode": "acme",
+            "messageGroup": "orders:workflow:RUN"
+          },
+          {
+            "topic": "orders:workflow:RUN",
+            "type": "workflow.changed",
+            "data": {
+              "id": "RUN",
+              "workflow": "p-fatal",
+              "state": "FAILED",
+              "currentState": "call",
+              "transitions": 1
+            },
+            "clientCode": "acme",
+            "messageGroup": "orders:workflow:RUN"
+          }
+        ],
+        "events": [
+          {
+            "specVersion": "1.0",
+            "type": "orders:workflow:run:ended",
+            "source": "orders:workflow",
+            "subject": "workflow.run.RUN",
+            "data": {
+              "id": "RUN",
+              "workflow": "p-fatal",
+              "version": 1,
+              "state": "FAILED",
+              "currentState": "call",
+              "errorCode": "card_declined",
+              "startedBy": "usr_1",
+              "createdAt": "+0s",
+              "startedAt": "+0s",
+              "finishedAt": "+0s"
+            },
+            "messageGroup": "workflow:run:RUN",
+            "clientCode": "acme",
+            "contextData": [
+              {
+                "key": "principalId",
+                "value": "svc_workflowtest"
+              },
+              {
+                "key": "executionId",
+                "value": "(generated)"
+              }
+            ],
+            "rowMessageGroup": "workflow:run:RUN"
+          }
+        ],
+        "dispositions": [],
+        "externalKeys": [
+          "1:RUN:call:0"
+        ],
+        "failures": []
+      }
+    },
+    "permanent-failure-fatal-with-target": {
+      "kind": "p-fatal-target",
+      "steps": [
+        "run"
+      ],
+      "expect": {
+        "run": {
+          "cancel_reason": null,
+          "cancel_requested_at": null,
+          "current_state": "refund",
+          "data": "{\"n\": 0}",
+          "deadline_at": null,
+          "dispatch_seq": "2",
+          "error_code": null,
+          "error_message": null,
+          "error_step": null,
+          "finished_at": "+0s",
+          "output": "{\"ok\": false}",
+          "progress_pushed_at": "+0s",
+          "stage": null,
+          "started_at": "+0s",
+          "state": "COMPLETED",
+          "state_attempts": "0",
+          "transitions": "2",
+          "wake_at": null,
+          "workflow": "p-fatal-target"
+        },
+        "transitions": [
+          {
+            "actor_id": null,
+            "attempts": "1",
+            "detail": null,
+            "duration_ms": "0",
+            "error_code": "card_declined",
+            "error_message": "State failed permanently; entering compensation state.",
+            "finished_at": "+0s",
+            "next_state": "refund",
+            "outcome": "FAILED",
+            "seq": "1",
+            "signal_token": null,
+            "started_at": "+0s",
+            "state_kind": "EXTERNAL",
+            "state_name": "call"
+          },
+          {
+            "actor_id": null,
+            "attempts": "1",
+            "detail": null,
+            "duration_ms": "0",
+            "error_code": null,
+            "error_message": null,
+            "finished_at": "+0s",
+            "next_state": null,
+            "outcome": "COMPLETED",
+            "seq": "2",
+            "signal_token": null,
+            "started_at": "+0s",
+            "state_kind": "TX",
+            "state_name": "refund"
+          }
+        ],
+        "wakeJobs": [
+          {
+            "idempotencyKey": "RUN:w:1",
+            "scheduledFor": null,
+            "code": "orders:workflow:p-fatal-target",
+            "payload": {
+              "run": "RUN",
+              "seq": 1
+            },
+            "messageGroup": null
+          },
+          {
+            "idempotencyKey": "RUN:w:2",
+            "scheduledFor": null,
+            "code": "orders:workflow:p-fatal-target",
+            "payload": {
+              "run": "RUN",
+              "seq": 2
+            },
+            "messageGroup": null
+          }
+        ],
+        "pushes": [
+          {
+            "topic": "orders:workflow:RUN",
+            "type": "workflow.changed",
+            "data": {
+              "id": "RUN",
+              "workflow": "p-fatal-target",
+              "state": "RUNNING",
+              "currentState": "call",
+              "transitions": 0
+            },
+            "clientCode": "acme",
+            "messageGroup": "orders:workflow:RUN"
+          },
+          {
+            "topic": "orders:workflow:RUN",
+            "type": "workflow.changed",
+            "data": {
+              "id": "RUN",
+              "workflow": "p-fatal-target",
+              "state": "RUNNING",
+              "currentState": "refund",
+              "transitions": 1
+            },
+            "clientCode": "acme",
+            "messageGroup": "orders:workflow:RUN"
+          },
+          {
+            "topic": "orders:workflow:RUN",
+            "type": "workflow.changed",
+            "data": {
+              "id": "RUN",
+              "workflow": "p-fatal-target",
+              "state": "COMPLETED",
+              "currentState": "refund",
+              "transitions": 2
+            },
+            "clientCode": "acme",
+            "messageGroup": "orders:workflow:RUN"
+          }
+        ],
+        "events": [
+          {
+            "specVersion": "1.0",
+            "type": "orders:workflow:run:ended",
+            "source": "orders:workflow",
+            "subject": "workflow.run.RUN",
+            "data": {
+              "id": "RUN",
+              "workflow": "p-fatal-target",
+              "version": 1,
+              "state": "COMPLETED",
+              "currentState": "refund",
+              "startedBy": "usr_1",
+              "createdAt": "+0s",
+              "startedAt": "+0s",
+              "finishedAt": "+0s"
+            },
+            "messageGroup": "workflow:run:RUN",
+            "clientCode": "acme",
+            "contextData": [
+              {
+                "key": "principalId",
+                "value": "svc_workflowtest"
+              },
+              {
+                "key": "executionId",
+                "value": "(generated)"
+              }
+            ],
+            "rowMessageGroup": "workflow:run:RUN"
+          }
+        ],
+        "dispositions": [],
+        "externalKeys": [
+          "1:RUN:call:0"
+        ],
+        "failures": []
+      }
+    },
+    "external-retries-once-then-succeeds": {
+      "kind": "p-ext-once",
+      "steps": [
+        "run",
+        "advance:10s",
+        "run"
+      ],
+      "expect": {
+        "run": {
+          "cancel_reason": null,
+          "cancel_requested_at": null,
+          "current_state": "done",
+          "data": "{\"n\": 1}",
+          "deadline_at": null,
+          "dispatch_seq": "2",
+          "error_code": null,
+          "error_message": null,
+          "error_step": null,
+          "finished_at": "+10s",
+          "output": "{\"ok\": true}",
+          "progress_pushed_at": "+10s",
+          "stage": null,
+          "started_at": "+0s",
+          "state": "COMPLETED",
+          "state_attempts": "0",
+          "transitions": "3",
+          "wake_at": null,
+          "workflow": "p-ext-once"
+        },
+        "transitions": [
+          {
+            "actor_id": null,
+            "attempts": "1",
+            "detail": null,
+            "duration_ms": "0",
+            "error_code": "STEP_FAILED",
+            "error_message": null,
+            "finished_at": "+0s",
+            "next_state": null,
+            "outcome": "RETRY",
+            "seq": "1",
+            "signal_token": null,
+            "started_at": "+0s",
+            "state_kind": "EXTERNAL",
+            "state_name": "call"
+          },
+          {
+            "actor_id": null,
+            "attempts": "2",
+            "detail": null,
+            "duration_ms": "0",
+            "error_code": null,
+            "error_message": null,
+            "finished_at": "+10s",
+            "next_state": "done",
+            "outcome": "GOTO",
+            "seq": "2",
+            "signal_token": null,
+            "started_at": "+10s",
+            "state_kind": "EXTERNAL",
+            "state_name": "call"
+          },
+          {
+            "actor_id": null,
+            "attempts": "1",
+            "detail": null,
+            "duration_ms": "0",
+            "error_code": null,
+            "error_message": null,
+            "finished_at": "+10s",
+            "next_state": null,
+            "outcome": "COMPLETED",
+            "seq": "3",
+            "signal_token": null,
+            "started_at": "+10s",
+            "state_kind": "TX",
+            "state_name": "done"
+          }
+        ],
+        "wakeJobs": [
+          {
+            "idempotencyKey": "RUN:w:1",
+            "scheduledFor": null,
+            "code": "orders:workflow:p-ext-once",
+            "payload": {
+              "run": "RUN",
+              "seq": 1
+            },
+            "messageGroup": null
+          },
+          {
+            "idempotencyKey": "RUN:w:2",
+            "scheduledFor": "+10s",
+            "code": "orders:workflow:p-ext-once",
+            "payload": {
+              "run": "RUN",
+              "seq": 2
+            },
+            "messageGroup": null
+          }
+        ],
+        "pushes": [
+          {
+            "topic": "orders:workflow:RUN",
+            "type": "workflow.changed",
+            "data": {
+              "id": "RUN",
+              "workflow": "p-ext-once",
+              "state": "RUNNING",
+              "currentState": "call",
+              "transitions": 0
+            },
+            "clientCode": "acme",
+            "messageGroup": "orders:workflow:RUN"
+          },
+          {
+            "topic": "orders:workflow:RUN",
+            "type": "workflow.changed",
+            "data": {
+              "id": "RUN",
+              "workflow": "p-ext-once",
+              "state": "RETRYING",
+              "currentState": "call",
+              "transitions": 1
+            },
+            "clientCode": "acme",
+            "messageGroup": "orders:workflow:RUN"
+          },
+          {
+            "topic": "orders:workflow:RUN",
+            "type": "workflow.changed",
+            "data": {
+              "id": "RUN",
+              "workflow": "p-ext-once",
+              "state": "RUNNING",
+              "currentState": "done",
+              "transitions": 2
+            },
+            "clientCode": "acme",
+            "messageGroup": "orders:workflow:RUN"
+          },
+          {
+            "topic": "orders:workflow:RUN",
+            "type": "workflow.changed",
+            "data": {
+              "id": "RUN",
+              "workflow": "p-ext-once",
+              "state": "COMPLETED",
+              "currentState": "done",
+              "transitions": 3
+            },
+            "clientCode": "acme",
+            "messageGroup": "orders:workflow:RUN"
+          }
+        ],
+        "events": [
+          {
+            "specVersion": "1.0",
+            "type": "orders:workflow:run:ended",
+            "source": "orders:workflow",
+            "subject": "workflow.run.RUN",
+            "data": {
+              "id": "RUN",
+              "workflow": "p-ext-once",
+              "version": 1,
+              "state": "COMPLETED",
+              "currentState": "done",
+              "startedBy": "usr_1",
+              "createdAt": "+0s",
+              "startedAt": "+0s",
+              "finishedAt": "+10s"
+            },
+            "messageGroup": "workflow:run:RUN",
+            "clientCode": "acme",
+            "contextData": [
+              {
+                "key": "principalId",
+                "value": "svc_workflowtest"
+              },
+              {
+                "key": "executionId",
+                "value": "(generated)"
+              }
+            ],
+            "rowMessageGroup": "workflow:run:RUN"
+          }
+        ],
+        "dispositions": [],
+        "externalKeys": [
+          "1:RUN:call:0",
+          "2:RUN:call:0"
+        ],
+        "failures": []
+      }
+    },
+    "sleep": {
+      "kind": "p-sleep",
+      "steps": [
+        "run",
+        "advance:1h",
+        "run"
+      ],
+      "expect": {
+        "run": {
+          "cancel_reason": null,
+          "cancel_requested_at": null,
+          "current_state": "b",
+          "data": "{\"n\": 2}",
+          "deadline_at": null,
+          "dispatch_seq": "2",
+          "error_code": null,
+          "error_message": null,
+          "error_step": null,
+          "finished_at": "+3600s",
+          "output": "{\"ok\": true}",
+          "progress_pushed_at": "+3600s",
+          "stage": null,
+          "started_at": "+0s",
+          "state": "COMPLETED",
+          "state_attempts": "0",
+          "transitions": "2",
+          "wake_at": null,
+          "workflow": "p-sleep"
+        },
+        "transitions": [
+          {
+            "actor_id": null,
+            "attempts": "1",
+            "detail": null,
+            "duration_ms": "0",
+            "error_code": null,
+            "error_message": null,
+            "finished_at": "+0s",
+            "next_state": "b",
+            "outcome": "SLEEP",
+            "seq": "1",
+            "signal_token": null,
+            "started_at": "+0s",
+            "state_kind": "TX",
+            "state_name": "a"
+          },
+          {
+            "actor_id": null,
+            "attempts": "1",
+            "detail": null,
+            "duration_ms": "0",
+            "error_code": null,
+            "error_message": null,
+            "finished_at": "+3600s",
+            "next_state": null,
+            "outcome": "COMPLETED",
+            "seq": "2",
+            "signal_token": null,
+            "started_at": "+3600s",
+            "state_kind": "TX",
+            "state_name": "b"
+          }
+        ],
+        "wakeJobs": [
+          {
+            "idempotencyKey": "RUN:w:1",
+            "scheduledFor": null,
+            "code": "orders:workflow:p-sleep",
+            "payload": {
+              "run": "RUN",
+              "seq": 1
+            },
+            "messageGroup": null
+          },
+          {
+            "idempotencyKey": "RUN:w:2",
+            "scheduledFor": "+3600s",
+            "code": "orders:workflow:p-sleep",
+            "payload": {
+              "run": "RUN",
+              "seq": 2
+            },
+            "messageGroup": null
+          }
+        ],
+        "pushes": [
+          {
+            "topic": "orders:workflow:RUN",
+            "type": "workflow.changed",
+            "data": {
+              "id": "RUN",
+              "workflow": "p-sleep",
+              "state": "RUNNING",
+              "currentState": "a",
+              "transitions": 0
+            },
+            "clientCode": "acme",
+            "messageGroup": "orders:workflow:RUN"
+          },
+          {
+            "topic": "orders:workflow:RUN",
+            "type": "workflow.changed",
+            "data": {
+              "id": "RUN",
+              "workflow": "p-sleep",
+              "state": "SLEEPING",
+              "currentState": "b",
+              "transitions": 1
+            },
+            "clientCode": "acme",
+            "messageGroup": "orders:workflow:RUN"
+          },
+          {
+            "topic": "orders:workflow:RUN",
+            "type": "workflow.changed",
+            "data": {
+              "id": "RUN",
+              "workflow": "p-sleep",
+              "state": "COMPLETED",
+              "currentState": "b",
+              "transitions": 2
+            },
+            "clientCode": "acme",
+            "messageGroup": "orders:workflow:RUN"
+          }
+        ],
+        "events": [
+          {
+            "specVersion": "1.0",
+            "type": "orders:workflow:run:ended",
+            "source": "orders:workflow",
+            "subject": "workflow.run.RUN",
+            "data": {
+              "id": "RUN",
+              "workflow": "p-sleep",
+              "version": 1,
+              "state": "COMPLETED",
+              "currentState": "b",
+              "startedBy": "usr_1",
+              "createdAt": "+0s",
+              "startedAt": "+0s",
+              "finishedAt": "+3600s"
+            },
+            "messageGroup": "workflow:run:RUN",
+            "clientCode": "acme",
+            "contextData": [
+              {
+                "key": "principalId",
+                "value": "svc_workflowtest"
+              },
+              {
+                "key": "executionId",
+                "value": "(generated)"
+              }
+            ],
+            "rowMessageGroup": "workflow:run:RUN"
+          }
+        ],
+        "dispositions": [],
+        "externalKeys": [],
+        "failures": []
+      }
+    },
+    "wait-resumed": {
+      "kind": "p-wait",
+      "steps": [
+        "run",
+        "resume",
+        "run",
+        "advance:1h",
+        "run"
+      ],
+      "expect": {
+        "run": {
+          "cancel_reason": null,
+          "cancel_requested_at": null,
+          "current_state": "w",
+          "data": "{\"n\": 2}",
+          "deadline_at": null,
+          "dispatch_seq": "3",
+          "error_code": null,
+          "error_message": null,
+          "error_step": null,
+          "finished_at": "+0s",
+          "output": "{\"ok\": true}",
+          "progress_pushed_at": "+0s",
+          "stage": null,
+          "started_at": "+0s",
+          "state": "COMPLETED",
+          "state_attempts": "0",
+          "transitions": "3",
+          "wake_at": null,
+          "workflow": "p-wait"
+        },
+        "transitions": [
+          {
+            "actor_id": null,
+            "attempts": "1",
+            "detail": null,
+            "duration_ms": "0",
+            "error_code": null,
+            "error_message": null,
+            "finished_at": "+0s",
+            "next_state": "w",
+            "outcome": "GOTO",
+            "seq": "1",
+            "signal_token": null,
+            "started_at": "+0s",
+            "state_kind": "TX",
+            "state_name": "a"
+          },
+          {
+            "actor_id": null,
+            "attempts": "1",
+            "detail": null,
+            "duration_ms": "0",
+            "error_code": null,
+            "error_message": null,
+            "finished_at": "+0s",
+            "next_state": null,
+            "outcome": "WAIT",
+            "seq": "2",
+            "signal_token": "approval:k1",
+            "started_at": "+0s",
+            "state_kind": "WAIT",
+            "state_name": "w"
+          },
+          {
+            "actor_id": "usr_1",
+            "attempts": "1",
+            "detail": null,
+            "duration_ms": "0",
+            "error_code": null,
+            "error_message": null,
+            "finished_at": "+0s",
+            "next_state": null,
+            "outcome": "COMPLETED",
+            "seq": "3",
+            "signal_token": "approval:k1",
+            "started_at": "+0s",
+            "state_kind": "WAIT",
+            "state_name": "w"
+          }
+        ],
+        "wakeJobs": [
+          {
+            "idempotencyKey": "RUN:w:1",
+            "scheduledFor": null,
+            "code": "orders:workflow:p-wait",
+            "payload": {
+              "run": "RUN",
+              "seq": 1
+            },
+            "messageGroup": null
+          },
+          {
+            "idempotencyKey": "RUN:w:2",
+            "scheduledFor": "+3600s",
+            "code": "orders:workflow:p-wait",
+            "payload": {
+              "run": "RUN",
+              "seq": 2
+            },
+            "messageGroup": null
+          },
+          {
+            "idempotencyKey": "RUN:w:3",
+            "scheduledFor": null,
+            "code": "orders:workflow:p-wait",
+            "payload": {
+              "run": "RUN",
+              "seq": 3
+            },
+            "messageGroup": null
+          }
+        ],
+        "pushes": [
+          {
+            "topic": "orders:workflow:RUN",
+            "type": "workflow.changed",
+            "data": {
+              "id": "RUN",
+              "workflow": "p-wait",
+              "state": "RUNNING",
+              "currentState": "a",
+              "transitions": 0
+            },
+            "clientCode": "acme",
+            "messageGroup": "orders:workflow:RUN"
+          },
+          {
+            "topic": "orders:workflow:RUN",
+            "type": "workflow.changed",
+            "data": {
+              "id": "RUN",
+              "workflow": "p-wait",
+              "state": "WAITING",
+              "currentState": "w",
+              "transitions": 2
+            },
+            "clientCode": "acme",
+            "messageGroup": "orders:workflow:RUN"
+          },
+          {
+            "topic": "orders:workflow:RUN",
+            "type": "workflow.changed",
+            "data": {
+              "id": "RUN",
+              "workflow": "p-wait",
+              "state": "COMPLETED",
+              "currentState": "w",
+              "transitions": 3
+            },
+            "clientCode": "acme",
+            "messageGroup": "orders:workflow:RUN"
+          }
+        ],
+        "events": [
+          {
+            "specVersion": "1.0",
+            "type": "orders:workflow:run:ended",
+            "source": "orders:workflow",
+            "subject": "workflow.run.RUN",
+            "data": {
+              "id": "RUN",
+              "workflow": "p-wait",
+              "version": 1,
+              "state": "COMPLETED",
+              "currentState": "w",
+              "startedBy": "usr_1",
+              "createdAt": "+0s",
+              "startedAt": "+0s",
+              "finishedAt": "+0s"
+            },
+            "messageGroup": "workflow:run:RUN",
+            "clientCode": "acme",
+            "contextData": [
+              {
+                "key": "principalId",
+                "value": "svc_workflowtest"
+              },
+              {
+                "key": "executionId",
+                "value": "(generated)"
+              }
+            ],
+            "rowMessageGroup": "workflow:run:RUN"
+          }
+        ],
+        "dispositions": [],
+        "externalKeys": [],
+        "failures": []
+      }
+    },
+    "wait-times-out": {
+      "kind": "p-wait",
+      "steps": [
+        "run",
+        "advance:1h",
+        "run"
+      ],
+      "expect": {
+        "run": {
+          "cancel_reason": null,
+          "cancel_requested_at": null,
+          "current_state": "late",
+          "data": "{\"n\": 2}",
+          "deadline_at": null,
+          "dispatch_seq": "2",
+          "error_code": null,
+          "error_message": null,
+          "error_step": null,
+          "finished_at": "+3600s",
+          "output": "{\"ok\": false, \"late\": true}",
+          "progress_pushed_at": "+3600s",
+          "stage": null,
+          "started_at": "+0s",
+          "state": "COMPLETED",
+          "state_attempts": "0",
+          "transitions": "4",
+          "wake_at": null,
+          "workflow": "p-wait"
+        },
+        "transitions": [
+          {
+            "actor_id": null,
+            "attempts": "1",
+            "detail": null,
+            "duration_ms": "0",
+            "error_code": null,
+            "error_message": null,
+            "finished_at": "+0s",
+            "next_state": "w",
+            "outcome": "GOTO",
+            "seq": "1",
+            "signal_token": null,
+            "started_at": "+0s",
+            "state_kind": "TX",
+            "state_name": "a"
+          },
+          {
+            "actor_id": null,
+            "attempts": "1",
+            "detail": null,
+            "duration_ms": "0",
+            "error_code": null,
+            "error_message": null,
+            "finished_at": "+0s",
+            "next_state": null,
+            "outcome": "WAIT",
+            "seq": "2",
+            "signal_token": "approval:k1",
+            "started_at": "+0s",
+            "state_kind": "WAIT",
+            "state_name": "w"
+          },
+          {
+            "actor_id": null,
+            "attempts": "1",
+            "detail": null,
+            "duration_ms": "0",
+            "error_code": null,
+            "error_message": null,
+            "finished_at": "+3600s",
+            "next_state": "late",
+            "outcome": "TIMED_OUT",
+            "seq": "3",
+            "signal_token": null,
+            "started_at": "+3600s",
+            "state_kind": "WAIT",
+            "state_name": "w"
+          },
+          {
+            "actor_id": null,
+            "attempts": "1",
+            "detail": null,
+            "duration_ms": "0",
+            "error_code": null,
+            "error_message": null,
+            "finished_at": "+3600s",
+            "next_state": null,
+            "outcome": "COMPLETED",
+            "seq": "4",
+            "signal_token": null,
+            "started_at": "+3600s",
+            "state_kind": "TX",
+            "state_name": "late"
+          }
+        ],
+        "wakeJobs": [
+          {
+            "idempotencyKey": "RUN:w:1",
+            "scheduledFor": null,
+            "code": "orders:workflow:p-wait",
+            "payload": {
+              "run": "RUN",
+              "seq": 1
+            },
+            "messageGroup": null
+          },
+          {
+            "idempotencyKey": "RUN:w:2",
+            "scheduledFor": "+3600s",
+            "code": "orders:workflow:p-wait",
+            "payload": {
+              "run": "RUN",
+              "seq": 2
+            },
+            "messageGroup": null
+          }
+        ],
+        "pushes": [
+          {
+            "topic": "orders:workflow:RUN",
+            "type": "workflow.changed",
+            "data": {
+              "id": "RUN",
+              "workflow": "p-wait",
+              "state": "RUNNING",
+              "currentState": "a",
+              "transitions": 0
+            },
+            "clientCode": "acme",
+            "messageGroup": "orders:workflow:RUN"
+          },
+          {
+            "topic": "orders:workflow:RUN",
+            "type": "workflow.changed",
+            "data": {
+              "id": "RUN",
+              "workflow": "p-wait",
+              "state": "WAITING",
+              "currentState": "w",
+              "transitions": 2
+            },
+            "clientCode": "acme",
+            "messageGroup": "orders:workflow:RUN"
+          },
+          {
+            "topic": "orders:workflow:RUN",
+            "type": "workflow.changed",
+            "data": {
+              "id": "RUN",
+              "workflow": "p-wait",
+              "state": "RUNNING",
+              "currentState": "late",
+              "transitions": 3
+            },
+            "clientCode": "acme",
+            "messageGroup": "orders:workflow:RUN"
+          },
+          {
+            "topic": "orders:workflow:RUN",
+            "type": "workflow.changed",
+            "data": {
+              "id": "RUN",
+              "workflow": "p-wait",
+              "state": "COMPLETED",
+              "currentState": "late",
+              "transitions": 4
+            },
+            "clientCode": "acme",
+            "messageGroup": "orders:workflow:RUN"
+          }
+        ],
+        "events": [
+          {
+            "specVersion": "1.0",
+            "type": "orders:workflow:run:ended",
+            "source": "orders:workflow",
+            "subject": "workflow.run.RUN",
+            "data": {
+              "id": "RUN",
+              "workflow": "p-wait",
+              "version": 1,
+              "state": "COMPLETED",
+              "currentState": "late",
+              "startedBy": "usr_1",
+              "createdAt": "+0s",
+              "startedAt": "+0s",
+              "finishedAt": "+3600s"
+            },
+            "messageGroup": "workflow:run:RUN",
+            "clientCode": "acme",
+            "contextData": [
+              {
+                "key": "principalId",
+                "value": "svc_workflowtest"
+              },
+              {
+                "key": "executionId",
+                "value": "(generated)"
+              }
+            ],
+            "rowMessageGroup": "workflow:run:RUN"
+          }
+        ],
+        "dispositions": [],
+        "externalKeys": [],
+        "failures": []
+      }
+    },
+    "cancel-while-waiting": {
+      "kind": "p-wait",
+      "steps": [
+        "run",
+        "cancel",
+        "run",
+        "advance:1h",
+        "run"
+      ],
+      "expect": {
+        "run": {
+          "cancel_reason": "no longer needed",
+          "cancel_requested_at": "+0s",
+          "current_state": "w",
+          "data": "{\"n\": 1}",
+          "deadline_at": null,
+          "dispatch_seq": "3",
+          "error_code": null,
+          "error_message": null,
+          "error_step": null,
+          "finished_at": "+0s",
+          "output": null,
+          "progress_pushed_at": "+0s",
+          "stage": null,
+          "started_at": "+0s",
+          "state": "CANCELLED",
+          "state_attempts": "0",
+          "transitions": "3",
+          "wake_at": null,
+          "workflow": "p-wait"
+        },
+        "transitions": [
+          {
+            "actor_id": null,
+            "attempts": "1",
+            "detail": null,
+            "duration_ms": "0",
+            "error_code": null,
+            "error_message": null,
+            "finished_at": "+0s",
+            "next_state": "w",
+            "outcome": "GOTO",
+            "seq": "1",
+            "signal_token": null,
+            "started_at": "+0s",
+            "state_kind": "TX",
+            "state_name": "a"
+          },
+          {
+            "actor_id": null,
+            "attempts": "1",
+            "detail": null,
+            "duration_ms": "0",
+            "error_code": null,
+            "error_message": null,
+            "finished_at": "+0s",
+            "next_state": null,
+            "outcome": "WAIT",
+            "seq": "2",
+            "signal_token": "approval:k1",
+            "started_at": "+0s",
+            "state_kind": "WAIT",
+            "state_name": "w"
+          },
+          {
+            "actor_id": "usr_1",
+            "attempts": "1",
+            "detail": null,
+            "duration_ms": "0",
+            "error_code": null,
+            "error_message": null,
+            "finished_at": "+0s",
+            "next_state": null,
+            "outcome": "CANCELLED",
+            "seq": "3",
+            "signal_token": null,
+            "started_at": "+0s",
+            "state_kind": "SYSTEM",
+            "state_name": "w"
+          }
+        ],
+        "wakeJobs": [
+          {
+            "idempotencyKey": "RUN:w:1",
+            "scheduledFor": null,
+            "code": "orders:workflow:p-wait",
+            "payload": {
+              "run": "RUN",
+              "seq": 1
+            },
+            "messageGroup": null
+          },
+          {
+            "idempotencyKey": "RUN:w:2",
+            "scheduledFor": "+3600s",
+            "code": "orders:workflow:p-wait",
+            "payload": {
+              "run": "RUN",
+              "seq": 2
+            },
+            "messageGroup": null
+          },
+          {
+            "idempotencyKey": "RUN:w:3",
+            "scheduledFor": null,
+            "code": "orders:workflow:p-wait",
+            "payload": {
+              "run": "RUN",
+              "seq": 3
+            },
+            "messageGroup": null
+          }
+        ],
+        "pushes": [
+          {
+            "topic": "orders:workflow:RUN",
+            "type": "workflow.changed",
+            "data": {
+              "id": "RUN",
+              "workflow": "p-wait",
+              "state": "RUNNING",
+              "currentState": "a",
+              "transitions": 0
+            },
+            "clientCode": "acme",
+            "messageGroup": "orders:workflow:RUN"
+          },
+          {
+            "topic": "orders:workflow:RUN",
+            "type": "workflow.changed",
+            "data": {
+              "id": "RUN",
+              "workflow": "p-wait",
+              "state": "WAITING",
+              "currentState": "w",
+              "transitions": 2
+            },
+            "clientCode": "acme",
+            "messageGroup": "orders:workflow:RUN"
+          },
+          {
+            "topic": "orders:workflow:RUN",
+            "type": "workflow.changed",
+            "data": {
+              "id": "RUN",
+              "workflow": "p-wait",
+              "state": "CANCELLED",
+              "currentState": "w",
+              "transitions": 3
+            },
+            "clientCode": "acme",
+            "messageGroup": "orders:workflow:RUN"
+          }
+        ],
+        "events": [
+          {
+            "specVersion": "1.0",
+            "type": "orders:workflow:run:ended",
+            "source": "orders:workflow",
+            "subject": "workflow.run.RUN",
+            "data": {
+              "id": "RUN",
+              "workflow": "p-wait",
+              "version": 1,
+              "state": "CANCELLED",
+              "currentState": "w",
+              "startedBy": "usr_1",
+              "createdAt": "+0s",
+              "startedAt": "+0s",
+              "finishedAt": "+0s"
+            },
+            "messageGroup": "workflow:run:RUN",
+            "clientCode": "acme",
+            "contextData": [
+              {
+                "key": "principalId",
+                "value": "svc_workflowtest"
+              },
+              {
+                "key": "executionId",
+                "value": "(generated)"
+              }
+            ],
+            "rowMessageGroup": "workflow:run:RUN"
+          }
+        ],
+        "dispositions": [],
+        "externalKeys": [],
+        "failures": []
+      }
+    },
+    "cancel-while-sleeping": {
+      "kind": "p-sleep",
+      "steps": [
+        "run",
+        "cancel",
+        "run",
+        "advance:1h",
+        "run"
+      ],
+      "expect": {
+        "run": {
+          "cancel_reason": "no longer needed",
+          "cancel_requested_at": "+0s",
+          "current_state": "b",
+          "data": "{\"n\": 1}",
+          "deadline_at": null,
+          "dispatch_seq": "3",
+          "error_code": null,
+          "error_message": null,
+          "error_step": null,
+          "finished_at": "+0s",
+          "output": null,
+          "progress_pushed_at": "+0s",
+          "stage": null,
+          "started_at": "+0s",
+          "state": "CANCELLED",
+          "state_attempts": "0",
+          "transitions": "2",
+          "wake_at": null,
+          "workflow": "p-sleep"
+        },
+        "transitions": [
+          {
+            "actor_id": null,
+            "attempts": "1",
+            "detail": null,
+            "duration_ms": "0",
+            "error_code": null,
+            "error_message": null,
+            "finished_at": "+0s",
+            "next_state": "b",
+            "outcome": "SLEEP",
+            "seq": "1",
+            "signal_token": null,
+            "started_at": "+0s",
+            "state_kind": "TX",
+            "state_name": "a"
+          },
+          {
+            "actor_id": "usr_1",
+            "attempts": "1",
+            "detail": null,
+            "duration_ms": "0",
+            "error_code": null,
+            "error_message": null,
+            "finished_at": "+0s",
+            "next_state": null,
+            "outcome": "CANCELLED",
+            "seq": "2",
+            "signal_token": null,
+            "started_at": "+0s",
+            "state_kind": "SYSTEM",
+            "state_name": "b"
+          }
+        ],
+        "wakeJobs": [
+          {
+            "idempotencyKey": "RUN:w:1",
+            "scheduledFor": null,
+            "code": "orders:workflow:p-sleep",
+            "payload": {
+              "run": "RUN",
+              "seq": 1
+            },
+            "messageGroup": null
+          },
+          {
+            "idempotencyKey": "RUN:w:2",
+            "scheduledFor": "+3600s",
+            "code": "orders:workflow:p-sleep",
+            "payload": {
+              "run": "RUN",
+              "seq": 2
+            },
+            "messageGroup": null
+          },
+          {
+            "idempotencyKey": "RUN:w:3",
+            "scheduledFor": null,
+            "code": "orders:workflow:p-sleep",
+            "payload": {
+              "run": "RUN",
+              "seq": 3
+            },
+            "messageGroup": null
+          }
+        ],
+        "pushes": [
+          {
+            "topic": "orders:workflow:RUN",
+            "type": "workflow.changed",
+            "data": {
+              "id": "RUN",
+              "workflow": "p-sleep",
+              "state": "RUNNING",
+              "currentState": "a",
+              "transitions": 0
+            },
+            "clientCode": "acme",
+            "messageGroup": "orders:workflow:RUN"
+          },
+          {
+            "topic": "orders:workflow:RUN",
+            "type": "workflow.changed",
+            "data": {
+              "id": "RUN",
+              "workflow": "p-sleep",
+              "state": "SLEEPING",
+              "currentState": "b",
+              "transitions": 1
+            },
+            "clientCode": "acme",
+            "messageGroup": "orders:workflow:RUN"
+          },
+          {
+            "topic": "orders:workflow:RUN",
+            "type": "workflow.changed",
+            "data": {
+              "id": "RUN",
+              "workflow": "p-sleep",
+              "state": "CANCELLED",
+              "currentState": "b",
+              "transitions": 2
+            },
+            "clientCode": "acme",
+            "messageGroup": "orders:workflow:RUN"
+          }
+        ],
+        "events": [
+          {
+            "specVersion": "1.0",
+            "type": "orders:workflow:run:ended",
+            "source": "orders:workflow",
+            "subject": "workflow.run.RUN",
+            "data": {
+              "id": "RUN",
+              "workflow": "p-sleep",
+              "version": 1,
+              "state": "CANCELLED",
+              "currentState": "b",
+              "startedBy": "usr_1",
+              "createdAt": "+0s",
+              "startedAt": "+0s",
+              "finishedAt": "+0s"
+            },
+            "messageGroup": "workflow:run:RUN",
+            "clientCode": "acme",
+            "contextData": [
+              {
+                "key": "principalId",
+                "value": "svc_workflowtest"
+              },
+              {
+                "key": "executionId",
+                "value": "(generated)"
+              }
+            ],
+            "rowMessageGroup": "workflow:run:RUN"
+          }
+        ],
+        "dispositions": [],
+        "externalKeys": [],
+        "failures": []
+      }
+    },
+    "unregistered-workflow": {
+      "kind": "p-sleep",
+      "steps": [
+        "ghost",
+        "deliver",
+        "advance:31s",
+        "deliver"
+      ],
+      "expect": {
+        "run": {
+          "cancel_reason": null,
+          "cancel_requested_at": null,
+          "current_state": "a",
+          "data": "{\"n\": 0}",
+          "deadline_at": null,
+          "dispatch_seq": "1",
+          "error_code": null,
+          "error_message": null,
+          "error_step": null,
+          "finished_at": null,
+          "output": null,
+          "progress_pushed_at": null,
+          "stage": null,
+          "started_at": null,
+          "state": "QUEUED",
+          "state_attempts": "0",
+          "transitions": "0",
+          "wake_at": null,
+          "workflow": "ghost"
+        },
+        "transitions": [],
+        "wakeJobs": [
+          {
+            "idempotencyKey": "RUN:w:1",
+            "scheduledFor": null,
+            "code": "orders:workflow:p-sleep",
+            "payload": {
+              "run": "RUN",
+              "seq": 1
+            },
+            "messageGroup": null
+          }
+        ],
+        "pushes": [],
+        "events": [],
+        "dispositions": [
+          "retryInMs=30000",
+          "retryInMs=30000"
+        ],
+        "externalKeys": [],
+        "failures": []
+      }
+    },
+    "past-its-deadline": {
+      "kind": "p-deadline",
+      "steps": [
+        "run",
+        "advance:1h",
+        "run",
+        "advance:1h",
+        "run"
+      ],
+      "expect": {
+        "run": {
+          "cancel_reason": null,
+          "cancel_requested_at": null,
+          "current_state": "b",
+          "data": "{\"n\": 1}",
+          "deadline_at": "+3600s",
+          "dispatch_seq": "2",
+          "error_code": "TIMED_OUT",
+          "error_message": "Workflow exceeded its overall deadline.",
+          "error_step": null,
+          "finished_at": "+3600s",
+          "output": null,
+          "progress_pushed_at": "+3600s",
+          "stage": null,
+          "started_at": "+0s",
+          "state": "FAILED",
+          "state_attempts": "0",
+          "transitions": "2",
+          "wake_at": null,
+          "workflow": "p-deadline"
+        },
+        "transitions": [
+          {
+            "actor_id": null,
+            "attempts": "1",
+            "detail": null,
+            "duration_ms": "0",
+            "error_code": null,
+            "error_message": null,
+            "finished_at": "+0s",
+            "next_state": "b",
+            "outcome": "SLEEP",
+            "seq": "1",
+            "signal_token": null,
+            "started_at": "+0s",
+            "state_kind": "TX",
+            "state_name": "a"
+          },
+          {
+            "actor_id": null,
+            "attempts": "1",
+            "detail": null,
+            "duration_ms": "0",
+            "error_code": "TIMED_OUT",
+            "error_message": "Workflow exceeded its overall deadline.",
+            "finished_at": "+3600s",
+            "next_state": null,
+            "outcome": "FAILED",
+            "seq": "2",
+            "signal_token": null,
+            "started_at": "+3600s",
+            "state_kind": "SYSTEM",
+            "state_name": "b"
+          }
+        ],
+        "wakeJobs": [
+          {
+            "idempotencyKey": "RUN:w:1",
+            "scheduledFor": null,
+            "code": "orders:workflow:p-deadline",
+            "payload": {
+              "run": "RUN",
+              "seq": 1
+            },
+            "messageGroup": null
+          },
+          {
+            "idempotencyKey": "RUN:dl:+3600s",
+            "scheduledFor": "+3600s",
+            "code": "orders:workflow:p-deadline",
+            "payload": {
+              "run": "RUN",
+              "deadline": true
+            },
+            "messageGroup": null
+          },
+          {
+            "idempotencyKey": "RUN:w:2",
+            "scheduledFor": "+7200s",
+            "code": "orders:workflow:p-deadline",
+            "payload": {
+              "run": "RUN",
+              "seq": 2
+            },
+            "messageGroup": null
+          }
+        ],
+        "pushes": [
+          {
+            "topic": "orders:workflow:RUN",
+            "type": "workflow.changed",
+            "data": {
+              "id": "RUN",
+              "workflow": "p-deadline",
+              "state": "RUNNING",
+              "currentState": "a",
+              "transitions": 0
+            },
+            "clientCode": "acme",
+            "messageGroup": "orders:workflow:RUN"
+          },
+          {
+            "topic": "orders:workflow:RUN",
+            "type": "workflow.changed",
+            "data": {
+              "id": "RUN",
+              "workflow": "p-deadline",
+              "state": "SLEEPING",
+              "currentState": "b",
+              "transitions": 1
+            },
+            "clientCode": "acme",
+            "messageGroup": "orders:workflow:RUN"
+          },
+          {
+            "topic": "orders:workflow:RUN",
+            "type": "workflow.changed",
+            "data": {
+              "id": "RUN",
+              "workflow": "p-deadline",
+              "state": "FAILED",
+              "currentState": "b",
+              "transitions": 2
+            },
+            "clientCode": "acme",
+            "messageGroup": "orders:workflow:RUN"
+          }
+        ],
+        "events": [
+          {
+            "specVersion": "1.0",
+            "type": "orders:workflow:run:ended",
+            "source": "orders:workflow",
+            "subject": "workflow.run.RUN",
+            "data": {
+              "id": "RUN",
+              "workflow": "p-deadline",
+              "version": 1,
+              "state": "FAILED",
+              "currentState": "b",
+              "errorCode": "TIMED_OUT",
+              "startedBy": "usr_1",
+              "createdAt": "+0s",
+              "startedAt": "+0s",
+              "finishedAt": "+3600s"
+            },
+            "messageGroup": "workflow:run:RUN",
+            "clientCode": "acme",
+            "contextData": [
+              {
+                "key": "principalId",
+                "value": "svc_workflowtest"
+              },
+              {
+                "key": "executionId",
+                "value": "(generated)"
+              }
+            ],
+            "rowMessageGroup": "workflow:run:RUN"
+          }
+        ],
+        "dispositions": [],
+        "externalKeys": [],
+        "failures": []
+      }
+    },
+    "max-transitions-exceeded": {
+      "kind": "p-loop",
+      "steps": [
+        "run"
+      ],
+      "expect": {
+        "run": {
+          "cancel_reason": null,
+          "cancel_requested_at": null,
+          "current_state": "b",
+          "data": "{\"n\": 3}",
+          "deadline_at": null,
+          "dispatch_seq": "1",
+          "error_code": "MAX_TRANSITIONS_EXCEEDED",
+          "error_message": "Workflow exceeded its maximum number of transitions.",
+          "error_step": null,
+          "finished_at": "+0s",
+          "output": null,
+          "progress_pushed_at": "+0s",
+          "stage": null,
+          "started_at": "+0s",
+          "state": "FAILED",
+          "state_attempts": "0",
+          "transitions": "4",
+          "wake_at": null,
+          "workflow": "p-loop"
+        },
+        "transitions": [
+          {
+            "actor_id": null,
+            "attempts": "1",
+            "detail": null,
+            "duration_ms": "0",
+            "error_code": null,
+            "error_message": null,
+            "finished_at": "+0s",
+            "next_state": "b",
+            "outcome": "GOTO",
+            "seq": "1",
+            "signal_token": null,
+            "started_at": "+0s",
+            "state_kind": "TX",
+            "state_name": "a"
+          },
+          {
+            "actor_id": null,
+            "attempts": "1",
+            "detail": null,
+            "duration_ms": "0",
+            "error_code": null,
+            "error_message": null,
+            "finished_at": "+0s",
+            "next_state": "a",
+            "outcome": "GOTO",
+            "seq": "2",
+            "signal_token": null,
+            "started_at": "+0s",
+            "state_kind": "TX",
+            "state_name": "b"
+          },
+          {
+            "actor_id": null,
+            "attempts": "1",
+            "detail": null,
+            "duration_ms": "0",
+            "error_code": null,
+            "error_message": null,
+            "finished_at": "+0s",
+            "next_state": "b",
+            "outcome": "GOTO",
+            "seq": "3",
+            "signal_token": null,
+            "started_at": "+0s",
+            "state_kind": "TX",
+            "state_name": "a"
+          },
+          {
+            "actor_id": null,
+            "attempts": "1",
+            "detail": null,
+            "duration_ms": "0",
+            "error_code": "MAX_TRANSITIONS_EXCEEDED",
+            "error_message": "Workflow exceeded its maximum number of transitions.",
+            "finished_at": "+0s",
+            "next_state": null,
+            "outcome": "FAILED",
+            "seq": "4",
+            "signal_token": null,
+            "started_at": "+0s",
+            "state_kind": "SYSTEM",
+            "state_name": "b"
+          }
+        ],
+        "wakeJobs": [
+          {
+            "idempotencyKey": "RUN:w:1",
+            "scheduledFor": null,
+            "code": "orders:workflow:p-loop",
+            "payload": {
+              "run": "RUN",
+              "seq": 1
+            },
+            "messageGroup": null
+          }
+        ],
+        "pushes": [
+          {
+            "topic": "orders:workflow:RUN",
+            "type": "workflow.changed",
+            "data": {
+              "id": "RUN",
+              "workflow": "p-loop",
+              "state": "RUNNING",
+              "currentState": "a",
+              "transitions": 0
+            },
+            "clientCode": "acme",
+            "messageGroup": "orders:workflow:RUN"
+          },
+          {
+            "topic": "orders:workflow:RUN",
+            "type": "workflow.changed",
+            "data": {
+              "id": "RUN",
+              "workflow": "p-loop",
+              "state": "FAILED",
+              "currentState": "b",
+              "transitions": 4
+            },
+            "clientCode": "acme",
+            "messageGroup": "orders:workflow:RUN"
+          }
+        ],
+        "events": [
+          {
+            "specVersion": "1.0",
+            "type": "orders:workflow:run:ended",
+            "source": "orders:workflow",
+            "subject": "workflow.run.RUN",
+            "data": {
+              "id": "RUN",
+              "workflow": "p-loop",
+              "version": 1,
+              "state": "FAILED",
+              "currentState": "b",
+              "errorCode": "MAX_TRANSITIONS_EXCEEDED",
+              "startedBy": "usr_1",
+              "createdAt": "+0s",
+              "startedAt": "+0s",
+              "finishedAt": "+0s"
+            },
+            "messageGroup": "workflow:run:RUN",
+            "clientCode": "acme",
+            "contextData": [
+              {
+                "key": "principalId",
+                "value": "svc_workflowtest"
+              },
+              {
+                "key": "executionId",
+                "value": "(generated)"
+              }
+            ],
+            "rowMessageGroup": "workflow:run:RUN"
+          }
+        ],
+        "dispositions": [],
+        "externalKeys": [],
+        "failures": []
+      }
+    }
+  }
+}

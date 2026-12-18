@@ -777,11 +777,16 @@ func (w *Workflows) handleStateFailure(ctx context.Context, cx fw.Context, rec *
 		}
 	}
 
-	// No compensation state: mark run FAILED (recoverable via operator Retry).
+	// No compensation state: mark run FAILED (recoverable via operator Retry). A non-retryable
+	// error is told from retries that ran out.
+	failMsg := "State failed after exhausting retries."
+	if isFatal {
+		failMsg = "State failed permanently."
+	}
 	nextTransSeq := fresh.transitions + 1
 	if _, err := tx.Exec(recCtx, insertTransitionSQL,
 		fresh.id, nextTransSeq, fresh.client.String(), string(sd.name), string(sd.kind),
-		"FAILED", nil, nil, attempts, errCode, "State failed after exhausting retries.", nil, nil,
+		"FAILED", nil, nil, attempts, errCode, failMsg, nil, nil,
 		startedAt, finishedAt, finishedAt.Sub(startedAt).Milliseconds(),
 	); err != nil {
 		return turn{}, err
@@ -789,15 +794,25 @@ func (w *Workflows) handleStateFailure(ctx context.Context, cx fw.Context, rec *
 	fresh.transitions = nextTransSeq
 	fresh.stateAttempts = attempts
 	w.transitions.With(fresh.workflow, string(sd.name), "failed").Inc()
-	return w.endRun(recCtx, cx, tx, fresh, StateFailed, errCode, "State failed after exhausting retries.", "", finishedAt)
+	return w.endRun(recCtx, cx, tx, fresh, StateFailed, errCode, failMsg, "", finishedAt)
 }
 
 func (w *Workflows) endRun(ctx context.Context, cx fw.Context, tx pgx.Tx, rec *runRecord, terminal RunState, errCode, errMsg, actor string, now time.Time) (turn, error) {
-	if terminal == StateCancelled {
+	// The engine's own endings leave a SYSTEM row in the ledger, written in this transaction: a
+	// cancel (its reason is only in cancel_reason, never in error_message) and a run past its
+	// deadline or its maximum number of transitions (no state's own execution failed, so no
+	// error_step).
+	systemEnding := terminal == StateCancelled || errCode == CodeTimedOut || errCode == CodeMaxTransitions
+	if systemEnding {
+		outcome, rowCode, rowMsg, rowActor := "FAILED", errCode, errMsg, ""
+		if terminal == StateCancelled {
+			outcome, rowCode, rowMsg, rowActor = "CANCELLED", "", "", actor
+			errMsg = ""
+		}
 		nextSeq := rec.transitions + 1
 		if _, err := tx.Exec(ctx, insertTransitionSQL,
 			rec.id, nextSeq, rec.client.String(), string(rec.currentState), "SYSTEM",
-			"CANCELLED", nil, nil, 1, nil, nullableString(errMsg), nil, nullableString(actor),
+			outcome, nil, nil, 1, nullableString(rowCode), nullableString(rowMsg), nil, nullableString(rowActor),
 			now, now, int64(0),
 		); err != nil {
 			return turn{}, err
@@ -817,7 +832,7 @@ func (w *Workflows) endRun(ctx context.Context, cx fw.Context, tx pgx.Tx, rec *r
 	}
 
 	var errStep *string
-	if terminal == StateFailed {
+	if terminal == StateFailed && !systemEnding {
 		s := string(rec.currentState)
 		errStep = &s
 	}
