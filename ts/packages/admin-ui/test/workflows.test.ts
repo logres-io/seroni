@@ -46,7 +46,8 @@ describe("the list", () => {
   test("a run's id is one encoded path segment and its names are text", async () => {
     const rig = await newRig();
     const a = await rig.get("/admin/workflows", viewOnly);
-    expect(a, 200, 'href="/admin/workflows/wfr_x%3Cb%3E%26y"', "&lt;i&gt;wf&lt;/i&gt;");
+    // Go's PathEscape keeps &, which the attribute writes as &amp;
+    expect(a, 200, 'href="/admin/workflows/wfr_x%3Cb%3E&amp;y"', "&lt;i&gt;wf&lt;/i&gt;");
     expectNot(a, "<i>wf</i>", "wfr_x<b>");
     const d = await rig.get("/admin/workflows/wfr_x%3Cb%3E%26y", viewOnly);
     expect(d, 200, "&lt;i&gt;wf&lt;/i&gt;");
