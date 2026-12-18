@@ -25,8 +25,7 @@ func ExamplePlatform_Sync() {
 		for _, line := range report.Describe() {
 			fmt.Println(line)
 		}
-		var failed *logres.SyncError
-		if errors.As(err, &failed) {
+		if failed, ok := errors.AsType[*logres.SyncError](err); ok {
 			return fmt.Errorf("%d categories failed: %w", len(failed.Report.Categories), err)
 		}
 		return err
@@ -122,9 +121,9 @@ func ExamplePlatformError() {
 			return "no such record"
 		case logres.KindForbidden:
 			return "the service account may not do this"
-		default:
-			return "the platform is unavailable"
+		case logres.KindOther: // unreachable, a timeout, a server error, a refused credential
 		}
+		return "the platform is unavailable"
 	}
 	fmt.Println(describe(errors.New("boom")))
 	// Output: not a platform error
@@ -203,6 +202,9 @@ func ExampleOnMailOutcomes() {
 					}
 				case logres.MailDropped:
 					fmt.Fprintln(os.Stderr, "dropped:", m.Reason)
+				case logres.MailSent, logres.MailDelivered, logres.MailComplained,
+					logres.MailTypePaused, logres.MailTypeResumed:
+					// nothing to do here for these; the switch names every outcome so a new one is noticed
 				}
 				return logres.Ack{}, nil
 			})

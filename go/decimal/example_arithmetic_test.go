@@ -1,6 +1,7 @@
 package decimal_test
 
 import (
+	"errors"
 	"fmt"
 
 	"seroni.logres.io/go/decimal"
@@ -54,10 +55,7 @@ func ExampleParseRoundingMode() {
 // A refused operation is an *Error with a stable code, a status and a message safe to show.
 func ExampleError() {
 	_, err := decimal.MustParse("1").Div(decimal.MustParse("0"), 2, decimal.HalfEven)
-	var de *decimal.Error
-	if e, ok := err.(*decimal.Error); ok {
-		de = e
-	}
+	de, _ := errors.AsType[*decimal.Error](err)
 	fmt.Println(de.Code(), de.Status(), de.Message(), de.Code() == decimal.CodeDivisionByZero)
 	custom := decimal.NewError(decimal.CodeDecimalInvalid, "not a price")
 	fmt.Println(custom.Details() == nil || len(custom.Details()) == 0, custom)

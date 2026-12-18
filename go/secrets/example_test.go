@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"time"
 
@@ -18,9 +19,7 @@ import (
 func resolverWith(env map[string]string, opts ...secrets.BuildOption) (*secrets.Resolver, func()) {
 	dir, _ := os.MkdirTemp("", "secrets-example")
 	e := map[string]string{"APP_ENV": "test"}
-	for k, v := range env {
-		e[k] = v
-	}
+	maps.Copy(e, env)
 	app := fw.New("shipping", fw.WithEnvironment(e), fw.WithConfigDir(dir),
 		fw.WithOutput(&bytes.Buffer{}, &bytes.Buffer{}))
 	d := secrets.Declare(app)

@@ -2,6 +2,7 @@ package metering_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -101,7 +102,7 @@ func ExampleExceeded() {
 		Window: metering.WindowMonth, RetryAfter: 36 * time.Hour,
 	}
 	err := e.Refusal()
-	qe := err.(*metering.QuotaError)
+	qe, _ := errors.AsType[*metering.QuotaError](err)
 	fmt.Println(qe.Status(), qe.Code(), qe.RetryAfter())
 	// Output: 429 QUOTA_EXCEEDED 36h0m0s
 }

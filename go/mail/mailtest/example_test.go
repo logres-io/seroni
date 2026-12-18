@@ -18,7 +18,7 @@ func ExampleWritten() {
 			return err
 		}
 		for _, r := range rows {
-			var to []mailtest.Address = r.Item.To
+			to := r.Item.To // []mailtest.Address
 			fmt.Println(r.ID, r.ClientID, r.Item.Type, to[0].Address, r.Item.Subject, r.Item.Reference)
 		}
 		return nil

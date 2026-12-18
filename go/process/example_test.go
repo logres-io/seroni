@@ -58,7 +58,8 @@ func shipmentProcess() (*process.Spec[ShipmentState], error) {
 		if inst.Key("order") != ev.OrderID {
 			return process.Fail[ShipmentState]("ORDER_MISMATCH", "the pickup is for another order"), nil
 		}
-		return process.GoTo("in-transit", ShipmentState{OrderID: ev.OrderID, Carrier: ev.Carrier}), nil
+		// The event carries exactly the state's fields, so the new state is a conversion.
+		return process.GoTo("in-transit", ShipmentState(ev)), nil
 	})
 	process.OnEvent(b, "acme:shipping:carrier:delivered", process.TriggerConfig{
 		From:              []string{"in-transit"},

@@ -153,10 +153,7 @@ func ExampleJobFromEvent() {
 // MailOutcomeJob is the job the platform delivers to an OnMailOutcomes handler for an outcome; hand
 // it to DeliverTo with the endpoint the handler was registered on.
 func ExampleMailOutcomeJob() {
-	outcome := logres.MailBounced{
-		MailDelivery: logres.MailDelivery{MessageID: "m1", Type: "acme:invoice", Recipient: "a@example.test"},
-		Permanent:    true,
-	}
+	outcome := logres.MailBounced{MessageID: "m1", Type: "acme:invoice", Recipient: "a@example.test", Permanent: true}
 	job, err := fakeplatform.MailOutcomeJob("job_9", "acme", outcome)
 	if err != nil {
 		panic(err)

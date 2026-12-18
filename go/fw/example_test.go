@@ -89,8 +89,7 @@ func ExampleStartupError() {
 
 	_, err := app.Start(context.Background(), func(context.Context, *fw.Boot) (fw.Serve, error) { return nil, nil })
 
-	var startup *fw.StartupError
-	if errors.As(err, &startup) {
+	if startup, ok := errors.AsType[*fw.StartupError](err); ok {
 		for _, p := range startup.Problems {
 			fmt.Println(p.Message)
 		}
@@ -245,7 +244,7 @@ func (c fixedClock) Now() time.Time { return c.t }
 // SystemClock is the default Clock; framework code reads time only through a Clock so that tests
 // can supply their own with WithClock.
 func ExampleSystemClock() {
-	var clock fw.Clock = fw.SystemClock()
+	clock := fw.SystemClock()
 	fmt.Println(clock.Now().IsZero())
 	// Output: false
 }

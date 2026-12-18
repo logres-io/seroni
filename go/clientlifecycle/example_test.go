@@ -112,11 +112,11 @@ func ExampleOnPurge() {
 			if err != nil {
 				return clientlifecycle.Outcome[int64]{}, err
 			}
-			if n := tag.RowsAffected(); n == 500 {
+			n := tag.RowsAffected()
+			if n == 500 {
 				return s.Continue(s.Checkpoint + n), nil
-			} else {
-				return s.Done(s.Checkpoint+n).Kept(12, "invoices-7y", time.Date(2033, 1, 1, 0, 0, 0, 0, time.UTC)).Remaining(12), nil
 			}
+			return s.Done(s.Checkpoint+n).Kept(12, "invoices-7y", time.Date(2033, 1, 1, 0, 0, 0, 0, time.UTC)).Remaining(12), nil
 		})
 	_ = err
 }

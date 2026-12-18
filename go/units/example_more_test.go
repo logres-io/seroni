@@ -32,7 +32,7 @@ func ExampleQuantity() {
 	diff, _ := a.Minus(b)
 	double, _ := a.Times(decimal.FromInt(2))
 	c, _ := a.Cmp(b)
-	fmt.Println(diff, double, c, a.Equal(a), a.Signum(), a.IsZero(), a.Value(), a.Unit())
+	fmt.Println(diff, double, c, a.Equal(units.NewQuantity(decimal.MustParse("12.5"), units.KGM)), a.Signum(), a.IsZero(), a.Value(), a.Unit())
 	_, err = a.Plus(units.MustParseQuantity("1", "MTR"))
 	fmt.Println(err)
 	// Output:

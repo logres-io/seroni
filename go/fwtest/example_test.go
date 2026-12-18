@@ -67,8 +67,8 @@ func ExampleNewClient() {
 // ContextResolver is the httpfw.ContextResolver to give a test server: it answers with whatever
 // Context Client.As attached, and 401 UNAUTHENTICATED when none was.
 func ExampleContextResolver() {
-	var resolver httpfw.ContextResolver = fwtest.ContextResolver()
-	_ = resolver // pass it where the application's real resolver goes
+	resolver := fwtest.ContextResolver() // an httpfw.ContextResolver
+	_ = resolver                         // pass it where the application's real resolver goes
 }
 
 // Post sends a JSON body; Put, Patch, Delete and PostForm are the same. The client keeps the

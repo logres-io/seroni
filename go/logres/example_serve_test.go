@@ -1,6 +1,8 @@
 package logres_test
 
 import (
+	"fmt"
+
 	"seroni.logres.io/go/clientlifecycle"
 	"seroni.logres.io/go/logres"
 	"seroni.logres.io/go/longrun"
@@ -13,7 +15,12 @@ import (
 // workflow's Mermaid diagram to what the sync sends. Call it after Build and the workflow engine's
 // Build, and after every workflow is registered, before Routes.
 func ExampleServeWorkflows() {
-	wire := func(fc *logres.Platform, wf *workflow.Workflows) error { return logres.ServeWorkflows(fc, wf) }
+	wire := func(fc *logres.Platform, wf *workflow.Workflows) error {
+		if err := logres.ServeWorkflows(fc, wf); err != nil {
+			return fmt.Errorf("workflows: %w", err)
+		}
+		return nil
+	}
 	_ = wire
 }
 
@@ -21,7 +28,12 @@ func ExampleServeWorkflows() {
 // "long-runs" dispatch endpoint and adds the run-ended event type to the sync. Call it after Build and
 // longrun's Build, before Routes.
 func ExampleServeLongRuns() {
-	wire := func(fc *logres.Platform, runs *longrun.Runs) error { return logres.ServeLongRuns(fc, runs) }
+	wire := func(fc *logres.Platform, runs *longrun.Runs) error {
+		if err := logres.ServeLongRuns(fc, runs); err != nil {
+			return fmt.Errorf("long runs: %w", err)
+		}
+		return nil
+	}
 	_ = wire
 }
 
@@ -29,7 +41,10 @@ func ExampleServeLongRuns() {
 // the platform's announcements. Call it after Build and the lifecycle's Build, before Routes.
 func ExampleServeClientLifecycle() {
 	wire := func(fc *logres.Platform, reg *clientlifecycle.Registry) error {
-		return logres.ServeClientLifecycle(fc, reg)
+		if err := logres.ServeClientLifecycle(fc, reg); err != nil {
+			return fmt.Errorf("client lifecycle: %w", err)
+		}
+		return nil
 	}
 	_ = wire
 }

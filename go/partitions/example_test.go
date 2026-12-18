@@ -2,6 +2,7 @@ package partitions_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -143,7 +144,7 @@ func ExamplePartitions_Status() {
 		for _, r := range results {
 			fmt.Println(r.Table, r.Created, r.Dropped, r.Archived, r.Passed())
 		}
-		if err == partitions.ErrPassRunning {
+		if errors.Is(err, partitions.ErrPassRunning) {
 			return nil // another pass is on; try later
 		}
 		_, _ = ps.EnsureAs(ctx, operator, "readings", time.Now(), time.Now().AddDate(0, 6, 0))

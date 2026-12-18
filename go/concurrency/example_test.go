@@ -74,7 +74,7 @@ func ExampleMiddleware_perKey() {
 		concurrency.PerKey(ratelimit.Client(), 20), // one client holds at most 20 of the 200
 		concurrency.WithMetrics(reg),
 	)
-	var _ httpfw.Middleware = limit
+	_ = limit // an httpfw.Middleware: give it to Routes.Use or httpfw.With
 	fmt.Println(err)
 	// Output: <nil>
 }

@@ -568,8 +568,7 @@ func TestStartUpRefusesProtectedFieldsWithoutTheProtector(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "clientlifecycle.WithProtector") {
 		t.Fatalf("start-up: %v", err)
 	}
-	var startup *fw.StartupError
-	if !errors.As(err, &startup) {
+	if _, ok := errors.AsType[*fw.StartupError](err); !ok {
 		t.Fatalf("start-up error is %T, want *fw.StartupError", err)
 	}
 }

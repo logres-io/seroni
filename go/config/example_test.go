@@ -217,7 +217,7 @@ func ExampleSection() {
 	}
 
 	dir, _ := os.MkdirTemp("", "config")
-	defer os.RemoveAll(dir)
+	defer func() { _ = os.RemoveAll(dir) }()
 	_ = os.WriteFile(filepath.Join(dir, "application.yaml"), []byte(`
 ledger:
   default: main

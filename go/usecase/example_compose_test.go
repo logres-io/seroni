@@ -39,7 +39,8 @@ func (BookAndDispatchUseCase) Authorize(_ context.Context, cx fw.Context, _ Book
 func (u BookAndDispatchUseCase) Execute(ctx context.Context, cx fw.Context, cmd usecase.Authorized[BookAndDispatch], db *database.DB) (*usecase.Plan[ShipmentBooked], error) {
 	c := cmd.Command()
 
-	book, err := usecase.PlanOf(ctx, cx, cmd, db, u.Book, BookShipment{ShipmentID: c.ShipmentID, Destination: c.Destination})
+	// The composite command has the booking's fields, so the sub-command is a conversion.
+	book, err := usecase.PlanOf(ctx, cx, cmd, db, u.Book, BookShipment(c))
 	if err != nil {
 		return nil, err
 	}

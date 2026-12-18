@@ -37,7 +37,7 @@ func ExampleTracer_Root() {
 
 	ctx, root := tracer.Root(context.Background(), trace.Server, "POST /orders",
 		trace.WithAttrs(trace.String("http.request.method", "POST")))
-	ctx, price := trace.Start(ctx, "price order", trace.Int("orders.lines", 3))
+	_, price := trace.Start(ctx, "price order", trace.Int("orders.lines", 3))
 	clock.Advance(20 * time.Millisecond)
 	price.End()
 	root.SetAttr(trace.Int("http.response.status_code", 201))

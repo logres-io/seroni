@@ -160,8 +160,7 @@ func ExampleError() {
 	fake := httpclienttest.New().OnJSON("GET", "*/shipments/*", 404, map[string]string{"error": "SHIPMENT_NOT_FOUND"})
 	carrier, _ := carrierService(fake)
 	_, err := httpclient.ReceiveJSON[Carrier](context.Background(), carrier.Get("/shipments/{id}").PathParam("id", "x"))
-	var he *httpclient.Error
-	if errors.As(err, &he) {
+	if he, ok := errors.AsType[*httpclient.Error](err); ok {
 		_, unavailable := he.Unavailable()
 		fmt.Println(he.Kind == httpclient.KindUnexpectedStatus, he.Status, he.Code, unavailable)
 	}
