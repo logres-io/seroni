@@ -12,7 +12,7 @@ export type FlashKind = (typeof FlashKind)[keyof typeof FlashKind];
 
 /** A flash message: shared by the module's kit and an application's own copy of it. */
 export interface Flash {
-  /** Default `info`. */
+  /** Default `success` (the kit's flash-message, as Go). */
   readonly kind?: FlashKind;
   readonly summary: string;
   readonly detail?: string;
