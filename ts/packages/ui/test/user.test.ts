@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { initials, shellUser, shellUserOfContext } from "../src/index.ts";
+import { err, ok } from "@seroni/core";
+import { initials, shellUser, shellUserOfContext, shellUserOfRequest } from "../src/index.ts";
 import { ctxOf } from "./helpers.ts";
 
 test("initials and the shell user's fallbacks", () => {
@@ -29,4 +30,12 @@ test("the shell user is the name, else the email, else the principal id", () => 
 
 test("the Context carries only the principal id", () => {
   assert.deepEqual(shellUserOfContext(ctxOf("acme", "prn_1")), { name: "prn_1", email: "", initials: "P1" });
+});
+
+test("shellUserOfRequest reads the session's principal, with its name and email", async () => {
+  const req = new Request("https://app.test/ui");
+  const signedIn = { current: async () => ok({ principal: { id: "prn_1", name: "Ada Lovelace", email: "ada@example.test" } }) };
+  assert.deepEqual(await shellUserOfRequest(signedIn, req), { name: "Ada Lovelace", email: "ada@example.test", initials: "AL" });
+  assert.equal(await shellUserOfRequest({ current: async () => ok(null) }, req), undefined);
+  assert.equal(await shellUserOfRequest({ current: async () => err(new Error("store down")) }, req), undefined);
 });

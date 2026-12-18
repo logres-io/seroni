@@ -253,3 +253,11 @@ test("the module's routes are all in the ui module, and Boot.appEnv decides the 
   assert.ok(ui.routes().length >= 2);
   for (const r of ui.routes()) assert.equal(r.module, "ui");
 });
+
+test("the module renders with the kit's own look unless the application gives one", async () => {
+  const built = buildUi("production", memoryLogger());
+  assert.ok(built.ok, built.ok ? "" : JSON.stringify(built.error));
+  const html = await (await built.value.views.page(new Request("https://app.test/ui"), "Home", h("p", null, "x"))).text();
+  assert.ok(html.includes('<main class="mx-auto max-w-xl p-[24px]">'), html);
+  assert.ok(html.includes("kit.css"), html);
+});

@@ -36,3 +36,4 @@ export * from "./appshell.ts";
 export * from "./table.ts";
 export * from "./permissiondenied.ts";
 export * from "./navigate.ts";
+export * from "./look.ts";

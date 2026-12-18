@@ -17,6 +17,7 @@ import type { ClientTheme } from "@seroni/theme";
 import { classify, type FailResult, type Failure } from "./failure.ts";
 import { live, type LiveOptions } from "./live.ts";
 import { checkPushGateway, PUSH_SCRIPT } from "./push.ts";
+import { kitLook } from "@seroni/kit";
 
 /** The UI module's id, and the `module` of its routes. */
 export const UI_MODULE_ID = "ui" as const;
@@ -24,16 +25,13 @@ export const UI_MODULE_ID = "ui" as const;
 /** What the UI module's declaration hands back (it declares no settings: what the UI does is code, set with the options of `build`). */
 export interface UiDeclared {
   /** Builds the module from the environment of `boot` (`Boot.appEnv`, read once: contract section 21 rule 6). */
-  build(boot: Boot, options: UiOptions): Result<Ui, StartupError>;
+  build(boot: Boot, options?: UiOptions): Result<Ui, StartupError>;
 }
 
 /** The options of {@link UiDeclared.build}. */
 export interface UiOptions {
-  /**
-   * The component kit the documents are rendered with. Required: the kit's own `kitLook` does not exist in
-   * `@seroni/kit` yet, so the module cannot default to it.
-   */
-  readonly look: Look;
+  /** The component kit the documents are rendered with: `kitLook` of `@seroni/kit` unless the application has its own copy. */
+  readonly look?: Look;
   /** Options of `Assets.load`: a prefix other than `/fw-ui/`, application files. */
   readonly assets?: AssetsOptions;
   /**
@@ -180,7 +178,7 @@ function isLocal(environment: string): boolean {
  * rule 6); {@link UiDeclared.build} calls this with the boot's. Exported for a caller with no `Boot`, and for tests
  * that run a row of the environment table.
  */
-export function buildUi(environment: string, logger: Logger, options: UiOptions): Result<Ui, StartupError> {
+export function buildUi(environment: string, logger: Logger, options: UiOptions = {}): Result<Ui, StartupError> {
   const fail = (message: string): Result<Ui, StartupError> => err(startupError([{ module: UI_MODULE_ID, message }]));
 
   const assetOptions: AssetsOptions = {
@@ -210,7 +208,7 @@ export function buildUi(environment: string, logger: Logger, options: UiOptions)
   const clientTheme = options.clientTheme;
   const viewsOptions: ViewsOptions = {
     ...userViews,
-    look: options.look,
+    look: options.look ?? kitLook,
     ...(isLocal(environment) ? { plainHttpCookies: true } : {}),
     ...(pagePolicy !== undefined ? { pagePolicy } : {}),
     ...(documentScripts !== undefined ? { documentScripts } : {}),

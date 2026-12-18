@@ -3,7 +3,7 @@ import { Buffer } from "node:buffer";
 import { describe, it } from "node:test";
 import { err, ok, serviceError, type Context } from "@seroni/core";
 import { TestClient, compileApp, type ContextResolver } from "@seroni/http";
-import { MAX_TICKET_TOPICS, TICKET_AUDIENCE, TicketRefusalReason, type Pushes } from "../src/index.ts";
+import { MAX_TICKET_BODY, MAX_TICKET_TOPICS, TICKET_AUDIENCE, TicketRefusalReason, type Pushes } from "../src/index.ts";
 import { RULES, ctxOf, makePushes, must } from "./helpers.ts";
 
 // Push contract 6.4a: the checked mint and its route, POST {prefix}/push/ticket. The rules cases of
@@ -108,6 +108,15 @@ describe("the ticket route", () => {
       assert.equal(res.status, 400, body);
       assert.equal(((await res.json()) as { error: string }).error, "VALIDATION", body);
     }
+  });
+
+  it("answers 413 for a body over 64 KiB, and takes one just under it", async () => {
+    const { client } = await served();
+    const over = await post(client, `{"topics":["fulfil:${"a".repeat(MAX_TICKET_BODY)}"]}`);
+    assert.equal(over.status, 413);
+    // a body at the limit is read (and refused for its topic, not its size)
+    const under = await post(client, `{"topics":["fulfil:order:${"a".repeat(MAX_TICKET_BODY - 40)}"]}`);
+    assert.notEqual(under.status, 413);
   });
 
   it("is mounted under the service's API prefix", async () => {

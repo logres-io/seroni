@@ -1,4 +1,4 @@
-import type { Context } from "@seroni/core";
+import type { Context, Result } from "@seroni/core";
 import type { ShellUser } from "@seroni/kit";
 
 /** Who signed in, as much as the shell shows: an `AuthPrincipal` of `@seroni/auth` satisfies it. */
@@ -49,4 +49,19 @@ export function shellUser(principal: ShellPrincipal | undefined): ShellUser | un
  */
 export function shellUserOfContext(ctx: Context | undefined): ShellUser | undefined {
   return ctx?.principal === undefined ? undefined : shellUser({ id: ctx.principal.id });
+}
+
+/** What {@link shellUserOfRequest} reads: `Sessions` of `@seroni/auth` satisfies it. */
+export interface CurrentSession {
+  current(req: Request): Promise<Result<{ readonly principal: ShellPrincipal } | null, unknown>>;
+}
+
+/**
+ * The signed-in user of a request's browser session for the app shell (Go `fwui.ShellUser(r)`, which reads
+ * `auth.Current`): the session's principal with its name and email, which a `Context` does not carry.
+ * `undefined` without a signed-in session, or when the session cannot be read.
+ */
+export async function shellUserOfRequest(sessions: CurrentSession, req: Request): Promise<ShellUser | undefined> {
+  const current = await sessions.current(req);
+  return current.ok && current.value !== null ? shellUser(current.value.principal) : undefined;
 }

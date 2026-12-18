@@ -30,6 +30,9 @@ export interface TicketRouteOptions {
 
 const MODULE = "push";
 
+/** The body limit of a ticket route: 100 topics of 255 characters with their JSON (Go `MaxTicketBody`); a larger body is 413. */
+export const MAX_TICKET_BODY = 64 * 1024;
+
 /** The answer of a refused ticket: 400 VALIDATION, or 403 TOPIC_FORBIDDEN. */
 export function ticketRefusalError(r: TicketRefusal): ServiceError {
   return r.reason === TicketRefusalReason.TOPIC_FORBIDDEN
@@ -50,6 +53,7 @@ export function ticketRoute(mint: CheckedMint, logger: Logger, opts: TicketRoute
     path: `${prefix}/push/ticket`,
     module: MODULE,
     auth: { context: true },
+    maxBodyBytes: MAX_TICKET_BODY,
     body: Obj({ topics: Arr(Str(), { minItems: 1, maxItems: MAX_TICKET_TOPICS }) }),
     response: { 200: Obj({ ticket: Str() }) },
     handler: (_req, c) => {
