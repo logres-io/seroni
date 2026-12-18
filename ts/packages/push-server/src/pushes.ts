@@ -1,13 +1,16 @@
-import { ClientId, err, ok, type Clock, type Context, type Ids, type Result } from "@seroni/core";
+import { ClientId, err, ok, type Clock, type Context, type Ids, type Logger, type Result } from "@seroni/core";
+import type { Route } from "@seroni/http";
 import { withTransaction, type Db, type DbError, type Tx } from "@seroni/db";
 import { andStep, internalUseCaseError, type DomainEvent, type ModuleStep, type Plan } from "@seroni/usecase";
 import { modulePushes, type ModulePushes } from "./module-pushes.ts";
 import { checkPushOptions, gatewayRules, writePushRow, type GatewaySync, type PushOptions } from "./outbox-row.ts";
-import { parsePattern, patternApplication, type Rule } from "./rules.ts";
+import { anyRuleAllows, parsePattern, patternApplication, type Rule } from "./rules.ts";
+import { TicketRefusalReason, ticketRoute, type TicketRefusal, type TicketRouteOptions } from "./ticket-route.ts";
 import { MAX_TICKET_TOPICS, TICKET_AUDIENCE, TICKET_TTL_MS, type TicketClaims, type TicketKeys } from "./tickets.ts";
 import {
   InvalidPushReason,
   checkPushSize,
+  checkTopic,
   invalidPush,
   pushOf,
   pushOfJson,
@@ -23,6 +26,7 @@ export interface PushesInternals {
   readonly application: string;
   readonly clock: Clock;
   readonly ids: Ids;
+  readonly logger: Logger;
   readonly keys: TicketKeys;
   readonly rules: readonly Rule[];
   /** `push.max-data-bytes`. */
@@ -56,7 +60,8 @@ export interface TicketOptions {
  * application's outbox, written in the transaction of the change, and the Logres push gateway
  * delivers it. With no platform running, the rows wait in the outbox, as events do.
  *
- * The service also mints the tickets a reader subscribes with (`ticket`), and hands the gateway its
+ * The service also mints the tickets a reader subscribes with (`checkedTicket` and its route
+ * `routes()`, or the plain `ticket`), and hands the gateway its
  * declared rules and the JWKS of its ticket keys (`gatewaySync`, sent by the `@seroni/logres` module).
  *
  * The gateway owns the streams, so a service has no stream routes, no cursor (a snapshot is read
@@ -207,6 +212,41 @@ export class Pushes {
       ...(options.streamExpiryMs !== undefined ? { streamExp: Math.floor(options.streamExpiryMs / 1000) } : {}),
     };
     return ok(i.keys.sign(claims));
+  }
+
+  /**
+   * The checked mint (push contract 6.4a): a ticket for 1 to 100 concrete topics of this application,
+   * signed only when at least one declared rule allows `ctx` each of them. One topic that no rule
+   * allows refuses the whole request, and nothing is signed. The ticket route
+   * ({@link Pushes.routes}) calls this and nothing else; use the plain {@link Pushes.ticket} only when
+   * the application checks access itself (a pattern, a key-bound ticket, a stream expiry).
+   */
+  checkedTicket(ctx: Context, topics: readonly string[]): Result<string, TicketRefusal> {
+    const i = this.#i;
+    const invalid = (message: string): Result<string, TicketRefusal> =>
+      err({ reason: TicketRefusalReason.INVALID_TOPIC, message });
+    if (topics.length === 0 || topics.length > MAX_TICKET_TOPICS) {
+      return invalid(`a ticket grants 1 to ${MAX_TICKET_TOPICS} topics`);
+    }
+    for (const [n, t] of topics.entries()) {
+      // the messages count the topics and never quote one: a topic may hold an identifier
+      if (!checkTopic(t).ok || t.split(":")[0] !== i.application) {
+        return invalid(`topic ${n + 1} is not a concrete topic of this application (${i.application})`);
+      }
+    }
+    if (!topics.every((t) => anyRuleAllows(i.rules, ctx, t))) {
+      return err({ reason: TicketRefusalReason.TOPIC_FORBIDDEN, message: "a topic is not allowed to this caller" });
+    }
+    const minted = this.ticket(ctx, topics);
+    return minted.ok ? minted : invalid(minted.error);
+  }
+
+  /**
+   * The route of the checked mint, `POST {prefix}/push/ticket` (contract 6.4a), for a browser front
+   * end: mount it in `compileApp` with the service's other routes.
+   */
+  routes(opts: TicketRouteOptions = {}): readonly Route[] {
+    return [ticketRoute(this, this.#i.logger, opts)];
   }
 
   /** The JWKS of the ticket keys, current first. */

@@ -142,5 +142,5 @@ export function buildPushes(opts: BuildPushesOptions): Result<Pushes, StartupErr
     );
   }
 
-  return ok(new Pushes({ application, clock: boot.clock, ids: boot.ids, keys, rules: d.rules, maxData }));
+  return ok(new Pushes({ application, clock: boot.clock, ids: boot.ids, logger: boot.logger, keys, rules: d.rules, maxData }));
 }

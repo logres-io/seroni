@@ -12,6 +12,8 @@
   "dependencies": {
     "@seroni/core": "workspace:*",
     "@seroni/db": "workspace:*",
+    "@seroni/http": "workspace:*",
+    "@seroni/schema": "workspace:*",
     "@seroni/usecase": "workspace:*"
   },
   "devDependencies": {

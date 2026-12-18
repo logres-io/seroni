@@ -2,17 +2,34 @@ import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
 import { test } from "node:test";
 import { FakeClock, readConformanceJson } from "@seroni/testing";
-import { checkTopic, checkType, encodeDataText, parsePattern, publicPushRule, pushOf, pushRule, type Rule } from "../src/index.ts";
+import {
+  checkTopic,
+  checkType,
+  encodeDataText,
+  parsePattern,
+  publicPushRule,
+  pushOf,
+  pushRule,
+  ruleAllows,
+  type Rule,
+} from "../src/index.ts";
 import { ctxOf, makePushes } from "./helpers.ts";
 
-// The vectors a service runs (push contract section 18, item 9): topics.json's topic, type, data and
-// rule-declaration cases, the JWKS case of tickets.json, and mint.json. The rest are the host's.
+// The vectors a service runs (push contract section 18, item 9, and 6.4a): topics.json's topic, type,
+// data, rule-declaration and rule cases (the checked mint evaluates the rules), the JWKS case of
+// tickets.json, and mint.json. The rest are the host's.
 
 interface TopicsVec {
   topics: { topic?: string; topicOfLength?: number; accepted: boolean; code?: string }[];
   types: { type?: string; typeOfLength?: number; accepted: boolean; code?: string }[];
   data: { json?: string; stringOfLength?: number; maxBytes: number; stored?: string; accepted?: boolean; code?: string }[];
   patterns: { pattern: string; requires?: string[]; public?: boolean; refused: boolean }[];
+  rules: {
+    rule: { pattern: string; requires?: string[]; public?: boolean };
+    context: { client: string; principal: string | null; permissions: string[] } | null;
+    topic: string;
+    allowed: boolean;
+  }[];
 }
 const topics = readConformanceJson<TopicsVec>("push/topics.json");
 
@@ -63,6 +80,16 @@ test("rule declarations: every pattern vector", () => {
     assert.equal(typeof r === "string", p.refused, p.pattern);
   }
   assert.equal(typeof parsePattern("fulfil:order:{Id}"), "string");
+});
+
+test("rules: every vector, through the function the checked mint uses", () => {
+  assert.ok(topics.rules.length > 0);
+  for (const v of topics.rules) {
+    const rule = declare(v.rule);
+    assert.equal(typeof rule === "string", false, v.rule.pattern);
+    const ctx = v.context === null ? undefined : ctxOf(v.context.client, v.context.principal, v.context.permissions);
+    assert.equal(ruleAllows(rule as Rule, ctx, v.topic), v.allowed, `${v.rule.pattern} ${v.topic}`);
+  }
 });
 
 interface Key {

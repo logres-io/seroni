@@ -1,4 +1,4 @@
-import { permission, type Permission } from "@seroni/core";
+import { hasPermission, permission, type Context, type Permission } from "@seroni/core";
 import { MAX_TOPIC_LENGTH, isApplication, isSegment } from "./topics.ts";
 
 const PLACEHOLDER_RE = /^\{[a-z][A-Za-z0-9]*\}$/;
@@ -83,4 +83,39 @@ export function publicPushRule(pattern: string): Rule | string {
   const pat = parsePattern(pattern);
   if (typeof pat === "string") return pat;
   return makeRule(pat, [], true);
+}
+
+/**
+ * Whether `rule` lets `ctx` read the concrete `topic` (push contract 6.3, as the `rules` cases of
+ * `conformance/push/topics.json` fix); `undefined` is a caller without credentials. The gateway
+ * applies the same rules to a subscribe; the service applies them before it signs a ticket
+ * (`Pushes.checkedTicket`, contract 6.4a).
+ */
+export function ruleAllows(rule: Rule, ctx: Context | undefined, topic: string): boolean {
+  const pat = parsePattern(rule.pattern);
+  if (typeof pat === "string") return false;
+  if (ctx === undefined && !rule.public) return false;
+  const segs = topic.split(":");
+  if (segs.length !== pat.segs.length) return false;
+  for (let i = 0; i < pat.segs.length; i++) {
+    const want = pat.segs[i] as string;
+    const got = segs[i] as string;
+    if (want === "{principal}") {
+      if (ctx?.principal === undefined || ctx.principal.id !== got) return false;
+    } else if (want === "{client}") {
+      if (ctx === undefined || ctx.client !== got) return false;
+    } else if (!isPlaceholder(want) && want !== got) {
+      return false;
+    }
+  }
+  if (rule.requires.length > 0) {
+    if (ctx === undefined) return false;
+    for (const p of rule.requires) if (!hasPermission(ctx, permission(p))) return false;
+  }
+  return true;
+}
+
+/** Whether at least one of `rules` lets `ctx` read the concrete `topic`. */
+export function anyRuleAllows(rules: readonly Rule[], ctx: Context | undefined, topic: string): boolean {
+  return rules.some((r) => ruleAllows(r, ctx, topic));
 }

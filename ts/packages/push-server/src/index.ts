@@ -6,3 +6,4 @@ export * from "./outbox-row.ts";
 export * from "./pushes.ts";
 export * from "./module-pushes.ts";
 export * from "./module.ts";
+export * from "./ticket-route.ts";
