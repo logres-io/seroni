@@ -402,9 +402,12 @@ func (c *ExternalContext[D]) Attempt() int { return c.attempt }
 func (c *ExternalContext[D]) MaxAttempts() int { return c.maxAttempts }
 
 // IdempotencyKey returns a deterministic idempotency key for external APIs:
-// "{run_id}:{state}:{transitions}", stable across retries of the same transition.
+// "{run_id}:{state}:{transitions}", the count as it was at the first attempt, so every attempt of
+// one entry into the state gives the same key and a later entry into the same state gives another.
+// Each failed attempt adds a RETRY row and raises the run's count by one, so the attempts before
+// this one are taken off.
 func (c *ExternalContext[D]) IdempotencyKey() string {
-	return c.id + ":" + string(c.state) + ":" + strconv.Itoa(c.transitions)
+	return c.id + ":" + string(c.state) + ":" + strconv.Itoa(c.transitions-(c.attempt-1))
 }
 
 // SignalContext is passed to a WaitState signal handler inside the wait-resolution transaction.

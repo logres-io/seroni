@@ -483,12 +483,17 @@ pub struct ExternalContext<D> {
 }
 
 impl<D> ExternalContext<D> {
-    /// Returns a deterministic idempotency key stable across retries of this state.
+    /// Returns a deterministic idempotency key: `{run_id}:{state}:{transitions}`, with the count
+    /// as it was at the first attempt of this entry into the state. Each failed attempt adds a
+    /// `RETRY` row and raises the count, so the attempts before this one are taken off and every
+    /// attempt of one entry gets the same key; a later entry into the same state gets another.
     #[must_use]
     pub fn idempotency_key(&self) -> String {
         format!(
             "{}:{}:{}",
-            self.meta.id, self.meta.state, self.meta.transitions
+            self.meta.id,
+            self.meta.state,
+            self.meta.transitions - (self.attempt - 1)
         )
     }
 }

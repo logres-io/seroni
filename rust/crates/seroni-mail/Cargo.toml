@@ -13,7 +13,6 @@ default = []
 postgres = ["dep:seroni-db", "dep:seroni-usecase", "dep:sqlx"]
 
 [dependencies]
-base64 = { workspace = true }
 seroni-core = { workspace = true }
 seroni-db = { workspace = true, optional = true }
 seroni-usecase = { workspace = true, optional = true }

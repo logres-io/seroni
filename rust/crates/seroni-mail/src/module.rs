@@ -31,6 +31,7 @@ use tracing::field;
 #[cfg(feature = "postgres")]
 use crate::message::{Address, InvalidMessageReason, Mail};
 use crate::message::{InvalidMessageError, MAX_REPEAT_WINDOW, MailType, is_valid_type_code};
+use crate::mime::parse_address;
 #[cfg(feature = "postgres")]
 use crate::sender::MailItem;
 use crate::sender::{MailSendError, MailSender};
@@ -485,15 +486,11 @@ impl MailDeclared {
                     .find(self.smtp_from)
                     .map(|s| s.trim().to_owned())
                     .unwrap_or_default();
-                if from.is_empty()
-                    || !from.contains('@')
-                    || from.chars().any(char::is_whitespace)
-                    || contains_crlf(&from)
-                {
+                if parse_address(&from).is_none() || contains_crlf(&from) {
                     problems.push(Problem::new(
                         Some(MAIL_MODULE_ID.as_str()),
                         Some("mail.smtp.from"),
-                        "must be a valid email address when mail.driver is smtp",
+                        "must be one email address, bare or with a display name (Name <a@b.example>), when mail.driver is smtp",
                     ));
                 }
                 let tls = boot.config().get(self.smtp_tls);

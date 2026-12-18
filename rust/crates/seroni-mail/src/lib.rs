@@ -18,6 +18,7 @@
 //! wired onto a named dispatch endpoint via `seroni_logres::on_mail_outcomes`.
 
 mod message;
+mod mime;
 mod module;
 mod outcomes;
 mod sender;

@@ -1123,12 +1123,15 @@ a second place to hold them, in four languages, served nobody. So:
       drivers refused, no migration set (`ExternalMigrations` stays as a no-op, `Migrations()` stays for
       a host), one warning for host settings that are set. Every `usecase.Push` step is a `PUSH` row:
       `usecase.WithPlatformPushes` and the `OPTION_UNSUPPORTED` refusal of amendment 17 are gone, and
-      `Pushes.RunnerOption()` carries only the data limit. `Pushes.Watch`, `push.OnOpen` (amendment 19)
+      `Pushes.RunnerOption()` carries only the data limit. `Publish`, `PublishAlone` and `Publication.Options`
+      take the step's four options (`usecase.PushID`, `PushMessageGroup`, `PushUngrouped`,
+      `PushClientCode`), so a publish outside a use case writes the same row; a host refuses them with
+      `ErrHostOptions`. `Pushes.Watch`, `push.OnOpen` (amendment 19)
       and `logres.PushHolder` are removed; `Cursor`, `HasCursor`, `EndStreams` and `EndPrincipal` stay
       for the host and answer empty, false and `ErrPlatformDriver` to a service. `fwui.Live` keeps its
       signature and polls (`WithDebounce` is removed). Test helper: `pushtest.Written`. The host's own
       tests run through an unexported seam. `go/examples/push-demo` is a multi-application host of one
-      application, and its load generator can aim its streams at another address (the gateway).
+      application; it measures the host and not the gateway's whole path (it writes to its own log).
     - **Java.** `Pushes.declare(app)`, `Pushes.builder(boot, database)` with `topic`, `publicTopic`,
       `useCases`, `outbox`; `publish`, `publishAlone`, `ticket`, `ticketWith`, `jwks`, `rules`;
       `Push.withId`, `withClientCode`, `withMessageGroup`, `withoutMessageGroup`;
@@ -1140,8 +1143,9 @@ a second place to hold them, in four languages, served nobody. So:
       `configure_runner`); the runner always writes `PUSH` rows (`with_platform_pushes` is gone);
       `seroni-logres` feature `push` with `ModuleDefinitions::pushes`; `seroni_ui::live_stream` polls.
       The hub, the logs, the wire and the migrations are deleted. Test helper:
-      `seroni_test::outbox_pushes`. **Gap, not built:** Rust workflows publish no progress push (they
-      never did).
+      `seroni_test::outbox_pushes`. Rust workflows publish the progress push
+      as Go does: `WorkflowPushes::new(&pushes)` given to `Workflows::with_pushes`, the throttle
+      on `WorkflowConfig::progress_interval`.
     - **TypeScript.** `pushModule(rules)`, `buildPushes`, `Pushes` (`push`, `andPush`, `publish`,
       `publishBatch`, the `Alone` forms, `ticket`, `jwks`, `gatewaySync`); the hub, the logs, the memory
       driver and the migrations are deleted. Test helper: `writtenPushes` in `@seroni/testing`. The

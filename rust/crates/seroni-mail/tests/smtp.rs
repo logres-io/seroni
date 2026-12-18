@@ -3,7 +3,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![cfg(feature = "postgres")]
 
+use std::fs;
 use std::io;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -418,6 +420,54 @@ async fn smtp_tls_none_refused_in_production() {
     );
 }
 
+/// `conformance/mail/smtp.json`: every `invalidFrom` value of `mail.smtp.from` is refused at
+/// start-up, and each of the vector's own `from` settings is accepted.
+#[tokio::test]
+async fn smtp_from_of_the_vector_is_refused_at_startup_when_invalid() {
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../conformance/mail/smtp.json");
+    let v: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(path).expect("read smtp.json"))
+            .expect("parse smtp.json");
+    let build = |from: String| async move {
+        let env = Environment::from_pairs([
+            ("APP_ENV", "production"),
+            ("MAIL_DRIVER", "smtp"),
+            ("MAIL_SMTP_HOST", "smtp.example.test"),
+            ("MAIL_SMTP_FROM", from.as_str()),
+        ]);
+        let mut app = AppBuilder::new(AppName::of("orders"))
+            .clock(Arc::new(FixedClock::at(Timestamp::UNIX_EPOCH)))
+            .environment(env);
+        let mail_decl = app.module(MailModule::new([invoice_type()]));
+        let configured = app.configure().await.unwrap();
+        configured
+            .build(async move |boot| {
+                let _ = mail_decl.build(boot, None, MailBuildOptions::default())?;
+                Ok(())
+            })
+            .await
+    };
+    let invalid = v["invalidFrom"].as_array().expect("invalidFrom");
+    assert!(!invalid.is_empty());
+    for from in invalid {
+        let from = from.as_str().expect("string");
+        let err = build(from.to_owned())
+            .await
+            .expect_err(&format!("the from address {from:?} is accepted"));
+        assert!(
+            err.to_string().contains("mail.smtp.from"),
+            "{from:?}: {err}"
+        );
+    }
+    for case in v["cases"].as_array().expect("cases") {
+        let from = case["from"].as_str().expect("from");
+        build(from.to_owned())
+            .await
+            .unwrap_or_else(|e| panic!("the from address {from:?} is refused: {e}"));
+    }
+}
+
 /// With `smtp`, nothing needs the outbox or a database: only the SMTP settings.
 #[tokio::test]
 async fn smtp_driver_builds_without_the_outbox_or_a_database() {
@@ -489,7 +539,7 @@ async fn use_case_mail_is_sent_over_smtp_once_after_commit_and_writes_no_outbox_
         );
         assert!(cap.data.contains("Subject: Invoice #42"));
         assert!(cap.data.contains("multipart/alternative"));
-        assert!(cap.data.contains("Reply-To: <support@orders.example>"));
+        assert!(cap.data.contains("Reply-To: support@orders.example"));
         assert!(!cap.data.contains("audit@acme.example"));
     }
     assert_eq!(mail_rows(&rig.db).await, 0, "no MAIL row under smtp");

@@ -3,15 +3,15 @@
 //! Uses `tokio::net::TcpStream` and `tokio-rustls` with `webpki-roots`, with zero extra runtime
 //! dependencies. Never logs or embeds recipient addresses or SMTP credentials in errors.
 
+use std::collections::hash_map::RandomState;
 use std::fmt;
+use std::hash::{BuildHasher, Hasher};
 use std::io;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context as TaskContext, Poll};
 use std::time::Duration;
 
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD as BASE64;
 use rustls::pki_types::ServerName;
 use rustls::{ClientConfig, RootCertStore};
 use seroni_core::Secret;
@@ -22,10 +22,10 @@ use tokio::time::timeout;
 use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
 
+use crate::mime::{base64, format_address, parse_address, q_word, quoted_printable};
 use crate::sender::{MailItem, MailItemAddress, MailSendError, MailSender, SendFuture};
 
 const IO_TIMEOUT: Duration = Duration::from_secs(30);
-const BOUNDARY_PREFIX: &str = "seroni-mail-part-";
 
 /// Configured TLS mode for `mail.smtp.tls` (`docs/contracts/standalone.md` §4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -163,22 +163,25 @@ async fn deliver(cfg: &SmtpConfig, payload: &MailItem) -> Result<(), String> {
     if contains_crlf(&cfg.from) {
         return Err("mail.smtp.from contains CR or LF".to_owned());
     }
+    let envelope_from =
+        parse_address(&cfg.from).ok_or_else(|| "mail.smtp.from is not an address".to_owned())?;
     if contains_crlf(&payload.subject) {
         return Err("mail subject contains CR or LF".to_owned());
     }
 
-    let mut recipients =
+    let mut recipients: Vec<String> =
         Vec::with_capacity(payload.to.len() + payload.cc.len() + payload.bcc.len());
     for addr in payload.to.iter().chain(&payload.cc).chain(&payload.bcc) {
-        if addr.address.trim().is_empty() || contains_crlf(&addr.address) {
+        let Some(envelope) = parse_address(&addr.address).filter(|_| !contains_crlf(&addr.address))
+        else {
             return Err("mail recipient address is invalid".to_owned());
-        }
+        };
         if let Some(name) = &addr.name
             && contains_crlf(name)
         {
             return Err("mail recipient display name contains CR or LF".to_owned());
         }
-        recipients.push(addr.address.as_str());
+        recipients.push(envelope);
     }
     if let Some(reply) = &payload.reply_to
         && (reply.trim().is_empty() || contains_crlf(reply))
@@ -186,7 +189,11 @@ async fn deliver(cfg: &SmtpConfig, payload: &MailItem) -> Result<(), String> {
         return Err("mail reply-to address is invalid".to_owned());
     }
 
-    let mime_body = build_mime_message(&cfg.from, payload);
+    let boundary = random_boundary(&[
+        payload.text.as_deref().unwrap_or_default(),
+        payload.html.as_deref().unwrap_or_default(),
+    ]);
+    let mime_body = build_mime_message(&cfg.from, payload, &boundary);
 
     let tcp = timeout(
         IO_TIMEOUT,
@@ -233,12 +240,12 @@ async fn deliver(cfg: &SmtpConfig, payload: &MailItem) -> Result<(), String> {
         raw.extend_from_slice(username.as_bytes());
         raw.push(0);
         raw.extend_from_slice(password.as_bytes());
-        let encoded = BASE64.encode(&raw);
+        let encoded = base64(&raw);
         send_cmd(&mut reader, &format!("AUTH PLAIN {encoded}")).await?;
         expect_code(&mut reader, 235, "AUTH PLAIN").await?;
     }
 
-    send_cmd(&mut reader, &format!("MAIL FROM:<{}>", cfg.from)).await?;
+    send_cmd(&mut reader, &format!("MAIL FROM:<{envelope_from}>")).await?;
     expect_code(&mut reader, 250, "MAIL FROM").await?;
 
     for rcpt in recipients {
@@ -290,7 +297,8 @@ async fn send_cmd(reader: &mut BufReader<SmtpStream>, cmd: &str) -> Result<(), S
 
 async fn write_dot_stuffed(reader: &mut BufReader<SmtpStream>, msg: &str) -> Result<(), String> {
     let mut wire = Vec::with_capacity(msg.len() + 32);
-    for line in msg.split("\r\n") {
+    // The terminating "." goes on a line of its own: a message already ending in CRLF has one.
+    for line in msg.strip_suffix("\r\n").unwrap_or(msg).split("\r\n") {
         if line.starts_with('.') {
             wire.push(b'.');
         }
@@ -358,137 +366,136 @@ async fn read_response_code(
     }
 }
 
-fn build_mime_message(from: &str, payload: &MailItem) -> String {
-    let mut out = String::new();
-    out.push_str("From: <");
-    out.push_str(from);
-    out.push_str(">\r\n");
+/// The DATA of one mail before dot-stuffing (`conformance/mail/smtp.json`): `From` is the setting
+/// verbatim, `Bcc` is in no header, a text and an HTML body make a `multipart/alternative` of the
+/// two in that order, and every body is quoted-printable.
+fn build_mime_message(from: &str, payload: &MailItem, boundary: &str) -> String {
+    let addresses = |list: &[MailItemAddress]| {
+        list.iter()
+            .map(|a| format_address(&a.address, a.name.as_deref()))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let text = payload.text.as_deref().unwrap_or_default();
+    let html = payload.html.as_deref().unwrap_or_default();
 
-    out.push_str("To: ");
-    format_addresses(&mut out, &payload.to);
-    out.push_str("\r\n");
-
+    let mut out = format!("From: {from}\r\nTo: {}\r\n", addresses(&payload.to));
     if !payload.cc.is_empty() {
-        out.push_str("Cc: ");
-        format_addresses(&mut out, &payload.cc);
-        out.push_str("\r\n");
+        out.push_str(&format!("Cc: {}\r\n", addresses(&payload.cc)));
     }
-    if let Some(reply) = &payload.reply_to {
-        out.push_str("Reply-To: <");
-        out.push_str(reply);
-        out.push_str(">\r\n");
+    if let Some(reply) = payload.reply_to.as_deref().filter(|r| !r.is_empty()) {
+        out.push_str(&format!("Reply-To: {reply}\r\n"));
     }
+    out.push_str(&format!(
+        "Subject: {}\r\nMIME-Version: 1.0\r\n",
+        q_word(&payload.subject)
+    ));
 
-    out.push_str("Subject: ");
-    encode_header_value(&mut out, &payload.subject);
-    out.push_str("\r\n");
-
-    if !payload.id.is_empty() && !contains_crlf(&payload.id) {
-        out.push_str("Message-ID: <");
-        out.push_str(&payload.id);
-        out.push_str("@standalone.invalid>\r\n");
-    }
-    out.push_str("MIME-Version: 1.0\r\n");
-
-    match (payload.text.as_deref(), payload.html.as_deref()) {
-        (Some(text), Some(html)) => {
-            let boundary = format!("{BOUNDARY_PREFIX}{}", sanitize_boundary(&payload.id));
-            out.push_str("Content-Type: multipart/alternative; boundary=\"");
-            out.push_str(&boundary);
-            out.push_str("\"\r\n\r\n");
-
-            out.push_str("--");
-            out.push_str(&boundary);
-            out.push_str("\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n");
-            write_wrapped_base64(&mut out, text.as_bytes());
-            out.push_str("\r\n");
-
-            out.push_str("--");
-            out.push_str(&boundary);
-            out.push_str("\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n");
-            write_wrapped_base64(&mut out, html.as_bytes());
-            out.push_str("\r\n--");
-            out.push_str(&boundary);
-            out.push_str("--");
+    if !text.is_empty() && !html.is_empty() {
+        out.push_str(&format!(
+            "Content-Type: multipart/alternative; boundary=\"{boundary}\"\r\n\r\n"
+        ));
+        for (i, (content_type, body)) in [("text/plain", text), ("text/html", html)]
+            .into_iter()
+            .enumerate()
+        {
+            if i > 0 {
+                out.push_str("\r\n");
+            }
+            out.push_str(&format!(
+                "--{boundary}\r\nContent-Transfer-Encoding: quoted-printable\r\nContent-Type: {content_type}; charset=utf-8\r\n\r\n{}",
+                quoted_printable(body)
+            ));
         }
-        (Some(text), None) => {
-            out.push_str("Content-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n");
-            write_wrapped_base64(&mut out, text.as_bytes());
-        }
-        (None, Some(html)) => {
-            out.push_str("Content-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n");
-            write_wrapped_base64(&mut out, html.as_bytes());
-        }
-        (None, None) => {
-            out.push_str("Content-Type: text/plain; charset=UTF-8\r\n\r\n");
-        }
+        out.push_str(&format!("\r\n--{boundary}--\r\n"));
+    } else {
+        let (content_type, body) = if html.is_empty() {
+            ("text/plain", text)
+        } else {
+            ("text/html", html)
+        };
+        out.push_str(&format!(
+            "Content-Type: {content_type}; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n{}",
+            quoted_printable(body)
+        ));
     }
     out
 }
 
-fn format_addresses(out: &mut String, addrs: &[MailItemAddress]) {
-    for (i, addr) in addrs.iter().enumerate() {
-        if i > 0 {
-            out.push_str(", ");
+/// A multipart boundary no part can hold: random hex, fresh for each mail.
+fn random_boundary(parts: &[&str]) -> String {
+    loop {
+        let mut boundary = String::with_capacity(48);
+        for _ in 0..3 {
+            let word = RandomState::new().build_hasher().finish();
+            boundary.push_str(&format!("{word:016x}"));
         }
-        format_address(out, addr);
-    }
-}
-
-fn format_address(out: &mut String, addr: &MailItemAddress) {
-    if let Some(name) = addr.name.as_deref()
-        && !name.trim().is_empty()
-    {
-        encode_header_value(out, name);
-        out.push_str(" <");
-        out.push_str(&addr.address);
-        out.push('>');
-    } else {
-        out.push('<');
-        out.push_str(&addr.address);
-        out.push('>');
-    }
-}
-
-fn encode_header_value(out: &mut String, value: &str) {
-    if value.is_ascii() && !value.contains('"') && !value.contains('\\') {
-        out.push_str(value);
-    } else {
-        out.push_str("=?UTF-8?B?");
-        out.push_str(&BASE64.encode(value.as_bytes()));
-        out.push_str("?=");
-    }
-}
-
-fn write_wrapped_base64(out: &mut String, bytes: &[u8]) {
-    let encoded = BASE64.encode(bytes);
-    let raw = encoded.as_bytes();
-    let mut offset = 0;
-    while offset < raw.len() {
-        if offset > 0 {
-            out.push_str("\r\n");
+        if !parts.iter().any(|p| p.contains(&boundary)) {
+            return boundary;
         }
-        let end = (offset + 76).min(raw.len());
-        if let Some(chunk) = encoded.get(offset..end) {
-            out.push_str(chunk);
-        }
-        offset = end;
-    }
-}
-
-fn sanitize_boundary(id: &str) -> String {
-    let clean: String = id
-        .chars()
-        .filter(char::is_ascii_alphanumeric)
-        .take(32)
-        .collect();
-    if clean.is_empty() {
-        "default".to_owned()
-    } else {
-        clean
     }
 }
 
 pub(crate) fn contains_crlf(s: &str) -> bool {
     s.contains('\r') || s.contains('\n')
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::PathBuf;
+
+    use serde_json::Value;
+
+    use super::*;
+
+    fn vector() -> Value {
+        let path =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../conformance/mail/smtp.json");
+        let raw = fs::read_to_string(&path).expect("read conformance/mail/smtp.json");
+        serde_json::from_str(&raw).expect("parse conformance/mail/smtp.json")
+    }
+
+    /// `conformance/mail/smtp.json`: the envelope address and the DATA of every case, byte for byte,
+    /// and every `invalidFrom` refused.
+    #[test]
+    fn smtp_messages_are_the_shared_vectors() {
+        let v = vector();
+        let cases = v["cases"].as_array().expect("cases");
+        assert!(!cases.is_empty(), "smtp.json has no cases");
+        for case in cases {
+            let name = case["name"].as_str().expect("name");
+            let from = case["from"].as_str().expect("from");
+            assert_eq!(
+                parse_address(from).as_deref(),
+                case["envelope"].as_str(),
+                "envelope of {name}"
+            );
+            let item: MailItem = serde_json::from_value(case["payload"].clone()).expect("payload");
+            let got = build_mime_message(from, &item, "BOUNDARY");
+            assert_eq!(
+                got,
+                case["message"].as_str().expect("message"),
+                "message of {name}"
+            );
+        }
+        let invalid = v["invalidFrom"].as_array().expect("invalidFrom");
+        assert!(!invalid.is_empty(), "smtp.json has no invalidFrom");
+        for from in invalid {
+            let from = from.as_str().expect("invalidFrom value");
+            assert_eq!(
+                parse_address(from),
+                None,
+                "the from address {from:?} is accepted"
+            );
+        }
+    }
+
+    #[test]
+    fn a_boundary_is_random_and_in_no_part() {
+        let a = random_boundary(&["x"]);
+        let b = random_boundary(&["x"]);
+        assert_ne!(a, b);
+        assert_eq!(a.len(), 48);
+    }
 }

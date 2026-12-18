@@ -531,11 +531,19 @@ func (p *Pushes) RunnerOption() usecase.RunnerOption {
 	return usecase.WithPushMaxDataBytes(p.cfg.maxData)
 }
 
+// ErrHostOptions is returned when a host is given a publish option: the options (the push's id, a
+// message group, no message group, a client code) are members of a service's PUSH row, and a host
+// writes its own log, which has none of them.
+var ErrHostOptions = errors.New("push: publish options are for a service's PUSH row; a host's log has none of them")
+
 // Publish writes a push in a transaction the caller owns (push contract section 2), for cx's
-// client: a row of fw_push_outbox and a notification, both only if tx commits. A use case uses
-// usecase.Push instead. The error is an [*InvalidPushError] for data over push.max-data-bytes, or
-// the database's.
-func (p *Pushes) Publish(ctx context.Context, tx pgx.Tx, cx fw.Context, push Push) error {
+// client, only if tx commits: for a service a PUSH row of the application's outbox, which the Logres
+// push gateway delivers (section 18); for a host a row of its own log's outbox and a notification.
+// A use case uses usecase.Push instead. opts are the options of that step (usecase.PushID,
+// usecase.PushMessageGroup, usecase.PushUngrouped, usecase.PushClientCode) and mean the same here;
+// a host refuses them with [ErrHostOptions]. The error is an [*InvalidPushError] for data over
+// push.max-data-bytes or a refused option, or the database's.
+func (p *Pushes) Publish(ctx context.Context, tx pgx.Tx, cx fw.Context, push Push, opts ...usecase.PushOption) error {
 	if cx.IsZero() {
 		return fw.ErrZeroContext
 	}
@@ -546,7 +554,10 @@ func (p *Pushes) Publish(ctx context.Context, tx pgx.Tx, cx fw.Context, push Pus
 		return err
 	}
 	if p.platform != nil {
-		return p.writePlatform(ctx, tx, Publication{Context: cx, Push: push})
+		return p.writePlatform(ctx, tx, Publication{Context: cx, Push: push, Options: opts})
+	}
+	if len(opts) > 0 {
+		return ErrHostOptions
 	}
 	return pushrow.Insert(ctx, tx, push.topic, push.typ, cx.Client(), push.data, p.clock.Now())
 }
@@ -556,7 +567,7 @@ func (p *Pushes) Publish(ctx context.Context, tx pgx.Tx, cx fw.Context, push Pus
 func (p *Pushes) writePlatform(ctx context.Context, tx pgx.Tx, items ...Publication) error {
 	pp := make([]usecase.PlatformPush, len(items))
 	for i, it := range items {
-		pp[i] = usecase.PlatformPush{Context: it.Context, Step: usecase.Push(it.Push.topic, it.Push.typ, jsontext.Value(it.Push.data))}
+		pp[i] = usecase.PlatformPush{Context: it.Context, Step: usecase.Push(it.Push.topic, it.Push.typ, jsontext.Value(it.Push.data), it.Options...)}
 	}
 	return p.platform.WritePushes(ctx, dbtx.New(tx), pp...)
 }
@@ -576,9 +587,11 @@ func (p *Pushes) checkSize(push Push) error {
 }
 
 // Publication is a push and the Context whose client it is for, one item of [Pushes.PublishBatch].
+// Options are the item's publish options, as [Pushes.Publish] takes them: a service's only.
 type Publication struct {
 	Context fw.Context
 	Push    Push
+	Options []usecase.PushOption
 }
 
 // PublishBatch writes pushes, each for its own Context's client, in a transaction the caller owns,
@@ -601,6 +614,9 @@ func (p *Pushes) PublishBatch(ctx context.Context, tx pgx.Tx, items ...Publicati
 		}
 		if err := p.checkSize(it.Push); err != nil {
 			return fmt.Errorf("push: PublishBatch item %d: %w", i, err)
+		}
+		if p.platform == nil && len(it.Options) > 0 {
+			return fmt.Errorf("push: PublishBatch item %d: %w", i, ErrHostOptions)
 		}
 		rows[i] = pushrow.Row{Topic: it.Push.topic, Type: it.Push.typ, Client: it.Context.Client(), Data: it.Push.data}
 	}
@@ -644,9 +660,9 @@ func (p *Pushes) Drain() {
 }
 
 // PublishAlone is [Pushes.Publish] in a transaction of its own on the default database instance.
-func (p *Pushes) PublishAlone(ctx context.Context, cx fw.Context, push Push) error {
+func (p *Pushes) PublishAlone(ctx context.Context, cx fw.Context, push Push, opts ...usecase.PushOption) error {
 	return pgx.BeginTxFunc(ctx, p.db.Pool(), pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
-		return p.Publish(ctx, tx, cx, push)
+		return p.Publish(ctx, tx, cx, push, opts...)
 	})
 }
 

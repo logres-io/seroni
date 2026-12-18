@@ -3677,7 +3677,6 @@ dependencies = [
 name = "seroni-mail"
 version = "0.9.0"
 dependencies = [
- "base64 0.22.1",
  "http",
  "jiff 1.0.1",
  "rustls",
@@ -4002,11 +4001,14 @@ dependencies = [
  "serde_json",
  "seroni-core",
  "seroni-db",
+ "seroni-logres",
  "seroni-partitions",
+ "seroni-push",
  "seroni-test",
  "seroni-trace",
  "seroni-usecase",
  "sqlx",
+ "tempfile",
  "thiserror",
  "tokio",
  "tracing",

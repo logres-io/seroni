@@ -13,7 +13,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -265,6 +267,8 @@ func TestExpenseApprovalEndToEndWithEscalationAndCompensation(t *testing.T) {
 	ctx := t.Context()
 
 	var payoutCalls atomic.Int32
+	var payoutKeysMu sync.Mutex
+	var payoutKeys []string
 	failBankPermanently := false
 
 	kind := workflow.NewKind[expenseInput, expenseData, expenseOutput](
@@ -325,6 +329,9 @@ func TestExpenseApprovalEndToEndWithEscalationAndCompensation(t *testing.T) {
 			if s.IdempotencyKey() == "" {
 				t.Error("expected non-empty deterministic IdempotencyKey")
 			}
+			payoutKeysMu.Lock()
+			payoutKeys = append(payoutKeys, s.IdempotencyKey())
+			payoutKeysMu.Unlock()
 			if failBankPermanently {
 				return workflow.Transition[expenseData]{}, workflow.Fatal("BANK_ACCOUNT_CLOSED", errors.New("account closed"))
 			}
@@ -453,6 +460,18 @@ func TestExpenseApprovalEndToEndWithEscalationAndCompensation(t *testing.T) {
 	}
 	if !strings.Contains(detail.Mermaid, "class payout visited") {
 		t.Errorf("expected run-highlighted Mermaid, got:\n%s", detail.Mermaid)
+	}
+
+	// The payout was attempted twice (a 429, then paid): both attempts gave the bank one key, or the
+	// retry would be a second payment.
+	payoutKeysMu.Lock()
+	keys := slices.Clone(payoutKeys)
+	payoutKeysMu.Unlock()
+	if len(keys) != 2 || keys[0] != keys[1] {
+		t.Errorf("idempotency keys of the two payout attempts: %q, want two equal keys", keys)
+	}
+	if want := started.ID() + ":payout:"; len(keys) > 0 && !strings.HasPrefix(keys[0], want) {
+		t.Errorf("idempotency key %q, want the prefix %q", keys[0], want)
 	}
 
 	// Verify ended domain event written once!

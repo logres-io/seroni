@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/usecase"
 )
 
 // A service does not host push streams (push contract section 18, ruling 2026-12-18): its push.driver
@@ -133,5 +134,82 @@ func TestAHostDefaultsToTheLogDriverAndAServiceDoesNot(t *testing.T) {
 	n := startNode(t, platformDatabase(t), cfg)
 	if n.p.UsesPlatform() || n.p.hub == nil {
 		t.Error("a multi-application host with no push.driver does not default to the postgres log")
+	}
+}
+
+// The publish methods outside a use case take the options of the plan step (push contract section 18
+// item 3): the push's id, a message group, no message group and a client code reach the PUSH row.
+func TestAServicePublishOutsideAUseCaseCarriesTheFourOptions(t *testing.T) {
+	t.Parallel()
+	n, _ := serviceNode(t)
+	cx := fw.ContextFor(fw.MustClientID("acme"))
+	mk := func(n string) Push {
+		p, err := New("test:order:ord_1", "order.updated", map[string]any{"n": n})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	if err := n.p.PublishAlone(t.Context(), cx, mk("a"), usecase.PushID("push_a"), usecase.PushMessageGroup("orders"), usecase.PushClientCode("globex")); err != nil {
+		t.Fatal(err)
+	}
+	if err := n.p.PublishBatchAlone(t.Context(),
+		Publication{Context: cx, Push: mk("b"), Options: []usecase.PushOption{usecase.PushID("push_b"), usecase.PushUngrouped()}},
+		Publication{Context: cx, Push: mk("c")},
+	); err != nil {
+		t.Fatal(err)
+	}
+	got := outboxPushes(t, n)
+	if len(got) != 3 {
+		t.Fatalf("%d rows, want 3: %+v", len(got), got)
+	}
+	byN := map[string]outboxRow{}
+	for _, r := range got {
+		for _, k := range []string{"a", "b", "c"} {
+			if strings.Contains(r.payload, `"n":"`+k+`"`) {
+				byN[k] = r
+			}
+		}
+	}
+	a, b, c := byN["a"], byN["b"], byN["c"]
+	if a.id != "push_a" || !a.hasGroup || a.group != "orders" || !strings.Contains(a.payload, `"clientCode":"globex"`) || !strings.Contains(a.payload, `"pushId":"push_a"`) {
+		t.Errorf("row a is %+v, want id push_a, group orders, clientCode globex", a)
+	}
+	if b.id != "push_b" || b.hasGroup || !strings.Contains(b.payload, `"clientCode":"acme"`) {
+		t.Errorf("row b is %+v, want id push_b, no message group, the Context's client", b)
+	}
+	if c.id == "" || !c.hasGroup || c.group != "test:order:ord_1" {
+		t.Errorf("row c is %+v, want a generated id and the topic as the group", c)
+	}
+
+	// A refused option refuses the publish and writes nothing.
+	err := n.p.PublishAlone(t.Context(), cx, mk("d"), usecase.PushID("not an id"))
+	if ipe, ok := errors.AsType[*InvalidPushError](err); !ok {
+		t.Errorf("an invalid push id answered %v, want an *InvalidPushError", err)
+	} else if ipe.Reason != "PUSH_ID_INVALID" {
+		t.Errorf("an invalid push id answered reason %q, want PUSH_ID_INVALID", ipe.Reason)
+	}
+	if len(outboxPushes(t, n)) != 3 {
+		t.Error("a refused publish wrote a row")
+	}
+}
+
+// A host's log has no message group, id or client code, so a host refuses the options.
+func TestAHostRefusesPublishOptions(t *testing.T) {
+	t.Parallel()
+	n := startNode(t, platformDatabase(t), nodeConfig{})
+	p, err := New("test:order:ord_1", "order.updated", map[string]any{"status": "paid"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cx := fw.ContextFor(fw.MustClientID("acme"))
+	if err := n.p.PublishAlone(t.Context(), cx, p, usecase.PushID("push_a")); !errors.Is(err, ErrHostOptions) {
+		t.Errorf("Publish with an option on a host: %v, want ErrHostOptions", err)
+	}
+	if err := n.p.PublishBatchAlone(t.Context(), Publication{Context: cx, Push: p, Options: []usecase.PushOption{usecase.PushUngrouped()}}); !errors.Is(err, ErrHostOptions) {
+		t.Errorf("PublishBatch with an option on a host: %v, want ErrHostOptions", err)
+	}
+	if c := countRows(t, n, "fw_push_outbox"); c != 0 {
+		t.Errorf("the host wrote %d rows for refused publishes", c)
 	}
 }

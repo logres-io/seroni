@@ -27,6 +27,7 @@ use crate::kind::{
     ErasedTransition, ErasedTransitionKind, LastError, RunMeta, RunState, Stage, StateDef,
     StateError, StateKind, TokenRef, WorkflowDef, WorkflowKind, WorkflowSpec,
 };
+use crate::push::{Change, WorkflowPushes, write_push};
 
 /// Module identifier claiming component `"workflow"` and contributing `fw_workflow_*` tables.
 pub const MODULE_ID: ModuleId = ModuleId::of("workflow");
@@ -153,6 +154,9 @@ pub enum WorkflowError {
     /// Dispatch job construction error.
     #[error("workflow dispatch job error: {0}")]
     DispatchJob(String),
+    /// Writing a progress push failed.
+    #[error("workflow push error: {0}")]
+    Push(String),
 }
 
 #[derive(Debug)]
@@ -181,6 +185,9 @@ pub struct WorkflowConfig {
     pub dispatch_pool_code: Option<String>,
     /// Grace window past `wake_at`/`deadline_at` before repair acts (default 10m).
     pub repair_grace: SignedDuration,
+    /// Shortest interval between two progress pushes of one run on a transition that does not
+    /// change its state (`workflow.progress-interval`: default 1s, `0s..=1m`).
+    pub progress_interval: SignedDuration,
 }
 
 impl Default for WorkflowConfig {
@@ -192,6 +199,7 @@ impl Default for WorkflowConfig {
             dispatch_pool_id: None,
             dispatch_pool_code: None,
             repair_grace: SignedDuration::from_mins(10),
+            progress_interval: SignedDuration::from_secs(1),
         }
     }
 }
@@ -677,6 +685,7 @@ struct WorkflowsInner {
     defs: RwLock<HashMap<String, Arc<WorkflowDef>>>,
     def_order: RwLock<Vec<String>>,
     target: RwLock<Option<DeliveryTarget>>,
+    pushes: RwLock<Option<WorkflowPushes>>,
 }
 
 /// Explicit state-machine durable workflow engine.
@@ -701,8 +710,22 @@ impl Workflows {
                 defs: RwLock::new(HashMap::new()),
                 def_order: RwLock::new(Vec::new()),
                 target: RwLock::new(None),
+                pushes: RwLock::new(None),
             }),
         }
+    }
+
+    /// Publishes a throttled `workflow.changed` push (topic `{application}:workflow:{run_id}`)
+    /// each time a run advances or ends, written in the transaction of the transition. Without
+    /// it the engine writes no push.
+    #[must_use]
+    pub fn with_pushes(self, pushes: WorkflowPushes) -> Self {
+        *self
+            .inner
+            .pushes
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = Some(pushes);
+        self
     }
 
     pub(crate) fn db(&self) -> &Db {
@@ -1197,6 +1220,29 @@ impl Workflows {
         Ok(s)
     }
 
+    /// The push of a run's first move out of `QUEUED`: always written.
+    async fn push_started(
+        &self,
+        tx: &mut Tx,
+        cx: &Context,
+        rec: &RunRow,
+        now: Timestamp,
+    ) -> Result<(), WorkflowError> {
+        if rec.state != RunState::Queued {
+            return Ok(());
+        }
+        let change = Change {
+            run_id: &rec.id,
+            client_id: &rec.client_id,
+            workflow: &rec.workflow,
+            state: RunState::Running,
+            current_state: &rec.current_state,
+            stage: &rec.stage,
+            transitions: rec.transitions,
+        };
+        self.inner.push_changed(tx, cx, &change, now, true).await
+    }
+
     async fn execute_one_turn(
         &self,
         cx: &Context,
@@ -1244,6 +1290,7 @@ impl Workflows {
                     &mut tx,
                     &run_cx,
                     &rec,
+                    rec.transitions,
                     RunState::Failed,
                     None,
                     rec.data_json.as_deref(),
@@ -1289,6 +1336,7 @@ impl Workflows {
                     &mut tx,
                     &run_cx,
                     &rec,
+                    rec.transitions,
                     RunState::Failed,
                     None,
                     rec.data_json.as_deref(),
@@ -1305,12 +1353,25 @@ impl Workflows {
             }
         };
 
+        // A run's first delivery only starts it: `QUEUED` becomes `RUNNING` (and `started_at` is
+        // set) and commits with its push, then the first state runs on the next turn.
+        if rec.state == RunState::Queued {
+            mark_running(tx.conn(), &rec, now).await?;
+            self.push_started(&mut tx, &run_cx, &rec, now).await?;
+            tx.commit().await?;
+            return Ok(TurnResult::Continue {
+                workflow: rec.workflow.clone(),
+                next_seq: rec.dispatch_seq,
+            });
+        }
+
         let Some(sd) = def.states.get(&rec.current_state) else {
             finish_run_in_tx(
                 &self.inner,
                 &mut tx,
                 &run_cx,
                 &rec,
+                rec.transitions,
                 RunState::Failed,
                 None,
                 rec.data_json.as_deref(),
@@ -1516,6 +1577,33 @@ impl Workflows {
 }
 
 impl WorkflowsInner {
+    /// Writes the `workflow.changed` push of a transition in `tx` (nothing without a handle);
+    /// `always` false makes it subject to `progress_interval`.
+    async fn push_changed(
+        &self,
+        tx: &mut Tx,
+        cx: &Context,
+        change: &Change<'_>,
+        now: Timestamp,
+        always: bool,
+    ) -> Result<(), WorkflowError> {
+        let pushes = self
+            .pushes
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        write_push(
+            pushes.as_ref(),
+            self.config.progress_interval,
+            tx,
+            cx,
+            change,
+            now,
+            always,
+        )
+        .await
+    }
+
     fn require_target(&self) -> Result<DeliveryTarget, WorkflowError> {
         let guard = self.target.read().unwrap_or_else(PoisonError::into_inner);
         guard.clone().ok_or(WorkflowError::NoDeliveryTarget)
@@ -1965,6 +2053,7 @@ async fn handle_wait_in_tx(
                 tx,
                 run_cx,
                 rec,
+                rec.transitions,
                 RunState::Failed,
                 None,
                 rec.data_json.as_deref(),
@@ -2023,6 +2112,23 @@ async fn handle_wait_in_tx(
             now,
         )
         .await?;
+        inner
+            .push_changed(
+                tx,
+                run_cx,
+                &Change {
+                    run_id: &rec.id,
+                    client_id: &rec.client_id,
+                    workflow: &rec.workflow,
+                    state: RunState::Running,
+                    current_state: target_state,
+                    stage: next_stage,
+                    transitions: next_trans,
+                },
+                now,
+                false,
+            )
+            .await?;
         return Ok(TurnResult::Continue {
             workflow: rec.workflow.clone(),
             next_seq,
@@ -2083,15 +2189,37 @@ async fn handle_wait_in_tx(
     }
     let next_seq = rec.dispatch_seq + 1;
     let next_seq_i32 = i32::try_from(next_seq).unwrap_or(i32::MAX);
+    // Entering the wait is a transition of the run, recorded as one.
+    let next_trans = rec.transitions + 1;
+    insert_transition(
+        tx.conn(),
+        &rec.id,
+        i64::from(next_trans),
+        &rec.client_id,
+        &sd.name,
+        sd.kind.as_str(),
+        "WAIT",
+        None,
+        wait_spec.branches.first().map(|b| b.token.as_str()),
+        1,
+        None,
+        None,
+        None,
+        now,
+        now,
+    )
+    .await?;
     sqlx::query(
         "UPDATE fw_workflow_runs SET state = 'WAITING', wake_at = $1, dispatch_seq = $2, \
-         started_at = COALESCE(started_at, $3), updated_at = $3 WHERE id = $4 AND client_id = $5",
+         transitions = $6, started_at = COALESCE(started_at, $3), updated_at = $3 \
+         WHERE id = $4 AND client_id = $5",
     )
     .bind(timeout_at.map(PgTimestamptz))
     .bind(next_seq_i32)
     .bind(PgTimestamptz(now))
     .bind(&rec.id)
     .bind(&rec.client_id)
+    .bind(next_trans)
     .execute(tx.conn())
     .await?;
 
@@ -2108,6 +2236,23 @@ async fn handle_wait_in_tx(
             .await
             .map_err(|e| WorkflowError::DispatchJob(e.to_string()))?;
     }
+    inner
+        .push_changed(
+            tx,
+            run_cx,
+            &Change {
+                run_id: &rec.id,
+                client_id: &rec.client_id,
+                workflow: &rec.workflow,
+                state: RunState::Waiting,
+                current_state: &rec.current_state,
+                stage: &rec.stage,
+                transitions: next_trans,
+            },
+            now,
+            true,
+        )
+        .await?;
     Ok(TurnResult::Done)
 }
 
@@ -2145,6 +2290,7 @@ async fn apply_transition_in_tx(
                     tx,
                     run_cx,
                     rec,
+                    rec.transitions,
                     RunState::Failed,
                     None,
                     rec.data_json.as_deref(),
@@ -2202,6 +2348,23 @@ async fn apply_transition_in_tx(
                 finished_at,
             )
             .await?;
+            inner
+                .push_changed(
+                    tx,
+                    run_cx,
+                    &Change {
+                        run_id: &rec.id,
+                        client_id: &rec.client_id,
+                        workflow: &rec.workflow,
+                        state: RunState::Running,
+                        current_state: &next,
+                        stage: next_stage,
+                        transitions: next_trans,
+                    },
+                    finished_at,
+                    false,
+                )
+                .await?;
             Ok(TurnResult::Continue {
                 workflow: rec.workflow.clone(),
                 next_seq,
@@ -2255,6 +2418,7 @@ async fn apply_transition_in_tx(
                     tx,
                     run_cx,
                     rec,
+                    rec.transitions,
                     RunState::Failed,
                     None,
                     rec.data_json.as_deref(),
@@ -2300,6 +2464,7 @@ async fn apply_transition_in_tx(
                 tx,
                 run_cx,
                 rec,
+                next_trans,
                 RunState::Completed,
                 Some(&out_json),
                 final_data.as_deref(),
@@ -2345,6 +2510,7 @@ async fn apply_transition_in_tx(
                 tx,
                 run_cx,
                 rec,
+                next_trans,
                 RunState::Failed,
                 None,
                 final_data.as_deref(),
@@ -2380,6 +2546,7 @@ async fn apply_sleep_in_tx(
             tx,
             run_cx,
             rec,
+            rec.transitions,
             RunState::Failed,
             None,
             rec.data_json.as_deref(),
@@ -2443,6 +2610,23 @@ async fn apply_sleep_in_tx(
         .write_dispatch_jobs(tx, run_cx, &[job])
         .await
         .map_err(|e| WorkflowError::DispatchJob(e.to_string()))?;
+    inner
+        .push_changed(
+            tx,
+            run_cx,
+            &Change {
+                run_id: &rec.id,
+                client_id: &rec.client_id,
+                workflow: &rec.workflow,
+                state: RunState::Sleeping,
+                current_state: next,
+                stage: next_stage,
+                transitions: next_trans,
+            },
+            finished_at,
+            true,
+        )
+        .await?;
     Ok(TurnResult::Done)
 }
 
@@ -2516,6 +2700,23 @@ async fn handle_failure_in_tx(
             .write_dispatch_jobs(tx, run_cx, &[job])
             .await
             .map_err(|e| WorkflowError::DispatchJob(e.to_string()))?;
+        inner
+            .push_changed(
+                tx,
+                run_cx,
+                &Change {
+                    run_id: &rec.id,
+                    client_id: &rec.client_id,
+                    workflow: &rec.workflow,
+                    state: RunState::Retrying,
+                    current_state: &rec.current_state,
+                    stage: &rec.stage,
+                    transitions: next_trans,
+                },
+                finished_at,
+                true,
+            )
+            .await?;
         return Ok(TurnResult::Done);
     }
 
@@ -2562,6 +2763,23 @@ async fn handle_failure_in_tx(
         .bind(&rec.client_id)
         .execute(tx.conn())
         .await?;
+        inner
+            .push_changed(
+                tx,
+                run_cx,
+                &Change {
+                    run_id: &rec.id,
+                    client_id: &rec.client_id,
+                    workflow: &rec.workflow,
+                    state: RunState::Running,
+                    current_state: error_target,
+                    stage: next_stage,
+                    transitions: next_trans,
+                },
+                finished_at,
+                true,
+            )
+            .await?;
         return Ok(TurnResult::Continue {
             workflow: rec.workflow.clone(),
             next_seq,
@@ -2592,6 +2810,7 @@ async fn handle_failure_in_tx(
         tx,
         run_cx,
         rec,
+        next_trans,
         RunState::Failed,
         None,
         rec.data_json.as_deref(),
@@ -2609,6 +2828,7 @@ async fn finish_run_in_tx(
     tx: &mut Tx,
     run_cx: &Context,
     rec: &RunRow,
+    transitions: i32,
     terminal_state: RunState,
     output_json: Option<&str>,
     data_json: Option<&str>,
@@ -2632,8 +2852,8 @@ async fn finish_run_in_tx(
          input = CASE WHEN $4 THEN NULL ELSE input END, \
          pinned_flags = CASE WHEN $4 THEN NULL ELSE pinned_flags END, \
          wake_at = NULL, error_code = $5, error_message = $6, \
-         started_at = COALESCE(started_at, $7), finished_at = $7, updated_at = $7 \
-         WHERE id = $8 AND client_id = $9",
+         started_at = COALESCE(started_at, $7), finished_at = $7, updated_at = $7, \
+         transitions = $10 WHERE id = $8 AND client_id = $9",
     )
     .bind(terminal_state.as_str())
     .bind(if purge { None } else { output_json })
@@ -2644,6 +2864,7 @@ async fn finish_run_in_tx(
     .bind(PgTimestamptz(now))
     .bind(&rec.id)
     .bind(&rec.client_id)
+    .bind(transitions)
     .execute(tx.conn())
     .await?;
 
@@ -2660,6 +2881,23 @@ async fn finish_run_in_tx(
         )
         .await?;
     }
+    inner
+        .push_changed(
+            tx,
+            run_cx,
+            &Change {
+                run_id: &rec.id,
+                client_id: &rec.client_id,
+                workflow: &rec.workflow,
+                state: terminal_state,
+                current_state: &rec.current_state,
+                stage: &rec.stage,
+                transitions,
+            },
+            now,
+            true,
+        )
+        .await?;
     Ok(())
 }
 
