@@ -227,6 +227,17 @@
         "@seroni/testing": "workspace:*",
       },
     },
+    "packages/kit": {
+      "name": "@seroni/kit",
+      "version": "0.1.0",
+      "dependencies": {
+        "@seroni/i18n": "workspace:*",
+        "@seroni/views": "workspace:*",
+      },
+      "devDependencies": {
+        "parse5": "8.1.1",
+      },
+    },
     "packages/lint": {
       "name": "@seroni/lint",
       "version": "0.1.0",
@@ -639,6 +650,8 @@
 
     "@seroni/idempotency": ["@seroni/idempotency@workspace:packages/idempotency"],
 
+    "@seroni/kit": ["@seroni/kit@workspace:packages/kit"],
+
     "@seroni/lint": ["@seroni/lint@workspace:packages/lint"],
 
     "@seroni/locks": ["@seroni/locks@workspace:packages/locks"],
@@ -701,7 +714,11 @@
 
     "bun-types": ["bun-types@1.4.5", "", { "dependencies": { "@types/node": "*", "undici-types": "*" } }, "sha512-ECHn+9dhL3wv0G6u0+7dQvrnaimXiRDxxerYBmhTaLyJEEuvTPWk2Fye3XIf5Y++JIIiHKfQw4Z7V5D8KuiXbg=="],
 
+    "entities": ["entities@9.0.0", "", {}, "sha512-oJFNDJg3kTPwAD1cNn2+WmUq4wFoo09npc3Ydf1D7ED4smRiWrsKnaLxykrTWgyGEcusc87P5dxlAleol9kpkg=="],
+
     "kysely": ["kysely@0.28.20", "", {}, "sha512-D7rXCs0Psxq2hqjg15PGzk/k2bsWY1ohT9o/Xzl8SzgWExT6GiHCz4Z0NP1z5uOE3WBG7gJ46kYdgLYCOlaLoA=="],
+
+    "parse5": ["parse5@8.1.1", "", { "dependencies": { "entities": "^9.0.0" } }, "sha512-EcR/6WDcU7b2N3vQSxKALCk9lXGtUMQxXio008OEMBE0kavu/7JLfBEeFPzi43nMqVDSbEn3QCK+BMCc9zO//w=="],
 
     "postgres": ["postgres@3.4.11", "", {}, "sha512-Nq+91BoO4YpEuINyPO+Vq61gyZSqLnhYxxlmTM4yFnJNljC8awbwLlIfUyWlLFLb05Vkx3pPfv6FSvCu/CA2CA=="],
 

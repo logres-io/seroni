@@ -5,6 +5,7 @@
     { "path": "./packages/schema" },
     { "path": "./packages/theme" },
     { "path": "./packages/views" },
+    { "path": "./packages/kit" },
     { "path": "./packages/i18n" },
     { "path": "./packages/db" },
     { "path": "./packages/redis" },
