@@ -40,8 +40,18 @@ export function runTopic(core: EngineCore, runId: string): string | undefined {
   const pushes = core.pushes;
   if (pushes === undefined) return undefined;
   const topic = `${pushes.application}:workflow:${runId}`;
-  if (topic.length > MAX_TOPIC_LENGTH || !APPLICATION_RE.test(pushes.application) || !SEGMENT_RE.test(runId)) return undefined;
-  return topic;
+  return isPushTopic(topic) ? topic : undefined;
+}
+
+/**
+ * Whether `topic` passes the push module's topic rules: `{application}:{segment}(:{segment})*`, at most 255
+ * characters. A copy of `@seroni/push-server`'s `checkTopic`, pinned to the same vector
+ * (`conformance/push/topics.json`) by this package's tests.
+ */
+export function isPushTopic(topic: string): boolean {
+  if (topic.length > MAX_TOPIC_LENGTH) return false;
+  const segs = topic.split(":");
+  return segs.length >= 2 && APPLICATION_RE.test(segs[0] as string) && segs.slice(1).every((s) => SEGMENT_RE.test(s));
 }
 const MARK_PUSHED = "UPDATE fw_workflow_runs SET progress_pushed_at = $3::timestamptz WHERE id = $1 AND client_id = $2";
 
