@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"seroni.logres.io/go/logres"
 	"seroni.logres.io/go/logres/fakeplatform"
@@ -121,6 +122,13 @@ func TestADeliveryWithoutTheSignatureIsRefused(t *testing.T) {
 // naming each problem), and `sync --dry-run` names what `sync` would send.
 func TestTheSyncWouldSendTheEventTypesAndTheRoles(t *testing.T) {
 	s, p := startWithPlatform(t)
+	// Start-up checks the credentials in the background; let that token request land before
+	// forgetting what was sent, or it would count as the dry run's.
+	for deadline := time.Now().Add(10 * time.Second); p.TokenRequests() == 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("start-up never asked the platform for a token")
+		}
+	}
 	p.Clear()
 	report, err := s.built.Platform.Sync(t.Context(), logres.SyncDryRun)
 	if err != nil {

@@ -217,7 +217,7 @@ func ExamplePush() {
 // after-commit work in an event receiver, not here.
 func ExampleAfterCommit() {
 	cx := acmeAdmin()
-	var execute = func(ctx context.Context) *usecase.Plan[ShipmentDispatched] {
+	execute := func(ctx context.Context) *usecase.Plan[ShipmentDispatched] {
 		ev := ShipmentDispatched{Meta: meta(cx, shipmentDispatched, "shp_1"), ShipmentID: "shp_1"}
 		return usecase.NewPlan(ev, usecase.AfterCommit(func(context.Context) {}))
 	}

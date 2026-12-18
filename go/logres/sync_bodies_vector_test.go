@@ -325,8 +325,10 @@ func declareSyncBodies(t testing.TB, d *logres.Declared, defs map[string]any) {
 		c.end()
 	}
 	for _, p := range m.list("dispatchPools") {
-		b.DispatchPool(logres.DispatchPool{Code: p.str("code"), Name: p.str("name"), Description: p.str("description"),
-			Concurrency: p.integer("concurrency"), RateLimit: p.integer("rateLimit")})
+		b.DispatchPool(logres.DispatchPool{
+			Code: p.str("code"), Name: p.str("name"), Description: p.str("description"),
+			Concurrency: p.integer("concurrency"), RateLimit: p.integer("rateLimit"),
+		})
 		p.end()
 	}
 	for _, s := range m.list("subscriptions") {
@@ -353,8 +355,10 @@ func declareSyncBodies(t testing.TB, d *logres.Declared, defs map[string]any) {
 		b.Subscription(sub)
 	}
 	for _, p := range m.list("processes") {
-		b.Process(logres.Process{Code: p.str("code"), Name: p.str("name"), Description: p.str("description"),
-			Body: p.str("body"), DiagramType: p.str("diagramType"), Tags: p.strs("tags")})
+		b.Process(logres.Process{
+			Code: p.str("code"), Name: p.str("name"), Description: p.str("description"),
+			Body: p.str("body"), DiagramType: p.str("diagramType"), Tags: p.strs("tags"),
+		})
 		p.end()
 	}
 	for _, j := range m.list("scheduledJobs") {

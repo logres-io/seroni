@@ -22,7 +22,7 @@ func ExampleMustName() {
 // MustErrorCode makes an UPPER_SNAKE code, the stable identifier of one failure that a client can
 // switch on. Declare each once as a package variable.
 func ExampleMustErrorCode() {
-	var shipmentLocked = usecase.MustErrorCode("SHIPMENT_LOCKED")
+	shipmentLocked := usecase.MustErrorCode("SHIPMENT_LOCKED")
 	fmt.Println(shipmentLocked)
 
 	_, err := usecase.ParseErrorCode("shipment-locked")
@@ -131,7 +131,7 @@ func ExampleAsError() {
 // the HTTP operation's documented errors share one definition. New uses the summary as the
 // message; WithMessage gives a message for this occurrence.
 func ExampleNewErrorSpec() {
-	var alreadyDispatched = usecase.NewErrorSpec(usecase.KindBusinessRule,
+	alreadyDispatched := usecase.NewErrorSpec(usecase.KindBusinessRule,
 		usecase.MustErrorCode("ALREADY_DISPATCHED"), "The shipment has already been dispatched.")
 
 	fmt.Println(alreadyDispatched.New())

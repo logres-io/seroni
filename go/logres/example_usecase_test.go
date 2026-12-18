@@ -112,7 +112,8 @@ func ExampleOnce_usecase() {
 // overlap lock around the run, so one replica works at a time.
 func ExampleReceivers_OnScheduledJob_usecase() {
 	register := func(fc *logres.Platform, clients func(context.Context) ([]fw.ClientID, error),
-		packShipment *usecase.Defined[PackShipment, ShipmentPacked], log *slog.Logger) error {
+		packShipment *usecase.Defined[PackShipment, ShipmentPacked], log *slog.Logger,
+	) error {
 		return fc.Receivers().OnScheduledJob("pack-paid-orders", logres.JobOptions{},
 			func(ctx context.Context, cx fw.Context, f *logres.Firing) (logres.JobResult, error) {
 				ids, err := clients(ctx)
@@ -147,7 +148,8 @@ func ExampleReceivers_OnScheduledJob_usecase() {
 // on the platform module.
 func ExamplePlatform_DispatchTarget_usecase() {
 	build := func(r *usecase.Runner, fc *logres.Platform, shipments usecase.Repository[Shipment, string],
-		ids *fw.Ids, events *event.Factory) (*usecase.Defined[PackShipment, ShipmentPacked], error) {
+		ids *fw.Ids, events *event.Factory,
+	) (*usecase.Defined[PackShipment, ShipmentPacked], error) {
 		target, err := fc.DispatchTarget("warehouse") // fails without flowcatalyst.subscription-target-base-url
 		if err != nil {
 			return nil, err

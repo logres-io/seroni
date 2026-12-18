@@ -50,7 +50,8 @@ func ExampleDeclare() {
 // add pushes, object stores for large results, signed result links and a lock for the repair loop.
 func ExampleDeclared_Build() {
 	build := func(ctx context.Context, b *fw.Boot, d *longrun.Declared, db *database.DB, parts *partitions.Partitions,
-		pushes *push.Pushes, stores *objectstore.Stores, all *locks.Locks) (*longrun.Runs, error) {
+		pushes *push.Pushes, stores *objectstore.Stores, all *locks.Locks,
+	) (*longrun.Runs, error) {
 		_ = longrun.Table(partitions.DropAfter(90 * 24 * time.Hour)) // registered with partitions.WithTable
 		return d.Build(ctx, b, db, parts,
 			longrun.WithPushes(pushes),

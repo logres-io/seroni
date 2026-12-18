@@ -124,8 +124,10 @@ func ExampleSpan_SetAttr() {
 func ExampleSpan_Keep() {
 	clock := fwtest.NewClock(time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC))
 	var kept []trace.SpanData
-	tracer, _ := trace.New(trace.Options{Now: clock.Now, Ratio: 0,
-		Sink: func(s []trace.SpanData) { kept = append(kept, s...) }})
+	tracer, _ := trace.New(trace.Options{
+		Now: clock.Now, Ratio: 0,
+		Sink: func(s []trace.SpanData) { kept = append(kept, s...) },
+	})
 
 	_, root := tracer.Root(context.Background(), trace.Server, "GET /orders")
 	fmt.Println(root.Recording())
@@ -146,8 +148,10 @@ func ExampleSpan_Keep() {
 func ExampleSpan_Stream() {
 	clock := fwtest.NewClock(time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC))
 	var kept []trace.SpanData
-	tracer, _ := trace.New(trace.Options{Now: clock.Now, SlowThreshold: time.Second,
-		Sink: func(s []trace.SpanData) { kept = append(kept, s...) }})
+	tracer, _ := trace.New(trace.Options{
+		Now: clock.Now, SlowThreshold: time.Second,
+		Sink: func(s []trace.SpanData) { kept = append(kept, s...) },
+	})
 
 	_, root := tracer.Root(context.Background(), trace.Server, "GET /events")
 	root.Stream()
@@ -162,8 +166,10 @@ func ExampleSpan_Stream() {
 func ExampleChildOf() {
 	clock := fwtest.NewClock(time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC))
 	var kept []trace.SpanData
-	tracer, _ := trace.New(trace.Options{Now: clock.Now, Ratio: 0,
-		Sink: func(s []trace.SpanData) { kept = append(kept, s...) }})
+	tracer, _ := trace.New(trace.Options{
+		Now: clock.Now, Ratio: 0,
+		Sink: func(s []trace.SpanData) { kept = append(kept, s...) },
+	})
 
 	h := http.Header{}
 	h.Set(trace.HeaderTraceparent, "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01")
@@ -285,12 +291,14 @@ func (logExporter) Shutdown(context.Context) error { return nil }
 // Close sends it, refuses what comes later, and shuts the exporter down.
 func ExampleQueue() {
 	clock := fwtest.NewClock(time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC))
-	queue, _ := trace.NewQueue(trace.QueueOptions{Exporter: logExporter{}, Now: clock.Now,
+	queue, _ := trace.NewQueue(trace.QueueOptions{
+		Exporter: logExporter{}, Now: clock.Now,
 		Counted: func(result string, n int) {
 			if n > 0 {
 				fmt.Println(result, n)
 			}
-		}})
+		},
+	})
 	tracer, _ := trace.New(trace.Options{Now: clock.Now, Ratio: 1, Sink: queue.Keep})
 
 	_, root := tracer.Root(context.Background(), trace.Server, "GET /orders")

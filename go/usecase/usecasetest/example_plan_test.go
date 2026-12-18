@@ -55,8 +55,10 @@ var manage = fw.MustPermission("depot:pallet:manage")
 // stamp makes event metadata with a fixed id and time, so the example prints the same every run;
 // an application's use case takes an *event.Factory.
 func stamp(cx fw.Context, t, subject string) event.Metadata {
-	return event.New(cx, event.Fields{EventID: "evt_1", Type: event.MustType(t), SubjectID: subject,
-		Time: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)})
+	return event.New(cx, event.Fields{
+		EventID: "evt_1", Type: event.MustType(t), SubjectID: subject,
+		Time: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC),
+	})
 }
 
 // palletTable is the repository the use cases write through. Planning never calls Insert or Update,
