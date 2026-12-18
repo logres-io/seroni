@@ -44,6 +44,22 @@ export function path(p: string): string {
   return p;
 }
 
+const PATH_SEGMENT_KEEP = new Set([..."$&+:=@-_.~"].map((c) => c.charCodeAt(0)));
+
+/**
+ * Go `url.PathEscape`: one path segment, the same bytes Go and the other languages write. Letters, digits and
+ * `-_.~$&+:=@` are kept; every other UTF-8 byte (`/`, `;`, `,`, `?`, space, `!*'()` among them) is `%XX` in upper
+ * case. `encodeURIComponent` differs both ways (it escapes `:` and `@`, and keeps `!*'()`).
+ */
+export function pathEscape(segment: string): string {
+  let out = "";
+  for (const b of new TextEncoder().encode(segment.toWellFormed())) {
+    const alnum = (b >= 0x30 && b <= 0x39) || (b >= 0x41 && b <= 0x5a) || (b >= 0x61 && b <= 0x7a);
+    out += alnum || PATH_SEGMENT_KEEP.has(b) ? String.fromCharCode(b) : `%${b.toString(16).toUpperCase().padStart(2, "0")}`;
+  }
+  return out;
+}
+
 /**
  * Whether a path is local (contract section 8 rule 3), for `returnTo`, a redirect and `replaceURL`: it starts with
  * a single `/`, not `//` or `/\`, and has no control character or backslash. A query and a fragment are allowed.

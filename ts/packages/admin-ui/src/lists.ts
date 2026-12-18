@@ -1,4 +1,5 @@
 import type { CursorPagerProps } from "@seroni/kit";
+import { pathEscape } from "@seroni/views";
 import type { Translate } from "./kernel.ts";
 
 /** Encodes pairs as a query string, the keys in order (as Go's `url.Values.Encode`), each key's values in the order given. */
@@ -71,22 +72,6 @@ export function cleanUri(req: Request): string {
   for (const [k, v] of u.searchParams) if (k !== "datastar") pairs.push([k, v]);
   const enc = encodeQuery(pairs);
   return enc === "" ? u.pathname : `${u.pathname}?${enc}`;
-}
-
-const PATH_SEGMENT_KEEP = new Set([..."$&+:=@-_.~"].map((c) => c.charCodeAt(0)));
-
-/**
- * Go `url.PathEscape`: one path segment, the same bytes Go and the other languages write. Letters, digits and
- * `-_.~$&+:=@` are kept; every other UTF-8 byte (`/`, `;`, `,`, `?`, space, `!*'()` among them) is `%XX` in upper
- * case. `encodeURIComponent` differs both ways (it escapes `:` and `@`, and keeps `!*'()`).
- */
-export function pathEscape(segment: string): string {
-  let out = "";
-  for (const b of new TextEncoder().encode(segment.toWellFormed())) {
-    const alnum = (b >= 0x30 && b <= 0x39) || (b >= 0x41 && b <= 0x5a) || (b >= 0x61 && b <= 0x7a);
-    out += alnum || PATH_SEGMENT_KEEP.has(b) ? String.fromCharCode(b) : `%${b.toString(16).toUpperCase().padStart(2, "0")}`;
-  }
-  return out;
 }
 
 /** A record's own route: the list's path and the record's id as one path segment ({@link pathEscape}, Go's). */
