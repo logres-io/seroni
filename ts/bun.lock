@@ -14,10 +14,12 @@
       "name": "@seroni/orders-demo",
       "version": "0.1.0",
       "dependencies": {
+        "@seroni/admin": "workspace:*",
         "@seroni/auth": "workspace:*",
         "@seroni/core": "workspace:*",
         "@seroni/db": "workspace:*",
         "@seroni/http": "workspace:*",
+        "@seroni/logres": "workspace:*",
         "@seroni/openapi": "workspace:*",
         "@seroni/runtime": "workspace:*",
         "@seroni/schema": "workspace:*",

@@ -17,7 +17,9 @@
     "@seroni/usecase": "workspace:*",
     "@seroni/http": "workspace:*",
     "@seroni/openapi": "workspace:*",
-    "@seroni/runtime": "workspace:*"
+    "@seroni/runtime": "workspace:*",
+    "@seroni/admin": "workspace:*",
+    "@seroni/logres": "workspace:*"
   },
   "devDependencies": {
     "@seroni/testing": "workspace:*"
