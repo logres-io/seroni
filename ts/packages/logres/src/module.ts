@@ -184,6 +184,17 @@ export interface FlowCatalystBuildOptions {
 /** The `serve*` functions of the sub-paths (`@seroni/logres/longrun`, ...) connect a module to it. */
 export interface FlowCatalystBuilt extends ServingPlatform {
   readonly platform: PlatformClient;
+  /**
+   * The base URL of the platform's push gateway, `{flowcatalyst.base-url}/api`: where a push reader subscribes and
+   * listens (`POST {base}/push/subscriptions`, `GET {base}/push/stream`). A server-rendered page listens there from the
+   * browser, so the build function hands it to the UI module, `ui.build(boot, { pushGateway: platform.pushBaseUrl })`,
+   * which does not depend on this module (Go `Platform.PushBaseURL`). `undefined` while the module is disabled: the
+   * UI module is then built without a gateway and its pages use the polling bridge.
+   *
+   * It is the address this service calls the platform at. A deployment whose service reaches the platform over an
+   * internal address gives the UI module the public one from its own configuration instead: a browser has to reach it.
+   */
+  readonly pushBaseUrl: string | undefined;
   /** The application's client-credentials token, cached until shortly before it expires. */
   accessToken(): Promise<Result<Secret, string>>;
   hasSubscription(code: string): boolean;
@@ -607,6 +618,7 @@ function buildFlowCatalyst(
     enabled,
     receiversEnabled: boot.read(h.rEnabled),
     platform,
+    pushBaseUrl: enabled ? `${baseUrl}/api` : undefined,
     receivers,
     logger: boot.logger,
     routes: receiversOn ? receivers.routes() : [],

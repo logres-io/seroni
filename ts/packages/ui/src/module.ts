@@ -57,7 +57,8 @@ export interface UiOptions {
    */
   readonly clientTheme?: (ctx: Context, req: Request) => Promise<ClientTheme> | ClientTheme;
   /**
-   * The platform's push gateway base URL, `{platform}/api`, as the browser reaches it, so pages update the moment a
+   * The platform's push gateway base URL, `{platform}/api`, as the browser reaches it (the Logres module's
+   * `pushBaseUrl` gives it; `undefined` while that module is disabled), so pages update the moment a
    * push arrives (contract section 21): the gateway's origin joins the page policy's connect sources and `fc-push.js`
    * loads in every document. Empty is no gateway: pages stay live through the polling bridge ({@link live}). See
    * {@link checkPushGateway} for what each environment accepts.

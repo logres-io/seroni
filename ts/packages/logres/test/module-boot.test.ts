@@ -670,6 +670,15 @@ describe("connecting a module", () => {
     }
   });
 
+  it("pushBaseUrl is the platform's API, for the UI module's push gateway; a disabled module has none (Go PushBaseURL)", async () => {
+    const b = await boot({ env: { FLOWCATALYST_BASE_URL: "https://platform.example.test//" } }); // trailing slashes are not kept
+    assert.equal(b.built.pushBaseUrl, "https://platform.example.test/api");
+    await b.stop();
+    const disabled = await boot({ env: { FLOWCATALYST_ENABLED: "false" } });
+    assert.equal(disabled.built.pushBaseUrl, undefined);
+    await disabled.stop();
+  });
+
   it("platformFlags is the flags module's platform driver over the module's client; a disabled module refuses it", async () => {
     const b = await boot();
     const driver = platformFlags(b.built);
