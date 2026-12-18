@@ -9,6 +9,7 @@
 //
 //	fc, err := flowcatalyst.Build(ctx, b, d, flowcatalyst.WithDatabases(dbs), flowcatalyst.WithLocks(all))
 //	flowcatalyst.OnDispatch(fc.Receivers(), "orders:billing:invoice:paid", handler)
+//	flowcatalyst.OnJob(fc.Receivers(), billing.Export, exportHandler) // a declared usecase.JobType
 //	routes, err := fc.Routes()                               // hand to httpfw.NewServer
 //
 // It is its own module, seroni.logres.io/go/logres, because it is the only

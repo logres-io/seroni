@@ -101,12 +101,20 @@ func (p *Platform) Catalog() *Catalog { return p.catalog }
 // Receivers returns the registry to register handlers in, before [Platform.Routes].
 func (p *Platform) Receivers() *Receivers { return p.recv }
 
+// JobTypes lists the application's declared job types (write-path contract section 7b), sorted by
+// code: those its definitions declare ([Definitions.JobTypes]; none while the module is disabled,
+// as for the other definitions) and those its receivers take ([OnJob], [OnJobNamed]), one entry per
+// code with the declaring module and the receiving endpoints. It is complete once the receivers are
+// sealed ([Platform.Routes]). Nothing is found by scanning: a job type is listed only when it was
+// given to the module.
+func (p *Platform) JobTypes() []JobTypeEntry { return p.recv.jobTypeList() }
+
 // DispatchTarget returns the absolute URL of a dispatch endpoint of this service, as the platform
 // must be given it: {flowcatalyst.subscription-target-base-url}{flowcatalyst.receivers.path}/dispatch/{endpoint}
 // for a named endpoint (the base without its trailing slashes), and .../dispatch, the default
 // endpoint, when endpoint is "". It is the target of a dispatch job or a durable timer the
 // application sends to an endpoint of its own: call it in the build function and hand the result
-// to the use case as a value, for usecase.NewDispatchJob.
+// to the use case as a value, for usecase.JobType.Job (or usecase.NewDispatchJob).
 //
 // A name that breaks the rule of [OnDispatchNamed] is an error, and so is a service without
 // flowcatalyst.subscription-target-base-url: a job's target must be an absolute URL. The base is
@@ -197,6 +205,9 @@ func Build(ctx context.Context, b *fw.Boot, d *Declared, opts ...BuildOption) (*
 		problems = append(problems, ps...)
 		problems = append(problems, mailTypeProblems(cfg.mail, app.String())...)
 		p.catalog = cat
+		if cat != nil {
+			p.recv.declareJobTypes(cat.jobTypes)
+		}
 	}
 	problems = append(problems, guarded...)
 	if len(problems) > 0 {

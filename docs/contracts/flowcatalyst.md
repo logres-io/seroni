@@ -306,6 +306,20 @@ posts to `/fc/dispatch/{endpoint}` (the Java helper's prefix is fixed at `/fc`, 
 methods; it does not read `flowcatalyst.receivers.path`). Both refuse a malformed name and take the
 empty name as the default endpoint.
 
+### Declared job types
+
+*Added 2026-12-18 (owner ruling; write-path contract section 7b).* A dispatch job whose code is
+fixed is received through its declared job type: Go `logres.OnJob(receivers, jobType, handler)` on
+the default endpoint and `logres.OnJobNamed(receivers, endpoint, jobType, handler)` on a named one.
+The rule of matching: the registration is an **exact** entry for the job type's code in that
+endpoint's pattern table, the same entry an exact pattern makes, so a delivery reaches it only when
+its `X-Event-Type` equals the code (a longer code, or one of its prefixes, does not), and an exact
+pattern registration of the same code on the same endpoint is a duplicate either way. The data is
+decoded into the job type's payload type and refused as a typed pattern handler refuses it. A code has
+one payload type in the application (section 7b rule 7), and the module lists every job type it
+receives with the endpoints (rule 8). Patterns, event types and codes built at run time keep
+`OnDispatch`.
+
 ### Scheduled-job firings: `POST {prefix}/scheduled-jobs`
 
 Body (camelCase): `{jobId, jobCode, instanceId, scheduledFor?, firedAt, triggerKind, correlationId?,

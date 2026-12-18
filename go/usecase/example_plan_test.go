@@ -2,6 +2,7 @@ package usecase_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -128,16 +129,52 @@ func ExamplePlan_Emit() {
 	// Output: acme:logistics:shipment:booked
 }
 
-// NewDispatchJob builds a job for the platform to deliver, checking every rule up front so a row
-// the platform would refuse is never written; Plan.Dispatch adds it to the plan, in the same
-// transaction as the aggregate change. Options are the usecase.JobOption functions.
-func ExampleNewDispatchJob() {
+// LabelRequest is the payload of the acme:logistics:print-label job.
+type LabelRequest struct {
+	ShipmentID string `json:"shipmentId"`
+}
+
+// PrintLabel binds the job's code to its payload type, declared once next to the payload type. The
+// receiver registers its handler with the same value (logres.OnJob), so a misspelt code or a
+// payload of another type does not compile.
+var PrintLabel = usecase.MustJobType[LabelRequest]("acme:logistics:print-label")
+
+// A job type makes the job: the payload is the type's own, written as JSON, and the options are the
+// JobOptions of NewDispatchJob, checked the same way. Plan.Dispatch adds it to the plan, in the same
+// transaction as the aggregate change. The outbox row is the one NewDispatchJob writes for the same
+// code and payload.
+func ExampleJobType_Job() {
 	cx := acmeAdmin()
-	job, err := usecase.NewDispatchJob("acme:logistics:print-label", "https://labels.example.com/print",
-		usecase.JSONPayload(map[string]string{"shipmentId": "shp_1"}),
+	job, err := PrintLabel.Job("https://labels.example.com/print", LabelRequest{ShipmentID: "shp_1"},
 		usecase.MessageGroup("shipment:shp_1"),
 		usecase.IdempotencyKey("print-label-shp_1"),
 		usecase.Subject("shipment shp_1"))
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	plan := usecase.NewPlan(ShipmentBooked{Meta: meta(cx, shipmentBooked, "shp_1"), ShipmentID: "shp_1"}).Dispatch(job)
+	fmt.Println(plan.IsNoChange())
+	// Output: false
+}
+
+// NewJobType checks a code known only at run time; a package-level declaration uses MustJobType,
+// whose literal the seronivet analyzer checks when the code is vetted. A code is
+// {application}:{name}, never a pattern.
+func ExampleNewJobType() {
+	_, err := usecase.NewJobType[LabelRequest]("acme:logistics:*")
+	fmt.Println(errors.Is(err, usecase.ErrInvalidJobType))
+	// Output: true
+}
+
+// NewDispatchJob is the string form, for a job whose code is built at run time or whose payload is
+// not JSON; a job with a fixed code and a JSON payload is made by its JobType. It checks every rule
+// up front, so a row the platform would refuse is never written.
+func ExampleNewDispatchJob() {
+	cx := acmeAdmin()
+	job, err := usecase.NewDispatchJob("acme:logistics:print-label-zpl", "https://labels.example.com/print",
+		usecase.TextPayload("^XA^FDshp_1^FS^XZ", "application/zpl"),
+		usecase.IdempotencyKey("print-label-shp_1"))
 	if err != nil {
 		fmt.Println(err)
 		return
@@ -152,6 +189,14 @@ func ExampleNewDispatchJob() {
 	// true
 }
 
+// OverdueCheck is the payload of the shipment-overdue timer.
+type OverdueCheck struct {
+	ShipmentID string `json:"shipmentId"`
+}
+
+// ShipmentOverdue is the timer's job type.
+var ShipmentOverdue = usecase.MustJobType[OverdueCheck]("acme:logistics:shipment-overdue")
+
 // ScheduledFor turns a dispatch job into the framework's durable timer: the platform does not
 // deliver it before that instant, and delivers it to the application's own receiver. Take the time
 // from the injected clock, never the wall clock. A timer cannot be taken back, so the receiver
@@ -160,8 +205,7 @@ func ExampleScheduledFor() {
 	cx := acmeAdmin()
 	var clock fw.Clock = fixedClock{time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)}
 
-	reminder, err := usecase.NewDispatchJob("acme:logistics:shipment-overdue", "https://shipping.example.com/hooks/overdue",
-		usecase.JSONPayload(map[string]string{"shipmentId": "shp_1"}),
+	reminder, err := ShipmentOverdue.Job("https://shipping.example.com/hooks/overdue", OverdueCheck{ShipmentID: "shp_1"},
 		usecase.ScheduledFor(clock.Now().Add(48*time.Hour)),
 		usecase.ExpiresAt(clock.Now().Add(72*time.Hour)),
 		usecase.IdempotencyKey("overdue-shp_1"))
@@ -239,7 +283,7 @@ func ExampleStatement() {
 // Dispatch adds a job to the plan, written to the outbox in the same transaction after the events.
 func ExamplePlan_Dispatch() {
 	cx := acmeAdmin()
-	job, err := usecase.NewDispatchJob("acme:logistics:print-label", "https://labels.example.com/print",
+	job, err := PrintLabel.Job("https://labels.example.com/print", LabelRequest{ShipmentID: "shp_1"},
 		usecase.IdempotencyKey("print-label-shp_1"))
 	if err != nil {
 		fmt.Println(err)

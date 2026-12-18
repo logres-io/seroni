@@ -73,6 +73,9 @@ type DispatchJob struct {
 	scheduledFor       *time.Time
 	expiresAt          *time.Time
 	payloadErr         error
+	// payloadSet says JSONPayload or TextPayload was given: JobType.Job refuses both, because its
+	// payload is its own argument.
+	payloadSet bool
 }
 
 type metadataEntry struct{ key, value string }
@@ -95,13 +98,14 @@ func Subject(s string) JobOption { return func(j *DispatchJob) { j.subject = s }
 
 // TextPayload sets the payload text and its content type.
 func TextPayload(text, contentType string) JobOption {
-	return func(j *DispatchJob) { j.payload, j.payloadContentType = text, contentType }
+	return func(j *DispatchJob) { j.payload, j.payloadContentType, j.payloadSet = text, contentType, true }
 }
 
 // JSONPayload sets the payload to v as JSON (written as the Java framework's mapper writes it),
 // content type application/json.
 func JSONPayload(v any) JobOption {
 	return func(j *DispatchJob) {
+		j.payloadSet = true
 		b, err := javafmt.MarshalJSON(v)
 		if err != nil {
 			j.payloadErr = fmt.Errorf("dispatch job payload: %w", err)
@@ -212,16 +216,30 @@ const (
 // NewDispatchJob builds and checks a job: code {application}:{rest} (application
 // [a-z][a-z0-9-]*, at most 255 characters), targetURL an absolute http(s) URL with a host and no
 // user info, and the rules of every option. The error texts are the Java builder's.
+//
+// It is the string form: use it for a code built at run time or a payload that is not JSON. A job
+// whose code is fixed and whose payload is JSON is made by its declared [JobType], so the code and
+// the payload type are written once, where the receiver's handler finds them too.
 func NewDispatchJob(code, targetURL string, opts ...JobOption) (DispatchJob, error) {
-	j := DispatchJob{kind: JobKindTask, code: code, targetURL: targetURL, payload: "{}", payloadContentType: "application/json"}
+	j := newDispatchJob(code, targetURL)
 	for _, o := range opts {
 		o(&j)
 	}
+	return j.finish()
+}
+
+// newDispatchJob is a job with the defaults and no option applied.
+func newDispatchJob(code, targetURL string) DispatchJob {
+	return DispatchJob{kind: JobKindTask, code: code, targetURL: targetURL, payload: "{}", payloadContentType: "application/json"}
+}
+
+// finish defaults the source and checks the job, once every option has been applied.
+func (j DispatchJob) finish() (DispatchJob, error) {
 	if j.payloadErr != nil {
 		return DispatchJob{}, j.payloadErr
 	}
 	if j.source == "" {
-		if app, _, ok := strings.Cut(code, ":"); ok {
+		if app, _, ok := strings.Cut(j.code, ":"); ok {
 			j.source = app
 		}
 	}
