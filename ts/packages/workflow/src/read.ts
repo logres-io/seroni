@@ -23,6 +23,7 @@ import { DbFailure, Txn, bool, exec, inTxn, ms, num, optNum, rows, str, ts } fro
 import { preciseOf, wakeJob, writeJobs } from "./jobs.ts";
 import { byteLength } from "./json.ts";
 import { deliverSignalInTx, markCancelInTx } from "./plan.ts";
+import { runTopic } from "./push.ts";
 import {
   INSERT_TRANSITION,
   LOCK_RUN,
@@ -238,23 +239,11 @@ async function loadTransitions(core: EngineCore, id: string, client: string): Pr
   }));
 }
 
-const TOPIC_APPLICATION = /^[a-z][a-z0-9-]*$/;
-const TOPIC_SEGMENT = /^[0-9A-Za-z_.-]+$/;
-
-/** `{application}:workflow:{run}` when the module was built with pushes and the topic passes the push topic check (Go's `topic()`); undefined otherwise. */
-function topicOf(core: EngineCore, runId: string): string | undefined {
-  if (core.pushes === undefined) return undefined;
-  const app = core.pushes.application;
-  const topic = `${app}:workflow:${runId}`;
-  if (topic.length > 255 || !TOPIC_APPLICATION.test(app) || !TOPIC_SEGMENT.test(runId)) return undefined;
-  return topic;
-}
-
 async function buildRunView(core: EngineCore, rec: RunRecord): Promise<RunView> {
   const [attrs, waits] = await Promise.all([loadAttrs(core, rec.id, rec.client), loadWaits(core, rec.id, rec.client)]);
   const def = core.defs.get(rec.workflow);
   const stages = def !== undefined && def.spec.stages.length > 0 ? [...def.spec.stages] : undefined;
-  const topic = topicOf(core, rec.id);
+  const topic = runTopic(core, rec.id);
   return {
     id: rec.id,
     clientId: rec.client,
