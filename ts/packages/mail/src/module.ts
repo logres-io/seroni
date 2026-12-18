@@ -4,6 +4,7 @@ import {
   err,
   formatUtcMicros,
   ok,
+  parseRfc3339,
   startupError,
   type ApplicationCode,
   type Boot,
@@ -434,7 +435,12 @@ export type MailError =
   /** A direct driver's sender failed (`sendAlone`); the message is the sender's error. */
   | { readonly kind: "send-failed"; readonly message: string }
   /** `send` in the caller's transaction under a direct driver, which cannot see that commit. */
-  | { readonly kind: "send-in-transaction-refused"; readonly message: string };
+  | { readonly kind: "send-in-transaction-refused"; readonly message: string }
+  /**
+   * `sendAlone` under a direct driver for a mail whose `expiresAt` has passed: no sender was called.
+   * Not a send failure: a dispatch job's handler acknowledges the job instead of having it delivered again.
+   */
+  | { readonly kind: "expired"; readonly message: string };
 
 function outboxError(message: string, dbError?: DbError): MailError {
   return {
@@ -709,6 +715,13 @@ export class Mails {
     return ok(undefined);
   }
 
+  /** Whether `item`'s `expiresAt` has passed on the application's clock. */
+  #expired(item: MailItem): boolean {
+    if (item.expiresAt === undefined) return false;
+    const at = parseRfc3339(item.expiresAt);
+    return at.ok && at.value <= this.#clock.now();
+  }
+
   /** Hands `item` to the sender; counts and logs a success, returns the sender's error. */
   async #deliver(ctx: Context, item: MailItem, report: ReportData): Promise<Result<void, string>> {
     const sender = this.#sender;
@@ -725,6 +738,15 @@ export class Mails {
   /**
    * Prepares a `MailStep` for `mail` inside a use case's plan (mail contract section 4); attach it
    * with `andMail`. Call inside `UseCase.execute`: a retried attempt gets a fresh TSID.
+   *
+   * With a direct driver (`smtp`, `custom`) the mail is sent when the run's after-commit steps run,
+   * and the run returns once the sender has answered. A mail whose `expiresAt` has passed by then is
+   * not sent: one WARN line, not a send failure.
+   *
+   * Joined runs (`runJoined`): the after-commit steps run when the run's savepoint is released, and
+   * the caller's transaction can still roll back after that, so a direct driver can send a mail for a
+   * change that is then undone. With a direct driver, do not send from a joined run whose caller may
+   * roll back: use the platform driver, or `sendAlone` after the caller's commit.
    */
   mail(ctx: Context, mail: Mail): Result<MailStep, MailError> {
     const check = this.#checkDeclared(mail);
@@ -748,6 +770,7 @@ export class Mails {
     const logger = this.#logger;
     const clock = this.#clock;
     const deliver = (i: MailItem): Promise<Result<void, string>> => this.#deliver(ctx, i, report);
+    const expired = (i: MailItem): boolean => this.#expired(i);
 
     return ok({
       id,
@@ -767,6 +790,19 @@ export class Mails {
         reported = true;
         if (direct === undefined) {
           recordAndLog(report, counter, logger, ctx);
+          return;
+        }
+        if (expired(direct)) {
+          logger.warn(
+            "mail not sent: it expired before it could be sent",
+            {
+              mail_id: id,
+              mail_type: direct.type,
+              ...(direct.reference !== undefined ? { reference: direct.reference } : {}),
+              driver,
+            },
+            ctx,
+          );
           return;
         }
         const sent = await deliver(direct);
@@ -842,9 +878,11 @@ export class Mails {
   /**
    * Sends `mail` on its own. With `platform`, writes the `MAIL` row in its own `READ COMMITTED`
    * transaction on the default database instance; with `log`, writes nothing. With `smtp` or
-   * `custom`, calls the sender at once and returns its error (`send-failed`): this is the call a
-   * dispatch job's handler makes for a durable mail, returning the error so the job is delivered
-   * again. Counts and logs once the mail is written or handed over.
+   * `custom`, calls the sender at once and returns its error (`send-failed`, counted in
+   * `fw_mail_send_failures_total{type}`): this is the call a dispatch job's handler makes for a
+   * durable mail, returning the error so the job is delivered again. A mail whose `expiresAt` has
+   * passed is not sent and answers `expired`, which the handler acknowledges. Counts and logs once the
+   * mail is written or handed over.
    */
   async sendAlone(ctx: Context, mail: Mail): Promise<Result<void, MailError>> {
     const check = this.#checkDeclared(mail);
@@ -856,7 +894,14 @@ export class Mails {
     const id = this.#ids.generate();
     const report = buildReportData(this.#driver, ctx, id, mail);
     if (isDirect(this.#driver)) {
-      const sent = await this.#deliver(ctx, mailItem(ctx, id, mail), report);
+      const item = mailItem(ctx, id, mail);
+      if (this.#expired(item)) {
+        return err({
+          kind: "expired",
+          message: `the mail expired at ${item.expiresAt ?? ""} before it could be sent; no sender was called`,
+        });
+      }
+      const sent = await this.#deliver(ctx, item, report);
       return sent.ok ? ok(undefined) : err({ kind: "send-failed", message: sent.error });
     }
     if (this.#driver === MailDriver.PLATFORM) {

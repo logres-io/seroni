@@ -462,6 +462,7 @@ describe("PostgreSQL 18: mail through the outbox and the direct drivers", () => 
     mailType: ReturnType<typeof defineMailType>,
     to: string,
     fail = false,
+    expiresAt?: string,
   ): UseCase<string, DomainEvent> {
     return {
       name: useCaseName("issue-invoice"),
@@ -478,6 +479,7 @@ describe("PostgreSQL 18: mail through the outbox and the direct drivers", () => 
           text: "Hello Alice.\r\n.Leading dot line",
           html: "<p>Hello <b>Alice</b></p>",
           reference: `invoice:${invoice}`,
+          ...(expiresAt !== undefined ? { expiresAt } : {}),
         });
         assert.ok(msg.ok);
         const step = mails.mail(ctx, msg.value);
@@ -648,6 +650,44 @@ describe("PostgreSQL 18: mail through the outbox and the direct drivers", () => 
       assert.ok(run.ok);
       assert.equal(done.length, 1, "sent before the run returned, as Go's after-commit step");
       assert.equal(sentCount(b.metrics()), 1);
+    } finally {
+      await iso.drop();
+    }
+  });
+
+  it("an expired mail reaches no sender: a WARN line after the commit, and expired from sendAlone", async () => {
+    const iso = await freshDb();
+    try {
+      const given: MailItem[] = [];
+      const sender: MailSender = { send: async (item) => (given.push(item), ok(undefined)) };
+      const b = await buildMails({ MAIL_DRIVER: "custom" }, sender);
+      const runner = new UseCaseRunner({ db: iso.db, clock: b.clock, ids: b.ids, logger: b.logger });
+      const past = "2026-12-13T11:59:00Z"; // the clock reads 12:00
+
+      const run = await runner.run(mailingUseCase(b.mails, b.events, invoiceSent, "alice@acme.example", false, past), cx(), "inv_1");
+      assert.ok(run.ok, "the use case commits");
+      assert.equal(given.length, 0, "no sender is called for an expired mail");
+      const warn = b.logger.records.filter((r) => r.msg === "mail not sent: it expired before it could be sent");
+      assert.equal(warn.length, 1);
+      assert.equal(warn[0]!.level, "warn");
+      assert.equal(warn[0]!.fields["reference"], "invoice:inv_1");
+      assert.ok(!JSON.stringify(warn[0]).includes("alice@acme.example"), "no recipient in the WARN line");
+      assert.equal(b.logger.records.filter((r) => r.level === "error").length, 0, "not a send failure");
+      assert.equal(failureCount(b.metrics(), "orders:billing:invoice:sent"), 0, "not counted as a failure");
+      assert.equal(sentCount(b.metrics()), 0);
+
+      const msg = createMail(invoiceSent, { to: [addr("alice@acme.example")], subject: "OTP", text: "123456", expiresAt: past });
+      assert.ok(msg.ok);
+      const alone = await b.mails.sendAlone(cx(), msg.value);
+      assert.ok(!alone.ok);
+      assert.equal(alone.error.kind, "expired", "told apart from a sender error");
+      assert.equal(given.length, 0);
+      assert.equal(failureCount(b.metrics(), "orders:billing:invoice:sent"), 0);
+
+      const later = createMail(invoiceSent, { to: [addr("alice@acme.example")], subject: "OTP", text: "123456", expiresAt: "2026-12-13T12:05:00Z" });
+      assert.ok(later.ok);
+      assert.deepEqual(await b.mails.sendAlone(cx(), later.value), { ok: true, value: undefined }, "a mail not yet expired is sent");
+      assert.equal(given.length, 1);
     } finally {
       await iso.drop();
     }
