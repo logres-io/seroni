@@ -27,6 +27,25 @@
         "@seroni/testing": "workspace:*",
       },
     },
+    "examples/orders-demo-ui": {
+      "name": "@seroni/orders-demo-ui",
+      "version": "0.1.0",
+      "dependencies": {
+        "@seroni/admin": "workspace:*",
+        "@seroni/admin-ui": "workspace:*",
+        "@seroni/core": "workspace:*",
+        "@seroni/http": "workspace:*",
+        "@seroni/kit": "workspace:*",
+        "@seroni/openapi": "workspace:*",
+        "@seroni/runtime": "workspace:*",
+        "@seroni/ui": "workspace:*",
+        "@seroni/views": "workspace:*",
+      },
+      "devDependencies": {
+        "@seroni/testing": "workspace:*",
+        "parse5": "8.1.1",
+      },
+    },
     "packages/admin": {
       "name": "@seroni/admin",
       "version": "0.1.0",
@@ -715,6 +734,8 @@
     "@seroni/openapi": ["@seroni/openapi@workspace:packages/openapi"],
 
     "@seroni/orders-demo": ["@seroni/orders-demo@workspace:examples/orders-demo"],
+
+    "@seroni/orders-demo-ui": ["@seroni/orders-demo-ui@workspace:examples/orders-demo-ui"],
 
     "@seroni/partitions": ["@seroni/partitions@workspace:packages/partitions"],
 

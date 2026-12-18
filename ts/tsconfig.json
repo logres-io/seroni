@@ -44,6 +44,7 @@
     { "path": "./packages/runtime-node" },
     { "path": "./packages/runtime" },
     { "path": "./packages/testing" },
-    { "path": "./examples/orders-demo" }
+    { "path": "./examples/orders-demo" },
+    { "path": "./examples/orders-demo-ui" }
   ]
 }
