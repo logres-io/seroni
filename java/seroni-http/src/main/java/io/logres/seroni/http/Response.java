@@ -327,6 +327,17 @@ public final class Response {
     return out;
   }
 
+  /** A copy without any header of that name (the compression middleware drops a stale length). */
+  Response withoutHeader(String name) {
+    List<Header> list = new ArrayList<>(headers.size());
+    for (Header existing : headers) {
+      if (!existing.name().equalsIgnoreCase(name)) {
+        list.add(existing);
+      }
+    }
+    return new Response(status, List.copyOf(list), body, errorNote);
+  }
+
   /** A copy with another body: the dispatcher's, to write a streamed body inside its span. */
   Response withBody(Body value) {
     return new Response(status, headers, value, errorNote);
