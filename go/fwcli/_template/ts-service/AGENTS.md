@@ -6,10 +6,10 @@ Sample Title (`sample-app`) is a TypeScript service on the Seroni framework, mad
 - `src/main.ts` picks the command (`serve`, `openapi`, `sync`); `src/app.ts` declares the modules,
   the roles and the event types `sync` sends, and builds the service in one linear function.
 - `src/sample-items/`, the sample item: `domain.ts` (values, permissions, event types), `repository.ts`,
-  `usecases.ts`, `api.ts` (typed operations in route groups), `admin.ts` (its admin section),
-  `review.ts` (the review timer's receiver), `module.ts` (its migrations). A second aggregate is a
-  second folder beside it (skill `flowcatalyst-application-layout`).
-- `migrations/`, `config/`, `test/`; `web/openapi.json` is generated. The admin area is JSON only.
+  `usecases.ts`, `api.ts` (typed operations in route groups), `pages.ts` (its pages), `admin.ts` (its
+  admin section: operation and page), `review.ts` (the review timer's receiver), `module.ts` (its
+  migrations). A second aggregate is a second folder beside it (skill `flowcatalyst-application-layout`).
+- `migrations/`, `config/`, `i18n/` (the pages' words), `test/`; `web/openapi.json` is generated.
 
 ## Commands
 
@@ -47,7 +47,7 @@ Sample Title (`sample-app`) is a TypeScript service on the Seroni framework, mad
 - No secret in the repository, a log or an error: values come from the environment or
   `config/secrets.local.yaml` (only when `APP_ENV` is `local` or `test`). A revealed secret, protected
   value or signed URL never reaches a log, an error, a span or audit data (`secret-sink`).
-- Pages are built with `h()` (`@seroni/views`, escaped); raw HTML only through `raw()` (`raw-html`).
+- Pages are built with `h()` and the kit (`@seroni/views`, escaped); raw HTML only through `raw()` (`raw-html`).
 - Types are stripped, not compiled: no `enum`, namespace or parameter property; relative imports end
   in `.ts`; no `any`. Database tests run on a real PostgreSQL (`@seroni/testing`), never a mock.
 ## Skills

@@ -67,17 +67,33 @@ interface SampleItemsDatabase {
   };
 }
 
+/** The client's sample items counted by status, and how many of each are flagged. */
+export interface SampleItemCounts {
+  readonly open: number;
+  readonly closed: number;
+  readonly openFlagged: number;
+  readonly closedFlagged: number;
+}
+
 /** The static queries and every write. test/sql.test.ts prepares each one against the migrated schema. */
 export const sampleItemQueries = defineQueries({
   find: sqlQuery.optional<{ readonly id: SampleItemId; readonly clientId: ClientId }, Loaded<SampleItem>>(
     `SELECT ${COLUMNS} FROM sample_items WHERE id = :id AND client_id = :clientId`,
     parseRow,
   ),
-  countByStatus: sqlQuery.one<{ readonly clientId: ClientId }, { readonly open: number; readonly closed: number }>(
-    `SELECT count(*) FILTER (WHERE status = 'OPEN') AS open, count(*) FILTER (WHERE status = 'CLOSED') AS closed
+  countByStatus: sqlQuery.one<{ readonly clientId: ClientId }, SampleItemCounts>(
+    `SELECT count(*) FILTER (WHERE status = 'OPEN') AS open,
+            count(*) FILTER (WHERE status = 'CLOSED') AS closed,
+            count(*) FILTER (WHERE status = 'OPEN' AND flagged) AS open_flagged,
+            count(*) FILTER (WHERE status = 'CLOSED' AND flagged) AS closed_flagged
        FROM sample_items
       WHERE client_id = :clientId`,
-    (row) => ({ open: Number(row["open"]), closed: Number(row["closed"]) }),
+    (row) => ({
+      open: Number(row["open"]),
+      closed: Number(row["closed"]),
+      openFlagged: Number(row["open_flagged"]),
+      closedFlagged: Number(row["closed_flagged"]),
+    }),
   ),
   insert: sqlQuery.exec<SampleItemParams & { readonly version: number; readonly createdAt: string }>(
     `INSERT INTO sample_items (id, client_id, version, title, status, flagged, created_at, updated_at)

@@ -256,8 +256,8 @@ func TestTSTemplatePinsFrameworkRelease(t *testing.T) {
 // package another one brings along may be missing from the next release.
 func TestTheTSTemplateDeclaresWhatItImports(t *testing.T) {
 	deps := tsFrameworkDependencies()
-	imported := regexp.MustCompile(`from "(@seroni/[a-z-]+)`)
-	run := regexp.MustCompile(`node_modules/(@seroni/[a-z-]+)/`)
+	imported := regexp.MustCompile(`from "(@seroni/[a-z0-9-]+)`)
+	run := regexp.MustCompile(`node_modules/(@seroni/[a-z0-9-]+)/`)
 	used := map[string]bool{}
 	err := walkEmbed(tsTemplateFS, tsTemplateRoot, func(rel string, data []byte) {
 		named := imported

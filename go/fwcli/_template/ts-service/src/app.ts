@@ -1,5 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { declareAdmin } from "@seroni/admin";
+import { AdminPages } from "@seroni/admin-ui";
 import { adminDefinitions } from "@seroni/admin/platform";
 import {
   AuthModule,
@@ -13,7 +14,9 @@ import {
 import {
   App,
   ApplicationCode,
+  err,
   ok,
+  startupError,
   type AppDeclareOptions,
   type Boot,
   type Declaring,
@@ -22,11 +25,15 @@ import {
 } from "@seroni/core";
 import { DatabaseModule, type Db } from "@seroni/db";
 import { HttpModule, type HttpServing } from "@seroni/http";
+import { LocaleResolver, kitBundle, loadCatalogs, type Bundle } from "@seroni/i18n";
+import { appShell, type AppShellProps } from "@seroni/kit";
 import { FlowCatalystModule, type DefinitionsCatalog, type FlowCatalystBuilt, type RoleDef } from "@seroni/logres";
 import { OpenApiModule, serveOperations, type DocumentSpec } from "@seroni/openapi";
 import { createServerAdapter, createSqlClient } from "@seroni/runtime";
+import { UiModule, shellUserOfContext, type Ui } from "@seroni/ui";
 import { Events, OutboxModule, UseCaseRunner } from "@seroni/usecase";
-import { bindSampleItemsAdmin, sampleItemsAdminSection } from "./sample-items/admin.ts";
+import type { ShellComponent } from "@seroni/views";
+import { bindSampleItemsAdmin, sampleItemsAdminPage, sampleItemsAdminSection } from "./sample-items/admin.ts";
 import { bindSampleItemOperations, sampleItemOperations } from "./sample-items/api.ts";
 import {
   MANAGE_PERMISSION,
@@ -36,11 +43,18 @@ import {
   SAMPLE_ITEM_OPENED,
 } from "./sample-items/domain.ts";
 import { SampleItemsModule } from "./sample-items/module.ts";
+import { LIST_PATH, sampleItemFlashes, sampleItemPages } from "./sample-items/pages.ts";
 import { REVIEW_ENDPOINT, registerReview } from "./sample-items/review.ts";
 import { sampleItemUseCases, type SampleItemUseCases } from "./sample-items/usecases.ts";
 
 /** The application's code on the Logres platform: its permissions, events and roles start with it. */
 export const APPLICATION_CODE = "sample-app";
+
+/** The application's name as people read it. */
+export const TITLE = "Sample Title";
+
+/** The version of the API document, and the one the shell shows. */
+const API_VERSION = "1";
 
 /** The admin area: the framework's about and configuration sections, and the application's own. */
 export const admin = declareAdmin({
@@ -96,7 +110,7 @@ export const definitions: Omit<DefinitionsCatalog, "application"> = {
 
 /** The OpenAPI document, `web/openapi.json`. The declarations are values: it needs no configuration. */
 export const apiDocument: DocumentSpec = {
-  info: { title: APPLICATION_CODE, version: "1" },
+  info: { title: APPLICATION_CODE, version: API_VERSION },
   operations: [...sampleItemOperations, ...admin.operations, ...sessionOperations],
   security: authSecurity,
 };
@@ -107,12 +121,53 @@ export const permissionMapper = unionMappers(
   byRole(Object.fromEntries(roles.map((role) => [`${APPLICATION_CODE}:${role.name}`, role.permissions]))),
 );
 
+/**
+ * The shell around every page: the navigation, in the request's language, and the signed-in person.
+ * Sign Out posts the form with Datastar: `/auth/logout` is a JSON operation that ends the session and
+ * answers `{loggedOut, endSessionUrl}`, which arrive as signals, and the effect sends the browser to the
+ * platform's end-session address (or home when there is none). The expressions are constants.
+ */
+function shellOf(bundle: Bundle, locales: LocaleResolver): ShellComponent {
+  return appShell((req, ctx): AppShellProps | undefined => {
+    const user = shellUserOfContext(ctx);
+    if (user === undefined) return undefined;
+    const t = bundle.messages(locales.resolve(req));
+    const path = new URL(req.url).pathname;
+    return {
+      logoHref: LIST_PATH,
+      nav: [
+        {
+          items: [
+            {
+              label: t.t("sampleitem.list.title"),
+              href: LIST_PATH,
+              icon: "list",
+              current: path === LIST_PATH || path.startsWith(`${LIST_PATH}/`),
+            },
+            { label: t.t("app.nav.admin"), href: "/admin", icon: "settings" },
+          ],
+        },
+      ],
+      user,
+      version: API_VERSION,
+      profileHref: "",
+      signOutAction: "/auth/logout",
+      signOutAttrs: {
+        "data-signals__ifmissing": "{loggedOut: false, endSessionUrl: ''}",
+        "data-on:submit__prevent": "@post(el.action, {contentType: 'json'})",
+        "data-effect": "$loggedOut && window.location.assign($endSessionUrl || '/')",
+      },
+    };
+  });
+}
+
 export interface Service {
   readonly db: Db;
   readonly runner: UseCaseRunner;
   readonly sampleItemCases: SampleItemUseCases;
   readonly platform: FlowCatalystBuilt;
   readonly auth: AuthBuilt;
+  readonly ui: Ui;
   readonly http: HttpServing;
 }
 
@@ -137,6 +192,7 @@ export function declareService(options: Pick<AppDeclareOptions, "env" | "clock" 
   const auth = app.module(AuthModule);
   const flowcatalyst = app.module(FlowCatalystModule);
   const http = app.module(HttpModule);
+  const uiModule = app.module(UiModule);
   app.module(SampleItemsModule);
   // `openapi` and `routes` run before configuration is read
   app.module(OpenApiModule).document(apiDocument);
@@ -166,26 +222,53 @@ export function declareService(options: Pick<AppDeclareOptions, "env" | "clock" 
       const signIn = auth.build(boot, { sessions: { database: db }, permissionMapper });
       if (!signIn.ok) return signIn;
 
+      // The pages: the shell, the login a lapsed session is sent to, the flash messages and the words.
+      const words = await loadCatalogs(fileURLToPath(new URL("../i18n", import.meta.url)));
+      if (!words.ok) return err(startupError([{ module: "ui", message: words.error }]));
+      const bundle = kitBundle().with(words.value);
+      const locales = new LocaleResolver({ supported: ["en"] });
+      const ui = uiModule.build(boot, {
+        views: {
+          titleSuffix: ` - ${TITLE}`,
+          shell: shellOf(bundle, locales),
+          login: { path: "/auth/login" },
+          flashes: sampleItemFlashes,
+          locales: { resolver: locales, bundle },
+        },
+      });
+      if (!ui.ok) return ui;
+
+      // The admin area: the framework's operations and pages, and the sample items' section.
       const adminArea = admin.build(boot);
       if (!adminArea.ok) return adminArea;
+      const sampleItemsAdmin = bindSampleItemsAdmin({ db, logger });
       const routes = serveOperations(
         [...sampleItemOperations, ...admin.operations],
-        [
-          ...bindSampleItemOperations({ db, runner, useCases: sampleItemCases, logger }),
-          ...bindSampleItemsAdmin({ db, logger }),
-          ...adminArea.value,
-        ],
+        [...bindSampleItemOperations({ db, runner, useCases: sampleItemCases, logger }), ...sampleItemsAdmin, ...adminArea.value],
       );
       if (!routes.ok) return routes;
+      const adminPages = AdminPages.create(ui.value, admin, {
+        operations: [...sampleItemsAdmin, ...adminArea.value],
+        backTo: LIST_PATH,
+      });
+      if (!adminPages.ok) return err(startupError([{ module: "admin-ui", message: adminPages.error }]));
 
       const serving = http.build(boot, {
         adapter: createServerAdapter(),
-        routes: [...routes.value, ...signIn.value.routes, ...platform.value.routes],
+        routes: [
+          ...routes.value,
+          ...sampleItemPages({ db, runner, useCases: sampleItemCases, ui: ui.value, logger }),
+          sampleItemsAdminPage({ db, logger, ui: ui.value, pages: adminPages.value }),
+          ...adminPages.value.routes(),
+          ...ui.value.routes(),
+          ...signIn.value.routes,
+          ...platform.value.routes,
+        ],
         resolver: signIn.value.resolver,
         globalMiddleware: signIn.value.globalMiddleware,
       });
       if (!serving.ok) return serving;
-      return ok({ db, runner, sampleItemCases, platform: platform.value, auth: signIn.value, http: serving.value });
+      return ok({ db, runner, sampleItemCases, platform: platform.value, auth: signIn.value, ui: ui.value, http: serving.value });
     },
   };
 }
