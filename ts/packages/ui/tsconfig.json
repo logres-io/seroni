@@ -8,9 +8,12 @@
     { "path": "../core" },
     { "path": "../http" },
     { "path": "../kit" },
+    { "path": "../longrun" },
     { "path": "../push-server" },
+    { "path": "../schema" },
     { "path": "../theme" },
-    { "path": "../views" }
+    { "path": "../views" },
+    { "path": "../workflow" }
   ],
   "include": ["src/**/*.ts"]
 }

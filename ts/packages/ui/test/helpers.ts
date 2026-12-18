@@ -66,7 +66,7 @@ function mustRule(r: Rule | string): Rule {
 }
 
 /** The push module as an application "orders" has it: a rule each for a principal's own topic, a client's board and a public one. */
-export async function makePushes(): Promise<Pushes> {
+export async function makePushes(extraRules: readonly (Rule | string)[] = []): Promise<Pushes> {
   const clock = FakeClock.atIso("2026-12-18T08:00:00Z");
   const app = App.declare({
     name: "orders",
@@ -80,6 +80,7 @@ export async function makePushes(): Promise<Pushes> {
       mustRule(pushRule("orders:user:{principal}")),
       mustRule(pushRule("orders:client:{client}:board", { requires: ["orders:board:read"] })),
       mustRule(publicPushRule("orders:announcements")),
+      ...extraRules.map(mustRule),
     ]),
   );
   const cfg = await app.configure();

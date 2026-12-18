@@ -30,6 +30,7 @@ export * from "./list.ts";
 export * from "./dateinput.ts";
 export * from "./select.ts";
 export * from "./longrun.ts";
+export * from "./workflow.ts";
 export * from "./theme.ts";
 export * from "./nav.ts";
 export * from "./appshell.ts";

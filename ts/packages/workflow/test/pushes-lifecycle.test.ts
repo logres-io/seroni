@@ -155,6 +155,20 @@ describe("workflow.changed pushes", () => {
     ]);
   });
 
+  it("names the push topic in the run's view when the module has pushes, and none without", async () => {
+    const withPushes = await rigOf(newBehavior(), { build: { pushes: new FakePushes() } });
+    const id = await start(withPushes, A, "t1");
+    const v = await withPushes.workflows.view(A, id);
+    assert.ok(v.ok && v.value !== undefined);
+    assert.equal(v.value.topic, `orders:workflow:${id}`);
+
+    const without = await rigOf(newBehavior());
+    const id2 = await start(without, A, "t2");
+    const v2 = await without.workflows.view(A, id2);
+    assert.ok(v2.ok && v2.value !== undefined);
+    assert.equal("topic" in v2.value, false);
+  });
+
   it("rolls the transition back when the push cannot be written, and does not name the push's data", async () => {
     const pushes = new FakePushes();
     const rig = await rigOf(newBehavior(), { build: { pushes } });

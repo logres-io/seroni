@@ -59,7 +59,8 @@ export function checkPushGateway(environment: string, baseUrl: string, warn: (me
   return err("ui: the push gateway must be https://host[:port] followed by path segments, for example https://platform.example.com/api");
 }
 
-const LITERAL_PREFIX = /^(\/[A-Za-z0-9_-]+)*$/;
+/** The literal path segments a route prefix may be (the push, long-run and workflow prefixes): `^(/[A-Za-z0-9_-]+)*$`. */
+export const LITERAL_PREFIX = /^(\/[A-Za-z0-9_-]+)*$/;
 
 /** The options of {@link PushListeners.create}. */
 export interface PushListenersOptions {

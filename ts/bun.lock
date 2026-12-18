@@ -583,9 +583,12 @@
         "@seroni/core": "workspace:*",
         "@seroni/http": "workspace:*",
         "@seroni/kit": "workspace:*",
+        "@seroni/longrun": "workspace:*",
         "@seroni/push-server": "workspace:*",
+        "@seroni/schema": "workspace:*",
         "@seroni/theme": "workspace:*",
         "@seroni/views": "workspace:*",
+        "@seroni/workflow": "workspace:*",
       },
       "devDependencies": {
         "@seroni/testing": "workspace:*",

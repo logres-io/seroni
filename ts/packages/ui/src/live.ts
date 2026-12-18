@@ -33,6 +33,17 @@ export interface LiveOptions {
   readonly onError?: (error: unknown) => void;
 }
 
+/**
+ * Thrown by a render function to end the stream without it being a failure (a run reached a final state and its last
+ * render was written): {@link live} ends the stream and does not report it to `onError`.
+ */
+export class LiveDone extends Error {
+  constructor() {
+    super("live: the stream is done");
+    this.name = "LiveDone";
+  }
+}
+
 function duration(v: number | undefined, fallback: number): number {
   return v !== undefined && Number.isFinite(v) && v >= 0 ? v : fallback;
 }
@@ -113,6 +124,12 @@ export function live(
         beat();
       });
     },
-    opts.onError === undefined ? {} : { onError: opts.onError },
+    opts.onError === undefined
+      ? {}
+      : {
+          onError: (e) => {
+            if (!(e instanceof LiveDone)) opts.onError?.(e);
+          },
+        },
   );
 }
