@@ -11,7 +11,7 @@ import {
   ENV_WORKER_COUNT,
   ENV_WORKER_ID,
   ENV_WORKER_ROLE,
-  IsolatedOutboxRunner,
+  BackgroundWorker,
   RUNTIME_NAME,
   buildBunSpawnCommand,
   createCpuPool,
@@ -382,7 +382,7 @@ describe(`@seroni/runtime multi-core HTTP cluster (${RUNTIME_NAME})`, () => {
         .trim()
         .split("\n")
         .filter((l) => l.startsWith("start:"));
-      // Exactly ONE background worker started (never 2 duplicate pollers!)
+      // Exactly ONE background worker started (never 2 duplicates)
       assert.equal(startLines.length, 1);
       assert.ok(startLines[0]!.includes(":2:true"));
 
@@ -428,8 +428,8 @@ describe(`@seroni/runtime multi-core HTTP cluster (${RUNTIME_NAME})`, () => {
 describe(`@seroni/runtime isolated background worker (${RUNTIME_NAME})`, () => {
   it("runs a dedicated OS thread worker with ready handshake and graceful stop", async () => {
     const entry = new URL("./fixtures/isolated-entry.ts", import.meta.url);
-    const runner = new IsolatedOutboxRunner({
-      name: "test-outbox",
+    const runner = new BackgroundWorker({
+      name: "test-worker",
       mode: "thread",
       entry,
       dbPoolSize: 3,
@@ -514,10 +514,10 @@ describe(`@seroni/runtime isolated background worker (${RUNTIME_NAME})`, () => {
     assert.equal(exit.exitCode, 0);
   });
 
-  it("IsolatedOutboxRunner enforces single-poller gating across multi-worker HTTP clusters", async () => {
+  it("BackgroundWorker runs once across multi-worker HTTP clusters", async () => {
     let worker2Ran = false;
-    const runnerOnWorker2 = new IsolatedOutboxRunner({
-      name: "outbox-w2",
+    const runnerOnWorker2 = new BackgroundWorker({
+      name: "worker-w2",
       mode: "inline",
       clusterPolicy: "single",
       env: {
@@ -537,8 +537,8 @@ describe(`@seroni/runtime isolated background worker (${RUNTIME_NAME})`, () => {
 
     let worker1Pool = 0;
     let worker1Stopped = false;
-    const runnerOnWorker1 = new IsolatedOutboxRunner({
-      name: "outbox-w1",
+    const runnerOnWorker1 = new BackgroundWorker({
+      name: "worker-w1",
       mode: "inline",
       dbPoolSize: 2,
       clusterPolicy: "single",

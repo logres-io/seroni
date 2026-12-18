@@ -60,10 +60,20 @@ CREATE INDEX IF NOT EXISTS idx_outbox_messages_handled_prune
     WHERE status = 1;
 `;
 
+export const OUTBOX_V0004_SQL = `-- V0003 added four partial indexes for the in-process outbox worker. The worker was removed on
+-- 2026-12-18: nothing in a service reads outbox_messages, and the platform's outbox poller reads
+-- by the index of V0001. An unused index only slows every insert, so they are dropped.
+DROP INDEX IF EXISTS idx_outbox_messages_pending_order;
+DROP INDEX IF EXISTS idx_outbox_messages_inflight_lease;
+DROP INDEX IF EXISTS idx_outbox_messages_inflight_group;
+DROP INDEX IF EXISTS idx_outbox_messages_handled_prune;
+`;
+
 export const OUTBOX_MIGRATIONS: readonly Migration[] = [
   { version: 1, description: "create outbox messages", sql: OUTBOX_V0001_SQL },
   { version: 2, description: "widen outbox client id", sql: OUTBOX_V0002_SQL },
   { version: 3, description: "outbox worker indexes", sql: OUTBOX_V0003_SQL },
+  { version: 4, description: "drop outbox worker indexes", sql: OUTBOX_V0004_SQL },
 ];
 
 export const OUTBOX_MIGRATION_SET: MigrationSet = {
