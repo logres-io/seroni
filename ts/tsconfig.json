@@ -3,6 +3,7 @@
   "references": [
     { "path": "./packages/core" },
     { "path": "./packages/schema" },
+    { "path": "./packages/i18n" },
     { "path": "./packages/db" },
     { "path": "./packages/redis" },
     { "path": "./packages/locks" },

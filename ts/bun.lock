@@ -204,6 +204,16 @@
         "@seroni/testing": "workspace:*",
       },
     },
+    "packages/i18n": {
+      "name": "@seroni/i18n",
+      "version": "0.1.0",
+      "dependencies": {
+        "@seroni/core": "workspace:*",
+      },
+      "devDependencies": {
+        "@seroni/testing": "workspace:*",
+      },
+    },
     "packages/idempotency": {
       "name": "@seroni/idempotency",
       "version": "0.1.0",
@@ -601,6 +611,8 @@
     "@seroni/http": ["@seroni/http@workspace:packages/http"],
 
     "@seroni/httpclient": ["@seroni/httpclient@workspace:packages/httpclient"],
+
+    "@seroni/i18n": ["@seroni/i18n@workspace:packages/i18n"],
 
     "@seroni/idempotency": ["@seroni/idempotency@workspace:packages/idempotency"],
 
