@@ -1,0 +1,16 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist"
+  },
+  "references": [
+    { "path": "../core" },
+    { "path": "../http" },
+    { "path": "../kit" },
+    { "path": "../push-server" },
+    { "path": "../theme" },
+    { "path": "../views" }
+  ],
+  "include": ["src/**/*.ts"]
+}

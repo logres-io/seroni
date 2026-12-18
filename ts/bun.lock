@@ -576,6 +576,22 @@
         "@seroni/usecase": "workspace:*",
       },
     },
+    "packages/ui": {
+      "name": "@seroni/ui",
+      "version": "0.1.0",
+      "dependencies": {
+        "@seroni/core": "workspace:*",
+        "@seroni/http": "workspace:*",
+        "@seroni/kit": "workspace:*",
+        "@seroni/push-server": "workspace:*",
+        "@seroni/theme": "workspace:*",
+        "@seroni/views": "workspace:*",
+      },
+      "devDependencies": {
+        "@seroni/testing": "workspace:*",
+        "@seroni/usecase": "workspace:*",
+      },
+    },
     "packages/usecase": {
       "name": "@seroni/usecase",
       "version": "0.1.0",
@@ -700,6 +716,8 @@
     "@seroni/theme": ["@seroni/theme@workspace:packages/theme"],
 
     "@seroni/trace": ["@seroni/trace@workspace:packages/trace"],
+
+    "@seroni/ui": ["@seroni/ui@workspace:packages/ui"],
 
     "@seroni/usecase": ["@seroni/usecase@workspace:packages/usecase"],
 
