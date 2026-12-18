@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { defaultTreeAdapter, html as html5, parseFragment, type DefaultTreeAdapterMap } from "parse5";
 import { render } from "@seroni/views";
 import { Markdown, markdownHtml } from "../src/markdown.ts";
-import { allowedUrl, sanitizeHtml } from "../src/sanitize.ts";
+import { allowedUrl, prefixUserContent, sanitizeHtml, USER_CONTENT_PREFIX } from "../src/sanitize.ts";
 
 const repo = join(fileURLToPath(new URL(".", import.meta.url)), "..", "..", "..", "..");
 
@@ -40,7 +40,7 @@ describe("markdown: Go's md cases", () => {
 
   it("keeps the structure", () => {
     const out = markdownHtml('# Title\n\n| a | b |\n|---|:-:|\n| 1 | 2 |\n\n```go\nfmt.Println("x")\n```\n\n[ok](https://example.com) and `inline`\n\n- [x] done\n');
-    for (const want of ['<h1 id="title">Title</h1>', "<table>", '<th style="text-align:center">b</th>', '<code class="language-go">', 'href="https://example.com"', "<code>inline</code>", 'type="checkbox"']) {
+    for (const want of ['<h1 id="user-content-title">Title</h1>', "<table>", '<th style="text-align:center">b</th>', '<code class="language-go">', 'href="https://example.com"', "<code>inline</code>", 'type="checkbox"']) {
       assert.ok(out.includes(want), `output lacks ${want}:\n${out}`);
     }
   });
@@ -73,7 +73,8 @@ describe("markdown: Go's md cases", () => {
       }
       const hs = out.split("<h").length - 1 - (out.split("<hr").length - 1);
       assert.equal(hs, headings, "heading count");
-      assert.equal(out.match(/<h[1-6] id="/g)?.length ?? 0, hs, "every heading has an id");
+      assert.equal(out.match(/<h[1-6] id="user-content-/g)?.length ?? 0, hs, "every heading has a prefixed id");
+      checkUserContent(out, true);
       assert.equal(out.split("<table>").length - 1, tables, "tables");
       assert.equal(out.split("<pre>").length - 1, fences, "code fences");
       assert.ok(!out.includes("<script"));
@@ -85,7 +86,7 @@ describe("markdown: goldmark's heading ids and GFM task lists", () => {
   it("derives ids from the heading's source text", () => {
     const out = markdownHtml("# Second factors\n\n## *Emphasis* and `code`\n\n## Second factors\n\n## Second factors\n\n## Ünïcode — dash_under\n\n## !!!\n");
     for (const id of ["second-factors", "emphasis-and-code", "second-factors-1", "second-factors-2", "ncode--dash-under", "heading"]) {
-      assert.ok(out.includes(`id="${id}"`), `${id}:\n${out}`);
+      assert.ok(out.includes(`id="user-content-${id}"`), `${id}:\n${out}`);
     }
   });
 
@@ -321,5 +322,73 @@ describe("sanitiser: a hostile corpus", () => {
     for (const bad of ["javascript:a()", "JaVaScRiPt:a()", "\u0001javascript:a()", "java\tscript:a()", "java\nscript:a()", "java\u0000script:a()", "data:text/html,x", "vbscript:x", "ftp://x", "tel:1", "a:b", "x y", "%zz", "", "1a:b", "-x:y", "_j:x", "\u00a0javascript:a()", "\ufeffjavascript:a()"]) {
       assert.ok(!allowedUrl(bad), JSON.stringify(bad));
     }
+  });
+});
+
+// checkUserContent (Go md_test.go): every id and name has the prefix, so does every in-page link and usemap, and
+// in a whole document every in-page link lands on an id the document has.
+function checkUserContent(out: string, document: boolean): void {
+  const ids = new Set<string>();
+  const fragments: string[] = [];
+  const visit = (n: DefaultTreeAdapterMap["node"]): void => {
+    if (!("tagName" in n)) return;
+    for (const a of n.attrs) {
+      if (a.name === "id" || a.name === "name") {
+        assert.ok(a.value.startsWith(USER_CONTENT_PREFIX), `<${n.tagName} ${a.name}="${a.value}"> lacks the prefix`);
+        ids.add(a.value);
+      } else if ((a.name === "href" || a.name === "usemap") && a.value.length > 1 && a.value.startsWith("#")) {
+        assert.ok(a.value.startsWith(`#${USER_CONTENT_PREFIX}`), `<${n.tagName} ${a.name}="${a.value}"> lacks the prefix`);
+        fragments.push(a.value.slice(1));
+      }
+    }
+    for (const c of n.childNodes) visit(c);
+  };
+  for (const c of parseFragment(defaultTreeAdapter.createElement("body", html5.NS.HTML, []), out, {}).childNodes) visit(c);
+  if (!document) return;
+  for (const f of fragments) assert.ok(ids.has(f), `in-page link to ${f}, which is not one of ${[...ids].sort().join(", ")}`);
+}
+
+// Go's TestUserContentPrefix, case for case (contract 11.1, markdown.md "Ids from the content").
+describe("markdown: ids from the content start with user-content-", () => {
+  const cases: [string, string, string][] = [
+    ["rule 1: a heading's id", "# Setup\n", '<h1 id="user-content-setup">Setup</h1>'],
+    ["rule 1: a repeated heading is numbered before the prefix", "# Setup\n\n## Setup\n", '<h2 id="user-content-setup-1">Setup</h2>'],
+    ["rule 1: always prefixed, even when it starts with the prefix", "# user-content-x\n", '<h1 id="user-content-user-content-x">'],
+    ["rule 1: an id in raw HTML", '<p id="flash">x</p>', '<p id="user-content-flash">x</p>'],
+    ["rule 1: a raw id on a link", '<a id="top" href="/a">t</a>', '<a id="user-content-top" href="/a">t</a>'],
+    ["rule 2: a name the policy keeps", '<map name="m"></map>', '<map name="user-content-m">'],
+    ["rule 3: an in-page link", "[go](#setup)", '<a href="#user-content-setup">go</a>'],
+    ["rule 3: an absolute link with a fragment stays", "[go](https://example.com/page#setup)", '<a href="https://example.com/page#setup">go</a>'],
+    ["rule 3: a relative link with a fragment stays", "[go](/docs#setup)", '<a href="/docs#setup">go</a>'],
+    ["rule 3: an encoded fragment keeps its encoding", "[go](#caf%C3%A9)", '<a href="#user-content-caf%C3%A9">go</a>'],
+    ["rule 3: an area link", '<map name="m"><area href="#top" shape="rect" coords="1,2,3,4"></map>', '<area href="#user-content-top"'],
+    ["rule 3: usemap", '<img src="/a.png" usemap="#m">', 'usemap="#user-content-m"'],
+    ["rule 3: a cell's headers", '<table><tr><td headers="a  b">1</td></tr></table>', '<td headers="user-content-a user-content-b">'],
+    ["rule 4: the value is escaped as before", '<span id="a&amp;b">z</span>', '<span id="user-content-a&amp;b">z</span>'],
+    ["rule 4: a refused id is not given one", '<p id="">x</p>', "<p>x</p>"],
+  ];
+  for (const [name, src, want] of cases) {
+    it(name, () => {
+      const out = markdownHtml(src);
+      assert.ok(out.includes(want), `output lacks ${want}:\n${out}`);
+      checkUserContent(out, false);
+    });
+  }
+
+  it("leaves \"#\" alone and a link that is not a, area or img", () => {
+    assert.ok(markdownHtml("[top](#)").includes('<a href="#">top</a>'));
+    // blockquote cite is a URL the policy keeps, but not a reference to an id on this page
+    assert.ok(markdownHtml('<blockquote cite="#x">q</blockquote>').includes('cite="#x"'));
+  });
+
+  // Go's TestUserContentPrefixLeavesOtherTagsAlone
+  it("writes a tag with nothing to prefix byte for byte as the sanitiser wrote it", () => {
+    const sanitised = sanitizeHtml("<p><input type=checkbox disabled checked> <a href=\"/a\">x</a> <code>c</code></p>\n<table><thead><tr><th style=\"text-align:center\">a</th></tr></thead><tbody><tr><td style=\"text-align:center\">1</td></tr></tbody></table>\n");
+    assert.equal(prefixUserContent(sanitised), sanitised);
+  });
+
+  it("prefixes once per rendering, and plain sanitising prefixes nothing", () => {
+    assert.equal(sanitizeHtml('<p id="a">x</p>'), '<p id="a">x</p>');
+    assert.equal(prefixUserContent(sanitizeHtml('<p id="a">x</p>')), '<p id="user-content-a">x</p>');
   });
 });

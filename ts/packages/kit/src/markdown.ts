@@ -1,7 +1,7 @@
 import MarkdownIt from "markdown-it";
 import { h, raw, type Html } from "@seroni/views";
 import { cls } from "./kit.ts";
-import { sanitizeHtml } from "./sanitize.ts";
+import { prefixUserContent, sanitizeHtml } from "./sanitize.ts";
 
 /**
  * Markdown to safe HTML (markdown.md), as Go's `md` package makes it: CommonMark with GFM tables, strikethrough,
@@ -75,7 +75,7 @@ converter.core.ruler.push("seroni_task_lists", (state) => {
 
 /** Markdown source as sanitised HTML text (the docs pages, help text): safe to embed whatever the source holds. */
 export function markdownHtml(source: string): string {
-  return sanitizeHtml(converter.render(source));
+  return prefixUserContent(sanitizeHtml(converter.render(source)));
 }
 
 /** markdown.md's props. */

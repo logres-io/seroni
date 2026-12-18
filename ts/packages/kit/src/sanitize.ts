@@ -250,7 +250,10 @@ function inputAttrs(attrs: readonly Attr[]): Attr[] | undefined {
   return out;
 }
 
-function writeNode(n: Node, out: string[]): void {
+// Rewrites the kept attributes of one element as they are written; only the final pass of prefixUserContent has one.
+type Rewrite = (tag: string, attrs: Attr[]) => void;
+
+function writeNode(n: Node, out: string[], rewrite?: Rewrite): void {
   if (n.nodeName === "#text") {
     out.push(escapeHtml((n as DefaultTreeAdapterMap["textNode"]).value));
     return;
@@ -268,26 +271,27 @@ function writeNode(n: Node, out: string[]): void {
   const allowed = ELEMENTS.has(tag);
   const attrs = allowed ? cleanAttrs(tag, el.attrs) : [];
   if (!allowed || (attrs.length === 0 && !WITHOUT_ATTRS.has(tag))) {
-    writeChildren(el, out);
+    writeChildren(el, out, rewrite);
     return;
   }
+  rewrite?.(tag, attrs);
   out.push(`<${tag}${attrs.map((a) => ` ${a.name}="${escapeHtml(a.value)}"`).join("")}>`);
   if (VOID.has(tag)) return;
   // the parser drops a newline that starts a <pre>; write one more so the text survives a second parse
   const first = el.childNodes[0];
   if (tag === "pre" && first?.nodeName === "#text" && (first as DefaultTreeAdapterMap["textNode"]).value.startsWith("\n")) out.push("\n");
-  writeChildren(el, out);
+  writeChildren(el, out, rewrite);
   out.push(`</${tag}>`);
 }
 
-function writeChildren(el: { childNodes: Node[] }, out: string[]): void {
-  for (const c of el.childNodes) writeNode(c, out);
+function writeChildren(el: { childNodes: Node[] }, out: string[], rewrite?: Rewrite): void {
+  for (const c of el.childNodes) writeNode(c, out, rewrite);
 }
 
-function pass(html: string): string {
+function pass(html: string, rewrite?: Rewrite): string {
   const context = defaultTreeAdapter.createElement("body", html5.NS.HTML, []);
   const out: string[] = [];
-  writeChildren(parseFragment(context, html, {}), out);
+  writeChildren(parseFragment(context, html, {}), out, rewrite);
   return out.join("");
 }
 
@@ -304,4 +308,36 @@ export function sanitizeHtml(html: string): string {
     s = next;
   }
   return escapeHtml(html);
+}
+
+/** What every id from Markdown content starts with (contract 11.1, markdown.md "Ids from the content"). */
+export const USER_CONTENT_PREFIX = "user-content-";
+
+// Go's strings.Fields: unicode.IsSpace, which, unlike \s, does not split at U+FEFF.
+const FIELDS = /[\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+/;
+
+function prefixAttrs(tag: string, attrs: Attr[]): void {
+  for (const a of attrs) {
+    if (a.name === "id" || a.name === "name") {
+      // rules 1 and 2: every kept id and name, once per rendering, even one that already starts with the prefix
+      a.value = USER_CONTENT_PREFIX + a.value;
+    } else if ((a.name === "href" && (tag === "a" || tag === "area")) || (a.name === "usemap" && tag === "img")) {
+      // rule 3: a link to a fragment of this page follows the id; anything before the "#", and "#" alone, stay
+      if (a.value.length > 1 && a.value.startsWith("#")) a.value = `#${USER_CONTENT_PREFIX}${a.value.slice(1)}`;
+    } else if (a.name === "headers" && (tag === "td" || tag === "th")) {
+      // rule 3: a cell's headers is a list of ids
+      a.value = a.value.split(FIELDS).filter((id) => id !== "").map((id) => USER_CONTENT_PREFIX + id).join(" ");
+    }
+  }
+}
+
+/**
+ * Sanitised HTML (the output of {@link sanitizeHtml}) with every id and name the policy kept, and every in-page
+ * reference to one, prefixed with {@link USER_CONTENT_PREFIX}, so content cannot take or point at the page's own ids.
+ * It runs once, after the sanitiser has settled, never inside it: the sanitiser repeats until its output stops
+ * changing, and a prefix added there would be added again on every pass. Its input is a fixed point of the writer,
+ * so a tag with nothing to prefix comes out byte for byte as it went in. Markdown uses it; plain sanitising does not.
+ */
+export function prefixUserContent(sanitised: string): string {
+  return pass(sanitised, prefixAttrs);
 }
