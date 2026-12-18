@@ -1,6 +1,7 @@
 //! FlowCatalyst HTTP server, router, strict JSON, validation, OpenAPI 3.1, SPA, CORS, CSRF,
 //! SSE/Datastar, idempotency, and concurrency limits.
 
+pub mod compress;
 pub mod concurrency;
 pub mod cors;
 pub mod csrf;

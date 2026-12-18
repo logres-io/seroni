@@ -261,13 +261,14 @@ sanitises with a user-generated-content policy that also keeps heading ids, `lan
 source is removed by the sanitiser. Go: goldmark + bluemonday (the platform's `md`). Java: an equivalent; the
 `markdown` fixtures decide.
 
-## 12. Compression (ruling R3; Go and Java, Rust and TypeScript following)
+## 12. Compression (ruling R3; Go, Java and Rust; TypeScript following)
 
-Off by default; switched on in code (Go: `compress.Handler(next, ...)`; Java: `routes.use(ResponseCompression.middleware())`).
+Off by default; switched on in code (Go: `compress.Handler(next, ...)`; Java: `routes.use(ResponseCompression.middleware())`;
+Rust: `router.use_middleware(seroni_http::compress::middleware())`).
 Go has brotli and gzip. Java has gzip only: the JDK has no Brotli encoder, and the only one for the JVM ships native
 binaries, which the framework does not take on; `br` is read in `Accept-Encoding` and treated as a coding that is not
-available, so a request that allows only `br` (or refuses gzip) gets the identity body, never a `406`. Rust and
-TypeScript follow. When on: brotli or gzip chosen from
+available, so a request that allows only `br` (or refuses gzip) gets the identity body, never a `406`. Rust has brotli
+(the `brotli` crate, pure Rust) and gzip (`flate2`), as Go. TypeScript follows. When on: brotli or gzip chosen from
 `Accept-Encoding` with q-values (brotli preferred on a tie, `identity;q=0` honoured), `Vary: Accept-Encoding` on
 every answer it could have compressed, only for `text/html`, `text/event-stream`, `text/css`, `text/javascript`
 and `image/svg+xml`, never when the answer already has a `Content-Encoding`, the encoder flushed on every flush
@@ -282,7 +283,8 @@ smaller than the file is not used. The answer has the coding, the variant's `ETa
 and never the other coding's; `Vary: Accept-Encoding` is on every answer for those files. The middleware passes such
 an answer through, so the handler may still be wrapped by it, with the same answers. (Java: `UiAssets.withCompression()`,
 gzip 9 only. Java's middleware answers a handler's own `ETag` conditional request after the handler, not before as Go
-does: a `200` whose variant tag the request names becomes the `304` of that tag.)
+does: a `200` whose variant tag the request names becomes the `304` of that tag.) Rust: `Assets::with_compression(true)`, Brotli 9 and gzip 9 as Go; its middleware, like Go's, compresses each answer
+anew and keeps nothing.
 
 ## 13. Tests both implementations carry
 

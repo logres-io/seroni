@@ -1,9 +1,12 @@
 //! Topic patterns and the topic rules a service declares (push contract sections 1 and 6.3).
 //!
 //! A rule says who may subscribe to the topics of a pattern. The service declares its rules and
-//! syncs them to the Logres push gateway, which applies them; a service evaluates none itself.
+//! syncs them to the Logres push gateway, which applies them. The one place a service evaluates
+//! them itself is a ticket route: [`TopicRule::allows`] is that access check, because a ticket
+//! grants its topics to whoever holds it and the gateway applies no rule to a holder of a ticket
+//! alone (server-rendered UI contract section 21 rule 4).
 
-use seroni_core::Permission;
+use seroni_core::{Context, Permission};
 pub use seroni_usecase::push::{
     DEFAULT_MAX_DATA_BYTES, MAX_DATA_BYTES, MAX_TOPIC_LENGTH, MAX_TYPE_LENGTH, check_topic,
     check_type, is_application, is_segment,
@@ -156,5 +159,36 @@ impl TopicRule {
     #[must_use]
     pub const fn is_public(&self) -> bool {
         self.public
+    }
+
+    /// Reports whether this rule lets `cx` subscribe to the concrete `topic` (push contract
+    /// section 6.3): the topic has the pattern's segments, a literal segment equal, `{principal}`
+    /// the caller's principal, `{client}` the caller's client, any other placeholder one segment,
+    /// and the caller holds every required permission (a wildcard permission covers the ones it
+    /// matches). `None` is a request without credentials: only a public rule can allow it, and
+    /// not one that names `{principal}` or `{client}`.
+    #[must_use]
+    pub fn allows(&self, cx: Option<&Context>, topic: &str) -> bool {
+        if cx.is_none() && !self.public {
+            return false;
+        }
+        let segments: Vec<&str> = topic.split(':').collect();
+        if segments.len() != self.pattern.segments.len() {
+            return false;
+        }
+        for (want, got) in self.pattern.segments.iter().zip(&segments) {
+            let matched = match want.as_str() {
+                "{principal}" => cx.and_then(Context::principal).map(|p| p.as_str()) == Some(*got),
+                "{client}" => cx.map(|c| c.client().as_str()) == Some(*got),
+                w if is_placeholder(w) => true,
+                w => w == *got,
+            };
+            if !matched {
+                return false;
+            }
+        }
+        self.requires
+            .iter()
+            .all(|p| cx.is_some_and(|c| c.has_permission(p)))
     }
 }

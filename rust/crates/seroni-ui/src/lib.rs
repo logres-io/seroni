@@ -8,7 +8,9 @@ pub mod html;
 pub mod htmlnorm;
 pub mod kit;
 pub mod live;
+pub mod longruns;
 pub mod md;
+pub mod push;
 pub mod theme;
 pub mod views;
 
@@ -26,7 +28,9 @@ pub use html::{
 };
 pub use htmlnorm::{diff, normalize};
 pub use live::{DEFAULT_LIVE_FALLBACK_POLL, LiveOptions, live_stream};
+pub use longruns::{DEFAULT_LONG_RUN_PREFIX, ExtrasFn, LongRunViews, RunExtras, RunReader};
 pub use md::render_markdown;
+pub use push::{DEFAULT_PUSH_PREFIX, PushListeners};
 pub use theme::{
     CLIENT_THEME_FILE_NAME, ClientTheme, MAX_BRAND_LOGO_HEIGHT, MAX_BRAND_LOGO_SVG,
     MAX_BRAND_LOGO_URL, MAX_BRAND_NAME_CHARS, MAX_FILE_VALUE_LENGTH, MAX_VALUE_LENGTH, TOKENS_JSON,
@@ -36,5 +40,5 @@ pub use theme::{
 pub use views::{
     ClientThemeReporter, ClientThemeSource, DEFAULT_LOGIN_PARAM, FLASH_COOKIE, Flash, FlashKind,
     Patches, ShellBuilder, Views, ViewsConfig, ViewsError, csp, csp_with_image_sources,
-    is_valid_flash_key,
+    csp_with_loopback_sources, csp_with_sources, is_valid_flash_key,
 };

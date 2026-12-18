@@ -106,6 +106,8 @@ hkdf = "0.12"
 ring = "0.17"
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 flate2 = "1"
+# Brotli for response compression (seroni-http compress): pure Rust, BSD-3-Clause AND MIT. 9.1.3 is the newest in the offline cache.
+brotli = { version = "9.1.3", default-features = false, features = ["std"] }
 html5ever = "0.40"
 markup5ever_rcdom = "0.40"
 syn = { version = "2", features = ["full"] }

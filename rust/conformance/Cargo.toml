@@ -37,6 +37,10 @@ seroni-mcp = { workspace = true }
 seroni-longrun = { workspace = true, features = ["postgres"] }
 seroni-client-lifecycle = { workspace = true, features = ["postgres"] }
 axum = { workspace = true }
+brotli = { workspace = true }
+flate2 = { workspace = true }
+http-body-util = { workspace = true }
+tokio-stream = { workspace = true }
 tokio-util = { workspace = true }
 seroni-objectstore = { workspace = true }
 seroni-test = { workspace = true }

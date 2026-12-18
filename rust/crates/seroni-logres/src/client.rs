@@ -157,6 +157,33 @@ impl PlatformClient {
         self.cfg.base_url.trim_end_matches('/')
     }
 
+    /// The base URL of the platform's push gateway, `{base url}/api`: the address a push reader
+    /// subscribes and listens at (`POST {base}/push/subscriptions`, `GET {base}/push/stream`).
+    /// A server-rendered page listens there from the browser, so the application hands it to the UI
+    /// module as an option (`seroni_ui::views::ViewsConfig::with_push_gateway`), which does not
+    /// depend on this crate.
+    ///
+    /// It is the address this service calls the platform at. A deployment whose service reaches
+    /// the platform over an internal address gives the UI module the public one from its own
+    /// configuration instead: a browser has to reach it.
+    ///
+    /// # Errors
+    ///
+    /// A disabled client has no platform to name, and a client without a base URL none either; the
+    /// UI module is then built without a gateway.
+    pub fn push_base_url(&self) -> Result<String, PlatformError> {
+        if !self.cfg.enabled {
+            return Err(PlatformError::disabled());
+        }
+        let base = self.base_url();
+        if base.is_empty() {
+            return Err(PlatformError::transport(
+                "flowcatalyst.base-url is not set: there is no push gateway to name",
+            ));
+        }
+        Ok(format!("{base}/api"))
+    }
+
     /// Returns a canonical client identifier if previously observed, else `client`.
     #[must_use]
     pub fn canonical_client(&self, client: &str) -> String {
@@ -1177,4 +1204,35 @@ fn parse_attempt(v: &Value) -> Option<AttemptInfo> {
         error_message: str_field(v, "errorMessage"),
         error_type: str_field(v, "errorType"),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use seroni_core::SystemClock;
+
+    use super::*;
+
+    fn client(enabled: bool, base_url: &str) -> PlatformClient {
+        let mut cfg = PlatformConfig::disabled(ApplicationCode::new("orders").unwrap());
+        cfg.enabled = enabled;
+        cfg.base_url = base_url.to_owned();
+        PlatformClient::new(cfg, Arc::new(SystemClock)).unwrap()
+    }
+
+    #[test]
+    fn the_push_base_url_is_the_platforms_api_without_a_trailing_slash() {
+        let c = client(true, "https://platform.example.com/");
+        assert_eq!(
+            c.push_base_url().unwrap(),
+            "https://platform.example.com/api"
+        );
+    }
+
+    #[test]
+    fn a_disabled_client_or_one_without_a_base_url_has_no_push_base_url() {
+        let disabled = client(false, "https://platform.example.com");
+        assert_eq!(disabled.push_base_url().unwrap_err().code, "DISABLED");
+        let unset = client(true, "");
+        assert!(unset.push_base_url().is_err());
+    }
 }

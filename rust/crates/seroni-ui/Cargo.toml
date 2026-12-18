@@ -17,6 +17,8 @@ flate2 = { workspace = true }
 seroni-core = { workspace = true }
 seroni-http = { workspace = true }
 seroni-i18n = { workspace = true }
+seroni-longrun = { workspace = true }
+seroni-push = { workspace = true }
 hex = { workspace = true }
 html5ever = { workspace = true }
 http = { workspace = true }
@@ -28,6 +30,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
 thiserror = { workspace = true }
+tracing = { workspace = true }
 tokio = { workspace = true, features = ["sync", "time"] }
 tokio-stream = { workspace = true, features = ["sync"] }
 url = { workspace = true }

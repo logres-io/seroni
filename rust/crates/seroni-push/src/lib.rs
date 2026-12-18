@@ -10,11 +10,15 @@
 
 pub mod module;
 pub mod pushes;
+pub mod route;
 pub mod tickets;
 pub mod topic;
 
 pub use module::{DRIVER_PLATFORM, HOSTING_REFUSED, MODULE_ID, PushDeclared, PushModule, settings};
-pub use pushes::{GatewayRule, GatewaySync, PublishError, Pushes, TicketError, TicketOptions};
+pub use pushes::{
+    CheckedTicketError, GatewayRule, GatewaySync, PublishError, Pushes, TicketError, TicketOptions,
+};
+pub use route::{DEFAULT_API_PREFIX, TicketRoute};
 pub use tickets::{
     MAX_TICKET_TOPICS, TICKET_AUDIENCE, TICKET_TTL, TicketClaims, TicketCnf, TicketKey, TicketKeys,
 };

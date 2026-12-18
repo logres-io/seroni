@@ -11,7 +11,8 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use seroni_ui::assets::{
-    Assets, CODE_EDITOR_SHA256, DATASTAR_SHA256, DIAGRAM_SHA256, MERMAID_SHA256, SPRITE_ALIAS_PATH,
+    Assets, CODE_EDITOR_SHA256, DATASTAR_SHA256, DIAGRAM_SHA256, MERMAID_SHA256, PUSH_SHA256,
+    SPRITE_ALIAS_PATH,
 };
 use seroni_ui::ds::{
     PatchOptions, format_patch_elements, format_patch_signals, format_redirect, is_local_path,
@@ -22,8 +23,8 @@ use seroni_ui::html::{
 use seroni_ui::htmlnorm::{diff, normalize};
 use seroni_ui::kit::{
     appshell, button, code, codeeditor, diagram, display, form, forms, forms2, interactive, list,
-    markdown, multiselect, overlay, password, permissiondenied, picklist, searchselect, secretref,
-    surface, table, tablist, tabs, time,
+    markdown, multiselect, overlay, password, permissiondenied, picklist, push, searchselect,
+    secretref, surface, table, tablist, tabs, time,
 };
 use seroni_ui::kit::{calendar, chart, dateinput, longrun, navigate};
 use seroni_ui::md::render_markdown;
@@ -492,9 +493,14 @@ fn render_component(name: &str, ctx: &RenderCtx, f: &mut Fixture) -> Result<Html
             let p: appshell::AppShellProps = f.decode()?;
             appshell::nav_flyouts(ctx, &p)
         }
-        "long-run" => {
+        // Gateway mode (`long-run-push`) is the same renderer: the four gateway props are props.
+        "long-run" | "long-run-push" => {
             let p: longrun::LongRunProps = f.decode()?;
             longrun::long_run(ctx, &p)
+        }
+        "push-listener" => {
+            let p: push::PushListenerProps = f.decode()?;
+            push::push_listener(&p)
         }
         "app-shell" => {
             let p: appshell::AppShellProps = f.decode()?;
@@ -569,7 +575,7 @@ fn render_component(name: &str, ctx: &RenderCtx, f: &mut Fixture) -> Result<Html
     })
 }
 
-const ALL_COMPONENTS: [&str; 100] = [
+const ALL_COMPONENTS: [&str; 102] = [
     "accordion",
     "alert",
     "alert-dialog",
@@ -628,6 +634,7 @@ const ALL_COMPONENTS: [&str; 100] = [
     "local-quantity",
     "local-time",
     "long-run",
+    "long-run-push",
     "markdown",
     "multi-select",
     "nav-flyouts",
@@ -639,6 +646,7 @@ const ALL_COMPONENTS: [&str; 100] = [
     "permission-denied-dialog",
     "pick-list",
     "progress",
+    "push-listener",
     "radio-group",
     "row-actions",
     "search-input",
@@ -750,6 +758,7 @@ fn assets_sha256_and_serving() {
         ("mermaid.min.js", MERMAID_SHA256),
         ("fc-code-editor.js", CODE_EDITOR_SHA256),
         ("fc-diagram.js", DIAGRAM_SHA256),
+        ("fc-push.js", PUSH_SHA256),
     ] {
         let bytes = assets.bytes(name).unwrap();
         let digest = hex::encode(Sha256::digest(bytes));
@@ -760,6 +769,11 @@ fn assets_sha256_and_serving() {
 
     let mut hdrs = HeaderMap::new();
     hdrs.insert("accept-encoding", HeaderValue::from_static("gzip"));
+    // compression is off until switched on (contract section 12)
+    let resp = assets.serve(&Method::GET, SPRITE_ALIAS_PATH, None, &hdrs);
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert!(resp.headers().get("content-encoding").is_none());
+    let assets = Assets::load().with_compression(true);
     let resp = assets.serve(&Method::GET, SPRITE_ALIAS_PATH, None, &hdrs);
     assert_eq!(resp.status(), StatusCode::OK);
     assert_eq!(resp.headers().get("content-encoding").unwrap(), "gzip");

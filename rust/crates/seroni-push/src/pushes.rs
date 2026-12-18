@@ -19,7 +19,7 @@ use seroni_usecase::{OutboxWriter, Push, PushValidationError, Sink, UseCases};
 use crate::tickets::{
     MAX_TICKET_TOPICS, TICKET_AUDIENCE, TICKET_TTL, TicketClaims, TicketCnf, TicketKeys,
 };
-use crate::topic::{TopicPattern, TopicRule};
+use crate::topic::{TopicPattern, TopicRule, check_topic};
 
 /// Why a push was not published.
 #[derive(Debug, thiserror::Error)]
@@ -43,6 +43,23 @@ pub enum TicketError {
     /// The claims could not be signed.
     #[error("push: sign the ticket: {0}")]
     Sign(String),
+}
+
+/// Why the checked mint ([`Pushes::ticket_checked`]) minted nothing. No variant names a topic.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum CheckedTicketError {
+    /// No topic, more than [`MAX_TICKET_TOPICS`], or a topic that is not a well-formed concrete
+    /// topic of this application (a pattern, a placeholder, another application's).
+    #[error(
+        "push: the request is not 1 to {MAX_TICKET_TOPICS} concrete topics of this application"
+    )]
+    Invalid,
+    /// A topic no declared rule allows this `Context`; the whole request is refused.
+    #[error("push: a topic is not allowed for this caller")]
+    Forbidden,
+    /// The claims could not be signed.
+    #[error("push: sign the ticket")]
+    Sign,
 }
 
 /// What binds a ticket further ([`Pushes::ticket_with`]).
@@ -284,6 +301,46 @@ impl Pushes {
             stream_exp: options.stream_expiry.map(Timestamp::as_second),
         };
         self.0.keys.sign(&claims).map_err(TicketError::Sign)
+    }
+
+    /// The checked mint (push contract section 6.4a): a ticket for 1 to [`MAX_TICKET_TOPICS`]
+    /// concrete topics of this application, only when every topic is allowed for `cx` by at least
+    /// one declared rule ([`TopicRule::allows`], the evaluation the `rules` cases of
+    /// `conformance/push/topics.json` fix). One topic no rule allows refuses the whole request and
+    /// nothing is minted. This is the one place the check is made: the ticket routes call it. The
+    /// plain [`Self::ticket`] stays for an application that does its own check (a pattern, a key
+    /// binding, a stream expiry).
+    ///
+    /// # Errors
+    ///
+    /// [`CheckedTicketError`]; it names no topic.
+    pub fn ticket_checked(
+        &self,
+        cx: &Context,
+        topics: &[String],
+    ) -> Result<String, CheckedTicketError> {
+        if topics.is_empty() || topics.len() > MAX_TICKET_TOPICS {
+            return Err(CheckedTicketError::Invalid);
+        }
+        let prefix = format!("{}:", self.0.application);
+        if topics
+            .iter()
+            .any(|t| check_topic(t).is_err() || !t.starts_with(&prefix))
+        {
+            return Err(CheckedTicketError::Invalid);
+        }
+        let rules = &self.0.rules;
+        if !topics
+            .iter()
+            .all(|t| rules.iter().any(|r| r.allows(Some(cx), t)))
+        {
+            return Err(CheckedTicketError::Forbidden);
+        }
+        let refs: Vec<&str> = topics.iter().map(String::as_str).collect();
+        self.ticket(cx, &refs).map_err(|e| match e {
+            TicketError::Refused(_) => CheckedTicketError::Invalid,
+            TicketError::Sign(_) => CheckedTicketError::Sign,
+        })
     }
 
     /// The JWKS (`{"keys":[...]}`) of `push.ticket.key`: public keys only, the signing key first.

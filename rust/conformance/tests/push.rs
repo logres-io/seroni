@@ -12,7 +12,9 @@ use jiff::Timestamp;
 use serde_json::Value;
 use seroni_conformance::json;
 use seroni_core::config::Environment;
-use seroni_core::{AppBuilder, AppName, Boot, ClientId, Context, FixedClock, PrincipalId};
+use seroni_core::{
+    AppBuilder, AppName, Boot, ClientId, Context, FixedClock, Permission, PrincipalId,
+};
 use seroni_db::{Databases, Db};
 use seroni_push::{PushModule, Pushes, TicketError, TicketKeys, TicketOptions, TopicRule};
 use seroni_usecase::push::{check_raw_data, check_topic, check_type};
@@ -111,6 +113,40 @@ fn topics_vector() {
             want_refused,
             "pattern {}: res={res:?}, want refused={want_refused}",
             c["pattern"]
+        );
+    }
+}
+
+/// The `rules` cases of `topics.json` (push contract section 6.3), against `TopicRule::allows`:
+/// the evaluation the UI module's ticket route applies (server-rendered UI contract section 21
+/// rule 4).
+#[test]
+fn topics_vector_rules() {
+    let v = json("push/topics.json");
+    let cases = v["rules"].as_array().unwrap();
+    assert!(!cases.is_empty());
+    for (i, c) in cases.iter().enumerate() {
+        let rule = declare_rule(&c["rule"]).unwrap();
+        let cx = if c["context"].is_null() {
+            None
+        } else {
+            let k = &c["context"];
+            let mut cx = Context::new(ClientId::new(k["client"].as_str().unwrap()).unwrap());
+            if let Some(p) = k["principal"].as_str() {
+                cx = cx.with_principal(PrincipalId::new(p).unwrap());
+            }
+            let perms = as_str_list(&k["permissions"])
+                .iter()
+                .map(|p| Permission::try_from(p.as_str()).unwrap())
+                .collect::<Vec<_>>();
+            Some(cx.with_permissions(perms))
+        };
+        let topic = c["topic"].as_str().unwrap();
+        assert_eq!(
+            rule.allows(cx.as_ref(), topic),
+            c["allowed"].as_bool().unwrap(),
+            "rules[{i}]: {} for {topic}",
+            c["rule"]
         );
     }
 }

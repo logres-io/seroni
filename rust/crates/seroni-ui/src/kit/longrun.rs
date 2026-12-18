@@ -8,6 +8,7 @@ use seroni_i18n::args;
 use crate::html::{Attrs, Html, HtmlBuf, RenderCtx, cx, validate_id, validate_path};
 use crate::kit::button::{ButtonProps, button};
 use crate::kit::display::{AlertProps, ProgressProps, TagProps, alert, progress, tag};
+use crate::kit::push::{gateway_listener, push_listener};
 
 /// A run's states as its view names them, with the tag severity and the catalog key of each
 /// (`long-run.md`; long-running-operations contract section 3.2).
@@ -57,9 +58,27 @@ pub struct LongRunProps {
     /// The path the cancel button posts to; empty when the viewer may not cancel.
     #[serde(default)]
     pub cancel_action: String,
-    /// The path of the stream that patches the component while the run is active.
+    /// Stream mode: the path of the stream that patches the component while the run is active.
+    /// Not given together with the four gateway-mode props.
     #[serde(default)]
     pub live: String,
+    /// Gateway mode: the push gateway's base URL (`push-listener.md`, Checks).
+    #[serde(default)]
+    pub gateway: String,
+    /// Gateway mode: the run's push topic, the view's `topic`.
+    #[serde(default)]
+    pub topic: String,
+    /// Gateway mode: the local path of the service's ticket route.
+    #[serde(default)]
+    pub ticket_url: String,
+    /// Gateway mode: the local path that answers one render of the component.
+    #[serde(default)]
+    pub refresh: String,
+    /// Gateway mode: the push listener's `allow_loopback` (`push-listener.md`, Checks): `gateway`
+    /// may be plain `http` on `localhost` or `127.0.0.1`. Set by the application's wiring in local
+    /// and test only; read only in gateway mode.
+    #[serde(default)]
+    pub allow_loopback: bool,
     /// Extra classes.
     #[serde(default)]
     pub class: String,
@@ -87,7 +106,8 @@ fn checked_state(p: &LongRunProps) -> (&'static str, &'static str) {
 }
 
 /// Renders the state, progress, failure, result and cancel button of one long-running operation
-/// (`long-run.md`).
+/// (`long-run.md`). While the run is active it is live in one of two ways: its own stream (`live`)
+/// or a push listener (the four gateway props).
 #[must_use]
 pub fn long_run(ctx: &RenderCtx, p: &LongRunProps) -> Html {
     let (severity, state_key) = checked_state(p);
@@ -101,6 +121,17 @@ pub fn long_run(ctx: &RenderCtx, p: &LongRunProps) -> Html {
     } else {
         p.title.clone()
     };
+    // The four gateway-mode props are checked in every state, though the listener is rendered
+    // only while the run is active; a component is live in one way.
+    let listener = gateway_listener(
+        &p.id,
+        &p.live,
+        &p.gateway,
+        &p.topic,
+        &p.ticket_url,
+        &p.refresh,
+        p.allow_loopback,
+    );
     let live = if p.live.is_empty() || !active {
         ""
     } else {
@@ -129,6 +160,10 @@ pub fn long_run(ctx: &RenderCtx, p: &LongRunProps) -> Html {
             .attr("data-init", "@get(el.dataset.liveUrl, {retry: 'always'})");
     }
     b.gt();
+
+    if active && let Some(listener) = &listener {
+        b.push(&push_listener(listener));
+    }
 
     b.open("div").attr("class", "fc-long-run-head").gt();
     b.open("span")
