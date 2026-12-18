@@ -55,44 +55,36 @@ func ExampleNewRule() {
 // default PostgreSQL log is a table partitioned by day), and Authenticate names how a subscribe
 // request signs in. The routes are served beside the application's own.
 func ExampleDeclared_Build() {
-	var (
-		app    *fw.App
-		web    *httpfw.Declared
-		b      *fw.Boot
-		db     *database.DB
-		lk     *locks.Locks
-		parts  *partitions.Partitions
-		module *auth.Module
-	)
-	pd := push.Declare(app)
-	pd.Topic("shipping:shipment:{id}", push.Requires("shipping:shipment:read"))
-	pd.Topic("shipping:driver:{principal}:jobs")
+	setup := func(app *fw.App, web *httpfw.Declared, b *fw.Boot, db *database.DB, lk *locks.Locks, parts *partitions.Partitions, module *auth.Module) {
+		pd := push.Declare(app)
+		pd.Topic("shipping:shipment:{id}", push.Requires("shipping:shipment:read"))
+		pd.Topic("shipping:driver:{principal}:jobs")
 
-	build := func(ctx context.Context) (*httpfw.Server, error) {
-		pushes, err := pd.Build(ctx, b, db, lk,
-			push.LogPartitions(parts), push.Authenticate(push.AuthModule(module)), push.BasePath("/api"))
-		if err != nil {
-			return nil, err
+		build := func(ctx context.Context) (*httpfw.Server, error) {
+			pushes, err := pd.Build(ctx, b, db, lk,
+				push.LogPartitions(parts), push.Authenticate(push.AuthModule(module)), push.BasePath("/api"))
+			if err != nil {
+				return nil, err
+			}
+			return httpfw.NewServer(b, web, []*httpfw.Routes{module.Routes(), pushes.Routes()},
+				httpfw.WithResolver(module.Resolver()))
 		}
-		return httpfw.NewServer(b, web, []*httpfw.Routes{module.Routes(), pushes.Routes()},
-			httpfw.WithResolver(module.Resolver()))
+		_ = build
 	}
-	_ = build
+	_ = setup
 }
 
 // Publish writes the push in the transaction of the change it announces, so it is sent only if
 // that transaction commits; PublishAlone is for a push with no change of its own.
 func ExamplePushes_PublishAlone() {
-	var (
-		pushes *push.Pushes
-		ctx    context.Context
-		cx     fw.Context // the client the push is for
-	)
-	p, err := push.New("shipping:shipment:s-1", "shipment.dispatched", map[string]any{"status": "DISPATCHED"})
-	if err != nil {
-		return
+	announce := func(ctx context.Context, pushes *push.Pushes, cx fw.Context) { // cx is the client the push is for
+		p, err := push.New("shipping:shipment:s-1", "shipment.dispatched", map[string]any{"status": "DISPATCHED"})
+		if err != nil {
+			return
+		}
+		_ = pushes.PublishAlone(ctx, cx, p)
 	}
-	_ = pushes.PublishAlone(ctx, cx, p)
+	_ = announce
 }
 
 // Ticket gives a browser a short-lived token for the topics it may follow, to open the event
@@ -113,14 +105,12 @@ func ExamplePushes_Ticket() {
 // Watch follows topics in-process, with the same client isolation and limits as a stream: a
 // server-side consumer, such as a page that keeps itself current, rather than a browser.
 func ExamplePushes_Watch() {
-	var (
-		pushes *push.Pushes
-		ctx    context.Context
-		cx     fw.Context
-	)
-	err := pushes.Watch(ctx, cx, []string{"shipping:shipment:s-1"}, func(e push.Entry) error {
-		fmt.Println(e.Type, e.Data)
-		return nil
-	}, push.OnOpen(func() { fmt.Println("watching") }))
-	_ = err
+	follow := func(ctx context.Context, pushes *push.Pushes, cx fw.Context) {
+		err := pushes.Watch(ctx, cx, []string{"shipping:shipment:s-1"}, func(e push.Entry) error {
+			fmt.Println(e.Type, e.Data)
+			return nil
+		}, push.OnOpen(func() { fmt.Println("watching") }))
+		_ = err
+	}
+	_ = follow
 }

@@ -46,16 +46,18 @@ func ExampleNew() {
 
 // The stand-in changes what the platform says about a client, and can lose messages or go away.
 func ExamplePlatform_Suspend() {
-	var p *clientlifecycletest.Platform
-	acme := fw.MustClientID("acme")
-	p.Suspend(acme)
-	p.Deactivate(acme)
-	p.Disable(acme)
-	p.DropAnnouncements() // the module learns of the change from its reconcile
-	p.Unreachable(true)   // every call to the platform fails with ErrUnreachable
-	p.Unreachable(false)
-	_, _ = p.Announce(context.Background())
-	p.CancelOffboarding(acme)
-	p.Delete(acme)
-	_ = clientlifecycletest.Target("orders")
+	change := func(ctx context.Context, p *clientlifecycletest.Platform) {
+		acme := fw.MustClientID("acme")
+		p.Suspend(acme)
+		p.Deactivate(acme)
+		p.Disable(acme)
+		p.DropAnnouncements() // the module learns of the change from its reconcile
+		p.Unreachable(true)   // every call to the platform fails with ErrUnreachable
+		p.Unreachable(false)
+		_, _ = p.Announce(ctx)
+		p.CancelOffboarding(acme)
+		p.Delete(acme)
+		_ = clientlifecycletest.Target("orders")
+	}
+	_ = change
 }

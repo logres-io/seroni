@@ -50,17 +50,19 @@ func ExampleBuild() {
 
 // The default instance and the named ones come from the Locks that Build returned.
 func ExampleLocks() {
-	var all *locks.Locks // from Build
-	lock, _ := all.Default()
-	shared, err := all.Get("shared")
-	if err != nil {
-		fmt.Println(err)
-		return
+	lookup := func(all *locks.Locks) { // from Build
+		lock, _ := all.Default()
+		shared, err := all.Get("shared")
+		if err != nil {
+			fmt.Println(err)
+			return
+		}
+		fmt.Println(all.Names(), lock != nil, shared != nil)
+		if _, err := all.RequireDefault(); err != nil {
+			fmt.Println(err)
+		}
 	}
-	fmt.Println(all.Names(), lock != nil, shared != nil)
-	if _, err := all.RequireDefault(); err != nil {
-		fmt.Println(err)
-	}
+	_ = lookup
 }
 
 // A service key names work that only one replica should do at a time.
@@ -254,28 +256,26 @@ func ExampleErrStoreUnavailable() {
 // NewGate admits a background loop's runs only to the lock holder, so one replica in the
 // fleet runs the sweep; ServiceGate does the same with a service key on the default instance.
 func ExampleNewGate() {
-	var (
-		b    *fw.Boot
-		lock *locks.Lock
-	)
-	gate, err := locks.NewGate(lock, locks.MustServiceKey("expiry-sweeper"), 30*time.Second)
-	if err != nil {
-		return
+	start := func(b *fw.Boot, lock *locks.Lock) {
+		gate, err := locks.NewGate(lock, locks.MustServiceKey("expiry-sweeper"), 30*time.Second)
+		if err != nil {
+			return
+		}
+		b.Loop("expiry-sweeper", background.Options{Interval: time.Minute, Gate: gate},
+			func(ctx context.Context, tick background.Tick) error { return nil })
 	}
-	b.Loop("expiry-sweeper", background.Options{Interval: time.Minute, Gate: gate},
-		func(ctx context.Context, tick background.Tick) error { return nil })
+	_ = start
 }
 
 // ServiceGate takes the lock named for the service from the default instance.
 func ExampleServiceGate() {
-	var (
-		b   *fw.Boot
-		all *locks.Locks
-	)
-	gate, err := locks.ServiceGate(all, "expiry-sweeper", 30*time.Second)
-	if err != nil {
-		return
+	start := func(b *fw.Boot, all *locks.Locks) {
+		gate, err := locks.ServiceGate(all, "expiry-sweeper", 30*time.Second)
+		if err != nil {
+			return
+		}
+		b.Loop("expiry-sweeper", background.Options{Interval: time.Minute, Gate: gate},
+			func(ctx context.Context, tick background.Tick) error { return nil })
 	}
-	b.Loop("expiry-sweeper", background.Options{Interval: time.Minute, Gate: gate},
-		func(ctx context.Context, tick background.Tick) error { return nil })
+	_ = start
 }

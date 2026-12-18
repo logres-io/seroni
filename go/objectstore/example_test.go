@@ -34,6 +34,9 @@ func memoryStore(opts ...objectstore.Option) (objectstore.Store, func()) {
 	if err != nil {
 		panic(err)
 	}
+	if store == nil {
+		panic("objectstore: the application did not build a Store")
+	}
 	return store, func() { _ = run.Shutdown(); _ = os.RemoveAll(dir) }
 }
 
@@ -58,13 +61,15 @@ func ExampleBuild() {
 
 // Stores are looked up by name, or the default is used.
 func ExampleStores() {
-	var all *objectstore.Stores // from Build
-	archive, ok := all.Default()
-	scratch, err := all.Get("scratch")
-	fmt.Println(all.Names(), archive != nil, ok, scratch != nil, err)
-	_, err = all.RequireDefault()
-	_ = err
-	_ = all.Close() // Build registers this to run at shutdown
+	lookup := func(all *objectstore.Stores) { // from Build
+		archive, ok := all.Default()
+		scratch, err := all.Get("scratch")
+		fmt.Println(all.Names(), archive != nil, ok, scratch != nil, err)
+		_, err = all.RequireDefault()
+		_ = err
+		_ = all.Close() // Build registers this to run at shutdown
+	}
+	_ = lookup
 }
 
 // Put, Get and Delete keep whole values by key; Get reports false when there is none.

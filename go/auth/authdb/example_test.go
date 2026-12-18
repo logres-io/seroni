@@ -11,12 +11,11 @@ import (
 // Declare adds the migration at declaration time; Factory names the store at Build and starts the
 // loop that purges expired sessions.
 func ExampleFactory() {
-	var (
-		app *fw.App
-		dbs *database.Databases
-	)
-	authdb.Declare(app)
-	_ = auth.SessionStore(authdb.Factory(dbs))
+	setup := func(app *fw.App, dbs *database.Databases) {
+		authdb.Declare(app)
+		_ = auth.SessionStore(authdb.Factory(dbs))
+	}
+	_ = setup
 }
 
 // NewStore is the store itself, for a test of code that takes an auth.Store.

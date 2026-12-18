@@ -65,7 +65,10 @@ func ExampleMiddleware() {
 		httpfw.NoContent(w)
 		return nil
 	}, httpfw.With(limit))
-	d, _ := httpfw.Compile([]*httpfw.Routes{rt})
+	d, err := httpfw.Compile([]*httpfw.Routes{rt})
+	if err != nil {
+		panic(err)
+	}
 	for range 2 {
 		w := httptest.NewRecorder()
 		d.ServeHTTP(w, httptest.NewRequest("POST", "/login", nil))

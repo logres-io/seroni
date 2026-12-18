@@ -167,13 +167,17 @@ func ExampleBoot_Command() {
 // Health adds a check. A Critical check decides readiness; an Informational one is reported only.
 func ExampleBoot_Health() {
 	app := testApp()
-	run, _ := app.Start(context.Background(), func(_ context.Context, b *fw.Boot) (fw.Serve, error) {
+	run, err := app.Start(context.Background(), func(_ context.Context, b *fw.Boot) (fw.Serve, error) {
 		b.Health("ledger", fw.Critical, func(context.Context) error { return nil })
 		b.Health("mail-relay", fw.Informational, func(context.Context) error {
 			return errors.New("connection refused")
 		})
 		return nil, nil
 	})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
 	defer func() { _ = run.Shutdown() }()
 
 	report := run.Health(context.Background())
@@ -194,12 +198,16 @@ func ExampleBoot_Health() {
 // shutdown in reverse registration order. Register the close right after the open.
 func ExampleBoot_OnShutdown() {
 	app := testApp()
-	run, _ := app.Start(context.Background(), func(_ context.Context, b *fw.Boot) (fw.Serve, error) {
+	run, err := app.Start(context.Background(), func(_ context.Context, b *fw.Boot) (fw.Serve, error) {
 		b.OnStarted("warm-cache", func(context.Context) error { fmt.Println("cache warm"); return nil })
 		b.OnShutdown("close-db", func(context.Context) error { fmt.Println("db closed"); return nil })
 		b.OnShutdown("close-cache", func(context.Context) error { fmt.Println("cache closed"); return nil })
 		return nil, nil
 	})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
 	_ = run.Shutdown()
 	// Output:
 	// cache warm
@@ -225,12 +233,16 @@ func ExampleBoot_Loop() {
 // environment lookups.
 func ExampleBoot_Clock() {
 	app := testApp(fw.WithClock(fixedClock{time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC)}))
-	run, _ := app.Start(context.Background(), func(_ context.Context, b *fw.Boot) (fw.Serve, error) {
+	run, err := app.Start(context.Background(), func(_ context.Context, b *fw.Boot) (fw.Serve, error) {
 		fmt.Println(b.AppName(), b.Environment(), b.Clock().Now().Format(time.DateOnly))
 		v, ok := b.LookupEnv("APP_ENV")
 		fmt.Println(v, ok, b.ShutdownDrain())
 		return nil, nil
 	})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
 	_ = run.Shutdown()
 	// Output:
 	// orders test 2026-12-17
@@ -394,13 +406,17 @@ func ExampleWithLogContext() {
 // keeping every trace of a client an operator is looking at.
 func ExampleBoot_PlaceContext() {
 	app := testApp()
-	run, _ := app.Start(context.Background(), func(ctx context.Context, b *fw.Boot) (fw.Serve, error) {
+	run, err := app.Start(context.Background(), func(ctx context.Context, b *fw.Boot) (fw.Serve, error) {
 		b.CaptureWhen(func(cx fw.Context) bool { return cx.Client().String() == "acme" })
 		cx := fw.ContextFor(fw.MustClientID("acme"))
 		ctx = b.PlaceContext(ctx, cx)
 		b.Logger("orders").InfoContext(ctx, "placed")
 		return nil, nil
 	})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
 	_ = run.Shutdown()
 }
 
@@ -489,10 +505,14 @@ func ExampleWithLogger() {
 		},
 	}))
 	app := testApp(fw.WithLogger(base))
-	run, _ := app.Start(context.Background(), func(ctx context.Context, b *fw.Boot) (fw.Serve, error) {
+	run, err := app.Start(context.Background(), func(ctx context.Context, b *fw.Boot) (fw.Serve, error) {
 		b.Logger("invoicing").InfoContext(ctx, "module ready")
 		return nil, nil
 	})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
 	_ = run.Shutdown()
 	// Output: level=INFO msg="module ready" module=invoicing
 }

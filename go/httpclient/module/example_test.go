@@ -17,11 +17,10 @@ import (
 // the base URL comes from the application's own declared settings.
 func ExampleBuild() {
 	var (
-		app        *fw.App
 		b          *fw.Boot
 		carrierURL *url.URL // read from the application's own setting
 	)
-	d := module.Declare(app)
+	d := module.Declare(fw.New("orders"))
 	build := func(ctx context.Context) error {
 		clients, err := module.Build(ctx, b, d)
 		if err != nil {
@@ -39,12 +38,35 @@ func ExampleBuild() {
 // a named client, Get returns it and Unregister removes it.
 func ExampleCreate() {
 	fake := httpclienttest.New().OnStatus("GET", "*/ping", 200)
-	engine, _ := httpclient.NewEngine(httpclient.WithTransport(fake))
-	clients, _ := module.Create(engine, nil)
-	base, _ := url.Parse("https://carrier.acme.example")
-	_, _ = clients.Register("carrier", base)
-	carrier, _ := clients.Get("carrier")
-	resp, _ := carrier.Get("/ping").Send(context.Background())
+	engine, err := httpclient.NewEngine(httpclient.WithTransport(fake))
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	clients, err := module.Create(engine, nil)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	base, err := url.Parse("https://carrier.acme.example")
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	if _, err := clients.Register("carrier", base); err != nil {
+		fmt.Println(err)
+		return
+	}
+	carrier, err := clients.Get("carrier")
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	resp, err := carrier.Get("/ping").Send(context.Background())
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
 	_, missing := clients.Get("billing")
 	fmt.Println(clients.Names(), resp.Status(), missing != nil, clients.Unregister("carrier"))
 	// Output: [carrier] 200 true true
@@ -54,13 +76,13 @@ func ExampleCreate() {
 // call to another service stays on the same trail. Replace swaps a client whose endpoint or
 // credentials changed.
 func ExampleClients_For() {
-	var (
-		clients *module.Clients
-		cx      fw.Context // the request's context, given to the handler
-	)
-	carrier, err := clients.For("carrier", cx)
-	if err != nil {
-		return
+	call := func(ctx context.Context, clients *module.Clients, cx fw.Context) error {
+		carrier, err := clients.For("carrier", cx) // cx is the request's context, given to the handler
+		if err != nil {
+			return err
+		}
+		_, err = carrier.Get("/shipments/{id}").PathParam("id", "s-1").Send(ctx)
+		return err
 	}
-	_, _ = carrier.Get("/shipments/{id}").PathParam("id", "s-1").Send(context.Background())
+	_ = call
 }

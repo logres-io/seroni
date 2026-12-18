@@ -170,7 +170,10 @@ func Example_planWithoutDatabase() {
 		{"no permission", fw.ContextFor(fw.MustClientID("acme")), BuildPallet{Depot: "RTM"}},
 	} {
 		_, err := usecase.PlanAuthorizedOf(ctx, tc.cx, nil, BuildPalletUseCase{Pallets: pallets}, tc.cmd)
-		e, _ := usecase.AsError(err)
+		e, ok := usecase.AsError(err)
+		if !ok {
+			return
+		}
 		fmt.Println(tc.name+":", e.Kind(), e.Code())
 	}
 
@@ -183,7 +186,10 @@ func Example_planWithoutDatabase() {
 	fmt.Println("again:", plan3.IsNoChange())
 
 	_, err = usecase.PlanLoadedAuthorizedOf(ctx, acme, nil, seal, SealPallet{PalletID: "plt_9"})
-	e, _ := usecase.AsError(err)
+	e, ok := usecase.AsError(err)
+	if !ok {
+		return
+	}
 	fmt.Println("missing:", e.Kind(), e.Code())
 	// Output:
 	// built: plt_1 acme:depot:pallet:built <nil>

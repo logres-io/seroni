@@ -82,6 +82,10 @@ func ExampleClient_Post() {
 	fmt.Println(res.Status(), res.Text())
 
 	ck, ok := api.Cookie("last-order")
+	if ck == nil {
+		fmt.Println("no cookie")
+		return
+	}
 	fmt.Println(ck.Value, ok, len(api.Cookies()))
 	api.ClearCookies()
 	fmt.Println(len(api.Cookies()))
@@ -114,10 +118,11 @@ func ExampleResponse_Decode() {
 // AssertValidationError checks a 400 VALIDATION envelope and the fields it names; AssertNoContent
 // checks a 204. A handler that answers neither fails the test.
 func ExampleResponse_AssertValidationError() {
-	var api *fwtest.Client // from fwtest.NewClient(t, handler)
-
-	api.Post("/orders", map[string]any{"qty": -1}).AssertValidationError("sku", "qty")
-	api.Delete("/orders/ord_7").AssertNoContent()
+	check := func(api *fwtest.Client) { // api is from fwtest.NewClient(t, handler)
+		api.Post("/orders", map[string]any{"qty": -1}).AssertValidationError("sku", "qty")
+		api.Delete("/orders/ord_7").AssertNoContent()
+	}
+	_ = check
 }
 
 // Clock is a fake fw.Clock that a test sets and moves; give it to the application with
@@ -153,17 +158,21 @@ func ExampleMain() {
 // NewDatabase returns a fresh database cloned from the template and drops it when the test
 // ends, so tests may run in parallel. It needs Main in the package's TestMain.
 func ExampleNewDatabase() {
-	var t testing.TB // the test's t
-	db := fwtest.NewDatabase(t)
-	fmt.Println(db.Name, db.URL)
+	use := func(t testing.TB) { // the test's t
+		db := fwtest.NewDatabase(t)
+		fmt.Println(db.Name, db.URL)
+	}
+	_ = use
 }
 
 // NewRedis returns the test binary's Redis and a key prefix of this test's own; keys under the
 // prefix belong to the test.
 func ExampleNewRedis() {
-	var t testing.TB // the test's t
-	rds := fwtest.NewRedis(t)
-	fmt.Println(rds.URL, rds.Prefix+"orders:ord_7")
+	use := func(t testing.TB) { // the test's t
+		rds := fwtest.NewRedis(t)
+		fmt.Println(rds.URL, rds.Prefix+"orders:ord_7")
+	}
+	_ = use
 }
 
 // FreePort returns a free TCP port on 127.0.0.1, never 15432 or 8080.
@@ -176,10 +185,12 @@ func ExampleFreePort() {
 // OpenAPI builds the application's OpenAPI document as the openapi command does and fails the
 // test on any problem, listing them all.
 func ExampleOpenAPI() {
-	var t testing.TB // the test's t
-	app := fw.New("orders")
-	web := httpfw.Declare(app)
-	web.Info("orders", "1")
-	doc := fwtest.OpenAPI(t, web)
-	fmt.Println(len(doc) > 0)
+	check := func(t testing.TB) { // the test's t
+		app := fw.New("orders")
+		web := httpfw.Declare(app)
+		web.Info("orders", "1")
+		doc := fwtest.OpenAPI(t, web)
+		fmt.Println(len(doc) > 0)
+	}
+	_ = check
 }

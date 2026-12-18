@@ -15,18 +15,16 @@ import (
 // repeat of the same key instead of doing the work twice. Put Option on the unsafe routes that
 // need it, such as placing an order.
 func ExampleNew() {
-	var (
-		app *fw.App
-		b   *fw.Boot
-		db  *database.DB
-	)
-	declared := idempotency.Declare(app)
-	keys := idempotency.New(b, declared, db,
-		idempotency.Retention(48*time.Hour), idempotency.Wait(5*time.Second), idempotency.InFlightTimeout(time.Minute))
+	setup := func(app *fw.App, b *fw.Boot, db *database.DB) {
+		declared := idempotency.Declare(app)
+		keys := idempotency.New(b, declared, db,
+			idempotency.Retention(48*time.Hour), idempotency.Wait(5*time.Second), idempotency.InFlightTimeout(time.Minute))
 
-	rt := httpfw.NewRoutes("orders")
-	rt.Handle("POST /orders", func(w http.ResponseWriter, _ *http.Request) error {
-		httpfw.NoContent(w)
-		return nil
-	}, keys.Option())
+		rt := httpfw.NewRoutes("orders")
+		rt.Handle("POST /orders", func(w http.ResponseWriter, _ *http.Request) error {
+			httpfw.NoContent(w)
+			return nil
+		}, keys.Option())
+	}
+	_ = setup
 }

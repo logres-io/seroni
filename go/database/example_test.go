@@ -47,38 +47,39 @@ func ExampleConnect() {
 // Databases are the configured instances: Default and RequireDefault return the default one, Get
 // a named one (an error names the known instances), Names lists them in configuration order.
 func ExampleDatabases_Get() {
-	var dbs *database.Databases // from database.Connect
-
-	reporting, err := dbs.Get("reporting")
-	if err != nil {
-		fmt.Println(err) // no Database instance named 'reporting'; known instances: main
-		return
+	report := func(dbs *database.Databases) { // dbs is from database.Connect
+		reporting, err := dbs.Get("reporting")
+		if err != nil {
+			fmt.Println(err) // no Database instance named 'reporting'; known instances: main
+			return
+		}
+		fmt.Println(dbs.Names(), reporting.Name())
 	}
-	fmt.Println(dbs.Names(), reporting.Name())
+	_ = report
 }
 
 // A DB gives the pool for reads and for sqlc's generated code (dbq.New(db.Pool())). Writes go
 // through a use case's transaction, never a pool you begin yourself.
 func ExampleDB_Pool() {
-	var db *database.DB // from Databases.RequireDefault
-	ctx := context.Background()
-
-	var customer string
-	err := db.Pool().QueryRow(ctx, "SELECT customer FROM orders WHERE id = $1", "ord_1").Scan(&customer)
-	fmt.Println(customer, err)
+	customerOf := func(ctx context.Context, db *database.DB) { // db is from Databases.RequireDefault
+		var customer string
+		err := db.Pool().QueryRow(ctx, "SELECT customer FROM orders WHERE id = $1", "ord_1").Scan(&customer)
+		fmt.Println(customer, err)
+	}
+	_ = customerOf
 }
 
 // RequireTable fails start-up with a helpful message when a table a capability needs is missing
 // on an instance where migrations do not run; TableExists and Ping are the checks behind it.
 func ExampleDB_RequireTable() {
-	var db *database.DB // a non-default instance
-	ctx := context.Background()
-
-	if err := db.RequireTable(ctx, "public.fw_outbox", "the outbox poller"); err != nil {
-		fmt.Println(err)
+	check := func(ctx context.Context, db *database.DB) { // db is a non-default instance
+		if err := db.RequireTable(ctx, "public.fw_outbox", "the outbox poller"); err != nil {
+			fmt.Println(err)
+		}
+		ok, _ := db.TableExists(ctx, "reporting.daily_totals")
+		fmt.Println(ok, db.Migrates(), db.Ping(ctx))
 	}
-	ok, _ := db.TableExists(ctx, "reporting.daily_totals")
-	fmt.Println(ok, db.Migrates(), db.Ping(ctx))
+	_ = check
 }
 
 // Open opens one instance from a URL outside an application: a tool or a test. Close closes the

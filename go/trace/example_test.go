@@ -106,6 +106,9 @@ func ExampleSpan_SetAttr() {
 	root.Event("cache miss", trace.String("cache", "orders"))
 	root.End()
 
+	if len(kept) == 0 {
+		return
+	}
 	s := kept[0]
 	fmt.Println(s.Name, len(s.Attrs), s.Events[0].Name)
 	for _, a := range s.Attrs {
@@ -202,6 +205,9 @@ func ExampleLinkedTo() {
 	producer, _ := trace.ParseTraceparent("00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-00")
 	_, root := tracer.Root(context.Background(), trace.Consumer, "deliver shipment", trace.LinkedTo(producer, false))
 	root.End()
+	if len(kept) == 0 {
+		return
+	}
 	fmt.Println(root.Context().TraceID == producer.TraceID, len(kept[0].Links))
 	// Output: false 1
 }
@@ -245,6 +251,9 @@ func ExampleLogAttrs() {
 	ctx, root := tracer.Root(context.Background(), trace.Server, "GET /orders")
 	ctx = trace.ContextWithLogAttrs(ctx, slog.String("client", "acme"))
 	attrs := trace.LogAttrs(ctx)
+	if len(attrs) < 3 {
+		return
+	}
 	fmt.Println(len(attrs), attrs[0].Key, attrs[1].Key, attrs[2])
 	root.End()
 	// Output: 3 trace_id span_id client=acme
@@ -291,7 +300,7 @@ func (logExporter) Shutdown(context.Context) error { return nil }
 // Close sends it, refuses what comes later, and shuts the exporter down.
 func ExampleQueue() {
 	clock := fwtest.NewClock(time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC))
-	queue, _ := trace.NewQueue(trace.QueueOptions{
+	queue, err := trace.NewQueue(trace.QueueOptions{
 		Exporter: logExporter{}, Now: clock.Now,
 		Counted: func(result string, n int) {
 			if n > 0 {
@@ -299,6 +308,10 @@ func ExampleQueue() {
 			}
 		},
 	})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
 	tracer, _ := trace.New(trace.Options{Now: clock.Now, Ratio: 1, Sink: queue.Keep})
 
 	_, root := tracer.Root(context.Background(), trace.Server, "GET /orders")

@@ -32,7 +32,10 @@ func ExampleLoadedFrom() {
 func ExampleRequireVersion() {
 	read := int64(2)
 	err := usecase.RequireVersion(&read, true, 3)
-	e, _ := usecase.AsError(err)
+	e, ok := usecase.AsError(err)
+	if !ok {
+		return
+	}
 	fmt.Println(e.Code(), e.Details())
 
 	loaded := usecase.LoadedFrom(fw.MustClientID("acme"), 3, Shipment{ID: "shp_1"})

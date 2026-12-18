@@ -39,6 +39,9 @@ func exampleProtector() (*protect.Protector, func()) {
 	if err != nil {
 		panic(err)
 	}
+	if p == nil {
+		panic("protect: the application did not build a Protector")
+	}
 	return p, func() { _ = run.Shutdown(); _ = os.RemoveAll(dir) }
 }
 
@@ -112,8 +115,16 @@ func ExampleProtector_Index() {
 	ctx := context.Background()
 	cx := fw.ContextFor(fw.MustClientID("acme"))
 
-	stored, _ := p.Index(ctx, cx, customerID, protect.NewValue("7001015800085"))
-	wanted, _ := p.SearchValues(ctx, cx, customerID, protect.NewValue("  7001015800085 "))
+	stored, err := p.Index(ctx, cx, customerID, protect.NewValue("7001015800085"))
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	wanted, err := p.SearchValues(ctx, cx, customerID, protect.NewValue("  7001015800085 "))
+	if err != nil || len(wanted) == 0 {
+		fmt.Println("no search values", err)
+		return
+	}
 	fmt.Println(wanted[0] == stored, len(wanted))
 	// Output: true 1
 }

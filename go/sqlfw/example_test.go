@@ -32,17 +32,17 @@ type orderRow struct {
 // jet builds the SQL, pgx runs it, and jet's own result mapper is never used. Any value with an
 // Sql method is a Statement.
 func ExampleQuery() {
-	var db *database.DB // from Databases.RequireDefault
-	ctx := context.Background()
+	list := func(ctx context.Context, db *database.DB) { // db is from Databases.RequireDefault
+		stmt := postgres.SELECT(ordersID, ordersCustomer, ordersTotal).
+			FROM(orders).
+			WHERE(ordersClientID.EQ(postgres.String("acme")).AND(ordersTotal.GT_EQ(postgres.Int(100)))).
+			ORDER_BY(ordersTotal.DESC()).
+			LIMIT(10)
 
-	stmt := postgres.SELECT(ordersID, ordersCustomer, ordersTotal).
-		FROM(orders).
-		WHERE(ordersClientID.EQ(postgres.String("acme")).AND(ordersTotal.GT_EQ(postgres.Int(100)))).
-		ORDER_BY(ordersTotal.DESC()).
-		LIMIT(10)
-
-	rows, err := sqlfw.Query(ctx, db, stmt, pgx.RowToStructByPos[orderRow])
-	fmt.Println(len(rows), err)
+		rows, err := sqlfw.Query(ctx, db, stmt, pgx.RowToStructByPos[orderRow])
+		fmt.Println(len(rows), err)
+	}
+	_ = list
 }
 
 // A jet statement is a Statement: Sql returns the text with $n placeholders and the arguments to

@@ -17,9 +17,17 @@ import (
 // how long a queued request may wait. Zero values mean the defaults; NoQueue means no queue.
 func ExampleNew() {
 	api, err := concurrency.New("api", concurrency.Policy{MaxConcurrent: 200, MaxQueued: 200, MaxWait: time.Second})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
 	fmt.Println(api.Name(), api.Policy().MaxConcurrent, api.Policy().MaxQueued, api.Policy().MaxWait, err)
 
-	exports, _ := concurrency.New("exports", concurrency.Policy{MaxConcurrent: 4, MaxQueued: concurrency.NoQueue})
+	exports, err := concurrency.New("exports", concurrency.Policy{MaxConcurrent: 4, MaxQueued: concurrency.NoQueue})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
 	fmt.Println(exports.Policy().MaxQueued, exports.Policy().MaxWait)
 
 	_, err = concurrency.New("api", concurrency.Policy{})
@@ -34,10 +42,15 @@ func ExampleNew() {
 // limiter may guard many routes, which then share its permits. Here a limiter with one permit and
 // no queue refuses the second request, made while the first is still running, with 503 OVERLOADED.
 func ExampleMiddleware() {
-	limiter, _ := concurrency.New("reports", concurrency.Policy{MaxConcurrent: 1, MaxQueued: concurrency.NoQueue})
+	limiter, err := concurrency.New("reports", concurrency.Policy{MaxConcurrent: 1, MaxQueued: concurrency.NoQueue})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
 	limit, err := concurrency.Middleware(limiter)
 	if err != nil {
-		panic(err)
+		fmt.Println(err)
+		return
 	}
 
 	inside := make(chan struct{})
@@ -56,8 +69,9 @@ func ExampleMiddleware() {
 
 	// The middleware returns the refusal; the framework's error mapping writes it as the response.
 	err = limit(func(http.ResponseWriter, *http.Request) error { return nil })(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/reports/2", nil))
-	var refused *httpfw.Error
-	fmt.Println(errors.As(err, &refused), refused.Status(), refused.Code())
+	if refused, ok := errors.AsType[*httpfw.Error](err); ok {
+		fmt.Println(true, refused.Status(), refused.Code())
+	}
 	close(release)
 	<-done
 	// Output: true 503 OVERLOADED
@@ -67,8 +81,16 @@ func ExampleMiddleware() {
 // together, so one tenant cannot fill the permits; beyond it the answer is 429
 // CONCURRENCY_LIMITED. WithMetrics, WithLogger and WithClock are the other options.
 func ExampleMiddleware_perKey() {
-	limiter, _ := concurrency.New("api", concurrency.Policy{MaxConcurrent: 100, MaxQueued: 100, MaxWait: 500 * time.Millisecond})
-	reg, _ := metrics.NewRegistry()
+	limiter, err := concurrency.New("api", concurrency.Policy{MaxConcurrent: 100, MaxQueued: 100, MaxWait: 500 * time.Millisecond})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	reg, err := metrics.NewRegistry()
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
 
 	limit, err := concurrency.Middleware(limiter,
 		concurrency.PerKey(ratelimit.Client(), 20), // one client holds at most 20 of the 200

@@ -32,6 +32,9 @@ func resolverWith(env map[string]string, opts ...secrets.BuildOption) (*secrets.
 	if err != nil {
 		panic(err)
 	}
+	if r == nil {
+		panic("secrets: the application did not build a Resolver")
+	}
 	return r, func() { _ = run.Shutdown(); _ = os.RemoveAll(dir) }
 }
 

@@ -2,6 +2,7 @@ package clientlifecycle_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -78,131 +79,135 @@ func ExampleStatic() {
 // until every onboarding hook is done. A step is bounded and safe to repeat; the type parameter
 // is the checkpoint a step hands to the next (struct{} when a hook is a single step).
 func ExampleOnOnboard() {
-	var registry *clientlifecycle.Registry
-	err := clientlifecycle.OnOnboard(registry, "default-depots",
-		func(ctx context.Context, cx fw.Context, s *clientlifecycle.Step[struct{}]) (clientlifecycle.Outcome[struct{}], error) {
-			_, err := s.Tx.Conn().Exec(ctx, `INSERT INTO depots (client, code) VALUES ($1, 'main') ON CONFLICT DO NOTHING`, cx.Client())
-			if err != nil {
-				return clientlifecycle.Outcome[struct{}]{}, err
-			}
-			return s.Done(1), nil
-		})
-	_ = err
+	register := func(registry *clientlifecycle.Registry) error {
+		return clientlifecycle.OnOnboard(registry, "default-depots",
+			func(ctx context.Context, cx fw.Context, s *clientlifecycle.Step[struct{}]) (clientlifecycle.Outcome[struct{}], error) {
+				_, err := s.Tx.Conn().Exec(ctx, `INSERT INTO depots (client, code) VALUES ($1, 'main') ON CONFLICT DO NOTHING`, cx.Client())
+				if err != nil {
+					return clientlifecycle.Outcome[struct{}]{}, err
+				}
+				return s.Done(1), nil
+			})
+	}
+	_ = register
 }
 
 // OnSuspend and OnResume run after the client's state changed; the gate does not wait for them.
 func ExampleOnSuspend() {
-	var registry *clientlifecycle.Registry
 	pause := func(ctx context.Context, cx fw.Context, s *clientlifecycle.Step[struct{}]) (clientlifecycle.Outcome[struct{}], error) {
 		return s.Done(0), nil // e.g. stop the client's scheduled jobs
 	}
-	_ = clientlifecycle.OnSuspend(registry, "pause-schedules", pause)
-	_ = clientlifecycle.OnResume(registry, "resume-schedules", pause)
+	register := func(registry *clientlifecycle.Registry) error {
+		return errors.Join(
+			clientlifecycle.OnSuspend(registry, "pause-schedules", pause),
+			clientlifecycle.OnResume(registry, "resume-schedules", pause))
+	}
+	_ = register
 }
 
 // OnPurge deletes the client's rows in bounded batches: Continue with a checkpoint until the batch
 // is empty, then Done with the count; Kept records rows the law says to keep. Purge hooks run in
 // reverse registration order, so tables that point at others are cleared first.
 func ExampleOnPurge() {
-	var registry *clientlifecycle.Registry
-	err := clientlifecycle.OnPurge(registry, "shipments",
-		func(ctx context.Context, cx fw.Context, s *clientlifecycle.Step[int64]) (clientlifecycle.Outcome[int64], error) {
-			tag, err := s.Tx.Conn().Exec(ctx, `DELETE FROM shipments WHERE client = $1 AND id IN
+	register := func(registry *clientlifecycle.Registry) error {
+		return clientlifecycle.OnPurge(registry, "shipments",
+			func(ctx context.Context, cx fw.Context, s *clientlifecycle.Step[int64]) (clientlifecycle.Outcome[int64], error) {
+				tag, err := s.Tx.Conn().Exec(ctx, `DELETE FROM shipments WHERE client = $1 AND id IN
 				(SELECT id FROM shipments WHERE client = $1 LIMIT 500)`, cx.Client())
-			if err != nil {
-				return clientlifecycle.Outcome[int64]{}, err
-			}
-			n := tag.RowsAffected()
-			if n == 500 {
-				return s.Continue(s.Checkpoint + n), nil
-			}
-			return s.Done(s.Checkpoint+n).Kept(12, "invoices-7y", time.Date(2033, 1, 1, 0, 0, 0, 0, time.UTC)).Remaining(12), nil
-		})
-	_ = err
+				if err != nil {
+					return clientlifecycle.Outcome[int64]{}, err
+				}
+				n := tag.RowsAffected()
+				if n == 500 {
+					return s.Continue(s.Checkpoint + n), nil
+				}
+				return s.Done(s.Checkpoint+n).Kept(12, "invoices-7y", time.Date(2033, 1, 1, 0, 0, 0, 0, time.UTC)).Remaining(12), nil
+			})
+	}
+	_ = register
 }
 
 // BeforeErase runs at the start of the purge, while the client's key still opens its data.
 func ExampleBeforeErase() {
-	var registry *clientlifecycle.Registry
-	_ = clientlifecycle.BeforeErase(registry, "tell-carrier",
-		func(ctx context.Context, cx fw.Context, s *clientlifecycle.Step[struct{}]) (clientlifecycle.Outcome[struct{}], error) {
-			if s.First {
-				// call the carrier's API, keyed by s.Run and s.Number so a repeat is harmless
-			}
-			return s.Fail(usecase.MustErrorCode("CARRIER_REFUSED"), "carrier did not confirm"), nil
-		})
+	register := func(registry *clientlifecycle.Registry) error {
+		return clientlifecycle.BeforeErase(registry, "tell-carrier",
+			func(ctx context.Context, cx fw.Context, s *clientlifecycle.Step[struct{}]) (clientlifecycle.Outcome[struct{}], error) {
+				if s.First {
+					// call the carrier's API, keyed by s.Run and s.Number so a repeat is harmless
+				}
+				return s.Fail(usecase.MustErrorCode("CARRIER_REFUSED"), "carrier did not confirm"), nil
+			})
+	}
+	_ = register
 }
 
 // OnExport registers a hook of the client's data export; each step writes files that the module
 // lists in a manifest.
 func ExampleOnExport() {
-	var registry *clientlifecycle.Registry
-	_ = clientlifecycle.OnExport(registry, "shipments",
-		func(ctx context.Context, cx fw.Context, s *clientlifecycle.ExportStep[struct{}]) (clientlifecycle.Outcome[struct{}], error) {
-			err := s.Write(ctx, "shipments.csv", "text/csv", strings.NewReader("id,status\n1001,delivered\n"))
-			if err != nil {
-				return clientlifecycle.Outcome[struct{}]{}, err
-			}
-			return s.Done(1), nil
-		})
+	register := func(registry *clientlifecycle.Registry) error {
+		return clientlifecycle.OnExport(registry, "shipments",
+			func(ctx context.Context, cx fw.Context, s *clientlifecycle.ExportStep[struct{}]) (clientlifecycle.Outcome[struct{}], error) {
+				err := s.Write(ctx, "shipments.csv", "text/csv", strings.NewReader("id,status\n1001,delivered\n"))
+				if err != nil {
+					return clientlifecycle.Outcome[struct{}]{}, err
+				}
+				return s.Done(1), nil
+			})
+	}
+	_ = register
 }
 
 // Each runs a task for every ACTIVE client, for a loop or a scheduled job that must leave out
 // clients that are held or being erased.
 func ExampleEach() {
-	var (
-		registry *clientlifecycle.Registry
-		log      *slog.Logger
-		base     fw.Context
-	)
-	results, err := clientlifecycle.Each(context.Background(), registry, log, base,
-		func(ctx context.Context, cx fw.Context) (int, error) {
-			return 0, nil // e.g. count the client's overdue shipments
-		})
-	_, _ = results, err
+	each := func(ctx context.Context, registry *clientlifecycle.Registry, log *slog.Logger, base fw.Context) error {
+		_, err := clientlifecycle.Each(ctx, registry, log, base,
+			func(ctx context.Context, cx fw.Context) (int, error) {
+				return 0, nil // e.g. count the client's overdue shipments
+			})
+		return err
+	}
+	_ = each
 }
 
 // The registry answers about clients and gates requests. Check goes in the auth module's
 // GateClients; Active and OnlyActive narrow lists of clients; State reads one row.
 func ExampleRegistry_Check() {
-	var registry *clientlifecycle.Registry
-	ctx := context.Background()
-	gate := registry.Check // authModule.GateClients(registry.Check)
-	_ = gate
+	check := func(ctx context.Context, registry *clientlifecycle.Registry) {
+		gate := registry.Check // authModule.GateClients(registry.Check)
+		_ = gate
 
-	active, _ := registry.Active(ctx)
-	overdue, _ := registry.OnlyActive(ctx, []fw.ClientID{fw.MustClientID("acme")})
-	row, found, _ := registry.State(ctx, fw.MustClientID("acme"))
-	fmt.Println(active, overdue, row.State == clientlifecycle.Active, found, registry.Static())
+		active, _ := registry.Active(ctx)
+		overdue, _ := registry.OnlyActive(ctx, []fw.ClientID{fw.MustClientID("acme")})
+		row, found, _ := registry.State(ctx, fw.MustClientID("acme"))
+		fmt.Println(active, overdue, row.State == clientlifecycle.Active, found, registry.Static())
+	}
+	_ = check
 }
 
 // An operator's acts on a client from code: retry a failed transition, confirm a purge date that
 // is nearer than the minimum notice, purge without an export, or run the reconcile now.
 func ExampleRegistry_RetryTransition() {
-	var (
-		registry *clientlifecycle.Registry
-		operator fw.Context
-	)
-	ctx := context.Background()
-	acme := fw.MustClientID("acme")
-	_ = registry.RetryTransition(ctx, operator, acme)
-	_ = registry.ConfirmPurgeDate(ctx, operator, acme)
-	_ = registry.PurgeWithoutExport(ctx, operator, acme)
-	_, _ = registry.Reconcile(ctx)
+	act := func(ctx context.Context, registry *clientlifecycle.Registry, operator fw.Context) {
+		acme := fw.MustClientID("acme")
+		_ = registry.RetryTransition(ctx, operator, acme)
+		_ = registry.ConfirmPurgeDate(ctx, operator, acme)
+		_ = registry.PurgeWithoutExport(ctx, operator, acme)
+		_, _ = registry.Reconcile(ctx)
+	}
+	_ = act
 }
 
 // An export is started by a holder of the export permission; LatestExport reads it and Proofs
 // lists the proofs of earlier purges.
 func ExampleRegistry_StartExport() {
-	var (
-		registry *clientlifecycle.Registry
-		cx       fw.Context
-	)
-	ctx := context.Background()
-	run, err := registry.StartExport(ctx, cx)
-	latest, found, _ := registry.LatestExport(ctx, cx)
-	proofs, _ := registry.Proofs(ctx, cx.Client())
-	fmt.Println(run, err, found, len(latest.Files), len(proofs))
+	export := func(ctx context.Context, registry *clientlifecycle.Registry, cx fw.Context) {
+		run, err := registry.StartExport(ctx, cx)
+		latest, found, _ := registry.LatestExport(ctx, cx)
+		proofs, _ := registry.Proofs(ctx, cx.Client())
+		fmt.Println(run, err, found, len(latest.Files), len(proofs))
+	}
+	_ = export
 }
 
 // The receiver of platform deliveries gates each one with Admit: run it, hold it for later,
@@ -231,14 +236,11 @@ func ExampleRegistry_Admit() {
 
 // The module's routes (the export routes and the admin section) are mounted with the HTTP module.
 func ExampleRegistry_Routes() {
-	var (
-		registry *clientlifecycle.Registry
-		web      *httpfw.Declared
-		api      *httpfw.Routes
-		b        *fw.Boot
-	)
-	srv, err := httpfw.NewServer(b, web, []*httpfw.Routes{api, registry.Routes()})
-	_, _ = srv, err
+	mount := func(b *fw.Boot, web *httpfw.Declared, api *httpfw.Routes, registry *clientlifecycle.Registry) error {
+		_, err := httpfw.NewServer(b, web, []*httpfw.Routes{api, registry.Routes()})
+		return err
+	}
+	_ = mount
 }
 
 // The permissions and names of the module are computed from the application's code.
@@ -279,12 +281,11 @@ func ExampleViewOf() {
 // Registry.Announced and Deliver are called by the FlowCatalyst module's receiver; Migrations is
 // the file set of fw_clients and fw_client_purges.
 func ExampleRegistry_Announced() {
-	var (
-		registry *clientlifecycle.Registry
-		cx       fw.Context
-	)
-	d, err := registry.Announced(context.Background(), cx, "clt_0ABC")
-	_, _ = d.RetryIn, err
+	announced := func(ctx context.Context, registry *clientlifecycle.Registry, cx fw.Context) {
+		d, err := registry.Announced(ctx, cx, "clt_0ABC")
+		_, _ = d.RetryIn, err
+	}
+	_ = announced
 	_ = clientlifecycle.Migrations()
 	_ = io.Discard
 }

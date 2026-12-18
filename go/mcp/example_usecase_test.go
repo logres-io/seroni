@@ -93,31 +93,27 @@ var (
 // same way it does for a browser, and a use case failure comes back to the agent as the error
 // envelope with its code. The tool is declared with mcp.ToolFor, the handler with httpfw.Handle.
 func ExampleDeclared_Tools_usecase() {
-	var (
-		app    *fw.App
-		web    *httpfw.Declared
-		r      *usecase.Runner
-		orders usecase.Repository[Order, string]
-		events *event.Factory
-	)
-	web.Operations(CancelOrderOp)
-	agents := mcp.Declare(app, web)
-	agents.Tools(mcp.ToolFor(CancelOrderOp, "cancel_order",
-		"Cancel an order that has not shipped, with a reason. A cancelled order cannot be reopened.").Destructive())
+	setup := func(app *fw.App, web *httpfw.Declared, r *usecase.Runner, orders usecase.Repository[Order, string], events *event.Factory) {
+		web.Operations(CancelOrderOp)
+		agents := mcp.Declare(app, web)
+		agents.Tools(mcp.ToolFor(CancelOrderOp, "cancel_order",
+			"Cancel an order that has not shipped, with a reason. A cancelled order cannot be reopened.").Destructive())
 
-	// in the build function: the handler the tool and the HTTP route both run
-	cancelOrder, err := usecase.DefineLoaded(r, usecase.MustName("cancel-order"),
-		CancelOrderUseCase{Orders: orders, Events: events})
-	if err != nil {
-		panic(err)
-	}
-	rt := httpfw.NewRoutes("orders")
-	rt.Bind(httpfw.Handle(CancelOrderOp, func(ctx context.Context, cx fw.Context, in httpfw.In[CancelOrderBody]) (OrderView, error) {
-		id := orderID.Value(in.Params)
-		if _, err := cancelOrder.Run(ctx, cx, CancelOrder{OrderID: id, Reason: in.Body.Reason}); err != nil {
-			return OrderView{}, err
+		// in the build function: the handler the tool and the HTTP route both run
+		cancelOrder, err := usecase.DefineLoaded(r, usecase.MustName("cancel-order"),
+			CancelOrderUseCase{Orders: orders, Events: events})
+		if err != nil {
+			panic(err)
 		}
-		return OrderView{ID: id, Status: "CANCELLED"}, nil
-	}))
-	web.AddRoutes(rt)
+		rt := httpfw.NewRoutes("orders")
+		rt.Bind(httpfw.Handle(CancelOrderOp, func(ctx context.Context, cx fw.Context, in httpfw.In[CancelOrderBody]) (OrderView, error) {
+			id := orderID.Value(in.Params)
+			if _, err := cancelOrder.Run(ctx, cx, CancelOrder{OrderID: id, Reason: in.Body.Reason}); err != nil {
+				return OrderView{}, err
+			}
+			return OrderView{ID: id, Status: "CANCELLED"}, nil
+		}))
+		web.AddRoutes(rt)
+	}
+	_ = setup
 }

@@ -20,12 +20,11 @@ func ExampleDeclare() {
 	adm := admin.Declare(web, fw.MustApplicationCode("shipping"))
 	section := flagsadmin.Declare(adm) // flagsadmin.OperatorsOnly() hides it from client admins
 
-	var (
-		routes *httpfw.Routes
-		f      *flags.Flags
-	)
-	svc := section.Build(routes, f)
-	_ = svc
+	build := func(routes *httpfw.Routes, f *flags.Flags) {
+		svc := section.Build(routes, f)
+		_ = svc
+	}
+	_ = build
 }
 
 // The three permissions of the section, per application: view, manage-client for unlocked

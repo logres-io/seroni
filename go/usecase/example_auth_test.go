@@ -20,7 +20,10 @@ func ExampleRequire() {
 	}
 
 	_, err := usecase.Require(fw.ContextFor(acme), write)
-	e, _ := usecase.AsError(err)
+	e, ok := usecase.AsError(err)
+	if !ok {
+		return
+	}
 	fmt.Println(e.Kind(), e.Code(), e.Message())
 	// Output:
 	// granted
@@ -49,7 +52,10 @@ func ExampleRequireService() {
 	user := fw.ContextFor(acme).WithPrincipal(fw.MustPrincipalID("usr_ann")).
 		WithPermissions(fw.MustPermission("*:*:*"))
 	_, err := usecase.RequireService(user)
-	e, _ := usecase.AsError(err)
+	e, ok := usecase.AsError(err)
+	if !ok {
+		return
+	}
 	fmt.Println(e.Code(), e.Status())
 	// Output:
 	// service granted

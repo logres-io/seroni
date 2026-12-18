@@ -118,6 +118,8 @@ func ExampleUnavailable() {
 // The log driver is for local development: USAGE rows are logged instead of delivered and every
 // check is allowed (metering.driver=log, APP_ENV local or test). Meters.Driver reports it.
 func ExampleDriver() {
-	var meters *metering.Meters
-	fmt.Println(meters.Driver() == metering.DriverLog, metering.DriverPlatform)
+	report := func(meters *metering.Meters) {
+		fmt.Println(meters.Driver() == metering.DriverLog, metering.DriverPlatform)
+	}
+	_ = report
 }

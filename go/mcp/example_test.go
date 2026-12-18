@@ -44,27 +44,25 @@ func ExampleToolFor() {
 // application declared too. Build, in the build function, needs the endpoint's rate limit. The
 // endpoint is off unless mcp.enabled is true.
 func ExampleDeclare() {
-	var (
-		app *fw.App
-		web *httpfw.Declared
-		b   *fw.Boot
-	)
-	agents := mcp.Declare(app, web)
-	agents.Instructions("shipping holds a client's shipments. Amounts are in cents.")
-	agents.Version("1")
-	agents.Tools(
-		mcp.ToolFor(GetShipmentOp, "get_shipment", "Read one shipment by its id, with its status."),
-		mcp.ToolFor(CancelShipmentOp, "cancel_shipment", "Cancel a shipment that has not left the depot.").Destructive(),
-	)
+	setup := func(app *fw.App, web *httpfw.Declared, b *fw.Boot) {
+		agents := mcp.Declare(app, web)
+		agents.Instructions("shipping holds a client's shipments. Amounts are in cents.")
+		agents.Version("1")
+		agents.Tools(
+			mcp.ToolFor(GetShipmentOp, "get_shipment", "Read one shipment by its id, with its status."),
+			mcp.ToolFor(CancelShipmentOp, "cancel_shipment", "Cancel a shipment that has not left the depot.").Destructive(),
+		)
 
-	build := func(limiter ratelimit.Limiter) (*httpfw.Routes, error) {
-		limit, err := ratelimit.Middleware(limiter, ratelimit.Principal())
-		if err != nil {
-			return nil, err
+		build := func(limiter ratelimit.Limiter) (*httpfw.Routes, error) {
+			limit, err := ratelimit.Middleware(limiter, ratelimit.Principal())
+			if err != nil {
+				return nil, err
+			}
+			return agents.Build(b, mcp.Options{Limit: limit})
 		}
-		return agents.Build(b, mcp.Options{Limit: limit})
+		_ = build
 	}
-	_ = build
+	_ = setup
 }
 
 // The endpoint's canonical URI is what a resource token carries as its audience: the scheme and

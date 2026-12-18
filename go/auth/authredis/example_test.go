@@ -15,10 +15,12 @@ func ExampleFactory() {
 // ReplayCacheOf is the shared cache of field-worker proofs already seen, so a replayed DPoP proof
 // is refused by every replica.
 func ExampleReplayCacheOf() {
-	var clients *redisfw.Clients
-	cache, err := authredis.ReplayCacheOf(clients)
-	if err != nil {
-		return
+	setup := func(clients *redisfw.Clients) {
+		cache, err := authredis.ReplayCacheOf(clients)
+		if err != nil {
+			return
+		}
+		_ = auth.FieldWorkers(auth.FieldReplay(cache))
 	}
-	_ = auth.FieldWorkers(auth.FieldReplay(cache))
+	_ = setup
 }

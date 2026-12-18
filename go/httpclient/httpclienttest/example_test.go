@@ -37,16 +37,18 @@ func ExampleFake() {
 // Fake.Engine returns an Engine already wired to the fake, with instant retry waits; the Assert
 // methods take the *testing.T of the test.
 func ExampleFake_Engine() {
-	var t testing.TB // the *testing.T of a test
-	fake := httpclienttest.New().OnText("POST", "*/notify", 202, "queued")
-	engine := fake.Engine(t)
-	base, _ := url.Parse("https://carrier.acme.example")
-	carrier, _ := engine.Service("carrier", base)
-	_, _ = carrier.Post("/notify").JSON(map[string]string{"shipment": "s-1"}).Send(context.Background())
+	test := func(t testing.TB) { // the body of a test, given its *testing.T
+		fake := httpclienttest.New().OnText("POST", "*/notify", 202, "queued")
+		engine := fake.Engine(t)
+		base, _ := url.Parse("https://carrier.acme.example")
+		carrier, _ := engine.Service("carrier", base)
+		_, _ = carrier.Post("/notify").JSON(map[string]string{"shipment": "s-1"}).Send(context.Background())
 
-	fake.AssertSentCount(t, 1)
-	fake.AssertSent(t, func(r httpclienttest.RecordedRequest) bool { return r.Method == "POST" && r.Path == "/notify" })
-	fake.AssertNotSent(t, func(r httpclienttest.RecordedRequest) bool { return r.Method == "DELETE" })
+		fake.AssertSentCount(t, 1)
+		fake.AssertSent(t, func(r httpclienttest.RecordedRequest) bool { return r.Method == "POST" && r.Path == "/notify" })
+		fake.AssertNotSent(t, func(r httpclienttest.RecordedRequest) bool { return r.Method == "DELETE" })
+	}
+	_ = test
 }
 
 // OnSequence serves answers in order, to test retries and the circuit breaker; FailConnection
@@ -76,8 +78,16 @@ func ExampleFake_On() {
 	engine, _ := httpclient.NewEngine(httpclient.WithTransport(fake))
 	base, _ := url.Parse("https://carrier.acme.example")
 	carrier, _ := engine.Service("carrier", base)
-	resp, _ := carrier.Get("/echo").Query("q", "hello").Send(context.Background())
-	other, _ := carrier.Get("/other").Send(context.Background())
+	resp, err := carrier.Get("/echo").Query("q", "hello").Send(context.Background())
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	other, err := carrier.Get("/other").Send(context.Background())
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
 	fmt.Println(resp.Text(), other.Status())
 	// Output: hello 200
 }

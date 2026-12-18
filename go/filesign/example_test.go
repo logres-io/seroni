@@ -33,6 +33,10 @@ func ExampleSignFile() {
 	keys, _ := filesign.KeySetFromSigners(key)
 	opts := filesign.VerifyOptions{ExpectedIssuer: "acme-orders", ExpectedPurpose: "export"}
 	v, err := filesign.VerifyFile(context.Background(), keys, manifest, "orders.csv", strings.NewReader(csv), opts)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
 	fmt.Println(err, v.Payload.Issuer, v.Signatures[0].Alg, v.Hybrid)
 
 	_, err = filesign.VerifyFile(context.Background(), keys, manifest, "orders.csv", strings.NewReader(csv+"x"), opts)
@@ -57,6 +61,10 @@ func ExampleWriteSignedZip() {
 	}
 	keys, _ := filesign.KeySetFromSigners(key)
 	v, err := filesign.VerifySignedZipBytes(context.Background(), zip.Bytes(), keys, filesign.VerifyOptions{})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
 	fmt.Println(err, len(v.Payload.Files), filesign.ZipManifestPath)
 	// Output: <nil> 2 META-INF/signature.fcsig.json
 }
@@ -79,6 +87,10 @@ func ExampleSignFiles() {
 	v, err := filesign.VerifyFiles(context.Background(), keys, manifest,
 		func(path string) (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(files[path])), nil },
 		filesign.VerifyOptions{})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
 	fmt.Println(err, v.Payload.Metadata["batch"])
 	// Output: <nil> 7
 }
@@ -101,7 +113,11 @@ func ExampleSignDigests() {
 	keys, _ := filesign.KeySetFromSigners(key)
 	_, err = filesign.VerifyEnvelope(context.Background(), keys, manifest,
 		filesign.VerifyOptions{ExpectedIssuer: "acme-orders", MaxAge: 24 * time.Hour, Now: issued.Add(time.Hour)})
-	parsed, _, _ := filesign.ParseEnvelope(manifest)
+	parsed, _, perr := filesign.ParseEnvelope(manifest)
+	if perr != nil {
+		fmt.Println(perr)
+		return
+	}
 	fmt.Println(err, env.Version == filesign.Version, parsed.Signatures[0].KID, d.SizeBytes)
 	// Output: <nil> true orders-2026 10
 }
@@ -120,6 +136,10 @@ func ExampleParsePolicy() {
 	keys, _ := filesign.KeySetFromSigners(classical, pq)
 	policy, _ := filesign.ParsePolicy("hybrid")
 	v, err := filesign.VerifyEnvelope(context.Background(), keys, manifest, filesign.VerifyOptions{Policy: policy})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
 	fmt.Println(policy, err, v.Hybrid, len(v.Signatures))
 	// Output: hybrid <nil> true 2
 }
@@ -127,15 +147,27 @@ func ExampleParsePolicy() {
 // GenerateRSAKey and the New...SigningKey constructors make the other key kinds; a key is stored
 // as PKCS#8 PEM and read back with ParsePrivateKeyPEM.
 func ExampleParsePrivateKeyPEM() {
-	key, _ := filesign.GenerateEd25519Key("orders-2026")
+	key, err := filesign.GenerateEd25519Key("orders-2026")
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
 	pem, err := key.MarshalPrivateKeyPEM()
 	if err != nil {
 		fmt.Println(err)
 		return
 	}
 	again, err := filesign.ParsePrivateKeyPEM("orders-2026", pem)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
 	fmt.Println(err, again.KID, again.Alg, filesign.ValidateKID(again.KID), filesign.ValidatePath("lines/1001.json"))
 	rsa, err := filesign.GenerateRSAKey("legacy", 2048)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
 	fmt.Println(err, rsa.Alg == filesign.AlgRS256)
 	// Output:
 	// <nil> orders-2026 EdDSA <nil> <nil>
@@ -146,20 +178,36 @@ func ExampleParsePrivateKeyPEM() {
 // ServeKeysHandler serves at WellKnownKeysPath, and NewJWKSFetcher reads from a partner.
 func ExampleKeySet() {
 	key, _ := filesign.GenerateEd25519Key("orders-2026")
-	set, _ := filesign.KeySetFromSigners(key)
+	set, err := filesign.KeySetFromSigners(key)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
 	jwks, err := set.MarshalJWKS()
 	if err != nil {
 		fmt.Println(err)
 		return
 	}
 	parsed, err := filesign.ParseJWKS(jwks)
-	pub, _ := parsed.Key(context.Background(), "orders-2026")
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	pub, err := parsed.Key(context.Background(), "orders-2026")
+	if err != nil || pub == nil {
+		fmt.Println("key not found", err)
+		return
+	}
 	fmt.Println(err, pub.KID, pub.Alg, filesign.WellKnownKeysPath)
 
 	srv := httptest.NewServer(filesign.ServeKeysHandler(set))
 	defer srv.Close()
 	fetcher := filesign.NewJWKSFetcher(srv.URL+filesign.WellKnownKeysPath, srv.Client())
 	fetched, err := fetcher.Key(context.Background(), "orders-2026")
+	if err != nil || fetched == nil {
+		fmt.Println("key not found", err)
+		return
+	}
 	fmt.Println(err, fetched.KID)
 	// Output:
 	// <nil> orders-2026 EdDSA /.well-known/file-signing-keys.json
@@ -168,14 +216,30 @@ func ExampleKeySet() {
 
 // NewKeySet and PublicKey pin a partner's keys given as JWKs.
 func ExampleNewKeySet() {
-	key, _ := filesign.GenerateEd25519Key("partner-1")
-	pub, err := filesign.ParseJWK(key.Public().JWK())
+	key, err := filesign.GenerateEd25519Key("partner-1")
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	partnerKey := key.Public()
+	if partnerKey == nil {
+		return
+	}
+	pub, err := filesign.ParseJWK(partnerKey.JWK())
 	if err != nil {
 		fmt.Println(err)
 		return
 	}
 	set, err := filesign.NewKeySet(pub)
-	other, _ := filesign.GenerateEd25519Key("partner-2")
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	other, err := filesign.GenerateEd25519Key("partner-2")
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
 	fmt.Println(err, set.Add(other.Public()))
 	// Output: <nil> <nil>
 }

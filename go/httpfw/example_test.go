@@ -131,7 +131,7 @@ func ExampleQuery() {
 	tags := httpfw.Query[string]("tag").List()
 	op := httpfw.Get[[]ShipmentView]("/api/shipments").ID("listShipments").Query(limit, status, tags).Build()
 
-	d, _ := httpfw.Compile([]*httpfw.Routes{func() *httpfw.Routes {
+	d, err := httpfw.Compile([]*httpfw.Routes{func() *httpfw.Routes {
 		rt := httpfw.NewRoutes("shipping")
 		rt.Bind(httpfw.Handle(op, func(_ context.Context, _ fw.Context, in httpfw.In[httpfw.NoBody]) ([]ShipmentView, error) {
 			st, filtered := status.Value(in.Params)
@@ -140,6 +140,9 @@ func ExampleQuery() {
 		}))
 		return rt
 	}()})
+	if err != nil {
+		panic(err)
+	}
 	serve(d, "GET", "/api/shipments?status=open&tag=a&tag=b", "")
 	// Output:
 	// 20 open true [a b]
@@ -199,7 +202,10 @@ func ExampleNewErrorSpec() {
 	rt.Bind(httpfw.Handle(op, func(context.Context, fw.Context, httpfw.In[BookShipmentBody]) (ShipmentView, error) {
 		return ShipmentView{}, staleShipment.WithMessage("reload shipment s-1 and try again")
 	}))
-	d, _ := httpfw.Compile([]*httpfw.Routes{rt}, httpfw.WithDeclared(op))
+	d, err := httpfw.Compile([]*httpfw.Routes{rt}, httpfw.WithDeclared(op))
+	if err != nil {
+		panic(err)
+	}
 	serve(d, "POST", "/api/shipments", `{"carrier":"ups"}`)
 	// Output: 409 {"error":"STALE_SHIPMENT","message":"reload shipment s-1 and try again"}
 }
@@ -230,7 +236,10 @@ func ExampleRoutes_Handle() {
 		httpfw.Redirect(w, "/shipments")
 		return nil
 	})
-	d, _ := httpfw.Compile([]*httpfw.Routes{rt})
+	d, err := httpfw.Compile([]*httpfw.Routes{rt})
+	if err != nil {
+		panic(err)
+	}
 	serve(d, "GET", "/shipments/s-1/label", "")
 	// Output: 200 {"label":"LBL-s-1"}
 }
@@ -249,7 +258,10 @@ func ExampleRoutes_Use() {
 		httpfw.Text(w, 200, "pong")
 		return nil
 	})
-	d, _ := httpfw.Compile([]*httpfw.Routes{rt})
+	d, err := httpfw.Compile([]*httpfw.Routes{rt})
+	if err != nil {
+		panic(err)
+	}
 	w := httptest.NewRecorder()
 	d.ServeHTTP(w, httptest.NewRequest("GET", "/ping", nil))
 	fmt.Println(w.Code, w.Header().Get("X-Served-By"), w.Body.String())
@@ -303,7 +315,10 @@ func ExampleDecodeJSON() {
 		httpfw.Text(w, 200, body.Carrier+" "+mode)
 		return nil
 	})
-	d, _ := httpfw.Compile([]*httpfw.Routes{rt})
+	d, err := httpfw.Compile([]*httpfw.Routes{rt})
+	if err != nil {
+		panic(err)
+	}
 	serve(d, "POST", "/import?mode=dry", `{"carrier":"dhl"}`)
 	// Output: 200 dhl dry
 }
@@ -311,7 +326,11 @@ func ExampleDecodeJSON() {
 // CSRF guards: SessionsGuard is applied by the sessions module; PublicFormGuard is for an
 // application's own public unsafe routes, such as a sign-up form.
 func ExamplePublicFormGuard() {
-	base, _ := url.Parse("https://shop.acme.example")
+	base, err := url.Parse("https://shop.acme.example")
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
 	guard := httpfw.PublicFormGuard(base)
 	rt := httpfw.NewRoutes("signup")
 	rt.Handle("POST /signup", func(w http.ResponseWriter, _ *http.Request) error {
@@ -324,14 +343,12 @@ func ExamplePublicFormGuard() {
 // NewServer builds the HTTP server in an fw module's build function; the options carry the
 // resolver, tracing and metrics.
 func ExampleNewServer() {
-	var (
-		b        *fw.Boot
-		web      *httpfw.Declared
-		routes   []*httpfw.Routes
-		resolver httpfw.ContextResolver
-	)
-	srv, err := httpfw.NewServer(b, web, routes, httpfw.WithResolver(resolver), httpfw.WithEnvironment("production"))
-	_, _ = srv, err
+	build := func(b *fw.Boot, web *httpfw.Declared, routes []*httpfw.Routes, resolver httpfw.ContextResolver) error {
+		srv, err := httpfw.NewServer(b, web, routes, httpfw.WithResolver(resolver), httpfw.WithEnvironment("production"))
+		_ = srv
+		return err
+	}
+	_ = build
 }
 
 // Declare runs at declaration time: it adds the http.* settings, and the application declares its

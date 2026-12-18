@@ -87,7 +87,9 @@ func ExampleInvalidMessageError() {
 		fmt.Println(bad.Reason == mail.ReasonInvalidAddress, bad.Reason)
 	}
 	_, err = mail.New(invoiceIssued, mail.Subject("Hi"), mail.Text("x"))
-	fmt.Println(errors.As(err, &bad), bad.Reason)
+	if errors.As(err, &bad) {
+		fmt.Println(true, bad.Reason)
+	}
 	// Output:
 	// true INVALID_ADDRESS
 	// true NO_RECIPIENT
@@ -127,7 +129,9 @@ func ExampleItem() {
 func ExampleDriver() {
 	fmt.Println(mail.DriverPlatform, mail.DriverSMTP, mail.DriverLog)
 	fmt.Println(mail.SMTPTLSStartTLS, mail.SMTPTLSImplicit, mail.SMTPTLSNone)
-	var mails *mail.Mails
-	fmt.Println(mails.Driver() == mail.DriverLog, mail.DefaultRepeatWindow, mail.MaxRepeatWindow)
-	_ = mails.DeliverOutboxItem // the outbox worker calls it for the smtp driver
+	report := func(mails *mail.Mails) {
+		fmt.Println(mails.Driver() == mail.DriverLog, mail.DefaultRepeatWindow, mail.MaxRepeatWindow)
+		_ = mails.DeliverOutboxItem // the outbox worker calls it for the smtp driver
+	}
+	_ = report
 }

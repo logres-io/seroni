@@ -34,17 +34,18 @@ func ExampleConnect() {
 // Clients are the configured instances: Default and RequireDefault return the default one, Get a
 // named one (an error names the known instances), Names lists them in configuration order.
 func ExampleClients_Get() {
-	var clients *redisfw.Clients // from redisfw.Connect
-
-	sessions, err := clients.Get("sessions")
-	if err != nil {
-		fmt.Println(err) // no Redis instance named 'sessions'; known instances: cache
-		return
+	report := func(clients *redisfw.Clients) { // clients is from redisfw.Connect
+		sessions, err := clients.Get("sessions")
+		if err != nil {
+			fmt.Println(err) // no Redis instance named 'sessions'; known instances: cache
+			return
+		}
+		fmt.Println(clients.Names(), sessions.Name())
+		if def, ok := clients.Default(); ok {
+			fmt.Println(def.Name(), def.Ping(context.Background()))
+		}
 	}
-	fmt.Println(clients.Names(), sessions.Name())
-	if def, ok := clients.Default(); ok {
-		fmt.Println(def.Name(), def.Ping(context.Background()))
-	}
+	_ = report
 }
 
 // Open opens one client from a redis:// or rediss:// URL outside an application: a tool or a test.

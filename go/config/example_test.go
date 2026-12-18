@@ -80,6 +80,9 @@ func ExampleEnum() {
 	fmt.Println(h.Get(v))
 
 	_, problems := loadFrom(d, map[string]string{"INVOICING_ROUNDING": "banker"})
+	if len(problems) == 0 {
+		return
+	}
 	fmt.Println(problems[0])
 	// Output:
 	// HALF_EVEN
@@ -151,6 +154,9 @@ func ExampleLoad() {
 		d.declared, nil, config.KeyRules{})
 	for _, p := range problems {
 		fmt.Println(p.Module, p.Key, p.Source, "|", p.Message)
+	}
+	if len(problems) == 0 {
+		return
 	}
 	fmt.Println(problems[0])
 	// Output:

@@ -64,28 +64,25 @@ func ExampleClientUser() {
 // permission mapping and any other behaviour as options. The module provides the resolver and the
 // /auth/* routes that httpfw.NewServer takes.
 func ExampleDeclared_Build() {
-	var (
-		app *fw.App
-		web *httpfw.Declared
-		b   *fw.Boot
-		dbs *database.Databases
-	)
-	declared := auth.Declare(app, web)
-	build := func(ctx context.Context) (*httpfw.Server, error) {
-		sessions, err := declared.Build(ctx, b,
-			auth.SessionStore(authdb.Factory(dbs)),
-			auth.Application(fw.MustApplicationCode("shipping")),
-			auth.Permissions(auth.ScopesMapper().And(auth.ByRole(map[string][]string{
-				"shipping:dispatcher": {"shipping:shipment:manage"},
-			}))),
-			auth.DefaultLanding("/shipments"),
-			auth.PostLogoutRedirect("/"))
-		if err != nil {
-			return nil, err
+	setup := func(app *fw.App, web *httpfw.Declared, b *fw.Boot, dbs *database.Databases) {
+		declared := auth.Declare(app, web)
+		build := func(ctx context.Context) (*httpfw.Server, error) {
+			sessions, err := declared.Build(ctx, b,
+				auth.SessionStore(authdb.Factory(dbs)),
+				auth.Application(fw.MustApplicationCode("shipping")),
+				auth.Permissions(auth.ScopesMapper().And(auth.ByRole(map[string][]string{
+					"shipping:dispatcher": {"shipping:shipment:manage"},
+				}))),
+				auth.DefaultLanding("/shipments"),
+				auth.PostLogoutRedirect("/"))
+			if err != nil {
+				return nil, err
+			}
+			return httpfw.NewServer(b, web, []*httpfw.Routes{sessions.Routes()}, httpfw.WithResolver(sessions.Resolver()))
 		}
-		return httpfw.NewServer(b, web, []*httpfw.Routes{sessions.Routes()}, httpfw.WithResolver(sessions.Resolver()))
+		_ = build
 	}
-	_ = build
+	_ = setup
 }
 
 // A route that needs a permission says so with Require; a route that must be reachable only by
@@ -124,18 +121,16 @@ func ExampleGenerateCookieKey() {
 // Cookie header, so a test exercises the real routes, CSRF rules and permission mapping without
 // an identity provider. It is refused unless APP_ENV is "test".
 func ExampleTesting() {
-	var (
-		module *auth.Module
-		ctx    context.Context
-		req    *http.Request
-	)
-	testing, err := module.Testing()
-	if err != nil {
-		return
+	use := func(ctx context.Context, module *auth.Module, req *http.Request) {
+		testing, err := module.Testing()
+		if err != nil {
+			return
+		}
+		cookie, _ := testing.Cookie(ctx, auth.User("prn_1", "shipping:dispatcher"))
+		req.Header.Set("Cookie", cookie)
+		req.Header.Set("Sec-Fetch-Site", "same-origin") // for an unsafe method
 	}
-	cookie, _ := testing.Cookie(ctx, auth.User("prn_1", "shipping:dispatcher"))
-	req.Header.Set("Cookie", cookie)
-	req.Header.Set("Sec-Fetch-Site", "same-origin") // for an unsafe method
+	_ = use
 }
 
 // PlatformTokens verifies platform access tokens without sessions, for a service that only

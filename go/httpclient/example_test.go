@@ -41,6 +41,10 @@ func ExampleNewEngine() {
 		httpclient.Retry(httpclient.DefaultRetry()),
 		httpclient.RequestTimeout(10*time.Second),
 		httpclient.WithAuth(httpclient.Bearer(httpclient.Static("token"))))
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
 	fmt.Println(carrier.Name(), err)
 	// Output: carrier <nil>
 }
@@ -83,12 +87,16 @@ func ExampleRequest_Send() {
 func ExampleRequest_Form() {
 	fake := httpclienttest.New().OnStatus("POST", "*/labels", 204)
 	carrier, _ := carrierService(fake)
-	resp, _ := carrier.Request("POST", "/labels").
+	resp, err := carrier.Request("POST", "/labels").
 		Form("shipment", "s-1", "format", "pdf").
 		Header("X-Trace", "t-1").
 		Timeout(5 * time.Second).
 		Retryable(true).
 		Send(context.Background())
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
 	fmt.Println(resp.Status(), string(fake.Recorded()[0].Body))
 	// Output: 204 shipment=s-1&format=pdf
 }
@@ -97,8 +105,12 @@ func ExampleRequest_Form() {
 func ExampleService_Put() {
 	fake := httpclienttest.New().OnText("PUT", "*/notes/*", 200, "saved")
 	carrier, _ := carrierService(fake)
-	resp, _ := carrier.Put("/notes/{id}").PathParam("id", "n 1").
+	resp, err := carrier.Put("/notes/{id}").PathParam("id", "n 1").
 		Body([]byte("fragile"), "text/plain").Send(context.Background())
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
 	fmt.Println(resp.Text(), fake.Recorded()[0].Path)
 	// Output: saved /v1/notes/n 1
 }
@@ -121,6 +133,10 @@ func ExampleEngine_Service() {
 		httpclient.CircuitBreaker(httpclient.DefaultCircuitBreaker()),
 		httpclient.ConnectTimeout(2*time.Second), httpclient.RequestTimeout(10*time.Second),
 		httpclient.DefaultHeader("X-Client", "acme-shipping"), httpclient.MaxResponseBytes(1<<20))
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
 	fmt.Println(carrier.Name(), err, carrier.Circuit().State() == httpclient.CircuitClosed)
 	// Output: carrier <nil> true
 }
@@ -132,7 +148,11 @@ func ExampleBearerRefreshing() {
 	token := func(context.Context) (string, error) { return cached, nil }
 	fake := httpclienttest.New().OnSequence("GET", "*/ping", httpclienttest.StatusAnswer(401), httpclienttest.StatusAnswer(200))
 	carrier, _ := carrierService(fake, httpclient.WithAuth(httpclient.BearerRefreshing(token, func() { cached = "new" })))
-	resp, _ := carrier.Get("/ping").Send(context.Background())
+	resp, err := carrier.Get("/ping").Send(context.Background())
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
 	fmt.Println(resp.Status(), fake.Recorded()[1].Header("Authorization"))
 
 	basic, _ := httpclient.Basic("acme", httpclient.Static("pw"))
@@ -173,11 +193,15 @@ func ExampleCircuitBreakerPolicy() {
 	policy := httpclient.DefaultCircuitBreaker()
 	policy.MinimumAttempts, policy.WindowSize, policy.FailureRateThreshold = 2, 2, 50
 	fake := httpclienttest.New().OnStatus("GET", "*/ping", 503)
-	carrier, _ := carrierService(fake, httpclient.CircuitBreaker(policy))
+	carrier, err := carrierService(fake, httpclient.CircuitBreaker(policy))
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
 	for range 2 {
 		_, _ = carrier.Get("/ping").Send(context.Background())
 	}
-	_, err := carrier.Get("/ping").Send(context.Background())
+	_, err = carrier.Get("/ping").Send(context.Background())
 	var he *httpclient.Error
 	fmt.Println(errors.As(err, &he) && he.Kind == httpclient.KindCircuitOpen, carrier.Circuit().State() == httpclient.CircuitOpen)
 	carrier.Circuit().Reset()
