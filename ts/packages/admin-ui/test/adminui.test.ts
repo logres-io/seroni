@@ -15,7 +15,7 @@ import { kitCatalogs } from "@seroni/i18n";
 import { platformError } from "@seroni/logres";
 import { serveOperations } from "@seroni/openapi";
 import { h, render } from "@seroni/views";
-import { AdminPages, EditableShell, STANDARD_IDS, sectionPath } from "../src/index.ts";
+import { AdminPages, STANDARD_IDS, sectionPath } from "../src/index.ts";
 import { APP, contextOf, declareSections, everything, must, newRig, perm, type Answer } from "./helpers.ts";
 
 function expect(a: Answer, status: number, ...wants: string[]): void {
@@ -129,25 +129,6 @@ describe("the shell and the navigation", () => {
     const a = await rig.get("/admin/roles");
     expect(a, 200, "orders:clerk");
     expectNot(a, "fc-sidebar", "Back to the application");
-  });
-
-  test("the edit of one request does not reach another", () => {
-    const props = {
-      logoHref: "/",
-      version: "1",
-      profileHref: "/profile",
-      signOutAction: "/out",
-      user: { name: "A", email: "", initials: "A" },
-      nav: [{ label: "Own", items: [{ label: "Mine", href: "/mine", icon: "list" }] }],
-    };
-    const shell = EditableShell.create(() => props);
-    const edited = new Request("http://localhost/admin/roles");
-    const other = new Request("http://localhost/admin/roles");
-    shell.edit(edited, (p) => ({ ...p, nav: [{ label: "Admin", items: [{ label: "Theirs", href: "/theirs", icon: "list" }] }] }));
-    const body = (req: Request): string => render(shell.component(req, undefined)?.(h("p", null, "x")));
-    assert.ok(body(edited).includes("Theirs") && !body(edited).includes("Mine"));
-    assert.ok(body(other).includes("Mine") && !body(other).includes("Theirs"));
-    assert.equal(EditableShell.create(() => undefined).component(other, undefined), undefined);
   });
 
   test("Afrikaans readers get the Afrikaans catalog", async () => {

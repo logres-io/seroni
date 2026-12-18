@@ -3,13 +3,11 @@
  * the framework's admin sections, here about, config, event types and roles, over the sections' typed operations.
  *
  * ```ts
- * const shell = EditableShell.create((req, ctx) => appShellProps(req, ctx));
- * const built = ui.build(boot, { views: { shell: shell.component } });
- * const pages = AdminPages.create(built.value, admin, { operations: bound, backTo: "/orders", shell });
+ * const built = ui.build(boot, { views: { shell: appShell((req, ctx) => appShellProps(req, ctx)) } });
+ * const pages = AdminPages.create(built.value, admin, { operations: bound, backTo: "/orders" });
  * ```
  */
 export { AdminPages, ADMIN_UI_MODULE, DEFAULT_PAGE_SIZE, type AdminPagesOptions } from "./adminui.ts";
-export { EditableShell } from "./shell.ts";
 export {
   ABOUT,
   ACTIVITY,

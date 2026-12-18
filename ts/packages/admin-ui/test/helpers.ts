@@ -18,13 +18,13 @@ import { declareAdmin, adminSection, type Admin, type AdminSection } from "@sero
 import { eventTypesAdmin, rolesAdmin, type AdminPlatformPort } from "@seroni/admin/platform";
 import { TestClient, compileApp, route, type ContextResolver, type Route } from "@seroni/http";
 import { LocaleResolver } from "@seroni/i18n";
-import { kitLook, type AppShellProps } from "@seroni/kit";
+import { appShell, kitLook, type AppShellProps } from "@seroni/kit";
 import { platformError, type PlatformError } from "@seroni/logres";
 import { serveOperations, type BoundOperation, type CallInput, type OperationResult } from "@seroni/openapi";
 import { FakeClock } from "@seroni/testing";
 import { buildUi, type Ui } from "@seroni/ui";
 import { h } from "@seroni/views";
-import { AdminPages, EditableShell, type AdminPagesOptions } from "../src/index.ts";
+import { AdminPages, type AdminPagesOptions } from "../src/index.ts";
 
 export const APP = "orders";
 
@@ -220,12 +220,12 @@ export async function newRig(o: RigOptions = {}): Promise<Rig> {
     return fake === undefined ? b : { ...b, call: async (input) => fake(input) };
   });
 
-  const shell = o.noShell === true ? undefined : EditableShell.create(() => SHELL_PROPS);
+  const shell = o.noShell === true ? undefined : appShell(() => SHELL_PROPS);
   const ui = must(
     buildUi("test", logger, {
       look: kitLook,
       views: {
-        ...(shell !== undefined ? { shell: shell.component } : {}),
+        ...(shell !== undefined ? { shell } : {}),
         locales: { resolver: new LocaleResolver({ supported: ["en", "af"] }) },
       },
     }),

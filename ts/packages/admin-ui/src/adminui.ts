@@ -5,16 +5,15 @@
  * confinement, their error mapping); the pages add no second path to the data.
  *
  * ```ts
- * const shell = EditableShell.create((req, ctx) => ({ ... }));
- * const built = ui.build(boot, { views: { shell: shell.component } });
- * const pages = AdminPages.create(built.value, admin, { operations: bound, backTo: "/orders", shell });
+ * const built = ui.build(boot, { views: { shell: appShell((req, ctx) => ({ ... })) } }); // appShell of @seroni/kit
+ * const pages = AdminPages.create(built.value, admin, { operations: bound, backTo: "/orders" });
  * http.build(boot, { routes: [...built.value.routes(), ...served, ...pages.value.routes(), ...own] });
  * ```
  */
 import { visibleTo, MAX_LIMIT, type Admin, type AdminSection } from "@seroni/admin";
 import { err, hasPermission, ok, permission, type Context, type Result } from "@seroni/core";
 import { route, type Route } from "@seroni/http";
-import type { Crumb, NavGroup, NavItem } from "@seroni/kit";
+import type { AppShellProps, Crumb, NavGroup, NavItem } from "@seroni/kit";
 import { isPlatformOperator, type BoundOperation } from "@seroni/openapi";
 import { Obj, Str } from "@seroni/schema";
 import type { Ui } from "@seroni/ui";
@@ -38,7 +37,6 @@ import {
 } from "./kernel.ts";
 import { cleanUri, type ListQuery } from "./lists.ts";
 import { SECTION_PAGES } from "./sections.ts";
-import type { EditableShell } from "./shell.ts";
 import { Reader, readBody } from "./wire.ts";
 
 /** The rows of a list page unless `pageSize` says otherwise. */
@@ -63,8 +61,6 @@ export interface AdminPagesOptions {
   readonly pageSize?: number;
   /** Standard sections whose page the application serves itself: no route is mounted for them, and the section stays in the navigation. */
   readonly without?: readonly string[];
-  /** The application's shell, to replace its navigation on admin pages. Without it the pages render in whatever shell `Views` has, unchanged. */
-  readonly shell?: EditableShell;
 }
 
 /** The admin area's pages, from {@link AdminPages.create}. */
@@ -76,7 +72,6 @@ export class AdminPages implements Kernel {
   readonly #ops: ReadonlyMap<string, BoundOperation>;
   readonly #declared: ReadonlyMap<string, AdminOp>;
   readonly #served: ReadonlyMap<string, SectionPage>;
-  readonly #shell: EditableShell | undefined;
 
   private constructor(parts: {
     ui: Ui;
@@ -86,7 +81,6 @@ export class AdminPages implements Kernel {
     ops: ReadonlyMap<string, BoundOperation>;
     declared: ReadonlyMap<string, AdminOp>;
     served: ReadonlyMap<string, SectionPage>;
-    shell: EditableShell | undefined;
   }) {
     this.#ui = parts.ui;
     this.#back = parts.back;
@@ -95,7 +89,6 @@ export class AdminPages implements Kernel {
     this.#ops = parts.ops;
     this.#declared = parts.declared;
     this.#served = parts.served;
-    this.#shell = parts.shell;
   }
 
   /**
@@ -142,7 +135,6 @@ export class AdminPages implements Kernel {
         ops,
         declared,
         served,
-        shell: opts.shell,
       }),
     );
   }
@@ -229,8 +221,7 @@ export class AdminPages implements Kernel {
   async #refuse(req: Request, ctx: Context): Promise<Response> {
     const t = this.#viewerless(req);
     if (isDatastar(req)) return this.#ui.views.stream(req, (p) => p.flash("error", t("admin.refused.title"), t("admin.refused.detail")));
-    this.#editShell(req, ctx);
-    return this.#ui.views.page(req, t("admin.refused.title"), refusedPage(t), { ctx, status: 403 });
+    return this.#ui.views.page(req, t("admin.refused.title"), refusedPage(t), { ctx, status: 403, shellEdit: this.#shellEdit(req, ctx) });
   }
 
   #viewerless(req: Request): Viewer["t"] {
@@ -260,9 +251,9 @@ export class AdminPages implements Kernel {
     } else {
       crumbs = [{ label: v.t("admin.title"), href: BASE }, { label: section.label }];
     }
-    this.#editShell(v.req, v.ctx);
     return this.#ui.views.page(v.req, title, adminPage(crumbs, content), {
       ctx: v.ctx,
+      shellEdit: this.#shellEdit(v.req, v.ctx),
       ...(opts.status !== undefined ? { status: opts.status } : {}),
       ...(opts.noStore === true ? { noStore: true } : {}),
     });
@@ -322,7 +313,7 @@ export class AdminPages implements Kernel {
    * The admin area's navigation for the request (admin-ui contract section 4): a section (the kit's labelled group,
    * with the settings icon) with each page the viewer may use, in registration order, the one the request is in
    * marked current, and a last group with the link back to the application. The admin pages put it in the shell
-   * themselves ({@link EditableShell}); an application with a shell of its own puts it there.
+   * themselves through the page option `shellEdit` of the kit's `appShell`; an application with a shell of its own puts it there.
    */
   navigation(req: Request, ctx: Context): readonly NavGroup[] {
     const t = this.#viewerless(req);
@@ -339,10 +330,9 @@ export class AdminPages implements Kernel {
     ];
   }
 
-  #editShell(req: Request, ctx: Context): void {
-    if (this.#shell === undefined) return;
-    const nav = this.navigation(req, ctx);
-    this.#shell.edit(req, (p) => ({ ...p, nav }));
+  /** The page's edit of the shell (server-rendered-ui section 19, Go `shellEdit`): the admin navigation replaces the application's. */
+  #shellEdit(req: Request, ctx: Context): (p: AppShellProps) => AppShellProps {
+    return (p) => ({ ...p, nav: this.navigation(req, ctx) });
   }
 
   operationQuery(q: ListQuery, ...names: readonly string[]): Record<string, string> {
