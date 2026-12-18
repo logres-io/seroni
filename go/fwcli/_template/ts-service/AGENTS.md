@@ -40,16 +40,14 @@ Sample Title (`sample-app`) is a TypeScript service on the Seroni framework, mad
   promise a call returns is used: log, count or return its failure (`handled-outcome`).
 - A value from outside becomes an id with `parse`; `ClientId.of` and the like are for literals
   (`literal-of`). A log line where a `Context` is at hand passes it (`log-context`).
-- A changeable aggregate has a `version` column, and `update` and `delete` put `version = expected` in
-  the `WHERE` (`version-check`).
+- A changeable aggregate has a `version` column; `update` and `delete` check it (`version-check`).
 - SQL is `defineQueries` with named parameters, every write included, checked by `test/sql.test.ts`.
   Kysely is only for a read whose filters, sorting or paging vary, or a batch insert of a variable
   number of rows; a test runs each form. Never build SQL from text; never edit a released migration.
 - No secret in the repository, a log or an error: values come from the environment or
   `config/secrets.local.yaml` (only when `APP_ENV` is `local` or `test`). A revealed secret, protected
   value or signed URL never reaches a log, an error, a span or audit data (`secret-sink`).
-- A page is built with `h()` from `@seroni/views`, which escapes every value; raw HTML goes only
-  through `raw()`, and each use needs a true reason (`raw-html`).
+- Pages are built with `h()` (`@seroni/views`, escaped); raw HTML only through `raw()` (`raw-html`).
 - Types are stripped, not compiled: no `enum`, namespace or parameter property; relative imports end
   in `.ts`; no `any`. Database tests run on a real PostgreSQL (`@seroni/testing`), never a mock.
 ## Skills
