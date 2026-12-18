@@ -271,7 +271,7 @@ authenticated caller. Format: JWS compact, `alg` `EdDSA` (Ed25519), header `kid`
 |---|---|
 | `iss` | the application code (the topics' first segment must equal it) |
 | `aud` | `fw-push` |
-| `client` | the stream's client (the platform client's value for platform-wide) |
+| `client` | the stream's client as the minting service names it (its `Context`'s client; the platform client's value for platform-wide). A host whose pushes name clients otherwise resolves it at subscribe (17.16, `TicketClientsFrom`) |
 | `topics` | patterns as in 6.3, placeholders matching any one segment, at most 100 |
 | `sub` | optional: the principal; recorded in the stream token, for logs |
 | `cnf` | optional: `{"jkt": "<thumbprint>"}`, then the subscribe request must carry a DPoP proof with that key |
@@ -740,8 +740,18 @@ Smallest calls made where the text was silent or could not be built as written:
       a `beta` topic grants nothing: `topic-outside-iss`). Tickets of several issuers compose in one
       subscribe. A ticket naming another client than the stream's grants nothing, as 17.4 says: the
       stream's client is the credentials' or, without credentials, that of the first valid ticket (or
-      the client the body names, below), whatever the issuers. An application the providers do not
-      know has its topics denied `TOPIC_FORBIDDEN` (or `TICKET_INVALID` when a ticket that fails
+      the client the body names, below), whatever the issuers. *Amended 2026-12-18:* a host whose
+      pushes name a client by another value than the services' tickets do (the Logres gateway logs
+      a push under the platform's client id, a service names its client by identifier) gives
+      `TicketClientsFrom(r)`, a `TicketClientResolver` (`ResolveClient(ctx, application, client)`):
+      each valid ticket's client, other than the platform client's value, is resolved once per
+      application and client in a subscribe, before any comparison, and so is the body's `client` when
+      it is compared with a ticket's (without credentials). A client the resolver does not know (or
+      that the host's own rule refuses) makes that ticket invalid (`ErrUnknownClient`, reason
+      `client-unknown`); any other error is the subscribe's answer. Without it a ticket's client is
+      taken as it is. The Logres gateway takes a claim shaped as a platform client id as it is and
+      looks any other up as an identifier; it checks no access, since the issuer's own key already
+      chose the client. An application the providers do not know has its topics denied `TOPIC_FORBIDDEN` (or `TICKET_INVALID` when a ticket that fails
       names the topic), never an error for the whole subscribe. In this mode the rules declared on
       `Declared` (`Topic`, `PublicTopic`) are a start-up problem: the providers are the only source.
       `push.ticket.key` is used only to mint tickets (`Ticket` mints for the host's `Application`) and

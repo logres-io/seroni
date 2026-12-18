@@ -41,6 +41,9 @@ const (
 	reasonCnf            = "cnf"
 	reasonStreamExp      = "stream-exp"
 	reasonClientMismatch = "client-mismatch"
+	// reasonClientUnknown: the host's [TicketClientResolver] does not know the client the ticket
+	// names, or the ticket's application may not name it (multi-application hosts only).
+	reasonClientUnknown = "client-unknown"
 )
 
 // errMalformedTicket is a ticket that is not a JWS compact with JSON header and claims: 400.
@@ -176,7 +179,8 @@ func b64(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
 type ticket struct {
 	valid     bool
 	reason    string
-	client    string
+	app       string // the application whose topics it grants: its iss
+	client    string // the stream's client it names, as a multi-application host logs it once resolved
 	sub       string
 	pats      []pattern
 	streamExp time.Time
@@ -293,7 +297,7 @@ func checkTicket(raw string, c ticketCheck) (ticket, error) {
 		}
 		t.streamExp = se
 	}
-	t.client = client
+	t.app, t.client = application, client
 	t.sub, _ = claims["sub"].(string)
 	t.valid = true
 	return t, nil

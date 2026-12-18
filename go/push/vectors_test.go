@@ -178,7 +178,7 @@ func TestTicketsVector(t *testing.T) {
 			present = true
 			creds = Credentials{Context: contextOf(m), ProofKey: str(m["proofKey"])}
 		}
-		d, err := g.decide(asList(c["topics"]), asList(c["tickets"]), creds, present, now)
+		d, err := g.decide(t.Context(), asList(c["topics"]), asList(c["tickets"]), creds, present, now)
 		want := c["expect"].(map[string]any)
 		gotDenied := []any{}
 		for _, x := range d.denied {
