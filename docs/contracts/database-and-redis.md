@@ -74,8 +74,7 @@ problems of the files alone fail start-up whatever `migrate` says. Until it is b
   (SHA-256 of the file bytes, hex), applied_at timestamptz`, primary key `(module, version)`.
 - Each file runs in its own transaction with its history row. A file that fails rolls back and
   fails start-up, naming the module, the file and the database error.
-- **A file outside a transaction** (amended 2026-12-18, built in Go, Java and Rust; TypeScript to
-  follow). A file whose first line is exactly `-- no-transaction` (trailing blanks and a `\r`
+- **A file outside a transaction** (amended 2026-12-18, built in Go, Java, Rust and TypeScript). A file whose first line is exactly `-- no-transaction` (trailing blanks and a `\r`
   allowed; sqlx's marker, and the platform SDK's) runs outside a transaction: for a statement
   PostgreSQL refuses in one, `CREATE INDEX CONCURRENTLY` above all, which is how an index is added to
   a table that may be large. The rules for such a file:
