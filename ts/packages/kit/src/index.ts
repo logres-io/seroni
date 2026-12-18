@@ -22,3 +22,5 @@ export * from "./password.ts";
 export * from "./push.ts";
 export * from "./secretref.ts";
 export * from "./overlay.ts";
+export * from "./sanitize.ts";
+export * from "./markdown.ts";

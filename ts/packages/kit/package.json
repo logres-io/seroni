@@ -11,9 +11,8 @@
   },
   "dependencies": {
     "@seroni/i18n": "workspace:*",
-    "@seroni/views": "workspace:*"
-  },
-  "devDependencies": {
+    "@seroni/views": "workspace:*",
+    "markdown-it": "15.1.0",
     "parse5": "8.1.1"
   }
 }
