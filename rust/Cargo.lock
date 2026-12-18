@@ -3673,6 +3673,7 @@ dependencies = [
  "seroni-openapi-derive",
  "seroni-push",
  "seroni-secrets",
+ "seroni-usecase",
  "seroni-workflow",
  "sha2 0.10.9",
  "sqlx",

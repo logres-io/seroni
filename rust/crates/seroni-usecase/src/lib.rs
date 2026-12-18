@@ -12,6 +12,7 @@ mod aggregate;
 mod dispatch;
 mod error;
 mod event;
+mod jobtype;
 mod outbox;
 mod plan;
 pub mod push;
@@ -29,6 +30,7 @@ pub use dispatch::{
 };
 pub use error::{ErrorCode, ErrorKind, STALE_AGGREGATE, UseCaseError};
 pub use event::{DomainEvent, ErasedEvent, EventMetadata, EventType, Events};
+pub use jobtype::{AnyJobType, JobType, JobTypeError};
 pub use outbox::{
     AuditData, AuditEntry, INSERT_SQL, MAX_OUTBOX_ITEM_ID, OutboxItem, OutboxItemType,
     OutboxWriter, Sink, SinkError, migration_set,

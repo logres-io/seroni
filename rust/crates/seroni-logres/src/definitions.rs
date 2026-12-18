@@ -216,6 +216,18 @@ pub struct EventTypeDef {
     pub description: String,
 }
 
+/// A job type the application sends, declared in its definitions so the module lists it
+/// (write-path contract section 7b). It is not synced to the platform.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JobTypeDef {
+    /// The job type's code.
+    pub code: String,
+    /// The Rust type of its payload, as [`std::any::type_name`] prints it.
+    pub payload_type: String,
+    /// The module that declared it (set by [`crate::Definitions::catalog`]; empty before).
+    pub module: String,
+}
+
 /// A permission of the application. Permissions reach the platform only inside the roles that
 /// grant them; one no role grants is a warning at sync.
 #[derive(Debug, Clone, PartialEq, Eq)]

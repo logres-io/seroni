@@ -118,6 +118,8 @@ pub struct DispatchJobBuilder {
     job: DispatchJob,
     source_set: bool,
     payload_error: Option<String>,
+    /// The code of the job type that made this builder (`JobType::job`); its payload is fixed.
+    typed_by: Option<&'static str>,
 }
 
 fn len(s: &str) -> usize {
@@ -218,6 +220,7 @@ impl DispatchJob {
             },
             source_set: false,
             payload_error: None,
+            typed_by: None,
         }
     }
 
@@ -500,17 +503,44 @@ impl DispatchJobBuilder {
         self
     }
 
-    /// A payload as text with its content type.
+    /// Marks the builder as made by a job type, whose payload is its argument: a payload option
+    /// given afterwards makes [`Self::build`] fail.
+    pub(crate) fn typed_by(mut self, code: &'static str) -> Self {
+        self.typed_by = Some(code);
+        self
+    }
+
+    fn refuse_payload_option(&mut self) -> bool {
+        let Some(code) = self.typed_by else {
+            return false;
+        };
+        self.payload_error.get_or_insert_with(|| {
+            format!(
+                "job type {code}: payload and json_payload cannot be given to a job type's builder, whose payload is the argument of JobType::job"
+            )
+        });
+        true
+    }
+
+    /// A payload as text with its content type. Refused (at [`Self::build`]) on a builder a
+    /// [`crate::JobType`] made: its payload is the argument of `JobType::job`.
     #[must_use]
     pub fn payload(mut self, text: &str, content_type: &str) -> Self {
+        if self.refuse_payload_option() {
+            return self;
+        }
         self.job.payload = text.to_owned();
         self.job.payload_content_type = content_type.to_owned();
         self
     }
 
-    /// A JSON payload (`application/json`).
+    /// A JSON payload (`application/json`). Refused (at [`Self::build`]) on a builder a
+    /// [`crate::JobType`] made: its payload is the argument of `JobType::job`.
     #[must_use]
     pub fn json_payload(mut self, value: &impl Serialize) -> Self {
+        if self.refuse_payload_option() {
+            return self;
+        }
         match serde_json::to_string(value) {
             Ok(text) => {
                 self.job.payload = text;

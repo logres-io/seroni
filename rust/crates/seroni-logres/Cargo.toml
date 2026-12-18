@@ -27,6 +27,7 @@ seroni-httpclient = { workspace = true }
 seroni-openapi-derive = { workspace = true }
 seroni-locks = { workspace = true }
 seroni-secrets = { workspace = true }
+seroni-usecase = { workspace = true }
 seroni-admin = { workspace = true }
 seroni-auth = { workspace = true }
 seroni-db = { workspace = true, optional = true }

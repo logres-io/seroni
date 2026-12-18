@@ -9,13 +9,14 @@ use std::slice;
 use serde_json::Value;
 use seroni_admin::AdminSection;
 use seroni_core::{ApplicationCode, Problem};
+use seroni_usecase::AnyJobType;
 use url::Url;
 
 use crate::definitions::{
     ConnectionDef, DispatchPoolDef, DocDef, EventTypeDef, FlagDef, FlagValueType, JobTargetConfig,
-    MailTypeDef, MeterDef, PermissionDef, ProcessDef, PushSyncDef, ResourceDef, RoleDef,
-    ScheduledJobDef, SubscriptionDef, canonical_resource_uri, check_client_managed_role_conflicts,
-    resolve_job_targets,
+    JobTypeDef, MailTypeDef, MeterDef, PermissionDef, ProcessDef, PushSyncDef, ResourceDef,
+    RoleDef, ScheduledJobDef, SubscriptionDef, canonical_resource_uri,
+    check_client_managed_role_conflicts, resolve_job_targets,
 };
 
 /// The module the admin sections' definitions are attributed to.
@@ -40,6 +41,7 @@ enum Def {
     Flag(FlagDef),
     Meter(MeterDef),
     Resource(ResourceDef),
+    JobType(JobTypeDef),
 }
 
 #[derive(Debug, Clone)]
@@ -111,7 +113,8 @@ impl Definitions {
                 | Def::Push(_)
                 | Def::Flag(_)
                 | Def::Meter(_)
-                | Def::Resource(_) => {}
+                | Def::Resource(_)
+                | Def::JobType(_) => {}
             }
         }
         let mut codes = BTreeSet::new();
@@ -190,6 +193,7 @@ impl Definitions {
                 flags: Vec::new(),
                 meters: Vec::new(),
                 resources: Vec::new(),
+                job_types: Vec::new(),
             },
         };
         for c in &self.list {
@@ -320,6 +324,19 @@ impl ModuleDefinitions<'_> {
     pub fn resource(self, resource: ResourceDef) -> Self {
         self.with(Def::Resource(resource))
     }
+
+    /// Declares a job type the application only sends (write-path contract section 7b), so the
+    /// module lists it ([`Catalog::job_types`]). A job type the application receives is listed by
+    /// its [`crate::Receivers::on_job`] registration and is not declared here as well. Sending does
+    /// not require a declaration. [`Definitions::catalog`] refuses a code that does not start with
+    /// the application's code, and a code declared twice.
+    pub fn job_type(self, job_type: &impl AnyJobType) -> Self {
+        self.with(Def::JobType(JobTypeDef {
+            code: job_type.code().to_owned(),
+            payload_type: job_type.payload_type().to_owned(),
+            module: String::new(),
+        }))
+    }
 }
 
 /// What [`Definitions::catalog`] needs beside the application code.
@@ -371,6 +388,7 @@ pub struct Catalog {
     flags: Vec<FlagDef>,
     meters: Vec<MeterDef>,
     resources: Vec<ResourceDef>,
+    job_types: Vec<JobTypeDef>,
 }
 
 impl Catalog {
@@ -462,6 +480,13 @@ impl Catalog {
     #[must_use]
     pub fn resources(&self) -> &[ResourceDef] {
         &self.resources
+    }
+
+    /// The job types the application declared as sent ([`ModuleDefinitions::job_type`]), each with
+    /// its declaring module, in contribution order.
+    #[must_use]
+    pub fn job_types(&self) -> &[JobTypeDef] {
+        &self.job_types
     }
 
     /// The declared permissions no role grants. Permissions reach the platform only through
@@ -724,6 +749,20 @@ impl Validation<'_> {
             Def::Flag(d) => self.flag(module, d),
             Def::Meter(d) => self.meter(module, d),
             Def::Resource(d) => self.resource(module, d),
+            Def::JobType(d) => {
+                if d.code.split(':').next() != Some(self.app.as_str()) {
+                    let message = format!(
+                        "job type code must start with the application '{}': the platform creates a job only under the code of the application that sends it",
+                        self.app
+                    );
+                    self.problem(module, &d.code, message);
+                }
+                if self.unique(module, "job type", &d.code) {
+                    let mut def = d.clone();
+                    def.module = module.to_owned();
+                    self.cat.job_types.push(def);
+                }
+            }
         }
     }
 

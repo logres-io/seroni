@@ -42,14 +42,14 @@ registered for its code, as an event reaches the handler registered for its type
 | Part | Go | Java | Rust (`seroni-usecase`, `seroni-logres`) | TypeScript (`@seroni/usecase`, `@seroni/logres`) |
 |---|---|---|---|---|
 | Event type | `event.MustType("orders:sales:order:placed")` | `new EventType("orders", "sales", "order", "placed")` | `EventType::of("orders:sales:order:placed")` | `eventTypeCode("orders:sales:order:placed")` |
-| Job type (Go) | `usecase.MustJobType[T](code)`, `jobType.Job(url, payload, opts...)`, `logres.OnJob(fc.Receivers(), jobType, h)` | not yet: the builder below | not yet: the builder below | not yet: `createDispatchJob` |
+| Job type | `usecase.MustJobType[T](code)`, `jobType.Job(url, payload, opts...)`, `logres.OnJob(fc.Receivers(), jobType, h)` | `JobType.of(code, Payload.class)`, `jobType.builder(url, payload)...build()`, `receivers.onJob(jobType, h)` | `JobType::<T>::of(code)` in a `const` (a bad code does not compile), `jobType.job(url, &payload)...build()`, `receivers.on_job(&jobType, h)` | not yet: `createDispatchJob` |
 | Job in a plan | `usecase.NewDispatchJob(code, url, opts...)` (a code built at run time, a payload that is not JSON), `plan.Dispatch(job)` | `DispatchJob.builder(code, url)...build()`, `plan.andDispatch(job)` | `DispatchJob::builder(code, url)...build()`, `plan.and_dispatch(job)` | `createDispatchJob({...})`, `andDispatch(plan, job)` |
 | Handler, default | `logres.OnDispatch(fc.Receivers(), pattern, h)` | `receivers.onDispatch(pattern, h)` | `receivers.on_dispatch(pattern, h)` | `receivers.onDispatch(pattern, h)` |
 | Handler, named | `logres.OnDispatchNamed(fc.Receivers(), endpoint, pattern, h)` | `receivers.onDispatch(endpoint, pattern, h)` | `receivers.on_dispatch_named(endpoint, pattern, h)` | `receivers.onDispatchNamed(endpoint, pattern, h)` |
 | Own target URL | `fc.DispatchTarget(endpoint)` | `receivers.dispatchTarget(endpoint)` | `receivers.dispatch_target(endpoint)` | `receivers.dispatchTarget(endpoint)` |
 | Definitions | `d.Definitions(mod).EventTypeOf(...)`, `logres.NewSubscription(...).InPool(pool)` | `Definitions.in(app.module(id)).eventType(...)`, `Definition.Subscription.of(...).inPool(pool)` | `Definitions::new()`, `defs.module(id).event_type(...)`, `SubscriptionDef::new(...).in_pool(pool)`, `defs.catalog(...)`, `SyncCommand::new(platform, catalog)` | `DefinitionsCatalog` + `PlatformClient` |
 
-**A job with a fixed code and a JSON payload is a job type (Go only so far)**, declared once next to
+**A job with a fixed code and a JSON payload is a job type (TypeScript: not yet)**, declared once next to
 its payload type: the sender's `JobType.Job` and the receiver's `logres.OnJob` (`logres.OnJobNamed`)
 use the one value, so a misspelt code or another payload type does not compile instead of failing at
 delivery. The row is the one `usecase.NewDispatchJob` writes; keep that string form for a code built
@@ -110,7 +110,7 @@ let job = DispatchJob::builder("orders:sales:payment-reminder", &reminders)
     .idempotency_key(&format!("remind:{}", cmd.id)).build()?;
 ```
 
-Java: `DispatchJob.builder(...).scheduledFor(due).expiresAt(due.plus(Duration.ofHours(24))).idempotencyKey(...).build()`; TypeScript: `createDispatchJob({ code, targetUrl, scheduledFor: due, expiresAt, idempotencyKey })`.
+Java: `jobType.builder(target, new OverdueCheck(id)).scheduledFor(due)...build()` for a job type, or `DispatchJob.builder(...).scheduledFor(due).expiresAt(due.plus(Duration.ofHours(24))).idempotencyKey(...).build()`; TypeScript: `createDispatchJob({ code, targetUrl, scheduledFor: due, expiresAt, idempotencyKey })`.
 
 ## Rules
 
