@@ -374,6 +374,18 @@ public final class FlowCatalyst {
       return catalog;
     }
 
+    /**
+     * The application's declared job types (write-path contract section 7b), sorted by code, one
+     * entry per code: those its definitions declare ({@link Definitions#jobTypes}; none while the
+     * module is disabled, since nothing is validated then) and those its receivers take ({@link
+     * Receivers#onJob}). Complete once the receivers are sealed, when {@code boot} has run.
+     *
+     * @return the entries, each with its code, payload class name, declaring module and endpoints
+     */
+    public List<JobTypeEntry> jobTypes() {
+      return receivers.jobTypeList();
+    }
+
     public DefinitionSync sync() {
       return sync;
     }
@@ -473,6 +485,7 @@ public final class FlowCatalyst {
       List<AdminSection> sections = Admin.sections(boot);
       OperatorsOnlyGuard guard = OperatorsOnlyGuard.of(sections, permissionMapping);
       DefinitionCatalog catalog = buildCatalog(boot, config, client, guard, sections, adminRole);
+      receivers.declareJobTypes(catalog.jobTypes());
       DefinitionSync sync =
           new DefinitionSync(
               client,

@@ -187,6 +187,34 @@ class GuardrailsTest {
   }
 
   @Test
+  void constantIdentifierFlagsInvalidJobTypeCodes() {
+    CompilationTestHelper.newInstance(ConstantIdentifier.class, getClass())
+        .addSourceLines(
+            "io/logres/seroni/usecase/JobType.java",
+            """
+            package io.logres.seroni.usecase;
+            public record JobType<T>(String code, Class<T> payloadType) {
+              public static <T> JobType<T> of(String code, Class<T> payloadType) { return null; }
+            }
+            """)
+        .addSourceLines(
+            "Sample.java",
+            """
+            import io.logres.seroni.usecase.JobType;
+            class Sample {
+              JobType<String> ok = JobType.of("orders:billing:export", String.class);
+              // BUG: Diagnostic contains: JobType code literal
+              JobType<String> noApp = JobType.of("export", String.class);
+              // BUG: Diagnostic contains: JobType code literal
+              JobType<String> pattern = JobType.of("orders:billing:*", String.class);
+              // BUG: Diagnostic contains: JobType code literal
+              JobType<String> upperApp = JobType.of("Orders:export", String.class);
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
   void auditDataCheckEnforcesFieldClassificationNoAuditDataAndSecretOmission() {
     CompilationTestHelper.newInstance(AuditDataCheck.class, getClass())
         .addSourceLines(

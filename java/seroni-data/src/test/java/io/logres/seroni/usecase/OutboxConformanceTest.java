@@ -67,13 +67,28 @@ class OutboxConformanceTest {
 
   @Test
   void outboxVectors() throws Exception {
-    vectors(FILE, true);
+    vectors(FILE, true, false);
   }
 
   @Test
   void timerVectors() throws Exception {
-    vectors(TIMERS_FILE, false);
+    vectors(TIMERS_FILE, false, false);
   }
+
+  /**
+   * Writes outbox.json and outbox-timers.json again with every job whose payload is JSON made
+   * through a declared job type ({@link JobType#builder}; write-path contract section 7b): the rows
+   * are the vector's, byte for byte, so a job type writes the row the string builder writes.
+   */
+  @Test
+  void outboxVectorsThroughJobTypes() throws Exception {
+    vectors(FILE, false, true);
+    vectors(TIMERS_FILE, false, true);
+  }
+
+  /** The payload of every vector job whose payload is JSON: the members the vectors use. */
+  record VectorJobData(
+      @Nullable String invoiceId, @Nullable List<Integer> amounts, @Nullable String orderId) {}
 
   @Test
   void pushVectors() throws Exception {
@@ -90,7 +105,7 @@ class OutboxConformanceTest {
             List.of(new MigrationSet("outbox", OutboxConformanceTest.class.getClassLoader(), "db/migration/outbox")));
         for (JsonNode c : doc.get("cases")) {
           ObjectNode row = (ObjectNode) c;
-          row.set("rows", write(ds, row));
+          row.set("rows", write(ds, row, false));
         }
       }
     }
@@ -127,7 +142,7 @@ class OutboxConformanceTest {
     return push;
   }
 
-  private void vectors(String file, boolean checkHistory) throws Exception {
+  private void vectors(String file, boolean checkHistory, boolean viaJobTypes) throws Exception {
     ObjectNode doc = JsonVectors.read(file);
     try (PostgresFixture pg = PostgresFixture.start()) {
       HikariConfig config = new HikariConfig();
@@ -146,7 +161,7 @@ class OutboxConformanceTest {
 
         for (JsonNode c : doc.get("cases")) {
           ObjectNode row = (ObjectNode) c;
-          row.set("rows", write(ds, row));
+          row.set("rows", write(ds, row, viaJobTypes));
         }
       }
     }
@@ -154,7 +169,7 @@ class OutboxConformanceTest {
       ObjectNode row = (ObjectNode) c;
       row.remove("error");
       try {
-        dispatchJob(row);
+        dispatchJob(row, false);
         row.putNull("error");
       } catch (IllegalArgumentException e) {
         row.put("error", e.getMessage());
@@ -163,7 +178,7 @@ class OutboxConformanceTest {
     JsonVectors.check(file, doc);
   }
 
-  private ArrayNode write(HikariDataSource ds, ObjectNode c) throws Exception {
+  private ArrayNode write(HikariDataSource ds, ObjectNode c, boolean viaJobTypes) throws Exception {
     Instant now = Instant.parse(c.get("now").asString());
     JsonNode ctx = c.get("context");
     Context context =
@@ -180,7 +195,7 @@ class OutboxConformanceTest {
     }
     List<DispatchJob> jobs = new ArrayList<>();
     for (JsonNode j : c.get("dispatchJobs")) {
-      jobs.add(dispatchJob(j));
+      jobs.add(dispatchJob(j, viaJobTypes));
     }
     List<Push> pushes = new ArrayList<>();
     if (c.has("pushes")) {
@@ -284,13 +299,24 @@ class OutboxConformanceTest {
     };
   }
 
-  private static DispatchJob dispatchJob(JsonNode j) {
-    DispatchJob.Builder b = DispatchJob.builder(j.get("code").asString(), URI.create(j.get("targetUrl").asString()));
+  private DispatchJob dispatchJob(JsonNode j, boolean viaJobTypes) {
+    String code = j.get("code").asString();
+    URI target = URI.create(j.get("targetUrl").asString());
+    DispatchJob.Builder b;
+    if (viaJobTypes && !j.has("payloadText")) {
+      VectorJobData data =
+          j.has("jsonPayload")
+              ? json.treeToValue(j.get("jsonPayload"), VectorJobData.class)
+              : new VectorJobData(null, null, null);
+      b = JobType.of(code, VectorJobData.class).builder(target, data);
+    } else {
+      b = DispatchJob.builder(code, target);
+    }
     if (j.has("id")) b.id(j.get("id").asString());
     if (j.has("kind")) b.kind(DispatchJob.Kind.valueOf(j.get("kind").asString()));
     if (j.has("source")) b.source(j.get("source").asString());
     if (j.has("subject")) b.subject(j.get("subject").asString());
-    if (j.has("jsonPayload")) b.jsonPayload(j.get("jsonPayload"));
+    if (!viaJobTypes && j.has("jsonPayload")) b.jsonPayload(j.get("jsonPayload"));
     if (j.has("payloadText")) b.payload(j.get("payloadText").asString(), j.get("contentType").asString());
     if (j.has("dataOnly")) b.dataOnly(j.get("dataOnly").asBoolean());
     if (j.has("externalId")) b.externalId(j.get("externalId").asString());

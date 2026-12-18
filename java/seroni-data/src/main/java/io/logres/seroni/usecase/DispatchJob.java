@@ -271,6 +271,7 @@ public record DispatchJob(
     private @Nullable Instant expiresAt;
     private @Nullable String dispatchPoolCode;
     private @Nullable String connectionCode;
+    private @Nullable String payloadLockedBy;
 
     private Builder(String code, URI targetUrl) {
       this.code = code;
@@ -329,6 +330,7 @@ public record DispatchJob(
      * @return this builder
      */
     public Builder payload(String text, String contentType) {
+      requirePayloadOpen("payload");
       this.payload = text;
       this.payloadContentType = contentType;
       return this;
@@ -342,6 +344,7 @@ public record DispatchJob(
      * @return this builder
      */
     public Builder jsonPayload(Object value) {
+      requirePayloadOpen("jsonPayload");
       this.payload = MAPPER.writeValueAsString(value);
       this.payloadContentType = "application/json";
       return this;
@@ -601,6 +604,24 @@ public record DispatchJob(
     public Builder connectionCode(String value) {
       this.connectionCode = value;
       return this;
+    }
+
+    /** Makes the payload final: a job type's builder, whose payload is its argument. */
+    Builder lockPayload(String jobTypeCode) {
+      this.payloadLockedBy = jobTypeCode;
+      return this;
+    }
+
+    private void requirePayloadOpen(String method) {
+      String lockedBy = payloadLockedBy;
+      if (lockedBy != null) {
+        throw new IllegalStateException(
+            "job type "
+                + lockedBy
+                + ": "
+                + method
+                + " cannot be given to a job type's builder, whose payload is its argument");
+      }
     }
 
     private static Instant instant(String field, @Nullable Instant value) {

@@ -2,6 +2,7 @@ package io.logres.seroni.flowcatalyst;
 
 import io.logres.seroni.context.ClientId;
 import io.logres.seroni.context.Context;
+import io.logres.seroni.usecase.JobType;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.util.ArrayList;
@@ -12,6 +13,7 @@ import java.util.Optional;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
+import tools.jackson.databind.JsonNode;
 
 /**
  * Where modules register handlers for what the platform delivers to this application, in
@@ -95,6 +97,7 @@ public final class Receivers {
   private final DispatchTable defaultDispatch = new DispatchTable();
   private final Map<String, DispatchTable> namedDispatch = new HashMap<>();
   private final Map<String, JobRegistration> jobs = new HashMap<>();
+  private final Map<String, KnownJobType> jobTypes = new HashMap<>();
   private final @Nullable String targetBase;
   private final String receiversPath;
   private boolean sealed;
@@ -254,6 +257,154 @@ public final class Receivers {
   public void onDispatch(String endpoint, String pattern, DispatchHandler handler) {
     requireEndpoint(endpoint);
     registerDispatch(endpoint, pattern, handler);
+  }
+
+  /**
+   * What the receivers know of one job type's code: its payload class, the module that declared it
+   * (null when only received) and the endpoints that receive it.
+   */
+  private static final class KnownJobType {
+    final Class<?> payload;
+    final @Nullable String module;
+    final List<String> endpoints = new ArrayList<>();
+
+    KnownJobType(Class<?> payload, @Nullable String module) {
+      this.payload = payload;
+      this.module = module;
+    }
+
+    String origin() {
+      if (module != null) {
+        return "declared by module '" + module + "'";
+      }
+      List<String> names = new ArrayList<>();
+      for (String e : endpoints) {
+        names.add(e.isEmpty() ? "the default endpoint" : "endpoint '" + e + "'");
+      }
+      return "received on " + String.join(", ", names);
+    }
+  }
+
+  /**
+   * Registers a handler for a declared job type on the default endpoint ({@code POST
+   * {prefix}/dispatch}). It registers exactly the job type's code (never a family) and decodes the
+   * delivery's data into the job type's payload class, so the sender's {@link
+   * io.logres.seroni.usecase.JobType#builder} and this handler cannot disagree on the code or the
+   * payload. Data that does not decode, or is absent or {@code null}, is rejected as a pattern
+   * handler's typed data is: {@code reject} with "the data of {code} does not decode into
+   * {payload class}".
+   *
+   * <p>A code has one payload class in the application: a code declared in the definitions
+   * ({@link Definitions#jobTypes}) or received elsewhere with another class is an error, and so is
+   * a second handler for the code on the same endpoint. The job type is listed by {@link
+   * FlowCatalyst.Service#jobTypes} with its endpoint; it need not be declared as well.
+   *
+   * @param <T> the payload type
+   * @param jobType the job type
+   * @param handler the handler
+   * @throws IllegalArgumentException when the code has another payload class, or already has a
+   *     handler on this endpoint
+   * @throws IllegalStateException after start-up
+   */
+  public <T> void onJob(JobType<T> jobType, JobHandler<T> handler) {
+    registerJob("", jobType, handler);
+  }
+
+  /**
+   * {@link #onJob(JobType, JobHandler)} on a named endpoint ({@code POST
+   * {prefix}/dispatch/{endpoint}}, the name as {@link #onDispatch(String, String, DispatchHandler)}
+   * takes it). A durable timer's or a process manager's job is received on a named endpoint of its
+   * own.
+   *
+   * @param <T> the payload type
+   * @param endpoint the endpoint name, matching {@code [a-z0-9][a-z0-9._-]{0,63}}
+   * @param jobType the job type
+   * @param handler the handler
+   * @throws IllegalArgumentException as {@link #onJob(JobType, JobHandler)}, and when the endpoint
+   *     is malformed
+   * @throws IllegalStateException after start-up
+   */
+  public <T> void onJob(String endpoint, JobType<T> jobType, JobHandler<T> handler) {
+    requireEndpoint(endpoint);
+    registerJob(endpoint, jobType, handler);
+  }
+
+  private <T> void registerJob(String endpoint, JobType<T> jobType, JobHandler<T> handler) {
+    String code = jobType.code();
+    Class<T> payload = jobType.payloadType();
+    DispatchHandler wrapped =
+        (ctx, delivery) -> {
+          JsonNode data = delivery.data().orElse(null);
+          T value = null;
+          if (data != null) {
+            try {
+              value = jobType.decode(data);
+            } catch (IllegalArgumentException e) {
+              value = null;
+            }
+          }
+          if (value == null) {
+            return DispatchResult.reject(
+                "the data of " + delivery.eventType() + " does not decode into " + payload.getName());
+          }
+          return handler.handle(ctx, delivery, value);
+        };
+    lock.lock();
+    try {
+      requireOpen();
+      KnownJobType known = jobTypes.get(code);
+      if (known != null && !known.payload.equals(payload)) {
+        throw new IllegalArgumentException(
+            "job type '"
+                + code
+                + "' is "
+                + known.origin()
+                + " with payload "
+                + known.payload.getName()
+                + " and cannot be received with payload "
+                + payload.getName()
+                + ": one code has one payload type");
+      }
+      registerDispatch(endpoint, code, wrapped);
+      if (known == null) {
+        known = new KnownJobType(payload, null);
+        jobTypes.put(code, known);
+      }
+      known.endpoints.add(endpoint);
+    } finally {
+      lock.unlock();
+    }
+  }
+
+  /** Records the job types of the validated definitions, before any handler is registered. */
+  void declareJobTypes(List<DefinitionCatalog.DeclaredJobType> declared) {
+    lock.lock();
+    try {
+      for (DefinitionCatalog.DeclaredJobType d : declared) {
+        jobTypes.put(d.type().code(), new KnownJobType(d.type().payloadType(), d.module()));
+      }
+    } finally {
+      lock.unlock();
+    }
+  }
+
+  /** The application's job types, one entry per code, sorted by code. */
+  List<JobTypeEntry> jobTypeList() {
+    lock.lock();
+    try {
+      List<JobTypeEntry> out = new ArrayList<>();
+      for (Map.Entry<String, KnownJobType> e : jobTypes.entrySet()) {
+        List<String> endpoints = new ArrayList<>(e.getValue().endpoints);
+        endpoints.sort(null);
+        out.add(
+            new JobTypeEntry(
+                e.getKey(), e.getValue().payload.getName(), e.getValue().module, endpoints));
+      }
+      out.sort(java.util.Comparator.comparing(JobTypeEntry::code));
+      return List.copyOf(out);
+    } finally {
+      lock.unlock();
+    }
   }
 
   private void registerDispatch(String endpoint, String pattern, DispatchHandler handler) {
