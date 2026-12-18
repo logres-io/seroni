@@ -1,5 +1,10 @@
 # Contract: push to clients (server-sent events)
 
+**Owner ruling 2026-12-18: a service publishes through the Logres push gateway and does not host
+streams. Section 18 is the service side, for every language, and where it differs from an earlier
+section it is the rule. Sections 3 to 8, 9.1, 11 and 14, and the host amendments of section 17, now
+describe a host, and the only host is the gateway (built on the Go module).**
+
 Status: **accepted 2026-11-08 (owner rulings in section 16). P1a built in Go (2026-11-08): the core
 module (`go/push`), the A1 `postgres` driver, `usecase.Push`, tickets, the HTTP routes, the
 conformance vectors and the A1 contract tests; amendments from that build in section 17. A2
@@ -1052,3 +1057,63 @@ Smallest calls made where the text was silent or could not be built as written:
       `RedisDeliveryTest`); a watch that cannot open never signals; and in each bridge a stream is
       open when the first render runs and a push committed inside that render is rendered again
       (Go `live_test.go`, Java `PushLiveTest`).
+
+## 18. A service publishes through the gateway; only the gateway hosts (owner ruling 2026-12-18)
+
+Until this ruling a service chose between hosting push itself (`postgres`, `redis`) and publishing
+through the platform's gateway (`platform`, amendment 17, Go only). Seroni is tied to the platform
+([Seroni and the Logres platform](standalone.md) section 0), and hosting streams is the platform's work:
+a second place to hold them, in four languages, served nobody. So:
+
+1. **One way.** A service's push is written to its outbox as a `PUSH` row, in the transaction of the
+   change, and the Logres push gateway delivers it. A service holds no stream, log, relay, hub,
+   subscribe route, stream token or `fw_push_*` table. The guarantee of this contract is the gateway's:
+   a push is sent only if its transaction commits; the pushes of one message group (by default one
+   topic) of one application arrive in outbox order; across groups there is no order.
+2. **A host is the gateway.** The Go module keeps the host (sections 3 to 8, the `postgres` and `redis`
+   drivers, `MultiApplication`), because the gateway is built on it. A Go module that is not a
+   multi-application host refuses `postgres` and `redis` at start-up with a problem on `push.driver` that
+   says hosting is the gateway's. Java, Rust and TypeScript have no host: the code is deleted.
+3. **The service side, every language** (amendment 17 is the Go text; the row is byte for byte the
+   vector `conformance/outbox/outbox-push.json`, which every language runs, with its `invalidPushes`):
+   - declaring topics and their rules (section 1, section 6.3's rule declaration);
+   - the plan step and the publish methods outside a use case (in the caller's transaction, and alone),
+     each writing the `PUSH` row with the instant wake-up statement of amendment 17;
+   - the options of amendment 17: no message group, a message group, the push's id, a client other than
+     the Context's;
+   - minting tickets with `push.ticket.key`, and the JWKS of that key;
+   - the rules-and-keys sync through the integration module (`POST /api/applications/{app}/push/sync`,
+     category `PUSH`, a full replace), by the `sync` command and at start-up when on-boot sync is set;
+   - long-running operations and workflows publish their progress the same way.
+4. **Settings.** `push.max-data-bytes` and `push.ticket.key` (a secret, required). `push.driver` is
+   still read: its only value for a service is `platform`, which is also the default; `postgres` and
+   `redis` are a start-up problem that names this ruling (in Go, unless the module is a
+   multi-application host, whose default stays `postgres`). Every other `push.*` setting of section 10
+   is a host setting; a service that sets one is not refused (the value is ignored with one warning), so
+   a configuration file written before the ruling still starts.
+5. **No local stand-in.** There is no memory, log or test driver. With no platform running the rows
+   wait in the outbox, as events and dispatch jobs do. A test asserts on the plan it got back or reads
+   the `PUSH` rows from `outbox_messages`; each language's test kit has a helper that returns them.
+6. **Not available to a service**, because the gateway owns the streams: a cursor (`Cursor` answers
+   empty, section 9.1's snapshot rule becomes "read the state once more when the stream reports
+   `subscribed`"); ending streams (the gateway ends those of a platform sign-out and of a revoked field
+   login itself); the in-process watch (amendment 19). **The server-rendered bridges** (Go `fwui.Live`,
+   Java `PushLive`, Rust `seroni-ui` live) therefore refresh on their fallback poll, by default every
+   15 seconds. Open for the owner: whether the page should instead listen to the gateway from the
+   browser and ask for a re-render when a push arrives.
+7. **Clients.** A reader's base URL is the platform's (`{platform}/api`): `POST /api/push/subscriptions`,
+   `GET /api/push/stream`, `GET /api/push/keys`. The application still mints the tickets, in its own
+   route; the gateway verifies them with the synced keys and applies the synced rules.
+8. **Tables.** A service's module contributes no migrations. A database that ran the `push` migration
+   set keeps `fw_push_outbox`, `fw_push_log` and `fw_push_log_head` unused; they may be dropped by hand.
+   The set stays in the Go module for a host.
+9. **Vectors.** Every language runs `topics.json` (its topic, type, data and rule-declaration cases),
+   the JWKS case of `tickets.json`, `outbox/outbox-push.json`, and the new `mint.json`: a fixed seed,
+   clock and claims, and the exact ticket each language must mint (Ed25519 signatures are
+   deterministic), so that the gateway verifies a ticket whichever language signed it. `wire.json`,
+   `replay.json`, `spelling.json`, `issued-before.json` and the verification cases of `tickets.json` are
+   the host's, run by Go.
+10. **Before production.** The gateway's load and isolation tests on the target environment
+    (`docs/push-gateway-spec.md` of the platform repository) are not done; they and their fixes come
+    before an application built on this framework goes to production.
+
