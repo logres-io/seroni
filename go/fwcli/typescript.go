@@ -68,9 +68,6 @@ func renderTS(a Answers) ([]file, error) {
 		return nil, err
 	}
 	out = append(out, file{recordPath, append(record, '\n'), 0o644})
-	if a.Standalone {
-		applyStandalone(out)
-	}
 	slices.SortFunc(out, func(x, y file) int { return strings.Compare(x.path, y.path) })
 	return out, nil
 }

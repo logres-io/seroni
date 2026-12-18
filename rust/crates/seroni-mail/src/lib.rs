@@ -6,8 +6,12 @@
 //!
 //! - In `platform` mode, `Mails` writes a `MAIL` row to `outbox_messages` for the FlowCatalyst
 //!   platform to deliver.
-//! - In `smtp` mode, `Mails` writes the same transactional `MAIL` outbox row and delivers it
-//!   directly over SMTP via [`Mails::serve_with_outbox`] (or [`Mails::deliver_outbox_item`]).
+//! - In `smtp` mode and `custom` mode, `Mails` writes no row and sends directly through a
+//!   [`MailSender`] (SMTP is the built-in one; `custom` takes yours from
+//!   [`MailBuildOptions::sender`]). A use case's mail is sent once the run has committed. **This
+//!   is not durable**: a crash between the commit and the send, or a provider outage, loses the
+//!   mail. For a mail that must not be lost, write a dispatch job in the use case and call
+//!   [`Mails::send_alone`] from the job's handler, or use `platform`.
 //! - In `log` mode (allowed only in `APP_ENV=local|test`), it logs each message after commit.
 //!
 //! Platform delivery outcomes (`platform:mail:*`) are decoded into [`MailOutcome`] and can be
@@ -16,6 +20,7 @@
 mod message;
 mod module;
 mod outcomes;
+mod sender;
 mod smtp;
 pub mod testing;
 
@@ -36,4 +41,5 @@ pub use outcomes::{
     MailOutcome, MailOutcomeParseError, MailOutcomesSubscription, mail_outcomes_subscription,
     mail_outcomes_subscription_code,
 };
+pub use sender::{MailItem, MailItemAddress, MailSendError, MailSender, SendFuture};
 pub use smtp::SmtpTlsMode;

@@ -15,10 +15,12 @@ import io.logres.seroni.usecase.ModuleStep;
 import io.logres.seroni.usecase.OutboxItem;
 import io.logres.seroni.usecase.OutboxWriter;
 import io.logres.seroni.usecase.Tx;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Duration;
+import java.time.InstantSource;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -45,10 +47,19 @@ public final class Mails {
     /** A {@code MAIL} row of the outbox, written with the change; the platform sends it. */
     PLATFORM,
     /**
-     * A {@code MAIL} row of the outbox, written with the change; the standalone outbox worker sends
-     * it directly via SMTP ({@code mail.smtp.*}). Permitted in every environment.
+     * No outbox row: the built-in SMTP sender ({@code mail.smtp.*}) sends the mail directly, once
+     * the use case's run has committed. Permitted in every environment. Not durable: a crash between
+     * the commit and the send, or a provider outage, loses the mail. For a mail that must not be
+     * lost, send it from a dispatch job's handler with {@link Mails#sendAlone}, or use the platform
+     * driver.
      */
     SMTP,
+    /**
+     * No outbox row: the {@link MailSender} given to {@link Mails#build(Boot, Declared, Database,
+     * OutboxWriter, MailSender)} sends the mail directly, once the use case's run has committed.
+     * Permitted in every environment, and not durable in the same way as {@link #SMTP}.
+     */
+    CUSTOM,
     /**
      * Nothing is written and nothing is sent: each message is logged once the run commits (its id,
      * type, client, recipients, subject and text body; the HTML body's length only), so a developer
@@ -71,7 +82,7 @@ public final class Mails {
   public static final Setting<Driver> DRIVER =
       Setting.enumOf("mail.driver", List.of(Driver.values()))
           .describedAs(
-              "How mail is sent: platform (a MAIL row of the outbox, sent by the platform), smtp (a MAIL row of the outbox, sent by the standalone outbox worker via SMTP), or log (nothing is sent, each message is logged; only when APP_ENV is local or test). Default: log when APP_ENV is local or test, otherwise platform.");
+              "How mail is sent: platform (a MAIL row of the outbox, sent by the platform), smtp (no outbox row; the built-in SMTP sender sends it directly once the change commits; not durable), custom (no outbox row; a MailSender given in code sends it directly; not durable), or log (nothing is sent, each message is logged; only when APP_ENV is local or test). Default: log when APP_ENV is local or test, otherwise platform.");
 
   public static final Setting<String> SMTP_HOST =
       Setting.string("mail.smtp.host").describedAs("SMTP server hostname when mail.driver is smtp.");
@@ -151,12 +162,32 @@ public final class Mails {
     return new Declared(copy);
   }
 
-  /** Builds {@link Mails} using the configured driver (log or platform outbox). */
+  /** Builds {@link Mails} using the configured driver, with no custom sender. */
   public static Mails build(
       Boot boot,
       Declared declared,
       @Nullable Database database,
       @Nullable OutboxWriter outbox) {
+    return build(boot, declared, database, outbox, null);
+  }
+
+  /**
+   * Builds {@link Mails} using the configured driver. {@code sender} is required with {@code
+   * mail.driver=custom} and refused with any other driver (a start-up problem either way).
+   *
+   * @param boot the boot context
+   * @param declared what {@link #declare} returned
+   * @param database the default database (the platform driver's {@code MAIL} rows)
+   * @param outbox the outbox writer (the platform driver's {@code MAIL} rows)
+   * @param sender the sender for {@code mail.driver=custom}, else null
+   * @return the module
+   */
+  public static Mails build(
+      Boot boot,
+      Declared declared,
+      @Nullable Database database,
+      @Nullable OutboxWriter outbox,
+      @Nullable MailSender sender) {
     Config config = boot.config();
     List<Problem> problems = new ArrayList<>();
     String env = config.environment();
@@ -173,15 +204,30 @@ public final class Mails {
                   + "'): a deployed service must not print mail to its log and send nothing"));
     }
     DataSource dataSource = database == null ? null : database.dataSource();
-    if ((driver == Driver.PLATFORM || driver == Driver.SMTP) && (outbox == null || dataSource == null)) {
+    if (driver == Driver.PLATFORM && (outbox == null || dataSource == null)) {
       problems.add(
           Problem.of(
               ID,
               DRIVER.key(),
-              driver.name().toLowerCase(java.util.Locale.ROOT)
-                  + " writes MAIL rows to the outbox: pass both Database and OutboxWriter to Mails.build"));
+              "platform writes MAIL rows to the outbox: pass both Database and OutboxWriter to Mails.build"));
     }
-    SmtpDelivery.Config smtpConfig = null;
+    if (driver == Driver.CUSTOM && sender == null) {
+      problems.add(
+          Problem.of(
+              ID,
+              DRIVER.key(),
+              "custom requires a MailSender: pass one to Mails.build"));
+    }
+    if (driver != Driver.CUSTOM && sender != null) {
+      problems.add(
+          Problem.of(
+              ID,
+              DRIVER.key(),
+              "a MailSender was given to Mails.build, which only mail.driver=custom uses (the driver is "
+                  + driver.name().toLowerCase(java.util.Locale.ROOT)
+                  + ")"));
+    }
+    MailSender effective = sender;
     if (driver == Driver.SMTP) {
       String host = config.find(SMTP_HOST).map(String::trim).orElse("");
       int port = config.get(SMTP_PORT);
@@ -213,7 +259,7 @@ public final class Mails {
       }
       String username = config.find(SMTP_USERNAME).map(String::trim).orElse(null);
       String password = config.find(SMTP_PASSWORD).map(io.logres.seroni.config.Secret::reveal).orElse(null);
-      smtpConfig = new SmtpDelivery.Config(host, port, from, username, password, tlsMode);
+      effective = new SmtpDelivery(new SmtpDelivery.Config(host, port, from, username, password, tlsMode));
     }
     String appName = boot.appName();
     Set<String> seen = new HashSet<>();
@@ -235,12 +281,18 @@ public final class Mails {
         boot.metrics()
             .counter(
                 "fw_mail_messages_total",
-                "Mails written, by message type (the log driver counts too).",
+                "Mails written to the outbox or handed to the sender, by message type (the log driver counts too).",
+                "type");
+    Counter failures =
+        boot.metrics()
+            .counter(
+                "fw_mail_send_failures_total",
+                "Mails a direct driver (smtp, custom) failed to send after the use case committed, by message type.",
                 "type");
     if (driver == Driver.LOG) {
       LOG.info("mail: mail.driver is log: no mail is sent, each message is logged");
     }
-    return new Mails(driver, smtpConfig, boot.ids(), counter, outbox, dataSource, declared.types());
+    return new Mails(driver, effective, boot.ids(), counter, failures, boot.clock(), outbox, dataSource, declared.types());
   }
 
   private static @Nullable String checkMailType(MailType t, String application) {
@@ -261,50 +313,34 @@ public final class Mails {
   }
 
   private final Driver driver;
-  private final SmtpDelivery.@Nullable Config smtp;
+  private final @Nullable MailSender sender;
   private final Ids ids;
   private final Counter count;
+  private final Counter failures;
+  private final InstantSource clock;
   private final @Nullable OutboxWriter outbox;
   private final @Nullable DataSource dataSource;
   private final List<MailType> types;
 
-  Mails(
+  private Mails(
       Driver driver,
+      @Nullable MailSender sender,
       Ids ids,
       Counter count,
-      @Nullable OutboxWriter outbox,
-      @Nullable DataSource dataSource,
-      List<MailType> types) {
-    this(driver, null, ids, count, outbox, dataSource, types);
-  }
-
-  Mails(
-      Driver driver,
-      SmtpDelivery.@Nullable Config smtp,
-      Ids ids,
-      Counter count,
+      Counter failures,
+      InstantSource clock,
       @Nullable OutboxWriter outbox,
       @Nullable DataSource dataSource,
       List<MailType> types) {
     this.driver = driver;
-    this.smtp = smtp;
+    this.sender = sender;
     this.ids = ids;
     this.count = count;
+    this.failures = failures;
+    this.clock = clock;
     this.outbox = outbox;
     this.dataSource = dataSource;
     this.types = List.copyOf(types);
-  }
-
-  /**
-   * Sends a {@code MAIL} outbox row's JSON payload via SMTP ({@code docs/contracts/standalone.md}
-   * section 4). Called by {@code OutboxWorker.serveMail(mails)} when {@link #driver()} is {@link
-   * Driver#SMTP}.
-   */
-  public void deliverOutboxItem(String rawJson) throws java.io.IOException {
-    if (driver != Driver.SMTP || smtp == null) {
-      throw new IllegalStateException("mail: deliverOutboxItem requires mail.driver=smtp");
-    }
-    SmtpDelivery.deliverOutboxItem(smtp, rawJson);
   }
 
   /**
@@ -325,17 +361,45 @@ public final class Mails {
     return types;
   }
 
+  private boolean direct() {
+    return driver == Driver.SMTP || driver == Driver.CUSTOM;
+  }
+
   /**
    * The plan step that sends {@code mail} with the use case's change (mail contract section 4), for
-   * the context's client: add it to the plan with {@code plan.andStep(...)}. With the platform driver
-   * it writes the {@code MAIL} row in the run's transaction, so the platform sends the mail only if
-   * the change commits; with the log driver it writes nothing. Either way the mail is counted ({@code
-   * fw_mail_messages_total{type}}) and logged once the run commits: never for an attempt a conflict
-   * discarded, never for a run that failed.
+   * the context's client: add it to the plan with {@code plan.andStep(...)}.
+   *
+   * <ul>
+   *   <li>With the platform driver it writes the {@code MAIL} row in the run's transaction, so the
+   *       platform sends the mail only if the change commits.
+   *   <li>With the smtp or custom driver it writes nothing: the sender is called once the run has
+   *       committed, never for an attempt a conflict discarded, never for a run that failed. A
+   *       sender's error cannot fail the use case, which has committed: it is logged at ERROR (the
+   *       message id, type and reference; never a recipient) and counted in {@code
+   *       fw_mail_send_failures_total{type}}. This is <b>not durable</b>: a crash between the commit
+   *       and the send, or a provider outage, loses the mail. For a mail that must not be lost,
+   *       write a dispatch job in the use case and call {@link #sendAlone} from its handler, or use
+   *       the platform driver.
+   *   <li>With the log driver it writes nothing and sends nothing.
+   * </ul>
+   *
+   * <p>The send is awaited: the use case's run returns after the sender has answered (bounded by the
+   * sender's own timeout; the built-in SMTP sender keeps its connect and read timeouts), never
+   * started in the background. A mail whose {@code expiresAt} has passed is not sent: one WARN line,
+   * not counted as a failure.
+   *
+   * <p><b>Joined runs:</b> in a run joined to a caller's transaction the after-commit step runs when
+   * the run's savepoint is released, and the caller's transaction can still roll back, so a direct
+   * driver can send a mail for a change that is then undone. With a direct driver do not send from a
+   * joined run whose caller may roll back; use the platform driver, or {@link #sendAlone} after the
+   * caller's commit. Nothing refuses it.
+   *
+   * <p>Either way the mail is counted ({@code fw_mail_messages_total{type}}: written, or handed to the
+   * sender successfully) and logged once the run commits.
    *
    * <p>The message id is made here, so call it in {@code execute}, once per mail: a retried attempt
-   * runs {@code execute} again and gets a new id for a row of its own. Correlate outcomes by the
-   * reference, not by the id.
+   * runs {@code execute} again and gets a new id. Correlate outcomes by the reference, not by the
+   * id.
    *
    * @param context who is acting, for which client (the platform's context names no client)
    * @param mail the message
@@ -343,6 +407,9 @@ public final class Mails {
    */
   public ModuleStep mail(Context context, Mail mail) {
     String id = ids.generate();
+    if (direct()) {
+      return ModuleStep.afterCommit(() -> sendAfterCommit(context, id, mail));
+    }
     ModuleStep report = ModuleStep.afterCommit(() -> counted(context, id, mail));
     if (driver == Driver.LOG) {
       return report;
@@ -357,33 +424,75 @@ public final class Mails {
    * its plan instead. It is counted and logged when it is written, since the module cannot see the
    * caller's commit.
    *
+   * <p>With the smtp or custom driver it is <b>refused</b> ({@link IllegalStateException}): the
+   * module cannot see the caller's commit and must not send a mail for a transaction that rolls
+   * back. Use {@link #mail} in a use case's plan, {@link #sendAlone} (from a dispatch job's handler
+   * for a mail that must not be lost), or the platform driver.
+   *
    * @param tx the caller's transaction
    * @param context who is acting, for which client
    * @param mail the message
    * @throws SQLException on a database error
+   * @throws IllegalStateException with a direct driver
    */
   public void send(Tx tx, Context context, Mail mail) throws SQLException {
+    if (direct()) {
+      throw new IllegalStateException(
+          "mail: Mails.send in a caller's transaction is refused with mail.driver="
+              + driver.name().toLowerCase(java.util.Locale.ROOT)
+              + ": the module cannot see the commit and must not send a mail for a transaction that rolls back."
+              + " Add Mails.mail's step to a use case's plan, call Mails.sendAlone (from a dispatch job's handler"
+              + " for a mail that must not be lost), or use mail.driver=platform");
+    }
     String id = ids.generate();
     OutboxWriter w = outbox;
-    if ((driver == Driver.PLATFORM || driver == Driver.SMTP) && w != null) {
+    if (driver == Driver.PLATFORM && w != null) {
       w.writeItem(tx, context, item(context, id, mail));
     }
     counted(context, id, mail);
   }
 
   /**
-   * {@link #send} in a transaction of its own on the default database instance (with the log driver,
-   * no transaction: nothing is written). It is counted and logged once that commits.
+   * Sends a mail on its own, with no use case: with the platform driver {@link #send} in a
+   * transaction of its own on the default database instance; with the log driver nothing is written;
+   * with the smtp or custom driver the sender is called at once and <b>its error is thrown</b>. It is
+   * counted and logged once the mail is written or handed to the sender.
+   *
+   * <p>This is the call a dispatch job's handler makes for a durable mail: the handler lets the
+   * error out and the job is delivered again. A direct driver called any other way is not durable.
    *
    * @param context who is acting, for which client
    * @param mail the message
-   * @throws SQLException on a database error
+   * @throws SQLException on a database error (the platform driver)
+   * @throws IOException when the sender did not send the mail (smtp, custom); counted in {@code
+   *     fw_mail_send_failures_total{type}}, and not logged (the caller has the error)
+   * @throws MailExpiredException with a direct driver, when the mail's {@code expiresAt} has passed:
+   *     the sender was not called, which is not a send failure; a dispatch job's handler can
+   *     acknowledge the job
    */
-  public void sendAlone(Context context, Mail mail) throws SQLException {
+  public void sendAlone(Context context, Mail mail)
+      throws SQLException, IOException, MailExpiredException {
     String id = ids.generate();
+    if (direct()) {
+      MailSender s = sender;
+      if (s == null) {
+        throw new IllegalStateException("mail: no sender for mail.driver=" + driver.name().toLowerCase(java.util.Locale.ROOT));
+      }
+      if (expired(mail)) {
+        throw new MailExpiredException(id, mail.type().code());
+      }
+      try {
+        s.send(mail.itemNode(context, id));
+      } catch (IOException | RuntimeException e) {
+        failures.labels(mail.type().code()).inc();
+        throw e;
+      }
+      counted(context, id, mail);
+      return;
+    }
     OutboxWriter w = outbox;
     DataSource ds = dataSource;
-    if ((driver == Driver.PLATFORM || driver == Driver.SMTP) && w != null && ds != null) {
+    if (driver == Driver.PLATFORM && w != null && ds != null) {
       try (Connection connection = ds.getConnection()) {
         connection.setAutoCommit(false);
         connection.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
@@ -395,6 +504,42 @@ public final class Mails {
           throw e;
         }
       }
+    }
+    counted(context, id, mail);
+  }
+
+  private boolean expired(Mail mail) {
+    return mail.expiresAt().map(t -> !clock.instant().isBefore(t)).orElse(false);
+  }
+
+  /** The after-commit step of a direct driver: send, then count, or log and count the failure. */
+  private void sendAfterCommit(Context context, String id, Mail mail) {
+    MailSender s = sender;
+    String code = mail.type().code();
+    if (expired(mail)) {
+      LoggingEventBuilder line =
+          LOG.atWarn().addKeyValue("mail_id", id).addKeyValue("mail_type", code).addKeyValue("client", context.client().value());
+      line = line.addKeyValue("reference", mail.reference().orElse(""));
+      line.log("mail not sent: it expired before the use case's commit finished; the sender was not called");
+      return;
+    }
+    try {
+      if (s == null) {
+        throw new IllegalStateException("no sender");
+      }
+      s.send(mail.itemNode(context, id));
+    } catch (Exception e) {
+      failures.labels(code).inc();
+      LoggingEventBuilder line =
+          LOG.atError()
+              .addKeyValue("mail_id", id)
+              .addKeyValue("mail_type", code)
+              .addKeyValue("client", context.client().value())
+              // the sender's error text may carry an address, so only its class is logged
+              .addKeyValue("error", e.getClass().getName());
+      line = line.addKeyValue("reference", mail.reference().orElse(""));
+      line.log("mail not sent: the sender failed after the use case committed; the mail is lost");
+      return;
     }
     counted(context, id, mail);
   }
@@ -413,6 +558,10 @@ public final class Mails {
     count.labels(code).inc();
     LoggingEventBuilder line =
         LOG.atInfo().addKeyValue("mail_id", id).addKeyValue("mail_type", code).addKeyValue("client", context.client().value());
+    if (direct()) {
+      line.addKeyValue("recipients", mail.recipients()).log("mail handed to the sender");
+      return;
+    }
     if (driver != Driver.LOG) {
       line.addKeyValue("recipients", mail.recipients()).log("mail written to the outbox");
       return;

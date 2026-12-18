@@ -1,26 +1,34 @@
 ---
 name: flowcatalyst-mail
-description: Use when an application built on the FlowCatalyst framework must send an e-mail (a notification, an invoice notice, a sign-in code) or react to whether one was delivered, bounced or dropped (Go `mail`, Java `seroni-data` `Mails`, Rust `seroni-mail` `Mails`). Covers declaring message types, building a message and sending it from a use case or a receiver, platform delivery vs standalone `mail.driver=smtp` via the PostgreSQL outbox worker, outcomes on a named dispatch endpoint, the log driver, tests with mailtest, and safety rules (no third-party provider SDKs, no attachments, no signed URLs in bodies, no recipient PII in logs).
+description: Use when an application built on the FlowCatalyst framework must send an e-mail (a notification, an invoice notice, a sign-in code) or react to whether one was delivered, bounced or dropped (Go `mail`, Java `seroni-data` `Mails`, Rust `seroni-mail` `Mails`). Covers declaring message types, building a message and sending it from a use case or a receiver, platform delivery vs the direct drivers `smtp` and `custom`, outcomes on a named dispatch endpoint, the log driver, tests with mailtest, and safety rules (no third-party provider SDKs, no attachments, no signed URLs in bodies, no recipient PII in logs).
 ---
 
 # Sending mail
 
-Applications declare their **message types** in code, render each mail themselves, and write it as a
-`MAIL` row of `outbox_messages` in the transaction of the change that causes it. Two production
-delivery modes share that exact same outbox write path:
+Applications declare their **message types** in code and render each mail themselves. How it is sent
+is `mail.driver`:
 
-- **`mail.driver=platform`** (default outside `local`/`test`): the **FlowCatalyst platform** relays
-  the `MAIL` outbox row, enforces limits, repeat/loop protection, suppression lists and pausing, and
-  returns delivery outcomes (`sent`, `delivered`, `bounced`, `complained`, `dropped`) as events.
-- **`mail.driver=smtp`** (standalone mode, `docs/contracts/standalone.md` §4): the framework's
-  built-in PostgreSQL outbox worker (`go/outbox`, Java `OutboxWorker`, Rust `seroni_usecase::OutboxWorker`)
-  claims the `MAIL` row and delivers it directly over SMTP (`mail.smtp.host`, `mail.smtp.port`,
-  `mail.smtp.from`, `mail.smtp.tls`, optional `mail.smtp.username`/`mail.smtp.password`).
+- **`mail.driver=platform`** (default outside `local`/`test`): the mail is written as a `MAIL` row of
+  `outbox_messages` in the transaction of the change that causes it; the **Logres platform** relays
+  it, enforces limits, repeat/loop protection, suppression lists and pausing, and returns delivery
+  outcomes (`sent`, `delivered`, `bounced`, `complained`, `dropped`) as events. Durable.
+- **`mail.driver=smtp`**: the framework sends over SMTP itself (`mail.smtp.host`, `mail.smtp.port`,
+  `mail.smtp.from`, `mail.smtp.tls`, optional `mail.smtp.username`/`mail.smtp.password`). No outbox
+  row is written.
+- **`mail.driver=custom`**: the same, through a sender given in code when the module is built: a
+  one-method interface (Go `mail.Transport` given with `mail.WithTransport(t)`, Java `MailSender`,
+  Rust `trait MailSender` given with `MailBuildOptions::sender`). Allowed in every environment.
 - **`mail.driver=log`** (default in `local`/`test`, refused elsewhere): writes nothing and logs each
   message after commit.
 
-With `mail.driver=platform`, the platform's delivery half is still pending; locally use `log` and in
-standalone deployments without the platform use `smtp`.
+**A direct driver (`smtp`, `custom`) is not durable.** A crash between commit and send, or a provider
+outage, loses the mail. From a use case's plan the sender is called once the run has committed, and a
+sender error is logged and counted (`fw_mail_send_failures_total{type}`), never failing the use case.
+`mails.Send` in a caller's transaction is refused. For a mail that must not be lost, write a dispatch
+job in the use case and call `mails.SendAlone` from the job's handler (it returns the sender's error,
+so the job is delivered again), or use the platform driver. A mail whose `expiresAt` has passed is not
+sent: `SendAlone` answers a distinct expired error (Go `mail.ErrExpired`), which a job handler
+acknowledges. Do not send through a direct driver from a joined run whose caller may roll back.
 
 ## Before you start
 
@@ -41,7 +49,6 @@ standalone deployments without the platform use `smtp`.
 | Message | `mail.New(type, mail.To(...), ...)` | `Mail.builder(type).to(...)...build()` | `Mail::builder(mail_type).to(...)...build()` |
 | In a use case | `mails.Mail(cx, m)` in the plan | `plan.andStep(mails.mail(cx, m))` | `plan.and_step(mails.mail(cx, m)?)` |
 | Outcomes | `logres.OnMailOutcomes(fc, logres.MailOutcomesEndpoint, h)` | `MailOutcomes.declare(...)` and `fc.serveMailOutcomes(...)` | `seroni_logres::on_mail_outcomes(&receivers, MAIL_OUTCOMES_ENDPOINT, h)` |
-| Standalone SMTP | `worker.ServeMail(mails)` (`mail.driver=smtp`) | `worker.serveMail(mails)` (`mail.driver=smtp`) | `mails.serve_with_outbox(&worker)` (`mail.driver=smtp`) |
 | Refused message | `*mail.InvalidMessageError` | `InvalidMessageException`, `reason()` | `InvalidMessageError` (`InvalidMessageReason`) |
 | Test kit | `mailtest.Written(ctx, db)`; `fakeplatform.MailOutcomeJob` | `WrittenMail.read(ds)`; `ReceiverTesting.Delivery.ofMailOutcome` | `testing::written_mail(db.pool())`; `testing::mail_outcome_delivery` |
 
@@ -109,9 +116,8 @@ The outcomes are `MailSent`, `MailDelivered`, `MailBounced` (`Permanent`), `Mail
 ## Rules
 
 - **Never add a third-party provider SDK (SES, SendGrid, Postmark) or ad-hoc mail client.** Use
-  `mail.driver=platform` when connected to FlowCatalyst, or the framework's built-in `mail.driver=smtp`
-  transactional outbox driver when running standalone (`mail.smtp.tls=none` is refused outside
-  `local`/`test`).
+  `mail.driver=platform`, or the framework's built-in `mail.driver=smtp` or a `custom` sender
+  (`mail.smtp.tls=none` is refused outside `local`/`test`).
 - **Never write a `MAIL` row yourself** (Go `usecase.ItemStep`, Java `ModuleStep.item`, Rust
   `ModuleStep::item`): they are the framework modules' seam, and the builder has already checked
   what the platform would refuse.

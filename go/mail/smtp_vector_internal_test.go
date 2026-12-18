@@ -36,7 +36,7 @@ func TestSMTPMessagesAreTheVectors(t *testing.T) {
 			if got, err := parseEnvelopeAddress(c.From); err != nil || got != c.Envelope {
 				t.Errorf("envelope %q, %v, want %q", got, err, c.Envelope)
 			}
-			var p outboxPayload
+			var p Document
 			if err := json.Unmarshal(c.Payload, &p); err != nil {
 				t.Fatal(err)
 			}

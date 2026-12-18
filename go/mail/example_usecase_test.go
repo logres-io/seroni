@@ -73,7 +73,7 @@ func (u RaiseInvoiceUseCase) Execute(_ context.Context, cx fw.Context, cmd useca
 	return usecase.NewPlan(ev, usecase.Insert(usecase.NewFresh(cx, inv), u.Invoices), send), nil
 }
 
-// Mails.Mail is a plan step: the message is written to the outbox with the change that causes it, so
+// Mails.Mail is a plan step: with the platform driver the message is written to the outbox with the change that causes it, so
 // a rolled-back change sends nothing and a committed one sends once.
 func ExampleMails_Mail_usecase() {
 	var (

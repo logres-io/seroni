@@ -6,7 +6,13 @@ use std::fmt;
 use std::sync::Arc;
 
 use jiff::SignedDuration;
+#[cfg(feature = "postgres")]
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
+#[cfg(feature = "postgres")]
+use seroni_core::BoxFuture;
+#[cfg(feature = "postgres")]
+use seroni_core::Clock;
 #[cfg(feature = "postgres")]
 use seroni_core::Context;
 use seroni_core::config::{ConfigEnum, Optional, Present, SettingHandle};
@@ -17,14 +23,18 @@ use seroni_core::{
 #[cfg(feature = "postgres")]
 use seroni_db::{Db, Tx};
 #[cfg(feature = "postgres")]
-use seroni_usecase::{ModuleStep, OutboxItem, OutboxItemType, OutboxWorker, OutboxWriter};
+use seroni_usecase::{ModuleStep, OutboxItem, OutboxItemType, OutboxWriter};
+#[cfg(feature = "postgres")]
 #[cfg(feature = "postgres")]
 use tracing::field;
 
 #[cfg(feature = "postgres")]
 use crate::message::{Address, InvalidMessageReason, Mail};
 use crate::message::{InvalidMessageError, MAX_REPEAT_WINDOW, MailType, is_valid_type_code};
-use crate::smtp::{SmtpConfig, SmtpTlsMode, contains_crlf, deliver_outbox_json};
+#[cfg(feature = "postgres")]
+use crate::sender::MailItem;
+use crate::sender::{MailSendError, MailSender};
+use crate::smtp::{SmtpConfig, SmtpSender, SmtpTlsMode, contains_crlf};
 
 /// The mail module's id and claimed configuration component (`"mail"`).
 pub const MAIL_MODULE_ID: ModuleId = ModuleId::of("mail");
@@ -34,20 +44,25 @@ pub const MAIL_MODULE_ID: ModuleId = ModuleId::of("mail");
 pub enum MailDriver {
     /// Writes a `MAIL` row to `outbox_messages`; the platform delivers it.
     Platform,
-    /// Writes a `MAIL` row to `outbox_messages`; the standalone outbox worker delivers it over SMTP.
+    /// Writes no outbox row: sends over SMTP once the use case has committed. Not durable: a crash
+    /// between the commit and the send, or a provider outage, loses the mail.
     Smtp,
+    /// Writes no outbox row: calls the [`MailSender`] given to [`MailBuildOptions::sender`] once the
+    /// use case has committed. Not durable, as `smtp` is not. Allowed in every environment.
+    Custom,
     /// Writes no outbox row and logs each message at INFO after commit (addresses, subject,
     /// plain-text body, and HTML byte length only). Refused outside `APP_ENV` `local` or `test`.
     Log,
 }
 
 impl MailDriver {
-    /// Lower-case driver name (`"platform"`, `"smtp"`, or `"log"`).
+    /// Lower-case driver name (`"platform"`, `"smtp"`, `"custom"`, or `"log"`).
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Platform => "platform",
             Self::Smtp => "smtp",
+            Self::Custom => "custom",
             Self::Log => "log",
         }
     }
@@ -60,12 +75,13 @@ impl fmt::Display for MailDriver {
 }
 
 impl ConfigEnum for MailDriver {
-    const VALUES: &'static [Self] = &[Self::Platform, Self::Smtp, Self::Log];
+    const VALUES: &'static [Self] = &[Self::Platform, Self::Smtp, Self::Custom, Self::Log];
 
     fn name(self) -> &'static str {
         match self {
             Self::Platform => "PLATFORM",
             Self::Smtp => "SMTP",
+            Self::Custom => "CUSTOM",
             Self::Log => "LOG",
         }
     }
@@ -83,7 +99,7 @@ pub mod settings {
     /// otherwise `platform`.
     pub const DRIVER: Setting<MailDriver, Optional> = Setting::new(
         Key::of("mail.driver"),
-        "How mail is sent: platform (a MAIL row of the outbox, sent by the platform), smtp (a MAIL row of the outbox delivered directly over SMTP), or log (nothing is sent, each message is logged; only when APP_ENV is local or test). Default: log when APP_ENV is local or test, otherwise platform.",
+        "How mail is sent: platform (a MAIL row of the outbox, sent by the platform), smtp (sent directly over SMTP once the use case commits; no outbox row; not durable), custom (sent by the sender given in code, with the same rules as smtp), or log (nothing is sent, each message is logged; only when APP_ENV is local or test). Default: log when APP_ENV is local or test, otherwise platform.",
     );
 
     /// `mail.smtp.host` (required when `mail.driver=smtp`).
@@ -261,9 +277,19 @@ impl Module for MailModule {
 }
 
 /// Options for [`MailDeclared::build`].
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct MailBuildOptions {
     application: Option<ApplicationCode>,
+    sender: Option<Arc<dyn MailSender>>,
+}
+
+impl fmt::Debug for MailBuildOptions {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("MailBuildOptions")
+            .field("application", &self.application)
+            .field("has_sender", &self.sender.is_some())
+            .finish()
+    }
 }
 
 impl MailBuildOptions {
@@ -272,6 +298,19 @@ impl MailBuildOptions {
     #[must_use]
     pub fn application(mut self, code: ApplicationCode) -> Self {
         self.application = Some(code);
+        self
+    }
+
+    /// Gives the [`MailSender`] that `mail.driver=custom` sends through. `custom` requires one,
+    /// and a sender with any other driver is a start-up problem.
+    ///
+    /// A direct driver is not durable: the sender is called once a use case has committed, and a
+    /// crash between the commit and the send, or a provider outage, loses the mail. For a mail that
+    /// must not be lost, write a dispatch job in the use case and call [`Mails::send_alone`] from
+    /// the job's handler, or use `mail.driver=platform`.
+    #[must_use]
+    pub fn sender(mut self, sender: impl MailSender) -> Self {
+        self.sender = Some(Arc::new(sender));
         self
     }
 }
@@ -292,14 +331,17 @@ impl MailDeclared {
     /// Builds the [`Mails`] service (mail contract sections 2 and 6).
     ///
     /// With `mail.driver=platform`, both `seroni_usecase::OutboxModule` (registered on `AppBuilder`)
-    /// and `db` (`Some(&db)`) are required. With `mail.driver=log`, `db` is unused and `APP_ENV`
-    /// must be `local` or `test`.
+    /// and `db` (`Some(&db)`) are required. With `smtp` or `custom` no outbox row is written, so
+    /// neither is needed; `custom` requires a sender ([`MailBuildOptions::sender`]) and no other
+    /// driver accepts one. With `mail.driver=log`, `db` is unused and `APP_ENV` must be `local`
+    /// or `test`.
     ///
     /// # Errors
     ///
     /// Reports every start-up problem at once as a [`StartupError`]: malformed or foreign type
     /// codes, duplicate codes, blank names, repeat windows outside `0..=24h`, `mail.driver=log`
-    /// outside `local`/`test`, or `mail.driver=platform` without the outbox and database.
+    /// outside `local`/`test`, `mail.driver=platform` without the outbox and database,
+    /// `mail.driver=custom` without a sender, or a sender with any other driver.
     #[cfg(feature = "postgres")]
     pub fn build(
         &self,
@@ -307,13 +349,20 @@ impl MailDeclared {
         db: Option<&Db>,
         opts: MailBuildOptions,
     ) -> Result<Mails, StartupError> {
-        let (driver, smtp, counter) = self.validate_and_resolve(boot, db.is_some(), &opts)?;
+        let Resolved {
+            driver,
+            sender,
+            counter,
+            failures,
+        } = self.validate_and_resolve(boot, db.is_some(), opts)?;
         let outbox = OutboxWriter::new(boot.ids().clone(), boot.clock());
         Ok(Mails {
             driver,
-            smtp,
+            sender,
+            clock: boot.clock(),
             ids: boot.ids().clone(),
             counter,
+            failures,
             types: Arc::from(self.types.clone()),
             outbox,
             db: db.cloned(),
@@ -328,10 +377,9 @@ impl MailDeclared {
     /// Reports every start-up problem at once as a [`StartupError`].
     #[cfg(not(feature = "postgres"))]
     pub fn build(&self, boot: &Boot, opts: MailBuildOptions) -> Result<Mails, StartupError> {
-        let (driver, smtp, _counter) = self.validate_and_resolve(boot, false, &opts)?;
+        let Resolved { driver, .. } = self.validate_and_resolve(boot, false, opts)?;
         Ok(Mails {
             driver,
-            smtp,
             ids: boot.ids().clone(),
             types: Arc::from(self.types.clone()),
         })
@@ -341,8 +389,8 @@ impl MailDeclared {
         &self,
         boot: &Boot,
         has_db: bool,
-        opts: &MailBuildOptions,
-    ) -> Result<(MailDriver, Option<SmtpConfig>, Counter), StartupError> {
+        opts: MailBuildOptions,
+    ) -> Result<Resolved, StartupError> {
         let app_code = opts
             .application
             .as_ref()
@@ -378,7 +426,16 @@ impl MailDeclared {
             MailDriver::Platform
         });
 
-        let mut smtp_cfg = None;
+        let mut sender: Option<Arc<dyn MailSender>> = None;
+        if driver != MailDriver::Custom && opts.sender.is_some() {
+            problems.push(Problem::new(
+                Some(MAIL_MODULE_ID.as_str()),
+                Some("mail.driver"),
+                format!(
+                    "a sender was given but mail.driver is {driver}: a sender is used only with mail.driver=custom"
+                ),
+            ));
+        }
         match driver {
             MailDriver::Log if !is_local => {
                 problems.push(Problem::new(
@@ -403,17 +460,6 @@ impl MailDeclared {
                 }
             }
             MailDriver::Smtp => {
-                let has_outbox = boot
-                    .migration_sets()
-                    .iter()
-                    .any(|s| s.module().as_str() == "outbox");
-                if !has_outbox || !has_db {
-                    problems.push(Problem::new(
-                        Some(MAIL_MODULE_ID.as_str()),
-                        Some("mail.driver"),
-                        "smtp writes MAIL rows to the outbox: MailDeclared::build needs OutboxModule and the default database instance (with the postgres feature)",
-                    ));
-                }
                 let host = boot
                     .config()
                     .find(self.smtp_host)
@@ -465,42 +511,58 @@ impl MailDeclared {
                     .find(self.smtp_username)
                     .filter(|u| !u.is_empty());
                 let password = boot.config().find(self.smtp_password);
-                smtp_cfg = Some(SmtpConfig {
+                sender = Some(Arc::new(SmtpSender::new(SmtpConfig {
                     host,
                     port,
                     from,
                     username,
                     password,
                     tls,
-                });
+                })));
+            }
+            MailDriver::Custom => {
+                if opts.sender.is_some() {
+                    sender.clone_from(&opts.sender);
+                } else {
+                    problems.push(Problem::new(
+                        Some(MAIL_MODULE_ID.as_str()),
+                        Some("mail.driver"),
+                        "custom needs a sender: give one with MailBuildOptions::sender",
+                    ));
+                }
             }
             MailDriver::Log => {}
         }
 
-        let counter = match boot.metrics().counter(
+        let mut counter_of =
+            |name: &str, help: &str| match boot.metrics().counter(name, help, &["type"]) {
+                Ok(c) => Some(c),
+                Err(e) => {
+                    problems.push(Problem::new(
+                        Some(MAIL_MODULE_ID.as_str()),
+                        None,
+                        e.to_string(),
+                    ));
+                    None
+                }
+            };
+        let counter = counter_of(
             "fw_mail_messages_total",
-            "Mails written, by message type (the log driver counts too).",
-            &["type"],
-        ) {
-            Ok(c) => Some(c),
-            Err(e) => {
-                problems.push(Problem::new(
-                    Some(MAIL_MODULE_ID.as_str()),
-                    None,
-                    e.to_string(),
-                ));
-                None
-            }
-        };
+            "Mails written to the outbox or handed to the sender, by message type (the log driver counts too).",
+        );
+        let failures = counter_of(
+            "fw_mail_send_failures_total",
+            "Mails a direct driver (smtp or custom) could not send after their use case committed, by message type.",
+        );
 
         if !problems.is_empty() {
             return Err(StartupError::new(problems));
         }
-        let Some(counter) = counter else {
+        let (Some(counter), Some(failures)) = (counter, failures) else {
             return Err(StartupError::of(
                 Some(MAIL_MODULE_ID.as_str()),
                 None,
-                "failed to register fw_mail_messages_total metric",
+                "failed to register the mail metrics",
             ));
         };
 
@@ -508,8 +570,22 @@ impl MailDeclared {
             tracing::info!("mail: mail.driver is log: no mail is sent, each message is logged");
         }
 
-        Ok((driver, smtp_cfg, counter))
+        Ok(Resolved {
+            driver,
+            sender,
+            counter,
+            failures,
+        })
     }
+}
+
+/// What [`MailDeclared`] validation resolves from configuration.
+#[cfg_attr(not(feature = "postgres"), allow(dead_code))]
+struct Resolved {
+    driver: MailDriver,
+    sender: Option<Arc<dyn MailSender>>,
+    counter: Counter,
+    failures: Counter,
 }
 
 fn type_problem(t: &MailType, app_code: &str) -> Option<String> {
@@ -543,17 +619,41 @@ pub enum MailError {
     /// Outbox or database failure (never contains recipient PII).
     #[error("mail: outbox write failed: {0}")]
     Outbox(String),
+    /// The call is refused under the active driver, with the alternatives in the text.
+    #[error("mail: {0}")]
+    Refused(String),
+    /// The sender of a direct driver ([`MailDriver::Smtp`], [`MailDriver::Custom`]) could not send
+    /// the mail. Only [`Mails::send_alone`] returns it; a use case's mail is sent after its commit,
+    /// where a failure is logged and counted instead.
+    #[error("mail: the sender failed: {0}")]
+    Send(#[from] MailSendError),
+    /// The mail's `expiresAt` has passed, so no sender was called. Only [`Mails::send_alone`]
+    /// returns it, and it is distinct from [`MailError::Send`] so that a dispatch job's handler
+    /// can acknowledge the job instead of having it delivered again.
+    #[error("mail: the mail has expired and was not sent")]
+    Expired,
 }
 
 /// Built mail service: produces use-case plan steps ([`Mails::mail`]) and sends notifications
 /// outside use cases ([`Mails::send`], [`Mails::send_alone`]).
+///
+/// **A direct driver (`smtp`, `custom`) is not durable.** It writes no outbox row and calls the
+/// sender once the use case has committed; a crash between the commit and the send, or a provider
+/// outage, loses the mail. For a mail that must not be lost, write a dispatch job in the use case
+/// and call [`Mails::send_alone`] from the job's handler (return its error so the job is delivered
+/// again), or use `mail.driver=platform`.
 #[derive(Clone)]
 pub struct Mails {
     driver: MailDriver,
-    smtp: Option<SmtpConfig>,
     ids: Ids,
     #[cfg(feature = "postgres")]
+    sender: Option<Arc<dyn MailSender>>,
+    #[cfg(feature = "postgres")]
+    clock: Arc<dyn Clock>,
+    #[cfg(feature = "postgres")]
     counter: Counter,
+    #[cfg(feature = "postgres")]
+    failures: Counter,
     types: Arc<[MailType]>,
     #[cfg(feature = "postgres")]
     outbox: OutboxWriter,
@@ -595,57 +695,6 @@ impl Mails {
         self.ids.generate()
     }
 
-    /// Delivers one serialized `MAIL` outbox JSON payload over SMTP (`mail.driver=smtp`).
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if `mail.driver` is not `smtp`, the payload is malformed, or SMTP delivery
-    /// fails. Errors never contain recipient addresses or SMTP credentials.
-    pub async fn deliver_outbox_item(&self, payload_json: &str) -> Result<(), String> {
-        let Some(cfg) = &self.smtp else {
-            return Err("mail: deliver_outbox_item requires mail.driver=smtp".to_owned());
-        };
-        deliver_outbox_json(cfg, payload_json).await
-    }
-
-    /// Wires standalone SMTP delivery onto `worker` (`docs/contracts/standalone.md` §4).
-    ///
-    /// - With [`MailDriver::Smtp`]: registers [`Self::deliver_outbox_item`] via `worker.on_mail`.
-    /// - With [`MailDriver::Log`]: no-op.
-    /// - With [`MailDriver::Platform`]: returns [`StartupError`] so standalone delivery is never
-    ///   wired alongside platform mail delivery.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StartupError`] when `mail.driver` is `platform` or `worker` already has a mail
-    /// handler registered.
-    #[cfg(feature = "postgres")]
-    pub fn serve_with_outbox(&self, worker: &OutboxWorker) -> Result<(), StartupError> {
-        match self.driver {
-            MailDriver::Log => Ok(()),
-            MailDriver::Platform => Err(StartupError::of(
-                Some(MAIL_MODULE_ID.as_str()),
-                Some("serve_with_outbox"),
-                "mail.driver is platform; serve_with_outbox is for standalone SMTP delivery (mail.driver=smtp)",
-            )),
-            MailDriver::Smtp => {
-                let mails = self.clone();
-                worker
-                    .on_mail(Arc::new(move |payload| {
-                        let mails = mails.clone();
-                        Box::pin(async move { mails.deliver_outbox_item(&payload).await })
-                    }))
-                    .map_err(|msg| {
-                        StartupError::of(
-                            Some(MAIL_MODULE_ID.as_str()),
-                            Some("serve_with_outbox"),
-                            msg,
-                        )
-                    })
-            }
-        }
-    }
-
     #[cfg(feature = "postgres")]
     fn check_declared(&self, mail: &Mail) -> Result<(), MailError> {
         let found = self.types.iter().any(|t| t.same_identity(mail.mail_type()));
@@ -661,16 +710,33 @@ impl Mails {
         Ok(())
     }
 
-    /// Returns a [`ModuleStep`] that sends `mail` atomically with a use case's plan
-    /// (mail contract section 4).
+    /// Returns a [`ModuleStep`] that sends `mail` with a use case's plan (mail contract section 4).
     ///
     /// - With [`MailDriver::Platform`]: writes a `MAIL` row to `outbox_messages` in plan order
     ///   inside the attempt's transaction (`ModuleStep::item`), then counts
     ///   (`fw_mail_messages_total{type}`) and logs metadata (id, type, client, recipient count —
     ///   never addresses, subject or bodies) once the transaction commits
     ///   (`ModuleStep::after_commit`).
+    /// - With [`MailDriver::Smtp`] or [`MailDriver::Custom`]: writes no row. Once the run has
+    ///   committed (never for a discarded attempt or a failed run) the sender is called and
+    ///   **awaited**: `run` returns only once the sender has answered, bounded by the sender's own
+    ///   timeout (the built-in SMTP sender keeps its timeout). A sender error cannot fail the use
+    ///   case, which has committed: it is logged at ERROR (message id, type, reference; never a
+    ///   recipient) and counted in `fw_mail_send_failures_total{type}`. A mail whose `expiresAt`
+    ///   has passed on the application's clock is not sent: one WARN line, no failure count. A
+    ///   mail handed to the sender is counted in
+    ///   `fw_mail_messages_total{type}` and logged at INFO. **Not durable**: a crash between the
+    ///   commit and the send, or a provider outage, loses the mail. For a mail that must not be
+    ///   lost, write a dispatch job in the use case and call [`Self::send_alone`] from its handler,
+    ///   or use `mail.driver=platform`.
     /// - With [`MailDriver::Log`]: writes no row; after commit, increments the counter and logs
     ///   the message at INFO (with HTML byte length only, never HTML content).
+    ///
+    /// **Joined runs.** In a run joined to a caller's transaction the after-commit step runs when
+    /// the run's savepoint is released, while the caller's transaction can still roll back, so a
+    /// direct driver can send a mail for a change that is then undone. With a direct driver, do
+    /// not send from a joined run whose caller may roll back: use the platform driver, or
+    /// [`Self::send_alone`] after the caller's commit. Nothing refuses it.
     ///
     /// Call this inside `UseCase::execute`: a retried attempt gets a fresh TSID for its own row.
     /// Correlate delivery outcomes by [`Mail::reference`].
@@ -683,6 +749,20 @@ impl Mails {
     pub fn mail(&self, cx: &Context, mail: Mail) -> Result<ModuleStep<'_>, MailError> {
         self.check_declared(&mail)?;
         let id = self.ids.generate();
+        if let Some(sender) = self.direct_sender() {
+            let item = direct_item(cx, &id, &mail)?;
+            let sent = DirectSend {
+                meta: DirectMeta::new(cx, &id, &mail),
+                counter: self.counter.clone(),
+                failures: self.failures.clone(),
+                expires_at: mail.expires_at(),
+                clock: Arc::clone(&self.clock),
+            };
+            let sender = Arc::clone(sender);
+            return Ok(ModuleStep::after_commit_async(move || {
+                Box::pin(sent.run(sender, item))
+            }));
+        }
         let report_data = ReportData::new(self.driver, cx, id.clone(), &mail);
         let counter = self.counter.clone();
         let after_commit = ModuleStep::after_commit(move || {
@@ -690,7 +770,7 @@ impl Mails {
         });
         match self.driver {
             MailDriver::Log => Ok(after_commit),
-            MailDriver::Platform | MailDriver::Smtp => {
+            MailDriver::Platform | MailDriver::Smtp | MailDriver::Custom => {
                 let payload = mail.item_json(cx, &id);
                 let item = OutboxItem::new(OutboxItemType::Mail, id, payload);
                 Ok(ModuleStep::steps([ModuleStep::item(item), after_commit]))
@@ -704,16 +784,28 @@ impl Mails {
     /// With [`MailDriver::Platform`], writes the `MAIL` row via [`OutboxWriter::write_item`].
     /// Counts and logs when written (since this method cannot observe the caller's commit).
     ///
+    /// **Refused with [`MailDriver::Smtp`] and [`MailDriver::Custom`]**: the module cannot see the
+    /// caller's commit and must not send a mail for a transaction that rolls back. Use
+    /// [`Self::mail`] in a use case (sent after the commit), [`Self::send_alone`] (sent at once,
+    /// from a dispatch job's handler when the mail must not be lost), or `mail.driver=platform`.
+    ///
     /// # Errors
     ///
     /// Returns [`MailError::InvalidMessage`] if the type was not declared on this `Mails`
-    /// instance, or [`MailError::Outbox`] on database failure.
+    /// instance, [`MailError::Refused`] under a direct driver, or [`MailError::Outbox`] on
+    /// database failure.
     #[cfg(feature = "postgres")]
     pub async fn send(&self, tx: &mut Tx, cx: &Context, mail: Mail) -> Result<(), MailError> {
         self.check_declared(&mail)?;
+        if self.direct_sender().is_some() {
+            return Err(MailError::Refused(format!(
+                "mail.driver={} cannot send inside a transaction the caller owns: the module cannot see the commit and would send a mail for a transaction that rolls back; use Mails::mail in a use case (sent after the commit), Mails::send_alone (sent at once; call it from a dispatch job's handler for a mail that must not be lost), or mail.driver=platform",
+                self.driver
+            )));
+        }
         let id = self.ids.generate();
         let report_data = ReportData::new(self.driver, cx, id.clone(), &mail);
-        if matches!(self.driver, MailDriver::Platform | MailDriver::Smtp) {
+        if self.driver == MailDriver::Platform {
             let payload = mail.item_json(cx, &id);
             let item = OutboxItem::new(OutboxItemType::Mail, id, payload);
             self.outbox
@@ -725,20 +817,44 @@ impl Mails {
         Ok(())
     }
 
-    /// Sends `mail` in its own `READ COMMITTED` transaction on the default database instance
-    /// (with [`MailDriver::Log`], opens no transaction and writes nothing). Counts and logs once
-    /// committed.
+    /// Sends `mail` on its own.
+    ///
+    /// - With [`MailDriver::Platform`]: writes the `MAIL` row in its own `READ COMMITTED`
+    ///   transaction on the default database instance, then counts and logs once committed.
+    /// - With [`MailDriver::Smtp`] and [`MailDriver::Custom`]: calls the sender at once and
+    ///   **returns its error** and counts it in `fw_mail_send_failures_total{type}` (no ERROR line:
+    ///   the caller has the error). A mail whose `expiresAt` has passed is not sent and gives
+    ///   [`MailError::Expired`], which a dispatch job's handler can acknowledge instead of having
+    ///   the job delivered again. Writes no row. This is the call a dispatch job's handler makes for
+    ///   a mail that must not be lost: the handler returns the error and the job is delivered
+    ///   again. Counts and logs when the sender accepted the mail.
+    /// - With [`MailDriver::Log`]: opens no transaction and writes nothing.
     ///
     /// # Errors
     ///
     /// Returns [`MailError::InvalidMessage`] if the type was not declared on this `Mails`
-    /// instance, or [`MailError::Outbox`] on database failure.
+    /// instance, [`MailError::Send`] when a direct driver's sender fails,
+    /// [`MailError::Expired`] when the mail has expired, or
+    /// [`MailError::Outbox`] on database failure.
     #[cfg(feature = "postgres")]
     pub async fn send_alone(&self, cx: &Context, mail: Mail) -> Result<(), MailError> {
         self.check_declared(&mail)?;
         let id = self.ids.generate();
+        if let Some(sender) = self.direct_sender() {
+            let item = direct_item(cx, &id, &mail)?;
+            if is_expired(mail.expires_at(), self.clock.as_ref()) {
+                return Err(MailError::Expired);
+            }
+            let meta = DirectMeta::new(cx, &id, &mail);
+            if let Err(e) = sender.send(&item).await {
+                meta.count_failure(&self.failures);
+                return Err(MailError::Send(e));
+            }
+            meta.record_sent(&self.counter);
+            return Ok(());
+        }
         let report_data = ReportData::new(self.driver, cx, id.clone(), &mail);
-        if matches!(self.driver, MailDriver::Platform | MailDriver::Smtp) {
+        if self.driver == MailDriver::Platform {
             let Some(ref db) = self.db else {
                 return Err(MailError::Outbox(
                     "outbox mail driver has no database configured".to_owned(),
@@ -760,6 +876,118 @@ impl Mails {
         }
         report_data.record_and_log(&self.counter);
         Ok(())
+    }
+
+    /// The sender of a direct driver; `None` for `platform` and `log`.
+    #[cfg(feature = "postgres")]
+    fn direct_sender(&self) -> Option<&Arc<dyn MailSender>> {
+        match self.driver {
+            MailDriver::Smtp | MailDriver::Custom => self.sender.as_ref(),
+            MailDriver::Platform | MailDriver::Log => None,
+        }
+    }
+}
+
+/// The mail item document a direct driver's sender is given: exactly what a `MAIL` row carries.
+#[cfg(feature = "postgres")]
+fn direct_item(cx: &Context, id: &str, mail: &Mail) -> Result<MailItem, MailError> {
+    serde_json::from_str(&mail.item_json(cx, id)).map_err(|_| {
+        MailError::Send(MailSendError::new(
+            "the mail item document could not be read back",
+        ))
+    })
+}
+
+/// What a direct driver may log and count about one mail: never an address, subject or body.
+#[cfg(feature = "postgres")]
+struct DirectMeta {
+    mail_id: String,
+    mail_type: String,
+    client: String,
+    recipients: usize,
+    reference: Option<String>,
+}
+
+#[cfg(feature = "postgres")]
+impl DirectMeta {
+    fn new(cx: &Context, id: &str, mail: &Mail) -> Self {
+        Self {
+            mail_id: id.to_owned(),
+            mail_type: mail.mail_type().code().to_owned(),
+            client: cx.client().as_str().to_owned(),
+            recipients: mail.recipient_count(),
+            reference: mail.reference().map(str::to_owned),
+        }
+    }
+
+    fn record_sent(&self, counter: &Counter) {
+        if let Ok(series) = counter.labels(&[&self.mail_type]) {
+            series.inc();
+        }
+        tracing::info!(
+            mail_id = %self.mail_id,
+            mail_type = %self.mail_type,
+            client = %self.client,
+            recipients = self.recipients,
+            "mail handed to the sender"
+        );
+    }
+
+    fn count_failure(&self, failures: &Counter) {
+        if let Ok(series) = failures.labels(&[&self.mail_type]) {
+            series.inc();
+        }
+    }
+
+    fn record_failure(&self, failures: &Counter, cause: &str) {
+        self.count_failure(failures);
+        tracing::error!(
+            mail_id = %self.mail_id,
+            mail_type = %self.mail_type,
+            reference = self.reference.as_deref().unwrap_or(""),
+            cause = %cause,
+            "mail committed by a use case could not be sent (a direct mail driver is not durable)"
+        );
+    }
+}
+
+/// Reports whether `expires_at` has passed on `clock`.
+#[cfg(feature = "postgres")]
+fn is_expired(expires_at: Option<Timestamp>, clock: &dyn Clock) -> bool {
+    expires_at.is_some_and(|at| at <= clock.now())
+}
+
+/// A use case's mail to send once the run has committed.
+#[cfg(feature = "postgres")]
+struct DirectSend {
+    meta: DirectMeta,
+    counter: Counter,
+    failures: Counter,
+    expires_at: Option<Timestamp>,
+    clock: Arc<dyn Clock>,
+}
+
+#[cfg(feature = "postgres")]
+impl DirectSend {
+    /// Sends the mail and says what happened. The runner awaits this before `run` returns, so
+    /// the wait is bounded by the sender's own timeout. An expired mail is not sent: that is a
+    /// WARN line, not a send failure.
+    fn run(self, sender: Arc<dyn MailSender>, item: MailItem) -> BoxFuture<'static, ()> {
+        Box::pin(async move {
+            if is_expired(self.expires_at, self.clock.as_ref()) {
+                tracing::warn!(
+                    mail_id = %self.meta.mail_id,
+                    mail_type = %self.meta.mail_type,
+                    reference = self.meta.reference.as_deref().unwrap_or(""),
+                    "mail expired before it could be sent and was not sent"
+                );
+                return;
+            }
+            match sender.send(&item).await {
+                Ok(()) => self.meta.record_sent(&self.counter),
+                Err(e) => self.meta.record_failure(&self.failures, &e.to_string()),
+            }
+        })
     }
 }
 
@@ -794,7 +1022,7 @@ impl ReportData {
         let mail_type = mail.mail_type().code().to_owned();
         let client = cx.client().as_str().to_owned();
         match driver {
-            MailDriver::Platform | MailDriver::Smtp => Self::Platform {
+            MailDriver::Platform | MailDriver::Smtp | MailDriver::Custom => Self::Platform {
                 mail_id,
                 mail_type,
                 client,

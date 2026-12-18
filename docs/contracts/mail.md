@@ -107,6 +107,31 @@ Java  plan.andStep(mails.mail(cx, message))     Mail.builder(type)...build()
   `Pushes.Publish` and `PublishAlone` ([push](push.md) section 2).
 - Sending returns when the row is written. Nothing is known about delivery then; outcomes arrive as
   events (section 9). There is no synchronous send.
+- **The direct drivers (`smtp`, `custom`; section 6; amended 2026-12-18)** write no row. The three
+  ways to send then behave as follows:
+  - the plan step: the sender is called once the run has committed, never for an attempt that was
+    discarded or a run that failed. The use case has committed, so a sender error cannot fail it: it
+    is logged at ERROR (message id, type, reference; never a recipient) and counted in
+    `fw_mail_send_failures_total{type}`;
+  - `Mails.Send` in the caller's transaction is **refused**, with an error that names the
+    alternatives: the module cannot see the caller's commit and must not send a mail for a
+    transaction that rolls back;
+  - `Mails.SendAlone` calls the sender at once and **returns its error**.
+  - The send is awaited: the run returns once the sender has answered or failed, bounded by the
+    sender's own timeout. It is never started in the background.
+  - **An expired mail is not sent.** Before a sender is called the mail's `expiresAt` is checked
+    against the application's clock. From the plan step that is one WARN line (message id, type,
+    reference) and neither a failure nor a sent mail; `SendAlone` answers a distinct "expired" outcome,
+    so a dispatch job's handler acknowledges the job and does not have it delivered again.
+  - `fw_mail_send_failures_total{type}` counts every failed send, from the plan step and from
+    `SendAlone`. The ERROR line is the plan step's only: `SendAlone`'s caller has the error.
+  - **Joined runs.** In a joined run the plan step sends when the run's savepoint is released, and the
+    caller's transaction can still roll back. With a direct driver, do not send from a joined run
+    whose caller may roll back: use the `platform` driver, or `SendAlone` after the caller's commit.
+- **A direct driver is not durable.** A crash between the commit and the send, or an outage of the
+  provider, loses the mail. For a mail that must not be lost, use the `platform` driver, or write a
+  dispatch job in the use case and call `SendAlone` from its handler: the handler returns the
+  sender's error and the job is delivered again.
 - **Rendering** happens before the message is built, in the application: a templ component or a JTE
   template with the page language of the recipient, producing the `html`, and a plain function
   producing the `text`. The framework adds nothing to the bodies.
@@ -140,6 +165,21 @@ application's outbox and never fails a use case.
   subject and text body (the HTML body's length only), so a developer can read a sign-in link from
   the console. **Refused at start-up unless `APP_ENV` is `local` or `test`**, as the `folder` object
   store is: a deployed service must not print mail to its log and send nothing.
+
+- **`smtp`** (amended 2026-12-18): a direct driver (section 4). The built-in sender delivers over
+  SMTP, configured under `mail.smtp.*` (`host` and `from` required, `port` default 587, `username`,
+  `password` a secret, `tls` one of `starttls` (default), `tls`, or `none`, which is refused outside
+  `APP_ENV` `local` and `test`). Header values (`From`, `To`, `Subject`, `Reply-To`) refuse CR and LF;
+  recipients and the password are never logged or put on a span. Allowed in every environment.
+- **`custom`** (amended 2026-12-18): a direct driver whose sender the application gives in code when
+  the module is built. A sender is one operation: send this mail, given the item of section 5 as the
+  platform would have received it, and answer nothing or an error. `custom` without a sender, and a
+  sender with any other driver, are start-up problems. Allowed in every environment. The shape is
+  each language's own (Go `mail.Transport` given with `mail.WithTransport`, Java `MailSender`, Rust
+  `trait MailSender`, TypeScript `MailSender`).
+
+Until 2026-12-18 `smtp` wrote a `MAIL` row that an in-process outbox worker sent. The worker is
+removed ([standalone](standalone.md) section 2) and nothing in a service reads the outbox.
 
 Default: `log` when `APP_ENV` is `local` or `test`, otherwise `platform`. There is no in-memory
 recording driver in this contract (owner ruling 2): a use-case test asserts on the plan it got back.

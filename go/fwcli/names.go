@@ -38,9 +38,6 @@ type Answers struct {
 	Subdomain string `json:"subdomain"`
 	// Port is the local HTTP port.
 	Port int `json:"port"`
-	// Standalone scaffolds the service to run against PostgreSQL and a standard OIDC provider
-	// without requiring the FlowCatalyst platform (docs/contracts/standalone.md section 5).
-	Standalone bool `json:"standalone,omitempty"`
 }
 
 func (a Answers) isJava() bool { return a.Lang == LangJava }

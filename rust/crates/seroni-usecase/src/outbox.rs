@@ -129,7 +129,9 @@ impl OutboxItem {
 
 /// The migration set of the outbox table, recorded under the Java module id `outbox`: `V0001` is
 /// the FlowCatalyst Java SDK's `001_create_outbox_messages.sql` byte for byte, `V0002` widens
-/// `client_id` to 100 characters, `V0003` adds the worker claim and message-group indexes.
+/// `client_id` to 100 characters, `V0003` added four partial indexes for the in-process outbox
+/// worker, and `V0004` drops them: the worker was removed on 2026-12-18 and nothing in a service
+/// reads the table (an applied migration is never edited).
 #[must_use]
 pub fn migration_set() -> MigrationSet {
     MigrationSet::new(
@@ -146,6 +148,10 @@ pub fn migration_set() -> MigrationSet {
             MigrationFile::embedded(
                 "V0003__outbox_worker_indexes.sql",
                 include_bytes!("../migrations/outbox/V0003__outbox_worker_indexes.sql"),
+            ),
+            MigrationFile::embedded(
+                "V0004__drop_outbox_worker_indexes.sql",
+                include_bytes!("../migrations/outbox/V0004__drop_outbox_worker_indexes.sql"),
             ),
         ],
     )

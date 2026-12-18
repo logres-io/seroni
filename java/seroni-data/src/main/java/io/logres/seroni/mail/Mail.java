@@ -240,6 +240,11 @@ public final class Mail {
     return JSON.writeValueAsString(o);
   }
 
+  /** {@link #item} decoded, the argument of a {@link MailSender}. */
+  tools.jackson.databind.JsonNode itemNode(Context context, String id) {
+    return JSON.readTree(item(context, id));
+  }
+
   private static void putIfSet(Map<String, Object> o, String key, @Nullable String value) {
     if (value != null && !value.isEmpty()) {
       o.put(key, value);

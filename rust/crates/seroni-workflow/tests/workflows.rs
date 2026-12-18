@@ -407,3 +407,143 @@ async fn expense_approval_workflow_end_to_end() {
     assert!(detail.mermaid.contains("stateDiagram-v2"));
     assert!(detail.mermaid.contains("class disburse visited"));
 }
+
+struct StartSleepyUseCase {
+    wf: Workflows,
+    kind: WorkflowKind<String, String, String>,
+    ids: Ids,
+    clock: Arc<dyn Clock>,
+}
+
+impl UseCase for StartSleepyUseCase {
+    const NAME: UseCaseName = UseCaseName::of("start-sleepy");
+    type Command = String;
+    type Event = StartEvent;
+
+    async fn authorize(
+        &self,
+        _ctx: &Context,
+        _cmd: Valid<'_, Self::Command>,
+    ) -> Result<Grant, UseCaseError> {
+        Ok(Grant::allowed())
+    }
+
+    async fn execute<'a>(
+        &'a self,
+        ctx: &'a Context,
+        cmd: Authorized<'a, Self::Command>,
+        _db: &'a Db,
+    ) -> Result<Plan<'a, Self::Event>, UseCaseError> {
+        let input: &String = &cmd;
+        let started = self
+            .wf
+            .start(ctx, &self.kind, input, StartOptions::new())
+            .map_err(|e| UseCaseError::conflict(ErrorCode::of("WORKFLOW_START"), e.to_string()))?;
+        let run_id = started.id().to_owned();
+        let meta = EventMetadata::new(
+            self.ids.generate(),
+            StartEvent::TYPE,
+            &run_id,
+            self.clock.now(),
+            ctx,
+        );
+        Ok(Plan::emit(StartEvent { meta, run_id }).and_step(started.into_step()))
+    }
+}
+
+/// A durable sleep (`Transition::sleep`) wakes only once its timer is due and then completes the
+/// run. Moved from the removed standalone-worker test: the delivery now comes from the test
+/// platform that stands in for the platform's receivers.
+#[tokio::test]
+async fn sleeping_workflow_wakes_only_after_its_timer_when_the_platform_delivers() {
+    let pg = seroni_test::postgres().await.expect("postgres");
+    let test_db = pg.fresh_database().await.expect("fresh_database");
+    let pool = sqlx::PgPool::connect(&test_db.url)
+        .await
+        .expect("connect db");
+    let db = Db::from_pool("main", pool, true);
+    let clock = Arc::new(ManualClock::starting_at(
+        parse_instant("2026-12-13T10:00:00Z").expect("instant"),
+    ));
+    let clock_dyn: Arc<dyn Clock> = clock.clone();
+    migrations::apply(
+        "main",
+        db.pool(),
+        &[
+            seroni_usecase::migration_set(),
+            seroni_partitions::migration_set(),
+            migration_set(),
+        ],
+    )
+    .await
+    .expect("apply migrations");
+    PartitionManager::new(
+        db.clone(),
+        tables(SignedDuration::from_hours(90 * 24)),
+        clock_dyn.clone(),
+    )
+    .expect("partition manager")
+    .run_pass(PassTrigger::Loop, None)
+    .await
+    .expect("initial partitions");
+
+    let wf = Workflows::new(db.clone(), clock_dyn.clone(), WorkflowConfig::default());
+    wf.deliver_to("orders", "https://orders.example.com/fc/dispatch/workflows")
+        .expect("deliver_to");
+    let kind: WorkflowKind<String, String, String> = WorkflowKind::new("order-sleep", "start");
+    let spec = WorkflowSpec::define(kind.clone(), |input| input)
+        .tx_state(
+            "start",
+            StateOptions::new().transitions_to(["finish"]),
+            |ctx| {
+                Box::pin(async move {
+                    Ok(Transition::sleep(
+                        SignedDuration::from_mins(5),
+                        "finish",
+                        format!("{}-slept", ctx.data),
+                    ))
+                })
+            },
+        )
+        .tx_state("finish", StateOptions::new().terminal(), |ctx| {
+            Box::pin(
+                async move { Transition::complete(&format!("{}-done", ctx.data), Some(ctx.data)) },
+            )
+        });
+    wf.register(spec).expect("register workflow");
+
+    let ids = Ids::new(clock_dyn.clone());
+    let runner = UseCases::new(db.clone(), clock_dyn.clone(), ids.clone(), &Metrics::noop())
+        .expect("use case runner");
+    let cx = Context::new(ClientId::new("acme").expect("client"))
+        .with_principal(PrincipalId::new("usr_ann").expect("principal"));
+    let uc = StartSleepyUseCase {
+        wf: wf.clone(),
+        kind: kind.clone(),
+        ids,
+        clock: clock_dyn.clone(),
+    };
+    let committed = runner
+        .run(&uc, &cx, "ord-1".to_owned())
+        .await
+        .expect("start");
+    let run_id = committed.event().expect("event").run_id.clone();
+
+    let mut plat = WorkflowTestPlatform::new(wf.clone(), clock_dyn);
+    plat.run().await.expect("first wake");
+    let view = wf.view(&cx, &run_id).await.expect("view").expect("exists");
+    assert_eq!(view.state, RunState::Sleeping);
+    assert_eq!(view.current_state, "finish");
+
+    // Before the five minutes are up nothing is due.
+    clock.advance(SignedDuration::from_mins(2));
+    assert_eq!(plat.run().await.expect("not yet"), 0);
+    let view = wf.view(&cx, &run_id).await.expect("view").expect("exists");
+    assert_eq!(view.state, RunState::Sleeping);
+
+    // Past the timer the wake job is due, runs `finish`, and completes the run.
+    clock.advance(SignedDuration::from_mins(4));
+    assert!(plat.run().await.expect("wake") >= 1);
+    let done = wf.view(&cx, &run_id).await.expect("view").expect("exists");
+    assert_eq!(done.state, RunState::Completed);
+}

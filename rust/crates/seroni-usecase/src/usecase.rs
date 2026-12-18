@@ -1012,7 +1012,7 @@ impl UseCases {
                     if let Err(e) = tx.release_savepoint(&sp).await {
                         return self.failure(name, "COMMIT", UseCaseError::failure(e));
                     }
-                    run_after_commit(name, &mut plan.steps);
+                    run_after_commit(name, &mut plan.steps).await;
                     Attempt::Done(Ok(Committed::changed(result_event)))
                 }
                 Ok(Ok(Persisted::Stale)) => {
@@ -1050,7 +1050,7 @@ impl UseCases {
             }
             match tx.commit().await {
                 Ok(()) => {
-                    run_after_commit(name, &mut plan.steps);
+                    run_after_commit(name, &mut plan.steps).await;
                     Attempt::Done(Ok(Committed::changed(result_event)))
                 }
                 Err(e) => self.failure(name, "COMMIT", UseCaseError::failure(e)),
@@ -1235,16 +1235,20 @@ impl UseCases {
     }
 }
 
-fn run_after_commit(name: &str, steps: &mut [Step<'_>]) {
+async fn run_after_commit(name: &str, steps: &mut [Step<'_>]) {
     for step in steps {
         if let StepAction::AfterCommit(cb) = &mut step.action
             && let Some(f) = cb.take()
-            && panic::catch_unwind(AssertUnwindSafe(f)).is_err()
         {
-            tracing::error!(
-                use_case = name,
-                "an after-commit function panicked; the run stays committed"
-            );
+            let ran = AssertUnwindSafe(async move { f().await })
+                .catch_unwind()
+                .await;
+            if ran.is_err() {
+                tracing::error!(
+                    use_case = name,
+                    "an after-commit function panicked; the run stays committed"
+                );
+            }
         }
     }
 }

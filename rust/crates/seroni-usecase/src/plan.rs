@@ -2,6 +2,8 @@
 
 use std::fmt;
 
+use std::future::ready;
+
 use seroni_core::{BoxFuture, ClientId, Context};
 use seroni_db::{DbError, Tx};
 
@@ -158,10 +160,13 @@ pub enum ModuleStep<'a> {
     },
     /// Runs a callback once after the transaction commits (or after the savepoint releases in a
     /// joined run), in plan order. Panics are caught and logged; the run stays committed.
-    AfterCommit(Box<dyn FnOnce() + Send + 'a>),
+    AfterCommit(AfterCommitFn<'a>),
     /// Several module steps bundled as one value, flattened in order by [`Plan::and_step`].
     Group(Vec<ModuleStep<'a>>),
 }
+
+/// What an after-commit step runs: starts the work and returns the future to await.
+type AfterCommitFn<'a> = Box<dyn FnOnce() -> BoxFuture<'static, ()> + Send + 'a>;
 
 impl fmt::Debug for ModuleStep<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -215,9 +220,23 @@ impl<'a> ModuleStep<'a> {
     }
 
     /// A step that writes nothing and runs `f` once after the transaction commits (or after the
-    /// savepoint releases in a joined run), in plan order.
+    /// savepoint releases in a joined run), in plan order. `f` should be quick: the run returns
+    /// only after it has. A call that waits on a network call (the mail module's direct send is
+    /// the one that does) uses [`Self::after_commit_async`].
     #[must_use]
     pub fn after_commit(f: impl FnOnce() + Send + 'a) -> Self {
+        Self::AfterCommit(Box::new(move || {
+            f();
+            Box::pin(ready(()))
+        }))
+    }
+
+    /// Like [`Self::after_commit`], but `f` returns a future that the runner awaits before the
+    /// next after-commit step and before `run` returns. Panics in `f` or in the future are caught
+    /// and logged; the run stays committed. The future owns what it uses, and it should carry its own
+    /// timeout: the run waits for it.
+    #[must_use]
+    pub fn after_commit_async(f: impl FnOnce() -> BoxFuture<'static, ()> + Send + 'a) -> Self {
         Self::AfterCommit(Box::new(f))
     }
 
@@ -269,7 +288,7 @@ pub(crate) enum StepAction<'a> {
         client: ClientId,
         write: StatementWrite<'a>,
     },
-    AfterCommit(Option<Box<dyn FnOnce() + Send + 'a>>),
+    AfterCommit(Option<AfterCommitFn<'a>>),
 }
 
 pub(crate) struct Step<'a> {

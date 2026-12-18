@@ -449,5 +449,11 @@ func checkReference(s string) error {
 	return nil
 }
 
+// ErrExpired is what [Mails.SendAlone] returns, with a direct driver (smtp, custom), for a mail whose
+// ExpiresAt has passed: the sender was not called and sending again cannot help. A dispatch job's
+// handler tells it from a sender's error (errors.Is) and acknowledges the job instead of having it
+// delivered again.
+var ErrExpired = errors.New("mail: the mail has expired (ExpiresAt has passed); it was not sent")
+
 // ErrZeroMessage is the error of sending the zero Message.
 var ErrZeroMessage = errors.New("mail: the zero Message (use mail.New)")

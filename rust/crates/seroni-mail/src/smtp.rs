@@ -1,8 +1,7 @@
-//! Standalone direct SMTP delivery for `mail.driver=smtp` (`docs/contracts/standalone.md` §4).
+//! The built-in SMTP [`MailSender`] of `mail.driver=smtp` (`docs/contracts/standalone.md` §4).
 //!
-//! Uses `tokio::net::TcpStream` and `tokio-rustls` with `webpki-roots` so standalone deployments
-//! deliver transactional mail from the `outbox_messages` table (`type = 'MAIL'`) with zero extra
-//! runtime dependencies. Never logs or embeds recipient addresses or SMTP credentials in errors.
+//! Uses `tokio::net::TcpStream` and `tokio-rustls` with `webpki-roots`, with zero extra runtime
+//! dependencies. Never logs or embeds recipient addresses or SMTP credentials in errors.
 
 use std::fmt;
 use std::io;
@@ -15,7 +14,6 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use rustls::pki_types::ServerName;
 use rustls::{ClientConfig, RootCertStore};
-use serde::Deserialize;
 use seroni_core::Secret;
 use seroni_core::config::ConfigEnum;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader, ReadBuf};
@@ -23,6 +21,8 @@ use tokio::net::TcpStream;
 use tokio::time::timeout;
 use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
+
+use crate::sender::{MailItem, MailItemAddress, MailSendError, MailSender, SendFuture};
 
 const IO_TIMEOUT: Duration = Duration::from_secs(30);
 const BOUNDARY_PREFIX: &str = "seroni-mail-part-";
@@ -90,33 +90,22 @@ impl fmt::Debug for SmtpConfig {
     }
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct OutboxAddress {
-    address: String,
-    #[serde(default)]
-    name: Option<String>,
+/// The built-in sender of `mail.driver=smtp`: one connection for each mail.
+#[derive(Debug, Clone)]
+pub(crate) struct SmtpSender {
+    cfg: SmtpConfig,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct OutboxMailPayload {
-    #[serde(default)]
-    id: String,
-    #[serde(default)]
-    to: Vec<OutboxAddress>,
-    #[serde(default)]
-    cc: Vec<OutboxAddress>,
-    #[serde(default)]
-    bcc: Vec<OutboxAddress>,
-    #[serde(default)]
-    reply_to: Option<OutboxAddress>,
-    #[serde(default)]
-    subject: String,
-    #[serde(default)]
-    text: Option<String>,
-    #[serde(default)]
-    html: Option<String>,
+impl SmtpSender {
+    pub(crate) const fn new(cfg: SmtpConfig) -> Self {
+        Self { cfg }
+    }
+}
+
+impl MailSender for SmtpSender {
+    fn send<'a>(&'a self, item: &'a MailItem) -> SendFuture<'a> {
+        Box::pin(async move { deliver(&self.cfg, item).await.map_err(MailSendError::from) })
+    }
 }
 
 enum SmtpStream {
@@ -164,17 +153,12 @@ impl AsyncWrite for SmtpStream {
     }
 }
 
-/// Delivers one serialized `MAIL` outbox JSON payload over SMTP.
+/// Delivers one mail item over SMTP.
 ///
 /// Errors intentionally omit recipient addresses and SMTP credentials.
-pub(crate) async fn deliver_outbox_json(
-    cfg: &SmtpConfig,
-    payload_json: &str,
-) -> Result<(), String> {
-    let payload: OutboxMailPayload = serde_json::from_str(payload_json)
-        .map_err(|_| "malformed mail outbox payload".to_owned())?;
+async fn deliver(cfg: &SmtpConfig, payload: &MailItem) -> Result<(), String> {
     if payload.to.is_empty() {
-        return Err("mail outbox payload has no 'to' recipients".to_owned());
+        return Err("mail item has no 'to' recipients".to_owned());
     }
     if contains_crlf(&cfg.from) {
         return Err("mail.smtp.from contains CR or LF".to_owned());
@@ -196,18 +180,13 @@ pub(crate) async fn deliver_outbox_json(
         }
         recipients.push(addr.address.as_str());
     }
-    if let Some(reply) = &payload.reply_to {
-        if reply.address.trim().is_empty() || contains_crlf(&reply.address) {
-            return Err("mail reply-to address is invalid".to_owned());
-        }
-        if let Some(name) = &reply.name
-            && contains_crlf(name)
-        {
-            return Err("mail reply-to display name contains CR or LF".to_owned());
-        }
+    if let Some(reply) = &payload.reply_to
+        && (reply.trim().is_empty() || contains_crlf(reply))
+    {
+        return Err("mail reply-to address is invalid".to_owned());
     }
 
-    let mime_body = build_mime_message(&cfg.from, &payload);
+    let mime_body = build_mime_message(&cfg.from, payload);
 
     let tcp = timeout(
         IO_TIMEOUT,
@@ -379,7 +358,7 @@ async fn read_response_code(
     }
 }
 
-fn build_mime_message(from: &str, payload: &OutboxMailPayload) -> String {
+fn build_mime_message(from: &str, payload: &MailItem) -> String {
     let mut out = String::new();
     out.push_str("From: <");
     out.push_str(from);
@@ -395,9 +374,9 @@ fn build_mime_message(from: &str, payload: &OutboxMailPayload) -> String {
         out.push_str("\r\n");
     }
     if let Some(reply) = &payload.reply_to {
-        out.push_str("Reply-To: ");
-        format_address(&mut out, reply);
-        out.push_str("\r\n");
+        out.push_str("Reply-To: <");
+        out.push_str(reply);
+        out.push_str(">\r\n");
     }
 
     out.push_str("Subject: ");
@@ -447,7 +426,7 @@ fn build_mime_message(from: &str, payload: &OutboxMailPayload) -> String {
     out
 }
 
-fn format_addresses(out: &mut String, addrs: &[OutboxAddress]) {
+fn format_addresses(out: &mut String, addrs: &[MailItemAddress]) {
     for (i, addr) in addrs.iter().enumerate() {
         if i > 0 {
             out.push_str(", ");
@@ -456,7 +435,7 @@ fn format_addresses(out: &mut String, addrs: &[OutboxAddress]) {
     }
 }
 
-fn format_address(out: &mut String, addr: &OutboxAddress) {
+fn format_address(out: &mut String, addr: &MailItemAddress) {
     if let Some(name) = addr.name.as_deref()
         && !name.trim().is_empty()
     {

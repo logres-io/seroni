@@ -16,19 +16,26 @@ import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
 import org.jspecify.annotations.Nullable;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.json.JsonMapper;
 
 /**
- * Pure-JDK SMTP transport for {@link Mails.Driver#SMTP} ({@code docs/contracts/standalone.md}
- * section 4). Zero external dependencies; enforces TLS policy and rejects CR/LF header injection.
+ * The built-in {@link MailSender}, for {@link Mails.Driver#SMTP} ({@code docs/contracts/standalone.md}
+ * section 4). Pure JDK, no external dependencies; enforces the TLS policy, rejects CR/LF header
+ * injection, and never logs or traces a recipient or the password.
  */
-final class SmtpDelivery {
+final class SmtpDelivery implements MailSender {
 
-  private static final Logger LOG = LoggerFactory.getLogger(SmtpDelivery.class);
-  private static final JsonMapper JSON = JsonMapper.builder().build();
+  private final Config config;
+
+  SmtpDelivery(Config config) {
+    this.config = config;
+  }
+
+  @Override
+  public void send(JsonNode item) throws IOException {
+    deliver(config, item);
+  }
+
   private static final int CONNECT_TIMEOUT_MS = 15_000;
   private static final int READ_TIMEOUT_MS = 30_000;
 
@@ -39,8 +46,6 @@ final class SmtpDelivery {
       @Nullable String username,
       @Nullable String password,
       Mails.SmtpTlsMode tlsMode) {}
-
-  private SmtpDelivery() {}
 
   static boolean hasCrlf(String s) {
     return s.indexOf('\r') >= 0 || s.indexOf('\n') >= 0;
@@ -58,10 +63,7 @@ final class SmtpDelivery {
     return addr;
   }
 
-  static void deliverOutboxItem(Config cfg, String rawJson) throws IOException {
-    JsonNode root = JSON.readTree(rawJson);
-    String mailId = root.path("id").asString("");
-    String mailType = root.path("type").asString("");
+  private static void deliver(Config cfg, JsonNode root) throws IOException {
     String subject = root.path("subject").asString("");
     String replyTo = root.path("replyTo").asString("");
     String text = root.path("text").asString("");
@@ -76,18 +78,12 @@ final class SmtpDelivery {
     List<String> ccHeaders = readAddresses(root.get("cc"), envelopeRecipients);
     readAddresses(root.get("bcc"), envelopeRecipients);
     if (toHeaders.isEmpty()) {
-      throw new IllegalArgumentException("MAIL outbox payload has no recipients");
+      throw new IllegalArgumentException("the mail has no recipients");
     }
 
     String envelopeFrom = extractEnvelopeAddress(cfg.from());
     String mimeBody = buildMime(cfg.from(), toHeaders, ccHeaders, replyTo, subject, text, html);
-    send(cfg, envelopeFrom, envelopeRecipients, mimeBody);
-
-    LOG.atInfo()
-        .addKeyValue("mail_id", mailId)
-        .addKeyValue("mail_type", mailType)
-        .addKeyValue("recipients", envelopeRecipients.size())
-        .log("mail delivered via smtp");
+    transmit(cfg, envelopeFrom, envelopeRecipients, mimeBody);
   }
 
   private static List<String> readAddresses(@Nullable JsonNode arr, List<String> envelope) {
@@ -175,7 +171,7 @@ final class SmtpDelivery {
     sb.append("\r\n");
   }
 
-  private static void send(Config cfg, String from, List<String> recipients, String message) throws IOException {
+  private static void transmit(Config cfg, String from, List<String> recipients, String message) throws IOException {
     Socket raw = new Socket();
     raw.connect(new InetSocketAddress(cfg.host(), cfg.port()), CONNECT_TIMEOUT_MS);
     raw.setSoTimeout(READ_TIMEOUT_MS);

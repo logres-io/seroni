@@ -13,13 +13,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use seroni_core::{
     Clock, Context, CorrelationId, Ids, MigrationFile, MigrationSet, ModuleId, PrincipalId,
-    Problem, StartupError,
 };
 use seroni_db::{Db, PgTimestamptz, Tx, number_placeholders};
 use seroni_partitions::{Interval, ManagedTable, PartitionKey};
 use seroni_usecase::{
-    DispatchJob, ErasedEvent, ErrorCode, INSERT_SQL, ModuleStep, OutboxDispatchResult,
-    OutboxWorker, OutboxWriter, PLATFORM_CLIENT, Sink, UseCaseError,
+    DispatchJob, ErasedEvent, ErrorCode, INSERT_SQL, ModuleStep, OutboxWriter, PLATFORM_CLIENT,
+    Sink, UseCaseError,
 };
 use sqlx::postgres::PgRow;
 use sqlx::{Postgres, QueryBuilder, Row};
@@ -710,7 +709,10 @@ impl Workflows {
         &self.inner.db
     }
 
-    /// Configures the application code and target URL where wake/deadline jobs are delivered.
+    /// Configures the application code and target URL where wake/deadline jobs are delivered. In
+    /// production the deliveries come from the platform through the integration module's
+    /// receivers (`seroni_logres::serve_workflows`); a test drives them with
+    /// [`crate::testing::WorkflowTestPlatform`].
     ///
     /// # Errors
     ///
@@ -925,7 +927,7 @@ impl Workflows {
         })
     }
 
-    /// Directly delivers a signal in its own transaction (useful for webhooks and standalone workers).
+    /// Directly delivers a signal in its own transaction (useful for webhooks).
     ///
     /// # Errors
     ///
@@ -1004,58 +1006,6 @@ impl Workflows {
                 }
             }
         }
-    }
-
-    /// Wires standalone PostgreSQL outbox delivery onto `worker` (`docs/contracts/standalone.md`
-    /// §2.4) so durable workflows run in production without the FlowCatalyst platform.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StartupError`] when `application` is invalid or `worker` already has a handler
-    /// registered for the `workflows` endpoint.
-    pub fn serve_with_outbox(
-        &self,
-        worker: &OutboxWorker,
-        application: &str,
-    ) -> Result<(), StartupError> {
-        let target = worker.dispatch_target(ENDPOINT_NAME);
-        self.deliver_to(application, &target).map_err(|e| {
-            StartupError::new(vec![Problem::new(
-                Some(MODULE_ID.as_str()),
-                Some("serve_with_outbox"),
-                e.to_string(),
-            )])
-        })?;
-        let wf = self.clone();
-        worker
-            .on_dispatch(
-                ENDPOINT_NAME,
-                Arc::new(move |cx, delivery| {
-                    let wf = wf.clone();
-                    Box::pin(async move {
-                        let parsed: WorkflowDelivery = serde_json::from_str(&delivery.payload)
-                            .map_err(|e| format!("malformed workflow delivery: {e}"))?;
-                        match wf.deliver(&cx, &parsed).await {
-                            Ok(WorkflowDisposition::Ack) => Ok(OutboxDispatchResult::Ack),
-                            Ok(WorkflowDisposition::Retry(delay)) => {
-                                Ok(OutboxDispatchResult::Defer {
-                                    delay,
-                                    reason: "workflow run lock busy".to_owned(),
-                                })
-                            }
-                            Err(e) => Err(e.to_string()),
-                        }
-                    })
-                }),
-            )
-            .map_err(|msg| {
-                StartupError::new(vec![Problem::new(
-                    Some(MODULE_ID.as_str()),
-                    Some("serve_with_outbox"),
-                    msg,
-                )])
-            })?;
-        Ok(())
     }
 
     /// Reads a safe summary view of `run_id` scoped to `cx.client()`.

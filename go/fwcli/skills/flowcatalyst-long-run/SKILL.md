@@ -17,8 +17,9 @@ Rust `seroni-longrun`; not yet built in TypeScript). Full page: <https://docs.lo
 
 1. Check that the work is a run (the table below). A run is more machinery than most work needs.
 2. A run's dispatch jobs are delivered either by the FlowCatalyst platform (FlowCatalyst module +
-   receivers + `flowcatalyst.subscription-target-base-url`) or in standalone mode by the framework's
-   PostgreSQL outbox worker (`go/outbox`, Java `OutboxWorker`, Rust `seroni_usecase::OutboxWorker`).
+   receivers + `flowcatalyst.subscription-target-base-url`) or, with `APP_ENV` `local` or `test`
+   only, by local delivery (`WithLocalDelivery`). In production the platform delivers; nothing in the
+   service does.
 3. A complete example (kind, step, use case, route, wiring) is in the framework's tests:
    `go/longrun/harness_test.go`, Java `java/seroni-data/src/test/java/io/logres/seroni/longrun/Rig.java`,
    Rust `rust/crates/seroni-longrun/tests/`.
@@ -42,7 +43,7 @@ Rust `seroni-longrun`; not yet built in TypeScript). Full page: <https://docs.lo
 | Step function | `longrun.Handle(runs, kind, step)` | `runs.handle(kind, step)` | `runs.handle(kind, step)` (`StepContext` -> `StepOutcome`) |
 | Start in execute | `longrun.Start(runs, cx, kind, params)` | `runs.start(cx, kind, params)` | `runs.start(cx, &kind, &params)` (`Started::step`, `Started::id`) |
 | `202` route answer | `runs.Accepted(ctx, cx, hdr, id)` | `runs.accepted(cx, id)` | `runs.accepted(cx, id)` |
-| Wiring | `longrun.Declare`; `partitions.WithTable(longrun.Table(ret))`; `Build`; `runs.Routes()`; `logres.ServeLongRuns(fc, runs)` (or standalone `worker.ServeLongRuns(runs)`) | `LongRuns.declare`, `LongRunReceiver.declare`; `LongRuns.table(ret)`; `LongRuns.builder(...)...mount(routes)`; `fc.serveLongRuns(runs)` (or standalone `worker.serveLongRuns(runs)`) | `app.module(LongRunModule::new())`; `seroni_longrun::table(ret)`; `declared.builder()...build(boot)`; `runs.mount(&mut router)`; `seroni_logres::serve_long_runs(&receivers, app, &runs)` (or standalone `runs.serve_with_outbox(&worker, app)`) |
+| Wiring | `longrun.Declare`; `partitions.WithTable(longrun.Table(ret))`; `Build`; `runs.Routes()`; `logres.ServeLongRuns(fc, runs)` | `LongRuns.declare`, `LongRunReceiver.declare`; `LongRuns.table(ret)`; `LongRuns.builder(...)...mount(routes)`; `fc.serveLongRuns(runs)` | `app.module(LongRunModule::new())`; `seroni_longrun::table(ret)`; `declared.builder()...build(boot)`; `runs.mount(&mut router)`; `seroni_logres::serve_long_runs(&receivers, app, &runs)` |
 
 A step, from the framework's tests; the use case that starts the run (`requestExport`, with `started.Step()` in
 its plan) is beside it in `go/longrun/harness_test.go`:

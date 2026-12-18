@@ -22,17 +22,15 @@ use seroni_locks::{LeaseLength, LockGate, Locks};
 use seroni_objectstore::ObjectStores;
 use seroni_partitions::{Interval, ManagedTable, PartitionKey, PartitionManager};
 use seroni_push::PushHub;
-use seroni_usecase::{DispatchJob, OutboxDispatchResult, OutboxWorker, OutboxWriter};
+use seroni_usecase::{DispatchJob, OutboxWriter};
 
 use crate::kind::{
     Kind, RegisteredKind, SizeLimits, StepContext, StepError, StepOutcome, erase_kind,
 };
 use crate::local::{LOCAL_LOOP_NAME, LOCAL_POLL_INTERVAL, LOCAL_TARGET, LocalDriver};
 use crate::push::LongRunPushes;
-use crate::receiver::ENDPOINT_NAME;
 use crate::record::{ID_PREFIX_STR, TABLE_NAME};
 use crate::repair::{REPAIR_FIRST_DELAY, REPAIR_LEASE, REPAIR_LOCK_NAME, REPAIR_LOOP_NAME};
-use crate::start::Delivery;
 
 /// Module id claiming configuration component `"longrun"` and contributing `fw_long_runs`.
 pub const MODULE_ID: ModuleId = ModuleId::of("longrun");
@@ -892,8 +890,9 @@ impl LongRuns {
     }
 
     /// Configures the platform application code and named dispatch endpoint URL where the
-    /// platform delivers this module's jobs (called by `seroni_logres::serve_long_runs` or the
-    /// standalone outbox worker).
+    /// platform delivers this module's jobs (called by `seroni_logres::serve_long_runs`). In
+    /// production the runs' dispatch jobs come back from the platform through the integration
+    /// module's receivers; `APP_ENV` `local` and `test` may use `with_local_delivery` instead.
     ///
     /// Refused if the module was built with `with_local_delivery()`.
     ///
@@ -933,59 +932,6 @@ impl LongRuns {
     #[must_use]
     pub fn delivers_locally(&self) -> bool {
         self.inner.local
-    }
-
-    /// Wires standalone PostgreSQL outbox delivery onto `worker` (`docs/contracts/standalone.md`
-    /// §2.4) so long-running operations run in production without the FlowCatalyst platform.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StartupError`] when local delivery is enabled, `application` is invalid, or
-    /// `worker` already has a handler registered for the `long-runs` endpoint.
-    pub fn serve_with_outbox(
-        &self,
-        worker: &OutboxWorker,
-        application: &str,
-    ) -> Result<(), StartupError> {
-        if self.inner.local {
-            return Err(StartupError::new(vec![Problem::new(
-                Some(MODULE_ID.as_str()),
-                Some("serve_with_outbox"),
-                "the long-run module was built with with_local_delivery; it cannot be used \
-                 together with OutboxWorker",
-            )]));
-        }
-        let target = worker.dispatch_target(ENDPOINT_NAME);
-        self.deliver_to(application, &target)?;
-        let runs = self.clone();
-        worker
-            .on_dispatch(
-                ENDPOINT_NAME,
-                Arc::new(move |cx, delivery| {
-                    let runs = runs.clone();
-                    Box::pin(async move {
-                        let parsed: Delivery = serde_json::from_str(&delivery.payload)
-                            .map_err(|e| format!("invalid long-run delivery payload: {e}"))?;
-                        let disposition =
-                            runs.deliver(&cx, parsed).await.map_err(|e| e.to_string())?;
-                        Ok(match disposition.retry_in {
-                            Some(delay) => OutboxDispatchResult::Defer {
-                                delay,
-                                reason: "long-run deferred".to_owned(),
-                            },
-                            None => OutboxDispatchResult::Ack,
-                        })
-                    })
-                }),
-            )
-            .map_err(|msg| {
-                StartupError::new(vec![Problem::new(
-                    Some(MODULE_ID.as_str()),
-                    Some("serve_with_outbox"),
-                    msg,
-                )])
-            })?;
-        Ok(())
     }
 
     /// Returns the base path of the HTTP routes (e.g. `"/api"`).
