@@ -16,6 +16,7 @@ import { platformError } from "@seroni/logres";
 import { serveOperations } from "@seroni/openapi";
 import { h, render } from "@seroni/views";
 import { AdminPages, STANDARD_IDS, sectionPath } from "../src/index.ts";
+import { sinceParam, upperWord } from "../src/sections/activity.ts";
 import { APP, contextOf, declareSections, everything, must, newRig, perm, type Answer } from "./helpers.ts";
 
 function expect(a: Answer, status: number, ...wants: string[]): void {
@@ -51,6 +52,11 @@ const PAGES: readonly { readonly target: string; readonly wants: readonly string
   { target: "/admin/roles/orders:clerk", wants: ["orders:orders:order:view"] },
   { target: "/admin/event-types?status=BOGUS", wants: ["Order placed"] },
   { target: "/admin/config?state=BOGUS", wants: ["app.greeting"] },
+  { target: "/admin/activity", wants: ["orders:sales:order:placed", "order/1"] },
+  { target: "/admin/activity?view=jobs", wants: ["FAILED", 'aria-current="page"'] },
+  { target: "/admin/activity/events/e1", wants: ["orderId", "tenant", "Dispatch jobs"] },
+  { target: "/admin/activity/jobs/j1", wants: ["https://sub.example/hook", "Delivery target", "busy", "subscriber unavailable"] },
+  { target: "/admin/activity?since=2026-12-01T08:00", wants: ["order/1"] },
 ];
 
 describe("each page renders as a document and as a patch", () => {
@@ -118,6 +124,7 @@ describe("the shell and the navigation", () => {
         ["/admin/config", false],
         ["/admin/event-types", false],
         ["/admin/roles", true],
+        ["/admin/activity", false],
         ["/admin/orders", false],
       ],
     );
@@ -338,9 +345,9 @@ describe("start-up", () => {
 
   test("the sections that have a page, and no others, are served", async () => {
     const rig = await newRig();
-    for (const id of ["about", "config", "event-types", "roles"]) assert.equal(rig.pages.serves(id), true, id);
+    for (const id of ["about", "config", "event-types", "roles", "activity"]) assert.equal(rig.pages.serves(id), true, id);
     // a standard section whose page a later part adds, and one the application registered itself
-    for (const id of ["users", "activity", "workflows", "orders", "ops", "nope"]) assert.equal(rig.pages.serves(id), false, id);
+    for (const id of ["users", "workflows", "orders", "ops", "nope"]) assert.equal(rig.pages.serves(id), false, id);
   });
 });
 
@@ -498,3 +505,146 @@ describe("words and styles", () => {
   });
 });
 
+
+describe("activity", () => {
+  const queries = async (target: string, op: string): Promise<Record<string, unknown>[]> => {
+    const seen: Record<string, unknown>[] = [];
+    const rig = await newRig({
+      replace: {
+        [op]: (input) => {
+          seen.push({ ...input.query });
+          return answer(200, { items: [], nextCursor: "n1" });
+        },
+      },
+    });
+    expect(await rig.get(target), 200);
+    return seen;
+  };
+
+  test("the switch marks the view that is shown and links the other", async () => {
+    const rig = await newRig();
+    const events = await rig.get("/admin/activity");
+    expect(events, 200, 'id="admin-activity-switch"', 'href="/admin/activity?view=jobs"', 'id="admin-events"');
+    const nav = (a: Answer): string => a.body.slice(a.body.indexOf('id="admin-activity-switch"')).split("</nav>")[0] ?? "";
+    assert.equal(nav(events).split('aria-current="page"').length, 2);
+    assert.ok(nav(events).indexOf('aria-current="page"') < nav(events).indexOf("view=jobs"), "the events link is the current one");
+    const jobs = await rig.get("/admin/activity?view=jobs");
+    expect(jobs, 200, 'id="admin-jobs"', 'name="view"', 'value="jobs"');
+    assert.ok(nav(jobs).indexOf('aria-current="page"') > nav(jobs).indexOf("<a"), "the jobs link is the current one");
+    assert.ok(nav(jobs).indexOf('aria-current="page"') > nav(jobs).indexOf('href="/admin/activity"'));
+    expectNot(jobs, 'id="admin-events"');
+  });
+
+  test("the event filters, the since value as RFC 3339 and the cursor go to the operation", async () => {
+    const seen = await queries("/admin/activity?type=orders:x&correlationId=c1&since=2026-12-01T08:00&after=a1&status=FAILED", "listAdminEvents");
+    // status is a job filter: not read for events
+    assert.deepEqual(seen, [{ limit: "25", after: "a1", type: "orders:x", correlationId: "c1", since: "2026-12-01T08:00:00Z" }]);
+  });
+
+  test("the job filters go to the operation; a status that is not an upper-case word and a since that is no time are dropped", async () => {
+    const jobs = await queries("/admin/activity?view=jobs&status=FAILED&code=orders:x&since=2026-12-01T08:00:30", "listAdminDispatchJobs");
+    assert.deepEqual(jobs, [{ limit: "25", status: "FAILED", code: "orders:x", since: "2026-12-01T08:00:30Z" }]);
+    const bad = await queries("/admin/activity?view=jobs&status=failed&since=yesterday", "listAdminDispatchJobs");
+    assert.deepEqual(bad, [{ limit: "25" }]);
+    const rig = await newRig();
+    const page = await rig.get("/admin/activity?view=jobs&status=failed&since=yesterday");
+    expectNot(page, 'value="failed"', 'value="yesterday"');
+  });
+
+  test("the pager keeps the view and the filters", async () => {
+    const rig = await newRig({ replace: { listAdminDispatchJobs: () => answer(200, { items: [], nextCursor: "n1" }) } });
+    const a = await rig.get("/admin/activity?view=jobs&status=FAILED");
+    expect(a, 200, 'href="/admin/activity?after=n1&amp;status=FAILED&amp;view=jobs"');
+  });
+
+  test("a record id is one encoded path segment, and an event links its jobs and a job its event", async () => {
+    const rig = await newRig({
+      replace: {
+        listAdminEvents: () => answer(200, { items: [{ id: "a/b c", type: "orders:x", time: "2026-12-04T08:00:00Z" }] }),
+        getAdminEvent: () => answer(200, { event: { id: "e1", type: "orders:x" }, dispatchJobs: [{ id: "j/1", code: "orders:y", status: "QUEUED" }] }),
+      },
+    });
+    expect(await rig.get("/admin/activity"), 200, 'href="/admin/activity/events/a%2Fb%20c"');
+    expect(await rig.get("/admin/activity/events/e1"), 200, 'href="/admin/activity/jobs/j%2F1"', "orders:y", "QUEUED");
+    const job = await rig.get("/admin/activity/jobs/j1");
+    expect(job, 200, 'href="/admin/activity/events/e1"', "Attempt 1", 'data-attempt="1"', "503");
+  });
+
+  test("an event with no payload says so, a cut payload says so, and a text that is no JSON is a code block", async () => {
+    const detail = (extra: Record<string, unknown>) => () => answer(200, { event: { id: "e1", type: "orders:x" }, ...extra });
+    const none = await (await newRig({ replace: { getAdminEvent: detail({}) } })).get("/admin/activity/events/e1");
+    expect(none, 200, "The event has no payload.");
+    expectNot(none, 'id="admin-payload-cut"');
+    const cut = await (await newRig({ replace: { getAdminEvent: detail({ data: '{"a":', dataTruncated: true }) } })).get("/admin/activity/events/e1");
+    expect(cut, 200, 'id="admin-payload-cut"', '{&#34;a&#34;:');
+  });
+
+  test("a job's attempt shows the status, the code, the duration and the response, cut or not; absent numbers are absent", async () => {
+    const job = { id: "j1", code: "orders:x", status: "COMPLETED", targetUrl: "https://s.example/h" };
+    const rig = await newRig({
+      replace: {
+        getAdminDispatchJob: () =>
+          answer(200, {
+            job,
+            timeoutSeconds: 30,
+            attempts: [
+              { attemptNumber: 2, success: true, responseCode: 200, durationMillis: 41, responseBody: "ok", responseBodyTruncated: true },
+              { attemptNumber: 3, success: false, errorType: "TIMEOUT", errorMessage: "slow" },
+            ],
+          }),
+      },
+    });
+    const a = await rig.get("/admin/activity/jobs/j1");
+    expect(a, 200, 'data-attempt="2"', "41 ms", "Succeeded", "Failed", "TIMEOUT slow", ">30<", 'id="admin-job-target"');
+    assert.equal(a.body.split("<code").length > 1 || a.body.includes("ok"), true);
+  });
+
+  test("a record that is not found is a flash in the drawer and a 404 page", async () => {
+    const rig = await newRig();
+    const page = await rig.get("/admin/activity/events/nope");
+    expect(page, 404);
+    const patch = await rig.call({ target: "/admin/activity/jobs/nope", caller: everything, datastar: true });
+    expect(patch, 200, "datastar-patch");
+  });
+
+  test("a failed list keeps the toolbar and shows the alert; a malformed answer is a failure", async () => {
+    const rig = await newRig({ replace: { listAdminEvents: () => answer(200, "{not json") } });
+    expect(await rig.get("/admin/activity"), 200, 'id="admin-failure"', 'id="admin-filters"');
+    expectNot(await rig.get("/admin/activity"), 'id="admin-events"');
+  });
+
+  test("a viewer without the activity permission is refused and nothing is called", async () => {
+    const rig = await newRig();
+    const a = await rig.get("/admin/activity/events/e1", { permissions: [perm("roles", "view")] });
+    expect(a, 403, "Not allowed.");
+    assert.equal(rig.platform.count("GET /api/events/{id}"), 0);
+  });
+
+  test("hostile text is escaped", async () => {
+    const evil = '<img src=x onerror="alert(1)">';
+    const rig = await newRig({
+      replace: {
+        listAdminEvents: () => answer(200, { items: [{ id: evil, type: "orders:" + evil, subject: evil, clientId: evil, time: "x" }] }),
+      },
+    });
+    const a = await rig.get("/admin/activity");
+    expect(a, 200);
+    expectNot(a, "<img src=x");
+  });
+
+  test("sinceParam reads Go's three layouts as UTC and nothing else", () => {
+    assert.equal(sinceParam("2026-12-01T08:00"), "2026-12-01T08:00:00Z");
+    assert.equal(sinceParam("2026-12-01T08:00:09"), "2026-12-01T08:00:09Z");
+    assert.equal(sinceParam("2026-12-01T08:00:09.5"), "2026-12-01T08:00:09Z");
+    assert.equal(sinceParam("2026-12-01T08:00:09+02:00"), "2026-12-01T06:00:09Z");
+    assert.equal(sinceParam("2026-12-01T08:00:09Z"), "2026-12-01T08:00:09Z");
+    for (const bad of ["", "yesterday", "2026-12-01", "2026-02-30T08:00", "2026-12-01T24:00", "2026-12-01T08:00Z", "2026-12-01T08:00:09+25:00", " 2026-12-01T08:00"]) {
+      assert.equal(sinceParam(bad), "", JSON.stringify(bad));
+    }
+  });
+
+  test("upperWord is A-Z and underscore, not empty", () => {
+    for (const ok of ["FAILED", "IN_PROGRESS", "_"]) assert.equal(upperWord(ok), true, ok);
+    for (const bad of ["", "failed", "FAILED1", "A B", "FAILED\n"]) assert.equal(upperWord(bad), false, JSON.stringify(bad));
+  });
+});

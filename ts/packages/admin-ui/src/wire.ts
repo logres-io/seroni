@@ -50,6 +50,14 @@ export class Reader {
     return v;
   }
 
+  /** A whole number that may be absent: `undefined` for absent or null. */
+  optInt(key: string): number | undefined {
+    const v = this.#get(key);
+    if (v === undefined || v === null) return undefined;
+    if (typeof v !== "number" || !Number.isSafeInteger(v)) throw MALFORMED;
+    return v;
+  }
+
   /** A flag, `false` when absent or null. */
   bool(key: string): boolean {
     const v = this.#get(key);

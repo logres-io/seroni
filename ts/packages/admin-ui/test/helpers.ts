@@ -15,7 +15,7 @@ import {
   type Result,
 } from "@seroni/core";
 import { declareAdmin, adminSection, type Admin, type AdminSection } from "@seroni/admin";
-import { eventTypesAdmin, rolesAdmin, type AdminPlatformPort } from "@seroni/admin/platform";
+import { activityAdmin, eventTypesAdmin, rolesAdmin, type AdminPlatformPort } from "@seroni/admin/platform";
 import { TestClient, compileApp, route, type ContextResolver, type Route } from "@seroni/http";
 import { LocaleResolver } from "@seroni/i18n";
 import { appShell, kitLook, type AppShellProps } from "@seroni/kit";
@@ -69,6 +69,45 @@ export class Platform {
     });
     this.#answers.set("GET /api/event-types", () => ({ items: [eventType()] }));
     this.#answers.set("GET /api/event-types/{id}", (p) => (p["id"] === "et1" ? eventType() : undefined));
+    const job = (extra: Record<string, unknown> = {}) => ({
+      id: "j1",
+      eventId: "e1",
+      code: "orders:sales:order:placed",
+      status: "FAILED",
+      kind: "EVENT",
+      targetUrl: "https://sub.example/hook",
+      mode: "IMMEDIATE",
+      createdAt: "2026-12-04T08:00:00Z",
+      attemptCount: 1,
+      protocol: "HTTP",
+      lastError: "503 from subscriber",
+      ...extra,
+    });
+    const event = {
+      id: "e1",
+      type: "orders:sales:order:placed",
+      source: "orders",
+      subject: "order/1",
+      time: "2026-12-04T08:00:00Z",
+      clientId: "acme",
+    };
+    this.#answers.set("GET /api/events", () => [event]);
+    this.#answers.set("GET /api/events/{id}", (p) =>
+      p["id"] === "e1" ? { ...event, data: { orderId: "o1" }, contextData: [{ key: "tenant", value: "acme" }] } : undefined,
+    );
+    this.#answers.set("GET /api/dispatch-jobs", () => [job()]);
+    this.#answers.set("GET /api/dispatch-jobs/{id}", (p) => (p["id"] === "j1" ? job() : undefined));
+    this.#answers.set("GET /api/dispatch-jobs/event/{eventId}", () => [job()]);
+    this.#answers.set("GET /api/dispatch-jobs/{id}/attempts", () => [
+      {
+        attemptNumber: 1,
+        attemptedAt: "2026-12-04T08:00:01Z",
+        responseCode: 503,
+        responseBody: "busy",
+        success: false,
+        errorMessage: "subscriber unavailable",
+      },
+    ]);
     this.#answers.set("GET /api/roles", () => ({
       roles: [
         role("orders:clerk", "Clerk", true, ["orders:orders:order:view", "orders:orders:order:create", "orders:orders:order:cancel"]),
@@ -175,7 +214,7 @@ const SHELL_PROPS: AppShellProps = {
 /** The admin sections an application of this test has: the framework's own, the platform's two, its own page and an operators-only one. */
 export function declareSections(): { readonly admin: Admin; readonly platformParts: readonly ReturnType<typeof eventTypesAdmin>[] } {
   const code = must(ApplicationCode.parse(APP));
-  const parts = [eventTypesAdmin(code), rolesAdmin(code)];
+  const parts = [eventTypesAdmin(code), rolesAdmin(code), activityAdmin(code)];
   const own: AdminSection[] = [
     adminSection({ id: "orders", title: "Orders", path: "/admin/orders", permission: perm("orders", "view"), icon: "i-lucide-list" }),
     adminSection({
