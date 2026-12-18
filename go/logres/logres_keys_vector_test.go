@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -248,9 +249,7 @@ func TestTheLegacyKeysResolveAsTheVectorSays(t *testing.T) {
 				writeNested(t, filepath.Join(dir, f.Name), f.Keys)
 			}
 			env := map[string]string{"APP_ENV": "test"}
-			for k, val := range c.Environment {
-				env[k] = val
-			}
+			maps.Copy(env, c.Environment)
 			logs := &warnCapture{}
 			var report []config.SettingStatus
 			got := map[string]string{}
@@ -326,7 +325,7 @@ func TestTheLegacyKeysResolveAsTheVectorSays(t *testing.T) {
 			}
 			for _, key := range c.Expect.Secrets {
 				for _, s := range report {
-					if s.Key == key && !(s.Secret && s.Withheld) {
+					if s.Key == key && (!s.Secret || !s.Withheld) {
 						t.Errorf("%s is not reported as a withheld secret", key)
 					}
 				}
