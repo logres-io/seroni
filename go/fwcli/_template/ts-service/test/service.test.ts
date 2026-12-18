@@ -104,9 +104,12 @@ describe("HTTP", () => {
       return { ids: page.items.map((i) => i.id), next: page.nextCursor };
     };
     assert.deepEqual(await ids("?status=OPEN"), { ids: [secondId], next: undefined });
-    assert.deepEqual(await ids("?limit=1"), { ids: [view.id], next: view.id });
-    assert.deepEqual(await ids(`?limit=1&after=${view.id}`), { ids: [secondId], next: undefined });
-    assert.deepEqual(await ids(`?status=CLOSED&after=${view.id}`), { ids: [], next: undefined });
+    // newest first: the page after an id holds the older ones
+    assert.deepEqual(await ids(""), { ids: [secondId, view.id], next: undefined });
+    assert.deepEqual(await ids("?limit=1"), { ids: [secondId], next: secondId });
+    assert.deepEqual(await ids(`?limit=1&after=${secondId}`), { ids: [view.id], next: undefined });
+    assert.deepEqual(await ids(`?status=CLOSED&after=${secondId}`), { ids: [view.id], next: undefined });
+    assert.deepEqual(await ids(`?after=${view.id}`), { ids: [], next: undefined });
   });
 
   it("shows the admin area to an administrator, and to nobody else", async () => {

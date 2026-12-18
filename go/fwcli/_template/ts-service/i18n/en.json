@@ -3,7 +3,7 @@
   "flash.sample-item-opened": "Sample item opened.",
   "flash.sample-item-closed": "Sample item closed.",
   "sampleitem.list.title": "Sample items",
-  "sampleitem.list.subtitle": "The sample items of your organisation, oldest first.",
+  "sampleitem.list.subtitle": "The sample items of your organisation, newest first.",
   "sampleitem.list.empty": "No sample items match.",
   "sampleitem.open.title": "Open a sample item",
   "sampleitem.open.submit": "Open",

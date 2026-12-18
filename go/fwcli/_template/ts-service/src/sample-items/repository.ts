@@ -126,7 +126,7 @@ export interface SampleItemFilter {
 }
 
 /**
- * A page of the client's sample items, oldest first. Its filters are optional, so Kysely builds the
+ * A page of the client's sample items, newest first (ids grow with time). Its filters are optional, so Kysely builds the
  * statement; no check reads it, so test/service.test.ts runs every combination of the filters.
  */
 async function list(
@@ -142,10 +142,10 @@ async function list(
       eb(fn<number>("date_part", [val("epoch"), "updated_at"]), "*", 1000).as("updated_ms"),
     ])
     .where("client_id", "=", client)
-    .orderBy("id")
+    .orderBy("id", "desc")
     .limit(filter.limit);
   if (filter.status !== undefined) query = query.where("status", "=", filter.status);
-  if (filter.after !== undefined) query = query.where("id", ">", filter.after);
+  if (filter.after !== undefined) query = query.where("id", "<", filter.after);
 
   const rows = await execKysely(() => query.execute());
   if (!rows.ok) return rows;
