@@ -16,6 +16,7 @@
   },
   "devDependencies": {
     "@seroni/runtime": "workspace:*",
-    "@seroni/testing": "workspace:*"
+    "@seroni/testing": "workspace:*",
+    "@seroni/theme": "workspace:*"
   }
 }
