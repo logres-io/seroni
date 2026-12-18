@@ -1,6 +1,6 @@
 import { adminSection } from "@seroni/admin";
 import type { AdminPages } from "@seroni/admin-ui";
-import { err, ok, serviceError, type ClientId, type Logger, type Result, type ServiceError } from "@seroni/core";
+import { err, ok, serviceError, type Context, type Logger, type Result, type ServiceError } from "@seroni/core";
 import type { Db } from "@seroni/db";
 import { route, type Route } from "@seroni/http";
 import { Int32, Rec, bind, operation, type BoundOperation } from "@seroni/openapi";
@@ -36,10 +36,10 @@ export const sampleItemsAdminSection = adminSection({
 });
 
 /** The client's counts; the caller learns nothing of a database failure, the log does. */
-async function overview(deps: { readonly db: Db; readonly logger: Logger }, client: ClientId): Promise<Result<SampleItemCounts, ServiceError>> {
-  const counts = await sampleItemQueries.countByStatus(deps.db, { clientId: client });
+async function overview(deps: { readonly db: Db; readonly logger: Logger }, ctx: Context): Promise<Result<SampleItemCounts, ServiceError>> {
+  const counts = await sampleItemQueries.countByStatus(deps.db, { clientId: ctx.client });
   if (counts.ok) return counts;
-  deps.logger.error("sample-items: the overview failed", { kind: counts.error.kind, error: counts.error.message });
+  deps.logger.error("sample-items: the overview failed", { kind: counts.error.kind, error: counts.error.message }, ctx);
   return err(serviceError(500, "INTERNAL", "internal error"));
 }
 
@@ -48,7 +48,7 @@ export function bindSampleItemsAdmin(deps: { readonly db: Db; readonly logger: L
     bind(
       overviewOperation,
       async ({ ctx }) => {
-        const counts = await overview(deps, ctx.client);
+        const counts = await overview(deps, ctx);
         return counts.ok ? ok({ open: counts.value.open, closed: counts.value.closed }) : counts;
       },
       { module: "sample-items", logger: deps.logger },
@@ -81,7 +81,7 @@ export function sampleItemsAdminPage(deps: {
     module: "sample-items-admin",
     auth: { context: true },
     handler: async (req, c) => {
-      const counts = await overview(deps, c.ctx.client);
+      const counts = await overview(deps, c.ctx);
       if (!counts.ok) return counts;
       const { messages } = deps.ui.views.context(req);
       const t: Translate = (key, args) => messages.t(key, args);

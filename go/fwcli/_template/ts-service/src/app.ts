@@ -7,6 +7,7 @@ import {
   authSecurity,
   byRole,
   scopesMapper,
+  sessionOfRequest,
   sessionOperations,
   unionMappers,
   type AuthBuilt,
@@ -24,13 +25,13 @@ import {
   type StartupError,
 } from "@seroni/core";
 import { DatabaseModule, type Db } from "@seroni/db";
-import { HttpModule, type HttpServing } from "@seroni/http";
+import { HttpModule, redirect, route, type HttpServing } from "@seroni/http";
 import { LocaleResolver, kitBundle, loadCatalogs, type Bundle } from "@seroni/i18n";
 import { appShell, type AppShellProps } from "@seroni/kit";
 import { FlowCatalystModule, type DefinitionsCatalog, type FlowCatalystBuilt, type RoleDef } from "@seroni/logres";
 import { OpenApiModule, serveOperations, type DocumentSpec } from "@seroni/openapi";
 import { createServerAdapter, createSqlClient } from "@seroni/runtime";
-import { UiModule, shellUserOfContext, type Ui } from "@seroni/ui";
+import { UiModule, shellUser, shellUserOfContext, type Ui } from "@seroni/ui";
 import { Events, OutboxModule, UseCaseRunner } from "@seroni/usecase";
 import type { ShellComponent } from "@seroni/views";
 import { bindSampleItemsAdmin, sampleItemsAdminPage, sampleItemsAdminSection } from "./sample-items/admin.ts";
@@ -129,7 +130,8 @@ export const permissionMapper = unionMappers(
  */
 function shellOf(bundle: Bundle, locales: LocaleResolver): ShellComponent {
   return appShell((req, ctx): AppShellProps | undefined => {
-    const user = shellUserOfContext(ctx);
+    // the name and email of the session the resolver read; a token carries only the principal id
+    const user = shellUser(sessionOfRequest(req)?.principal) ?? shellUserOfContext(ctx);
     if (user === undefined) return undefined;
     const t = bundle.messages(locales.resolve(req));
     const path = new URL(req.url).pathname;
@@ -257,6 +259,7 @@ export function declareService(options: Pick<AppDeclareOptions, "env" | "clock" 
         adapter: createServerAdapter(),
         routes: [
           ...routes.value,
+          route({ method: "GET", path: "/", handler: () => redirect(LIST_PATH) }),
           ...sampleItemPages({ db, runner, useCases: sampleItemCases, ui: ui.value, logger }),
           sampleItemsAdminPage({ db, logger, ui: ui.value, pages: adminPages.value }),
           ...adminPages.value.routes(),

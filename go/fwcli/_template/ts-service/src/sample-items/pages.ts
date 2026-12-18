@@ -23,7 +23,7 @@ import {
 import { Obj, Str } from "@seroni/schema";
 import type { Ui } from "@seroni/ui";
 import { committed, type UseCaseRunner } from "@seroni/usecase";
-import { fragment, h, id, isDatastar, type Flash, type Html } from "@seroni/views";
+import { fragment, h, id, isDatastar, pathEscape, type Flash, type Html } from "@seroni/views";
 import {
   MANAGE_PERMISSION,
   READ_PERMISSION,
@@ -57,22 +57,6 @@ export const sampleItemFlashes: Readonly<Record<string, Flash>> = {
 
 /** A message of the request's language. */
 export type Translate = (key: string, args?: MessageArgs) => string;
-
-const PATH_SEGMENT_KEEP = new Set([..."$&+:=@-_.~"].map((c) => c.charCodeAt(0)));
-
-/**
- * One path segment as Go's `url.PathEscape` writes it, the same bytes in every language: letters, digits
- * and `-_.~$&+:=@` stay, every other UTF-8 byte is `%XX`. (`@seroni/admin-ui` has this function and does
- * not export it.)
- */
-function pathEscape(segment: string): string {
-  let out = "";
-  for (const b of new TextEncoder().encode(segment.toWellFormed())) {
-    const alnum = (b >= 0x30 && b <= 0x39) || (b >= 0x41 && b <= 0x5a) || (b >= 0x61 && b <= 0x7a);
-    out += alnum || PATH_SEGMENT_KEEP.has(b) ? String.fromCharCode(b) : `%${b.toString(16).toUpperCase().padStart(2, "0")}`;
-  }
-  return out;
-}
 
 const itemHref = (item: SampleItem): string => `${LIST_PATH}/${pathEscape(item.id)}`;
 

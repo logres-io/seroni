@@ -42,6 +42,15 @@ async function postForm(path: string, client: string, roles: readonly string[], 
 }
 
 describe("the pages", () => {
+  it("show the signed-in person in the shell, and send the root to the list", async () => {
+    const list = await page("/sample-items", "acme-pages", ["sample-app:viewer"]);
+    assert.equal(list.status, 200);
+    assert.ok(list.body.includes("Ada Lovelace") && list.body.includes("ada@example.com"), "the session's name and email");
+    const root = await answer(await service.client.get("/"));
+    assert.equal(root.status, 302);
+    assert.equal(root.headers.get("location"), "/sample-items");
+  });
+
   it("list, open and close a sample item", async () => {
     const editor = ["sample-app:editor"];
     const list = await page("/sample-items", "acme-pages", editor);
