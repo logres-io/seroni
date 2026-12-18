@@ -24,13 +24,7 @@ export interface WorkflowPush {
 export interface WorkflowPushes {
   /** The push module's application code: the first segment of every topic. */
   readonly application: string;
-  /** `onCommit` takes what must happen only once `tx` has committed. */
-  publish(
-    tx: Tx,
-    ctx: Context,
-    push: WorkflowPush,
-    onCommit: (fn: () => void) => void,
-  ): Promise<Result<void, DbError | { readonly message: string }>>;
+  publish(tx: Tx, ctx: Context, push: WorkflowPush): Promise<Result<void, DbError | { readonly message: string }>>;
 }
 
 const APPLICATION_RE = /^[a-z][a-z0-9-]*$/;
@@ -59,23 +53,7 @@ export async function pushChanged(
     ...(rec.stage !== "" ? { stage: rec.stage } : {}),
     transitions: rec.transitions,
   };
-  const res = await pushes.publish(
-    t.tx,
-    ctx,
-    { topic: `${pushes.application}:workflow:${rec.id}`, type: PUSH_TYPE, data },
-    (fn) =>
-      t.afterCommit(() => {
-        try {
-          fn();
-        } catch (e: unknown) {
-          core.logger.error(
-            "workflow: a push failed after its transition committed",
-            { run: rec.id, error_type: e instanceof Error ? e.name : typeof e },
-            ctx,
-          );
-        }
-      }),
-  );
+  const res = await pushes.publish(t.tx, ctx, { topic: `${pushes.application}:workflow:${rec.id}`, type: PUSH_TYPE, data });
   if (!res.ok) {
     if ("kind" in res.error && res.error.kind !== ("invalid-push" as string)) throw new DbFailure(res.error);
     throw new Error(`workflow: the push was refused: ${res.error.message}`);

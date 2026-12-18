@@ -195,13 +195,6 @@ export const HttpModule: Module<HttpDeclared> = {
           problems.push({ module: HTTP_MODULE_ID, key, message: `module '${HTTP_MODULE_ID}': key '${key}': ${message}` });
         };
         const maxConnections = boot.read(h.maxConnections);
-        const maxStreams = boot.config.getRaw("push.max-streams");
-        if (maxConnections > 0 && typeof maxStreams === "number" && maxConnections < maxStreams) {
-          problem(
-            h.maxConnections.key,
-            `must be at least push.max-streams (${maxStreams}) when non-zero, was ${maxConnections}`,
-          );
-        }
         const profilingToken = boot.read(h.profilingToken);
         let profiler: RuntimeProfiler | undefined;
         const profiling: Route[] = [];

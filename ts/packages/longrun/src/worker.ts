@@ -283,7 +283,7 @@ async function turnBody(
   if (rec.state === "QUEUED") {
     await one(tx.execute(MARK_RUNNING, [rec.id, rec.client, formatMs(now)]));
     rec.state = "RUNNING";
-    await pushOrAbort(r, ctx, tx, rec, now, true, after);
+    await pushOrAbort(r, ctx, tx, rec, now, true);
     after.push(() => r.metrics.started.labels(rec.kind).inc());
     return { again: true, answer: ACK, kind: rec.kind, state: "RUNNING", ended: false };
   }
@@ -297,9 +297,8 @@ async function pushOrAbort(
   rec: RunRecord,
   now: number,
   always: boolean,
-  after: After,
 ): Promise<void> {
-  const failed = await pushRun(r, ctx, tx, rec, now, always, (fn) => void after.push(fn));
+  const failed = await pushRun(r, ctx, tx, rec, now, always);
   if (failed !== undefined) throw failure("push", failed.message);
 }
 
@@ -394,7 +393,7 @@ async function step(
   rec.steps += 1;
   rec.done = out.done;
   rec.total = out.total;
-  await pushOrAbort(r, ctx, tx, rec, now, false, after);
+  await pushOrAbort(r, ctx, tx, rec, now, false);
   const number = rec.steps - 1;
   after.push(() => {
     spanStep(number, "continued");
@@ -472,7 +471,7 @@ async function finish(
   now: number,
   after: After,
 ): Promise<void> {
-  await pushOrAbort(r, ctx, tx, rec, now, true, after);
+  await pushOrAbort(r, ctx, tx, rec, now, true);
   const bad = await emitEnded(r, ctx, tx, rec, code, now);
   if (bad !== undefined) throw failure("database", bad.message);
 }

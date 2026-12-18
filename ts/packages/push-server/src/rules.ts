@@ -1,4 +1,4 @@
-import { hasPermission, permission, type Context, type Permission } from "@seroni/core";
+import { permission, type Permission } from "@seroni/core";
 import { MAX_TOPIC_LENGTH, isApplication, isSegment } from "./topics.ts";
 
 const PLACEHOLDER_RE = /^\{[a-z][A-Za-z0-9]*\}$/;
@@ -33,23 +33,16 @@ export function patternApplication(p: Pattern): string {
   return p.segs[0] ?? "";
 }
 
-/** True when `topic` has the pattern's shape, every placeholder matching any one segment (tickets, 6.4). */
-export function matchAny(p: Pattern, topic: readonly string[]): boolean {
-  if (topic.length !== p.segs.length) return false;
-  return p.segs.every((s, i) => isPlaceholder(s) || s === topic[i]);
-}
-
 /**
- * Who may subscribe to the topics of a pattern without a ticket (push contract 6.3). A rule is data,
- * not a callback, so a gateway can apply it too. Make one with {@link pushRule} or
+ * Who may subscribe to the topics of a pattern without a ticket (push contract 6.3). A rule is data:
+ * the application declares it, `Pushes.gatewaySync` sends it to the Logres push gateway, and the
+ * gateway applies it to a subscribe (contract section 18). Make one with {@link pushRule} or
  * {@link publicPushRule}.
  */
 export interface Rule {
   readonly pattern: string;
   readonly requires: readonly string[];
   readonly public: boolean;
-  /** Whether `ctx` may subscribe to `topic`; `undefined` is a request without credentials. */
-  allows(ctx: Context | undefined, topic: string): boolean;
 }
 
 export interface RuleOptions {
@@ -58,38 +51,13 @@ export interface RuleOptions {
 }
 
 function makeRule(pat: Pattern, requires: readonly Permission[], isPublic: boolean): Rule {
-  const required = requires.map(String);
-  return Object.freeze({
-    pattern: pat.text,
-    requires: required,
-    public: isPublic,
-    allows(ctx: Context | undefined, topic: string): boolean {
-      if (ctx === undefined && !isPublic) return false;
-      const segs = topic.split(":");
-      if (segs.length !== pat.segs.length) return false;
-      for (let i = 0; i < pat.segs.length; i++) {
-        const want = pat.segs[i] as string;
-        const got = segs[i] as string;
-        if (want === "{principal}") {
-          if (ctx?.principal === undefined || ctx.principal.id !== got) return false;
-        } else if (want === "{client}") {
-          if (ctx === undefined || ctx.client !== got) return false;
-        } else if (!isPlaceholder(want) && want !== got) {
-          return false;
-        }
-      }
-      if (requires.length > 0) {
-        if (ctx === undefined) return false;
-        for (const p of requires) if (!hasPermission(ctx, p)) return false;
-      }
-      return true;
-    },
-  });
+  return Object.freeze({ pattern: pat.text, requires: requires.map(String), public: isPublic });
 }
 
 /**
- * A rule on `pattern`: `{principal}` must equal the Context's principal, `{client}` its client, any
- * other `{name}` matches one segment, and every `requires` permission must be held. A rule with
+ * A rule on `pattern`, as the gateway applies it: `{principal}` must equal the subscriber's principal,
+ * `{client}` its client, any other `{name}` matches one segment, and every `requires` permission must
+ * be held. A rule with
  * neither `{principal}` nor `requires` is refused (the string): declare a deliberately open topic
  * with {@link publicPushRule}.
  */

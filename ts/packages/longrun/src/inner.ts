@@ -35,8 +35,6 @@ export interface RunPushes {
     tx: Tx,
     ctx: Context,
     push: RunPush,
-    /** Takes what must happen only once `tx` has committed. */
-    onCommit: (fn: () => void) => void,
   ): Promise<Result<void, DbError | { readonly message: string }>>;
 }
 

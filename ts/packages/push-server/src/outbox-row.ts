@@ -10,18 +10,18 @@ const CLIENT_CODE_RE = /^.{1,100}$/s;
 
 /** Options of one push (push contract amendment 17.17). */
 export interface PushOptions {
-  /** Writes no message group (the platform may deliver it in parallel). */
+  /** Writes no message group: the platform sends such pushes concurrently, in no order. */
   readonly ungrouped?: boolean;
   /** Replaces the topic as the message group. */
   readonly messageGroup?: string;
-  /** The row id and the payload's `pushId`; `[0-9A-Za-z_-]{1,26}`. Platform driver only. */
+  /** The row id and the payload's `pushId`, `[0-9A-Za-z_-]{1,26}`; a TSID when absent. */
   readonly pushId?: string;
-  /** Overrides the client named in the payload. Platform driver only. */
+  /** The client the payload names, by identifier, instead of the Context's. */
   readonly clientCode?: string;
 }
 
-/** Checks the options only the platform driver has. */
-export function checkPlatformOptions(o: PushOptions | undefined): InvalidPush | undefined {
+/** Checks `pushId` and `clientCode` (`PUSH_ID_INVALID`, `CLIENT_INVALID`). */
+export function checkPushOptions(o: PushOptions | undefined): InvalidPush | undefined {
   if (o?.pushId !== undefined && !PUSH_ID_RE.test(o.pushId)) {
     return invalidPush(InvalidPushReason.PUSH_ID_INVALID, "pushId must be 1 to 26 of [0-9A-Za-z_-]");
   }
@@ -32,7 +32,7 @@ export function checkPlatformOptions(o: PushOptions | undefined): InvalidPush | 
 }
 
 /** The PUSH row's payload: members in the order topic, type, data, clientCode, pushId. */
-export function platformPayload(p: Push, clientCode: string, pushId: string): string {
+export function pushPayload(p: Push, clientCode: string, pushId: string): string {
   const code = clientCode === "" ? "" : `,"clientCode":${JSON.stringify(clientCode)}`;
   return `{"topic":${JSON.stringify(p.topic)},"type":${JSON.stringify(p.type)},"data":${p.data}${code},"pushId":${JSON.stringify(pushId)}}`;
 }
@@ -53,11 +53,12 @@ const INSERT_PUSH_SQL =
   "FROM woken";
 
 /**
- * Writes a push as a `PUSH` row of `outbox_messages` (push contract amendment 17.17), for the
- * platform's outbox processor to hand to the push gateway. The row id is a TSID (or the push's own
- * `pushId`), the message group the topic, `client_id` the Context's client.
+ * Writes a push as a `PUSH` row of `outbox_messages` in `tx` (push contract amendment 17.17 and
+ * section 18), for the platform's outbox processor to hand to the Logres push gateway. The row id is
+ * a TSID (or the push's own `pushId`), the message group the topic unless an option says otherwise,
+ * `client_id` the Context's client. Without the platform the row waits in the outbox.
  */
-export async function writePlatformPush(
+export async function writePushRow(
   tx: Tx,
   client: string,
   p: Push,
@@ -68,7 +69,7 @@ export async function writePlatformPush(
   const id = o?.pushId ?? ids.generate();
   let code = o?.clientCode ?? "";
   if (code === "" && !ClientId.isPlatform(client as ClientId)) code = client;
-  const payload = platformPayload(p, code, id);
+  const payload = pushPayload(p, code, id);
   let group: string | null = p.topic;
   if (o?.ungrouped === true) group = null;
   else if (o?.messageGroup !== undefined && o.messageGroup !== "") group = o.messageGroup;
@@ -102,6 +103,7 @@ export interface GatewaySync {
   readonly keys: unknown;
 }
 
+/** The declared rules as the push sync endpoint takes them (`requires` and `public` only when set). */
 export function gatewayRules(rules: readonly Rule[]): GatewayRule[] {
   return rules.map((r) => ({
     pattern: r.pattern,

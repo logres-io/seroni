@@ -297,11 +297,11 @@ describe("long runs: the module", () => {
     const first = await rig.platform.deliver(work);
     assert.ok(!first.ok); // 503: the platform delivers again
     assert.equal((await rig.run(acmeAnn(), id.value)).state, "QUEUED");
-    assert.deepEqual(rig.pushes.sent, [], "a step that rolled back sends nothing");
+    assert.equal(await rig.count("SELECT count(*) AS n FROM test_pushes"), 0, "a step that rolled back leaves no push");
     const second = await rig.platform.deliver(work);
     assert.ok(second.ok);
     assert.ok(rig.pushes.pushes.length > 0);
-    assert.deepEqual(rig.pushes.sent, rig.pushes.pushes);
+    assert.equal(await rig.count("SELECT count(*) AS n FROM test_pushes"), rig.pushes.pushes.length);
     assert.equal((await rig.run(acmeAnn(), id.value)).state, "SUCCEEDED");
     assert.equal(await rig.count("SELECT count(*) AS n FROM export_pages"), 1);
   });

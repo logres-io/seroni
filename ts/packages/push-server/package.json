@@ -12,19 +12,12 @@
   "dependencies": {
     "@seroni/core": "workspace:*",
     "@seroni/db": "workspace:*",
-    "@seroni/http": "workspace:*",
-    "@seroni/partitions": "workspace:*",
-    "@seroni/redis": "workspace:*",
-    "@seroni/runtime-node": "workspace:*",
     "@seroni/usecase": "workspace:*"
   },
   "devDependencies": {
-    "@seroni/locks": "workspace:*",
     "@seroni/logres": "workspace:*",
     "@seroni/longrun": "workspace:*",
-    "@seroni/runtime": "workspace:*",
-    "@seroni/runtime-bun": "workspace:*",
-    "@seroni/schema": "workspace:*",
+    "@seroni/partitions": "workspace:*",
     "@seroni/testing": "workspace:*",
     "@seroni/workflow": "workspace:*"
   }

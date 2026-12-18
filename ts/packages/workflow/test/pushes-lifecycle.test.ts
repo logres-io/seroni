@@ -64,25 +64,13 @@ async function run(rig: Rig): Promise<void> {
 class FakePushes implements WorkflowPushes {
   readonly application = "orders";
   readonly seen: { push: WorkflowPush; client: string }[] = [];
-  readonly committed: string[] = [];
   fail: { kind?: string; message: string } | undefined;
-  throwAfter = false;
 
-  async publish(
-    tx: Tx,
-    ctx: Context,
-    push: WorkflowPush,
-    onCommit: (fn: () => void) => void,
-  ): Promise<Result<void, { readonly message: string }>> {
+  async publish(tx: Tx, ctx: Context, push: WorkflowPush): Promise<Result<void, { readonly message: string }>> {
     if (this.fail !== undefined) return err(this.fail);
     const r = await tx.execute("INSERT INTO test_notes (run_id, note) VALUES ($1, 'push')", [String(push.data["id"])]);
     assert.ok(r.ok);
     this.seen.push({ push, client: ctx.client });
-    const state = `${String(push.data["state"])}/${String(push.data["currentState"])}`;
-    onCommit(() => {
-      this.committed.push(state);
-      if (this.throwAfter) throw new Error("late");
-    });
     return ok(undefined);
   }
 
@@ -126,7 +114,11 @@ describe("workflow.changed pushes", () => {
       "RUNNING/compensate",
       "COMPLETED/compensate",
     ]);
-    assert.deepEqual(pushes.committed, pushes.states());
+    assert.equal(
+      await rig.count("SELECT count(*)::int AS n FROM test_notes WHERE note = 'push'"),
+      pushes.seen.length,
+      "every push written is committed with its transition",
+    );
     assert.deepEqual([...new Set(pushes.seen.map((s) => `${s.push.topic} ${s.push.type} ${s.client}`))], [
       `orders:workflow:${id} workflow.changed acme`,
     ]);
@@ -181,11 +173,10 @@ describe("workflow.changed pushes", () => {
       assert.equal(out.error.kind, kind);
     }
     assert.equal(await rig.count("SELECT count(*)::int AS n FROM fw_workflow_runs WHERE state = 'QUEUED'"), 1);
+    assert.equal(await rig.count("SELECT count(*)::int AS n FROM test_notes WHERE note = 'push'"), 0, "no push of a rolled-back transition");
     pushes.fail = undefined;
-    pushes.throwAfter = true;
     await run(rig);
     assert.equal(await rig.count("SELECT count(*)::int AS n FROM fw_workflow_runs WHERE state = 'SLEEPING'"), 1);
-    assert.ok(rig.logs.text().includes("after its transition committed"));
   });
 });
 

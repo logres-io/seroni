@@ -8,7 +8,6 @@ import {
   memoryFileSystem,
   noopLogger,
   ok,
-  Setting,
   type Configured,
 } from "@seroni/core";
 import {
@@ -239,7 +238,7 @@ describe("HttpModule", () => {
 });
 
 describe("http.max-connections", () => {
-  it("is passed to the server when set, and must leave room for push.max-streams", async () => {
+  it("is passed to the server when set, and is never negative", async () => {
     const c = await configure("http:\n  max-connections: 50\n");
     assert.ok(c.ok);
     const cap: Captured = {};
@@ -248,25 +247,6 @@ describe("http.max-connections", () => {
     await built.value.serve.start();
     assert.equal(cap.opts?.maxConnections, 50);
 
-    // push.max-streams is read when a module declares it, as Go reads it
-    const app = App.declare({
-      name: "httptest",
-      fs: memoryFileSystem({ "config/application.yaml": "http:\n  max-connections: 10\npush:\n  max-streams: 20\n" }),
-      env: memoryEnvironment({ APP_ENV: "test" }),
-      logger: noopLogger(),
-    });
-    const http = app.module(HttpModule);
-    app.module({ id: "push", declare: (d) => void d.setting(Setting.integer("push.max-streams", "Open streams.").default(50_000)) });
-    const low = await app.configure();
-    assert.ok(low.ok);
-    const refused = http.build(low.value.boot, { adapter: fakeAdapter({}), routes: [hello] });
-    assert.equal(refused.ok, false);
-    if (!refused.ok) {
-      assert.match(
-        formatStartupError(refused.error),
-        /key 'http\.max-connections': must be at least push\.max-streams \(20\) when non-zero, was 10/,
-      );
-    }
     const bad = await configure("http:\n  max-connections: -1\n");
     assert.equal(bad.ok, false);
   });

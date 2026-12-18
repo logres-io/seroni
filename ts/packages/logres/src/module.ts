@@ -162,16 +162,14 @@ export const flowcatalystSettings = {
 
 /** What the module needs of the push module; `Pushes` of `@seroni/push-server` is one. */
 export interface PushGatewaySource {
-  /** Whether `push.driver` is `platform`; with another driver nothing is synced. */
-  readonly usesPlatform: boolean;
   /** The declared topic rules and the JWKS of the public ticket keys. */
-  gatewaySync(): { readonly rules: readonly PushRuleDef[]; readonly keys: unknown } | undefined;
+  gatewaySync(): { readonly rules: readonly PushRuleDef[]; readonly keys: unknown };
 }
 
 export interface FlowCatalystBuildOptions {
   /** What the platform is told (`sync`); the application comes from `flowcatalyst.application`. */
   readonly definitions?: Omit<DefinitionsCatalog, "application">;
-  /** With `push.driver=platform`: `sync` and the sync on boot also send the push gateway its rules and keys. */
+  /** The push module: `sync` and the sync on boot also send the Logres push gateway its rules and keys. */
   readonly pushes?: PushGatewaySource;
   /** Gives the `outbox` health check and the purge of old `fw_dispatch_once` rows. */
   readonly db?: Db;
@@ -293,7 +291,7 @@ function buildFlowCatalyst(
   if (target !== "" && !isHttpUrl(target)) {
     bad("flowcatalyst.subscription-target-base-url", "must be an absolute http or https URL");
   }
-  const gateway = opts.pushes?.usesPlatform === true ? opts.pushes.gatewaySync() : undefined;
+  const gateway = opts.pushes?.gatewaySync();
   if (gateway !== undefined && opts.definitions?.push !== undefined) {
     bad("", "the push rules are given twice: by the push module (pushes) and in definitions.push; keep one");
   }
@@ -465,9 +463,9 @@ function buildFlowCatalyst(
 
   if (!enabled) {
     boot.logger.info("flowcatalyst: disabled (flowcatalyst.enabled=false)");
-    if (opts.pushes?.usesPlatform === true) {
+    if (opts.pushes !== undefined) {
       boot.logger.warn(
-        "flowcatalyst: push.driver is platform but the module is disabled; the push rules and ticket keys are not synced to the gateway",
+        "flowcatalyst: the module is disabled; the push rules and ticket keys are not synced to the gateway",
       );
     }
   } else {
