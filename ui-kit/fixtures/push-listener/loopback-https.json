@@ -1,0 +1,13 @@
+{
+  "props": {
+    "id": "orders-live",
+    "gateway": "https://platform.example.com/api",
+    "topics": [
+      "orders:board"
+    ],
+    "ticketUrl": "/ui/push/ticket",
+    "refresh": "/orders",
+    "allowLoopback": true
+  },
+  "source": "push-listener.md Checks: allowLoopback takes nothing away, an https gateway renders as without it"
+}

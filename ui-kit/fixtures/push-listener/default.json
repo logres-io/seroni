@@ -1,0 +1,12 @@
+{
+  "props": {
+    "id": "orders-live",
+    "gateway": "https://platform.example.com/api",
+    "topics": [
+      "orders:board"
+    ],
+    "ticketUrl": "/ui/push/ticket",
+    "refresh": "/orders"
+  },
+  "source": "push-listener.md Structure (the first example)"
+}

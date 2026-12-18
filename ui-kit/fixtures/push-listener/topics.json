@@ -1,0 +1,14 @@
+{
+  "props": {
+    "id": "dock-live",
+    "gateway": "https://platform.example.com/api",
+    "topics": [
+      "fulfil:store:12:dock",
+      "fulfil:announcements",
+      "fulfil:user:prn_0ABC"
+    ],
+    "ticketUrl": "/ui/push/ticket",
+    "refresh": "/stores/12/dock"
+  },
+  "source": "push-listener.md Parts, Topics: several topics are joined by one space"
+}

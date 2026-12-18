@@ -1,0 +1,10 @@
+{
+  "$comment": "The workspace's strict base. noImplicitOverride is off for the same reason as in ui/packages/push: the reader core (core.ts) is compiled here unchanged.",
+  "extends": "../../../ui/packages/api-runtime/tsconfig.base.json",
+  "compilerOptions": {
+    "noImplicitOverride": false,
+    "composite": false,
+    "types": ["node"]
+  },
+  "include": ["src/**/*.ts", "test/**/*.ts"]
+}

@@ -129,6 +129,24 @@ func (p *Platform) DispatchTarget(endpoint string) (string, error) {
 	return p.resolveTarget(path), nil
 }
 
+// PushBaseURL returns the base URL of the platform's push gateway, {flowcatalyst.base-url}/api: the
+// address a push reader subscribes and listens at (POST {base}/push/subscriptions, GET
+// {base}/push/stream). A server-rendered page listens there from the browser, so the application
+// hands it to the UI module in the build function (fwui.WithPushGateway), which must not depend on
+// this module.
+//
+// It is the address this service calls the platform at. A deployment whose service reaches the
+// platform over an internal address must give the UI module the public one from its own
+// configuration instead: a browser has to reach it. A disabled module answers [ErrDisabled]; the
+// UI module is then built without a gateway and its pages use the polling bridge.
+func (p *Platform) PushBaseURL() (string, error) {
+	base, err := p.client.BaseURL()
+	if err != nil {
+		return "", err
+	}
+	return base + "/api", nil
+}
+
 // Build makes the module (flowcatalyst contract sections 1 to 4): the platform client, the
 // validated definitions, the receivers' registry, the `sync` command, the `flowcatalyst` and
 // `outbox` health checks (informational) and the purge of old Once records, and registers the

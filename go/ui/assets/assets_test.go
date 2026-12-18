@@ -38,6 +38,7 @@ func TestPinnedFiles(t *testing.T) {
 		"mermaid.min.js":    MermaidSHA256,
 		"fc-code-editor.js": CodeEditorSHA256,
 		"fc-diagram.js":     DiagramSHA256,
+		"fc-push.js":        PushSHA256,
 	} {
 		f, ok := a.files[name]
 		if !ok {
@@ -64,7 +65,7 @@ func TestEveryThirdPartyFileTravelsWithItsNotice(t *testing.T) {
 	}
 	for _, name := range []string{
 		"LICENSE-datastar.md", "LICENSE-lucide.txt", "LICENSE-mermaid.md", "LICENSE-codemirror.md", "KIT-THIRD-PARTY-NOTICES.md",
-		"kit.css", "datastar.js", "lucide-sprite.svg", "fc-code-editor.js", "fc-diagram.js", "mermaid.min.js",
+		"kit.css", "datastar.js", "lucide-sprite.svg", "fc-code-editor.js", "fc-diagram.js", "fc-push.js", "mermaid.min.js",
 	} {
 		if !have[name] {
 			t.Errorf("%s is not served", name)

@@ -2,7 +2,7 @@
 // <fc-code-editor> island; docs/contracts/server-rendered-ui.md section 4).
 // Run with `npm ci && npm run build` in this directory, only when upgrading a
 // pinned version. The bundle and the licences of what it contains are written
-// into framework-ui/src/main/resources/fw-ui (FW_UI_OUT overrides the
+// into java/seroni-ui/src/main/resources/fw-ui (FW_UI_OUT overrides the
 // directory) and committed; the Go module copies them with
 // go/internal/conformance/sync-shared.sh.
 import { build } from "esbuild";
@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 const here = fileURLToPath(new URL(".", import.meta.url));
 const out = process.env.FW_UI_OUT
   ? process.env.FW_UI_OUT.replace(/\/?$/, "/")
-  : fileURLToPath(new URL("../../../framework-ui/src/main/resources/fw-ui/", import.meta.url));
+  : fileURLToPath(new URL("../../../java/seroni-ui/src/main/resources/fw-ui/", import.meta.url));
 
 const result = await build({
   entryPoints: [here + "src/fc-code-editor.js"],

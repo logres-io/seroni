@@ -1,0 +1,12 @@
+{
+  "props": {
+    "id": "live",
+    "gateway": "http://127.0.0.1:18080/tenants/acme_1/api",
+    "topics": [
+      "orders:order:ord_0ABCDEFGH01"
+    ],
+    "ticketUrl": "/ui/push/ticket",
+    "allowLoopback": true
+  },
+  "source": "push-listener.md Checks: with allowLoopback a plain-http gateway on 127.0.0.1 with a port and path segments, no refresh"
+}

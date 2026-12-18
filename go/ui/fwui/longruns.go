@@ -34,10 +34,15 @@ const DefaultLongRunPrefix = "/ui"
 //	...
 //	panel, err := lr.Show(ctx, cx, id) // in a page handler: the run under the read rule
 //
-// Both routes require a Context and read the run as the caller (longrun's read rule, 404 for a run
-// the caller may not read); the cancel route applies the cancel rule. The stream renders the run
-// again at [Live]'s poll interval ([WithFallbackPoll]): a service does not host push streams (push
-// contract section 18), so the poll is what shows a run's progress.
+// Every route requires a Context and reads the run as the caller (longrun's read rule, 404 for a
+// run the caller may not read); the cancel route applies the cancel rule.
+//
+// The component stays live in one of two ways (long-run.md, "Two ways to stay live"). With
+// [LongRunPush] and a push gateway ([WithPushGateway]) it is gateway mode: the component holds a
+// push listener, the browser listens at the gateway, and each push fetches one render from the
+// refresh route. Otherwise it is stream mode: the stream renders the run again at [Live]'s poll
+// interval ([WithFallbackPoll]). A service does not host push streams (push contract section 18)
+// in either.
 type LongRuns struct {
 	mod    *Module
 	runs   *longrun.Runs
@@ -45,14 +50,16 @@ type LongRuns struct {
 	prefix string
 	title  func(ctx context.Context, kind string) string
 	live   []LiveOption
+	push   *PushListeners
 	routes *httpfw.Routes
 }
 
 // LongRunOption changes how [NewLongRuns] builds the component.
 type LongRunOption func(*LongRuns)
 
-// LongRunPrefix sets the path the two routes hang off (default "/ui"): GET
-// {prefix}/long-runs/{id}/live and POST {prefix}/long-runs/{id}/cancel. It is literal segments.
+// LongRunPrefix sets the path the routes hang off (default "/ui"): GET
+// {prefix}/long-runs/{id}/live, GET {prefix}/long-runs/{id}/refresh and POST
+// {prefix}/long-runs/{id}/cancel. It is literal segments.
 func LongRunPrefix(prefix string) LongRunOption { return func(l *LongRuns) { l.prefix = prefix } }
 
 // LongRunTitle names a run for the reader by its kind ("Orders export"), with the render's context
@@ -65,6 +72,16 @@ func LongRunTitle(fn func(ctx context.Context, kind string) string) LongRunOptio
 // when the view names no topic.
 func LongRunLive(opts ...LiveOption) LongRunOption {
 	return func(l *LongRuns) { l.live = append(l.live, opts...) }
+}
+
+// LongRunPush puts the component in gateway mode when listeners' module has a push gateway and
+// the run's view names a topic: the page then shows a change the moment its push arrives. Without
+// a gateway, and for a run without a topic, the component keeps its stream. The reader's ticket is
+// minted under the declared push rules, so declare the runs' topics with the push module
+// (longrun.OwnTopicPattern, longrun.AnyTopicPattern): a reader no rule allows gets the element's
+// 15 second fallback.
+func LongRunPush(listeners *PushListeners) LongRunOption {
+	return func(l *LongRuns) { l.push = listeners }
 }
 
 var longRunPrefix = regexp.MustCompile(`^(/[A-Za-z0-9_-]+)*$`)
@@ -85,12 +102,13 @@ func NewLongRuns(mod *Module, runs *longrun.Runs, pushes *push.Pushes, opts ...L
 	}
 	rt := httpfw.NewRoutes(ModuleID)
 	rt.HandleContext("GET "+l.prefix+"/long-runs/{id}/live", l.serveLive)
+	rt.HandleContext("GET "+l.prefix+"/long-runs/{id}/refresh", l.serveRefresh)
 	rt.HandleContext("POST "+l.prefix+"/long-runs/{id}/cancel", l.serveCancel)
 	l.routes = rt
 	return l, nil
 }
 
-// Routes is the component's route table: the stream and the cancel. Pass it among the tables of
+// Routes is the component's route table: the stream, the one render and the cancel. Pass it among the tables of
 // httpfw.NewServer.
 func (l *LongRuns) Routes() *httpfw.Routes { return l.routes }
 
@@ -114,7 +132,9 @@ func (l *LongRuns) Component(v longrun.RunView) templ.Component {
 
 // Props maps a view to the kit's props (long-run.md): the view's fields, the title from
 // [LongRunTitle], and the paths of the routes. The cancel path is given only when the view's
-// CanCancel is true; the result link is the view's, the result route, never a signed URL.
+// CanCancel is true; the result link is the view's, the result route, never a signed URL. In
+// gateway mode ([LongRunPush]) the props name the gateway, the run's topic, the ticket route and
+// the refresh route in place of the stream.
 func (l *LongRuns) Props(ctx context.Context, v longrun.RunView) kit.LongRunProps {
 	p := kit.LongRunProps{
 		ID:              ElementID(v.ID),
@@ -123,7 +143,12 @@ func (l *LongRuns) Props(ctx context.Context, v longrun.RunView) kit.LongRunProp
 		Total:           v.Progress.Total,
 		Retrying:        v.NextAttemptAt != nil,
 		CancelRequested: v.CancelRequested,
-		Live:            l.path(v.ID, "live"),
+	}
+	if gateway, ticket, loopback, ok := l.push.gatewayMode(); ok && v.Topic != "" {
+		p.Gateway, p.Topic, p.TicketURL, p.Refresh = gateway, v.Topic, ticket, l.path(v.ID, "refresh")
+		p.AllowLoopback = loopback
+	} else {
+		p.Live = l.path(v.ID, "live")
 	}
 	if l.title != nil {
 		p.Title = l.title(ctx, v.Kind)
@@ -182,6 +207,17 @@ func (l *LongRuns) serveLive(w http.ResponseWriter, r *http.Request, cx fw.Conte
 		return nil
 	}
 	return err
+}
+
+// serveRefresh answers one render of the component and ends: what a push listener's event fetches
+// in gateway mode. A final state is rendered like any other; its render holds no listener, so the
+// browser stops listening.
+func (l *LongRuns) serveRefresh(w http.ResponseWriter, r *http.Request, cx fw.Context) error {
+	v, err := l.runs.View(r.Context(), cx, r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	return l.mod.Views().Stream(w, r, func(p *views.Patches) error { return p.Outer(l.Component(v)) })
 }
 
 func (l *LongRuns) serveCancel(w http.ResponseWriter, r *http.Request, cx fw.Context) error {

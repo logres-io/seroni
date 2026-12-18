@@ -21,8 +21,9 @@ import (
 const DefaultWorkflowPrefix = "/ui"
 
 // Workflows renders a durable workflow's business-facing milestone stepper ([kit.WorkflowProgress])
-// and serves its live Datastar SSE stream, refreshed at [Live]'s poll interval, while the run is
-// active.
+// and keeps it live while the run is active, in one of the two ways of [LongRuns]: with
+// [WorkflowPush] and a push gateway, a push listener whose event fetches one render from the
+// refresh route; otherwise its Datastar SSE stream, refreshed at [Live]'s poll interval.
 type Workflows struct {
 	mod    *Module
 	wf     *workflow.Workflows
@@ -30,13 +31,15 @@ type Workflows struct {
 	prefix string
 	title  func(ctx context.Context, kind string) string
 	live   []LiveOption
+	push   *PushListeners
 	routes *httpfw.Routes
 }
 
 // WorkflowOption configures [NewWorkflows].
 type WorkflowOption func(*Workflows)
 
-// WorkflowPrefix sets the route prefix (default "/ui"): GET {prefix}/workflows/{id}/live.
+// WorkflowPrefix sets the route prefix (default "/ui"): GET {prefix}/workflows/{id}/live and GET
+// {prefix}/workflows/{id}/refresh.
 func WorkflowPrefix(prefix string) WorkflowOption { return func(w *Workflows) { w.prefix = prefix } }
 
 // WorkflowTitle names a workflow run for end users by kind.
@@ -47,6 +50,12 @@ func WorkflowTitle(fn func(ctx context.Context, kind string) string) WorkflowOpt
 // WorkflowLive passes [LiveOption]s to the SSE bridge.
 func WorkflowLive(opts ...LiveOption) WorkflowOption {
 	return func(w *Workflows) { w.live = append(w.live, opts...) }
+}
+
+// WorkflowPush puts the component in gateway mode when listeners' module has a push gateway and
+// the run's view names a topic, as [LongRunPush] does for a long run.
+func WorkflowPush(listeners *PushListeners) WorkflowOption {
+	return func(w *Workflows) { w.push = listeners }
 }
 
 // NewWorkflows builds the business workflow progress component over wf and pushes.
@@ -63,11 +72,12 @@ func NewWorkflows(mod *Module, wf *workflow.Workflows, pushes *push.Pushes, opts
 	}
 	rt := httpfw.NewRoutes(ModuleID + "-workflows")
 	rt.HandleContext("GET "+w.prefix+"/workflows/{id}/live", w.serveLive)
+	rt.HandleContext("GET "+w.prefix+"/workflows/{id}/refresh", w.serveRefresh)
 	w.routes = rt
 	return w, nil
 }
 
-// Routes returns the live-stream route table.
+// Routes returns the route table: the live stream and the one render.
 func (w *Workflows) Routes() *httpfw.Routes { return w.routes }
 
 // WorkflowElementID returns the DOM id patched by the live stream.
@@ -98,7 +108,12 @@ func (w *Workflows) Props(ctx context.Context, v workflow.RunView) kit.WorkflowP
 		ID:           WorkflowElementID(v.ID),
 		State:        kit.WorkflowState(v.State),
 		ErrorMessage: v.ErrorMessage,
-		Live:         w.prefix + "/workflows/" + v.ID + "/live",
+	}
+	if gateway, ticket, loopback, ok := w.push.gatewayMode(); ok && v.Topic != "" {
+		p.Gateway, p.Topic, p.TicketURL, p.Refresh = gateway, v.Topic, ticket, w.prefix+"/workflows/"+v.ID+"/refresh"
+		p.AllowLoopback = loopback
+	} else {
+		p.Live = w.prefix + "/workflows/" + v.ID + "/live"
 	}
 	if w.title != nil {
 		p.Title = w.title(ctx, v.Workflow)
@@ -136,6 +151,19 @@ func (w *Workflows) Props(ctx context.Context, v workflow.RunView) kit.WorkflowP
 		}
 	}
 	return p
+}
+
+// serveRefresh answers one render of the component and ends: what a push listener's event fetches
+// in gateway mode.
+func (w *Workflows) serveRefresh(rw http.ResponseWriter, r *http.Request, cx fw.Context) error {
+	v, ok, err := w.wf.View(r.Context(), cx, r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return httpfw.NotFound("Workflow run not found.")
+	}
+	return w.mod.Views().Stream(rw, r, func(pt *views.Patches) error { return pt.Outer(w.Component(v)) })
 }
 
 var errWorkflowEnded = errors.New("fwui: workflow run has ended")

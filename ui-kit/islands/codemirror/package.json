@@ -1,7 +1,7 @@
 {
   "name": "vendor-codemirror",
   "private": true,
-  "description": "Builds framework-ui/src/main/resources/fw-ui/fc-code-editor.js (CodeMirror 6 as the <fc-code-editor> web element). Run only when upgrading; see ../README.md.",
+  "description": "Builds java/seroni-ui/src/main/resources/fw-ui/fc-code-editor.js (CodeMirror 6 as the <fc-code-editor> web element). Run only when upgrading; see ../README.md.",
   "type": "module",
   "scripts": {
     "build": "node build.mjs"

@@ -288,6 +288,42 @@ against their own issuer's keys; an application host knows only its own (section
 base64url; a ticket that is not is malformed (`400 VALIDATION`, amendment 17.6). A ticket minter of
 an SDK of one's own must use a standard unpadded base64url encoder.
 
+**6.4a The checked mint and the ticket route (owner ruling 2026-12-18).** Minting a ticket checks nothing
+about who may read a topic: the ticket grants its topics to whoever holds it, and the gateway applies no
+rule to a subscriber that presents only a ticket. An application that writes its own endpoint must
+therefore check access itself, and one that forgets gives every signed-in caller every topic. So every
+implementation offers the check ready-made, in two parts:
+
+1. **The checked mint.** Given a `Context` and 1 to 100 topics, it mints a ticket only when every topic
+   is a well-formed concrete topic of this application (no placeholder, no pattern) and is allowed, for
+   that `Context`, by at least one of the application's declared rules (6.3, evaluated as the `rules`
+   cases of `conformance/push/topics.json` fix). One topic that no rule allows refuses the whole request
+   and nothing is minted. The plain mint (6.4) stays, for an application that does its own check: a
+   ticket for a pattern, a ticket bound to a key, a stream expiry.
+2. **The route.** `POST {prefix}/push/ticket`, the prefix being the service's API prefix (`/api` by
+   default), body `{"topics": ["..."]}`, answer `200 {"ticket": "..."}` with `Cache-Control: no-store`.
+   It is authenticated as the service's other routes are (a session or a bearer token gives the
+   `Context`); under a cookie session the cross-origin guard of the sessions contract applies to it as
+   to any other post. It calls the checked mint and nothing else.
+
+   | answer | when |
+   |---|---|
+   | `400 VALIDATION` | the body is not that JSON; no topic or more than 100; a topic that is not a well-formed concrete topic of this application |
+   | `401` | no `Context` |
+   | `403 TOPIC_FORBIDDEN` | a topic the declared rules do not allow this `Context`. The message names no topic |
+   | `503` | the service has no ticket key (the answer of the plain mint) |
+
+   The server-rendered UI's ticket route ([server-rendered UI](server-rendered-ui.md) section 21 rule 4)
+   is this route under the UI prefix: both call the checked mint.
+3. **A browser reader** gets its ticket from the route, and again when the reader asks for a new one;
+   the ticket is held in memory only.
+4. **Never logged, stored or put in a URL:** the ticket. A refusal is logged with the caller and the
+   count of topics, never the topics' values (they may hold identifiers).
+5. **Tests every implementation carries:** allowed topics give a ticket with the right claims; no
+   `Context`; one refused topic among allowed ones refuses all; a topic of another application; a
+   pattern or placeholder; no topic and 101 topics; a malformed body; the header; the `rules` cases
+   against the function the checked mint uses.
+
 ## 7. Reconnecting, resets and expiry
 
 - **Resume:** a stream that drops is reopened with the same stream token and `Last-Event-ID`; the
@@ -336,8 +372,9 @@ The SDKs provide one reader per platform, all following sections 6 and 7:
   - listen with `fetch` streaming (headers allowed) or `EventSource`, and keep the last id;
   - reconnect with jitter;
   - expose `onPush(topic, handler)`, `onReset()` and `onAuthExpired()` (resubscribe by default).
-- **Server-rendered pages (Datastar):** a helper that subscribes and turns a push into a fragment
-  reload.
+- **Server-rendered pages (Datastar):** the `<fc-push>` element, which subscribes from the browser and
+  turns a push into a fragment reload ([server-rendered UI](server-rendered-ui.md) section 21; built in
+  Go 2026-12-18).
 - **Android (field-android):** the same reader in the foreground. In the background a device does
   not hold a stream: a mobile push notification (out of scope here) wakes it, and it resumes with
   its last id.
@@ -1100,16 +1137,26 @@ a second place to hold them, in four languages, served nobody. So:
    `subscribed`"); ending streams (the gateway ends those of a platform sign-out and of a revoked field
    login itself); the in-process watch (amendment 19). **The server-rendered bridges** (Go `fwui.Live`,
    Java `PushLive`, Rust `seroni-ui` live) therefore refresh on their fallback poll, by default every
-   15 seconds. Open for the owner: whether the page should instead listen to the gateway from the
-   browser and ask for a re-render when a push arrives.
+   15 seconds. **Decided by the owner on the same day:** a server-rendered page may instead listen to
+   the gateway from the browser and ask the service for a re-render when a push arrives
+   ([server-rendered UI](server-rendered-ui.md) section 21). The page's element (`<fc-push>`) gets a
+   ticket from the service's ticket route, subscribes at the gateway with it, and on a push, on
+   `subscribed` and on `reset` makes Datastar fetch a fragment; the service still holds no stream. The
+   bridges stay, for a service without a gateway address. Built in Go; Java and Rust follow.
 7. **Clients.** A reader's base URL is the platform's (`{platform}/api`): `POST /api/push/subscriptions`,
    `GET /api/push/stream`, `GET /api/push/keys`. The application still mints the tickets, in its own
-   route; the gateway verifies them with the synced keys and applies the synced rules.
+   route; the gateway verifies them with the synced keys and applies the synced rules. A ticket grants
+   its topics to whoever holds it, so the route that mints one is the access check. The server-rendered
+   UI's ticket route (`POST {ui prefix}/push/ticket`, [server-rendered UI](server-rendered-ui.md)
+   section 21 rule 4) is one such route, built into the UI module: it applies the declared rules to the
+   signed-in `Context` before it mints.
 8. **Tables.** A service's module contributes no migrations. A database that ran the `push` migration
    set keeps `fw_push_outbox`, `fw_push_log` and `fw_push_log_head` unused; they may be dropped by hand.
    The set stays in the Go module for a host.
 9. **Vectors.** Every language runs `topics.json` (its topic, type, data and pattern cases; the
-   `rules` cases evaluate a rule against a Context, which is the host's),
+   `rules` cases evaluate a rule against a Context, which was the host's alone until the
+   server-rendered UI's ticket route: a language that builds that route evaluates rules in the service
+   and runs the `rules` cases too, [server-rendered UI](server-rendered-ui.md) section 21 rule 4),
    the JWKS case of `tickets.json`, `outbox/outbox-push.json`, and the new `mint.json`: a fixed seed,
    clock and claims, and the exact ticket each language must mint (Ed25519 signatures are
    deterministic), so that the gateway verifies a ticket whichever language signed it. `wire.json`,

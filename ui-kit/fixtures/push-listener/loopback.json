@@ -1,0 +1,13 @@
+{
+  "props": {
+    "id": "orders-live",
+    "gateway": "http://localhost:8080/api",
+    "topics": [
+      "orders:board"
+    ],
+    "ticketUrl": "/ui/push/ticket",
+    "refresh": "/orders",
+    "allowLoopback": true
+  },
+  "source": "push-listener.md Checks: with allowLoopback (local and test) a plain-http gateway on localhost"
+}

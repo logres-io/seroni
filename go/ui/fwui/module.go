@@ -35,6 +35,7 @@ type options struct {
 	views       []views.Option
 	compress    bool
 	clientTheme func(context.Context, fw.Context) (views.ClientTheme, error)
+	pushGateway string
 }
 
 // WithAssets passes options to assets.Load: a prefix other than /fw-ui/, application files from an
@@ -46,7 +47,7 @@ func WithAssets(opts ...assets.Option) Option {
 // WithViews passes options to views.New: the shell, the title suffix, the login, the flash
 // messages, extra image hosts for the page policy (views.WithImageSources, for a map's tiles), and a
 // copy of the component kit kept in the application (views.WithLook, views.WithShellComponent,
-// views.WithStylesheets).
+// views.WithStylesheets). The push gateway's origin is added by [WithPushGateway], not here.
 // Build adds views.WithPlainHTTPCookies itself when APP_ENV is local or test.
 func WithViews(opts ...views.Option) Option {
 	return func(o *options) { o.views = append(o.views, opts...) }
@@ -98,6 +99,10 @@ type Module struct {
 	views  *views.Views
 	routes *httpfw.Routes
 	logr   *slog.Logger
+	// pushGateway is the push gateway's base URL, "" for none (WithPushGateway). pushLoopback says
+	// it is plain http on a loopback host, which Build takes in local and test only.
+	pushGateway  string
+	pushLoopback bool
 }
 
 // Assets is the assets instance (URLs for the pages' own links, Names).
@@ -136,6 +141,18 @@ func build(environment string, log *slog.Logger, opts []Option) (*Module, error)
 	if environment == "local" || environment == "test" {
 		viewOpts = append([]views.Option{views.WithPlainHTTPCookies()}, viewOpts...)
 	}
+	gateway, gatewayOrigin, gatewayLoopback, err := pushGateway(environment, o.pushGateway, func(msg string) { log.Warn(msg) })
+	if err != nil {
+		return fail(err)
+	}
+	if gateway != "" {
+		// the element may be patched into any page, so every document loads its script, and the
+		// policy lets a script reach the gateway's origin and nothing else
+		viewOpts = append(slices.Clone(viewOpts), views.WithConnectSources(gatewayOrigin), views.WithDocumentScripts(PushScript))
+		if gatewayLoopback {
+			viewOpts = append(viewOpts, views.WithLoopbackConnectSources())
+		}
+	}
 	if o.clientTheme != nil {
 		viewOpts = append(slices.Clone(viewOpts), views.WithClientTheme(clientThemeSource(o.clientTheme), func(r *http.Request, err error) {
 			log.WarnContext(r.Context(), "ui: the client theme is not applied", errlog.Args(err)...)
@@ -160,5 +177,5 @@ func build(environment string, log *slog.Logger, opts []Option) (*Module, error)
 			return nil
 		}, httpfw.RequiresContext())
 	}
-	return &Module{assets: a, views: v, routes: rt, logr: log}, nil
+	return &Module{assets: a, views: v, routes: rt, logr: log, pushGateway: gateway, pushLoopback: gatewayLoopback}, nil
 }

@@ -58,8 +58,17 @@ type WorkflowProgressProps struct {
 	Stages       []WorkflowStageProps
 	WaitLabel    string
 	ErrorMessage string
-	Live         string
-	Class        string
+	// Live is the path of the stream that patches the component while the run is active.
+	Live string
+	// Gateway, Topic, TicketURL and Refresh are gateway mode, all four or none, as for [LongRun]:
+	// while the run is active the component holds a push listener in place of the stream.
+	Gateway   string
+	Topic     string
+	TicketURL string
+	Refresh   string
+	// AllowLoopback is the push listener's, as for [LongRun]: local and test only.
+	AllowLoopback bool
+	Class         string
 }
 
 func (p WorkflowProgressProps) state() WorkflowState {
@@ -84,10 +93,16 @@ func (p WorkflowProgressProps) title(ctx context.Context) string {
 func (p WorkflowProgressProps) titleID() string { return ID(p.ID) + "-title" }
 
 func (p WorkflowProgressProps) live() string {
-	if p.Live == "" || !p.active() {
+	if _, gateway := p.push(); gateway || p.Live == "" || !p.active() {
 		return ""
 	}
 	return Path(p.Live)
+}
+
+// push is the component's push listener in gateway mode, rendered only while the run is active.
+func (p WorkflowProgressProps) push() (PushListenerProps, bool) {
+	l, ok := gatewayListener(p.ID, p.Live, p.Gateway, p.Topic, p.TicketURL, p.Refresh, p.AllowLoopback)
+	return l, ok && p.active()
 }
 
 func stageVariant(status string) BadgeVariant {
@@ -104,7 +119,8 @@ func stageVariant(status string) BadgeVariant {
 }
 
 // WorkflowProgress renders a business-facing milestone stepper for a durable workflow run,
-// patched live over Datastar SSE while the run is active.
+// patched while the run is active: over the component's stream (Live), or one render at a time
+// when a push arrives (gateway mode).
 templ WorkflowProgress(p WorkflowProgressProps) {
 	<div
 		class={ cx("fc-long-run", p.Class) }
@@ -117,6 +133,9 @@ templ WorkflowProgress(p WorkflowProgressProps) {
 			data-init="@get(el.dataset.liveUrl, {retry: 'always'})"
 		}
 	>
+		if listener, ok := p.push(); ok {
+			@PushListener(listener)
+		}
 		<div class="fc-long-run-head">
 			<span class="fc-long-run-title" id={ p.titleID() }>{ p.title(ctx) }</span>
 			<span role="status">

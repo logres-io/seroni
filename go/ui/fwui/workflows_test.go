@@ -145,6 +145,8 @@ func TestWorkflowsLiveComponentRendersStagesStreamsUpdatesAndEnds(t *testing.T) 
 		plat     *workflowtest.Platform
 		srv      *httptest.Server
 		wfc      *fwui.Workflows
+		wfcPush  *fwui.Workflows // the same component over a UI module that has a push gateway
+		wfcLoop  *fwui.Workflows // and over one whose gateway is plain http on a loopback host (APP_ENV is test)
 	)
 	run, err := app.Start(t.Context(), func(ctx context.Context, b *fw.Boot) (fw.Serve, error) {
 		lks, err := locks.Build(ctx, b, locksDecl, locks.WithStore("main", func(context.Context, *fw.Boot) (locks.Store, error) {
@@ -215,6 +217,29 @@ func TestWorkflowsLiveComponentRendersStagesStreamsUpdatesAndEnds(t *testing.T) 
 		if err != nil {
 			return nil, err
 		}
+		// a second UI module, told of a push gateway: the component under /gw is in gateway mode
+		uiPush, err := uiDecl.Build(b, fwui.WithPushGateway("https://platform.example.com/api"))
+		if err != nil {
+			return nil, err
+		}
+		listeners, err := fwui.NewPushListeners(uiPush, pushes)
+		if err != nil {
+			return nil, err
+		}
+		if wfcPush, err = fwui.NewWorkflows(uiPush, wf, pushes, fwui.WorkflowPrefix("/gw"), fwui.WorkflowPush(listeners)); err != nil {
+			return nil, err
+		}
+		uiLoop, err := uiDecl.Build(b, fwui.WithPushGateway("http://localhost:8080/api"))
+		if err != nil {
+			return nil, err
+		}
+		loopListeners, err := fwui.NewPushListeners(uiLoop, pushes, fwui.PushPrefix("/lo"))
+		if err != nil {
+			return nil, err
+		}
+		if wfcLoop, err = fwui.NewWorkflows(uiLoop, wf, pushes, fwui.WorkflowPrefix("/lo"), fwui.WorkflowPush(loopListeners)); err != nil {
+			return nil, err
+		}
 		pages := httpfw.NewRoutes("orders")
 		pages.HandleContext("GET /quotes/{id}", func(w http.ResponseWriter, req *http.Request, cx fw.Context) error {
 			panel, err := wfc.Show(req.Context(), cx, req.PathValue("id"))
@@ -223,7 +248,7 @@ func TestWorkflowsLiveComponentRendersStagesStreamsUpdatesAndEnds(t *testing.T) 
 			}
 			return ui.Views().Page(w, req, "Quote", panel)
 		})
-		h, err := httpfw.Compile([]*httpfw.Routes{ui.Routes(), wfc.Routes(), pages}, httpfw.WithResolver(headers{}))
+		h, err := httpfw.Compile([]*httpfw.Routes{ui.Routes(), wfc.Routes(), wfcPush.Routes(), wfcLoop.Routes(), listeners.Routes(), pages}, httpfw.WithResolver(headers{}))
 		if err != nil {
 			return nil, err
 		}
@@ -275,6 +300,47 @@ func TestWorkflowsLiveComponentRendersStagesStreamsUpdatesAndEnds(t *testing.T) 
 		if !strings.Contains(html, want) {
 			t.Fatalf("page missing %q:\n%s", want, html)
 		}
+	}
+
+	// Gateway mode while WAITING: the push listener for the run's topic in place of the stream's
+	// hook, and a refresh route that answers one render and ends.
+	refreshUnder := func(prefix string) string {
+		t.Helper()
+		rreq, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+prefix+"/workflows/"+ev.ID+"/refresh", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rreq.Header.Set("X-Client", "acme")
+		rreq.Header.Set("X-Principal", "usr_1")
+		rreq.Header.Set("Datastar-Request", "true")
+		rresp, err := http.DefaultClient.Do(rreq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, _ := io.ReadAll(rresp.Body) // returns only because the server ended the response
+		_ = rresp.Body.Close()
+		if rresp.StatusCode != http.StatusOK || strings.Count(string(out), "event: datastar-patch-elements") != 1 {
+			t.Fatalf("refresh: %d\n%s", rresp.StatusCode, out)
+		}
+		return string(out)
+	}
+	refresh := func() string { t.Helper(); return refreshUnder("/gw") }
+	waiting := refresh()
+	for _, want := range []string{
+		`<fc-push id="workflow-` + ev.ID + `-push" hidden data-gateway="https://platform.example.com/api" data-topics="orders:`,
+		`data-ticket-url="/ui/push/ticket"`, `data-refresh-url="/gw/workflows/` + ev.ID + `/refresh"`, "Waiting for approval",
+	} {
+		if !strings.Contains(waiting, want) {
+			t.Fatalf("gateway mode: the render lacks %s:\n%s", want, waiting)
+		}
+	}
+	if strings.Contains(waiting, "data-live-url") {
+		t.Fatalf("gateway mode: the render opens a stream too:\n%s", waiting)
+	}
+	// a loopback gateway, which test takes: gateway mode all the same
+	if loop := refreshUnder("/lo"); !strings.Contains(loop, `<fc-push id="workflow-`+ev.ID+`-push" hidden data-gateway="http://localhost:8080/api" data-topics="orders:`) ||
+		!strings.Contains(loop, `data-ticket-url="/lo/push/ticket"`) || strings.Contains(loop, "data-live-url") {
+		t.Fatalf("gateway mode with a loopback gateway:\n%s", loop)
 	}
 
 	// Open the live SSE stream, then resume and finish the workflow; verify the SSE stream delivers
@@ -335,5 +401,10 @@ func TestWorkflowsLiveComponentRendersStagesStreamsUpdatesAndEnds(t *testing.T) 
 	_ = resp2.Body.Close()
 	if resp2.StatusCode != http.StatusNoContent {
 		t.Fatalf("terminal live status = %d, want 204", resp2.StatusCode)
+	}
+
+	// Gateway mode after the end: one more render, without the listener, so the browser stops listening.
+	if done := refresh(); strings.Contains(done, "fc-push") || !strings.Contains(done, `data-state="completed"`) {
+		t.Fatalf("gateway mode: the final render:\n%s", done)
 	}
 }

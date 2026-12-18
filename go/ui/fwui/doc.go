@@ -15,4 +15,17 @@
 //
 // Form posts: a page whose forms post natively declares those routes with httpfw.AcceptForms(), so
 // the sessions CSRF check accepts a form body on them (and on no other route).
+//
+// Live pages (server-rendered-ui contract section 21): a service holds no push stream. Give the
+// module the platform's push gateway address and a page updates the moment a push arrives: the
+// browser listens at the gateway and a push makes Datastar fetch the fragment again.
+//
+//	gateway, _ := platform.PushBaseURL()                // the logres module's; "" when it is disabled
+//	mod, err := ui.Build(b, fwui.WithPushGateway(gateway))
+//	live, err := fwui.NewPushListeners(mod, pushes)     // the ticket route: mount live.Routes()
+//	runs, err := fwui.NewLongRuns(mod, longRuns, pushes, fwui.LongRunPush(live))
+//	...
+//	@live.Listener("board-live", "/orders", "orders:board") // in a page of the application's own
+//
+// Without a gateway address nothing changes: [Live] and the components' streams re-render on a poll.
 package fwui

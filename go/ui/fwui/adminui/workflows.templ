@@ -102,6 +102,18 @@ templ workflowDetailPage(d wfDetailView, act wfActions, mermaidBundle string, pa
 	</div>
 }
 
+// wfCancelReason is the reason the run page shows for a cancel: the caller's own text, given when
+// the run was cancelled or asked to stop. A cancel is not a failure, so the reason is kept in the
+// run's cancelReason and never in its error message (workflows contract, "The record of an
+// ending"); the page shows it in the neutral style, not as an error. "" for a run that was neither
+// cancelled nor asked to stop.
+func wfCancelReason(r wfRunView) string {
+	if r.State != "CANCELLED" && !r.CancelRequested {
+		return ""
+	}
+	return r.CancelReason
+}
+
 templ workflowDetailBody(d wfDetailView, act wfActions, mermaidBundle string) {
 	<div class="flex flex-wrap items-center gap-2">
 		@badge(wfStateVariant(d.Run.State), d.Run.State)
@@ -114,6 +126,9 @@ templ workflowDetailBody(d wfDetailView, act wfActions, mermaidBundle string) {
 	</div>
 	if d.Run.ErrorMessage != "" {
 		@kit.Alert(kit.AlertProps{Variant: kit.AlertDestructive, Icon: "circle-x", Title: d.Run.ErrorCode, Description: d.Run.ErrorMessage})
+	}
+	if reason := wfCancelReason(d.Run); reason != "" {
+		@kit.Alert(kit.AlertProps{Variant: kit.AlertNeutral, Icon: "ban", Title: t(ctx, "admin.workflows.reason"), Description: reason})
 	}
 	<div class="flex flex-wrap gap-2">
 		if act.CanRetry && d.Run.State == "FAILED" && !d.Run.Purged {

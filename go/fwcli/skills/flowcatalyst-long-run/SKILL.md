@@ -118,13 +118,23 @@ func exportPage(ctx context.Context, cx fw.Context, s *longrun.Step[ExportParams
 
 Do not render the view yourself or poll the read route: the kits' component shows the state, the bar, the count,
 the failure, the result link and the cancel button, and stops when the run ends. The SPA kit's component
-re-renders on the run's pushes, from the gateway; the server-rendered components refresh on their poll.
+re-renders on the run's pushes, from the gateway. So does Go's server-rendered component when the UI module is
+given the gateway's address: the browser listens at the gateway and fetches the component again on the run's
+push. Without that, and in Java, the server-rendered components refresh on their poll (every 15 seconds).
 
 | Kit | Wiring | On the page |
 |---|---|---|
 | Go, server-rendered | `fwui.NewLongRuns(ui, runs, pushes, fwui.LongRunTitle(fn))`; mount `Routes()` | `lr.Show(ctx, cx, id)` or `lr.Component(view)` |
+| Go, server-rendered, at once | build the UI module with `fwui.WithPushGateway(url)`, then `fwui.NewPushListeners(ui, pushes)` (mount its `Routes()`: the ticket route) and add `fwui.LongRunPush(listeners)` to `NewLongRuns` | the same |
 | Java, server-rendered (`seroni-ui`) | `LongRunViews.builder(views, runs).title(fn).build()`, `routes(routes)` | `runViews.show(cx, id)` or `runViews.component(view)` |
 | SPA kit (Vue) | `useLongRun({ load, cancel, initial })` over the page's push hub | `<FwLongRun :run="run" title="Orders export" />` |
+
+For the Go row "at once": the gateway address is the platform's push base URL as a browser reaches it
+(`Platform.PushBaseURL()` of the `logres` module gives the configured one). It is `https`; in `local` and `test`
+it may be plain `http` on `localhost` or `127.0.0.1`, for a platform on your own machine. The reader's ticket is minted under
+the declared push rules, so declare the runs' topics (`OwnTopicPattern`, `AnyTopicPattern`); an operator adds the
+service's origin to the gateway's allowed origins. If the gateway cannot be used the page still updates, every 15
+seconds, and the browser console says why (`docs/contracts/server-rendered-ui.md` section 21).
 
 Server-rendered long-run view helpers exist in Go and Java only; Rust services expose the `seroni-longrun` routes
 for the SPA kit or render from `LongRuns::view`. Give the component the reader's view (`canCancel` decides the

@@ -19,6 +19,7 @@ java/seroni-ui/src/main/resources/fw-ui/datastar.js ui/assets/files/datastar.js
 java/seroni-ui/src/main/resources/fw-ui/lucide-sprite.svg ui/assets/files/lucide-sprite.svg
 java/seroni-ui/src/main/resources/fw-ui/fc-code-editor.js ui/assets/files/fc-code-editor.js
 java/seroni-ui/src/main/resources/fw-ui/fc-diagram.js ui/assets/files/fc-diagram.js
+java/seroni-ui/src/main/resources/fw-ui/fc-push.js ui/assets/files/fc-push.js
 java/seroni-ui/src/main/resources/fw-ui/mermaid.min.js ui/assets/files/mermaid.min.js
 java/seroni-ui/src/main/resources/fw-ui/LICENSE-datastar.md ui/assets/files/LICENSE-datastar.md
 java/seroni-ui/src/main/resources/fw-ui/LICENSE-lucide.txt ui/assets/files/LICENSE-lucide.txt

@@ -1,0 +1,12 @@
+{
+  "props": {
+    "id": "live",
+    "gateway": "https://platform.example.com/api",
+    "topics": [
+      "orders:a.b_c-D9a.b_c-D9a.b_c-D9a.b_c-D9a.b_c-D9a.b_c-D9a.b_c-D9a.b_c-D9a.b_c-D9a.b_c-D9a.b_c-D9a.b_c-D9a.b_c-D9a.b_c-D9a.b_c-D9a.b_c-D9a.b_c-D9a.b_c-D9a.b_c-D9a.b_c-D9a.b_c-D9a.b_c-D9a.b_c-D9a.b_c-D9a.b_c-D9a.b_c-D9a.b_c-D9a.b_c-D9a.b_c-D9a.b_c-D9:end"
+    ],
+    "ticketUrl": "/ui/push/ticket",
+    "refresh": "/"
+  },
+  "source": "push-listener.md Checks: every character a topic segment may have; a refresh of the root path"
+}

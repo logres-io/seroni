@@ -1,0 +1,15 @@
+{
+  "props": {
+    "id": "long-run-run_0HZXEQ5Y8JY5Z",
+    "title": "Orders export",
+    "state": "CANCELLED",
+    "done": 300,
+    "total": 1000,
+    "cancelRequested": true,
+    "gateway": "https://platform.example.com/api",
+    "topic": "orders:long-run:prn_0HZXEQ5Y8JY50:run_0HZXEQ5Y8JY5Z",
+    "ticketUrl": "/ui/push/ticket",
+    "refresh": "/ui/long-runs/run_0HZXEQ5Y8JY5Z/refresh"
+  },
+  "source": "long-run.md Parts, Push listener: a final state has none"
+}

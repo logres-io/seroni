@@ -59,9 +59,22 @@ type LongRunProps struct {
 	ResultName string `json:"resultName"`
 	// CancelAction is the path the cancel button posts to; empty when the viewer may not cancel.
 	CancelAction string `json:"cancelAction"`
-	// Live is the path of the stream that patches the component while the run is active.
-	Live  string `json:"live"`
-	Class string `json:"class"`
+	// Live is the path of the stream that patches the component while the run is active (stream
+	// mode). It is not given together with the four gateway-mode props.
+	Live string `json:"live"`
+	// Gateway, Topic, TicketURL and Refresh are gateway mode (long-run.md, "Two ways to stay
+	// live"), all four or none: the push gateway's base URL, the run's push topic, the service's
+	// ticket route and the path that answers one render of the component. While the run is
+	// active the component then holds a push listener (push-listener.md) in place of the stream.
+	Gateway   string `json:"gateway"`
+	Topic     string `json:"topic"`
+	TicketURL string `json:"ticketUrl"`
+	Refresh   string `json:"refresh"`
+	// AllowLoopback is the push listener's: with it Gateway may be plain http on localhost or
+	// 127.0.0.1. Only the wiring of an application running in local or test sets it; it is read
+	// only in gateway mode.
+	AllowLoopback bool   `json:"allowLoopback"`
+	Class         string `json:"class"`
 }
 
 func (p LongRunProps) state() LongRunState {
@@ -83,10 +96,17 @@ func (p LongRunProps) active() bool {
 func (p LongRunProps) titleID() string { return ID(p.ID) + "-title" }
 
 func (p LongRunProps) live() string {
-	if p.Live == "" || !p.active() {
+	if _, gateway := p.push(); gateway || p.Live == "" || !p.active() {
 		return ""
 	}
 	return Path(p.Live)
+}
+
+// push is the component's push listener in gateway mode. Its props are checked in every state;
+// it is rendered only while the run is active.
+func (p LongRunProps) push() (PushListenerProps, bool) {
+	l, ok := gatewayListener(p.ID, p.Live, p.Gateway, p.Topic, p.TicketURL, p.Refresh, p.AllowLoopback)
+	return l, ok && p.active()
 }
 
 func (p LongRunProps) cancel() string {
@@ -133,7 +153,8 @@ func (p LongRunProps) title(ctx context.Context) string {
 }
 
 // LongRun is long-run.md: the state, progress, failure, result and cancel button of one
-// long-running operation, patched by the server while the run is active.
+// long-running operation, patched by the server while the run is active: over the component's
+// stream (Live), or one render at a time when a push arrives (gateway mode).
 templ LongRun(p LongRunProps) {
 	<div
 		class={ cx("fc-long-run", p.Class) }
@@ -146,6 +167,9 @@ templ LongRun(p LongRunProps) {
 			data-init="@get(el.dataset.liveUrl, {retry: 'always'})"
 		}
 	>
+		if listener, ok := p.push(); ok {
+			@PushListener(listener)
+		}
 		<div class="fc-long-run-head">
 			<span class="fc-long-run-title" id={ p.titleID() }>{ p.title(ctx) }</span>
 			<span role="status">

@@ -185,6 +185,7 @@ Every registered workflow generates a deterministic Mermaid `stateDiagram-v2` vi
   - `adminui.Workflows` renders `/admin/workflows` (filters: workflow, state, attribute `k=v`, overdue, cursor pager) and `/admin/workflows/{id}` (live Mermaid `kit.Diagram` highlighting visited/current/failed states, deep link to `/admin/activity?correlationId=...`, transition waterfall, gated payload reveal dialog, retry/cancel/wake forms).
 - **Business UI (`kit.WorkflowProgress`, `fwui.Workflows`):**
   - Renders localized milestone stepper from declared `Stages`, active wait/retry status, and live Datastar SSE updates via `fwui.Live` (answering `204` once terminal).
+  - *Added 2026-12-18 (Go):* with `fwui.WorkflowPush(listeners)` and a push gateway given to the UI module, the component is in gateway mode while the run is active: it holds a push listener for the run's topic, and each push fetches one render from `GET {prefix}/workflows/{id}/refresh` ([server-rendered UI](server-rendered-ui.md) section 21 rule 7). The ticket is minted under the declared push rules, so declare `workflow.TopicPattern`. Without a gateway the stream above is unchanged.
   - `wf.PendingWaits(ctx, cx, filter)` queries active waits for building authenticated approval/task inboxes.
 - **Client lifecycle (`wf.RegisterClientLifecycle(registry)`):**
   - Registers `OnExport` (writes client's workflow runs & transitions NDJSON) and `OnPurge` (cancels active runs, deletes client rows from all six `fw_workflow_*` tables).

@@ -266,6 +266,9 @@ var renderers = map[string]renderer{
 	"line-chart": simple(LineChart),
 	"sparkline":  simple(Sparkline),
 	"long-run":   simple(LongRun),
+	// long-run.md's second fixture directory: the same component in gateway mode.
+	"long-run-push": simple(LongRun),
+	"push-listener": simple(PushListener),
 }
 
 // notYet names fixture directories that have no templ renderer yet (contract
