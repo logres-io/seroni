@@ -10,6 +10,7 @@ import {
   memoryEnvironment,
   memoryFileSystem,
   memoryLogger,
+  ok,
 } from "@seroni/core";
 import { FakeClock } from "@seroni/testing";
 import { OUTBOX_MIGRATIONS } from "@seroni/usecase";
@@ -26,6 +27,7 @@ import {
   mailModule,
   mailTypeSyncPath,
   namedAddr,
+  type MailSender,
 } from "../src/index.ts";
 
 const outboxStubModule = {
@@ -154,7 +156,7 @@ describe("MailModule, settings, sync definitions, and log driver", () => {
     assert.ok(formatStartupError(prodMails.error).includes("outbox"));
   });
 
-  it("validates smtp settings at startup (host, port, from, tls=none in production)", async () => {
+  it("validates smtp settings at startup (host, port, from, tls=none in production), and needs no outbox", async () => {
     const t = defineMailType("orders:billing:invoice:issued", "Invoice");
     const app = App.declare({
       name: "orders",
@@ -167,7 +169,6 @@ describe("MailModule, settings, sync definitions, and log driver", () => {
         MAIL_SMTP_TLS: "none",
       }),
     });
-    app.module(outboxStubModule);
     const decl = app.module(mailModule({ types: [t] }));
     const cfg = await app.configure();
     assert.equal(cfg.ok, true);
@@ -175,11 +176,46 @@ describe("MailModule, settings, sync definitions, and log driver", () => {
     const built = decl.build(cfg.value.boot);
     assert.equal(built.ok, false);
     const keys = built.error.problems.map((p) => p.key);
-    assert.ok(keys.includes("mail.driver")); // missing db
+    assert.ok(!keys.includes("mail.driver"), "smtp writes no outbox row: no outbox and no database are needed");
+    assert.equal(built.error.problems.length, 4, formatStartupError(built.error));
     assert.ok(keys.includes("mail.smtp.host"));
     assert.ok(keys.includes("mail.smtp.port"));
     assert.ok(keys.includes("mail.smtp.from"));
     assert.ok(keys.includes("mail.smtp.tls"));
+  });
+
+  it("custom needs a sender given in code, a sender needs custom, and custom is allowed in production", async () => {
+    const t = defineMailType("orders:billing:invoice:issued", "Invoice");
+    const sender: MailSender = { send: async () => ok(undefined) };
+    const build = async (driver: string, withSender: boolean) => {
+      const app = App.declare({
+        name: "orders",
+        fs: memoryFileSystem({}),
+        env: memoryEnvironment({ APP_ENV: "production", MAIL_DRIVER: driver }),
+      });
+      app.module(outboxStubModule);
+      const decl = app.module(mailModule({ types: [t] }));
+      const cfg = await app.configure();
+      assert.ok(cfg.ok);
+      return decl.build(cfg.value.boot, undefined, withSender ? { sender } : {});
+    };
+
+    const missing = await build("custom", false);
+    assert.ok(!missing.ok);
+    assert.equal(missing.error.problems.length, 1, formatStartupError(missing.error));
+    assert.equal(missing.error.problems[0]!.key, "mail.driver");
+    assert.match(missing.error.problems[0]!.message, /pass sender to MailDeclared\.build/);
+
+    const unwanted = await build("platform", true);
+    assert.ok(!unwanted.ok);
+    assert.ok(
+      unwanted.error.problems.some((p) => p.key === "mail.driver" && /a sender is given in code, but mail.driver is platform/.test(p.message)),
+      formatStartupError(unwanted.error),
+    );
+
+    const custom = await build("custom", true);
+    assert.ok(custom.ok, custom.ok ? "" : formatStartupError(custom.error));
+    assert.equal(custom.value.driver, MailDriver.CUSTOM);
   });
 
   it("supports MailBuildOptions.application override", async () => {

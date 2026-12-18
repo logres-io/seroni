@@ -530,7 +530,7 @@ export class UseCaseRunner {
       return err(this.#failure(uc.name, "COMMIT", commitRes.error, ctx));
     }
 
-    this.#runAfterCommit(uc.name, plan, ctx);
+    await this.#runAfterCommit(uc.name, plan, ctx);
     return ok({ kind: "committed", committed: _sealCommitted(plan.primaryEvent) });
   }
 
@@ -568,7 +568,7 @@ export class UseCaseRunner {
       return err(this.#failure(uc.name, "SAVEPOINT", relRes.error, ctx));
     }
 
-    this.#runAfterCommit(uc.name, plan, ctx);
+    await this.#runAfterCommit(uc.name, plan, ctx);
     return ok({ kind: "committed", committed: _sealCommitted(plan.primaryEvent) });
   }
 
@@ -622,11 +622,11 @@ export class UseCaseRunner {
     }
   }
 
-  #runAfterCommit(name: string, plan: Plan<DomainEvent>, ctx: Context): void {
+  async #runAfterCommit(name: string, plan: Plan<DomainEvent>, ctx: Context): Promise<void> {
     for (const write of plan.writes) {
       if (write.kind !== "module" || !write.step.afterCommit) continue;
       try {
-        write.step.afterCommit();
+        await write.step.afterCommit();
       } catch (e: unknown) {
         this.#logger.error(
           "an after-commit function threw; the run stays committed",

@@ -123,7 +123,7 @@ function isReadySignal(msg: unknown): boolean {
 }
 
 /**
- * Launches a dedicated background or outbox worker isolated on its own OS thread
+ * Launches a dedicated background worker isolated on its own OS thread
  * (`node:worker_threads`) or dedicated child process, keeping HTTP event loops
  * completely unaffected by background job spikes.
  */
@@ -516,20 +516,20 @@ export async function runIsolatedWorkerEntry<TData = unknown>(
 }
 
 export interface IsolatedOutboxInlineContext {
-  /** Dedicated small DB connection pool size recommended for this outbox worker. */
+  /** Dedicated small DB connection pool size recommended for this background worker. */
   readonly dbPoolSize: number;
   /** Aborted when `stop()` is called. */
   readonly signal: AbortSignal;
 }
 
 export interface IsolatedOutboxRunnerOptions {
-  /** Logical name for this background/outbox worker (default `"outbox-worker"`). */
+  /** Logical name for this background worker (default `"background-worker"`). */
   readonly name?: string;
-  /** Dedicated DB pool cap for background/outbox queries (default `2`, clamped `>= 1`). */
+  /** Dedicated DB pool cap for the background worker's queries (default `2`, clamped `>= 1`). */
   readonly dbPoolSize?: number;
   /**
    * Cluster execution policy when running inside a multi-worker HTTP cluster:
-   * - `"single"` (default): only ONE background/outbox worker runs across the cluster (never N duplicate pollers).
+   * - `"single"` (default): only ONE background worker runs across the cluster (never N duplicate pollers).
    * - `"dedicated"`: only runs in a dedicated background process or single-worker mode.
    * - `"all"`: opt-in to run in every worker.
    */
@@ -555,7 +555,7 @@ export interface IsolatedOutboxRunnerOptions {
 }
 
 /**
- * Manages a dedicated background / outbox worker with its own small DB pool budget
+ * Manages a dedicated background worker with its own small DB pool budget
  * and explicit single-poller guarantees in multi-worker HTTP clusters.
  */
 export class IsolatedOutboxRunner {
@@ -571,7 +571,7 @@ export class IsolatedOutboxRunner {
 
   constructor(opts: IsolatedOutboxRunnerOptions) {
     this.#opts = opts;
-    this.#name = opts.name ?? "outbox-worker";
+    this.#name = opts.name ?? "background-worker";
     const rawPool = opts.dbPoolSize ?? 2;
     this.#dbPoolSize = Number.isFinite(rawPool) && rawPool >= 1 ? Math.floor(rawPool) : 2;
     this.#mode = opts.mode ?? (opts.entry !== undefined || opts.script !== undefined ? "thread" : "inline");

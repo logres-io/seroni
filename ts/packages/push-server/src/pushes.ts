@@ -376,7 +376,7 @@ export class Pushes {
       (e) => e,
     );
     if (!res.ok) return res;
-    for (const s of steps) s.afterCommit?.();
+    for (const s of steps) await s.afterCommit?.();
     return ok(undefined);
   }
 

@@ -278,7 +278,7 @@ async function buildWorkflows(
   if (local && !isLocal) {
     add(
       "localDelivery",
-      `local workflow delivery is allowed only when APP_ENV is local or test (it is '${env}'); in every other environment the platform delivers the jobs (serveWorkflows), or the standalone outbox worker (OutboxWorker.serve)`,
+      `local workflow delivery is allowed only when APP_ENV is local or test (it is '${env}'); in every other environment the platform delivers the jobs to the integration module's receivers (serveWorkflows)`,
     );
   }
 
@@ -457,8 +457,8 @@ export class Workflows implements DispatchConsumer {
   }
 
   /**
-   * Handles the body of one dispatch job: `deliver` behind the checks of the payload. What delivers
-   * the jobs calls it (`OutboxWorker.serve`, `serveWorkflows` of the platform integration).
+   * Handles the body of one dispatch job: `deliver` behind the checks of the payload. In production
+   * the platform delivers the jobs to the integration module's receivers, which call it (`serveWorkflows`).
    */
   async consume(
     ctx: Context,

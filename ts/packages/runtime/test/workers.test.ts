@@ -425,7 +425,7 @@ describe(`@seroni/runtime multi-core HTTP cluster (${RUNTIME_NAME})`, () => {
   });
 });
 
-describe(`@seroni/runtime isolated background / outbox worker (${RUNTIME_NAME})`, () => {
+describe(`@seroni/runtime isolated background worker (${RUNTIME_NAME})`, () => {
   it("runs a dedicated OS thread worker with ready handshake and graceful stop", async () => {
     const entry = new URL("./fixtures/isolated-entry.ts", import.meta.url);
     const runner = new IsolatedOutboxRunner({

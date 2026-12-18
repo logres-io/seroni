@@ -802,10 +802,11 @@ export interface ModuleStep {
    */
   write?(tx: Tx): Promise<Result<void, UseCaseError | DbError>>;
   /**
-   * Runs once after the commit (after the savepoint is released in a joined run), in plan order.
-   * A throw is logged and the run stays committed.
+   * Runs once after the commit (after the savepoint is released in a joined run), in plan order,
+   * before the run returns; a promise it returns is awaited. A throw or a rejection is logged and the
+   * run stays committed.
    */
-  afterCommit?(): void;
+  afterCommit?(): void | Promise<void>;
 }
 
 export type WriteStep =

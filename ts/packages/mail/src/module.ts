@@ -3,11 +3,8 @@ import {
   childSpan,
   err,
   formatUtcMicros,
-  instantFromMillis,
   ok,
-  parseRfc3339,
   startupError,
-  systemClock,
   type ApplicationCode,
   type Boot,
   type Clock,
@@ -15,7 +12,6 @@ import {
   type CounterFamily,
   type Declarations,
   type Ids,
-  type Instant,
   type Logger,
   type Module,
   type Result,
@@ -38,29 +34,33 @@ import {
   _markMailTypeDeclared,
   invalidMessageError,
   isValidMailTypeCode,
+  mailItem,
   mailItemJson,
   type Address,
   type InvalidMessageError,
   type Mail,
+  type MailItem,
   type MailType,
 } from "./message.ts";
 import { envelopeAddress } from "./mime.ts";
-import {
-  SmtpTlsMode,
-  containsCrlf,
-  deliverOutboxJsonSmtp,
-  type SmtpConfig,
-} from "./smtp.ts";
+import type { MailSender } from "./sender.ts";
+import { SmtpTlsMode, containsCrlf, smtpSender, type SmtpConfig } from "./smtp.ts";
 
 /** The mail module's id and claimed configuration component (`"mail"`). */
 export const MAIL_MODULE_ID = "mail";
 
-/** Configured value of `mail.driver` (mail contract section 6; standalone contract section 4). */
+/**
+ * Configured value of `mail.driver` (mail contract section 6). `smtp` and `custom` are the direct
+ * drivers: they write no outbox row and send through a `MailSender` once the run has committed. A
+ * direct driver is not durable (see `MailSender`).
+ */
 export const MailDriver = {
-  /** Writes a `MAIL` row to `outbox_messages`; the platform delivers it. */
+  /** Writes a `MAIL` row to `outbox_messages`; the platform sends it. */
   PLATFORM: "platform",
-  /** Writes a `MAIL` row to `outbox_messages`; standalone outbox worker delivers it over SMTP. */
+  /** Sends over SMTP with the built-in sender (`mail.smtp.*`); no outbox row. */
   SMTP: "smtp",
+  /** Sends with the `MailSender` given to `MailDeclared.build` as `sender`; no outbox row. */
+  CUSTOM: "custom",
   /** Writes no outbox row and logs each message at INFO after commit (allowed only in `local` or `test`). */
   LOG: "log",
 } as const;
@@ -72,8 +72,8 @@ export const mailSettings = {
   /** `mail.driver` (optional): defaults to `log` when `APP_ENV` is `local` or `test`, otherwise `platform`. */
   driver: Setting.enum(
     "mail.driver",
-    [MailDriver.PLATFORM, MailDriver.SMTP, MailDriver.LOG] as const,
-    "How mail is sent: platform (a MAIL row of the outbox, sent by the platform), smtp (a MAIL row of the outbox delivered directly over SMTP), or log (nothing is sent, each message is logged; only when APP_ENV is local or test). Default: log when APP_ENV is local or test, otherwise platform.",
+    [MailDriver.PLATFORM, MailDriver.SMTP, MailDriver.CUSTOM, MailDriver.LOG] as const,
+    "How mail is sent: platform (a MAIL row of the outbox, sent by the platform), smtp (sent directly over SMTP once the use case has committed; not durable), custom (sent directly by the sender the application gives in code; not durable), or log (nothing is sent, each message is logged; only when APP_ENV is local or test). Default: log when APP_ENV is local or test, otherwise platform.",
   ).optional(),
 
   /** `mail.smtp.host` (required when `mail.driver=smtp`). */
@@ -183,6 +183,11 @@ export interface MailBuildOptions {
    * Optional SMTP I/O timeout override in milliseconds (defaults to 30,000ms).
    */
   readonly smtpTimeoutMs?: number;
+  /**
+   * The sender of `mail.driver=custom`, required with it and refused with any other driver. It is
+   * allowed in every environment.
+   */
+  readonly sender?: MailSender;
 }
 
 /** Handle returned by `app.module(mailModule(...))`. */
@@ -310,16 +315,6 @@ function buildMails(
       });
     }
   } else if (driver === MailDriver.SMTP) {
-    const hasOutbox = boot.migrationSets.some((s) => s.module === "outbox");
-    if (!hasOutbox || db === undefined) {
-      problems.push({
-        module: MAIL_MODULE_ID,
-        key: "mail.driver",
-        message:
-          "smtp writes MAIL rows to the outbox: MailDeclared.build needs the outbox migration set (module 'outbox') and the default database instance",
-      });
-    }
-
     const host = (boot.read(handles.smtpHost) ?? "").trim();
     if (host.length === 0 || containsCrlf(host)) {
       problems.push({
@@ -371,11 +366,31 @@ function buildMails(
     };
   }
 
+  if (driver === MailDriver.CUSTOM && opts?.sender === undefined) {
+    problems.push({
+      module: MAIL_MODULE_ID,
+      key: "mail.driver",
+      message: "custom sends with the sender given in code: pass sender to MailDeclared.build",
+    });
+  } else if (driver !== MailDriver.CUSTOM && opts?.sender !== undefined) {
+    problems.push({
+      module: MAIL_MODULE_ID,
+      key: "mail.driver",
+      message: `a sender is given in code, but mail.driver is ${driver}: set mail.driver to custom, or give no sender`,
+    });
+  }
+
   let counter: CounterFamily | undefined;
+  let failures: CounterFamily | undefined;
   try {
     counter = boot.metrics.counter(
       "fw_mail_messages_total",
-      "Mails written, by message type (the log driver counts too).",
+      "Mails written to the outbox or handed to the sender, by message type (the log driver counts too).",
+      "type",
+    );
+    failures = boot.metrics.counter(
+      "fw_mail_send_failures_total",
+      "Mails a direct driver (smtp, custom) failed to send, by message type.",
       "type",
     );
   } catch (e: unknown) {
@@ -385,9 +400,13 @@ function buildMails(
     });
   }
 
-  if (problems.length > 0 || counter === undefined) {
+  if (problems.length > 0 || counter === undefined || failures === undefined) {
     return err(startupError(problems));
   }
+
+  let sender: MailSender | undefined;
+  if (driver === MailDriver.SMTP && smtpCfg !== undefined) sender = smtpSender(smtpCfg);
+  else if (driver === MailDriver.CUSTOM) sender = opts?.sender;
 
   if (driver === MailDriver.LOG) {
     boot.logger.info("mail: mail.driver is log: no mail is sent, each message is logged");
@@ -396,11 +415,12 @@ function buildMails(
   return ok(
     new Mails({
       driver,
-      smtp: smtpCfg,
+      sender,
       ids: boot.ids,
       clock: boot.clock,
       logger: boot.logger,
       counter,
+      failures,
       types,
       db,
     }),
@@ -410,7 +430,11 @@ function buildMails(
 /** Errors returned by `Mails` operations. */
 export type MailError =
   | InvalidMessageError
-  | { readonly kind: "outbox-error"; readonly message: string; readonly dbError?: DbError };
+  | { readonly kind: "outbox-error"; readonly message: string; readonly dbError?: DbError }
+  /** A direct driver's sender failed (`sendAlone`); the message is the sender's error. */
+  | { readonly kind: "send-failed"; readonly message: string }
+  /** `send` in the caller's transaction under a direct driver, which cannot see that commit. */
+  | { readonly kind: "send-in-transaction-refused"; readonly message: string };
 
 function outboxError(message: string, dbError?: DbError): MailError {
   return {
@@ -418,6 +442,10 @@ function outboxError(message: string, dbError?: DbError): MailError {
     message,
     ...(dbError !== undefined ? { dbError } : {}),
   };
+}
+
+function isDirect(driver: MailDriver): boolean {
+  return driver === MailDriver.SMTP || driver === MailDriver.CUSTOM;
 }
 
 /** A prepared `MAIL` outbox item ready to insert into `outbox_messages`. */
@@ -428,32 +456,40 @@ export interface MailOutboxItem {
 }
 
 /**
- * Prepared transactional mail step returned by `mails.mail(cx, msg)`.
+ * Prepared mail step returned by `mails.mail(cx, msg)`. Attach it to a `@seroni/usecase` `Plan`
+ * with `andMail(plan, cx, step)`:
  *
- * - Attach to a `@seroni/usecase` `Plan` with `andMail(plan, cx, step)` so the `MAIL` row commits
- *   atomically in the use case's transaction (and rolls back on conflict or failure).
- * - In a transaction of your own, call `step.afterCommit()` once it commits to increment `fw_mail_messages_total{type}`
- *   and emit the contract's INFO log line (idempotent: runs at most once).
+ * - `platform`: the `MAIL` row commits atomically in the use case's transaction (and rolls back on
+ *   conflict or failure); the message is counted and logged after the commit.
+ * - `smtp`, `custom`: nothing is written; the sender is called once the run has committed, never
+ *   for an attempt that was discarded or a run that failed. A sender error cannot fail the use case,
+ *   which has committed: it is logged at ERROR and counted in `fw_mail_send_failures_total{type}`.
+ * - `log`: nothing is written or sent; the message is counted and logged after the commit.
  */
 export interface MailStep {
   readonly id: string;
   readonly driver: MailDriver;
   readonly mailType: string;
-  /** The `MAIL` outbox item when `driver` is `platform` or `smtp`, or `undefined` when `log`. */
+  /** The `MAIL` outbox item when `driver` is `platform`, otherwise `undefined`. */
   readonly item: MailOutboxItem | undefined;
-  /** Writes the `MAIL` row inside `tx` (no-op when `driver === "log"`). */
+  /** Writes the `MAIL` row inside `tx` (no-op unless `driver === "platform"`). */
   write(tx: Tx): Promise<Result<void, MailError>>;
-  /** Counts (`fw_mail_messages_total{type}`) and logs metadata once after commit (runs at most once). */
-  afterCommit(): void;
+  /**
+   * After the commit: sends (direct drivers), then counts (`fw_mail_messages_total{type}`) and logs
+   * once. Runs at most once; never rejects.
+   */
+  afterCommit(): Promise<void>;
 }
 
 type ReportData =
   | {
-      readonly kind: "outbox";
+      readonly kind: "outbox" | "sent";
+      readonly driver: MailDriver;
       readonly mailId: string;
       readonly mailType: string;
       readonly client: string;
       readonly recipients: number;
+      readonly reference?: string;
     }
   | {
       readonly kind: "log";
@@ -477,11 +513,13 @@ function buildReportData(driver: MailDriver, ctx: Context, mailId: string, mail:
   const client = ctx.client;
   if (driver !== MailDriver.LOG) {
     return {
-      kind: "outbox",
+      kind: isDirect(driver) ? "sent" : "outbox",
+      driver,
       mailId,
       mailType,
       client,
       recipients: mail.recipientCount,
+      ...(mail.reference !== undefined ? { reference: mail.reference } : {}),
     };
   }
   return {
@@ -505,18 +543,7 @@ function recordAndLog(
   ctx: Context,
 ): void {
   counter.labels(report.mailType).inc();
-  if (report.kind === "outbox") {
-    logger.info(
-      "mail written to the outbox",
-      {
-        mail_id: report.mailId,
-        mail_type: report.mailType,
-        client: report.client,
-        recipients: report.recipients,
-      },
-      ctx,
-    );
-  } else {
+  if (report.kind === "log") {
     const fields: Record<string, unknown> = {
       mail_id: report.mailId,
       mail_type: report.mailType,
@@ -529,7 +556,18 @@ function recordAndLog(
     if (report.cc !== undefined) fields["cc"] = report.cc;
     if (report.bcc !== undefined) fields["bcc"] = report.bcc;
     logger.info("mail not sent (mail.driver=log)", fields, ctx);
+    return;
   }
+  logger.info(
+    report.kind === "outbox" ? "mail written to the outbox" : `mail sent (mail.driver=${report.driver})`,
+    {
+      mail_id: report.mailId,
+      mail_type: report.mailType,
+      client: report.client,
+      recipients: report.recipients,
+    },
+    ctx,
+  );
 }
 
 async function insertMailOutboxRow(
@@ -557,10 +595,24 @@ async function insertMailOutboxRow(
   return ok(undefined);
 }
 
+/** Calls `sender`; a rejection or a throw is an error like any other. */
+async function callSender(sender: MailSender, item: MailItem): Promise<Result<void, string>> {
+  try {
+    const res = await sender.send(item);
+    if (res === null || typeof res !== "object" || typeof res.ok !== "boolean") {
+      return err("the mail sender did not answer a Result");
+    }
+    return res;
+  } catch (e: unknown) {
+    return err(e instanceof Error ? e.message : String(e));
+  }
+}
+
 /**
- * Adds a prepared mail to a use case's plan: the `MAIL` row is written in the use case's
- * transaction, and the message is counted and logged once after the commit, never for an attempt
- * that rolled back. With `mail.driver=log` there is no row, only the count and the log line.
+ * Adds a prepared mail to a use case's plan (see `MailStep`): with `platform` the `MAIL` row is
+ * written in the use case's transaction; with `smtp` or `custom` the mail is sent once the run has
+ * committed; with every driver it is counted and logged once after the commit, never for an attempt
+ * that rolled back.
  */
 export function andMail<E extends DomainEvent>(
   plan: Plan<E>,
@@ -586,17 +638,17 @@ export function andMail<E extends DomainEvent>(
 const INSPECT_SYM = Symbol.for("nodejs.util.inspect.custom");
 
 /**
- * Built mail service: prepares use-case plan steps (`mail`), sends notifications outside use cases
- * (`send`, `sendAlone`), and delivers `MAIL` outbox payloads over SMTP in standalone mode
- * (`deliverOutboxItem`).
+ * Built mail service: prepares use-case plan steps (`mail`) and sends notifications outside use
+ * cases (`send` in a transaction the caller owns, `sendAlone` on its own).
  */
 export class Mails {
   readonly #driver: MailDriver;
-  readonly #smtp: SmtpConfig | undefined;
+  readonly #sender: MailSender | undefined;
   readonly #ids: Ids;
   readonly #clock: Clock;
   readonly #logger: Logger;
   readonly #counter: CounterFamily;
+  readonly #failures: CounterFamily;
   readonly #types: readonly MailType[];
   readonly #declaredTypes: ReadonlySet<MailType>;
   readonly #db: Db | undefined;
@@ -604,26 +656,28 @@ export class Mails {
   /** @internal Built via `MailDeclared.build(...)`. */
   constructor(opts: {
     readonly driver: MailDriver;
-    readonly smtp: SmtpConfig | undefined;
+    readonly sender: MailSender | undefined;
     readonly ids: Ids;
     readonly clock: Clock;
     readonly logger: Logger;
     readonly counter: CounterFamily;
+    readonly failures: CounterFamily;
     readonly types: readonly MailType[];
     readonly db: Db | undefined;
   }) {
     this.#driver = opts.driver;
-    this.#smtp = opts.smtp;
+    this.#sender = opts.sender;
     this.#ids = opts.ids;
     this.#clock = opts.clock;
     this.#logger = opts.logger;
     this.#counter = opts.counter;
+    this.#failures = opts.failures;
     this.#types = Object.freeze([...opts.types]);
     this.#declaredTypes = new Set(opts.types);
     this.#db = opts.db;
   }
 
-  /** The active mail driver (`"platform"`, `"smtp"`, or `"log"`). */
+  /** The active mail driver (`"platform"`, `"smtp"`, `"custom"`, or `"log"`). */
   get driver(): MailDriver {
     return this.#driver;
   }
@@ -655,33 +709,49 @@ export class Mails {
     return ok(undefined);
   }
 
+  /** Hands `item` to the sender; counts and logs a success, returns the sender's error. */
+  async #deliver(ctx: Context, item: MailItem, report: ReportData): Promise<Result<void, string>> {
+    const sender = this.#sender;
+    if (sender === undefined) return err(`mail.driver ${this.#driver} has no sender`);
+    const res = await callSender(sender, item);
+    if (res.ok) {
+      recordAndLog(report, this.#counter, this.#logger, ctx);
+    } else {
+      this.#failures.labels(item.type).inc();
+    }
+    return res;
+  }
+
   /**
-   * Prepares a `MailStep` for sending `mail` atomically inside a use case's plan (mail contract
-   * section 4). Call inside `UseCase.execute`: a retried attempt gets a fresh TSID for its own row.
+   * Prepares a `MailStep` for `mail` inside a use case's plan (mail contract section 4); attach it
+   * with `andMail`. Call inside `UseCase.execute`: a retried attempt gets a fresh TSID.
    */
   mail(ctx: Context, mail: Mail): Result<MailStep, MailError> {
     const check = this.#checkDeclared(mail);
     if (!check.ok) return check;
 
     const id = this.#ids.generate();
-    const report = buildReportData(this.#driver, ctx, id, mail);
+    const driver = this.#driver;
+    const report = buildReportData(driver, ctx, id, mail);
     const item: MailOutboxItem | undefined =
-      this.#driver === MailDriver.LOG
-        ? undefined
-        : Object.freeze({
+      driver === MailDriver.PLATFORM
+        ? Object.freeze({
             type: "MAIL" as const,
             id,
             payload: mailItemJson(ctx, id, mail),
-          });
+          })
+        : undefined;
+    const direct = isDirect(driver) ? mailItem(ctx, id, mail) : undefined;
 
     let reported = false;
     const counter = this.#counter;
     const logger = this.#logger;
     const clock = this.#clock;
+    const deliver = (i: MailItem): Promise<Result<void, string>> => this.#deliver(ctx, i, report);
 
     return ok({
       id,
-      driver: this.#driver,
+      driver,
       mailType: mail.mailType.code,
       item,
       async write(tx: Tx): Promise<Result<void, MailError>> {
@@ -692,21 +762,49 @@ export class Mails {
         }
         return ok(undefined);
       },
-      afterCommit(): void {
+      async afterCommit(): Promise<void> {
         if (reported) return;
         reported = true;
-        recordAndLog(report, counter, logger, ctx);
+        if (direct === undefined) {
+          recordAndLog(report, counter, logger, ctx);
+          return;
+        }
+        const sent = await deliver(direct);
+        if (!sent.ok) {
+          logger.error(
+            "mail not sent; the use case stays committed",
+            {
+              mail_id: id,
+              mail_type: direct.type,
+              ...(direct.reference !== undefined ? { reference: direct.reference } : {}),
+              driver,
+              error: sent.error,
+            },
+            ctx,
+          );
+        }
       },
     });
   }
 
   /**
-   * Sends `mail` inside a caller-owned transaction (mail contract section 4), for a receiver that
-   * only notifies. Counts and logs when written (since this method cannot observe the caller's commit).
+   * Sends `mail` inside a transaction the caller owns (mail contract section 4), for a receiver that
+   * only notifies: with `platform` the `MAIL` row is written in `tx`; with `log` it is logged. Counts
+   * and logs when written, since this method cannot see the caller's commit.
+   *
+   * Refused with `smtp` and `custom` (`send-in-transaction-refused`): the module cannot see the
+   * caller's commit and must not send a mail for a transaction that rolls back. Add the mail to a use
+   * case's plan (`mail` + `andMail`), or call `sendAlone` after the commit.
    */
   async send(tx: Tx, ctx: Context, mail: Mail): Promise<Result<void, MailError>> {
     const check = this.#checkDeclared(mail);
     if (!check.ok) return check;
+    if (isDirect(this.#driver)) {
+      return err({
+        kind: "send-in-transaction-refused",
+        message: `mail.driver is ${this.#driver}: a mail is not sent from a transaction the caller owns, which may still roll back. Add it to the use case's plan (mails.mail and andMail) to send it once the run commits, or call sendAlone after your commit (from a dispatch job's handler for a mail that must not be lost)`,
+      });
+    }
     return this.#inSpan(mail, () => this.#send(tx, ctx, mail));
   }
 
@@ -726,7 +824,7 @@ export class Mails {
   async #send(tx: Tx, ctx: Context, mail: Mail): Promise<Result<void, MailError>> {
     const id = this.#ids.generate();
     const report = buildReportData(this.#driver, ctx, id, mail);
-    if (this.#driver === MailDriver.PLATFORM || this.#driver === MailDriver.SMTP) {
+    if (this.#driver === MailDriver.PLATFORM) {
       const item: MailOutboxItem = {
         type: "MAIL",
         id,
@@ -742,8 +840,11 @@ export class Mails {
   }
 
   /**
-   * Sends `mail` in its own `READ COMMITTED` transaction on the default database instance
-   * (with `mail.driver=log`, opens no transaction and writes nothing). Counts and logs once committed.
+   * Sends `mail` on its own. With `platform`, writes the `MAIL` row in its own `READ COMMITTED`
+   * transaction on the default database instance; with `log`, writes nothing. With `smtp` or
+   * `custom`, calls the sender at once and returns its error (`send-failed`): this is the call a
+   * dispatch job's handler makes for a durable mail, returning the error so the job is delivered
+   * again. Counts and logs once the mail is written or handed over.
    */
   async sendAlone(ctx: Context, mail: Mail): Promise<Result<void, MailError>> {
     const check = this.#checkDeclared(mail);
@@ -754,7 +855,11 @@ export class Mails {
   async #sendAlone(ctx: Context, mail: Mail): Promise<Result<void, MailError>> {
     const id = this.#ids.generate();
     const report = buildReportData(this.#driver, ctx, id, mail);
-    if (this.#driver === MailDriver.PLATFORM || this.#driver === MailDriver.SMTP) {
+    if (isDirect(this.#driver)) {
+      const sent = await this.#deliver(ctx, mailItem(ctx, id, mail), report);
+      return sent.ok ? ok(undefined) : err({ kind: "send-failed", message: sent.error });
+    }
+    if (this.#driver === MailDriver.PLATFORM) {
       if (this.#db === undefined) {
         return err(outboxError("outbox mail driver has no database configured"));
       }
@@ -782,174 +887,7 @@ export class Mails {
     return ok(undefined);
   }
 
-  /**
-   * Delivers one serialized `MAIL` outbox JSON payload over SMTP (`mail.driver=smtp`).
-   * Errors never contain recipient addresses or SMTP credentials.
-   */
-  async deliverOutboxItem(payloadJson: string): Promise<Result<void, string>> {
-    if (this.#smtp === undefined) {
-      return err("mail: deliverOutboxItem requires mail.driver=smtp");
-    }
-    const res = await deliverOutboxJsonSmtp(this.#smtp, payloadJson);
-    if (res.ok) {
-      let id = "";
-      let mailType = "";
-      let recipientCount = 0;
-      try {
-        const parsed = JSON.parse(payloadJson) as Record<string, unknown>;
-        if (typeof parsed["id"] === "string") id = parsed["id"];
-        if (typeof parsed["type"] === "string") mailType = parsed["type"];
-        const countArr = (v: unknown): number => (Array.isArray(v) ? v.length : 0);
-        recipientCount =
-          countArr(parsed["to"]) + countArr(parsed["cc"]) + countArr(parsed["bcc"]);
-      } catch {
-        // already validated in deliverOutboxJsonSmtp
-      }
-      this.#logger.info("mail delivered via smtp", {
-        mail_id: id,
-        mail_type: mailType,
-        recipients: recipientCount,
-      });
-    }
-    return res;
-  }
-
   [INSPECT_SYM](): string {
     return `Mails { driver: ${JSON.stringify(this.#driver)}, types: ${this.#types.length} }`;
-  }
-}
-
-const CLAIM_MAIL_SQL = `
-WITH candidate AS (
-    SELECT id
-      FROM outbox_messages
-     WHERE status = 0
-       AND type = 'MAIL'
-       AND updated_at <= $1::timestamptz
-     ORDER BY created_at, id
-     LIMIT 1
-     FOR UPDATE SKIP LOCKED
-)
-UPDATE outbox_messages m
-   SET status = 9, updated_at = $1::timestamptz
-  FROM candidate c
- WHERE m.id = c.id
- RETURNING m.id, m.payload, m.retry_count
-`;
-
-// The statuses, messages and bounds of go/outbox/worker.go. A row is finished only by the claim that holds it.
-const RECOVER_MAIL_SQL = `
-UPDATE outbox_messages
-   SET status = CASE WHEN retry_count + 1 >= $3::int THEN 2 ELSE 0 END,
-       retry_count = LEAST(retry_count + 1, 32767),
-       updated_at = $1::timestamptz,
-       error_message = CASE WHEN retry_count + 1 >= $3::int THEN 'lease expired (max retries exceeded)' ELSE 'lease expired' END
- WHERE status = 9 AND type = 'MAIL' AND updated_at < $2::timestamptz
-`;
-const HELD = "WHERE id = $1 AND status = 9 AND updated_at = $3::timestamptz";
-const MAIL_HANDLED_SQL = `UPDATE outbox_messages SET status = 1, updated_at = $2::timestamptz, error_message = NULL ${HELD}`;
-const MAIL_RETRY_SQL = `UPDATE outbox_messages SET status = 0, retry_count = retry_count + 1, updated_at = $2::timestamptz, error_message = $4 ${HELD}`;
-const MAIL_DEAD_LETTER_SQL = `UPDATE outbox_messages SET status = 2, updated_at = $2::timestamptz, error_message = $4 ${HELD}`;
-
-export interface ProcessMailBatchOptions {
-  readonly batchSize?: number;
-  readonly baseBackoffMs?: number;
-  readonly maxBackoffMs?: number;
-  readonly maxRetries?: number;
-  /** How long a claimed row may stay unfinished before it is tried again (default 5 minutes). */
-  readonly leaseMs?: number;
-  readonly clock?: Clock;
-}
-
-/**
- * Delivers up to `batchSize` pending `MAIL` rows of `outbox_messages` over SMTP, one claim at a time
- * (`docs/contracts/standalone.md` sections 2 and 4), and returns how many it took. A failed delivery is
- * retried with exponential backoff up to `maxRetries`, then dead-lettered (`status = 2`), as is a message
- * past its `expiresAt` (`EXPIRED`).
- */
-export async function processPendingMailBatch(
-  db: Db,
-  mails: Mails,
-  opts?: ProcessMailBatchOptions,
-): Promise<Result<number, StartupError | DbError>> {
-  if (mails.driver === MailDriver.LOG) {
-    return ok(0);
-  }
-  if (mails.driver === MailDriver.PLATFORM) {
-    return err(
-      startupError([
-        {
-          module: MAIL_MODULE_ID,
-          key: "processPendingMailBatch",
-          message:
-            "mail.driver is platform; standalone SMTP delivery requires mail.driver=smtp",
-        },
-      ]),
-    );
-  }
-
-  const clock = opts?.clock ?? systemClock();
-  const batchSize = opts?.batchSize ?? 16;
-  const baseBackoffMs = opts?.baseBackoffMs ?? 5_000;
-  const maxBackoffMs = opts?.maxBackoffMs ?? 5 * 60 * 1000;
-  const maxRetries = opts?.maxRetries ?? 10;
-  const leaseMs = opts?.leaseMs ?? 5 * 60 * 1000;
-
-  const start = clock.now();
-  const recovered = await db.execute(RECOVER_MAIL_SQL, [
-    formatUtcMicros(start),
-    formatUtcMicros(instantFromMillis(start - leaseMs)),
-    maxRetries,
-  ]);
-  if (!recovered.ok) return recovered;
-
-  let taken = 0;
-  while (taken < batchSize) {
-    const now = clock.now();
-    const claimedAt = formatUtcMicros(now);
-    const claimed = await db.query(CLAIM_MAIL_SQL, [claimedAt]);
-    if (!claimed.ok) return claimed;
-    const row = claimed.value.rows[0];
-    if (row === undefined) break;
-    taken++;
-    const id = String(row["id"]);
-    const payload = String(row["payload"]);
-    const retryCount = Number(row["retry_count"] ?? 0);
-
-    const res = isExpired(payload, now) ? err("EXPIRED") : await mails.deliverOutboxItem(payload);
-    const doneAt = clock.now();
-    let finished: Result<unknown, DbError>;
-    if (res.ok) {
-      finished = await db.execute(MAIL_HANDLED_SQL, [id, formatUtcMicros(doneAt), claimedAt]);
-    } else if (res.error === "EXPIRED" || retryCount + 1 >= maxRetries) {
-      finished = await db.execute(MAIL_DEAD_LETTER_SQL, [
-        id,
-        formatUtcMicros(doneAt),
-        claimedAt,
-        res.error.slice(0, 1000),
-      ]);
-    } else {
-      const delayMs = Math.min(baseBackoffMs * 2 ** Math.min(retryCount, 20), maxBackoffMs);
-      const nextAt = instantFromMillis(doneAt + Math.max(1, Math.trunc(delayMs)));
-      finished = await db.execute(MAIL_RETRY_SQL, [
-        id,
-        formatUtcMicros(nextAt),
-        claimedAt,
-        res.error.slice(0, 1000),
-      ]);
-    }
-    if (!finished.ok) return finished;
-  }
-  return ok(taken);
-}
-
-function isExpired(payload: string, now: Instant): boolean {
-  try {
-    const parsed = JSON.parse(payload) as Record<string, unknown>;
-    if (typeof parsed["expiresAt"] !== "string") return false;
-    const exp = parseRfc3339(parsed["expiresAt"]);
-    return exp.ok && exp.value <= now;
-  } catch {
-    return false; // deliverOutboxItem refuses a payload that cannot be read
   }
 }
