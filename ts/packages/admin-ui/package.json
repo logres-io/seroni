@@ -1,0 +1,28 @@
+{
+  "name": "@seroni/admin-ui",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "@seroni/admin": "workspace:*",
+    "@seroni/core": "workspace:*",
+    "@seroni/http": "workspace:*",
+    "@seroni/i18n": "workspace:*",
+    "@seroni/kit": "workspace:*",
+    "@seroni/openapi": "workspace:*",
+    "@seroni/schema": "workspace:*",
+    "@seroni/ui": "workspace:*",
+    "@seroni/views": "workspace:*"
+  },
+  "devDependencies": {
+    "@seroni/httpclient": "workspace:*",
+    "@seroni/logres": "workspace:*",
+    "@seroni/testing": "workspace:*"
+  }
+}

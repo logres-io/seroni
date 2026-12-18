@@ -1,0 +1,19 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist"
+  },
+  "references": [
+    { "path": "../admin" },
+    { "path": "../core" },
+    { "path": "../http" },
+    { "path": "../i18n" },
+    { "path": "../kit" },
+    { "path": "../openapi" },
+    { "path": "../schema" },
+    { "path": "../ui" },
+    { "path": "../views" }
+  ],
+  "include": ["src/**/*.ts"]
+}

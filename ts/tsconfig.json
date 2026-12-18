@@ -39,6 +39,7 @@
     { "path": "./packages/lint" },
     { "path": "./packages/mcp" },
     { "path": "./packages/admin" },
+    { "path": "./packages/admin-ui" },
     { "path": "./packages/runtime-bun" },
     { "path": "./packages/runtime-node" },
     { "path": "./packages/runtime" },
