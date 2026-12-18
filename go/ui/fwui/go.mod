@@ -5,9 +5,9 @@ go 1.27
 require (
 	github.com/a-h/templ v0.3.1118
 	github.com/andybalholm/brotli v1.3.0
-	seroni.logres.io/go v0.17.0
-	seroni.logres.io/go/ui v0.13.1
 	golang.org/x/net v0.62.0
+	seroni.logres.io/go v0.18.0
+	seroni.logres.io/go/ui v0.13.1
 )
 
 require (
