@@ -10,6 +10,8 @@ conformance/sql/outbox/insert.sql usecase/sql/insert.sql
 java/seroni-data/src/main/resources/db/migration/outbox/V0001__create_outbox_messages.sql usecase/migrations/V0001__create_outbox_messages.sql
 java/seroni-data/src/main/resources/db/migration/outbox/V0002__widen_outbox_client_id.sql usecase/migrations/V0002__widen_outbox_client_id.sql
 java/seroni-data/src/main/resources/db/migration/outbox/V0003__outbox_worker_indexes.sql usecase/migrations/V0003__outbox_worker_indexes.sql
+java/seroni-data/src/main/resources/db/migration/outbox/V0004__drop_outbox_worker_indexes.sql usecase/migrations/V0004__drop_outbox_worker_indexes.sql
+java/seroni-data/src/main/resources/db/migration/outbox/V0005__outbox_messages_pending_age_index.sql usecase/migrations/V0005__outbox_messages_pending_age_index.sql
 java/examples/orders-demo/src/main/resources/db/migration/orders/V0001__create_orders.sql examples/orders-demo/orders/migrations/V0001__create_orders.sql
 java/seroni-logres/src/main/resources/db/migration/flowcatalyst/V0001__create_dispatch_once.sql logres/migrations/V0001__create_dispatch_once.sql
 java/seroni-data/src/main/resources/db/migration/auth/V0001__create_session_table.sql auth/authdb/migrations/V0001__create_session_table.sql

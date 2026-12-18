@@ -22,6 +22,7 @@ import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import javax.sql.DataSource;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -30,7 +31,9 @@ import org.slf4j.LoggerFactory;
  *
  * <p>The whole run holds a PostgreSQL advisory lock, so instances starting together apply each
  * file once. Everything is checked before anything is applied; each file then runs in its own
- * transaction together with its history row.
+ * transaction together with its history row, except a file whose first line is {@link
+ * #NO_TRANSACTION_MARKER}: it runs outside a transaction, the runner checks that it left no
+ * INVALID index, and its history row is written after it.
  */
 final class MigrationRunner {
 
@@ -38,6 +41,40 @@ final class MigrationRunner {
 
   /** Session-level advisory lock key: the bytes of "FW_MIGRA". */
   static final long ADVISORY_LOCK_KEY = 0x46575F4D49475241L;
+
+  /**
+   * How often a runner tries the advisory lock while another holds it. It tries ({@code
+   * pg_try_advisory_lock}) rather than waits in {@code pg_advisory_lock}: a session waiting inside a
+   * statement holds a snapshot, a concurrent index build of the holder's waits for that snapshot,
+   * and the deadlock detector then ends one of the two.
+   */
+  static final long LOCK_POLL_MILLIS = 200;
+
+  /**
+   * As the first line of a file, runs the file outside a transaction (database contract, section
+   * 2): for a statement PostgreSQL refuses in one, such as {@code CREATE INDEX CONCURRENTLY}. The
+   * file holds one statement, safe to run again ({@code IF NOT EXISTS}). It is sqlx's marker too.
+   */
+  static final String NO_TRANSACTION_MARKER = "-- no-transaction";
+
+  private static final String INSERT_HISTORY =
+      "INSERT INTO fw_schema_history (module, version, description, checksum, applied_at) "
+          + "VALUES (?, ?, ?, ?, now())";
+
+  /**
+   * The indexes of the current schema that are INVALID and that no session is building: what a
+   * failed or cancelled {@code CREATE INDEX CONCURRENTLY} leaves, and what {@code IF NOT EXISTS}
+   * then passes over. A partitioned index (relkind 'I') is left out: one made {@code ON ONLY} a
+   * parent is invalid by design until every partition's index is attached.
+   */
+  private static final String INVALID_INDEXES =
+      """
+      SELECT quote_ident(c.relname) FROM pg_index i
+        JOIN pg_class c ON c.oid = i.indexrelid
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+       WHERE NOT i.indisvalid AND c.relkind = 'i' AND n.nspname = current_schema()
+         AND NOT EXISTS (SELECT 1 FROM pg_stat_progress_create_index p WHERE p.index_relid = i.indexrelid)
+       ORDER BY c.relname""";
 
   private static final Pattern FILE = Pattern.compile("V(\\d+)__(.+)\\.sql");
 
@@ -55,7 +92,19 @@ final class MigrationRunner {
   private record Applied(int version, String description, String checksum) {}
 
   private record MigrationFile(
-      String module, int version, String description, String fileName, String checksum, String sql) {}
+      String module, int version, String description, String fileName, String checksum, String sql) {
+
+    boolean noTransaction() {
+      return noTransactionMarker(sql);
+    }
+  }
+
+  /** Whether the first line of a file's text is {@link #NO_TRANSACTION_MARKER}. */
+  static boolean noTransactionMarker(String sql) {
+    int end = sql.indexOf('\n');
+    String first = end < 0 ? sql : sql.substring(0, end);
+    return first.stripTrailing().equals(NO_TRANSACTION_MARKER);
+  }
 
   private final String databaseName;
   private final DataSource dataSource;
@@ -177,23 +226,22 @@ final class MigrationRunner {
   }
 
   private void apply(Connection c, MigrationFile f) throws SQLException {
-    LOG.info("applying migration {} of module '{}'", f.fileName(), f.module());
+    LOG.info(
+        "applying migration {} of module '{}'{}",
+        f.fileName(),
+        f.module(),
+        f.noTransaction() ? " outside a transaction" : "");
+    if (f.noTransaction()) {
+      applyWithoutTransaction(c, f);
+      return;
+    }
     c.setAutoCommit(false);
     try {
       try (Statement s = c.createStatement()) {
         s.setEscapeProcessing(false);
         s.execute(f.sql());
       }
-      try (PreparedStatement ps =
-          c.prepareStatement(
-              "INSERT INTO fw_schema_history (module, version, description, checksum, applied_at) "
-                  + "VALUES (?, ?, ?, ?, now())")) {
-        ps.setString(1, f.module());
-        ps.setInt(2, f.version());
-        ps.setString(3, f.description());
-        ps.setString(4, f.checksum());
-        ps.executeUpdate();
-      }
+      insertHistory(c, f);
       c.commit();
     } catch (SQLException e) {
       try {
@@ -211,6 +259,77 @@ final class MigrationRunner {
                   e)));
     } finally {
       c.setAutoCommit(true);
+    }
+  }
+
+  /**
+   * Runs a file marked with {@link #NO_TRANSACTION_MARKER} on its own (the connection is in
+   * auto-commit), checks that it left no INVALID index, and writes its history row. Nothing is
+   * rolled back: a file that fails, or an INVALID index, leaves no history row, so the file runs
+   * again at the next start.
+   */
+  private static void applyWithoutTransaction(Connection c, MigrationFile f) {
+    try (Statement s = c.createStatement()) {
+      s.setEscapeProcessing(false);
+      s.execute(f.sql());
+    } catch (SQLException e) {
+      throw failed(
+          f,
+          "migration failed; it ran outside a transaction, so nothing was rolled back: "
+              + e.getMessage(),
+          e);
+    }
+    List<String> invalid = new ArrayList<>();
+    try (Statement s = c.createStatement();
+        ResultSet rs = s.executeQuery(INVALID_INDEXES)) {
+      while (rs.next()) {
+        invalid.add(rs.getString(1));
+      }
+    } catch (SQLException e) {
+      throw failed(f, "cannot check for invalid indexes: " + e.getMessage(), e);
+    }
+    if (!invalid.isEmpty()) {
+      throw failed(f, invalidIndexesMessage(invalid), null);
+    }
+    try {
+      insertHistory(c, f);
+    } catch (SQLException e) {
+      throw failed(
+          f,
+          "migration ran but its history row could not be written (it runs again at the next"
+              + " start): "
+              + e.getMessage(),
+          e);
+    }
+  }
+
+  /** The problem for INVALID indexes found after a file without a transaction; Go's text. */
+  static String invalidIndexesMessage(List<String> names) {
+    StringBuilder drops = new StringBuilder();
+    for (String n : names) {
+      drops.append("DROP INDEX CONCURRENTLY ").append(n).append("; ");
+    }
+    return "INVALID index "
+        + String.join(", ", names)
+        + ": a CREATE INDEX CONCURRENTLY that failed or was cancelled leaves one, and IF NOT EXISTS"
+        + " passes over it. The file is not recorded as applied; run "
+        + drops
+        + "and start again";
+  }
+
+  private static StartupException failed(
+      MigrationFile f, String message, @Nullable Throwable cause) {
+    return new StartupException(
+        List.of(new Problem(f.module(), f.fileName(), null, message, cause)));
+  }
+
+  private static void insertHistory(Connection c, MigrationFile f) throws SQLException {
+    try (PreparedStatement ps = c.prepareStatement(INSERT_HISTORY)) {
+      ps.setString(1, f.module());
+      ps.setInt(2, f.version());
+      ps.setString(3, f.description());
+      ps.setString(4, f.checksum());
+      ps.executeUpdate();
     }
   }
 
@@ -297,10 +416,23 @@ final class MigrationRunner {
     return out;
   }
 
+  /** Takes the advisory lock, trying every {@link #LOCK_POLL_MILLIS} until it is free. */
   private static void lock(Connection c) throws SQLException {
-    try (PreparedStatement ps = c.prepareStatement("SELECT pg_advisory_lock(?)")) {
+    try (PreparedStatement ps = c.prepareStatement("SELECT pg_try_advisory_lock(?)")) {
       ps.setLong(1, ADVISORY_LOCK_KEY);
-      ps.execute();
+      while (true) {
+        try (ResultSet rs = ps.executeQuery()) {
+          if (rs.next() && rs.getBoolean(1)) {
+            return;
+          }
+        }
+        try {
+          Thread.sleep(LOCK_POLL_MILLIS);
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+          throw new SQLException("interrupted while waiting for the migration lock", e);
+        }
+      }
     }
   }
 

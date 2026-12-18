@@ -229,7 +229,8 @@ that deletes rows, drops a column another service still reads, or rewrites a lar
 
 Every run, whatever started it, is these steps on one database:
 
-1. Take the advisory lock. A `STARTUP` or `COMMAND` run waits for it, as today. An `OPERATOR` run tries once
+1. Take the advisory lock. A `STARTUP` or `COMMAND` run waits for it, as today (by trying every 200 ms, never
+   inside `pg_advisory_lock`: [database contract](database-and-redis.md), section 2). An `OPERATOR` run tries once
    and is **refused while another run holds it, never queued** (`ErrRunInProgress`), so a page that is
    submitted twice does not stack runs.
 2. Under the lock: create the history table if it is missing, add its missing columns (section 4), read the
@@ -240,7 +241,9 @@ Every run, whatever started it, is these steps on one database:
    (`ErrPlanChanged`) and nothing is applied.
 5. A plan with a held file that the run does not confirm is refused (`ErrConfirmationRequired`, section 7).
 6. Each pending file runs in its own transaction with its history row, in order. The first failure rolls
-   that file back and ends the run; the files before it stay applied.
+   that file back and ends the run; the files before it stay applied. A file whose first line is
+   `-- no-transaction` runs outside a transaction, is followed by the INVALID-index check, and is not rolled
+   back ([database contract](database-and-redis.md), section 2, amended 2026-12-18).
 7. Release the lock.
 8. One log line per applied file at INFO (file, module, database, duration), and one at ERROR for a failed
    file with the database's error.

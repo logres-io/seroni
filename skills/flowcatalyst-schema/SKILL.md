@@ -97,8 +97,12 @@ passed to `PartitionManager::new` (built-in tables: `seroni_longrun::table`, `se
 
 - **Never edit a migration that has run.** Its checksum no longer matches and every replica refuses
   to start. A change is a new file with a higher version, never one below the highest applied.
-- **No statement that cannot run in a transaction** (`CREATE INDEX CONCURRENTLY`). Each file runs in
-  one transaction, so such a statement fails the migration and stops start-up.
+- **Each file runs in one transaction, unless its first line is `-- no-transaction`.** An index on a
+  table that may be large is built with `CREATE INDEX CONCURRENTLY IF NOT EXISTS`, which PostgreSQL
+  refuses in a transaction: put it alone in a file whose first line is `-- no-transaction` (Go, Java
+  and Rust). Such a file holds one statement, safe to run again, and is not rolled back when it fails.
+  When a concurrent build fails it leaves an INVALID index; the runner then refuses to start and
+  names it, and an operator drops it (`DROP INDEX CONCURRENTLY name`) before the next start.
 - **Migrations run on the default database instance only**, in module registration order. Register
   your module after the modules whose tables it refers to. A table on another instance you create
   yourself and check at start-up (Go `RequireTable`, Java `requireTable`, Rust `Db::require_table`).

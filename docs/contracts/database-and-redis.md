@@ -74,8 +74,36 @@ problems of the files alone fail start-up whatever `migrate` says. Until it is b
   (SHA-256 of the file bytes, hex), applied_at timestamptz`, primary key `(module, version)`.
 - Each file runs in its own transaction with its history row. A file that fails rolls back and
   fails start-up, naming the module, the file and the database error.
+- **A file outside a transaction** (amended 2026-12-18, built in Go, Java and Rust; TypeScript to
+  follow). A file whose first line is exactly `-- no-transaction` (trailing blanks and a `\r`
+  allowed; sqlx's marker, and the platform SDK's) runs outside a transaction: for a statement
+  PostgreSQL refuses in one, `CREATE INDEX CONCURRENTLY` above all, which is how an index is added to
+  a table that may be large. The rules for such a file:
+  - It holds **one statement** (comments aside), sent as one simple-protocol request: PostgreSQL runs a
+    request of several statements in one implicit transaction, and refuses `CONCURRENTLY` there.
+  - The statement runs alone, then the runner checks it left no INVALID index, then it writes the
+    history row, each in auto-commit. They are not atomic: a process that stops between them runs the
+    file again at its next start, so the statement must be safe to run again (`IF NOT EXISTS`).
+  - A failed statement is not rolled back and writes no history row; start-up fails with
+    `migration failed; it ran outside a transaction, so nothing was rolled back: <error>`.
+  - **INVALID indexes.** A `CREATE INDEX CONCURRENTLY` that fails or is cancelled leaves an INVALID
+    index, and `IF NOT EXISTS` passes over it on the next run. So after the statement the runner lists
+    the indexes of the current schema that are not valid and that no session is building
+    (`pg_index.indisvalid` false, relkind `i`, not in `pg_stat_progress_create_index`; a partitioned
+    index made `ON ONLY` a parent is invalid by design and is left out). When there is one, start-up
+    fails without the history row: `INVALID index <names>: a CREATE INDEX CONCURRENTLY that failed or
+    was cancelled leaves one, and IF NOT EXISTS passes over it. The file is not recorded as applied;
+    run DROP INDEX CONCURRENTLY <name>; and start again`. The runner never drops an index itself: the
+    operator decides (the platform's `logres outbox create-index` refuses the same way).
+  - A file without the marker is unchanged; the marker anywhere but the first line is an ordinary
+    comment.
 - The run holds a PostgreSQL advisory lock for its whole duration, so instances starting together
-  apply each file once.
+  apply each file once. A runner takes it with `pg_try_advisory_lock`, tried every 200 ms, and never
+  waits inside `pg_advisory_lock` (amended 2026-12-18): a session waiting inside a statement holds a
+  snapshot, a `CREATE INDEX CONCURRENTLY` of the lock's holder waits for every older snapshot, and the
+  deadlock detector then ends the build or the waiting runner. (A runner of an older release still
+  waits in `pg_advisory_lock`; when it starts while a newer one builds an index, one of the two fails
+  and the next start succeeds.)
 - Fails start-up: an applied file whose checksum changed; an applied version whose file is gone;
   a file with a version below the highest applied version of its set that was never applied;
   two files with one version.

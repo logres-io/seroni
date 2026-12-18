@@ -144,7 +144,10 @@ impl OutboxItem {
 /// the FlowCatalyst Java SDK's `001_create_outbox_messages.sql` byte for byte, `V0002` widens
 /// `client_id` to 100 characters, `V0003` added four partial indexes for the in-process outbox
 /// worker, and `V0004` drops them: the worker was removed on 2026-12-18 and nothing in a service
-/// reads the table (an applied migration is never edited).
+/// reads the table (an applied migration is never edited). `V0005` builds the index the Logres
+/// outbox poller needs to serve a backlog oldest first, `(created_at, id) WHERE status = 0`,
+/// concurrently and outside a transaction (its first line is
+/// [`NO_TRANSACTION_MARKER`](seroni_db::migrations::NO_TRANSACTION_MARKER)).
 #[must_use]
 pub fn migration_set() -> MigrationSet {
     MigrationSet::new(
@@ -165,6 +168,10 @@ pub fn migration_set() -> MigrationSet {
             MigrationFile::embedded(
                 "V0004__drop_outbox_worker_indexes.sql",
                 include_bytes!("../migrations/outbox/V0004__drop_outbox_worker_indexes.sql"),
+            ),
+            MigrationFile::embedded(
+                "V0005__outbox_messages_pending_age_index.sql",
+                include_bytes!("../migrations/outbox/V0005__outbox_messages_pending_age_index.sql"),
             ),
         ],
     )

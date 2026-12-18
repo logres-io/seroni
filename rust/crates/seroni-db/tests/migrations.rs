@@ -1,9 +1,13 @@
 //! The migration runner against a real PostgreSQL 18 (database contract section 2).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // helpers of a test crate, as tests (clippy.toml)
 
+use std::slice;
+use std::time::Duration;
+
 use seroni_core::{MigrationFile, MigrationSet, ModuleId};
 use seroni_db::migrations::{self, checksum};
 use sqlx::PgPool;
+use tokio::time::sleep;
 
 async fn pool() -> PgPool {
     let db = seroni_test::postgres()
@@ -224,4 +228,178 @@ async fn concurrent_runners_apply_each_file_once() {
         .await
         .unwrap();
     assert_eq!(n, 2);
+}
+
+const CREATE_T: &str = "CREATE TABLE t (id int); INSERT INTO t SELECT generate_series(1, 100);";
+
+/// Whether the index exists, and whether it is valid.
+async fn index_state(pool: &PgPool, name: &str) -> (bool, bool) {
+    sqlx::query_as(
+        "SELECT count(*) > 0, coalesce(bool_and(indisvalid), false) FROM pg_index WHERE indexrelid = to_regclass($1)",
+    )
+    .bind(name)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+async fn versions(pool: &PgPool) -> Vec<i32> {
+    sqlx::query_scalar("SELECT version FROM fw_schema_history WHERE module = 'm' ORDER BY version")
+        .fetch_all(pool)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_file_marked_no_transaction_runs_outside_one() {
+    let pool = pool().await;
+    let s = set(
+        "m",
+        &[
+            ("V1__create_t.sql", CREATE_T),
+            // CRLF line ends and trailing blanks on the marker line are allowed.
+            (
+                "V2__index_t.sql",
+                "-- no-transaction \r\n-- built while t is written\r\nCREATE INDEX CONCURRENTLY IF NOT EXISTS t_id ON t (id);\r\n",
+            ),
+        ],
+    );
+    for _ in 0..2 {
+        // the second run applies nothing
+        migrations::apply("main", &pool, slice::from_ref(&s))
+            .await
+            .unwrap();
+    }
+    assert_eq!(index_state(&pool, "t_id").await, (true, true));
+    assert_eq!(versions(&pool).await, vec![1, 2]);
+}
+
+#[tokio::test]
+async fn without_the_marker_on_the_first_line_the_file_runs_in_a_transaction() {
+    for body in [
+        "CREATE INDEX CONCURRENTLY t_id ON t (id)",
+        "-- the index\n-- no-transaction\nCREATE INDEX CONCURRENTLY t_id ON t (id)",
+        "--no-transaction\nCREATE INDEX CONCURRENTLY t_id ON t (id)",
+    ] {
+        let pool = pool().await;
+        let e = migrations::apply(
+            "main",
+            &pool,
+            &[set(
+                "m",
+                &[("V1__create_t.sql", CREATE_T), ("V2__index_t.sql", body)],
+            )],
+        )
+        .await
+        .unwrap_err();
+        let text = messages(&e).join("\n");
+        assert!(
+            text.contains("key 'V2__index_t.sql': migration failed and was rolled back: ")
+                && text.contains("cannot run inside a transaction block"),
+            "{body}: {text}"
+        );
+    }
+}
+
+/// A concurrent build that fails leaves an INVALID index, and IF NOT EXISTS passes over it on the
+/// next run: the runner names it and does not record the file until it is dropped.
+#[tokio::test]
+async fn an_invalid_index_is_reported_and_the_file_is_not_recorded() {
+    let pool = pool().await;
+    let s = set(
+        "m",
+        &[
+            // 7 twice: the unique build fails
+            (
+                "V1__create_t.sql",
+                "CREATE TABLE t (id int); INSERT INTO t SELECT generate_series(1, 100); INSERT INTO t VALUES (7);",
+            ),
+            (
+                "V2__unique_t.sql",
+                "-- no-transaction\nCREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS t_unique ON t (id)",
+            ),
+        ],
+    );
+    let sets = slice::from_ref(&s);
+
+    let text = messages(&migrations::apply("main", &pool, sets).await.unwrap_err()).join("\n");
+    assert!(
+        text.contains(
+            "key 'V2__unique_t.sql': migration failed; it ran outside a transaction, so nothing was rolled back: "
+        ),
+        "first run: {text}"
+    );
+    assert_eq!(index_state(&pool, "t_unique").await, (true, false));
+
+    let text = messages(&migrations::apply("main", &pool, sets).await.unwrap_err()).join("\n");
+    assert!(
+        text.contains(
+            "key 'V2__unique_t.sql': INVALID index t_unique: a CREATE INDEX CONCURRENTLY that failed or was \
+             cancelled leaves one, and IF NOT EXISTS passes over it. The file is not recorded as applied; run DROP \
+             INDEX CONCURRENTLY t_unique; and start again"
+        ),
+        "second run: {text}"
+    );
+    assert_eq!(versions(&pool).await, vec![1]);
+
+    // The operator's fix: drop the index (and here, the duplicate), then start again.
+    sqlx::raw_sql("DROP INDEX CONCURRENTLY t_unique")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::raw_sql("DELETE FROM t WHERE ctid = (SELECT max(ctid) FROM t WHERE id = 7)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    migrations::apply("main", &pool, sets).await.unwrap();
+    assert_eq!(index_state(&pool, "t_unique").await, (true, true));
+    assert_eq!(versions(&pool).await, vec![1, 2]);
+}
+
+/// A runner that waits for the advisory lock holds no snapshot while it waits, so a concurrent
+/// index build of the lock's holder does not wait for it. Waiting in `pg_advisory_lock` would: the
+/// deadlock detector then ends the build or the waiting runner.
+#[tokio::test]
+async fn a_runner_waiting_for_the_lock_does_not_hold_up_a_concurrent_index_build() {
+    let pool = pool().await;
+    let mut holder = pool.acquire().await.unwrap();
+    sqlx::raw_sql(CREATE_T).execute(&mut *holder).await.unwrap();
+    sqlx::query("SELECT pg_advisory_lock($1)")
+        .bind(migrations::ADVISORY_LOCK_KEY)
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+
+    let runner = {
+        let pool = pool.clone();
+        tokio::spawn(async move {
+            migrations::apply(
+                "main",
+                &pool,
+                &[set("m", &[("V1__create_u.sql", "CREATE TABLE u (id int)")])],
+            )
+            .await
+        })
+    };
+    sleep(Duration::from_millis(500)).await; // the runner is waiting for the lock
+
+    sqlx::raw_sql("SET statement_timeout = '20s'")
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+    sqlx::raw_sql("CREATE INDEX CONCURRENTLY t_id ON t (id)")
+        .execute(&mut *holder)
+        .await
+        .expect("the concurrent build while a runner waits");
+    assert!(
+        !runner.is_finished(),
+        "the runner did not wait for the lock"
+    );
+    sqlx::query("SELECT pg_advisory_unlock($1)")
+        .bind(migrations::ADVISORY_LOCK_KEY)
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+    runner.await.unwrap().unwrap();
+    assert_eq!(index_state(&pool, "t_id").await, (true, true));
 }
