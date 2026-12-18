@@ -11,6 +11,8 @@
     { "path": "../http" },
     { "path": "../httpclient" },
     { "path": "../secrets" },
+    { "path": "../schema" },
+    { "path": "../usecase" },
     { "path": "../longrun" },
     { "path": "../workflow" },
     { "path": "../client-lifecycle" },

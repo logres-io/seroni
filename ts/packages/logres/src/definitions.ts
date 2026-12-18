@@ -1,4 +1,5 @@
 import { err, ok, type Result } from "@seroni/core";
+import { isJobType, type JobType } from "@seroni/usecase";
 import { permissionMatches } from "./platform-http.ts";
 import type { PlatformError } from "./platform-http.ts";
 
@@ -226,6 +227,13 @@ export interface DefinitionsCatalog {
   readonly flags?: readonly FlagDef[];
   readonly meters?: readonly MeterDef[];
   readonly resources?: readonly ResourceDef[];
+  /**
+   * Job types the application sends (write-path contract section 7b), so the module lists them: one sent to
+   * another application or to an address outside the platform. A job type the application receives is listed by
+   * its `onJob` registration and is not declared again. Sending does not require it. Each code starts with the
+   * application's code. Not sent to the platform.
+   */
+  readonly jobTypes?: readonly JobType<unknown>[];
 }
 
 // ---------------------------------------------------------------------------
@@ -647,6 +655,7 @@ export interface ValidatedCatalog {
   readonly flags: readonly FlagDef[];
   readonly meters: readonly MeterDef[];
   readonly resources: readonly ResourceDef[];
+  readonly jobTypes: readonly JobType<unknown>[];
 }
 
 function isAbsoluteHttpUrl(value: string): boolean {
@@ -759,6 +768,19 @@ export function validateDefinitionsCatalog(
     if (checkUnique("event type", e.code)) {
       eventTypes.push(e);
     }
+  }
+
+  // 3b. Job types the application sends (write-path contract section 7b)
+  const jobTypes: JobType<unknown>[] = [];
+  for (const t of catalog.jobTypes ?? []) {
+    if (!isJobType(t)) {
+      problems.push("job types: not a declared job type: declare it with jobType or parseJobType of @seroni/usecase");
+      continue;
+    }
+    if (t.code.slice(0, t.code.indexOf(":")) !== app) {
+      problems.push(`job type '${t.code}' must start with application '${app}': the platform creates a job only under the code of the application that sends it`);
+    }
+    if (checkUnique("job type", t.code)) jobTypes.push(t);
   }
 
   // 4. Mail types
@@ -1110,6 +1132,7 @@ export function validateDefinitionsCatalog(
     flags,
     meters,
     resources,
+    jobTypes,
   });
 }
 

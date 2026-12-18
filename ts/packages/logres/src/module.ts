@@ -39,7 +39,8 @@ import {
   type PushRuleDef,
   type SyncReport,
 } from "./definitions.ts";
-import { Receivers, servicePrincipalOf, type ServiceTokenProvider } from "./receivers.ts";
+import { Receivers, servicePrincipalOf, type JobTypeEntry, type ServiceTokenProvider } from "./receivers.ts";
+import type { JobType } from "@seroni/usecase";
 import type { ContributedDefinitions, ServingPlatform } from "./serve.ts";
 import type { ReceiverGateConfig } from "./signature.ts";
 
@@ -190,6 +191,12 @@ export interface FlowCatalystBuilt extends ServingPlatform {
   readonly routes: readonly Route[];
   /** Runs the `sync` command in process (what `sync [--dry-run]` calls). */
   sync(args?: readonly string[]): Promise<number>;
+  /**
+   * The application's declared job types (write-path contract section 7b), sorted by code: those `definitions.jobTypes`
+   * declares (none while the module is disabled, as for the other definitions) and those the receivers take
+   * (`receivers.onJob`), one entry per code. Complete once every handler is registered.
+   */
+  jobTypes(): readonly JobTypeEntry[];
 }
 
 export interface FlowCatalystDeclared {
@@ -310,6 +317,7 @@ function buildFlowCatalyst(
     ...(opts.definitions ?? {}),
     ...(gateway !== undefined ? { push: { rules: gateway.rules, keys: gateway.keys as PushJwks } } : {}),
   };
+  let declaredJobTypes: readonly JobType<unknown>[] = [];
   if (enabled && problems.length === 0) {
     const valid = validateDefinitionsCatalog(catalog, {
       subscriptionTargetBaseUrl: target === "" ? null : target,
@@ -319,6 +327,7 @@ function buildFlowCatalyst(
       ...(opts.syncOptions ?? {}),
     });
     if (!valid.ok) for (const m of valid.error) bad("", m);
+    else declaredJobTypes = valid.value.jobTypes;
   }
   if (problems.length > 0) return err(startupError(problems));
 
@@ -402,6 +411,7 @@ function buildFlowCatalyst(
     logger: boot.logger,
     ready: false,
   });
+  receivers.declareJobTypes(declaredJobTypes);
 
   const runSync = (dryRun: boolean): Promise<Result<SyncReport, readonly string[]>> =>
     platform.sync(catalog, {
@@ -601,6 +611,7 @@ function buildFlowCatalyst(
     logger: boot.logger,
     routes: receiversOn ? receivers.routes() : [],
     sync,
+    jobTypes: () => receivers.jobTypes(),
     async accessToken() {
       const t = await tokens();
       return t.ok ? ok(Secret.of(t.value)) : t;

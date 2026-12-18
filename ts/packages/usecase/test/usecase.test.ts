@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
+import { Arr, Int, Obj, Opt, Str, validateSchema, type Static } from "@seroni/schema";
 import {
   ApplicationCode,
   CausationId,
@@ -45,6 +46,7 @@ import {
   command,
   createDispatchJob,
   emit,
+  parseJobType,
   failOnConflict,
   freshFor,
   loaded,
@@ -177,7 +179,27 @@ describe("@seroni/usecase conformance: outbox SQL, outbox.json, and outbox-timer
     assert.equal(OUTBOX_INSERT_SQL, readConformanceText("sql/outbox/insert.sql"));
   });
 
-  async function runOutboxVectorFile(relPath: string): Promise<void> {
+  /**
+   * The payload of every vector job whose payload is JSON, as a schema: a job made through a declared job type
+   * carries one (write-path contract section 7b). Every member is optional, so the vector's {} fits.
+   */
+  const VectorJobData = Obj({ invoiceId: Opt(Str()), amounts: Opt(Arr(Int())), orderId: Opt(Str()) });
+
+  /** A vector job by the string builder, or, with `viaJobType` and a JSON payload, through a job type declared for its code. */
+  function vectorDispatchJob(j: DispatchJobInput, viaJobType: boolean): ReturnType<typeof createDispatchJob> {
+    if (!viaJobType || j.payloadText !== undefined) return createDispatchJob(j);
+    const { code, targetUrl, jsonPayload, contentType, ...options } = j;
+    assert.equal(contentType, undefined, "a job type's job has no content type of its own");
+    const payload = jsonPayload ?? {};
+    const fits = validateSchema(VectorJobData, payload);
+    assert.ok(fits.ok, `the payload ${JSON.stringify(payload)} is not a VectorJobData (add its members)`);
+    const type = parseJobType(code, VectorJobData);
+    if (!type.ok) return type;
+    // the vector's own object, so its members keep their order
+    return type.value.job(targetUrl, payload as Static<typeof VectorJobData>, options);
+  }
+
+  async function runOutboxVectorFile(relPath: string, viaJobTypes = false): Promise<void> {
     const vec = readConformanceJson<OutboxVectorFile>(relPath);
 
     // Invalid dispatch jobs
@@ -243,7 +265,7 @@ describe("@seroni/usecase conformance: outbox SQL, outbox.json, and outbox-timer
         );
 
         const jobs = c.dispatchJobs.map((j) => {
-          const r = createDispatchJob(j);
+          const r = vectorDispatchJob(j, viaJobTypes);
           assert.equal(r.ok, true, !r.ok ? r.error : "");
           if (!r.ok) throw new Error(r.error);
           return r.value;
@@ -327,6 +349,13 @@ describe("@seroni/usecase conformance: outbox SQL, outbox.json, and outbox-timer
 
   it("matches conformance/outbox/outbox-timers.json byte for byte", () =>
     runOutboxVectorFile("outbox/outbox-timers.json"));
+
+  // write-path contract section 7b: a job type writes the row the string builder writes
+  it("matches conformance/outbox/outbox.json byte for byte through job types", () =>
+    runOutboxVectorFile("outbox/outbox.json", true));
+
+  it("matches conformance/outbox/outbox-timers.json byte for byte through job types", () =>
+    runOutboxVectorFile("outbox/outbox-timers.json", true));
 
   it("writes dispatchPoolCode and connectionCode last, and refuses a code beside its id", async () => {
     const base = { code: "orders:tick", targetUrl: "https://orders.test/fc/dispatch" };

@@ -271,7 +271,9 @@
         "@seroni/http": "workspace:*",
         "@seroni/httpclient": "workspace:*",
         "@seroni/locks": "workspace:*",
+        "@seroni/schema": "workspace:*",
         "@seroni/secrets": "workspace:*",
+        "@seroni/usecase": "workspace:*",
       },
       "devDependencies": {
         "@seroni/auth": "workspace:*",
@@ -282,7 +284,6 @@
         "@seroni/process": "workspace:*",
         "@seroni/runtime": "workspace:*",
         "@seroni/testing": "workspace:*",
-        "@seroni/usecase": "workspace:*",
         "@seroni/workflow": "workspace:*",
       },
       "peerDependencies": {
@@ -571,6 +572,7 @@
       "dependencies": {
         "@seroni/core": "workspace:*",
         "@seroni/db": "workspace:*",
+        "@seroni/schema": "workspace:*",
       },
       "devDependencies": {
         "@seroni/runtime": "workspace:*",

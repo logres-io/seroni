@@ -47,7 +47,9 @@
     "@seroni/locks": "workspace:*",
     "@seroni/http": "workspace:*",
     "@seroni/httpclient": "workspace:*",
-    "@seroni/secrets": "workspace:*"
+    "@seroni/schema": "workspace:*",
+    "@seroni/secrets": "workspace:*",
+    "@seroni/usecase": "workspace:*"
   },
   "peerDependencies": {
     "@seroni/auth": "workspace:*",
@@ -90,7 +92,6 @@
     "@seroni/process": "workspace:*",
     "@seroni/runtime": "workspace:*",
     "@seroni/testing": "workspace:*",
-    "@seroni/usecase": "workspace:*",
     "@seroni/workflow": "workspace:*"
   }
 }
