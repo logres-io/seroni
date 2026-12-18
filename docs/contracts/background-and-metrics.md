@@ -24,8 +24,8 @@ app.get(Background.class)
 - **Schedule:** wait `initialDelay` (default zero), run, then wait `interval` after the run ended
   (fixed delay; runs never overlap), and so on. `interval` is 10 ms to 24 h. Waiting uses real time
   and ends early when the loop is stopped.
-- **Jitter** (added 2026-12-03; built in Go as `Options.Jitter` and in Java as
-  `LoopOptions.jitter`): with `jitter` set,
+- **Jitter** (added 2026-12-03; built in Go as `Options.Jitter`, in Java as
+  `LoopOptions.jitter` and in TypeScript as `LoopOptions.jitterMs` in `@seroni/core`): with `jitter` set,
   each wait between runs is `interval` lengthened or shortened by a random amount up to `jitter`,
   so replicas started together do not run in step. Zero, the default, means every wait is
   `interval`. It must be less than `interval`. The initial delay is not spread.

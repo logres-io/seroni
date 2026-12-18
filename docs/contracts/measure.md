@@ -2,7 +2,8 @@
 
 Status: owner rulings 2026-11-03 (plan and reasoning: [`../money-and-units-plan.md`](../money-and-units-plan.md)).
 Java: module `framework-measure`. Go: packages `decimal`, `money`, `units` in the core module
-`github.com/flowcatalyst/framework/go`, standard library only.
+`github.com/flowcatalyst/framework/go`, standard library only. TypeScript (2026-12-17): `@seroni/measure`
+(`Decimal`, `Currency`, `Money`, `Unit`, `Quantity`, `Packaging`, `UnitPrice`), which compares the same vectors.
 
 Exact values for logistics: decimal numbers, money in a currency, quantities in units of
 measure with the standard conversions, packaging levels, prices per unit and chargeable weight.
@@ -41,6 +42,7 @@ An ISO 4217 alphabetic code (`^[A-Z]{3}$`) and its minor units (ZAR 2, JPY 0, BH
 is `conformance/measure/iso4217.json`, generated once from JDK 25's `java.util.Currency` (codes with
 a fraction of −1, such as XAU, are left out) and embedded by both languages. An unknown code is the
 error `CURRENCY_UNKNOWN`. Java: `Currency.of("ZAR")`, `Currency.toJdk()`. Go: `money.CurrencyOf`.
+TypeScript: `Currency.of("ZAR")`, a `Result`.
 
 ### 2.2 Money
 
@@ -193,6 +195,7 @@ Every failure is a validation error with one of these codes: `DECIMAL_INVALID`,
 `TEMPERATURE_NOT_ADDITIVE`, `UNIT_NOT_IN_PACKAGING`, `PACKAGING_INVALID`, `RATE_INVALID`.
 
 - Java: `MeasureException extends IllegalArgumentException`, carrying `code()`.
+- TypeScript: `MeasureError` (a `ServiceError` and a `FieldError` with the code), returned in a `Result`.
 - Go: `*decimal.Error` (code and message), used by all three packages. They are value types and
   import only the standard library and each other; they do not import `usecase` (amended
   2026-11-03: `usecase` pulls in the database, metrics and background packages). The error

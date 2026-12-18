@@ -3,7 +3,9 @@
 Status: **approved 2026-12-03 for plan item N5 ("Tenant lifecycle"); built in Go 2026-12-04
 (`go/clientlifecycle`, the receiving half in `go/flowcatalyst`); built in Java 2026-12-04
 (`framework-client-lifecycle`, the receiving half `ClientLifecycleReceiverModule` in
-`framework-flowcatalyst`; the differences and the Java build's decisions are section 22).** The owner ruled
+`framework-flowcatalyst`; the differences and the Java build's decisions are section 22); built in TypeScript
+2026-12-17 (`@seroni/client-lifecycle`, the receiving half in `@seroni/logres`; it runs
+`conformance/client-lifecycle/`).** The owner ruled
 on every decision of section 19 the day it was written; one answer differs from what was proposed
 (the application's own floor is 30 days, not 7). The platform provides what section 18 lists
 (flowcatalyst-go, `internal/platform/clientlifecycle`, read 2026-12-04); the wire is section 18a.

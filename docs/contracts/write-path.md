@@ -51,6 +51,8 @@ against the loaded aggregate using the framework's helper:
   `Aggregate.requireVersion(expected, aggregate)`.
 - Rust: `loaded.require_version(expected)`, `loaded.require_optional_version(expected)`, or
   `fw_usecase::require_version(expected, loaded.map(|l| l.version()))`.
+- TypeScript: `requireVersion(expected, found)` of `@seroni/usecase`, where an `expected` of `undefined` is no
+  check and a missing record is version `0`.
 
 A mismatch returns `CONFLICT` with code `STALE_AGGREGATE` (HTTP 409) and `expected` / `current` in
 the error details.
@@ -256,14 +258,16 @@ the same as the SDKs:
 | `BUSINESS_RULE` | 409 |
 | `INTERNAL` | 500 |
 
-*Added 2026-12-03 (built in Go and in Java).* An error also carries two things for the log that
+*Added 2026-12-03 (built in Go and in Java; in TypeScript too, `@seroni/usecase`).* An error also carries two things for the log that
 a caller never sees, neither part of the message, the details or the HTTP envelope:
 
 - **Where it was made**: the function, file and line that called the constructor (Go:
-  `Error.Origin()`; Java: `UseCaseError.origin()`, read with `StackWalker`). An `INTERNAL` the
+  `Error.Origin()`; Java: `UseCaseError.origin()`, read with `StackWalker`; TypeScript: the error's `origin`, set by
+  its constructor function through `@seroni/core`'s error log helpers). An `INTERNAL` the
   runner makes from a failed step has none; its code is the step.
 - **A cause** (Go: `Error.WithCause(err)`, found again with `errors.Is` and `errors.As`; Java:
-  `UseCaseError.withCause(throwable)`, read with `cause()`). An `INTERNAL` is made with its cause
+  `UseCaseError.withCause(throwable)`, read with `cause()`; TypeScript: the not enumerable `cause` of a
+  `UseCaseError`, given to `internalUseCaseError(code, cause)`). An `INTERNAL` is made with its cause
   instead of the cause being logged by hand beside it.
 
 In Java `UseCaseError` stays a record: the origin, the cause and the reported mark are components
@@ -382,7 +386,8 @@ processor reads them unchanged:
   `APPEND_ONLY_PLAN`. At step 3 an item of an unknown type, without an id or with an id over 26
   characters, or without a payload, fails as `INTERNAL` / `INVALID_OUTBOX_ITEM`, logged as a bug; a
   failure to write it is `INTERNAL` with the step code `OUTBOX`. An application never makes one:
-  it calls the module (`metering.Meters.Record`). Java built 2026-12-04 (below); Rust not yet.
+  it calls the module (`metering.Meters.Record`). Java built 2026-12-04 (below); Rust not yet. TypeScript: a
+  `ModuleStep` of `@seroni/usecase` whose `write` has the stage `outbox`, added with `andStep`.
 - *Amended 2026-12-04 (mail contract, section 15; coordinator ruling): a function run after the
   commit, as a plan step.* A framework module that counts or logs what a run wrote adds
   `usecase.AfterCommit(fn)` (Go, `fn func(ctx context.Context)`) to the plan: a step that writes
@@ -397,7 +402,7 @@ processor reads them unchanged:
   recovered and logged at ERROR, and the run stays committed; a nil `fn` does nothing. A `NoChange`
   plan has no steps, so it carries none. It is the modules' seam (the mail module's metric and log
   line); an application's after-commit work is a receiver of the event, not this. Java built
-  2026-12-04 (below); Rust not yet.
+  2026-12-04 (below); Rust not yet. TypeScript: the `afterCommit` of a `ModuleStep` (`@seroni/usecase`).
 - *Amended 2026-12-04 (mail contract, sections 4 and 15): the item type `MAIL`, an item outside a
   run, and a group of steps.* The closed set of item types is `USAGE` and `MAIL` (Go
   `usecase.OutboxMail`, an outbound mail, delivered to `POST /api/mail/batch`); a mail row is written
@@ -445,7 +450,8 @@ processor reads them unchanged:
   application never makes one: it calls the module (`doclinks.Link.Step`, `doclinks.Links.Revoke`);
   its own rows are aggregates or appends. Java: the Java mail port settled how a Java plan carries a
   module's row, a `ModuleStep` (the Java note above), not `plan.andMail`; Java built the statement
-  step with the document links (2026-12-04, below). Rust not yet.
+  step with the document links (2026-12-04, below). Rust not yet. TypeScript: the `write` of a `ModuleStep`
+  (`@seroni/usecase`, bound to its `client`; `CROSS_CLIENT_WRITE` for another), added with `andStep`.
 - *Java (2026-12-04): the statement step.* `ModuleStep.Statement(ClientId client, ModuleStep.Write
   write)`, the fourth kind of the sealed `ModuleStep`, made with `ModuleStep.statement(Context,
   Write)` (bound to that `Context`'s client) and added with `Plan.andStep` like the others: placed
@@ -614,7 +620,8 @@ flowcatalyst-go `internal/platform/shared/sdk/dispatch_jobs_batch.go`, `client_c
 *Amended 2026-12-03 (durable timers, owner ruling the same day; the platform takes both fields since
 flowcatalyst-go `054aeaaf`, read in `internal/platform/shared/sdk/dispatch_jobs_batch.go`,
 `jobInstant` and `jobFromItem`). Built in Go, then in Java on 2026-12-04 (`DispatchJob.Builder`,
-`OutboxWriter`):*
+`OutboxWriter`), and in TypeScript (`@seroni/usecase`, the job's `scheduledFor` and `expiresAt`; it runs
+`outbox-timers.json`):*
 
 - **`scheduledFor`** (Go `usecase.ScheduledFor(t)`; Java `DispatchJob.Builder.scheduledFor(Instant)`):
   the platform does not deliver the job before this instant. Absent: deliverable at once. This is the
@@ -641,7 +648,8 @@ flowcatalyst-go `054aeaaf`, read in `internal/platform/shared/sdk/dispatch_jobs_
   be 1 to 100 non-blank characters and cannot be set together with its corresponding id option.
 - Vectors: the scheduled and bounded jobs and the two refusals are in their own file,
   `conformance/outbox/outbox-timers.json` (same layout as `outbox.json`), written by Java's
-  `OutboxConformanceTest` and compared by Go's `TestOutboxTimersVector`. Not in `outbox.json`, as
+  `OutboxConformanceTest` and compared by Go's `TestOutboxTimersVector` (and by TypeScript's `@seroni/usecase`
+  tests). Not in `outbox.json`, as
   first planned: Rust's outbox test reads every case of that file and the Rust writer has no timers
   yet, so they move there when Rust builds them.
 - **Java** (2026-12-04): `scheduledFor(Instant)` and `expiresAt(Instant)` on `DispatchJob.Builder`,
@@ -665,8 +673,10 @@ flowcatalyst-go `054aeaaf`, read in `internal/platform/shared/sdk/dispatch_jobs_
 A dispatch job's code was a bare string at both ends: the sender wrote it into the job, the receiver
 wrote it again into its registration and chose the payload type on its own. A typo, or a payload type
 that differs, compiled and failed only at delivery (no handler, or a decode failure). A **job type**
-binds the code to the payload type once, and both ends use it. Built in Go on 2026-12-18 (below);
-Java, Rust and TypeScript follow from these rules. Only behaviour is normative here; each language
+binds the code to the payload type once, and both ends use it. Built in Go on 2026-12-18 (below), and in
+TypeScript the same day (`jobType(code, schema)` and `JobType` in `@seroni/usecase`, `receivers.onJob`,
+`definitions.jobTypes` and the module's `jobTypes()` in `@seroni/logres`, rule 10); Java and Rust follow from these
+rules. Only behaviour is normative here; each language
 writes the API in its own idiom (AGENTS.md, ruling of 2026-12-17).
 
 1. **What it is.** A job type is a value of the application holding a code and a payload type,

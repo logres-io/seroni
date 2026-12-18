@@ -1,6 +1,6 @@
 # Contract: the server-rendered admin pages
 
-Status: **written 2026-12-04**, before the code; **built in Go and Java 2026-12-04** (STATUS row GAU), for the owner's ruling of that day on the application
+Status: **written 2026-12-04**, before the code; **built in Go and Java 2026-12-04** (STATUS row GAU), and in TypeScript 2026-12-18 (`@seroni/admin-ui`, `AdminPages.create`; the standard sections about, config, event types, roles, users, activity and workflows), for the owner's ruling of that day on the application
 template's decision 5 (c) ([application template](application-template.md) section 15): the admin area of a
 server-rendered service (the shell and the framework's sections) is built in Go's `go/ui` modules and Java's
 `framework-ui`, as its own plan item, before the template, which uses it from its first version. Go first,
@@ -126,7 +126,7 @@ page, the record; the last is not a link and carries `aria-current="page"` (the 
 
 **An application's own section** (the demo's `orders`) renders its page through the pages so it gets the same
 shell and breadcrumbs: Go `pages.Page(w, r, cx, sectionID, title, content)`, Java
-`pages.page(request, sectionId, title, content)`. The viewer must be able to use the section (layer 2), else the
+`pages.page(request, sectionId, title, content)`, TypeScript `pages.page(req, ctx, sectionId, title, content)`. The viewer must be able to use the section (layer 2), else the
 answer is the refusal of rule 2 below. Go only: an application with its own shell component
 (`views.WithShellComponent`) puts `pages.Navigation(r, cx)` in its shell itself; the edit of section 11 does not
 reach such a shell.
@@ -289,7 +289,7 @@ set; Java: the handler sets it on the `Response` it returns. Its section 20 ther
 
 ## 12. Not built
 
-- The `platform-config` page in Go: Go has no `platform-config` section (its operations are Java only; STATUS,
+- The `platform-config` page in Go and TypeScript (TypeScript has the section's operations, `@seroni/admin`, but no page). Go has no `platform-config` section (its operations are Java only; STATUS,
   "Per-client secrets from the platform: Java only").
 - A page for the operators-only `partitions` section, the `flags` section and the `migrations` section (they
   have no Vue page either, except as listed in their own contracts).

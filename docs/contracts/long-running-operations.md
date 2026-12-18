@@ -3,7 +3,8 @@
 Status: **written and built in Go 2026-12-03** (`go/longrun`, with the receiving half in
 `go/flowcatalyst`), for plan item N8; **built in Java 2026-12-04** (`framework-longrun`, with the
 receiving half `LongRunReceiverModule` in `framework-flowcatalyst`; section 23 has the Java names and
-differences). The plan's row fixes the outline; the points this
+differences); built in TypeScript 2026-12-17 (`@seroni/longrun`, with the receiving half in `@seroni/logres`; the
+server-rendered component is `LongRun` in `@seroni/kit` and `LongRuns` in `@seroni/ui`). The plan's row fixes the outline; the points this
 contract decides beyond it are listed in section 21 (confirmed by the owner 2026-12-03), and what it leaves
 open is in section 22. The six build choices at the end of section 21 were confirmed on 2026-12-04. The progress component of
 the UI kits (section 18) was built on 2026-12-04, at the owner's request, in both server-rendered kits and
@@ -794,7 +795,8 @@ Decided in the build (2026-12-04), not ruled by the owner:
    refresh route above, which answers one render. The window the watch closed is closed there by one
    more render when the browser's stream reports `subscribed`. The ticket is minted under the push
    rules of section 10, so an application that wants this declares the runs' topics. Without a gateway
-   address the component keeps its stream and its poll. Built in Go; Java and Rust follow. The decision
+   address the component keeps its stream and its poll. Built in Go and in TypeScript (`LongRuns` in
+   `@seroni/ui`, its `push` option); Java and Rust follow. The decision
    as it stood: **the bridge
    starts its push watch before its first render** (`fwui.Live` and `PushLive.stream`
    both, for every caller): a push written between the first render's read and the watch would

@@ -1,6 +1,7 @@
 # Contract: circuit breakers and concurrency limits
 
-Status: **approved 2026-12-02; built in Go and Java the same day** (Go first, then Java). Proposed 2026-12-01; the
+Status: **approved 2026-12-02; built in Go and Java the same day** (Go first, then Java); built in TypeScript
+2026-12-14 to 2026-12-17 (section 4). Proposed 2026-12-01; the
 owner's rulings on the open questions are in section 7. Owner asked whether the framework has a good circuit
 breaker and concurrency control built in. It has neither: the HTTP client retries with backoff and
 caps connections per host ([HTTP client](http-client.md) sections 3 and 5a), and routes can be
@@ -344,10 +345,10 @@ Go options follow the rate-limiting package: `WithMetrics(registry)`, `WithLogge
 - **Java** second, against the Go-written vectors (section 5).
 - **Rust:** parts 1 and 2 are not applicable until it has an HTTP client and an HTTP server crate.
   The funnel (section 2a) can be ported to `fw-locks` when wanted; it is not part of this build.
-- **TypeScript:** the design's in-process `RequestDispatcher` (TypeScript design section 1.13,
-  milestone T4) should implement section 2 of this contract. That design says `429` when the queue
-  is full; this contract answers `503 OVERLOADED` (section 2.4) and the design is to be amended to
-  match when T4 is built.
+- **TypeScript:** built. The breaker is `CircuitBreaker` in `@seroni/httpclient` (it runs
+  `conformance/httpclient/circuit-breaker.json`), the limiter `ConcurrencyLimiter`,
+  `createConcurrencyLimiter` and the route middleware `concurrencyLimit` in `@seroni/http` (`503 OVERLOADED`
+  as section 2.4 says, not the `429` of the earlier TypeScript design), and the funnel `Funnel` in `@seroni/locks`.
 
 ## 5. Conformance vectors
 

@@ -7,6 +7,7 @@ design is a security decision". Security-sensitive: read section 2 before changi
 Go first: **built in Go 2026-12-04** (package `go/doclinks`, section 19 for what the build
 settled), **and in Java 2026-12-04** (module `framework-document-links`, section 20 for what the
 Java build settled: a plan carries the row and the revocation as a module's statement step).
+Built in TypeScript 2026-12-17 (`@seroni/doclinks`).
 
 A mail sometimes has to give its reader a document without a sign-in: an invoice sent to a customer
 who has no account. A signed object-store URL cannot be the link, because an S3 presigned URL stops
@@ -685,7 +686,7 @@ doclinks.RefusalHeaders(); doclinks.RedirectExpiry; DefaultExpiry; MinExpiry; Ma
 - **The vectors** are `conformance/document-links/links.json`, written by a short script on the
   standard library from this text (not by `go/doclinks`): secrets and their hashes (4), URLs (4),
   query strings with the secret they carry or their refusal (16), and ids (13). Go runs them in
-  `go/doclinks/vectors_internal_test.go`, Java in `VectorsTest` (section 20); Rust has no reader.
+  `go/doclinks/vectors_internal_test.go`, Java in `VectorsTest` (section 20), TypeScript in `ts/packages/doclinks/test/vectors.test.ts`; Rust has no reader.
 - **Purge**: `fw_document_links` is deleted in batches of 1,000 by id
   (`clientlifecycle.FrameworkTables()`); `*clientlifecycle.Registry` is a `doclinks.ClientGate`.
 

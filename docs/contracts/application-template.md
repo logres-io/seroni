@@ -3,7 +3,9 @@
 Status: **approved 2026-12-04 for plan item N9 (every decision of section 15 and the three open
 questions of section 16 ruled by the owner that day). The Go service is built (2026-12-04,
 `go/fwcli`); the phone app type (section 9) is not, because what section 9.5 lists does not exist
-yet; Java is later (section 10).** The sections below were rewritten with the build where it
+yet; Java is later (section 10). The TypeScript service is built too (2026-12-17, `seroni new --lang ts`;
+the template is `go/fwcli/_template/ts-service/`, checked by `make -C go ts-template-check`), the service
+of section 4 with TypeScript names, as the Rust one of section 10a is with Rust names.** The sections below were rewritten with the build where it
 differed from the text; each such place says "As built". The owner's rulings at the top of section 15
 (decisions 5 and 11) are in the text now.
 
@@ -661,7 +663,8 @@ The template must fail the framework's own build the moment it stops being right
 - More than one aggregate, a choice of aggregates, or a generator for later pieces (`fw add
   usecase`): the second aggregate is the developer's (or the agent's, with the skills).
 - Templates of an organisation's own, a registry of templates, or plug-ins to `fw`.
-- A Nuxt UI single-page application variant (decision 4), a TypeScript template.
+- A Nuxt UI single-page application variant (decision 4). (A TypeScript template was listed here; it is
+  built, `seroni new --lang ts`, see the status above.)
 - Deployment: container images, manifests, infrastructure (decision 15).
 - Registering the application on the platform, or any call to the platform's admin API.
 - CI other than GitHub Actions.

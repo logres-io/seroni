@@ -2,7 +2,8 @@
 
 Status: **approved 2026-12-03; the framework half built in Go 2026-12-04** (`go/mail`, the plan step
 in `go/usecase`, the sync and the outcome events in `go/flowcatalyst`; what the build settled is
-section 15), and in Java 2026-12-04 (`framework-mail`, `PlatformMail` and `MailOutcomes` in `framework-flowcatalyst`; section 16). **Nothing is sent yet:** the platform's half (section 12) does not exist,
+section 15), and in Java 2026-12-04 (`framework-mail`, `PlatformMail` and `MailOutcomes` in `framework-flowcatalyst`; section 16), and in TypeScript 2026-12-17 (`@seroni/mail`, the sync
+and outcomes in `@seroni/logres`; it runs `conformance/mail/`). **Nothing is sent yet:** the platform's half (section 12) does not exist,
 so a `MAIL` row waits in the outbox and the mail-type sync fails. Proposed 2026-12-03; the owner's
 rulings, which settle every question the proposal left open, are in section 13. The platform has no mail capability for
 applications today: it sends its own security mail through one SMTP relay
@@ -353,7 +354,7 @@ SDKs' drainers upgraded first because an old drainer posts an unknown type to th
     then an application links only to routes behind its sign-in. *Specified 2026-12-04 as a
     contract of its own, [document links](document-links.md), approved by the owner the same day
     as recommended (its section 17); built in Go in `go/doclinks` and in Java in
-    `framework-document-links` (2026-12-04).*
+    `framework-document-links` (2026-12-04), and in TypeScript in `@seroni/doclinks`.*
 
 ## 14. Open questions
 
@@ -469,7 +470,7 @@ new platform event does not fill the dead-letter queue).
 database statement's span covers the write). The document-link route of ruling 12 is no longer waiting:
 its contract, [document links](document-links.md), was approved 2026-12-04 and is built in Go in
 `go/doclinks` and in Java in `framework-document-links` (left out of the Java mail port, section 16,
-and built after it the same day); a mail that gives a document without a sign-in carries a document
+and built after it the same day), and in TypeScript in `@seroni/doclinks`; a mail that gives a document without a sign-in carries a document
 link, made in the same use case.
 
 ## 16. What the Java build settled (2026-12-04)

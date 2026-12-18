@@ -1,6 +1,10 @@
 # Contract: durable workflows
 
-Status: **written and built in Go 2026-12-11** (`go/workflow`, `go/workflow/workflowadmin`, `go/workflow/workflowtest`, receiving half `flowcatalyst.ServeWorkflows` in `go/flowcatalyst`, server-rendered admin page `adminui.Workflows` and progress component `fwui.Workflows` / `kit.WorkflowProgress`, `fwvet` analyzer `workflowdet`).
+Status: **written and built in Go 2026-12-11** (`go/workflow`, `go/workflow/workflowadmin`, `go/workflow/workflowtest`, receiving half `flowcatalyst.ServeWorkflows` in `go/flowcatalyst`, server-rendered admin page `adminui.Workflows` and progress component `fwui.Workflows` / `kit.WorkflowProgress`, `fwvet` analyzer `workflowdet`). Built in TypeScript 2026-12-17 (`@seroni/workflow` with `defineKind`, its
+`workflowtest` kit and local delivery, the receiving half in `@seroni/logres`, the admin section `workflowsAdmin` in
+`@seroni/admin`, the admin pages in `@seroni/admin-ui`, the progress component `WorkflowProgress` of `@seroni/kit`
+and `Workflows` of `@seroni/ui`); it runs `conformance/workflows/mermaid.json` and `ledger.json`. The lint rule
+`clock` of `@seroni/lint` refuses reading the machine's clock and its randomness, what `workflowdet` checks in Go.
 
 A multi-day, multi-actor business process — an expense approval with escalation, client or vendor onboarding, an order fulfilment saga with compensation, KYC verification waiting on an external webhook and a manual review, or a dunning schedule — spans hours to months across sleeps, human approvals, external callbacks, deployments, and restarts.
 

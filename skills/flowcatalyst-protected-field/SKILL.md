@@ -1,18 +1,18 @@
 ---
 name: flowcatalyst-protected-field
-description: Use when storing personal data in an application built on the FlowCatalyst framework (Go `protect`, Java `seroni-core` `Protector`, Rust `seroni-protect` `Protector`), which means encrypting a field such as a name, an address, contact details or an identity or account number with a key per client, finding a row by a protected value, showing the value after a permission check, or erasing a client's data. Covers what to protect and what to leave plain, sealing and opening, equality search, every failure, erasure, and what must never be done with a plaintext or the key.
+description: Use when storing personal data in an application built on the FlowCatalyst framework (Go `protect`, Java `seroni-core` `Protector`, Rust `seroni-protect` `Protector`, TypeScript `@seroni/protect` `Protector`), which means encrypting a field such as a name, an address, contact details or an identity or account number with a key per client, finding a row by a protected value, showing the value after a permission check, or erasing a client's data. Covers what to protect and what to leave plain, sealing and opening, equality search, every failure, erasure, and what must never be done with a plaintext or the key.
 ---
 
 # Protecting a field
 
 A **protected field** is stored as ciphertext that only its client's key opens. While the program
-holds the plaintext it holds it in `protect.Value` (Java and Rust `ProtectedValue`), which cannot be
+holds the plaintext it holds it in `protect.Value` (Java, Rust and TypeScript `ProtectedValue`), which cannot be
 printed, logged or encoded as JSON. Destroying a client's key makes every protected value of that
 client unreadable in the database, in every replica and in every backup, without touching a row.
 
-Go `protect`, Java `seroni-core` (`Protector`) and Rust `seroni-protect` (`Protector`) share the
-stored form: any one opens what another sealed. Go names are used below; Java and Rust names are
-under "In Java and Rust".
+Go `protect`, Java `seroni-core` (`Protector`), Rust `seroni-protect` (`Protector`) and TypeScript
+`@seroni/protect` (`Protector`) share the stored form: any one opens what another sealed. Go names
+are used below; the others are under "In Java, Rust and TypeScript".
 
 Full page: <https://docs.logres.io/framework/core/data-protection/>.
 The key is a per-client secret: <https://docs.logres.io/framework/core/secrets/>.
@@ -33,14 +33,14 @@ sees it.
 ## Before you start
 
 1. Find `protect.Declare` and `protect.Build` in the application (Java `Protector.declare`, Rust
-   `ProtectModule` and `Protector::builder`). A new field is one more declared field. `Build` takes
+   `ProtectModule` and `Protector::builder`, TypeScript `ProtectModule` and its `build`). A new field is one more declared field. `Build` takes
    the secrets resolver holding the clients' keys and a shared lock store.
 2. Choose the label: lower-case words joined by dots (`customer.identity-number`), at most 100
    characters, unique in the application. Renaming the column later does not rename the field.
 3. Add a text column for the sealed text. It is longer than the value: allow the value plus 28
    bytes, and a third more for the encoding. A searched field gets a second, indexed text column.
 4. For a searched field decide what counts as equal (trimmed, lower-cased) and give it as
-   `protect.Normalise` (Rust `ProtectedField::with_normalise`).
+   `protect.Normalise` (Rust `ProtectedField::with_normalise`, TypeScript `withNormalise`).
 
 Fields are package-level values, declared once. From the framework's tests:
 
@@ -79,14 +79,15 @@ case protect.Erased:
 
 | Outcome | Means | Do |
 |---|---|---|
-| `protect.Opened` (Rust `OpenOutcome::Plain`) | the value | call `Reveal` / `reveal` only after the permission check |
-| `protect.Erased` (Rust `OpenOutcome::Erased`) | client's key destroyed or absent | show as erased: an expected outcome, not an error or `500` |
+| `protect.Opened` (Rust `OpenOutcome::Plain`, TypeScript kind `opened`) | the value | call `Reveal` / `reveal` only after the permission check |
+| `protect.Erased` (Rust `OpenOutcome::Erased`, TypeScript kind `erased`) | client's key destroyed or absent | show as erased: an expected outcome, not an error or `500` |
 | `protect.ErrErased` (`ProtectError::Erased`) | client's key was destroyed | refuse the write |
 | `protect.ErrNoKey` (`ProtectError::NoKey`) | no key and store is read-only | store nothing; an operator provisions the key |
 | `protect.ErrUnavailable` (`ProtectError::Unavailable`) | key could not be read/created now | answer `503` or retry; store nothing |
 | `protect.ErrMalformed` (`ProtectError::Malformed`) | not sealed text of this field/client | a defect or tampering: treat it as one |
 
-Test Go errors with `errors.Is`; match `ProtectError` variants in Rust.
+Test Go errors with `errors.Is`; match `ProtectError` variants in Rust; in TypeScript the error's
+`kind` (`no-key`, `erased`, `unavailable`, `malformed`, `read-only`).
 
 ## Rules
 
@@ -129,7 +130,7 @@ Test Go errors with `errors.Is`; match `ProtectError` variants in Rust.
   `Open`/`Seal`/`Index` or Rust `Protector::re_seal`): rows under a removed key read as erased.
 - **Do not add another crypto library, a key service, a KMS driver or a key per record.**
 
-## In Java and Rust
+## In Java, Rust and TypeScript
 
 - **Java**: `Protector.declare(app)` beside `SecretResolver.declare(app)` and `Locks.declare(app)`,
   then `Protector.builder(boot, secrets).fields(...).locks(lockStore).build()`. Fields are
@@ -142,6 +143,11 @@ Test Go errors with `errors.Is`; match `ProtectError` variants in Rust.
   `ProtectedField::new` / `ProtectedField::with_normalise`, wrap plaintexts in
   `ProtectedValue::new` (zeroized on drop), and call `Protector::{seal, open, index, search_values,
   needs_reseal, re_seal, destroy}`. `open` returns `OpenOutcome::Plain` or `OpenOutcome::Erased`.
+- **TypeScript (`@seroni/protect`)**: `app.module(ProtectModule)`, then its
+  `build(boot, { fields, resolver, locks })`. Fields are `new ProtectedField(label, { normalise })`
+  (or `withNormalise`), plaintexts `new ProtectedValue(text)`; calls are `seal`, `open`, `index`,
+  `searchValues`, `needsReseal`, `reSeal`, `destroy`, each answering a `Result`. `open` gives an
+  outcome of kind `opened` (its `value`) or `erased`. Tests use `memoryKeyStore()`.
 
 ## When you are done
 

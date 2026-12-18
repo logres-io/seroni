@@ -1,48 +1,49 @@
 ---
 name: flowcatalyst-application-layout
-description: Use when working out where a change goes in a Go, Java or Rust service made by seroni new on the FlowCatalyst framework (wiring, the aggregate's package or module, sql, i18n, config), or a TypeScript service following ts/examples/orders-demo, when adding a second aggregate beside the first, or when wiring a new module or role into the one build function.
+description: Use when working out where a change goes in a Go, Java, Rust or TypeScript service made by seroni new on the FlowCatalyst framework (wiring, the aggregate's package or module, sql, i18n, config), when adding a second aggregate beside the first, or when wiring a new module or role into the one build function.
 ---
 
 # Where things go in a service made by `seroni new`
 
-`seroni new` writes a service of one shape across `--lang go`, `--lang java` and `--lang rust`:
-linear wiring in one place (`app/`, `Application.java`, or `src/app.rs` + `src/main.rs`), one
-package or module per aggregate, the schema and checked queries beside it, and nothing that
-discovers code by itself (TypeScript services follow `ts/examples/orders-demo` with `src/domain/`,
-`src/app/`, `src/api/`). Keep the shape: an agent or person reading the service later finds each
+`seroni new` writes a service of one shape across `--lang go`, `--lang java`, `--lang rust` and
+`--lang ts`: linear wiring in one place (`app/`, `Application.java`, `src/app.rs` + `src/main.rs`,
+or `src/app.ts` + `src/main.ts`), one package, module or folder per aggregate, the schema and
+checked queries beside it, and nothing that discovers code by itself. Keep the shape: an agent or person reading the service later finds each
 kind of code in one place, and `make check` stays the whole gate. Below the aggregate is called `orders`.
 
 Full page: <https://docs.logres.io/framework/getting-started/>.
 
 ## The map
 
-| A change to | Go (`seroni new`) | Java (`--lang java`) | Rust (`--lang rust` / `orders-demo`) |
-|---|---|---|---|
-| Record, fields, status | `orders/orders.go`, then migration | `Order.java` (aggregate package) | `src/orders/domain.rs` (or `src/sample_items.rs`) |
-| Events and definitions | `orders/events.go`, `definitions.go` | `OrderEvents.java`, `Application.java` | `src/orders/events.rs`, `src/app.rs` |
-| Commands and validation | `orders/commands.go` (`validate.FieldOf`) | command records + `Validator` | command structs + `seroni_http::validate::Validator` |
-| Writes to business data | `orders/usecases.go` (`flowcatalyst-use-case`) | `OrderUseCases.java` | `src/orders/usecases.rs` (`seroni-usecase`) |
-| Checked queries | `sql/orders.sql` -> `make generate`; `orders/repository.go` | `@SqlQueries` interface + `SqlSchemaCheck.verify` (or `src/main/sql/...` -> `java-generated/`); `OrderRepository.java` | `sqlx::query!` in `repository.rs` -> `cargo seroni sql prepare` (`.sqlx/`) |
-| Tables and columns | `orders/migrations/` (`flowcatalyst-schema`) | `src/main/resources/db/migration/orders/` | `migrations/orders/`, listed in `fw-sql.toml` |
-| JSON operations | `orders/api.go` (`httpfw.NewGroup`, `DeclareAPI`, `Bind`); `orders/web.go` (`DeclareWeb` and its `Build` method) | `OrdersApi.java` (`OpenApi.declare`, `routes.bind`) | `src/orders/api.rs` (`OperationBuilder`, `Router::operation`) |
-| Pages and i18n | `orders/pages.templ`, `pages.go`; `i18n/en.json` | JTE templates; i18n catalogs | `seroni-ui` views and `seroni-i18n` catalogs |
-| Receivers and timers | `orders/receiver.go` (`flowcatalyst-events-and-dispatch`) | receiver wiring in `Application.java` | `Receivers::on_dispatch_named` (`seroni-logres`) |
-| Admin section | `orders/admin.go` (`flowcatalyst-admin-pages`) | `OrdersApi` / `AdminPages` | `AdminSection` on `AdminRegistry` (`seroni-admin`) |
-| Permissions and roles | `orders/permissions.go`; `app/roles.go` | permissions + `Application.java` | permission constants + `RoleDef` in `src/app.rs` |
-| Config and secrets | `config/application.yaml`; `secrets.local.example.yaml` | `config/application.yaml`; `secrets.local.example.yaml` | `config/application.yaml`; `secrets.local.example.yaml` |
-| Framework modules | `app.Declare`, `app.Build` | `App.create` -> `Boot` in `Application.java` | `declare(&mut AppBuilder)`, `build(&mut Boot, ...)` in `src/app.rs` |
+| A change to | Go (`seroni new`) | Java (`--lang java`) | Rust (`--lang rust` / `orders-demo`) | TypeScript (`--lang ts`) |
+|---|---|---|---|---|
+| Record, fields, status | `orders/orders.go`, then migration | `Order.java` (aggregate package) | `src/orders/domain.rs` (or `src/sample_items.rs`) | `src/orders/domain.ts`, then migration |
+| Events and definitions | `orders/events.go`, `definitions.go` | `OrderEvents.java`, `Application.java` | `src/orders/events.rs`, `src/app.rs` | `src/orders/domain.ts` (event types), `definitions` in `src/app.ts` |
+| Commands and validation | `orders/commands.go` (`validate.FieldOf`) | command records + `Validator` | command structs + `seroni_http::validate::Validator` | body schema in `src/orders/api.ts` (`Rec`, `Text`), value parsers in `domain.ts` |
+| Writes to business data | `orders/usecases.go` (`flowcatalyst-use-case`) | `OrderUseCases.java` | `src/orders/usecases.rs` (`seroni-usecase`) | `src/orders/usecases.ts` (`@seroni/usecase`) |
+| Checked queries | `sql/orders.sql` -> `make generate`; `orders/repository.go` | `@SqlQueries` interface + `SqlSchemaCheck.verify` (or `src/main/sql/...` -> `java-generated/`); `OrderRepository.java` | `sqlx::query!` in `repository.rs` -> `cargo seroni sql prepare` (`.sqlx/`) | `defineQueries` in `src/orders/repository.ts`, checked by `test/sql.test.ts` |
+| Tables and columns | `orders/migrations/` (`flowcatalyst-schema`) | `src/main/resources/db/migration/orders/` | `migrations/orders/`, listed in `fw-sql.toml` | `migrations/`, listed in `src/orders/module.ts` |
+| JSON operations | `orders/api.go` (`httpfw.NewGroup`, `DeclareAPI`, `Bind`); `orders/web.go` (`DeclareWeb` and its `Build` method) | `OrdersApi.java` (`OpenApi.declare`, `routes.bind`) | `src/orders/api.rs` (`OperationBuilder`, `Router::operation`) | `src/orders/api.ts` (`group`, `operation`, `bind`) |
+| Pages and i18n | `orders/pages.templ`, `pages.go`; `i18n/en.json` | JTE templates; i18n catalogs | `seroni-ui` views and `seroni-i18n` catalogs | `src/orders/pages.ts` (`h()`, `@seroni/views`); `i18n/en.json` |
+| Receivers and timers | `orders/receiver.go` (`flowcatalyst-events-and-dispatch`) | receiver wiring in `Application.java` | `Receivers::on_dispatch_named` (`seroni-logres`) | `src/orders/review.ts` (`receivers.onDispatchNamed`) |
+| Admin section | `orders/admin.go` (`flowcatalyst-admin-pages`) | `OrdersApi` / `AdminPages` | `AdminSection` on `AdminRegistry` (`seroni-admin`) | `src/orders/admin.ts` (`adminSection`, `@seroni/admin`) |
+| Permissions and roles | `orders/permissions.go`; `app/roles.go` | permissions + `Application.java` | permission constants + `RoleDef` in `src/app.rs` | `src/orders/domain.ts`; `ownRoles` in `src/app.ts` |
+| Config and secrets | `config/application.yaml`; `secrets.local.example.yaml` | `config/application.yaml`; `secrets.local.example.yaml` | `config/application.yaml`; `secrets.local.example.yaml` | `config/application.yaml`; `secrets.local.example.yaml` |
+| Framework modules | `app.Declare`, `app.Build` | `App.create` -> `Boot` in `Application.java` | `declare(&mut AppBuilder)`, `build(&mut Boot, ...)` in `src/app.rs` | `app.module(...)` in `declareService`, then `build(boot)` in `src/app.ts` |
 
 ## Adding a second aggregate
 
 1. Create a package/module beside the first (`invoices/` or `src/invoices/`), mirroring its files.
    Copy the shape, not the names: every `orders` word and id prefix becomes the new one.
 2. Give it its own migration set (`ModuleID` / `ModuleId::of("invoices")`) embedded and declared
-   via `app.Module(id).Migrations(...)` (Go), `MigrationSet.contribute(...)` (Java), or
-   `d.migrations(migration_set())` in `Module::declare` (Rust). Never edit released migrations.
+   via `app.Module(id).Migrations(...)` (Go), `MigrationSet.contribute(...)` (Java),
+   `d.migrations(migration_set())` in `Module::declare` (Rust), or `d.migrations(...)` in the
+   folder's `module.ts` and `app.module(InvoicesModule)` (TypeScript). Never edit released migrations.
 3. Register the migration set for checked SQL: Go `tools/fwsql/main.go` + `sql/invoices.sql` +
    `make generate`; Java `@SqlQueries` interface verified with `SqlSchemaCheck.verify` (or legacy
    `src/main/sql/...` + `./mvnw -Pgenerate-sql -DskipTests package`); Rust add an entry to
-   `fw-sql.toml` + `cargo seroni sql prepare` (committing `.sqlx/`).
+   `fw-sql.toml` + `cargo seroni sql prepare` (committing `.sqlx/`); TypeScript a `defineQueries`
+   set beside the repository, added to `test/sql.test.ts`.
 4. Wire declarations beside the first aggregate: migrations, typed operations, admin section and
    platform definitions in the one declare function. In Go the web side is one line,
    `d.invoices = invoices.DeclareWeb(d.web, d.adm)`, with the operations in their own
@@ -71,7 +72,7 @@ useCases, err := sampleitem.NewUseCases(runner, sampleitem.Deps{
 ## Rules
 
 - One package or module per aggregate, and wiring only in the application root (`app/`,
-  `Application.java`, `src/app.rs`): building services inside another aggregate hides start-up order.
+  `Application.java`, `src/app.rs`, `src/app.ts`): building services inside another aggregate hides start-up order.
 - No DI container, no classpath/package scanning, no `init()` registration: wiring is plain calls
   so a missing piece fails at compile time or start-up.
 - An aggregate does not import another aggregate. When one must react to another, it subscribes to
@@ -89,7 +90,8 @@ useCases, err := sampleitem.NewUseCases(runner, sampleitem.Deps{
 ## Done when
 
 - `make check` passes (`./mvnw verify` in Java; `cargo test`, `cargo clippy`, `cargo seroni sql check`
-  in Rust), and code/OpenAPI generation changes nothing.
+  in Rust; in TypeScript it runs the types, `seroni-lint` and the tests), and code/OpenAPI generation
+  changes nothing.
 - Built-in declaration commands (`list`, `routes`, `config-schema`, `sync --dry-run`) print
   commands, operations, settings and definitions without starting a database. Run
   `scripts/docs-path.sh` when you need the path to local sibling docs.

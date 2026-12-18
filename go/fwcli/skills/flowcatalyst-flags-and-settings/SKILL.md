@@ -1,6 +1,6 @@
 ---
 name: flowcatalyst-flags-and-settings
-description: Use when adding a value that changes how an application built on the FlowCatalyst framework behaves, and deciding where it belongs; the choices are a feature flag, kill switch or gradual rollout (Go `flags`, Java `seroni-core` `Flags`, Rust `seroni-flags` `Flags`), a per-client business setting (Go `clientsettings`, Java `seroni-data` `ClientSettingsStore`, Rust `seroni-client-settings` `ClientSetting`), a configuration setting or application secret (Go `config`, Java `seroni-core`, Rust `seroni-core`, TypeScript `@seroni/core`), or a client's credential (Go `secrets`, Java `seroni-core`, Rust `seroni-secrets` `SecretsResolver`, TypeScript `@seroni/secrets`). Covers which one to use and the rules of each.
+description: Use when adding a value that changes how an application built on the FlowCatalyst framework behaves, and deciding where it belongs; the choices are a feature flag, kill switch or gradual rollout (Go `flags`, Java `seroni-core` `Flags`, Rust `seroni-flags` `Flags`, TypeScript `@seroni/flags` `Flags`), a per-client business setting (Go `clientsettings`, Java `seroni-data` `ClientSettingsStore`, Rust `seroni-client-settings` `ClientSetting`, TypeScript `@seroni/client-settings` `ClientSetting`), a configuration setting or application secret (Go `config`, Java `seroni-core`, Rust `seroni-core`, TypeScript `@seroni/core`), or a client's credential (Go `secrets`, Java `seroni-core`, Rust `seroni-secrets` `SecretsResolver`, TypeScript `@seroni/secrets`). Covers which one to use and the rules of each.
 ---
 
 # Flags, client settings, configuration and secrets
@@ -38,15 +38,15 @@ flags, and you do not add one.
 
 ## Feature flags
 
-Feature flags and client settings are built in Go, Java, and Rust (not yet in TypeScript).
+Feature flags and client settings are built in Go, Java, Rust and TypeScript.
 
-| Step | Go | Java | Rust (`seroni-flags`) |
-|---|---|---|---|
-| declare | `flags.Bool(key, default)`, `flags.Enum(key, default, allowed...)` | `BoolFlag.of(key, default)`, `EnumFlag.ofEnum(...)` | `FlagDefinition::bool_flag`, `FlagDefinition::enum_flag` |
-| register | `flags.Declare(app, defs...)`, `flags.Build` with `WithDriver` | `Flags.declare(app).flag(...)`, `Flags.build(boot, decl, driver)` | `Flags` backed by `FlagStore` (`PostgresFlagStore`, `RedisFlagStore`, `MemoryFlagStore`) |
-| evaluate | `appFlags.Enabled(cx, flag)`, `flags.Variant(appFlags, cx, flag)` | `appFlags.enabled(ctx, flag)`, `appFlags.variant(ctx, flag)` | `flags.is_enabled(key, cx)`, `flags.evaluate(key, &eval_ctx)` |
-| attributes | `flags.FromContext(cx).WithAttr(k, v)`, `EvalBool`/`EvalEnum` | `EvalContext.from(ctx).withAttr(k, v)`, `evalBool`/`evalEnum` | `EvalContext` passed to `Flags::evaluate` |
-| test | `flags.NewFakeFlags(defs...)`, then `Refresh` | `FakeFlags` with `Flags.memory(fake)`, then `refresh()` | `MemoryFlagStore::with_snapshot` |
+| Step | Go | Java | Rust (`seroni-flags`) | TypeScript (`@seroni/flags`) |
+|---|---|---|---|---|
+| declare | `flags.Bool(key, default)`, `flags.Enum(key, default, allowed...)` | `BoolFlag.of(key, default)`, `EnumFlag.ofEnum(...)` | `FlagDefinition::bool_flag`, `FlagDefinition::enum_flag` | `defineBoolFlag(key, default, opts)`, `defineEnumFlag(key, allowed, default, opts)` (each a `Result`) |
+| register | `flags.Declare(app, defs...)`, `flags.Build` with `WithDriver` | `Flags.declare(app).flag(...)`, `Flags.build(boot, decl, driver)` | `Flags` backed by `FlagStore` (`PostgresFlagStore`, `RedisFlagStore`, `MemoryFlagStore`) | `createFlagsModule(...)`, `buildFlags(...)` with a `driver` (`postgresFlagsDriver`, `redisFlagsDriver`, `platformFlags`) |
+| evaluate | `appFlags.Enabled(cx, flag)`, `flags.Variant(appFlags, cx, flag)` | `appFlags.enabled(ctx, flag)`, `appFlags.variant(ctx, flag)` | `flags.is_enabled(key, cx)`, `flags.evaluate(key, &eval_ctx)` | `flags.enabled(ctx, flag)`, `flags.variant(ctx, flag)` |
+| attributes | `flags.FromContext(cx).WithAttr(k, v)`, `EvalBool`/`EvalEnum` | `EvalContext.from(ctx).withAttr(k, v)`, `evalBool`/`evalEnum` | `EvalContext` passed to `Flags::evaluate` | `withAttr(evalContextFromContext(ctx), k, v)`, `evalBool` / `evalEnum` |
+| test | `flags.NewFakeFlags(defs...)`, then `Refresh` | `FakeFlags` with `Flags.memory(fake)`, then `refresh()` | `MemoryFlagStore::with_snapshot` | `createFakeFlags(defs)` (a `MemoryFlagStore`), then `refresh()` |
 
 Two Go flags from the framework's tests, one for operators and one client-managed:
 
@@ -74,11 +74,14 @@ flagHaulLink := flags.Bool("haul-link.auto-dispatch", false).
   is for operators: start-up and sync refuse a client-managed role granting it (including via
   wildcards). Give client administrators `view` and `manage-client` only.
 - **Do not declare the key `tracing-capture`.** The flags module declares it (`flags.TracingCapture`,
-  Java `Flags.TRACING_CAPTURE`, Rust `seroni_flags::TRACING_CAPTURE_KEY` / `tracing_capture()`), for
+  Java `Flags.TRACING_CAPTURE`, Rust `seroni_flags::TRACING_CAPTURE_KEY` / `tracing_capture()`,
+  TypeScript `TRACING_CAPTURE_FLAG`), for
   operators only, and a second declaration is refused. Do not build another capture switch.
-- **Name the driver.** The platform driver (`logres.PlatformFlags`, `PlatformFlags.driver`)
+- **Name the driver.** The platform driver (`logres.PlatformFlags`, `PlatformFlags.driver`,
+  TypeScript `platformFlags` from `@seroni/logres/flags`)
   for a service on FlowCatalyst, else database or Redis (`flagsdb.Driver`, `flagsredis.Driver`,
-  `DatabaseFlagStores`, `RedisFlagStores`, `PostgresFlagStore`, `RedisFlagStore`). Memory is for
+  `DatabaseFlagStores`, `RedisFlagStores`, `PostgresFlagStore`, `RedisFlagStore`, TypeScript
+  `postgresFlagsDriver`, `redisFlagsDriver`). Memory is for
   tests only.
 - **Remove a `RELEASE` or `EXPERIMENT` flag once it is settled**, and do not remove an `ENUM`
   variant that is still stored: evaluation then falls back to the code default.
@@ -87,9 +90,11 @@ flagHaulLink := flags.Bool("haul-link.auto-dispatch", false).
 
 A setting has a key, a type, a default and a rule: Go `clientsettings.NewSetting` / `MustSetting`
 with `WithRule`, Java `ClientSetting.of(key, type, default).rule(...)`, Rust `ClientSetting::new(key, default)?.with_rule(...)`
-(`seroni-client-settings`). Reading is Go `clientsettings.Read(ctx, store, client, setting)`, Java
-`store.get(client, setting)`, Rust `ClientSettingsStore::get(&client, &setting)`. Writing is a use
-case of your own (Rust uses `ClientSettingsRepository` + `ClientSettings::with` in a `Plan::save`):
+(`seroni-client-settings`), TypeScript `defineSetting(key, codec, default)` then `withRule(...)`
+(`@seroni/client-settings`, codecs in `SettingCodecs`). Reading is Go `clientsettings.Read(ctx, store, client, setting)`,
+Java and TypeScript `store.get(client, setting)`, Rust `ClientSettingsStore::get(&client, &setting)`.
+Writing is a use case of your own (Rust uses `ClientSettingsRepository` + `ClientSettings::with` in a
+`Plan::save`; TypeScript `ClientSettingsRepository` `forClient`, `with` and `savePlan`):
 
 ```go
 current, err := u.Settings.ForClient(ctx, db, cx.Client())
@@ -99,7 +104,7 @@ saved, err := clientsettings.With(current.Settings(), SLA, m)
 
 - **Write a setting only through a use case**, so the change is authorized, versioned and audited.
   The framework supplies no endpoint and no page for it.
-- **Check the rule in the validate phase** (`Setting.Check`, Java `setting.check(value)`, Rust
+- **Check the rule in the validate phase** (`Setting.Check`, Java and TypeScript `setting.check(value)`, Rust
   `ClientSetting::check`), so callers get a validation error with the rule's message.
 - **Never put a secret in a setting**: settings are stored as plain JSON. Store the reference.
 - **Read once per request or job.** There is no cache, so every read is a query. When a later change
@@ -113,7 +118,7 @@ saved, err := clientsettings.With(current.Settings(), SLA, m)
   `Setting.string(key)` on `app.module(id).declare`, Rust `seroni_core::config::Setting::new` on
   `Declarations::setting`, TypeScript `Setting` + `loadConfig` (`@seroni/core`). Values are fixed at start-up; there is no hot reload.
 - **Claim your component** (Go `Declarer.ClaimComponent`, Java `Declarer.claimComponent`, Rust
-  `Declarations::claim_component`), so a misspelt key under it fails start-up instead of being ignored.
+  `Declarations::claim_component`, TypeScript `claimComponent` on the declarations), so a misspelt key under it fails start-up instead of being ignored.
 - **No secret in the repository**: no password, token or key in code, configuration, tests or
   documents. A secret is a setting of type secret (Go `config.SecretValue`, Java `Setting.secret`,
   Rust `seroni_core::Secret`, TypeScript `Secret` in `@seroni/core`) with no default, set by its environment variable. `config/secrets.local.yaml`
@@ -122,7 +127,8 @@ saved, err := clientsettings.With(current.Settings(), SLA, m)
   revealed string. Compare a presented credential with `Matches` / `matches` (constant time), not `==`.
 - **Resolve a client's secret for the client of the `Context`**: Go `resolver.Require(ctx, cx.Client(), ref)`,
   Java `resolver.require(ctx.client(), ref)`, Rust `SecretsResolver::resolve(cx.client(), &ref)` (`seroni-secrets`),
-  TypeScript `SecretResolver` with `envSecretStore` / `fileSecretStore` / `cachedSecretStore` (`@seroni/secrets`).
+  TypeScript `resolver.require(ctx.client, ref)` on a `SecretResolver` over `envSecretStore` /
+  `fileSecretStore` / `cachedSecretStore` (`@seroni/secrets`).
   The client never comes from the reference, so an edited reference cannot reach another client's secret.
 - **Do not write a client's credential from application code.** An operator sets it in the store.
 

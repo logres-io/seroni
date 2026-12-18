@@ -54,7 +54,7 @@ attempt (TCP connect, TLS, authentication), passed to the PostgreSQL JDBC driver
   sub-quarter-second timeouts; the driver cannot express less than 1 s, hence the different floor.
 - A start-up that fails on a timeout says so: `cannot connect to database instance '<name>': ...
   (limits: pool.connect-timeout ..., pool.login-timeout ...; the database is not answering, ...)`.
-- Java only. The Go and Rust database modules do not read the key, and need not (owner ruling 2026-10-17: no parity; recorded only).
+- Java only. The Go, Rust and TypeScript database modules do not read the key, and need not (owner ruling 2026-10-17: no parity; recorded only).
 
 ## 2. Migrations
 

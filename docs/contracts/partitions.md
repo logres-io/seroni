@@ -6,6 +6,8 @@ Status: Go first, 2026-11-14 (guide: `guide/go/partitions.md`); Java 2026-11-15 
 section 13). PostgreSQL only: MySQL is not supported, because the framework's database layer is PostgreSQL only.
 Amended 2026-11-14: the `Year` interval and date keys (sections 1 to 3), the status read, the last-pass record, the
 two operator actions and the operators-only admin section (sections 10 to 13); sections 10 to 13 are built in Java.
+TypeScript 2026-12-17 for sections 1 to 13 (`@seroni/partitions`, `buildPartitions` and `Partitions`; the admin
+section is `partitionsAdmin` in `@seroni/admin`); section 13a is not built there either.
 
 A large append-mostly table (readings, telemetry, logs, history, audit) cannot be cleaned with `DELETE` at
 volume: the WAL and vacuum cost equal what is deleted. A range partition dropped whole is O(1). Without

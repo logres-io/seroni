@@ -1,4 +1,4 @@
-# Contract: server-rendered UI (Java `framework-ui`, Go `go/ui`)
+# Contract: server-rendered UI (Java `framework-ui`, Go `go/ui`, TypeScript `@seroni/views`, `@seroni/kit`, `@seroni/ui`)
 
 Written 2026-11-02 from the Java module as built (M-UI, 2026-10-16) and the platform's templ port, with the
 owner's rulings of 2026-11-02 (section 14). **Owner ruling 2026-11-17: this is the frameworks' default UI**, the
@@ -28,9 +28,12 @@ The Go module's packages that are plain `net/http` (`kit`, `ds`, `assets`, `view
 (the FlowCatalyst platform, ruling R1) can use them. One package (`go/ui/fwui`) wires them into `fw` and `httpfw`.
 
 **TypeScript** (*added 2026-12-18*; owner: TypeScript is a full peer and takes this whole contract, built in steps).
-Built so far: `@seroni/i18n` (section 10's words, `conformance/i18n`), `@seroni/theme` (section 18's tokens, values,
-theme files and client themes, the three `conformance/ui-theme` files) and `@seroni/views`, which holds what Go
-keeps in `kit`'s escaping helpers, `ds`, `assets`, `views` and `compress`:
+Built (2026-12-18): `@seroni/i18n` (section 10's words, `conformance/i18n`), `@seroni/theme` (section 18's tokens,
+values, theme files and client themes, the three `conformance/ui-theme` files), `@seroni/views`, which holds what Go
+keeps in `kit`'s escaping helpers, `ds`, `assets`, `views` and `compress`, `@seroni/kit` (the components, section 2,
+with Markdown, section 11, and the long-run, workflow and push-listener components), `@seroni/ui` (the wiring into an
+application, Go's `fwui`, with the live bridge and section 21) and `@seroni/admin-ui` (the
+[admin pages](admin-ui.md)):
 
 | Part | TypeScript (`@seroni/views`) |
 |---|---|
@@ -50,9 +53,9 @@ reads Go's context. A refusal (section 3 rule 6) is a thrown `RenderRefused`; `p
 answer before anything is sent. The static files are byte copies, under `src/assets`, of the shared files in
 `java/seroni-ui/src/main/resources/fw-ui` (the list `go/internal/conformance/shared-files.txt` copies for Go), and a
 test fails when a copy differs. The wire bytes, the policy's accepted and refused sources, the negotiation table and
-the asset answers are tested against Go's expected values, on Node and on Bun. Not yet in TypeScript: the
-components and their fixtures (section 2), Markdown (section 11), the live updates of section 21, and the wiring
-into an application's routes (Go `fwui`).
+the asset answers are tested against Go's expected values, on Node and on Bun. Every fixture directory of
+`ui-kit/fixtures` is rendered by `@seroni/kit`'s conformance test, which fails on a directory without a renderer, so
+TypeScript has no `NOT_YET` list.
 
 ## 2. Components
 
@@ -289,10 +292,11 @@ sanitises with a user-generated-content policy that also keeps heading ids, `lan
 source is removed by the sanitiser. Go: goldmark + bluemonday (the platform's `md`). Java: an equivalent; the
 `markdown` fixtures decide.
 
-## 12. Compression (ruling R3; Go, Java and Rust; TypeScript following)
+## 12. Compression (ruling R3; Go, Java, Rust and TypeScript)
 
 Off by default; switched on in code (Go: `compress.Handler(next, ...)`; Java: `routes.use(ResponseCompression.middleware())`;
-Rust: `router.use_middleware(seroni_http::compress::middleware())`).
+Rust: `router.use_middleware(seroni_http::compress::middleware())`; TypeScript: the `compression()` middleware of
+`@seroni/views`).
 Go has brotli and gzip. Java has gzip only: the JDK has no Brotli encoder, and the only one for the JVM ships native
 binaries, which the framework does not take on; `br` is read in `Accept-Encoding` and treated as a coding that is not
 available, so a request that allows only `br` (or refuses gzip) gets the identity body, never a `406`. Rust has brotli
@@ -430,8 +434,9 @@ command palette; a failed state and free-order steps in the stepper.
 
 `long-run.md` (fixture directory `long-run`, 15 cases): one long-running operation's state, bar, count,
 failure, result link and cancel button, for the long-running operations contract (section 18 there, which
-holds its decisions). Go `kit.LongRun`, Java `Kit.longRun`; the server-rendered modules over a run's view are
-Go `fwui.LongRuns` and Java `LongRunViews`. *Amended 2026-12-18:* the component has a second way to stay live,
+holds its decisions). Go `kit.LongRun`, Java `Kit.longRun`, TypeScript `LongRun` of `@seroni/kit`; the
+server-rendered modules over a run's view are Go `fwui.LongRuns`, Java `LongRunViews` and TypeScript `LongRuns` of
+`@seroni/ui`. *Amended 2026-12-18:* the component has a second way to stay live,
 gateway mode (rule 5 below, section 21 rule 7; fixture directory `long-run-push`, 7 cases). Rules 1 and 2 are
 stream mode.
 
@@ -565,8 +570,9 @@ theme is one CSS file of token values. Option 1 (rule 13) is planned, not built.
    client's stylesheet (rule 10). Go: the file is added with `assets.WithFiles` and named with
    `views.WithTheme(name)`; in `fwui`, `fwui.WithTheme(fsys, name)` does both. Java: `UiAssets.load().withFile(name, bytes)`
    and `Views.Builder.theme(name)`. **A theme that fails the check, or a name that is not a CSS asset, fails the
-   build** (Go `views.New`, Java `Views.Builder.build()`), naming the line and the rule. Without a theme the
-   document is unchanged, byte for byte. Go: `theme.CheckFile(css)`; Java: `ThemeFile.check(css)`.
+   build** (Go `views.New`, Java `Views.Builder.build()`, TypeScript the `theme` option of `UiModule`'s `build`),
+   naming the line and the rule. Without a theme the document is unchanged, byte for byte. Go:
+   `theme.CheckFile(css)`; Java: `ThemeFile.check(css)`; TypeScript: `checkThemeFile(css)` of `@seroni/theme`.
 
 ### A client's override (optional)
 
@@ -576,9 +582,10 @@ theme is one CSS file of token values. Option 1 (rule 13) is planned, not built.
    "brand": {"name": "...", "logoUrl": "...", "logoSvg": "", "logoHeight": 28}}`. The application gives the
    source: a function of the request's context (Go `fwui.WithClientTheme(func(ctx, fw.Context) (views.ClientTheme,
    error))`, or `views.WithClientTheme(func(*http.Request) (views.ClientTheme, error), report)` without the
-   framework; Java `Views.Builder.clientTheme(ClientThemeSource)`, called with the request's `Context`). The
+   framework; Java `Views.Builder.clientTheme(ClientThemeSource)`, called with the request's `Context`; TypeScript
+   the `clientTheme` option of `UiModule`'s `build`, `(ctx, req) => ClientTheme`). The
    framework stores nothing: a client setting (client-settings contract) of type `ClientTheme` is the expected
-   place, with the validation of rule 11 as its rule (Go `views.ClientTheme.Problem`, Java `ClientTheme::problem`),
+   place, with the validation of rule 11 as its rule (Go `views.ClientTheme.Problem`, Java `ClientTheme::problem`, TypeScript `clientThemeProblem`),
    so a bad value is refused when it is written.
 10. **Rendered as a small stylesheet of its own**, never inline: the page policy (section 6 rule 1, `style-src
     'self'`, no `<style>` element) is unchanged and needs no nonce. The document of a request that has a context,
@@ -653,7 +660,7 @@ theme is one CSS file of token values. Option 1 (rule 13) is planned, not built.
 
 For the admin pages ([admin-ui.md](admin-ui.md), section 11): a page may edit the shell's props for that page,
 Go `views.WithShellEdit(func(kit.AppShellProps) kit.AppShellProps)` (a page option), Java a `Views.page` overload
-taking a `UnaryOperator<Props.AppShell>`. The edit applies to what the application's shell function answered for
+taking a `UnaryOperator<Props.AppShell>`, TypeScript the page option `shellEdit` of `@seroni/views`. The edit applies to what the application's shell function answered for
 the request, before the theme is filled in; without a shell, or (Go) with the application's own shell component,
 it does nothing. Without it the output is unchanged, byte for byte.
 
@@ -675,11 +682,12 @@ platform's push gateway, and a push makes the page ask the service for a fragmen
 signal. What the page shows always comes from the service, through an ordinary request with the normal access
 checks.
 
-Built in Go on this date (`go/ui`, `go/ui/fwui`, `go/logres`). Java and Rust follow from this section, the two
-specs and the fixtures (rule 12).
+Built in Go on this date (`go/ui`, `go/ui/fwui`, `go/logres`), and in TypeScript the same day (`@seroni/kit`
+`PushListener`, `@seroni/ui` `PushListeners` and the `pushGateway` build option, `@seroni/push-server` for the
+ticket route). Java and Rust follow from this section, the two specs and the fixtures (rule 12).
 
 1. **The element.** The kit component `push-listener` (`ui-kit/components/push-listener.md`, fixture directory
-   `push-listener`; Go `kit.PushListener`) renders one custom element, `<fc-push>`, with the `hidden` attribute,
+   `push-listener`; Go `kit.PushListener`, TypeScript `PushListener` of `@seroni/kit`) renders one custom element, `<fc-push>`, with the `hidden` attribute,
    no classes and no content. Its data attributes are the gateway's base URL (`{platform}/api`), the topics
    joined by one space, the local path of the ticket route, the name of the DOM event it dispatches (default
    `fc-push`) and, optionally, the local path of the fragment to fetch. Every value is checked before it is
@@ -735,7 +743,8 @@ specs and the fixtures (rule 12).
    UI prefix. The check described below is the push module's **checked mint**, which every language has, and
    the API's ticket route for a SPA (`POST {api prefix}/push/ticket`) is the same handler. A UI module does not
    hold a copy of the check (Go: `fwui` registers `Pushes.ServeTicket`, which calls
-   `Pushes.TicketUnderRules`).
+   `Pushes.TicketUnderRules`; TypeScript: `PushListeners.create` registers `Pushes.routes`, which calls
+   `Pushes.checkedTicket`).
 
    **The route applies the declared topic rules itself.** For each topic it evaluates the rules the application
    declared with the push module (push contract 6.3: `{principal}` is the caller's principal, `{client}` the
@@ -771,7 +780,7 @@ specs and the fixtures (rule 12).
    - **It is an explicit choice of the application's wiring**, made from its environment, as the plain-HTTP
      cookie option is. The kit and the views module never read the environment. There are three places, and a
      language builds all three: the UI module's check of the address (rule 6); the policy's option (section 6
-     rule 1; Go `views.WithLoopbackConnectSources`); the component's prop `allowLoopback` (`push-listener.md`,
+     rule 1; Go `views.WithLoopbackConnectSources`, TypeScript `pagePolicy({loopbackConnectSources})`); the component's prop `allowLoopback` (`push-listener.md`,
      Checks; also on the long-run component, and in Go on the workflow progress component). The UI module sets
      the last two itself when it accepts a loopback gateway. Without the option the policy refuses the source;
      without the prop the component refuses the address.
@@ -786,7 +795,8 @@ specs and the fixtures (rule 12).
 6. **The gateway address comes from the application.** A UI module does not depend on the platform integration
    module. The integration module answers the platform's push base URL (`{flowcatalyst.base-url}/api`; Go
    `logres.Platform.PushBaseURL()`, which answers the disabled error for a disabled module), and the application
-   passes it to the UI module as an option when it builds it (Go `fwui.WithPushGateway(baseURL)`). The UI module
+   passes it to the UI module as an option when it builds it (Go `fwui.WithPushGateway(baseURL)`, TypeScript the
+   `pushGateway` option of `UiModule`'s `build`). The UI module
    then: checks the URL (rules 1 and 5; anything else fails start-up, with the one exception below), adds its
    origin to the policy (rule 5), loads
    `fc-push.js` in **every** document (a form may patch a component that listens into a page that did not hold

@@ -1,6 +1,6 @@
 ---
 name: flowcatalyst-http-operation
-description: Use when adding or changing an HTTP route or JSON endpoint in an application built on the FlowCatalyst framework (Go `httpfw`, Java `seroni-http`, Rust `seroni-http` and `seroni-openapi-derive`, TypeScript `@seroni/http`, `@seroni/schema` and `@seroni/ratelimit`), such as a typed operation, its permission, request validation, error answers, an `Idempotency-Key`, a rate limit, and the committed OpenAPI document with the test that compares it.
+description: Use when adding or changing an HTTP route or JSON endpoint in an application built on the FlowCatalyst framework (Go `httpfw`, Java `seroni-http`, Rust `seroni-http` and `seroni-openapi-derive`, TypeScript `@seroni/http`, `@seroni/openapi` and `@seroni/ratelimit`), such as a typed operation, its permission, request validation, error answers, an `Idempotency-Key`, a rate limit, and the committed OpenAPI document with the test that compares it.
 ---
 
 # Adding an HTTP operation
@@ -17,11 +17,10 @@ Rate limits: <https://docs.logres.io/framework/web/rate-limiting/>.
 
 ## Before you start
 
-1. Find an operation of the same kind in the application and copy its shape. The orders example in
-   the framework's repository has list, read and write operations (Go
-   `go/examples/orders-demo/orders/api.go`, Java `OrdersApi` and `OrdersWeb` in
-   `java/examples/orders-demo`, Rust `rust/examples/orders-demo/src/api.rs`, TypeScript
-   `ts/examples/orders-demo/src/api/`).
+1. Find an operation of the same kind in the application and copy its shape. Examples with list,
+   read and write operations: Go `go/examples/orders-demo/orders/api.go`, Java `OrdersApi` and
+   `OrdersWeb` in `java/examples/orders-demo`, Rust `rust/examples/orders-demo/src/api.rs`,
+   TypeScript `src/sample-items/api.ts` in the service `seroni new --lang ts` writes.
 2. Decide the id: `[a-z][A-Za-z0-9]*`, unique. It becomes the function name in the generated
    client. Do not rename an existing one.
 3. Decide the permission, and each failure a caller can expect with its status and a stable code.
@@ -51,12 +50,12 @@ AddOrderLineOp = httpfw.Post[AddLineBody, OrderView](Order.At("/lines"), addLine
 		Error(409, "STALE_AGGREGATE", "the order was changed by someone else; reload it and try again").Build()
 ```
 
-| Step | Go | Java | Rust (`seroni-http`, `seroni-openapi-derive`) | TypeScript (`@seroni/http`, `@seroni/schema`) |
+| Step | Go | Java | Rust (`seroni-http`, `seroni-openapi-derive`) | TypeScript (`@seroni/openapi`, `@seroni/http`) |
 |---|---|---|---|---|
-| Describe | `httpfw.Get`, `Post`, `Put`, `Patch`, `Delete`, `PostNoBody`, given a pattern or `group.At(suffix)` | `Operation.get`, `post`, `put`, `patch`, `delete` | `OperationBuilder::new(method, pattern, id)` -> `OperationSpec`; `#[derive(ApiSchema)]` on wire types | `route({ method, path, module, params?, query?, body?, response?, auth?, handler })` |
-| Declare and bind | `web.Operations(...)`, then `rt.Bind(httpfw.Handle(op, h))` | `OpenApi.declare(...)`, then `routes.bind(op, h)` | `router.operation(spec, handler, RouteOptions::default())` (`Router::operation`) | `scope(opts, routes)` passed to `compileApp(...)` |
-| Read the request | `in.Body`, `param.Value(in.Params)`, `fw.Context` | `r.body()`, `r.path(P)`, `r.query(P)`, `r.context()` | `req.json()`, `req.path_param(k)`, `req.query_param(k)`, `req.context()` | `ctx.body`, `ctx.params`, `ctx.query`, `ctx.context` |
-| Answer | response value, or error | `Outcome.ok(v)`, `noContent()`, `failed(...)` | `json_response`, `no_content_response`, or `Err(HttpError)` | `ok(json(status, body))`, `ok(noContent())`, or `err(serviceError(...))` |
+| Describe | `httpfw.Get`, `Post`, `Put`, `Patch`, `Delete`, `PostNoBody`, given a pattern or `group.At(suffix)` | `Operation.get`, `post`, `put`, `patch`, `delete` | `OperationBuilder::new(method, pattern, id)` -> `OperationSpec`; `#[derive(ApiSchema)]` on wire types | `operation({ id, method, at: group.at(suffix), query?, body?, response, auth?, errors? })`; wire types `Rec`, `Text`, `Int32`, `Enum`, `Opt` |
+| Declare and bind | `web.Operations(...)`, then `rt.Bind(httpfw.Handle(op, h))` | `OpenApi.declare(...)`, then `routes.bind(op, h)` | `router.operation(spec, handler, RouteOptions::default())` (`Router::operation`) | the operations in the document (`OpenApiModule`), then `bind(op, handler)`; `serveOperations(declared, bound)` gives the routes |
+| Read the request | `in.Body`, `param.Value(in.Params)`, `fw.Context` | `r.body()`, `r.path(P)`, `r.query(P)`, `r.context()` | `req.json()`, `req.path_param(k)`, `req.query_param(k)`, `req.context()` | `({ ctx, params, query, body })` |
+| Answer | response value, or error | `Outcome.ok(v)`, `noContent()`, `failed(...)` | `json_response`, `no_content_response`, or `Err(HttpError)` | `ok(view)`, `ok(reply(view, headers))`, or `err(serviceError(...))` |
 
 A request is checked in a fixed order before the handler runs: the context (`401`), the permission
 (`403 FORBIDDEN`), every parameter (one `400 VALIDATION`), then the body (`415`, `400`).
@@ -75,9 +74,9 @@ A request is checked in a fixed order before the handler runs: the context (`401
 
 | The need | Add to the route |
 |---|---|
-| A client retries a `POST` (an offline queue) | `Idempotency-Key` middleware (Go, Java, Rust): Go `httpfw.With(keys.Middleware)`, Java `DatabaseIdempotencyStore` (`seroni-data`), Rust `idempotency_middleware` + `PostgresIdempotencyStore` |
+| A client retries a `POST` (an offline queue) | `Idempotency-Key` middleware: Go `httpfw.With(keys.Middleware)`, Java `DatabaseIdempotencyStore` (`seroni-data`), Rust `idempotency_middleware` + `PostgresIdempotencyStore`, TS `idempotencyMiddlewareFor(db)` (`@seroni/idempotency`) |
 | "How often may this caller do this?" | rate limit: Go `ratelimit.Middleware(..., ratelimit.Principal())`, Java `RateLimit.by(..., KeyResolvers.principal())`, Rust `seroni_ratelimit::rate_limit_middleware` + `principal()`, TS `rateLimitMiddleware` (`@seroni/ratelimit`) |
-| One route takes a larger body than `http.max-body-bytes` | the route's own limit: Go `httpfw.MaxBody(n)`, Java `RouteOptions.none().maxBodyBytes(n)`, Rust `RouteOptions { max_body_bytes: Some(n), .. }`, TS `maxBodyBytes` on `route(...)` |
+| One route takes a larger body than `http.max-body-bytes` | the route's own limit: Go `httpfw.MaxBody(n)`, Java `RouteOptions.none().maxBodyBytes(n)`, Rust `RouteOptions { max_body_bytes: Some(n), .. }`, TS `maxBodyBytes` on the operation |
 
 ## Rules
 
@@ -85,7 +84,7 @@ A request is checked in a fixed order before the handler runs: the context (`401
   check, no event and no audit row.
 - **Declare and bind in the same change.** An operation declared but not bound, bound but not
   declared, bound twice, or sharing an id stops start-up.
-- **One group per collection or aggregate** (Go `httpfw.NewGroup`) holds what its operations
+- **One group per collection or aggregate** (Go `httpfw.NewGroup`, TypeScript `group({ prefix, ... })`) holds what its operations
   share: prefix, tag, read permission, the aggregate's `404`. Never prefix routes at mount.
 - **A write states its own permission**: a POST, PUT, PATCH or DELETE in a group with a permission
   that sets none stops start-up.
@@ -100,7 +99,8 @@ A request is checked in a fixed order before the handler runs: the context (`401
 - **Name validated fields with the framework validator**: Go `validate.For` / `validate.FieldOf`
   (`validate.Bind`, `validate.BindOptional`), Java `Validator` in `io.logres.seroni.validate`
   (checked by `seroni-errorprone`), Rust `seroni_http::validate::Validator::<Body>::builder()`,
-  TypeScript `@seroni/schema` (`Obj`, `Str`, `Int`, `Num`, `Bool`, `Arr`, `Opt`) + `all(...)`.
+  TypeScript the body's schema (`Rec`, `Text({ notBlank, maxLength })`, `Check`, of `@seroni/openapi`)
+  and, for a value object, a parser per field combined with `all(...)` into `validationError(...)`.
 - **Constraints live in the body's validator and nowhere else.** The document and the browser's form
   read the same rules, so a second copy drifts. Share expected errors across use case and operation
   with Go `usecase.ErrorSpec` + `ErrorSpec(...)` on the operation builder.
@@ -127,8 +127,8 @@ A request is checked in a fixed order before the handler runs: the context (`401
 - **Use the Redis limiter where the number matters** (sign-in, a promised limit, more than one
   replica), and deny on a store failure for a security limit. The memory limiter counts per process.
 - **Never read a limit's numbers from the request.** The caller would choose its own limit.
-- **Never edit the OpenAPI document by hand.** OpenAPI emission is built in Go, Java, and Rust (not
-  yet in TypeScript): write it from declarations (`openapi` command, Rust `Router::emit_openapi`) and commit it.
+- **Never edit the OpenAPI document by hand.** Write it from declarations (the `openapi` command,
+  Rust `Router::emit_openapi`) and commit it.
 - **Do not wrap the handler in a span or an access log of your own.** The framework makes the
   request's span and its log line. In Go, log with the `ctx` you were given.
 
@@ -137,7 +137,8 @@ A request is checked in a fixed order before the handler runs: the context (`401
 - The document is regenerated and committed (`<app> openapi --out web/openapi.json`), and a test
   fails when it is stale: Java `OpenApiTesting.assertCommitted(app, path)` (`-Dopenapi.update=true`),
   Rust comparing `Router::emit_openapi` / `seroni_http::openapi::emit` against the committed JSON
-  (as in `rust/examples/orders-demo/src/api.rs`), or Go below (`fwtest.OpenAPI(t, web)`).
+  (as in `rust/examples/orders-demo/src/api.rs`), TypeScript `assertCommitted(apiDocument, path)`
+  (`@seroni/openapi`), or Go below (`fwtest.OpenAPI(t, web)`).
 - Tests cover the success answer, a `400` that names each bad field, each declared error, `403`
   without the permission and `401` without credentials (skill `flowcatalyst-testing`).
 - The browser's generated client is regenerated from the new document.

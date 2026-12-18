@@ -945,7 +945,8 @@ success or error, so a client rarely needs the retry.
 minute. It is built in code (Go: `auth.FieldReplayCache`, one method `Remember(ctx, jkt, jti, ttl)`
 returning whether the pair was new): `memory` by default, or `redis` through
 `redisfw` (key `fw:dpop:{jkt}:{jti}`, `SET NX PX`; Go: `authredis.NewReplayCache`,
-`authredis.ReplayCacheOf(clients)`). With more than one replica, the memory cache
+`authredis.ReplayCacheOf(clients)`; TypeScript, `@seroni/auth`: `memoryFieldReplayStore`,
+`redisFieldReplayStore`, and `sqlFieldReplayStore` over the database). With more than one replica, the memory cache
 lets a captured proof be replayed against another replica inside the window. The Go default logs
 one WARN at start-up saying so. Applications with several replicas pass the Redis cache. Replay
 also needs the access token (`ath`), and is limited to the same method and URL.
@@ -981,7 +982,8 @@ because shared kiosks usually get less. A device mode that is neither `PERSONAL`
 the `shared` set (the lesser); that includes `UNENROLLED`. *Added 2026-11-06:* a map form gives each
 mode its own set, `PERSONAL`, `SHARED` and `UNENROLLED`, and a mode with no entry gets **no**
 permissions (it fails closed): Go `auth.FieldPermissionsByDeviceModes`, Java
-`FieldPermissions.byDeviceMode(Map)`. The Go option that sets the mapping is `auth.MapFieldPermissions`.
+`FieldPermissions.byDeviceMode(Map)`, TypeScript `fieldPermissionsByDeviceModes` (with `fieldPermissionsAll`,
+`fieldPermissionsByDeviceMode` and the default `fieldNoPermissions`, `@seroni/auth`). The Go option that sets the mapping is `auth.MapFieldPermissions`.
 Field workers need `auth.Application` (the audience) and `auth.cookie-keys` (the nonces), and
 start-up fails naming whichever is missing.
 
@@ -989,7 +991,7 @@ start-up fails naming whichever is missing.
 own store gives a **resolver** instead of (or beside) the mapping: Go `FieldPermissionResolver`,
 `func(ctx, FieldPrincipal) ([]string, error)`, set by `auth.FieldPermissionsFrom`; Java
 `FieldPermissionResolver.permissions(Request, FieldPrincipal)`, which may throw, set by
-`FieldOptions.Builder.permissionResolver`. It is called on every authenticated field request, after
+`FieldOptions.Builder.permissionResolver`; TypeScript `FieldPermissionResolver` (`@seroni/auth`). It is called on every authenticated field request, after
 the token and proof check out, with the **request's own context** (Go: the request's `ctx`, so the
 application's request-scoped values and its database are at hand; Java: the `Request`). The result
 is the worker's permission set exactly as the mapping's would be; a nil or empty result grants
@@ -1044,9 +1046,9 @@ the receiver.
 ### 15.8 Test support
 
 - The test identity provider (9) mints field access tokens: Go `authtest.Provider.FieldToken(claims)`,
-  Java `TestOidcProvider.fieldToken(..)`. Defaults are a valid token for the application under test,
+  Java `TestOidcProvider.fieldToken(..)`, TypeScript `FieldTestProvider` (`@seroni/auth`). Defaults are a valid token for the application under test,
   and any claim can be overridden.
-- **A test device**: Go `authtest.NewFieldDevice()`, Java `TestFieldDevice`. It holds an ES256 key,
+- **A test device**: Go `authtest.NewFieldDevice()`, Java `TestFieldDevice`, TypeScript `FieldTestDevice`. It holds an ES256 key,
   gives its `jkt`, and `Proof(method, url, nonce, token)` returns a valid proof, with options to
   break each rule. A helper fetches an application nonce from a first `401`.
 - `fieldRequest` mints `linked_principal_id` when the principal's `linkedPrincipalId` is set (Go

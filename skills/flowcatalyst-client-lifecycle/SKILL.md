@@ -1,14 +1,16 @@
 ---
 name: flowcatalyst-client-lifecycle
-description: Use when an application built on the FlowCatalyst framework must do something when a client (a tenant) arrives, is suspended, returns or leaves, must refuse a suspended client's requests, must hand a leaving client its data and then delete it by a date, or needs the list of clients it serves (Go `clientlifecycle` with `logres.ServeClientLifecycle`, Java `seroni-data` `ClientLifecycle` with `ClientLifecycleReceiver` in `seroni-logres`, Rust `seroni-client-lifecycle` `ClientRegistry` with `serve_client_lifecycle`). Covers the registry, the gate, the hooks, the export, the purge and its proof, and tests.
+description: Use when an application built on the FlowCatalyst framework must do something when a client (a tenant) arrives, is suspended, returns or leaves, must refuse a suspended client's requests, must hand a leaving client its data and then delete it by a date, or needs the list of clients it serves (Go `clientlifecycle` with `logres.ServeClientLifecycle`, Java `seroni-data` `ClientLifecycle` with `ClientLifecycleReceiver` in `seroni-logres`, Rust `seroni-client-lifecycle` `ClientRegistry` with `serve_client_lifecycle`, TypeScript `@seroni/client-lifecycle` `ClientRegistry` with `serveClientLifecycle`). Covers the registry, the gate, the hooks, the export, the purge and its proof, and tests.
 ---
 
 # Clients that arrive, are held and leave
 
-Go, Java, and Rust (not yet built in TypeScript): Go `clientlifecycle` with the receiving half in `logres`; Java
+Go `clientlifecycle` with the receiving half in `logres`; Java
 `seroni-data` (`ClientLifecycle`, `ClientRegistry`) with `ClientLifecycleReceiver` in
 `seroni-logres`; Rust `seroni-client-lifecycle` (`ClientLifecycleModule`, `ClientRegistry`)
-with `seroni_logres::serve_client_lifecycle` (optional `client-lifecycle` feature on `seroni-logres`).
+with `seroni_logres::serve_client_lifecycle` (optional `client-lifecycle` feature on `seroni-logres`);
+TypeScript `@seroni/client-lifecycle` (`ClientLifecycleModule`, `ClientRegistry`) with
+`serveClientLifecycle` from `@seroni/logres/client-lifecycle`.
 
 The platform decides which clients an application serves, which are held and which leave, and by
 when a leaving client's data must be gone. The module keeps the registry `fw_clients` from what the
@@ -25,18 +27,18 @@ Full page: <https://docs.logres.io/framework/core/client-lifecycle/>.
    FlowCatalyst module with its receivers and `flowcatalyst.subscription-target-base-url` set.
 2. Complete examples are in the framework's tests: `go/clientlifecycle/harness_test.go`, Java
    `java/seroni-data/src/test/java/io/logres/seroni/clientlifecycle/Rig.java`, Rust
-   `rust/crates/seroni-client-lifecycle/tests/`.
+   `rust/crates/seroni-client-lifecycle/tests/`, TypeScript `ts/packages/client-lifecycle/test/rig.ts`.
 
 ## The parts
 
-| Part | Go | Java (`ClientLifecycle`) | Rust (`seroni-client-lifecycle`) |
-|---|---|---|---|
-| Declare and build | `clientlifecycle.Declare(app, web, ...)`, `cl.Build(...)` | `ClientLifecycle.declare(app)...register()`, `ClientLifecycle.builder(...)...mount(routes)` | `app.module(ClientLifecycleModule::new()...)`; `declared.builder().db(db).long_runs(runs)...build(boot)`; `registry.mount(&mut router)` |
-| Exports and purge | `ExportStore`, `ObjectStores`, `PurgePrefix` | `.exportStore`, `.objectStores`, `.purgePrefix` | `.export_store`, `.object_stores`, `.purge_prefix` |
-| Data key & locks | `WithProtector`, `WithLocks` | `.protector`, `.locks` | `.with_protector`, `.with_locks` |
-| Platform half | `logres.ServeClientLifecycle(fc, registry)` | `ClientLifecycleReceiver.declare(app)`, `fc.serveClientLifecycle(registry)` | `seroni_logres::serve_client_lifecycle(&receivers, &registry, app)` |
-| Request gate | `authModule.GateClients(registry.Check)` | `auth.resolver().gateClients(registry::check)` | `router.client_gate(registry.gate())` (`ClientGate`) |
-| Existing / static | `AdoptExisting()`, `Static(clients...)` | `.adoptExistingClients()`, `.staticClients(clients...)` | `.adopt_existing()`, `.static_clients(clients)` + `start_static()` |
+| Part | Go | Java (`ClientLifecycle`) | Rust (`seroni-client-lifecycle`) | TypeScript (`@seroni/client-lifecycle`) |
+|---|---|---|---|---|
+| Declare and build | `clientlifecycle.Declare(app, web, ...)`, `cl.Build(...)` | `ClientLifecycle.declare(app)...register()`, `ClientLifecycle.builder(...)...mount(routes)` | `app.module(ClientLifecycleModule::new()...)`; `declared.builder().db(db).long_runs(runs)...build(boot)`; `registry.mount(&mut router)` | `app.module(ClientLifecycleModule)`; `ClientRegistry.builder().declared(d).db(db).longRuns(runs).runner(runner)...build(boot)`; `exportRoutes(registry)` |
+| Exports and purge | `ExportStore`, `ObjectStores`, `PurgePrefix` | `.exportStore`, `.objectStores`, `.purgePrefix` | `.export_store`, `.object_stores`, `.purge_prefix` | `.exportStore(stores, name)`, `.objectStores`, `.purgePrefix` |
+| Data key & locks | `WithProtector`, `WithLocks` | `.protector`, `.locks` | `.with_protector`, `.with_locks` | `.withProtector`, `.withLocks` |
+| Platform half | `logres.ServeClientLifecycle(fc, registry)` | `ClientLifecycleReceiver.declare(app)`, `fc.serveClientLifecycle(registry)` | `seroni_logres::serve_client_lifecycle(&receivers, &registry, app)` | `serveClientLifecycle(fc, registry)` (`@seroni/logres/client-lifecycle`) |
+| Request gate | `authModule.GateClients(registry.Check)` | `auth.resolver().gateClients(registry::check)` | `router.client_gate(registry.gate())` (`ClientGate`) | `gateContextResolver(resolver, registry)` or `clientGateMiddleware(registry)` |
+| Existing / static | `AdoptExisting()`, `Static(clients...)` | `.adoptExistingClients()`, `.staticClients(clients...)` | `.adopt_existing()`, `.static_clients(clients)` + `start_static()` | `.adoptExisting()`, `.staticClients(clients)` + `startStatic()` |
 
 **The protector is required when the application protects fields.** An application that declares
 protected fields (`protect.Declare`, Java `Protector.declare`, Rust `ProtectModule`) must hand its
@@ -46,9 +48,9 @@ application with static clients is exempt: it never purges.
 
 ## Hooks
 
-In Java (`onOnboard`, `onSuspend`, `onResume`, `onExport`, `beforeErase`, `onPurge`) and Rust
-(`on_onboard`, `on_suspend`, `on_resume`, `on_export`, `before_erase`, `on_purge`) each is a method
-on `ClientRegistry` called during build.
+In Java and TypeScript (`onOnboard`, `onSuspend`, `onResume`, `onExport`, `beforeErase`, `onPurge`)
+and Rust (`on_onboard`, `on_suspend`, `on_resume`, `on_export`, `before_erase`, `on_purge`) each is a
+method on `ClientRegistry` called during build.
 
 | Hook | Runs | Order |
 |---|---|---|
@@ -81,13 +83,14 @@ registry.onPurge("tickets", None.class, (cx, s) -> {
 
 A step answers Go `s.Continue(next)` / `s.Done(count)` / `s.Fail(code, message)`, Java
 `continueWith` / `done` / `fail`, or Rust `HookOutcome::cont(next)` / `HookOutcome::done(count)` /
-`HookOutcome::fail(code, message)`. An error/exception retries with the long run's backoff.
+`HookOutcome::fail(code, message)`, or TypeScript the `continue(next)`, `done(count)` and
+`fail(code, message)` of `HookOutcomes`. An error/exception retries with the long run's backoff.
 
 ## Rules
 
 - **Take the list of clients from the registry**: `registry.Active` / `active`, `registry.OnlyActive`
   / `only_active`, or `clientlifecycle.Each` / `ClientRegistry::each` in place of `fw.EachClient` /
-  `seroni_core::each_client`. A held client is then left out without extra code.
+  `seroni_core::each_client` (TypeScript: `eachClient` over `registry.active()`). A held client is then left out without extra code.
 - **Only an announced offboarding purges.** A client deleted, deactivated or disabled on the
   platform is held, never erased: a mistake there must not destroy data.
 - **Never start a purge, a claim or a key destruction yourself**, and add no route that does. The
@@ -96,7 +99,8 @@ A step answers Go `s.Continue(next)` / `s.Done(count)` / `s.Fail(code, message)`
   They carry other clients' data, or are the module's; register nothing on the endpoint
   `client-lifecycle`.
 - **Place the gate in both edges** and check the state nowhere else. Mark with
-  `httpfw.OpenToHeldClients()` (Rust `RouteOptions::open_to_held_clients`) only a route a held
+  `httpfw.OpenToHeldClients()` (Rust `RouteOptions::open_to_held_clients`, TypeScript
+  `openToHeldClients(route)`) only a route a held
   client must still reach; the export routes are marked already.
 - **A hook is a bounded step, safe to repeat.** It writes through `s.Tx` / `tx`, so its work commits
   with the checkpoint; a step can run twice and a failed transition starts again from its first hook.
@@ -104,8 +108,9 @@ A step answers Go `s.Continue(next)` / `s.Done(count)` / `s.Fail(code, message)`
   checkpoint. Anything outside the transaction (an HTTP call, an object write) is keyed on run id
   and step number.
 - **Delete in bounded batches**: return `Continue` / `cont` until a batch deletes nothing.
-- **Rows the law says to keep** are reported with Go `s.Done(n).Kept(count, basis, until)` or Rust
-  `HookOutcome::done(n).kept(count, basis, until)` (`Kept`); what is left is `Remaining(count)` /
+- **Rows the law says to keep** are reported with Go `s.Done(n).Kept(count, basis, until)`, Rust
+  `HookOutcome::done(n).kept(count, basis, until)` or TypeScript `done(n, { kept })` of
+  `HookOutcomes` (`Kept`); what is left is `Remaining(count)` /
   `remaining(count)`. A remainder above what was kept fails the run.
 - **A purge prefix ends with `/` after the client segment** (`clients/{client}/`), because
   `clients/c1` is also a prefix of `clients/c10/`. Start-up refuses a prefix without the client.
@@ -118,8 +123,8 @@ A step answers Go `s.Continue(next)` / `s.Done(count)` / `s.Fail(code, message)`
 
 Go `clientlifecycletest.New(registry, runs, db, clock, application)`, Java
 `ClientLifecycleTestPlatform.of(registry, runs, dataSource, clock, application)`, and Rust
-`seroni_client_lifecycle::testing::ClientLifecycleTestPlatform::new(registry, runs, db, clock, application)`
-stand in for the platform: `Serve`/`serve`, `Suspend`/`suspend`, `Disable`/`disable`,
+`seroni_client_lifecycle::testing::ClientLifecycleTestPlatform::new(registry, runs, db, clock, application)`,
+and TypeScript `ClientLifecycleTestPlatform.create({ registry, db, clock, application })` stand in for the platform: `Serve`/`serve`, `Suspend`/`suspend`, `Disable`/`disable`,
 `Offboard`/`offboard`, `CancelOffboarding`/`cancel_offboarding`, then `Announce`/`announce` and
 `Run`/`run` to deliver; move the clock and run again for timers. See `flowcatalyst-testing`.
 

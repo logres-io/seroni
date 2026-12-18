@@ -1,6 +1,6 @@
 ---
 name: flowcatalyst-testing
-description: Use when writing or fixing tests in an application built on the FlowCatalyst framework (Go `fwtest`, `usecase/usecasetest`, `logres/fakeplatform`, `auth/authtest`, `longrun/longruntest`, `clientlifecycle/clientlifecycletest`; Java `seroni-testing`, `TestClient` and `AuthTesting` in `seroni-http`, `ReceiverTesting` in `seroni-logres`, `OutboxTesting`, `LongRunTestPlatform`, `MeteringTestPlatform`, `WrittenMail` and `ClientLifecycleTestPlatform` in `seroni-data`; Rust `seroni-test`, `seroni-http` `TestClient`, `seroni-logres`, `seroni-longrun`, `seroni-client-lifecycle`, `seroni-doclinks`, `seroni-mail`, `seroni-metering`; TypeScript `@seroni/testing`, `@seroni/http` `TestClient`, `@seroni/db` `assertQueriesValid`), to decide which test kit to use, what a test must assert, fixing the clock and ids, and what a test must never do.
+description: Use when writing or fixing tests in an application built on the FlowCatalyst framework (Go `fwtest`, `usecase/usecasetest`, `logres/fakeplatform`, `auth/authtest`, `longrun/longruntest`, `clientlifecycle/clientlifecycletest`; Java `seroni-testing`, `TestClient` and `AuthTesting` in `seroni-http`, `ReceiverTesting` in `seroni-logres`, `OutboxTesting`, `LongRunTestPlatform`, `MeteringTestPlatform`, `WrittenMail` and `ClientLifecycleTestPlatform` in `seroni-data`; Rust `seroni-test`, `seroni-http` `TestClient`, `seroni-logres`, `seroni-longrun`, `seroni-client-lifecycle`, `seroni-doclinks`, `seroni-mail`, `seroni-metering`; TypeScript `@seroni/testing`, `@seroni/http` `TestClient`, `@seroni/db` `assertQueriesValid`, the `testing` entries of `@seroni/usecase`, `@seroni/auth`, `@seroni/httpclient` and `@seroni/logres`), to decide which test kit to use, what a test must assert, fixing the clock and ids, and what a test must never do.
 ---
 
 # Testing an application
@@ -21,7 +21,8 @@ Browser tests: <https://docs.logres.io/framework/testing/e2e-kit/>.
    framework's repository has examples in all four languages: Go `go/examples/orders-demo`
    (`orders/orders_test.go`, `ordersweb/web_test.go`), Java `java/examples/orders-demo` (`OrdersDemoTest`,
    `OrdersApiTest`), Rust `rust/examples/orders-demo/tests/`, TypeScript
-   `ts/examples/orders-demo/test/orders-demo.test.ts` (run under `bun run test:bun` and `bun run test:node`).
+   `ts/examples/orders-demo/test/orders-demo.test.ts` (run under `bun run test:bun` and `bun run test:node`),
+   and the `test/` folder of the service `seroni new --lang ts` writes.
 2. Choose the level from the table below. Most tests are use-case tests.
 3. In Go, a package whose tests use PostgreSQL or Redis needs a `TestMain` calling `fwtest.Main`
    and `fwtest.Template`, then `fwtest.NewDatabase(t)` clones the template per test:
@@ -77,12 +78,12 @@ void aRejectedCommandWritesNothing() {
 | Movable clock | `fwtest.NewClock(start)`: `Set`, `Advance` | `AppOptions.builder().instantSource(...)` | `seroni_core::ManualClock` / `FixedClock` | `FakeClock` (`advanceMs`, `setWallIso`) |
 | Wired app | `fw.WithEnvironment`, `WithConfigDir`, `WithClock` | `AppOptions.builder().environment(...)` | `AppBuilder::{environment, config_dir, clock}` | `App` + explicit `clock` / `ids` |
 | HTTP without a port | `fwtest.NewClient(handler)` (`As`, `WithBearer`) | `TestClient`, `TestResponse` | `seroni_http::TestClient`, `TestResponse` | `TestClient` (`@seroni/http`) |
-| Outbound HTTP fake | `httpclienttest.New()` (`OnJSON`, `OnSequence`, `PreventStrayRequests`) | `FakeHttpClients.create()` (`onJson`, `onSequence`, `preventStrayRequests`) | `seroni_httpclient::testing::FakeHttp::new()` (`on_json`, `on_sequence`, `prevent_stray_requests`) | stub `HttpTransport` injected into `ServiceClient` |
-| Outbox and audit | `usecasetest.AssertEmitted`, `OutboxEvents`, `AuditLogs` | `OutboxTesting.assertEmitted`, `eventsOf`, `auditLogs` | `seroni-usecase` (`outbox_messages` rows on `Db`) | query `outbox_messages` on `Db` |
-| Signed-in caller | `authtest.Start(clock)`; `Testing().Cookie(...)` | `AuthTesting.of(auth).cookie(...)`; `TestOidcProvider` | `seroni-auth` (`testing::TestFieldDevice`, test resolver) | test auth resolver / signed cookie |
-| Platform deliveries | `fakeplatform`: `JobFromOutbox`, `Deliver`, `DeliverTo` | `FakePlatform`, `ReceiverTesting` | `seroni_logres`: `TestDelivery::{of_job, of_event}`, `deliver`, `deliver_to` | signed delivery to `Receivers` routes |
-| Metering / mail / links | `meteringtest`, `mailtest`, `doclinkstest` | `MeteringTestPlatform`, `WrittenMail`, `DocumentLinksTesting` | `seroni_metering::testing`, `seroni_mail::testing`, `seroni_doclinks::testing` | Go, Java, Rust only |
-| OpenAPI / MCP / SQL | `fwtest.OpenAPI(t, web)` | `OpenApiTesting.assertCommitted`, `McpTesting.assertCommitted`, `SqlSchemaCheck.verify` | `Router::emit_openapi`, `seroni_mcp::assert_committed` | `assertQueriesValid(db, queries)` (`@seroni/db`) |
+| Outbound HTTP fake | `httpclienttest.New()` (`OnJSON`, `OnSequence`, `PreventStrayRequests`) | `FakeHttpClients.create()` (`onJson`, `onSequence`, `preventStrayRequests`) | `seroni_httpclient::testing::FakeHttp::new()` (`on_json`, `on_sequence`, `prevent_stray_requests`) | `new FakeHttp()` (`on`, `onSequence`, `preventStrayRequests`; `@seroni/httpclient/testing`) |
+| Outbox and audit | `usecasetest.AssertEmitted`, `OutboxEvents`, `AuditLogs` | `OutboxTesting.assertEmitted`, `eventsOf`, `auditLogs` | `seroni-usecase` (`outbox_messages` rows on `Db`) | `assertEmitted`, `emittedEvents`, `writtenAuditLogs`, `writtenDispatchJobs` (`@seroni/usecase/testing`); `writtenPushes` |
+| Signed-in caller | `authtest.Start(clock)`; `Testing().Cookie(...)` | `AuthTesting.of(auth).cookie(...)`; `TestOidcProvider` | `seroni-auth` (`testing::TestFieldDevice`, test resolver) | `testUser`, `testSessionCookie`, `TestLoginProvider` (`@seroni/auth/testing`) |
+| Platform deliveries | `fakeplatform`: `JobFromOutbox`, `Deliver`, `DeliverTo` | `FakePlatform`, `ReceiverTesting` | `seroni_logres`: `TestDelivery::{of_job, of_event}`, `deliver`, `deliver_to` | `@seroni/logres/testing`: `jobFromOutbox`, `jobFromEvent`, `deliver` (with an endpoint), `FakePlatform` |
+| Metering / mail / links | `meteringtest`, `mailtest`, `doclinkstest` | `MeteringTestPlatform`, `WrittenMail`, `DocumentLinksTesting` | `seroni_metering::testing`, `seroni_mail::testing`, `seroni_doclinks::testing` | `TestMeteringPlatform`, `recordedUsage`; `writtenMail`; `doclinkstest` |
+| OpenAPI / MCP / SQL | `fwtest.OpenAPI(t, web)` | `OpenApiTesting.assertCommitted`, `McpTesting.assertCommitted`, `SqlSchemaCheck.verify` | `Router::emit_openapi`, `seroni_mcp::assert_committed` | `assertCommitted` (`@seroni/openapi`), `toolsDocument()` of the MCP module, `assertQueriesValid(db, queries)` (`@seroni/db`) |
 
 The contract suites (Go `locks/lockstest`, `objectstore/objectstoretest`, `auth/storetest`; Java
 `LockStoreContract`, `ObjectStoreContract`, `IdempotencyStoreContract`) are for driver authors.
@@ -112,16 +113,17 @@ Application code that takes a lock uses the memory lock store in its tests.
 - **Sign a delivery with the application's clock.** The receiver refuses a timestamp outside its
   tolerance, so build the application with the same clock the test signs with.
 - **Build a delivery from the outbox row, not by hand.** For a named endpoint give its name: Go
-  `fakeplatform.DeliverTo`, Java `ReceiverTesting.deliver`, Rust `seroni_logres::deliver_to`.
+  `fakeplatform.DeliverTo`, Java `ReceiverTesting.deliver`, Rust `seroni_logres::deliver_to`,
+  TypeScript `deliver(signing, job, endpoint)`.
 - **A cookie request with an unsafe method sends `Sec-Fetch-Site: same-origin`.** The sessions
   guard refuses it otherwise, and the test would be testing the guard.
 - **Sign a caller in through the kit, never through a back door in the application.** Test helpers
   are refused unless `APP_ENV` is `test`, so they cannot reach a deployed service.
 - **Replace a collaborator by passing a fake during build**, keeping everything else wired as in
   production.
-- **Drive client lifecycle with `clientlifecycletest` / `ClientLifecycleTestPlatform`, not by
-  writing `fw_clients` rows**, and **drive long runs with `longruntest` / `LongRunTestPlatform`**,
-  never together with the local driver.
+- **Drive client lifecycle with `clientlifecycletest` / `ClientLifecycleTestPlatform` (TypeScript
+  too), not by writing `fw_clients` rows**, and **drive long runs with `longruntest` /
+  `LongRunTestPlatform`**, never together with the local driver.
 - **Keep business rules out of HTTP and browser tests.** They are slower there and fail for
   unrelated reasons.
 - **No secrets in tests.** Fixtures provide database addresses and credentials.

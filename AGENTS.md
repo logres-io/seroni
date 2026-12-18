@@ -88,8 +88,8 @@ Owner rulings of 2026-12-17 (from the API and contracts review; the reports and 
     Keep explicit types on API/query/factory calls where the example teaches the return type
     (`UseCaseResult<Order> res = ...`, `Optional<...>`, `List<...>`).
 - Docs-only changes need no build here; run `pnpm check` in `../flowcatalyst-go/sites/docs` (the canonical docs source; `../flowcatalyst-docs` is an outdated copy).
-- **TypeScript (`ts/`, `.github/workflows/ts.yml`).** 16 workspace packages (`@seroni/*` under `ts/packages/*`)
-  plus `examples/orders-demo`, targeting Bun (`Bun.serve` + `Bun.SQL`) and Node 24 (`uWebSockets.js` + `postgres.js`)
+- **TypeScript (`ts/`, `.github/workflows/ts.yml`).** 43 workspace packages (`@seroni/*` under `ts/packages/*`)
+  plus `examples/orders-demo` and `examples/orders-demo-ui`, targeting Bun (`Bun.serve` + `Bun.SQL`) and Node 24 (`uWebSockets.js` + `postgres.js`)
   via conditional exports on `@seroni/runtime`. Strict erasable ESM TypeScript (`tsconfig.base.json`).
   What CI runs, from `ts/`: `bun install --frozen-lockfile`, `bun run build` (`tsc -b`),
   `bun run test:bun`, and `bun run test:node` (against PostgreSQL 18 and Redis via `FW_TEST_DATABASE_URL` and

@@ -146,7 +146,7 @@ The requests are the same from every language; how a definition is declared is e
   `flowcatalyst.sync.on-boot` are true, logs failures at `ERROR` without stopping start-up, and
   skips cleanly when disabled. Still not built in Rust: automatic addition of a module's event
   types (such as the long-run end event) to the catalog for the application. *2026-12-17:* the sync
-  bodies have their vector (`conformance/flowcatalyst/sync-bodies.json`, run by Go, Java and Rust);
+  bodies have their vector (`conformance/flowcatalyst/sync-bodies.json`, run by Go, Java, Rust and TypeScript);
   a connection's description and a docs page's title are declared with
   `ModuleDefinitions::connection_described` and `docs_titled`.
 - **Docs sync:** `POST /api/applications/{appCode}/docs/sync`. *Amended 2026-12-17:* every
@@ -227,7 +227,7 @@ verifies. It follows that when both families are present only `X-Logres-*` count
 header sent twice is refused only in the family being read. Everything above (the tolerance, the
 64-character signature, the bearer gate, `require-signature`) applies to the values so read. This
 paragraph records what the Go, Java and Rust receivers already did, identically, when it was
-written; `conformance/receivers/signature.json` has had the cases since the same day.
+written (the TypeScript receivers, `@seroni/logres`, read the headers the same way); `conformance/receivers/signature.json` has had the cases since the same day.
 
 ### Dispatch jobs: `POST {prefix}/dispatch`
 
@@ -450,7 +450,8 @@ As built in slice 4 (signature check and the dispatch receiver, 2026-10-09):
   hands it to the handler as a list in the envelope's order (Go `DeliveryMeta.ContextData` of
   `ContextEntry`, with `DeliveryMeta.ContextValue(key)`; Java `DispatchDelivery.contextData()` of
   `DispatchDelivery.ContextEntry`, with `contextValue(key)`; Rust `DeliveryMeta::context_data` of
-  `ContextEntry`, with `DeliveryMeta::context_value(key)`); the lookup answers the value of the
+  `ContextEntry`, with `DeliveryMeta::context_value(key)`; TypeScript `contextData` of
+`ContextDataEntry`, with `contextValue(key)`, on the delivery `@seroni/logres` hands the handler); the lookup answers the value of the
   first entry with that key. Absent, `null` or data-only: an empty list. Keys are not unique and
   not checked (an empty key or value is kept). Each entry must be an object with a string `key`
   and a string `value`; other members of an entry are ignored, so the platform may add some. Any

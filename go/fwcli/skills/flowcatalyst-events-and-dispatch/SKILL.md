@@ -17,9 +17,9 @@ Definitions and the sync: <https://docs.logres.io/framework/logres/module/>.
 
 ## Before you start
 
-1. Find a receiver and its definitions in the application and copy their shape. The framework's
-   repository has worked examples: Go `go/logres/examples/receivers-demo` and
-   `go/logres/examples/tickets-trial`, Java `java/examples/tickets-trial`.
+1. Find a receiver and its definitions in the application and copy their shape. Worked examples: Go
+   `go/logres/examples/receivers-demo` and `tickets-trial`, Java `java/examples/tickets-trial`, and
+   TypeScript `src/sample-items/review.ts` in the service `seroni new --lang ts` writes.
 2. Choose the mechanism from the table below. Most mistakes here are a wrong choice.
 3. The event or the job is written by a use case: see the skill `flowcatalyst-use-case`.
 
@@ -59,8 +59,8 @@ declare one you only send with `d.Definitions(mod).JobTypes(...)`. A code has on
 A named endpoint is `POST {flowcatalyst.receivers.path}/dispatch/{endpoint}` (prefix `/fc` by
 default), its name `[a-z0-9][a-z0-9._-]{0,63}`; a subscription's target is that path on
 `flowcatalyst.subscription-target-base-url`. A job (or timer) to your own endpoint targets what
-`Platform.DispatchTarget` (Java `Receivers.dispatchTarget`, Rust `Receivers::dispatch_target`)
-returns: ask once during wiring and pass the string to the use case. In Go `d` is
+`Platform.DispatchTarget` (Java `Receivers.dispatchTarget`, Rust `Receivers::dispatch_target`,
+TypeScript `receivers.dispatchTarget`) returns: ask once during wiring and pass the string to the use case. In Go `d` is
 `logres.Declare(app)` and `fc` is `logres.Build`.
 
 ## Answering a delivery
@@ -136,8 +136,8 @@ Java: `jobType.builder(target, new OverdueCheck(id)).scheduledFor(due)...build()
 - **Do not deliver the outbox yourself, or write to `outbox_messages`.** Ordering, retries and delivery are the platform's.
 - **Keep credentials out of events and job payloads.** They are stored in the outbox and copied to every subscriber.
 - **A timer cannot be taken back**: its handler decides from the state it finds (no change and an ack when nothing
-  is left). It names an idempotency key (Go `usecase.IdempotencyKey`, Java `idempotencyKey`, Rust
-  `DispatchJobBuilder::idempotency_key`) so a retried use case sets one timer, and an expiry (`usecase.ExpiresAt`,
+  is left). It names an idempotency key (Go `usecase.IdempotencyKey`, Java and TypeScript `idempotencyKey`,
+  Rust `DispatchJobBuilder::idempotency_key`) so a retried use case sets one timer, and an expiry (`usecase.ExpiresAt`,
   `expiresAt`, `expires_at`) when a late delivery is worse than none.
 - **No in-process timer** (`time.AfterFunc`, a goroutine, a scheduled executor, `tokio::time::sleep`),
   **no loop over a due-date table, no workflow engine.** One is lost on restart; the other is load needing a lock.
@@ -151,10 +151,10 @@ Java: `jobType.builder(target, new OverdueCheck(id)).scheduledFor(due)...build()
 - A test delivers the job the use case wrote, twice, and asserts one effect: Go `fakeplatform`
   (`JobFromOutbox`, `JobFromEvent`, `Deliver`, `DeliverTo`), Java `ReceiverTesting.deliver` with
   `ReceiverTesting.Delivery.ofJob` / `ofEvent`, Rust `seroni_logres::{TestDelivery, deliver, deliver_to}`
-  (`TestDelivery::of_job` / `of_event`). A handler that reads context data gets it in the test
-  (Go `Job.ContextData`, Java `Delivery.withContextData`, Rust `TestDelivery::with_context_data`).
+  (`TestDelivery::of_job` / `of_event`), TypeScript `deliver`, `jobFromOutbox`, `jobFromEvent`
+  (`@seroni/logres/testing`). Context data reaches the test as Go `Job.ContextData`, Java
+  `Delivery.withContextData`, Rust `TestDelivery::with_context_data`, TypeScript `contextData`.
 - A test covers the handler's reject for data it can never process.
-- The event type, the subscription and its pool are in the application's definitions, and
-  `app sync --dry-run` lists them.
+- The event type, subscription and pool are in the definitions, and `app sync --dry-run` lists them.
 - Each new consumer has its own named endpoint, and its subscription's target is that endpoint.
 - For a timer: a test delivers it after the record has moved on and asserts no change and an ack.

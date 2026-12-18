@@ -1,10 +1,13 @@
 # Contract: tracing and logging
 
-Status: **approved 2026-12-03; built in Go and in Java.** Built in Go: the core package (`go/trace`), the core's
+Status: **approved 2026-12-03; built in Go and in Java, and in TypeScript (below).** Built in Go: the core package (`go/trace`), the core's
 settings, logger and tracer (`go/fw`), the spans of section 6.1, the trace context on outbox rows,
 the capture flag, the keep header, the database metrics, the profiling endpoints and the `fwvet`
 rule. Built in Java the same day: all of that but the profiling endpoints and the `fwvet` rule
-(section 15 says what differs and why). Not
+(section 15 says what differs and why). Built in TypeScript 2026-12-17: `@seroni/trace` (the wire, the tracer,
+the OTLP exporter, SQL naming, log correlation), the trace context in the outbox rows' `headers` column
+(`@seroni/usecase`), the capture flag (`@seroni/flags`), the database metrics (`@seroni/db`), the profiling
+endpoints (`@seroni/http`) and the lint rule `log-context` of `@seroni/lint` in place of the `fwvet` rule. Not
 built: the platform's part (section 11), without which a delivery starts a new trace. Plan item N3. Proposed the same day; the owner's rulings,
 which settle every question the proposal left open, are in section 13. Go first, then Java.
 

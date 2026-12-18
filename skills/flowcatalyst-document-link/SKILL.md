@@ -1,6 +1,6 @@
 ---
 name: flowcatalyst-document-link
-description: Use when a mail (or another message) of an application built on the FlowCatalyst framework must give its reader a document without a sign-in, such as an invoice sent to a customer who has no account (Go `doclinks`, Java `seroni-data` `DocumentLinks`, Rust `seroni-doclinks` `Links`). Covers making the link in the use case that sends the mail, the one route and its rate limit, expiry, use limits and revocation, the client prefix and the client gate, tests with doclinkstest or DocumentLinksTesting, and what never to do (a token table of your own, a signed URL in a body, the link in a log or an event).
+description: Use when a mail (or another message) of an application built on the FlowCatalyst framework must give its reader a document without a sign-in, such as an invoice sent to a customer who has no account (Go `doclinks`, Java `seroni-data` `DocumentLinks`, Rust `seroni-doclinks` `Links`, TypeScript `@seroni/doclinks` `Links`). Covers making the link in the use case that sends the mail, the one route and its rate limit, expiry, use limits and revocation, the client prefix and the client gate, tests with doclinkstest or DocumentLinksTesting, and what never to do (a token table of your own, a signed URL in a body, the link in a log or an event).
 ---
 
 # Giving a document by a link
@@ -10,9 +10,9 @@ secret, stored only as its SHA-256. One route, `GET {path}/{id}`, rate limited, 
 link with a `303` to an object-store read URL made for that request and valid one minute, and every
 other link with one and the same `404` page. The contract is `docs/contracts/document-links.md`.
 
-All three languages: Go `doclinks` (`doclinks/doclinkstest`), Java `seroni-data`
+All four languages: Go `doclinks` (`doclinks/doclinkstest`), Java `seroni-data`
 (`io.logres.seroni.doclinks`, `DocumentLinksTesting`), Rust `seroni-doclinks` (`Links`,
-`seroni_doclinks::testing`). There is no docs page, as for mail: nothing is sent until the platform
+`seroni_doclinks::testing`), TypeScript `@seroni/doclinks` (`Links`, `doclinkstest`). There is no docs page, as for mail: nothing is sent until the platform
 sends mail.
 
 ## Before you start
@@ -45,7 +45,9 @@ DocumentLinks links = DocumentLinks.builder(boot, db, parts, stores)
 
 Rust: declare `app.module(DocumentLinksModule::new())`, include `seroni_doclinks::table()` in
 `PartitionManager`, build with `Links::builder(&declared).db(db).stores(stores).limit(limit).clients(gate)`
-and mount with `links.mount(&mut router)`.
+and mount with `links.mount(&mut router)`. TypeScript: `app.module(DocumentLinksModule)`, `table()` given
+to the partitions, `declared.build(boot, { db, partitions, stores, limit, clients })` and
+`links.routes()` among the server's routes.
 
 | Setting or code | Meaning |
 |---|---|
@@ -83,7 +85,10 @@ let mail = Mail::builder(invoice_issued).to(Address::new(&addr)).html(render(&in
 Ok(Plan::save(loaded, &self.repo, issued).and_step(link.step()).and_step(self.mails.mail(cx, mail)?))
 ```
 
-- `links.New` (Java `create`, Rust `Links::new_link`) writes nothing; `link.Step()` (Java
+TypeScript: `links.newLink(ctx, { store: "invoices", key, downloadAs }, reference, { expiresMs })`
+answers a `Result`; `link.addTo(plan)` adds the row's step, beside the mail's step.
+
+- `links.New` (Java `create`, Rust `Links::new_link`, TypeScript `newLink`) writes nothing; `link.Step()` (Java
   `link.addTo(plan)`, Rust `Link::step` / `Link::add_to`) writes the row in the run's transaction.
   A retried attempt makes a new link and renders the mail again: never keep a link between attempts.
 - Outside a use case (a receiver that only notifies): `links.Write` / `mails.Send` (Java
@@ -95,8 +100,8 @@ Ok(Plan::save(loaded, &self.repo, issued).and_step(link.step()).and_step(self.ma
 
 | Option | Rule |
 |---|---|
-| `doclinks.Expires(d)`, `LinkOptions.expiresIn(d)`, `LinkOptions::expires_in(d)` | 1 hour to 90 days, default 30 days, from the injected clock |
-| `doclinks.MaxUses(n)`, `maxUses(n)`, `with_max_uses(n)` | 1 to 1,000, none by default; mail scanners pre-open links so leave room (5+) |
+| `doclinks.Expires(d)`, `LinkOptions.expiresIn(d)`, `LinkOptions::expires_in(d)`, TypeScript `expiresMs` | 1 hour to 90 days, default 30 days, from the injected clock |
+| `doclinks.MaxUses(n)`, `maxUses(n)`, `with_max_uses(n)`, TypeScript `maxUses` | 1 to 1,000, none by default; mail scanners pre-open links so leave room (5+) |
 | `DownloadAs` / `with_download_as` | the file name of the download; stored in plain text, so never a person's name |
 | the reference | required, ids only (`invoice:inv_7`), normally the mail's reference: revocation finds links by it |
 
@@ -111,6 +116,7 @@ return usecase.NewPlan(cancelled, usecase.Update(loaded, repo), revoke), nil
 
 Java: `links.revoke(cx, Revocation.byReference(...)).addTo(Plan.save(...))` (`Revocation.byId(id)`).
 Rust: `plan.and_step(links.revoke(cx, Revocation::by_reference(...))?)` (`Revocation::by_id(id)`).
+TypeScript: `links.revoke(ctx, Revocation.byReference(...))`, then the step's `addTo(plan)`.
 It reaches only the `Context`'s client's links that exist when the step runs: "revoke old, send new"
 is one plan with `revoke` before the new `link.Step()` / `link.step()`. Revoking nothing is not an
 error. A revoked link gets the one answer at once.
@@ -133,11 +139,11 @@ error. A revoked link gets the one answer at once.
 ## When you are done
 
 - A use-case test reads the row (`doclinkstest.Records`, `DocumentLinksTesting.records`,
-  `seroni_doclinks::testing::records`), extracts the link from the mail (`Find`, `find`) and visits it
+  `seroni_doclinks::testing::records`, TypeScript `doclinkstest.records(db)`), extracts the link from the mail (`Find`, `find`) and visits it
   (`Visit`, `visit`): a `303` whose `Location` the object routes serve.
 - A test moves the injected clock past the expiry (never waits) and shows refusal
   (`doclinkstest.Refused`, `DocumentLinksTesting.isRefused`, `seroni_doclinks::testing::refused`).
 - A revoking use case is tested: the old link is refused, a link made after it in the plan works.
-- `doclinks.Table()` / `DocumentLinks.table()` / `seroni_doclinks::table()` is registered with
+- `doclinks.Table()` / `DocumentLinks.table()` / `seroni_doclinks::table()` / TypeScript `table()` is registered with
   partitions, or start-up refuses.
 - The mail's bodies carry the link URL; nothing else in the change does.

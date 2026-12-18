@@ -132,7 +132,7 @@ Supports verifying files signed by SAP Integration Suite (CPI/BTP), banks, and S
 
 ## 7. Conformance vectors
 
-Shared fixtures live under `conformance/filesign/` and are verified across Go framework, Java framework, and SDKs:
+Shared fixtures live under `conformance/filesign/` and are verified across Go framework, Java framework, TypeScript framework (`@seroni/filesign`, `ts/packages/filesign/test/conformance.test.ts`), and SDKs:
 - `fcsig-v1.json`: single-file, multi-file, `EdDSA`, `RS256`, hybrid `EdDSA+ML-DSA-65`, hybrid `RS256+ML-DSA-65`, tampered payload, tampered manifest, wrong `clientId`, wrong `purpose`, wrong `issuer`, algorithm confusion, short/long ML-DSA-65 signature, policy enforcement (`classical` vs `hybrid` vs `pq`).
 - `zip-v1.json`: valid single-file & multi-file signed ZIPs (base64), tampered entry, extra unsigned entry, missing entry, zip-slip entry.
 - `cms-sap.json`: real OpenSSL-generated SAP-style CMS fixtures — detached DER, detached PEM, detached bare Base64, attached `.p7m` (RSA-SHA256 & ECDSA-P256-SHA256), self-signed PSE cert pinned, CA-chained cert, tampered payload, untrusted signer cert, expired cert, SHA-1 refusal & opt-in.

@@ -213,7 +213,8 @@ the principal. Rules: the principal stays the **subject** (the worker) and the a
 **operator**; an actor is present only on a request whose field token carries `act`, and only the
 request resolver sets it. `withPrincipal` clears it (an actor acts as one principal); `forClient` and
 the other copies keep it. It is added to the log attributes. Go `fw.Context.Actor()` /
-`WithActor(fw.Actor)`, Java `Context.findActor()` / `withActor(Actor)`.
+`WithActor(fw.Actor)`, Java `Context.findActor()` / `withActor(Actor)`, TypeScript the `actor` field of
+`Context` (`@seroni/core`, set through `createContext`).
 
 *Amended 2026-11-07 (fulfil-go fixes A3, A4):*
 
@@ -243,7 +244,8 @@ any other spelling (lower-case `anchor`) and no tier are not. Like the kind and 
 principal (refused without one) and `withPrincipal` clears it; `forClient` and the other copies keep it. It is
 not written to the outbox and not added to the log attributes. Go `cx.Tier()` / `IsPlatformOperator()` /
 `WithTier(tier)`, Java `tier()` / `findTier()` / `isPlatformOperator()` / `withTier(String)` and
-`Context.TIER_ANCHOR`; the canonical constructor gains a trailing `tier` component, the constructor without it
+`Context.TIER_ANCHOR`, TypeScript the `tier` field of `Context` (`@seroni/core`) and `isPlatformOperator(ctx)`
+(`@seroni/http`); the canonical constructor gains a trailing `tier` component, the constructor without it
 is kept.
 
 ### 3a. Work for one client after another (amendment 2026-10-18, friction F3 and F15)

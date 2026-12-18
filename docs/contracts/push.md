@@ -324,6 +324,11 @@ implementation offers the check ready-made, in two parts:
    `Pushes.TicketRoutes()` (`TicketPrefix` for another prefix), whose handler `Pushes.ServeTicket` is
    also what `fwui` registers under the UI prefix. A Go service does not start without a ticket key, so
    only a multi-application host that mints nothing answers `503`.
+
+   TypeScript (`@seroni/push-server`): the checked mint is `Pushes.checkedTicket(ctx, topics)`, which answers a
+   `Result` whose refusal names the reason `INVALID_TOPIC` or `TOPIC_FORBIDDEN`; the route is
+   `Pushes.routes()` (`prefix` for another prefix), which `PushListeners.create` of `@seroni/ui` registers under
+   the UI prefix.
 3. **A browser reader** gets its ticket from the route, and again when the reader asks for a new one;
    the ticket is held in memory only. `@seroni/push` has the request ready-made: `ticketsFromRoute()`
    is the reader's `getTickets` (a same-origin JSON post with the session cookie, redirects refused; a
@@ -1164,7 +1169,8 @@ a second place to hold them, in four languages, served nobody. So:
    ([server-rendered UI](server-rendered-ui.md) section 21). The page's element (`<fc-push>`) gets a
    ticket from the service's ticket route, subscribes at the gateway with it, and on a push, on
    `subscribed` and on `reset` makes Datastar fetch a fragment; the service still holds no stream. The
-   bridges stay, for a service without a gateway address. Built in Go; Java and Rust follow.
+   bridges stay, for a service without a gateway address. Built in Go and in TypeScript (`@seroni/ui`
+   `PushListeners`, `@seroni/kit` `PushListener`); Java and Rust follow.
 7. **Clients.** A reader's base URL is the platform's (`{platform}/api`): `POST /api/push/subscriptions`,
    `GET /api/push/stream`, `GET /api/push/keys`. The application still mints the tickets, in its own
    route; the gateway verifies them with the synced keys and applies the synced rules. A ticket grants

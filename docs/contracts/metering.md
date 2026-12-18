@@ -1,7 +1,7 @@
 # Contract: metering and usage statements
 
 Status: **written 2026-12-03 for plan item N4; approved 2026-12-04; the framework's half built in
-Go 2026-12-04 (`go/metering`, section 15) and in Java 2026-12-04 (`framework-metering`, section 16).** The owner ruled one point on 2026-12-03,
+Go 2026-12-04 (`go/metering`, section 15) and in Java 2026-12-04 (`framework-metering`, section 16); in TypeScript 2026-12-17 (`@seroni/metering`).** The owner ruled one point on 2026-12-03,
 confirmed seven on 2026-12-04 and ruled one more that day, on refused rows (section 13). It works end to end only against a
 platform with its half deployed (section 12; built on the platform's branch `platform/metering`,
 not released when this was written). Section 15 lists what the build settled and where it differs

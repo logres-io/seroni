@@ -123,6 +123,9 @@ AWS Cognito, Okta) without requiring FlowCatalyst-specific JWT claims.
   - Go: `auth.WithClaimsMapper(fn)` on `Declared.Build` and `NewPlatformTokens`
   - Java: `Auth.Builder.claimsMapper(mapper)` and `PlatformTokens.Builder.claimsMapper(mapper)`
   - Rust: `AuthConfig::with_claims_mapper(...)`
+  - TypeScript: the `claimsMapper` option of `@seroni/auth`'s module (a `ClaimsMapper`; `oidcClaimsMapper(...)` is
+    a ready-made one for standard providers, `defaultLogresClaimsMapper` the default), with `accessTokenAudience`
+    and `requireTokenUse` for the policy below
   - Signature receives the verified JWT claim map (`map[string]any` / `Map<String, Object>` /
     `&serde_json::Map<String, Value>`) and `withScopes bool`, returning `(Principal, bool)`.
 - **Access-token `token_use` & audience policy:**
