@@ -300,7 +300,8 @@ describe("profiling", () => {
     assert.ok(built.ok);
     assert.ok((await built.value.serve.start()).ok);
     const auth = { authorization: "Bearer pprof-token-0123456789" };
-    for (const h of [{}, { authorization: "Bearer wrong" }, { authorization: "Basic pprof-token-0123456789" }]) {
+    const refused: Record<string, string>[] = [{}, { authorization: "Bearer wrong" }, { authorization: "Basic pprof-token-0123456789" }];
+    for (const h of refused) {
       const r = await call(cap, "/debug/pprof/profile?seconds=0", { headers: h });
       assert.equal(r.status, 401);
       assert.equal(await r.text(), '{"error":"UNAUTHENTICATED","message":"a bearer token is required"}');

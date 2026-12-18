@@ -8,6 +8,7 @@ import {
   CorrelationId,
   createContext,
   formatStartupError,
+  instantFromMillis,
   jsonLogger,
   memoryEnvironment,
   memoryFileSystem,
@@ -19,17 +20,31 @@ import {
   textLogger,
   type AppDeclareOptions,
   type Boot,
+  type Clock,
   type Declaring,
 } from "../src/index.ts";
 
 const MS = 1_000_000n;
+
+/**
+ * A `FakeClock` at `iso`. `@seroni/testing` is compiled against this package's `dist`, so the checker takes its `Instant`
+ * for another brand than the one of `../src`; the instant is made again here from the same millisecond.
+ */
+function clockAt(iso: string): Clock {
+  const fake = FakeClock.atIso(iso);
+  return {
+    now: () => instantFromMillis(Number(fake.now())),
+    monotonicMs: () => fake.monotonicMs(),
+    monotonicNanos: () => fake.monotonicNanos(),
+  };
+}
 
 function declare(env: Record<string, string> = {}, opts: Partial<AppDeclareOptions> = {}): Declaring {
   return App.declare({
     name: "demo",
     fs: memoryFileSystem({}),
     env: memoryEnvironment({ APP_ENV: "test", ...env }),
-    clock: FakeClock.atIso("2026-12-17T08:00:00Z"),
+    clock: clockAt("2026-12-17T08:00:00Z"),
     ...opts,
   });
 }
@@ -153,7 +168,7 @@ describe("app.log.level and app.log.format", () => {
       actor: { id: "usr_2", type: "principal", name: "Never Logged" },
       application: ApplicationCode.of("orders"),
     });
-    const opts = { clock: FakeClock.atIso("2026-12-17T08:00:00Z"), write: (l: string) => void lines.push(l) };
+    const opts = { clock: clockAt("2026-12-17T08:00:00Z"), write: (l: string) => void lines.push(l) };
     jsonLogger(opts).info("hi", { x: 1 }, ctx);
     textLogger(opts).info("hi", {}, ctx);
     assert.equal(

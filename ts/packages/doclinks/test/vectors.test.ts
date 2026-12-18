@@ -238,6 +238,8 @@ describe("migration, table declaration, and static helpers", () => {
       env: { get: (k) => env.get(k) },
       fs: {
         readText: async () => ({ ok: false, error: "not-found" }),
+        readBytes: async () => ({ ok: false, error: "not-found" }),
+        listFiles: async () => ({ ok: false, error: "not-found" }),
         exists: async () => false,
       },
     });

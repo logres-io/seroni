@@ -765,6 +765,7 @@ describe("the in-process call span", () => {
         rename: () => {},
         markFailed: () => void (rec.failed = true),
         trustCaller: () => {},
+        markStream: () => {},
         carrier: () => undefined,
         end: () => void (rec.ended = true),
       };

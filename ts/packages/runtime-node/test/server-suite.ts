@@ -700,7 +700,6 @@ export function serverSuite(name: string, make: () => ServerAdapter, opts: Suite
         ...noopLogger(),
         info: (message, fields) => void seen.push({ message, fields: { ...fields } }),
         error: (message, fields) => void seen.push({ message, fields: { ...fields } }),
-        child: () => logger,
       };
       return { logger, of: (m) => seen.filter((l) => l.message === m).map((l) => l.fields) };
     };

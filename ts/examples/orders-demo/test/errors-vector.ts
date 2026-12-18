@@ -9,10 +9,11 @@ import {
   permission,
   serviceError,
   type Context,
+  type ErrorKind,
 } from "@seroni/core";
 import { TestClient, compileApp, type ContextResolver, type HttpMethod } from "@seroni/http";
 import { Bool, Int32, Int64, Opt, Rec, Str, Text, bind, operation, serveOperations, type BoundOperation } from "@seroni/openapi";
-import { useCaseError, type ErrorKind } from "@seroni/usecase";
+import { useCaseError } from "@seroni/usecase";
 
 /*
  * The runner of conformance/http/errors.json: what a client receives when a request is refused or fails.

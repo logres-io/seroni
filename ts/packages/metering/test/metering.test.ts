@@ -71,6 +71,12 @@ function emptyFs(): FileSystemPort {
     async readText() {
       return { ok: false, error: "not-found" };
     },
+    async readBytes() {
+      return { ok: false, error: "not-found" };
+    },
+    async listFiles() {
+      return { ok: false, error: "not-found" };
+    },
     async exists() {
       return false;
     },

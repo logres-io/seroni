@@ -37,7 +37,7 @@ interface Line {
 function recorder(): { logger: Logger; lines: Line[]; of(message: string): Line[] } {
   const lines: Line[] = [];
   const at = (level: string) => (message: string, fields?: object) => void lines.push({ level, message, fields: { ...fields } });
-  const logger: Logger = { ...noopLogger(), debug: at("debug"), info: at("info"), warn: at("warn"), error: at("error"), child: () => logger };
+  const logger: Logger = { ...noopLogger(), debug: at("debug"), info: at("info"), warn: at("warn"), error: at("error") };
   return { logger, lines, of: (message) => lines.filter((l) => l.message === message) };
 }
 

@@ -29,6 +29,7 @@ import {
   namedAddr,
   type MailSender,
 } from "../src/index.ts";
+import { standaloneDeclarations } from "./declarations.ts";
 
 const outboxStubModule = {
   id: "outbox",
@@ -242,11 +243,7 @@ describe("MailModule, settings, sync definitions, and log driver", () => {
     const otherAppType = defineMailType("orders:billing:invoice:other", "Other");
     // Declare otherAppType on a *different* module so it is globally marked declared,
     // but NOT declared on this Mails instance!
-    mailModule({ types: [otherAppType] }).declare({
-      moduleId: "mail",
-      setting: (spec) => ({ key: spec.key, spec }),
-      migrations: () => {},
-    });
+    mailModule({ types: [otherAppType] }).declare(standaloneDeclarations("mail"));
 
     const app = App.declare({
       name: "orders",

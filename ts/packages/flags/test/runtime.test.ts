@@ -130,7 +130,6 @@ function emptyFs(): FileSystemPort {
 function envFrom(entries: Record<string, string>): EnvironmentPort {
   return {
     get: (name) => entries[name],
-    entries: () => Object.entries(entries),
   };
 }
 

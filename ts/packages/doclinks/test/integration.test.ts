@@ -218,6 +218,8 @@ async function buildRig(opts: RigOptions = {}): Promise<
     env: { get: (k) => envMap.get(k) },
     fs: {
       readText: async () => ({ ok: false, error: "not-found" }),
+      readBytes: async () => ({ ok: false, error: "not-found" }),
+      listFiles: async () => ({ ok: false, error: "not-found" }),
       exists: async () => false,
     },
   });
@@ -295,6 +297,7 @@ async function buildRig(opts: RigOptions = {}): Promise<
     logger: boot.logger,
   });
 
+  // the `no*` options leave out what `build` requires, to see it refuse: hence the cast
   const linksRes = await dlDeclared.build(boot, {
     ...(opts.noDb ? {} : { db: iso.db }),
     partitions: parts,
@@ -302,7 +305,7 @@ async function buildRig(opts: RigOptions = {}): Promise<
     ...(opts.noLimit ? {} : { limit: limitMw }),
     ...(opts.clients !== undefined ? { clients: opts.clients } : {}),
     ...(opts.refusalPage !== undefined ? { refusalPage: opts.refusalPage } : {}),
-  });
+  } as Parameters<typeof dlDeclared.build>[1]);
   if (!linksRes.ok) {
     await iso.drop();
     return err({ problems: linksRes.error.problems });

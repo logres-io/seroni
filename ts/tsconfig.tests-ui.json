@@ -1,0 +1,21 @@
+// The one test that runs the UI's push reader core (`ui/packages/push/src/core.ts`, copied verbatim into field-js and
+// field-react-native). The UI records a scoped exception for that file (`ui/packages/push/tsconfig.app.json`): no
+// `noImplicitOverride`, since `PushError` declares `readonly cause?: unknown` over Error's, and no ambient `bun` types,
+// whose `typeof fetch` has `preconnect` that the reader's `fetch` option does not. Both are set here for this test
+// alone; every other test is checked by tsconfig.tests.json with the strict base and the bun types.
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "composite": false,
+    "declaration": false,
+    "declarationMap": false,
+    "sourceMap": false,
+    "allowImportingTsExtensions": true,
+    "noImplicitOverride": false,
+    "types": ["node"]
+  },
+  "include": [
+    "packages/push-server/test/ui-client.test.ts"
+  ]
+}

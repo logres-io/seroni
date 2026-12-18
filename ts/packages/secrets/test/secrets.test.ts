@@ -8,7 +8,6 @@ import {
   err,
   ok,
   Secret,
-  type LogEntry,
   type Logger,
 } from "@seroni/core";
 import { FakeClock } from "@seroni/testing";
@@ -23,6 +22,13 @@ import {
   type SecretStore,
 } from "../src/index.ts";
 
+interface LogEntry {
+  readonly timestamp: string;
+  readonly level: "debug" | "info" | "warn" | "error";
+  readonly message: string;
+  readonly fields: Readonly<Record<string, unknown>>;
+}
+
 function captureLogger(): { logger: Logger; entries: LogEntry[] } {
   const entries: LogEntry[] = [];
   const log = (level: LogEntry["level"], msg: string, fields?: Readonly<Record<string, unknown>>) => {
@@ -33,7 +39,6 @@ function captureLogger(): { logger: Logger; entries: LogEntry[] } {
     info: (m, f) => log("info", m, f),
     warn: (m, f) => log("warn", m, f),
     error: (m, f) => log("error", m, f),
-    with: () => logger,
   };
   return { logger, entries };
 }

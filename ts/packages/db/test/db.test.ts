@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
+import { formatStartupError } from "@seroni/core";
 import {
   buildSqlClientContractCases,
   createDbHandle,
@@ -153,7 +154,7 @@ describe("@seroni/db migrations conformance & Kysely typed SQL", () => {
       await other.value.rollback();
 
       const res = await run;
-      assert.ok(res.ok, res.ok ? "" : res.error.message);
+      assert.ok(res.ok, res.ok ? "" : formatStartupError(res.error));
       assert.equal(res.value.length, vec.rows.length);
       const left = await iso.client.query(
         "SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND database = " +

@@ -554,7 +554,7 @@ describe("PostgreSQL 18: mail through the outbox and the direct drivers", () => 
 
       const failed = await runner.run(mailingUseCase(b.mails, b.events, invoiceSent, "alice@acme.example", true), cx(), "inv_0");
       assert.ok(!failed.ok, "the run fails at its last write");
-      assert.deepEqual(smtpServer.captured.commands, [], "a run that did not commit sends nothing");
+      assert.equal(smtpServer.captured.commands.length, 0, "a run that did not commit sends nothing");
       assert.equal(sentCount(b.metrics()), 0);
 
       const run = await runner.run(mailingUseCase(b.mails, b.events, invoiceSent, "alice@acme.example"), cx(), "inv_1");
@@ -704,6 +704,7 @@ describe("PostgreSQL 18: mail through the outbox and the direct drivers", () => 
         assert.ok(msg.ok);
         const res = await withTransaction<Awaited<ReturnType<Mails["send"]>>, DbError>(iso.db, async (tx) =>
           ok(await b.mails.send(tx, cx(), msg.value)),
+        (dbErr) => dbErr,
         );
         assert.ok(res.ok);
         const sent = res.value;

@@ -198,7 +198,7 @@ describe("@seroni/http routing, middleware, health, and metrics", () => {
               method: "POST",
               path: "/items",
               body: Obj({ name: Str() }),
-              handler: (_r, c) => json(200, { name: c.body.name, client: c.ctx.client }),
+              handler: (_r, c) => json(200, { name: c.body.name, client: c.ctx?.client }),
             }),
           ],
         ),

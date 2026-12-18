@@ -13,10 +13,16 @@ import {
   defineKind,
   defineToken,
   type WorkflowBuilder,
+  type WorkflowKind,
   type Workflows,
 } from "../src/index.ts";
 import { approval, expenseBuilder, expenseKind, newBehavior } from "./expense.ts";
 import { HOUR, buildRig, makeCtx, type Rig, type RigOptions } from "./rig.ts";
+
+// The suites build the module from `../src`; `@seroni/logres/*` is compiled against the package's `dist`, whose classes with
+// `#private` fields are a different type to the checker. The same code runs; the cast only bridges the two declarations.
+const distWorkflows = (w: unknown): Parameters<typeof serveWorkflows>[1] => w as Parameters<typeof serveWorkflows>[1];
+
 
 let pg: Awaited<ReturnType<typeof acquireTestPostgres>>;
 const rigs: Rig[] = [];
@@ -46,10 +52,10 @@ async function rig(opts: RigOptions = {}, ...builders: readonly WorkflowBuilder<
   return res.value;
 }
 
-async function start(r: Rig, ctx: Context, kind: Parameters<Workflows["start"]>[1], input: unknown, opts = {}): Promise<string> {
+async function start<I, D, O>(r: Rig, ctx: Context, kind: WorkflowKind<I, D, O>, input: I, opts = {}): Promise<string> {
   let id = "";
   const res = await r.runPlan(ctx, (_cx, ev) => {
-    const s = r.workflows.start(ctx, kind, input as never, opts);
+    const s = r.workflows.start(ctx, kind, input, opts);
     if (!s.ok) return s;
     id = s.value.id;
     return ok(s.value.addTo(emit(ev)));
@@ -278,7 +284,7 @@ describe("start-up", () => {
   });
 
   it("refuses local delivery outside local and test, and webhooks without a base URL and key", async () => {
-    const limit: HttpMiddleware = async (_s, next) => next();
+    const limit: HttpMiddleware = async (s, next) => next(s);
     const res = await buildRig(pg.baseUrl, {
       env: { APP_ENV: "production" },
       build: { localDelivery: true, webhooks: { limit } },
@@ -346,7 +352,7 @@ describe("signed delivery through the real receivers", () => {
   it("delivers a signed job, rejects a forged one, and returns the sync definitions", async () => {
     const r = await rig({ skipDeliverTo: true }, expenseBuilder(newBehavior()) as never);
     const rc = receivers(r);
-    const defs = serveWorkflows(rc, r.workflows);
+    const defs = serveWorkflows(rc, distWorkflows(r.workflows));
     assert.ok(defs.ok, JSON.stringify(defs));
     assert.equal(defs.value.eventTypes[0]?.code, "orders:workflow:run:ended");
     const p = defs.value.processes[0];
@@ -381,7 +387,7 @@ describe("signed delivery through the real receivers", () => {
 
   it("serveWorkflows is refused beside local delivery", async () => {
     const r = await rig({ build: { localDelivery: true } }, expenseBuilder(newBehavior()) as never);
-    const res = serveWorkflows(receivers(r), r.workflows);
+    const res = serveWorkflows(receivers(r), distWorkflows(r.workflows));
     assert.ok(!res.ok);
   });
 });
@@ -393,7 +399,7 @@ describe("signed webhooks", () => {
       void holder;
       return limiter(s, next);
     };
-    let limiter: HttpMiddleware = async (_s, next) => next();
+    let limiter: HttpMiddleware = async (s, next) => next(s);
     const r = await rig(
       {
         env: { WORKFLOW_WEBHOOK_PUBLIC_BASE_URL: "https://hooks.test" },

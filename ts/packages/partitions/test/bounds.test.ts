@@ -469,12 +469,12 @@ describe("@seroni/partitions pure helpers", () => {
 
     const app = App.declare({
       name: "test-app",
-      env: { get: () => undefined, keys: () => [] },
+      env: { get: () => undefined },
       fs: {
         exists: async () => false,
         readText: async () => err("not-found" as const),
         readBytes: async () => err("not-found" as const),
-        listDir: async () => err("not-found" as const),
+        listFiles: async () => err("not-found" as const),
       },
     });
     app.module(partitionsModule);

@@ -1,6 +1,6 @@
 // Type-checks the tests, which the packages' own builds leave out (`bun run typecheck`, after `bun run build`).
-// The excluded files did not type-check when this was added (2026-12-18): fakes behind the interfaces they
-// stand in for, renamed exports. Take a file off the list once it passes; never add one.
+// Every test is checked here, except the lint fixtures (they are not tests) and the one test that runs the UI's push
+// reader core, which tsconfig.tests-ui.json checks under the UI's recorded exception. Never add a file to the list.
 {
   "extends": "./tsconfig.base.json",
   "compilerOptions": {
@@ -17,59 +17,6 @@
   ],
   "exclude": [
     "packages/lint/test/fixtures/**",
-    "examples/orders-demo/test/errors-vector.test.ts",
-    "examples/orders-demo/test/errors-vector.ts",
-    "packages/auth/test/field-testing.test.ts",
-    "packages/auth/test/field.test.ts",
-    "packages/auth/test/module.test.ts",
-    "packages/client-lifecycle/test/lifecycle.test.ts",
-    "packages/client-lifecycle/test/runs.test.ts",
-    "packages/client-settings/test/client-settings.postgres.test.ts",
-    "packages/client-settings/test/client-settings.unit.test.ts",
-    "packages/core/test/errlog-metrics.test.ts",
-    "packages/core/test/settings-commands.test.ts",
-    "packages/core/test/spans.test.ts",
-    "packages/db/test/db.test.ts",
-    "packages/db/test/observe.test.ts",
-    "packages/doclinks/test/integration.test.ts",
-    "packages/doclinks/test/vectors.test.ts",
-    "packages/flags/test/runtime.test.ts",
-    "packages/http/test/answer-end.test.ts",
-    "packages/http/test/concurrency.test.ts",
-    "packages/http/test/group.test.ts",
-    "packages/http/test/http.test.ts",
-    "packages/http/test/module.test.ts",
-    "packages/http/test/pipeline.test.ts",
-    "packages/http/test/sse.test.ts",
-    "packages/logres/test/definitions-sync.test.ts",
-    "packages/logres/test/module-boot.test.ts",
-    "packages/logres/test/module.test.ts",
-    "packages/logres/test/platform-config.test.ts",
-    "packages/logres/test/platform-secrets.test.ts",
-    "packages/longrun/test/extra.test.ts",
-    "packages/longrun/test/http.test.ts",
-    "packages/mail/test/conformance.test.ts",
-    "packages/mail/test/module.test.ts",
-    "packages/mail/test/postgres.test.ts",
-    "packages/mcp/test/mcp.test.ts",
-    "packages/mcp/test/rig.ts",
-    "packages/metering/test/metering.test.ts",
-    "packages/metering/test/postgres.test.ts",
-    "packages/objectstore/test/aws-tls.test.ts",
-    "packages/objectstore/test/aws.test.ts",
-    "packages/objectstore/test/lifecycle-routes.test.ts",
-    "packages/objectstore/test/s3.test.ts",
-    "packages/openapi/test/operation.test.ts",
-    "packages/partitions/test/bounds.test.ts",
-    "packages/push-server/test/ui-client.test.ts",
-    "packages/ratelimit/test/ratelimit.test.ts",
-    "packages/runtime-bun/test/server.test.ts",
-    "packages/runtime-node/test/server-suite.ts",
-    "packages/runtime-node/test/server.test.ts",
-    "packages/secrets/test/secrets.test.ts",
-    "packages/trace/test/framework-spans.test.ts",
-    "packages/trace/test/log-config-http.test.ts",
-    "packages/workflow/test/platform.test.ts",
-    "packages/workflow/test/pushes-lifecycle.test.ts"
+    "packages/push-server/test/ui-client.test.ts"
   ]
 }

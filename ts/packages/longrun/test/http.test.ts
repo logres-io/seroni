@@ -16,6 +16,11 @@ import {
   type Rig,
 } from "./rig.ts";
 
+// The suites build the module from `../src`; `@seroni/logres/*` is compiled against the package's `dist`, whose classes with
+// `#private` fields are a different type to the checker. The same code runs; the cast only bridges the two declarations.
+const distRuns = (runs: unknown): Parameters<typeof serveLongRuns>[1] => runs as Parameters<typeof serveLongRuns>[1];
+
+
 let release: () => void = () => {};
 const open: Rig[] = [];
 
@@ -193,7 +198,7 @@ describe("long runs: HTTP routes", () => {
       servicePrincipal: { id: PrincipalId.of("prn_svc_orders"), kind: "service", permissions: [] },
       clock: rig.clock,
     });
-    const served = serveLongRuns(receivers, rig.runs);
+    const served = serveLongRuns(receivers, distRuns(rig.runs));
     assert.ok(served.ok, JSON.stringify(served));
     assert.equal(served.value.eventTypes[0]?.code, "orders:long-run:run:ended");
     const compiled = compileApp({ routes: receivers.routes(), clock: rig.clock });

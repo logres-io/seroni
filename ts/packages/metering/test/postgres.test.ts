@@ -8,6 +8,7 @@ import {
   createContext,
   err,
   eventTypeCode,
+  formatStartupError,
   memoryLogger,
   ok,
   permission,
@@ -85,6 +86,12 @@ const SHIPMENT_EVENT_TYPE = eventTypeCode("orders:fulfilment:shipment:dispatched
 function emptyFs(): FileSystemPort {
   return {
     async readText() {
+      return { ok: false, error: "not-found" };
+    },
+    async readBytes() {
+      return { ok: false, error: "not-found" };
+    },
+    async listFiles() {
       return { ok: false, error: "not-found" };
     },
     async exists() {
@@ -228,7 +235,7 @@ describe("PostgreSQL 18 integration: outbox recording, UseCaseRunner, log driver
   async function freshDb(): Promise<IsolatedDatabase> {
     const iso = await createIsolatedDatabase(pg.baseUrl, createSqlClient);
     const migRes = await runMigrations(iso.db, [OUTBOX_MIGRATION_SET]);
-    assert.equal(migRes.ok, true, migRes.ok ? "" : migRes.error.message);
+    assert.equal(migRes.ok, true, migRes.ok ? "" : formatStartupError(migRes.error));
     const tblRes = await iso.client.execSimple(
       "CREATE TABLE shipments (id VARCHAR(64) PRIMARY KEY, client_id VARCHAR(100) NOT NULL, note TEXT NOT NULL, version INTEGER NOT NULL)",
     );
@@ -476,7 +483,8 @@ describe("PostgreSQL 18 integration: outbox recording, UseCaseRunner, log driver
           const evB = events.of(ctx, SHIPMENT_EVENT_TYPE, id, { part: "b" });
           const recA = meters.record(ctx, SHIPMENTS_DISPATCHED, 1, { reference: `${id}-a` });
           const recB = meters.record(ctx, PAGES_RENDERED, 7, { reference: `${id}-b` });
-          if (!recA.ok || !recB.ok) return err(toUseCaseError(!recA.ok ? recA.error : recB.error));
+          if (!recA.ok) return err(toUseCaseError(recA.error));
+          if (!recB.ok) return err(toUseCaseError(recB.error));
           const planA = andRecordUsage(emit(evA), recA.value);
           const planB = andRecordUsage(emit(evB), recB.value);
           return ok(andPlan(planA, planB));

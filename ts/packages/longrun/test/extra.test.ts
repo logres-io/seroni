@@ -8,6 +8,11 @@ import { acquireTestPostgres } from "@seroni/testing";
 import type { Disposition } from "../src/index.ts";
 import { acmeAnn, buildRig, httpClient, setAdminUrl, type Rig } from "./rig.ts";
 
+// The suites build the module from `../src`; `@seroni/logres/*` is compiled against the package's `dist`, whose classes with
+// `#private` fields are a different type to the checker. The same code runs; the cast only bridges the two declarations.
+const distRuns = (runs: unknown): Parameters<typeof serveLongRuns>[1] => runs as Parameters<typeof serveLongRuns>[1];
+
+
 let release: () => void = () => {};
 const open: Rig[] = [];
 
@@ -293,17 +298,17 @@ describe("long runs: more of the contract", () => {
 
   it("serveLongRuns needs the target base URL, and refuses a module that delivers locally", async () => {
     const rig = await rigOf({ skipTarget: true });
-    const none = serveLongRuns(receiversOf(rig, undefined), rig.runs);
+    const none = serveLongRuns(receiversOf(rig, undefined), distRuns(rig.runs));
     assert.ok(!none.ok);
     assert.ok(JSON.stringify(none.error.problems).includes("subscription-target-base-url"));
     // and without it no run can be started: nothing would deliver the jobs
     const refused = rig.runs.start(acmeAnn(), rig.kind, { pages: 1 });
     assert.ok(!refused.ok);
     const local = await rigOf({ local: true });
-    const beside = serveLongRuns(receiversOf(local, "https://orders.example.test"), local.runs);
+    const beside = serveLongRuns(receiversOf(local, "https://orders.example.test"), distRuns(local.runs));
     assert.ok(!beside.ok);
     assert.ok(JSON.stringify(beside.error.problems).includes("localDelivery"));
-    const good = serveLongRuns(receiversOf(rig, "https://orders.example.test/"), rig.runs);
+    const good = serveLongRuns(receiversOf(rig, "https://orders.example.test/"), distRuns(rig.runs));
     assert.ok(good.ok);
     assert.ok(rig.runs.start(acmeAnn(), rig.kind, { pages: 1 }).ok);
   });
@@ -311,7 +316,7 @@ describe("long runs: more of the contract", () => {
   it("the receiver refuses for good what the delivery gate rejects", async () => {
     const rig = await rigOf({ skipTarget: true });
     const receivers = receiversOf(rig, "https://orders.example.test");
-    assert.ok(serveLongRuns(receivers, rig.runs).ok);
+    assert.ok(serveLongRuns(receivers, distRuns(rig.runs)).ok);
     const id = await rig.startExport(acmeAnn(), 1);
     assert.ok(id.ok);
     rig.runs.gateDeliveries(async () => ok({ rejected: "the application does not serve this client" }));

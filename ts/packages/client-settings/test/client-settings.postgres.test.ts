@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import {
   ClientId,
+  CorrelationId,
   PrincipalId,
   createContext,
   err,
@@ -183,7 +184,8 @@ function makeSaveUseCase(
 function ctxFor(client: string): Context {
   return createContext({
     client: ClientId.of(client),
-    principal: PrincipalId.of("usr_1"),
+    correlation: CorrelationId.of("corr-settings-test"),
+    principal: { id: PrincipalId.of("usr_1"), kind: "user", permissions: [] },
   });
 }
 
@@ -617,7 +619,7 @@ describe("@seroni/client-settings PostgreSQL 18 conformance & integration", () =
         `[${sc.name}] row count mismatch`,
       );
       for (let rIdx = 0; rIdx < sc.rows.length; rIdx++) {
-        const actual = rowsRes.value.rows[rIdx]!;
+        const actual: Record<string, unknown> = rowsRes.value.rows[rIdx]!;
         const want = sc.rows[rIdx]!;
         assert.equal(actual["client_id"], want.client_id, `[${sc.name}] row ${rIdx} client_id`);
         assert.equal(Number(actual["version"]), want.version, `[${sc.name}] row ${rIdx} version`);

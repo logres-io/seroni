@@ -12,7 +12,7 @@ import {
   type MemoryLogger,
   type StartupError,
 } from "@seroni/core";
-import { runMigrations, type Db, type MigrationSet } from "@seroni/db";
+import { runMigrations, type Db, type MigrationSet, type SqlValue } from "@seroni/db";
 import { TestClient, compileApp } from "@seroni/http";
 import type { HttpTransport, TransportResponse } from "@seroni/httpclient";
 import { memoryLockStore } from "@seroni/locks";
@@ -220,7 +220,7 @@ describe("the receivers' secrets", () => {
     const b = await boot({
       register: (r) => {
         r.onDispatch(EVENT, async (ctx, d) => {
-          seen.push(`${d.jobId} ${JSON.stringify(d.data)} ${ctx.principal.id}`);
+          seen.push(`${d.jobId} ${JSON.stringify(d.data)} ${ctx.principal?.id}`);
           return DispatchResults.ack();
         });
         r.onScheduledJob(JOB, async () => JobResults.success({ closed: 3 }), { alwaysConcurrent: true });
@@ -447,7 +447,7 @@ describe("the outbox check and the purge of fw_dispatch_once", () => {
     }
   }
 
-  const exec = async (db: Db, sql: string, params: readonly unknown[] = []): Promise<void> => {
+  const exec = async (db: Db, sql: string, params: readonly SqlValue[] = []): Promise<void> => {
     const r = await db.execute(sql, params);
     assert.ok(r.ok, JSON.stringify(r));
   };

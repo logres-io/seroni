@@ -398,7 +398,8 @@ describe("AuthModule", () => {
       assert.equal((await post("/ui/things", type, { "Sec-Fetch-Site": "same-origin" })).status, 201, type);
     }
     assert.equal((await post("/ui/things", urlencoded, { Origin: "https://app.example.test" })).status, 201);
-    for (const more of [{ "Sec-Fetch-Site": "cross-site" }, { Origin: "https://evil.example" }, {}]) {
+    const crossOrigin: Record<string, string>[] = [{ "Sec-Fetch-Site": "cross-site" }, { Origin: "https://evil.example" }, {}];
+    for (const more of crossOrigin) {
       assert.deepEqual(await post("/ui/things", urlencoded, more), { status: 403, error: "CROSS_ORIGIN_REQUEST" }, JSON.stringify(more));
     }
     assert.equal((await post("/ui/things", "text/plain", { "Sec-Fetch-Site": "same-origin" })).status, 415);

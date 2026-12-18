@@ -91,7 +91,7 @@ function getGaugeOrCounter(
 ): number {
   const s = findMetricSeries(metrics, name, expectedLabels);
   assert.ok(s, `expected metric ${name} with labels ${JSON.stringify(expectedLabels)}`);
-  assert.notEqual(s.kind, "histogram");
+  if (s.kind === "histogram") assert.fail(`${name} is a histogram, which has no single value`);
   return s.value;
 }
 
@@ -113,12 +113,10 @@ function createBlockingRig(
   mwOpts?: ConcurrencyLimitOptions,
 ): BlockingRig {
   const limRes = createConcurrencyLimiter("api", policy);
-  assert.equal(limRes.ok, true);
   if (!limRes.ok) throw new Error(limRes.error.problems[0]?.message);
   const limiter = limRes.value;
 
   const mwRes = concurrencyLimit(limiter, mwOpts);
-  assert.equal(mwRes.ok, true);
   if (!mwRes.ok) throw new Error(mwRes.error.problems[0]?.message);
 
   const entered: string[] = [];
@@ -151,7 +149,6 @@ function createBlockingRig(
       }),
     ],
   });
-  assert.equal(compiled.ok, true);
   if (!compiled.ok) throw new Error(compiled.error.problems[0]?.message);
 
   const client = new TestClient(compiled.value);

@@ -91,7 +91,7 @@ describe("workflow.changed pushes", () => {
     const pushes = new FakePushes();
     const rig = await rigOf(b, { build: { pushes }, env: { WORKFLOW_PROGRESS_INTERVAL: "0s" } });
     const id = await start(rig, A, "x1");
-    assert.deepEqual(pushes.seen, [], "nothing is pushed at the start");
+    assert.equal(pushes.seen.length, 0, "nothing is pushed at the start");
     await run(rig);
     rig.clock.advanceMs(HOUR);
     await run(rig);

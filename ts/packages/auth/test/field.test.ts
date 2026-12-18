@@ -19,6 +19,7 @@ import { compileApp, json, route, TestClient } from "@seroni/http";
 import {
   ServiceClient,
   noCircuitBreaker,
+  type HttpClientError,
   type HttpTransport,
   type TransportResponse,
 } from "@seroni/httpclient";
@@ -933,15 +934,15 @@ describe("@seroni/auth — DPoP proof verifier & field token unit tests", () => 
   it("returns unavailable (503) when JWKS cannot be fetched initially", async () => {
     const clock = new FakeClock(nowSec * 1000);
     const failingTransport: HttpTransport = {
-      async send(): Promise<Result<TransportResponse, { readonly kind: "network"; readonly message: string }>> {
-        return err({ kind: "network", message: "ECONNREFUSED" });
+      async send(): Promise<Result<TransportResponse, HttpClientError>> {
+        return err({ kind: "connect", service: "idp", method: "GET", pathTemplate: "/.well-known/jwks.json", message: "ECONNREFUSED" });
       },
     };
     const client = new ServiceClient({
       name: "idp",
       baseUrl: issuer,
       transport: failingTransport,
-      breaker: noCircuitBreaker(),
+      circuitBreaker: noCircuitBreaker(),
     });
     const jwks = new JwksCache({ client, jwksPath: "/.well-known/jwks.json", clock });
     const verifier = new FieldTokens({

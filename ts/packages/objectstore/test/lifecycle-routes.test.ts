@@ -185,10 +185,11 @@ describe("ObjectStores lifecycle, settings, and owner rulings", () => {
     }
 
     // Production WITH key succeeds; production WITHOUT public base URL also succeeds
-    for (const env of [
+    const envs: Record<string, string>[] = [
       { APP_ENV: "production", OBJECT_STORES_SIGNED_URLS_PUBLIC_BASE_URL: "https://orders.example.test", OBJECT_STORES_SIGNED_URLS_KEY: TEST_KEY },
       { APP_ENV: "production" },
-    ]) {
+    ];
+    for (const env of envs) {
       const { boot, declared } = await bootApp(env);
       const res = await ObjectStores.builder().declared(declared).store("docs", memoryStore()).build(boot);
       assert.equal(res.ok, true);

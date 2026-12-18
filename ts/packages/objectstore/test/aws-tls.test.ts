@@ -79,7 +79,8 @@ describe("AWS_CA_BUNDLE", () => {
     assert.deepEqual(s3.seen, ["HEAD /acme-bucket", "GET /acme-bucket/a.txt"]);
     assert.deepEqual(sts.seen, ["POST /"]);
 
-    for (const other of [{}, { AWS_CA_BUNDLE: await file("other.pem", createTestAuthority("other").ca) }]) {
+    const others: Record<string, string>[] = [{}, { AWS_CA_BUNDLE: await file("other.pem", createTestAuthority("other").ca) }];
+    for (const other of others) {
       assert.equal((await create({ ...env, ...other })).ok, false);
     }
     assert.equal(s3.seen.length + sts.seen.length, 3);
