@@ -22,7 +22,7 @@ import org.jspecify.annotations.Nullable;
 /**
  * The module's static files, served from the jar: the kit stylesheet ({@code kit.css}, the Tailwind
  * build of {@code ui-kit/theme}), Datastar ({@code datastar.js}, 1.0.5, vendored), the icon sprite,
- * the islands ({@code fc-code-editor.js}, {@code fc-diagram.js} and {@code mermaid.min.js}) and the
+ * the islands ({@code fc-code-editor.js}, {@code fc-diagram.js}, {@code fc-push.js} and {@code mermaid.min.js}) and the
  * licence notices the third-party files travel with, plus the application's own files ({@link
  * #withFile}, for example its theme). They are read once; each URL carries a content hash ({@code
  * ?v=}) so it can be cached for a year, and the files answer {@code If-None-Match} with 304.
@@ -49,6 +49,13 @@ public final class UiAssets {
   /** The sha256 of {@code fc-diagram.js} (hand-written, no build). */
   public static final String DIAGRAM_SHA256 = "a2e44d19efabcc50964f8fbaeb7da7d43e3c553864e3bb94ba185c75ca23945c";
 
+  /**
+   * The sha256 of {@code fc-push.js} as built by {@code ui-kit/islands/push} from its own source and
+   * the push reader core (first-party code only); a test pins it so a hand edit or an unrecorded
+   * rebuild fails.
+   */
+  public static final String PUSH_SHA256 = "dc9369c2148d596f333cc003f87579fb21119d19a5ca980411ee8e6b273c7d2f";
+
   private static final String JS = "text/javascript; charset=utf-8";
   private static final String TEXT = "text/plain; charset=utf-8";
 
@@ -59,6 +66,7 @@ public final class UiAssets {
           Map.entry("lucide-sprite.svg", "image/svg+xml"),
           Map.entry("fc-code-editor.js", JS),
           Map.entry("fc-diagram.js", JS),
+          Map.entry("fc-push.js", JS),
           Map.entry("mermaid.min.js", JS),
           Map.entry("LICENSE-datastar.md", TEXT),
           Map.entry("LICENSE-lucide.txt", TEXT),

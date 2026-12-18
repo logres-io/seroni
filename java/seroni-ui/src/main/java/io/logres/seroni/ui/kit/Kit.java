@@ -1493,4 +1493,20 @@ public final class Kit {
   public static Content workflowProgress(Props.WorkflowProgress p) {
     return component("workflow_progress", params(p));
   }
+
+  /**
+   * The push listener (push-listener.md): the {@code <fc-push>} element, which listens at the push
+   * gateway from the browser and dispatches one DOM event when something the page shows has
+   * changed; with {@code refresh}, Datastar then fetches the fragment again. It renders nothing
+   * visible and the service holds no stream. The document must load {@code fc-push.js} ({@code
+   * Views.Builder#pushGateway} lists it in every document).
+   *
+   * @param p props
+   * @return the component
+   * @throws IllegalArgumentException (while rendering) for an invalid id, gateway, topic, event name
+   *     or path
+   */
+  public static Content pushListener(Props.PushListener p) {
+    return component("push_listener", params(p));
+  }
 }

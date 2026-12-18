@@ -11,6 +11,7 @@ import io.logres.seroni.core.Declarer;
 import io.logres.seroni.core.Problem;
 import io.logres.seroni.core.StartupException;
 import io.logres.seroni.database.Database;
+import io.logres.seroni.usecase.InvalidPushException;
 import io.logres.seroni.usecase.OutboxWriter;
 import io.logres.seroni.usecase.Push;
 import io.logres.seroni.usecase.Tx;
@@ -44,7 +45,9 @@ import org.slf4j.LoggerFactory;
  *       statement that also wakes the platform's outbox processor, so it is sent only if the
  *       transaction commits.
  *   <li><b>Tickets.</b> {@link #ticket} and {@link #ticketWith} mint a ticket with {@code
- *       push.ticket.key}; a reader presents it to the gateway ({@code {platform}/api}).
+ *       push.ticket.key}; a reader presents it to the gateway ({@code {platform}/api}). {@link
+ *       #checkedTicket} mints only for topics the declared rules allow the caller, and {@link
+ *       PushTicketRoutes} is the ready-made route over it (push contract 6.4a).
  *   <li><b>Sync.</b> {@link #rules()} and {@link #jwks()} are what {@code PlatformPush} in {@code
  *       seroni-logres} sends the gateway ({@code POST /api/applications/{app}/push/sync}).
  * </ul>
@@ -409,6 +412,81 @@ public final class Pushes {
         throw e;
       }
     }
+  }
+
+  /**
+   * The answer of {@link #checkedTicket}: a ticket, or why none was minted.
+   */
+  public sealed interface CheckedTicket {
+    /**
+     * A ticket was minted: every topic is allowed.
+     *
+     * @param ticket the ticket (JWS compact); a credential, never logged
+     */
+    record Issued(String ticket) implements CheckedTicket {
+      @Override
+      public String toString() {
+        return "Issued[ticket withheld]";
+      }
+    }
+
+    /** No topic, more than 100, or a topic that is not a well-formed concrete topic of this application. */
+    record InvalidTopics() implements CheckedTicket {}
+
+    /** A topic that no declared rule allows the context; nothing was minted for any topic. */
+    record Forbidden() implements CheckedTicket {}
+  }
+
+  /**
+   * The checked mint (push contract 6.4a): a ticket for 1 to 100 concrete topics of this
+   * application, minted only when every topic is allowed, for the context, by at least one declared
+   * rule (6.3, {@link Rule#allows}, which the {@code rules} cases of {@code
+   * conformance/push/topics.json} fix). One topic no rule allows refuses the whole request and
+   * nothing is minted. {@link #ticket} stays for an application that does its own check: a ticket
+   * for a pattern, a ticket bound to a key, a stream expiry. {@link PushTicketRoutes} is the route
+   * that calls this and nothing else.
+   *
+   * @param context who the ticket is for
+   * @param topics the topics; none may be a pattern or a placeholder, another application's, or null
+   * @return the ticket, or the refusal
+   */
+  public CheckedTicket checkedTicket(Context context, List<@Nullable String> topics) {
+    if (topics.isEmpty() || topics.size() > MAX_TICKET_TOPICS) {
+      return new CheckedTicket.InvalidTopics();
+    }
+    for (@Nullable String topic : topics) {
+      if (!isConcreteTopicOfApplication(topic)) {
+        return new CheckedTicket.InvalidTopics();
+      }
+    }
+    for (@Nullable String topic : topics) {
+      if (!allowedByAny(rules, context, java.util.Objects.requireNonNull(topic))) {
+        return new CheckedTicket.Forbidden();
+      }
+    }
+    return new CheckedTicket.Issued(ticket(context, topics.toArray(new String[0])));
+  }
+
+  private boolean isConcreteTopicOfApplication(@Nullable String topic) {
+    if (topic == null || !topic.startsWith(application + ":")) {
+      return false;
+    }
+    try {
+      Push.checkTopic(topic);
+      return true;
+    } catch (InvalidPushException e) {
+      return false;
+    }
+  }
+
+  /** Whether one of the rules lets the context subscribe to the topic: what the checked mint decides with. */
+  static boolean allowedByAny(List<Rule> rules, Context context, String topic) {
+    for (Rule rule : rules) {
+      if (rule.allows(context, topic)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /** Binds a ticket further ({@link #ticketWith}). */

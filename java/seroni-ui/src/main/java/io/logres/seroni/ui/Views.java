@@ -75,6 +75,9 @@ public final class Views {
   private static final int FLASH_MAX_AGE_SECONDS = 60;
   private static final Pattern FLASH_KEY = Pattern.compile("[a-z0-9-]{1,64}");
 
+  /** The asset name of the island that defines the {@code <fc-push>} element. */
+  public static final String PUSH_SCRIPT = "fc-push.js";
+
   private final UiAssets assets;
   private final String titleSuffix;
   private final @Nullable Function<Request, Props.AppShell> shell;
@@ -83,6 +86,9 @@ public final class Views {
   private final Map<String, Props.FlashMessage> flashes;
   private final boolean plainCookies;
   private final String csp;
+  private final @Nullable String pushGateway;
+  private final boolean pushGatewayLoopback;
+  private final List<String> documentScripts;
   private final LocaleResolver locales;
   private final Bundle bundle;
   private final List<String> themeUrls;
@@ -98,7 +104,14 @@ public final class Views {
     this.loginParam = b.loginParam;
     this.flashes = Map.copyOf(b.flashes);
     this.plainCookies = b.plainCookies;
-    this.csp = ViewCsp.policy(b.scriptHashes, b.imageSources);
+    List<String> connectSources = new ArrayList<>(b.connectSources);
+    List<String> documentScripts = new ArrayList<>(b.documentScripts);
+    String gateway = pushGateway(b, connectSources, documentScripts);
+    this.pushGateway = gateway;
+    this.pushGatewayLoopback = gateway != null && Props.PushListener.loopbackGatewayOrigin(gateway) != null;
+    this.csp = ViewCsp.policy(b.scriptHashes, b.imageSources, connectSources, b.loopbackConnectSources);
+    scriptUrls(documentScripts); // refuses a name that is not a JavaScript asset
+    this.documentScripts = List.copyOf(documentScripts);
     String theme = b.theme;
     if (theme != null) {
       byte[] css = b.assets.content(theme);
@@ -116,6 +129,48 @@ public final class Views {
       this.themeUrls = List.of();
     }
     this.clientTheme = b.clientTheme;
+  }
+
+  /**
+   * Checks the configured push gateway ({@link Builder#pushGateway}) and, for a usable one, adds
+   * its origin to the connect sources and {@code fc-push.js} to the scripts of every document.
+   *
+   * @return the gateway's base URL, or null when there is none
+   */
+  private static @Nullable String pushGateway(Builder b, List<String> connectSources, List<String> documentScripts) {
+    String gateway = b.pushGateway;
+    if (gateway == null || gateway.isEmpty()) {
+      return null;
+    }
+    String origin = Props.PushListener.gatewayOrigin(gateway);
+    String loopbackOrigin = Props.PushListener.loopbackGatewayOrigin(gateway);
+    boolean local = b.loopbackConnectSources;
+    if (origin == null && loopbackOrigin != null) {
+      if (!local) {
+        throw new IllegalArgumentException(
+            "a plain-http push gateway on a loopback host is for the local and test environments only; "
+                + "the push gateway must be https://host[:port] followed by path segments, for example https://platform.example.com/api");
+      }
+      origin = loopbackOrigin;
+    }
+    if (origin == null) {
+      if (local && gateway.startsWith("http://") && Props.PushListener.gatewayOrigin("https://" + gateway.substring("http://".length())) != null) {
+        LOG.warn(
+            "ui: the push gateway is plain http on a host that is not localhost or 127.0.0.1, which the page policy does not allow;"
+                + " pages use the polling bridge");
+        return null;
+      }
+      throw new IllegalArgumentException(
+          "the push gateway must be https://host[:port] followed by path segments, for example https://platform.example.com/api"
+              + (local
+                  ? ", or in local and test http://localhost[:port] or http://127.0.0.1[:port] followed by path segments (write [::1] as localhost)"
+                  : ""));
+    }
+    // the element may be patched into any page, so every document loads its script, and the policy
+    // lets a script reach the gateway's origin and nothing else
+    connectSources.add(origin);
+    documentScripts.add(PUSH_SCRIPT);
+    return gateway;
   }
 
   /**
@@ -139,6 +194,10 @@ public final class Views {
     private boolean plainCookies;
     private final List<String> scriptHashes = new ArrayList<>();
     private final List<String> imageSources = new ArrayList<>();
+    private final List<String> connectSources = new ArrayList<>();
+    private final List<String> documentScripts = new ArrayList<>();
+    private @Nullable String pushGateway;
+    private boolean loopbackConnectSources;
     private LocaleResolver locales = LocaleResolver.englishOnly();
     private Bundle bundle = Bundle.kit();
     private @Nullable String theme;
@@ -282,6 +341,79 @@ public final class Views {
     }
 
     /**
+     * Lets a script of a page send requests to another host: the source is added to the policy's
+     * {@code connect-src} after {@code 'self'} (contract section 6 rule 1, amended 2026-12-18).
+     * The one use the module has for it is the platform's push gateway, which {@link
+     * #pushGateway} adds itself. Call it once per host; a host given twice appears once, where it
+     * was first given. Nothing else in the policy changes.
+     *
+     * @param source an {@code https} origin, as {@link #imageSource} takes; with {@link
+     *     #loopbackConnectSources()} a plain-{@code http} origin on {@code localhost} or {@code
+     *     127.0.0.1} too; checked by {@link #build()} ({@link ViewCsp#policy(List, List, List)})
+     * @return this
+     */
+    public Builder connectSource(String source) {
+      this.connectSources.add(source);
+      return this;
+    }
+
+    /**
+     * Says the application runs in local or test, where the platform may be on the developer's own
+     * machine: the page policy then also takes a plain-{@code http} connect source on {@code
+     * localhost} or {@code 127.0.0.1} ({@link #connectSource}, and the gateway of {@link
+     * #pushGateway}). Nothing here reads the environment: the application's wiring calls this, as
+     * it calls {@link #plainHttpCookies()}, from its own environment and never in a deployed one.
+     *
+     * @return this
+     */
+    public Builder loopbackConnectSources() {
+      this.loopbackConnectSources = true;
+      return this;
+    }
+
+    /**
+     * Lists an island script that every document loads, by asset name, after Datastar and before a
+     * page's own: for an element that a patch may add to any page. {@link #pushGateway} lists
+     * {@code fc-push.js} this way.
+     *
+     * @param assetName a JavaScript asset of {@link UiAssets}, for example {@code fc-push.js}
+     * @return this
+     */
+    public Builder documentScript(String assetName) {
+      this.documentScripts.add(assetName);
+      return this;
+    }
+
+    /**
+     * Tells the views where the platform's push gateway is, so pages can update the moment a push
+     * arrives (server-rendered-ui contract section 21): the gateway's public base URL, {@code
+     * {platform}/api}, as the browser reaches it ({@code PlatformClient.pushBaseUrl()} in {@code
+     * seroni-logres} gives the configured one; this module does not depend on it, so the
+     * application passes the value). {@link #build()} adds the gateway's origin to the page
+     * policy's {@code connect-src} and loads {@code fc-push.js} in every document. Null or empty is
+     * no gateway: pages then stay live through the polling bridge ({@link PushLive}).
+     *
+     * <p>The URL is {@code https://host[:port]} followed by path segments, lower case, with no
+     * wildcard, user-info, query, fragment or trailing slash; anything else fails {@link
+     * #build()}. For a platform on a developer's own machine, when {@link
+     * #loopbackConnectSources()} says the environment is local or test: a plain-{@code http} URL on
+     * {@code localhost} or {@code 127.0.0.1} ({@code [::1]} is written as {@code localhost}) is a
+     * gateway like any other, with its origin in the policy; a plain-{@code http} URL on any other
+     * host cannot be one, so {@link #build()} logs one warning and goes on without a gateway.
+     * Without {@link #loopbackConnectSources()} any plain-{@code http} URL fails {@link #build()}.
+     *
+     * <p>The gateway answers a browser only from an origin in the platform's allowed origins: an
+     * operator adds the service's origin there. Nothing registers it.
+     *
+     * @param baseUrl the gateway's base URL, or null or empty for none
+     * @return this
+     */
+    public Builder pushGateway(@Nullable String baseUrl) {
+      this.pushGateway = baseUrl;
+      return this;
+    }
+
+    /**
      * Links the application's theme, one CSS file of design token values added to the assets with
      * {@link UiAssets#withFile}, after the kit's stylesheet (contract server-rendered-ui.md section
      * 18 rules 7 and 8). {@link #build()} checks it with {@link ThemeFile#check}.
@@ -316,12 +448,32 @@ public final class Views {
      * Builds the helper.
      *
      * @return the views
-     * @throws IllegalArgumentException for a malformed script hash or image source, and for a theme
+     * @throws IllegalArgumentException for a malformed script hash, image source, connect source or
+     *     push gateway, for a document script that is not a JavaScript asset, and for a theme
      *     that is not a CSS asset or fails {@link ThemeFile#check} (naming the line and the rule)
      */
     public Views build() {
       return new Views(this);
     }
+  }
+
+  /**
+   * The push gateway's base URL the views were built with ({@link Builder#pushGateway}).
+   *
+   * @return the URL, empty when there is no gateway
+   */
+  public Optional<String> pushGateway() {
+    return Optional.ofNullable(pushGateway);
+  }
+
+  /**
+   * Whether the push gateway is a plain-{@code http} loopback one ({@link
+   * Builder#loopbackConnectSources()}): the listeners then carry {@code allowLoopback}.
+   *
+   * @return true for a loopback gateway
+   */
+  boolean pushGatewayLoopback() {
+    return pushGatewayLoopback;
   }
 
   /**
@@ -449,7 +601,7 @@ public final class Views {
       List<String> scripts,
       UnaryOperator<Props.AppShell> shellEdit) {
     Objects.requireNonNull(shellEdit);
-    List<String> urls = scriptUrls(scripts);
+    List<String> urls = scriptUrls(java.util.stream.Stream.concat(documentScripts.stream(), scripts.stream()).toList());
     Content wrapped = wrap(content);
     if (isDatastar(request)) {
       return stream(request, patches -> patches.outer(wrapped));

@@ -84,6 +84,21 @@ class FlowCatalystModuleTest {
   }
 
   @Test
+  void thePushGatewayIsTheBaseUrlWithApiAndADisabledModuleHasNone() {
+    try (Running<FlowCatalyst.Service> app = start(env(platform.baseUrl()))) {
+      assertThat(app.services().client().pushBaseUrl()).isEqualTo(platform.baseUrl() + "/api");
+    }
+    try (Running<FlowCatalyst.Service> app = start(env(platform.baseUrl() + "/"))) {
+      assertThat(app.services().client().pushBaseUrl()).isEqualTo(platform.baseUrl() + "/api");
+    }
+    try (Running<FlowCatalyst.Service> app = start(Map.of("FLOWCATALYST_ENABLED", "false"))) {
+      assertThatIllegalStateException()
+          .isThrownBy(app.services().client()::pushBaseUrl)
+          .withMessageContaining("disabled");
+    }
+  }
+
+  @Test
   void theTokenRequestIsClientCredentialsWithTheSecretInTheBody() throws InterruptedException {
     try (Running<FlowCatalyst.Service> app = start(env(platform.baseUrl()))) {
       awaitFirstTokenAttempt();
