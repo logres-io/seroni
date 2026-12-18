@@ -247,11 +247,30 @@ func TestLiveBridgeSendsHeartbeatWhenIdle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(80 * time.Millisecond)
-	cancel()
-	body, _ := io.ReadAll(resp.Body)
-	_ = resp.Body.Close()
-	if !strings.Contains(string(body), ": ping\n\n") {
-		t.Fatalf("expected SSE heartbeat comment in body, got:\n%s", string(body))
+	// Read until the heartbeat arrives, with a generous deadline: a fixed sleep raced the 25 ms
+	// heartbeat under -race on a loaded machine.
+	t.Cleanup(cancel)
+	got := make(chan string, 1)
+	go func() {
+		var seen strings.Builder
+		buf := make([]byte, 512)
+		for {
+			n, err := resp.Body.Read(buf)
+			seen.Write(buf[:n])
+			if strings.Contains(seen.String(), ": ping\n\n") || err != nil {
+				got <- seen.String()
+				return
+			}
+		}
+	}()
+	select {
+	case body := <-got:
+		if !strings.Contains(body, ": ping\n\n") {
+			t.Fatalf("expected SSE heartbeat comment in body, got:\n%s", body)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no SSE heartbeat within 5s")
 	}
+	cancel()
+	_ = resp.Body.Close()
 }
