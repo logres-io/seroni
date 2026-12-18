@@ -78,88 +78,97 @@ const ANY = /^/;
 type Rule = RegExp;
 
 // Element -> attribute -> rules (any one passing keeps the attribute). bluemonday checks the element's rules, then
-// the global ones; a URL attribute that passes them must then pass the URL check (URL_ATTRS).
-const ELEMENTS: Readonly<Record<string, Readonly<Record<string, readonly Rule[]>>>> = {
-  article: {},
-  aside: {},
-  details: { open: [/^(|open)$/i] },
-  figure: {},
-  section: {},
-  summary: {},
-  h1: { id: [HEADING_ID] },
-  h2: { id: [HEADING_ID] },
-  h3: { id: [HEADING_ID] },
-  h4: { id: [HEADING_ID] },
-  h5: { id: [HEADING_ID] },
-  h6: { id: [HEADING_ID] },
-  hgroup: {},
-  blockquote: { cite: [ANY] },
-  br: {},
-  div: {},
-  hr: {},
-  p: {},
-  span: {},
-  wbr: {},
-  a: { href: [ANY] },
-  map: { name: [/^([\p{L}\p{N}_-]+)$/u] },
-  area: { alt: [PARAGRAPH], coords: [/^([0-9]+,)+[0-9]+$/], href: [ANY], rel: [SPACE_SEPARATED_TOKENS], shape: [/^(default|circle|rect|poly)$/i] },
-  img: {
-    usemap: [/^#[\p{L}\p{N}_-]+$/iu],
-    align: [IMAGE_ALIGN],
-    alt: [PARAGRAPH],
-    height: [NUMBER_OR_PERCENT],
-    width: [NUMBER_OR_PERCENT],
-    src: [ANY],
-  },
-  abbr: {},
-  acronym: {},
-  cite: {},
-  code: { class: [/^language-[A-Za-z0-9_+-]+$/] },
-  dfn: {},
-  em: {},
-  figcaption: {},
-  mark: {},
-  s: {},
-  samp: {},
-  strong: {},
-  sub: {},
-  sup: {},
-  var: {},
-  q: { cite: [ANY] },
-  time: { datetime: [ISO8601] },
-  b: {},
-  i: {},
-  pre: {},
-  small: {},
-  strike: {},
-  tt: {},
-  u: {},
-  bdi: { dir: [DIRECTION] },
-  bdo: { dir: [DIRECTION] },
-  rp: {},
-  rt: {},
-  ruby: {},
-  del: { cite: [PARAGRAPH, ANY], datetime: [ISO8601] },
-  ins: { cite: [PARAGRAPH, ANY], datetime: [ISO8601] },
-  ol: { type: [LIST_TYPE] },
-  ul: { type: [LIST_TYPE] },
-  li: { type: [LIST_TYPE], value: [INTEGER] },
-  dl: {},
-  dt: {},
-  dd: {},
-  table: { height: [NUMBER_OR_PERCENT], width: [NUMBER_OR_PERCENT], summary: [PARAGRAPH] },
-  caption: {},
-  col: { align: [CELL_ALIGN], height: [NUMBER_OR_PERCENT], width: [NUMBER_OR_PERCENT], span: [INTEGER], valign: [CELL_VALIGN] },
-  colgroup: { align: [CELL_ALIGN], height: [NUMBER_OR_PERCENT], width: [NUMBER_OR_PERCENT], span: [INTEGER], valign: [CELL_VALIGN] },
-  thead: { align: [CELL_ALIGN], valign: [CELL_VALIGN] },
-  tr: { align: [CELL_ALIGN], valign: [CELL_VALIGN] },
-  td: cell(),
-  th: cell(),
-  tbody: { align: [CELL_ALIGN], valign: [CELL_VALIGN] },
-  tfoot: { align: [CELL_ALIGN], valign: [CELL_VALIGN] },
-  meter: { value: [NUMBER], min: [NUMBER], max: [NUMBER], low: [NUMBER], high: [NUMBER], optimum: [NUMBER] },
-  progress: { value: [NUMBER], max: [NUMBER] },
-};
+// the global ones; a URL attribute that passes them must then pass the URL check (URL_ATTRS). Every table is a Map:
+// element and attribute names come from the input, and a plain object would answer `constructor` or `__proto__`.
+type Rules = ReadonlyMap<string, readonly Rule[]>;
+
+function table<V>(entries: Readonly<Record<string, V>>): ReadonlyMap<string, V> {
+  return new Map(Object.entries(entries));
+}
+
+const ELEMENTS: ReadonlyMap<string, Rules> = new Map(
+  Object.entries<Readonly<Record<string, readonly Rule[]>>>({
+    article: {},
+    aside: {},
+    details: { open: [/^(|open)$/i] },
+    figure: {},
+    section: {},
+    summary: {},
+    h1: { id: [HEADING_ID] },
+    h2: { id: [HEADING_ID] },
+    h3: { id: [HEADING_ID] },
+    h4: { id: [HEADING_ID] },
+    h5: { id: [HEADING_ID] },
+    h6: { id: [HEADING_ID] },
+    hgroup: {},
+    blockquote: { cite: [ANY] },
+    br: {},
+    div: {},
+    hr: {},
+    p: {},
+    span: {},
+    wbr: {},
+    a: { href: [ANY] },
+    map: { name: [/^([\p{L}\p{N}_-]+)$/u] },
+    area: { alt: [PARAGRAPH], coords: [/^([0-9]+,)+[0-9]+$/], href: [ANY], rel: [SPACE_SEPARATED_TOKENS], shape: [/^(default|circle|rect|poly)$/i] },
+    img: {
+      usemap: [/^#[\p{L}\p{N}_-]+$/iu],
+      align: [IMAGE_ALIGN],
+      alt: [PARAGRAPH],
+      height: [NUMBER_OR_PERCENT],
+      width: [NUMBER_OR_PERCENT],
+      src: [ANY],
+    },
+    abbr: {},
+    acronym: {},
+    cite: {},
+    code: { class: [/^language-[A-Za-z0-9_+-]+$/] },
+    dfn: {},
+    em: {},
+    figcaption: {},
+    mark: {},
+    s: {},
+    samp: {},
+    strong: {},
+    sub: {},
+    sup: {},
+    var: {},
+    q: { cite: [ANY] },
+    time: { datetime: [ISO8601] },
+    b: {},
+    i: {},
+    pre: {},
+    small: {},
+    strike: {},
+    tt: {},
+    u: {},
+    bdi: { dir: [DIRECTION] },
+    bdo: { dir: [DIRECTION] },
+    rp: {},
+    rt: {},
+    ruby: {},
+    del: { cite: [PARAGRAPH, ANY], datetime: [ISO8601] },
+    ins: { cite: [PARAGRAPH, ANY], datetime: [ISO8601] },
+    ol: { type: [LIST_TYPE] },
+    ul: { type: [LIST_TYPE] },
+    li: { type: [LIST_TYPE], value: [INTEGER] },
+    dl: {},
+    dt: {},
+    dd: {},
+    table: { height: [NUMBER_OR_PERCENT], width: [NUMBER_OR_PERCENT], summary: [PARAGRAPH] },
+    caption: {},
+    col: { align: [CELL_ALIGN], height: [NUMBER_OR_PERCENT], width: [NUMBER_OR_PERCENT], span: [INTEGER], valign: [CELL_VALIGN] },
+    colgroup: { align: [CELL_ALIGN], height: [NUMBER_OR_PERCENT], width: [NUMBER_OR_PERCENT], span: [INTEGER], valign: [CELL_VALIGN] },
+    thead: { align: [CELL_ALIGN], valign: [CELL_VALIGN] },
+    tr: { align: [CELL_ALIGN], valign: [CELL_VALIGN] },
+    td: cell(),
+    th: cell(),
+    tbody: { align: [CELL_ALIGN], valign: [CELL_VALIGN] },
+    tfoot: { align: [CELL_ALIGN], valign: [CELL_VALIGN] },
+    meter: { value: [NUMBER], min: [NUMBER], max: [NUMBER], low: [NUMBER], high: [NUMBER], optimum: [NUMBER] },
+    progress: { value: [NUMBER], max: [NUMBER] },
+  }).map(([tag, rules]) => [tag, table(rules)]),
+);
 
 function cell(): Readonly<Record<string, readonly Rule[]>> {
   return {
@@ -179,15 +188,15 @@ function cell(): Readonly<Record<string, readonly Rule[]>> {
 }
 
 // bluemonday's AllowStandardAttributes, on every allowed element.
-const GLOBAL: Readonly<Record<string, readonly Rule[]>> = {
+const GLOBAL: Rules = table<readonly Rule[]>({
   dir: [DIRECTION],
   lang: [LANG],
   id: [GLOBAL_ID],
   title: [PARAGRAPH],
-};
+});
 
 // The attributes bluemonday's linkable check runs the URL check on, by element.
-const URL_ATTRS: Readonly<Record<string, string>> = { a: "href", area: "href", blockquote: "cite", del: "cite", ins: "cite", q: "cite", img: "src" };
+const URL_ATTRS: ReadonlyMap<string, string> = table({ a: "href", area: "href", blockquote: "cite", del: "cite", ins: "cite", q: "cite", img: "src" });
 
 const SCHEMES = new Set(["http", "https", "mailto"]);
 
@@ -217,13 +226,13 @@ function passes(rules: readonly Rule[] | undefined, value: string): boolean {
 }
 
 function cleanAttrs(tag: string, attrs: readonly Attr[]): Attr[] {
-  const own = ELEMENTS[tag] ?? {};
+  const own = ELEMENTS.get(tag);
   const out: Attr[] = [];
   const seen = new Set<string>();
   for (const a of attrs) {
     if (seen.has(a.name)) continue;
-    const ok = passes(own[a.name], a.value) || passes(GLOBAL[a.name], a.value);
-    if (ok && URL_ATTRS[tag] === a.name && !allowedUrl(a.value)) continue;
+    const ok = passes(own?.get(a.name), a.value) || passes(GLOBAL.get(a.name), a.value);
+    if (ok && URL_ATTRS.get(tag) === a.name && !allowedUrl(a.value)) continue;
     if (ok) {
       seen.add(a.name);
       out.push({ name: a.name, value: a.value });
@@ -256,7 +265,7 @@ function writeNode(n: Node, out: string[]): void {
     if (attrs !== undefined) out.push(`<input${attrs.map((a) => (a.value === "" ? ` ${a.name}` : ` ${a.name}="${escapeHtml(a.value)}"`)).join("")}>`);
     return;
   }
-  const allowed = Object.hasOwn(ELEMENTS, tag);
+  const allowed = ELEMENTS.has(tag);
   const attrs = allowed ? cleanAttrs(tag, el.attrs) : [];
   if (!allowed || (attrs.length === 0 && !WITHOUT_ATTRS.has(tag))) {
     writeChildren(el, out);

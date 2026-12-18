@@ -215,6 +215,13 @@ const HOSTILE: string[] = [
   "<pre>\n\nx</pre>",
   "<pre>\nx</pre>",
   "<table><td>a</td></table><caption>x</caption>",
+  // names an object literal would answer from its prototype, as attributes and as elements
+  '<p constructor="x">a</p><constructor title="t">b</constructor>',
+  '<p __proto__="x">a</p><__proto__ title="t">b</__proto__>',
+  '<p toString="x">a</p><toString title="t">b</toString>',
+  '<p valueOf="x">a</p><valueOf title="t">b</valueOf>',
+  '<p hasOwnProperty="x">a</p><hasOwnProperty title="t">b</hasOwnProperty>',
+  '<p prototype="x">a</p><prototype title="t">b</prototype>',
 ];
 
 type Node = DefaultTreeAdapterMap["node"];
@@ -301,6 +308,12 @@ describe("sanitiser: a hostile corpus", () => {
 
   it("checks the URL of a cite that the paragraph rule allows", () => {
     assert.equal(sanitizeHtml('<del cite="a:b">x</del><del cite="/why">y</del>'), '<del>x</del><del cite="/why">y</del>');
+  });
+
+  it("treats names an object would inherit as unknown", () => {
+    for (const n of ["constructor", "__proto__", "toString", "valueOf", "hasOwnProperty", "prototype"]) {
+      assert.equal(sanitizeHtml(`<p ${n}="x">a</p><a href="/x" ${n}="y">b</a><${n}>c</${n}>`).replace(/&lt;.*$/, ""), '<p>a</p><a href="/x">b</a>' + (n === "__proto__" ? "" : "c"));
+    }
   });
 
   it("judges URLs as a URL parser reads them", () => {
