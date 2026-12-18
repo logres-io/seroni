@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { err, ok, type Context, type Result } from "@seroni/core";
 import { route, type Route } from "@seroni/http";
 import { kitBundle, type Bundle, type LocaleResolver } from "@seroni/i18n";
-import { checkThemeFile, clientThemeProblem, tokenValuesCss, tokenValuesEmpty, type ClientTheme } from "@seroni/theme";
+import { checkThemeFile, clientThemeProblem, tokenValuesCss, tokenValuesEmpty, type Brand, type ClientTheme } from "@seroni/theme";
 import type { Assets } from "./assets.ts";
 import { pagePolicy, type PagePolicyOptions } from "./csp.ts";
 import {
@@ -38,8 +38,28 @@ const LOGIN_PATH = /^\/[A-Za-z0-9/_-]*$/;
 const LOGIN_PARAM = /^[A-Za-z][A-Za-z0-9_]*$/;
 const CLIENT_THEME_FILE = "client/theme.css";
 
-/** An application's shell around the flash stack and the page, for a request; `undefined` for none. */
-export type ShellComponent = (req: Request, ctx: Context | undefined) => ((children: Html) => Html) | undefined;
+/**
+ * A page's edit of the shell's props (section 19): a function from the props a props-based shell (the kit's
+ * `appShell`) built for the request to the props the document renders. Typed loosely here, because the props are
+ * the kit's; the kit's shell applies it as `(p: AppShellProps) => AppShellProps`.
+ */
+export type ShellEdit = (props: never) => unknown;
+
+/** What the document gives its shell besides the request: the client's brand and the page's edit. */
+export interface ShellPage {
+  /** The brand of the request's client theme (section 18 rule 11), when it has one. */
+  readonly brand?: Brand | undefined;
+  /** The page's edit of the shell's props ({@link PageOptions.shellEdit}). */
+  readonly edit?: ShellEdit | undefined;
+}
+
+/**
+ * An application's shell around the flash stack and the page, for a request; `undefined` for none. The kit's
+ * `appShell(propsFor)` is one (Go `WithShell`: it fills the theme, the client's brand and the navigation's state
+ * and applies a page's edit); a function of the application's own that ignores `page` is Go's
+ * `WithShellComponent`.
+ */
+export type ShellComponent = (req: Request, ctx: Context | undefined, page: ShellPage) => ((children: Html) => Html) | undefined;
 
 export interface ViewsOptions {
   /** The component kit the documents are rendered with (`kitLook` of `@seroni/kit`, or an application's copy). */
@@ -84,6 +104,8 @@ export interface PageOptions {
   readonly scripts?: readonly string[];
   /** The answer carries a credential shown once: `Cache-Control: no-store` (section 20). */
   readonly noStore?: boolean;
+  /** Edits the shell's props for this page (section 19); a shell that is not props-based ignores it. */
+  readonly shellEdit?: ShellEdit;
 }
 
 export interface StreamOptions {
@@ -296,7 +318,7 @@ export class Views {
     const theme = await this.#clientThemeFor(req, opts.ctx);
     if (!theme.ok) this.#report(req, theme.error);
     const cx = this.context(req);
-    const shell = this.#o.shell?.(req, opts.ctx);
+    const shell = this.#o.shell?.(req, opts.ctx, { brand: theme.ok ? theme.value.theme.brand : undefined, edit: opts.shellEdit });
     const { messages: flashes, hadCookie } = this.#takeFlash(req, cx);
     const cssUrls = this.#stylesheets.map((s) => this.assets.url(s));
     if (theme.ok && theme.value.css !== "") cssUrls.push(`${this.clientThemePath()}?v=${cssVersion(theme.value.css).version}`);

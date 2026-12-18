@@ -1,4 +1,4 @@
-import { fragment, h, refuse, svgImageSource, withContext, type Attrs, type Child, type Html } from "@seroni/views";
+import { fragment, h, refuse, svgImageSource, withContext, type Attrs, type Child, type Html, type ShellComponent } from "@seroni/views";
 import { Icon } from "./icon.ts";
 import { orDefault, spread } from "./kit.ts";
 import {
@@ -21,8 +21,10 @@ import {
   navToggleExpr,
   type NavGroup,
   type NavItem,
+  navOpenFromRequest,
+  navScrollFromRequest,
 } from "./nav.ts";
-import { COOKIE_TAIL, cookieValue, ThemeChoices, type ThemeChoice } from "./theme.ts";
+import { COOKIE_TAIL, cookieValue, themeFromRequest, ThemeChoices, type ThemeChoice } from "./theme.ts";
 
 /** The signed-in user shown in the sidebar footer and the user menu. */
 export interface ShellUser {
@@ -390,4 +392,39 @@ export function AppShell(p: AppShellProps, ...children: Child[]): Html {
       h("main", { class: "p-[24px]" }, ...children),
     ),
   ]);
+}
+
+function brandEmpty(b: Brand | undefined): boolean {
+  return b === undefined || ((b.name ?? "") === "" && (b.logoUrl ?? "") === "" && (b.logoSvg ?? "") === "" && (b.logoHeight ?? 0) === 0);
+}
+
+/**
+ * The kit's shell for `Views` (Go `views.WithShell`): `propsFor` answers the shell's props for a request
+ * (`undefined`: that document has no shell). A page's edit (`PageOptions.shellEdit`, server-rendered-ui section
+ * 19) is applied to them first; then what the props leave empty is filled in, as Go's views does: the theme from
+ * the cookies, the brand from the request's client theme, the open navigation section and its scroll offset from
+ * their cookies.
+ *
+ * ```ts
+ * Views.create(assets, { look: kitLook, shell: appShell((req, ctx) => ({ appName: "Orders", nav, user })) })
+ * ```
+ */
+export function appShell(propsFor: (req: Request, ctx: Parameters<ShellComponent>[1]) => AppShellProps | undefined): ShellComponent {
+  return (req, ctx, page) => {
+    const base = propsFor(req, ctx);
+    if (base === undefined) return undefined;
+    let p: AppShellProps = page.edit === undefined ? base : (page.edit as unknown as (q: AppShellProps) => AppShellProps)(base);
+    if (p.theme === undefined) p = { ...p, theme: themeFromRequest(req).choice };
+    if (brandEmpty(p.brand) && !brandEmpty(page.brand)) p = { ...p, brand: page.brand as Brand };
+    if ((p.navOpen ?? "") === "") {
+      const open = navOpenFromRequest(req);
+      if (open !== "") p = { ...p, navOpen: open };
+    }
+    if ((p.navScroll ?? 0) === 0) {
+      const scroll = navScrollFromRequest(req);
+      if (scroll !== 0) p = { ...p, navScroll: scroll };
+    }
+    const props = p;
+    return (children) => AppShell(props, children);
+  };
 }
