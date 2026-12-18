@@ -23,6 +23,7 @@
     "@seroni/openapi": "workspace:*"
   },
   "devDependencies": {
+    "@seroni/push-server": "workspace:*",
     "@seroni/runtime": "workspace:*",
     "@seroni/testing": "workspace:*"
   }

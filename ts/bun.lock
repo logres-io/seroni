@@ -78,6 +78,7 @@
         "@seroni/redis": "workspace:*",
       },
       "devDependencies": {
+        "@seroni/push-server": "workspace:*",
         "@seroni/runtime": "workspace:*",
         "@seroni/testing": "workspace:*",
       },
@@ -586,7 +587,6 @@
         "@seroni/longrun": "workspace:*",
         "@seroni/push-server": "workspace:*",
         "@seroni/schema": "workspace:*",
-        "@seroni/theme": "workspace:*",
         "@seroni/views": "workspace:*",
         "@seroni/workflow": "workspace:*",
       },
@@ -615,7 +615,6 @@
         "@seroni/core": "workspace:*",
         "@seroni/http": "workspace:*",
         "@seroni/i18n": "workspace:*",
-        "@seroni/theme": "workspace:*",
       },
       "devDependencies": {
         "@seroni/testing": "workspace:*",
