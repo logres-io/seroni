@@ -31,7 +31,7 @@ public final class SampleItemRepository implements Repository<SampleItemId, Samp
   }
 
   /**
-   * Lists every sample item belonging to {@code client}, ordered by id.
+   * Lists every sample item belonging to {@code client}, newest first (id descending).
    *
    * @param db the database
    * @param client the owning client

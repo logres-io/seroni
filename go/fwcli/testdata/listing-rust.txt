@@ -4,7 +4,7 @@
 .gitignore	
 .sqlx/query-16673b78b9116025fec3b8b5d635021cd425422e92784689ce7398f4fa34e35c.json	Aggregate,plural_snake
 .sqlx/query-292507e613065cc780155ac526197e8ea40ad9192eb6876f6d0d82a7bcd5036f.json	plural_snake
-.sqlx/query-5da14de71fe0ed0d8172c66144a159609b3c1a1f0f640d2ef8728e99efdffd6d.json	Aggregate,plural_snake
+.sqlx/query-57cad30567eb6fa6154978927da80b37a3babffded4c50641b1bf09abb5ee082.json	Aggregate,plural_snake
 .sqlx/query-e1f380ecb406216d10cad96cd6e6d992567fbe62717e7468fa721b6538ad9b62.json	plural_snake
 .sqlx/query-ee5e1e17b8b1187cd0161f07474f8e805476a3004721d90809c670e3e96b110d.json	plural_snake
 AGENTS.md	Aggregate,app,plural_snake,port,title

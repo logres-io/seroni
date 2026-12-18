@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id AS \"id: SampleItemId\",\n                      client_id AS \"client_id: ClientId\",\n                      version,\n                      title AS \"title: SampleItemTitle\",\n                      status AS \"status: SampleItemStatus\",\n                      flagged,\n                      created_at AS \"created_at: PgTimestamptz\",\n                      updated_at AS \"updated_at: PgTimestamptz\"\n                 FROM sample_items\n                WHERE client_id = $1\n                ORDER BY id",
+  "query": "SELECT id AS \"id: SampleItemId\",\n                      client_id AS \"client_id: ClientId\",\n                      version,\n                      title AS \"title: SampleItemTitle\",\n                      status AS \"status: SampleItemStatus\",\n                      flagged,\n                      created_at AS \"created_at: PgTimestamptz\",\n                      updated_at AS \"updated_at: PgTimestamptz\"\n                 FROM sample_items\n                WHERE client_id = $1\n                ORDER BY id DESC",
   "describe": {
     "columns": [
       {
@@ -60,5 +60,5 @@
       false
     ]
   },
-  "hash": "a678f1ecdb519ca5e9202eebfd48fbfb62ae6a1669e828198b675aeb6495a1cd"
+  "hash": "26fbc6503c1ee03d698a2e82c4c569766f977c281c8e9a0cfa8abdb17abe688a"
 }

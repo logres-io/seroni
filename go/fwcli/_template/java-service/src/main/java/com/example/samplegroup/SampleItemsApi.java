@@ -110,7 +110,7 @@ public final class SampleItemsApi {
   public static final Operation<NoBody, Page<SampleItemView>> LIST =
       Operation.get("/api/sample-items", new TypeRef<Page<SampleItemView>>() {})
           .id("listSampleItems")
-          .summary("List the client's sample items")
+          .summary("List the client's sample items, newest first")
           .tag("sample-items")
           .query(STATUS, LIMIT, AFTER)
           .permission(READ)

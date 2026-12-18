@@ -11,14 +11,14 @@ SELECT version, title, status, created_at, updated_at
  WHERE id = :id AND client_id = :client_id;
 
 -- name: listByClient :many
--- All sample items of a client, ordered by id.
+-- All sample items of a client, newest first (id descending).
 -- param: client_id io.logres.seroni.context.ClientId
 -- column: id com.example.samplegroup.SampleItemId
 -- column: status enum com.example.samplegroup.SampleItemStatus
 SELECT id, version, title, status, created_at, updated_at
   FROM sample_items
  WHERE client_id = :client_id
- ORDER BY id;
+ ORDER BY id DESC;
 
 -- name: insertRow :exec
 -- param: id com.example.samplegroup.SampleItemId
