@@ -26,7 +26,11 @@ export interface PushHubOptions {
   readonly fetch?: typeof fetch;
   /** The stream GET. Default: `globalThis.fetch`. */
   readonly streamFetch?: typeof fetch;
-  /** Mints tickets for the topics, from the application's own endpoint. */
+  /**
+   * Gets tickets for the topics. `ticketsFromRoute()` is this over the service's ticket route
+   * (`POST /api/push/ticket`, push contract 6.4a): an application writes neither the endpoint nor
+   * the request.
+   */
   readonly getTickets?: (topics: string[]) => Promise<string[]>;
   readonly eventTypes?: string[];
   readonly eventSource?: PushStreamOptions["eventSource"];

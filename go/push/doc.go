@@ -6,9 +6,9 @@
 // (usecase.Push in a use case, [Pushes.Publish] outside one), so it is sent only if that
 // transaction commits; the platform's outbox processor hands the row to the Logres push gateway,
 // which holds the log, serves the streams and applies the application's topic rules. The service
-// declares the rules ([Declared.Topic]), mints the tickets that grant topics ([Pushes.Ticket]) and
-// syncs its rules and the public ticket keys to the gateway ([Pushes.GatewaySync], sent by the
-// flowcatalyst module). Its push.driver is platform, the default; postgres or redis fails the
+// declares the rules ([Declared.Topic]), mints the tickets that grant topics and syncs its rules
+// and the public ticket keys to the gateway ([Pushes.GatewaySync], sent by the flowcatalyst
+// module). Its push.driver is platform, the default; postgres or redis fails the
 // start-up, and the settings of a host are ignored with one warning.
 //
 //	pd := push.Declare(app)                                       // in main: settings and rules
@@ -16,6 +16,13 @@
 //	pd.Topic("fulfil:field-worker:{principal}:jobs")
 //	pushes, err := pd.Build(ctx, b, db, nil)
 //	runner, err := usecase.NewRunner(b, outbox, db, pushes.RunnerOption())
+//	tickets, err := pushes.TicketRoutes()                         // POST /api/push/ticket, among the server's tables
+//
+// A browser front end gets its ticket from that route (push contract 6.4a): the application writes
+// no ticket endpoint. The route is the checked mint, [Pushes.TicketUnderRules], which mints only
+// for topics the declared rules allow the caller, so declare a rule for every topic a front end
+// follows. The plain mint ([Pushes.Ticket], [Pushes.TicketWith]) checks nothing: it is for an
+// application that has done an access check the rules cannot express.
 //
 // The rest of the package is the host the gateway is built on. A host that serves many
 // applications (the gateway) builds the module with [MultiApplication]; see the contract's

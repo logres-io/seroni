@@ -301,7 +301,9 @@ implementation offers the check ready-made, in two parts:
    and nothing is minted. The plain mint (6.4) stays, for an application that does its own check: a
    ticket for a pattern, a ticket bound to a key, a stream expiry.
 2. **The route.** `POST {prefix}/push/ticket`, the prefix being the service's API prefix (`/api` by
-   default), body `{"topics": ["..."]}`, answer `200 {"ticket": "..."}` with `Cache-Control: no-store`.
+   default), body `{"topics": ["..."]}` of at most 64 KiB (65,536 bytes: 100 topics of 255 characters with
+   their JSON, as the server-rendered UI's route), answer `200 {"ticket": "..."}` with
+   `Cache-Control: no-store`.
    It is authenticated as the service's other routes are (a session or a bearer token gives the
    `Context`); under a cookie session the cross-origin guard of the sessions contract applies to it as
    to any other post. It calls the checked mint and nothing else.
@@ -310,19 +312,29 @@ implementation offers the check ready-made, in two parts:
    |---|---|
    | `400 VALIDATION` | the body is not that JSON; no topic or more than 100; a topic that is not a well-formed concrete topic of this application |
    | `401` | no `Context` |
+   | `413` | a body over 64 KiB (the service's answer to any body over a route's limit) |
    | `403 TOPIC_FORBIDDEN` | a topic the declared rules do not allow this `Context`. The message names no topic |
-   | `503` | the service has no ticket key (the answer of the plain mint) |
+   | `503` | the service has no ticket key (the answer of the plain mint) (an implementation whose service cannot start without a ticket key never answers it) |
 
    The server-rendered UI's ticket route ([server-rendered UI](server-rendered-ui.md) section 21 rule 4)
    is this route under the UI prefix: both call the checked mint.
+
+   Go: the checked mint is `Pushes.TicketUnderRules(cx, topics...)`, whose refusals are the errors
+   `ErrInvalidTicketTopic` and `ErrTopicForbidden` (and `ErrNoTicketKey`); the route is the table
+   `Pushes.TicketRoutes()` (`TicketPrefix` for another prefix), whose handler `Pushes.ServeTicket` is
+   also what `fwui` registers under the UI prefix. A Go service does not start without a ticket key, so
+   only a multi-application host that mints nothing answers `503`.
 3. **A browser reader** gets its ticket from the route, and again when the reader asks for a new one;
-   the ticket is held in memory only.
+   the ticket is held in memory only. `@seroni/push` has the request ready-made: `ticketsFromRoute()`
+   is the reader's `getTickets` (a same-origin JSON post with the session cookie, redirects refused; a
+   refusal is a `PushError` with the code `TICKET` and the status). The `<fc-push>` element makes the
+   same request itself.
 4. **Never logged, stored or put in a URL:** the ticket. A refusal is logged with the caller and the
    count of topics, never the topics' values (they may hold identifiers).
 5. **Tests every implementation carries:** allowed topics give a ticket with the right claims; no
    `Context`; one refused topic among allowed ones refuses all; a topic of another application; a
-   pattern or placeholder; no topic and 101 topics; a malformed body; the header; the `rules` cases
-   against the function the checked mint uses.
+   pattern or placeholder; no topic and 101 topics; a malformed body; a body over the limit; the header;
+   the `rules` cases against the function the checked mint uses.
 
 ## 7. Reconnecting, resets and expiry
 

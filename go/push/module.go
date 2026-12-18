@@ -710,8 +710,10 @@ type TicketOptions struct {
 
 // Ticket mints a ticket (push contract 6.4) granting topics (patterns as in rules, each placeholder
 // matching any one segment, at most 100) to whoever holds it, for cx's client, valid for
-// [TicketTTL]. Mint it in the application's own endpoint, after its own access check, for an
-// authenticated caller only.
+// [TicketTTL]. It checks nothing about who may read the topics: mint it only after an access check
+// of the application's own, for an authenticated caller. Where a reader asks for topics the
+// declared rules can decide, use [Pushes.TicketUnderRules] (the checked mint), or mount
+// [Pushes.TicketRoutes] and write no endpoint at all.
 func (p *Pushes) Ticket(cx fw.Context, topics ...string) (string, error) {
 	return p.TicketWith(cx, TicketOptions{}, topics...)
 }
@@ -722,7 +724,7 @@ func (p *Pushes) TicketWith(cx fw.Context, o TicketOptions, topics ...string) (s
 		return "", fw.ErrZeroContext
 	}
 	if p.keysSet == nil {
-		return "", errors.New("push: no push.ticket.key is configured; this host mints no tickets")
+		return "", ErrNoTicketKey
 	}
 	if len(topics) == 0 || len(topics) > MaxTicketTopics {
 		return "", fmt.Errorf("push: a ticket grants 1 to %d topic patterns", MaxTicketTopics)

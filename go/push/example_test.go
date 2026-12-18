@@ -102,17 +102,38 @@ func ExamplePushes_PublishAlone() {
 	_ = announce
 }
 
-// Ticket gives a browser a short-lived token for the topics it may follow, to open the event
-// stream with when it cannot send its own credentials; the handler authorises the topics first.
+// TicketRoutes is the ticket endpoint of a browser front end, ready-made: POST /api/push/ticket
+// with {"topics": [...]} answers {"ticket": "..."} for the topics the declared rules allow the
+// caller. The application writes no endpoint; it declares the rules and mounts the table.
+func ExamplePushes_TicketRoutes() {
+	serve := func(b *fw.Boot, web *httpfw.Declared, pushes *push.Pushes, api *httpfw.Routes) (*httpfw.Server, error) {
+		tickets, err := pushes.TicketRoutes() // push.TicketPrefix("/v1") for another prefix
+		if err != nil {
+			return nil, err
+		}
+		return httpfw.NewServer(b, web, []*httpfw.Routes{api, tickets})
+	}
+	_ = serve
+}
+
+// The plain mint checks nothing about who may read the topics. Use it only after an access check
+// of the application's own that a rule cannot express, here "this caller may see this shipment";
+// everywhere else mount TicketRoutes or call TicketUnderRules.
 func ExamplePushes_Ticket() {
 	var pushes *push.Pushes
+	maySee := func(ctx context.Context, cx fw.Context, shipment string) bool { return false } // the application's own check
 	handler := func(w http.ResponseWriter, r *http.Request, cx fw.Context) error {
-		ticket, err := pushes.Ticket(cx, "shipping:shipment:s-1")
+		shipment := r.PathValue("id")
+		if !maySee(r.Context(), cx, shipment) {
+			return httpfw.NotFound("No such shipment.")
+		}
+		ticket, err := pushes.Ticket(cx, "shipping:shipment:"+shipment)
 		if err != nil {
 			return err
 		}
+		w.Header().Set("Cache-Control", "no-store")
 		return httpfw.JSON(w, 200, map[string]string{"ticket": ticket})
 	}
 	rt := httpfw.NewRoutes("tickets")
-	rt.HandleContext("GET /api/shipments/s-1/ticket", handler)
+	rt.HandleContext("POST /api/shipments/{id}/ticket", handler)
 }

@@ -25,3 +25,5 @@ export type {
   Utf8Decoder,
 } from "./core.ts";
 export { PushStream, PushStreamEvent } from "./stream.ts";
+export { DEFAULT_TICKET_URL, ticketsFromRoute } from "./ticket.ts";
+export type { TicketRouteOptions } from "./ticket.ts";

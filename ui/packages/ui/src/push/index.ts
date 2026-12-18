@@ -11,5 +11,5 @@ export { FINAL_LONG_RUN_STATES, LONG_RUN_PUSH_TYPE, isFinalLongRunState, longRun
 export type { LongRun, LongRunOptions, LongRunState, LongRunView } from "./useLongRun.ts";
 export { compareVersions, versionGreater } from "./version.ts";
 export type { Version } from "./version.ts";
-export { PushError } from "@seroni/push";
-export type { DeniedTopic, PushMessage, PushStreamState, ResetDetail } from "@seroni/push";
+export { DEFAULT_TICKET_URL, PushError, ticketsFromRoute } from "@seroni/push";
+export type { DeniedTopic, PushMessage, PushStreamState, ResetDetail, TicketRouteOptions } from "@seroni/push";

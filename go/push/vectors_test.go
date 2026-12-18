@@ -116,6 +116,10 @@ func TestTopicsVector(t *testing.T) {
 		if got := r.Allows(cx, str(c["topic"])); got != c["allowed"].(bool) {
 			t.Errorf("rule %v, context %v, topic %s: %v, want %v", c["rule"], c["context"], c["topic"], got, c["allowed"])
 		}
+		// the function the checked mint and the gateway decide with (contract 6.4a rule 5)
+		if got := (&granter{rules: []Rule{r}}).ruleAllows(cx, str(c["topic"])); got != c["allowed"].(bool) {
+			t.Errorf("ruleAllows: rule %v, context %v, topic %s: %v, want %v", c["rule"], c["context"], c["topic"], got, c["allowed"])
+		}
 	}
 }
 

@@ -5,12 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"strings"
 
 	"github.com/a-h/templ"
 
-	"seroni.logres.io/go/fw"
 	"seroni.logres.io/go/httpfw"
 	"seroni.logres.io/go/push"
 	"seroni.logres.io/go/ui/kit"
@@ -21,9 +19,6 @@ const PushScript = "fc-push.js"
 
 // DefaultPushPrefix is the path the ticket route hangs off unless [PushPrefix] says otherwise.
 const DefaultPushPrefix = "/ui"
-
-// maxTicketBody bounds the ticket route's body: 100 topics of 255 characters with their JSON.
-const maxTicketBody = 64 << 10
 
 // WithPushGateway tells the module where the platform's push gateway is, so pages can update the
 // moment a push arrives (server-rendered-ui contract section 21): baseURL is the gateway's public
@@ -129,7 +124,8 @@ func NewPushListeners(mod *Module, pushes *push.Pushes, opts ...PushListenerOpti
 		return nil, fmt.Errorf("fwui: push prefix %q is not literal path segments", p.prefix)
 	}
 	rt := httpfw.NewRoutes(ModuleID + "-push")
-	rt.HandleContext("POST "+p.TicketPath(), p.serveTicket, httpfw.MaxBody(maxTicketBody))
+	// the push module's own handler: the checked mint (push contract 6.4a) and nothing else
+	rt.HandleContext("POST "+p.TicketPath(), pushes.ServeTicket, httpfw.MaxBody(push.MaxTicketBody))
 	p.routes = rt
 	return p, nil
 }
@@ -179,57 +175,4 @@ func (p *PushListeners) gatewayMode() (gateway, ticketPath string, loopback, ok 
 		return "", "", false, false
 	}
 	return p.mod.pushGateway, p.TicketPath(), p.mod.pushLoopback, true
-}
-
-// ticketRequest is the ticket route's body.
-type ticketRequest struct {
-	Topics []string `json:"topics"`
-}
-
-// ticketAnswer is the ticket route's answer.
-type ticketAnswer struct {
-	Ticket string `json:"ticket"`
-}
-
-// serveTicket mints a ticket for the topics the caller may subscribe to (contract section 21 rule
-// 4). The push module's Ticket applies no rule (it grants to whoever holds the ticket), so the
-// declared rules are applied here, for the request's Context, before anything is minted: one topic
-// the caller is not allowed refuses the whole request. A topic is a concrete topic of this
-// application, never a pattern.
-func (p *PushListeners) serveTicket(w http.ResponseWriter, r *http.Request, cx fw.Context) error {
-	body, err := httpfw.DecodeJSON[ticketRequest](r)
-	if err != nil {
-		return err
-	}
-	if len(body.Topics) == 0 || len(body.Topics) > push.MaxTicketTopics {
-		return httpfw.Validation(fmt.Sprintf("A ticket is for 1 to %d topics.", push.MaxTicketTopics))
-	}
-	app := p.pushes.Application()
-	for _, topic := range body.Topics {
-		if push.CheckTopic(topic) != nil || !strings.HasPrefix(topic, app+":") {
-			return httpfw.Validation("A topic is not a push topic of this application.")
-		}
-	}
-	rules := p.pushes.Rules()
-	for _, topic := range body.Topics {
-		if !allowedBy(rules, cx, topic) {
-			return httpfw.Forbidden("TOPIC_FORBIDDEN", "You may not follow one of these topics.")
-		}
-	}
-	ticket, err := p.pushes.Ticket(cx, body.Topics...)
-	if err != nil {
-		return err
-	}
-	w.Header().Set("Cache-Control", "no-store")
-	return httpfw.JSON(w, http.StatusOK, ticketAnswer{Ticket: ticket})
-}
-
-// allowedBy reports whether one of the declared rules lets cx subscribe to topic.
-func allowedBy(rules []push.Rule, cx fw.Context, topic string) bool {
-	for _, rule := range rules {
-		if rule.Allows(cx, topic) {
-			return true
-		}
-	}
-	return false
 }

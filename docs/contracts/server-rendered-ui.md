@@ -690,6 +690,14 @@ specs and the fixtures (rule 12).
    | `400 VALIDATION` | malformed JSON; no topics or more than 100; a topic that is not a push topic, is a pattern, or is another application's |
    | `403 TOPIC_FORBIDDEN` | a topic the declared rules do not allow this `Context`. One such topic refuses the whole request; nothing is minted. The message names no topic |
    | `401`, `403 CROSS_ORIGIN_REQUEST`, `415` | no session; the sessions' guard (below) |
+   | `413` | a body over 64 KiB |
+   | `503` | the service has no ticket key (push contract 6.4a; a service that cannot start without the key never answers it) |
+
+   *Generalised on the same day (push contract 6.4a):* this route is the push module's ticket route under the
+   UI prefix. The check described below is the push module's **checked mint**, which every language has, and
+   the API's ticket route for a SPA (`POST {api prefix}/push/ticket`) is the same handler. A UI module does not
+   hold a copy of the check (Go: `fwui` registers `Pushes.ServeTicket`, which calls
+   `Pushes.TicketUnderRules`).
 
    **The route applies the declared topic rules itself.** For each topic it evaluates the rules the application
    declared with the push module (push contract 6.3: `{principal}` is the caller's principal, `{client}` the
