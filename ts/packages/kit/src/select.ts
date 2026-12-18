@@ -3,6 +3,7 @@ import { buttonClasses } from "./button.ts";
 import { INPUT_CLASSES, type Option } from "./forms.ts";
 import { Icon } from "./icon.ts";
 import { cls, jsMessage, orDefault, spread } from "./kit.ts";
+import { CONTROL_WRAP, CHECKBOX, CHECKBOX_MARK } from "./shared.ts";
 
 // The three selects of the kit: search-select.md (a disclosure of links or radios), multi-select.md (a disclosure of
 // checkboxes) and pick-list.md (the dual-pane picker). Every expression below is a constant of the kit; only
@@ -20,12 +21,8 @@ export function multiSelectFilterText(o: Option): string {
   return o.label === o.value ? o.label.toLowerCase() : `${o.label} ${o.value}`.toLowerCase();
 }
 
-// Class lists the controls of forms.ts (checkbox.md) use; forms.ts keeps them module-private and a pick-list row
-// wraps its checkbox itself (the locked row carries a hidden input inside the wrapper), so they are written here
-// as Go's pick-list does by name.
-const CONTROL_WRAP = "peer relative inline-flex shrink-0 has-[:disabled]:opacity-50";
-const CHECKBOX = "peer size-4 shrink-0 appearance-none rounded-[4px] border border-input bg-background transition-colors outline-none checked:border-primary checked:bg-primary focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none";
-const CHECKBOX_MARK = "pointer-events-none absolute inset-0 m-auto size-3.5 text-primary-foreground opacity-0 peer-checked:opacity-100";
+// A pick-list row wraps its checkbox itself (the locked row carries a hidden input inside the wrapper), with
+// checkbox.md's class lists from shared.ts, as Go's pick-list does by name.
 
 // ---------------------------------------------------------------------------------------------------------------
 // search-select.md

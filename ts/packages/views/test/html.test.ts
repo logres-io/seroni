@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { kitBundle } from "@seroni/i18n";
-import { BLOCKED_URL, contextKey, escapeHtml, fragment, h, raw, render, RenderContext, RenderRefused, safeUrl, withContext } from "../src/html.ts";
+import { BLOCKED_URL, contextKey, escapeHtml, fragment, h, raw, render, RenderContext, RenderRefused, safeUrl, svgImageSource, withContext } from "../src/html.ts";
 import { id, isLocalPath, path, signal, signalAttr, validId, validRecordId } from "../src/markup.ts";
 
 test("escaping covers the five characters", () => {
@@ -128,4 +128,13 @@ test("a local path starts with one slash and has no control character or backsla
     "/a\x7f": false,
   };
   for (const [p, want] of Object.entries(cases)) assert.equal(isLocalPath(p), want, JSON.stringify(p));
+});
+
+test("an svgImageSource is written as a src, as the data URL the URL check would refuse", () => {
+    const src = svgImageSource('<svg xmlns="http://www.w3.org/2000/svg"><text>é"</text></svg>');
+    assert.equal(src.url, `data:image/svg+xml;base64,${Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><text>é"</text></svg>').toString("base64")}`);
+    assert.equal(render(h("img", { src, alt: "logo" })), `<img src="${src.url}" alt="logo">`);
+    assert.throws(() => render(h("a", { href: src as never })), /only as a src/);
+    assert.throws(() => render(h("img", { srcset: src as never })), /only as a src/);
+    assert.equal(render(h("img", { src: src.url })), '<img src="about:invalid#blocked">');
 });

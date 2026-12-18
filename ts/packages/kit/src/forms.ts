@@ -1,6 +1,7 @@
 import { h, type Attrs, type Child, type Html } from "@seroni/views";
 import { Icon } from "./icon.ts";
 import { cls, oneOf, orDefault, pick, spread } from "./kit.ts";
+import { CHECKBOX, CHECKBOX_MARK, CONTROL_WRAP, LABEL, some, SUBMIT_ON_CHANGE } from "./shared.ts";
 
 // Class lists from the specs (input.md, textarea.md, select.md, checkbox.md, switch.md, label.md, field.md).
 /** input.md's classes (password and secret-reference inputs use them too). */
@@ -10,12 +11,8 @@ export const TEXTAREA_CLASSES = "field-sizing-content min-h-16 w-full rounded-lg
 const SELECT_WRAP = "relative block has-[:disabled]:opacity-50 [&>select]:[appearance:base-select] [&:has(select:open)>svg]:rotate-180";
 const SELECT = "h-9 w-full appearance-none items-center overflow-clip whitespace-nowrap [overflow-clip-margin:content-box] rounded-lg border border-input bg-card pr-8 pl-3 text-left text-sm transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 aria-invalid:border-destructive aria-invalid:focus-visible:ring-destructive focus-visible:ring-offset-background disabled:pointer-events-none [&::picker(select)]:[appearance:base-select] [&::picker(select)]:mt-1 [&::picker(select)]:rounded-lg [&::picker(select)]:border [&::picker(select)]:border-border [&::picker(select)]:bg-popover [&::picker(select)]:p-1 [&::picker(select)]:text-popover-foreground [&::picker(select)]:shadow-sm [&::picker-icon]:hidden [&_optgroup>legend]:px-2 [&_optgroup>legend]:py-1.5 [&_optgroup>legend]:text-xs [&_optgroup>legend]:font-medium [&_optgroup>legend]:text-muted-foreground [&_optgroup>legend]:cursor-default [&_optgroup>legend]:select-none [&_option]:flex [&_option]:items-center [&_option]:gap-2 [&_option]:rounded-md [&_option]:px-2 [&_option]:py-1.5 [&_option]:text-sm [&_option]:outline-none [&_option:hover]:bg-foreground/5 [&_option:focus]:bg-foreground/5 [&_option:checked]:font-medium [&_option::checkmark]:order-1 [&_option::checkmark]:ml-auto [&_option::checkmark]:size-4 [&_option::checkmark]:shrink-0 [&_option::checkmark]:content-[''] [&_option::checkmark]:bg-muted-foreground [&_option::checkmark]:[mask-size:100%_100%] [&_option::checkmark]:[mask-image:var(--select-checkmark)]";
 const SELECT_CHEVRON = "pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-muted-foreground transition-transform";
-const CONTROL_WRAP = "peer relative inline-flex shrink-0 has-[:disabled]:opacity-50";
-const CHECKBOX = "peer size-4 shrink-0 appearance-none rounded-[4px] border border-input bg-background transition-colors outline-none checked:border-primary checked:bg-primary focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none";
-const CHECKBOX_MARK = "pointer-events-none absolute inset-0 m-auto size-3.5 text-primary-foreground opacity-0 peer-checked:opacity-100";
 const SWITCH = "peer h-4.5 w-8 shrink-0 appearance-none rounded-full bg-foreground/20 shadow-xs transition-colors outline-none checked:bg-primary focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none";
 const SWITCH_THUMB = "pointer-events-none absolute top-1/2 left-0.5 size-3.5 -translate-y-1/2 rounded-full bg-background shadow-xs transition-transform peer-checked:translate-x-3.5";
-const LABEL = "flex items-center gap-2 text-sm leading-none font-medium select-none peer-disabled:pointer-events-none peer-disabled:opacity-50 peer-has-[:disabled]:pointer-events-none peer-has-[:disabled]:opacity-50 has-[+:disabled]:pointer-events-none has-[+:disabled]:opacity-50 has-[:disabled]:pointer-events-none has-[:disabled]:opacity-50";
 const FIELD_LABEL_EXTRA = "leading-snug group-has-[:disabled]/field:opacity-50 group-has-[[aria-invalid=true]]/field:text-destructive group-data-[invalid=true]/field:text-destructive";
 /** field.md's description classes. */
 export const FIELD_DESC_CLASSES = "text-sm leading-relaxed text-muted-foreground [&_a]:underline [&_a]:underline-offset-4";
@@ -23,7 +20,6 @@ const FIELD_ERROR = "text-sm text-destructive";
 const FIELD_GROUP = "@container/field-group flex flex-col gap-5";
 const FIELD_BASE = "group/field flex min-w-0";
 const SEARCH_INPUT = "fc-input-icon w-80 max-w-full";
-const SUBMIT_ON_CHANGE = "el.form.requestSubmit()";
 
 /** The `--select-checkmark` custom property of select.md's wrapper. */
 const SELECT_CHECKMARK_STYLE =
@@ -36,9 +32,6 @@ export interface Option {
 }
 
 /** An attribute's value when it is not empty (Go's `if p.X != ""`). */
-function some(v: string | undefined): string | undefined {
-  return v === undefined || v === "" ? undefined : v;
-}
 
 /** input.md's props. */
 export interface InputProps {

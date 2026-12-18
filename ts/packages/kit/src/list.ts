@@ -3,10 +3,10 @@ import { buttonClasses } from "./button.ts";
 import { Icon } from "./icon.ts";
 import { cls, spread } from "./kit.ts";
 import type { HiddenField } from "./overlay.ts";
+import { SUBMIT_ON_CHANGE } from "./shared.ts";
 
 const POPOVER_ANCHOR_EXPR =
   "evt.newState === 'open' && (el.style.top = (el.previousElementSibling.getBoundingClientRect().bottom + 6) + 'px'); evt.newState === 'open' && (el.style.left = Math.max(16, el.previousElementSibling.getBoundingClientRect().right - el.offsetWidth) + 'px')";
-const SUBMIT_ON_CHANGE = "el.form.requestSubmit()";
 const PAGER_DISABLED = "pointer-events-none opacity-50";
 const PAGER_CURRENT_FILL = "[&]:border-primary [&]:bg-primary [&]:text-primary-foreground";
 const DEFAULT_ROWS_OPTIONS: readonly number[] = [50, 100, 250, 500];

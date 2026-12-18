@@ -2,16 +2,9 @@ import { fragment, h, id, signal, withContext, type Attrs, type Child, type Html
 import { buttonClasses } from "./button.ts";
 import { Icon } from "./icon.ts";
 import { CLOSE_DIALOG, LIGHT_DISMISS, cls, oneOf, pick, spread } from "./kit.ts";
+import { DIALOG_OVERLAY, DIALOG_CONTENT, DIALOG_HEADER, DIALOG_TITLE, DIALOG_DESCRIPTION, DIALOG_FOOTER } from "./shared.ts";
 
-const DIALOG_OVERLAY =
-  "fixed inset-0 z-50 size-full max-h-none max-w-none items-start justify-center overflow-y-auto bg-background/80 p-4 text-foreground backdrop-blur-sm open:flex opacity-0 open:opacity-100 starting:open:opacity-0 [transition:opacity_200ms_ease-out,display_200ms_allow-discrete]";
 const DIALOG_DARK_MASK = "[&]:w-screen [&]:bg-[rgb(15_23_42/0.4)] [&]:backdrop-blur-none backdrop:bg-transparent";
-const DIALOG_CONTENT =
-  "relative my-auto flex w-full max-w-lg flex-col gap-4 rounded-xl border border-border bg-card p-6 text-card-foreground shadow-sm scale-95 opacity-0 in-[[open]]:scale-100 in-[[open]]:opacity-100 starting:in-[[open]]:scale-95 starting:in-[[open]]:opacity-0 [transition:scale_200ms_ease-out,opacity_200ms_ease-out]";
-const DIALOG_HEADER = "flex flex-col gap-1.5";
-const DIALOG_TITLE = "text-lg leading-none font-semibold";
-const DIALOG_DESCRIPTION = "text-sm text-muted-foreground";
-const DIALOG_FOOTER = "flex flex-wrap items-center justify-end gap-2";
 const DIALOG_CLOSE_EXTRA = "absolute top-3 right-3 [&]:size-8 [&]:rounded-full text-muted-foreground";
 const SHEET_OVERLAY =
   "fixed inset-0 z-50 size-full max-h-none max-w-none overflow-hidden bg-background/80 text-foreground backdrop-blur-sm open:flex opacity-0 open:opacity-100 starting:open:opacity-0 [transition:opacity_200ms_ease-out,display_200ms_allow-discrete]";

@@ -2,8 +2,7 @@ import { h, id, refuse, withContext, type Attrs, type Html } from "@seroni/views
 import { INPUT_CLASSES } from "./forms.ts";
 import { Icon } from "./icon.ts";
 import { cls, jsMessage, spread } from "./kit.ts";
-
-const some = (v: string | undefined): string | undefined => (v === undefined || v === "" ? undefined : v);
+import { some } from "./shared.ts";
 
 /** date-input.md's props: Value, Min and Max are YYYY-MM-DD and are not checked. */
 export interface DateInputProps {

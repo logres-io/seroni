@@ -2,20 +2,9 @@ import { fragment, h, id, signal, signalAttr, withContext, type Attrs, type Chil
 import { buttonClasses, type ButtonVariant } from "./button.ts";
 import { CLOSE_DIALOG, cls, oneOf, orDefault, spread } from "./kit.ts";
 import type { HiddenField } from "./overlay.ts";
+import { DIALOG_OVERLAY, DIALOG_CONTENT, DIALOG_HEADER, DIALOG_TITLE, DIALOG_DESCRIPTION, DIALOG_FOOTER, CONTROL_WRAP, LABEL } from "./shared.ts";
 
-// Class lists of alert-dialog.md, radio-group.md and dirty-form.md. The dialog, control-wrap and label lists are the
-// same strings overlay.ts and forms.ts keep module-private (they are not exported there): keep them in step.
-const DIALOG_OVERLAY =
-  "fixed inset-0 z-50 size-full max-h-none max-w-none items-start justify-center overflow-y-auto bg-background/80 p-4 text-foreground backdrop-blur-sm open:flex opacity-0 open:opacity-100 starting:open:opacity-0 [transition:opacity_200ms_ease-out,display_200ms_allow-discrete]";
-const DIALOG_CONTENT =
-  "relative my-auto flex w-full max-w-lg flex-col gap-4 rounded-xl border border-border bg-card p-6 text-card-foreground shadow-sm scale-95 opacity-0 in-[[open]]:scale-100 in-[[open]]:opacity-100 starting:in-[[open]]:scale-95 starting:in-[[open]]:opacity-0 [transition:scale_200ms_ease-out,opacity_200ms_ease-out]";
-const DIALOG_HEADER = "flex flex-col gap-1.5";
-const DIALOG_TITLE = "text-lg leading-none font-semibold";
-const DIALOG_DESCRIPTION = "text-sm text-muted-foreground";
-const DIALOG_FOOTER = "flex flex-wrap items-center justify-end gap-2";
-const CONTROL_WRAP = "peer relative inline-flex shrink-0 has-[:disabled]:opacity-50";
-const LABEL =
-  "flex items-center gap-2 text-sm leading-none font-medium select-none peer-disabled:pointer-events-none peer-disabled:opacity-50 peer-has-[:disabled]:pointer-events-none peer-has-[:disabled]:opacity-50 has-[+:disabled]:pointer-events-none has-[+:disabled]:opacity-50 has-[:disabled]:pointer-events-none has-[:disabled]:opacity-50";
+// Class lists of radio-group.md and dirty-form.md (the dialog ones are shared.ts').
 const RADIO_INPUT =
   "peer size-4 shrink-0 appearance-none rounded-full border border-input bg-background transition-colors outline-none checked:border-primary focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none";
 const RADIO_DOT = "pointer-events-none absolute inset-0 m-auto size-2 rounded-full bg-primary opacity-0 transition-opacity peer-checked:opacity-100";

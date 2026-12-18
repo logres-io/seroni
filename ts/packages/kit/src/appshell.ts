@@ -1,4 +1,4 @@
-import { escapeHtml, fragment, h, raw, refuse, withContext, writeAttrs, type Attrs, type Child, type Html } from "@seroni/views";
+import { fragment, h, refuse, svgImageSource, withContext, type Attrs, type Child, type Html } from "@seroni/views";
 import { Icon } from "./icon.ts";
 import { orDefault, spread } from "./kit.ts";
 import {
@@ -140,25 +140,13 @@ function sidebarImageStyle(b: Brand): string | undefined {
   return (b.logoUrl ?? "") !== "" ? `height: auto; max-height: ${logoHeight(b)}px;` : undefined;
 }
 
-function base64Utf8(s: string): string {
-  const bytes = new TextEncoder().encode(s);
-  let bin = "";
-  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return btoa(bin);
-}
-
 /**
- * The brand's `<img>`: `logoUrl` through `h()` (its `src` is URL-checked), else the SVG as a data URL the kit builds
- * itself. `h()` would refuse that `data:` URL (its check is the contract's), and Go writes it as a `templ.SafeURL`,
- * so this one element is written by hand: the `src` is `data:image/svg+xml;base64,` and base64 text (no character that
- * can leave the attribute), `alt` and `style` are written by `writeAttrs`.
+ * The brand's `<img>`: `logoUrl`, URL-checked as every `src` is, else the SVG as the `data:image/svg+xml;base64` source
+ * `svgImageSource` builds (Go writes the same URL as a `templ.SafeURL`).
  */
 function brandImage(b: Brand, style: string | undefined): Html {
   const url = b.logoUrl ?? "";
-  if (url !== "") return h("img", { src: url, alt: imageAlt(b), style });
-  const src = `data:image/svg+xml;base64,${base64Utf8(b.logoSvg ?? "")}`;
-  // seroni-lint-ignore raw-html: the src is a fixed prefix and base64 text; alt and style are escaped by writeAttrs; see above
-  return raw(`<img src="${escapeHtml(src)}"${writeAttrs({ alt: imageAlt(b), style })}>`);
+  return h("img", { src: url !== "" ? url : svgImageSource(b.logoSvg ?? ""), alt: imageAlt(b), style });
 }
 
 function logoSvg(label: string): Html {

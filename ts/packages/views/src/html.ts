@@ -78,8 +78,36 @@ export class Html {
 /** What may be a child: markup, text (escaped), a number, nothing (`null`, `undefined`, `false`), or a list of them. */
 export type Child = Html | string | number | bigint | null | undefined | false | readonly Child[];
 
-/** An attribute value: text and numbers are escaped, `true` is a bare attribute, `null`, `undefined` and `false` are left out. */
-export type AttrValue = string | number | bigint | boolean | null | undefined;
+/**
+ * An image source the application built from SVG markup ({@link svgImageSource}): a `data:image/svg+xml;base64` URL,
+ * written only as a `src`, where the URL check would refuse any `data:` URL. An SVG loaded as an image runs no script,
+ * and base64 text cannot leave the attribute. Go's kit writes the same URL as a `templ.SafeURL`.
+ */
+export class ImageSource {
+  readonly url: string;
+
+  private constructor(url: string) {
+    this.url = url;
+  }
+
+  /** @internal */
+  static of(url: string): ImageSource {
+    return new ImageSource(url);
+  }
+}
+
+/** SVG markup as an `<img>` source: `data:image/svg+xml;base64,` and the markup's UTF-8 bytes in base64. */
+export function svgImageSource(svg: string): ImageSource {
+  let bin = "";
+  for (const b of new TextEncoder().encode(svg)) bin += String.fromCharCode(b);
+  return ImageSource.of(`data:image/svg+xml;base64,${btoa(bin)}`);
+}
+
+/**
+ * An attribute value: text and numbers are escaped, `true` is a bare attribute, `null`, `undefined` and `false` are
+ * left out; an {@link ImageSource} is taken only as a `src`.
+ */
+export type AttrValue = string | number | bigint | boolean | ImageSource | null | undefined;
 
 /** The attributes of an element, written in the order given. */
 export type Attrs = Readonly<Record<string, AttrValue>>;
@@ -138,6 +166,10 @@ function attrText(name: string, v: AttrValue): string | true | undefined {
     return String(v);
   }
   if (typeof v === "bigint") return String(v);
+  if (v instanceof ImageSource) {
+    if (name.toLowerCase() !== "src") refuse(`html: an image source is written only as a src, not as ${JSON.stringify(name)}`);
+    return v.url;
+  }
   if (typeof v !== "string") refuse(`html: attribute ${JSON.stringify(name)} has a value of type ${typeof v}`);
   return URL_ATTRS.has(name.toLowerCase()) ? safeUrl(v) : v;
 }
