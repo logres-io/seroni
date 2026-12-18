@@ -13,7 +13,7 @@ import {
   useCaseName,
   type Logger,
 } from "@seroni/core";
-import type { Db, DbClient, DbError, Tx } from "@seroni/db";
+import type { Db, SqlClient, DbError, Tx } from "@seroni/db";
 import { FakeClock } from "@seroni/testing";
 import {
   Events,
@@ -50,7 +50,7 @@ function makeInMemoryDb(failCommitOnce = false): { db: Db; commits: number; roll
   const state = { commits: 0, rollbacks: 0, failedOnce: false };
   const fakeTx = {
     query: async () => ok({ rows: [], rowCount: 0 }),
-    execute: async () => ok({ rowCount: 1 }),
+    execute: async () => ok(1),
     execSimple: async () => ok(undefined),
     commit: async () => {
       if (failCommitOnce && !state.failedOnce) {
@@ -65,13 +65,13 @@ function makeInMemoryDb(failCommitOnce = false): { db: Db; commits: number; roll
       return ok(undefined);
     },
   };
-  const client: DbClient = {
+  const client = {
     query: async () => ok({ rows: [], rowCount: 0 }),
-    execute: async () => ok({ rowCount: 1 }),
+    execute: async () => ok(1),
     execSimple: async () => ok(undefined),
-    begin: async () => ok(fakeTx as unknown as Awaited<ReturnType<DbClient["begin"]>> extends { ok: true; value: infer V } ? V : never),
+    begin: async () => ok(fakeTx as unknown as Awaited<ReturnType<SqlClient["begin"]>> extends { ok: true; value: infer V } ? V : never),
     close: async () => {},
-  };
+  } satisfies Partial<SqlClient>;
   const db: Db = {
     name: "main",
     _client: client,

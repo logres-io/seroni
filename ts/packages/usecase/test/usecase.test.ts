@@ -266,8 +266,7 @@ describe("@seroni/usecase conformance: outbox SQL, outbox.json, and outbox-timer
 
         const jobs = c.dispatchJobs.map((j) => {
           const r = vectorDispatchJob(j, viaJobTypes);
-          assert.equal(r.ok, true, !r.ok ? r.error : "");
-          if (!r.ok) throw new Error(r.error);
+          if (!r.ok) assert.fail(`case '${c.name}' job '${j.code}': ${r.error}`);
           return r.value;
         });
 
@@ -312,7 +311,7 @@ describe("@seroni/usecase conformance: outbox SQL, outbox.json, and outbox-timer
 
         for (let i = 0; i < c.rows.length; i++) {
           const expected = c.rows[i]!;
-          const actual = readBack.value.rows[i]!;
+          const actual: Readonly<Record<string, unknown>> = readBack.value.rows[i]!;
           if (expected.id === "<tsid>") {
             assert.equal(isCanonicalTsid(String(actual["id"])), true);
           } else {
