@@ -79,8 +79,10 @@ func load(src Sources, settings []Declared, sections []Section, rules KeyRules) 
 			continue
 		}
 		if owner, dup := l.legacyOwner[key]; dup {
-			l.problems = append(l.problems, Problem{Module: d.Module, Key: key,
-				Message: "is a legacy key of '" + owner + "' (declared by module '" + l.legacyModule[key] + "')"})
+			l.problems = append(l.problems, Problem{
+				Module: d.Module, Key: key,
+				Message: "is a legacy key of '" + owner + "' (declared by module '" + l.legacyModule[key] + "')",
+			})
 			continue
 		}
 		declaredBy[key] = d.Module
@@ -105,8 +107,10 @@ func load(src Sources, settings []Declared, sections []Section, rules KeyRules) 
 	if len(l.problems) > 0 {
 		return nil, l.problems
 	}
-	return &Values{environment: environment, values: values, instances: instances, statuses: l.statuses,
-		legacyUses: l.legacyUses(accepted)}, nil
+	return &Values{
+		environment: environment, values: values, instances: instances, statuses: l.statuses,
+		legacyUses: l.legacyUses(accepted),
+	}, nil
 }
 
 // find returns the raw value of a full key: the environment variable derived from the key, else
@@ -259,11 +263,15 @@ func (l *loader) declareLegacy(d Declared, declaredBy map[string]string) {
 		case lk == key:
 			l.problems = append(l.problems, Problem{Module: d.Module, Key: key, Message: "declares itself as its legacy key"})
 		case declaredBy[lk] != "":
-			l.problems = append(l.problems, Problem{Module: d.Module, Key: key,
-				Message: "legacy key '" + lk + "' is the key of a setting declared by module '" + declaredBy[lk] + "'"})
+			l.problems = append(l.problems, Problem{
+				Module: d.Module, Key: key,
+				Message: "legacy key '" + lk + "' is the key of a setting declared by module '" + declaredBy[lk] + "'",
+			})
 		case l.legacyOwner[lk] != "":
-			l.problems = append(l.problems, Problem{Module: d.Module, Key: key,
-				Message: "legacy key '" + lk + "' is already a legacy key of '" + l.legacyOwner[lk] + "' (module '" + l.legacyModule[lk] + "')"})
+			l.problems = append(l.problems, Problem{
+				Module: d.Module, Key: key,
+				Message: "legacy key '" + lk + "' is already a legacy key of '" + l.legacyOwner[lk] + "' (module '" + l.legacyModule[lk] + "')",
+			})
 		default:
 			l.legacyOf[key] = append(l.legacyOf[key], lk)
 			l.legacyOwner[lk] = key
