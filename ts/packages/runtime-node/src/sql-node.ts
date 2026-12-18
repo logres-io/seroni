@@ -257,6 +257,11 @@ export async function postgresSqlClient(opts: SqlClientOptions): Promise<SqlClie
     max,
     connect_timeout: connectTimeoutSec,
     onnotice: () => {},
+    // Every session is UTC, whatever the server, database or role says: date and time columns are returned as
+    // PostgreSQL's text, and that text carries the session's zone. Go and Java decode timestamptz in binary (no
+    // zone) and Rust's sqlx sets UTC, so a value is the same bytes in every language. A startup parameter, not a
+    // SET after connecting: RESET ALL and a pool's reset go back to it.
+    connection: { TimeZone: "UTC" },
     onclose: () => {
       opened = Math.max(0, opened - 1);
     },
