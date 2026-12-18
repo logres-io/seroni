@@ -684,7 +684,8 @@ checks.
 
 Built in Go on this date (`go/ui`, `go/ui/fwui`, `go/logres`), and in TypeScript the same day (`@seroni/kit`
 `PushListener`, `@seroni/ui` `PushListeners` and the `pushGateway` build option, `@seroni/push-server` for the
-ticket route). Java and Rust follow from this section, the two specs and the fixtures (rule 12).
+ticket route). Built in Java (`seroni-ui`, `05326174`) and Rust (`seroni-ui`, `928b240e`) the same day; all four
+render the `push-listener` and `long-run-push` fixtures.
 
 1. **The element.** The kit component `push-listener` (`ui-kit/components/push-listener.md`, fixture directory
    `push-listener`; Go `kit.PushListener`, TypeScript `PushListener` of `@seroni/kit`) renders one custom element, `<fc-push>`, with the `hidden` attribute,
@@ -859,8 +860,3 @@ ticket route). Java and Rust follow from this section, the two specs and the fix
     - The push's data is not given to the page: by design, the service is the truth.
     - A loopback gateway is `localhost` or `127.0.0.1` only (rule 5): not `[::1]`, and not another name that
       resolves to the machine.
-    - Java (`seroni-ui`) and Rust (`seroni-ui`) do not have this yet. Java lists the fixture directories
-      `push-listener` and `long-run-push` in its `NOT_YET` list (section 2 rule 3). Rust's fixture test has no
-      such list: it compares the directories with a fixed list, so it fails on the two new directories until
-      Rust renders them.
-    - The documentation site's page for live pages is not updated here.
