@@ -19,7 +19,8 @@ export class Fixture {
   readonly #read = new Set<string>();
   readonly #taken = new Set<string>();
 
-  constructor(path: string) {
+  /** The case at `path`; `props` replaces its props (the XSS sweep's payload copies). */
+  constructor(path: string, props?: Readonly<Record<string, unknown>>) {
     this.path = path;
     const doc = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
     for (const k of Object.keys(doc)) {
@@ -27,9 +28,9 @@ export class Fixture {
     }
     this.source = typeof doc["source"] === "string" ? doc["source"] : "";
     this.#slots = (doc["slots"] ?? {}) as Record<string, string>;
-    const props = (doc["props"] ?? {}) as Record<string, unknown>;
-    this.#collect(props, "");
-    this.#props = this.#track(props, "") as Record<string, unknown>;
+    const own = props ?? ((doc["props"] ?? {}) as Record<string, unknown>);
+    this.#collect(own, "");
+    this.#props = this.#track(own, "") as Record<string, unknown>;
   }
 
   /**
