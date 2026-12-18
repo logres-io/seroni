@@ -1,6 +1,6 @@
 import type { Context } from "@seroni/core";
 import type { AdminSection } from "@seroni/admin";
-import type { Html, RenderContext } from "@seroni/views";
+import type { Flash, Html, Patches, RenderContext } from "@seroni/views";
 import type { Crumb } from "@seroni/kit";
 import type { ListQuery } from "./lists.ts";
 import type { Reader } from "./wire.ts";
@@ -84,9 +84,25 @@ export interface Kernel {
   /** A page of a section: the breadcrumbs (Admin, the section, then `extra`) and the content, in the admin shell. */
   render(v: Viewer, title: string, extra: readonly Crumb[], content: Html, opts?: RenderOptions): Promise<Response>;
   /** A list page: the document, or for Datastar the page's patch with the address bar set to the list's own address. */
-  list(v: Viewer, title: string, content: Html): Promise<Response>;
+  list(v: Viewer, title: string, content: Html, opts?: RenderOptions): Promise<Response>;
   /** A record's route: for Datastar the drawer's content patched into the page's drawer, else a page of its own. */
-  record(v: Viewer, id: string, title: string, failure: AdminFailure | undefined, drawer: Html, page: Html): Promise<Response>;
+  record(
+    v: Viewer,
+    id: string,
+    title: string,
+    failure: AdminFailure | undefined,
+    drawer: Html,
+    page: Html,
+    opts?: RenderOptions,
+  ): Promise<Response>;
+  /** A Datastar answer: the patches `build` writes. */
+  stream(v: Viewer, build: (p: Patches) => void, opts?: { readonly noStore?: boolean }): Promise<Response>;
+  /** The refusal page (403; for Datastar an error flash) of a viewer who may not do what they asked. */
+  refuse(v: Viewer): Promise<Response>;
+  /** Whether a page of this package answers for the standard section. */
+  serves(sectionId: string): boolean;
+  /** The URL of one of the UI module's assets, by name. */
+  assetUrl(name: string): string;
   /** A section's navigation title. */
   title(v: Viewer): string;
 }
@@ -103,6 +119,10 @@ export interface RenderOptions {
   readonly status?: number;
   /** A credential is on the page: `Cache-Control: no-store`. */
   readonly noStore?: boolean;
+  /** The page's island scripts, by asset name. */
+  readonly scripts?: readonly string[];
+  /** Flash messages that come with the page. */
+  readonly flashes?: readonly Flash[];
 }
 
 /** A section's route handler, for a viewer the gate let through. */

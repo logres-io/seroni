@@ -17,7 +17,7 @@ import type { AppShellProps, Crumb, NavGroup, NavItem } from "@seroni/kit";
 import { isPlatformOperator, type BoundOperation } from "@seroni/openapi";
 import { Obj, Str } from "@seroni/schema";
 import type { Ui } from "@seroni/ui";
-import { isDatastar, isLocalPath, type Html } from "@seroni/views";
+import { isDatastar, isLocalPath, type Html, type Patches } from "@seroni/views";
 import { adminPage, failureAlert, refusedPage } from "./components.ts";
 import { DRAWER_ID, DRAWER_SIGNAL } from "./ids.ts";
 import {
@@ -256,11 +256,13 @@ export class AdminPages implements Kernel {
       shellEdit: this.#shellEdit(v.req, v.ctx),
       ...(opts.status !== undefined ? { status: opts.status } : {}),
       ...(opts.noStore === true ? { noStore: true } : {}),
+      ...(opts.scripts !== undefined ? { scripts: opts.scripts } : {}),
+      ...(opts.flashes !== undefined ? { flashes: opts.flashes } : {}),
     });
   }
 
-  async list(v: Viewer, title: string, content: Html): Promise<Response> {
-    if (!isDatastar(v.req)) return this.render(v, title, [], content);
+  async list(v: Viewer, title: string, content: Html, opts: RenderOptions = {}): Promise<Response> {
+    if (!isDatastar(v.req)) return this.render(v, title, [], content, opts);
     const crumbs: Crumb[] = [{ label: v.t("admin.title"), href: BASE }, { label: this.title(v) }];
     return this.#ui.views.stream(
       v.req,
@@ -272,7 +274,15 @@ export class AdminPages implements Kernel {
     );
   }
 
-  async record(v: Viewer, recordId: string, title: string, failure: AdminFailure | undefined, drawer: Html, page: Html): Promise<Response> {
+  async record(
+    v: Viewer,
+    recordId: string,
+    title: string,
+    failure: AdminFailure | undefined,
+    drawer: Html,
+    page: Html,
+    opts: RenderOptions = {},
+  ): Promise<Response> {
     if (isDatastar(v.req)) {
       return this.#ui.views.stream(
         v.req,
@@ -288,8 +298,20 @@ export class AdminPages implements Kernel {
         { ctx: v.ctx },
       );
     }
-    if (failure !== undefined) return this.render(v, title, [{ label: title }], failureAlert(v.t, failure), { status: failure.status });
-    return this.render(v, title, [{ label: title }], page);
+    if (failure !== undefined) return this.render(v, title, [{ label: title }], failureAlert(v.t, failure), { ...opts, status: failure.status });
+    return this.render(v, title, [{ label: title }], page, opts);
+  }
+
+  async stream(v: Viewer, build: (p: Patches) => void, opts: { readonly noStore?: boolean } = {}): Promise<Response> {
+    return this.#ui.views.stream(v.req, build, { ctx: v.ctx, ...(opts.noStore === true ? { noStore: true } : {}) });
+  }
+
+  refuse(v: Viewer): Promise<Response> {
+    return this.#refuse(v.req, v.ctx);
+  }
+
+  assetUrl(name: string): string {
+    return this.#ui.assets.url(name);
   }
 
   /** A section's navigation title: the catalog's for a standard section, the registered one for any other. */

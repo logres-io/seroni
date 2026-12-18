@@ -9,12 +9,14 @@ import {
   err,
   memoryLogger,
   ok,
+  parseRfc3339,
   serviceError,
   type Context,
   type Permission,
   type Result,
 } from "@seroni/core";
 import { declareAdmin, adminSection, type Admin, type AdminSection } from "@seroni/admin";
+import { workflowsAdmin, type WorkflowsAdminPort } from "@seroni/admin/workflows";
 import { activityAdmin, eventTypesAdmin, rolesAdmin, type AdminPlatformPort } from "@seroni/admin/platform";
 import { TestClient, compileApp, route, type ContextResolver, type Route } from "@seroni/http";
 import { LocaleResolver } from "@seroni/i18n";
@@ -141,6 +143,135 @@ export class Platform {
   }
 }
 
+function instant(text: string) {
+  const r = parseRfc3339(text);
+  if (!r.ok) throw new Error(text);
+  return r.value;
+}
+
+/** What the stand-in workflows module answers: runs by id, and what it was asked. */
+export class FakeWorkflows {
+  readonly calls = new Map<string, number>();
+  /** The reasons the retry and cancel actions were given, in order. */
+  readonly reasons: string[] = [];
+  readonly runs = new Map<string, Record<string, unknown>>();
+  /** An answer to every call that is a failure instead (by call name: `retry`, `wake`, `cancel`, `detail`, `payload`, `list`). */
+  readonly fail = new Map<string, { readonly status: number; readonly code: string; readonly message: string }>();
+
+  constructor() {
+    const t = instant;
+    const run = (id: string, extra: Record<string, unknown> = {}) =>
+      this.runs.set(id, {
+        id,
+        clientId: "acme",
+        workflow: "approve-expense",
+        version: 1,
+        state: "FAILED",
+        currentState: "payout",
+        correlationId: "corr_42",
+        transitions: 3,
+        stateAttempts: 0,
+        createdAt: t("2026-12-11T09:00:00Z"),
+        updatedAt: t("2026-12-11T10:00:00Z"),
+        cancelRequested: false,
+        purgeWhenFinished: false,
+        purged: false,
+        errorCode: "STEP_FAILED",
+        errorMessage: "bank down",
+        ...extra,
+      });
+    run("wfr_01TEST");
+    // runs that ended or will end by a cancel: the reason is the caller's text, in cancelReason only
+    const base = { errorCode: undefined, errorMessage: undefined, updatedAt: t("2026-12-18T10:00:00Z") };
+    run("wfr_02CANCELLED", { ...base, state: "CANCELLED", cancelRequested: true, cancelReason: HOSTILE_REASON });
+    run("wfr_03STOPPING", { ...base, state: "WAITING", cancelRequested: true, cancelReason: "No longer needed" });
+    run("wfr_04NOREASON", { ...base, state: "CANCELLED", cancelRequested: true });
+    // a reason left on a run that was not cancelled and is not being stopped is not shown
+    run("wfr_05COMPLETED", { ...base, state: "COMPLETED", currentState: "done", cancelReason: "stale reason" });
+    run("wfr_06WAITING", {
+      ...base,
+      state: "WAITING",
+      activeWaits: [
+        { token: "tok-1", stateName: "approval", waiting: true, assigneeRole: "orders:approver", createdAt: t("2026-12-18T09:00:00Z"), timeoutAt: t("2026-12-19T09:00:00Z") },
+        { token: "tok-2", stateName: "approval", waiting: true, assigneePrincipal: "usr_ann", createdAt: t("2026-12-18T09:00:00Z") },
+      ],
+    });
+    run("wfr_07PURGED", { purged: true });
+    run("wfr_x<b>&y", { state: "WAITING", errorCode: undefined, errorMessage: undefined, workflow: "<i>wf</i>" });
+  }
+
+  count(call: string): number {
+    return this.calls.get(call) ?? 0;
+  }
+
+  #hit(call: string) {
+    this.calls.set(call, this.count(call) + 1);
+    const f = this.fail.get(call);
+    return f === undefined ? undefined : err(serviceError(f.status, f.code, f.message));
+  }
+
+  #answer(call: string, id: string) {
+    const failed = this.#hit(call);
+    if (failed !== undefined) return failed;
+    const run = this.runs.get(id);
+    return run === undefined ? err(serviceError(404, "WORKFLOW_NOT_FOUND", "workflow run not found")) : ok(run);
+  }
+
+  /** The port the workflows section is bound to. */
+  port(): WorkflowsAdminPort {
+    const port = {
+      list: async () => this.#hit("list") ?? ok({ items: [...this.runs.values()].filter((r) => r["id"] === "wfr_01TEST" || String(r["id"]).includes("<")) }),
+      definitions: () => [],
+      detail: async (_ctx: unknown, id: string) => {
+        const failed = this.#hit("detail");
+        if (failed !== undefined) return failed;
+        const run = this.runs.get(id);
+        if (run === undefined) return ok(undefined);
+        const transitions =
+          id === "wfr_01TEST"
+            ? [
+                {
+                  seq: 1,
+                  stateName: "payout",
+                  stateKind: "EXTERNAL",
+                  outcome: "FAILED",
+                  attempts: 3,
+                  durationMs: 420,
+                  startedAt: instant("2026-12-11T09:30:00Z"),
+                  finishedAt: instant("2026-12-11T09:31:00Z"),
+                },
+              ]
+            : [];
+        return ok({
+          run,
+          transitions,
+          ...(id === "wfr_01TEST" ? { mermaid: "stateDiagram-v2\n    [*] --> payout\n    payout --> [*]\n" } : {}),
+        });
+      },
+      payload: async (_ctx: unknown, id: string) => {
+        const failed = this.#hit("payload");
+        if (failed !== undefined) return failed;
+        if (id === "wfr_07PURGED") return ok({ runId: id, purged: true });
+        return this.runs.has(id) ? ok({ runId: id, purged: false, input: { amount: 500 }, output: [1, "two"], pinnedFlags: null }) : ok(undefined);
+      },
+      operatorRetry: async (_ctx: unknown, id: string, reason: string) => {
+        this.reasons.push(`retry:${reason}`);
+        return this.#answer("retry", id);
+      },
+      operatorCancel: async (_ctx: unknown, id: string, reason: string) => {
+        this.reasons.push(`cancel:${reason}`);
+        return this.#answer("cancel", id);
+      },
+      operatorWake: async (_ctx: unknown, id: string) => this.#answer("wake", id),
+      operatorSignal: async (_ctx: unknown, id: string) => this.#answer("signal", id),
+    };
+    return port as unknown as WorkflowsAdminPort;
+  }
+}
+
+/** A cancel reason with markup in it: it must come out as text. */
+export const HOSTILE_REASON = `Duplicate of <b>wfr_01TEST</b> & "safe" to stop`;
+
 /** A caller is `x-caller`, JSON of {@link Caller}; no header, no Context. */
 export interface Caller {
   readonly tier?: string;
@@ -179,6 +310,7 @@ export interface RigOptions {
 
 export interface Rig {
   readonly platform: Platform;
+  readonly workflows: FakeWorkflows;
   readonly admin: Admin;
   readonly ui: Ui;
   readonly pages: AdminPages;
@@ -194,6 +326,8 @@ export interface Call {
   readonly caller?: Caller | undefined;
   readonly datastar?: boolean;
   readonly lang?: string;
+  /** A form body (`application/x-www-form-urlencoded`). */
+  readonly form?: string;
 }
 
 export interface Answer {
@@ -212,8 +346,13 @@ const SHELL_PROPS: AppShellProps = {
 };
 
 /** The admin sections an application of this test has: the framework's own, the platform's two, its own page and an operators-only one. */
-export function declareSections(): { readonly admin: Admin; readonly platformParts: readonly ReturnType<typeof eventTypesAdmin>[] } {
+export function declareSections(): {
+  readonly admin: Admin;
+  readonly platformParts: readonly ReturnType<typeof eventTypesAdmin>[];
+  readonly workflowsPart: ReturnType<typeof workflowsAdmin>;
+} {
   const code = must(ApplicationCode.parse(APP));
+  const workflowsPart = workflowsAdmin(code);
   const parts = [eventTypesAdmin(code), rolesAdmin(code), activityAdmin(code)];
   const own: AdminSection[] = [
     adminSection({ id: "orders", title: "Orders", path: "/admin/orders", permission: perm("orders", "view"), icon: "i-lucide-list" }),
@@ -226,13 +365,14 @@ export function declareSections(): { readonly admin: Admin; readonly platformPar
       operatorsOnly: true,
     }),
   ];
-  const admin = declareAdmin({ application: code, config: true, sections: [...parts.map((p) => p.section), ...own] });
-  return { admin, platformParts: parts };
+  const admin = declareAdmin({ application: code, config: true, sections: [...parts.map((p) => p.section), workflowsPart.section, ...own] });
+  return { admin, platformParts: parts, workflowsPart };
 }
 
 /** Builds the application: the admin registry over the stand-in platform, the UI module, the pages and a page of its own. */
 export async function newRig(o: RigOptions = {}): Promise<Rig> {
   const platform = new Platform();
+  const workflows = new FakeWorkflows();
   const clock = FakeClock.atIso("2026-12-04T12:00:00.000Z");
   const logger = memoryLogger(clock);
   const missing = async () => err("not-found" as const);
@@ -250,9 +390,13 @@ export async function newRig(o: RigOptions = {}): Promise<Rig> {
     },
   });
   const boot = must(await declaring.configure()).boot;
-  const { admin, platformParts } = declareSections();
+  const { admin, platformParts, workflowsPart } = declareSections();
   const own = must(admin.build(boot));
-  const bound = [...own, ...platformParts.flatMap((p) => must(p.bind(platform.port(), boot.logger)))];
+  const bound = [
+    ...own,
+    ...platformParts.flatMap((p) => must(p.bind(platform.port(), boot.logger))),
+    ...workflowsPart.bind(workflows.port(), boot.logger),
+  ];
   const replace = o.replace ?? {};
   const operations = (o.unbound === true ? own : bound).map((b): BoundOperation => {
     const fake = Object.hasOwn(replace, b.operation.id) ? replace[b.operation.id] : undefined;
@@ -284,6 +428,7 @@ export async function newRig(o: RigOptions = {}): Promise<Rig> {
   const client = new TestClient(app);
   const rig: Rig = {
     platform,
+    workflows,
     admin,
     ui,
     pages,
@@ -293,7 +438,13 @@ export async function newRig(o: RigOptions = {}): Promise<Rig> {
       if (c.caller !== undefined) headers["x-caller"] = JSON.stringify(c.caller);
       if (c.datastar === true) headers["Datastar-Request"] = "true";
       if (c.lang !== undefined) headers["Accept-Language"] = c.lang;
-      const res = await client.send({ method: (c.method ?? "GET") as "GET", path: c.target, headers });
+      if (c.form !== undefined) headers["Content-Type"] = "application/x-www-form-urlencoded";
+      const res = await client.send({
+        method: (c.method ?? "GET") as "GET",
+        path: c.target,
+        headers,
+        ...(c.form !== undefined ? { body: c.form } : {}),
+      });
       return { status: res.status, headers: res.headers, body: await res.text() };
     },
     get: (target, caller = everything) => rig.call({ target, caller }),

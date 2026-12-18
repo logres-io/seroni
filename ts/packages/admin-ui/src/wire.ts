@@ -103,6 +103,11 @@ export class Reader {
     return out;
   }
 
+  /** A JSON value of any shape, as it came: `undefined` when absent (a null is `null`). */
+  json(key: string): unknown {
+    return this.#get(key);
+  }
+
   list<T>(key: string, item: (v: unknown) => T): T[] {
     const v = this.#get(key);
     if (v === undefined || v === null) return [];

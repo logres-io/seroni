@@ -57,6 +57,8 @@ const PAGES: readonly { readonly target: string; readonly wants: readonly string
   { target: "/admin/activity/events/e1", wants: ["orderId", "tenant", "Dispatch jobs"] },
   { target: "/admin/activity/jobs/j1", wants: ["https://sub.example/hook", "Delivery target", "busy", "subscriber unavailable"] },
   { target: "/admin/activity?since=2026-12-01T08:00", wants: ["order/1"] },
+  { target: "/admin/workflows", wants: ["approve-expense (wfr_01TEST)", "FAILED", 'id="admin-workflows"'] },
+  { target: "/admin/workflows/wfr_01TEST", wants: ["approve-expense", "<fc-diagram", "stateDiagram-v2", "bank down"] },
 ];
 
 describe("each page renders as a document and as a patch", () => {
@@ -125,6 +127,7 @@ describe("the shell and the navigation", () => {
         ["/admin/event-types", false],
         ["/admin/roles", true],
         ["/admin/activity", false],
+        ["/admin/workflows", false],
         ["/admin/orders", false],
       ],
     );
@@ -345,9 +348,9 @@ describe("start-up", () => {
 
   test("the sections that have a page, and no others, are served", async () => {
     const rig = await newRig();
-    for (const id of ["about", "config", "event-types", "roles", "activity"]) assert.equal(rig.pages.serves(id), true, id);
+    for (const id of ["about", "config", "event-types", "roles", "activity", "workflows"]) assert.equal(rig.pages.serves(id), true, id);
     // a standard section whose page a later part adds, and one the application registered itself
-    for (const id of ["users", "workflows", "orders", "ops", "nope"]) assert.equal(rig.pages.serves(id), false, id);
+    for (const id of ["users", "orders", "ops", "nope"]) assert.equal(rig.pages.serves(id), false, id);
   });
 });
 
