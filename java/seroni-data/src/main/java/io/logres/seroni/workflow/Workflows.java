@@ -120,6 +120,7 @@ public final class Workflows {
   public static final String CODE_INVALID_TRANSITION = "INVALID_TRANSITION";
   public static final String CODE_UNKNOWN_STATE = "UNKNOWN_STATE";
   public static final String CODE_CANCELLED = "CANCELLED";
+  public static final String CODE_MAX_TRANSITIONS = "MAX_TRANSITIONS_EXCEEDED";
 
   /** Settings declared by {@link #declare(App)}. */
   public static final Setting<Duration> DELIVERY_BUDGET =
@@ -155,9 +156,16 @@ public final class Workflows {
           .withDefault(Duration.ofMinutes(10))
           .describedAs("Grace period past wake_at/deadline_at before repair acts.");
 
+  public static final Setting<Duration> PROGRESS_INTERVAL =
+      Setting.duration("workflow.progress-interval")
+          .withDefault(Duration.ofSeconds(1))
+          .describedAs(
+              "Shortest interval between progress pushes for one run on non-state-change transitions (0s to 1m).");
+
   private static final Logger LOG = LoggerFactory.getLogger(Workflows.class);
   private static final TypeReference<Map<String, Object>> MAP_OBJ_TYPE = new TypeReference<>() {};
   private static final Duration LOCK_RETRY_DELAY = Duration.ofSeconds(2);
+  private static final Duration UNKNOWN_WORKFLOW_DELAY = Duration.ofSeconds(30);
   private static final int LIFECYCLE_BATCH_SIZE = 200;
 
   private static final String TABLE_RUNS = "fw_workflow_runs";
@@ -217,6 +225,7 @@ public final class Workflows {
     d.declare(DISPATCH_POOL_CODE);
     d.declare(REPAIR_INTERVAL);
     d.declare(REPAIR_GRACE);
+    d.declare(PROGRESS_INTERVAL);
     MigrationSet.contribute(d, Workflows.class, "db/migration/workflow");
     return new Declared();
   }
@@ -276,6 +285,7 @@ public final class Workflows {
             null,
             null,
             Duration.ofMinutes(10),
+            Duration.ofSeconds(1),
             null,
             null,
             null,
@@ -351,6 +361,10 @@ public final class Workflows {
       }
       Duration repairEvery = cfg.get(REPAIR_INTERVAL);
       Duration repairGrace = cfg.get(REPAIR_GRACE);
+      Duration pushEvery = cfg.get(PROGRESS_INTERVAL);
+      if (pushEvery.isNegative() || pushEvery.compareTo(Duration.ofMinutes(1)) > 0) {
+        problems.add(Problem.of(ID, PROGRESS_INTERVAL.key(), "must be 0s to 1m"));
+      }
       if (!problems.isEmpty()) {
         throw new StartupException(problems);
       }
@@ -385,6 +399,7 @@ public final class Workflows {
               poolId,
               poolCode,
               repairGrace,
+              pushEvery,
               started,
               finished,
               repaired,
@@ -415,6 +430,7 @@ public final class Workflows {
   private final @Nullable String dispatchPoolId;
   private final @Nullable String dispatchPoolCode;
   private final Duration repairGrace;
+  private final Duration pushEvery;
   private final @Nullable Counter startedCounter;
   private final @Nullable Counter finishedCounter;
   private final @Nullable Counter repairedCounter;
@@ -438,6 +454,7 @@ public final class Workflows {
       @Nullable String dispatchPoolId,
       @Nullable String dispatchPoolCode,
       Duration repairGrace,
+      Duration pushEvery,
       @Nullable Counter startedCounter,
       @Nullable Counter finishedCounter,
       @Nullable Counter repairedCounter,
@@ -454,6 +471,7 @@ public final class Workflows {
     this.dispatchPoolId = dispatchPoolId;
     this.dispatchPoolCode = dispatchPoolCode;
     this.repairGrace = repairGrace;
+    this.pushEvery = pushEvery;
     this.startedCounter = startedCounter;
     this.finishedCounter = finishedCounter;
     this.repairedCounter = repairedCounter;
@@ -675,29 +693,34 @@ public final class Workflows {
     }
   }
 
-  /** Prepares an atomic {@link ModuleStep} that cancels an active workflow run. */
+  /**
+   * Prepares an atomic {@link ModuleStep} that cancels an active workflow run. The step marks the
+   * run ({@code cancel_requested_at}, {@code cancel_requested_by}, {@code cancel_reason}) and
+   * writes an immediate wake job in the same transaction; the run ends CANCELLED at its next turn,
+   * so the ending is the engine's own, with the same record in every language.
+   */
   public ModuleStep cancel(Context context, String runId, String reason) {
     return ModuleStep.statement(
         context,
         tx -> {
-          List<DomainEvent> events = cancelInTx(tx, context, runId, reason);
-          if (!events.isEmpty()) {
-            sink.inTransaction(tx, context, List.of(), events);
+          List<DispatchJob> jobs = markCancelInTx(tx, context, runId, reason);
+          if (!jobs.isEmpty()) {
+            sink.inTransaction(tx, context, jobs, List.of());
           }
         });
   }
 
   /** Directly cancels an active workflow run in its own transaction. */
   public void cancelDirect(Context context, String runId, String reason) throws SQLException {
-    List<DomainEvent> events;
+    List<DispatchJob> jobs;
     try (Connection conn = dataSource.getConnection()) {
       boolean prevAuto = conn.getAutoCommit();
       conn.setAutoCommit(false);
       try {
         Tx tx = Tx.of(conn);
-        events = cancelInTx(tx, context, runId, reason);
-        if (!events.isEmpty()) {
-          sink.inTransaction(tx, context, List.of(), events);
+        jobs = markCancelInTx(tx, context, runId, reason);
+        if (!jobs.isEmpty()) {
+          sink.inTransaction(tx, context, jobs, List.of());
         }
         conn.commit();
       } catch (Throwable t) {
@@ -711,8 +734,8 @@ public final class Workflows {
         conn.setAutoCommit(prevAuto);
       }
     }
-    if (!events.isEmpty()) {
-      sink.afterCommit(context, List.of(), events);
+    if (!jobs.isEmpty()) {
+      sink.afterCommit(context, jobs, List.of());
     }
   }
 
@@ -727,66 +750,64 @@ public final class Workflows {
     return Trace.call(
         "workflow.deliver",
         span -> {
-          span.set(Attr.string("fw.workflow.run_id", delivery.runId()));
-          span.set(Attr.string("fw.workflow.kind", delivery.workflow()));
-          span.set(Attr.string("fw.workflow.action", delivery.action()));
+          span.set(Attr.string("fw.workflow.run_id", delivery.run()));
+          span.set(Attr.string("fw.workflow.action", delivery.deadline() ? "deadline" : "wake"));
           try {
             return deliverInternal(context, delivery);
           } catch (SQLException e) {
-            throw new RuntimeException("workflow delivery failed for " + delivery.runId(), e);
+            throw new RuntimeException("workflow delivery failed for " + delivery.run(), e);
           }
         });
   }
 
   private WorkflowDisposition deliverInternal(Context context, WorkflowDelivery delivery)
       throws SQLException {
-    Instant budgetStart = clock.instant();
+    Instant began = clock.instant();
+    boolean deadline = delivery.deadline();
     long currentSeq = delivery.seq();
-    String currentAction = delivery.action();
 
     while (true) {
-      TurnResult turn = executeOneTurn(context, delivery.runId(), currentAction, currentSeq);
+      TurnResult turn = executeOneTurn(context, delivery.run(), deadline, currentSeq, began);
       if (turn.deferred) {
-        return WorkflowDisposition.retry(LOCK_RETRY_DELAY);
+        return WorkflowDisposition.retry(turn.deferFor);
       }
       if (!turn.dispatchJobs.isEmpty() || !turn.domainEvents.isEmpty()) {
         sink.afterCommit(context, turn.dispatchJobs, turn.domainEvents);
       }
-      if (turn.keepGoing) {
-        Duration elapsed = Duration.between(budgetStart, clock.instant());
-        if (!deliveryBudget.isZero() && elapsed.compareTo(deliveryBudget) < 0) {
-          currentAction = WorkflowDelivery.ACTION_WAKE;
-          currentSeq = turn.nextSeq;
-          continue;
-        }
-        // Budget spent: emit hand-over wake job so the next delivery continues.
-        List<DispatchJob> handover = emitHandoverWake(context, delivery.runId(), turn.workflow, turn.nextSeq);
-        if (!handover.isEmpty()) {
-          sink.afterCommit(context, handover, List.of());
-        }
+      if (!turn.keepGoing) {
+        return WorkflowDisposition.ACK;
       }
-      return WorkflowDisposition.ACK;
+      // The transition stayed inside this delivery's budget: the next state is the next turn, with
+      // no new dispatch job (a hand-over writes one in the transition's own transaction).
+      deadline = false;
+      currentSeq = turn.nextSeq;
     }
   }
 
   private record TurnResult(
       boolean deferred,
+      Duration deferFor,
       boolean keepGoing,
       String workflow,
       long nextSeq,
       List<DispatchJob> dispatchJobs,
       List<DomainEvent> domainEvents) {
     static TurnResult deferredResult() {
-      return new TurnResult(true, false, "", 0, List.of(), List.of());
+      return new TurnResult(true, LOCK_RETRY_DELAY, false, "", 0, List.of(), List.of());
+    }
+
+    /** A run of a workflow this process has no definition for: left for another instance to take. */
+    static TurnResult unknownWorkflow() {
+      return new TurnResult(true, UNKNOWN_WORKFLOW_DELAY, false, "", 0, List.of(), List.of());
     }
 
     static TurnResult done(List<DispatchJob> jobs, List<DomainEvent> events) {
-      return new TurnResult(false, false, "", 0, jobs, events);
+      return new TurnResult(false, Duration.ZERO, false, "", 0, jobs, events);
     }
 
     static TurnResult continueWith(
         String wf, long seq, List<DispatchJob> jobs, List<DomainEvent> events) {
-      return new TurnResult(false, true, wf, seq, jobs, events);
+      return new TurnResult(false, Duration.ZERO, true, wf, seq, jobs, events);
     }
   }
 
@@ -815,9 +836,25 @@ public final class Workflows {
       @Nullable String outputJson,
       @Nullable String pinnedFlagsJson,
       @Nullable String errorCode,
-      @Nullable String errorMessage) {}
+      @Nullable String errorMessage,
+      @Nullable Instant pushedAt,
+      @Nullable Instant cancelRequestedAt,
+      @Nullable String cancelRequestedBy,
+      @Nullable String cancelReason) {
 
-  private TurnResult executeOneTurn(Context context, String runId, String action, long expectedSeq)
+    /** This row after the QUEUED to RUNNING turn: running, started and pushed at {@code now}. */
+    RunRow started(Instant now) {
+      return new RunRow(
+          id, client, workflow, version, RunState.RUNNING, currentState, stage, startedBy,
+          correlationId, dispatchSeq, transitions, stateAttempts, wakeAt, deadlineAt,
+          purgeWhenFinished, createdAt, now, updatedAt, finishedAt, inputJson, dataJson, outputJson,
+          pinnedFlagsJson, errorCode, errorMessage, now, cancelRequestedAt, cancelRequestedBy,
+          cancelReason);
+    }
+  }
+
+  private TurnResult executeOneTurn(
+      Context context, String runId, boolean deadline, long expectedSeq, Instant began)
       throws SQLException {
     // Phase 1: Acquire advisory lock in a short transaction to inspect state or run TX/WAIT state.
     ExternalPlan<?> externalPlan = null;
@@ -840,7 +877,7 @@ public final class Workflows {
         Tx tx = Tx.of(conn);
 
         // Handle deadline expiration (or re-hop if deadline is still in the future).
-        if (WorkflowDelivery.ACTION_DEADLINE.equals(action)) {
+        if (deadline) {
           if (rec.deadlineAt() != null && now.isBefore(rec.deadlineAt())) {
             List<DispatchJob> hopJobs =
                 List.of(deadlineJob(rec.workflow(), rec.id(), hopTime(now, rec.deadlineAt())));
@@ -849,18 +886,7 @@ public final class Workflows {
             return TurnResult.done(hopJobs, List.of());
           }
           if (rec.deadlineAt() != null) {
-            List<DomainEvent> ended =
-                finishRunInTx(
-                    tx,
-                    runCx,
-                    rec,
-                    RunState.FAILED,
-                    null,
-                    rec.dataJson(),
-                    CODE_TIMED_OUT,
-                    "Workflow run exceeded its deadline.",
-                    now);
-            sink.inTransaction(tx, runCx, List.of(), ended);
+            List<DomainEvent> ended = endForDeadline(tx, runCx, rec, now);
             conn.commit();
             return TurnResult.done(List.of(), ended);
           }
@@ -872,6 +898,22 @@ public final class Workflows {
         if (expectedSeq > 0 && rec.dispatchSeq() > expectedSeq) {
           conn.commit();
           return TurnResult.done(List.of(), List.of());
+        }
+
+        // A cancel mark takes priority over running another state, then the overall deadline.
+        if (rec.cancelRequestedAt() != null) {
+          List<DomainEvent> ended =
+              finishRunInTx(
+                  tx, runCx, rec, RunState.CANCELLED, null, rec.dataJson(), null, null, now,
+                  rec.transitions(), rec.stateAttempts(), rec.cancelRequestedBy());
+          sink.inTransaction(tx, runCx, List.of(), ended);
+          conn.commit();
+          return TurnResult.done(List.of(), ended);
+        }
+        if (rec.deadlineAt() != null && !now.isBefore(rec.deadlineAt())) {
+          List<DomainEvent> ended = endForDeadline(tx, runCx, rec, now);
+          conn.commit();
+          return TurnResult.done(List.of(), ended);
         }
 
         // Handle SLEEPING / RETRYING wake_at horizon.
@@ -889,27 +931,18 @@ public final class Workflows {
 
         WorkflowSpec<?, ?, ?> spec = specs.get(rec.workflow());
         if (spec == null) {
-          List<DomainEvent> ended =
-              finishRunInTx(
-                  tx,
-                  runCx,
-                  rec,
-                  RunState.FAILED,
-                  null,
-                  rec.dataJson(),
-                  CODE_UNKNOWN_STATE,
-                  "Workflow definition \"" + rec.workflow() + "\" is not registered.",
-                  now);
-          sink.inTransaction(tx, runCx, List.of(), ended);
-          conn.commit();
-          return TurnResult.done(List.of(), ended);
+          // A rolling deploy: an instance that has not got this workflow yet leaves the run to one
+          // that has (Go and TypeScript do the same). Nothing is written.
+          LOG.warn("workflow: this process has no definition for workflow; deferred run={} workflow={}", rec.id(), rec.workflow());
+          conn.rollback();
+          return TurnResult.unknownWorkflow();
         }
 
         if (rec.startedAt() == null && startedCounter != null) {
           startedCounter.labels(rec.workflow()).inc();
         }
 
-        TurnOutcome outcome = dispatchStateInTx(conn, tx, runCx, rec, spec, now);
+        TurnOutcome outcome = dispatchStateInTx(conn, tx, runCx, rec, spec, now, began);
         if (outcome.externalPlan != null) {
           // Commit the RUNNING transition before executing the external handler outside the DB tx!
           conn.commit();
@@ -934,6 +967,17 @@ public final class Workflows {
     return executeExternalPlan(context, externalPlan);
   }
 
+  /** The run is past its overall deadline: it ends FAILED with a counted SYSTEM ledger row. */
+  private List<DomainEvent> endForDeadline(Tx tx, Context runCx, RunRow rec, Instant now)
+      throws SQLException {
+    List<DomainEvent> ended =
+        finishRunInTx(
+            tx, runCx, rec, RunState.FAILED, null, rec.dataJson(), CODE_TIMED_OUT,
+            "Workflow exceeded its overall deadline.", now);
+    sink.inTransaction(tx, runCx, List.of(), ended);
+    return ended;
+  }
+
   private record TurnOutcome(
       @Nullable TurnResult result, @Nullable ExternalPlan<?> externalPlan) {}
 
@@ -945,7 +989,8 @@ public final class Workflows {
       D data,
       RunMeta meta,
       int attempt,
-      Instant startedAt) {}
+      Instant startedAt,
+      Instant began) {}
 
   private <I, D, O> TurnOutcome dispatchStateInTx(
       Connection conn,
@@ -953,8 +998,27 @@ public final class Workflows {
       Context runCx,
       RunRow rec,
       WorkflowSpec<I, D, O> spec,
-      Instant now)
+      Instant now,
+      Instant began)
       throws SQLException {
+    // The first turn of a run: QUEUED to RUNNING is a change of state, so it is always pushed. In
+    // Go and TypeScript the push is its own turn and the next one reads the instant it recorded; the
+    // copy of the row stands for that, so the first transition's push is throttled.
+    if (rec.state() == RunState.QUEUED) {
+      publishPushInTx(tx, runCx, rec, RunState.RUNNING, rec.currentState().value(), rec.stage(), rec.transitions(), now, true);
+      rec = rec.started(now);
+    }
+
+    // Guard the maximum number of transitions.
+    if (rec.transitions() >= spec.kind().maxTransitions()) {
+      List<DomainEvent> ended =
+          finishRunInTx(
+              tx, runCx, rec, RunState.FAILED, null, rec.dataJson(), CODE_MAX_TRANSITIONS,
+              "Workflow exceeded its maximum number of transitions.", now);
+      sink.inTransaction(tx, runCx, List.of(), ended);
+      return new TurnOutcome(TurnResult.done(List.of(), ended), null);
+    }
+
     WorkflowSpec.StateDef<D> sd = spec.state(rec.currentState());
     if (sd == null) {
       List<DomainEvent> ended =
@@ -985,7 +1049,8 @@ public final class Workflows {
         Instant finishedAt = clock.instant();
         recordTimer(rec.workflow(), sd.name().value(), Duration.between(startedAt, finishedAt));
         return new TurnOutcome(
-            applyTransitionInTx(conn, tx, runCx, rec, spec, sd, tr, null, null, startedAt, finishedAt),
+            applyTransitionInTx(
+                conn, tx, runCx, rec, spec, sd, tr, null, null, startedAt, finishedAt, began),
             null);
       } catch (Exception e) {
         Instant finishedAt = clock.instant();
@@ -995,14 +1060,14 @@ public final class Workflows {
     }
 
     if (sd.kind() == StateKind.WAIT) {
-      return new TurnOutcome(handleWaitStateInTx(conn, tx, runCx, rec, spec, sd, data, meta, now), null);
+      return new TurnOutcome(handleWaitStateInTx(conn, tx, runCx, rec, spec, sd, data, meta, now, began), null);
     }
 
     // EXTERNAL state: mark RUNNING in DB, release connection, then invoke handler outside tx.
     markRunning(conn, rec, now);
     int attempt = rec.stateAttempts() + 1;
     return new TurnOutcome(
-        null, new ExternalPlan<>(rec, runCx, spec, sd, data, meta, attempt, clock.instant()));
+        null, new ExternalPlan<>(rec, runCx, spec, sd, data, meta, attempt, clock.instant(), began));
   }
 
   private <D> TurnResult executeExternalPlan(Context callerCx, ExternalPlan<D> plan)
@@ -1057,7 +1122,8 @@ public final class Workflows {
                   null,
                   null,
                   plan.startedAt(),
-                  finishedAt);
+                  finishedAt,
+                  plan.began());
         }
         conn.commit();
         return res;
@@ -1083,7 +1149,8 @@ public final class Workflows {
       WorkflowSpec.StateDef<D> sd,
       D data,
       RunMeta meta,
-      Instant now)
+      Instant now,
+      Instant began)
       throws SQLException {
     WaitSpec<D> waitSpec = Objects.requireNonNull(sd.waitBuilder()).apply(meta, data);
 
@@ -1107,7 +1174,8 @@ public final class Workflows {
               branch.token().raw(),
               resume.resumedBy(),
               startedAt,
-              finishedAt);
+              finishedAt,
+              began);
         } catch (Exception e) {
           Instant finishedAt = clock.instant();
           return handleStateFailureInTx(conn, tx, runCx, rec, spec, sd, e, startedAt, finishedAt);
@@ -1139,18 +1207,9 @@ public final class Workflows {
       clearStateWaits(conn, rec.id(), rec.client().value());
       D updatedData = waitSpec.timeoutUpdater() != null ? waitSpec.timeoutUpdater().apply(data) : data;
       String nextDataJson = writeJsonChecked(updatedData, "workflow state data");
-      long nextSeq = rec.dispatchSeq() + 1;
-      int nextTrans = rec.transitions() + 1;
-      WorkflowSpec.StateDef<D> nextDef = spec.state(targetState);
-      String nextStage = nextDef != null && !nextDef.options().stage().isEmpty() ? nextDef.options().stage() : rec.stage();
-      insertTransition(
-          conn, rec.id(), nextTrans, rec.client().value(), sd.name().value(), sd.kind().name(),
-          "TIMED_OUT", targetState.value(), null, 1, null, null, null, now, now);
-      updateRunTransition(
-          conn, rec.id(), rec.client().value(), RunState.RUNNING, targetState.value(), nextStage,
-          nextDataJson, nextSeq, nextTrans, 0, null, now);
-      publishPushInTx(tx, runCx, rec.id(), rec.workflow(), RunState.RUNNING, targetState.value(), nextStage);
-      return TurnResult.continueWith(rec.workflow(), nextSeq, List.of(), List.of());
+      return gotoInTx(
+          conn, tx, runCx, rec, spec, sd, targetState, nextDataJson, "TIMED_OUT", null, null, now, now,
+          began, List.of());
     }
 
     // 3. If already WAITING with future wakeAt (long timeout hop), schedule next hop.
@@ -1183,20 +1242,30 @@ public final class Workflows {
           branch.meta(),
           now);
     }
-    long nextSeq = rec.dispatchSeq() + 1;
+    long nextSeq = timeoutAt != null ? rec.dispatchSeq() + 1 : rec.dispatchSeq();
+    int waitTrans = rec.transitions() + 1;
+    String waitStage = sd.options().stage();
     try (PreparedStatement ps =
         conn.prepareStatement(
-            "UPDATE fw_workflow_runs SET state = 'WAITING', wake_at = ?, dispatch_seq = ?, "
-                + "started_at = COALESCE(started_at, ?), updated_at = ? WHERE id = ? AND client_id = ?")) {
-      setNullableTimestamp(ps, 1, timeoutAt);
-      ps.setLong(2, nextSeq);
-      ps.setTimestamp(3, Timestamp.from(now));
-      ps.setTimestamp(4, Timestamp.from(now));
-      ps.setString(5, rec.id());
-      ps.setString(6, rec.client().value());
+            "UPDATE fw_workflow_runs SET state = 'WAITING', stage = ?, wake_at = ?, dispatch_seq = ?, "
+                + "transitions = ?, state_attempts = 0, started_at = COALESCE(started_at, ?), updated_at = ? "
+                + "WHERE id = ? AND client_id = ?")) {
+      setNullableString(ps, 1, waitStage.isEmpty() ? null : waitStage);
+      setNullableTimestamp(ps, 2, timeoutAt);
+      ps.setLong(3, nextSeq);
+      ps.setInt(4, waitTrans);
+      ps.setTimestamp(5, Timestamp.from(now));
+      ps.setTimestamp(6, Timestamp.from(now));
+      ps.setString(7, rec.id());
+      ps.setString(8, rec.client().value());
       ps.executeUpdate();
     }
-    publishPushInTx(tx, runCx, rec.id(), rec.workflow(), RunState.WAITING, rec.currentState().value(), rec.stage());
+    // Entering WAITING is a transition of the ledger, as in Go and TypeScript: outcome WAIT, the
+    // first branch's token, the run's count raised by one.
+    insertTransition(
+        conn, rec.id(), waitTrans, rec.client().value(), sd.name().value(), sd.kind().name(),
+        "WAIT", null, waitSpec.branches().getFirst().token().raw(), 1, null, null, null, now, clock.instant());
+    publishPushInTx(tx, runCx, rec, RunState.WAITING, rec.currentState().value(), waitStage, waitTrans, now, true);
     List<DispatchJob> jobs = List.of();
     if (timeoutAt != null) {
       jobs = List.of(wakeJob(rec.workflow(), rec.id(), nextSeq, hopTime(now, timeoutAt)));
@@ -1239,7 +1308,8 @@ public final class Workflows {
       @Nullable String signalToken,
       @Nullable String resumedBy,
       Instant startedAt,
-      Instant finishedAt)
+      Instant finishedAt,
+      Instant began)
       throws SQLException {
     for (Map.Entry<String, String> entry : tr.attributes().entrySet()) {
       upsertAttribute(conn, rec.id(), entry.getKey(), rec.client().value(), entry.getValue(), finishedAt);
@@ -1252,22 +1322,9 @@ public final class Workflows {
           return failInvalidTransition(tx, runCx, rec, sd, g.next(), finishedAt);
         }
         String nextData = writeJsonChecked(g.data(), "workflow state data");
-        long nextSeq = rec.dispatchSeq() + 1;
-        int nextTrans = rec.transitions() + 1;
-        WorkflowSpec.StateDef<D> nextDef = spec.state(g.next());
-        String nextStage = nextDef != null && !nextDef.options().stage().isEmpty() ? nextDef.options().stage() : rec.stage();
-        insertTransition(
-            conn, rec.id(), nextTrans, rec.client().value(), sd.name().value(), sd.kind().name(),
-            signalToken != null ? "RESUMED" : "GOTO", g.next().value(), signalToken,
-            rec.stateAttempts() + 1, null, null, resumedBy, startedAt, finishedAt);
-        updateRunTransition(
-            conn, rec.id(), rec.client().value(), RunState.RUNNING, g.next().value(), nextStage,
-            nextData, nextSeq, nextTrans, 0, null, finishedAt);
-        if (!events.isEmpty()) {
-          sink.inTransaction(tx, runCx, List.of(), events);
-        }
-        publishPushInTx(tx, runCx, rec.id(), rec.workflow(), RunState.RUNNING, g.next().value(), nextStage);
-        return TurnResult.continueWith(rec.workflow(), nextSeq, List.of(), events);
+        return gotoInTx(
+            conn, tx, runCx, rec, spec, sd, g.next(), nextData, signalToken != null ? "RESUMED" : "GOTO",
+            signalToken, resumedBy, startedAt, finishedAt, began, events);
       }
       case Transition.Sleep<D> s -> {
         if (!sd.allowsTarget(s.next(), false, false)) {
@@ -1310,7 +1367,7 @@ public final class Workflows {
             "COMPLETED", null, signalToken, rec.stateAttempts() + 1, null, null, resumedBy,
             startedAt, finishedAt);
         List<DomainEvent> ended =
-            finishRunInTx(tx, runCx, rec, RunState.COMPLETED, outJson, finalData, null, null, finishedAt);
+            finishRunInTx(tx, runCx, rec, RunState.COMPLETED, outJson, finalData, null, null, finishedAt, nextTrans);
         events.addAll(ended);
         sink.inTransaction(tx, runCx, List.of(), events);
         return TurnResult.done(List.of(), events);
@@ -1324,12 +1381,57 @@ public final class Workflows {
             startedAt, finishedAt);
         List<DomainEvent> ended =
             finishRunInTx(
-                tx, runCx, rec, RunState.FAILED, null, finalData, f.errorCode(), f.message(), finishedAt);
+                tx, runCx, rec, RunState.FAILED, null, finalData, f.errorCode(), f.message(), finishedAt, nextTrans);
         events.addAll(ended);
         sink.inTransaction(tx, runCx, List.of(), events);
         return TurnResult.done(List.of(), events);
       }
     }
+  }
+
+  /**
+   * Moves the run to {@code next} as a RUNNING state. As in Go and TypeScript the run keeps its
+   * {@code dispatch_seq} and goes on in this delivery, until the delivery's time budget is spent:
+   * then it hands over with a wake job at {@code dispatch_seq + 1}, written in this transaction.
+   */
+  private <D> TurnResult gotoInTx(
+      Connection conn,
+      Tx tx,
+      Context runCx,
+      RunRow rec,
+      WorkflowSpec<?, D, ?> spec,
+      WorkflowSpec.StateDef<D> sd,
+      StateName next,
+      String nextData,
+      String outcome,
+      @Nullable String signalToken,
+      @Nullable String resumedBy,
+      Instant startedAt,
+      Instant finishedAt,
+      Instant began,
+      List<DomainEvent> events)
+      throws SQLException {
+    int nextTrans = rec.transitions() + 1;
+    WorkflowSpec.StateDef<D> nextDef = spec.state(next);
+    String nextStage = nextDef != null ? nextDef.options().stage() : "";
+    boolean handOver =
+        deliveryBudget.isZero() || Duration.between(began, finishedAt).compareTo(deliveryBudget) >= 0;
+    long nextSeq = handOver ? rec.dispatchSeq() + 1 : rec.dispatchSeq();
+    insertTransition(
+        conn, rec.id(), nextTrans, rec.client().value(), sd.name().value(), sd.kind().name(), outcome, next.value(), signalToken, rec.stateAttempts() + 1, null, null, resumedBy, startedAt,
+        finishedAt);
+    updateRunTransition(
+        conn, rec.id(), rec.client().value(), RunState.RUNNING, next.value(), nextStage, nextData,
+        nextSeq, nextTrans, 0, null, finishedAt);
+    List<DispatchJob> jobs =
+        handOver ? List.of(wakeJob(rec.workflow(), rec.id(), nextSeq, null)) : List.of();
+    if (!jobs.isEmpty() || !events.isEmpty()) {
+      sink.inTransaction(tx, runCx, jobs, events);
+    }
+    publishPushInTx(tx, runCx, rec, RunState.RUNNING, next.value(), nextStage, nextTrans, finishedAt, false);
+    return handOver
+        ? TurnResult.done(jobs, events)
+        : TurnResult.continueWith(rec.workflow(), nextSeq, List.of(), events);
   }
 
   private <D> TurnResult applySleepInTx(
@@ -1352,7 +1454,7 @@ public final class Workflows {
     long nextSeq = rec.dispatchSeq() + 1;
     int nextTrans = rec.transitions() + 1;
     WorkflowSpec.StateDef<D> nextDef = spec.state(nextState);
-    String nextStage = nextDef != null && !nextDef.options().stage().isEmpty() ? nextDef.options().stage() : rec.stage();
+    String nextStage = nextDef != null ? nextDef.options().stage() : "";
     insertTransition(
         conn, rec.id(), nextTrans, rec.client().value(), sd.name().value(), sd.kind().name(),
         "SLEEP", nextState.value(), signalToken, rec.stateAttempts() + 1, null, null, resumedBy,
@@ -1363,7 +1465,7 @@ public final class Workflows {
     List<DispatchJob> jobs =
         List.of(wakeJob(rec.workflow(), rec.id(), nextSeq, hopTime(finishedAt, wakeAt)));
     sink.inTransaction(tx, runCx, jobs, events);
-    publishPushInTx(tx, runCx, rec.id(), rec.workflow(), RunState.SLEEPING, nextState.value(), nextStage);
+    publishPushInTx(tx, runCx, rec, RunState.SLEEPING, nextState.value(), nextStage, nextTrans, finishedAt, true);
     return TurnResult.done(jobs, events);
   }
 
@@ -1442,7 +1544,7 @@ public final class Workflows {
       List<DispatchJob> jobs =
           List.of(wakeJob(rec.workflow(), rec.id(), nextSeq, hopTime(finishedAt, wakeAt)));
       sink.inTransaction(tx, runCx, jobs, List.of());
-      publishPushInTx(tx, runCx, rec.id(), rec.workflow(), RunState.RETRYING, rec.currentState().value(), rec.stage());
+      publishPushInTx(tx, runCx, rec, RunState.RETRYING, rec.currentState().value(), rec.stage(), nextTrans, finishedAt, true);
       return TurnResult.done(jobs, List.of());
     }
 
@@ -1452,38 +1554,47 @@ public final class Workflows {
       long nextSeq = rec.dispatchSeq() + 1;
       int nextTrans = rec.transitions() + 1;
       WorkflowSpec.StateDef<D> nextDef = spec.state(errorTarget);
-      String nextStage = nextDef != null && !nextDef.options().stage().isEmpty() ? nextDef.options().stage() : rec.stage();
+      String nextStage = nextDef != null ? nextDef.options().stage() : "";
       insertTransition(
           conn, rec.id(), nextTrans, rec.client().value(), sd.name().value(), sd.kind().name(),
-          "FAILED", errorTarget.value(), null, attempts, errCode, errMsg, null,
-          startedAt, finishedAt);
+          "FAILED", errorTarget.value(), null, attempts, errCode,
+          "State failed permanently; entering compensation state.", null, startedAt, finishedAt);
       try (PreparedStatement ps =
           conn.prepareStatement(
               "UPDATE fw_workflow_runs SET state = 'RUNNING', current_state = ?, stage = ?, "
                   + "state_attempts = 0, transitions = ?, wake_at = NULL, dispatch_seq = ?, "
-                  + "error_code = ?, error_message = ?, updated_at = ? WHERE id = ? AND client_id = ?")) {
+                  + "error_code = ?, error_step = ?, error_message = ?, updated_at = ? "
+                  + "WHERE id = ? AND client_id = ?")) {
         ps.setString(1, errorTarget.value());
-        ps.setString(2, nextStage);
+        setNullableString(ps, 2, nextStage.isEmpty() ? null : nextStage);
         ps.setInt(3, nextTrans);
         ps.setLong(4, nextSeq);
         ps.setString(5, errCode);
-        ps.setString(6, errMsg);
-        ps.setTimestamp(7, Timestamp.from(finishedAt));
-        ps.setString(8, rec.id());
-        ps.setString(9, rec.client().value());
+        ps.setString(6, sd.name().value());
+        ps.setString(7, "State failed permanently.");
+        ps.setTimestamp(8, Timestamp.from(finishedAt));
+        ps.setString(9, rec.id());
+        ps.setString(10, rec.client().value());
         ps.executeUpdate();
       }
-      publishPushInTx(tx, runCx, rec.id(), rec.workflow(), RunState.RUNNING, errorTarget.value(), nextStage);
-      return TurnResult.continueWith(rec.workflow(), nextSeq, List.of(), List.of());
+      // The compensation state always runs in a delivery of its own.
+      List<DispatchJob> jobs = List.of(wakeJob(rec.workflow(), rec.id(), nextSeq, null));
+      sink.inTransaction(tx, runCx, jobs, List.of());
+      publishPushInTx(tx, runCx, rec, RunState.RUNNING, errorTarget.value(), nextStage, nextTrans, finishedAt, true);
+      return TurnResult.done(jobs, List.of());
     }
 
+    // A non-retryable error is told from retries that ran out.
+    String failMsg =
+        isFatal ? "State failed permanently." : "State failed after exhausting retries.";
     int nextTrans = rec.transitions() + 1;
     insertTransition(
         conn, rec.id(), nextTrans, rec.client().value(), sd.name().value(), sd.kind().name(),
-        "FAILED", null, null, attempts, errCode, errMsg, null, startedAt, finishedAt);
+        "FAILED", null, null, attempts, errCode, failMsg, null, startedAt, finishedAt);
     List<DomainEvent> ended =
         finishRunInTx(
-            tx, runCx, rec, RunState.FAILED, null, rec.dataJson(), errCode, errMsg, finishedAt);
+            tx, runCx, rec, RunState.FAILED, null, rec.dataJson(), errCode, failMsg, finishedAt,
+            nextTrans, attempts, null);
     sink.inTransaction(tx, runCx, List.of(), ended);
     return TurnResult.done(List.of(), ended);
   }
@@ -1499,7 +1610,69 @@ public final class Workflows {
       @Nullable String errorMessage,
       Instant now)
       throws SQLException {
+    return finishRunInTx(
+        tx, runCx, rec, terminalState, outputJson, dataJson, errorCode, errorMessage, now,
+        rec.transitions(), rec.stateAttempts(), null);
+  }
+
+  /** As above, for an end that also recorded a transition: {@code transitions} is the run's new count. */
+  private List<DomainEvent> finishRunInTx(
+      Tx tx,
+      Context runCx,
+      RunRow rec,
+      RunState terminalState,
+      @Nullable String outputJson,
+      @Nullable String dataJson,
+      @Nullable String errorCode,
+      @Nullable String errorMessage,
+      Instant now,
+      int transitions)
+      throws SQLException {
+    return finishRunInTx(
+        tx, runCx, rec, terminalState, outputJson, dataJson, errorCode, errorMessage, now,
+        transitions, rec.stateAttempts(), null);
+  }
+
+  /**
+   * Ends the run, as Go's and TypeScript's {@code endRun}. The engine's own endings leave a counted
+   * SYSTEM row in the ledger, written in this transaction: a cancel (its reason lives only in
+   * {@code cancel_reason}, never in {@code error_message}) and a run past its deadline or its
+   * maximum number of transitions (no state's own execution failed, so no {@code error_step}).
+   * Any other failure names the state it was in as {@code error_step}.
+   *
+   * @param transitions the run's count before this ending's own SYSTEM row, if it writes one
+   * @param actor who asked for the cancel, for the SYSTEM row of a cancel
+   */
+  private List<DomainEvent> finishRunInTx(
+      Tx tx,
+      Context runCx,
+      RunRow rec,
+      RunState terminalState,
+      @Nullable String outputJson,
+      @Nullable String dataJson,
+      @Nullable String errorCode,
+      @Nullable String errorMessage,
+      Instant now,
+      int transitions,
+      int stateAttempts,
+      @Nullable String actor)
+      throws SQLException {
     Connection conn = tx.connection();
+    boolean cancelled = terminalState == RunState.CANCELLED;
+    boolean systemEnding =
+        cancelled || CODE_TIMED_OUT.equals(errorCode) || CODE_MAX_TRANSITIONS.equals(errorCode);
+    String code = cancelled ? null : errorCode;
+    String message = cancelled ? null : errorMessage;
+    int count = transitions;
+    if (systemEnding) {
+      count = transitions + 1;
+      insertTransition(
+          conn, rec.id(), count, rec.client().value(), rec.currentState().value(), "SYSTEM",
+          cancelled ? "CANCELLED" : "FAILED", null, null, 1, code, message, cancelled ? actor : null,
+          now, now);
+    }
+    String errorStep =
+        terminalState == RunState.FAILED && !systemEnding ? rec.currentState().value() : null;
     deleteActiveKeys(conn, rec.id(), rec.client().value());
     boolean purge = rec.purgeWhenFinished() && terminalState == RunState.COMPLETED;
     try (PreparedStatement ps =
@@ -1507,27 +1680,30 @@ public final class Workflows {
             "UPDATE fw_workflow_runs SET state = ?, output = CAST(? AS jsonb), data = CAST(? AS jsonb), "
                 + "input = CASE WHEN ? THEN NULL ELSE input END, "
                 + "pinned_flags = CASE WHEN ? THEN NULL ELSE pinned_flags END, "
-                + "wake_at = NULL, error_code = ?, error_message = ?, "
-                + "started_at = COALESCE(started_at, ?), finished_at = ?, updated_at = ? "
-                + "WHERE id = ? AND client_id = ?")) {
+                + "wake_at = NULL, error_code = ?, error_step = ?, error_message = ?, transitions = ?, "
+                + "state_attempts = ?, started_at = COALESCE(started_at, ?), finished_at = ?, "
+                + "updated_at = ? WHERE id = ? AND client_id = ?")) {
       ps.setString(1, terminalState.name());
       setNullableString(ps, 2, purge ? null : outputJson);
       setNullableString(ps, 3, purge ? null : dataJson);
       ps.setBoolean(4, purge);
       ps.setBoolean(5, purge);
-      setNullableString(ps, 6, errorCode);
-      setNullableString(ps, 7, errorMessage);
-      ps.setTimestamp(8, Timestamp.from(now));
-      ps.setTimestamp(9, Timestamp.from(now));
-      ps.setTimestamp(10, Timestamp.from(now));
-      ps.setString(11, rec.id());
-      ps.setString(12, rec.client().value());
+      setNullableString(ps, 6, code);
+      setNullableString(ps, 7, errorStep);
+      setNullableString(ps, 8, message);
+      ps.setInt(9, count);
+      ps.setInt(10, stateAttempts);
+      ps.setTimestamp(11, Timestamp.from(now));
+      ps.setTimestamp(12, Timestamp.from(now));
+      ps.setTimestamp(13, Timestamp.from(now));
+      ps.setString(14, rec.id());
+      ps.setString(15, rec.client().value());
       ps.executeUpdate();
     }
     if (finishedCounter != null) {
       finishedCounter.labels(rec.workflow(), terminalState.name()).inc();
     }
-    publishPushInTx(tx, runCx, rec.id(), rec.workflow(), terminalState, rec.currentState().value(), rec.stage());
+    publishPushInTx(tx, runCx, rec, terminalState, rec.currentState().value(), rec.stage(), count, now, true);
 
     DeliveryTarget dt = target.get();
     if (dt == null) {
@@ -1543,9 +1719,10 @@ public final class Workflows {
             rec.version(),
             terminalState.name(),
             rec.currentState().value(),
-            errorCode,
+            code,
             rec.startedBy(),
             rec.createdAt(),
+            rec.startedAt(),
             now);
     return List.of(endedEvent);
   }
@@ -1624,7 +1801,8 @@ public final class Workflows {
                 + "COALESCE(r.stage,''), r.started_by, r.correlation_id, r.dispatch_seq, r.transitions, "
                 + "r.state_attempts, r.wake_at, r.deadline_at, r.purge_when_finished, r.created_at, "
                 + "r.started_at, r.updated_at, r.finished_at, r.input::text, r.data::text, "
-                + "r.output::text, r.pinned_flags::text, r.error_code, r.error_message "
+                + "r.output::text, r.pinned_flags::text, r.error_code, r.error_message, r.progress_pushed_at, "
+                + "r.cancel_requested_at, r.cancel_requested_by, r.cancel_reason "
                 + "FROM fw_workflow_runs r WHERE 1=1");
     List<Object> args = new ArrayList<>();
     if (!anyClient) {
@@ -1850,7 +2028,7 @@ public final class Workflows {
   /** Operator action: cancels an active run with an audited reason. */
   public Optional<WorkflowViews.RunView> operatorCancel(
       Context context, String runId, String reason, boolean anyClient) throws SQLException {
-    List<DomainEvent> events;
+    List<DispatchJob> jobs;
     WorkflowViews.RunView view;
     Context runCx;
     try (Connection conn = dataSource.getConnection()) {
@@ -1863,9 +2041,9 @@ public final class Workflows {
           return Optional.empty();
         }
         runCx = contextForRun(context, rec);
-        events = cancelInTx(Tx.of(conn), runCx, rec.id(), reason);
-        if (!events.isEmpty()) {
-          sink.inTransaction(Tx.of(conn), runCx, List.of(), events);
+        jobs = markCancelInTx(Tx.of(conn), runCx, rec.id(), reason);
+        if (!jobs.isEmpty()) {
+          sink.inTransaction(Tx.of(conn), runCx, jobs, List.of());
         }
         view = toRunView(conn, Objects.requireNonNull(loadRun(conn, rec.id(), rec.client().value())));
         conn.commit();
@@ -1885,8 +2063,8 @@ public final class Workflows {
         runId,
         principalValue(context),
         reason);
-    if (!events.isEmpty()) {
-      sink.afterCommit(runCx, List.of(), events);
+    if (!jobs.isEmpty()) {
+      sink.afterCommit(runCx, jobs, List.of());
     }
     return Optional.of(view);
   }
@@ -1904,7 +2082,8 @@ public final class Workflows {
                 "SELECT id, client_id, workflow, version, state, current_state, COALESCE(stage,''), "
                     + "started_by, correlation_id, dispatch_seq, transitions, state_attempts, wake_at, "
                     + "deadline_at, purge_when_finished, created_at, started_at, updated_at, finished_at, "
-                    + "NULL, NULL, NULL, NULL, error_code, error_message "
+                    + "NULL, NULL, NULL, NULL, error_code, error_message, progress_pushed_at, "
+                    + "cancel_requested_at, cancel_requested_by, cancel_reason "
                     + "FROM fw_workflow_runs "
                     + "WHERE (state IN ('SLEEPING','WAITING','RETRYING') AND wake_at IS NOT NULL AND wake_at < ?) "
                     + "OR (state = 'QUEUED' AND created_at < ?) "
@@ -1926,11 +2105,12 @@ public final class Workflows {
           Context.of(rec.client())
               .withPrincipal(new PrincipalId("svc_workflow_repair"), PrincipalKind.SERVICE)
               .withCorrelationId(new CorrelationId(rec.correlationId()));
-      String action =
-          rec.deadlineAt() != null && !clock.instant().isBefore(rec.deadlineAt())
-              ? WorkflowDelivery.ACTION_DEADLINE
-              : WorkflowDelivery.ACTION_WAKE;
-      deliver(svcCx, new WorkflowDelivery(rec.id(), rec.workflow(), action, rec.dispatchSeq()));
+      boolean pastDeadline = rec.deadlineAt() != null && !clock.instant().isBefore(rec.deadlineAt());
+      deliver(
+          svcCx,
+          pastDeadline
+              ? WorkflowDelivery.deadline(rec.id())
+              : WorkflowDelivery.wake(rec.id(), rec.dispatchSeq()));
       if (repairedCounter != null) {
         repairedCounter.labels(rec.workflow()).inc();
       }
@@ -2119,7 +2299,7 @@ public final class Workflows {
       ps.setString(3, kind.name());
       ps.setInt(4, kind.version());
       ps.setString(5, kind.initialState().value());
-      ps.setString(6, stage);
+      setNullableString(ps, 6, stage.isEmpty() ? null : stage);
       setNullableString(ps, 7, nullablePrincipalValue(context));
       ps.setString(8, context.correlationId().value());
       ps.setTimestamp(9, Timestamp.from(now));
@@ -2219,40 +2399,36 @@ public final class Workflows {
     return List.of(wakeJob(rec.workflow(), runId, nextSeq, null));
   }
 
-  private List<DomainEvent> cancelInTx(Tx tx, Context context, String runId, String reason)
+  private List<DispatchJob> markCancelInTx(Tx tx, Context context, String runId, String reason)
       throws SQLException {
-    Connection conn = tx.connection();
     Instant now = clock.instant();
-    RunRow rec = loadRunForUpdate(conn, runId, context.client().value());
-    if (rec == null || rec.state().isTerminal()) {
-      return List.of();
-    }
-    String msg = reason.isBlank() ? "Workflow cancelled." : reason;
-    return finishRunInTx(tx, context, rec, RunState.CANCELLED, null, rec.dataJson(), CODE_CANCELLED, msg, now);
-  }
-
-  private List<DispatchJob> emitHandoverWake(
-      Context context, String runId, String workflowName, long seq) throws SQLException {
-    DispatchJob job = wakeJob(workflowName, runId, seq, null);
-    List<DispatchJob> jobs = List.of(job);
-    try (Connection conn = dataSource.getConnection()) {
-      boolean prevAuto = conn.getAutoCommit();
-      conn.setAutoCommit(false);
-      try {
-        sink.inTransaction(Tx.of(conn), context, jobs, List.of());
-        conn.commit();
-      } catch (Throwable t) {
-        try {
-          conn.rollback();
-        } catch (SQLException suppressed) {
-          t.addSuppressed(suppressed);
+    String actor = context.findPrincipal().map(PrincipalId::value).orElse(null);
+    String workflowName;
+    long seq;
+    try (PreparedStatement ps =
+        tx.connection()
+            .prepareStatement(
+                "UPDATE fw_workflow_runs SET cancel_requested_at = COALESCE(cancel_requested_at, ?), "
+                    + "cancel_requested_by = COALESCE(cancel_requested_by, ?), "
+                    + "cancel_reason = COALESCE(NULLIF(?, ''), cancel_reason), "
+                    + "dispatch_seq = dispatch_seq + 1, updated_at = ? "
+                    + "WHERE id = ? AND client_id = ? AND state NOT IN ('COMPLETED', 'FAILED', 'CANCELLED') "
+                    + "RETURNING workflow, dispatch_seq")) {
+      ps.setTimestamp(1, Timestamp.from(now));
+      setNullableString(ps, 2, actor);
+      ps.setString(3, reason == null ? "" : reason.strip());
+      ps.setTimestamp(4, Timestamp.from(now));
+      ps.setString(5, runId);
+      ps.setString(6, context.client().value());
+      try (ResultSet rs = ps.executeQuery()) {
+        if (!rs.next()) {
+          return List.of();
         }
-        throw t;
-      } finally {
-        conn.setAutoCommit(prevAuto);
+        workflowName = rs.getString(1);
+        seq = rs.getLong(2);
       }
     }
-    return jobs;
+    return target.get() == null ? List.of() : List.of(wakeJob(workflowName, runId, seq, null));
   }
 
   private DispatchJob wakeJob(
@@ -2266,11 +2442,9 @@ public final class Workflows {
     // future-scheduled job exists in PENDING, which would block immediate resume wake jobs.
     DispatchJob.Builder b =
         DispatchJob.builder(dt.application() + ":workflow:" + workflowName, dt.targetUrl())
-            .subject(runId)
-            .payload(
-                new WorkflowDelivery(runId, workflowName, WorkflowDelivery.ACTION_WAKE, seq).toJson(),
-                "application/json")
-            .idempotencyKey("wf:" + runId + ":wake:" + seq);
+            .externalId(runId)
+            .payload(WorkflowDelivery.wake(runId, seq).toJson(), "application/json")
+            .idempotencyKey(runId + ":w:" + seq);
     if (scheduledFor != null) {
       b.scheduledFor(scheduledFor);
     }
@@ -2290,13 +2464,10 @@ public final class Workflows {
     }
     DispatchJob.Builder b =
         DispatchJob.builder(dt.application() + ":workflow:" + workflowName, dt.targetUrl())
-            .subject(runId)
-            .payload(
-                new WorkflowDelivery(runId, workflowName, WorkflowDelivery.ACTION_DEADLINE, 0)
-                    .toJson(),
-                "application/json")
+            .externalId(runId)
+            .payload(WorkflowDelivery.deadline(runId).toJson(), "application/json")
             .scheduledFor(scheduledFor)
-            .idempotencyKey("wf:" + runId + ":dl:" + scheduledFor.getEpochSecond());
+            .idempotencyKey(runId + ":dl:" + scheduledFor.getEpochSecond());
     if (dispatchPoolCode != null) {
       b.dispatchPoolCode(dispatchPoolCode);
     } else if (dispatchPoolId != null) {
@@ -2310,14 +2481,22 @@ public final class Workflows {
     return targetTime.isAfter(maxHorizon) ? maxHorizon : targetTime;
   }
 
+  /**
+   * Publishes the {@code workflow.changed} push of one run in the caller's transaction and records
+   * the instant in {@code progress_pushed_at}. Unless {@code always}, a push is skipped when the
+   * run was pushed less than {@code workflow.progress-interval} before {@code now}; the instant
+   * compared is the one the run was loaded with, as in Go.
+   */
   private void publishPushInTx(
       Tx tx,
       Context cx,
-      String runId,
-      String workflowName,
+      RunRow rec,
       RunState state,
       String currentState,
-      String stage)
+      String stage,
+      int transitions,
+      Instant now,
+      boolean always)
       throws SQLException {
     if (pushes == null) {
       return;
@@ -2326,16 +2505,29 @@ public final class Workflows {
     if (dt == null) {
       return;
     }
-    String topic = dt.application() + ":workflow:" + runId;
+    if (!always && rec.pushedAt() != null && Duration.between(rec.pushedAt(), now).compareTo(pushEvery) < 0) {
+      return;
+    }
+    String topic = dt.application() + ":workflow:" + rec.id();
     Map<String, Object> data = new LinkedHashMap<>();
-    data.put("id", runId);
-    data.put("workflow", workflowName);
+    data.put("id", rec.id());
+    data.put("workflow", rec.workflow());
     data.put("state", state.name());
     data.put("currentState", currentState);
     if (!stage.isEmpty()) {
       data.put("stage", stage);
     }
+    data.put("transitions", transitions);
     pushes.publish(tx, cx, Push.of(topic, PUSH_EVENT, data));
+    try (PreparedStatement ps =
+        tx.connection()
+            .prepareStatement(
+                "UPDATE fw_workflow_runs SET progress_pushed_at = ? WHERE id = ? AND client_id = ?")) {
+      ps.setTimestamp(1, Timestamp.from(now));
+      ps.setString(2, rec.id());
+      ps.setString(3, rec.client().value());
+      ps.executeUpdate();
+    }
   }
 
   private static boolean tryAdvisoryLock(Connection conn, String runId) throws SQLException {
@@ -2354,7 +2546,8 @@ public final class Workflows {
             "SELECT id, client_id, workflow, version, state, current_state, COALESCE(stage,''), "
                 + "started_by, correlation_id, dispatch_seq, transitions, state_attempts, wake_at, "
                 + "deadline_at, purge_when_finished, created_at, started_at, updated_at, finished_at, "
-                + "input::text, data::text, output::text, pinned_flags::text, error_code, error_message "
+                + "input::text, data::text, output::text, pinned_flags::text, error_code, error_message, progress_pushed_at, "
+                + "cancel_requested_at, cancel_requested_by, cancel_reason "
                 + "FROM fw_workflow_runs WHERE id = ? AND client_id = ? FOR UPDATE")) {
       ps.setString(1, runId);
       ps.setString(2, clientId);
@@ -2371,7 +2564,8 @@ public final class Workflows {
             "SELECT id, client_id, workflow, version, state, current_state, COALESCE(stage,''), "
                 + "started_by, correlation_id, dispatch_seq, transitions, state_attempts, wake_at, "
                 + "deadline_at, purge_when_finished, created_at, started_at, updated_at, finished_at, "
-                + "input::text, data::text, output::text, pinned_flags::text, error_code, error_message "
+                + "input::text, data::text, output::text, pinned_flags::text, error_code, error_message, progress_pushed_at, "
+                + "cancel_requested_at, cancel_requested_by, cancel_reason "
                 + "FROM fw_workflow_runs WHERE id = ? AND client_id = ?")) {
       ps.setString(1, runId);
       ps.setString(2, clientId);
@@ -2387,7 +2581,8 @@ public final class Workflows {
             "SELECT id, client_id, workflow, version, state, current_state, COALESCE(stage,''), "
                 + "started_by, correlation_id, dispatch_seq, transitions, state_attempts, wake_at, "
                 + "deadline_at, purge_when_finished, created_at, started_at, updated_at, finished_at, "
-                + "input::text, data::text, output::text, pinned_flags::text, error_code, error_message "
+                + "input::text, data::text, output::text, pinned_flags::text, error_code, error_message, progress_pushed_at, "
+                + "cancel_requested_at, cancel_requested_by, cancel_reason "
                 + "FROM fw_workflow_runs WHERE id = ?")) {
       ps.setString(1, runId);
       try (ResultSet rs = ps.executeQuery()) {
@@ -2422,7 +2617,11 @@ public final class Workflows {
         rs.getString(22),
         rs.getString(23),
         rs.getString(24),
-        rs.getString(25));
+        rs.getString(25),
+        getNullableInstant(rs, 26),
+        getNullableInstant(rs, 27),
+        rs.getString(28),
+        rs.getString(29));
   }
 
   private WorkflowViews.RunView toRunView(Connection conn, RunRow rec) throws SQLException {
@@ -2451,6 +2650,8 @@ public final class Workflows {
         rec.startedAt(),
         rec.updatedAt(),
         rec.finishedAt(),
+        rec.cancelRequestedAt() != null,
+        rec.cancelReason(),
         rec.errorCode(),
         rec.errorMessage(),
         attrs,
@@ -2693,12 +2894,12 @@ public final class Workflows {
         conn.prepareStatement(
             "UPDATE fw_workflow_runs SET state = ?, current_state = ?, stage = ?, "
                 + "data = CAST(? AS jsonb), dispatch_seq = ?, transitions = ?, state_attempts = ?, "
-                + "wake_at = ?, error_code = NULL, error_message = NULL, "
+                + "wake_at = ?, error_code = NULL, error_step = NULL, error_message = NULL, "
                 + "started_at = COALESCE(started_at, ?), updated_at = ? "
                 + "WHERE id = ? AND client_id = ?")) {
       ps.setString(1, state.name());
       ps.setString(2, currentState);
-      ps.setString(3, stage);
+      setNullableString(ps, 3, stage.isEmpty() ? null : stage);
       ps.setString(4, dataJson);
       ps.setLong(5, dispatchSeq);
       ps.setInt(6, transitions);
@@ -2798,7 +2999,10 @@ public final class Workflows {
   }
 
   private static Context contextForRun(Context base, RunRow rec) {
-    Context cx = Context.of(rec.client()).withCorrelationId(new CorrelationId(rec.correlationId()));
+    Context cx =
+        Context.of(rec.client())
+            .withCorrelationId(new CorrelationId(rec.correlationId()))
+            .withExecutionId(rec.id());
     PrincipalId p = base.principal();
     if (p != null) {
       PrincipalKind pk = base.principalKind();

@@ -43,6 +43,8 @@ public final class WorkflowViews {
       @Nullable Instant startedAt,
       Instant updatedAt,
       @Nullable Instant finishedAt,
+      boolean cancelRequested,
+      @Nullable String cancelReason,
       @Nullable String errorCode,
       @Nullable String errorMessage,
       Map<String, String> attributes,
@@ -131,14 +133,15 @@ public final class WorkflowViews {
    */
   public record WorkflowEnded(
       EventMetadata metadata,
-      String runId,
+      String id,
       String workflow,
       int version,
       String state,
-      String finalState,
+      String currentState,
       @Nullable String errorCode,
       @Nullable String startedBy,
       Instant createdAt,
+      @Nullable Instant startedAt,
       Instant finishedAt)
       implements DomainEvent {}
 }

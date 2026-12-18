@@ -3,6 +3,7 @@ package io.logres.seroni.mail;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import io.logres.seroni.conformance.JsonVectors;
 import io.logres.seroni.context.ClientId;
 import io.logres.seroni.context.Context;
 import io.logres.seroni.context.CorrelationId;
@@ -553,6 +554,24 @@ class MailModuleTest {
                         "MAIL_SMTP_TLS", "none"),
                     List.of(INVOICE_ISSUED))))
         .contains("mail.smtp.tls: none is allowed only when APP_ENV is local or test (it is 'production')");
+  }
+
+  @Test
+  void everyInvalidSmtpFromOfTheVectorIsRefusedAtStartUp() throws Exception {
+    for (JsonNode from : JsonVectors.read("mail/smtp.json").get("invalidFrom")) {
+      assertThat(
+              String.join(
+                  "\n",
+                  refused(
+                      Map.of(
+                          "MAIL_DRIVER", "smtp",
+                          "MAIL_SMTP_HOST", "127.0.0.1",
+                          "MAIL_SMTP_FROM", from.asString(),
+                          "MAIL_SMTP_TLS", "none"),
+                      List.of(INVOICE_ISSUED))))
+          .as("from '%s'", from.asString())
+          .contains("mail.smtp.from");
+    }
   }
 
   List<String> refusedWith(Map<String, String> env, MailSender sender) throws Exception {

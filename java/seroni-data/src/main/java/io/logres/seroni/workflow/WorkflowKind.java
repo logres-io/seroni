@@ -17,6 +17,11 @@ import org.jspecify.annotations.Nullable;
  */
 public final class WorkflowKind<I, D, O> {
 
+  /** The most committed transitions a run may make unless the kind says otherwise. */
+  public static final int DEFAULT_MAX_TRANSITIONS = 256;
+
+  private static final int MIN_MAX_TRANSITIONS = 1;
+  private static final int MAX_MAX_TRANSITIONS = 10_000;
   private static final Pattern NAME_PATTERN = Pattern.compile("^[a-z][a-z0-9-]{0,62}$");
 
   private final String name;
@@ -29,6 +34,7 @@ public final class WorkflowKind<I, D, O> {
   private final List<Stage> stages;
   private final int maxActive;
   private final @Nullable Duration timeLimit;
+  private final int maxTransitions;
   private final boolean purgeWhenFinished;
   private final boolean allowOperatorSignal;
 
@@ -43,6 +49,10 @@ public final class WorkflowKind<I, D, O> {
     if (b.maxActive < 0) {
       throw new IllegalArgumentException("workflow maxActive must be >= 0");
     }
+    if (b.maxTransitions < MIN_MAX_TRANSITIONS || b.maxTransitions > MAX_MAX_TRANSITIONS) {
+      throw new IllegalArgumentException(
+          "workflow maxTransitions must be " + MIN_MAX_TRANSITIONS + " to " + MAX_MAX_TRANSITIONS);
+    }
     if (b.timeLimit != null && (b.timeLimit.isZero() || b.timeLimit.isNegative())) {
       throw new IllegalArgumentException("workflow timeLimit must be positive");
     }
@@ -56,6 +66,7 @@ public final class WorkflowKind<I, D, O> {
     this.stages = List.copyOf(b.stages);
     this.maxActive = b.maxActive;
     this.timeLimit = b.timeLimit;
+    this.maxTransitions = b.maxTransitions;
     this.purgeWhenFinished = b.purgeWhenFinished;
     this.allowOperatorSignal = b.allowOperatorSignal;
   }
@@ -106,6 +117,11 @@ public final class WorkflowKind<I, D, O> {
     return timeLimit;
   }
 
+  /** The most transitions a run of this kind may commit; one more fails the run {@code MAX_TRANSITIONS_EXCEEDED}. */
+  public int maxTransitions() {
+    return maxTransitions;
+  }
+
   public boolean purgeWhenFinished() {
     return purgeWhenFinished;
   }
@@ -126,6 +142,7 @@ public final class WorkflowKind<I, D, O> {
     private final List<Stage> stages = new ArrayList<>();
     private int maxActive = 1000;
     private @Nullable Duration timeLimit;
+    private int maxTransitions = DEFAULT_MAX_TRANSITIONS;
     private boolean purgeWhenFinished;
     private boolean allowOperatorSignal;
 
@@ -170,6 +187,12 @@ public final class WorkflowKind<I, D, O> {
 
     public Builder<I, D, O> timeLimit(Duration timeLimit) {
       this.timeLimit = timeLimit;
+      return this;
+    }
+
+    /** Caps the committed transitions of a run (1 to 10000, default 256) to stop an accidental loop. */
+    public Builder<I, D, O> maxTransitions(int maxTransitions) {
+      this.maxTransitions = maxTransitions;
       return this;
     }
 

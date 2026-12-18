@@ -393,7 +393,7 @@ class WorkflowTest {
           .isInstanceOfSatisfying(
               WorkflowViews.WorkflowEnded.class,
               ended -> {
-                assertThat(ended.runId()).isEqualTo(runId);
+                assertThat(ended.id()).isEqualTo(runId);
                 assertThat(ended.state()).isEqualTo("COMPLETED");
                 assertThat(ended.metadata().type()).isEqualTo("billing:workflow:run:ended");
               });

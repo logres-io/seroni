@@ -51,124 +51,40 @@ final class SmtpDelivery implements MailSender {
     return s.indexOf('\r') >= 0 || s.indexOf('\n') >= 0;
   }
 
+  /**
+   * The bare address of {@code mail.smtp.from}.
+   *
+   * @param raw the setting
+   * @return the address
+   * @throws IllegalArgumentException when the value is not exactly one address
+   */
   static String extractEnvelopeAddress(String raw) {
-    String trimmed = raw.trim();
-    int lt = trimmed.indexOf('<');
-    int gt = trimmed.indexOf('>');
-    String addr = (lt >= 0 && gt > lt) ? trimmed.substring(lt + 1, gt).trim() : trimmed;
-    int at = addr.indexOf('@');
-    if (at <= 0 || at == addr.length() - 1 || addr.indexOf(' ') >= 0 || hasCrlf(addr)) {
+    if (hasCrlf(raw)) {
       throw new IllegalArgumentException("invalid email address");
     }
-    return addr;
+    return SmtpMessage.envelopeAddress(raw).orElseThrow(() -> new IllegalArgumentException("invalid email address"));
   }
 
   private static void deliver(Config cfg, JsonNode root) throws IOException {
     String subject = root.path("subject").asString("");
     String replyTo = root.path("replyTo").asString("");
-    String text = root.path("text").asString("");
-    String html = root.path("html").asString("");
-
     if (hasCrlf(subject) || hasCrlf(replyTo)) {
       throw new IllegalArgumentException("mail header contains CR or LF");
     }
 
-    List<String> envelopeRecipients = new ArrayList<>();
-    List<String> toHeaders = readAddresses(root.get("to"), envelopeRecipients);
-    List<String> ccHeaders = readAddresses(root.get("cc"), envelopeRecipients);
-    readAddresses(root.get("bcc"), envelopeRecipients);
-    if (toHeaders.isEmpty()) {
+    List<SmtpMessage.Recipient> to = SmtpMessage.recipients(root.get("to"));
+    if (to.isEmpty()) {
       throw new IllegalArgumentException("the mail has no recipients");
+    }
+    List<String> envelopeRecipients = new ArrayList<>();
+    for (List<SmtpMessage.Recipient> group :
+        List.of(to, SmtpMessage.recipients(root.get("cc")), SmtpMessage.recipients(root.get("bcc")))) {
+      group.forEach(r -> envelopeRecipients.add(r.address()));
     }
 
     String envelopeFrom = extractEnvelopeAddress(cfg.from());
-    String mimeBody = buildMime(cfg.from(), toHeaders, ccHeaders, replyTo, subject, text, html);
-    transmit(cfg, envelopeFrom, envelopeRecipients, mimeBody);
-  }
-
-  private static List<String> readAddresses(@Nullable JsonNode arr, List<String> envelope) {
-    List<String> headers = new ArrayList<>();
-    if (arr == null || !arr.isArray()) {
-      return headers;
-    }
-    for (JsonNode entry : arr) {
-      String addr = entry.path("address").asString("");
-      String name = entry.path("name").asString("");
-      if (hasCrlf(addr) || hasCrlf(name)) {
-        throw new IllegalArgumentException("recipient contains CR or LF");
-      }
-      String clean = extractEnvelopeAddress(addr);
-      envelope.add(clean);
-      if (name.isBlank()) {
-        headers.add(clean);
-      } else {
-        headers.add(encodeWord(name) + " <" + clean + ">");
-      }
-    }
-    return headers;
-  }
-
-  private static String encodeWord(String value) {
-    boolean ascii = true;
-    for (int i = 0; i < value.length(); i++) {
-      char c = value.charAt(i);
-      if (c < 0x20 || c > 0x7e) {
-        ascii = false;
-        break;
-      }
-    }
-    if (ascii && value.indexOf('"') < 0 && value.indexOf('\\') < 0) {
-      return value;
-    }
-    return "=?UTF-8?B?" + Base64.getEncoder().encodeToString(value.getBytes(StandardCharsets.UTF_8)) + "?=";
-  }
-
-  private static String buildMime(
-      String fromHeader,
-      List<String> toHeaders,
-      List<String> ccHeaders,
-      String replyTo,
-      String subject,
-      String text,
-      String html) {
-    StringBuilder sb = new StringBuilder();
-    sb.append("From: ").append(fromHeader).append("\r\n");
-    sb.append("To: ").append(String.join(", ", toHeaders)).append("\r\n");
-    if (!ccHeaders.isEmpty()) {
-      sb.append("Cc: ").append(String.join(", ", ccHeaders)).append("\r\n");
-    }
-    if (!replyTo.isEmpty()) {
-      sb.append("Reply-To: ").append(replyTo).append("\r\n");
-    }
-    sb.append("Subject: ").append(encodeWord(subject)).append("\r\n");
-    sb.append("MIME-Version: 1.0\r\n");
-
-    if (!text.isEmpty() && !html.isEmpty()) {
-      String boundary = "fw-" + UUID.randomUUID().toString().replace("-", "");
-      sb.append("Content-Type: multipart/alternative; boundary=\"").append(boundary).append("\"\r\n\r\n");
-      appendBase64Part(sb, boundary, "text/plain; charset=UTF-8", text);
-      appendBase64Part(sb, boundary, "text/html; charset=UTF-8", html);
-      sb.append("--").append(boundary).append("--\r\n");
-    } else if (!html.isEmpty()) {
-      sb.append("Content-Type: text/html; charset=UTF-8\r\n");
-      sb.append("Content-Transfer-Encoding: base64\r\n\r\n");
-      sb.append(Base64.getMimeEncoder(76, new byte[] {'\r', '\n'}).encodeToString(html.getBytes(StandardCharsets.UTF_8)));
-      sb.append("\r\n");
-    } else {
-      sb.append("Content-Type: text/plain; charset=UTF-8\r\n");
-      sb.append("Content-Transfer-Encoding: base64\r\n\r\n");
-      sb.append(Base64.getMimeEncoder(76, new byte[] {'\r', '\n'}).encodeToString(text.getBytes(StandardCharsets.UTF_8)));
-      sb.append("\r\n");
-    }
-    return sb.toString();
-  }
-
-  private static void appendBase64Part(StringBuilder sb, String boundary, String contentType, String body) {
-    sb.append("--").append(boundary).append("\r\n");
-    sb.append("Content-Type: ").append(contentType).append("\r\n");
-    sb.append("Content-Transfer-Encoding: base64\r\n\r\n");
-    sb.append(Base64.getMimeEncoder(76, new byte[] {'\r', '\n'}).encodeToString(body.getBytes(StandardCharsets.UTF_8)));
-    sb.append("\r\n");
+    String boundary = "fw-" + UUID.randomUUID().toString().replace("-", "");
+    transmit(cfg, envelopeFrom, envelopeRecipients, SmtpMessage.build(cfg.from(), root, boundary));
   }
 
   private static void transmit(Config cfg, String from, List<String> recipients, String message) throws IOException {
@@ -213,11 +129,15 @@ final class SmtpDelivery implements MailSender {
       command(in, out, "DATA", 354);
       // Dot-stuff lines beginning with '.' per RFC 5321 section 4.5.2.
       String[] lines = message.split("\r\n", -1);
-      for (String line : lines) {
-        if (line.startsWith(".")) {
+      int count = lines.length;
+      if (lines[count - 1].isEmpty()) {
+        count--; // the message already ends with a line end
+      }
+      for (int i = 0; i < count; i++) {
+        if (lines[i].startsWith(".")) {
           out.write('.');
         }
-        out.write(line);
+        out.write(lines[i]);
         out.write("\r\n");
       }
       out.write(".\r\n");

@@ -20,8 +20,12 @@ public record ExternalContext<D>(D data, RunMeta meta, Context context, int atte
     return meta.now();
   }
 
-  /** Returns a deterministic idempotency key stable across retries of this state. */
+  /**
+   * Returns a deterministic idempotency key, the same for every attempt of one entry into this
+   * state. Each failed attempt writes a {@code RETRY} row and raises the run's transition count, so
+   * the retries of this entry (attempt minus one) are taken off again.
+   */
   public String idempotencyKey() {
-    return meta.id() + ":" + meta.state().value() + ":" + meta.transitions();
+    return meta.id() + ":" + meta.state().value() + ":" + (meta.transitions() - (attempt - 1));
   }
 }
