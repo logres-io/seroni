@@ -261,6 +261,13 @@ export class AdminPages implements Kernel {
     });
   }
 
+  async seeOther(v: Viewer, path: string): Promise<Response> {
+    const res = await this.#ui.views.seeOther(v.req, path, undefined, { ctx: v.ctx });
+    // a defect of the page that built the path, not of the request: the framework answers 500 and logs this
+    if (!res.ok) throw new Error(`admin-ui: ${res.error}`);
+    return res.value;
+  }
+
   async list(v: Viewer, title: string, content: Html, opts: RenderOptions = {}): Promise<Response> {
     if (!isDatastar(v.req)) return this.render(v, title, [], content, opts);
     const crumbs: Crumb[] = [{ label: v.t("admin.title"), href: BASE }, { label: this.title(v) }];

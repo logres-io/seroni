@@ -17,7 +17,7 @@ import {
 } from "@seroni/core";
 import { declareAdmin, adminSection, type Admin, type AdminSection } from "@seroni/admin";
 import { workflowsAdmin, type WorkflowsAdminPort } from "@seroni/admin/workflows";
-import { activityAdmin, eventTypesAdmin, rolesAdmin, type AdminPlatformPort } from "@seroni/admin/platform";
+import { activityAdmin, eventTypesAdmin, rolesAdmin, usersAdmin, type AdminPlatformPort } from "@seroni/admin/platform";
 import { TestClient, compileApp, route, type ContextResolver, type Route } from "@seroni/http";
 import { LocaleResolver } from "@seroni/i18n";
 import { appShell, kitLook, type AppShellProps } from "@seroni/kit";
@@ -45,7 +45,11 @@ export class Platform {
   readonly calls = new Map<string, number>();
   /** An error to answer with instead of the canned answer, by `{method} {path template}`. */
   readonly fail = new Map<string, PlatformError>();
-  readonly #answers = new Map<string, (pathParams: Readonly<Record<string, string>>) => unknown | undefined>();
+  /** The JSON body of the last call, by `{method} {path template}`. */
+  readonly bodies = new Map<string, unknown>();
+  /** The invitation link the stand-in platform hands out when asked for one: a credential the pages must show once. */
+  readonly link = "https://orders.example/accept?token=s3cr3t-invite-token";
+  readonly #answers = new Map<string, (pathParams: Readonly<Record<string, string>>, json: unknown) => unknown | undefined>();
 
   constructor() {
     const eventType = (extra: Record<string, unknown> = {}) => ({
@@ -116,6 +120,44 @@ export class Platform {
         role("orders:admin", "Administrator", false, ["orders:orders:order:view"]),
       ],
     }));
+    const user1 = {
+      id: "u1",
+      email: "ann@example.com",
+      name: "Ann Smith",
+      active: true,
+      clientId: "acme",
+      idpType: "INTERNAL",
+      roles: ["orders:clerk"],
+      invitation: "PENDING",
+      createdAt: "2026-12-01T08:00:00Z",
+    };
+    const user2 = {
+      id: "u2",
+      email: "bob@example.com",
+      name: "Bob Jones",
+      active: true,
+      clientId: "acme",
+      idpType: "OIDC",
+      roles: ["orders:admin"],
+      createdAt: "2026-12-01T08:00:00Z",
+      lastLoginAt: "2026-12-03T08:00:00Z",
+    };
+    const wantsLink = (json: unknown): boolean => (json as { returnInviteLink?: boolean } | undefined)?.returnInviteLink === true;
+    this.#answers.set("GET /api/applications/{app}/users", () => ({ users: [user1, user2], total: 2 }));
+    this.#answers.set("GET /api/applications/{app}/users/{id}", (p) => (p["id"] === "u1" ? user1 : p["id"] === "u2" ? user2 : undefined));
+    this.#answers.set("GET /api/applications/{app}/invitations", () => ({
+      invitations: [
+        { userId: "u1", email: "ann@example.com", name: "Ann Smith", clientId: "acme", roles: ["orders:clerk"], status: "PENDING", createdAt: "2026-12-01T08:00:00Z" },
+      ],
+      total: 1,
+    }));
+    this.#answers.set("POST /api/applications/{app}/users", (_p, json) =>
+      wantsLink(json) ? { id: "u3", invitationSent: false, inviteLink: this.link } : { id: "u3", invitationSent: true },
+    );
+    this.#answers.set("POST /api/applications/{app}/invitations/{userId}/resend", (_p, json) =>
+      wantsLink(json) ? { inviteLink: this.link, expiresAt: "2026-12-11T08:00:00Z" } : { expiresAt: "2026-12-11T08:00:00Z" },
+    );
+    this.#answers.set("DELETE /api/applications/{app}/invitations/{userId}", () => ({}));
     this.#answers.set("GET /api/roles/{name}", (p) =>
       p["name"] === "orders:clerk" ? role("orders:clerk", "Clerk", true, ["orders:orders:order:view"]) : undefined,
     );
@@ -135,7 +177,8 @@ export class Platform {
         this.calls.set(call, this.count(call) + 1);
         const failure = this.fail.get(call);
         if (failure !== undefined) return err(failure);
-        const answer = this.#answers.get(call)?.(options?.pathParams ?? {});
+        if (options?.json !== undefined) this.bodies.set(call, options.json);
+        const answer = this.#answers.get(call)?.(options?.pathParams ?? {}, options?.json);
         if (answer === undefined) return err(platformError("not_found", 404, "NOT_FOUND", "", "not found"));
         return ok(JSON.stringify(answer));
       },
@@ -326,8 +369,8 @@ export interface Call {
   readonly caller?: Caller | undefined;
   readonly datastar?: boolean;
   readonly lang?: string;
-  /** A form body (`application/x-www-form-urlencoded`). */
-  readonly form?: string;
+  /** A form post: a urlencoded body as it is, or the fields, each name with its values. */
+  readonly form?: string | Readonly<Record<string, string | readonly string[]>>;
 }
 
 export interface Answer {
@@ -353,7 +396,7 @@ export function declareSections(): {
 } {
   const code = must(ApplicationCode.parse(APP));
   const workflowsPart = workflowsAdmin(code);
-  const parts = [eventTypesAdmin(code), rolesAdmin(code), activityAdmin(code)];
+  const parts = [eventTypesAdmin(code), rolesAdmin(code), usersAdmin(code), activityAdmin(code)];
   const own: AdminSection[] = [
     adminSection({ id: "orders", title: "Orders", path: "/admin/orders", permission: perm("orders", "view"), icon: "i-lucide-list" }),
     adminSection({
@@ -438,13 +481,17 @@ export async function newRig(o: RigOptions = {}): Promise<Rig> {
       if (c.caller !== undefined) headers["x-caller"] = JSON.stringify(c.caller);
       if (c.datastar === true) headers["Datastar-Request"] = "true";
       if (c.lang !== undefined) headers["Accept-Language"] = c.lang;
-      if (c.form !== undefined) headers["Content-Type"] = "application/x-www-form-urlencoded";
-      const res = await client.send({
-        method: (c.method ?? "GET") as "GET",
-        path: c.target,
-        headers,
-        ...(c.form !== undefined ? { body: c.form } : {}),
-      });
+      let body: string | undefined;
+      if (c.form !== undefined) {
+        headers["Content-Type"] = "application/x-www-form-urlencoded";
+        if (typeof c.form === "string") body = c.form;
+        else {
+          const fields = new URLSearchParams();
+          for (const [name, value] of Object.entries(c.form)) for (const x of typeof value === "string" ? [value] : value) fields.append(name, x);
+          body = fields.toString();
+        }
+      }
+      const res = await client.send({ method: (c.method ?? "GET") as "GET", path: c.target, headers, ...(body !== undefined ? { body } : {}) });
       return { status: res.status, headers: res.headers, body: await res.text() };
     },
     get: (target, caller = everything) => rig.call({ target, caller }),

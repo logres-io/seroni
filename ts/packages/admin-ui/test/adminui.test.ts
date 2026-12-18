@@ -50,6 +50,9 @@ const PAGES: readonly { readonly target: string; readonly wants: readonly string
   { target: "/admin/event-types/et1", wants: ["orders:sales:order:placed", "1.0", "Subdomain", "&#34;type&#34;"] },
   { target: "/admin/roles", wants: ["orders:clerk", "Administrator"] },
   { target: "/admin/roles/orders:clerk", wants: ["orders:orders:order:view"] },
+  { target: "/admin/users", wants: ["Ann Smith", "bob@example.com", "PENDING", "clerk"] },
+  { target: "/admin/users?show=PENDING", wants: ["Ann Smith"] },
+  { target: "/admin/users/u2", wants: ["Bob Jones", "Company directory"] },
   { target: "/admin/event-types?status=BOGUS", wants: ["Order placed"] },
   { target: "/admin/config?state=BOGUS", wants: ["app.greeting"] },
   { target: "/admin/activity", wants: ["orders:sales:order:placed", "order/1"] },
@@ -126,6 +129,7 @@ describe("the shell and the navigation", () => {
         ["/admin/config", false],
         ["/admin/event-types", false],
         ["/admin/roles", true],
+        ["/admin/users", false],
         ["/admin/activity", false],
         ["/admin/workflows", false],
         ["/admin/orders", false],
@@ -348,9 +352,9 @@ describe("start-up", () => {
 
   test("the sections that have a page, and no others, are served", async () => {
     const rig = await newRig();
-    for (const id of ["about", "config", "event-types", "roles", "activity", "workflows"]) assert.equal(rig.pages.serves(id), true, id);
-    // a standard section whose page a later part adds, and one the application registered itself
-    for (const id of ["users", "orders", "ops", "nope"]) assert.equal(rig.pages.serves(id), false, id);
+    for (const id of ["about", "config", "event-types", "roles", "users", "activity", "workflows"]) assert.equal(rig.pages.serves(id), true, id);
+    // sections the application registered itself, and one nobody registered
+    for (const id of ["orders", "ops", "nope"]) assert.equal(rig.pages.serves(id), false, id);
   });
 });
 

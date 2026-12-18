@@ -103,6 +103,8 @@ export interface Kernel {
   serves(sectionId: string): boolean;
   /** The URL of one of the UI module's assets, by name. */
   assetUrl(name: string): string;
+  /** The answer to a native post that succeeded: 303 to a local path (a Datastar request: a redirect patch). */
+  seeOther(v: Viewer, path: string): Promise<Response>;
   /** A section's navigation title. */
   title(v: Viewer): string;
 }
