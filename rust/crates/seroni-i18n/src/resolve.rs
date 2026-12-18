@@ -126,6 +126,19 @@ impl LocaleResolver {
     }
 }
 
+/// An RFC 9110 qvalue: `0` with up to three decimals, or `1` with up to three zeros. Anything else
+/// (`nan`, hex, an exponent, a sign, more digits, an empty value) is not a quality.
+fn parse_qvalue(v: &str) -> Option<f64> {
+    let (int, frac) = match v.split_once('.') {
+        Some((i, f)) => (i, f),
+        None => (v, ""),
+    };
+    let ok = (int == "0" && frac.bytes().all(|b| b.is_ascii_digit())
+        || int == "1" && frac.bytes().all(|b| b == b'0'))
+        && frac.len() <= 3;
+    if ok { v.parse().ok() } else { None }
+}
+
 /// Parses an HTTP `Accept-Language` header into canonical tags sorted by quality descending
 /// (preserving original order on ties; ignoring `q=0`, `*`, and malformed tags).
 #[must_use]
@@ -149,10 +162,7 @@ pub fn parse_accept_language(header: &str) -> Vec<String> {
             if let Some((k, v)) = param.trim().split_once('=')
                 && k.trim().eq_ignore_ascii_case("q")
             {
-                match v.trim().parse::<f64>() {
-                    Ok(f) if (0.0..=1.0).contains(&f) => q = f,
-                    _ => q = -1.0,
-                }
+                q = parse_qvalue(v.trim()).unwrap_or(-1.0);
             }
         }
         let norm = normalize_tag(raw_tag);

@@ -108,11 +108,10 @@ func ParseAcceptLanguage(header string) []string {
 		for p := range strings.SplitSeq(params, ";") {
 			k, v, ok := strings.Cut(strings.TrimSpace(p), "=")
 			if ok && strings.EqualFold(strings.TrimSpace(k), "q") {
-				f, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
-				if err != nil || f < 0 || f > 1 {
-					q = -1
-				} else {
+				if f, ok := parseQValue(strings.TrimSpace(v)); ok {
 					q = f
+				} else {
+					q = -1
 				}
 			}
 		}
@@ -128,6 +127,32 @@ func ParseAcceptLanguage(header string) []string {
 		out[i] = e.tag
 	}
 	return out
+}
+
+// parseQValue reads an RFC 9110 qvalue: "0" with up to three decimals, or "1"
+// with up to three zeros. Anything else (nan, hex, an exponent, a sign, more
+// digits, an empty value) is not a quality.
+func parseQValue(v string) (float64, bool) {
+	if v == "" || (v[0] != '0' && v[0] != '1') {
+		return 0, false
+	}
+	frac := ""
+	if len(v) > 1 {
+		if v[1] != '.' {
+			return 0, false
+		}
+		frac = v[2:]
+	}
+	if len(frac) > 3 {
+		return 0, false
+	}
+	for i := 0; i < len(frac); i++ {
+		if frac[i] < '0' || frac[i] > '9' || (v[0] == '1' && frac[i] != '0') {
+			return 0, false
+		}
+	}
+	f, err := strconv.ParseFloat(v, 64)
+	return f, err == nil
 }
 
 // Middleware resolves the request's locale once and stores it, with the

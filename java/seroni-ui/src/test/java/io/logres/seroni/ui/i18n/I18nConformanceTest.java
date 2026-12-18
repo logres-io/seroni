@@ -176,6 +176,17 @@ class I18nConformanceTest {
           new Resolve(List.of("af"), null, null, "xx"),
           new Resolve(List.of("en", "af"), null, null, "not a tag, af"),
           new Resolve(List.of("en", "af"), null, null, "af;q=0.5;level=1, en;q=0.5"),
+          new Resolve(List.of("en", "af"), null, null, "en;q=0.4, af;q=0.5"),
+          new Resolve(List.of("en", "af"), null, null, "en;q=0.5, af;q=1.000"),
+          new Resolve(List.of("en", "af"), null, null, "af;q=nan, en;q=0.1"),
+          new Resolve(List.of("en", "af"), null, null, "af;q=0x1p-1, en;q=0.1"),
+          new Resolve(List.of("en", "af"), null, null, "af;q=1.5, en;q=0.1"),
+          new Resolve(List.of("en", "af"), null, null, "af;q=0.12345, en;q=0.1"),
+          new Resolve(List.of("en", "af"), null, null, "af;q=-0.5, en;q=0.1"),
+          new Resolve(List.of("en", "af"), null, null, "af;q=, en;q=0.1"),
+          new Resolve(List.of("en", "af"), null, null, "af;q=1e-1, en;q=0.1"),
+          new Resolve(List.of("en", "af"), null, null, "af;q=+0.5, en;q=0.1"),
+          new Resolve(List.of("en", "af"), null, null, "af;q=.5, en;q=0.1"),
           new Resolve(List.of("en", "af"), "en", "af", "af"));
 
   record Validation(String locale, String code, Map<String, Object> params, String message) {}

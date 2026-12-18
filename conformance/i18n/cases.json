@@ -955,6 +955,72 @@
     "expect" : "af"
   }, {
     "supported" : [ "en", "af" ],
+    "user" : null,
+    "tenant" : null,
+    "acceptLanguage" : "en;q=0.4, af;q=0.5",
+    "expect" : "af"
+  }, {
+    "supported" : [ "en", "af" ],
+    "user" : null,
+    "tenant" : null,
+    "acceptLanguage" : "en;q=0.5, af;q=1.000",
+    "expect" : "af"
+  }, {
+    "supported" : [ "en", "af" ],
+    "user" : null,
+    "tenant" : null,
+    "acceptLanguage" : "af;q=nan, en;q=0.1",
+    "expect" : "en"
+  }, {
+    "supported" : [ "en", "af" ],
+    "user" : null,
+    "tenant" : null,
+    "acceptLanguage" : "af;q=0x1p-1, en;q=0.1",
+    "expect" : "en"
+  }, {
+    "supported" : [ "en", "af" ],
+    "user" : null,
+    "tenant" : null,
+    "acceptLanguage" : "af;q=1.5, en;q=0.1",
+    "expect" : "en"
+  }, {
+    "supported" : [ "en", "af" ],
+    "user" : null,
+    "tenant" : null,
+    "acceptLanguage" : "af;q=0.12345, en;q=0.1",
+    "expect" : "en"
+  }, {
+    "supported" : [ "en", "af" ],
+    "user" : null,
+    "tenant" : null,
+    "acceptLanguage" : "af;q=-0.5, en;q=0.1",
+    "expect" : "en"
+  }, {
+    "supported" : [ "en", "af" ],
+    "user" : null,
+    "tenant" : null,
+    "acceptLanguage" : "af;q=, en;q=0.1",
+    "expect" : "en"
+  }, {
+    "supported" : [ "en", "af" ],
+    "user" : null,
+    "tenant" : null,
+    "acceptLanguage" : "af;q=1e-1, en;q=0.1",
+    "expect" : "en"
+  }, {
+    "supported" : [ "en", "af" ],
+    "user" : null,
+    "tenant" : null,
+    "acceptLanguage" : "af;q=+0.5, en;q=0.1",
+    "expect" : "en"
+  }, {
+    "supported" : [ "en", "af" ],
+    "user" : null,
+    "tenant" : null,
+    "acceptLanguage" : "af;q=.5, en;q=0.1",
+    "expect" : "en"
+  }, {
+    "supported" : [ "en", "af" ],
     "user" : "en",
     "tenant" : "af",
     "acceptLanguage" : "af",
