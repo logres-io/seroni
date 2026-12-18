@@ -20,20 +20,20 @@ export const renderers: Readonly<Record<string, Renderer>> = {
   kbd: simple(Kbd),
   progress: simple(Progress),
   separator: simple(Separator),
-  card: (f) => Card({ ...f.props<CardProps>(), footer: f.slot("footer") }, ...f.children()),
+  card: (f) => Card(f.props<CardProps>({ footer: f.slot("footer") }), ...f.children()),
   accordion: (f) => {
-    const p = f.props<AccordionProps>();
-    return Accordion({ ...p, panels: panels(f, p.items ?? []) });
+    const given = f.props<AccordionProps>().items ?? [];
+    return Accordion(f.props<AccordionProps>({ panels: panels(f, given) }));
   },
-  tooltip: (f) => Tooltip({ ...f.props<TooltipProps>(), trigger: f.slot("trigger") }),
-  "hover-card": (f) => HoverCard({ ...f.props<HoverCardProps>(), trigger: f.slot("trigger") }, ...f.children()),
-  "dropdown-menu": (f) => DropdownMenu({ ...f.props<DropdownMenuProps>(), trigger: f.slot("trigger"), items: f.slot("items") }),
+  tooltip: (f) => Tooltip(f.props<TooltipProps>({ trigger: f.slot("trigger") })),
+  "hover-card": (f) => HoverCard(f.props<HoverCardProps>({ trigger: f.slot("trigger") }), ...f.children()),
+  "dropdown-menu": (f) => DropdownMenu(f.props<DropdownMenuProps>({ trigger: f.slot("trigger"), items: f.slot("items") })),
   "tab-list": (f) => {
-    const p = f.props<TabListProps>();
-    return TabList({ ...p, panels: panels(f, p.tabs ?? []) });
+    const given = f.props<TabListProps>().tabs ?? [];
+    return TabList(f.props<TabListProps>({ panels: panels(f, given) }));
   },
   tabs: (f) => {
-    const p = f.props<TabsProps>();
-    return Tabs({ ...p, panels: panels(f, p.tabs ?? []) });
+    const given = f.props<TabsProps>().tabs ?? [];
+    return Tabs(f.props<TabsProps>({ panels: panels(f, given) }));
   },
 };

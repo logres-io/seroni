@@ -1,3 +1,4 @@
+import { TEXTAREA_CLASSES } from "./forms.ts";
 import { h, id, safeUrl, withContext, type Attrs, type Child, type Html } from "@seroni/views";
 import { cls, spread } from "./kit.ts";
 
@@ -54,8 +55,6 @@ export function copyText(elementId: string): string {
   return `navigator.clipboard.writeText(document.getElementById('${id(elementId)}').textContent)`;
 }
 
-const TEXTAREA_CLASSES =
-  "field-sizing-content min-h-16 w-full rounded-lg border border-input bg-card px-3 py-2 text-sm transition-colors outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 aria-invalid:border-destructive aria-invalid:focus-visible:ring-destructive focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50";
 
 /** code-editor.md's props. */
 export interface CodeEditorProps {

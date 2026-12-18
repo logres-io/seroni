@@ -49,6 +49,15 @@ export class Fixture {
     }) as P;
   }
 
+  /**
+   * Accepts props the component has in its props type but does not read in this part (drawer-content shares the
+   * drawer's props, whose `label` only the drawer's frame writes): Go's decoder accepts any field of the struct.
+   */
+  unread(...names: string[]): this {
+    for (const n of names) this.#read.add(n);
+    return this;
+  }
+
   /** A named slot as raw markup (`default` is the children), or `undefined` when the fixture does not fill it. */
   slot(name: string): Html | undefined {
     if (!Object.hasOwn(this.#slots, name)) return undefined;

@@ -1,10 +1,8 @@
+import { INPUT_CLASSES, FIELD_DESC_CLASSES } from "./forms.ts";
 import { h, id, withContext, type Html } from "@seroni/views";
 import { cls, htmlMessage, orDefault } from "./kit.ts";
 
 // The form-control class lists of forms.templ (the field specs); module-private until a forms port exports them.
-const INPUT_CLASSES =
-  "h-9 w-full min-w-0 rounded-lg border border-input bg-card px-3 text-sm transition-colors outline-none placeholder:text-muted-foreground file:mr-3 file:h-full file:border-0 file:bg-transparent file:text-sm file:font-medium focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 aria-invalid:border-destructive aria-invalid:focus-visible:ring-destructive focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50";
-const FIELD_DESC_CLASSES = "text-sm leading-relaxed text-muted-foreground [&_a]:underline [&_a]:underline-offset-4";
 
 /** The HTML pattern of a secret reference: a lowercase, hyphen-separated name with an optional `store:` prefix. */
 export const SECRET_REF_PATTERN = "([a-z0-9]+(-[a-z0-9]+)*:)?[a-z0-9]+(-[a-z0-9]+)*";
