@@ -24,6 +24,7 @@
     "@seroni/protect": "workspace:*",
     "@seroni/schema": "workspace:*",
     "@seroni/usecase": "workspace:*",
+    "@seroni/views": "workspace:*",
     "@seroni/workflow": "workspace:*"
   }
 }

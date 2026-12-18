@@ -27,6 +27,33 @@ The Go module's packages that are plain `net/http` (`kit`, `ds`, `assets`, `view
 `md`) do not import the framework's lifecycle or router, so an application that is not built on the framework
 (the FlowCatalyst platform, ruling R1) can use them. One package (`go/ui/fwui`) wires them into `fw` and `httpfw`.
 
+**TypeScript** (*added 2026-12-18*; owner: TypeScript is a full peer and takes this whole contract, built in steps).
+Built so far: `@seroni/i18n` (section 10's words, `conformance/i18n`), `@seroni/theme` (section 18's tokens, values,
+theme files and client themes, the three `conformance/ui-theme` files) and `@seroni/views`, which holds what Go
+keeps in `kit`'s escaping helpers, `ds`, `assets`, `views` and `compress`:
+
+| Part | TypeScript (`@seroni/views`) |
+|---|---|
+| Rendering and escaping | `h(tag, attrs, ...children)`, `fragment`, `withContext`, `render`, `escapeHtml`, `safeUrl`; `raw` is the one unescaped path |
+| Expression values | `id`, `signal`, `signalAttr`, `path`, `isLocalPath`, `validRecordId` |
+| Static files | `Assets.load({prefix, files, compression})`, `url`, `serve`, `routes` |
+| Pages and answers | `Views.create(assets, {look, ...})`, `page`, `stream`, `live`, `seeOther`, `flashCookie`, `Patches` |
+| The seam of section 5 rule 7 | `Look` (a look is required: the kit's is `kitLook` of `@seroni/kit`, with the kit) |
+| Page policy | `pagePolicy({scriptHashes, imageSources, connectSources, loopbackConnectSources})` |
+| Datastar wire | `patchElementsEvent`, `patchSignalsEvent`, the self-removing helpers, `readSignals`, `isDatastar` |
+| Compression | `compression()` (an `@seroni/http` middleware) and `Assets.load({compression: true})` |
+
+Components are plain functions with typed props that return markup built with `h()` (owner ruling 2026-12-18: no
+JSX or TSX, which Node cannot load, and no tagged templates). Markup renders lazily against a `RenderContext` (the
+request's locale and words, and typed values a look puts there such as the sprite's URL), as a templ component
+reads Go's context. A refusal (section 3 rule 6) is a thrown `RenderRefused`; `page` and `stream` render the whole
+answer before anything is sent. The static files are byte copies, under `src/assets`, of the shared files in
+`java/seroni-ui/src/main/resources/fw-ui` (the list `go/internal/conformance/shared-files.txt` copies for Go), and a
+test fails when a copy differs. The wire bytes, the policy's accepted and refused sources, the negotiation table and
+the asset answers are tested against Go's expected values, on Node and on Bun. Not yet in TypeScript: the
+components and their fixtures (section 2), Markdown (section 11), the live updates of section 21, and the wiring
+into an application's routes (Go `fwui`).
+
 ## 2. Components
 
 1. The reference is `ui-kit/components/<name>.md` (purpose, props, variants and states, markup, behaviour,
@@ -69,7 +96,8 @@ The Go module's packages that are plain `net/http` (`kit`, `ds`, `assets`, `view
    rendering, so the request fails with 500 and nothing half-written is sent. (Go: a templ component's panic is
    recovered by the framework's handler; `views` renders into a buffer before writing.)
 7. The only unescaped paths are the explicit raw API (Java `Markup.raw`, Go `templ.Raw` wrapped by
-   `kit.Raw`) and fixture slots. Markdown (section 11) is sanitised before it is raw.
+   `kit.Raw`, TypeScript `raw` of `@seroni/views`, which the lint rule `raw-html` reports at every call outside
+   that package unless a `seroni-lint-ignore raw-html` gives the reason) and fixture slots. Markdown (section 11) is sanitised before it is raw.
 
 ## 4. Static files
 
@@ -268,7 +296,8 @@ Rust: `router.use_middleware(seroni_http::compress::middleware())`).
 Go has brotli and gzip. Java has gzip only: the JDK has no Brotli encoder, and the only one for the JVM ships native
 binaries, which the framework does not take on; `br` is read in `Accept-Encoding` and treated as a coding that is not
 available, so a request that allows only `br` (or refuses gzip) gets the identity body, never a `406`. Rust has brotli
-(the `brotli` crate, pure Rust) and gzip (`flate2`), as Go. TypeScript follows. When on: brotli or gzip chosen from
+(the `brotli` crate, pure Rust) and gzip (`flate2`), as Go. TypeScript has brotli and gzip from `node:zlib`, on Node and
+on Bun (`compression()` of `@seroni/views`, an `@seroni/http` middleware; *added 2026-12-18*). When on: brotli or gzip chosen from
 `Accept-Encoding` with q-values (brotli preferred on a tie, `identity;q=0` honoured), `Vary: Accept-Encoding` on
 every answer it could have compressed, only for `text/html`, `text/event-stream`, `text/css`, `text/javascript`
 and `image/svg+xml`, never when the answer already has a `Content-Encoding`, the encoder flushed on every flush
@@ -284,7 +313,8 @@ and never the other coding's; `Vary: Accept-Encoding` is on every answer for tho
 an answer through, so the handler may still be wrapped by it, with the same answers. (Java: `UiAssets.withCompression()`,
 gzip 9 only. Java's middleware answers a handler's own `ETag` conditional request after the handler, not before as Go
 does: a `200` whose variant tag the request names becomes the `304` of that tag.) Rust: `Assets::with_compression(true)`, Brotli 9 and gzip 9 as Go; its middleware, like Go's, compresses each answer
-anew and keeps nothing.
+anew and keeps nothing. TypeScript: `Assets.load({compression: true})`, Brotli 9 and gzip 9 as Go; its middleware
+uses Brotli 5 and gzip 6 per answer, like Go's, and matches a variant tag in `If-None-Match` before the handler, as Go does.
 
 ## 13. Tests both implementations carry
 

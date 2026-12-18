@@ -242,6 +242,7 @@
         "@seroni/protect": "workspace:*",
         "@seroni/schema": "workspace:*",
         "@seroni/usecase": "workspace:*",
+        "@seroni/views": "workspace:*",
         "@seroni/workflow": "workspace:*",
       },
       "peerDependencies": {
@@ -576,6 +577,19 @@
         "@seroni/testing": "workspace:*",
       },
     },
+    "packages/views": {
+      "name": "@seroni/views",
+      "version": "0.1.0",
+      "dependencies": {
+        "@seroni/core": "workspace:*",
+        "@seroni/http": "workspace:*",
+        "@seroni/i18n": "workspace:*",
+        "@seroni/theme": "workspace:*",
+      },
+      "devDependencies": {
+        "@seroni/testing": "workspace:*",
+      },
+    },
     "packages/workflow": {
       "name": "@seroni/workflow",
       "version": "0.1.0",
@@ -674,6 +688,8 @@
     "@seroni/trace": ["@seroni/trace@workspace:packages/trace"],
 
     "@seroni/usecase": ["@seroni/usecase@workspace:packages/usecase"],
+
+    "@seroni/views": ["@seroni/views@workspace:packages/views"],
 
     "@seroni/workflow": ["@seroni/workflow@workspace:packages/workflow"],
 
