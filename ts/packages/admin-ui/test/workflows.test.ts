@@ -216,6 +216,8 @@ describe("the payload", () => {
     const rig = await newRig();
     const a = await post(rig, "/admin/workflows/wfr_01TEST/payload", operator);
     expect(a, 200, 'id="admin-wf-payload"', "Workflow payload", "Input", "500", "Output", "two", "<fc-diagram");
+    // Go's markup: each part pretty-printed in a code block
+    expect(a, 200, '<pre class="fc-code-block mt-1"><code>{');
     assert.equal(a.headers.get("Cache-Control"), "no-store");
     expectNot(a, "Pinned flags"); // null: there is none
     const p = await post(rig, "/admin/workflows/wfr_01TEST/payload", operator, "", true);
@@ -307,4 +309,20 @@ describe("retry, wake and cancel", () => {
     assert.ok(a.status >= 500, String(a.status));
     expectNot(a, "10.0.0.1");
   });
+});
+
+test("a payload part is Go's prettyAny: MarshalIndent with keys in Go's order and HTML characters escaped", async () => {
+  const { prettyAny } = await import("../src/sections/workflows.ts");
+  const input = String.raw`{"z":1,"a":{"y":[1,2.5,1e21,1e-7,true,null,"<script>&</script>"],"b":"\u2028\u2029"},"\ud83d\ude00":"astral","\uffff":"bmp","__proto__":{"x":0},"":[],"e":{}}`;
+  // what Go answered (go/ui/fwui/adminui prettyAny, run 2026-12-18)
+  const go = "{\n  \"\": [],\n  \"__proto__\": {\n    \"x\": 0\n  },\n  \"a\": {\n    \"b\": \"\\u2028\\u2029\",\n    \"y\": [\n      1,\n      2.5,\n      1e+21,\n      1e-7,\n      true,\n      null,\n      \"\\u003cscript\\u003e\\u0026\\u003c/script\\u003e\"\n    ]\n  },\n  \"e\": {},\n  \"z\": 1,\n  \"\uffff\": \"bmp\",\n  \"\ud83d\ude00\": \"astral\"\n}";
+  assert.equal(prettyAny(JSON.parse(input)), go);
+  assert.equal(prettyAny(null), "");
+  assert.equal(prettyAny(undefined), "");
+});
+
+test("a run with a correlation id links to its activity, now that the activity page is served", async () => {
+  const rig = await newRig();
+  const a = await rig.get("/admin/workflows/wfr_01TEST", operator);
+  expect(a, 200, 'href="/admin/activity?correlationId=corr_42"');
 });

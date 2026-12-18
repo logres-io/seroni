@@ -12,7 +12,6 @@ import {
   Button,
   CursorPager,
   DataTable,
-  JSONBlock,
   LocalTime,
   PageHeader,
   TableToolbar,
@@ -287,10 +286,42 @@ function detailPage(t: Translate, d: WfDetailView, act: Actions, bundle: string,
   );
 }
 
-/** A payload part as a JSON block under its heading; none when the part is absent or null. */
+/**
+ * Go `prettyAny`: `json.MarshalIndent(v, "", "  ")` of the decoded value, so object keys sorted (Go writes a map's
+ * keys in order) and `<`, `>`, `&`, U+2028 and U+2029 escaped as `\u003c` and so on (Go's HTML-safe encoder).
+ * Empty for an absent or null value.
+ */
+const ENC = new TextEncoder();
+
+/** Go's order of a map's keys: bytewise over UTF-8 (JavaScript's default sort compares UTF-16 code units). */
+function utf8Order(a: string, b: string): number {
+  const x = ENC.encode(a);
+  const y = ENC.encode(b);
+  for (let i = 0; i < Math.min(x.length, y.length); i++) if (x[i] !== y[i]) return (x[i] as number) - (y[i] as number);
+  return x.length - y.length;
+}
+
+export function prettyAny(value: unknown): string {
+  if (value === undefined || value === null) return "";
+  const sorted = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(sorted);
+    if (v !== null && typeof v === "object") {
+      const out: Record<string, unknown> = {};
+      for (const k of Object.keys(v).sort(utf8Order)) {
+        // a key that is a property of Object.prototype ("__proto__") is defined, not assigned
+        Object.defineProperty(out, k, { value: sorted((v as Record<string, unknown>)[k]), enumerable: true, writable: true, configurable: true });
+      }
+      return out;
+    }
+    return v;
+  };
+  return JSON.stringify(sorted(value), null, 2).replace(/[<>&\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+
 function payloadPart(heading: string, value: unknown): Html | null {
-  if (value === undefined || value === null) return null;
-  return h("div", null, h("h4", { class: "text-xs font-medium text-muted-foreground" }, heading), JSONBlock({ value, class: "mt-1" }));
+  const text = prettyAny(value);
+  if (text === "") return null;
+  return h("div", null, h("h4", { class: "text-xs font-medium text-muted-foreground" }, heading), h("pre", { class: "fc-code-block mt-1" }, h("code", null, text)));
 }
 
 function payloadDialog(t: Translate, p: WfPayloadView): Html {
