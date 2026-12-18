@@ -10,6 +10,8 @@ import { raw, type Child, type Html } from "@seroni/views";
  * entries are recorded as `items[].title`. Every slot the fixture fills must be taken.
  */
 export class Fixture {
+  /** The case's .json file. */
+  readonly path: string;
   readonly source: string;
   readonly #props: Readonly<Record<string, unknown>>;
   readonly #slots: Readonly<Record<string, string>>;
@@ -18,6 +20,7 @@ export class Fixture {
   readonly #taken = new Set<string>();
 
   constructor(path: string) {
+    this.path = path;
     const doc = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
     for (const k of Object.keys(doc)) {
       if (!["props", "slots", "source", "notes"].includes(k)) throw new Error(`fixture ${path}: unknown key ${JSON.stringify(k)}`);

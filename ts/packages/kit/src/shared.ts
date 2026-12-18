@@ -19,6 +19,11 @@ export function some(v: string | undefined): string | undefined {
   return v === undefined || v === "" ? undefined : v;
 }
 
-/** table-toolbar.md's popover positioning expression (the filters popover, a row-actions menu); a copy of list.ts's private one. */
+/** table-toolbar.md's popover positioning expression (the filters popover, a row-actions menu). */
 export const POPOVER_ANCHOR_EXPR =
   "evt.newState === 'open' && (el.style.top = (el.previousElementSibling.getBoundingClientRect().bottom + 6) + 'px'); evt.newState === 'open' && (el.style.left = Math.max(16, el.previousElementSibling.getBoundingClientRect().right - el.offsetWidth) + 'px')";
+
+/** A row-actions or context-menu item's classes (Go's menuItemClasses): red when destructive. */
+export function menuItemClasses(a: { readonly destructive?: boolean }): string {
+  return a.destructive === true ? "fc-menu-item danger" : "fc-menu-item";
+}

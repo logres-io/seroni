@@ -33,3 +33,6 @@ export * from "./longrun.ts";
 export * from "./theme.ts";
 export * from "./nav.ts";
 export * from "./appshell.ts";
+export * from "./table.ts";
+export * from "./permissiondenied.ts";
+export * from "./navigate.ts";

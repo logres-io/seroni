@@ -10,7 +10,7 @@ import {
 import { EmptyState, type EmptyStateProps } from "./display.ts";
 import { Icon } from "./icon.ts";
 import { cls, oneOf, spread } from "./kit.ts";
-import { POPOVER_ANCHOR_EXPR, some } from "./shared.ts";
+import { menuItemClasses, POPOVER_ANCHOR_EXPR, some } from "./shared.ts";
 
 // Class lists from table.md (parts and the users-list per-use overrides).
 const TABLE_CONTAINER = "w-full overflow-x-auto";
@@ -271,10 +271,6 @@ function separatorBefore(menu: readonly RowAction[], i: number): boolean {
 
 function inlineClasses(a: RowAction): string {
   return a.destructive ? "fc-icon-btn fc-icon-btn-danger" : "fc-icon-btn";
-}
-
-function menuItemClasses(a: RowAction): string {
-  return a.destructive ? "fc-menu-item danger" : "fc-menu-item";
 }
 
 const ROW_ICON = "size-[1rem]";

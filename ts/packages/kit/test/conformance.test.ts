@@ -44,7 +44,8 @@ describe("kit conformance: ui-kit/fixtures", () => {
       .filter((f) => f.endsWith(".json"))
       .sort();
     if (render1 === undefined) {
-      it.todo(`${component}: no renderer yet (${cases.length} cases)`);
+      // every component of the kit is ported: a fixture directory without a renderer is a component TypeScript lacks
+      it(`${component}: has a renderer`, () => assert.fail(`no renderer for ${component} (${cases.length} cases): port it and register it under test/renderers/`));
       continue;
     }
     describe(component, () => {

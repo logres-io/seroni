@@ -1,8 +1,9 @@
 import { fragment, h, id, signal, signalAttr, withContext, type Attrs, type Child, type Html } from "@seroni/views";
 import { Icon } from "./icon.ts";
 import { cls, oneOf, spread } from "./kit.ts";
-import { some } from "./shared.ts";
+import { menuItemClasses, some } from "./shared.ts";
 import type { Orientation } from "./surface.ts";
+import { CLOSE_MENU, type RowAction } from "./table.ts";
 import { LocalTime } from "./time.ts";
 
 /** One step of a stepper (stepper.md, "step"). */
@@ -165,40 +166,18 @@ export function Tree(p: TreeProps): Html {
   );
 }
 
-/**
- * One action of a row (row-actions.md, "action"), as the context menu takes it. The table batch's RowAction is the
- * same shape; this copy stays until table.ts exports it.
- */
-export interface ContextMenuItem {
-  readonly icon?: string;
-  readonly label?: string;
-  /** Makes the action a link; without it the action is a button and `attrs` carry its handler. */
-  readonly href?: string;
-  readonly attrs?: Attrs;
-  /** Puts the item in red after a separator. */
-  readonly destructive?: boolean;
-  /** When set, renders the action disabled with this reason as its description. */
-  readonly disabledReason?: string;
-}
-
 /** context-menu.md's props for the menu. */
 export interface ContextMenuProps {
   /** Required; the region names it. */
   readonly id: string;
   /** The menu's accessible name. */
   readonly label?: string;
-  readonly items?: readonly ContextMenuItem[];
-}
-
-/** Closes the popover menu containing the element (row-actions.md's CloseMenu); a capture listener runs it. */
-const CLOSE_MENU = "el.closest('[popover]').hidePopover()";
-
-function menuItemClasses(a: ContextMenuItem): string {
-  return a.destructive === true ? "fc-menu-item danger" : "fc-menu-item";
+  /** row-actions.md's actions, as Go's context menu takes them. */
+  readonly items?: readonly RowAction[];
 }
 
 /** Whether item `i` is the first destructive item with an item before it. */
-function separatorBefore(items: readonly ContextMenuItem[], i: number): boolean {
+function separatorBefore(items: readonly RowAction[], i: number): boolean {
   if (i === 0 || items[i]?.destructive !== true) return false;
   return !items.slice(0, i).some((m) => m.destructive === true);
 }

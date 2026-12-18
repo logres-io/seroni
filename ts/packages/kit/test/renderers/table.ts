@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import {
   EmptyRow,
   DataTable,
@@ -30,20 +31,22 @@ export const renderers: Readonly<Record<string, Renderer>> = {
   "data-table": simple<DataTableProps>(DataTable),
   "sortable-header": simple<SortableHeaderProps>(SortableHeader),
   "empty-row": simple<EmptyRowProps>(EmptyRow),
-  // a disabled action renders no href or handlers (row-actions.md), so Go's decoder accepts them and the component never reads them
-  "row-actions": (f) =>
-    RowActions(
-      f
-        .unread(
-          "actions[].href",
-          "menu[].href",
-          "actions[].attrs",
-          "menu[].attrs",
-          "menu[].attrs.data-on:click",
-          "actions[].attrs.data-on:click",
-        )
-        .props<RowActionsProps>(),
-    ),
+  // A disabled action renders no href or handlers (row-actions.md): Go's decoder accepts them and the component never
+  // reads them. A field is accepted unread only when every action that carries it is disabled, so an enabled
+  // action's href or attrs must still be read.
+  "row-actions": (f) => {
+    const doc = JSON.parse(readFileSync(f.path, "utf8")) as { props?: Record<string, unknown> };
+    for (const list of ["actions", "menu"]) {
+      const items = (doc.props?.[list] ?? []) as Record<string, unknown>[];
+      for (const field of ["href", "attrs"]) {
+        const carrying = items.filter((a) => a[field] !== undefined);
+        if (carrying.length === 0 || !carrying.every((a) => typeof a["disabledReason"] === "string")) continue;
+        f.unread(`${list}[].${field}`);
+        if (field === "attrs") for (const a of carrying) for (const k of Object.keys(a["attrs"] as object)) f.unread(`${list}[].attrs.${k}`);
+      }
+    }
+    return RowActions(f.props<RowActionsProps>());
+  },
   "permission-denied-dialog": simple<PermissionDeniedDialogProps>(
     PermissionDeniedDialog,
   ),
