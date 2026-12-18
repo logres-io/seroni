@@ -63,7 +63,7 @@ function jobVariant(status: string): BadgeVariant {
   }
 }
 
-const SINCE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(Z|[+-]\d{2}:\d{2})?$/;
+const SINCE = /^(\d{4})-(\d{2})-(\d{2})T(\d{1,2}):(\d{2})(?::(\d{2})(?:[.,]\d+)?)?(Z|[+-]\d{2}:\d{2})?$/;
 
 /**
  * Reads the since filter, a datetime-local value read as UTC, as RFC 3339 (`""` when it is absent or not a time).

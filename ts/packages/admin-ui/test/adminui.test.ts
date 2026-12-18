@@ -641,6 +641,22 @@ describe("activity", () => {
     for (const bad of ["", "yesterday", "2026-12-01", "2026-02-30T08:00", "2026-12-01T24:00", "2026-12-01T08:00Z", "2026-12-01T08:00:09+25:00", " 2026-12-01T08:00"]) {
       assert.equal(sinceParam(bad), "", JSON.stringify(bad));
     }
+    // what Go's time.Parse answered for these (go/ui/fwui/adminui sinceParam, run 2026-12-18)
+    const go: readonly (readonly [string, string])[] = [
+      ["2026-12-01T08:00:30.123", "2026-12-01T08:00:30Z"],
+      ["2026-12-01T08:00:30.5+02:00", "2026-12-01T06:00:30Z"],
+      ["2026-12-01t08:00", ""],
+      ["2026-12-01 08:00", ""],
+      ["2026-12-01T08:00:60", ""],
+      ["2026-12-01T8:00", "2026-12-01T08:00:00Z"],
+      ["2026-12-01T08:00:30z", ""],
+      ["2026-12-01T08:00:30.123456789Z", "2026-12-01T08:00:30Z"],
+      ["2026-12-01T08:00:30,5Z", "2026-12-01T08:00:30Z"],
+      ["2026-12-01T08:00:30-00:30", "2026-12-01T08:30:30Z"],
+    ];
+    for (const [input, want] of go) assert.equal(sinceParam(input), want, JSON.stringify(input));
+    // known differences, quirks of Go's parser a datetime input never sends: Go takes a +24:00 offset and writes
+    // year -1; this refuses both
   });
 
   test("upperWord is A-Z and underscore, not empty", () => {
