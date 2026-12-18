@@ -16,7 +16,7 @@ import {
   useListState,
   usePermissions,
   type FwListColumn,
-} from "@seroni/ui";
+} from "@seroni/nuxt-ui";
 import UBadge from "@nuxt/ui/components/Badge.vue";
 import UButton from "@nuxt/ui/components/Button.vue";
 import UFormField from "@nuxt/ui/components/FormField.vue";

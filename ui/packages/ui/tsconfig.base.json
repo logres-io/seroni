@@ -1,4 +1,4 @@
 {
-  "$comment": "The canonical settings are in @seroni/api-runtime (tsconfig.base.json), whose own generated-client project needs them; this file is the name an application extends: \"@seroni/ui/tsconfig.base.json\".",
+  "$comment": "The canonical settings are in @seroni/api-runtime (tsconfig.base.json), whose own generated-client project needs them; this file is the name an application extends: \"@seroni/nuxt-ui/tsconfig.base.json\".",
   "extends": "@seroni/api-runtime/tsconfig.base.json"
 }

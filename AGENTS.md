@@ -1,7 +1,7 @@
 # Working rules for this repository
 
 Java 25 (`java/`, `io.logres:seroni-*`, `java/examples/*`), Go (`go/`, `seroni.logres.io/go`), Rust (`rust/`, `seroni-*` crates),
-TypeScript (`ts/packages/*`, `@seroni/*` for Bun and Node), and UI (`@seroni/ui`, `@seroni/api-runtime`, `@seroni/push`).
+TypeScript (`ts/packages/*`, `@seroni/*` for Bun and Node), and UI (`@seroni/nuxt-ui`, `@seroni/api-runtime`, `@seroni/push`).
 Seroni — thin, explicit peer application frameworks for business services on the Logres platform. A service is developed and tested without the platform; in production it needs it (`docs/contracts/standalone.md` section 0 says why).
 Read `docs/STATUS.md` for what exists.
 

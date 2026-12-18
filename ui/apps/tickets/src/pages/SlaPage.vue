@@ -3,7 +3,7 @@
 // tickets sees it; a lead edits it in a form dialog on the generated zSetSlaPolicyBody. A client that
 // has set none sees the defaults and is told so. It applies to tickets opened afterwards.
 import { toServiceError, type ServiceError } from "@seroni/api-runtime";
-import { FwDetailField, FwDetailList, FwFormDialog, FwStatusBadge, useFlash, usePermissions } from "@seroni/ui";
+import { FwDetailField, FwDetailList, FwFormDialog, FwStatusBadge, useFlash, usePermissions } from "@seroni/nuxt-ui";
 import UAlert from "@nuxt/ui/components/Alert.vue";
 import UButton from "@nuxt/ui/components/Button.vue";
 import UFormField from "@nuxt/ui/components/FormField.vue";

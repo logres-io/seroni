@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // The service's own admin section: a plain page on the generated getAdminTicketsOverview.
-import { adminDataOrThrow as dataOrThrow, adminFailureText as failureText, FwDetailField, FwDetailList, FwStatusBadge } from "@seroni/ui";
+import { adminDataOrThrow as dataOrThrow, adminFailureText as failureText, FwDetailField, FwDetailList, FwStatusBadge } from "@seroni/nuxt-ui";
 import UAlert from "@nuxt/ui/components/Alert.vue";
 import UPageHeader from "@nuxt/ui/components/PageHeader.vue";
 import { onMounted, shallowRef } from "vue";

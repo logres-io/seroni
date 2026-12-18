@@ -16,7 +16,7 @@
   },
   "dependencies": {
     "@seroni/api-runtime": "link:../../packages/api-runtime",
-    "@seroni/ui": "link:../../packages/ui",
+    "@seroni/nuxt-ui": "link:../../packages/ui",
     "@fontsource-variable/ibm-plex-sans": "catalog:",
     "@iconify-json/lucide": "catalog:",
     "@internationalized/date": "catalog:",

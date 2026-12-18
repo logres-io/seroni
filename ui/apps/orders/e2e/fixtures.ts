@@ -1,7 +1,7 @@
-// The orders application's end-to-end helpers on the shared kit (@seroni/ui/e2e, docs/guide/e2e-kit.md):
+// The orders application's end-to-end helpers on the shared kit (@seroni/nuxt-ui/e2e, docs/guide/e2e-kit.md):
 // the kit provides the `test` with the CSP monitor, the control server's client, `openPage` and `fetchJson`;
 // this file adds the demo's roles and its orders helpers. The Java side is OrdersE2e in the demo's tests.
-import { control, expect, fetchJson, openPage, signInAs as signIn, test, type JsonAnswer } from "@seroni/ui/e2e";
+import { control, expect, fetchJson, openPage, signInAs as signIn, test, type JsonAnswer } from "@seroni/nuxt-ui/e2e";
 import type { Page } from "@playwright/test";
 
 export { control, expect, fetchJson, openPage, test, type JsonAnswer };

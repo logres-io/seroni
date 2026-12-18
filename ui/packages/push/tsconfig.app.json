@@ -1,5 +1,5 @@
 {
-  "$comment": "SCOPED EXCEPTION (recorded in ui/README.md): without noImplicitOverride. src/core.ts is the push reader core copied verbatim into the platform's field-js and field-react-native, which do not set the flag; its PushError declares `readonly cause?: unknown` over Error's. Every other setting is the strict base. Declarations only: @seroni/ui (built by vue-tsc, TypeScript 6) references this project and reads the declarations; this package's own tsc (TypeScript 7) builds tsconfig.app.ts7.json, the same files with its own output (see packages/api-runtime/tsconfig.generated.ts7.json for why).",
+  "$comment": "SCOPED EXCEPTION (recorded in ui/README.md): without noImplicitOverride. src/core.ts is the push reader core copied verbatim into the platform's field-js and field-react-native, which do not set the flag; its PushError declares `readonly cause?: unknown` over Error's. Every other setting is the strict base. Declarations only: @seroni/nuxt-ui (built by vue-tsc, TypeScript 6) references this project and reads the declarations; this package's own tsc (TypeScript 7) builds tsconfig.app.ts7.json, the same files with its own output (see packages/api-runtime/tsconfig.generated.ts7.json for why).",
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "noImplicitOverride": false,

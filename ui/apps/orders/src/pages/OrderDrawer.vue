@@ -15,7 +15,7 @@ import {
   useDrawerRoute,
   useFlash,
   usePermissions,
-} from "@seroni/ui";
+} from "@seroni/nuxt-ui";
 import UButton from "@nuxt/ui/components/Button.vue";
 import UFormField from "@nuxt/ui/components/FormField.vue";
 import UInput from "@nuxt/ui/components/Input.vue";

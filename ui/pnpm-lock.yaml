@@ -134,15 +134,15 @@ importers:
       '@nuxt/ui':
         specifier: 'catalog:'
         version: 4.11.3(5381d10818b58c56bd228d2558632d50)
-      '@tanstack/vue-table':
-        specifier: 'catalog:'
-        version: 8.21.3(vue@3.5.43(@typescript/typescript6@6.0.2))
       '@seroni/api-runtime':
         specifier: workspace:*
         version: link:../../packages/api-runtime
-      '@seroni/ui':
+      '@seroni/nuxt-ui':
         specifier: workspace:*
         version: link:../../packages/ui
+      '@tanstack/vue-table':
+        specifier: 'catalog:'
+        version: 8.21.3(vue@3.5.43(@typescript/typescript6@6.0.2))
       '@vueuse/core':
         specifier: 'catalog:'
         version: 14.4.0(vue@3.5.43(@typescript/typescript6@6.0.2))
@@ -207,7 +207,7 @@ importers:
       '@seroni/api-runtime':
         specifier: link:../../packages/api-runtime
         version: link:../../packages/api-runtime
-      '@seroni/ui':
+      '@seroni/nuxt-ui':
         specifier: link:../../packages/ui
         version: link:../../packages/ui
       '@vueuse/core':
@@ -274,7 +274,7 @@ importers:
       '@seroni/api-runtime':
         specifier: link:../../packages/api-runtime
         version: link:../../packages/api-runtime
-      '@seroni/ui':
+      '@seroni/nuxt-ui':
         specifier: link:../../packages/ui
         version: link:../../packages/ui
       '@vueuse/core':
@@ -466,7 +466,7 @@ importers:
 
   samples/push-live-list:
     dependencies:
-      '@seroni/ui':
+      '@seroni/nuxt-ui':
         specifier: link:../../packages/ui
         version: link:../../packages/ui
       vue:

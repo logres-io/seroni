@@ -11,7 +11,7 @@
     "typecheck": "tsc --build tsconfig.node.json && vue-tsc --build tsconfig.app.json"
   },
   "dependencies": {
-    "@seroni/ui": "link:../../packages/ui",
+    "@seroni/nuxt-ui": "link:../../packages/ui",
     "vue": "catalog:"
   },
   "devDependencies": {

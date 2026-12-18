@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 
 // An application outside this repository extends the presets by package name, not by a relative path to
-// this checkout. The test builds such a consumer (node_modules/@seroni/ui is a symlink, as `link:`
+// this checkout. The test builds such a consumer (node_modules/@seroni/nuxt-ui is a symlink, as `link:`
 // makes it) and asks tsc what its tsconfig resolves to.
 
 const pkg = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -17,7 +17,7 @@ let app: string;
 beforeAll(() => {
   app = mkdtempSync(join(tmpdir(), "fc-tsconfig-"));
   mkdirSync(join(app, "node_modules/@seroni"), { recursive: true });
-  symlinkSync(pkg, join(app, "node_modules/@seroni/ui"), "dir");
+  symlinkSync(pkg, join(app, "node_modules/@seroni/nuxt-ui"), "dir");
   symlinkSync(join(pkg, "../api-runtime"), join(app, "node_modules/@seroni/api-runtime"), "dir");
   mkdirSync(join(app, "src"));
   writeFileSync(join(app, "src/a.ts"), "export const a = 1;\n");
@@ -38,17 +38,17 @@ function resolved(config: object): Record<string, unknown> {
 }
 
 describe("tsconfig presets, extended by package name", () => {
-  it("@seroni/ui/tsconfig.base.json gives the strict settings", () => {
-    const o = resolved({ extends: "@seroni/ui/tsconfig.base.json", include: ["src/**/*.ts"] });
+  it("@seroni/nuxt-ui/tsconfig.base.json gives the strict settings", () => {
+    const o = resolved({ extends: "@seroni/nuxt-ui/tsconfig.base.json", include: ["src/**/*.ts"] });
     expect(o["strict"]).toBe(true);
     expect(o["exactOptionalPropertyTypes"]).toBe(true);
     expect(o["verbatimModuleSyntax"]).toBe(true);
     expect(o["noUncheckedIndexedAccess"]).toBe(true);
   });
 
-  it("@seroni/ui/tsconfig.generated-client.json is the strict base without exactOptionalPropertyTypes", () => {
+  it("@seroni/nuxt-ui/tsconfig.generated-client.json is the strict base without exactOptionalPropertyTypes", () => {
     const o = resolved({
-      extends: "@seroni/ui/tsconfig.generated-client.json",
+      extends: "@seroni/nuxt-ui/tsconfig.generated-client.json",
       compilerOptions: { outDir: "./out" },
       include: ["src/**/*.ts"],
     });
@@ -65,7 +65,7 @@ describe("tsconfig presets, extended by package name", () => {
     writeFileSync(
       join(app, "tsconfig.json"),
       JSON.stringify({
-        extends: "@seroni/ui/tsconfig.base.json",
+        extends: "@seroni/nuxt-ui/tsconfig.base.json",
         compilerOptions: { tsBuildInfoFile: "./node_modules/.tmp/app.tsbuildinfo", types: [] },
         include: ["src/**/*.ts"],
         references: [{ path: "./node_modules/@seroni/api-runtime/tsconfig.generated.json" }],
@@ -82,7 +82,7 @@ describe("tsconfig presets, extended by package name", () => {
       writeFileSync(
         join(app, "tsconfig.json"),
         JSON.stringify({
-          extends: "@seroni/ui/tsconfig.base.json",
+          extends: "@seroni/nuxt-ui/tsconfig.base.json",
           compilerOptions: { tsBuildInfoFile: "./node_modules/.tmp/app2.tsbuildinfo", types: [] },
           include: ["src/b.ts"],
           references: [{ path: referencePath }],

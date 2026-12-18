@@ -13,7 +13,7 @@
 //   body and the client drops it when there is none (rule 2); nothing here changes that.
 // - Responses are watched, not changed: a 401 starts the sign-in navigation (rule 4); a 403, a
 //   5xx or a failed network call is reported to the failure listeners (the request-failure
-//   toasts of @seroni/ui). The caller still receives `{ error, response }` and decides.
+//   toasts of @seroni/nuxt-ui). The caller still receives `{ error, response }` and decides.
 
 /** The part of a generated client this package touches (structural: any generated folder fits). */
 export interface ConfigurableClient {

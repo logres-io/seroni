@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { FwRowActions, FwToggleGroup, useConfirm, useFlash, type RowAction, type ToggleOption } from "@seroni/ui";
+import { FwRowActions, FwToggleGroup, useConfirm, useFlash, type RowAction, type ToggleOption } from "@seroni/nuxt-ui";
 import UButton from "@nuxt/ui/components/Button.vue";
 import UDropdownMenu from "@nuxt/ui/components/DropdownMenu.vue";
 import type { DropdownMenuItem } from "@nuxt/ui/components/DropdownMenu.vue";

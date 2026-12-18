@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { FwAlertDialog, useConfirm, type AlertColor } from "@seroni/ui";
+import { FwAlertDialog, useConfirm, type AlertColor } from "@seroni/nuxt-ui";
 import UButton from "@nuxt/ui/components/Button.vue";
 import UModal from "@nuxt/ui/components/Modal.vue";
 import UPageHeader from "@nuxt/ui/components/PageHeader.vue";

@@ -78,7 +78,7 @@ export default defineConfig(
         {
           paths: [
             { name: "primevue", message: "The UI is Nuxt UI (docs/go/ui.md)." },
-            { name: "pinia", message: "No Pinia in @seroni/ui; state is composables with provide/inject." },
+            { name: "pinia", message: "No Pinia in @seroni/nuxt-ui; state is composables with provide/inject." },
             { name: "axios", message: "API calls go through the generated client." },
             { name: "ofetch", message: "API calls go through the generated client." },
           ],
@@ -89,7 +89,7 @@ export default defineConfig(
             },
             {
               regex: "^@nuxt/ui/components/color-mode/",
-              message: "Nuxt UI's colour mode is off (strict CSP); use FwColorModeButton / useColorMode from @seroni/ui.",
+              message: "Nuxt UI's colour mode is off (strict CSP); use FwColorModeButton / useColorMode from @seroni/nuxt-ui.",
             },
           ],
         },

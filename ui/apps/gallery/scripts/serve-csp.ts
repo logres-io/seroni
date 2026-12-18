@@ -10,7 +10,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import { extname, join, relative, sep } from "node:path";
 import { parseArgs } from "node:util";
-import { strictSecurityHeaders } from "@seroni/ui/csp";
+import { strictSecurityHeaders } from "@seroni/nuxt-ui/csp";
 
 const { values } = parseArgs({
   options: { port: { type: "string", default: "4391" }, dir: { type: "string", default: "dist" } },
