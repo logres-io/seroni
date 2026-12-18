@@ -48,6 +48,8 @@ Sample Title (`sample-app`) is a TypeScript service on the Seroni framework, mad
 - No secret in the repository, a log or an error: values come from the environment or
   `config/secrets.local.yaml` (only when `APP_ENV` is `local` or `test`). A revealed secret, protected
   value or signed URL never reaches a log, an error, a span or audit data (`secret-sink`).
+- A page is built with `h()` from `@seroni/views`, which escapes every value; raw HTML goes only
+  through `raw()`, and each use needs a true reason (`raw-html`).
 - Types are stripped, not compiled: no `enum`, namespace or parameter property; relative imports end
   in `.ts`; no `any`. Database tests run on a real PostgreSQL (`@seroni/testing`), never a mock.
 ## Skills

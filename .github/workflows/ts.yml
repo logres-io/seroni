@@ -7,9 +7,9 @@ name: ts
 on:
   push:
     branches: [main]
-    paths: ["ts/**", "conformance/**", "ui-kit/**", "go/fwcli/**", "scripts/pack-ts.sh", ".github/workflows/ts.yml"]
+    paths: ["ts/**", "conformance/**", "ui-kit/**", "java/seroni-ui/src/main/resources/fw-ui/**", "go/fwcli/**", "scripts/pack-ts.sh", ".github/workflows/ts.yml"]
   pull_request:
-    paths: ["ts/**", "conformance/**", "ui-kit/**", "go/fwcli/**", "scripts/pack-ts.sh", ".github/workflows/ts.yml"]
+    paths: ["ts/**", "conformance/**", "ui-kit/**", "java/seroni-ui/src/main/resources/fw-ui/**", "go/fwcli/**", "scripts/pack-ts.sh", ".github/workflows/ts.yml"]
 
 permissions:
   contents: read
