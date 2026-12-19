@@ -119,7 +119,16 @@ A workflow is declared with `workflow.NewKind[I, D, O](name, opts...)` and defin
 Each state is one of three kinds:
 - **`TxState(name, handler, opts...)`**: executes inside a PostgreSQL transaction (`s.Tx()`). Handler returns `(Transition[D], error)`. Returning an error rolls back the transaction and retries according to state retry policy.
 - **`ExternalState(name, handler, opts...)`**: executes **outside** any DB transaction. Context carries `s.IdempotencyKey()` (`{run_id}:{state}:{transitions}`, the count as it was at the first attempt: each failed attempt adds a `RETRY` row and raises the count, so the key takes `attempt - 1` off and every attempt of one entry into the state gives the same key; corrected 2026-12-18, Go and Java gave a new key on each retry), `s.Attempt()`, `s.MaxAttempts()`, and deadline from `StepTimeout` (default 30s). Returning `RetryAfter(d, err)` overrides the retry backoff; returning `Fatal(code, err)` skips remaining retries. When permanent failure occurs and `OnPermanentFailure(compState)` is declared, the engine transitions into `compState` with `s.LastError()` populated; otherwise the run transitions to `FAILED`.
-- **`WaitState(name, specFn, opts...)`**: declares one or more wait branches (`OnSignal(token, handler)` — supporting multi-event waits and ordered inbox consumption of pre-claimed tokens!) and optional `OnTimeout(duration, nextState)` + `WaitMeta{AssigneeRole, AssigneePrincipal, Label}`.
+- **`WaitState(name, specFn, opts...)`**: declares one or more wait branches (`OnSignal(token, handler)` — supporting multi-event waits and ordered inbox consumption of pre-claimed tokens!) and optional `OnTimeout(duration, nextState)` + `WaitMeta{AssigneeRole, AssigneePrincipal, Label}`. A wait may also declare that it **keeps its tokens** (`KeepTokens()` in Go; the same option in each language's idiom); see "Wait tokens" below.
+
+**Wait tokens** (owner ruling 2026-12-19; shared test case `conformance/workflows/tokens.json`). A token is a signal's name and key. A run **owns** a token while a `fw_workflow_waits` row names it; a `Resume` for a token no live run owns is a no-op, or `NOT_FOUND` / `WORKFLOW_WAIT_NOT_FOUND` under `RequireActive()`.
+1. **By default a token belongs to its wait.** The run owns it from entering the wait (or from its start, if `Claim` named it) until the wait ends. When the wait ends, by a signal taken or by its timeout, every token of the wait is released (its row deleted) and every other unconsumed signal stored for those tokens on that run is discarded (marked consumed without running a handler), in the transaction that ends the wait. So a stale or repeated decision never answers a later wait: a duplicate approval from a first review cannot approve a second review after "request changes".
+2. **A wait that keeps its tokens** leaves them with the run when it ends (row kept, `waiting = FALSE`), and keeps their stored unconsumed signals, until the run ends. A signal sent between visits is stored (accepted under `RequireActive()`) and taken the next time the run waits on that token. For a loop where the same question comes back: an approval that escalates and returns to the same wait.
+3. A new question gets a new token: a review that can be repeated after changes keys its token by the round, not by the run alone.
+4. The run's end (every terminal status, a cancel included) releases all its tokens.
+5. A multi-branch wait applies the choice to all of its tokens.
+
+Before 2026-12-19 Go and TypeScript kept every token until the run ended and Java and Rust released it at the wait's end; none discarded the other stored signals.
 
 **Start-up validation (`Register` / `Build`):**
 1. Initial state exists.
@@ -147,7 +156,7 @@ Every registered workflow generates a deterministic Mermaid `stateDiagram-v2` vi
 2. **`workflow.Resume(wf, cx, token, payload)`** returns `(Resumed, error)`:
    - Plan step runs inside the caller's `usecase` transaction (preserving RBAC, validation, domain mutation, and audit attribution):
      - Looks up `(client_id, token)` in `fw_workflow_waits`.
-     - If no active run owns the token: no-op (optionally `RequireActive()` refuses with `NOT_FOUND` / `WORKFLOW_WAIT_NOT_FOUND`).
+     - If no active run owns the token (see "Wait tokens": released when its wait ended, unless the wait keeps its tokens): no-op (optionally `RequireActive()` refuses with `NOT_FOUND` / `WORKFLOW_WAIT_NOT_FOUND`).
      - Appends the payload into `fw_workflow_resumes` with `resumed_by = cx.Principal()` and `traceparent` from `ctx`.
      - If the run is currently `WAITING` on this token, increments `dispatch_seq` and writes an immediate wake-up `DISPATCH_JOB` (no `messageGroup`!) in the same transaction.
 3. **`workflow.Cancel(wf, cx, runID, reason)`** returns `(usecase.Step, error)`:

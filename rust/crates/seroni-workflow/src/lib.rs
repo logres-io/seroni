@@ -11,6 +11,13 @@
 //! - [`StateKind::Wait`]: parks the run waiting for one or more typed signals ([`Token`] /
 //!   [`TokenRef`]) and/or an optional timeout transition.
 //!
+//! A wait token belongs to its wait: when the wait ends (a signal taken or its timeout) every
+//! token of the wait is released and any other signal stored for those tokens is discarded, so a
+//! stale or repeated decision never answers a later wait. A token claimed at start
+//! ([`StartOptions::claim`]) is held from the start until its wait ends. A wait declared with
+//! [`WaitSpec::keep_tokens`] keeps its tokens, and their stored signals, until the run ends. The
+//! run's end releases every token.
+//!
 //! Graphs are validated at registration (reachability, undeclared targets, stage keys, retry and
 //! timeout bounds) and produce deterministic Mermaid `stateDiagram-v2` diagrams matching
 //! `conformance/workflows/mermaid.json` byte for byte.

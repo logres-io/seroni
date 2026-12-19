@@ -14,7 +14,7 @@ import {
   type RunState,
 } from "./constants.ts";
 import type { EngineCore } from "./core.ts";
-import { ATTR_NAME_PATTERN, FatalError, RetryAfterError, allowsTarget, backoffFor, type ErasedTransition, type LastError, type RunFacts, type RunMeta, type StateDef, type WorkflowDef } from "./definition.ts";
+import { ATTR_NAME_PATTERN, FatalError, RetryAfterError, allowsTarget, backoffFor, type ErasedTransition, type ErasedWait, type LastError, type RunFacts, type RunMeta, type StateDef, type WorkflowDef } from "./definition.ts";
 import { DbFailure, Txn, exec, inTxn, rows, str, ts } from "./db.ts";
 import { emitEnded } from "./event.ts";
 import { pushChanged } from "./push.ts";
@@ -24,6 +24,7 @@ import {
   CLEAR_WAITING_STATE,
   DELETE_UNIQUE_KEYS_BY_RUN,
   DELETE_WAITS_BY_RUN,
+  INSERT_CLAIM_WAIT,
   INSERT_TRANSITION,
   LOCK_RUN,
   MARK_RESUME_CONSUMED,
@@ -34,6 +35,8 @@ import {
   SELECT_RUN,
   UPSERT_ACTIVE_WAIT,
   UPSERT_ATTR,
+  discardResumes,
+  releaseWaitTokens,
   selectNextResume,
   toRecord,
   type RunRecord,
@@ -461,7 +464,7 @@ async function execWaitState(
     const seq = Number(sig["seq"]);
     const now = core.clock.now();
     await exec(tx, MARK_RESUME_CONSUMED, [rec.id, token, seq, ts(now)]);
-    await exec(tx, CLEAR_WAITING_STATE, [rec.id]);
+    await endWait(tx, rec, ws, tokens, now);
     if (rec.state === "WAITING") {
       core.metrics.waitTime.labels(rec.workflow, sd.name).recordSeconds(secs(now - rec.updatedAt));
     }
@@ -495,7 +498,7 @@ async function execWaitState(
     const now = core.clock.now();
     if (ws.timeout !== undefined && rec.wakeAt !== undefined) {
       if (now >= rec.wakeAt) {
-        await exec(tx, CLEAR_WAITING_STATE, [rec.id]);
+        await endWait(tx, rec, ws, tokens, now);
         core.metrics.waitTime.labels(rec.workflow, sd.name).recordSeconds(secs(now - rec.updatedAt));
         let nextData = rec.data;
         if (ws.timeout.update !== undefined) {
@@ -603,6 +606,23 @@ async function execWaitState(
   await t.commit();
   core.metrics.transitions.labels(rec.workflow, sd.name, "wait").inc();
   return { ...idle(ACK), workflow: rec.workflow, state: "WAITING", current: rec.currentState, changed: true };
+}
+
+/**
+ * Ends the wait `ws` of `rec` (a signal taken or its timeout), in the transition's transaction. By
+ * default its tokens are released and every other signal stored for them is discarded (marked
+ * consumed, no handler runs), so a stale or repeated decision never answers a later wait. A wait
+ * declared with `keepTokens()` keeps them on the run, not waiting, with their stored signals, until
+ * the run ends; a token the wait took on entry without a row of its own is claimed for the run.
+ */
+async function endWait(tx: Tx, rec: RunRecord, ws: ErasedWait, tokens: readonly string[], now: number): Promise<void> {
+  if (ws.keepTokens) {
+    for (const tok of tokens) await exec(tx, INSERT_CLAIM_WAIT, [rec.client, tok, rec.id, ts(now)]);
+    await exec(tx, CLEAR_WAITING_STATE, [rec.id]);
+    return;
+  }
+  await exec(tx, releaseWaitTokens(tokens.length), [rec.id, ...tokens]);
+  await exec(tx, discardResumes(tokens.length), [rec.id, ts(now), ...tokens]);
 }
 
 function applyTransition(

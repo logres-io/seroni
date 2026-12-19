@@ -10,6 +10,13 @@
 // generates a deterministic Mermaid stateDiagram-v2 ([Spec.Mermaid]) synced to the platform's
 // Process catalog by flowcatalyst.ServeWorkflows and highlighted live per run in adminui.
 //
+// A wait token belongs to its wait: the run owns it while it waits on it (from the start, for a
+// token it [Claim]ed), and when the wait ends, by a signal or its timeout, the token is released and
+// any other signal already stored for it is discarded, so a stale or repeated decision never
+// answers a later wait. A wait declared with [WaitSpec.KeepTokens] keeps its tokens, and the
+// signals stored for them, until the run ends: for a loop where the same question comes back. The
+// run's end releases every token.
+//
 // Starting ([Start]), resuming ([Resume]) and cancelling ([Cancel]) are usecase plan steps that
 // commit atomically with domain writes and outbox dispatch jobs. Workflow dispatch jobs omit
 // messageGroup so delayed sleep/timeout timers never head-of-line block immediate resume jobs, and

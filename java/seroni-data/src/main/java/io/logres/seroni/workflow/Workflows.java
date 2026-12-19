@@ -46,6 +46,7 @@ import io.logres.seroni.usecase.UseCaseError;
 import java.io.ByteArrayInputStream;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.sql.Array;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -59,10 +60,12 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.sql.DataSource;
@@ -1158,7 +1161,7 @@ public final class Workflows {
     for (WaitSpec.Branch<D, ?> branch : waitSpec.branches()) {
       BufferedResume resume = claimBufferedResume(conn, rec.id(), rec.client().value(), branch.token().raw(), now);
       if (resume != null) {
-        clearStateWaits(conn, rec.id(), rec.client().value());
+        endWait(conn, rec.id(), rec.client().value(), waitSpec, now);
         Instant startedAt = clock.instant();
         try {
           Transition<D> tr = invokeBranch(branch, data, meta, runCx, tx, resume);
@@ -1204,7 +1207,7 @@ public final class Workflows {
         sink.inTransaction(tx, runCx, List.of(), ended);
         return TurnResult.done(List.of(), ended);
       }
-      clearStateWaits(conn, rec.id(), rec.client().value());
+      endWait(conn, rec.id(), rec.client().value(), waitSpec, now);
       D updatedData = waitSpec.timeoutUpdater() != null ? waitSpec.timeoutUpdater().apply(data) : data;
       String nextDataJson = writeJsonChecked(updatedData, "workflow state data");
       return gotoInTx(
@@ -2806,13 +2809,71 @@ public final class Workflows {
     }
   }
 
-  private static void clearStateWaits(Connection conn, String runId, String clientId)
+  /**
+   * Ends a wait (a signal taken, or its timeout), in the turn's transaction. By default a token
+   * belongs to its wait: every token of the wait (and any row of the run still marked waiting) is
+   * released, and every other unconsumed signal stored for those tokens on this run is discarded —
+   * marked consumed without running a handler — so a stale or repeated decision never answers a
+   * later wait. A wait declared with {@link WaitSpec#keepTokens()} keeps its tokens with the run
+   * instead (row kept, {@code waiting = false}) and leaves their stored signals for its next visit;
+   * the run's end releases them ({@link #deleteActiveKeys}).
+   */
+  private static void endWait(
+      Connection conn, String runId, String clientId, WaitSpec<?> waitSpec, Instant now)
       throws SQLException {
+    List<String> tokens = new ArrayList<>(waitSpec.branches().size());
+    for (WaitSpec.Branch<?, ?> branch : waitSpec.branches()) {
+      tokens.add(branch.token().raw());
+    }
+    Array tokenArray = conn.createArrayOf("varchar", tokens.toArray());
+    if (waitSpec.keepsTokens()) {
+      try (PreparedStatement ps =
+          conn.prepareStatement(
+              "UPDATE fw_workflow_waits SET waiting = false, timeout_at = NULL, "
+                  + "assignee_role = NULL, assignee_principal = NULL, label = NULL "
+                  + "WHERE run_id = ? AND client_id = ? AND (waiting = true OR token = ANY(?))")) {
+        ps.setString(1, runId);
+        ps.setString(2, clientId);
+        ps.setArray(3, tokenArray);
+        ps.executeUpdate();
+      }
+      // A token of the wait the run did not hold yet (a branch never registered because a stored
+      // signal for a claimed token was taken at once) is held from now on, unless another run has it.
+      try (PreparedStatement ps =
+          conn.prepareStatement(
+              "INSERT INTO fw_workflow_waits (client_id, token, run_id, waiting, created_at) "
+                  + "SELECT ?, t, ?, false, ? FROM unnest(?::varchar[]) AS t "
+                  + "ON CONFLICT (client_id, token) DO NOTHING")) {
+        ps.setString(1, clientId);
+        ps.setString(2, runId);
+        ps.setTimestamp(3, Timestamp.from(now));
+        ps.setArray(4, tokenArray);
+        ps.executeUpdate();
+      }
+      return;
+    }
+    Set<String> released = new LinkedHashSet<>(tokens);
     try (PreparedStatement ps =
         conn.prepareStatement(
-            "DELETE FROM fw_workflow_waits WHERE run_id = ? AND client_id = ? AND waiting = true")) {
+            "DELETE FROM fw_workflow_waits WHERE run_id = ? AND client_id = ? "
+                + "AND (waiting = true OR token = ANY(?)) RETURNING token")) {
       ps.setString(1, runId);
       ps.setString(2, clientId);
+      ps.setArray(3, tokenArray);
+      try (ResultSet rs = ps.executeQuery()) {
+        while (rs.next()) {
+          released.add(rs.getString(1));
+        }
+      }
+    }
+    try (PreparedStatement ps =
+        conn.prepareStatement(
+            "UPDATE fw_workflow_resumes SET consumed_at = ? "
+                + "WHERE run_id = ? AND client_id = ? AND token = ANY(?) AND consumed_at IS NULL")) {
+      ps.setTimestamp(1, Timestamp.from(now));
+      ps.setString(2, runId);
+      ps.setString(3, clientId);
+      ps.setArray(4, conn.createArrayOf("varchar", released.toArray()));
       ps.executeUpdate();
     }
   }

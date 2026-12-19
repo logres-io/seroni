@@ -281,11 +281,15 @@ interface TimeoutSpec<D> {
 
 /**
  * What a wait state waits for: one or more typed signals and an optional timeout. Build it inside
- * the state's builder function with `onSignal`, `timeout` and `timeoutAt`.
+ * the state's builder function with `onSignal`, `timeout`, `timeoutAt` and `keepTokens`.
+ *
+ * A wait's tokens belong to the wait: the run holds them while it waits (or from its start, for a
+ * token claimed at start) and releases them when the wait ends, by a signal or by its timeout.
  */
 export class WaitBuilder<D, Tr extends string, To extends string, O> {
   readonly #branches: SignalBranch<D>[] = [];
   #timeout: TimeoutSpec<D> | undefined;
+  #keepTokens = false;
 
   /**
    * Adds a typed signal branch. Several calls make a multi-event wait: the token whose signal
@@ -315,6 +319,28 @@ export class WaitBuilder<D, Tr extends string, To extends string, O> {
   timeoutAt(at: Instant, target: To | Tr, update?: (data: D) => D): this {
     this.#timeout = { afterMs: undefined, at, target, update };
     return this;
+  }
+
+  /**
+   * Keeps this wait's tokens on the run after the wait ends, until the run ends. A signal sent
+   * between visits is then stored (and accepted under `requireActive`), and the next time the run
+   * waits on that token it takes it. Use it for a loop where the same question comes back, such as
+   * an approval that escalates and returns to the same wait.
+   *
+   * Without it, when the wait ends (whichever branch won, or its timeout) all its tokens are
+   * released and every other signal stored for them is discarded: a decision answers one question,
+   * so a stale or repeated one (a second "approve" from round one) can never answer a later wait.
+   * A later signal for a released token finds no run: a no-op, or `NOT_FOUND` /
+   * `WORKFLOW_WAIT_NOT_FOUND` under `requireActive`.
+   */
+  keepTokens(): this {
+    this.#keepTokens = true;
+    return this;
+  }
+
+  /** @internal */
+  _keepTokens(): boolean {
+    return this.#keepTokens;
   }
 
   /** @internal */
@@ -417,6 +443,8 @@ export interface ErasedWait {
         readonly update: ((rawData: string | undefined) => string) | undefined;
       }
     | undefined;
+  /** The wait keeps its tokens on the run when it ends (`WaitBuilder.keepTokens`). */
+  readonly keepTokens: boolean;
 }
 
 /** @internal */
@@ -689,6 +717,7 @@ export class WorkflowBuilder<I, D, O> {
         const t = wb._timeout();
         return {
           branches,
+          keepTokens: wb._keepTokens(),
           timeout:
             t === undefined
               ? undefined

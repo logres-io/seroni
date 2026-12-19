@@ -24,8 +24,8 @@ use sqlx::postgres::PgRow;
 use sqlx::{Postgres, QueryBuilder, Row};
 
 use crate::kind::{
-    ErasedTransition, ErasedTransitionKind, LastError, RunMeta, RunState, Stage, StateDef,
-    StateError, StateKind, TokenRef, WorkflowDef, WorkflowKind, WorkflowSpec,
+    ErasedTransition, ErasedTransitionKind, ErasedWaitSpec, LastError, RunMeta, RunState, Stage,
+    StateDef, StateError, StateKind, TokenRef, WorkflowDef, WorkflowKind, WorkflowSpec,
 };
 use crate::push::{Change, WorkflowPushes, write_push};
 
@@ -270,7 +270,9 @@ impl StartOptions {
         self
     }
 
-    /// Pre-claims a wait token at start so early signals are buffered.
+    /// Pre-claims a wait token at start so early signals are stored and taken when the run enters
+    /// the wait. The run holds the token from the start until that wait ends; then it is released
+    /// like any other token of the wait (unless the wait [keeps its tokens](crate::WaitSpec::keep_tokens)).
     #[must_use]
     pub fn claim<T>(mut self, token: &TokenRef<T>) -> Self {
         self.claims.push(token.raw().to_owned());
@@ -388,7 +390,7 @@ impl Resumed {
     }
 }
 
-/// Summary of one active or pre-claimed wait token on a run.
+/// Summary of one wait token the run holds: waited on, claimed at start, or kept by an ended wait.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WaitView {
@@ -397,7 +399,8 @@ pub struct WaitView {
     /// State currently parked on this token, if waiting.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub state_name: Option<String>,
-    /// True once the run has entered the wait state.
+    /// True while the run waits on this token; false for a token claimed at start and not yet
+    /// waited on, or kept by an ended wait.
     pub waiting: bool,
     /// Optional timeout instant.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -940,7 +943,9 @@ impl Workflows {
         Ok(Started { id: id_ret, step })
     }
 
-    /// Prepares an atomic [`ModuleStep`] to signal a waiting or pre-claimed token inside a use case.
+    /// Prepares an atomic [`ModuleStep`] to signal a token a run holds (waiting, claimed at start,
+    /// or kept) inside a use case. A released token has no owner: the resume is a no-op, or
+    /// `NOT_FOUND` under [`ResumeOptions::require_active`].
     ///
     /// # Errors
     ///
@@ -2104,7 +2109,7 @@ async fn handle_wait_in_tx(
         if let Some((payload_val, resumed_by)) =
             claim_buffered_resume(tx.conn(), &rec.id, &rec.client_id, &branch.token, now).await?
         {
-            clear_state_waits(tx.conn(), &rec.id, &rec.client_id).await?;
+            end_wait(tx.conn(), &rec.id, &rec.client_id, &wait_spec, now).await?;
             let started_at = inner.clock.now();
             let res = (branch.handler)(
                 data_val,
@@ -2155,7 +2160,7 @@ async fn handle_wait_in_tx(
         && now >= wake_at
         && let Some(target_state) = &wait_spec.timeout_target
     {
-        clear_state_waits(tx.conn(), &rec.id, &rec.client_id).await?;
+        end_wait(tx.conn(), &rec.id, &rec.client_id, &wait_spec, now).await?;
         let updated = if let Some(upd) = &wait_spec.timeout_updater {
             upd(data_val).map_err(|e| WorkflowError::Payload(e.to_string()))?
         } else {
@@ -3463,16 +3468,50 @@ async fn claim_buffered_resume(
     Ok(Some((val, resumed_by)))
 }
 
-async fn clear_state_waits(
+/// Ends the run's current wait: by default releases every token of the wait and discards every
+/// other signal stored for those tokens on this run; for a wait that keeps its tokens, leaves them
+/// with the run (`waiting = false`) and keeps their stored signals for the next visit.
+async fn end_wait(
     conn: &mut sqlx::PgConnection,
     run_id: &str,
     client_id: &str,
+    wait_spec: &ErasedWaitSpec,
+    now: Timestamp,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "DELETE FROM fw_workflow_waits WHERE run_id = $1 AND client_id = $2 AND waiting = true",
+    let tokens: Vec<String> = wait_spec.branches.iter().map(|b| b.token.clone()).collect();
+    if wait_spec.keep_tokens {
+        sqlx::query(
+            "UPDATE fw_workflow_waits SET waiting = false, timeout_at = NULL, \
+             assignee_role = NULL, assignee_principal = NULL, label = NULL \
+             WHERE run_id = $1 AND client_id = $2 AND (waiting = true OR token = ANY($3))",
+        )
+        .bind(run_id)
+        .bind(client_id)
+        .bind(&tokens)
+        .execute(conn)
+        .await?;
+        return Ok(());
+    }
+    let released: Vec<String> = sqlx::query_scalar(
+        "DELETE FROM fw_workflow_waits \
+         WHERE run_id = $1 AND client_id = $2 AND (waiting = true OR token = ANY($3)) \
+         RETURNING token",
     )
     .bind(run_id)
     .bind(client_id)
+    .bind(&tokens)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut discard = tokens;
+    discard.extend(released);
+    sqlx::query(
+        "UPDATE fw_workflow_resumes SET consumed_at = $1 \
+         WHERE run_id = $2 AND client_id = $3 AND token = ANY($4) AND consumed_at IS NULL",
+    )
+    .bind(PgTimestamptz(now))
+    .bind(run_id)
+    .bind(client_id)
+    .bind(&discard)
     .execute(conn)
     .await?;
     Ok(())

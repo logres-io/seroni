@@ -347,12 +347,13 @@ func (w *Workflows) execWaitState(ctx context.Context, cx fw.Context, tx pgx.Tx,
 	var sigPayload []byte
 	err = tx.QueryRow(ctx, selectNextUnconsumedResumeSQL, rec.id, tokens).Scan(&sigToken, &sigSeq, &sigPayload, &resumedBy, &resumeTP)
 	if err == nil {
-		// Signal ready! Consume it, clear active wait flags, and run its handler in this tx!
+		// Signal ready! Consume it, end the wait (release or keep its tokens), and run its handler in
+		// this tx!
 		now := w.clock.Now()
 		if _, err := tx.Exec(ctx, markResumeConsumedSQL, rec.id, sigToken, sigSeq, now); err != nil {
 			return turn{}, err
 		}
-		if _, err := tx.Exec(ctx, clearWaitingStateSQL, rec.id); err != nil {
+		if err := endWait(ctx, tx, rec.id, tokens, ws.keepTokens, now); err != nil {
 			return turn{}, err
 		}
 		if rec.state == StateWaiting {
@@ -378,7 +379,7 @@ func (w *Workflows) execWaitState(ctx context.Context, cx fw.Context, tx pgx.Tx,
 	if rec.state == StateWaiting && ws.hasTimeout && rec.wakeAt != nil {
 		now := w.clock.Now()
 		if !now.Before(*rec.wakeAt) {
-			if _, err := tx.Exec(ctx, clearWaitingStateSQL, rec.id); err != nil {
+			if err := endWait(ctx, tx, rec.id, tokens, ws.keepTokens, now); err != nil {
 				return turn{}, err
 			}
 			w.waitTime.With(rec.workflow, string(sd.name)).Record(now.Sub(rec.updatedAt))
@@ -489,6 +490,34 @@ func (w *Workflows) execWaitState(ctx context.Context, cx fw.Context, tx pgx.Tx,
 	}
 	w.transitions.With(rec.workflow, string(sd.name), "wait").Inc()
 	return turn{workflow: rec.workflow, state: StateWaiting, current: rec.currentState, changed: true}, nil
+}
+
+// endWait ends a wait in tx: a signal was taken or its timeout fired. By default its tokens are
+// released (their fw_workflow_waits rows deleted) and every other unconsumed signal stored for them
+// is discarded (consumed without a handler), so it can never answer a later wait. A wait declared
+// with [WaitSpec.KeepTokens] keeps its tokens and their stored signals with the run (waiting =
+// FALSE) until the run ends.
+//
+// The delete and the discard are two statements on purpose: the delete waits for a concurrent
+// Resume holding the token's row, and the discard, under a fresh snapshot, then sees its signal.
+func endWait(ctx context.Context, tx pgx.Tx, runID string, tokens []string, keep bool, now time.Time) error {
+	if keep {
+		_, err := tx.Exec(ctx, clearWaitingStateSQL, runID)
+		return err
+	}
+	rows, err := tx.Query(ctx, releaseWaitRowsSQL, runID, tokens)
+	if err != nil {
+		return err
+	}
+	released, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	if len(released) == 0 {
+		return nil
+	}
+	_, err = tx.Exec(ctx, discardResumesSQL, runID, released, now)
+	return err
 }
 
 func (w *Workflows) applyTransition(ctx context.Context, cx fw.Context, tx pgx.Tx, rec *runRecord, def *workflowDef, sd *stateDef, tr erasedTransition, sigToken, actor string, startedAt, finishedAt, began time.Time) (turn, error) {

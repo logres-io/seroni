@@ -707,15 +707,23 @@ pub(crate) struct ErasedWaitSpec {
     pub(crate) timeout_at: Option<Timestamp>,
     pub(crate) timeout_target: Option<String>,
     pub(crate) timeout_updater: Option<TimeoutUpdater>,
+    pub(crate) keep_tokens: bool,
 }
 
 /// Wait specification returned by a `wait_state`.
+///
+/// By default a wait's tokens belong to the wait: when the wait ends (a signal taken or its
+/// timeout) every token of the wait is released and every other signal already stored for those
+/// tokens is discarded, so a stale or repeated decision can never answer a later wait. A later
+/// resume for a released token finds no owner. Call [`WaitSpec::keep_tokens`] for a wait whose
+/// question comes back.
 pub struct WaitSpec<D> {
     branches: Vec<ErasedWaitBranch>,
     timeout_after: Option<SignedDuration>,
     timeout_at: Option<Timestamp>,
     timeout_target: Option<String>,
     timeout_updater: Option<TimeoutUpdater>,
+    keep_tokens: bool,
     _marker: PhantomData<D>,
 }
 
@@ -741,6 +749,7 @@ where
             timeout_at: None,
             timeout_target: None,
             timeout_updater: None,
+            keep_tokens: false,
             _marker: PhantomData,
         }
     }
@@ -840,6 +849,23 @@ where
         self
     }
 
+    /// Keeps this wait's tokens with the run after the wait ends, until the run ends.
+    ///
+    /// Use it for a loop where the same question comes back, such as an approval that escalates
+    /// and returns to the same wait: a signal sent between visits is stored (accepted under
+    /// [`ResumeOptions::require_active`](crate::ResumeOptions::require_active)) and taken the next
+    /// time the run waits on that token, and signals stored but not taken stay for that next visit.
+    ///
+    /// Without it (the default) the tokens are released when the wait ends and any other stored
+    /// signal for them is discarded: a decision answers one question, so a duplicate "approve"
+    /// from one round must never approve the next. On a wait with several signals the option
+    /// applies to all of its tokens.
+    #[must_use]
+    pub const fn keep_tokens(mut self) -> Self {
+        self.keep_tokens = true;
+        self
+    }
+
     pub(crate) fn into_erased(self) -> ErasedWaitSpec {
         ErasedWaitSpec {
             branches: self.branches,
@@ -847,6 +873,7 @@ where
             timeout_at: self.timeout_at,
             timeout_target: self.timeout_target,
             timeout_updater: self.timeout_updater,
+            keep_tokens: self.keep_tokens,
         }
     }
 }

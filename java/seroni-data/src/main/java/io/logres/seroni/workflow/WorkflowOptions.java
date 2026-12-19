@@ -46,7 +46,11 @@ public final class WorkflowOptions {
       return this;
     }
 
-    /** Pre-claims a wait token at start so early signals arriving before {@code WaitState} are buffered. */
+    /**
+     * Claims a wait token at start: the run holds it from the start until the wait on it ends (then
+     * the token is released, unless that wait {@linkplain WaitSpec#keepTokens() keeps its tokens}),
+     * so a signal sent before the run reaches the wait is stored and taken when it gets there.
+     */
     public StartOptions claim(TokenRef<?> token) {
       this.claims.add(Objects.requireNonNull(token, "token").raw());
       return this;
@@ -122,7 +126,10 @@ public final class WorkflowOptions {
       return new ResumeOptions();
     }
 
-    /** Refuses the resume with {@code NOT_FOUND / WORKFLOW_WAIT_NOT_FOUND} when no active run owns the token. */
+    /**
+     * Refuses the resume with {@code NOT_FOUND / WORKFLOW_WAIT_NOT_FOUND} when no active run holds
+     * the token: not yet claimed or waited on, or released when its wait ended.
+     */
     public ResumeOptions requireActive() {
       this.requireActive = true;
       return this;
