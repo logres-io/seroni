@@ -208,7 +208,7 @@ class StatementTracingTest {
       assertThat(TraceRig.str(s, Attr.QUERY_TEXT)).isEqualTo(named);
       assertThat(TraceRig.str(s, "db.system.name")).isEqualTo("postgresql");
       assertThat(TraceRig.str(s, "fw.db.instance")).isEqualTo("main");
-      assertThat(TraceRig.str(s, "db.namespace")).isEqualTo("test");
+      assertThat(TraceRig.str(s, "db.namespace")).isEqualTo(URI.create(pg.jdbcUrl().substring("jdbc:".length())).getPath().substring(1));
       assertThat(TraceRig.str(s, "server.address")).isEqualTo(URI.create(pg.jdbcUrl().substring("jdbc:".length())).getHost());
       assertThat(s.attrs()).as("nothing but these five").hasSize(5);
 
