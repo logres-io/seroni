@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"seroni.logres.io/go/fw"
 	"seroni.logres.io/go/metering"
@@ -98,14 +99,19 @@ func TestTheLogDriverLogsEachRowOnceAndAllowsEveryCheck(t *testing.T) {
 	if _, err := d.Run(t.Context(), e.cx, "shp_5"); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.meters.LogPass(t.Context(), e.db); err != nil {
-		t.Fatal(err)
+	// The app's own log loop is running too and may take the row first: wait for the line from
+	// whichever pass took it, then pass again to show the row is not logged twice.
+	line := `msg="usage recorded (log driver)" module=metering meter=orders:fulfilment:shipment:dispatched quantity=7 client=acme`
+	for deadline := time.Now().Add(5 * time.Second); !strings.Contains(e.logs.String(), line) && time.Now().Before(deadline); {
+		if err := e.meters.LogPass(t.Context(), e.db); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 	if err := e.meters.LogPass(t.Context(), e.db); err != nil {
 		t.Fatal(err)
 	}
 	logs := e.logs.String()
-	line := `msg="usage recorded (log driver)" module=metering meter=orders:fulfilment:shipment:dispatched quantity=7 client=acme`
 	if strings.Count(logs, line) != 1 {
 		t.Fatalf("want the line once:\n%s", logs)
 	}
