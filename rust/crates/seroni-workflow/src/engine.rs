@@ -1323,7 +1323,7 @@ impl Workflows {
         }
 
         let now = self.inner.clock.now();
-        let run_cx = context_for_run(cx, &rec);
+        let run_cx = context_for_run(cx, &rec.client_id, &rec.correlation_id);
 
         // The delivery of the overall deadline.
         if deadline_job {
@@ -3693,18 +3693,45 @@ fn build_meta(rec: &RunRow, now: Timestamp, attrs: BTreeMap<String, String>) -> 
     }
 }
 
-fn context_for_run(base: &Context, rec: &RunRow) -> Context {
-    let client =
-        seroni_core::ClientId::new(&rec.client_id).unwrap_or_else(|_| base.client().clone());
+fn context_for_run(base: &Context, client_id: &str, correlation_id: &str) -> Context {
+    let client = seroni_core::ClientId::new(client_id).unwrap_or_else(|_| base.client().clone());
     let mut cx = Context::new(client);
-    if let Ok(corr) = CorrelationId::new(&rec.correlation_id) {
+    if let Ok(corr) = CorrelationId::new(correlation_id) {
         cx = cx.with_correlation(corr);
     }
     if let Some(p) = base.principal() {
-        cx = cx.with_principal(p.clone());
+        // Keep the principal's kind: a state that runs a use case only a service may run (a
+        // payout recorded by the workflow itself) must still be seen as the service.
+        cx = match base.principal_kind() {
+            Some(kind) => cx.with_principal_of_kind(p.clone(), kind),
+            None => cx.with_principal(p.clone()),
+        };
     }
     if let Some(e) = base.execution() {
         cx = cx.with_execution(e.clone());
     }
     cx
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use super::*;
+    use seroni_core::{ClientId, PrincipalId, PrincipalKind};
+
+    // A state's context keeps the principal's kind, so a use case only the service may run
+    // (the workflow recording a payout) sees the service.
+    #[test]
+    fn a_states_context_keeps_the_principals_kind() {
+        let base = Context::service(
+            ClientId::new("acme").unwrap(),
+            PrincipalId::new("svc_expenses").unwrap(),
+        );
+        let cx = context_for_run(&base, "acme", "");
+        assert_eq!(cx.principal_kind(), Some(PrincipalKind::Service));
+        assert_eq!(
+            cx.principal().map(ToString::to_string).as_deref(),
+            Some("svc_expenses")
+        );
+    }
 }
