@@ -55,7 +55,7 @@ func ExampleNewRule() {
 func ExampleDeclared_Build() {
 	setup := func(app *fw.App, b *fw.Boot, db *database.DB) {
 		pd := push.Declare(app)
-		pd.Topic("shipping:shipment:{id}", push.Requires("shipping:shipment:read"))
+		pd.Topic("shipping:board", push.Requires("shipping:shipment:read"))
 		pd.Topic("shipping:driver:{principal}:jobs")
 
 		build := func(ctx context.Context) (*push.Pushes, error) {
@@ -118,7 +118,8 @@ func ExamplePushes_TicketRoutes() {
 
 // The plain mint checks nothing about who may read the topics. Use it only after an access check
 // of the application's own that a rule cannot express, here "this caller may see this shipment";
-// everywhere else mount TicketRoutes or call TicketUnderRules.
+// everywhere else mount TicketRoutes or call TicketUnderRules. Declare no rule that matches the
+// topics minted this way: the gateway admits anyone a rule matches, whatever this check says.
 func ExamplePushes_Ticket() {
 	var pushes *push.Pushes
 	maySee := func(ctx context.Context, cx fw.Context, shipment string) bool { return false } // the application's own check
