@@ -539,7 +539,7 @@ func TestInterruptedWhileWaitingBetweenAttempts(t *testing.T) {
 func TestEmitOnlyPlanAuditsTheSubjectAndDispatchJobsAreWritten(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	job, err := usecase.NewDispatchJob("test:things:notify", "https://hooks.example.com/n", usecase.JobID("job-1"))
+	job, err := usecase.NewDispatchJob("test:things:notify", "https://hooks.example.com/n", usecase.JobID("0ABCDEFGHJKMV"))
 	if err != nil {
 		t.Fatal(err)
 	}

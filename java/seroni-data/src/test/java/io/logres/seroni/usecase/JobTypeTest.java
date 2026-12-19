@@ -64,7 +64,7 @@ class JobTypeTest {
   }
 
   private static DispatchJob.Builder withOptions(DispatchJob.Builder b, Instant due) {
-    return b.id("job-full")
+    return b.id("0ABCDEFGHJKMT")
         .kind(DispatchJob.Kind.EVENT)
         .source("shop:billing")
         .subject("billing.invoice.inv_9")

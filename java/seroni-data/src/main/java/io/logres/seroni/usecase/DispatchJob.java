@@ -1,9 +1,11 @@
 package io.logres.seroni.usecase;
 
+import io.logres.seroni.core.Ids;
 import java.net.URI;
 import java.time.Instant;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
@@ -25,7 +27,7 @@ import org.jspecify.annotations.Nullable;
  * return Plan.save(invoice, repository, event).andDispatch(job);
  * }</pre>
  *
- * @param id the job id, or null to have the writer generate one
+ * @param id the job id (a TSID), or null to have the writer generate one
  * @param kind the platform's job kind
  * @param code {@code application:rest}
  * @param source where the job comes from
@@ -125,6 +127,12 @@ public record DispatchJob(
   private static final Pattern CODE = Pattern.compile("[a-z][a-z0-9-]*:\\S.*");
   private static final Pattern PLATFORM_ID = Pattern.compile("[0-9A-Za-z_-]{1,17}");
 
+  /** The error for a job id that is not a canonical TSID; shared with Go, Rust and TypeScript. */
+  static final String ID_NOT_TSID =
+      "id must be a TSID (13 upper-case Crockford base-32 characters, as the framework's TSID"
+          + " generator makes them): the platform reads the job's creation time from it and treats"
+          + " a repeated id as the same job";
+
   /** Validates every field against the platform's rules. */
   public DispatchJob {
     if (code.length() > TEXT_MAX || !CODE.matcher(code).matches()) {
@@ -143,7 +151,9 @@ public record DispatchJob(
     if (payloadContentType.isBlank() || payloadContentType.length() > 100) {
       throw new IllegalArgumentException("payloadContentType must be 1 to 100 characters");
     }
-    platformId("id", id);
+    if (id != null && !canonicalTsid(id)) {
+      throw new IllegalArgumentException(ID_NOT_TSID);
+    }
     platformId("eventId", eventId);
     platformId("platformClientId", platformClientId);
     platformId("subscriptionId", subscriptionId);
@@ -225,6 +235,17 @@ public record DispatchJob(
     }
   }
 
+  /**
+   * Whether a text is a TSID as {@link Ids#generate()} makes one: it decodes, it is upper case, and
+   * its first character is at most {@code 7} (a non-negative value; {@code 8000000000000} decodes
+   * but is not canonical).
+   */
+  private static boolean canonicalTsid(String text) {
+    return Ids.isValid(text)
+        && text.charAt(0) <= '7'
+        && text.equals(text.toUpperCase(Locale.ROOT));
+  }
+
   private static void platformId(String field, @Nullable String value) {
     if (value != null && !PLATFORM_ID.matcher(value).matches()) {
       throw new IllegalArgumentException(field + " must match [0-9A-Za-z_-]{1,17}");
@@ -279,9 +300,13 @@ public record DispatchJob(
     }
 
     /**
-     * Sets the job id instead of letting the writer generate one, so the application knows it.
+     * Sets the job id instead of letting the writer generate one. Leave it unset and the framework
+     * makes one. Set it only when the application must know the id before commit, for example to
+     * store it on its own record, and then generate it with the framework's TSID generator
+     * ({@link Ids#generate()}, from {@code Boot.ids()}). The platform reads the job's creation time
+     * from the id and treats a repeated id as the same job, so a batch sent again creates nothing new.
      *
-     * @param value {@code [0-9A-Za-z_-]{1,17}}, unique on the platform
+     * @param value a TSID: 13 upper-case Crockford base-32 characters, first at most {@code 7}
      * @return this builder
      */
     public Builder id(String value) {

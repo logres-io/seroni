@@ -6,7 +6,7 @@
 
 use jiff::Timestamp;
 use serde::Serialize;
-use seroni_core::instant_text;
+use seroni_core::{instant_text, tsid};
 
 /// The platform's job kinds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -175,6 +175,19 @@ fn target_ok(url: &str) -> bool {
     !host.is_empty()
 }
 
+/// The error for a job id that is not a canonical TSID; the text is shared with the Go, Java and
+/// TypeScript builders (`conformance/outbox/outbox.json`).
+const ID_NOT_TSID: &str = "id must be a TSID (13 upper-case Crockford base-32 characters, as the \
+framework's TSID generator makes them): the platform reads the job's creation time from it and \
+treats a repeated id as the same job";
+
+/// Whether a text is a TSID as [`seroni_core::Ids`] makes one: it decodes, it is upper case, and
+/// its first character is at most `7` (a non-negative value; `8000000000000` decodes but is not
+/// canonical).
+fn canonical_tsid(id: &str) -> bool {
+    tsid::is_valid(id) && id.as_bytes()[0] <= b'7' && !id.bytes().any(|b| b.is_ascii_lowercase())
+}
+
 fn platform_id_ok(id: &str) -> bool {
     (1..=17).contains(&id.len())
         && id
@@ -294,8 +307,10 @@ impl DispatchJob {
         if self.payload_content_type.trim().is_empty() || len(&self.payload_content_type) > 100 {
             return e("payloadContentType must be 1 to 100 characters".to_owned());
         }
+        if self.id.as_deref().is_some_and(|id| !canonical_tsid(id)) {
+            return e(ID_NOT_TSID.to_owned());
+        }
         for (field, v) in [
-            ("id", &self.id),
             ("eventId", &self.event_id),
             ("platformClientId", &self.platform_client_id),
             ("subscriptionId", &self.subscription_id),
@@ -473,8 +488,12 @@ impl DispatchJob {
 }
 
 impl DispatchJobBuilder {
-    /// The job's id, `[0-9A-Za-z_-]{1,17}`; without one the writer generates a TSID. Being in the
-    /// payload, it makes a re-sent batch create a job with the same id.
+    /// The job's id, which must be a TSID (13 upper-case Crockford base-32 characters, the first
+    /// at most `7`). Leave it unset and the writer makes one. Set it only when the application must
+    /// know the id before commit, for example to store it on its own record, and then generate it
+    /// with the framework's TSID generator ([`seroni_core::Ids::generate`]). The platform reads the
+    /// job's creation time from the id, and the id is in the payload, so a re-sent batch is the
+    /// same job, not a second one.
     #[must_use]
     pub fn id(mut self, id: &str) -> Self {
         self.job.id = Some(id.to_owned());
@@ -742,7 +761,9 @@ impl DispatchJobBuilder {
 mod tests {
     use jiff::SignedDuration;
     use serde_json::Value;
-    use seroni_core::parse_instant;
+    use std::sync::Arc;
+
+    use seroni_core::{Ids, SystemClock, parse_instant};
 
     use super::*;
 
@@ -841,5 +862,29 @@ mod tests {
             .expires_at(due)
             .build()
             .unwrap();
+    }
+
+    // The platform reads a job's creation time from its id and treats a repeat as the same job.
+    #[test]
+    fn a_job_id_is_a_tsid() {
+        for bad in [
+            "job-1",
+            "0hzxeq5y8jy5z",
+            "8000000000000",
+            "0HZXEQ5Y8JY5",
+            "ord_0HZXEQ5Y8JY5Z",
+        ] {
+            let err = DispatchJob::builder("test:things:notify", "https://hooks.example.com/n")
+                .id(bad)
+                .build()
+                .expect_err(bad);
+            assert_eq!(err.to_string(), ID_NOT_TSID, "{bad}");
+        }
+        let generated = Ids::new(Arc::new(SystemClock)).generate();
+        let job = DispatchJob::builder("test:things:notify", "https://hooks.example.com/n")
+            .id(&generated)
+            .build()
+            .unwrap();
+        assert_eq!(job.id(), Some(generated.as_str()));
     }
 }

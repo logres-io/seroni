@@ -1,5 +1,5 @@
 {
-  "description" : "Outbox rows (write-path contract sections 6, 7 and 7a) as the Java OutboxWriter writes them into outbox_messages: for each case the context, the clock, the events (with fixed ids), the dispatch jobs and the audit entry, and every row read back in insertion order. Row columns are as stored (created_at and updated_at as UTC text with microseconds); payload is the payload parsed, with data and operationData parsed too; payloadText is the stored text. The audit row's id is generated (a 13-character TSID), so it is given as <tsid>. Event kinds: placed = { orderId, customer, lines: [ { sku, quantity } ], totalCents, note (null is left out), placedAt }, cancelled = { orderId, reason }. invalidDispatchJobs: builder inputs and the error the builder raises.",
+  "description" : "Outbox rows (write-path contract sections 6, 7 and 7a) as the Java OutboxWriter writes them into outbox_messages: for each case the context, the clock, the events (with fixed ids), the dispatch jobs and the audit entry, and every row read back in insertion order. Row columns are as stored (created_at and updated_at as UTC text with microseconds); payload is the payload parsed, with data and operationData parsed too; payloadText is the stored text. The audit row's id is generated (a 13-character TSID), so it is given as <tsid>. Event kinds: placed = { orderId, customer, lines: [ { sku, quantity } ], totalCents, note (null is left out), placedAt }, cancelled = { orderId, reason }. invalidDispatchJobs: builder inputs and the error the builder raises; a job id the application sets must be a canonical TSID (owner ruling 2026-12-19).",
   "cases" : [ {
     "name" : "one event and its audit row, every context field",
     "now" : "2026-10-08T10:15:30.123Z",
@@ -253,11 +253,11 @@
       }
     } ],
     "dispatchJobs" : [ {
-      "id" : "job-defaults",
+      "id" : "0DJ0000000001",
       "code" : "shop:billing:export-invoice",
       "targetUrl" : "https://billing.example.com/export"
     }, {
-      "id" : "job-full",
+      "id" : "0DJ0000000002",
       "code" : "shop:billing:export-invoice",
       "targetUrl" : "https://billing.example.com/export?x=1",
       "kind" : "EVENT",
@@ -285,7 +285,7 @@
       "connectionId" : "con_0ABCDEFGH01",
       "idempotencyKey" : "export:inv_9"
     }, {
-      "id" : "job-text",
+      "id" : "0DJ0000000003",
       "code" : "shop:notify",
       "targetUrl" : "http://hooks.example.com:8080/n",
       "payloadText" : "hello",
@@ -329,19 +329,19 @@
       },
       "payloadText" : "{\"specVersion\":\"1.0\",\"type\":\"shop:billing:invoice:cancelled\",\"source\":\"shop:billing\",\"subject\":\"billing.invoice.inv_9\",\"data\":\"{\\\"orderId\\\":\\\"ord_9\\\",\\\"reason\\\":\\\"duplicate\\\"}\",\"correlationId\":\"corr-3\",\"deduplicationId\":\"0ABCDEFGHJKMR\",\"messageGroup\":\"billing:invoice:inv_9\",\"clientCode\":\"acme\",\"contextData\":[{\"key\":\"principalId\",\"value\":\"user-1\"}]}"
     }, {
-      "id" : "job-defaults",
+      "id" : "0DJ0000000001",
       "type" : "DISPATCH_JOB",
       "message_group" : null,
       "status" : 0,
       "retry_count" : 0,
       "client_id" : "acme",
-      "payload_size" : 254,
+      "payload_size" : 255,
       "headers" : null,
       "error_message" : null,
       "created_at" : "2026-10-08T10:15:31.500000Z",
       "updated_at" : "2026-10-08T10:15:31.500000Z",
       "payload" : {
-        "id" : "job-defaults",
+        "id" : "0DJ0000000001",
         "kind" : "TASK",
         "code" : "shop:billing:export-invoice",
         "source" : "shop",
@@ -352,21 +352,21 @@
         "correlationId" : "corr-3",
         "clientCode" : "acme"
       },
-      "payloadText" : "{\"id\":\"job-defaults\",\"kind\":\"TASK\",\"code\":\"shop:billing:export-invoice\",\"source\":\"shop\",\"targetUrl\":\"https://billing.example.com/export\",\"payload\":\"{}\",\"payloadContentType\":\"application/json\",\"dataOnly\":false,\"correlationId\":\"corr-3\",\"clientCode\":\"acme\"}"
+      "payloadText" : "{\"id\":\"0DJ0000000001\",\"kind\":\"TASK\",\"code\":\"shop:billing:export-invoice\",\"source\":\"shop\",\"targetUrl\":\"https://billing.example.com/export\",\"payload\":\"{}\",\"payloadContentType\":\"application/json\",\"dataOnly\":false,\"correlationId\":\"corr-3\",\"clientCode\":\"acme\"}"
     }, {
-      "id" : "job-full",
+      "id" : "0DJ0000000002",
       "type" : "DISPATCH_JOB",
       "message_group" : "invoice:inv_9",
       "status" : 0,
       "retry_count" : 0,
       "client_id" : "acme",
-      "payload_size" : 770,
+      "payload_size" : 775,
       "headers" : null,
       "error_message" : null,
       "created_at" : "2026-10-08T10:15:31.500000Z",
       "updated_at" : "2026-10-08T10:15:31.500000Z",
       "payload" : {
-        "id" : "job-full",
+        "id" : "0DJ0000000002",
         "kind" : "EVENT",
         "code" : "shop:billing:export-invoice",
         "source" : "shop:billing",
@@ -399,21 +399,21 @@
         "connectionId" : "con_0ABCDEFGH01",
         "idempotencyKey" : "export:inv_9"
       },
-      "payloadText" : "{\"id\":\"job-full\",\"kind\":\"EVENT\",\"code\":\"shop:billing:export-invoice\",\"source\":\"shop:billing\",\"subject\":\"billing.invoice.inv_9\",\"targetUrl\":\"https://billing.example.com/export?x=1\",\"payload\":\"{\\\"invoiceId\\\":\\\"inv_9\\\",\\\"amounts\\\":[1,2]}\",\"payloadContentType\":\"application/json\",\"dataOnly\":true,\"externalId\":\"ext-1\",\"eventId\":\"0ABCDEFGHJKMR\",\"correlationId\":\"corr-3\",\"clientId\":\"0CLIENT0000001\",\"subscriptionId\":\"sub_1\",\"serviceAccountId\":\"sa_1\",\"dispatchPoolId\":\"pool_1\",\"messageGroup\":\"invoice:inv_9\",\"mode\":\"BLOCK_ON_ERROR\",\"sequence\":2,\"timeoutSeconds\":15,\"maxRetries\":4,\"metadata\":[{\"key\":\"tenant\",\"value\":\"acme\"},{\"key\":\"attempt\",\"value\":\"1\"}],\"queue\":\"HIGH_PRIORITY\",\"descriptor\":\"export one invoice\",\"connectionId\":\"con_0ABCDEFGH01\",\"idempotencyKey\":\"export:inv_9\"}"
+      "payloadText" : "{\"id\":\"0DJ0000000002\",\"kind\":\"EVENT\",\"code\":\"shop:billing:export-invoice\",\"source\":\"shop:billing\",\"subject\":\"billing.invoice.inv_9\",\"targetUrl\":\"https://billing.example.com/export?x=1\",\"payload\":\"{\\\"invoiceId\\\":\\\"inv_9\\\",\\\"amounts\\\":[1,2]}\",\"payloadContentType\":\"application/json\",\"dataOnly\":true,\"externalId\":\"ext-1\",\"eventId\":\"0ABCDEFGHJKMR\",\"correlationId\":\"corr-3\",\"clientId\":\"0CLIENT0000001\",\"subscriptionId\":\"sub_1\",\"serviceAccountId\":\"sa_1\",\"dispatchPoolId\":\"pool_1\",\"messageGroup\":\"invoice:inv_9\",\"mode\":\"BLOCK_ON_ERROR\",\"sequence\":2,\"timeoutSeconds\":15,\"maxRetries\":4,\"metadata\":[{\"key\":\"tenant\",\"value\":\"acme\"},{\"key\":\"attempt\",\"value\":\"1\"}],\"queue\":\"HIGH_PRIORITY\",\"descriptor\":\"export one invoice\",\"connectionId\":\"con_0ABCDEFGH01\",\"idempotencyKey\":\"export:inv_9\"}"
     }, {
-      "id" : "job-text",
+      "id" : "0DJ0000000003",
       "type" : "DISPATCH_JOB",
       "message_group" : null,
       "status" : 0,
       "retry_count" : 0,
       "client_id" : "acme",
-      "payload_size" : 228,
+      "payload_size" : 233,
       "headers" : null,
       "error_message" : null,
       "created_at" : "2026-10-08T10:15:31.500000Z",
       "updated_at" : "2026-10-08T10:15:31.500000Z",
       "payload" : {
-        "id" : "job-text",
+        "id" : "0DJ0000000003",
         "kind" : "TASK",
         "code" : "shop:notify",
         "source" : "shop",
@@ -424,7 +424,7 @@
         "correlationId" : "corr-3",
         "clientCode" : "acme"
       },
-      "payloadText" : "{\"id\":\"job-text\",\"kind\":\"TASK\",\"code\":\"shop:notify\",\"source\":\"shop\",\"targetUrl\":\"http://hooks.example.com:8080/n\",\"payload\":\"hello\",\"payloadContentType\":\"text/plain\",\"dataOnly\":false,\"correlationId\":\"corr-3\",\"clientCode\":\"acme\"}"
+      "payloadText" : "{\"id\":\"0DJ0000000003\",\"kind\":\"TASK\",\"code\":\"shop:notify\",\"source\":\"shop\",\"targetUrl\":\"http://hooks.example.com:8080/n\",\"payload\":\"hello\",\"payloadContentType\":\"text/plain\",\"dataOnly\":false,\"correlationId\":\"corr-3\",\"clientCode\":\"acme\"}"
     }, {
       "id" : "<tsid>",
       "type" : "AUDIT_LOG",
@@ -468,7 +468,7 @@
       }
     } ],
     "dispatchJobs" : [ {
-      "id" : "job-platform",
+      "id" : "0DJ0000000004",
       "code" : "shop:billing:sweep",
       "targetUrl" : "https://billing.example.com/sweep",
       "idempotencyKey" : "sweep:2026-10-08"
@@ -510,19 +510,19 @@
       },
       "payloadText" : "{\"specVersion\":\"1.0\",\"type\":\"shop:billing:invoice:cancelled\",\"source\":\"shop:billing\",\"subject\":\"billing.invoice.inv_10\",\"data\":\"{\\\"orderId\\\":\\\"ord_10\\\",\\\"reason\\\":\\\"sweep\\\"}\",\"correlationId\":\"corr-4\",\"deduplicationId\":\"0ABCDEFGHJKMS\",\"messageGroup\":\"billing:invoice:inv_10\",\"contextData\":[{\"key\":\"principalId\",\"value\":\"svc-1\"}]}"
     }, {
-      "id" : "job-platform",
+      "id" : "0DJ0000000004",
       "type" : "DISPATCH_JOB",
       "message_group" : null,
       "status" : 0,
       "retry_count" : 0,
       "client_id" : "_platform",
-      "payload_size" : 260,
+      "payload_size" : 261,
       "headers" : null,
       "error_message" : null,
       "created_at" : "2026-10-08T10:15:32.000000Z",
       "updated_at" : "2026-10-08T10:15:32.000000Z",
       "payload" : {
-        "id" : "job-platform",
+        "id" : "0DJ0000000004",
         "kind" : "TASK",
         "code" : "shop:billing:sweep",
         "source" : "shop",
@@ -533,7 +533,7 @@
         "correlationId" : "corr-4",
         "idempotencyKey" : "sweep:2026-10-08"
       },
-      "payloadText" : "{\"id\":\"job-platform\",\"kind\":\"TASK\",\"code\":\"shop:billing:sweep\",\"source\":\"shop\",\"targetUrl\":\"https://billing.example.com/sweep\",\"payload\":\"{}\",\"payloadContentType\":\"application/json\",\"dataOnly\":false,\"correlationId\":\"corr-4\",\"idempotencyKey\":\"sweep:2026-10-08\"}"
+      "payloadText" : "{\"id\":\"0DJ0000000004\",\"kind\":\"TASK\",\"code\":\"shop:billing:sweep\",\"source\":\"shop\",\"targetUrl\":\"https://billing.example.com/sweep\",\"payload\":\"{}\",\"payloadContentType\":\"application/json\",\"dataOnly\":false,\"correlationId\":\"corr-4\",\"idempotencyKey\":\"sweep:2026-10-08\"}"
     }, {
       "id" : "<tsid>",
       "type" : "AUDIT_LOG",
@@ -582,12 +582,47 @@
     "code" : "shop:x",
     "targetUrl" : "https://a.example.com",
     "id" : "has space",
-    "error" : "id must match [0-9A-Za-z_-]{1,17}"
+    "error" : "id must be a TSID (13 upper-case Crockford base-32 characters, as the framework's TSID generator makes them): the platform reads the job's creation time from it and treats a repeated id as the same job"
   }, {
     "code" : "shop:x",
     "targetUrl" : "https://a.example.com",
     "id" : "123456789012345678",
-    "error" : "id must match [0-9A-Za-z_-]{1,17}"
+    "error" : "id must be a TSID (13 upper-case Crockford base-32 characters, as the framework's TSID generator makes them): the platform reads the job's creation time from it and treats a repeated id as the same job"
+  }, {
+    "code" : "shop:x",
+    "targetUrl" : "https://a.example.com",
+    "id" : "job-1",
+    "error" : "id must be a TSID (13 upper-case Crockford base-32 characters, as the framework's TSID generator makes them): the platform reads the job's creation time from it and treats a repeated id as the same job"
+  }, {
+    "code" : "shop:x",
+    "targetUrl" : "https://a.example.com",
+    "id" : "0ABCDEFGHJKM",
+    "error" : "id must be a TSID (13 upper-case Crockford base-32 characters, as the framework's TSID generator makes them): the platform reads the job's creation time from it and treats a repeated id as the same job"
+  }, {
+    "code" : "shop:x",
+    "targetUrl" : "https://a.example.com",
+    "id" : "0ABCDEFGHJKMNP",
+    "error" : "id must be a TSID (13 upper-case Crockford base-32 characters, as the framework's TSID generator makes them): the platform reads the job's creation time from it and treats a repeated id as the same job"
+  }, {
+    "code" : "shop:x",
+    "targetUrl" : "https://a.example.com",
+    "id" : "0abcdefghjkmn",
+    "error" : "id must be a TSID (13 upper-case Crockford base-32 characters, as the framework's TSID generator makes them): the platform reads the job's creation time from it and treats a repeated id as the same job"
+  }, {
+    "code" : "shop:x",
+    "targetUrl" : "https://a.example.com",
+    "id" : "000000000000I",
+    "error" : "id must be a TSID (13 upper-case Crockford base-32 characters, as the framework's TSID generator makes them): the platform reads the job's creation time from it and treats a repeated id as the same job"
+  }, {
+    "code" : "shop:x",
+    "targetUrl" : "https://a.example.com",
+    "id" : "8000000000000",
+    "error" : "id must be a TSID (13 upper-case Crockford base-32 characters, as the framework's TSID generator makes them): the platform reads the job's creation time from it and treats a repeated id as the same job"
+  }, {
+    "code" : "shop:x",
+    "targetUrl" : "https://a.example.com",
+    "id" : "ord_0ABCDEFGHJKMN",
+    "error" : "id must be a TSID (13 upper-case Crockford base-32 characters, as the framework's TSID generator makes them): the platform reads the job's creation time from it and treats a repeated id as the same job"
   }, {
     "code" : "shop:x",
     "targetUrl" : "https://a.example.com",

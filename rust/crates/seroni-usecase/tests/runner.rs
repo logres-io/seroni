@@ -476,7 +476,7 @@ async fn commits_the_aggregate_the_events_in_step_order_the_jobs_then_one_audit_
     let mut uc = h.create(Behaviour::Normal);
     uc.dispatch = Some(
         DispatchJob::builder("shop:stock:recount", "https://stock.example.com/recount")
-            .id("job-1")
+            .id("0ABCDEFGHJKMV")
             .build()
             .unwrap(),
     );

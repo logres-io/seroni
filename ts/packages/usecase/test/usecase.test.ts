@@ -356,11 +356,25 @@ describe("@seroni/usecase conformance: outbox SQL, outbox.json, and outbox-timer
   it("matches conformance/outbox/outbox-timers.json byte for byte through job types", () =>
     runOutboxVectorFile("outbox/outbox-timers.json", true));
 
+  // the platform reads a job's creation time from its id and treats a repeat as the same job
+  it("accepts only a TSID as a dispatch job's id", () => {
+    const base = { code: "orders:tick", targetUrl: "https://orders.test/fc/dispatch" };
+    for (const id of ["job-1", "0abcdefghjkmn", "8000000000000", "0ABCDEFGHJKM", "ord_0ABCDEFGHJKMN"]) {
+      const job = createDispatchJob({ ...base, id });
+      assert.equal(job.ok, false, id);
+      if (!job.ok) assert.match(job.error, /^id must be a TSID .* treats a repeated id as the same job$/, id);
+    }
+    const generated = new Ids(new FakeClock()).generate();
+    const job = createDispatchJob({ ...base, id: generated });
+    assert.ok(job.ok);
+    assert.equal(job.value.id, generated);
+  });
+
   it("writes dispatchPoolCode and connectionCode last, and refuses a code beside its id", async () => {
     const base = { code: "orders:tick", targetUrl: "https://orders.test/fc/dispatch" };
     const job = createDispatchJob({
       ...base,
-      id: "job1",
+      id: "0ABCDEFGHJKMX",
       scheduledFor: "2026-12-06T09:30:00Z",
       dispatchPoolCode: "workflows",
       connectionCode: "app-conn",

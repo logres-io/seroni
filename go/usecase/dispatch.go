@@ -8,6 +8,7 @@ import (
 	"time"
 	"unicode/utf16"
 
+	"seroni.logres.io/go/fw"
 	"seroni.logres.io/go/internal/javafmt"
 )
 
@@ -83,8 +84,12 @@ type metadataEntry struct{ key, value string }
 // JobOption sets an optional field of a dispatch job.
 type JobOption func(*DispatchJob)
 
-// JobID sets the job's id ([0-9A-Za-z_-]{1,17}); without it the writer generates a TSID. The id
-// is in the payload, so a batch sent again creates a job with the same id.
+// JobID sets the job's id, which must be a TSID (13 Crockford base-32 characters, canonical: upper
+// case, first character at most 7). Leave it unset and the writer makes one. Set it only when the
+// application must know the id before commit, for example to store it on its own record, and then
+// generate it with the framework's TSID generator ([fw.Ids.Generate], from [fw.Boot.Ids]). The
+// platform reads the job's creation time from the id, and the id is in the payload, so a batch sent
+// again is the same job, not a second one.
 func JobID(id string) JobOption { return func(j *DispatchJob) { j.id = id } }
 
 // KindOf sets EVENT or TASK (default TASK).
@@ -207,6 +212,11 @@ func ScheduledFor(t time.Time) JobOption { return func(j *DispatchJob) { j.sched
 // then becomes EXPIRED. With [ScheduledFor] it must be after it. The zero time is refused.
 func ExpiresAt(t time.Time) JobOption { return func(j *DispatchJob) { j.expiresAt = &t } }
 
+// errJobIDNotTSID is the error for a [JobID] that is not a canonical TSID; the text is shared with
+// the Java, Rust and TypeScript builders (conformance/outbox/outbox.json).
+const errJobIDNotTSID = "id must be a TSID (13 upper-case Crockford base-32 characters, as the framework's TSID generator makes them): " +
+	"the platform reads the job's creation time from it and treats a repeated id as the same job"
+
 const (
 	textMax           = 255
 	metadataMax       = 100
@@ -269,8 +279,10 @@ func (j *DispatchJob) check() error {
 	if isBlank(j.payloadContentType) || javaLen(j.payloadContentType) > 100 {
 		return errors.New("payloadContentType must be 1 to 100 characters")
 	}
+	if j.id != "" && !fw.CanonicalTSID(j.id) {
+		return errors.New(errJobIDNotTSID)
+	}
 	for _, f := range []struct{ name, v string }{
-		{"id", j.id},
 		{"eventId", j.eventID},
 		{"platformClientId", j.platformClientID},
 		{"subscriptionId", j.subscriptionID},

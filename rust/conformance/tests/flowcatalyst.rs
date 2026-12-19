@@ -1181,7 +1181,7 @@ async fn dispatch_target_wires_into_durable_timer_job_and_deliver_to() {
     let target = recv.dispatch_target("reminders").unwrap();
     assert_eq!(target, "https://orders.example.com/fc/dispatch/reminders");
     let job = DispatchJob::builder("orders:reminders:payment-due", &target)
-        .id("job-remind-1")
+        .id("0ABCDEFGHJKMW")
         .json_payload(&json_val!({ "orderId": "ord_42" }))
         .idempotency_key("remind:ord_42")
         .scheduled_for(due)
@@ -1196,7 +1196,7 @@ async fn dispatch_target_wires_into_durable_timer_job_and_deliver_to() {
     recv.mount(&mut router);
     let client = TestClient::new(router.build(DispatcherConfig::default()).unwrap());
     let batch_item = json_val!({
-        "id": "job-remind-1",
+        "id": "0ABCDEFGHJKMW",
         "kind": "TASK",
         "code": "orders:reminders:payment-due",
         "source": "orders",

@@ -65,7 +65,7 @@ func TestAJobTypesJobIsTheStringBuildersJob(t *testing.T) {
 	for name, opts := range map[string][]usecase.JobOption{
 		"no options": nil,
 		"every option": {
-			usecase.JobID("job-full"), usecase.KindOf(usecase.JobKindEvent), usecase.Source("shop:billing"),
+			usecase.JobID("0ABCDEFGHJKMT"), usecase.KindOf(usecase.JobKindEvent), usecase.Source("shop:billing"),
 			usecase.Subject("billing.invoice.inv_9"), usecase.DataOnly(true), usecase.ExternalID("ext-1"),
 			usecase.EventID("0ABCDEFGHJKMR"), usecase.SubscriptionID("sub_1"), usecase.ServiceAccountID("sa_1"),
 			usecase.DispatchPoolCode("exports"), usecase.MessageGroup("invoice:inv_9"),
