@@ -6,7 +6,7 @@ require (
 	github.com/a-h/templ v0.3.1118
 	github.com/andybalholm/brotli v1.3.0
 	golang.org/x/net v0.62.0
-	seroni.logres.io/go v0.19.0
+	seroni.logres.io/go v0.21.0
 	seroni.logres.io/go/ui v0.14.0
 )
 
