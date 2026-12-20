@@ -101,7 +101,7 @@ export interface RevealPlatformConfigSecretInput {
 export interface PlatformClientOptions {
   readonly application: string;
   readonly httpClient: ServiceClient;
-  /** Whether platform integration is enabled (`flowcatalyst.enabled`; default `true`). */
+  /** Whether platform integration is enabled (`logres.enabled`; default `true`). */
   readonly enabled?: boolean;
   readonly subscriptionTargetBaseUrl?: string | null;
   readonly receiversPath?: string;
@@ -576,7 +576,7 @@ export class PlatformClient implements ScheduledJobCompletionReporter {
   ): Promise<Result<SyncReport, readonly string[]>> {
     const mode: SyncMode = opts?.mode ?? "APPLY";
 
-    // Operators-only guard runs even when flowcatalyst.enabled is false (flowcatalyst.md §2).
+    // Operators-only guard runs even when logres.enabled is false (flowcatalyst.md §2).
     const earlyGuardProblems = checkClientManagedRoleConflicts(
       catalog.application,
       catalog.roles ?? [],
@@ -600,7 +600,7 @@ export class PlatformClient implements ScheduledJobCompletionReporter {
     }
 
     if (!this.enabled) {
-      return err(["flowcatalyst is disabled (flowcatalyst.enabled=false); nothing to sync"]);
+      return err(["logres is disabled (logres.enabled=false); nothing to sync"]);
     }
 
     const validated = validatedRes.value;
@@ -758,7 +758,7 @@ export interface OutboxHealthOptions {
 export function createOutboxHealthCheck(db: Db, opts: OutboxHealthOptions = {}): HealthCheckFn {
   const staleAfterMs = opts.staleAfterMs ?? 5 * 60_000;
   if (!Number.isFinite(staleAfterMs) || staleAfterMs <= 0) {
-    throw new RangeError("flowcatalyst.outbox.stale-after must be positive");
+    throw new RangeError("logres.outbox.stale-after must be positive");
   }
   const clock = opts.clock ?? systemClock();
 

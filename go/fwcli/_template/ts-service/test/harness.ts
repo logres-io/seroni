@@ -89,12 +89,12 @@ export async function startTestService(clock: Clock): Promise<TestService> {
       DATABASE_INSTANCES_MAIN_PASSWORD: decodeURIComponent(url.password),
       AUTH_ISSUER: platform.url,
       AUTH_COOKIE_KEYS: `k1:${randomKey()}`,
-      FLOWCATALYST_ENABLED: "true",
-      FLOWCATALYST_BASE_URL: platform.url,
-      FLOWCATALYST_CLIENT_ID: "test-client",
-      FLOWCATALYST_CLIENT_SECRET: randomKey(),
-      FLOWCATALYST_RECEIVERS_SIGNING_SECRET: signingSecret,
-      FLOWCATALYST_RECEIVERS_BEARER_TOKEN: "",
+      LOGRES_ENABLED: "true",
+      LOGRES_BASE_URL: platform.url,
+      LOGRES_CLIENT_ID: "test-client",
+      LOGRES_CLIENT_SECRET: randomKey(),
+      LOGRES_RECEIVERS_SIGNING_SECRET: signingSecret,
+      LOGRES_RECEIVERS_BEARER_TOKEN: "",
     }),
   });
   const configured = await declared.app.configure();

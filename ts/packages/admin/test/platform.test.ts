@@ -330,7 +330,7 @@ describe("the sections behind the platform", () => {
     assert.equal(a.code, "PLATFORM_NOT_CONFIGURED");
     const other = usersAdmin(orders).bind(platform(true, "billing"), logging().logger);
     assert.equal(other.ok, false);
-    assert.match(other.ok ? "" : (other.error.problems[0]?.message ?? ""), /'orders' but flowcatalyst\.application is 'billing'/);
+    assert.match(other.ok ? "" : (other.error.problems[0]?.message ?? ""), /'orders' but logres\.application is 'billing'/);
   });
 
   it("treat a field of the wrong type as a failed read, and log the cause without the caller's data", async () => {

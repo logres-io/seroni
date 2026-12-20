@@ -22,7 +22,7 @@ export interface ContributedDefinitions {
 /** The built integration module (`FlowCatalystBuilt` is one), which the `serve*` functions connect a module to. */
 export interface ServingPlatform {
   readonly enabled: boolean;
-  /** `flowcatalyst.receivers.enabled`. */
+  /** `logres.receivers.enabled`. */
   readonly receiversEnabled: boolean;
   readonly receivers: Receivers;
   readonly logger: Logger;
@@ -51,14 +51,14 @@ export function deliveryProblems(on: ServeOn, what: string): Result<void, Startu
   if (!receiversOf(on).hasTargetBase) {
     problems.push({
       module: MODULE,
-      key: "flowcatalyst.subscription-target-base-url",
+      key: "logres.subscription-target-base-url",
       message: `required to run ${what}: the platform delivers their dispatch jobs to this service's own receiver`,
     });
   }
   if (platformOf(on)?.receiversEnabled === false) {
     problems.push({
       module: MODULE,
-      key: "flowcatalyst.receivers.enabled",
+      key: "logres.receivers.enabled",
       message: `must be true to run ${what}: their dispatch jobs are delivered to the receivers`,
     });
   }
@@ -87,14 +87,14 @@ export function serveConsumer(
   if (consumer.deliversLocally()) {
     return refusal(
       fn,
-      `the ${consumer.module} module was built with localDelivery, which delivers its dispatch jobs in this process; it cannot be used together with the platform's receiver: remove the option, or set flowcatalyst.enabled to false`,
+      `the ${consumer.module} module was built with localDelivery, which delivers its dispatch jobs in this process; it cannot be used together with the platform's receiver: remove the option, or set logres.enabled to false`,
     );
   }
   const ready = deliveryProblems(on, what);
   if (!ready.ok) return ready;
   const receivers = receiversOf(on);
   const bound = consumer.deliverTo(receivers.application, receivers.dispatchTarget(consumer.endpoint));
-  if (!bound.ok) return refusal("flowcatalyst.subscription-target-base-url", bound.error);
+  if (!bound.ok) return refusal("logres.subscription-target-base-url", bound.error);
   return registering(fn, () => {
     receivers.onDispatchNamed(consumer.endpoint, consumer.jobPattern(receivers.application), async (ctx, delivery, signal) => {
       const out = await consumer.consume(ctx, delivery.data, signal);

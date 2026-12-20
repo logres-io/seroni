@@ -79,7 +79,7 @@ export function serveClientLifecycle(
   }
   if (built?.enabled === false) {
     return refusal(
-      "flowcatalyst.enabled",
+      "logres.enabled",
       "must be true for the client lifecycle to take its clients from the platform; without the platform, build it with staticClients",
     );
   }

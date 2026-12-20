@@ -85,11 +85,11 @@ export class FakePlatform {
   /** The settings that point an application's logres module at the fake. */
   environment(application: string, signingSecret = "fake-signing-secret"): Readonly<Record<string, string>> {
     return {
-      FLOWCATALYST_BASE_URL: this.baseUrl,
-      FLOWCATALYST_APPLICATION: application,
-      FLOWCATALYST_CLIENT_ID: FAKE_CLIENT_ID,
-      FLOWCATALYST_CLIENT_SECRET: FAKE_CLIENT_SECRET,
-      FLOWCATALYST_RECEIVERS_SIGNING_SECRET: signingSecret,
+      LOGRES_BASE_URL: this.baseUrl,
+      LOGRES_APPLICATION: application,
+      LOGRES_CLIENT_ID: FAKE_CLIENT_ID,
+      LOGRES_CLIENT_SECRET: FAKE_CLIENT_SECRET,
+      LOGRES_RECEIVERS_SIGNING_SECRET: signingSecret,
     };
   }
 

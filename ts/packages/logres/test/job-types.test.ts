@@ -223,7 +223,7 @@ describe("the module's job types", () => {
     return mod.build(configured.value.boot, { transport, definitions: { jobTypes } });
   };
   const ENABLED = [
-    "flowcatalyst:",
+    "logres:",
     "  base-url: https://platform.example.test",
     "  application: orders",
     "  client-id: orders-sa",
@@ -254,7 +254,7 @@ describe("the module's job types", () => {
   });
 
   it("declares none while the module is disabled, as for the other definitions", async () => {
-    const built = await build("flowcatalyst:\n  enabled: false\n", [Sent]);
+    const built = await build("logres:\n  enabled: false\n", [Sent]);
     if (!built.ok) return assert.fail(formatStartupError(built.error));
     assert.deepEqual(built.value.jobTypes(), []);
   });

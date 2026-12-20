@@ -371,7 +371,7 @@ export function servicePrincipalOf(token: string): Result<Principal, string> {
   if (id?.ok !== true) return refused("its sub claim is missing or is not a principal id ([A-Za-z0-9._:-]{1,128})");
   if (type !== "SERVICE") {
     return refused(
-      "its type claim is not SERVICE: the configured credentials (flowcatalyst.client-id) must be the application's service account, not a user's",
+      "its type claim is not SERVICE: the configured credentials (logres.client-id) must be the application's service account, not a user's",
     );
   }
   return ok(Object.freeze({ id: id.value, kind: "service" as const, permissions: Object.freeze([]) }));
@@ -662,7 +662,7 @@ export class Receivers {
     return [...this.#scheduledJobHandlers].filter(([, r]) => !r.alwaysConcurrent).map(([code]) => code);
   }
 
-  /** Whether `flowcatalyst.subscription-target-base-url` is set, which `dispatchTarget` needs. */
+  /** Whether `logres.subscription-target-base-url` is set, which `dispatchTarget` needs. */
   get hasTargetBase(): boolean {
     return this.#subscriptionTargetBaseUrl !== undefined && this.#subscriptionTargetBaseUrl !== "";
   }
@@ -674,7 +674,7 @@ export class Receivers {
   dispatchTarget(endpoint?: string): string {
     if (!this.#subscriptionTargetBaseUrl) {
       throw new Error(
-        "flowcatalyst.subscription-target-base-url must be set to compute a dispatch target URL",
+        "logres.subscription-target-base-url must be set to compute a dispatch target URL",
       );
     }
     if (endpoint === undefined || endpoint === "") {

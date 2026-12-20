@@ -351,7 +351,7 @@ describe("onMailOutcomes", () => {
     delivery: { messageId: "m1", mailType: "orders:billing:invoice:issued", recipient: "ada@example.test" },
     permanent: true,
   };
-  const base = { FLOWCATALYST_SUBSCRIPTION_TARGET_BASE_URL: "https://orders.example.test" };
+  const base = { LOGRES_SUBSCRIPTION_TARGET_BASE_URL: "https://orders.example.test" };
 
   it("gives the handler each decoded outcome, acknowledges an unknown type and rejects undecodable data", async () => {
     const b = await boot(base);
@@ -387,7 +387,7 @@ describe("onMailOutcomes", () => {
     const bare = await boot();
     const refused = onMailOutcomes(bare.built, ack);
     assert.ok(!refused.ok);
-    assert.equal(refused.error.problems[0]?.key, "flowcatalyst.subscription-target-base-url");
+    assert.equal(refused.error.problems[0]?.key, "logres.subscription-target-base-url");
     assert.match(formatStartupError(refused.error), /required to receive mail outcomes/);
     assert.equal(bare.built.hasSubscription("mail-outcomes"), false);
   });

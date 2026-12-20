@@ -197,7 +197,7 @@ row of `implementation-plan.md`) or a milestone.
 
 ## Other things to know
 
-- **The integration module's settings are `logres.*` (2026-12-17, owner ruling; Go, Java and Rust built).** `flowcatalyst.<key>` is the legacy spelling of each of the module's 24 settings and is still
+- **The integration module's settings are `logres.*` (2026-12-17, owner ruling; Go, Java, Rust and TypeScript built).** `flowcatalyst.<key>` is the legacy spelling of each of the module's 24 settings and is still
   read, in files and in the environment (`FLOWCATALYST_<KEY>`), with one `WARN` per setting at start-up;
   a source that gives both spellings fails start-up; the module claims the components `logres` and
   `flowcatalyst`. The mechanism is core: a setting's legacy keys (Go `config.Setting.WithLegacyKey`,
@@ -226,6 +226,14 @@ row of `implementation-plan.md`) or a milestone.
   23 cases honoured). The Rust loader checks no ranges, so `flowcatalyst.timeout: 0s` loads (with its warning) instead
   of failing under `logres.timeout`; the runner pins that one case in `NOT_HONOURED`, and the contract's ranges for these
   settings are not applied in Rust yet.
+  TypeScript (2026-12-20): `Setting.<type>(key, ...).legacy(...keys)`, `Declarations.claimLegacyComponent`,
+  `LoadConfigOptions.legacyClaims`, `ConfigSnapshot.legacyUses` (logged by `App` as one `WARN` per setting once
+  configuration has loaded, with the same text as Go), `SettingStatus.legacyKeys` and `fromLegacyKey`, and
+  `legacyKeys` / `legacyEnvs` in the `config-schema` output (the text table gains `ALSO READ AS`). `@seroni/logres`
+  declares the 24 settings as `logres.*` and claims `logres` and the legacy component `flowcatalyst`; `base-url` and
+  `subscription-target-base-url` are URL settings now, as the vector types them, so a value that is not a URI fails
+  when configuration loads. The vector runs in `ts/packages/logres/test/logres-keys-vector.test.ts` (24 keys, all
+  23 cases). The admin configuration page shows the legacy spelling only in a value's `source` text, as in Go.
 - **The API and contracts review of 2026-12-17** (owner rulings of that day; `AGENTS.md`, "Contracts
   first"). Each language follows its own idiom; what crosses a process or database boundary must
   agree, and four new vectors check it in Go, Java and Rust (TypeScript has runners too):

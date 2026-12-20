@@ -33,7 +33,7 @@ export function onMailOutcomes(
   const { receivers, logger } = on;
   if (on.enabled && !receivers.hasTargetBase) {
     return refusal(
-      "flowcatalyst.subscription-target-base-url",
+      "logres.subscription-target-base-url",
       "required to receive mail outcomes: the subscription delivers them to this service's own named dispatch endpoint",
     );
   }
@@ -52,7 +52,7 @@ export function onMailOutcomes(
       }
       if (outcome.value === undefined) {
         logger.warn(
-          "flowcatalyst: a mail outcome of a type this version does not know was acknowledged",
+          "logres: a mail outcome of a type this version does not know was acknowledged",
           { event_type: delivery.eventType, job_id: delivery.jobId },
           ctx,
         );

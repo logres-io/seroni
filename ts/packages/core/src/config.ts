@@ -26,6 +26,11 @@ export interface SettingSpec<T = unknown, P extends Presence = Presence> {
   readonly enumValues?: readonly string[];
   /** A string that must be a URI (`Setting.url`). */
   readonly format?: "uri";
+  /**
+   * Older spellings of the key that are still read (config-and-code contract section 8a). Core
+   * never uses one as a key: a handle, `get` and the reports use the canonical `key`.
+   */
+  readonly legacyKeys?: readonly string[];
   /** Range check of a resolved value (default included): a problem message, or undefined when it passes. */
   check?(value: T): string | undefined;
   readonly _presence?: P;
@@ -57,6 +62,15 @@ class SettingBuilder<T> {
     this.#spec = spec;
   }
 
+  /**
+   * Declares legacy keys: older spellings of this setting that are still read, each with one
+   * deprecation warning at start-up (config-and-code contract section 8a). The environment variable
+   * of a legacy key is derived from it by the usual rule.
+   */
+  legacy(...keys: readonly string[]): SettingBuilder<T> {
+    return new SettingBuilder<T>({ ...this.#spec, legacyKeys: [...(this.#spec.legacyKeys ?? []), ...keys] });
+  }
+
   /** Adds a range check, run on the value from any source and on the default. */
   checked(check: (value: T) => string | undefined): SettingBuilder<T> {
     return new SettingBuilder<T>({ ...this.#spec, check });
@@ -70,6 +84,7 @@ class SettingBuilder<T> {
       ...(this.#spec.enumValues !== undefined ? { enumValues: this.#spec.enumValues } : {}),
       ...(this.#spec.format !== undefined ? { format: this.#spec.format } : {}),
       ...(this.#spec.check !== undefined ? { check: this.#spec.check } : {}),
+      ...(this.#spec.legacyKeys !== undefined ? { legacyKeys: this.#spec.legacyKeys } : {}),
       hasDefault: true,
       defaultValue: value,
       required: false,
@@ -84,6 +99,7 @@ class SettingBuilder<T> {
       ...(this.#spec.enumValues !== undefined ? { enumValues: this.#spec.enumValues } : {}),
       ...(this.#spec.format !== undefined ? { format: this.#spec.format } : {}),
       ...(this.#spec.check !== undefined ? { check: this.#spec.check } : {}),
+      ...(this.#spec.legacyKeys !== undefined ? { legacyKeys: this.#spec.legacyKeys } : {}),
       required: true,
       hasDefault: false,
     };
@@ -195,6 +211,8 @@ export type RawConfigEntry = {
   readonly text?: string;
   readonly list?: readonly string[];
   readonly source: string;
+  /** The legacy key this entry was given under, when it was (the entry is then the canonical key's). */
+  readonly legacyKey?: string;
 };
 
 /** Go's and Java's check: no space, control or never-allowed character, and every `%` with two hex digits. */
@@ -289,6 +307,16 @@ export interface DeclaredSetting {
   readonly spec: SettingSpec<unknown, Presence>;
 }
 
+/** A setting read under a legacy key (contract section 8a item 7): never the value. */
+export interface LegacyKeyUse {
+  readonly module: string;
+  /** The canonical key. */
+  readonly key: string;
+  readonly legacyKey: string;
+  /** The highest-precedence source that gave the legacy spelling: a file path or `environment variable NAME`. */
+  readonly source: string;
+}
+
 export interface ConfigSnapshot {
   readonly appEnv: string;
   readonly values: ReadonlyMap<string, unknown>;
@@ -296,6 +324,8 @@ export interface ConfigSnapshot {
   readonly instanceSections: ReadonlyMap<string, ReadonlyMap<string, ReadonlyMap<string, RawConfigEntry>>>;
   /** Where each declared setting's value comes from, in declaration order; never a secret's value. */
   statuses(): readonly SettingStatus[];
+  /** The legacy spellings in use, one per setting in declaration order; the framework logs a warning for each. */
+  readonly legacyUses: readonly LegacyKeyUse[];
   /** The checked instances of a declared instance section (empty when none is configured). */
   instances(path: string): ConfigInstances;
   get<T>(handle: SettingHandle<T, "present">): T;
@@ -349,6 +379,11 @@ export interface LoadConfigOptions {
   readonly sections?: readonly InstanceSectionSpec[];
   /** Components a module owns: any undeclared key under one fails start-up. */
   readonly claims?: readonly ComponentClaim[];
+  /**
+   * Legacy components a module claims: under one only the legacy keys of declared settings are
+   * known, any other key fails start-up (contract section 8a item 9).
+   */
+  readonly legacyClaims?: readonly ComponentClaim[];
   /** Keys that moved to code: giving one fails start-up. */
   readonly removed?: readonly RemovedKey[];
 }
@@ -365,7 +400,7 @@ export async function loadConfig(opts: LoadConfigOptions): Promise<Result<Config
   const rawAppEnv = opts.env.get("APP_ENV");
   const appEnv = rawAppEnv === undefined || rawAppEnv.trim().length === 0 ? "local" : rawAppEnv.trim();
 
-  // 1. Load YAML sources in order
+  // 1. Load each YAML source on its own, in order
   const fileSources: string[] = [
     `${configDir}/application.yaml`,
     `${configDir}/application-${appEnv}.yaml`,
@@ -374,7 +409,7 @@ export async function loadConfig(opts: LoadConfigOptions): Promise<Result<Config
     fileSources.push(`${configDir}/secrets.local.yaml`);
   }
 
-  const rawEntries = new Map<string, RawConfigEntry>();
+  const layers: { readonly path: string; readonly entries: Map<string, RawConfigEntry> }[] = [];
   for (const filePath of fileSources) {
     const textRes = await opts.fs.readText(filePath);
     if (!textRes.ok) {
@@ -387,13 +422,18 @@ export async function loadConfig(opts: LoadConfigOptions): Promise<Result<Config
       problems.push({ message: `${filePath}: ${parsed.error}` });
       continue;
     }
-    flattenYaml(parsed.value, "", filePath, rawEntries);
+    const own = new Map<string, RawConfigEntry>();
+    flattenYaml(parsed.value, "", filePath, own);
+    layers.push({ path: filePath, entries: own });
   }
 
-  // 2. Validate declarations: pass 1 duplicates, pass 2 env-name collisions
+  // 2. Validate declarations: duplicates, legacy keys, then environment-name collisions
   const uniqueDeclarations: DeclaredSetting[] = [];
   const declaredByKey = new Map<string, DeclaredSetting>();
   const envOwner = new Map<string, { readonly key: string; readonly desc: string }>();
+  /** A canonical key to its legacy keys; a legacy key to its canonical key and declaring module. */
+  const legacyOf = new Map<string, string[]>();
+  const legacyOwner = new Map<string, { readonly key: string; readonly module: string }>();
 
   for (const decl of opts.declarations) {
     const key = decl.spec.key;
@@ -406,22 +446,120 @@ export async function loadConfig(opts: LoadConfigOptions): Promise<Result<Config
       });
       continue;
     }
+    const asLegacy = legacyOwner.get(key);
+    if (asLegacy !== undefined) {
+      problems.push({
+        module: decl.module,
+        key,
+        message: `module '${decl.module}': key '${key}': is a legacy key of '${asLegacy.key}' (declared by module '${asLegacy.module}')`,
+      });
+      continue;
+    }
     declaredByKey.set(key, decl);
     uniqueDeclarations.push(decl);
+    for (const lk of decl.spec.legacyKeys ?? []) {
+      const prefix = `module '${decl.module}': key '${key}': `;
+      const owner = legacyOwner.get(lk);
+      if (!isValidConfigKey(lk)) {
+        problems.push({ module: decl.module, key, message: `${prefix}legacy key '${lk}' is not a valid key` });
+      } else if (lk === key) {
+        problems.push({ module: decl.module, key, message: `${prefix}declares itself as its legacy key` });
+      } else if (declaredByKey.has(lk)) {
+        problems.push({
+          module: decl.module,
+          key,
+          message: `${prefix}legacy key '${lk}' is the key of a setting declared by module '${declaredByKey.get(lk)!.module}'`,
+        });
+      } else if (owner !== undefined) {
+        problems.push({
+          module: decl.module,
+          key,
+          message: `${prefix}legacy key '${lk}' is already a legacy key of '${owner.key}' (module '${owner.module}')`,
+        });
+      } else {
+        legacyOwner.set(lk, { key, module: decl.module });
+        legacyOf.set(key, [...(legacyOf.get(key) ?? []), lk]);
+      }
+    }
   }
 
   for (const decl of uniqueDeclarations) {
     const key = decl.spec.key;
-    const envName = keyToEnvName(key);
-    const prev = envOwner.get(envName);
-    if (prev !== undefined && prev.key !== key) {
+    const spellings: { readonly key: string; readonly desc: string }[] = [
+      { key, desc: `declared by module '${decl.module}'` },
+      ...(legacyOf.get(key) ?? []).map((lk) => ({
+        key: lk,
+        desc: `a legacy key of '${key}', declared by module '${decl.module}'`,
+      })),
+    ];
+    for (const sp of spellings) {
+      const envName = keyToEnvName(sp.key);
+      const prev = envOwner.get(envName);
+      if (prev !== undefined && prev.key !== sp.key) {
+        problems.push({
+          module: decl.module,
+          key,
+          message: `module '${decl.module}': key '${sp.key}': reads environment variable ${envName}, which key '${prev.key}' (${prev.desc}) reads too; keys may contain '_' and both '.' and '-' become '_', so rename one of them`,
+        });
+      } else if (prev === undefined) {
+        envOwner.set(envName, sp);
+      }
+    }
+  }
+
+  // Merge the layers, lowest precedence first. Each is read on its own (contract section 8a item 4):
+  // a value under a legacy key is the canonical key's value in that layer, and a layer that gives two
+  // spellings of one setting is a problem (item 6).
+  const used = new Map<string, { readonly legacyKey: string; readonly source: string }[]>();
+  const rawEntries = new Map<string, RawConfigEntry>();
+  for (const layer of layers) {
+    const given = new Map<string, string[]>();
+    for (const key of layer.entries.keys()) {
+      const canonical = legacyOwner.get(key)?.key ?? key;
+      if (legacyOf.has(canonical)) given.set(canonical, [...(given.get(canonical) ?? []), key]);
+    }
+    const clash = new Set<string>();
+    for (const [canonical, spellings] of given) {
+      if (spellings.length < 2) continue;
+      clash.add(canonical);
+      const module = declaredByKey.get(canonical)!.module;
+      problems.push({
+        module,
+        key: canonical,
+        message: `module '${module}': key '${canonical}' (from ${layer.path}): given under more than one spelling: ${spellings.map((k) => `'${k}'`).join(" and ")}; give it once, as '${canonical}'`,
+      });
+    }
+    for (const [key, entry] of layer.entries) {
+      const owner = legacyOwner.get(key);
+      if (owner === undefined) {
+        rawEntries.set(key, entry);
+        continue;
+      }
+      if (clash.has(owner.key)) continue; // already reported
+      used.set(owner.key, [...(used.get(owner.key) ?? []), { legacyKey: key, source: layer.path }]);
+      rawEntries.set(owner.key, { ...entry, legacyKey: key });
+    }
+  }
+
+  // The environment is a source of its own too: two spellings given there are a problem.
+  for (const decl of uniqueDeclarations) {
+    const key = decl.spec.key;
+    const legacy = legacyOf.get(key);
+    if (legacy === undefined) continue;
+    const given: string[] = [];
+    if (opts.env.get(keyToEnvName(key)) !== undefined) given.push(key);
+    for (const lk of legacy) {
+      const name = keyToEnvName(lk);
+      if (opts.env.get(name) === undefined) continue;
+      given.push(lk);
+      used.set(key, [...(used.get(key) ?? []), { legacyKey: lk, source: `environment variable ${name}` }]);
+    }
+    if (given.length > 1) {
       problems.push({
         module: decl.module,
         key,
-        message: `module '${decl.module}': key '${key}': reads environment variable ${envName}, which key '${prev.key}' (${prev.desc}) reads too; keys may contain '_' and both '.' and '-' become '_', so rename one of them`,
+        message: `module '${decl.module}': key '${key}' (from environment): given under more than one spelling: environment variables ${given.map((k) => keyToEnvName(k)).join(" and ")} (keys ${given.map((k) => `'${k}'`).join(" and ")}); set only '${key}'`,
       });
-    } else if (prev === undefined) {
-      envOwner.set(envName, { key, desc: `declared by module '${decl.module}'` });
     }
   }
 
@@ -483,19 +621,33 @@ export async function loadConfig(opts: LoadConfigOptions): Promise<Result<Config
     const spec = decl.spec;
     const key = spec.key;
     const envName = keyToEnvName(key);
-    const envVal = opts.env.get(envName);
 
     let chosenRaw: string | readonly string[] | undefined;
     let sourceLabel: string | undefined;
+    let fromLegacy = false;
 
+    // the environment variable of the key, then of a legacy key, then the merged files
+    const envVal = opts.env.get(envName);
     if (envVal !== undefined) {
       chosenRaw = envVal;
       sourceLabel = `environment variable ${envName}`;
     } else {
-      const fileEntry = rawEntries.get(key);
+      for (const lk of legacyOf.get(key) ?? []) {
+        const legacyEnv = opts.env.get(keyToEnvName(lk));
+        if (legacyEnv === undefined) continue;
+        chosenRaw = legacyEnv;
+        sourceLabel = `environment variable ${keyToEnvName(lk)} (legacy key ${lk})`;
+        fromLegacy = true;
+        break;
+      }
+      const fileEntry = chosenRaw === undefined ? rawEntries.get(key) : undefined;
       if (fileEntry !== undefined) {
         chosenRaw = fileEntry.kind === "list" ? fileEntry.list : fileEntry.text;
-        sourceLabel = fileEntry.source;
+        sourceLabel =
+          fileEntry.legacyKey === undefined
+            ? fileEntry.source
+            : `${fileEntry.source} (legacy key ${fileEntry.legacyKey})`;
+        fromLegacy = fileEntry.legacyKey !== undefined;
       }
     }
 
@@ -538,7 +690,16 @@ export async function loadConfig(opts: LoadConfigOptions): Promise<Result<Config
 
     if (!applyCheck(decl, key, parsed.value, sourceLabel)) continue;
     values.set(key, parsed.value);
-    statuses.push(settingStatus(decl, parsed.value, true, sourceLabel ?? ""));
+    statuses.push(settingStatus(decl, parsed.value, true, sourceLabel ?? "", fromLegacy));
+  }
+
+  // The legacy keys in use, one per setting in declaration order, naming the highest-precedence source.
+  const legacyUses: LegacyKeyUse[] = [];
+  for (const decl of uniqueDeclarations) {
+    const list = used.get(decl.spec.key);
+    const last = list?.[list.length - 1];
+    if (last === undefined) continue;
+    legacyUses.push({ module: decl.module, key: decl.spec.key, legacyKey: last.legacyKey, source: last.source });
   }
 
   // 4. Removed keys, claimed components, instance sections
@@ -552,6 +713,8 @@ export async function loadConfig(opts: LoadConfigOptions): Promise<Result<Config
     declaredKeys,
     removed,
     claims,
+    legacyClaims: opts.legacyClaims ?? [],
+    legacyKeys: [...legacyOwner.keys()],
     problems,
   });
   const sections = opts.sections ?? [];
@@ -570,6 +733,7 @@ export async function loadConfig(opts: LoadConfigOptions): Promise<Result<Config
     rawEntries,
     instanceSections,
     statuses: () => statuses,
+    legacyUses,
     instances: (path) => instances.get(path) ?? EMPTY_INSTANCES(path),
     get<T>(handle: SettingHandle<T, Presence>): T {
       return values.get(handle.key) as T;
@@ -651,6 +815,10 @@ export interface SettingStatus {
   readonly value?: string;
   readonly withheld: boolean;
   readonly description: string;
+  /** The other spellings the setting is also read under; absent when it has none. */
+  readonly legacyKeys?: readonly string[];
+  /** The value came from a legacy spelling; `source` then names it. */
+  readonly fromLegacyKey: boolean;
 }
 
 const CREDENTIAL_KEY =
@@ -695,6 +863,7 @@ function statusOf(
   value: unknown,
   has: boolean,
   origin: string,
+  fromLegacyKey = false,
 ): SettingStatus {
   const base = {
     module,
@@ -703,8 +872,10 @@ function statusOf(
     secret: spec.type === "secret",
     required: spec.required,
     description: spec.description,
+    ...(spec.legacyKeys !== undefined && spec.legacyKeys.length > 0 ? { legacyKeys: spec.legacyKeys } : {}),
+    fromLegacyKey,
   };
-  if (!has) return { ...base, state: "UNSET", source: "not set", withheld: false };
+  if (!has) return { ...base, state: "UNSET", source: "not set", withheld: false, fromLegacyKey: false };
   const state: SettingState = origin === "default" ? "DEFAULT" : "SET";
   if (spec.type === "secret" || CREDENTIAL_KEY.test(key)) {
     return { ...base, state, source: origin, withheld: true };
@@ -717,8 +888,9 @@ function settingStatus(
   value: unknown,
   has: boolean,
   origin: string,
+  fromLegacyKey = false,
 ): SettingStatus {
-  return statusOf(decl.module, decl.spec, decl.spec.key, value, has, origin);
+  return statusOf(decl.module, decl.spec, decl.spec.key, value, has, origin, fromLegacyKey);
 }
 
 const GUIDE_HINT = " (see /framework/core/config/#migrating-older-configuration)";
@@ -776,9 +948,11 @@ function checkKeyRules(args: {
   readonly declaredKeys: ReadonlySet<string>;
   readonly removed: readonly RemovedKey[];
   readonly claims: readonly ComponentClaim[];
+  readonly legacyClaims: readonly ComponentClaim[];
+  readonly legacyKeys: readonly string[];
   readonly problems: StartupProblem[];
 }): void {
-  const { rawEntries, env, declared, declaredKeys, removed, claims, problems } = args;
+  const { rawEntries, env, declared, declaredKeys, removed, claims, legacyClaims, legacyKeys, problems } = args;
   const claimedBy = new Map<string, string>();
   for (const c of claims) {
     if (!COMPONENT_RE.test(c.component)) {
@@ -801,6 +975,34 @@ function checkKeyRules(args: {
     claimedBy.set(c.component, c.module);
   }
 
+  const legacyClaimedBy = new Map<string, string>();
+  for (const c of legacyClaims) {
+    const prefix = `module '${c.module}': key '${c.component}': `;
+    const owner = claimedBy.get(c.component);
+    const earlier = legacyClaimedBy.get(c.component);
+    if (!COMPONENT_RE.test(c.component)) {
+      problems.push({
+        module: c.module,
+        key: c.component,
+        message: `${prefix}a claimed legacy component must match [a-z][a-z0-9_-]*`,
+      });
+    } else if (owner !== undefined) {
+      problems.push({
+        module: c.module,
+        key: c.component,
+        message: `${prefix}legacy component '${c.component}' is a component claimed by module '${owner}'`,
+      });
+    } else if (earlier !== undefined) {
+      problems.push({
+        module: c.module,
+        key: c.component,
+        message: `${prefix}legacy component '${c.component}' is already claimed by module '${earlier}'`,
+      });
+    } else {
+      legacyClaimedBy.set(c.component, c.module);
+    }
+  }
+
   const fileKeys = [...rawEntries.keys()];
   const reported = new Set<string>();
   for (const key of fileKeys) {
@@ -813,6 +1015,18 @@ function checkKeyRules(args: {
       continue;
     }
     const component = key.split(".")[0]!;
+    const legacyClaimer = legacyClaimedBy.get(component);
+    if (legacyClaimer !== undefined) {
+      const under = legacyKeys.filter((k) => k.startsWith(`${component}.`)).sort();
+      const reads = under.length === 0 ? "no legacy key under it" : `only ${under.join(", ")}`;
+      problems.push({
+        module: legacyClaimer,
+        key,
+        message: `module '${legacyClaimer}': key '${key}' (from ${source}): unknown key: legacy component '${component}' belongs to module '${legacyClaimer}', which reads ${reads}`,
+      });
+      reported.add(key);
+      continue;
+    }
     const claimer = claimedBy.get(component);
     if (claimer !== undefined) {
       const under = declared
@@ -1081,12 +1295,17 @@ export interface SettingSchema {
   readonly required: boolean;
   readonly secret: boolean;
   readonly description?: string;
+  /** Other spellings the setting is read under; absent when there are none. */
+  readonly legacyKeys?: readonly string[];
+  /** The environment variables of `legacyKeys`, in the same order; absent when there are none. */
+  readonly legacyEnvs?: readonly string[];
 }
 
 export function schemaOf(spec: SettingSpec<unknown, Presence>): SettingSchema {
   const secret = spec.type === "secret";
   const hasDefault = spec.hasDefault && !secret;
   const v = spec.defaultValue;
+  const legacy = spec.legacyKeys ?? [];
   const text = typeof v === "bigint" ? goDuration(v) : Array.isArray(v) ? `[${v.join(" ")}]` : String(v);
   return {
     key: spec.key,
@@ -1097,6 +1316,7 @@ export function schemaOf(spec: SettingSpec<unknown, Presence>): SettingSchema {
     required: spec.required,
     secret,
     ...(spec.description !== "" ? { description: spec.description } : {}),
+    ...(legacy.length > 0 ? { legacyKeys: legacy, legacyEnvs: legacy.map(keyToEnvName) } : {}),
   };
 }
 

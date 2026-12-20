@@ -6,7 +6,7 @@ import { REVIEW_JOB, type SampleItemUseCases } from "./usecases.ts";
 
 /**
  * The named dispatch endpoint the review timer is delivered to
- * (`POST {flowcatalyst.receivers.path}/dispatch/sample-items-review`). It is this aggregate's own, so
+ * (`POST {logres.receivers.path}/dispatch/sample-items-review`). It is this aggregate's own, so
  * a failure or a slow delivery here never holds up another consumer.
  */
 export const REVIEW_ENDPOINT = "sample-items-review";

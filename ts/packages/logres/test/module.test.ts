@@ -26,7 +26,7 @@ const CLIENT_SECRET = "client-secret-hunter4";
 const clock = FakeClock.atIso("2026-12-17T10:00:00Z");
 
 const BASE = [
-  "flowcatalyst:",
+  "logres:",
   "  base-url: https://platform.example.test",
   "  application: orders",
   "  client-id: orders-sa",
@@ -86,9 +86,9 @@ describe("FlowCatalystModule", () => {
       ["/fc/dispatch", "/fc/dispatch/:endpoint", "/fc/scheduled-jobs"],
     );
     const st = c.configured.config.statuses();
-    assert.equal(st.find((s) => s.key === "flowcatalyst.timeout")?.value, "PT30S");
-    assert.equal(st.find((s) => s.key === "flowcatalyst.receivers.require-signature")?.value, "true");
-    assert.equal(st.find((s) => s.key === "flowcatalyst.receivers.job-lock-lease")?.value, "PT10M");
+    assert.equal(st.find((s) => s.key === "logres.timeout")?.value, "PT30S");
+    assert.equal(st.find((s) => s.key === "logres.receivers.require-signature")?.value, "true");
+    assert.equal(st.find((s) => s.key === "logres.receivers.job-lock-lease")?.value, "PT10M");
     const dump = JSON.stringify(st);
     for (const secret of [SIGN, CLIENT_SECRET]) assert.equal(dump.includes(secret), false);
   });
@@ -175,7 +175,7 @@ describe("FlowCatalystModule", () => {
 
   it("env overrides YAML; the platform base URL and client reach the token endpoint", async () => {
     const seen: string[] = [];
-    const c = await configure(BASE, { FLOWCATALYST_APPLICATION: "billing" });
+    const c = await configure(BASE, { LOGRES_APPLICATION: "billing" });
     if (!c.ok) return assert.fail(c.text);
     const built = c.mod.build(c.configured.boot, opts(seen));
     if (!built.ok) return assert.fail(formatStartupError(built.error));
@@ -187,7 +187,7 @@ describe("FlowCatalystModule", () => {
   });
 
   it("disabled: nothing is required, no routes, sync exits 2", async () => {
-    const c = await configure("flowcatalyst:\n  enabled: false\n");
+    const c = await configure("logres:\n  enabled: false\n");
     if (!c.ok) return assert.fail(c.text);
     const built = c.mod.build(c.configured.boot, opts([]));
     assert.equal(built.ok, true);
@@ -205,7 +205,7 @@ describe("FlowCatalystModule", () => {
     if (!built.ok) {
       const t = formatStartupError(built.error);
       for (const k of ["base-url", "application", "client-id", "client-secret"]) {
-        assert.match(t, new RegExp(`flowcatalyst\\.${k}': required while flowcatalyst\\.enabled is true`));
+        assert.match(t, new RegExp(`logres\\.${k}': required while logres\\.enabled is true`));
       }
       assert.equal(built.error.problems.length, 4);
     }
@@ -213,7 +213,7 @@ describe("FlowCatalystModule", () => {
 
   it("refuses bad values: ranges, path, target URL, application; unknown key; never echoing a secret", async () => {
     const bad = [
-      "flowcatalyst:",
+      "logres:",
       "  base-url: ftp://x",
       "  application: Orders",
       "  client-id: sa",
@@ -235,12 +235,12 @@ describe("FlowCatalystModule", () => {
     const c = await configure(bad);
     assert.equal(c.ok, false);
     if (!c.ok) {
-      assert.match(c.text, /flowcatalyst\.timeout' .*must be positive/);
-      assert.match(c.text, /flowcatalyst\.outbox\.stale-after' .*must be positive/);
-      assert.match(c.text, /flowcatalyst\.receivers\.path' .*must be a path of literal segments/);
+      assert.match(c.text, /logres\.timeout' .*must be positive/);
+      assert.match(c.text, /logres\.outbox\.stale-after' .*must be positive/);
+      assert.match(c.text, /logres\.receivers\.path' .*must be a path of literal segments/);
       assert.match(c.text, /receivers\.job-lock-lease' .*must be 1s to 24h/);
       assert.match(c.text, /receivers\.completion-retry-delay' .*must be 0s to 1m/);
-      assert.match(c.text, /flowcatalyst\.extra' .*unknown key: component 'flowcatalyst'/);
+      assert.match(c.text, /logres\.extra' .*unknown key: component 'logres'/);
       assert.equal(c.text.includes(CLIENT_SECRET) || c.text.includes("hunter5"), false);
       assert.equal(c.problems >= 6, true);
     }
@@ -259,9 +259,9 @@ describe("FlowCatalystModule", () => {
     assert.equal(built.ok, false);
     if (!built.ok) {
       const t = formatStartupError(built.error);
-      assert.match(t, /flowcatalyst\.base-url': must be an absolute http or https URL/);
-      assert.match(t, /flowcatalyst\.application': must match/);
-      assert.match(t, /flowcatalyst\.subscription-target-base-url': must be an absolute http or https URL/);
+      assert.match(t, /logres\.base-url': must be an absolute http or https URL/);
+      assert.match(t, /logres\.application': must match/);
+      assert.match(t, /logres\.subscription-target-base-url': must be an absolute http or https URL/);
       assert.equal(t.includes("hunter5") || t.includes(CLIENT_SECRET), false);
     }
   });
