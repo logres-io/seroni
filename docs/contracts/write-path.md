@@ -370,10 +370,29 @@ processor reads them unchanged:
   migration by other means has the table; it must not also run this module's migration;
 - an event row has type `EVENT`, the event's message group, the `CreateEventDto` JSON payload,
   status `0`, and `client_id` set;
-- the audit row has type `AUDIT_LOG` and the `CreateAuditLogDto` JSON: entity type and id from the
-  first aggregate (or the event subject), operation = the use case name, principal, time,
+- the audit row has type `AUDIT_LOG` and the `CreateAuditLogDto` JSON: entity type and id of the
+  **audit subject** (below), operation = the use case name, principal, time,
   correlation id, client. Command data is included only when the command implements
   `AuditData`, which returns the map to record.
+- **The audit subject** *(amended 2026-12-20; it used to be "the first aggregate step", which
+  made the subject depend on the order the steps were written in whenever a module's step was an
+  aggregate step)*. In this order:
+  1. the plan's **first aggregate step**, wherever it sits among the other steps. A framework
+     module's step is never an aggregate step, whatever it writes;
+  2. without one, the subject that a **module's step names**. One module names one: the long-run
+     start (`LongRun` and the run's id, long-running-operations contract section 5). A workflow's
+     start, resume and cancel name none, and neither do mail, metering and document links;
+  3. without that, the first event's subject (`domain.aggregate.id`: the aggregate and the id).
+
+  So a use case that saves an order and starts a long run or a workflow is audited as the order,
+  whichever step was written first. An append may stand beside a step that names a subject without
+  an aggregate step (the audit row has its subject); beside module steps that name none, a plan of
+  appends is still refused. Go: `usecase.StatementNaming(cx, entity, write)` is the module seam
+  that names a subject, and a naming step without a type or an id fails as `INTERNAL` /
+  `INVALID_STATEMENT`. TypeScript: the `auditEntity` of a `ModuleStep`. **Go built 2026-12-20.
+  Java: the long-run start is still an aggregate step (`Plan.save`), so it is the subject when it
+  comes before the application's aggregate; to change. Rust: the long-run start names no subject
+  (rule 2 is not built), so such a use case is audited as its event's subject.**
 - `clientCode` in both payloads is the `ClientId` value. (In FlowCatalyst mode the client id is
   the platform client's identifier.) *Amended 2026-11-18:* not when the context's client is
   `ClientId.PLATFORM` (`_platform`): then neither payload has a `clientCode` member, as a

@@ -198,7 +198,7 @@ func planned[C any, E event.Event](ctx context.Context, d *Defined[C, E], cx fw.
 			return nil, logged(*step, errors.New("event without metadata"))
 		}
 	}
-	aggregates, appends := 0, 0
+	aggregates, appends, named := 0, 0, 0
 	for _, s := range plan.steps {
 		if s == nil {
 			log.ErrorContext(ctx, "BUG: the plan has a nil step")
@@ -226,6 +226,9 @@ func planned[C any, E event.Event](ctx context.Context, d *Defined[C, E], cx fw.
 				log.ErrorContext(ctx, "BUG: a statement step is malformed", slog.String("error", err.Error()))
 				return nil, logged(code, err)
 			}
+			if st.named {
+				named++
+			}
 			continue
 		}
 		client, _, isAggregate := s.aggregate()
@@ -239,7 +242,7 @@ func planned[C any, E event.Event](ctx context.Context, d *Defined[C, E], cx fw.
 			return nil, logged("CROSS_CLIENT_WRITE", nil)
 		}
 	}
-	if aggregates == 0 && appends > 0 {
+	if aggregates == 0 && named == 0 && appends > 0 {
 		log.ErrorContext(ctx, "BUG: a plan of appends only: usecase.Append writes rows that belong to an aggregate change, "+
 			"and the audit row names that aggregate; add its Insert, Update or Delete to the plan")
 		return nil, logged("APPEND_ONLY_PLAN", errors.New("a plan of appends only"))
@@ -323,6 +326,8 @@ func auditEntry[C any, E event.Event](operation string, cx fw.Context, cmd C, pl
 	var entity Entity
 	if e, ok := firstAggregate(plan.steps); ok {
 		entity = e
+	} else if e, ok := namedSubject(plan.steps); ok {
+		entity = e
 	} else {
 		parts := strings.SplitN(first.Subject(), ".", 3)
 		if len(parts) == 3 {
@@ -351,10 +356,23 @@ func auditEntry[C any, E event.Event](operation string, cx fw.Context, cmd C, pl
 	return entry
 }
 
+// firstAggregate is the audit row's subject: the first aggregate step, wherever it sits among
+// the module steps.
 func firstAggregate(steps []Step) (Entity, bool) {
 	for _, s := range steps {
 		if _, e, ok := s.aggregate(); ok {
 			return e, true
+		}
+	}
+	return Entity{}, false
+}
+
+// namedSubject is the subject of a plan without an aggregate step: the first module statement
+// that names one ([StatementNaming]).
+func namedSubject(steps []Step) (Entity, bool) {
+	for _, s := range steps {
+		if st, ok := s.(statementStep); ok && st.named {
+			return st.subject, true
 		}
 	}
 	return Entity{}, false

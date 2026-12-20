@@ -14,7 +14,8 @@ import (
 
 var idPrefix = fw.MustIDPrefix(IDPrefix)
 
-// AuditEntityType is the entity type of a run in the audit row of the use case that started it.
+// AuditEntityType is the entity type of a run in the audit row of the use case that started it,
+// when that use case's plan has no aggregate step of its own.
 const AuditEntityType = "LongRun"
 
 // The codes a start is refused with.
@@ -77,10 +78,14 @@ func Start[P, C, R any](r *Runs, cx fw.Context, k Kind[P, C, R], params P) (Star
 	}
 	// the limits are those of the kind as it was handled
 	p := pending{runs: r, id: r.ids.Prefixed(idPrefix), spec: w.spec, params: text, cx: cx}
-	return Started{id: p.id, step: usecase.Insert(usecase.NewFresh(cx, p), starter{})}, nil
+	// a module's statement, not an aggregate step: the run is the audit row's subject only when the
+	// plan has no aggregate of the application's (contract section 5)
+	step := usecase.StatementNaming(cx, usecase.Entity{Type: AuditEntityType, ID: p.id},
+		func(ctx context.Context, tx *database.Tx) error { return start(ctx, tx, cx.Client(), p) })
+	return Started{id: p.id, step: step}, nil
 }
 
-// pending is a run that is not written yet: the aggregate of the start step.
+// pending is a run that is not written yet: what the start step writes.
 type pending struct {
 	runs   *Runs
 	id     string
@@ -89,17 +94,10 @@ type pending struct {
 	cx     fw.Context
 }
 
-// AuditEntity names the run for the audit row.
-func (p pending) AuditEntity() usecase.Entity { return usecase.Entity{Type: AuditEntityType, ID: p.id} }
-
-// starter is the inserter of the start step. A run is only ever inserted by a plan: it is read by
-// [Runs.Read] and changed by the worker, never by a use case's Update or Delete.
-type starter struct{}
-
-var _ usecase.Inserter[pending] = starter{}
-
-// Insert is the start step (contract section 5): the limit, the record, the two jobs.
-func (starter) Insert(ctx context.Context, tx *database.Tx, client fw.ClientID, p pending) error {
+// start is the start step (contract section 5): the limit, the record, the two jobs. A run is
+// only ever inserted by a plan: it is read by [Runs.Read] and changed by the worker, never by a use
+// case's Update or Delete.
+func start(ctx context.Context, tx *database.Tx, client fw.ClientID, p pending) error {
 	r := p.runs
 	conn := tx.Conn()
 	if _, err := conn.Exec(ctx, lockKind, client.String(), p.spec.name); err != nil {
