@@ -1,5 +1,6 @@
 //! Typed HTTP operations and shared pagination wire types (`CursorPage<T>`, `NoBody`).
 
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::openapi::{
@@ -136,9 +137,18 @@ impl OperationBuilder {
     }
 
     /// Declares a typed JSON request body (optionally with a [`DescribedValidator`]).
-    pub fn body<T: ApiSchema>(mut self, validator: Option<DescribedValidator>) -> Self {
+    ///
+    /// When the description comes from [`Validator::describe`](crate::validate::Validator::describe),
+    /// [`Router::operation`](crate::router::Router::operation) decodes the body (as
+    /// [`Request::json`](crate::router::Request::json) does) and runs the validator before the
+    /// handler, refusing a failing body with the error [`Validator::check`](crate::validate::Validator::check)
+    /// gives. With `None` the body is documented only and the handler reads it.
+    pub fn body<T: ApiSchema + DeserializeOwned + Send + Sync + 'static>(
+        mut self,
+        validator: Option<DescribedValidator>,
+    ) -> Self {
         self.spec.body = Some(T::type_schema());
-        self.spec.body_validator = validator;
+        self.spec.body_validator = validator.map(DescribedValidator::enforced::<T>);
         self
     }
 
