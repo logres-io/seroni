@@ -130,6 +130,20 @@ public final class WorkflowKind<I, D, O> {
     return allowOperatorSignal;
   }
 
+  /**
+   * Completes the workflow successfully with {@code output} and optional final {@code data}, like
+   * {@link Transition#complete}, but checks {@code output} against this kind's output type {@code O}
+   * when the code compiles; the static {@code Transition.complete} takes any object and does not
+   * (workflows contract section 4, item 8).
+   *
+   * @param output the run's output
+   * @param data the final state data, or null to keep the current
+   * @return the transition
+   */
+  public Transition.Complete<D> complete(@Nullable O output, @Nullable D data) {
+    return Transition.complete(output, data);
+  }
+
   /** Builder for {@link WorkflowKind}. */
   public static final class Builder<I, D, O> {
     private final String name;

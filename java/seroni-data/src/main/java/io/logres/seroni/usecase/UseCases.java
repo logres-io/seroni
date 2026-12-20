@@ -656,6 +656,9 @@ public final class UseCases {
         if (st.write() == null) { // only code outside NullAway's checks can make one
           return "INVALID_STATEMENT";
         }
+        if (st.subject() != null && !st.subject().valid()) {
+          return "INVALID_STATEMENT"; // a step that names a subject needs both its type and its id
+        }
         if (!context.client().equals(st.client())) {
           return "CROSS_CLIENT_WRITE";
         }
@@ -848,6 +851,7 @@ public final class UseCases {
   private AuditEntry auditEntry(String operation, Context context, Object command, Plan<?> plan) {
     String entityType = null;
     String entityId = null;
+    // 1. the first aggregate step, wherever it sits among the other steps
     for (Plan.Step step : plan.steps()) {
       Aggregate aggregate =
           switch (step) {
@@ -859,6 +863,16 @@ public final class UseCases {
         entityType = aggregate.getClass().getSimpleName();
         entityId = aggregate.id().value();
         break;
+      }
+    }
+    // 2. without one, the subject the first module step that names one gives
+    if (entityType == null) {
+      for (Plan.Placed placed : plan.moduleSteps()) {
+        if (placed.step() instanceof ModuleStep.Statement st && st.subject() != null) {
+          entityType = st.subject().entityType();
+          entityId = st.subject().entityId();
+          break;
+        }
       }
     }
     EventMetadata first = plan.result().metadata();

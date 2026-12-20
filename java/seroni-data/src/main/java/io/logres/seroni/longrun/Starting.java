@@ -54,20 +54,23 @@ public sealed interface Starting {
     }
 
     /**
-     * A plan whose one step starts the run, with the use case's event as its result. The audit row
-     * of the use case names the run (entity type {@code LongRun}).
+     * A plan that starts the run, with the use case's event as its result. The start is a module
+     * step, not an aggregate step: the audit row of the use case names the run (entity type {@code
+     * LongRun}) because this plan has no aggregate step, and an aggregate added to the plan, before
+     * or after the start, is the subject instead.
      *
      * @param <E> the event's type
      * @param event the use case's event, which the step carries
      * @return the plan
      */
     public <E extends DomainEvent> Plan<E> plan(E event) {
-      return Plan.save(run, run.runs().starter(), event);
+      return Plan.emit(event).andStep(run.runs().startStep(run));
     }
 
     /**
      * Adds the step that starts the run to a plan the use case has already made (every step of a
-     * Java plan carries an event).
+     * Java plan carries an event). An aggregate step of the plan, wherever it sits, remains the audit
+     * row's subject.
      *
      * @param <E> the plan's result type
      * @param plan the plan
@@ -75,7 +78,7 @@ public sealed interface Starting {
      * @return the extended plan
      */
     public <E extends DomainEvent> Plan<E> addTo(Plan<E> plan, DomainEvent event) {
-      return plan.andSave(run, run.runs().starter(), event);
+      return plan.andEmit(event).andStep(run.runs().startStep(run));
     }
 
     @Override
