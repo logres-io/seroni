@@ -37,7 +37,11 @@ export interface StartOptions {
   readonly uniqueKey?: string;
   /** With `uniqueKey`: a start that finds the key held is a no-op instead of `WORKFLOW_ALREADY_ACTIVE`. */
   readonly skipIfActive?: boolean;
-  /** Wait tokens pre-claimed when the run starts, so a signal sent before the wait is buffered. */
+  /**
+   * Wait tokens the run holds from its start, so a signal sent before the run waits on one is
+   * stored and taken when it does. A claimed token is held until the wait on it ends, then released
+   * as any wait's token is (unless that wait keeps its tokens).
+   */
   readonly claim?: readonly string[];
   /** Initial searchable attributes (names `[a-z][a-z0-9_.-]{0,62}`, values up to 255 bytes; non-sensitive). */
   readonly attrs?: Readonly<Record<string, string>>;
@@ -113,7 +117,7 @@ export function startRun<I, D, O>(
     return err(
       internalUseCaseError(
         "WORKFLOW_NO_DELIVERY",
-        "nothing delivers the workflows' dispatch jobs: call serveWorkflows (platform) or OutboxWorker.serve (standalone) in the build function, or build with localDelivery when APP_ENV is local or test",
+        "nothing delivers the workflows' dispatch jobs: in production the platform delivers them to the integration module's receivers (call serveWorkflows in the build function); build with localDelivery when APP_ENV is local or test",
       ),
     );
   }

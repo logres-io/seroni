@@ -1,5 +1,17 @@
 # Push to clients: load test results (local, 2026-11-08)
 
+> **2026-12-18.** A service no longer hosts push streams ([push contract](contracts/push.md) section 18):
+> these results measure the host, which is now only the platform's gateway. The demo
+> (`go/examples/push-demo`) is a multi-application host of one application, so the numbers below can be
+> repeated with it. They are not a measurement of the gateway: the demo writes to its own log. The
+> publisher for a run through the gateway exists since the same day: `go/examples/push-demo/service`, a
+> real service (a module of its own, because it uses the Logres integration module) that writes `PUSH`
+> rows, mints tickets and syncs its rule and key, behind the routes the generator already calls.
+> `go/examples/push-demo/gateway-loadtest.sh` starts the chain (the platform's dev binary with the
+> gateway on a PostgreSQL of its own, the service on another, `logres outbox` between them) and runs
+> the generator with its streams on the gateway. The first local results of that chain, and the defects
+> it found, are not in this document.
+
 First run of the load test of [push contract](contracts/push.md) section 11, on the Go module
 (`go/push`, the `postgres` log driver). **This is a single-machine local run: the load generator,
 the server and PostgreSQL share one Mac and its CPU. It is not the contract's target (one 8 GB

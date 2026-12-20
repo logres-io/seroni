@@ -1,6 +1,6 @@
 ---
 name: flowcatalyst-ui-theme
-description: Use when an application built on the FlowCatalyst framework renders server-side pages with the UI kit (Go `go/ui` with `fwui`, Java `seroni-ui`, Rust `seroni-ui`) and needs its own colours, fonts, corner radii or logo, or a different look for each client. Covers the design tokens, the application's theme file, a client's override kept in a client setting, the logo, and what is not a token yet.
+description: Use when an application built on the FlowCatalyst framework renders server-side pages with the UI kit (Go `go/ui` with `fwui`, Java `seroni-ui`, Rust `seroni-ui`, TypeScript `@seroni/ui` with `@seroni/theme`) and needs its own colours, fonts, corner radii or logo, or a different look for each client. Covers the design tokens, the application's theme file, a client's override kept in a client setting, the logo, and what is not a token yet.
 ---
 
 # Your own look on the UI kit: the design tokens
@@ -8,7 +8,7 @@ description: Use when an application built on the FlowCatalyst framework renders
 The kit's look is a list of CSS custom properties, the **design tokens** (`ui-kit/theme/tokens.json`, the
 contract `docs/contracts/server-rendered-ui.md` section 18). A **theme** is one CSS file that sets some of
 them; the kit's stylesheet reads nothing else. A **client's override** is a small set of token values per
-client, kept in a client setting, served as a stylesheet of its own. All three languages have every part below.
+client, kept in a client setting, served as a stylesheet of its own. All four languages have every part below.
 Pages: <https://docs.logres.io/framework/ui/server-rendered/>,
 <https://docs.logres.io/framework/ui/ui-kit/>.
 
@@ -19,7 +19,7 @@ Pages: <https://docs.logres.io/framework/ui/server-rendered/>,
 | The application's colours, fonts, radii | the application's theme: one file, checked at start-up |
 | A client's colour or logo, set by them or an operator | the client override: a client setting |
 | Something no token covers (a spacing, a template's own colour) | not available yet: ask for a token |
-| A different layout or markup | an application's own copy of the kit (Go only, `views.WithLook`) |
+| A different layout or markup | an application's own copy of the kit (Go `views.WithLook`, TypeScript a `Look` of its own given as `look`) |
 
 ## The application's theme
 
@@ -51,6 +51,12 @@ let assets = Arc::new(Assets::load().with_theme("app-theme.css", bytes)?);
 let views = Views::new(assets, ViewsConfig::default().with_theme("app-theme.css"))?;
 ```
 
+TypeScript (`@seroni/ui`), with the file's text read at start-up:
+
+```ts
+const built = ui.build(boot, { look, theme: { name: "app-theme.css", body: css } });
+```
+
 A theme that changes the primary colour sets its companions with it: `--primary-hover`,
 `--primary-foreground`, `--ring`, `--fc-primary-tint`, and the primary tag's pair `--fc-tag-primary-bg` and
 `--fc-tag-primary-fg` (a tint and a darker text of the same hue; the example file sets them all). The kit's
@@ -58,8 +64,9 @@ defaults keep white text on a solid colour at 4.5:1 or better and a field's bord
 values the same way.
 
 The document links it right after the kit's stylesheet. Start-up fails, naming the line and the rule, when the
-file breaks the grammar (Go `theme.CheckFile`, Java `ThemeFile.check`, Rust `seroni_ui::theme::check_file`;
-inspect the token list with `theme::tokens`, `theme::lookup`, `theme::check_value`).
+file breaks the grammar (Go `theme.CheckFile`, Java `ThemeFile.check`, Rust `seroni_ui::theme::check_file`,
+TypeScript `checkThemeFile` of `@seroni/theme`; inspect the token list with `theme::tokens`, `theme::lookup`,
+`theme::check_value`, or `tokens`, `lookupToken`, `checkTokenValue` in TypeScript).
 
 ## A client's override
 
@@ -89,6 +96,11 @@ views.register(routes); // GET /fw-ui/client/theme.css, with the context resolve
 Rust (`seroni-ui` + `seroni-client-settings`): validate with `ClientSetting::new("ui.theme", ClientTheme::default())?.with_rule(ClientTheme::problem)`,
 pass the loader to `ViewsConfig::with_client_theme(...)`, and call `views.register_routes(&mut router)`.
 
+TypeScript (`@seroni/client-settings` + `@seroni/theme`): the setting is `defineSetting("ui.theme", codec, {})`
+with `withRule(clientThemeProblem)` (`ts/packages/client-settings/test/client-theme.test.ts`); give
+`ui.build` a `clientTheme: (ctx, req) => ...` that reads it for `ctx.client`. The build adds the stylesheet's
+route to `built.value.routes()`.
+
 The value, as JSON:
 
 ```json
@@ -117,7 +129,7 @@ version for a year and a changed value is a new URL. A client with no tokens get
   the failure is logged without the values. The stylesheet route answers `503` while the source fails.
 - The brand fills the kit's shell only when the shell's props have no brand of their own. A logo on another
   host needs that host in the page policy (Go `views.WithImageSources`, Java `imageSource`, Rust
-  `seroni_ui::csp_with_image_sources`).
+  `seroni_ui::csp_with_image_sources`, TypeScript `pagePolicy.imageSources` in the views options).
 - Not tokens yet (contract rule 5): a few colours written into templates (the warning icons of the form error
   and of alert dialogs, the dark dialog mask, the permission-denied icon circles, the user menu's chevron),
   the select's chevron, fixed pixel sizes, the utilities' focus ring width. Ask for a token; do not override
@@ -127,5 +139,7 @@ version for a year and a changed value is a new URL. A client with no tokens get
 
 - Start-up passes with the theme (the check ran), and the pages look right in light and in dark.
 - A test renders a page for a client with an override and finds its stylesheet link, and one without finds
-  none (the framework's tests: `go/ui/views/theme_test.go`, Java `ViewsThemeTest`, Rust `seroni-ui`).
-- The setting refuses a bad value at write time (`views.ClientTheme.Problem`, `ClientTheme::problem`).
+  none (the framework's tests: `go/ui/views/theme_test.go`, Java `ViewsThemeTest`, Rust `seroni-ui`,
+  TypeScript `ts/packages/ui/test/theme.test.ts`).
+- The setting refuses a bad value at write time (`views.ClientTheme.Problem`, `ClientTheme::problem`,
+  `clientThemeProblem`).

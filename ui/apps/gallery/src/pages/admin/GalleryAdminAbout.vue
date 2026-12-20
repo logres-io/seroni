@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // FwAdminAbout on the fake server's about answer.
-import { FwAdminAbout } from "@seroni/ui";
+import { FwAdminAbout } from "@seroni/nuxt-ui";
 import { fakeAdminAbout } from "../../fake-server.ts";
 
 const about = fakeAdminAbout();

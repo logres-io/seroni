@@ -271,6 +271,14 @@ const (
 		SET waiting = FALSE, timeout_at = NULL, assignee_role = NULL, assignee_principal = NULL, label = NULL
 		WHERE run_id = $1 AND waiting = TRUE`
 
+	// releaseWaitRowsSQL releases the tokens of a wait that ended (and any row still marked
+	// waiting, should the wait's tokens have changed since the run entered it).
+	releaseWaitRowsSQL = `DELETE FROM fw_workflow_waits WHERE run_id = $1 AND (token = ANY($2) OR waiting) RETURNING token`
+
+	// discardResumesSQL marks the unconsumed signals stored for released tokens consumed, without
+	// running a handler.
+	discardResumesSQL = `UPDATE fw_workflow_resumes SET consumed_at = $3 WHERE run_id = $1 AND token = ANY($2) AND consumed_at IS NULL`
+
 	deleteWaitsByRunSQL = `DELETE FROM fw_workflow_waits WHERE run_id = $1`
 
 	selectWaitOwnerSQL = `SELECT run_id, waiting FROM fw_workflow_waits WHERE client_id = $1 AND token = $2 FOR UPDATE`

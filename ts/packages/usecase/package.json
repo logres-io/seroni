@@ -1,6 +1,6 @@
 {
   "name": "@seroni/usecase",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "exports": {
@@ -15,7 +15,8 @@
   },
   "dependencies": {
     "@seroni/core": "workspace:*",
-    "@seroni/db": "workspace:*"
+    "@seroni/db": "workspace:*",
+    "@seroni/schema": "workspace:*"
   },
   "devDependencies": {
     "@seroni/runtime": "workspace:*",

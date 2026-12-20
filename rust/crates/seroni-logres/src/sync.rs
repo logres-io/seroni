@@ -899,11 +899,17 @@ impl SyncOnBoot {
     }
 
     /// Registers a `started` action ([`SYNC_ON_BOOT_ACTION`]) on `boot` when [`Self::is_active`]
-    /// is true; skips cleanly without registering anything when disabled.
+    /// is true; skips cleanly without registering anything when disabled. With the platform client
+    /// disabled and push rules declared, it logs one warning that they are not synced.
     ///
     /// Runs synchronously in `started` before background loops start (and never during a CLI
     /// command such as `sync`). A sync failure is logged at `ERROR` and does not fail start-up.
     pub fn register(self, boot: &mut Boot) {
+        if !self.platform.enabled() && self.catalog.push().is_some() {
+            tracing::warn!(
+                "flowcatalyst: the platform client is disabled (flowcatalyst.enabled=false), so the push rules and ticket keys are not synced to the push gateway; clients cannot subscribe until they are"
+            );
+        }
         if !self.is_active() {
             return;
         }

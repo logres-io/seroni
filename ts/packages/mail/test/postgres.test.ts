@@ -16,6 +16,7 @@ import {
   useCaseName,
   withActiveSpan,
   type ActiveSpan,
+  type Ids,
   type MetricsSnapshot,
 } from "@seroni/core";
 import { runMigrations, withTransaction, type DbError } from "@seroni/db";
@@ -31,6 +32,8 @@ import {
   OUTBOX_MIGRATIONS,
   OUTBOX_MIGRATION_SET,
   UseCaseRunner,
+  andStep,
+  command,
   auditNone,
   emit,
   type DomainEvent,
@@ -45,9 +48,11 @@ import {
   mailItemJson,
   mailModule,
   namedAddr,
-  processPendingMailBatch,
   writtenMail,
+  type MailItem,
+  type MailSender,
   type MailStep,
+  type Mails,
 } from "../src/index.ts";
 
 const outboxMigrationModule = {
@@ -139,12 +144,18 @@ function startMockSmtp(opts?: { readonly rejectRcpt?: boolean }): Promise<{
   });
 }
 
+function failureCount(snap: MetricsSnapshot, type: string): number {
+  const fam = snap.families.find((f) => f.name === "fw_mail_send_failures_total");
+  const series = (fam?.series ?? []).find((s) => s.kind === "counter" && s.labels["type"] === type);
+  return series !== undefined && series.kind === "counter" ? series.value : 0;
+}
+
 function sentCount(snap: MetricsSnapshot): number {
   const fam = snap.families.find((f) => f.name === "fw_mail_messages_total");
   return (fam?.series ?? []).reduce((n, s) => n + (s.kind === "counter" ? s.value : 0), 0);
 }
 
-describe("PostgreSQL 18 outbox & standalone SMTP integration", () => {
+describe("PostgreSQL 18: mail through the outbox and the direct drivers", () => {
   let pg: Awaited<ReturnType<typeof acquireTestPostgres>>;
 
   before(async () => {
@@ -444,69 +455,113 @@ describe("PostgreSQL 18 outbox & standalone SMTP integration", () => {
     }
   });
 
-  it("standalone SMTP driver delivers MAIL rows from PostgreSQL outbox over SMTP with AUTH PLAIN & dot-stuffing", async () => {
+  /** A use case that mails `to` with `mails`; `fail` adds a step whose write fails the run. */
+  function mailingUseCase(
+    mails: Mails,
+    events: Events,
+    mailType: ReturnType<typeof defineMailType>,
+    to: string,
+    fail = false,
+    expiresAt?: string,
+  ): UseCase<string, DomainEvent> {
+    return {
+      name: useCaseName("issue-invoice"),
+      auditData: auditNone(),
+      authorize: () => ok(Grant.service()),
+      async execute(ctx, cmd) {
+        const invoice = command(cmd);
+        const msg = createMail(mailType, {
+          to: [namedAddr(to, "Alice")],
+          cc: [addr("finance@acme.example")],
+          bcc: [addr("audit@acme.example")],
+          replyTo: "support@orders.example",
+          subject: "Invoice #42",
+          text: "Hello Alice.\r\n.Leading dot line",
+          html: "<p>Hello <b>Alice</b></p>",
+          reference: `invoice:${invoice}`,
+          ...(expiresAt !== undefined ? { expiresAt } : {}),
+        });
+        assert.ok(msg.ok);
+        const step = mails.mail(ctx, msg.value);
+        assert.ok(step.ok);
+        const ev = events.of(ctx, eventTypeCode("orders:billing:invoice:issued"), invoice, {});
+        const plan = andMail(emit(ev), ctx, step.value);
+        if (!fail) return ok(plan);
+        return ok(
+          andStep(plan, {
+            client: ctx.client,
+            stage: "outbox",
+            write: async () => err({ kind: "other", message: "the next write fails" } as DbError),
+          }),
+        );
+      },
+    };
+  }
+
+  async function buildMails(
+    env: Record<string, string>,
+    sender?: MailSender,
+  ): Promise<{ mails: Mails; metrics: () => MetricsSnapshot; logger: ReturnType<typeof memoryLogger>; events: Events; clock: FakeClock; ids: Ids }> {
+    const clock = FakeClock.atIso("2026-12-13T12:00:00Z");
+    const logger = memoryLogger(clock);
+    const app = App.declare({
+      name: "orders",
+      fs: memoryFileSystem({}),
+      env: memoryEnvironment({ APP_ENV: "test", ...env }),
+      clock,
+      logger,
+    });
+    app.module(outboxMigrationModule);
+    const decl = app.module(mailModule({ types: [invoiceSent] }));
+    const cfg = await app.configure();
+    assert.ok(cfg.ok);
+    const built = decl.build(cfg.value.boot, undefined, sender !== undefined ? { sender } : {});
+    assert.ok(built.ok, built.ok ? "" : JSON.stringify(built.error.problems));
+    return {
+      mails: built.value,
+      metrics: () => cfg.value.boot.metrics.snapshot(),
+      logger,
+      events: new Events(cfg.value.boot.ids, clock),
+      clock,
+      ids: cfg.value.boot.ids,
+    };
+  }
+
+  const invoiceSent = defineMailType("orders:billing:invoice:sent", "Invoice sent");
+  const smtpEnv = (port: number): Record<string, string> => ({
+    MAIL_DRIVER: "smtp",
+    MAIL_SMTP_HOST: "127.0.0.1",
+    MAIL_SMTP_PORT: String(port),
+    MAIL_SMTP_FROM: "noreply@orders.example",
+    MAIL_SMTP_USERNAME: "mailer",
+    MAIL_SMTP_PASSWORD: "super-secret-password",
+    MAIL_SMTP_TLS: "none",
+  });
+  const cx = () =>
+    createContext({
+      client: ClientId.of("acme"),
+      correlation: CorrelationId.of("corr-smtp-1"),
+      principal: { id: PrincipalId.of("svc_billing"), kind: "service", permissions: [] },
+    });
+
+  it("smtp: a use case's mail is sent once, over SMTP, after the commit; no MAIL row; nothing for a failed run", async () => {
     const iso = await freshDb();
     const smtpServer = await startMockSmtp();
     try {
-      const clock = FakeClock.atIso("2026-12-13T12:00:00Z");
-      const logger = memoryLogger(clock);
-      const invoiceSent = defineMailType("orders:billing:invoice:sent", "Invoice sent");
+      const b = await buildMails(smtpEnv(smtpServer.port));
+      assert.equal(b.mails.driver, MailDriver.SMTP);
+      const runner = new UseCaseRunner({ db: iso.db, clock: b.clock, ids: b.ids, logger: b.logger });
 
-      const app = App.declare({
-        name: "orders",
-        fs: memoryFileSystem({}),
-        env: memoryEnvironment({
-          APP_ENV: "test",
-          MAIL_DRIVER: "smtp",
-          MAIL_SMTP_HOST: "127.0.0.1",
-          MAIL_SMTP_PORT: String(smtpServer.port),
-          MAIL_SMTP_FROM: "noreply@orders.example",
-          MAIL_SMTP_USERNAME: "mailer",
-          MAIL_SMTP_PASSWORD: "super-secret-password",
-          MAIL_SMTP_TLS: "none",
-        }),
-        clock,
-        logger,
-      });
-      app.module(outboxMigrationModule);
-      const decl = app.module(mailModule({ types: [invoiceSent] }));
-      const cfg = await app.configure();
-      assert.equal(cfg.ok, true);
-      const mailsRes = decl.build(cfg.value.boot, iso.db);
-      assert.equal(mailsRes.ok, true);
-      const mails = mailsRes.value;
-      assert.equal(mails.driver, MailDriver.SMTP);
+      const failed = await runner.run(mailingUseCase(b.mails, b.events, invoiceSent, "alice@acme.example", true), cx(), "inv_0");
+      assert.ok(!failed.ok, "the run fails at its last write");
+      assert.equal(smtpServer.captured.commands.length, 0, "a run that did not commit sends nothing");
+      assert.equal(sentCount(b.metrics()), 0);
 
-      const cx = createContext({
-        client: ClientId.of("acme"),
-        correlation: CorrelationId.of("corr-smtp-1"),
-      });
-
-      const msgRes = createMail(invoiceSent, {
-        to: [namedAddr("alice@acme.example", "Alice")],
-        cc: [addr("finance@acme.example")],
-        bcc: [addr("audit@acme.example")],
-        replyTo: "support@orders.example",
-        subject: "Invoice #42",
-        text: "Hello Alice.\r\n.Leading dot line",
-        html: "<p>Hello <b>Alice</b></p>",
-      });
-      assert.equal(msgRes.ok, true);
-      const sendRes = await mails.sendAlone(cx, msgRes.value);
-      assert.equal(sendRes.ok, true);
-
-      const processed = await processPendingMailBatch(iso.db, mails, { clock });
-      assert.equal(processed.ok, true);
-      assert.equal(processed.value, 1);
-
-      const row = await iso.db.query(
-        "SELECT status, error_message FROM outbox_messages WHERE type = 'MAIL'",
-      );
-      assert.equal(row.ok, true);
-      assert.equal(Number(row.value.rows[0]!["status"]), 1);
-      assert.equal(row.value.rows[0]!["error_message"], null);
+      const run = await runner.run(mailingUseCase(b.mails, b.events, invoiceSent, "alice@acme.example"), cx(), "inv_1");
+      assert.ok(run.ok, JSON.stringify(run));
 
       const { commands, data } = smtpServer.captured;
+      assert.equal(commands.filter((c) => c.startsWith("MAIL FROM:")).length, 1, "sent once, before the run returned");
       assert.ok(commands.some((c) => c.startsWith("AUTH PLAIN ")));
       assert.ok(commands.includes("MAIL FROM:<noreply@orders.example>"));
       assert.ok(commands.includes("RCPT TO:<alice@acme.example>"));
@@ -515,107 +570,194 @@ describe("PostgreSQL 18 outbox & standalone SMTP integration", () => {
       assert.ok(data.includes("Subject: Invoice #42"));
       assert.ok(data.includes("Reply-To: support@orders.example\r\n"));
       assert.ok(data.includes("multipart/alternative"));
-      // Bcc must never appear in MIME headers
-      assert.ok(!data.includes("audit@acme.example"));
+      assert.ok(data.includes("\r\n..Leading dot line"), "dot-stuffed");
+      assert.ok(!data.includes("audit@acme.example"), "bcc is in no header");
+
+      const rows = await writtenMail(iso.db);
+      assert.equal(rows.ok && rows.value.length, 0, "a direct driver writes no MAIL row");
+      const outbox = await iso.db.query("SELECT type FROM outbox_messages ORDER BY type");
+      assert.ok(outbox.ok);
+      assert.deepEqual(outbox.value.rows.map((r) => r["type"]), ["AUDIT_LOG", "EVENT"]);
+      assert.equal(sentCount(b.metrics()), 1);
+      const line = b.logger.records.find((r) => r.msg === "mail sent (mail.driver=smtp)");
+      assert.ok(line, "the INFO line");
+      assert.ok(!JSON.stringify(line).includes("alice@acme.example"), "no recipient in the INFO line");
     } finally {
       await smtpServer.close();
       await iso.drop();
     }
   });
 
-  it("SMTP errors never leak recipient addresses and expired MAIL rows dead-letter as EXPIRED", async () => {
+  it("custom: a sender error does not fail the committed use case; it is logged at ERROR without a recipient and counted", async () => {
     const iso = await freshDb();
-    const smtpServer = await startMockSmtp({ rejectRcpt: true });
     try {
-      const clock = FakeClock.atIso("2026-12-13T12:00:00Z");
-      const invoiceSent = defineMailType("orders:billing:invoice:sent", "Invoice sent");
+      const given: MailItem[] = [];
+      let answer: "fail" | "throw" = "fail";
+      const sender: MailSender = {
+        async send(item) {
+          given.push(item);
+          if (answer === "throw") throw new Error("the provider is down");
+          return err("the provider answered 503");
+        },
+      };
+      const b = await buildMails({ MAIL_DRIVER: "custom" }, sender);
+      const runner = new UseCaseRunner({ db: iso.db, clock: b.clock, ids: b.ids, logger: b.logger });
 
-      const app = App.declare({
-        name: "orders",
-        fs: memoryFileSystem({}),
-        env: memoryEnvironment({
-          APP_ENV: "test",
-          MAIL_DRIVER: "smtp",
-          MAIL_SMTP_HOST: "127.0.0.1",
-          MAIL_SMTP_PORT: String(smtpServer.port),
-          MAIL_SMTP_FROM: "noreply@orders.example",
-          MAIL_SMTP_TLS: "none",
-        }),
-        clock,
-        logger: memoryLogger(clock),
-      });
-      app.module(outboxMigrationModule);
-      const decl = app.module(mailModule({ types: [invoiceSent] }));
-      const cfg = await app.configure();
-      assert.equal(cfg.ok, true);
-      const mailsRes = decl.build(cfg.value.boot, iso.db);
-      assert.equal(mailsRes.ok, true);
-      const mails = mailsRes.value;
+      const run = await runner.run(mailingUseCase(b.mails, b.events, invoiceSent, "alice@acme.example"), cx(), "inv_1");
+      assert.ok(run.ok, "the use case committed and stays a success");
+      assert.equal(given.length, 1);
+      assert.equal(given[0]!.type, "orders:billing:invoice:sent");
+      assert.deepEqual(given[0]!.to, [{ address: "alice@acme.example", name: "Alice" }], "the sender sees the mail item document");
+      assert.equal(given[0]!.reference, "invoice:inv_1");
+      assert.equal(given[0]!.clientCode, "acme");
 
-      const cx = createContext({
-        client: ClientId.of("acme"),
-        correlation: CorrelationId.of("corr-smtp-2"),
-      });
+      answer = "throw";
+      const thrown = await runner.run(mailingUseCase(b.mails, b.events, invoiceSent, "alice@acme.example"), cx(), "inv_2");
+      assert.ok(thrown.ok, "a sender that throws does not fail it either");
 
-      // 1. Direct deliverOutboxItem rejection never leaks recipient PII
-      const msgRes = createMail(invoiceSent, {
-        to: [addr("secret-recipient@private.example")],
-        subject: "Test",
-        text: "Hi",
-      });
-      assert.equal(msgRes.ok, true);
-      const payload = msgRes.value.itemJson(cx, "01TESTMAILID0");
-      const deliverRes = await mails.deliverOutboxItem(payload);
-      assert.equal(deliverRes.ok, false);
-      assert.ok(deliverRes.error.includes("550"), `expected 550, got: ${deliverRes.error}`);
-      assert.ok(
-        !deliverRes.error.includes("secret-recipient@private.example"),
-        `SMTP error leaked recipient: ${deliverRes.error}`,
-      );
+      assert.equal(failureCount(b.metrics(), "orders:billing:invoice:sent"), 2);
+      assert.equal(sentCount(b.metrics()), 0, "a mail that was not handed over is not counted as sent");
+      const errors = b.logger.records.filter((r) => r.msg === "mail not sent; the use case stays committed");
+      assert.equal(errors.length, 2);
+      assert.equal(errors[0]!.level, "error");
+      assert.equal(errors[0]!.fields["mail_type"], "orders:billing:invoice:sent");
+      assert.equal(errors[0]!.fields["reference"], "invoice:inv_1");
+      assert.equal(errors[0]!.fields["mail_id"], given[0]!.id);
+      assert.equal(errors[1]!.fields["error"], "the provider is down");
+      for (const e of errors) assert.ok(!JSON.stringify(e).includes("alice@acme.example"), "no recipient in the ERROR line");
 
-      // 2. Expired MAIL row dead-letters cleanly as EXPIRED without touching SMTP
-      const expiredMsg = createMail(invoiceSent, {
-        to: [addr("expired@acme.example")],
-        subject: "Late OTP",
-        text: "123456",
-        expiresAt: "2026-12-13T11:59:00Z",
-      });
-      assert.equal(expiredMsg.ok, true);
-      await mails.sendAlone(cx, expiredMsg.value);
-
-      const processed = await processPendingMailBatch(iso.db, mails, { clock });
-      assert.equal(processed.ok, true);
-      assert.equal(processed.value, 1);
-
-      const row = await iso.db.query(
-        "SELECT status, error_message FROM outbox_messages WHERE type = 'MAIL'",
-      );
-      assert.equal(row.ok, true);
-      assert.equal(Number(row.value.rows[0]!["status"]), 2);
-      assert.equal(row.value.rows[0]!["error_message"], "EXPIRED");
+      const rows = await writtenMail(iso.db);
+      assert.equal(rows.ok && rows.value.length, 0, "a direct driver writes no MAIL row");
     } finally {
-      await smtpServer.close();
       await iso.drop();
     }
   });
 
-  it("writes the writer's trace context in headers, and works a row whose worker died", async () => {
+  it("the run returns only once the sender has answered", async () => {
+    const iso = await freshDb();
+    try {
+      const done: string[] = [];
+      const slow: MailSender = {
+        async send(item) {
+          await new Promise((r) => setTimeout(r, 50));
+          done.push(item.id);
+          return ok(undefined);
+        },
+      };
+      const b = await buildMails({ MAIL_DRIVER: "custom" }, slow);
+      const runner = new UseCaseRunner({ db: iso.db, clock: b.clock, ids: b.ids, logger: b.logger });
+      const run = await runner.run(mailingUseCase(b.mails, b.events, invoiceSent, "alice@acme.example"), cx(), "inv_1");
+      assert.ok(run.ok);
+      assert.equal(done.length, 1, "sent before the run returned, as Go's after-commit step");
+      assert.equal(sentCount(b.metrics()), 1);
+    } finally {
+      await iso.drop();
+    }
+  });
+
+  it("an expired mail reaches no sender: a WARN line after the commit, and expired from sendAlone", async () => {
+    const iso = await freshDb();
+    try {
+      const given: MailItem[] = [];
+      const sender: MailSender = { send: async (item) => (given.push(item), ok(undefined)) };
+      const b = await buildMails({ MAIL_DRIVER: "custom" }, sender);
+      const runner = new UseCaseRunner({ db: iso.db, clock: b.clock, ids: b.ids, logger: b.logger });
+      const past = "2026-12-13T11:59:00Z"; // the clock reads 12:00
+
+      const run = await runner.run(mailingUseCase(b.mails, b.events, invoiceSent, "alice@acme.example", false, past), cx(), "inv_1");
+      assert.ok(run.ok, "the use case commits");
+      assert.equal(given.length, 0, "no sender is called for an expired mail");
+      const warn = b.logger.records.filter((r) => r.msg === "mail not sent: it expired before it could be sent");
+      assert.equal(warn.length, 1);
+      assert.equal(warn[0]!.level, "warn");
+      assert.equal(warn[0]!.fields["reference"], "invoice:inv_1");
+      assert.ok(!JSON.stringify(warn[0]).includes("alice@acme.example"), "no recipient in the WARN line");
+      assert.equal(b.logger.records.filter((r) => r.level === "error").length, 0, "not a send failure");
+      assert.equal(failureCount(b.metrics(), "orders:billing:invoice:sent"), 0, "not counted as a failure");
+      assert.equal(sentCount(b.metrics()), 0);
+
+      const msg = createMail(invoiceSent, { to: [addr("alice@acme.example")], subject: "OTP", text: "123456", expiresAt: past });
+      assert.ok(msg.ok);
+      const alone = await b.mails.sendAlone(cx(), msg.value);
+      assert.ok(!alone.ok);
+      assert.equal(alone.error.kind, "expired", "told apart from a sender error");
+      assert.equal(given.length, 0);
+      assert.equal(failureCount(b.metrics(), "orders:billing:invoice:sent"), 0);
+
+      const later = createMail(invoiceSent, { to: [addr("alice@acme.example")], subject: "OTP", text: "123456", expiresAt: "2026-12-13T12:05:00Z" });
+      assert.ok(later.ok);
+      assert.deepEqual(await b.mails.sendAlone(cx(), later.value), { ok: true, value: undefined }, "a mail not yet expired is sent");
+      assert.equal(given.length, 1);
+    } finally {
+      await iso.drop();
+    }
+  });
+
+  it("smtp and custom refuse a send in the caller's transaction, and send nothing", async () => {
     const iso = await freshDb();
     const smtpServer = await startMockSmtp();
     try {
+      let calls = 0;
+      const sender: MailSender = { send: async () => (calls++, ok(undefined)) };
+      for (const b of [await buildMails(smtpEnv(smtpServer.port)), await buildMails({ MAIL_DRIVER: "custom" }, sender)]) {
+        const msg = createMail(invoiceSent, { to: [addr("alice@acme.example")], subject: "S", text: "T" });
+        assert.ok(msg.ok);
+        const res = await withTransaction<Awaited<ReturnType<Mails["send"]>>, DbError>(iso.db, async (tx) =>
+          ok(await b.mails.send(tx, cx(), msg.value)),
+        (dbErr) => dbErr,
+        );
+        assert.ok(res.ok);
+        const sent = res.value;
+        assert.ok(!sent.ok, `${b.mails.driver}: refused`);
+        assert.equal(sent.error.kind, "send-in-transaction-refused");
+        assert.match(sent.error.message, /andMail/);
+        assert.match(sent.error.message, /sendAlone/);
+        assert.equal(sentCount(b.metrics()), 0);
+      }
+      assert.equal(calls, 0);
+      assert.deepEqual(smtpServer.captured.commands, []);
+      const rows = await writtenMail(iso.db);
+      assert.equal(rows.ok && rows.value.length, 0);
+    } finally {
+      await smtpServer.close();
+      await iso.drop();
+    }
+  });
+
+  it("sendAlone returns the sender's error at once, and an SMTP refusal never names the recipient", async () => {
+    const smtpServer = await startMockSmtp({ rejectRcpt: true });
+    try {
+      const b = await buildMails(smtpEnv(smtpServer.port));
+      const msg = createMail(invoiceSent, { to: [addr("secret-recipient@private.example")], subject: "Test", text: "Hi" });
+      assert.ok(msg.ok);
+      const res = await b.mails.sendAlone(cx(), msg.value);
+      assert.ok(!res.ok);
+      assert.equal(res.error.kind, "send-failed");
+      assert.match(res.error.message, /550/);
+      assert.ok(!res.error.message.includes("secret-recipient@private.example"), res.error.message);
+      assert.equal(failureCount(b.metrics(), "orders:billing:invoice:sent"), 1);
+      assert.equal(sentCount(b.metrics()), 0);
+
+      const custom = await buildMails({ MAIL_DRIVER: "custom" }, { send: async () => err("quota exceeded") });
+      const failed = await custom.mails.sendAlone(cx(), msg.value);
+      assert.deepEqual(failed, { ok: false, error: { kind: "send-failed", message: "quota exceeded" } });
+
+      const fine = await buildMails({ MAIL_DRIVER: "custom" }, { send: async () => ok(undefined) });
+      assert.deepEqual(await fine.mails.sendAlone(cx(), msg.value), { ok: true, value: undefined });
+      assert.equal(sentCount(fine.metrics()), 1);
+    } finally {
+      await smtpServer.close();
+    }
+  });
+
+  it("writes the writer's trace context in the MAIL row's headers", async () => {
+    const iso = await freshDb();
+    try {
       const clock = FakeClock.atIso("2026-12-13T12:00:00Z");
-      const invoiceSent = defineMailType("orders:billing:invoice:sent", "Invoice sent");
       const app = App.declare({
         name: "orders",
         fs: memoryFileSystem({}),
-        env: memoryEnvironment({
-          APP_ENV: "test",
-          MAIL_DRIVER: "smtp",
-          MAIL_SMTP_HOST: "127.0.0.1",
-          MAIL_SMTP_PORT: String(smtpServer.port),
-          MAIL_SMTP_FROM: "Orders <noreply@orders.example>",
-          MAIL_SMTP_TLS: "none",
-        }),
+        env: memoryEnvironment({ APP_ENV: "test", MAIL_DRIVER: "platform" }),
         clock,
         logger: memoryLogger(clock),
       });
@@ -626,7 +768,6 @@ describe("PostgreSQL 18 outbox & standalone SMTP integration", () => {
       const mailsRes = decl.build(cfg.value.boot, iso.db);
       assert.ok(mailsRes.ok, JSON.stringify(mailsRes));
       const mails = mailsRes.value;
-      const cx = createContext({ client: ClientId.of("acme"), correlation: CorrelationId.of("corr-1") });
       const msg = createMail(invoiceSent, { to: [addr("ada@example.com")], subject: "S", text: "T" });
       assert.ok(msg.ok);
 
@@ -646,33 +787,13 @@ describe("PostgreSQL 18 outbox & standalone SMTP integration", () => {
         carrier: (use: string) => ({ traceparent: "tp", tracestate: `fw=${use}` }),
         end: () => {},
       } as unknown as ActiveSpan;
-      const sent = await withActiveSpan(span, () => mails.sendAlone(cx, msg.value));
+      const sent = await withActiveSpan(span, () => mails.sendAlone(cx(), msg.value));
       assert.ok(sent.ok, JSON.stringify(sent));
       assert.equal(names[0], "mail send");
-      const row = async () => {
-        const res = await iso.db.query(
-          "SELECT status, retry_count, error_message, headers::text AS headers FROM outbox_messages WHERE type = 'MAIL'",
-        );
-        assert.ok(res.ok);
-        return res.value.rows[0]!;
-      };
-      assert.deepEqual(JSON.parse(String((await row())["headers"])), { traceparent: "tp", tracestate: "fw=row" });
-
-      // A worker claimed the row and died: nothing is sent before the lease ends, and then it is.
-      await iso.db.execute("UPDATE outbox_messages SET status = 9 WHERE type = 'MAIL'");
-      clock.advanceMs(60_000);
-      const early = await processPendingMailBatch(iso.db, mails, { clock });
-      assert.deepEqual(early, { ok: true, value: 0 });
-      clock.advanceMs(5 * 60_000);
-      const late = await processPendingMailBatch(iso.db, mails, { clock });
-      assert.deepEqual(late, { ok: true, value: 1 });
-      const done = await row();
-      assert.equal(Number(done["status"]), 1);
-      assert.equal(Number(done["retry_count"]), 1);
-      assert.ok(smtpServer.captured.commands.includes("MAIL FROM:<noreply@orders.example>"));
-      assert.ok(smtpServer.captured.data.startsWith("From: Orders <noreply@orders.example>\r\n"));
+      const res = await iso.db.query("SELECT headers::text AS headers FROM outbox_messages WHERE type = 'MAIL'");
+      assert.ok(res.ok);
+      assert.deepEqual(JSON.parse(String(res.value.rows[0]!["headers"])), { traceparent: "tp", tracestate: "fw=row" });
     } finally {
-      await smtpServer.close();
       await iso.drop();
     }
   });

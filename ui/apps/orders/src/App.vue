@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // The orders application inside FwAppShell: the sidebar lists the pages the session may open, the
 // public pages (signed out, sign-in failed, unavailable: the kit's FwStandalonePage) stand alone (no session, no shell).
-import { FwAdminShell, FwAppShell, type AdminNavigationView, type FwNavItem } from "@seroni/ui";
+import { FwAdminShell, FwAppShell, type AdminNavigationView, type FwNavItem } from "@seroni/nuxt-ui";
 import UApp from "@nuxt/ui/components/App.vue";
 import { computed } from "vue";
 import { RouterView, useRoute } from "vue-router";

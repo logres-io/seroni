@@ -1,0 +1,27 @@
+{
+  "name": "@seroni/ui",
+  "version": "0.3.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "@seroni/core": "workspace:*",
+    "@seroni/http": "workspace:*",
+    "@seroni/kit": "workspace:*",
+    "@seroni/longrun": "workspace:*",
+    "@seroni/push-server": "workspace:*",
+    "@seroni/schema": "workspace:*",
+    "@seroni/theme": "workspace:*",
+    "@seroni/views": "workspace:*",
+    "@seroni/workflow": "workspace:*"
+  },
+  "devDependencies": {
+    "@seroni/testing": "workspace:*",
+    "@seroni/usecase": "workspace:*"
+  }
+}

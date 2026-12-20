@@ -20,6 +20,7 @@ import io.logres.seroni.flags.FlagDefinition;
 import io.logres.seroni.http.Routes;
 import io.logres.seroni.locks.Locks;
 import io.logres.seroni.longrun.LongRuns;
+import io.logres.seroni.push.Pushes;
 import java.io.PrintStream;
 import java.net.URI;
 import java.sql.SQLException;
@@ -404,6 +405,18 @@ public final class FlowCatalyst {
       return catalog;
     }
 
+    /**
+     * The application's declared job types (write-path contract section 7b), sorted by code, one
+     * entry per code: those its definitions declare ({@link Definitions#jobTypes}; none while the
+     * module is disabled, since nothing is validated then) and those its receivers take ({@link
+     * Receivers#onJob}). Complete once the receivers are sealed, when {@code boot} has run.
+     *
+     * @return the entries, each with its code, payload class name, declaring module and endpoints
+     */
+    public List<JobTypeEntry> jobTypes() {
+      return receivers.jobTypeList();
+    }
+
     public DefinitionSync sync() {
       return sync;
     }
@@ -435,6 +448,7 @@ public final class FlowCatalyst {
     private @Nullable Locks locks;
     private AdminDefinitions.Options adminRole = AdminDefinitions.Options.DEFAULTS;
     private @Nullable PermissionMapper permissionMapping;
+    private @Nullable Pushes pushes;
 
     private Builder(Boot boot) {
       this.boot = boot;
@@ -452,6 +466,20 @@ public final class FlowCatalyst {
 
     public Builder locks(@Nullable Locks locks) {
       this.locks = locks;
+      return this;
+    }
+
+    /**
+     * Hands over the push module whose topic rules and ticket keys the sync sends the push gateway
+     * (category {@link DefinitionSync.Category#PUSH}), by the {@code sync} command and, when {@code
+     * flowcatalyst.sync.on-boot} is set, at start-up. With the module disabled they are not synced
+     * (one warning at start-up).
+     *
+     * @param pushes the push module, or null for none
+     * @return this builder
+     */
+    public Builder pushes(@Nullable Pushes pushes) {
+      this.pushes = pushes;
       return this;
     }
 
@@ -488,6 +516,7 @@ public final class FlowCatalyst {
       List<AdminSection> sections = Admin.sections(boot);
       OperatorsOnlyGuard guard = OperatorsOnlyGuard.of(sections, permissionMapping);
       DefinitionCatalog catalog = buildCatalog(boot, config, client, guard, sections, adminRole);
+      receivers.declareJobTypes(catalog.jobTypes());
       DefinitionSync sync =
           new DefinitionSync(
               client,
@@ -503,7 +532,8 @@ public final class FlowCatalyst {
               boot.contributions(PlatformMetering.MeterDefinition.class),
               boot.contributions(PlatformMail.MailTypeDefinition.class),
               boot.contributions(PlatformResources.ResourceSource.class),
-              config);
+              config,
+              pushes);
 
       boot.command(
           new Boot.BootCommand() {
@@ -551,6 +581,10 @@ public final class FlowCatalyst {
 
       if (!client.isEnabled()) {
         LOG.info("logres is disabled (logres.enabled=false)");
+        if (pushes != null) {
+          LOG.warn(
+              "logres is disabled (logres.enabled=false): the push rules and ticket keys are not synced to the push gateway");
+        }
         boot.onStarted(ID, () -> ReceiverMount.open(boot, client, receivers, locks));
         return new Service(boot, client, receivers, catalog, sync);
       }

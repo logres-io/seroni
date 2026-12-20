@@ -300,7 +300,7 @@ func (u notifyThing) Execute(_ context.Context, cx fw.Context, a usecase.Authori
 	plan := usecase.NewPlan(paidEvent{Meta: u.events.Metadata(cx, event.MustType("orders:things:thing:noted"), p.id), ID: p.id},
 		usecase.Insert(usecase.NewFresh(cx, p), paidRepo{}))
 	if u.job {
-		job, err := usecase.NewDispatchJob("orders:things:notify", "https://orders.test/fc/dispatch", usecase.JobID("dj_"+p.id),
+		job, err := usecase.NewDispatchJob("orders:things:notify", "https://orders.test/fc/dispatch",
 			usecase.JSONPayload(map[string]string{"id": "recv-" + p.id}))
 		if err != nil {
 			return nil, err

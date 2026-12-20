@@ -45,6 +45,12 @@ function memoryFs(): FileSystemPort {
     async readText() {
       return err("not-found" as const);
     },
+    async readBytes() {
+      return err("not-found" as const);
+    },
+    async listFiles() {
+      return err("not-found" as const);
+    },
     async exists() {
       return false;
     },

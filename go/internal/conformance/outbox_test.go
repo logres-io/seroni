@@ -135,18 +135,27 @@ func TestOutboxInsertIsTheSharedStatement(t *testing.T) {
 // TestOutboxVector writes every case's events, dispatch jobs and audit entry with the Go outbox
 // writer and compares every stored column with the rows the Java writer stored, the payload text
 // byte for byte.
-func TestOutboxVector(t *testing.T) { checkOutboxVector(t, outboxVector) }
+func TestOutboxVector(t *testing.T) { checkOutboxVector(t, outboxVector, false) }
+
+// TestOutboxVectorThroughJobTypes writes outbox.json and outbox-timers.json again with every job
+// whose payload is JSON made through a declared job type (usecase.JobType.Job; write-path contract
+// section 7b, owner ruling 2026-12-18): the rows are the vector's, byte for byte, so a job type
+// writes the row the string builder writes.
+func TestOutboxVectorThroughJobTypes(t *testing.T) {
+	t.Run("outbox", func(t *testing.T) { checkOutboxVector(t, outboxVector, true) })
+	t.Run("timers", func(t *testing.T) { checkOutboxVector(t, outboxTimersVector, true) })
+}
 
 // TestOutboxPushVector writes outbox-push.json's PUSH rows (push.driver=platform, push contract
 // amendment 17.17) with the same writer and compares them the same way, and checks that a push the
 // vector lists as invalid is refused with its code.
-func TestOutboxPushVector(t *testing.T) { checkOutboxVector(t, outboxPushVector) }
+func TestOutboxPushVector(t *testing.T) { checkOutboxVector(t, outboxPushVector, false) }
 
 // TestOutboxTimersVector writes outbox-timers.json's scheduled and bounded dispatch jobs (the
 // durable timers) and compares them the same way, and checks the builder's refusals of them.
-func TestOutboxTimersVector(t *testing.T) { checkOutboxVector(t, outboxTimersVector) }
+func TestOutboxTimersVector(t *testing.T) { checkOutboxVector(t, outboxTimersVector, false) }
 
-func checkOutboxVector(t *testing.T, file string) {
+func checkOutboxVector(t *testing.T, file string, viaJobTypes bool) {
 	t.Helper()
 	t.Parallel()
 	var doc outboxDoc
@@ -188,7 +197,7 @@ func checkOutboxVector(t *testing.T, file string) {
 			}
 			var jobs []usecase.DispatchJob
 			for _, raw := range c.DispatchJobs {
-				j, err := dispatchJob(t, raw)
+				j, err := vectorDispatchJob(t, raw, viaJobTypes)
 				if err != nil {
 					t.Fatalf("dispatch job %s: %v", raw, err)
 				}
@@ -370,6 +379,22 @@ func auditFields(t *testing.T, raw jsontext.Value) []usecase.AuditField {
 
 func dispatchJob(t *testing.T, raw jsontext.Value) (usecase.DispatchJob, error) {
 	t.Helper()
+	return vectorDispatchJob(t, raw, false)
+}
+
+// vectorJobData is the payload of every vector job whose payload is JSON, as a Go type: a job made
+// through a declared job type carries one (write-path contract section 7b). Empty members are left
+// out, so the vector's {} is the zero value.
+type vectorJobData struct {
+	InvoiceID string `json:"invoiceId,omitempty"`
+	Amounts   []int  `json:"amounts,omitempty"`
+	OrderID   string `json:"orderId,omitempty"`
+}
+
+// vectorDispatchJob builds a vector job with the string builder, or, when viaJobType is set and the
+// job's payload is JSON, through a job type declared for its code with vectorJobData as the payload.
+func vectorDispatchJob(t *testing.T, raw jsontext.Value, viaJobType bool) (usecase.DispatchJob, error) {
+	t.Helper()
 	var j struct {
 		ID               *string        `json:"id"`
 		Code             string         `json:"code"`
@@ -415,7 +440,14 @@ func dispatchJob(t *testing.T, raw jsontext.Value) (usecase.DispatchJob, error) 
 	}
 	str(j.Source, usecase.Source)
 	str(j.Subject, usecase.Subject)
-	if len(j.JSONPayload) > 0 {
+	typed := viaJobType && j.PayloadText == nil
+	var data vectorJobData
+	switch {
+	case typed && len(j.JSONPayload) > 0:
+		if err := json.Unmarshal(j.JSONPayload, &data, json.RejectUnknownMembers(true)); err != nil {
+			t.Fatalf("the payload %s is not a vectorJobData (add its members): %v", j.JSONPayload, err)
+		}
+	case len(j.JSONPayload) > 0:
 		opts = append(opts, usecase.JSONPayload(j.JSONPayload))
 	}
 	if j.PayloadText != nil {
@@ -467,6 +499,13 @@ func dispatchJob(t *testing.T, raw jsontext.Value) (usecase.DispatchJob, error) 
 			}
 			opts = append(opts, f.opt(at))
 		}
+	}
+	if typed {
+		jt, err := usecase.NewJobType[vectorJobData](j.Code)
+		if err != nil {
+			return usecase.DispatchJob{}, err
+		}
+		return jt.Job(j.TargetURL, data, opts...)
 	}
 	return usecase.NewDispatchJob(j.Code, j.TargetURL, opts...)
 }

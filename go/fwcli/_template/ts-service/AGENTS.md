@@ -6,10 +6,10 @@ Sample Title (`sample-app`) is a TypeScript service on the Seroni framework, mad
 - `src/main.ts` picks the command (`serve`, `openapi`, `sync`); `src/app.ts` declares the modules,
   the roles and the event types `sync` sends, and builds the service in one linear function.
 - `src/sample-items/`, the sample item: `domain.ts` (values, permissions, event types), `repository.ts`,
-  `usecases.ts`, `api.ts` (typed operations in route groups), `admin.ts` (its admin section),
-  `review.ts` (the review timer's receiver), `module.ts` (its migrations). A second aggregate is a
-  second folder beside it (skill `flowcatalyst-application-layout`).
-- `migrations/`, `config/`, `test/`; `web/openapi.json` is generated. The admin area is JSON only.
+  `usecases.ts`, `api.ts` (typed operations in route groups), `pages.ts` (its pages), `admin.ts` (its
+  admin section: operation and page), `review.ts` (the review timer's receiver), `module.ts` (its
+  migrations). A second aggregate is a second folder beside it (skill `flowcatalyst-application-layout`).
+- `migrations/`, `config/`, `i18n/` (the pages' words), `test/`; `web/openapi.json` is generated.
 
 ## Commands
 
@@ -40,14 +40,14 @@ Sample Title (`sample-app`) is a TypeScript service on the Seroni framework, mad
   promise a call returns is used: log, count or return its failure (`handled-outcome`).
 - A value from outside becomes an id with `parse`; `ClientId.of` and the like are for literals
   (`literal-of`). A log line where a `Context` is at hand passes it (`log-context`).
-- A changeable aggregate has a `version` column, and `update` and `delete` put `version = expected` in
-  the `WHERE` (`version-check`).
+- A changeable aggregate has a `version` column; `update` and `delete` check it (`version-check`).
 - SQL is `defineQueries` with named parameters, every write included, checked by `test/sql.test.ts`.
   Kysely is only for a read whose filters, sorting or paging vary, or a batch insert of a variable
   number of rows; a test runs each form. Never build SQL from text; never edit a released migration.
 - No secret in the repository, a log or an error: values come from the environment or
   `config/secrets.local.yaml` (only when `APP_ENV` is `local` or `test`). A revealed secret, protected
   value or signed URL never reaches a log, an error, a span or audit data (`secret-sink`).
+- Pages are built with `h()` and the kit (`@seroni/views`, escaped); raw HTML only through `raw()` (`raw-html`).
 - Types are stripped, not compiled: no `enum`, namespace or parameter property; relative imports end
   in `.ts`; no `any`. Database tests run on a real PostgreSQL (`@seroni/testing`), never a mock.
 ## Skills

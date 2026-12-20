@@ -1,13 +1,13 @@
 # Specification: Process Managers, Scenarios & Per-Client Flow Selection
 
 Status: **Approved 2026-12-11 — implementation in progress**  
-Scope: `flowcatalyst-go` (platform coordinator, Scenarios, `INTEGRATION` ownership, console UI), `ingestor` / `function-api` (JVM Function SDK), `flowcatalyst-framework` (Go/Java/Rust in-app Process Managers & SDK client), `acme/mono-repo` (dedicated `Processes` admin pages & Scenario Picker UI).
+Scope: `flowcatalyst-go` (platform coordinator, Scenarios, `INTEGRATION` ownership, console UI), `ingestor` / `function-api` (JVM Function SDK), `flowcatalyst-framework` (Go/Java/Rust/TypeScript in-app Process Managers & SDK client), `acme/mono-repo` (dedicated `Processes` admin pages & Scenario Picker UI).
 
 ---
 
 ## 1. Motivation & Relationship to Durable Workflows
 
-FlowCatalyst now ships **Durable Workflows** (`go/workflow`, Java `framework-data`, Rust `fw-workflow`) for **command-started, imperative** long-running flows owned by one application (approvals, onboarding, sagas started by `wf.Start(...)`).
+FlowCatalyst now ships **Durable Workflows** (`go/workflow`, Java `framework-data`, Rust `fw-workflow`, TypeScript `@seroni/workflow`) for **command-started, imperative** long-running flows owned by one application (approvals, onboarding, sagas started by `wf.Start(...)`).
 
 Real B2B operational systems — especially across logistics, fulfilment, billing, and partner integrations — also have a second, distinct orchestration pattern: the **Process Manager**.
 
@@ -77,7 +77,7 @@ flowchart LR
    - Can still use declared read-only databases or allowed HTTP hosts if enrichment is needed during a transition decision.
 3. **Full Deployment (`EXECUTOR_REMOTE_HTTP` or `EXECUTOR_SELF_HOSTED`) — For very busy or local-DB-coupled processes**:
    - **Remote Decision Handler (`EXECUTOR_REMOTE_HTTP`)**: A dedicated Go, Java 25, or Rust service exposes a signed webhook implementing the exact same `Decision` contract as a JVM Function, scaling horizontally while `fc-server` still coordinates state and console visibility.
-   - **Self-Hosted In-App (`EXECUTOR_SELF_HOSTED`)**: Runs inside an application using `flowcatalyst-framework` (`go/process`, Java, Rust) on the application's own Postgres when a transition must commit local domain tables atomically with process state or handle extreme local throughput. Syncs its `Process` Mermaid, `Scenario` metadata, and optional lightweight instance lifecycle events (`started`, `transitioned`, `ended` — zero PII payloads) to the platform.
+   - **Self-Hosted In-App (`EXECUTOR_SELF_HOSTED`)**: Runs inside an application using `flowcatalyst-framework` (`go/process`, Java, Rust, TypeScript `@seroni/process` with its receiver in `@seroni/logres`) on the application's own Postgres when a transition must commit local domain tables atomically with process state or handle extreme local throughput. Syncs its `Process` Mermaid, `Scenario` metadata, and optional lightweight instance lifecycle events (`started`, `transitioned`, `ended` — zero PII payloads) to the platform.
 
 ---
 

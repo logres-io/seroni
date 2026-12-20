@@ -10,6 +10,7 @@ import (
 
 	"seroni.logres.io/go/event"
 	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/usecase"
 )
 
 // The definitions an application declares for the platform (flowcatalyst contract section 2).
@@ -227,6 +228,22 @@ func (d *Definitions) EventTypeOf(t event.Type, name, description string) *Defin
 	return d.EventType(t.String(), name, description)
 }
 
+// JobTypes declares job types the application sends (write-path contract section 7b), so that
+// [Platform.JobTypes] lists them. A job type the application receives is listed by its [OnJob]
+// registration and need not be declared; declare one the application sends to another application
+// or to an address outside the platform. Sending does not require it. [Build] refuses the zero
+// JobType, a code that does not start with the application's code (the platform creates a job only
+// under the code of the application that sends it) and a code declared twice.
+func (d *Definitions) JobTypes(types ...usecase.AnyJobType) *Definitions {
+	for _, t := range types {
+		d.reg.add(d.module, declaredJobType{code: t.Code(), payload: t.PayloadType()})
+	}
+	return d
+}
+
+// declaredJobType is a job type given to Definitions.JobTypes; module is set by the validation.
+type declaredJobType struct{ code, payload, module string }
+
 // Permission declares a permission.
 func (d *Definitions) Permission(code, description string) *Definitions {
 	d.reg.add(d.module, Permission{Code: code, Description: description})
@@ -275,6 +292,7 @@ type Catalog struct {
 	jobs          []ScheduledJob
 	processes     []Process
 	docs          []Doc
+	jobTypes      []declaredJobType
 }
 
 // EventTypes returns the event types.
@@ -403,6 +421,18 @@ func (v *validation) check(module string, def any) {
 		v.nonBlank(module, d.Code, "name", d.Name)
 		if v.unique(module, "process", d.Code) {
 			v.cat.processes = append(v.cat.processes, d)
+		}
+	case declaredJobType:
+		switch app, _, _ := strings.Cut(d.code, ":"); {
+		case d.code == "":
+			v.problem(module, "", usecase.ErrZeroJobType.Error())
+			return
+		case app != v.app:
+			v.problem(module, d.code, "job type code must start with the application '"+v.app+"': the platform creates a job only under the code of the application that sends it")
+		}
+		if v.unique(module, "job type", d.code) {
+			d.module = module
+			v.cat.jobTypes = append(v.cat.jobTypes, d)
 		}
 	case Doc:
 		if !slugPattern.MatchString(d.Slug) {

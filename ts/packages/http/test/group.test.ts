@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { ClientId, PrincipalId, createContext, ok, permission, type Context } from "@seroni/core";
 import { Str } from "@seroni/schema";
-import { TestClient, compileApp, group, resolvePlace, route } from "../src/index.ts";
+import { TestClient, compileApp, group, resolvePlace, route, type HttpMiddleware } from "../src/index.ts";
 
 const read = permission("items:item:read");
 const manage = permission("items:item:manage");
@@ -70,8 +70,8 @@ describe("group", () => {
   });
 
   it("applies the group's middleware outside the route's and its body limit", () => {
-    const a = async (s: never, n: (s: never) => Promise<Response>) => n(s);
-    const b = async (s: never, n: (s: never) => Promise<Response>) => n(s);
+    const a: HttpMiddleware = async (s, n) => n(s);
+    const b: HttpMiddleware = async (s, n) => n(s);
     const g = group({ prefix: "/m", middleware: [a], maxBodyBytes: 9 });
     const r = route({ method: "POST", at: g.at(""), middleware: [b], handler });
     assert.deepEqual(r.middleware, [a, b]);

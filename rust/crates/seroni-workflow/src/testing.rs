@@ -5,7 +5,9 @@ use std::sync::Arc;
 
 use jiff::{SignedDuration, Timestamp};
 use serde_json::Value;
-use seroni_core::{ClientId, Clock, Context, CorrelationId, PrincipalId, parse_instant};
+use seroni_core::{
+    ClientId, Clock, Context, CorrelationId, ExecutionId, PrincipalId, parse_instant,
+};
 use sqlx::Row;
 
 use crate::{ENDPOINT_NAME, WorkflowDelivery, WorkflowDisposition, WorkflowError, Workflows};
@@ -143,6 +145,9 @@ impl WorkflowTestPlatform {
             let principal = PrincipalId::new("svc_workflowtest")
                 .map_err(|e| WorkflowError::Payload(e.to_string()))?;
             let mut cx = Context::service(client, principal);
+            if let Ok(execution) = ExecutionId::new(&job.id) {
+                cx = cx.with_execution(execution);
+            }
             if let Ok(corr) = CorrelationId::new(&job.correlation_id) {
                 cx = cx.with_correlation(corr);
             }

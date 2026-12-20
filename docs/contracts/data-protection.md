@@ -2,7 +2,8 @@
 
 Status: **built in Go 2026-12-03** (`go/protect`; the key is written through `go/secrets` and the
 platform driver in `go/flowcatalyst`; section 16) for plan item N6, on the owner's go-ahead of the
-same day; **built in Java 2026-12-04** (`framework-protect`; section 17). Seven owner rulings are in (section 13); the other points this contract
+same day; **built in Java 2026-12-04** (`framework-protect`; section 17); built in Rust (`seroni-protect`) and in
+TypeScript 2026-12-17 (`@seroni/protect`), both passing `conformance/protect/`. Seven owner rulings are in (section 13); the other points this contract
 decides are listed there for the owner to confirm, with the points the build added (16 to 24).
 Security-sensitive: read the threat model (section 2) before changing anything here.
 

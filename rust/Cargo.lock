@@ -18,6 +18,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "alloc-no-stdlib"
+version = "3.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c2fb6cfd47bf496ff64095c20eaba0c201404ee38714d4142fcfa1dc334fcc7a"
+
+[[package]]
+name = "alloc-stdlib"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0b5c1865780388bfa186411ab5f247819487fc4864c6e9c3106611fa347586e1"
+dependencies = [
+ "alloc-no-stdlib",
+]
+
+[[package]]
 name = "allocator-api2"
 version = "0.2.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -779,6 +794,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "brotli"
+version = "9.1.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9071f285ed78f04f37d675abaaef5de7689e2f30a216c8dc6795465d81910a13"
+dependencies = [
+ "alloc-no-stdlib",
+ "alloc-stdlib",
+ "brotli-decompressor",
+]
+
+[[package]]
+name = "brotli-decompressor"
+version = "6.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cc031cd87c6529082b0b65c604e86af0ed7744841b17ccfe60b1e31fa606179e"
+dependencies = [
+ "alloc-no-stdlib",
+ "alloc-stdlib",
+]
+
+[[package]]
 name = "bs58"
 version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -817,7 +853,7 @@ dependencies = [
 
 [[package]]
 name = "cargo-seroni"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "serde",
  "seroni-core",
@@ -2108,7 +2144,7 @@ dependencies = [
 
 [[package]]
 name = "locks-demo"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "seroni-core",
  "seroni-db",
@@ -2355,7 +2391,7 @@ checksum = "7c87def4c32ab89d880effc9e097653c8da5d6ef28e6b539d313baaacfbafcbe"
 
 [[package]]
 name = "orders-demo"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -3272,7 +3308,7 @@ dependencies = [
 
 [[package]]
 name = "seroni-admin"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "axum",
  "http",
@@ -3289,7 +3325,7 @@ dependencies = [
 
 [[package]]
 name = "seroni-auth"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -3325,7 +3361,7 @@ dependencies = [
 
 [[package]]
 name = "seroni-client-lifecycle"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "axum",
  "bytes",
@@ -3363,7 +3399,7 @@ dependencies = [
 
 [[package]]
 name = "seroni-client-settings"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "regex",
  "serde",
@@ -3377,12 +3413,16 @@ dependencies = [
 
 [[package]]
 name = "seroni-conformance"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "axum",
+ "base64 0.22.1",
+ "brotli",
  "bytes",
+ "flate2",
  "hex",
  "http",
+ "http-body-util",
  "jiff 1.0.1",
  "serde",
  "serde_json",
@@ -3418,6 +3458,7 @@ dependencies = [
  "sqlx",
  "tempfile",
  "tokio",
+ "tokio-stream",
  "tokio-util",
  "tracing",
  "uuid",
@@ -3425,7 +3466,7 @@ dependencies = [
 
 [[package]]
 name = "seroni-core"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "futures",
  "indexmap 2.14.2",
@@ -3448,7 +3489,7 @@ dependencies = [
 
 [[package]]
 name = "seroni-db"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "hex",
  "jiff 1.0.1",
@@ -3463,7 +3504,7 @@ dependencies = [
 
 [[package]]
 name = "seroni-doclinks"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -3497,7 +3538,7 @@ dependencies = [
 
 [[package]]
 name = "seroni-flags"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "jiff 1.0.1",
  "redis",
@@ -3514,11 +3555,13 @@ dependencies = [
 
 [[package]]
 name = "seroni-http"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
+ "brotli",
  "bytes",
+ "flate2",
  "futures",
  "hex",
  "http",
@@ -3552,7 +3595,7 @@ dependencies = [
 
 [[package]]
 name = "seroni-httpclient"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -3573,7 +3616,7 @@ dependencies = [
 
 [[package]]
 name = "seroni-i18n"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "http",
  "serde",
@@ -3583,7 +3626,7 @@ dependencies = [
 
 [[package]]
 name = "seroni-locks"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "futures",
  "hex",
@@ -3604,7 +3647,7 @@ dependencies = [
 
 [[package]]
 name = "seroni-logres"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -3629,7 +3672,9 @@ dependencies = [
  "seroni-longrun",
  "seroni-mail",
  "seroni-openapi-derive",
+ "seroni-push",
  "seroni-secrets",
+ "seroni-usecase",
  "seroni-workflow",
  "sha2 0.10.9",
  "sqlx",
@@ -3644,7 +3689,7 @@ dependencies = [
 
 [[package]]
 name = "seroni-longrun"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "axum",
  "futures",
@@ -3675,9 +3720,8 @@ dependencies = [
 
 [[package]]
 name = "seroni-mail"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
- "base64 0.22.1",
  "http",
  "jiff 1.0.1",
  "rustls",
@@ -3700,7 +3744,7 @@ dependencies = [
 
 [[package]]
 name = "seroni-mcp"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -3723,7 +3767,7 @@ dependencies = [
 
 [[package]]
 name = "seroni-measure"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "jiff 1.0.1",
  "num-bigint",
@@ -3736,7 +3780,7 @@ dependencies = [
 
 [[package]]
 name = "seroni-metering"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "axum",
  "http",
@@ -3761,7 +3805,7 @@ dependencies = [
 
 [[package]]
 name = "seroni-objectstore"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "aws-config",
  "aws-sdk-s3",
@@ -3793,7 +3837,7 @@ dependencies = [
 
 [[package]]
 name = "seroni-openapi-derive"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3802,7 +3846,7 @@ dependencies = [
 
 [[package]]
 name = "seroni-partitions"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "jiff 1.0.1",
  "regex",
@@ -3816,7 +3860,7 @@ dependencies = [
 
 [[package]]
 name = "seroni-process"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -3825,7 +3869,7 @@ dependencies = [
 
 [[package]]
 name = "seroni-protect"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "base64 0.22.1",
  "hex",
@@ -3847,37 +3891,34 @@ dependencies = [
 
 [[package]]
 name = "seroni-push"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
- "bytes",
- "futures",
  "http",
  "jiff 1.0.1",
  "rand 0.9.5",
- "redis",
  "ring",
  "serde",
  "serde_json",
  "seroni-core",
  "seroni-db",
  "seroni-http",
- "seroni-locks",
- "seroni-partitions",
- "seroni-redis",
+ "seroni-logres",
  "seroni-test",
+ "seroni-usecase",
  "sqlx",
+ "tempfile",
  "thiserror",
  "tokio",
- "tokio-stream",
- "tokio-util",
  "tracing",
+ "tracing-subscriber",
+ "url",
 ]
 
 [[package]]
 name = "seroni-ratelimit"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "hex",
  "http",
@@ -3893,7 +3934,7 @@ dependencies = [
 
 [[package]]
 name = "seroni-redis"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "redis",
  "seroni-core",
@@ -3905,7 +3946,7 @@ dependencies = [
 
 [[package]]
 name = "seroni-secrets"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "jiff 1.0.1",
  "lru",
@@ -3920,10 +3961,11 @@ dependencies = [
 
 [[package]]
 name = "seroni-test"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "rand 0.9.5",
  "redis",
+ "serde_json",
  "sqlx",
  "testcontainers",
  "testcontainers-modules",
@@ -3932,7 +3974,7 @@ dependencies = [
 
 [[package]]
 name = "seroni-trace"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "axum",
  "http",
@@ -3952,7 +3994,7 @@ dependencies = [
 
 [[package]]
 name = "seroni-ui"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -3971,17 +4013,19 @@ dependencies = [
  "seroni-core",
  "seroni-http",
  "seroni-i18n",
+ "seroni-longrun",
  "seroni-push",
  "sha2 0.10.9",
  "thiserror",
  "tokio",
  "tokio-stream",
+ "tracing",
  "url",
 ]
 
 [[package]]
 name = "seroni-usecase"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "futures",
  "jiff 1.0.1",
@@ -3995,12 +4039,11 @@ dependencies = [
  "thiserror",
  "tokio",
  "tracing",
- "url",
 ]
 
 [[package]]
 name = "seroni-workflow"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "jiff 1.0.1",
  "regex",
@@ -4008,11 +4051,14 @@ dependencies = [
  "serde_json",
  "seroni-core",
  "seroni-db",
+ "seroni-logres",
  "seroni-partitions",
+ "seroni-push",
  "seroni-test",
  "seroni-trace",
  "seroni-usecase",
  "sqlx",
+ "tempfile",
  "thiserror",
  "tokio",
  "tracing",

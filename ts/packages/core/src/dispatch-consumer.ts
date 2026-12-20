@@ -10,9 +10,9 @@ export type DispatchAnswer =
   | { readonly kind: "reject"; readonly reason: string };
 
 /**
- * A module whose own dispatch jobs something must deliver: `Runs` (long runs) and `Workflows`. The
- * standalone outbox worker (`OutboxWorker.serve`) and the platform integration each connect one, and
- * the module knows neither.
+ * A module whose own dispatch jobs something must deliver: `Runs` (long runs) and `Workflows`. In
+ * production the platform integration connects one (the platform delivers the jobs to its
+ * receivers); the module does not know it.
  */
 export interface DispatchConsumer {
   /** The module's id, for start-up problems and logs. */

@@ -13,29 +13,27 @@ import (
 // stepPush is the step code of a push that cannot be written (push contract section 2).
 const stepPush = "PUSH"
 
-// pushStep is a push to clients: a row of fw_push_outbox (or, with push.driver=platform, a PUSH row
-// of outbox_messages) written by the runner, with the Context's client.
+// pushStep is a push to clients: a PUSH row of the application's outbox (outbox_messages) written by
+// the runner, with the Context's client. The platform's push gateway delivers it (push contract
+// section 18).
 type pushStep struct {
 	topic, typ, data string
-	id, clientCode   string // platform driver only
-	group            string // platform driver only: the outbox message group, "" for the topic
-	ungrouped        bool   // platform driver only
-	err              error  // the push was refused when it was built
+	id, clientCode   string
+	group            string // the outbox message group, "" for the topic
+	ungrouped        bool
+	err              error // the push was refused when it was built
 }
 
-// PushOption changes how a push is written. PushID and PushClientCode only exist on the platform
-// driver's outbox row: with the hosted drivers (postgres, redis) a push that carries them fails the
-// run as INTERNAL / INVALID_PUSH (reason OPTION_UNSUPPORTED) rather than lose them silently. The
-// message group options are ordering hints of that row; the hosted drivers log in commit order
-// whatever they are, so they have no effect there.
+// PushOption changes how a push is written: its message group ([PushMessageGroup],
+// [PushUngrouped]), its id ([PushID]) and the client it names ([PushClientCode]).
 type PushOption func(*pushStep)
 
 // PushID sets the push id, which is the outbox row id and the payload's pushId (1 to 26 characters
-// [0-9A-Za-z_-]); without it a TSID is generated. Platform driver only.
+// [0-9A-Za-z_-]); without it a TSID is generated.
 func PushID(id string) PushOption { return func(p *pushStep) { p.id = id } }
 
 // PushClientCode names the client the push is for by identifier, instead of the Context's client
-// (the row's client_id stays the Context's). Platform driver only.
+// (the row's client_id stays the Context's).
 func PushClientCode(code string) PushOption { return func(p *pushStep) { p.clientCode = code } }
 
 // PushMessageGroup sets the outbox message group of the push's row; the default is the topic, so
@@ -83,10 +81,10 @@ func NewPush(topic, typ string, data any, opts ...PushOption) (PushMsg, error) {
 }
 
 // Push adds a push to clients (push contract section 2): a small message to the browsers, apps and
-// devices listening on topic, written to fw_push_outbox in the attempt's transaction, in plan order,
-// for the Context's client. With push.driver=platform it is written as a PUSH row of the
-// application's outbox instead (contract amendment 17.17), in the same transaction. It is sent only
-// if the transaction commits; a failed attempt writes none.
+// devices listening on topic, written as a PUSH row of the application's outbox (contract
+// amendment 17.17) in the attempt's transaction, in plan order, for the Context's client, and
+// delivered by the platform's push gateway. It is sent only if the transaction commits; a failed
+// attempt writes none.
 // It is not an event: it is not audited, is never the result and does not count as the plan's
 // event. data must marshal to a JSON object (a map, a struct, or JSON text as jsontext.Value or
 // []byte), at most push.max-data-bytes (the runner's [WithPushMaxDataBytes]). A topic, type or data
@@ -115,13 +113,6 @@ func WithPushMaxDataBytes(n int) RunnerOption {
 	return func(r *Runner) { r.pushMax = n }
 }
 
-// WithPlatformPushes makes the runner write a push as a PUSH row of the application's outbox,
-// for the platform's push gateway (push.driver=platform), instead of a row of fw_push_outbox.
-// push.Pushes.RunnerOption passes it when the module's driver is platform.
-func WithPlatformPushes() RunnerOption {
-	return func(r *Runner) { r.platformPush = true }
-}
-
 func (pushStep) step()                                  {}
 func (pushStep) aggregate() (fw.ClientID, Entity, bool) { return fw.ClientID{}, Entity{}, false }
 
@@ -130,8 +121,7 @@ func (pushStep) apply(context.Context, *database.Tx) (bool, error) {
 	return false, errors.New("usecase: a push step is written by the runner")
 }
 
-// checkPush is step 3 for a push: refused when it was built, or larger than the runner allows, or
-// carrying what the runner's driver cannot write.
+// checkPush is step 3 for a push: refused when it was built, or larger than the runner allows.
 func (r *Runner) checkPush(p pushStep) error {
 	if p.err != nil {
 		return p.err
@@ -139,15 +129,9 @@ func (r *Runner) checkPush(p pushStep) error {
 	if limit := r.pushMax; len(p.data) > limit {
 		return &pushrow.Error{Reason: pushrow.DataTooLarge, Message: fmt.Sprintf("the data is %d bytes, more than %d", len(p.data), limit)}
 	}
-	if !r.platformPush && (p.id != "" || p.clientCode != "") {
-		return &pushrow.Error{Reason: pushrow.OptionUnsupported, Message: "PushID and PushClientCode need push.driver=platform"}
-	}
 	return nil
 }
 
 func (r *Runner) writePush(ctx context.Context, tx *database.Tx, cx fw.Context, p pushStep) error {
-	if r.platformPush {
-		return r.outbox.WritePushes(ctx, tx, PlatformPush{Context: cx, Step: p})
-	}
-	return pushrow.Insert(ctx, tx.Conn(), p.topic, p.typ, cx.Client(), p.data, r.clock.Now())
+	return r.outbox.WritePushes(ctx, tx, PlatformPush{Context: cx, Step: p})
 }

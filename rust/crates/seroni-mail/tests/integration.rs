@@ -738,7 +738,12 @@ mod pg_tests {
             MailError::InvalidMessage(ie) => {
                 assert_eq!(ie.reason(), InvalidMessageReason::TypeNotDeclared);
             }
-            MailError::Outbox(_) => panic!("expected InvalidMessage(TypeNotDeclared)"),
+            MailError::Outbox(_)
+            | MailError::Refused(_)
+            | MailError::Send(_)
+            | MailError::Expired => {
+                panic!("expected InvalidMessage(TypeNotDeclared)")
+            }
         }
     }
 

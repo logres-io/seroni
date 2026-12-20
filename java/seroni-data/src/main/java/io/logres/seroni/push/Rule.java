@@ -1,14 +1,16 @@
 package io.logres.seroni.push;
 
 import io.logres.seroni.context.Context;
+import io.logres.seroni.context.PrincipalId;
 import java.util.List;
 import org.jspecify.annotations.Nullable;
 
 /**
  * Says who may subscribe to the topics of a pattern without a ticket (push contract, 6.3). It is
- * data, not a callback, so a gateway can apply it too. {@code {principal}} must equal the context's
- * principal id, {@code {client}} the context's client, any other {@code {name}} matches one
- * segment, and every required permission must be held. A rule with neither {@code {principal}} nor
+ * data, not a callback: the service declares it and the sync sends it to the Logres push gateway,
+ * which applies it. {@code {principal}} must equal the subscriber's principal id, {@code {client}}
+ * the subscriber's client, any other {@code {name}} matches one segment, and every required
+ * permission must be held. A rule with neither {@code {principal}} nor
  * a required permission is refused ({@link #of}): a topic open to anyone is declared on purpose,
  * with {@link #open}.
  */
@@ -46,7 +48,7 @@ public final class Rule {
       throw new IllegalArgumentException(
           "push rule "
               + pattern
-              + ": a push rule needs a {principal} placeholder or a required permission; declare a deliberately open topic with PushModule.Builder.publicTopic");
+              + ": a push rule needs a {principal} placeholder or a required permission; declare a deliberately open topic with Pushes.Builder#publicTopic");
     }
     return new Rule(parsed, needs, false);
   }
@@ -90,46 +92,57 @@ public final class Rule {
     return open;
   }
 
-  String application() {
-    return pattern.application();
-  }
-
   /**
-   * Whether the rule lets a context subscribe to a topic. A request without credentials (a null
-   * context) is allowed only by an open rule without {@code {principal}} or {@code {client}}.
+   * Whether the rule lets the caller subscribe to a concrete topic (push contract 6.3), evaluated
+   * as the gateway evaluates it for a subscriber with credentials: the topic has the pattern's
+   * segments, {@code {principal}} is the caller's principal, {@code {client}} the caller's client,
+   * any other placeholder matches one segment, and every required permission is held. A caller
+   * with no context is a request without credentials: only a deliberately open rule that names
+   * neither {@code {principal}} nor {@code {client}} allows it.
    *
-   * @param context the request's context, null for none
-   * @param topic the topic
-   * @return true when allowed
+   * <p>A service uses this in the endpoint that mints a ticket, which applies no rule itself
+   * ({@link Pushes#ticket}).
+   *
+   * @param context the caller, or null for a request without credentials
+   * @param topic the topic, a concrete one
+   * @return true when the rule allows it
    */
   public boolean allows(@Nullable Context context, String topic) {
     if (context == null && !open) {
       return false;
     }
-    String[] segs = topic.split(":", -1);
+    String[] actual = topic.split(":", -1);
     List<String> expected = pattern.segments();
-    if (segs.length != expected.size()) {
+    if (actual.length != expected.size()) {
       return false;
     }
-    for (int i = 0; i < segs.length; i++) {
-      String s = expected.get(i);
-      if (s.equals("{principal}")) {
-        if (context == null || context.principal() == null || !context.principal().value().equals(segs[i])) {
+    for (int i = 0; i < actual.length; i++) {
+      String segment = expected.get(i);
+      if (segment.equals("{principal}")) {
+        PrincipalId principal = context == null ? null : context.principal();
+        if (principal == null || !principal.value().equals(actual[i])) {
           return false;
         }
-      } else if (s.equals("{client}")) {
-        if (context == null || !context.client().value().equals(segs[i])) {
+      } else if (segment.equals("{client}")) {
+        if (context == null || !context.client().value().equals(actual[i])) {
           return false;
         }
-      } else if (!TopicPattern.isPlaceholder(s) && !s.equals(segs[i])) {
+      } else if (!TopicPattern.isPlaceholder(segment) && !segment.equals(actual[i])) {
         return false;
       }
     }
+    if (context == null) {
+      return true;
+    }
     for (String permission : requires) {
-      if (context == null || !context.hasPermission(permission)) {
+      if (!context.hasPermission(permission)) {
         return false;
       }
     }
     return true;
+  }
+
+  String application() {
+    return pattern.application();
   }
 }

@@ -2,6 +2,8 @@
 .fw/schema/00_outbox__V000001__create_outbox_messages.sql	
 .fw/schema/00_outbox__V000002__widen_outbox_client_id.sql	
 .fw/schema/00_outbox__V000003__outbox_worker_indexes.sql	
+.fw/schema/00_outbox__V000004__drop_outbox_worker_indexes.sql	
+.fw/schema/00_outbox__V000005__outbox_messages_pending_age_index.sql	
 .fw/schema/01_repair-people__V000001__create_repair_people.sql	plural words,plural_snake
 .github/workflows/ci.yml	
 .gitignore	

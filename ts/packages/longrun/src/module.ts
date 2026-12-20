@@ -247,7 +247,7 @@ async function buildRuns(
   if (local && env !== "local" && env !== "test") {
     add(
       MODULE_ID,
-      `localDelivery delivers the runs' dispatch jobs in this process and is allowed only when APP_ENV is local or test (it is '${env}'); in every other environment the platform delivers them (serveLongRuns), or the standalone outbox worker (OutboxWorker.serve)`,
+      `localDelivery delivers the runs' dispatch jobs in this process and is allowed only when APP_ENV is local or test (it is '${env}'); in every other environment the platform delivers them to the integration module's receivers (serveLongRuns)`,
     );
   }
 
@@ -493,8 +493,8 @@ export class Runs implements DispatchConsumer {
   }
 
   /**
-   * Handles the body of one dispatch job: `deliver` behind the checks of the payload. What delivers
-   * the jobs calls it (`OutboxWorker.serve`, `serveLongRuns` of the platform integration).
+   * Handles the body of one dispatch job: `deliver` behind the checks of the payload. In production
+   * the platform delivers the jobs to the integration module's receivers, which call it (`serveLongRuns`).
    */
   async consume(
     ctx: Context,

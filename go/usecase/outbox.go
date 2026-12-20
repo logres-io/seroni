@@ -37,7 +37,10 @@ var insertNumbered = sqltext.Number(insertSQL)
 func InsertStatement() string { return insertSQL }
 
 // OutboxMigrations returns the outbox migration set's files: V0001 is the FlowCatalyst SDK's
-// table byte for byte, V0002 widens client_id to 100 characters.
+// table byte for byte, V0002 widens client_id to 100 characters, V0003 added four indexes for the
+// removed in-process worker and V0004 drops them, and V0005 builds the index the Logres outbox
+// poller needs to serve a backlog oldest first, (created_at, id) WHERE status = 0, CONCURRENTLY
+// and outside a transaction (its first line is [database.NoTransactionMarker]).
 func OutboxMigrations() fs.FS {
 	sub, err := fs.Sub(migrationFiles, "migrations")
 	if err != nil {

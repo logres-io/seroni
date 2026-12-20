@@ -552,7 +552,7 @@ impl ClientRegistry {
             .map_err(|e| internal_uc(format!("write audit: {e}")))?;
 
         for cb in after_commits {
-            cb();
+            cb().await;
         }
         Ok(true)
     }
@@ -562,7 +562,7 @@ impl ClientRegistry {
         tx: &'a mut Tx,
         cx: &'a Context,
         step: ModuleStep<'static>,
-        after_commits: &'a mut Vec<Box<dyn FnOnce() + Send>>,
+        after_commits: &'a mut Vec<Box<dyn FnOnce() -> seroni_core::BoxFuture<'static, ()> + Send>>,
     ) -> seroni_core::BoxFuture<'a, Result<(), UseCaseError>> {
         Box::pin(async move {
             match step {

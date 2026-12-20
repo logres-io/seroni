@@ -200,9 +200,6 @@ describe("@seroni/logres — full 13-category definition sync & client-managed r
         warnings.push(`${msg} ${JSON.stringify(fields ?? {})}`);
       },
       error() {},
-      child() {
-        return logger;
-      },
     };
 
     const platform = makePlatform({ logger });

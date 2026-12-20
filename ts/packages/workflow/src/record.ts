@@ -152,6 +152,21 @@ export const CLEAR_WAITING_STATE = `UPDATE fw_workflow_waits
 
 export const DELETE_WAITS_BY_RUN = "DELETE FROM fw_workflow_waits WHERE run_id = $1";
 
+function tokenList(tokens: number, from: number): string {
+  return Array.from({ length: tokens }, (_, i) => `$${i + from}`).join(", ");
+}
+
+/** Releases the tokens of a wait that ended ($1 run, $2.. its tokens), and any row still marked waiting. */
+export function releaseWaitTokens(tokens: number): string {
+  return `DELETE FROM fw_workflow_waits WHERE run_id = $1 AND (waiting = TRUE OR token IN (${tokenList(tokens, 2)}))`;
+}
+
+/** Discards the unconsumed signals stored for released tokens ($1 run, $2 now, $3.. the tokens): consumed, no handler runs. */
+export function discardResumes(tokens: number): string {
+  return `UPDATE fw_workflow_resumes SET consumed_at = $2::timestamptz
+  WHERE run_id = $1 AND token IN (${tokenList(tokens, 3)}) AND consumed_at IS NULL`;
+}
+
 export const SELECT_WAIT_OWNER = "SELECT run_id, waiting FROM fw_workflow_waits WHERE client_id = $1 AND token = $2 FOR UPDATE";
 
 export const SELECT_NEXT_RESUME_SEQ =
@@ -161,7 +176,7 @@ export const INSERT_RESUME = `INSERT INTO fw_workflow_resumes (run_id, token, se
   VALUES ($1, $2, $3, $4, $5::text::jsonb, $6, $7, $8::timestamptz)`;
 
 export function selectNextResume(tokens: number): string {
-  const ph = Array.from({ length: tokens }, (_, i) => `$${i + 2}`).join(", ");
+  const ph = tokenList(tokens, 2);
   return `SELECT token, seq, payload::text AS payload, COALESCE(resumed_by, '') AS resumed_by, COALESCE(traceparent, '') AS traceparent
   FROM fw_workflow_resumes
   WHERE run_id = $1 AND token IN (${ph}) AND consumed_at IS NULL

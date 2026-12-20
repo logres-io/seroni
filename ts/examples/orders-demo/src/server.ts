@@ -19,9 +19,12 @@ import {
 } from "@seroni/core";
 import { DatabaseModule, type Db } from "@seroni/db";
 import { HttpModule, type HttpServing } from "@seroni/http";
+import { FlowCatalystModule } from "@seroni/logres";
+import type { AdminPlatformPort } from "@seroni/admin/platform";
 import { OpenApiModule, serveOperations, type DocumentSpec } from "@seroni/openapi";
 import { createServerAdapter, createSqlClient } from "@seroni/runtime";
 import { Events, OutboxModule, UseCaseRunner } from "@seroni/usecase";
+import { bindOrdersAdmin, ordersAdmin, ordersAdminDocument, platformParts } from "./admin.ts";
 import { bindOrderOperations, orderOperations } from "./api/routes.ts";
 import { addLineUseCase, cancelOrderUseCase, placeOrderUseCase } from "./app/usecases.ts";
 import { ORDERS_MANAGE, ORDERS_READ } from "./domain/orders.ts";
@@ -48,20 +51,28 @@ export interface OrdersDemo {
 
 export interface DeclaredOrdersDemo {
   readonly app: Declaring;
-  build(boot: Boot): Promise<Result<OrdersDemo, StartupError>>;
+  /** `platform` is the connection the platform sections read; the demo's own (`flowcatalyst.*`) when left out. */
+  build(boot: Boot, options?: { readonly platform?: AdminPlatformPort }): Promise<Result<OrdersDemo, StartupError>>;
+}
+
+export interface OrdersDemoOptions extends Pick<AppDeclareOptions, "env" | "clock" | "logger"> {
+  /**
+   * Serves the whole admin area too, and its document is `ordersAdminDocument`
+   * (conformance/openapi/orders-demo-admin.json); without it the demo is the orders API alone.
+   */
+  readonly admin?: boolean;
 }
 
 /**
  * The service in one linear function: the modules are declared, then built from the configuration.
  * The options are for tests: an environment, a clock and a logger of their own.
  */
-export function declareOrdersDemo(
-  options: Pick<AppDeclareOptions, "env" | "clock" | "logger"> = {},
-): DeclaredOrdersDemo {
+export function declareOrdersDemo(options: OrdersDemoOptions = {}): DeclaredOrdersDemo {
+  const { admin, ...appOptions } = options;
   const app = App.declare({
     name: "orders-demo",
     configDir: fileURLToPath(new URL("../config", import.meta.url)),
-    ...options,
+    ...appOptions,
   });
   const database = app.module(DatabaseModule);
   app.module(OutboxModule);
@@ -71,12 +82,13 @@ export function declareOrdersDemo(
   });
   const http = app.module(HttpModule);
   const auth = app.module(AuthModule);
+  const platformModule = admin === true ? app.module(FlowCatalystModule) : undefined;
   // `openapi` and `routes` run before configuration is read
-  app.module(OpenApiModule).document(ordersDocument);
+  app.module(OpenApiModule).document(admin === true ? ordersAdminDocument : ordersDocument);
 
   return {
     app,
-    async build(boot) {
+    async build(boot, buildOptions = {}) {
       const databases = await database.build(boot, createSqlClient);
       if (!databases.ok) return databases;
       const db = databases.value.defaultDb();
@@ -85,14 +97,36 @@ export function declareOrdersDemo(
       const signIn = auth.build(boot, {
         sessions: { database: db },
         // an access token brings its scopes, a person what the roles grant here
-        permissionMapper: unionMappers(scopesMapper, byRole(roles)),
+        permissionMapper: unionMappers(
+          scopesMapper,
+          byRole(admin === true ? { ...roles, "orders-demo:admin": ordersAdmin.permissions() } : roles),
+        ),
       });
       if (!signIn.ok) return signIn;
 
       const events = new Events(ids, clock);
+      // the admin area: the framework's operations, the platform's sections and the orders overview
+      const adminOperations = [];
+      if (admin === true && platformModule !== undefined) {
+        const platform = buildOptions.platform ?? (() => {
+          const built = platformModule.build(boot, { db });
+          return built.ok ? built.value.platform : built;
+        })();
+        if ("ok" in platform) return platform;
+        const framework = ordersAdmin.build(boot);
+        if (!framework.ok) return framework;
+        adminOperations.push(...framework.value, ...bindOrdersAdmin({ db, logger }));
+        for (const part of platformParts) {
+          const bound = part.bind(platform, logger);
+          if (!bound.ok) return bound;
+          adminOperations.push(...bound.value);
+        }
+      }
       const routes = serveOperations(
-        orderOperations,
-        bindOrderOperations({
+        admin === true ? [...orderOperations, ...ordersAdmin.operations] : orderOperations,
+        [
+          ...adminOperations,
+          ...bindOrderOperations({
           db,
           runner: new UseCaseRunner({ db, clock, ids, metrics, logger }),
           placeOrder: placeOrderUseCase({ ids, events }),
@@ -100,6 +134,7 @@ export function declareOrdersDemo(
           cancelOrder: cancelOrderUseCase({ ids, events }),
           logger,
         }),
+        ],
       );
       if (!routes.ok) return routes;
 

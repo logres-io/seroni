@@ -22,6 +22,7 @@ import {
   writeUrl,
   type S3StoreOptions,
 } from "../src/index.ts";
+import { fetchOf } from "./fetch-fake.ts";
 import { TEST_BUCKET, TEST_CREDS, TEST_REGION, startMockS3, type MockS3Server } from "./mock-s3.ts";
 
 async function readAll(stream: ReadableStream<Uint8Array>): Promise<Uint8Array> {
@@ -66,7 +67,6 @@ describe("S3 driver with AWS SigV4 verification", () => {
       maxStreamBytes: 12 * 1024 * 1024,
       clock,
     });
-    assert.equal(created.ok, true);
     if (!created.ok) throw new Error(created.error);
     store = created.value;
   });
@@ -98,12 +98,12 @@ describe("S3 driver with AWS SigV4 verification", () => {
   it("supports virtual-hosted-style URLs when forcePathStyle is false and no endpoint is set", async () => {
     let capturedUrl = "";
     let capturedAuth = "";
-    const fakeFetch: typeof fetch = async (input, init) => {
+    const fakeFetch: typeof fetch = fetchOf(async (input, init) => {
       capturedUrl = String(input);
       const h = new Headers(init?.headers);
       capturedAuth = h.get("authorization") ?? "";
       return new Response(null, { status: 200 });
-    };
+    });
     const vhRes = await createStore("vh", "my-prod-bucket", {
       region: "eu-west-1",
       credentials: TEST_CREDS,

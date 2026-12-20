@@ -1,8 +1,8 @@
 // Package assets serves the server-rendered UI's static files from an
 // instance: the kit stylesheet (the Tailwind build of ui-kit/theme), the
 // pinned Datastar bundle, the Lucide icon sprite, the islands (the code editor,
-// the diagram and Mermaid) and the licence notices they travel with. The
-// files are the Java module's (framework-ui/src/main/resources/fw-ui), copied
+// the diagram and Mermaid, the push listener) and the licence notices they travel with. The
+// files are the Java module's (java/seroni-ui/src/main/resources/fw-ui), copied
 // into this module by go/internal/conformance/sync-shared.sh; nothing is loaded
 // from a CDN. Contract: docs/contracts/server-rendered-ui.md section 4.
 //
@@ -74,6 +74,11 @@ const CodeEditorSHA256 = "409b5b50e1544b21cbc07b7d5a9bd36c8ac9fe2e5cbd29cf904b68
 
 // DiagramSHA256 is the sha256 of fc-diagram.js (hand-written, no build).
 const DiagramSHA256 = "a2e44d19efabcc50964f8fbaeb7da7d43e3c553864e3bb94ba185c75ca23945c"
+
+// PushSHA256 is the sha256 of fc-push.js as built by ui-kit/islands/push from its own source and
+// the push reader core (first-party code only; reproducible for the pinned build tools). A test
+// fails on a hand edit or an unrecorded rebuild.
+const PushSHA256 = "dc9369c2148d596f333cc003f87579fb21119d19a5ca980411ee8e6b273c7d2f"
 
 //go:embed files
 var embedded embed.FS
@@ -235,7 +240,7 @@ func Load(opts ...Option) (*Assets, error) {
 }
 
 // required are the files the module cannot work without.
-var required = []string{"kit.css", "datastar.js", SpriteName, "fc-code-editor.js", "fc-diagram.js", "mermaid.min.js"}
+var required = []string{"kit.css", "datastar.js", SpriteName, "fc-code-editor.js", "fc-diagram.js", "fc-push.js", "mermaid.min.js"}
 
 var symbolID = regexp.MustCompile(`<symbol id="i-([a-z0-9-]+)"`)
 

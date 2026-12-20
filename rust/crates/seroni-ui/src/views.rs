@@ -16,7 +16,7 @@ use seroni_i18n::{LocaleConfig, LocaleResolver};
 use thiserror::Error;
 use url::form_urlencoded;
 
-use crate::assets::{Assets, SPRITE_ALIAS_PATH, matches_etag};
+use crate::assets::{Assets, PUSH_SCRIPT, SPRITE_ALIAS_PATH, matches_etag};
 use crate::ds::{
     DatastarError, PatchOptions, SignalsOptions, format_patch_elements, format_patch_signals,
     format_redirect, is_datastar, is_local_path, sse_response,
@@ -26,6 +26,7 @@ use crate::kit::appshell::{
     AppShellProps, app_shell, html_attrs, nav_open_from_headers, nav_scroll_from_headers,
     shell_html_attrs, sidebar_collapsed_from_headers,
 };
+use crate::kit::push::{loopback_push_gateway_origin, push_gateway_origin};
 use crate::kit::theme::{theme_from_headers, theme_html_attrs};
 use crate::theme::{CLIENT_THEME_FILE_NAME, ClientTheme, ThemeError, check_file, css_version};
 
@@ -132,6 +133,73 @@ pub fn csp_with_image_sources(
     script_hashes: &[&str],
     image_sources: &[&str],
 ) -> Result<String, ViewsError> {
+    csp_with_sources(script_hashes, image_sources, &[])
+}
+
+/// [`csp_with_image_sources`] with extra connect sources after `connect-src 'self'` (contract
+/// section 6 rule 1, amended 2026-12-18): the origins a script of the page may send requests to,
+/// for example the platform's push gateway, which the `<fc-push>` element listens at:
+///
+/// ```text
+/// connect-src 'self' https://platform.example.com
+/// ```
+///
+/// A connect source follows the rule of an image source, to the letter: an `https` origin, one
+/// optional leading wildcard label, a port of 1 to 65535, nothing after the authority, ASCII upper
+/// case lowered, duplicates collapsed to the first, the given order kept, anything else an error.
+/// With no connect sources the policy is exactly [`csp_with_image_sources`]'s.
+///
+/// # Errors
+///
+/// Returns [`ViewsError::InvalidCsp`] if any script hash, image source or connect source is
+/// invalid.
+pub fn csp_with_sources(
+    script_hashes: &[&str],
+    image_sources: &[&str],
+    connect_sources: &[&str],
+) -> Result<String, ViewsError> {
+    csp_with_connects(script_hashes, image_sources, connect_sources, false)
+}
+
+/// [`csp_with_sources`] that also takes a plain-`http` loopback connect source, for local
+/// development (contract section 6 rule 1, amended 2026-12-18): `http://localhost` or
+/// `http://127.0.0.1` with an optional port of 1 to 65535 and nothing after
+/// (`^http://(localhost|127\.0\.0\.1)(:[1-9][0-9]{0,4})?$` after ASCII upper case is lowered).
+/// The application's wiring chooses it from its environment, for `local` and `test` only, as it
+/// does the plain-HTTP cookie option; this crate never reads the environment. Every other
+/// plain-`http` source is still refused: another host, a wildcard, a path, and `http://[::1]` (a
+/// policy cannot name an IPv6 address). An image source is never plain `http`.
+///
+/// # Errors
+///
+/// As [`csp_with_sources`].
+pub fn csp_with_loopback_sources(
+    script_hashes: &[&str],
+    image_sources: &[&str],
+    connect_sources: &[&str],
+) -> Result<String, ViewsError> {
+    csp_with_connects(script_hashes, image_sources, connect_sources, true)
+}
+
+fn csp_with_connects(
+    script_hashes: &[&str],
+    image_sources: &[&str],
+    connect_sources: &[&str],
+    allow_loopback: bool,
+) -> Result<String, ViewsError> {
+    let connect = connect_sources
+        .iter()
+        .map(|raw| validate_connect_source(raw, allow_loopback))
+        .collect::<Result<Vec<_>, _>>()?;
+    build_csp(script_hashes, image_sources, &connect)
+}
+
+/// The policy over connect sources that are already checked.
+fn build_csp(
+    script_hashes: &[&str],
+    image_sources: &[&str],
+    connect_sources: &[String],
+) -> Result<String, ViewsError> {
     let mut script = String::from("script-src 'self' 'unsafe-eval'");
     for hash in script_hashes {
         if !is_valid_script_hash(hash) {
@@ -148,7 +216,7 @@ pub fn csp_with_image_sources(
     let mut img = String::from("img-src 'self' data:");
     let mut seen: Vec<String> = Vec::new();
     for raw in image_sources {
-        let norm = validate_image_source(raw)?;
+        let norm = validate_source("image", raw)?;
         if !seen.contains(&norm) {
             img.push(' ');
             img.push_str(&norm);
@@ -156,11 +224,55 @@ pub fn csp_with_image_sources(
         }
     }
 
+    let mut connect = String::from("connect-src 'self'");
+    let mut seen: Vec<&String> = Vec::new();
+    for src in connect_sources {
+        if !seen.contains(&src) {
+            connect.push(' ');
+            connect.push_str(src);
+            seen.push(src);
+        }
+    }
+
     Ok(format!(
         "default-src 'self'; {script}; style-src 'self'; style-src-attr 'unsafe-inline'; {img}; \
-         font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; \
+         font-src 'self'; {connect}; frame-ancestors 'none'; base-uri 'none'; \
          form-action 'self'; object-src 'none'"
     ))
+}
+
+/// Checks the gateway of [`ViewsConfig::with_push_gateway`] by the table of contract section 21
+/// rule 6: its origin and whether it is a plain-`http` loopback one, or `None` for no gateway (one
+/// warning).
+fn check_push_gateway(url: &str, environment: &str) -> Result<Option<(String, bool)>, ViewsError> {
+    const SHAPE: &str = "the push gateway must be https://host[:port] followed by path segments, for example https://platform.example.com/api";
+    let local = matches!(environment, "local" | "test");
+    if let Some(origin) = push_gateway_origin(url) {
+        return Ok(Some((origin, false)));
+    }
+    if let Some(origin) = loopback_push_gateway_origin(url) {
+        if local {
+            return Ok(Some((origin, true)));
+        }
+        return Err(ViewsError::Config(format!(
+            "a plain-http push gateway on a loopback host is for the local and test environments only; {SHAPE}"
+        )));
+    }
+    if local
+        && let Some(rest) = url.strip_prefix("http://")
+        && push_gateway_origin(&format!("https://{rest}")).is_some()
+    {
+        tracing::warn!(
+            "ui: the push gateway is plain http on a host that is not localhost or 127.0.0.1, which the page policy does not allow; pages use the polling bridge"
+        );
+        return Ok(None);
+    }
+    if local {
+        return Err(ViewsError::Config(format!(
+            "{SHAPE}, or in local and test http://localhost[:port] or http://127.0.0.1[:port] followed by path segments (write [::1] as localhost)"
+        )));
+    }
+    Err(ViewsError::Config(SHAPE.to_owned()))
 }
 
 fn is_valid_script_hash(h: &str) -> bool {
@@ -180,7 +292,45 @@ fn is_valid_script_hash(h: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/'))
 }
 
-fn validate_image_source(raw: &str) -> Result<String, ViewsError> {
+/// Checks one extra connect source: [`validate_source`], or with `allow_loopback` a plain-`http`
+/// loopback origin.
+fn validate_connect_source(raw: &str, allow_loopback: bool) -> Result<String, ViewsError> {
+    let lower = raw.to_ascii_lowercase();
+    if lower.starts_with("http://") {
+        let loopback = loopback_origin(&lower);
+        if loopback && allow_loopback {
+            return Ok(lower);
+        }
+        if loopback {
+            return Err(ViewsError::InvalidCsp(format!(
+                "connect source {raw:?} is plain http on a loopback host, which is taken only with the loopback option, for the local or test environment; otherwise it must be an https origin"
+            )));
+        }
+    }
+    validate_source("connect", raw)
+}
+
+/// `^http://(localhost|127\.0\.0\.1)(:[1-9][0-9]{0,4})?$`, a port at most 65535.
+fn loopback_origin(s: &str) -> bool {
+    let Some(rest) = s.strip_prefix("http://") else {
+        return false;
+    };
+    let (host, port) = rest
+        .split_once(':')
+        .map_or((rest, None), |(h, p)| (h, Some(p)));
+    matches!(host, "localhost" | "127.0.0.1")
+        && port.is_none_or(|p| {
+            !p.is_empty()
+                && p.len() <= 5
+                && !p.starts_with('0')
+                && p.bytes().all(|b| b.is_ascii_digit())
+                && p.parse::<u32>().is_ok_and(|n| n <= 65535)
+        })
+}
+
+/// Checks one extra image or connect source and returns it lower-cased; `kind` names it in an
+/// error.
+fn validate_source(kind: &str, raw: &str) -> Result<String, ViewsError> {
     let lower: String = raw
         .chars()
         .map(|c| {
@@ -193,7 +343,7 @@ fn validate_image_source(raw: &str) -> Result<String, ViewsError> {
         .collect();
     let Some(rest) = lower.strip_prefix("https://") else {
         return Err(ViewsError::InvalidCsp(format!(
-            "image source {raw:?} must be an https origin (https://host or https://host:port)"
+            "{kind} source {raw:?} must be an https origin (https://host or https://host:port)"
         )));
     };
     let (host_part, port_part) = match rest.rsplit_once(':') {
@@ -208,7 +358,7 @@ fn validate_image_source(raw: &str) -> Result<String, ViewsError> {
             || p.parse::<u32>().ok().is_none_or(|n| n == 0 || n > 65535))
     {
         return Err(ViewsError::InvalidCsp(format!(
-            "image source {raw:?} has invalid port"
+            "{kind} source {raw:?} has invalid port"
         )));
     }
     let host = host_part.strip_prefix("*.").unwrap_or(host_part);
@@ -221,7 +371,7 @@ fn validate_image_source(raw: &str) -> Result<String, ViewsError> {
         });
     if !valid_host {
         return Err(ViewsError::InvalidCsp(format!(
-            "image source {raw:?} must be an https origin, optionally with one leading wildcard label"
+            "{kind} source {raw:?} must be an https origin, optionally with one leading wildcard label"
         )));
     }
     Ok(lower)
@@ -389,6 +539,17 @@ pub struct ViewsConfig {
     pub script_hashes: Vec<String>,
     /// Optional extra HTTPS image origins for CSP `img-src`.
     pub image_sources: Vec<String>,
+    /// Optional extra HTTPS origins for CSP `connect-src` (contract section 6 rule 1, amended
+    /// 2026-12-18); see [`Self::with_connect_sources`].
+    pub connect_sources: Vec<String>,
+    /// Also take plain-`http` loopback connect sources; see [`Self::with_loopback_connect_sources`].
+    pub loopback_connect_sources: bool,
+    /// Island scripts every document loads, by asset name, after Datastar; see
+    /// [`Self::with_document_scripts`].
+    pub document_scripts: Vec<String>,
+    /// The platform's push gateway and the environment it was given for; see
+    /// [`Self::with_push_gateway`].
+    pub push_gateway: Option<(String, String)>,
     /// Registered flash messages keyed by `[a-z0-9-]{1,64}`.
     pub flashes: BTreeMap<String, Flash>,
     /// Allow non-`Secure` flash cookies on plain HTTP (local/test only).
@@ -410,6 +571,10 @@ impl Default for ViewsConfig {
             login_param: DEFAULT_LOGIN_PARAM.to_owned(),
             script_hashes: Vec::new(),
             image_sources: Vec::new(),
+            connect_sources: Vec::new(),
+            loopback_connect_sources: false,
+            document_scripts: Vec::new(),
+            push_gateway: None,
             flashes: BTreeMap::new(),
             plain_http_cookies: false,
             locales: None,
@@ -430,6 +595,75 @@ impl ViewsConfig {
     #[must_use]
     pub fn with_stylesheets(mut self, names: impl IntoIterator<Item = impl Into<String>>) -> Self {
         self.stylesheets.extend(names.into_iter().map(Into::into));
+        self
+    }
+
+    /// Adds extra connect sources to the page policy: each is added to `connect-src` after
+    /// `'self'`, in order, a duplicate kept once (contract section 6 rule 1, amended 2026-12-18).
+    /// A source follows the rule of an image source; anything else fails [`Views::new`] (see
+    /// [`csp_with_sources`]). [`Self::with_push_gateway`] adds the gateway's origin itself.
+    #[must_use]
+    pub fn with_connect_sources(
+        mut self,
+        sources: impl IntoIterator<Item = impl Into<String>>,
+    ) -> Self {
+        self.connect_sources
+            .extend(sources.into_iter().map(Into::into));
+        self
+    }
+
+    /// Lets the page policy take a plain-`http` loopback connect source (`http://localhost[:port]`
+    /// or `http://127.0.0.1[:port]`), for a platform on the developer's own machine (contract
+    /// section 6 rule 1, amended 2026-12-18). Set it from the environment, for `local` and `test`
+    /// only, as the plain-HTTP cookie option is; this crate never reads the environment. Without
+    /// it such a source is refused. [`Self::with_push_gateway`] sets it itself when it accepts a
+    /// loopback gateway.
+    #[must_use]
+    pub const fn with_loopback_connect_sources(mut self) -> Self {
+        self.loopback_connect_sources = true;
+        self
+    }
+
+    /// Lists island scripts that every document loads, by asset name, after Datastar: for an
+    /// element a patch may add to any page. [`Self::with_push_gateway`] lists `fc-push.js` this
+    /// way. Only the assets' JavaScript files can be named; anything else fails [`Views::new`].
+    #[must_use]
+    pub fn with_document_scripts(
+        mut self,
+        names: impl IntoIterator<Item = impl Into<String>>,
+    ) -> Self {
+        self.document_scripts
+            .extend(names.into_iter().map(Into::into));
+        self
+    }
+
+    /// Tells the views where the platform's push gateway is, so pages can update the moment a push
+    /// arrives (contract section 21): `base_url` is the gateway's public base URL, `{platform}/api`,
+    /// as the browser reaches it (`seroni_logres::PlatformClient::push_base_url` gives the
+    /// configured one; this crate does not depend on it, the application passes the value).
+    /// [`Views::new`] then checks the URL, adds its origin to `connect-src`, and loads `fc-push.js`
+    /// in every document. An empty URL is no gateway: pages stay live through the polling bridge
+    /// ([`crate::live_stream`]).
+    ///
+    /// What [`Views::new`] does with the address depends on `environment` (`APP_ENV`), by the table
+    /// of contract section 21 rule 6:
+    ///
+    /// | Address | `local`, `test` | Any other environment |
+    /// |---|---|---|
+    /// | `https://...` | the gateway | the gateway |
+    /// | plain `http` on `localhost` or `127.0.0.1` | the gateway, with the loopback options set | fails |
+    /// | plain `http` on another host, otherwise well-formed | no gateway, one warning | fails |
+    /// | anything else, `http://[::1]` included | fails | fails |
+    ///
+    /// The gateway answers a browser only from an origin in the platform's allowed origins: an
+    /// operator adds the service's origin there. Nothing registers it.
+    #[must_use]
+    pub fn with_push_gateway(
+        mut self,
+        base_url: impl Into<String>,
+        environment: impl Into<String>,
+    ) -> Self {
+        self.push_gateway = Some((base_url.into(), environment.into()));
         self
     }
 
@@ -476,6 +710,9 @@ pub struct Views {
     client_theme: Option<ClientThemeSource>,
     client_theme_reporter: Option<ClientThemeReporter>,
     csp: String,
+    document_scripts: Vec<String>,
+    push_gateway: String,
+    push_loopback: bool,
     flashes: BTreeMap<String, Flash>,
     plain_http_cookies: bool,
     locales: Option<LocaleResolver>,
@@ -491,7 +728,44 @@ impl Views {
     pub fn new(assets: Arc<Assets>, cfg: ViewsConfig) -> Result<Self, ViewsError> {
         let hashes: Vec<&str> = cfg.script_hashes.iter().map(String::as_str).collect();
         let imgs: Vec<&str> = cfg.image_sources.iter().map(String::as_str).collect();
-        let csp = csp_with_image_sources(&hashes, &imgs)?;
+        let mut loopback = cfg.loopback_connect_sources;
+        let mut connects_raw = cfg.connect_sources.clone();
+        let mut document_scripts = cfg.document_scripts;
+        let mut push_gateway = String::new();
+        let mut push_loopback = false;
+        if let Some((url, environment)) = &cfg.push_gateway
+            && !url.is_empty()
+            && let Some((origin, plain_loopback)) = check_push_gateway(url, environment)?
+        {
+            loopback |= plain_loopback;
+            push_loopback = plain_loopback;
+            connects_raw.push(origin);
+            if !document_scripts.iter().any(|s| s == PUSH_SCRIPT) {
+                document_scripts.push(PUSH_SCRIPT.to_owned());
+            }
+            url.clone_into(&mut push_gateway);
+        }
+        let connects = connects_raw
+            .iter()
+            .map(|raw| validate_connect_source(raw, loopback))
+            .collect::<Result<Vec<_>, _>>()?;
+        // Datastar is always loaded, first; a script named twice is loaded once, in order.
+        let mut seen = vec!["datastar.js".to_owned()];
+        document_scripts.retain(|s| {
+            let fresh = !seen.contains(s);
+            if fresh {
+                seen.push(s.clone());
+            }
+            fresh
+        });
+        for script in &document_scripts {
+            if !script.ends_with(".js") || assets.url(script).is_none() {
+                return Err(ViewsError::Config(format!(
+                    "script {script:?} is not a JavaScript asset"
+                )));
+            }
+        }
+        let csp = build_csp(&hashes, &imgs, &connects)?;
 
         for key in cfg.flashes.keys() {
             if !is_valid_flash_key(key) {
@@ -554,6 +828,9 @@ impl Views {
             client_theme: cfg.client_theme,
             client_theme_reporter: cfg.client_theme_reporter,
             csp,
+            document_scripts,
+            push_gateway,
+            push_loopback,
             flashes: cfg.flashes,
             plain_http_cookies: cfg.plain_http_cookies,
             locales,
@@ -564,6 +841,20 @@ impl Views {
     #[must_use]
     pub fn csp_header(&self) -> &str {
         &self.csp
+    }
+
+    /// The push gateway's base URL the views were built with
+    /// ([`ViewsConfig::with_push_gateway`]); empty when there is none.
+    #[must_use]
+    pub fn push_gateway(&self) -> &str {
+        &self.push_gateway
+    }
+
+    /// Whether the push gateway is a plain-`http` loopback one, which the components then render
+    /// with `allow_loopback`.
+    #[must_use]
+    pub const fn push_gateway_is_loopback(&self) -> bool {
+        self.push_loopback
     }
 
     /// Returns the underlying static assets.
@@ -1037,6 +1328,16 @@ impl Views {
             b.raw("<script type=\"module\"");
             b.attr("src", &ds_url);
             b.raw("></script>");
+        }
+        for script in &self.document_scripts {
+            if script == "datastar.js" {
+                continue;
+            }
+            if let Some(url) = self.assets.url(script) {
+                b.raw("<script type=\"module\"");
+                b.attr("src", &url);
+                b.raw("></script>");
+            }
         }
         b.raw("</head><body class=\"min-h-screen bg-background text-foreground antialiased\">");
         if let Some(shell_builder) = &self.shell {

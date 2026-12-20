@@ -2,7 +2,8 @@
 
 Status: written 2026-10-14, before any code, for the UI direction decided that day (Nuxt UI SPA as
 the primary UI for the Java and Go frameworks; [`../handover.md`](../handover.md), "UI direction").
-*Built in Java with MO (2026-10-14); amendments found by the build are marked (MO). Built in Go with G3 (2026-10-15, `httpfw/openapi`, `httpfw/validate`): the three vectors of section 10 pass byte for byte; Go's differences are listed in [`../go/milestones.md`](../go/milestones.md) under "G3 as built" (a pointer field needs `omitzero`; `int`, unsigned and `float32` are refused; the declaration is `Declared.Operations` and the command a `fw` declaration-phase command).* The **document rules** (sections 4 to 9) are language-neutral: the Java
+*Built in Java with MO (2026-10-14); amendments found by the build are marked (MO). Built in Go with G3 (2026-10-15, `httpfw/openapi`, `httpfw/validate`): the three vectors of section 10 pass byte for byte; Go's differences are listed in [`../go/milestones.md`](../go/milestones.md) under "G3 as built" (a pointer field needs `omitzero`; `int`, unsigned and `float32` are refused; the declaration is `Declared.Operations` and the command a `fw` declaration-phase command). Built in TypeScript 2026-12-17 (`@seroni/openapi`: `operation`,
+`bind`, `emitDocument`, `openapiCommand`): the vectors of section 10 pass byte for byte.* The **document rules** (sections 4 to 9) are language-neutral: the Java
 emitter (`framework-http`) and the Go emitter (`httpfw`, [`../go/capabilities.md`](../go/capabilities.md)
 section 5, decision 18) produce the same document for the same API, checked by a shared conformance
 vector (section 10). The **declaration API** (sections 2 and 3) is described in its Java shape; Go's
@@ -692,7 +693,8 @@ owner may reverse them.
 
 ## 14. Operation groups (amendment of 2026-12-17; owner-approved)
 
-*Built in Go (`httpfw.Group`, `go/httpfw/group.go`). Java, Rust and TypeScript: not built.*
+*Built in Go (`httpfw.Group`, `go/httpfw/group.go`) and in TypeScript 2026-12-17 (`group` in `@seroni/http`,
+`ts/packages/http/src/group.ts`, used by `operation` of `@seroni/openapi`). Java and Rust: not built.*
 
 A **group** is a set of typed operations that share a path prefix and defaults: a bounded context
 (`/api/orders`) or an aggregate inside one (`/api/orders/{orderId}`). It removes the repetition of a
@@ -771,9 +773,9 @@ CancelOrderBody.V, OrderView.class)`.
 Rust (to build): `let order = OperationGroup::new("/api/orders/{orderId}")...;
 order.post("/cancel", "cancelOrder")` returning the existing `OperationBuilder`.
 
-TypeScript (to build): `const order = orders.group({ prefix: "/:orderId", params: ... })` and
-`route({ at: order.at("/cancel"), ... })` (or an operation value once TypeScript has typed
-operations); `scope({ prefix })` is deprecated by rule 4.
+TypeScript (built): `const order = orders.group({ prefix: "/{orderId}", params: ... })` and
+`operation({ at: order.at("/cancel"), ... })` (`@seroni/openapi`) or `route({ at: order.at("/cancel"), ... })`;
+`scope({ prefix })` is deprecated by rule 4.
 
 ### 14.4 Ruling: a write never takes its group's permission
 

@@ -347,12 +347,13 @@ func (w *Workflows) execWaitState(ctx context.Context, cx fw.Context, tx pgx.Tx,
 	var sigPayload []byte
 	err = tx.QueryRow(ctx, selectNextUnconsumedResumeSQL, rec.id, tokens).Scan(&sigToken, &sigSeq, &sigPayload, &resumedBy, &resumeTP)
 	if err == nil {
-		// Signal ready! Consume it, clear active wait flags, and run its handler in this tx!
+		// Signal ready! Consume it, end the wait (release or keep its tokens), and run its handler in
+		// this tx!
 		now := w.clock.Now()
 		if _, err := tx.Exec(ctx, markResumeConsumedSQL, rec.id, sigToken, sigSeq, now); err != nil {
 			return turn{}, err
 		}
-		if _, err := tx.Exec(ctx, clearWaitingStateSQL, rec.id); err != nil {
+		if err := endWait(ctx, tx, rec.id, tokens, ws.keepTokens, now); err != nil {
 			return turn{}, err
 		}
 		if rec.state == StateWaiting {
@@ -378,7 +379,7 @@ func (w *Workflows) execWaitState(ctx context.Context, cx fw.Context, tx pgx.Tx,
 	if rec.state == StateWaiting && ws.hasTimeout && rec.wakeAt != nil {
 		now := w.clock.Now()
 		if !now.Before(*rec.wakeAt) {
-			if _, err := tx.Exec(ctx, clearWaitingStateSQL, rec.id); err != nil {
+			if err := endWait(ctx, tx, rec.id, tokens, ws.keepTokens, now); err != nil {
 				return turn{}, err
 			}
 			w.waitTime.With(rec.workflow, string(sd.name)).Record(now.Sub(rec.updatedAt))
@@ -489,6 +490,34 @@ func (w *Workflows) execWaitState(ctx context.Context, cx fw.Context, tx pgx.Tx,
 	}
 	w.transitions.With(rec.workflow, string(sd.name), "wait").Inc()
 	return turn{workflow: rec.workflow, state: StateWaiting, current: rec.currentState, changed: true}, nil
+}
+
+// endWait ends a wait in tx: a signal was taken or its timeout fired. By default its tokens are
+// released (their fw_workflow_waits rows deleted) and every other unconsumed signal stored for them
+// is discarded (consumed without a handler), so it can never answer a later wait. A wait declared
+// with [WaitSpec.KeepTokens] keeps its tokens and their stored signals with the run (waiting =
+// FALSE) until the run ends.
+//
+// The delete and the discard are two statements on purpose: the delete waits for a concurrent
+// Resume holding the token's row, and the discard, under a fresh snapshot, then sees its signal.
+func endWait(ctx context.Context, tx pgx.Tx, runID string, tokens []string, keep bool, now time.Time) error {
+	if keep {
+		_, err := tx.Exec(ctx, clearWaitingStateSQL, runID)
+		return err
+	}
+	rows, err := tx.Query(ctx, releaseWaitRowsSQL, runID, tokens)
+	if err != nil {
+		return err
+	}
+	released, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	if len(released) == 0 {
+		return nil
+	}
+	_, err = tx.Exec(ctx, discardResumesSQL, runID, released, now)
+	return err
 }
 
 func (w *Workflows) applyTransition(ctx context.Context, cx fw.Context, tx pgx.Tx, rec *runRecord, def *workflowDef, sd *stateDef, tr erasedTransition, sigToken, actor string, startedAt, finishedAt, began time.Time) (turn, error) {
@@ -777,11 +806,16 @@ func (w *Workflows) handleStateFailure(ctx context.Context, cx fw.Context, rec *
 		}
 	}
 
-	// No compensation state: mark run FAILED (recoverable via operator Retry).
+	// No compensation state: mark run FAILED (recoverable via operator Retry). A non-retryable
+	// error is told from retries that ran out.
+	failMsg := "State failed after exhausting retries."
+	if isFatal {
+		failMsg = "State failed permanently."
+	}
 	nextTransSeq := fresh.transitions + 1
 	if _, err := tx.Exec(recCtx, insertTransitionSQL,
 		fresh.id, nextTransSeq, fresh.client.String(), string(sd.name), string(sd.kind),
-		"FAILED", nil, nil, attempts, errCode, "State failed after exhausting retries.", nil, nil,
+		"FAILED", nil, nil, attempts, errCode, failMsg, nil, nil,
 		startedAt, finishedAt, finishedAt.Sub(startedAt).Milliseconds(),
 	); err != nil {
 		return turn{}, err
@@ -789,15 +823,25 @@ func (w *Workflows) handleStateFailure(ctx context.Context, cx fw.Context, rec *
 	fresh.transitions = nextTransSeq
 	fresh.stateAttempts = attempts
 	w.transitions.With(fresh.workflow, string(sd.name), "failed").Inc()
-	return w.endRun(recCtx, cx, tx, fresh, StateFailed, errCode, "State failed after exhausting retries.", "", finishedAt)
+	return w.endRun(recCtx, cx, tx, fresh, StateFailed, errCode, failMsg, "", finishedAt)
 }
 
 func (w *Workflows) endRun(ctx context.Context, cx fw.Context, tx pgx.Tx, rec *runRecord, terminal RunState, errCode, errMsg, actor string, now time.Time) (turn, error) {
-	if terminal == StateCancelled {
+	// The engine's own endings leave a SYSTEM row in the ledger, written in this transaction: a
+	// cancel (its reason is only in cancel_reason, never in error_message) and a run past its
+	// deadline or its maximum number of transitions (no state's own execution failed, so no
+	// error_step).
+	systemEnding := terminal == StateCancelled || errCode == CodeTimedOut || errCode == CodeMaxTransitions
+	if systemEnding {
+		outcome, rowCode, rowMsg, rowActor := "FAILED", errCode, errMsg, ""
+		if terminal == StateCancelled {
+			outcome, rowCode, rowMsg, rowActor = "CANCELLED", "", "", actor
+			errMsg = ""
+		}
 		nextSeq := rec.transitions + 1
 		if _, err := tx.Exec(ctx, insertTransitionSQL,
 			rec.id, nextSeq, rec.client.String(), string(rec.currentState), "SYSTEM",
-			"CANCELLED", nil, nil, 1, nil, nullableString(errMsg), nil, nullableString(actor),
+			outcome, nil, nil, 1, nullableString(rowCode), nullableString(rowMsg), nil, nullableString(rowActor),
 			now, now, int64(0),
 		); err != nil {
 			return turn{}, err
@@ -817,7 +861,7 @@ func (w *Workflows) endRun(ctx context.Context, cx fw.Context, tx pgx.Tx, rec *r
 	}
 
 	var errStep *string
-	if terminal == StateFailed {
+	if terminal == StateFailed && !systemEnding {
 		s := string(rec.currentState)
 		errStep = &s
 	}

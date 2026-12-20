@@ -36,6 +36,7 @@ class FakeSpan implements ActiveSpan {
     this.log.push(`failed ${message} ${errorType}`);
   }
   trustCaller(): void {}
+  markStream(): void {}
   carrier(): undefined {
     return undefined;
   }

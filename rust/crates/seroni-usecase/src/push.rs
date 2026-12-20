@@ -1,10 +1,10 @@
-//! Push messages written inside a use case's transaction (push contract sections 1, 2, and 12).
+//! Push messages a service publishes: validated here, written as `PUSH` rows of the outbox in the
+//! transaction of the change, and delivered by the Logres push gateway (push contract sections 1, 2
+//! and 18). This module holds the one copy of the topic, type, data, id and client checks.
 
-use jiff::Timestamp;
 use serde::Serialize;
 use serde_json::Value;
 use seroni_core::ClientId;
-use seroni_db::{DbError, Tx};
 
 /// Longest topic, in bytes.
 pub const MAX_TOPIC_LENGTH: usize = 255;
@@ -22,8 +22,7 @@ pub const MAX_GROUP_LENGTH: usize = 255;
 #[error("invalid push: {reason}: {message}")]
 pub struct PushValidationError {
     /// Machine-readable refusal code (`TOPIC_INVALID`, `TYPE_INVALID`, `TYPE_RESERVED`,
-    /// `DATA_INVALID`, `DATA_NOT_OBJECT`, `DATA_TOO_LARGE`, `PUSH_ID_INVALID`, `CLIENT_INVALID`,
-    /// `OPTION_UNSUPPORTED`).
+    /// `DATA_INVALID`, `DATA_NOT_OBJECT`, `DATA_TOO_LARGE`, `PUSH_ID_INVALID`, `CLIENT_INVALID`).
     pub reason: &'static str,
     /// Human-readable reason for logs.
     pub message: String,
@@ -228,7 +227,8 @@ pub fn encode_data<T: Serialize>(data: &T, limit: usize) -> Result<String, PushV
     Ok(compact)
 }
 
-/// A push message to clients attached to a [`crate::Plan`].
+/// A push message to clients, attached to a [`crate::Plan`] or published through `seroni-push`
+/// (written as one `PUSH` outbox row).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Push {
     topic: String,
@@ -313,7 +313,7 @@ impl Push {
         }
     }
 
-    /// Explicit push id (platform driver only; `[0-9A-Za-z_-]{1,26}`).
+    /// Explicit push id: the outbox row's id and the payload's `pushId` (`[0-9A-Za-z_-]{1,26}`).
     #[must_use]
     pub fn with_id(mut self, id: impl Into<String>) -> Self {
         let id = id.into();
@@ -326,7 +326,7 @@ impl Push {
         self
     }
 
-    /// Explicit client code overriding the context's client (platform driver only).
+    /// Explicit client code, for a client other than the context's (1 to 100 characters).
     #[must_use]
     pub fn with_client_code(mut self, code: impl Into<String>) -> Self {
         let code = code.into();
@@ -339,7 +339,8 @@ impl Push {
         self
     }
 
-    /// Explicit outbox message group (platform driver; default is the topic).
+    /// Explicit outbox message group (the default is the topic): the pushes of one group arrive in
+    /// outbox order.
     #[must_use]
     pub fn with_message_group(mut self, group: impl Into<String>) -> Self {
         let group = group.into();
@@ -352,23 +353,20 @@ impl Push {
         self
     }
 
-    /// Writes the platform outbox row with no message group (concurrent batches).
+    /// Writes the `PUSH` outbox row with no message group: the gateway sends such rows concurrently,
+    /// in no order.
     #[must_use]
     pub fn ungrouped(mut self) -> Self {
         self.ungrouped = true;
         self
     }
 
-    /// Validates this push against `max_data_bytes` and whether the platform driver is active.
+    /// Validates this push against `max_data_bytes` (`push.max-data-bytes`).
     ///
     /// # Errors
     ///
     /// [`PushValidationError`] on any violated rule.
-    pub fn validate(
-        &self,
-        max_data_bytes: usize,
-        platform_driver: bool,
-    ) -> Result<(), PushValidationError> {
+    pub fn validate(&self, max_data_bytes: usize) -> Result<(), PushValidationError> {
         if let Some(e) = &self.validation_error {
             return Err(e.clone());
         }
@@ -379,12 +377,6 @@ impl Push {
                     "the data is {} bytes, more than {max_data_bytes}",
                     self.data.len()
                 ),
-            ));
-        }
-        if !platform_driver && (self.id.is_some() || self.client_code.is_some()) {
-            return Err(PushValidationError::new(
-                "OPTION_UNSUPPORTED",
-                "Push::with_id and Push::with_client_code need push.driver=platform",
             ));
         }
         Ok(())
@@ -430,7 +422,7 @@ impl Push {
         }
     }
 
-    /// Builds the exact platform outbox payload JSON (key order: `topic`, `type`, `data`,
+    /// Builds the exact payload JSON of the `PUSH` outbox row (key order: `topic`, `type`, `data`,
     /// `clientCode`, `pushId`).
     #[must_use]
     pub fn platform_payload_json(&self, push_id: &str, ctx_client: &ClientId) -> String {
@@ -457,38 +449,4 @@ impl Push {
         out.push('}');
         out
     }
-}
-
-const HOSTED_INSERT_SQL: &str = "WITH woken AS (SELECT pg_notify('fw_push_outbox', '')) \
-INSERT INTO fw_push_outbox (topic, type, client, data, created_at) \
-SELECT $1, $2, $3, $4, $5 FROM woken";
-
-/// Inserts a validated push row into `fw_push_outbox` and notifies `fw_push_outbox` in the
-/// caller's transaction (hosted push drivers). `_platform` is stored as `NULL`.
-///
-/// # Errors
-///
-/// When the SQL statement fails.
-pub async fn insert_hosted_push(
-    tx: &mut Tx,
-    topic: &str,
-    event_type: &str,
-    client: &ClientId,
-    data_json: &str,
-    at: Timestamp,
-) -> Result<(), DbError> {
-    let client_col = if client.is_platform() {
-        None
-    } else {
-        Some(client.as_str())
-    };
-    sqlx::query(HOSTED_INSERT_SQL)
-        .bind(topic)
-        .bind(event_type)
-        .bind(client_col)
-        .bind(data_json)
-        .bind(seroni_db::PgTimestamptz(at))
-        .execute(tx.conn())
-        .await?;
-    Ok(())
 }

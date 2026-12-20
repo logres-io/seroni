@@ -5,7 +5,9 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
+import { validJobTypeCode } from "@seroni/usecase";
 import { RULES, lintProject } from "../src/index.ts";
+import { lintJobTypeCode } from "../src/rules/job-type.ts";
 
 const FIXTURES = path.join(import.meta.dirname, "fixtures");
 const CLI = path.join(import.meta.dirname, "../dist/cli.js");
@@ -67,5 +69,18 @@ describe("the command", () => {
     } finally {
       await rm(dir, { recursive: true });
     }
+  });
+});
+
+describe("the job-type rule's pattern", () => {
+  it("accepts and refuses the codes @seroni/usecase does (Go's cases)", () => {
+    const codes = [
+      "", "orders", "orders:", ":export", "Orders:billing:export", "1orders:export", "orders_x:export",
+      "orders:billing:*", "*", "orders:*", "orders::export", "orders:billing:", "orders:bill ing",
+      "orders:billing:export\n", "orders:billing/export", "orders:faktura:export-\u00fc", `orders:${"x".repeat(249)}`,
+      "orders:export", "orders:billing:export", "orders:Billing.v2_x-y:export", "a:b", `orders:${"x".repeat(248)}`,
+    ];
+    for (const code of codes) assert.equal(lintJobTypeCode(code), validJobTypeCode(code), JSON.stringify(code));
+    assert.equal(codes.filter((c) => validJobTypeCode(c)).length, 5);
   });
 });

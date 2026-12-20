@@ -1,5 +1,5 @@
 //! Server-rendered UI kit, Datastar 1.0 SSE adapter, GFM Markdown sanitization, CSP,
-//! flash cookies, embedded assets, HTML5 fragment normalizer, and `PushLive` bridge
+//! flash cookies, embedded assets, HTML5 fragment normalizer, and the live-refresh bridge
 //! (`docs/contracts/server-rendered-ui.md`).
 
 pub mod assets;
@@ -7,9 +7,10 @@ pub mod ds;
 pub mod html;
 pub mod htmlnorm;
 pub mod kit;
-#[cfg(feature = "push")]
 pub mod live;
+pub mod longruns;
 pub mod md;
+pub mod push;
 pub mod theme;
 pub mod views;
 
@@ -26,9 +27,10 @@ pub use html::{
     validate_path, validate_signal,
 };
 pub use htmlnorm::{diff, normalize};
-#[cfg(feature = "push")]
-pub use live::{DEFAULT_LIVE_DEBOUNCE, DEFAULT_LIVE_FALLBACK_POLL, LiveOptions, live_stream};
+pub use live::{DEFAULT_LIVE_FALLBACK_POLL, LiveOptions, live_stream};
+pub use longruns::{DEFAULT_LONG_RUN_PREFIX, ExtrasFn, LongRunViews, RunExtras, RunReader};
 pub use md::render_markdown;
+pub use push::{DEFAULT_PUSH_PREFIX, PushListeners};
 pub use theme::{
     CLIENT_THEME_FILE_NAME, ClientTheme, MAX_BRAND_LOGO_HEIGHT, MAX_BRAND_LOGO_SVG,
     MAX_BRAND_LOGO_URL, MAX_BRAND_NAME_CHARS, MAX_FILE_VALUE_LENGTH, MAX_VALUE_LENGTH, TOKENS_JSON,
@@ -38,5 +40,5 @@ pub use theme::{
 pub use views::{
     ClientThemeReporter, ClientThemeSource, DEFAULT_LOGIN_PARAM, FLASH_COOKIE, Flash, FlashKind,
     Patches, ShellBuilder, Views, ViewsConfig, ViewsError, csp, csp_with_image_sources,
-    is_valid_flash_key,
+    csp_with_loopback_sources, csp_with_sources, is_valid_flash_key,
 };

@@ -3,7 +3,7 @@
 A minimal Vue page that keeps a list current over push: `providePushHub` makes the page's one stream,
 `useLiveList` follows topics and applies each tick by version. It runs against `go/examples/push-demo`
 (its routes, topics and payloads are described at the top of `src/demo.ts`). The reader is
-`@seroni/push`, the Vue layer is `@seroni/ui/push`; see
+`@seroni/push`, the Vue layer is `@seroni/nuxt-ui/push`; see
 [`../../../docs/guide/push.md`](../../../docs/guide/push.md), "Reading pushes in a Vue app".
 
 What the page shows:

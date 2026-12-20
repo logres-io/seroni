@@ -1,6 +1,6 @@
 ---
 name: flowcatalyst-schema
-description: Use when changing the database of an application built on the FlowCatalyst framework (Go `database`, `sqlfw` and `partitions`; Java `seroni-data` `Databases`, `Partitions`, `SqlFilter`, `SqlBuilder`, `seroni-sql` `@SqlQueries` and `seroni-sql-maven-plugin`; Rust `seroni-db`, `seroni-partitions` and `cargo-seroni`; TypeScript `@seroni/db`). Covers a migration, a new table, column or index, a query written as checked SQL, a list query with optional filters, a table that only grows, and the choice between a column and JSONB.
+description: Use when changing the database of an application built on the FlowCatalyst framework (Go `database`, `sqlfw` and `partitions`; Java `seroni-data` `Databases`, `Partitions`, `SqlFilter`, `SqlBuilder`, `seroni-sql` `@SqlQueries` and `seroni-sql-maven-plugin`; Rust `seroni-db`, `seroni-partitions` and `cargo-seroni`; TypeScript `@seroni/db` and `@seroni/partitions`). Covers a migration, a new table, column or index, a query written as checked SQL, a list query with optional filters, a table that only grows, and the choice between a column and JSONB.
 ---
 
 # Changing the database
@@ -70,20 +70,23 @@ UPDATE orders
 
 ## A table that only grows
 
-Partitions are built in Go, Java, and Rust (not yet in TypeScript). The migration creates the
+Partitions are built in Go, Java, Rust and TypeScript. The migration creates the
 partitioned parent and nothing else; code declares the table, its key, its interval and its
 retention, and the partition manager creates partitions ahead and removes old ones.
 
-| Partition on | Go | Java | Rust (`seroni-partitions`) | In the migration |
-|---|---|---|---|---|
-| framework id, `<prefix>_<TSID>` | `partitions.ByID("rdg")` | `Key.byId("rdg")` | `PartitionKey::by_id("rdg")` | `id text COLLATE "C" PRIMARY KEY`, `PARTITION BY RANGE (id)` |
-| a `timestamptz` column | `partitions.ByColumn("recorded_at")` | `Key.byColumn("recorded_at")` | `PartitionKey::by_column("recorded_at")` | `PRIMARY KEY (id, recorded_at)`, `PARTITION BY RANGE (recorded_at)` |
-| a `date` column | `partitions.ByDateColumn("service_day")` | `Key.byDateColumn("service_day")` | `PartitionKey::by_date_column("service_day")` | as for a timestamp, with the date column |
+| Partition on | Go | Java | Rust (`seroni-partitions`) | TypeScript | In the migration |
+|---|---|---|---|---|---|
+| framework id, `<prefix>_<TSID>` | `partitions.ByID("rdg")` | `Key.byId("rdg")` | `PartitionKey::by_id("rdg")` | `byId("rdg")` | `id text COLLATE "C" PRIMARY KEY`, `PARTITION BY RANGE (id)` |
+| a `timestamptz` column | `partitions.ByColumn("recorded_at")` | `Key.byColumn("recorded_at")` | `PartitionKey::by_column("recorded_at")` | `byColumn("recorded_at")` | `PRIMARY KEY (id, recorded_at)`, `PARTITION BY RANGE (recorded_at)` |
+| a `date` column | `partitions.ByDateColumn("service_day")` | `Key.byDateColumn("service_day")` | `PartitionKey::by_date_column("service_day")` | `byDateColumn("service_day")` | as for a timestamp, with the date column |
 
 Go: `partitions.WithTable(partitions.Table{Name: "samples", By: partitions.ByColumn("recorded_at"), Interval: partitions.Week, Ahead: 1, Retention: partitions.DropAfter(30 * 24 * time.Hour)})`
 (retention: `DropAfter`, `ArchiveThenDropAfter`, `KeepForever`). Java: `Table.named("readings").by(Key.byId("rdg")).interval(Interval.MONTH).ahead(3).retention(Retention.dropAfter(...))`
 given to `Partitions.builder(boot, dbs).table(...)`. Rust: `ManagedTable::new("samples", Interval::Week, PartitionKey::by_column("recorded_at")).lookahead(1).retention(Duration::from_secs(30 * 86_400))`
-passed to `PartitionManager::new` (built-in tables: `seroni_longrun::table`, `seroni_doclinks::table`, `seroni_push::log_table`).
+passed to `PartitionManager::new` (built-in tables: `seroni_longrun::table`, `seroni_doclinks::table`).
+TypeScript (`@seroni/partitions`): `{ name: "samples", by: byColumn("recorded_at"), interval: Interval.WEEK, ahead: 1,
+retention: dropAfter(30 * 86_400_000) }` in the `tables` given to `buildPartitions(...)` (retention
+`dropAfter`, `archiveThenDropAfter`, `keepForever`; built-in tables are each module's `table()`).
 
 ## Column or JSONB
 
@@ -97,11 +100,15 @@ passed to `PartitionManager::new` (built-in tables: `seroni_longrun::table`, `se
 
 - **Never edit a migration that has run.** Its checksum no longer matches and every replica refuses
   to start. A change is a new file with a higher version, never one below the highest applied.
-- **No statement that cannot run in a transaction** (`CREATE INDEX CONCURRENTLY`). Each file runs in
-  one transaction, so such a statement fails the migration and stops start-up.
+- **Each file runs in one transaction, unless its first line is `-- no-transaction`.** An index on a
+  table that may be large is built with `CREATE INDEX CONCURRENTLY IF NOT EXISTS`, which PostgreSQL
+  refuses in a transaction: put it alone in a file whose first line is `-- no-transaction` (Go, Java,
+  Rust and TypeScript). Such a file holds one statement, safe to run again, and is not rolled back when it fails.
+  When a concurrent build fails it leaves an INVALID index; the runner then refuses to start and
+  names it, and an operator drops it (`DROP INDEX CONCURRENTLY name`) before the next start.
 - **Migrations run on the default database instance only**, in module registration order. Register
   your module after the modules whose tables it refers to. A table on another instance you create
-  yourself and check at start-up (Go `RequireTable`, Java `requireTable`, Rust `Db::require_table`).
+  yourself and check at start-up (Go `RequireTable`, Java and TypeScript `requireTable`, Rust `Db::require_table`).
 - **An aggregate's table has `client_id` and `version`, and a query on it names the client.** A
   query without the filter leaks one client's data to another.
 - **Regenerate and commit after every change to a query or a migration, and never edit generated
@@ -120,7 +127,8 @@ passed to `PartitionManager::new` (built-in tables: `seroni_longrun::table`, `se
 - **Create no partition and no `DEFAULT` partition in the migration.** The module creates every
   partition, the first included, and start-up refuses a table that has a default one.
 - **On a table partitioned by id, put `COLLATE "C"` on the id column, give every id the declared
-  prefix, and query a time window with `partitions.IDRange` (Java `Key.idRange`, Rust `seroni_partitions::id_range`).**
+  prefix, and query a time window with `partitions.IDRange` (Java `Key.idRange`, Rust `seroni_partitions::id_range`,
+  TypeScript `idRange`).**
   A function of the id, or a filter on time alone, scans every partition.
 - **A unique constraint on a partitioned table contains the partition key.** Keep a unique business
   key in a small unpartitioned side table written in the same transaction.

@@ -49,16 +49,6 @@ type Server struct {
 func NewServer(b *fw.Boot, d *Declared, tables []*Routes, opts ...Option) (*Server, error) {
 	log := b.Logger(ModuleID)
 	maxConns := d.maxConnections.Get(b)
-	if maxConns > 0 {
-		if raw, ok := b.ConfigValue("push.max-streams"); ok {
-			if maxStreams, ok := raw.(int); ok && maxConns < maxStreams {
-				return nil, &fw.StartupError{Problems: []fw.Problem{{
-					Module: ModuleID, Key: d.maxConnections.Setting().Key(),
-					Message: fmt.Sprintf("must be at least push.max-streams (%d) when non-zero, was %d", maxStreams, maxConns),
-				}}}
-			}
-		}
-	}
 	s := &Server{
 		host: d.host.Get(b), port: d.port.Get(b), maxConnections: maxConns, boot: b, log: log,
 		grace: b.ShutdownDrain(), drain: make(chan struct{}),

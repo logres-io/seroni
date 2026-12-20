@@ -123,7 +123,7 @@ function isReadySignal(msg: unknown): boolean {
 }
 
 /**
- * Launches a dedicated background or outbox worker isolated on its own OS thread
+ * Launches a dedicated background worker isolated on its own OS thread
  * (`node:worker_threads`) or dedicated child process, keeping HTTP event loops
  * completely unaffected by background job spikes.
  */
@@ -515,21 +515,21 @@ export async function runIsolatedWorkerEntry<TData = unknown>(
   });
 }
 
-export interface IsolatedOutboxInlineContext {
-  /** Dedicated small DB connection pool size recommended for this outbox worker. */
+export interface BackgroundWorkerInlineContext {
+  /** Dedicated small DB connection pool size recommended for this background worker. */
   readonly dbPoolSize: number;
   /** Aborted when `stop()` is called. */
   readonly signal: AbortSignal;
 }
 
-export interface IsolatedOutboxRunnerOptions {
-  /** Logical name for this background/outbox worker (default `"outbox-worker"`). */
+export interface BackgroundWorkerOptions {
+  /** Logical name for this background worker (default `"background-worker"`). */
   readonly name?: string;
-  /** Dedicated DB pool cap for background/outbox queries (default `2`, clamped `>= 1`). */
+  /** Dedicated DB pool cap for the background worker's queries (default `2`, clamped `>= 1`). */
   readonly dbPoolSize?: number;
   /**
    * Cluster execution policy when running inside a multi-worker HTTP cluster:
-   * - `"single"` (default): only ONE background/outbox worker runs across the cluster (never N duplicate pollers).
+   * - `"single"` (default): only ONE background worker runs across the cluster (never N duplicates).
    * - `"dedicated"`: only runs in a dedicated background process or single-worker mode.
    * - `"all"`: opt-in to run in every worker.
    */
@@ -550,16 +550,16 @@ export interface IsolatedOutboxRunnerOptions {
   readonly waitForReady?: boolean;
   readonly readyTimeoutMs?: number;
   readonly run?: (
-    ctx: IsolatedOutboxInlineContext,
+    ctx: BackgroundWorkerInlineContext,
   ) => Promise<(() => Promise<void> | void) | void> | (() => Promise<void> | void) | void;
 }
 
 /**
- * Manages a dedicated background / outbox worker with its own small DB pool budget
- * and explicit single-poller guarantees in multi-worker HTTP clusters.
+ * Manages a dedicated background worker with its own small DB pool budget
+ * and an explicit one-runner guarantee in multi-worker HTTP clusters.
  */
-export class IsolatedOutboxRunner {
-  readonly #opts: IsolatedOutboxRunnerOptions;
+export class BackgroundWorker {
+  readonly #opts: BackgroundWorkerOptions;
   readonly #name: string;
   readonly #dbPoolSize: number;
   readonly #mode: "thread" | "process" | "inline";
@@ -569,9 +569,9 @@ export class IsolatedOutboxRunner {
   #running = false;
   #skipped = false;
 
-  constructor(opts: IsolatedOutboxRunnerOptions) {
+  constructor(opts: BackgroundWorkerOptions) {
     this.#opts = opts;
-    this.#name = opts.name ?? "outbox-worker";
+    this.#name = opts.name ?? "background-worker";
     const rawPool = opts.dbPoolSize ?? 2;
     this.#dbPoolSize = Number.isFinite(rawPool) && rawPool >= 1 ? Math.floor(rawPool) : 2;
     this.#mode = opts.mode ?? (opts.entry !== undefined || opts.script !== undefined ? "thread" : "inline");
@@ -594,7 +594,7 @@ export class IsolatedOutboxRunner {
     return this.#running;
   }
 
-  /** True when `start()` intentionally skipped launching a duplicate poller on a non-leader HTTP worker. */
+  /** True when `start()` intentionally skipped launching a duplicate worker on a non-leader HTTP worker. */
   get skipped(): boolean {
     return this.#skipped;
   }
@@ -617,7 +617,7 @@ export class IsolatedOutboxRunner {
       if (!this.#opts.run) {
         return err(
           startupError([
-            `IsolatedOutboxRunner '${this.#name}' in inline mode requires a 'run' callback`,
+            `BackgroundWorker '${this.#name}' in inline mode requires a 'run' callback`,
           ]),
         );
       }
@@ -634,7 +634,7 @@ export class IsolatedOutboxRunner {
         this.#inlineController = undefined;
         return err(
           startupError([
-            `IsolatedOutboxRunner '${this.#name}' failed to start: ${e instanceof Error ? e.message : String(e)}`,
+            `BackgroundWorker '${this.#name}' failed to start: ${e instanceof Error ? e.message : String(e)}`,
           ]),
         );
       }
@@ -650,7 +650,7 @@ export class IsolatedOutboxRunner {
         ...(this.#opts.args !== undefined ? { args: this.#opts.args } : {}),
         env: {
           ...this.#opts.env,
-          SERONI_OUTBOX_DB_POOL_SIZE: String(this.#dbPoolSize),
+          SERONI_BACKGROUND_WORKER_DB_POOL_SIZE: String(this.#dbPoolSize),
         },
       });
       if (!res.ok) return res;

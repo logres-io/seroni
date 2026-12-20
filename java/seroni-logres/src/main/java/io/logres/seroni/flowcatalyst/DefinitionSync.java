@@ -2,6 +2,7 @@ package io.logres.seroni.flowcatalyst;
 
 import io.logres.seroni.config.Config;
 import io.logres.seroni.flags.FlagDefinition;
+import io.logres.seroni.push.Pushes;
 import io.logres.sdk.sync.DefinitionSyncException;
 import io.logres.sdk.sync.Definitions.DefinitionSet;
 import io.logres.sdk.sync.SyncOptions;
@@ -28,7 +29,8 @@ import org.slf4j.LoggerFactory;
  * (the SDK's {@code removeUnlisted} flag stays off); deleting is an operator action.
  *
  * <p>Order: roles (which carry the permissions), event types, connections, dispatch pools,
- * subscriptions (they refer to the three before them), processes, scheduled jobs, documentation.
+ * subscriptions (they refer to the three before them), processes, scheduled jobs, documentation,
+ * then (with a push module handed to the flowcatalyst module) the push rules and ticket keys.
  */
 public final class DefinitionSync {
 
@@ -66,6 +68,11 @@ public final class DefinitionSync {
     SCHEDULED_JOBS,
     /** Documentation pages, sent only when at least one page is declared. */
     DOCS,
+    /**
+     * The push gateway's topic rules and the JWKS of the ticket keys, declared on {@code Pushes}
+     * and handed over with {@code FlowCatalyst.Builder#pushes}; synced after the definitions.
+     */
+    PUSH,
     /** Feature flags declared via {@code Flags}. */
     FLAGS,
     /** Meters declared on {@code Meters} with {@link PlatformMetering#declare}. */
@@ -92,6 +99,7 @@ public final class DefinitionSync {
   private final List<PlatformMail.MailTypeDefinition> mailTypes;
   private final List<PlatformResources.ResourceSource> resources;
   private final @Nullable Config config;
+  private final @Nullable Pushes pushes;
 
   DefinitionSync(PlatformClient client, DefinitionCatalog catalog, Supplier<JobTargets> jobTargets) {
     this(client, catalog, jobTargets, OperatorsOnlyGuard.NONE, List.of());
@@ -131,6 +139,21 @@ public final class DefinitionSync {
       List<PlatformMail.MailTypeDefinition> mailTypes,
       List<PlatformResources.ResourceSource> resources,
       @Nullable Config config) {
+    this(client, catalog, jobTargets, guard, flagDefinitions, meters, mailTypes, resources, config, null);
+  }
+
+  DefinitionSync(
+      PlatformClient client,
+      DefinitionCatalog catalog,
+      Supplier<JobTargets> jobTargets,
+      OperatorsOnlyGuard guard,
+      List<FlagDefinition> flagDefinitions,
+      List<PlatformMetering.MeterDefinition> meters,
+      List<PlatformMail.MailTypeDefinition> mailTypes,
+      List<PlatformResources.ResourceSource> resources,
+      @Nullable Config config,
+      @Nullable Pushes pushes) {
+    this.pushes = pushes;
     this.resources = List.copyOf(resources);
     this.config = config;
     this.client = client;
@@ -175,6 +198,13 @@ public final class DefinitionSync {
         LOG.info("sync {}", mailResult.describe());
         results.add(mailResult);
       }
+    }
+    Pushes push = pushes;
+    if (push != null) {
+      // after the definitions, as in Go; the keys go even when no rule is declared
+      CategoryResult pushResult = PlatformPush.syncCategory(client, push, mode);
+      LOG.info("sync {}", pushResult.describe());
+      results.add(pushResult);
     }
     if (!flagDefinitions.isEmpty()) {
       CategoryResult flagResult = PlatformFlags.syncCategory(client, flagDefinitions, mode);

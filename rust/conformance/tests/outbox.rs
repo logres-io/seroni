@@ -19,8 +19,8 @@ use seroni_db::{Db, migrations};
 use seroni_usecase::push::DEFAULT_MAX_DATA_BYTES;
 use seroni_usecase::{
     AuditData, AuditEntry, DispatchJob, DispatchKind, DispatchMode, DispatchQueue, DomainEvent,
-    ErasedEvent, EventMetadata, EventType, OutboxItem, OutboxItemType, OutboxWriter, Push, Sink,
-    migration_set,
+    ErasedEvent, EventMetadata, EventType, JobType, OutboxItem, OutboxItemType, OutboxWriter, Push,
+    Sink, migration_set,
 };
 use sqlx::PgPool;
 
@@ -133,11 +133,45 @@ fn event(ctx: &Context, now: Timestamp, e: &Value) -> Box<dyn ErasedEvent> {
     }
 }
 
+/// The payload of every vector job whose payload is JSON, as a Rust type: a job made through a
+/// declared job type carries one (write-path contract section 7b). Empty members are left out, so
+/// the vector's `{}` is the default.
+#[derive(Debug, Default, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct VectorJobData {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    invoice_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    amounts: Option<Vec<i32>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    order_id: Option<String>,
+}
+
 fn dispatch_job(j: &Value) -> Result<DispatchJob, String> {
-    let mut b = DispatchJob::builder(
-        j["code"].as_str().unwrap(),
-        j["targetUrl"].as_str().unwrap(),
-    );
+    dispatch_job_via(j, false)
+}
+
+/// The vector job through the string builder, or, with `via_job_type` and a JSON payload, through
+/// a job type declared for its code with [`VectorJobData`] as the payload.
+fn dispatch_job_via(j: &Value, via_job_type: bool) -> Result<DispatchJob, String> {
+    let code = j["code"].as_str().unwrap();
+    let target = j["targetUrl"].as_str().unwrap();
+    let typed = via_job_type && j["payloadText"].is_null();
+    let mut b = if typed {
+        // a vector code is a run-time value, so the job type is declared with the checked
+        // constructor the leaked literal allows; a refused code is the vector's error
+        let code: &'static str = Box::leak(code.to_owned().into_boxed_str());
+        let data: VectorJobData = if j["jsonPayload"].is_null() {
+            VectorJobData::default()
+        } else {
+            serde_json::from_value(j["jsonPayload"].clone()).unwrap()
+        };
+        JobType::<VectorJobData>::try_of(code)
+            .map_err(|e| e.to_string())?
+            .job(target, &data)
+    } else {
+        DispatchJob::builder(code, target)
+    };
     let opt = |k: &str| j[k].as_str();
     if let Some(v) = opt("id") {
         b = b.id(v);
@@ -155,7 +189,7 @@ fn dispatch_job(j: &Value) -> Result<DispatchJob, String> {
     if let Some(v) = opt("subject") {
         b = b.subject(v);
     }
-    if !j["jsonPayload"].is_null() {
+    if !typed && !j["jsonPayload"].is_null() {
         b = b.json_payload(&j["jsonPayload"]);
     }
     if let Some(v) = opt("payloadText") {
@@ -297,7 +331,18 @@ async fn rows(pool: &PgPool) -> Vec<Value> {
 
 #[tokio::test]
 async fn rows_match_java_byte_for_byte() {
-    let doc = json("outbox/outbox.json");
+    check_rows("outbox/outbox.json", false).await;
+}
+
+/// The same vector with every job whose payload is JSON made through a declared job type
+/// (`JobType::job`; write-path contract section 7b): the rows are the vector's, byte for byte.
+#[tokio::test]
+async fn rows_match_java_byte_for_byte_through_job_types() {
+    check_rows("outbox/outbox.json", true).await;
+}
+
+async fn check_rows(file: &str, via_job_types: bool) {
+    let doc = json(file);
     for case in doc["cases"].as_array().unwrap() {
         let name = case["name"].as_str().unwrap();
         let pool = common::fresh().await;
@@ -317,7 +362,7 @@ async fn rows_match_java_byte_for_byte() {
             .as_array()
             .unwrap()
             .iter()
-            .map(|j| dispatch_job(j).unwrap())
+            .map(|j| dispatch_job_via(j, via_job_types).unwrap())
             .collect();
         let entry = audit(&ctx, now, &case["audit"]);
         let clock = Arc::new(FixedClock::at(now));
@@ -489,7 +534,7 @@ async fn push_outbox_rows_match_byte_for_byte() {
             .map(push_from_vector)
             .collect();
         for p in &pushes {
-            p.validate(DEFAULT_MAX_DATA_BYTES, true).unwrap();
+            p.validate(DEFAULT_MAX_DATA_BYTES).unwrap();
         }
         let entry = audit(&ctx, now, &case["audit"]);
         let clock = Arc::new(FixedClock::at(now));
@@ -518,7 +563,7 @@ fn invalid_pushes_are_refused_with_expected_codes() {
     {
         let push = push_from_vector(case);
         let err = push
-            .validate(DEFAULT_MAX_DATA_BYTES, true)
+            .validate(DEFAULT_MAX_DATA_BYTES)
             .expect_err(&format!("expected failure for {case}"));
         assert_eq!(err.reason, case["code"].as_str().unwrap(), "{case}");
     }
@@ -526,50 +571,13 @@ fn invalid_pushes_are_refused_with_expected_codes() {
 
 #[tokio::test]
 async fn timer_outbox_rows_match_java_byte_for_byte() {
-    let doc = json("outbox/outbox-timers.json");
-    for case in doc["cases"].as_array().unwrap() {
-        let name = case["name"].as_str().unwrap();
-        let pool = common::fresh().await;
-        migrations::apply("main", &pool, &[migration_set()])
-            .await
-            .unwrap();
-        let now = parse_instant(case["now"].as_str().unwrap()).unwrap();
-        let ctx = context(&case["context"]);
-        let events: Vec<Box<dyn ErasedEvent>> = case["events"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|e| event(&ctx, now, e))
-            .collect();
-        let refs: Vec<&dyn ErasedEvent> = events.iter().map(AsRef::as_ref).collect();
-        let jobs: Vec<DispatchJob> = case["dispatchJobs"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|j| dispatch_job(j).unwrap())
-            .collect();
-        let entry = audit(&ctx, now, &case["audit"]);
-        let clock = Arc::new(FixedClock::at(now));
-        let writer = OutboxWriter::new(Ids::new(clock.clone()), clock);
-        let db = Db::from_pool("main", pool.clone(), true);
-        let mut tx = db.begin_read_committed().await.unwrap();
-        writer.write_events(&mut tx, &ctx, &refs).await.unwrap();
-        if !jobs.is_empty() {
-            writer
-                .write_dispatch_jobs(&mut tx, &ctx, &jobs)
-                .await
-                .unwrap();
-        }
-        writer.write_audit(&mut tx, &entry).await.unwrap();
-        tx.commit().await.unwrap();
-        let got = rows(&pool).await;
-        let expected = case["rows"].as_array().unwrap();
-        assert_eq!(got.len(), expected.len(), "{name}");
-        for (g, e) in got.iter().zip(expected) {
-            assert_eq!(g["payloadText"], e["payloadText"], "{name}: payload bytes");
-            assert_eq!(g, e, "{name}");
-        }
-    }
+    check_rows("outbox/outbox-timers.json", false).await;
+}
+
+/// The timers vector through job types, as [`rows_match_java_byte_for_byte_through_job_types`].
+#[tokio::test]
+async fn timer_outbox_rows_match_java_byte_for_byte_through_job_types() {
+    check_rows("outbox/outbox-timers.json", true).await;
 }
 
 #[test]

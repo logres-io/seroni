@@ -13,6 +13,8 @@ pub mod longrun;
 #[cfg(feature = "mail")]
 pub mod mail;
 pub mod once;
+#[cfg(feature = "push")]
+pub mod push;
 pub mod receivers;
 pub mod secrets;
 pub mod settings;
@@ -35,10 +37,10 @@ pub use client::{
 };
 pub use definitions::{
     ConnectionDef, DeliveryMode, DispatchPoolDef, DocDef, EventTypeDef, FlagDef, FlagGovernance,
-    FlagLifecycle, FlagValueType, JobTargetConfig, MAX_RESOURCE_URI_LENGTH, MailTypeDef, MeterDef,
-    PermissionDef, ProcessDef, PushRuleDef, PushSyncDef, ResourceDef, RoleDef, ScheduledJobDef,
-    SubscriptionDef, canonical_resource_uri, check_client_managed_role_conflicts,
-    resolve_job_targets,
+    FlagLifecycle, FlagValueType, JobTargetConfig, JobTypeDef, MAX_RESOURCE_URI_LENGTH,
+    MailTypeDef, MeterDef, PermissionDef, ProcessDef, PushRuleDef, PushSyncDef, ResourceDef,
+    RoleDef, ScheduledJobDef, SubscriptionDef, canonical_resource_uri,
+    check_client_managed_role_conflicts, resolve_job_targets,
 };
 pub use gate::{
     SIGNATURE_HEADER, SignatureFailure, SignatureGate, TIMESTAMP_HEADER, check_bearer, hmac_hex,
@@ -49,9 +51,10 @@ pub use once::{FLOWCATALYST_MODULE_ID, claim_once, migration_set, purge_once_bef
 pub use receivers::{
     CompletionReporter, ContextEntry, Delivery, DeliveryClient, DeliveryMeta, DispatchHandler,
     DispatchResult, FIELD_DEVICE_REVOKED_EVENT, FIELD_SESSION_REVOKED_EVENT,
-    FIELD_WORKER_SUSPENDED_EVENT, FieldRevocation, FieldRevocationHandler, Firing, JobHandler,
-    JobOptions, JobResult, ReceiverConfig, Receivers, ServicePrincipalProvider, TestDelivery,
-    deliver, deliver_to, deliver_to_path, resolve_dispatch_target,
+    FIELD_WORKER_SUSPENDED_EVENT, FieldRevocation, FieldRevocationHandler, Firing, JobDelivery,
+    JobHandler, JobOptions, JobResult, JobTypeEntry, JobTypeHandler, ReceiverConfig, Receivers,
+    ServicePrincipalProvider, TestDelivery, deliver, deliver_to, deliver_to_path,
+    resolve_dispatch_target,
 };
 pub use secrets::{DEFAULT_SECRETS_SECTION, PlatformSecretStore};
 pub use settings::{LogresSettings, LogresSettingsDeclared};

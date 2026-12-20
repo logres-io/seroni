@@ -60,10 +60,37 @@ CREATE INDEX IF NOT EXISTS idx_outbox_messages_handled_prune
     WHERE status = 1;
 `;
 
+export const OUTBOX_V0004_SQL = `-- V0003 added four partial indexes for the in-process outbox worker. The worker was removed on
+-- 2026-12-18: nothing in a service reads outbox_messages, and the platform's outbox poller reads
+-- by the index of V0001. An unused index only slows every insert, so they are dropped.
+DROP INDEX IF EXISTS idx_outbox_messages_pending_order;
+DROP INDEX IF EXISTS idx_outbox_messages_inflight_lease;
+DROP INDEX IF EXISTS idx_outbox_messages_inflight_group;
+DROP INDEX IF EXISTS idx_outbox_messages_handled_prune;
+`;
+
+export const OUTBOX_V0005_SQL = `-- no-transaction
+-- The index the Logres outbox poller needs to serve a backlog oldest first. It finds the index by
+-- its definition, (created_at, id) WHERE status = 0; without one it serves message groups in name
+-- order and warns. The platform's SDK migrations create the same index under the same name.
+--
+-- The table can be large, so the index is built CONCURRENTLY and the service keeps writing while
+-- it builds. CREATE INDEX CONCURRENTLY cannot run inside a transaction: the first line makes the
+-- runner apply this file outside one and write its history row after it, so the statement must be
+-- safe to run again (IF NOT EXISTS). A failed or cancelled build leaves an INVALID index, which
+-- IF NOT EXISTS passes over: the runner then refuses to record the file and names the index to
+-- drop (DROP INDEX CONCURRENTLY idx_outbox_messages_pending_age;) before the next start.
+CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_outbox_messages_pending_age
+    ON outbox_messages (created_at, id)
+    WHERE status = 0;
+`;
+
 export const OUTBOX_MIGRATIONS: readonly Migration[] = [
   { version: 1, description: "create outbox messages", sql: OUTBOX_V0001_SQL },
   { version: 2, description: "widen outbox client id", sql: OUTBOX_V0002_SQL },
   { version: 3, description: "outbox worker indexes", sql: OUTBOX_V0003_SQL },
+  { version: 4, description: "drop outbox worker indexes", sql: OUTBOX_V0004_SQL },
+  { version: 5, description: "outbox messages pending age index", sql: OUTBOX_V0005_SQL },
 ];
 
 export const OUTBOX_MIGRATION_SET: MigrationSet = {

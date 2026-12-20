@@ -37,7 +37,8 @@ func ExampleDeclare() {
 }
 
 // Build makes the module in the build function. With the platform driver the MAIL rows go to
-// the application's outbox and the platform sends them; the log driver (local and test) only logs.
+// the application's outbox and the platform sends them; the smtp and custom drivers send from the
+// service itself and write no row; the log driver (local and test) only logs.
 func ExampleDeclared_Build() {
 	var (
 		d      *mail.Declared
@@ -95,8 +96,9 @@ func ExampleInvalidMessageError() {
 	// true NO_RECIPIENT
 }
 
-// Mail is the plan step of the use case that causes the message: the MAIL row commits with the
-// change, or not at all. The use case itself is not shown here.
+// Mail is the plan step of the use case that causes the message: with the platform driver the MAIL
+// row commits with the change, or not at all; with smtp or custom the sender is called once the run
+// has committed. The use case itself is not shown here.
 func ExampleMails_Mail() {
 	step := func(mails *mail.Mails, cx fw.Context, m mail.Message) (usecase.Step, error) {
 		return mails.Mail(cx, m) // goes into usecase.NewPlan(event, ..., step)
@@ -104,8 +106,9 @@ func ExampleMails_Mail() {
 	_ = step
 }
 
-// Send writes a mail in a transaction the caller owns, for a receiver that only notifies;
-// SendAlone does the same in a transaction of its own.
+// Send writes a mail in a transaction the caller owns, for a receiver that only notifies (the smtp
+// and custom drivers refuse it); SendAlone does the same in a transaction of its own, or with a
+// direct driver sends at once.
 func ExampleMails_Send() {
 	notify := func(ctx context.Context, mails *mail.Mails, tx pgx.Tx, cx fw.Context, m mail.Message) error {
 		if err := mails.Send(ctx, tx, cx, m); err != nil {
@@ -124,14 +127,47 @@ func ExampleItem() {
 	// Output: {"id":"msg_1","type":"orders:identity:
 }
 
-// The three drivers: the platform sends, SMTP sends through the standalone outbox worker, the log
-// driver only logs (local and test).
+// The four drivers: the platform sends (durable), SMTP and a custom sender send from the service
+// itself (not durable), the log driver only logs (local and test).
 func ExampleDriver() {
-	fmt.Println(mail.DriverPlatform, mail.DriverSMTP, mail.DriverLog)
+	fmt.Println(mail.DriverPlatform, mail.DriverSMTP, mail.DriverCustom, mail.DriverLog)
 	fmt.Println(mail.SMTPTLSStartTLS, mail.SMTPTLSImplicit, mail.SMTPTLSNone)
 	report := func(mails *mail.Mails) {
 		fmt.Println(mails.Driver() == mail.DriverLog, mail.DefaultRepeatWindow, mail.MaxRepeatWindow)
-		_ = mails.DeliverOutboxItem // the outbox worker calls it for the smtp driver
 	}
 	_ = report
+}
+
+// relay is a custom sender: it is given the document the platform would have been sent. It must
+// not log the recipients' addresses.
+type relay struct{ endpoint string }
+
+func (r relay) Send(_ context.Context, doc mail.Document) error {
+	if len(doc.To) == 0 {
+		return errors.New("no recipient")
+	}
+	_ = r.endpoint // post doc.Subject, doc.Text and doc.HTML to the provider here
+	return nil
+}
+
+// WithTransport gives the module the sender that mail.driver=custom sends through: set the driver to
+// custom (MAIL_DRIVER=custom) and pass the sender when the module is built. Nothing is written to the
+// outbox; the sender is called once the use case has committed, and a failure is logged and counted,
+// never failing the use case. It is not durable.
+func ExampleWithTransport() {
+	build := func(ctx context.Context, b *fw.Boot, d *mail.Declared, outbox *usecase.Declared, db *database.DB) (*mail.Mails, error) {
+		return d.Build(ctx, b, outbox, db, mail.WithTransport(relay{endpoint: "https://mail.example.org/send"}))
+	}
+	_ = build
+}
+
+// A mail that must not be lost, with a direct driver: the use case plans a dispatch job, and the
+// job's handler sends the mail with SendAlone. The handler returns the sender's error, so the job
+// is delivered again until the mail has gone. The mail may be sent more than once, so give it an
+// idempotency key or a repeat window.
+func ExampleMails_SendAlone() {
+	handler := func(ctx context.Context, mails *mail.Mails, cx fw.Context, m mail.Message) error {
+		return mails.SendAlone(ctx, cx, m)
+	}
+	_ = handler
 }

@@ -1,18 +1,17 @@
 //! Embedded static UI-kit assets (`kit.css`, `datastar.js`, `lucide-sprite.svg`, islands,
-//! license notices) with SHA-256 cache busting, ETag/304, and gzip compression
-//! (`docs/contracts/server-rendered-ui.md` section 4).
+//! license notices) with SHA-256 cache busting, ETag/304, and opt-in brotli/gzip compression
+//! (`docs/contracts/server-rendered-ui.md` sections 4 and 12).
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Write as _;
 use std::sync::OnceLock;
 
 use axum::body::Body;
-use flate2::Compression;
-use flate2::write::GzEncoder;
 use http::header::{
-    ACCEPT_ENCODING, CACHE_CONTROL, CONTENT_ENCODING, CONTENT_TYPE, ETAG, IF_NONE_MATCH, VARY,
+    ACCEPT_ENCODING, CACHE_CONTROL, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE, ETAG,
+    IF_NONE_MATCH, VARY,
 };
 use http::{HeaderMap, HeaderValue, Method, Response, StatusCode};
+use seroni_http::compress::{self, Coding};
 use sha2::{Digest, Sha256};
 use url::form_urlencoded;
 
@@ -47,7 +46,14 @@ pub const CODE_EDITOR_SHA256: &str =
 /// Expected SHA-256 of `fc-diagram.js`.
 pub const DIAGRAM_SHA256: &str = "a2e44d19efabcc50964f8fbaeb7da7d43e3c553864e3bb94ba185c75ca23945c";
 
-const EMBEDDED_FILES: [(&str, &[u8]); 11] = [
+/// Expected SHA-256 of `fc-push.js`, the island that defines the `<fc-push>` element (built from
+/// `ui-kit/islands/push`; the Java copy under `fw-ui/` is the single source directory).
+pub const PUSH_SHA256: &str = "dc9369c2148d596f333cc003f87579fb21119d19a5ca980411ee8e6b273c7d2f";
+
+/// Logical asset name of the island that defines the `<fc-push>` element.
+pub const PUSH_SCRIPT: &str = "fc-push.js";
+
+const EMBEDDED_FILES: [(&str, &[u8]); 12] = [
     ("kit.css", include_bytes!("../assets/kit.css")),
     ("datastar.js", include_bytes!("../assets/datastar.js")),
     (
@@ -59,6 +65,7 @@ const EMBEDDED_FILES: [(&str, &[u8]); 11] = [
         include_bytes!("../assets/fc-code-editor.js"),
     ),
     ("fc-diagram.js", include_bytes!("../assets/fc-diagram.js")),
+    ("fc-push.js", include_bytes!("../assets/fc-push.js")),
     ("mermaid.min.js", include_bytes!("../assets/mermaid.min.js")),
     (
         "KIT-THIRD-PARTY-NOTICES.md",
@@ -87,6 +94,9 @@ struct AssetFile {
     content_type: &'static str,
     etag: String,
     version: String,
+    /// The brotli and gzip bodies: made by the first request that negotiates the coding and kept for
+    /// the life of the instance; `None` when the compressed body is not smaller than the file.
+    brotli: OnceLock<Option<Vec<u8>>>,
     gzip: OnceLock<Option<Vec<u8>>>,
 }
 
@@ -102,26 +112,22 @@ impl AssetFile {
             content_type,
             etag,
             version,
+            brotli: OnceLock::new(),
             gzip: OnceLock::new(),
         }
     }
 
-    fn gzip_body(&self) -> Option<&[u8]> {
-        self.gzip
-            .get_or_init(|| {
-                if !is_compressible(self.content_type) {
-                    return None;
-                }
-                let mut enc = GzEncoder::new(Vec::new(), Compression::default());
-                enc.write_all(&self.body).ok()?;
-                let compressed = enc.finish().ok()?;
-                if compressed.len() < self.body.len() {
-                    Some(compressed)
-                } else {
-                    None
-                }
-            })
-            .as_deref()
+    /// The file compressed with `coding`, made on the first call and kept; `None` when the
+    /// compressed body is not smaller than the file.
+    fn encoded(&self, coding: Coding) -> Option<&[u8]> {
+        let cell = match coding {
+            Coding::Brotli => &self.brotli,
+            Coding::Gzip => &self.gzip,
+        };
+        cell.get_or_init(|| {
+            compress::encode(coding, &self.body).filter(|b| b.len() < self.body.len())
+        })
+        .as_deref()
     }
 }
 
@@ -147,7 +153,7 @@ impl Assets {
             .unwrap_or_default();
         Self {
             prefix: DEFAULT_PREFIX.to_owned(),
-            compress: true,
+            compress: false,
             files,
             icons,
         }
@@ -167,7 +173,13 @@ impl Assets {
         self
     }
 
-    /// Enables or disables on-demand gzip compression.
+    /// Switches compression on or off (off by default). When on, each `text/css`,
+    /// `text/javascript` and `image/svg+xml` file is compressed once per coding (brotli 9, gzip 9)
+    /// by the first request that negotiates it and kept for the life of the instance; a compressed
+    /// body that is not smaller than the file is not used. A compressed answer has the coding, the
+    /// variant's `ETag` (suffix `-br` or `-gz`) and its `Content-Length`; `If-None-Match` matches
+    /// the variant's tag or the plain tag (the `304` carries the tag that matched) and never
+    /// another coding's; every answer for those files has `Vary: Accept-Encoding`.
     #[must_use]
     pub const fn with_compression(mut self, enabled: bool) -> Self {
         self.compress = enabled;
@@ -273,48 +285,63 @@ impl Assets {
             "public, max-age=300"
         };
 
-        if let Some(inm) = headers.get(IF_NONE_MATCH).and_then(|v| v.to_str().ok())
-            && matches_etag(inm, &file.etag)
-        {
-            return Response::builder()
-                .status(StatusCode::NOT_MODIFIED)
-                .header(ETAG, &file.etag)
-                .header(CACHE_CONTROL, cache_control)
-                .header(VARY, "Accept-Encoding")
-                .body(Body::empty())
-                .unwrap_or_else(|_| Response::new(Body::empty()));
-        }
-
-        let wants_gzip = self.compress
-            && headers
+        let coded = self.compress && compress::compressible(file.content_type);
+        let variant = if coded {
+            headers
                 .get(ACCEPT_ENCODING)
                 .and_then(|v| v.to_str().ok())
-                .is_some_and(|ae| ae.split(',').any(|p| p.trim().starts_with("gzip")));
-
-        let (body_bytes, encoding) = if wants_gzip {
-            if let Some(gz) = file.gzip_body() {
-                (gz.to_vec(), Some("gzip"))
-            } else {
-                (file.body.clone(), None)
-            }
+                .and_then(compress::negotiate)
+                .and_then(|c| file.encoded(c).map(|b| (c, b)))
         } else {
-            (file.body.clone(), None)
+            None
         };
+        let tag = variant.map_or_else(
+            || file.etag.clone(),
+            |(c, _)| compress::variant_tag(&file.etag, c),
+        );
 
+        if let Some(inm) = headers.get(IF_NONE_MATCH).and_then(|v| v.to_str().ok()) {
+            // The tag of the representation answered, or the plain tag (a client that stored the
+            // uncompressed body); the 304 carries the one that matched.
+            let matched = if matches_etag(inm, &tag) {
+                Some(&tag)
+            } else if tag != file.etag && matches_etag(inm, &file.etag) {
+                Some(&file.etag)
+            } else {
+                None
+            };
+            if let Some(matched) = matched {
+                let mut builder = Response::builder()
+                    .status(StatusCode::NOT_MODIFIED)
+                    .header(ETAG, matched)
+                    .header(CACHE_CONTROL, cache_control);
+                if coded {
+                    builder = builder.header(VARY, "Accept-Encoding");
+                }
+                return builder
+                    .body(Body::empty())
+                    .unwrap_or_else(|_| Response::new(Body::empty()));
+            }
+        }
+
+        let payload: &[u8] = variant.map_or(file.body.as_slice(), |(_, b)| b);
         let mut builder = Response::builder()
             .status(StatusCode::OK)
             .header(CONTENT_TYPE, HeaderValue::from_static(file.content_type))
-            .header(ETAG, &file.etag)
+            .header(ETAG, &tag)
             .header(CACHE_CONTROL, cache_control)
-            .header(VARY, "Accept-Encoding")
+            .header(CONTENT_LENGTH, payload.len())
             .header("X-Content-Type-Options", "nosniff");
-        if let Some(enc) = encoding {
-            builder = builder.header(CONTENT_ENCODING, enc);
+        if coded {
+            builder = builder.header(VARY, "Accept-Encoding");
+        }
+        if let Some((coding, _)) = variant {
+            builder = builder.header(CONTENT_ENCODING, coding.as_str());
         }
         let body = if *method == Method::HEAD {
             Body::empty()
         } else {
-            Body::from(body_bytes)
+            Body::from(payload.to_vec())
         };
         builder
             .body(body)
@@ -354,10 +381,6 @@ fn content_type_for(name: &str) -> &'static str {
     }
 }
 
-fn is_compressible(ct: &str) -> bool {
-    ct.starts_with("text/") || ct.starts_with("image/svg+xml") || ct.starts_with("application/json")
-}
-
 fn parse_sprite_icons(svg: &[u8]) -> BTreeSet<String> {
     let mut set = BTreeSet::new();
     let text = String::from_utf8_lossy(svg);
@@ -372,4 +395,37 @@ fn parse_sprite_icons(svg: &[u8]) -> BTreeSet<String> {
         }
     }
     set
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// go/ui/assets TestEachVariantIsCompressedOnceAndKept: nothing is compressed at load, a coding
+    /// nobody asked for is never made, and later requests are answered from the same bytes.
+    #[test]
+    fn each_variant_is_compressed_once_and_kept() {
+        let assets = Assets::load().with_compression(true);
+        let file = &assets.files["datastar.js"];
+        assert!(file.brotli.get().is_none() && file.gzip.get().is_none());
+        let mut h = HeaderMap::new();
+        h.insert(ACCEPT_ENCODING, HeaderValue::from_static("br"));
+        let path = format!("{}datastar.js", assets.prefix());
+        let first = assets.serve(&Method::GET, &path, None, &h);
+        assert_eq!(first.headers().get(CONTENT_ENCODING).unwrap(), "br");
+        let kept = file.brotli.get().and_then(|b| b.as_deref()).unwrap();
+        assert!(!kept.is_empty());
+        assert!(
+            file.gzip.get().is_none(),
+            "the gzip variant was made without a request for it"
+        );
+        let kept_ptr = kept.as_ptr();
+        let _again = assets.serve(&Method::GET, &path, None, &h);
+        let again = file.brotli.get().and_then(|b| b.as_deref()).unwrap();
+        assert_eq!(
+            again.as_ptr(),
+            kept_ptr,
+            "the second request compressed again"
+        );
+    }
 }

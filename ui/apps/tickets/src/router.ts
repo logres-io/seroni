@@ -1,4 +1,4 @@
-import { adminRoutes, FwSignedOutPage, FwSignInFailedPage, FwUnavailablePage } from "@seroni/ui";
+import { adminRoutes, FwSignedOutPage, FwSignInFailedPage, FwUnavailablePage } from "@seroni/nuxt-ui";
 import { createRouter, createWebHistory } from "vue-router";
 import { adminPages } from "./admin/pages.ts";
 import { READ } from "./pages.ts";

@@ -432,9 +432,12 @@ class PlatformUsersAdminTest {
 
   @Test
   void aTokenThatTheFirstCallRefusedIsFetchedAgainOnce() {
-    int before = platform.tokenRequests();
+    // The module fetches a token on its own at start-up (the "flowcatalyst-first-token" thread) while
+    // this call fetches one too: the SDK's token manager serialises them, so whichever comes first
+    // fetches and the other reads the cache. The total is one, whatever the order; a count taken
+    // before the call would depend on whether the start-up thread had reached the platform yet.
     get("/api/admin/users", VIEW);
-    assertThat(platform.tokenRequests()).isEqualTo(before + 1);
+    assertThat(platform.tokenRequests()).isEqualTo(1);
     // a 401 from the platform means the cached token was revoked: one new token, one retry
     java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
     platform.route("GET", USERS, request -> calls.incrementAndGet() == 1 ? new FakePlatform.Reply(401, "{}") : new FakePlatform.Reply(200, users()));

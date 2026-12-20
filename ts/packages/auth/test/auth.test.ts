@@ -43,6 +43,7 @@ import {
   authRoutes,
   isBrowserNavigation,
   type Jwk,
+  sessionOfRequest,
 } from "../src/index.ts";
 
 // ---------------------------------------------------------------------------
@@ -703,6 +704,16 @@ describe("@seroni/auth — JWKS cache, ClaimsMapper, OIDC PKCE, Sessions, Resolv
         auth: { context: true },
         handler: async (_req, c) => json(200, { actor: c.ctx.principal?.id, client: c.ctx.client }),
       }),
+      route({
+        method: "GET",
+        path: "/api/who",
+        auth: { context: true },
+        // what has no await (the app shell) reads the session the resolver read
+        handler: async (req) => {
+          const s = sessionOfRequest(req);
+          return json(200, { id: s?.principal.id ?? null, client: s?.client ?? null });
+        },
+      }),
     ];
 
     const compiled = compileApp({ routes, resolver, clock, globalMiddleware: [sessionCookieMiddleware()] });
@@ -749,6 +760,9 @@ describe("@seroni/auth — JWKS cache, ClaimsMapper, OIDC PKCE, Sessions, Resolv
     assert.deepEqual(me["roles"], ["orders:operator"]);
     assert.deepEqual(me["permissions"], [], "a session gets no permissions from the default mapping");
     assert.deepEqual(me["csrf"], { mode: "fetch-metadata", jsonBodies: true });
+    const who = await tc.send({ method: "GET", path: "/api/who", headers: { Cookie: sessionCookiePair } });
+    assert.deepEqual(await who.json(), { id: "usr_42", client: "acme" });
+    assert.equal(sessionOfRequest(new Request("https://app.example.test/")), undefined, "a request whose session was not read");
     const anon = await tc.send({ method: "GET", path: "/auth/session" });
     assert.deepEqual(await anon.json(), { authenticated: false, loginUrl: "/auth/login" });
 

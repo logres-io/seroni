@@ -32,6 +32,19 @@ const TYPE_AUDIT_LOG: &str = "AUDIT_LOG";
 const TYPE_DISPATCH_JOB: &str = "DISPATCH_JOB";
 const TYPE_PUSH: &str = "PUSH";
 
+/// Writes a `PUSH` row and wakes the platform's outbox processor in one statement: the notification
+/// is delivered when the transaction commits and not before. The columns are those of
+/// [`INSERT_SQL`]; the placeholders are numbered and cast because a `SELECT` list does not infer
+/// their types.
+const INSERT_PUSH_SQL: &str = "WITH woken AS (SELECT pg_notify('fc_outbox_push', ''))
+INSERT INTO outbox_messages (
+  id, type, message_group, payload, status, created_at, updated_at,
+  client_id, payload_size, headers
+)
+SELECT $1::text, $2::text, $3::text, $4::text, $5::smallint, $6::timestamptz, $7::timestamptz,
+  $8::text, $9::integer, $10::jsonb
+FROM woken";
+
 /// The longest `outbox_messages.id` (`VARCHAR(26)`).
 pub const MAX_OUTBOX_ITEM_ID: usize = 26;
 
@@ -129,7 +142,12 @@ impl OutboxItem {
 
 /// The migration set of the outbox table, recorded under the Java module id `outbox`: `V0001` is
 /// the FlowCatalyst Java SDK's `001_create_outbox_messages.sql` byte for byte, `V0002` widens
-/// `client_id` to 100 characters, `V0003` adds the worker claim and message-group indexes.
+/// `client_id` to 100 characters, `V0003` added four partial indexes for the in-process outbox
+/// worker, and `V0004` drops them: the worker was removed on 2026-12-18 and nothing in a service
+/// reads the table (an applied migration is never edited). `V0005` builds the index the Logres
+/// outbox poller needs to serve a backlog oldest first, `(created_at, id) WHERE status = 0`,
+/// concurrently and outside a transaction (its first line is
+/// [`NO_TRANSACTION_MARKER`](seroni_db::migrations::NO_TRANSACTION_MARKER)).
 #[must_use]
 pub fn migration_set() -> MigrationSet {
     MigrationSet::new(
@@ -146,6 +164,14 @@ pub fn migration_set() -> MigrationSet {
             MigrationFile::embedded(
                 "V0003__outbox_worker_indexes.sql",
                 include_bytes!("../migrations/outbox/V0003__outbox_worker_indexes.sql"),
+            ),
+            MigrationFile::embedded(
+                "V0004__drop_outbox_worker_indexes.sql",
+                include_bytes!("../migrations/outbox/V0004__drop_outbox_worker_indexes.sql"),
+            ),
+            MigrationFile::embedded(
+                "V0005__outbox_messages_pending_age_index.sql",
+                include_bytes!("../migrations/outbox/V0005__outbox_messages_pending_age_index.sql"),
             ),
         ],
     )
@@ -221,7 +247,8 @@ pub trait Sink: Send + Sync {
         Box::pin(async { Err::<(), SinkError>("this sink does not write dispatch jobs".into()) })
     }
 
-    /// Writes platform `PUSH` outbox rows (for `push.driver=platform`).
+    /// Writes `PUSH` outbox rows, one statement each, that also wake the platform's outbox
+    /// processor when the transaction commits. The Logres push gateway delivers them.
     fn write_pushes<'a>(
         &'a self,
         _tx: &'a mut Tx,
@@ -424,10 +451,14 @@ impl OutboxWriter {
     }
 
     async fn insert(&self, tx: &mut Tx, rows: Vec<Row>) -> Result<(), SinkError> {
+        self.insert_with(&self.insert, tx, rows).await
+    }
+
+    async fn insert_with(&self, sql: &str, tx: &mut Tx, rows: Vec<Row>) -> Result<(), SinkError> {
         let now = PgTimestamptz(self.clock.now());
         for row in rows {
             let size = i32::try_from(row.payload.len())?;
-            sqlx::query(&self.insert)
+            sqlx::query(sql)
                 .bind(&row.id)
                 .bind(row.kind)
                 .bind(row.group.as_deref())
@@ -511,11 +542,7 @@ impl Sink for OutboxWriter {
                     headers: None,
                 });
             }
-            self.insert(tx, rows).await?;
-            sqlx::query("SELECT pg_notify('fc_outbox_push', '')")
-                .execute(tx.conn())
-                .await?;
-            Ok(())
+            self.insert_with(INSERT_PUSH_SQL, tx, rows).await
         })
     }
 

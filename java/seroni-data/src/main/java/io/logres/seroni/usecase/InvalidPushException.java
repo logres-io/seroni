@@ -3,7 +3,8 @@ package io.logres.seroni.usecase;
 /**
  * A refused push (push contract, section 1): a topic, type or data that breaks the rules. It is an
  * {@link IllegalArgumentException}; {@link #reason()} is one of the codes of
- * {@code conformance/push/topics.json}. The runner turns one thrown while a plan is decided into
+ * {@code conformance/push/topics.json} or one of the two the outbox row adds, {@link #PUSH_ID_INVALID}
+ * and {@link #CLIENT_INVALID} ({@code conformance/outbox/outbox-push.json}). The runner turns one thrown while a plan is decided into
  * {@code INTERNAL} / {@code INVALID_PUSH} (a bug in the use case).
  */
 public final class InvalidPushException extends IllegalArgumentException {
@@ -27,6 +28,12 @@ public final class InvalidPushException extends IllegalArgumentException {
 
   /** Data over the size limit. */
   public static final String DATA_TOO_LARGE = "DATA_TOO_LARGE";
+
+  /** A push id that is not {@code [0-9A-Za-z_-]{1,26}}. */
+  public static final String PUSH_ID_INVALID = "PUSH_ID_INVALID";
+
+  /** A client code that is blank or longer than 100 characters. */
+  public static final String CLIENT_INVALID = "CLIENT_INVALID";
 
   private final String reason;
 

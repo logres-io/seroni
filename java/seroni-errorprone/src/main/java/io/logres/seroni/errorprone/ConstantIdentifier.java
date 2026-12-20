@@ -35,6 +35,12 @@ public final class ConstantIdentifier extends BugChecker
   private static final Pattern SETTING_KEY =
       Pattern.compile("[a-z][a-z0-9_-]*(\\.[a-z][a-z0-9_-]*)*");
 
+  private static final Pattern JOB_TYPE_CODE =
+      Pattern.compile("(?=.{1,255}$)[a-z][a-z0-9-]*(:[A-Za-z0-9._-]+)+");
+
+  private static final Matcher<ExpressionTree> JOB_TYPE_CALL =
+      staticMethod().onClass("io.logres.seroni.usecase.JobType").named("of");
+
   private static final Matcher<ExpressionTree> SLUG_CALL =
       com.google.errorprone.matchers.Matchers.anyOf(
           staticMethod().onClass("io.logres.seroni.core.App").named("create"),
@@ -66,6 +72,14 @@ public final class ConstantIdentifier extends BugChecker
     }
     if (SLUG_CALL.matches(tree, state)) {
       return checkPattern(tree.getArguments().get(0), SLUG, "identifier", "[a-z][a-z0-9-]*");
+    }
+    if (JOB_TYPE_CALL.matches(tree, state)) {
+      return checkPattern(
+          tree.getArguments().get(0),
+          JOB_TYPE_CODE,
+          "JobType code",
+          "{application}:{name}, [a-z][a-z0-9-]* then ':'-separated [A-Za-z0-9._-]+ segments, at most"
+              + " 255 characters");
     }
     if (SETTING_CALL.matches(tree, state)) {
       return checkPattern(

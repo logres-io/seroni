@@ -30,7 +30,9 @@ import java.util.regex.Pattern;
  *
  * <p>An application may name extra image hosts, for example a map's tile server (contract
  * server-rendered-ui.md section 6 rule 1, amended 2026-11-12): they follow {@code img-src 'self'
- * data:} and nothing else in the policy changes.
+ * data:} and nothing else in the policy changes. Extra connect sources (amended 2026-12-18), the
+ * hosts a script of the page may send requests to, for example the platform's push gateway, follow
+ * {@code connect-src 'self'} by the same rule.
  */
 public final class ViewCsp {
 
@@ -39,12 +41,21 @@ public final class ViewCsp {
   private static final Pattern HASH = Pattern.compile("sha(256|384|512)-[A-Za-z0-9+/]+={0,2}");
 
   /**
-   * An extra image source, matched after ASCII upper case is lowered: an https origin, one
+   * An extra image or connect source, matched after ASCII upper case is lowered: an https origin, one
    * optional leading wildcard label, host labels of letters, digits and hyphens, an optional port,
    * nothing after.
    */
-  private static final Pattern IMAGE_SOURCE =
+  private static final Pattern SOURCE =
       Pattern.compile("https://(\\*\\.)?[a-z0-9-]+(\\.[a-z0-9-]+)*(:[1-9][0-9]{0,4})?");
+
+  /**
+   * The one other form a connect source may take, and only when the application says it runs in
+   * local or test: plain {@code http} on the host {@code localhost} or {@code 127.0.0.1}, with an
+   * optional port. There is no {@code [::1]}: a policy cannot name an IPv6 address (a browser
+   * ignores such a source), so a platform that listens there is named as {@code localhost}.
+   */
+  private static final Pattern LOOPBACK_HTTP_SOURCE =
+      Pattern.compile("http://(localhost|127\\.0\\.0\\.1)(:[1-9][0-9]{0,4})?");
 
   /**
    * The policy.
@@ -55,7 +66,7 @@ public final class ViewCsp {
    * @throws IllegalArgumentException when a hash is malformed
    */
   public static String policy(String... scriptHashes) {
-    return policy(List.of(scriptHashes), List.of());
+    return policy(List.of(scriptHashes), List.of(), List.of());
   }
 
   /**
@@ -77,6 +88,46 @@ public final class ViewCsp {
    *     semicolons, a path ...)
    */
   public static String policy(List<String> scriptHashes, List<String> imageSources) {
+    return policy(scriptHashes, imageSources, List.of());
+  }
+
+  /**
+   * The policy with extra image sources after {@code img-src 'self' data:} and extra connect
+   * sources after {@code connect-src 'self'} (contract section 6 rule 1, amended 2026-12-18): the
+   * origins a script of the page may send requests to, for example the platform's push gateway,
+   * which the {@code <fc-push>} element listens at. A connect source follows the rule of an image
+   * source, to the letter. With no connect sources the policy is exactly {@link #policy(List,
+   * List)}'s, byte for byte.
+   *
+   * @param scriptHashes hashes of the application's own inline scripts; normally none
+   * @param imageSources extra image hosts; normally none
+   * @param connectSources extra connect hosts, for example {@code https://platform.example.com};
+   *     normally none
+   * @return the header value
+   * @throws IllegalArgumentException when a hash, an image source or a connect source is malformed
+   */
+  public static String policy(List<String> scriptHashes, List<String> imageSources, List<String> connectSources) {
+    return policy(scriptHashes, imageSources, connectSources, false);
+  }
+
+  /**
+   * {@link #policy(List, List, List)} where, when {@code loopbackHttp} is true, a connect source
+   * may also be a plain-{@code http} origin on the host {@code localhost} or {@code 127.0.0.1}
+   * with an optional port ({@code http://localhost:8080}), for a platform on a developer's own
+   * machine (contract section 21 rule 5). Every other plain-{@code http} source is still an error,
+   * and so is {@code http://[::1]}: a policy cannot name an IPv6 address. Pass true only for an
+   * application running in local or test; nothing here reads the environment. An image source is
+   * never plain {@code http}.
+   *
+   * @param scriptHashes hashes of the application's own inline scripts; normally none
+   * @param imageSources extra image hosts; normally none
+   * @param connectSources extra connect hosts; normally none
+   * @param loopbackHttp whether a plain-{@code http} loopback connect source is accepted
+   * @return the header value
+   * @throws IllegalArgumentException when a hash or a source is malformed
+   */
+  public static String policy(
+      List<String> scriptHashes, List<String> imageSources, List<String> connectSources, boolean loopbackHttp) {
     StringBuilder script = new StringBuilder("script-src 'self' 'unsafe-eval'");
     for (String hash : scriptHashes) {
       if (!HASH.matcher(hash).matches()) {
@@ -85,30 +136,38 @@ public final class ViewCsp {
       }
       script.append(" '").append(hash).append('\'');
     }
-    StringBuilder img = new StringBuilder("img-src 'self' data:");
-    List<String> seen = new ArrayList<>();
-    for (String source : imageSources) {
-      String src = imageSource(source);
-      if (!seen.contains(src)) {
-        seen.add(src);
-        img.append(' ').append(src);
-      }
-    }
+    String img = sourceList("img-src 'self' data:", "image", imageSources, false);
+    String connect = sourceList("connect-src 'self'", "connect", connectSources, loopbackHttp);
     return "default-src 'self'; "
         + script
         + "; style-src 'self'; style-src-attr 'unsafe-inline'; "
         + img
-        + "; font-src 'self';"
-        + " connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self';"
+        + "; font-src 'self'; "
+        + connect
+        + "; frame-ancestors 'none'; base-uri 'none'; form-action 'self';"
         + " object-src 'none'";
   }
 
+  /** A directive followed by its extra sources: each checked and lower-cased, once, in the order given. */
+  private static String sourceList(String directive, String kind, List<String> sources, boolean loopbackHttp) {
+    StringBuilder out = new StringBuilder(directive);
+    List<String> seen = new ArrayList<>();
+    for (String source : sources) {
+      String src = extraSource(kind, source, loopbackHttp);
+      if (!seen.contains(src)) {
+        seen.add(src);
+        out.append(' ').append(src);
+      }
+    }
+    return out.toString();
+  }
+
   /**
-   * One extra image source, checked and lower-cased. Only ASCII letters are lowered ({@code
-   * toLowerCase} would turn the Kelvin sign into {@code k}); anything else outside the rule's
-   * characters fails the pattern.
+   * One extra image or connect source, checked and lower-cased. Only ASCII letters are lowered
+   * ({@code toLowerCase} would turn the Kelvin sign into {@code k}); anything else outside the
+   * rule's characters fails the pattern.
    */
-  private static String imageSource(String source) {
+  private static String extraSource(String kind, String source, boolean loopbackHttp) {
     boolean ok = source != null;
     String src = "";
     if (ok) {
@@ -118,15 +177,23 @@ public final class ViewCsp {
         lower.append(c >= 'A' && c <= 'Z' ? (char) (c + ('a' - 'A')) : c);
       }
       src = lower.toString();
-      ok = IMAGE_SOURCE.matcher(src).matches();
+      ok = SOURCE.matcher(src).matches() || (loopbackHttp && LOOPBACK_HTTP_SOURCE.matcher(src).matches());
       int colon = src.lastIndexOf(':');
-      if (ok && colon > "https".length()) {
+      if (ok && colon > src.indexOf("://") + 3 && !src.endsWith("]")) {
         ok = Integer.parseInt(src.substring(colon + 1)) <= 65535;
       }
     }
+    if (!ok && kind.equals("connect") && LOOPBACK_HTTP_SOURCE.matcher(src).matches()) {
+      throw new IllegalArgumentException(
+          "connect source \""
+              + source
+              + "\" is plain http on a loopback host, which the policy takes only for an application running"
+              + " in local or test (Views.Builder#loopbackConnectSources)");
+    }
     if (!ok) {
       throw new IllegalArgumentException(
-          "image source "
+          kind
+              + " source "
               + (source == null ? "null" : '"' + source + '"')
               + " must be an https origin, https://host or https://host:port, optionally with one"
               + " leading wildcard label (https://*.example.org), with nothing after the host or"

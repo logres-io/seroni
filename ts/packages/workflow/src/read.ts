@@ -23,6 +23,7 @@ import { DbFailure, Txn, bool, exec, inTxn, ms, num, optNum, rows, str, ts } fro
 import { preciseOf, wakeJob, writeJobs } from "./jobs.ts";
 import { byteLength } from "./json.ts";
 import { deliverSignalInTx, markCancelInTx } from "./plan.ts";
+import { runTopic } from "./push.ts";
 import {
   INSERT_TRANSITION,
   LOCK_RUN,
@@ -78,6 +79,8 @@ export interface RunView {
   readonly errorMessage?: string;
   readonly attributes?: Readonly<Record<string, string>>;
   readonly activeWaits?: readonly WaitView[];
+  /** The push topic of the run's changes (`{application}:workflow:{run}`); absent when the module has no push module or the topic would not pass the push topic check. */
+  readonly topic?: string;
 }
 
 /** One immutable entry of a run's execution waterfall. */
@@ -240,6 +243,7 @@ async function buildRunView(core: EngineCore, rec: RunRecord): Promise<RunView> 
   const [attrs, waits] = await Promise.all([loadAttrs(core, rec.id, rec.client), loadWaits(core, rec.id, rec.client)]);
   const def = core.defs.get(rec.workflow);
   const stages = def !== undefined && def.spec.stages.length > 0 ? [...def.spec.stages] : undefined;
+  const topic = runTopic(core, rec.id);
   return {
     id: rec.id,
     clientId: rec.client,
@@ -268,6 +272,7 @@ async function buildRunView(core: EngineCore, rec: RunRecord): Promise<RunView> 
     ...(rec.errorMessage !== "" ? { errorMessage: rec.errorMessage } : {}),
     ...(Object.keys(attrs).length > 0 ? { attributes: attrs } : {}),
     ...(waits.length > 0 ? { activeWaits: waits } : {}),
+    ...(topic !== undefined ? { topic } : {}),
   };
 }
 

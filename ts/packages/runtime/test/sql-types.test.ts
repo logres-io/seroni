@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { createSqlClient } from "@seroni/runtime";
-import { acquireTestPostgres } from "@seroni/testing";
+import { acquireTestPostgres, createIsolatedDatabase } from "@seroni/testing";
 
 // The rule (runtime-bun/src/sql-bun.ts): both runtimes return the same JavaScript value per column type.
 describe("createSqlClient returns the same values on every runtime", () => {
@@ -44,6 +44,43 @@ describe("createSqlClient returns the same values on every runtime", () => {
       assert.equal(row["n"], null);
     } finally {
       await client.close();
+      pg.release();
+    }
+  });
+
+  // Go and Java decode timestamptz in binary (no zone), Rust's sqlx sets the session TimeZone to UTC: so does this
+  // client, as a startup parameter (a RESET ALL or a pool's reset keeps it), whatever the server, the database or
+  // the role says.
+  it("a timestamptz is +00 whatever TimeZone the server, the database or the role has", async () => {
+    const pg = await acquireTestPostgres();
+    const iso = await createIsolatedDatabase(pg.baseUrl);
+    try {
+      const name = new URL(iso.url).pathname.slice(1);
+      const set = await iso.db.query(`ALTER DATABASE "${name}" SET TimeZone = 'Europe/London'`);
+      assert.ok(set.ok, JSON.stringify(set));
+      const client = await createSqlClient({ url: iso.url });
+      try {
+        const zone = await client.query("SHOW TimeZone");
+        assert.ok(zone.ok, JSON.stringify(zone));
+        assert.equal(zone.value.rows[0]?.["TimeZone"], "UTC");
+        // October: London is +01, so a zone-dependent client would answer 09:00:03.123456+01
+        const res = await client.query(
+          "SELECT '2026-10-13 08:00:03.123456+00'::timestamptz AS tstz, ARRAY['2026-10-13 08:00:03.123456+00'::timestamptz] AS tsa, now()::text AS n",
+        );
+        assert.ok(res.ok, JSON.stringify(res));
+        const row = res.value.rows[0]!;
+        assert.equal(row["tstz"], "2026-10-13 08:00:03.123456+00");
+        assert.deepEqual(row["tsa"], ["2026-10-13 08:00:03.123456+00"]);
+        assert.match(String(row["n"]), /\+00$/);
+        // RESET ALL goes back to the session's start values, which include the startup parameter
+        assert.ok((await client.query("RESET ALL")).ok);
+        const again = await client.query("SELECT '2026-10-13 08:00:03.123456+00'::timestamptz AS tstz");
+        assert.ok(again.ok && again.value.rows[0]?.["tstz"] === "2026-10-13 08:00:03.123456+00", JSON.stringify(again));
+      } finally {
+        await client.close();
+      }
+    } finally {
+      await iso.drop();
       pg.release();
     }
   });

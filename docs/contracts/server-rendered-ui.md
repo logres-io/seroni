@@ -1,4 +1,4 @@
-# Contract: server-rendered UI (Java `framework-ui`, Go `go/ui`)
+# Contract: server-rendered UI (Java `framework-ui`, Go `go/ui`, TypeScript `@seroni/views`, `@seroni/kit`, `@seroni/ui`)
 
 Written 2026-11-02 from the Java module as built (M-UI, 2026-10-16) and the platform's templ port, with the
 owner's rulings of 2026-11-02 (section 14). **Owner ruling 2026-11-17: this is the frameworks' default UI**, the
@@ -6,7 +6,9 @@ Go implementation first; the shared Nuxt UI package (`docs/go/ui.md`) is the sec
 ruling of 2026-10-14, repeated here on 2026-11-02, that the Nuxt UI package was primary and this module the
 optional one.) It is still a module an application chooses, and it needs no JavaScript build. Java renders with JTE (`framework-ui`), Go with templ (module `go/ui`). Both render the same
 markup from the same specs, and are held to it by the same fixtures. *Amended 2026-12-04:* the design tokens are a
-stable contract, with an application theme and an optional per-client override (section 18).
+stable contract, with an application theme and an optional per-client override (section 18). *Amended
+2026-12-18:* a page can update the moment a push arrives, by listening at the platform's push gateway from the
+browser (section 21).
 
 ## 1. Shape
 
@@ -25,6 +27,36 @@ The Go module's packages that are plain `net/http` (`kit`, `ds`, `assets`, `view
 `md`) do not import the framework's lifecycle or router, so an application that is not built on the framework
 (the FlowCatalyst platform, ruling R1) can use them. One package (`go/ui/fwui`) wires them into `fw` and `httpfw`.
 
+**TypeScript** (*added 2026-12-18*; owner: TypeScript is a full peer and takes this whole contract, built in steps).
+Built (2026-12-18): `@seroni/i18n` (section 10's words, `conformance/i18n`), `@seroni/theme` (section 18's tokens,
+values, theme files and client themes, the three `conformance/ui-theme` files), `@seroni/views`, which holds what Go
+keeps in `kit`'s escaping helpers, `ds`, `assets`, `views` and `compress`, `@seroni/kit` (the components, section 2,
+with Markdown, section 11, and the long-run, workflow and push-listener components), `@seroni/ui` (the wiring into an
+application, Go's `fwui`, with the live bridge and section 21) and `@seroni/admin-ui` (the
+[admin pages](admin-ui.md)):
+
+| Part | TypeScript (`@seroni/views`) |
+|---|---|
+| Rendering and escaping | `h(tag, attrs, ...children)`, `fragment`, `withContext`, `render`, `escapeHtml`, `safeUrl`; `raw` is the one unescaped path |
+| Expression values | `id`, `signal`, `signalAttr`, `path`, `isLocalPath`, `validRecordId` |
+| Static files | `Assets.load({prefix, files, compression})`, `url`, `serve`, `routes` |
+| Pages and answers | `Views.create(assets, {look, ...})`, `page`, `stream`, `live`, `seeOther`, `flashCookie`, `Patches` |
+| The seam of section 5 rule 7 | `Look` (a look is required: the kit's is `kitLook` of `@seroni/kit`, with the kit) |
+| Page policy | `pagePolicy({scriptHashes, imageSources, connectSources, loopbackConnectSources})` |
+| Datastar wire | `patchElementsEvent`, `patchSignalsEvent`, the self-removing helpers, `readSignals`, `isDatastar` |
+| Compression | `compression()` (an `@seroni/http` middleware) and `Assets.load({compression: true})` |
+
+Components are plain functions with typed props that return markup built with `h()` (owner ruling 2026-12-18: no
+JSX or TSX, which Node cannot load, and no tagged templates). Markup renders lazily against a `RenderContext` (the
+request's locale and words, and typed values a look puts there such as the sprite's URL), as a templ component
+reads Go's context. A refusal (section 3 rule 6) is a thrown `RenderRefused`; `page` and `stream` render the whole
+answer before anything is sent. The static files are byte copies, under `src/assets`, of the shared files in
+`java/seroni-ui/src/main/resources/fw-ui` (the list `go/internal/conformance/shared-files.txt` copies for Go), and a
+test fails when a copy differs. The wire bytes, the policy's accepted and refused sources, the negotiation table and
+the asset answers are tested against Go's expected values, on Node and on Bun. Every fixture directory of
+`ui-kit/fixtures` is rendered by `@seroni/kit`'s conformance test, which fails on a directory without a renderer, so
+TypeScript has no `NOT_YET` list.
+
 ## 2. Components
 
 1. The reference is `ui-kit/components/<name>.md` (purpose, props, variants and states, markup, behaviour,
@@ -39,8 +71,10 @@ The Go module's packages that are plain `net/http` (`kit`, `ds`, `assets`, `view
    when a phase that adds components is closed.
 4. A new component gets its spec and its fixtures **before** any renderer. The golden HTML is written by hand from
    the spec, never generated from a renderer.
-5. Components that need a script beyond Datastar (an *island*: the code editor, the diagram) name the asset in
-   their spec. The page that uses them lists it (section 6, rule 5); the component itself emits no `<script>`.
+5. Components that need a script beyond Datastar (an *island*: the code editor, the diagram, the push listener)
+   name the asset in their spec. The page that uses them lists it (section 6, rule 5); the component itself emits
+   no `<script>`. The push listener's script is loaded by every document of a module that has a push gateway
+   (section 21 rule 6).
 
 ## 3. Escaping, and values that become code
 
@@ -65,7 +99,8 @@ The Go module's packages that are plain `net/http` (`kit`, `ds`, `assets`, `view
    rendering, so the request fails with 500 and nothing half-written is sent. (Go: a templ component's panic is
    recovered by the framework's handler; `views` renders into a buffer before writing.)
 7. The only unescaped paths are the explicit raw API (Java `Markup.raw`, Go `templ.Raw` wrapped by
-   `kit.Raw`) and fixture slots. Markdown (section 11) is sanitised before it is raw.
+   `kit.Raw`, TypeScript `raw` of `@seroni/views`, which the lint rule `raw-html` reports at every call outside
+   that package unless a `seroni-lint-ignore raw-html` gives the reason) and fixture slots. Markdown (section 11) is sanitised before it is raw.
 
 ## 4. Static files
 
@@ -73,8 +108,10 @@ The Go module's packages that are plain `net/http` (`kit`, `ds`, `assets`, `view
    application mounted elsewhere (the platform: `/ui/assets/`) keeps its paths.
 2. Files: `kit.css` (the Tailwind build of `ui-kit/theme`, committed), `datastar.js` (1.0.5, vendored, its sha256
    pinned in a test: `7380e0344b7f937d80ad70ededa1c28578173157ee4748be1850991491d911fd`), `lucide-sprite.svg`
-   (the `ui-kit/icons` sprite), and the islands: `fc-code-editor.js` (CodeMirror 6), `fc-diagram.js` and
-   `mermaid.min.js` (12.3.0). Each third-party file travels with its licence notice, and each has a pinned sha256.
+   (the `ui-kit/icons` sprite), and the islands: `fc-code-editor.js` (CodeMirror 6), `fc-diagram.js`,
+   `mermaid.min.js` (12.3.0) and, *added 2026-12-18*, `fc-push.js` (the `<fc-push>` element of section 21:
+   first-party code only, built by `ui-kit/islands/push`). Each third-party file travels with its licence notice,
+   and each island has a pinned sha256 (`ui-kit/islands/README.md`).
 3. `url(name)` = `<prefix><name>?v=<first 12 hex of the sha256>`; an unknown name is refused.
    The sprite's URL for `<use href>` is `<prefix>lucide-sprite.svg` (no `?v`, the fragment follows).
 4. `ETag` = `"` + the first 32 hex of the sha256 + `"`. `If-None-Match` matches on `*`, the tag, or `W/` + the
@@ -151,9 +188,31 @@ The Go module's packages that are plain `net/http` (`kit`, `ds`, `assets`, `view
    path, query or fragment, not even a trailing `/`), no user-info; so never a bare `*`, a bare scheme
    (`https:`), `data:`, `blob:`, `http`, a keyword (`'self'`), whitespace, quotes, commas or semicolons. Any other
    source is refused at build, as a malformed hash is. **With no extra sources the policy is unchanged, byte for
-   byte.** Only `img-src` can be widened; there is no such option for any other directive. Every implementation
+   byte.** Every implementation
    tests the same list of accepted and refused sources, written out in its own tests (Go
    `views/views_test.go`, Java `ViewsTest`; a new implementation copies the list).
+   *Amended 2026-12-18 (owner ruling, section 21 rule 5):* an application may also name **extra connect
+   sources**, the origins a script of the page may send requests to. The one use is the platform's push gateway.
+   They follow `'self'` in `connect-src`, in the order given, a duplicate kept once:
+   `connect-src 'self'[ <source>]...`. A connect source follows the rule of an image source to the letter (the
+   same accepted and refused lists, tested in the same way), and the option has the same shape (Go:
+   `views.WithConnectSources(sources...)` and `views.CSPWithSources(hashes, imageSources, connectSources)`;
+   `fwui.WithPushGateway` adds the gateway's origin itself). With no connect sources the policy is unchanged,
+   byte for byte. Only `img-src` and `connect-src` can be widened; there is no such option for any other
+   directive.
+   *One more form, for local development (owner ruling 2026-12-18, section 21 rule 5):* when the application
+   says so, a connect source may also be plain `http` on a loopback host: `http://localhost` or
+   `http://127.0.0.1`, with an optional port of 1 to 65535 and nothing after
+   (`^http://(localhost|127\.0\.0\.1)(:[1-9][0-9]{0,4})?$` after ASCII upper case is lowered). It is a second,
+   explicit option beside the list (Go: `views.WithLoopbackConnectSources()` and
+   `views.CSPWithLoopbackSources(hashes, imageSources, connectSources)`), modelled on the plain-HTTP cookie
+   option: the application's wiring sets it from its environment, for `local` and `test` only, and the views
+   module never reads the environment. Without the option such a source is refused, with a message that names
+   the option. With it, every other plain-`http` source is still refused: another host, a wildcard, a path, and
+   `http://[::1]`. A policy cannot name an IPv6 address: Chrome reports "contains an invalid source ... It will
+   be ignored" and blocks the request, so a platform that listens on `[::1]` is named as `localhost`. An image
+   source is never plain `http`. The accepted and refused lists are in Go's `views/views_test.go`
+   (`TestLoopbackConnectSourcesAreTakenOnlyWithTheOption`); a new implementation copies them.
 2. The answer helpers (Java `Patches`, Go `views.Patches`), each one `datastar-patch-elements` event unless said:
    `outer(content)` (morph by root ids), `page(content)` (the wrapped page), `replace(selector, content)` (mode
    `replace`: remove and insert, for a modal dialog the answer closes), `inner`, `append`, `prepend`,
@@ -168,7 +227,9 @@ The Go module's packages that are plain `net/http` (`kit`, `ds`, `assets`, `view
    `{retryMaxCount: 0}` so a failure is not resubmitted.
 5. A page names its island scripts by asset name (Go: `views.WithScripts("fc-code-editor.js")`, Java: the
    `page` overload taking scripts); each becomes `<script type="module" src="url(name)">` in the head. Only module
-   assets can be named.
+   assets can be named. *Added 2026-12-18:* an implementation may also name scripts that every document loads,
+   after Datastar and before the page's own, each once (Go: `views.WithDocumentScripts(names...)`); section 21
+   rule 6 uses it for `fc-push.js`.
 
 ## 7. The shell
 
@@ -231,9 +292,42 @@ sanitises with a user-generated-content policy that also keeps heading ids, `lan
 source is removed by the sanitiser. Go: goldmark + bluemonday (the platform's `md`). Java: an equivalent; the
 `markdown` fixtures decide.
 
-## 12. Compression (ruling R3; Go only for now)
+### 11.1 Ids from the content (owner ruling 2026-12-18)
 
-Off by default; switched on in code (Go: `compress.Handler(next, ...)`). When on: brotli or gzip chosen from
+Markdown from a user must not be able to carry the id of one of the page's own elements (the flash stack, a Datastar
+patch target, a dialog): a live update or a `getElementById` would land on the user's element instead (DOM
+clobbering, UI spoofing). As GitHub does, everything the content names is prefixed with `user-content-`, in all four
+languages. The rules (stated with examples in `ui-kit/components/markdown.md`, "Ids from the content"):
+
+1. Every `id` in the output starts with `user-content-`: the generated heading ids (`# Setup` is
+   `id="user-content-setup"`; a repeat is numbered on the unprefixed id, then prefixed: `user-content-setup-1`) and
+   every `id` from raw HTML that the policy keeps. The prefix is added always, once per rendering, even to an id that
+   already starts with it; rendering the output of a rendering is not a goal.
+2. Every `name` the policy keeps gets the same prefix (`name` on `map`).
+3. An `href` on `a` or `area` that is a fragment alone (`#x`) becomes `#user-content-x`, the fragment prefixed as
+   written; a link with anything before the `#`, and `#` alone, are unchanged. `usemap` on `img` follows the same rule,
+   and each id in a table cell's `headers` is prefixed.
+4. The prefix is applied after sanitising, to the values of the attributes the sanitiser kept, by a pass over parsed
+   markup (never a pattern over the HTML text); the value is escaped as before, and nothing the sanitiser removed or
+   refused comes back.
+5. The page's own anchors to the content (a table of contents built from the headings; none exists yet) use the
+   prefixed ids. The page's own ids never start with `user-content-`.
+
+The policy that decides which ids, names, `usemap` and `headers` are kept is Go's (bluemonday's UGC policy plus the
+additions above: `id` on any kept element, `name` on `map`, `usemap` on `img`, `headers` on `td` and `th`); the
+fixtures `markdown/user-content-headings`, `user-content-raw-html` and `user-content-table-headers` decide. Built in Go
+(`go/ui/md`, `prefixUserContent` over the sanitiser's tokens); Java, Rust and TypeScript to follow.
+
+## 12. Compression (ruling R3; Go, Java, Rust and TypeScript)
+
+Off by default; switched on in code (Go: `compress.Handler(next, ...)`; Java: `routes.use(ResponseCompression.middleware())`;
+Rust: `router.use_middleware(seroni_http::compress::middleware())`; TypeScript: the `compression()` middleware of
+`@seroni/views`).
+Go has brotli and gzip. Java has gzip only: the JDK has no Brotli encoder, and the only one for the JVM ships native
+binaries, which the framework does not take on; `br` is read in `Accept-Encoding` and treated as a coding that is not
+available, so a request that allows only `br` (or refuses gzip) gets the identity body, never a `406`. Rust has brotli
+(the `brotli` crate, pure Rust) and gzip (`flate2`), as Go. TypeScript has brotli and gzip from `node:zlib`, on Node and
+on Bun (`compression()` of `@seroni/views`, an `@seroni/http` middleware; *added 2026-12-18*). When on: brotli or gzip chosen from
 `Accept-Encoding` with q-values (brotli preferred on a tie, `identity;q=0` honoured), `Vary: Accept-Encoding` on
 every answer it could have compressed, only for `text/html`, `text/event-stream`, `text/css`, `text/javascript`
 and `image/svg+xml`, never when the answer already has a `Content-Encoding`, the encoder flushed on every flush
@@ -246,7 +340,11 @@ gzip 9), by the first request that negotiates it, and kept for the life of the i
 smaller than the file is not used. The answer has the coding, the variant's `ETag` (the suffix above) and its
 `Content-Length`; `If-None-Match` matches the variant's tag or the plain tag (the `304` carries the tag that matched)
 and never the other coding's; `Vary: Accept-Encoding` is on every answer for those files. The middleware passes such
-an answer through, so the handler may still be wrapped by it, with the same answers.
+an answer through, so the handler may still be wrapped by it, with the same answers. (Java: `UiAssets.withCompression()`,
+gzip 9 only. Java's middleware answers a handler's own `ETag` conditional request after the handler, not before as Go
+does: a `200` whose variant tag the request names becomes the `304` of that tag.) Rust: `Assets::with_compression(true)`, Brotli 9 and gzip 9 as Go; its middleware, like Go's, compresses each answer
+anew and keeps nothing. TypeScript: `Assets.load({compression: true})`, Brotli 9 and gzip 9 as Go; its middleware
+uses Brotli 5 and gzip 6 per answer, like Go's, and matches a variant tag in `If-None-Match` before the handler, as Go does.
 
 ## 13. Tests both implementations carry
 
@@ -260,6 +358,7 @@ check, the flash cookie and, for Go, compression. *Added 2026-12-04* (section 18
 `tokens.css`; the three `conformance/ui-theme` files; a theme served after the kit and one that fails the check
 failing the build; a client's override reaching only that client's documents and stylesheet, a refused override
 dropped whole, and nothing added (no link, no route, no call of the source) when the option is not used.
+*Added 2026-12-18* (section 21): the tests of rule 11 there.
 
 ## 14. Rulings (owner, 2026-11-02)
 
@@ -361,8 +460,11 @@ command palette; a failed state and free-order steps in the stepper.
 
 `long-run.md` (fixture directory `long-run`, 15 cases): one long-running operation's state, bar, count,
 failure, result link and cancel button, for the long-running operations contract (section 18 there, which
-holds its decisions). Go `kit.LongRun`, Java `Kit.longRun`; the server-rendered modules over a run's view are
-Go `fwui.LongRuns` and Java `LongRunViews`.
+holds its decisions). Go `kit.LongRun`, Java `Kit.longRun`, TypeScript `LongRun` of `@seroni/kit`; the
+server-rendered modules over a run's view are Go `fwui.LongRuns`, Java `LongRunViews` and TypeScript `LongRuns` of
+`@seroni/ui`. *Amended 2026-12-18:* the component has a second way to stay live,
+gateway mode (rule 5 below, section 21 rule 7; fixture directory `long-run-push`, 7 cases). Rules 1 and 2 are
+stream mode.
 
 Rules it adds:
 
@@ -375,10 +477,25 @@ Rules it adds:
    `204` to a stream asked for a run that has ended.
 3. Refused, as section 3 rule 5 refuses a variant: an unknown state, a negative count, a live or cancel path that
    is not a local path.
-4. **The stream's first render waits for its push watch to be open** (amended 2026-12-04): the live bridge
+4. **Superseded 2026-12-18** ([push](push.md) section 18): a service has no in-process push stream, so
+   the live bridge has no watch. It renders on connect and then on its poll (by default every 15
+   seconds). **What replaced the watch (2026-12-18, section 21):** the browser listens at the platform's push
+   gateway and asks for one render when the run's push arrives (rule 5). The question the watch answered, a
+   change made between a render's read and the start of listening, is answered there by one more render when
+   the browser's stream reports `subscribed`. The rule as it stood, for the record: **the stream's first render waits for its push watch
+   to be open** (amended 2026-12-04): the live bridge
    (Go `fwui.Live`, Java `PushLive.stream`) starts the watch, waits until the watch says it is open (push
    contract amendment 19, for at most two seconds) and only then renders, so a change made after that render's
    read always reaches the page. This holds for every caller of the bridge, not only this component.
+5. **Gateway mode (added 2026-12-18).** When the UI module has a push gateway and the run's view names a topic,
+   the component holds a push listener (`push-listener.md`) as its root's first child, with the id
+   `{component id}-push`, in place of the live attributes of rule 1. The listener's event fetches
+   `GET {prefix}/long-runs/{id}/refresh`, which reads the run under the read rule, answers the component as one
+   patch (a morph by its id) and ends the response; it answers `200` for a final run too. The render of a final
+   state holds no listener, so the morph removes the element and the browser stops listening. Gateway mode takes
+   the four props `gateway`, `topic`, `ticketUrl` and `refresh` together; some without the others, or any with
+   `live`, is refused. Without a gateway, or for a view without a topic, the component is in stream mode, as
+   before this date.
 
 ## 18. Theming: the design tokens, the application's theme, a client's override (2026-12-04)
 
@@ -479,8 +596,9 @@ theme is one CSS file of token values. Option 1 (rule 13) is planned, not built.
    client's stylesheet (rule 10). Go: the file is added with `assets.WithFiles` and named with
    `views.WithTheme(name)`; in `fwui`, `fwui.WithTheme(fsys, name)` does both. Java: `UiAssets.load().withFile(name, bytes)`
    and `Views.Builder.theme(name)`. **A theme that fails the check, or a name that is not a CSS asset, fails the
-   build** (Go `views.New`, Java `Views.Builder.build()`), naming the line and the rule. Without a theme the
-   document is unchanged, byte for byte. Go: `theme.CheckFile(css)`; Java: `ThemeFile.check(css)`.
+   build** (Go `views.New`, Java `Views.Builder.build()`, TypeScript the `theme` option of `UiModule`'s `build`),
+   naming the line and the rule. Without a theme the document is unchanged, byte for byte. Go:
+   `theme.CheckFile(css)`; Java: `ThemeFile.check(css)`; TypeScript: `checkThemeFile(css)` of `@seroni/theme`.
 
 ### A client's override (optional)
 
@@ -490,9 +608,10 @@ theme is one CSS file of token values. Option 1 (rule 13) is planned, not built.
    "brand": {"name": "...", "logoUrl": "...", "logoSvg": "", "logoHeight": 28}}`. The application gives the
    source: a function of the request's context (Go `fwui.WithClientTheme(func(ctx, fw.Context) (views.ClientTheme,
    error))`, or `views.WithClientTheme(func(*http.Request) (views.ClientTheme, error), report)` without the
-   framework; Java `Views.Builder.clientTheme(ClientThemeSource)`, called with the request's `Context`). The
+   framework; Java `Views.Builder.clientTheme(ClientThemeSource)`, called with the request's `Context`; TypeScript
+   the `clientTheme` option of `UiModule`'s `build`, `(ctx, req) => ClientTheme`). The
    framework stores nothing: a client setting (client-settings contract) of type `ClientTheme` is the expected
-   place, with the validation of rule 11 as its rule (Go `views.ClientTheme.Problem`, Java `ClientTheme::problem`),
+   place, with the validation of rule 11 as its rule (Go `views.ClientTheme.Problem`, Java `ClientTheme::problem`, TypeScript `clientThemeProblem`),
    so a bad value is refused when it is written.
 10. **Rendered as a small stylesheet of its own**, never inline: the page policy (section 6 rule 1, `style-src
     'self'`, no `<style>` element) is unchanged and needs no nonce. The document of a request that has a context,
@@ -567,7 +686,7 @@ theme is one CSS file of token values. Option 1 (rule 13) is planned, not built.
 
 For the admin pages ([admin-ui.md](admin-ui.md), section 11): a page may edit the shell's props for that page,
 Go `views.WithShellEdit(func(kit.AppShellProps) kit.AppShellProps)` (a page option), Java a `Views.page` overload
-taking a `UnaryOperator<Props.AppShell>`. The edit applies to what the application's shell function answered for
+taking a `UnaryOperator<Props.AppShell>`, TypeScript the page option `shellEdit` of `@seroni/views`. The edit applies to what the application's shell function answered for
 the request, before the theme is filled in; without a shell, or (Go) with the application's own shell component,
 it does nothing. Without it the output is unchanged, byte for byte.
 
@@ -579,3 +698,191 @@ item 4) and a Datastar stream (the stream's `no-cache`) keep a `no-store` the ha
 own value as before. Only `no-store` is kept: any other value the handler set is replaced as before. Java: the
 handler sets it on the `Response` the page or the stream returned (`Response.header` replaces), so `Views` is
 unchanged.
+
+## 21. Live updates through the push gateway (owner ruling 2026-12-18)
+
+A service does not host push streams ([push](push.md) section 18). Until this ruling a server-rendered page was
+kept current by a stream the service held and re-rendered on an interval (the live bridge, rule 8). Now the page
+can update the moment a push arrives, and the service still holds no stream: **the browser listens at the
+platform's push gateway, and a push makes the page ask the service for a fragment again.** A push is only the
+signal. What the page shows always comes from the service, through an ordinary request with the normal access
+checks.
+
+Built in Go on this date (`go/ui`, `go/ui/fwui`, `go/logres`), and in TypeScript the same day (`@seroni/kit`
+`PushListener`, `@seroni/ui` `PushListeners` and the `pushGateway` build option, `@seroni/push-server` for the
+ticket route). Built in Java (`seroni-ui`, `05326174`) and Rust (`seroni-ui`, `928b240e`) the same day; all four
+render the `push-listener` and `long-run-push` fixtures.
+
+1. **The element.** The kit component `push-listener` (`ui-kit/components/push-listener.md`, fixture directory
+   `push-listener`; Go `kit.PushListener`, TypeScript `PushListener` of `@seroni/kit`) renders one custom element, `<fc-push>`, with the `hidden` attribute,
+   no classes and no content. Its data attributes are the gateway's base URL (`{platform}/api`), the topics
+   joined by one space, the local path of the ticket route, the name of the DOM event it dispatches (default
+   `fc-push`) and, optionally, the local path of the fragment to fetch. Every value is checked before it is
+   written and anything else is refused (section 3 rule 5): the id; the gateway (an `https` origin and path
+   segments, no wildcard; with the prop `allowLoopback`, also plain `http` on `localhost` or `127.0.0.1`, rule
+   5); each topic (a concrete push topic, never a pattern; 1 to 100, none twice); the two
+   paths (the check of `autocomplete.md`'s `path`); the event name (lower-case words joined by hyphens, at least
+   one hyphen, not starting with `datastar-`). The exact rules are the spec's table "Checks".
+2. **The script.** The island `fc-push.js` defines the element (section 4 rule 2; source
+   `ui-kit/islands/push`, which bundles the push reader core `ui/packages/push/src/core.ts` unchanged and
+   nothing else). When the element is connected it:
+   - asks the service for a ticket: a same-origin `POST` of `{"topics":[...]}` as JSON to the ticket path, with
+     the session cookie. It keeps no ticket: it asks for a new one before every subscribe;
+   - subscribes at `{gateway}/push/subscriptions` with the topics and the ticket, and listens at
+     `{gateway}/push/stream`. These requests go to another origin and carry no cookie;
+   - dispatches one DOM event on itself, which bubbles and carries no data, on a push on one of its topics, when
+     the stream reports `subscribed` (so state read before the stream opened is read again; push contract 18
+     rule 6) and on `reset`. Events are coalesced: the first cause starts a 150 ms timer, the event is
+     dispatched when it ends, and causes in between add nothing;
+   - renews as the reader requires: a new ticket and a new subscription on `auth-expired` or a stream token the
+     gateway no longer accepts; a dropped stream is resumed with its token and its last id;
+   - **falls back** when the gateway cannot be used: the ticket request fails, the gateway cannot be reached (a
+     network error, a refused cross-origin request, a `connect-src` that does not name it), the gateway refuses
+     the subscription (any `4xx`), the stream breaks or does not open within ten seconds, or only some of the
+     topics were granted. In its fallback it dispatches the event at once and then every 15 seconds (an interval
+     that falls while the document is hidden is skipped, and one event is dispatched when it is shown again). It
+     keeps trying the gateway with the reader's backoff (3 seconds doubling to 60, with jitter) and leaves the
+     fallback when the stream reports `subscribed` with every topic granted;
+   - logs one `console.warn` for each distinct reason: `fc-push: {reason}; refreshing every 15 seconds instead`.
+     Rule 10 says what a reason may hold;
+   - stops when it leaves the document: it ends its stream and its timers and dispatches nothing more. A move
+     inside the document keeps the stream.
+3. **The re-render is Datastar's.** The element fetches no HTML. When the component is given a `refresh` path it
+   writes `data-refresh-url` and `data-on:{event}="@get(el.dataset.refreshUrl)"` on the element (the path never
+   enters the expression). The service answers that request with one render as a patch and closes the response
+   (section 6 rule 4). The usual path is the page's own, whose handler answers a Datastar request with the page
+   fragment (section 5 rule 2); a component with its own fragment has its own route (rule 7). Without `refresh`
+   the element only dispatches its event, for an owner that listens for it.
+4. **The ticket route.** One per service, fixed: `POST {prefix}/push/ticket` (the UI prefix, default `/ui`; Go
+   `fwui.NewPushListeners`, `PushPrefix`). It requires a signed-in `Context` (`401` without one).
+
+   | | |
+   |---|---|
+   | Body | `{"topics":["..."]}`: 1 to 100 topics, each a concrete push topic of this application (push contract section 1), never a pattern. An unknown member is refused. At most 64 KiB |
+   | Answer | `200 {"ticket":"..."}` with `Cache-Control: no-store`. The ticket is the push module's (push contract 6.4): for the `Context`'s client and principal, valid for 2 minutes |
+   | `400 VALIDATION` | malformed JSON; no topics or more than 100; a topic that is not a push topic, is a pattern, or is another application's |
+   | `403 TOPIC_FORBIDDEN` | a topic the declared rules do not allow this `Context`. One such topic refuses the whole request; nothing is minted. The message names no topic |
+   | `401`, `403 CROSS_ORIGIN_REQUEST`, `415` | no session; the sessions' guard (below) |
+   | `413` | a body over 64 KiB |
+   | `503` | the service has no ticket key (push contract 6.4a; a service that cannot start without the key never answers it) |
+
+   *Generalised on the same day (push contract 6.4a):* this route is the push module's ticket route under the
+   UI prefix. The check described below is the push module's **checked mint**, which every language has, and
+   the API's ticket route for a SPA (`POST {api prefix}/push/ticket`) is the same handler. A UI module does not
+   hold a copy of the check (Go: `fwui` registers `Pushes.ServeTicket`, which calls
+   `Pushes.TicketUnderRules`; TypeScript: `PushListeners.create` registers `Pushes.routes`, which calls
+   `Pushes.checkedTicket`).
+
+   **The route applies the declared topic rules itself.** For each topic it evaluates the rules the application
+   declared with the push module (push contract 6.3: `{principal}` is the caller's principal, `{client}` the
+   caller's client, any other placeholder one segment, every required permission held, a public rule open to
+   everyone) and mints only when every topic is allowed by at least one rule. *Evidence for this rule, which the
+   design as first written did not have:* the mint function (`Pushes.Ticket`) applies no rule. It checks that
+   the `Context` is not zero, that a ticket key is configured and that each topic is a well-formed pattern of
+   this application; its documentation says "mint it in the application's own endpoint, after its own access
+   check". A ticket grants its topics to whoever holds it, and the gateway applies no rule to a subscriber that
+   presents only tickets. A fixed route that minted whatever it was asked would let any signed-in user follow any
+   topic of the application. So the route is that access check, and it uses the rules the application already
+   declared, which are the same ones the gateway applies to a subscriber with credentials. An implementation
+   therefore evaluates rules in the service, and runs the `rules` cases of `conformance/push/topics.json`
+   (amending push contract 18 rule 9).
+
+   **CSRF.** There is no CSRF token in this framework. The route is protected as every cookie-authenticated
+   unsafe request is (section 8; sessions contract 7.2): the request must be same-origin by `Sec-Fetch-Site` or
+   `Origin`, and its body JSON. The element's `fetch` satisfies both and sends nothing else. The route is not a
+   form route.
+
+   **Rate limiting.** None: the kit has no helper for it. A ticket is small, short-lived and useless without a
+   topic the caller is allowed.
+5. **The page policy.** The gateway's origin is added to `connect-src`: `connect-src 'self' <gateway origin>`
+   (section 6 rule 1, amended on this date). Nothing else in the policy changes; without a gateway the policy is
+   unchanged, byte for byte.
+   - **A gateway is `https`.** In every environment but two, a plain-`http` gateway is refused: by the UI
+     module at start-up, by the component when it renders, and by the policy.
+   - **Local development (owner ruling 2026-12-18).** In the `local` and `test` environments the platform may
+     run on the developer's own machine. There a gateway may be plain `http` on a loopback host:
+     `http://localhost` or `http://127.0.0.1`, any port, followed by the same path segments. The page then
+     really listens to the local platform: the origin is a connect source
+     (`connect-src 'self' http://localhost:8080`), and the component renders the address.
+   - **It is an explicit choice of the application's wiring**, made from its environment, as the plain-HTTP
+     cookie option is. The kit and the views module never read the environment. There are three places, and a
+     language builds all three: the UI module's check of the address (rule 6); the policy's option (section 6
+     rule 1; Go `views.WithLoopbackConnectSources`, TypeScript `pagePolicy({loopbackConnectSources})`); the component's prop `allowLoopback` (`push-listener.md`,
+     Checks; also on the long-run component, and in Go on the workflow progress component). The UI module sets
+     the last two itself when it accepts a loopback gateway. Without the option the policy refuses the source;
+     without the prop the component refuses the address.
+   - **A plain-`http` gateway on any other host is never used**, in any environment: it is refused by the
+     component and the policy whatever is set.
+   - **Not `[::1]`.** The ruling named `[::1]` too. It cannot work: a policy cannot name an IPv6 address (CSP
+     has no such source). Checked in Chrome on this date: with `connect-src 'self' http://[::1]:39484` the
+     browser reports "The source list for the Content Security Policy directive 'connect-src' contains an
+     invalid source: 'http://[::1]:39484'. It will be ignored." and blocks the request, while
+     `http://localhost:39484` and `http://127.0.0.1:39484` are honoured. So `[::1]` is refused everywhere, and a
+     platform that listens there is written as `localhost`.
+6. **The gateway address comes from the application.** A UI module does not depend on the platform integration
+   module. The integration module answers the platform's push base URL (`{flowcatalyst.base-url}/api`; Go
+   `logres.Platform.PushBaseURL()`, which answers the disabled error for a disabled module), and the application
+   passes it to the UI module as an option when it builds it (Go `fwui.WithPushGateway(baseURL)`, TypeScript the
+   `pushGateway` option of `UiModule`'s `build`). The UI module
+   then: checks the URL (rules 1 and 5; anything else fails start-up, with the one exception below), adds its
+   origin to the policy (rule 5), loads
+   `fc-push.js` in **every** document (a form may patch a component that listens into a page that did not hold
+   one), and gives the gateway and the ticket path to the components that use them. An empty address is "no
+   gateway": nothing is added and rule 8 applies. The address must be the one a browser reaches: a deployment
+   whose service calls the platform over an internal address passes the public one from its own configuration.
+   What the UI module does with a plain-`http` address depends on the environment it is built in (Go reads
+   `APP_ENV` once, in `Build`, as it does for the cookie option):
+
+   | Address | `local`, `test` | Any other environment |
+   |---|---|---|
+   | `https://...` | the gateway | the gateway |
+   | plain `http` on `localhost` or `127.0.0.1` | the gateway (rule 5): the policy option and the components' `allowLoopback` are set | fails start-up; the message says it is for local and test only |
+   | plain `http` on another host, otherwise well-formed | no gateway: one warning at start-up, and the pages use rule 8 | fails start-up |
+   | anything else, `http://[::1]` included | fails start-up | fails start-up |
+
+   The third row is a warning and not an error because the configured platform address in a container network
+   (`http://platform:8080`) is such a host, and an application passes the configured address without a
+   condition. A browser could not reach that host anyway. The address is never used as a gateway.
+7. **The components that use it.** The long-run component has two modes (section 17 rule 5, `long-run.md` "Two
+   ways to stay live"): gateway mode while a run is active when the module has a gateway and the view names a
+   topic, stream mode otherwise. Its fragment route is `GET {prefix}/long-runs/{id}/refresh`. Go: the option
+   `fwui.LongRunPush(listeners)`. The workflow progress component (no spec and no fixtures; Go
+   `kit.WorkflowProgress` and `fwui.Workflows`, Java `Kit.workflowProgress`) has the same two modes in Go, with
+   `GET {prefix}/workflows/{id}/refresh` and `fwui.WorkflowPush(listeners)`; Java's follows with the rest. A page of the application's own uses the listener directly (Go
+   `PushListeners.Listener(id, refresh, topics...)`, which renders nothing without a gateway).
+8. **The polling bridges stay.** `fwui.Live`, `PushLive.stream` and `seroni_ui::live_stream` are unchanged: a
+   stream the service holds, rendered on connect and on an interval. They are what a page uses when no gateway
+   is configured, and a page may keep using them.
+9. **The gateway's allowed origins are the operator's.** The gateway answers a browser only from an origin in
+   the platform's allowed origins. An operator adds the service's origin there; nothing registers it
+   automatically. When it is missing, a developer sees: the browser's own CORS error for the preflight of
+   `POST {gateway}/push/subscriptions` (the gateway answers it `403`); one console warning from the element,
+   `fc-push: the push gateway cannot be reached (network or CORS: is this page's origin one of the gateway's
+   allowed origins, and the gateway's origin in the page's connect-src?); refreshing every 15 seconds instead`;
+   and a page that still updates, every 15 seconds. The same warning appears when the page policy lacks the
+   gateway's origin; the browser then also reports the `connect-src` violation.
+10. **What is never logged, stored or rendered.** A ticket and a stream token are credentials. The element keeps
+    them in memory only and never writes one to the console, a URL it prints, an attribute or storage. A warning
+    is built from an HTTP status and a code of letters, digits and `_`; it never holds a URL, a header or a
+    server's message. The service does not log the ticket it mints, and the ticket answer is `no-store`. The
+    refusal of a topic does not repeat the topic. No fixture holds a ticket.
+11. **Tests.** The element (vitest, against an in-test gateway that speaks the push wire): a push gives one
+    event; a burst gives one; `subscribed` and `reset` give one each; a new ticket for every subscribe; the
+    fallback, its interval and the recovery; stop on removal; nothing sensitive in a warning. The ticket route:
+    a ticket for allowed topics with the right claims; `401` without a `Context`; `403` for a topic no rule
+    allows, alone and among allowed ones; `400` for what is not a topic of the application; the sessions' guard.
+    The policy: the connect-source lists of section 6 rule 1, and the loopback lists with and without the
+    option. The components: the fixtures of `push-listener` and `long-run-push`, and the refusals of rule 1. The
+    fixtures hold the accepted loopback cases (`push-listener/loopback`, `loopback-ip`, `loopback-https`,
+    `long-run-push/running-loopback`); a fixture cannot express a refusal, so a loopback gateway without
+    `allowLoopback`, and every other plain-`http` gateway with it, are refusals each language tests itself (Go
+    `TestLoopbackPushGatewayOrigin`). The UI module: the table of rule 6, in each environment. The long-run
+    module in both modes, with and without a gateway, and with a loopback gateway.
+    A browser check of the built island against a small gateway, with a strict `connect-src` that blocks it and
+    one that allows it, was run by hand on this date.
+12. **Limits, and what is not built.**
+    - One element holds one stream. A page with several live parts uses one element with all its topics and one
+      fragment, not an element for each part. A shared stream for the elements of a page is not built.
+    - The push's data is not given to the page: by design, the service is the truth.
+    - A loopback gateway is `localhost` or `127.0.0.1` only (rule 5): not `[::1]`, and not another name that
+      resolves to the machine.

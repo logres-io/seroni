@@ -667,18 +667,18 @@ func TestShutdownEndsTheStreamsOfAHandlerHost(t *testing.T) {
 
 func TestExternalMigrationsAndOptionalTicketKey(t *testing.T) {
 	t.Parallel()
-	url := fwtest.NewDatabase(t).URL
-	own := startNode(t, url, nodeConfig{})
-	if !slices.Contains(own.migrationModules, ModuleID) {
-		t.Errorf("the module declares its migration set by default: %v", own.migrationModules)
+	// the module contributes no migration set, with ExternalMigrations or without: a service holds no
+	// push table, and the gateway creates its tables with migrations of its own
+	for _, opts := range [][]DeclareOption{nil, {ExternalMigrations()}} {
+		n := startNode(t, platformDatabase(t), nodeConfig{service: true, declareOpts: opts})
+		if slices.Contains(n.migrationModules, ModuleID) {
+			t.Errorf("the module declares a migration set (options %d): %v", len(opts), n.migrationModules)
+		}
+		n.publish(acme, "test:order:1", "order.updated", map[string]any{})
+		if got := outboxPushes(t, n); len(got) != 1 {
+			t.Errorf("a service wrote %d PUSH rows, want 1", len(got))
+		}
 	}
-	host := startNode(t, fwtest.NewDatabase(t).URL, nodeConfig{declareOpts: []DeclareOption{ExternalMigrations()}})
-	if slices.Contains(host.migrationModules, ModuleID) {
-		t.Errorf("ExternalMigrations still declares the set: %v", host.migrationModules)
-	}
-	// the tables are the host's: a host that created them from the module's file works as any other
-	host.publish(acme, "test:order:1", "order.updated", map[string]any{})
-	host.settle(1)
 
 	// a multi-application host that mints nothing needs no ticket key
 	w := newWorld()

@@ -1,15 +1,16 @@
-//! Optional push integration (`long-run.changed`, contract §10).
+//! Optional push integration (`long-run.changed`, contract §10): a run's progress is published
+//! through the service's push module, as `PUSH` rows of the outbox written in the step's own
+//! transaction (push contract section 18).
 
 use std::fmt;
-use std::sync::Arc;
 use std::time::Duration;
 
 use jiff::Timestamp;
 use serde::Serialize;
 use seroni_core::Context;
 use seroni_db::{PgTimestamptz, Tx};
-use seroni_push::{OutboxRow, PostgresPushLog, PushHub, validate_topic};
-use seroni_usecase::{OutboxWriter, Push as OutboxPush, Sink};
+use seroni_push::{Pushes, check_topic};
+use seroni_usecase::Push;
 
 use crate::record::{MARK_PUSHED, Record, State};
 
@@ -34,88 +35,34 @@ pub fn any_topic_pattern(application: &str) -> String {
     format!("{application}:long-run:{{owner}}:{{run}}")
 }
 
-/// Push backend wired into [`crate::LongRuns`].
+/// Push backend wired into [`crate::LongRuns`]: the service's [`Pushes`].
 #[derive(Clone)]
 pub struct LongRunPushes {
-    application: String,
-    driver: PushDriver,
-}
-
-#[derive(Clone)]
-enum PushDriver {
-    /// Broadcasts via `PushHub` after the PostgreSQL transaction commits.
-    Hub(Arc<PushHub>),
-    /// Appends inside the PostgreSQL transaction via `PostgresPushLog`, optionally also
-    /// broadcasting to a `PushHub` after commit.
-    Postgres {
-        log: Arc<PostgresPushLog>,
-        hub: Option<Arc<PushHub>>,
-    },
-    /// Writes `PUSH` rows into `outbox_messages` inside the transaction (`push.driver=platform`).
-    Platform,
+    pushes: Pushes,
 }
 
 impl fmt::Debug for LongRunPushes {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let driver_name = match &self.driver {
-            PushDriver::Hub(_) => "hub",
-            PushDriver::Postgres { .. } => "postgres",
-            PushDriver::Platform => "platform",
-        };
         f.debug_struct("LongRunPushes")
-            .field("application", &self.application)
-            .field("driver", &driver_name)
+            .field("application", &self.pushes.application())
             .finish()
     }
 }
 
 impl LongRunPushes {
-    /// Publishes `long-run.changed` notifications via an in-process [`PushHub`] immediately after
-    /// each step transaction commits.
+    /// Publishes `long-run.changed` notifications through `pushes`: `PUSH` rows written inside
+    /// each step transaction, delivered by the Logres push gateway once it commits.
     #[must_use]
-    pub fn hub(application: impl Into<String>, hub: Arc<PushHub>) -> Self {
+    pub fn new(pushes: &Pushes) -> Self {
         Self {
-            application: application.into(),
-            driver: PushDriver::Hub(hub),
-        }
-    }
-
-    /// Appends `long-run.changed` entries directly into [`PostgresPushLog`] inside each step
-    /// transaction.
-    #[must_use]
-    pub fn postgres(application: impl Into<String>, log: Arc<PostgresPushLog>) -> Self {
-        Self {
-            application: application.into(),
-            driver: PushDriver::Postgres { log, hub: None },
-        }
-    }
-
-    /// Also broadcasts committed pushes to a [`PushHub`] when using [`Self::postgres`].
-    #[must_use]
-    pub fn with_hub(mut self, hub: Arc<PushHub>) -> Self {
-        if let PushDriver::Postgres { log, .. } = self.driver {
-            self.driver = PushDriver::Postgres {
-                log,
-                hub: Some(hub),
-            };
-        }
-        self
-    }
-
-    /// Writes `PUSH` rows into `outbox_messages` inside each step transaction (platform push
-    /// driver).
-    #[must_use]
-    pub fn platform(application: impl Into<String>) -> Self {
-        Self {
-            application: application.into(),
-            driver: PushDriver::Platform,
+            pushes: pushes.clone(),
         }
     }
 
     /// Returns the push application code.
     #[must_use]
     pub fn application(&self) -> &str {
-        &self.application
+        self.pushes.application()
     }
 
     /// Computes the concrete topic for a run, or `None` if the principal id cannot form a valid
@@ -123,8 +70,11 @@ impl LongRunPushes {
     #[must_use]
     pub(crate) fn topic_for(&self, principal: Option<&str>, run_id: &str) -> Option<String> {
         let principal_seg = principal.filter(|s| !s.is_empty()).unwrap_or(NO_PRINCIPAL);
-        let topic = format!("{}:long-run:{principal_seg}:{run_id}", self.application);
-        validate_topic(&topic).ok()?;
+        let topic = format!(
+            "{}:long-run:{principal_seg}:{run_id}",
+            self.pushes.application()
+        );
+        check_topic(&topic).ok()?;
         Some(topic)
     }
 }
@@ -139,51 +89,28 @@ struct PushData<'a> {
     steps: i32,
 }
 
-/// A deferred post-commit push broadcast (used for `PushHub` so rolled-back transactions never
-/// emit pushes).
-pub(crate) struct PendingPush {
-    hub: Arc<PushHub>,
-    topic: String,
-    client: String,
-    raw_json: String,
-}
-
-impl PendingPush {
-    pub(crate) async fn broadcast(self) {
-        if let Err(err) = self
-            .hub
-            .publish(&self.topic, PUSH_TYPE, Some(&self.client), &self.raw_json)
-            .await
-        {
-            tracing::warn!(topic = %self.topic, error = %err, "long run: post-commit push broadcast failed");
-        }
-    }
-}
-
-/// Writes a throttled or state-change push inside `tx` and updates `progress_pushed_at`.
-/// Returns an optional [`PendingPush`] to broadcast only after `tx.commit()` succeeds.
-#[expect(clippy::too_many_arguments, reason = "internal push write helper")]
+/// Writes a throttled or state-change push inside `tx` and updates `progress_pushed_at`. The push
+/// is sent only if `tx` commits.
 pub(crate) async fn write_push(
     pushes: Option<&LongRunPushes>,
-    outbox: &OutboxWriter,
     push_interval: Duration,
     tx: &mut Tx,
     cx: &Context,
     rec: &Record,
     now: Timestamp,
     always: bool,
-) -> Result<Option<PendingPush>, String> {
+) -> Result<(), String> {
     let Some(pushes) = pushes else {
-        return Ok(None);
+        return Ok(());
     };
     let Some(topic) = pushes.topic_for(rec.principal.as_deref(), &rec.id) else {
-        return Ok(None);
+        return Ok(());
     };
     if !always && let Some(last_pushed) = rec.pushed_at {
         let elapsed = now.duration_since(last_pushed);
         let interval = jiff::SignedDuration::try_from(push_interval).unwrap_or_default();
         if elapsed < interval {
-            return Ok(None);
+            return Ok(());
         }
     }
 
@@ -198,41 +125,12 @@ pub(crate) async fn write_push(
     let raw_json =
         serde_json::to_string(&data).map_err(|e| format!("longrun: encode push data: {e}"))?;
 
-    let post_commit = match &pushes.driver {
-        PushDriver::Hub(hub) => Some(PendingPush {
-            hub: Arc::clone(hub),
-            topic: topic.clone(),
-            client: rec.client.clone(),
-            raw_json,
-        }),
-        PushDriver::Postgres { log, hub } => {
-            let row = OutboxRow {
-                id: 0,
-                topic: topic.clone(),
-                event_type: PUSH_TYPE.to_owned(),
-                client: Some(rec.client.clone()),
-                data: raw_json.clone(),
-                created_at: now,
-            };
-            log.append_in_tx(tx.conn(), &[row], now)
-                .await
-                .map_err(|e| format!("longrun: append push log: {e}"))?;
-            hub.as_ref().map(|h| PendingPush {
-                hub: Arc::clone(h),
-                topic: topic.clone(),
-                client: rec.client.clone(),
-                raw_json,
-            })
-        }
-        PushDriver::Platform => {
-            let p = OutboxPush::from_json_text(topic, PUSH_TYPE, &raw_json);
-            outbox
-                .write_pushes(tx, cx, &[p])
-                .await
-                .map_err(|e| format!("longrun: write platform push: {e}"))?;
-            None
-        }
-    };
+    let push = Push::from_json_text(topic, PUSH_TYPE, &raw_json);
+    pushes
+        .pushes
+        .publish(tx, cx, push)
+        .await
+        .map_err(|e| format!("longrun: write push: {e}"))?;
 
     sqlx::query(MARK_PUSHED)
         .bind(&rec.id)
@@ -242,5 +140,5 @@ pub(crate) async fn write_push(
         .await
         .map_err(|e| format!("longrun: update progress_pushed_at: {e}"))?;
 
-    Ok(post_commit)
+    Ok(())
 }

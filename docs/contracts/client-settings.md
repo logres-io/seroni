@@ -112,7 +112,8 @@ provides `ClientSettingsRepository` and `ClientSettingsStore`), `ClientSetting<T
 
 ## 7. Rulings taken (confirmed by the owner 2026-10-19)
 
-The defaults below, as implemented in Java and in Go, are confirmed by the owner (2026-10-19).
+The defaults below, as implemented in Java and in Go, are confirmed by the owner (2026-10-19). TypeScript
+(`@seroni/client-settings`, 2026-12-17) implements the same defaults and runs `conformance/settings/client-settings.json`.
 
 1. **Definitions in code, values in the database** (section 2). Alternative: a settings list in
    configuration with a default per key. Not chosen: the owner's rule puts many-instance things in

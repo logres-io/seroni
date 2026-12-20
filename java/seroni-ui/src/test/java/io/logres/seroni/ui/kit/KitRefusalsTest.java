@@ -46,7 +46,7 @@ class KitRefusalsTest {
   }
 
   private static Props.LongRun longRun(String id, String state, long done, String cancel, String live) {
-    return new Props.LongRun(id, "Orders export", state, done, 10, false, false, null, null, null, cancel, live, null);
+    return new Props.LongRun(id, "Orders export", state, done, 10, false, false, null, null, null, cancel, live, null, null, null, null, false, null);
   }
 
   @Test

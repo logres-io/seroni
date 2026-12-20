@@ -1,6 +1,6 @@
 ---
 name: flowcatalyst-metering
-description: Use when an application built on the FlowCatalyst framework must count what a client uses (documents rendered, shipments dispatched, pages, bytes) for the platform's usage statements, or must stop expensive work when a client's quota is used up (Go `metering`, Java `seroni-data` `Meters`, Rust `seroni-metering` `Meters`). Covers declaring a meter, recording usage in a use case, checking a quota before the work, the drivers, refused usage rows, tests with meteringtest, and what never to build (a usage table, a counter of your own, prices, a USAGE row by hand).
+description: Use when an application built on the FlowCatalyst framework must count what a client uses (documents rendered, shipments dispatched, pages, bytes) for the platform's usage statements, or must stop expensive work when a client's quota is used up (Go `metering`, Java `seroni-data` `Meters`, Rust `seroni-metering` `Meters`, TypeScript `@seroni/metering` `Meters`). Covers declaring a meter, recording usage in a use case, checking a quota before the work, the drivers, refused usage rows, tests with meteringtest, and what never to build (a usage table, a counter of your own, prices, a USAGE row by hand).
 ---
 
 # Metering usage
@@ -13,8 +13,9 @@ quotas (an operator sets them per client) and the statements, and stops at the s
 no prices anywhere.
 
 Built in Go (`metering`, test kit `metering/meteringtest`), Java (`seroni-data` `Meters` and
-`MeteringTestPlatform`; platform half `PlatformMetering` in `seroni-logres`) and Rust
-(`seroni-metering`: `Meter`, `Meters`, `testing::{MeteringTestPlatform, recorded}`). No docs page yet.
+`MeteringTestPlatform`; platform half `PlatformMetering` in `seroni-logres`), Rust
+(`seroni-metering`: `Meter`, `Meters`, `testing::{MeteringTestPlatform, recorded}`) and TypeScript
+(`@seroni/metering`: `Meter`, `Meters`, `HttpMeteringPlatform`, `TestMeteringPlatform`, `recordedUsage`). No docs page yet.
 
 **It needs the platform's metering half.** That half is built on the platform but not yet deployed.
 A platform without it fails every `USAGE` row its outbox processor meets, and a check against it is
@@ -35,7 +36,7 @@ place of delivery, and every check is allowed. Do not deploy code that records u
 ## Before you start
 
 1. Find where the meters are declared (Go `metering.Declare`, Java `Meters.declare`, Rust
-   `MeteringModule::new`). A new meter is one more argument there.
+   `MeteringModule::new`, TypeScript `meteringModule(meters)`). A new meter is one more argument there.
 2. Choose the code `{application}:{subdomain}:{aggregate}:{meter}`, each segment `[a-z][a-z0-9-]*`,
    the first the application's code on the platform. The unit is a label (`count`, `pages`,
    `bytes`), never converted. Never change a unit once usage is recorded: a new unit is a new meter.
@@ -55,14 +56,14 @@ meters, err := metering.Build(ctx, b, declared, metering.WithPlatform(logres.Met
 
 `logres.Metering` also adds the meters to `sync` (the category `METERS`).
 
-| Part | Go | Java | Rust (`seroni-metering`) |
-|---|---|---|---|
-| A meter | `metering.NewMeter(...)` | `new Meter(code, unit, name, desc)` | `Meter::new(code, unit, name, desc)` |
-| Wiring | `metering.Declare`, `metering.Build` (`WithPlatform`, `WithDatabase`, `WithLocks`) | `Meters.declare`, `PlatformMetering.declare`, `Meters.builder(...)` | `app.module(MeteringModule::new(ms))`; `Meters::builder(boot, &d).platform(...).db(&db).locks(&locks).build()` |
-| Record, in execute | `meters.Record(cx, m, n, metering.Reference(id))` | `plan.andStep(meters.record(cx, m, n, id))` | `plan.and_step(meters.record(cx, &m, n, RecordOptions::default().reference(id))?)` |
-| Check | `meters.Check(ctx, cx, m, n, metering.RefuseWhenUnavailable)`, `answer.Refusal()` | `meters.check(cx, m, n, WhenUnavailable.REFUSE)`, `answer.throwIfRefused()` | `meters.check(cx, &m, n, WhenUnavailable::Refuse).await?`, `answer.refusal()` |
-| A bug (undeclared, bad qty) | an error: return it | `IllegalArgumentException` | `Err(MeteringError)` |
-| Test kit | `meteringtest.New(app)`, `meteringtest.Recorded` | `new MeteringTestPlatform(app)`, `MeteringTestPlatform.recorded(ds)` | `testing::MeteringTestPlatform::new(app)`, `testing::recorded(db.pool())` |
+| Part | Go | Java | Rust (`seroni-metering`) | TypeScript (`@seroni/metering`) |
+|---|---|---|---|---|
+| A meter | `metering.NewMeter(...)` | `new Meter(code, unit, name, desc)` | `Meter::new(code, unit, name, desc)` | `new Meter(code, unit, name, desc)` |
+| Wiring | `metering.Declare`, `metering.Build` (`WithPlatform`, `WithDatabase`, `WithLocks`) | `Meters.declare`, `PlatformMetering.declare`, `Meters.builder(...)` | `app.module(MeteringModule::new(ms))`; `Meters::builder(boot, &d).platform(...).db(&db).locks(&locks).build()` | `app.module(meteringModule(ms))`; `buildMeters({ boot, declared, platform, db, lockGate })` |
+| Record, in execute | `meters.Record(cx, m, n, metering.Reference(id))` | `plan.andStep(meters.record(cx, m, n, id))` | `plan.and_step(meters.record(cx, &m, n, RecordOptions::default().reference(id))?)` | `andRecordUsage(plan, step)`, `step` from `meters.record(ctx, m, n, { reference })` |
+| Check | `meters.Check(ctx, cx, m, n, metering.RefuseWhenUnavailable)`, `answer.Refusal()` | `meters.check(cx, m, n, WhenUnavailable.REFUSE)`, `answer.throwIfRefused()` | `meters.check(cx, &m, n, WhenUnavailable::Refuse).await?`, `answer.refusal()` | `await meters.check(ctx, m, n, WhenUnavailable.REFUSE)`, `answer.refusal()` |
+| A bug (undeclared, bad qty) | an error: return it | `IllegalArgumentException` | `Err(MeteringError)` | an error `Result` (`MeteringError`) |
+| Test kit | `meteringtest.New(app)`, `meteringtest.Recorded` | `new MeteringTestPlatform(app)`, `MeteringTestPlatform.recorded(ds)` | `testing::MeteringTestPlatform::new(app)`, `testing::recorded(db.pool())` | `new TestMeteringPlatform(app)`, `recordedUsage(db)` |
 
 ## Recording
 
@@ -99,7 +100,8 @@ if refusal := answer.Refusal(); refusal != nil {
 | `Exceeded` | the quantity would take the client over a quota | from a route, return the refusal (`429 QUOTA_EXCEEDED`, `Retry-After` to window end); from a handler, skip or defer |
 | `Unavailable` | platform could not be asked and you chose `Refuse` | from a route, return `503`; from a handler, fail so the job is retried |
 
-Allow or refuse when unavailable (`WhenUnavailable::Allow` / `WhenUnavailable::Refuse` in Rust) is
+Allow or refuse when unavailable (`WhenUnavailable::Allow` / `WhenUnavailable::Refuse` in Rust, `ALLOW` / `REFUSE` of
+`WhenUnavailable` in TypeScript) is
 required at every check, with no default: letting work through unbilled during an outage is a
 business decision made where the work is.
 
@@ -124,7 +126,8 @@ business decision made where the work is.
 - **A `USAGE` row the platform refuses is a bug, not an outcome.** With the `platform` driver the
   loop `metering-refusals` counts each once in `fw_usage_refused_total{meter,code}` and logs one
   `ERROR` line: alert on it. It needs the database (unless `metering.refusals.interval` is `0s`)
-  and, with more than one replica, locks (`WithLocks`, `.locks(lockStore)`, `.locks(&locks)`).
+  and, with more than one replica, locks (`WithLocks`, `.locks(lockStore)`, `.locks(&locks)`,
+  TypeScript `lockGate`).
 - **Never touch a refused row.** Do not write the header key `fw-usage-refusal-counted`, and do not
   change a row's status or message to silence it: requeueing is an operator's act. Add no sweep or
   table of your own for refusals.
@@ -139,5 +142,6 @@ business decision made where the work is.
 - A test sets an exceeded answer (`answer` on the test kit) and shows the route answers `429` and the
   work was not done; one with `fail` shows the choice made when the platform cannot be asked.
 - The meter is declared, and the platform half (`logres.Metering`, `PlatformMetering`,
-  `Meters::meter_definitions` + `HttpMeteringPlatform`) is wired so `sync` sends it.
+  `Meters::meter_definitions` + `HttpMeteringPlatform`; TypeScript `HttpMeteringPlatform` and the
+  definitions' `meters` from `declared.definitions()`) is wired so `sync` sends it.
 - An alert exists on `fw_usage_refused_total`.

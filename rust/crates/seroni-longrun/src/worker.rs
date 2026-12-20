@@ -19,7 +19,7 @@ use crate::kind::{
     StepRunError,
 };
 use crate::module::{LongRunError, LongRuns, RunsInner};
-use crate::push::{PendingPush, write_push};
+use crate::push::write_push;
 use crate::record::{
     LOCK_RUN, MARK_RUNNING, Record, SAVE_CHECKPOINT, SAVE_END, SAVE_RETRY, SAVE_SUCCESS, State,
     read_record,
@@ -282,9 +282,8 @@ impl RunsInner {
 
             rec.state = State::Running;
             rec.started_at = Some(now);
-            let pending_push = write_push(
+            write_push(
                 self.pushes.as_ref(),
-                &self.outbox,
                 self.push_interval,
                 &mut tx,
                 cx,
@@ -298,9 +297,6 @@ impl RunsInner {
             tx.commit()
                 .await
                 .map_err(|e| LongRunError::Database(e.to_string()))?;
-            if let Some(p) = pending_push {
-                p.broadcast().await;
-            }
             self.inc_started(&rec.kind);
             return Ok(Turn {
                 again: true,
@@ -392,13 +388,10 @@ impl RunsInner {
                 if rec.total > 0 {
                     rec.done = rec.total;
                 }
-                let pending_push = self.finish_in_tx(cx, &mut tx, &rec, None, now).await?;
+                self.finish_in_tx(cx, &mut tx, &rec, None, now).await?;
                 tx.commit()
                     .await
                     .map_err(|e| LongRunError::Database(e.to_string()))?;
-                if let Some(p) = pending_push {
-                    p.broadcast().await;
-                }
 
                 record_step_event(step_num, "succeeded");
                 self.inc_stepped(&rec.kind, "succeeded");
@@ -473,9 +466,8 @@ impl RunsInner {
                 rec.steps += 1;
                 rec.done = done;
                 rec.total = total;
-                let pending_push = write_push(
+                write_push(
                     self.pushes.as_ref(),
-                    &self.outbox,
                     self.push_interval,
                     &mut tx,
                     cx,
@@ -489,9 +481,6 @@ impl RunsInner {
                 tx.commit()
                     .await
                     .map_err(|e| LongRunError::Database(e.to_string()))?;
-                if let Some(p) = pending_push {
-                    p.broadcast().await;
-                }
 
                 record_step_event(step_num, "continued");
                 self.inc_stepped(&rec.kind, "continued");
@@ -558,13 +547,10 @@ impl RunsInner {
 
         rec.state = state;
         rec.steps += steps_taken;
-        let pending_push = self.finish_in_tx(cx, &mut tx, rec, code_opt, now).await?;
+        self.finish_in_tx(cx, &mut tx, rec, code_opt, now).await?;
         tx.commit()
             .await
             .map_err(|e| LongRunError::Database(e.to_string()))?;
-        if let Some(p) = pending_push {
-            p.broadcast().await;
-        }
 
         self.log_and_count_ended(rec, code_opt, now);
         Ok(Turn {
@@ -583,10 +569,9 @@ impl RunsInner {
         rec: &Record,
         error_code: Option<&str>,
         now: Timestamp,
-    ) -> Result<Option<PendingPush>, LongRunError> {
-        let pending_push = write_push(
+    ) -> Result<(), LongRunError> {
+        write_push(
             self.pushes.as_ref(),
-            &self.outbox,
             self.push_interval,
             tx,
             cx,
@@ -602,7 +587,7 @@ impl RunsInner {
             .await
             .map_err(LongRunError::Database)?;
 
-        Ok(pending_push)
+        Ok(())
     }
 
     async fn record_failure(
@@ -674,13 +659,10 @@ impl RunsInner {
                 });
             }
             rec.state = State::Failed;
-            let pending_push = self.finish_in_tx(cx, &mut tx, rec, Some(code), now).await?;
+            self.finish_in_tx(cx, &mut tx, rec, Some(code), now).await?;
             tx.commit()
                 .await
                 .map_err(|e| LongRunError::Database(e.to_string()))?;
-            if let Some(p) = pending_push {
-                p.broadcast().await;
-            }
             tracing::error!(
                 run = %rec.id,
                 kind = %rec.kind,

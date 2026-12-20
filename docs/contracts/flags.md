@@ -1,7 +1,8 @@
 # Contract: feature flags
 
 Status: accepted 2026-12-01 (owner rulings of 2026-12-01). Language-neutral where it says so; Go and
-Java names where the shape matters.
+Java names where the shape matters. Built in Go and Java, and in TypeScript 2026-12-17 (`@seroni/flags`,
+the four drivers, the admin section and the vectors of section 9).
 
 Builds on: [core](core.md) (`ClientId`, `Context`, `MonotonicClock`, `Metrics`, `Health`),
 [config and code](config-and-code.md) (definitions are code, values are data), [database and
@@ -34,13 +35,14 @@ on the aggregate so mid-flight toggles cannot split an active workflow.
 Every flag is declared once, in code, as a typed value and registered with the flags module at
 start-up. Duplicate keys fail start-up. There is no flag list in YAML.
 
-**The framework's own flag (added 2026-12-03; Go and Java).** The flags module
+**The framework's own flag (added 2026-12-03; Go and Java; TypeScript too).** The flags module
 declares one flag itself, after the application's: `tracing-capture`, `BOOL`, default `false`,
 `PERMANENT`, `OPERATORS_ONLY`, not exposed to a client. It keeps every trace of the client it is on
 for ([tracing contract](tracing.md) section 7). It is synced and administered like any other flag;
 an application that declares the key fails to start, as for any duplicate. So an application that
 declares N flags syncs N + 1. In Go it is `flags.TracingCapture`, added by `flags.Declare`; in Java
-`Flags.TRACING_CAPTURE`, added by `FlagsModule`, whose builder refuses the key.
+`Flags.TRACING_CAPTURE`, added by `FlagsModule`, whose builder refuses the key; in TypeScript
+`TRACING_CAPTURE_FLAG` (`TRACING_CAPTURE_KEY`), added by `createFlagsModule`.
 
 **Owner ruling (2026-12-01): value kinds are strictly `BOOL` and closed `ENUM`.** Free-form `string`,
 `int`, and arbitrary JSON flags are deliberately excluded so feature flags cannot degrade into an
@@ -168,7 +170,8 @@ The read contract is one small interface (`SnapshotSource`):
 - `Watch(ctx, onChange)` → optional live wake-up stream; returning `ErrWatchUnsupported` falls back
   to polling (`pollInterval`, default 30 s).
 
-Four standard drivers are provided across Go and Java:
+Four standard drivers are provided across Go, Java and TypeScript (`@seroni/flags`: `memoryFlagsDriver` and
+`createFakeFlags`, `postgresFlagsDriver`, `redisFlagsDriver`, `platformFlagsDriver`):
 
 | Driver | Go package | Java module | Backing & invalidation |
 |---|---|---|---|
@@ -186,7 +189,7 @@ Four standard drivers are provided across Go and Java:
   backing store or platform is unreachable; code-declared defaults are served while the background
   refresh loop retries. Strict environments may opt into `FailBoot`.
 
-## 6. Storage (database driver, shared between Go and Java)
+## 6. Storage (database driver, shared between Go, Java and TypeScript)
 
 Migration set id `flags`, applied to the default PostgreSQL database (`V0001__create_feature_flags.sql`,
 verified byte-for-byte in `go/internal/conformance/shared-files.txt`):
@@ -201,7 +204,8 @@ notify nobody.
 
 ## 7. Headless admin section & governance (owner ruling 2026-12-01)
 
-Module: `go/flags/flagsadmin` (Go), `framework-flags-admin` (Java). Section id `flags`, path
+Module: `go/flags/flagsadmin` (Go), `framework-flags-admin` (Java), `FlagsAdminService` in `@seroni/flags`
+(TypeScript). Section id `flags`, path
 `/admin/flags`, headless (operations, permissions, navigation entry, and direct in-process methods for
 server-rendered pages).
 
@@ -245,5 +249,5 @@ the entire `flags` section is operators-only.
 `conformance/flags/evaluation.json` pins key/variant validation, the 4-step precedence order, all 7
 operators (including missing-attribute fail-closed cases and SemVer edge cases), deterministic SHA-256
 percentage bucketing, invalid-value fallback (`FALLBACK_ERROR`), canonical `clientIdentifier`
-aliasing, and `EvaluateClientExposed` filtering. Both Go (`go/flags`) and Java (`framework-flags`)
-execute every vector.
+aliasing, and `EvaluateClientExposed` filtering. Go (`go/flags`), Java (`framework-flags`) and TypeScript
+(`@seroni/flags`) execute every vector.

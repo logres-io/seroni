@@ -2,6 +2,7 @@ package io.logres.seroni.usecase;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Objects;
+import org.jspecify.annotations.Nullable;
 import tools.jackson.core.JsonParser;
 import tools.jackson.core.JsonToken;
 import tools.jackson.core.ObjectReadContext;
@@ -15,20 +16,45 @@ import tools.jackson.databind.json.JsonMapper;
 /**
  * A push to clients (push contract, section 1): a topic, a type and the data as compact JSON text. A
  * push is a small signal for the browsers, apps and devices listening on its topic ("order 7
- * changed"), written in a transaction with {@link Plan#andPush} (or {@code Pushes.publish} outside
- * a use case) and sent only if that transaction commits.
+ * changed"), written as a {@code PUSH} row of the outbox in a transaction with {@link Plan#andPush}
+ * (or {@code Pushes.publish} outside a use case); the Logres push gateway delivers it, and only if
+ * that transaction commits.
  *
  * <p>The checks are the contract's: the topic is {@code {application}:{segment}(:{segment})*}, the
  * type is {@code [a-z][a-z0-9-]*(.[a-z][a-z0-9-]*)*} and not reserved, the data is a JSON object of
  * at most {@link #MAX_DATA_BYTES} bytes of UTF-8 (the configured {@code push.max-data-bytes} is
- * checked when the push is written). A push that breaks them is not built:
+ * checked when the push is written, {@link #checkFits}). A push that breaks them is not built:
  * {@link InvalidPushException}.
+ *
+ * <p>Four options change how the row is written (push contract amendment 17): by default the row's
+ * message group is the topic, so the pushes of one topic reach the gateway in order and its id is
+ * generated.
+ *
+ * <ul>
+ *   <li>{@link #withoutMessageGroup()}: no message group (reads back as {@link #ungrouped}); the platform's outbox processor sends such rows
+ *       concurrently, in no order. It wins over {@link #withMessageGroup}.
+ *   <li>{@link #withMessageGroup}: the message group, instead of the topic.
+ *   <li>{@link #withId}: the row's id, which is also the payload's {@code pushId}.
+ *   <li>{@link #withClientCode}: the client the push is for, by identifier, instead of the context's
+ *       (the row's {@code client_id} stays the context's).
+ * </ul>
  *
  * @param topic the topic
  * @param type the type
  * @param data the data, compact JSON text of an object
+ * @param id the row id and {@code pushId}, {@code [0-9A-Za-z_-]{1,26}}; null for a generated id
+ * @param clientCode the client the push names; null for the context's
+ * @param messageGroup the outbox message group; null for the topic
+ * @param ungrouped whether the row has no message group
  */
-public record Push(String topic, String type, String data) {
+public record Push(
+    String topic,
+    String type,
+    String data,
+    @Nullable String id,
+    @Nullable String clientCode,
+    @Nullable String messageGroup,
+    boolean ungrouped) {
 
   /** The longest topic, in characters. */
   public static final int MAX_TOPIC_LENGTH = 255;
@@ -48,10 +74,33 @@ public record Push(String topic, String type, String data) {
   private static final JsonFactory STRICT =
       JsonFactory.builder().enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION).build();
 
+  /** The longest outbox message group, in characters. */
+  public static final int MAX_GROUP_LENGTH = 255;
+
+  /** The longest client code, in characters. */
+  public static final int MAX_CLIENT_CODE_LENGTH = 100;
+
+  /** The longest push id, in characters. */
+  public static final int MAX_ID_LENGTH = 26;
+
   /**
-   * Checks the three parts; the data is compacted (whitespace outside strings removed).
+   * A push with the default options.
    *
+   * @param topic the topic
+   * @param type the type
+   * @param data the data, JSON text of an object
    * @throws InvalidPushException when the topic, type or data breaks the contract
+   */
+  public Push(String topic, String type, String data) {
+    this(topic, type, data, null, null, null, false);
+  }
+
+  /**
+   * Checks the parts; the data is compacted (whitespace outside strings removed). An empty id,
+   * client code or message group is the same as none.
+   *
+   * @throws InvalidPushException when the topic, type, data, id, client code or message group
+   *     breaks the contract
    */
   public Push {
     Objects.requireNonNull(topic, "topic");
@@ -60,6 +109,120 @@ public record Push(String topic, String type, String data) {
     checkTopic(topic);
     checkType(type);
     data = compact(data, MAX_DATA_BYTES);
+    id = id == null || id.isEmpty() ? null : id;
+    clientCode = clientCode == null || clientCode.isEmpty() ? null : clientCode;
+    messageGroup = messageGroup == null || messageGroup.isEmpty() ? null : messageGroup;
+    if (id != null) {
+      checkId(id);
+    }
+    if (clientCode != null) {
+      checkClientCode(clientCode);
+    }
+    if (messageGroup != null && messageGroup.length() > MAX_GROUP_LENGTH) {
+      throw refuse(
+          InvalidPushException.TOPIC_INVALID, "a message group is at most " + MAX_GROUP_LENGTH + " characters");
+    }
+  }
+
+  /**
+   * This push with an id of its own: the outbox row's id and the payload's {@code pushId}.
+   *
+   * @param pushId {@code [0-9A-Za-z_-]{1,26}}
+   * @return the push
+   * @throws InvalidPushException {@code PUSH_ID_INVALID}
+   */
+  public Push withId(String pushId) {
+    return new Push(topic, type, data, pushId, clientCode, messageGroup, ungrouped);
+  }
+
+  /**
+   * This push for a client other than the context's, named by identifier; the row's {@code
+   * client_id} stays the context's.
+   *
+   * @param code 1 to 100 characters, not blank
+   * @return the push
+   * @throws InvalidPushException {@code CLIENT_INVALID}
+   */
+  public Push withClientCode(String code) {
+    return new Push(topic, type, data, id, code, messageGroup, ungrouped);
+  }
+
+  /**
+   * This push in an outbox message group of its own instead of its topic's: the platform's outbox
+   * processor sends the rows of one group in order.
+   *
+   * @param group at most 255 characters
+   * @return the push
+   * @throws InvalidPushException {@code TOPIC_INVALID} when the group is longer
+   */
+  public Push withMessageGroup(String group) {
+    return new Push(topic, type, data, id, clientCode, group, ungrouped);
+  }
+
+  /**
+   * This push with no message group: the platform's outbox processor sends such rows in concurrent
+   * batches, in no order. For signal-only topics.
+   *
+   * @return the push
+   */
+  public Push withoutMessageGroup() {
+    return new Push(topic, type, data, id, clientCode, messageGroup, true);
+  }
+
+  /**
+   * The outbox message group of this push's row.
+   *
+   * @return null when {@link #withoutMessageGroup() ungrouped}, else the group given, else the topic
+   */
+  public @Nullable String group() {
+    if (ungrouped) {
+      return null;
+    }
+    return messageGroup != null ? messageGroup : topic;
+  }
+
+  /**
+   * Checks the data against {@code push.max-data-bytes}.
+   *
+   * @param limit the most bytes of UTF-8
+   * @throws InvalidPushException {@code DATA_TOO_LARGE}
+   */
+  public void checkFits(int limit) {
+    int bytes = data.getBytes(StandardCharsets.UTF_8).length;
+    if (bytes > limit) {
+      throw refuse(
+          InvalidPushException.DATA_TOO_LARGE,
+          "the data is " + bytes + " bytes, more than " + limit + " (push.max-data-bytes)");
+    }
+  }
+
+  /**
+   * Checks a push id: {@code [0-9A-Za-z_-]{1,26}}.
+   *
+   * @param id the id
+   * @throws InvalidPushException {@code PUSH_ID_INVALID}
+   */
+  public static void checkId(String id) {
+    boolean ok = !id.isEmpty() && id.length() <= MAX_ID_LENGTH;
+    for (int i = 0; ok && i < id.length(); i++) {
+      char c = id.charAt(i);
+      ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-';
+    }
+    if (!ok) {
+      throw refuse(InvalidPushException.PUSH_ID_INVALID, "id must match [0-9A-Za-z_-]{1,26}");
+    }
+  }
+
+  /**
+   * Checks the client a push names: 1 to 100 characters, not blank.
+   *
+   * @param code the client code
+   * @throws InvalidPushException {@code CLIENT_INVALID}
+   */
+  public static void checkClientCode(String code) {
+    if (code.length() > MAX_CLIENT_CODE_LENGTH || code.isBlank()) {
+      throw refuse(InvalidPushException.CLIENT_INVALID, "clientCode must be 1 to 100 characters");
+    }
   }
 
   /**

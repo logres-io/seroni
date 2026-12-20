@@ -64,25 +64,13 @@ async function run(rig: Rig): Promise<void> {
 class FakePushes implements WorkflowPushes {
   readonly application = "orders";
   readonly seen: { push: WorkflowPush; client: string }[] = [];
-  readonly committed: string[] = [];
   fail: { kind?: string; message: string } | undefined;
-  throwAfter = false;
 
-  async publish(
-    tx: Tx,
-    ctx: Context,
-    push: WorkflowPush,
-    onCommit: (fn: () => void) => void,
-  ): Promise<Result<void, { readonly message: string }>> {
+  async publish(tx: Tx, ctx: Context, push: WorkflowPush): Promise<Result<void, { readonly message: string }>> {
     if (this.fail !== undefined) return err(this.fail);
     const r = await tx.execute("INSERT INTO test_notes (run_id, note) VALUES ($1, 'push')", [String(push.data["id"])]);
     assert.ok(r.ok);
     this.seen.push({ push, client: ctx.client });
-    const state = `${String(push.data["state"])}/${String(push.data["currentState"])}`;
-    onCommit(() => {
-      this.committed.push(state);
-      if (this.throwAfter) throw new Error("late");
-    });
     return ok(undefined);
   }
 
@@ -103,7 +91,7 @@ describe("workflow.changed pushes", () => {
     const pushes = new FakePushes();
     const rig = await rigOf(b, { build: { pushes }, env: { WORKFLOW_PROGRESS_INTERVAL: "0s" } });
     const id = await start(rig, A, "x1");
-    assert.deepEqual(pushes.seen, [], "nothing is pushed at the start");
+    assert.equal(pushes.seen.length, 0, "nothing is pushed at the start");
     await run(rig);
     rig.clock.advanceMs(HOUR);
     await run(rig);
@@ -126,7 +114,11 @@ describe("workflow.changed pushes", () => {
       "RUNNING/compensate",
       "COMPLETED/compensate",
     ]);
-    assert.deepEqual(pushes.committed, pushes.states());
+    assert.equal(
+      await rig.count("SELECT count(*)::int AS n FROM test_notes WHERE note = 'push'"),
+      pushes.seen.length,
+      "every push written is committed with its transition",
+    );
     assert.deepEqual([...new Set(pushes.seen.map((s) => `${s.push.topic} ${s.push.type} ${s.client}`))], [
       `orders:workflow:${id} workflow.changed acme`,
     ]);
@@ -163,6 +155,20 @@ describe("workflow.changed pushes", () => {
     ]);
   });
 
+  it("names the push topic in the run's view when the module has pushes, and none without", async () => {
+    const withPushes = await rigOf(newBehavior(), { build: { pushes: new FakePushes() } });
+    const id = await start(withPushes, A, "t1");
+    const v = await withPushes.workflows.view(A, id);
+    assert.ok(v.ok && v.value !== undefined);
+    assert.equal(v.value.topic, `orders:workflow:${id}`);
+
+    const without = await rigOf(newBehavior());
+    const id2 = await start(without, A, "t2");
+    const v2 = await without.workflows.view(A, id2);
+    assert.ok(v2.ok && v2.value !== undefined);
+    assert.equal("topic" in v2.value, false);
+  });
+
   it("rolls the transition back when the push cannot be written, and does not name the push's data", async () => {
     const pushes = new FakePushes();
     const rig = await rigOf(newBehavior(), { build: { pushes } });
@@ -181,11 +187,10 @@ describe("workflow.changed pushes", () => {
       assert.equal(out.error.kind, kind);
     }
     assert.equal(await rig.count("SELECT count(*)::int AS n FROM fw_workflow_runs WHERE state = 'QUEUED'"), 1);
+    assert.equal(await rig.count("SELECT count(*)::int AS n FROM test_notes WHERE note = 'push'"), 0, "no push of a rolled-back transition");
     pushes.fail = undefined;
-    pushes.throwAfter = true;
     await run(rig);
     assert.equal(await rig.count("SELECT count(*)::int AS n FROM fw_workflow_runs WHERE state = 'SLEEPING'"), 1);
-    assert.ok(rig.logs.text().includes("after its transition committed"));
   });
 });
 

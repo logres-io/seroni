@@ -107,7 +107,7 @@ func (p *Pushes) subscribe(w http.ResponseWriter, r *http.Request) error {
 		creds, present = c, ok
 	}
 	now := p.clock.Now()
-	d, err := p.granter.decideFor(topics, body.Tickets, creds, want, present, now)
+	d, err := p.granter.decideFor(r.Context(), topics, body.Tickets, creds, want, present, now)
 	if err != nil {
 		return err
 	}

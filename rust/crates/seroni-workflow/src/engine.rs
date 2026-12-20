@@ -13,21 +13,21 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use seroni_core::{
     Clock, Context, CorrelationId, Ids, MigrationFile, MigrationSet, ModuleId, PrincipalId,
-    Problem, StartupError,
 };
 use seroni_db::{Db, PgTimestamptz, Tx, number_placeholders};
 use seroni_partitions::{Interval, ManagedTable, PartitionKey};
 use seroni_usecase::{
-    DispatchJob, ErasedEvent, ErrorCode, INSERT_SQL, ModuleStep, OutboxDispatchResult,
-    OutboxWorker, OutboxWriter, PLATFORM_CLIENT, Sink, UseCaseError,
+    DispatchJob, ErasedEvent, ErrorCode, INSERT_SQL, ModuleStep, OutboxWriter, PLATFORM_CLIENT,
+    Sink, UseCaseError,
 };
 use sqlx::postgres::PgRow;
 use sqlx::{Postgres, QueryBuilder, Row};
 
 use crate::kind::{
-    ErasedTransition, ErasedTransitionKind, LastError, RunMeta, RunState, Stage, StateDef,
-    StateError, StateKind, TokenRef, WorkflowDef, WorkflowKind, WorkflowSpec,
+    ErasedTransition, ErasedTransitionKind, ErasedWaitSpec, LastError, RunMeta, RunState, Stage,
+    StateDef, StateError, StateKind, TokenRef, WorkflowDef, WorkflowKind, WorkflowSpec,
 };
+use crate::push::{Change, WorkflowPushes, write_push};
 
 /// Module identifier claiming component `"workflow"` and contributing `fw_workflow_*` tables.
 pub const MODULE_ID: ModuleId = ModuleId::of("workflow");
@@ -56,6 +56,8 @@ pub const CODE_INVALID_TRANSITION: &str = "INVALID_TRANSITION";
 pub const CODE_UNKNOWN_STATE: &str = "UNKNOWN_STATE";
 /// Error code when a run is cancelled.
 pub const CODE_CANCELLED: &str = "CANCELLED";
+/// Error code of a run that reached its maximum number of transitions.
+pub const CODE_MAX_TRANSITIONS: &str = "MAX_TRANSITIONS_EXCEEDED";
 
 const TABLE_RUNS: &str = "fw_workflow_runs";
 const TABLE_TRANSITIONS: &str = "fw_workflow_transitions";
@@ -63,6 +65,8 @@ const TABLE_RESUMES: &str = "fw_workflow_resumes";
 const TABLE_ATTRIBUTES: &str = "fw_workflow_attributes";
 
 const LOCK_RETRY_DELAY: Duration = Duration::from_secs(2);
+/// How long a delivery for a workflow this process has no definition for is put off.
+const UNKNOWN_KIND_DELAY: Duration = Duration::from_secs(30);
 
 /// Returns the migration set creating all six `fw_workflow_*` tables (byte-for-byte identical to
 /// Go `go/workflow/migrations/V0001__create_workflows.sql` and Java).
@@ -154,6 +158,9 @@ pub enum WorkflowError {
     /// Dispatch job construction error.
     #[error("workflow dispatch job error: {0}")]
     DispatchJob(String),
+    /// Writing a progress push failed.
+    #[error("workflow push error: {0}")]
+    Push(String),
 }
 
 #[derive(Debug)]
@@ -182,6 +189,9 @@ pub struct WorkflowConfig {
     pub dispatch_pool_code: Option<String>,
     /// Grace window past `wake_at`/`deadline_at` before repair acts (default 10m).
     pub repair_grace: SignedDuration,
+    /// Shortest interval between two progress pushes of one run on a transition that does not
+    /// change its state (`workflow.progress-interval`: default 1s, `0s..=1m`).
+    pub progress_interval: SignedDuration,
 }
 
 impl Default for WorkflowConfig {
@@ -193,6 +203,7 @@ impl Default for WorkflowConfig {
             dispatch_pool_id: None,
             dispatch_pool_code: None,
             repair_grace: SignedDuration::from_mins(10),
+            progress_interval: SignedDuration::from_secs(1),
         }
     }
 }
@@ -202,13 +213,18 @@ impl Default for WorkflowConfig {
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowDelivery {
     /// Workflow run id (`wfr_<TSID>`).
-    pub run_id: String,
-    /// Workflow kind name.
-    pub workflow: String,
-    /// `"wake"` or `"deadline"`.
-    pub action: String,
-    /// Monotonic `dispatch_seq` for wake jobs (`0` for deadline).
+    #[serde(rename = "run", alias = "runId")]
+    pub run: String,
+    /// Monotonic `dispatch_seq` of a wake job (left out for a deadline job).
+    #[serde(default, skip_serializing_if = "is_zero")]
     pub seq: i64,
+    /// True for the job that fires at the run's overall deadline.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deadline: bool,
+}
+
+fn is_zero(n: &i64) -> bool {
+    *n == 0
 }
 
 /// Result returned by [`Workflows::deliver`] telling the receiver to ack or defer.
@@ -254,7 +270,9 @@ impl StartOptions {
         self
     }
 
-    /// Pre-claims a wait token at start so early signals are buffered.
+    /// Pre-claims a wait token at start so early signals are stored and taken when the run enters
+    /// the wait. The run holds the token from the start until that wait ends; then it is released
+    /// like any other token of the wait (unless the wait [keeps its tokens](crate::WaitSpec::keep_tokens)).
     #[must_use]
     pub fn claim<T>(mut self, token: &TokenRef<T>) -> Self {
         self.claims.push(token.raw().to_owned());
@@ -332,6 +350,26 @@ impl Started {
     }
 }
 
+/// Prepared atomic cancel step returned by [`Workflows::cancel`].
+pub struct Cancelled {
+    id: String,
+    step: ModuleStep<'static>,
+}
+
+impl Cancelled {
+    /// Returns the run the cancel is for.
+    #[must_use]
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    /// Consumes this wrapper and returns the [`ModuleStep`] for `Plan::and_step`.
+    #[must_use]
+    pub fn into_step(self) -> ModuleStep<'static> {
+        self.step
+    }
+}
+
 /// Prepared atomic resume step returned by [`Workflows::resume`].
 pub struct Resumed {
     token: String,
@@ -352,7 +390,7 @@ impl Resumed {
     }
 }
 
-/// Summary of one active or pre-claimed wait token on a run.
+/// Summary of one wait token the run holds: waited on, claimed at start, or kept by an ended wait.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WaitView {
@@ -361,7 +399,8 @@ pub struct WaitView {
     /// State currently parked on this token, if waiting.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub state_name: Option<String>,
-    /// True once the run has entered the wait state.
+    /// True while the run waits on this token; false for a token claimed at start and not yet
+    /// waited on, or kept by an ended wait.
     pub waiting: bool,
     /// Optional timeout instant.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -431,6 +470,12 @@ pub struct RunView {
     /// Terminal or last error message.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error_message: Option<String>,
+    /// When a cancel was requested, if one was.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cancel_requested_at: Option<String>,
+    /// The reason given with the cancel, if one was: the only place it is kept.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cancel_reason: Option<String>,
     /// Searchable attributes.
     pub attributes: BTreeMap<String, String>,
     /// Active/claimed waits.
@@ -601,15 +646,15 @@ pub struct RunPage {
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowEnded {
     /// Workflow run id.
-    pub run_id: String,
+    pub id: String,
     /// Workflow kind name.
     pub workflow: String,
     /// Definition version.
     pub version: i32,
     /// Terminal lifecycle state (`COMPLETED`, `FAILED`, `CANCELLED`).
     pub state: String,
-    /// Final state machine node.
-    pub final_state: String,
+    /// The state machine node the run ended in.
+    pub current_state: String,
     /// Error code when `FAILED` or `CANCELLED`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error_code: Option<String>,
@@ -618,6 +663,9 @@ pub struct WorkflowEnded {
     pub started_by: Option<String>,
     /// Creation timestamp (RFC 3339 UTC).
     pub created_at: String,
+    /// Timestamp of the run's first move out of `QUEUED`; left out for a run that never started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<String>,
     /// Terminal timestamp (RFC 3339 UTC).
     pub finished_at: String,
 }
@@ -678,6 +726,7 @@ struct WorkflowsInner {
     defs: RwLock<HashMap<String, Arc<WorkflowDef>>>,
     def_order: RwLock<Vec<String>>,
     target: RwLock<Option<DeliveryTarget>>,
+    pushes: RwLock<Option<WorkflowPushes>>,
 }
 
 /// Explicit state-machine durable workflow engine.
@@ -702,15 +751,32 @@ impl Workflows {
                 defs: RwLock::new(HashMap::new()),
                 def_order: RwLock::new(Vec::new()),
                 target: RwLock::new(None),
+                pushes: RwLock::new(None),
             }),
         }
+    }
+
+    /// Publishes a throttled `workflow.changed` push (topic `{application}:workflow:{run_id}`)
+    /// each time a run advances or ends, written in the transaction of the transition. Without
+    /// it the engine writes no push.
+    #[must_use]
+    pub fn with_pushes(self, pushes: WorkflowPushes) -> Self {
+        *self
+            .inner
+            .pushes
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = Some(pushes);
+        self
     }
 
     pub(crate) fn db(&self) -> &Db {
         &self.inner.db
     }
 
-    /// Configures the application code and target URL where wake/deadline jobs are delivered.
+    /// Configures the application code and target URL where wake/deadline jobs are delivered. In
+    /// production the deliveries come from the platform through the integration module's
+    /// receivers (`seroni_logres::serve_workflows`); a test drives them with
+    /// [`crate::testing::WorkflowTestPlatform`].
     ///
     /// # Errors
     ///
@@ -877,7 +943,9 @@ impl Workflows {
         Ok(Started { id: id_ret, step })
     }
 
-    /// Prepares an atomic [`ModuleStep`] to signal a waiting or pre-claimed token inside a use case.
+    /// Prepares an atomic [`ModuleStep`] to signal a token a run holds (waiting, claimed at start,
+    /// or kept) inside a use case. A released token has no owner: the resume is a no-op, or
+    /// `NOT_FOUND` under [`ResumeOptions::require_active`].
     ///
     /// # Errors
     ///
@@ -925,7 +993,7 @@ impl Workflows {
         })
     }
 
-    /// Directly delivers a signal in its own transaction (useful for webhooks and standalone workers).
+    /// Directly delivers a signal in its own transaction (useful for webhooks).
     ///
     /// # Errors
     ///
@@ -960,6 +1028,39 @@ impl Workflows {
         Ok(())
     }
 
+    /// Prepares an atomic [`ModuleStep`] marking `run_id` cancelled, with `reason` kept in
+    /// `cancel_reason`, and writing an immediate wake job so a sleeping or waiting run ends
+    /// `CANCELLED` at once. Nothing happens to a run that has already ended.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorkflowError::Conflict`] if `run_id` is blank.
+    pub fn cancel(
+        &self,
+        cx: &Context,
+        run_id: &str,
+        reason: &str,
+    ) -> Result<Cancelled, WorkflowError> {
+        if run_id.trim().is_empty() {
+            return Err(WorkflowError::Conflict(
+                "cancel requires a run id".to_owned(),
+            ));
+        }
+        let run = run_id.to_owned();
+        let reason = reason.trim().to_owned();
+        let inner = Arc::clone(&self.inner);
+        let cx_owned = cx.clone();
+        let run_for_step = run.clone();
+        let step = ModuleStep::statement(cx, move |tx| {
+            let inner = Arc::clone(&inner);
+            let cx = cx_owned.clone();
+            let run = run_for_step.clone();
+            let reason = reason.clone();
+            Box::pin(async move { mark_cancel_in_tx(&inner, tx, &cx, &run, &reason).await })
+        });
+        Ok(Cancelled { id: run, step })
+    }
+
     /// Processes one workflow dispatch delivery, advancing states within `delivery_budget`.
     ///
     /// # Errors
@@ -970,92 +1071,22 @@ impl Workflows {
         cx: &Context,
         delivery: &WorkflowDelivery,
     ) -> Result<WorkflowDisposition, WorkflowError> {
-        let budget_start = self.inner.clock.now();
-        let mut current_action = delivery.action.clone();
-        let mut current_seq = delivery.seq;
-
+        let began = self.inner.clock.now();
+        let mut seq = delivery.seq;
+        let mut deadline = delivery.deadline;
         loop {
             match self
-                .execute_one_turn(cx, &delivery.run_id, &current_action, current_seq)
+                .execute_one_turn(cx, &delivery.run, deadline, seq, began)
                 .await?
             {
-                TurnResult::Deferred => return Ok(WorkflowDisposition::Retry(LOCK_RETRY_DELAY)),
+                TurnResult::Retry(delay) => return Ok(WorkflowDisposition::Retry(delay)),
                 TurnResult::Done => return Ok(WorkflowDisposition::Ack),
-                TurnResult::Continue { workflow, next_seq } => {
-                    let elapsed = self.inner.clock.now().duration_since(budget_start);
-                    if self.inner.config.delivery_budget > SignedDuration::ZERO
-                        && elapsed < self.inner.config.delivery_budget
-                    {
-                        current_action = "wake".to_owned();
-                        current_seq = next_seq;
-                        continue;
-                    }
-                    let mut tx = self.inner.db.begin_read_committed().await?;
-                    let job = self
-                        .inner
-                        .wake_job(&workflow, &delivery.run_id, next_seq, None)?;
-                    self.inner
-                        .outbox
-                        .write_dispatch_jobs(&mut tx, cx, &[job])
-                        .await
-                        .map_err(|e| WorkflowError::DispatchJob(e.to_string()))?;
-                    tx.commit().await?;
-                    return Ok(WorkflowDisposition::Ack);
+                TurnResult::Continue { next_seq } => {
+                    seq = next_seq;
+                    deadline = false;
                 }
             }
         }
-    }
-
-    /// Wires standalone PostgreSQL outbox delivery onto `worker` (`docs/contracts/standalone.md`
-    /// §2.4) so durable workflows run in production without the FlowCatalyst platform.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StartupError`] when `application` is invalid or `worker` already has a handler
-    /// registered for the `workflows` endpoint.
-    pub fn serve_with_outbox(
-        &self,
-        worker: &OutboxWorker,
-        application: &str,
-    ) -> Result<(), StartupError> {
-        let target = worker.dispatch_target(ENDPOINT_NAME);
-        self.deliver_to(application, &target).map_err(|e| {
-            StartupError::new(vec![Problem::new(
-                Some(MODULE_ID.as_str()),
-                Some("serve_with_outbox"),
-                e.to_string(),
-            )])
-        })?;
-        let wf = self.clone();
-        worker
-            .on_dispatch(
-                ENDPOINT_NAME,
-                Arc::new(move |cx, delivery| {
-                    let wf = wf.clone();
-                    Box::pin(async move {
-                        let parsed: WorkflowDelivery = serde_json::from_str(&delivery.payload)
-                            .map_err(|e| format!("malformed workflow delivery: {e}"))?;
-                        match wf.deliver(&cx, &parsed).await {
-                            Ok(WorkflowDisposition::Ack) => Ok(OutboxDispatchResult::Ack),
-                            Ok(WorkflowDisposition::Retry(delay)) => {
-                                Ok(OutboxDispatchResult::Defer {
-                                    delay,
-                                    reason: "workflow run lock busy".to_owned(),
-                                })
-                            }
-                            Err(e) => Err(e.to_string()),
-                        }
-                    })
-                }),
-            )
-            .map_err(|msg| {
-                StartupError::new(vec![Problem::new(
-                    Some(MODULE_ID.as_str()),
-                    Some("serve_with_outbox"),
-                    msg,
-                )])
-            })?;
-        Ok(())
     }
 
     /// Reads a safe summary view of `run_id` scoped to `cx.client()`.
@@ -1194,7 +1225,6 @@ impl Workflows {
         for row in rows {
             let id: String = row.try_get(0)?;
             let client_id: String = row.try_get(1)?;
-            let workflow: String = row.try_get(2)?;
             let corr: String = row.try_get(3)?;
             let seq: i32 = row.try_get(4)?;
             let deadline: Option<PgTimestamptz> = row.try_get(5)?;
@@ -1209,16 +1239,11 @@ impl Workflows {
             if let Ok(cid) = CorrelationId::new(&corr) {
                 cx = cx.with_correlation(cid);
             }
-            let action = if deadline.is_some_and(|d| now >= d.0) {
-                "deadline"
-            } else {
-                "wake"
-            };
+            let is_deadline = deadline.is_some_and(|d| now >= d.0);
             let del = WorkflowDelivery {
-                run_id: id,
-                workflow,
-                action: action.to_owned(),
-                seq: i64::from(seq),
+                run: id,
+                seq: if is_deadline { 0 } else { i64::from(seq) },
+                deadline: is_deadline,
             };
             let _ = self.deliver(&cx, &del).await?;
             count += 1;
@@ -1247,12 +1272,36 @@ impl Workflows {
         Ok(s)
     }
 
+    /// The push of a run's first move out of `QUEUED`: always written.
+    async fn push_started(
+        &self,
+        tx: &mut Tx,
+        cx: &Context,
+        rec: &RunRow,
+        now: Timestamp,
+    ) -> Result<(), WorkflowError> {
+        if rec.state != RunState::Queued {
+            return Ok(());
+        }
+        let change = Change {
+            run_id: &rec.id,
+            client_id: &rec.client_id,
+            workflow: &rec.workflow,
+            state: RunState::Running,
+            current_state: &rec.current_state,
+            stage: &rec.stage,
+            transitions: rec.transitions,
+        };
+        self.inner.push_changed(tx, cx, &change, now, true).await
+    }
+
     async fn execute_one_turn(
         &self,
         cx: &Context,
         run_id: &str,
-        action: &str,
+        deadline_job: bool,
         expected_seq: i64,
+        began: Timestamp,
     ) -> Result<TurnResult, WorkflowError> {
         let mut tx = self.inner.db.begin_read_committed().await?;
 
@@ -1261,7 +1310,7 @@ impl Workflows {
             .fetch_one(tx.conn())
             .await?;
         if !locked {
-            return Ok(TurnResult::Deferred);
+            return Ok(TurnResult::Retry(LOCK_RETRY_DELAY));
         }
 
         let Some(rec) = load_run_for_update(tx.conn(), run_id, cx.client().as_str()).await? else {
@@ -1274,9 +1323,10 @@ impl Workflows {
         }
 
         let now = self.inner.clock.now();
-        let run_cx = context_for_run(cx, &rec);
+        let run_cx = context_for_run(cx, &rec.client_id, &rec.correlation_id);
 
-        if action == "deadline" {
+        // The delivery of the overall deadline.
+        if deadline_job {
             if let Some(dl) = rec.deadline_at {
                 if now < dl {
                     let hop = self.inner.hop_time(now, dl);
@@ -1286,30 +1336,71 @@ impl Workflows {
                         .write_dispatch_jobs(&mut tx, &run_cx, &[job])
                         .await
                         .map_err(|e| WorkflowError::DispatchJob(e.to_string()))?;
-                    tx.commit().await?;
-                    return Ok(TurnResult::Done);
+                } else {
+                    end_with_system_row(
+                        &self.inner,
+                        &mut tx,
+                        &run_cx,
+                        &rec,
+                        SystemEnding::Deadline,
+                        now,
+                    )
+                    .await?;
                 }
-                finish_run_in_tx(
-                    &self.inner,
-                    &mut tx,
-                    &run_cx,
-                    &rec,
-                    RunState::Failed,
-                    None,
-                    rec.data_json.as_deref(),
-                    Some(CODE_TIMED_OUT),
-                    Some("Workflow run exceeded its deadline."),
-                    now,
-                )
-                .await?;
             }
             tx.commit().await?;
             return Ok(TurnResult::Done);
         }
 
-        if expected_seq > 0 && rec.dispatch_seq > expected_seq {
+        // A delivery older than the run's `dispatch_seq` is stale; one newer is a mistake.
+        if expected_seq > 0 && expected_seq != rec.dispatch_seq {
             tx.commit().await?;
             return Ok(TurnResult::Done);
+        }
+
+        // A cancel mark is acted on before another state runs.
+        if rec.cancel_requested_at.is_some() {
+            end_with_system_row(
+                &self.inner,
+                &mut tx,
+                &run_cx,
+                &rec,
+                SystemEnding::Cancelled,
+                now,
+            )
+            .await?;
+            tx.commit().await?;
+            return Ok(TurnResult::Done);
+        }
+        if rec.deadline_at.is_some_and(|dl| now >= dl) {
+            end_with_system_row(
+                &self.inner,
+                &mut tx,
+                &run_cx,
+                &rec,
+                SystemEnding::Deadline,
+                now,
+            )
+            .await?;
+            tx.commit().await?;
+            return Ok(TurnResult::Done);
+        }
+
+        let Ok(def) = self.get_def(&rec.workflow) else {
+            // This process may simply not have the definition (yet): put the delivery off.
+            tx.commit().await?;
+            return Ok(TurnResult::Retry(UNKNOWN_KIND_DELAY));
+        };
+
+        // A run's first delivery only starts it: `QUEUED` becomes `RUNNING` (and `started_at` is
+        // set) and commits with its push, then the first state runs on the next turn.
+        if rec.state == RunState::Queued {
+            mark_running(tx.conn(), &rec, now).await?;
+            self.push_started(&mut tx, &run_cx, &rec, now).await?;
+            tx.commit().await?;
+            return Ok(TurnResult::Continue {
+                next_seq: rec.dispatch_seq,
+            });
         }
 
         if matches!(rec.state, RunState::Sleeping | RunState::Retrying)
@@ -1331,29 +1422,19 @@ impl Workflows {
             return Ok(TurnResult::Done);
         }
 
-        let def = match self.get_def(&rec.workflow) {
-            Ok(d) => d,
-            Err(_) => {
-                finish_run_in_tx(
-                    &self.inner,
-                    &mut tx,
-                    &run_cx,
-                    &rec,
-                    RunState::Failed,
-                    None,
-                    rec.data_json.as_deref(),
-                    Some(CODE_UNKNOWN_STATE),
-                    Some(&format!(
-                        "Workflow definition \"{}\" is not registered.",
-                        rec.workflow
-                    )),
-                    now,
-                )
-                .await?;
-                tx.commit().await?;
-                return Ok(TurnResult::Done);
-            }
-        };
+        if rec.transitions >= def.max_transitions {
+            end_with_system_row(
+                &self.inner,
+                &mut tx,
+                &run_cx,
+                &rec,
+                SystemEnding::MaxTransitions,
+                now,
+            )
+            .await?;
+            tx.commit().await?;
+            return Ok(TurnResult::Done);
+        }
 
         let Some(sd) = def.states.get(&rec.current_state) else {
             finish_run_in_tx(
@@ -1361,11 +1442,11 @@ impl Workflows {
                 &mut tx,
                 &run_cx,
                 &rec,
-                RunState::Failed,
-                None,
-                rec.data_json.as_deref(),
-                Some(CODE_UNKNOWN_STATE),
-                Some(&format!("State \"{}\" is not defined.", rec.current_state)),
+                Ending::engine_failure(
+                    &rec,
+                    CODE_UNKNOWN_STATE,
+                    &format!("State \"{}\" is not defined.", rec.current_state),
+                ),
                 now,
             )
             .await?;
@@ -1401,10 +1482,7 @@ impl Workflows {
                             &def,
                             sd,
                             tr,
-                            None,
-                            None,
-                            started_at,
-                            finished_at,
+                            Applied::new(started_at, finished_at, began),
                         )
                         .await?
                     }
@@ -1437,6 +1515,7 @@ impl Workflows {
                     data_val,
                     meta,
                     now,
+                    began,
                 )
                 .await?;
                 tx.commit().await?;
@@ -1467,7 +1546,7 @@ impl Workflows {
                         .fetch_one(tx2.conn())
                         .await?;
                 if !locked2 {
-                    return Ok(TurnResult::Deferred);
+                    return Ok(TurnResult::Retry(LOCK_RETRY_DELAY));
                 }
                 let Some(fresh) = load_run_for_update(tx2.conn(), run_id, &rec.client_id).await?
                 else {
@@ -1492,10 +1571,7 @@ impl Workflows {
                             &def,
                             sd2,
                             tr,
-                            None,
-                            None,
-                            started_at,
-                            finished_at,
+                            Applied::new(started_at, finished_at, began),
                         )
                         .await?
                     }
@@ -1558,6 +1634,8 @@ impl Workflows {
             finished_at: rec.finished_at.map(seroni_core::instant_text),
             error_code: rec.error_code.clone(),
             error_message: rec.error_message.clone(),
+            cancel_requested_at: rec.cancel_requested_at.map(seroni_core::instant_text),
+            cancel_reason: rec.cancel_reason.clone(),
             attributes: attrs,
             active_waits: waits,
             topic: None,
@@ -1566,6 +1644,33 @@ impl Workflows {
 }
 
 impl WorkflowsInner {
+    /// Writes the `workflow.changed` push of a transition in `tx` (nothing without a handle);
+    /// `always` false makes it subject to `progress_interval`.
+    async fn push_changed(
+        &self,
+        tx: &mut Tx,
+        cx: &Context,
+        change: &Change<'_>,
+        now: Timestamp,
+        always: bool,
+    ) -> Result<(), WorkflowError> {
+        let pushes = self
+            .pushes
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        write_push(
+            pushes.as_ref(),
+            self.config.progress_interval,
+            tx,
+            cx,
+            change,
+            now,
+            always,
+        )
+        .await
+    }
+
     fn require_target(&self) -> Result<DeliveryTarget, WorkflowError> {
         let guard = self.target.read().unwrap_or_else(PoisonError::into_inner);
         guard.clone().ok_or(WorkflowError::NoDeliveryTarget)
@@ -1592,16 +1697,15 @@ impl WorkflowsInner {
         let dt = self.require_target()?;
         let code = format!("{}:workflow:{workflow}", dt.application);
         let payload = WorkflowDelivery {
-            run_id: run_id.to_owned(),
-            workflow: workflow.to_owned(),
-            action: "wake".to_owned(),
+            run: run_id.to_owned(),
             seq,
+            deadline: false,
         };
         // Intentionally NO message_group: flowcatalyst-go group_hold blocks a group on any future job.
         let mut b = DispatchJob::builder(&code, &dt.target_url)
-            .subject(run_id)
+            .external_id(run_id)
             .json_payload(&payload)
-            .idempotency_key(&format!("wf:{run_id}:wake:{seq}"));
+            .idempotency_key(&format!("{run_id}:w:{seq}"));
         if let Some(at) = scheduled_for {
             b = b.scheduled_for(at);
         }
@@ -1623,16 +1727,15 @@ impl WorkflowsInner {
         let dt = self.require_target()?;
         let code = format!("{}:workflow:{workflow}", dt.application);
         let payload = WorkflowDelivery {
-            run_id: run_id.to_owned(),
-            workflow: workflow.to_owned(),
-            action: "deadline".to_owned(),
+            run: run_id.to_owned(),
             seq: 0,
+            deadline: true,
         };
         let mut b = DispatchJob::builder(&code, &dt.target_url)
-            .subject(run_id)
+            .external_id(run_id)
             .json_payload(&payload)
             .scheduled_for(scheduled_for)
-            .idempotency_key(&format!("wf:{run_id}:dl:{}", scheduled_for.as_second()));
+            .idempotency_key(&format!("{run_id}:dl:{}", scheduled_for.as_second()));
         if let Some(pool_code) = &self.config.dispatch_pool_code {
             b = b.dispatch_pool_code(pool_code);
         } else if let Some(pool_id) = &self.config.dispatch_pool_id {
@@ -1673,9 +1776,12 @@ pub fn workflow_definitions(application: &str, workflows: &Workflows) -> Workflo
 // ---- Internal SQL & state transition helpers ---------------------------------------------------
 
 enum TurnResult {
-    Deferred,
+    /// The delivery is answered "again in this long".
+    Retry(Duration),
+    /// The delivery is acknowledged.
     Done,
-    Continue { workflow: String, next_seq: i64 },
+    /// The run goes on in this delivery, at this `dispatch_seq`.
+    Continue { next_seq: i64 },
 }
 
 struct RunRow {
@@ -1702,6 +1808,10 @@ struct RunRow {
     pinned_flags_json: Option<String>,
     error_code: Option<String>,
     error_message: Option<String>,
+    cancel_requested_at: Option<Timestamp>,
+    cancel_requested_by: Option<String>,
+    cancel_reason: Option<String>,
+    error_step: Option<String>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1777,7 +1887,7 @@ async fn insert_run_in_tx(
             id, client_id, workflow, version, state, current_state, stage, started_by, \
             correlation_id, dispatch_seq, created_at, updated_at, deadline_at, \
             purge_when_finished, input, data, pinned_flags\
-        ) VALUES ($1, $2, $3, $4, 'QUEUED', $5, $6, $7, $8, 1, $9, $9, $10, $11, $12::jsonb, $13::jsonb, $14::jsonb)",
+        ) VALUES ($1, $2, $3, $4, 'QUEUED', $5, NULLIF($6, ''), $7, $8, 1, $9, $9, $10, $11, $12::jsonb, $13::jsonb, $14::jsonb)",
     )
     .bind(run_id)
     .bind(client)
@@ -1917,6 +2027,48 @@ async fn deliver_signal_in_tx(
     Ok(())
 }
 
+async fn mark_cancel_in_tx(
+    inner: &WorkflowsInner,
+    tx: &mut Tx,
+    cx: &Context,
+    run_id: &str,
+    reason: &str,
+) -> Result<(), UseCaseError> {
+    let now = inner.clock.now();
+    let actor = cx.principal().map(PrincipalId::as_str);
+    let row = sqlx::query(
+        "UPDATE fw_workflow_runs SET \
+         cancel_requested_at = COALESCE(cancel_requested_at, $3), \
+         cancel_requested_by = COALESCE(cancel_requested_by, $4), \
+         cancel_reason = COALESCE(NULLIF($5, ''), cancel_reason), \
+         dispatch_seq = dispatch_seq + 1, updated_at = $3 \
+         WHERE id = $1 AND client_id = $2 AND state NOT IN ('COMPLETED', 'FAILED', 'CANCELLED') \
+         RETURNING workflow, dispatch_seq",
+    )
+    .bind(run_id)
+    .bind(cx.client().as_str())
+    .bind(PgTimestamptz(now))
+    .bind(actor)
+    .bind(reason)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(UseCaseError::failure)?;
+    let Some(row) = row else {
+        return Ok(());
+    };
+    let workflow: String = row.try_get(0).map_err(UseCaseError::failure)?;
+    let seq: i32 = row.try_get(1).map_err(UseCaseError::failure)?;
+    let job = inner
+        .wake_job(&workflow, run_id, i64::from(seq), None)
+        .map_err(|e| UseCaseError::failure(StringErr(e.to_string())))?;
+    inner
+        .outbox
+        .write_dispatch_jobs(tx, cx, &[job])
+        .await
+        .map_err(|e| UseCaseError::failure(StringErr(e.to_string())))?;
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn handle_wait_in_tx(
     inner: &WorkflowsInner,
@@ -1928,6 +2080,7 @@ async fn handle_wait_in_tx(
     data_val: Value,
     meta: RunMeta,
     now: Timestamp,
+    began: Timestamp,
 ) -> Result<TurnResult, WorkflowError> {
     let wait_spec = match &sd.wait_builder {
         Some(wb) => match wb(&meta, data_val.clone()) {
@@ -1956,7 +2109,7 @@ async fn handle_wait_in_tx(
         if let Some((payload_val, resumed_by)) =
             claim_buffered_resume(tx.conn(), &rec.id, &rec.client_id, &branch.token, now).await?
         {
-            clear_state_waits(tx.conn(), &rec.id, &rec.client_id).await?;
+            end_wait(tx.conn(), &rec.id, &rec.client_id, &wait_spec, now).await?;
             let started_at = inner.clock.now();
             let res = (branch.handler)(
                 data_val,
@@ -1979,10 +2132,8 @@ async fn handle_wait_in_tx(
                         def,
                         sd,
                         tr,
-                        Some(&branch.token),
-                        resumed_by.as_deref(),
-                        started_at,
-                        finished_at,
+                        Applied::new(started_at, finished_at, began)
+                            .signal(&branch.token, resumed_by.as_deref()),
                     )
                     .await
                 }
@@ -2009,74 +2160,31 @@ async fn handle_wait_in_tx(
         && now >= wake_at
         && let Some(target_state) = &wait_spec.timeout_target
     {
-        if !sd.allows_target(target_state, true, false) {
-            finish_run_in_tx(
-                inner,
-                tx,
-                run_cx,
-                rec,
-                RunState::Failed,
-                None,
-                rec.data_json.as_deref(),
-                Some(CODE_INVALID_TRANSITION),
-                Some(&format!("Undeclared timeout target \"{target_state}\".")),
-                now,
-            )
-            .await?;
-            return Ok(TurnResult::Done);
-        }
-        clear_state_waits(tx.conn(), &rec.id, &rec.client_id).await?;
+        end_wait(tx.conn(), &rec.id, &rec.client_id, &wait_spec, now).await?;
         let updated = if let Some(upd) = &wait_spec.timeout_updater {
             upd(data_val).map_err(|e| WorkflowError::Payload(e.to_string()))?
         } else {
             data_val
         };
-        let next_data =
-            serde_json::to_string(&updated).map_err(|e| WorkflowError::Payload(e.to_string()))?;
-        let next_seq = rec.dispatch_seq + 1;
-        let next_trans = rec.transitions + 1;
-        let next_stage = def
-            .states
-            .get(target_state)
-            .filter(|s| !s.options.stage.is_empty())
-            .map_or(rec.stage.as_str(), |s| s.options.stage.as_str());
-        insert_transition(
-            tx.conn(),
-            &rec.id,
-            i64::from(next_trans),
-            &rec.client_id,
-            &sd.name,
-            sd.kind.as_str(),
-            "TIMED_OUT",
-            Some(target_state),
-            None,
-            1,
-            None,
-            None,
-            None,
-            now,
-            now,
+        let tr = ErasedTransition {
+            kind: ErasedTransitionKind::Goto {
+                next: target_state.clone(),
+                data: updated,
+            },
+            attrs: BTreeMap::new(),
+            events: Vec::new(),
+        };
+        return apply_transition_in_tx(
+            inner,
+            tx,
+            run_cx,
+            rec,
+            def,
+            sd,
+            tr,
+            Applied::new(now, now, began).timeout(),
         )
-        .await?;
-        update_run_transition(
-            tx.conn(),
-            &rec.id,
-            &rec.client_id,
-            RunState::Running,
-            target_state,
-            next_stage,
-            &next_data,
-            next_seq,
-            next_trans,
-            0,
-            None,
-            now,
-        )
-        .await?;
-        return Ok(TurnResult::Continue {
-            workflow: rec.workflow.clone(),
-            next_seq,
-        });
+        .await;
     }
 
     if rec.state == RunState::Waiting
@@ -2131,17 +2239,39 @@ async fn handle_wait_in_tx(
         .execute(tx.conn())
         .await?;
     }
-    let next_seq = rec.dispatch_seq + 1;
+    let next_seq = rec.dispatch_seq + i64::from(timeout_at.is_some());
     let next_seq_i32 = i32::try_from(next_seq).unwrap_or(i32::MAX);
+    // Entering the wait is a transition of the run, recorded as one.
+    let next_trans = rec.transitions + 1;
+    insert_transition(
+        tx.conn(),
+        &rec.id,
+        i64::from(next_trans),
+        &rec.client_id,
+        &sd.name,
+        sd.kind.as_str(),
+        "WAIT",
+        None,
+        wait_spec.branches.first().map(|b| b.token.as_str()),
+        1,
+        None,
+        None,
+        None,
+        now,
+        now,
+    )
+    .await?;
     sqlx::query(
         "UPDATE fw_workflow_runs SET state = 'WAITING', wake_at = $1, dispatch_seq = $2, \
-         started_at = COALESCE(started_at, $3), updated_at = $3 WHERE id = $4 AND client_id = $5",
+         transitions = $6, started_at = COALESCE(started_at, $3), updated_at = $3 \
+         WHERE id = $4 AND client_id = $5",
     )
     .bind(timeout_at.map(PgTimestamptz))
     .bind(next_seq_i32)
     .bind(PgTimestamptz(now))
     .bind(&rec.id)
     .bind(&rec.client_id)
+    .bind(next_trans)
     .execute(tx.conn())
     .await?;
 
@@ -2158,6 +2288,23 @@ async fn handle_wait_in_tx(
             .await
             .map_err(|e| WorkflowError::DispatchJob(e.to_string()))?;
     }
+    inner
+        .push_changed(
+            tx,
+            run_cx,
+            &Change {
+                run_id: &rec.id,
+                client_id: &rec.client_id,
+                workflow: &rec.workflow,
+                state: RunState::Waiting,
+                current_state: &rec.current_state,
+                stage: &rec.stage,
+                transitions: next_trans,
+            },
+            now,
+            true,
+        )
+        .await?;
     Ok(TurnResult::Done)
 }
 
@@ -2170,11 +2317,16 @@ async fn apply_transition_in_tx(
     def: &WorkflowDef,
     sd: &StateDef,
     tr: ErasedTransition,
-    signal_token: Option<&str>,
-    resumed_by: Option<&str>,
-    started_at: Timestamp,
-    finished_at: Timestamp,
+    applied: Applied<'_>,
 ) -> Result<TurnResult, WorkflowError> {
+    let Applied {
+        started_at,
+        finished_at,
+        began,
+        timed_out,
+        signal_token,
+        resumed_by,
+    } = applied;
     for (k, v) in &tr.attrs {
         upsert_attribute(tx.conn(), &rec.id, k, &rec.client_id, v, finished_at).await?;
     }
@@ -2189,17 +2341,17 @@ async fn apply_transition_in_tx(
 
     match tr.kind {
         ErasedTransitionKind::Goto { next, data } => {
-            if !sd.allows_target(&next, false, false) {
+            if !sd.allows_target(&next, timed_out, false) {
                 finish_run_in_tx(
                     inner,
                     tx,
                     run_cx,
                     rec,
-                    RunState::Failed,
-                    None,
-                    rec.data_json.as_deref(),
-                    Some(CODE_INVALID_TRANSITION),
-                    Some(&format!("Undeclared transition to \"{next}\".")),
+                    Ending::engine_failure(
+                        rec,
+                        CODE_INVALID_TRANSITION,
+                        &format!("Undeclared transition to \"{next}\"."),
+                    ),
                     finished_at,
                 )
                 .await?;
@@ -2207,14 +2359,24 @@ async fn apply_transition_in_tx(
             }
             let next_data =
                 serde_json::to_string(&data).map_err(|e| WorkflowError::Payload(e.to_string()))?;
-            let next_seq = rec.dispatch_seq + 1;
+            // Within its budget a delivery goes on to the next state itself; past it, the next
+            // state is handed to a new delivery (a new `dispatch_seq` and wake job).
+            let hand_over = inner.config.delivery_budget <= SignedDuration::ZERO
+                || finished_at.duration_since(began) >= inner.config.delivery_budget;
+            let next_seq = if hand_over {
+                rec.dispatch_seq + 1
+            } else {
+                rec.dispatch_seq
+            };
             let next_trans = rec.transitions + 1;
             let next_stage = def
                 .states
                 .get(&next)
                 .filter(|s| !s.options.stage.is_empty())
                 .map_or(rec.stage.as_str(), |s| s.options.stage.as_str());
-            let outcome = if signal_token.is_some() {
+            let outcome = if timed_out {
+                "TIMED_OUT"
+            } else if signal_token.is_some() {
                 "RESUMED"
             } else {
                 "GOTO"
@@ -2252,27 +2414,41 @@ async fn apply_transition_in_tx(
                 finished_at,
             )
             .await?;
-            Ok(TurnResult::Continue {
-                workflow: rec.workflow.clone(),
-                next_seq,
-            })
+            if hand_over {
+                let job = inner.wake_job(&rec.workflow, &rec.id, next_seq, None)?;
+                inner
+                    .outbox
+                    .write_dispatch_jobs(tx, run_cx, &[job])
+                    .await
+                    .map_err(|e| WorkflowError::DispatchJob(e.to_string()))?;
+            }
+            inner
+                .push_changed(
+                    tx,
+                    run_cx,
+                    &Change {
+                        run_id: &rec.id,
+                        client_id: &rec.client_id,
+                        workflow: &rec.workflow,
+                        state: RunState::Running,
+                        current_state: &next,
+                        stage: next_stage,
+                        transitions: next_trans,
+                    },
+                    finished_at,
+                    false,
+                )
+                .await?;
+            if hand_over {
+                Ok(TurnResult::Done)
+            } else {
+                Ok(TurnResult::Continue { next_seq })
+            }
         }
         ErasedTransitionKind::Sleep { delay, next, data } => {
             let wake_at = finished_at.checked_add(delay).unwrap_or(finished_at);
             apply_sleep_in_tx(
-                inner,
-                tx,
-                run_cx,
-                rec,
-                def,
-                sd,
-                &next,
-                &data,
-                wake_at,
-                signal_token,
-                resumed_by,
-                started_at,
-                finished_at,
+                inner, tx, run_cx, rec, def, sd, &next, &data, wake_at, applied,
             )
             .await
         }
@@ -2282,19 +2458,7 @@ async fn apply_transition_in_tx(
             data,
         } => {
             apply_sleep_in_tx(
-                inner,
-                tx,
-                run_cx,
-                rec,
-                def,
-                sd,
-                &next,
-                &data,
-                wake_at,
-                signal_token,
-                resumed_by,
-                started_at,
-                finished_at,
+                inner, tx, run_cx, rec, def, sd, &next, &data, wake_at, applied,
             )
             .await
         }
@@ -2305,14 +2469,14 @@ async fn apply_transition_in_tx(
                     tx,
                     run_cx,
                     rec,
-                    RunState::Failed,
-                    None,
-                    rec.data_json.as_deref(),
-                    Some(CODE_INVALID_TRANSITION),
-                    Some(&format!(
-                        "State \"{}\" completed without declaring terminal().",
-                        sd.name
-                    )),
+                    Ending::engine_failure(
+                        rec,
+                        CODE_INVALID_TRANSITION,
+                        &format!(
+                            "State \"{}\" completed without declaring terminal().",
+                            sd.name
+                        ),
+                    ),
                     finished_at,
                 )
                 .await?;
@@ -2350,11 +2514,16 @@ async fn apply_transition_in_tx(
                 tx,
                 run_cx,
                 rec,
-                RunState::Completed,
-                Some(&out_json),
-                final_data.as_deref(),
-                None,
-                None,
+                Ending {
+                    state: RunState::Completed,
+                    transitions: next_trans,
+                    state_attempts: rec.state_attempts,
+                    output: Some(&out_json),
+                    data: final_data.as_deref(),
+                    error_code: None,
+                    error_message: None,
+                    error_step: None,
+                },
                 finished_at,
             )
             .await?;
@@ -2395,11 +2564,16 @@ async fn apply_transition_in_tx(
                 tx,
                 run_cx,
                 rec,
-                RunState::Failed,
-                None,
-                final_data.as_deref(),
-                Some(&code),
-                Some(&message),
+                Ending {
+                    state: RunState::Failed,
+                    transitions: next_trans,
+                    state_attempts: rec.state_attempts,
+                    output: None,
+                    data: final_data.as_deref(),
+                    error_code: Some(&code),
+                    error_message: Some(&message),
+                    error_step: Some(&rec.current_state),
+                },
                 finished_at,
             )
             .await?;
@@ -2419,22 +2593,26 @@ async fn apply_sleep_in_tx(
     next: &str,
     data: &Value,
     wake_at: Timestamp,
-    signal_token: Option<&str>,
-    resumed_by: Option<&str>,
-    started_at: Timestamp,
-    finished_at: Timestamp,
+    applied: Applied<'_>,
 ) -> Result<TurnResult, WorkflowError> {
+    let Applied {
+        started_at,
+        finished_at,
+        signal_token,
+        resumed_by,
+        ..
+    } = applied;
     if !sd.allows_target(next, false, false) {
         finish_run_in_tx(
             inner,
             tx,
             run_cx,
             rec,
-            RunState::Failed,
-            None,
-            rec.data_json.as_deref(),
-            Some(CODE_INVALID_TRANSITION),
-            Some(&format!("Undeclared sleep target \"{next}\".")),
+            Ending::engine_failure(
+                rec,
+                CODE_INVALID_TRANSITION,
+                &format!("Undeclared sleep target \"{next}\"."),
+            ),
             finished_at,
         )
         .await?;
@@ -2493,6 +2671,23 @@ async fn apply_sleep_in_tx(
         .write_dispatch_jobs(tx, run_cx, &[job])
         .await
         .map_err(|e| WorkflowError::DispatchJob(e.to_string()))?;
+    inner
+        .push_changed(
+            tx,
+            run_cx,
+            &Change {
+                run_id: &rec.id,
+                client_id: &rec.client_id,
+                workflow: &rec.workflow,
+                state: RunState::Sleeping,
+                current_state: next,
+                stage: next_stage,
+                transitions: next_trans,
+            },
+            finished_at,
+            true,
+        )
+        .await?;
     Ok(TurnResult::Done)
 }
 
@@ -2508,12 +2703,12 @@ async fn handle_failure_in_tx(
     started_at: Timestamp,
     finished_at: Timestamp,
 ) -> Result<TurnResult, WorkflowError> {
-    let (is_fatal, retry_after, err_code, err_msg) = match err {
-        StateError::Fatal { code, message } => (true, None, code.as_str(), message.as_str()),
-        StateError::RetryAfter { delay, message } => {
-            (false, Some(*delay), CODE_STEP_FAILED, message.as_str())
-        }
-        StateError::Transient(msg) => (false, None, CODE_STEP_FAILED, msg.as_str()),
+    // The text of an error is the state's own and may carry customer data: the record keeps
+    // only the code and fixed texts.
+    let (is_fatal, retry_after, err_code) = match err {
+        StateError::Fatal { code, .. } => (true, None, code.as_str()),
+        StateError::RetryAfter { delay, .. } => (false, Some(*delay), CODE_STEP_FAILED),
+        StateError::Transient(_) => (false, None, CODE_STEP_FAILED),
     };
     let attempts = rec.state_attempts + 1;
     let max_attempts = i32::try_from(sd.options.max_attempts).unwrap_or(1);
@@ -2566,6 +2761,23 @@ async fn handle_failure_in_tx(
             .write_dispatch_jobs(tx, run_cx, &[job])
             .await
             .map_err(|e| WorkflowError::DispatchJob(e.to_string()))?;
+        inner
+            .push_changed(
+                tx,
+                run_cx,
+                &Change {
+                    run_id: &rec.id,
+                    client_id: &rec.client_id,
+                    workflow: &rec.workflow,
+                    state: RunState::Retrying,
+                    current_state: &rec.current_state,
+                    stage: &rec.stage,
+                    transitions: next_trans,
+                },
+                finished_at,
+                true,
+            )
+            .await?;
         return Ok(TurnResult::Done);
     }
 
@@ -2589,7 +2801,7 @@ async fn handle_failure_in_tx(
             None,
             attempts,
             Some(err_code),
-            Some(err_msg),
+            Some(MESSAGE_COMPENSATION),
             None,
             started_at,
             finished_at,
@@ -2597,27 +2809,54 @@ async fn handle_failure_in_tx(
         .await?;
         let next_seq_i32 = i32::try_from(next_seq).unwrap_or(i32::MAX);
         sqlx::query(
-            "UPDATE fw_workflow_runs SET state = 'RUNNING', current_state = $1, stage = $2, \
+            "UPDATE fw_workflow_runs SET state = 'RUNNING', current_state = $1, stage = NULLIF($2, ''), \
              state_attempts = 0, transitions = $3, wake_at = NULL, dispatch_seq = $4, \
-             error_code = $5, error_message = $6, updated_at = $7 WHERE id = $8 AND client_id = $9",
+             error_code = $5, error_message = $6, error_step = $10, updated_at = $7 \
+             WHERE id = $8 AND client_id = $9",
         )
         .bind(error_target)
         .bind(next_stage)
         .bind(next_trans)
         .bind(next_seq_i32)
         .bind(err_code)
-        .bind(err_msg)
+        .bind(MESSAGE_PERMANENT)
         .bind(PgTimestamptz(finished_at))
         .bind(&rec.id)
         .bind(&rec.client_id)
+        .bind(&sd.name)
         .execute(tx.conn())
         .await?;
-        return Ok(TurnResult::Continue {
-            workflow: rec.workflow.clone(),
-            next_seq,
-        });
+        let job = inner.wake_job(&rec.workflow, &rec.id, next_seq, None)?;
+        inner
+            .outbox
+            .write_dispatch_jobs(tx, run_cx, &[job])
+            .await
+            .map_err(|e| WorkflowError::DispatchJob(e.to_string()))?;
+        inner
+            .push_changed(
+                tx,
+                run_cx,
+                &Change {
+                    run_id: &rec.id,
+                    client_id: &rec.client_id,
+                    workflow: &rec.workflow,
+                    state: RunState::Running,
+                    current_state: error_target,
+                    stage: next_stage,
+                    transitions: next_trans,
+                },
+                finished_at,
+                true,
+            )
+            .await?;
+        return Ok(TurnResult::Done);
     }
 
+    let message = if is_fatal {
+        MESSAGE_PERMANENT
+    } else {
+        MESSAGE_EXHAUSTED
+    };
     let next_trans = rec.transitions + 1;
     insert_transition(
         tx.conn(),
@@ -2631,7 +2870,7 @@ async fn handle_failure_in_tx(
         None,
         attempts,
         Some(err_code),
-        Some(err_msg),
+        Some(message),
         None,
         started_at,
         finished_at,
@@ -2642,30 +2881,188 @@ async fn handle_failure_in_tx(
         tx,
         run_cx,
         rec,
-        RunState::Failed,
-        None,
-        rec.data_json.as_deref(),
-        Some(err_code),
-        Some(err_msg),
+        Ending {
+            state: RunState::Failed,
+            transitions: next_trans,
+            state_attempts: attempts,
+            output: None,
+            data: rec.data_json.as_deref(),
+            error_code: Some(err_code),
+            error_message: Some(message),
+            error_step: Some(&sd.name),
+        },
         finished_at,
     )
     .await?;
     Ok(TurnResult::Done)
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Timing and cause of one executed state, handed to the code that records its outcome.
+#[derive(Clone, Copy)]
+struct Applied<'a> {
+    started_at: Timestamp,
+    finished_at: Timestamp,
+    /// When the delivery began: the budget of a delivery runs from here.
+    began: Timestamp,
+    /// The move is the timeout of a wait (its ledger outcome is `TIMED_OUT`).
+    timed_out: bool,
+    /// The signal that woke a wait, and who sent it.
+    signal_token: Option<&'a str>,
+    resumed_by: Option<&'a str>,
+}
+
+impl<'a> Applied<'a> {
+    const fn new(started_at: Timestamp, finished_at: Timestamp, began: Timestamp) -> Self {
+        Self {
+            started_at,
+            finished_at,
+            began,
+            timed_out: false,
+            signal_token: None,
+            resumed_by: None,
+        }
+    }
+
+    const fn timeout(mut self) -> Self {
+        self.timed_out = true;
+        self
+    }
+
+    const fn signal(mut self, token: &'a str, resumed_by: Option<&'a str>) -> Self {
+        self.signal_token = Some(token);
+        self.resumed_by = resumed_by;
+        self
+    }
+}
+
+/// How a run ends: what its row is left with.
+struct Ending<'a> {
+    state: RunState,
+    /// The count of ledger rows after the ending.
+    transitions: i32,
+    state_attempts: i32,
+    output: Option<&'a str>,
+    data: Option<&'a str>,
+    error_code: Option<&'a str>,
+    error_message: Option<&'a str>,
+    /// The state whose own execution failed, if one did.
+    error_step: Option<&'a str>,
+}
+
+impl<'a> Ending<'a> {
+    /// The engine fails the run: no ledger row, the current state is the failing step.
+    fn engine_failure(rec: &'a RunRow, code: &'a str, message: &'a str) -> Self {
+        Self {
+            state: RunState::Failed,
+            transitions: rec.transitions,
+            state_attempts: rec.state_attempts,
+            output: None,
+            data: rec.data_json.as_deref(),
+            error_code: Some(code),
+            error_message: Some(message),
+            error_step: Some(&rec.current_state),
+        }
+    }
+}
+
+/// The endings the engine decides itself and records with a `SYSTEM` ledger row.
+#[derive(Clone, Copy)]
+enum SystemEnding {
+    Cancelled,
+    Deadline,
+    MaxTransitions,
+}
+
+const MESSAGE_DEADLINE: &str = "Workflow exceeded its overall deadline.";
+const MESSAGE_MAX_TRANSITIONS: &str = "Workflow exceeded its maximum number of transitions.";
+const MESSAGE_EXHAUSTED: &str = "State failed after exhausting retries.";
+const MESSAGE_PERMANENT: &str = "State failed permanently.";
+const MESSAGE_COMPENSATION: &str = "State failed permanently; entering compensation state.";
+
+/// Ends `rec` for a reason of the engine: a counted `SYSTEM` ledger row (seq = count + 1, the
+/// run's current state, outcome `CANCELLED` or `FAILED`, no error step) and the ending, in `tx`.
+/// A cancel's reason stays in `cancel_reason`; the row and the run carry no message for it.
+async fn end_with_system_row(
+    inner: &WorkflowsInner,
+    tx: &mut Tx,
+    run_cx: &Context,
+    rec: &RunRow,
+    why: SystemEnding,
+    now: Timestamp,
+) -> Result<(), WorkflowError> {
+    let (outcome, state, code, message, actor) = match why {
+        SystemEnding::Cancelled => (
+            "CANCELLED",
+            RunState::Cancelled,
+            None,
+            None,
+            rec.cancel_requested_by.as_deref(),
+        ),
+        SystemEnding::Deadline => (
+            "FAILED",
+            RunState::Failed,
+            Some(CODE_TIMED_OUT),
+            Some(MESSAGE_DEADLINE),
+            None,
+        ),
+        SystemEnding::MaxTransitions => (
+            "FAILED",
+            RunState::Failed,
+            Some(CODE_MAX_TRANSITIONS),
+            Some(MESSAGE_MAX_TRANSITIONS),
+            None,
+        ),
+    };
+    let next_trans = rec.transitions + 1;
+    insert_transition(
+        tx.conn(),
+        &rec.id,
+        i64::from(next_trans),
+        &rec.client_id,
+        &rec.current_state,
+        "SYSTEM",
+        outcome,
+        None,
+        None,
+        1,
+        code,
+        message,
+        actor,
+        now,
+        now,
+    )
+    .await?;
+    finish_run_in_tx(
+        inner,
+        tx,
+        run_cx,
+        rec,
+        Ending {
+            state,
+            transitions: next_trans,
+            state_attempts: rec.state_attempts,
+            output: None,
+            data: rec.data_json.as_deref(),
+            error_code: code,
+            error_message: message,
+            error_step: None,
+        },
+        now,
+    )
+    .await
+}
+
 async fn finish_run_in_tx(
     inner: &WorkflowsInner,
     tx: &mut Tx,
     run_cx: &Context,
     rec: &RunRow,
-    terminal_state: RunState,
-    output_json: Option<&str>,
-    data_json: Option<&str>,
-    error_code: Option<&str>,
-    error_message: Option<&str>,
+    ending: Ending<'_>,
     now: Timestamp,
 ) -> Result<(), WorkflowError> {
+    let terminal_state = ending.state;
+    let transitions = ending.transitions;
+    let error_code = ending.error_code;
     sqlx::query("DELETE FROM fw_workflow_waits WHERE run_id = $1 AND client_id = $2")
         .bind(&rec.id)
         .bind(&rec.client_id)
@@ -2681,19 +3078,23 @@ async fn finish_run_in_tx(
         "UPDATE fw_workflow_runs SET state = $1, output = $2::jsonb, data = $3::jsonb, \
          input = CASE WHEN $4 THEN NULL ELSE input END, \
          pinned_flags = CASE WHEN $4 THEN NULL ELSE pinned_flags END, \
-         wake_at = NULL, error_code = $5, error_message = $6, \
-         started_at = COALESCE(started_at, $7), finished_at = $7, updated_at = $7 \
-         WHERE id = $8 AND client_id = $9",
+         wake_at = NULL, error_code = $5, error_message = $6, error_step = $11, \
+         state_attempts = $12, \
+         started_at = COALESCE(started_at, $7), finished_at = $7, updated_at = $7, \
+         transitions = $10 WHERE id = $8 AND client_id = $9",
     )
     .bind(terminal_state.as_str())
-    .bind(if purge { None } else { output_json })
-    .bind(if purge { None } else { data_json })
+    .bind(if purge { None } else { ending.output })
+    .bind(if purge { None } else { ending.data })
     .bind(purge)
     .bind(error_code)
-    .bind(error_message)
+    .bind(ending.error_message)
     .bind(PgTimestamptz(now))
     .bind(&rec.id)
     .bind(&rec.client_id)
+    .bind(transitions)
+    .bind(ending.error_step)
+    .bind(ending.state_attempts)
     .execute(tx.conn())
     .await?;
 
@@ -2710,6 +3111,23 @@ async fn finish_run_in_tx(
         )
         .await?;
     }
+    inner
+        .push_changed(
+            tx,
+            run_cx,
+            &Change {
+                run_id: &rec.id,
+                client_id: &rec.client_id,
+                workflow: &rec.workflow,
+                state: terminal_state,
+                current_state: &rec.current_state,
+                stage: &rec.stage,
+                transitions,
+            },
+            now,
+            true,
+        )
+        .await?;
     Ok(())
 }
 
@@ -2757,14 +3175,15 @@ async fn emit_ended_event(
     let event_id = ids.generate();
 
     let data = serde_json::to_string(&WorkflowEnded {
-        run_id: rec.id.clone(),
+        id: rec.id.clone(),
         workflow: rec.workflow.clone(),
         version: rec.version,
         state: terminal_state.as_str().to_owned(),
-        final_state: rec.current_state.clone(),
+        current_state: rec.current_state.clone(),
         error_code: error_code.map(str::to_owned),
         started_by: rec.started_by.clone(),
         created_at: seroni_core::instant_text(rec.created_at),
+        started_at: rec.started_at.map(seroni_core::instant_text),
         finished_at: seroni_core::instant_text(now),
     })
     .map_err(|e| WorkflowError::Payload(format!("encode WorkflowEnded: {e}")))?;
@@ -2833,7 +3252,8 @@ async fn load_run_for_update(
         "SELECT id, client_id, workflow, version, state, current_state, COALESCE(stage,''), \
          started_by, correlation_id, dispatch_seq, transitions, state_attempts, wake_at, \
          deadline_at, purge_when_finished, created_at, started_at, updated_at, finished_at, \
-         data::text, pinned_flags::text, error_code, error_message \
+         data::text, pinned_flags::text, error_code, error_message, \
+         cancel_requested_at, cancel_requested_by, cancel_reason, error_step \
          FROM fw_workflow_runs WHERE id = $1 AND client_id = $2 FOR UPDATE",
     )
     .bind(run_id)
@@ -2852,7 +3272,8 @@ async fn load_run(
         "SELECT id, client_id, workflow, version, state, current_state, COALESCE(stage,''), \
          started_by, correlation_id, dispatch_seq, transitions, state_attempts, wake_at, \
          deadline_at, purge_when_finished, created_at, started_at, updated_at, finished_at, \
-         data::text, pinned_flags::text, error_code, error_message \
+         data::text, pinned_flags::text, error_code, error_message, \
+         cancel_requested_at, cancel_requested_by, cancel_reason, error_step \
          FROM fw_workflow_runs WHERE id = $1 AND client_id = $2",
     )
     .bind(run_id)
@@ -2870,7 +3291,8 @@ async fn load_run_any_client(
         "SELECT id, client_id, workflow, version, state, current_state, COALESCE(stage,''), \
          started_by, correlation_id, dispatch_seq, transitions, state_attempts, wake_at, \
          deadline_at, purge_when_finished, created_at, started_at, updated_at, finished_at, \
-         data::text, pinned_flags::text, error_code, error_message \
+         data::text, pinned_flags::text, error_code, error_message, \
+         cancel_requested_at, cancel_requested_by, cancel_reason, error_step \
          FROM fw_workflow_runs WHERE id = $1",
     )
     .bind(run_id)
@@ -2888,6 +3310,7 @@ fn scan_run_row(row: PgRow) -> Result<RunRow, sqlx::Error> {
     let started_at: Option<PgTimestamptz> = row.try_get(16)?;
     let updated_at: PgTimestamptz = row.try_get(17)?;
     let finished_at: Option<PgTimestamptz> = row.try_get(18)?;
+    let cancel_requested_at: Option<PgTimestamptz> = row.try_get(23)?;
     Ok(RunRow {
         id: row.try_get(0)?,
         client_id: row.try_get(1)?,
@@ -2912,6 +3335,10 @@ fn scan_run_row(row: PgRow) -> Result<RunRow, sqlx::Error> {
         pinned_flags_json: row.try_get(20)?,
         error_code: row.try_get(21)?,
         error_message: row.try_get(22)?,
+        cancel_requested_at: cancel_requested_at.map(|t| t.0),
+        cancel_requested_by: row.try_get(24)?,
+        cancel_reason: row.try_get(25)?,
+        error_step: row.try_get(26)?,
     })
 }
 
@@ -3041,16 +3468,50 @@ async fn claim_buffered_resume(
     Ok(Some((val, resumed_by)))
 }
 
-async fn clear_state_waits(
+/// Ends the run's current wait: by default releases every token of the wait and discards every
+/// other signal stored for those tokens on this run; for a wait that keeps its tokens, leaves them
+/// with the run (`waiting = false`) and keeps their stored signals for the next visit.
+async fn end_wait(
     conn: &mut sqlx::PgConnection,
     run_id: &str,
     client_id: &str,
+    wait_spec: &ErasedWaitSpec,
+    now: Timestamp,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "DELETE FROM fw_workflow_waits WHERE run_id = $1 AND client_id = $2 AND waiting = true",
+    let tokens: Vec<String> = wait_spec.branches.iter().map(|b| b.token.clone()).collect();
+    if wait_spec.keep_tokens {
+        sqlx::query(
+            "UPDATE fw_workflow_waits SET waiting = false, timeout_at = NULL, \
+             assignee_role = NULL, assignee_principal = NULL, label = NULL \
+             WHERE run_id = $1 AND client_id = $2 AND (waiting = true OR token = ANY($3))",
+        )
+        .bind(run_id)
+        .bind(client_id)
+        .bind(&tokens)
+        .execute(conn)
+        .await?;
+        return Ok(());
+    }
+    let released: Vec<String> = sqlx::query_scalar(
+        "DELETE FROM fw_workflow_waits \
+         WHERE run_id = $1 AND client_id = $2 AND (waiting = true OR token = ANY($3)) \
+         RETURNING token",
     )
     .bind(run_id)
     .bind(client_id)
+    .bind(&tokens)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut discard = tokens;
+    discard.extend(released);
+    sqlx::query(
+        "UPDATE fw_workflow_resumes SET consumed_at = $1 \
+         WHERE run_id = $2 AND client_id = $3 AND token = ANY($4) AND consumed_at IS NULL",
+    )
+    .bind(PgTimestamptz(now))
+    .bind(run_id)
+    .bind(client_id)
+    .bind(&discard)
     .execute(conn)
     .await?;
     Ok(())
@@ -3132,7 +3593,7 @@ async fn update_run_transition(
     now: Timestamp,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "UPDATE fw_workflow_runs SET state = $1, current_state = $2, stage = $3, \
+        "UPDATE fw_workflow_runs SET state = $1, current_state = $2, stage = NULLIF($3, ''), \
          data = $4::jsonb, dispatch_seq = $5, transitions = $6, state_attempts = $7, \
          wake_at = $8, error_code = NULL, error_message = NULL, \
          started_at = COALESCE(started_at, $9), updated_at = $9 \
@@ -3211,8 +3672,9 @@ fn build_meta(rec: &RunRow, now: Timestamp, attrs: BTreeMap<String, String>) -> 
         .error_code
         .as_deref()
         .filter(|c| !c.is_empty())
-        .map(|code| LastError {
-            state: rec.current_state.clone(),
+        .zip(rec.error_step.as_deref())
+        .map(|(code, step)| LastError {
+            state: step.to_owned(),
             code: code.to_owned(),
             message: rec.error_message.clone().unwrap_or_default(),
         });
@@ -3231,15 +3693,45 @@ fn build_meta(rec: &RunRow, now: Timestamp, attrs: BTreeMap<String, String>) -> 
     }
 }
 
-fn context_for_run(base: &Context, rec: &RunRow) -> Context {
-    let client =
-        seroni_core::ClientId::new(&rec.client_id).unwrap_or_else(|_| base.client().clone());
+fn context_for_run(base: &Context, client_id: &str, correlation_id: &str) -> Context {
+    let client = seroni_core::ClientId::new(client_id).unwrap_or_else(|_| base.client().clone());
     let mut cx = Context::new(client);
-    if let Ok(corr) = CorrelationId::new(&rec.correlation_id) {
+    if let Ok(corr) = CorrelationId::new(correlation_id) {
         cx = cx.with_correlation(corr);
     }
     if let Some(p) = base.principal() {
-        cx = cx.with_principal(p.clone());
+        // Keep the principal's kind: a state that runs a use case only a service may run (a
+        // payout recorded by the workflow itself) must still be seen as the service.
+        cx = match base.principal_kind() {
+            Some(kind) => cx.with_principal_of_kind(p.clone(), kind),
+            None => cx.with_principal(p.clone()),
+        };
+    }
+    if let Some(e) = base.execution() {
+        cx = cx.with_execution(e.clone());
     }
     cx
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use super::*;
+    use seroni_core::{ClientId, PrincipalId, PrincipalKind};
+
+    // A state's context keeps the principal's kind, so a use case only the service may run
+    // (the workflow recording a payout) sees the service.
+    #[test]
+    fn a_states_context_keeps_the_principals_kind() {
+        let base = Context::service(
+            ClientId::new("acme").unwrap(),
+            PrincipalId::new("svc_expenses").unwrap(),
+        );
+        let cx = context_for_run(&base, "acme", "");
+        assert_eq!(cx.principal_kind(), Some(PrincipalKind::Service));
+        assert_eq!(
+            cx.principal().map(ToString::to_string).as_deref(),
+            Some("svc_expenses")
+        );
+    }
 }

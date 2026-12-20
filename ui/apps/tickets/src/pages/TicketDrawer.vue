@@ -16,7 +16,7 @@ import {
   useDrawerRoute,
   useFlash,
   usePermissions,
-} from "@seroni/ui";
+} from "@seroni/nuxt-ui";
 import UAlert from "@nuxt/ui/components/Alert.vue";
 import UBadge from "@nuxt/ui/components/Badge.vue";
 import UButton from "@nuxt/ui/components/Button.vue";

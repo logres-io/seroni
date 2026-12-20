@@ -1,56 +1,16 @@
-//! Topic, event-type, payload validation, and declarative topic subscription rules
-//! (push contract sections 1 and 6.3).
+//! Topic patterns and the topic rules a service declares (push contract sections 1 and 6.3).
+//!
+//! A rule says who may subscribe to the topics of a pattern. The service declares its rules and
+//! syncs them to the Logres push gateway, which applies them. The one place a service evaluates
+//! them itself is a ticket route: [`TopicRule::allows`] is that access check, because a ticket
+//! grants its topics to whoever holds it and the gateway applies no rule to a holder of a ticket
+//! alone (server-rendered UI contract section 21 rule 4).
 
-use serde_json::Value;
 use seroni_core::{Context, Permission};
-use thiserror::Error;
-
-/// Maximum topic length in characters.
-pub const MAX_TOPIC_LENGTH: usize = 255;
-/// Maximum push event type length in characters.
-pub const MAX_TYPE_LENGTH: usize = 100;
-/// Default maximum compact JSON payload size in bytes (`16 KiB`).
-pub const DEFAULT_MAX_DATA_BYTES: usize = 16_384;
-
-/// Validation error with a contract error code (`TOPIC_INVALID`, `TYPE_INVALID`, `TYPE_RESERVED`,
-/// `DATA_NOT_OBJECT`, `DATA_INVALID`, `DATA_TOO_LARGE`).
-#[derive(Debug, Clone, PartialEq, Eq, Error)]
-#[error("{code}: {message}")]
-pub struct PushValidationError {
-    /// Contract machine code.
-    pub code: &'static str,
-    /// Human-readable reason.
-    pub message: String,
-}
-
-impl PushValidationError {
-    fn new(code: &'static str, message: impl Into<String>) -> Self {
-        Self {
-            code,
-            message: message.into(),
-        }
-    }
-}
-
-/// Checks whether `s` is a valid application code segment (`[a-z][a-z0-9-]*`).
-#[must_use]
-pub fn is_application(s: &str) -> bool {
-    let bytes = s.as_bytes();
-    if bytes.is_empty() || !bytes[0].is_ascii_lowercase() {
-        return false;
-    }
-    bytes
-        .iter()
-        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
-}
-
-/// Checks whether `s` is a valid topic segment (`[0-9A-Za-z_.-]+`).
-#[must_use]
-pub fn is_segment(s: &str) -> bool {
-    !s.is_empty()
-        && s.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
-}
+pub use seroni_usecase::push::{
+    DEFAULT_MAX_DATA_BYTES, MAX_DATA_BYTES, MAX_TOPIC_LENGTH, MAX_TYPE_LENGTH, check_topic,
+    check_type, is_application, is_segment,
+};
 
 /// Checks whether `s` is a valid pattern placeholder (`{[a-z][A-Za-z0-9]*}`).
 #[must_use]
@@ -66,104 +26,7 @@ pub fn is_placeholder(s: &str) -> bool {
     name[1..].iter().all(u8::is_ascii_alphanumeric)
 }
 
-/// Validates a concrete push topic (`{application}:{segment}(:{segment})*`, <= 255 chars).
-///
-/// # Errors
-///
-/// Returns `TOPIC_INVALID` on violation.
-pub fn validate_topic(topic: &str) -> Result<(), PushValidationError> {
-    if topic.len() > MAX_TOPIC_LENGTH {
-        return Err(PushValidationError::new(
-            "TOPIC_INVALID",
-            format!("topic exceeds {MAX_TOPIC_LENGTH} characters"),
-        ));
-    }
-    let mut parts = topic.split(':');
-    let Some(app) = parts.next() else {
-        return Err(PushValidationError::new("TOPIC_INVALID", "topic is empty"));
-    };
-    if !is_application(app) {
-        return Err(PushValidationError::new(
-            "TOPIC_INVALID",
-            format!("invalid application segment in topic '{topic}'"),
-        ));
-    }
-    let mut count = 0_usize;
-    for seg in parts {
-        if !is_segment(seg) {
-            return Err(PushValidationError::new(
-                "TOPIC_INVALID",
-                format!("invalid segment '{seg}' in topic '{topic}'"),
-            ));
-        }
-        count += 1;
-    }
-    if count == 0 {
-        return Err(PushValidationError::new(
-            "TOPIC_INVALID",
-            format!("topic '{topic}' must have at least two segments"),
-        ));
-    }
-    Ok(())
-}
-
-/// Validates a push event type (`[a-z][a-z0-9-]*(.[a-z][a-z0-9-]*)*`, <= 100 chars, not reserved).
-///
-/// # Errors
-///
-/// Returns `TYPE_INVALID` or `TYPE_RESERVED`.
-pub fn validate_type(event_type: &str) -> Result<(), PushValidationError> {
-    if event_type.is_empty() || event_type.len() > MAX_TYPE_LENGTH {
-        return Err(PushValidationError::new(
-            "TYPE_INVALID",
-            "event type must be 1..=100 characters",
-        ));
-    }
-    for seg in event_type.split('.') {
-        if !is_application(seg) {
-            return Err(PushValidationError::new(
-                "TYPE_INVALID",
-                format!("invalid event type '{event_type}'"),
-            ));
-        }
-    }
-    if matches!(event_type, "reset" | "auth-expired" | "subscribed")
-        || event_type.starts_with("fw.")
-    {
-        return Err(PushValidationError::new(
-            "TYPE_RESERVED",
-            format!("event type '{event_type}' is reserved"),
-        ));
-    }
-    Ok(())
-}
-
-/// Validates and compacts a JSON object push payload against `max_bytes`.
-///
-/// # Errors
-///
-/// Returns `DATA_INVALID`, `DATA_NOT_OBJECT`, or `DATA_TOO_LARGE`.
-pub fn encode_push_data(raw_json: &str, max_bytes: usize) -> Result<String, PushValidationError> {
-    let val: Value = serde_json::from_str(raw_json)
-        .map_err(|e| PushValidationError::new("DATA_INVALID", format!("invalid JSON: {e}")))?;
-    if !val.is_object() {
-        return Err(PushValidationError::new(
-            "DATA_NOT_OBJECT",
-            "push data must be a JSON object",
-        ));
-    }
-    let compact = serde_json::to_string(&val)
-        .map_err(|e| PushValidationError::new("DATA_INVALID", format!("encode error: {e}")))?;
-    if compact.len() > max_bytes {
-        return Err(PushValidationError::new(
-            "DATA_TOO_LARGE",
-            format!("push data is {} bytes, max is {max_bytes}", compact.len()),
-        ));
-    }
-    Ok(compact)
-}
-
-/// Parsed topic pattern (`{application}:{seg|{name}}...`).
+/// A parsed topic pattern (`{application}:{segment|{name}}...`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TopicPattern {
     text: String,
@@ -171,11 +34,12 @@ pub struct TopicPattern {
 }
 
 impl TopicPattern {
-    /// Parses and validates a topic pattern.
+    /// Parses and validates a topic pattern: a literal application, then one or more segments
+    /// `[0-9A-Za-z_.-]+` or placeholders `{name}`, at most 255 bytes.
     ///
     /// # Errors
     ///
-    /// Returns an error string if the pattern breaks contract section 6.3.
+    /// An error string when the pattern breaks contract section 6.3.
     pub fn parse(text: &str) -> Result<Self, String> {
         if text.len() > MAX_TOPIC_LENGTH {
             return Err(format!(
@@ -218,21 +82,9 @@ impl TopicPattern {
     pub fn has_placeholder(&self, placeholder: &str) -> bool {
         self.segments.iter().any(|s| s == placeholder)
     }
-
-    /// Reports whether `topic_segments` matches this pattern (any placeholder matches any segment).
-    #[must_use]
-    pub fn matches_any(&self, topic_segments: &[&str]) -> bool {
-        if topic_segments.len() != self.segments.len() {
-            return false;
-        }
-        self.segments
-            .iter()
-            .zip(topic_segments)
-            .all(|(pat, actual)| is_placeholder(pat) || pat == actual)
-    }
 }
 
-/// Declarative topic subscription rule (push contract section 6.3).
+/// A declared topic rule: who may subscribe to the topics of a pattern (push contract section 6.3).
 #[derive(Debug, Clone)]
 pub struct TopicRule {
     pattern: TopicPattern,
@@ -241,13 +93,13 @@ pub struct TopicRule {
 }
 
 impl TopicRule {
-    /// Creates a protected topic rule requiring `{principal}` in the pattern and/or at least one
-    /// required permission.
+    /// Creates a protected topic rule: the pattern holds `{principal}`, or `requires` names at
+    /// least one permission, or both.
     ///
     /// # Errors
     ///
-    /// Refuses malformed patterns, invalid permissions, or open rules (neither `{principal}` nor
-    /// `requires` — use [`Self::public`] for deliberately public topics).
+    /// An error string for a malformed pattern, an invalid permission, or an open rule (neither
+    /// `{principal}` nor `requires`; declare a deliberately public topic with [`Self::public`]).
     pub fn new(pattern: &str, requires: &[&str]) -> Result<Self, String> {
         let pat = TopicPattern::parse(pattern)?;
         let mut perms = Vec::with_capacity(requires.len());
@@ -268,11 +120,11 @@ impl TopicRule {
         })
     }
 
-    /// Creates a deliberately public topic rule (allows unauthenticated subscribers too).
+    /// Creates a deliberately public topic rule: anyone may subscribe, with or without credentials.
     ///
     /// # Errors
     ///
-    /// Refuses malformed patterns.
+    /// An error string for a malformed pattern.
     pub fn public(pattern: &str) -> Result<Self, String> {
         let pat = TopicPattern::parse(pattern)?;
         Ok(Self {
@@ -288,46 +140,55 @@ impl TopicRule {
         self.pattern.as_str()
     }
 
+    /// Returns the literal application code of the pattern.
+    #[must_use]
+    pub fn application(&self) -> &str {
+        self.pattern.application()
+    }
+
+    /// The permissions a subscriber needs, as text, in the order declared.
+    #[must_use]
+    pub fn requires(&self) -> Vec<String> {
+        self.requires
+            .iter()
+            .map(|p| p.as_str().to_owned())
+            .collect()
+    }
+
     /// Reports whether this rule is deliberately public.
     #[must_use]
     pub const fn is_public(&self) -> bool {
         self.public
     }
 
-    /// Evaluates whether `ctx` (`None` = unauthenticated) may subscribe to `topic`.
+    /// Reports whether this rule lets `cx` subscribe to the concrete `topic` (push contract
+    /// section 6.3): the topic has the pattern's segments, a literal segment equal, `{principal}`
+    /// the caller's principal, `{client}` the caller's client, any other placeholder one segment,
+    /// and the caller holds every required permission (a wildcard permission covers the ones it
+    /// matches). `None` is a request without credentials: only a public rule can allow it, and
+    /// not one that names `{principal}` or `{client}`.
     #[must_use]
-    pub fn allows(&self, ctx: Option<&Context>, topic: &str) -> bool {
-        if ctx.is_none() && !self.public {
+    pub fn allows(&self, cx: Option<&Context>, topic: &str) -> bool {
+        if cx.is_none() && !self.public {
             return false;
         }
-        let segs: Vec<&str> = topic.split(':').collect();
-        if segs.len() != self.pattern.segments.len() {
+        let segments: Vec<&str> = topic.split(':').collect();
+        if segments.len() != self.pattern.segments.len() {
             return false;
         }
-        for (pat, actual) in self.pattern.segments.iter().zip(&segs) {
-            if pat == "{principal}" {
-                let Some(c) = ctx else { return false };
-                let Some(p) = c.principal() else { return false };
-                if p.as_str() != *actual {
-                    return false;
-                }
-            } else if pat == "{client}" {
-                let Some(c) = ctx else { return false };
-                if c.client().as_str() != *actual {
-                    return false;
-                }
-            } else if is_placeholder(pat) {
-                continue;
-            } else if pat != actual {
+        for (want, got) in self.pattern.segments.iter().zip(&segments) {
+            let matched = match want.as_str() {
+                "{principal}" => cx.and_then(Context::principal).map(|p| p.as_str()) == Some(*got),
+                "{client}" => cx.map(|c| c.client().as_str()) == Some(*got),
+                w if is_placeholder(w) => true,
+                w => w == *got,
+            };
+            if !matched {
                 return false;
             }
         }
-        for req in &self.requires {
-            let Some(c) = ctx else { return false };
-            if !c.has_permission(req) {
-                return false;
-            }
-        }
-        true
+        self.requires
+            .iter()
+            .all(|p| cx.is_some_and(|c| c.has_permission(p)))
     }
 }

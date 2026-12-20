@@ -14,12 +14,14 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"seroni.logres.io/go/config"
 	"seroni.logres.io/go/database"
 	"seroni.logres.io/go/fw"
 	"seroni.logres.io/go/fwtest"
@@ -98,6 +100,13 @@ type nodeConfig struct {
 	opts        []Option
 	// handler serves the routes through Pushes.Handler on an httptest server, with no httpfw server.
 	handler bool
+	// service builds the module as a service does, with none of the test seam of hosting_test.go:
+	// no stream, no route, no migration set, push.driver platform unless the environment says
+	// otherwise.
+	service bool
+	// defaultDriver leaves push.driver out of the environment of a host, so its own default
+	// applies.
+	defaultDriver bool
 	// unregistered builds the postgres driver without the partition manager, and registeredElsewhere
 	// with one that does not hold the log's table: both are refused at start-up.
 	unregistered, registeredElsewhere bool
@@ -153,6 +162,8 @@ type node struct {
 	parts *partitions.Partitions
 	// migrationModules are the modules that declared a migration set.
 	migrationModules []string
+	// settings are the push settings as the node's boot saw them.
+	settings []config.SettingStatus
 }
 
 // defaultRules are the rules every test node declares unless the test sets its own.
@@ -176,8 +187,13 @@ func tryNode(t *testing.T, url string, c nodeConfig) (*node, error) {
 	t.Helper()
 	env := map[string]string{
 		"APP_ENV": "test", "HTTP_HOST": "127.0.0.1", "HTTP_PORT": "0",
-		"PUSH_STREAM_SECRET": testSecret, "PUSH_TICKET_KEY": testKeyCurrent + "," + testKeyPrevious,
-		"PUSH_RELAY_INTERVAL": "50ms",
+		"PUSH_TICKET_KEY": testKeyCurrent + "," + testKeyPrevious,
+	}
+	if !c.service { // a service sets no host setting
+		env["PUSH_STREAM_SECRET"], env["PUSH_RELAY_INTERVAL"] = testSecret, "50ms"
+	}
+	if !c.service && !c.defaultDriver {
+		env["PUSH_DRIVER"] = driverPostgres // the host's driver; the default of push.driver is platform
 	}
 	env["DATABASE_INSTANCES_MAIN_URL"] = url
 	configDir := t.TempDir()
@@ -206,7 +222,11 @@ func tryNode(t *testing.T, url string, c nodeConfig) (*node, error) {
 	dbd := database.Declare(app)
 	partsDecl := partitions.Declare(app)
 	ld := locks.Declare(app)
-	pd := DeclareWith(app, c.declareOpts...)
+	declareOpts := c.declareOpts
+	if !c.service {
+		declareOpts = append(slices.Clone(declareOpts), hostedDeclare)
+	}
+	pd := DeclareWith(app, declareOpts...)
 	var rd *redisfw.Declared
 	if c.backend != nil && c.backend.driver == driverRedis {
 		rd = redisfw.Declare(app)
@@ -236,7 +256,7 @@ func tryNode(t *testing.T, url string, c nodeConfig) (*node, error) {
 		opts := []Option{Authenticate(headerAuth)}
 		// the postgres driver's table is registered with the partition manager, which has the
 		// node's clock; the other drivers need none
-		if driver := env["PUSH_DRIVER"]; (driver == "" || driver == driverPostgres) && !c.unregistered {
+		if driver := env["PUSH_DRIVER"]; (driver == "" || driver == driverPostgres) && !c.unregistered && !c.service {
 			var tables []partitions.Option
 			if !c.registeredElsewhere {
 				tables = append(tables, partitions.WithTable(LogTable()))
@@ -247,6 +267,9 @@ func tryNode(t *testing.T, url string, c nodeConfig) (*node, error) {
 			opts = append(opts, LogPartitions(n.parts))
 		}
 		opts = append(opts, c.opts...)
+		if !c.service {
+			opts = append(opts, hostedBuild)
+		}
 		if rd != nil {
 			clients, err := redisfw.Connect(ctx, b, rd)
 			if err != nil {
@@ -261,6 +284,11 @@ func tryNode(t *testing.T, url string, c nodeConfig) (*node, error) {
 		n.p, n.db, n.metrics = p, db, b.Metrics()
 		for _, set := range b.MigrationSets() {
 			n.migrationModules = append(n.migrationModules, set.Module)
+		}
+		for _, st := range b.SettingStatuses() {
+			if st.Module == ModuleID {
+				n.settings = append(n.settings, st)
+			}
 		}
 		if c.handler {
 			h, err := p.Handler()

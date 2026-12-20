@@ -20,6 +20,8 @@ pub const MAX_STEP_RETRIES: u32 = 20;
 pub const DEFAULT_STEP_TIMEOUT: SignedDuration = SignedDuration::from_secs(30);
 /// Maximum allowed per-state step timeout (10 minutes).
 pub const MAX_STEP_TIMEOUT: SignedDuration = SignedDuration::from_secs(10 * 60);
+/// The default cap on the committed transitions of one run.
+pub const DEFAULT_MAX_TRANSITIONS: i32 = 256;
 
 fn name_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
@@ -253,6 +255,7 @@ pub struct WorkflowKind<I, D, O> {
     pub(crate) stages: Vec<Stage>,
     pub(crate) max_active: i32,
     pub(crate) time_limit: Option<SignedDuration>,
+    pub(crate) max_transitions: i32,
     pub(crate) purge_when_finished: bool,
     pub(crate) allow_operator_signal: bool,
     _marker: PhantomData<fn(I) -> (D, O)>,
@@ -268,6 +271,7 @@ impl<I, D, O> Clone for WorkflowKind<I, D, O> {
             stages: self.stages.clone(),
             max_active: self.max_active,
             time_limit: self.time_limit,
+            max_transitions: self.max_transitions,
             purge_when_finished: self.purge_when_finished,
             allow_operator_signal: self.allow_operator_signal,
             _marker: PhantomData,
@@ -287,6 +291,7 @@ impl<I, D, O> WorkflowKind<I, D, O> {
             stages: Vec::new(),
             max_active: 1000,
             time_limit: None,
+            max_transitions: DEFAULT_MAX_TRANSITIONS,
             purge_when_finished: false,
             allow_operator_signal: false,
             _marker: PhantomData,
@@ -325,6 +330,14 @@ impl<I, D, O> WorkflowKind<I, D, O> {
     #[must_use]
     pub const fn time_limit(mut self, limit: SignedDuration) -> Self {
         self.time_limit = Some(limit);
+        self
+    }
+
+    /// Caps the committed transitions of one run (default 256, `1..=10_000`): a run that has
+    /// reached the cap ends `FAILED` with `MAX_TRANSITIONS_EXCEEDED`, a guard against loops.
+    #[must_use]
+    pub const fn max_transitions(mut self, limit: i32) -> Self {
+        self.max_transitions = limit;
         self
     }
 
@@ -483,12 +496,17 @@ pub struct ExternalContext<D> {
 }
 
 impl<D> ExternalContext<D> {
-    /// Returns a deterministic idempotency key stable across retries of this state.
+    /// Returns a deterministic idempotency key: `{run_id}:{state}:{transitions}`, with the count
+    /// as it was at the first attempt of this entry into the state. Each failed attempt adds a
+    /// `RETRY` row and raises the count, so the attempts before this one are taken off and every
+    /// attempt of one entry gets the same key; a later entry into the same state gets another.
     #[must_use]
     pub fn idempotency_key(&self) -> String {
         format!(
             "{}:{}:{}",
-            self.meta.id, self.meta.state, self.meta.transitions
+            self.meta.id,
+            self.meta.state,
+            self.meta.transitions - (self.attempt - 1)
         )
     }
 }
@@ -689,15 +707,23 @@ pub(crate) struct ErasedWaitSpec {
     pub(crate) timeout_at: Option<Timestamp>,
     pub(crate) timeout_target: Option<String>,
     pub(crate) timeout_updater: Option<TimeoutUpdater>,
+    pub(crate) keep_tokens: bool,
 }
 
 /// Wait specification returned by a `wait_state`.
+///
+/// By default a wait's tokens belong to the wait: when the wait ends (a signal taken or its
+/// timeout) every token of the wait is released and every other signal already stored for those
+/// tokens is discarded, so a stale or repeated decision can never answer a later wait. A later
+/// resume for a released token finds no owner. Call [`WaitSpec::keep_tokens`] for a wait whose
+/// question comes back.
 pub struct WaitSpec<D> {
     branches: Vec<ErasedWaitBranch>,
     timeout_after: Option<SignedDuration>,
     timeout_at: Option<Timestamp>,
     timeout_target: Option<String>,
     timeout_updater: Option<TimeoutUpdater>,
+    keep_tokens: bool,
     _marker: PhantomData<D>,
 }
 
@@ -723,6 +749,7 @@ where
             timeout_at: None,
             timeout_target: None,
             timeout_updater: None,
+            keep_tokens: false,
             _marker: PhantomData,
         }
     }
@@ -822,6 +849,23 @@ where
         self
     }
 
+    /// Keeps this wait's tokens with the run after the wait ends, until the run ends.
+    ///
+    /// Use it for a loop where the same question comes back, such as an approval that escalates
+    /// and returns to the same wait: a signal sent between visits is stored (accepted under
+    /// [`ResumeOptions::require_active`](crate::ResumeOptions::require_active)) and taken the next
+    /// time the run waits on that token, and signals stored but not taken stay for that next visit.
+    ///
+    /// Without it (the default) the tokens are released when the wait ends and any other stored
+    /// signal for them is discarded: a decision answers one question, so a duplicate "approve"
+    /// from one round must never approve the next. On a wait with several signals the option
+    /// applies to all of its tokens.
+    #[must_use]
+    pub const fn keep_tokens(mut self) -> Self {
+        self.keep_tokens = true;
+        self
+    }
+
     pub(crate) fn into_erased(self) -> ErasedWaitSpec {
         ErasedWaitSpec {
             branches: self.branches,
@@ -829,6 +873,7 @@ where
             timeout_at: self.timeout_at,
             timeout_target: self.timeout_target,
             timeout_updater: self.timeout_updater,
+            keep_tokens: self.keep_tokens,
         }
     }
 }
@@ -1087,6 +1132,7 @@ pub(crate) struct WorkflowDef {
     pub(crate) stages: Vec<Stage>,
     pub(crate) max_active: i32,
     pub(crate) time_limit: Option<SignedDuration>,
+    pub(crate) max_transitions: i32,
     pub(crate) purge_when_finished: bool,
     pub(crate) allow_operator_signal: bool,
     pub(crate) init_data: Arc<dyn Fn(Value) -> Result<Value, String> + Send + Sync>,
@@ -1106,6 +1152,12 @@ impl WorkflowDef {
         }
         if self.version < 1 {
             probs.push(format!("workflow \"{}\": version must be >= 1", self.name));
+        }
+        if !(1..=10_000).contains(&self.max_transitions) {
+            probs.push(format!(
+                "workflow \"{}\": max transitions must be 1..=10000",
+                self.name
+            ));
         }
         if self.states.is_empty() {
             probs.push(format!(
@@ -1373,6 +1425,7 @@ where
                 stages: kind.stages,
                 max_active: kind.max_active,
                 time_limit: kind.time_limit,
+                max_transitions: kind.max_transitions,
                 purge_when_finished: kind.purge_when_finished,
                 allow_operator_signal: kind.allow_operator_signal,
                 init_data: init,

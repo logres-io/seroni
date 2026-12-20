@@ -749,14 +749,12 @@ class LongRunTest extends Rigs {
     assertThat(rows.get(2).path("data").path("done").asLong()).isEqualTo(6);
     assertThat(rows.get(3).path("data").path("steps").asLong()).isEqualTo(7);
 
-    // who may subscribe is the push module's rule, declared with the module's patterns
-    String topic = "orders:long-run:usr_ann:" + id;
+    // who may subscribe is a rule the application declares with the module's patterns, which the
+    // gateway applies after the sync: the module's patterns are valid rules
     Rule own = Rule.of(LongRuns.ownTopicPattern("orders"));
-    assertThat(own.allows(ACME_ANN, topic)).isTrue();
-    assertThat(own.allows(ACME_BOB, topic)).isFalse();
+    assertThat(own.pattern()).isEqualTo("orders:long-run:{principal}:{run}");
     Rule anyRun = Rule.of(LongRuns.anyTopicPattern("orders"), READ_ALL);
-    assertThat(anyRun.allows(ACME_BOB, topic)).isFalse();
-    assertThat(anyRun.allows(cx("acme", "usr_bob", READ_ALL), topic)).isTrue();
+    assertThat(anyRun.required()).containsExactly(READ_ALL);
 
     // a run started without a principal has a topic nobody's own rule matches
     String none = r.startExport(cx("acme", ""), 1);
@@ -764,7 +762,6 @@ class LongRunTest extends Rigs {
     List<JsonNode> last = r.pushes();
     assertThat(last).hasSize(6);
     assertThat(last.get(5).path("topic").asString()).isEqualTo("orders:long-run:_:" + none);
-    assertThat(own.allows(ACME_ANN, "orders:long-run:_:" + none)).isFalse();
   }
 
   // ---- start-up -------------------------------------------------------------------------------------

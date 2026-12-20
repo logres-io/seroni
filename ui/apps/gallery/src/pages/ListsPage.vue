@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { FwCursorPager, FwPaginator, FwPickList, FwTableToolbar, useCursorPagination, type PickItem } from "@seroni/ui";
+import { FwCursorPager, FwPaginator, FwPickList, FwTableToolbar, useCursorPagination, type PickItem } from "@seroni/nuxt-ui";
 import UButton from "@nuxt/ui/components/Button.vue";
 import UFormField from "@nuxt/ui/components/FormField.vue";
 import UPageHeader from "@nuxt/ui/components/PageHeader.vue";

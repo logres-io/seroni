@@ -97,7 +97,7 @@ fail where it should be acknowledged.
   attempt runs all three phases again, and a rolled-back transaction does not unsend anything. Work
   for another system is a **dispatch job in the plan**, done later in a receiver. A mail is a step of
   the plan too (Go `mails.Mail(cx, m)` for a `mail.New` message; Java `Mails` in `seroni-data`;
-  Rust `Mails::mail` in `seroni-mail`, skill `flowcatalyst-mail`): the platform sends it once the
+  Rust `Mails::mail` in `seroni-mail`; TypeScript `andMail` of `@seroni/mail`; skill `flowcatalyst-mail`): the platform sends it once the
   transaction commits. Usage on a meter is recorded the same way (skill `flowcatalyst-metering`).
 - **No transaction of your own, and no write outside the plan.** A row written on the side has no
   version check, no event and no audit row.
@@ -116,7 +116,8 @@ fail where it should be acknowledged.
   in-flight DB races, not two people submitting from the same stale screen. Pass the version the
   caller read and check it with `loaded.RequireVersion(expected)` / `usecase.RequireVersion` (Go),
   `aggregate.requireVersion(expected)` / `Aggregate.requireVersion` (Java), or
-  `loaded.require_version(expected)` / `seroni_usecase::require_version` (Rust), returning `CONFLICT` /
+  `loaded.require_version(expected)` / `seroni_usecase::require_version` (Rust), or
+  `requireVersion` (TypeScript, `@seroni/usecase`), returning `CONFLICT` /
   `STALE_AGGREGATE` (HTTP 409) on mismatch.
 - **Something later is a durable timer**, never `time.AfterFunc`, a sleeping goroutine, a scheduled
   executor, `tokio::time::sleep`, or a loop over a due-date table: a dispatch job with a scheduled

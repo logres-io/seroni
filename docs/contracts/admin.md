@@ -2,7 +2,8 @@
 
 Status: written 2026-10-16 with the build of M4d. Language-neutral: the wire (section 4), the
 permission model (section 3) and the UI contract (section 6) are the same for the Java and the Go
-framework (Go milestone G6 builds the server half against the vector of section 8). Java
+framework (Go milestone G6 builds the server half against the vector of section 8; TypeScript's
+`@seroni/admin`, 2026-12-17, passes the same vectors). Java
 specifics are marked. Owner questions are collected in section 9; the build proceeds on the
 recommended defaults, each recorded there.
 
@@ -76,7 +77,7 @@ listens; Java: `IllegalArgumentException` from the section's constructor in `reg
 The framework's own two operations are registered through the same registry (section 4), so the
 rules cover them.
 
-5. **An operators-only area** (Go and Java). The area is declared with an option, Go
+5. **An operators-only area** (Go, Java and TypeScript; TypeScript `declareAdmin({ ..., operatorsOnly: true })`). The area is declared with an option, Go
    `admin.Declare(web, app, admin.OperatorsOnly())` (and `Declared.OperatorsOnly()` tells a section
    package whether it was), Java `AdminModule.of(app, AdminModule.Option.OPERATORS_ONLY)` (and
    `AdminModule.operatorsOnly()`, `AdminRegistry.operatorsOnlyArea()`). Then the framework's own `about`
@@ -150,7 +151,8 @@ role on the platform: people who held the old one must be given the new one.
 ## 3a. Operators-only sections (2026-11-14, owner ruling)
 
 Some data is not one client's: a database partition holds every client's rows. A section marked **operators
-only** (Go `Section.OperatorsOnly()`, `Section.ForOperators`; Java `AdminSection.operatorsOnly()`, `AdminSection.forOperators()`) may be used only by a **platform operator**, in
+only** (Go `Section.OperatorsOnly()`, `Section.ForOperators`; Java `AdminSection.operatorsOnly()`, `AdminSection.forOperators()`;
+TypeScript `operatorsOnly: true` given to `adminSection`) may be used only by a **platform operator**, in
 addition to its permission. The permission alone is not enough, and neither is any wildcard.
 
 1. **The mark.** A general facility of the registry: any section may carry it. The framework sets it on the
@@ -593,5 +595,6 @@ permissions like any section's, and the FlowCatalyst module's start-up refusal (
 The sections above have server-rendered pages too, for a service whose UI is the server-rendered kit (owner
 ruling 2026-12-04, application template decision 5 (c)): the shell, `about`, `config`, `event-types`, `roles`,
 `users`, `activity` and (Java) `platform-config`, in Go's `go/ui/fwui/adminui` and Java's
-`io.flowcatalyst.framework.ui.admin`. They call the operations of this contract in process and add no wire. The
+`io.flowcatalyst.framework.ui.admin`, and in TypeScript's `@seroni/admin-ui` (with `workflows`, without
+`platform-config`). They call the operations of this contract in process and add no wire. The
 contract is [admin-ui.md](admin-ui.md).

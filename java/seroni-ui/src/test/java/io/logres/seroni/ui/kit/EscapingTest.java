@@ -297,7 +297,7 @@ class EscapingTest {
   void markdownKeepsAnImageButNotItsHandlerAndHeadingIdsFollowTheText() {
     String out = html(Kit.markdown(new Props.Markdown("## Second factors\n\n<img src=x onerror=alert(1)>\n\n- [x] done\n- [ ] todo\n\n~~gone~~ https://example.com/auto\n", null)));
     org.jsoup.nodes.Document doc = org.jsoup.Jsoup.parseBodyFragment(out);
-    assertThat(doc.select("h2").attr("id")).isEqualTo("second-factors");
+    assertThat(doc.select("h2").attr("id")).isEqualTo("user-content-second-factors");
     assertThat(doc.select("img").attr("src")).isEqualTo("x");
     assertThat(doc.select("img").first().attributes().size()).isEqualTo(1);
     assertThat(doc.select("input[type=checkbox]")).hasSize(2);

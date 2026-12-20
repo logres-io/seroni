@@ -96,14 +96,7 @@ public final class Locales {
         String s = segs[i].strip();
         int eq = s.indexOf('=');
         if (eq > 0 && s.substring(0, eq).strip().equalsIgnoreCase("q")) {
-          try {
-            q = Double.parseDouble(s.substring(eq + 1).strip());
-            if (q < 0 || q > 1 || Double.isNaN(q)) {
-              q = -1;
-            }
-          } catch (NumberFormatException e) {
-            q = -1;
-          }
+          q = qvalue(s.substring(eq + 1).strip());
         }
       }
       String n = normalize(tag);
@@ -113,6 +106,17 @@ public final class Locales {
     }
     entries.sort((a, b) -> Double.compare(b.q(), a.q())); // stable
     return entries.stream().map(Entry::tag).toList();
+  }
+
+  /**
+   * An RFC 9110 qvalue: {@code 0} with up to three decimals, or {@code 1} with up to three zeros;
+   * -1 for anything else (nan, hex, an exponent, a sign, more digits, empty).
+   */
+  private static double qvalue(String v) {
+    if (!v.matches("0(\\.[0-9]{0,3})?|1(\\.0{0,3})?")) {
+      return -1;
+    }
+    return Double.parseDouble(v);
   }
 
   /**

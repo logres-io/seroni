@@ -195,7 +195,7 @@ public final class Application {
           List<SampleItemView> filtered =
               repository.list(db, r.context().client()).stream()
                   .filter(item -> status == null || item.status() == status)
-                  .filter(item -> after == null || item.id().value().compareTo(after) > 0)
+                  .filter(item -> after == null || item.id().value().compareTo(after) < 0)
                   .map(SampleItemView::of)
                   .toList();
           List<SampleItemView> page = filtered.subList(0, Math.min(limit, filtered.size()));

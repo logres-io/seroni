@@ -30,14 +30,14 @@ use seroni_longrun::testing::LongRunTestPlatform;
 use seroni_longrun::{
     CODE_CHECKPOINT_TOO_LARGE, CODE_LIMIT, CODE_MAX_STEPS_EXCEEDED, CODE_PARAMS_TOO_LARGE,
     CODE_RESULT_TOO_LARGE, CODE_STEP_FAILED, CODE_TIMED_OUT, Delivery, ENDPOINT_NAME, Ended, Kind,
-    LOCAL_TARGET, ListOptions, LongRunModule, LongRuns, Progress, RESULT_LINK_EXPIRY, ResultObject,
-    RunPage, RunView, StartError, State, StepError, StepOutcome, TABLE_NAME, any_topic_pattern,
-    ended_type, job_code_pattern, long_runs_definitions, object_key, object_prefix,
-    operation_specs, own_topic_pattern, table,
+    LOCAL_TARGET, ListOptions, LongRunModule, LongRunPushes, LongRuns, Progress,
+    RESULT_LINK_EXPIRY, ResultObject, RunPage, RunView, StartError, State, StepError, StepOutcome,
+    TABLE_NAME, any_topic_pattern, ended_type, job_code_pattern, long_runs_definitions, object_key,
+    object_prefix, operation_specs, own_topic_pattern, table,
 };
 use seroni_objectstore::{MemoryStore, ObjectStores, ObjectStoresModule};
 use seroni_partitions::{Interval, PartitionKey, PartitionManager, PassTrigger};
-use seroni_push::{Granter, MemoryPushLog, PushHub, TopicRule};
+use seroni_push::PushModule;
 use seroni_usecase::{
     Authorized, DomainEvent, ErrorCode, ErrorKind, EventMetadata, EventType, Grant, ModuleStep,
     OutboxModule, Plan, UseCase, UseCaseError, UseCaseName, UseCases, Valid,
@@ -169,8 +169,6 @@ struct Rig {
     client: TestClient,
     metrics: Metrics,
     stores: Option<ObjectStores>,
-    push_hub: Option<Arc<PushHub>>,
-    push_log: Option<Arc<MemoryPushLog>>,
     receivers: Option<Arc<Receivers>>,
     current_ctx: Arc<Mutex<Option<Context>>>,
 }
@@ -261,6 +259,10 @@ async fn try_rig(opts: RigOpts) -> Result<Rig, StartupError> {
     let mut env_pairs: BTreeMap<String, String> = BTreeMap::from([
         ("APP_ENV".to_owned(), "test".to_owned()),
         ("LONGRUN_REPAIR_INTERVAL".to_owned(), "0s".to_owned()),
+        (
+            "PUSH_TICKET_KEY".to_owned(),
+            "test-key:5BgJptHbkz4uIeRqgLz3Ws_38Ovwi1uCpSdyW45yMdc".to_owned(),
+        ),
     ]);
     if opts.signed_results {
         env_pairs.insert(
@@ -282,6 +284,13 @@ async fn try_rig(opts: RigOpts) -> Result<Rig, StartupError> {
                 .collect::<Vec<_>>(),
         ));
 
+    let push_decl = opts.with_pushes.then(|| {
+        app.module(
+            PushModule::new(APP_CODE)
+                .topic(&own_topic_pattern(APP_CODE), &[])
+                .topic(&any_topic_pattern(APP_CODE), &[READ_ALL]),
+        )
+    });
     let db_decl = app.module(DatabaseModule);
     app.module(PartitionsMigrationModule);
     app.module(OutboxModule);
@@ -331,21 +340,9 @@ async fn try_rig(opts: RigOpts) -> Result<Rig, StartupError> {
                 None
             };
 
-            let (push_hub, push_log) = if opts.with_pushes {
-                let log = Arc::new(MemoryPushLog::new());
-                let granter = Arc::new(Granter::new(
-                    APP_CODE,
-                    vec![
-                        TopicRule::new(&own_topic_pattern(APP_CODE), &[]).unwrap(),
-                        TopicRule::new(&any_topic_pattern(APP_CODE), &[READ_ALL]).unwrap(),
-                    ],
-                    None,
-                    Duration::from_secs(3600),
-                ));
-                let hub = Arc::new(PushHub::new(granter, log.clone(), clock_c.clone()));
-                (Some(hub), Some(log))
-            } else {
-                (None, None)
+            let pushes = match &push_decl {
+                Some(d) => Some(d.build(boot, &dbs)?),
+                None => None,
             };
 
             let mut builder = lr_decl.builder().db(db.clone()).partitions(&parts);
@@ -355,8 +352,8 @@ async fn try_rig(opts: RigOpts) -> Result<Rig, StartupError> {
             if opts.signed_results {
                 builder = builder.with_signed_results();
             }
-            if let Some(ref hub) = push_hub {
-                builder = builder.with_push_hub(APP_CODE, Arc::clone(hub));
+            if let Some(ref p) = pushes {
+                builder = builder.with_pushes(LongRunPushes::new(p));
             }
             if opts.with_locks {
                 let locks = Locks::single("local", Arc::new(MemoryLockStore::new()));
@@ -432,8 +429,6 @@ async fn try_rig(opts: RigOpts) -> Result<Rig, StartupError> {
                 client,
                 metrics,
                 stores,
-                push_hub,
-                push_log,
                 receivers,
                 current_ctx,
             });
@@ -1413,24 +1408,29 @@ async fn push_notifications_and_throttling() {
     let expected_topic = format!("orders:long-run:usr_ann:{run_id}");
     assert_eq!(view.topic.as_deref(), Some(expected_topic.as_str()));
 
-    let mut rx = rig.push_hub.as_ref().unwrap().subscribe_live();
+    assert!(
+        seroni_test::outbox_pushes(rig.db.pool())
+            .await
+            .unwrap()
+            .is_empty(),
+        "nothing is pushed before the run is taken"
+    );
     rig.platform().run().await.unwrap();
 
-    let mut received = Vec::new();
-    while let Ok(entry) = rx.try_recv() {
-        received.push(entry);
-    }
+    let received = seroni_test::outbox_pushes(rig.db.pool()).await.unwrap();
     // Expect: RUNNING (state change), progress step 2 (after 2s interval), SUCCEEDED (state change).
     assert_eq!(received.len(), 3, "got pushes: {received:?}");
     for e in &received {
-        assert_eq!(e.topic, expected_topic);
-        assert_eq!(e.event_type, "long-run.changed");
-        assert!(!e.data.contains("secret-result"));
+        assert_eq!(e.topic(), expected_topic);
+        assert_eq!(e.event_type(), "long-run.changed");
+        assert_eq!(e.message_group.as_deref(), Some(expected_topic.as_str()));
+        assert_eq!(e.client_id, "acme");
+        assert_eq!(e.client_code(), Some("acme"));
+        assert!(!e.payload.to_string().contains("secret-result"));
     }
-    assert!(received[0].data.contains(r#""state":"RUNNING""#));
-    assert!(received[1].data.contains(r#""done":2"#));
-    assert!(received[2].data.contains(r#""state":"SUCCEEDED""#));
-    assert!(rig.push_log.is_some());
+    assert_eq!(received[0].data()["state"], "RUNNING");
+    assert_eq!(received[1].data()["done"], 2);
+    assert_eq!(received[2].data()["state"], "SUCCEEDED");
 }
 
 #[tokio::test]

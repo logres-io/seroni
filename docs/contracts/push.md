@@ -1,5 +1,10 @@
 # Contract: push to clients (server-sent events)
 
+**Owner ruling 2026-12-18: a service publishes through the Logres push gateway and does not host
+streams. Section 18 is the service side, for every language, and where it differs from an earlier
+section it is the rule. Sections 3 to 8, 9.1, 11 and 14, and the host amendments of section 17, now
+describe a host, and the only host is the gateway (built on the Go module).**
+
 Status: **accepted 2026-11-08 (owner rulings in section 16). P1a built in Go (2026-11-08): the core
 module (`go/push`), the A1 `postgres` driver, `usecase.Push`, tickets, the HTTP routes, the
 conformance vectors and the A1 contract tests; amendments from that build in section 17. A2
@@ -266,7 +271,7 @@ authenticated caller. Format: JWS compact, `alg` `EdDSA` (Ed25519), header `kid`
 |---|---|
 | `iss` | the application code (the topics' first segment must equal it) |
 | `aud` | `fw-push` |
-| `client` | the stream's client (the platform client's value for platform-wide) |
+| `client` | the stream's client as the minting service names it (its `Context`'s client; the platform client's value for platform-wide). A host whose pushes name clients otherwise resolves it at subscribe (17.16, `TicketClientsFrom`) |
 | `topics` | patterns as in 6.3, placeholders matching any one segment, at most 100 |
 | `sub` | optional: the principal; recorded in the stream token, for logs |
 | `cnf` | optional: `{"jkt": "<thumbprint>"}`, then the subscribe request must carry a DPoP proof with that key |
@@ -282,6 +287,59 @@ against their own issuer's keys; an application host knows only its own (section
 *Amended 2026-11-19 ([token spelling](token-spelling.md)):* the three parts of a ticket are canonical
 base64url; a ticket that is not is malformed (`400 VALIDATION`, amendment 17.6). A ticket minter of
 an SDK of one's own must use a standard unpadded base64url encoder.
+
+**6.4a The checked mint and the ticket route (owner ruling 2026-12-18).** Minting a ticket checks nothing
+about who may read a topic: the ticket grants its topics to whoever holds it, and the gateway applies no
+rule to a subscriber that presents only a ticket. An application that writes its own endpoint must
+therefore check access itself, and one that forgets gives every signed-in caller every topic. So every
+implementation offers the check ready-made, in two parts:
+
+1. **The checked mint.** Given a `Context` and 1 to 100 topics, it mints a ticket only when every topic
+   is a well-formed concrete topic of this application (no placeholder, no pattern) and is allowed, for
+   that `Context`, by at least one of the application's declared rules (6.3, evaluated as the `rules`
+   cases of `conformance/push/topics.json` fix). One topic that no rule allows refuses the whole request
+   and nothing is minted. The plain mint (6.4) stays, for an application that does its own check: a
+   ticket for a pattern, a ticket bound to a key, a stream expiry.
+2. **The route.** `POST {prefix}/push/ticket`, the prefix being the service's API prefix (`/api` by
+   default), body `{"topics": ["..."]}` of at most 64 KiB (65,536 bytes: 100 topics of 255 characters with
+   their JSON, as the server-rendered UI's route), answer `200 {"ticket": "..."}` with
+   `Cache-Control: no-store`.
+   It is authenticated as the service's other routes are (a session or a bearer token gives the
+   `Context`); under a cookie session the cross-origin guard of the sessions contract applies to it as
+   to any other post. It calls the checked mint and nothing else.
+
+   | answer | when |
+   |---|---|
+   | `400 VALIDATION` | the body is not that JSON; no topic or more than 100; a topic that is not a well-formed concrete topic of this application |
+   | `401` | no `Context` |
+   | `413` | a body over 64 KiB (the service's answer to any body over a route's limit) |
+   | `403 TOPIC_FORBIDDEN` | a topic the declared rules do not allow this `Context`. The message names no topic |
+   | `503` | the service has no ticket key (the answer of the plain mint) (an implementation whose service cannot start without a ticket key never answers it) |
+
+   The server-rendered UI's ticket route ([server-rendered UI](server-rendered-ui.md) section 21 rule 4)
+   is this route under the UI prefix: both call the checked mint.
+
+   Go: the checked mint is `Pushes.TicketUnderRules(cx, topics...)`, whose refusals are the errors
+   `ErrInvalidTicketTopic` and `ErrTopicForbidden` (and `ErrNoTicketKey`); the route is the table
+   `Pushes.TicketRoutes()` (`TicketPrefix` for another prefix), whose handler `Pushes.ServeTicket` is
+   also what `fwui` registers under the UI prefix. A Go service does not start without a ticket key, so
+   only a multi-application host that mints nothing answers `503`.
+
+   TypeScript (`@seroni/push-server`): the checked mint is `Pushes.checkedTicket(ctx, topics)`, which answers a
+   `Result` whose refusal names the reason `INVALID_TOPIC` or `TOPIC_FORBIDDEN`; the route is
+   `Pushes.routes()` (`prefix` for another prefix), which `PushListeners.create` of `@seroni/ui` registers under
+   the UI prefix.
+3. **A browser reader** gets its ticket from the route, and again when the reader asks for a new one;
+   the ticket is held in memory only. `@seroni/push` has the request ready-made: `ticketsFromRoute()`
+   is the reader's `getTickets` (a same-origin JSON post with the session cookie, redirects refused; a
+   refusal is a `PushError` with the code `TICKET` and the status). The `<fc-push>` element makes the
+   same request itself.
+4. **Never logged, stored or put in a URL:** the ticket. A refusal is logged with the caller and the
+   count of topics, never the topics' values (they may hold identifiers).
+5. **Tests every implementation carries:** allowed topics give a ticket with the right claims; no
+   `Context`; one refused topic among allowed ones refuses all; a topic of another application; a
+   pattern or placeholder; no topic and 101 topics; a malformed body; a body over the limit; the header;
+   the `rules` cases against the function the checked mint uses.
 
 ## 7. Reconnecting, resets and expiry
 
@@ -331,8 +389,9 @@ The SDKs provide one reader per platform, all following sections 6 and 7:
   - listen with `fetch` streaming (headers allowed) or `EventSource`, and keep the last id;
   - reconnect with jitter;
   - expose `onPush(topic, handler)`, `onReset()` and `onAuthExpired()` (resubscribe by default).
-- **Server-rendered pages (Datastar):** a helper that subscribes and turns a push into a fragment
-  reload.
+- **Server-rendered pages (Datastar):** the `<fc-push>` element, which subscribes from the browser and
+  turns a push into a fragment reload ([server-rendered UI](server-rendered-ui.md) section 21; built in
+  Go 2026-12-18).
 - **Android (field-android):** the same reader in the foreground. In the background a device does
   not hold a stream: a mobile push notification (out of scope here) wakes it, and it resumes with
   its last id.
@@ -686,8 +745,18 @@ Smallest calls made where the text was silent or could not be built as written:
       a `beta` topic grants nothing: `topic-outside-iss`). Tickets of several issuers compose in one
       subscribe. A ticket naming another client than the stream's grants nothing, as 17.4 says: the
       stream's client is the credentials' or, without credentials, that of the first valid ticket (or
-      the client the body names, below), whatever the issuers. An application the providers do not
-      know has its topics denied `TOPIC_FORBIDDEN` (or `TICKET_INVALID` when a ticket that fails
+      the client the body names, below), whatever the issuers. *Amended 2026-12-18:* a host whose
+      pushes name a client by another value than the services' tickets do (the Logres gateway logs
+      a push under the platform's client id, a service names its client by identifier) gives
+      `TicketClientsFrom(r)`, a `TicketClientResolver` (`ResolveClient(ctx, application, client)`):
+      each valid ticket's client, other than the platform client's value, is resolved once per
+      application and client in a subscribe, before any comparison, and so is the body's `client` when
+      it is compared with a ticket's (without credentials). A client the resolver does not know (or
+      that the host's own rule refuses) makes that ticket invalid (`ErrUnknownClient`, reason
+      `client-unknown`); any other error is the subscribe's answer. Without it a ticket's client is
+      taken as it is. The Logres gateway takes a claim shaped as a platform client id as it is and
+      looks any other up as an identifier; it checks no access, since the issuer's own key already
+      chose the client. An application the providers do not know has its topics denied `TOPIC_FORBIDDEN` (or `TICKET_INVALID` when a ticket that fails
       names the topic), never an error for the whole subscribe. In this mode the rules declared on
       `Declared` (`Topic`, `PublicTopic`) are a start-up problem: the providers are the only source.
       `push.ticket.key` is used only to mint tickets (`Ticket` mints for the host's `Application`) and
@@ -1052,3 +1121,111 @@ Smallest calls made where the text was silent or could not be built as written:
       `RedisDeliveryTest`); a watch that cannot open never signals; and in each bridge a stream is
       open when the first render runs and a push committed inside that render is rendered again
       (Go `live_test.go`, Java `PushLiveTest`).
+
+## 18. A service publishes through the gateway; only the gateway hosts (owner ruling 2026-12-18)
+
+Until this ruling a service chose between hosting push itself (`postgres`, `redis`) and publishing
+through the platform's gateway (`platform`, amendment 17, Go only). Seroni is tied to the platform
+([Seroni and the Logres platform](standalone.md) section 0), and hosting streams is the platform's work:
+a second place to hold them, in four languages, served nobody. So:
+
+1. **One way.** A service's push is written to its outbox as a `PUSH` row, in the transaction of the
+   change, and the Logres push gateway delivers it. A service holds no stream, log, relay, hub,
+   subscribe route, stream token or `fw_push_*` table. The guarantee of this contract is the gateway's:
+   a push is sent only if its transaction commits; the pushes of one message group (by default one
+   topic) of one application arrive in outbox order; across groups there is no order.
+2. **A host is the gateway.** The Go module keeps the host (sections 3 to 8, the `postgres` and `redis`
+   drivers, `MultiApplication`), because the gateway is built on it. A Go module that is not a
+   multi-application host refuses `postgres` and `redis` at start-up with a problem on `push.driver` that
+   says hosting is the gateway's. Java, Rust and TypeScript have no host: the code is deleted.
+3. **The service side, every language** (amendment 17 is the Go text; the row is byte for byte the
+   vector `conformance/outbox/outbox-push.json`, which every language runs, with its `invalidPushes`):
+   - declaring topics and their rules (section 1, section 6.3's rule declaration);
+   - the plan step and the publish methods outside a use case (in the caller's transaction, and alone),
+     each writing the `PUSH` row with the instant wake-up statement of amendment 17;
+   - the options of amendment 17: no message group, a message group, the push's id, a client other than
+     the Context's;
+   - minting tickets with `push.ticket.key`, and the JWKS of that key;
+   - the rules-and-keys sync through the integration module (`POST /api/applications/{app}/push/sync`,
+     category `PUSH`, a full replace), by the `sync` command and at start-up when on-boot sync is set;
+   - long-running operations and workflows publish their progress the same way.
+4. **Settings.** `push.max-data-bytes` and `push.ticket.key` (a secret, required). `push.driver` is
+   still read: its only value for a service is `platform`, which is also the default; `postgres` and
+   `redis` are a start-up problem that names this ruling (in Go, unless the module is a
+   multi-application host, whose default stays `postgres`). The key is read so that an old value gets
+   that text and not a generic "not one of" error. Every other `push.*` setting of section 10
+   is a host setting; a service that sets one is not refused (the value is ignored with one warning), so
+   a configuration file written before the ruling still starts.
+5. **No local stand-in.** There is no memory, log or test driver. With no platform running the rows
+   wait in the outbox, as events and dispatch jobs do. A test asserts on the plan it got back or reads
+   the `PUSH` rows from `outbox_messages`; each language's test kit has a helper that returns them.
+6. **Not available to a service**, because the gateway owns the streams: a cursor (`Cursor` answers
+   empty, section 9.1's snapshot rule becomes "read the state once more when the stream reports
+   `subscribed`"); ending streams (the gateway ends those of a platform sign-out and of a revoked field
+   login itself); the in-process watch (amendment 19). **The server-rendered bridges** (Go `fwui.Live`,
+   Java `PushLive`, Rust `seroni-ui` live) therefore refresh on their fallback poll, by default every
+   15 seconds. **Decided by the owner on the same day:** a server-rendered page may instead listen to
+   the gateway from the browser and ask the service for a re-render when a push arrives
+   ([server-rendered UI](server-rendered-ui.md) section 21). The page's element (`<fc-push>`) gets a
+   ticket from the service's ticket route, subscribes at the gateway with it, and on a push, on
+   `subscribed` and on `reset` makes Datastar fetch a fragment; the service still holds no stream. The
+   bridges stay, for a service without a gateway address. Built in Go and in TypeScript (`@seroni/ui`
+   `PushListeners`, `@seroni/kit` `PushListener`); Java and Rust follow.
+7. **Clients.** A reader's base URL is the platform's (`{platform}/api`): `POST /api/push/subscriptions`,
+   `GET /api/push/stream`, `GET /api/push/keys`. The application still mints the tickets, in its own
+   route; the gateway verifies them with the synced keys and applies the synced rules. A ticket grants
+   its topics to whoever holds it, so the route that mints one is the access check. The server-rendered
+   UI's ticket route (`POST {ui prefix}/push/ticket`, [server-rendered UI](server-rendered-ui.md)
+   section 21 rule 4) is one such route, built into the UI module: it applies the declared rules to the
+   signed-in `Context` before it mints.
+8. **Tables.** A service's module contributes no migrations. A database that ran the `push` migration
+   set keeps `fw_push_outbox`, `fw_push_log` and `fw_push_log_head` unused; they may be dropped by hand.
+   The set stays in the Go module for a host.
+9. **Vectors.** Every language runs `topics.json` (its topic, type, data and pattern cases; the
+   `rules` cases evaluate a rule against a Context, which was the host's alone until the
+   server-rendered UI's ticket route: a language that builds that route evaluates rules in the service
+   and runs the `rules` cases too, [server-rendered UI](server-rendered-ui.md) section 21 rule 4),
+   the JWKS case of `tickets.json`, `outbox/outbox-push.json`, and the new `mint.json`: a fixed seed,
+   clock and claims, and the exact ticket each language must mint (Ed25519 signatures are
+   deterministic), so that the gateway verifies a ticket whichever language signed it. `wire.json`,
+   `replay.json`, `spelling.json`, `issued-before.json` and the verification cases of `tickets.json` are
+   the host's, run by Go.
+10. **Before production.** The gateway's load and isolation tests on the target environment
+    (`docs/push-gateway-spec.md` of the platform repository) are not done; they and their fixes come
+    before an application built on this framework goes to production.
+11. **As built (2026-12-18), and what earlier sections no longer describe.**
+    - **Go.** `Build` without `MultiApplication` is a service: default driver `platform`, the hosted
+      drivers refused, no migration set (`ExternalMigrations` stays as a no-op, `Migrations()` stays for
+      a host), one warning for host settings that are set. Every `usecase.Push` step is a `PUSH` row:
+      `usecase.WithPlatformPushes` and the `OPTION_UNSUPPORTED` refusal of amendment 17 are gone, and
+      `Pushes.RunnerOption()` carries only the data limit. `Publish`, `PublishAlone` and `Publication.Options`
+      take the step's four options (`usecase.PushID`, `PushMessageGroup`, `PushUngrouped`,
+      `PushClientCode`), so a publish outside a use case writes the same row; a host refuses them with
+      `ErrHostOptions`. `Pushes.Watch`, `push.OnOpen` (amendment 19)
+      and `logres.PushHolder` are removed; `Cursor`, `HasCursor`, `EndStreams` and `EndPrincipal` stay
+      for the host and answer empty, false and `ErrPlatformDriver` to a service. `fwui.Live` keeps its
+      signature and polls (`WithDebounce` is removed). Test helper: `pushtest.Written`. The host's own
+      tests run through an unexported seam. `go/examples/push-demo` is a multi-application host of one
+      application; it measures the host and not the gateway's whole path (it writes to its own log).
+    - **Java.** `Pushes.declare(app)`, `Pushes.builder(boot, database)` with `topic`, `publicTopic`,
+      `useCases`, `outbox`; `publish`, `publishAlone`, `ticket`, `ticketWith`, `jwks`, `rules`;
+      `Push.withId`, `withClientCode`, `withMessageGroup`, `withoutMessageGroup`;
+      `OutboxWriter.writePushes`; the sync as `DefinitionSync.Category.PUSH` through
+      `FlowCatalyst.Builder.pushes`. `PushLive.stream` keeps its signature and polls. The host, the Redis
+      driver, the migrations and `PushHolders` are deleted. Test helper: `OutboxTesting.pushes`.
+    - **Rust.** `seroni_push::PushModule` (`topic`, `public_topic`, `rule`) and a built `Pushes`
+      (`publish`, `publish_batch`, the `_alone` forms, `ticket`, `ticket_with`, `jwks`, `gateway_sync`,
+      `configure_runner`); the runner always writes `PUSH` rows (`with_platform_pushes` is gone);
+      `seroni-logres` feature `push` with `ModuleDefinitions::pushes`; `seroni_ui::live_stream` polls.
+      The hub, the logs, the wire and the migrations are deleted. Test helper:
+      `seroni_test::outbox_pushes`. Rust workflows publish the progress push
+      as Go does: `WorkflowPushes::new(&pushes)` given to `Workflows::with_pushes`, the throttle
+      on `WorkflowConfig::progress_interval`.
+    - **TypeScript.** `pushModule(rules)`, `buildPushes`, `Pushes` (`push`, `andPush`, `publish`,
+      `publishBatch`, the `Alone` forms, `ticket`, `jwks`, `gatewaySync`); the hub, the logs, the memory
+      driver and the migrations are deleted. Test helper: `writtenPushes` in `@seroni/testing`. The
+      browser client's tests run against an in-test gateway that speaks `wire.json`.
+    - In every language `push.driver` is read as text so that `postgres`, `redis` and `memory` get the
+      ruling's message; the twelve host settings of section 10 stay declared, ignored, and named in one
+      warning when set.
+

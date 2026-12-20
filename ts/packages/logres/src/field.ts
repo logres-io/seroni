@@ -167,26 +167,3 @@ export function onFieldRevocation(receivers: Receivers, handler: FieldRevocation
     });
   }
 }
-
-/**
- * Whose push streams a revocation ends, for `Pushes.endStreams` of `@seroni/push-server`:
- * the worker's, the device's, or the login family's.
- */
-export function pushHolder(event: FieldRevocation): {
-  readonly principal?: string;
-  readonly device?: string;
-  readonly session?: string;
-} {
-  switch (event.kind) {
-    case "worker_suspended":
-      return { principal: event.workerId };
-    case "device_revoked":
-      return { device: event.deviceId };
-    case "session_revoked":
-      return {
-        ...(event.sessionId !== "" ? { session: event.sessionId } : {}),
-        ...(event.workerId !== "" ? { principal: event.workerId } : {}),
-        ...(event.deviceId !== "" ? { device: event.deviceId } : {}),
-      };
-  }
-}

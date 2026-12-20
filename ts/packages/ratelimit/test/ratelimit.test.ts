@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import { ClientId, PrincipalId, createContext, err, memoryLogger } from "@seroni/core";
+import { ClientId, CorrelationId, PrincipalId, createContext, err, memoryLogger } from "@seroni/core";
 import { TestClient, compileApp, json, route, type HttpRequestState } from "@seroni/http";
 import {
   KeyResolvers,
@@ -305,6 +305,7 @@ describe("@seroni/ratelimit keys and warnings", () => {
   it("spells the client and principal keys as every other language does", () => {
     const context = createContext({
       client: ClientId.of("acme"),
+      correlation: CorrelationId.of("corr-1"),
       principal: { id: PrincipalId.of("usr_1"), kind: "user", permissions: [] },
     });
     const state = { context } as unknown as HttpRequestState;

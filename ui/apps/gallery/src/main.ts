@@ -1,7 +1,7 @@
 // FIRST: @seroni/api-runtime sets Zod to jitless before any schema exists (strict CSP).
 import { createApiRuntime, installSessionGuard } from "@seroni/api-runtime";
 import ui from "@nuxt/ui/vue-plugin";
-import { flowcatalystUi } from "@seroni/ui";
+import { flowcatalystUi } from "@seroni/nuxt-ui";
 import { createApp } from "vue";
 import App from "./App.vue";
 import { applyComparisonFont, comparisonFontFor } from "./fonts.ts";

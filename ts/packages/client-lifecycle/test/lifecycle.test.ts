@@ -55,6 +55,10 @@ import {
 } from "../src/index.ts";
 import { bootApp, freshDatabase, operatorContext, userContext, type Process } from "./rig.ts";
 
+// The suite builds the module from `../src`; `@seroni/logres/client-lifecycle` is compiled against the package's `dist`, whose
+// class with `#private` fields is a different type to the checker. The same code runs; the cast only bridges the two.
+const distRegistry = (reg: unknown): Parameters<typeof serveClientLifecycle>[1] => reg as Parameters<typeof serveClientLifecycle>[1];
+
 function signDispatch(
   secret: string,
   timestampSec: number,
@@ -557,7 +561,8 @@ describe("client-lifecycle live PostgreSQL 18 integration", () => {
     const future45d = instantFromMillis(instantToMillis(clock.now()) + 45 * 24 * 3600 * 1000);
     platform.offboard(cCancel, future45d);
     assert.ok((await platform.run()).ok);
-    assert.equal((await reg.state(cCancel)).ok && (await reg.state(cCancel)).value?.state, ClientStates.OFFBOARDING);
+    const state_cCancel = await reg.state(cCancel);
+    assert.equal(state_cCancel.ok && state_cCancel.value?.state, ClientStates.OFFBOARDING);
 
     assert.equal(platform.cancelOffboarding(cCancel), true);
     assert.ok((await platform.run()).ok);
@@ -585,7 +590,8 @@ describe("client-lifecycle live PostgreSQL 18 integration", () => {
     // Advancing 10d without confirmation does NOT start purge
     await process.advance(10 * 24 * 3600 * 1000);
     assert.ok((await platform.run()).ok);
-    assert.equal((await reg.state(cNear)).ok && (await reg.state(cNear)).value?.state, ClientStates.OFFBOARDING);
+    const state_cNear = await reg.state(cNear);
+    assert.equal(state_cNear.ok && state_cNear.value?.state, ClientStates.OFFBOARDING);
 
     // Operator confirms date -> timer runs and purges
     const confRes = await reg.confirmPurgeDate(opCtx, cNear);
@@ -999,7 +1005,7 @@ describe("client-lifecycle live PostgreSQL 18 integration", () => {
       clock,
     });
 
-    const served = serveClientLifecycle({ receivers, source: platform.source }, reg);
+    const served = serveClientLifecycle({ receivers, source: platform.source }, distRegistry(reg));
     assert.ok(served.ok);
     assert.equal(served.value.subscription.code, "client-lifecycle");
 

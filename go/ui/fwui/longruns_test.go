@@ -110,8 +110,14 @@ type longRunRig struct {
 	srv      *httptest.Server
 }
 
-func newLongRunRig(t *testing.T) *longRunRig {
+// newLongRunRig starts the application. gateway is the push gateway the UI module is told of, at
+// most one: without it the component is in stream mode, though the application asked for the
+// gateway's (LongRunPush) all the same.
+func newLongRunRig(t *testing.T, gateway ...string) *longRunRig {
 	t.Helper()
+	if len(gateway) > 1 {
+		t.Fatal("one gateway")
+	}
 	dbURL := fwtest.NewDatabase(t).URL
 	db, err := database.Open(t.Context(), "main", dbURL)
 	if err != nil {
@@ -122,7 +128,6 @@ func newLongRunRig(t *testing.T) *longRunRig {
 		{Module: usecase.OutboxModuleID, Files: usecase.OutboxMigrations()},
 		{Module: dblock.ModuleID, Files: dblock.Migrations()},
 		{Module: partitions.ModuleID, Files: partitions.Migrations()},
-		{Module: push.ModuleID, Files: push.Migrations()},
 		{Module: longrun.ModuleID, Files: longrun.Migrations()},
 	}, slog.New(slog.DiscardHandler)); err != nil {
 		t.Fatal(err)
@@ -134,9 +139,7 @@ func newLongRunRig(t *testing.T) *longRunRig {
 	}
 	env := map[string]string{
 		"APP_ENV": "test", "DATABASE_INSTANCES_MAIN_URL": dbURL,
-		"PUSH_DRIVER": "postgres", "PUSH_RELAY_INTERVAL": "50ms",
-		"PUSH_STREAM_SECRET": base64.RawURLEncoding.EncodeToString(seed),
-		"PUSH_TICKET_KEY":    "test:" + base64.RawURLEncoding.EncodeToString(seed),
+		"PUSH_TICKET_KEY": "test:" + base64.RawURLEncoding.EncodeToString(seed),
 		// one step per delivery, and a push for every step: the test moves the run a step at a time
 		"LONGRUN_DELIVERY_BUDGET": "0s", "LONGRUN_PROGRESS_INTERVAL": "0s", "LONGRUN_REPAIR_INTERVAL": "0s",
 	}
@@ -167,11 +170,11 @@ func newLongRunRig(t *testing.T) *longRunRig {
 			return nil, err
 		}
 		parts, err := partitions.Build(ctx, b, partsDecl, dbs,
-			partitions.WithTable(push.LogTable()), partitions.WithTable(longrun.Table(partitions.DropAfter(90*24*time.Hour))))
+			partitions.WithTable(longrun.Table(partitions.DropAfter(90*24*time.Hour))))
 		if err != nil {
 			return nil, err
 		}
-		pushes, err := pushDecl.Build(ctx, b, db, lks, push.LogPartitions(parts))
+		pushes, err := pushDecl.Build(ctx, b, db, lks)
 		if err != nil {
 			return nil, err
 		}
@@ -193,13 +196,17 @@ func newLongRunRig(t *testing.T) *longRunRig {
 		if r.export, err = usecase.Define(runner, usecase.MustName("request-orders-export"), requestExport{runs: runs, events: event.NewFactory(b.Clock(), b.Ids())}); err != nil {
 			return nil, err
 		}
-		ui, err := uiDecl.Build(b)
+		ui, err := uiDecl.Build(b, fwui.WithPushGateway(strings.Join(gateway, "")))
 		if err != nil {
 			return nil, err
 		}
 		r.ui = ui
-		// the component: a title by kind, a short debounce for the test, and no fallback interval,
-		// so that every render after the first is a push's
+		listeners, err := fwui.NewPushListeners(ui, pushes)
+		if err != nil {
+			return nil, err
+		}
+		// the component: a title by kind and a short poll, which is what renders a run's progress
+		// (a service hosts no push stream)
 		r.lr, err = fwui.NewLongRuns(ui, runs, pushes,
 			fwui.LongRunTitle(func(_ context.Context, kind string) string {
 				if kind == ordersExport.Name() {
@@ -207,7 +214,8 @@ func newLongRunRig(t *testing.T) *longRunRig {
 				}
 				return ""
 			}),
-			fwui.LongRunLive(fwui.WithDebounce(20*time.Millisecond), fwui.WithFallbackPoll(0)))
+			fwui.LongRunLive(fwui.WithFallbackPoll(20*time.Millisecond)),
+			fwui.LongRunPush(listeners))
 		if err != nil {
 			return nil, err
 		}
@@ -221,7 +229,7 @@ func newLongRunRig(t *testing.T) *longRunRig {
 			}
 			return ui.Views().Page(w, req, "Export", panel)
 		})
-		handler, err := httpfw.Compile([]*httpfw.Routes{ui.Routes(), runs.Routes(), r.lr.Routes(), pages}, httpfw.WithResolver(headers{}))
+		handler, err := httpfw.Compile([]*httpfw.Routes{ui.Routes(), runs.Routes(), r.lr.Routes(), listeners.Routes(), pages}, httpfw.WithResolver(headers{}))
 		if err != nil {
 			return nil, err
 		}
@@ -299,7 +307,7 @@ func (r *longRunRig) request(ctx context.Context, method, path, client, principa
 	return resp
 }
 
-func TestALongRunsComponentIsPatchedByItsPushesAndEndsWithTheRun(t *testing.T) {
+func TestALongRunsComponentIsPatchedByItsPollAndEndsWithTheRun(t *testing.T) {
 	r := newLongRunRig(t)
 	id := r.start(3)
 
@@ -329,7 +337,7 @@ func TestALongRunsComponentIsPatchedByItsPushesAndEndsWithTheRun(t *testing.T) {
 		}
 	}
 
-	// each step pushes; each push re-renders the component from the read route
+	// each step changes the run; the poll re-renders the component from the read route
 	r.step()
 	stream.until(t, "1 of 3")
 	r.step()
@@ -348,6 +356,148 @@ func TestALongRunsComponentIsPatchedByItsPushesAndEndsWithTheRun(t *testing.T) {
 	_ = again.Body.Close()
 	if again.StatusCode != http.StatusNoContent {
 		t.Fatalf("live for a finished run: %d", again.StatusCode)
+	}
+}
+
+// Gateway mode (long-run.md, "Two ways to stay live"; contract section 21 rule 7): the page holds
+// the push listener for the run's topic, the service holds no stream, and what the listener's
+// event fetches is one render that ends.
+func TestALongRunsComponentInGatewayModeIsOneRenderPerPush(t *testing.T) {
+	r := newLongRunRig(t, "https://platform.example.com/api")
+	id := r.start(2)
+	listener := `<fc-push id="long-run-` + id + `-push" hidden data-gateway="https://platform.example.com/api" data-topics="orders:long-run:usr_ann:` + id +
+		`" data-ticket-url="/ui/push/ticket" data-event="fc-push"`
+	refreshURL := `data-refresh-url="/ui/long-runs/` + id + `/refresh"`
+
+	// the page: the listener in place of the stream's hook, its script, and the gateway in the policy
+	page := r.request(t.Context(), http.MethodGet, "/exports/"+id, "acme", "usr_ann", false)
+	html := readAll(t, page)
+	if page.StatusCode != http.StatusOK || !strings.Contains(html, listener) || !strings.Contains(html, refreshURL) ||
+		!strings.Contains(html, `data-on:fc-push="@get(el.dataset.refreshUrl)"`) {
+		t.Fatalf("the page: %d %s", page.StatusCode, html)
+	}
+	if strings.Contains(html, "data-live-url") || strings.Contains(html, "data-init=\"@get") {
+		t.Fatalf("a component in gateway mode opens a stream too:\n%s", html)
+	}
+	if !strings.Contains(html, `src="`+r.ui.Assets().URL("fc-push.js")+`"`) ||
+		!strings.Contains(page.Header.Get("Content-Security-Policy"), "; connect-src 'self' https://platform.example.com; ") {
+		t.Fatalf("the document lacks the script or the connect source: %s", page.Header.Get("Content-Security-Policy"))
+	}
+
+	// what a push makes the browser fetch: the run as it is, patched by id, and the answer ends
+	refresh := func() string {
+		t.Helper()
+		resp := r.request(t.Context(), http.MethodGet, "/ui/long-runs/"+id+"/refresh", "acme", "usr_ann", false)
+		body := readAll(t, resp) // returns only because the server ended the response
+		if resp.StatusCode != http.StatusOK || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") ||
+			strings.Count(body, "event: datastar-patch-elements") != 1 || !strings.Contains(body, `id="long-run-`+id+`"`) {
+			t.Fatalf("refresh: %d %s\n%s", resp.StatusCode, resp.Header.Get("Content-Type"), body)
+		}
+		return body
+	}
+	first := refresh()
+	if !strings.Contains(first, `data-state="queued"`) || !strings.Contains(first, listener) || !strings.Contains(first, refreshURL) ||
+		!strings.Contains(first, `data-action="/ui/long-runs/`+id+`/cancel"`) || strings.Contains(first, "data-live-url") {
+		t.Fatalf("the first render:\n%s", first)
+	}
+	r.step()
+	if body := refresh(); !strings.Contains(body, "1 of 2") || !strings.Contains(body, listener) {
+		t.Fatalf("after a step:\n%s", body)
+	}
+	// a cancel answers the component still in gateway mode: the run is active until its next step
+	cancelled := readAll(t, r.request(t.Context(), http.MethodPost, "/ui/long-runs/"+id+"/cancel", "acme", "usr_ann", false))
+	if !strings.Contains(cancelled, "Stopping after the current step.") || !strings.Contains(cancelled, listener) || strings.Contains(cancelled, "data-live-url") {
+		t.Fatalf("the cancel's answer:\n%s", cancelled)
+	}
+	r.step()
+	// the final state is a render like any other, without the listener: the browser stops listening
+	last := refresh()
+	if !strings.Contains(last, `data-state="cancelled"`) || strings.Contains(last, "fc-push") || strings.Contains(last, "data-live-url") {
+		t.Fatalf("the final render:\n%s", last)
+	}
+	if again := refresh(); !strings.Contains(again, `data-state="cancelled"`) {
+		t.Fatalf("a refresh of a finished run:\n%s", again)
+	}
+
+	// the refresh applies the read rule, as the stream does
+	for name, who := range map[string][2]string{"another client": {"globex", "usr_ann"}, "another person": {"acme", "usr_bob"}} {
+		resp := r.request(t.Context(), http.MethodGet, "/ui/long-runs/"+id+"/refresh", who[0], who[1], false)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusNotFound {
+			t.Errorf("%s: refresh answered %d", name, resp.StatusCode)
+		}
+	}
+	if resp := r.request(t.Context(), http.MethodGet, "/ui/long-runs/run_nope/refresh", "acme", "usr_ann", false); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("an unknown run: %d", resp.StatusCode)
+	}
+
+	// and the ticket for the run's topic is the starter's alone (the rule longrun.OwnTopicPattern declares)
+	topic := "orders:long-run:usr_ann:" + id
+	if resp := r.ticket("acme", "usr_ann", topic); resp.StatusCode != http.StatusOK {
+		t.Errorf("the starter's ticket: %d", resp.StatusCode)
+	}
+	for name, who := range map[string][2]string{"another person": {"acme", "usr_bob"}} {
+		if resp := r.ticket(who[0], who[1], topic); resp.StatusCode != http.StatusForbidden {
+			t.Errorf("%s: the ticket route answered %d", name, resp.StatusCode)
+		}
+	}
+}
+
+// ticket asks the ticket route for one topic as a person of a client.
+func (r *longRunRig) ticket(client, principal, topic string) *http.Response {
+	r.t.Helper()
+	req, err := http.NewRequestWithContext(r.t.Context(), http.MethodPost, r.srv.URL+"/ui/push/ticket", strings.NewReader(`{"topics":["`+topic+`"]}`))
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Client", client)
+	req.Header.Set("X-Principal", principal)
+	resp, err := r.srv.Client().Do(req)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	return resp
+}
+
+// The gateway was asked for (LongRunPush) and none is configured: the component keeps its stream,
+// the page loads no script for the element and the policy is unchanged.
+func TestALongRunsComponentWithoutAGatewayKeepsItsStream(t *testing.T) {
+	r := newLongRunRig(t)
+	id := r.start(1)
+	page := r.request(t.Context(), http.MethodGet, "/exports/"+id, "acme", "usr_ann", false)
+	html := readAll(t, page)
+	if !strings.Contains(html, `data-live-url="/ui/long-runs/`+id+`/live"`) || strings.Contains(html, "fc-push") {
+		t.Fatalf("the page without a gateway:\n%s", html)
+	}
+	if csp := page.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "; connect-src 'self'; ") {
+		t.Fatalf("the policy without a gateway: %s", csp)
+	}
+	// the one render is still served: it is the same component, in stream mode
+	resp := r.request(t.Context(), http.MethodGet, "/ui/long-runs/"+id+"/refresh", "acme", "usr_ann", false)
+	if body := readAll(t, resp); resp.StatusCode != http.StatusOK || !strings.Contains(body, "data-live-url") || strings.Contains(body, "fc-push") {
+		t.Fatalf("refresh without a gateway: %d\n%s", resp.StatusCode, body)
+	}
+}
+
+// In local and test the gateway may be plain http on a loopback host: the component is in gateway
+// mode all the same, and its refresh route renders the same listener.
+func TestALongRunsComponentListensToALoopbackGatewayInTest(t *testing.T) {
+	r := newLongRunRig(t, "http://127.0.0.1:8080/api")
+	id := r.start(1)
+	listener := `<fc-push id="long-run-` + id + `-push" hidden data-gateway="http://127.0.0.1:8080/api" data-topics="orders:long-run:usr_ann:` + id + `"`
+	page := r.request(t.Context(), http.MethodGet, "/exports/"+id, "acme", "usr_ann", false)
+	html := readAll(t, page)
+	if page.StatusCode != http.StatusOK || !strings.Contains(html, listener) || strings.Contains(html, "data-live-url") {
+		t.Fatalf("the page: %d %s", page.StatusCode, html)
+	}
+	if csp := page.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "; connect-src 'self' http://127.0.0.1:8080; ") {
+		t.Fatalf("the policy: %s", csp)
+	}
+	resp := r.request(t.Context(), http.MethodGet, "/ui/long-runs/"+id+"/refresh", "acme", "usr_ann", false)
+	if body := readAll(t, resp); resp.StatusCode != http.StatusOK || !strings.Contains(body, listener) {
+		t.Fatalf("refresh: %d\n%s", resp.StatusCode, body)
 	}
 }
 
@@ -430,6 +580,27 @@ func TestLongRunPropsMapTheView(t *testing.T) {
 	if _, err := fwui.NewLongRuns(r.ui, nil, nil); err == nil {
 		t.Error("no long-run module was accepted")
 	}
+	// gateway mode: the gateway, the run's topic, the ticket route and the refresh route, and no stream
+	gw := newLongRunRig(t, "https://platform.example.com/api")
+	active := longrun.RunView{ID: "run_4", Kind: "orders-export", State: longrun.Running, CanCancel: true, Topic: "orders:long-run:usr_ann:run_4"}
+	wantGateway := kit.LongRunProps{
+		ID: "long-run-run_4", Title: "Orders export", State: kit.LongRunRunning, CancelAction: "/ui/long-runs/run_4/cancel",
+		Gateway: "https://platform.example.com/api", Topic: "orders:long-run:usr_ann:run_4", TicketURL: "/ui/push/ticket", Refresh: "/ui/long-runs/run_4/refresh",
+	}
+	if got := gw.lr.Props(t.Context(), active); got != wantGateway {
+		t.Fatalf("props in gateway mode:\n got %+v\nwant %+v", got, wantGateway)
+	}
+	// a run without a topic (the run's principal cannot be a topic segment, or no push module) keeps its stream
+	active.Topic = ""
+	if got := gw.lr.Props(t.Context(), active); got.Gateway != "" || got.Topic != "" || got.TicketURL != "" || got.Refresh != "" || got.Live != "/ui/long-runs/run_4/live" {
+		t.Fatalf("props of a run without a topic: %+v", got)
+	}
+	// and without a gateway the topic changes nothing
+	active.Topic = "orders:long-run:usr_ann:run_4"
+	if got := r.lr.Props(t.Context(), active); got.Gateway != "" || got.Live != "/ui/long-runs/run_4/live" {
+		t.Fatalf("props without a gateway: %+v", got)
+	}
+
 	other, err := fwui.NewLongRuns(r.ui, r.runs, nil, fwui.LongRunPrefix("/admin/pages"))
 	if err != nil {
 		t.Fatal(err)

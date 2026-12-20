@@ -9,8 +9,9 @@ import java.util.function.UnaryOperator;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Specification returned by a {@code waitState} declaring which typed signals can wake the run and
- * an optional timeout transition.
+ * Specification returned by a {@code waitState} declaring which typed signals can wake the run, an
+ * optional timeout transition, and whether the run keeps the wait's tokens after it ends ({@link
+ * #keepTokens()}; by default they are released).
  *
  * @param <D> workflow state data type
  */
@@ -32,6 +33,7 @@ public final class WaitSpec<D> {
   private @Nullable Instant timeoutAt;
   private @Nullable StateName timeoutTarget;
   private @Nullable UnaryOperator<D> timeoutUpdater;
+  private boolean keepTokens;
 
   private WaitSpec() {}
 
@@ -89,8 +91,32 @@ public final class WaitSpec<D> {
     return this;
   }
 
+  /**
+   * Keeps this wait's tokens with the run after the wait ends, until the run ends.
+   *
+   * <p>By default a token belongs to its wait: when the wait ends (a signal taken, or its timeout)
+   * every token of the wait is released and every other signal still stored for those tokens is
+   * discarded, so a stale or repeated decision can never answer a later wait (a duplicate "approve"
+   * from round one must not approve round two after "request changes"). A later resume for a
+   * released token finds no owner.
+   *
+   * <p>Declare {@code keepTokens()} when the same question comes back in a loop, such as an
+   * approval that escalates and returns to this wait: the run keeps the tokens (not waiting), a
+   * signal sent between visits is stored (accepted under {@code requireActive}) and taken the next
+   * time the run waits on the token. The option applies to every token of the wait, whichever
+   * branch won.
+   */
+  public WaitSpec<D> keepTokens() {
+    this.keepTokens = true;
+    return this;
+  }
+
   List<Branch<D, ?>> branches() {
     return branches;
+  }
+
+  boolean keepsTokens() {
+    return keepTokens;
   }
 
   @Nullable Duration timeoutAfter() {

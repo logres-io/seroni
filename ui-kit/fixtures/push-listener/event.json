@@ -1,0 +1,13 @@
+{
+  "props": {
+    "id": "dock-live",
+    "gateway": "https://platform.example.com/api",
+    "topics": [
+      "fulfil:store:12:dock",
+      "fulfil:announcements"
+    ],
+    "ticketUrl": "/ui/push/ticket",
+    "event": "dock-changed"
+  },
+  "source": "push-listener.md Structure (the second example): an event of the page's own and no refresh, so no Datastar attribute"
+}

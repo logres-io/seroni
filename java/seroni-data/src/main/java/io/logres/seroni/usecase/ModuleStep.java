@@ -70,6 +70,8 @@ public sealed interface ModuleStep
    * committed only: never for an attempt a conflict discarded, never when the run fails. In a joined
    * run it runs when the run's savepoint is released, and the caller's transaction may still roll
    * back afterwards. An exception it throws is logged at ERROR and the run stays committed.
+   * The run waits for it, so it should be quick; the mail module's direct send (smtp, custom
+   * driver) is the one that waits on a network call, bounded by the sender's timeout.
    *
    * @param fn the function
    */

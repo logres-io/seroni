@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
+import { Arr, Int, Obj, Opt, Str, validateSchema, type Static } from "@seroni/schema";
 import {
   ApplicationCode,
   CausationId,
@@ -34,7 +35,6 @@ import {
   Grant,
   OUTBOX_INSERT_SQL,
   OUTBOX_MIGRATION_SET,
-  OutboxWorker,
   OutboxWriter,
   UseCaseRunner,
   _extractAuditData,
@@ -46,6 +46,7 @@ import {
   command,
   createDispatchJob,
   emit,
+  parseJobType,
   failOnConflict,
   freshFor,
   loaded,
@@ -178,7 +179,27 @@ describe("@seroni/usecase conformance: outbox SQL, outbox.json, and outbox-timer
     assert.equal(OUTBOX_INSERT_SQL, readConformanceText("sql/outbox/insert.sql"));
   });
 
-  async function runOutboxVectorFile(relPath: string): Promise<void> {
+  /**
+   * The payload of every vector job whose payload is JSON, as a schema: a job made through a declared job type
+   * carries one (write-path contract section 7b). Every member is optional, so the vector's {} fits.
+   */
+  const VectorJobData = Obj({ invoiceId: Opt(Str()), amounts: Opt(Arr(Int())), orderId: Opt(Str()) });
+
+  /** A vector job by the string builder, or, with `viaJobType` and a JSON payload, through a job type declared for its code. */
+  function vectorDispatchJob(j: DispatchJobInput, viaJobType: boolean): ReturnType<typeof createDispatchJob> {
+    if (!viaJobType || j.payloadText !== undefined) return createDispatchJob(j);
+    const { code, targetUrl, jsonPayload, contentType, ...options } = j;
+    assert.equal(contentType, undefined, "a job type's job has no content type of its own");
+    const payload = jsonPayload ?? {};
+    const fits = validateSchema(VectorJobData, payload);
+    assert.ok(fits.ok, `the payload ${JSON.stringify(payload)} is not a VectorJobData (add its members)`);
+    const type = parseJobType(code, VectorJobData);
+    if (!type.ok) return type;
+    // the vector's own object, so its members keep their order
+    return type.value.job(targetUrl, payload as Static<typeof VectorJobData>, options);
+  }
+
+  async function runOutboxVectorFile(relPath: string, viaJobTypes = false): Promise<void> {
     const vec = readConformanceJson<OutboxVectorFile>(relPath);
 
     // Invalid dispatch jobs
@@ -244,9 +265,8 @@ describe("@seroni/usecase conformance: outbox SQL, outbox.json, and outbox-timer
         );
 
         const jobs = c.dispatchJobs.map((j) => {
-          const r = createDispatchJob(j);
-          assert.equal(r.ok, true, !r.ok ? r.error : "");
-          if (!r.ok) throw new Error(r.error);
+          const r = vectorDispatchJob(j, viaJobTypes);
+          if (!r.ok) assert.fail(`case '${c.name}' job '${j.code}': ${r.error}`);
           return r.value;
         });
 
@@ -291,7 +311,7 @@ describe("@seroni/usecase conformance: outbox SQL, outbox.json, and outbox-timer
 
         for (let i = 0; i < c.rows.length; i++) {
           const expected = c.rows[i]!;
-          const actual = readBack.value.rows[i]!;
+          const actual: Readonly<Record<string, unknown>> = readBack.value.rows[i]!;
           if (expected.id === "<tsid>") {
             assert.equal(isCanonicalTsid(String(actual["id"])), true);
           } else {
@@ -329,11 +349,32 @@ describe("@seroni/usecase conformance: outbox SQL, outbox.json, and outbox-timer
   it("matches conformance/outbox/outbox-timers.json byte for byte", () =>
     runOutboxVectorFile("outbox/outbox-timers.json"));
 
+  // write-path contract section 7b: a job type writes the row the string builder writes
+  it("matches conformance/outbox/outbox.json byte for byte through job types", () =>
+    runOutboxVectorFile("outbox/outbox.json", true));
+
+  it("matches conformance/outbox/outbox-timers.json byte for byte through job types", () =>
+    runOutboxVectorFile("outbox/outbox-timers.json", true));
+
+  // the platform reads a job's creation time from its id and treats a repeat as the same job
+  it("accepts only a TSID as a dispatch job's id", () => {
+    const base = { code: "orders:tick", targetUrl: "https://orders.test/fc/dispatch" };
+    for (const id of ["job-1", "0abcdefghjkmn", "8000000000000", "0ABCDEFGHJKM", "ord_0ABCDEFGHJKMN"]) {
+      const job = createDispatchJob({ ...base, id });
+      assert.equal(job.ok, false, id);
+      if (!job.ok) assert.match(job.error, /^id must be a TSID .* treats a repeated id as the same job$/, id);
+    }
+    const generated = new Ids(new FakeClock()).generate();
+    const job = createDispatchJob({ ...base, id: generated });
+    assert.ok(job.ok);
+    assert.equal(job.value.id, generated);
+  });
+
   it("writes dispatchPoolCode and connectionCode last, and refuses a code beside its id", async () => {
     const base = { code: "orders:tick", targetUrl: "https://orders.test/fc/dispatch" };
     const job = createDispatchJob({
       ...base,
-      id: "job1",
+      id: "0ABCDEFGHJKMX",
       scheduledFor: "2026-12-06T09:30:00Z",
       dispatchPoolCode: "workflows",
       connectionCode: "app-conn",
@@ -884,7 +925,7 @@ describe("@seroni/usecase conformance: scenarios.json (all 54 scenarios)", () =>
   });
 });
 
-describe("@seroni/usecase NoChange and standalone OutboxWorker", () => {
+describe("@seroni/usecase NoChange", () => {
   it("supports idempotent NoChange without writing to outbox", async () => {
     const iso = await createIsolatedDatabase(pgHandle.baseUrl, createSqlClient);
     try {
@@ -909,116 +950,6 @@ describe("@seroni/usecase NoChange and standalone OutboxWorker", () => {
       }
       const rows = await iso.db.query("SELECT count(*)::int AS cnt FROM outbox_messages");
       assert.equal(rows.ok && Number(rows.value.rows[0]?.["cnt"]), 0);
-    } finally {
-      await iso.drop();
-    }
-  });
-
-  it("OutboxWorker claims rows via FOR UPDATE SKIP LOCKED, honors durable timers, retries, dead-letters, and recovers stuck leases", async () => {
-    const iso = await createIsolatedDatabase(pgHandle.baseUrl, createSqlClient);
-    try {
-      const mig = await runMigrations(iso.db, [OUTBOX_MIGRATION_SET]);
-      assert.equal(mig.ok, true);
-
-      const clock = FakeClock.atIso("2026-12-04T10:00:00Z");
-      const ids = new Ids(clock);
-      const events = new Events(ids, clock);
-      const writer = new OutboxWriter(ids, clock);
-
-      const ctx = createContext({
-        client: ClientId.of("acme"),
-        correlation: CorrelationId.of("corr-worker"),
-        principal: { id: PrincipalId.of("usr_1"), kind: "user", permissions: [] },
-      });
-
-      const dueJob = createDispatchJob({
-        id: "job-due",
-        code: "shop:sales:remind",
-        targetUrl: OutboxWorker.dispatchTarget("reminders"),
-        jsonPayload: { orderId: "ord_1" },
-      });
-      const futureJob = createDispatchJob({
-        id: "job-future",
-        code: "shop:sales:later",
-        targetUrl: OutboxWorker.dispatchTarget("reminders"),
-        scheduledFor: "2026-12-04T10:05:00Z",
-      });
-      const expiredJob = createDispatchJob({
-        id: "job-expired",
-        code: "shop:sales:late",
-        targetUrl: OutboxWorker.dispatchTarget("reminders"),
-        expiresAt: "2026-12-04T09:59:00Z",
-      });
-      assert.equal(dueJob.ok && futureJob.ok && expiredJob.ok, true);
-      if (!dueJob.ok || !futureJob.ok || !expiredJob.ok) return;
-
-      const ev = events.of(ctx, eventTypeCode("shop:sales:order:placed"), "ord_1", { orderId: "ord_1" });
-      const nowP = parseRfc3339Precise("2026-12-04T10:00:00Z");
-      assert.equal(nowP.ok, true);
-      if (!nowP.ok) return;
-
-      const wr = await withTransaction(
-        iso.db,
-        async (tx) => {
-          const a = await writer.writeEvents(tx, ctx, [ev], nowP.value);
-          if (!a.ok) return a;
-          const b = await writer.writeDispatchJobs(tx, ctx, [dueJob.value, futureJob.value, expiredJob.value], nowP.value);
-          if (!b.ok) return b;
-          return writer.writeAudit(
-            tx,
-            ctx,
-            { entityType: "Order", entityId: "ord_1", operation: "place-order", source: "shop:sales" },
-            nowP.value,
-          );
-        },
-        (e) => e,
-      );
-      assert.equal(wr.ok, true);
-
-      const deliveredDispatches: string[] = [];
-      const deliveredEvents: string[] = [];
-      const deliveredAudits: string[] = [];
-
-      const worker = new OutboxWorker(iso.db, { clock, batchSize: 16 });
-      worker.onDispatch("reminders", async (_c, d) => {
-        deliveredDispatches.push(d.id);
-        return { kind: "ack" };
-      });
-      worker.onEvent("shop:sales:*", async (_c, e) => {
-        deliveredEvents.push(e.type);
-      });
-      worker.onAudit(async (_c, a) => {
-        deliveredAudits.push(a.operation);
-      });
-
-      // Batch 1 at 10:00:00Z -> claims event, audit, job-due, job-expired (NOT job-future)
-      const n1 = await worker.processBatch();
-      assert.equal(n1, 4);
-      assert.deepEqual(deliveredDispatches, ["job-due"]);
-      assert.deepEqual(deliveredEvents, ["shop:sales:order:placed"]);
-      assert.deepEqual(deliveredAudits, ["place-order"]);
-
-      // job-expired was marked status=2 with error_message='EXPIRED'
-      const expRow = await iso.db.query("SELECT status, error_message FROM outbox_messages WHERE id = 'job-expired'");
-      assert.equal(expRow.ok && Number(expRow.value.rows[0]?.["status"]), 2);
-      assert.equal(expRow.ok && expRow.value.rows[0]?.["error_message"], "EXPIRED");
-
-      // Advance clock to 10:05:00Z -> job-future becomes eligible and is delivered
-      clock.setWallIso("2026-12-04T10:05:00Z");
-      const n2 = await worker.processBatch();
-      assert.equal(n2, 1);
-      assert.deepEqual(deliveredDispatches, ["job-due", "job-future"]);
-
-      // Crash recovery: simulate stuck row status=9 updated 10 minutes ago
-      await iso.db.execute(
-        "UPDATE outbox_messages SET status = 9, updated_at = '2026-12-04T09:50:00Z' WHERE id = 'job-due'",
-      );
-      const recovered = await worker.recoverStuck();
-      assert.equal(recovered, 1);
-      const recRow = await iso.db.query("SELECT status, retry_count, error_message FROM outbox_messages WHERE id = 'job-due'");
-      assert.equal(recRow.ok && Number(recRow.value.rows[0]?.["status"]), 0);
-      assert.equal(recRow.ok && Number(recRow.value.rows[0]?.["retry_count"]), 1);
-      assert.equal(recRow.ok && recRow.value.rows[0]?.["error_message"], "lease expired");
     } finally {
       await iso.drop();
     }

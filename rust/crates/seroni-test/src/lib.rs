@@ -15,6 +15,10 @@
 //! Each `#[tokio::test]` runs its own runtime, so nothing here shares a connection pool between
 //! tests: only server addresses are shared, and every test opens its own connections.
 
+mod outbox;
+
+pub use outbox::{OutboxPush, outbox_pushes};
+
 use std::error::Error;
 use std::process::{self, Command};
 use std::sync::Mutex;

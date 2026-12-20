@@ -38,6 +38,15 @@ type OrderPaid struct {
 	OrderID string `json:"orderId"`
 }
 
+// ShipmentLabel is the payload of the acme:warehouse:shipment-label job.
+type ShipmentLabel struct {
+	ShipmentID string `json:"shipmentId"`
+}
+
+// PrintLabel is the job type of the label job: the use case sends it, and a handler registered with
+// logres.OnJob(fc.Receivers(), PrintLabel, ...) receives it as a ShipmentLabel.
+var PrintLabel = usecase.MustJobType[ShipmentLabel]("acme:warehouse:shipment-label")
+
 // PackShipmentUseCase packs a shipment for a paid order.
 type PackShipmentUseCase struct {
 	usecase.NoValidation[PackShipment]
@@ -62,8 +71,7 @@ func (u PackShipmentUseCase) Execute(_ context.Context, cx fw.Context, cmd useca
 	if u.Target == "" {
 		return plan, nil
 	}
-	job, err := usecase.NewDispatchJob("acme:warehouse:shipment-label", u.Target,
-		usecase.JSONPayload(map[string]string{"shipmentId": s.ID}))
+	job, err := PrintLabel.Job(u.Target, ShipmentLabel{ShipmentID: s.ID})
 	if err != nil {
 		return nil, err
 	}

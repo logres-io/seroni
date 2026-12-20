@@ -22,7 +22,7 @@ interface Frame {
 
 /** Reads frames of an event stream, parsed as a client does. */
 class Reader {
-  readonly #reader: ReadableStreamDefaultReader<Uint8Array>;
+  readonly #reader: Pick<ReadableStreamDefaultReader<Uint8Array>, "read" | "cancel">;
   #buf = "";
   constructor(res: Response) {
     assert.ok(res.body);

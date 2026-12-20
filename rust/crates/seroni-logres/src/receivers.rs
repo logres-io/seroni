@@ -1,5 +1,6 @@
 //! Signed webhook receivers for FlowCatalyst dispatch jobs and scheduled jobs (contract sections 4, 4a, 4b).
 
+use std::any::type_name;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -11,6 +12,7 @@ use bytes::Bytes;
 use http::{HeaderMap, HeaderName, HeaderValue, Method, Response, StatusCode, header};
 use jiff::Timestamp;
 use regex::Regex;
+use serde::de::DeserializeOwned;
 use serde::de::{Error as DeError, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value};
@@ -24,6 +26,9 @@ use tokio::sync::Notify;
 use tokio::time::{sleep, timeout};
 use tokio_util::sync::CancellationToken;
 
+use seroni_usecase::JobType;
+
+use crate::catalog::Catalog;
 use crate::client::PlatformClient;
 use crate::gate::{SIGNATURE_HEADER, SignatureGate, TIMESTAMP_HEADER, hmac_hex};
 
@@ -169,6 +174,66 @@ pub enum DispatchResult {
 pub type DispatchHandler = Arc<
     dyn Fn(Context, Delivery) -> BoxFuture<'static, Result<DispatchResult, String>> + Send + Sync,
 >;
+
+/// A delivery of a declared job type: the metadata and the data decoded into the job type's payload
+/// type (`None` when the delivery carried no data).
+#[derive(Debug, Clone)]
+pub struct JobDelivery<T> {
+    /// Delivery metadata.
+    pub meta: DeliveryMeta,
+    /// The delivery's data as the job type's payload.
+    pub data: Option<T>,
+}
+
+/// Async handler of a declared job type ([`Receivers::on_job`]).
+pub type JobTypeHandler<T> = Arc<
+    dyn Fn(Context, JobDelivery<T>) -> BoxFuture<'static, Result<DispatchResult, String>>
+        + Send
+        + Sync,
+>;
+
+/// One job type of the application, as [`Receivers::job_types`] lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JobTypeEntry {
+    /// The job type's code.
+    pub code: String,
+    /// The Rust type of its payload, as [`std::any::type_name`] prints it.
+    pub payload_type: String,
+    /// The module that declared it with [`crate::ModuleDefinitions::job_type`]; empty when it is
+    /// only received.
+    pub module: String,
+    /// The dispatch endpoints that receive it, sorted, `""` for the default endpoint; empty for a
+    /// job type the application only sends.
+    pub endpoints: Vec<String>,
+}
+
+/// What the receivers know of one job type code.
+struct KnownJobType {
+    payload: String,
+    module: String,
+    endpoints: Vec<String>,
+}
+
+impl KnownJobType {
+    fn origin(&self) -> String {
+        if self.module.is_empty() {
+            let list: Vec<String> = self
+                .endpoints
+                .iter()
+                .map(|e| {
+                    if e.is_empty() {
+                        "the default endpoint".to_owned()
+                    } else {
+                        format!("endpoint '{e}'")
+                    }
+                })
+                .collect();
+            format!("received on {}", list.join(", "))
+        } else {
+            format!("declared by module '{}'", self.module)
+        }
+    }
+}
 
 /// Event type of a field-worker suspension, as the platform writes it.
 pub const FIELD_WORKER_SUSPENDED_EVENT: &str = "platform:iam:field-worker:suspended";
@@ -779,6 +844,7 @@ pub struct Receivers {
     dispatch: Mutex<DispatchTable>,
     named: Mutex<HashMap<String, DispatchTable>>,
     jobs: Mutex<HashMap<String, RegisteredJob>>,
+    job_types: Mutex<HashMap<String, KnownJobType>>,
 }
 
 impl Receivers {
@@ -795,6 +861,7 @@ impl Receivers {
             dispatch: Mutex::new(DispatchTable::default()),
             named: Mutex::new(HashMap::new()),
             jobs: Mutex::new(HashMap::new()),
+            job_types: Mutex::new(HashMap::new()),
         }
     }
 
@@ -880,6 +947,172 @@ impl Receivers {
             .entry(endpoint.to_owned())
             .or_default()
             .register(pattern, handler)
+    }
+
+    /// Registers the handler of a declared job type on the default endpoint
+    /// (`POST {prefix}/dispatch`): exactly the job type's code, never a pattern, with its payload
+    /// type, so the sender's [`JobType::job`] and this handler cannot disagree on either
+    /// (write-path contract section 7b). Data that does not decode into `T` answers `Reject`,
+    /// "the data of {code} does not decode into {type}". It is listed by [`Receivers::job_types`]
+    /// and need not be declared in the definitions as well.
+    ///
+    /// # Errors
+    ///
+    /// A second handler for the code on this endpoint, or a code that has another payload type in
+    /// the application: declared in the definitions or received elsewhere (one code has one payload
+    /// type).
+    pub fn on_job<T>(&self, job_type: &JobType<T>, handler: JobTypeHandler<T>) -> Result<(), String>
+    where
+        T: DeserializeOwned + Send + 'static,
+    {
+        self.register_job("", job_type, handler)
+    }
+
+    /// [`Receivers::on_job`] on the named endpoint `POST {prefix}/dispatch/{endpoint}`. A durable
+    /// timer or a process manager's job is received on a named endpoint of its own.
+    ///
+    /// # Errors
+    ///
+    /// As [`Receivers::on_job`], and a malformed endpoint name.
+    pub fn on_job_named<T>(
+        &self,
+        endpoint: &str,
+        job_type: &JobType<T>,
+        handler: JobTypeHandler<T>,
+    ) -> Result<(), String>
+    where
+        T: DeserializeOwned + Send + 'static,
+    {
+        validate_endpoint(endpoint)?;
+        self.register_job(endpoint, job_type, handler)
+    }
+
+    fn register_job<T>(
+        &self,
+        endpoint: &str,
+        job_type: &JobType<T>,
+        handler: JobTypeHandler<T>,
+    ) -> Result<(), String>
+    where
+        T: DeserializeOwned + Send + 'static,
+    {
+        let code = job_type.code();
+        let payload = job_type.payload_type();
+        // job_types is locked first, then a dispatch table, wherever both are held
+        let mut known = self
+            .job_types
+            .lock()
+            .map_err(|_| "job type lock poisoned".to_owned())?;
+        if let Some(k) = known.get(code)
+            && k.payload != payload
+        {
+            return Err(format!(
+                "job type '{code}' is {} with payload {} and cannot be received with payload {payload}: one code has one payload type",
+                k.origin(),
+                k.payload
+            ));
+        }
+        let wrapped: DispatchHandler = Arc::new(move |ctx: Context, delivery: Delivery| {
+            let handler = Arc::clone(&handler);
+            Box::pin(async move {
+                let data = match delivery.data {
+                    None => None,
+                    Some(v) => match serde_json::from_value::<T>(v) {
+                        Ok(t) => Some(t),
+                        Err(_) => {
+                            return Ok(DispatchResult::Reject(format!(
+                                "the data of {} does not decode into {}",
+                                delivery.meta.event_type,
+                                type_name::<T>()
+                            )));
+                        }
+                    },
+                };
+                handler(
+                    ctx,
+                    JobDelivery {
+                        meta: delivery.meta,
+                        data,
+                    },
+                )
+                .await
+            })
+        });
+        if endpoint.is_empty() {
+            self.on_dispatch(code, wrapped)?;
+        } else {
+            self.on_dispatch_named(endpoint, code, wrapped)?;
+        }
+        let entry = known
+            .entry(code.to_owned())
+            .or_insert_with(|| KnownJobType {
+                payload: payload.to_owned(),
+                module: String::new(),
+                endpoints: Vec::new(),
+            });
+        entry.endpoints.push(endpoint.to_owned());
+        Ok(())
+    }
+
+    /// Records the job types a validated [`Catalog`] declares as sent, so that a registration of
+    /// the same code with another payload type fails ([`Receivers::on_job`]). Call it once, after
+    /// [`crate::Definitions::catalog`] and before registering handlers.
+    ///
+    /// # Errors
+    ///
+    /// When the receivers already know a declared code.
+    pub fn declare_job_types(&self, catalog: &Catalog) -> Result<(), String> {
+        let mut known = self
+            .job_types
+            .lock()
+            .map_err(|_| "job type lock poisoned".to_owned())?;
+        for d in catalog.job_types() {
+            if let Some(k) = known.get(&d.code) {
+                return Err(format!(
+                    "job type '{}' declared by module '{}' is already {}",
+                    d.code,
+                    d.module,
+                    k.origin()
+                ));
+            }
+        }
+        for d in catalog.job_types() {
+            known.insert(
+                d.code.clone(),
+                KnownJobType {
+                    payload: d.payload_type.clone(),
+                    module: d.module.clone(),
+                    endpoints: Vec::new(),
+                },
+            );
+        }
+        Ok(())
+    }
+
+    /// The application's declared job types (write-path contract section 7b), sorted by code: those
+    /// its definitions declare ([`Receivers::declare_job_types`]) and those its receivers take
+    /// ([`Receivers::on_job`]), one entry per code with the declaring module and the receiving
+    /// endpoints. Nothing is found by scanning: a job type is listed only when it was given here.
+    #[must_use]
+    pub fn job_types(&self) -> Vec<JobTypeEntry> {
+        let Ok(known) = self.job_types.lock() else {
+            return Vec::new();
+        };
+        let mut out: Vec<JobTypeEntry> = known
+            .iter()
+            .map(|(code, k)| {
+                let mut endpoints = k.endpoints.clone();
+                endpoints.sort();
+                JobTypeEntry {
+                    code: code.clone(),
+                    payload_type: k.payload.clone(),
+                    module: k.module.clone(),
+                    endpoints,
+                }
+            })
+            .collect();
+        out.sort_by(|a, b| a.code.cmp(&b.code));
+        out
     }
 
     /// Registers a scheduled-job handler (`POST {prefix}/scheduled-jobs`).

@@ -84,7 +84,14 @@ func unquote(v string) string {
 }
 
 func sanitizeLoginHint(raw string) string {
-	s := strings.ToLower(strings.TrimSpace(raw))
+	// ASCII letters only are lowered, as Rust and TypeScript do: Unicode case mapping differs between
+	// runtimes and can change a string's length. The limit counts UTF-8 bytes.
+	s := strings.Map(func(r rune) rune {
+		if 'A' <= r && r <= 'Z' {
+			return r + ('a' - 'A')
+		}
+		return r
+	}, strings.TrimSpace(raw))
 	if s == "" || len(s) > 320 {
 		return ""
 	}

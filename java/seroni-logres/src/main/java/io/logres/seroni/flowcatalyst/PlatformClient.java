@@ -131,6 +131,26 @@ public final class PlatformClient {
   }
 
   /**
+   * The base URL of the platform's push gateway, {@code {logres.base-url}/api} (trailing
+   * slashes of the base dropped): the address a push reader subscribes and listens at ({@code POST
+   * {base}/push/subscriptions}, {@code GET {base}/push/stream}). A server-rendered page listens
+   * there from the browser, so the application hands this value to the UI module when it builds it
+   * ({@code Views.Builder#pushGateway}), which does not depend on this module (server-rendered-ui
+   * contract section 21 rule 6).
+   *
+   * <p>It is the address this service calls the platform at. A deployment whose service reaches
+   * the platform over an internal address gives the UI module the public one from its own
+   * configuration instead: a browser has to reach it.
+   *
+   * @return {@code {base-url}/api}
+   * @throws IllegalStateException when the module is disabled (build the UI module without a
+   *     gateway then)
+   */
+  public String pushBaseUrl() {
+    return baseUrl().toString().replaceAll("/+$", "") + "/api";
+  }
+
+  /**
    * The code of this application on the platform ({@code logres.application}).
    *
    * @return the application code

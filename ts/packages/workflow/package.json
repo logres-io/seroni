@@ -1,6 +1,6 @@
 {
   "name": "@seroni/workflow",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "exports": {
@@ -19,6 +19,7 @@
   },
   "devDependencies": {
     "@seroni/logres": "workspace:*",
+    "@seroni/push-server": "workspace:*",
     "@seroni/ratelimit": "workspace:*",
     "@seroni/runtime": "workspace:*",
     "@seroni/testing": "workspace:*"

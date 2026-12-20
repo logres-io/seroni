@@ -13,5 +13,13 @@
     "version" : 3,
     "description" : "outbox worker indexes",
     "checksum" : "2b5b57c7b4ba794ddd89a1766a49a5466a38fb14caf15b32605ab67d015b3911"
+  }, {
+    "version" : 4,
+    "description" : "drop outbox worker indexes",
+    "checksum" : "92b827c46ac2572fafcbabf8efd3ba421841c8384975cca4d400daa5c5ca888e"
+  }, {
+    "version" : 5,
+    "description" : "outbox messages pending age index",
+    "checksum" : "23a5761a8443cbd39c1a89e24d4df3caffbefdcdbea07c865c4deb6ed003b784"
   } ]
 }

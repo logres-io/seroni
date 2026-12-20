@@ -31,6 +31,8 @@ import {
 import type { Db, DbError, Tx } from "@seroni/db";
 import type { Lease, LockStore } from "@seroni/locks";
 import { json, problem, readBody, route, type Route } from "@seroni/http";
+import { validateSchema } from "@seroni/schema";
+import { isJobType, type JobType } from "@seroni/usecase";
 import { runDispatchOnce, type OnceResult } from "./migrations.ts";
 import {
   HEADER_LEGACY_CLIENT,
@@ -138,6 +140,42 @@ export type DispatchHandler = (
   delivery: DispatchDelivery,
   signal: AbortSignal,
 ) => Promise<DispatchResult | null | undefined> | DispatchResult | null | undefined;
+
+/** A delivery of a declared job type: its data decoded by the job type's schema; `null` when the job carries none. */
+export type JobDelivery<T> = Omit<DispatchDelivery, "data"> & { readonly data: T | null };
+
+/** The handler of a declared job type (`Receivers.onJob`). */
+export type JobHandler<T> = (
+  ctx: Context,
+  delivery: JobDelivery<T>,
+  signal: AbortSignal,
+) => Promise<DispatchResult | null | undefined> | DispatchResult | null | undefined;
+
+/** One job type of the application, as `Receivers.jobTypes` and the module's `jobTypes` list it (write-path contract section 7b). */
+export interface JobTypeEntry {
+  readonly code: string;
+  /** The job type's `payloadName`. */
+  readonly payloadName: string;
+  /** The payload's JSON Schema, from the job type's schema. */
+  readonly payloadSchema: Readonly<Record<string, unknown>>;
+  /** The definitions declared it (`definitions.jobTypes`); `false` when it is only received. */
+  readonly declared: boolean;
+  /** The dispatch endpoints that receive it, sorted, `""` for the default one; empty when it is only sent. */
+  readonly endpoints: readonly string[];
+}
+
+/** What the receivers know of one job type code. */
+interface KnownJobType {
+  readonly type: JobType<unknown>;
+  declared: boolean;
+  readonly endpoints: string[];
+}
+
+function endpointList(endpoints: readonly string[]): string {
+  return endpoints.map((e) => (e === "" ? "the default endpoint" : `endpoint '${e}'`)).join(", ");
+}
+
+const NOT_DECLARED = "not a declared job type: declare it with jobType or parseJobType of @seroni/usecase";
 
 /** Asked before a dispatch handler runs (the client lifecycle's gate); set by `Receivers.gateClients`. */
 export interface DeliveryGate {
@@ -448,6 +486,8 @@ export class Receivers {
     { readonly handler: ScheduledJobHandler; readonly alwaysConcurrent: boolean }
   >();
   readonly #backgroundTasks = new Set<Promise<void>>();
+  /** The declared job types it receives (`onJob`) or the definitions declare, by code. */
+  readonly #jobTypes = new Map<string, KnownJobType>();
 
   constructor(opts: ReceiversOptions) {
     // seroni-lint-ignore literal-of: a malformed code is a mistake in the code that builds this; the module has checked its setting
@@ -496,6 +536,85 @@ export class Receivers {
     }
     map.set(pattern, handler);
     return this;
+  }
+
+  /**
+   * Registers the handler of a declared job type on the default endpoint (POST {receivers path}/dispatch):
+   * exactly the job type's code, never a pattern, so the sender's `JobType.job` and this handler cannot disagree on
+   * the code or the payload (write-path contract section 7b, flowcatalyst contract section 4). The data is decoded
+   * with the job type's schema; data that does not decode is rejected (422, `FlowCatalyst-Outcome: reject`). A code
+   * has one payload schema in the application: a code the definitions declare, or received elsewhere, with another
+   * schema throws, and so does a second handler for the code on the same endpoint. The job type is listed by
+   * `jobTypes()` with the endpoint; it need not be declared as well.
+   */
+  onJob<T>(type: JobType<T>, handler: JobHandler<T>): this {
+    this.#registerJob("", type, handler);
+    return this;
+  }
+
+  /** `onJob` on the named endpoint POST {receivers path}/dispatch/{endpoint}, the name as `onDispatchNamed` takes it. */
+  onJobNamed<T>(endpoint: string, type: JobType<T>, handler: JobHandler<T>): this {
+    if (!ENDPOINT_NAME_RE.test(endpoint)) throw new Error(malformedEndpoint(endpoint));
+    this.#registerJob(endpoint, type, handler);
+    return this;
+  }
+
+  #registerJob<T>(endpoint: string, type: JobType<T>, handler: JobHandler<T>): void {
+    if (!isJobType(type)) throw new Error(NOT_DECLARED);
+    const code = type.code;
+    const known = this.#jobTypes.get(code);
+    if (known !== undefined && known.type.schema !== type.schema) {
+      const origin = known.declared ? "declared in the definitions" : `received on ${endpointList(known.endpoints)}`;
+      throw new Error(`job type '${code}' is ${origin} with ${known.type.payloadName} and cannot be received with another schema (${type.payloadName}): one code has one payload schema`);
+    }
+    const run: DispatchHandler = (ctx, delivery, signal) => {
+      let data: T | null = null;
+      if (delivery.data !== null && delivery.data !== undefined) {
+        const decoded = validateSchema(type.schema, delivery.data);
+        if (!decoded.ok) return DispatchResults.reject(`the data of ${delivery.eventType} does not decode into ${type.payloadName}`);
+        data = decoded.value as T;
+      }
+      return handler(ctx, { ...delivery, data }, signal);
+    };
+    if (endpoint === "") this.onDispatch(code, run);
+    else this.onDispatchNamed(endpoint, code, run);
+    if (known === undefined) this.#jobTypes.set(code, { type: type as JobType<unknown>, declared: false, endpoints: [endpoint] });
+    else known.endpoints.push(endpoint);
+  }
+
+  /**
+   * Records the job types the definitions declare (`definitions.jobTypes`), before any handler is registered: the
+   * integration module calls it once they are validated.
+   */
+  declareJobTypes(types: readonly JobType<unknown>[]): void {
+    for (const t of types) {
+      if (!isJobType(t)) throw new Error(NOT_DECLARED);
+      const known = this.#jobTypes.get(t.code);
+      if (known === undefined) {
+        this.#jobTypes.set(t.code, { type: t, declared: true, endpoints: [] });
+      } else if (known.type.schema !== t.schema) {
+        throw new Error(`job type '${t.code}' is received on ${endpointList(known.endpoints)} with ${known.type.payloadName} and cannot be declared with another schema (${t.payloadName}): one code has one payload schema`);
+      } else {
+        known.declared = true;
+      }
+    }
+  }
+
+  /**
+   * The application's declared job types, sorted by code: those the definitions declare and those the handlers
+   * receive, one entry per code. Complete once every handler is registered. Nothing is found by scanning: a job
+   * type is listed only when it was given to the receivers or the definitions.
+   */
+  jobTypes(): readonly JobTypeEntry[] {
+    return [...this.#jobTypes]
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([code, k]) => ({
+        code,
+        payloadName: k.type.payloadName,
+        payloadSchema: k.type.schema.toJsonSchema(),
+        declared: k.declared,
+        endpoints: [...k.endpoints].sort(),
+      }));
   }
 
   /** Puts `gate` in front of every dispatch delivery that names a client; a second one replaces the first. */

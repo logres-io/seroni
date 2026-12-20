@@ -49,7 +49,7 @@ function setup() {
         path: "/api/loads",
         auth: { context: true, permission: permission("yard:load:write") },
         middleware: [requireFieldSource()],
-        handler: (req, c) => seen.push(c.ctx) && json(200, { worker: getFieldPrincipal(req)?.workerCode, client: c.ctx.client }),
+        handler: (req, c) => (seen.push(c.ctx), json(200, { worker: getFieldPrincipal(req)?.workerCode, client: c.ctx.client })),
       }),
     ],
   });

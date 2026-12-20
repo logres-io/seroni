@@ -17,7 +17,20 @@
 //	restart    fanout, and at -restart-at run -restart-cmd (it must kill -9 and start the server again);
 //	           time until every stream is back, pushes lost, resets seen
 //
-// See docs/push-load-test-results.md for the method and loadtest.sh for the processes.
+// The streams are opened on the demo server by default. With -stream-host (and -stream-port,
+// -stream-ports) they are opened on another host that serves /api/push/subscriptions and
+// /api/push/stream: the platform's push gateway. The tickets and the pushes then come from the
+// service publisher (../service, at -host and -port with -ports 1), whose pushes are PUSH rows the
+// platform's outbox poller posts to the gateway, so the delay measured is the whole chain's.
+// -pid-file is then the gateway's, -metrics-url its Prometheus listener, and -debug-port 0 says
+// there is no debug port to read.
+//
+// A push whose data carries n (the service publisher's count of its topic's pushes, in the order
+// their rows were written) is also checked for order: a stream that sees n not rise counts one
+// outOfOrder.
+//
+// See docs/push-load-test-results.md for the method, loadtest.sh for the demo server's processes
+// and gateway-loadtest.sh for the chain through the gateway.
 package main
 
 import (
@@ -45,10 +58,16 @@ import (
 )
 
 type config struct {
-	mode         string
-	host         string
-	port, ports  int
+	mode        string
+	host        string
+	port, ports int
+	// the stream side, when it is not the application's: the platform's push gateway
+	streamHost   string
+	streamPort   int
+	streamPorts  int
 	debugPort    int
+	metricsURL   string
+	app          string
 	streams      int
 	topics       int
 	rate         float64
@@ -80,7 +99,12 @@ func main() {
 	flag.StringVar(&c.host, "host", "127.0.0.1", "server address")
 	flag.IntVar(&c.port, "port", 18100, "first server port")
 	flag.IntVar(&c.ports, "ports", 8, "number of consecutive server ports connections are spread over")
-	flag.IntVar(&c.debugPort, "debug-port", 18199, "the server's debug port (stats, pprof)")
+	flag.StringVar(&c.streamHost, "stream-host", "", "where /api/push/subscriptions and /api/push/stream are served, when it is not -host (the platform's push gateway)")
+	flag.IntVar(&c.streamPort, "stream-port", 0, "first stream port (default -port)")
+	flag.IntVar(&c.streamPorts, "stream-ports", 0, "number of consecutive stream ports (default -ports)")
+	flag.IntVar(&c.debugPort, "debug-port", 18199, "the server's debug port (stats, pprof); 0: it has none")
+	flag.StringVar(&c.metricsURL, "metrics-url", "", "where the server's metrics are read at the end (default: /metrics of -host and -port)")
+	flag.StringVar(&c.app, "app", "pushdemo", "the application code: the first segment of every topic")
 	flag.IntVar(&c.streams, "streams", 1000, "streams to open")
 	flag.IntVar(&c.topics, "topics", 0, "topics (default: one per stream; 1 for broadcast)")
 	flag.Float64Var(&c.rate, "rate", 1000, "pushes per second (fanout, restart)")
@@ -143,6 +167,7 @@ type stream struct {
 	id     int32
 	token  string
 	lastID int64
+	lastN  int64 // the n of the last push that carried one
 	hadUp  bool
 	mu     sync.Mutex // guards seqs
 	seqs   []int32
@@ -174,6 +199,7 @@ type gen struct {
 	resets     atomic.Int64
 	authExp    atomic.Int64
 	recv       atomic.Int64
+	disorder   atomic.Int64 // pushes whose n did not rise on their stream
 	lastSlow   atomic.Int64 // unix nanos of the last receipt that was over a second late
 	firstUpAft atomic.Int64
 
@@ -200,13 +226,38 @@ func newGen(c *config) *gen {
 	return g
 }
 
-func (g *gen) addr(i int) string {
-	return net.JoinHostPort(g.c.host, strconv.Itoa(g.c.port+i%g.c.ports))
+// streamTarget is where the streams are opened: the push gateway given with -stream-host (and
+// -stream-port, -stream-ports), else the demo server itself.
+func (c config) streamTarget() (host string, port, ports int) {
+	host, port, ports = c.streamHost, c.streamPort, c.streamPorts
+	if host == "" {
+		host = c.host
+	}
+	if port <= 0 {
+		port = c.port
+	}
+	if ports <= 0 {
+		ports = c.ports
+	}
+	return host, port, ports
 }
 
-func (g *gen) base(i int) string { return "http://" + g.addr(i) }
+// addr is the address stream i is subscribed and read on.
+func (g *gen) addr(i int) string {
+	host, port, ports := g.c.streamTarget()
+	return net.JoinHostPort(host, strconv.Itoa(port+i%ports))
+}
 
-func topicName(k int) string { return "pushdemo:t:" + strconv.Itoa(k) }
+// base is the URL of the demo server's port i (tickets, publishing, health, metrics).
+func (g *gen) base(i int) string {
+	return "http://" + net.JoinHostPort(g.c.host, strconv.Itoa(g.c.port+i%g.c.ports))
+}
+
+// streamBase is the URL of the host that serves stream i.
+func (g *gen) streamBase(i int) string { return "http://" + g.addr(i) }
+
+// topicName is topic k of the application.
+func (c config) topicName(k int) string { return c.app + ":t:" + strconv.Itoa(k) }
 
 // ---- result ----
 
@@ -522,7 +573,8 @@ func (g *gen) dial(ctx context.Context, s *stream) (net.Conn, error) {
 	}
 	var lastErr error
 	for try := range 6 {
-		lp := 25000 + (int(s.id)/g.c.ports+try*997)%24000
+		_, _, streamPorts := g.c.streamTarget()
+		lp := 25000 + (int(s.id)/streamPorts+try*997)%24000
 		d := net.Dialer{
 			Timeout:   20 * time.Second,
 			LocalAddr: &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: lp},
@@ -568,6 +620,12 @@ func (g *gen) onPush(s *stream, data []byte) {
 	g.recv.Add(1)
 	if d > int64(time.Second) {
 		g.lastSlow.Store(now)
+	}
+	if n := numAfter(data, `"n":`); n != 0 {
+		if n <= s.lastN {
+			g.disorder.Add(1)
+		}
+		s.lastN = n
 	}
 	if g.c.track {
 		s.mu.Lock()
@@ -731,8 +789,8 @@ func (g *gen) subscribe(ctx context.Context, s *stream) error {
 	if err != nil {
 		return err
 	}
-	body, _ := json.Marshal(map[string]any{"topics": []string{topicName(g.topicOf(s))}, "tickets": []string{t}})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, g.base(int(s.id))+"/api/push/subscriptions", bytes.NewReader(body))
+	body, _ := json.Marshal(map[string]any{"topics": []string{g.c.topicName(g.topicOf(s))}, "tickets": []string{t}})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, g.streamBase(int(s.id))+"/api/push/subscriptions", bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
@@ -882,7 +940,7 @@ func (g *gen) publishLoop(ctx context.Context) {
 		for i := range items {
 			seq := g.nextSeq
 			g.nextSeq++
-			items[i] = item{Seq: seq, Topic: topicName(int(seq % int64(g.c.topics)))}
+			items[i] = item{Seq: seq, Topic: g.c.topicName(int(seq % int64(g.c.topics)))}
 		}
 		n++
 		port := n
@@ -1008,7 +1066,7 @@ func (g *gen) broadcast(ctx context.Context, res *result, sample func(string)) e
 	for i := range c.bcastCount {
 		seq := g.nextSeq
 		g.nextSeq++
-		g.publishBatch(ctx, []item{{Seq: seq, Topic: topicName(0)}}, i)
+		g.publishBatch(ctx, []item{{Seq: seq, Topic: c.topicName(0)}}, i)
 		time.Sleep(c.bcastGap)
 	}
 	time.Sleep(c.settle)
@@ -1098,7 +1156,7 @@ func (g *gen) verify() map[string]int {
 	}
 	return map[string]int{
 		"expectedDeliveries": expected, "received": int(g.recv.Load()), "missing": missing,
-		"duplicates": dups, "receivedButUnacked": unacked, "streams": g.c.streams,
+		"duplicates": dups, "outOfOrder": int(g.disorder.Load()), "receivedButUnacked": unacked, "streams": g.c.streams,
 	}
 }
 
@@ -1222,27 +1280,35 @@ func (g *gen) sample(label string) sampleRow {
 	me := os.Getpid()
 	s.GenRSSKB, s.GenCPUSec = rssKB(me), cpuSeconds(me)
 	var st map[string]int64
-	resp, err := g.httpc.Get("http://" + net.JoinHostPort(g.c.host, strconv.Itoa(g.c.debugPort)) + "/debug/stats")
-	if err == nil {
-		_ = json.NewDecoder(resp.Body).Decode(&st)
-		_ = resp.Body.Close()
+	if g.c.debugPort > 0 {
+		resp, err := g.httpc.Get("http://" + net.JoinHostPort(g.c.host, strconv.Itoa(g.c.debugPort)) + "/debug/stats")
+		if err == nil {
+			_ = json.NewDecoder(resp.Body).Decode(&st)
+			_ = resp.Body.Close()
+		}
 	}
 	s.HeapAlloc, s.HeapInuse, s.HeapSys, s.StackInuse = st["heapAlloc"], st["heapInuse"], st["heapSys"], st["stackInuse"]
 	s.Goroutines, s.FDs, s.NumGC = st["goroutines"], st["fds"], st["numGC"]
 	return s
 }
 
-// serverMetrics returns the server's fw_push_* metric lines.
+// serverMetrics returns the server's fw_push_* metric lines, and the gateway's own fc_push_* ones
+// when -metrics-url is the platform's.
 func (g *gen) serverMetrics() []string {
-	resp, err := g.httpc.Get(g.base(0) + "/metrics")
+	url := g.c.metricsURL
+	if url == "" {
+		url = g.base(0) + "/metrics"
+	}
+	resp, err := g.httpc.Get(url)
 	if err != nil {
 		return nil
 	}
 	defer resp.Body.Close()
 	var out []string
 	sc := bufio.NewScanner(resp.Body)
+	sc.Buffer(nil, 1<<20)
 	for sc.Scan() {
-		if t := sc.Text(); strings.HasPrefix(t, "fw_push_") {
+		if t := sc.Text(); strings.HasPrefix(t, "fw_push_") || strings.HasPrefix(t, "fc_push_") {
 			out = append(out, t)
 		}
 	}

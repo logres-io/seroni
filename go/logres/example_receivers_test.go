@@ -12,6 +12,7 @@ import (
 	"seroni.logres.io/go/httpfw"
 	"seroni.logres.io/go/locks"
 	"seroni.logres.io/go/logres"
+	"seroni.logres.io/go/usecase"
 )
 
 // OrderPlaced is the data of the acme:sales:order:placed event.
@@ -30,7 +31,7 @@ func ExampleBuild() {
 			if err != nil {
 				return nil, err
 			}
-			// register handlers here (OnDispatch, OnScheduledJob), then:
+			// register handlers here (OnJob, OnDispatch, OnScheduledJob), then:
 			routes, err := fc.Routes()
 			if err != nil {
 				return nil, err
@@ -98,6 +99,53 @@ func ExampleOnDispatchNamed() {
 			})
 	}
 	_ = register
+}
+
+// InvoiceExport is the payload of the acme:billing:invoice-export job.
+type InvoiceExport struct {
+	InvoiceID string `json:"invoiceId"`
+}
+
+// BillingExport is a declared job type: its code bound to its payload type, declared once next to
+// the payload type and used by both ends.
+var BillingExport = usecase.MustJobType[InvoiceExport]("acme:billing:invoice-export")
+
+// OnJob registers the handler of a declared job type: exactly its code, with its payload type as
+// the delivery's data, so the handler and the use case that sends the job (BillingExport.Job) cannot
+// disagree on either. OnJobNamed does the same on a named endpoint, the place of a timer or a
+// process manager. Keep OnDispatch for event types, patterns and codes built at run time.
+func ExampleOnJob() {
+	register := func(fc *logres.Platform, db *database.DB) error {
+		return logres.OnJob(fc.Receivers(), BillingExport,
+			func(ctx context.Context, cx fw.Context, d logres.Delivery[InvoiceExport]) (logres.DispatchResult, error) {
+				if d.Data.InvoiceID == "" {
+					return logres.Reject{Reason: "the export names no invoice"}, nil
+				}
+				_, err := logres.Once(ctx, d.Meta, db, "export-invoice", func(ctx context.Context, tx *database.Tx) (struct{}, error) {
+					_, err := tx.Conn().Exec(ctx, "INSERT INTO invoice_exports (invoice_id) VALUES ($1)", d.Data.InvoiceID)
+					return struct{}{}, err
+				})
+				if err != nil {
+					return nil, err // transient: the platform retries
+				}
+				return logres.Ack{}, nil
+			})
+	}
+	_ = register
+}
+
+// Platform.JobTypes lists the job types given to the module: those the definitions declare (the
+// ones the application sends to another application) and those the receivers take with OnJob.
+func ExamplePlatform_JobTypes() {
+	declare := func(d *logres.Declared) {
+		d.Definitions("billing").JobTypes(BillingExport)
+	}
+	list := func(fc *logres.Platform) {
+		for _, jt := range fc.JobTypes() {
+			fmt.Println(jt.Code, jt.PayloadType, jt.Module, jt.Endpoints)
+		}
+	}
+	_, _ = declare, list
 }
 
 // Receivers.OnDispatchRaw registers an untyped handler: the data arrives as raw JSON. It suits a
@@ -202,7 +250,8 @@ func ExampleDeliveryClient_IsZero() {
 }
 
 // OnFieldRevocation receives the platform's field-worker revocation events. Type-switch on the
-// event; PushHolder names the push streams the revocation ends.
+// event. A service hosts no push stream (the gateway ends the streams of a revoked field login
+// itself), so there is nothing to end here.
 func ExampleOnFieldRevocation() {
 	register := func(fc *logres.Platform) error {
 		return logres.OnFieldRevocation(fc.Receivers(),
@@ -219,13 +268,6 @@ func ExampleOnFieldRevocation() {
 			})
 	}
 	_ = register
-}
-
-// PushHolder names the push streams a field revocation ends, to hand to the push module.
-func ExamplePushHolder() {
-	h := logres.PushHolder(logres.DeviceRevoked{DeviceID: "dev_1", ClientID: "acme"})
-	fmt.Println(h.Device)
-	// Output: dev_1
 }
 
 // RequireLiveField is route middleware for an action that cannot wait for a field access token to

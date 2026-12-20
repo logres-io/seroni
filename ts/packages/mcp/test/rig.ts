@@ -195,6 +195,7 @@ function fakeSpan(into: RecordedSpan[], kind: SpanKindName, name: string, attrs:
     rename: () => {},
     markFailed: () => void (rec.failed = true),
     trustCaller: () => {},
+    markStream: () => {},
     carrier: () => undefined,
     end: () => void (rec.ended = true),
   };

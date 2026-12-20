@@ -1,4 +1,4 @@
-// One object an application creates at start-up (main.ts) and hands to @seroni/ui's plugin:
+// One object an application creates at start-up (main.ts) and hands to @seroni/nuxt-ui's plugin:
 //
 //   import { createApiRuntime, installSessionGuard } from "@seroni/api-runtime";  // first import
 //   import { client } from "./api/client.gen";

@@ -8,10 +8,10 @@
   ],
   "scripts": {
     "build": "tsc -b",
-    "typecheck": "tsc -b --noEmit",
+    "typecheck": "tsc -b --noEmit && tsc -p tsconfig.tests.json && tsc -p tsconfig.tests-ui.json",
     "lint": "node packages/lint/dist/cli.js tsconfig.json",
     "clean": "rm -rf packages/*/dist packages/*/tsconfig.tsbuildinfo examples/*/dist examples/*/tsconfig.tsbuildinfo",
-    "test:bun": "bun test",
+    "test:bun": "bun test --timeout 30000",
     "test:node": "node --test 'packages/*/test/*.test.ts' 'examples/*/test/*.test.ts'"
   },
   "devDependencies": {

@@ -1,9 +1,9 @@
-/* @seroni/ui theme: Nuxt UI's design tokens with the FlowCatalyst palette
+/* @seroni/nuxt-ui theme: Nuxt UI's design tokens with the FlowCatalyst palette
    (docs/ui/nuxt-native.md, "Theme"). Import it after Nuxt UI, in the application's one CSS entry:
 
      @import "tailwindcss";
      @import "@nuxt/ui";
-     @import "@seroni/ui/theme.css";
+     @import "@seroni/nuxt-ui/theme.css";
 
    Only Nuxt UI's own variables are set here (--ui-*), plus the font and the navy palette of the
    shell's sidebar. Component looks are Nuxt UI variants, set in the Vite plugin options

@@ -328,11 +328,12 @@ public record Plan<E extends DomainEvent>(
   }
 
   /**
-   * Adds a push to clients (push contract, section 2): a small signal for the browsers, apps and
-   * devices listening on the push's topic, written to {@code fw_push_outbox} in the same
-   * transaction right after the steps added so far, for the context's client, and sent only if the
-   * transaction commits. It is not an event: it is not audited, is never the use case's result and
-   * does not count toward "every plan carries an event". A failed attempt writes none. A push over
+   * Adds a push to clients (push contract, sections 2 and 18): a small signal for the browsers, apps
+   * and devices listening on the push's topic, written as a {@code PUSH} row of the outbox in the
+   * same transaction right after the steps added so far, for the context's client, and delivered by
+   * the Logres push gateway only if the transaction commits. It is not an event: it is not audited,
+   * is never the use case's result and does not count toward "every plan carries an event". A failed
+   * attempt writes none. A push over
    * {@code push.max-data-bytes} fails the run as {@code INTERNAL} / {@code INVALID_PUSH}; a failure
    * writing it is {@code INTERNAL} at step {@code PUSH}.
    *

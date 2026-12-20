@@ -18,8 +18,6 @@ import io.logres.seroni.http.Outcome;
 import io.logres.seroni.http.Routes;
 import io.logres.seroni.http.TestClient;
 import io.logres.seroni.http.TestResponse;
-import io.logres.seroni.locks.LockStore;
-import io.logres.seroni.locks.database.DatabaseLockStores;
 import io.logres.seroni.longrun.Kind;
 import io.logres.seroni.longrun.LongRunTestPlatform;
 import io.logres.seroni.longrun.LongRuns;
@@ -140,7 +138,10 @@ class LongRunViewsTest {
   private LongRuns runs;
   private LongRunTestPlatform platform;
   private LongRunViews runViews;
+  private PushListeners listeners;
   private TestClient client;
+  /** The push gateway the views are built with; null is no gateway (stream mode). */
+  private String gateway;
   private UseCase<RequestExport, ExportRequested> export;
 
   private void start() throws Exception {
@@ -160,13 +161,9 @@ class LongRunViewsTest {
     SecureRandom random = new SecureRandom();
     byte[] seed = new byte[32];
     random.nextBytes(seed);
-    byte[] secret = new byte[48];
-    random.nextBytes(secret);
     Map<String, String> env = new LinkedHashMap<>();
     env.put("APP_ENV", "test");
     env.put("PUSH_TICKET_KEY", "test:" + Base64.getUrlEncoder().withoutPadding().encodeToString(seed));
-    env.put("PUSH_STREAM_SECRET", Base64.getUrlEncoder().withoutPadding().encodeToString(secret));
-    env.put("PUSH_RELAY_INTERVAL", "50ms");
     env.put("LONGRUN_REPAIR_INTERVAL", "0s");
     // one step per delivery and a push for every step, so each delivery is one change on the page
     env.put("LONGRUN_DELIVERY_BUDGET", "0s");
@@ -184,7 +181,6 @@ class LongRunViewsTest {
     Databases.declare(fw);
     UseCases.declare(fw);
     Partitions.declare(fw);
-    DatabaseLockStores.declare(fw);
     Pushes.declare(fw);
     LongRuns.Declared longRunsDecl = LongRuns.declare(fw);
     app =
@@ -193,22 +189,19 @@ class LongRunViewsTest {
               Routes routes = new Routes();
               Databases dbs = Databases.build(b);
               Database db = dbs.defaultInstance();
-              LockStore lockStore = DatabaseLockStores.store(db, b);
               Partitions partitions =
                   Partitions.builder(b, dbs)
                       .table(LongRuns.table(Retention.dropAfter(Duration.ofDays(90))))
-                      .table(Pushes.logTable())
                       .build();
               UseCases useCases = UseCases.build(b, db);
               Events events = Events.create(b);
               Pushes pushes =
-                  Pushes.builder(b, db, lockStore)
+                  Pushes.builder(b, db)
                       .application(new ApplicationCode("orders"))
-                      .partitions(partitions)
                       .useCases(useCases)
                       .topic(LongRuns.ownTopicPattern("orders"))
                       .topic(LongRuns.anyTopicPattern("orders"), READ_ALL)
-                      .mount(routes, null);
+                      .build();
               LongRuns all =
                   LongRuns.builder(b, longRunsDecl, db, partitions)
                       .readAll(READ_ALL)
@@ -241,15 +234,19 @@ class LongRunViewsTest {
                       case Starting.Started s -> s.plan(new ExportRequested(events.metadata(c, EXPORT_REQUESTED, s.runId()), s.id()));
                       case Starting.Refused r -> Decision.reject(r.error());
                     });
-    Views views = Views.builder(UiAssets.load()).build();
-    runViews =
+    Views views = Views.builder(UiAssets.load()).pushGateway(gateway).build();
+    listeners = PushListeners.builder(views, rig.pushes()).build();
+    LongRunViews.Builder runViewsBuilder =
         LongRunViews.builder(views, runs)
-            .pushes(rig.pushes())
             .title(kind -> kind.equals("orders-export") ? "Orders export" : "")
-            .live(PushLive.Options.defaults().withDebounce(Duration.ofMillis(20)).withFallbackPoll(Duration.ZERO))
-            .build();
+            .live(PushLive.Options.defaults().withFallbackPoll(Duration.ofMillis(100)));
+    if (gateway != null) {
+      runViewsBuilder.push(listeners);
+    }
+    runViews = runViewsBuilder.build();
     Routes routes = rig.routes();
     runViews.routes(routes);
+    listeners.routes(routes);
     client = TestClient.of(routes, HEADERS);
   }
 
@@ -310,15 +307,16 @@ class LongRunViewsTest {
   // ---- the tests ------------------------------------------------------------------------------
 
   @Test
-  void aPushReRendersTheComponentAndTheStreamEndsWithTheRun() throws Exception {
+  void thePollReRendersTheComponentAndTheStreamEndsWithTheRun() throws Exception {
     start();
     String id = startExport(ACME_ANN, 3);
     String live = runViews.livePath(id);
     CompletableFuture<TestResponse> stream =
         CompletableFuture.supplyAsync(() -> as(client.get(live), "acme", "usr_ann").send());
-    // the stream's watch is open before the first change is written
-    Thread.sleep(700);
-    // each delivery is one change: RUNNING, then a step, then the end; the page sees each on a push
+    // the stream renders the queued run on connect, before the first change is written
+    Thread.sleep(500);
+    // each delivery is one change: RUNNING, then a step, then the end; the page sees each on a poll
+    // (a service hosts no push stream)
     int delivered = 0;
     while (view(ACME_ANN, id).state() != State.SUCCEEDED) {
       assertThat(deliverNext(id)).as("a job to deliver").isTrue();
@@ -336,7 +334,7 @@ class LongRunViewsTest {
         .contains("Orders export")
         .contains("data-live-url=\"" + live + "\"")
         .contains("data-action=\"" + runViews.cancelPath(id) + "\"");
-    // a push re-rendered it while it ran: a step's count reached the page
+    // a poll re-rendered it while it ran: a step's count reached the page
     assertThat(patches).anySatisfy(p -> assertThat(p).contains("data-state=\"running\"").contains("of 3"));
     // the last render is the final state, without the live hook or the button; then the stream ended
     assertThat(patches.getLast())
@@ -415,5 +413,113 @@ class LongRunViewsTest {
     Props.LongRun moved = other.props(view(ACME_ANN, id));
     assertThat(moved.live()).isEqualTo("/app/ui/long-runs/" + id + "/live");
     assertThat(moved.title()).isNull();
+  }
+
+  // ---- gateway mode (contract server-rendered-ui section 21 rule 7; long-run.md, "Two ways to stay live") ----
+
+  private static final String GATEWAY = "https://platform.example.com/api";
+
+  @Test
+  void withAGatewayTheComponentHoldsAListenerForTheRunsTopicInPlaceOfTheStream() throws Exception {
+    gateway = GATEWAY;
+    start();
+    String id = startExport(ACME_ANN, 3);
+    RunView view = view(ACME_ANN, id);
+    assertThat(view.topic()).isEqualTo("orders:long-run:usr_ann:" + id);
+
+    Props.LongRun props = runViews.props(view);
+    assertThat(props.live()).isNull();
+    assertThat(props.gateway()).isEqualTo(GATEWAY);
+    assertThat(props.topic()).isEqualTo(view.topic());
+    assertThat(props.ticketUrl()).isEqualTo("/ui/push/ticket").isEqualTo(listeners.ticketPath());
+    assertThat(props.refresh()).isEqualTo("/ui/long-runs/" + id + "/refresh").isEqualTo(runViews.refreshPath(id));
+    assertThat(props.allowLoopback()).isFalse();
+
+    String html = Markup.render(runViews.component(view));
+    assertThat(html)
+        .contains("<fc-push id=\"long-run-" + id + "-push\" hidden data-gateway=\"" + GATEWAY + "\" data-topics=\"" + view.topic() + "\"")
+        .contains("data-ticket-url=\"/ui/push/ticket\"")
+        .contains("data-refresh-url=\"/ui/long-runs/" + id + "/refresh\"")
+        .doesNotContain("data-live-url")
+        .doesNotContain("data-init");
+
+    // a run whose view names no topic keeps its stream, whatever the module has
+    RunView untopiced =
+        new RunView(
+            view.id(), view.kind(), view.state(), view.createdAt(), view.startedAt(), view.updatedAt(), view.finishedAt(),
+            view.cancelRequested(), view.canCancel(), view.steps(), view.stepFailures(), view.nextAttemptAt(), view.progress(),
+            view.result(), view.resultObject(), view.error(), null);
+    Props.LongRun stream = runViews.props(untopiced);
+    assertThat(stream.live()).isEqualTo("/ui/long-runs/" + id + "/live");
+    assertThat(stream.gateway()).isNull();
+    assertThat(Markup.render(runViews.component(untopiced))).contains("data-live-url").doesNotContain("fc-push");
+  }
+
+  @Test
+  void withoutAGatewayTheComponentKeepsItsStream() throws Exception {
+    start();
+    String id = startExport(ACME_ANN, 3);
+    Props.LongRun props = runViews.props(view(ACME_ANN, id));
+    assertThat(props.live()).isEqualTo("/ui/long-runs/" + id + "/live");
+    assertThat(props.gateway()).isNull();
+    assertThat(props.topic()).isNull();
+    assertThat(Markup.render(runViews.component(view(ACME_ANN, id)))).contains("data-live-url").doesNotContain("fc-push");
+    // the listener helper renders nothing without a gateway, and the ticket route is still bound
+    assertThat(listeners.enabled()).isFalse();
+    assertThat(Markup.render(listeners.listener("board-live", "/orders", "orders:board"))).isEmpty();
+    assertThat(listeners.props("board-live", "/orders", "orders:board")).isEmpty();
+    assertThat(as(client.post(listeners.ticketPath()), "acme", "usr_ann").jsonBody("{\"topics\":[\"orders:long-run:usr_ann:" + id + "\"]}").send().status())
+        .isEqualTo(200);
+  }
+
+  @Test
+  void theRefreshRouteAnswersOneRenderAsAPatchAndHoldsNothingOpen() throws Exception {
+    gateway = GATEWAY;
+    start();
+    String id = startExport(ACME_ANN, 3);
+    String refresh = runViews.refreshPath(id);
+
+    // send() returns only when the response has ended: one patch, then the end
+    TestResponse first = CompletableFuture.supplyAsync(() -> as(client.get(refresh), "acme", "usr_ann").send()).get(5, TimeUnit.SECONDS);
+    assertThat(first.status()).isEqualTo(200);
+    assertThat(first.header("Content-Type")).startsWith("text/event-stream");
+    List<String> patches = patches(first.body());
+    assertThat(patches).hasSize(1);
+    assertThat(patches.getFirst())
+        .contains("id=\"" + LongRunViews.elementId(id) + "\"")
+        .contains("data-state=\"queued\"")
+        .contains("<fc-push id=\"long-run-" + id + "-push\"")
+        .contains("data-action=\"" + runViews.cancelPath(id) + "\"");
+
+    // the read rule applies as on the stream
+    assertThat(as(client.get(refresh), "globex", "usr_al", READ_ALL).send().status()).isEqualTo(404);
+    assertThat(as(client.get(refresh), "acme", "usr_bob").send().status()).isEqualTo(404);
+    assertThat(client.get(refresh).send().status()).isEqualTo(401);
+
+    // a change shows at the next render, which is the run as it now is; a final state holds no listener
+    while (view(ACME_ANN, id).state() != State.SUCCEEDED) {
+      assertThat(deliverNext(id)).as("a job to deliver").isTrue();
+    }
+    TestResponse last = as(client.get(refresh), "acme", "usr_ann").send();
+    assertThat(last.status()).isEqualTo(200);
+    String done = patches(last.body()).getFirst();
+    assertThat(done).contains("data-state=\"succeeded\"").doesNotContain("fc-push").doesNotContain("data-live-url");
+    // the stream route of a run that is final still answers 204, which ends a browser's retries
+    assertThat(as(client.get(runViews.livePath(id)), "acme", "usr_ann").send().status()).isEqualTo(204);
+  }
+
+  @Test
+  void theTicketRouteMintsForTheRunsTopicToItsStarterOnly() throws Exception {
+    gateway = GATEWAY;
+    start();
+    String id = startExport(ACME_ANN, 2);
+    String topic = view(ACME_ANN, id).topic();
+    String body = "{\"topics\":[\"" + topic + "\"]}";
+    TestResponse starter = as(client.post(listeners.ticketPath()), "acme", "usr_ann").jsonBody(body).send();
+    assertThat(starter.status()).isEqualTo(200);
+    assertThat(starter.header("Cache-Control")).isEqualTo("no-store");
+    // another principal's rule does not allow the topic; one with the read-all permission is allowed
+    assertThat(as(client.post(listeners.ticketPath()), "acme", "usr_bob").jsonBody(body).send().status()).isEqualTo(403);
+    assertThat(as(client.post(listeners.ticketPath()), "acme", "usr_bob", READ_ALL).jsonBody(body).send().status()).isEqualTo(200);
   }
 }

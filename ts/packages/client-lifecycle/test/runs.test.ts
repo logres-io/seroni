@@ -526,6 +526,7 @@ describe("client-lifecycle on the long runs", () => {
       rename() {},
       markFailed: (message) => void (record && (record.failed = message)),
       trustCaller() {},
+      markStream() {},
       carrier: () => undefined,
       end: () => void (record && (record.ended = true)),
     });

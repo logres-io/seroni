@@ -24,6 +24,7 @@ import {
   type Address,
   type MailInput,
 } from "../src/index.ts";
+import { standaloneDeclarations } from "./declarations.ts";
 
 type TextSpec = string | { readonly repeat: string; readonly times: number };
 
@@ -130,11 +131,7 @@ describe("conformance/mail/messages.json", () => {
     "Undeclared copy.",
   );
   // Declare only declaredType via mailModule
-  mailModule({ types: [declaredType] }).declare({
-    moduleId: "mail",
-    setting: (spec) => ({ key: spec.key, spec }),
-    migrations: () => {},
-  });
+  mailModule({ types: [declaredType] }).declare(standaloneDeclarations("mail"));
 
   it("loads all conformance vector cases", () => {
     assert.ok(vectors.cases.length >= 40, `expected >= 40 cases, got ${vectors.cases.length}`);
@@ -233,11 +230,7 @@ describe("conformance/mail/messages.json", () => {
 
 describe("additional message validation & edge cases", () => {
   const declared = MailType.create("test:billing:invoice:extra", "Extra", "");
-  mailModule({ types: [declared] }).declare({
-    moduleId: "mail",
-    setting: (spec) => ({ key: spec.key, spec }),
-    migrations: () => {},
-  });
+  mailModule({ types: [declared] }).declare(standaloneDeclarations("mail"));
 
   it("refuses unpaired UTF-16 surrogates across fields", () => {
     const loneHigh = "\uD800";

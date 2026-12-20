@@ -13,6 +13,7 @@ import { TestClient, compileApp } from "@seroni/http";
 import type { HttpTransport, TransportResponse } from "@seroni/httpclient";
 import {
   FlowCatalystModule,
+  DispatchResults,
   computeSignatureHex,
   type FlowCatalystBuildOptions,
   type FlowCatalystDeclared,
@@ -98,7 +99,7 @@ describe("FlowCatalystModule", () => {
     if (!c.ok) return assert.fail(c.text);
     const built = c.mod.build(c.configured.boot, opts([]));
     if (!built.ok) return assert.fail(formatStartupError(built.error));
-    built.value.receivers.onDispatch("orders:billing:invoice:created", async (_c, d) => d.ack());
+    built.value.receivers.onDispatch("orders:billing:invoice:created", async () => DispatchResults.ack());
     built.value.receivers.setReady(true);
     const app = compileApp({ routes: built.value.routes, clock });
     if (!app.ok) return assert.fail("compile");
@@ -151,7 +152,7 @@ describe("FlowCatalystModule", () => {
     if (!c.ok) return assert.fail(c.text);
     const built = c.mod.build(c.configured.boot, opts([]));
     if (!built.ok) return assert.fail(formatStartupError(built.error));
-    built.value.receivers.onDispatch("orders:billing:invoice:created", async (_c, d) => d.ack());
+    built.value.receivers.onDispatch("orders:billing:invoice:created", async () => DispatchResults.ack());
     built.value.receivers.setReady(true);
     const app = compileApp({ routes: built.value.routes, clock });
     if (!app.ok) return assert.fail("compile");
@@ -164,7 +165,7 @@ describe("FlowCatalystModule", () => {
     if (!c.ok) return assert.fail(c.text);
     const built = c.mod.build(c.configured.boot, opts([]));
     if (!built.ok) return assert.fail(formatStartupError(built.error));
-    built.value.receivers.onDispatch("orders:billing:invoice:created", async (_c, d) => d.ack());
+    built.value.receivers.onDispatch("orders:billing:invoice:created", async () => DispatchResults.ack());
     built.value.receivers.setReady(true);
     const app = compileApp({ routes: built.value.routes, clock });
     if (!app.ok) return assert.fail("compile");

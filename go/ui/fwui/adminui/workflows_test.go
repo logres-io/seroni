@@ -58,6 +58,29 @@ func TestAdminWorkflowsPageRendersListDiagramWaterfallAndGatedPayload(t *testing
 		"transitions": 3, "updatedAt": "2026-12-11T10:00:00Z", "errorCode": "STEP_FAILED", "errorMessage": "bank down",
 	}
 
+	// runs that ended or will end by a cancel: the reason is the caller's text, in cancelReason only
+	// (workflows contract, "The record of an ending"), so the run has no error message
+	const cancelReason = `Duplicate of <b>wfr_01TEST</b> & "safe" to stop`
+	otherRuns := map[string]obj{
+		"wfr_02CANCELLED": {
+			"id": "wfr_02CANCELLED", "clientId": "acme", "workflow": "approve-expense", "version": 1, "state": "CANCELLED",
+			"currentState": "payout", "updatedAt": "2026-12-18T10:00:00Z", "cancelRequested": true, "cancelReason": cancelReason,
+		},
+		"wfr_03STOPPING": {
+			"id": "wfr_03STOPPING", "clientId": "acme", "workflow": "approve-expense", "version": 1, "state": "WAITING",
+			"currentState": "payout", "updatedAt": "2026-12-18T10:00:00Z", "cancelRequested": true, "cancelReason": "No longer needed",
+		},
+		"wfr_04NOREASON": {
+			"id": "wfr_04NOREASON", "clientId": "acme", "workflow": "approve-expense", "version": 1, "state": "CANCELLED",
+			"currentState": "payout", "updatedAt": "2026-12-18T10:00:00Z", "cancelRequested": true,
+		},
+		// a reason left on a run that was not cancelled and is not being stopped is not shown
+		"wfr_05COMPLETED": {
+			"id": "wfr_05COMPLETED", "clientId": "acme", "workflow": "approve-expense", "version": 1, "state": "COMPLETED",
+			"currentState": "done", "updatedAt": "2026-12-18T10:00:00Z", "cancelReason": "stale reason",
+		},
+	}
+
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "application.yaml"), []byte("app:\n  health:\n    timeout: 3s\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -90,7 +113,10 @@ func TestAdminWorkflowsPageRendersListDiagramWaterfallAndGatedPayload(t *testing
 		rt.Bind(httpfw.Handle(listOp, func(_ context.Context, _ fw.Context, _ httpfw.In[httpfw.NoBody]) (wire, error) {
 			return wire{body: obj{"items": []obj{runRow}}}, p.hit("listAdminWorkflows")
 		}))
-		rt.Bind(httpfw.Handle(getOneOp, func(_ context.Context, _ fw.Context, _ httpfw.In[httpfw.NoBody]) (wire, error) {
+		rt.Bind(httpfw.Handle(getOneOp, func(_ context.Context, _ fw.Context, in httpfw.In[httpfw.NoBody]) (wire, error) {
+			if run, ok := otherRuns[in.Request.PathValue("id")]; ok {
+				return wire{body: obj{"run": run, "transitions": []obj{}, "mermaid": ""}}, p.hit("getAdminWorkflow")
+			}
 			return wire{body: obj{
 				"run": runRow,
 				"transitions": []obj{{
@@ -153,6 +179,38 @@ func TestAdminWorkflowsPageRendersListDiagramWaterfallAndGatedPayload(t *testing
 	}
 	if strings.Contains(body, "/payload") || strings.Contains(body, "/retry") {
 		t.Errorf("view-only viewer must not see payload reveal or retry actions")
+	}
+	// a failed run shows its error as an error, and no cancel reason
+	if !strings.Contains(body, "border-destructive/50 text-destructive") || !strings.Contains(body, "bank down") || strings.Contains(body, "#i-ban") {
+		t.Errorf("a failed run's alert: %s", body)
+	}
+
+	// A cancelled run shows the reason it was cancelled for: escaped, in the neutral style, not as an error.
+	rec = send(http.MethodGet, "/admin/workflows/wfr_02CANCELLED", "", viewPerms...)
+	body = rec.Body.String()
+	escaped := `Duplicate of &lt;b&gt;wfr_01TEST&lt;/b&gt; &amp; &#34;safe&#34; to stop`
+	if rec.Code != http.StatusOK || !strings.Contains(body, escaped) || strings.Contains(body, "<b>wfr_01TEST</b>") {
+		t.Fatalf("a cancelled run's reason: %d %s", rec.Code, body)
+	}
+	at := strings.Index(body, escaped)
+	alert := body[strings.LastIndex(body[:at], `<div class="grid w-full`):at] // the alert's markup up to its description
+	if !strings.Contains(alert, "border-border text-foreground") || strings.Contains(alert, "destructive") ||
+		!strings.Contains(alert, "#i-ban") || !strings.Contains(alert, ">Reason<") {
+		t.Errorf("the reason's alert is not the neutral one: %s", alert)
+	}
+	if strings.Contains(body, "border-destructive/50 text-destructive") {
+		t.Errorf("a cancelled run is shown an error: %s", body)
+	}
+	// ... and a run that was asked to stop and has not stopped yet shows it too
+	if b := send(http.MethodGet, "/admin/workflows/wfr_03STOPPING", "", viewPerms...).Body.String(); !strings.Contains(b, "No longer needed") || !strings.Contains(b, "#i-ban") {
+		t.Errorf("a run asked to stop: %s", b)
+	}
+	// ... no reason given, or a run that was not cancelled: no alert
+	for _, id := range []string{"wfr_04NOREASON", "wfr_05COMPLETED"} {
+		r := send(http.MethodGet, "/admin/workflows/"+id, "", viewPerms...)
+		if b := r.Body.String(); r.Code != http.StatusOK || strings.Contains(b, "#i-ban") || strings.Contains(b, "stale reason") || strings.Contains(b, `<div class="grid w-full`) {
+			t.Errorf("%s: %d %s", id, r.Code, b)
+		}
 	}
 
 	// Viewer with all perms sees actions and can reveal payload with Cache-Control: no-store!

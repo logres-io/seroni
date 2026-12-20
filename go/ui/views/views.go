@@ -58,6 +58,7 @@ type Views struct {
 	reportTheme  func(*http.Request, error)
 	sessionExpr  string
 	csp          string
+	scripts      []string // the island scripts every document loads (WithDocumentScripts)
 	flashes      map[string]look.Flash
 	plainCookies bool
 	locales      *i18n.Resolver
@@ -65,22 +66,25 @@ type Views struct {
 }
 
 type config struct {
-	locales      *i18n.Config
-	look         look.Look
-	lookSet      bool
-	titleSuffix  string
-	shell        func(*http.Request) kit.AppShellProps
-	shellComp    func(*http.Request) templ.Component
-	stylesheets  []string
-	theme        string
-	clientTheme  func(*http.Request) (ClientTheme, error)
-	reportTheme  func(*http.Request, error)
-	loginPath    string
-	loginParam   string
-	hashes       []string
-	imageSources []string
-	flashes      map[string]look.Flash
-	plainCookies bool
+	locales        *i18n.Config
+	look           look.Look
+	lookSet        bool
+	titleSuffix    string
+	shell          func(*http.Request) kit.AppShellProps
+	shellComp      func(*http.Request) templ.Component
+	stylesheets    []string
+	theme          string
+	clientTheme    func(*http.Request) (ClientTheme, error)
+	reportTheme    func(*http.Request, error)
+	loginPath      string
+	loginParam     string
+	hashes         []string
+	imageSources   []string
+	connectSources []string
+	loopback       bool
+	scripts        []string
+	flashes        map[string]look.Flash
+	plainCookies   bool
 }
 
 // Option adjusts [New].
@@ -146,6 +150,32 @@ func WithImageSources(sources ...string) Option {
 	return func(c *config) { c.imageSources = append(c.imageSources, sources...) }
 }
 
+// WithConnectSources lets a script of a document send requests to other hosts: each source is
+// added to the policy's connect-src after 'self' (contract section 6 rule 1, amended 2026-12-18).
+// The one use the module has for it is the platform's push gateway, which the <fc-push> element
+// listens at (section 21); fwui.WithPushGateway adds that origin itself. A source follows the rule
+// of [WithImageSources]; anything else is an error at [New] (see [CSPWithSources]). Nothing else in
+// the policy changes.
+func WithConnectSources(sources ...string) Option {
+	return func(c *config) { c.connectSources = append(c.connectSources, sources...) }
+}
+
+// WithLoopbackConnectSources lets a connect source ([WithConnectSources]) also be plain http on a
+// loopback host: http://localhost or http://127.0.0.1, with an optional port (see
+// [CSPWithLoopbackSources]). It is for a platform on the developer's own machine. Only for an
+// application running in local or test; without this option every connect source is https. fwui
+// adds it itself for a loopback push gateway when APP_ENV is local or test.
+func WithLoopbackConnectSources() Option { return func(c *config) { c.loopback = true } }
+
+// WithDocumentScripts lists island scripts that every document loads, by asset name, after
+// Datastar and before a page's own ([WithScripts]): for an element that a patch may add to any
+// page. fwui.WithPushGateway lists fc-push.js this way, so a component that listens for pushes
+// works on a page that did not know it would hold one (contract section 21 rule 6). Only the
+// assets' JavaScript files can be named; anything else is an error at [New].
+func WithDocumentScripts(names ...string) Option {
+	return func(c *config) { c.scripts = append(c.scripts, names...) }
+}
+
 // WithFlashes registers the messages a flash key stands for (contract section 9). Keys are
 // [a-z0-9-]{1,64}; the cookie carries only a key, so no request data is ever rendered as a message.
 func WithFlashes(messages map[string]look.Flash) Option {
@@ -179,11 +209,14 @@ func New(a *assets.Assets, opts ...Option) (*Views, error) {
 	for _, o := range opts {
 		o(&c)
 	}
-	csp, err := CSPWithImageSources(c.hashes, c.imageSources)
+	csp, err := policy(c.hashes, c.imageSources, c.connectSources, c.loopback)
 	if err != nil {
 		return nil, err
 	}
 	if err := checkFlashes(c.flashes); err != nil {
+		return nil, err
+	}
+	if err := checkScripts(a, c.scripts); err != nil {
 		return nil, err
 	}
 	l := look.Look(kit.Look{})
@@ -208,6 +241,7 @@ func New(a *assets.Assets, opts ...Option) (*Views, error) {
 	}
 	v := &Views{
 		assets: a, look: l, titleSuffix: c.titleSuffix, shellProps: c.shell, shellComp: c.shellComp, csp: csp,
+		scripts: c.scripts,
 		flashes: c.flashes, plainCookies: c.plainCookies,
 		stylesheets: stylesheetNames(l.Stylesheet(), extra),
 		clientTheme: c.clientTheme, reportTheme: c.reportTheme,
@@ -345,13 +379,18 @@ func (v *Views) pageConfig(opts []PageOption) (pageConfig, error) {
 	if c.status < 200 || c.status > 599 || c.status == http.StatusNoContent || c.status == http.StatusNotModified {
 		return c, fmt.Errorf("views: %d is not a status a document can have", c.status)
 	}
-	names := v.assets.Names()
-	for _, s := range c.scripts {
+	return c, checkScripts(v.assets, c.scripts)
+}
+
+// checkScripts refuses a script name that is not one of the assets' JavaScript files.
+func checkScripts(a *assets.Assets, scripts []string) error {
+	names := a.Names()
+	for _, s := range scripts {
 		if !strings.HasSuffix(s, ".js") || !slices.Contains(names, s) {
-			return c, fmt.Errorf("views: script %q is not a JavaScript asset (assets: %s)", s, strings.Join(names, ", "))
+			return fmt.Errorf("views: script %q is not a JavaScript asset (assets: %s)", s, strings.Join(names, ", "))
 		}
 	}
-	return c, nil
+	return nil
 }
 
 // Context is the request's context as the views render with it: what the look adds (the module's kit:
@@ -412,7 +451,7 @@ func (v *Views) document(w http.ResponseWriter, r *http.Request, c pageConfig, t
 		p.cssURLs = append(p.cssURLs, v.ClientThemePath()+"?v="+version)
 	}
 	seen := []string{"datastar.js"} // a script named twice (or Datastar again) is included once, in order
-	for _, s := range c.scripts {
+	for _, s := range slices.Concat(v.scripts, c.scripts) {
 		if !slices.Contains(seen, s) {
 			seen = append(seen, s)
 			p.scripts = append(p.scripts, v.assets.URL(s))

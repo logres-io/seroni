@@ -1,7 +1,14 @@
-// Command push-demo is the push module's load-test server: a framework application with the
-// push module (postgres driver), one public topic pattern (pushdemo:t:{id}), a ticket endpoint
-// and a publish endpoint, listening on several ports at once. The load generator in ./loadgen
-// drives it; docs/push-load-test-results.md records a run.
+// Command push-demo is the push module's load-test server: a framework application that hosts push
+// streams (postgres driver) as the platform's push gateway does, a multi-application host
+// ([push.MultiApplication]) with one application, pushdemo, one public topic pattern
+// (pushdemo:t:{id}), a ticket endpoint and a publish endpoint, listening on several ports at once.
+// A service does not host push streams (push contract section 18), so the demo is built as the one
+// kind of host that still may. The load generator in ./loadgen drives it; docs/push-load-test-results.md
+// records a run. This demo writes its pushes to its own log, so they reach only its own streams: it
+// measures a host. The whole chain through the platform's gateway (PUSH rows, the outbox poller, the
+// gateway's ingest, its log, the stream) is driven by the same generator with ./service as the
+// publisher, a real service, and the generator's -stream-host naming the gateway; gateway-loadtest.sh
+// starts those processes.
 //
 // The postgres driver's log, fw_push_log, is a table partitioned by day: the demo registers it with
 // the partition manager (push.LogTable) and gives the built partitions to the push module
@@ -31,6 +38,9 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
+	"encoding/base64"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -114,7 +124,6 @@ func run() int {
 	partsDecl := partitions.Declare(app)
 	ld := locks.Declare(app)
 	pd := push.Declare(app)
-	pd.PublicTopic(topicRule)
 
 	build := func(ctx context.Context, b *fw.Boot) (fw.Serve, error) {
 		// the shutdown's phases in the log (a load-test measurement): actions run in reverse order,
@@ -157,7 +166,12 @@ func run() int {
 		if err != nil {
 			return nil, err
 		}
-		pushes, err := pd.Build(ctx, b, db, lk, push.BasePath("/api"), push.LogPartitions(parts))
+		keys, err := ticketKeys(env["PUSH_TICKET_KEY"])
+		if err != nil {
+			return nil, err
+		}
+		pushes, err := pd.Build(ctx, b, db, lk, push.BasePath("/api"), push.LogPartitions(parts),
+			push.MultiApplication(push.RuleProviderFunc(demoRules), keys))
 		if err != nil {
 			return nil, err
 		}
@@ -188,6 +202,41 @@ func run() int {
 		return srv, nil
 	}
 	return app.Launch(context.Background(), os.Args[1:], build)
+}
+
+// demoRules are the rules of the one application: the public topic pattern, for anyone with a ticket.
+func demoRules(application string) []push.Rule {
+	if application != "pushdemo" {
+		return nil
+	}
+	rule, err := push.NewPublicRule(topicRule)
+	if err != nil {
+		panic(err) // the constant is a valid pattern
+	}
+	return []push.Rule{rule}
+}
+
+// ticketKeys reads the public keys of push.ticket.key ("<kid>:<base64url seed>", comma-separated) for
+// the host to verify the tickets it mints with.
+func ticketKeys(text string) (push.TicketKeyResolverFunc, error) {
+	public := map[string]ed25519.PublicKey{}
+	for entry := range strings.SplitSeq(text, ",") {
+		kid, seed, ok := strings.Cut(strings.TrimSpace(entry), ":")
+		raw, err := base64.RawURLEncoding.DecodeString(seed)
+		if !ok || err != nil || len(raw) != ed25519.SeedSize {
+			return nil, errors.New("push-demo: PUSH_TICKET_KEY is <kid>:<base64url of a 32-byte seed>")
+		}
+		priv := ed25519.NewKeyFromSeed(raw)
+		pub, _ := priv.Public().(ed25519.PublicKey)
+		public[kid] = pub
+	}
+	return func(issuer, kid string) (ed25519.PublicKey, bool) {
+		if issuer != "pushdemo" {
+			return nil, false
+		}
+		k, ok := public[kid]
+		return k, ok
+	}, nil
 }
 
 func intEnv(env map[string]string, key string, def int) int {

@@ -1,0 +1,12 @@
+{
+  "props": {
+    "id": "live",
+    "gateway": "https://logres.example.com:8443/tenants/acme_1/api",
+    "topics": [
+      "orders:order:ord_0ABCDEFGH01"
+    ],
+    "ticketUrl": "/app/ui/push/ticket",
+    "refresh": "/app/orders/ord_0ABCDEFGH01"
+  },
+  "source": "push-listener.md Checks: a gateway with a port and path segments, a ticket route under another prefix"
+}

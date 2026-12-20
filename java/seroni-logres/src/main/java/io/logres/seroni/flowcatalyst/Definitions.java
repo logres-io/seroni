@@ -2,6 +2,7 @@ package io.logres.seroni.flowcatalyst;
 
 import io.logres.seroni.core.Declarer;
 import io.logres.seroni.usecase.EventType;
+import io.logres.seroni.usecase.JobType;
 
 /**
  * Where a module declares what its application contributes to the platform during linear
@@ -179,6 +180,25 @@ public final class Definitions {
    */
   public Definitions docs(String slug, String content, String title) {
     return add(new Definition.Doc(slug, content, title));
+  }
+
+  /**
+   * Declares the job types this application only sends (write-path contract section 7b), so that
+   * {@link FlowCatalyst.Service#jobTypes} lists them. A job type the application receives is listed
+   * by its {@link Receivers#onJob} registration and need not be declared as well. Each code must
+   * start with the application's code (the platform creates a job only under the code of the
+   * application that sends it), and a code has one payload type in the application: declaring it
+   * twice, or receiving it with another payload type, fails start-up. Nothing is sent to the
+   * platform for it.
+   *
+   * @param types the job types
+   * @return this
+   */
+  public Definitions jobTypes(JobType<?>... types) {
+    for (JobType<?> type : types) {
+      add(new Definition.JobType(type.code(), type.payloadType()));
+    }
+    return this;
   }
 
   private Definitions add(Definition definition) {

@@ -32,7 +32,6 @@ import {
   FIELD_SESSION_REVOKED_EVENT,
   FIELD_WORKER_SUSPENDED_EVENT,
   onFieldRevocation,
-  pushHolder,
   requireLiveField,
   type FieldRevocation,
 } from "@seroni/logres/field";
@@ -288,12 +287,6 @@ describe("onFieldRevocation", () => {
       { kind: "device_revoked", deviceId: "fwd_1", clientId: "clt_1" },
       { kind: "session_revoked", sessionId: "fws_1", workerId: "fwu_1", deviceId: "fwd_1", clientId: "clt_1", reason: "REUSE" },
       { kind: "session_revoked", sessionId: "", workerId: "fwu_1", deviceId: "", clientId: "clt_1", reason: "ADMIN" },
-    ]);
-    assert.deepEqual(seen.map(pushHolder), [
-      { principal: "fwu_1" },
-      { device: "fwd_1" },
-      { session: "fws_1", principal: "fwu_1", device: "fwd_1" },
-      { principal: "fwu_1" },
     ]);
     assert.equal(await deliver(r, FIELD_WORKER_SUSPENDED_EVENT, { clientId: "clt_1" }), 422);
     assert.equal(await deliver(r, FIELD_DEVICE_REVOKED_EVENT, {}), 422);

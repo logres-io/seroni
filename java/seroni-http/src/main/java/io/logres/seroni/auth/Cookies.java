@@ -5,7 +5,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
-import java.util.Locale;
 import java.util.Map;
 import org.jspecify.annotations.Nullable;
 
@@ -85,8 +84,14 @@ final class Cookies {
     if (raw == null) {
       return null;
     }
-    String s = raw.trim().toLowerCase(Locale.ROOT);
-    if (s.isEmpty() || s.length() > 320) {
+    // ASCII letters only are lowered, as Rust and TypeScript do: Unicode case mapping differs between
+    // runtimes and can change a string's length. The limit counts UTF-8 bytes, as in Go.
+    StringBuilder lowered = new StringBuilder(raw.length());
+    for (char c : raw.trim().toCharArray()) {
+      lowered.append(c >= 'A' && c <= 'Z' ? (char) (c + ('a' - 'A')) : c);
+    }
+    String s = lowered.toString();
+    if (s.isEmpty() || s.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 320) {
       return null;
     }
     for (int i = 0; i < s.length(); i++) {

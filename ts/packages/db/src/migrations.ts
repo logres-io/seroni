@@ -10,7 +10,7 @@ import {
   type StartupError,
 } from "@seroni/core";
 import type { Db } from "./databases.ts";
-import type { SqlTx } from "./sql-client.ts";
+import type { DbError, SqlTx } from "./sql-client.ts";
 
 export interface Migration {
   readonly version: number;
@@ -57,6 +57,52 @@ export function migrationChecksum(sql: string | Uint8Array, cryptoPort: CryptoPo
 /** The bytes of "FW_MIGRA": the lock that the Go and Java runners take on the same database. */
 export const MIGRATION_LOCK_KEY = 0x46575f4d49475241n;
 
+/**
+ * How often a runner tries the advisory lock while another holds it (database contract section 2). It tries
+ * (`pg_try_advisory_lock`) rather than waits in `pg_advisory_lock`: a session waiting inside a statement holds a
+ * snapshot, a concurrent index build of the holder's waits for that snapshot, and the deadlock detector then ends
+ * one of the two.
+ */
+const LOCK_POLL_MS = 200;
+
+/**
+ * The line that, first in a migration file, makes the runner apply the file outside a transaction (database
+ * contract section 2): for a statement PostgreSQL refuses in one, such as `CREATE INDEX CONCURRENTLY`. The file
+ * holds one statement, safe to run again (`IF NOT EXISTS`): its history row is written after it, not with it.
+ * It is sqlx's marker as well.
+ */
+export const NO_TRANSACTION_MARKER = "-- no-transaction";
+
+/** Whether a file's first line is {@link NO_TRANSACTION_MARKER} (trailing blanks and a CR allowed). */
+export function isNoTransaction(sql: string): boolean {
+  const nl = sql.indexOf("\n");
+  return (nl < 0 ? sql : sql.slice(0, nl)).replace(/[ \t\r]+$/, "") === NO_TRANSACTION_MARKER;
+}
+
+const INSERT_HISTORY_SQL =
+  "INSERT INTO fw_schema_history (module, version, description, checksum, applied_at) VALUES ($1, $2, $3, $4, now())";
+
+/**
+ * The indexes of the current schema that are INVALID and that no session is building: what a failed or cancelled
+ * `CREATE INDEX CONCURRENTLY` leaves, and what `IF NOT EXISTS` then passes over. A partitioned index (relkind `I`)
+ * is left out: one made `ON ONLY` a parent is invalid by design until every partition's index is attached.
+ */
+const INVALID_INDEXES_SQL = `SELECT quote_ident(c.relname) AS name FROM pg_index i
+  JOIN pg_class c ON c.oid = i.indexrelid
+  JOIN pg_namespace n ON n.oid = c.relnamespace
+ WHERE NOT i.indisvalid AND c.relkind = 'i' AND n.nspname = current_schema()
+   AND NOT EXISTS (SELECT 1 FROM pg_stat_progress_create_index p WHERE p.index_relid = i.indexrelid)
+ ORDER BY c.relname`;
+
+/** The problem for INVALID indexes found after a file without a transaction; the text is the same in every language. */
+export function invalidIndexesMessage(names: readonly string[]): string {
+  const drops = names.map((n) => `DROP INDEX CONCURRENTLY ${n}; `).join("");
+  return (
+    `INVALID index ${names.join(", ")}: a CREATE INDEX CONCURRENTLY that failed or was cancelled leaves one, ` +
+    `and IF NOT EXISTS passes over it. The file is not recorded as applied; run ${drops}and start again`
+  );
+}
+
 const CREATE_HISTORY_SQL = `
 CREATE TABLE IF NOT EXISTS fw_schema_history (
   module      TEXT        NOT NULL,
@@ -70,9 +116,10 @@ CREATE TABLE IF NOT EXISTS fw_schema_history (
 
 /**
  * Runs Seroni migrations on `fw_schema_history`, compatible byte-for-byte with Java, Go, and Rust.
- * - Acquires PostgreSQL session advisory lock for the entire run.
+ * - Holds the PostgreSQL session advisory lock for the entire run, taken by trying every 200 ms.
  * - Validates duplicate versions, changed checksums, missing applied files, and out-of-order unapplied files.
- * - Runs each unapplied migration file in its own transaction alongside its `fw_schema_history` row.
+ * - Runs each unapplied migration file in its own transaction alongside its `fw_schema_history` row; a file whose
+ *   first line is {@link NO_TRANSACTION_MARKER} runs outside one, then the INVALID-index check, then its row.
  * - `logger` hears of a lock it could not give back; the lock ends with the connection.
  */
 export async function runMigrations(
@@ -137,9 +184,13 @@ export async function runMigrations(
   }
   const conn = pinned.value;
   try {
-    const started = await conn.execSimple(`COMMIT; SELECT pg_advisory_lock(${MIGRATION_LOCK_KEY})`);
+    const started = await conn.execSimple("COMMIT");
     if (!started.ok) {
       return err(startupError([`migrations: failed to acquire advisory lock: ${started.error.message}`]));
+    }
+    const locked = await lock(conn);
+    if (!locked.ok) {
+      return err(startupError([`migrations: failed to acquire advisory lock: ${locked.error.message}`]));
     }
     return await migrateOn(conn, normalizedSets);
   } catch (thrown: unknown) {
@@ -153,6 +204,16 @@ export async function runMigrations(
     const unlocked = await conn.execSimple(`SELECT pg_advisory_unlock(${MIGRATION_LOCK_KEY})`);
     if (!unlocked.ok) logger.warn("could not release the migration advisory lock", { error: unlocked.error.message });
     await conn.rollback();
+  }
+}
+
+/** Takes the advisory lock, trying every {@link LOCK_POLL_MS} until it is free (see there for why it never waits). */
+async function lock(conn: SqlTx): Promise<Result<void, DbError>> {
+  for (;;) {
+    const tried = await conn.query(`SELECT pg_try_advisory_lock(${MIGRATION_LOCK_KEY}) AS locked`);
+    if (!tried.ok) return err(tried.error);
+    if (tried.value.rows[0]?.["locked"] === true) return ok(undefined);
+    await new Promise((resolve) => setTimeout(resolve, LOCK_POLL_MS));
   }
 }
 
@@ -175,6 +236,28 @@ interface NormalizedMigration {
   readonly description: string;
   readonly sql: string;
   readonly checksum: string;
+}
+
+/**
+ * Applies a file marked with {@link NO_TRANSACTION_MARKER}: the statement alone, then the INVALID-index check,
+ * then its history row, each in auto-commit. Nothing is rolled back: a file that fails, or an INVALID index,
+ * leaves no history row, so the file runs again at the next start. A problem names the file, as for any other.
+ */
+async function applyWithoutTransaction(conn: SqlTx, module: string, mig: NormalizedMigration): Promise<string | undefined> {
+  const at = `migrations[${module}]: V${mig.version} (${mig.description})`;
+  // One simple-protocol request: PostgreSQL runs a request of several statements in one transaction, so a
+  // statement that refuses a transaction must be the file's only one.
+  const ran = await conn.execSimple(mig.sql);
+  if (!ran.ok) return `${at}: migration failed; it ran outside a transaction, so nothing was rolled back: ${ran.error.message}`;
+  const invalid = await conn.query(INVALID_INDEXES_SQL);
+  if (!invalid.ok) return `${at}: cannot check for invalid indexes: ${invalid.error.message}`;
+  const names = invalid.value.rows.map((r) => String(r["name"]));
+  if (names.length > 0) return `${at}: ${invalidIndexesMessage(names)}`;
+  const recorded = await conn.execute(INSERT_HISTORY_SQL, [module, mig.version, mig.description, mig.checksum]);
+  if (!recorded.ok) {
+    return `${at}: migration ran but its history row could not be written (it runs again at the next start): ${recorded.error.message}`;
+  }
+  return undefined;
 }
 
 async function migrateOn(
@@ -267,6 +350,12 @@ async function migrateOn(
   // Apply each pending migration in its own transaction along with its fw_schema_history row
   for (const set of pendingBySet) {
     for (const mig of set.migrations) {
+      if (isNoTransaction(mig.sql)) {
+        const problem = await applyWithoutTransaction(conn, set.module, mig);
+        if (problem !== undefined) return err(startupError([problem]));
+        newlyApplied.push({ module: set.module, version: mig.version, description: mig.description, checksum: mig.checksum });
+        continue;
+      }
       const txRes = await conn.execSimple("BEGIN ISOLATION LEVEL READ COMMITTED");
       if (!txRes.ok) {
         return err(
@@ -284,11 +373,7 @@ async function migrateOn(
           ]),
         );
       }
-      const insRes = await conn.execute(
-        "INSERT INTO fw_schema_history (module, version, description, checksum, applied_at) " +
-          "VALUES ($1, $2, $3, $4, now())",
-        [set.module, mig.version, mig.description, mig.checksum],
-      );
+      const insRes = await conn.execute(INSERT_HISTORY_SQL, [set.module, mig.version, mig.description, mig.checksum]);
       if (!insRes.ok) {
         await abandon(conn);
         return err(

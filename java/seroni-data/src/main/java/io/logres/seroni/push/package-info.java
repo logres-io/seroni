@@ -1,12 +1,8 @@
 /**
- * Push to clients (push contract): small server-sent events for browsers, apps and field devices,
- * written in a transaction with the change, moved by one relay into an ordered log every instance
- * follows, replayed after a reconnect, with topics, access rules and tickets.
- *
- * <p>The A1 log is a table partitioned by day, so with {@code push.driver=postgres} (the default)
- * the application registers it with the partition manager:
- * {@code PartitionsModule.builder().table(PushModule.logTable())}. The module does not start
- * otherwise. The redis driver needs no partition manager.
+ * Push to clients (push contract, section 18): a service declares topics and their rules, writes its
+ * pushes as {@code PUSH} rows of its outbox in the transaction of the change, mints tickets with its
+ * own key and syncs the rules and the key set to the Logres push gateway, which hosts the streams. A
+ * service holds no stream, log, relay or route, and the module contributes no migration.
  */
 @NullMarked
 package io.logres.seroni.push;

@@ -161,7 +161,7 @@ The requests are the same from every language; how a definition is declared is e
   `logres.sync.on-boot` are true, logs failures at `ERROR` without stopping start-up, and
   skips cleanly when disabled. Still not built in Rust: automatic addition of a module's event
   types (such as the long-run end event) to the catalog for the application. *2026-12-17:* the sync
-  bodies have their vector (`conformance/flowcatalyst/sync-bodies.json`, run by Go, Java and Rust);
+  bodies have their vector (`conformance/flowcatalyst/sync-bodies.json`, run by Go, Java, Rust and TypeScript);
   a connection's description and a docs page's title are declared with
   `ModuleDefinitions::connection_described` and `docs_titled`.
 - **Docs sync:** `POST /api/applications/{appCode}/docs/sync`. *Amended 2026-12-17:* every
@@ -242,7 +242,7 @@ verifies. It follows that when both families are present only `X-Logres-*` count
 header sent twice is refused only in the family being read. Everything above (the tolerance, the
 64-character signature, the bearer gate, `require-signature`) applies to the values so read. This
 paragraph records what the Go, Java and Rust receivers already did, identically, when it was
-written; `conformance/receivers/signature.json` has had the cases since the same day.
+written (the TypeScript receivers, `@seroni/logres`, read the headers the same way); `conformance/receivers/signature.json` has had the cases since the same day.
 
 ### Dispatch jobs: `POST {prefix}/dispatch`
 
@@ -320,6 +320,20 @@ same call with no name), and Java `ReceiverTesting.deliver(client, secret, now, 
 posts to `/fc/dispatch/{endpoint}` (the Java helper's prefix is fixed at `/fc`, as for its other
 methods; it does not read `logres.receivers.path`). Both refuse a malformed name and take the
 empty name as the default endpoint.
+
+### Declared job types
+
+*Added 2026-12-18 (owner ruling; write-path contract section 7b).* A dispatch job whose code is
+fixed is received through its declared job type: Go `logres.OnJob(receivers, jobType, handler)` on
+the default endpoint and `logres.OnJobNamed(receivers, endpoint, jobType, handler)` on a named one.
+The rule of matching: the registration is an **exact** entry for the job type's code in that
+endpoint's pattern table, the same entry an exact pattern makes, so a delivery reaches it only when
+its `X-Event-Type` equals the code (a longer code, or one of its prefixes, does not), and an exact
+pattern registration of the same code on the same endpoint is a duplicate either way. The data is
+decoded into the job type's payload type and refused as a typed pattern handler refuses it. A code has
+one payload type in the application (section 7b rule 7), and the module lists every job type it
+receives with the endpoints (rule 8). Patterns, event types and codes built at run time keep
+`OnDispatch`.
 
 ### Scheduled-job firings: `POST {prefix}/scheduled-jobs`
 
@@ -455,7 +469,8 @@ As built in slice 4 (signature check and the dispatch receiver, 2026-10-09):
   hands it to the handler as a list in the envelope's order (Go `DeliveryMeta.ContextData` of
   `ContextEntry`, with `DeliveryMeta.ContextValue(key)`; Java `DispatchDelivery.contextData()` of
   `DispatchDelivery.ContextEntry`, with `contextValue(key)`; Rust `DeliveryMeta::context_data` of
-  `ContextEntry`, with `DeliveryMeta::context_value(key)`); the lookup answers the value of the
+  `ContextEntry`, with `DeliveryMeta::context_value(key)`; TypeScript `contextData` of
+`ContextDataEntry`, with `contextValue(key)`, on the delivery `@seroni/logres` hands the handler); the lookup answers the value of the
   first entry with that key. Absent, `null` or data-only: an empty list. Keys are not unique and
   not checked (an empty key or value is kept). Each entry must be an object with a string `key`
   and a string `value`; other members of an entry are ignored, so the platform may add some. Any

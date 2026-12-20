@@ -911,6 +911,143 @@ func TestImageSourcesOutsideTheRuleAreRefused(t *testing.T) {
 	}
 }
 
+// The extra connect sources of contract section 6 rule 1 (amended 2026-12-18) follow the image
+// sources' rule to the letter: the same accepted and refused lists, in the other directive.
+func TestConnectSourcesWidenOnlyConnectSrc(t *testing.T) {
+	for _, c := range imageSourcesAccepted {
+		connectSrc := strings.Replace(c.imgSrc, "img-src 'self' data:", "connect-src 'self'", 1)
+		got, err := views.CSPWithSources(nil, nil, c.sources)
+		if err != nil {
+			t.Errorf("%q: %v", c.sources, err)
+			continue
+		}
+		if want := strings.Replace(wantCSP, "connect-src 'self'", connectSrc, 1); got != want {
+			t.Errorf("%q:\n got %s\nwant %s", c.sources, got, want)
+		}
+	}
+	// with hashes and image sources too: each list is in its own directive
+	got, err := views.CSPWithSources([]string{"sha256-abc="}, []string{"https://tile.openstreetmap.org"}, []string{"https://platform.example.com"})
+	if err != nil || !strings.Contains(got, "'unsafe-eval' 'sha256-abc='; style-src") ||
+		!strings.Contains(got, "; img-src 'self' data: https://tile.openstreetmap.org; font-src 'self'; connect-src 'self' https://platform.example.com; frame-ancestors 'none';") {
+		t.Errorf("hashes and sources: %q, %v", got, err)
+	}
+	// without connect sources the policy is byte for byte the one before the option existed
+	if got, err := views.CSPWithSources(nil, nil, nil); err != nil || got != wantCSP {
+		t.Errorf("no sources: %q, %v", got, err)
+	}
+	withImages, err := views.CSPWithImageSources([]string{"sha256-abc="}, []string{"https://tile.openstreetmap.org"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := views.CSPWithSources([]string{"sha256-abc="}, []string{"https://tile.openstreetmap.org"}, []string{}); err != nil || got != withImages {
+		t.Errorf("no connect sources: %q, %v", got, err)
+	}
+	// documents send it; with the option empty the header is unchanged
+	if csp := newRig(t, false, views.WithConnectSources()).get("/orders").Header().Get("Content-Security-Policy"); csp != wantCSP {
+		t.Errorf("default document CSP: %s", csp)
+	}
+	g := newRig(t, false,
+		views.WithConnectSources("https://platform.example.com"), views.WithImageSources("https://tile.openstreetmap.org"),
+		views.WithConnectSources("https://push.example.org:8443", "HTTPS://Platform.example.com"))
+	want := strings.Replace(wantCSP, "img-src 'self' data:", "img-src 'self' data: https://tile.openstreetmap.org", 1)
+	want = strings.Replace(want, "connect-src 'self'", "connect-src 'self' https://platform.example.com https://push.example.org:8443", 1)
+	if csp := g.get("/orders").Header().Get("Content-Security-Policy"); csp != want {
+		t.Errorf("document CSP:\n got %s\nwant %s", csp, want)
+	}
+	// a Datastar answer still carries no policy
+	if csp := g.datastar("/orders").Header().Get("Content-Security-Policy"); csp != "" {
+		t.Errorf("Datastar answer has a CSP: %s", csp)
+	}
+}
+
+func TestConnectSourcesOutsideTheRuleAreRefused(t *testing.T) {
+	a := loadAssets(t)
+	for _, bad := range imageSourcesRefused {
+		_, err := views.CSPWithSources(nil, nil, []string{"https://ok.example.org", bad})
+		if err == nil {
+			t.Errorf("connect source %q accepted", bad)
+			continue
+		}
+		if !strings.Contains(err.Error(), "connect source") || !strings.Contains(err.Error(), "https origin") {
+			t.Errorf("connect source %q: message %q", bad, err)
+		}
+		if _, err := views.New(a, views.WithConnectSources(bad)); err == nil {
+			t.Errorf("New accepted connect source %q", bad)
+		}
+	}
+}
+
+// Contract section 6 rule 1 (amended 2026-12-18) and section 21 rule 5: an application that says it
+// runs in local or test may name a plain-http loopback origin as a connect source, and nothing else
+// over plain http.
+func TestLoopbackConnectSourcesAreTakenOnlyWithTheOption(t *testing.T) {
+	a := loadAssets(t)
+	accepted := []struct{ source, want string }{
+		{"http://localhost", "http://localhost"},
+		{"http://localhost:8080", "http://localhost:8080"},
+		{"http://127.0.0.1", "http://127.0.0.1"},
+		{"http://127.0.0.1:8080", "http://127.0.0.1:8080"},
+		{"http://localhost:1", "http://localhost:1"},
+		{"http://localhost:65535", "http://localhost:65535"},
+		{"HTTP://LocalHost:8080", "http://localhost:8080"},
+	}
+	for _, c := range accepted {
+		got, err := views.CSPWithLoopbackSources(nil, nil, []string{c.source})
+		if want := strings.Replace(wantCSP, "connect-src 'self'", "connect-src 'self' "+c.want, 1); err != nil || got != want {
+			t.Errorf("%q with the option:\n got %s, %v\nwant %s", c.source, got, err, want)
+		}
+		// without the option it is refused, with a message that says what would take it
+		_, err = views.CSPWithSources(nil, nil, []string{"https://ok.example.org", c.source})
+		if err == nil || !strings.Contains(err.Error(), "connect source") || !strings.Contains(err.Error(), "local or test") {
+			t.Errorf("%q without the option: %v", c.source, err)
+		}
+		if _, err := views.New(a, views.WithConnectSources(c.source)); err == nil {
+			t.Errorf("New accepted %q without the option", c.source)
+		}
+		// an image source is never plain http
+		if _, err := views.CSPWithLoopbackSources(nil, []string{c.source}, nil); err == nil || !strings.Contains(err.Error(), "image source") {
+			t.Errorf("image source %q with the option: %v", c.source, err)
+		}
+	}
+	refused := []string{
+		"http://[::1]", "http://[::1]:8080", "http://::1", "http://[0:0:0:0:0:0:0:1]:8080",
+		"http://platform.example.com", "http://platform.example.com:8080", "http://localhost.example.com", "http://sub.localhost",
+		"http://*.localhost", "http://*", "http://127.0.0.2:8080", "http://127.1", "http://0.0.0.0:8080", "http://10.0.0.1",
+		"http://2130706433", "http://127.0.0.1.example.com",
+		"http://localhost:0", "http://localhost:65536", "http://localhost:99999", "http://localhost:", "http://localhost:80a",
+		"http://localhost/", "http://localhost:8080/", "http://localhost:8080/api", "http://localhost?x=1", "http://localhost#x",
+		"http://user@localhost", "http://user:pw@localhost:8080", "http://localhost@evil.example",
+		"http://localhost:8080 http://evil.example", "http://localhost; script-src *", " http://localhost", "http://localhost\n",
+		"http:", "http://", "ws://localhost:8080", "localhost:8080", "//localhost:8080",
+	}
+	for _, bad := range append(refused, imageSourcesRefused...) {
+		if got, err := views.CSPWithLoopbackSources(nil, nil, []string{"http://localhost:8080", bad}); err == nil {
+			t.Errorf("connect source %q accepted with the option: %s", bad, got)
+		}
+		if _, err := views.New(a, views.WithLoopbackConnectSources(), views.WithConnectSources(bad)); err == nil {
+			t.Errorf("New accepted connect source %q with the option", bad)
+		}
+	}
+	// the option takes nothing away and changes nothing by itself
+	for _, c := range imageSourcesAccepted {
+		with, err := views.CSPWithLoopbackSources(nil, nil, c.sources)
+		without, err2 := views.CSPWithSources(nil, nil, c.sources)
+		if err != nil || err2 != nil || with != without {
+			t.Errorf("%q: %q, %v; %q, %v", c.sources, with, err, without, err2)
+		}
+	}
+	if csp := newRig(t, false, views.WithLoopbackConnectSources()).get("/orders").Header().Get("Content-Security-Policy"); csp != wantCSP {
+		t.Errorf("the option without a source: %s", csp)
+	}
+	// documents send it: the sources in the given order, each once
+	g := newRig(t, false, views.WithConnectSources("http://localhost:8080", "https://platform.example.com"),
+		views.WithLoopbackConnectSources(), views.WithConnectSources("HTTP://LOCALHOST:8080", "http://127.0.0.1:8080"))
+	want := strings.Replace(wantCSP, "connect-src 'self'", "connect-src 'self' http://localhost:8080 https://platform.example.com http://127.0.0.1:8080", 1)
+	if csp := g.get("/orders").Header().Get("Content-Security-Policy"); csp != want {
+		t.Errorf("document CSP:\n got %s\nwant %s", csp, want)
+	}
+}
+
 func TestPageOptionsStatusAndIslandScripts(t *testing.T) {
 	g := newRig(t, false)
 	page := func(opts ...views.PageOption) (*httptest.ResponseRecorder, error) {
@@ -953,6 +1090,36 @@ func TestPageOptionsStatusAndIslandScripts(t *testing.T) {
 	req.Header.Set("Datastar-Request", "true")
 	if err := g.views.Page(httptest.NewRecorder(), req, "T", text(""), views.WithScripts("nope.js")); err == nil {
 		t.Error("a Datastar answer must refuse a bad option")
+	}
+}
+
+// The scripts every document loads (WithDocumentScripts): after Datastar, before the page's own,
+// each once; a name that is not a JavaScript asset is refused when the views are built.
+func TestDocumentScriptsAreLoadedByEveryDocument(t *testing.T) {
+	g := newRig(t, false, views.WithDocumentScripts("fc-push.js"), views.WithDocumentScripts("fc-push.js", "datastar.js"))
+	srcsOf := func(body string) string {
+		var srcs []string
+		for _, m := range find(parse(t, body), func(n *html.Node) bool { return n.Data == "script" && attr(n, "type") == "module" }) {
+			srcs = append(srcs, attr(m, "src"))
+		}
+		return strings.Join(srcs, " ")
+	}
+	if got, want := srcsOf(g.get("/orders").Body.String()), g.assets.URL("datastar.js")+" "+g.assets.URL("fc-push.js"); got != want {
+		t.Errorf("scripts %q, want %q", got, want)
+	}
+	rec := httptest.NewRecorder()
+	if err := g.views.Page(rec, httptest.NewRequest("GET", "/", http.NoBody), "T", text("<p>x</p>"), views.WithScripts("fc-diagram.js", "fc-push.js")); err != nil {
+		t.Fatal(err)
+	}
+	want := strings.Join([]string{g.assets.URL("datastar.js"), g.assets.URL("fc-push.js"), g.assets.URL("fc-diagram.js")}, " ")
+	if got := srcsOf(rec.Body.String()); got != want {
+		t.Errorf("scripts %q, want %q", got, want)
+	}
+	a := loadAssets(t)
+	for _, bad := range []string{"kit.css", "nope.js", "../x.js", ""} {
+		if _, err := views.New(a, views.WithDocumentScripts(bad)); err == nil || !strings.Contains(err.Error(), "is not a JavaScript asset") {
+			t.Errorf("document script %q: %v", bad, err)
+		}
 	}
 }
 

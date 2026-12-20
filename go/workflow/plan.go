@@ -57,7 +57,10 @@ func UniqueSkipIfActive() StartOption {
 }
 
 // Claim pre-claims one or more wait tokens atomically when the run starts so early resumes arriving
-// before the workflow reaches its WaitState are buffered in fw_workflow_resumes.
+// before the workflow reaches its WaitState are stored in fw_workflow_resumes and taken when the run
+// enters that wait. The run holds a claimed token from the start until that wait ends; then the
+// token is released as any wait's token is (see [WaitSpec.KeepTokens]). An unclaimed token has no
+// owner until the run first waits on it.
 func Claim(tokens ...string) StartOption {
 	return func(c *startCfg) {
 		for _, t := range tokens {
@@ -340,7 +343,9 @@ type resumeCfg struct {
 }
 
 // RequireActive causes [Resume] to refuse the use case with NOT_FOUND / WORKFLOW_WAIT_NOT_FOUND
-// when no active run currently owns the token (instead of succeeding as a no-op).
+// when no active run currently owns the token (instead of succeeding as a no-op). A run owns a
+// token while it waits on it, from the start for a token it [Claim]ed, and between visits for a
+// token of a wait declared with [WaitSpec.KeepTokens]; a wait that ended released its other tokens.
 func RequireActive() ResumeOption { return func(c *resumeCfg) { c.requireActive = true } }
 
 // Resumed is a prepared signal delivery returned by [Resume]. Put [Resumed.Step] in a usecase.Plan

@@ -361,7 +361,7 @@ impl SampleItemRow {
 pub type LoadedList = Vec<Loaded<SampleItem>>;
 
 impl SampleItemRepository {
-    /// Lists every `SampleItem` owned by `client`, ordered by `id`.
+    /// Lists every `SampleItem` owned by `client`, newest first (`id` descending).
     ///
     /// # Errors
     ///
@@ -379,7 +379,7 @@ impl SampleItemRepository {
                       updated_at AS "updated_at: PgTimestamptz"
                  FROM sample_items
                 WHERE client_id = $1
-                ORDER BY id"#,
+                ORDER BY id DESC"#,
             client as &ClientId,
         )
         .fetch_all(db.pool())
@@ -923,7 +923,7 @@ pub fn open_body_validator() -> validate::Validator<OpenSampleItemBody> {
 #[must_use]
 pub fn list_spec() -> OperationSpec {
     OperationBuilder::new("GET", "/api/sample-items", "listSampleItems")
-        .summary("List the client's sample items")
+        .summary("List the client's sample items, newest first")
         .tag("sample-items")
         .query_optional::<SampleItemStatus>("status")
         .query_default::<i32>("limit", 50_i32)
@@ -1078,7 +1078,7 @@ pub fn mount_routes(
                 let filtered: Vec<SampleItemView> = items
                     .iter()
                     .filter(|i| status_filter.is_none_or(|s| i.get().status == s))
-                    .filter(|i| after.as_deref().is_none_or(|a| i.get().id.as_str() > a))
+                    .filter(|i| after.as_deref().is_none_or(|a| i.get().id.as_str() < a))
                     .map(SampleItemView::from_loaded)
                     .collect();
                 let has_more = filtered.len() > limit;

@@ -38,6 +38,7 @@ class RecordingSpan implements ActiveSpan {
   rename(): void {}
   markFailed(): void {}
   trustCaller(): void {}
+  markStream(): void {}
   carrier(): undefined {
     return undefined;
   }

@@ -133,27 +133,8 @@ func render(a Answers) ([]file, error) {
 		return nil, err
 	}
 	out = append(out, file{recordPath, append(record, '\n'), 0o644})
-	if a.Standalone {
-		applyStandalone(out)
-	}
 	slices.SortFunc(out, func(x, y file) int { return strings.Compare(x.path, y.path) })
 	return out, nil
-}
-
-// applyStandalone adjusts generated configuration files for standalone mode (no platform).
-func applyStandalone(files []file) {
-	const localConfig = `# APP_ENV=local (make run): standalone mode (no Logres platform required).
-# Point database.instances.main.url at your PostgreSQL database, configure any standard OIDC
-# provider under auth.*, and wire the standalone outbox worker (docs/contracts/standalone.md)
-# to deliver durable timers, long-running operations, durable workflows, and SMTP mail.
-flowcatalyst:
-  enabled: false
-`
-	for i := range files {
-		if files[i].path == "config/application-local.yaml" {
-			files[i].data = []byte(localConfig)
-		}
-	}
 }
 
 // renderJava returns every file seroni new --lang java writes for the answers, in path order.
@@ -202,9 +183,6 @@ func renderJava(a Answers) ([]file, error) {
 		return nil, err
 	}
 	out = append(out, file{recordPath, append(record, '\n'), 0o644})
-	if a.Standalone {
-		applyStandalone(out)
-	}
 	slices.SortFunc(out, func(x, y file) int { return strings.Compare(x.path, y.path) })
 	return out, nil
 }
@@ -258,9 +236,6 @@ func renderRust(a Answers) ([]file, error) {
 		return nil, err
 	}
 	out = append(out, file{recordPath, append(record, '\n'), 0o644})
-	if a.Standalone {
-		applyStandalone(out)
-	}
 	slices.SortFunc(out, func(x, y file) int { return strings.Compare(x.path, y.path) })
 	return out, nil
 }

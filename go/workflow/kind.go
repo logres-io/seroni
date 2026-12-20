@@ -402,9 +402,12 @@ func (c *ExternalContext[D]) Attempt() int { return c.attempt }
 func (c *ExternalContext[D]) MaxAttempts() int { return c.maxAttempts }
 
 // IdempotencyKey returns a deterministic idempotency key for external APIs:
-// "{run_id}:{state}:{transitions}", stable across retries of the same transition.
+// "{run_id}:{state}:{transitions}", the count as it was at the first attempt, so every attempt of
+// one entry into the state gives the same key and a later entry into the same state gives another.
+// Each failed attempt adds a RETRY row and raises the run's count by one, so the attempts before
+// this one are taken off.
 func (c *ExternalContext[D]) IdempotencyKey() string {
-	return c.id + ":" + string(c.state) + ":" + strconv.Itoa(c.transitions)
+	return c.id + ":" + string(c.state) + ":" + strconv.Itoa(c.transitions-(c.attempt-1))
 }
 
 // SignalContext is passed to a WaitState signal handler inside the wait-resolution transaction.
@@ -454,9 +457,11 @@ type WaitSpec[D any] struct {
 	timeoutAt     time.Time
 	timeoutTarget StateName
 	timeoutData   func(D) D
+	keepTokens    bool
 }
 
-// NewWait creates an empty WaitSpec; chain [OnSignal] / [WithTimeout] / [WithTimeoutAt].
+// NewWait creates an empty WaitSpec; chain [OnSignal] / [WithTimeout] / [WithTimeoutAt] /
+// [WaitSpec.KeepTokens].
 func NewWait[D any]() WaitSpec[D] { return WaitSpec[D]{} }
 
 // OnSignal adds a typed signal branch to w. Multiple OnSignal calls create a multi-event wait:
@@ -501,6 +506,25 @@ func (w WaitSpec[D]) WithTimeoutAt(at time.Time, targetState StateName, updateDa
 	if len(updateData) > 0 {
 		w.timeoutData = updateData[0]
 	}
+	return w
+}
+
+// KeepTokens makes the run keep this wait's tokens after the wait ends, until the run ends.
+//
+// By default a token belongs to its wait: when the wait ends (a signal taken, or its timeout) every
+// token of the wait is released and every other signal already stored for those tokens is
+// discarded, so a stale or repeated decision can never answer a later wait (a duplicate "approve"
+// from round one must not approve round two after "request changes"). A later [Resume] for a
+// released token finds no owner: a no-op, or NOT_FOUND under [RequireActive].
+//
+// With KeepTokens the tokens stay with the run when the wait ends, and so do the signals stored
+// for them: a signal sent between visits is stored (accepted under [RequireActive]) and taken the
+// next time the run waits on that token. Use it for a loop where the same question comes back,
+// such as an approval that escalates and returns to the same wait, and where an answer given in
+// between must still count. The option applies to every token of the wait (every [OnSignal]
+// branch). The run's end releases kept tokens as it releases every other token.
+func (w WaitSpec[D]) KeepTokens() WaitSpec[D] {
+	w.keepTokens = true
 	return w
 }
 
@@ -636,6 +660,7 @@ type erasedWaitSpec struct {
 	timeoutAt     time.Time
 	timeoutTarget StateName
 	timeoutData   func(rawData jsontext.Value) (jsontext.Value, error)
+	keepTokens    bool
 }
 
 // workflowDef is the type-erased compiled workflow definition registered in [Workflows].
@@ -815,6 +840,7 @@ func (s *Spec[I, D, O]) WaitState(name StateName, fn func(RunMeta, D) WaitSpec[D
 				timeoutAfter:  ws.timeoutAfter,
 				timeoutAt:     ws.timeoutAt,
 				timeoutTarget: ws.timeoutTarget,
+				keepTokens:    ws.keepTokens,
 			}
 			if ws.timeoutData != nil {
 				td := ws.timeoutData

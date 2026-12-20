@@ -3,7 +3,8 @@
 Status: **written and built in Go 2026-12-03** (`go/longrun`, with the receiving half in
 `go/flowcatalyst`), for plan item N8; **built in Java 2026-12-04** (`framework-longrun`, with the
 receiving half `LongRunReceiverModule` in `framework-flowcatalyst`; section 23 has the Java names and
-differences). The plan's row fixes the outline; the points this
+differences); built in TypeScript 2026-12-17 (`@seroni/longrun`, with the receiving half in `@seroni/logres`; the
+server-rendered component is `LongRun` in `@seroni/kit` and `LongRuns` in `@seroni/ui`). The plan's row fixes the outline; the points this
 contract decides beyond it are listed in section 21 (confirmed by the owner 2026-12-03), and what it leaves
 open is in section 22. The six build choices at the end of section 21 were confirmed on 2026-12-04. The progress component of
 the UI kits (section 18) was built on 2026-12-04, at the owner's request, in both server-rendered kits and
@@ -741,12 +742,13 @@ the view's `canCancel` is true, and the kit shows it only while the run is activ
 
 **Server-rendered, the module** (Go `fwui.NewLongRuns`, Java `LongRunViews`) reads the run as the
 caller with `Runs.View` / `LongRuns.view` (so the read rule of section 12.2 and its `404` apply) and
-serves two routes under a prefix given in code (default `/ui`), both requiring a `Context`:
+serves these routes under a prefix given in code (default `/ui`), each requiring a `Context`:
 
 | Route | What it does |
 |---|---|
-| `GET {prefix}/long-runs/{id}/live` | A Datastar stream (`fwui.Live`, `PushLive.stream`) watching the topic the view names. It renders the component on connect and after each burst of pushes, morphing it by its id (`long-run-{run id}`). After it renders a final state it ends; a run that is already final when the stream is asked for is answered `204`, which ends the browser's retries. A view without a topic (no push module, or a principal that cannot be a topic segment) falls back to the bridge's slow interval. |
+| `GET {prefix}/long-runs/{id}/live` | A Datastar stream (`fwui.Live`, `PushLive.stream`). It renders the component on connect and again on the bridge's poll (by default every 15 seconds), morphing it by its id (`long-run-{run id}`). After it renders a final state it ends; a run that is already final when the stream is asked for is answered `204`, which ends the browser's retries. *Corrected 2026-12-18:* the stream does not watch the run's pushes. A service has no push stream to watch ([push](push.md) section 18), so a view with a topic and one without are served alike; a page that must show a step at once uses the refresh route below (decision 7). |
 | `POST {prefix}/long-runs/{id}/cancel` | `Runs.Cancel` / `LongRuns.cancel` (the cancel rule of section 12.2 and its `403`/`404`), then the component patched with the view it answers. A refusal is a flash message (`Module.Fail` in Go). |
+| `GET {prefix}/long-runs/{id}/refresh` (added 2026-12-18, Go) | One render of the component as a patch, then the response ends; `200` for a final run too. It is what the component's push listener fetches in gateway mode (decision 7 below). The read rule is its guard, as for the stream. |
 
 The component opens the stream itself, from an attribute (`data-init` reads the path from
 `data-live-url`, with Datastar's `retry: 'always'`, so a stream a shutting-down replica ended is
@@ -783,7 +785,20 @@ Decided in the build (2026-12-04), not ruled by the owner:
    result. A `QUEUED` run, and a run whose total is unknown, has an indeterminate bar, never a bar at 0.
 5. **Numbers are plain digits** ("300 of 1000"), so both kits render the same text in every language.
 6. **The live route answers `204` for a final run**, which is what stops Datastar's `retry: 'always'`.
-7. **The bridge starts its push watch before its first render** (`fwui.Live` and `PushLive.stream`
+7. **Superseded 2026-12-18** ([push](push.md) section 18): the server-rendered component's stream has no
+   push watch; it renders on connect and on its poll. Progress is still written as a push (a `PUSH`
+   row), which the SPA kit's component receives from the gateway. **What replaced the watch
+   (2026-12-18, [server-rendered UI](server-rendered-ui.md) section 21 and section 17 rule 5):** the
+   server-rendered component has a gateway mode. When the UI module is given the platform's push
+   gateway address and the view names a topic, the component holds a push listener for that topic: the
+   browser gets a ticket from the service, listens at the gateway, and on the run's push fetches the
+   refresh route above, which answers one render. The window the watch closed is closed there by one
+   more render when the browser's stream reports `subscribed`. The ticket is minted under the push
+   rules of section 10, so an application that wants this declares the runs' topics. Without a gateway
+   address the component keeps its stream and its poll. Built in Go and in TypeScript (`LongRuns` in
+   `@seroni/ui`, its `push` option); Java and Rust follow. The decision
+   as it stood: **the bridge
+   starts its push watch before its first render** (`fwui.Live` and `PushLive.stream`
    both, for every caller): a push written between the first render's read and the watch would
    otherwise not be shown until the next push, and for a run's last push the stream would stay open
    until the browser's next retry. The watch is opened on another goroutine or thread, and the

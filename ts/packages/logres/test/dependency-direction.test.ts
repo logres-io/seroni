@@ -84,8 +84,8 @@ describe("the direction of dependencies", () => {
   });
 
   for (const name of ["longrun", "workflow"]) {
-    it(`the standalone ${name} test runs without the integration in its import graph`, () => {
-      const g = graph(path.join(PACKAGES, name, "test/standalone.test.ts"));
+    it(`the ${name} module runs without the integration in its import graph`, () => {
+      const g = graph(path.join(PACKAGES, name, "src/index.ts"));
       assert.ok(g.packages.has("usecase") && g.packages.has("db"), "the walk follows packages");
       assert.ok(g.files.has(path.join(PACKAGES, name, "src/module.ts")), "the walk follows files");
       assert.equal(g.packages.has("logres"), false, [...g.packages].join(", "));

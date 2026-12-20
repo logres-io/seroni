@@ -4,7 +4,9 @@ Status: written 2026-10-14, before any code, for the UI direction decided that d
 5 of section 12 confirmed by the owner the same day (Nuxt UI SPA as
 the primary UI for the Java and Go frameworks; [`../handover.md`](../handover.md), "UI direction").
 *Built in Java 2026-10-14 (MS, `framework-http`); amendments the build found are marked "Amended
-2026-10-14 (MS)".* *Built in Go 2026-10-15 (G3, `httpfw/spa`; `conformance/http/spa.json` passes; Go's default policy is the strict one). Java's default flipped to strict 2026-10-15 (G1 of `ui/u3.md`; the vector pins the strict default).* **Language-neutral**: Java (`framework-http`) builds it first and Go
+2026-10-14 (MS)".* *Built in Go 2026-10-15 (G3, `httpfw/spa`; `conformance/http/spa.json` passes; Go's default policy is the strict one). Java's default flipped to strict 2026-10-15 (G1 of `ui/u3.md`; the vector pins the strict default).* *Built in
+TypeScript 2026-12-14 (`@seroni/http`: `createSpaFromMemory`, `createSpaFromDirectory`, `SpaHandler`;
+`conformance/http/spa.json` passes, all 86 cases).* **Language-neutral**: Java (`framework-http`) builds it first and Go
 (`httpfw/spa`, [`../go/capabilities.md`](../go/capabilities.md) section 5) implements the same
 rules. Java names appear only where the Java shape is described.
 

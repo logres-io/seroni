@@ -1,8 +1,8 @@
-// Vite integration for applications built on @seroni/ui (Node only; imported by vite.config.ts).
+// Vite integration for applications built on @seroni/nuxt-ui (Node only; imported by vite.config.ts).
 //
 //   import vue from "@vitejs/plugin-vue";
 //   import ui from "@nuxt/ui/vite";
-//   import { flowcatalystUi, nuxtUiOptions } from "@seroni/ui/vite";
+//   import { flowcatalystUi, nuxtUiOptions } from "@seroni/nuxt-ui/vite";
 //
 //   const options = nuxtUiOptions();
 //   export default defineConfig({ plugins: [vue(), ui(options), flowcatalystUi(options)] });
@@ -23,7 +23,7 @@
 //    beside it, which the Java `Spa` reads for its strict policy (so no hash is copied into code).
 // 4. Fonts are never inlined as data: URIs (`font-src 'self'`).
 // 5. vue, vue-router, @nuxt/ui, @vueuse/core, reka-ui and zod are deduplicated (DEDUPED_PACKAGES), so a
-//    consumer that links this package (`"@seroni/ui": "link:..."`) gets one copy of each, from
+//    consumer that links this package (`"@seroni/nuxt-ui": "link:..."`) gets one copy of each, from
 //    its own lockfile.
 import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
@@ -230,7 +230,7 @@ export function flowcatalystUi(options: NuxtUIOptions): Plugin {
       if (plugin !== undefined && !REVIEWED_RUNTIME_PLUGINS.has(plugin)) {
         this.error(
           `Nuxt UI runtime plugin "${plugin}" has not been reviewed for the strict CSP. Check it for ` +
-            "inline <style>/<script> elements, then add it to REVIEWED_RUNTIME_PLUGINS in @seroni/ui/src/vite.ts.",
+            "inline <style>/<script> elements, then add it to REVIEWED_RUNTIME_PLUGINS in @seroni/nuxt-ui/src/vite.ts.",
         );
       }
       return undefined;

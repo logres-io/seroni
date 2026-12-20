@@ -48,11 +48,12 @@ type buildConfig struct {
 // as category [CategoryFlags].
 func WithFlags(f FlagDefinitions) BuildOption { return func(c *buildConfig) { c.flags = f } }
 
-// WithPushes gives the module the push module: with push.driver=platform, sync (and sync on boot)
-// also sends the push gateway its topic rules and the public ticket keys, as
-// POST /api/applications/{app}/push/sync (the platform's push-gateway specification section 8;
-// push contract amendment 17.17), a category PUSH after the definitions. With any other driver it
-// does nothing.
+// WithPushes gives the module the push module: sync (and sync on boot) also sends the push gateway
+// its topic rules and the public ticket keys, as POST /api/applications/{app}/push/sync (the
+// platform's push-gateway specification section 8; push contract amendment 17.17), a category PUSH
+// after the definitions. A service's push.driver is always platform (push contract section 18); a
+// module built with a push host, whose driver is postgres or redis, sends nothing. The streams a
+// revoked field login holds are ended by the gateway itself.
 func WithPushes(p *push.Pushes) BuildOption { return func(c *buildConfig) { c.pushes = p } }
 
 // WithDatabases lets the module watch the outbox (the outbox health check, on the default instance,
@@ -100,12 +101,20 @@ func (p *Platform) Catalog() *Catalog { return p.catalog }
 // Receivers returns the registry to register handlers in, before [Platform.Routes].
 func (p *Platform) Receivers() *Receivers { return p.recv }
 
+// JobTypes lists the application's declared job types (write-path contract section 7b), sorted by
+// code: those its definitions declare ([Definitions.JobTypes]; none while the module is disabled,
+// as for the other definitions) and those its receivers take ([OnJob], [OnJobNamed]), one entry per
+// code with the declaring module and the receiving endpoints. It is complete once the receivers are
+// sealed ([Platform.Routes]). Nothing is found by scanning: a job type is listed only when it was
+// given to the module.
+func (p *Platform) JobTypes() []JobTypeEntry { return p.recv.jobTypeList() }
+
 // DispatchTarget returns the absolute URL of a dispatch endpoint of this service, as the platform
 // must be given it: {logres.subscription-target-base-url}{logres.receivers.path}/dispatch/{endpoint}
 // for a named endpoint (the base without its trailing slashes), and .../dispatch, the default
 // endpoint, when endpoint is "". It is the target of a dispatch job or a durable timer the
 // application sends to an endpoint of its own: call it in the build function and hand the result
-// to the use case as a value, for usecase.NewDispatchJob.
+// to the use case as a value, for usecase.JobType.Job (or usecase.NewDispatchJob).
 //
 // A name that breaks the rule of [OnDispatchNamed] is an error, and so is a service without
 // logres.subscription-target-base-url: a job's target must be an absolute URL. The base is
@@ -126,6 +135,24 @@ func (p *Platform) DispatchTarget(endpoint string) (string, error) {
 		path += "/" + endpoint
 	}
 	return p.resolveTarget(path), nil
+}
+
+// PushBaseURL returns the base URL of the platform's push gateway, {flowcatalyst.base-url}/api: the
+// address a push reader subscribes and listens at (POST {base}/push/subscriptions, GET
+// {base}/push/stream). A server-rendered page listens there from the browser, so the application
+// hands it to the UI module in the build function (fwui.WithPushGateway), which must not depend on
+// this module.
+//
+// It is the address this service calls the platform at. A deployment whose service reaches the
+// platform over an internal address must give the UI module the public one from its own
+// configuration instead: a browser has to reach it. A disabled module answers [ErrDisabled]; the
+// UI module is then built without a gateway and its pages use the polling bridge.
+func (p *Platform) PushBaseURL() (string, error) {
+	base, err := p.client.BaseURL()
+	if err != nil {
+		return "", err
+	}
+	return base + "/api", nil
 }
 
 // Build makes the module (flowcatalyst contract sections 1 to 4): the platform client, the
@@ -178,6 +205,9 @@ func Build(ctx context.Context, b *fw.Boot, d *Declared, opts ...BuildOption) (*
 		problems = append(problems, ps...)
 		problems = append(problems, mailTypeProblems(cfg.mail, app.String())...)
 		p.catalog = cat
+		if cat != nil {
+			p.recv.declareJobTypes(cat.jobTypes)
+		}
 	}
 	problems = append(problems, guarded...)
 	if len(problems) > 0 {

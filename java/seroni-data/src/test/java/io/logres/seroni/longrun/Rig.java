@@ -365,12 +365,9 @@ final class Rig implements AutoCloseable {
     SecureRandom random = new SecureRandom();
     byte[] seed = new byte[32];
     random.nextBytes(seed);
-    byte[] secret = new byte[48];
-    random.nextBytes(secret);
     Map<String, String> env = new LinkedHashMap<>();
     env.put("APP_ENV", "test");
     env.put("PUSH_TICKET_KEY", "test:" + Base64.getUrlEncoder().withoutPadding().encodeToString(seed));
-    env.put("PUSH_STREAM_SECRET", Base64.getUrlEncoder().withoutPadding().encodeToString(secret));
     // the repair loop is off unless a test turns it on: the tests call repair() themselves
     env.put("LONGRUN_REPAIR_INTERVAL", "0s");
     env.putAll(o.env());
@@ -442,22 +439,18 @@ final class Rig implements AutoCloseable {
                   if (!o.noTable()) {
                     pb.table(LongRuns.table(Retention.dropAfter(Duration.ofDays(90))));
                   }
-                  if (o.pushes()) {
-                    pb.table(Pushes.logTable());
-                  }
                   Partitions partitions = pb.build();
                   Pushes pushes = null;
                   if (o.pushes()) {
                     Pushes.Builder pushBuilder =
-                        Pushes.builder(b, db, lockStore)
+                        Pushes.builder(b, db)
                             .application(new ApplicationCode("orders"))
-                            .partitions(partitions)
                             .topic(LongRuns.ownTopicPattern("orders"))
                             .topic(LongRuns.anyTopicPattern("orders"), READ_ALL);
                     if (useCases != null) {
                       pushBuilder.useCases(useCases);
                     }
-                    pushes = pushBuilder.mount(routes, null);
+                    pushes = pushBuilder.build();
                   }
                   LongRuns.Builder lrb = LongRuns.builder(b, declared.longRuns(), db, partitions);
                   o.module().accept(lrb);
@@ -774,14 +767,14 @@ final class Rig implements AutoCloseable {
     return "";
   }
 
-  /** The pushes written, in order: those the relay has moved to the log, then those it has not. */
+  /** The pushes written, in order: the PUSH rows of the outbox, each as topic, type and data. */
   List<JsonNode> pushes() throws SQLException {
     List<JsonNode> out = new ArrayList<>();
     for (String row :
         strings(
-            "SELECT json_build_object('topic', topic, 'type', type, 'data', data::json)::text FROM ("
-                + " SELECT 0 AS part, id, topic, type, data FROM fw_push_log"
-                + " UNION ALL SELECT 1, id, topic, type, data FROM fw_push_outbox) p ORDER BY part, id")) {
+            "SELECT json_build_object('topic', payload::json->>'topic', 'type', payload::json->>'type',"
+                + " 'data', payload::json->'data')::text FROM outbox_messages WHERE type = 'PUSH'"
+                + " ORDER BY created_at, ctid")) {
       out.add(JSON.readTree(row));
     }
     return out;

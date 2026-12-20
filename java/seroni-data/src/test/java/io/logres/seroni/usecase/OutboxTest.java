@@ -167,9 +167,47 @@ class OutboxTest {
         rows(
             "SELECT module, version, description FROM fw_schema_history WHERE module = 'outbox'"
                 + " ORDER BY version");
-    assertThat(applied).extracting(r -> r.get("version")).containsExactly("1", "2", "3");
+    assertThat(applied).extracting(r -> r.get("version")).containsExactly("1", "2", "3", "4", "5");
     assertThat(applied.get(0).get("description")).contains("outbox");
     assertThat(count("outbox_messages")).isZero();
+    // V0004 drops the four indexes V0003 made for the in-process worker, which was removed.
+    assertThat(
+            Integer.parseInt(
+                pg.query(
+                    "SELECT count(*) FROM pg_indexes WHERE tablename = 'outbox_messages' AND"
+                        + " indexname IN ('idx_outbox_messages_pending_order',"
+                        + " 'idx_outbox_messages_inflight_lease',"
+                        + " 'idx_outbox_messages_inflight_group',"
+                        + " 'idx_outbox_messages_handled_prune')")))
+        .isZero();
+  }
+
+  /**
+   * V0005 builds the index the Logres outbox poller looks for, (created_at, id) WHERE status = 0,
+   * concurrently and outside a transaction; it is valid, and a second run changes nothing.
+   */
+  @Test
+  void theOutboxMigrationsBuildTheValidPendingAgeIndex() {
+    String index =
+        "SELECT pg_get_indexdef(indexrelid) || ' ' || indisvalid FROM pg_index"
+            + " WHERE indexrelid = 'idx_outbox_messages_pending_age'::regclass";
+    String want =
+        "CREATE INDEX idx_outbox_messages_pending_age ON public.outbox_messages USING btree"
+            + " (created_at, id) WHERE (status = 0) true";
+    assertThat(pg.query(index)).isEqualTo(want);
+
+    io.logres.seroni.database.Migrations.apply(
+        "main",
+        db.dataSource(),
+        List.of(
+            new io.logres.seroni.database.MigrationSet(
+                "outbox", getClass().getClassLoader(), "db/migration/outbox")));
+    assertThat(pg.query(index)).isEqualTo(want);
+    assertThat(pg.query("SELECT count(*) FROM fw_schema_history WHERE module = 'outbox'"))
+        .isEqualTo("5");
+    // The primary key, the three indexes of V0001 and this one.
+    assertThat(pg.query("SELECT count(*) FROM pg_indexes WHERE tablename = 'outbox_messages'"))
+        .isEqualTo("5");
   }
 
   @Test

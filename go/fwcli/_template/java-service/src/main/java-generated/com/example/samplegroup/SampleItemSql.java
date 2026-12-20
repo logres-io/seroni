@@ -93,10 +93,10 @@ public final class SampleItemSql {
       SELECT id, version, title, status, created_at, updated_at
         FROM sample_items
        WHERE client_id = ?
-       ORDER BY id""";
+       ORDER BY id DESC""";
 
   /**
-   * All sample items of a client, ordered by id.
+   * All sample items of a client, newest first (id descending).
    *
    * <p>From src/main/sql/com/example/samplegroup/SampleItemSql.sql:13.
    *

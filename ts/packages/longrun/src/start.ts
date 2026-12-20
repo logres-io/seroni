@@ -59,7 +59,7 @@ export function startRun<P, C, R>(
     return err(
       internalUseCaseError(
         "LONG_RUN_NO_DELIVERY",
-        "nothing delivers the runs' dispatch jobs: call serveLongRuns (platform) or OutboxWorker.serve (standalone) in the build function, or build with localDelivery when APP_ENV is local or test",
+        "nothing delivers the runs' dispatch jobs: in production the platform delivers them to the integration module's receivers (call serveLongRuns in the build function); build with localDelivery when APP_ENV is local or test",
       ),
     );
   }

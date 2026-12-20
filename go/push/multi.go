@@ -1,6 +1,7 @@
 package push
 
 import (
+	"context"
 	"crypto/ed25519"
 	"errors"
 	"slices"
@@ -70,12 +71,43 @@ type AppLimitProviderFunc func(application string) AppLimits
 // AppLimits calls f(application).
 func (f AppLimitProviderFunc) AppLimits(application string) AppLimits { return f(application) }
 
+// TicketClientResolver gives the client value a multi-application host logs an application's
+// pushes under for the client a ticket of that application names (push contract 17.16). A service
+// names its client in its own terms (a platform client's identifier, say acme), while the host that
+// ingests its pushes may log them under another value for the same client (the platform's client
+// id); the stream must have the value the pushes have, or the hub never delivers them.
+//
+// ResolveClient is called once per distinct application and ticket client in a subscribe, before the
+// tickets are compared with each other, with the credentials' client or with the body's client
+// member, and only for a valid ticket. It is never called for the platform client's value, which
+// stays as it is. It returns the client's value as the host logs it (the client itself when it is
+// already that), or an error that wraps [ErrUnknownClient] for a client the application may not
+// name: that ticket then grants nothing (TICKET_INVALID). Any other error fails the subscribe, and is
+// answered as the module answers any error (an [httpfw.Error] with its status, else 500): return a
+// 503 for a store that is not reachable. It must never answer the platform client's value.
+type TicketClientResolver interface {
+	ResolveClient(ctx context.Context, application, client string) (string, error)
+}
+
+// TicketClientResolverFunc adapts a function to [TicketClientResolver].
+type TicketClientResolverFunc func(ctx context.Context, application, client string) (string, error)
+
+// ResolveClient calls f(ctx, application, client).
+func (f TicketClientResolverFunc) ResolveClient(ctx context.Context, application, client string) (string, error) {
+	return f(ctx, application, client)
+}
+
+// ErrUnknownClient is what a [TicketClientResolver] returns, or wraps, for a client the application
+// may not name: one it does not know, or one it may not push to.
+var ErrUnknownClient = errors.New("push: the ticket names a client the application cannot push to")
+
 // multiApp is the multi-application mode of a host.
 type multiApp struct {
 	rules    RuleProvider
 	keys     TicketKeyResolver
 	limits   AppLimitProvider // nil: every application has the defaults
 	defaults AppLimits
+	clients  TicketClientResolver // nil: a ticket's client is taken as it is
 }
 
 // MultiOption configures [MultiApplication].
@@ -88,6 +120,13 @@ func AppLimitsFrom(p AppLimitProvider) MultiOption { return func(m *multiApp) { 
 // every application without a provider). Default: [DefaultAppMaxStreams] streams, and
 // push.max-data-bytes.
 func DefaultAppLimits(l AppLimits) MultiOption { return func(m *multiApp) { m.defaults = l } }
+
+// TicketClientsFrom resolves the client each ticket names to the value the host logs pushes under
+// (see [TicketClientResolver]). Without it a ticket's client is taken as it is, which is right only
+// when the services and the host name clients alike.
+func TicketClientsFrom(r TicketClientResolver) MultiOption {
+	return func(m *multiApp) { m.clients = r }
+}
 
 // MultiApplication makes the host serve many applications (push contract 17.16). A topic is granted
 // by a rule of its own application only (rules.Rules(topic's first segment)); a ticket is verified

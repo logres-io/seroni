@@ -2,13 +2,15 @@ import net from "node:net";
 import tls from "node:tls";
 import { childSpan, err, ok, type Result, type Secret } from "@seroni/core";
 import { buildMimeMessage, envelopeAddress } from "./mime.ts";
+import type { MailItem, MailItemAddress } from "./message.ts";
+import type { MailSender } from "./sender.ts";
 
 const IO_TIMEOUT_MS = 30_000;
 const MAX_RESPONSE_LINES = 64;
 /** The only hosts a password is sent to without TLS. */
 const LOCAL_HOSTS: ReadonlySet<string> = new Set(["localhost", "127.0.0.1", "::1"]);
 
-/** Configured TLS mode for `mail.smtp.tls` (`docs/contracts/standalone.md` §4). */
+/** Configured TLS mode for `mail.smtp.tls` (mail contract section 6). */
 export const SmtpTlsMode = {
   /** Mandatory STARTTLS upgrade on a plain connection (default, port 587). */
   STARTTLS: "starttls",
@@ -30,17 +32,12 @@ export interface SmtpConfig {
   readonly timeoutMs?: number;
 }
 
-interface OutboxAddress {
-  readonly address: string;
-  readonly name?: string;
-}
-
 interface OutboxMailPayload {
   readonly id: string;
   readonly type: string;
-  readonly to: readonly OutboxAddress[];
-  readonly cc: readonly OutboxAddress[];
-  readonly bcc: readonly OutboxAddress[];
+  readonly to: readonly MailItemAddress[];
+  readonly cc: readonly MailItemAddress[];
+  readonly bcc: readonly MailItemAddress[];
   readonly replyTo?: string;
   readonly subject: string;
   readonly text?: string;
@@ -51,77 +48,18 @@ export function containsCrlf(s: string): boolean {
   return s.includes("\r") || s.includes("\n");
 }
 
-function parseAddressList(raw: unknown): Result<readonly OutboxAddress[], string> {
-  if (raw === undefined || raw === null) return ok([]);
-  if (!Array.isArray(raw)) return err("malformed mail outbox recipient list");
-  const out: OutboxAddress[] = [];
-  for (const item of raw) {
-    if (item === null || typeof item !== "object" || Array.isArray(item)) {
-      return err("malformed mail outbox recipient entry");
-    }
-    const obj = item as Record<string, unknown>;
-    if (typeof obj["address"] !== "string") {
-      return err("mail recipient address is invalid");
-    }
-    const nameVal = obj["name"];
-    if (nameVal !== undefined && nameVal !== null && typeof nameVal !== "string") {
-      return err("mail recipient display name is invalid");
-    }
-    out.push(
-      typeof nameVal === "string" && nameVal.length > 0
-        ? { address: obj["address"], name: nameVal }
-        : { address: obj["address"] },
-    );
-  }
-  return ok(out);
-}
-
-function parseOutboxPayload(payloadJson: string): Result<OutboxMailPayload, string> {
-  let raw: unknown;
-  try {
-    raw = JSON.parse(payloadJson);
-  } catch {
-    return err("malformed mail outbox payload");
-  }
-  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
-    return err("malformed mail outbox payload");
-  }
-  const obj = raw as Record<string, unknown>;
-  const to = parseAddressList(obj["to"]);
-  if (!to.ok) return to;
-  const cc = parseAddressList(obj["cc"]);
-  if (!cc.ok) return cc;
-  const bcc = parseAddressList(obj["bcc"]);
-  if (!bcc.ok) return bcc;
-
-  let replyTo: string | undefined;
-  const rawReply = obj["replyTo"];
-  if (typeof rawReply === "string" && rawReply.length > 0) {
-    replyTo = rawReply;
-  } else if (rawReply !== undefined && rawReply !== null) {
-    if (typeof rawReply === "object" && !Array.isArray(rawReply)) {
-      const rObj = rawReply as Record<string, unknown>;
-      if (typeof rObj["address"] === "string" && rObj["address"].length > 0) {
-        replyTo = rObj["address"];
-      } else {
-        return err("mail reply-to address is invalid");
-      }
-    } else {
-      return err("mail reply-to address is invalid");
-    }
-  }
-
-  return ok({
-    id: typeof obj["id"] === "string" ? obj["id"] : "",
-    type: typeof obj["type"] === "string" ? obj["type"] : "",
-    to: to.value,
-    cc: cc.value,
-    bcc: bcc.value,
-    ...(replyTo !== undefined ? { replyTo } : {}),
-    subject: typeof obj["subject"] === "string" ? obj["subject"] : "",
-    ...(typeof obj["text"] === "string" ? { text: obj["text"] } : {}),
-    ...(typeof obj["html"] === "string" ? { html: obj["html"] } : {}),
-  });
+function payloadOf(item: MailItem): OutboxMailPayload {
+  return {
+    id: item.id,
+    type: item.type,
+    to: item.to ?? [],
+    cc: item.cc ?? [],
+    bcc: item.bcc ?? [],
+    ...(item.replyTo !== undefined ? { replyTo: item.replyTo } : {}),
+    subject: item.subject ?? "",
+    ...(item.text !== undefined ? { text: item.text } : {}),
+    ...(item.html !== undefined ? { html: item.html } : {}),
+  };
 }
 
 function dotStuff(mimeBody: string): string {
@@ -395,31 +333,27 @@ function connectSocket(cfg: SmtpConfig, timeoutMs: number): Promise<Result<net.S
 }
 
 /**
- * Delivers one serialized `MAIL` outbox JSON payload over SMTP (`docs/contracts/standalone.md` §4).
- *
- * Errors intentionally omit recipient addresses and SMTP credentials.
+ * The built-in sender (`mail.driver=smtp`): one SMTP conversation for each mail, with the TLS mode,
+ * AUTH PLAIN and header-injection refusals of `cfg`. Its errors never contain a recipient address or
+ * the password, and no recipient is put on a span.
  */
-export async function deliverOutboxJsonSmtp(
-  cfg: SmtpConfig,
-  payloadJson: string,
-): Promise<Result<void, string>> {
-  const payloadRes = parseOutboxPayload(payloadJson);
-  if (!payloadRes.ok) return payloadRes;
-  const payload = payloadRes.value;
-
-  if (payload.to.length === 0) {
-    return err("mail outbox payload has no 'to' recipients");
-  }
-  return childSpan(
-    "CLIENT",
-    "mail smtp",
-    { "fw.mail.type": payload.type, "fw.mail.id": payload.id },
-    async (span) => {
-      const res = await deliver(cfg, payload);
-      if (!res.ok) span?.markFailed("the message was not sent");
-      return res;
+export function smtpSender(cfg: SmtpConfig): MailSender {
+  return {
+    send(item: MailItem): Promise<Result<void, string>> {
+      const payload = payloadOf(item);
+      if (payload.to.length === 0) return Promise.resolve(err("the mail has no 'to' recipients"));
+      return childSpan(
+        "CLIENT",
+        "mail smtp",
+        { "fw.mail.type": payload.type, "fw.mail.id": payload.id },
+        async (span) => {
+          const res = await deliver(cfg, payload);
+          if (!res.ok) span?.markFailed("the message was not sent");
+          return res;
+        },
+      );
     },
-  );
+  };
 }
 
 async function deliver(cfg: SmtpConfig, payload: OutboxMailPayload): Promise<Result<void, string>> {

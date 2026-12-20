@@ -250,7 +250,7 @@ func TestRustTemplateCheck(t *testing.T) {
 }
 
 // tsRelease is a framework package in the TypeScript template's package.json.
-var tsRelease = regexp.MustCompile(`https://github\.com/logres-io/seroni/releases/download/ts-v[^/"]+/seroni-([a-z-]+?)-\d[^/"]*\.tgz`)
+var tsRelease = regexp.MustCompile(`https://github\.com/logres-io/seroni/releases/download/ts-v[^/"]+/seroni-([a-z0-9-]+?)-\d[^/"]*\.tgz`)
 
 // TestTSTemplateCheck generates the TypeScript service with each answer set, installs it and runs its
 // own make check on Bun, then its type check and tests on Node (contract section 11), with PostgreSQL

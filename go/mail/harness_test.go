@@ -125,9 +125,14 @@ func tryRig(t *testing.T, c rigConfig) (*rig, error) {
 }
 
 // count returns fw_mail_messages_total{type}.
-func (r *rig) count(typ mail.Type) float64 {
+func (r *rig) count(typ mail.Type) float64 { return r.counter("fw_mail_messages_total", typ) }
+
+// failures returns fw_mail_send_failures_total{type}.
+func (r *rig) failures(typ mail.Type) float64 { return r.counter("fw_mail_send_failures_total", typ) }
+
+func (r *rig) counter(name string, typ mail.Type) float64 {
 	for _, fam := range r.boot.Metrics().Snapshot().Families {
-		if fam.Name != "fw_mail_messages_total" {
+		if fam.Name != name {
 			continue
 		}
 		for _, s := range fam.Samples {

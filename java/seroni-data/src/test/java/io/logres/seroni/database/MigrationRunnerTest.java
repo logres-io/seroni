@@ -363,6 +363,121 @@ class MigrationRunnerTest {
         .contains("does/not/exist");
   }
 
+  // ---- files outside a transaction ------------------------------------------------------------
+
+  private static final String CREATE_T =
+      "CREATE TABLE t(id int); INSERT INTO t SELECT generate_series(1, 100);";
+
+  private String indexState(String name) {
+    return pg.query(
+        "SELECT count(*) || ':' || coalesce(bool_and(indisvalid), false) FROM pg_index"
+            + " WHERE indexrelid = to_regclass('"
+            + name
+            + "')");
+  }
+
+  @Test
+  void theMarkerIsTheFirstLineAlone() {
+    assertThat(MigrationRunner.noTransactionMarker("-- no-transaction\nCREATE INDEX")).isTrue();
+    assertThat(MigrationRunner.noTransactionMarker("-- no-transaction \r\nCREATE INDEX")).isTrue();
+    assertThat(MigrationRunner.noTransactionMarker("-- no-transaction")).isTrue();
+    assertThat(MigrationRunner.noTransactionMarker("-- x\n-- no-transaction\nCREATE INDEX")).isFalse();
+    assertThat(MigrationRunner.noTransactionMarker("--no-transaction\nCREATE INDEX")).isFalse();
+    assertThat(MigrationRunner.noTransactionMarker(" -- no-transaction\nCREATE INDEX")).isFalse();
+  }
+
+  @Test
+  void aFileMarkedNoTransactionRunsOutsideOne() throws IOException {
+    TestMigrations.write(modA, "V0001__create_t.sql", CREATE_T);
+    TestMigrations.write(
+        modA,
+        "V0002__index_t.sql",
+        "-- no-transaction \r\n-- built while t is written\r\n"
+            + "CREATE INDEX CONCURRENTLY IF NOT EXISTS t_id ON t (id);\r\n");
+    startAndClose(TestMigrations.in("alpha", modA));
+    startAndClose(TestMigrations.in("alpha", modA));
+    assertThat(indexState("t_id")).isEqualTo("1:true");
+    assertThat(history()).containsExactly("alpha:1:create t", "alpha:2:index t");
+  }
+
+  @Test
+  void withoutTheMarkerOnTheFirstLineTheFileRunsInATransaction() throws IOException {
+    for (String body :
+        List.of(
+            "CREATE INDEX CONCURRENTLY t_id ON t (id)",
+            "-- the index\n-- no-transaction\nCREATE INDEX CONCURRENTLY t_id ON t (id)",
+            "--no-transaction\nCREATE INDEX CONCURRENTLY t_id ON t (id)")) {
+      pg.reset();
+      TestMigrations.write(modA, "V0001__create_t.sql", CREATE_T);
+      TestMigrations.write(modA, "V0002__index_t.sql", body);
+      StartupException e = failure(TestMigrations.in("alpha", modA));
+      assertThat(e.getMessage())
+          .as(body)
+          .contains("V0002__index_t.sql")
+          .contains("rolled back")
+          .contains("cannot run inside a transaction block");
+    }
+  }
+
+  /**
+   * A concurrent build that fails leaves an INVALID index, and IF NOT EXISTS passes over it on the
+   * next run: the runner names it and does not record the file until it is dropped.
+   */
+  @Test
+  void anInvalidIndexIsReportedAndTheFileIsNotRecorded() throws IOException {
+    TestMigrations.write(modA, "V0001__create_t.sql", CREATE_T + " INSERT INTO t VALUES (7);");
+    TestMigrations.write(
+        modA,
+        "V0002__unique_t.sql",
+        "-- no-transaction\nCREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS t_unique ON t (id)");
+
+    assertThat(failure(TestMigrations.in("alpha", modA)).getMessage())
+        .contains("V0002__unique_t.sql")
+        .contains(
+            "migration failed; it ran outside a transaction, so nothing was rolled back: ");
+    assertThat(indexState("t_unique")).isEqualTo("1:false");
+
+    assertThat(failure(TestMigrations.in("alpha", modA)).getMessage())
+        .contains("V0002__unique_t.sql")
+        .contains(
+            "INVALID index t_unique: a CREATE INDEX CONCURRENTLY that failed or was cancelled"
+                + " leaves one, and IF NOT EXISTS passes over it. The file is not recorded as"
+                + " applied; run DROP INDEX CONCURRENTLY t_unique; and start again");
+    assertThat(history()).containsExactly("alpha:1:create t");
+
+    pg.execute("DROP INDEX CONCURRENTLY t_unique");
+    pg.execute("DELETE FROM t WHERE ctid = (SELECT max(ctid) FROM t WHERE id = 7)");
+    startAndClose(TestMigrations.in("alpha", modA));
+    assertThat(indexState("t_unique")).isEqualTo("1:true");
+    assertThat(history()).containsExactly("alpha:1:create t", "alpha:2:unique t");
+  }
+
+  /**
+   * A runner that waits for the advisory lock holds no snapshot while it waits, so a concurrent
+   * index build of the lock's holder does not wait for it. Waiting in pg_advisory_lock would: the
+   * deadlock detector then ends the build or the waiting runner.
+   */
+  @Test
+  void aRunnerWaitingForTheLockDoesNotHoldUpAConcurrentIndexBuild() throws Exception {
+    TestMigrations.write(modA, "V0001__create_u.sql", "CREATE TABLE u(id int);");
+    try (java.sql.Connection holder =
+            java.sql.DriverManager.getConnection(pg.jdbcUrl(), pg.username(), pg.password());
+        java.sql.Statement s = holder.createStatement()) {
+      s.execute(CREATE_T);
+      s.execute("SELECT pg_advisory_lock(" + MigrationRunner.ADVISORY_LOCK_KEY + ")");
+      TestMigrations mod = TestMigrations.in("alpha", modA);
+      CompletableFuture<Void> run = CompletableFuture.runAsync(() -> startAndClose(mod));
+      Thread.sleep(500); // the runner is waiting for the lock
+      s.execute("SET statement_timeout = '20s'");
+      s.execute("CREATE INDEX CONCURRENTLY t_id ON t (id)");
+      assertThat(run).as("the runner waits for the lock").isNotDone();
+      s.execute("SELECT pg_advisory_unlock(" + MigrationRunner.ADVISORY_LOCK_KEY + ")");
+      run.get(30, java.util.concurrent.TimeUnit.SECONDS);
+    }
+    assertThat(indexState("t_id")).isEqualTo("1:true");
+    assertThat(tableExists("u")).isTrue();
+  }
+
   @Test
   void migrationsReadFromAJar() throws Exception {
     Path jar = dir.resolve("mig.jar");

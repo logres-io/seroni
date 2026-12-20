@@ -78,6 +78,61 @@ public final class OutboxTesting {
       String correlationId) {}
 
   /**
+   * One decoded {@code PUSH} row from {@code outbox_messages} (push contract section 18).
+   *
+   * @param id outbox row id, which is also the payload's {@code pushId}
+   * @param messageGroup message group, or null for a push written ungrouped
+   * @param clientId the row's {@code client_id}, the context's client
+   * @param topic the push's topic
+   * @param type the push's type
+   * @param data the push's data, the object itself
+   * @param clientCode the client the payload names, or null for none
+   * @param payloadText the payload as stored, byte for byte
+   */
+  public record OutboxPush(
+      String id,
+      @Nullable String messageGroup,
+      @Nullable String clientId,
+      String topic,
+      String type,
+      JsonNode data,
+      @Nullable String clientCode,
+      String payloadText) {}
+
+  /**
+   * Reads all {@code PUSH} rows from {@code outbox_messages} (oldest first, then in the order they
+   * were written): what a test asserts on instead of a push stream, since a service hosts none.
+   *
+   * @param db database holding {@code outbox_messages}
+   * @return the push rows
+   * @throws Exception on SQL or JSON error
+   */
+  public static List<OutboxPush> pushes(Database db) throws Exception {
+    List<OutboxPush> out = new ArrayList<>();
+    try (Connection conn = db.dataSource().getConnection();
+        PreparedStatement ps =
+            conn.prepareStatement(
+                "SELECT id, message_group, client_id, payload FROM outbox_messages WHERE type = 'PUSH' ORDER BY created_at, ctid");
+        ResultSet rs = ps.executeQuery()) {
+      while (rs.next()) {
+        String payload = rs.getString(4);
+        JsonNode root = MAPPER.readTree(payload);
+        out.add(
+            new OutboxPush(
+                rs.getString(1),
+                rs.getString(2),
+                rs.getString(3),
+                textOrEmpty(root, "topic"),
+                textOrEmpty(root, "type"),
+                root.path("data"),
+                textOrNull(root, "clientCode"),
+                payload));
+      }
+    }
+    return out;
+  }
+
+  /**
    * Reads all {@code EVENT} rows matching {@code eventType} (oldest first) and decodes each row's
    * double-encoded {@code data} JSON into {@code dataClass}.
    *

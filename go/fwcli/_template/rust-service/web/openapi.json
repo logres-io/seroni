@@ -260,7 +260,7 @@
     "/api/sample-items": {
       "get": {
         "operationId": "listSampleItems",
-        "summary": "List the client's sample items",
+        "summary": "List the client's sample items, newest first",
         "tags": [
           "sample-items"
         ],

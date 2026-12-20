@@ -1,0 +1,19 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist"
+  },
+  "references": [
+    { "path": "../core" },
+    { "path": "../http" },
+    { "path": "../kit" },
+    { "path": "../longrun" },
+    { "path": "../push-server" },
+    { "path": "../schema" },
+    { "path": "../theme" },
+    { "path": "../views" },
+    { "path": "../workflow" }
+  ],
+  "include": ["src/**/*.ts"]
+}

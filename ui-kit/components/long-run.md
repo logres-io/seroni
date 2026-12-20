@@ -1,13 +1,13 @@
 # Long run (progress of a long-running operation)
 
 **Source:** new (2026-12-04; `docs/contracts/long-running-operations.md` section 18)  
-**Mechanism:** (a) native; (c) a Datastar stream that the server patches while the run is active, and a Datastar post for the cancel  
+**Mechanism:** (a) native; (c) while the run is active, a Datastar stream that the server patches, or (d) a push listener (`push-listener.md`) whose event fetches one render; (c) a Datastar post for the cancel  
 
 ## Purpose
 
-Shows one long-running operation (a **run**: an export, an import, a bulk change) to the person waiting for it: its state, how far it is, why it failed, the link to its result, and a button that asks for it to stop. While the run is active the component opens a stream to the server, and the server patches the component with the run as it now is each time a push says the run changed. It never polls.
+Shows one long-running operation (a **run**: an export, an import, a bulk change) to the person waiting for it: its state, how far it is, why it failed, the link to its result, and a button that asks for it to stop. While the run is active the component stays live in one of two ways (see "Two ways to stay live"): the browser listens at the platform's push gateway and fetches the component again the moment the run's push arrives, or the component opens a stream to the server, which renders the run again on an interval.
 
-The component renders what it is given. Reading the run, the read rule, the cancel rule and the stream are the server's (Go `fwui.LongRuns`, Java `LongRunViews`; contract section 18): it maps the run's view (section 12.1) to these props.
+The component renders what it is given. Reading the run, the read rule, the cancel rule, the stream and the one render are the server's (Go `fwui.LongRuns`, Java `LongRunViews`; contract section 18): it maps the run's view (section 12.1) to these props.
 
 ## Structure
 
@@ -30,12 +30,34 @@ A run that succeeded, with a result to download:
 </div>
 ```
 
+## Two ways to stay live
+
+A service does not host push streams (push contract section 18). So an active run is kept current in one of two ways, and the server chooses by what it is configured with (`docs/contracts/server-rendered-ui.md` section 21 rule 7):
+
+| Mode | When | What the component holds | What the server serves |
+|---|---|---|---|
+| **Gateway** | the UI module has a push gateway and the run's view names a topic | a push listener (`push-listener.md`) as the root's first child, for the run's topic | `GET refresh`: one render of the component, then the response ends |
+| **Stream** | otherwise | the live hook on the root (`data-live-url`, `data-init`) | `GET live`: a stream that renders the run again on an interval (15 seconds by default) |
+
+Gateway mode takes four props together: `gateway`, `topic`, `ticketUrl` and `refresh`. Some of them without the others is refused, and so is any of them together with `live`: a component is live in one way. In a final state neither the listener nor the hook is rendered, whatever was given.
+
+The same run in gateway mode (the rest of the component is unchanged):
+
+```html
+<div class="fc-long-run" id="long-run-run_0HZXEQ5Y8JY5Z" data-state="running" role="group" aria-labelledby="long-run-run_0HZXEQ5Y8JY5Z-title">
+  <fc-push id="long-run-run_0HZXEQ5Y8JY5Z-push" hidden data-gateway="https://platform.example.com/api" data-topics="orders:long-run:prn_0HZXEQ5Y8JY50:run_0HZXEQ5Y8JY5Z" data-ticket-url="/ui/push/ticket" data-event="fc-push" data-refresh-url="/ui/long-runs/run_0HZXEQ5Y8JY5Z/refresh" data-on:fc-push="@get(el.dataset.refreshUrl)"></fc-push>
+  <div class="fc-long-run-head">...</div>
+  ...
+</div>
+```
+
 ## Parts
 
 | Part | Element | Classes / attributes | Role |
 |---|---|---|---|
 | Root | `<div class="fc-long-run">` | `id`; `data-state` = the state in lower case; `role="group"`, `aria-labelledby` = the title's id; + `class` | names the group by the title |
-| Live hook | on the root, only while the state is `QUEUED` or `RUNNING` and `live` is given | `data-live-url` = `live`; `data-init="@get(el.dataset.liveUrl, {retry: 'always'})"` | (c) opens the stream; the URL never enters the expression |
+| Live hook | on the root, only while the state is `QUEUED` or `RUNNING` and `live` is given (stream mode) | `data-live-url` = `live`; `data-init="@get(el.dataset.liveUrl, {retry: 'always'})"` | (c) opens the stream; the URL never enters the expression |
+| Push listener | `<fc-push>` (`push-listener.md`), the root's first child, only while the state is `QUEUED` or `RUNNING` in gateway mode | `id` = the root's id + `-push`; `gateway`, `ticketUrl` and `refresh` as given; `topics` = the one `topic`; the default event | (d) listens at the gateway; its event fetches `refresh`, and the answer patches the root by id |
 | Head | `<div class="fc-long-run-head">` | the title, then the state | |
 | Title | `<span class="fc-long-run-title">` | `id` = the root's id + `-title`; text `title`, else `kit.long_run.title` ("Background work") | |
 | State | `<span role="status">` around a `tag` (`tag.md`) | the state's word from the catalog (`kit.long_run.state.{state}`); severity in the table below | a live region: a patched state is announced |
@@ -74,7 +96,7 @@ Numbers are written as plain digits, without grouping, so both implementations r
 
 ## Props
 
-Language-neutral parameters (see `_conventions.md`, Props). Fixtures, from the ui-kit root: `fixtures/long-run`.
+Language-neutral parameters (see `_conventions.md`, Props). Fixtures, from the ui-kit root: `fixtures/long-run` (stream mode, and every state) and `fixtures/long-run-push` (gateway mode). They are two directories so that an implementation without gateway mode yet can list the second as not yet built (contract section 2 rule 4) and keep passing the first.
 
 | Prop | Type | Default | Notes |
 |---|---|---|---|
@@ -89,10 +111,15 @@ Language-neutral parameters (see `_conventions.md`, Props). Fixtures, from the u
 | `resultHref` | string | - | the view's `resultObject.href` (the result route); never a signed URL |
 | `resultName` | string | - | the view's `resultObject.fileName` |
 | `cancelAction` | string | - | the path the cancel button posts to; give it only when the viewer may cancel (the view's `canCancel`) |
-| `live` | string | - | the path of the stream that patches the component |
+| `live` | string | - | stream mode: the path of the stream that patches the component |
+| `gateway` | string | - | gateway mode: the push gateway's base URL (`push-listener.md`, Checks) |
+| `topic` | string | - | gateway mode: the run's push topic, the view's `topic` |
+| `ticketUrl` | string | - | gateway mode: the local path of the service's ticket route |
+| `refresh` | string | - | gateway mode: the local path that answers one render of the component |
+| `allowLoopback` | bool | `false` | gateway mode: the push listener's `allowLoopback` (`push-listener.md`, Checks): `gateway` may be plain http on `localhost` or `127.0.0.1`. Set by the application's wiring in local and test only; read only in gateway mode (fixture `long-run-push/running-loopback`) |
 | `class` | string | - | appended to the root's classes |
 
-`cancelAction` and `live` are local paths (`/[A-Za-z0-9/_-]*`, not `//`): anything else is refused, as `path` is for `autocomplete.md`.
+`cancelAction`, `live`, `ticketUrl` and `refresh` are local paths (`/[A-Za-z0-9/_-]*`, not `//`): anything else is refused, as `path` is for `autocomplete.md`. `gateway` and `topic` pass the checks of `push-listener.md`. The four gateway-mode props are checked in every state, though the listener is rendered only while the run is active.
 
 ## Accessibility
 
@@ -103,13 +130,16 @@ Language-neutral parameters (see `_conventions.md`, Props). Fixtures, from the u
 
 ## Behaviour
 
-- **(c) The stream.** While the run is active, `data-init` opens `GET live` with Datastar (`retry: 'always'`). The server renders the component on connect, then again each time a push on the run's topic arrives (coalesced), and patches it by id (mode `outer`, a morph: the live hook's attribute is unchanged, so the stream is not opened twice). When it has rendered a state that is final, the server ends the stream; Datastar reconnects (`retry: 'always'`) and the server answers `204`, which ends the retries. A stream the server ends at shut-down is opened again by the same rule, on another replica. Without a push module the server renders on a fallback interval instead (`fwui.Live`, `PushLive.stream`).
-- **(c) Cancel.** The button posts to `cancelAction` (signals as JSON, never retried). The server asks for the run to be stopped and answers the component patched: the button goes and the stop note appears. The run itself becomes `CANCELLED` at its next step, and that change arrives on the stream. A refusal is a flash message (`flash-stack.md`).
+- **(d) Gateway mode.** While the run is active the push listener subscribes to the run's topic at the gateway, with a ticket from the service (`push-listener.md`). On the run's push, and when its stream opens, the listener's event runs `GET refresh` with Datastar. The server reads the run under the read rule, answers the component as one patch by id (mode `outer`, a morph) and ends the response: it holds no connection. The morph keeps the listener, found by its id with its attributes unchanged, so the browser's stream stays open. The render of a final state holds no listener: the morph removes the element, which ends its stream. If the gateway cannot be used the listener fetches `refresh` every 15 seconds instead, so the component is never worse off than in stream mode.
+- **(c) Stream mode.** While the run is active, `data-init` opens `GET live` with Datastar (`retry: 'always'`). The server renders the component on connect, then again on an interval (15 seconds by default: `fwui.Live`, `PushLive.stream`, `seroni_ui::live_stream`), and patches it by id (mode `outer`, a morph: the live hook's attribute is unchanged, so the stream is not opened twice). When it has rendered a state that is final, the server ends the stream; Datastar reconnects (`retry: 'always'`) and the server answers `204`, which ends the retries. A stream the server ends at shut-down is opened again by the same rule, on another replica.
+- **(c) Cancel.** The button posts to `cancelAction` (signals as JSON, never retried). The server asks for the run to be stopped and answers the component patched: the button goes and the stop note appears. The run itself becomes `CANCELLED` at its next step, and that change arrives as the next render (the push's in gateway mode, the stream's in stream mode). A refusal is a flash message (`flash-stack.md`).
 - **(a) The result** is a link to the result route, which applies the read rule and answers the file (or a redirect to a signed URL made for that request).
 
 ## Notes for a template author
 
 - Map the view, do not compute: the state, the counts, `cancelRequested`, the error message and the result link are the view's fields; `cancelAction` is given only when the view's `canCancel` is true.
 - The title and the error message are text, escaped. The error message is the application's own text for the reader, or the framework's fixed one; it is never a stack trace.
-- `resultHref`, `cancelAction` and `live` pass the URL checks; the two paths a Datastar action reads are attributes, never part of the expression.
+- `resultHref`, `cancelAction`, `live`, `ticketUrl` and `refresh` pass the URL checks; the paths a Datastar action reads are attributes, never part of the expression.
+- Choose the mode on the server, from configuration, never from request input: gateway mode when the UI module was given a gateway and the view has a `topic`, stream mode otherwise. The reader's ticket is minted under the declared push rules, so the run's topic must be declared with the push module (long-running-operations contract section 10); a reader no rule allows gets the listener's 15 second fallback.
+- In gateway mode the document must load `fc-push.js`. A UI module that has a gateway loads it in every document (contract section 21 rule 6), because a form may patch this component into a page that did not hold one.
 - Not built: a list of runs, a time estimate, a component that starts a run (the application's own form does that and patches this component in).

@@ -15,7 +15,9 @@ postgres = ["dep:seroni-db", "dep:sqlx"]
 [dependencies]
 axum = { workspace = true }
 base64 = { workspace = true }
+brotli = { workspace = true }
 bytes = { workspace = true }
+flate2 = { workspace = true }
 jiff = { workspace = true }
 futures = { workspace = true }
 seroni-core = { workspace = true }

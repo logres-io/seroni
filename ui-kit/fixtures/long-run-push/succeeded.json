@@ -1,0 +1,18 @@
+{
+  "props": {
+    "id": "long-run-run_0HZXEQ5Y8JY5Z",
+    "title": "Orders export",
+    "state": "SUCCEEDED",
+    "done": 1000,
+    "total": 1000,
+    "resultHref": "/api/long-runs/run_0HZXEQ5Y8JY5Z/result",
+    "resultName": "orders.csv",
+    "cancelAction": "/ui/long-runs/run_0HZXEQ5Y8JY5Z/cancel",
+    "gateway": "https://platform.example.com/api",
+    "topic": "orders:long-run:prn_0HZXEQ5Y8JY50:run_0HZXEQ5Y8JY5Z",
+    "ticketUrl": "/ui/push/ticket",
+    "refresh": "/ui/long-runs/run_0HZXEQ5Y8JY5Z/refresh"
+  },
+  "source": "long-run.md Parts, Push listener: a final state has none",
+  "notes": "a final state has no bar, no listener and no cancel button, whatever was given: the patch that shows it removes the listener, which ends its stream"
+}

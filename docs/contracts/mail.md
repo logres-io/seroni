@@ -2,7 +2,8 @@
 
 Status: **approved 2026-12-03; the framework half built in Go 2026-12-04** (`go/mail`, the plan step
 in `go/usecase`, the sync and the outcome events in `go/flowcatalyst`; what the build settled is
-section 15), and in Java 2026-12-04 (`framework-mail`, `PlatformMail` and `MailOutcomes` in `framework-flowcatalyst`; section 16). **Nothing is sent yet:** the platform's half (section 12) does not exist,
+section 15), and in Java 2026-12-04 (`framework-mail`, `PlatformMail` and `MailOutcomes` in `framework-flowcatalyst`; section 16), and in TypeScript 2026-12-17 (`@seroni/mail`, the sync
+and outcomes in `@seroni/logres`; it runs `conformance/mail/`). **Nothing is sent yet:** the platform's half (section 12) does not exist,
 so a `MAIL` row waits in the outbox and the mail-type sync fails. Proposed 2026-12-03; the owner's
 rulings, which settle every question the proposal left open, are in section 13. The platform has no mail capability for
 applications today: it sends its own security mail through one SMTP relay
@@ -107,6 +108,31 @@ Java  plan.andStep(mails.mail(cx, message))     Mail.builder(type)...build()
   `Pushes.Publish` and `PublishAlone` ([push](push.md) section 2).
 - Sending returns when the row is written. Nothing is known about delivery then; outcomes arrive as
   events (section 9). There is no synchronous send.
+- **The direct drivers (`smtp`, `custom`; section 6; amended 2026-12-18)** write no row. The three
+  ways to send then behave as follows:
+  - the plan step: the sender is called once the run has committed, never for an attempt that was
+    discarded or a run that failed. The use case has committed, so a sender error cannot fail it: it
+    is logged at ERROR (message id, type, reference; never a recipient) and counted in
+    `fw_mail_send_failures_total{type}`;
+  - `Mails.Send` in the caller's transaction is **refused**, with an error that names the
+    alternatives: the module cannot see the caller's commit and must not send a mail for a
+    transaction that rolls back;
+  - `Mails.SendAlone` calls the sender at once and **returns its error**.
+  - The send is awaited: the run returns once the sender has answered or failed, bounded by the
+    sender's own timeout. It is never started in the background.
+  - **An expired mail is not sent.** Before a sender is called the mail's `expiresAt` is checked
+    against the application's clock. From the plan step that is one WARN line (message id, type,
+    reference) and neither a failure nor a sent mail; `SendAlone` answers a distinct "expired" outcome,
+    so a dispatch job's handler acknowledges the job and does not have it delivered again.
+  - `fw_mail_send_failures_total{type}` counts every failed send, from the plan step and from
+    `SendAlone`. The ERROR line is the plan step's only: `SendAlone`'s caller has the error.
+  - **Joined runs.** In a joined run the plan step sends when the run's savepoint is released, and the
+    caller's transaction can still roll back. With a direct driver, do not send from a joined run
+    whose caller may roll back: use the `platform` driver, or `SendAlone` after the caller's commit.
+- **A direct driver is not durable.** A crash between the commit and the send, or an outage of the
+  provider, loses the mail. For a mail that must not be lost, use the `platform` driver, or write a
+  dispatch job in the use case and call `SendAlone` from its handler: the handler returns the
+  sender's error and the job is delivered again.
 - **Rendering** happens before the message is built, in the application: a templ component or a JTE
   template with the page language of the recipient, producing the `html`, and a plain function
   producing the `text`. The framework adds nothing to the bodies.
@@ -140,6 +166,21 @@ application's outbox and never fails a use case.
   subject and text body (the HTML body's length only), so a developer can read a sign-in link from
   the console. **Refused at start-up unless `APP_ENV` is `local` or `test`**, as the `folder` object
   store is: a deployed service must not print mail to its log and send nothing.
+
+- **`smtp`** (amended 2026-12-18): a direct driver (section 4). The built-in sender delivers over
+  SMTP, configured under `mail.smtp.*` (`host` and `from` required, `port` default 587, `username`,
+  `password` a secret, `tls` one of `starttls` (default), `tls`, or `none`, which is refused outside
+  `APP_ENV` `local` and `test`). Header values (`From`, `To`, `Subject`, `Reply-To`) refuse CR and LF;
+  recipients and the password are never logged or put on a span. Allowed in every environment.
+- **`custom`** (amended 2026-12-18): a direct driver whose sender the application gives in code when
+  the module is built. A sender is one operation: send this mail, given the item of section 5 as the
+  platform would have received it, and answer nothing or an error. `custom` without a sender, and a
+  sender with any other driver, are start-up problems. Allowed in every environment. The shape is
+  each language's own (Go `mail.Transport` given with `mail.WithTransport`, Java `MailSender`, Rust
+  `trait MailSender`, TypeScript `MailSender`).
+
+Until 2026-12-18 `smtp` wrote a `MAIL` row that an in-process outbox worker sent. The worker is
+removed ([standalone](standalone.md) section 2) and nothing in a service reads the outbox.
 
 Default: `log` when `APP_ENV` is `local` or `test`, otherwise `platform`. There is no in-memory
 recording driver in this contract (owner ruling 2): a use-case test asserts on the plan it got back.
@@ -313,7 +354,7 @@ SDKs' drainers upgraded first because an old drainer posts an unknown type to th
     then an application links only to routes behind its sign-in. *Specified 2026-12-04 as a
     contract of its own, [document links](document-links.md), approved by the owner the same day
     as recommended (its section 17); built in Go in `go/doclinks` and in Java in
-    `framework-document-links` (2026-12-04).*
+    `framework-document-links` (2026-12-04), and in TypeScript in `@seroni/doclinks`.*
 
 ## 14. Open questions
 
@@ -429,7 +470,7 @@ new platform event does not fill the dead-letter queue).
 database statement's span covers the write). The document-link route of ruling 12 is no longer waiting:
 its contract, [document links](document-links.md), was approved 2026-12-04 and is built in Go in
 `go/doclinks` and in Java in `framework-document-links` (left out of the Java mail port, section 16,
-and built after it the same day); a mail that gives a document without a sign-in carries a document
+and built after it the same day), and in TypeScript in `@seroni/doclinks`; a mail that gives a document without a sign-in carries a document
 link, made in the same use case.
 
 ## 16. What the Java build settled (2026-12-04)

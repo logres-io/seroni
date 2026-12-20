@@ -30,6 +30,7 @@ func TestRunsOnADatabaseTheJavaDemoMigrated(t *testing.T) {
 	if _, err := db.Pool().Exec(t.Context(), database.CreateHistorySQL); err != nil {
 		t.Fatal(err)
 	}
+	javaRows := 0
 	for _, set := range []struct {
 		vector string
 		files  fs.FS
@@ -62,6 +63,7 @@ func TestRunsOnADatabaseTheJavaDemoMigrated(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+		javaRows += len(doc.Rows)
 		for _, r := range doc.Rows {
 			if _, err := db.Pool().Exec(t.Context(), "INSERT INTO fw_schema_history VALUES ($1, $2, $3, $4, now())",
 				doc.Module, r.Version, r.Description, r.Checksum); err != nil {
@@ -75,7 +77,7 @@ func TestRunsOnADatabaseTheJavaDemoMigrated(t *testing.T) {
 	}
 	var history int
 	_ = db.Pool().QueryRow(t.Context(), "SELECT count(*) FROM fw_schema_history").Scan(&history)
-	if history != 4 {
-		t.Errorf("%d history rows, want the Java runner's 4 (nothing applied again)", history)
+	if history != javaRows {
+		t.Errorf("%d history rows, want the Java runner's %d (nothing applied again)", history, javaRows)
 	}
 }

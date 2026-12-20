@@ -23,7 +23,9 @@ type afterCommitStep struct{ fn func(ctx context.Context) }
 //
 // It is the seam of the framework's modules that count or log what a run wrote, such as the mail
 // module's metric and log line: an application does its after-commit work in a receiver of the
-// event, never here. fn must not block or fail the caller: a panic in it is recovered and logged,
+// event, never here. fn should be quick: Run waits for it. The mail module's direct send (the smtp and
+// custom drivers) is the one that waits on a network call, bounded by the sender's own timeout.
+// fn must not fail the caller: a panic in it is recovered and logged,
 // and the run stays committed. A nil fn does nothing.
 //
 // It is neither an aggregate step nor an append: a plan of events and after-commit steps with no

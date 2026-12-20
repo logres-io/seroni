@@ -4503,6 +4503,281 @@ public final class Props {
     }
   }
 
+  // ---- push listener (2026-12-18; server-rendered-ui contract section 21)
+
+  /**
+   * push-listener.md: the {@code <fc-push>} element, which listens at the push gateway from the
+   * browser and dispatches one DOM event when something the page shows has changed. It renders
+   * nothing visible; the service holds no stream. The values are checked when the element is
+   * rendered, and anything the spec's Checks table refuses is an {@link IllegalArgumentException}.
+   *
+   * @param id the element id; a patch keeps an element it finds by id, so its stream stays open
+   * @param gateway the gateway's base URL, {@code {platform}/api}: {@code https://host[:port]} and
+   *     path segments; with {@code allowLoopback} also plain {@code http} on {@code localhost} or
+   *     {@code 127.0.0.1}
+   * @param topics 1 to 100 concrete push topics, each once
+   * @param ticketUrl the local path of the service's ticket route
+   * @param event the DOM event's name; absent is {@code fc-push}
+   * @param refresh the local path a Datastar {@code @get} fetches when the event arrives; absent
+   *     leaves the element dispatching its event for an owner that listens for it
+   * @param allowLoopback also accepts a plain-{@code http} {@code gateway} on {@code localhost} or
+   *     {@code 127.0.0.1}: a platform on the developer's own machine. The application's wiring sets
+   *     it from its environment, in local and test only; the kit does not read the environment and
+   *     a template never sets it from request input. It changes nothing in the markup
+   */
+  public record PushListener(
+      String id,
+      String gateway,
+      List<String> topics,
+      String ticketUrl,
+      @Nullable String event,
+      @Nullable String refresh,
+      boolean allowLoopback) {
+
+    /** The name of the DOM event unless the props name another. */
+    public static final String DEFAULT_EVENT = "fc-push";
+
+    /** The Datastar expression the event runs; the path is read from {@code data-refresh-url}. */
+    public static final String REFRESH_EXPRESSION = "@get(el.dataset.refreshUrl)";
+
+    /** The most topics one listener may name: the most a ticket grants. */
+    public static final int MAX_TOPICS = 100;
+
+    private static final java.util.regex.Pattern GATEWAY =
+        java.util.regex.Pattern.compile("(https://[a-z0-9-]+(?:\\.[a-z0-9-]+)*(?::([1-9][0-9]{0,4}))?)(?:/[A-Za-z0-9_-]+)*");
+
+    /**
+     * A platform on the developer's own machine. There is no {@code [::1]}: a page policy cannot
+     * name an IPv6 address, so the browser would refuse the element's requests.
+     */
+    private static final java.util.regex.Pattern LOOPBACK_GATEWAY =
+        java.util.regex.Pattern.compile("(http://(?:localhost|127\\.0\\.0\\.1)(?::([1-9][0-9]{0,4}))?)(?:/[A-Za-z0-9_-]+)*");
+
+    private static final java.util.regex.Pattern TOPIC =
+        java.util.regex.Pattern.compile("[a-z][a-z0-9-]*(?::[0-9A-Za-z_.-]+)+");
+    private static final java.util.regex.Pattern EVENT =
+        java.util.regex.Pattern.compile("[a-z][a-z0-9]*(?:-[a-z0-9]+)+");
+
+    private static @Nullable String origin(java.util.regex.Pattern pattern, @Nullable String gateway) {
+      if (gateway == null) {
+        return null;
+      }
+      java.util.regex.Matcher m = pattern.matcher(gateway);
+      if (!m.matches()) {
+        return null;
+      }
+      String port = m.group(2);
+      if (port != null && Integer.parseInt(port) > 65535) {
+        return null;
+      }
+      return m.group(1);
+    }
+
+    /**
+     * Checks a push gateway's base URL and answers its origin, the source the page policy needs in
+     * {@code connect-src}: {@code https://platform.example.com} for {@code
+     * https://platform.example.com/api}. The URL is {@code https://host} or {@code
+     * https://host:port} (lower case, a port of 1 to 65535) followed by path segments of letters,
+     * digits, {@code _} and {@code -}, with nothing else: no wildcard, user-info, query, fragment
+     * or trailing slash.
+     *
+     * @param gateway the URL
+     * @return the origin, or null when the URL is not acceptable
+     */
+    public static @Nullable String gatewayOrigin(@Nullable String gateway) {
+      return origin(GATEWAY, gateway);
+    }
+
+    /**
+     * {@link #gatewayOrigin} for a platform on the developer's own machine: plain {@code http} on
+     * the host {@code localhost} or {@code 127.0.0.1}, with any port and the same path segments,
+     * {@code http://localhost:8080} for {@code http://localhost:8080/api}. Nothing else is a
+     * loopback gateway: not another host over plain {@code http}, and not {@code [::1]}, which a
+     * page policy cannot name (reach such a platform as {@code localhost}). It is for an application
+     * running in local or test only; the application's wiring says so with {@code allowLoopback}.
+     *
+     * @param gateway the URL
+     * @return the origin, or null when the URL is not a loopback gateway
+     */
+    public static @Nullable String loopbackGatewayOrigin(@Nullable String gateway) {
+      return origin(LOOPBACK_GATEWAY, gateway);
+    }
+
+    /**
+     * Checks a gateway's base URL.
+     *
+     * @param gateway the URL
+     * @param allowLoopback whether a loopback gateway ({@link #loopbackGatewayOrigin}) is taken
+     * @return the URL
+     * @throws IllegalArgumentException when {@link #gatewayOrigin} refuses it (and, with {@code
+     *     allowLoopback}, {@link #loopbackGatewayOrigin} too); a loopback gateway without {@code
+     *     allowLoopback} is refused with a message that says so
+     */
+    public static String checkedGateway(@Nullable String gateway, boolean allowLoopback) {
+      if (gatewayOrigin(gateway) != null) {
+        return java.util.Objects.requireNonNull(gateway);
+      }
+      boolean loopback = loopbackGatewayOrigin(gateway) != null;
+      if (loopback && allowLoopback) {
+        return java.util.Objects.requireNonNull(gateway);
+      }
+      if (loopback) {
+        throw new IllegalArgumentException(
+            "invalid push gateway: plain http on a loopback host is taken only with allowLoopback (local and test)");
+      }
+      if (allowLoopback) {
+        throw new IllegalArgumentException(
+            "invalid push gateway (want https://host[:port] and path segments, or with allowLoopback http://localhost[:port]"
+                + " or http://127.0.0.1[:port] and path segments)");
+      }
+      throw new IllegalArgumentException(
+          "invalid push gateway (want https://host[:port] and path segments, for example https://platform.example.com/api)");
+    }
+
+    /**
+     * Whether the text is a push topic (push contract section 1): an application code and one or
+     * more segments, at most 255 characters, never a pattern.
+     *
+     * @param topic the text
+     * @return true for a concrete topic
+     */
+    public static boolean validTopic(@Nullable String topic) {
+      return topic != null && topic.length() <= 255 && TOPIC.matcher(topic).matches();
+    }
+
+    /**
+     * The name of the DOM event: lower-case words joined by hyphens, at least one hyphen (so it is
+     * never a browser event's name), at most 64 characters, not starting with {@code datastar-}.
+     *
+     * @return the name, {@link #DEFAULT_EVENT} when absent
+     * @throws IllegalArgumentException when it is not acceptable
+     */
+    public String eventName() {
+      String name = Markup.nz(event) == null ? DEFAULT_EVENT : java.util.Objects.requireNonNull(event);
+      if (name.length() > 64 || !EVENT.matcher(name).matches() || name.startsWith("datastar-")) {
+        throw new IllegalArgumentException(
+            "invalid push event name (want [a-z][a-z0-9]*(-[a-z0-9]+)+, at most 64 characters, not datastar-...)");
+      }
+      return name;
+    }
+
+    /**
+     * The {@code data-topics} value: the topics joined by one space.
+     *
+     * @return the text
+     * @throws IllegalArgumentException for no topic, more than 100, a text that is not a push topic
+     *     or a topic named twice
+     */
+    public String topicsText() {
+      if (topics.isEmpty() || topics.size() > MAX_TOPICS) {
+        throw new IllegalArgumentException("a push listener names 1 to " + MAX_TOPICS + " topics, not " + topics.size());
+      }
+      for (int i = 0; i < topics.size(); i++) {
+        String topic = topics.get(i);
+        if (!validTopic(topic)) {
+          throw new IllegalArgumentException("invalid push topic (want {application}:{segment}(:{segment})*, push contract section 1)");
+        }
+        if (topics.subList(0, i).contains(topic)) {
+          throw new IllegalArgumentException("a push topic is named twice");
+        }
+      }
+      return String.join(" ", topics);
+    }
+
+    /**
+     * The gateway, checked.
+     *
+     * @return the URL
+     * @throws IllegalArgumentException when it is refused
+     */
+    public String gatewayUrl() {
+      return checkedGateway(gateway, allowLoopback);
+    }
+
+    /**
+     * The ticket route's path, checked.
+     *
+     * @return the path
+     * @throws IllegalArgumentException when it is not a plain local path
+     */
+    public String ticketPath() {
+      return Markup.path(ticketUrl);
+    }
+
+    /**
+     * The refresh hook: the path as a plain attribute and the Datastar attribute that reads it when
+     * the event arrives. Empty without {@code refresh}.
+     *
+     * @return the attributes, in the order they are written
+     * @throws IllegalArgumentException when the path is not a plain local path
+     */
+    public Map<String, Object> refreshAttrs() {
+      if (Markup.nz(refresh) == null) {
+        return Map.of();
+      }
+      Map<String, Object> attrs = new java.util.LinkedHashMap<>();
+      attrs.put("data-refresh-url", Markup.path(refresh));
+      attrs.put("data-on:" + eventName(), REFRESH_EXPRESSION);
+      return attrs;
+    }
+
+    /**
+     * The listener a component that is live in one of two ways holds in gateway mode
+     * (long-run.md, "Two ways to stay live"): {@code gateway}, {@code topic}, {@code ticketUrl}
+     * and {@code refresh} are given together or not at all, and not together with {@code live}. Its
+     * id is the component's id with {@code -push}. Its values are checked in every state, though
+     * the component renders it only while active.
+     *
+     * @param id the component's id
+     * @param live the stream path, or absent
+     * @param gateway the gateway's base URL, or absent
+     * @param topic the run's push topic, or absent
+     * @param ticketUrl the ticket route's path, or absent
+     * @param refresh the refresh route's path, or absent
+     * @param allowLoopback the listener's {@code allowLoopback}; read only with a gateway
+     * @return the listener, or null when none of the four is given (stream mode)
+     * @throws IllegalArgumentException when some of the four are given without the others, when any
+     *     is given with {@code live}, or when a value is refused
+     */
+    public static @Nullable PushListener forComponent(
+        String id,
+        @Nullable String live,
+        @Nullable String gateway,
+        @Nullable String topic,
+        @Nullable String ticketUrl,
+        @Nullable String refresh,
+        boolean allowLoopback) {
+      int given = 0;
+      for (String v : new String[] {gateway, topic, ticketUrl, refresh}) {
+        if (Markup.nz(v) != null) {
+          given++;
+        }
+      }
+      if (given == 0) {
+        return null;
+      }
+      if (given != 4) {
+        throw new IllegalArgumentException(
+            "gateway, topic, ticketUrl and refresh are given together or not at all (long-run.md, Two ways to stay live)");
+      }
+      if (Markup.nz(live) != null) {
+        throw new IllegalArgumentException(
+            "a component is live through its stream (live) or through the push gateway, not both (long-run.md, Two ways to stay live)");
+      }
+      PushListener listener =
+          new PushListener(
+              Markup.id(id) + "-push",
+              checkedGateway(gateway, allowLoopback),
+              List.of(java.util.Objects.requireNonNull(topic)),
+              Markup.path(ticketUrl),
+              null,
+              Markup.path(refresh),
+              allowLoopback);
+      listener.topicsText(); // the topic is checked in every state
+      return listener;
+    }
+  }
+
   // ---- long run (2026-12-04; long-running-operations contract section 18)
 
   /**
@@ -4520,7 +4795,15 @@ public final class Props {
    * @param resultHref the result route (never a signed URL), shown for SUCCEEDED
    * @param resultName the result's file name
    * @param cancelAction the path the cancel button posts to; absent when the viewer may not cancel
-   * @param live the path of the stream that patches the component while the run is active
+   * @param live stream mode: the path of the stream that patches the component while the run is
+   *     active; not given together with the four gateway-mode props
+   * @param gateway gateway mode: the push gateway's base URL
+   * @param topic gateway mode: the run's push topic, the view's {@code topic}
+   * @param ticketUrl gateway mode: the local path of the service's ticket route
+   * @param refresh gateway mode: the local path that answers one render of the component
+   * @param allowLoopback gateway mode: the push listener's {@code allowLoopback} ({@link
+   *     PushListener}): {@code gateway} may be plain {@code http} on {@code localhost} or {@code
+   *     127.0.0.1}; set by the application's wiring in local and test only, read only in gateway mode
    * @param cls extra classes on the root
    */
   public record LongRun(
@@ -4536,6 +4819,11 @@ public final class Props {
       @Nullable String resultName,
       @Nullable String cancelAction,
       @Nullable String live,
+      @Nullable String gateway,
+      @Nullable String topic,
+      @Nullable String ticketUrl,
+      @Nullable String refresh,
+      boolean allowLoopback,
       @Nullable String cls) {
 
     private static final java.util.List<String> STATES = java.util.List.of("QUEUED", "RUNNING", "SUCCEEDED", "FAILED", "CANCELLED");
@@ -4631,6 +4919,7 @@ public final class Props {
      * @throws IllegalArgumentException when it is not a plain local path
      */
     public @Nullable String livePath() {
+      pushListener(); // the two modes are checked in every state
       return Markup.nz(live) == null || !active() ? null : Markup.path(live);
     }
 
@@ -4642,6 +4931,19 @@ public final class Props {
      */
     public @Nullable String liveInit() {
       return livePath() == null ? null : "@get(el.dataset.liveUrl, {retry: 'always'})";
+    }
+
+    /**
+     * The push listener of gateway mode (long-run.md, "Two ways to stay live"): the root's first
+     * child while the run is active. The gateway-mode props are checked in every state.
+     *
+     * @return the listener, or null in stream mode and in a final state
+     * @throws IllegalArgumentException when only some of the four gateway-mode props are given,
+     *     when any is given with {@code live}, or when a value is refused
+     */
+    public @Nullable PushListener pushListener() {
+      PushListener listener = PushListener.forComponent(id, live, gateway, topic, ticketUrl, refresh, allowLoopback);
+      return listener != null && active() ? listener : null;
     }
 
     /**
@@ -4746,7 +5048,12 @@ public final class Props {
    * @param stages ordered business milestones
    * @param waitLabel optional human-readable wait description shown while {@code WAITING}
    * @param errorMessage optional error summary shown when {@code FAILED}
-   * @param live optional local SSE path that patches the component while active
+   * @param live optional local SSE path that patches the component while active (stream mode)
+   * @param gateway gateway mode: the push gateway's base URL, as for {@link LongRun}
+   * @param topic gateway mode: the run's push topic
+   * @param ticketUrl gateway mode: the local path of the service's ticket route
+   * @param refresh gateway mode: the local path that answers one render of the component
+   * @param allowLoopback gateway mode: the push listener's {@code allowLoopback}, as for {@link LongRun}
    * @param cls optional extra CSS classes
    */
   public record WorkflowProgress(
@@ -4757,6 +5064,11 @@ public final class Props {
       @Nullable String waitLabel,
       @Nullable String errorMessage,
       @Nullable String live,
+      @Nullable String gateway,
+      @Nullable String topic,
+      @Nullable String ticketUrl,
+      @Nullable String refresh,
+      boolean allowLoopback,
       @Nullable String cls) {
 
     private static final java.util.List<String> STATES =
@@ -4852,7 +5164,20 @@ public final class Props {
      * @return path or null
      */
     public @Nullable String livePath() {
+      pushListener(); // the two modes are checked in every state
       return Markup.nz(live) == null || !active() ? null : Markup.path(live);
+    }
+
+    /**
+     * The push listener of gateway mode, the root's first child while the run is active; the
+     * gateway-mode props are checked in every state, as for {@link LongRun#pushListener()}.
+     *
+     * @return the listener, or null in stream mode and in a final state
+     * @throws IllegalArgumentException for what {@link LongRun#pushListener()} refuses
+     */
+    public @Nullable PushListener pushListener() {
+      PushListener listener = PushListener.forComponent(id, live, gateway, topic, ticketUrl, refresh, allowLoopback);
+      return listener != null && active() ? listener : null;
     }
 
     /**

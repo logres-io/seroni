@@ -24,6 +24,7 @@ import {
 import { KeyResolvers, normalizeRateLimitKey, type KeyResolver, type RateLimiter } from "@seroni/ratelimit";
 import { isDpopRequest, type FieldWorkerContextResolver } from "./field.ts";
 import { JwksCache, JwtVerifier, resolveClientForPrincipal, toAuthPrincipal, type ClaimsMapper, type JwtAlgorithm } from "./jwt.ts";
+import { decodeLoginHint, encodeLoginHint, LOGIN_HINT_LIFETIME_SEC, sanitizeLoginHint, sanitizePrompt } from "./login-hint.ts";
 import { sanitizeReturnTo, type OidcClient } from "./oidc.ts";
 import { isSameOriginPath, type SessionManager } from "./session-manager.ts";
 import {
@@ -407,9 +408,10 @@ export function authRoutes(opts: AuthRoutesOptions): readonly Route[] {
         }
 
         const returnTo = c.query["returnTo"];
-        const promptRaw = c.query["prompt"];
-        const prompt = promptRaw === "select_account" || promptRaw === "login" ? promptRaw : undefined;
-        const loginHint = c.query["login_hint"];
+        const prompt = sanitizePrompt(c.query["prompt"]);
+        // the hint the caller gives, else the one remembered from the last sign-in, unless the person is switching account
+        let loginHint = sanitizeLoginHint(c.query["login_hint"] ?? "");
+        if (loginHint === "" && prompt !== "select_account") loginHint = decodeLoginHint(readCookie(req, cookies.loginHint()));
         const startRes = await opts.oidc.createAuthorizationRequest(returnTo, {
           ...(loginHint ? { loginHint } : {}),
           ...(prompt ? { prompt } : {}),
@@ -534,6 +536,8 @@ export function authRoutes(opts: AuthRoutesOptions): readonly Route[] {
         headers.set("Cache-Control", "no-store");
         headers.append("Set-Cookie", cookies.set(cookies.session(), created.value, manager.absoluteMs / 1000));
         headers.append("Set-Cookie", cookies.clear(binding));
+        const hint = sanitizeLoginHint(verified.value.mapped.email ?? "");
+        if (hint !== "") headers.append("Set-Cookie", cookies.set(cookies.loginHint(), encodeLoginHint(hint), LOGIN_HINT_LIFETIME_SEC));
         return new Response(null, { status: 302, headers });
       },
     }),

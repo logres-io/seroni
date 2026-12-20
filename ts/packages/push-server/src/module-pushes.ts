@@ -1,4 +1,4 @@
-import { err, ok, type Context, type Result } from "@seroni/core";
+import { ok, type Context, type Result } from "@seroni/core";
 import type { DbError, Tx } from "@seroni/db";
 import type { JsonObject } from "@seroni/usecase";
 import type { Pushes } from "./pushes.ts";
@@ -12,28 +12,25 @@ export interface ModulePushes {
   /** The application code: the first segment of every topic. */
   readonly application: string;
   /**
-   * Writes a push for `ctx`'s client in `tx`; an error means the transaction must be rolled back.
-   * Only the `memory` driver has work to do after the commit. It registers that work with
-   * `onCommit`, which must run it once `tx` has committed and never when it is rolled back.
+   * Writes the push's `PUSH` row for `ctx`'s client in `tx`, so the push exists exactly when `tx`
+   * commits. An error means the transaction must be rolled back.
    */
   publish(
     tx: Tx,
     ctx: Context,
     push: { readonly topic: string; readonly type: string; readonly data: JsonObject },
-    onCommit: (fn: () => void) => void,
   ): Promise<Result<void, DbError | { readonly message: string }>>;
 }
 
+/** {@link ModulePushes} over `pushes`. */
 export function modulePushes(pushes: Pushes): ModulePushes {
   return {
     application: pushes.application,
-    async publish(tx, ctx, p, onCommit) {
+    async publish(tx, ctx, p) {
       const made = pushOf(p.topic, p.type, p.data);
       if (!made.ok) return made;
-      const step = await pushes.publish(tx, ctx, made.value);
-      if (!step.ok) return err(step.error);
-      onCommit(() => step.value.afterCommit?.());
-      return ok(undefined);
+      const written = await pushes.publish(tx, ctx, made.value);
+      return written.ok ? ok(undefined) : written;
     },
   };
 }

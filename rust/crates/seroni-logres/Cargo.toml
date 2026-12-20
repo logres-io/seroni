@@ -18,6 +18,7 @@ longrun = ["dep:seroni-longrun"]
 workflow = ["dep:seroni-workflow"]
 mail = ["dep:seroni-mail"]
 client-lifecycle = ["dep:seroni-client-lifecycle"]
+push = ["dep:seroni-push"]
 
 [dependencies]
 seroni-core = { workspace = true }
@@ -26,12 +27,14 @@ seroni-httpclient = { workspace = true }
 seroni-openapi-derive = { workspace = true }
 seroni-locks = { workspace = true }
 seroni-secrets = { workspace = true }
+seroni-usecase = { workspace = true }
 seroni-admin = { workspace = true }
 seroni-auth = { workspace = true }
 seroni-db = { workspace = true, optional = true }
 seroni-longrun = { workspace = true, optional = true }
 seroni-workflow = { workspace = true, optional = true }
 seroni-mail = { workspace = true, optional = true }
+seroni-push = { workspace = true, optional = true }
 seroni-client-lifecycle = { workspace = true, optional = true }
 sqlx = { workspace = true, optional = true }
 hmac = { workspace = true }

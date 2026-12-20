@@ -75,7 +75,7 @@ export interface RunClusterOptions {
     ctx: ClusterWorkerContext,
   ) => Promise<ClusterWorkerHandle | void> | ClusterWorkerHandle | void;
   /**
-   * Optional background/outbox worker entrypoint.
+   * Optional background worker entrypoint.
    * In single-worker mode (`workers <= 1`), runs inline alongside `worker`.
    * In multi-worker mode (`workers > 1`), runs ONCE in a dedicated isolated background
    * worker process (`backgroundIsolation: "process"`, default) or in the primary supervisor
@@ -303,7 +303,7 @@ function spawnManagedChild(
  *   invokes `options.worker` directly on the current thread with zero spawning overhead.
  * - When primary and `workers > 1`: spawns `N` HTTP worker processes (setting
  *   `SERONI_HTTP_WORKER_ID=1..N`, `SERONI_HTTP_WORKER_COUNT=N`, `SERONI_WORKER_ROLE=http`),
- *   optionally spawns a single isolated background/outbox worker (`SERONI_WORKER_ROLE=background`),
+ *   optionally spawns a single isolated background worker (`SERONI_WORKER_ROLE=background`),
  *   forwards `SIGINT`/`SIGTERM` cleanly with a drain timeout, and exits non-zero if all HTTP workers crash.
  */
 export async function runCluster(

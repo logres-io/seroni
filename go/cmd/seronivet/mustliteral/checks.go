@@ -29,6 +29,7 @@ var checks = map[string]func(string) error{
 	"seroni.logres.io/go/event.MustType":         errOf(event.ParseType),
 	"seroni.logres.io/go/usecase.MustName":       errOf(usecase.ParseName),
 	"seroni.logres.io/go/usecase.MustErrorCode":  errOf(usecase.ParseErrorCode),
+	"seroni.logres.io/go/usecase.MustJobType":    errOf(usecase.NewJobType[struct{}]),
 	"seroni.logres.io/go/locks.MustServiceKey":   errOf(locks.ServiceKey),
 	"seroni.logres.io/go/secrets.MustParseRef":   errOf(secrets.ParseRef),
 	"seroni.logres.io/go/decimal.MustParse":      errOf(decimal.Parse),

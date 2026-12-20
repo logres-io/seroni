@@ -24,7 +24,7 @@ const (
 
 // tsFrameworkURL is where a framework package comes from: a tarball of one release of the
 // repository (scripts/release-ts.sh attaches them), so no package registry is involved.
-var tsFrameworkURL = regexp.MustCompile(`^(https://github\.com/logres-io/seroni)/releases/download/(ts-v(\d+\.\d+\.\d+))/seroni-([a-z-]+)-(\d+\.\d+\.\d+)\.tgz$`)
+var tsFrameworkURL = regexp.MustCompile(`^(https://github\.com/logres-io/seroni)/releases/download/(ts-v(\d+\.\d+\.\d+))/seroni-([a-z0-9-]+)-(\d+\.\d+\.\d+)\.tgz$`)
 
 // tsReservedPlurals are the names the plural may not take: it names the aggregate's module, its
 // migration set, its tag and its admin section, beside those of the framework.
@@ -68,9 +68,6 @@ func renderTS(a Answers) ([]file, error) {
 		return nil, err
 	}
 	out = append(out, file{recordPath, append(record, '\n'), 0o644})
-	if a.Standalone {
-		applyStandalone(out)
-	}
 	slices.SortFunc(out, func(x, y file) int { return strings.Compare(x.path, y.path) })
 	return out, nil
 }

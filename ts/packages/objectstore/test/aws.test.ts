@@ -16,17 +16,18 @@ import {
   type AwsRetryOptions,
   type S3StoreOptions,
 } from "../src/index.ts";
+import { fetchOf } from "./fetch-fake.ts";
 
 /** Every address of AWS itself is out of bounds: a request that is not for this machine fails the test. */
 const strayed: string[] = [];
-const localFetch: typeof fetch = async (input, init) => {
+const localFetch: typeof fetch = fetchOf(async (input, init) => {
   const url = new URL(input instanceof Request ? input.url : String(input));
   if (url.hostname !== "127.0.0.1") {
     strayed.push(url.href);
     throw new Error("a test may not leave this machine");
   }
   return fetch(url, init);
-};
+});
 
 interface Seen {
   readonly method: string;
@@ -321,10 +322,10 @@ describe("the S3 endpoint and region (as s3.NewFromConfig of the AWS SDK for Go 
           c.bucket ?? "acme",
           {
             verifyAtStartup: false,
-            fetchFn: async (input) => {
+            fetchFn: fetchOf(async (input) => {
               urls.push(String(input));
               return new Response("x");
-            },
+            }),
             ...(credentials !== undefined ? { credentials } : {}),
             ...(c.option !== undefined ? { endpoint: c.option } : {}),
           },

@@ -189,15 +189,15 @@ class ViewsTest {
   // The same cases are written out in Go's views_test.go (imageSourcesAccepted, imageSourcesRefused).
 
   /** The policy of contract section 6 rule 1, byte for byte. */
-  private static final String DEFAULT_CSP =
+  static final String DEFAULT_CSP =
       "default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self'; style-src-attr 'unsafe-inline'; "
           + "img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; "
           + "form-action 'self'; object-src 'none'";
 
   /** The sources given, and the img-src directive they give. */
-  private record Accepted(List<String> sources, String imgSrc) {}
+  record Accepted(List<String> sources, String imgSrc) {}
 
-  private static final List<Accepted> IMAGE_SOURCES_ACCEPTED =
+  static final List<Accepted> IMAGE_SOURCES_ACCEPTED =
       List.of(
           new Accepted(List.of(), "img-src 'self' data:"),
           new Accepted(List.of("https://tile.openstreetmap.org"), "img-src 'self' data: https://tile.openstreetmap.org"),
@@ -217,7 +217,7 @@ class ViewsTest {
               "img-src 'self' data: https://b.example.org https://a.example.org"));
 
   /** Each is refused on its own. */
-  private static final List<String> IMAGE_SOURCES_REFUSED =
+  static final List<String> IMAGE_SOURCES_REFUSED =
       List.of(
           "", "*", "https:", "https://", "https:/tile.example.org", "data:", "blob:", "'self'", "'none'",
           "http://tile.example.org", "wss://tile.example.org", "tile.example.org", "//tile.example.org",
@@ -505,6 +505,11 @@ class ViewsTest {
     assertThat(sha256(c.get(ASSETS.url("mermaid.min.js")).send().bytes())).isEqualTo(UiAssets.MERMAID_SHA256);
     assertThat(sha256(c.get(ASSETS.url("fc-code-editor.js")).send().bytes())).isEqualTo(UiAssets.CODE_EDITOR_SHA256);
     assertThat(sha256(c.get(ASSETS.url("fc-diagram.js")).send().bytes())).isEqualTo(UiAssets.DIAGRAM_SHA256);
+    // the push island as built by ui-kit/islands/push; a hand edit or an unrecorded rebuild fails here
+    byte[] push = c.get(ASSETS.url("fc-push.js")).send().bytes();
+    assertThat(sha256(push)).isEqualTo(UiAssets.PUSH_SHA256);
+    assertThat(UiAssets.PUSH_SHA256).isEqualTo("dc9369c2148d596f333cc003f87579fb21119d19a5ca980411ee8e6b273c7d2f");
+    assertThat(push).hasSize(14_089);
   }
 
   @Test
@@ -513,7 +518,7 @@ class ViewsTest {
     assertThat(ASSETS.names())
         .containsExactlyInAnyOrder(
             "KIT-THIRD-PARTY-NOTICES.md", "LICENSE-codemirror.md", "LICENSE-datastar.md", "LICENSE-lucide.txt",
-            "LICENSE-mermaid.md", "datastar.js", "fc-code-editor.js", "fc-diagram.js", "kit.css",
+            "LICENSE-mermaid.md", "datastar.js", "fc-code-editor.js", "fc-diagram.js", "fc-push.js", "kit.css",
             "lucide-sprite.svg", "mermaid.min.js");
     for (String name : ASSETS.names()) {
       TestResponse r = c.get(ASSETS.url(name)).send();

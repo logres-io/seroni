@@ -25,9 +25,9 @@ seroni-partitions = { workspace = true }
 seroni-auth = { workspace = true, features = ["postgres", "redis"] }
 seroni-admin = { workspace = true }
 seroni-logres = { workspace = true, features = ["postgres", "longrun", "workflow", "mail", "client-lifecycle"] }
-seroni-push = { workspace = true, features = ["postgres", "redis"] }
+seroni-push = { workspace = true }
 seroni-i18n = { workspace = true }
-seroni-ui = { workspace = true, features = ["push"] }
+seroni-ui = { workspace = true }
 seroni-trace = { workspace = true }
 seroni-protect = { workspace = true }
 seroni-mail = { workspace = true, features = ["postgres"] }
@@ -37,6 +37,10 @@ seroni-mcp = { workspace = true }
 seroni-longrun = { workspace = true, features = ["postgres"] }
 seroni-client-lifecycle = { workspace = true, features = ["postgres"] }
 axum = { workspace = true }
+brotli = { workspace = true }
+flate2 = { workspace = true }
+http-body-util = { workspace = true }
+tokio-stream = { workspace = true }
 tokio-util = { workspace = true }
 tracing = { workspace = true }
 seroni-objectstore = { workspace = true }
@@ -44,6 +48,7 @@ seroni-test = { workspace = true }
 seroni-usecase = { workspace = true }
 jiff = { workspace = true }
 hex = { workspace = true }
+base64 = { workspace = true }
 http = { workspace = true }
 bytes = { workspace = true }
 serde = { workspace = true }

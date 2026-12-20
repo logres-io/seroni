@@ -2,15 +2,16 @@ package mail_test
 
 import (
 	"bufio"
-	"context"
 	"errors"
 	"net"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 
 	"seroni.logres.io/go/fw"
 	"seroni.logres.io/go/mail"
+	"seroni.logres.io/go/usecase"
 )
 
 type fakeSMTPServer struct {
@@ -123,7 +124,7 @@ func TestSMTPDriverValidationAndDelivery(t *testing.T) {
 		}
 	})
 
-	t.Run("writes_outbox_and_delivers_smtp", func(t *testing.T) {
+	t.Run("sends_smtp_after_commit_and_writes_no_outbox_row", func(t *testing.T) {
 		r := newRig(t, rigConfig{
 			types: []mail.Type{InvoiceIssued},
 			env: map[string]string{
@@ -138,11 +139,6 @@ func TestSMTPDriverValidationAndDelivery(t *testing.T) {
 		if r.mails.Driver() != mail.DriverSMTP {
 			t.Fatalf("driver = %q, want smtp", r.mails.Driver())
 		}
-
-		cx, err := fw.NewContext(acme, fw.MustCorrelationID("corr-1"))
-		if err != nil {
-			t.Fatal(err)
-		}
 		msg, err := mail.New(InvoiceIssued,
 			mail.To(mail.Named("ada@example.com", "Ada")),
 			mail.Subject("Invoice 1001"),
@@ -152,32 +148,37 @@ func TestSMTPDriverValidationAndDelivery(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := r.mails.SendAlone(context.Background(), cx, msg); err != nil {
+		d := r.define(func(cx fw.Context, _ issue, plan planOf) (*usecase.Plan[issued], error) {
+			return plan(r.mailStep(cx, msg)), nil
+		})
+		srv.mu.Lock()
+		srv.data = ""
+		srv.mu.Unlock()
+		if _, err := d.Run(t.Context(), fw.ContextFor(acme), issue{ID: "inv_1001"}); err != nil {
 			t.Fatal(err)
 		}
-
-		var payload string
-		if err := r.db.Pool().QueryRow(context.Background(),
-			`SELECT payload FROM outbox_messages WHERE type = 'MAIL' ORDER BY created_at DESC LIMIT 1`).Scan(&payload); err != nil {
-			t.Fatalf("read MAIL outbox row: %v", err)
+		if slices.Contains(r.rowTypes(), "MAIL") {
+			t.Errorf("rows %v: the smtp driver must write no MAIL row", r.rowTypes())
 		}
-		if err := r.mails.DeliverOutboxItem(context.Background(), payload); err != nil {
-			t.Fatalf("DeliverOutboxItem: %v", err)
-		}
-
 		srv.mu.Lock()
 		defer srv.mu.Unlock()
 		if srv.from != "<noreply@orders.example>" {
 			t.Errorf("MAIL FROM = %q, want <noreply@orders.example>", srv.from)
 		}
-		if len(srv.rcpts) != 1 || srv.rcpts[0] != "<ada@example.com>" {
-			t.Errorf("RCPT TO = %v, want [<ada@example.com>]", srv.rcpts)
+		if !slices.Contains(srv.rcpts, "<ada@example.com>") {
+			t.Errorf("RCPT TO = %v, want <ada@example.com>", srv.rcpts)
 		}
 		if !strings.Contains(srv.data, "Subject: Invoice 1001") {
 			t.Errorf("missing subject in SMTP body:\n%s", srv.data)
 		}
 		if !strings.Contains(srv.data, "Hello Ada!") || !strings.Contains(srv.data, "<b>Ada</b>") {
 			t.Errorf("missing multipart text/html bodies:\n%s", srv.data)
+		}
+		if r.count(InvoiceIssued) != 1 {
+			t.Errorf("fw_mail_messages_total = %v, want 1", r.count(InvoiceIssued))
+		}
+		if err := r.mails.Send(t.Context(), nil, fw.ContextFor(acme), msg); err == nil || !strings.Contains(err.Error(), "refused") {
+			t.Errorf("Send in a caller's transaction: %v, want a refusal", err)
 		}
 		// Security invariant: recipient address must not appear in logs.
 		if strings.Contains(r.logs.String(), "ada@example.com") {

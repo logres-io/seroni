@@ -3,7 +3,6 @@ package io.logres.seroni.http;
 import io.logres.seroni.config.Config;
 import io.logres.seroni.config.Secret;
 import io.logres.seroni.config.Setting;
-import io.logres.seroni.config.SettingStatus;
 import io.logres.seroni.core.Problem;
 import io.logres.seroni.core.StartupException;
 import io.logres.seroni.http.sse.EventStreams;
@@ -130,8 +129,7 @@ public final class HttpSettings {
   private HttpSettings() {}
 
   /**
-   * Validates {@code http.max-connections} (must be {@code >= 0}, and when positive must be at
-   * least {@code push.max-streams} if the push module is declared).
+   * Validates {@code http.max-connections} (must be {@code >= 0}).
    *
    * @param config loaded configuration
    * @return validated max connections (0 = unlimited)
@@ -141,28 +139,6 @@ public final class HttpSettings {
     if (maxConns < 0) {
       throw new StartupException(
           List.of(Problem.of(MODULE_ID, MAX_CONNECTIONS.key(), "must not be negative")));
-    }
-    if (maxConns > 0) {
-      for (SettingStatus status : config.statuses()) {
-        if ("push.max-streams".equals(status.key()) && status.value() != null) {
-          try {
-            int maxStreams = Integer.parseInt(status.value().trim());
-            if (maxConns < maxStreams) {
-              throw new StartupException(
-                  List.of(
-                      Problem.of(
-                          MODULE_ID,
-                          MAX_CONNECTIONS.key(),
-                          "must be at least push.max-streams ("
-                              + maxStreams
-                              + ") when non-zero, was "
-                              + maxConns)));
-            }
-          } catch (NumberFormatException ignored) {
-            // push validates its own setting
-          }
-        }
-      }
     }
     return maxConns;
   }

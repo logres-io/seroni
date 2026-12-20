@@ -364,4 +364,13 @@ public sealed interface Definition {
    * @param title the title, derived from the first heading when absent
    */
   record Doc(String slug, String content, @Nullable String title) implements Definition {}
+
+  /**
+   * A job type the application sends (write-path contract, section 7b): its code and the class of
+   * its payload. Not synced to the platform; it is listed by {@link FlowCatalyst.Service#jobTypes}.
+   *
+   * @param code the job type's code, which starts with the application's code
+   * @param payloadType the payload's class
+   */
+  record JobType(String code, Class<?> payloadType) implements Definition {}
 }

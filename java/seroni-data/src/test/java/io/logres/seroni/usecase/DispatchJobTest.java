@@ -3,7 +3,9 @@ package io.logres.seroni.usecase;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 
+import io.logres.seroni.core.Ids;
 import java.net.URI;
+import java.time.InstantSource;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 
@@ -78,6 +80,20 @@ class DispatchJobTest {
     assertThatIllegalArgumentException().isThrownBy(() -> job().eventId("e/1").build());
     assertThat(job().id("0HZXEQ5Y8JY5Z").platformClientId("clt_0HZXEQ5Y8J").build().id())
         .isEqualTo("0HZXEQ5Y8JY5Z");
+  }
+
+  /** The platform reads a job's creation time from its id and treats a repeat as the same job. */
+  @Test
+  void aJobIdIsATsid() {
+    for (String bad :
+        new String[] {"job-1", "0hzxeq5y8jy5z", "8000000000000", "0HZXEQ5Y8JY5", "ord_0HZXEQ5Y8JY5Z"}) {
+      assertThatIllegalArgumentException()
+          .as(bad)
+          .isThrownBy(() -> job().id(bad).build())
+          .withMessage(DispatchJob.ID_NOT_TSID);
+    }
+    String generated = new Ids(InstantSource.system()).generate();
+    assertThat(job().id(generated).build().id()).isEqualTo(generated);
   }
 
   @Test

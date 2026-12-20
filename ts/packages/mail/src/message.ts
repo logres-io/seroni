@@ -1067,3 +1067,36 @@ export function mailItemJson(ctx: Context, id: string, mail: Mail): string {
   }
   return w.finish();
 }
+
+/** A recipient in a `MailItem`. */
+export interface MailItemAddress {
+  readonly address: string;
+  readonly name?: string;
+}
+
+/**
+ * The mail item document (mail contract section 5): what a `MAIL` outbox row carries, what the
+ * platform is sent, and what a `MailSender` is given. Members absent from the JSON are absent here.
+ */
+export interface MailItem {
+  readonly id: string;
+  readonly type: string;
+  readonly to: readonly MailItemAddress[];
+  readonly cc?: readonly MailItemAddress[];
+  readonly bcc?: readonly MailItemAddress[];
+  readonly sender?: string;
+  readonly replyTo?: string;
+  readonly subject: string;
+  readonly text?: string;
+  readonly html?: string;
+  readonly reference?: string;
+  readonly correlationId: string;
+  readonly clientCode?: string;
+  readonly idempotencyKey?: string;
+  readonly expiresAt?: string;
+}
+
+/** The mail item document for `mail` with id `id` under `ctx`: `mailItemJson`, decoded. */
+export function mailItem(ctx: Context, id: string, mail: Mail): MailItem {
+  return JSON.parse(mailItemJson(ctx, id, mail)) as MailItem;
+}

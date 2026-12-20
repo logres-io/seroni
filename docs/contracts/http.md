@@ -150,7 +150,7 @@ Handlers signal errors by returning `HttpErrors.…` responses or by throwing `H
 code, message, details)`; the error-mapping middleware turns the exception into the envelope.
 `ValidationException` (section 7) is a `HttpException` with status 400.
 
-*Added 2026-12-03 (built in Go and in Java): what is logged for a request that failed.* The
+*Added 2026-12-03 (built in Go and in Java; in TypeScript too, `@seroni/http`): what is logged for a request that failed.* The
 fields are those of the tracing contract's section 9, rules 7 and 8.
 
 | The request ended with | Line |
@@ -418,7 +418,8 @@ Found by the first Go application (fulfil-go) and approved in `docs/fulfil-go-fi
 built in both frameworks with the names below. The integration of the two (2026-11-07) settled the
 points where they first differed: CORS never allows credentials (13.4), and the Java
 `Idempotency-Key` middleware follows the Go one, table included (13.6). Differences that remain are
-named where they apply.
+named where they apply. TypeScript has them too (`@seroni/http`: `beforeDrain`, the `http.cors.*` settings,
+`sseResponse`; `@seroni/idempotency`).
 
 ### 13.1 Before the drain
 
@@ -503,12 +504,15 @@ data written one `data:` line per line. The shapes stay idiomatic:
 - Java `EventStreams` (provided by the HTTP module) with `SseEvent`: an in-process hub; the
   application publishes, each stream has a filter and subscribes before it replays (at most 1000
   events), and a stream 256 events behind is ended; the heartbeat is `http.sse.heartbeat`.
+- TypeScript `sseResponse(source, { live, replay, replayLimit, heartbeatMs, retryMs, onEnd })` in
+  `@seroni/http`: the live events are an async iterable (its end ends the stream), the replay is read in
+  pages (default 1000); `sseQueue(capacity)` is a bounded queue to feed it.
 
 ### 13.6 Idempotency-Key
 
 Route middleware for routes that resolve a context, over one table in both frameworks, the migration
 set of module `http-idempotency` (Go `go/httpfw/idempotency/migrations`, Java
-`framework-idempotency-database`, the same file byte for byte):
+`framework-idempotency-database`, TypeScript `@seroni/idempotency`, the same file byte for byte):
 
 ```sql
 CREATE TABLE fw_idempotency_keys (

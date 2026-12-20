@@ -69,10 +69,14 @@ describe("error fields on a log line (tracing contract 9, rule 7)", () => {
     }
     const [e] = refuse();
     assert.match(e.origin ?? "", /^refuse \(errlog-metrics\.test\.ts:\d+\)$/);
-    assert.deepEqual(e, { httpStatus: 502, code: "UPSTREAM", message: "the upstream failed", details: { a: "b" } });
+    // (as `unknown`: an assertion on `e` itself would narrow it to the literal and drop `origin` from its type)
+    const asValue: unknown = e;
+    assert.deepEqual(asValue, { httpStatus: 502, code: "UPSTREAM", message: "the upstream failed", details: { a: "b" } });
     assert.equal(JSON.stringify(e).includes("errlog"), false);
-    assert.equal({ ...e }.origin, undefined);
-    assert.equal(carryOrigin({ ...e }, e).origin, e.origin);
+    // a copy made by spreading has no `origin`: it is not enumerable
+    const copy: { origin?: string } = { ...e };
+    assert.equal(copy.origin, undefined);
+    assert.equal(carryOrigin<{ origin?: string }>({ ...e }, e).origin, e.origin);
     const caused = Object.defineProperty({ ...e, kind: "INTERNAL" }, "cause", { value: new TypeError("no route"), enumerable: false });
     assert.deepEqual(errorFields(new Error("loading", { cause: caused })), {
       error: "loading: INTERNAL UPSTREAM: the upstream failed",

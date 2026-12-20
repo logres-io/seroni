@@ -172,7 +172,7 @@ func ExampleState_Terminal() {
 }
 
 // Runs.Deliver runs what one dispatch job of a run asks for. The platform module's ServeLongRuns
-// (or the standalone outbox worker's) calls it for you; call it yourself only to build another
+// calls it for you; call it yourself only to build another
 // delivery path. The Disposition says whether to acknowledge or to deliver again after a wait.
 func ExampleRuns_Deliver() {
 	deliver := func(ctx context.Context, runs *longrun.Runs, cx fw.Context, d longrun.Delivery) (bool, error) {

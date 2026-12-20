@@ -31,7 +31,9 @@ class FixtureConformanceTest {
   /**
    * Fixture directories this module does not render yet. Empty since GU3; GU4 step 1 added the thirteen
    * spec-only components' fixtures before their renderers (contract section 2 rule 4) and GU4 step 2 (Java)
-   * wrote the renderers, so it is empty again. Must stay empty when a phase that adds components is closed.
+   * wrote the renderers, so it was empty again. Must be empty when a phase that adds components is closed.
+   * 2026-12-18: {@code push-listener} and {@code long-run-push} (contract section 21) were listed here until
+   * Java built them; the list is empty again.
    */
   static final Set<String> NOT_YET = Set.of();
 

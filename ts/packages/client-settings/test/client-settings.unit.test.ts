@@ -81,7 +81,7 @@ describe("@seroni/client-settings unit tests", () => {
   it("registers migrations via ClientSettingsModule on App.declare", async () => {
     const declaring = App.declare({
       name: "settings-unit-app",
-      env: { get: (k) => (k === "APP_ENV" ? "test" : undefined), all: () => ({ APP_ENV: "test" }) },
+      env: { get: (k) => (k === "APP_ENV" ? "test" : undefined) },
       fs: {
         readText: async () => ({ ok: false as const, error: "not-found" as const }),
         readBytes: async () => ({ ok: false as const, error: "not-found" as const }),

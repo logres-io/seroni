@@ -18,8 +18,20 @@ test("the session cookie is HttpOnly, SameSite=Lax and scoped to the whole appli
   expect(session?.value).toMatch(/^[A-Za-z0-9_-]{43}$/);
   // The page's own scripts cannot read it.
   expect(await page.evaluate(() => document.cookie)).not.toContain("fw_session");
-  // The login binding cookie of the round trip is gone once the callback has answered.
-  expect(cookies.filter((cookie) => cookie.name.startsWith("fw_login_"))).toEqual([]);
+  // The login binding cookie of the round trip (fw_login_ and 16 hex) is gone once the callback has answered.
+  expect(cookies.filter((cookie) => /^fw_login_[0-9a-f]{16}$/.test(cookie.name))).toEqual([]);
+  // The remembered login hint stays (go/auth/cookies.go set): the email in base64url, HttpOnly, SameSite=Lax, the
+  // whole application, 30 days; a session that expires signs in again with it as login_hint.
+  const hint = cookies.find((cookie) => cookie.name === "fw_login_hint");
+  expect(hint).toMatchObject({
+    value: Buffer.from("ada@example.test").toString("base64url"),
+    httpOnly: true,
+    sameSite: "Lax",
+    path: "/",
+    secure: false,
+  });
+  const thirtyDays = 30 * 24 * 60 * 60;
+  expect(Math.abs((hint?.expires ?? 0) - (Date.now() / 1000 + thirtyDays))).toBeLessThan(120);
   await csp.expectClean();
 });
 

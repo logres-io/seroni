@@ -1,0 +1,24 @@
+{
+  "name": "@seroni/orders-demo-ui",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "serve": "node src/main.ts serve"
+  },
+  "dependencies": {
+    "@seroni/admin": "workspace:*",
+    "@seroni/admin-ui": "workspace:*",
+    "@seroni/core": "workspace:*",
+    "@seroni/http": "workspace:*",
+    "@seroni/kit": "workspace:*",
+    "@seroni/openapi": "workspace:*",
+    "@seroni/runtime": "workspace:*",
+    "@seroni/ui": "workspace:*",
+    "@seroni/views": "workspace:*"
+  },
+  "devDependencies": {
+    "@seroni/testing": "workspace:*",
+    "parse5": "8.1.1"
+  }
+}

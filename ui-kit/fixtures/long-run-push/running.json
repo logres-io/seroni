@@ -1,0 +1,15 @@
+{
+  "props": {
+    "id": "long-run-run_0HZXEQ5Y8JY5Z",
+    "title": "Orders export",
+    "state": "RUNNING",
+    "done": 300,
+    "total": 1000,
+    "cancelAction": "/ui/long-runs/run_0HZXEQ5Y8JY5Z/cancel",
+    "gateway": "https://platform.example.com/api",
+    "topic": "orders:long-run:prn_0HZXEQ5Y8JY50:run_0HZXEQ5Y8JY5Z",
+    "ticketUrl": "/ui/push/ticket",
+    "refresh": "/ui/long-runs/run_0HZXEQ5Y8JY5Z/refresh"
+  },
+  "source": "long-run.md, Two ways to stay live (the gateway-mode example)"
+}

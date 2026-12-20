@@ -15,6 +15,7 @@ import (
 	"unicode/utf16"
 
 	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/usecase"
 )
 
 // PlatformClientID is the client of a context that has none from the platform: a dispatch job
@@ -203,6 +204,18 @@ type Receivers struct {
 	named    map[string]*dispatchTable
 	jobs     map[string]*jobHandler
 	gate     *deliveryGate // the client lifecycle's gate (ServeClientLifecycle); nil for none
+	// jobTypes are the declared job types the application receives (OnJob) or declared in its
+	// definitions (Definitions.JobTypes), by code.
+	jobTypes map[string]*knownJobType
+}
+
+// knownJobType is what the receivers know of one job type code.
+type knownJobType struct {
+	payload string
+	// module declared it with Definitions.JobTypes; "" when it is only received
+	module string
+	// endpoints received it with OnJob or OnJobNamed, "" for the default endpoint
+	endpoints []string
 }
 
 type dispatchTable struct {
@@ -219,6 +232,7 @@ func newReceivers() *Receivers {
 		dispatch: newDispatchTable(),
 		named:    map[string]*dispatchTable{},
 		jobs:     map[string]*jobHandler{},
+		jobTypes: map[string]*knownJobType{},
 	}
 }
 
@@ -238,6 +252,10 @@ func (r *Receivers) seal() {
 // subscribers or process managers for the same event type, use [OnDispatchNamed]. The delivery's
 // data is decoded into a T before the handler runs; data that does not decode answers Reject (the
 // payload can never succeed). Use jsontext.Value as T for the raw JSON.
+//
+// A dispatch job whose code is fixed is received with [OnJob], which takes the code and T from the
+// job's declared usecase.JobType; OnDispatch is for an event type, a pattern, or a code built at run
+// time.
 func OnDispatch[T any](r *Receivers, pattern string, h func(ctx context.Context, cx fw.Context, d Delivery[T]) (DispatchResult, error)) error {
 	return r.registerDispatch("", pattern, wrapTypedDispatch(h))
 }
@@ -252,6 +270,107 @@ func OnDispatchNamed[T any](r *Receivers, endpoint, pattern string, h func(ctx c
 		return fmt.Errorf("dispatch endpoint '%s' is malformed: use [a-z0-9][a-z0-9._-]{0,63}", clean(endpoint, 200))
 	}
 	return r.registerDispatch(endpoint, pattern, wrapTypedDispatch(h))
+}
+
+// OnJob registers the handler of a declared job type on the default endpoint
+// (POST {flowcatalyst.receivers.path}/dispatch): exactly the job type's code, never a pattern, with
+// its payload type as T, so the sender's [usecase.JobType.Job] and this handler cannot disagree on
+// either (write-path contract section 7b, flowcatalyst contract section 4). The data is decoded as
+// [OnDispatch] decodes it, and data that does not decode answers the same Reject. A zero job type is
+// [usecase.ErrZeroJobType]. The code may have only one payload type in the application: a code
+// declared in the definitions, or received elsewhere, with another type is an error, and so is a
+// second handler for the code on the same endpoint. The job type is listed by
+// [Platform.JobTypes] with the endpoint; it need not be declared as well.
+func OnJob[T any](r *Receivers, jt usecase.JobType[T], h func(ctx context.Context, cx fw.Context, d Delivery[T]) (DispatchResult, error)) error {
+	return r.registerJob("", jt, wrapTypedDispatch(h))
+}
+
+// OnJobNamed is [OnJob] on the named endpoint POST {flowcatalyst.receivers.path}/dispatch/{endpoint}
+// (the name as [OnDispatchNamed] takes it). A durable timer or a process manager's job is received
+// on a named endpoint of its own.
+func OnJobNamed[T any](r *Receivers, endpoint string, jt usecase.JobType[T], h func(ctx context.Context, cx fw.Context, d Delivery[T]) (DispatchResult, error)) error {
+	if !endpointRe.MatchString(endpoint) {
+		return fmt.Errorf("dispatch endpoint '%s' is malformed: use [a-z0-9][a-z0-9._-]{0,63}", clean(endpoint, 200))
+	}
+	return r.registerJob(endpoint, jt, wrapTypedDispatch(h))
+}
+
+func (r *Receivers) registerJob(endpoint string, jt usecase.AnyJobType, h *dispatchHandler) error {
+	code, payload := jt.Code(), jt.PayloadType()
+	if code == "" {
+		return usecase.ErrZeroJobType
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.sealed {
+		return ErrSealed
+	}
+	known := r.jobTypes[code]
+	if known != nil && known.payload != payload {
+		return fmt.Errorf("job type '%s' is %s with payload %s and cannot be received with payload %s: one code has one payload type", code, known.origin(), known.payload, payload)
+	}
+	if err := r.insertLocked(endpoint, code, h); err != nil {
+		return err
+	}
+	if known == nil {
+		known = &knownJobType{payload: payload}
+		r.jobTypes[code] = known
+	}
+	known.endpoints = append(known.endpoints, endpoint)
+	return nil
+}
+
+// origin says where a known job type came from, for an error.
+func (k *knownJobType) origin() string {
+	if k.module != "" {
+		return "declared by module '" + k.module + "'"
+	}
+	return "received on " + endpointList(k.endpoints)
+}
+
+func endpointList(endpoints []string) string {
+	names := make([]string, len(endpoints))
+	for i, e := range endpoints {
+		names[i] = "endpoint '" + e + "'"
+		if e == "" {
+			names[i] = "the default endpoint"
+		}
+	}
+	return strings.Join(names, ", ")
+}
+
+// declareJobTypes records the job types of the validated definitions, before any handler is
+// registered (Build).
+func (r *Receivers) declareJobTypes(list []declaredJobType) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, d := range list {
+		r.jobTypes[d.code] = &knownJobType{payload: d.payload, module: d.module}
+	}
+}
+
+// JobTypeEntry is one job type of the application, as [Platform.JobTypes] lists it.
+type JobTypeEntry struct {
+	// Code is the job type's code.
+	Code string
+	// PayloadType is the Go type of its payload, as %T prints it.
+	PayloadType string
+	// Module is the module that declared it with [Definitions.JobTypes]; "" when it is only received.
+	Module string
+	// Endpoints are the dispatch endpoints that receive it ([OnJob], [OnJobNamed]), sorted, ""
+	// for the default endpoint; empty for a job type the application only sends.
+	Endpoints []string
+}
+
+func (r *Receivers) jobTypeList() []JobTypeEntry {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]JobTypeEntry, 0, len(r.jobTypes))
+	for code, k := range r.jobTypes {
+		out = append(out, JobTypeEntry{Code: code, PayloadType: k.payload, Module: k.module, Endpoints: sorted(k.endpoints)})
+	}
+	slices.SortFunc(out, func(a, b JobTypeEntry) int { return strings.Compare(a.Code, b.Code) })
+	return out
 }
 
 func wrapTypedDispatch[T any](h func(ctx context.Context, cx fw.Context, d Delivery[T]) (DispatchResult, error)) *dispatchHandler {
@@ -306,6 +425,16 @@ func (r *Receivers) registerDispatch(endpoint, pattern string, h *dispatchHandle
 	defer r.mu.Unlock()
 	if r.sealed {
 		return ErrSealed
+	}
+	return r.insertLocked(endpoint, pattern, h)
+}
+
+// insertLocked adds a handler for a checked pattern to the endpoint's table, holding r.mu.
+func (r *Receivers) insertLocked(endpoint, pattern string, h *dispatchHandler) error {
+	family := pattern == "*" || strings.HasSuffix(pattern, ":*")
+	key := pattern
+	if family {
+		key = pattern[:max(0, len(pattern)-2)]
 	}
 	h.span = "dispatch " + pattern
 	tbl := r.dispatch

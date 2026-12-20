@@ -8,6 +8,7 @@ import (
 	"time"
 	"unicode/utf16"
 
+	"seroni.logres.io/go/fw"
 	"seroni.logres.io/go/internal/javafmt"
 )
 
@@ -73,6 +74,9 @@ type DispatchJob struct {
 	scheduledFor       *time.Time
 	expiresAt          *time.Time
 	payloadErr         error
+	// payloadSet says JSONPayload or TextPayload was given: JobType.Job refuses both, because its
+	// payload is its own argument.
+	payloadSet bool
 }
 
 type metadataEntry struct{ key, value string }
@@ -80,8 +84,12 @@ type metadataEntry struct{ key, value string }
 // JobOption sets an optional field of a dispatch job.
 type JobOption func(*DispatchJob)
 
-// JobID sets the job's id ([0-9A-Za-z_-]{1,17}); without it the writer generates a TSID. The id
-// is in the payload, so a batch sent again creates a job with the same id.
+// JobID sets the job's id, which must be a TSID (13 Crockford base-32 characters, canonical: upper
+// case, first character at most 7). Leave it unset and the writer makes one. Set it only when the
+// application must know the id before commit, for example to store it on its own record, and then
+// generate it with the framework's TSID generator ([fw.Ids.Generate], from [fw.Boot.Ids]). The
+// platform reads the job's creation time from the id, and the id is in the payload, so a batch sent
+// again is the same job, not a second one.
 func JobID(id string) JobOption { return func(j *DispatchJob) { j.id = id } }
 
 // KindOf sets EVENT or TASK (default TASK).
@@ -95,13 +103,14 @@ func Subject(s string) JobOption { return func(j *DispatchJob) { j.subject = s }
 
 // TextPayload sets the payload text and its content type.
 func TextPayload(text, contentType string) JobOption {
-	return func(j *DispatchJob) { j.payload, j.payloadContentType = text, contentType }
+	return func(j *DispatchJob) { j.payload, j.payloadContentType, j.payloadSet = text, contentType, true }
 }
 
 // JSONPayload sets the payload to v as JSON (written as the Java framework's mapper writes it),
 // content type application/json.
 func JSONPayload(v any) JobOption {
 	return func(j *DispatchJob) {
+		j.payloadSet = true
 		b, err := javafmt.MarshalJSON(v)
 		if err != nil {
 			j.payloadErr = fmt.Errorf("dispatch job payload: %w", err)
@@ -203,6 +212,11 @@ func ScheduledFor(t time.Time) JobOption { return func(j *DispatchJob) { j.sched
 // then becomes EXPIRED. With [ScheduledFor] it must be after it. The zero time is refused.
 func ExpiresAt(t time.Time) JobOption { return func(j *DispatchJob) { j.expiresAt = &t } }
 
+// errJobIDNotTSID is the error for a [JobID] that is not a canonical TSID; the text is shared with
+// the Java, Rust and TypeScript builders (conformance/outbox/outbox.json).
+const errJobIDNotTSID = "id must be a TSID (13 upper-case Crockford base-32 characters, as the framework's TSID generator makes them): " +
+	"the platform reads the job's creation time from it and treats a repeated id as the same job"
+
 const (
 	textMax           = 255
 	metadataMax       = 100
@@ -212,16 +226,30 @@ const (
 // NewDispatchJob builds and checks a job: code {application}:{rest} (application
 // [a-z][a-z0-9-]*, at most 255 characters), targetURL an absolute http(s) URL with a host and no
 // user info, and the rules of every option. The error texts are the Java builder's.
+//
+// It is the string form: use it for a code built at run time or a payload that is not JSON. A job
+// whose code is fixed and whose payload is JSON is made by its declared [JobType], so the code and
+// the payload type are written once, where the receiver's handler finds them too.
 func NewDispatchJob(code, targetURL string, opts ...JobOption) (DispatchJob, error) {
-	j := DispatchJob{kind: JobKindTask, code: code, targetURL: targetURL, payload: "{}", payloadContentType: "application/json"}
+	j := newDispatchJob(code, targetURL)
 	for _, o := range opts {
 		o(&j)
 	}
+	return j.finish()
+}
+
+// newDispatchJob is a job with the defaults and no option applied.
+func newDispatchJob(code, targetURL string) DispatchJob {
+	return DispatchJob{kind: JobKindTask, code: code, targetURL: targetURL, payload: "{}", payloadContentType: "application/json"}
+}
+
+// finish defaults the source and checks the job, once every option has been applied.
+func (j DispatchJob) finish() (DispatchJob, error) {
 	if j.payloadErr != nil {
 		return DispatchJob{}, j.payloadErr
 	}
 	if j.source == "" {
-		if app, _, ok := strings.Cut(code, ":"); ok {
+		if app, _, ok := strings.Cut(j.code, ":"); ok {
 			j.source = app
 		}
 	}
@@ -251,8 +279,10 @@ func (j *DispatchJob) check() error {
 	if isBlank(j.payloadContentType) || javaLen(j.payloadContentType) > 100 {
 		return errors.New("payloadContentType must be 1 to 100 characters")
 	}
+	if j.id != "" && !fw.CanonicalTSID(j.id) {
+		return errors.New(errJobIDNotTSID)
+	}
 	for _, f := range []struct{ name, v string }{
-		{"id", j.id},
 		{"eventId", j.eventID},
 		{"platformClientId", j.platformClientID},
 		{"subscriptionId", j.subscriptionID},

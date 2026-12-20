@@ -210,7 +210,7 @@ export function getClusterWorkerInfo(
 export type BackgroundWorkerPolicy = "single" | "dedicated" | "all";
 
 /**
- * Returns whether the current process should run background / outbox loops
+ * Returns whether the current process should run background loops
  * under the given cluster policy:
  * - `"single"` (default): runs once (dedicated background worker, single-process mode, or HTTP worker #1).
  * - `"dedicated"`: runs only in a dedicated background process or single-process mode (never inside HTTP workers).

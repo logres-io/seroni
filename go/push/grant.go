@@ -1,6 +1,8 @@
 package push
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -49,15 +51,16 @@ type decision struct {
 // decide applies sections 6.1, 6.3 and 6.4. topics are checked and without duplicates. The errors
 // are the answers: 400 for a malformed ticket, 401 for a request without credentials and without a
 // valid ticket (it has no client), 403 NO_TOPICS when nothing was granted.
-func (g *granter) decide(topics, rawTickets []string, creds Credentials, present bool, now time.Time) (decision, error) {
-	return g.decideFor(topics, rawTickets, creds, "", present, now)
+func (g *granter) decide(ctx context.Context, topics, rawTickets []string, creds Credentials, present bool, now time.Time) (decision, error) {
+	return g.decideFor(ctx, topics, rawTickets, creds, "", present, now)
 }
 
 // decideFor is decide for a subscribe that names the client it wants (the body's client member, ""
 // for none; push contract 17.16). With credentials the stream's client is the credentials' and a
 // different one named is 403 CLIENT_FORBIDDEN; without, it is the first valid ticket's client that
-// is the one named.
-func (g *granter) decideFor(topics, rawTickets []string, creds Credentials, want string, present bool, now time.Time) (decision, error) {
+// is the one named. On a multi-application host with a [TicketClientResolver], every valid ticket's
+// client is resolved first, and so is the one named when it is compared with a ticket's.
+func (g *granter) decideFor(ctx context.Context, topics, rawTickets []string, creds Credentials, want string, present bool, now time.Time) (decision, error) {
 	check := ticketCheck{application: g.application, now: now, proofKey: creds.ProofKey, maxLifetime: g.maxLifetime}
 	if g.multi != nil {
 		check.multi, check.publicKey = true, g.multi.keys.PublicKey
@@ -76,6 +79,22 @@ func (g *granter) decideFor(topics, rawTickets []string, creds Credentials, want
 		}
 		d.tickets = append(d.tickets, t)
 	}
+	clients := g.ticketClients()
+	for i := range d.tickets {
+		t := &d.tickets[i]
+		if !t.valid {
+			continue
+		}
+		c, known, err := clients.resolve(ctx, t.app, t.client)
+		if err != nil {
+			return decision{}, err
+		}
+		if !known {
+			t.valid, t.reason = false, reasonClientUnknown
+			continue
+		}
+		t.client = c
+	}
 	var cx fw.Context
 	switch {
 	case present:
@@ -86,10 +105,20 @@ func (g *granter) decideFor(topics, rawTickets []string, creds Credentials, want
 		}
 	default:
 		for _, t := range d.tickets {
-			if t.valid && (want == "" || t.client == want) {
-				d.sub.client = t.client
-				break
+			if !t.valid {
+				continue
 			}
+			if want != "" { // the client named, in the terms of the ticket's application
+				c, known, err := clients.resolve(ctx, t.app, want)
+				if err != nil {
+					return decision{}, err
+				}
+				if !known || c != t.client {
+					continue
+				}
+			}
+			d.sub.client = t.client
+			break
 		}
 		if d.sub.client == "" {
 			return decision{}, httpfw.Unauthenticated("a subscribe without credentials needs a valid ticket")
@@ -155,6 +184,51 @@ func (g *granter) decideFor(topics, rawTickets []string, creds Credentials, want
 		d.apps = applicationsOf(d.granted)
 	}
 	return d, nil
+}
+
+// ticketClients resolves the clients tickets name, once per application and client in a subscribe.
+type ticketClients struct {
+	r    TicketClientResolver // nil: every client is taken as it is
+	seen map[[2]string]resolvedClient
+}
+
+type resolvedClient struct {
+	client string
+	known  bool
+}
+
+// ticketClients returns the resolver of one subscribe.
+func (g *granter) ticketClients() *ticketClients {
+	if g.multi == nil || g.multi.clients == nil {
+		return &ticketClients{}
+	}
+	return &ticketClients{r: g.multi.clients, seen: map[[2]string]resolvedClient{}}
+}
+
+// resolve returns the value pushes for client are logged under, in the terms of application; known
+// is false when the resolver does not know the client or the application may not name it. The
+// platform client's value is never resolved. Any other error of the resolver is returned as it is,
+// to be the subscribe's answer.
+func (c *ticketClients) resolve(ctx context.Context, application, client string) (string, bool, error) {
+	if c.r == nil || client == platformClient {
+		return client, true, nil
+	}
+	key := [2]string{application, client}
+	if r, ok := c.seen[key]; ok {
+		return r.client, r.known, nil
+	}
+	got, err := c.r.ResolveClient(ctx, application, client)
+	switch {
+	case errors.Is(err, ErrUnknownClient):
+		c.seen[key] = resolvedClient{}
+		return "", false, nil
+	case err != nil:
+		return "", false, err
+	case !validClient(got) || got == platformClient: // a resolver never widens a ticket to every client
+		return "", false, fmt.Errorf("push: the ticket client resolver answered %q for application %s, not a client", got, application)
+	}
+	c.seen[key] = resolvedClient{client: got, known: true}
+	return got, true, nil
 }
 
 func (g *granter) ruleAllows(cx fw.Context, topic string) bool {

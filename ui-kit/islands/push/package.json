@@ -1,0 +1,17 @@
+{
+  "name": "island-fc-push",
+  "private": true,
+  "description": "Builds java/seroni-ui/src/main/resources/fw-ui/fc-push.js (the <fc-push> web element: the push reader core of ui/packages/push, a ticket from the service, one DOM event per change). First-party code only. See ../README.md.",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.1",
+    "esbuild": "0.28.2",
+    "typescript": "7.0.2",
+    "vitest": "5.0.3"
+  }
+}

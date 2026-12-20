@@ -25,6 +25,7 @@ pub mod overlay;
 pub mod password;
 pub mod permissiondenied;
 pub mod picklist;
+pub mod push;
 pub mod searchselect;
 pub mod secretref;
 pub mod surface;

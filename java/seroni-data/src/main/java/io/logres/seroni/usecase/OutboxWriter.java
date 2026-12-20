@@ -43,6 +43,9 @@ import tools.jackson.databind.node.ObjectNode;
  *       platform's outbox processor sends unchanged. The context's client is the item's {@code
  *       clientCode}, unless the job names a {@code platformClientId} or the context's client is
  *       {@link ClientId#PLATFORM}.
+ *   <li>A push row ({@link #writePushes}): type {@code PUSH}, the push's id, its message group (the
+ *       topic by default), and the payload {@code topic, type, data, clientCode, pushId}, which the
+ *       platform's push gateway delivers; the statement also wakes the outbox processor.
  *   <li>A module's item ({@link #writeItem}): type {@code USAGE} or {@code MAIL}, the item's id and
  *       payload, no message group.
  *   <li>The audit row: type {@code AUDIT_LOG}, no message group, the SDK's audit payload, whose
@@ -73,7 +76,27 @@ public final class OutboxWriter implements Sink {
       )
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""";
 
+  /** The channel the platform's outbox processor listens on for {@code PUSH} rows. */
+  static final String PUSH_NOTIFY_CHANNEL = "fc_outbox_push";
+
+  /**
+   * The {@code PUSH} row's insert: the shared insert's columns, and a notification on {@link
+   * #PUSH_NOTIFY_CHANNEL} in the same statement, so the platform's outbox processor wakes when the
+   * transaction commits and not before.
+   */
+  static final String INSERT_PUSH_SQL =
+      """
+      WITH woken AS (SELECT pg_notify('fc_outbox_push', ''))
+      INSERT INTO outbox_messages (
+        id, type, message_group, payload, status, created_at, updated_at,
+        client_id, payload_size, headers
+      )
+      SELECT ?::text, ?::text, ?::text, ?::text, ?::smallint, ?::timestamptz, ?::timestamptz,
+        ?::text, ?::integer, ?::jsonb
+      FROM woken""";
+
   private static final String TYPE_EVENT = "EVENT";
+  private static final String TYPE_PUSH = "PUSH";
   private static final String TYPE_AUDIT_LOG = "AUDIT_LOG";
   private static final String TYPE_DISPATCH_JOB = "DISPATCH_JOB";
   private static final int STATUS_PENDING = 0;
@@ -128,6 +151,74 @@ public final class OutboxWriter implements Sink {
               context.client().value()));
     }
     insert(tx, rows);
+  }
+
+  /**
+   * Writes one {@code PUSH} row per push, in order, in {@code tx} (push contract section 18, the
+   * row of {@code conformance/outbox/outbox-push.json}). The row's id is the push's id (generated
+   * unless {@link Push#withId} gave one), its message group {@link Push#group()} (the topic unless
+   * the push says otherwise), its {@code client_id} the context's client, and its payload, compact,
+   * in the order {@code topic}, {@code type}, {@code data} (the object itself), {@code clientCode}
+   * and {@code pushId}. {@code clientCode} is the push's own, else the context's client unless that
+   * is {@link ClientId#PLATFORM} (a platform-scoped push names none), as for a dispatch job. The
+   * statement also notifies {@code fc_outbox_push}, delivered when the transaction commits. The
+   * caller checks the size against {@code push.max-data-bytes} ({@link Push#checkFits}).
+   *
+   * @param tx the caller's transaction
+   * @param context who is acting, for which client
+   * @param pushes the pushes
+   * @throws SQLException on a database error
+   */
+  @Override
+  public void writePushes(Tx tx, Context context, List<Push> pushes) throws SQLException {
+    if (pushes.isEmpty()) {
+      return;
+    }
+    Instant written = clock.instant();
+    Timestamp now = Timestamp.from(written);
+    String headers = traceHeaders(written);
+    try (PreparedStatement statement = tx.connection().prepareStatement(INSERT_PUSH_SQL)) {
+      for (Push push : pushes) {
+        String id = push.id() != null ? push.id() : ids.generate();
+        String code = push.clientCode();
+        if (code == null && namesClient(context.client())) {
+          code = context.client().value();
+        }
+        String payload = pushPayload(push, code, id);
+        statement.setString(1, id);
+        statement.setString(2, TYPE_PUSH);
+        statement.setString(3, push.group());
+        statement.setString(4, payload);
+        statement.setInt(5, STATUS_PENDING);
+        statement.setTimestamp(6, now);
+        statement.setTimestamp(7, now);
+        statement.setString(8, context.client().value());
+        statement.setInt(9, payload.getBytes(StandardCharsets.UTF_8).length);
+        if (headers == null) {
+          statement.setNull(10, Types.OTHER);
+        } else {
+          statement.setObject(10, headers, Types.OTHER);
+        }
+        statement.addBatch();
+      }
+      statement.executeBatch();
+    }
+  }
+
+  /**
+   * The {@code PUSH} row's payload: {@code topic}, {@code type}, {@code data} (the compact JSON
+   * object, written as it is), {@code clientCode} when the push names a client, {@code pushId}.
+   */
+  private String pushPayload(Push push, @Nullable String clientCode, String id) {
+    StringBuilder out = new StringBuilder(push.data().length() + 128);
+    out.append("{\"topic\":").append(mapper.writeValueAsString(push.topic()));
+    out.append(",\"type\":").append(mapper.writeValueAsString(push.type()));
+    out.append(",\"data\":").append(push.data());
+    if (clientCode != null) {
+      out.append(",\"clientCode\":").append(mapper.writeValueAsString(clientCode));
+    }
+    out.append(",\"pushId\":").append(mapper.writeValueAsString(id)).append('}');
+    return out.toString();
   }
 
   /**

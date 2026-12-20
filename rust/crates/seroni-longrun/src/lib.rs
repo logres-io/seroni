@@ -13,9 +13,10 @@
 //!   `GET {base}/long-runs`, `POST {base}/long-runs/{id}/cancel`, and optional
 //!   `GET {base}/long-runs/{id}/result` with signed 303 redirects) and [`LongRuns::accepted`].
 //! - Wired to FlowCatalyst's named `long-runs` dispatch endpoint via
-//!   `seroni_logres::serve_long_runs` and [`long_runs_definitions`] (or standalone via
-//!   `seroni_usecase::outbox_worker`), with hourly overdue repair ([`LongRuns::repair`]), optional
-//!   in-process local delivery (`APP_ENV=local|test` only), and deterministic test support in
+//!   `seroni_logres::serve_long_runs` and [`long_runs_definitions`]: in production the
+//!   deliveries come from the platform through the integration module's receivers. Also hourly
+//!   overdue repair ([`LongRuns::repair`]), optional in-process local delivery
+//!   (`APP_ENV=local|test` only), and deterministic test support in
 //!   [`testing::LongRunTestPlatform`].
 
 mod event;

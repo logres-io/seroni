@@ -17,9 +17,9 @@ Definitions and the sync: <https://docs.logres.io/framework/logres/module/>.
 
 ## Before you start
 
-1. Find a receiver and its definitions in the application and copy their shape. The framework's
-   repository has worked examples: Go `go/logres/examples/receivers-demo` and
-   `go/logres/examples/tickets-trial`, Java `java/examples/tickets-trial`.
+1. Find a receiver and its definitions in the application and copy their shape. Worked examples: Go
+   `go/logres/examples/receivers-demo` and `tickets-trial`, Java `java/examples/tickets-trial`, and
+   TypeScript `src/sample-items/review.ts` in the service `seroni new --lang ts` writes.
 2. Choose the mechanism from the table below. Most mistakes here are a wrong choice.
 3. The event or the job is written by a use case: see the skill `flowcatalyst-use-case`.
 
@@ -42,19 +42,26 @@ registered for its code, as an event reaches the handler registered for its type
 | Part | Go | Java | Rust (`seroni-usecase`, `seroni-logres`) | TypeScript (`@seroni/usecase`, `@seroni/logres`) |
 |---|---|---|---|---|
 | Event type | `event.MustType("orders:sales:order:placed")` | `new EventType("orders", "sales", "order", "placed")` | `EventType::of("orders:sales:order:placed")` | `eventTypeCode("orders:sales:order:placed")` |
-| Job in a plan | `usecase.NewDispatchJob(code, url, opts...)`, `plan.Dispatch(job)` | `DispatchJob.builder(code, url)...build()`, `plan.andDispatch(job)` | `DispatchJob::builder(code, url)...build()`, `plan.and_dispatch(job)` | `createDispatchJob({...})`, `andDispatch(plan, job)` |
+| Job type | `usecase.MustJobType[T](code)`, `jobType.Job(url, payload, opts...)`, `logres.OnJob(fc.Receivers(), jobType, h)` | `JobType.of(code, Payload.class)`, `jobType.builder(url, payload)...build()`, `receivers.onJob(jobType, h)` | `JobType::<T>::of(code)` in a `const` (a bad code does not compile), `jobType.job(url, &payload)...build()`, `receivers.on_job(&jobType, h)` | `jobType(code, schema)`, `jobType.job(url, payload, options)`, `receivers.onJob(jobType, h)` |
+| Job in a plan | `usecase.NewDispatchJob(code, url, opts...)` (a code built at run time, a payload that is not JSON), `plan.Dispatch(job)` | `DispatchJob.builder(code, url)...build()`, `plan.andDispatch(job)` | `DispatchJob::builder(code, url)...build()`, `plan.and_dispatch(job)` | `createDispatchJob({...})`, `andDispatch(plan, job)` |
 | Handler, default | `logres.OnDispatch(fc.Receivers(), pattern, h)` | `receivers.onDispatch(pattern, h)` | `receivers.on_dispatch(pattern, h)` | `receivers.onDispatch(pattern, h)` |
 | Handler, named | `logres.OnDispatchNamed(fc.Receivers(), endpoint, pattern, h)` | `receivers.onDispatch(endpoint, pattern, h)` | `receivers.on_dispatch_named(endpoint, pattern, h)` | `receivers.onDispatchNamed(endpoint, pattern, h)` |
 | Own target URL | `fc.DispatchTarget(endpoint)` | `receivers.dispatchTarget(endpoint)` | `receivers.dispatch_target(endpoint)` | `receivers.dispatchTarget(endpoint)` |
 | Definitions | `d.Definitions(mod).EventTypeOf(...)`, `logres.NewSubscription(...).InPool(pool)` | `Definitions.in(app.module(id)).eventType(...)`, `Definition.Subscription.of(...).inPool(pool)` | `Definitions::new()`, `defs.module(id).event_type(...)`, `SubscriptionDef::new(...).in_pool(pool)`, `defs.catalog(...)`, `SyncCommand::new(platform, catalog)` | `DefinitionsCatalog` + `PlatformClient` |
 
+**A job with a fixed code and a JSON payload is a job type**, declared once next to
+its payload type: the sender's `JobType.Job` and the receiver's `logres.OnJob` (`logres.OnJobNamed`)
+use the one value, so a misspelt code or another payload type does not compile instead of failing at
+delivery. The row is the one `usecase.NewDispatchJob` writes; keep that string form for a code built
+at run time, a payload that is not JSON, or a pattern. `Platform.JobTypes` lists the received ones;
+declare one you only send with `d.Definitions(mod).JobTypes(...)`. A code has one payload type. TypeScript's payload type is a schema (`jobType(code, schema)`, lint rule `job-type`; sent-only ones in `definitions.jobTypes`, listed by the built module's `jobTypes()`).
+
 A named endpoint is `POST {logres.receivers.path}/dispatch/{endpoint}` (prefix `/fc` by
-default); its name matches `[a-z0-9][a-z0-9._-]{0,63}`. A subscription's target is that path,
-resolved against `logres.subscription-target-base-url` (the settings are `logres.*`; the older spelling `flowcatalyst.*` is still read, with a warning). The target of a job (or a durable
-timer) to an endpoint of your own is what `Platform.DispatchTarget` (Java `Receivers.dispatchTarget`,
-Rust `Receivers::dispatch_target`) returns. Ask for it once during wiring and pass the string to the
-use case; do not build the URL yourself. In Go `d` is `logres.Declare(app)` and `fc` is
-`logres.Build`.
+default), its name `[a-z0-9][a-z0-9._-]{0,63}`; a subscription's target is that path on
+`logres.subscription-target-base-url` (the settings are `logres.*`; the older spelling `flowcatalyst.*` is still read, with a warning). A job (or timer) to your own endpoint targets what
+`Platform.DispatchTarget` (Java `Receivers.dispatchTarget`, Rust `Receivers::dispatch_target`,
+TypeScript `receivers.dispatchTarget`) returns: ask once during wiring and pass the string to the use case. In Go `d` is
+`logres.Declare(app)` and `fc` is `logres.Build`.
 
 ## Answering a delivery
 
@@ -93,8 +100,9 @@ that the platform holds until it is due, added to the plan so that it commits wi
 needs it. `due` comes from the injected clock (Java `InstantSource`, Rust `Clock`):
 
 ```go
-j, err := usecase.NewDispatchJob("test:things:remind", "https://hooks.example.com/n",
-	usecase.IdempotencyKey("remind:ord_1"), usecase.ExpiresAt(due.Add(time.Hour)), usecase.ScheduledFor(due))
+var ShipmentOverdue = usecase.MustJobType[OverdueCheck]("acme:logistics:shipment-overdue")
+reminder, err := ShipmentOverdue.Job(target, OverdueCheck{ShipmentID: "shp_1"}, usecase.IdempotencyKey("overdue-shp_1"),
+	usecase.ScheduledFor(clock.Now().Add(48*time.Hour)), usecase.ExpiresAt(clock.Now().Add(72*time.Hour)))
 ```
 ```rust
 let job = DispatchJob::builder("orders:sales:payment-reminder", &reminders)
@@ -102,23 +110,20 @@ let job = DispatchJob::builder("orders:sales:payment-reminder", &reminders)
     .idempotency_key(&format!("remind:{}", cmd.id)).build()?;
 ```
 
-In Java: `DispatchJob.builder(...).scheduledFor(due).expiresAt(due.plus(Duration.ofHours(24))).idempotencyKey(...).build()`.
-In TypeScript: `createDispatchJob({ code, targetUrl, scheduledFor: due, expiresAt, idempotencyKey })`.
+Java: `jobType.builder(target, new OverdueCheck(id)).scheduledFor(due)...build()` for a job type, or `DispatchJob.builder(...).scheduledFor(due).expiresAt(due.plus(Duration.ofHours(24))).idempotencyKey(...).build()`; TypeScript: the same options to a job type's `job(target, payload, options)`, or `createDispatchJob({ code, targetUrl, scheduledFor: due, expiresAt, idempotencyKey })`.
 
 ## Rules
 
-- **One named endpoint per independent subscriber or process manager**, each with its own
-  subscription, and its own dispatch pool where it needs its own pace. Never call unrelated
-  consumers one after another in one handler: they would share one result, one retry budget, one
-  timeout and one ordering lane, so a failure in one repeats or blocks the other.
+- **One named endpoint per independent subscriber or process manager**, each with its own subscription
+  (and pool where it needs its own pace). Never call unrelated consumers one after another in one handler:
+  they would share one result, retry budget, timeout and ordering lane, so one's failure repeats or blocks the other.
 - **Every handler is safe to repeat.** The platform learns the outcome only from your answer, so a
   lost answer means a second delivery. Use `once`, or a use case that decides from the stored state.
 - **A repeat that finds nothing to do is no change and an ack.** Return Go `usecase.NoChange[E]()`,
   Java `Decision.noChange()`, Rust `Plan::no_change()`, or TS `noChange()`, never a business-rule error.
 - **Give each step in a handler its own `once` name.** The record is keyed by the name and the job
   id, so a second step under the same name is skipped.
-- **A call made inside the work is not undone by a rollback.** Send the job id as the idempotency
-  key to the other system.
+- **A call made inside the work is not undone by a rollback.** Send the job id as the other system's idempotency key.
 - **Reject only what can never succeed, and fail only what may pass.** An error for a bad payload
   spends every attempt; a reject for a database blip needs an operator to requeue the job.
 - **A use case run by a receiver admits the service principal** (Go `usecase.RequireService(cx)`,
@@ -128,15 +133,12 @@ In TypeScript: `createDispatchJob({ code, targetUrl, scheduledFor: due, expiresA
 - **Declare every event type, subscription and dispatch pool in code, and run `sync` as a deploy
   step** (`app sync`; `app sync --dry-run` validates and sends nothing). The platform delivers only
   types it knows, overwrites console edits on sync, and does not delete removed definitions.
-- **Do not deliver the outbox yourself, and do not write to `outbox_messages`.** Ordering, retries
-  and delivery are the relay's and the platform's.
-- **Keep credentials out of events and job payloads.** They are stored in the outbox and copied to
-  every subscriber.
-- **A timer cannot be taken back.** Its handler loads the record, decides from the state it finds,
-  and answers no change and an ack when nothing is left to do.
-- **A timer names an idempotency key** (Go `usecase.IdempotencyKey`, Java `idempotencyKey`, Rust
-  `DispatchJobBuilder::idempotency_key`), so a retried use case sets one timer. Add an expiry
-  (`usecase.ExpiresAt`, `expiresAt`, `expires_at`) when a late delivery is worse than none.
+- **Do not deliver the outbox yourself, or write to `outbox_messages`.** Ordering, retries and delivery are the platform's.
+- **Keep credentials out of events and job payloads.** They are stored in the outbox and copied to every subscriber.
+- **A timer cannot be taken back**: its handler decides from the state it finds (no change and an ack when nothing
+  is left). It names an idempotency key (Go `usecase.IdempotencyKey`, Java and TypeScript `idempotencyKey`,
+  Rust `DispatchJobBuilder::idempotency_key`) so a retried use case sets one timer, and an expiry (`usecase.ExpiresAt`,
+  `expiresAt`, `expires_at`) when a late delivery is worse than none.
 - **No in-process timer** (`time.AfterFunc`, a goroutine, a scheduled executor, `tokio::time::sleep`),
   **no loop over a due-date table, no workflow engine.** One is lost on restart; the other is load needing a lock.
 - **Do not check a client's state in a handler.** With client lifecycle the receiver holds a held
@@ -149,10 +151,10 @@ In TypeScript: `createDispatchJob({ code, targetUrl, scheduledFor: due, expiresA
 - A test delivers the job the use case wrote, twice, and asserts one effect: Go `fakeplatform`
   (`JobFromOutbox`, `JobFromEvent`, `Deliver`, `DeliverTo`), Java `ReceiverTesting.deliver` with
   `ReceiverTesting.Delivery.ofJob` / `ofEvent`, Rust `seroni_logres::{TestDelivery, deliver, deliver_to}`
-  (`TestDelivery::of_job` / `of_event`). A handler that reads context data gets it in the test
-  (Go `Job.ContextData`, Java `Delivery.withContextData`, Rust `TestDelivery::with_context_data`).
+  (`TestDelivery::of_job` / `of_event`), TypeScript `deliver`, `jobFromOutbox`, `jobFromEvent`
+  (`@seroni/logres/testing`). Context data reaches the test as Go `Job.ContextData`, Java
+  `Delivery.withContextData`, Rust `TestDelivery::with_context_data`, TypeScript `contextData`.
 - A test covers the handler's reject for data it can never process.
-- The event type, the subscription and its pool are in the application's definitions, and
-  `app sync --dry-run` lists them.
+- The event type, subscription and pool are in the definitions, and `app sync --dry-run` lists them.
 - Each new consumer has its own named endpoint, and its subscription's target is that endpoint.
 - For a timer: a test delivers it after the record has moved on and asserts no change and an ack.

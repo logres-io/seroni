@@ -15,7 +15,7 @@ export interface FlowcatalystUiOptions {
 }
 
 /**
- * The @seroni/ui Vue plugin. Install it after the router and `@nuxt/ui/vue-plugin`:
+ * The @seroni/nuxt-ui Vue plugin. Install it after the router and `@nuxt/ui/vue-plugin`:
  *
  *   app.use(router).use(ui).use(flowcatalystUi, { api });
  *

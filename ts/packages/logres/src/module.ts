@@ -39,7 +39,8 @@ import {
   type PushRuleDef,
   type SyncReport,
 } from "./definitions.ts";
-import { Receivers, servicePrincipalOf, type ServiceTokenProvider } from "./receivers.ts";
+import { Receivers, servicePrincipalOf, type JobTypeEntry, type ServiceTokenProvider } from "./receivers.ts";
+import type { JobType } from "@seroni/usecase";
 import type { ContributedDefinitions, ServingPlatform } from "./serve.ts";
 import type { ReceiverGateConfig } from "./signature.ts";
 
@@ -162,16 +163,14 @@ export const flowcatalystSettings = {
 
 /** What the module needs of the push module; `Pushes` of `@seroni/push-server` is one. */
 export interface PushGatewaySource {
-  /** Whether `push.driver` is `platform`; with another driver nothing is synced. */
-  readonly usesPlatform: boolean;
   /** The declared topic rules and the JWKS of the public ticket keys. */
-  gatewaySync(): { readonly rules: readonly PushRuleDef[]; readonly keys: unknown } | undefined;
+  gatewaySync(): { readonly rules: readonly PushRuleDef[]; readonly keys: unknown };
 }
 
 export interface FlowCatalystBuildOptions {
   /** What the platform is told (`sync`); the application comes from `flowcatalyst.application`. */
   readonly definitions?: Omit<DefinitionsCatalog, "application">;
-  /** With `push.driver=platform`: `sync` and the sync on boot also send the push gateway its rules and keys. */
+  /** The push module: `sync` and the sync on boot also send the Logres push gateway its rules and keys. */
   readonly pushes?: PushGatewaySource;
   /** Gives the `outbox` health check and the purge of old `fw_dispatch_once` rows. */
   readonly db?: Db;
@@ -185,6 +184,17 @@ export interface FlowCatalystBuildOptions {
 /** The `serve*` functions of the sub-paths (`@seroni/logres/longrun`, ...) connect a module to it. */
 export interface FlowCatalystBuilt extends ServingPlatform {
   readonly platform: PlatformClient;
+  /**
+   * The base URL of the platform's push gateway, `{flowcatalyst.base-url}/api`: where a push reader subscribes and
+   * listens (`POST {base}/push/subscriptions`, `GET {base}/push/stream`). A server-rendered page listens there from the
+   * browser, so the build function hands it to the UI module, `ui.build(boot, { pushGateway: platform.pushBaseUrl })`,
+   * which does not depend on this module (Go `Platform.PushBaseURL`). `undefined` while the module is disabled: the
+   * UI module is then built without a gateway and its pages use the polling bridge.
+   *
+   * It is the address this service calls the platform at. A deployment whose service reaches the platform over an
+   * internal address gives the UI module the public one from its own configuration instead: a browser has to reach it.
+   */
+  readonly pushBaseUrl: string | undefined;
   /** The application's client-credentials token, cached until shortly before it expires. */
   accessToken(): Promise<Result<Secret, string>>;
   hasSubscription(code: string): boolean;
@@ -192,6 +202,12 @@ export interface FlowCatalystBuilt extends ServingPlatform {
   readonly routes: readonly Route[];
   /** Runs the `sync` command in process (what `sync [--dry-run]` calls). */
   sync(args?: readonly string[]): Promise<number>;
+  /**
+   * The application's declared job types (write-path contract section 7b), sorted by code: those `definitions.jobTypes`
+   * declares (none while the module is disabled, as for the other definitions) and those the receivers take
+   * (`receivers.onJob`), one entry per code. Complete once every handler is registered.
+   */
+  jobTypes(): readonly JobTypeEntry[];
 }
 
 export interface FlowCatalystDeclared {
@@ -293,7 +309,7 @@ function buildFlowCatalyst(
   if (target !== "" && !isHttpUrl(target)) {
     bad("flowcatalyst.subscription-target-base-url", "must be an absolute http or https URL");
   }
-  const gateway = opts.pushes?.usesPlatform === true ? opts.pushes.gatewaySync() : undefined;
+  const gateway = opts.pushes?.gatewaySync();
   if (gateway !== undefined && opts.definitions?.push !== undefined) {
     bad("", "the push rules are given twice: by the push module (pushes) and in definitions.push; keep one");
   }
@@ -312,6 +328,7 @@ function buildFlowCatalyst(
     ...(opts.definitions ?? {}),
     ...(gateway !== undefined ? { push: { rules: gateway.rules, keys: gateway.keys as PushJwks } } : {}),
   };
+  let declaredJobTypes: readonly JobType<unknown>[] = [];
   if (enabled && problems.length === 0) {
     const valid = validateDefinitionsCatalog(catalog, {
       subscriptionTargetBaseUrl: target === "" ? null : target,
@@ -321,6 +338,7 @@ function buildFlowCatalyst(
       ...(opts.syncOptions ?? {}),
     });
     if (!valid.ok) for (const m of valid.error) bad("", m);
+    else declaredJobTypes = valid.value.jobTypes;
   }
   if (problems.length > 0) return err(startupError(problems));
 
@@ -404,6 +422,7 @@ function buildFlowCatalyst(
     logger: boot.logger,
     ready: false,
   });
+  receivers.declareJobTypes(declaredJobTypes);
 
   const runSync = (dryRun: boolean): Promise<Result<SyncReport, readonly string[]>> =>
     platform.sync(catalog, {
@@ -465,9 +484,9 @@ function buildFlowCatalyst(
 
   if (!enabled) {
     boot.logger.info("flowcatalyst: disabled (flowcatalyst.enabled=false)");
-    if (opts.pushes?.usesPlatform === true) {
+    if (opts.pushes !== undefined) {
       boot.logger.warn(
-        "flowcatalyst: push.driver is platform but the module is disabled; the push rules and ticket keys are not synced to the gateway",
+        "flowcatalyst: the module is disabled; the push rules and ticket keys are not synced to the gateway",
       );
     }
   } else {
@@ -599,10 +618,12 @@ function buildFlowCatalyst(
     enabled,
     receiversEnabled: boot.read(h.rEnabled),
     platform,
+    pushBaseUrl: enabled ? `${baseUrl}/api` : undefined,
     receivers,
     logger: boot.logger,
     routes: receiversOn ? receivers.routes() : [],
     sync,
+    jobTypes: () => receivers.jobTypes(),
     async accessToken() {
       const t = await tokens();
       return t.ok ? ok(Secret.of(t.value)) : t;

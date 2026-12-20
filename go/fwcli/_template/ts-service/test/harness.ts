@@ -137,6 +137,8 @@ export async function signIn(
     {
       id: "user-1",
       kind: "USER",
+      name: "Ada Lovelace",
+      email: "ada@example.com",
       tier: "CLIENT",
       homeClient: `clt_${client}`,
       clients: [`clt_${client}:${client}`],

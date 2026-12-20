@@ -8,18 +8,21 @@ bunfig.toml
 config/application-local.yaml	
 config/application.yaml	app,app_snake,plural,port,title
 config/secrets.local.example.yaml	
+i18n/en.json	Aggregate words,Plural words,aggregate,aggregate words,aggregatejoined,plural words
 migrations/V0001__create_repair_people.sql	plural words,plural_snake
 package.json	app
-src/app.ts	AGGREGATE_UPPER,Aggregate,Aggregate words,Plural,aggregate words,aggregateCamel,app,plural,plural words,pluralCamel
+src/app.ts	AGGREGATE_UPPER,Aggregate,Aggregate words,Plural,aggregate words,aggregateCamel,aggregatejoined,app,plural,plural words,pluralCamel,title
 src/main.ts	
-src/repair-people/admin.ts	Plural,Plural words,aggregateCamel,plural,plural words,pluralCamel
+src/repair-people/admin.ts	Aggregate,Plural,Plural words,aggregateCamel,aggregatejoined,plural,plural words,pluralCamel
 src/repair-people/api.ts	AGGREGATE_UPPER,Aggregate,Plural,aggregate words,aggregateCamel,plural,plural words,pluralCamel
 src/repair-people/domain.ts	AGGREGATE_UPPER,Aggregate,aggregate,aggregate words,aggregatejoined,app,plural,plural words,subdomain
 src/repair-people/module.ts	Plural,plural,plural words,plural_snake
+src/repair-people/pages.ts	AGGREGATE_UPPER,Aggregate,Aggregate words,aggregate,aggregateCamel,aggregatejoined,plural
 src/repair-people/repository.ts	AGGREGATE_UPPER,Aggregate,Plural,aggregate words,aggregateCamel,plural words,plural_snake
 src/repair-people/review.ts	Aggregate,aggregate,aggregate words,plural
 src/repair-people/usecases.ts	AGGREGATE_UPPER,Aggregate,aggregate,aggregate words,aggregateCamel,app,subdomain
 test/harness.ts	app
+test/pages.test.ts	Aggregate words,aggregate,aggregate words,aggregatejoined,app,plural,plural words
 test/repair-people-domain.test.ts	AGGREGATE_UPPER,Aggregate,aggregate words,plural
 test/service.test.ts	AGGREGATE_UPPER,Aggregate,aggregate words,aggregateCamel,aggregatejoined,app,plural,plural words
 test/sql.test.ts	aggregateCamel,plural

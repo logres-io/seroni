@@ -4,10 +4,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"log/slog"
 	"mime"
 	"mime/multipart"
 	"mime/quotedprintable"
@@ -31,26 +29,32 @@ type smtpConfig struct {
 	tlsMode  SMTPTLSMode
 }
 
-type outboxAddress struct {
+// DocumentAddress is an address of a [Document]: the address and, when set, the display name.
+type DocumentAddress struct {
 	Address string `json:"address"`
 	Name    string `json:"name"`
 }
 
-type outboxPayload struct {
-	ID            string          `json:"id"`
-	Type          string          `json:"type"`
-	To            []outboxAddress `json:"to"`
-	CC            []outboxAddress `json:"cc"`
-	BCC           []outboxAddress `json:"bcc"`
-	Sender        string          `json:"sender"`
-	ReplyTo       string          `json:"replyTo"`
-	Subject       string          `json:"subject"`
-	Text          string          `json:"text"`
-	HTML          string          `json:"html"`
-	Reference     string          `json:"reference"`
-	CorrelationID string          `json:"correlationId"`
-	ClientCode    string          `json:"clientCode"`
-	ExpiresAt     string          `json:"expiresAt"`
+// Document is the mail item a [Transport] is given to send: the same document a MAIL outbox row
+// carries for the platform (see [Item]; mail contract section 5), so a custom sender sees exactly
+// what the platform would have been sent. A document holds recipients' addresses: a sender must
+// not log them or put them in a span or an error it returns.
+type Document struct {
+	ID             string            `json:"id"`
+	Type           string            `json:"type"`
+	To             []DocumentAddress `json:"to"`
+	CC             []DocumentAddress `json:"cc"`
+	BCC            []DocumentAddress `json:"bcc"`
+	Sender         string            `json:"sender"`
+	ReplyTo        string            `json:"replyTo"`
+	Subject        string            `json:"subject"`
+	Text           string            `json:"text"`
+	HTML           string            `json:"html"`
+	Reference      string            `json:"reference"`
+	CorrelationID  string            `json:"correlationId"`
+	ClientCode     string            `json:"clientCode"`
+	IdempotencyKey string            `json:"idempotencyKey"`
+	ExpiresAt      string            `json:"expiresAt"`
 }
 
 func hasCRLF(s string) bool {
@@ -65,21 +69,16 @@ func parseEnvelopeAddress(raw string) (string, error) {
 	return a.Address, nil
 }
 
-// DeliverOutboxItem sends a MAIL outbox row's JSON payload via SMTP (standalone contract section 4).
-// Called by outbox.Worker.ServeMail when mail.driver is smtp. Returns an error if mail.driver is
-// not smtp, if the payload is malformed, or if the SMTP exchange fails.
-//
-// Recipient addresses and SMTP credentials are never logged or recorded on tracing spans.
-func (m *Mails) DeliverOutboxItem(ctx context.Context, rawJSON string) error {
-	if m == nil || m.driver != DriverSMTP || m.smtp == nil {
-		return errors.New("mail: DeliverOutboxItem requires mail.driver=smtp")
-	}
-	var p outboxPayload
-	if err := json.Unmarshal([]byte(rawJSON), &p); err != nil {
-		return fmt.Errorf("mail: decode MAIL outbox payload: %w", err)
-	}
+// smtpSender is the built-in [Transport] for mail.driver=smtp: one SMTP exchange for each mail,
+// with the settings under mail.smtp.*. Recipient addresses and SMTP credentials are never logged or
+// recorded on tracing spans.
+type smtpSender struct{ cfg *smtpConfig }
+
+// Send sends p over SMTP. It returns an error if the document is malformed, a header would be
+// injected, or the SMTP exchange fails.
+func (s smtpSender) Send(ctx context.Context, p Document) error {
 	if len(p.To) == 0 {
-		return errors.New("mail: MAIL outbox payload has no recipients")
+		return errors.New("mail: the mail has no recipients")
 	}
 	if hasCRLF(p.Subject) || hasCRLF(p.ReplyTo) || hasCRLF(p.Sender) {
 		return errors.New("mail: header field contains CR or LF")
@@ -89,7 +88,7 @@ func (m *Mails) DeliverOutboxItem(ctx context.Context, rawJSON string) error {
 		trace.String("fw.mail.id", p.ID))
 	defer span.End()
 
-	fromHeader := m.smtp.from
+	fromHeader := s.cfg.from
 	envFrom, err := parseEnvelopeAddress(fromHeader)
 	if err != nil {
 		span.Fail(err)
@@ -97,7 +96,7 @@ func (m *Mails) DeliverOutboxItem(ctx context.Context, rawJSON string) error {
 	}
 
 	var rcpts []string
-	collect := func(list []outboxAddress) error {
+	collect := func(list []DocumentAddress) error {
 		for _, a := range list {
 			if hasCRLF(a.Address) || hasCRLF(a.Name) {
 				return errors.New("mail: recipient contains CR or LF")
@@ -129,18 +128,14 @@ func (m *Mails) DeliverOutboxItem(ctx context.Context, rawJSON string) error {
 		return err
 	}
 
-	if err := sendSMTP(ctx, m.smtp, envFrom, rcpts, raw); err != nil {
+	if err := sendSMTP(ctx, s.cfg, envFrom, rcpts, raw); err != nil {
 		span.Fail(err)
 		return err
 	}
-	m.log.InfoContext(ctx, "mail delivered via smtp",
-		slog.String("mail_id", p.ID),
-		slog.String("mail_type", p.Type),
-		slog.Int("recipients", len(rcpts)))
 	return nil
 }
 
-func formatHeaderAddresses(list []outboxAddress) string {
+func formatHeaderAddresses(list []DocumentAddress) string {
 	parts := make([]string, len(list))
 	for i, a := range list {
 		addr := netmail.Address{Name: a.Name, Address: a.Address}
@@ -149,7 +144,7 @@ func formatHeaderAddresses(list []outboxAddress) string {
 	return strings.Join(parts, ", ")
 }
 
-func buildMIMEMessage(fromHeader string, p outboxPayload) ([]byte, error) {
+func buildMIMEMessage(fromHeader string, p Document) ([]byte, error) {
 	var buf bytes.Buffer
 	writeHeader := func(k, v string) {
 		buf.WriteString(k)

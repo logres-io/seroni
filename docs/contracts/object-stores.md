@@ -6,7 +6,10 @@ AWS SDK 2.59.1) and will switch to this.
 
 **Amended 2026-12-03 for plan item N7** (sections 10 to 20): signed URLs, streaming, listing and
 multipart uploads. **Built in Go 2026-12-03** (section 19 says exactly what) **and in Java
-2026-12-04** (section 22); Rust not yet, and sections 1 to 9 remain all that it implements. The points the amendment decides beyond the plan
+2026-12-04** (section 22); Rust not yet, and sections 1 to 9 remain all that it implements. Built in
+TypeScript 2026-12-17, sections 1 to 22 (`@seroni/objectstore`: the `memory`, `folder` and `s3` drivers, `readUrl`,
+`writeUrl`, `openStream`, `writeStream`, `listObjects`, `startUpload`, `partUrl`, `completeUpload`, `abortUpload`,
+and `objectStoreRoutes` for the signed routes). The points the amendment decides beyond the plan
 row are listed in section 20 for the owner to confirm.
 
 An object store keeps named byte values. It follows the lock-store pattern (config-and-code

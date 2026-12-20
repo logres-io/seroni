@@ -1,6 +1,6 @@
 {
   "name": "@seroni/push-server",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "exports": {
@@ -13,18 +13,13 @@
     "@seroni/core": "workspace:*",
     "@seroni/db": "workspace:*",
     "@seroni/http": "workspace:*",
-    "@seroni/partitions": "workspace:*",
-    "@seroni/redis": "workspace:*",
-    "@seroni/runtime-node": "workspace:*",
+    "@seroni/schema": "workspace:*",
     "@seroni/usecase": "workspace:*"
   },
   "devDependencies": {
-    "@seroni/locks": "workspace:*",
     "@seroni/logres": "workspace:*",
     "@seroni/longrun": "workspace:*",
-    "@seroni/runtime": "workspace:*",
-    "@seroni/runtime-bun": "workspace:*",
-    "@seroni/schema": "workspace:*",
+    "@seroni/partitions": "workspace:*",
     "@seroni/testing": "workspace:*",
     "@seroni/workflow": "workspace:*"
   }

@@ -4,7 +4,7 @@
 // and the created order's drawer opens over the list. The fake server refuses the customer
 // "Blocked Ltd" with a field error, so the server's errors can be shown.
 import { toServiceError, type ServiceError } from "@seroni/api-runtime";
-import { FwFormPage, FwFormSection } from "@seroni/ui";
+import { FwFormPage, FwFormSection } from "@seroni/nuxt-ui";
 import UFormField from "@nuxt/ui/components/FormField.vue";
 import UInput from "@nuxt/ui/components/Input.vue";
 import { reactive } from "vue";

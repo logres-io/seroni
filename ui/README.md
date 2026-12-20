@@ -16,7 +16,7 @@ ui/
   eslint.config.ts      typescript-eslint strictTypeChecked + eslint-plugin-vue, one config for all
   scripts/              check-licences.ts (and the THIRD-PARTY-NOTICES it writes), api-drift.ts
   THIRD-PARTY-NOTICES   the licences of the shipped bundle, generated from the gallery build
-  packages/ui/          @seroni/ui: theme (Nuxt UI tokens and variants), Vite plugin, Vue plugin, Fw* parts, partials,
+  packages/ui/          @seroni/nuxt-ui: theme (Nuxt UI tokens and variants), Vite plugin, Vue plugin, Fw* parts, partials,
                         FwAppShell, composables, the seven standard admin pages (standardAdminPages; the last, platform-config,
                         needs the four *AdminPlatformConfig operations in admin.api and the view/manage/reveal/all-clients
                         permissions) (source only)
@@ -63,14 +63,14 @@ Node 24 and pnpm 10.27 (`packageManager`); nothing is installed globally. From `
 Playwright uses the Chromium build in the user cache; `pnpm --filter @seroni/gallery exec
 playwright install chromium` fetches it once if it is missing.
 
-## Using `@seroni/ui` in an application
+## Using `@seroni/nuxt-ui` in an application
 
 The package exports TypeScript and Vue source; the application's Vite build compiles it. Outside this
 repository, link it by path:
 
 ```json
 "dependencies": {
-  "@seroni/ui": "link:../flowcatalyst-framework/ui/packages/ui",
+  "@seroni/nuxt-ui": "link:../flowcatalyst-framework/ui/packages/ui",
   "@nuxt/ui": "4.11.3", "vue": "3.5.43", "vue-router": "4.6.4", "tailwindcss": "4.3.3",
   "@iconify-json/lucide": "1.2.140"
 }
@@ -79,7 +79,7 @@ repository, link it by path:
 ```ts
 // vite.config.ts
 import ui from "@nuxt/ui/vite";
-import { flowcatalystUi, nuxtUiOptions } from "@seroni/ui/vite";
+import { flowcatalystUi, nuxtUiOptions } from "@seroni/nuxt-ui/vite";
 import vue from "@vitejs/plugin-vue";
 import { defineConfig } from "vite";
 
@@ -89,7 +89,7 @@ export default defineConfig({ plugins: [vue(), ui(options), flowcatalystUi(optio
 
 ```ts
 // main.ts: @seroni/api-runtime FIRST (it sets Zod to jitless before any schema exists, for the
-// strict CSP), then the router, Nuxt UI and @seroni/ui; App.vue wraps everything in UApp.
+// strict CSP), then the router, Nuxt UI and @seroni/nuxt-ui; App.vue wraps everything in UApp.
 import { createApiRuntime, installSessionGuard } from "@seroni/api-runtime";
 import { client } from "./api/client.gen";
 
@@ -102,7 +102,7 @@ createApp(App).use(router).use(ui).use(flowcatalystUi, { api }).mount("#app");
 /* the one CSS entry */
 @import "tailwindcss";
 @import "@nuxt/ui";
-@import "@seroni/ui/theme.css";
+@import "@seroni/nuxt-ui/theme.css";
 ```
 
 The application's `tsconfig` maps `#build/ui` and `#build/ui/*` to its own `node_modules/.nuxt-ui/ui`
@@ -111,8 +111,8 @@ The application's `tsconfig` maps `#build/ui` and `#build/ui/*` to its own `node
 scratch consumer at U0: one Vue in the bundle, `vue-tsc` clean, the package's Tailwind classes and icons
 present).
 
-**Push.** `@seroni/ui` exports `providePushHub`, `usePushTopics`, `useLiveList` and `useLiveRecord`
-(also at `@seroni/ui/push`, which imports no Nuxt UI); see
+**Push.** `@seroni/nuxt-ui` exports `providePushHub`, `usePushTopics`, `useLiveList` and `useLiveRecord`
+(also at `@seroni/nuxt-ui/push`, which imports no Nuxt UI); see
 [`../docs/guide/push.md`](../docs/guide/push.md), "Reading pushes in a Vue app". The application's
 `tsconfig.app.json` references `@seroni/push`'s declarations project (exception 2 below).
 
@@ -126,7 +126,7 @@ error), at the versions of this workspace's catalog (`pnpm-workspace.yaml`). The
 `@seroni/api-runtime` and `@seroni/push`, which the application links too. `test/peer-dependencies.test.ts` fails
 when the source imports a package that is not a peer.
 
-The strict CSP header the server sends is `strictContentSecurityPolicy()` from `@seroni/ui/csp`;
+The strict CSP header the server sends is `strictContentSecurityPolicy()` from `@seroni/nuxt-ui/csp`;
 the only hash in it is `COLOR_MODE_SNIPPET_SHA256`, the pre-paint colour-mode snippet the Vite plugin
 writes into `index.html`. A Java server need not copy it: the plugin also writes `csp-hashes.json`
 (`{"scriptHashes": [...]}`, every inline script of the built html) beside `index.html`, and `Spa` uses
@@ -231,7 +231,7 @@ relative path to this checkout (a relative path breaks when either repository mo
 ```jsonc
 // web/tsconfig.app.json
 {
-  "extends": "@seroni/ui/tsconfig.base.json",
+  "extends": "@seroni/nuxt-ui/tsconfig.base.json",
   "compilerOptions": { "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.app.tsbuildinfo", "types": ["vite/client"] },
   "include": ["src/**/*.ts", "src/**/*.vue"],
   "exclude": ["src/api/*/client/**", "src/api/*/core/**"],
@@ -242,7 +242,7 @@ relative path to this checkout (a relative path breaks when either repository mo
 }
 // web/tsconfig.generated.json (the hey-api client folders, exception 1 below)
 {
-  "extends": "@seroni/ui/tsconfig.generated-client.json",
+  "extends": "@seroni/nuxt-ui/tsconfig.generated-client.json",
   "compilerOptions": { "outDir": "./node_modules/.tmp/generated", "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.generated.tsbuildinfo" },
   "include": ["src/api/*/client/**/*.ts", "src/api/*/core/**/*.ts"]
 }
@@ -269,7 +269,7 @@ with `fs.realpathSync("node_modules/@seroni/api-runtime")`:
 
 The same test covers both cases: a consumer importing `createApiRuntime` fails through the
 `node_modules` reference and builds cleanly through the real path. The canonical settings file is
-`packages/api-runtime/tsconfig.base.json`; `ui/tsconfig.base.json` and `@seroni/ui/tsconfig.base.json`
+`packages/api-runtime/tsconfig.base.json`; `ui/tsconfig.base.json` and `@seroni/nuxt-ui/tsconfig.base.json`
 both extend it.
 
 ## Strict TypeScript: exceptions
@@ -289,7 +289,7 @@ The settings are `tsconfig.base.json` (the platform SPA's plus `exactOptionalPro
    (`packages/push/tsconfig.app.json`, and `tsconfig.test.json` for the tests): it is copied verbatim
    into the platform's field-js and field-react-native, which do not set the flag, and its `PushError`
    declares `readonly cause?: unknown` over `Error`'s. As with the generated client, the packages are
-   consumed as source, so every project that imports `@seroni/ui` (which exports the push
+   consumed as source, so every project that imports `@seroni/nuxt-ui` (which exports the push
    composables) references `packages/push/tsconfig.app.json` (declarations only), and the core is read
    through its declarations instead of being compiled under the consumer's settings. From another
    repository: `{ "path": "./node_modules/@seroni/push/tsconfig.app.json" }`, or by the real path

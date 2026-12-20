@@ -1,0 +1,4 @@
+{
+  "props": {"source": "<table><thead><tr><th id=\"name\">Name</th><th id=\"tier\">Tier</th></tr></thead><tbody><tr><td headers=\"name\">ada</td><td headers=\"name tier\">ANCHOR</td></tr></tbody></table>\n"},
+  "source": "markdown.md: ids from the content, rule 3 (owner ruling 2026-12-18): a table cell's headers is a list of ids, each prefixed"
+}

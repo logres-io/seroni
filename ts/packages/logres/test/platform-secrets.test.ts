@@ -41,9 +41,6 @@ function createCapturingLogger(): { logger: Logger; entries: LogEntry[] } {
     error(msg, fields) {
       entries.push({ level: "error", msg, fields: { ...bound, ...fields } });
     },
-    child(fields) {
-      return make({ ...bound, ...fields });
-    },
   });
   return { logger: make(), entries };
 }

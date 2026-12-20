@@ -9,6 +9,7 @@
 //
 //	fc, err := logres.Build(ctx, b, d, logres.WithDatabases(dbs), logres.WithLocks(all))
 //	logres.OnDispatch(fc.Receivers(), "orders:billing:invoice:paid", handler)
+//	logres.OnJob(fc.Receivers(), billing.Export, exportHandler) // a declared usecase.JobType
 //	routes, err := fc.Routes()                               // hand to httpfw.NewServer
 //
 // It is its own module, seroni.logres.io/go/logres, because it is the only

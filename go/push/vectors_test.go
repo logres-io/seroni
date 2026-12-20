@@ -116,6 +116,10 @@ func TestTopicsVector(t *testing.T) {
 		if got := r.Allows(cx, str(c["topic"])); got != c["allowed"].(bool) {
 			t.Errorf("rule %v, context %v, topic %s: %v, want %v", c["rule"], c["context"], c["topic"], got, c["allowed"])
 		}
+		// the function the checked mint and the gateway decide with (contract 6.4a rule 5)
+		if got := (&granter{rules: []Rule{r}}).ruleAllows(cx, str(c["topic"])); got != c["allowed"].(bool) {
+			t.Errorf("ruleAllows: rule %v, context %v, topic %s: %v, want %v", c["rule"], c["context"], c["topic"], got, c["allowed"])
+		}
 	}
 }
 
@@ -174,7 +178,7 @@ func TestTicketsVector(t *testing.T) {
 			present = true
 			creds = Credentials{Context: contextOf(m), ProofKey: str(m["proofKey"])}
 		}
-		d, err := g.decide(asList(c["topics"]), asList(c["tickets"]), creds, present, now)
+		d, err := g.decide(t.Context(), asList(c["topics"]), asList(c["tickets"]), creds, present, now)
 		want := c["expect"].(map[string]any)
 		gotDenied := []any{}
 		for _, x := range d.denied {

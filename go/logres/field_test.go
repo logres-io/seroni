@@ -18,7 +18,6 @@ import (
 	"seroni.logres.io/go/fwtest"
 	"seroni.logres.io/go/httpfw"
 	"seroni.logres.io/go/logres"
-	"seroni.logres.io/go/push"
 )
 
 const publicBase = "https://app.example"
@@ -302,23 +301,5 @@ func TestOnFieldRevocationRegistersOnce(t *testing.T) {
 	}})
 	if second == nil || !strings.Contains(second.Error(), "already registered") {
 		t.Fatalf("second: %v", second)
-	}
-}
-
-func TestPushHolderOfEachRevocation(t *testing.T) {
-	t.Parallel()
-	for _, c := range []struct {
-		event logres.FieldRevocation
-		want  push.Holder
-	}{
-		{logres.WorkerSuspended{WorkerID: "fwu_1", ClientID: "clt_1"}, push.Holder{Principal: "fwu_1"}},
-		{logres.DeviceRevoked{DeviceID: "fwd_1", ClientID: "clt_1"}, push.Holder{Device: "fwd_1"}},
-		{logres.SessionRevoked{SessionID: "fws_1", ClientID: "clt_1"}, push.Holder{Session: "fws_1"}},
-		{logres.SessionRevoked{WorkerID: "fwu_1", Reason: "ADMIN"}, push.Holder{Principal: "fwu_1"}},
-		{logres.SessionRevoked{DeviceID: "fwd_1", Reason: "DEVICE_REVOKED"}, push.Holder{Device: "fwd_1"}},
-	} {
-		if got := logres.PushHolder(c.event); got != c.want {
-			t.Errorf("%#v: %+v, want %+v", c.event, got, c.want)
-		}
 	}
 }

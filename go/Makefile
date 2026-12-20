@@ -230,12 +230,12 @@ ui-verify:
 e2e-orders:
 	cd ../ui/apps/orders && npx --no-install vite build
 	$(FC) $(GO) build -o $(CURDIR)/bin/orders-demo ./examples/orders-demo
-	cd ../ui/apps/orders && ORDERS_E2E_BINARY=$(CURDIR)/bin/orders-demo node node_modules/@seroni/ui/src/e2e/cli.ts playwright test --config ../../../go/examples/orders-demo/e2e/playwright.config.ts
+	cd ../ui/apps/orders && ORDERS_E2E_BINARY=$(CURDIR)/bin/orders-demo node node_modules/@seroni/nuxt-ui/src/e2e/cli.ts playwright test --config ../../../go/examples/orders-demo/e2e/playwright.config.ts
 
 e2e-tickets:
 	cd ../ui/apps/tickets && npx --no-install vite build
 	$(FC) $(GO) build -o $(CURDIR)/bin/tickets-trial ./examples/tickets-trial
-	cd ../ui/apps/tickets && TICKETS_E2E_BINARY=$(CURDIR)/bin/tickets-trial node node_modules/@seroni/ui/src/e2e/cli.ts playwright test --config ../../../go/logres/examples/tickets-trial/e2e/playwright.config.ts
+	cd ../ui/apps/tickets && TICKETS_E2E_BINARY=$(CURDIR)/bin/tickets-trial node node_modules/@seroni/nuxt-ui/src/e2e/cli.ts playwright test --config ../../../go/logres/examples/tickets-trial/e2e/playwright.config.ts
 
 e2e-orders-templ:
 	$(FWUI) $(GO) build -o $(CURDIR)/bin/orders-demo-templ ./examples/orders-demo-templ

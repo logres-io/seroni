@@ -87,4 +87,5 @@ Read `_conventions.md` first. One file per component; each has purpose, exact HT
 | [Timeline](timeline.md) | new (2026-12-03) | (a) native |
 | [Calendar (month grid)](calendar.md) | new (2026-12-03) | (a) links, or radios in form mode; (c) month patched |
 | [Charts: bar chart, line chart, sparkline](chart.md) | new (2026-12-03) | (a) server-rendered SVG |
-| [Long run (progress of a long-running operation)](long-run.md) | new (2026-12-04) | (a) native; (c) server stream while active, cancel post |
+| [Long run (progress of a long-running operation)](long-run.md) | new (2026-12-04) | (a) native; (c) server stream or (d) push listener while active, cancel post |
+| [Push listener (a page that updates the moment a push arrives)](push-listener.md) | new (2026-12-18) | (d) island; (c) fragment fetched on its event |

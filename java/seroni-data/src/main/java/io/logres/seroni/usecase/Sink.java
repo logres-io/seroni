@@ -35,6 +35,21 @@ public interface Sink {
   }
 
   /**
+   * Writes the plan's pushes to clients, in order, as {@code PUSH} rows (push contract section 18),
+   * for the context's client. Called only when the plan carries at least one, with pushes whose size
+   * the runner has checked. The default refuses, so a sink that does not know pushes fails the
+   * attempt rather than dropping them.
+   *
+   * @param tx the attempt's transaction
+   * @param context who is acting
+   * @param pushes the pushes, never empty
+   * @throws Exception on any failure; the attempt rolls back
+   */
+  default void writePushes(Tx tx, Context context, List<Push> pushes) throws Exception {
+    throw new UnsupportedOperationException(getClass().getName() + " does not write pushes");
+  }
+
+  /**
    * Writes a framework module's outbox item ({@link ModuleStep.Item}; write-path contract section
    * 7, amendment 2026-12-04), for the context's client. Called by the runner in plan order, with an
    * item it has already checked. The default refuses, so a sink that does not know items fails the

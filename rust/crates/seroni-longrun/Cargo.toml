@@ -22,7 +22,7 @@ seroni-locks = { workspace = true }
 seroni-objectstore = { workspace = true }
 seroni-openapi-derive = { workspace = true }
 seroni-partitions = { workspace = true }
-seroni-push = { workspace = true, features = ["postgres"] }
+seroni-push = { workspace = true }
 seroni-trace = { workspace = true }
 seroni-usecase = { workspace = true }
 http = { workspace = true }

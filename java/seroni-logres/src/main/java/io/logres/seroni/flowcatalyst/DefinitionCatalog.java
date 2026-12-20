@@ -28,7 +28,7 @@ public final class DefinitionCatalog {
   private static final Pattern SLUG = Pattern.compile("[a-z0-9][a-z0-9-]*");
 
   private static final DefinitionCatalog EMPTY =
-      new DefinitionCatalog(List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of());
+      new DefinitionCatalog(List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of());
 
   private final List<Definition.EventType> eventTypes;
   private final List<Definition.Permission> permissions;
@@ -39,6 +39,10 @@ public final class DefinitionCatalog {
   private final List<Definition.ScheduledJob> scheduledJobs;
   private final List<Definition.Process> processes;
   private final List<Definition.Doc> docs;
+  private final List<DeclaredJobType> jobTypes;
+
+  /** A job type given to {@link Definitions#jobTypes} and the module that declared it. */
+  record DeclaredJobType(Definition.JobType type, String module) {}
 
   private DefinitionCatalog(
       List<Definition.EventType> eventTypes,
@@ -49,7 +53,9 @@ public final class DefinitionCatalog {
       List<Definition.DispatchPool> dispatchPools,
       List<Definition.ScheduledJob> scheduledJobs,
       List<Definition.Process> processes,
-      List<Definition.Doc> docs) {
+      List<Definition.Doc> docs,
+      List<DeclaredJobType> jobTypes) {
+    this.jobTypes = jobTypes;
     this.eventTypes = eventTypes;
     this.permissions = permissions;
     this.roles = roles;
@@ -94,7 +100,8 @@ public final class DefinitionCatalog {
         List.copyOf(v.dispatchPools.values()),
         List.copyOf(v.scheduledJobs.values()),
         List.copyOf(v.processes.values()),
-        List.copyOf(v.docs.values()));
+        List.copyOf(v.docs.values()),
+        List.copyOf(v.jobTypes.values()));
   }
 
   /**
@@ -178,6 +185,15 @@ public final class DefinitionCatalog {
     return docs;
   }
 
+  /**
+   * The job types the application declared as only sent (write-path contract section 7b).
+   *
+   * @return in declaration order
+   */
+  List<DeclaredJobType> jobTypes() {
+    return jobTypes;
+  }
+
   /** Checks one definition at a time and remembers the first contributor of each code. */
   private static final class Validation {
     final String app;
@@ -192,6 +208,7 @@ public final class DefinitionCatalog {
     final Map<String, Definition.ScheduledJob> scheduledJobs = new LinkedHashMap<>();
     final Map<String, Definition.Process> processes = new LinkedHashMap<>();
     final Map<String, Definition.Doc> docs = new LinkedHashMap<>();
+    final Map<String, DeclaredJobType> jobTypes = new LinkedHashMap<>();
     final Map<String, String> firstModule = new LinkedHashMap<>();
 
     Validation(String app, boolean targetBase) {
@@ -244,6 +261,20 @@ public final class DefinitionCatalog {
           }
           blank(module, p.code(), "name", p.name());
           unique(module, "process", p.code(), processes, p);
+        }
+        case Definition.JobType jt -> {
+          int colon = jt.code().indexOf(':');
+          String codeApp = colon < 0 ? jt.code() : jt.code().substring(0, colon);
+          if (!codeApp.equals(app)) {
+            problem(
+                module,
+                jt.code(),
+                "job type code must start with the application '"
+                    + app
+                    + "': the platform creates a job only under the code of the application that"
+                    + " sends it");
+          }
+          unique(module, "job type", jt.code(), jobTypes, new DeclaredJobType(jt, module));
         }
         case Definition.Doc doc -> {
           if (!SLUG.matcher(doc.slug()).matches()) {

@@ -12,8 +12,8 @@ mod aggregate;
 mod dispatch;
 mod error;
 mod event;
+mod jobtype;
 mod outbox;
-pub mod outbox_worker;
 mod plan;
 pub mod push;
 mod repository;
@@ -30,15 +30,10 @@ pub use dispatch::{
 };
 pub use error::{ErrorCode, ErrorKind, STALE_AGGREGATE, UseCaseError};
 pub use event::{DomainEvent, ErasedEvent, EventMetadata, EventType, Events};
+pub use jobtype::{AnyJobType, JobType, JobTypeError};
 pub use outbox::{
     AuditData, AuditEntry, INSERT_SQL, MAX_OUTBOX_ITEM_ID, OutboxItem, OutboxItemType,
     OutboxWriter, Sink, SinkError, migration_set,
-};
-pub use outbox_worker::{
-    LOCAL_PRINCIPAL, OutboxAuditDelivery, OutboxAuditHandler, OutboxDispatchDelivery,
-    OutboxDispatchHandler, OutboxDispatchResult, OutboxEventDelivery, OutboxEventHandler,
-    OutboxMailHandler, OutboxWorker, OutboxWorkerOptions, PRUNE_LOOP_NAME, RECOVERY_LOOP_NAME,
-    STANDALONE_TARGET_HOST, WORKER_LOOP_NAME, WORKER_MODULE_ID,
 };
 pub use plan::{Appender, ModuleStep, Plan, StatementWrite};
 pub use push::{Push, PushValidationError};

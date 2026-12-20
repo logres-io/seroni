@@ -5,6 +5,7 @@ import {
   err,
   errorKindToHttpStatus,
   hasPermission,
+  isCanonicalTsid,
   ok,
   parseRfc3339Precise,
   withOrigin,
@@ -487,6 +488,14 @@ export type DispatchJobKind = "TASK" | "EVENT";
 export type DispatchJobMode = "IMMEDIATE" | "NEXT_ON_ERROR" | "BLOCK_ON_ERROR";
 
 export interface DispatchJobInput {
+  /**
+   * The job's id, which must be a TSID (13 upper-case Crockford base-32 characters, the first at
+   * most `7`). Leave it unset and the outbox writer makes one. Set it only when the application
+   * must know the id before commit, for example to store it on its own record, and then generate
+   * it with the framework's TSID generator (`boot.ids.generate()`). The platform reads
+   * the job's creation time from the id and treats a repeated id as the same job, so a batch sent
+   * again creates nothing new.
+   */
   readonly id?: string;
   readonly kind?: DispatchJobKind;
   readonly code: string;
@@ -555,6 +564,10 @@ export interface DispatchJob {
 
 const JOB_CODE_RE = /^([a-z][a-z0-9-]*):[^ \t\n\v\f\r][^\n\r\u0085\u2028\u2029]*$/;
 const JOB_ID_RE = /^[0-9A-Za-z_-]{1,17}$/;
+/** The error for a job id that is not a canonical TSID; shared with Go, Java and Rust. */
+const JOB_ID_NOT_TSID =
+  "id must be a TSID (13 upper-case Crockford base-32 characters, as the framework's TSID generator makes them): " +
+  "the platform reads the job's creation time from it and treats a repeated id as the same job";
 /** Blank as the other languages read it; a no-break space is not blank. */
 const BLANK_RE = /^[\t-\r\x1c-\x20\u1680\u2000-\u2006\u2008-\u200a\u2028\u2029\u205f\u3000]*$/;
 const JOB_METADATA_MAX = 100;
@@ -666,8 +679,8 @@ export function createDispatchJob(input: DispatchJobInput): Result<DispatchJob, 
   }
   if (badLength(contentType, 100)) return err("payloadContentType must be 1 to 100 characters");
 
+  if (input.id !== undefined && !isCanonicalTsid(input.id)) return err(JOB_ID_NOT_TSID);
   for (const name of [
-    "id",
     "eventId",
     "platformClientId",
     "subscriptionId",
@@ -802,10 +815,11 @@ export interface ModuleStep {
    */
   write?(tx: Tx): Promise<Result<void, UseCaseError | DbError>>;
   /**
-   * Runs once after the commit (after the savepoint is released in a joined run), in plan order.
-   * A throw is logged and the run stays committed.
+   * Runs once after the commit (after the savepoint is released in a joined run), in plan order,
+   * before the run returns; a promise it returns is awaited. A throw or a rejection is logged and the
+   * run stays committed.
    */
-  afterCommit?(): void;
+  afterCommit?(): void | Promise<void>;
 }
 
 export type WriteStep =

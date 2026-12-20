@@ -12,7 +12,7 @@ import {
   type MemoryLogger,
   type StartupError,
 } from "@seroni/core";
-import { runMigrations, type Db, type MigrationSet } from "@seroni/db";
+import { runMigrations, type Db, type MigrationSet, type SqlValue } from "@seroni/db";
 import { TestClient, compileApp } from "@seroni/http";
 import type { HttpTransport, TransportResponse } from "@seroni/httpclient";
 import { memoryLockStore } from "@seroni/locks";
@@ -220,7 +220,7 @@ describe("the receivers' secrets", () => {
     const b = await boot({
       register: (r) => {
         r.onDispatch(EVENT, async (ctx, d) => {
-          seen.push(`${d.jobId} ${JSON.stringify(d.data)} ${ctx.principal.id}`);
+          seen.push(`${d.jobId} ${JSON.stringify(d.data)} ${ctx.principal?.id}`);
           return DispatchResults.ack();
         });
         r.onScheduledJob(JOB, async () => JobResults.success({ closed: 3 }), { alwaysConcurrent: true });
@@ -361,9 +361,8 @@ describe("the receivers' secrets", () => {
 
 const ROLES = { roles: [{ name: "clerk", displayName: "Clerk", permissions: [] }] };
 
-function pushes(usesPlatform: boolean): PushGatewaySource {
+function pushes(): PushGatewaySource {
   return {
-    usesPlatform,
     gatewaySync: () => ({
       rules: [{ pattern: "orders:order:{id}", requires: ["orders:sales:order:view"] }, { pattern: "orders:news", public: true }],
       keys: { keys: [{ kty: "OKP", crv: "Ed25519", kid: "k1", x: "abc" }] },
@@ -375,10 +374,10 @@ describe("sync on boot and the push gateway", () => {
   const env = { FLOWCATALYST_SYNC_ON_BOOT: "true" };
 
   it("does not sync unless asked; asked, it sends the definitions, then the push rules and public keys", async () => {
-    const quiet = await boot({ build: { definitions: ROLES, pushes: pushes(true) } });
+    const quiet = await boot({ build: { definitions: ROLES, pushes: pushes() } });
     assert.deepEqual(quiet.platform.syncs(), []);
     await quiet.stop();
-    const b = await boot({ env, build: { definitions: ROLES, pushes: pushes(true) } });
+    const b = await boot({ env, build: { definitions: ROLES, pushes: pushes() } });
     assert.deepEqual(b.platform.syncs(), ["/api/applications/orders/roles/sync", "/api/applications/orders/push/sync"]);
     assert.deepEqual(JSON.parse(b.platform.calls.find((c) => c.path.endsWith("/push/sync"))?.body ?? ""), {
       rules: [{ pattern: "orders:order:{id}", requires: ["orders:sales:order:view"] }, { pattern: "orders:news", public: true }],
@@ -391,7 +390,7 @@ describe("sync on boot and the push gateway", () => {
   it("a failed sync is logged with its category and start-up goes on", async () => {
     const platform = new FakePlatform();
     platform.statuses.set("/push/sync", 400);
-    const b = await boot({ env, platform, register: onDispatch, build: { definitions: ROLES, pushes: pushes(true) } });
+    const b = await boot({ env, platform, register: onDispatch, build: { definitions: ROLES, pushes: pushes() } });
     const e = b.log.records.filter((r) => r.level === "error");
     assert.equal(e.length, 1);
     assert.equal(e[0]?.msg, "flowcatalyst: sync on boot failed; the application continues");
@@ -401,7 +400,7 @@ describe("sync on boot and the push gateway", () => {
   });
 
   it("the sync command sends the push category, a dry run sends nothing, and a refusal exits 1", async () => {
-    const b = await boot({ build: { pushes: pushes(true) } });
+    const b = await boot({ build: { pushes: pushes() } });
     assert.equal(await b.built.sync(["--dry-run"]), 0);
     assert.deepEqual(b.platform.syncs(), []);
     assert.equal(await b.built.sync(), 0);
@@ -411,20 +410,20 @@ describe("sync on boot and the push gateway", () => {
     await b.stop();
   });
 
-  it("another push driver syncs nothing; a disabled module warns; rules given twice are refused", async () => {
-    const other = await boot({ env, build: { pushes: pushes(false) } });
-    assert.deepEqual(other.platform.syncs(), []);
-    await other.stop();
+  it("no push module syncs no push; a disabled module warns; rules given twice are refused", async () => {
+    const none = await boot({ env, build: { definitions: ROLES } });
+    assert.deepEqual(none.platform.syncs(), ["/api/applications/orders/roles/sync"]);
+    await none.stop();
     const off = { FLOWCATALYST_ENABLED: "false" };
     const warned = (b: Booted): boolean => b.log.records.some((r) => r.level === "warn" && /not synced to the gateway/.test(r.msg));
-    const disabled = await boot({ env: off, build: { pushes: pushes(true) } });
+    const disabled = await boot({ env: off, build: { pushes: pushes() } });
     assert.equal(warned(disabled), true);
     await disabled.stop();
-    const disabledOther = await boot({ env: off, build: { pushes: pushes(false) } });
-    assert.equal(warned(disabledOther), false);
-    await disabledOther.stop();
+    const disabledNone = await boot({ env: off, build: {} });
+    assert.equal(warned(disabledNone), false);
+    await disabledNone.stop();
     const twice = await refused({
-      build: { pushes: pushes(true), definitions: { push: { rules: [], keys: { keys: [] } } } },
+      build: { pushes: pushes(), definitions: { push: { rules: [], keys: { keys: [] } } } },
     });
     assert.match(twice.problems[0]?.message ?? "", /push rules are given twice/);
   });
@@ -448,7 +447,7 @@ describe("the outbox check and the purge of fw_dispatch_once", () => {
     }
   }
 
-  const exec = async (db: Db, sql: string, params: readonly unknown[] = []): Promise<void> => {
+  const exec = async (db: Db, sql: string, params: readonly SqlValue[] = []): Promise<void> => {
     const r = await db.execute(sql, params);
     assert.ok(r.ok, JSON.stringify(r));
   };
@@ -669,6 +668,15 @@ describe("connecting a module", () => {
       assert.equal(b.log.records.find((l) => /dispatch jobs of long-running operations/.test(l.msg))?.level, want);
       await b.stop();
     }
+  });
+
+  it("pushBaseUrl is the platform's API, for the UI module's push gateway; a disabled module has none (Go PushBaseURL)", async () => {
+    const b = await boot({ env: { FLOWCATALYST_BASE_URL: "https://platform.example.test//" } }); // trailing slashes are not kept
+    assert.equal(b.built.pushBaseUrl, "https://platform.example.test/api");
+    await b.stop();
+    const disabled = await boot({ env: { FLOWCATALYST_ENABLED: "false" } });
+    assert.equal(disabled.built.pushBaseUrl, undefined);
+    await disabled.stop();
   });
 
   it("platformFlags is the flags module's platform driver over the module's client; a disabled module refuses it", async () => {

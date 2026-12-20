@@ -11,38 +11,49 @@ import io.logres.seroni.http.RouteOptions;
 import io.logres.seroni.http.Routes;
 import io.logres.seroni.longrun.LongRuns;
 import io.logres.seroni.longrun.RunView;
-import io.logres.seroni.push.Pushes;
 import io.logres.seroni.ui.kit.Kit;
 import io.logres.seroni.ui.kit.Markup;
 import io.logres.seroni.ui.kit.Props;
 import java.sql.SQLException;
-import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.function.Function;
 import org.jspecify.annotations.Nullable;
 
 /**
  * The long-run progress component on server-rendered pages (contract long-running-operations
  * section 18): it maps a run's view to the kit's {@code long-run} component ({@link Kit#longRun})
- * and serves the two routes the component calls, both requiring a {@link Context}:
+ * and serves the routes the component calls, all requiring a {@link Context}:
  *
  * <ul>
- *   <li>{@code GET {prefix}/long-runs/{id}/live}: a Datastar stream ({@link PushLive}) watching the
- *       topic the view names; it renders the component on connect and after each burst of pushes,
- *       and ends after it rendered a final state. A run that is final when the stream is asked for
+ *   <li>{@code GET {prefix}/long-runs/{id}/live}: a Datastar stream ({@link PushLive}); it renders
+ *       the component on connect and on each fallback poll (a service does not host push streams,
+ *       push contract section 18), and ends after it rendered a final state. A run that is final when the stream is asked for
  *       is answered {@code 204}, which ends the browser's retries.
+ *   <li>{@code GET {prefix}/long-runs/{id}/refresh}: one render of the component as a Datastar
+ *       patch, and the response ends. It holds no connection; it is what a push listener's event
+ *       fetches in gateway mode.
  *   <li>{@code POST {prefix}/long-runs/{id}/cancel}: {@link LongRuns#cancel}, then the component
  *       patched with the view it answers; a refusal is a flash message.
  * </ul>
  *
- * <p>Both read the run through {@link LongRuns#view} and {@link LongRuns#cancel}, so the read rule
+ * <p>The component stays live in one of two ways (long-run.md, "Two ways to stay live"). With
+ * {@link Builder#push} and views that have a push gateway ({@link Views.Builder#pushGateway}) it
+ * is gateway mode for a run whose view names a topic: the component holds a push listener, the
+ * browser listens at the gateway, and each push fetches one render from the refresh route.
+ * Otherwise it is stream mode: the stream renders the run again on the fallback poll. A service
+ * does not host push streams (push contract section 18) in either. The reader's ticket is minted
+ * under the declared push rules, so declare the runs' topics with the push module ({@link
+ * LongRuns#ownTopicPattern}, {@link LongRuns#anyTopicPattern}): a reader no rule allows gets the
+ * element's 15 second fallback.
+ *
+ * <p>All read the run through {@link LongRuns#view} and {@link LongRuns#cancel}, so the read rule
  * ({@code 404}) and the cancel rule ({@code 403}) are the module's own. {@code framework-longrun} is
  * an optional dependency of {@code seroni-ui}: an application that uses this class declares it
- * (and {@code framework-push} for pushes) itself.
+ * itself.
  *
  * <pre>{@code
  * LongRunViews runViews = LongRunViews.builder(views, app.get(LongRuns.class))
- *     .pushes(app.get(Pushes.class))
  *     .title(kind -> kind.equals("orders-export") ? "Orders export" : "Background work")
  *     .build();
  * runViews.routes(routes);
@@ -60,18 +71,18 @@ public final class LongRunViews {
 
   private final Views views;
   private final LongRuns runs;
-  private final @Nullable Pushes pushes;
   private final String prefix;
   private final @Nullable Function<String, String> title;
   private final PushLive.Options live;
+  private final @Nullable PushListeners push;
 
   private LongRunViews(Builder b) {
     this.views = b.views;
     this.runs = b.runs;
-    this.pushes = b.pushes;
     this.prefix = b.prefix;
     this.title = b.title;
     this.live = b.live;
+    this.push = b.push;
   }
 
   /**
@@ -89,25 +100,14 @@ public final class LongRunViews {
   public static final class Builder {
     private final Views views;
     private final LongRuns runs;
-    private @Nullable Pushes pushes;
     private String prefix = DEFAULT_PREFIX;
     private @Nullable Function<String, String> title;
     private PushLive.Options live = PushLive.Options.defaults();
+    private @Nullable PushListeners push;
 
     private Builder(Views views, LongRuns runs) {
       this.views = Objects.requireNonNull(views);
       this.runs = Objects.requireNonNull(runs);
-    }
-
-    /**
-     * The push module the stream watches; without it the stream renders on the fallback interval.
-     *
-     * @param value the push module, or null
-     * @return this builder
-     */
-    public Builder pushes(@Nullable Pushes value) {
-      this.pushes = value;
-      return this;
     }
 
     /**
@@ -140,7 +140,7 @@ public final class LongRunViews {
     }
 
     /**
-     * The stream's options (debounce, fallback poll); the default is {@link
+     * The stream's options (the fallback poll); the default is {@link
      * PushLive.Options#defaults()}. {@code withoutInitialRender} is ignored: the stream always
      * renders on connect.
      *
@@ -149,6 +149,19 @@ public final class LongRunViews {
      */
     public Builder live(PushLive.Options value) {
       this.live = new PushLive.Options(value.debounce(), value.fallbackPoll(), true);
+      return this;
+    }
+
+    /**
+     * Puts the component in gateway mode when the listeners' views have a push gateway and the
+     * run's view names a topic: the page then shows a change the moment its push arrives. Without
+     * a gateway, and for a run without a topic, the component keeps its stream.
+     *
+     * @param listeners the push listeners built over the same views
+     * @return this builder
+     */
+    public Builder push(PushListeners listeners) {
+      this.push = Objects.requireNonNull(listeners);
       return this;
     }
 
@@ -163,13 +176,14 @@ public final class LongRunViews {
   }
 
   /**
-   * Binds the two routes, both requiring a context.
+   * Binds the routes (the stream, the one render and the cancel), all requiring a context.
    *
    * @param routes the application's routes
    */
   public void routes(Routes routes) {
     Routes mine = routes.forModule(UiAssets.ID);
     mine.get(prefix + "/long-runs/{id}/live", this::live, RouteOptions.requiresContext());
+    mine.get(refreshPath("{id}"), this::refresh, RouteOptions.requiresContext());
     mine.post(prefix + "/long-runs/{id}/cancel", this::cancel, RouteOptions.requiresContext());
   }
 
@@ -181,6 +195,16 @@ public final class LongRunViews {
    */
   public String livePath(String id) {
     return prefix + "/long-runs/" + id + "/live";
+  }
+
+  /**
+   * The path that answers one render of a run's component: what a push listener's event fetches.
+   *
+   * @param id the run's id
+   * @return {@code {prefix}/long-runs/{id}/refresh}
+   */
+  public String refreshPath(String id) {
+    return prefix + "/long-runs/" + id + "/refresh";
   }
 
   /**
@@ -222,7 +246,9 @@ public final class LongRunViews {
 
   /**
    * The kit's props for a view: its fields, mapped (contract section 18). The cancel path is given
-   * only when the view's {@code canCancel} is true; the result link is the view's result route.
+   * only when the view's {@code canCancel} is true; the result link is the view's result route. In
+   * gateway mode ({@link Builder#push}) the props name the gateway, the run's topic, the ticket
+   * route and the refresh route in place of the stream.
    *
    * @param view the run's view
    * @return the props
@@ -231,6 +257,9 @@ public final class LongRunViews {
     String runTitle = title == null ? null : title.apply(view.kind());
     RunView.RunObject object = view.resultObject();
     RunView.RunError error = view.error();
+    // gateway mode: the module has a gateway and the run names a topic; stream mode otherwise
+    Optional<PushListeners.GatewayMode> gateway =
+        view.topic() == null || view.topic().isEmpty() || push == null ? Optional.empty() : push.gatewayMode();
     return new Props.LongRun(
         elementId(view.id()),
         runTitle == null || runTitle.isEmpty() ? null : runTitle,
@@ -243,7 +272,12 @@ public final class LongRunViews {
         object == null ? null : object.href(),
         object == null ? null : object.fileName(),
         view.canCancel() ? cancelPath(view.id()) : null,
-        livePath(view.id()),
+        gateway.isPresent() ? null : livePath(view.id()),
+        gateway.map(PushListeners.GatewayMode::gateway).orElse(null),
+        gateway.isPresent() ? view.topic() : null,
+        gateway.map(PushListeners.GatewayMode::ticketUrl).orElse(null),
+        gateway.isPresent() ? refreshPath(view.id()) : null,
+        gateway.map(PushListeners.GatewayMode::allowLoopback).orElse(false),
         null);
   }
 
@@ -272,15 +306,9 @@ public final class LongRunViews {
     if (first.state().terminal()) {
       return Response.noContent();
     }
-    String topic = first.topic();
-    Pushes watched = topic == null || topic.isEmpty() ? null : pushes;
-    List<String> topics = watched == null ? List.of() : List.of(Objects.requireNonNull(topic));
     return PushLive.streamUntil(
         request,
         views,
-        watched,
-        cx,
-        topics,
         patches ->
             switch (runs.view(cx, id)) {
               case Outcome.Ok<RunView> ok -> {
@@ -291,6 +319,18 @@ public final class LongRunViews {
               case Outcome.Failed<RunView> f -> false;
             },
         live);
+  }
+
+  /** One render of the component and the end of the response: no connection is held. */
+  private Response refresh(Request request) throws SQLException {
+    switch (runs.view(request.context(), request.pathParam("id"))) {
+      case Outcome.Ok<RunView> ok -> {
+        return views.stream(request, patches -> patches.outer(component(ok.value())));
+      }
+      case Outcome.Failed<RunView> f -> {
+        return HttpErrors.of(f.error());
+      }
+    }
   }
 
   private Response cancel(Request request) throws SQLException {

@@ -21,7 +21,7 @@ const DROP_SUBTREE_TAGS: [&str; 9] = [
 ];
 
 /// Void HTML5 elements that have no closing tag.
-const VOID_TAGS: [&str; 4] = ["br", "hr", "img", "input"];
+const VOID_TAGS: [&str; 5] = ["area", "br", "hr", "img", "input"];
 
 /// Allowed HTML5 tags for sanitized Markdown output (equivalent to bluemonday UGC + GFM).
 const ALLOWED_TAGS: [&str; 40] = [
@@ -67,9 +67,9 @@ const ALLOWED_TAGS: [&str; 40] = [
     "small",
 ];
 
-const EXTRA_ALLOWED_TAGS: [&str; 16] = [
-    "span", "strong", "sub", "summary", "sup", "table", "tbody", "td", "tfoot", "th", "thead",
-    "time", "tr", "u", "ul", "var",
+const EXTRA_ALLOWED_TAGS: [&str; 18] = [
+    "area", "map", "span", "strong", "sub", "summary", "sup", "table", "tbody", "td", "tfoot",
+    "th", "thead", "time", "tr", "u", "ul", "var",
 ];
 
 /// Renders Markdown source `src` to sanitized HTML safe for embedding in pages.
@@ -152,6 +152,7 @@ fn emit_sanitized(out: &mut String, handle: &Handle) {
                 let k = str::to_ascii_lowercase(&attr.name.local);
                 let v = attr.value.to_string();
                 if let Some(allowed) = filter_attr(&tag, &k, &v) {
+                    let allowed = allowed.map(|val| prefix_user_content(&tag, &k, val));
                     if tag == "a" && k == "href" {
                         has_valid_href = true;
                     }
@@ -206,7 +207,7 @@ fn is_allowed_tag(tag: &str) -> bool {
 
 fn filter_attr(tag: &str, attr: &str, value: &str) -> Option<Option<String>> {
     match (tag, attr) {
-        ("a", "href") => {
+        ("a" | "area", "href") => {
             if is_allowed_link_url(value) {
                 Some(Some(value.to_owned()))
             } else {
@@ -222,12 +223,36 @@ fn filter_attr(tag: &str, attr: &str, value: &str) -> Option<Option<String>> {
             }
         }
         ("img", "alt" | "width" | "height") => Some(Some(value.to_owned())),
-        ("h1" | "h2" | "h3" | "h4" | "h5" | "h6", "id") => {
-            if is_valid_heading_id(value) {
+        // bluemonday's global id pattern (unanchored): the value holds at least one of
+        // `[a-zA-Z0-9:\-_.]`. Every kept id is then prefixed (`prefix_user_content`).
+        (_, "id") => {
+            if value
+                .bytes()
+                .any(|b| b.is_ascii_alphanumeric() || matches!(b, b':' | b'-' | b'_' | b'.'))
+            {
                 Some(Some(value.to_owned()))
             } else {
                 None
             }
+        }
+        ("map", "name") => name_token(value, false),
+        ("img", "usemap") => name_token(value, true),
+        ("area", "alt") if is_paragraph(value) => Some(Some(value.to_owned())),
+        ("area", "shape")
+            if ["default", "circle", "rect", "poly"]
+                .iter()
+                .any(|s| value.eq_ignore_ascii_case(s)) =>
+        {
+            Some(Some(value.to_owned()))
+        }
+        ("area", "coords") if is_coords(value) => Some(Some(value.to_owned())),
+        ("th" | "td", "headers")
+            if !value.is_empty()
+                && value.chars().all(|c| {
+                    c.is_whitespace() || c.is_alphanumeric() || matches!(c, '_' | '-')
+                }) =>
+        {
+            Some(Some(value.to_owned()))
         }
         ("code", "class") => {
             let rest = value.strip_prefix("language-")?;
@@ -275,13 +300,58 @@ fn is_allowed_img_url(u: &str) -> bool {
     !lower.starts_with("mailto:") && !lower.starts_with("tel:")
 }
 
-fn is_valid_heading_id(id: &str) -> bool {
-    let bytes = id.as_bytes();
-    !bytes.is_empty()
-        && bytes[0].is_ascii_alphabetic()
-        && bytes[1..]
+/// The `user-content-` prefix (`markdown.md`, "Ids from the content"; owner ruling 2026-12-18).
+const USER_CONTENT_PREFIX: &str = "user-content-";
+
+/// Rules 1 to 3 of `server-rendered-ui.md` 11.1, on one kept attribute value. It runs once per
+/// attribute in the sanitiser's own pass, after the allow-list accepted the value, so only kept
+/// values are touched and nothing is prefixed twice. Heading ids are numbered before this.
+fn prefix_user_content(tag: &str, attr: &str, value: String) -> String {
+    match (tag, attr) {
+        (_, "id" | "name") => format!("{USER_CONTENT_PREFIX}{value}"),
+        ("a" | "area", "href") | ("img", "usemap") if value.len() > 1 && value.starts_with('#') => {
+            format!("#{USER_CONTENT_PREFIX}{}", &value[1..])
+        }
+        ("td" | "th", "headers") => value
+            .split_whitespace()
+            .map(|id| format!("{USER_CONTENT_PREFIX}{id}"))
+            .collect::<Vec<_>>()
+            .join(" "),
+        _ => value,
+    }
+}
+
+/// `map name` (`^[\p{L}\p{N}_-]+$`) or, with `hash`, `img usemap` (`^#` + the same).
+fn name_token(value: &str, hash: bool) -> Option<Option<String>> {
+    let body = if hash {
+        value.strip_prefix('#')?
+    } else {
+        value
+    };
+    if !body.is_empty()
+        && body
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-'))
+    {
+        Some(Some(value.to_owned()))
+    } else {
+        None
+    }
+}
+
+/// bluemonday's paragraph pattern: letters, digits, space and `-_',[]!./\()`.
+fn is_paragraph(v: &str) -> bool {
+    v.chars()
+        .all(|c| c.is_alphanumeric() || c.is_whitespace() || "-_',[]!./\\()".contains(c))
+}
+
+/// `^([0-9]+,)+[0-9]+$`.
+fn is_coords(v: &str) -> bool {
+    let parts: Vec<&str> = v.split(',').collect();
+    parts.len() >= 2
+        && parts
             .iter()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+            .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
 }
 
 fn attach_heading_ids<'a>(events: Vec<Event<'a>>) -> Vec<Event<'a>> {
@@ -357,4 +427,127 @@ fn slugify(text: &str) -> String {
         out.insert_str(0, "h-");
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::render_markdown;
+
+    fn render(src: &str) -> String {
+        render_markdown(src).as_str().to_owned()
+    }
+
+    #[test]
+    fn user_content_prefix() {
+        let cases: [(&str, &str, &str); 15] = [
+            (
+                "rule 1: a heading's id",
+                "# Setup\n",
+                r#"<h1 id="user-content-setup">Setup</h1>"#,
+            ),
+            (
+                "rule 1: a repeated heading is numbered before the prefix",
+                "# Setup\n\n## Setup\n",
+                r#"<h2 id="user-content-setup-1">Setup</h2>"#,
+            ),
+            (
+                "rule 1: always prefixed, even when it starts with the prefix",
+                "# user-content-x\n",
+                r#"<h1 id="user-content-user-content-x">"#,
+            ),
+            (
+                "rule 1: an id in raw HTML",
+                r#"<p id="flash">x</p>"#,
+                r#"<p id="user-content-flash">x</p>"#,
+            ),
+            (
+                "rule 1: a raw id on a link",
+                r#"<a id="top" href="/a">t</a>"#,
+                r#"<a id="user-content-top" href="/a">t</a>"#,
+            ),
+            (
+                "rule 2: a name the policy keeps",
+                r#"<map name="m"></map>"#,
+                r#"<map name="user-content-m">"#,
+            ),
+            (
+                "rule 3: an in-page link",
+                "[go](#setup)",
+                r##"<a href="#user-content-setup">go</a>"##,
+            ),
+            (
+                "rule 3: an absolute link with a fragment stays",
+                "[go](https://example.com/page#setup)",
+                r#"<a href="https://example.com/page#setup">go</a>"#,
+            ),
+            (
+                "rule 3: a relative link with a fragment stays",
+                "[go](/docs#setup)",
+                r#"<a href="/docs#setup">go</a>"#,
+            ),
+            (
+                "rule 3: an encoded fragment keeps its encoding",
+                "[go](#caf%C3%A9)",
+                r##"<a href="#user-content-caf%C3%A9">go</a>"##,
+            ),
+            (
+                "rule 3: an area link",
+                r##"<map name="m"><area href="#top" shape="rect" coords="1,2,3,4"></map>"##,
+                r##"<area href="#user-content-top""##,
+            ),
+            (
+                "rule 3: usemap",
+                r##"<img src="/a.png" usemap="#m">"##,
+                r##"usemap="#user-content-m""##,
+            ),
+            (
+                "rule 3: a cell's headers",
+                r#"<table><tr><td headers="a  b">1</td></tr></table>"#,
+                r#"<td headers="user-content-a user-content-b">"#,
+            ),
+            (
+                "rule 4: the value is escaped as before",
+                r#"<span id="a&amp;b">z</span>"#,
+                r#"<span id="user-content-a&amp;b">z</span>"#,
+            ),
+            (
+                "rule 4: a refused id is not given one",
+                r#"<p id="">x</p>"#,
+                "<p>x</p>",
+            ),
+        ];
+        for (name, src, want) in cases {
+            let out = render(src);
+            assert!(out.contains(want), "{name}: output lacks {want:?}:\n{out}");
+        }
+    }
+
+    #[test]
+    fn bare_hash_stays() {
+        assert!(render("[go](#)").contains(r##"<a href="#">go</a>"##));
+    }
+
+    #[test]
+    fn other_tags_are_left_alone() {
+        let out =
+            render("<input type=checkbox disabled checked> [x](/a) `c`\n\n| a |\n|:-:|\n| 1 |\n");
+        assert!(!out.contains("user-content"), "{out}");
+        assert!(out.contains(r#"<a href="/a">x</a>"#), "{out}");
+        assert!(
+            out.contains(r#"<th style="text-align:center">a</th>"#),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn hostile_input_stays_refused() {
+        let out = render(
+            r#"<map name="a b" onclick="x()"><area href="javascript:alert(1)" shape="rect"></map><img src="/a.png" usemap="javascript:x"><td headers="a<b">"#,
+        );
+        assert!(
+            !out.contains("javascript") && !out.contains("onclick"),
+            "{out}"
+        );
+        assert!(!out.contains("usemap") && !out.contains("name="), "{out}");
+    }
 }

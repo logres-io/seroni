@@ -94,24 +94,19 @@ export interface LogLine {
   readonly fields: unknown;
 }
 
+/** Writes each push as a `test_pushes` row in the caller's transaction, as the push module writes its `PUSH` row. */
 export class FakePushes implements RunPushes {
   readonly application = "orders";
   readonly pushes: RunPush[] = [];
-  /** What a driver without an outbox sends: only after the commit. */
-  readonly sent: RunPush[] = [];
   failNext = false;
 
-  async publish(
-    _tx: Tx,
-    _ctx: Context,
-    push: RunPush,
-    onCommit: (fn: () => void) => void,
-  ): Promise<Result<void, { message: string }>> {
-    onCommit(() => this.sent.push(push));
+  async publish(tx: Tx, _ctx: Context, push: RunPush): Promise<Result<void, { message: string }>> {
     if (this.failNext) {
       this.failNext = false;
       return { ok: false, error: { message: "the push store is down" } };
     }
+    const wrote = await tx.execute("INSERT INTO test_pushes (topic, type) VALUES ($1, $2)", [push.topic, push.type]);
+    if (!wrote.ok) return { ok: false, error: { message: wrote.error.message } };
     this.pushes.push(push);
     return ok(undefined);
   }
@@ -211,7 +206,10 @@ export async function buildRig(opts: RigOptions = {}): Promise<Rig> {
   const mig = await runMigrations(iso.db, [PARTITIONS_MIGRATION_SET, OUTBOX_MIGRATION_SET, LONGRUN_MIGRATION_SET]);
   assert.ok(mig.ok, mig.ok ? "" : JSON.stringify(mig.error));
   const ddl = await withTransaction(iso.db, async (tx) =>
-    tx.execSimple("CREATE TABLE export_pages (run text NOT NULL, page int NOT NULL, PRIMARY KEY (run, page))"),
+    tx.execSimple(
+      "CREATE TABLE export_pages (run text NOT NULL, page int NOT NULL, PRIMARY KEY (run, page)); " +
+        "CREATE TABLE test_pushes (topic text NOT NULL, type text NOT NULL)",
+    ),
     (e) => e,
   );
   assert.ok(ddl.ok);

@@ -1,5 +1,5 @@
 {
-  "description": "What mail.driver=smtp (standalone contract section 4) sends for a MAIL row: 'from' is the setting mail.smtp.from, 'payload' the row's payload, 'envelope' the address of MAIL FROM and 'message' the DATA before dot-stuffing, with the random multipart boundary written as BOUNDARY. 'invalidFrom' are values of mail.smtp.from refused at start-up. Written from go/mail 2026-12-17; read by go/mail/smtp_vector_internal_test.go and ts/packages/mail.",
+  "description": "What mail.driver=smtp (standalone contract section 4) sends for a MAIL row: 'from' is the setting mail.smtp.from, 'payload' the row's payload, 'envelope' the address of MAIL FROM and 'message' the DATA before dot-stuffing, with the random multipart boundary written as BOUNDARY. 'invalidFrom' are values of mail.smtp.from refused at start-up. Written from go/mail 2026-12-17; read by go/mail/smtp_vector_internal_test.go and ts/packages/mail and java/seroni-data SmtpMessageVectorTest and rust/crates/seroni-mail/src/smtp.rs (smtp_messages_are_the_shared_vectors, and tests/smtp.rs for invalidFrom at start-up).",
   "cases": [
     {
       "name": "text only, no display name",

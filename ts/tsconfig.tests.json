@@ -1,0 +1,22 @@
+// Type-checks the tests, which the packages' own builds leave out (`bun run typecheck`, after `bun run build`).
+// Every test is checked here, except the lint fixtures (they are not tests) and the one test that runs the UI's push
+// reader core, which tsconfig.tests-ui.json checks under the UI's recorded exception. Never add a file to the list.
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "composite": false,
+    "declaration": false,
+    "declarationMap": false,
+    "sourceMap": false,
+    "allowImportingTsExtensions": true
+  },
+  "include": [
+    "packages/*/test/**/*.ts",
+    "examples/*/test/**/*.ts"
+  ],
+  "exclude": [
+    "packages/lint/test/fixtures/**",
+    "packages/push-server/test/ui-client.test.ts"
+  ]
+}

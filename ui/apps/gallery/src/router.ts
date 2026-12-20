@@ -1,5 +1,5 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from "vue-router";
-import { adminRoutes, FwSignedOutPage, FwSignInFailedPage, FwUnavailablePage } from "@seroni/ui";
+import { adminRoutes, FwSignedOutPage, FwSignInFailedPage, FwUnavailablePage } from "@seroni/nuxt-ui";
 import { adminPages } from "./admin/pages.ts";
 import { rememberViewer } from "./fake-server.ts";
 import { pages } from "./pages.ts";

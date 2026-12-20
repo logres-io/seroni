@@ -3,6 +3,11 @@
   "references": [
     { "path": "./packages/core" },
     { "path": "./packages/schema" },
+    { "path": "./packages/theme" },
+    { "path": "./packages/views" },
+    { "path": "./packages/kit" },
+    { "path": "./packages/ui" },
+    { "path": "./packages/i18n" },
     { "path": "./packages/db" },
     { "path": "./packages/redis" },
     { "path": "./packages/locks" },
@@ -34,10 +39,12 @@
     { "path": "./packages/lint" },
     { "path": "./packages/mcp" },
     { "path": "./packages/admin" },
+    { "path": "./packages/admin-ui" },
     { "path": "./packages/runtime-bun" },
     { "path": "./packages/runtime-node" },
     { "path": "./packages/runtime" },
     { "path": "./packages/testing" },
-    { "path": "./examples/orders-demo" }
+    { "path": "./examples/orders-demo" },
+    { "path": "./examples/orders-demo-ui" }
   ]
 }

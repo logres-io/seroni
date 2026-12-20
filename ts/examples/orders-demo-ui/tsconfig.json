@@ -1,0 +1,19 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist"
+  },
+  "references": [
+    { "path": "../../packages/admin" },
+    { "path": "../../packages/admin-ui" },
+    { "path": "../../packages/core" },
+    { "path": "../../packages/http" },
+    { "path": "../../packages/kit" },
+    { "path": "../../packages/openapi" },
+    { "path": "../../packages/runtime" },
+    { "path": "../../packages/ui" },
+    { "path": "../../packages/views" }
+  ],
+  "include": ["src/**/*.ts"]
+}
