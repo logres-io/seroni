@@ -55,5 +55,6 @@ skills/flowcatalyst-schema/SKILL.md fwcli/skills/flowcatalyst-schema/SKILL.md
 skills/flowcatalyst-testing/SKILL.md fwcli/skills/flowcatalyst-testing/SKILL.md
 skills/flowcatalyst-ui-theme/SKILL.md fwcli/skills/flowcatalyst-ui-theme/SKILL.md
 skills/flowcatalyst-use-case/SKILL.md fwcli/skills/flowcatalyst-use-case/SKILL.md
+skills/flowcatalyst-workflow/SKILL.md fwcli/skills/flowcatalyst-workflow/SKILL.md
 skills/flowcatalyst-application-layout/SKILL.md fwcli/skills/flowcatalyst-application-layout/SKILL.md
 skills/flowcatalyst-ingestion/SKILL.md fwcli/skills/flowcatalyst-ingestion/SKILL.md

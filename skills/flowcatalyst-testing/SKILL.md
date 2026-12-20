@@ -52,6 +52,7 @@ func TestMain(m *testing.M) {
 | A dispatch handler or scheduled job | a signed delivery, built from the outbox row your use case wrote | the handler's answer; that a second delivery does not repeat its effect; a reject for data it can never process |
 | A repository (Go) | `usecasetest.Repository(t, usecasetest.Harness{...})` | the contract's subtests pass |
 | A long run | Go `longruntest.New`, Java `LongRunTestPlatform.of`, Rust `seroni_longrun::testing::LongRunTestPlatform::new` | the run's end state and what its steps wrote |
+| A workflow | Go `workflowtest.New`, Java `WorkflowTestPlatform.of`, Rust `seroni_workflow::testing::WorkflowTestPlatform::new`, TypeScript `new WorkflowTestPlatform` (`flowcatalyst-workflow`) | the state after each delivery, a signal, the timeout edge, the output or the failure code |
 | A client lifecycle hook | Go `clientlifecycletest.New`, Java `ClientLifecycleTestPlatform.of`, Rust `seroni_client_lifecycle::testing::ClientLifecycleTestPlatform::new` | client state; hook rows; after purge, no rows, no objects and one proof (`flowcatalyst-client-lifecycle`) |
 | A page of the SPA | a few journeys with the browser kit, used from a checkout of the framework | the journey; a clean content security policy; axe |
 
@@ -119,6 +120,10 @@ Application code that takes a lock uses the memory lock store in its tests.
   guard refuses it otherwise, and the test would be testing the guard.
 - **Sign a caller in through the kit, never through a back door in the application.** Test helpers
   are refused unless `APP_ENV` is `test`, so they cannot reach a deployed service.
+- **Test a use case that is run joined inside the transaction that owns it**, so it reads the caller's writes and its
+  mail or push goes out only after that commit: Go `usecasetest.InTx(ctx, db, func(tx *database.Tx) error {..})` (it
+  commits when the work returns nil, rolls back on an error; `usecasetest.Begin`, `Commit` and `Rollback` give the steps), and the same
+  with a rollback to show nothing was sent. In the others begin it through the framework's database type (Rust `db.begin_read_committed()`), never a raw connection: a joined run on one is refused.
 - **Replace a collaborator by passing a fake during build**, keeping everything else wired as in
   production.
 - **Drive client lifecycle with `clientlifecycletest` / `ClientLifecycleTestPlatform` (TypeScript

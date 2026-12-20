@@ -52,7 +52,7 @@ AddOrderLineOp = httpfw.Post[AddLineBody, OrderView](Order.At("/lines"), addLine
 
 | Step | Go | Java | Rust (`seroni-http`, `seroni-openapi-derive`) | TypeScript (`@seroni/openapi`, `@seroni/http`) |
 |---|---|---|---|---|
-| Describe | `httpfw.Get`, `Post`, `Put`, `Patch`, `Delete`, `PostNoBody`, given a pattern or `group.At(suffix)` | `Operation.get`, `post`, `put`, `patch`, `delete` | `OperationBuilder::new(method, pattern, id)` -> `OperationSpec`; `#[derive(ApiSchema)]` on wire types | `operation({ id, method, at: group.at(suffix), query?, body?, response, auth?, errors? })`; wire types `Rec`, `Text`, `Int32`, `Enum`, `Opt` |
+| Describe | `httpfw.Get`, `Post`, `Put`, `Patch`, `Delete`, `PostNoBody`, given a pattern or `group.At(suffix)` | `Operation.get`, `post`, `put`, `patch`, `delete` | `OperationBuilder::new(method, pattern, id)` with `path_param`, `query_required`, `query_default`, `body::<B>(Some(v.describe()))` -> `OperationSpec`; `#[derive(ApiSchema)]` on wire types | `operation({ id, method, at: group.at(suffix), query?, body?, response, auth?, errors? })`; wire types `Rec`, `Text`, `Int32`, `Enum`, `Opt` |
 | Declare and bind | `web.Operations(...)`, then `rt.Bind(httpfw.Handle(op, h))` | `OpenApi.declare(...)`, then `routes.bind(op, h)` | `router.operation(spec, handler, RouteOptions::default())` (`Router::operation`) | the operations in the document (`OpenApiModule`), then `bind(op, handler)`; `serveOperations(declared, bound)` gives the routes |
 | Read the request | `in.Body`, `param.Value(in.Params)`, `fw.Context` | `r.body()`, `r.path(P)`, `r.query(P)`, `r.context()` | `req.json()` (the validator declared in `.body::<B>(Some(v.describe()))` already ran), `req.path_as::<T>(k)`, `req.query_as::<T>(k)` (checked and defaulted by `router.operation`), `req.context()` | `({ ctx, params, query, body })` |
 | Answer | response value, or error | `Outcome.ok(v)`, `noContent()`, `failed(...)` | `json_response`, `no_content_response`, or `Err(HttpError)` | `ok(view)`, `ok(reply(view, headers))`, or `err(serviceError(...))` |
@@ -83,7 +83,8 @@ A request is checked in a fixed order before the handler runs: the context (`401
 - **A handler does not write.** It calls a use case: a row written in a handler has no version
   check, no event and no audit row.
 - **Declare and bind in the same change.** An operation declared but not bound, bound but not
-  declared, bound twice, or sharing an id stops start-up.
+  declared, bound twice, or sharing an id stops start-up. Rust `router.operation` enforces the spec
+  (required, typed, defaulted parameters; the body validator) before the handler, which does not repeat it.
 - **One group per collection or aggregate** (Go `httpfw.NewGroup`, TypeScript `group({ prefix, ... })`) holds what its operations
   share: prefix, tag, read permission, the aggregate's `404`. Never prefix routes at mount.
 - **A write states its own permission**: a POST, PUT, PATCH or DELETE in a group with a permission
@@ -98,7 +99,7 @@ A request is checked in a fixed order before the handler runs: the context (`401
   leak.
 - **Name validated fields with the framework validator**: Go `validate.For` / `validate.FieldOf`
   (`validate.Bind`, `validate.BindOptional`), Java `Validator` in `io.logres.seroni.validate`
-  (checked by `seroni-errorprone`), Rust `seroni_http::validate::Validator::<Body>::builder()`,
+  (checked by `seroni-errorprone`), Rust `seroni_http::validate::Validator::<Body>::builder()` (declared with `.body::<Body>(Some(v.describe()))`),
   TypeScript the body's schema (`Rec`, `Text({ notBlank, maxLength })`, `Check`, of `@seroni/openapi`)
   and, for a value object, a parser per field combined with `all(...)` into `validationError(...)`.
 - **Constraints live in the body's validator and nowhere else.** The document and the browser's form
@@ -122,13 +123,12 @@ A request is checked in a fixed order before the handler runs: the context (`401
   `version` in view DTOs and pass the caller's expected version into edit use cases (checked with
   `RequireVersion` / `requireVersion` / `require_version`), declaring `409 STALE_AGGREGATE` on the
   operation so concurrent screen edits cannot silently overwrite each other.
-- **Key a limit by client or principal only on the route.** Global middleware runs before the
-  context is resolved, and every request then shares one bucket.
+- **Key a limit by client or principal only on the route**: global middleware runs before the
+  context is resolved, so every request shares one bucket. Never read a limit's numbers from the
+  request: the caller would choose its own.
 - **Use the Redis limiter where the number matters** (sign-in, a promised limit, more than one
   replica), and deny on a store failure for a security limit. The memory limiter counts per process.
-- **Never read a limit's numbers from the request.** The caller would choose its own limit.
-- **Never edit the OpenAPI document by hand.** Write it from declarations (the `openapi` command,
-  Rust `Router::emit_openapi`) and commit it.
+- **Never edit the OpenAPI document by hand**: write it from declarations (`openapi` command) and commit it.
 - **Do not wrap the handler in a span or an access log of your own.** The framework makes the
   request's span and its log line. In Go, log with the `ctx` you were given.
 

@@ -20,7 +20,7 @@ Definitions and the sync: <https://docs.logres.io/framework/logres/module/>.
 1. Find a receiver and its definitions in the application and copy their shape. Worked examples: Go
    `go/logres/examples/receivers-demo` and `tickets-trial`, Java `java/examples/tickets-trial`, and
    TypeScript `src/sample-items/review.ts` in the service `seroni new --lang ts` writes.
-2. Choose the mechanism from the table below. Most mistakes here are a wrong choice.
+2. Choose the mechanism from the table below; most mistakes here are a wrong choice.
 3. The event or the job is written by a use case: see the skill `flowcatalyst-use-case`.
 
 ## Which one
@@ -30,7 +30,8 @@ Definitions and the sync: <https://docs.logres.io/framework/logres/module/>.
 | Another system, or another module, to know that something happened | a domain event in the plan; each consumer has its own subscription |
 | Work done after the commit, with retries (a call that may fail) | a dispatch job in the plan, delivered to a receiver |
 | Something later: a deadline, a reminder, a timeout | a durable timer (below) |
-| Several steps that wait for events from other systems | a process manager: a small aggregate that holds the flow's state, its handlers on a named endpoint of its own, a timer for each timeout |
+| A process in your own service that waits for a person, a callback or a deadline, then branches | a durable workflow: the skill `flowcatalyst-workflow` |
+| A process driven by events that several systems publish, in any order | a process manager (<https://docs.logres.io/framework/core/process-managers/>); the platform keeps its state |
 | Work a caller waits minutes for (an export, an import, a bulk change) | a run: the skill `flowcatalyst-long-run` |
 
 ## The parts
@@ -135,16 +136,15 @@ Java: `jobType.builder(target, new OverdueCheck(id)).scheduledFor(due)...build()
   types it knows, overwrites console edits on sync, and does not delete removed definitions.
 - **Do not deliver the outbox yourself, or write to `outbox_messages`.** Ordering, retries and delivery are the platform's.
 - **Keep credentials out of events and job payloads.** They are stored in the outbox and copied to every subscriber.
-- **A timer cannot be taken back**: its handler decides from the state it finds (no change and an ack when nothing
-  is left). It names an idempotency key (Go `usecase.IdempotencyKey`, Java and TypeScript `idempotencyKey`,
+- **A timer cannot be taken back**: its handler decides from the state it finds. It names an idempotency key (Go `usecase.IdempotencyKey`, Java and TypeScript `idempotencyKey`,
   Rust `DispatchJobBuilder::idempotency_key`) so a retried use case sets one timer, and an expiry (`usecase.ExpiresAt`,
   `expiresAt`, `expires_at`) when a late delivery is worse than none.
 - **No in-process timer** (`time.AfterFunc`, a goroutine, a scheduled executor, `tokio::time::sleep`),
-  **no loop over a due-date table, no workflow engine.** One is lost on restart; the other is load needing a lock.
-- **Do not check a client's state in a handler.** With client lifecycle the receiver holds a held
-  client's deliveries before any handler runs; see `flowcatalyst-client-lifecycle`.
-- Register handlers before `fc.Routes()` (Go), before start-up completes (Java), or before
-  `Receivers::mount` (Rust). Registration closes at start-up, and a late one is an error.
+  **no loop over a due-date table, no state machine of your own** (a process that waits is a workflow or a
+  process manager). One is lost on restart; the other is load needing a lock.
+- **Do not check a client's state in a handler**: the receiver holds a held client's deliveries first
+  (skill `flowcatalyst-client-lifecycle`).
+- Register handlers before `fc.Routes()` (Go), before `Receivers::mount` (Rust) or before start-up completes: a late one is an error.
 
 ## When you are done
 
@@ -154,7 +154,7 @@ Java: `jobType.builder(target, new OverdueCheck(id)).scheduledFor(due)...build()
   (`TestDelivery::of_job` / `of_event`), TypeScript `deliver`, `jobFromOutbox`, `jobFromEvent`
   (`@seroni/logres/testing`). Context data reaches the test as Go `Job.ContextData`, Java
   `Delivery.withContextData`, Rust `TestDelivery::with_context_data`, TypeScript `contextData`.
-- A test covers the handler's reject for data it can never process.
-- The event type, subscription and pool are in the definitions, and `app sync --dry-run` lists them.
-- Each new consumer has its own named endpoint, and its subscription's target is that endpoint.
-- For a timer: a test delivers it after the record has moved on and asserts no change and an ack.
+- A test covers the handler's reject for data it can never process, and a timer delivered after the
+  record has moved on (no change, an ack).
+- The event type, subscription and pool are in the definitions (`app sync --dry-run` lists them); each new
+  consumer has its own named endpoint, which is its subscription's target.

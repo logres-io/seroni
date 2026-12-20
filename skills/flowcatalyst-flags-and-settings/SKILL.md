@@ -66,7 +66,8 @@ flagHaulLink := flags.Bool("haul-link.auto-dispatch", false).
   attributes, and a rule on an attribute the context lacks never matches.
 - **Pin a flag on a long-running aggregate.** Evaluate once when the workflow starts, store the
   value on the aggregate and read the stored value at every later step: a toggle half-way would
-  otherwise plan half of a delivery one way and half the other.
+  otherwise plan half of a delivery one way and half the other. A workflow run pins a flag itself
+  (`workflow.PinBoolFlag` in `Start`; skill `flowcatalyst-workflow`).
 - **Never bypass a permission with a flag.** Check the permission first; the flag only decides
   whether the capability is active for that client.
 - **Keep governance operators-only**, the default (`Governance::OperatorsOnly`). `CLIENT_MANAGED` is

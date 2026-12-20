@@ -8,7 +8,7 @@ description: Use when a request in an application built on the FlowCatalyst fram
 A **run** is a record with a state, a progress count and a result or an error. A use case starts it, the
 platform delivers it as dispatch jobs, and your code does the work one bounded **step** at a time, saving a
 **checkpoint** with each, so a restart goes on where it stopped. Do not build a status table, a polling loop, an
-in-process worker, a workflow engine or a progress page of your own.
+in-process worker or a progress page of your own. A run only repeats one step: it never waits for a person or branches (that is a workflow).
 
 Go, Java, Rust and TypeScript have every part below (Go `longrun`, Java `seroni-data` `LongRuns` +
 `LongRunReceiver`, Rust `seroni-longrun`, TypeScript `@seroni/longrun` with `serveLongRuns` from
@@ -16,7 +16,7 @@ Go, Java, Rust and TypeScript have every part below (Go `longrun`, Java `seroni-
 
 ## Before you start
 
-1. Check that the work is a run (the table below). A run is more machinery than most work needs.
+1. Check that the work is a run (table below): it is more machinery than most work needs.
 2. A run's dispatch jobs are delivered either by the FlowCatalyst platform (FlowCatalyst module +
    receivers + `logres.subscription-target-base-url`) or, with `APP_ENV` `local` or `test`
    only, by local delivery (`WithLocalDelivery`). In production the platform delivers; nothing in the
@@ -31,8 +31,9 @@ Go, Java, Rust and TypeScript have every part below (Go `longrun`, Java `seroni-
 |---|---|
 | Takes minutes; someone watches it and may cancel it | a run |
 | One thing later (a reminder, a timeout) | a durable timer: the skill `flowcatalyst-events-and-dispatch` |
-| A short reaction to an event | a dispatch job, or a subscription on its own named endpoint |
-| Several steps that wait for events | a process manager on its own named endpoint |
+| A short reaction to an event | a dispatch job, or a subscription on its own endpoint |
+| Waits for a person's decision, a callback or a deadline, then branches | a durable workflow: the skill `flowcatalyst-workflow` |
+| Coordinates events that several systems publish | a process manager (<https://docs.logres.io/framework/core/process-managers/>) |
 | On a schedule, and nobody watches | a scheduled job; if its work is long, the job starts a run |
 | A second or two | do it in the request |
 
@@ -91,8 +92,7 @@ func exportPage(ctx context.Context, cx fw.Context, s *longrun.Step[ExportParams
 - **Add fields to a kind's types; never rename or repurpose one, and never reuse a kind's name.** Runs queued
   during a deployment still hold the old JSON.
 - **Register the table** with `longrun.Table(ret)` / `LongRuns.table(ret)` / `seroni_longrun::table(ret)` /
-  TypeScript `table(ret)`. The
-  table grows without bound, so the module refuses to start without it.
+  TypeScript `table(ret)`: it grows without bound, so the module refuses to start without it.
 - **A run is read by its starter or by a holder of `ReadAll`** (`CancelAll` to cancel; Rust
   `LongRunModule::read_all` / `cancel_all`; TypeScript `readAll` / `cancelAll` of `longRunModule`); another client always gets `404`. Never expose `runs.Read` /
   `LongRuns::read` to callers: it applies the client rule only. Server code uses `View`/`List`/`Cancel`.

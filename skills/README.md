@@ -65,3 +65,4 @@ exist.
 | `flowcatalyst-client-lifecycle` | clients that arrive, are held and leave; the export and the purge | written |
 | `flowcatalyst-application-layout` | where a change goes in a service made by `seroni new`; a second aggregate | written |
 | `flowcatalyst-ingestion` | data ingestions, standalone Apache Camel Kamelets, Java extensions, per-env config and secrets | written |
+| `flowcatalyst-workflow` | a process that waits for a person, a callback or a deadline, then branches | written |

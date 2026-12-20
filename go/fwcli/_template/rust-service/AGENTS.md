@@ -52,8 +52,7 @@ framework, made by `seroni new --lang rust`. Where code lives:
 
 ## Skills
 
-The skills in `.agents/skills/` and `.claude/skills/` describe this framework version. Load the
-one the task needs:
+The skills in `.agents/skills/` and `.claude/skills/` describe this framework version; load the one the task needs:
 
 - `flowcatalyst-application-layout`: where a change goes; adding a second aggregate.
 - `flowcatalyst-use-case`: anything that writes business data.
@@ -73,6 +72,7 @@ one the task needs:
 - `flowcatalyst-document-link`: a link in a mail that gives a document without a sign-in.
 - `flowcatalyst-client-lifecycle`: clients that arrive, are held and leave.
 - `flowcatalyst-ingestion`: data ingestions, standalone Apache Camel Kamelets, Java extensions, per-environment config and secrets.
+- `flowcatalyst-workflow`: a process that waits for a person, a callback or a deadline, then branches.
 
 The `flowcatalyst-*` folders are replaced by `seroni skills update`; never edit them. Keep `CLAUDE.md`
 identical to `AGENTS.md`. A rule of this application goes below.

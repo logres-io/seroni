@@ -25,11 +25,11 @@ is `mail.driver`:
 **A direct driver (`smtp`, `custom`) is not durable.** A crash between commit and send, or a provider
 outage, loses the mail. From a use case's plan the sender is called once the run has committed, and a
 sender error is logged and counted (`fw_mail_send_failures_total{type}`), never failing the use case.
-`mails.Send` in a caller's transaction is refused. For a mail that must not be lost, write a dispatch
+`mails.Send` in a caller's transaction is refused with them. For a mail that must not be lost, write a dispatch
 job in the use case and call `mails.SendAlone` from the job's handler (it returns the sender's error,
 so the job is delivered again), or use the platform driver. A mail whose `expiresAt` has passed is not
 sent: `SendAlone` answers a distinct expired error (Go `mail.ErrExpired`), which a job handler
-acknowledges. Do not send through a direct driver from a joined run whose caller may roll back.
+acknowledges. In a joined run the sender is called after the caller's commit, never on its rollback.
 
 ## Before you start
 
@@ -85,7 +85,7 @@ and `ExpiresAt` (taken from the injected clock). Validation returns `InvalidMess
 | Where you are | Go | Java | Rust (`Mails`) | TypeScript (`Mails`) |
 |---|---|---|---|---|
 | A use case's execute | `mails.Mail(cx, m)` in the plan | `plan.andStep(mails.mail(cx, m))` | `plan.and_step(mails.mail(cx, m)?)` | `andMail(plan, ctx, step)` |
-| A receiver that only notifies, inside once | `mails.Send(ctx, tx.Conn(), cx, m)` | `mails.send(tx, cx, m)` | `mails.send(&mut tx, cx, m).await?` | `await mails.send(tx, ctx, m)` |
+| A receiver that only notifies, inside once | `mails.Send(ctx, tx, cx, m)` (`tx` is the `*database.Tx` of `once`) | `mails.send(tx, cx, m)` | `mails.send(&mut tx, cx, m).await?` | `await mails.send(tx, ctx, m)` |
 | Neither, and no transaction at hand | `mails.SendAlone(ctx, cx, m)` | `mails.sendAlone(cx, m)` | `mails.send_alone(cx, m).await?` | `await mails.sendAlone(ctx, m)` |
 
 ## Outcomes

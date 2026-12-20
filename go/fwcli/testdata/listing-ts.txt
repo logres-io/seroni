@@ -31,4 +31,4 @@ web/openapi.json	AGGREGATE_UPPER,Aggregate,Plural,aggregate,aggregate words,aggr
 # and from elsewhere
 .fw/template.json
 CLAUDE.md
-.agents/skills/ and .claude/skills/: flowcatalyst-admin-pages flowcatalyst-application-layout flowcatalyst-client-lifecycle flowcatalyst-document-link flowcatalyst-events-and-dispatch flowcatalyst-flags-and-settings flowcatalyst-http-operation flowcatalyst-ingestion flowcatalyst-long-run flowcatalyst-mail flowcatalyst-mcp-tool flowcatalyst-metering flowcatalyst-object-store flowcatalyst-protected-field flowcatalyst-schema flowcatalyst-testing flowcatalyst-ui-theme flowcatalyst-use-case
+.agents/skills/ and .claude/skills/: flowcatalyst-admin-pages flowcatalyst-application-layout flowcatalyst-client-lifecycle flowcatalyst-document-link flowcatalyst-events-and-dispatch flowcatalyst-flags-and-settings flowcatalyst-http-operation flowcatalyst-ingestion flowcatalyst-long-run flowcatalyst-mail flowcatalyst-mcp-tool flowcatalyst-metering flowcatalyst-object-store flowcatalyst-protected-field flowcatalyst-schema flowcatalyst-testing flowcatalyst-ui-theme flowcatalyst-use-case flowcatalyst-workflow
