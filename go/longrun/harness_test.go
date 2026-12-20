@@ -130,7 +130,7 @@ func (requestExport) Authorize(context.Context, fw.Context, RequestExport) (usec
 	return usecase.Public(), nil
 }
 
-func (u requestExport) Execute(_ context.Context, cx fw.Context, a usecase.Authorized[RequestExport], _ *database.DB) (*usecase.Plan[ExportRequested], error) {
+func (u requestExport) Execute(_ context.Context, cx fw.Context, a usecase.Authorized[RequestExport], _ database.Conn) (*usecase.Plan[ExportRequested], error) {
 	started, err := longrun.Start(u.runs, cx, OrdersExport, ExportParams{Pages: a.Command().Pages})
 	if err != nil {
 		return nil, err
@@ -216,7 +216,7 @@ func (requestReport) Authorize(context.Context, fw.Context, ReportParams) (useca
 	return usecase.Public(), nil
 }
 
-func (u requestReport) Execute(_ context.Context, cx fw.Context, a usecase.Authorized[ReportParams], _ *database.DB) (*usecase.Plan[ReportRequested], error) {
+func (u requestReport) Execute(_ context.Context, cx fw.Context, a usecase.Authorized[ReportParams], _ database.Conn) (*usecase.Plan[ReportRequested], error) {
 	started, err := longrun.Start(u.runs, cx, OrdersReport, a.Command())
 	if err != nil {
 		return nil, err

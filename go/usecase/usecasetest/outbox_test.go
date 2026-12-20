@@ -45,7 +45,7 @@ func (placeOrder) Authorize(context.Context, fw.Context, string) (usecase.Grant,
 	return usecase.Public(), nil
 }
 
-func (u placeOrder) Execute(_ context.Context, cx fw.Context, cmd usecase.Authorized[string], _ *database.DB) (*usecase.Plan[orderPlaced], error) {
+func (u placeOrder) Execute(_ context.Context, cx fw.Context, cmd usecase.Authorized[string], _ database.Conn) (*usecase.Plan[orderPlaced], error) {
 	ev := orderPlaced{
 		Meta:     u.events.Metadata(cx, orderPlacedType, "ord_1"),
 		OrderID:  "ord_1",

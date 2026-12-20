@@ -38,9 +38,12 @@ In Go a use case implements `usecase.UseCase[C, E]`:
 type UseCase[C any, E event.Event] interface {
 	Validate(ctx context.Context, cx fw.Context, cmd C) error
 	Authorize(ctx context.Context, cx fw.Context, cmd C) (Grant, error)
-	Execute(ctx context.Context, cx fw.Context, cmd Authorized[C], db *database.DB) (*Plan[E], error)
+	Execute(ctx context.Context, cx fw.Context, cmd Authorized[C], db database.Conn) (*Plan[E], error)
 }
 ```
+
+Read through `db` (pass it to the repository's `Find`), not through a `*database.DB` the use case
+kept: in a joined run `db` is the caller's transaction.
 
 A Go use case with nothing to validate embeds `usecase.NoValidation[C]` instead of writing an empty
 `Validate`; `Execute`, `Load` and `AuthorizeLoaded` receive `usecase.Authorized[C]`, the proof only
@@ -107,7 +110,7 @@ fail where it should be acknowledged.
 - **Every `UPDATE` and `DELETE` of an aggregate matches `id`, `client_id` and `version`.** Without
   the version guard, concurrent edits overwrite each other silently. In Go, `seronivet`'s
   `versioncheck` analyzer flags `Repository.Update` and `Repository.Delete` implementations that
-  touch `pgx.Tx` while discarding `usecase.VersionCheck`.
+  write through the transaction while discarding `usecase.VersionCheck`.
 - **Model domain commands, not CRUD `PATCH` updates.** The framework intentionally omits a
   three-state `Patch<T>` (`Absent` / `Null` / `Value`) type: express state changes as explicit
   task-based commands (`ClearDeliveryNote`, `AssignDriver`, `CancelOrder`) or full master-data

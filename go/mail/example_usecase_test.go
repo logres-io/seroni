@@ -54,7 +54,7 @@ func (RaiseInvoiceUseCase) Authorize(_ context.Context, cx fw.Context, _ RaiseIn
 // row goes to the outbox in the plan's transaction, so the customer is mailed if and only if the
 // invoice was issued; nothing is sent while the use case runs. A message that mail.New refuses is
 // a bug of the use case, so it is returned as it is and the run fails as INTERNAL.
-func (u RaiseInvoiceUseCase) Execute(_ context.Context, cx fw.Context, cmd usecase.Authorized[RaiseInvoice], _ *database.DB) (*usecase.Plan[InvoiceRaised], error) {
+func (u RaiseInvoiceUseCase) Execute(_ context.Context, cx fw.Context, cmd usecase.Authorized[RaiseInvoice], _ database.Conn) (*usecase.Plan[InvoiceRaised], error) {
 	c := cmd.Command()
 	inv := Invoice{ID: u.Ids.Generate(), Customer: c.Customer, Email: c.Email}
 	msg, err := mail.New(raisedMail,

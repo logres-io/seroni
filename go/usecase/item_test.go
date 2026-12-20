@@ -17,7 +17,7 @@ func TestAnOutboxItemIsWrittenInPlanOrderForTheContextsClient(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	written := 0
-	d := e.define(t, testCase{execute: func(_ context.Context, cx fw.Context, _ cmd, _ *database.DB) (*usecase.Plan[thingEvent], error) {
+	d := e.define(t, testCase{execute: func(_ context.Context, cx fw.Context, _ cmd, _ database.Conn) (*usecase.Plan[thingEvent], error) {
 		// no aggregate step: an item is not an append, so the plan is not refused as appends only
 		return usecase.NewPlan(e.created(cx, thing{id: "thg_item"}),
 			usecase.ItemStep(usecase.OutboxItem{Type: usecase.OutboxUsage, ID: "0ABCDEFGHJKMT", Payload: `{"id":"0ABCDEFGHJKMT"}`}, func() { written++ })), nil
@@ -49,7 +49,7 @@ func TestAMalformedOutboxItemFailsTheRun(t *testing.T) {
 		"no payload":   {Type: usecase.OutboxUsage, ID: "a"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			d := e.define(t, testCase{execute: func(_ context.Context, cx fw.Context, _ cmd, _ *database.DB) (*usecase.Plan[thingEvent], error) {
+			d := e.define(t, testCase{execute: func(_ context.Context, cx fw.Context, _ cmd, _ database.Conn) (*usecase.Plan[thingEvent], error) {
 				return usecase.NewPlan(e.created(cx, thing{id: "thg_bad"}), usecase.ItemStep(item, nil)), nil
 			}})
 			_, err := d.Run(t.Context(), e.cx, cmd{})
@@ -64,7 +64,7 @@ func TestAMalformedOutboxItemFailsTheRun(t *testing.T) {
 func TestTwoOutboxItemsWithOneIDAreAUniqueViolation(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	d := e.define(t, testCase{execute: func(_ context.Context, cx fw.Context, _ cmd, _ *database.DB) (*usecase.Plan[thingEvent], error) {
+	d := e.define(t, testCase{execute: func(_ context.Context, cx fw.Context, _ cmd, _ database.Conn) (*usecase.Plan[thingEvent], error) {
 		item := usecase.OutboxItem{Type: usecase.OutboxUsage, ID: "dup", Payload: "{}"}
 		return usecase.NewPlan(e.created(cx, thing{id: "thg_dup"}), usecase.ItemStep(item, nil), usecase.ItemStep(item, nil)), nil
 	}})

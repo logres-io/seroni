@@ -37,7 +37,7 @@ func Repository[A any, I comparable](t *testing.T, h Harness[A, I]) {
 	acme, other := fw.MustClientID("acme"), fw.MustClientID("other")
 	inTx := func(t *testing.T, f func(tx *database.Tx) error) {
 		t.Helper()
-		if err := pgx.BeginFunc(t.Context(), h.DB.Pool(), func(tx pgx.Tx) error { return f(dbtx.New(tx)) }); err != nil {
+		if err := pgx.BeginFunc(t.Context(), dbtx.Own(h.DB.Pool()), func(tx pgx.Tx) error { return f(dbtx.New(tx)) }); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -127,12 +127,31 @@ func Repository[A any, I comparable](t *testing.T, h Harness[A, I]) {
 
 // Begin starts a READ COMMITTED transaction on db and returns it as the handle
 // [usecase.Defined.RunJoined] takes, for a test that plays the caller owning the transaction
-// (production code gets the handle from logres.Once). The test ends it with
-// tx.Conn().Commit or Rollback.
+// (production code gets the handle from logres.Once). The test ends it with [Commit] or
+// [Rollback]: the handle itself cannot, as in production.
 func Begin(ctx context.Context, db *database.DB) (*database.Tx, error) {
-	tx, err := db.Pool().BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	tx, err := dbtx.Own(db.Pool()).BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
 		return nil, err
 	}
 	return dbtx.New(tx), nil
 }
+
+// InTx runs work in a transaction of its own on db, as the framework helper that owns one does
+// in production (logres.Once): work is handed the *database.Tx that [usecase.Defined.RunJoined],
+// mail.Mails.Send and doclinks.Links.Write take, the transaction is committed when work returns
+// nil (the after-commit functions of the use cases that joined it then run) and rolled back when
+// it returns an error, which InTx returns.
+func InTx(ctx context.Context, db *database.DB, work func(tx *database.Tx) error) error {
+	return pgx.BeginTxFunc(ctx, dbtx.Own(db.Pool()), pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+		return work(dbtx.New(tx))
+	})
+}
+
+// Commit commits a transaction made by [Begin], as the helper that owns one does in production:
+// the after-commit functions of the use cases that joined it run once it is committed.
+func Commit(ctx context.Context, tx *database.Tx) error { return dbtx.Raw(tx).Commit(ctx) }
+
+// Rollback rolls back a transaction made by [Begin]: what the use cases that joined it wrote is
+// gone, and their after-commit functions never run.
+func Rollback(ctx context.Context, tx *database.Tx) error { return dbtx.Raw(tx).Rollback(ctx) }

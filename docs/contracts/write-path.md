@@ -219,7 +219,7 @@ is `CONFLICT` / `STALE_AGGREGATE`. `n` is 2 to 10.
 Application code never begins, commits or rolls back a transaction, and never writes outside a
 plan in a use case.
 
-## 4a. Running inside the caller's transaction (amendment 2026-10-18, friction F13)
+## 4a. Running inside the caller's transaction (amendment 2026-10-18, friction F13; amended 2026-12-20)
 
 `UseCases.run(useCase, context, command, Tx joined)` runs the same attempts on the caller's
 connection instead of opening its own, so a use case composes with work that owns the transaction
@@ -227,20 +227,66 @@ connection instead of opening its own, so a use case composes with work that own
 
 1. `joined` is `Tx.of(connection)` for a connection in a transaction (auto-commit off); anything
    else is an `IllegalArgumentException` (a programming error, not an outcome).
-2. Steps 1 to 3 of section 4 are unchanged. Steps 4 to 6 become: take a savepoint, apply the plan's
-   writes, the events and the audit row on the caller's connection, release the savepoint. **The
-   runner never begins, commits or rolls back the caller's transaction**; `Committed` means "applied
-   in your transaction", visible to others when the caller commits and gone if the caller rolls back.
-3. A stale aggregate, a serialization failure, a deadlock, a unique violation or any other failed
-   step rolls the attempt back **to the savepoint**: the caller's earlier work in the transaction
-   survives and the transaction stays usable. The result and the conflict policy are those of
-   section 4. A retry runs the whole attempt again on the same transaction.
+2. Step 1 of section 4 (validate, authorize) is unchanged: it touches no database. Then the
+   attempt **takes a savepoint**, and everything else runs under it on the caller's connection:
+   step 2 (load, the record-level check, execute), the checks of step 3, the plan's writes, the
+   events and the audit row. Then the savepoint is released. **The runner never begins, commits or
+   rolls back the caller's transaction**; `Committed` means "applied in your transaction", visible
+   to others when the caller commits and gone if the caller rolls back. *(Amended 2026-12-20: the
+   savepoint was taken after execute, around the writes only.)*
+3. A stale aggregate, a serialization failure, a deadlock, a unique violation, **a read that fails
+   in load or execute**, or any other failed step rolls the attempt back **to the savepoint**: the
+   caller's earlier work in the transaction survives and the transaction stays usable. A run that
+   is rejected or changes nothing leaves the transaction as it found it. The result and the
+   conflict policy are those of section 4. A retry runs the whole attempt again on the same
+   transaction.
 4. The isolation level is the caller's. Retrying a conflict assumes READ COMMITTED (what `once`
    uses): under a stronger level the retry would read the same snapshot and conflict again.
-5. What does **not** join: reads a use case makes through its repository's `find(db, ...)` use the
-   database's own connections, so they do not see the caller's uncommitted writes; and anything that
-   is not the database. An HTTP call, an email or a message send is outside every transaction and is
-   not made atomic by this: make such a call idempotent (the dispatch job id is the key).
+5. **Reads join** *(amended 2026-12-20; they did not)*. What load and execute read through the
+   connection the runner hands them is read on the caller's connection, inside the caller's
+   transaction:
+   - the use case **sees the caller's uncommitted writes**, and those of an earlier joined run in
+     the same transaction. A second run on a record the first one changed finds the version the
+     first left, so it is not stale; a run can load what the caller inserted a statement earlier;
+   - the run **takes no second connection**. The old rule made a joined run wait for a pooled
+     connection while holding the caller's, so a pool whose connections were all held by callers
+     in a joined run waited on itself until a time-out;
+   - a plan composed from another use case (section 3b) reads on the same connection, because the
+     composing use case hands its own on.
+
+   A use case that reads from a database handle it kept (not the one it was handed) still reads
+   on the pool, outside the transaction: that is the mistake this rule exists to prevent, and the
+   Go analyzer `writeboundary` cannot see it. What a run reads when it is **not** joined is
+   unchanged: on the pool, before its transaction begins.
+6. What does **not** join is anything that is not the database. An HTTP call, an email or a
+   message send is outside every transaction and is not made atomic by this: make such a call
+   idempotent (the dispatch job id is the key).
+7. **After-commit functions wait for the caller's commit** *(amended 2026-12-20; section 7,
+   "a function run after the commit")*. The functions of a joined run are handed to the caller's
+   transaction when the savepoint is released. The transaction's owner runs them once, in the
+   order the runs were applied, after its commit succeeds; a rollback, or a commit that fails,
+   drops them. A run rolled back to its savepoint leaves none. So a joined run needs a transaction
+   whose commit the framework sees, which is every transaction a framework helper hands to
+   application code; one that is not is refused (Go: `INTERNAL` / `BEGIN`, logged as a bug; Java:
+   `IllegalArgumentException`, as for auto-commit).
+
+Per language (2026-12-20):
+
+| | the connection load and execute are handed | who runs the after-commit functions |
+|---|---|---|
+| Go | `database.Conn` (was `*database.DB`): the five statement methods sqlc's `DBTX` asks for, so `dbq.New(db)`. `*database.DB` is one (the pool); in a joined run it is the savepoint. `Repository.Find(ctx, db, ...)`, `PlanOf(ctx, cx, auth, db, uc, cmd)` and its three siblings, `Defined.Plan(ctx, cx, auth, db, cmd)` and `Defined.PlanAuthorized(ctx, cx, db, cmd)` take it | every transaction the framework hands out is begun through the internal `dbtx.Own`, whose `Commit` runs them and whose `Rollback` drops them |
+| Java | unchanged in signature: `Repository.find(Database db, ...)`. For the phases of a joined attempt the runner binds the caller's connection to its `Database`, and `db.dataSource().getConnection()` answers with it (closing it does nothing; ending the transaction through it throws) | the connection every `Database` hands out: its `commit()` runs them, its `rollback()` and `close()` drop them. A joined run on a connection that is not a framework `Database`'s is an `IllegalArgumentException` |
+| Rust | `&Reader<'_>` (was `&Db`): `reader.conn().await?` is the connection to run one statement on, a pooled one or the caller's | `Tx::commit` runs them; `Tx::rollback` and dropping the `Tx` drop them |
+| TypeScript | unchanged: `Db \| Tx`, the caller's `Tx` in a joined run (it already was; the savepoint is new) | `OwnedTx.commit()` runs them; `rollback()` drops them |
+
+**Go: the transaction's connection is sealed (2026-12-20).** `(*database.Tx).Conn()` returned the
+`pgx.Tx`, whose `Commit` and `Rollback` a repository or a receiver's work could call. It returns a
+`database.Conn` now, a type of the framework's own with no way to the transaction's end, and
+`mail.Mails.Send`, `doclinks.Links.Write` and `push.Pushes.Publish` take the `*database.Tx` the
+helper handed out, not a `pgx.Tx`. (`push.Pushes.PublishBatch` keeps the `pgx.Tx`: it is the
+host's call, and a host begins its own transactions.) The analyzer `writeboundary` reports a write statement (`Exec`, `CopyFrom`, `SendBatch`)
+on the `database.Conn` or `*database.DB` inside `Load`, `Execute` or an HTTP handler: the
+connection a use case is handed is for reading.
 
 ## 5. Errors
 
@@ -396,9 +442,12 @@ processor reads them unchanged:
   steps, after the run's transaction commits and before `Run` returns, with the run's context (the
   one `Run` was given, carrying the run's span), so a line logged with it carries `trace_id` and
   `span_id`. It runs for the attempt that committed only: never for an
-  attempt discarded by a conflict, never when the run fails or rolls back. **Limit:** in a joined
-  run (section 4a) the runner cannot see the caller's commit, so `fn` runs when the run's savepoint
-  is released, and the caller's transaction may still roll back afterwards. A panic in `fn` is
+  attempt discarded by a conflict, never when the run fails or rolls back. **In a joined run**
+  (section 4a, item 7; amended 2026-12-20) `fn` runs after the **caller's** commit, not when the
+  run's savepoint is released, and never when the caller rolls back; it then runs after the joined
+  `Run` has returned, still with the run's context. *(Until 2026-12-20 it ran when the savepoint
+  was released, so a mail sent with a direct driver went out for a transaction that then rolled
+  back.)* A panic in `fn` is
   recovered and logged at ERROR, and the run stays committed; a nil `fn` does nothing. A `NoChange`
   plan has no steps, so it carries none. It is the modules' seam (the mail module's metric and log
   line); an application's after-commit work is a receiver of the event, not this. Java built
@@ -782,11 +831,13 @@ rows to records); M2b replaces hand-written mapping with generated code.
 
 ## Conformance vectors (2026-10-18)
 
-`conformance/usecase/scenarios.json` (54 scenarios, written by `UseCaseScenariosConformanceTest` against
+`conformance/usecase/scenarios.json` (56 scenarios, written by `UseCaseScenariosConformanceTest` against
 PostgreSQL): the phase order and which phases run (section 3a), conflicts under `fail` and `retry`,
 SQLSTATE `40001`, `40P01` and `23505`, every step code (`VALIDATE` through `COMMIT`, `BEGIN` included),
 `CROSS_CLIENT_WRITE`, `INTERRUPTED`, and the joined runs of section 4a (commit and rollback by the caller,
-the savepoint, a retry on the caller's transaction, the auto-commit argument error). The sink's events stand for
+the savepoint, a retry on the caller's transaction, the auto-commit argument error, and since 2026-12-20 a
+run that edits the row the caller inserted in the same transaction and a second run on the record the first
+changed). The sink's events stand for
 the outbox rows (`outbox/outbox.json` covers the rows themselves). Not in the contract and not in the vector:
 the joined run names its savepoint-release step `SAVEPOINT`, and a repository that affects more than one row is
 `INTERNAL`/`PERSIST`. The codes `PERMISSION_REQUIRED` and `NOT_AUTHORIZED` do not exist in the Java framework

@@ -424,7 +424,8 @@ func (m *Mails) item(cx fw.Context, id string, msg Message) usecase.OutboxItem {
 	return usecase.OutboxItem{Type: usecase.OutboxMail, ID: id, Payload: Item(cx, id, msg)}
 }
 
-// Send writes a mail in a transaction the caller owns (mail contract section 4), for cx's client:
+// Send writes a mail in tx, the transaction a framework helper handed the caller's work
+// (logres.Once, a workflow state, a long run's step; mail contract section 4), for cx's client:
 // with the platform driver a MAIL row, sent by the platform only if tx commits. For a receiver that
 // only notifies; a use case adds [Mails.Mail]'s step to its plan instead. It is counted and logged
 // when it is written, since the module cannot see the caller's commit. The error is
@@ -434,7 +435,7 @@ func (m *Mails) item(cx fw.Context, id string, msg Message) usecase.OutboxItem {
 // module cannot see the caller's commit and must not send a mail for a transaction that rolls
 // back. Use [Mails.Mail] in a use case (sent after the commit), [Mails.SendAlone] from a dispatch
 // job's handler (durable), or the platform driver.
-func (m *Mails) Send(ctx context.Context, tx pgx.Tx, cx fw.Context, msg Message) error {
+func (m *Mails) Send(ctx context.Context, tx *database.Tx, cx fw.Context, msg Message) error {
 	if cx.IsZero() {
 		return fw.ErrZeroContext
 	}
@@ -453,7 +454,7 @@ func (m *Mails) Send(ctx context.Context, tx pgx.Tx, cx fw.Context, msg Message)
 	defer span.End()
 	id := m.ids.Generate()
 	if m.driver == DriverPlatform {
-		if err := m.outbox.WriteItem(ctx, dbtx.New(tx), cx, m.item(cx, id, msg)); err != nil {
+		if err := m.outbox.WriteItem(ctx, tx, cx, m.item(cx, id, msg)); err != nil {
 			span.Fail(err)
 			return err
 		}

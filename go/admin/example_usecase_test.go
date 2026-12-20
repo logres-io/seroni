@@ -70,7 +70,7 @@ func (WaiveFeeUseCase) Authorize(_ context.Context, cx fw.Context, _ WaiveFee) (
 }
 
 // Execute plans the waiver and the event.
-func (u WaiveFeeUseCase) Execute(_ context.Context, cx fw.Context, cmd usecase.Authorized[WaiveFee], _ *database.DB) (*usecase.Plan[FeeWaived], error) {
+func (u WaiveFeeUseCase) Execute(_ context.Context, cx fw.Context, cmd usecase.Authorized[WaiveFee], _ database.Conn) (*usecase.Plan[FeeWaived], error) {
 	c := cmd.Command()
 	w := FeeWaiver{ID: u.Ids.Generate(), InvoiceID: c.InvoiceID, Reason: c.Reason}
 	ev := FeeWaived{Meta: u.Events.Metadata(cx, feeWaived, c.InvoiceID), InvoiceID: c.InvoiceID}

@@ -35,7 +35,7 @@ func (wfStartUC) Authorize(context.Context, fw.Context, struct{}) (usecase.Grant
 	return usecase.Public(), nil
 }
 
-func (u wfStartUC) Execute(_ context.Context, cx fw.Context, _ usecase.Authorized[struct{}], _ *database.DB) (*usecase.Plan[wfStartedEvt], error) {
+func (u wfStartUC) Execute(_ context.Context, cx fw.Context, _ usecase.Authorized[struct{}], _ database.Conn) (*usecase.Plan[wfStartedEvt], error) {
 	started, err := workflow.Start(u.wf, cx, u.kind, struct{}{})
 	if err != nil {
 		return nil, err

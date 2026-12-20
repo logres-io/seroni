@@ -553,7 +553,7 @@ type gated struct {
 
 func newGated() *gated { return &gated{loaded: make(chan struct{}), proceed: make(chan struct{})} }
 
-func (g *gated) Find(ctx context.Context, db *database.DB, client fw.ClientID, tid domain.TicketID) (usecase.Loaded[domain.Ticket], bool, error) {
+func (g *gated) Find(ctx context.Context, db database.Conn, client fw.ClientID, tid domain.TicketID) (usecase.Loaded[domain.Ticket], bool, error) {
 	l, found, err := g.Repository.Find(ctx, db, client, tid)
 	g.once.Do(func() {
 		close(g.loaded)

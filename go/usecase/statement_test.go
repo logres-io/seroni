@@ -27,7 +27,7 @@ func TestAStatementIsWrittenInPlanOrderAndCommitsWithTheChange(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	var before, after int64
-	d := e.define(t, testCase{execute: func(_ context.Context, cx fw.Context, _ cmd, _ *database.DB) (*usecase.Plan[thingEvent], error) {
+	d := e.define(t, testCase{execute: func(_ context.Context, cx fw.Context, _ cmd, _ database.Conn) (*usecase.Plan[thingEvent], error) {
 		t1 := thing{id: "thg_stmt", name: "first"}
 		return usecase.NewPlan(e.created(cx, t1),
 			rename(cx, "thg_stmt", "too-early", &before), // the row does not exist yet
@@ -57,9 +57,9 @@ func TestAPlanOfAnEventAndAStatementIsAllowed(t *testing.T) {
 		t.Fatal(err)
 	}
 	var seen int64
-	d := e.define(t, testCase{execute: func(_ context.Context, cx fw.Context, _ cmd, db *database.DB) (*usecase.Plan[thingEvent], error) {
+	d := e.define(t, testCase{execute: func(_ context.Context, cx fw.Context, _ cmd, db database.Conn) (*usecase.Plan[thingEvent], error) {
 		var id string
-		if err := db.Pool().QueryRow(t.Context(), "SELECT id FROM things WHERE name = 'old'").Scan(&id); err != nil {
+		if err := db.QueryRow(t.Context(), "SELECT id FROM things WHERE name = 'old'").Scan(&id); err != nil {
 			return nil, err
 		}
 		return usecase.NewPlan(e.created(cx, thing{id: id}), rename(cx, id, "new", &seen)), nil
@@ -89,7 +89,7 @@ func TestAMalformedStatementFailsTheRunAndWritesNothing(t *testing.T) {
 		"no function": {func(cx fw.Context) usecase.Step { return usecase.Statement(cx, nil) }, "INVALID_STATEMENT"},
 	}
 	for name, c := range cases {
-		d := e.define(t, testCase{execute: func(_ context.Context, cx fw.Context, _ cmd, _ *database.DB) (*usecase.Plan[thingEvent], error) {
+		d := e.define(t, testCase{execute: func(_ context.Context, cx fw.Context, _ cmd, _ database.Conn) (*usecase.Plan[thingEvent], error) {
 			t1 := thing{id: "thg_bad", name: name}
 			return usecase.NewPlan(e.created(cx, t1), usecase.Insert(usecase.NewFresh(cx, t1), thingRepo{}), c.step(cx)), nil
 		}})
@@ -105,7 +105,7 @@ func TestAStatementsFailureIsClassifiedAndRollsTheRunBack(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	run := func(write func(ctx context.Context, tx *database.Tx) error) error {
-		d := e.define(t, testCase{execute: func(_ context.Context, cx fw.Context, c cmd, _ *database.DB) (*usecase.Plan[thingEvent], error) {
+		d := e.define(t, testCase{execute: func(_ context.Context, cx fw.Context, c cmd, _ database.Conn) (*usecase.Plan[thingEvent], error) {
 			t1 := thing{id: e.boot.Ids().Prefixed(fw.MustIDPrefix("thg")), name: c.Name}
 			return usecase.NewPlan(e.created(cx, t1), usecase.Insert(usecase.NewFresh(cx, t1), thingRepo{}), usecase.Statement(cx, write)), nil
 		}})
@@ -128,7 +128,7 @@ func TestInAJoinedRunAStatementIsWrittenUnderTheSavepoint(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	var seen int64
-	d := e.define(t, testCase{execute: func(_ context.Context, cx fw.Context, _ cmd, _ *database.DB) (*usecase.Plan[thingEvent], error) {
+	d := e.define(t, testCase{execute: func(_ context.Context, cx fw.Context, _ cmd, _ database.Conn) (*usecase.Plan[thingEvent], error) {
 		t1 := thing{id: "thg_joined_stmt", name: "joined"}
 		return usecase.NewPlan(e.created(cx, t1), usecase.Insert(usecase.NewFresh(cx, t1), thingRepo{}),
 			rename(cx, "thg_joined_stmt", "joined-renamed", &seen)), nil
@@ -143,7 +143,7 @@ func TestInAJoinedRunAStatementIsWrittenUnderTheSavepoint(t *testing.T) {
 	if seen != 1 || e.count(t, "SELECT count(*) FROM things") != 0 {
 		t.Fatalf("saw %d rows; another connection must not see the row before the caller commits", seen)
 	}
-	if err := tx.Conn().Commit(t.Context()); err != nil {
+	if err := usecasetest.Commit(t.Context(), tx); err != nil {
 		t.Fatal(err)
 	}
 	if n := e.count(t, "SELECT count(*) FROM things WHERE name = 'joined-renamed'"); n != 1 {

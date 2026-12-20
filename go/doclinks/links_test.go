@@ -14,8 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
 	"seroni.logres.io/go/database"
 	"seroni.logres.io/go/doclinks"
 	"seroni.logres.io/go/doclinks/doclinkstest"
@@ -23,6 +21,7 @@ import (
 	"seroni.logres.io/go/mail"
 	"seroni.logres.io/go/mail/mailtest"
 	"seroni.logres.io/go/usecase"
+	"seroni.logres.io/go/usecase/usecasetest"
 )
 
 const invoiceKey = "clients/acme/invoices/inv-1.pdf"
@@ -489,7 +488,7 @@ func TestWriteWritesTheRowInTheCallersTransaction(t *testing.T) {
 		t.Fatal(err)
 	}
 	// rolled back: nothing
-	_ = pgx.BeginFunc(ctx, r.db.Pool(), func(tx pgx.Tx) error {
+	_ = usecasetest.InTx(ctx, r.db, func(tx *database.Tx) error {
 		if err := r.links.Write(ctx, tx, k); err != nil {
 			t.Fatal(err)
 		}
@@ -498,7 +497,7 @@ func TestWriteWritesTheRowInTheCallersTransaction(t *testing.T) {
 	if r.count("SELECT count(*) FROM fw_document_links") != 0 {
 		t.Fatal("a rolled-back link was kept")
 	}
-	if err := pgx.BeginFunc(ctx, r.db.Pool(), func(tx pgx.Tx) error {
+	if err := usecasetest.InTx(ctx, r.db, func(tx *database.Tx) error {
 		if err := r.links.Write(ctx, tx, k); err != nil {
 			return err
 		}
@@ -512,7 +511,7 @@ func TestWriteWritesTheRowInTheCallersTransaction(t *testing.T) {
 	if err := r.links.Write(ctx, nil, k); err == nil {
 		t.Error("Write without a transaction")
 	}
-	if err := pgx.BeginFunc(ctx, r.db.Pool(), func(tx pgx.Tx) error { return r.links.Write(ctx, tx, doclinks.Link{}) }); !errors.Is(err, doclinks.ErrZeroLink) {
+	if err := usecasetest.InTx(ctx, r.db, func(tx *database.Tx) error { return r.links.Write(ctx, tx, doclinks.Link{}) }); !errors.Is(err, doclinks.ErrZeroLink) {
 		t.Errorf("the zero Link: %v", err)
 	}
 }

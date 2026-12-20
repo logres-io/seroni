@@ -59,7 +59,7 @@ func (PlaceOrderUseCase) Authorize(_ context.Context, cx fw.Context, _ PlaceOrde
 }
 
 // Execute returns the plan: the event and the insert.
-func (u PlaceOrderUseCase) Execute(_ context.Context, cx fw.Context, cmd usecase.Authorized[PlaceOrder], _ *database.DB) (*usecase.Plan[OrderPlaced], error) {
+func (u PlaceOrderUseCase) Execute(_ context.Context, cx fw.Context, cmd usecase.Authorized[PlaceOrder], _ database.Conn) (*usecase.Plan[OrderPlaced], error) {
 	order := Order{ID: u.Ids.Generate(), Customer: cmd.Command().Customer}
 	placed := OrderPlaced{Meta: u.Events.Metadata(cx, orderPlaced, order.ID), OrderID: order.ID, Customer: order.Customer}
 	return usecase.NewPlan(placed, usecase.Insert(usecase.NewFresh(cx, order), u.Orders)), nil

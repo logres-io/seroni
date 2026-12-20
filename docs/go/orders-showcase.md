@@ -208,8 +208,8 @@ generated code is stale.
 ```go
 type OrderRepository struct{}
 
-func (OrderRepository) Find(ctx context.Context, db *database.DB, client fw.ClientID, id OrderID) (usecase.Loaded[Order], bool, error) {
-	q := dbq.New(db.Pool())
+func (OrderRepository) Find(ctx context.Context, db database.Conn, client fw.ClientID, id OrderID) (usecase.Loaded[Order], bool, error) {
+	q := dbq.New(db)
 	row, err := q.OrderFind(ctx, dbq.OrderFindParams{ID: id, ClientID: client.String()})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return usecase.Loaded[Order]{}, false, nil
@@ -272,7 +272,7 @@ func (AddLineUseCase) Authorize(_ context.Context, cx fw.Context, _ AddLine) (us
 	return cx.Require(OrdersWrite)     // AUTHORIZATION when the principal lacks it (M4c)
 }
 
-func (u AddLineUseCase) Execute(ctx context.Context, cx fw.Context, a usecase.Authorized[AddLine], db *database.DB) (*usecase.Plan[OrderLineAdded], error) {
+func (u AddLineUseCase) Execute(ctx context.Context, cx fw.Context, a usecase.Authorized[AddLine], db database.Conn) (*usecase.Plan[OrderLineAdded], error) {
 	cmd := a.Command()
 	loaded, found, err := u.Orders.Find(ctx, db, cx.Client(), cmd.Order)   // load once
 	if err != nil {

@@ -29,7 +29,7 @@ func (CancelShipmentUseCase) Authorize(_ context.Context, cx fw.Context, _ Cance
 }
 
 // Load finds the shipment.
-func (u CancelShipmentUseCase) Load(ctx context.Context, cx fw.Context, cmd usecase.Authorized[CancelShipment], db *database.DB) (usecase.Loaded[Shipment], bool, error) {
+func (u CancelShipmentUseCase) Load(ctx context.Context, cx fw.Context, cmd usecase.Authorized[CancelShipment], db database.Conn) (usecase.Loaded[Shipment], bool, error) {
 	return u.Shipments.Find(ctx, db, cx.Client(), cmd.Command().ShipmentID)
 }
 
@@ -39,7 +39,7 @@ func (CancelShipmentUseCase) WhenMissing() *usecase.Error {
 }
 
 // Execute deletes the shipment.
-func (u CancelShipmentUseCase) Execute(_ context.Context, cx fw.Context, cmd usecase.Authorized[CancelShipment], s usecase.Loaded[Shipment], _ *database.DB) (*usecase.Plan[ShipmentCancelled], error) {
+func (u CancelShipmentUseCase) Execute(_ context.Context, cx fw.Context, cmd usecase.Authorized[CancelShipment], s usecase.Loaded[Shipment], _ database.Conn) (*usecase.Plan[ShipmentCancelled], error) {
 	ev := ShipmentCancelled{Meta: meta(cx, shipmentCancelled, s.Get().ID), ShipmentID: s.Get().ID}
 	return usecase.NewPlan(ev, usecase.Delete(s, u.Shipments)), nil
 }

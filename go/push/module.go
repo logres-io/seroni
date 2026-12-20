@@ -536,14 +536,23 @@ func (p *Pushes) RunnerOption() usecase.RunnerOption {
 // writes its own log, which has none of them.
 var ErrHostOptions = errors.New("push: publish options are for a service's PUSH row; a host's log has none of them")
 
-// Publish writes a push in a transaction the caller owns (push contract section 2), for cx's
-// client, only if tx commits: for a service a PUSH row of the application's outbox, which the Logres
-// push gateway delivers (section 18); for a host a row of its own log's outbox and a notification.
-// A use case uses usecase.Push instead. opts are the options of that step (usecase.PushID,
-// usecase.PushMessageGroup, usecase.PushUngrouped, usecase.PushClientCode) and mean the same here;
-// a host refuses them with [ErrHostOptions]. The error is an [*InvalidPushError] for data over
-// push.max-data-bytes or a refused option, or the database's.
-func (p *Pushes) Publish(ctx context.Context, tx pgx.Tx, cx fw.Context, push Push, opts ...usecase.PushOption) error {
+// Publish writes a push in the transaction a framework helper handed the caller (logres.Once; push
+// contract section 2), for cx's client, only if tx commits: for a service a PUSH row of the
+// application's outbox, which the Logres push gateway delivers (section 18); for a host a row of
+// its own log's outbox and a notification. A use case uses usecase.Push instead. opts are the
+// options of that step (usecase.PushID, usecase.PushMessageGroup, usecase.PushUngrouped,
+// usecase.PushClientCode) and mean the same here; a host refuses them with [ErrHostOptions]. The
+// error is an [*InvalidPushError] for data over push.max-data-bytes or a refused option, or the
+// database's.
+func (p *Pushes) Publish(ctx context.Context, tx *database.Tx, cx fw.Context, push Push, opts ...usecase.PushOption) error {
+	if tx == nil {
+		return errors.New("push: Publish needs the transaction it was handed (PublishAlone writes in one of its own)")
+	}
+	return p.publish(ctx, dbtx.Raw(tx), cx, push, opts...)
+}
+
+// publish is Publish on the pgx transaction, for the module and the framework's own workers.
+func (p *Pushes) publish(ctx context.Context, tx pgx.Tx, cx fw.Context, push Push, opts ...usecase.PushOption) error {
 	if cx.IsZero() {
 		return fw.ErrZeroContext
 	}
@@ -595,7 +604,9 @@ type Publication struct {
 }
 
 // PublishBatch writes pushes, each for its own Context's client, in a transaction the caller owns,
-// with one statement: either every row and the notification exist when tx commits, or none. Every
+// with one statement: either every row and the notification exist when tx commits, or none. It
+// is the host's call (the platform gateway, which begins its own transactions on its own pool), so
+// it takes the pgx transaction; a service's code has a *database.Tx and calls [Pushes.Publish]. Every
 // item is checked first (a zero Context, a zero Push, data over the limit), so a refused item is
 // reported, with its position, before anything is written. The rows get outbox ids in the order
 // given, so the log keeps that order. An empty batch writes nothing. The platform gateway writes
@@ -662,7 +673,7 @@ func (p *Pushes) Drain() {
 // PublishAlone is [Pushes.Publish] in a transaction of its own on the default database instance.
 func (p *Pushes) PublishAlone(ctx context.Context, cx fw.Context, push Push, opts ...usecase.PushOption) error {
 	return pgx.BeginTxFunc(ctx, p.db.Pool(), pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
-		return p.Publish(ctx, tx, cx, push, opts...)
+		return p.publish(ctx, tx, cx, push, opts...)
 	})
 }
 

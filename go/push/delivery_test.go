@@ -14,6 +14,7 @@ import (
 	"seroni.logres.io/go/database"
 	"seroni.logres.io/go/fw"
 	"seroni.logres.io/go/fwtest"
+	"seroni.logres.io/go/internal/dbtx"
 	"seroni.logres.io/go/internal/pushrow"
 	"seroni.logres.io/go/metrics"
 	"seroni.logres.io/go/redisfw"
@@ -38,7 +39,7 @@ func TestRolledBackTransactionSendsNothing(t *testing.T) {
 		c := orderStream(t, n, "")
 		p, _ := New("test:order:1", "order.updated", map[string]any{"v": "rolled back"})
 		err := pgx.BeginTxFunc(t.Context(), n.db.Pool(), pgx.TxOptions{}, func(tx pgx.Tx) error {
-			if err := n.p.Publish(t.Context(), tx, fw.ContextFor(acme), p); err != nil {
+			if err := n.p.Publish(t.Context(), dbtx.New(tx), fw.ContextFor(acme), p); err != nil {
 				return err
 			}
 			return errors.New("roll back")
@@ -67,7 +68,7 @@ func TestOutOfOrderCommitsArriveInLogOrderWithoutGap(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer func() { _ = tx1.Rollback(context.WithoutCancel(t.Context())) }()
-		if err := n.p.Publish(t.Context(), tx1, fw.ContextFor(acme), first); err != nil { // the lower outbox id
+		if err := n.p.Publish(t.Context(), dbtx.New(tx1), fw.ContextFor(acme), first); err != nil { // the lower outbox id
 			t.Fatal(err)
 		}
 		if err := n.p.PublishAlone(t.Context(), fw.ContextFor(acme), second); err != nil { // commits first

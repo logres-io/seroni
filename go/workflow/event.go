@@ -113,7 +113,7 @@ func (w *Workflows) pushChanged(ctx context.Context, cx fw.Context, tx pgx.Tx, r
 	if err != nil {
 		return err
 	}
-	if err := w.pushes.Publish(ctx, tx, cx, p); err != nil {
+	if err := w.pushes.Publish(ctx, dbtx.New(tx), cx, p); err != nil {
 		return err
 	}
 	_, err = tx.Exec(ctx, markPushedSQL, rec.id, rec.client.String(), now)

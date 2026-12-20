@@ -169,11 +169,11 @@ func (s *scnState) faultState(kind string) (string, bool) {
 // scnRepo is the repository over table thing, with the persist-step faults.
 type scnRepo struct{ st *scnState }
 
-func (r scnRepo) Find(ctx context.Context, db *database.DB, client fw.ClientID, id string) (usecase.Loaded[scnThing], bool, error) {
+func (r scnRepo) Find(ctx context.Context, db database.Conn, client fw.ClientID, id string) (usecase.Loaded[scnThing], bool, error) {
 	var t scnThing
 	var c string
 	var v int64
-	err := db.Pool().QueryRow(ctx, "SELECT id, client_id, version, name, code FROM thing WHERE id = $1 AND client_id = $2", id, client.String()).
+	err := db.QueryRow(ctx, "SELECT id, client_id, version, name, code FROM thing WHERE id = $1 AND client_id = $2", id, client.String()).
 		Scan(&t.id, &c, &v, &t.name, &t.code)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return usecase.Loaded[scnThing]{}, false, nil
@@ -277,7 +277,7 @@ func (u scnUseCase) event(cx fw.Context, t event.Type, id string) scnEvent {
 	return ev
 }
 
-func (u scnUseCase) Execute(ctx context.Context, cx fw.Context, a usecase.Authorized[scnCommand], db *database.DB) (*usecase.Plan[scnEvent], error) {
+func (u scnUseCase) Execute(ctx context.Context, cx fw.Context, a usecase.Authorized[scnCommand], db database.Conn) (*usecase.Plan[scnEvent], error) {
 	u.st.record("execute")
 	c := a.Command()
 	switch u.c.UseCase.Execute {
@@ -355,7 +355,7 @@ type scnLoaded struct{ scnUseCase }
 
 type scnRecord = usecase.Loaded[scnThing]
 
-func (u scnLoaded) Load(ctx context.Context, cx fw.Context, a usecase.Authorized[scnCommand], db *database.DB) (scnRecord, bool, error) {
+func (u scnLoaded) Load(ctx context.Context, cx fw.Context, a usecase.Authorized[scnCommand], db database.Conn) (scnRecord, bool, error) {
 	u.st.record("load")
 	if u.c.UseCase.Load == "throw" {
 		return scnRecord{}, false, errors.New("load blew up: secret text")
@@ -392,7 +392,7 @@ func (u scnChecked) AuthorizeLoaded(_ context.Context, _ fw.Context, _ usecase.A
 	return nil
 }
 
-func (u scnLoaded) Execute(_ context.Context, cx fw.Context, a usecase.Authorized[scnCommand], r scnRecord, _ *database.DB) (*usecase.Plan[scnEvent], error) {
+func (u scnLoaded) Execute(_ context.Context, cx fw.Context, a usecase.Authorized[scnCommand], r scnRecord, _ database.Conn) (*usecase.Plan[scnEvent], error) {
 	u.st.record("execute")
 	switch u.c.UseCase.Execute {
 	case "throw":
@@ -524,7 +524,7 @@ func runScenario(t *testing.T, c *scnCase) {
 
 // compareScenario compares the result, the trace and the rows with the vector's expect block.
 // inTx, when set, reads events and audits through the caller's transaction (a joined run).
-func compareScenario(t *testing.T, c *scnCase, st *scnState, runErr error, side *database.DB, inTx pgx.Tx) {
+func compareScenario(t *testing.T, c *scnCase, st *scnState, runErr error, side *database.DB, inTx database.Conn) {
 	t.Helper()
 	x := c.Expect
 	if (runErr == nil) != (x.Result == "committed") {
@@ -660,7 +660,7 @@ func runJoined(t *testing.T, c *scnCase, st *scnState, d *usecase.Defined[scnCom
 	ended := false
 	t.Cleanup(func() {
 		if !ended {
-			_ = tx.Conn().Rollback(context.WithoutCancel(ctx))
+			_ = usecasetest.Rollback(context.WithoutCancel(ctx), tx)
 		}
 	})
 	if c.Join.CallerInsert {
@@ -691,9 +691,9 @@ func runJoined(t *testing.T, c *scnCase, st *scnState, d *usecase.Defined[scnCom
 	}
 	switch c.Join.End {
 	case "commit":
-		err = tx.Conn().Commit(ctx)
+		err = usecasetest.Commit(ctx, tx)
 	default:
-		err = tx.Conn().Rollback(ctx)
+		err = usecasetest.Rollback(ctx, tx)
 	}
 	ended = true
 	if err != nil {
@@ -708,7 +708,7 @@ func runJoined(t *testing.T, c *scnCase, st *scnState, d *usecase.Defined[scnCom
 	}
 }
 
-func countEvents(t *testing.T, q pgx.Tx) int {
+func countEvents(t *testing.T, q database.Conn) int {
 	t.Helper()
 	var n int
 	if err := q.QueryRow(context.Background(), "SELECT count(*) FROM outbox_messages WHERE type = 'EVENT'").Scan(&n); err != nil {

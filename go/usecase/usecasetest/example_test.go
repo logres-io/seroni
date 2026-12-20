@@ -122,7 +122,7 @@ func ExampleBegin() {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer tx.Conn().Rollback(t.Context()) //nolint:errcheck // a rolled-back test transaction
+		defer usecasetest.Rollback(t.Context(), tx) //nolint:errcheck // a rolled-back test transaction
 		cx := fw.ContextFor(fw.MustClientID("acme"))
 		if _, err := register.RunJoined(t.Context(), cx, RegisterParcel{Destination: "Rotterdam"}, tx); err != nil {
 			t.Fatal(err)

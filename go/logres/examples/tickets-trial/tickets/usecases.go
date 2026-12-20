@@ -136,7 +136,7 @@ func parseTicket(raw string) (domain.TicketID, bool) {
 	return tid, err == nil
 }
 
-func loadTicket(ctx context.Context, store Store, cx fw.Context, db *database.DB, raw string) (usecase.Loaded[domain.Ticket], bool, error) {
+func loadTicket(ctx context.Context, store Store, cx fw.Context, db database.Conn, raw string) (usecase.Loaded[domain.Ticket], bool, error) {
 	tid, ok := parseTicket(raw)
 	if !ok {
 		return usecase.Loaded[domain.Ticket]{}, false, nil
@@ -164,7 +164,7 @@ func (openTicket) Authorize(_ context.Context, cx fw.Context, _ OpenTicketCmd) (
 	return requires(cx, OpenTicket)
 }
 
-func (u openTicket) Execute(ctx context.Context, cx fw.Context, a usecase.Authorized[OpenTicketCmd], db *database.DB) (*usecase.Plan[TicketOpened], error) {
+func (u openTicket) Execute(ctx context.Context, cx fw.Context, a usecase.Authorized[OpenTicketCmd], db database.Conn) (*usecase.Plan[TicketOpened], error) {
 	c := a.Command()
 	now := u.Clock.Now()
 	// The client's own SLA if it set one, else the default: read once, here.
@@ -205,13 +205,13 @@ func (assignTicket) Authorize(_ context.Context, cx fw.Context, _ AssignTicketCm
 	return requires(cx, Work)
 }
 
-func (u assignTicket) Load(ctx context.Context, cx fw.Context, a usecase.Authorized[AssignTicketCmd], db *database.DB) (usecase.Loaded[domain.Ticket], bool, error) {
+func (u assignTicket) Load(ctx context.Context, cx fw.Context, a usecase.Authorized[AssignTicketCmd], db database.Conn) (usecase.Loaded[domain.Ticket], bool, error) {
 	return loadTicket(ctx, u.Tickets, cx, db, a.Command().TicketID)
 }
 
 func (assignTicket) WhenMissing() *usecase.Error { return ticketNotFound() }
 
-func (u assignTicket) Execute(_ context.Context, cx fw.Context, a usecase.Authorized[AssignTicketCmd], loaded usecase.Loaded[domain.Ticket], _ *database.DB) (*usecase.Plan[TicketAssigned], error) {
+func (u assignTicket) Execute(_ context.Context, cx fw.Context, a usecase.Authorized[AssignTicketCmd], loaded usecase.Loaded[domain.Ticket], _ database.Conn) (*usecase.Plan[TicketAssigned], error) {
 	c, t := a.Command(), loaded.Get()
 	if !t.Status.IsActive() {
 		return nil, usecase.BusinessRule(TicketNotAssignable, "A resolved or closed ticket cannot be assigned.")
@@ -252,13 +252,13 @@ func (changeStatus) Authorize(_ context.Context, cx fw.Context, _ ChangeStatusCm
 	return requires(cx, Work)
 }
 
-func (u changeStatus) Load(ctx context.Context, cx fw.Context, a usecase.Authorized[ChangeStatusCmd], db *database.DB) (usecase.Loaded[domain.Ticket], bool, error) {
+func (u changeStatus) Load(ctx context.Context, cx fw.Context, a usecase.Authorized[ChangeStatusCmd], db database.Conn) (usecase.Loaded[domain.Ticket], bool, error) {
 	return loadTicket(ctx, u.Tickets, cx, db, a.Command().TicketID)
 }
 
 func (changeStatus) WhenMissing() *usecase.Error { return ticketNotFound() }
 
-func (u changeStatus) Execute(_ context.Context, cx fw.Context, a usecase.Authorized[ChangeStatusCmd], loaded usecase.Loaded[domain.Ticket], _ *database.DB) (*usecase.Plan[TicketStatusChanged], error) {
+func (u changeStatus) Execute(_ context.Context, cx fw.Context, a usecase.Authorized[ChangeStatusCmd], loaded usecase.Loaded[domain.Ticket], _ database.Conn) (*usecase.Plan[TicketStatusChanged], error) {
 	c, t := a.Command(), loaded.Get()
 	next, allowed := t.Status.After(c.Action)
 	if !allowed {
@@ -300,7 +300,7 @@ func (addComment) Authorize(_ context.Context, cx fw.Context, _ AddCommentCmd) (
 	return requires(cx, Comment)
 }
 
-func (u addComment) Load(ctx context.Context, cx fw.Context, a usecase.Authorized[AddCommentCmd], db *database.DB) (usecase.Loaded[domain.Ticket], bool, error) {
+func (u addComment) Load(ctx context.Context, cx fw.Context, a usecase.Authorized[AddCommentCmd], db database.Conn) (usecase.Loaded[domain.Ticket], bool, error) {
 	return loadTicket(ctx, u.Tickets, cx, db, a.Command().TicketID)
 }
 
@@ -316,7 +316,7 @@ func (addComment) AuthorizeLoaded(_ context.Context, cx fw.Context, _ usecase.Au
 	return usecase.Authorization(NotYourTicket, "You may comment only on tickets you opened.")
 }
 
-func (u addComment) Execute(_ context.Context, cx fw.Context, a usecase.Authorized[AddCommentCmd], loaded usecase.Loaded[domain.Ticket], _ *database.DB) (*usecase.Plan[TicketCommented], error) {
+func (u addComment) Execute(_ context.Context, cx fw.Context, a usecase.Authorized[AddCommentCmd], loaded usecase.Loaded[domain.Ticket], _ database.Conn) (*usecase.Plan[TicketCommented], error) {
 	t := loaded.Get()
 	if t.Status == domain.Closed {
 		return nil, usecase.BusinessRule(TicketClosed, "A closed ticket cannot change.")
@@ -340,13 +340,13 @@ func (flagSLABreach) Authorize(_ context.Context, cx fw.Context, _ FlagSLABreach
 	return usecase.RequireService(cx)
 }
 
-func (u flagSLABreach) Load(ctx context.Context, cx fw.Context, a usecase.Authorized[FlagSLABreachCmd], db *database.DB) (usecase.Loaded[domain.Ticket], bool, error) {
+func (u flagSLABreach) Load(ctx context.Context, cx fw.Context, a usecase.Authorized[FlagSLABreachCmd], db database.Conn) (usecase.Loaded[domain.Ticket], bool, error) {
 	return loadTicket(ctx, u.Tickets, cx, db, a.Command().TicketID)
 }
 
 func (flagSLABreach) WhenMissing() *usecase.Error { return ticketNotFound() }
 
-func (u flagSLABreach) Execute(_ context.Context, cx fw.Context, _ usecase.Authorized[FlagSLABreachCmd], loaded usecase.Loaded[domain.Ticket], _ *database.DB) (*usecase.Plan[TicketBreached], error) {
+func (u flagSLABreach) Execute(_ context.Context, cx fw.Context, _ usecase.Authorized[FlagSLABreachCmd], loaded usecase.Loaded[domain.Ticket], _ database.Conn) (*usecase.Plan[TicketBreached], error) {
 	t, now := loaded.Get(), u.Clock.Now()
 	// Idempotent: the sweep may see a ticket twice, and a ticket may have been resolved since the
 	// sweep looked. Return NoChange instead of a BusinessRule error so no-ops do not pollute error
@@ -380,7 +380,7 @@ func (setSLAPolicy) Authorize(_ context.Context, cx fw.Context, _ SetSLAPolicyCm
 	return requires(cx, SLAManage)
 }
 
-func (u setSLAPolicy) Execute(ctx context.Context, cx fw.Context, a usecase.Authorized[SetSLAPolicyCmd], db *database.DB) (*usecase.Plan[SLAPolicyChanged], error) {
+func (u setSLAPolicy) Execute(ctx context.Context, cx fw.Context, a usecase.Authorized[SetSLAPolicyCmd], db database.Conn) (*usecase.Plan[SLAPolicyChanged], error) {
 	m := a.Command().Minutes
 	// The client's settings row (or an empty one for a client that never set anything), with the SLA
 	// replaced: the framework's aggregate, saved like any other.

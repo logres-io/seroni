@@ -17,7 +17,7 @@ func (e ev) Metadata() event.Metadata { return e.Meta }
 type open struct{}
 
 func (open) Validate(context.Context, fw.Context, string) error { return nil }
-func (open) Execute(context.Context, fw.Context, usecase.Authorized[string], *database.DB) (*usecase.Plan[ev], error) {
+func (open) Execute(context.Context, fw.Context, usecase.Authorized[string], database.Conn) (*usecase.Plan[ev], error) {
 	return nil, nil
 }
 

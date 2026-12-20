@@ -36,7 +36,7 @@ func (DispatchShipmentUseCase) Authorize(_ context.Context, cx fw.Context, _ Dis
 
 // Load finds the record once per attempt. The repository filters by the Context's client, so
 // another client's shipment is simply missing.
-func (u DispatchShipmentUseCase) Load(ctx context.Context, cx fw.Context, cmd usecase.Authorized[DispatchShipment], db *database.DB) (usecase.Loaded[Shipment], bool, error) {
+func (u DispatchShipmentUseCase) Load(ctx context.Context, cx fw.Context, cmd usecase.Authorized[DispatchShipment], db database.Conn) (usecase.Loaded[Shipment], bool, error) {
 	return u.Shipments.Find(ctx, db, cx.Client(), cmd.Command().ShipmentID)
 }
 
@@ -56,7 +56,7 @@ func (DispatchShipmentUseCase) AuthorizeLoaded(_ context.Context, _ fw.Context, 
 
 // Execute changes the loaded aggregate and plans an Update. Loaded.With keeps the client and the
 // version the aggregate was read at, so a concurrent change makes the write conflict.
-func (u DispatchShipmentUseCase) Execute(_ context.Context, cx fw.Context, cmd usecase.Authorized[DispatchShipment], s usecase.Loaded[Shipment], _ *database.DB) (*usecase.Plan[ShipmentDispatched], error) {
+func (u DispatchShipmentUseCase) Execute(_ context.Context, cx fw.Context, cmd usecase.Authorized[DispatchShipment], s usecase.Loaded[Shipment], _ database.Conn) (*usecase.Plan[ShipmentDispatched], error) {
 	changed := s.Get()
 	changed.Dispatched = true
 	ev := ShipmentDispatched{Meta: meta(cx, shipmentDispatched, changed.ID), ShipmentID: changed.ID}

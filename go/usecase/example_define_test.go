@@ -53,7 +53,7 @@ func (PlaceOrderUseCase) Authorize(_ context.Context, cx fw.Context, _ PlaceOrde
 
 // Execute applies the rules and returns the plan to write. It receives the Authorized command,
 // which only the runner can make, and it never begins or commits anything.
-func (u PlaceOrderUseCase) Execute(_ context.Context, cx fw.Context, cmd usecase.Authorized[PlaceOrder], _ *database.DB) (*usecase.Plan[OrderPlaced], error) {
+func (u PlaceOrderUseCase) Execute(_ context.Context, cx fw.Context, cmd usecase.Authorized[PlaceOrder], _ database.Conn) (*usecase.Plan[OrderPlaced], error) {
 	order := Order{ID: u.Ids.Generate(), Customer: cmd.Command().Customer}
 	placed := OrderPlaced{
 		Meta:    u.Events.Metadata(cx, orderPlacedType, order.ID),

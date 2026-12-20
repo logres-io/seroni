@@ -66,7 +66,9 @@ func (r *Registry) runInProcess(ctx context.Context, cx fw.Context, h *hook) err
 			return err
 		}
 		in.client = row
-		tx, err := r.db.Pool().Begin(ctx)
+		// the hook may join a use case to this transaction: begun through dbtx.Own, its commit
+		// runs those use cases' after-commit functions and a rollback drops them
+		tx, err := dbtx.Own(r.db.Pool()).Begin(ctx)
 		if err != nil {
 			return err
 		}

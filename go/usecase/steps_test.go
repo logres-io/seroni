@@ -23,7 +23,7 @@ func TestAGroupOfStepsIsWrittenInItsPlace(t *testing.T) {
 	note := func(s string) usecase.Step {
 		return usecase.AfterCommit(func(context.Context) { order = append(order, s) })
 	}
-	d := e.define(t, testCase{execute: func(_ context.Context, cx fw.Context, _ cmd, _ *database.DB) (*usecase.Plan[thingEvent], error) {
+	d := e.define(t, testCase{execute: func(_ context.Context, cx fw.Context, _ cmd, _ database.Conn) (*usecase.Plan[thingEvent], error) {
 		t1 := thing{id: "thg_group", name: "group"}
 		return usecase.NewPlan(e.created(cx, t1),
 			note("a"),
@@ -46,7 +46,7 @@ func TestAGroupOfStepsIsWrittenInItsPlace(t *testing.T) {
 func TestANilStepInAGroupIsRefusedLikeAnyNilStep(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	d := e.define(t, testCase{execute: func(_ context.Context, cx fw.Context, _ cmd, _ *database.DB) (*usecase.Plan[thingEvent], error) {
+	d := e.define(t, testCase{execute: func(_ context.Context, cx fw.Context, _ cmd, _ database.Conn) (*usecase.Plan[thingEvent], error) {
 		return usecase.NewPlan(e.created(cx, thing{id: "thg_nil"}), usecase.Steps(nil)), nil
 	}})
 	_, err := d.Run(t.Context(), e.cx, cmd{})

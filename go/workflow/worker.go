@@ -83,7 +83,9 @@ func (w *Workflows) deliver(ctx context.Context, cx fw.Context, d Delivery) (tur
 }
 
 func (w *Workflows) turn(ctx context.Context, cx fw.Context, d Delivery, began time.Time) (turn, error) {
-	tx, err := w.db.Pool().Begin(ctx)
+	// a state's handler is handed this transaction and may join a use case to it: begun through
+	// dbtx.Own, its commit runs those use cases' after-commit functions and a rollback drops them
+	tx, err := dbtx.Own(w.db.Pool()).Begin(ctx)
 	if err != nil {
 		return turn{}, err
 	}

@@ -78,7 +78,7 @@ func (RequestReturnUseCase) Authorize(_ context.Context, cx fw.Context, _ Reques
 // Execute prepares the run with workflow.Start and puts its Step in the plan beside the insert. Both
 // commit in one transaction with the event and the audit row: there is never a return without its
 // run or a run without its return. Unique refuses a second active run for the same order.
-func (u RequestReturnUseCase) Execute(_ context.Context, cx fw.Context, cmd usecase.Authorized[RequestReturn], _ *database.DB) (*usecase.Plan[ReturnEvent], error) {
+func (u RequestReturnUseCase) Execute(_ context.Context, cx fw.Context, cmd usecase.Authorized[RequestReturn], _ database.Conn) (*usecase.Plan[ReturnEvent], error) {
 	order := cmd.Command().OrderID
 	run, err := workflow.Start(u.Workflows, cx, returnKind, ReturnRequest{OrderID: order},
 		workflow.Unique("return:"+order), workflow.Attr("order", order),
@@ -130,7 +130,7 @@ func (ApproveReturnUseCase) Authorize(_ context.Context, cx fw.Context, _ Approv
 }
 
 // Load finds the return of the caller's client.
-func (u ApproveReturnUseCase) Load(ctx context.Context, cx fw.Context, cmd usecase.Authorized[ApproveReturn], db *database.DB) (usecase.Loaded[Return], bool, error) {
+func (u ApproveReturnUseCase) Load(ctx context.Context, cx fw.Context, cmd usecase.Authorized[ApproveReturn], db database.Conn) (usecase.Loaded[Return], bool, error) {
 	return u.Returns.Find(ctx, db, cx.Client(), cmd.Command().ReturnID)
 }
 
@@ -142,7 +142,7 @@ func (ApproveReturnUseCase) WhenMissing() *usecase.Error {
 // Execute updates the return and, with workflow.Resume, delivers the typed verdict to the token the
 // run waits on. The payload type is the token's, so a verdict of the wrong shape does not compile.
 // RequireActive turns a signal nobody waits for into NOT_FOUND instead of a silent no-op.
-func (u ApproveReturnUseCase) Execute(_ context.Context, cx fw.Context, cmd usecase.Authorized[ApproveReturn], ret usecase.Loaded[Return], _ *database.DB) (*usecase.Plan[ReturnEvent], error) {
+func (u ApproveReturnUseCase) Execute(_ context.Context, cx fw.Context, cmd usecase.Authorized[ApproveReturn], ret usecase.Loaded[Return], _ database.Conn) (*usecase.Plan[ReturnEvent], error) {
 	r := ret.Get()
 	signal, err := workflow.Resume(u.Workflows, cx, verdictToken.For(r.OrderID),
 		ReturnVerdict{Approved: true, By: cmd.Command().By}, workflow.RequireActive())
@@ -190,7 +190,7 @@ func (WithdrawReturnUseCase) Authorize(_ context.Context, cx fw.Context, _ Withd
 }
 
 // Load finds the return of the caller's client.
-func (u WithdrawReturnUseCase) Load(ctx context.Context, cx fw.Context, cmd usecase.Authorized[WithdrawReturn], db *database.DB) (usecase.Loaded[Return], bool, error) {
+func (u WithdrawReturnUseCase) Load(ctx context.Context, cx fw.Context, cmd usecase.Authorized[WithdrawReturn], db database.Conn) (usecase.Loaded[Return], bool, error) {
 	return u.Returns.Find(ctx, db, cx.Client(), cmd.Command().ReturnID)
 }
 
@@ -201,7 +201,7 @@ func (WithdrawReturnUseCase) WhenMissing() *usecase.Error {
 
 // Execute updates the return and plans the cancellation; Cancel returns the step itself, with no
 // wrapper type, because there is nothing to read from it afterwards.
-func (u WithdrawReturnUseCase) Execute(_ context.Context, cx fw.Context, _ usecase.Authorized[WithdrawReturn], ret usecase.Loaded[Return], _ *database.DB) (*usecase.Plan[ReturnEvent], error) {
+func (u WithdrawReturnUseCase) Execute(_ context.Context, cx fw.Context, _ usecase.Authorized[WithdrawReturn], ret usecase.Loaded[Return], _ database.Conn) (*usecase.Plan[ReturnEvent], error) {
 	r := ret.Get()
 	cancel, err := workflow.Cancel(u.Workflows, cx, r.RunID, "the customer withdrew the return")
 	if err != nil {

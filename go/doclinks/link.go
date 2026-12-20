@@ -13,8 +13,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/jackc/pgx/v5"
-
 	"seroni.logres.io/go/database"
 	"seroni.logres.io/go/fw"
 	"seroni.logres.io/go/internal/b64url"
@@ -226,11 +224,12 @@ func (l *Links) New(cx fw.Context, doc Document, reference string, opts ...LinkO
 	return Link{links: l, cx: cx, id: id, url: linkURL(l.base, id, secret), row: r}, nil
 }
 
-// Write writes the link's row in tx, a transaction the caller owns, beside the message that
+// Write writes the link's row in tx, the transaction a framework helper handed the caller's work
+// (logres.Once, a workflow state, a long run's step), beside the message that
 // carries the link, for a receiver that only notifies (contract section 4.1). A use case adds
 // [Link.Step] to its plan instead. It is counted and logged when it is written, since the module
 // cannot see the caller's commit. There is no way to write a link in a transaction of its own.
-func (l *Links) Write(ctx context.Context, tx pgx.Tx, k Link) error {
+func (l *Links) Write(ctx context.Context, tx *database.Tx, k Link) error {
 	if k.links == nil {
 		return ErrZeroLink
 	}
@@ -240,7 +239,7 @@ func (l *Links) Write(ctx context.Context, tx pgx.Tx, k Link) error {
 	if k.links != l {
 		return errors.New("doclinks: the link was made by another Links")
 	}
-	if err := l.insert(ctx, tx, k); err != nil {
+	if err := l.insert(ctx, tx.Conn(), k); err != nil {
 		return err
 	}
 	l.reportCreated(ctx, k)
@@ -251,7 +250,7 @@ const insertSQL = `INSERT INTO fw_document_links (id, client_id, token_hash, sto
     created_at, expires_at, max_uses, principal_id, correlation_id)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`
 
-func (l *Links) insert(ctx context.Context, tx pgx.Tx, k Link) error {
+func (l *Links) insert(ctx context.Context, tx database.Conn, k Link) error {
 	r := k.row
 	_, err := tx.Exec(ctx, insertSQL, k.id, r.client.String(), r.hash[:], r.store, r.key, nullable(r.download), r.reference,
 		r.createdAt, r.expiresAt, nullableInt(r.maxUses), nullable(r.principal), r.correlation)

@@ -126,9 +126,11 @@ Java  plan.andStep(mails.mail(cx, message))     Mail.builder(type)...build()
     so a dispatch job's handler acknowledges the job and does not have it delivered again.
   - `fw_mail_send_failures_total{type}` counts every failed send, from the plan step and from
     `SendAlone`. The ERROR line is the plan step's only: `SendAlone`'s caller has the error.
-  - **Joined runs.** In a joined run the plan step sends when the run's savepoint is released, and the
-    caller's transaction can still roll back. With a direct driver, do not send from a joined run
-    whose caller may roll back: use the `platform` driver, or `SendAlone` after the caller's commit.
+  - **Joined runs** *(amended 2026-12-20)*. In a joined run the plan step sends after the
+    **caller's** commit (write-path contract section 4a, item 7), and not at all when the caller
+    rolls back. Until 2026-12-20 it sent when the run's savepoint was released, so a mail could go
+    out for a transaction that then rolled back, and the advice was not to send from a joined run
+    with a direct driver; that advice is withdrawn.
 - **A direct driver is not durable.** A crash between the commit and the send, or an outage of the
   provider, loses the mail. For a mail that must not be lost, use the `platform` driver, or write a
   dispatch job in the use case and call `SendAlone` from its handler: the handler returns the
@@ -428,8 +430,8 @@ The zero `Context` and the zero `Message` are errors of `Mail` (`fw.ErrZeroConte
 `mail.ErrZeroMessage`). A `NoChange` plan has no steps, so it cannot carry a mail. A mail is counted
 (`fw_mail_messages_total{type}`) and logged (id, type, client, recipient count, at INFO) once, after
 the run's transaction commits: never for an attempt a conflict discarded, never for a run that failed.
-In a joined run (`RunJoined`) that is when the run's savepoint is released, and the caller can still
-roll back afterwards (the `AfterCommit` limit). The line is logged with the run's context, so it carries
+In a joined run (`RunJoined`) that is after the caller's commit, and never when the caller rolls back
+(write-path contract section 4a, item 7, amended 2026-12-20). The line is logged with the run's context, so it carries
 `trace_id` and `span_id`. `Mails.Send` writes the row with `OutboxWriter.WriteItem` in the caller's
 transaction and reports when it is written, since it cannot see the commit; `SendAlone` reports after
 its own commit.

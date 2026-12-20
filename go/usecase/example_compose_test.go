@@ -36,7 +36,7 @@ func (BookAndDispatchUseCase) Authorize(_ context.Context, cx fw.Context, _ Book
 
 // Execute plans each sub-operation with PlanOf and merges them. The first plan's event is the
 // result; Plan.Event inspects a planned event before the next one is planned.
-func (u BookAndDispatchUseCase) Execute(ctx context.Context, cx fw.Context, cmd usecase.Authorized[BookAndDispatch], db *database.DB) (*usecase.Plan[ShipmentBooked], error) {
+func (u BookAndDispatchUseCase) Execute(ctx context.Context, cx fw.Context, cmd usecase.Authorized[BookAndDispatch], db database.Conn) (*usecase.Plan[ShipmentBooked], error) {
 	c := cmd.Command()
 
 	// The composite command has the booking's fields, so the sub-command is a conversion.
@@ -127,7 +127,7 @@ func (ExpediteShipmentUseCase) Authorize(_ context.Context, cx fw.Context, _ Exp
 }
 
 // Execute plans the loaded use case with PlanLoadedOf (Load, AuthorizeLoaded, Execute) and adds a push.
-func (u ExpediteShipmentUseCase) Execute(ctx context.Context, cx fw.Context, cmd usecase.Authorized[ExpediteShipment], db *database.DB) (*usecase.Plan[ShipmentDispatched], error) {
+func (u ExpediteShipmentUseCase) Execute(ctx context.Context, cx fw.Context, cmd usecase.Authorized[ExpediteShipment], db database.Conn) (*usecase.Plan[ShipmentDispatched], error) {
 	id := cmd.Command().ShipmentID
 	plan, err := usecase.PlanLoadedOf(ctx, cx, cmd, db, u.Dispatch, DispatchShipment{ShipmentID: id})
 	if err != nil {
@@ -157,12 +157,14 @@ func ExamplePlanLoadedOf() {
 }
 
 // Defined.Plan plans an already-defined use case from inside a composite's Execute, with the outer
-// command's Authorized proof. It opens no transaction; merge the plan into the composite's own.
+// command's Authorized proof and the connection the composite's Execute was handed, so the inner
+// use case reads where the outer one does. It opens no transaction; merge the plan into the
+// composite's own.
 func ExampleDefined_Plan() {
 	var dispatch *usecase.Defined[DispatchNow, ShipmentDispatched] // from usecase.Define at boot
 
-	_ = func(ctx context.Context, cx fw.Context, outer usecase.Authorized[BookAndDispatch]) (*usecase.Plan[ShipmentDispatched], error) {
-		return dispatch.Plan(ctx, cx, outer, DispatchNow{ShipmentID: outer.Command().ShipmentID})
+	_ = func(ctx context.Context, cx fw.Context, outer usecase.Authorized[BookAndDispatch], db database.Conn) (*usecase.Plan[ShipmentDispatched], error) {
+		return dispatch.Plan(ctx, cx, outer, db, DispatchNow{ShipmentID: outer.Command().ShipmentID})
 	}
 }
 
@@ -171,8 +173,8 @@ func ExampleDefined_Plan() {
 func ExampleDefined_PlanAuthorized() {
 	var dispatch *usecase.Defined[DispatchNow, ShipmentDispatched]
 
-	_ = func(ctx context.Context, cx fw.Context, id string) (*usecase.Plan[ShipmentDispatched], error) {
-		return dispatch.PlanAuthorized(ctx, cx, DispatchNow{ShipmentID: id})
+	_ = func(ctx context.Context, cx fw.Context, db database.Conn, id string) (*usecase.Plan[ShipmentDispatched], error) {
+		return dispatch.PlanAuthorized(ctx, cx, db, DispatchNow{ShipmentID: id})
 	}
 }
 

@@ -35,7 +35,7 @@ func (PlaceOrderUseCase) Authorize(_ context.Context, cx fw.Context, _ PlaceOrde
 }
 
 // Execute plans the new order: an Insert of a Fresh aggregate, for the caller's client.
-func (u PlaceOrderUseCase) Execute(_ context.Context, cx fw.Context, a usecase.Authorized[PlaceOrder], _ *database.DB) (*usecase.Plan[OrderPlaced], error) {
+func (u PlaceOrderUseCase) Execute(_ context.Context, cx fw.Context, a usecase.Authorized[PlaceOrder], _ database.Conn) (*usecase.Plan[OrderPlaced], error) {
 	order := domain.PlaceOrder(id.New[domain.OrderKind](u.Ids), a.Command().Customer)
 	ev := OrderPlaced{
 		Meta:    u.Events.Metadata(cx, Placed, order.ID().String()),
@@ -58,7 +58,7 @@ func (AddLineUseCase) Authorize(_ context.Context, cx fw.Context, _ AddLine) (us
 }
 
 // Execute loads the order once; only an open order takes a line.
-func (u AddLineUseCase) Execute(ctx context.Context, cx fw.Context, a usecase.Authorized[AddLine], db *database.DB) (*usecase.Plan[OrderLineAdded], error) {
+func (u AddLineUseCase) Execute(ctx context.Context, cx fw.Context, a usecase.Authorized[AddLine], db database.Conn) (*usecase.Plan[OrderLineAdded], error) {
 	cmd := a.Command()
 	loaded, found, err := u.Orders.Find(ctx, db, cx.Client(), cmd.Order)
 	if err != nil {
@@ -97,7 +97,7 @@ func (CancelOrderUseCase) Authorize(_ context.Context, cx fw.Context, _ CancelOr
 }
 
 // Execute loads the order once and cancels it when it is open.
-func (u CancelOrderUseCase) Execute(ctx context.Context, cx fw.Context, a usecase.Authorized[CancelOrder], db *database.DB) (*usecase.Plan[OrderCancelled], error) {
+func (u CancelOrderUseCase) Execute(ctx context.Context, cx fw.Context, a usecase.Authorized[CancelOrder], db database.Conn) (*usecase.Plan[OrderCancelled], error) {
 	cmd := a.Command()
 	loaded, found, err := u.Orders.Find(ctx, db, cx.Client(), cmd.Order)
 	if err != nil {

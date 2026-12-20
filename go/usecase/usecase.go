@@ -27,8 +27,11 @@ type UseCase[C any, E event.Event] interface {
 	// error (usually an AUTHORIZATION *Error). It runs after Validate, so the command has passed it.
 	Authorize(ctx context.Context, cx fw.Context, cmd C) (Grant, error)
 	// Execute loads what it needs (once), applies the rules and returns the plan to write, or a
-	// *Error. It never begins, commits or writes anything itself.
-	Execute(ctx context.Context, cx fw.Context, cmd Authorized[C], db *database.DB) (*Plan[E], error)
+	// *Error. It never begins, commits or writes anything itself. It reads through db, the
+	// connection the runner hands it, and through nothing it kept: in a run of its own db is the
+	// database instance, and in a run that joined a caller's transaction ([Defined.RunJoined]) it is
+	// that transaction, so the read sees what the transaction wrote.
+	Execute(ctx context.Context, cx fw.Context, cmd Authorized[C], db database.Conn) (*Plan[E], error)
 }
 
 // NoValidation is the explicit "this use case has nothing to validate": embed it and the Validate
@@ -180,13 +183,13 @@ type phases[C any, E event.Event] interface {
 	Validate(ctx context.Context, cx fw.Context, cmd C) error
 	Authorize(ctx context.Context, cx fw.Context, cmd C) (Grant, error)
 	// run executes after Authorize; it sets *step before each phase it calls.
-	run(ctx context.Context, cx fw.Context, cmd Authorized[C], db *database.DB, step *string) (*Plan[E], error)
+	run(ctx context.Context, cx fw.Context, cmd Authorized[C], db database.Conn, step *string) (*Plan[E], error)
 }
 
 // plain adapts a [UseCase] to the runner's phases.
 type plain[C any, E event.Event] struct{ UseCase[C, E] }
 
-func (p plain[C, E]) run(ctx context.Context, cx fw.Context, cmd Authorized[C], db *database.DB, step *string) (*Plan[E], error) {
+func (p plain[C, E]) run(ctx context.Context, cx fw.Context, cmd Authorized[C], db database.Conn, step *string) (*Plan[E], error) {
 	*step = stepExecute
 	return p.Execute(ctx, cx, cmd, db)
 }
@@ -234,8 +237,18 @@ func (d *Defined[C, E]) Run(ctx context.Context, cx fw.Context, cmd C) (Committe
 // conflict policy are those of [Defined.Run], and a retry runs the whole attempt again on the same
 // transaction. The runner never begins, commits or rolls back the caller's transaction. The
 // isolation level is the caller's: retrying a conflict assumes READ COMMITTED (what
-// logres.Once uses). Reads through a repository's Find use the database's own connections and
-// do not see the caller's uncommitted writes.
+// logres.Once uses).
+//
+// The reads join too (contract 4a, amended 2026-12-20). The savepoint is taken before Load and
+// Execute, and the [database.Conn] they are handed is joined's connection: a read sees what the
+// caller's transaction already wrote (two joined runs on one record in one transaction both find
+// the version the first one left), takes no second connection from the pool, and when it fails the
+// attempt is rolled back to the savepoint like a failed write. A use case that reads through a pool
+// it kept instead of the Conn it was handed reads outside the transaction: do not.
+//
+// A step made with [AfterCommit] runs once the caller's transaction is committed, and never when
+// it rolls back: the runner hands the functions to joined, and the helper that owns the transaction
+// runs them after its commit.
 //
 // joined is the *database.Tx a framework helper hands its work (logres.Once); only the
 // framework makes one, so an arbitrary connection cannot be passed and, unlike Java's autocommit
@@ -256,39 +269,42 @@ func (d *Defined[C, E]) RunJoined(ctx context.Context, cx fw.Context, cmd C, joi
 // auth must be the outer command's [Authorized] proof; a nil or zero AuthorizedProof fails closed
 // with AUTHORIZATION / NOT_AUTHORIZED. Use [Defined.PlanAuthorized] to also run this use case's
 // own Authorize phase.
-func (d *Defined[C, E]) Plan(ctx context.Context, cx fw.Context, auth AuthorizedProof, cmd C) (*Plan[E], error) {
-	return planPhases(ctx, cx, auth, d.runner.db, d.uc, cmd, false)
+//
+// db is the connection the outer Execute was handed, passed on: the inner use case then reads where
+// the outer one does, the caller's transaction included when the outer run joined one.
+func (d *Defined[C, E]) Plan(ctx context.Context, cx fw.Context, auth AuthorizedProof, db database.Conn, cmd C) (*Plan[E], error) {
+	return planPhases(ctx, cx, auth, db, d.uc, cmd, false)
 }
 
 // PlanAuthorized runs all planning phases of the defined use case including its own Authorize
 // phase (Validate, Authorize, [Load, AuthorizeLoaded], Execute) without opening or committing a
-// transaction.
-func (d *Defined[C, E]) PlanAuthorized(ctx context.Context, cx fw.Context, cmd C) (*Plan[E], error) {
-	return planPhases(ctx, cx, nil, d.runner.db, d.uc, cmd, true)
+// transaction. db is the connection the outer Execute was handed, as for [Defined.Plan].
+func (d *Defined[C, E]) PlanAuthorized(ctx context.Context, cx fw.Context, db database.Conn, cmd C) (*Plan[E], error) {
+	return planPhases(ctx, cx, nil, db, d.uc, cmd, true)
 }
 
 // PlanOf plans a [UseCase] without binding it to a runner or opening a transaction: Validate then
 // Execute, using the outer command's [Authorized] proof. Combine the returned plan with others via
 // [Plan.Merge] so the runner commits them in one transaction.
-func PlanOf[C any, E event.Event](ctx context.Context, cx fw.Context, auth AuthorizedProof, db *database.DB, uc UseCase[C, E], cmd C) (*Plan[E], error) {
+func PlanOf[C any, E event.Event](ctx context.Context, cx fw.Context, auth AuthorizedProof, db database.Conn, uc UseCase[C, E], cmd C) (*Plan[E], error) {
 	return planPhases[C, E](ctx, cx, auth, db, plain[C, E]{uc}, cmd, false)
 }
 
 // PlanAuthorizedOf plans a [UseCase] without binding it to a runner or opening a transaction,
 // running its own Validate, Authorize, and Execute phases.
-func PlanAuthorizedOf[C any, E event.Event](ctx context.Context, cx fw.Context, db *database.DB, uc UseCase[C, E], cmd C) (*Plan[E], error) {
+func PlanAuthorizedOf[C any, E event.Event](ctx context.Context, cx fw.Context, db database.Conn, uc UseCase[C, E], cmd C) (*Plan[E], error) {
 	return planPhases[C, E](ctx, cx, nil, db, plain[C, E]{uc}, cmd, true)
 }
 
 // PlanLoadedOf plans a [LoadedUseCase] without binding it to a runner or opening a transaction:
 // Validate, Load, AuthorizeLoaded, then Execute, using the outer command's [Authorized] proof.
-func PlanLoadedOf[C any, E event.Event, L any](ctx context.Context, cx fw.Context, auth AuthorizedProof, db *database.DB, uc LoadedUseCase[C, E, L], cmd C) (*Plan[E], error) {
+func PlanLoadedOf[C any, E event.Event, L any](ctx context.Context, cx fw.Context, auth AuthorizedProof, db database.Conn, uc LoadedUseCase[C, E, L], cmd C) (*Plan[E], error) {
 	return planPhases[C, E](ctx, cx, auth, db, loadedPhases[C, E, L]{uc}, cmd, false)
 }
 
 // PlanLoadedAuthorizedOf plans a [LoadedUseCase] without binding it to a runner or opening a
 // transaction, running Validate, Authorize, Load, AuthorizeLoaded, and Execute.
-func PlanLoadedAuthorizedOf[C any, E event.Event, L any](ctx context.Context, cx fw.Context, db *database.DB, uc LoadedUseCase[C, E, L], cmd C) (*Plan[E], error) {
+func PlanLoadedAuthorizedOf[C any, E event.Event, L any](ctx context.Context, cx fw.Context, db database.Conn, uc LoadedUseCase[C, E, L], cmd C) (*Plan[E], error) {
 	return planPhases[C, E](ctx, cx, nil, db, loadedPhases[C, E, L]{uc}, cmd, true)
 }
 
@@ -329,7 +345,7 @@ func RunLoadedJoined[C any, E event.Event, L any](ctx context.Context, r *Runner
 	return d.RunJoined(ctx, cx, cmd, joined)
 }
 
-func planPhases[C any, E event.Event](ctx context.Context, cx fw.Context, auth AuthorizedProof, db *database.DB, uc phases[C, E], cmd C, runAuthorize bool) (*Plan[E], error) {
+func planPhases[C any, E event.Event](ctx context.Context, cx fw.Context, auth AuthorizedProof, db database.Conn, uc phases[C, E], cmd C, runAuthorize bool) (*Plan[E], error) {
 	if cx.IsZero() {
 		return nil, internal("NO_CONTEXT", fw.ErrZeroContext)
 	}

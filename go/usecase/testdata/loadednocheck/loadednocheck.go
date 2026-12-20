@@ -21,11 +21,11 @@ func (open) Authorize(context.Context, fw.Context, string) (usecase.Grant, error
 	return usecase.Public(), nil
 }
 
-func (open) Load(context.Context, fw.Context, usecase.Authorized[string], *database.DB) (int, bool, error) {
+func (open) Load(context.Context, fw.Context, usecase.Authorized[string], database.Conn) (int, bool, error) {
 	return 0, true, nil
 }
 func (open) WhenMissing() *usecase.Error { return nil }
-func (open) Execute(context.Context, fw.Context, usecase.Authorized[string], int, *database.DB) (*usecase.Plan[ev], error) {
+func (open) Execute(context.Context, fw.Context, usecase.Authorized[string], int, database.Conn) (*usecase.Plan[ev], error) {
 	return nil, nil
 }
 

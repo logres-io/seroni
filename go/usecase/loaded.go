@@ -29,7 +29,9 @@ type LoadedUseCase[C any, E event.Event, L any] interface {
 	// Load finds the record once per attempt, filtered by the Context's client (another client's
 	// record is missing). found=false ends the run with [LoadedUseCase.WhenMissing]'s error
 	// (conventionally NOT_FOUND); the record check and Execute do not run. An error is INTERNAL / LOAD.
-	Load(ctx context.Context, cx fw.Context, cmd Authorized[C], db *database.DB) (record L, found bool, err error)
+	// It reads through db, the connection the runner hands it (see [UseCase]): the caller's
+	// transaction in a joined run.
+	Load(ctx context.Context, cx fw.Context, cmd Authorized[C], db database.Conn) (record L, found bool, err error)
 	// WhenMissing is the error of a missing record.
 	WhenMissing() *Error
 	// AuthorizeLoaded is the record-level access check (authorizeLoaded). Return a *Error to refuse
@@ -38,7 +40,7 @@ type LoadedUseCase[C any, E event.Event, L any] interface {
 	// never shown. Embed [NoRecordCheck] when there is nothing to check.
 	AuthorizeLoaded(ctx context.Context, cx fw.Context, cmd Authorized[C], record L) error
 	// Execute receives the record that was loaded and checked, applies the rules and returns the plan.
-	Execute(ctx context.Context, cx fw.Context, cmd Authorized[C], record L, db *database.DB) (*Plan[E], error)
+	Execute(ctx context.Context, cx fw.Context, cmd Authorized[C], record L, db database.Conn) (*Plan[E], error)
 }
 
 // NoRecordCheck is the explicit "this use case has no record-level check": embed it in a loaded
@@ -57,7 +59,7 @@ type loadedPhases[C any, E event.Event, L any] struct {
 	LoadedUseCase[C, E, L]
 }
 
-func (p loadedPhases[C, E, L]) run(ctx context.Context, cx fw.Context, cmd Authorized[C], db *database.DB, step *string) (*Plan[E], error) {
+func (p loadedPhases[C, E, L]) run(ctx context.Context, cx fw.Context, cmd Authorized[C], db database.Conn, step *string) (*Plan[E], error) {
 	*step = stepLoad
 	record, found, err := p.Load(ctx, cx, cmd, db)
 	if err != nil {

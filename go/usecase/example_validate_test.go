@@ -42,7 +42,7 @@ func (BookShipmentUseCase) Authorize(_ context.Context, cx fw.Context, _ BookShi
 }
 
 // Execute plans the new shipment.
-func (u BookShipmentUseCase) Execute(_ context.Context, cx fw.Context, cmd usecase.Authorized[BookShipment], _ *database.DB) (*usecase.Plan[ShipmentBooked], error) {
+func (u BookShipmentUseCase) Execute(_ context.Context, cx fw.Context, cmd usecase.Authorized[BookShipment], _ database.Conn) (*usecase.Plan[ShipmentBooked], error) {
 	c := cmd.Command()
 	booked := ShipmentBooked{Meta: meta(cx, shipmentBooked, c.ShipmentID), ShipmentID: c.ShipmentID, Destination: c.Destination}
 	shipment := Shipment{ID: c.ShipmentID, Destination: c.Destination}

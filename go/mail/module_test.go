@@ -8,15 +8,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"seroni.logres.io/go/database"
 	"seroni.logres.io/go/fw"
-	"seroni.logres.io/go/internal/dbtx"
 	"seroni.logres.io/go/mail"
 	"seroni.logres.io/go/mail/mailtest"
 	"seroni.logres.io/go/usecase"
+	"seroni.logres.io/go/usecase/usecasetest"
 )
 
 // A mail is part of a plan (mail contract section 4): a MAIL row of the outbox written in the use
@@ -152,7 +151,7 @@ func (i invoice) AuditEntity() usecase.Entity { return usecase.Entity{Type: "Inv
 
 type invoiceRepo struct{ inserts *int }
 
-func (invoiceRepo) Find(context.Context, *database.DB, fw.ClientID, string) (usecase.Loaded[invoice], bool, error) {
+func (invoiceRepo) Find(context.Context, database.Conn, fw.ClientID, string) (usecase.Loaded[invoice], bool, error) {
 	return usecase.Loaded[invoice]{}, false, nil
 }
 
@@ -222,7 +221,7 @@ func TestSendIsInTheCallersTransaction(t *testing.T) {
 	r := newRig(t, rigConfig{})
 	cx := fw.ContextFor(acme)
 	rollback := errors.New("rolled back")
-	err := pgx.BeginFunc(t.Context(), r.db.Pool(), func(tx pgx.Tx) error {
+	err := usecasetest.InTx(t.Context(), r.db, func(tx *database.Tx) error {
 		if err := r.mails.Send(t.Context(), tx, cx, invoiceMail(t)); err != nil {
 			return err
 		}
@@ -234,7 +233,7 @@ func TestSendIsInTheCallersTransaction(t *testing.T) {
 	if rows, _ := mailtest.Written(t.Context(), r.db); len(rows) != 0 {
 		t.Fatalf("a rolled-back transaction left %d MAIL rows", len(rows))
 	}
-	if err := pgx.BeginFunc(t.Context(), r.db.Pool(), func(tx pgx.Tx) error {
+	if err := usecasetest.InTx(t.Context(), r.db, func(tx *database.Tx) error {
 		return r.mails.Send(t.Context(), tx, cx, invoiceMail(t))
 	}); err != nil {
 		t.Fatal(err)
@@ -375,8 +374,8 @@ func TestAJoinedRunWritesItsMailInTheCallersTransaction(t *testing.T) {
 		return plan(r.mailStep(cx, invoiceMail(t))), nil
 	})
 	rollback := errors.New("rolled back")
-	err := pgx.BeginFunc(t.Context(), r.db.Pool(), func(tx pgx.Tx) error {
-		if _, err := d.RunJoined(context.WithoutCancel(t.Context()), fw.ContextFor(acme), issue{ID: "inv_j"}, dbtx.New(tx)); err != nil {
+	err := usecasetest.InTx(t.Context(), r.db, func(tx *database.Tx) error {
+		if _, err := d.RunJoined(context.WithoutCancel(t.Context()), fw.ContextFor(acme), issue{ID: "inv_j"}, tx); err != nil {
 			return err
 		}
 		return rollback

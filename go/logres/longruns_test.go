@@ -59,7 +59,7 @@ func (lrRequest) Authorize(context.Context, fw.Context, lrParams) (usecase.Grant
 	return usecase.Public(), nil
 }
 
-func (u lrRequest) Execute(_ context.Context, cx fw.Context, a usecase.Authorized[lrParams], _ *database.DB) (*usecase.Plan[lrRequested], error) {
+func (u lrRequest) Execute(_ context.Context, cx fw.Context, a usecase.Authorized[lrParams], _ database.Conn) (*usecase.Plan[lrRequested], error) {
 	started, err := longrun.Start(u.runs, cx, lrExport, a.Command())
 	if err != nil {
 		return nil, err

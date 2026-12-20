@@ -84,7 +84,7 @@ func notFound() *usecase.Error {
 
 // load reads a sample item of the caller's client; another client's is missing, like one that
 // does not exist.
-func load(ctx context.Context, store Store, cx fw.Context, db *database.DB, raw string) (usecase.Loaded[SampleItem], bool, error) {
+func load(ctx context.Context, store Store, cx fw.Context, db database.Conn, raw string) (usecase.Loaded[SampleItem], bool, error) {
 	itemID, ok := ParseID(raw)
 	if !ok {
 		return usecase.Loaded[SampleItem]{}, false, nil
@@ -113,7 +113,7 @@ func (openUseCase) Authorize(_ context.Context, cx fw.Context, _ OpenCmd) (useca
 // Execute opens the sample item and sets its review timer: a dispatch job to this service's own
 // review endpoint that the platform holds until it is due. It is in the plan, so it is written in
 // the transaction that stores the sample item, or not at all.
-func (u openUseCase) Execute(_ context.Context, cx fw.Context, a usecase.Authorized[OpenCmd], _ *database.DB) (*usecase.Plan[Opened], error) {
+func (u openUseCase) Execute(_ context.Context, cx fw.Context, a usecase.Authorized[OpenCmd], _ database.Conn) (*usecase.Plan[Opened], error) {
 	now := u.Clock.Now()
 	item := NewSampleItem(id.New[Kind](u.Ids), strings.TrimSpace(a.Command().Title), now)
 	reviewAt := now.Add(u.Review.After)
@@ -141,7 +141,7 @@ func (closeUseCase) Authorize(_ context.Context, cx fw.Context, _ CloseCmd) (use
 	return usecase.Require(cx, Manage)
 }
 
-func (u closeUseCase) Load(ctx context.Context, cx fw.Context, a usecase.Authorized[CloseCmd], db *database.DB) (usecase.Loaded[SampleItem], bool, error) {
+func (u closeUseCase) Load(ctx context.Context, cx fw.Context, a usecase.Authorized[CloseCmd], db database.Conn) (usecase.Loaded[SampleItem], bool, error) {
 	return load(ctx, u.Store, cx, db, a.Command().ID)
 }
 
@@ -149,7 +149,7 @@ func (closeUseCase) WhenMissing() *usecase.Error { return notFound() }
 
 // Execute closes an open sample item. Closing one that is closed already changes nothing: a
 // repeated request is not a failure, so it is no change, not a business-rule error.
-func (u closeUseCase) Execute(_ context.Context, cx fw.Context, _ usecase.Authorized[CloseCmd], loaded usecase.Loaded[SampleItem], _ *database.DB) (*usecase.Plan[Closed], error) {
+func (u closeUseCase) Execute(_ context.Context, cx fw.Context, _ usecase.Authorized[CloseCmd], loaded usecase.Loaded[SampleItem], _ database.Conn) (*usecase.Plan[Closed], error) {
 	item := loaded.Get()
 	if item.Status == StatusClosed {
 		return usecase.NoChangeBecause[Closed]("the sample item is closed already"), nil
@@ -172,7 +172,7 @@ func (flagUseCase) Authorize(_ context.Context, cx fw.Context, _ FlagCmd) (useca
 	return usecase.RequireService(cx)
 }
 
-func (u flagUseCase) Load(ctx context.Context, cx fw.Context, a usecase.Authorized[FlagCmd], db *database.DB) (usecase.Loaded[SampleItem], bool, error) {
+func (u flagUseCase) Load(ctx context.Context, cx fw.Context, a usecase.Authorized[FlagCmd], db database.Conn) (usecase.Loaded[SampleItem], bool, error) {
 	return load(ctx, u.Store, cx, db, a.Command().ID)
 }
 
@@ -180,7 +180,7 @@ func (flagUseCase) WhenMissing() *usecase.Error { return notFound() }
 
 // Execute decides from the state it finds, because a timer cannot be taken back: a sample item
 // closed or flagged since the timer was set is no change.
-func (u flagUseCase) Execute(_ context.Context, cx fw.Context, _ usecase.Authorized[FlagCmd], loaded usecase.Loaded[SampleItem], _ *database.DB) (*usecase.Plan[Flagged], error) {
+func (u flagUseCase) Execute(_ context.Context, cx fw.Context, _ usecase.Authorized[FlagCmd], loaded usecase.Loaded[SampleItem], _ database.Conn) (*usecase.Plan[Flagged], error) {
 	item := loaded.Get()
 	if item.Status == StatusClosed || item.Flagged {
 		return usecase.NoChangeBecause[Flagged]("the sample item is closed or flagged already"), nil

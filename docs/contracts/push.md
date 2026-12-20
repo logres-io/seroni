@@ -76,7 +76,8 @@ A push is published in a transaction, always:
   case's result and does not count toward "every plan carries an event". A failed attempt writes no
   push.
 - **Outside a use case:** `Pushes.publish(tx, context, push)` (Go `pushes.Publish(ctx, tx, cx, p)`,
-  a method of the built module, which knows `push.max-data-bytes` and the clock; `tx` is a `pgx.Tx`)
+  a method of the built module, which knows `push.max-data-bytes` and the clock; `tx` is the
+  `*database.Tx` a framework helper handed out, since 2026-12-20, where it was a `pgx.Tx`)
   inside a transaction the caller owns, or `Pushes.publish(context, push)` (Go
   `pushes.PublishAlone(ctx, cx, p)`) in its own transaction.
 

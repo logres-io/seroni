@@ -60,7 +60,9 @@ func Once[R any](ctx context.Context, meta DeliveryMeta, db *database.DB, handle
 		return OnceResult[R]{}, errors.New("Once needs the delivery's metadata (its job id is empty)")
 	}
 	var out OnceResult[R]
-	err := pgx.BeginTxFunc(ctx, db.Pool(), pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+	// begun through dbtx.Own: the commit runs the after-commit functions of the use cases work
+	// joined to the transaction, and a rollback drops them
+	err := pgx.BeginTxFunc(ctx, dbtx.Own(db.Pool()), pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, insertOnce, handler, meta.JobID)
 		if err != nil {
 			return err

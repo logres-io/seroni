@@ -79,7 +79,7 @@ func TestTheRunnerLogsEveryInternalOnceAndSaysSo(t *testing.T) {
 	run := func(execute func() error) (*usecase.Error, string) {
 		t.Helper()
 		e.logs.Reset()
-		d := e.define(t, testCase{execute: func(context.Context, fw.Context, cmd, *database.DB) (*usecase.Plan[thingEvent], error) {
+		d := e.define(t, testCase{execute: func(context.Context, fw.Context, cmd, database.Conn) (*usecase.Plan[thingEvent], error) {
 			return nil, execute()
 		}})
 		_, err := d.Run(t.Context(), e.cx, cmd{Name: "x"})

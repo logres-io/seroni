@@ -17,6 +17,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"seroni.logres.io/go/config"
@@ -66,6 +68,45 @@ type DB struct {
 // plan step, application code uses its Conn (dbq.New(tx.Conn())); it never begins, commits or
 // rolls back.
 type Tx = dbtx.Tx
+
+// Conn is what runs a statement: the five methods sqlc's generated code asks of its DBTX, so
+// dbq.New(conn) takes one. A [DB] is a Conn (each statement on a connection of the pool) and so is
+// a transaction's [Tx.Conn] (every statement on the transaction's own connection). A Conn cannot
+// begin, commit or roll back.
+//
+// A use case's Load and Execute and a repository's Find are handed one and read through it, never
+// through a pool they kept: in a run of its own it is the database instance, and in a run that
+// joined a caller's transaction (usecase.Defined.RunJoined) it is that transaction, so the reads
+// see what the transaction wrote and take no second connection (write-path contract 4a).
+type Conn = dbtx.Conn
+
+// A DB is a Conn: each statement runs on a connection of the pool, outside any transaction.
+var _ Conn = (*DB)(nil)
+
+// Exec runs a statement on a connection of the pool.
+func (db *DB) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	return db.pool.Exec(ctx, sql, args...)
+}
+
+// Query runs a query on a connection of the pool.
+func (db *DB) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	return db.pool.Query(ctx, sql, args...)
+}
+
+// QueryRow runs a query of at most one row on a connection of the pool.
+func (db *DB) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	return db.pool.QueryRow(ctx, sql, args...)
+}
+
+// SendBatch sends a batch on a connection of the pool.
+func (db *DB) SendBatch(ctx context.Context, b *pgx.Batch) pgx.BatchResults {
+	return db.pool.SendBatch(ctx, b)
+}
+
+// CopyFrom copies rows into a table on a connection of the pool.
+func (db *DB) CopyFrom(ctx context.Context, tableName pgx.Identifier, columnNames []string, rowSrc pgx.CopyFromSource) (int64, error) {
+	return db.pool.CopyFrom(ctx, tableName, columnNames, rowSrc)
+}
 
 // Name returns the instance's name.
 func (db *DB) Name() string { return db.name }

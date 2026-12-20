@@ -28,11 +28,11 @@ type Repository struct{}
 var _ usecase.Repository[Settings, string] = Repository{}
 
 // Find reads the client's row; a miss when the id is not the client's code or there is no row.
-func (Repository) Find(ctx context.Context, db *database.DB, client fw.ClientID, id string) (usecase.Loaded[Settings], bool, error) {
+func (Repository) Find(ctx context.Context, db database.Conn, client fw.ClientID, id string) (usecase.Loaded[Settings], bool, error) {
 	if id != client.String() {
 		return usecase.Loaded[Settings]{}, false, nil
 	}
-	return read(ctx, db.Pool(), client)
+	return read(ctx, db, client)
 }
 
 type queryRower interface {
@@ -113,9 +113,10 @@ func (c Current) Version() int64 {
 }
 
 // ForClient returns the client's current settings, or an empty version-0 aggregate (the first write
-// inserts it). It reads outside the transaction, like any Find.
-func (Repository) ForClient(ctx context.Context, db *database.DB, client fw.ClientID) (Current, error) {
-	loaded, found, err := read(ctx, db.Pool(), client)
+// inserts it). It reads through db like any Find: a use case passes on the connection its Load or
+// Execute was handed.
+func (Repository) ForClient(ctx context.Context, db database.Conn, client fw.ClientID) (Current, error) {
+	loaded, found, err := read(ctx, db, client)
 	if err != nil {
 		return Current{}, err
 	}

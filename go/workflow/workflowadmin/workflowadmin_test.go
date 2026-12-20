@@ -78,7 +78,7 @@ func (startUC) Authorize(context.Context, fw.Context, map[string]string) (usecas
 	return usecase.Public(), nil
 }
 
-func (u startUC) Execute(_ context.Context, cx fw.Context, a usecase.Authorized[map[string]string], _ *database.DB) (*usecase.Plan[startEvt], error) {
+func (u startUC) Execute(_ context.Context, cx fw.Context, a usecase.Authorized[map[string]string], _ database.Conn) (*usecase.Plan[startEvt], error) {
 	started, err := workflow.Start(u.wf, cx, u.kind, a.Command(), workflow.Attr("order_id", "ord_123"))
 	if err != nil {
 		return nil, err
