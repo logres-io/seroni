@@ -16,7 +16,7 @@ use seroni_client_settings::{
 use seroni_conformance::json;
 use seroni_core::metrics::Metrics;
 use seroni_core::{BoxFuture, ClientId, Context, FixedClock, Ids};
-use seroni_db::{Db, Tx};
+use seroni_db::{Db, Reader, Tx};
 use seroni_usecase::{
     AuditEntry, Authorized, DomainEvent, ErasedEvent, EventMetadata, EventType, Fresh, Grant,
     Loaded, Plan, Repository, Sink, SinkError, UseCase, UseCaseError, UseCaseName, UseCases, Valid,
@@ -229,7 +229,7 @@ impl UseCase for SaveSettingsUc {
         &'a self,
         ctx: &'a Context,
         cmd: Authorized<'a, Self::Command>,
-        _db: &'a Db,
+        _db: &'a Reader<'_>,
     ) -> Result<Plan<'a, Self::Event>, UseCaseError> {
         let ev = SavedEvent {
             meta: EventMetadata::new(
@@ -315,7 +315,10 @@ async fn client_settings_migration_and_vectors() {
                 "load" => {
                     let cid = ClientId::try_from(op["client"].as_str().unwrap()).unwrap();
                     let id = cid.as_str().to_owned();
-                    let found = ClientSettingsRepository.find(&db, &cid, &id).await.unwrap();
+                    let found = ClientSettingsRepository
+                        .find(&db.reader(), &cid, &id)
+                        .await
+                        .unwrap();
                     let agg = found
                         .as_ref()
                         .map_or_else(|| ClientSettings::empty(cid), |l| l.get().clone());
@@ -343,7 +346,10 @@ async fn client_settings_migration_and_vectors() {
                 "set" => {
                     let cid = ClientId::try_from(op["client"].as_str().unwrap()).unwrap();
                     let id = cid.as_str().to_owned();
-                    let found = ClientSettingsRepository.find(&db, &cid, &id).await.unwrap();
+                    let found = ClientSettingsRepository
+                        .find(&db.reader(), &cid, &id)
+                        .await
+                        .unwrap();
                     let cur = found
                         .as_ref()
                         .map_or_else(|| ClientSettings::empty(cid.clone()), |l| l.get().clone());
@@ -365,7 +371,10 @@ async fn client_settings_migration_and_vectors() {
                 "unset" => {
                     let cid = ClientId::try_from(op["client"].as_str().unwrap()).unwrap();
                     let id = cid.as_str().to_owned();
-                    let found = ClientSettingsRepository.find(&db, &cid, &id).await.unwrap();
+                    let found = ClientSettingsRepository
+                        .find(&db.reader(), &cid, &id)
+                        .await
+                        .unwrap();
                     let cur = found
                         .as_ref()
                         .map_or_else(|| ClientSettings::empty(cid.clone()), |l| l.get().clone());
@@ -412,7 +421,10 @@ async fn client_settings_migration_and_vectors() {
                 "find" => {
                     let cid = ClientId::try_from(op["client"].as_str().unwrap()).unwrap();
                     let id = op["id"].as_str().unwrap().to_owned();
-                    let found = ClientSettingsRepository.find(&db, &cid, &id).await.unwrap();
+                    let found = ClientSettingsRepository
+                        .find(&db.reader(), &cid, &id)
+                        .await
+                        .unwrap();
                     assert!(ok_expected, "{name} op #{i}");
                     assert_eq!(
                         found.is_some(),

@@ -21,7 +21,10 @@ mod sql;
 mod time;
 mod url;
 
-pub use database::{DatabaseDeclared, DatabaseModule, Databases, Db, DbError, Tx};
+pub use database::{
+    DatabaseDeclared, DatabaseModule, Databases, Db, DbError, JoinedGuard, JoinedTx, ReadConn,
+    Reader, Tx,
+};
 pub use sql::number_placeholders;
 pub use time::{PgDate, PgTimestamp, PgTimestamptz};
 pub use url::parse_url;

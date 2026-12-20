@@ -207,7 +207,7 @@ impl<A> Loaded<A> {
 }
 
 trait Repository<A: Aggregate>: Send + Sync {
-    fn find(&self, db: &Db, client: &ClientId, id: &A::Id) -> impl Future<Output = Result<Option<Loaded<A>>, DbError>> + Send;
+    fn find(&self, db: &Reader<'_>, client: &ClientId, id: &A::Id) -> impl Future<Output = Result<Option<Loaded<A>>, DbError>> + Send;
     fn insert(&self, tx: &mut Tx<'_>, client: &ClientId, a: &A) -> impl Future<Output = Result<(), DbError>> + Send;         // stores version 1
     fn update(&self, tx: &mut Tx<'_>, client: &ClientId, a: &A, v: VersionCheck) -> impl Future<Output = Result<u64, DbError>> + Send;
     fn delete(&self, tx: &mut Tx<'_>, client: &ClientId, a: &A, v: VersionCheck) -> impl Future<Output = Result<u64, DbError>> + Send;
@@ -223,7 +223,7 @@ trait UseCase: Send + Sync {
     fn validate(&self, _ctx: &Context, _cmd: &Self::Command) -> Result<(), UseCaseError> { Ok(()) }
     fn authorize(&self, ctx: &Context, cmd: &Valid<Self::Command>)
         -> impl Future<Output = Result<Grant, UseCaseError>> + Send;             // required: no default
-    fn execute<'a>(&'a self, ctx: &'a Context, cmd: Authorized<'a, Self::Command>, db: &'a Db)
+    fn execute<'a>(&'a self, ctx: &'a Context, cmd: Authorized<'a, Self::Command>, db: &'a Reader<'_>)
         -> impl Future<Output = Result<Plan<'a, Self::Event>, UseCaseError>> + Send;
     fn audit_data(&self, _cmd: &Self::Command) -> Option<BTreeMap<String, String>> { None }
 }
@@ -287,7 +287,8 @@ the fields never written, `metadata` as an array); section 8 (TSIDs). Metrics
 | event data = the record's fields (Jackson) | the event struct's `Serialize` (serde, `rename_all = "camelCase"` where the Java field names are camelCase); metadata is `#[serde(skip)]` and goes into the DTO | same JSON |
 | `Ids.generate("ord")` returning a string | `ids.next::<Order>() -> Id<Order>` (prefix from the kind) and `ids.generate(prefix) -> String` | typed ids |
 
-A use case loads through its repositories with `&Db` (a pool, no transaction), as in Java. Load-once
+A use case loads through its repositories with the `&Reader` it is handed (built 2026-12-20: the
+pool in a run of its own, the caller's transaction in a joined run, contract section 4a). Load-once
 stays a rule, not a type. A debug-build check (`INTERNAL / RELOADED`) was proposed and **dropped**
 (owner ruling 2026-10-12): nothing enforces it, as in Java.
 

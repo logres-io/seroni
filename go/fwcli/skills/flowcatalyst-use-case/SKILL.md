@@ -61,9 +61,9 @@ Java returns sealed `UseCaseResult` (`Committed`, `Unchanged`, `Failed`, folded 
 `UseCaseResult.fold(...)`) for expected outcomes and lets unchecked infra exceptions bubble to the
 runner. In Rust (`seroni-usecase`) implement `UseCase` or `LoadedUseCase` (`Grant::require`,
 `Grant::require_service`, `Grant::public`, `Grant::no_record_check`), build plans with `Plan::save`,
-`Plan::delete`, `Plan::emit`, `Plan::and_step` (`ModuleStep`), and run through `UseCases::run` /
-`run_loaded` (`run_with` / `run_loaded_with` with a policy, `run_joined` / `run_loaded_joined` inside
-a caller tx). In TypeScript (`@seroni/usecase`) return explicit `Result<T, E>` (`ok` / `err`) across
+`Plan::delete`, `Plan::emit`, `Plan::and_step` (`ModuleStep`), read through the `&Reader<'_>` you are
+handed (`db.conn().await?`, one statement per guard), and run through `UseCases::run` / `run_loaded`
+(`run_with` with a policy, `run_joined` / `run_loaded_joined` in a caller tx). In TypeScript (`@seroni/usecase`) return explicit `Result<T, E>` (`ok` / `err`) across
 `validate`, `authorize` (`requirePermission` or public/service grant), optional `load`, and `execute`
 (`save`, `remove`, `emit`, `andSave`, `andDispatch`), and run through `runner.run` / `runner.runJoined`.
 

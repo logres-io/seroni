@@ -13,15 +13,17 @@ use serde_json::json;
 use seroni_core::metrics::{Metrics, prometheus_text};
 use seroni_core::{BoxFuture, ClientId, Clock, Context, FixedClock, Ids, PrincipalId};
 use seroni_core::{MigrationFile, MigrationSet, ModuleId, ServiceError};
-use seroni_db::{Db, DbError, Tx, migrations};
+use seroni_db::{Db, DbError, Reader, Tx, migrations};
 use seroni_usecase::{
     Aggregate, AuditData, AuditEntry, Authorized, ConflictPolicy, DispatchJob, DomainEvent,
     ErasedEvent, ErrorCode, ErrorKind, EventMetadata, EventType, Events, Fresh, Grant, Loaded,
-    ModuleStep, OutboxItem, OutboxItemType, OutboxWriter, Plan, Repository, Sink, SinkError,
-    UseCase, UseCaseError, UseCaseName, UseCases, Valid, Version, VersionCheck, migration_set,
+    LoadedUseCase, ModuleStep, OutboxItem, OutboxItemType, OutboxWriter, Plan, Repository, Sink,
+    SinkError, UseCase, UseCaseError, UseCaseName, UseCases, Valid, Version, VersionCheck,
+    migration_set,
 };
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
+use tokio::task;
 
 // ---- the domain -----------------------------------------------------------------------------
 
@@ -100,7 +102,7 @@ impl Things {
 impl Repository<Thing> for Things {
     async fn find(
         &self,
-        db: &Db,
+        db: &Reader<'_>,
         client: &ClientId,
         id: &String,
     ) -> Result<Option<Loaded<Thing>>, DbError> {
@@ -110,7 +112,7 @@ impl Repository<Thing> for Things {
         )
         .bind(id)
         .bind(client.as_str())
-        .fetch_optional(db.pool())
+        .fetch_optional(&mut *db.conn().await?)
         .await?;
         Ok(row.map(|(c, v, name)| {
             Loaded::new(
@@ -257,7 +259,7 @@ impl UseCase for CreateThing {
         &'a self,
         ctx: &'a Context,
         cmd: Authorized<'a, Create>,
-        db: &'a Db,
+        db: &'a Reader<'_>,
     ) -> Result<Plan<'a, ThingSaved>, UseCaseError> {
         match self.behaviour {
             Behaviour::RejectExecute => {
@@ -268,7 +270,7 @@ impl UseCase for CreateThing {
             }
             Behaviour::FailExecute => {
                 sqlx::query("SELECT * FROM no_such_table")
-                    .execute(db.pool())
+                    .execute(&mut *db.conn().await?)
                     .await?;
             }
             Behaviour::PanicExecute => panic!("boom"),
@@ -336,7 +338,7 @@ impl UseCase for RenameThing {
         &'a self,
         ctx: &'a Context,
         cmd: Authorized<'a, Rename>,
-        db: &'a Db,
+        db: &'a Reader<'_>,
     ) -> Result<Plan<'a, ThingSaved>, UseCaseError> {
         let found = self
             .repo
@@ -775,7 +777,7 @@ async fn a_concurrent_change_makes_the_older_load_stale() {
     let db = h.runner.db().clone();
     let loaded = h
         .repo
-        .find(&db, h.ctx.client(), &"thg_1".to_owned())
+        .find(&db.reader(), h.ctx.client(), &"thg_1".to_owned())
         .await
         .unwrap()
         .unwrap();
@@ -998,7 +1000,7 @@ async fn module_step_item_writes_in_plan_order_with_optional_headers_and_refuses
             &'a self,
             ctx: &'a Context,
             _cmd: Authorized<'a, ()>,
-            _db: &'a Db,
+            _db: &'a Reader<'_>,
         ) -> Result<Plan<'a, ThingNoted>, UseCaseError> {
             let ev = ThingNoted {
                 meta: self.events.metadata::<ThingNoted>(ctx, "thg_item"),
@@ -1106,7 +1108,7 @@ async fn module_step_item_writes_in_plan_order_with_optional_headers_and_refuses
             &'a self,
             ctx: &'a Context,
             _cmd: Authorized<'a, ()>,
-            _db: &'a Db,
+            _db: &'a Reader<'_>,
         ) -> Result<Plan<'a, ThingNoted>, UseCaseError> {
             let ev = ThingNoted {
                 meta: self.events.metadata::<ThingNoted>(ctx, "thg_dup"),
@@ -1202,7 +1204,7 @@ async fn module_step_statement_runs_in_plan_order_checks_client_and_classifies_e
             &'a self,
             ctx: &'a Context,
             _cmd: Authorized<'a, ()>,
-            _db: &'a Db,
+            _db: &'a Reader<'_>,
         ) -> Result<Plan<'a, ThingSaved>, UseCaseError> {
             let t = Thing {
                 id: "thg_stmt".into(),
@@ -1273,7 +1275,7 @@ async fn module_step_statement_runs_in_plan_order_checks_client_and_classifies_e
             &'a self,
             ctx: &'a Context,
             _cmd: Authorized<'a, ()>,
-            _db: &'a Db,
+            _db: &'a Reader<'_>,
         ) -> Result<Plan<'a, ThingNoted>, UseCaseError> {
             let other = Context::new(ClientId::new("other").unwrap());
             let ran = Arc::clone(&self.ran);
@@ -1328,7 +1330,7 @@ async fn module_step_statement_runs_in_plan_order_checks_client_and_classifies_e
             &'a self,
             ctx: &'a Context,
             _cmd: Authorized<'a, ()>,
-            _db: &'a Db,
+            _db: &'a Reader<'_>,
         ) -> Result<Plan<'a, ThingNoted>, UseCaseError> {
             let ev = ThingNoted {
                 meta: self.events.metadata::<ThingNoted>(ctx, "thg_lim"),
@@ -1385,7 +1387,7 @@ async fn module_step_after_commit_and_groups_run_only_on_commit_and_survive_pani
             &'a self,
             ctx: &'a Context,
             cmd: Authorized<'a, Create>,
-            _db: &'a Db,
+            _db: &'a Reader<'_>,
         ) -> Result<Plan<'a, ThingSaved>, UseCaseError> {
             let t = Thing {
                 id: cmd.id.clone(),
@@ -1477,4 +1479,604 @@ async fn module_step_after_commit_and_groups_run_only_on_commit_and_survive_pani
         .await
         .unwrap();
     assert_eq!(count, 1);
+}
+
+// ---- joined runs (write-path contract section 4a, as amended 2026-12-20) --------------------
+
+/// Renames a thing, as a [`LoadedUseCase`]: `load` reads the record, and can be told to fail.
+struct LoadedRename {
+    repo: Arc<Things>,
+    events: Events,
+    fail_load: bool,
+}
+
+impl LoadedUseCase for LoadedRename {
+    const NAME: UseCaseName = UseCaseName::of("loaded-rename");
+    type Command = Rename;
+    type Event = ThingSaved;
+    type Record = Loaded<Thing>;
+
+    async fn authorize(
+        &self,
+        _ctx: &Context,
+        _cmd: Valid<'_, Rename>,
+    ) -> Result<Grant, UseCaseError> {
+        Ok(Grant::public())
+    }
+
+    async fn load<'a>(
+        &'a self,
+        ctx: &'a Context,
+        cmd: Authorized<'a, Rename>,
+        db: &'a Reader<'_>,
+    ) -> Result<Option<Loaded<Thing>>, UseCaseError> {
+        if self.fail_load {
+            sqlx::query("SELECT * FROM no_such_table")
+                .execute(&mut *db.conn().await?)
+                .await?;
+        }
+        Ok(self.repo.find(db, ctx.client(), &cmd.id).await?)
+    }
+
+    fn when_missing(&self) -> UseCaseError {
+        UseCaseError::not_found(ErrorCode::of("THING_NOT_FOUND"), "No such thing.")
+    }
+
+    async fn authorize_loaded<'a>(
+        &'a self,
+        _ctx: &'a Context,
+        _cmd: Authorized<'a, Rename>,
+        _record: &'a Loaded<Thing>,
+    ) -> Result<Grant, UseCaseError> {
+        Ok(Grant::no_record_check())
+    }
+
+    async fn execute<'a>(
+        &'a self,
+        ctx: &'a Context,
+        cmd: Authorized<'a, Rename>,
+        record: Loaded<Thing>,
+        _db: &'a Reader<'_>,
+    ) -> Result<Plan<'a, ThingSaved>, UseCaseError> {
+        let renamed = record.map(|t| Thing {
+            name: cmd.name.clone(),
+            ..t
+        });
+        let event = ThingSaved {
+            meta: self.events.metadata::<ThingSaved>(ctx, &cmd.id),
+            thing_id: cmd.id.clone(),
+            name: cmd.name.clone(),
+        };
+        Ok(Plan::save(renamed, self.repo.as_ref(), event))
+    }
+}
+
+/// Renames a thing, reading it twice at once (`join!`), or changes nothing.
+struct ReadTwice {
+    repo: Arc<Things>,
+    events: Events,
+    no_change: bool,
+}
+
+impl UseCase for ReadTwice {
+    const NAME: UseCaseName = UseCaseName::of("read-twice");
+    type Command = Rename;
+    type Event = ThingSaved;
+
+    async fn authorize(
+        &self,
+        _ctx: &Context,
+        _cmd: Valid<'_, Rename>,
+    ) -> Result<Grant, UseCaseError> {
+        Ok(Grant::public())
+    }
+
+    async fn execute<'a>(
+        &'a self,
+        ctx: &'a Context,
+        cmd: Authorized<'a, Rename>,
+        db: &'a Reader<'_>,
+    ) -> Result<Plan<'a, ThingSaved>, UseCaseError> {
+        let id = cmd.id.clone();
+        let (a, b) = tokio::join!(
+            self.repo.find(db, ctx.client(), &id),
+            self.repo.find(db, ctx.client(), &id)
+        );
+        let (a, b) = (a?, b?);
+        let found = a.zip(b).map(|(a, _)| a).ok_or_else(|| {
+            UseCaseError::not_found(ErrorCode::of("THING_NOT_FOUND"), "No such thing.")
+        })?;
+        if self.no_change {
+            return Ok(Plan::no_change());
+        }
+        let renamed = found.map(|t| Thing {
+            name: cmd.name.clone(),
+            ..t
+        });
+        let event = ThingSaved {
+            meta: self.events.metadata::<ThingSaved>(ctx, &cmd.id),
+            thing_id: cmd.id.clone(),
+            name: cmd.name.clone(),
+        };
+        Ok(Plan::save(renamed, self.repo.as_ref(), event))
+    }
+}
+
+/// Creates a thing and plans after-commit steps that note their label in `order`.
+struct Noted {
+    repo: Arc<Things>,
+    events: Events,
+    order: Arc<Mutex<Vec<String>>>,
+    label: &'static str,
+    panics: bool,
+}
+
+impl UseCase for Noted {
+    const NAME: UseCaseName = UseCaseName::of("noted");
+    type Command = Create;
+    type Event = ThingSaved;
+
+    async fn authorize(
+        &self,
+        _ctx: &Context,
+        _cmd: Valid<'_, Create>,
+    ) -> Result<Grant, UseCaseError> {
+        Ok(Grant::public())
+    }
+
+    async fn execute<'a>(
+        &'a self,
+        ctx: &'a Context,
+        cmd: Authorized<'a, Create>,
+        _db: &'a Reader<'_>,
+    ) -> Result<Plan<'a, ThingSaved>, UseCaseError> {
+        let thing = Thing {
+            id: cmd.id.clone(),
+            name: cmd.name.clone(),
+        };
+        let event = ThingSaved {
+            meta: self.events.metadata::<ThingSaved>(ctx, &cmd.id),
+            thing_id: cmd.id.clone(),
+            name: cmd.name.clone(),
+        };
+        let first = Arc::clone(&self.order);
+        let label = self.label;
+        let second = Arc::clone(&self.order);
+        let mut plan = Plan::save(Fresh::new(ctx, thing), self.repo.as_ref(), event).and_step(
+            ModuleStep::after_commit(move || {
+                first.lock().unwrap().push(format!("{label}-1"));
+            }),
+        );
+        if self.panics {
+            plan = plan.and_step(ModuleStep::after_commit(|| panic!("after-commit boom")));
+        }
+        // An async step is awaited before the next one starts.
+        Ok(plan
+            .and_step(ModuleStep::after_commit_async(move || {
+                Box::pin(async move {
+                    task::yield_now().await;
+                    second.lock().unwrap().push(format!("{label}-2"));
+                })
+            }))
+            .and_step(ModuleStep::after_commit({
+                let third = Arc::clone(&self.order);
+                move || third.lock().unwrap().push(format!("{label}-3"))
+            })))
+    }
+}
+
+impl Harness {
+    fn noted(&self, order: &Arc<Mutex<Vec<String>>>, label: &'static str, panics: bool) -> Noted {
+        Noted {
+            repo: Arc::clone(&self.repo),
+            events: self.events.clone(),
+            order: Arc::clone(order),
+            label,
+            panics,
+        }
+    }
+
+    async fn names(&self) -> Vec<String> {
+        sqlx::query_scalar("SELECT id || '=' || name FROM things ORDER BY id")
+            .fetch_all(&self.pool)
+            .await
+            .unwrap()
+    }
+
+    /// A caller's transaction with a thing the caller inserted and nobody has committed.
+    async fn caller_tx(&self, id: &str, name: &str) -> Tx {
+        let mut tx = self.runner.db().begin_read_committed().await.unwrap();
+        sqlx::query("INSERT INTO things (id, client_id, version, name) VALUES ($1, 'acme', 1, $2)")
+            .bind(id)
+            .bind(name)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx
+    }
+}
+
+fn rename(id: &str, name: &str) -> Rename {
+    Rename {
+        id: id.into(),
+        name: name.into(),
+    }
+}
+
+#[tokio::test]
+async fn a_joined_run_reads_what_the_caller_wrote_in_the_transaction() {
+    let h = harness().await;
+    let mut tx = h.caller_tx("mine", "callers").await;
+    // Nobody else sees the caller's row; the run, joined, does.
+    assert!(h.names().await.is_empty());
+    h.runner
+        .run_joined(&h.rename(), &h.ctx, rename("mine", "washer"), &mut tx)
+        .await
+        .unwrap();
+    // A second run on the record the first changed finds the version the first left.
+    h.runner
+        .run_joined(&h.rename(), &h.ctx, rename("mine", "nut"), &mut tx)
+        .await
+        .unwrap();
+    // A loaded use case's load and a find through the repository on a `Reader` agree.
+    let loaded = LoadedRename {
+        repo: Arc::clone(&h.repo),
+        events: h.events.clone(),
+        fail_load: false,
+    };
+    h.runner
+        .run_loaded_joined(&loaded, &h.ctx, rename("mine", "bolt"), &mut tx)
+        .await
+        .unwrap();
+    assert!(
+        h.names().await.is_empty(),
+        "nothing is visible before the caller commits"
+    );
+    tx.commit().await.unwrap();
+    assert_eq!(h.names().await, vec!["mine=bolt"]);
+    let version: i64 = sqlx::query_scalar("SELECT version FROM things WHERE id = 'mine'")
+        .fetch_one(&h.pool)
+        .await
+        .unwrap();
+    assert_eq!(version, 4, "the caller's insert and three runs");
+}
+
+#[tokio::test]
+async fn reads_started_together_in_a_joined_run_take_turns_on_the_one_connection() {
+    let h = harness().await;
+    let mut tx = h.caller_tx("mine", "callers").await;
+    let uc = ReadTwice {
+        repo: Arc::clone(&h.repo),
+        events: h.events.clone(),
+        no_change: false,
+    };
+    h.runner
+        .run_joined(&uc, &h.ctx, rename("mine", "washer"), &mut tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(h.names().await, vec!["mine=washer"]);
+    // The same use case in a run of its own reads on the pool, two connections at once.
+    h.runner
+        .run(&uc, &h.ctx, rename("mine", "nut"))
+        .await
+        .unwrap();
+    assert_eq!(h.names().await, vec!["mine=nut"]);
+}
+
+#[tokio::test]
+async fn a_failed_read_a_refusal_a_no_change_and_a_panic_leave_the_callers_transaction_usable() {
+    let h = harness().await;
+    let mut tx = h.caller_tx("mine", "callers").await;
+
+    // A read that fails in execute: rolled back to the savepoint, so the transaction is not
+    // left aborted.
+    let r = h
+        .runner
+        .run_joined(
+            &h.create(Behaviour::FailExecute),
+            &h.ctx,
+            create("a", "alpha"),
+            &mut tx,
+        )
+        .await;
+    assert_error(r, ErrorKind::Internal, "EXECUTE");
+    // The same in a loaded use case's load.
+    let failing_load = LoadedRename {
+        repo: Arc::clone(&h.repo),
+        events: h.events.clone(),
+        fail_load: true,
+    };
+    let r = h
+        .runner
+        .run_loaded_joined(&failing_load, &h.ctx, rename("mine", "x"), &mut tx)
+        .await;
+    assert_error(r, ErrorKind::Internal, "LOAD");
+    // A refusal, a panic and a no-change result.
+    let r = h
+        .runner
+        .run_joined(
+            &h.create(Behaviour::RejectExecute),
+            &h.ctx,
+            create("b", "beta"),
+            &mut tx,
+        )
+        .await;
+    assert_error(r, ErrorKind::BusinessRule, "NOT_TODAY");
+    let r = h
+        .runner
+        .run_joined(
+            &h.create(Behaviour::PanicExecute),
+            &h.ctx,
+            create("c", "gamma"),
+            &mut tx,
+        )
+        .await;
+    assert_error(r, ErrorKind::Internal, "EXECUTE");
+    let nothing = ReadTwice {
+        repo: Arc::clone(&h.repo),
+        events: h.events.clone(),
+        no_change: true,
+    };
+    let done = h
+        .runner
+        .run_joined(&nothing, &h.ctx, rename("mine", "same"), &mut tx)
+        .await
+        .unwrap();
+    assert!(!done.is_changed());
+
+    // A run after all of them succeeds on the same transaction, and the caller's insert is
+    // still there.
+    h.runner
+        .run_joined(&h.rename(), &h.ctx, rename("mine", "washer"), &mut tx)
+        .await
+        .unwrap();
+    h.runner
+        .run_joined(
+            &h.create(Behaviour::Normal),
+            &h.ctx,
+            create("d", "delta"),
+            &mut tx,
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(h.names().await, vec!["d=delta", "mine=washer"]);
+    // Only the two events of the runs that changed something, and no row of a failed run.
+    let types: Vec<(String, String)> = h.rows().await;
+    assert_eq!(
+        types.iter().filter(|(t, _)| t == "EVENT").count(),
+        3,
+        "{types:?}: rename, create and its second event"
+    );
+}
+
+#[tokio::test]
+async fn a_savepoint_that_cannot_be_taken_is_the_begin_step() {
+    let h = harness().await;
+    let mut tx = h.caller_tx("mine", "callers").await;
+    // The caller's own failed statement aborts its transaction: no savepoint can be taken.
+    sqlx::query("SELECT * FROM no_such_table")
+        .execute(tx.conn())
+        .await
+        .unwrap_err();
+    let r = h
+        .runner
+        .run_joined(&h.rename(), &h.ctx, rename("mine", "washer"), &mut tx)
+        .await;
+    assert_error(r, ErrorKind::Internal, "BEGIN");
+}
+
+#[tokio::test]
+async fn a_joined_run_takes_no_second_connection() {
+    let h = harness().await;
+    // One connection in the pool, and the caller's transaction holds it.
+    let pool = PgPoolOptions::new()
+        .max_connections(1)
+        .acquire_timeout(Duration::from_millis(500))
+        .connect_with((*h.pool.connect_options()).clone())
+        .await
+        .unwrap();
+    let db = Db::from_pool("one", pool.clone(), true);
+    let metrics = Metrics::memory(100).unwrap();
+    let runner = UseCases::new(db.clone(), clock(), Ids::seeded(clock(), 7), &metrics).unwrap();
+    sqlx::query(
+        "INSERT INTO things (id, client_id, version, name) VALUES ('mine', 'acme', 1, 'callers')",
+    )
+    .execute(&h.pool)
+    .await
+    .unwrap();
+
+    let mut tx = db.begin_read_committed().await.unwrap();
+    // The pool is exhausted: anything that asks it for a connection times out.
+    assert!(db.reader().conn().await.is_err());
+    runner
+        .run_joined(&h.rename(), &h.ctx, rename("mine", "washer"), &mut tx)
+        .await
+        .unwrap();
+    let loaded = LoadedRename {
+        repo: Arc::clone(&h.repo),
+        events: h.events.clone(),
+        fail_load: false,
+    };
+    runner
+        .run_loaded_joined(&loaded, &h.ctx, rename("mine", "nut"), &mut tx)
+        .await
+        .unwrap();
+    // A failed run too: its rollback to the savepoint is on the caller's connection as well.
+    let r = runner
+        .run_joined(
+            &h.create(Behaviour::FailExecute),
+            &h.ctx,
+            create("z", "zeta"),
+            &mut tx,
+        )
+        .await;
+    assert_error(r, ErrorKind::Internal, "EXECUTE");
+    tx.commit().await.unwrap();
+    assert_eq!(h.names().await, vec!["mine=nut"]);
+}
+
+#[tokio::test]
+async fn a_joined_runs_after_commit_functions_wait_for_the_callers_commit() {
+    let h = harness().await;
+    let order = Arc::new(Mutex::new(Vec::new()));
+    let mut tx = h.runner.db().begin_read_committed().await.unwrap();
+    for (id, label) in [("a", "A"), ("b", "B")] {
+        h.runner
+            .run_joined(
+                &h.noted(&order, label, false),
+                &h.ctx,
+                create(id, &format!("name-{id}")),
+                &mut tx,
+            )
+            .await
+            .unwrap();
+    }
+    assert!(
+        order.lock().unwrap().is_empty(),
+        "nothing ran when the savepoints were released"
+    );
+    tx.commit().await.unwrap();
+    assert_eq!(
+        *order.lock().unwrap(),
+        vec!["A-1", "A-2", "A-3", "B-1", "B-2", "B-3"],
+        "once each, in the order the runs were applied, the async step awaited in its turn"
+    );
+}
+
+#[tokio::test]
+async fn a_joined_runs_after_commit_functions_are_dropped_with_the_callers_rollback_drop_or_failed_commit()
+ {
+    let h = harness().await;
+    let order = Arc::new(Mutex::new(Vec::new()));
+
+    // The caller rolls back.
+    let mut tx = h.runner.db().begin_read_committed().await.unwrap();
+    h.runner
+        .run_joined(
+            &h.noted(&order, "R", false),
+            &h.ctx,
+            create("a", "alpha"),
+            &mut tx,
+        )
+        .await
+        .unwrap();
+    tx.rollback().await.unwrap();
+
+    // The caller drops the transaction.
+    let mut tx = h.runner.db().begin_read_committed().await.unwrap();
+    h.runner
+        .run_joined(
+            &h.noted(&order, "D", false),
+            &h.ctx,
+            create("b", "beta"),
+            &mut tx,
+        )
+        .await
+        .unwrap();
+    drop(tx);
+
+    // The caller's commit fails (a deferred foreign key).
+    sqlx::query("CREATE FUNCTION dangling() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO thing_refs VALUES ('nope'); RETURN NEW; END $$").execute(&h.pool).await.unwrap();
+    sqlx::query(
+        "CREATE TRIGGER dangling AFTER INSERT ON things FOR EACH ROW EXECUTE FUNCTION dangling()",
+    )
+    .execute(&h.pool)
+    .await
+    .unwrap();
+    let mut tx = h.runner.db().begin_read_committed().await.unwrap();
+    h.runner
+        .run_joined(
+            &h.noted(&order, "F", false),
+            &h.ctx,
+            create("c", "gamma"),
+            &mut tx,
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap_err();
+
+    assert!(
+        order.lock().unwrap().is_empty(),
+        "{:?}",
+        order.lock().unwrap()
+    );
+    assert!(h.names().await.is_empty());
+}
+
+#[tokio::test]
+async fn a_run_rolled_back_to_its_savepoint_leaves_no_after_commit_function() {
+    let h = harness().await;
+    let order = Arc::new(Mutex::new(Vec::new()));
+    h.runner
+        .run(&h.create(Behaviour::Normal), &h.ctx, create("t0", "taken"))
+        .await
+        .unwrap();
+    let mut tx = h.runner.db().begin_read_committed().await.unwrap();
+    h.runner
+        .run_joined(
+            &h.noted(&order, "ok", false),
+            &h.ctx,
+            create("a", "alpha"),
+            &mut tx,
+        )
+        .await
+        .unwrap();
+    // The name is unique: the second run fails at its write and is rolled back to its savepoint.
+    let r = h
+        .runner
+        .run_joined(
+            &h.noted(&order, "bad", false),
+            &h.ctx,
+            create("b", "taken"),
+            &mut tx,
+        )
+        .await;
+    assert_error(r, ErrorKind::Conflict, "UNIQUE_VIOLATION");
+    tx.commit().await.unwrap();
+    assert_eq!(*order.lock().unwrap(), vec!["ok-1", "ok-2", "ok-3"]);
+    assert_eq!(h.names().await, vec!["a=alpha", "t0=taken"]);
+}
+
+#[tokio::test]
+async fn a_panic_in_a_joined_after_commit_function_is_caught_and_the_rest_still_run() {
+    let h = harness().await;
+    let order = Arc::new(Mutex::new(Vec::new()));
+    let mut tx = h.runner.db().begin_read_committed().await.unwrap();
+    h.runner
+        .run_joined(
+            &h.noted(&order, "P", true),
+            &h.ctx,
+            create("a", "alpha"),
+            &mut tx,
+        )
+        .await
+        .unwrap();
+    h.runner
+        .run_joined(
+            &h.noted(&order, "Q", false),
+            &h.ctx,
+            create("b", "beta"),
+            &mut tx,
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(
+        *order.lock().unwrap(),
+        vec!["P-1", "P-2", "P-3", "Q-1", "Q-2", "Q-3"]
+    );
+    assert_eq!(h.names().await, vec!["a=alpha", "b=beta"]);
+}
+
+#[tokio::test]
+async fn a_run_of_its_own_runs_its_after_commit_functions_before_it_returns() {
+    let h = harness().await;
+    let order = Arc::new(Mutex::new(Vec::new()));
+    h.runner
+        .run(&h.noted(&order, "own", false), &h.ctx, create("a", "alpha"))
+        .await
+        .unwrap();
+    assert_eq!(*order.lock().unwrap(), vec!["own-1", "own-2", "own-3"]);
 }

@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 use seroni_core::{Context, Ids};
-use seroni_db::Db;
+use seroni_db::Reader;
 use seroni_usecase::{
     AuditData, Authorized, ConflictPolicy, ErrorCode, Events, Fresh, Grant, Plan, Repository,
     UseCase, UseCaseError, UseCaseName, Valid,
@@ -167,7 +167,7 @@ impl UseCase for PlaceOrderUseCase {
         &'a self,
         ctx: &'a Context,
         cmd: Authorized<'a, PlaceOrder>,
-        _db: &'a Db,
+        _db: &'a Reader<'_>,
     ) -> Result<Plan<'a, OrderPlaced>, UseCaseError> {
         let id: OrderId = self.ids.next();
         let order = Fresh::new(
@@ -212,7 +212,7 @@ impl UseCase for AddLineUseCase {
         &'a self,
         ctx: &'a Context,
         cmd: Authorized<'a, AddLine>,
-        db: &'a Db,
+        db: &'a Reader<'_>,
     ) -> Result<Plan<'a, OrderLineAdded>, UseCaseError> {
         let order = self
             .repo
@@ -281,7 +281,7 @@ impl UseCase for CancelOrderUseCase {
         &'a self,
         ctx: &'a Context,
         cmd: Authorized<'a, CancelOrder>,
-        db: &'a Db,
+        db: &'a Reader<'_>,
     ) -> Result<Plan<'a, OrderCancelled>, UseCaseError> {
         let order = self
             .repo

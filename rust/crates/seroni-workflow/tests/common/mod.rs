@@ -17,7 +17,7 @@ use seroni_core::{
     AppBuilder, AppName, Boot, ClientId, Clock, Context, FixedClock, Ids, ManualClock, PrincipalId,
     parse_instant,
 };
-use seroni_db::{Databases, Db, migrations};
+use seroni_db::{Databases, Db, Reader, migrations};
 use seroni_partitions::{PartitionManager, PassTrigger};
 use seroni_push::{PushModule, Pushes};
 use seroni_test::OutboxPush;
@@ -76,7 +76,7 @@ impl UseCase for Start {
         &'a self,
         ctx: &'a Context,
         cmd: Authorized<'a, Self::Command>,
-        _db: &'a Db,
+        _db: &'a Reader<'_>,
     ) -> Result<Plan<'a, Self::Event>, UseCaseError> {
         let input: &String = &cmd;
         let started = self

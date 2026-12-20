@@ -137,7 +137,7 @@ retention: dropAfter(30 * 86_400_000) }` in the `tables` given to `buildPartitio
 - **Do not partition a deduplication or idempotency table, or a queue.** The first needs a unique
   key without time; the second is emptied as it is delivered. Prune deduplication with batched `DELETE`.
 - **Take connections from the framework** (Go `db.Pool()` / `tx.Conn()`, Java `Database.dataSource()`,
-  Rust `Db::pool` / `Tx::conn`, TypeScript `Db` / `Tx` from `Databases`), never from a second pool:
+  Rust `Reader::conn` in a use case, else `Db::pool` / `Tx::conn`, TypeScript `Db` / `Tx`), never from a second pool:
   statements elsewhere are not traced.
 
 ## When you are done

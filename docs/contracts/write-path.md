@@ -161,7 +161,7 @@ compose **multiple** use cases into a single atomic transaction:
      outer command's sealed `AuthorizedProof`.
    - Java: `useCases.plan(uc, ctx, cmd)`.
    - TypeScript: `runner.plan(uc, ctx, auth, cmd)` — requires the outer command's sealed `Authorized`.
-   - Rust: `seroni_usecase::plan_of(&uc, &ctx, auth, db, &cmd)` (or `plan_loaded_of`, `use_cases.plan`).
+   - Rust: `seroni_usecase::plan_of(&uc, &ctx, auth, db, &cmd)` (or `plan_loaded_of`, `use_cases.plan`), where `db` is the reader the composing use case was handed.
    Each runs the sub-use-case's `validate`, optional `load` + `authorizeLoaded`, and `execute`.
    Coarse authorization belongs to the outer command (supporting least-privilege composite
    permissions); use the `planAuthorized` / `PlanAuthorizedOf` / `plan_authorized_of` variant when
@@ -278,7 +278,7 @@ Per language (2026-12-20):
 |---|---|---|
 | Go | `database.Conn` (was `*database.DB`): the five statement methods sqlc's `DBTX` asks for, so `dbq.New(db)`. `*database.DB` is one (the pool); in a joined run it is the savepoint. `Repository.Find(ctx, db, ...)`, `PlanOf(ctx, cx, auth, db, uc, cmd)` and its three siblings, `Defined.Plan(ctx, cx, auth, db, cmd)` and `Defined.PlanAuthorized(ctx, cx, db, cmd)` take it | every transaction the framework hands out is begun through the internal `dbtx.Own`, whose `Commit` runs them and whose `Rollback` drops them |
 | Java | unchanged in signature: `Repository.find(Database db, ...)`. For the phases of a joined attempt the runner binds the caller's connection to its `Database`, and `db.dataSource().getConnection()` answers with it (closing it does nothing; ending the transaction through it throws). Framework code that begins a transaction of its own, or reads state that is no part of a use case (a flag, a lock, a session), takes `db.pooledDataSource()`, which is never bound | the connection every `Database` hands out: its `commit()` runs them, its `rollback()` and `close()` drop them. A joined run on a connection that is not a framework `Database`'s is an `IllegalArgumentException` |
-| Rust | `&Reader<'_>` (was `&Db`): `reader.conn().await?` is the connection to run one statement on, a pooled one or the caller's | `Tx::commit` runs them; `Tx::rollback` and dropping the `Tx` drop them |
+| Rust | `&Reader<'_>` (was `&Db`): `reader.conn().await?` is the connection to run one statement on, a pooled one or the caller's. In a joined run the reader serialises its users, so the guard is for one statement. `UseCases::plan` and its variants take the reader as an argument | `Tx::commit` runs them after the database commit; `Tx::rollback`, a failed commit and dropping the `Tx` drop them. A run of its own uses the same queue |
 | TypeScript | unchanged: `Db \| Tx`, the caller's `Tx` in a joined run (it already was; the savepoint is new) | the runner queues them through `Tx._afterCommit` (the framework's own member); `OwnedTx.commit()` runs them in order after the database commit, and `rollback()` or a failed commit drops them. A hand-made `Tx` without the member is refused |
 
 **Go: the transaction's connection is sealed (2026-12-20).** `(*database.Tx).Conn()` returned the
@@ -434,7 +434,7 @@ processor reads them unchanged:
   `APPEND_ONLY_PLAN`. At step 3 an item of an unknown type, without an id or with an id over 26
   characters, or without a payload, fails as `INTERNAL` / `INVALID_OUTBOX_ITEM`, logged as a bug; a
   failure to write it is `INTERNAL` with the step code `OUTBOX`. An application never makes one:
-  it calls the module (`metering.Meters.Record`). Java built 2026-12-04 (below); Rust not yet. TypeScript: a
+  it calls the module (`metering.Meters.Record`). Java built 2026-12-04 (below). Rust: `ModuleStep::item`. TypeScript: a
   `ModuleStep` of `@seroni/usecase` whose `write` has the stage `outbox`, added with `andStep`.
 - *Amended 2026-12-04 (mail contract, section 15; coordinator ruling): a function run after the
   commit, as a plan step.* A framework module that counts or logs what a run wrote adds
@@ -453,7 +453,7 @@ processor reads them unchanged:
   recovered and logged at ERROR, and the run stays committed; a nil `fn` does nothing. A `NoChange`
   plan has no steps, so it carries none. It is the modules' seam (the mail module's metric and log
   line); an application's after-commit work is a receiver of the event, not this. Java built
-  2026-12-04 (below); Rust not yet. TypeScript: the `afterCommit` of a `ModuleStep` (`@seroni/usecase`).
+  2026-12-04 (below). Rust: `ModuleStep::after_commit` and `after_commit_async`, whose function is `'static` because it can outlive the run. TypeScript: the `afterCommit` of a `ModuleStep` (`@seroni/usecase`).
 - *Amended 2026-12-04 (mail contract, sections 4 and 15): the item type `MAIL`, an item outside a
   run, and a group of steps.* The closed set of item types is `USAGE` and `MAIL` (Go
   `usecase.OutboxMail`, an outbound mail, delivered to `POST /api/mail/batch`); a mail row is written
@@ -464,7 +464,7 @@ processor reads them unchanged:
   refuse is an error and nothing is written. `usecase.Steps(steps...)` is one value standing for
   several steps, which `NewPlan` puts in its place in order, so a module whose one thing needs two
   steps (a mail: its row, then its report after the commit) hands the caller one; a nil step in it
-  is refused like any nil step. Java built 2026-12-04 (below); Rust not yet.
+  is refused like any nil step. Java built 2026-12-04 (below). Rust: `ModuleStep::steps`.
 - *Java (2026-12-04): the three amendments above.* A Java plan's steps each carry an event, so a
   module's step is a type of its own, `ModuleStep` (sealed: `Item`, `AfterCommit`, `Group`), made
   with `ModuleStep.item(OutboxItem, Runnable written)` (or without `written`),
@@ -504,7 +504,7 @@ processor reads them unchanged:
   application never makes one: it calls the module (`doclinks.Link.Step`, `doclinks.Links.Revoke`);
   its own rows are aggregates or appends. Java: the Java mail port settled how a Java plan carries a
   module's row, a `ModuleStep` (the Java note above), not `plan.andMail`; Java built the statement
-  step with the document links (2026-12-04, below). Rust not yet. TypeScript: the `write` of a `ModuleStep`
+  step with the document links (2026-12-04, below). Rust: `ModuleStep::Statement`. TypeScript: the `write` of a `ModuleStep`
   (`@seroni/usecase`, bound to its `client`; `CROSS_CLIENT_WRITE` for another), added with `andStep`.
 - *Java (2026-12-04): the statement step.* `ModuleStep.Statement(ClientId client, ModuleStep.Write
   write)`, the fourth kind of the sealed `ModuleStep`, made with `ModuleStep.statement(Context,

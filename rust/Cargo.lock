@@ -3491,6 +3491,7 @@ dependencies = [
 name = "seroni-db"
 version = "0.10.0"
 dependencies = [
+ "futures",
  "hex",
  "jiff 1.0.1",
  "seroni-core",
@@ -3674,6 +3675,7 @@ dependencies = [
  "seroni-openapi-derive",
  "seroni-push",
  "seroni-secrets",
+ "seroni-test",
  "seroni-usecase",
  "seroni-workflow",
  "sha2 0.10.9",

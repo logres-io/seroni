@@ -49,7 +49,11 @@ let built = app.configure().await?.build(async |boot: &mut Boot| {
 
 `Db` (cloneable) gives the pool for reads outside use cases, `ping`, `table_exists` and
 `require_table` (for a module that needs a table on a non-default instance, where migrations do not
-run). `Tx` is the use-case runner's transaction: only the runner begins one.
+run). `db.reader()` is a `Reader`: what a repository's `find` reads through, so a read handler
+outside a use case writes `repository.find(&db.reader(), &client, &id)`; inside a use case the
+runner hands one over (see [the write path](write-path.md)). `Tx` is the use-case runner's
+transaction: only the runner begins one, and its `commit` also runs the after-commit functions of the
+use cases that were run joined to it.
 
 ## Migrations
 

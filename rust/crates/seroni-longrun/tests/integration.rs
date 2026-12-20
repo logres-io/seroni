@@ -20,7 +20,7 @@ use seroni_core::{
     AppBuilder, AppName, ApplicationCode, Boot, ClientId, Clock, Context, Declarations, Ids,
     ManualClock, Module, ModuleId, Permission, PrincipalId, Secret, ServiceError, StartupError,
 };
-use seroni_db::{DatabaseModule, Databases, Db};
+use seroni_db::{DatabaseModule, Databases, Db, Reader};
 use seroni_http::{DispatcherConfig, HttpError, Request, Router, TestClient};
 use seroni_locks::{Locks, MemoryLockStore};
 use seroni_logres::{
@@ -128,7 +128,7 @@ where
         &'a self,
         ctx: &'a Context,
         _cmd: Authorized<'a, Self::Command>,
-        _db: &'a Db,
+        _db: &'a Reader<'_>,
     ) -> Result<Plan<'a, Self::Event>, UseCaseError> {
         let (run_id, steps) = (self.f)(ctx)?;
         let meta = EventMetadata::new(

@@ -20,7 +20,7 @@ use seroni_core::{
     BoxFuture, ClientId, Context, FixedClock, Ids, Permission, PrincipalId, PrincipalKind,
     ServiceError,
 };
-use seroni_db::{Db, DbError, Tx};
+use seroni_db::{Db, DbError, Reader, Tx};
 use seroni_usecase::{
     Aggregate, Appender, AuditEntry, Authorized, ConflictPolicy, DomainEvent, ErasedEvent,
     ErrorCode, EventMetadata, EventType, Events, Fresh, Grant, Loaded, LoadedUseCase, Plan,
@@ -215,7 +215,7 @@ impl DatabaseError for FakePgError {
 impl Repository<Thing> for ThingRepo {
     async fn find(
         &self,
-        db: &Db,
+        db: &Reader<'_>,
         client: &ClientId,
         id: &String,
     ) -> Result<Option<Loaded<Thing>>, DbError> {
@@ -224,7 +224,7 @@ impl Repository<Thing> for ThingRepo {
         )
         .bind(id)
         .bind(client.as_str())
-        .fetch_optional(db.pool())
+        .fetch_optional(&mut *db.conn().await?)
         .await?;
         Ok(row.map(|(id, c, v, name, code)| {
             Loaded::new(
@@ -412,7 +412,7 @@ impl UseCase for ScnUc {
         &'a self,
         ctx: &'a Context,
         cmd: Authorized<'a, Self::Command>,
-        db: &'a Db,
+        db: &'a Reader<'_>,
     ) -> Result<Plan<'a, Self::Event>, UseCaseError> {
         self.state.lock().unwrap().record("execute");
         match self.spec.execute.as_str() {
@@ -518,7 +518,7 @@ impl LoadedUseCase for ScnUc {
         &'a self,
         ctx: &'a Context,
         cmd: Authorized<'a, Self::Command>,
-        db: &'a Db,
+        db: &'a Reader<'_>,
     ) -> Result<Option<Self::Record>, UseCaseError> {
         self.state.lock().unwrap().record("load");
         if self.spec.load == "throw" {
@@ -566,7 +566,7 @@ impl LoadedUseCase for ScnUc {
         ctx: &'a Context,
         cmd: Authorized<'a, Self::Command>,
         record: Self::Record,
-        _db: &'a Db,
+        _db: &'a Reader<'_>,
     ) -> Result<Plan<'a, Self::Event>, UseCaseError> {
         self.state.lock().unwrap().record("execute");
         match self.spec.execute.as_str() {
@@ -893,7 +893,7 @@ async fn no_change_append_and_grant_helpers() {
             &'a self,
             _ctx: &'a Context,
             _cmd: Authorized<'a, ()>,
-            _db: &'a Db,
+            _db: &'a Reader<'_>,
         ) -> Result<Plan<'a, ThingEvent>, UseCaseError> {
             Ok(Plan::no_change_because("already-done"))
         }
@@ -939,7 +939,7 @@ async fn no_change_append_and_grant_helpers() {
             &'a self,
             ctx: &'a Context,
             _cmd: Authorized<'a, ()>,
-            _db: &'a Db,
+            _db: &'a Reader<'_>,
         ) -> Result<Plan<'a, ThingEvent>, UseCaseError> {
             let ev = ThingEvent {
                 meta: self.events.metadata::<ThingEvent>(ctx, "t1"),

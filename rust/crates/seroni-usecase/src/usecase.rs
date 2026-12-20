@@ -12,13 +12,13 @@ use futures::FutureExt;
 use rand::Rng;
 use seroni_core::metrics::{Counter, Metrics, MetricsError, Timer};
 use seroni_core::{Clock, Context, Ids, Permission, PrincipalKind};
-use seroni_db::{Databases, Db, Tx};
+use seroni_db::{Databases, Db, JoinedTx, Reader, Tx};
 use tokio::time::{self, Instant};
 
 use crate::error::{ErrorCode, ErrorKind, UseCaseError};
 use crate::event::{DomainEvent, ErasedEvent};
 use crate::outbox::{AuditData, AuditEntry, OutboxWriter, Sink, SinkError};
-use crate::plan::{Applied, Plan, Step, StepAction, StepEvent};
+use crate::plan::{AfterCommitFn, Applied, Plan, Step, StepAction, StepEvent};
 use crate::push::DEFAULT_MAX_DATA_BYTES;
 
 /// A use-case name, `[a-z][a-z0-9-]*`, for logs, metrics and the audit row; checked during
@@ -275,11 +275,17 @@ pub trait UseCase: Send + Sync {
     ) -> impl Future<Output = Result<Grant, UseCaseError>> + Send;
 
     /// Loads what it needs (once), applies the rules, and returns a plan or a rejection.
+    ///
+    /// `db` is what to read through: pass it to a repository's `find`, or run
+    /// `db.conn().await?` for a statement of your own. In a run of its own it reads on the
+    /// pool; in a run joined to a caller's transaction ([`UseCases::run_joined`]) it reads inside
+    /// that transaction, so it sees what the caller wrote. Read through it and not through a
+    /// database handle the use case kept: that handle reads on the pool, outside the transaction.
     fn execute<'a>(
         &'a self,
         ctx: &'a Context,
         cmd: Authorized<'a, Self::Command>,
-        db: &'a Db,
+        db: &'a Reader<'_>,
     ) -> impl Future<Output = Result<Plan<'a, Self::Event>, UseCaseError>> + Send;
 
     /// Command data for the audit row (default none).
@@ -326,11 +332,14 @@ pub trait LoadedUseCase: Send + Sync {
 
     /// Loads the target record scoped to `ctx.client()`. Returning `Ok(None)` ends the run with
     /// [`Self::when_missing`]; returning `Err(e)` ends with `INTERNAL / LOAD` if unexpected.
+    ///
+    /// `db` reads on the pool in a run of its own and inside the caller's transaction in a joined
+    /// run (see [`UseCase::execute`]).
     fn load<'a>(
         &'a self,
         ctx: &'a Context,
         cmd: Authorized<'a, Self::Command>,
-        db: &'a Db,
+        db: &'a Reader<'_>,
     ) -> impl Future<Output = Result<Option<Self::Record>, UseCaseError>> + Send;
 
     /// The error returned when `load` returns `Ok(None)` (conventionally `NOT_FOUND`).
@@ -352,7 +361,7 @@ pub trait LoadedUseCase: Send + Sync {
         ctx: &'a Context,
         cmd: Authorized<'a, Self::Command>,
         record: Self::Record,
-        db: &'a Db,
+        db: &'a Reader<'_>,
     ) -> impl Future<Output = Result<Plan<'a, Self::Event>, UseCaseError>> + Send;
 
     /// Command data for the audit row (default none).
@@ -526,6 +535,22 @@ impl UseCases {
     /// section 4a) with [`ConflictPolicy::Fail`], so it composes with `DispatchDelivery::once`.
     /// The runner never commits or rolls back `joined`.
     ///
+    /// What happens, in order: validate and authorize (no database); take the savepoint; `load`
+    /// and `execute` read **on `joined`'s connection**, so the use case sees what the caller
+    /// wrote earlier in the transaction, and the run takes no connection from the pool; write the
+    /// plan, the events and the audit row; release the savepoint. A failure, a refusal, a
+    /// no-change result or a panic after the savepoint was taken rolls back to it, so the
+    /// caller's earlier work stays and the transaction is usable, also after a read that failed.
+    /// `Ok` means "applied in your transaction": visible to others when the caller commits.
+    ///
+    /// The plan's after-commit functions (`ModuleStep::after_commit`) are queued on `joined` when
+    /// the savepoint is released and run, in order, inside `joined`'s `Tx::commit`, after the
+    /// database commit succeeded: so **after this call has returned**. A rollback of `joined`,
+    /// dropping it, a commit that fails and a run rolled back to its savepoint all discard them.
+    ///
+    /// There is no joined transaction to refuse here: every `Tx` is the framework's type and its
+    /// `commit` runs the queue (contract section 4a, item 7).
+    ///
     /// # Errors
     ///
     /// Same as [`Self::run`].
@@ -638,6 +663,10 @@ impl UseCases {
     /// Plans a [`UseCase`] without opening or committing a transaction (using the outer command's
     /// [`Authorized`] proof). Combine returned plans with [`Plan::and_plan`].
     ///
+    /// `db` is the reader the composing use case was handed, so the planned use case reads where
+    /// the composing one does: in the caller's transaction in a joined run. Hand on your own; do
+    /// not make a new one from a database handle.
+    ///
     /// # Errors
     ///
     /// Validation or execution errors from `uc`.
@@ -646,9 +675,10 @@ impl UseCases {
         uc: &'a U,
         ctx: &'a Context,
         auth: Authorized<'_, C2>,
+        db: &'a Reader<'_>,
         cmd: &'a U::Command,
     ) -> Result<Plan<'a, U::Event>, UseCaseError> {
-        plan_of(uc, ctx, auth, &self.0.db, cmd).await
+        plan_of(uc, ctx, auth, db, cmd).await
     }
 
     /// Plans a [`UseCase`] without opening or committing a transaction, running its own
@@ -661,9 +691,10 @@ impl UseCases {
         &'a self,
         uc: &'a U,
         ctx: &'a Context,
+        db: &'a Reader<'_>,
         cmd: &'a U::Command,
     ) -> Result<Plan<'a, U::Event>, UseCaseError> {
-        plan_authorized_of(uc, ctx, &self.0.db, cmd).await
+        plan_authorized_of(uc, ctx, db, cmd).await
     }
 
     /// Plans a [`LoadedUseCase`] without opening or committing a transaction (using the outer
@@ -677,9 +708,10 @@ impl UseCases {
         uc: &'a U,
         ctx: &'a Context,
         auth: Authorized<'_, C2>,
+        db: &'a Reader<'_>,
         cmd: &'a U::Command,
     ) -> Result<Plan<'a, U::Event>, UseCaseError> {
-        plan_loaded_of(uc, ctx, auth, &self.0.db, cmd).await
+        plan_loaded_of(uc, ctx, auth, db, cmd).await
     }
 
     /// Plans a [`LoadedUseCase`] without opening or committing a transaction, running its own
@@ -692,9 +724,10 @@ impl UseCases {
         &'a self,
         uc: &'a U,
         ctx: &'a Context,
+        db: &'a Reader<'_>,
         cmd: &'a U::Command,
     ) -> Result<Plan<'a, U::Event>, UseCaseError> {
-        plan_loaded_authorized_of(uc, ctx, &self.0.db, cmd).await
+        plan_loaded_authorized_of(uc, ctx, db, cmd).await
     }
 
     async fn record_metrics<E>(
@@ -815,17 +848,51 @@ impl UseCases {
             Ok(Err(e)) => return self.failure(name, "AUTHORIZE", e),
             Err(_) => return self.panicked(name, "AUTHORIZE"),
         }
-        // execute
-        let plan = match AssertUnwindSafe(uc.execute(ctx, Authorized(cmd), &self.0.db))
+        let Some(tx) = joined else {
+            // execute, reading on the pool
+            let reader = self.0.db.reader();
+            let plan = match AssertUnwindSafe(uc.execute(ctx, Authorized(cmd), &reader))
+                .catch_unwind()
+                .await
+            {
+                Ok(Ok(plan)) => plan,
+                Ok(Err(e)) => return self.failure(name, "EXECUTE", e),
+                Err(_) => return self.panicked(name, "EXECUTE"),
+            };
+            let audit_data = uc.audit_data(cmd);
+            return self.apply_plan(name, ctx, audit_data, plan, None).await;
+        };
+        // Joined: the savepoint comes first, so that a failed read in `execute` is rolled back
+        // too, and the reads are on the caller's connection.
+        let savepoint = self.next_savepoint();
+        if let Err(e) = tx.savepoint(&savepoint).await {
+            return self.failure(name, "BEGIN", UseCaseError::failure(e));
+        }
+        let joined = JoinedTx::new(tx);
+        let reader = joined.reader();
+        let executed = AssertUnwindSafe(uc.execute(ctx, Authorized(cmd), &reader))
             .catch_unwind()
-            .await
-        {
+            .await;
+        let plan = match executed {
             Ok(Ok(plan)) => plan,
-            Ok(Err(e)) => return self.failure(name, "EXECUTE", e),
-            Err(_) => return self.panicked(name, "EXECUTE"),
+            Ok(Err(e)) => {
+                let attempt = self.failure(name, "EXECUTE", e);
+                undo_savepoint(&joined, &savepoint).await;
+                return attempt;
+            }
+            Err(_) => {
+                let attempt = self.panicked(name, "EXECUTE");
+                undo_savepoint(&joined, &savepoint).await;
+                return attempt;
+            }
         };
         let audit_data = uc.audit_data(cmd);
-        self.apply_plan(name, ctx, audit_data, plan, joined).await
+        let scope = Scope {
+            tx: &joined,
+            savepoint: &savepoint,
+        };
+        self.apply_plan(name, ctx, audit_data, plan, Some(scope))
+            .await
     }
 
     async fn attempt_loaded<U: LoadedUseCase>(
@@ -851,15 +918,58 @@ impl UseCases {
             Ok(Err(e)) => return self.failure(name, "AUTHORIZE", e),
             Err(_) => return self.panicked(name, "AUTHORIZE"),
         }
+        let Some(tx) = joined else {
+            let reader = self.0.db.reader();
+            return match self.load_and_execute(uc, ctx, cmd, &reader).await {
+                Ok(plan) => {
+                    let audit_data = uc.audit_data(cmd);
+                    self.apply_plan(name, ctx, audit_data, plan, None).await
+                }
+                Err(attempt) => attempt,
+            };
+        };
+        // Joined: the savepoint first, then load, the record check and execute on the caller's
+        // connection, then the writes.
+        let savepoint = self.next_savepoint();
+        if let Err(e) = tx.savepoint(&savepoint).await {
+            return self.failure(name, "BEGIN", UseCaseError::failure(e));
+        }
+        let joined = JoinedTx::new(tx);
+        let reader = joined.reader();
+        let plan = match self.load_and_execute(uc, ctx, cmd, &reader).await {
+            Ok(plan) => plan,
+            Err(attempt) => {
+                undo_savepoint(&joined, &savepoint).await;
+                return attempt;
+            }
+        };
+        let audit_data = uc.audit_data(cmd);
+        let scope = Scope {
+            tx: &joined,
+            savepoint: &savepoint,
+        };
+        self.apply_plan(name, ctx, audit_data, plan, Some(scope))
+            .await
+    }
+
+    /// `load`, `authorize_loaded` and `execute` of a [`LoadedUseCase`], reading through `reader`.
+    async fn load_and_execute<'a, U: LoadedUseCase>(
+        &self,
+        uc: &'a U,
+        ctx: &'a Context,
+        cmd: &'a U::Command,
+        reader: &'a Reader<'_>,
+    ) -> Result<Plan<'a, U::Event>, Attempt<U::Event>> {
+        let name = U::NAME.as_str();
         // load
-        let record = match AssertUnwindSafe(uc.load(ctx, Authorized(cmd), &self.0.db))
+        let record = match AssertUnwindSafe(uc.load(ctx, Authorized(cmd), reader))
             .catch_unwind()
             .await
         {
             Ok(Ok(Some(record))) => record,
-            Ok(Ok(None)) => return fail(uc.when_missing()),
-            Ok(Err(e)) => return self.failure(name, "LOAD", e),
-            Err(_) => return self.panicked(name, "LOAD"),
+            Ok(Ok(None)) => return Err(fail(uc.when_missing())),
+            Ok(Err(e)) => return Err(self.failure(name, "LOAD", e)),
+            Err(_) => return Err(self.panicked(name, "LOAD")),
         };
         // authorize_loaded
         match AssertUnwindSafe(uc.authorize_loaded(ctx, Authorized(cmd), &record))
@@ -867,53 +977,61 @@ impl UseCases {
             .await
         {
             Ok(Ok(_grant)) => {}
-            Ok(Err(e)) => return self.failure(name, "AUTHORIZE", e),
-            Err(_) => return self.panicked(name, "AUTHORIZE"),
+            Ok(Err(e)) => return Err(self.failure(name, "AUTHORIZE", e)),
+            Err(_) => return Err(self.panicked(name, "AUTHORIZE")),
         }
         // execute
-        let plan = match AssertUnwindSafe(uc.execute(ctx, Authorized(cmd), record, &self.0.db))
+        match AssertUnwindSafe(uc.execute(ctx, Authorized(cmd), record, reader))
             .catch_unwind()
             .await
         {
-            Ok(Ok(plan)) => plan,
-            Ok(Err(e)) => return self.failure(name, "EXECUTE", e),
-            Err(_) => return self.panicked(name, "EXECUTE"),
-        };
-        let audit_data = uc.audit_data(cmd);
-        self.apply_plan(name, ctx, audit_data, plan, joined).await
+            Ok(Ok(plan)) => Ok(plan),
+            Ok(Err(e)) => Err(self.failure(name, "EXECUTE", e)),
+            Err(_) => Err(self.panicked(name, "EXECUTE")),
+        }
     }
 
-    async fn apply_plan<E: DomainEvent>(
+    fn next_savepoint(&self) -> String {
+        format!(
+            "fw_uc_sp_{}",
+            self.0.savepoint_seq.fetch_add(1, Ordering::Relaxed)
+        )
+    }
+
+    /// Checks the plan (step 3 of the contract's section 4) before anything is written. `Err`
+    /// is the attempt's outcome already: a refusal, or a no-change result.
+    fn prepare<E: DomainEvent>(
         &self,
-        name: &str,
+        name: &'static str,
         ctx: &Context,
         audit_data: Option<AuditData>,
-        mut plan: Plan<'_, E>,
-        joined: Option<&mut Tx>,
-    ) -> Attempt<E> {
+        plan: &mut Plan<'_, E>,
+    ) -> Result<(E, AuditEntry), Attempt<E>> {
         if plan.merge_into_no_change {
             tracing::error!(
                 use_case = name,
                 "BUG: cannot merge a plan with writes or events into a NoChange plan"
             );
-            return fail(UseCaseError::internal(ErrorCode::of(
+            return Err(fail(UseCaseError::internal(ErrorCode::of(
                 "MERGE_INTO_NO_CHANGE",
-            )));
+            ))));
         }
-        // Idempotent no-op: no transaction, nothing written.
+        // Idempotent no-op: nothing written.
         let Some(result_event) = plan.result.take() else {
             if !plan.steps.is_empty() || !plan.jobs.is_empty() || !plan.pushes.is_empty() {
                 tracing::error!(
                     use_case = name,
                     "BUG: a NoChange plan must not carry steps, dispatch jobs or pushes"
                 );
-                return fail(UseCaseError::internal(ErrorCode::of("EXECUTE")));
+                return Err(fail(UseCaseError::internal(ErrorCode::of("EXECUTE"))));
             }
-            return Attempt::Done(Ok(Committed::no_change(plan.no_change_reason)));
+            return Err(Attempt::Done(Ok(Committed::no_change(
+                plan.no_change_reason.take(),
+            ))));
         };
 
-        // Step 3 checks before opening a transaction: aggregate client scoping, append-only
-        // refusal, outbox item validity, and module statement client scoping.
+        // Aggregate client scoping, append-only refusal, outbox item validity, and module
+        // statement client scoping.
         let mut has_aggregate = false;
         let mut has_append = false;
         for step in &plan.steps {
@@ -928,9 +1046,9 @@ impl UseCases {
                                 client = %ctx.client(),
                                 "BUG: use case planned a write for an aggregate of another client"
                             );
-                            return fail(UseCaseError::internal(ErrorCode::of(
+                            return Err(fail(UseCaseError::internal(ErrorCode::of(
                                 "CROSS_CLIENT_WRITE",
-                            )));
+                            ))));
                         }
                     } else {
                         has_append = true;
@@ -943,7 +1061,9 @@ impl UseCases {
                             problem,
                             "BUG: use case planned a malformed outbox item"
                         );
-                        return fail(UseCaseError::internal(ErrorCode::of("INVALID_OUTBOX_ITEM")));
+                        return Err(fail(UseCaseError::internal(ErrorCode::of(
+                            "INVALID_OUTBOX_ITEM",
+                        ))));
                     }
                 }
                 StepAction::Statement { client, .. } => {
@@ -954,7 +1074,9 @@ impl UseCases {
                             statement_client = %client,
                             "BUG: use case planned a statement for another client"
                         );
-                        return fail(UseCaseError::internal(ErrorCode::of("CROSS_CLIENT_WRITE")));
+                        return Err(fail(UseCaseError::internal(ErrorCode::of(
+                            "CROSS_CLIENT_WRITE",
+                        ))));
                     }
                 }
             }
@@ -964,48 +1086,79 @@ impl UseCases {
                 use_case = name,
                 "BUG: use case planned append-only writes with no aggregate step"
             );
-            return fail(UseCaseError::internal(ErrorCode::of("APPEND_ONLY_PLAN")));
+            return Err(fail(UseCaseError::internal(ErrorCode::of(
+                "APPEND_ONLY_PLAN",
+            ))));
         }
 
-        // Push validation before opening a transaction.
+        // Push validation.
         for push in &plan.pushes {
             if let Err(e) = push.validate(self.0.push_max_data_bytes) {
                 tracing::error!(use_case = name, reason = e.reason, message = %e.message, "BUG: invalid push planned");
-                return fail(UseCaseError::internal(ErrorCode::of("INVALID_PUSH")));
+                return Err(fail(UseCaseError::internal(ErrorCode::of("INVALID_PUSH"))));
             }
         }
 
-        let audit = self.audit_entry(name, ctx, audit_data, &result_event, &plan);
+        let audit = self.audit_entry(name, ctx, audit_data, &result_event, plan);
+        Ok((result_event, audit))
+    }
 
-        if let Some(tx) = joined {
-            let sp = format!(
-                "fw_uc_sp_{}",
-                self.0.savepoint_seq.fetch_add(1, Ordering::Relaxed)
-            );
-            if let Err(e) = tx.savepoint(&sp).await {
-                return self.failure(name, "BEGIN", UseCaseError::failure(e));
+    /// Writes a plan: in a transaction of its own, or, in a joined run, in the caller's
+    /// transaction under the savepoint taken before `execute`. A joined attempt always leaves
+    /// the savepoint behind it: released when the writes stand, rolled back otherwise.
+    async fn apply_plan<E: DomainEvent>(
+        &self,
+        name: &'static str,
+        ctx: &Context,
+        audit_data: Option<AuditData>,
+        mut plan: Plan<'_, E>,
+        joined: Option<Scope<'_, '_>>,
+    ) -> Attempt<E> {
+        let (result_event, audit) = match self.prepare(name, ctx, audit_data, &mut plan) {
+            Ok(prepared) => prepared,
+            Err(done) => {
+                if let Some(scope) = &joined {
+                    // A no-change result and a refusal write nothing: the transaction is left
+                    // as it was found.
+                    undo_savepoint(scope.tx, scope.savepoint).await;
+                }
+                return done;
             }
-            match AssertUnwindSafe(self.persist(ctx, &result_event, &mut plan, &audit, tx))
-                .catch_unwind()
-                .await
-            {
+        };
+
+        if let Some(scope) = joined {
+            let written = {
+                let mut tx = scope.tx.lock().await;
+                AssertUnwindSafe(self.persist(ctx, &result_event, &mut plan, &audit, &mut tx))
+                    .catch_unwind()
+                    .await
+            };
+            match written {
                 Ok(Ok(Persisted::Written)) => {
-                    if let Err(e) = tx.release_savepoint(&sp).await {
-                        return self.failure(name, "COMMIT", UseCaseError::failure(e));
+                    let mut tx = scope.tx.lock().await;
+                    if let Err(e) = tx.release_savepoint(scope.savepoint).await {
+                        rollback_savepoint(&mut tx, scope.savepoint).await;
+                        drop(tx);
+                        return self.failure(name, "SAVEPOINT", UseCaseError::failure(e));
                     }
-                    run_after_commit(name, &mut plan.steps).await;
+                    // The functions wait for the caller's commit, which this runner cannot see:
+                    // they go to the caller's transaction, whose commit runs them in order and
+                    // whose rollback drops them.
+                    for work in take_after_commit(&mut plan.steps) {
+                        tx.queue_after_commit(name, work);
+                    }
                     Attempt::Done(Ok(Committed::changed(result_event)))
                 }
                 Ok(Ok(Persisted::Stale)) => {
-                    rollback_savepoint(tx, &sp).await;
+                    undo_savepoint(scope.tx, scope.savepoint).await;
                     Attempt::Conflict
                 }
                 Ok(Err((step, e))) => {
-                    rollback_savepoint(tx, &sp).await;
+                    undo_savepoint(scope.tx, scope.savepoint).await;
                     self.failure(name, step, e)
                 }
                 Err(_) => {
-                    rollback_savepoint(tx, &sp).await;
+                    undo_savepoint(scope.tx, scope.savepoint).await;
                     self.panicked(name, "PERSIST")
                 }
             }
@@ -1029,11 +1182,12 @@ impl UseCases {
                 }
                 Err(_) => return self.panicked(name, "PERSIST"),
             }
+            for work in take_after_commit(&mut plan.steps) {
+                tx.queue_after_commit(name, work);
+            }
+            // The commit runs the functions, in order, once it has succeeded.
             match tx.commit().await {
-                Ok(()) => {
-                    run_after_commit(name, &mut plan.steps).await;
-                    Attempt::Done(Ok(Committed::changed(result_event)))
-                }
+                Ok(()) => Attempt::Done(Ok(Committed::changed(result_event))),
                 Err(e) => self.failure(name, "COMMIT", UseCaseError::failure(e)),
             }
         }
@@ -1200,22 +1354,25 @@ impl UseCases {
     }
 }
 
-async fn run_after_commit(name: &str, steps: &mut [Step<'_>]) {
-    for step in steps {
-        if let StepAction::AfterCommit(cb) = &mut step.action
-            && let Some(f) = cb.take()
-        {
-            let ran = AssertUnwindSafe(async move { f().await })
-                .catch_unwind()
-                .await;
-            if ran.is_err() {
-                tracing::error!(
-                    use_case = name,
-                    "an after-commit function panicked; the run stays committed"
-                );
-            }
-        }
-    }
+/// The plan's after-commit functions, in plan order, leaving the steps without them.
+fn take_after_commit(steps: &mut [Step<'_>]) -> Vec<AfterCommitFn> {
+    steps
+        .iter_mut()
+        .filter_map(|step| match &mut step.action {
+            StepAction::AfterCommit(f) => f.take(),
+            StepAction::None
+            | StepAction::Persist(_)
+            | StepAction::Item { .. }
+            | StepAction::Statement { .. } => None,
+        })
+        .collect()
+}
+
+/// One joined attempt's hold on the caller's transaction: the shared connection and the
+/// savepoint the attempt runs under.
+struct Scope<'s, 't> {
+    tx: &'s JoinedTx<'t>,
+    savepoint: &'s str,
 }
 
 enum Persisted {
@@ -1247,6 +1404,14 @@ async fn rollback(tx: Tx) {
     }
 }
 
+/// Rolls the caller's transaction back to the savepoint and releases it, taking the connection
+/// for it: what a failed, refused or no-change joined attempt does, so the transaction is as the
+/// caller left it and is not left aborted.
+async fn undo_savepoint(tx: &JoinedTx<'_>, name: &str) {
+    let mut guard = tx.lock().await;
+    rollback_savepoint(&mut guard, name).await;
+}
+
 async fn rollback_savepoint(tx: &mut Tx, name: &str) {
     if let Err(e) = tx.rollback_to_savepoint(name).await {
         tracing::warn!(savepoint = name, error = %e, "rollback to savepoint failed");
@@ -1267,7 +1432,7 @@ pub async fn plan_of<'a, U: UseCase, C2>(
     uc: &'a U,
     ctx: &'a Context,
     _auth: Authorized<'_, C2>,
-    db: &'a Db,
+    db: &'a Reader<'_>,
     cmd: &'a U::Command,
 ) -> Result<Plan<'a, U::Event>, UseCaseError> {
     uc.validate(ctx, cmd)?;
@@ -1283,7 +1448,7 @@ pub async fn plan_of<'a, U: UseCase, C2>(
 pub async fn plan_authorized_of<'a, U: UseCase>(
     uc: &'a U,
     ctx: &'a Context,
-    db: &'a Db,
+    db: &'a Reader<'_>,
     cmd: &'a U::Command,
 ) -> Result<Plan<'a, U::Event>, UseCaseError> {
     uc.validate(ctx, cmd)?;
@@ -1301,7 +1466,7 @@ pub async fn plan_loaded_of<'a, U: LoadedUseCase, C2>(
     uc: &'a U,
     ctx: &'a Context,
     _auth: Authorized<'_, C2>,
-    db: &'a Db,
+    db: &'a Reader<'_>,
     cmd: &'a U::Command,
 ) -> Result<Plan<'a, U::Event>, UseCaseError> {
     uc.validate(ctx, cmd)?;
@@ -1322,7 +1487,7 @@ pub async fn plan_loaded_of<'a, U: LoadedUseCase, C2>(
 pub async fn plan_loaded_authorized_of<'a, U: LoadedUseCase>(
     uc: &'a U,
     ctx: &'a Context,
-    db: &'a Db,
+    db: &'a Reader<'_>,
     cmd: &'a U::Command,
 ) -> Result<Plan<'a, U::Event>, UseCaseError> {
     uc.validate(ctx, cmd)?;

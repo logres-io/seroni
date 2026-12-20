@@ -158,15 +158,18 @@ pub enum ModuleStep<'a> {
         /// Transactional write function.
         write: StatementWrite<'a>,
     },
-    /// Runs a callback once after the transaction commits (or after the savepoint releases in a
-    /// joined run), in plan order. Panics are caught and logged; the run stays committed.
-    AfterCommit(AfterCommitFn<'a>),
+    /// Runs a callback once after the transaction commits, in plan order. In a joined run it
+    /// runs after the **caller's** commit and not at all if the caller rolls back. Panics are
+    /// caught and logged; the run stays committed.
+    AfterCommit(AfterCommitFn),
     /// Several module steps bundled as one value, flattened in order by [`Plan::and_step`].
     Group(Vec<ModuleStep<'a>>),
 }
 
-/// What an after-commit step runs: starts the work and returns the future to await.
-type AfterCommitFn<'a> = Box<dyn FnOnce() -> BoxFuture<'static, ()> + Send + 'a>;
+/// What an after-commit step runs: starts the work and returns the future to await. It is
+/// `'static` because the work can outlive the plan: a joined run hands it to the caller's
+/// transaction, which runs it at its own commit.
+pub(crate) type AfterCommitFn = Box<dyn FnOnce() -> BoxFuture<'static, ()> + Send>;
 
 impl fmt::Debug for ModuleStep<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -219,24 +222,31 @@ impl<'a> ModuleStep<'a> {
         }
     }
 
-    /// A step that writes nothing and runs `f` once after the transaction commits (or after the
-    /// savepoint releases in a joined run), in plan order. `f` should be quick: the run returns
-    /// only after it has. A call that waits on a network call (the mail module's direct send is
-    /// the one that does) uses [`Self::after_commit_async`].
+    /// A step that writes nothing and runs `f` once after the transaction commits, in plan
+    /// order. `f` should be quick: the run returns only after it has. A call that waits on a
+    /// network call (the mail module's direct send is the one that does) uses
+    /// [`Self::after_commit_async`].
+    ///
+    /// In a run of its own `f` runs after the run's commit, before the run returns. In a run
+    /// joined to a caller's transaction (`UseCases::run_joined`) it runs after the **caller's**
+    /// commit, so after `run_joined` has returned, never if the caller rolls back or drops the
+    /// transaction, and never for a run that was rolled back to its savepoint. Because it can
+    /// outlive the plan, `f` owns what it uses (`'static`): clone what you need into it.
     #[must_use]
-    pub fn after_commit(f: impl FnOnce() + Send + 'a) -> Self {
+    pub fn after_commit(f: impl FnOnce() + Send + 'static) -> Self {
         Self::AfterCommit(Box::new(move || {
             f();
             Box::pin(ready(()))
         }))
     }
 
-    /// Like [`Self::after_commit`], but `f` returns a future that the runner awaits before the
-    /// next after-commit step and before `run` returns. Panics in `f` or in the future are caught
-    /// and logged; the run stays committed. The future owns what it uses, and it should carry its own
-    /// timeout: the run waits for it.
+    /// Like [`Self::after_commit`], but `f` returns a future that is awaited before the next
+    /// after-commit step and before the commit that runs it returns (`run` in a run of its own,
+    /// the caller's `Tx::commit` in a joined one). Panics in `f` or in the future are caught and
+    /// logged; the run stays committed. The future owns what it uses, and it should carry its own
+    /// timeout: the commit waits for it.
     #[must_use]
-    pub fn after_commit_async(f: impl FnOnce() -> BoxFuture<'static, ()> + Send + 'a) -> Self {
+    pub fn after_commit_async(f: impl FnOnce() -> BoxFuture<'static, ()> + Send + 'static) -> Self {
         Self::AfterCommit(Box::new(f))
     }
 
@@ -288,7 +298,7 @@ pub(crate) enum StepAction<'a> {
         client: ClientId,
         write: StatementWrite<'a>,
     },
-    AfterCommit(Option<AfterCommitFn<'a>>),
+    AfterCommit(Option<AfterCommitFn>),
 }
 
 pub(crate) struct Step<'a> {

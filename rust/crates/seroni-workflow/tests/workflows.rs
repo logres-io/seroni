@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use seroni_core::metrics::Metrics;
 use seroni_core::{ClientId, Clock, Context, Ids, ManualClock, PrincipalId, parse_instant};
-use seroni_db::{Db, migrations};
+use seroni_db::{Db, Reader, migrations};
 use seroni_partitions::{PartitionManager, PassTrigger};
 use seroni_usecase::{
     Authorized, DispatchJob, DomainEvent, ErrorCode, EventMetadata, EventType, Grant, Plan,
@@ -161,7 +161,7 @@ impl UseCase for SubmitExpenseUseCase {
         &'a self,
         ctx: &'a Context,
         cmd: Authorized<'a, Self::Command>,
-        _db: &'a Db,
+        _db: &'a Reader<'_>,
     ) -> Result<Plan<'a, Self::Event>, UseCaseError> {
         let input: &ExpenseInput = &cmd;
         let started = self
@@ -432,7 +432,7 @@ impl UseCase for StartSleepyUseCase {
         &'a self,
         ctx: &'a Context,
         cmd: Authorized<'a, Self::Command>,
-        _db: &'a Db,
+        _db: &'a Reader<'_>,
     ) -> Result<Plan<'a, Self::Event>, UseCaseError> {
         let input: &String = &cmd;
         let started = self

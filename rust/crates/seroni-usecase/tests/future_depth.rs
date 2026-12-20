@@ -7,7 +7,7 @@
 use jiff::Timestamp;
 use serde::Serialize;
 use seroni_core::{ClientId, Context};
-use seroni_db::{Db, DbError, Tx};
+use seroni_db::{DbError, Reader, Tx};
 use seroni_usecase::{
     Aggregate, Authorized, DomainEvent, ErrorCode, EventMetadata, EventType, Fresh, Grant, Loaded,
     LoadedUseCase, Plan, Repository, UseCase, UseCaseError, UseCaseName, UseCases, Valid, Version,
@@ -46,7 +46,7 @@ struct Orders;
 impl Repository<Order> for Orders {
     async fn find(
         &self,
-        _db: &Db,
+        _db: &Reader<'_>,
         _client: &ClientId,
         _id: &String,
     ) -> Result<Option<Loaded<Order>>, DbError> {
@@ -119,7 +119,7 @@ impl UseCase for PlaceOrder {
         &'a self,
         ctx: &'a Context,
         cmd: Authorized<'a, Self::Command>,
-        _db: &'a Db,
+        _db: &'a Reader<'_>,
     ) -> Result<Plan<'a, Self::Event>, UseCaseError> {
         let order = Order {
             id: cmd.id.clone(),
@@ -162,7 +162,7 @@ impl LoadedUseCase for ConfirmOrder {
         &'a self,
         ctx: &'a Context,
         cmd: Authorized<'a, Self::Command>,
-        db: &'a Db,
+        db: &'a Reader<'_>,
     ) -> Result<Option<Self::Record>, UseCaseError> {
         self.repo
             .find(db, ctx.client(), &cmd.id)
@@ -188,7 +188,7 @@ impl LoadedUseCase for ConfirmOrder {
         ctx: &'a Context,
         cmd: Authorized<'a, Self::Command>,
         record: Self::Record,
-        _db: &'a Db,
+        _db: &'a Reader<'_>,
     ) -> Result<Plan<'a, Self::Event>, UseCaseError> {
         record.require_optional_version(cmd.expected)?;
         let id = record.get().id.clone();

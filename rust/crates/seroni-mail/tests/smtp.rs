@@ -15,7 +15,7 @@ use serde::Serialize;
 use seroni_core::config::Environment;
 use seroni_core::metrics::Metrics;
 use seroni_core::{AppBuilder, AppName, ClientId, Context, FixedClock, PrincipalId};
-use seroni_db::{Db, migrations};
+use seroni_db::{Db, Reader, migrations};
 use seroni_mail::{
     Address, Mail, MailBuildOptions, MailDriver, MailError, MailItem, MailModule, MailSendError,
     MailSender, MailType, Mails, SendFuture,
@@ -239,7 +239,7 @@ impl UseCase for SendInvoice {
         &'a self,
         ctx: &'a Context,
         cmd: Authorized<'a, Self::Command>,
-        _db: &'a Db,
+        _db: &'a Reader<'_>,
     ) -> Result<Plan<'a, Self::Event>, UseCaseError> {
         let event = InvoiceSent {
             meta: self.events.metadata::<InvoiceSent>(ctx, "inv_42"),

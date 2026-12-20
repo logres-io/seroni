@@ -26,7 +26,7 @@ use seroni_core::{
     AppBuilder, AppName, Boot, ClientId, Clock, Context, CorrelationId, ManualClock, ServiceError,
     StartupError, parse_instant,
 };
-use seroni_db::{Db, migrations};
+use seroni_db::{Db, Reader, migrations};
 use seroni_locks::{LockStores, Locks, LocksModule};
 use seroni_metering::testing::{TestMeteringPlatform, recorded};
 use seroni_metering::{
@@ -268,7 +268,7 @@ impl UseCase for RecordOnlyUc {
         &'a self,
         ctx: &'a Context,
         cmd: Authorized<'a, Self::Command>,
-        _db: &'a Db,
+        _db: &'a Reader<'_>,
     ) -> Result<Plan<'a, Self::Event>, UseCaseError> {
         let opts = match &self.reference {
             Some(r) => RecordOptions::with_reference(r.clone()),

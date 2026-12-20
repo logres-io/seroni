@@ -12,7 +12,7 @@ use serde::Serialize;
 use serde_json::json;
 use seroni_core::metrics::Metrics;
 use seroni_core::{ClientId, Context, FixedClock, Ids, PrincipalId};
-use seroni_db::{Db, migrations};
+use seroni_db::{Db, Reader, migrations};
 use seroni_push::{PublishError, PushModule, Pushes};
 use seroni_test::{OutboxPush, outbox_pushes};
 use seroni_usecase::{
@@ -348,7 +348,7 @@ impl UseCase for ChangeOrder {
         &'a self,
         ctx: &'a Context,
         _cmd: Authorized<'a, ()>,
-        _db: &'a Db,
+        _db: &'a Reader<'_>,
     ) -> Result<Plan<'a, OrderChanged>, UseCaseError> {
         let event = OrderChanged {
             meta: self.events.metadata::<OrderChanged>(ctx, "ord_1"),

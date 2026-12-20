@@ -4,7 +4,7 @@
 use std::fmt::Display;
 
 use seroni_core::ClientId;
-use seroni_db::{Db, DbError, Tx};
+use seroni_db::{Db, DbError, Reader, Tx};
 use seroni_usecase::{Aggregate, Loaded, Repository, Version, VersionCheck};
 
 use crate::domain::{
@@ -42,7 +42,7 @@ async fn write_lines(tx: &mut Tx, order: &Order) -> Result<(), DbError> {
 impl Repository<Order> for OrderRepository {
     async fn find(
         &self,
-        db: &Db,
+        db: &Reader<'_>,
         client: &ClientId,
         id: &OrderId,
     ) -> Result<Option<Loaded<Order>>, DbError> {
@@ -54,7 +54,7 @@ impl Repository<Order> for OrderRepository {
             id as &OrderId,
             client as &ClientId,
         )
-        .fetch_optional(db.pool())
+        .fetch_optional(&mut *db.conn().await?)
         .await?
         else {
             return Ok(None);
@@ -66,7 +66,7 @@ impl Repository<Order> for OrderRepository {
                  FROM order_lines WHERE order_id = $1 ORDER BY position"#,
             id as &OrderId,
         )
-        .fetch_all(db.pool())
+        .fetch_all(&mut *db.conn().await?)
         .await?;
         let order = match row.status {
             OrderStatus::Open => Order::Open(OpenOrder {

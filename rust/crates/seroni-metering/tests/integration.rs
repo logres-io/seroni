@@ -19,7 +19,7 @@ use seroni_core::{
     AppBuilder, AppName, Boot, ClientId, Clock, Context, CorrelationId, ManualClock, Secret,
     ServiceError, parse_instant,
 };
-use seroni_db::{Db, DbError, Tx, migrations};
+use seroni_db::{Db, DbError, Reader, Tx, migrations};
 use seroni_metering::testing::{TestMeteringPlatform, recorded};
 use seroni_metering::{
     CheckAnswer, CheckQuestion, CheckReply, HttpMeteringPlatform, MAX_DESCRIPTION_LENGTH,
@@ -394,7 +394,7 @@ struct ShipmentRepo {
 impl Repository<Shipment> for ShipmentRepo {
     async fn find(
         &self,
-        db: &Db,
+        db: &Reader<'_>,
         client: &ClientId,
         id: &String,
     ) -> Result<Option<Loaded<Shipment>>, DbError> {
@@ -402,7 +402,7 @@ impl Repository<Shipment> for ShipmentRepo {
             sqlx::query_as("SELECT note, version FROM shipments WHERE id = $1 AND client_id = $2")
                 .bind(id)
                 .bind(client.as_str())
-                .fetch_optional(db.pool())
+                .fetch_optional(&mut *db.conn().await?)
                 .await?;
         Ok(row.map(|(note, version)| {
             Loaded::new(
@@ -552,7 +552,7 @@ async fn record_commits_atomically_rolls_back_on_error_and_counts_once_on_retry(
             &'a self,
             ctx: &'a Context,
             cmd: Authorized<'a, Self::Command>,
-            _db: &'a Db,
+            _db: &'a Reader<'_>,
         ) -> Result<Plan<'a, Self::Event>, UseCaseError> {
             let rec1 = self
                 .meters
@@ -688,7 +688,7 @@ async fn record_commits_atomically_rolls_back_on_error_and_counts_once_on_retry(
             &'a self,
             ctx: &'a Context,
             cmd: Authorized<'a, Self::Command>,
-            db: &'a Db,
+            db: &'a Reader<'_>,
         ) -> Result<Plan<'a, Self::Event>, UseCaseError> {
             let loaded = self
                 .repo
@@ -701,7 +701,7 @@ async fn record_commits_atomically_rolls_back_on_error_and_counts_once_on_retry(
                 // Concurrent writer bumps version between load and update -> triggers retry.
                 sqlx::query("UPDATE shipments SET version = version + 1 WHERE id = $1")
                     .bind(cmd.as_str())
-                    .execute(db.pool())
+                    .execute(&mut *db.conn().await.unwrap())
                     .await
                     .unwrap();
             }
@@ -851,7 +851,7 @@ async fn log_driver_logs_after_commit_only_and_allows_checks_without_platform() 
             &'a self,
             ctx: &'a Context,
             cmd: Authorized<'a, Self::Command>,
-            _db: &'a Db,
+            _db: &'a Reader<'_>,
         ) -> Result<Plan<'a, Self::Event>, UseCaseError> {
             let step = self
                 .meters
