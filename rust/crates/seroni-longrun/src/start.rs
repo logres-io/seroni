@@ -12,7 +12,7 @@ use seroni_usecase::{DispatchJob, ErrorCode, ModuleStep, Sink, UseCaseError};
 
 use crate::kind::{CODE_LIMIT, CODE_PARAMS_TOO_LARGE, Kind, KindSpec, encode_canonical_json};
 use crate::module::{LongRuns, RunsInner};
-use crate::record::{COUNT_ACTIVE, ID_PREFIX_STR, INSERT_RUN, LOCK_KIND};
+use crate::record::{AUDIT_ENTITY_TYPE, COUNT_ACTIVE, ID_PREFIX_STR, INSERT_RUN, LOCK_KIND};
 
 /// Why [`LongRuns::start`] refused to prepare a run before opening a transaction.
 #[derive(Debug, thiserror::Error)]
@@ -101,7 +101,9 @@ impl Started {
         let params_json = self.params_json.clone();
         let cx = self.cx.clone();
 
-        ModuleStep::statement(&self.cx, move |tx| {
+        // The audit row of a use case with no aggregate step names the run (write-path contract
+        // section 7, "The audit subject").
+        ModuleStep::statement_naming(&self.cx, AUDIT_ENTITY_TYPE, self.id.clone(), move |tx| {
             let id = id.clone();
             let inner = Arc::clone(&inner);
             let spec = spec.clone();

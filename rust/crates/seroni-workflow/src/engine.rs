@@ -50,8 +50,11 @@ pub const CODE_PAYLOAD_TOO_LARGE: &str = "WORKFLOW_PAYLOAD_TOO_LARGE";
 pub const CODE_STEP_FAILED: &str = "STEP_FAILED";
 /// Error code when a run exceeds its overall deadline.
 pub const CODE_TIMED_OUT: &str = "TIMED_OUT";
-/// Error code when a state attempts an undeclared transition.
+/// Error code when a state completes without being declared terminal.
 pub const CODE_INVALID_TRANSITION: &str = "INVALID_TRANSITION";
+/// Error code when a state goes to a target it did not declare: a goto, a sleep, or a wait's
+/// timeout target.
+pub const CODE_UNDECLARED_TRANSITION: &str = "UNDECLARED_TRANSITION";
 /// Error code when a workflow kind or state is missing at runtime.
 pub const CODE_UNKNOWN_STATE: &str = "UNKNOWN_STATE";
 /// Error code when a run is cancelled.
@@ -2105,6 +2108,31 @@ async fn handle_wait_in_tx(
         }
     };
 
+    // A wait's timeout target is known only when its handler has run. One the state did not
+    // declare would fail the run only when the timer fires, which can be days later: fail it
+    // now, when the wait is entered, before any wait row or timer exists.
+    if let Some(target) = &wait_spec.timeout_target
+        && !sd.allows_target(target, true, false)
+    {
+        finish_run_in_tx(
+            inner,
+            tx,
+            run_cx,
+            rec,
+            Ending::engine_failure(
+                rec,
+                CODE_UNDECLARED_TRANSITION,
+                &format!(
+                    "Wait state \"{}\" names the undeclared timeout target \"{target}\".",
+                    sd.name
+                ),
+            ),
+            now,
+        )
+        .await?;
+        return Ok(TurnResult::Done);
+    }
+
     for branch in &wait_spec.branches {
         if let Some((payload_val, resumed_by)) =
             claim_buffered_resume(tx.conn(), &rec.id, &rec.client_id, &branch.token, now).await?
@@ -2349,7 +2377,7 @@ async fn apply_transition_in_tx(
                     rec,
                     Ending::engine_failure(
                         rec,
-                        CODE_INVALID_TRANSITION,
+                        CODE_UNDECLARED_TRANSITION,
                         &format!("Undeclared transition to \"{next}\"."),
                     ),
                     finished_at,
@@ -2610,7 +2638,7 @@ async fn apply_sleep_in_tx(
             rec,
             Ending::engine_failure(
                 rec,
-                CODE_INVALID_TRANSITION,
+                CODE_UNDECLARED_TRANSITION,
                 &format!("Undeclared sleep target \"{next}\"."),
             ),
             finished_at,

@@ -2080,3 +2080,188 @@ async fn a_run_of_its_own_runs_its_after_commit_functions_before_it_returns() {
         .unwrap();
     assert_eq!(*order.lock().unwrap(), vec!["own-1", "own-2", "own-3"]);
 }
+
+// ---- the audit subject (write-path contract section 7) ---------------------------------------
+
+/// An appender that writes nothing of its own: the plan's append step, for the append-only rule.
+struct NoteAppender;
+
+impl seroni_usecase::Appender<()> for NoteAppender {
+    fn append<'a>(&'a self, tx: &'a mut Tx, _row: &'a ()) -> BoxFuture<'a, Result<(), DbError>> {
+        Box::pin(async move {
+            sqlx::query("SELECT 1").execute(tx.conn()).await?;
+            Ok(())
+        })
+    }
+}
+
+/// How `AuditSubjects` lays out its plan.
+#[derive(Debug, Clone, Copy)]
+enum Subjects {
+    /// A naming module step, then the aggregate step.
+    NamingThenAggregate,
+    /// The aggregate step, then a naming module step.
+    AggregateThenNaming,
+    /// A naming module step and nothing else.
+    NamingOnly,
+    /// A module step that names nothing, and nothing else.
+    NonNamingOnly,
+    /// An append beside a naming module step, with no aggregate step.
+    AppendBesideNaming,
+    /// An append beside a module step that names nothing, with no aggregate step.
+    AppendBesideNonNaming,
+    /// A naming module step whose entity type is empty.
+    NamingWithoutType,
+    /// A naming module step whose entity id is empty.
+    NamingWithoutId,
+}
+
+struct AuditSubjects {
+    repo: Arc<Things>,
+    events: Events,
+    layout: Subjects,
+}
+
+impl UseCase for AuditSubjects {
+    const NAME: UseCaseName = UseCaseName::of("audit-subjects");
+    type Command = ();
+    type Event = ThingNoted;
+
+    async fn authorize(&self, _ctx: &Context, _cmd: Valid<'_, ()>) -> Result<Grant, UseCaseError> {
+        Ok(Grant::public())
+    }
+
+    async fn execute<'a>(
+        &'a self,
+        ctx: &'a Context,
+        _cmd: Authorized<'a, ()>,
+        _db: &'a Reader<'_>,
+    ) -> Result<Plan<'a, ThingNoted>, UseCaseError> {
+        fn nothing(_tx: &mut Tx) -> BoxFuture<'_, Result<(), UseCaseError>> {
+            Box::pin(async { Ok(()) })
+        }
+        let naming = |entity_type: &str, entity_id: &str| {
+            ModuleStep::statement_naming(ctx, entity_type, entity_id, nothing)
+        };
+        let event = ThingNoted {
+            meta: self.events.metadata::<ThingNoted>(ctx, "thg_event"),
+            note: "audited".into(),
+        };
+        let thing = || Thing {
+            id: "thg_agg".into(),
+            name: "aggregate".into(),
+        };
+        let saved = || ThingSaved {
+            meta: self.events.metadata::<ThingSaved>(ctx, "thg_agg"),
+            thing_id: "thg_agg".into(),
+            name: "aggregate".into(),
+        };
+        Ok(match self.layout {
+            Subjects::NamingThenAggregate => Plan::emit(event)
+                .and_step(naming("LongRun", "run_named"))
+                .and_save(Fresh::new(ctx, thing()), self.repo.as_ref(), saved()),
+            Subjects::AggregateThenNaming => Plan::emit(event)
+                .and_save(Fresh::new(ctx, thing()), self.repo.as_ref(), saved())
+                .and_step(naming("LongRun", "run_named")),
+            Subjects::NamingOnly => Plan::emit(event).and_step(naming("LongRun", "run_named")),
+            Subjects::NonNamingOnly => {
+                Plan::emit(event).and_step(ModuleStep::statement(ctx, nothing))
+            }
+            Subjects::AppendBesideNaming => Plan::emit(event)
+                .and_step(naming("LongRun", "run_named"))
+                .and_append((), &NoteAppender),
+            Subjects::AppendBesideNonNaming => Plan::emit(event)
+                .and_step(ModuleStep::statement(ctx, nothing))
+                .and_append((), &NoteAppender),
+            Subjects::NamingWithoutType => Plan::emit(event).and_step(naming("", "run_named")),
+            Subjects::NamingWithoutId => Plan::emit(event).and_step(naming("LongRun", "")),
+        })
+    }
+}
+
+impl Harness {
+    /// Runs the use case with `layout` and returns the audit row's entity type and id, or the
+    /// error code the run failed with.
+    async fn audit_subject(&self, layout: Subjects) -> Result<(String, String), String> {
+        let uc = AuditSubjects {
+            repo: Arc::clone(&self.repo),
+            events: self.events.clone(),
+            layout,
+        };
+        self.runner
+            .run(&uc, &self.ctx, ())
+            .await
+            .map_err(|e| e.code().to_owned())?;
+        let audit: String =
+            sqlx::query_scalar("SELECT payload FROM outbox_messages WHERE type = 'AUDIT_LOG'")
+                .fetch_one(&self.pool)
+                .await
+                .unwrap();
+        let audit: serde_json::Value = serde_json::from_str(&audit).unwrap();
+        Ok((
+            audit["entityType"].as_str().unwrap().to_owned(),
+            audit["entityId"].as_str().unwrap().to_owned(),
+        ))
+    }
+}
+
+fn subject(entity_type: &str, entity_id: &str) -> Result<(String, String), String> {
+    Ok((entity_type.to_owned(), entity_id.to_owned()))
+}
+
+#[tokio::test]
+async fn the_aggregate_is_the_audit_subject_whether_a_naming_step_comes_before_or_after_it() {
+    for layout in [Subjects::NamingThenAggregate, Subjects::AggregateThenNaming] {
+        let h = harness().await;
+        assert_eq!(
+            h.audit_subject(layout).await,
+            subject("Thing", "thg_agg"),
+            "{layout:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn without_an_aggregate_the_subject_a_module_step_names_is_the_audit_subject() {
+    let h = harness().await;
+    assert_eq!(
+        h.audit_subject(Subjects::NamingOnly).await,
+        subject("LongRun", "run_named")
+    );
+}
+
+#[tokio::test]
+async fn with_neither_an_aggregate_nor_a_naming_step_the_events_subject_is_the_audit_subject() {
+    let h = harness().await;
+    assert_eq!(
+        h.audit_subject(Subjects::NonNamingOnly).await,
+        subject("thing", "thg_event")
+    );
+}
+
+#[tokio::test]
+async fn an_append_may_stand_beside_a_naming_step_but_not_beside_a_step_that_names_nothing() {
+    let h = harness().await;
+    assert_eq!(
+        h.audit_subject(Subjects::AppendBesideNaming).await,
+        subject("LongRun", "run_named")
+    );
+    let h = harness().await;
+    assert_eq!(
+        h.audit_subject(Subjects::AppendBesideNonNaming).await,
+        Err("APPEND_ONLY_PLAN".to_owned())
+    );
+}
+
+#[tokio::test]
+async fn a_naming_step_without_an_entity_type_or_id_fails_the_run() {
+    for layout in [Subjects::NamingWithoutType, Subjects::NamingWithoutId] {
+        let h = harness().await;
+        assert_eq!(
+            h.audit_subject(layout).await,
+            Err("INVALID_STATEMENT".to_owned()),
+            "{layout:?}"
+        );
+        assert_eq!(h.rows().await, Vec::new(), "nothing is written: {layout:?}");
+    }
+}

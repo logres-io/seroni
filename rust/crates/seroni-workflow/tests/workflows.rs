@@ -547,3 +547,111 @@ async fn sleeping_workflow_wakes_only_after_its_timer_when_the_platform_delivers
     let done = wf.view(&cx, &run_id).await.expect("view").expect("exists");
     assert_eq!(done.state, RunState::Completed);
 }
+
+/// A wait whose timeout names a state the wait did not declare fails the run when the wait is
+/// entered, not when the timer fires days later (workflows contract section 4, item 7).
+#[tokio::test]
+async fn a_wait_with_an_undeclared_timeout_target_fails_the_run_when_it_is_entered() {
+    let pg = seroni_test::postgres().await.expect("postgres");
+    let test_db = pg.fresh_database().await.expect("fresh_database");
+    let pool = sqlx::PgPool::connect(&test_db.url)
+        .await
+        .expect("connect db");
+    let db = Db::from_pool("main", pool, true);
+    let clock = Arc::new(ManualClock::starting_at(
+        parse_instant("2026-12-20T10:00:00Z").expect("instant"),
+    ));
+    let clock_dyn: Arc<dyn Clock> = clock.clone();
+    migrations::apply(
+        "main",
+        db.pool(),
+        &[
+            seroni_usecase::migration_set(),
+            seroni_partitions::migration_set(),
+            migration_set(),
+        ],
+    )
+    .await
+    .expect("apply migrations");
+    PartitionManager::new(
+        db.clone(),
+        tables(SignedDuration::from_hours(90 * 24)),
+        clock_dyn.clone(),
+    )
+    .expect("partition manager")
+    .run_pass(PassTrigger::Loop, None)
+    .await
+    .expect("initial partitions");
+
+    let wf = Workflows::new(db.clone(), clock_dyn.clone(), WorkflowConfig::default());
+    wf.deliver_to("orders", "https://orders.example.com/fc/dispatch/workflows")
+        .expect("deliver_to");
+    let kind: WorkflowKind<String, String, String> =
+        WorkflowKind::new("review-undeclared-timeout", "open");
+    let verdict: Token<String> = Token::new("review-verdict");
+    let spec = WorkflowSpec::define(kind.clone(), |input| input)
+        .tx_state(
+            "open",
+            StateOptions::new().transitions_to(["await", "escalate"]),
+            |ctx| Box::pin(async move { Ok(Transition::go_to("await", ctx.data)) }),
+        )
+        // "escalate" is a state of the workflow, but the wait declares no timeout target for it.
+        .wait_state(
+            "await",
+            StateOptions::new().terminal(),
+            move |_meta, _data| {
+                WaitSpec::<String>::new()
+                    .on_signal(
+                        verdict.for_key("r1"),
+                        WaitMeta::label_only("verdict"),
+                        |sc, payload: Option<String>| {
+                            Box::pin(async move {
+                                Transition::complete(&payload.unwrap_or_default(), Some(sc.data))
+                            })
+                        },
+                    )
+                    .with_timeout(SignedDuration::from_hours(48), "escalate", |d| d)
+            },
+        )
+        .tx_state("escalate", StateOptions::new().terminal(), |ctx| {
+            Box::pin(async move { Transition::complete(&"escalated".to_owned(), Some(ctx.data)) })
+        });
+    wf.register(spec).expect("register workflow");
+
+    let ids = Ids::new(clock_dyn.clone());
+    let runner = UseCases::new(db.clone(), clock_dyn.clone(), ids.clone(), &Metrics::noop())
+        .expect("use case runner");
+    let cx = Context::new(ClientId::new("acme").expect("client"))
+        .with_principal(PrincipalId::new("usr_ann").expect("principal"));
+    let uc = StartSleepyUseCase {
+        wf: wf.clone(),
+        kind: kind.clone(),
+        ids,
+        clock: clock_dyn.clone(),
+    };
+    let committed = runner.run(&uc, &cx, "r1".to_owned()).await.expect("start");
+    let run_id = committed.event().expect("event").run_id.clone();
+
+    // No clock advance: the run reaches the wait and fails there, 48 hours before its timer.
+    let mut plat = WorkflowTestPlatform::new(wf.clone(), clock_dyn);
+    plat.run().await.expect("enter the wait");
+    let view = wf.view(&cx, &run_id).await.expect("view").expect("exists");
+    assert_eq!(view.state, RunState::Failed);
+    assert_eq!(
+        view.error_code.as_deref(),
+        Some(seroni_workflow::CODE_UNDECLARED_TRANSITION)
+    );
+    assert!(
+        view.error_message
+            .as_deref()
+            .is_some_and(|m| m.contains("\"await\"") && m.contains("\"escalate\"")),
+        "the message names the state and the target: {:?}",
+        view.error_message
+    );
+    let waits: i64 = sqlx::query_scalar("SELECT count(*) FROM fw_workflow_waits WHERE run_id = $1")
+        .bind(&run_id)
+        .fetch_one(db.pool())
+        .await
+        .expect("count waits");
+    assert_eq!(waits, 0, "no wait row is left");
+}

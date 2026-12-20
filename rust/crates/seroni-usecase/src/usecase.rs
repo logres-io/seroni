@@ -1034,6 +1034,7 @@ impl UseCases {
         // statement client scoping.
         let mut has_aggregate = false;
         let mut has_append = false;
+        let mut has_named_subject = false;
         for step in &plan.steps {
             match &step.action {
                 StepAction::None | StepAction::AfterCommit(_) => {}
@@ -1066,7 +1067,9 @@ impl UseCases {
                         ))));
                     }
                 }
-                StepAction::Statement { client, .. } => {
+                StepAction::Statement {
+                    client, subject, ..
+                } => {
                     if client != ctx.client() {
                         tracing::error!(
                             use_case = name,
@@ -1078,10 +1081,22 @@ impl UseCases {
                             "CROSS_CLIENT_WRITE",
                         ))));
                     }
+                    if let Some(named) = subject {
+                        if named.entity_type.is_empty() || named.entity_id.is_empty() {
+                            tracing::error!(
+                                use_case = name,
+                                "BUG: use case planned a naming statement without an entity type or id"
+                            );
+                            return Err(fail(UseCaseError::internal(ErrorCode::of(
+                                "INVALID_STATEMENT",
+                            ))));
+                        }
+                        has_named_subject = true;
+                    }
                 }
             }
         }
-        if has_append && !has_aggregate {
+        if has_append && !has_aggregate && !has_named_subject {
             tracing::error!(
                 use_case = name,
                 "BUG: use case planned append-only writes with no aggregate step"
@@ -1272,15 +1287,26 @@ impl UseCases {
         plan: &Plan<'_, E>,
     ) -> AuditEntry {
         let first = DomainEvent::metadata(result_event);
-        let (entity_type, entity_id) = match plan.steps.iter().find_map(|s| match &s.action {
+        // The subject: the plan's first aggregate step wherever it sits; else the subject the
+        // first module step that names one gives; else the first event's.
+        let aggregate = plan.steps.iter().find_map(|s| match &s.action {
             StepAction::Persist(w) => w.aggregate(),
             StepAction::None
             | StepAction::Item { .. }
             | StepAction::Statement { .. }
             | StepAction::AfterCommit(_) => None,
-        }) {
-            Some((_, t, id)) => (t.to_owned(), id.to_owned()),
-            None => {
+        });
+        let named = plan.steps.iter().find_map(|s| match &s.action {
+            StepAction::Statement { subject, .. } => subject.as_ref(),
+            StepAction::None
+            | StepAction::Persist(_)
+            | StepAction::Item { .. }
+            | StepAction::AfterCommit(_) => None,
+        });
+        let (entity_type, entity_id) = match (aggregate, named) {
+            (Some((_, t, id)), _) => (t.to_owned(), id.to_owned()),
+            (None, Some(n)) => (n.entity_type.clone(), n.entity_id.clone()),
+            (None, None) => {
                 // domain.aggregate.id, where the id may itself contain dots
                 let parts: Vec<&str> = first.subject().splitn(3, '.').collect();
                 match parts.as_slice() {

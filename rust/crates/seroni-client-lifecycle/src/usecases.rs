@@ -585,7 +585,7 @@ impl ClientRegistry {
                         cb();
                     }
                 }
-                ModuleStep::Statement { client, write } => {
+                ModuleStep::Statement { client, write, .. } => {
                     if client != *cx.client() {
                         return Err(internal_uc("cross-client module step write"));
                     }

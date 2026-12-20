@@ -132,12 +132,26 @@ impl<R: Send + Sync, A: Appender<R>> Persist for Append<'_, R, A> {
 pub type StatementWrite<'a> =
     Box<dyn for<'t> Fn(&'t mut Tx) -> BoxFuture<'t, Result<(), UseCaseError>> + Send + Sync + 'a>;
 
+/// The audit subject a framework module's step names: the entity type and id the audit row
+/// records when the plan has no aggregate step (write-path contract section 7, "The audit
+/// subject"). Only a framework module's statement can name one
+/// ([`ModuleStep::statement_naming`]); the long-run start is the one user.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuditSubject {
+    /// The audit row's entity type (for a long-run start, `LongRun`).
+    pub entity_type: String,
+    /// The audit row's entity id (for a long-run start, the run's id).
+    pub entity_id: String,
+}
+
 /// A step a framework module adds to a [`Plan`] via [`Plan::and_step`] (write-path contract
 /// section 7, amendments 2026-12-04): an outbox row of a module-owned type, a module-owned
 /// transactional statement, an after-commit callback, or a group of these.
 ///
-/// None of these is an aggregate step or an append: a module step is never the audit subject and
-/// never triggers `APPEND_ONLY_PLAN`. Applications call the owning framework module
+/// None of these is an aggregate step or an append: a module step is never an aggregate step and
+/// never triggers `APPEND_ONLY_PLAN` by itself. A statement made with
+/// [`ModuleStep::statement_naming`] names the audit subject when the plan has no aggregate step,
+/// and an append may then stand beside it. Applications call the owning framework module
 /// (`seroni-metering`, `seroni-mail`, `seroni-doclinks`, `seroni-longrun`) rather than constructing these
 /// directly.
 pub enum ModuleStep<'a> {
@@ -157,6 +171,9 @@ pub enum ModuleStep<'a> {
         client: ClientId,
         /// Transactional write function.
         write: StatementWrite<'a>,
+        /// The audit subject this step names, if it names one
+        /// ([`ModuleStep::statement_naming`]).
+        subject: Option<AuditSubject>,
     },
     /// Runs a callback once after the transaction commits, in plan order. In a joined run it
     /// runs after the **caller's** commit and not at all if the caller rolls back. Panics are
@@ -179,9 +196,12 @@ impl fmt::Debug for ModuleStep<'_> {
                 .field("item", item)
                 .field("has_callback", &on_written.is_some())
                 .finish(),
-            Self::Statement { client, .. } => f
+            Self::Statement {
+                client, subject, ..
+            } => f
                 .debug_struct("ModuleStep::Statement")
                 .field("client", client)
+                .field("subject", subject)
                 .finish_non_exhaustive(),
             Self::AfterCommit(_) => f.write_str("ModuleStep::AfterCommit(..)"),
             Self::Group(steps) => f.debug_tuple("ModuleStep::Group").field(steps).finish(),
@@ -219,6 +239,33 @@ impl<'a> ModuleStep<'a> {
         Self::Statement {
             client: ctx.client().clone(),
             write: Box::new(write),
+            subject: None,
+        }
+    }
+
+    /// [`Self::statement`] for a framework module whose step is a thing of its own that the
+    /// audit row may name: `entity_type` and `entity_id` are the audit row's subject when the
+    /// plan has no aggregate step, wherever this step sits among the others. An aggregate step of
+    /// the application always outranks it, so a use case that saves an order and starts a long
+    /// run is audited as the order. An append may stand beside a naming statement with no
+    /// aggregate step, since the audit row has its subject. The long-run start is the one user
+    /// (`LongRun` and the run's id).
+    ///
+    /// An empty `entity_type` or `entity_id` fails the run as `INTERNAL` / `INVALID_STATEMENT`.
+    #[must_use]
+    pub fn statement_naming(
+        ctx: &Context,
+        entity_type: impl Into<String>,
+        entity_id: impl Into<String>,
+        write: impl for<'t> Fn(&'t mut Tx) -> BoxFuture<'t, Result<(), UseCaseError>> + Send + Sync + 'a,
+    ) -> Self {
+        Self::Statement {
+            client: ctx.client().clone(),
+            write: Box::new(write),
+            subject: Some(AuditSubject {
+                entity_type: entity_type.into(),
+                entity_id: entity_id.into(),
+            }),
         }
     }
 
@@ -263,8 +310,16 @@ impl<'a> ModuleStep<'a> {
                 action: StepAction::Item { item, on_written },
                 event: StepEvent::None,
             }),
-            Self::Statement { client, write } => out.push(Step {
-                action: StepAction::Statement { client, write },
+            Self::Statement {
+                client,
+                write,
+                subject,
+            } => out.push(Step {
+                action: StepAction::Statement {
+                    client,
+                    write,
+                    subject,
+                },
                 event: StepEvent::None,
             }),
             Self::AfterCommit(f) => out.push(Step {
@@ -297,6 +352,7 @@ pub(crate) enum StepAction<'a> {
     Statement {
         client: ClientId,
         write: StatementWrite<'a>,
+        subject: Option<AuditSubject>,
     },
     AfterCommit(Option<AfterCommitFn>),
 }
