@@ -35,6 +35,7 @@ import {
   authorizationError,
   conflictError,
   internalUseCaseError,
+  planAuditSubject,
   type AuditRow,
   type AuditSpec,
   type Authorized,
@@ -510,6 +511,7 @@ export class UseCaseRunner {
   #checkPlan<E extends DomainEvent>(uc: { readonly name: string }, ctx: Context, plan: Plan<E>): UseCaseError | undefined {
     let aggregates = 0;
     let appends = 0;
+    let named = 0;
     for (const write of plan.writes) {
       if (write.kind === "append") {
         appends++;
@@ -523,6 +525,13 @@ export class UseCaseRunner {
         aggregates++;
         continue;
       }
+      const entity = write.step.auditEntity;
+      if (entity !== undefined) {
+        if (entity.type === "" || entity.id === "") {
+          return this.#internal(uc.name, "INVALID_STATEMENT", "a module step names an audit subject with an empty type or id", ctx);
+        }
+        named++;
+      }
       try {
         const checked = write.step.check?.();
         if (checked !== undefined && !checked.ok) return this.#failure(uc.name, "EXECUTE", checked.error, ctx);
@@ -530,7 +539,7 @@ export class UseCaseRunner {
         return this.#failure(uc.name, "EXECUTE", e, ctx);
       }
     }
-    if (appends > 0 && aggregates === 0) {
+    if (appends > 0 && aggregates === 0 && named === 0) {
       return this.#internal(uc.name, "APPEND_ONLY_PLAN", "a plan of appends only: add the aggregate they belong to", ctx);
     }
     return undefined;
@@ -659,12 +668,10 @@ export class UseCaseRunner {
       // 6c. Audit row
       step = "AUDIT";
       const data = _extractAuditData(uc.auditData, cmd);
+      const subject = planAuditSubject(plan);
       const audit: AuditRow = {
-        entityType:
-          plan.auditEntityType ??
-          plan.primaryEvent.meta.entityType ??
-          deriveEntityTypeFromEvent(plan.primaryEvent),
-        entityId: plan.auditEntityId ?? plan.primaryEvent.meta.subjectId,
+        entityType: subject.type ?? deriveEntityTypeFromEvent(plan.primaryEvent),
+        entityId: subject.id,
         operation: uc.name,
         source: plan.primaryEvent.meta.source,
         ...(data !== undefined ? { data } : {}),

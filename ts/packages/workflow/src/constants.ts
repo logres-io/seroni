@@ -26,7 +26,10 @@ export const DEFAULT_RETENTION_MS = 105 * 24 * 60 * 60 * 1000;
 
 export const DEFAULT_WEBHOOK_PREFIX = "/workflow-webhooks";
 
-/** Audit entity type recorded when a workflow step is the first aggregate of a use case. */
+/**
+ * Audit entity type of the audit rows the module writes itself when an administrator acts on a run.
+ * A use case's own audit row never names it: a workflow step is not the audit subject.
+ */
 export const AUDIT_ENTITY_TYPE = "WorkflowRun";
 
 export const PUSH_TYPE = "workflow.changed";

@@ -387,12 +387,16 @@ processor reads them unchanged:
   So a use case that saves an order and starts a long run or a workflow is audited as the order,
   whichever step was written first. An append may stand beside a step that names a subject without
   an aggregate step (the audit row has its subject); beside module steps that name none, a plan of
-  appends is still refused. Go: `usecase.StatementNaming(cx, entity, write)` is the module seam
-  that names a subject, and a naming step without a type or an id fails as `INTERNAL` /
-  `INVALID_STATEMENT`. TypeScript: the `auditEntity` of a `ModuleStep`. **Go built 2026-12-20.
-  Java: the long-run start is still an aggregate step (`Plan.save`), so it is the subject when it
-  comes before the application's aggregate; to change. Rust: the long-run start names no subject
-  (rule 2 is not built), so such a use case is audited as its event's subject.**
+  appends is still refused. A step that names a subject without a type or without an id fails the
+  run as `INTERNAL` / `INVALID_STATEMENT`, logged as a bug. The module seam that names a subject,
+  built in all four languages 2026-12-20: Go `usecase.StatementNaming(cx, entity, write)`; Java
+  `ModuleStep.statementNaming(context, entityType, entityId, write)`; Rust
+  `ModuleStep::statement_naming`; TypeScript the `auditEntity` of a `ModuleStep`. Before this
+  amendment the long-run start was an aggregate step in Go and Java (so it took the audit row when
+  it was written before the application's aggregate), named nothing in Rust, and in TypeScript
+  kept the subject when it was added first. Java's refusal of a plan of appends alone is made
+  when the plan is built and is unchanged; the case "an append beside a module step" is not tested
+  in Java.
 - `clientCode` in both payloads is the `ClientId` value. (In FlowCatalyst mode the client id is
   the platform client's identifier.) *Amended 2026-11-18:* not when the context's client is
   `ClientId.PLATFORM` (`_platform`): then neither payload has a `clientCode` member, as a

@@ -175,7 +175,7 @@ step: it is checked against the `Context`'s client, and the run is the audit row
 type `LongRun`) only when the plan has **no aggregate step** of the application's, wherever the
 start sits among the steps *(amended 2026-12-20, write-path contract section 7, "the audit
 subject"; it used to be "when the plan has no aggregate before it", which made the subject depend
-on the order of the steps)*.
+on the order of the steps)*. Built in Go, Java, Rust and TypeScript 2026-12-20.
 
 *This amends the write-path contract, section 7a, which says only the runner writes dispatch-job
 rows:* the long-run module writes them too, with the same writer, in the same transaction, in the

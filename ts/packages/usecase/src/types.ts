@@ -788,7 +788,7 @@ export function createDispatchJob(input: DispatchJobInput): Result<DispatchJob, 
 /**
  * A step a framework module adds to a {@link Plan} with {@link andStep} (write-path contract
  * section 7, amendments 2026-12-04): the module's own statement in the attempt's transaction, a
- * callback after the commit, or both. It is the audit subject only when it names an `auditEntity`.
+ * callback after the commit, or both. It is the audit subject only when it names an `auditEntity` and the plan has no aggregate write.
  *
  * Applications call the owning module (`@seroni/mail`, `@seroni/workflow`, ...) instead of making
  * one directly.
@@ -803,8 +803,9 @@ export interface ModuleStep {
    */
   readonly stage?: "persist" | "outbox" | "push";
   /**
-   * Set by a module whose step inserts or changes a record of its own (a workflow run, a long run):
-   * the run's audit row names it, unless an aggregate or another such step comes before it.
+   * Set by a module whose step starts a record of its own that is the point of the use case (a long
+   * run): the audit row names it, but only when the plan has no aggregate write, whatever the order;
+   * the first step that names one wins. Both parts must be non-empty (`INTERNAL` / `INVALID_STATEMENT`).
    */
   readonly auditEntity?: { readonly type: string; readonly id: string };
   /** Runs before the transaction opens, for a mistake that can be found without the database. */
@@ -949,7 +950,7 @@ export function andSave<A, E extends DomainEvent>(
     ...plan,
     writes: [...plan.writes, step],
     events: event ? [...plan.events, event] : plan.events,
-    ...(hasAuditSubject(plan) ? {} : aggregateSubject(repo, wrapper.value, event)),
+    ...(hasAggregateWrite(plan) ? {} : aggregateSubject(repo, wrapper.value, event)),
   };
 }
 
@@ -968,7 +969,7 @@ export function andRemove<A, E extends DomainEvent>(
     ...plan,
     writes: [...plan.writes, step],
     events: event ? [...plan.events, event] : plan.events,
-    ...(hasAuditSubject(plan) ? {} : aggregateSubject(repo, wrapper.value, event)),
+    ...(hasAggregateWrite(plan) ? {} : aggregateSubject(repo, wrapper.value, event)),
   };
 }
 
@@ -998,20 +999,39 @@ export function andDispatch<E extends DomainEvent>(plan: Plan<E>, job: DispatchJ
   };
 }
 
-/** Adds a framework module's step after the steps added so far. */
+/**
+ * Adds a framework module's step after the steps added so far. A step that names an `auditEntity`
+ * is the audit subject only when the plan has no aggregate write at all, whatever the order.
+ */
 export function andStep<E extends DomainEvent>(plan: Plan<E>, step: ModuleStep): Plan<E> {
-  const entity = hasAuditSubject(plan) ? undefined : step.auditEntity;
   return {
     ...plan,
     writes: [...plan.writes, { kind: "module", step }],
-    ...(entity !== undefined ? { auditEntityType: entity.type, auditEntityId: entity.id } : {}),
   };
 }
 
-function hasAuditSubject(plan: Plan<DomainEvent>): boolean {
-  return plan.writes.some((w) =>
-    w.kind === "module" ? w.step.auditEntity !== undefined : w.kind !== "append",
-  );
+function hasAggregateWrite(plan: Plan<DomainEvent>): boolean {
+  return plan.writes.some((w) => w.kind === "insert" || w.kind === "update" || w.kind === "delete");
+}
+
+/**
+ * The subject of the plan's audit row (write-path contract section 7): the first aggregate write
+ * wherever it sits; else the subject the first module step that names one gives; else the
+ * event's subject. A module step is never an aggregate write. Used by the runner.
+ */
+export function planAuditSubject(plan: Plan<DomainEvent>): { readonly type?: string; readonly id: string } {
+  if (!hasAggregateWrite(plan)) {
+    for (const w of plan.writes) {
+      if (w.kind === "module" && w.step.auditEntity !== undefined) {
+        return { type: w.step.auditEntity.type, id: w.step.auditEntity.id };
+      }
+    }
+  }
+  const type = plan.auditEntityType ?? plan.primaryEvent.meta.entityType;
+  return {
+    ...(type !== undefined ? { type } : {}),
+    id: plan.auditEntityId ?? plan.primaryEvent.meta.subjectId,
+  };
 }
 
 /**
@@ -1026,7 +1046,7 @@ export function andPlan<E extends DomainEvent>(
   if (other.kind === "no-change") {
     return plan;
   }
-  const adoptAudit = !hasAuditSubject(plan) && hasAuditSubject(other);
+  const adoptAudit = !hasAggregateWrite(plan) && hasAggregateWrite(other);
   return {
     ...plan,
     writes: [...plan.writes, ...other.writes],

@@ -70,7 +70,7 @@ describe("the audit row of a use case with a workflow step", () => {
     return rows.map((r) => JSON.parse(String(r["payload"])) as Record<string, unknown>);
   }
 
-  it("is one row naming the run (start, cancel) or the token (resume), with the use case's name, principal and client", async () => {
+  it("is one row naming the use case's event subject, never the run or the token, for a start, a resume and a cancel, with the use case's name, principal and client", async () => {
     const rig = await rigOf({}, asAny(expenseBuilder(newBehavior())));
     const id = await startExpense(rig, "a1");
     const resumed = await rig.runPlan(A, (_cx, ev) => {
@@ -84,18 +84,20 @@ describe("the audit row of a use case with a workflow step", () => {
     });
     assert.ok(cancelled.ok, JSON.stringify(cancelled));
     const rows = await audits(rig);
+    const type = rows[0]?.["entityType"];
+    assert.notEqual(type, "WorkflowRun");
     assert.deepEqual(
       rows.map((r) => [r["entityType"], r["entityId"], r["operation"], r["principalId"], r["clientCode"], r["correlationId"]]),
       [
-        ["WorkflowRun", id, "workflow-test", "usr_ann", "acme", "corr-1"],
-        ["WorkflowRun", "approval:a1", "workflow-test", "usr_ann", "acme", "corr-1"],
-        ["WorkflowRun", id, "workflow-test", "usr_ann", "acme", "corr-1"],
+        [type, "t1", "workflow-test", "usr_ann", "acme", "corr-1"],
+        [type, "t1", "workflow-test", "usr_ann", "acme", "corr-1"],
+        [type, "t1", "workflow-test", "usr_ann", "acme", "corr-1"],
       ],
     );
     assert.ok(rows.every((r) => !("operationData" in r)));
   });
 
-  it("names what came first when the workflow step is not the first with a subject", async () => {
+  it("names the step that names a subject, since the workflow step names none", async () => {
     const rig = await rigOf({}, asAny(expenseBuilder(newBehavior())));
     const again = await rig.runPlan(A, (_cx, ev) => {
       const s = rig.workflows.start(A, expenseKind, { id: "a3", amount: 1 });
