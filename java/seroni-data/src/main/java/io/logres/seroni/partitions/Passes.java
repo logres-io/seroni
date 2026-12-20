@@ -64,7 +64,7 @@ final class Passes {
   static void record(Core core, Target tg, PassResult res, Origin origin) {
     // the pass's own thread may be interrupted (shutdown): the record is still worth a try
     boolean interrupted = Thread.interrupted();
-    try (Connection c = tg.db().dataSource().getConnection()) {
+    try (Connection c = tg.db().pooledDataSource().getConnection()) {
       Aux aux = aux(c);
       if (!aux.passes()) {
         return;
@@ -160,7 +160,7 @@ final class Passes {
       if (said.contains(name)) {
         continue;
       }
-      try (Connection c = tg.db().dataSource().getConnection()) {
+      try (Connection c = tg.db().pooledDataSource().getConnection()) {
         Aux aux = aux(c);
         if (!aux.passes()) {
           said.add(name);

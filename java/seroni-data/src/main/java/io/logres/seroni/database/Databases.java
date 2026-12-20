@@ -93,7 +93,7 @@ public final class Databases implements AutoCloseable {
     if (!target.migrates()) {
       return;
     }
-    Migrations.apply(target.name(), target.dataSource(), sets);
+    Migrations.apply(target.name(), target.pooledDataSource(), sets);
   }
 
   static Database createInstance(

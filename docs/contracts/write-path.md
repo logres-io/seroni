@@ -254,10 +254,12 @@ connection instead of opening its own, so a use case composes with work that own
    - a plan composed from another use case (section 3b) reads on the same connection, because the
      composing use case hands its own on.
 
-   A use case that reads from a database handle it kept (not the one it was handed) still reads
-   on the pool, outside the transaction: that is the mistake this rule exists to prevent, and the
-   Go analyzer `writeboundary` cannot see it. What a run reads when it is **not** joined is
-   unchanged: on the pool, before its transaction begins.
+   In Go, Rust and TypeScript a use case that reads from a database handle it kept (not the
+   connection it was handed) still reads on the pool, outside the transaction: that is the mistake
+   this rule exists to prevent, and no analyzer sees it. In Java there is nothing to hand over
+   (the use case holds its `Database`), so the runner binds the caller's connection to that
+   `Database` for the phases, and only another `Database` instance reads elsewhere. What a run
+   reads when it is **not** joined is unchanged: on the pool, before its transaction begins.
 6. What does **not** join is anything that is not the database. An HTTP call, an email or a
    message send is outside every transaction and is not made atomic by this: make such a call
    idempotent (the dispatch job id is the key).
@@ -267,17 +269,17 @@ connection instead of opening its own, so a use case composes with work that own
    order the runs were applied, after its commit succeeds; a rollback, or a commit that fails,
    drops them. A run rolled back to its savepoint leaves none. So a joined run needs a transaction
    whose commit the framework sees, which is every transaction a framework helper hands to
-   application code; one that is not is refused (Go: `INTERNAL` / `BEGIN`, logged as a bug; Java:
-   `IllegalArgumentException`, as for auto-commit).
+   application code; one that is not is refused (Go and TypeScript: `INTERNAL` / `BEGIN`, logged
+   as a bug; Java: `IllegalArgumentException`, as for auto-commit; Rust has no such transaction).
 
 Per language (2026-12-20):
 
 | | the connection load and execute are handed | who runs the after-commit functions |
 |---|---|---|
 | Go | `database.Conn` (was `*database.DB`): the five statement methods sqlc's `DBTX` asks for, so `dbq.New(db)`. `*database.DB` is one (the pool); in a joined run it is the savepoint. `Repository.Find(ctx, db, ...)`, `PlanOf(ctx, cx, auth, db, uc, cmd)` and its three siblings, `Defined.Plan(ctx, cx, auth, db, cmd)` and `Defined.PlanAuthorized(ctx, cx, db, cmd)` take it | every transaction the framework hands out is begun through the internal `dbtx.Own`, whose `Commit` runs them and whose `Rollback` drops them |
-| Java | unchanged in signature: `Repository.find(Database db, ...)`. For the phases of a joined attempt the runner binds the caller's connection to its `Database`, and `db.dataSource().getConnection()` answers with it (closing it does nothing; ending the transaction through it throws) | the connection every `Database` hands out: its `commit()` runs them, its `rollback()` and `close()` drop them. A joined run on a connection that is not a framework `Database`'s is an `IllegalArgumentException` |
+| Java | unchanged in signature: `Repository.find(Database db, ...)`. For the phases of a joined attempt the runner binds the caller's connection to its `Database`, and `db.dataSource().getConnection()` answers with it (closing it does nothing; ending the transaction through it throws). Framework code that begins a transaction of its own, or reads state that is no part of a use case (a flag, a lock, a session), takes `db.pooledDataSource()`, which is never bound | the connection every `Database` hands out: its `commit()` runs them, its `rollback()` and `close()` drop them. A joined run on a connection that is not a framework `Database`'s is an `IllegalArgumentException` |
 | Rust | `&Reader<'_>` (was `&Db`): `reader.conn().await?` is the connection to run one statement on, a pooled one or the caller's | `Tx::commit` runs them; `Tx::rollback` and dropping the `Tx` drop them |
-| TypeScript | unchanged: `Db \| Tx`, the caller's `Tx` in a joined run (it already was; the savepoint is new) | `OwnedTx.commit()` runs them; `rollback()` drops them |
+| TypeScript | unchanged: `Db \| Tx`, the caller's `Tx` in a joined run (it already was; the savepoint is new) | the runner queues them through `Tx._afterCommit` (the framework's own member); `OwnedTx.commit()` runs them in order after the database commit, and `rollback()` or a failed commit drops them. A hand-made `Tx` without the member is refused |
 
 **Go: the transaction's connection is sealed (2026-12-20).** `(*database.Tx).Conn()` returned the
 `pgx.Tx`, whose `Commit` and `Rollback` a repository or a receiver's work could call. It returns a
@@ -479,7 +481,10 @@ processor reads them unchanged:
   An after-commit function is a `Runnable`, run after the attempt's connection is closed and before
   `run` returns, inside the run's span (Java's span travels in a `ScopedValue`, so a line logged in
   it carries `trace_id` and `span_id` through the `MDC`); a `RuntimeException` from it is logged at
-  ERROR and the run stays `Committed`. A null step is refused where the group or the step is made
+  ERROR and the run stays `Committed`. In a joined run (section 4a) it is queued on the caller's
+  connection when the savepoint is released and runs after the caller's `commit()`, with the span
+  the run had when it queued it (the `ScopedValue` is bound again for the call, so the `MDC` still
+  carries the run's `trace_id` and `span_id` though the run has returned). A null step is refused where the group or the step is made
   (`NullPointerException` from `List.copyOf`; inside `execute` that is `INTERNAL` / `EXECUTE`, as in
   Go). Tests: `ModuleStepTest`.
 - *Amended 2026-12-04 (document-links contract, section 7 and decision 12, approved by the owner):

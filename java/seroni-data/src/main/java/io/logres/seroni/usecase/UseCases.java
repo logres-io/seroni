@@ -8,6 +8,7 @@ import io.logres.seroni.context.Context;
 import io.logres.seroni.context.PrincipalId;
 import io.logres.seroni.core.ErrorLog;
 import io.logres.seroni.core.MonotonicClock;
+import io.logres.seroni.database.CommitCallbacks;
 import io.logres.seroni.database.Database;
 import io.logres.seroni.metrics.Counter;
 import io.logres.seroni.metrics.Metrics;
@@ -224,10 +225,27 @@ public final class UseCases {
    * composes with work that owns the transaction, such as {@code DispatchDelivery.once}
    * (write-path contract, section 4a).
    *
-   * <p>Each attempt runs under a savepoint: a failed or conflicting attempt is rolled back to it, so
+   * <p>Each attempt takes a savepoint after {@code validate} and {@code authorize}, which touch no
+   * database, and runs everything else under it: {@code load}, the record-level check, {@code
+   * execute}, the checks of the plan, the writes, the events and the audit row. A rejection, no
+   * change, a failed read, a failed write or a conflict rolls the attempt back to the savepoint, so
    * the caller's earlier work is kept and the transaction stays usable, and the conflict policy
-   * applies as usual. The connection must be in a transaction (auto-commit off). The runner never
-   * commits or rolls back the caller's transaction.
+   * applies as usual. The runner never commits or rolls back the caller's transaction.
+   *
+   * <p>The reads of {@code load} and {@code execute} run on the caller's connection, in the
+   * caller's transaction ({@link Database#onConnection}): the use case sees what the caller wrote
+   * in it, including the work of an earlier joined run, and the run takes no second connection from
+   * the pool. This reaches reads made through the {@link Database} the runner was built with, such
+   * as {@code Repository.find(db, ...)}; a read through another database handle is not part of the
+   * transaction.
+   *
+   * <p>The plan's {@link ModuleStep#afterCommit after-commit functions} wait for the caller's
+   * commit: they are queued on the connection and run, once and in order, after the caller's
+   * {@code commit()} succeeds, and never if the caller rolls back or the run was rolled back to its
+   * savepoint. They run after this call has returned, with the run's span as the active span.
+   * Because the framework must see that commit, {@code joined} has to be a connection from a
+   * framework {@link Database} (its {@code dataSource().getConnection()}); the connection must be in
+   * a transaction (auto-commit off).
    *
    * @param <C> the command type
    * @param <E> the result event type
@@ -236,7 +254,8 @@ public final class UseCases {
    * @param command the command
    * @param joined the caller's transaction ({@link Tx#of})
    * @return {@link UseCaseResult.Committed} with the result event, or {@link UseCaseResult.Failed}
-   * @throws IllegalArgumentException when the connection is in auto-commit mode
+   * @throws IllegalArgumentException when the connection is in auto-commit mode, or is not one of a
+   *     framework {@link Database} (a raw driver connection, whose commit the framework cannot see)
    */
   @CheckReturnValue
   public <C, E extends DomainEvent> UseCaseResult<E> run(
@@ -255,8 +274,8 @@ public final class UseCases {
    * @param joined the caller's transaction ({@link Tx#of})
    * @param policy what to do on a conflict
    * @return {@link UseCaseResult.Committed} with the result event, or {@link UseCaseResult.Failed}
-   * @throws IllegalArgumentException when the connection is in auto-commit mode or {@code policy}
-   *     is null
+   * @throws IllegalArgumentException when the connection is in auto-commit mode, is not one of a
+   *     framework {@link Database}, or {@code policy} is null
    */
   @CheckReturnValue
   public <C, E extends DomainEvent> UseCaseResult<E> run(
@@ -268,6 +287,11 @@ public final class UseCases {
       if (joined.connection().getAutoCommit()) {
         throw new IllegalArgumentException(
             "a joined run needs a connection in a transaction (auto-commit off)");
+      }
+      if (!joined.connection().isWrapperFor(CommitCallbacks.class)) {
+        throw new IllegalArgumentException(
+            "a joined run needs a connection from a framework Database (dataSource().getConnection()),"
+                + " whose commit the framework sees: its after-commit functions run after that commit");
       }
     } catch (SQLException e) {
       throw new IllegalArgumentException("the joined connection is not usable", e);
@@ -437,7 +461,6 @@ public final class UseCases {
   private <C, E extends DomainEvent> Attempt<E> attempt(
       UseCase<C, E> useCase, Context context, C command, @Nullable Tx joined) {
     String step = "VALIDATE";
-    Plan<E> plan;
     try {
       Optional<Check<? super C>> validate = useCase.validate();
       if (validate.isPresent()) {
@@ -451,20 +474,59 @@ public final class UseCases {
       if (denied.isPresent()) {
         return returned(useCase, context, step, denied.get());
       }
-      step = "EXECUTE";
-      switch (useCase.execute().execute(context, command)) {
-        case Rejected<E> rejected -> {
-          return returned(useCase, context, step, rejected.error());
-        }
-        case NoChange<E> unchanged -> {
-          return done(new UseCaseResult.Unchanged<>(unchanged.reason()));
-        }
-        case Plan<E> decided -> plan = decided;
-      }
     } catch (PhaseException e) {
       return failure(useCase, context, e.step(), e.failure());
     } catch (Exception e) {
       return failure(useCase, context, step, e);
+    }
+    // validate and authorize touch no database: the joined attempt takes its savepoint after them
+    if (joined != null) {
+      return attemptJoined(useCase, context, command, joined);
+    }
+    Executed<E> executed = executed(useCase, context, command);
+    if (executed instanceof Stop<E> stop) {
+      return stop.attempt();
+    }
+    Plan<E> plan = ((Ready<E>) executed).plan();
+    Attempt<E> attempted = persist(useCase, context, command, plan);
+    if (attempted instanceof Done<E> d && d.result() instanceof UseCaseResult.Committed<E>) {
+      runAfterCommit(useCase, plan);
+    }
+    return attempted;
+  }
+
+  /** What the execute phase and the checks of the plan made of an attempt. */
+  private sealed interface Executed<E extends DomainEvent> permits Ready, Stop {}
+
+  /** The plan passed the checks and may be written. */
+  private record Ready<E extends DomainEvent>(Plan<E> plan) implements Executed<E> {}
+
+  /** The attempt ended before any write: a rejection, no change, or a failure. */
+  private record Stop<E extends DomainEvent>(Attempt<E> attempt) implements Executed<E> {}
+
+  /**
+   * Runs {@code load}, the record-level check and {@code execute}, then the checks of the plan
+   * (write-path contract section 4, step 3): it belongs to the context's client, its pushes fit,
+   * its outbox items and statements are well formed. Touches the database only through the use
+   * case's own reads.
+   */
+  private <C, E extends DomainEvent> Executed<E> executed(
+      UseCase<C, E> useCase, Context context, C command) {
+    Plan<E> plan;
+    try {
+      switch (useCase.execute().execute(context, command)) {
+        case Rejected<E> rejected -> {
+          return new Stop<>(returned(useCase, context, "EXECUTE", rejected.error()));
+        }
+        case NoChange<E> unchanged -> {
+          return new Stop<>(done(new UseCaseResult.Unchanged<>(unchanged.reason())));
+        }
+        case Plan<E> decided -> plan = decided;
+      }
+    } catch (PhaseException e) {
+      return new Stop<>(failure(useCase, context, e.step(), e.failure()));
+    } catch (Exception e) {
+      return new Stop<>(failure(useCase, context, "EXECUTE", e));
     }
 
     if (!belongsToClient(plan, context)) {
@@ -472,31 +534,102 @@ public final class UseCases {
           "BUG: use case {} planned a write for an aggregate of another client than {}",
           useCase.name(),
           context.client());
-      return done(failed(UseCaseError.ofStep("CROSS_CLIENT_WRITE", null, true)));
+      return new Stop<>(done(failed(UseCaseError.ofStep("CROSS_CLIENT_WRITE", null, true))));
     }
     String oversize = oversizePush(plan);
     if (oversize != null) {
       LOG.error("BUG: use case {} planned a push that breaks the push contract: {}", useCase.name(), oversize);
-      return done(failed(UseCaseError.ofStep("INVALID_PUSH", null, true)));
+      return new Stop<>(done(failed(UseCaseError.ofStep("INVALID_PUSH", null, true))));
     }
     String malformed = malformedItem(plan);
     if (malformed != null) {
       LOG.error("BUG: use case {} planned a malformed outbox item: {}", useCase.name(), malformed);
-      return done(failed(UseCaseError.ofStep("INVALID_OUTBOX_ITEM", null, true)));
+      return new Stop<>(done(failed(UseCaseError.ofStep("INVALID_OUTBOX_ITEM", null, true))));
     }
     String statement = malformedStatement(plan, context);
     if (statement != null) {
       LOG.error("BUG: use case {} planned a malformed statement step: {}", useCase.name(), statement);
-      return done(failed(UseCaseError.ofStep(statement, null, true)));
+      return new Stop<>(done(failed(UseCaseError.ofStep(statement, null, true))));
     }
-    Attempt<E> attempted =
-        joined == null
-            ? persist(useCase, context, command, plan)
-            : persistJoined(useCase, context, command, plan, joined);
-    if (attempted instanceof Done<E> d && d.result() instanceof UseCaseResult.Committed<E>) {
-      runAfterCommit(useCase, plan);
+    return new Ready<>(plan);
+  }
+
+  /**
+   * The rest of an attempt inside the caller's transaction (write-path contract section 4a): the
+   * savepoint is taken first, then load and execute read on the caller's connection ({@link
+   * Database#onConnection}), then the plan is written there. A rejection, no change, a failed read
+   * or write, or a conflict rolls the attempt back to the savepoint, so the caller's earlier work
+   * is kept and its transaction stays usable. It never commits or rolls back the caller's
+   * transaction and takes no connection from the pool. The plan's after-commit functions are
+   * queued on the connection for the caller's commit.
+   */
+  private <C, E extends DomainEvent> Attempt<E> attemptJoined(
+      UseCase<C, E> useCase, Context context, C command, Tx joined) {
+    Connection connection = joined.connection();
+    Savepoint savepoint;
+    try {
+      savepoint = connection.setSavepoint();
+    } catch (Exception e) {
+      return failure(useCase, context, "BEGIN", e);
     }
-    return attempted;
+    boolean released = false;
+    try {
+      Executed<E> executed;
+      try {
+        executed = database.onConnection(connection, () -> executed(useCase, context, command));
+      } catch (Exception e) {
+        return failure(useCase, context, "EXECUTE", e);
+      }
+      if (executed instanceof Stop<E> stop) {
+        return stop.attempt();
+      }
+      Plan<E> plan = ((Ready<E>) executed).plan();
+      String[] step = {"PERSIST"};
+      try {
+        if (!write(useCase, context, command, plan, joined, step)) {
+          return new Conflict<>();
+        }
+        step[0] = "SAVEPOINT";
+        connection.releaseSavepoint(savepoint);
+        released = true;
+      } catch (Exception e) {
+        return failure(useCase, context, step[0], e);
+      }
+      queueAfterCommit(useCase, plan, connection);
+      return done(new UseCaseResult.Committed<>(plan.result()));
+    } finally {
+      if (!released) {
+        rollbackToQuietly(connection, savepoint);
+      }
+    }
+  }
+
+  /**
+   * Hands the plan's after-commit functions to the caller's connection, to run after the caller's
+   * commit. The run's span is taken now, because they run after the run has ended, and each runs
+   * with it as the active span so that a line it logs carries the run's {@code trace_id} and
+   * {@code span_id}.
+   */
+  private static void queueAfterCommit(UseCase<?, ?> useCase, Plan<?> plan, Connection connection) {
+    List<Runnable> due = new ArrayList<>();
+    Span span = Trace.current();
+    for (Plan.Placed placed : plan.moduleSteps()) {
+      if (placed.step() instanceof ModuleStep.AfterCommit after) {
+        due.add(() -> span.run(() -> runOne(useCase, after)));
+      }
+    }
+    if (due.isEmpty()) {
+      return;
+    }
+    try {
+      CommitCallbacks callbacks = connection.unwrap(CommitCallbacks.class);
+      for (Runnable fn : due) {
+        callbacks.afterCommit(fn);
+      }
+    } catch (SQLException e) {
+      // run() refused a connection that is not a framework one, so this cannot happen
+      throw new IllegalStateException("the joined connection lost its commit callbacks", e);
+    }
   }
 
   /** The first malformed outbox item of the plan, described; null when every item may be written. */
@@ -538,15 +671,19 @@ public final class UseCases {
   private static void runAfterCommit(UseCase<?, ?> useCase, Plan<?> plan) {
     for (Plan.Placed placed : plan.moduleSteps()) {
       if (placed.step() instanceof ModuleStep.AfterCommit after) {
-        try {
-          after.fn().run();
-        } catch (RuntimeException e) {
-          LOG.error(
-              "an after-commit function of use case {} failed; the run stays committed",
-              useCase.name(),
-              e);
-        }
+        runOne(useCase, after);
       }
+    }
+  }
+
+  private static void runOne(UseCase<?, ?> useCase, ModuleStep.AfterCommit after) {
+    try {
+      after.fn().run();
+    } catch (RuntimeException e) {
+      LOG.error(
+          "an after-commit function of use case {} failed; the run stays committed",
+          useCase.name(),
+          e);
     }
   }
 
@@ -565,7 +702,7 @@ public final class UseCases {
   private <C, E extends DomainEvent> Attempt<E> persist(
       UseCase<C, E> useCase, Context context, C command, Plan<E> plan) {
     String[] step = {"BEGIN"};
-    try (Connection connection = database.dataSource().getConnection()) {
+    try (Connection connection = database.pooledDataSource().getConnection()) {
       boolean committed = false;
       try {
         connection.setAutoCommit(false);
@@ -583,32 +720,6 @@ public final class UseCases {
         }
       }
     } catch (Exception e) {
-      return failure(useCase, context, step[0], e);
-    }
-  }
-
-  /**
-   * The same writes inside the caller's transaction, under a savepoint so that a failed or
-   * conflicting attempt leaves the caller's earlier work intact.
-   */
-  private <C, E extends DomainEvent> Attempt<E> persistJoined(
-      UseCase<C, E> useCase, Context context, C command, Plan<E> plan, Tx joined) {
-    String[] step = {"BEGIN"};
-    Connection connection = joined.connection();
-    @Nullable Savepoint savepoint = null;
-    try {
-      savepoint = connection.setSavepoint();
-      if (!write(useCase, context, command, plan, joined, step)) {
-        rollbackToQuietly(connection, savepoint);
-        return new Conflict<>();
-      }
-      step[0] = "SAVEPOINT";
-      connection.releaseSavepoint(savepoint);
-      return done(new UseCaseResult.Committed<>(plan.result()));
-    } catch (Exception e) {
-      if (savepoint != null) {
-        rollbackToQuietly(connection, savepoint);
-      }
       return failure(useCase, context, step[0], e);
     }
   }

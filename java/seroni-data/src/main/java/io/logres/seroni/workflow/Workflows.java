@@ -391,7 +391,7 @@ public final class Workflows {
       OutboxWriter writer = outbox != null ? outbox : new OutboxWriter(boot.ids(), boot.clock());
       Workflows wf =
           new Workflows(
-              database.dataSource(),
+              database.pooledDataSource(),
               boot.clock(),
               boot.ids(),
               WorkflowSink.outbox(writer),

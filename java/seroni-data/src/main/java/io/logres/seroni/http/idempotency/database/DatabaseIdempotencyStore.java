@@ -90,7 +90,7 @@ public final class DatabaseIdempotencyStore implements IdempotencyStore {
             config.get(RETENTION),
             config.get(WAIT),
             config.get(IN_FLIGHT_TIMEOUT));
-    DatabaseIdempotencyStore store = new DatabaseIdempotencyStore(database.dataSource());
+    DatabaseIdempotencyStore store = new DatabaseIdempotencyStore(database.pooledDataSource());
     Duration retention = options.retention();
     InstantSource clock = boot.clock();
     boot.background()

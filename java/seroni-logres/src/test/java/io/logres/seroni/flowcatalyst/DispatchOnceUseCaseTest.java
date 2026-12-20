@@ -19,6 +19,7 @@ import io.logres.seroni.usecase.DomainEvent;
 import io.logres.seroni.usecase.EventMetadata;
 import io.logres.seroni.usecase.EventType;
 import io.logres.seroni.usecase.Events;
+import io.logres.seroni.usecase.ModuleStep;
 import io.logres.seroni.usecase.Plan;
 import io.logres.seroni.usecase.Tx;
 import io.logres.seroni.usecase.UseCase;
@@ -27,6 +28,8 @@ import io.logres.seroni.usecase.UseCases;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
@@ -56,6 +59,7 @@ class DispatchOnceUseCaseTest {
   @TempDir Path dir;
 
   final AtomicInteger useCaseRuns = new AtomicInteger();
+  final List<String> afterCommit = new CopyOnWriteArrayList<>();
   FakePlatform platform;
   Running<Routes> app;
 
@@ -97,7 +101,13 @@ class DispatchOnceUseCaseTest {
         .execute(
             (ctx, cmd) -> {
               useCaseRuns.incrementAndGet();
-              return Plan.emit(new InvoiceSent(events.metadata(ctx, SENT, new InvoiceId(cmd.invoiceId())), cmd.invoiceId()));
+              return Plan.emit(new InvoiceSent(events.metadata(ctx, SENT, new InvoiceId(cmd.invoiceId())), cmd.invoiceId()))
+                  .andStep(
+                      ModuleStep.afterCommit(
+                          () ->
+                              afterCommit.add(
+                                  "job " + cmd.invoiceId() + ": once=" + count("fw_dispatch_once")
+                                      + " events=" + count("outbox_messages WHERE type = 'EVENT'"))));
             });
   }
 
@@ -190,5 +200,28 @@ class DispatchOnceUseCaseTest {
     assertThat(count("fw_dispatch_once")).isEqualTo("1");
     assertThat(count("outbox_messages WHERE type = 'EVENT'")).isEqualTo("1");
     assertThat(useCaseRuns).hasValue(2);
+  }
+
+  @Test
+  void theUseCasesAfterCommitFunctionRunsWhenOnceCommitsAndNotBefore() {
+    start(false);
+
+    assertThat(deliver("dj_3")).isEqualTo(200);
+    // it saw the committed record and event: it ran after the commit of `once`, not at the savepoint
+    assertThat(afterCommit).containsExactly("job 42: once=1 events=1");
+
+    assertThat(deliver("dj_3")).isEqualTo(200); // a redelivery: the work does not run, so neither does it
+    assertThat(afterCommit).hasSize(1);
+  }
+
+  @Test
+  void theUseCasesAfterCommitFunctionDoesNotRunWhenTheWorkThrowsAndRunsOnTheRetry() {
+    start(true);
+
+    assertThat(deliver("dj_4")).isNotEqualTo(200);
+    assertThat(afterCommit).as("the work threw, so the transaction was rolled back").isEmpty();
+
+    assertThat(deliver("dj_4")).isEqualTo(200);
+    assertThat(afterCommit).containsExactly("job 42: once=1 events=1");
   }
 }

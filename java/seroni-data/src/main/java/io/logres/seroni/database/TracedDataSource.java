@@ -23,14 +23,33 @@ final class TracedDataSource implements DataSource {
 
   private final DataSource pool;
   private final StatementTracer tracer;
+  private final boolean honoursCaller;
 
   TracedDataSource(DataSource pool, StatementTracer tracer) {
+    this(pool, tracer, false);
+  }
+
+  /**
+   * Creates the data source.
+   *
+   * @param pool the pool
+   * @param tracer times and traces the statements
+   * @param honoursCaller whether {@link Database#onConnection} binds a caller's connection here
+   */
+  TracedDataSource(DataSource pool, StatementTracer tracer, boolean honoursCaller) {
     this.pool = pool;
     this.tracer = tracer;
+    this.honoursCaller = honoursCaller;
   }
 
   @Override
   public Connection getConnection() throws SQLException {
+    if (honoursCaller) {
+      Connection callers = CallersBinding.of(this);
+      if (callers != null) {
+        return new CallersConnection(callers);
+      }
+    }
     long start = tracer.now();
     Connection taken;
     try {

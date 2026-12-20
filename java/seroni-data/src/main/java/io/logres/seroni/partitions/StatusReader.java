@@ -27,7 +27,7 @@ final class StatusReader {
    */
   static TableStatus read(Core core, Target tg) throws SQLException {
     Instant now = core.clock.instant();
-    try (Connection c = tg.db().dataSource().getConnection()) {
+    try (Connection c = tg.db().pooledDataSource().getConnection()) {
       Passes.Aux aux = Passes.aux(c);
       List<ChildStat> stats = new ArrayList<>();
       try (var ps =
@@ -180,7 +180,7 @@ final class StatusReader {
 
   /** The archived partitions of a table from the manifest, newest first, one query. */
   static List<ArchiveRecord> archives(Target tg, String after, int limit) throws SQLException {
-    try (Connection c = tg.db().dataSource().getConnection()) {
+    try (Connection c = tg.db().pooledDataSource().getConnection()) {
       if (!Passes.aux(c).manifest()) {
         return List.of();
       }

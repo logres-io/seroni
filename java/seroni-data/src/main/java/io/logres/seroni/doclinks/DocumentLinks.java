@@ -248,7 +248,7 @@ public final class DocumentLinks {
       Metrics metrics = boot.metrics();
       DocumentLinks links =
           new DocumentLinks(
-              database.dataSource(),
+              database.pooledDataSource(),
               stores,
               signingStores(stores),
               boot.clock(),

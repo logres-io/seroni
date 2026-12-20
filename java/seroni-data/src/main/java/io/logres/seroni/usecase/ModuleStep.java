@@ -127,6 +127,13 @@ public sealed interface ModuleStep
   /**
    * The step that runs {@code fn} after the commit.
    *
+   * <p>In a run of its own, {@code fn} runs after that run's commit and before {@code run}
+   * returns. In a run joined to the caller's transaction it runs after the <em>caller's</em>
+   * commit, that is after the joined {@code run} has returned, once and in order with the other
+   * functions of the transaction; it never runs if the caller rolls back, or if the run was rolled
+   * back to its savepoint. In both it runs with the run's span as the active span, and a {@link
+   * RuntimeException} it throws is logged at ERROR and does not stop the others.
+   *
    * @param fn the function
    * @return the step
    */

@@ -237,6 +237,8 @@ class UseCaseScenariosConformanceTest {
     s.add(new S("join: SQLSTATE 40001 retried on the same transaction").prior(T1).uc(retry(uc("edit"), 3)).fault("sqlState", "40001", 1).join(new Join(true, "commit", false, null)).build());
     s.add(new S("join: events failure keeps the caller's earlier work").uc(uc("create")).cmd(new Cmd("create", "t1", "bolt", "B-1")).fault("events", null, 1).join(new Join(true, "commit", false, new Cmd("create", "t2", "washer", "W-1"))).build());
     s.add(new S("join: a rejected run writes nothing and keeps the transaction").join(new Join(true, "commit", false, null)).build());
+    s.add(new S("join: the use case reads what the caller wrote in this transaction").uc(uc("edit")).cmd(new Cmd("edit", "mine", "washer", null)).join(new Join(true, "commit", false, null)).build());
+    s.add(new S("join: a second run on the record the first changed is not stale").prior(T1).uc(uc("edit")).cmd(new Cmd("edit", "t1", "washer", null)).join(new Join(true, "commit", false, new Cmd("edit", "t1", "nut", null))).build());
     s.add(new S("join: a connection in auto-commit is an argument error").uc(uc("create")).cmd(new Cmd("create", "t1", "bolt", "B-1")).join(new Join(false, "commit", true, null)).build());
     s.add(new S("join: a cross client plan fails and the caller's work survives").prior(T1).uc(uc("crossClient")).join(new Join(true, "commit", false, null)).build());
     return s;
@@ -512,8 +514,9 @@ class UseCaseScenariosConformanceTest {
       if (j.followUp() != null) {
         w.sink.failEvents = null;
         w.sink.failAudit = null;
+        w.sink.events.clear(); // the count below is the follow-up's own, not the first run's too
         w.executes.set(0);
-        UseCaseResult<ThingEvent> follow = w.useCases.run(build(w, with(uc("create"), "execute", "create")), ctx(sc.client()), j.followUp(), Tx.of(c));
+        UseCaseResult<ThingEvent> follow = w.useCases.run(build(w, uc(j.followUp().op())), ctx(sc.client()), j.followUp(), Tx.of(c));
         ObjectNode f = expect.putObject("followUp");
         f.put("result", follow instanceof UseCaseResult.Committed<?> ? "committed" : "failed");
         f.put("events", w.sink.events.size());

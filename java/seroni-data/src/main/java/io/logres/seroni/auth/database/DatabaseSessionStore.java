@@ -60,7 +60,7 @@ public final class DatabaseSessionStore implements SessionStore {
 
   /** Creates a PostgreSQL-backed session store and registers the 10-minute expired-session purge loop. */
   public static DatabaseSessionStore build(Boot boot, Database database) {
-    DatabaseSessionStore store = create(database.dataSource(), boot.clock());
+    DatabaseSessionStore store = create(database.pooledDataSource(), boot.clock());
     boot.background()
         .loop(
             "auth-session-purge",

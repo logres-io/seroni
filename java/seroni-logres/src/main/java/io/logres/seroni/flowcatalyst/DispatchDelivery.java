@@ -225,6 +225,13 @@ public final class DispatchDelivery {
    * first's uncommitted record, then skips (first committed) or runs (first rolled back). If the
    * work throws, everything is rolled back and the exception propagates, so the platform retries.
    *
+   * <p>The connection the work receives is the transaction of {@code once}, from the database's
+   * pool, whatever transaction the calling thread is otherwise in. Run a use case in it with
+   * {@code UseCases.run(.., Tx.of(connection))}: the use case's reads see what the work wrote, and
+   * its {@code ModuleStep.afterCommit} functions run when {@code once} commits, after the work
+   * returned and before {@code once} returns; they do not run when the work throws or the record
+   * says the job was already handled.
+   *
    * @param <T> what the work returns
    * @param db the database holding {@code fw_dispatch_once} (migrations create it on the default
    *     instance) and the work's tables
@@ -240,7 +247,7 @@ public final class DispatchDelivery {
     if (!HANDLER_NAME.matcher(handlerName).matches()) {
       throw new IllegalArgumentException("a once handler name must match [A-Za-z0-9._:-]{1,200}");
     }
-    try (Connection c = db.dataSource().getConnection()) {
+    try (Connection c = db.pooledDataSource().getConnection()) {
       boolean autoCommit = c.getAutoCommit();
       int isolation = c.getTransactionIsolation();
       c.setAutoCommit(false);

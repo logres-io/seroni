@@ -191,7 +191,7 @@ public final class Partitions {
       List<Target> targets = new ArrayList<>();
       for (Spec spec : specs) {
         Catalog.Validation v;
-        try (Connection c = spec.db().dataSource().getConnection()) {
+        try (Connection c = spec.db().pooledDataSource().getConnection()) {
           v = Catalog.validate(c, spec);
         } catch (SQLException e) {
           problems.add(
@@ -637,7 +637,7 @@ public final class Partitions {
   HealthCheck healthCheck(Target tg) {
     return () -> {
       List<Catalog.Child> kids;
-      try (Connection c = tg.db().dataSource().getConnection()) {
+      try (Connection c = tg.db().pooledDataSource().getConnection()) {
         kids = Catalog.children(c, tg);
       } catch (SQLException e) {
         throw new IllegalStateException("cannot read the catalog");

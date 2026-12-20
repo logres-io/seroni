@@ -58,7 +58,7 @@ final class Retainer {
     }
     Catalog.Ours ours;
     List<String> detachedNames = List.of();
-    try (Connection c = tg.db().dataSource().getConnection()) {
+    try (Connection c = tg.db().pooledDataSource().getConnection()) {
       ours = Catalog.ours(tg, Catalog.children(c, tg));
     } catch (SQLException e) {
       core.failed(tg, Step.RETENTION.label());
@@ -74,7 +74,7 @@ final class Retainer {
       }
     }
     if (tg.archives()) {
-      try (Connection c = tg.db().dataSource().getConnection()) {
+      try (Connection c = tg.db().pooledDataSource().getConnection()) {
         detachedNames = Catalog.detachedTables(c, tg);
       } catch (SQLException e) {
         core.failed(tg, Step.RETENTION.label());
@@ -163,7 +163,7 @@ final class Retainer {
             Log.describe(e));
         throw new StepException(Step.ARCHIVE, "archive: " + Log.describe(e), e);
       }
-      try (Connection c = tg.db().dataSource().getConnection()) {
+      try (Connection c = tg.db().pooledDataSource().getConnection()) {
         Sql.execute(c, Sql.drop(tg.childIdent(name)));
       } catch (SQLException e) {
         core.failed(tg, Step.RETENTION.label());
@@ -196,7 +196,7 @@ final class Retainer {
    * retry next time instead of queueing every insert behind the lock.
    */
   static void detach(Target tg, String name, boolean drop) throws SQLException {
-    try (Connection c = tg.db().dataSource().getConnection()) {
+    try (Connection c = tg.db().pooledDataSource().getConnection()) {
       c.setAutoCommit(false);
       try {
         Sql.execute(c, Sql.setLockTimeout());

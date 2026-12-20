@@ -384,7 +384,7 @@ public final class LongRuns {
       }
       LongRuns runs =
           new LongRuns(
-              database.dataSource(),
+              database.pooledDataSource(),
               boot.clock(),
               boot.ids(),
               boot.metrics(),
