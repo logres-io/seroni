@@ -148,6 +148,29 @@ permission learns nothing about the body rules.
   or a number), `Duration` as ISO-8601, and the context id types (`ClientId`, `PrincipalId`,
   `ApplicationCode`, `CorrelationId`) as plain strings (Jackson would otherwise write `{"value":
   ...}`, which the document does not describe).
+- **Rust binds the declaration too (2026-12-20).** `Router::operation(spec, handler, options)` used
+  to register the route and record the spec for the document only, so a handler that forgot a
+  check differed from the document it published. It now enforces the spec right before the
+  handler, after the middleware and the permission checks, for an HTTP request and for an
+  in-process call alike:
+  - a required query parameter that is absent is `REQUIRED: is required`; a path or query value
+    that is not a value of its declared type (integer, number, boolean, enum) is `INVALID: ...`
+    with the messages the Go binder uses; all failing parameters are the details of one `400
+    VALIDATION` ("request is invalid"), and the value is never echoed. Every value of a list
+    parameter is checked; of another parameter, the first. An empty value (`?limit=`) is a value.
+  - an absent parameter with a default reads as the default: `Request::query_param`, and the typed
+    `Request::query_as::<T>(name)` and `Request::path_as::<T>(name)`, return it, so a handler does
+    not write the default a second time.
+  - a body declared with a described validator (`.body::<T>(Some(validator.describe()))`) is
+    decoded as `Request::json` decodes it and validated before the handler, with the error
+    `Validator::check` gives (415 for another content type). The handler still calls
+    `req.json()` for the typed value; it no longer calls the validator. `.body::<T>(None)`
+    documents the body and checks nothing. `body::<T>` needs `T: DeserializeOwned`.
+  - a declaration that cannot be enforced is a router problem at start-up: a query parameter
+    declared twice, a default that is not a value of the declared type, and a path or query
+    parameter whose schema is not a string, integer, number, boolean or enum.
+  - not built: `INVALID_ENCODING` for a bad percent-escape in the query (the Rust decoder is
+    lenient, as it was). A route registered with `get`, `post` or `route` is unchanged.
 
 ## 4. The document
 

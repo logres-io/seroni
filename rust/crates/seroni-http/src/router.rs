@@ -4,9 +4,11 @@ use std::any::{Any, TypeId};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::convert::Infallible;
+use std::future::ready;
 use std::io::Error as IoError;
 use std::net::SocketAddr;
 use std::panic::AssertUnwindSafe;
+use std::str::FromStr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -31,6 +33,7 @@ use thiserror::Error;
 use tokio::net::TcpListener;
 use url::form_urlencoded;
 
+use crate::bind::Binder;
 use crate::cors::Cors;
 use crate::error::{HttpError, error_envelope_bytes};
 use crate::json::decode_json;
@@ -100,6 +103,24 @@ impl Request {
     /// Returns a path parameter by name.
     pub fn path_param(&self, name: &str) -> Option<&str> {
         self.path_params.get(name).map(String::as_str)
+    }
+
+    /// Returns a path parameter parsed as `T`, or `None` when it is absent or does not parse.
+    ///
+    /// On a route registered with [`Router::operation`] the value was already checked against the
+    /// declared type, so a declared parameter is `Some`.
+    pub fn path_as<T: FromStr>(&self, name: &str) -> Option<T> {
+        self.path_param(name)?.parse().ok()
+    }
+
+    /// Returns the first value of a query parameter parsed as `T`, or `None` when it is absent or
+    /// does not parse.
+    ///
+    /// On a route registered with [`Router::operation`] the value was already checked against the
+    /// declared type and an absent parameter with a default reads as the default, so a required
+    /// parameter and one with a default are `Some`.
+    pub fn query_as<T: FromStr>(&self, name: &str) -> Option<T> {
+        self.query_param(name)?.parse().ok()
     }
 
     /// Returns all query parameters decoded as `(key, value)` pairs in order.
@@ -675,6 +696,21 @@ impl Router {
     /// Propagates `spec.requires_context`, `spec.permission`, `spec.operators_only`, and
     /// `spec.id` onto `options` so in-process calls via [`Dispatcher::call_operation_by_id`] and
     /// HTTP requests share the exact same middleware and authorization gates.
+    ///
+    /// The spec is also enforced, right before the handler runs and after the middleware and the
+    /// permission checks, for HTTP requests and in-process calls alike:
+    /// - a required query parameter that is absent, and a query or path value that does not parse
+    ///   as its declared type, are refused with `400 VALIDATION` (`REQUIRED: is required`,
+    ///   `INVALID: ...` details, all failing parameters in one error);
+    /// - an absent query parameter with a default reads as that default through
+    ///   [`Request::query_param`] and [`Request::query_as`];
+    /// - a body declared with [`OperationBuilder::body`](crate::OperationBuilder::body) and a
+    ///   described validator is decoded and validated, failing with the error
+    ///   [`Validator::check`](crate::validate::Validator::check) gives.
+    ///
+    /// A declaration that cannot be enforced (a query parameter declared twice, a default that is
+    /// not a value of the declared type, a parameter whose schema is not a primitive) is a router
+    /// problem reported at start-up.
     pub fn operation(
         &mut self,
         spec: OperationSpec,
@@ -704,6 +740,18 @@ impl Router {
         if options.operation_id.is_none() && !spec.id.is_empty() {
             options.operation_id = Some(spec.id.clone());
         }
+        let (binder, problems) = Binder::new(&spec);
+        self.problems.extend(problems);
+        let handler = if binder.is_empty() {
+            handler
+        } else {
+            let binder = Arc::new(binder);
+            let inner = handler;
+            Arc::new(move |mut req: Request| match binder.bind(&mut req) {
+                Ok(()) => inner(req),
+                Err(e) => ready(Err(e)).boxed(),
+            }) as HandlerFn
+        };
         let pattern = spec.pattern.clone();
         self.route(method, &pattern, handler, options);
         self.add_operation_spec(spec);

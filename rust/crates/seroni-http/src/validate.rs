@@ -5,13 +5,17 @@
 //! keywords (`minLength`, `maxLength`, `pattern`, `minimum`, `maximum`, `minItems`, `maxItems`,
 //! `enum`).
 
-use std::any::{TypeId, type_name};
+use std::any::{Any, TypeId, type_name};
 use std::collections::BTreeMap;
+use std::fmt;
 use std::sync::Arc;
 
+use http::HeaderMap;
 use regex::Regex;
+use serde::de::DeserializeOwned;
 
 use crate::error::HttpError;
+use crate::json::decode_json;
 
 /// One validation failure on a request body: field path, machine code, and caller-safe message.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -185,7 +189,11 @@ pub struct FieldConstraints {
 }
 
 /// Type-erased description of a [`Validator`] for OpenAPI emission.
-#[derive(Debug, Clone)]
+///
+/// Declared with [`OperationBuilder::body`](crate::OperationBuilder::body), the description also
+/// carries the validator's run-time check, so [`Router::operation`](crate::router::Router::operation)
+/// can run it before the handler.
+#[derive(Clone)]
 pub struct DescribedValidator {
     /// `TypeId` of the validated body type.
     pub type_id: TypeId,
@@ -193,6 +201,41 @@ pub struct DescribedValidator {
     pub type_name: String,
     /// Field constraint specs.
     pub fields: Arc<Vec<FieldConstraints>>,
+    /// The [`Validator<T>`] this description came from, kept type-erased so
+    /// [`OperationBuilder::body`](crate::OperationBuilder::body), which knows `T`, can build the
+    /// run-time check that [`Router::operation`](crate::router::Router::operation) applies.
+    pub(crate) source: Arc<dyn Any + Send + Sync>,
+    /// Run-time check over a raw request body, set by [`OperationBuilder::body`](crate::OperationBuilder::body).
+    pub(crate) check: Option<BodyCheck>,
+}
+
+impl fmt::Debug for DescribedValidator {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DescribedValidator")
+            .field("type_id", &self.type_id)
+            .field("type_name", &self.type_name)
+            .field("fields", &self.fields)
+            .field("enforced", &self.check.is_some())
+            .finish()
+    }
+}
+
+/// Erased run-time check of a request body: decodes it the way `Request::json` does, then runs the
+/// validator, failing with exactly the error [`Validator::check`] gives.
+pub(crate) type BodyCheck = Arc<dyn Fn(&HeaderMap, &[u8]) -> Result<(), HttpError> + Send + Sync>;
+
+impl DescribedValidator {
+    /// Returns this description with the run-time check for body type `T` attached. Does nothing
+    /// when the description did not come from a `Validator<T>`.
+    pub(crate) fn enforced<T>(mut self) -> Self
+    where
+        T: DeserializeOwned + Send + Sync + 'static,
+    {
+        if let Some(v) = self.source.downcast_ref::<Validator<T>>() {
+            self.check = Some(v.body_check());
+        }
+        self
+    }
 }
 
 type RuleCheck<V> = Arc<dyn Fn(&V, &mut Violations) + Send + Sync>;
@@ -485,7 +528,22 @@ impl<T: 'static> Validator<T> {
             type_id: TypeId::of::<T>(),
             type_name: self.type_name.clone(),
             fields: Arc::clone(&self.fields),
+            source: Arc::new(self.clone()),
+            check: None,
         }
+    }
+
+    /// Builds the run-time body check for this validator (the body type `T` is deserialized with
+    /// the strict rules of [`decode_json`]).
+    pub(crate) fn body_check(&self) -> BodyCheck
+    where
+        T: DeserializeOwned + Send + Sync,
+    {
+        let validator = self.clone();
+        Arc::new(move |headers, body| {
+            let value: T = decode_json(headers, body)?;
+            validator.check(&value)
+        })
     }
 }
 

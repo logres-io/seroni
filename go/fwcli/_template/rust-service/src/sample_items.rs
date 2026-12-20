@@ -1051,26 +1051,17 @@ pub fn mount_routes(
             let db = list_db.clone();
             Box::pin(async move {
                 let ctx = require_ctx(&req)?;
-                let status_filter = match req.query_param("status") {
-                    None => None,
-                    Some(raw) => match SampleItemStatus::parse_str(&raw) {
-                        Some(s) => Some(s),
-                        None => {
-                            return Err(HttpError::validation(format!(
-                                "invalid status filter: {raw}"
-                            )));
-                        }
-                    },
-                };
+                // The router already refused a missing, malformed or unknown value and filled in
+                // the declared default of `limit`, so these reads cannot fail.
+                let status_filter = req
+                    .query_param("status")
+                    .and_then(|raw| SampleItemStatus::parse_str(&raw));
                 let after = req.query_param("after");
-                let limit: usize = match req.query_param("limit") {
-                    None => 50,
-                    Some(raw) => raw
-                        .parse::<i32>()
-                        .map_err(|_| HttpError::validation("limit must be an integer"))?
-                        .clamp(1, 200)
-                        .cast_unsigned() as usize,
-                };
+                let limit: usize = req
+                    .query_as::<i32>("limit")
+                    .unwrap_or(50)
+                    .clamp(1, 200)
+                    .cast_unsigned() as usize;
                 let items = match db {
                     Some(ref db) => repo.list(db, ctx.client()).await.map_err(db_error_http)?,
                     None => Vec::new(),
@@ -1133,17 +1124,15 @@ pub fn mount_routes(
     // POST /api/sample-items
     let open_db = db.clone();
     let open_uc = use_cases.clone();
-    let validator = Arc::new(open_body_validator());
     router.operation(
         open_spec(),
         Arc::new(move |req: Request| {
             let db = open_db.clone();
             let uc = open_uc.clone();
-            let validator = Arc::clone(&validator);
             Box::pin(async move {
                 let ctx = require_ctx(&req)?;
+                // The router already ran the body validator declared in `open_spec`.
                 let body: OpenSampleItemBody = req.json()?;
-                validator.check(&body)?;
                 let (Some(db), Some((runner, cases))) = (db, uc) else {
                     return Err(HttpError::unavailable("database is not connected", 5));
                 };

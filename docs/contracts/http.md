@@ -228,6 +228,8 @@ CreateOrder body = request.json(CreateOrder.V);
 - Path and query parameters: `request.pathInt(name)`, `pathLong`, `queryInt(name, default)`,
   `queryLong`, `queryBool`, `queryEnum(name, Class, default)`, and `queryRequired(name)`; a bad
   value throws `ValidationException` naming the parameter.
+- A typed operation (OpenAPI contract sections 2 and 3) is bound and validated by the framework
+  before its handler runs, in every language (Rust since 2026-12-20, OpenAPI contract section 3).
 
 ### 7.1 What a client sees, in every language (added 2026-12-17, owner ruling)
 
