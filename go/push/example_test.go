@@ -68,7 +68,7 @@ func ExampleDeclared_Build() {
 
 // GatewaySync is what the application sends to the platform's push gateway: the declared topic
 // rules and the JWKS of the public ticket keys. The flowcatalyst module sends it with `sync` and,
-// when flowcatalyst.sync.on-boot is set, at start-up.
+// when logres.sync.on-boot is set, at start-up.
 func ExamplePushes_GatewaySync() {
 	describe := func(pushes *push.Pushes) {
 		body := pushes.GatewaySync()

@@ -178,9 +178,9 @@ Next, in %[1]s:
   make sync                      the event types and roles, once the platform is up
 
 On a platform environment, an anchor administrator creates:
-  - %-44[7]s -> flowcatalyst.application
-  - its service account                          -> flowcatalyst.client-id, flowcatalyst.client-secret,
-                                                    flowcatalyst.receivers.signing-secret, .bearer-token
+  - %-44[7]s -> logres.application
+  - its service account                          -> logres.client-id, logres.client-secret,
+                                                    logres.receivers.signing-secret, .bearer-token
   - its login client, a public client with {public base URL}/auth/callback
                                                  -> auth.client-id (auth.issuer, auth.public-base-url)
   - the outbox relay pointed at the service's database
@@ -202,9 +202,9 @@ Next, in %[1]s:
   make sync                      the event types and roles, once the platform is up
 
 On a platform environment, an anchor administrator creates:
-  - %-44[6]s -> flowcatalyst.application
-  - its service account                          -> flowcatalyst.client-id, flowcatalyst.client-secret,
-                                                    flowcatalyst.receivers.signing-secret, .bearer-token
+  - %-44[6]s -> logres.application
+  - its service account                          -> logres.client-id, logres.client-secret,
+                                                    logres.receivers.signing-secret, .bearer-token
   - its login client, a public client with {public base URL}/auth/callback
                                                  -> auth.client-id (auth.issuer, auth.public-base-url)
   - the outbox relay pointed at the service's database
@@ -227,9 +227,9 @@ Next, in %[1]s:
   make sync                      the event types and roles, once the platform is up
 
 On a platform environment, an anchor administrator creates:
-  - %-44[6]s -> flowcatalyst.application
-  - its service account                          -> flowcatalyst.client-id, flowcatalyst.client-secret,
-                                                    flowcatalyst.receivers.signing-secret, .bearer-token
+  - %-44[6]s -> logres.application
+  - its service account                          -> logres.client-id, logres.client-secret,
+                                                    logres.receivers.signing-secret, .bearer-token
   - its login client, a public client with {public base URL}/auth/callback
                                                  -> auth.client-id (auth.issuer, auth.public-base-url)
   - the outbox relay pointed at the service's database
@@ -251,9 +251,9 @@ Next, in %[1]s:
   go run . sync                  the event types and roles, once the platform is up
 
 On a platform environment, an anchor administrator creates:
-  - %-44[7]s -> flowcatalyst.application
-  - its service account                          -> flowcatalyst.client-id, flowcatalyst.client-secret,
-                                                    flowcatalyst.receivers.signing-secret, .bearer-token
+  - %-44[7]s -> logres.application
+  - its service account                          -> logres.client-id, logres.client-secret,
+                                                    logres.receivers.signing-secret, .bearer-token
   - its login client, a public client with {public base URL}/auth/callback
                                                  -> auth.client-id (auth.issuer, auth.public-base-url)
   - the outbox relay pointed at the service's database

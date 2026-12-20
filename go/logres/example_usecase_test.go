@@ -158,7 +158,7 @@ func ExamplePlatform_DispatchTarget_usecase() {
 	build := func(r *usecase.Runner, fc *logres.Platform, shipments usecase.Repository[Shipment, string],
 		ids *fw.Ids, events *event.Factory,
 	) (*usecase.Defined[PackShipment, ShipmentPacked], error) {
-		target, err := fc.DispatchTarget("warehouse") // fails without flowcatalyst.subscription-target-base-url
+		target, err := fc.DispatchTarget("warehouse") // fails without logres.subscription-target-base-url
 		if err != nil {
 			return nil, err
 		}

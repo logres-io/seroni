@@ -472,7 +472,7 @@ public final class FlowCatalyst {
     /**
      * Hands over the push module whose topic rules and ticket keys the sync sends the push gateway
      * (category {@link DefinitionSync.Category#PUSH}), by the {@code sync} command and, when {@code
-     * flowcatalyst.sync.on-boot} is set, at start-up. With the module disabled they are not synced
+     * logres.sync.on-boot} is set, at start-up. With the module disabled they are not synced
      * (one warning at start-up).
      *
      * @param pushes the push module, or null for none

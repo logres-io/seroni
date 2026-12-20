@@ -137,7 +137,7 @@ func (p *Platform) DispatchTarget(endpoint string) (string, error) {
 	return p.resolveTarget(path), nil
 }
 
-// PushBaseURL returns the base URL of the platform's push gateway, {flowcatalyst.base-url}/api: the
+// PushBaseURL returns the base URL of the platform's push gateway, {logres.base-url}/api: the
 // address a push reader subscribes and listens at (POST {base}/push/subscriptions, GET
 // {base}/push/stream). A server-rendered page listens there from the browser, so the application
 // hands it to the UI module in the build function (fwui.WithPushGateway), which must not depend on

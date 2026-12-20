@@ -178,7 +178,7 @@ impl PlatformClient {
         let base = self.base_url();
         if base.is_empty() {
             return Err(PlatformError::transport(
-                "flowcatalyst.base-url is not set: there is no push gateway to name",
+                "logres.base-url is not set: there is no push gateway to name",
             ));
         }
         Ok(format!("{base}/api"))

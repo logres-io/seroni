@@ -4,7 +4,7 @@
 //! The gateway verifies the tickets the service mints and applies the rules the service declares,
 //! so it needs both: the rules of [`seroni_push::PushModule`] and the JWKS of `push.ticket.key`
 //! travel as the category `PUSH`, after the definitions, by the `sync` command (a dry run lists the
-//! patterns and sends nothing) and at start-up when `flowcatalyst.sync.on-boot` is set (a failure
+//! patterns and sends nothing) and at start-up when `logres.sync.on-boot` is set (a failure
 //! is logged and never stops start-up). The private seeds never leave the service.
 
 use seroni_push::{GatewaySync, Pushes};

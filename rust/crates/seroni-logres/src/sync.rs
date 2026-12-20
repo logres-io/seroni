@@ -907,7 +907,7 @@ impl SyncOnBoot {
     pub fn register(self, boot: &mut Boot) {
         if !self.platform.enabled() && self.catalog.push().is_some() {
             tracing::warn!(
-                "flowcatalyst: the platform client is disabled (flowcatalyst.enabled=false), so the push rules and ticket keys are not synced to the push gateway; clients cannot subscribe until they are"
+                "logres: the platform client is disabled (logres.enabled=false), so the push rules and ticket keys are not synced to the push gateway; clients cannot subscribe until they are"
             );
         }
         if !self.is_active() {

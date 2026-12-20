@@ -136,7 +136,7 @@ func run() int {
 		if err != nil {
 			return nil, err
 		}
-		// the sync command (and the sync at start-up, when flowcatalyst.sync.on-boot is set) sends
+		// the sync command (and the sync at start-up, when logres.sync.on-boot is set) sends
 		// the gateway the rule and the public ticket key
 		if _, err := logres.Build(ctx, b, fcd, logres.WithDatabases(dbs), logres.WithPushes(pushes)); err != nil {
 			return nil, err

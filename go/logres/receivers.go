@@ -273,7 +273,7 @@ func OnDispatchNamed[T any](r *Receivers, endpoint, pattern string, h func(ctx c
 }
 
 // OnJob registers the handler of a declared job type on the default endpoint
-// (POST {flowcatalyst.receivers.path}/dispatch): exactly the job type's code, never a pattern, with
+// (POST {logres.receivers.path}/dispatch): exactly the job type's code, never a pattern, with
 // its payload type as T, so the sender's [usecase.JobType.Job] and this handler cannot disagree on
 // either (write-path contract section 7b, flowcatalyst contract section 4). The data is decoded as
 // [OnDispatch] decodes it, and data that does not decode answers the same Reject. A zero job type is
@@ -285,7 +285,7 @@ func OnJob[T any](r *Receivers, jt usecase.JobType[T], h func(ctx context.Contex
 	return r.registerJob("", jt, wrapTypedDispatch(h))
 }
 
-// OnJobNamed is [OnJob] on the named endpoint POST {flowcatalyst.receivers.path}/dispatch/{endpoint}
+// OnJobNamed is [OnJob] on the named endpoint POST {logres.receivers.path}/dispatch/{endpoint}
 // (the name as [OnDispatchNamed] takes it). A durable timer or a process manager's job is received
 // on a named endpoint of its own.
 func OnJobNamed[T any](r *Receivers, endpoint string, jt usecase.JobType[T], h func(ctx context.Context, cx fw.Context, d Delivery[T]) (DispatchResult, error)) error {
