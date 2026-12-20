@@ -36,6 +36,41 @@ database:
 - Start-up opens one connection per instance and fails, naming the instance and the cause, if it
   cannot. Pools are closed at shutdown.
 
+### 1.0 A pool of the host (Go, added 2026-12-20)
+
+For a process that **embeds** a framework application beside its own code and already has its
+pool (the Logres platform's push gateway). An application of its own configures its instances as
+above and does not use this.
+
+`database.Declare(app, database.WithPool(name, pool))` hands the module a `*pgxpool.Pool` the host
+owns, as the instance `name`. It replaces what such a host had to do before: write a throwaway
+configuration file to make an instance exist (an instance exists only when a file names it),
+take its own database URL apart to pass the password as the instance's secret, and open a second
+pool on the same database.
+
+- To every module the instance is like a configured one: `Databases.Get(name)` returns it,
+  `database.Connect` pings it and fails the start when it does not answer, it has the critical
+  health check `database:<name>`, and `database.Migrate` applies the migration sets to it when it
+  is the default and the host calls `Migrate`.
+- Nothing about it is configured. No key under `database.instances.<name>` is read. A configured
+  instance of the same name is a start-up problem, and so are a nil pool, a name that is not an
+  instance name (`[a-z][a-z0-9-]*`) and a name handed over twice; all are reported together.
+- **It is not closed at shutdown.** The host closes it, after the application has stopped.
+- **Its statements are not timed or traced by the framework.** The tracer is part of a pool's
+  configuration when the pool is opened, so the instance's statement metrics and spans (tracing
+  contract) are missing unless the host's own pool configuration provides them. A host that
+  wants them opens a pool of its own for the gateway from a configured instance instead.
+- The default instance: with no configured instance, the first pool handed over. When instances
+  are configured too, the default is chosen among those as usual; `database.default` names a
+  configured instance, never a host's.
+
+A host may hand over its one pool or a second, smaller one it opened for the embedded
+application. A separate pool keeps the embedded application's connections from competing with
+the host's, which matters for an application that holds connections for a long time (a relay's
+lock, a listener).
+
+Java, Rust and TypeScript have no such host today, and no such option.
+
 ### 1.1 Login timeout (added 2026-10-17)
 
 `pool.connect-timeout` is how long a *caller* waits for a connection from the pool. It cannot stop
