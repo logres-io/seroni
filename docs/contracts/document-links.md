@@ -466,7 +466,7 @@ func (k Link) Step() usecase.Step   // writes the row in the plan's transaction
 // String, GoString, Format and LogValue give "[document link dl_…]"; MarshalJSON and
 // MarshalText fail.
 
-func (l *Links) Write(ctx context.Context, tx pgx.Tx, k Link) error // outside a use case
+func (l *Links) Write(ctx context.Context, tx *database.Tx, k Link) error // outside a use case (a pgx.Tx until 2026-12-20)
 
 func (l *Links) Revoke(cx fw.Context, which Revocation) (usecase.Step, error)
 func ByID(id string) Revocation
@@ -629,7 +629,7 @@ dl := doclinks.Declare(app, doclinks.ClientPrefix(fn))             // module and
 links, err := dl.Build(ctx, b, db, parts, stores, doclinks.Options{Limit, Clients, RefusalPage})
 link, err := links.New(cx, doclinks.Document{Store, Key, DownloadAs}, reference, doclinks.Expires(d), doclinks.MaxUses(n))
 link.ID(); link.URL(); link.Step(); link.IsZero()
-links.Write(ctx, tx /* pgx.Tx */, link)
+links.Write(ctx, tx /* *database.Tx */, link)
 step, err := links.Revoke(cx, doclinks.ByID(id) /* or doclinks.ByReference(ref) */)
 links.Routes()
 doclinks.Table(); doclinks.Migrations(); doclinks.DefaultClientPrefix; doclinks.DefaultRefusalPage();

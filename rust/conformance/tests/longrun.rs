@@ -22,7 +22,7 @@ use seroni_core::{
     AppBuilder, AppName, ApplicationCode, Boot, ClientId, Clock, Context, Declarations, Ids,
     ManualClock, Module, ModuleId, Permission, PrincipalId, Secret, ServiceError, StartupError,
 };
-use seroni_db::{DatabaseModule, Databases, Db};
+use seroni_db::{DatabaseModule, Databases, Db, Reader};
 use seroni_http::{DispatcherConfig, HttpError, Request, Router, TestClient};
 use seroni_logres::{
     ReceiverConfig, Receivers, SignatureGate, TestDelivery, deliver_to, serve_long_runs,
@@ -113,7 +113,7 @@ impl UseCase for StartExport {
         &'a self,
         ctx: &'a Context,
         cmd: Authorized<'a, Self::Command>,
-        _db: &'a Db,
+        _db: &'a Reader<'_>,
     ) -> Result<Plan<'a, Self::Event>, UseCaseError> {
         let started = self.runs.start(ctx, &self.kind, &cmd)?;
         let run_id = started.id().to_owned();

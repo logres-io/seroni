@@ -10,11 +10,12 @@ publish.workspace = true
 
 [dependencies]
 seroni-core = { workspace = true, features = ["sqlx"] }
+futures = { workspace = true }
 hex = { workspace = true }
 jiff = { workspace = true }
 sha2 = { workspace = true }
 sqlx = { workspace = true }
-tokio = { workspace = true, features = ["time"] }
+tokio = { workspace = true, features = ["sync", "time"] }
 tracing = { workspace = true }
 
 [dev-dependencies]

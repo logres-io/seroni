@@ -453,6 +453,11 @@ async function execWaitState(
   if (ws.branches.length === 0) {
     return endRun(core, ctx, t, rec, "FAILED", Codes.UNKNOWN_STATE, "Wait state declared no signal branches.", "", startedAt);
   }
+  // A timeout whose target the state did not declare would fail the run only when the timer fires,
+  // which can be days later: fail it now, when the wait is entered (contract section 4, item 7).
+  if (ws.timeout !== undefined && !allowsTarget(sd, ws.timeout.target, true, false)) {
+    return endRun(core, ctx, t, rec, "FAILED", Codes.UNDECLARED_TRANSITION, `Wait state "${sd.name}" names the undeclared timeout target "${ws.timeout.target}".`, "", startedAt);
+  }
   const tokens = ws.branches.map((b) => b.token);
   const byToken = new Map(ws.branches.map((b) => [b.token, b]));
 

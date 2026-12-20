@@ -35,7 +35,7 @@ final class Ensure {
    * advisory lock, so replicas starting together do not race on the catalog. Never a DEFAULT partition.
    */
   static int starts(Target tg, List<Instant> starts) throws SQLException {
-    try (Connection c = tg.db().dataSource().getConnection()) {
+    try (Connection c = tg.db().pooledDataSource().getConnection()) {
       c.setAutoCommit(false);
       try {
         int created = createMissing(c, tg, starts);
@@ -91,7 +91,7 @@ final class Ensure {
 
   /** Updates the gauge from the catalog: the partitions that start after the current interval. */
   static void setAhead(Target tg, Instant now) {
-    try (Connection c = tg.db().dataSource().getConnection()) {
+    try (Connection c = tg.db().pooledDataSource().getConnection()) {
       Catalog.Ours ours = Catalog.ours(tg, Catalog.children(c, tg));
       Instant cur = tg.interval().start(now);
       long n = ours.starts().values().stream().filter(s -> s.isAfter(cur)).count();

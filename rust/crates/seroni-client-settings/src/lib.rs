@@ -9,7 +9,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 use seroni_core::{ClientId, MigrationFile, MigrationSet, ModuleId};
-use seroni_db::{Db, DbError, Tx};
+use seroni_db::{Db, DbError, Reader, Tx};
 use seroni_usecase::{Aggregate, Loaded, Repository, Version, VersionCheck};
 use thiserror::Error;
 
@@ -303,7 +303,7 @@ pub struct ClientSettingsRepository;
 impl Repository<ClientSettings> for ClientSettingsRepository {
     async fn find(
         &self,
-        db: &Db,
+        db: &Reader<'_>,
         client: &ClientId,
         id: &String,
     ) -> Result<Option<Loaded<ClientSettings>>, DbError> {
@@ -313,7 +313,7 @@ impl Repository<ClientSettings> for ClientSettingsRepository {
         let row: Option<(i64, Value)> =
             sqlx::query_as("SELECT version, settings FROM fw_client_settings WHERE client_id = $1")
                 .bind(client.as_str())
-                .fetch_optional(db.pool())
+                .fetch_optional(&mut *db.conn().await?)
                 .await?;
         Ok(match row {
             Some((version, settings)) => {
@@ -420,7 +420,9 @@ impl ClientSettingsStore {
     /// Loads the client's current settings aggregate (empty if no row exists yet).
     pub async fn load(&self, client: &ClientId) -> Result<ClientSettings, ClientSettingsError> {
         let id = client.as_str().to_owned();
-        let loaded = ClientSettingsRepository.find(&self.db, client, &id).await?;
+        let loaded = ClientSettingsRepository
+            .find(&self.db.reader(), client, &id)
+            .await?;
         Ok(loaded.map_or_else(
             || ClientSettings::empty(client.clone()),
             |l| l.get().clone(),

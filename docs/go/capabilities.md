@@ -147,7 +147,7 @@ func (d *Databases) Default() *DB
 type DB struct{ name string; pool *pgxpool.Pool }
 func (db *DB) Pool() *pgxpool.Pool                          // for sqlc's dbq.New(db.Pool()) and reads
 type Tx struct{ tx pgx.Tx }                                  // only the use-case runner and receivers' Once begin one
-func (t *Tx) Conn() pgx.Tx                                   // for dbq.New(tx.Conn()) inside a plan step
+func (t *Tx) Conn() Conn                                     // for dbq.New(tx.Conn()) inside a plan step; statements only (2026-12-20)
 
 type MigrationSet struct{ Module string; Files fs.FS }       // //go:embed V*.sql in the contributing package
 func (d *fw.Declarer) Migrations(set MigrationSet)
@@ -203,7 +203,7 @@ func (l Loaded[A]) Get() A
 func (l Loaded[A]) With(a A) Loaded[A]                                    // new value, same client and version
 
 type Repository[A any, I comparable] interface {
-	Find(ctx context.Context, db *database.DB, client fw.ClientID, id I) (Loaded[A], bool, error)
+	Find(ctx context.Context, db database.Conn, client fw.ClientID, id I) (Loaded[A], bool, error)
 	Insert(ctx context.Context, tx *database.Tx, client fw.ClientID, a A) error                  // stores version 1
 	Update(ctx context.Context, tx *database.Tx, client fw.ClientID, a A, v VersionCheck) (int64, error)
 	Delete(ctx context.Context, tx *database.Tx, client fw.ClientID, a A, v VersionCheck) (int64, error)
@@ -233,7 +233,7 @@ func Public() Grant                                                      // Auth
 type UseCase[C any, E event.Event] interface {
 	Validate(ctx context.Context, cx fw.Context, cmd C) error            // embed NoValidation[C] when there is nothing to check
 	Authorize(ctx context.Context, cx fw.Context, cmd C) (Grant, error)
-	Execute(ctx context.Context, cx fw.Context, cmd Authorized[C], db *database.DB) (*Plan[E], error)
+	Execute(ctx context.Context, cx fw.Context, cmd Authorized[C], db database.Conn) (*Plan[E], error)
 }
 
 type Defined[C any, E event.Event] struct{ /* the use case, its policy, the runner */ }

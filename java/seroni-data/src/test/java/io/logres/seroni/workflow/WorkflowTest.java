@@ -197,7 +197,7 @@ class WorkflowTest {
                           ctx.data().escalated(),
                           ctx.data().approvedBy(),
                           "pay_" + ctx.idempotencyKey());
-                  return Transition.complete(new ExpenseOutput("PAID", next.payoutRef()), next);
+                  return kind.complete(new ExpenseOutput("PAID", next.payoutRef()), next);
                 },
                 StateOptions.builder()
                     .label("Disburse payout")

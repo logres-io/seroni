@@ -42,12 +42,25 @@ export interface Db {
 
 /**
  * Active transaction handle, created and finished only by the framework.
+ *
+ * Every transaction a framework helper hands to application code (`withTransaction`, the use case
+ * runner, the workflow engine, a dispatch `once`) is made by `openTx`, and carries `_afterCommit`.
+ * A hand-made object with the three statement methods is a `Tx` to the compiler but cannot take
+ * part in a joined run (`UseCaseRunner.runJoined`): the runner refuses it.
  */
 export interface Tx {
   readonly database: string;
   query(sql: string, params?: readonly SqlValue[]): Promise<Result<SqlRows, DbError>>;
   execute(sql: string, params?: readonly SqlValue[]): Promise<Result<number, DbError>>;
   execSimple(sql: string): Promise<Result<void, DbError>>;
+  /**
+   * For the framework only; an application never calls it. Hands `fn` to the transaction's owner,
+   * which runs it once, in the order queued, after the owner's commit succeeded, and drops it when
+   * the owner rolls back or the commit fails. The use case runner queues the after-commit
+   * functions of a joined run here. Absent on a transaction whose owner cannot run them.
+   * `fn` should not throw: the owner cannot log it (the runner's own functions catch and log).
+   */
+  readonly _afterCommit?: (fn: () => void | Promise<void>) => void;
 }
 
 function instrumentTx(obs: DbInstrumentation, rawTx: SqlTx): Tx {
@@ -59,8 +72,14 @@ function instrumentTx(obs: DbInstrumentation, rawTx: SqlTx): Tx {
   };
 }
 
-/** A transaction a framework owner (the runner, `withTransaction`) opened: statements, then `commit` or `rollback`. */
+/**
+ * A transaction a framework owner (the runner, `withTransaction`) opened: statements, then `commit`
+ * or `rollback`. It always carries `_afterCommit`: `commit()` runs the queued functions after the
+ * database commit succeeded (a function that throws does not stop the rest), and `rollback()` or a
+ * failed commit drops them.
+ */
 export interface OwnedTx extends Tx {
+  readonly _afterCommit: (fn: () => void | Promise<void>) => void;
   commit(): Promise<Result<void, DbError>>;
   rollback(): Promise<Result<void, DbError>>;
 }
@@ -68,16 +87,43 @@ export interface OwnedTx extends Tx {
 /**
  * Begins a READ COMMITTED transaction whose statements, `BEGIN`, `COMMIT` and `ROLLBACK` are spans
  * and timings like any other (tracing contract section 6.1). For framework transaction owners only.
+ *
+ * The transaction keeps the queue of after-commit functions that joined runs hand it (see
+ * `Tx._afterCommit`): they run, awaited one after another, inside `commit()` once the database has
+ * committed, so `commit()` resolves after them.
  */
 export async function openTx(db: Db): Promise<Result<OwnedTx, DbError>> {
   const obs = db._obs ?? { database: db.name, clock: db._clock ?? systemClock(), ...(db._tracer !== undefined ? { tracer: db._tracer } : {}) };
   const begun = await observeStatement(obs, "BEGIN", false, () => db._client.begin("read committed"));
   if (!begun.ok) return begun;
   const rawTx = begun.value;
+  let queue: (() => void | Promise<void>)[] = [];
+  let finished = false;
   return ok({
     ...instrumentTx(obs, rawTx),
-    commit: () => observeStatement(obs, "COMMIT", false, () => rawTx.commit()),
-    rollback: () => observeStatement(obs, "ROLLBACK", false, () => rawTx.rollback()),
+    _afterCommit: (fn) => {
+      if (!finished) queue.push(fn);
+    },
+    commit: async () => {
+      const res = await observeStatement(obs, "COMMIT", false, () => rawTx.commit());
+      const queued = queue;
+      queue = [];
+      finished = true;
+      if (!res.ok) return res;
+      for (const fn of queued) {
+        try {
+          await fn();
+        } catch {
+          // the owner has no logger; the runner's own functions catch and log before this
+        }
+      }
+      return res;
+    },
+    rollback: () => {
+      queue = [];
+      finished = true;
+      return observeStatement(obs, "ROLLBACK", false, () => rawTx.rollback());
+    },
   });
 }
 

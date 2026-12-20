@@ -11,6 +11,7 @@ import {
   ok,
   permission,
   useCaseName,
+  type Context,
   type Logger,
 } from "@seroni/core";
 import type { Db, SqlClient, DbError, Tx } from "@seroni/db";
@@ -19,7 +20,10 @@ import {
   Events,
   Grant,
   UseCaseRunner,
+  andAppend,
   andPlan,
+  andSave,
+  planAuditSubject,
   andStep,
   businessRuleError,
   emit,
@@ -37,6 +41,7 @@ import {
   type DomainEvent,
   type ModuleStep,
   type OutboxSink,
+  type Plan,
   type Repository,
   type UseCase,
 } from "../src/index.ts";
@@ -329,19 +334,71 @@ describe("Seroni TS Plan composition & runner-owned conflict policy", () => {
       assert.equal(save(freshFor(ctx, { name: "n" }), anonymous, about).auditEntityId, "another-record");
     });
 
-    it("is the audit subject when it names its record and nothing with a subject comes before it", async () => {
-      const run = step("run", { auditEntity: { type: "WorkflowRun", id: "wfr_1" } });
-      const later = step("later", { auditEntity: { type: "LongRun", id: "lr_1" } });
-      await runWith([step("plain"), run, later]);
-      assert.deepEqual(audits.map((a) => [a.entityType, a.entityId, a.operation]), [["WorkflowRun", "wfr_1", "with-steps"]]);
-      await runWith([run], true);
-      assert.deepEqual(audits.map((a) => [a.entityType, a.entityId]), [["WorkflowRun", "wfr_1"]]);
+    const named = (type: string, id: string): ModuleStep => step(`${type}-${id}`, { auditEntity: { type, id } });
+    const aggregate = (c: Context) => save(freshFor(c, { id: "s1", name: "n" }), repo, events.of(c, SECOND, "s1", {}));
 
-      const saved = save(freshFor(ctx, { id: "s1", name: "n" }), repo, events.of(ctx, FIRST, "s1", {}));
-      const after = andStep(saved, run);
-      assert.deepEqual([after.auditEntityType, after.auditEntityId], ["Item", "s1"]);
+    async function auditOf(build: (c: Context) => Plan<DomainEvent>) {
+      log.length = 0;
+      audits.length = 0;
+      const runner = new UseCaseRunner({ db: makeInMemoryDb().db, sink, clock, ids, sleep: async () => true });
+      const uc: UseCase<string, DomainEvent> = {
+        name: useCaseName("with-steps"),
+        authorize: () => ok(Grant.public()),
+        auditData: auditNone(),
+        async execute(c) { return ok(build(c)); },
+      };
+      const res = await runner.run(uc, ctx, "x");
+      return { res, audit: audits.map((a) => [a.entityType, a.entityId]) };
+    }
+
+    it("is the audit subject when it names its record and the plan has no aggregate write; the first naming step wins", async () => {
+      const run = named("LongRun", "lr_1");
+      const later = named("Other", "o_1");
+      await runWith([step("plain"), run, later]);
+      assert.deepEqual(audits.map((a) => [a.entityType, a.entityId, a.operation]), [["LongRun", "lr_1", "with-steps"]]);
       const merged = andPlan(emit(events.of(ctx, FIRST, "e1", {})), andStep(emit(events.of(ctx, FIRST, "e2", {})), run));
-      assert.deepEqual([merged.auditEntityType, merged.auditEntityId], ["WorkflowRun", "wfr_1"]);
+      assert.equal(planAuditSubject(merged).type, "LongRun");
+    });
+
+    it("an aggregate write is the audit subject whether a naming step is added before or after it", async () => {
+      const run = named("LongRun", "lr_1");
+      const ev = (c: Context) => events.of(c, FIRST, "i1", {});
+      const expected = { audit: [["Item", "s1"]] };
+      assert.deepEqual((await auditOf((c) => andStep(aggregate(c), run))).audit, expected.audit);
+      assert.deepEqual((await auditOf((c) => andSave(andStep(emit(ev(c)), run), freshFor(c, { id: "s1", name: "n" }), repo))).audit, expected.audit);
+      // through andPlan, in both orders
+      assert.deepEqual((await auditOf((c) => andPlan(andStep(emit(ev(c)), run), aggregate(c)))).audit, expected.audit);
+      assert.deepEqual((await auditOf((c) => andPlan(aggregate(c), andStep(emit(ev(c)), run)))).audit, expected.audit);
+      assert.deepEqual((await auditOf((c) => andPlan(andStep(aggregate(c), run), andStep(emit(ev(c)), named("X", "x"))))).audit, expected.audit);
+      // the first aggregate wins among aggregates
+      const second = save(freshFor(ctx, { id: "s2", name: "n" }), repo, events.of(ctx, SECOND, "s2", {}));
+      assert.deepEqual((await auditOf((c) => andPlan(andStep(emit(ev(c)), run), andPlan(aggregate(c), second)))).audit, expected.audit);
+    });
+
+    it("a use case with only a naming step is audited by that step, and with none by its event's subject", async () => {
+      assert.deepEqual((await auditOf((c) => andStep(emit(events.of(c, FIRST, "i1", {})), named("LongRun", "lr_9")))).audit, [["LongRun", "lr_9"]]);
+      assert.deepEqual((await auditOf((c) => andStep(emit(events.of(c, FIRST, "i1", {})), step("plain")))).audit, [["first", "i1"]]);
+    });
+
+    it("an append is allowed beside a naming step and refused beside a module step that names nothing", async () => {
+      const appender = { async append() { return ok(undefined); } };
+      const withAppend = (s: ModuleStep) => (c: Context) => andAppend(andStep(emit(events.of(c, FIRST, "i1", {})), s), "row", appender);
+      const allowed = await auditOf(withAppend(named("LongRun", "lr_1")));
+      assert.equal(allowed.res.ok, true);
+      assert.deepEqual(allowed.audit, [["LongRun", "lr_1"]]);
+      const refused = await auditOf(withAppend(step("plain")));
+      assert.equal(refused.res.ok, false);
+      assert.equal(!refused.res.ok && refused.res.error.code, "APPEND_ONLY_PLAN");
+    });
+
+    it("refuses a naming step with an empty type or id as INVALID_STATEMENT, before the transaction", async () => {
+      for (const bad of [named("", "x"), named("LongRun", "")]) {
+        const out = await runWith([bad]);
+        assert.equal(out.res.ok, false);
+        assert.equal(!out.res.ok && out.res.error.code, "INVALID_STATEMENT");
+        assert.equal(out.mem.commits, 0);
+        assert.deepEqual(log, []);
+      }
     });
 
     it("returns a refusal from a write as the result, rolled back, not retried and not logged", async () => {

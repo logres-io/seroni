@@ -120,7 +120,7 @@ func (seed) Authorize(context.Context, fw.Context, struct{}) (usecase.Grant, err
 	return usecase.Public(), nil
 }
 
-func (s seed) Execute(_ context.Context, cx fw.Context, _ usecase.Authorized[struct{}], _ *database.DB) (*usecase.Plan[seeded], error) {
+func (s seed) Execute(_ context.Context, cx fw.Context, _ usecase.Authorized[struct{}], _ database.Conn) (*usecase.Plan[seeded], error) {
 	ev := seeded{fwMeta: newMeta(cx, s.o.ID().String())}
 	return usecase.NewPlan(ev, usecase.Insert(usecase.NewFresh(cx, s.o), orders.Repository{})), nil
 }

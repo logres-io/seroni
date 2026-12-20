@@ -26,8 +26,8 @@ type Repository struct{}
 var _ Store = Repository{}
 
 // Find reads a ticket of the client; false when there is none.
-func (Repository) Find(ctx context.Context, db *database.DB, client fw.ClientID, ticketID domain.TicketID) (usecase.Loaded[domain.Ticket], bool, error) {
-	q := dbq.New(db.Pool())
+func (Repository) Find(ctx context.Context, db database.Conn, client fw.ClientID, ticketID domain.TicketID) (usecase.Loaded[domain.Ticket], bool, error) {
+	q := dbq.New(db)
 	h, err := q.FindHeader(ctx, dbq.FindHeaderParams{ID: ticketID, ClientID: client.String()})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return usecase.Loaded[domain.Ticket]{}, false, nil

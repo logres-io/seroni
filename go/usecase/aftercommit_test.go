@@ -27,7 +27,7 @@ func TestAnAfterCommitFunctionRunsOnceAfterTheCommitInPlanOrder(t *testing.T) {
 	var order []string
 	seenCommitted := -1
 	var seenValue any
-	d := e.define(t, testCase{execute: func(_ context.Context, cx fw.Context, _ cmd, _ *database.DB) (*usecase.Plan[thingEvent], error) {
+	d := e.define(t, testCase{execute: func(_ context.Context, cx fw.Context, _ cmd, _ database.Conn) (*usecase.Plan[thingEvent], error) {
 		t1 := thing{id: "thg_after", name: "after"}
 		return usecase.NewPlan(e.created(cx, t1),
 			usecase.AfterCommit(func(ctx context.Context) {
@@ -56,7 +56,7 @@ func TestAnAfterCommitFunctionDoesNotRunWhenTheRunFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	var ran atomic.Int32
-	insertAgain := func(_ context.Context, cx fw.Context, c cmd, _ *database.DB) (*usecase.Plan[thingEvent], error) {
+	insertAgain := func(_ context.Context, cx fw.Context, c cmd, _ database.Conn) (*usecase.Plan[thingEvent], error) {
 		t1 := thing{id: e.boot.Ids().Prefixed(fw.MustIDPrefix("thg")), name: c.Name}
 		return usecase.NewPlan(e.created(cx, t1), usecase.AfterCommit(func(context.Context) { ran.Add(1) }),
 			usecase.Insert(usecase.NewFresh(cx, t1), thingRepo{})), nil
@@ -81,14 +81,14 @@ func TestAnAfterCommitFunctionRunsOnceAcrossAConflictRetry(t *testing.T) {
 	}
 	var attempts, ran atomic.Int32
 	var ranOnAttempt int32
-	rename := testCase{attempts: &attempts, execute: func(ctx context.Context, cx fw.Context, c cmd, db *database.DB) (*usecase.Plan[thingEvent], error) {
+	rename := testCase{attempts: &attempts, execute: func(ctx context.Context, cx fw.Context, c cmd, db database.Conn) (*usecase.Plan[thingEvent], error) {
 		loaded, found, err := thingRepo{}.Find(ctx, db, cx.Client(), id)
 		if err != nil || !found {
 			return nil, errors.New("not found")
 		}
 		attempt := attempts.Load()
 		if attempt == 1 { // someone else commits between the load and the write
-			if _, err := db.Pool().Exec(ctx, "UPDATE things SET version = version + 1 WHERE id = $1", id); err != nil {
+			if _, err := db.Exec(ctx, "UPDATE things SET version = version + 1 WHERE id = $1", id); err != nil {
 				return nil, err
 			}
 		}
@@ -114,7 +114,7 @@ func TestAPlanOfAnEventAndAnAfterCommitStepIsNotAppendsOnly(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	ran := false
-	d := e.define(t, testCase{execute: func(_ context.Context, cx fw.Context, _ cmd, _ *database.DB) (*usecase.Plan[thingEvent], error) {
+	d := e.define(t, testCase{execute: func(_ context.Context, cx fw.Context, _ cmd, _ database.Conn) (*usecase.Plan[thingEvent], error) {
 		return usecase.NewPlan(e.created(cx, thing{id: "thg_note"}), usecase.AfterCommit(func(context.Context) { ran = true })), nil
 	}})
 	if _, err := d.Run(t.Context(), e.cx, cmd{}); err != nil || !ran {
@@ -129,7 +129,7 @@ func TestAPanicInAnAfterCommitFunctionIsLoggedAndTheRunStaysCommitted(t *testing
 	t.Parallel()
 	e := newEnv(t)
 	later := false
-	d := e.define(t, testCase{execute: func(_ context.Context, cx fw.Context, _ cmd, _ *database.DB) (*usecase.Plan[thingEvent], error) {
+	d := e.define(t, testCase{execute: func(_ context.Context, cx fw.Context, _ cmd, _ database.Conn) (*usecase.Plan[thingEvent], error) {
 		t1 := thing{id: "thg_panic", name: "panic"}
 		return usecase.NewPlan(e.created(cx, t1), usecase.Insert(usecase.NewFresh(cx, t1), thingRepo{}),
 			usecase.AfterCommit(func(context.Context) { panic("boom") }),
@@ -146,32 +146,71 @@ func TestAPanicInAnAfterCommitFunctionIsLoggedAndTheRunStaysCommitted(t *testing
 	}
 }
 
-func TestInAJoinedRunAnAfterCommitFunctionRunsWhenTheSavepointIsReleased(t *testing.T) {
+func TestInAJoinedRunAnAfterCommitFunctionRunsAfterTheCallersCommit(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	var ran atomic.Int32
-	d := e.define(t, testCase{execute: func(_ context.Context, cx fw.Context, c cmd, _ *database.DB) (*usecase.Plan[thingEvent], error) {
+	d := e.define(t, testCase{execute: func(_ context.Context, cx fw.Context, c cmd, _ database.Conn) (*usecase.Plan[thingEvent], error) {
 		t1 := thing{id: "thg_" + c.Name, name: c.Name}
 		return usecase.NewPlan(e.created(cx, t1), usecase.Insert(usecase.NewFresh(cx, t1), thingRepo{}),
-			usecase.AfterCommit(func(context.Context) { ran.Add(1) })), nil
+			usecase.AfterCommit(func(context.Context) {
+				// the caller's commit is done: another connection sees the row
+				if e.count(t, "SELECT count(*) FROM things WHERE id = 'thg_"+c.Name+"'") != 1 {
+					t.Errorf("the after-commit function of %s ran before the caller's commit", c.Name)
+				}
+				ran.Add(1)
+			})), nil
 	}})
 	tx, err := usecasetest.Begin(t.Context(), e.db)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = tx.Conn().Rollback(context.WithoutCancel(t.Context())) }()
+	defer func() { _ = usecasetest.Rollback(context.WithoutCancel(t.Context()), tx) }()
 	if _, err := d.RunJoined(t.Context(), e.cx, cmd{Name: "joined"}, tx); err != nil {
 		t.Fatal(err)
 	}
-	// run when the savepoint is released, before the caller's commit: the limit the contract states
-	if ran.Load() != 1 || e.count(t, "SELECT count(*) FROM things WHERE id = 'thg_joined'") != 0 {
-		t.Fatalf("ran %d times; another connection must not see the row yet", ran.Load())
+	// the savepoint is released and the caller has not committed: nothing has run (write-path
+	// contract section 7, amended 2026-12-20)
+	if ran.Load() != 0 {
+		t.Fatalf("ran %d times before the caller's commit", ran.Load())
 	}
-	// a joined run that fails is rolled back to its savepoint and runs nothing
+	// a joined run that fails is rolled back to its savepoint and leaves nothing to run
 	if _, err := d.RunJoined(t.Context(), e.cx, cmd{Name: "joined"}, tx); err == nil {
 		t.Fatal("the second insert of one id succeeded")
 	}
-	if ran.Load() != 1 {
-		t.Errorf("ran %d times after a failed joined run", ran.Load())
+	if _, err := d.RunJoined(t.Context(), e.cx, cmd{Name: "second"}, tx); err != nil {
+		t.Fatal(err)
+	}
+	if err := usecasetest.Commit(t.Context(), tx); err != nil {
+		t.Fatal(err)
+	}
+	// once each for the two runs that were applied, none for the one rolled back to its savepoint
+	if ran.Load() != 2 {
+		t.Errorf("ran %d times after the caller's commit, want 2", ran.Load())
+	}
+}
+
+func TestAJoinedRunsAfterCommitFunctionNeverRunsWhenTheCallerRollsBack(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	var ran atomic.Int32
+	d := e.define(t, testCase{execute: func(_ context.Context, cx fw.Context, c cmd, _ database.Conn) (*usecase.Plan[thingEvent], error) {
+		t1 := thing{id: "thg_" + c.Name, name: c.Name}
+		return usecase.NewPlan(e.created(cx, t1), usecase.Insert(usecase.NewFresh(cx, t1), thingRepo{}),
+			usecase.AfterCommit(func(context.Context) { ran.Add(1) })), nil
+	}})
+	// the caller's work fails after the use case was applied: InTx rolls back
+	undone := errors.New("the caller's work failed")
+	err := usecasetest.InTx(t.Context(), e.db, func(tx *database.Tx) error {
+		if _, err := d.RunJoined(t.Context(), e.cx, cmd{Name: "undone"}, tx); err != nil {
+			return err
+		}
+		return undone
+	})
+	if !errors.Is(err, undone) {
+		t.Fatal(err)
+	}
+	if ran.Load() != 0 || e.count(t, "SELECT count(*) FROM things WHERE id = 'thg_undone'") != 0 {
+		t.Fatalf("ran %d times for a transaction that rolled back", ran.Load())
 	}
 }

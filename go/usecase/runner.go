@@ -155,48 +155,66 @@ func attemptOnce[C any, E event.Event](ctx context.Context, d *Defined[C, E], cx
 		log.WarnContext(ctx, "Authorize returned the zero Grant without an error; refusing")
 		return zero, false, "", Authorization(MustErrorCode("NOT_AUTHORIZED"), "Not authorized.")
 	}
-	plan, err := d.uc.run(ctx, cx, Authorized[C]{cmd: cmd, ok: true}, d.runner.db, &step)
+	if joined != nil {
+		return attemptJoined(ctx, d, cx, cmd, log, &step, joined)
+	}
+	// a run of its own reads on the database instance, outside the transaction it begins to write
+	plan, err := planned(ctx, d, cx, cmd, d.runner.db, log, &step)
 	if err != nil {
-		return zero, false, "", failure(log, step, err)
+		return zero, false, "", err
+	}
+	if plan.noChange {
+		return zero, true, plan.reason, nil
+	}
+	ev, err = persist(ctx, d, cx, cmd, plan, log, &step)
+	return ev, false, "", err
+}
+
+// planned runs the phases after Authorize (Execute, or Load, the record check and Execute) reading
+// through db, and checks the plan they return. The plan is never nil when the error is.
+func planned[C any, E event.Event](ctx context.Context, d *Defined[C, E], cx fw.Context, cmd C, db database.Conn, log *slog.Logger, step *string) (*Plan[E], error) {
+	plan, err := d.uc.run(ctx, cx, Authorized[C]{cmd: cmd, ok: true}, db, step)
+	if err != nil {
+		return nil, failure(log, *step, err)
 	}
 	if plan == nil {
 		log.ErrorContext(ctx, "BUG: Execute returned no plan and no error")
-		return zero, false, "", logged(step, errors.New("no plan"))
+		return nil, logged(*step, errors.New("no plan"))
 	}
 	if plan.mergeErr != nil {
 		log.ErrorContext(ctx, "BUG: invalid plan merge", slog.String("error", plan.mergeErr.Error()))
-		return zero, false, "", logged("MERGE_INTO_NO_CHANGE", plan.mergeErr)
+		return nil, logged("MERGE_INTO_NO_CHANGE", plan.mergeErr)
 	}
 	if plan.noChange {
 		if len(plan.steps) > 0 || len(plan.events) > 0 || len(plan.jobs) > 0 {
 			log.ErrorContext(ctx, "BUG: a NoChange plan must not carry steps, events or dispatch jobs")
-			return zero, false, "", logged(step, errors.New("no-change plan carries writes"))
+			return nil, logged(*step, errors.New("no-change plan carries writes"))
 		}
-		return zero, true, plan.reason, nil
+		return plan, nil
 	}
 	for _, e := range plan.events {
 		if e == nil || e.Metadata().IsZero() {
 			log.ErrorContext(ctx, "BUG: a planned event has no metadata (use an event.Factory)")
-			return zero, false, "", logged(step, errors.New("event without metadata"))
+			return nil, logged(*step, errors.New("event without metadata"))
 		}
 	}
-	aggregates, appends := 0, 0
+	aggregates, appends, named := 0, 0, 0
 	for _, s := range plan.steps {
 		if s == nil {
 			log.ErrorContext(ctx, "BUG: the plan has a nil step")
-			return zero, false, "", logged(step, errors.New("nil step"))
+			return nil, logged(*step, errors.New("nil step"))
 		}
 		if p, ok := s.(pushStep); ok {
 			if err := d.runner.checkPush(p); err != nil {
 				log.ErrorContext(ctx, "BUG: a push breaks the push contract (section 1)", slog.String("error", err.Error()))
-				return zero, false, "", logged("INVALID_PUSH", err)
+				return nil, logged("INVALID_PUSH", err)
 			}
 			continue
 		}
 		if it, ok := s.(itemStep); ok {
 			if err := it.check(); err != nil {
 				log.ErrorContext(ctx, "BUG: an outbox item step is malformed", slog.String("error", err.Error()))
-				return zero, false, "", logged("INVALID_OUTBOX_ITEM", err)
+				return nil, logged("INVALID_OUTBOX_ITEM", err)
 			}
 			continue
 		}
@@ -206,7 +224,10 @@ func attemptOnce[C any, E event.Event](ctx context.Context, d *Defined[C, E], cx
 		if st, ok := s.(statementStep); ok {
 			if code, err := st.check(cx); err != nil {
 				log.ErrorContext(ctx, "BUG: a statement step is malformed", slog.String("error", err.Error()))
-				return zero, false, "", logged(code, err)
+				return nil, logged(code, err)
+			}
+			if st.named {
+				named++
 			}
 			continue
 		}
@@ -218,27 +239,24 @@ func attemptOnce[C any, E event.Event](ctx context.Context, d *Defined[C, E], cx
 		aggregates++
 		if client != cx.Client() {
 			log.ErrorContext(ctx, "BUG: the plan writes an aggregate of another client", slog.String("aggregate_client", client.String()))
-			return zero, false, "", logged("CROSS_CLIENT_WRITE", nil)
+			return nil, logged("CROSS_CLIENT_WRITE", nil)
 		}
 	}
-	if aggregates == 0 && appends > 0 {
+	if aggregates == 0 && named == 0 && appends > 0 {
 		log.ErrorContext(ctx, "BUG: a plan of appends only: usecase.Append writes rows that belong to an aggregate change, "+
 			"and the audit row names that aggregate; add its Insert, Update or Delete to the plan")
-		return zero, false, "", logged("APPEND_ONLY_PLAN", errors.New("a plan of appends only"))
+		return nil, logged("APPEND_ONLY_PLAN", errors.New("a plan of appends only"))
 	}
-	if joined != nil {
-		ev, err = persistJoined(ctx, d, cx, cmd, plan, log, &step, joined)
-		return ev, false, "", err
-	}
-	ev, err = persist(ctx, d, cx, cmd, plan, log, &step)
-	return ev, false, "", err
+	return plan, nil
 }
 
 func persist[C any, E event.Event](ctx context.Context, d *Defined[C, E], cx fw.Context, cmd C, plan *Plan[E], log *slog.Logger, step *string) (E, error) {
 	var zero E
 	r := d.runner
 	*step = stepBegin
-	tx, err := r.db.Pool().BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	// begun through dbtx.Own: the commit runs the after-commit functions of a use case that a
+	// step ran joined to this transaction
+	tx, err := dbtx.Own(r.db.Pool()).BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
 		return zero, failure(log, *step, err)
 	}
@@ -259,7 +277,9 @@ func persist[C any, E event.Event](ctx context.Context, d *Defined[C, E], cx fw.
 		return zero, failure(log, *step, err)
 	}
 	committed = true
-	runAfterCommit(ctx, plan.steps, log)
+	for _, fn := range afterCommitFuncs(ctx, plan.steps, log) {
+		fn()
+	}
 	return plan.first, nil
 }
 
@@ -306,6 +326,8 @@ func auditEntry[C any, E event.Event](operation string, cx fw.Context, cmd C, pl
 	var entity Entity
 	if e, ok := firstAggregate(plan.steps); ok {
 		entity = e
+	} else if e, ok := namedSubject(plan.steps); ok {
+		entity = e
 	} else {
 		parts := strings.SplitN(first.Subject(), ".", 3)
 		if len(parts) == 3 {
@@ -334,10 +356,23 @@ func auditEntry[C any, E event.Event](operation string, cx fw.Context, cmd C, pl
 	return entry
 }
 
+// firstAggregate is the audit row's subject: the first aggregate step, wherever it sits among
+// the module steps.
 func firstAggregate(steps []Step) (Entity, bool) {
 	for _, s := range steps {
 		if _, e, ok := s.aggregate(); ok {
 			return e, true
+		}
+	}
+	return Entity{}, false
+}
+
+// namedSubject is the subject of a plan without an aggregate step: the first module statement
+// that names one ([StatementNaming]).
+func namedSubject(steps []Step) (Entity, bool) {
+	for _, s := range steps {
+		if st, ok := s.(statementStep); ok && st.named {
+			return st.subject, true
 		}
 	}
 	return Entity{}, false
@@ -376,7 +411,7 @@ func write[C any, E event.Event](ctx context.Context, d *Defined[C, E], cx fw.Co
 			continue
 		}
 		if _, isAfter := s.(afterCommitStep); isAfter {
-			continue // run by persist or persistJoined once the writes are committed
+			continue // run once the writes are committed: by persist, or by the owner of a joined run's transaction
 		}
 		ok, err := s.apply(ctx, tx)
 		if err != nil {
@@ -402,37 +437,58 @@ func write[C any, E event.Event](ctx context.Context, d *Defined[C, E], cx fw.Co
 	return true, nil
 }
 
-// persistJoined writes the plan inside the caller's transaction under a savepoint (write-path
-// contract 4a): a failed or conflicting attempt is rolled back to the savepoint, so the caller's
-// earlier work is kept and its transaction stays usable. It never commits or rolls back the
-// caller's transaction.
-func persistJoined[C any, E event.Event](ctx context.Context, d *Defined[C, E], cx fw.Context, cmd C, plan *Plan[E], log *slog.Logger, step *string, joined *database.Tx) (E, error) {
+// attemptJoined runs the rest of an attempt inside the caller's transaction (write-path contract
+// 4a): the savepoint is taken first, then Load and Execute read on the caller's connection, then
+// the plan is written there. A failed read, a failed write or a conflict rolls the attempt back to
+// the savepoint, so the caller's earlier work is kept and its transaction stays usable. It never
+// commits or rolls back the caller's transaction, and it takes no connection from the pool.
+func attemptJoined[C any, E event.Event](ctx context.Context, d *Defined[C, E], cx fw.Context, cmd C, log *slog.Logger, step *string, joined *database.Tx) (E, bool, string, error) {
 	var zero E
 	*step = stepBegin
-	sp, err := joined.Conn().Begin(ctx) // a savepoint: pgx nests a Begin on a transaction
+	if !dbtx.Defers(joined) {
+		// only a framework helper makes a *database.Tx, so this is a helper that began its
+		// transaction without dbtx.Own: the run's after-commit functions would never run
+		log.ErrorContext(ctx, "BUG: RunJoined on a transaction that does not run after-commit functions")
+		return zero, false, "", logged(*step, errors.New("the joined transaction does not run after-commit functions"))
+	}
+	sp, err := dbtx.Raw(joined).Begin(ctx) // a savepoint: pgx nests a Begin on a transaction
 	if err != nil {
-		return zero, failure(log, *step, err)
+		return zero, false, "", failure(log, *step, err)
 	}
 	released := false
-	defer func() {
+	defer func() { // also when a phase panics: attemptOnce recovers after this has run
 		if !released {
 			if err := sp.Rollback(context.WithoutCancel(ctx)); err != nil {
 				log.Warn("rollback to savepoint failed", slog.String("error", err.Error()))
 			}
 		}
 	}()
-	ok, err := write(ctx, d, cx, cmd, plan, dbtx.New(sp), log, step)
+	attempt := dbtx.Savepoint(sp)
+	plan, err := planned(ctx, d, cx, cmd, attempt.Conn(), log, step)
 	if err != nil {
-		return zero, err
+		return zero, false, "", err
 	}
-	if !ok {
-		return zero, errConflict
+	if !plan.noChange {
+		ok, err := write(ctx, d, cx, cmd, plan, attempt, log, step)
+		if err != nil {
+			return zero, false, "", err
+		}
+		if !ok {
+			return zero, false, "", errConflict
+		}
 	}
 	*step = stepSavepoint
 	if err := sp.Commit(ctx); err != nil { // RELEASE SAVEPOINT
-		return zero, failure(log, *step, err)
+		return zero, false, "", failure(log, *step, err)
 	}
 	released = true
-	runAfterCommit(ctx, plan.steps, log)
-	return plan.first, nil
+	if plan.noChange {
+		return zero, true, plan.reason, nil
+	}
+	// The after-commit functions wait for the caller's commit, which the runner cannot see: they go
+	// to the caller's transaction, whose owner runs them after it commits and drops them if it
+	// rolls back. First those of a use case a step ran joined to this savepoint, then the plan's.
+	dbtx.AfterCommit(joined, dbtx.TakeAfterCommit(attempt)...)
+	dbtx.AfterCommit(joined, afterCommitFuncs(ctx, plan.steps, log)...)
+	return plan.first, false, "", nil
 }

@@ -208,7 +208,7 @@ func (runStepUC) Authorize(context.Context, fw.Context, runStepCmd) (usecase.Gra
 	return usecase.Public(), nil
 }
 
-func (u runStepUC) Execute(_ context.Context, cx fw.Context, a usecase.Authorized[runStepCmd], _ *database.DB) (*usecase.Plan[stepEvent], error) {
+func (u runStepUC) Execute(_ context.Context, cx fw.Context, a usecase.Authorized[runStepCmd], _ database.Conn) (*usecase.Plan[stepEvent], error) {
 	cmd := a.Command()
 	ev := stepEvent{
 		Meta: u.events.Metadata(cx, event.MustType("orders:test:wf:acted"), cmd.subject),

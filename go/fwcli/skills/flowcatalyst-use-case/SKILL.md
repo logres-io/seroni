@@ -38,9 +38,12 @@ In Go a use case implements `usecase.UseCase[C, E]`:
 type UseCase[C any, E event.Event] interface {
 	Validate(ctx context.Context, cx fw.Context, cmd C) error
 	Authorize(ctx context.Context, cx fw.Context, cmd C) (Grant, error)
-	Execute(ctx context.Context, cx fw.Context, cmd Authorized[C], db *database.DB) (*Plan[E], error)
+	Execute(ctx context.Context, cx fw.Context, cmd Authorized[C], db database.Conn) (*Plan[E], error)
 }
 ```
+
+Read through `db` (pass it to the repository's `Find`), not through a `*database.DB` the use case
+kept: in a joined run `db` is the caller's transaction.
 
 A Go use case with nothing to validate embeds `usecase.NoValidation[C]` instead of writing an empty
 `Validate`; `Execute`, `Load` and `AuthorizeLoaded` receive `usecase.Authorized[C]`, the proof only
@@ -58,9 +61,9 @@ Java returns sealed `UseCaseResult` (`Committed`, `Unchanged`, `Failed`, folded 
 `UseCaseResult.fold(...)`) for expected outcomes and lets unchecked infra exceptions bubble to the
 runner. In Rust (`seroni-usecase`) implement `UseCase` or `LoadedUseCase` (`Grant::require`,
 `Grant::require_service`, `Grant::public`, `Grant::no_record_check`), build plans with `Plan::save`,
-`Plan::delete`, `Plan::emit`, `Plan::and_step` (`ModuleStep`), and run through `UseCases::run` /
-`run_loaded` (`run_with` / `run_loaded_with` with a policy, `run_joined` / `run_loaded_joined` inside
-a caller tx). In TypeScript (`@seroni/usecase`) return explicit `Result<T, E>` (`ok` / `err`) across
+`Plan::delete`, `Plan::emit`, `Plan::and_step` (`ModuleStep`), read through the `&Reader<'_>` you are
+handed (`db.conn().await?`, one statement per guard), and run through `UseCases::run` / `run_loaded`
+(`run_with` with a policy, `run_joined` / `run_loaded_joined` in a caller tx). In TypeScript (`@seroni/usecase`) return explicit `Result<T, E>` (`ok` / `err`) across
 `validate`, `authorize` (`requirePermission` or public/service grant), optional `load`, and `execute`
 (`save`, `remove`, `emit`, `andSave`, `andDispatch`), and run through `runner.run` / `runner.runJoined`.
 
@@ -107,7 +110,7 @@ fail where it should be acknowledged.
 - **Every `UPDATE` and `DELETE` of an aggregate matches `id`, `client_id` and `version`.** Without
   the version guard, concurrent edits overwrite each other silently. In Go, `seronivet`'s
   `versioncheck` analyzer flags `Repository.Update` and `Repository.Delete` implementations that
-  touch `pgx.Tx` while discarding `usecase.VersionCheck`.
+  write through the transaction while discarding `usecase.VersionCheck`.
 - **Model domain commands, not CRUD `PATCH` updates.** The framework intentionally omits a
   three-state `Patch<T>` (`Absent` / `Null` / `Value`) type: express state changes as explicit
   task-based commands (`ClearDeliveryNote`, `AssignDriver`, `CancelOrder`) or full master-data

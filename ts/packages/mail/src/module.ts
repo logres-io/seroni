@@ -743,10 +743,10 @@ export class Mails {
    * and the run returns once the sender has answered. A mail whose `expiresAt` has passed by then is
    * not sent: one WARN line, not a send failure.
    *
-   * Joined runs (`runJoined`): the after-commit steps run when the run's savepoint is released, and
-   * the caller's transaction can still roll back after that, so a direct driver can send a mail for a
-   * change that is then undone. With a direct driver, do not send from a joined run whose caller may
-   * roll back: use the platform driver, or `sendAlone` after the caller's commit.
+   * Joined runs (`runJoined`): the mail is sent after the caller's commit, once the caller's
+   * transaction owner has committed, and not at all when the caller rolls back or the run was
+   * rolled back to its savepoint (write-path contract section 4a, item 7). The run has resolved by
+   * then, so a send failure shows in the log and the metrics only.
    */
   mail(ctx: Context, mail: Mail): Result<MailStep, MailError> {
     const check = this.#checkDeclared(mail);

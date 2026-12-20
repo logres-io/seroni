@@ -65,7 +65,7 @@ func stamp(cx fw.Context, t, subject string) event.Metadata {
 // and Find is only called by a loaded use case's Load: here it answers from memory.
 type palletTable struct{ rows map[string]Pallet }
 
-func (t palletTable) Find(_ context.Context, _ *database.DB, client fw.ClientID, id string) (usecase.Loaded[Pallet], bool, error) {
+func (t palletTable) Find(_ context.Context, _ database.Conn, client fw.ClientID, id string) (usecase.Loaded[Pallet], bool, error) {
 	p, ok := t.rows[id]
 	if !ok {
 		return usecase.Loaded[Pallet]{}, false, nil
@@ -102,7 +102,7 @@ func (BuildPalletUseCase) Authorize(_ context.Context, cx fw.Context, _ BuildPal
 }
 
 // Execute plans the insert and the event.
-func (u BuildPalletUseCase) Execute(_ context.Context, cx fw.Context, cmd usecase.Authorized[BuildPallet], _ *database.DB) (*usecase.Plan[PalletBuilt], error) {
+func (u BuildPalletUseCase) Execute(_ context.Context, cx fw.Context, cmd usecase.Authorized[BuildPallet], _ database.Conn) (*usecase.Plan[PalletBuilt], error) {
 	p := Pallet{ID: "plt_1", Depot: cmd.Command().Depot}
 	return usecase.NewPlan(PalletBuilt{Meta: stamp(cx, "acme:depot:pallet:built", p.ID), PalletID: p.ID},
 		usecase.Insert(usecase.NewFresh(cx, p), u.Pallets)), nil
@@ -121,7 +121,7 @@ func (SealPalletUseCase) Authorize(_ context.Context, cx fw.Context, _ SealPalle
 }
 
 // Load finds the pallet of the caller's client.
-func (u SealPalletUseCase) Load(ctx context.Context, cx fw.Context, cmd usecase.Authorized[SealPallet], db *database.DB) (usecase.Loaded[Pallet], bool, error) {
+func (u SealPalletUseCase) Load(ctx context.Context, cx fw.Context, cmd usecase.Authorized[SealPallet], db database.Conn) (usecase.Loaded[Pallet], bool, error) {
 	return u.Pallets.Find(ctx, db, cx.Client(), cmd.Command().PalletID)
 }
 
@@ -131,7 +131,7 @@ func (SealPalletUseCase) WhenMissing() *usecase.Error {
 }
 
 // Execute plans the update and the event, or no change for a pallet that is already sealed.
-func (u SealPalletUseCase) Execute(_ context.Context, cx fw.Context, _ usecase.Authorized[SealPallet], l usecase.Loaded[Pallet], _ *database.DB) (*usecase.Plan[PalletSealed], error) {
+func (u SealPalletUseCase) Execute(_ context.Context, cx fw.Context, _ usecase.Authorized[SealPallet], l usecase.Loaded[Pallet], _ database.Conn) (*usecase.Plan[PalletSealed], error) {
 	p := l.Get()
 	if p.Sealed {
 		return usecase.NoChangeBecause[PalletSealed]("already sealed"), nil

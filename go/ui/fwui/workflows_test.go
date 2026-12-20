@@ -49,7 +49,7 @@ func (wfStartUC) Authorize(context.Context, fw.Context, map[string]string) (usec
 	return usecase.Public(), nil
 }
 
-func (u wfStartUC) Execute(_ context.Context, cx fw.Context, a usecase.Authorized[map[string]string], _ *database.DB) (*usecase.Plan[wfStartEvt], error) {
+func (u wfStartUC) Execute(_ context.Context, cx fw.Context, a usecase.Authorized[map[string]string], _ database.Conn) (*usecase.Plan[wfStartEvt], error) {
 	started, err := workflow.Start(u.wf, cx, u.kind, a.Command())
 	if err != nil {
 		return nil, err
@@ -80,7 +80,7 @@ func (wfSignalUC) Authorize(context.Context, fw.Context, wfSignalCmd) (usecase.G
 	return usecase.Public(), nil
 }
 
-func (u wfSignalUC) Execute(_ context.Context, cx fw.Context, a usecase.Authorized[wfSignalCmd], _ *database.DB) (*usecase.Plan[wfSignalEvt], error) {
+func (u wfSignalUC) Execute(_ context.Context, cx fw.Context, a usecase.Authorized[wfSignalCmd], _ database.Conn) (*usecase.Plan[wfSignalEvt], error) {
 	resumed, err := workflow.Resume(u.wf, cx, u.token.For(a.Command().RunID), "approved")
 	if err != nil {
 		return nil, err

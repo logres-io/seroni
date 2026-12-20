@@ -111,6 +111,7 @@ function rig(step?: Step, failure?: DbError, times = Number.POSITIVE_INFINITY, u
     execSimple: simple,
     commit: async () => at("COMMIT", undefined),
     rollback: async () => ok(undefined),
+    _afterCommit: () => {},
   } as unknown as Tx;
   const db = { name: "main", _client: { begin: async () => at("BEGIN", tx) } } as unknown as Db;
   const sink: OutboxSink = {

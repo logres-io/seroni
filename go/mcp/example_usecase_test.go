@@ -50,7 +50,7 @@ func (CancelOrderUseCase) Authorize(_ context.Context, cx fw.Context, _ CancelOr
 }
 
 // Load finds the order of the caller's client.
-func (u CancelOrderUseCase) Load(ctx context.Context, cx fw.Context, cmd usecase.Authorized[CancelOrder], db *database.DB) (usecase.Loaded[Order], bool, error) {
+func (u CancelOrderUseCase) Load(ctx context.Context, cx fw.Context, cmd usecase.Authorized[CancelOrder], db database.Conn) (usecase.Loaded[Order], bool, error) {
 	return u.Orders.Find(ctx, db, cx.Client(), cmd.Command().OrderID)
 }
 
@@ -60,7 +60,7 @@ func (CancelOrderUseCase) WhenMissing() *usecase.Error {
 }
 
 // Execute plans the update and the event.
-func (u CancelOrderUseCase) Execute(_ context.Context, cx fw.Context, cmd usecase.Authorized[CancelOrder], order usecase.Loaded[Order], _ *database.DB) (*usecase.Plan[OrderCancelled], error) {
+func (u CancelOrderUseCase) Execute(_ context.Context, cx fw.Context, cmd usecase.Authorized[CancelOrder], order usecase.Loaded[Order], _ database.Conn) (*usecase.Plan[OrderCancelled], error) {
 	id := order.Get().ID
 	ev := OrderCancelled{Meta: u.Events.Metadata(cx, orderCancelled, id), OrderID: id}
 	return usecase.NewPlan(ev, usecase.Update(order.With(order.Get()), u.Orders)), nil

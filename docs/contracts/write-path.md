@@ -161,7 +161,7 @@ compose **multiple** use cases into a single atomic transaction:
      outer command's sealed `AuthorizedProof`.
    - Java: `useCases.plan(uc, ctx, cmd)`.
    - TypeScript: `runner.plan(uc, ctx, auth, cmd)` — requires the outer command's sealed `Authorized`.
-   - Rust: `seroni_usecase::plan_of(&uc, &ctx, auth, db, &cmd)` (or `plan_loaded_of`, `use_cases.plan`).
+   - Rust: `seroni_usecase::plan_of(&uc, &ctx, auth, db, &cmd)` (or `plan_loaded_of`, `use_cases.plan`), where `db` is the reader the composing use case was handed.
    Each runs the sub-use-case's `validate`, optional `load` + `authorizeLoaded`, and `execute`.
    Coarse authorization belongs to the outer command (supporting least-privilege composite
    permissions); use the `planAuthorized` / `PlanAuthorizedOf` / `plan_authorized_of` variant when
@@ -219,7 +219,7 @@ is `CONFLICT` / `STALE_AGGREGATE`. `n` is 2 to 10.
 Application code never begins, commits or rolls back a transaction, and never writes outside a
 plan in a use case.
 
-## 4a. Running inside the caller's transaction (amendment 2026-10-18, friction F13)
+## 4a. Running inside the caller's transaction (amendment 2026-10-18, friction F13; amended 2026-12-20)
 
 `UseCases.run(useCase, context, command, Tx joined)` runs the same attempts on the caller's
 connection instead of opening its own, so a use case composes with work that owns the transaction
@@ -227,20 +227,68 @@ connection instead of opening its own, so a use case composes with work that own
 
 1. `joined` is `Tx.of(connection)` for a connection in a transaction (auto-commit off); anything
    else is an `IllegalArgumentException` (a programming error, not an outcome).
-2. Steps 1 to 3 of section 4 are unchanged. Steps 4 to 6 become: take a savepoint, apply the plan's
-   writes, the events and the audit row on the caller's connection, release the savepoint. **The
-   runner never begins, commits or rolls back the caller's transaction**; `Committed` means "applied
-   in your transaction", visible to others when the caller commits and gone if the caller rolls back.
-3. A stale aggregate, a serialization failure, a deadlock, a unique violation or any other failed
-   step rolls the attempt back **to the savepoint**: the caller's earlier work in the transaction
-   survives and the transaction stays usable. The result and the conflict policy are those of
-   section 4. A retry runs the whole attempt again on the same transaction.
+2. Step 1 of section 4 (validate, authorize) is unchanged: it touches no database. Then the
+   attempt **takes a savepoint**, and everything else runs under it on the caller's connection:
+   step 2 (load, the record-level check, execute), the checks of step 3, the plan's writes, the
+   events and the audit row. Then the savepoint is released. **The runner never begins, commits or
+   rolls back the caller's transaction**; `Committed` means "applied in your transaction", visible
+   to others when the caller commits and gone if the caller rolls back. *(Amended 2026-12-20: the
+   savepoint was taken after execute, around the writes only.)*
+3. A stale aggregate, a serialization failure, a deadlock, a unique violation, **a read that fails
+   in load or execute**, or any other failed step rolls the attempt back **to the savepoint**: the
+   caller's earlier work in the transaction survives and the transaction stays usable. A run that
+   is rejected or changes nothing leaves the transaction as it found it. The result and the
+   conflict policy are those of section 4. A retry runs the whole attempt again on the same
+   transaction.
 4. The isolation level is the caller's. Retrying a conflict assumes READ COMMITTED (what `once`
    uses): under a stronger level the retry would read the same snapshot and conflict again.
-5. What does **not** join: reads a use case makes through its repository's `find(db, ...)` use the
-   database's own connections, so they do not see the caller's uncommitted writes; and anything that
-   is not the database. An HTTP call, an email or a message send is outside every transaction and is
-   not made atomic by this: make such a call idempotent (the dispatch job id is the key).
+5. **Reads join** *(amended 2026-12-20; they did not)*. What load and execute read through the
+   connection the runner hands them is read on the caller's connection, inside the caller's
+   transaction:
+   - the use case **sees the caller's uncommitted writes**, and those of an earlier joined run in
+     the same transaction. A second run on a record the first one changed finds the version the
+     first left, so it is not stale; a run can load what the caller inserted a statement earlier;
+   - the run **takes no second connection**. The old rule made a joined run wait for a pooled
+     connection while holding the caller's, so a pool whose connections were all held by callers
+     in a joined run waited on itself until a time-out;
+   - a plan composed from another use case (section 3b) reads on the same connection, because the
+     composing use case hands its own on.
+
+   In Go, Rust and TypeScript a use case that reads from a database handle it kept (not the
+   connection it was handed) still reads on the pool, outside the transaction: that is the mistake
+   this rule exists to prevent, and no analyzer sees it. In Java there is nothing to hand over
+   (the use case holds its `Database`), so the runner binds the caller's connection to that
+   `Database` for the phases, and only another `Database` instance reads elsewhere. What a run
+   reads when it is **not** joined is unchanged: on the pool, before its transaction begins.
+6. What does **not** join is anything that is not the database. An HTTP call, an email or a
+   message send is outside every transaction and is not made atomic by this: make such a call
+   idempotent (the dispatch job id is the key).
+7. **After-commit functions wait for the caller's commit** *(amended 2026-12-20; section 7,
+   "a function run after the commit")*. The functions of a joined run are handed to the caller's
+   transaction when the savepoint is released. The transaction's owner runs them once, in the
+   order the runs were applied, after its commit succeeds; a rollback, or a commit that fails,
+   drops them. A run rolled back to its savepoint leaves none. So a joined run needs a transaction
+   whose commit the framework sees, which is every transaction a framework helper hands to
+   application code; one that is not is refused (Go and TypeScript: `INTERNAL` / `BEGIN`, logged
+   as a bug; Java: `IllegalArgumentException`, as for auto-commit; Rust has no such transaction).
+
+Per language (2026-12-20):
+
+| | the connection load and execute are handed | who runs the after-commit functions |
+|---|---|---|
+| Go | `database.Conn` (was `*database.DB`): the five statement methods sqlc's `DBTX` asks for, so `dbq.New(db)`. `*database.DB` is one (the pool); in a joined run it is the savepoint. `Repository.Find(ctx, db, ...)`, `PlanOf(ctx, cx, auth, db, uc, cmd)` and its three siblings, `Defined.Plan(ctx, cx, auth, db, cmd)` and `Defined.PlanAuthorized(ctx, cx, db, cmd)` take it | every transaction the framework hands out is begun through the internal `dbtx.Own`, whose `Commit` runs them and whose `Rollback` drops them |
+| Java | unchanged in signature: `Repository.find(Database db, ...)`. For the phases of a joined attempt the runner binds the caller's connection to its `Database`, and `db.dataSource().getConnection()` answers with it (closing it does nothing; ending the transaction through it throws). Framework code that begins a transaction of its own, or reads state that is no part of a use case (a flag, a lock, a session), takes `db.pooledDataSource()`, which is never bound | the connection every `Database` hands out: its `commit()` runs them, its `rollback()` and `close()` drop them. A joined run on a connection that is not a framework `Database`'s is an `IllegalArgumentException` |
+| Rust | `&Reader<'_>` (was `&Db`): `reader.conn().await?` is the connection to run one statement on, a pooled one or the caller's. In a joined run the reader serialises its users, so the guard is for one statement. `UseCases::plan` and its variants take the reader as an argument | `Tx::commit` runs them after the database commit; `Tx::rollback`, a failed commit and dropping the `Tx` drop them. A run of its own uses the same queue |
+| TypeScript | unchanged: `Db \| Tx`, the caller's `Tx` in a joined run (it already was; the savepoint is new) | the runner queues them through `Tx._afterCommit` (the framework's own member); `OwnedTx.commit()` runs them in order after the database commit, and `rollback()` or a failed commit drops them. A hand-made `Tx` without the member is refused |
+
+**Go: the transaction's connection is sealed (2026-12-20).** `(*database.Tx).Conn()` returned the
+`pgx.Tx`, whose `Commit` and `Rollback` a repository or a receiver's work could call. It returns a
+`database.Conn` now, a type of the framework's own with no way to the transaction's end, and
+`mail.Mails.Send`, `doclinks.Links.Write` and `push.Pushes.Publish` take the `*database.Tx` the
+helper handed out, not a `pgx.Tx`. (`push.Pushes.PublishBatch` keeps the `pgx.Tx`: it is the
+host's call, and a host begins its own transactions.) The analyzer `writeboundary` reports a write statement (`Exec`, `CopyFrom`, `SendBatch`)
+on the `database.Conn` or `*database.DB` inside `Load`, `Execute` or an HTTP handler: the
+connection a use case is handed is for reading.
 
 ## 5. Errors
 
@@ -322,10 +370,33 @@ processor reads them unchanged:
   migration by other means has the table; it must not also run this module's migration;
 - an event row has type `EVENT`, the event's message group, the `CreateEventDto` JSON payload,
   status `0`, and `client_id` set;
-- the audit row has type `AUDIT_LOG` and the `CreateAuditLogDto` JSON: entity type and id from the
-  first aggregate (or the event subject), operation = the use case name, principal, time,
+- the audit row has type `AUDIT_LOG` and the `CreateAuditLogDto` JSON: entity type and id of the
+  **audit subject** (below), operation = the use case name, principal, time,
   correlation id, client. Command data is included only when the command implements
   `AuditData`, which returns the map to record.
+- **The audit subject** *(amended 2026-12-20; it used to be "the first aggregate step", which
+  made the subject depend on the order the steps were written in whenever a module's step was an
+  aggregate step)*. In this order:
+  1. the plan's **first aggregate step**, wherever it sits among the other steps. A framework
+     module's step is never an aggregate step, whatever it writes;
+  2. without one, the subject that a **module's step names**. One module names one: the long-run
+     start (`LongRun` and the run's id, long-running-operations contract section 5). A workflow's
+     start, resume and cancel name none, and neither do mail, metering and document links;
+  3. without that, the first event's subject (`domain.aggregate.id`: the aggregate and the id).
+
+  So a use case that saves an order and starts a long run or a workflow is audited as the order,
+  whichever step was written first. An append may stand beside a step that names a subject without
+  an aggregate step (the audit row has its subject); beside module steps that name none, a plan of
+  appends is still refused. A step that names a subject without a type or without an id fails the
+  run as `INTERNAL` / `INVALID_STATEMENT`, logged as a bug. The module seam that names a subject,
+  built in all four languages 2026-12-20: Go `usecase.StatementNaming(cx, entity, write)`; Java
+  `ModuleStep.statementNaming(context, entityType, entityId, write)`; Rust
+  `ModuleStep::statement_naming`; TypeScript the `auditEntity` of a `ModuleStep`. Before this
+  amendment the long-run start was an aggregate step in Go and Java (so it took the audit row when
+  it was written before the application's aggregate), named nothing in Rust, and in TypeScript
+  kept the subject when it was added first. Java's refusal of a plan of appends alone is made
+  when the plan is built and is unchanged; the case "an append beside a module step" is not tested
+  in Java.
 - `clientCode` in both payloads is the `ClientId` value. (In FlowCatalyst mode the client id is
   the platform client's identifier.) *Amended 2026-11-18:* not when the context's client is
   `ClientId.PLATFORM` (`_platform`): then neither payload has a `clientCode` member, as a
@@ -386,7 +457,7 @@ processor reads them unchanged:
   `APPEND_ONLY_PLAN`. At step 3 an item of an unknown type, without an id or with an id over 26
   characters, or without a payload, fails as `INTERNAL` / `INVALID_OUTBOX_ITEM`, logged as a bug; a
   failure to write it is `INTERNAL` with the step code `OUTBOX`. An application never makes one:
-  it calls the module (`metering.Meters.Record`). Java built 2026-12-04 (below); Rust not yet. TypeScript: a
+  it calls the module (`metering.Meters.Record`). Java built 2026-12-04 (below). Rust: `ModuleStep::item`. TypeScript: a
   `ModuleStep` of `@seroni/usecase` whose `write` has the stage `outbox`, added with `andStep`.
 - *Amended 2026-12-04 (mail contract, section 15; coordinator ruling): a function run after the
   commit, as a plan step.* A framework module that counts or logs what a run wrote adds
@@ -396,13 +467,16 @@ processor reads them unchanged:
   steps, after the run's transaction commits and before `Run` returns, with the run's context (the
   one `Run` was given, carrying the run's span), so a line logged with it carries `trace_id` and
   `span_id`. It runs for the attempt that committed only: never for an
-  attempt discarded by a conflict, never when the run fails or rolls back. **Limit:** in a joined
-  run (section 4a) the runner cannot see the caller's commit, so `fn` runs when the run's savepoint
-  is released, and the caller's transaction may still roll back afterwards. A panic in `fn` is
+  attempt discarded by a conflict, never when the run fails or rolls back. **In a joined run**
+  (section 4a, item 7; amended 2026-12-20) `fn` runs after the **caller's** commit, not when the
+  run's savepoint is released, and never when the caller rolls back; it then runs after the joined
+  `Run` has returned, still with the run's context. *(Until 2026-12-20 it ran when the savepoint
+  was released, so a mail sent with a direct driver went out for a transaction that then rolled
+  back.)* A panic in `fn` is
   recovered and logged at ERROR, and the run stays committed; a nil `fn` does nothing. A `NoChange`
   plan has no steps, so it carries none. It is the modules' seam (the mail module's metric and log
   line); an application's after-commit work is a receiver of the event, not this. Java built
-  2026-12-04 (below); Rust not yet. TypeScript: the `afterCommit` of a `ModuleStep` (`@seroni/usecase`).
+  2026-12-04 (below). Rust: `ModuleStep::after_commit` and `after_commit_async`, whose function is `'static` because it can outlive the run. TypeScript: the `afterCommit` of a `ModuleStep` (`@seroni/usecase`).
 - *Amended 2026-12-04 (mail contract, sections 4 and 15): the item type `MAIL`, an item outside a
   run, and a group of steps.* The closed set of item types is `USAGE` and `MAIL` (Go
   `usecase.OutboxMail`, an outbound mail, delivered to `POST /api/mail/batch`); a mail row is written
@@ -413,7 +487,7 @@ processor reads them unchanged:
   refuse is an error and nothing is written. `usecase.Steps(steps...)` is one value standing for
   several steps, which `NewPlan` puts in its place in order, so a module whose one thing needs two
   steps (a mail: its row, then its report after the commit) hands the caller one; a nil step in it
-  is refused like any nil step. Java built 2026-12-04 (below); Rust not yet.
+  is refused like any nil step. Java built 2026-12-04 (below). Rust: `ModuleStep::steps`.
 - *Java (2026-12-04): the three amendments above.* A Java plan's steps each carry an event, so a
   module's step is a type of its own, `ModuleStep` (sealed: `Item`, `AfterCommit`, `Group`), made
   with `ModuleStep.item(OutboxItem, Runnable written)` (or without `written`),
@@ -430,7 +504,10 @@ processor reads them unchanged:
   An after-commit function is a `Runnable`, run after the attempt's connection is closed and before
   `run` returns, inside the run's span (Java's span travels in a `ScopedValue`, so a line logged in
   it carries `trace_id` and `span_id` through the `MDC`); a `RuntimeException` from it is logged at
-  ERROR and the run stays `Committed`. A null step is refused where the group or the step is made
+  ERROR and the run stays `Committed`. In a joined run (section 4a) it is queued on the caller's
+  connection when the savepoint is released and runs after the caller's `commit()`, with the span
+  the run had when it queued it (the `ScopedValue` is bound again for the call, so the `MDC` still
+  carries the run's `trace_id` and `span_id` though the run has returned). A null step is refused where the group or the step is made
   (`NullPointerException` from `List.copyOf`; inside `execute` that is `INTERNAL` / `EXECUTE`, as in
   Go). Tests: `ModuleStepTest`.
 - *Amended 2026-12-04 (document-links contract, section 7 and decision 12, approved by the owner):
@@ -450,7 +527,7 @@ processor reads them unchanged:
   application never makes one: it calls the module (`doclinks.Link.Step`, `doclinks.Links.Revoke`);
   its own rows are aggregates or appends. Java: the Java mail port settled how a Java plan carries a
   module's row, a `ModuleStep` (the Java note above), not `plan.andMail`; Java built the statement
-  step with the document links (2026-12-04, below). Rust not yet. TypeScript: the `write` of a `ModuleStep`
+  step with the document links (2026-12-04, below). Rust: `ModuleStep::Statement`. TypeScript: the `write` of a `ModuleStep`
   (`@seroni/usecase`, bound to its `client`; `CROSS_CLIENT_WRITE` for another), added with `andStep`.
 - *Java (2026-12-04): the statement step.* `ModuleStep.Statement(ClientId client, ModuleStep.Write
   write)`, the fourth kind of the sealed `ModuleStep`, made with `ModuleStep.statement(Context,
@@ -782,11 +859,13 @@ rows to records); M2b replaces hand-written mapping with generated code.
 
 ## Conformance vectors (2026-10-18)
 
-`conformance/usecase/scenarios.json` (54 scenarios, written by `UseCaseScenariosConformanceTest` against
+`conformance/usecase/scenarios.json` (56 scenarios, written by `UseCaseScenariosConformanceTest` against
 PostgreSQL): the phase order and which phases run (section 3a), conflicts under `fail` and `retry`,
 SQLSTATE `40001`, `40P01` and `23505`, every step code (`VALIDATE` through `COMMIT`, `BEGIN` included),
 `CROSS_CLIENT_WRITE`, `INTERRUPTED`, and the joined runs of section 4a (commit and rollback by the caller,
-the savepoint, a retry on the caller's transaction, the auto-commit argument error). The sink's events stand for
+the savepoint, a retry on the caller's transaction, the auto-commit argument error, and since 2026-12-20 a
+run that edits the row the caller inserted in the same transaction and a second run on the record the first
+changed). The sink's events stand for
 the outbox rows (`outbox/outbox.json` covers the rows themselves). Not in the contract and not in the vector:
 the joined run names its savepoint-release step `SAVEPOINT`, and a repository that affects more than one row is
 `INTERNAL`/`PERSIST`. The codes `PERMISSION_REQUIRED` and `NOT_AUTHORIZED` do not exist in the Java framework

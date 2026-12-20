@@ -13,7 +13,7 @@ use seroni_core::{
     ClientId, Clock, Context, Declarations, Id, IdKind, IdPrefix, Ids, MigrationFile, MigrationSet,
     Module, ModuleId, Permission,
 };
-use seroni_db::{Db, DbError, PgTimestamptz, Tx};
+use seroni_db::{Db, DbError, PgTimestamptz, Reader, Tx};
 use seroni_http::openapi::{ApiSchema, OperationSpec};
 use seroni_http::{
     HttpError, OperationBuilder, Request, RouteOptions, Router, json_response, map_service_error,
@@ -392,7 +392,7 @@ impl SampleItemRepository {
 impl Repository<SampleItem> for SampleItemRepository {
     async fn find(
         &self,
-        db: &Db,
+        db: &Reader<'_>,
         client: &ClientId,
         id: &SampleItemId,
     ) -> Result<Option<Loaded<SampleItem>>, DbError> {
@@ -411,7 +411,7 @@ impl Repository<SampleItem> for SampleItemRepository {
             id as &SampleItemId,
             client as &ClientId,
         )
-        .fetch_optional(db.pool())
+        .fetch_optional(&mut *db.conn().await?)
         .await?;
 
         maybe_row.map(SampleItemRow::into_loaded).transpose()
@@ -584,7 +584,7 @@ impl UseCase for OpenSampleItemUseCase {
         &'a self,
         ctx: &'a Context,
         cmd: Authorized<'a, OpenSampleItem>,
-        _db: &'a Db,
+        _db: &'a Reader<'_>,
     ) -> Result<Plan<'a, SampleItemOpened>, UseCaseError> {
         let id: SampleItemId = self.ids.next();
         let now = self.clock.now();
@@ -641,7 +641,7 @@ impl UseCase for CloseSampleItemUseCase {
         &'a self,
         ctx: &'a Context,
         cmd: Authorized<'a, CloseSampleItem>,
-        db: &'a Db,
+        db: &'a Reader<'_>,
     ) -> Result<Plan<'a, SampleItemClosed>, UseCaseError> {
         let loaded = self
             .repo
@@ -695,7 +695,7 @@ impl UseCase for FlagSampleItemUseCase {
         &'a self,
         ctx: &'a Context,
         cmd: Authorized<'a, FlagSampleItem>,
-        db: &'a Db,
+        db: &'a Reader<'_>,
     ) -> Result<Plan<'a, SampleItemFlagged>, UseCaseError> {
         let loaded = self
             .repo
@@ -1117,7 +1117,7 @@ pub fn mount_routes(
                     return Err(not_found_http());
                 };
                 let loaded = repo
-                    .find(&db, ctx.client(), &id)
+                    .find(&db.reader(), ctx.client(), &id)
                     .await
                     .map_err(db_error_http)?
                     .ok_or_else(not_found_http)?;
@@ -1156,7 +1156,7 @@ pub fn mount_routes(
                     return Err(HttpError::unavailable("use case produced no event", 5));
                 };
                 let loaded = repo
-                    .find(&db, ctx.client(), &opened.sample_item_id)
+                    .find(&db.reader(), ctx.client(), &opened.sample_item_id)
                     .await
                     .map_err(db_error_http)?
                     .ok_or_else(not_found_http)?;
@@ -1194,7 +1194,7 @@ pub fn mount_routes(
                     .await
                     .map_err(map_service_error)?;
                 let loaded = repo
-                    .find(&db, ctx.client(), &id)
+                    .find(&db.reader(), ctx.client(), &id)
                     .await
                     .map_err(db_error_http)?
                     .ok_or_else(not_found_http)?;

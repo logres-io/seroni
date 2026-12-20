@@ -20,7 +20,7 @@ use seroni_core::{
     AppBuilder, AppName, ApplicationCode, Boot, ClientId, Clock, Context, Declarations, Ids,
     ManualClock, Module, ModuleId, Permission, PrincipalId, Secret, ServiceError, StartupError,
 };
-use seroni_db::{DatabaseModule, Databases, Db};
+use seroni_db::{DatabaseModule, Databases, Db, Reader};
 use seroni_http::{DispatcherConfig, HttpError, Request, Router, TestClient};
 use seroni_locks::{Locks, MemoryLockStore};
 use seroni_logres::{
@@ -28,12 +28,12 @@ use seroni_logres::{
 };
 use seroni_longrun::testing::LongRunTestPlatform;
 use seroni_longrun::{
-    CODE_CHECKPOINT_TOO_LARGE, CODE_LIMIT, CODE_MAX_STEPS_EXCEEDED, CODE_PARAMS_TOO_LARGE,
-    CODE_RESULT_TOO_LARGE, CODE_STEP_FAILED, CODE_TIMED_OUT, Delivery, ENDPOINT_NAME, Ended, Kind,
-    LOCAL_TARGET, ListOptions, LongRunModule, LongRunPushes, LongRuns, Progress,
-    RESULT_LINK_EXPIRY, ResultObject, RunPage, RunView, StartError, State, StepError, StepOutcome,
-    TABLE_NAME, any_topic_pattern, ended_type, job_code_pattern, long_runs_definitions, object_key,
-    object_prefix, operation_specs, own_topic_pattern, table,
+    AUDIT_ENTITY_TYPE, CODE_CHECKPOINT_TOO_LARGE, CODE_LIMIT, CODE_MAX_STEPS_EXCEEDED,
+    CODE_PARAMS_TOO_LARGE, CODE_RESULT_TOO_LARGE, CODE_STEP_FAILED, CODE_TIMED_OUT, Delivery,
+    ENDPOINT_NAME, Ended, Kind, LOCAL_TARGET, ListOptions, LongRunModule, LongRunPushes, LongRuns,
+    Progress, RESULT_LINK_EXPIRY, ResultObject, RunPage, RunView, StartError, State, StepError,
+    StepOutcome, TABLE_NAME, any_topic_pattern, ended_type, job_code_pattern,
+    long_runs_definitions, object_key, object_prefix, operation_specs, own_topic_pattern, table,
 };
 use seroni_objectstore::{MemoryStore, ObjectStores, ObjectStoresModule};
 use seroni_partitions::{Interval, PartitionKey, PartitionManager, PassTrigger};
@@ -128,7 +128,7 @@ where
         &'a self,
         ctx: &'a Context,
         _cmd: Authorized<'a, Self::Command>,
-        _db: &'a Db,
+        _db: &'a Reader<'_>,
     ) -> Result<Plan<'a, Self::Event>, UseCaseError> {
         let (run_id, steps) = (self.f)(ctx)?;
         let meta = EventMetadata::new(
@@ -1688,4 +1688,26 @@ async fn failed_usecase_rolls_back_run_and_delayed_step_honors_schedule() {
     let done = rig.runs.view(&ann, &run_id).await.unwrap();
     assert_eq!(done.state, State::Succeeded);
     assert_eq!(done.result, Some(json!(42)));
+}
+
+#[tokio::test]
+async fn a_use_case_that_only_starts_a_run_is_audited_as_the_long_run() {
+    let rig = try_rig(RigOpts::default()).await.unwrap();
+    let kind = Kind::<(), i32, i32>::new("audited-work");
+    rig.runs
+        .handle(kind.clone(), |_step| {
+            Box::pin(async move { Ok(StepOutcome::done(1)) })
+        })
+        .unwrap();
+    let ann = user_ctx("acme", "usr_ann", &[]);
+    let run_id = rig.start_via_usecase(&ann, &kind, &()).await.unwrap();
+
+    let audit: String =
+        sqlx::query_scalar("SELECT payload FROM outbox_messages WHERE type = 'AUDIT_LOG'")
+            .fetch_one(rig.db.pool())
+            .await
+            .unwrap();
+    let audit: Value = serde_json::from_str(&audit).unwrap();
+    assert_eq!(audit["entityType"], AUDIT_ENTITY_TYPE);
+    assert_eq!(audit["entityId"], run_id.as_str());
 }

@@ -74,7 +74,7 @@ func (e *env) journal(t *testing.T) []string {
 func TestAppendedRowsAreWrittenInPlanOrderAndTheAggregateIsTheAuditSubject(t *testing.T) {
 	t.Parallel()
 	e := newJournalEnv(t)
-	d := e.define(t, testCase{execute: func(_ context.Context, cx fw.Context, c cmd, _ *database.DB) (*usecase.Plan[thingEvent], error) {
+	d := e.define(t, testCase{execute: func(_ context.Context, cx fw.Context, c cmd, _ database.Conn) (*usecase.Plan[thingEvent], error) {
 		t1 := thing{id: "thg_journal", name: c.Name}
 		return usecase.NewPlan(e.created(cx, t1),
 			usecase.Append(entry{client: cx.Client(), thing: t1.id, note: "before"}, journal{}), // first in the plan, yet not the audit subject
@@ -100,7 +100,7 @@ func TestAppendedRowsAreWrittenInPlanOrderAndTheAggregateIsTheAuditSubject(t *te
 func TestAnAppendIsRolledBackWithTheRestOfThePlan(t *testing.T) {
 	t.Parallel()
 	e := newJournalEnv(t)
-	d := e.define(t, testCase{execute: func(_ context.Context, cx fw.Context, c cmd, _ *database.DB) (*usecase.Plan[thingEvent], error) {
+	d := e.define(t, testCase{execute: func(_ context.Context, cx fw.Context, c cmd, _ database.Conn) (*usecase.Plan[thingEvent], error) {
 		t1 := thing{id: "thg_rolled", name: c.Name}
 		return usecase.NewPlan(e.created(cx, t1),
 			usecase.Append(entry{client: cx.Client(), thing: t1.id, note: "lost"}, journal{}),
@@ -117,7 +117,7 @@ func TestAnAppendIsRolledBackWithTheRestOfThePlan(t *testing.T) {
 func TestAFailingAppendFailsThePersistStep(t *testing.T) {
 	t.Parallel()
 	e := newJournalEnv(t)
-	d := e.define(t, testCase{execute: func(_ context.Context, cx fw.Context, c cmd, _ *database.DB) (*usecase.Plan[thingEvent], error) {
+	d := e.define(t, testCase{execute: func(_ context.Context, cx fw.Context, c cmd, _ database.Conn) (*usecase.Plan[thingEvent], error) {
 		t1 := thing{id: "thg_failing", name: c.Name}
 		return usecase.NewPlan(e.created(cx, t1),
 			usecase.Insert(usecase.NewFresh(cx, t1), thingRepo{}),
@@ -146,13 +146,13 @@ func TestAConflictedAttemptLeavesNoAppendAndTheRetryAppendsOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := e.define(t, testCase{attempts: &attempts, execute: func(ctx context.Context, cx fw.Context, c cmd, db *database.DB) (*usecase.Plan[thingEvent], error) {
+	d := e.define(t, testCase{attempts: &attempts, execute: func(ctx context.Context, cx fw.Context, c cmd, db database.Conn) (*usecase.Plan[thingEvent], error) {
 		loaded, found, err := thingRepo{}.Find(ctx, db, cx.Client(), id)
 		if err != nil || !found {
 			return nil, errors.New("not found")
 		}
 		if attempts.Load() == 1 { // someone else commits between the load and the write
-			if _, err := db.Pool().Exec(ctx, "UPDATE things SET version = version + 1 WHERE id = $1", id); err != nil {
+			if _, err := db.Exec(ctx, "UPDATE things SET version = version + 1 WHERE id = $1", id); err != nil {
 				return nil, err
 			}
 		}
@@ -177,7 +177,7 @@ func TestAConflictedAttemptLeavesNoAppendAndTheRetryAppendsOnce(t *testing.T) {
 func TestAPlanOfAppendsOnlyIsRefused(t *testing.T) {
 	t.Parallel()
 	e := newJournalEnv(t)
-	d := e.define(t, testCase{execute: func(_ context.Context, cx fw.Context, _ cmd, _ *database.DB) (*usecase.Plan[thingEvent], error) {
+	d := e.define(t, testCase{execute: func(_ context.Context, cx fw.Context, _ cmd, _ database.Conn) (*usecase.Plan[thingEvent], error) {
 		t1 := thing{id: "thg_none"}
 		return usecase.NewPlan(e.created(cx, t1), usecase.Append(entry{client: cx.Client(), thing: t1.id, note: "alone"}, journal{})), nil
 	}})

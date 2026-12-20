@@ -12,6 +12,9 @@ import (
 type statementStep struct {
 	client fw.ClientID
 	write  func(ctx context.Context, tx *database.Tx) error
+	// subject is what the audit row names when the plan has no aggregate step (named says it is set)
+	subject Entity
+	named   bool
 }
 
 // Statement returns the plan step that runs write in the attempt's transaction, in plan order
@@ -35,6 +38,20 @@ func Statement(cx fw.Context, write func(ctx context.Context, tx *database.Tx) e
 	return statementStep{client: cx.Client(), write: write}
 }
 
+// StatementNaming is [Statement] for a module whose step is a thing of its own that the audit row
+// may name: subject is the audit row's subject when the plan has no aggregate step, wherever
+// this step sits among the others (write-path contract section 7). An aggregate step of the
+// application always comes first: a use case that saves an order and starts a long run is audited
+// as the order, in whichever order the two steps were written. With no aggregate step and no
+// naming statement, the subject is the first event's.
+//
+// The long-run module's start step is the one user (subject: LongRun and the run's id). An append
+// may stand beside a naming statement without an aggregate step, since the audit row has its
+// subject.
+func StatementNaming(cx fw.Context, subject Entity, write func(ctx context.Context, tx *database.Tx) error) Step {
+	return statementStep{client: cx.Client(), write: write, subject: subject, named: true}
+}
+
 func (statementStep) step()                                  {}
 func (statementStep) aggregate() (fw.ClientID, Entity, bool) { return fw.ClientID{}, Entity{}, false }
 
@@ -52,6 +69,8 @@ func (s statementStep) check(cx fw.Context) (code string, err error) {
 		return "INVALID_STATEMENT", errors.New("a usecase.Statement without a function")
 	case s.client != cx.Client():
 		return "CROSS_CLIENT_WRITE", errors.New("a usecase.Statement made for another client")
+	case s.named && (s.subject.Type == "" || s.subject.ID == ""):
+		return "INVALID_STATEMENT", errors.New("a usecase.StatementNaming without an entity type or id")
 	}
 	return "", nil
 }

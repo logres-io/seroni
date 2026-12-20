@@ -56,7 +56,7 @@ func (RequestInvoiceExportUseCase) Authorize(_ context.Context, cx fw.Context, _
 // exactly when the use case committed. The Step is the plan's only write, and a plan needs an
 // aggregate step: the run's record is one. A client at its MaxActive limit refuses the plan with
 // BUSINESS_RULE / LONG_RUN_LIMIT.
-func (u RequestInvoiceExportUseCase) Execute(_ context.Context, cx fw.Context, cmd usecase.Authorized[RequestInvoiceExport], _ *database.DB) (*usecase.Plan[InvoiceExportRequested], error) {
+func (u RequestInvoiceExportUseCase) Execute(_ context.Context, cx fw.Context, cmd usecase.Authorized[RequestInvoiceExport], _ database.Conn) (*usecase.Plan[InvoiceExportRequested], error) {
 	run, err := longrun.Start(u.Runs, cx, invoiceExportKind, InvoiceExportParams{Since: cmd.Command().Since})
 	if err != nil {
 		return nil, err

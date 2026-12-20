@@ -74,7 +74,7 @@ func (sendInvoice) Authorize(context.Context, fw.Context, plan) (usecase.Grant, 
 	return usecase.Public(), nil
 }
 
-func (u sendInvoice) Execute(_ context.Context, cx fw.Context, a usecase.Authorized[plan], _ *database.DB) (*usecase.Plan[issued], error) {
+func (u sendInvoice) Execute(_ context.Context, cx fw.Context, a usecase.Authorized[plan], _ database.Conn) (*usecase.Plan[issued], error) {
 	steps, err := a.Command()(cx)
 	if err != nil {
 		return nil, err

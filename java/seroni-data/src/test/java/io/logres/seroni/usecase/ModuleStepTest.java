@@ -300,7 +300,7 @@ class ModuleStepTest {
   }
 
   @Test
-  void inAJoinedRunAnAfterCommitFunctionRunsWhenTheSavepointIsReleased() throws Exception {
+  void inAJoinedRunAnAfterCommitFunctionRunsAfterTheCallersCommitNotWhenTheSavepointIsReleased() throws Exception {
     List<String> seen = new CopyOnWriteArrayList<>();
     try (Connection c = db.dataSource().getConnection()) {
       c.setAutoCommit(false);
@@ -311,10 +311,24 @@ class ModuleStepTest {
               new Create("t1"),
               Tx.of(c));
       assertThat(result).isInstanceOf(UseCaseResult.Committed.class);
-      // it ran before the caller committed: the caller's transaction may still roll back
-      assertThat(seen).containsExactly("events visible outside: 0");
+      // it waits for the caller's commit: the caller's transaction may still roll back
+      assertThat(seen).isEmpty();
+      c.commit();
+      assertThat(seen).containsExactly("events visible outside: 1");
+    }
+  }
+
+  @Test
+  void inAJoinedRunAnAfterCommitFunctionDoesNotRunWhenTheCallerRollsBack() throws Exception {
+    AtomicInteger ran = new AtomicInteger();
+    try (Connection c = db.dataSource().getConnection()) {
+      c.setAutoCommit(false);
+      UseCaseResult<ThingEvent> result =
+          useCases.run(emitting(p -> p.andStep(ModuleStep.afterCommit(ran::incrementAndGet))), ctx(), new Create("t1"), Tx.of(c));
+      assertThat(result).isInstanceOf(UseCaseResult.Committed.class);
       c.rollback();
     }
+    assertThat(ran).hasValue(0);
     assertThat(rows("true")).isZero();
   }
 

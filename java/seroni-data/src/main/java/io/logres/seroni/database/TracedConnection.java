@@ -17,10 +17,14 @@ import java.sql.Savepoint;
 import java.sql.ShardingKey;
 import java.sql.Statement;
 import java.sql.Struct;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.concurrent.Executor;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * A pooled connection whose statements are timed and traced ({@link StatementTracer}). A
@@ -34,6 +38,8 @@ import org.jspecify.annotations.Nullable;
  *   <li>{@code commit}, {@code rollback}, {@code setSavepoint} and {@code releaseSavepoint} are
  *       timed and traced as the statements they send ({@code db COMMIT}, {@code db ROLLBACK},
  *       {@code db SAVEPOINT}, {@code db RELEASE});
+ *   <li>it holds the queue of {@link CommitCallbacks}: {@code commit} runs it after the commit
+ *       succeeded, {@code rollback}, {@code close} and a failed commit drop it;
  *   <li>{@code unwrap} and {@code isWrapperFor} follow the JDBC rule: asked for an interface this
  *       object implements they answer for it, and for anything else they ask the pool's connection,
  *       so {@code unwrap(PGConnection.class)} still reaches the driver.
@@ -44,10 +50,13 @@ import org.jspecify.annotations.Nullable;
  * its rollback of a connection returned dirty), and anything run through an object this class does
  * not wrap: the driver's connection reached with {@code unwrap}, a {@code DatabaseMetaData}.
  */
-final class TracedConnection implements Connection {
+final class TracedConnection implements Connection, CommitCallbacks {
+
+  private static final Logger LOG = LoggerFactory.getLogger(TracedConnection.class);
 
   private final Connection delegate;
   private final StatementTracer tracer;
+  private final List<Runnable> afterCommit = new ArrayList<>();
 
   TracedConnection(Connection delegate, StatementTracer tracer) {
     this.delegate = delegate;
@@ -154,9 +163,51 @@ final class TracedConnection implements Connection {
       delegate.commit();
     } catch (Throwable e) {
       failure = e;
+      dropQueued();
       throw e;
     } finally {
       tracer.end(QueryName.COMMIT, start, span, failure, false);
+    }
+    runQueued();
+  }
+
+  // ---- the queue of functions that wait for the commit ----------------------------------------
+
+  @Override
+  public void afterCommit(Runnable fn) {
+    synchronized (afterCommit) {
+      afterCommit.add(fn);
+    }
+  }
+
+  private boolean hasQueued() {
+    synchronized (afterCommit) {
+      return !afterCommit.isEmpty();
+    }
+  }
+
+  private void dropQueued() {
+    synchronized (afterCommit) {
+      afterCommit.clear();
+    }
+  }
+
+  /** Runs and empties the queue, in order; a function that throws is logged and the rest run. */
+  private void runQueued() {
+    List<Runnable> due;
+    synchronized (afterCommit) {
+      if (afterCommit.isEmpty()) {
+        return;
+      }
+      due = new ArrayList<>(afterCommit);
+      afterCommit.clear();
+    }
+    for (Runnable fn : due) {
+      try {
+        fn.run();
+      } catch (RuntimeException e) {
+        LOG.error("a function that waited for the commit failed; the transaction stays committed", e);
+      }
     }
   }
 
@@ -166,6 +217,7 @@ final class TracedConnection implements Connection {
     Span span = tracer.begin(QueryName.ROLLBACK, "ROLLBACK");
     Throwable failure = null;
     try {
+      dropQueued();
       delegate.rollback();
     } catch (Throwable e) {
       failure = e;
@@ -239,6 +291,7 @@ final class TracedConnection implements Connection {
 
   @Override
   public void close() throws SQLException {
+    dropQueued();
     delegate.close();
   }
 
@@ -384,7 +437,19 @@ final class TracedConnection implements Connection {
 
   @Override
   public void setAutoCommit(boolean autoCommit) throws SQLException {
-    delegate.setAutoCommit(autoCommit);
+    // switching auto-commit on in a transaction commits it (JDBC)
+    boolean commits = autoCommit && hasQueued() && !delegate.getAutoCommit();
+    try {
+      delegate.setAutoCommit(autoCommit);
+    } catch (SQLException | RuntimeException e) {
+      if (commits) {
+        dropQueued();
+      }
+      throw e;
+    }
+    if (commits) {
+      runQueued();
+    }
   }
 
   @Override

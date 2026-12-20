@@ -175,6 +175,40 @@ class WorkflowLedgerTest {
   }
 
   @Test
+  void aWaitWhoseTimeoutTargetTheStateDidNotDeclareFailsTheRunWhenTheWaitIsEnteredAndLeavesNoWaitRowOrTimer(
+      @TempDir Path dir) throws Exception {
+    try (Rig rig = new Rig(dir)) {
+      Workflows wf = rig.engine();
+      Token<String> approval = Token.of("approval", String.class);
+      WorkflowKind<String, Data, String> kind =
+          WorkflowKind.builder("undeclared-timeout", String.class, Data.class, String.class).initialState("prepare").build();
+      wf.register(
+          WorkflowSpec.define(kind, in -> new Data(in))
+              // "expired" is reachable through prepare, so registration passes; the wait's own timeout
+              // target is only known when the wait's function has run
+              .txState("prepare", ctx -> Transition.goTo("approve", ctx.data()), StateOptions.builder().transitionsTo("approve", "expired").build())
+              .waitState(
+                  "approve",
+                  (meta, data) ->
+                      WaitSpec.<Data>create()
+                          .onSignal(approval.forKey(meta.id()), (sc, payload) -> Transition.goTo("paid", sc.data()), WaitMeta.forRole("finance", "Approve"))
+                          .withTimeout(Duration.ofDays(3), "expired", null),
+                  StateOptions.builder().transitionsTo("paid").build())
+              .txState("paid", ctx -> Transition.complete("paid", ctx.data()), StateOptions.builder().terminal().build())
+              .txState("expired", ctx -> Transition.complete("expired", ctx.data()), StateOptions.builder().terminal().build()));
+      String runId = wf.startDirect(rig.cx, kind, "inv_1", WorkflowOptions.StartOptions.create());
+      rig.drain(wf);
+
+      // no time has passed: the run is already over
+      assertThat(rig.column(runId, "state")).isEqualTo("FAILED");
+      assertThat(rig.column(runId, "error_code")).isEqualTo("UNDECLARED_TRANSITION");
+      assertThat(rig.column(runId, "error_message")).contains("approve").contains("expired");
+      assertThat(rig.cell("SELECT count(*) FROM fw_workflow_waits WHERE run_id = '" + runId + "'")).isEqualTo("0");
+      assertThat(rig.jobs).as("no wake timer is left").isEmpty();
+    }
+  }
+
+  @Test
   void aRunThatWaitsIsResumedAndEndsKeepsEveryTransitionInTheLedger(@TempDir Path dir) throws Exception {
     try (Rig rig = new Rig(dir)) {
       Workflows wf = rig.engine();

@@ -35,7 +35,7 @@ pub use outbox::{
     AuditData, AuditEntry, INSERT_SQL, MAX_OUTBOX_ITEM_ID, OutboxItem, OutboxItemType,
     OutboxWriter, Sink, SinkError, migration_set,
 };
-pub use plan::{Appender, ModuleStep, Plan, StatementWrite};
+pub use plan::{Appender, AuditSubject, ModuleStep, Plan, StatementWrite};
 pub use push::{Push, PushValidationError};
 pub use repository::Repository;
 /// The Java `Instant.toString()`, as the outbox payloads carry it (re-exported from `seroni-core`).

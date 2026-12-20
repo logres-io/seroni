@@ -64,7 +64,7 @@ func (PackShipmentUseCase) Authorize(_ context.Context, cx fw.Context, _ PackShi
 }
 
 // Execute plans the insert, the event and a follow-up job for the same service.
-func (u PackShipmentUseCase) Execute(_ context.Context, cx fw.Context, cmd usecase.Authorized[PackShipment], _ *database.DB) (*usecase.Plan[ShipmentPacked], error) {
+func (u PackShipmentUseCase) Execute(_ context.Context, cx fw.Context, cmd usecase.Authorized[PackShipment], _ database.Conn) (*usecase.Plan[ShipmentPacked], error) {
 	s := Shipment{ID: u.Ids.Generate(), OrderID: cmd.Command().OrderID}
 	ev := ShipmentPacked{Meta: u.Events.Metadata(cx, event.MustType("acme:warehouse:shipment:packed"), s.ID), ShipmentID: s.ID}
 	plan := usecase.NewPlan(ev, usecase.Insert(usecase.NewFresh(cx, s), u.Shipments))

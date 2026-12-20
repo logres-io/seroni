@@ -21,8 +21,8 @@ type Repository struct{}
 var _ usecase.Repository[domain.Order, domain.OrderID] = Repository{}
 
 // Find reads an order of the client; false when there is none.
-func (Repository) Find(ctx context.Context, db *database.DB, client fw.ClientID, orderID domain.OrderID) (usecase.Loaded[domain.Order], bool, error) {
-	q := dbq.New(db.Pool())
+func (Repository) Find(ctx context.Context, db database.Conn, client fw.ClientID, orderID domain.OrderID) (usecase.Loaded[domain.Order], bool, error) {
+	q := dbq.New(db)
 	header, err := q.FindHeader(ctx, dbq.FindHeaderParams{ID: orderID, ClientID: client.String()})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return usecase.Loaded[domain.Order]{}, false, nil

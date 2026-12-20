@@ -25,7 +25,7 @@ func TestInvalidPushFailsTheRunAsInvalidPush(t *testing.T) {
 		"not obj":   usecase.Push("test:thing", "thing.created", []int{1}),
 		"too large": usecase.Push("test:thing", "thing.created", map[string]any{"name": "thirteen"}),
 	} {
-		d := e.define(t, testCase{execute: func(_ context.Context, cx fw.Context, c cmd, _ *database.DB) (*usecase.Plan[thingEvent], error) {
+		d := e.define(t, testCase{execute: func(_ context.Context, cx fw.Context, c cmd, _ database.Conn) (*usecase.Plan[thingEvent], error) {
 			t1 := thing{id: "thg_" + c.Name, name: c.Name}
 			return usecase.NewPlan(e.created(cx, t1), usecase.Insert(usecase.NewFresh(cx, t1), thingRepo{}), step), nil
 		}})
@@ -42,7 +42,7 @@ func TestInvalidPushFailsTheRunAsInvalidPush(t *testing.T) {
 func TestPushFailureHasTheStepCodePush(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	d := e.define(t, testCase{execute: func(_ context.Context, cx fw.Context, c cmd, _ *database.DB) (*usecase.Plan[thingEvent], error) {
+	d := e.define(t, testCase{execute: func(_ context.Context, cx fw.Context, c cmd, _ database.Conn) (*usecase.Plan[thingEvent], error) {
 		t1 := thing{id: "thg_np", name: c.Name}
 		return usecase.NewPlan(e.created(cx, t1), usecase.Insert(usecase.NewFresh(cx, t1), thingRepo{}),
 			usecase.Push("test:thing:thg_np", "thing.created", map[string]any{})), nil
@@ -85,7 +85,7 @@ func (e *env) outboxPushes(t *testing.T) []outboxPush {
 func TestPushIsAnOutboxRowInPlanOrder(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	d := e.define(t, testCase{execute: func(_ context.Context, cx fw.Context, c cmd, _ *database.DB) (*usecase.Plan[thingEvent], error) {
+	d := e.define(t, testCase{execute: func(_ context.Context, cx fw.Context, c cmd, _ database.Conn) (*usecase.Plan[thingEvent], error) {
 		t1 := thing{id: "thg_pp", name: c.Name}
 		return usecase.NewPlan(e.created(cx, t1),
 			usecase.Push("test:thing:thg_pp", "thing.creating", map[string]any{"z": 1, "a": "x"}),
@@ -119,7 +119,7 @@ func TestPushIsAnOutboxRowInPlanOrder(t *testing.T) {
 func TestPushOfTheRolledBackAttemptIsNeverWritten(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	d := e.define(t, testCase{execute: func(_ context.Context, cx fw.Context, c cmd, _ *database.DB) (*usecase.Plan[thingEvent], error) {
+	d := e.define(t, testCase{execute: func(_ context.Context, cx fw.Context, c cmd, _ database.Conn) (*usecase.Plan[thingEvent], error) {
 		t1 := thing{id: "thg_pf", name: c.Name}
 		return usecase.NewPlan(e.created(cx, t1),
 			usecase.Push("test:thing:thg_pf", "thing.created", map[string]any{}), // written first, then rolled back
@@ -135,7 +135,7 @@ func TestPushOfTheRolledBackAttemptIsNeverWritten(t *testing.T) {
 func TestPushInThePlatformContextNamesNoClient(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	d := e.define(t, testCase{execute: func(_ context.Context, cx fw.Context, _ cmd, _ *database.DB) (*usecase.Plan[thingEvent], error) {
+	d := e.define(t, testCase{execute: func(_ context.Context, cx fw.Context, _ cmd, _ database.Conn) (*usecase.Plan[thingEvent], error) {
 		return usecase.NewPlan(e.created(cx, thing{id: "thg_pl"}),
 			usecase.Push("test:announcements", "news", map[string]any{"n": 1})), nil
 	}})
@@ -157,7 +157,7 @@ func TestPushOptionsAreChecked(t *testing.T) {
 		"blank code":  usecase.Push("test:thing", "thing.created", map[string]any{}, usecase.PushClientCode("  ")),
 		"long group":  usecase.Push("test:thing", "thing.created", map[string]any{}, usecase.PushMessageGroup(strings.Repeat("g", 256))),
 	} {
-		d := e.define(t, testCase{execute: func(_ context.Context, cx fw.Context, c cmd, _ *database.DB) (*usecase.Plan[thingEvent], error) {
+		d := e.define(t, testCase{execute: func(_ context.Context, cx fw.Context, c cmd, _ database.Conn) (*usecase.Plan[thingEvent], error) {
 			t1 := thing{id: "thg_" + c.Name, name: c.Name}
 			return usecase.NewPlan(e.created(cx, t1), usecase.Insert(usecase.NewFresh(cx, t1), thingRepo{}), step), nil
 		}})

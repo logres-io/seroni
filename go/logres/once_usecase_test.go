@@ -34,7 +34,7 @@ func (e paidEvent) Metadata() event.Metadata { return e.Meta }
 
 type paidRepo struct{}
 
-func (paidRepo) Find(context.Context, *database.DB, fw.ClientID, string) (usecase.Loaded[paid], bool, error) {
+func (paidRepo) Find(context.Context, database.Conn, fw.ClientID, string) (usecase.Loaded[paid], bool, error) {
 	return usecase.Loaded[paid]{}, false, nil
 }
 
@@ -60,7 +60,7 @@ func (markPaid) Authorize(context.Context, fw.Context, paidCmd) (usecase.Grant, 
 	return usecase.Public(), nil
 }
 
-func (u markPaid) Execute(_ context.Context, cx fw.Context, a usecase.Authorized[paidCmd], _ *database.DB) (*usecase.Plan[paidEvent], error) {
+func (u markPaid) Execute(_ context.Context, cx fw.Context, a usecase.Authorized[paidCmd], _ database.Conn) (*usecase.Plan[paidEvent], error) {
 	p := paid{id: a.Command().ID}
 	ev := paidEvent{Meta: u.events.Metadata(cx, event.MustType("orders:billing:invoice:paid"), p.id), ID: p.id}
 	return usecase.NewPlan(ev, usecase.Insert(usecase.NewFresh(cx, p), paidRepo{})), nil

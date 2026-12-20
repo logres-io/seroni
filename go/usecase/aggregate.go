@@ -130,12 +130,15 @@ type Deleter[A any] interface {
 }
 
 // Repository reads and writes one aggregate type with explicit SQL (write-path contract
-// section 2). Find reads outside the transaction and filters by client; the writes run in the
-// attempt's transaction: Insert stores version 1, Update and Delete match id, client_id and
+// section 2). Find filters by client and reads through the connection it is given, never through
+// a pool the repository kept: a use case passes on the [database.Conn] its Load or Execute was
+// handed (the database instance in a run of its own, so the read is outside the transaction; the
+// caller's transaction in a joined run), and a read handler passes the *database.DB. The writes run
+// in the attempt's transaction: Insert stores version 1, Update and Delete match id, client_id and
 // version and return the root row's row count (0: stale; above 1: a bug). The contract tests in
 // package usecasetest check an implementation.
 type Repository[A any, I comparable] interface {
-	Find(ctx context.Context, db *database.DB, client fw.ClientID, id I) (Loaded[A], bool, error)
+	Find(ctx context.Context, db database.Conn, client fw.ClientID, id I) (Loaded[A], bool, error)
 	Inserter[A]
 	Updater[A]
 	Deleter[A]

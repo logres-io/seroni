@@ -18,7 +18,7 @@ type open struct {
 	usecase.NoValidation[string]
 }
 
-func (open) Execute(context.Context, fw.Context, usecase.Authorized[string], *database.DB) (*usecase.Plan[ev], error) {
+func (open) Execute(context.Context, fw.Context, usecase.Authorized[string], database.Conn) (*usecase.Plan[ev], error) {
 	return nil, nil
 }
 

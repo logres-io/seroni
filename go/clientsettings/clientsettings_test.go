@@ -154,7 +154,7 @@ func (saveUseCase) Authorize(context.Context, fw.Context, saveCmd) (usecase.Gran
 	return usecase.Public(), nil
 }
 
-func (u saveUseCase) Execute(_ context.Context, cx fw.Context, a usecase.Authorized[saveCmd], _ *database.DB) (*usecase.Plan[settingsChanged], error) {
+func (u saveUseCase) Execute(_ context.Context, cx fw.Context, a usecase.Authorized[saveCmd], _ database.Conn) (*usecase.Plan[settingsChanged], error) {
 	c := a.Command()
 	ev := settingsChanged{Meta: u.events.Metadata(cx, event.MustType("settings:client:settings:changed"), c.changed.ID()), ID: c.changed.ID()}
 	return usecase.NewPlan(ev, clientsettings.Repository{}.Step(cx, c.current, c.changed)), nil

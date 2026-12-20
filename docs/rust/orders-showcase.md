@@ -170,7 +170,7 @@ otherwise a `Violations` with one entry per failed field (`"<code>: <message>"`)
 pub struct OrderRepository;
 
 impl Repository<Order> for OrderRepository {
-    async fn find(&self, db: &Db, client: &ClientId, id: &OrderId) -> Result<Option<Loaded<Order>>, DbError> {
+    async fn find(&self, db: &Reader<'_>, client: &ClientId, id: &OrderId) -> Result<Option<Loaded<Order>>, DbError> {
         let Some(row) = sqlx::query!(
             r#"SELECT client_id AS "client_id: ClientId", version, customer AS "customer: CustomerName",
                       status AS "status: OrderStatus"
@@ -245,7 +245,7 @@ impl UseCase for AddLineUseCase {
         ctx.require(&ORDERS_WRITE)                    // AUTHORIZATION when the principal lacks it
     }
 
-    async fn execute<'a>(&'a self, ctx: &'a Context, cmd: Authorized<'a, AddLine>, db: &'a Db)
+    async fn execute<'a>(&'a self, ctx: &'a Context, cmd: Authorized<'a, AddLine>, db: &'a Reader<'_>)
         -> Result<Plan<'a, OrderLineAdded>, UseCaseError>
     {
         let order = self
@@ -286,7 +286,7 @@ impl UseCase for PlaceOrderUseCase {
         ctx.require(&ORDERS_WRITE)
     }
 
-    async fn execute<'a>(&'a self, ctx: &'a Context, cmd: Authorized<'a, PlaceOrder>, _db: &'a Db)
+    async fn execute<'a>(&'a self, ctx: &'a Context, cmd: Authorized<'a, PlaceOrder>, _db: &'a Reader<'_>)
         -> Result<Plan<'a, OrderPlaced>, UseCaseError>
     {
         let id = self.ids.next::<Order>();

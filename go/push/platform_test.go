@@ -16,6 +16,7 @@ import (
 	"seroni.logres.io/go/database"
 	"seroni.logres.io/go/fw"
 	"seroni.logres.io/go/fwtest"
+	"seroni.logres.io/go/internal/dbtx"
 	"seroni.logres.io/go/usecase"
 )
 
@@ -121,7 +122,7 @@ func TestPlatformDriverPublishIsInTheCallersTransaction(t *testing.T) {
 	p, _ := New("test:board", "refresh", map[string]any{})
 	rollback := errors.New("rolled back")
 	err := pgx.BeginFunc(t.Context(), n.db.Pool(), func(tx pgx.Tx) error {
-		if err := n.p.Publish(t.Context(), tx, cx, p); err != nil {
+		if err := n.p.Publish(t.Context(), dbtx.New(tx), cx, p); err != nil {
 			return err
 		}
 		return rollback
@@ -132,7 +133,7 @@ func TestPlatformDriverPublishIsInTheCallersTransaction(t *testing.T) {
 	if got := outboxPushes(t, n); len(got) != 0 {
 		t.Fatalf("a rolled-back transaction left rows: %+v", got)
 	}
-	if err := pgx.BeginFunc(t.Context(), n.db.Pool(), func(tx pgx.Tx) error { return n.p.Publish(t.Context(), tx, cx, p) }); err != nil {
+	if err := pgx.BeginFunc(t.Context(), n.db.Pool(), func(tx pgx.Tx) error { return n.p.Publish(t.Context(), dbtx.New(tx), cx, p) }); err != nil {
 		t.Fatal(err)
 	}
 	if got := outboxPushes(t, n); len(got) != 1 {
@@ -154,7 +155,7 @@ func TestPlatformDriverNotifiesTheOutboxProcessorOnCommitOnly(t *testing.T) {
 	cx := fw.ContextFor(fw.MustClientID("acme"))
 	p, _ := New("test:board", "refresh", map[string]any{})
 	_ = pgx.BeginFunc(t.Context(), n.db.Pool(), func(tx pgx.Tx) error {
-		if err := n.p.Publish(t.Context(), tx, cx, p); err != nil {
+		if err := n.p.Publish(t.Context(), dbtx.New(tx), cx, p); err != nil {
 			t.Fatal(err)
 		}
 		return errors.New("rollback")

@@ -82,7 +82,7 @@ func TestACommittedRunIsOneInternalSpan(t *testing.T) {
 func TestAnExpectedOutcomeIsAnAttributeAndNotAnError(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	refused := e.define(t, testCase{execute: func(context.Context, fw.Context, cmd, *database.DB) (*usecase.Plan[thingEvent], error) {
+	refused := e.define(t, testCase{execute: func(context.Context, fw.Context, cmd, database.Conn) (*usecase.Plan[thingEvent], error) {
 		return nil, usecase.NotFound(usecase.MustErrorCode("THING_NOT_FOUND"), "There is no such thing.")
 	}})
 	_, spans := tracedRun(t, e, func(ctx context.Context) {
@@ -94,7 +94,7 @@ func TestAnExpectedOutcomeIsAnAttributeAndNotAnError(t *testing.T) {
 		t.Errorf("status %v, attributes %v", s.Status, attrs)
 	}
 
-	unchanged := e.define(t, testCase{execute: func(context.Context, fw.Context, cmd, *database.DB) (*usecase.Plan[thingEvent], error) {
+	unchanged := e.define(t, testCase{execute: func(context.Context, fw.Context, cmd, database.Conn) (*usecase.Plan[thingEvent], error) {
 		return usecase.NoChange[thingEvent](), nil
 	}})
 	_, spans = tracedRun(t, e, func(ctx context.Context) {
@@ -114,7 +114,7 @@ func (e *ratesDownError) Error() string { return "dial " + e.host + ": connectio
 func TestAnInternalFailureIsAnErrorThatKeepsThePartAndHidesItsCause(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	d := e.define(t, testCase{execute: func(context.Context, fw.Context, cmd, *database.DB) (*usecase.Plan[thingEvent], error) {
+	d := e.define(t, testCase{execute: func(context.Context, fw.Context, cmd, database.Conn) (*usecase.Plan[thingEvent], error) {
 		return nil, &ratesDownError{host: "rates.internal"}
 	}})
 	reason, spans := tracedRun(t, e, func(ctx context.Context) {
@@ -145,13 +145,13 @@ func TestAConflictRetryIsAnEventOnTheOneSpan(t *testing.T) {
 	var id string
 	_ = e.db.Pool().QueryRow(t.Context(), "SELECT id FROM things").Scan(&id)
 	var attempts atomic.Int32
-	rename := testCase{attempts: &attempts, execute: func(ctx context.Context, cx fw.Context, c cmd, db *database.DB) (*usecase.Plan[thingEvent], error) {
+	rename := testCase{attempts: &attempts, execute: func(ctx context.Context, cx fw.Context, c cmd, db database.Conn) (*usecase.Plan[thingEvent], error) {
 		loaded, found, err := thingRepo{}.Find(ctx, db, cx.Client(), id)
 		if err != nil || !found {
 			return nil, errors.New("not found")
 		}
 		if attempts.Load() <= 2 { // someone else commits between the load and the write, twice
-			if _, err := db.Pool().Exec(ctx, "UPDATE things SET version = version + 1 WHERE id = $1", id); err != nil {
+			if _, err := db.Exec(ctx, "UPDATE things SET version = version + 1 WHERE id = $1", id); err != nil {
 				return nil, err
 			}
 		}

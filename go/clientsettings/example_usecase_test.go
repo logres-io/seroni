@@ -58,7 +58,7 @@ func (ChangeParcelLimitUseCase) Authorize(_ context.Context, cx fw.Context, _ Ch
 // runs the rule again, and plans Repository.Step: an insert for a first write, else an update that
 // checks the version that was read. The framework supplies no use case for writing settings; this
 // is the whole of it.
-func (u ChangeParcelLimitUseCase) Execute(ctx context.Context, cx fw.Context, cmd usecase.Authorized[ChangeParcelLimit], db *database.DB) (*usecase.Plan[ParcelLimitChanged], error) {
+func (u ChangeParcelLimitUseCase) Execute(ctx context.Context, cx fw.Context, cmd usecase.Authorized[ChangeParcelLimit], db database.Conn) (*usecase.Plan[ParcelLimitChanged], error) {
 	cur, err := u.Settings.ForClient(ctx, db, cx.Client())
 	if err != nil {
 		return nil, err

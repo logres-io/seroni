@@ -127,11 +127,11 @@ var (
 	_ usecase.Updater[Client]  = repo{}
 )
 
-func (repo) Find(ctx context.Context, db *database.DB, client fw.ClientID, id fw.ClientID) (usecase.Loaded[Client], bool, error) {
+func (repo) Find(ctx context.Context, db database.Conn, client fw.ClientID, id fw.ClientID) (usecase.Loaded[Client], bool, error) {
 	if client != id {
 		return usecase.Loaded[Client]{}, false, nil
 	}
-	c, version, err := scanClient(db.Pool().QueryRow(ctx, selectOne, id.String()))
+	c, version, err := scanClient(db.QueryRow(ctx, selectOne, id.String()))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return usecase.Loaded[Client]{}, false, nil
 	}

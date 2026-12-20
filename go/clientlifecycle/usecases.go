@@ -94,7 +94,7 @@ func (u lifecycleCase) Authorize(_ context.Context, cx fw.Context, _ command) (u
 	return u.authorize(cx)
 }
 
-func (u lifecycleCase) Execute(ctx context.Context, cx fw.Context, a usecase.Authorized[command], db *database.DB) (*usecase.Plan[Event], error) {
+func (u lifecycleCase) Execute(ctx context.Context, cx fw.Context, a usecase.Authorized[command], db database.Conn) (*usecase.Plan[Event], error) {
 	cmd := a.Command()
 	row, found, err := repo{}.Find(ctx, db, cx.Client(), cmd.Client)
 	if err != nil {

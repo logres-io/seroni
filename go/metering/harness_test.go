@@ -66,9 +66,9 @@ var shipmentDispatched = event.MustType("orders:fulfilment:shipment:dispatched")
 
 type shipmentRepo struct{ insertErr error }
 
-func (shipmentRepo) Find(ctx context.Context, db *database.DB, client fw.ClientID, id string) (usecase.Loaded[shipment], bool, error) {
+func (shipmentRepo) Find(ctx context.Context, db database.Conn, client fw.ClientID, id string) (usecase.Loaded[shipment], bool, error) {
 	var version int64
-	err := db.Pool().QueryRow(ctx, "SELECT version FROM shipments WHERE id = $1 AND client_id = $2", id, client.String()).Scan(&version)
+	err := db.QueryRow(ctx, "SELECT version FROM shipments WHERE id = $1 AND client_id = $2", id, client.String()).Scan(&version)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return usecase.Loaded[shipment]{}, false, nil
 	}
@@ -106,7 +106,7 @@ func (dispatch) Authorize(context.Context, fw.Context, string) (usecase.Grant, e
 	return usecase.Public(), nil
 }
 
-func (u dispatch) Execute(ctx context.Context, cx fw.Context, a usecase.Authorized[string], _ *database.DB) (*usecase.Plan[shipmentEvent], error) {
+func (u dispatch) Execute(ctx context.Context, cx fw.Context, a usecase.Authorized[string], _ database.Conn) (*usecase.Plan[shipmentEvent], error) {
 	return u.execute(ctx, cx, a.Command())
 }
 

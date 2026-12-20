@@ -7,6 +7,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/internal/dbtx"
 	"seroni.logres.io/go/push"
 )
 
@@ -78,7 +79,7 @@ func (r *Runs) push(ctx context.Context, cx fw.Context, tx pgx.Tx, rec *record, 
 	if err != nil {
 		return err
 	}
-	if err := r.pushes.Publish(ctx, tx, cx, p); err != nil {
+	if err := r.pushes.Publish(ctx, dbtx.New(tx), cx, p); err != nil {
 		return err
 	}
 	_, err = tx.Exec(ctx, markPushed, rec.id, rec.client, now)

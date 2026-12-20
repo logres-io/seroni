@@ -61,7 +61,7 @@ final class Archiver {
     ObjectStore store = tg.store();
     List<Part> parts = new ArrayList<>();
     long total = 0;
-    try (Connection c = tg.db().dataSource().getConnection()) {
+    try (Connection c = tg.db().pooledDataSource().getConnection()) {
       c.setAutoCommit(false);
       c.setReadOnly(true);
       c.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);
@@ -204,7 +204,7 @@ final class Archiver {
    */
   private static List<String> recordManifest(Target tg, String name, List<Part> parts, Instant at)
       throws SQLException {
-    try (Connection c = tg.db().dataSource().getConnection()) {
+    try (Connection c = tg.db().pooledDataSource().getConnection()) {
       c.setAutoCommit(false);
       try {
         List<String> old =

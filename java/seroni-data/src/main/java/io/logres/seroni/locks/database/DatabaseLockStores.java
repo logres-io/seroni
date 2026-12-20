@@ -35,6 +35,6 @@ public final class DatabaseLockStores {
         "the database lock store '"
             + name
             + "' (call DatabaseLockStores.declare(app), which migrates it on the default instance)");
-    return new LockStore(new DatabaseLockDriver(database.dataSource()), clock);
+    return new LockStore(new DatabaseLockDriver(database.pooledDataSource()), clock);
   }
 }

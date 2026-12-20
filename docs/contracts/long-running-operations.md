@@ -170,9 +170,12 @@ A run is started **inside a use case**, by one plan step:
      `deadline_at`).
 
 So the record and its jobs exist exactly when the change that asked for them committed, and a
-failed or retried attempt leaves none. The run is an aggregate step of the plan: it is checked
-against the `Context`'s client, and it is the audit row's subject when the plan has no aggregate
-before it (entity type `LongRun`).
+failed or retried attempt leaves none. The start is a module's step of the plan, not an aggregate
+step: it is checked against the `Context`'s client, and the run is the audit row's subject (entity
+type `LongRun`) only when the plan has **no aggregate step** of the application's, wherever the
+start sits among the steps *(amended 2026-12-20, write-path contract section 7, "the audit
+subject"; it used to be "when the plan has no aggregate before it", which made the subject depend
+on the order of the steps)*. Built in Go, Java, Rust and TypeScript 2026-12-20.
 
 *This amends the write-path contract, section 7a, which says only the runner writes dispatch-job
 rows:* the long-run module writes them too, with the same writer, in the same transaction, in the

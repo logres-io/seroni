@@ -2,16 +2,21 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::sync::Arc;
+use std::ops::{Deref, DerefMut};
+use std::panic::AssertUnwindSafe;
+use std::sync::{Arc, Mutex as StdMutex, PoisonError};
 use std::time::Duration;
 
+use futures::FutureExt as _;
 use seroni_core::config::{
     DriverSpec, InstanceConfig, InstanceSection, InstancesHandle, KeySpec, KeyType,
 };
 use seroni_core::health::{CheckResult, Criticality};
-use seroni_core::{Boot, Declarations, Module, ModuleId, Problem, StartupError};
+use seroni_core::{Boot, BoxFuture, Declarations, Module, ModuleId, Problem, StartupError};
+use sqlx::pool::PoolConnection;
 use sqlx::postgres::PgPoolOptions;
 use sqlx::{Connection as _, Executor, PgConnection, PgPool, Postgres, Transaction};
+use tokio::sync::{Mutex, MutexGuard};
 
 use crate::migrations;
 use crate::url::parse_url;
@@ -102,6 +107,16 @@ impl Db {
         &self.pool
     }
 
+    /// A [`Reader`] over the pool: what a read outside a use case hands to a repository, as in
+    /// `repository.find(&db.reader(), &client, &id)`. A use case is handed its reader by the
+    /// runner, and in a run joined to a caller's transaction that one reads in the transaction.
+    #[must_use]
+    pub fn reader(&self) -> Reader<'_> {
+        Reader {
+            inner: ReaderInner::Pool(&self.pool),
+        }
+    }
+
     /// Whether migrations may run on this instance (when it is the default one).
     #[must_use]
     pub fn migrates(&self) -> bool {
@@ -176,14 +191,227 @@ impl Db {
         inner
             .execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
             .await?;
-        Ok(Tx { inner })
+        Ok(Tx {
+            inner,
+            after_commit: StdMutex::new(Vec::new()),
+        })
     }
 }
 
+impl<'a> From<&'a Db> for Reader<'a> {
+    fn from(db: &'a Db) -> Self {
+        db.reader()
+    }
+}
+
+/// What a use case, and a repository's `find`, reads through.
+///
+/// In a run of its own it is the instance's pool. In a run joined to a caller's transaction
+/// (write-path contract section 4a) it is **that transaction's connection**, so a read sees what
+/// the caller wrote earlier in the transaction and the run takes no second connection from the
+/// pool. A repository does not know which: it asks [`Reader::conn`] for a connection and runs
+/// one statement on it.
+///
+/// A reader cannot commit or roll back: it hands out a connection to read on and nothing that
+/// ends the transaction. Writes go through a plan, never through a reader.
+///
+/// A read outside a use case is `repository.find(&db.reader(), ...)`; `&Db` converts with
+/// `Reader::from(&db)`.
+pub struct Reader<'a> {
+    inner: ReaderInner<'a>,
+}
+
+enum ReaderInner<'a> {
+    Pool(&'a PgPool),
+    Joined(&'a Mutex<dyn ConnAccess + 'a>),
+}
+
+impl fmt::Debug for Reader<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let kind = match self.inner {
+            ReaderInner::Pool(_) => "pool",
+            ReaderInner::Joined(_) => "joined",
+        };
+        f.debug_struct("Reader").field("on", &kind).finish()
+    }
+}
+
+impl Reader<'_> {
+    /// The connection to run **one statement** on: a connection from the pool in a run of its
+    /// own, the caller's transaction connection in a joined run.
+    ///
+    /// ```ignore
+    /// sqlx::query_as("SELECT ... WHERE id = $1 AND client_id = $2")
+    ///     .bind(id)
+    ///     .bind(client.as_str())
+    ///     .fetch_optional(&mut *db.conn().await?)
+    ///     .await?
+    /// ```
+    ///
+    /// In a joined run there is one connection and the reader serialises its users, so
+    /// reads started together (`join!`) run one after the other. **The guard is for one
+    /// statement**: drop it (end the statement's expression) before you call `conn()` again.
+    /// Holding it while you await another `conn()` waits forever in a joined run, because the
+    /// second call waits for the first guard, and in a run of its own it holds a pooled
+    /// connection longer than the read needs. A streaming read must collect its rows first.
+    ///
+    /// # Errors
+    ///
+    /// In a run of its own, when no pooled connection can be had (a closed pool, or the pool's
+    /// acquire time-out). A joined run never fails here.
+    pub async fn conn(&self) -> Result<ReadConn<'_>, DbError> {
+        match &self.inner {
+            ReaderInner::Pool(pool) => Ok(ReadConn {
+                inner: ReadConnInner::Pool(pool.acquire().await?),
+            }),
+            ReaderInner::Joined(shared) => Ok(ReadConn {
+                inner: ReadConnInner::Joined(Box::new(Held(shared.lock().await))),
+            }),
+        }
+    }
+}
+
+/// The connection of one read: see [`Reader::conn`]. It dereferences to the sqlx connection, so
+/// `&mut *conn` is the executor of a query. It is not a way to end a transaction.
+pub struct ReadConn<'a> {
+    inner: ReadConnInner<'a>,
+}
+
+enum ReadConnInner<'a> {
+    Pool(PoolConnection<Postgres>),
+    Joined(Box<dyn ConnAccess + 'a>),
+}
+
+impl fmt::Debug for ReadConn<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("ReadConn")
+    }
+}
+
+impl Deref for ReadConn<'_> {
+    type Target = PgConnection;
+
+    fn deref(&self) -> &PgConnection {
+        match &self.inner {
+            ReadConnInner::Pool(c) => c,
+            ReadConnInner::Joined(g) => g.connection_ref(),
+        }
+    }
+}
+
+impl DerefMut for ReadConn<'_> {
+    fn deref_mut(&mut self) -> &mut PgConnection {
+        match &mut self.inner {
+            ReadConnInner::Pool(c) => c,
+            ReadConnInner::Joined(g) => g.connection(),
+        }
+    }
+}
+
+/// The caller's connection as the readers of a joined run see it.
+trait ConnAccess: Send {
+    fn connection(&mut self) -> &mut PgConnection;
+    fn connection_ref(&self) -> &PgConnection;
+}
+
+/// The lock held for one read. Boxed into the [`ReadConn`], so that the reader's own lifetime
+/// (invariant inside the lock) does not leak into the connection's.
+struct Held<'s, 'r>(MutexGuard<'s, dyn ConnAccess + 'r>);
+
+impl ConnAccess for Held<'_, '_> {
+    fn connection(&mut self) -> &mut PgConnection {
+        self.0.connection()
+    }
+
+    fn connection_ref(&self) -> &PgConnection {
+        self.0.connection_ref()
+    }
+}
+
+impl ConnAccess for &mut Tx {
+    fn connection(&mut self) -> &mut PgConnection {
+        self.conn()
+    }
+
+    fn connection_ref(&self) -> &PgConnection {
+        &self.inner
+    }
+}
+
+/// The caller's transaction while a joined run uses it: one lock around the `&mut Tx`, so the
+/// readers handed to the use case and the runner's own writes take turns on the one connection.
+/// Framework-internal: only the use-case runner makes one.
+#[doc(hidden)]
+pub struct JoinedTx<'t> {
+    shared: Mutex<&'t mut Tx>,
+}
+
+impl fmt::Debug for JoinedTx<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("JoinedTx")
+    }
+}
+
+impl<'t> JoinedTx<'t> {
+    /// Shares `tx` for the length of one attempt.
+    #[must_use]
+    pub fn new(tx: &'t mut Tx) -> Self {
+        Self {
+            shared: Mutex::new(tx),
+        }
+    }
+
+    /// A reader on the caller's connection. It borrows the lock, not the transaction, so the
+    /// runner can still [`lock`](Self::lock) for its writes while a plan built from this reader
+    /// is alive.
+    #[must_use]
+    pub fn reader(&self) -> Reader<'_> {
+        Reader {
+            inner: ReaderInner::Joined(&self.shared),
+        }
+    }
+
+    /// The transaction, for the runner's writes and savepoint statements. Waits for a read that
+    /// is running.
+    pub async fn lock(&self) -> JoinedGuard<'_, 't> {
+        JoinedGuard(self.shared.lock().await)
+    }
+}
+
+/// The caller's transaction, locked by the runner: see [`JoinedTx::lock`].
+#[doc(hidden)]
+pub struct JoinedGuard<'g, 't>(MutexGuard<'g, &'t mut Tx>);
+
+impl Deref for JoinedGuard<'_, '_> {
+    type Target = Tx;
+
+    fn deref(&self) -> &Tx {
+        &self.0
+    }
+}
+
+impl DerefMut for JoinedGuard<'_, '_> {
+    fn deref_mut(&mut self) -> &mut Tx {
+        &mut self.0
+    }
+}
+
+/// What was queued to run after a commit: starts the work and returns the future to await.
+type AfterCommitWork = Box<dyn FnOnce() -> BoxFuture<'static, ()> + Send>;
+
 /// A transaction of the use-case runner. Rolled back when dropped without a commit (also when the
 /// future holding it is cancelled).
+///
+/// It owns a queue of **after-commit work** (write-path contract section 4a, item 7): a use
+/// case run joined to the transaction hands its after-commit functions to it, and
+/// [`Tx::commit`] runs them, in order, once the database commit has succeeded. A rollback, a
+/// failed commit and dropping the `Tx` discard them. Every `Tx` is made by the framework, so none
+/// is a transaction whose commit the queue cannot see.
 pub struct Tx {
     inner: Transaction<'static, Postgres>,
+    /// In a mutex only so that `Tx` stays `Sync`; nothing contends for it (every access holds
+    /// the `Tx` by value or by `&mut`).
+    after_commit: StdMutex<Vec<(&'static str, AfterCommitWork)>>,
 }
 
 impl fmt::Debug for Tx {
@@ -198,17 +426,39 @@ impl Tx {
         &mut self.inner
     }
 
-    /// Commits. Framework-internal, as [`Db::begin_read_committed`].
+    /// Commits, then runs the queued after-commit work in the order it was queued, each
+    /// awaited before the next, on the task that called `commit`. A panic in one is caught and
+    /// logged at ERROR; the commit stands and the rest still run. A commit that fails runs
+    /// none. Framework-internal, as [`Db::begin_read_committed`].
     ///
     /// # Errors
     ///
     /// When the commit fails.
     #[doc(hidden)]
     pub async fn commit(self) -> Result<(), DbError> {
-        self.inner.commit().await
+        let Self {
+            inner,
+            after_commit,
+        } = self;
+        inner.commit().await?;
+        let queued = after_commit
+            .into_inner()
+            .unwrap_or_else(PoisonError::into_inner);
+        for (label, work) in queued {
+            let ran = AssertUnwindSafe(async move { work().await })
+                .catch_unwind()
+                .await;
+            if ran.is_err() {
+                tracing::error!(
+                    use_case = label,
+                    "an after-commit function panicked; the run stays committed"
+                );
+            }
+        }
+        Ok(())
     }
 
-    /// Rolls back. Framework-internal.
+    /// Rolls back and drops the queued after-commit work. Framework-internal.
     ///
     /// # Errors
     ///
@@ -216,6 +466,22 @@ impl Tx {
     #[doc(hidden)]
     pub async fn rollback(self) -> Result<(), DbError> {
         self.inner.rollback().await
+    }
+
+    /// Queues `work` to run after this transaction commits (see [`Tx::commit`]); `label` names
+    /// the use case for the log line of a panic. Used by the framework across its crates: the
+    /// use-case runner, and the modules that run their own use cases. Application code writes an
+    /// after-commit function with `ModuleStep::after_commit`, not with this.
+    #[doc(hidden)]
+    pub fn queue_after_commit(
+        &mut self,
+        label: &'static str,
+        work: impl FnOnce() -> BoxFuture<'static, ()> + Send + 'static,
+    ) {
+        self.after_commit
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((label, Box::new(work)));
     }
 
     /// Creates a savepoint within this transaction. Framework-internal (for joined use cases).

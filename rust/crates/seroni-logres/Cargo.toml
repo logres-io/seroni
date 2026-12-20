@@ -58,5 +58,12 @@ tokio = { workspace = true, features = ["sync", "time", "rt"] }
 tokio-util = { workspace = true }
 
 [dev-dependencies]
+seroni-db = { workspace = true }
+seroni-test = { workspace = true }
+sqlx = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net"] }
+
+[[test]]
+name = "once_joined"
+required-features = ["postgres"]

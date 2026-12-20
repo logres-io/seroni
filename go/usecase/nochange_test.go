@@ -16,7 +16,7 @@ func TestNoChangeCommitsNothingAndRecordsNoChangeOutcome(t *testing.T) {
 	e := newEnv(t)
 
 	uc := e.define(t, testCase{
-		execute: func(_ context.Context, _ fw.Context, c cmd, _ *database.DB) (*usecase.Plan[thingEvent], error) {
+		execute: func(_ context.Context, _ fw.Context, c cmd, _ database.Conn) (*usecase.Plan[thingEvent], error) {
 			if c.Name == "already-same" {
 				return usecase.NoChange[thingEvent](), nil
 			}

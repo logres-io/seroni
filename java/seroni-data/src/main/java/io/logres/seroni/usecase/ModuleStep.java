@@ -5,6 +5,7 @@ import io.logres.seroni.context.Context;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
+import org.jspecify.annotations.Nullable;
 
 /**
  * A step a framework module adds to a plan ({@link Plan#andStep}): an outbox row of a type the
@@ -45,10 +46,47 @@ public sealed interface ModuleStep
    * a unique violation is {@code CONFLICT} / {@code UNIQUE_VIOLATION}, anything else {@code INTERNAL}
    * / {@code PERSIST}. It is never version-checked.
    *
+   * <p>A statement may also name the audit row's subject ({@link #statementNaming}); only a framework
+   * module does (the long-run start). The audit row is about the plan's first aggregate step if it
+   * has one, else about the first statement that names a subject, else about the first event
+   * (write-path contract section 7, "the audit subject").
+   *
    * @param client the client it writes for
    * @param write the statement
+   * @param subject the audit subject it names, or null when it names none
    */
-  record Statement(ClientId client, Write write) implements ModuleStep {}
+  record Statement(ClientId client, Write write, @Nullable AuditSubject subject) implements ModuleStep {
+
+    /**
+     * A statement that names no audit subject.
+     *
+     * @param client the client it writes for
+     * @param write the statement
+     */
+    public Statement(ClientId client, Write write) {
+      this(client, write, null);
+    }
+  }
+
+  /**
+   * The audit subject a module's statement names: the entity type and id of the audit row. A
+   * statement whose type or id is blank fails the run as {@code INTERNAL} / {@code
+   * INVALID_STATEMENT}, before the transaction begins.
+   *
+   * @param entityType the audit row's entity type
+   * @param entityId the audit row's entity id
+   */
+  record AuditSubject(String entityType, String entityId) {
+
+    /**
+     * Whether both parts are present.
+     *
+     * @return false when the type or the id is blank
+     */
+    public boolean valid() {
+      return !entityType.isBlank() && !entityId.isBlank();
+    }
+  }
 
   /** The work of a {@link Statement}: SQL on the attempt's transaction. */
   @FunctionalInterface
@@ -125,7 +163,30 @@ public sealed interface ModuleStep
   }
 
   /**
+   * The step that runs a module's own statement and names the audit row's subject (write-path
+   * contract section 7, "the audit subject"; Go's {@code usecase.StatementNaming}). The subject is
+   * used when the plan has no aggregate step; an aggregate step always outranks it. For framework
+   * modules only: an application's own rows are aggregates.
+   *
+   * @param context the Context the statement is made for; a run of another client refuses it
+   * @param entityType the audit row's entity type, not blank
+   * @param entityId the audit row's entity id, not blank
+   * @param write the statement
+   * @return the step
+   */
+  static ModuleStep statementNaming(Context context, String entityType, String entityId, Write write) {
+    return new Statement(context.client(), write, new AuditSubject(entityType, entityId));
+  }
+
+  /**
    * The step that runs {@code fn} after the commit.
+   *
+   * <p>In a run of its own, {@code fn} runs after that run's commit and before {@code run}
+   * returns. In a run joined to the caller's transaction it runs after the <em>caller's</em>
+   * commit, that is after the joined {@code run} has returned, once and in order with the other
+   * functions of the transaction; it never runs if the caller rolls back, or if the run was rolled
+   * back to its savepoint. In both it runs with the run's span as the active span, and a {@link
+   * RuntimeException} it throws is logged at ERROR and does not stop the others.
    *
    * @param fn the function
    * @return the step

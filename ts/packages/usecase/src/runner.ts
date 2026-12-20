@@ -8,6 +8,7 @@ import {
   ok,
   startChildSpan,
   systemClock,
+  activeSpan,
   withActiveSpan,
   type ActiveSpan,
   type Clock,
@@ -34,6 +35,7 @@ import {
   authorizationError,
   conflictError,
   internalUseCaseError,
+  planAuditSubject,
   type AuditRow,
   type AuditSpec,
   type Authorized,
@@ -258,8 +260,23 @@ export class UseCaseRunner {
   }
 
   /**
-   * Runs a use case joined onto an existing caller transaction `tx`, isolated by a PostgreSQL `SAVEPOINT`
-   * so any failure rolls back only the joined use case and keeps the caller's transaction usable.
+   * Runs a use case joined onto an existing caller transaction `tx` (write-path contract section 4a).
+   * `tx` must be one a framework helper handed out (`withTransaction`, the workflow engine, a dispatch
+   * `once`, `openTx`); any other object is refused with `INTERNAL` / `BEGIN`, logged as a bug, and
+   * nothing runs.
+   *
+   * After `validate` and `authorize` (which touch no database) the attempt takes a PostgreSQL
+   * `SAVEPOINT`, and everything else runs under it on `tx`'s connection: `load`, `authorizeLoaded` and
+   * `execute` read what the caller wrote earlier in the transaction, the plan is written, and the
+   * savepoint is released. A failed read or write, a conflict, a refusal and a `noChange` all roll
+   * back to the savepoint, so only the joined use case is undone and `tx` stays usable. The run takes
+   * no second connection. It never begins, commits or rolls back `tx`.
+   *
+   * The `afterCommit` functions of the plan's `ModuleStep`s are queued on `tx` when the savepoint is
+   * released, not run: `tx`'s owner runs them once, in the order the runs were applied, after it
+   * commits, so they run after `runJoined` has resolved, and never when the owner rolls back or a
+   * run was rolled back to its savepoint. They run under the span that was active when they were
+   * queued.
    */
   async runJoined<C, E extends DomainEvent, L = undefined>(
     uc: UseCase<C, E, L>,
@@ -410,6 +427,7 @@ export class UseCaseRunner {
     cmd: C,
     joinedTx: Tx | undefined,
     runAuthorize: boolean,
+    beforeRead?: () => Promise<UseCaseError | undefined>,
   ): Promise<Result<ExecutionDecision<E>, UseCaseError>> {
     let step: StepCode = "VALIDATE";
     try {
@@ -422,6 +440,12 @@ export class UseCaseRunner {
         if (refused !== undefined) return err(refused);
       }
       const authorized = _sealAuthorized(cmd);
+      if (beforeRead !== undefined) {
+        // a joined attempt takes its savepoint here: the first read is under it
+        step = "BEGIN";
+        const stopped = await beforeRead();
+        if (stopped !== undefined) return err(stopped);
+      }
       const readTarget: Db | Tx = joinedTx ?? this.#db;
 
       let loadedVal: L = undefined as L;
@@ -464,7 +488,9 @@ export class UseCaseRunner {
     cmd: C,
     joinedTx: Tx | undefined,
   ): Promise<Result<RunOutcome<E>, UseCaseError>> {
-    const decisionRes = await this.#planPhases(uc, ctx, cmd, joinedTx, true);
+    if (joinedTx !== undefined) return this.#attemptJoined(uc, ctx, cmd, joinedTx);
+
+    const decisionRes = await this.#planPhases(uc, ctx, cmd, undefined, true);
     if (!decisionRes.ok) return decisionRes;
 
     const decision = decisionRes.value;
@@ -473,10 +499,19 @@ export class UseCaseRunner {
     }
 
     const plan: Plan<E> = decision;
+    // Mistakes found before the transaction opens (never retried)
+    const mistake = this.#checkPlan(uc, ctx, plan);
+    if (mistake !== undefined) return err(mistake);
 
-    // 5. Mistakes found before the transaction opens (never retried)
+    // Persist + Outbox + Audit in one READ COMMITTED transaction
+    return this.#applyInOwnTx(uc, ctx, cmd, plan);
+  }
+
+  /** The mistakes of a plan that need no database: another client's record, a failing step check, appends alone. */
+  #checkPlan<E extends DomainEvent>(uc: { readonly name: string }, ctx: Context, plan: Plan<E>): UseCaseError | undefined {
     let aggregates = 0;
     let appends = 0;
+    let named = 0;
     for (const write of plan.writes) {
       if (write.kind === "append") {
         appends++;
@@ -484,28 +519,30 @@ export class UseCaseRunner {
       }
       const client = write.kind === "module" ? write.step.client : write.aggregate.client;
       if (client !== ctx.client) {
-        return err(this.#internal(uc.name, "CROSS_CLIENT_WRITE", `the plan writes a record of client ${client}`, ctx));
+        return this.#internal(uc.name, "CROSS_CLIENT_WRITE", `the plan writes a record of client ${client}`, ctx);
       }
       if (write.kind !== "module") {
         aggregates++;
         continue;
       }
+      const entity = write.step.auditEntity;
+      if (entity !== undefined) {
+        if (entity.type === "" || entity.id === "") {
+          return this.#internal(uc.name, "INVALID_STATEMENT", "a module step names an audit subject with an empty type or id", ctx);
+        }
+        named++;
+      }
       try {
         const checked = write.step.check?.();
-        if (checked !== undefined && !checked.ok) return err(this.#failure(uc.name, "EXECUTE", checked.error, ctx));
+        if (checked !== undefined && !checked.ok) return this.#failure(uc.name, "EXECUTE", checked.error, ctx);
       } catch (e: unknown) {
-        return err(this.#failure(uc.name, "EXECUTE", e, ctx));
+        return this.#failure(uc.name, "EXECUTE", e, ctx);
       }
     }
-    if (appends > 0 && aggregates === 0) {
-      return err(this.#internal(uc.name, "APPEND_ONLY_PLAN", "a plan of appends only: add the aggregate they belong to", ctx));
+    if (appends > 0 && aggregates === 0 && named === 0) {
+      return this.#internal(uc.name, "APPEND_ONLY_PLAN", "a plan of appends only: add the aggregate they belong to", ctx);
     }
-
-    // 6. Persist + Outbox + Audit in one READ COMMITTED transaction (or savepoint if joined)
-    if (joinedTx) {
-      return this.#applyInJoinedTx(uc, ctx, cmd, plan, joinedTx);
-    }
-    return this.#applyInOwnTx(uc, ctx, cmd, plan);
+    return undefined;
   }
 
   async #applyInOwnTx<C, E extends DomainEvent, L>(
@@ -534,42 +571,68 @@ export class UseCaseRunner {
     return ok({ kind: "committed", committed: _sealCommitted(plan.primaryEvent) });
   }
 
-  async #applyInJoinedTx<C, E extends DomainEvent, L>(
+  /**
+   * One attempt of a joined run (write-path contract section 4a). Validate and authorize touch no
+   * database; then the savepoint is taken and everything else, reads included, runs under it. Any
+   * way out other than the release rolls back to the savepoint.
+   */
+  async #attemptJoined<C, E extends DomainEvent, L>(
     uc: UseCase<C, E, L>,
     ctx: Context,
     cmd: C,
-    plan: Plan<E>,
     tx: Tx,
   ): Promise<Result<RunOutcome<E>, UseCaseError>> {
     const sp = `fw_sp_${++this.#savepointCounter}`;
-    const spRes = await tx.execSimple(`SAVEPOINT ${sp}`);
-    if (!spRes.ok) return err(this.#failure(uc.name, "BEGIN", spRes.error, ctx));
+    let taken = false;
+    let released = false;
+    try {
+      const beforeRead = async (): Promise<UseCaseError | undefined> => {
+        if (tx._afterCommit === undefined) {
+          // only a framework helper makes a Tx, so this is an object that was made by hand: the
+          // run's after-commit functions would never run
+          this.#logger.error(
+            "BUG: runJoined on a transaction that does not run after-commit functions",
+            { usecase: uc.name },
+            ctx,
+          );
+          return runnerFailure("BEGIN", "the joined transaction does not run after-commit functions");
+        }
+        const spRes = await tx.execSimple(`SAVEPOINT ${sp}`);
+        if (!spRes.ok) return this.#failure(uc.name, "BEGIN", spRes.error, ctx);
+        taken = true;
+        return undefined;
+      };
 
-    // As Go: a rollback that fails is logged; the caller's transaction then fails at its next statement.
-    const rollback = async (): Promise<void> => {
-      for (const sql of [`ROLLBACK TO SAVEPOINT ${sp}`, `RELEASE SAVEPOINT ${sp}`]) {
-        const rb = await tx.execSimple(sql);
-        if (!rb.ok) {
-          this.#logger.warn("rollback to savepoint failed", { usecase: uc.name, error: rb.error.message }, ctx);
-          return;
+      const decisionRes = await this.#planPhases(uc, ctx, cmd, tx, true, beforeRead);
+      if (!decisionRes.ok) return decisionRes;
+      const decision = decisionRes.value;
+      if (decision.kind === "no-change") return ok(decision);
+
+      const plan: Plan<E> = decision;
+      const mistake = this.#checkPlan(uc, ctx, plan);
+      if (mistake !== undefined) return err(mistake);
+
+      const applied = await this.#applyPlanSteps(uc, ctx, cmd, plan, tx);
+      if (!applied.ok) return applied;
+
+      const relRes = await tx.execSimple(`RELEASE SAVEPOINT ${sp}`);
+      if (!relRes.ok) return err(this.#failure(uc.name, "SAVEPOINT", relRes.error, ctx));
+      released = true;
+
+      this.#queueAfterCommit(uc.name, plan, ctx, tx._afterCommit!);
+      return ok({ kind: "committed", committed: _sealCommitted(plan.primaryEvent) });
+    } finally {
+      // As Go: a rollback that fails is logged; the caller's transaction then fails at its next statement.
+      if (taken && !released) {
+        for (const sql of [`ROLLBACK TO SAVEPOINT ${sp}`, `RELEASE SAVEPOINT ${sp}`]) {
+          const rb = await tx.execSimple(sql);
+          if (!rb.ok) {
+            this.#logger.warn("rollback to savepoint failed", { usecase: uc.name, error: rb.error.message }, ctx);
+            break;
+          }
         }
       }
-    };
-
-    const applied = await this.#applyPlanSteps(uc, ctx, cmd, plan, tx);
-    if (!applied.ok) {
-      await rollback();
-      return applied;
     }
-
-    const relRes = await tx.execSimple(`RELEASE SAVEPOINT ${sp}`);
-    if (!relRes.ok) {
-      await rollback();
-      return err(this.#failure(uc.name, "SAVEPOINT", relRes.error, ctx));
-    }
-
-    await this.#runAfterCommit(uc.name, plan, ctx);
-    return ok({ kind: "committed", committed: _sealCommitted(plan.primaryEvent) });
   }
 
   async #applyPlanSteps<C, E extends DomainEvent, L>(
@@ -605,12 +668,10 @@ export class UseCaseRunner {
       // 6c. Audit row
       step = "AUDIT";
       const data = _extractAuditData(uc.auditData, cmd);
+      const subject = planAuditSubject(plan);
       const audit: AuditRow = {
-        entityType:
-          plan.auditEntityType ??
-          plan.primaryEvent.meta.entityType ??
-          deriveEntityTypeFromEvent(plan.primaryEvent),
-        entityId: plan.auditEntityId ?? plan.primaryEvent.meta.subjectId,
+        entityType: subject.type ?? deriveEntityTypeFromEvent(plan.primaryEvent),
+        entityId: subject.id,
         operation: uc.name,
         source: plan.primaryEvent.meta.source,
         ...(data !== undefined ? { data } : {}),
@@ -623,18 +684,37 @@ export class UseCaseRunner {
   }
 
   async #runAfterCommit(name: string, plan: Plan<DomainEvent>, ctx: Context): Promise<void> {
+    for (const fn of this.#afterCommitFunctions(name, plan, ctx)) await fn();
+  }
+
+  /** Hands a joined run's after-commit functions to the caller's transaction, which runs them after its commit. */
+  #queueAfterCommit(name: string, plan: Plan<DomainEvent>, ctx: Context, queue: (fn: () => Promise<void>) => void): void {
+    // the run's span has ended by then; the functions run under it as they would have
+    const span = activeSpan();
+    for (const fn of this.#afterCommitFunctions(name, plan, ctx)) {
+      queue(span === undefined ? fn : () => withActiveSpan(span, fn));
+    }
+  }
+
+  /** The plan's after-commit functions in plan order, each one catching and logging what it throws. */
+  #afterCommitFunctions(name: string, plan: Plan<DomainEvent>, ctx: Context): (() => Promise<void>)[] {
+    const fns: (() => Promise<void>)[] = [];
     for (const write of plan.writes) {
       if (write.kind !== "module" || !write.step.afterCommit) continue;
-      try {
-        await write.step.afterCommit();
-      } catch (e: unknown) {
-        this.#logger.error(
-          "an after-commit function threw; the run stays committed",
-          { usecase: name, ...errorFields(e) },
-          ctx,
-        );
-      }
+      const step = write.step;
+      fns.push(async () => {
+        try {
+          await step.afterCommit!();
+        } catch (e: unknown) {
+          this.#logger.error(
+            "an after-commit function threw; the run stays committed",
+            { usecase: name, ...errorFields(e) },
+            ctx,
+          );
+        }
+      });
     }
+    return fns;
   }
 
   /**

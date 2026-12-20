@@ -146,7 +146,7 @@ final class OncePurge {
   long deleteOlderThan(Instant cutoff) throws SQLException {
     long total = 0;
     OffsetDateTime bound = OffsetDateTime.ofInstant(cutoff, ZoneOffset.UTC);
-    try (Connection c = db.dataSource().getConnection();
+    try (Connection c = db.pooledDataSource().getConnection();
         PreparedStatement s = c.prepareStatement(DELETE)) {
       for (int i = 0; i < MAX_BATCHES && !Thread.currentThread().isInterrupted(); i++) {
         s.setObject(1, bound);

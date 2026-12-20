@@ -11,7 +11,7 @@ import {
   type UseCaseError,
 } from "@seroni/usecase";
 import { current, formatTraceparent } from "@seroni/trace";
-import { AUDIT_ENTITY_TYPE, Codes, MAX_DEFAULT_TIMEOUT_MS } from "./constants.ts";
+import { Codes, MAX_DEFAULT_TIMEOUT_MS } from "./constants.ts";
 import type { EngineCore } from "./core.ts";
 import { ATTR_NAME_PATTERN, type TokenRef, type WorkflowKind } from "./definition.ts";
 import { DbFailure, exec, rows, str, ts } from "./db.ts";
@@ -40,9 +40,10 @@ export interface StartOptions {
   /**
    * Wait tokens the run holds from its start, so a signal sent before the run waits on one is
    * stored and taken when it does. A claimed token is held until the wait on it ends, then released
-   * as any wait's token is (unless that wait keeps its tokens).
+   * as any wait's token is (unless that wait keeps its tokens). Name a token by its typed
+   * reference (`approval.for(id)`) or by its raw string.
    */
-  readonly claim?: readonly string[];
+  readonly claim?: readonly (TokenRef<unknown> | string)[];
   /** Initial searchable attributes (names `[a-z][a-z0-9_.-]{0,62}`, values up to 255 bytes; non-sensitive). */
   readonly attrs?: Readonly<Record<string, string>>;
   /** Flag values frozen on the run (`pinnedBool` / `pinnedEnum`); resolve them from your flags before the start. */
@@ -127,7 +128,7 @@ export function startRun<I, D, O>(
   }
   const claims: string[] = [];
   for (const raw of opts.claim ?? []) {
-    const c = raw.trim();
+    const c = (typeof raw === "string" ? raw : raw.raw).trim();
     if (!tokenOk(c)) {
       return err(validation("WORKFLOW_OPTION_INVALID", "workflow: a claimed token must be 1 to 255 characters"));
     }
@@ -176,7 +177,7 @@ export function startRun<I, D, O>(
 
   return ok({
     id,
-    addTo: (plan) => andStep(plan, { client, auditEntity: { type: AUDIT_ENTITY_TYPE, id }, write }),
+    addTo: (plan) => andStep(plan, { client, write }),
   });
 }
 
@@ -299,7 +300,7 @@ export function resumeToken<T>(
   return ok({
     token: raw,
     addTo: (plan) =>
-      andStep(plan, { client: ctx.client, auditEntity: { type: AUDIT_ENTITY_TYPE, id: raw }, write }),
+      andStep(plan, { client: ctx.client, write }),
   });
 }
 
@@ -362,7 +363,7 @@ export function cancelRun(core: EngineCore, ctx: Context, runId: string, reason:
     });
   return ok({
     addTo: (plan) =>
-      andStep(plan, { client: ctx.client, auditEntity: { type: AUDIT_ENTITY_TYPE, id: runId }, write }),
+      andStep(plan, { client: ctx.client, write }),
   });
 }
 

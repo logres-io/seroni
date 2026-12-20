@@ -729,11 +729,12 @@ impl Mails {
     /// - With [`MailDriver::Log`]: writes no row; after commit, increments the counter and logs
     ///   the message at INFO (with HTML byte length only, never HTML content).
     ///
-    /// **Joined runs.** In a run joined to a caller's transaction the after-commit step runs when
-    /// the run's savepoint is released, while the caller's transaction can still roll back, so a
-    /// direct driver can send a mail for a change that is then undone. With a direct driver, do
-    /// not send from a joined run whose caller may roll back: use the platform driver, or
-    /// [`Self::send_alone`] after the caller's commit. Nothing refuses it.
+    /// **Joined runs.** In a run joined to a caller's transaction (`UseCases::run_joined`) the
+    /// after-commit step waits for the **caller's** commit: it runs inside the caller's
+    /// `Tx::commit`, after the database commit succeeded and after `run_joined` has returned, and
+    /// it is dropped when the caller rolls back, drops the transaction or fails to commit. So a
+    /// direct driver does not send for a change that is undone. The send still happens after
+    /// the commit and is not durable, as above.
     ///
     /// Call this inside `UseCase::execute`: a retried attempt gets a fresh TSID for its own row.
     /// Correlate delivery outcomes by [`Mail::reference`].

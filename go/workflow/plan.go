@@ -17,8 +17,9 @@ import (
 	"seroni.logres.io/go/usecase"
 )
 
-// AuditEntityType is the entity type recorded on audit rows when a workflow step is the first
-// aggregate in a use case plan.
+// AuditEntityType is the entity type of the audit rows the module writes itself, for what an
+// administrator does to a run (retry, cancel, reveal). A use case's Start, Resume and Cancel steps
+// are module statements and never the subject of that use case's audit row.
 const AuditEntityType = "WorkflowRun"
 
 // ---- Start plan step ---------------------------------------------------------------------------
@@ -61,6 +62,9 @@ func UniqueSkipIfActive() StartOption {
 // enters that wait. The run holds a claimed token from the start until that wait ends; then the
 // token is released as any wait's token is (see [WaitSpec.KeepTokens]). An unclaimed token has no
 // owner until the run first waits on it.
+//
+// Claim takes the token strings; [ClaimTokens] takes the typed references, so a token is spelled
+// once, where it is declared.
 func Claim(tokens ...string) StartOption {
 	return func(c *startCfg) {
 		for _, t := range tokens {
@@ -72,6 +76,18 @@ func Claim(tokens ...string) StartOption {
 			c.claims = append(c.claims, t)
 		}
 	}
+}
+
+// ClaimTokens is [Claim] for typed token references: workflow.ClaimTokens(verdict.For(orderID)).
+func ClaimTokens(refs ...AnyTokenRef) StartOption {
+	tokens := make([]string, 0, len(refs))
+	for _, r := range refs {
+		if r == nil {
+			return func(c *startCfg) { c.err = errors.New("workflow: a nil token reference was claimed") }
+		}
+		tokens = append(tokens, r.Raw())
+	}
+	return Claim(tokens...)
 }
 
 // Attr sets an initial searchable metadata attribute on the run (e.g., "order_id", "phase").
@@ -206,7 +222,9 @@ func Start[I, D, O any](w *Workflows, cx fw.Context, k Kind[I, D, O], input I, o
 		pinnedFlags: flagsJSON,
 		cfg:         cfg,
 	}
-	return Started{id: id, step: usecase.Insert(usecase.NewFresh(cx, p), startInserter{})}, nil
+	return Started{id: id, step: usecase.Statement(cx, func(ctx context.Context, tx *database.Tx) error {
+		return insertStart(ctx, tx, cx.Client(), p)
+	})}, nil
 }
 
 type pendingStart struct {
@@ -220,15 +238,8 @@ type pendingStart struct {
 	cfg         startCfg
 }
 
-func (p pendingStart) AuditEntity() usecase.Entity {
-	return usecase.Entity{Type: AuditEntityType, ID: p.id}
-}
-
-type startInserter struct{}
-
-var _ usecase.Inserter[pendingStart] = startInserter{}
-
-func (startInserter) Insert(ctx context.Context, tx *database.Tx, client fw.ClientID, p pendingStart) error {
+// insertStart is the start step: a module's statement, never the audit row's subject.
+func insertStart(ctx context.Context, tx *database.Tx, client fw.ClientID, p pendingStart) error {
 	w := p.w
 	conn := tx.Conn()
 	if _, err := conn.Exec(ctx, lockKindSQL, client.String(), p.def.spec.name); err != nil {
@@ -393,7 +404,9 @@ func Resume[T any](w *Workflows, cx fw.Context, token TokenRef[T], payload T, op
 		payload:       jsontext.Value(b),
 		requireActive: cfg.requireActive,
 	}
-	return Resumed{token: rawTok, step: usecase.Insert(usecase.NewFresh(cx, p), resumeInserter{})}, nil
+	return Resumed{token: rawTok, step: usecase.Statement(cx, func(ctx context.Context, tx *database.Tx) error {
+		return deliverResume(ctx, tx, cx.Client(), p)
+	})}, nil
 }
 
 type pendingResume struct {
@@ -404,15 +417,8 @@ type pendingResume struct {
 	requireActive bool
 }
 
-func (p pendingResume) AuditEntity() usecase.Entity {
-	return usecase.Entity{Type: AuditEntityType, ID: p.token}
-}
-
-type resumeInserter struct{}
-
-var _ usecase.Inserter[pendingResume] = resumeInserter{}
-
-func (resumeInserter) Insert(ctx context.Context, tx *database.Tx, client fw.ClientID, p pendingResume) error {
+// deliverResume is the resume step: a module's statement, never the audit row's subject.
+func deliverResume(ctx context.Context, tx *database.Tx, client fw.ClientID, p pendingResume) error {
 	delivered, err := p.w.deliverSignalInTx(ctx, tx, p.cx, client, p.token, p.payload)
 	if err != nil {
 		return err
@@ -497,7 +503,10 @@ func Cancel(w *Workflows, cx fw.Context, runID, reason string) (usecase.Step, er
 		return nil, errors.New("workflow: Cancel requires a built *Workflows and non-empty runID")
 	}
 	p := pendingCancel{w: w, cx: cx, runID: runID, reason: strings.TrimSpace(reason)}
-	return usecase.Insert(usecase.NewFresh(cx, p), cancelInserter{}), nil
+	return usecase.Statement(cx, func(ctx context.Context, tx *database.Tx) error {
+		_, err := p.w.markCancelInTx(ctx, tx, p.cx, cx.Client(), p.runID, p.reason)
+		return err
+	}), nil
 }
 
 type pendingCancel struct {
@@ -505,19 +514,6 @@ type pendingCancel struct {
 	cx     fw.Context
 	runID  string
 	reason string
-}
-
-func (p pendingCancel) AuditEntity() usecase.Entity {
-	return usecase.Entity{Type: AuditEntityType, ID: p.runID}
-}
-
-type cancelInserter struct{}
-
-var _ usecase.Inserter[pendingCancel] = cancelInserter{}
-
-func (cancelInserter) Insert(ctx context.Context, tx *database.Tx, client fw.ClientID, p pendingCancel) error {
-	_, err := p.w.markCancelInTx(ctx, tx, p.cx, client, p.runID, p.reason)
-	return err
 }
 
 func (w *Workflows) markCancelInTx(ctx context.Context, tx *database.Tx, cx fw.Context, client fw.ClientID, runID, reason string) (bool, error) {

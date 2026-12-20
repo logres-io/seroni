@@ -73,7 +73,7 @@ func (requestExport) Authorize(context.Context, fw.Context, exportParams) (useca
 	return usecase.Public(), nil
 }
 
-func (u requestExport) Execute(_ context.Context, cx fw.Context, a usecase.Authorized[exportParams], _ *database.DB) (*usecase.Plan[exportRequested], error) {
+func (u requestExport) Execute(_ context.Context, cx fw.Context, a usecase.Authorized[exportParams], _ database.Conn) (*usecase.Plan[exportRequested], error) {
 	started, err := longrun.Start(u.runs, cx, ordersExport, a.Command())
 	if err != nil {
 		return nil, err

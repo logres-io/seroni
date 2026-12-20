@@ -82,7 +82,7 @@ func newMemStore(existing ...Shipment) *memStore {
 	return s
 }
 
-func (s *memStore) Find(_ context.Context, _ *database.DB, client fw.ClientID, id string) (usecase.Loaded[Shipment], bool, error) {
+func (s *memStore) Find(_ context.Context, _ database.Conn, client fw.ClientID, id string) (usecase.Loaded[Shipment], bool, error) {
 	l, ok := s.rows[id]
 	if !ok || l.Client() != client {
 		return usecase.Loaded[Shipment]{}, false, nil

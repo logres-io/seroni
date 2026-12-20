@@ -273,7 +273,7 @@ public final class Meters {
                   failure instanceof QuotaUnavailableException
                       ? new Unavailability.Result(null)
                       : null);
-      DataSource ds = database.dataSource();
+      DataSource ds = database.pooledDataSource();
       if (driver == Driver.LOG) {
         LOG.atInfo()
             .addKeyValue("environment", env)

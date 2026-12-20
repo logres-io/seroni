@@ -559,7 +559,7 @@ public final class ClientRegistry {
       return Optional.ofNullable(e.client());
     }
     Optional<Client> row;
-    try (Connection c = p.db().dataSource().getConnection()) {
+    try (Connection c = p.db().pooledDataSource().getConnection()) {
       row = ClientRows.read(c, client, false);
     }
     cacheLock.lock();
@@ -573,7 +573,7 @@ public final class ClientRegistry {
 
   /** Reads a client's row past the cache. */
   Optional<Client> fresh(ClientId client) throws SQLException {
-    try (Connection c = p.db().dataSource().getConnection()) {
+    try (Connection c = p.db().pooledDataSource().getConnection()) {
       return ClientRows.read(c, client, false);
     }
   }
@@ -596,7 +596,7 @@ public final class ClientRegistry {
    * @throws SQLException on a database error
    */
   public List<ClientId> active() throws SQLException {
-    try (Connection c = p.db().dataSource().getConnection()) {
+    try (Connection c = p.db().pooledDataSource().getConnection()) {
       return ClientRows.active(c);
     }
   }
@@ -840,7 +840,7 @@ public final class ClientRegistry {
   /** Writes what the platform said on a row whose state it does not change. */
   private void recordPlatform(ClientId client, PlatformState a, boolean found) throws SQLException {
     for (int i = 0; i < 3; i++) {
-      try (Connection conn = p.db().dataSource().getConnection()) {
+      try (Connection conn = p.db().pooledDataSource().getConnection()) {
         Optional<Client> row = ClientRows.read(conn, client, false);
         if (row.isEmpty()) {
           return;
@@ -917,7 +917,7 @@ public final class ClientRegistry {
       client = a.client();
     } else {
       String code = null;
-      try (Connection c = p.db().dataSource().getConnection();
+      try (Connection c = p.db().pooledDataSource().getConnection();
           PreparedStatement ps = c.prepareStatement("SELECT client_id FROM fw_clients WHERE platform_id = ? ORDER BY client_id LIMIT 1")) {
         ps.setString(1, platformId);
         try (ResultSet rs = ps.executeQuery()) {
@@ -1012,7 +1012,7 @@ public final class ClientRegistry {
   PurgeStart startPurge(Context base, ClientId client, @Nullable String offboardingId, String cause, @Nullable String forcedBy)
       throws Exception {
     Optional<Client> found;
-    try (Connection conn = p.db().dataSource().getConnection()) {
+    try (Connection conn = p.db().pooledDataSource().getConnection()) {
       found = ClientRows.read(conn, client, false);
     }
     if (found.isEmpty()) {
@@ -1039,7 +1039,7 @@ public final class ClientRegistry {
         c.failureCode = FAILURE_EXPORT_NOT_DONE;
         c.failureAt = now;
         c.updatedAt = now;
-        try (Connection conn = p.db().dataSource().getConnection()) {
+        try (Connection conn = p.db().pooledDataSource().getConnection()) {
           ClientRows.rewrite(conn, c.build());
         }
         forget(client);
@@ -1075,7 +1075,7 @@ public final class ClientRegistry {
       c.failureCode = FAILURE_CLAIM_REFUSED;
       c.failureAt = now;
       c.updatedAt = now;
-      try (Connection conn = p.db().dataSource().getConnection()) {
+      try (Connection conn = p.db().pooledDataSource().getConnection()) {
         ClientRows.rewrite(conn, c.build());
       }
       forget(client);
@@ -1130,7 +1130,7 @@ public final class ClientRegistry {
   /** Tells the platform a purge is complete, and records when the platform recorded it. */
   private void report(String proofId) throws Exception {
     PurgeRecord proof;
-    try (Connection c = p.db().dataSource().getConnection();
+    try (Connection c = p.db().pooledDataSource().getConnection();
         PreparedStatement ps = c.prepareStatement("SELECT " + TransitionRuns.PROOF_COLUMNS + " FROM fw_client_purges WHERE id = ?")) {
       ps.setString(1, proofId);
       try (ResultSet rs = ps.executeQuery()) {
@@ -1149,7 +1149,7 @@ public final class ClientRegistry {
     }
     Instant at =
         source.report(proof.offboardingId(), new Proof(proof.purgeStartedAt(), proof.keyDestroyedAt(), proof.purgedAt(), proof.noCopyAfter()));
-    try (Connection c = p.db().dataSource().getConnection();
+    try (Connection c = p.db().pooledDataSource().getConnection();
         PreparedStatement ps = c.prepareStatement("UPDATE fw_client_purges SET reported_at = ? WHERE id = ? AND reported_at IS NULL")) {
       ClientRows.instant(ps, 1, at);
       ps.setString(2, proofId);
@@ -1321,7 +1321,7 @@ public final class ClientRegistry {
   }
 
   List<Client> readAll() throws SQLException {
-    try (Connection c = p.db().dataSource().getConnection()) {
+    try (Connection c = p.db().pooledDataSource().getConnection()) {
       return ClientRows.readAll(c);
     }
   }
@@ -1388,7 +1388,7 @@ public final class ClientRegistry {
       }
     }
     List<String> unreported = new ArrayList<>();
-    try (Connection c = p.db().dataSource().getConnection();
+    try (Connection c = p.db().pooledDataSource().getConnection();
         PreparedStatement ps = c.prepareStatement("SELECT id FROM fw_client_purges WHERE reported_at IS NULL ORDER BY id LIMIT 100");
         ResultSet rs = ps.executeQuery()) {
       while (rs.next()) {
@@ -1456,7 +1456,7 @@ public final class ClientRegistry {
       throw new IllegalStateException("the platform's listing of clients is older than three reconcile intervals");
     }
     int late;
-    try (Connection c = p.db().dataSource().getConnection();
+    try (Connection c = p.db().pooledDataSource().getConnection();
         PreparedStatement ps =
             c.prepareStatement(
                 "SELECT count(*) FROM fw_clients WHERE (state = 'OFFBOARDING' AND purge_at <= ?) OR (state = 'PURGING' AND offboard_date <= ?)")) {
@@ -1473,7 +1473,7 @@ public final class ClientRegistry {
   }
 
   int countRows() throws SQLException {
-    try (Connection c = p.db().dataSource().getConnection();
+    try (Connection c = p.db().pooledDataSource().getConnection();
         PreparedStatement ps = c.prepareStatement("SELECT count(*) FROM fw_clients");
         ResultSet rs = ps.executeQuery()) {
       rs.next();
@@ -1514,7 +1514,7 @@ public final class ClientRegistry {
       throw new Refused(f.error());
     }
     Optional<Client> row;
-    try (Connection c = p.db().dataSource().getConnection()) {
+    try (Connection c = p.db().pooledDataSource().getConnection()) {
       row = ClientRows.read(c, client, false);
     }
     if (row.isEmpty() || row.get().onboardedAt() != null) {
@@ -1537,7 +1537,7 @@ public final class ClientRegistry {
   private void runInProcess(Context cx, Hooks.Entry h) throws Exception {
     tools.jackson.databind.JsonNode checkpoint = null;
     for (int number = 1; number <= MAX_STATIC_STEPS; number++) {
-      try (Connection conn = p.db().dataSource().getConnection()) {
+      try (Connection conn = p.db().pooledDataSource().getConnection()) {
         Client row = ClientRows.read(conn, cx.client(), false).orElseThrow();
         conn.setAutoCommit(false);
         Hooks.Output out;
@@ -1572,7 +1572,7 @@ public final class ClientRegistry {
    */
   public List<PurgeRecord> proofs(ClientId client) throws SQLException {
     List<PurgeRecord> out = new ArrayList<>();
-    try (Connection c = p.db().dataSource().getConnection();
+    try (Connection c = p.db().pooledDataSource().getConnection();
         PreparedStatement ps =
             c.prepareStatement("SELECT " + TransitionRuns.PROOF_COLUMNS + " FROM fw_client_purges WHERE client_id = ? ORDER BY id DESC")) {
       ps.setString(1, client.value());

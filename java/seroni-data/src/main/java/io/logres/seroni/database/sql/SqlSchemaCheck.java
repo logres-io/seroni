@@ -75,7 +75,7 @@ public final class SqlSchemaCheck {
    * @throws SchemaCheckException if any statement fails PostgreSQL preparation
    */
   public static void verify(Database database, List<SqlStatement> statements) {
-    verify(database.dataSource(), statements);
+    verify(database.pooledDataSource(), statements);
   }
 
   /**

@@ -200,7 +200,7 @@ func (issueCase) Authorize(context.Context, fw.Context, issue) (usecase.Grant, e
 	return usecase.Public(), nil
 }
 
-func (u issueCase) Execute(_ context.Context, cx fw.Context, a usecase.Authorized[issue], _ *database.DB) (*usecase.Plan[issued], error) {
+func (u issueCase) Execute(_ context.Context, cx fw.Context, a usecase.Authorized[issue], _ database.Conn) (*usecase.Plan[issued], error) {
 	c := a.Command()
 	ev := issued{Meta: u.r.events.Metadata(cx, invoiceIssuedEvent, c.ID), ID: c.ID}
 	return u.execute(cx, c, func(steps ...usecase.Step) *usecase.Plan[issued] { return usecase.NewPlan(ev, steps...) })

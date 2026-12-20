@@ -53,7 +53,7 @@ func (BookShipmentUseCase) Authorize(_ context.Context, cx fw.Context, _ BookShi
 // declared with push.Declared.Topic("shipping:shipment:{id}", ...). The runner checks only that the
 // topic is well formed, not that a rule covers it, so the pattern and this string agree by
 // convention.
-func (u BookShipmentUseCase) Execute(_ context.Context, cx fw.Context, cmd usecase.Authorized[BookShipment], _ *database.DB) (*usecase.Plan[ShipmentBooked], error) {
+func (u BookShipmentUseCase) Execute(_ context.Context, cx fw.Context, cmd usecase.Authorized[BookShipment], _ database.Conn) (*usecase.Plan[ShipmentBooked], error) {
 	c := cmd.Command()
 	booked := ShipmentBooked{
 		Meta: event.New(cx, event.Fields{

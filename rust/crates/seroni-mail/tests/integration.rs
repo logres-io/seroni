@@ -31,7 +31,7 @@ mod pg_tests {
     use serde::Serialize;
     use seroni_core::metrics::Metrics;
     use seroni_core::{ClientId, Context, ServiceError};
-    use seroni_db::{Db, DbError, Tx, migrations};
+    use seroni_db::{Db, DbError, Reader, Tx, migrations};
     use seroni_mail::testing::written_mail;
     use seroni_mail::{
         Address, InvalidMessageReason, Mail, MailBuildOptions, MailDriver, MailError, Mails, item,
@@ -128,7 +128,7 @@ mod pg_tests {
     impl Repository<Invoice> for NoopRepo {
         async fn find(
             &self,
-            _db: &Db,
+            _db: &Reader<'_>,
             _client: &ClientId,
             _id: &String,
         ) -> Result<Option<Loaded<Invoice>>, DbError> {
@@ -173,7 +173,7 @@ mod pg_tests {
     impl Repository<Invoice> for ConflictOnceRepo {
         async fn find(
             &self,
-            _db: &Db,
+            _db: &Reader<'_>,
             _client: &ClientId,
             _id: &String,
         ) -> Result<Option<Loaded<Invoice>>, DbError> {
@@ -249,7 +249,7 @@ mod pg_tests {
             &'a self,
             ctx: &'a Context,
             cmd: Authorized<'a, Self::Command>,
-            _db: &'a Db,
+            _db: &'a Reader<'_>,
         ) -> Result<Plan<'a, Self::Event>, UseCaseError> {
             let event = InvoiceIssuedEvent {
                 meta: self.events.metadata::<InvoiceIssuedEvent>(ctx, &cmd.id),
@@ -308,7 +308,7 @@ mod pg_tests {
             &'a self,
             ctx: &'a Context,
             cmd: Authorized<'a, Self::Command>,
-            _db: &'a Db,
+            _db: &'a Reader<'_>,
         ) -> Result<Plan<'a, Self::Event>, UseCaseError> {
             let (id, mail) = &*cmd;
             let event = InvoiceIssuedEvent {

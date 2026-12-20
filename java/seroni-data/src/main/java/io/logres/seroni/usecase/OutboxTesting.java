@@ -109,7 +109,7 @@ public final class OutboxTesting {
    */
   public static List<OutboxPush> pushes(Database db) throws Exception {
     List<OutboxPush> out = new ArrayList<>();
-    try (Connection conn = db.dataSource().getConnection();
+    try (Connection conn = db.pooledDataSource().getConnection();
         PreparedStatement ps =
             conn.prepareStatement(
                 "SELECT id, message_group, client_id, payload FROM outbox_messages WHERE type = 'PUSH' ORDER BY created_at, ctid");
@@ -162,7 +162,7 @@ public final class OutboxTesting {
   public static <T> List<OutboxEvent<T>> eventsOf(
       Database db, String eventTypeCode, Class<T> dataClass) throws Exception {
     List<OutboxEvent<T>> out = new ArrayList<>();
-    try (Connection conn = db.dataSource().getConnection();
+    try (Connection conn = db.pooledDataSource().getConnection();
         PreparedStatement ps =
             conn.prepareStatement(
                 "SELECT id, payload, COALESCE(headers::text, '') FROM outbox_messages "
@@ -255,7 +255,7 @@ public final class OutboxTesting {
    */
   public static List<OutboxAuditLog> auditLogs(Database db) throws Exception {
     List<OutboxAuditLog> out = new ArrayList<>();
-    try (Connection conn = db.dataSource().getConnection();
+    try (Connection conn = db.pooledDataSource().getConnection();
         PreparedStatement ps =
             conn.prepareStatement(
                 "SELECT id, payload FROM outbox_messages WHERE type = 'AUDIT_LOG' ORDER BY created_at, id");

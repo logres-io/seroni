@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
 	"seroni.logres.io/go/database"
 	"seroni.logres.io/go/doclinks"
 	"seroni.logres.io/go/fw"
@@ -89,10 +87,10 @@ func ExampleLinks_Revoke() {
 	_ = withdraw
 }
 
-// Write stores a link's row in a transaction the caller owns, for a receiver that only notifies
-// and runs no use case.
+// Write stores a link's row in the transaction a framework helper handed the receiver's work
+// (logres.Once), for a receiver that only notifies and runs no use case.
 func ExampleLinks_Write() {
-	notify := func(ctx context.Context, links *doclinks.Links, tx pgx.Tx, link doclinks.Link) error {
+	notify := func(ctx context.Context, links *doclinks.Links, tx *database.Tx, link doclinks.Link) error {
 		return links.Write(ctx, tx, link)
 	}
 	_ = notify

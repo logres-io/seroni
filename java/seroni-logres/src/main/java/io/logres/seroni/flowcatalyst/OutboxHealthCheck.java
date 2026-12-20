@@ -71,7 +71,7 @@ final class OutboxHealthCheck implements HealthCheck {
    * @throws SQLException on a database error
    */
   Optional<Instant> oldestUndelivered() throws SQLException {
-    try (Connection c = database.dataSource().getConnection();
+    try (Connection c = database.pooledDataSource().getConnection();
         PreparedStatement s = c.prepareStatement(OLDEST);
         ResultSet rs = s.executeQuery()) {
       if (!rs.next()) {

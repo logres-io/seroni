@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
 	"seroni.logres.io/go/database"
 	"seroni.logres.io/go/fw"
 	"seroni.logres.io/go/mail"
@@ -106,11 +104,11 @@ func ExampleMails_Mail() {
 	_ = step
 }
 
-// Send writes a mail in a transaction the caller owns, for a receiver that only notifies (the smtp
-// and custom drivers refuse it); SendAlone does the same in a transaction of its own, or with a
-// direct driver sends at once.
+// Send writes a mail in the transaction a framework helper handed the receiver's work
+// (logres.Once), for a receiver that only notifies (the smtp and custom drivers refuse it);
+// SendAlone does the same in a transaction of its own, or with a direct driver sends at once.
 func ExampleMails_Send() {
-	notify := func(ctx context.Context, mails *mail.Mails, tx pgx.Tx, cx fw.Context, m mail.Message) error {
+	notify := func(ctx context.Context, mails *mail.Mails, tx *database.Tx, cx fw.Context, m mail.Message) error {
 		if err := mails.Send(ctx, tx, cx, m); err != nil {
 			return err
 		}

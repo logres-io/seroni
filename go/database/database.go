@@ -13,10 +13,13 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"seroni.logres.io/go/config"
@@ -46,13 +49,55 @@ var (
 type Declared struct {
 	instances    fw.InstancesHandle
 	instancePath string
+	hostPools    []hostPool
+}
+
+// hostInstanceName is the grammar of an instance name, as a configuration key segment.
+var hostInstanceName = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
+
+// hostPool is a pool the host process owns, handed over as an instance ([WithPool]).
+type hostPool struct {
+	name string
+	pool *pgxpool.Pool
+}
+
+// DeclareOption changes the declaration of [Declare].
+type DeclareOption func(*Declared)
+
+// WithPool hands the module a pool that the host process already owns, as the instance name. It
+// is for a process that embeds a framework application beside its own code and has its pool
+// already (the Logres platform's push gateway): an application of its own configures its instances
+// (database.instances.<name>) and does not use this.
+//
+// The instance is like a configured one to every module: [Databases.Get] returns it, it gets the
+// critical health check database:<name>, and [Connect] pings it. Three things differ, because the
+// pool is the host's:
+//
+//   - nothing about it is configured: no key under database.instances.<name> is read, and a
+//     configured instance of the same name fails the start;
+//   - it is not closed at shutdown: the host closes it, after the application has stopped;
+//   - its statements are not timed or traced by the framework (the tracer is part of a pool's
+//     configuration when it is opened), so the instance's metrics and spans are missing unless the
+//     host's own pool configuration provides them.
+//
+// The default instance: when no instance is configured, the first pool handed over is the default.
+// When instances are configured too, the default is chosen among those as usual (database.default
+// names a configured instance, never a host's). A nil pool, a name that is not an instance name
+// (lower-case letters, digits and hyphens, starting with a letter) and a name handed over twice
+// fail [Connect].
+func WithPool(name string, pool *pgxpool.Pool) DeclareOption {
+	return func(d *Declared) { d.hostPools = append(d.hostPools, hostPool{name: name, pool: pool}) }
 }
 
 // Declare declares the database module: the instance section "database" with its keys.
-func Declare(app *fw.App) *Declared {
+func Declare(app *fw.App, opts ...DeclareOption) *Declared {
 	d := app.Module(ModuleID)
-	return &Declared{instancePath: "database", instances: d.Instances("database", "database",
+	out := &Declared{instancePath: "database", instances: d.Instances("database", "database",
 		keyURL, keyUsername, keyPassword, keyPoolMax, keyMinIdle, keyTimeout, keyMigrate)}
+	for _, o := range opts {
+		o(out)
+	}
+	return out
 }
 
 // DB is one database instance: a pgxpool pool and its settings.
@@ -66,6 +111,45 @@ type DB struct {
 // plan step, application code uses its Conn (dbq.New(tx.Conn())); it never begins, commits or
 // rolls back.
 type Tx = dbtx.Tx
+
+// Conn is what runs a statement: the five methods sqlc's generated code asks of its DBTX, so
+// dbq.New(conn) takes one. A [DB] is a Conn (each statement on a connection of the pool) and so is
+// a transaction's [Tx.Conn] (every statement on the transaction's own connection). A Conn cannot
+// begin, commit or roll back.
+//
+// A use case's Load and Execute and a repository's Find are handed one and read through it, never
+// through a pool they kept: in a run of its own it is the database instance, and in a run that
+// joined a caller's transaction (usecase.Defined.RunJoined) it is that transaction, so the reads
+// see what the transaction wrote and take no second connection (write-path contract 4a).
+type Conn = dbtx.Conn
+
+// A DB is a Conn: each statement runs on a connection of the pool, outside any transaction.
+var _ Conn = (*DB)(nil)
+
+// Exec runs a statement on a connection of the pool.
+func (db *DB) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	return db.pool.Exec(ctx, sql, args...)
+}
+
+// Query runs a query on a connection of the pool.
+func (db *DB) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	return db.pool.Query(ctx, sql, args...)
+}
+
+// QueryRow runs a query of at most one row on a connection of the pool.
+func (db *DB) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	return db.pool.QueryRow(ctx, sql, args...)
+}
+
+// SendBatch sends a batch on a connection of the pool.
+func (db *DB) SendBatch(ctx context.Context, b *pgx.Batch) pgx.BatchResults {
+	return db.pool.SendBatch(ctx, b)
+}
+
+// CopyFrom copies rows into a table on a connection of the pool.
+func (db *DB) CopyFrom(ctx context.Context, tableName pgx.Identifier, columnNames []string, rowSrc pgx.CopyFromSource) (int64, error) {
+	return db.pool.CopyFrom(ctx, tableName, columnNames, rowSrc)
+}
 
 // Name returns the instance's name.
 func (db *DB) Name() string { return db.name }
@@ -190,7 +274,50 @@ func Connect(ctx context.Context, b *fw.Boot, d *Declared) (*Databases, error) {
 		b.Health("database:"+name, fw.Critical, db.Ping)
 		out.byName[name] = db
 	}
+	if err := connectHostPools(ctx, b, d, out); err != nil {
+		return nil, err
+	}
 	return out, nil
+}
+
+// connectHostPools adds the host's pools ([WithPool]) as instances: checked, pinged and health
+// checked, never closed.
+func connectHostPools(ctx context.Context, b *fw.Boot, d *Declared, out *Databases) error {
+	var problems []fw.Problem
+	problem := func(name, msg string) {
+		problems = append(problems, fw.Problem{Module: ModuleID, Key: d.instancePath + ".instances." + name, Message: msg})
+	}
+	seen := map[string]bool{}
+	for _, h := range d.hostPools {
+		switch {
+		case !hostInstanceName.MatchString(h.name):
+			problem(h.name, "database.WithPool: not an instance name (lower-case letters, digits and hyphens, starting with a letter)")
+		case h.pool == nil:
+			problem(h.name, "database.WithPool: the pool is nil")
+		case out.byName[h.name] != nil:
+			problem(h.name, "is configured and is also a pool of the host (database.WithPool): remove one")
+		case seen[h.name]:
+			problem(h.name, "database.WithPool: handed over twice")
+		}
+		seen[h.name] = true
+	}
+	if len(problems) > 0 {
+		return &fw.StartupError{Problems: problems}
+	}
+	for _, h := range d.hostPools {
+		db := &DB{name: h.name, pool: h.pool, migrate: true}
+		if err := db.Ping(ctx); err != nil {
+			return fmt.Errorf("cannot connect to database instance '%s' (a pool of the host): %w", h.name, err)
+		}
+		b.Health("database:"+h.name, fw.Critical, db.Ping)
+		out.names = append(out.names, h.name)
+		out.byName[h.name] = db
+	}
+	// with no configured instance the first pool handed over is the default
+	if out.def == "" && len(d.hostPools) > 0 && len(out.names) == len(d.hostPools) {
+		out.def = d.hostPools[0].name
+	}
+	return nil
 }
 
 // Open opens one instance from a URL outside an application (tools, tests): a pool with the

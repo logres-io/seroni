@@ -27,7 +27,7 @@ public final class DatabaseFlagStores {
   public static Flags.BootDriverFactory driver(Database db) {
     return (boot, definitions) -> {
       db.requireTable("fw_feature_flags", "the database feature-flag store (call DatabaseFlagStores.declare(app))");
-      DatabaseFlagStore store = new DatabaseFlagStore(db.dataSource(), boot.clock());
+      DatabaseFlagStore store = new DatabaseFlagStore(db.pooledDataSource(), boot.clock());
       if (!definitions.isEmpty()) {
         store.syncDefinitions(definitions);
       }

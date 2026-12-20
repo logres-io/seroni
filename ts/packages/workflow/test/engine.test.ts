@@ -3,7 +3,7 @@ import { after, afterEach, before, describe, it } from "node:test";
 import { err, ok, type Context } from "@seroni/core";
 import { acquireTestPostgres } from "@seroni/testing";
 import { andStep, businessRuleError, emit } from "@seroni/usecase";
-import { fatal, retryAfter, type Workflows } from "../src/index.ts";
+import { Codes, defineKind, defineToken, fatal, retryAfter, type Workflows } from "../src/index.ts";
 import { approval, expenseBuilder, expenseKind, newBehavior, type Behavior } from "./expense.ts";
 import { HOUR, buildRig, makeCtx, type Rig } from "./rig.ts";
 
@@ -148,7 +148,7 @@ describe("signals", () => {
   it("buffers a signal that arrives before the wait (claimed token) and consumes it on entering", async () => {
     const b = newBehavior();
     const rig = await rigWith(b);
-    const id = await startExpense(rig, A, "e3", { claim: ["approval:e3"] });
+    const id = await startExpense(rig, A, "e3", { claim: [approval.for("e3")] });
     const sig = await signal(rig, A, "e3", { approved: true, by: "early" });
     assert.ok(sig.ok, JSON.stringify(sig));
     await runAll(rig);
@@ -465,5 +465,45 @@ describe("tenant isolation", () => {
     const list = await rig.workflows.list(B);
     assert.ok(list.ok);
     assert.equal(list.value.items.length, 0);
+  });
+});
+
+describe("a wait's timeout target", () => {
+  it("fails the run with UNDECLARED_TRANSITION when the wait is entered, not when the timer fires", async () => {
+    const kind = defineKind<{ id: string }, { id: string }, string>("review-undeclared-timeout", { initialState: "open" });
+    const verdict = defineToken<string>("review-verdict");
+    const builder = kind
+      .define((i) => ({ id: i.id }))
+      .txState("open", { transitionsTo: ["await", "escalate"] }, (s) => s.goto("await", s.data))
+      // "escalate" is a state of the workflow, but this wait declares no timeoutTo for it
+      .waitState("await", { terminal: true }, (_run, data, w) =>
+        w.onSignal(verdict.for(data.id), (s, v) => s.complete(v, s.data)).timeout(48 * HOUR, "escalate" as never),
+      )
+      .txState("escalate", { terminal: true }, (s) => s.complete("escalated", s.data));
+    const res = await buildRig(pg.baseUrl, {
+      register: (w: Workflows) => {
+        const r = w.register(builder);
+        assert.ok(r.ok, JSON.stringify(r));
+      },
+    });
+    assert.ok(res.ok, JSON.stringify(res));
+    const rig = res.value;
+    rigs.push(rig);
+    let id = "";
+    const started = await rig.runPlan(A, (_cx, ev) => {
+      const s = rig.workflows.start(A, kind, { id: "r1" }, { claim: [verdict.for("r1")] });
+      if (!s.ok) return s;
+      id = s.value.id;
+      return ok(s.value.addTo(emit(ev)));
+    });
+    assert.ok(started.ok, JSON.stringify(started));
+    // no clock advance: the run fails on reaching the wait, 48 hours before its timer
+    await runAll(rig);
+    const v = await rig.workflows.view(A, id);
+    assert.ok(v.ok && v.value, JSON.stringify(v));
+    assert.equal(v.value.state, "FAILED");
+    assert.equal(v.value.errorCode, Codes.UNDECLARED_TRANSITION);
+    assert.match(v.value.errorMessage ?? "", /"await".*"escalate"/);
+    assert.equal(await rig.count("SELECT count(*)::int AS n FROM fw_workflow_waits"), 0);
   });
 });

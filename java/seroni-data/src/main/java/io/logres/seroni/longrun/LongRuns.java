@@ -49,8 +49,8 @@ import io.logres.seroni.usecase.Events;
 import io.logres.seroni.usecase.InvalidPushException;
 import io.logres.seroni.usecase.OutboxWriter;
 import io.logres.seroni.usecase.Push;
+import io.logres.seroni.usecase.ModuleStep;
 import io.logres.seroni.usecase.RefusedWriteException;
-import io.logres.seroni.usecase.Repository;
 import io.logres.seroni.usecase.Tx;
 import io.logres.seroni.usecase.UseCaseError;
 import java.net.URI;
@@ -384,7 +384,7 @@ public final class LongRuns {
       }
       LongRuns runs =
           new LongRuns(
-              database.dataSource(),
+              database.pooledDataSource(),
               boot.clock(),
               boot.ids(),
               boot.metrics(),
@@ -642,7 +642,6 @@ public final class LongRuns {
   private final @Nullable ObjectStores stores;
   private final Settings settings;
   private final Map<String, Work<?, ?, ?>> kinds = new ConcurrentHashMap<>();
-  private final Repository<RunId, LongRun> starter = new Starter();
   private volatile @Nullable Endpoint endpoint;
 
   private final Counter started;
@@ -705,8 +704,14 @@ public final class LongRuns {
     return Optional.ofNullable(stores);
   }
 
-  Repository<RunId, LongRun> starter() {
-    return starter;
+  /**
+   * The module step that starts {@code run} (contract section 5): checked against the Context's
+   * client like any module statement, it writes the record and its two jobs, and it names the audit
+   * row's subject ({@link #AUDIT_ENTITY_TYPE} and the run's id), used when the plan has no aggregate
+   * step.
+   */
+  ModuleStep startStep(LongRun run) {
+    return ModuleStep.statementNaming(run.context(), AUDIT_ENTITY_TYPE, run.id().value(), tx -> insertRun(tx, run));
   }
 
   // ---- kinds and the endpoint ------------------------------------------------------------------
@@ -880,38 +885,11 @@ public final class LongRuns {
     return new Starting.Started(new LongRun(new RunId(ids.generate(ID_PREFIX)), work.kind(), text, context, this));
   }
 
-  /**
-   * The repository of the start step. A run is only ever inserted by a plan: it is read by {@link
-   * #read} and changed by the worker, never by a use case's update or delete.
-   */
-  private final class Starter implements Repository<RunId, LongRun> {
-
-    @Override
-    public Optional<LongRun> find(io.logres.seroni.database.Database db, ClientId client, RunId id) {
-      return Optional.empty();
-    }
-
-    @Override
-    public void insert(Tx tx, LongRun run) throws SQLException {
-      insertRun(tx, run);
-    }
-
-    @Override
-    public int update(Tx tx, LongRun run) {
-      throw new IllegalStateException("longrun: a run is changed by its worker, not by a plan step");
-    }
-
-    @Override
-    public int delete(Tx tx, LongRun run) {
-      throw new IllegalStateException("longrun: a run is changed by its worker, not by a plan step");
-    }
-  }
-
   /** The start step (contract section 5): the limit, the record, the two jobs. */
   private void insertRun(Tx tx, LongRun run) throws SQLException {
     Connection c = tx.connection();
     Kind<?, ?, ?> kind = run.kind();
-    String client = run.client().value();
+    String client = run.context().client().value();
     try (PreparedStatement ps = c.prepareStatement(LOCK_KIND)) {
       ps.setString(1, client);
       ps.setString(2, kind.name());

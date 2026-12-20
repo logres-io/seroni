@@ -203,7 +203,7 @@ public final class Mails {
                   + env
                   + "'): a deployed service must not print mail to its log and send nothing"));
     }
-    DataSource dataSource = database == null ? null : database.dataSource();
+    DataSource dataSource = database == null ? null : database.pooledDataSource();
     if (driver == Driver.PLATFORM && (outbox == null || dataSource == null)) {
       problems.add(
           Problem.of(

@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use seroni_core::metrics::Metrics;
 use seroni_core::{BoxFuture, ClientId, Context, Ids, PrincipalId};
-use seroni_db::Db;
+use seroni_db::Reader;
 use seroni_usecase::{
     Authorized, DomainEvent, ErrorCode, ErrorKind, EventMetadata, EventType, Grant, ModuleStep,
     Plan, UseCase, UseCaseError, UseCaseName, UseCases, Valid,
@@ -150,7 +150,7 @@ impl UseCase for Act {
         &'a self,
         ctx: &'a Context,
         _cmd: Authorized<'a, Self::Command>,
-        _db: &'a Db,
+        _db: &'a Reader<'_>,
     ) -> Result<Plan<'a, Self::Event>, UseCaseError> {
         let (subject, step) = (self.make)(ctx)
             .map_err(|e| UseCaseError::conflict(ErrorCode::of("TOKENS_STEP"), e.to_string()))?;

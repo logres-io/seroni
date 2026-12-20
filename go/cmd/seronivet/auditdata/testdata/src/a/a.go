@@ -35,13 +35,13 @@ type goodNoAuditCmd struct {
 
 type goodUseCase struct{}
 
-func (goodUseCase) Execute(_ context.Context, _ fw.Context, _ usecase.Authorized[goodCmd], _ *database.DB) (*usecase.Plan[event.Event], error) {
+func (goodUseCase) Execute(_ context.Context, _ fw.Context, _ usecase.Authorized[goodCmd], _ database.Conn) (*usecase.Plan[event.Event], error) {
 	return nil, nil
 }
 
 type goodNoAuditUseCase struct{}
 
-func (goodNoAuditUseCase) Execute(_ context.Context, _ fw.Context, _ usecase.Authorized[goodNoAuditCmd], _ *database.DB) (*usecase.Plan[event.Event], error) {
+func (goodNoAuditUseCase) Execute(_ context.Context, _ fw.Context, _ usecase.Authorized[goodNoAuditCmd], _ database.Conn) (*usecase.Plan[event.Event], error) {
 	return nil, nil
 }
 
@@ -88,7 +88,7 @@ type unannotatedCmd struct {
 
 type badUseCase struct{}
 
-func (badUseCase) Execute(_ context.Context, _ fw.Context, _ usecase.Authorized[unannotatedCmd], _ *database.DB) (*usecase.Plan[event.Event], error) { // want `use case command unannotatedCmd neither implements usecase\.AuditData nor embeds usecase\.NoAuditData`
+func (badUseCase) Execute(_ context.Context, _ fw.Context, _ usecase.Authorized[unannotatedCmd], _ database.Conn) (*usecase.Plan[event.Event], error) { // want `use case command unannotatedCmd neither implements usecase\.AuditData nor embeds usecase\.NoAuditData`
 	return nil, nil
 }
 

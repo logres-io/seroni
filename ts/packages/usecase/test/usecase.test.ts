@@ -21,7 +21,7 @@ import {
   type ActiveSpan,
   type Result,
 } from "@seroni/core";
-import { runMigrations, withTransaction, type Db, type DbError, type Tx } from "@seroni/db";
+import { openTx, runMigrations, withTransaction, type Db, type DbError, type Tx } from "@seroni/db";
 import { createSqlClient } from "@seroni/runtime";
 import {
   FakeClock,
@@ -444,7 +444,7 @@ describe("@seroni/usecase conformance: outbox SQL, outbox.json, and outbox-timer
   });
 });
 
-describe("@seroni/usecase conformance: scenarios.json (all 54 scenarios)", () => {
+describe("@seroni/usecase conformance: scenarios.json (all 56 scenarios)", () => {
   const vec = readConformanceJson<UseCaseScenarioFile>("usecase/scenarios.json");
 
   interface Thing {
@@ -460,7 +460,8 @@ describe("@seroni/usecase conformance: scenarios.json (all 54 scenarios)", () =>
     readonly code?: string;
   }
 
-  it("passes all 54 usecase scenarios against real PostgreSQL 18", async () => {
+  it("passes all 56 usecase scenarios against real PostgreSQL 18", async () => {
+    assert.equal(vec.scenarios.length, 56);
     const iso = await createIsolatedDatabase(pgHandle.baseUrl, createSqlClient);
     try {
       const ddl = await iso.client.execSimple(
@@ -817,16 +818,11 @@ describe("@seroni/usecase conformance: scenarios.json (all 54 scenarios)", () =>
 
         if (sc.join) {
           const j = sc.join;
-          const txBegin = await iso.client.begin("read committed");
+          // a transaction the framework opened, as a caller gets one: it can run the after-commit functions
+          const txBegin = await openTx(iso.db);
           assert.equal(txBegin.ok, true);
           if (!txBegin.ok) continue;
-          const rawTx = txBegin.value;
-          const tx: Tx = {
-            database: "test",
-            query: (s, p) => rawTx.query(s, p),
-            execute: (s, p) => rawTx.execute(s, p),
-            execSimple: (s) => rawTx.execSimple(s),
-          };
+          const tx = txBegin.value;
           if (j.callerInsert) {
             const ci = await tx.execute(
               "INSERT INTO thing (id, client_id, version, name, code) VALUES ('mine', 'acme', 1, 'callers', 'C-1')",
@@ -868,13 +864,13 @@ describe("@seroni/usecase conformance: scenarios.json (all 54 scenarios)", () =>
             }
 
             if (j.end === "commit") {
-              const cm = await rawTx.commit();
+              const cm = await tx.commit();
               assert.equal(cm.ok, true);
             } else {
-              await rawTx.rollback();
+              await tx.rollback();
             }
           } catch (e) {
-            await rawTx.rollback();
+            await tx.rollback();
             throw e;
           }
         } else {

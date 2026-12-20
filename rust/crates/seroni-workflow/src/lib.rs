@@ -30,12 +30,13 @@ pub mod testing;
 pub use engine::{
     CODE_ALREADY_ACTIVE, CODE_CANCELLED, CODE_INVALID_TRANSITION, CODE_LIMIT, CODE_MAX_TRANSITIONS,
     CODE_PAYLOAD_TOO_LARGE, CODE_STEP_FAILED, CODE_TIMED_OUT, CODE_TOKEN_IN_USE,
-    CODE_UNKNOWN_STATE, CODE_WAIT_NOT_FOUND, Cancelled, DefinitionSummary, ENDPOINT_NAME,
-    ID_PREFIX, ListFilter, MODULE_ID, PayloadView, PendingWait, ResumeOptions, Resumed, RunDetail,
-    RunPage, RunView, StartOptions, Started, TransitionView, WaitView, WorkflowConfig,
-    WorkflowDefinitions, WorkflowDelivery, WorkflowDisposition, WorkflowEnded, WorkflowError,
-    WorkflowEventTypeDef, WorkflowProcessDef, Workflows, ended_event_type, job_code_pattern,
-    migration_set, process_code, tables, topic_pattern, workflow_definitions,
+    CODE_UNDECLARED_TRANSITION, CODE_UNKNOWN_STATE, CODE_WAIT_NOT_FOUND, Cancelled,
+    DefinitionSummary, ENDPOINT_NAME, ID_PREFIX, ListFilter, MODULE_ID, PayloadView, PendingWait,
+    ResumeOptions, Resumed, RunDetail, RunPage, RunView, StartOptions, Started, TransitionView,
+    WaitView, WorkflowConfig, WorkflowDefinitions, WorkflowDelivery, WorkflowDisposition,
+    WorkflowEnded, WorkflowError, WorkflowEventTypeDef, WorkflowProcessDef, Workflows,
+    ended_event_type, job_code_pattern, migration_set, process_code, tables, topic_pattern,
+    workflow_definitions,
 };
 pub use kind::{
     DEFAULT_MAX_TRANSITIONS, DEFAULT_STEP_TIMEOUT, ExternalContext, LastError, MAX_STEP_RETRIES,

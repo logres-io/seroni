@@ -69,11 +69,11 @@ type thingRepo struct {
 	insertErr  error
 }
 
-func (r thingRepo) Find(ctx context.Context, db *database.DB, client fw.ClientID, id string) (usecase.Loaded[thing], bool, error) {
+func (r thingRepo) Find(ctx context.Context, db database.Conn, client fw.ClientID, id string) (usecase.Loaded[thing], bool, error) {
 	var t thing
 	var c string
 	var v int64
-	err := db.Pool().QueryRow(ctx, "SELECT id, client_id, version, name FROM things WHERE id = $1 AND client_id = $2", id, client.String()).
+	err := db.QueryRow(ctx, "SELECT id, client_id, version, name FROM things WHERE id = $1 AND client_id = $2", id, client.String()).
 		Scan(&t.id, &c, &v, &t.name)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return usecase.Loaded[thing]{}, false, nil
@@ -128,7 +128,7 @@ func (c cmd) AuditData() []usecase.AuditField {
 type testCase struct {
 	validate  func(cmd) error
 	authorize func(fw.Context) (usecase.Grant, error)
-	execute   func(ctx context.Context, cx fw.Context, c cmd, db *database.DB) (*usecase.Plan[thingEvent], error)
+	execute   func(ctx context.Context, cx fw.Context, c cmd, db database.Conn) (*usecase.Plan[thingEvent], error)
 	attempts  *atomic.Int32
 }
 
@@ -146,7 +146,7 @@ func (u testCase) Authorize(_ context.Context, cx fw.Context, _ cmd) (usecase.Gr
 	return usecase.Public(), nil
 }
 
-func (u testCase) Execute(ctx context.Context, cx fw.Context, a usecase.Authorized[cmd], db *database.DB) (*usecase.Plan[thingEvent], error) {
+func (u testCase) Execute(ctx context.Context, cx fw.Context, a usecase.Authorized[cmd], db database.Conn) (*usecase.Plan[thingEvent], error) {
 	if u.attempts != nil {
 		u.attempts.Add(1)
 	}
@@ -207,8 +207,8 @@ func (e *env) created(cx fw.Context, t thing) thingEvent {
 }
 
 // insertPlan is the plan of a use case that creates a thing named after the command.
-func (e *env) insertPlan(repo thingRepo) func(context.Context, fw.Context, cmd, *database.DB) (*usecase.Plan[thingEvent], error) {
-	return func(_ context.Context, cx fw.Context, c cmd, _ *database.DB) (*usecase.Plan[thingEvent], error) {
+func (e *env) insertPlan(repo thingRepo) func(context.Context, fw.Context, cmd, database.Conn) (*usecase.Plan[thingEvent], error) {
+	return func(_ context.Context, cx fw.Context, c cmd, _ database.Conn) (*usecase.Plan[thingEvent], error) {
 		t := thing{id: e.boot.Ids().Prefixed(fw.MustIDPrefix("thg")), name: c.Name}
 		return usecase.NewPlan(e.created(cx, t), usecase.Insert(usecase.NewFresh(cx, t), repo)), nil
 	}
@@ -311,16 +311,16 @@ func TestValidationAndAuthorizationFailures(t *testing.T) {
 			testCase{authorize: func(fw.Context) (usecase.Grant, error) { return usecase.Grant{}, errors.New("boom") }},
 			usecase.KindInternal, "AUTHORIZE",
 		},
-		{"execute rejects", testCase{execute: func(context.Context, fw.Context, cmd, *database.DB) (*usecase.Plan[thingEvent], error) {
+		{"execute rejects", testCase{execute: func(context.Context, fw.Context, cmd, database.Conn) (*usecase.Plan[thingEvent], error) {
 			return nil, usecase.NotFound(usecase.MustErrorCode("THING_NOT_FOUND"), "There is no such thing.")
 		}}, usecase.KindNotFound, "THING_NOT_FOUND"},
-		{"execute fails unexpectedly", testCase{execute: func(context.Context, fw.Context, cmd, *database.DB) (*usecase.Plan[thingEvent], error) {
+		{"execute fails unexpectedly", testCase{execute: func(context.Context, fw.Context, cmd, database.Conn) (*usecase.Plan[thingEvent], error) {
 			return nil, errors.New("connection reset")
 		}}, usecase.KindInternal, "EXECUTE"},
-		{"execute panics", testCase{execute: func(context.Context, fw.Context, cmd, *database.DB) (*usecase.Plan[thingEvent], error) {
+		{"execute panics", testCase{execute: func(context.Context, fw.Context, cmd, database.Conn) (*usecase.Plan[thingEvent], error) {
 			panic("nil map")
 		}}, usecase.KindInternal, "EXECUTE"},
-		{"execute returns no plan", testCase{execute: func(context.Context, fw.Context, cmd, *database.DB) (*usecase.Plan[thingEvent], error) {
+		{"execute returns no plan", testCase{execute: func(context.Context, fw.Context, cmd, database.Conn) (*usecase.Plan[thingEvent], error) {
 			return nil, nil
 		}}, usecase.KindInternal, "EXECUTE"},
 	}
@@ -348,7 +348,7 @@ func TestCrossClientWriteIsRefusedAndNotRetried(t *testing.T) {
 	e := newEnv(t)
 	var attempts atomic.Int32
 	retry, _ := usecase.Retry(3, time.Millisecond)
-	d := e.define(t, testCase{attempts: &attempts, execute: func(_ context.Context, cx fw.Context, _ cmd, _ *database.DB) (*usecase.Plan[thingEvent], error) {
+	d := e.define(t, testCase{attempts: &attempts, execute: func(_ context.Context, cx fw.Context, _ cmd, _ database.Conn) (*usecase.Plan[thingEvent], error) {
 		t1 := thing{id: "thg_1", name: "other's"}
 		loaded := usecase.LoadedFrom(fw.MustClientID("someone-else"), 3, t1) // a Find that forgot client_id
 		return usecase.NewPlan(e.created(cx, t1), usecase.Update(loaded, thingRepo{})), nil
@@ -369,13 +369,13 @@ func TestStaleAggregateAppliesThePolicy(t *testing.T) {
 	var id string
 	_ = e.db.Pool().QueryRow(t.Context(), "SELECT id FROM things").Scan(&id)
 	rename := func(attempts *atomic.Int32, staleFirst int32) testCase {
-		return testCase{attempts: attempts, execute: func(ctx context.Context, cx fw.Context, c cmd, db *database.DB) (*usecase.Plan[thingEvent], error) {
+		return testCase{attempts: attempts, execute: func(ctx context.Context, cx fw.Context, c cmd, db database.Conn) (*usecase.Plan[thingEvent], error) {
 			loaded, found, err := thingRepo{}.Find(ctx, db, cx.Client(), id)
 			if err != nil || !found {
 				return nil, errors.New("not found")
 			}
 			if attempts.Load() <= staleFirst { // someone else commits between the load and the write
-				if _, err := db.Pool().Exec(ctx, "UPDATE things SET version = version + 1 WHERE id = $1", id); err != nil {
+				if _, err := db.Exec(ctx, "UPDATE things SET version = version + 1 WHERE id = $1", id); err != nil {
 					return nil, err
 				}
 			}
@@ -422,7 +422,7 @@ func TestDatabaseConflictsAndFailuresByStep(t *testing.T) {
 	e := newEnv(t)
 	var attempts atomic.Int32
 	retry, _ := usecase.Retry(2, time.Millisecond)
-	serialization := testCase{attempts: &attempts, execute: func(context.Context, fw.Context, cmd, *database.DB) (*usecase.Plan[thingEvent], error) {
+	serialization := testCase{attempts: &attempts, execute: func(context.Context, fw.Context, cmd, database.Conn) (*usecase.Plan[thingEvent], error) {
 		return nil, &pgconn.PgError{Code: "40001", Message: "could not serialize access"}
 	}}
 	_, err := e.define(t, serialization, usecase.WithConflictPolicy(retry)).Run(t.Context(), e.cx, cmd{})
@@ -453,17 +453,17 @@ func TestDatabaseConflictsAndFailuresByStep(t *testing.T) {
 		code string
 	}{
 		{"a repository error", testCase{execute: e.insertPlan(thingRepo{insertErr: errors.New("disk full")})}, "PERSIST"},
-		{"an update of two rows", testCase{execute: func(_ context.Context, cx fw.Context, _ cmd, _ *database.DB) (*usecase.Plan[thingEvent], error) {
+		{"an update of two rows", testCase{execute: func(_ context.Context, cx fw.Context, _ cmd, _ database.Conn) (*usecase.Plan[thingEvent], error) {
 			t1 := thing{id: "thg_x", name: "x"}
 			return usecase.NewPlan(e.created(cx, t1), usecase.Update(usecase.LoadedFrom(cx.Client(), 1, t1), thingRepo{updateRows: &two})), nil
 		}}, "PERSIST"},
-		{"an event that does not marshal", testCase{execute: func(_ context.Context, cx fw.Context, c cmd, _ *database.DB) (*usecase.Plan[thingEvent], error) {
+		{"an event that does not marshal", testCase{execute: func(_ context.Context, cx fw.Context, c cmd, _ database.Conn) (*usecase.Plan[thingEvent], error) {
 			t1 := thing{id: e.boot.Ids().Prefixed(fw.MustIDPrefix("thg")), name: "nan " + c.Name}
 			ev := e.created(cx, t1)
 			ev.Bad = math.NaN()
 			return usecase.NewPlan(ev, usecase.Insert(usecase.NewFresh(cx, t1), thingRepo{})), nil
 		}}, "OUTBOX"},
-		{"a deferred constraint failing at commit", testCase{execute: func(_ context.Context, cx fw.Context, c cmd, _ *database.DB) (*usecase.Plan[thingEvent], error) {
+		{"a deferred constraint failing at commit", testCase{execute: func(_ context.Context, cx fw.Context, c cmd, _ database.Conn) (*usecase.Plan[thingEvent], error) {
 			t1 := thing{id: e.boot.Ids().Prefixed(fw.MustIDPrefix("thg")), name: "orphan " + c.Name, parent: "thg_missing"}
 			return usecase.NewPlan(e.created(cx, t1), usecase.Insert(usecase.NewFresh(cx, t1), thingRepo{})), nil
 		}}, "COMMIT"},
@@ -499,7 +499,7 @@ func TestAuditFailureAndBeginFailure(t *testing.T) {
 	wantError(t, err, usecase.KindInternal, "AUDIT")
 
 	e.db.Close()
-	_, err = e.define(t, testCase{execute: func(_ context.Context, cx fw.Context, _ cmd, _ *database.DB) (*usecase.Plan[thingEvent], error) {
+	_, err = e.define(t, testCase{execute: func(_ context.Context, cx fw.Context, _ cmd, _ database.Conn) (*usecase.Plan[thingEvent], error) {
 		t1 := thing{id: "thg_b", name: "b"}
 		return usecase.NewPlan(e.created(cx, t1), usecase.Insert(usecase.NewFresh(cx, t1), thingRepo{})), nil
 	}}).Run(t.Context(), e.cx, cmd{})
@@ -515,7 +515,7 @@ func (auditUseCase) Authorize(context.Context, fw.Context, badAudit) (usecase.Gr
 	return usecase.Public(), nil
 }
 
-func (u auditUseCase) Execute(_ context.Context, cx fw.Context, _ usecase.Authorized[badAudit], _ *database.DB) (*usecase.Plan[thingEvent], error) {
+func (u auditUseCase) Execute(_ context.Context, cx fw.Context, _ usecase.Authorized[badAudit], _ database.Conn) (*usecase.Plan[thingEvent], error) {
 	t1 := thing{id: u.e.boot.Ids().Prefixed(fw.MustIDPrefix("thg")), name: "audited"}
 	return usecase.NewPlan(u.e.created(cx, t1), usecase.Insert(usecase.NewFresh(cx, t1), thingRepo{})), nil
 }
@@ -529,7 +529,7 @@ func TestInterruptedWhileWaitingBetweenAttempts(t *testing.T) {
 		return ctx.Err()
 	}))
 	retry, _ := usecase.Retry(5, time.Hour)
-	d := e.define(t, testCase{execute: func(context.Context, fw.Context, cmd, *database.DB) (*usecase.Plan[thingEvent], error) {
+	d := e.define(t, testCase{execute: func(context.Context, fw.Context, cmd, database.Conn) (*usecase.Plan[thingEvent], error) {
 		return nil, &pgconn.PgError{Code: "40P01", Message: "deadlock detected"}
 	}}, usecase.WithConflictPolicy(retry))
 	_, err := d.Run(ctx, e.cx, cmd{})
@@ -543,7 +543,7 @@ func TestEmitOnlyPlanAuditsTheSubjectAndDispatchJobsAreWritten(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := e.define(t, testCase{execute: func(_ context.Context, cx fw.Context, _ cmd, _ *database.DB) (*usecase.Plan[thingEvent], error) {
+	d := e.define(t, testCase{execute: func(_ context.Context, cx fw.Context, _ cmd, _ database.Conn) (*usecase.Plan[thingEvent], error) {
 		ev := thingEvent{Meta: e.events.Metadata(cx, thingCreated, "thg.with.dots"), ID: "x"}
 		second := thingEvent{Meta: e.events.Metadata(cx, thingCreated, "thg.with.dots"), ID: "y"}
 		return usecase.NewPlan(ev).Emit(second).Dispatch(job), nil

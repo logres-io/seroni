@@ -294,7 +294,7 @@ func (notifyThing) Authorize(context.Context, fw.Context, paidCmd) (usecase.Gran
 	return usecase.Public(), nil
 }
 
-func (u notifyThing) Execute(_ context.Context, cx fw.Context, a usecase.Authorized[paidCmd], _ *database.DB) (*usecase.Plan[paidEvent], error) {
+func (u notifyThing) Execute(_ context.Context, cx fw.Context, a usecase.Authorized[paidCmd], _ database.Conn) (*usecase.Plan[paidEvent], error) {
 	u.seen.add(cx.Client().String())
 	p := paid{id: a.Command().ID}
 	plan := usecase.NewPlan(paidEvent{Meta: u.events.Metadata(cx, event.MustType("orders:things:thing:noted"), p.id), ID: p.id},

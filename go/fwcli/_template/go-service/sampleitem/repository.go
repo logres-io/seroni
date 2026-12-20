@@ -23,8 +23,8 @@ type Repository struct{}
 var _ Store = Repository{}
 
 // Find reads a sample item of the client; false when there is none.
-func (Repository) Find(ctx context.Context, db *database.DB, client fw.ClientID, itemID ID) (usecase.Loaded[SampleItem], bool, error) {
-	row, err := dbq.New(db.Pool()).FindSampleItem(ctx, dbq.FindSampleItemParams{ID: itemID.String(), ClientID: client.String()})
+func (Repository) Find(ctx context.Context, db database.Conn, client fw.ClientID, itemID ID) (usecase.Loaded[SampleItem], bool, error) {
+	row, err := dbq.New(db).FindSampleItem(ctx, dbq.FindSampleItemParams{ID: itemID.String(), ClientID: client.String()})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return usecase.Loaded[SampleItem]{}, false, nil
 	}

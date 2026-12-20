@@ -20,7 +20,18 @@ import java.util.Optional;
 public interface Repository<I extends AggregateId, A extends Aggregate> {
 
   /**
-   * Loads an aggregate, without a transaction. Must filter by {@code client_id}.
+   * Loads an aggregate. Must filter by {@code client_id}.
+   *
+   * <p>Read through {@code db.dataSource().getConnection()}. In a run of its own that is a
+   * connection of the pool, outside any transaction. In a run joined to the caller's transaction
+   * ({@link UseCases#run(UseCase, io.logres.seroni.context.Context, Object, Tx)}) it is a view of
+   * the caller's connection for the duration of {@code load} and {@code execute}
+   * ({@link Database#onConnection}): the read sees the caller's uncommitted writes and takes no
+   * second connection. Closing the connection is fine; committing or rolling it back throws. A
+   * thread forked inside the phase inherits the binding and would share the one connection, which
+   * is not safe to use from two threads at once, so read from the thread that runs the use case.
+   * Read through {@code db}, not through a handle you kept: that would be the pool, outside the
+   * transaction.
    *
    * @param db the database to read from
    * @param client the client

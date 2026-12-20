@@ -14,7 +14,10 @@ import (
 )
 
 // Analyzer reports direct database writes or transactions (Exec, Begin, BeginTx, CopyFrom,
-// SendBatch on pgxpool.Pool, pgx.Conn or pgx.Tx) inside HTTP handlers and usecase Execute methods.
+// SendBatch on pgxpool.Pool, pgx.Conn or pgx.Tx, and on the framework's database.Conn and
+// *database.DB) inside HTTP handlers and usecase Execute and Load methods. The connection a use
+// case is handed is for reading: in a joined run a statement on it would be a write in the caller's
+// transaction that no plan, event or audit row records.
 var Analyzer = &analysis.Analyzer{
 	Name:     "writeboundary",
 	Doc:      "check that HTTP handlers and usecase Execute methods do not write directly to the database",
@@ -23,6 +26,10 @@ var Analyzer = &analysis.Analyzer{
 }
 
 const frameworkPrefix = "seroni.logres.io/go"
+
+// connPath is database.Conn, the connection a use case's Load and Execute are handed: an alias of
+// the interface in the framework's internal package.
+const connPath = frameworkPrefix + "/internal/dbtx.Conn"
 
 var writeMethods = map[string]bool{
 	"Exec":      true,
@@ -128,7 +135,7 @@ func isExecuteSig(sig *types.Signature) bool {
 	return results.At(1).Type().String() == "error"
 }
 
-// isLoadSig matches Load(context.Context, fw.Context, usecase.Authorized[...], *database.DB) (L, bool, error).
+// isLoadSig matches Load(context.Context, fw.Context, usecase.Authorized[...], database.Conn) (L, bool, error).
 func isLoadSig(sig *types.Signature) bool {
 	params := sig.Params()
 	results := sig.Results()
@@ -138,7 +145,7 @@ func isLoadSig(sig *types.Signature) bool {
 	return params.At(0).Type().String() == "context.Context" &&
 		namedTypePath(params.At(1).Type()) == frameworkPrefix+"/fw.Context" &&
 		namedTypePath(params.At(2).Type()) == frameworkPrefix+"/usecase.Authorized" &&
-		namedTypePath(params.At(3).Type()) == frameworkPrefix+"/database.DB" &&
+		namedTypePath(params.At(3).Type()) == connPath &&
 		results.At(1).Type().String() == "bool" &&
 		results.At(2).Type().String() == "error"
 }
@@ -181,6 +188,10 @@ func dbWriteCall(pass *analysis.Pass, call *ast.CallExpr) string {
 		return "pgx.Conn." + sel.Sel.Name
 	case "github.com/jackc/pgx/v5.Tx":
 		return "pgx.Tx." + sel.Sel.Name
+	case connPath:
+		return "database.Conn." + sel.Sel.Name
+	case frameworkPrefix + "/database.DB":
+		return "database.DB." + sel.Sel.Name
 	}
 	return ""
 }
@@ -189,8 +200,9 @@ func namedTypePath(t types.Type) string {
 	if t == nil {
 		return ""
 	}
+	t = types.Unalias(t)
 	if ptr, ok := t.(*types.Pointer); ok {
-		t = ptr.Elem()
+		t = types.Unalias(ptr.Elem())
 	}
 	named, ok := t.(*types.Named)
 	if !ok || named.Obj() == nil || named.Obj().Pkg() == nil {

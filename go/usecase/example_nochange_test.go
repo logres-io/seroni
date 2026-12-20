@@ -29,7 +29,7 @@ func (MarkDispatchedUseCase) Authorize(context.Context, fw.Context, MarkDispatch
 
 // Execute loads the shipment and, when it is already dispatched, returns a no-change plan: the
 // runner begins no transaction and writes no aggregate, event or audit row.
-func (u MarkDispatchedUseCase) Execute(ctx context.Context, cx fw.Context, cmd usecase.Authorized[MarkDispatched], db *database.DB) (*usecase.Plan[ShipmentDispatched], error) {
+func (u MarkDispatchedUseCase) Execute(ctx context.Context, cx fw.Context, cmd usecase.Authorized[MarkDispatched], db database.Conn) (*usecase.Plan[ShipmentDispatched], error) {
 	id := cmd.Command().ShipmentID
 	loaded, found, err := u.Shipments.Find(ctx, db, cx.Client(), id)
 	if err != nil {

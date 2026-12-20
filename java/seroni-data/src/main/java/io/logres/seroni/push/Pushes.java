@@ -303,7 +303,7 @@ public final class Pushes {
       }
       OutboxWriter writer = outbox != null ? outbox : OutboxWriter.create(boot);
       return new Pushes(
-          appCode.value(), database.dataSource(), writer, boot.clock(), keys, List.copyOf(rules), maxData);
+          appCode.value(), database.pooledDataSource(), writer, boot.clock(), keys, List.copyOf(rules), maxData);
     }
   }
 

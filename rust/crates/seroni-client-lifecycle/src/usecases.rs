@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
-use seroni_core::{ClientId, Context, Permission, ServiceError};
+use seroni_core::{BoxFuture, ClientId, Context, Permission, ServiceError};
 use seroni_db::Tx;
 use seroni_usecase::{AuditEntry, DispatchJob, ErrorCode, ModuleStep, Sink, UseCaseError};
 use tokio::time::sleep;
@@ -21,6 +21,9 @@ use crate::state::{
 use crate::store::{
     PurgeRecord, append_proof, insert_row, is_unique_violation, read_row, update_row,
 };
+
+/// An after-commit function of a module step, run by the commit of the transaction it was queued on.
+type AfterCommit = Box<dyn FnOnce() -> BoxFuture<'static, ()> + Send>;
 
 const RETRY_ATTEMPTS: usize = 3;
 const RETRY_BACKOFF: Duration = Duration::from_millis(20);
@@ -373,7 +376,11 @@ impl ClientRegistry {
                         )
                         .await;
                     match res {
-                        Ok(true) => {
+                        Ok(Some(after_commits)) => {
+                            // The commit runs them, once it has succeeded.
+                            for cb in after_commits {
+                                tx.queue_after_commit(operation, cb);
+                            }
                             tx.commit()
                                 .await
                                 .map_err(|e| internal_uc(format!("commit tx: {e}")))?;
@@ -382,7 +389,7 @@ impl ClientRegistry {
                                 no_change_reason: None,
                             });
                         }
-                        Ok(false) => {
+                        Ok(None) => {
                             drop(tx.rollback().await);
                             if attempt + 1 >= RETRY_ATTEMPTS {
                                 return Err(stale_uc_error());
@@ -452,16 +459,21 @@ impl ClientRegistry {
                     )
                     .await;
                 match res {
-                    Ok(true) => {
+                    Ok(Some(after_commits)) => {
                         tx.release_savepoint(&sp)
                             .await
                             .map_err(|e| internal_uc(format!("release savepoint: {e}")))?;
+                        // They wait for the caller's commit: its `Tx::commit` runs them, and its
+                        // rollback drops them.
+                        for cb in after_commits {
+                            tx.queue_after_commit(operation, cb);
+                        }
                         Ok(CommittedChange {
                             event: events.into_iter().next(),
                             no_change_reason: None,
                         })
                     }
-                    Ok(false) => {
+                    Ok(None) => {
                         drop(tx.rollback_to_savepoint(&sp).await);
                         Err(stale_uc_error())
                     }
@@ -487,7 +499,7 @@ impl ClientRegistry {
         proof: Option<&PurgeRecord>,
         steps: Vec<ModuleStep<'static>>,
         jobs: &[DispatchJob],
-    ) -> Result<bool, UseCaseError> {
+    ) -> Result<Option<Vec<AfterCommit>>, UseCaseError> {
         if insert {
             if let Err(err) = insert_row(tx.conn(), row).await {
                 if is_unique_violation(&err) {
@@ -503,7 +515,7 @@ impl ClientRegistry {
                 .await
                 .map_err(|e| internal_uc(format!("update fw_clients: {e}")))?;
             if !updated {
-                return Ok(false);
+                return Ok(None);
             }
         }
 
@@ -511,7 +523,7 @@ impl ClientRegistry {
             append_proof(tx.conn(), p).await.map_err(internal_uc)?;
         }
 
-        let mut after_commits = Vec::new();
+        let mut after_commits: Vec<AfterCommit> = Vec::new();
         for step in steps {
             self.apply_module_step(tx, cx, step, &mut after_commits)
                 .await?;
@@ -551,10 +563,7 @@ impl ClientRegistry {
             .await
             .map_err(|e| internal_uc(format!("write audit: {e}")))?;
 
-        for cb in after_commits {
-            cb().await;
-        }
-        Ok(true)
+        Ok(Some(after_commits))
     }
 
     fn apply_module_step<'a>(
@@ -562,7 +571,7 @@ impl ClientRegistry {
         tx: &'a mut Tx,
         cx: &'a Context,
         step: ModuleStep<'static>,
-        after_commits: &'a mut Vec<Box<dyn FnOnce() -> seroni_core::BoxFuture<'static, ()> + Send>>,
+        after_commits: &'a mut Vec<AfterCommit>,
     ) -> seroni_core::BoxFuture<'a, Result<(), UseCaseError>> {
         Box::pin(async move {
             match step {
@@ -576,7 +585,7 @@ impl ClientRegistry {
                         cb();
                     }
                 }
-                ModuleStep::Statement { client, write } => {
+                ModuleStep::Statement { client, write, .. } => {
                     if client != *cx.client() {
                         return Err(internal_uc("cross-client module step write"));
                     }

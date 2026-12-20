@@ -27,7 +27,7 @@ func (DispatchNowUseCase) Authorize(context.Context, fw.Context, DispatchNow) (u
 }
 
 // Execute plans only an event.
-func (DispatchNowUseCase) Execute(_ context.Context, cx fw.Context, cmd usecase.Authorized[DispatchNow], _ *database.DB) (*usecase.Plan[ShipmentDispatched], error) {
+func (DispatchNowUseCase) Execute(_ context.Context, cx fw.Context, cmd usecase.Authorized[DispatchNow], _ database.Conn) (*usecase.Plan[ShipmentDispatched], error) {
 	id := cmd.Command().ShipmentID
 	return usecase.NewPlan(ShipmentDispatched{Meta: meta(cx, shipmentDispatched, id), ShipmentID: id}), nil
 }

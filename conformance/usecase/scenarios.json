@@ -2066,6 +2066,99 @@
       "things" : [ "mine|acme|1|callers|C-1" ]
     }
   }, {
+    "name" : "join: the use case reads what the caller wrote in this transaction",
+    "prior" : [ ],
+    "useCase" : {
+      "validate" : "ok",
+      "authorize" : "ok",
+      "load" : "none",
+      "authorizeLoaded" : "none",
+      "execute" : "edit",
+      "conflict" : {
+        "policy" : "fail"
+      }
+    },
+    "command" : {
+      "op" : "edit",
+      "id" : "mine",
+      "name" : "washer"
+    },
+    "client" : "acme",
+    "faults" : [ ],
+    "join" : {
+      "callerInsert" : true,
+      "end" : "commit",
+      "autoCommit" : false
+    },
+    "expect" : {
+      "result" : "committed",
+      "attempts" : 1,
+      "waits" : 0,
+      "trace" : [ "validate", "authorize", "execute", "find" ],
+      "events" : [ {
+        "type" : "things:stock:thing:changed",
+        "subject" : "stock.thing.mine"
+      } ],
+      "audits" : [ {
+        "entityType" : "Thing",
+        "entityId" : "mine",
+        "operation" : "scenario"
+      } ],
+      "seenByOthersBeforeEnd" : [ ],
+      "things" : [ "mine|acme|2|washer|C-1" ]
+    }
+  }, {
+    "name" : "join: a second run on the record the first changed is not stale",
+    "prior" : [ "t1|acme|1|bolt|B-1" ],
+    "useCase" : {
+      "validate" : "ok",
+      "authorize" : "ok",
+      "load" : "none",
+      "authorizeLoaded" : "none",
+      "execute" : "edit",
+      "conflict" : {
+        "policy" : "fail"
+      }
+    },
+    "command" : {
+      "op" : "edit",
+      "id" : "t1",
+      "name" : "washer"
+    },
+    "client" : "acme",
+    "faults" : [ ],
+    "join" : {
+      "callerInsert" : true,
+      "end" : "commit",
+      "autoCommit" : false,
+      "followUp" : {
+        "op" : "edit",
+        "id" : "t1",
+        "name" : "nut"
+      }
+    },
+    "expect" : {
+      "result" : "committed",
+      "attempts" : 1,
+      "waits" : 0,
+      "trace" : [ "validate", "authorize", "execute", "find" ],
+      "events" : [ {
+        "type" : "things:stock:thing:changed",
+        "subject" : "stock.thing.t1"
+      } ],
+      "audits" : [ {
+        "entityType" : "Thing",
+        "entityId" : "t1",
+        "operation" : "scenario"
+      } ],
+      "followUp" : {
+        "result" : "committed",
+        "events" : 1
+      },
+      "seenByOthersBeforeEnd" : [ "t1|acme|1|bolt|B-1" ],
+      "things" : [ "mine|acme|1|callers|C-1", "t1|acme|3|nut|B-1" ]
+    }
+  }, {
     "name" : "join: a connection in auto-commit is an argument error",
     "prior" : [ ],
     "useCase" : {

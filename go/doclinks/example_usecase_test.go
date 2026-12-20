@@ -67,7 +67,7 @@ func (SendStatementUseCase) Authorize(_ context.Context, cx fw.Context, _ SendSt
 }
 
 // Load finds the statement of the caller's client.
-func (u SendStatementUseCase) Load(ctx context.Context, cx fw.Context, cmd usecase.Authorized[SendStatement], db *database.DB) (usecase.Loaded[Statement], bool, error) {
+func (u SendStatementUseCase) Load(ctx context.Context, cx fw.Context, cmd usecase.Authorized[SendStatement], db database.Conn) (usecase.Loaded[Statement], bool, error) {
 	return u.Statements.Find(ctx, db, cx.Client(), cmd.Command().StatementID)
 }
 
@@ -80,7 +80,7 @@ func (SendStatementUseCase) WhenMissing() *usecase.Error {
 // with Link.Step beside the mail. Execute runs again on a retried attempt and makes a new link
 // then; the discarded attempt's row was never committed. The reference "statement:<id>" is what a
 // later revocation finds the link by.
-func (u SendStatementUseCase) Execute(_ context.Context, cx fw.Context, _ usecase.Authorized[SendStatement], st usecase.Loaded[Statement], _ *database.DB) (*usecase.Plan[StatementEvent], error) {
+func (u SendStatementUseCase) Execute(_ context.Context, cx fw.Context, _ usecase.Authorized[SendStatement], st usecase.Loaded[Statement], _ database.Conn) (*usecase.Plan[StatementEvent], error) {
 	s := st.Get()
 	link, err := u.Links.New(cx,
 		doclinks.Document{Store: "statements", Key: s.PDFKey, DownloadAs: "statement.pdf"},
@@ -136,7 +136,7 @@ func (WithdrawStatementUseCase) Authorize(_ context.Context, cx fw.Context, _ Wi
 }
 
 // Load finds the statement of the caller's client.
-func (u WithdrawStatementUseCase) Load(ctx context.Context, cx fw.Context, cmd usecase.Authorized[WithdrawStatement], db *database.DB) (usecase.Loaded[Statement], bool, error) {
+func (u WithdrawStatementUseCase) Load(ctx context.Context, cx fw.Context, cmd usecase.Authorized[WithdrawStatement], db database.Conn) (usecase.Loaded[Statement], bool, error) {
 	return u.Statements.Find(ctx, db, cx.Client(), cmd.Command().StatementID)
 }
 
@@ -147,7 +147,7 @@ func (WithdrawStatementUseCase) WhenMissing() *usecase.Error {
 
 // Execute plans the change and revokes every link made under the statement's reference. The links
 // answer the one refusal from the commit on, on every replica.
-func (u WithdrawStatementUseCase) Execute(_ context.Context, cx fw.Context, _ usecase.Authorized[WithdrawStatement], st usecase.Loaded[Statement], _ *database.DB) (*usecase.Plan[StatementEvent], error) {
+func (u WithdrawStatementUseCase) Execute(_ context.Context, cx fw.Context, _ usecase.Authorized[WithdrawStatement], st usecase.Loaded[Statement], _ database.Conn) (*usecase.Plan[StatementEvent], error) {
 	s := st.Get()
 	s.Withdrawn = true
 	revoke, err := u.Links.Revoke(cx, doclinks.ByReference("statement:"+s.ID))

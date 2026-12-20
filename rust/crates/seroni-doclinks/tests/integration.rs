@@ -19,7 +19,7 @@ use seroni_core::{
     AppBuilder, AppName, ApplicationCode, Boot, BoxFuture, ClientId, Clock, Context, Declarations,
     Ids, ManualClock, Module, ModuleId, PrincipalId, StartupError,
 };
-use seroni_db::{DatabaseModule, Databases, Db};
+use seroni_db::{DatabaseModule, Databases, Db, Reader};
 use seroni_doclinks::testing::{
     Answer, alike, find, records, refused, refused_with, visit, visit_with,
 };
@@ -254,7 +254,7 @@ where
         &'a self,
         cx: &'a Context,
         _cmd: Authorized<'a, Self::Command>,
-        _db: &'a Db,
+        _db: &'a Reader<'_>,
     ) -> Result<Plan<'a, Self::Event>, UseCaseError> {
         let steps = (self.plan_fn)(cx)?;
         let now = self.clock.now();

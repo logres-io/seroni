@@ -121,6 +121,8 @@ public final class Workflows {
   public static final String CODE_STEP_FAILED = "STEP_FAILED";
   public static final String CODE_TIMED_OUT = "TIMED_OUT";
   public static final String CODE_INVALID_TRANSITION = "INVALID_TRANSITION";
+  /** A state named a target it did not declare (a goto, a sleep, or a wait's timeout target). */
+  public static final String CODE_UNDECLARED_TRANSITION = "UNDECLARED_TRANSITION";
   public static final String CODE_UNKNOWN_STATE = "UNKNOWN_STATE";
   public static final String CODE_CANCELLED = "CANCELLED";
   public static final String CODE_MAX_TRANSITIONS = "MAX_TRANSITIONS_EXCEEDED";
@@ -391,7 +393,7 @@ public final class Workflows {
       OutboxWriter writer = outbox != null ? outbox : new OutboxWriter(boot.ids(), boot.clock());
       Workflows wf =
           new Workflows(
-              database.dataSource(),
+              database.pooledDataSource(),
               boot.clock(),
               boot.ids(),
               WorkflowSink.outbox(writer),
@@ -1157,6 +1159,13 @@ public final class Workflows {
       throws SQLException {
     WaitSpec<D> waitSpec = Objects.requireNonNull(sd.waitBuilder()).apply(meta, data);
 
+    // A timeout target the state did not declare would fail the run only when the timer fires, which
+    // can be days later (workflows contract section 4, item 7): fail it now, before any wait row,
+    // timer or ledger row is written.
+    if (waitSpec.timeoutTarget() != null && !sd.allowsTarget(waitSpec.timeoutTarget(), true, false)) {
+      return failUndeclaredTimeoutTarget(tx, runCx, rec, sd, waitSpec.timeoutTarget(), now);
+    }
+
     // 1. Check if any matching signal already arrived (buffered resume).
     for (WaitSpec.Branch<D, ?> branch : waitSpec.branches()) {
       BufferedResume resume = claimBufferedResume(conn, rec.id(), rec.client().value(), branch.token().raw(), now);
@@ -1201,7 +1210,7 @@ public final class Workflows {
                 RunState.FAILED,
                 null,
                 rec.dataJson(),
-                CODE_INVALID_TRANSITION,
+                CODE_UNDECLARED_TRANSITION,
                 "Timeout target \"" + targetState + "\" is not declared on state \"" + sd.name() + "\".",
                 now);
         sink.inTransaction(tx, runCx, List.of(), ended);
@@ -1488,8 +1497,31 @@ public final class Workflows {
             RunState.FAILED,
             null,
             rec.dataJson(),
-            CODE_INVALID_TRANSITION,
+            CODE_UNDECLARED_TRANSITION,
             "State \"" + sd.name() + "\" attempted undeclared transition to \"" + target + "\".",
+            now);
+    sink.inTransaction(tx, runCx, List.of(), ended);
+    return TurnResult.done(List.of(), ended);
+  }
+
+  private <D> TurnResult failUndeclaredTimeoutTarget(
+      Tx tx,
+      Context runCx,
+      RunRow rec,
+      WorkflowSpec.StateDef<D> sd,
+      StateName target,
+      Instant now)
+      throws SQLException {
+    List<DomainEvent> ended =
+        finishRunInTx(
+            tx,
+            runCx,
+            rec,
+            RunState.FAILED,
+            null,
+            rec.dataJson(),
+            CODE_UNDECLARED_TRANSITION,
+            "Wait state \"" + sd.name() + "\" names the undeclared timeout target \"" + target + "\".",
             now);
     sink.inTransaction(tx, runCx, List.of(), ended);
     return TurnResult.done(List.of(), ended);

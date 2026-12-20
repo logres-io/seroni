@@ -52,7 +52,7 @@ func (BookParcelUseCase) Authorize(_ context.Context, cx fw.Context, _ BookParce
 // for a bug (an undeclared meter, a quantity out of range), which Execute returns as it is.
 // The USAGE row is written in the plan's transaction, so the parcel is counted exactly when it was
 // booked, and once. A refusal by quota is not decided here: check before the work, with Meters.Check.
-func (u BookParcelUseCase) Execute(_ context.Context, cx fw.Context, cmd usecase.Authorized[BookParcel], _ *database.DB) (*usecase.Plan[ParcelBooked], error) {
+func (u BookParcelUseCase) Execute(_ context.Context, cx fw.Context, cmd usecase.Authorized[BookParcel], _ database.Conn) (*usecase.Plan[ParcelBooked], error) {
 	parcel := Parcel{ID: u.Ids.Generate(), Destination: cmd.Command().Destination}
 	usage, err := u.Meters.Record(cx, ParcelsBooked, 1, metering.Reference(parcel.ID))
 	if err != nil {
