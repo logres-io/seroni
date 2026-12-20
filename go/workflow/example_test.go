@@ -73,7 +73,7 @@ func refundSpec() *workflow.Spec[RefundRequest, RefundData, RefundOutput] {
 		ExternalState("pay", func(s *workflow.ExternalContext[RefundData]) (workflow.Transition[RefundData], error) {
 			// s.IdempotencyKey() is stable across retries: pass it to the payment API
 			_ = s.IdempotencyKey()
-			return workflow.Complete(RefundOutput{Refunded: true}, s.Data), nil
+			return workflow.Goto("done", s.Data), nil
 		}, workflow.StageOf("payment"), workflow.Retries(5, 10*time.Second, time.Minute), workflow.StepTimeout(20*time.Second),
 			workflow.TransitionsTo("done")).
 		TxState("expired", func(s *workflow.TxContext[RefundData]) (workflow.Transition[RefundData], error) {
