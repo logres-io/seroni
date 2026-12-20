@@ -815,9 +815,14 @@ export interface ModuleStep {
    */
   write?(tx: Tx): Promise<Result<void, UseCaseError | DbError>>;
   /**
-   * Runs once after the commit (after the savepoint is released in a joined run), in plan order,
-   * before the run returns; a promise it returns is awaited. A throw or a rejection is logged and the
-   * run stays committed.
+   * Runs once after the commit, in plan order; a promise it returns is awaited. A throw or a
+   * rejection is logged and the run stays committed.
+   *
+   * In a run of its own it runs after the run's commit and before `run` resolves. In a joined run
+   * (`runJoined`) it runs after the **caller's** commit, in the order the runs were applied, and
+   * so after `runJoined` has resolved: the run queues it on the caller's transaction when its
+   * savepoint is released. It never runs when the caller rolls back or the commit fails, and never
+   * for a run that was rolled back to its savepoint.
    */
   afterCommit?(): void | Promise<void>;
 }

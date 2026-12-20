@@ -224,6 +224,17 @@ the plan's writes, calls the `OutboxWriter` (the shared `INSERT`, placeholders n
 audit row, commits, and maps `DbError` kinds to conflicts. Nothing else can begin a transaction:
 `Db` has no `begin`.
 
+**Joined runs** (`UseCaseRunner.runJoined`, write-path contract section 4a, amended 2026-12-20): the
+run takes its `SAVEPOINT` right after `validate` and `authorize`, so `load`, `authorizeLoaded` and
+`execute` read on the caller's `Tx` (what the caller wrote earlier in the transaction is there, and
+no second connection is taken) and a failed read rolls back to the savepoint instead of aborting the
+caller's transaction. The `afterCommit` functions of a joined run are not run when its savepoint is
+released: the runner queues them on the caller's `Tx` through the framework-only `Tx._afterCommit`,
+and the transaction's owner (`openTx`, so `withTransaction`, the workflow engine and a dispatch
+`once`) runs them in order inside `commit()` after the database commit, and drops them on `rollback()`
+or a failed commit. They run after `runJoined` has resolved. A `Tx` made by hand has no
+`_afterCommit`, and a joined run on it is refused with `INTERNAL` / `BEGIN`.
+
 ### Open rulings
 
 - Decision 25 (nulls).
