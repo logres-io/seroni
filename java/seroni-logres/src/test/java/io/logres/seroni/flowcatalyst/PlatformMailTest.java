@@ -109,7 +109,7 @@ class PlatformMailTest {
     String[] all = new String[extra.length + 4];
     all[0] = "APP_ENV";
     all[1] = "test";
-    all[2] = "FLOWCATALYST_SUBSCRIPTION_TARGET_BASE_URL";
+    all[2] = "LOGRES_SUBSCRIPTION_TARGET_BASE_URL";
     all[3] = "https://orders.example.com";
     System.arraycopy(extra, 0, all, 4, extra.length);
     return Receiving.env(platform, all);
@@ -236,15 +236,15 @@ class PlatformMailTest {
 
   @Test
   void enabledItNeedsTheSubscriptionTargetBaseUrl() {
-    Throwable thrown = catchThrowable(() -> startWithOutcomes(env("FLOWCATALYST_SUBSCRIPTION_TARGET_BASE_URL", null), MailOutcomes.ENDPOINT));
+    Throwable thrown = catchThrowable(() -> startWithOutcomes(env("LOGRES_SUBSCRIPTION_TARGET_BASE_URL", null), MailOutcomes.ENDPOINT));
     assertThat(thrown)
         .isInstanceOf(StartupException.class)
-        .hasMessageContaining("target '/fc/dispatch/mail-outcomes' is a path; set flowcatalyst.subscription-target-base-url");
+        .hasMessageContaining("target '/fc/dispatch/mail-outcomes' is a path; set logres.subscription-target-base-url");
   }
 
   @Test
   void disabledItRegistersTheHandlerAndDeclaresNothing() {
-    startWithOutcomes(env("FLOWCATALYST_ENABLED", "false", "FLOWCATALYST_SUBSCRIPTION_TARGET_BASE_URL", null), MailOutcomes.ENDPOINT);
+    startWithOutcomes(env("LOGRES_ENABLED", "false", "LOGRES_SUBSCRIPTION_TARGET_BASE_URL", null), MailOutcomes.ENDPOINT);
     assertThat(app.services().catalog().subscriptions()).isEmpty();
     assertThat(MailOutcomes.subscriptionCode("mail-outcomes")).isEqualTo("mail-outcomes");
     assertThat(MailOutcomes.subscriptionCode("a.b")).isEqualTo("mail-outcomes-a-b");

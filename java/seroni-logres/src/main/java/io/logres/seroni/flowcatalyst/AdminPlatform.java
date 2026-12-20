@@ -40,7 +40,7 @@ final class AdminPlatform {
   private static <T> T call(
       PlatformClient client, Supplier<T> call, @Nullable String notFoundCode, @Nullable String notFoundMessage, boolean write) {
     if (!client.isEnabled()) {
-      throw new HttpException(503, "PLATFORM_NOT_CONFIGURED", "the application has no platform connection (flowcatalyst.enabled is false)");
+      throw new HttpException(503, "PLATFORM_NOT_CONFIGURED", "the application has no platform connection (logres.enabled is false)");
     }
     try {
       return call.get();

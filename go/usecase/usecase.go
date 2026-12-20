@@ -234,17 +234,17 @@ func (d *Defined[C, E]) Run(ctx context.Context, cx fw.Context, cmd C) (Committe
 // conflict policy are those of [Defined.Run], and a retry runs the whole attempt again on the same
 // transaction. The runner never begins, commits or rolls back the caller's transaction. The
 // isolation level is the caller's: retrying a conflict assumes READ COMMITTED (what
-// flowcatalyst.Once uses). Reads through a repository's Find use the database's own connections and
+// logres.Once uses). Reads through a repository's Find use the database's own connections and
 // do not see the caller's uncommitted writes.
 //
-// joined is the *database.Tx a framework helper hands its work (flowcatalyst.Once); only the
+// joined is the *database.Tx a framework helper hands its work (logres.Once); only the
 // framework makes one, so an arbitrary connection cannot be passed and, unlike Java's autocommit
 // argument error, there is no such misuse to report. A nil joined is a programming error, returned
 // as a plain error (not a *Error). (Go has no generic methods, so this is on the defined use case
 // rather than on Runner.)
 func (d *Defined[C, E]) RunJoined(ctx context.Context, cx fw.Context, cmd C, joined *database.Tx) (Committed[E], error) {
 	if joined == nil {
-		return Committed[E]{}, errors.New("usecase: RunJoined needs the transaction of a framework helper such as flowcatalyst.Once")
+		return Committed[E]{}, errors.New("usecase: RunJoined needs the transaction of a framework helper such as logres.Once")
 	}
 	return d.run(ctx, cx, cmd, joined)
 }

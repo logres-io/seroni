@@ -1315,7 +1315,7 @@ fn ensure_enabled(cl: &PlatformClient) -> Result<(), HttpError> {
         return Err(HttpError::new(
             503,
             "PLATFORM_NOT_CONFIGURED",
-            "the application has no platform connection (flowcatalyst.enabled is false)",
+            "the application has no platform connection (logres.enabled is false)",
         ));
     }
     Ok(())

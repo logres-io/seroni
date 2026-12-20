@@ -60,7 +60,7 @@ impl PlatformError {
             status: 0,
             code: "DISABLED".to_owned(),
             server_message: String::new(),
-            message: "flowcatalyst platform client is disabled".to_owned(),
+            message: "the Logres platform client is disabled".to_owned(),
         }
     }
 }
@@ -68,11 +68,11 @@ impl PlatformError {
 /// Configuration for [`PlatformClient`].
 #[derive(Clone)]
 pub struct PlatformConfig {
-    /// Whether the platform integration is enabled (`flowcatalyst.enabled`).
+    /// Whether the platform integration is enabled (`logres.enabled`).
     pub enabled: bool,
     /// Platform base URL (for example `https://platform.example.com`).
     pub base_url: String,
-    /// Owning application code (`flowcatalyst.application`).
+    /// Owning application code (`logres.application`).
     pub application: ApplicationCode,
     /// OAuth2 client id for service-account token exchange.
     pub client_id: String,
@@ -178,7 +178,7 @@ impl PlatformClient {
         let base = self.base_url();
         if base.is_empty() {
             return Err(PlatformError::transport(
-                "flowcatalyst.base-url is not set: there is no push gateway to name",
+                "logres.base-url is not set: there is no push gateway to name",
             ));
         }
         Ok(format!("{base}/api"))

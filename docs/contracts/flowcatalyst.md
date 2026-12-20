@@ -12,7 +12,22 @@ each application delivers its own outbox with its own credentials (2026-10-08).
 
 *Note 2026-10-14 ([config and code](config-and-code.md), sections 3.5 and 11): every setting below is
 configuration, as written here (it was briefly `FlowCatalystOptions` and `ReceiverOptions`). The
-module claims the `flowcatalyst` component, so a misspelt key under it fails start-up.*
+module claims the `logres` component, so a misspelt key under it fails start-up.*
+
+**Settings are `logres.<key>`; `flowcatalyst.<key>` is the legacy spelling and is still read
+(owner ruling 2026-12-17).** Every `logres.<key>` in this contract is also read as
+`flowcatalyst.<key>` (in files and, as `FLOWCATALYST_<KEY>`, in the environment) with one deprecation
+warning per setting at start-up; one source giving both spellings of a setting fails start-up. The
+mechanism, the rules and the legacy component `flowcatalyst` that the module also claims are in
+[config and code](config-and-code.md) section 8a, and the full list of settings (key, legacy key,
+environment names, type, default, secret) is the vector
+[`conformance/config/logres-keys.json`](../../conformance/config/logres-keys.json), which every language's
+module declares exactly. The legacy keys are removed only in a major version. Not renamed: the module id
+`flowcatalyst` (it is a key of `fw_schema_history`), the table names, the health check names
+`flowcatalyst` and `outbox`, the `/fc` default of `logres.receivers.path`, wire formats and header
+names. Sections written on an earlier date, where they say `flowcatalyst.<key>` for one of these
+settings (4a and its follow-up rulings), mean `logres.<key>`. Text shown to an operator (a setting's
+description, a problem message, a log line) says "Logres" and names the `logres.*` key.
 
 Module `flowcatalyst` (artifact `framework-flowcatalyst`, depends on the Java SDK
 `io.flowcatalyst:flowcatalyst-sdk` and on `framework-http`, `framework-locks`,
@@ -21,12 +36,12 @@ is the only place that imports the SDK.
 
 | Key | Type | Default |
 |---|---|---|
-| `flowcatalyst.enabled` | boolean | `true` when the module is listed |
-| `flowcatalyst.base-url` | URI | required |
-| `flowcatalyst.application` | string (application code) | required |
-| `flowcatalyst.client-id` | string | required |
-| `flowcatalyst.client-secret` | secret | required |
-| `flowcatalyst.timeout` | duration | `30s` |
+| `logres.enabled` | boolean | `true` when the module is listed |
+| `logres.base-url` | URI | required |
+| `logres.application` | string (application code) | required |
+| `logres.client-id` | string | required |
+| `logres.client-secret` | secret | required |
+| `logres.timeout` | duration | `30s` |
 
 Provides `PlatformClient`: a thin wrapper over the SDK's `FlowCatalystClient` built with
 client-credentials (the application's service account). Application code uses the wrapper's
@@ -34,11 +49,11 @@ methods; the SDK types do not appear in framework contracts. Adds a health check
 (token fetch succeeds within `app.health.timeout`).
 
 *Amended 2026-11-07 (fulfil-go port, item 11):* `PlatformClient` also gives the platform's base URL
-(`flowcatalyst.base-url` without a trailing slash) and, for the platform APIs the wrapper does not
+(`logres.base-url` without a trailing slash) and, for the platform APIs the wrapper does not
 cover, the SDK's own client over the wrapper's cached token: a call answered `401` clears the token
 and is sent once more with a fresh one. This is the one place an SDK type appears (Go
 `PlatformClient.BaseURL()` and `SDK()`, a `github.com/flowcatalyst/go-sdk` client; Java as its guide
-says). Both fail as disabled while `flowcatalyst.enabled` is false.
+says). Both fail as disabled while `logres.enabled` is false.
 
 Failure of the platform at start-up does not stop the application (the platform is not on the
 request path); it is logged and the health check reports it.
@@ -57,7 +72,7 @@ Modules contribute definitions during `register` through `Definitions`:
 `role(name, permissions…)`, `subscription(...)`, `connection(...)`, `dispatchPool(...)`,
 `scheduledJob(...)`, `process(...)`, `docs(slug, content)`. Codes are validated against the
 platform's patterns at `register` (event type `{app}:{domain}:{aggregate}:{action}`; the app
-segment must equal `flowcatalyst.application`); a bad one fails start-up.
+segment must equal `logres.application`); a bad one fails start-up.
 
 **What the sync sends (added 2026-12-17, owner ruling; `conformance/flowcatalyst/sync-bodies.json`).**
 The requests are the same from every language; how a definition is declared is each language's own.
@@ -86,7 +101,7 @@ The requests are the same from every language; how a definition is declared is e
   (`/api/applications/{app}/…/sync`). Modes: `APPLY` and `DRY_RUN` (reports what would change,
   writes nothing). It returns a per-category result and throws `SyncException` on any category
   failure after attempting all of them.
-- It is **not** run on boot by default (`flowcatalyst.sync.on-boot`, boolean, default `false`).
+- It is **not** run on boot by default (`logres.sync.on-boot`, boolean, default `false`).
   The deploy runs it: `java -jar app.jar sync [--dry-run]` through a small command entry point
   the module provides (the application's `main` delegates to `App.command(args)`; unknown
   commands fall through to normal start).
@@ -119,10 +134,10 @@ The requests are the same from every language; how a definition is declared is e
   sync refuse it, naming the role and the permission, by the role's definition or the application's
   permission mapping (Go `WithPermissionMapping`, Java `FlowCatalystModule.withPermissionMapping(mapper)`;
   wildcards match by the platform's rule). In Java the module takes the admin sections from the registry itself;
-  the refusal is made even when `flowcatalyst.enabled` is false, and `DefinitionSync.run` makes it again before it
+  the refusal is made even when `logres.enabled` is false, and `DefinitionSync.run` makes it again before it
   sends anything (`IllegalStateException`, "the definitions are not sent").
 - **Mail types (2026-12-04, Go, [mail contract](mail.md) sections 2 and 15).** With `WithMail` the
-  module checks that every message type's code starts with `flowcatalyst.application` and syncs the
+  module checks that every message type's code starts with `logres.application` and syncs the
   types as the category `MAIL_TYPES`, right after `EVENT_TYPES`, to
   `POST /api/applications/{app}/mail-types/sync` (a route the platform does not have yet).
   `OnMailOutcomes` adds the subscription of the platform's mail outcome events to the catalog at
@@ -140,10 +155,10 @@ The requests are the same from every language; how a definition is declared is e
   connections, dispatch pools, subscriptions, processes, scheduled jobs, docs, push, flags, meters,
   resources (last); a failed category does not stop the rest, and `RESOURCES` explains
   `RESOURCE_TAKEN`, `RESOURCE_RESERVED`, and `RESOURCE_URI_INVALID` refusals. A role is sent by its
-  short name. Sync on boot is declared by `settings::SYNC_ON_BOOT` (`flowcatalyst.sync.on-boot`,
+  short name. Sync on boot is declared by `settings::SYNC_ON_BOOT` (`logres.sync.on-boot`,
   default `false`) and wired with `register_sync_on_boot(boot, handle, platform, catalog)` (or
-  `SyncOnBoot`): runs synchronously in `started` when both `flowcatalyst.enabled` and
-  `flowcatalyst.sync.on-boot` are true, logs failures at `ERROR` without stopping start-up, and
+  `SyncOnBoot`): runs synchronously in `started` when both `logres.enabled` and
+  `logres.sync.on-boot` are true, logs failures at `ERROR` without stopping start-up, and
   skips cleanly when disabled. Still not built in Rust: automatic addition of a module's event
   types (such as the long-run end event) to the catalog for the application. *2026-12-17:* the sync
   bodies have their vector (`conformance/flowcatalyst/sync-bodies.json`, run by Go, Java, Rust and TypeScript);
@@ -157,9 +172,9 @@ The requests are the same from every language; how a definition is declared is e
   page".
 - **Scheduled-job targets (2026-10-19, finding G77-1).** The platform has no default target for a
   job: one synced without `targetUrl` fails every firing with `No target URL configured for job`.
-  With `flowcatalyst.subscription-target-base-url` set, a job that declares no target (null or
-  blank), while the service has any scheduled-job handler registered and `flowcatalyst.receivers.enabled`
-  is true, is synced with `{base}{flowcatalyst.receivers.path}/scheduled-jobs`; a path target
+  With `logres.subscription-target-base-url` set, a job that declares no target (null or
+  blank), while the service has any scheduled-job handler registered and `logres.receivers.enabled`
+  is true, is synced with `{base}{logres.receivers.path}/scheduled-jobs`; a path target
   (`/...`) is resolved against the base like a subscription's (base without trailing slashes, then
   the path); an absolute target is sent as declared. With no base nothing is guessed: the declared
   target, or none. Validation: a path target without the base, or a target that is neither an
@@ -184,7 +199,7 @@ permissions and the batch endpoints confine it to its own application, 2026-10-0
   processor; the owner ruled it out.)
 - The module provides what the operator needs to run the processor correctly: a health check
   `outbox` that is `Down` when the oldest pending row in `outbox_messages` is older than
-  `flowcatalyst.outbox.stale-after` (default `5m`), and a `docs` page generated into the
+  `logres.outbox.stale-after` (default `5m`), and a `docs` page generated into the
   project describing the processor's settings (table name, database, credentials). It reads the
   table only; it never claims or updates rows.
 - Status semantics the processor applies (positional results, terminal `BAD_REQUEST` and
@@ -193,7 +208,7 @@ permissions and the batch endpoints confine it to its own application, 2026-10-0
 
 ## 4. Receivers
 
-Mounted by the module under a configurable prefix (`flowcatalyst.receivers.path`, default
+Mounted by the module under a configurable prefix (`logres.receivers.path`, default
 `/fc`). They are ordinary routes registered through `Routes`, with no `Context` requirement and
 no session; authentication is the signature.
 
@@ -206,9 +221,9 @@ secret fails closed, optional bearer gate (`Authorization`) AND-ed. Settings:
 
 | Key | Meaning |
 |---|---|
-| `flowcatalyst.receivers.signing-secret` (secret) | the shared secret the platform signs with (per-receiver overrides: section 4a, follow-up 1) |
-| `flowcatalyst.receivers.bearer-token` (secret, optional) | when set, `Authorization: Bearer` must match |
-| `flowcatalyst.receivers.require-signature` (boolean, default `true`) | `false` accepts unsigned deliveries; start-up logs a warning |
+| `logres.receivers.signing-secret` (secret) | the shared secret the platform signs with (per-receiver overrides: section 4a, follow-up 1) |
+| `logres.receivers.bearer-token` (secret, optional) | when set, `Authorization: Bearer` must match |
+| `logres.receivers.require-signature` (boolean, default `true`) | `false` accepts unsigned deliveries; start-up logs a warning |
 
 A failed check is `401 UNAUTHENTICATED` with the standard envelope, before the body is read into
 a handler. The platform treats 401/403 as terminal for a dispatch job (fail fast), so a wrong
@@ -260,7 +275,7 @@ receivers.onDispatch("orders:billing:invoice:created", (ctx, delivery) -> Dispat
 - No handler for the type: `Reject("no handler for <type>")` (422 reject). A job that can never
   succeed must not retry.
 - Handler timeout: the job's timeout is not in the request; the module's own
-  `flowcatalyst.receivers.dispatch-timeout` (default `25s`, less than the platform's 30 s
+  `logres.receivers.dispatch-timeout` (default `25s`, less than the platform's 30 s
   default) bounds the call. On expiry the handler's virtual thread is interrupted and the result
   is 503.
 - **At-least-once delivery.** A handler can run twice for one job (a timeout after a commit, a
@@ -286,7 +301,7 @@ returns the absolute URL of a dispatch endpoint of this service, for the target 
 (in Go also a durable timer) that the application sends to itself: Go
 `(*flowcatalyst.Platform).DispatchTarget(endpoint string) (string, error)`, Java
 `Receivers.dispatchTarget(String endpoint)`, which returns a `java.net.URI`. The URL is
-`{flowcatalyst.subscription-target-base-url}{flowcatalyst.receivers.path}/dispatch/{endpoint}`, the
+`{logres.subscription-target-base-url}{logres.receivers.path}/dispatch/{endpoint}`, the
 base without its trailing slashes, and `.../dispatch`, the default endpoint, for the empty name. A
 malformed name is refused in the words of a registration (Go an error, Java
 `IllegalArgumentException`). With no base URL configured the call is refused naming the setting (Go
@@ -303,7 +318,7 @@ helpers (section 4b) deliver to a named endpoint too: Go `fakeplatform.DeliverTo
 endpoint, signing, job)` builds the signed `POST {receivers}/dispatch/{endpoint}` (`Deliver` is the
 same call with no name), and Java `ReceiverTesting.deliver(client, secret, now, endpoint, delivery)`
 posts to `/fc/dispatch/{endpoint}` (the Java helper's prefix is fixed at `/fc`, as for its other
-methods; it does not read `flowcatalyst.receivers.path`). Both refuse a malformed name and take the
+methods; it does not read `logres.receivers.path`). Both refuse a malformed name and take the
 empty name as the default endpoint.
 
 ### Declared job types
@@ -345,12 +360,16 @@ receivers.onScheduledJob("nightly-export", (ctx, firing) -> Result.of(...));
   through the platform client, body `{status:"SUCCESS"|"FAILURE", result?}`; `result` JSON is
   truncated to 10 000 characters; a thrown exception or a timeout is `FAILURE {error: message}`.
   A failed completion call is retried 3 times with backoff and then logged at ERROR.
-- Timeout: `timeoutSeconds` from the envelope, else `flowcatalyst.receivers.job-timeout`
+- Timeout: `timeoutSeconds` from the envelope, else `logres.receivers.job-timeout`
   (default `10m`).
 - A per-instance log hook (`firing.log(level, message)`) posts to
   `POST /api/scheduled-jobs/instances/{id}/log` best-effort.
 
 ## 4a. As built (2026-10-09), with rulings
+
+*Amended 2026-12-17:* every `flowcatalyst.<key>` setting named in this section and in the follow-up
+rulings below is `logres.<key>` today (`flowcatalyst.<key>` is its legacy spelling, section 1); the
+text is left as it was written.
 
 Where the build differs from sections 1 to 4 above, the build is right and these notes are the
 contract. Slices 1 and 2 are commits `e07493c` and `29771c5`; slices 3 to 5 (outbox health check,
@@ -601,7 +620,7 @@ As built in slice 5 (the scheduled-job receiver, 2026-10-09):
 
 A use case run by a receiver always has a principal: the **application's service principal**, kind
 `SERVICE` (core contract section 3), the principal the module's own credentials
-(`flowcatalyst.client-id` / `client-secret`) identify. The delivered message is the **cause**. No
+(`logres.client-id` / `client-secret`) identify. The delivered message is the **cause**. No
 handler ever runs without that principal.
 
 **Where the id comes from (decided 2026-10-14).** The `sub` claim of the client-credentials access
@@ -621,7 +640,7 @@ token `PlatformClient` already fetches. Evidence (platform Go source, read 2026-
   endpoint the SDK does not wrap. Not used.
 
 **How it is read.** The token is the one the module received **directly from the platform's token
-endpoint** (the configured `flowcatalyst.base-url`) in answer to its own credentials; that
+endpoint** (the configured `logres.base-url`) in answer to its own credentials; that
 connection is what makes it trustworthy, as for every other answer from the platform (OpenID
 Connect Core 3.1.3.7, item 6, allows the same for an id_token from the token endpoint). The
 signature is not checked: this module has no JWKS client and does not depend on `framework-auth`.
@@ -662,7 +681,7 @@ background and logs the id at INFO, or the reason at WARN. Applications without 
 | client | the code from `X-FlowCatalyst-Client`, else `_platform` | `_platform` |
 | principal | the service principal id | the service principal id |
 | principal kind | `SERVICE` | `SERVICE` |
-| application | `flowcatalyst.application` | `flowcatalyst.application` |
+| application | `logres.application` | `logres.application` |
 | correlation id | the envelope's when well formed, else generated (section 4a) | the envelope's when well formed, else generated |
 | causation id | the job id (`X-Dispatch-Job-Id`) | the **instance id** |
 | execution id | the job id | the instance id |

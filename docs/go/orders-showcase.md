@@ -532,7 +532,7 @@ As for Java and Rust: optimistic conflicts, unique violations and serialisation 
 repository that loads another client's row (`CROSS_CLIENT_WRITE` on `Loaded`); a repository whose
 `Update` ignores the version (the repository contract tests, `usecasetest.Repository`); load once (a
 rule, as ruled for Java and Rust); the event type's application segment against
-`flowcatalyst.application`; configuration values (start-up, all problems at once). Go adds: zero
+`logres.application`; configuration values (start-up, all problems at once). Go adds: zero
 values of domain types reaching a repository (the repository refuses them), and `Filter` column
 names (tests).
 

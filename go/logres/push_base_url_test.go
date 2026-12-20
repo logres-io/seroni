@@ -19,9 +19,9 @@ func TestThePushBaseURLIsThePlatformsAPI(t *testing.T) {
 	var wired string
 	r := startRig(t, rigOptions{
 		env: map[string]string{
-			"FLOWCATALYST_BASE_URL":      p.BaseURL() + "/", // a trailing slash is not kept
-			"FLOWCATALYST_CLIENT_ID":     fakeplatform.ClientID,
-			"FLOWCATALYST_CLIENT_SECRET": fakeplatform.ClientSecret,
+			"LOGRES_BASE_URL":      p.BaseURL() + "/", // a trailing slash is not kept
+			"LOGRES_CLIENT_ID":     fakeplatform.ClientID,
+			"LOGRES_CLIENT_SECRET": fakeplatform.ClientSecret,
 		},
 		register: func(fc *logres.Platform) error {
 			base, err := fc.PushBaseURL()
@@ -38,7 +38,7 @@ func TestThePushBaseURLIsThePlatformsAPI(t *testing.T) {
 }
 
 func TestADisabledModuleHasNoPushBaseURL(t *testing.T) {
-	r := startRig(t, rigOptions{env: map[string]string{"FLOWCATALYST_ENABLED": "false"}})
+	r := startRig(t, rigOptions{env: map[string]string{"LOGRES_ENABLED": "false"}})
 	if got, err := r.fc.PushBaseURL(); got != "" || !errors.Is(err, logres.ErrDisabled) {
 		t.Errorf("PushBaseURL of a disabled module: %q %v", got, err)
 	}

@@ -30,9 +30,10 @@ auth:
   public-base-url: http://localhost:18091
 
 # The platform. Off here, so the service builds, tests and starts without one; on locally
-# (application-local.yaml). FLOWCATALYST_ENABLED, FLOWCATALYST_BASE_URL. The client id and secret,
+# (application-local.yaml). LOGRES_ENABLED, LOGRES_BASE_URL. The client id and secret,
 # and the receivers' signing secret and bearer token, come from secrets.local.yaml or the environment.
-flowcatalyst:
+# (The older spelling flowcatalyst.* / FLOWCATALYST_* of these settings is still read, with a warning.)
+logres:
   enabled: false
   application: sample-app
   base-url: http://localhost:8080

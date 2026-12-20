@@ -220,10 +220,10 @@ class PlatformFlagsTest {
                 .environment(
                     Map.of(
                         "APP_ENV", "test",
-                        "FLOWCATALYST_BASE_URL", baseUrl,
-                        "FLOWCATALYST_APPLICATION", "orders",
-                        "FLOWCATALYST_CLIENT_ID", "orders-svc",
-                        "FLOWCATALYST_CLIENT_SECRET", "orders-secret"))
+                        "LOGRES_BASE_URL", baseUrl,
+                        "LOGRES_APPLICATION", "orders",
+                        "LOGRES_CLIENT_ID", "orders-svc",
+                        "LOGRES_CLIENT_SECRET", "orders-secret"))
                 .build());
     FlowCatalyst.declare(fw);
     Flags.Declared fd = Flags.declare(fw).flag(FLAG_LOCATING).flag(FLAG_SOLVER);

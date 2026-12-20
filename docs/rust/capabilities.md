@@ -78,7 +78,13 @@ struct Context {
 struct Setting<T: SettingType> { key: Key, kind: Kind, default: Option<T::Const>, required: bool, store: Store, description: &'static str }
 // T::Const is a const-constructible form: &'static str for String, Duration for Duration, ...
 const HTTP_PORT: Setting<u16> = Setting::value(Key::of("http.port"), "port to listen on").default(8080);
-const FC_SECRET: Setting<Secret> = Setting::secret(Key::of("flowcatalyst.client-secret"), "...").required();
+const FC_SECRET: Setting<Secret> = Setting::secret(Key::of("logres.client-secret"), "...").required();
+
+// A setting can also be read under older spellings (config-and-code contract section 8a):
+//   Setting::new(Key::of("logres.base-url"), "...").with_legacy_keys(&[Key::of("flowcatalyst.base-url")])
+//   d.claim_legacy_component("flowcatalyst")           // beside d.claim_component("logres")
+// Per source a legacy key is the canonical key; one source giving both fails start-up; one WARN per
+// setting through tracing (legacy_key, key, source; never the value); Config::legacy_key_uses().
 
 trait Settings: Sized {                       // a module's group of settings, read as one struct
     fn declare(d: &mut SettingsDecl<'_>);
@@ -703,7 +709,7 @@ client.
 ### Types
 
 ```rust
-struct FlowCatalystModule;                 // declares flowcatalyst.* settings, migration set `flowcatalyst`, the `sync` command
+struct FlowCatalystModule;                 // declares the `logres.*` settings (legacy `flowcatalyst.*`), migration set `flowcatalyst`, the `sync` command
 struct PlatformClient { /* wraps flowcatalyst_sdk::Client; SDK types never in signatures */ }
 impl PlatformClient {
     fn is_enabled(&self) -> bool;
@@ -750,7 +756,7 @@ clock); scheduled jobs: validation, 202 at once, 404 for an unknown code, the ov
 `scheduled-job:{code}` with its lease and refresh, every outcome and its completion body, the 10 000
 character cut, completion retried 4 calls in all with doubling delay, the SDK transport retry
 disabled for those calls, the log hook; receivers with no handler answer 404 before any signature
-work; `flowcatalyst.receivers.enabled: false` mounts nothing; the start-up checks.
+work; `logres.receivers.enabled: false` mounts nothing; the start-up checks.
 
 ### Changes
 
@@ -772,6 +778,15 @@ work; `flowcatalyst.receivers.enabled: false` mounts nothing; the start-up check
   (Java's `GET` is a 405); the conformance vectors record it as an allowed difference unless the
   owner prefers identical behaviour.
 - The `sync` command is a `Command`; `my-app sync --dry-run` runs it after build.
+- **The module's settings (2026-12-17).** Until then the Rust crate declared one setting
+  (`sync.on-boot`) and each application declared the rest itself (the service template still does,
+  with `logres.*` keys and `.with_legacy_keys`). `seroni_logres::LogresSettings` now declares all 24
+  settings of `conformance/config/logres-keys.json` (key `logres.<rest>`, legacy `flowcatalyst.<rest>`),
+  claims the component `logres` and the legacy component `flowcatalyst`, and keeps the module id
+  `flowcatalyst`. An application adds it instead of declaring the same keys (a key declared twice fails
+  start-up). The Rust loader checks no ranges and nothing in the crate applies the contract's ranges for
+  these settings yet (for example `logres.timeout` positive); they are in the settings' `with_range` text
+  only. This is why the vector case for `flowcatalyst.timeout: 0s` is not honoured (STATUS).
 
 ### Ruling for R4: the receiver's principal (owner, 2026-10-12)
 

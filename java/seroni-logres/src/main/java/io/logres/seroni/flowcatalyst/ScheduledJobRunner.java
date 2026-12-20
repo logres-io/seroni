@@ -129,7 +129,7 @@ final class ScheduledJobRunner {
                     traced(firing, registration, principal, origin);
                   } catch (RuntimeException | Error e) {
                     LOG.error(
-                        "flowcatalyst: scheduled job {} instance {} ended unexpectedly",
+                        "logres: scheduled job {} instance {} ended unexpectedly",
                         firing.jobCode(),
                         firing.instanceId(),
                         e);
@@ -232,7 +232,7 @@ final class ScheduledJobRunner {
       // which only the lock could give. Refuse rather than run it unprotected; the job's
       // definition on the platform should say concurrent=true.
       LOG.error(
-          "flowcatalyst: scheduled job {} instance {} was not run: it is registered always-concurrent"
+          "logres: scheduled job {} instance {} was not run: it is registered always-concurrent"
               + " but the platform asked for an exclusive run (concurrent=false); define the job with"
               + " concurrent=true or register the handler without JobOptions.alwaysConcurrent()",
           firing.jobCode(),
@@ -261,7 +261,7 @@ final class ScheduledJobRunner {
               });
     } catch (LockStoreUnavailableException | IllegalStateException e) {
       LOG.error(
-          "flowcatalyst: scheduled job {} instance {} did not run: the overlap lock could not be"
+          "logres: scheduled job {} instance {} did not run: the overlap lock could not be"
               + " taken ({})",
           firing.jobCode(),
           firing.instanceId(),
@@ -275,7 +275,7 @@ final class ScheduledJobRunner {
     switch (result) {
       case WithLockResult.NotAcquired<Outcome> notAcquired -> {
         LOG.info(
-            "flowcatalyst: scheduled job {} instance {} skipped: another run holds its lock",
+            "logres: scheduled job {} instance {} skipped: another run holds its lock",
             firing.jobCode(),
             firing.instanceId());
         report.complete(Outcome.skipped());
@@ -283,7 +283,7 @@ final class ScheduledJobRunner {
       case WithLockResult.Completed<Outcome> completed -> report.complete(completed.value());
       case WithLockResult.Lost<Outcome> lost -> {
         LOG.error(
-            "flowcatalyst: scheduled job {} instance {} lost its overlap lock while running; the"
+            "logres: scheduled job {} instance {} lost its overlap lock while running; the"
                 + " handler was interrupted and the run is reported as failed",
             firing.jobCode(),
             firing.instanceId());
@@ -311,7 +311,7 @@ final class ScheduledJobRunner {
         case JobResult.Failure f -> Outcome.failure(f.message());
         case null -> {
           LOG.error(
-              "flowcatalyst: scheduled job {} instance {} handler returned null (correlation {})",
+              "logres: scheduled job {} instance {} handler returned null (correlation {})",
               firing.jobCode(),
               firing.instanceId(),
               firing.correlationId());
@@ -322,7 +322,7 @@ final class ScheduledJobRunner {
       Throwable cause = e.getCause();
       ErrorLog.add(LOG.atError(), cause == null ? e : cause)
           .log(
-              "flowcatalyst: scheduled job {} instance {} failed (correlation {})",
+              "logres: scheduled job {} instance {} failed (correlation {})",
               firing.jobCode(),
               firing.instanceId(),
               firing.correlationId());
@@ -330,7 +330,7 @@ final class ScheduledJobRunner {
     } catch (TimeoutException e) {
       worker.interrupt();
       LOG.error(
-          "flowcatalyst: scheduled job {} instance {} did not finish within {} (correlation {});"
+          "logres: scheduled job {} instance {} did not finish within {} (correlation {});"
               + " interrupted it",
           firing.jobCode(),
           firing.instanceId(),
@@ -479,7 +479,7 @@ final class ScheduledJobRunner {
             break;
           }
           LOG.warn(
-              "flowcatalyst: completion of scheduled job {} instance {} failed (attempt {} of {});"
+              "logres: completion of scheduled job {} instance {} failed (attempt {} of {});"
                   + " retrying in {} ms",
               firing.jobCode(),
               firing.instanceId(),
@@ -496,7 +496,7 @@ final class ScheduledJobRunner {
         }
       }
       LOG.error(
-          "flowcatalyst: could not report {} for scheduled job {} instance {}: {}",
+          "logres: could not report {} for scheduled job {} instance {}: {}",
           outcome.status(),
           firing.jobCode(),
           firing.instanceId(),

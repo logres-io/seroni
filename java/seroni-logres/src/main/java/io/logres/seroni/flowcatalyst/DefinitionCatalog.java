@@ -14,12 +14,12 @@ import org.jspecify.annotations.Nullable;
 /**
  * Everything the modules declared with {@link Definitions}, validated and frozen at start-up.
  *
- * <p>Validation needs {@code flowcatalyst.application}, which cannot be read during
+ * <p>Validation needs {@code logres.application}, which cannot be read during
  * {@code register}, so it runs when services are built (lifecycle step 3), before any {@code boot}.
  * It collects every problem and fails start-up with one {@link StartupException}; each problem
  * names the contributing module and the offending code.
  *
- * <p>When the flowcatalyst module is disabled nothing is validated and the catalog is empty.
+ * <p>When the logres module is disabled nothing is validated and the catalog is empty.
  */
 public final class DefinitionCatalog {
 
@@ -314,7 +314,7 @@ public final class DefinitionCatalog {
           problem(
               module,
               s.code(),
-              "target '" + target + "' is a path; set flowcatalyst.subscription-target-base-url or use an absolute URL");
+              "target '" + target + "' is a path; set logres.subscription-target-base-url or use an absolute URL");
         }
       } else if (!absoluteHttp(target)) {
         problem(module, s.code(), "target must be an absolute http(s) URL or a path starting with '/'");
@@ -346,7 +346,7 @@ public final class DefinitionCatalog {
           problem(
               module,
               j.code(),
-              "targetUrl '" + target + "' is a path; set flowcatalyst.subscription-target-base-url or use an absolute URL");
+              "targetUrl '" + target + "' is a path; set logres.subscription-target-base-url or use an absolute URL");
         }
       } else if (!target.isEmpty() && !absoluteHttp(target)) {
         problem(module, j.code(), "targetUrl must be an absolute http(s) URL or a path starting with '/'");

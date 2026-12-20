@@ -30,8 +30,8 @@ export function checkApplication(
         startupError([
           {
             module: "admin",
-            key: "flowcatalyst.application",
-            message: `the platform admin sections are for application '${application}' but flowcatalyst.application is '${platform.application}'`,
+            key: "logres.application",
+            message: `the platform admin sections are for application '${application}' but logres.application is '${platform.application}'`,
           },
         ]),
       );
@@ -61,7 +61,7 @@ export async function callPlatform<T>(
       serviceError(
         503,
         "PLATFORM_NOT_CONFIGURED",
-        "the application has no platform connection (flowcatalyst.enabled is false)",
+        "the application has no platform connection (logres.enabled is false)",
       ),
     );
   }

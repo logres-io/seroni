@@ -322,7 +322,7 @@ export function resolveScheduledJobTarget(
   if (trimmed.startsWith("/")) {
     if (base.length === 0) {
       return err(
-        `targetUrl '${trimmed}' is a path; set flowcatalyst.subscription-target-base-url`,
+        `targetUrl '${trimmed}' is a path; set logres.subscription-target-base-url`,
       );
     }
     return ok(`${base}${trimmed}`);
@@ -874,7 +874,7 @@ export function validateDefinitionsCatalog(
     } else if (target.startsWith("/")) {
       if (base.length === 0) {
         problems.push(
-          `subscription '${s.code}': target '${target}' is a path; set flowcatalyst.subscription-target-base-url or use an absolute URL`,
+          `subscription '${s.code}': target '${target}' is a path; set logres.subscription-target-base-url or use an absolute URL`,
         );
       }
     } else if (!isAbsoluteHttpUrl(target)) {

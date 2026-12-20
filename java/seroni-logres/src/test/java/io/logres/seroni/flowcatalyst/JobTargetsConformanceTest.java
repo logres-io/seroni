@@ -75,7 +75,7 @@ class JobTargetsConformanceTest {
         new Case("a handler for another job still counts (any handler)", s(BASE, base), List.of("other"), List.of(NONE), List.of(base + "/fc/scheduled-jobs"), null),
         new Case("receivers disabled: no guess", s(BASE, base, ENABLED, "false"), List.of("none"), List.of(NONE), java.util.Arrays.asList((String) null), null),
         new Case("no base: sent as declared, nothing guessed", Map.of(), List.of("none"), List.of(NONE, ABS), java.util.Arrays.asList(null, "https://elsewhere.example/jobs"), null),
-        new Case("a path target without a base is refused at start-up", Map.of(), List.of("none"), List.of(REL), null, "targetUrl '/custom/run' is a path; set flowcatalyst.subscription-target-base-url"),
+        new Case("a path target without a base is refused at start-up", Map.of(), List.of("none"), List.of(REL), null, "targetUrl '/custom/run' is a path; set logres.subscription-target-base-url"),
         new Case("a non-http target is refused at start-up", s(BASE, base), List.of("none"), List.of(new Job("ftp", "ftp://x/y")), null, "targetUrl must be an absolute http(s) URL or a path starting with '/'"));
   }
 

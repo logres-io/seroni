@@ -17,6 +17,7 @@ pub mod once;
 pub mod push;
 pub mod receivers;
 pub mod secrets;
+pub mod settings;
 pub mod sync;
 #[cfg(feature = "workflow")]
 pub mod workflow;
@@ -56,9 +57,10 @@ pub use receivers::{
     resolve_dispatch_target,
 };
 pub use secrets::{DEFAULT_SECRETS_SECTION, PlatformSecretStore};
+pub use settings::{LogresSettings, LogresSettingsDeclared};
 pub use sync::{
     Category, CategoryResult, Outcome, SYNC_ON_BOOT_ACTION, SyncCommand, SyncError, SyncMode,
-    SyncOnBoot, SyncReport, register_sync_on_boot, settings, sync,
+    SyncOnBoot, SyncReport, register_sync_on_boot, sync,
 };
 
 #[cfg(feature = "client-lifecycle")]

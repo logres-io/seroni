@@ -33,21 +33,26 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Linear Declare &rarr; Build entry point for the FlowCatalyst platform integration (id {@code
- * flowcatalyst}): client, receivers, definition catalog, definition sync (and the {@code sync} CLI
+ * Linear Declare &rarr; Build entry point for the Logres platform integration (module id {@code
+ * flowcatalyst}, settings {@code logres.*}): client, receivers, definition catalog, definition sync (and the {@code sync} CLI
  * command), outbox backlog health check, and receiver mounting.
  *
  * <p>The platform is not on the request path, so a platform that cannot be reached at start-up does
  * not stop the application: the failure is logged and the health check reports it. Missing or
- * malformed settings do stop it, but only while {@code flowcatalyst.enabled} is true.
+ * malformed settings do stop it, but only while {@code logres.enabled} is true.
  *
  * <pre>{@code
- * flowcatalyst:
+ * logres:
  *   base-url: https://platform.example.com
  *   application: orders
  *   client-id: orders-service
- *   client-secret: ...   # from the environment: FLOWCATALYST_CLIENT_SECRET
+ *   client-secret: ...   # from the environment: LOGRES_CLIENT_SECRET
  * }</pre>
+ *
+ * <p>Every setting is also read under its older key {@code flowcatalyst.<key>} (and from {@code
+ * FLOWCATALYST_<KEY>}), with one start-up warning per setting that uses it; a source that gives both
+ * spellings fails start-up (config-and-code contract, sections 3.5 and 8a). The legacy keys are removed
+ * in a major version.
  */
 public final class FlowCatalyst {
 
@@ -60,166 +65,191 @@ public final class FlowCatalyst {
   /** The CLI command name for syncing definitions. */
   public static final String SYNC_COMMAND = "sync";
 
-  /** {@code flowcatalyst.enabled}: whether the module talks to the platform at all. */
+  /** {@code logres.enabled}: whether the module talks to the platform at all. */
   public static final Setting<Boolean> ENABLED =
-      Setting.bool("flowcatalyst.enabled")
+      Setting.bool("logres.enabled")
+          .withLegacyKey("flowcatalyst.enabled")
           .withDefault(true)
           .describedAs(
-              "Whether the FlowCatalyst module is active; when false no setting below is needed.");
+              "Whether the Logres module is active; when false no setting below is needed.");
 
-  /** {@code flowcatalyst.base-url}: the platform's base URL. */
+  /** {@code logres.base-url}: the platform's base URL. */
   public static final Setting<URI> BASE_URL =
-      Setting.uri("flowcatalyst.base-url")
-          .describedAs("Base URL of the FlowCatalyst platform. Required while enabled.");
+      Setting.uri("logres.base-url")
+          .withLegacyKey("flowcatalyst.base-url")
+          .describedAs("Base URL of the Logres platform. Required while enabled.");
 
-  /** {@code flowcatalyst.application}: this application's code on the platform. */
+  /** {@code logres.application}: this application's code on the platform. */
   public static final Setting<String> APPLICATION =
-      Setting.string("flowcatalyst.application")
+      Setting.string("logres.application")
+          .withLegacyKey("flowcatalyst.application")
           .describedAs(
               "This application's code on the platform, [a-z][a-z0-9-]*. Required while enabled.");
 
-  /** {@code flowcatalyst.client-id}: the service account's client id. */
+  /** {@code logres.client-id}: the service account's client id. */
   public static final Setting<String> CLIENT_ID =
-      Setting.string("flowcatalyst.client-id")
+      Setting.string("logres.client-id")
+          .withLegacyKey("flowcatalyst.client-id")
           .describedAs(
               "OAuth client id of the application's service account. Required while enabled.");
 
-  /** {@code flowcatalyst.client-secret}: the service account's client secret. */
+  /** {@code logres.client-secret}: the service account's client secret. */
   public static final Setting<Secret> CLIENT_SECRET =
-      Setting.secret("flowcatalyst.client-secret")
+      Setting.secret("logres.client-secret")
+          .withLegacyKey("flowcatalyst.client-secret")
           .describedAs(
               "OAuth client secret of the application's service account. Required while enabled.");
 
-  /** {@code flowcatalyst.timeout}: the timeout of calls to the platform. */
+  /** {@code logres.timeout}: the timeout of calls to the platform. */
   public static final Setting<Duration> TIMEOUT =
-      Setting.duration("flowcatalyst.timeout")
+      Setting.duration("logres.timeout")
+          .withLegacyKey("flowcatalyst.timeout")
           .withDefault(Duration.ofSeconds(30))
+          .checked(d -> d.isZero() || d.isNegative() ? "must be positive" : null)
           .describedAs("Timeout of requests to the platform.");
 
-  /** {@code flowcatalyst.subscription-target-base-url}: what path-style subscription targets resolve against. */
+  /** {@code logres.subscription-target-base-url}: what path-style subscription targets resolve against. */
   public static final Setting<URI> SUBSCRIPTION_TARGET_BASE_URL =
-      Setting.uri("flowcatalyst.subscription-target-base-url")
+      Setting.uri("logres.subscription-target-base-url")
+          .withLegacyKey("flowcatalyst.subscription-target-base-url")
           .describedAs(
               "Base URL that subscription targets given as a path (/webhooks/orders) resolve against.");
 
-  /** {@code flowcatalyst.outbox.stale-after}: when the {@code outbox} health check goes down. */
+  /** {@code logres.outbox.stale-after}: when the {@code outbox} health check goes down. */
   public static final Setting<Duration> OUTBOX_STALE_AFTER =
-      Setting.duration("flowcatalyst.outbox.stale-after")
+      Setting.duration("logres.outbox.stale-after")
+          .withLegacyKey("flowcatalyst.outbox.stale-after")
           .withDefault(Duration.ofMinutes(5))
           .describedAs(
               "The 'outbox' health check is down when the oldest undelivered outbox row is older than this.");
 
-  /** {@code flowcatalyst.receivers.enabled}: whether the receiver routes exist at all. */
+  /** {@code logres.receivers.enabled}: whether the receiver routes exist at all. */
   public static final Setting<Boolean> RECEIVERS_ENABLED =
-      Setting.bool("flowcatalyst.receivers.enabled")
+      Setting.bool("logres.receivers.enabled")
+          .withLegacyKey("flowcatalyst.receivers.enabled")
           .withDefault(true)
           .describedAs(
               "Mount the receiver routes. False mounts neither /dispatch nor /scheduled-jobs even when"
                   + " handlers are registered (start-up warns). With true, a receiver that has no"
                   + " handler answers 404.");
 
-  /** {@code flowcatalyst.receivers.path}: where the receiver routes are mounted. */
+  /** {@code logres.receivers.path}: where the receiver routes are mounted. */
   public static final Setting<String> RECEIVERS_PATH =
-      Setting.string("flowcatalyst.receivers.path")
+      Setting.string("logres.receivers.path")
+          .withLegacyKey("flowcatalyst.receivers.path")
           .withDefault("/fc")
           .describedAs("Path prefix of the receivers: {path}/dispatch and {path}/scheduled-jobs.");
 
-  /** {@code flowcatalyst.receivers.signing-secret}: the secret the platform signs deliveries with. */
+  /** {@code logres.receivers.signing-secret}: the secret the platform signs deliveries with. */
   public static final Setting<Secret> RECEIVERS_SIGNING_SECRET =
-      Setting.secret("flowcatalyst.receivers.signing-secret")
+      Setting.secret("logres.receivers.signing-secret")
+          .withLegacyKey("flowcatalyst.receivers.signing-secret")
           .describedAs(
               "The shared signing secret of the service account that signs deliveries to this application;"
                   + " used by each receiver without its own. Required for a receiver with handlers"
                   + " when require-signature is true and it has no secret of its own.");
 
-  /** {@code flowcatalyst.receivers.bearer-token}: an optional second gate on deliveries. */
+  /** {@code logres.receivers.bearer-token}: an optional second gate on deliveries. */
   public static final Setting<Secret> RECEIVERS_BEARER_TOKEN =
-      Setting.secret("flowcatalyst.receivers.bearer-token")
+      Setting.secret("logres.receivers.bearer-token")
+          .withLegacyKey("flowcatalyst.receivers.bearer-token")
           .describedAs(
               "Shared bearer token; when set, deliveries must also carry 'Authorization: Bearer <token>' (AND-ed with the signature).");
 
-  /** {@code flowcatalyst.receivers.dispatch.signing-secret}: overrides the shared secret for dispatch jobs. */
+  /** {@code logres.receivers.dispatch.signing-secret}: overrides the shared secret for dispatch jobs. */
   public static final Setting<Secret> RECEIVERS_DISPATCH_SIGNING_SECRET =
-      Setting.secret("flowcatalyst.receivers.dispatch.signing-secret")
+      Setting.secret("logres.receivers.dispatch.signing-secret")
+          .withLegacyKey("flowcatalyst.receivers.dispatch.signing-secret")
           .describedAs(
               "Signing secret for deliveries to the dispatch receiver (the subscription's or"
-                  + " connection's service account). Falls back to flowcatalyst.receivers.signing-secret.");
+                  + " connection's service account). Falls back to logres.receivers.signing-secret.");
 
-  /** {@code flowcatalyst.receivers.dispatch.bearer-token}: overrides the shared bearer token for dispatch jobs. */
+  /** {@code logres.receivers.dispatch.bearer-token}: overrides the shared bearer token for dispatch jobs. */
   public static final Setting<Secret> RECEIVERS_DISPATCH_BEARER_TOKEN =
-      Setting.secret("flowcatalyst.receivers.dispatch.bearer-token")
+      Setting.secret("logres.receivers.dispatch.bearer-token")
+          .withLegacyKey("flowcatalyst.receivers.dispatch.bearer-token")
           .describedAs(
-              "Bearer token for the dispatch receiver. Falls back to flowcatalyst.receivers.bearer-token.");
+              "Bearer token for the dispatch receiver. Falls back to logres.receivers.bearer-token.");
 
-  /** {@code flowcatalyst.receivers.scheduled-jobs.signing-secret}: overrides the shared secret for scheduled jobs. */
+  /** {@code logres.receivers.scheduled-jobs.signing-secret}: overrides the shared secret for scheduled jobs. */
   public static final Setting<Secret> RECEIVERS_JOBS_SIGNING_SECRET =
-      Setting.secret("flowcatalyst.receivers.scheduled-jobs.signing-secret")
+      Setting.secret("logres.receivers.scheduled-jobs.signing-secret")
+          .withLegacyKey("flowcatalyst.receivers.scheduled-jobs.signing-secret")
           .describedAs(
               "Signing secret for deliveries to the scheduled-job receiver (the application's service"
-                  + " account). Falls back to flowcatalyst.receivers.signing-secret.");
+                  + " account). Falls back to logres.receivers.signing-secret.");
 
-  /** {@code flowcatalyst.receivers.scheduled-jobs.bearer-token}: overrides the shared bearer token for scheduled jobs. */
+  /** {@code logres.receivers.scheduled-jobs.bearer-token}: overrides the shared bearer token for scheduled jobs. */
   public static final Setting<Secret> RECEIVERS_JOBS_BEARER_TOKEN =
-      Setting.secret("flowcatalyst.receivers.scheduled-jobs.bearer-token")
+      Setting.secret("logres.receivers.scheduled-jobs.bearer-token")
+          .withLegacyKey("flowcatalyst.receivers.scheduled-jobs.bearer-token")
           .describedAs(
-              "Bearer token for the scheduled-job receiver. Falls back to flowcatalyst.receivers.bearer-token.");
+              "Bearer token for the scheduled-job receiver. Falls back to logres.receivers.bearer-token.");
 
-  /** {@code flowcatalyst.receivers.require-signature}: whether unsigned deliveries are refused. */
+  /** {@code logres.receivers.require-signature}: whether unsigned deliveries are refused. */
   public static final Setting<Boolean> RECEIVERS_REQUIRE_SIGNATURE =
-      Setting.bool("flowcatalyst.receivers.require-signature")
+      Setting.bool("logres.receivers.require-signature")
+          .withLegacyKey("flowcatalyst.receivers.require-signature")
           .withDefault(true)
           .describedAs(
               "Refuse unsigned deliveries. False accepts them (start-up logs a warning).");
 
-  /** {@code flowcatalyst.receivers.dispatch-timeout}: how long a dispatch handler may run. */
+  /** {@code logres.receivers.dispatch-timeout}: how long a dispatch handler may run. */
   public static final Setting<Duration> RECEIVERS_DISPATCH_TIMEOUT =
-      Setting.duration("flowcatalyst.receivers.dispatch-timeout")
+      Setting.duration("logres.receivers.dispatch-timeout")
+          .withLegacyKey("flowcatalyst.receivers.dispatch-timeout")
           .withDefault(Duration.ofSeconds(25))
           .describedAs(
               "How long a dispatch-job handler may run before it is interrupted and the platform is"
                   + " answered 503. Keep it below the job's timeout (platform default 30s).");
 
-  /** {@code flowcatalyst.receivers.job-timeout}: how long a scheduled job may run by default. */
+  /** {@code logres.receivers.job-timeout}: how long a scheduled job may run by default. */
   public static final Setting<Duration> RECEIVERS_JOB_TIMEOUT =
-      Setting.duration("flowcatalyst.receivers.job-timeout")
+      Setting.duration("logres.receivers.job-timeout")
+          .withLegacyKey("flowcatalyst.receivers.job-timeout")
           .withDefault(Duration.ofMinutes(10))
           .describedAs(
               "How long a scheduled job may run when its firing has no timeoutSeconds; then its"
                   + " thread is interrupted and a tracked job is reported as failed.");
 
-  /** {@code flowcatalyst.receivers.job-lock-lease}: the lease of the scheduled-job overlap lock. */
+  /** {@code logres.receivers.job-lock-lease}: the lease of the scheduled-job overlap lock. */
   public static final Setting<Duration> RECEIVERS_JOB_LOCK_LEASE =
-      Setting.duration("flowcatalyst.receivers.job-lock-lease")
+      Setting.duration("logres.receivers.job-lock-lease")
+          .withLegacyKey("flowcatalyst.receivers.job-lock-lease")
           .withDefault(Duration.ofMinutes(10))
           .describedAs(
               "Lease of the scheduled-job overlap lock, refreshed every third of it while the job"
                   + " runs: how long a crashed run blocks the next one.");
 
-  /** {@code flowcatalyst.receivers.completion-retry-delay}: the first wait before retrying a completion. */
+  /** {@code logres.receivers.completion-retry-delay}: the first wait before retrying a completion. */
   public static final Setting<Duration> RECEIVERS_COMPLETION_RETRY_DELAY =
-      Setting.duration("flowcatalyst.receivers.completion-retry-delay")
+      Setting.duration("logres.receivers.completion-retry-delay")
+          .withLegacyKey("flowcatalyst.receivers.completion-retry-delay")
           .withDefault(Duration.ofSeconds(1))
           .describedAs(
               "Wait before the first retry of a failed scheduled-job completion call; it doubles"
                   + " for each of the 3 retries.");
 
-  /** {@code flowcatalyst.receivers.once-retention}: how long {@code fw_dispatch_once} rows are kept. */
+  /** {@code logres.receivers.once-retention}: how long {@code fw_dispatch_once} rows are kept. */
   public static final Setting<Duration> RECEIVERS_ONCE_RETENTION =
-      Setting.duration("flowcatalyst.receivers.once-retention")
+      Setting.duration("logres.receivers.once-retention")
+          .withLegacyKey("flowcatalyst.receivers.once-retention")
           .withDefault(Duration.ofDays(30))
           .describedAs(
               "How long DispatchDelivery.once keeps its records; older rows are purged. Keep it longer"
                   + " than the platform can redeliver a job.");
 
-  /** {@code flowcatalyst.receivers.once-purge-interval}: how often old {@code fw_dispatch_once} rows are purged. */
+  /** {@code logres.receivers.once-purge-interval}: how often old {@code fw_dispatch_once} rows are purged. */
   public static final Setting<Duration> RECEIVERS_ONCE_PURGE_INTERVAL =
-      Setting.duration("flowcatalyst.receivers.once-purge-interval")
+      Setting.duration("logres.receivers.once-purge-interval")
+          .withLegacyKey("flowcatalyst.receivers.once-purge-interval")
           .withDefault(Duration.ofHours(1))
           .describedAs("How often the background purge of old fw_dispatch_once rows runs.");
 
-  /** {@code flowcatalyst.sync.on-boot}: whether start-up also syncs definitions. */
+  /** {@code logres.sync.on-boot}: whether start-up also syncs definitions. */
   public static final Setting<Boolean> SYNC_ON_BOOT =
-      Setting.bool("flowcatalyst.sync.on-boot")
+      Setting.bool("logres.sync.on-boot")
+          .withLegacyKey("flowcatalyst.sync.on-boot")
           .withDefault(false)
           .describedAs(
               "Sync definitions to the platform at start-up. Normally the deploy runs 'sync' instead.");
@@ -230,12 +260,13 @@ public final class FlowCatalyst {
   private FlowCatalyst() {}
 
   /**
-   * Declares all {@code flowcatalyst.*} settings, the {@code fw_dispatch_once} migration, and the
+   * Declares all {@code logres.*} settings, the {@code fw_dispatch_once} migration, and the
    * {@code sync} CLI command.
    */
   public static Declared declare(App app) {
     Declarer d = app.module(ID);
-    d.claimComponent("flowcatalyst");
+    d.claimComponent("logres");
+    d.claimLegacyComponent("flowcatalyst");
     d.declare(ENABLED);
     d.declare(BASE_URL);
     d.declare(APPLICATION);
@@ -261,7 +292,7 @@ public final class FlowCatalyst {
     d.declare(RECEIVERS_ONCE_RETENTION);
     d.declare(RECEIVERS_ONCE_PURGE_INTERVAL);
     MigrationSet.contribute(d, FlowCatalyst.class, "db/migration/flowcatalyst");
-    d.command(SYNC_COMMAND, "Sync application definitions to the FlowCatalyst platform.");
+    d.command(SYNC_COMMAND, "Sync application definitions to the Logres platform.");
     return new Declared(d);
   }
 
@@ -319,7 +350,7 @@ public final class FlowCatalyst {
 
   private static void require(List<Problem> problems, Setting<?> setting, boolean present) {
     if (!present) {
-      problems.add(Problem.of(ID, setting.key(), "required while flowcatalyst.enabled is true"));
+      problems.add(Problem.of(ID, setting.key(), "required while logres.enabled is true"));
     }
   }
 
@@ -441,7 +472,7 @@ public final class FlowCatalyst {
     /**
      * Hands over the push module whose topic rules and ticket keys the sync sends the push gateway
      * (category {@link DefinitionSync.Category#PUSH}), by the {@code sync} command and, when {@code
-     * flowcatalyst.sync.on-boot} is set, at start-up. With the module disabled they are not synced
+     * logres.sync.on-boot} is set, at start-up. With the module disabled they are not synced
      * (one warning at start-up).
      *
      * @param pushes the push module, or null for none
@@ -513,7 +544,7 @@ public final class FlowCatalyst {
 
             @Override
             public String description() {
-              return "Sync application definitions to the FlowCatalyst platform.";
+              return "Sync application definitions to the Logres platform.";
             }
 
             @Override
@@ -529,7 +560,7 @@ public final class FlowCatalyst {
                 }
               }
               if (!client.isEnabled()) {
-                out.println("flowcatalyst is disabled (flowcatalyst.enabled=false); nothing to sync");
+                out.println("logres is disabled (logres.enabled=false); nothing to sync");
                 return 2;
               }
               try {
@@ -549,10 +580,10 @@ public final class FlowCatalyst {
           });
 
       if (!client.isEnabled()) {
-        LOG.info("flowcatalyst is disabled (flowcatalyst.enabled=false)");
+        LOG.info("logres is disabled (logres.enabled=false)");
         if (pushes != null) {
           LOG.warn(
-              "flowcatalyst is disabled (flowcatalyst.enabled=false): the push rules and ticket keys are not synced to the push gateway");
+              "logres is disabled (logres.enabled=false): the push rules and ticket keys are not synced to the push gateway");
         }
         boot.onStarted(ID, () -> ReceiverMount.open(boot, client, receivers, locks));
         return new Service(boot, client, receivers, catalog, sync);
@@ -578,10 +609,10 @@ public final class FlowCatalyst {
               () -> {
                 try {
                   client.verifyCredentials();
-                  LOG.info("flowcatalyst: platform reachable, credentials accepted");
+                  LOG.info("logres: platform reachable, credentials accepted");
                 } catch (RuntimeException e) {
                   LOG.warn(
-                      "flowcatalyst: platform not usable at start-up ({}); the application continues"
+                      "logres: platform not usable at start-up ({}); the application continues"
                           + " and the '{}' health check reports it",
                       e.getMessage(),
                       ID);
@@ -599,10 +630,10 @@ public final class FlowCatalyst {
               sync.run(DefinitionSync.Mode.APPLY);
             } catch (SyncException e) {
               LOG.error(
-                  "flowcatalyst: sync on boot failed; the application continues. {}",
+                  "logres: sync on boot failed; the application continues. {}",
                   e.getMessage());
             } catch (RuntimeException e) {
-              LOG.error("flowcatalyst: sync on boot failed; the application continues", e);
+              LOG.error("logres: sync on boot failed; the application continues", e);
             }
           });
       boot.onShutdown(
@@ -690,7 +721,7 @@ public final class FlowCatalyst {
             List.of(Problem.of(ID, OUTBOX_STALE_AFTER.key(), "must be positive")));
       }
       if (db == null) {
-        LOG.debug("flowcatalyst: no database instance, so no '{}' health check", OUTBOX_CHECK);
+        LOG.debug("logres: no database instance, so no '{}' health check", OUTBOX_CHECK);
         return;
       }
       boolean present;
@@ -698,7 +729,7 @@ public final class FlowCatalyst {
         present = db.tableExists(OutboxHealthCheck.TABLE);
       } catch (SQLException e) {
         LOG.warn(
-            "flowcatalyst: could not look for table {} in database instance '{}': {}",
+            "logres: could not look for table {} in database instance '{}': {}",
             OutboxHealthCheck.TABLE,
             db.name(),
             e.getMessage());
@@ -706,7 +737,7 @@ public final class FlowCatalyst {
       }
       if (!present) {
         LOG.info(
-            "flowcatalyst: database instance '{}' has no {} table, so no '{}' health check",
+            "logres: database instance '{}' has no {} table, so no '{}' health check",
             db.name(),
             OutboxHealthCheck.TABLE,
             OUTBOX_CHECK);

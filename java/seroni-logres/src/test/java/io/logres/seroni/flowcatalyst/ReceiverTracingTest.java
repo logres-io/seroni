@@ -173,9 +173,9 @@ class ReceiverTracingTest {
         start(
             "0",
             r -> r.onDispatch(TYPE, (ctx, d) -> DispatchResult.ack()),
-            "FLOWCATALYST_RECEIVERS_REQUIRE_SIGNATURE",
+            "LOGRES_RECEIVERS_REQUIRE_SIGNATURE",
             "false",
-            "FLOWCATALYST_RECEIVERS_SIGNING_SECRET",
+            "LOGRES_RECEIVERS_SIGNING_SECRET",
             null);
     assertThat(fromProducer(delivery(client, "/fc/dispatch", false), "01", Duration.ofMinutes(1)).send().status())
         .isEqualTo(200);

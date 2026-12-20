@@ -13,11 +13,11 @@ export function platformFlags(
   definitions: readonly FlagDeclaration[] = [],
 ): Result<FlagsDriver, StartupError> {
   if (!built.enabled) {
-    return refusal("flowcatalyst.enabled", "must be true for feature flags to come from the platform; without it, use another flags driver");
+    return refusal("logres.enabled", "must be true for feature flags to come from the platform; without it, use another flags driver");
   }
   const { platform } = built;
   const application = ApplicationCode.parse(platform.application);
-  if (!application.ok) return refusal("flowcatalyst.application", application.error.message);
+  if (!application.ok) return refusal("logres.application", application.error.message);
   return ok(
     platformFlagsDriver({
       client: platform.httpClient,

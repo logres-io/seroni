@@ -397,6 +397,7 @@ impl AppBuilder {
         let mut problems = mem::take(&mut decl.problems);
         let rules = if apply_key_rules {
             KeyRules::framework(mem::take(&mut decl.claims))
+                .with_legacy_claims(mem::take(&mut decl.legacy_claims))
         } else {
             KeyRules::none()
         };
@@ -455,6 +456,19 @@ impl AppBuilder {
         else {
             return Err(StartupError::new(problems));
         };
+        // A legacy key in use is a warning, once per setting, once start-up can no longer fail on
+        // configuration; never the value (config-and-code contract section 8a, item 7).
+        for u in config.legacy_key_uses() {
+            tracing::warn!(
+                legacy_key = %u.legacy_key,
+                key = %u.key,
+                source = %u.source,
+                declared_by = %u.module,
+                "configuration key '{}' is a legacy spelling of '{}'; rename it",
+                u.legacy_key,
+                u.key
+            );
+        }
         let ids = match ids_seed {
             Some(seed) => Ids::seeded(Arc::clone(&clock), seed),
             None => Ids::new(Arc::clone(&clock)),

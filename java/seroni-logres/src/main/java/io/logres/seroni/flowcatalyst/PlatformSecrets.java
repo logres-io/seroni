@@ -99,7 +99,7 @@ public final class PlatformSecrets {
       return (name, boot) -> {
         if (!client.isEnabled()) {
           throw new IllegalStateException(
-              "the flowcatalyst module is disabled (flowcatalyst.enabled)");
+              "the logres module is disabled (logres.enabled)");
         }
         return SecretStores.cached(new PlatformSecretStore(name, client, section), cache, boot);
       };

@@ -73,7 +73,7 @@ final class PlatformConfigAdmin {
       throw new IllegalStateException(
           "PlatformConfigAdmin is for application '"
               + application.value()
-              + "' but flowcatalyst.application is '"
+              + "' but logres.application is '"
               + client.application().value()
               + "'");
     }

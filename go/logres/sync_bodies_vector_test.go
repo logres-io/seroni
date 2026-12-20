@@ -258,12 +258,12 @@ type sentRequest struct {
 func syncBodiesRun(t *testing.T, app, defs map[string]any) []sentRequest {
 	t.Helper()
 	a := newMembers(t, "application", app)
-	env := map[string]string{"FLOWCATALYST_APPLICATION": a.str("code")}
+	env := map[string]string{"LOGRES_APPLICATION": a.str("code")}
 	if base := a.str("subscriptionTargetBaseUrl"); base != "" {
-		env["FLOWCATALYST_SUBSCRIPTION_TARGET_BASE_URL"] = base
+		env["LOGRES_SUBSCRIPTION_TARGET_BASE_URL"] = base
 	}
 	if p := a.str("receiversPath"); p != "" {
-		env["FLOWCATALYST_RECEIVERS_PATH"] = p
+		env["LOGRES_RECEIVERS_PATH"] = p
 	}
 	handlers := a.strs("handlers")
 	a.end()

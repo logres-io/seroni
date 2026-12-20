@@ -5,7 +5,7 @@ import java.util.List;
 /**
  * A subscription a module of the framework declares to a named dispatch endpoint of the service's
  * own (the client lifecycle's announcements), contributed with {@code app.contribute} and resolved
- * when the definitions are built, because its target is under {@code flowcatalyst.receivers.path}.
+ * when the definitions are built, because its target is under {@code logres.receivers.path}.
  *
  * @param module the contributing module's id
  * @param code the subscription's code

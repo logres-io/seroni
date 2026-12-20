@@ -65,7 +65,7 @@ final class PlatformEventTypesAndRolesAdmin {
       throw new IllegalStateException(
           "PlatformAdmin is for application '"
               + application.value()
-              + "' but flowcatalyst.application is '"
+              + "' but logres.application is '"
               + client.application().value()
               + "'");
     }

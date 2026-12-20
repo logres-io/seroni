@@ -2,7 +2,7 @@ import { EXPORT_KIND_NAME, TRANSITION_KIND_NAME } from "./runs.ts";
 
 /**
  * Named dispatch endpoint dedicated to client lifecycle announcements and timers:
- * `POST {flowcatalyst.receivers.path}/dispatch/client-lifecycle`.
+ * `POST {logres.receivers.path}/dispatch/client-lifecycle`.
  */
 export const ENDPOINT_NAME = "client-lifecycle";
 

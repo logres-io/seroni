@@ -35,9 +35,9 @@ class ReceiverSecretsTest {
           + "\"firedAt\":\"2026-10-09T12:00:00Z\",\"triggerKind\":\"CRON\","
           + "\"tracksCompletion\":false,\"concurrent\":true}";
 
-  static final String SHARED_KEY = "FLOWCATALYST_RECEIVERS_SIGNING_SECRET";
-  static final String DISPATCH_KEY = "FLOWCATALYST_RECEIVERS_DISPATCH_SIGNING_SECRET";
-  static final String JOBS_KEY = "FLOWCATALYST_RECEIVERS_SCHEDULED_JOBS_SIGNING_SECRET";
+  static final String SHARED_KEY = "LOGRES_RECEIVERS_SIGNING_SECRET";
+  static final String DISPATCH_KEY = "LOGRES_RECEIVERS_DISPATCH_SIGNING_SECRET";
+  static final String JOBS_KEY = "LOGRES_RECEIVERS_SCHEDULED_JOBS_SIGNING_SECRET";
 
   @TempDir Path dir;
 
@@ -157,7 +157,7 @@ class ReceiverSecretsTest {
 
   @Test
   void theSharedBearerTokenAppliesToBothReceivers() {
-    TestClient client = start(BOTH, "FLOWCATALYST_RECEIVERS_BEARER_TOKEN", "shared-bearer-test");
+    TestClient client = start(BOTH, "LOGRES_RECEIVERS_BEARER_TOKEN", "shared-bearer-test");
     assertThat(dispatch(client, SHARED).status()).isEqualTo(401);
     assertThat(job(client, SHARED).status()).isEqualTo(401);
     assertThat(dispatch(client, SHARED, "Authorization", "Bearer shared-bearer-test").status()).isEqualTo(200);
@@ -169,9 +169,9 @@ class ReceiverSecretsTest {
     TestClient client =
         start(
             BOTH,
-            "FLOWCATALYST_RECEIVERS_BEARER_TOKEN",
+            "LOGRES_RECEIVERS_BEARER_TOKEN",
             "shared-bearer-test",
-            "FLOWCATALYST_RECEIVERS_DISPATCH_BEARER_TOKEN",
+            "LOGRES_RECEIVERS_DISPATCH_BEARER_TOKEN",
             "dispatch-bearer-test");
     assertThat(dispatch(client, SHARED, "Authorization", "Bearer dispatch-bearer-test").status()).isEqualTo(200);
     assertThat(dispatch(client, SHARED, "Authorization", "Bearer shared-bearer-test").status()).isEqualTo(401);
@@ -183,7 +183,7 @@ class ReceiverSecretsTest {
   @Test
   void aJobsBearerTokenWorksWithoutASharedOne() {
     TestClient client =
-        start(BOTH, "FLOWCATALYST_RECEIVERS_SCHEDULED_JOBS_BEARER_TOKEN", "jobs-bearer-test");
+        start(BOTH, "LOGRES_RECEIVERS_SCHEDULED_JOBS_BEARER_TOKEN", "jobs-bearer-test");
     assertThat(job(client, SHARED).status()).isEqualTo(401);
     assertThat(job(client, SHARED, "Authorization", "Bearer jobs-bearer-test").status()).isEqualTo(202);
     // dispatch has no bearer gate at all
@@ -204,7 +204,7 @@ class ReceiverSecretsTest {
             JOBS);
     assertThat(e.problems())
         .extracting(Problem::key)
-        .containsExactly("flowcatalyst.receivers.dispatch.signing-secret");
+        .containsExactly("logres.receivers.dispatch.signing-secret");
     // Scheduled-job handlers; no shared, no own: names the jobs key.
     StartupException j =
         failure(
@@ -215,7 +215,7 @@ class ReceiverSecretsTest {
             DISPATCH);
     assertThat(j.problems())
         .extracting(Problem::key)
-        .containsExactly("flowcatalyst.receivers.scheduled-jobs.signing-secret");
+        .containsExactly("logres.receivers.scheduled-jobs.signing-secret");
   }
 
   @Test
@@ -224,8 +224,8 @@ class ReceiverSecretsTest {
     assertThat(e.problems())
         .extracting(Problem::key)
         .containsExactlyInAnyOrder(
-            "flowcatalyst.receivers.dispatch.signing-secret",
-            "flowcatalyst.receivers.scheduled-jobs.signing-secret");
+            "logres.receivers.dispatch.signing-secret",
+            "logres.receivers.scheduled-jobs.signing-secret");
   }
 
   @Test
@@ -246,7 +246,7 @@ class ReceiverSecretsTest {
 
   @Test
   void withRequireSignatureFalseNoSecretIsNeeded() {
-    TestClient client = start(BOTH, SHARED_KEY, null, "FLOWCATALYST_RECEIVERS_REQUIRE_SIGNATURE", "false");
+    TestClient client = start(BOTH, SHARED_KEY, null, "LOGRES_RECEIVERS_REQUIRE_SIGNATURE", "false");
     TestResponse r =
         client
             .post("/fc/dispatch")

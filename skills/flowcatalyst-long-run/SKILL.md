@@ -18,7 +18,7 @@ Go, Java, Rust and TypeScript have every part below (Go `longrun`, Java `seroni-
 
 1. Check that the work is a run (the table below). A run is more machinery than most work needs.
 2. A run's dispatch jobs are delivered either by the FlowCatalyst platform (FlowCatalyst module +
-   receivers + `flowcatalyst.subscription-target-base-url`) or, with `APP_ENV` `local` or `test`
+   receivers + `logres.subscription-target-base-url`) or, with `APP_ENV` `local` or `test`
    only, by local delivery (`WithLocalDelivery`). In production the platform delivers; nothing in the
    service does.
 3. A complete example (kind, step, use case, route, wiring) is in the framework's tests:
@@ -79,7 +79,7 @@ func exportPage(ctx context.Context, cx fw.Context, s *longrun.Step[ExportParams
   (Java `Started.plan(event)`, Rust `plan.and_step(started.step())`, TypeScript `started.addTo(plan)`; the limit fails with `LONG_RUN_LIMIT`).
   `Start` writes nothing itself, so the run exists exactly when the change committed.
 - **Keep a step to a second or two.** A delivery lasts `longrun.delivery-budget` plus one step and must end
-  before `flowcatalyst.receivers.dispatch-timeout`. A page or a batch is a step.
+  before `logres.receivers.dispatch-timeout`. A page or a batch is a step.
 - **Write through `s.Tx`** (Go `s.Tx.Conn()` or `RunJoined`, Java `step.tx()`, Rust `tx` passed to the step
   or `UseCases::run_joined`, TypeScript `s.tx` or `runJoined`). A separate transaction commits even when the checkpoint does not.
 - **Keep no state in memory between steps**: the next may run on another replica. A checkpoint is a cursor, not

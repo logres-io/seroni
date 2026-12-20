@@ -57,7 +57,7 @@ pub fn on_mail_outcomes(
                         tracing::warn!(
                             event_type = %delivery.meta.event_type,
                             job_id = %delivery.meta.job_id,
-                            "flowcatalyst: a mail outcome of a type this version does not know was acknowledged"
+                            "logres: a mail outcome of a type this version does not know was acknowledged"
                         );
                         Ok(DispatchResult::Ack)
                     }

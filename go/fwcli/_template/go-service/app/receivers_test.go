@@ -23,12 +23,12 @@ func startWithPlatform(t *testing.T) (*site, *fakeplatform.Platform) {
 	p := fakeplatform.Start()
 	t.Cleanup(p.Close)
 	s := startSite(t, map[string]string{
-		"FLOWCATALYST_ENABLED":                  "true",
-		"FLOWCATALYST_SYNC_ON_BOOT":             "false",
-		"FLOWCATALYST_BASE_URL":                 p.BaseURL(),
-		"FLOWCATALYST_CLIENT_ID":                fakeplatform.ClientID,
-		"FLOWCATALYST_CLIENT_SECRET":            fakeplatform.ClientSecret,
-		"FLOWCATALYST_RECEIVERS_SIGNING_SECRET": signingSecret,
+		"LOGRES_ENABLED":                  "true",
+		"LOGRES_SYNC_ON_BOOT":             "false",
+		"LOGRES_BASE_URL":                 p.BaseURL(),
+		"LOGRES_CLIENT_ID":                fakeplatform.ClientID,
+		"LOGRES_CLIENT_SECRET":            fakeplatform.ClientSecret,
+		"LOGRES_RECEIVERS_SIGNING_SECRET": signingSecret,
 	})
 	return s, p
 }

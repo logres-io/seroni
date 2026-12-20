@@ -53,7 +53,7 @@ const e2eClientID = "orders-web"
 // E2EHooks is what an [Extension] gives the end-to-end launcher when it stands up a platform of its
 // own: a fake the application is pointed at, and the controls that change it.
 type E2EHooks interface {
-	// Environment is added to the application's environment (flowcatalyst.* pointing at the fake).
+	// Environment is added to the application's environment (logres.* pointing at the fake).
 	Environment() map[string]string
 	// Reads sets how the fake answers the platform reads and writes: 200 normally, anything else
 	// is an error answer on every one.

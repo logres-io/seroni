@@ -13,9 +13,9 @@ database:
       migrate: true
 
 # The admin area's event types and roles read the platform as this application's service account.
-# The demo runs without a platform unless it is switched on: FLOWCATALYST_ENABLED=true with
-# FLOWCATALYST_BASE_URL, FLOWCATALYST_CLIENT_ID and FLOWCATALYST_CLIENT_SECRET (never committed).
-flowcatalyst:
+# The demo runs without a platform unless it is switched on: LOGRES_ENABLED=true with
+# LOGRES_BASE_URL, LOGRES_CLIENT_ID and LOGRES_CLIENT_SECRET (never committed).
+logres:
   enabled: false
   application: orders-demo
   receivers:

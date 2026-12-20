@@ -8,7 +8,7 @@
 //
 // Start-up validates the entire state graph (reachability, declared targets, terminal paths) and
 // generates a deterministic Mermaid stateDiagram-v2 ([Spec.Mermaid]) synced to the platform's
-// Process catalog by flowcatalyst.ServeWorkflows and highlighted live per run in adminui.
+// Process catalog by logres.ServeWorkflows and highlighted live per run in adminui.
 //
 // A wait token belongs to its wait: the run owns it while it waits on it (from the start, for a
 // token it [Claim]ed), and when the wait ends, by a signal or its timeout, the token is released and

@@ -36,7 +36,7 @@ import tools.jackson.databind.json.JsonMapper;
  * TestResponse named = ReceiverTesting.deliver(client, SECRET, now, "reminders", ReceiverTesting.Delivery.ofJob(row));
  * }</pre>
  *
- * <p>Every helper posts under {@code /fc}, the default of {@code flowcatalyst.receivers.path}: an
+ * <p>Every helper posts under {@code /fc}, the default of {@code logres.receivers.path}: an
  * application that sets another path signs with {@link #headers} or {@link Delivery#headers} and
  * posts to its own path.
  *
@@ -297,7 +297,7 @@ public final class ReceiverTesting {
    * one registered with {@code receivers.onDispatch(endpoint, pattern, handler)}. The request is the
    * one {@link #deliver(TestClient, String, Instant, Delivery)} sends, at the endpoint's own route.
    *
-   * <p>The path prefix is {@code /fc}, the default of {@code flowcatalyst.receivers.path}, and is
+   * <p>The path prefix is {@code /fc}, the default of {@code logres.receivers.path}, and is
    * not read from the application's settings: with another path, sign with {@link Delivery#headers}
    * and post to it.
    *

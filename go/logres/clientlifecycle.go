@@ -178,7 +178,7 @@ type announcement struct {
 // module's own and those of its long-run kinds.
 //
 // Call it in the build function, after [Build] and the lifecycle's Build, before [Platform.Routes].
-// It needs flowcatalyst.subscription-target-base-url and the receivers. With the module disabled
+// It needs logres.subscription-target-base-url and the receivers. With the module disabled
 // it fails: a registry that is not static needs the platform.
 func ServeClientLifecycle(p *Platform, r *clientlifecycle.Registry) error {
 	if r.Static() {

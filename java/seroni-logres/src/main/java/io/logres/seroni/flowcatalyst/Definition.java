@@ -129,7 +129,7 @@ public sealed interface Definition {
    * @param name display name
    * @param description what it is for
    * @param target an absolute http(s) URL, or a path when {@code
-   *     flowcatalyst.subscription-target-base-url} is set
+   *     logres.subscription-target-base-url} is set
    * @param eventTypes codes of the event types that trigger it
    * @param connectionCode the connection delivering it, owned by this application unless {@code
    *     sharedConnection}
@@ -277,7 +277,7 @@ public sealed interface Definition {
    * @param timeoutSeconds how long a firing may run
    * @param deliveryMaxAttempts attempts to deliver one firing
    * @param targetUrl where each firing is delivered: an absolute http(s) URL, or a path resolved against
-   *     {@code flowcatalyst.subscription-target-base-url}; none means this service's own
+   *     {@code logres.subscription-target-base-url}; none means this service's own
    *     scheduled-job receiver when that base is set (the platform has no default)
    */
   record ScheduledJob(

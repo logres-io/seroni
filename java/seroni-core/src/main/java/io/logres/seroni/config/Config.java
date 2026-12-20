@@ -2,10 +2,12 @@ package io.logres.seroni.config;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -24,6 +26,8 @@ public final class Config {
   private final Sources sources;
   private final Map<String, String> modules;
   private final Map<String, String> origins;
+  private final Set<String> fromLegacy;
+  private final List<LegacyKeyUse> legacyUses;
 
   private Config(
       String environment,
@@ -31,13 +35,17 @@ public final class Config {
       Map<String, Object> values,
       Sources sources,
       Map<String, String> modules,
-      Map<String, String> origins) {
+      Map<String, String> origins,
+      Set<String> fromLegacy,
+      List<LegacyKeyUse> legacyUses) {
     this.environment = environment;
     this.declared = declared;
     this.values = values;
     this.sources = sources;
     this.modules = modules;
     this.origins = origins;
+    this.fromLegacy = fromLegacy;
+    this.legacyUses = legacyUses;
   }
 
   /** The outcome of {@link #load}. */
@@ -61,6 +69,19 @@ public final class Config {
       problems = List.copyOf(problems);
     }
   }
+
+  /**
+   * A legacy key of a setting that a source gave (config-and-code contract, section 8a, item 7):
+   * one per setting, however many sources used it. The application logs each as a warning at
+   * start-up. It never carries the value.
+   *
+   * @param module the module that declared the setting
+   * @param key the canonical key
+   * @param legacyKey the spelling that was used
+   * @param source the highest-precedence source that gave the legacy spelling: the file path, or
+   *     {@code environment variable NAME}
+   */
+  public record LegacyKeyUse(String module, String key, String legacyKey, String source) {}
 
   /**
    * Loads and validates configuration.
@@ -95,18 +116,22 @@ public final class Config {
       environment = "local";
     }
 
-    Map<String, Sources.Leaf> leaves = new LinkedHashMap<>();
-    YamlFiles.read(directory.resolve("application.yaml"), leaves, problems);
-    YamlFiles.read(directory.resolve("application-" + environment + ".yaml"), leaves, problems);
+    List<Path> files = new ArrayList<>();
+    files.add(directory.resolve("application.yaml"));
+    files.add(directory.resolve("application-" + environment + ".yaml"));
     if (environment.equals("local") || environment.equals("test")) {
-      YamlFiles.read(directory.resolve("secrets.local.yaml"), leaves, problems);
+      files.add(directory.resolve("secrets.local.yaml"));
     }
-    Sources sources = new Sources(leaves, Map.copyOf(env));
+    List<LegacyKeys.Layer> layers = new ArrayList<>();
+    for (Path file : files) {
+      Map<String, Sources.Leaf> own = new LinkedHashMap<>();
+      YamlFiles.read(file, own, problems);
+      layers.add(new LegacyKeys.Layer(file.toString(), own));
+    }
 
     Map<String, Setting<?>> declared = new LinkedHashMap<>();
     Map<String, String> declaredBy = new LinkedHashMap<>();
-    Map<String, Object> values = new LinkedHashMap<>();
-    Map<String, String> origins = new LinkedHashMap<>();
+    List<Declaration> accepted = new ArrayList<>();
     for (Declaration d : declarations) {
       Setting<?> s = d.setting();
       String earlier = declaredBy.get(s.key());
@@ -121,16 +146,42 @@ public final class Config {
       }
       declared.put(s.key(), s);
       declaredBy.put(s.key(), d.module());
-      resolve(d.module(), s, sources, values, origins, problems);
+      accepted.add(d);
     }
 
-    checkEnvironmentNames(declarations, leaves, problems);
-    KeyChecks.check(rules, declaredBy, leaves, sources.env(), problems);
+    LegacyKeys legacy = new LegacyKeys();
+    for (Declaration d : accepted) {
+      legacy.declare(d, declaredBy, problems);
+    }
+
+    Map<String, Sources.Leaf> leaves = new LinkedHashMap<>();
+    legacy.mergeLayers(layers, leaves, declaredBy, problems);
+    legacy.checkEnvironment(accepted, env, problems);
+    Sources sources = new Sources(leaves, Map.copyOf(env));
+
+    Map<String, Object> values = new LinkedHashMap<>();
+    Map<String, String> origins = new LinkedHashMap<>();
+    Set<String> fromLegacy = new HashSet<>();
+    for (Declaration d : accepted) {
+      resolve(d.module(), d.setting(), legacy, sources, values, origins, fromLegacy, problems);
+    }
+
+    checkEnvironmentNames(accepted, legacy, leaves, problems);
+    KeyChecks.check(rules, declaredBy, legacy.declaredLegacy(), leaves, sources.env(), problems);
 
     if (!problems.isEmpty()) {
       return new Failed(problems);
     }
-    return new Ok(new Config(environment, declared, values, sources, declaredBy, origins));
+    return new Ok(
+        new Config(
+            environment,
+            declared,
+            values,
+            sources,
+            declaredBy,
+            origins,
+            fromLegacy,
+            legacy.uses(accepted)));
   }
 
   /**
@@ -144,6 +195,7 @@ public final class Config {
    */
   private static void checkEnvironmentNames(
       List<Declaration> declarations,
+      LegacyKeys legacy,
       Map<String, Sources.Leaf> leaves,
       List<ConfigProblem> problems) {
     Map<String, String[]> claimed = new LinkedHashMap<>();
@@ -156,6 +208,17 @@ public final class Config {
           "declared by module '" + d.module() + "'",
           d.module(),
           problems);
+    }
+    for (Declaration d : declarations) {
+      for (String legacyKey : legacy.of(d.setting().key())) {
+        claim(
+            claimed,
+            EnvNames.of(legacyKey),
+            legacyKey,
+            "a legacy key of '" + d.setting().key() + "', declared by module '" + d.module() + "'",
+            d.module(),
+            problems);
+      }
     }
     for (Map.Entry<String, Sources.Leaf> e : leaves.entrySet()) {
       String key = e.getKey();
@@ -200,22 +263,35 @@ public final class Config {
   private static <T> void resolve(
       String module,
       Setting<T> s,
+      LegacyKeys legacy,
       Sources sources,
       Map<String, Object> values,
       Map<String, String> origins,
+      Set<String> fromLegacy,
       List<ConfigProblem> problems) {
     String envName = s.envName();
     @Nullable Object raw = null;
     @Nullable String source = null;
+    @Nullable String legacyKey = null;
     String fromEnv = sources.env().get(envName);
     if (fromEnv != null) {
       raw = fromEnv;
       source = "environment variable " + envName;
     } else {
+      for (String lk : legacy.of(s.key())) {
+        String legacyValue = sources.env().get(EnvNames.of(lk));
+        if (legacyValue != null) {
+          raw = legacyValue;
+          legacyKey = lk;
+          source = LegacyKeys.sourceText(lk, "environment variable " + EnvNames.of(lk));
+          break;
+        }
+      }
       Sources.Leaf leaf = sources.leaves().get(s.key());
-      if (leaf != null && leaf.value() != null) {
+      if (raw == null && leaf != null && leaf.value() != null) {
         raw = leaf.value();
-        source = leaf.source();
+        legacyKey = leaf.legacyKey();
+        source = LegacyKeys.sourceText(leaf.legacyKey(), leaf.source());
       }
     }
     if (raw != null) {
@@ -230,6 +306,9 @@ public final class Config {
         }
         values.put(s.key(), parsed);
         origins.put(s.key(), source);
+        if (legacyKey != null) {
+          fromLegacy.add(s.key());
+        }
       } catch (ValueFormatException e) {
         String found = s.isSecret() ? "" : ", found '" + (raw instanceof List<?> ? "a list" : raw) + "'";
         problems.add(
@@ -332,9 +411,22 @@ public final class Config {
     for (Setting<?> s : declared.values()) {
       Object value = values.get(s.key());
       String origin = value == null ? "not set" : origins.getOrDefault(s.key(), "default");
-      out.add(SettingStatus.of(modules.getOrDefault(s.key(), ""), s, value, origin));
+      out.add(
+          SettingStatus.of(
+              modules.getOrDefault(s.key(), ""), s, value, origin, fromLegacy.contains(s.key())));
     }
     return List.copyOf(out);
+  }
+
+  /**
+   * The legacy keys that some source gave (config-and-code contract, section 8a, item 7): one per
+   * setting, in declaration order. A setting counts when any source used its legacy spelling, even
+   * when a higher-precedence source then overrides the value. Never carries a value.
+   *
+   * @return the uses; the application logs each as a warning
+   */
+  public List<LegacyKeyUse> legacyKeyUses() {
+    return legacyUses;
   }
 
   /**

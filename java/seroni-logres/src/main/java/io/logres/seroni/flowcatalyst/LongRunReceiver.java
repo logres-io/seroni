@@ -20,7 +20,7 @@ import tools.jackson.databind.JsonNode;
  * The receiving half of long-running operations (long-running operations contract, section 6.1; the
  * Go build's {@code flowcatalyst.ServeLongRuns}). It tells the long-run module where the platform
  * delivers the runs' dispatch jobs, {@code
- * {flowcatalyst.subscription-target-base-url}{flowcatalyst.receivers.path}/dispatch/long-runs}, with
+ * {logres.subscription-target-base-url}{logres.receivers.path}/dispatch/long-runs}, with
  * the application's code on the platform as the first segment of every job's code, and registers the
  * one handler of the named dispatch endpoint {@code long-runs} for the pattern {@code
  * {application}:long-run:*}. The handler gives each delivery to {@link LongRuns#deliver} with the
@@ -64,11 +64,11 @@ public final class LongRunReceiver {
     if (!client.isEnabled()) {
       if (runs.deliversLocally()) {
         LOG.info(
-            "flowcatalyst: the module is disabled; the dispatch jobs of long-running operations are delivered in this process"
+            "logres: the module is disabled; the dispatch jobs of long-running operations are delivered in this process"
                 + " (LongRuns.builder(...).localDelivery())");
       } else {
         LOG.warn(
-            "flowcatalyst: the module is disabled, so nothing delivers the dispatch jobs of long-running operations; a run cannot"
+            "logres: the module is disabled, so nothing delivers the dispatch jobs of long-running operations; a run cannot"
                 + " be started");
       }
       return;
@@ -80,7 +80,7 @@ public final class LongRunReceiver {
                   FlowCatalyst.ID,
                   "LongRunReceiver",
                   "the long-run module was built with localDelivery(), which delivers the runs' dispatch jobs in this process; it cannot"
-                      + " be used together with the platform's receiver: remove the option, or set flowcatalyst.enabled to false")));
+                      + " be used together with the platform's receiver: remove the option, or set logres.enabled to false")));
     }
     List<Problem> problems = new ArrayList<>();
     if (config.find(FlowCatalyst.SUBSCRIPTION_TARGET_BASE_URL).isEmpty()) {

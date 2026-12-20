@@ -20,6 +20,9 @@ import (
 type leaf struct {
 	value  any
 	source string
+	// legacy is the legacy key the value was given under (renamed to the canonical key when the
+	// files are merged); empty for a canonical spelling.
+	legacy string
 }
 
 // leafSet is the merged file contents in first-seen order (a key replaced by a later file keeps

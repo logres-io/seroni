@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"time"
 )
@@ -32,6 +33,7 @@ type Setting[T any] struct {
 	required    bool
 	problem     string // set when the key or the secret rule is violated; Load reports it
 	check       func(T) string
+	legacy      []string // other spellings of the key that are still read (config-and-code contract section 8a)
 }
 
 // String declares a text setting.
@@ -80,6 +82,19 @@ func (s Setting[T]) WithDefault(v T) Setting[T] {
 	return s
 }
 
+// WithLegacyKey returns a copy that is also read under the legacy key (config-and-code contract
+// section 8a). In each source (every file layer, the environment) a value found under the legacy
+// key is the value of the canonical key in that source; a source that gives both is a start-up
+// problem; a legacy key that is used is one warning at start-up. The key has the grammar of a key
+// and must not be the canonical or legacy key of any setting. May be called more than once.
+func (s Setting[T]) WithLegacyKey(legacyKey string) Setting[T] {
+	if !keyPattern.MatchString(legacyKey) && s.problem == "" {
+		s.problem = "legacy key '" + legacyKey + "' of '" + s.key + "' must match [a-z][a-z0-9_-]*(\\.[a-z][a-z0-9_-]*)*"
+	}
+	s.legacy = append(slices.Clone(s.legacy), legacyKey)
+	return s
+}
+
 // Required returns a copy that must have a value after every source was read.
 func (s Setting[T]) Required() Setting[T] {
 	s.required = true
@@ -108,6 +123,9 @@ func Between[T cmp.Ordered](lo, hi T) func(T) string {
 // Key returns the dotted key.
 func (s Setting[T]) Key() string { return s.key }
 
+// LegacyKeys returns the legacy keys the setting is also read under.
+func (s Setting[T]) LegacyKeys() []string { return slices.Clone(s.legacy) }
+
 // Description returns the description.
 func (s Setting[T]) Description() string { return s.description }
 
@@ -124,6 +142,8 @@ func EnvName(key string) string {
 // [Setting] implements it.
 type Decl interface {
 	Key() string
+	// LegacyKeys are the other spellings of the key that are still read (section 8a).
+	LegacyKeys() []string
 	isSecret() bool
 	// invalid is the reason the declaration is refused ("" when it is fine).
 	invalid() string
@@ -141,14 +161,16 @@ type Decl interface {
 
 // SettingSchema describes one declared setting for CLI introspection (config-schema).
 type SettingSchema struct {
-	Key         string `json:"key"`
-	Env         string `json:"env"`
-	Type        string `json:"type"`
-	Default     string `json:"default,omitzero"`
-	HasDefault  bool   `json:"hasDefault"`
-	Required    bool   `json:"required"`
-	Secret      bool   `json:"secret"`
-	Description string `json:"description,omitzero"`
+	Key         string   `json:"key"`
+	Env         string   `json:"env"`
+	LegacyKeys  []string `json:"legacyKeys,omitzero"`
+	LegacyEnvs  []string `json:"legacyEnvs,omitzero"`
+	Type        string   `json:"type"`
+	Default     string   `json:"default,omitzero"`
+	HasDefault  bool     `json:"hasDefault"`
+	Required    bool     `json:"required"`
+	Secret      bool     `json:"secret"`
+	Description string   `json:"description,omitzero"`
 }
 
 // SchemaOf returns the introspectable metadata of a declared setting.
@@ -163,6 +185,10 @@ func SchemaOf(d Decl) SettingSchema {
 		Required:    d.isRequired(),
 		Secret:      d.isSecret(),
 		Description: d.text(),
+	}
+	for _, lk := range d.LegacyKeys() {
+		s.LegacyKeys = append(s.LegacyKeys, lk)
+		s.LegacyEnvs = append(s.LegacyEnvs, EnvName(lk))
 	}
 	if !s.Secret {
 		if def, ok := d.defaultValue(); ok {
@@ -361,6 +387,28 @@ type Values struct {
 	values      map[string]any
 	instances   map[string]Instances
 	statuses    []SettingStatus
+	legacyUses  []LegacyKeyUse
+}
+
+// LegacyKeyUse says a legacy key of a setting was given by a source: one per setting however many
+// sources used it (config-and-code contract section 8a, item 7). The framework logs each as a
+// warning at start-up; the value is never part of it.
+type LegacyKeyUse struct {
+	// Module declared the setting.
+	Module string
+	// Key is the canonical key, LegacyKey the spelling that was used.
+	Key, LegacyKey string
+	// Source is the highest-precedence source that gave the legacy spelling: the file path, or
+	// "environment variable NAME".
+	Source string
+}
+
+// LegacyKeyUses returns the legacy keys that were used, in declaration order (empty for a nil *Values).
+func (v *Values) LegacyKeyUses() []LegacyKeyUse {
+	if v == nil {
+		return []LegacyKeyUse{}
+	}
+	return slices.Clone(v.legacyUses)
 }
 
 // Environment returns APP_ENV, "local" when it is absent or blank.

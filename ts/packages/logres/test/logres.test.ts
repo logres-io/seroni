@@ -469,11 +469,11 @@ describe("@seroni/logres — scheduled-jobs conformance (all 64 cases)", () => {
     for (const c of vec.cases) {
       const clock = FakeClock.atIso("2026-10-09T12:00:00Z");
       const jobTimeoutMs = parseSimpleDurationMs(
-        c.env["FLOWCATALYST_RECEIVERS_JOB_TIMEOUT"] ?? c.env["job-timeout"],
+        (c.env["LOGRES_RECEIVERS_JOB_TIMEOUT"] ?? c.env["FLOWCATALYST_RECEIVERS_JOB_TIMEOUT"]) ?? c.env["job-timeout"],
         10 * 60_000,
       );
       const jobLockLeaseMs = parseSimpleDurationMs(
-        c.env["FLOWCATALYST_RECEIVERS_JOB_LOCK_LEASE"] ?? c.env["job-lock-lease"],
+        (c.env["LOGRES_RECEIVERS_JOB_LOCK_LEASE"] ?? c.env["FLOWCATALYST_RECEIVERS_JOB_LOCK_LEASE"]) ?? c.env["job-lock-lease"],
         10 * 60_000,
       );
 
@@ -656,9 +656,9 @@ describe("@seroni/logres — scheduled job targets conformance (all 11 cases)", 
 
   it("passes all 11 cases in conformance/flowcatalyst/job-targets.json", async () => {
     for (const c of vec.cases) {
-      const base = c.setup.settings["flowcatalyst.subscription-target-base-url"] ?? null;
-      const receiversPath = c.setup.settings["flowcatalyst.receivers.path"] ?? "/fc";
-      const receiversEnabled = c.setup.settings["flowcatalyst.receivers.enabled"] !== "false";
+      const base = (c.setup.settings["logres.subscription-target-base-url"] ?? c.setup.settings["flowcatalyst.subscription-target-base-url"]) ?? null;
+      const receiversPath = (c.setup.settings["logres.receivers.path"] ?? c.setup.settings["flowcatalyst.receivers.path"]) ?? "/fc";
+      const receiversEnabled = (c.setup.settings["logres.receivers.enabled"] ?? c.setup.settings["flowcatalyst.receivers.enabled"]) !== "false";
 
       let sentJobs: Array<{ code: string; targetUrl?: string }> = [];
       const transport: HttpTransport = {

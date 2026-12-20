@@ -160,7 +160,7 @@ public final class ScheduledJobFiring {
    * The timeout from the envelope.
    *
    * @return the job's {@code timeoutSeconds}; empty when the job has none (then
-   *     {@code flowcatalyst.receivers.job-timeout} applies)
+   *     {@code logres.receivers.job-timeout} applies)
    */
   public Optional<Duration> timeout() {
     return Optional.ofNullable(timeout);
@@ -219,7 +219,7 @@ public final class ScheduledJobFiring {
       client.logJobInstance(instanceId, level, line);
     } catch (RuntimeException e) {
       LOG.warn(
-          "flowcatalyst: could not append to the log of scheduled job {} instance {}: {}",
+          "logres: could not append to the log of scheduled job {} instance {}: {}",
           jobCode,
           instanceId,
           e.getClass().getSimpleName());

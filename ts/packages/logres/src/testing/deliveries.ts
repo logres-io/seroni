@@ -3,7 +3,7 @@ import { computeSignatureHex } from "../signature.ts";
 
 /** How a delivery is signed, and where it goes. */
 export interface DeliverySigning {
-  /** The receivers' signing secret (`flowcatalyst.receivers.signing-secret`). */
+  /** The receivers' signing secret (`logres.receivers.signing-secret`). */
   readonly secret: string;
   /** The time of the signature: read it from the application's clock, so it is inside the receivers' tolerance. */
   readonly at: Instant;

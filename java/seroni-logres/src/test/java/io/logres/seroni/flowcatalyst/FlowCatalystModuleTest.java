@@ -41,10 +41,10 @@ class FlowCatalystModuleTest {
 
   private Map<String, String> env(String baseUrl) {
     Map<String, String> env = new HashMap<>();
-    env.put("FLOWCATALYST_BASE_URL", baseUrl);
-    env.put("FLOWCATALYST_APPLICATION", "orders");
-    env.put("FLOWCATALYST_CLIENT_ID", FakePlatform.CLIENT_ID);
-    env.put("FLOWCATALYST_CLIENT_SECRET", FakePlatform.CLIENT_SECRET);
+    env.put("LOGRES_BASE_URL", baseUrl);
+    env.put("LOGRES_APPLICATION", "orders");
+    env.put("LOGRES_CLIENT_ID", FakePlatform.CLIENT_ID);
+    env.put("LOGRES_CLIENT_SECRET", FakePlatform.CLIENT_SECRET);
     return env;
   }
 
@@ -130,7 +130,7 @@ class FlowCatalystModuleTest {
   @Test
   void refusedCredentialsDoNotStopTheApplicationAndHealthIsDown() {
     Map<String, String> env = env(platform.baseUrl());
-    env.put("FLOWCATALYST_CLIENT_SECRET", "wrong");
+    env.put("LOGRES_CLIENT_SECRET", "wrong");
     try (Running<FlowCatalyst.Service> app = start(env)) {
       HealthResult result = app.health().check().results().get("flowcatalyst");
       assertThat(result).isInstanceOf(HealthResult.Down.class);
@@ -209,7 +209,7 @@ class FlowCatalystModuleTest {
 
   @Test
   void disabledNeedsNoSettingsAndAddsNoHealthCheck() {
-    try (Running<FlowCatalyst.Service> app = start(Map.of("FLOWCATALYST_ENABLED", "false"))) {
+    try (Running<FlowCatalyst.Service> app = start(Map.of("LOGRES_ENABLED", "false"))) {
       PlatformClient client = app.services().client();
       assertThat(client.isEnabled()).isFalse();
       assertThat(app.health().check().results()).doesNotContainKey("flowcatalyst");
@@ -225,22 +225,22 @@ class FlowCatalystModuleTest {
     assertThat(e.problems())
         .extracting(Problem::key)
         .containsExactlyInAnyOrder(
-            "flowcatalyst.base-url",
-            "flowcatalyst.application",
-            "flowcatalyst.client-id",
-            "flowcatalyst.client-secret");
+            "logres.base-url",
+            "logres.application",
+            "logres.client-id",
+            "logres.client-secret");
     assertThat(e.problems()).extracting(Problem::module).containsOnly("flowcatalyst");
   }
 
   @Test
   void malformedSettingsFailWithoutLeakingTheSecret() {
     Map<String, String> env = env("ftp://example.com");
-    env.put("FLOWCATALYST_APPLICATION", "Orders!");
-    env.put("FLOWCATALYST_CLIENT_SECRET", "s3cret-value");
+    env.put("LOGRES_APPLICATION", "Orders!");
+    env.put("LOGRES_CLIENT_SECRET", "s3cret-value");
     StartupException e = failure(env);
     assertThat(e.problems())
         .extracting(Problem::key)
-        .containsExactlyInAnyOrder("flowcatalyst.base-url", "flowcatalyst.application");
+        .containsExactlyInAnyOrder("logres.base-url", "logres.application");
     assertThat(e.getMessage()).doesNotContain("s3cret-value");
   }
 }

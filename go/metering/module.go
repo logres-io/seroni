@@ -72,7 +72,7 @@ func Declare(app *fw.App, meters ...Meter) *Declared {
 }
 
 // Definitions returns the declared meters as the sync sends them, in the order given. The
-// FlowCatalyst module reads it (flowcatalyst.Metering).
+// FlowCatalyst module reads it (logres.Metering).
 func (d *Declared) Definitions() []Definition {
 	out := make([]Definition, 0, len(d.meters))
 	for _, m := range d.meters {
@@ -115,7 +115,7 @@ type Reply struct {
 }
 
 // Platform is the platform as the module uses it: the application's code there, whether it can be
-// asked, and the check. flowcatalyst.Metering makes the one an application uses; meteringtest
+// asked, and the check. logres.Metering makes the one an application uses; meteringtest
 // has a stand-in.
 type Platform interface {
 	// Application is the application's code on the platform, the first segment of every meter.
@@ -150,7 +150,7 @@ type buildConfig struct {
 	locks    *locks.Locks
 }
 
-// WithPlatform gives the module the platform (flowcatalyst.Metering(platform, declared)): the
+// WithPlatform gives the module the platform (logres.Metering(platform, declared)): the
 // platform driver needs it, enabled.
 func WithPlatform(p Platform) BuildOption { return func(c *buildConfig) { c.platform = p } }
 
@@ -222,7 +222,7 @@ func Build(ctx context.Context, b *fw.Boot, d *Declared, opts ...BuildOption) (*
 		}
 	case DriverPlatform:
 		if cfg.platform == nil || !cfg.platform.Enabled() {
-			add(driverKey, "the platform driver needs the FlowCatalyst module, enabled: build with metering.WithPlatform(flowcatalyst.Metering(platform, declared)), "+
+			add(driverKey, "the platform driver needs the Logres module, enabled: build with metering.WithPlatform(logres.Metering(platform, declared)), "+
 				"or set metering.driver to log (APP_ENV local or test only)")
 		} else {
 			app = cfg.platform.Application()

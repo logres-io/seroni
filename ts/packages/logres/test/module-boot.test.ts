@@ -91,6 +91,8 @@ interface Booted {
 
 interface BootOptions {
   readonly env?: Record<string, string>;
+  /** Give only `env`, not the default `LOGRES_*` credentials. */
+  readonly bare?: boolean;
   readonly register?: (r: Receivers) => void;
   readonly build?: Partial<FlowCatalystBuildOptions>;
   readonly platform?: FakePlatform;
@@ -113,11 +115,15 @@ async function tryBoot(o: BootOptions = {}): Promise<Booted | StartupError> {
     fs: memoryFileSystem({}),
     env: memoryEnvironment({
       APP_ENV: "test",
-      FLOWCATALYST_BASE_URL: "https://platform.example.test",
-      FLOWCATALYST_APPLICATION: "orders",
-      FLOWCATALYST_CLIENT_ID: "orders-sa",
-      FLOWCATALYST_CLIENT_SECRET: "client-hunter2",
-      FLOWCATALYST_RECEIVERS_SIGNING_SECRET: SHARED,
+      ...(o.bare === true
+        ? {}
+        : {
+            LOGRES_BASE_URL: "https://platform.example.test",
+            LOGRES_APPLICATION: "orders",
+            LOGRES_CLIENT_ID: "orders-sa",
+            LOGRES_CLIENT_SECRET: "client-hunter2",
+            LOGRES_RECEIVERS_SIGNING_SECRET: SHARED,
+          }),
       ...(o.env ?? {}),
     }),
     logger: log,
@@ -201,11 +207,11 @@ const both = (r: Receivers): void => {
 };
 const bearer = (t: string): Record<string, string> => ({ Authorization: `Bearer ${t}` });
 
-const DISPATCH_SECRET = "FLOWCATALYST_RECEIVERS_DISPATCH_SIGNING_SECRET";
-const JOBS_SECRET = "FLOWCATALYST_RECEIVERS_SCHEDULED_JOBS_SIGNING_SECRET";
-const SHARED_SECRET = "FLOWCATALYST_RECEIVERS_SIGNING_SECRET";
-const DISPATCH_KEY = "flowcatalyst.receivers.dispatch.signing-secret";
-const JOBS_KEY = "flowcatalyst.receivers.scheduled-jobs.signing-secret";
+const DISPATCH_SECRET = "LOGRES_RECEIVERS_DISPATCH_SIGNING_SECRET";
+const JOBS_SECRET = "LOGRES_RECEIVERS_SCHEDULED_JOBS_SIGNING_SECRET";
+const SHARED_SECRET = "LOGRES_RECEIVERS_SIGNING_SECRET";
+const DISPATCH_KEY = "logres.receivers.dispatch.signing-secret";
+const JOBS_KEY = "logres.receivers.scheduled-jobs.signing-secret";
 
 async function statuses(b: Booted, calls: readonly (() => Promise<number>)[]): Promise<readonly number[]> {
   const out: number[] = [];
@@ -270,7 +276,7 @@ describe("the receivers' secrets", () => {
   });
 
   it("bearer tokens fall back in the same way", async () => {
-    const shared = "FLOWCATALYST_RECEIVERS_BEARER_TOKEN";
+    const shared = "LOGRES_RECEIVERS_BEARER_TOKEN";
     const a = await boot({ register: both, env: { [shared]: "gate" } });
     assert.deepEqual(
       await statuses(a, [
@@ -283,7 +289,7 @@ describe("the receivers' secrets", () => {
     );
     const b = await boot({
       register: both,
-      env: { [shared]: "gate", FLOWCATALYST_RECEIVERS_DISPATCH_BEARER_TOKEN: "d-gate" },
+      env: { [shared]: "gate", LOGRES_RECEIVERS_DISPATCH_BEARER_TOKEN: "d-gate" },
     });
     assert.deepEqual(
       await statuses(b, [
@@ -293,7 +299,7 @@ describe("the receivers' secrets", () => {
       ]),
       [200, 401, 202],
     );
-    const c = await boot({ register: both, env: { FLOWCATALYST_RECEIVERS_SCHEDULED_JOBS_BEARER_TOKEN: "j-gate" } });
+    const c = await boot({ register: both, env: { LOGRES_RECEIVERS_SCHEDULED_JOBS_BEARER_TOKEN: "j-gate" } });
     assert.deepEqual(
       await statuses(c, [() => c.fire(SHARED), () => c.fire(SHARED, bearer("j-gate")), () => c.dispatch(SHARED)]),
       [401, 202, 200],
@@ -306,7 +312,7 @@ describe("the receivers' secrets", () => {
     assert.deepEqual(d.problems.map((p) => [p.key, p.message]), [
       [
         DISPATCH_KEY,
-        "required while dispatch handlers are registered and flowcatalyst.receivers.require-signature is true (or set the shared flowcatalyst.receivers.signing-secret)",
+        "required while dispatch handlers are registered and logres.receivers.require-signature is true (or set the shared logres.receivers.signing-secret)",
       ],
     ]);
     const j = await refused({ register: onJob, env: none });
@@ -330,12 +336,12 @@ describe("the receivers' secrets", () => {
   it("no secret is needed with require-signature false (warned), nor while the receivers are off (warned)", async () => {
     const open = await boot({
       register: both,
-      env: { [SHARED_SECRET]: "", FLOWCATALYST_RECEIVERS_REQUIRE_SIGNATURE: "false" },
+      env: { [SHARED_SECRET]: "", LOGRES_RECEIVERS_REQUIRE_SIGNATURE: "false" },
     });
     assert.equal((await open.post("/fc/dispatch", "{}", { "X-Dispatch-Job-Id": "dj_1", "X-Event-Type": EVENT })).status, 200);
     assert.ok(open.log.records.some((r) => r.level === "warn" && /require-signature is false/.test(r.msg)));
     await open.stop();
-    const off = await boot({ register: both, env: { [SHARED_SECRET]: "", FLOWCATALYST_RECEIVERS_ENABLED: "false" } });
+    const off = await boot({ register: both, env: { [SHARED_SECRET]: "", LOGRES_RECEIVERS_ENABLED: "false" } });
     assert.deepEqual(off.built.routes, []);
     const w = off.log.records.find((r) => /receivers\.enabled is false/.test(r.msg));
     assert.deepEqual([w?.level, w?.fields["dispatch"], w?.fields["scheduled_jobs"]], ["warn", EVENT, JOB]);
@@ -350,7 +356,7 @@ describe("the receivers' secrets", () => {
   });
 
   it("no secret reaches the log or a start-up error", async () => {
-    const env = { [DISPATCH_SECRET]: "d-hunter3", FLOWCATALYST_RECEIVERS_BEARER_TOKEN: "b-hunter5" };
+    const env = { [DISPATCH_SECRET]: "d-hunter3", LOGRES_RECEIVERS_BEARER_TOKEN: "b-hunter5" };
     const b = await boot({ register: both, env });
     await b.dispatch("wrong");
     await b.stop();
@@ -371,7 +377,7 @@ function pushes(): PushGatewaySource {
 }
 
 describe("sync on boot and the push gateway", () => {
-  const env = { FLOWCATALYST_SYNC_ON_BOOT: "true" };
+  const env = { LOGRES_SYNC_ON_BOOT: "true" };
 
   it("does not sync unless asked; asked, it sends the definitions, then the push rules and public keys", async () => {
     const quiet = await boot({ build: { definitions: ROLES, pushes: pushes() } });
@@ -383,7 +389,7 @@ describe("sync on boot and the push gateway", () => {
       rules: [{ pattern: "orders:order:{id}", requires: ["orders:sales:order:view"] }, { pattern: "orders:news", public: true }],
       keys: { keys: [{ kty: "OKP", crv: "Ed25519", kid: "k1", x: "abc" }] },
     });
-    assert.ok(b.log.records.some((r) => r.level === "info" && r.msg === "flowcatalyst: synced on boot"));
+    assert.ok(b.log.records.some((r) => r.level === "info" && r.msg === "logres: synced on boot"));
     await b.stop();
   });
 
@@ -393,7 +399,7 @@ describe("sync on boot and the push gateway", () => {
     const b = await boot({ env, platform, register: onDispatch, build: { definitions: ROLES, pushes: pushes() } });
     const e = b.log.records.filter((r) => r.level === "error");
     assert.equal(e.length, 1);
-    assert.equal(e[0]?.msg, "flowcatalyst: sync on boot failed; the application continues");
+    assert.equal(e[0]?.msg, "logres: sync on boot failed; the application continues");
     assert.match(String(e[0]?.fields["problems"]), /^push: /);
     assert.equal(await b.dispatch(SHARED), 200);
     await b.stop();
@@ -414,7 +420,7 @@ describe("sync on boot and the push gateway", () => {
     const none = await boot({ env, build: { definitions: ROLES } });
     assert.deepEqual(none.platform.syncs(), ["/api/applications/orders/roles/sync"]);
     await none.stop();
-    const off = { FLOWCATALYST_ENABLED: "false" };
+    const off = { LOGRES_ENABLED: "false" };
     const warned = (b: Booted): boolean => b.log.records.some((r) => r.level === "warn" && /not synced to the gateway/.test(r.msg));
     const disabled = await boot({ env: off, build: { pushes: pushes() } });
     assert.equal(warned(disabled), true);
@@ -466,7 +472,7 @@ describe("the outbox check and the purge of fw_dispatch_once", () => {
 
   it("the outbox check is down only for an undelivered row strictly older than stale-after", async () => {
     await withDb([LOGRES_MIGRATION_SET, OUTBOX_MIGRATION_SET], async ({ db }) => {
-      const b = await boot({ build: { db }, env: { FLOWCATALYST_OUTBOX_STALE_AFTER: "2m" } });
+      const b = await boot({ build: { db }, env: { LOGRES_OUTBOX_STALE_AFTER: "2m" } });
       const status = async (): Promise<string | undefined> => (await b.health()).checks["outbox"]?.status;
       assert.equal(await status(), "UP");
       const put = (id: string, st: number): Promise<void> =>
@@ -513,7 +519,7 @@ describe("the outbox check and the purge of fw_dispatch_once", () => {
       const b = await boot({
         clock,
         build: { db, lockStore: locks.store },
-        env: { FLOWCATALYST_RECEIVERS_ONCE_RETENTION: "1d", FLOWCATALYST_RECEIVERS_ONCE_PURGE_INTERVAL: "1m" },
+        env: { LOGRES_RECEIVERS_ONCE_RETENTION: "1d", LOGRES_RECEIVERS_ONCE_PURGE_INTERVAL: "1m" },
       });
       assert.deepEqual(await jobs(db), ["edge", "new", "old"], "nothing before the loops start");
       b.startLoops();
@@ -528,7 +534,7 @@ describe("the outbox check and the purge of fw_dispatch_once", () => {
         const other = await boot({
           clock,
           build: { db, lockStore: locks.store },
-          env: { FLOWCATALYST_RECEIVERS_ONCE_RETENTION: "1d" },
+          env: { LOGRES_RECEIVERS_ONCE_RETENTION: "1d" },
         });
         other.startLoops();
         await new Promise((r) => setTimeout(r, 50));
@@ -538,7 +544,7 @@ describe("the outbox check and the purge of fw_dispatch_once", () => {
       assert.ok(held.ok, JSON.stringify(held));
       assert.match(JSON.stringify(held), /"edge"/, "purged while the lock was held elsewhere");
 
-      const after = await boot({ clock, build: { db }, env: { FLOWCATALYST_RECEIVERS_ONCE_RETENTION: "1d" } });
+      const after = await boot({ clock, build: { db }, env: { LOGRES_RECEIVERS_ONCE_RETENTION: "1d" } });
       after.startLoops();
       await until("purge without a lock store", async () => (await jobs(db)).length === 1);
       assert.deepEqual(await jobs(db), ["new"]);
@@ -572,8 +578,8 @@ describe("the platform's credentials", () => {
     assert.deepEqual(await check(b), ["UP", true]);
     await b.stop();
     assert.deepEqual(logged(b), [
-      "info flowcatalyst: platform reachable, credentials accepted",
-      "info flowcatalyst: receiver handlers run as the application's service principal",
+      "info logres: platform reachable, credentials accepted",
+      "info logres: receiver handlers run as the application's service principal",
     ]);
     assert.ok(b.log.records.some((r) => r.fields["principal"] === "prn_orders"));
     const none = await boot();
@@ -587,7 +593,7 @@ describe("the platform's credentials", () => {
     assert.deepEqual(await check(b), ["DOWN", true]);
     assert.equal(await b.dispatch(SHARED), 503);
     await b.stop();
-    assert.match(logged(b)[1] ?? "", /^warn flowcatalyst: cannot run receiver handlers yet/);
+    assert.match(logged(b)[1] ?? "", /^warn logres: cannot run receiver handlers yet/);
     assert.equal(JSON.stringify(b.log.records).includes(user), false);
     const none = await boot({ platform: withToken(user) });
     assert.deepEqual(await check(none), ["UP", true], "nothing here runs as it");
@@ -600,7 +606,7 @@ describe("the platform's credentials", () => {
     const b = await boot({ register: onDispatch, platform });
     assert.deepEqual(await check(b), ["DOWN", true]);
     await b.stop();
-    assert.match(logged(b)[0] ?? "", /^warn flowcatalyst: platform not usable at start-up/);
+    assert.match(logged(b)[0] ?? "", /^warn logres: platform not usable at start-up/);
     assert.equal(JSON.stringify(b.log.records).includes("hunter"), false);
   });
 });
@@ -619,7 +625,7 @@ describe("connecting a module", () => {
     };
     return { targets, runs: fake as unknown as Runs };
   }
-  const BASE = { FLOWCATALYST_SUBSCRIPTION_TARGET_BASE_URL: "https://orders.example.test" };
+  const BASE = { LOGRES_SUBSCRIPTION_TARGET_BASE_URL: "https://orders.example.test" };
 
   it("long runs: their jobs' target, the deliveries, and the end event in the sync", async () => {
     const b = await boot({ env: BASE, build: { definitions: ROLES } });
@@ -645,12 +651,12 @@ describe("connecting a module", () => {
   });
 
   it("is refused with all missing settings at once, and for a module that delivers its own jobs", async () => {
-    const b = await boot({ env: { FLOWCATALYST_RECEIVERS_ENABLED: "false" } });
+    const b = await boot({ env: { LOGRES_RECEIVERS_ENABLED: "false" } });
     const res = serveLongRuns(b.built, runs().runs);
     assert.ok(!res.ok);
     assert.deepEqual(res.error.problems.map((p) => p.key), [
-      "flowcatalyst.subscription-target-base-url",
-      "flowcatalyst.receivers.enabled",
+      "logres.subscription-target-base-url",
+      "logres.receivers.enabled",
     ]);
     const local = serveLongRuns(b.built, runs(true).runs);
     assert.ok(!local.ok);
@@ -659,7 +665,7 @@ describe("connecting a module", () => {
   });
 
   it("with the platform disabled nothing is registered, and the log says who delivers", async () => {
-    const off = { FLOWCATALYST_ENABLED: "false" };
+    const off = { LOGRES_ENABLED: "false" };
     for (const [local, want] of [[true, "info"], [false, "warn"]] as const) {
       const b = await boot({ env: off });
       const r = runs(local);
@@ -671,10 +677,10 @@ describe("connecting a module", () => {
   });
 
   it("pushBaseUrl is the platform's API, for the UI module's push gateway; a disabled module has none (Go PushBaseURL)", async () => {
-    const b = await boot({ env: { FLOWCATALYST_BASE_URL: "https://platform.example.test//" } }); // trailing slashes are not kept
+    const b = await boot({ env: { LOGRES_BASE_URL: "https://platform.example.test//" } }); // trailing slashes are not kept
     assert.equal(b.built.pushBaseUrl, "https://platform.example.test/api");
     await b.stop();
-    const disabled = await boot({ env: { FLOWCATALYST_ENABLED: "false" } });
+    const disabled = await boot({ env: { LOGRES_ENABLED: "false" } });
     assert.equal(disabled.built.pushBaseUrl, undefined);
     await disabled.stop();
   });
@@ -690,10 +696,52 @@ describe("connecting a module", () => {
     assert.equal(synced?.ok, true, JSON.stringify(synced));
     assert.deepEqual(b.platform.syncs(), ["/api/applications/orders/flags/sync"]);
     await b.stop();
-    const disabled = await boot({ env: { FLOWCATALYST_ENABLED: "false" } });
+    const disabled = await boot({ env: { LOGRES_ENABLED: "false" } });
     const refusal = platformFlags(disabled.built);
     assert.ok(!refusal.ok);
-    assert.equal(refusal.error.problems[0]?.key, "flowcatalyst.enabled");
+    assert.equal(refusal.error.problems[0]?.key, "logres.enabled");
     await disabled.stop();
+  });
+});
+
+describe("a deployment that sets only the legacy spelling (config-and-code section 8a)", () => {
+  const legacyEnv = {
+    FLOWCATALYST_BASE_URL: "https://platform.example.test",
+    FLOWCATALYST_APPLICATION: "orders",
+    FLOWCATALYST_CLIENT_ID: "orders-sa",
+    FLOWCATALYST_CLIENT_SECRET: "client-hunter2",
+    FLOWCATALYST_RECEIVERS_SIGNING_SECRET: SHARED,
+  };
+
+  it("still starts, serves a signed delivery, and warns once per setting without a value", async () => {
+    const b = await boot({ bare: true, env: legacyEnv, register: onDispatch });
+    assert.equal(await b.dispatch(SHARED), 200);
+    await b.stop();
+    const warned = b.log.records.filter((r) => r.level === "warn" && r.fields["legacyKey"] !== undefined);
+    assert.deepEqual(
+      warned.map((r) => [r.fields["legacyKey"], r.fields["key"]]),
+      [
+        ["flowcatalyst.base-url", "logres.base-url"],
+        ["flowcatalyst.application", "logres.application"],
+        ["flowcatalyst.client-id", "logres.client-id"],
+        ["flowcatalyst.client-secret", "logres.client-secret"],
+        ["flowcatalyst.receivers.signing-secret", "logres.receivers.signing-secret"],
+      ],
+    );
+    assert.equal(JSON.stringify(warned).includes("orders"), false, "a warning never names a value");
+    const everything = JSON.stringify(b.log.records);
+    for (const v of ["client-hunter2", SHARED]) assert.equal(everything.includes(v), false, `${v} is not logged`);
+  });
+
+  it("the same settings in the canonical spelling start without a warning", async () => {
+    const b = await boot({ register: onDispatch });
+    await b.stop();
+    assert.deepEqual(b.log.records.filter((r) => r.fields["legacyKey"] !== undefined), []);
+  });
+
+  it("naming both spellings of one setting refuses start-up, naming the canonical key", async () => {
+    const e = await refused({ env: { FLOWCATALYST_APPLICATION: "orders" } });
+    assert.equal(e.problems.length, 1);
+    assert.equal(e.problems[0]?.key, "logres.application");
   });
 });

@@ -10,6 +10,7 @@ import io.logres.seroni.metrics.Metrics;
 import java.io.PrintStream;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -105,6 +106,7 @@ public final class App {
   private final List<Problem> problems = new ArrayList<>();
   private final List<Declaration> declarations = new ArrayList<>();
   private final List<ComponentClaim> claims = new ArrayList<>();
+  private final List<ComponentClaim> legacyClaims = new ArrayList<>();
   private final Map<Class<?>, List<Object>> contributions = new LinkedHashMap<>();
   private final Map<String, DeclarationCommand> declarationCommands = new LinkedHashMap<>();
   private final Map<String, Declarations.CommandInfo> declaredBootCommands = new LinkedHashMap<>();
@@ -284,6 +286,15 @@ public final class App {
     claims.add(new ComponentClaim(moduleId, component));
   }
 
+  void claimLegacyComponent(String moduleId, String component) {
+    requireNotSealed("claimLegacyComponent");
+    if (!SLUG.matcher(component).matches()) {
+      problems.add(Problem.of(moduleId, component, "legacy component name must match [a-z][a-z0-9-]*"));
+      return;
+    }
+    legacyClaims.add(new ComponentClaim(moduleId, component)); // duplicates are found when configuration loads
+  }
+
   void contribute(Class<?> type, Object item) {
     requireNotSealed("contribute");
     contributions.computeIfAbsent(type, k -> new ArrayList<>()).add(item);
@@ -347,7 +358,7 @@ public final class App {
 
   private Boot configureAndCreateBoot() {
     Config config = null;
-    switch (Config.load(options.configDirectory(), options.environment(), declarations, KeyRules.framework(claims))) {
+    switch (Config.load(options.configDirectory(), options.environment(), declarations, KeyRules.framework(claims, legacyClaims))) {
       case Config.Ok ok -> config = ok.config();
       case Config.Failed failed ->
           failed.problems().forEach(p -> problems.add(Problem.fromConfig(p, null)));
@@ -374,6 +385,16 @@ public final class App {
     }
     if (!problems.isEmpty()) {
       throw new StartupException(problems);
+    }
+
+    for (Config.LegacyKeyUse use : config.legacyKeyUses()) {
+      LOG.warn(
+          "configuration key '{}' is a legacy spelling of '{}' (declared by module '{}', read from {});"
+              + " rename it, the legacy spelling is removed in a major version",
+          use.legacyKey(),
+          use.key(),
+          use.module(),
+          use.source());
     }
 
     Health health =
@@ -527,6 +548,15 @@ public final class App {
     };
   }
 
+  private static void printRow(
+      PrintStream out, String format, boolean withLegacy, String... columns) {
+    if (withLegacy) {
+      out.printf(format, (Object[]) columns);
+    } else {
+      out.printf(format, (Object[]) Arrays.copyOf(columns, columns.length - 1));
+    }
+  }
+
   private static DeclarationCommand configSchemaCommand() {
     return new DeclarationCommand() {
       @Override
@@ -543,7 +573,12 @@ public final class App {
       public int run(Declarations declarations, List<String> args, PrintStream out) {
         List<Declaration> sorted = new ArrayList<>(declarations.settings());
         sorted.sort(Comparator.comparing(d -> d.setting().key()));
-        out.printf("%-34s %-34s %-16s %-14s %-15s %s%n", "KEY", "ENV", "TYPE", "DEFAULT", "FLAGS", "MODULE");
+        boolean anyLegacy = sorted.stream().anyMatch(d -> !d.setting().legacyKeys().isEmpty());
+        String format =
+            anyLegacy
+                ? "%-34s %-34s %-16s %-14s %-15s %-16s %s%n"
+                : "%-34s %-34s %-16s %-14s %-15s %s%n";
+        printRow(out, format, anyLegacy, "KEY", "ENV", "TYPE", "DEFAULT", "FLAGS", "MODULE", "ALSO READ AS");
         for (Declaration d : sorted) {
           Setting<?> s = d.setting();
           String env = s.key().toUpperCase(Locale.ROOT).replace('.', '_').replace('-', '_');
@@ -556,7 +591,21 @@ public final class App {
             flags.add("secret");
           }
           String flagText = flags.isEmpty() ? "-" : String.join(",", flags);
-          out.printf("%-34s %-34s %-16s %-14s %-15s %s%n", s.key(), env, s.type().describe(), def, flagText, d.module());
+          List<String> also = new ArrayList<>();
+          for (String legacyKey : s.legacyKeys()) {
+            also.add(legacyKey + " (" + legacyKey.toUpperCase(Locale.ROOT).replace('.', '_').replace('-', '_') + ")");
+          }
+          printRow(
+              out,
+              format,
+              anyLegacy,
+              s.key(),
+              env,
+              s.type().describe(),
+              def,
+              flagText,
+              d.module(),
+              also.isEmpty() ? "-" : String.join(", ", also));
         }
         return 0;
       }

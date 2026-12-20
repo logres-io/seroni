@@ -18,7 +18,7 @@ import tools.jackson.databind.JsonNode;
 /**
  * Where modules register handlers for what the platform delivers to this application, in
  * {@code boot} (flowcatalyst contract, section 4). Provided by {@link FlowCatalyst}, which mounts
- * the receiver routes under {@code flowcatalyst.receivers.path} (default {@code /fc}).
+ * the receiver routes under {@code logres.receivers.path} (default {@code /fc}).
  *
  * <pre>{@code
  * Receivers receivers = app.get(Receivers.class);
@@ -142,8 +142,8 @@ public final class Receivers {
   /**
    * Creates an empty registry that knows where this service's receivers are reached.
    *
-   * @param targetBase {@code flowcatalyst.subscription-target-base-url}, when set
-   * @param receiversPath {@code flowcatalyst.receivers.path}
+   * @param targetBase {@code logres.subscription-target-base-url}, when set
+   * @param receiversPath {@code logres.receivers.path}
    */
   Receivers(@Nullable URI targetBase, String receiversPath) {
     String base = targetBase == null ? "" : targetBase.toString().trim().replaceAll("/+$", "");
@@ -153,7 +153,7 @@ public final class Receivers {
 
   /**
    * The absolute URL of a dispatch endpoint of this service, as the platform must be given it:
-   * {@code {flowcatalyst.subscription-target-base-url}{flowcatalyst.receivers.path}/dispatch/{endpoint}}
+   * {@code {logres.subscription-target-base-url}{logres.receivers.path}/dispatch/{endpoint}}
    * for a named endpoint (the base without its trailing slashes), and {@code .../dispatch}, the
    * default endpoint, when the name is empty. It is the target of a dispatch job the application
    * sends to an endpoint of its own: ask for it in {@code boot} and give the result to the use case
@@ -175,8 +175,8 @@ public final class Receivers {
    *     string for the default endpoint
    * @return the URL to give a dispatch job as its target
    * @throws IllegalArgumentException when the name is malformed
-   * @throws IllegalStateException when {@code flowcatalyst.subscription-target-base-url} is not set
-   *     (a job's target must be an absolute URL), or when it and {@code flowcatalyst.receivers.path}
+   * @throws IllegalStateException when {@code logres.subscription-target-base-url} is not set
+   *     (a job's target must be an absolute URL), or when it and {@code logres.receivers.path}
    *     do not make a URL
    */
   public URI dispatchTarget(String endpoint) {

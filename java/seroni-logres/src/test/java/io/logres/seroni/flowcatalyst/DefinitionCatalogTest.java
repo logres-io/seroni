@@ -151,7 +151,7 @@ class DefinitionCatalogTest {
   @Test
   void aPathTargetIsAcceptedWhenABaseUrlIsConfigured() {
     Map<String, String> env = Contributor.env(platform);
-    env.put("FLOWCATALYST_SUBSCRIPTION_TARGET_BASE_URL", "https://orders.example.com");
+    env.put("LOGRES_SUBSCRIPTION_TARGET_BASE_URL", "https://orders.example.com");
     Contributor sales =
         Contributor.of(
             "sales",
@@ -166,7 +166,7 @@ class DefinitionCatalogTest {
   void disabledSkipsValidationAndTheCatalogIsEmpty() {
     Contributor bad = Contributor.of("sales", d -> d.eventType("garbage", "X", null));
 
-    try (Running<FlowCatalyst.Service> app = start(Map.of("FLOWCATALYST_ENABLED", "false"), bad)) {
+    try (Running<FlowCatalyst.Service> app = start(Map.of("LOGRES_ENABLED", "false"), bad)) {
       assertThat(app.services().catalog().eventTypes()).isEmpty();
     }
   }

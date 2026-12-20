@@ -12,8 +12,16 @@ import (
 	"seroni.logres.io/go/fw"
 )
 
-// ModuleID is the module's id, and the component it claims.
+// ModuleID is the module's id (a key of fw_schema_history; it does not change with the settings'
+// spelling). The settings are logres.*, with flowcatalyst.* still read as their legacy keys.
 const ModuleID = "flowcatalyst"
+
+// The component the settings live under, and the legacy component their older spelling lives under
+// (config-and-code contract section 3.5 and 8a).
+const (
+	settingsComponent       = "logres"
+	legacySettingsComponent = "flowcatalyst"
+)
 
 //go:embed migrations/*.sql
 var migrationFiles embed.FS
@@ -67,70 +75,69 @@ type settings struct {
 
 func declareSettings(d *fw.Declarer) settings {
 	s := settings{}
-	s.enabled = config.Declare(d, config.Bool("flowcatalyst.enabled",
-		"Whether the FlowCatalyst module is active; when false no setting below is needed.").WithDefault(true))
-	s.baseURL = config.Declare(d, config.URL("flowcatalyst.base-url", "Base URL of the FlowCatalyst platform. Required while enabled."))
-	s.application = config.Declare(d, config.String("flowcatalyst.application",
-		"This application's code on the platform, [a-z][a-z0-9-]*. Required while enabled."))
-	s.clientID = config.Declare(d, config.String("flowcatalyst.client-id",
-		"OAuth client id of the application's service account. Required while enabled."))
-	s.clientSecret = config.Declare(d, config.SecretValue("flowcatalyst.client-secret",
-		"OAuth client secret of the application's service account. Required while enabled."))
-	s.timeout = config.Declare(d, config.Duration("flowcatalyst.timeout", "Timeout of requests to the platform.").
-		WithDefault(30*time.Second).Checked(positive))
-	s.targetBaseURL = config.Declare(d, config.URL("flowcatalyst.subscription-target-base-url",
-		"Base URL that subscription targets given as a path (/webhooks/orders) resolve against."))
-	s.syncOnBoot = config.Declare(d, config.Bool("flowcatalyst.sync.on-boot",
-		"Sync definitions to the platform at start-up. Normally the deploy runs 'sync' instead.").WithDefault(false))
-	s.staleAfter = config.Declare(d, config.Duration("flowcatalyst.outbox.stale-after",
+	s.enabled = config.Declare(d, config.Bool("logres.enabled",
+		"Whether the Logres module is active; when false no setting below is needed.").WithDefault(true).WithLegacyKey("flowcatalyst.enabled"))
+	s.baseURL = config.Declare(d, config.URL("logres.base-url", "Base URL of the Logres platform. Required while enabled.").WithLegacyKey("flowcatalyst.base-url"))
+	s.application = config.Declare(d, config.String("logres.application",
+		"This application's code on the platform, [a-z][a-z0-9-]*. Required while enabled.").WithLegacyKey("flowcatalyst.application"))
+	s.clientID = config.Declare(d, config.String("logres.client-id",
+		"OAuth client id of the application's service account. Required while enabled.").WithLegacyKey("flowcatalyst.client-id"))
+	s.clientSecret = config.Declare(d, config.SecretValue("logres.client-secret",
+		"OAuth client secret of the application's service account. Required while enabled.").WithLegacyKey("flowcatalyst.client-secret"))
+	s.timeout = config.Declare(d, config.Duration("logres.timeout", "Timeout of requests to the platform.").
+		WithDefault(30*time.Second).Checked(positive).WithLegacyKey("flowcatalyst.timeout"))
+	s.targetBaseURL = config.Declare(d, config.URL("logres.subscription-target-base-url",
+		"Base URL that subscription targets given as a path (/webhooks/orders) resolve against.").WithLegacyKey("flowcatalyst.subscription-target-base-url"))
+	s.syncOnBoot = config.Declare(d, config.Bool("logres.sync.on-boot",
+		"Sync definitions to the platform at start-up. Normally the deploy runs 'sync' instead.").WithDefault(false).WithLegacyKey("flowcatalyst.sync.on-boot"))
+	s.staleAfter = config.Declare(d, config.Duration("logres.outbox.stale-after",
 		"The 'outbox' health check is down when the oldest undelivered outbox row is older than this.").
-		WithDefault(5*time.Minute).Checked(positive))
-
-	s.rEnabled = config.Declare(d, config.Bool("flowcatalyst.receivers.enabled",
+		WithDefault(5*time.Minute).Checked(positive).WithLegacyKey("flowcatalyst.outbox.stale-after"))
+	s.rEnabled = config.Declare(d, config.Bool("logres.receivers.enabled",
 		"Mount the receiver routes. False mounts neither /dispatch nor /scheduled-jobs even when handlers are registered "+
-			"(start-up warns). With true, a receiver that has no handler answers 404.").WithDefault(true))
-	s.rPath = config.Declare(d, config.String("flowcatalyst.receivers.path",
+			"(start-up warns). With true, a receiver that has no handler answers 404.").WithDefault(true).WithLegacyKey("flowcatalyst.receivers.enabled"))
+	s.rPath = config.Declare(d, config.String("logres.receivers.path",
 		"Path prefix of the receivers: {path}/dispatch and {path}/scheduled-jobs.").WithDefault("/fc").
 		Checked(func(p string) string {
 			if !pathPattern.MatchString(p) {
 				return "must be a path of literal segments starting with '/' and without a trailing '/'"
 			}
 			return ""
-		}))
-	s.rSigningSecret = config.Declare(d, config.SecretValue("flowcatalyst.receivers.signing-secret",
+		}).WithLegacyKey("flowcatalyst.receivers.path"))
+	s.rSigningSecret = config.Declare(d, config.SecretValue("logres.receivers.signing-secret",
 		"The shared signing secret of the service account that signs deliveries to this application; used by each receiver "+
-			"without its own. Required for a receiver with handlers when require-signature is true and it has no secret of its own."))
-	s.rBearerToken = config.Declare(d, config.SecretValue("flowcatalyst.receivers.bearer-token",
-		"Shared bearer token; when set, deliveries must also carry 'Authorization: Bearer <token>' (AND-ed with the signature)."))
-	s.rDispatchSecret = config.Declare(d, config.SecretValue("flowcatalyst.receivers.dispatch.signing-secret",
+			"without its own. Required for a receiver with handlers when require-signature is true and it has no secret of its own.").WithLegacyKey("flowcatalyst.receivers.signing-secret"))
+	s.rBearerToken = config.Declare(d, config.SecretValue("logres.receivers.bearer-token",
+		"Shared bearer token; when set, deliveries must also carry 'Authorization: Bearer <token>' (AND-ed with the signature).").WithLegacyKey("flowcatalyst.receivers.bearer-token"))
+	s.rDispatchSecret = config.Declare(d, config.SecretValue("logres.receivers.dispatch.signing-secret",
 		"Signing secret for deliveries to the dispatch receiver (the subscription's or connection's service account). "+
-			"Falls back to flowcatalyst.receivers.signing-secret."))
-	s.rDispatchBearer = config.Declare(d, config.SecretValue("flowcatalyst.receivers.dispatch.bearer-token",
-		"Bearer token for the dispatch receiver. Falls back to flowcatalyst.receivers.bearer-token."))
-	s.rJobsSecret = config.Declare(d, config.SecretValue("flowcatalyst.receivers.scheduled-jobs.signing-secret",
+			"Falls back to logres.receivers.signing-secret.").WithLegacyKey("flowcatalyst.receivers.dispatch.signing-secret"))
+	s.rDispatchBearer = config.Declare(d, config.SecretValue("logres.receivers.dispatch.bearer-token",
+		"Bearer token for the dispatch receiver. Falls back to logres.receivers.bearer-token.").WithLegacyKey("flowcatalyst.receivers.dispatch.bearer-token"))
+	s.rJobsSecret = config.Declare(d, config.SecretValue("logres.receivers.scheduled-jobs.signing-secret",
 		"Signing secret for deliveries to the scheduled-job receiver (the application's service account). "+
-			"Falls back to flowcatalyst.receivers.signing-secret."))
-	s.rJobsBearer = config.Declare(d, config.SecretValue("flowcatalyst.receivers.scheduled-jobs.bearer-token",
-		"Bearer token for the scheduled-job receiver. Falls back to flowcatalyst.receivers.bearer-token."))
-	s.rRequireSig = config.Declare(d, config.Bool("flowcatalyst.receivers.require-signature",
-		"Refuse unsigned deliveries. False accepts them (start-up logs a warning).").WithDefault(true))
-	s.rDispatchTO = config.Declare(d, config.Duration("flowcatalyst.receivers.dispatch-timeout",
+			"Falls back to logres.receivers.signing-secret.").WithLegacyKey("flowcatalyst.receivers.scheduled-jobs.signing-secret"))
+	s.rJobsBearer = config.Declare(d, config.SecretValue("logres.receivers.scheduled-jobs.bearer-token",
+		"Bearer token for the scheduled-job receiver. Falls back to logres.receivers.bearer-token.").WithLegacyKey("flowcatalyst.receivers.scheduled-jobs.bearer-token"))
+	s.rRequireSig = config.Declare(d, config.Bool("logres.receivers.require-signature",
+		"Refuse unsigned deliveries. False accepts them (start-up logs a warning).").WithDefault(true).WithLegacyKey("flowcatalyst.receivers.require-signature"))
+	s.rDispatchTO = config.Declare(d, config.Duration("logres.receivers.dispatch-timeout",
 		"How long a dispatch-job handler may run before it is cancelled and the platform is answered 503. "+
-			"Keep it below the job's timeout (platform default 30s).").WithDefault(25*time.Second).Checked(positive))
-	s.rJobTO = config.Declare(d, config.Duration("flowcatalyst.receivers.job-timeout",
+			"Keep it below the job's timeout (platform default 30s).").WithDefault(25*time.Second).Checked(positive).WithLegacyKey("flowcatalyst.receivers.dispatch-timeout"))
+	s.rJobTO = config.Declare(d, config.Duration("logres.receivers.job-timeout",
 		"How long a scheduled job may run when its firing has no timeoutSeconds; then its context is cancelled "+
-			"and a tracked job is reported as failed.").WithDefault(10*time.Minute).Checked(positive))
-	s.rLockLease = config.Declare(d, config.Duration("flowcatalyst.receivers.job-lock-lease",
+			"and a tracked job is reported as failed.").WithDefault(10*time.Minute).Checked(positive).WithLegacyKey("flowcatalyst.receivers.job-timeout"))
+	s.rLockLease = config.Declare(d, config.Duration("logres.receivers.job-lock-lease",
 		"Lease of the scheduled-job overlap lock, refreshed every third of it while the job runs: how long a crashed run blocks the next one.").
-		WithDefault(10*time.Minute).Checked(config.Between(time.Second, 24*time.Hour)))
-	s.rRetryDelay = config.Declare(d, config.Duration("flowcatalyst.receivers.completion-retry-delay",
+		WithDefault(10*time.Minute).Checked(config.Between(time.Second, 24*time.Hour)).WithLegacyKey("flowcatalyst.receivers.job-lock-lease"))
+	s.rRetryDelay = config.Declare(d, config.Duration("logres.receivers.completion-retry-delay",
 		"Wait before the first retry of a failed scheduled-job completion call; it doubles for each of the 3 retries.").
-		WithDefault(time.Second).Checked(config.Between(time.Duration(0), time.Minute)))
-	s.rOnceRetention = config.Declare(d, config.Duration("flowcatalyst.receivers.once-retention",
+		WithDefault(time.Second).Checked(config.Between(time.Duration(0), time.Minute)).WithLegacyKey("flowcatalyst.receivers.completion-retry-delay"))
+	s.rOnceRetention = config.Declare(d, config.Duration("logres.receivers.once-retention",
 		"How long Once keeps its records; older rows are purged. Keep it longer than the platform can redeliver a job.").
-		WithDefault(30*24*time.Hour).Checked(positive))
-	s.rOncePurge = config.Declare(d, config.Duration("flowcatalyst.receivers.once-purge-interval",
-		"How often the background purge of old fw_dispatch_once rows runs.").WithDefault(time.Hour).Checked(positive))
+		WithDefault(30*24*time.Hour).Checked(positive).WithLegacyKey("flowcatalyst.receivers.once-retention"))
+	s.rOncePurge = config.Declare(d, config.Duration("logres.receivers.once-purge-interval",
+		"How often the background purge of old fw_dispatch_once rows runs.").WithDefault(time.Hour).Checked(positive).WithLegacyKey("flowcatalyst.receivers.once-purge-interval"))
 	return s
 }
 
@@ -147,13 +154,14 @@ type Declared struct {
 	adminWithoutRole bool
 }
 
-// Declare declares the module: it claims the component flowcatalyst, declares every
-// flowcatalyst.* setting and contributes the migration set that creates fw_dispatch_once (module
-// flowcatalyst). Definitions are contributed through [Declared.Definitions]; the sync command and
-// the receivers are made by [Build].
+// Declare declares the module: it claims the component logres and the legacy component flowcatalyst,
+// declares every logres.* setting (each also read as flowcatalyst.*, with a warning) and contributes
+// the migration set that creates fw_dispatch_once (module flowcatalyst). Definitions are contributed through
+// [Declared.Definitions]; the sync command and the receivers are made by [Build].
 func Declare(app *fw.App) *Declared {
 	d := app.Module(ModuleID)
-	d.ClaimComponent("flowcatalyst")
+	d.ClaimComponent(settingsComponent)
+	d.ClaimLegacyComponent(legacySettingsComponent)
 	d.Migrations(Migrations())
 	return &Declared{s: declareSettings(d), reg: &registry{}}
 }

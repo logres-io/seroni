@@ -534,7 +534,7 @@ const (
 func (r *Registry) job(kind string, payload Job, opts ...usecase.JobOption) (usecase.DispatchJob, error) {
 	_, app, target := r.platform()
 	if target == "" {
-		return usecase.DispatchJob{}, errors.New("clientlifecycle: nothing delivers the module's jobs: call flowcatalyst.ServeClientLifecycle in the build function")
+		return usecase.DispatchJob{}, errors.New("clientlifecycle: nothing delivers the module's jobs: call logres.ServeClientLifecycle in the build function")
 	}
 	return usecase.NewDispatchJob(app+":client-lifecycle:"+kind, target, append([]usecase.JobOption{usecase.JSONPayload(payload)}, opts...)...)
 }

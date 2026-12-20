@@ -1,6 +1,6 @@
 # One PostgreSQL, the platform, and the HTTP port. Every value can be overridden by the environment
-# variable named after its path (DATABASE_INSTANCES_MAIN_URL, FLOWCATALYST_BASE_URL, HTTP_PORT, ...).
-# Secrets (flowcatalyst.client-secret, flowcatalyst.receivers.signing-secret) belong in the
+# variable named after its path (DATABASE_INSTANCES_MAIN_URL, LOGRES_BASE_URL, HTTP_PORT, ...).
+# Secrets (logres.client-secret, logres.receivers.signing-secret) belong in the
 # environment or config/secrets.local.yaml.
 
 database:
@@ -10,7 +10,7 @@ database:
       url: jdbc:postgresql://localhost:5432/receivers
       username: app
 
-flowcatalyst:
+logres:
   application: orders
   client-id: orders-service
   base-url: http://localhost:8080

@@ -50,7 +50,7 @@ func retryIn(d time.Duration) Disposition {
 // a run that is still unfinished. cx is the delivery's Context: the run is read for its client and
 // no other.
 //
-// The receiving half (flowcatalyst.ServeLongRuns) calls it from the handler of the named dispatch
+// The receiving half (logres.ServeLongRuns) calls it from the handler of the named dispatch
 // endpoint and answers Ack or Defer as the Disposition says. An error means the delivery could not
 // be recorded (the database is unavailable): answer 503, and the platform delivers the job again.
 // A step that fails is not an error here: it is recorded on the run and tried again by a follow-up

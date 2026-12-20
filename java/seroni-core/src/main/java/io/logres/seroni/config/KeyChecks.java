@@ -22,6 +22,7 @@ final class KeyChecks {
   static void check(
       KeyRules rules,
       Map<String, String> declaredBy,
+      Map<String, String> legacyDeclared,
       Map<String, Sources.Leaf> leaves,
       Map<String, String> env,
       List<ConfigProblem> problems) {
@@ -47,11 +48,53 @@ final class KeyChecks {
       }
     }
 
+    Map<String, String> legacyClaimedBy = new LinkedHashMap<>();
+    for (ComponentClaim claim : rules.legacyClaims()) {
+      if (!COMPONENT.matcher(claim.component()).matches()) {
+        problems.add(
+            new ConfigProblem(
+                claim.module(),
+                claim.component(),
+                null,
+                "a claimed legacy component must match [a-z][a-z0-9_-]*"));
+        continue;
+      }
+      String claimedEarlier = claimedBy.get(claim.component());
+      if (claimedEarlier != null) {
+        problems.add(
+            new ConfigProblem(
+                claim.module(),
+                claim.component(),
+                null,
+                "legacy component '"
+                    + claim.component()
+                    + "' is a component claimed by module '"
+                    + claimedEarlier
+                    + "'"));
+        continue;
+      }
+      String earlier = legacyClaimedBy.putIfAbsent(claim.component(), claim.module());
+      if (earlier != null) {
+        problems.add(
+            new ConfigProblem(
+                claim.module(),
+                claim.component(),
+                null,
+                "legacy component '"
+                    + claim.component()
+                    + "' is already claimed by module '"
+                    + earlier
+                    + "'"));
+      }
+    }
+
     Set<String> reported = new HashSet<>();
     // Files: a key matching a removed pattern, else an undeclared key under a claimed component.
     for (Map.Entry<String, Sources.Leaf> e : leaves.entrySet()) {
       String key = e.getKey();
-      if (declaredBy.containsKey(key) || isEmptySectionAboveDeclared(key, e.getValue(), declaredBy)) {
+      if (declaredBy.containsKey(key)
+          || legacyDeclared.containsKey(key)
+          || isEmptySectionAboveDeclared(key, e.getValue(), declaredBy, legacyDeclared)) {
         continue;
       }
       @Nullable RemovedKey removed = firstMatch(rules.removed(), key);
@@ -61,6 +104,22 @@ final class KeyChecks {
         continue;
       }
       String component = key.split("\\.", 2)[0];
+      String legacyClaimer = legacyClaimedBy.get(component);
+      if (legacyClaimer != null) {
+        problems.add(
+            new ConfigProblem(
+                legacyClaimer,
+                key,
+                e.getValue().source(),
+                "unknown key: legacy component '"
+                    + component
+                    + "' belongs to module '"
+                    + legacyClaimer
+                    + "', which reads "
+                    + declaredUnder(component, legacyDeclared)));
+        reported.add(key);
+        continue;
+      }
       String claimer = claimedBy.get(component);
       if (claimer != null) {
         problems.add(
@@ -85,7 +144,7 @@ final class KeyChecks {
         continue;
       }
       for (String key : expand(removed.segments(), leaves.keySet())) {
-        if (declaredBy.containsKey(key) || reported.contains(key)) {
+        if (declaredBy.containsKey(key) || legacyDeclared.containsKey(key) || reported.contains(key)) {
           continue;
         }
         String name = EnvNames.of(key);
@@ -112,14 +171,19 @@ final class KeyChecks {
 
   /** An empty mapping (null value) whose key is an ancestor of a declared key: nothing to report. */
   private static boolean isEmptySectionAboveDeclared(
-      String key, Sources.Leaf leaf, Map<String, String> declaredBy) {
+      String key,
+      Sources.Leaf leaf,
+      Map<String, String> declaredBy,
+      Map<String, String> legacyDeclared) {
     if (leaf.value() != null) {
       return false;
     }
     String prefix = key + ".";
-    for (String declared : declaredBy.keySet()) {
-      if (declared.startsWith(prefix)) {
-        return true;
+    for (Map<String, String> keys : List.of(declaredBy, legacyDeclared)) {
+      for (String declared : keys.keySet()) {
+        if (declared.startsWith(prefix)) {
+          return true;
+        }
       }
     }
     return false;

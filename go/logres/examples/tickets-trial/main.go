@@ -6,7 +6,7 @@
 //
 //	tickets-trial          serves the application (the same as serve); needs AUTH_ISSUER,
 //	                       AUTH_CLIENT_ID, AUTH_PUBLIC_BASE_URL and, for the platform, the
-//	                       flowcatalyst.* settings (FLOWCATALYST_ENABLED=true)
+//	                       logres.* settings (LOGRES_ENABLED=true)
 //	tickets-trial sync     pushes the definitions to the platform (sync --dry-run to preview)
 //	tickets-trial openapi  writes the OpenAPI document (--out web/openapi.json), with no
 //	                       configuration or database; it is the Java service's document, byte for byte

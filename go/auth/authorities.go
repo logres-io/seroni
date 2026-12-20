@@ -35,7 +35,7 @@ func ScopesMapper() PermissionMapper {
 func NoPermissions() PermissionMapper { return func(Principal) []string { return nil } }
 
 // RoleDefinition is one role's name (without the "<application>:" prefix, as declared for platform
-// sync) and the permission codes it grants. flowcatalyst.Role implements it, so a single role list
+// sync) and the permission codes it grants. logres.Role implements it, so a single role list
 // can drive both platform definition sync and request permission mapping.
 type RoleDefinition interface {
 	RoleName() string

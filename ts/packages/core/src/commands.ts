@@ -55,6 +55,8 @@ export function configSchemaText(
   if (args.includes("--json")) {
     return `${JSON.stringify({ settings, ...(instances.length > 0 ? { sections: instances } : {}) })}\n`;
   }
+  // the ALSO READ AS column (legacy keys, config-and-code contract section 8a) only when a setting has one
+  const alsoRead = settings.some((s) => (s.legacyKeys ?? []).length > 0);
   const row = (key: string, s: SettingSchema, module: string): string[] => [
     key,
     keyToEnvName(key),
@@ -62,9 +64,10 @@ export function configSchemaText(
     s.hasDefault ? (s.default ?? "") : "-",
     flags(s),
     module,
+    ...(alsoRead ? [(s.legacyKeys ?? []).length > 0 ? s.legacyKeys!.join(",") : "-"] : []),
   ];
   return textTable([
-    ["KEY", "ENV", "TYPE", "DEFAULT", "FLAGS", "MODULE"],
+    ["KEY", "ENV", "TYPE", "DEFAULT", "FLAGS", "MODULE", ...(alsoRead ? ["ALSO READ AS"] : [])],
     ...settings.map((s) => row(s.key, s, s.module)),
     ...instances.flatMap((sec) => sec.keys.map((k) => row(`${sec.path}.instances.<name>.${k.key}`, k, sec.module))),
   ]);

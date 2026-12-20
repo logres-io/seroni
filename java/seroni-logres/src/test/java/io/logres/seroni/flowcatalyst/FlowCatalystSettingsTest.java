@@ -72,7 +72,7 @@ class FlowCatalystSettingsTest {
     Files.writeString(
         dir.resolve("application.yaml"),
         """
-        flowcatalyst:
+        logres:
           enabled: true
           timeout: 10s
           sync: { on-boot: false }
@@ -96,13 +96,13 @@ class FlowCatalystSettingsTest {
   }
 
   @Test
-  void theEnvironmentVariablesAreTheOldNames() {
+  void theEnvironmentVariablesAreTheLogresNames() {
     try (Running<Receiving.Rig> app =
         start(
-            "FLOWCATALYST_TIMEOUT", "3s",
-            "FLOWCATALYST_OUTBOX_STALE_AFTER", "1m",
-            "FLOWCATALYST_RECEIVERS_JOB_LOCK_LEASE", "30s",
-            "FLOWCATALYST_RECEIVERS_ONCE_PURGE_INTERVAL", "5m")) {
+            "LOGRES_TIMEOUT", "3s",
+            "LOGRES_OUTBOX_STALE_AFTER", "1m",
+            "LOGRES_RECEIVERS_JOB_LOCK_LEASE", "30s",
+            "LOGRES_RECEIVERS_ONCE_PURGE_INTERVAL", "5m")) {
       assertThat(app.config().get(FlowCatalyst.TIMEOUT)).isEqualTo(Duration.ofSeconds(3));
       assertThat(app.config().get(FlowCatalyst.OUTBOX_STALE_AFTER)).isEqualTo(Duration.ofMinutes(1));
       assertThat(app.config().get(FlowCatalyst.RECEIVERS_JOB_LOCK_LEASE)).isEqualTo(Duration.ofSeconds(30));
@@ -113,34 +113,34 @@ class FlowCatalystSettingsTest {
   @Test
   void everyBoundJustInsideStarts() {
     start(
-            "FLOWCATALYST_TIMEOUT", "1ms",
-            "FLOWCATALYST_RECEIVERS_DISPATCH_TIMEOUT", "1ms",
-            "FLOWCATALYST_RECEIVERS_JOB_TIMEOUT", "1ms",
-            "FLOWCATALYST_RECEIVERS_JOB_LOCK_LEASE", "1s",
-            "FLOWCATALYST_RECEIVERS_COMPLETION_RETRY_DELAY", "0s",
-            "FLOWCATALYST_RECEIVERS_ONCE_RETENTION", "1ms",
-            "FLOWCATALYST_RECEIVERS_ONCE_PURGE_INTERVAL", "1ms")
+            "LOGRES_TIMEOUT", "1ms",
+            "LOGRES_RECEIVERS_DISPATCH_TIMEOUT", "1ms",
+            "LOGRES_RECEIVERS_JOB_TIMEOUT", "1ms",
+            "LOGRES_RECEIVERS_JOB_LOCK_LEASE", "1s",
+            "LOGRES_RECEIVERS_COMPLETION_RETRY_DELAY", "0s",
+            "LOGRES_RECEIVERS_ONCE_RETENTION", "1ms",
+            "LOGRES_RECEIVERS_ONCE_PURGE_INTERVAL", "1ms")
         .close();
     start(
-            "FLOWCATALYST_RECEIVERS_JOB_LOCK_LEASE", "24h",
-            "FLOWCATALYST_RECEIVERS_COMPLETION_RETRY_DELAY", "1m",
-            "FLOWCATALYST_RECEIVERS_PATH", "/a/b.c~d-e_f")
+            "LOGRES_RECEIVERS_JOB_LOCK_LEASE", "24h",
+            "LOGRES_RECEIVERS_COMPLETION_RETRY_DELAY", "1m",
+            "LOGRES_RECEIVERS_PATH", "/a/b.c~d-e_f")
         .close();
   }
 
   @Test
   void everyBoundJustOutsideFailsNamingTheKey() {
     String[][] cases = {
-      {"FLOWCATALYST_TIMEOUT", "0s", "flowcatalyst.timeout"},
-      {"FLOWCATALYST_RECEIVERS_DISPATCH_TIMEOUT", "0s", "flowcatalyst.receivers.dispatch-timeout"},
-      {"FLOWCATALYST_RECEIVERS_JOB_TIMEOUT", "0s", "flowcatalyst.receivers.job-timeout"},
-      {"FLOWCATALYST_RECEIVERS_JOB_LOCK_LEASE", "999ms", "flowcatalyst.receivers.job-lock-lease"},
-      {"FLOWCATALYST_RECEIVERS_JOB_LOCK_LEASE", "86400001ms", "flowcatalyst.receivers.job-lock-lease"},
-      {"FLOWCATALYST_RECEIVERS_COMPLETION_RETRY_DELAY", "60001ms", "flowcatalyst.receivers.completion-retry-delay"},
-      {"FLOWCATALYST_RECEIVERS_ONCE_RETENTION", "0s", "flowcatalyst.receivers.once-retention"},
-      {"FLOWCATALYST_RECEIVERS_ONCE_PURGE_INTERVAL", "0s", "flowcatalyst.receivers.once-purge-interval"},
-      {"FLOWCATALYST_RECEIVERS_PATH", "/fc/", "flowcatalyst.receivers.path"},
-      {"FLOWCATALYST_RECEIVERS_PATH", "/fc/{x}", "flowcatalyst.receivers.path"},
+      {"LOGRES_TIMEOUT", "0s", "logres.timeout"},
+      {"LOGRES_RECEIVERS_DISPATCH_TIMEOUT", "0s", "logres.receivers.dispatch-timeout"},
+      {"LOGRES_RECEIVERS_JOB_TIMEOUT", "0s", "logres.receivers.job-timeout"},
+      {"LOGRES_RECEIVERS_JOB_LOCK_LEASE", "999ms", "logres.receivers.job-lock-lease"},
+      {"LOGRES_RECEIVERS_JOB_LOCK_LEASE", "86400001ms", "logres.receivers.job-lock-lease"},
+      {"LOGRES_RECEIVERS_COMPLETION_RETRY_DELAY", "60001ms", "logres.receivers.completion-retry-delay"},
+      {"LOGRES_RECEIVERS_ONCE_RETENTION", "0s", "logres.receivers.once-retention"},
+      {"LOGRES_RECEIVERS_ONCE_PURGE_INTERVAL", "0s", "logres.receivers.once-purge-interval"},
+      {"LOGRES_RECEIVERS_PATH", "/fc/", "logres.receivers.path"},
+      {"LOGRES_RECEIVERS_PATH", "/fc/{x}", "logres.receivers.path"},
     };
     for (String[] c : cases) {
       StartupException e = failure(c[0], c[1]);
@@ -150,20 +150,73 @@ class FlowCatalystSettingsTest {
 
   @Test
   void aMisspeltKeyUnderTheComponentFailsStartUpListingTheKeys() throws IOException {
-    Files.writeString(dir.resolve("application.yaml"), "flowcatalyst:\n  receivers:\n    enabeld: false\n");
+    Files.writeString(dir.resolve("application.yaml"), "logres:\n  receivers:\n    enabeld: false\n");
     StartupException e = failure();
     assertThat(e.problems()).singleElement().satisfies(p -> {
-      assertThat(p.key()).isEqualTo("flowcatalyst.receivers.enabeld");
+      assertThat(p.key()).isEqualTo("logres.receivers.enabeld");
       assertThat(p.module()).isEqualTo("flowcatalyst");
-      assertThat(p.message()).contains("flowcatalyst.receivers.enabled");
+      assertThat(p.message()).contains("logres.receivers.enabled");
     });
   }
 
   @Test
   void receiversOffInAFileMountsNothing() throws IOException {
-    Files.writeString(dir.resolve("application.yaml"), "flowcatalyst:\n  receivers:\n    enabled: false\n");
+    Files.writeString(dir.resolve("application.yaml"), "logres:\n  receivers:\n    enabled: false\n");
     try (Running<Receiving.Rig> app = start()) {
       assertThat(Receiving.client(app).post("/fc/dispatch").body("{}").send().status()).isEqualTo(404);
     }
+  }
+
+  // ---- the legacy spelling flowcatalyst.* (config-and-code contract, section 8a) ----------------
+
+  @Test
+  void aMisspeltKeyUnderTheLegacyComponentFailsStartUpListingTheLegacyKeys() throws IOException {
+    Files.writeString(dir.resolve("application.yaml"), "flowcatalyst:\n  receivers:\n    enabeld: false\n");
+    StartupException e = failure();
+    assertThat(e.problems()).singleElement().satisfies(p -> {
+      assertThat(p.key()).isEqualTo("flowcatalyst.receivers.enabeld");
+      assertThat(p.module()).isEqualTo("flowcatalyst");
+      assertThat(p.message()).contains("legacy component 'flowcatalyst'").contains("flowcatalyst.receivers.enabled");
+    });
+  }
+
+  @Test
+  void aLegacyKeyInAFileIsStillReadAndWarnsOnce() throws IOException {
+    Files.writeString(
+        dir.resolve("application.yaml"),
+        "flowcatalyst:\n  receivers:\n    enabled: false\n    path: /legacy\n");
+    try (io.logres.seroni.core.LogCapture log = io.logres.seroni.core.LogCapture.start();
+        Running<Receiving.Rig> app = start()) {
+      assertThat(app.config().get(FlowCatalyst.RECEIVERS_ENABLED)).isFalse();
+      assertThat(app.config().get(FlowCatalyst.RECEIVERS_PATH)).isEqualTo("/legacy");
+      assertThat(log.lines("WARN", "legacy spelling")).hasSize(2);
+      assertThat(log.lines("flowcatalyst.receivers.path", "logres.receivers.path")).hasSize(1);
+    }
+  }
+
+  @Test
+  void aLegacyEnvironmentVariableIsStillReadAndBeatsTheCanonicalKeyInAFile() throws IOException {
+    Files.writeString(dir.resolve("application.yaml"), "logres:\n  timeout: 10s\n");
+    try (Running<Receiving.Rig> app = start("FLOWCATALYST_TIMEOUT", "3s")) {
+      assertThat(app.config().get(FlowCatalyst.TIMEOUT)).isEqualTo(Duration.ofSeconds(3));
+    }
+  }
+
+  @Test
+  void bothSpellingsInTheEnvironmentFailStartUp() {
+    StartupException e = failure("LOGRES_TIMEOUT", "3s", "FLOWCATALYST_TIMEOUT", "3s");
+    assertThat(e.problems()).singleElement().satisfies(p -> {
+      assertThat(p.key()).isEqualTo("logres.timeout");
+      assertThat(p.message()).contains("flowcatalyst.timeout");
+    });
+  }
+
+  @Test
+  void aBadValueUnderTheLegacySpellingIsAProblemUnderTheLogresKey() {
+    StartupException e = failure("FLOWCATALYST_TIMEOUT", "0s");
+    assertThat(e.problems()).singleElement().satisfies(p -> {
+      assertThat(p.key()).isEqualTo("logres.timeout");
+      assertThat(p.source()).contains("FLOWCATALYST_TIMEOUT").contains("legacy key flowcatalyst.timeout");
+    });
   }
 }

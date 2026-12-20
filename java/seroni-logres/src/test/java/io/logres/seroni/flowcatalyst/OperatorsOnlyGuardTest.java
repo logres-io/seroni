@@ -221,7 +221,7 @@ class OperatorsOnlyGuardTest {
     assertThatThrownBy(
             () ->
                 startWith(
-                    Map.of("FLOWCATALYST_ENABLED", "false"),
+                    Map.of("LOGRES_ENABLED", "false"),
                     fc -> {},
                     operatorsSection(),
                     define(d -> d.role(Definition.Role.of("operator", PARTITIONS_VIEW).withClientManaged()))))

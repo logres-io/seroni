@@ -279,8 +279,8 @@ class LongRunReceiverTest {
     List<String> pairs =
         new ArrayList<>(
             List.of(
-                "FLOWCATALYST_SUBSCRIPTION_TARGET_BASE_URL", "https://orders.example.com",
-                "FLOWCATALYST_RECEIVERS_SIGNING_SECRET", secret,
+                "LOGRES_SUBSCRIPTION_TARGET_BASE_URL", "https://orders.example.com",
+                "LOGRES_RECEIVERS_SIGNING_SECRET", secret,
                 "APP_ENV", "test"));
     envOverride.forEach(
         (k, v) -> {
@@ -476,21 +476,21 @@ class LongRunReceiverTest {
   @Test
   void theReceiverNeedsTheTargetBaseUrlAndADisabledModuleStartsNoRun() throws Exception {
     Map<String, String> noBase = new java.util.HashMap<>();
-    noBase.put("FLOWCATALYST_SUBSCRIPTION_TARGET_BASE_URL", null);
+    noBase.put("LOGRES_SUBSCRIPTION_TARGET_BASE_URL", null);
     try {
       start(newDatabase(), noBase, Extra.none());
       throw new AssertionError("started without the base URL");
     } catch (StartupException e) {
-      assertThat(String.join("\n", problems(e))).contains("flowcatalyst.subscription-target-base-url").contains("long-running operations");
+      assertThat(String.join("\n", problems(e))).contains("logres.subscription-target-base-url").contains("long-running operations");
     }
     try {
-      start(newDatabase(), Map.of("FLOWCATALYST_RECEIVERS_ENABLED", "false"), Extra.none());
+      start(newDatabase(), Map.of("LOGRES_RECEIVERS_ENABLED", "false"), Extra.none());
       throw new AssertionError("started without the receivers");
     } catch (StartupException e) {
-      assertThat(String.join("\n", problems(e))).contains("flowcatalyst.receivers.enabled");
+      assertThat(String.join("\n", problems(e))).contains("logres.receivers.enabled");
     }
     try (LogCapture logs = LogCapture.start()) {
-      Lr off = start(newDatabase(), Map.of("FLOWCATALYST_ENABLED", "false"), Extra.none());
+      Lr off = start(newDatabase(), Map.of("LOGRES_ENABLED", "false"), Extra.none());
       UseCaseResult<LrRequested> r;
       try {
         r = off.tryStart(1);
@@ -593,7 +593,7 @@ class LongRunReceiverTest {
     // the platform is off (APP_ENV is test): the local driver is the one deliverer, and a run started
     // by the use case runs to its end with nothing delivered by hand
     try (LogCapture logs = LogCapture.start()) {
-      Lr off = start(newDatabase(), Map.of("FLOWCATALYST_ENABLED", "false"), new Extra(LongRuns.Builder::localDelivery, null, null));
+      Lr off = start(newDatabase(), Map.of("LOGRES_ENABLED", "false"), new Extra(LongRuns.Builder::localDelivery, null, null));
       String id = off.start(3);
       long deadline = System.nanoTime() + Duration.ofSeconds(20).toNanos();
       while (off.run(id).state() != State.SUCCEEDED && System.nanoTime() < deadline) {

@@ -2,6 +2,7 @@ package io.logres.seroni.config;
 
 import java.net.URI;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Function;
@@ -22,6 +23,8 @@ import org.jspecify.annotations.Nullable;
  * @param required whether start-up fails when no source gives a value (a default is a value)
  * @param description text for tooling
  * @param check optional validator returning an error message when invalid, or null/empty when valid
+ * @param legacyKeys other spellings of the key that are still read (config-and-code contract,
+ *     section 8a); empty for most settings
  */
 public record Setting<T>(
     String key,
@@ -29,14 +32,26 @@ public record Setting<T>(
     @Nullable T defaultValue,
     boolean required,
     String description,
-    @Nullable Function<T, @Nullable String> check) {
+    @Nullable Function<T, @Nullable String> check,
+    List<String> legacyKeys) {
 
   private static final Pattern KEY = Pattern.compile("[a-z][a-z0-9_-]*(\\.[a-z][a-z0-9_-]*)*");
 
   /** Backwards-compatible constructor without a value check. */
   public Setting(
       String key, SettingType<T> type, @Nullable T defaultValue, boolean required, String description) {
-    this(key, type, defaultValue, required, description, null);
+    this(key, type, defaultValue, required, description, null, List.of());
+  }
+
+  /** Constructor without legacy keys. */
+  public Setting(
+      String key,
+      SettingType<T> type,
+      @Nullable T defaultValue,
+      boolean required,
+      String description,
+      @Nullable Function<T, @Nullable String> check) {
+    this(key, type, defaultValue, required, description, check, List.of());
   }
 
   /** Validates the key and the secret rule. */
@@ -48,10 +63,21 @@ public record Setting<T>(
     if (type.isSecret() && defaultValue != null) {
       throw new IllegalArgumentException("secret setting '" + key + "' cannot have a default");
     }
+    for (String legacy : legacyKeys) {
+      if (!KEY.matcher(legacy).matches()) {
+        throw new IllegalArgumentException(
+            "legacy key '"
+                + legacy
+                + "' of '"
+                + key
+                + "' must match [a-z][a-z0-9_-]*(\\.[a-z][a-z0-9_-]*)*");
+      }
+    }
+    legacyKeys = List.copyOf(legacyKeys);
   }
 
   private static <T> Setting<T> of(String key, SettingType<T> type) {
-    return new Setting<>(key, type, null, false, "", null);
+    return new Setting<>(key, type, null, false, "", null, List.of());
   }
 
   /**
@@ -152,7 +178,7 @@ public record Setting<T>(
    * @return a copy that fails start-up when no source gives a value
    */
   public Setting<T> asRequired() {
-    return new Setting<>(key, type, defaultValue, true, description, check);
+    return new Setting<>(key, type, defaultValue, true, description, check, legacyKeys);
   }
 
   /**
@@ -163,7 +189,7 @@ public record Setting<T>(
    * @throws IllegalArgumentException for a secret
    */
   public Setting<T> withDefault(T value) {
-    return new Setting<>(key, type, value, required, description, check);
+    return new Setting<>(key, type, value, required, description, check, legacyKeys);
   }
 
   /**
@@ -173,7 +199,7 @@ public record Setting<T>(
    * @return a copy with that description
    */
   public Setting<T> describedAs(String text) {
-    return new Setting<>(key, type, defaultValue, required, text, check);
+    return new Setting<>(key, type, defaultValue, required, text, check, legacyKeys);
   }
 
   /**
@@ -185,7 +211,26 @@ public record Setting<T>(
    */
   public Setting<T> checked(Function<T, @Nullable String> validator) {
     Objects.requireNonNull(validator, "validator");
-    return new Setting<>(key, type, defaultValue, required, description, validator);
+    return new Setting<>(key, type, defaultValue, required, description, validator, legacyKeys);
+  }
+
+  /**
+   * Also reads the setting under an older key (config-and-code contract, section 8a). In each
+   * source (every file layer, the environment) a value found under the legacy key is the value of
+   * the canonical key in that source; a source that gives both spellings fails start-up; a legacy
+   * key that is used is one {@code WARN} at start-up. The environment variable of the legacy key is
+   * derived from it by the rule of {@link #envName()}. May be called more than once.
+   *
+   * @param legacyKey the older key, with the grammar of a key; it must not be the key of any
+   *     setting or a legacy key of another (found at start-up)
+   * @return a copy that is also read under that key
+   * @throws IllegalArgumentException when the key does not have the grammar of a key
+   */
+  public Setting<T> withLegacyKey(String legacyKey) {
+    Objects.requireNonNull(legacyKey, "legacyKey");
+    List<String> all = new ArrayList<>(legacyKeys);
+    all.add(legacyKey);
+    return new Setting<>(key, type, defaultValue, required, description, check, all);
   }
 
   /**
@@ -223,5 +268,14 @@ public record Setting<T>(
    */
   public String envName() {
     return EnvNames.of(key);
+  }
+
+  /**
+   * The environment variables of the legacy keys.
+   *
+   * @return one per legacy key, in the order the keys were added
+   */
+  public List<String> legacyEnvNames() {
+    return legacyKeys.stream().map(EnvNames::of).toList();
   }
 }

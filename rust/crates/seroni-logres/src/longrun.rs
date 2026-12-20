@@ -41,7 +41,7 @@ pub fn serve_long_runs(
     let target = receivers.dispatch_target(ENDPOINT_NAME).map_err(|msg| {
         StartupError::new(vec![Problem::new(
             Some(MODULE_ID.as_str()),
-            Some("flowcatalyst.subscription-target-base-url"),
+            Some("logres.subscription-target-base-url"),
             msg,
         )])
     })?;

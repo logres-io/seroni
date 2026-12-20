@@ -16,7 +16,7 @@ import tools.jackson.databind.JsonNode;
  * types ({@code POST /api/applications/{application}/mail-types/sync}, never removing unlisted
  * types). The repeat window sent is the declared default: the platform keeps an operator's value over
  * it. With the module enabled, start-up refuses a type whose code does not start with {@code
- * flowcatalyst.application}.
+ * logres.application}.
  *
  * <pre>{@code
  * Mails.declare(fw, List.of(INVOICE_ISSUED), PlatformMail.sync());

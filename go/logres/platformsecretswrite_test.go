@@ -168,8 +168,8 @@ func TestProtectedFieldsKeepTheirKeysOnThePlatform(t *testing.T) {
 	app := fw.New("orders", fw.WithConfigDir(t.TempDir()), fw.WithOutput(io.Discard, io.Discard), fw.WithClock(clock),
 		fw.WithLogger(slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))),
 		fw.WithEnvironment(map[string]string{
-			"APP_ENV": "test", "FLOWCATALYST_BASE_URL": p.BaseURL(), "FLOWCATALYST_APPLICATION": "orders",
-			"FLOWCATALYST_CLIENT_ID": fakeplatform.ClientID, "FLOWCATALYST_CLIENT_SECRET": fakeplatform.ClientSecret,
+			"APP_ENV": "test", "LOGRES_BASE_URL": p.BaseURL(), "LOGRES_APPLICATION": "orders",
+			"LOGRES_CLIENT_ID": fakeplatform.ClientID, "LOGRES_CLIENT_SECRET": fakeplatform.ClientSecret,
 		}))
 	fcd := logres.Declare(app)
 	sd := secrets.Declare(app)

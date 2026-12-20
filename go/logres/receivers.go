@@ -192,10 +192,10 @@ func (f *Firing) Log(level LogLevel, message string) {
 // them in the build function, before [Platform.Routes] seals the registry.
 //
 // Handlers registered with [OnDispatch] or [Receivers.OnDispatchRaw] are served at
-// POST {flowcatalyst.receivers.path}/dispatch. When multiple independent subscriptions or process
+// POST {logres.receivers.path}/dispatch. When multiple independent subscriptions or process
 // managers in the same application listen to the same event types, register each on its own named
 // endpoint with [OnDispatchNamed] or [Receivers.OnDispatchRawNamed] — mounted at
-// POST {flowcatalyst.receivers.path}/dispatch/{endpoint} — so each has its own FlowCatalyst
+// POST {logres.receivers.path}/dispatch/{endpoint} — so each has its own FlowCatalyst
 // subscription, dispatch pool, retry budget, and DLQ.
 type Receivers struct {
 	mu       sync.Mutex
@@ -246,7 +246,7 @@ func (r *Receivers) seal() {
 }
 
 // OnDispatch registers a typed dispatch handler on the default endpoint
-// (POST {flowcatalyst.receivers.path}/dispatch) for an event type pattern: an exact type, a family
+// (POST {logres.receivers.path}/dispatch) for an event type pattern: an exact type, a family
 // ending in ":*" on a segment boundary ("orders:*" does not match "orders"), or "*". The most
 // specific wins; a duplicate on the same endpoint is an error. To register multiple independent
 // subscribers or process managers for the same event type, use [OnDispatchNamed]. The delivery's
@@ -261,7 +261,7 @@ func OnDispatch[T any](r *Receivers, pattern string, h func(ctx context.Context,
 }
 
 // OnDispatchNamed registers a typed dispatch handler on the named endpoint
-// POST {flowcatalyst.receivers.path}/dispatch/{endpoint}. Each named endpoint maintains its own
+// POST {logres.receivers.path}/dispatch/{endpoint}. Each named endpoint maintains its own
 // pattern table, allowing any number of independent FlowCatalyst subscriptions and process
 // managers in the same application to subscribe to the same event types without chaining handlers
 // in code. endpoint must match ^[a-z0-9][a-z0-9._-]{0,63}$.
@@ -273,7 +273,7 @@ func OnDispatchNamed[T any](r *Receivers, endpoint, pattern string, h func(ctx c
 }
 
 // OnJob registers the handler of a declared job type on the default endpoint
-// (POST {flowcatalyst.receivers.path}/dispatch): exactly the job type's code, never a pattern, with
+// (POST {logres.receivers.path}/dispatch): exactly the job type's code, never a pattern, with
 // its payload type as T, so the sender's [usecase.JobType.Job] and this handler cannot disagree on
 // either (write-path contract section 7b, flowcatalyst contract section 4). The data is decoded as
 // [OnDispatch] decodes it, and data that does not decode answers the same Reject. A zero job type is
@@ -285,7 +285,7 @@ func OnJob[T any](r *Receivers, jt usecase.JobType[T], h func(ctx context.Contex
 	return r.registerJob("", jt, wrapTypedDispatch(h))
 }
 
-// OnJobNamed is [OnJob] on the named endpoint POST {flowcatalyst.receivers.path}/dispatch/{endpoint}
+// OnJobNamed is [OnJob] on the named endpoint POST {logres.receivers.path}/dispatch/{endpoint}
 // (the name as [OnDispatchNamed] takes it). A durable timer or a process manager's job is received
 // on a named endpoint of its own.
 func OnJobNamed[T any](r *Receivers, endpoint string, jt usecase.JobType[T], h func(ctx context.Context, cx fw.Context, d Delivery[T]) (DispatchResult, error)) error {
@@ -391,7 +391,7 @@ func (r *Receivers) OnDispatchRaw(pattern string, h DispatchFunc) error {
 }
 
 // OnDispatchRawNamed registers an untyped dispatch handler on the named endpoint
-// POST {flowcatalyst.receivers.path}/dispatch/{endpoint}: see [OnDispatchNamed].
+// POST {logres.receivers.path}/dispatch/{endpoint}: see [OnDispatchNamed].
 func (r *Receivers) OnDispatchRawNamed(endpoint, pattern string, h DispatchFunc) error {
 	return OnDispatchNamed(r, endpoint, pattern, h)
 }
@@ -463,7 +463,7 @@ func (r *Receivers) insertLocked(endpoint, pattern string, h *dispatchHandler) e
 // OnScheduledJob registers the handler of a scheduled job by its code ([A-Za-z0-9._:-], at most
 // 186 characters, so that scheduled-job:{code} is a valid lock name). A duplicate is an error. A
 // handler that is not [JobOptions.AlwaysConcurrent] takes the overlap lock scheduled-job:{code}
-// (service scope, lease flowcatalyst.receivers.job-lock-lease, refreshed while the job runs) from
+// (service scope, lease logres.receivers.job-lock-lease, refreshed while the job runs) from
 // the default lock store, so [Build] needs one.
 func (r *Receivers) OnScheduledJob(code string, opts JobOptions, h func(ctx context.Context, cx fw.Context, f *Firing) (JobResult, error)) error {
 	if !jobCodeRe.MatchString(code) {

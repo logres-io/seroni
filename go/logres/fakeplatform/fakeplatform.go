@@ -75,7 +75,7 @@ func Start() *Platform {
 	return p
 }
 
-// BaseURL is the address to give the application as flowcatalyst.base-url.
+// BaseURL is the address to give the application as logres.base-url.
 func (p *Platform) BaseURL() string { return p.srv.URL }
 
 // Close stops the fake, dropping connections that are still open.

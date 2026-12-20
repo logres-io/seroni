@@ -42,6 +42,7 @@ flate2 = { workspace = true }
 http-body-util = { workspace = true }
 tokio-stream = { workspace = true }
 tokio-util = { workspace = true }
+tracing = { workspace = true }
 seroni-objectstore = { workspace = true }
 seroni-test = { workspace = true }
 seroni-usecase = { workspace = true }

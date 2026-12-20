@@ -38,7 +38,7 @@ func retryIn(d time.Duration) Disposition {
 }
 
 // Deliver advances a workflow run for one dispatch job delivery. Called by
-// flowcatalyst.ServeWorkflows, the local driver, and workflowtest.
+// logres.ServeWorkflows, the local driver, and workflowtest.
 func (w *Workflows) Deliver(ctx context.Context, cx fw.Context, d Delivery) (Disposition, error) {
 	t, err := w.deliver(ctx, cx, d)
 	return t.answer, err

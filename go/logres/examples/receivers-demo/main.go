@@ -7,7 +7,7 @@
 //	receivers-demo sync    pushes the definitions to the platform (sync --dry-run to preview)
 //
 // Configuration is config/application.yaml; the environment overrides it
-// (DATABASE_INSTANCES_MAIN_URL, FLOWCATALYST_*, HTTP_PORT).
+// (DATABASE_INSTANCES_MAIN_URL, LOGRES_*, HTTP_PORT).
 package main
 
 import (

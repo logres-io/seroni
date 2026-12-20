@@ -84,7 +84,7 @@ class ScheduledJobReceiverTest {
 
   private TestClient start(Consumer<Receivers> registrar, String... env) {
     String[] all = new String[env.length + 2];
-    all[0] = "FLOWCATALYST_RECEIVERS_COMPLETION_RETRY_DELAY";
+    all[0] = "LOGRES_RECEIVERS_COMPLETION_RETRY_DELAY";
     all[1] = "10ms";
     System.arraycopy(env, 0, all, 2, env.length);
     App fw =
@@ -603,7 +603,7 @@ class ScheduledJobReceiverTest {
               Thread.sleep(60_000);
               return JobResult.success();
             },
-            "FLOWCATALYST_RECEIVERS_JOB_TIMEOUT",
+            "LOGRES_RECEIVERS_JOB_TIMEOUT",
             "300ms");
     long started = System.nanoTime();
     fire(client, envelope("i1"));
@@ -629,7 +629,7 @@ class ScheduledJobReceiverTest {
               }
               return JobResult.success();
             },
-            "FLOWCATALYST_RECEIVERS_JOB_TIMEOUT",
+            "LOGRES_RECEIVERS_JOB_TIMEOUT",
             "200ms");
     fire(client, envelope("i1"));
     assertThat(completionOf("i1").get("result").get("error").asString()).startsWith("timed out");
@@ -787,7 +787,7 @@ class ScheduledJobReceiverTest {
               }
               return JobResult.success();
             },
-            "FLOWCATALYST_RECEIVERS_JOB_LOCK_LEASE",
+            "LOGRES_RECEIVERS_JOB_LOCK_LEASE",
             "1s");
     fire(client, envelope("i1"));
     assertThat(inside.await(5, TimeUnit.SECONDS)).isTrue();
@@ -809,7 +809,7 @@ class ScheduledJobReceiverTest {
               release.await(10, TimeUnit.SECONDS);
               return JobResult.success();
             },
-            "FLOWCATALYST_RECEIVERS_JOB_LOCK_LEASE",
+            "LOGRES_RECEIVERS_JOB_LOCK_LEASE",
             "1s");
     fire(client, envelope("i1"));
     Thread.sleep(2_500); // well past the 1 s lease

@@ -125,18 +125,18 @@ class ReceiversEnabledTest {
 
   @Test
   void disabledReceiversMountNothingEvenWithHandlers() {
-    TestClient client = start(BOTH, "FLOWCATALYST_RECEIVERS_ENABLED", "false");
+    TestClient client = start(BOTH, "LOGRES_RECEIVERS_ENABLED", "false");
     assertThat(dispatch(client).status()).isEqualTo(404);
     assertThat(job(client).status()).isEqualTo(404);
     // A route that does not exist has no Allow header either (an existing one would answer 405).
     assertThat(client.get("/fc/dispatch").send().status()).isEqualTo(404);
-    assertThat(logs.text()).contains("handlers are registered").contains("flowcatalyst.receivers.enabled");
+    assertThat(logs.text()).contains("handlers are registered").contains("logres.receivers.enabled");
   }
 
   @Test
   void disabledReceiversNeedNoSecretAndNoWarningWithoutHandlers() {
     TestClient client =
-        start(r -> {}, "FLOWCATALYST_RECEIVERS_ENABLED", "false", "FLOWCATALYST_RECEIVERS_SIGNING_SECRET", null);
+        start(r -> {}, "LOGRES_RECEIVERS_ENABLED", "false", "LOGRES_RECEIVERS_SIGNING_SECRET", null);
     assertThat(dispatch(client).status()).isEqualTo(404);
     assertThat(logs.text()).doesNotContain("handlers are registered");
     assertThat(logs.text()).contains("receiver routes are not mounted");
@@ -148,9 +148,9 @@ class ReceiversEnabledTest {
     TestClient client =
         start(
             DISPATCH_ONLY,
-            "FLOWCATALYST_RECEIVERS_ENABLED",
+            "LOGRES_RECEIVERS_ENABLED",
             "false",
-            "FLOWCATALYST_RECEIVERS_SIGNING_SECRET",
+            "LOGRES_RECEIVERS_SIGNING_SECRET",
             null);
     assertThat(unsignedProbe(client, "/fc/dispatch").status()).isEqualTo(404);
   }

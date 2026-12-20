@@ -111,5 +111,5 @@ func refuse(problems []fw.Problem) error {
 	for _, p := range problems {
 		lines = append(lines, p.Message)
 	}
-	return fmt.Errorf("flowcatalyst: the definitions are not sent: %s", strings.Join(lines, "; "))
+	return fmt.Errorf("logres: the definitions are not sent: %s", strings.Join(lines, "; "))
 }

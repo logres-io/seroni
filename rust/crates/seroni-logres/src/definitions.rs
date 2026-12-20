@@ -320,7 +320,7 @@ impl DeliveryMode {
 }
 
 /// A subscription: delivers event types to a target, an absolute `http(s)` URL or a path that
-/// resolves against `flowcatalyst.subscription-target-base-url` (for one of the service's own
+/// resolves against `logres.subscription-target-base-url` (for one of the service's own
 /// dispatch endpoints, the value of [`crate::Receivers::dispatch_target`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SubscriptionDef {
@@ -998,11 +998,11 @@ fn is_loopback_host(host: &str, ipv6: bool) -> bool {
 /// Configuration inputs controlling scheduled-job target URL resolution (contract section 4c).
 #[derive(Debug, Clone)]
 pub struct JobTargetConfig {
-    /// `flowcatalyst.subscription-target-base-url` (optional).
+    /// `logres.subscription-target-base-url` (optional).
     pub subscription_target_base_url: Option<String>,
-    /// `flowcatalyst.receivers.path` (default `"/fc"`).
+    /// `logres.receivers.path` (default `"/fc"`).
     pub receivers_path: String,
-    /// `flowcatalyst.receivers.enabled` (default `true`).
+    /// `logres.receivers.enabled` (default `true`).
     pub receivers_enabled: bool,
     /// Whether at least one scheduled-job handler is registered on this service.
     pub has_scheduled_job_handler: bool,
@@ -1025,7 +1025,7 @@ impl Default for JobTargetConfig {
 /// # Errors
 ///
 /// Returns startup validation problem messages when any target URL is invalid or uses a relative
-/// path without `flowcatalyst.subscription-target-base-url`.
+/// path without `logres.subscription-target-base-url`.
 pub fn resolve_job_targets(
     jobs: &[ScheduledJobDef],
     cfg: &JobTargetConfig,
@@ -1064,7 +1064,7 @@ pub fn resolve_job_targets(
                     resolved.push(Some(format!("{b}{target}")));
                 } else {
                     problems.push(format!(
-                        "scheduled job '{}': targetUrl '{target}' is a path; set flowcatalyst.subscription-target-base-url",
+                        "scheduled job '{}': targetUrl '{target}' is a path; set logres.subscription-target-base-url",
                         job.code
                     ));
                 }

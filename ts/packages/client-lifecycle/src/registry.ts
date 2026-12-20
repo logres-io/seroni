@@ -385,7 +385,7 @@ export class ClientRegistryBuilder {
       "must be from 1s to 1h",
     );
 
-    const fcRaw = boot.config.getRaw("flowcatalyst.enabled");
+    const fcRaw = boot.config.getRaw("logres.enabled");
     const fcEnabledFromCfg = fcRaw === true || fcRaw === "true";
     const fcEnabled = this.#platformEnabled ?? fcEnabledFromCfg;
     if (this.#isStatic && fcEnabled) {

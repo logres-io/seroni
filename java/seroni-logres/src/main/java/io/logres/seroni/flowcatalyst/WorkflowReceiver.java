@@ -73,7 +73,7 @@ public final class WorkflowReceiver {
     Config config = boot.config();
     if (!client.isEnabled()) {
       LOG.warn(
-          "flowcatalyst: the module is disabled, so nothing delivers durable workflow dispatch jobs");
+          "logres: the module is disabled, so nothing delivers durable workflow dispatch jobs");
       return;
     }
     List<Problem> problems = new ArrayList<>();

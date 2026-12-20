@@ -146,7 +146,7 @@ func TestWithoutAnOperatorsOnlySectionTheGuardChecksNothing(t *testing.T) {
 func TestADisabledModuleRefusesToo(t *testing.T) {
 	t.Parallel()
 	_, err := tryRig(t, rigOptions{
-		env: map[string]string{"FLOWCATALYST_ENABLED": "false"},
+		env: map[string]string{"LOGRES_ENABLED": "false"},
 		definitions: withPartitions(func(fc *logres.Declared) {
 			fc.Definitions("own").Role(logres.NewRole("operator", "orders:admin:partitions:view").WithClientManaged())
 		}),

@@ -148,7 +148,7 @@ func TestPlatformReadsVector(t *testing.T) {
 
 func TestADisabledPlatformAnswers503ForEverySection(t *testing.T) {
 	t.Parallel()
-	r := startRig(t, rigOptions{env: map[string]string{"FLOWCATALYST_ENABLED": "false"}})
+	r := startRig(t, rigOptions{env: map[string]string{"LOGRES_ENABLED": "false"}})
 	for _, path := range []string{"/api/admin/event-types", "/api/admin/event-types/et_1", "/api/admin/roles", "/api/admin/roles/orders:clerk"} {
 		a := r.get(path, []string{"orders:admin:*:*"})
 		if a.status != 503 || a.tree()["error"] != "PLATFORM_NOT_CONFIGURED" {
@@ -163,9 +163,9 @@ func TestADisabledPlatformAnswers503ForEverySection(t *testing.T) {
 func TestTheSectionsMustBeForTheConfiguredApplication(t *testing.T) {
 	t.Parallel()
 	_, err := tryRig(t, rigOptions{
-		env: map[string]string{"FLOWCATALYST_APPLICATION": "billing"},
+		env: map[string]string{"LOGRES_APPLICATION": "billing"},
 	})
-	if err == nil || !strings.Contains(err.Error(), "for application 'orders' but flowcatalyst.application is 'billing'") {
+	if err == nil || !strings.Contains(err.Error(), "for application 'orders' but logres.application is 'billing'") {
 		t.Fatalf("got %v", err)
 	}
 }

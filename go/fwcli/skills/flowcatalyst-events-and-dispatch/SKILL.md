@@ -56,9 +56,9 @@ delivery. The row is the one `usecase.NewDispatchJob` writes; keep that string f
 at run time, a payload that is not JSON, or a pattern. `Platform.JobTypes` lists the received ones;
 declare one you only send with `d.Definitions(mod).JobTypes(...)`. A code has one payload type. TypeScript's payload type is a schema (`jobType(code, schema)`, lint rule `job-type`; sent-only ones in `definitions.jobTypes`, listed by the built module's `jobTypes()`).
 
-A named endpoint is `POST {flowcatalyst.receivers.path}/dispatch/{endpoint}` (prefix `/fc` by
+A named endpoint is `POST {logres.receivers.path}/dispatch/{endpoint}` (prefix `/fc` by
 default), its name `[a-z0-9][a-z0-9._-]{0,63}`; a subscription's target is that path on
-`flowcatalyst.subscription-target-base-url`. A job (or timer) to your own endpoint targets what
+`logres.subscription-target-base-url` (the settings are `logres.*`; the older spelling `flowcatalyst.*` is still read, with a warning). A job (or timer) to your own endpoint targets what
 `Platform.DispatchTarget` (Java `Receivers.dispatchTarget`, Rust `Receivers::dispatch_target`,
 TypeScript `receivers.dispatchTarget`) returns: ask once during wiring and pass the string to the use case. In Go `d` is
 `logres.Declare(app)` and `fc` is `logres.Build`.

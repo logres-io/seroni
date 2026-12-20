@@ -48,10 +48,22 @@ impl fmt::Display for Raw {
 pub(crate) struct Leaf {
     pub(crate) value: Option<Raw>,
     pub(crate) source: String,
+    /// The legacy key the value was given under, when the file gave it under one and the loader
+    /// read it as the canonical key (config-and-code contract section 8a, item 4).
+    pub(crate) legacy: Option<String>,
 }
 
 /// Flattened file contents, later files already applied, in first-seen order.
 pub(crate) type Leaves = IndexMap<String, Leaf>;
+
+/// Merges one file's own leaves into the leaves of the files before it: a later file replaces a
+/// key, but a null (or an empty mapping) never hides a value from an earlier file.
+pub(crate) fn merge_leaf(into: &mut Leaves, key: String, leaf: Leaf) {
+    if leaf.value.is_none() && into.contains_key(&key) {
+        return;
+    }
+    into.insert(key, leaf);
+}
 
 /// Reads one YAML file if it exists, flattening it into `into`; problems are appended.
 pub(crate) fn read_yaml(file: &Path, into: &mut Leaves, problems: &mut Vec<Problem>) {
@@ -149,6 +161,7 @@ fn put(path: String, value: Value, source: &str, into: &mut Leaves) {
         Leaf {
             value: leaf,
             source: source.to_owned(),
+            legacy: None,
         },
     );
 }

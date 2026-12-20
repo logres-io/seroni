@@ -54,7 +54,7 @@ impl PlatformSecretStore {
         }
         if !platform.enabled() {
             return Err(SecretStoreError::Store(
-                "flowcatalyst platform client is disabled".to_owned(),
+                "the Logres platform client is disabled".to_owned(),
             ));
         }
         Ok(Self {

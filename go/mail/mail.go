@@ -16,7 +16,7 @@
 // the application rendered (a templ component with the recipient's language for the HTML, a plain
 // function for the text), and added to a use case's plan as the step [Mails.Mail] returns, or sent
 // outside a use case with [Mails.Send]. Outcomes (sent, delivered, bounced, complained, dropped) come back as
-// platform events, received on a named dispatch endpoint with flowcatalyst.OnMailOutcomes.
+// platform events, received on a named dispatch endpoint with logres.OnMailOutcomes.
 //
 //	var InvoiceIssued = mail.NewType("orders:billing:invoice:issued", "Invoice issued",
 //		"Sent to the customer when an invoice is issued.", mail.RepeatWindow(time.Hour))

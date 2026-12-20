@@ -79,12 +79,12 @@ public final class TicketsE2e {
     env.put("DATABASE_INSTANCES_MAIN_URL", pg.jdbcUrl());
     env.put("DATABASE_INSTANCES_MAIN_USERNAME", pg.username());
     env.put("DATABASE_INSTANCES_MAIN_PASSWORD", pg.password());
-    env.put("FLOWCATALYST_ENABLED", "true");
-    env.put("FLOWCATALYST_BASE_URL", platform.baseUrl());
-    env.put("FLOWCATALYST_CLIENT_ID", FakePlatform.CLIENT_ID);
-    env.put("FLOWCATALYST_CLIENT_SECRET", FakePlatform.CLIENT_SECRET);
-    env.put("FLOWCATALYST_SUBSCRIPTION_TARGET_BASE_URL", "http://127.0.0.1:" + appPort);
-    env.put("FLOWCATALYST_RECEIVERS_SIGNING_SECRET", Deliveries.SECRET);
+    env.put("LOGRES_ENABLED", "true");
+    env.put("LOGRES_BASE_URL", platform.baseUrl());
+    env.put("LOGRES_CLIENT_ID", FakePlatform.CLIENT_ID);
+    env.put("LOGRES_CLIENT_SECRET", FakePlatform.CLIENT_SECRET);
+    env.put("LOGRES_SUBSCRIPTION_TARGET_BASE_URL", "http://127.0.0.1:" + appPort);
+    env.put("LOGRES_RECEIVERS_SIGNING_SECRET", Deliveries.SECRET);
     env.put("TICKETS_NOTIFIER_BASE_URL", notifier.baseUrl());
     env.put("TICKETS_NOTIFY_ACME__NOTIFY_KEY", "key-acme-e2e-only");
     env.put("TICKETS_NOTIFY_GLOBEX__NOTIFY_KEY", "key-globex-e2e-only");

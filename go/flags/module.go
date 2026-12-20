@@ -144,7 +144,7 @@ func Build(ctx context.Context, b *fw.Boot, d *Declared, opts ...BuildOption) (*
 		return nil, &fw.StartupError{Problems: []fw.Problem{{
 			Module:  ModuleID,
 			Key:     "flags.driver",
-			Message: "missing flag store driver; pass flags.WithDriver(...) (for example dbflags.Driver(db), flowcatalyst.PlatformFlags(...), or flags.Memory(nil) in tests)",
+			Message: "missing flag store driver; pass flags.WithDriver(...) (for example dbflags.Driver(db), logres.PlatformFlags(...), or flags.Memory(nil) in tests)",
 		}}}
 	}
 	defs := d.Definitions()

@@ -2,7 +2,7 @@ import type { Declarations } from "@seroni/core";
 
 /**
  * The `Declarations` a module's `declare` is given, for a test that declares one module on its own, outside an `App`: a
- * setting is its spec, migrations are dropped, and the three members that need an app to mean anything refuse.
+ * setting is its spec, migrations are dropped, and the four members that need an app to mean anything refuse.
  */
 export function standaloneDeclarations(moduleId: string): Declarations {
   const unsupported = (member: string): never => {
@@ -14,6 +14,7 @@ export function standaloneDeclarations(moduleId: string): Declarations {
     migrations: () => {},
     declarationCommand: () => unsupported("declarationCommand"),
     claimComponent: () => unsupported("claimComponent"),
+    claimLegacyComponent: () => unsupported("claimLegacyComponent"),
     instances: () => unsupported("instances"),
   };
 }

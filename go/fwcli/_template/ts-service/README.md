@@ -57,8 +57,8 @@ To use a PostgreSQL of your own instead, pass `--no-app-db` and set `database.in
 `seroni new` registered nothing with the platform. Before the first deploy an anchor administrator
 creates the application `sample-app`, its service account and its login client (a public client
 with `{public base URL}/auth/callback`). The deployment sets the values they give as environment
-variables, with `FLOWCATALYST_ENABLED=true`, `FLOWCATALYST_BASE_URL`,
-`FLOWCATALYST_RECEIVERS_SIGNING_SECRET`, `FLOWCATALYST_SUBSCRIPTION_TARGET_BASE_URL` (the service's
+variables, with `LOGRES_ENABLED=true`, `LOGRES_BASE_URL`,
+`LOGRES_RECEIVERS_SIGNING_SECRET`, `LOGRES_SUBSCRIPTION_TARGET_BASE_URL` (the older spelling `flowcatalyst.*` / `FLOWCATALYST_*` is still read, with a warning at start-up; the service's
 own address as the platform reaches it: the review timer is delivered to
 `{it}/fc/dispatch/sample-items-review`) and `AUTH_COOKIE_KEYS` (from `make cookie-key`; the same on
 every replica, and to change it put the new key first and keep the old one for a day). Every deploy

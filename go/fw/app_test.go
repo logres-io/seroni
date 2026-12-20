@@ -290,7 +290,7 @@ func TestHealthCriticalityAndOverrides(t *testing.T) {
 		t.Errorf("slow: %v, want TimedOut", res.Status)
 	}
 	if res, _ := rep.Result("flowcatalyst"); res.Status != fw.Down || res.Reason != "platform down" {
-		t.Errorf("flowcatalyst: %+v", res)
+		t.Errorf("logres: %+v", res)
 	}
 }
 

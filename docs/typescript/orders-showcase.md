@@ -293,7 +293,7 @@ comes back as `400 VALIDATION` mapped onto the field.
 - A repository that loads another client's row (`CROSS_CLIENT_WRITE` on `Loaded`), or whose `update`
   ignores the version: caught by the repository contract tests, not by types.
 - Load once: a rule, not a type, as in Java and Rust.
-- The application segment of an event type equals `flowcatalyst.application`: start-up.
+- The application segment of an event type equals `logres.application`: start-up.
 - Configuration values: start-up, every problem at once.
 - Anything a cast could defeat: the seals and brands hold only while lint forbids `as`.
 

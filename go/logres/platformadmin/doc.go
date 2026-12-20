@@ -2,7 +2,7 @@
 // about the application (admin contract sections 11 and 12): event types and roles ([Catalog]), users
 // and invitations ([Users]) and events and dispatch jobs ([Activity]). Each section adds itself to
 // the registry of package admin at declaration time and is bound in the build function with the
-// application's [flowcatalyst.PlatformClient].
+// application's [logres.PlatformClient].
 //
 // The platform is called with the application's own service account, after the operation gate has
 // checked the signed-in user's admin permission; a refused user never reaches the platform. The

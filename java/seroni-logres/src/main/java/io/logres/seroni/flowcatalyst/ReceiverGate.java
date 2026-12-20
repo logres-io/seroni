@@ -60,7 +60,7 @@ final class ReceiverGate {
     if (verdict instanceof DeliverySignature.Invalid(DeliverySignature.Failure failure)) {
       // Only the failure code and the framework's own correlation id: never header values.
       LOG.warn(
-          "flowcatalyst: refused a delivery to {}: {} (correlation {})",
+          "logres: refused a delivery to {}: {} (correlation {})",
           route,
           failure,
           request.correlationId());

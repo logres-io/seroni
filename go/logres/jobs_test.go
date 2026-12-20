@@ -391,7 +391,7 @@ func TestACompletionThatKeepsFailingIsLoggedAtErrorAfterFourAttempts(t *testing.
 	r := jobRig(t, okJob, logres.JobOptions{}, rigOptions{platform: p})
 	r.fire(firingJSON(nil))
 	waitFor(t, "the ERROR line", func() bool {
-		return r.logs.has("ERROR flowcatalyst: could not report SUCCESS for scheduled job nightly-export")
+		return r.logs.has("ERROR logres: could not report SUCCESS for scheduled job nightly-export")
 	})
 	if n := len(p.calls("complete")); n != 4 {
 		t.Fatalf("%d calls, want 4", n)
@@ -401,7 +401,7 @@ func TestACompletionThatKeepsFailingIsLoggedAtErrorAfterFourAttempts(t *testing.
 func TestTheRetryDelayDoublesFromTheSetting(t *testing.T) {
 	p := newFakePlatform(t)
 	p.failInstanceCalls("complete", 503, 3)
-	r := jobRig(t, okJob, logres.JobOptions{}, rigOptions{platform: p, env: map[string]string{"FLOWCATALYST_RECEIVERS_COMPLETION_RETRY_DELAY": "60ms"}})
+	r := jobRig(t, okJob, logres.JobOptions{}, rigOptions{platform: p, env: map[string]string{"LOGRES_RECEIVERS_COMPLETION_RETRY_DELAY": "60ms"}})
 	start := time.Now()
 	r.fire(firingJSON(nil))
 	waitFor(t, "4 completion calls", func() bool { return len(p.calls("complete")) == 4 })
@@ -461,7 +461,7 @@ func TestWithoutAnEnvelopeTimeoutTheSettingApplies(t *testing.T) {
 	r := jobRig(t, func(ctx context.Context, _ fw.Context, _ *logres.Firing) (logres.JobResult, error) {
 		<-ctx.Done()
 		return nil, ctx.Err()
-	}, logres.JobOptions{}, rigOptions{env: map[string]string{"FLOWCATALYST_RECEIVERS_JOB_TIMEOUT": "150ms"}})
+	}, logres.JobOptions{}, rigOptions{env: map[string]string{"LOGRES_RECEIVERS_JOB_TIMEOUT": "150ms"}})
 	r.fire(firingJSON(nil))
 	c := r.completions(t, 1)[0]
 	if !strings.Contains(c.body, `"error":"timed out after 150ms"`) {
@@ -476,7 +476,7 @@ func TestATimedOutHandlerThatIgnoresCancellationKeepsTheLockUntilItStops(t *test
 		started <- struct{}{}
 		<-release // ignores the context
 		return logres.Success{}, nil
-	}, logres.JobOptions{}, rigOptions{env: map[string]string{"FLOWCATALYST_RECEIVERS_JOB_TIMEOUT": "100ms"}})
+	}, logres.JobOptions{}, rigOptions{env: map[string]string{"LOGRES_RECEIVERS_JOB_TIMEOUT": "100ms"}})
 	r.fire(firingJSON(nil))
 	<-started
 	r.completions(t, 1) // timed out: reported at once
@@ -635,7 +635,7 @@ func TestALostLockCancelsTheHandlerAndReportsFailure(t *testing.T) {
 		return nil, ctx.Err()
 	}, logres.JobOptions{}, rigOptions{
 		clock: clk, lockFactory: factory,
-		env: map[string]string{"FLOWCATALYST_RECEIVERS_JOB_LOCK_LEASE": "1s"},
+		env: map[string]string{"LOGRES_RECEIVERS_JOB_LOCK_LEASE": "1s"},
 	})
 	r.fire(firingJSON(nil))
 	<-started
@@ -666,7 +666,7 @@ func TestTheLeaseIsRefreshedSoALongRunKeepsTheLock(t *testing.T) {
 		close(started)
 		<-release
 		return logres.Success{}, nil
-	}, logres.JobOptions{}, rigOptions{clock: sys, lockFactory: factory, env: map[string]string{"FLOWCATALYST_RECEIVERS_JOB_LOCK_LEASE": "1s"}})
+	}, logres.JobOptions{}, rigOptions{clock: sys, lockFactory: factory, env: map[string]string{"LOGRES_RECEIVERS_JOB_LOCK_LEASE": "1s"}})
 	fireNow := func(instance string) reply {
 		ts := sys.Now().UTC().Format("2006-01-02T15:04:05.000Z")
 		body := firingJSON(map[string]string{"instanceId": `"` + instance + `"`, "firedAt": `"` + ts + `"`})
@@ -749,7 +749,7 @@ func TestAnExclusiveFiringForAnAlwaysConcurrentJobIsRefusedAndReported(t *testin
 	if b := c.json(t); b["status"] != "FAILURE" || !strings.Contains(c.body, `"reason":"not-registered-for-exclusive-run"`) || !strings.Contains(c.body, `"skipped":true`) {
 		t.Fatalf("completion %s", c.body)
 	}
-	if ran.Load() || !r.logs.has("ERROR flowcatalyst: scheduled job nightly-export instance sji_0HZXEQ5Y8JY5Z was not run") {
+	if ran.Load() || !r.logs.has("ERROR logres: scheduled job nightly-export instance sji_0HZXEQ5Y8JY5Z was not run") {
 		t.Fatalf("ran=%v\n%s", ran.Load(), r.logs.all())
 	}
 	// untracked: refused silently (logged), not reported
@@ -832,7 +832,7 @@ func TestALockLostAfterATimeoutIsNotReportedASecondTime(t *testing.T) {
 		<-release // ignores its context
 		return logres.Success{}, nil
 	}, logres.JobOptions{}, rigOptions{clock: clk, lockFactory: factory, env: map[string]string{
-		"FLOWCATALYST_RECEIVERS_JOB_TIMEOUT": "100ms", "FLOWCATALYST_RECEIVERS_JOB_LOCK_LEASE": "1s",
+		"LOGRES_RECEIVERS_JOB_TIMEOUT": "100ms", "LOGRES_RECEIVERS_JOB_LOCK_LEASE": "1s",
 	}})
 	r.fire(firingJSON(nil))
 	<-started

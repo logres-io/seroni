@@ -24,7 +24,7 @@ import org.junit.jupiter.api.io.TempDir;
  */
 class DispatchTargetTest {
 
-  static final String BASE = "FLOWCATALYST_SUBSCRIPTION_TARGET_BASE_URL";
+  static final String BASE = "LOGRES_SUBSCRIPTION_TARGET_BASE_URL";
 
   @TempDir Path dir;
 
@@ -89,7 +89,7 @@ class DispatchTargetTest {
     assertThat(
             target(
                 Receiving.env(
-                    platform, BASE, "https://orders.example.com", "FLOWCATALYST_RECEIVERS_PATH", "/hooks/platform"),
+                    platform, BASE, "https://orders.example.com", "LOGRES_RECEIVERS_PATH", "/hooks/platform"),
                 "reminders"))
         .hasToString("https://orders.example.com/hooks/platform/dispatch/reminders");
   }
@@ -97,7 +97,7 @@ class DispatchTargetTest {
   @Test
   void itWorksWithTheModuleDisabledAndWithNoHandlerOnTheEndpoint() {
     // nothing ties a target to a registered endpoint, and the module need not be enabled
-    assertThat(target(Map.of("FLOWCATALYST_ENABLED", "false", BASE, "https://orders.example.com"), "reminders"))
+    assertThat(target(Map.of("LOGRES_ENABLED", "false", BASE, "https://orders.example.com"), "reminders"))
         .hasToString("https://orders.example.com/fc/dispatch/reminders");
   }
 
@@ -106,14 +106,14 @@ class DispatchTargetTest {
     assertThat(
             target(
                 Receiving.env(
-                    platform, BASE, "https://orders.example.com", "FLOWCATALYST_RECEIVERS_ENABLED", "false"),
+                    platform, BASE, "https://orders.example.com", "LOGRES_RECEIVERS_ENABLED", "false"),
                 "reminders"))
         .hasToString("https://orders.example.com/fc/dispatch/reminders");
   }
 
   @Test
   void aMalformedNameIsRefusedInTheWordsOfARegistration() {
-    app = Receiving.start(dir, Map.of("FLOWCATALYST_ENABLED", "false", BASE, "https://orders.example.com"), () -> NOW);
+    app = Receiving.start(dir, Map.of("LOGRES_ENABLED", "false", BASE, "https://orders.example.com"), () -> NOW);
     Receivers receivers = app.services().receivers();
 
     for (String name : new String[] {"BadName", "a/b", "-reminders", "a b", "../scheduled-jobs", "a".repeat(65)}) {
@@ -137,20 +137,20 @@ class DispatchTargetTest {
     for (String endpoint : new String[] {"reminders", ""}) {
       assertThatIllegalStateException()
           .isThrownBy(() -> enabled.dispatchTarget(endpoint))
-          .withMessageContaining("flowcatalyst.subscription-target-base-url is not set")
+          .withMessageContaining("logres.subscription-target-base-url is not set")
           .withMessageContaining("must be an absolute URL");
     }
     app.close();
 
-    app = Receiving.start(dir, Map.of("FLOWCATALYST_ENABLED", "false"), () -> NOW);
+    app = Receiving.start(dir, Map.of("LOGRES_ENABLED", "false"), () -> NOW);
     Receivers disabled = app.services().receivers();
     assertThatIllegalStateException()
         .isThrownBy(() -> disabled.dispatchTarget("reminders"))
-        .withMessageContaining("flowcatalyst.subscription-target-base-url is not set");
+        .withMessageContaining("logres.subscription-target-base-url is not set");
     // a registry made by hand, as a test makes one, knows no base URL either
     assertThatIllegalStateException()
         .isThrownBy(() -> new Receivers().dispatchTarget("reminders"))
-        .withMessageContaining("flowcatalyst.subscription-target-base-url is not set");
+        .withMessageContaining("logres.subscription-target-base-url is not set");
   }
 
   private URI target(Map<String, String> env, String endpoint) {

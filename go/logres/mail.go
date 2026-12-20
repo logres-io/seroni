@@ -18,7 +18,7 @@ type MailTypes interface {
 }
 
 // WithMail gives the module the application's message types (mail contract section 2): Build
-// checks that each code starts with flowcatalyst.application, and sync (and sync on boot) sends
+// checks that each code starts with logres.application, and sync (and sync on boot) sends
 // them to POST /api/applications/{app}/mail-types/sync as the category [CategoryMailTypes], after
 // the event types.
 func WithMail(m MailTypes) BuildOption { return func(c *buildConfig) { c.mail = m } }
@@ -268,7 +268,7 @@ type MailOutcomeHandler func(ctx context.Context, cx fw.Context, meta DeliveryMe
 const MailOutcomesEndpoint = "mail-outcomes"
 
 // OnMailOutcomes receives the platform's mail outcome events (mail contract section 9) on the named
-// dispatch endpoint POST {flowcatalyst.receivers.path}/dispatch/{endpoint}, never chained inside
+// dispatch endpoint POST {logres.receivers.path}/dispatch/{endpoint}, never chained inside
 // another handler: it registers h there for [MailOutcomePattern], and declares the subscription that
 // delivers them, code "mail-outcomes" for the endpoint of that name and "mail-outcomes-{endpoint}"
 // otherwise (a dot in the endpoint becomes a dash), to the event types of [MailOutcomeEvents],
@@ -280,7 +280,7 @@ const MailOutcomesEndpoint = "mail-outcomes"
 // without its data.
 //
 // Call it in the build function, after [Build] and before [Platform.Routes]. With
-// flowcatalyst.enabled true it needs flowcatalyst.subscription-target-base-url (a *fw.StartupError
+// logres.enabled true it needs logres.subscription-target-base-url (a *fw.StartupError
 // otherwise); with the module disabled it registers the handler and declares nothing.
 func OnMailOutcomes(p *Platform, endpoint string, h MailOutcomeHandler) error {
 	if h == nil {
@@ -309,7 +309,7 @@ func OnMailOutcomes(p *Platform, endpoint string, h MailOutcomeHandler) error {
 		o, known, err := decodeMailOutcome(d.Meta.EventType, data)
 		switch {
 		case !known:
-			p.log.WarnContext(ctx, "flowcatalyst: a mail outcome of a type this version does not know was acknowledged",
+			p.log.WarnContext(ctx, "logres: a mail outcome of a type this version does not know was acknowledged",
 				"event_type", d.Meta.EventType, "job_id", d.Meta.JobID)
 			return Ack{}, nil
 		case err != nil:

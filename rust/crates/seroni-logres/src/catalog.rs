@@ -343,7 +343,7 @@ impl ModuleDefinitions<'_> {
 #[derive(Clone, Default)]
 pub struct CatalogConfig<'a> {
     /// How a path target and a scheduled job without a target resolve
-    /// (`flowcatalyst.subscription-target-base-url`, the receivers' path and state).
+    /// (`logres.subscription-target-base-url`, the receivers' path and state).
     pub targets: JobTargetConfig,
     /// The registered admin sections, for the operators-only check on client-managed roles.
     pub admin_sections: &'a [AdminSection],
@@ -661,7 +661,7 @@ impl Validation<'_> {
             .is_some_and(|b| !b.trim().is_empty())
     }
 
-    /// A path target against `flowcatalyst.subscription-target-base-url`: the base without a
+    /// A path target against `logres.subscription-target-base-url`: the base without a
     /// trailing slash, then the path. Anything else is sent as declared.
     fn resolve_target(&self, target: &str) -> String {
         let target = target.trim();
@@ -829,7 +829,7 @@ impl Validation<'_> {
                     module,
                     &s.code,
                     format!(
-                        "target '{target}' is a path; set flowcatalyst.subscription-target-base-url or use an absolute URL"
+                        "target '{target}' is a path; set logres.subscription-target-base-url or use an absolute URL"
                     ),
                 );
             }

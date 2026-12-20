@@ -57,7 +57,7 @@ final class PlatformActivityAdmin {
       throw new IllegalStateException(
           "PlatformActivityAdmin is for application '"
               + application.value()
-              + "' but flowcatalyst.application is '"
+              + "' but logres.application is '"
               + client.application().value()
               + "'");
     }

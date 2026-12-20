@@ -492,7 +492,7 @@ async fn a_disabled_module_and_a_bad_argument_exit_2_and_send_nothing() {
     assert_eq!(command.execute(&[], &mut out).await, 2);
     assert_eq!(
         String::from_utf8(out).unwrap(),
-        "flowcatalyst is disabled (flowcatalyst.enabled=false); nothing to sync\n"
+        "Logres is disabled (logres.enabled=false); nothing to sync\n"
     );
     let mut out = Vec::new();
     assert_eq!(
@@ -556,7 +556,7 @@ fn the_catalog_reports_every_problem_naming_the_module() {
         "orders: orders:sales:order:closed: duplicate event type, already declared by module 'orders'",
         "orders: no-events: a subscription needs at least one event type",
         "orders: bad-target: target must be an absolute http(s) URL or a path starting with '/'",
-        "orders: path-target: target '/fc/dispatch' is a path; set flowcatalyst.subscription-target-base-url",
+        "orders: path-target: target '/fc/dispatch' is a path; set logres.subscription-target-base-url",
         "orders: five-fields: cron '0 2 * * *' must have 6 fields",
         "orders: Nightly: scheduled job code must match",
         "orders: Not A Slug: documentation slug must be kebab-case",
@@ -1191,7 +1191,8 @@ impl Module for SyncOnBootTestModule {
     }
 
     fn declare(self, d: &mut Declarations<'_>) -> Self::Declared {
-        d.claim_component("flowcatalyst");
+        d.claim_component("logres");
+        d.claim_legacy_component("flowcatalyst");
         d.setting(settings::SYNC_ON_BOOT)
     }
 }
@@ -1225,7 +1226,7 @@ async fn sync_on_boot_runs_all_categories_in_started_and_never_stops_startup_on_
     // 1. Enabled + platform healthy -> runs full sync synchronously during start().
     let (base, fake) = start_fake().await;
     let (built, _) = boot_with_sync_on_boot(
-        &[("FLOWCATALYST_SYNC_ON_BOOT", "true")],
+        &[("LOGRES_SYNC_ON_BOOT", "true")],
         client(&base, true),
         catalog(&all_categories_definitions()),
     )
@@ -1267,7 +1268,7 @@ async fn sync_on_boot_runs_all_categories_in_started_and_never_stops_startup_on_
     let platform = client(&base, true);
     let cat = catalog(&all_categories_definitions());
     let (built, _) = boot_with_sync_on_boot(
-        &[("FLOWCATALYST_SYNC_ON_BOOT", "true")],
+        &[("LOGRES_SYNC_ON_BOOT", "true")],
         Arc::clone(&platform),
         cat.clone(),
     )
@@ -1287,8 +1288,36 @@ async fn sync_on_boot_runs_all_categories_in_started_and_never_stops_startup_on_
 }
 
 #[tokio::test]
+async fn sync_on_boot_is_still_read_under_its_legacy_key_flowcatalyst_sync_on_boot() {
+    // The legacy spelling (`flowcatalyst.sync.on-boot`, env FLOWCATALYST_SYNC_ON_BOOT) is read
+    // like the canonical one (config-and-code contract section 8a).
+    let (base, fake) = start_fake().await;
+    let (built, _) = boot_with_sync_on_boot(
+        &[("FLOWCATALYST_SYNC_ON_BOOT", "true")],
+        client(&base, true),
+        catalog(&all_categories_definitions()),
+    )
+    .await;
+    let running = built.start().await.unwrap();
+    assert_eq!(
+        fake.paths().len(),
+        13,
+        "the legacy variable turns sync on boot on"
+    );
+    running.shutdown().await;
+
+    // Both spellings given is a start-up problem, even with equal values.
+    let mut app = AppBuilder::new(AppName::of("orders")).environment(Environment::from_pairs([
+        ("LOGRES_SYNC_ON_BOOT", "true"),
+        ("FLOWCATALYST_SYNC_ON_BOOT", "true"),
+    ]));
+    let _ = app.module(SyncOnBootTestModule);
+    assert!(app.configure().await.is_err());
+}
+
+#[tokio::test]
 async fn sync_on_boot_skips_when_off_by_default_or_platform_disabled_or_running_command() {
-    // 1. Default (flowcatalyst.sync.on-boot unset -> false): zero requests.
+    // 1. Default (logres.sync.on-boot unset -> false): zero requests.
     let (base, fake) = start_fake().await;
     let (built, _) = boot_with_sync_on_boot(
         &[],
@@ -1300,19 +1329,15 @@ async fn sync_on_boot_skips_when_off_by_default_or_platform_disabled_or_running_
     assert!(fake.calls().is_empty(), "sync on boot is off by default");
     running.shutdown().await;
 
-    // 2. flowcatalyst.sync.on-boot=true, flowcatalyst.enabled=false: skipped cleanly.
+    // 2. logres.sync.on-boot=true, logres.enabled=false: skipped cleanly.
     let (base, fake) = start_fake().await;
     let disabled = client(&base, false);
     let cat = catalog(&all_categories_definitions());
     let hook = SyncOnBoot::new(Arc::clone(&disabled), Arc::new(cat.clone()), true);
     assert!(!hook.is_active());
     assert!(hook.run().await.is_none());
-    let (built, _) = boot_with_sync_on_boot(
-        &[("FLOWCATALYST_SYNC_ON_BOOT", "true")],
-        disabled,
-        cat.clone(),
-    )
-    .await;
+    let (built, _) =
+        boot_with_sync_on_boot(&[("LOGRES_SYNC_ON_BOOT", "true")], disabled, cat.clone()).await;
     let running = built.start().await.unwrap();
     assert!(
         fake.calls().is_empty(),
@@ -1320,14 +1345,10 @@ async fn sync_on_boot_skips_when_off_by_default_or_platform_disabled_or_running_
     );
     running.shutdown().await;
 
-    // 3. Running the `sync` CLI command with FLOWCATALYST_SYNC_ON_BOOT=true does not double-sync.
+    // 3. Running the `sync` CLI command with LOGRES_SYNC_ON_BOOT=true does not double-sync.
     let (base, fake) = start_fake().await;
-    let (built, _) = boot_with_sync_on_boot(
-        &[("FLOWCATALYST_SYNC_ON_BOOT", "true")],
-        client(&base, true),
-        cat,
-    )
-    .await;
+    let (built, _) =
+        boot_with_sync_on_boot(&[("LOGRES_SYNC_ON_BOOT", "true")], client(&base, true), cat).await;
     let mut out = Vec::new();
     let exit = built.run_command("sync", Vec::new(), &mut out).await;
     assert_eq!(exit, Some(ExitCode::SUCCESS));
@@ -1337,11 +1358,9 @@ async fn sync_on_boot_skips_when_off_by_default_or_platform_disabled_or_running_
         "command runs sync once; started actions do not run for a command"
     );
 
-    // 4. Malformed FLOWCATALYST_SYNC_ON_BOOT fails configuration.
-    let mut app = AppBuilder::new(AppName::of("orders")).environment(Environment::from_pairs([(
-        "FLOWCATALYST_SYNC_ON_BOOT",
-        "maybe",
-    )]));
+    // 4. Malformed LOGRES_SYNC_ON_BOOT fails configuration.
+    let mut app = AppBuilder::new(AppName::of("orders"))
+        .environment(Environment::from_pairs([("LOGRES_SYNC_ON_BOOT", "maybe")]));
     let _ = app.module(SyncOnBootTestModule);
     assert!(app.configure().await.is_err());
 }

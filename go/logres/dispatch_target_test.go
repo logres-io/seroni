@@ -12,7 +12,7 @@ import (
 // application sends to itself (flowcatalyst contract section 4, named dispatch endpoints):
 // Platform.DispatchTarget.
 
-const targetBaseEnv = "FLOWCATALYST_SUBSCRIPTION_TARGET_BASE_URL"
+const targetBaseEnv = "LOGRES_SUBSCRIPTION_TARGET_BASE_URL"
 
 func TestTheTargetOfANamedDispatchEndpointIsTheBaseTheReceiversPathAndTheName(t *testing.T) {
 	var wired string
@@ -67,7 +67,7 @@ func TestTheTargetOfADispatchEndpointFollowsTheSettings(t *testing.T) {
 			"https://gateway.example.com/orders/fc/dispatch",
 		},
 		"another receivers path": {
-			map[string]string{targetBaseEnv: "https://orders.example.com", "FLOWCATALYST_RECEIVERS_PATH": "/hooks/platform"},
+			map[string]string{targetBaseEnv: "https://orders.example.com", "LOGRES_RECEIVERS_PATH": "/hooks/platform"},
 			"reminders",
 			"https://orders.example.com/hooks/platform/dispatch/reminders",
 		},
@@ -78,12 +78,12 @@ func TestTheTargetOfADispatchEndpointFollowsTheSettings(t *testing.T) {
 		},
 		// nothing ties a target to a registered endpoint, and the module need not be enabled
 		"a disabled module": {
-			map[string]string{targetBaseEnv: "https://orders.example.com", "FLOWCATALYST_ENABLED": "false"},
+			map[string]string{targetBaseEnv: "https://orders.example.com", "LOGRES_ENABLED": "false"},
 			"reminders",
 			"https://orders.example.com/fc/dispatch/reminders",
 		},
 		"receivers that are not mounted": {
-			map[string]string{targetBaseEnv: "https://orders.example.com", "FLOWCATALYST_RECEIVERS_ENABLED": "false"},
+			map[string]string{targetBaseEnv: "https://orders.example.com", "LOGRES_RECEIVERS_ENABLED": "false"},
 			"reminders",
 			"https://orders.example.com/fc/dispatch/reminders",
 		},
@@ -113,12 +113,12 @@ func TestTheTargetOfADispatchEndpointRefusesAMalformedNameAndAServiceWithoutABas
 	// no base URL: enabled or not, a named endpoint or the default one
 	for name, env := range map[string]map[string]string{
 		"enabled":  nil,
-		"disabled": {"FLOWCATALYST_ENABLED": "false"},
+		"disabled": {"LOGRES_ENABLED": "false"},
 	} {
 		none := startRig(t, rigOptions{env: env})
 		for _, endpoint := range []string{"reminders", ""} {
 			got, err := none.fc.DispatchTarget(endpoint)
-			if err == nil || got != "" || !strings.Contains(err.Error(), "flowcatalyst.subscription-target-base-url is not set") ||
+			if err == nil || got != "" || !strings.Contains(err.Error(), "logres.subscription-target-base-url is not set") ||
 				!strings.Contains(err.Error(), "must be an absolute URL") {
 				t.Errorf("%s, endpoint %q, without a base URL: %q %v", name, endpoint, got, err)
 			}

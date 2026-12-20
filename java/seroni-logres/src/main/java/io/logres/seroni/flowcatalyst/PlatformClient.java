@@ -18,7 +18,7 @@ import tools.jackson.databind.JsonNode;
  * authenticated with OAuth2 client credentials (the application's service account).
  *
  * <p>Application code uses this wrapper. SDK types appear in one place only, {@link #sdk()}, the
- * escape hatch for platform APIs the wrapper has no method for. When {@code flowcatalyst.enabled}
+ * escape hatch for platform APIs the wrapper has no method for. When {@code logres.enabled}
  * is false the instance exists but {@link #isEnabled()} is false and every other method throws
  * {@link IllegalStateException}.
  */
@@ -109,14 +109,14 @@ public final class PlatformClient {
   /**
    * Whether the module is enabled and this client can talk to the platform.
    *
-   * @return false when {@code flowcatalyst.enabled} is false
+   * @return false when {@code logres.enabled} is false
    */
   public boolean isEnabled() {
     return sdk != null;
   }
 
   /**
-   * The platform's base URL ({@code flowcatalyst.base-url}), for building links to the platform or
+   * The platform's base URL ({@code logres.base-url}), for building links to the platform or
    * calling it with another client.
    *
    * @return the URL
@@ -131,7 +131,7 @@ public final class PlatformClient {
   }
 
   /**
-   * The base URL of the platform's push gateway, {@code {flowcatalyst.base-url}/api} (trailing
+   * The base URL of the platform's push gateway, {@code {logres.base-url}/api} (trailing
    * slashes of the base dropped): the address a push reader subscribes and listens at ({@code POST
    * {base}/push/subscriptions}, {@code GET {base}/push/stream}). A server-rendered page listens
    * there from the browser, so the application hands this value to the UI module when it builds it
@@ -151,7 +151,7 @@ public final class PlatformClient {
   }
 
   /**
-   * The code of this application on the platform ({@code flowcatalyst.application}).
+   * The code of this application on the platform ({@code logres.application}).
    *
    * @return the application code
    * @throws IllegalStateException when the module is disabled
@@ -928,6 +928,6 @@ public final class PlatformClient {
   }
 
   private static IllegalStateException disabledException() {
-    return new IllegalStateException("the flowcatalyst module is disabled (flowcatalyst.enabled)");
+    return new IllegalStateException("the logres module is disabled (logres.enabled)");
   }
 }

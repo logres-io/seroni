@@ -12,8 +12,8 @@
 //		"Shipments dispatched", "One per shipment handed to a carrier.")
 //
 //	declared := metering.Declare(app, ShipmentsDispatched)
-//	// in the build function, after flowcatalyst.Build:
-//	meters, err := metering.Build(ctx, b, declared, metering.WithPlatform(flowcatalyst.Metering(platform, declared)),
+//	// in the build function, after logres.Build:
+//	meters, err := metering.Build(ctx, b, declared, metering.WithPlatform(logres.Metering(platform, declared)),
 //		metering.WithDatabase(db), metering.WithLocks(locks))
 //
 //	// in a use case's Execute:

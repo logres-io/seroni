@@ -51,6 +51,10 @@ type SettingStatus struct {
 	Withheld bool
 	// Description is the setting's description, possibly empty.
 	Description string
+	// LegacyKeys are the other spellings the setting is also read under (shown as "also read as").
+	LegacyKeys []string
+	// FromLegacyKey says the value came from a legacy spelling; Source then names it.
+	FromLegacyKey bool
 }
 
 var credentialKey = regexp.MustCompile(`(?i)(secret|password|passwd|passphrase|token|credential|api[-_.]?key|private[-_.]?key|access[-_.]?key|signing[-_.]?key|salt)`)
@@ -66,10 +70,10 @@ func (v *Values) Statuses() []SettingStatus {
 	return out
 }
 
-func newStatus(module string, d Decl, value any, has bool, origin string) SettingStatus {
+func newStatus(module string, d Decl, value any, has bool, origin string, fromLegacy bool) SettingStatus {
 	st := SettingStatus{
 		Module: module, Key: d.Key(), Type: d.describe(), Secret: d.isSecret(), Required: d.isRequired(),
-		Source: origin, Description: d.text(),
+		Source: origin, Description: d.text(), LegacyKeys: d.LegacyKeys(), FromLegacyKey: fromLegacy,
 	}
 	switch {
 	case !has:

@@ -12,7 +12,7 @@ import { FakeClock } from "@seroni/testing";
  */
 
 const YAML = [
-  "flowcatalyst:",
+  "logres:",
   "  base-url: https://platform.example.test",
   "  application: orders",
   "  client-id: orders-sa",

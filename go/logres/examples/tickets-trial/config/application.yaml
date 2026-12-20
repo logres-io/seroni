@@ -13,15 +13,15 @@ database:
       migrate: true
 
 # The platform. The service runs without it (no sync, no receivers, no notifications) unless it is
-# switched on: FLOWCATALYST_ENABLED=true with FLOWCATALYST_BASE_URL, FLOWCATALYST_CLIENT_ID and
-# FLOWCATALYST_CLIENT_SECRET (never committed). The subscription's target is a path on this
+# switched on: LOGRES_ENABLED=true with LOGRES_BASE_URL, LOGRES_CLIENT_ID and
+# LOGRES_CLIENT_SECRET (never committed). The subscription's target is a path on this
 # service's own address as the platform sees it.
-flowcatalyst:
+logres:
   enabled: false
   application: tickets-trial
   subscription-target-base-url: http://localhost:8091
   # The platform signs deliveries with the secret of the subscription's connection:
-  # FLOWCATALYST_RECEIVERS_SIGNING_SECRET (never committed).
+  # LOGRES_RECEIVERS_SIGNING_SECRET (never committed).
 
 # The service that sends the notifications; each client's own key is resolved at the time
 # (TICKETS_NOTIFY_<CLIENT>__NOTIFY_KEY).

@@ -15,7 +15,7 @@ import (
 // {application}:long-run:run:ended, where application is the application's code on the platform.
 // Subscribe to it like any other event type of the application:
 //
-//	flowcatalyst.NewSubscription("export-ended", "An export ended", "/fc/dispatch/export-ended",
+//	logres.NewSubscription("export-ended", "An export ended", "/fc/dispatch/export-ended",
 //		longrun.EndedType("orders"))
 func EndedType(application string) string { return application + ":long-run:run:ended" }
 

@@ -446,7 +446,7 @@ impl<'a> ClientRegistryBuilder<'a> {
     }
 
     /// Configures static clients in code for a service running without the FlowCatalyst platform
-    /// (`flowcatalyst.enabled=false`; contract §4.5).
+    /// (`logres.enabled=false`; contract §4.5).
     ///
     /// Start-up refuses `static_clients` alongside an enabled FlowCatalyst platform.
     #[must_use]
@@ -457,7 +457,7 @@ impl<'a> ClientRegistryBuilder<'a> {
     }
 
     /// Explicitly informs the builder whether FlowCatalyst platform integration is enabled (in
-    /// addition to inspecting `flowcatalyst.enabled` in `boot.config().statuses()`).
+    /// addition to inspecting `logres.enabled` in `boot.config().statuses()`).
     #[must_use]
     pub const fn platform_enabled(mut self, enabled: bool) -> Self {
         self.platform_enabled = Some(enabled);
@@ -578,10 +578,10 @@ impl<'a> ClientRegistryBuilder<'a> {
             );
         }
 
-        let fc_enabled_from_cfg = cfg
-            .statuses()
-            .iter()
-            .any(|s| s.key == "flowcatalyst.enabled" && s.value.as_deref() == Some("true"));
+        let fc_enabled_from_cfg = cfg.statuses().iter().any(|s| {
+            (s.key == "logres.enabled" || s.key == "flowcatalyst.enabled")
+                && s.value.as_deref() == Some("true")
+        });
         let fc_enabled = self.platform_enabled.unwrap_or(fc_enabled_from_cfg);
         if !self.is_static
             && self.protector.is_none()

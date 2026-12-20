@@ -155,7 +155,7 @@ func TestAHandlerPastTheTimeoutIsCancelledAnd503(t *testing.T) {
 		<-ctx.Done()
 		cancelled.Store(true)
 		return nil, ctx.Err()
-	}, rigOptions{env: map[string]string{"FLOWCATALYST_RECEIVERS_DISPATCH_TIMEOUT": "150ms"}})
+	}, rigOptions{env: map[string]string{"LOGRES_RECEIVERS_DISPATCH_TIMEOUT": "150ms"}})
 	start := time.Now()
 	got := r.dispatch(envelope, nil)
 	if got.status != 503 || !strings.Contains(got.body, "did not finish in time") {
@@ -312,18 +312,18 @@ func TestARepeatedSecurityHeaderIs401(t *testing.T) {
 }
 
 func TestUnsignedIsAcceptedWhenNotRequiredAndStartUpWarns(t *testing.T) {
-	r := dispatchRig(t, ack, rigOptions{env: map[string]string{"FLOWCATALYST_RECEIVERS_REQUIRE_SIGNATURE": "false", "FLOWCATALYST_RECEIVERS_SIGNING_SECRET": ""}})
+	r := dispatchRig(t, ack, rigOptions{env: map[string]string{"LOGRES_RECEIVERS_REQUIRE_SIGNATURE": "false", "LOGRES_RECEIVERS_SIGNING_SECRET": ""}})
 	h := map[string]string{"X-Dispatch-Job-Id": "dj_1", "X-Event-Type": evt}
 	if got := r.post("/fc/dispatch", envelope, h); got.status != 200 {
 		t.Fatalf("%d %s", got.status, got.body)
 	}
-	if !r.logs.has("WARN flowcatalyst: flowcatalyst.receivers.require-signature is false") {
+	if !r.logs.has("WARN logres: logres.receivers.require-signature is false") {
 		t.Fatalf("no start-up warning:\n%s", r.logs.all())
 	}
 }
 
 func TestWithoutASecretAndSignaturesNotRequiredEveryDeliveryIsAccepted(t *testing.T) {
-	r := dispatchRig(t, ack, rigOptions{env: map[string]string{"FLOWCATALYST_RECEIVERS_REQUIRE_SIGNATURE": "false", "FLOWCATALYST_RECEIVERS_SIGNING_SECRET": ""}})
+	r := dispatchRig(t, ack, rigOptions{env: map[string]string{"LOGRES_RECEIVERS_REQUIRE_SIGNATURE": "false", "LOGRES_RECEIVERS_SIGNING_SECRET": ""}})
 	// signed with a secret nobody here knows, expired, and garbage: all accepted, nothing to verify against
 	for _, h := range []map[string]string{
 		dispatchHeaders(envelope, evt, nil),
@@ -337,7 +337,7 @@ func TestWithoutASecretAndSignaturesNotRequiredEveryDeliveryIsAccepted(t *testin
 }
 
 func TestASignedDeliveryIsStillVerifiedWhenSignaturesAreNotRequired(t *testing.T) {
-	r := dispatchRig(t, ack, rigOptions{env: map[string]string{"FLOWCATALYST_RECEIVERS_REQUIRE_SIGNATURE": "false"}})
+	r := dispatchRig(t, ack, rigOptions{env: map[string]string{"LOGRES_RECEIVERS_REQUIRE_SIGNATURE": "false"}})
 	bad := dispatchHeaders(envelope, evt, map[string]string{"X-FlowCatalyst-Signature": strings.Repeat("0", 64)})
 	if got := r.post("/fc/dispatch", envelope, bad); got.status != 401 {
 		t.Fatalf("a wrong signature: %d", got.status)
@@ -352,7 +352,7 @@ func TestASignedDeliveryIsStillVerifiedWhenSignaturesAreNotRequired(t *testing.T
 }
 
 func TestTheBearerGateIsEnforcedWhenConfigured(t *testing.T) {
-	r := dispatchRig(t, ack, rigOptions{env: map[string]string{"FLOWCATALYST_RECEIVERS_BEARER_TOKEN": "gate-token"}})
+	r := dispatchRig(t, ack, rigOptions{env: map[string]string{"LOGRES_RECEIVERS_BEARER_TOKEN": "gate-token"}})
 	for _, c := range []struct {
 		auth   string
 		status int
@@ -368,7 +368,7 @@ func TestTheBearerGateIsEnforcedWhenConfigured(t *testing.T) {
 		}
 	}
 	// the bearer gate applies to an unsigned delivery too
-	r2 := dispatchRig(t, ack, rigOptions{env: map[string]string{"FLOWCATALYST_RECEIVERS_REQUIRE_SIGNATURE": "false", "FLOWCATALYST_RECEIVERS_BEARER_TOKEN": "gate-token"}})
+	r2 := dispatchRig(t, ack, rigOptions{env: map[string]string{"LOGRES_RECEIVERS_REQUIRE_SIGNATURE": "false", "LOGRES_RECEIVERS_BEARER_TOKEN": "gate-token"}})
 	if got := r2.post("/fc/dispatch", envelope, map[string]string{"X-Dispatch-Job-Id": "dj_1", "X-Event-Type": evt}); got.status != 401 {
 		t.Fatalf("unsigned without the bearer: %d", got.status)
 	}
@@ -826,7 +826,7 @@ func TestHandlersAreWaitedForAtShutdown(t *testing.T) {
 		<-release
 		finished.Store(true)
 		return logres.Ack{}, nil
-	}, rigOptions{env: map[string]string{"FLOWCATALYST_RECEIVERS_DISPATCH_TIMEOUT": "100ms"}})
+	}, rigOptions{env: map[string]string{"LOGRES_RECEIVERS_DISPATCH_TIMEOUT": "100ms"}})
 	if got := r.dispatch(envelope, nil); got.status != 503 { // timed out; the goroutine goes on
 		t.Fatalf("%d", got.status)
 	}

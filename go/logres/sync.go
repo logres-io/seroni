@@ -409,7 +409,7 @@ func (p *Platform) subscription(s Subscription) fcsync.SubscriptionDefinition {
 	return def
 }
 
-// resolveTarget resolves a path target against flowcatalyst.subscription-target-base-url (the SDK
+// resolveTarget resolves a path target against logres.subscription-target-base-url (the SDK
 // has no such setting): the base without a trailing slash, then the path.
 func (p *Platform) resolveTarget(target string) string {
 	target = strings.TrimSpace(target)
@@ -474,7 +474,7 @@ func (p *Platform) syncCommand(ctx context.Context, args []string, out io.Writer
 		mode = SyncDryRun
 	}
 	if !p.client.Enabled() {
-		fmt.Fprintln(out, "flowcatalyst is disabled (flowcatalyst.enabled=false); nothing to sync")
+		fmt.Fprintln(out, "flowcatalyst is disabled (logres.enabled=false); nothing to sync")
 		return 2
 	}
 	report, err := p.Sync(ctx, mode)

@@ -417,7 +417,7 @@ func Register[I, D, O any](w *Workflows, spec *Spec[I, D, O]) error {
 }
 
 // DeliverTo tells the engine the application code and target URL for its dispatch jobs. Called by
-// flowcatalyst.ServeWorkflows.
+// logres.ServeWorkflows.
 func (w *Workflows) DeliverTo(application, targetURL string) error {
 	if application == "" || targetURL == "" {
 		return errors.New("workflow: DeliverTo requires application code and target URL")
@@ -455,7 +455,7 @@ func (w *Workflows) def(name string) *workflowDef {
 }
 
 // Definitions returns summaries (including deterministic Mermaid stateDiagram-v2) for all
-// registered workflows in registration order. Used by admin views and flowcatalyst.ServeWorkflows.
+// registered workflows in registration order. Used by admin views and logres.ServeWorkflows.
 func (w *Workflows) Definitions() []DefinitionSummary {
 	w.mu.RLock()
 	defer w.mu.RUnlock()

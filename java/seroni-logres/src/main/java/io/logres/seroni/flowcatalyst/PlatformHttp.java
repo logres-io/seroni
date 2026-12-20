@@ -74,7 +74,7 @@ final class PlatformHttp {
 
   /**
    * Calls the platform with extra request headers and a wait of its own for the answer, shorter
-   * than {@code flowcatalyst.timeout} (the usage check's {@code metering.check.timeout}).
+   * than {@code logres.timeout} (the usage check's {@code metering.check.timeout}).
    *
    * @param wait the longest wait for each request's answer
    * @see #call(String, String, Map, Object, Map)

@@ -320,7 +320,7 @@ class DefinitionSyncTest {
 
   @Test
   void runWhileDisabledIsRefused() {
-    try (Running<FlowCatalyst.Service> app = start(Map.of("FLOWCATALYST_ENABLED", "false"))) {
+    try (Running<FlowCatalyst.Service> app = start(Map.of("LOGRES_ENABLED", "false"))) {
       assertThatIllegalStateException()
           .isThrownBy(() -> app.services().sync().run(Mode.APPLY))
           .withMessageContaining("disabled");
@@ -338,7 +338,7 @@ class DefinitionSyncTest {
   @Test
   void syncOnBootSyncsWhenAsked() {
     Map<String, String> env = Contributor.env(platform);
-    env.put("FLOWCATALYST_SYNC_ON_BOOT", "true");
+    env.put("LOGRES_SYNC_ON_BOOT", "true");
     try (Running<FlowCatalyst.Service> app = start(env, orders())) {
       assertThat(platform.syncedResources()).isEqualTo(ALL_RESOURCES);
     }
@@ -348,7 +348,7 @@ class DefinitionSyncTest {
   void aFailedSyncOnBootDoesNotStopTheApplication() {
     platform.respond("roles", 500, "{\"error\":\"boom\"}");
     Map<String, String> env = Contributor.env(platform);
-    env.put("FLOWCATALYST_SYNC_ON_BOOT", "true");
+    env.put("LOGRES_SYNC_ON_BOOT", "true");
     try (Running<FlowCatalyst.Service> app = start(env, orders())) {
       assertThat(platform.syncedResources()).isEqualTo(ALL_RESOURCES);
       assertThat(app.services().client().isEnabled()).isTrue();

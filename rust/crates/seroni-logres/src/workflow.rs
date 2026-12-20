@@ -26,7 +26,7 @@ pub fn serve_workflows(
     let target = receivers.dispatch_target(ENDPOINT_NAME).map_err(|e| {
         StartupError::new(vec![Problem::new(
             Some(MODULE_ID.as_str()),
-            Some("flowcatalyst.subscription-target-base-url"),
+            Some("logres.subscription-target-base-url"),
             e,
         )])
     })?;

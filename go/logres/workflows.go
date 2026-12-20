@@ -20,16 +20,16 @@ import (
 func ServeWorkflows(p *Platform, wf *workflow.Workflows) error {
 	if !p.client.Enabled() {
 		if wf.DeliversLocally() {
-			p.log.InfoContext(p.ctx, "flowcatalyst: the module is disabled; workflow dispatch jobs are delivered in this process (workflow.WithLocalDelivery)")
+			p.log.InfoContext(p.ctx, "logres: the module is disabled; workflow dispatch jobs are delivered in this process (workflow.WithLocalDelivery)")
 			return nil
 		}
-		p.log.WarnContext(p.ctx, "flowcatalyst: the module is disabled, so nothing delivers workflow dispatch jobs; a workflow cannot be started")
+		p.log.WarnContext(p.ctx, "logres: the module is disabled, so nothing delivers workflow dispatch jobs; a workflow cannot be started")
 		return nil
 	}
 	if wf.DeliversLocally() {
 		return &fw.StartupError{Problems: []fw.Problem{{
 			Module: ModuleID, Key: "ServeWorkflows",
-			Message: "the workflow module was built with workflow.WithLocalDelivery, which delivers workflow dispatch jobs in this process; it cannot be used together with the platform's receiver: remove the option, or set flowcatalyst.enabled to false",
+			Message: "the workflow module was built with workflow.WithLocalDelivery, which delivers workflow dispatch jobs in this process; it cannot be used together with the platform's receiver: remove the option, or set logres.enabled to false",
 		}}}
 	}
 	var problems []fw.Problem

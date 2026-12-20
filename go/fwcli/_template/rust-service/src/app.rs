@@ -35,7 +35,7 @@ use tokio::net::TcpListener;
 
 use crate::sample_items as domain;
 
-/// The application code on the FlowCatalyst platform.
+/// The application code on the Logres platform.
 pub const APPLICATION_CODE: &str = "sample-app";
 
 /// Default local HTTP port.
@@ -74,66 +74,73 @@ pub mod service_settings {
     )
     .default("http://localhost:18091");
 
-    /// Whether the FlowCatalyst platform client is enabled (`FLOWCATALYST_ENABLED`).
+    /// Whether the Logres platform client is enabled (`LOGRES_ENABLED`).
     pub const FC_ENABLED: Setting<bool, Present> = Setting::new(
-        Key::of("flowcatalyst.enabled"),
-        "Enable FlowCatalyst platform integration.",
+        Key::of("logres.enabled"),
+        "Enable the Logres platform integration.",
     )
-    .default(false);
+    .default(false)
+    .with_legacy_keys(&[Key::of("flowcatalyst.enabled")]);
 
-    /// Application code on the platform (`FLOWCATALYST_APPLICATION`).
+    /// Application code on the platform (`LOGRES_APPLICATION`).
     pub const FC_APPLICATION: Setting<String, Present> = Setting::new(
-        Key::of("flowcatalyst.application"),
-        "Application code on the FlowCatalyst platform.",
+        Key::of("logres.application"),
+        "Application code on the Logres platform.",
     )
-    .default(APPLICATION_CODE);
+    .default(APPLICATION_CODE)
+    .with_legacy_keys(&[Key::of("flowcatalyst.application")]);
 
-    /// Platform base URL (`FLOWCATALYST_BASE_URL`).
-    pub const FC_BASE_URL: Setting<String, Present> = Setting::new(
-        Key::of("flowcatalyst.base-url"),
-        "FlowCatalyst platform base URL.",
-    )
-    .default("http://localhost:8080");
+    /// Platform base URL (`LOGRES_BASE_URL`).
+    pub const FC_BASE_URL: Setting<String, Present> =
+        Setting::new(Key::of("logres.base-url"), "Logres platform base URL.")
+            .default("http://localhost:8080")
+            .with_legacy_keys(&[Key::of("flowcatalyst.base-url")]);
 
-    /// Service account client id (`FLOWCATALYST_CLIENT_ID`).
+    /// Service account client id (`LOGRES_CLIENT_ID`).
     pub const FC_CLIENT_ID: Setting<String, Present> = Setting::new(
-        Key::of("flowcatalyst.client-id"),
+        Key::of("logres.client-id"),
         "Service account OAuth2 client id.",
     )
-    .default("");
+    .default("")
+    .with_legacy_keys(&[Key::of("flowcatalyst.client-id")]);
 
-    /// Service account client secret (`FLOWCATALYST_CLIENT_SECRET`).
+    /// Service account client secret (`LOGRES_CLIENT_SECRET`).
     pub const FC_CLIENT_SECRET: Setting<Secret, Optional> = Setting::new(
-        Key::of("flowcatalyst.client-secret"),
+        Key::of("logres.client-secret"),
         "Service account OAuth2 client secret.",
-    );
-
-    /// Public base URL for platform webhook deliveries (`FLOWCATALYST_SUBSCRIPTION_TARGET_BASE_URL`).
-    pub const FC_TARGET_BASE_URL: Setting<String, Present> = Setting::new(
-        Key::of("flowcatalyst.subscription-target-base-url"),
-        "Public base URL for FlowCatalyst dispatch targets.",
     )
-    .default("http://localhost:18091");
+    .with_legacy_keys(&[Key::of("flowcatalyst.client-secret")]);
+
+    /// Public base URL for platform webhook deliveries (`LOGRES_SUBSCRIPTION_TARGET_BASE_URL`).
+    pub const FC_TARGET_BASE_URL: Setting<String, Present> = Setting::new(
+        Key::of("logres.subscription-target-base-url"),
+        "Public base URL for Logres dispatch targets.",
+    )
+    .default("http://localhost:18091")
+    .with_legacy_keys(&[Key::of("flowcatalyst.subscription-target-base-url")]);
 
     /// Whether the receivers' routes are mounted when the platform is on
-    /// (`FLOWCATALYST_RECEIVERS_ENABLED`).
+    /// (`LOGRES_RECEIVERS_ENABLED`).
     pub const FC_RECEIVERS_ENABLED: Setting<bool, Present> = Setting::new(
-        Key::of("flowcatalyst.receivers.enabled"),
-        "Mount the receivers' routes when flowcatalyst.enabled is true.",
+        Key::of("logres.receivers.enabled"),
+        "Mount the receivers' routes when logres.enabled is true.",
     )
-    .default(true);
+    .default(true)
+    .with_legacy_keys(&[Key::of("flowcatalyst.receivers.enabled")]);
 
-    /// HMAC signing secret for webhook deliveries (`FLOWCATALYST_RECEIVERS_SIGNING_SECRET`).
+    /// HMAC signing secret for webhook deliveries (`LOGRES_RECEIVERS_SIGNING_SECRET`).
     pub const FC_SIGNING_SECRET: Setting<Secret, Optional> = Setting::new(
-        Key::of("flowcatalyst.receivers.signing-secret"),
-        "HMAC signing secret for FlowCatalyst deliveries.",
-    );
+        Key::of("logres.receivers.signing-secret"),
+        "HMAC signing secret for Logres deliveries.",
+    )
+    .with_legacy_keys(&[Key::of("flowcatalyst.receivers.signing-secret")]);
 
-    /// Optional bearer token for webhook deliveries (`FLOWCATALYST_RECEIVERS_BEARER_TOKEN`).
+    /// Optional bearer token for webhook deliveries (`LOGRES_RECEIVERS_BEARER_TOKEN`).
     pub const FC_BEARER_TOKEN: Setting<Secret, Optional> = Setting::new(
-        Key::of("flowcatalyst.receivers.bearer-token"),
-        "Optional bearer token for FlowCatalyst deliveries.",
-    );
+        Key::of("logres.receivers.bearer-token"),
+        "Optional bearer token for Logres deliveries.",
+    )
+    .with_legacy_keys(&[Key::of("flowcatalyst.receivers.bearer-token")]);
 }
 
 /// Handles for this service's declared settings.
@@ -147,27 +154,27 @@ pub struct ServiceSettingsDeclared {
     pub auth_client_id: SettingHandle<String, Present>,
     /// `auth.public-base-url`.
     pub auth_public_base_url: SettingHandle<String, Present>,
-    /// `flowcatalyst.enabled`.
+    /// `logres.enabled`.
     pub fc_enabled: SettingHandle<bool, Present>,
-    /// `flowcatalyst.application`.
+    /// `logres.application`.
     pub fc_application: SettingHandle<String, Present>,
-    /// `flowcatalyst.base-url`.
+    /// `logres.base-url`.
     pub fc_base_url: SettingHandle<String, Present>,
-    /// `flowcatalyst.client-id`.
+    /// `logres.client-id`.
     pub fc_client_id: SettingHandle<String, Present>,
-    /// `flowcatalyst.client-secret`.
+    /// `logres.client-secret`.
     pub fc_client_secret: SettingHandle<Secret, Optional>,
-    /// `flowcatalyst.subscription-target-base-url`.
+    /// `logres.subscription-target-base-url`.
     pub fc_target_base_url: SettingHandle<String, Present>,
-    /// `flowcatalyst.receivers.enabled`.
+    /// `logres.receivers.enabled`.
     pub fc_receivers_enabled: SettingHandle<bool, Present>,
-    /// `flowcatalyst.receivers.signing-secret`.
+    /// `logres.receivers.signing-secret`.
     pub fc_signing_secret: SettingHandle<Secret, Optional>,
-    /// `flowcatalyst.receivers.bearer-token`.
+    /// `logres.receivers.bearer-token`.
     pub fc_bearer_token: SettingHandle<Secret, Optional>,
 }
 
-/// Declares the service's HTTP, auth and FlowCatalyst settings, auth session migrations, and the
+/// Declares the service's HTTP, auth and Logres settings, auth session migrations, and the
 /// `openapi` declaration-phase command.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct ServiceConfigModule;
@@ -182,7 +189,8 @@ impl Module for ServiceConfigModule {
     fn declare(self, d: &mut Declarations<'_>) -> Self::Declared {
         d.claim_component("http");
         d.claim_component("auth");
-        d.claim_component("flowcatalyst");
+        d.claim_component("logres");
+        d.claim_legacy_component("flowcatalyst");
         d.migrations(seroni_auth::migration_set());
         d.declaration_command(OpenApiCommand);
         ServiceSettingsDeclared {
@@ -428,7 +436,7 @@ pub struct AppServices {
     pub dispatcher: Dispatcher,
     /// Server-rendered UI views.
     pub views: Arc<Views>,
-    /// FlowCatalyst platform client.
+    /// Logres platform client.
     pub platform: Arc<PlatformClient>,
     /// The receivers of the platform's deliveries.
     pub receivers: Arc<Receivers>,
@@ -456,7 +464,7 @@ pub async fn build(boot: &mut Boot, declared: &Declared) -> Result<AppServices, 
     let allow_plain_http = env_name == "local" || env_name == "test";
 
     let app_code = ApplicationCode::try_from(cfg.get(declared.settings.fc_application).as_str())
-        .map_err(|e| startup_problem("flowcatalyst.application", e.to_string()))?;
+        .map_err(|e| startup_problem("logres.application", e.to_string()))?;
 
     let platform_cfg = PlatformConfig {
         enabled: cfg.get(declared.settings.fc_enabled),
@@ -474,7 +482,7 @@ pub async fn build(boot: &mut Boot, declared: &Declared) -> Result<AppServices, 
     );
 
     // The receivers of the platform's deliveries. A delivery is refused unless it is signed with
-    // flowcatalyst.receivers.signing-secret, and its handler runs as the application's service
+    // logres.receivers.signing-secret, and its handler runs as the application's service
     // principal, which the platform client reads from its own token.
     let target_base_url = cfg.get(declared.settings.fc_target_base_url);
     let receivers = Arc::new(Receivers::new(ReceiverConfig {
@@ -505,7 +513,7 @@ pub async fn build(boot: &mut Boot, declared: &Declared) -> Result<AppServices, 
         after: domain::REVIEW_AFTER,
         target: receivers
             .dispatch_target(domain::REVIEW_ENDPOINT)
-            .map_err(|e| startup_problem("flowcatalyst.subscription-target-base-url", e))?,
+            .map_err(|e| startup_problem("logres.subscription-target-base-url", e))?,
     };
     let ids = boot.ids().clone();
     let sample_items = domain::SampleItemUseCases::new(ids, boot.clock(), events, review);
@@ -584,7 +592,7 @@ pub async fn build(boot: &mut Boot, declared: &Declared) -> Result<AppServices, 
     // The review timer's handler, on its own named endpoint. The routes are mounted only with the
     // platform on: without it nothing can sign a delivery or name the service principal.
     domain::register_review(&receivers, &db, &use_cases, &sample_items)
-        .map_err(|e| startup_problem("flowcatalyst.receivers", e))?;
+        .map_err(|e| startup_problem("logres.receivers", e))?;
     if serve_receivers {
         receivers.mount(&mut router);
     }

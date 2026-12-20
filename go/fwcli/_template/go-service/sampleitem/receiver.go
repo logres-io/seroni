@@ -10,7 +10,7 @@ import (
 )
 
 // ReviewEndpoint is the named dispatch endpoint the review timer is delivered to:
-// POST {flowcatalyst.receivers.path}/dispatch/sample-items-review. It is this aggregate's own, so a
+// POST {logres.receivers.path}/dispatch/sample-items-review. It is this aggregate's own, so a
 // failure or a slow delivery here never holds up another consumer.
 const ReviewEndpoint = "sample-items-review"
 

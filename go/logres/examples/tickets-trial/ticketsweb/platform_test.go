@@ -46,15 +46,15 @@ func startPlatformSite(t *testing.T) *platformSite {
 		clock:  clock,
 		tuning: &Tuning{CommentLimit: CommentLimit, GaugeInterval: 50 * time.Millisecond},
 		env: map[string]string{
-			"FLOWCATALYST_ENABLED":                          "true",
-			"FLOWCATALYST_BASE_URL":                         p.BaseURL(),
-			"FLOWCATALYST_CLIENT_ID":                        fakeplatform.ClientID,
-			"FLOWCATALYST_CLIENT_SECRET":                    fakeplatform.ClientSecret,
-			"FLOWCATALYST_SUBSCRIPTION_TARGET_BASE_URL":     "http://tickets.test",
-			"FLOWCATALYST_RECEIVERS_SIGNING_SECRET":         signingSecret,
-			"TICKETS_NOTIFIER_BASE_URL":                     n.BaseURL(),
-			"TICKETS_NOTIFY_ACME__NOTIFY_KEY":               acmeKey, // globex has none
-			"FLOWCATALYST_RECEIVERS_COMPLETION_RETRY_DELAY": "0s",
+			"LOGRES_ENABLED":                          "true",
+			"LOGRES_BASE_URL":                         p.BaseURL(),
+			"LOGRES_CLIENT_ID":                        fakeplatform.ClientID,
+			"LOGRES_CLIENT_SECRET":                    fakeplatform.ClientSecret,
+			"LOGRES_SUBSCRIPTION_TARGET_BASE_URL":     "http://tickets.test",
+			"LOGRES_RECEIVERS_SIGNING_SECRET":         signingSecret,
+			"TICKETS_NOTIFIER_BASE_URL":               n.BaseURL(),
+			"TICKETS_NOTIFY_ACME__NOTIFY_KEY":         acmeKey, // globex has none
+			"LOGRES_RECEIVERS_COMPLETION_RETRY_DELAY": "0s",
 		},
 	})
 	return &platformSite{site: s, platform: p, notifier: n, clock: clock}

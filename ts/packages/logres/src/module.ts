@@ -50,113 +50,116 @@ const MS = 1_000_000n;
 const LITERAL_PATH = /^(\/[A-Za-z0-9._~-]+)+$/;
 const positive = (v: bigint): string | undefined => (v > 0n ? undefined : "must be positive");
 
-/** The `flowcatalyst.*` settings (flowcatalyst contract sections 1 and 4; config-and-code section 3.5). */
+/**
+ * The `logres.*` settings (flowcatalyst contract sections 1 and 4; config-and-code section 3.5). Each is also
+ * read as `flowcatalyst.<rest>`, its legacy key (section 8a), with one warning at start-up.
+ */
 export const flowcatalystSettings = {
   enabled: Setting.boolean(
-    "flowcatalyst.enabled",
-    "Whether the FlowCatalyst module is active; when false no setting below is needed.",
-  ).default(true),
-  baseUrl: Setting.string("flowcatalyst.base-url", "Base URL of the FlowCatalyst platform. Required while enabled.").optional(),
+    "logres.enabled",
+    "Whether the Logres module is active; when false no setting below is needed.",
+  ).legacy("flowcatalyst.enabled").default(true),
+  baseUrl: Setting.url("logres.base-url", "Base URL of the Logres platform. Required while enabled.").legacy("flowcatalyst.base-url").optional(),
   application: Setting.string(
-    "flowcatalyst.application",
+    "logres.application",
     "This application's code on the platform, [a-z][a-z0-9-]*. Required while enabled.",
-  ).optional(),
+  ).legacy("flowcatalyst.application").optional(),
   clientId: Setting.string(
-    "flowcatalyst.client-id",
+    "logres.client-id",
     "OAuth client id of the application's service account. Required while enabled.",
-  ).optional(),
+  ).legacy("flowcatalyst.client-id").optional(),
   clientSecret: Setting.secret(
-    "flowcatalyst.client-secret",
+    "logres.client-secret",
     "OAuth client secret of the application's service account. Required while enabled.",
-  ).optional(),
-  timeout: Setting.duration("flowcatalyst.timeout", "Timeout of requests to the platform.")
+  ).legacy("flowcatalyst.client-secret").optional(),
+  timeout: Setting.duration("logres.timeout", "Timeout of requests to the platform.").legacy("flowcatalyst.timeout")
     .checked(positive)
     .default(30_000n * MS),
-  subscriptionTargetBaseUrl: Setting.string(
-    "flowcatalyst.subscription-target-base-url",
+  subscriptionTargetBaseUrl: Setting.url(
+    "logres.subscription-target-base-url",
     "Base URL that subscription targets given as a path resolve against: the address the platform reaches this service at.",
-  ).optional(),
+  ).legacy("flowcatalyst.subscription-target-base-url").optional(),
   syncOnBoot: Setting.boolean(
-    "flowcatalyst.sync.on-boot",
+    "logres.sync.on-boot",
     "Sync definitions to the platform at start-up. Normally the deploy runs 'sync' instead.",
-  ).default(false),
+  ).legacy("flowcatalyst.sync.on-boot").default(false),
   outboxStaleAfter: Setting.duration(
-    "flowcatalyst.outbox.stale-after",
+    "logres.outbox.stale-after",
     "The 'outbox' health check is down when the oldest undelivered outbox row is older than this.",
-  )
+  ).legacy("flowcatalyst.outbox.stale-after")
     .checked(positive)
     .default(300_000n * MS),
-  receiversEnabled: Setting.boolean("flowcatalyst.receivers.enabled", "Mount the receiver routes.").default(true),
+  receiversEnabled: Setting.boolean("logres.receivers.enabled", "Mount the receiver routes.").legacy("flowcatalyst.receivers.enabled").default(true),
   receiversPath: Setting.string(
-    "flowcatalyst.receivers.path",
+    "logres.receivers.path",
     "Path prefix of the receivers: {path}/dispatch and {path}/scheduled-jobs.",
-  )
+  ).legacy("flowcatalyst.receivers.path")
     .checked((p) =>
       LITERAL_PATH.test(p) ? undefined : "must be a path of literal segments starting with '/' and without a trailing '/'",
     )
     .default("/fc"),
   receiversSigningSecret: Setting.secret(
-    "flowcatalyst.receivers.signing-secret",
+    "logres.receivers.signing-secret",
     "The shared signing secret of the service account that signs deliveries to this application; used by each receiver without its own. Required for a receiver with handlers when require-signature is true and it has no secret of its own.",
-  ).optional(),
+  ).legacy("flowcatalyst.receivers.signing-secret").optional(),
   receiversBearerToken: Setting.secret(
-    "flowcatalyst.receivers.bearer-token",
+    "logres.receivers.bearer-token",
     "Shared bearer token; when set, deliveries must also carry 'Authorization: Bearer <token>' (AND-ed with the signature).",
-  ).optional(),
+  ).legacy("flowcatalyst.receivers.bearer-token").optional(),
   receiversDispatchSigningSecret: Setting.secret(
-    "flowcatalyst.receivers.dispatch.signing-secret",
-    "Signing secret for deliveries to the dispatch receiver (the subscription's or connection's service account). Falls back to flowcatalyst.receivers.signing-secret.",
-  ).optional(),
+    "logres.receivers.dispatch.signing-secret",
+    "Signing secret for deliveries to the dispatch receiver (the subscription's or connection's service account). Falls back to logres.receivers.signing-secret.",
+  ).legacy("flowcatalyst.receivers.dispatch.signing-secret").optional(),
   receiversDispatchBearerToken: Setting.secret(
-    "flowcatalyst.receivers.dispatch.bearer-token",
-    "Bearer token for the dispatch receiver. Falls back to flowcatalyst.receivers.bearer-token.",
-  ).optional(),
+    "logres.receivers.dispatch.bearer-token",
+    "Bearer token for the dispatch receiver. Falls back to logres.receivers.bearer-token.",
+  ).legacy("flowcatalyst.receivers.dispatch.bearer-token").optional(),
   receiversJobsSigningSecret: Setting.secret(
-    "flowcatalyst.receivers.scheduled-jobs.signing-secret",
-    "Signing secret for deliveries to the scheduled-job receiver (the application's service account). Falls back to flowcatalyst.receivers.signing-secret.",
-  ).optional(),
+    "logres.receivers.scheduled-jobs.signing-secret",
+    "Signing secret for deliveries to the scheduled-job receiver (the application's service account). Falls back to logres.receivers.signing-secret.",
+  ).legacy("flowcatalyst.receivers.scheduled-jobs.signing-secret").optional(),
   receiversJobsBearerToken: Setting.secret(
-    "flowcatalyst.receivers.scheduled-jobs.bearer-token",
-    "Bearer token for the scheduled-job receiver. Falls back to flowcatalyst.receivers.bearer-token.",
-  ).optional(),
+    "logres.receivers.scheduled-jobs.bearer-token",
+    "Bearer token for the scheduled-job receiver. Falls back to logres.receivers.bearer-token.",
+  ).legacy("flowcatalyst.receivers.scheduled-jobs.bearer-token").optional(),
   receiversRequireSignature: Setting.boolean(
-    "flowcatalyst.receivers.require-signature",
+    "logres.receivers.require-signature",
     "Refuse unsigned deliveries. False accepts them (start-up logs a warning).",
-  ).default(true),
+  ).legacy("flowcatalyst.receivers.require-signature").default(true),
   receiversDispatchTimeout: Setting.duration(
-    "flowcatalyst.receivers.dispatch-timeout",
+    "logres.receivers.dispatch-timeout",
     "How long a dispatch-job handler may run before it is cancelled and the platform is answered 503.",
-  )
+  ).legacy("flowcatalyst.receivers.dispatch-timeout")
     .checked(positive)
     .default(25_000n * MS),
   receiversJobTimeout: Setting.duration(
-    "flowcatalyst.receivers.job-timeout",
+    "logres.receivers.job-timeout",
     "How long a scheduled job may run when its firing has no timeoutSeconds.",
-  )
+  ).legacy("flowcatalyst.receivers.job-timeout")
     .checked(positive)
     .default(600_000n * MS),
   receiversJobLockLease: Setting.duration(
-    "flowcatalyst.receivers.job-lock-lease",
+    "logres.receivers.job-lock-lease",
     "Lease of the scheduled-job overlap lock: how long a crashed run blocks the next one (1s to 24h).",
-  )
+  ).legacy("flowcatalyst.receivers.job-lock-lease")
     .checked(between(1_000n * MS, 86_400_000n * MS, formatNanos))
     .default(600_000n * MS),
   receiversCompletionRetryDelay: Setting.duration(
-    "flowcatalyst.receivers.completion-retry-delay",
+    "logres.receivers.completion-retry-delay",
     "Wait before the first retry of a failed scheduled-job completion call (0 to 1m).",
-  )
+  ).legacy("flowcatalyst.receivers.completion-retry-delay")
     .checked(between(0n, 60_000n * MS, formatNanos))
     .default(1_000n * MS),
   receiversOnceRetention: Setting.duration(
-    "flowcatalyst.receivers.once-retention",
+    "logres.receivers.once-retention",
     "How long Once keeps its records; older rows are purged.",
-  )
+  ).legacy("flowcatalyst.receivers.once-retention")
     .checked(positive)
     .default(2_592_000_000n * MS),
   receiversOncePurgeInterval: Setting.duration(
-    "flowcatalyst.receivers.once-purge-interval",
+    "logres.receivers.once-purge-interval",
     "How often the background purge of old fw_dispatch_once rows runs.",
-  )
+  ).legacy("flowcatalyst.receivers.once-purge-interval")
     .checked(positive)
     .default(3_600_000n * MS),
 } as const;
@@ -168,7 +171,7 @@ export interface PushGatewaySource {
 }
 
 export interface FlowCatalystBuildOptions {
-  /** What the platform is told (`sync`); the application comes from `flowcatalyst.application`. */
+  /** What the platform is told (`sync`); the application comes from `logres.application`. */
   readonly definitions?: Omit<DefinitionsCatalog, "application">;
   /** The push module: `sync` and the sync on boot also send the Logres push gateway its rules and keys. */
   readonly pushes?: PushGatewaySource;
@@ -185,7 +188,7 @@ export interface FlowCatalystBuildOptions {
 export interface FlowCatalystBuilt extends ServingPlatform {
   readonly platform: PlatformClient;
   /**
-   * The base URL of the platform's push gateway, `{flowcatalyst.base-url}/api`: where a push reader subscribes and
+   * The base URL of the platform's push gateway, `{logres.base-url}/api`: where a push reader subscribes and
    * listens (`POST {base}/push/subscriptions`, `GET {base}/push/stream`). A server-rendered page listens there from the
    * browser, so the build function hands it to the UI module, `ui.build(boot, { pushGateway: platform.pushBaseUrl })`,
    * which does not depend on this module (Go `Platform.PushBaseURL`). `undefined` while the module is disabled: the
@@ -307,19 +310,19 @@ function buildFlowCatalyst(
   const prefix = boot.read(h.rPath);
 
   if (target !== "" && !isHttpUrl(target)) {
-    bad("flowcatalyst.subscription-target-base-url", "must be an absolute http or https URL");
+    bad("logres.subscription-target-base-url", "must be an absolute http or https URL");
   }
   const gateway = opts.pushes?.gatewaySync();
   if (gateway !== undefined && opts.definitions?.push !== undefined) {
     bad("", "the push rules are given twice: by the push module (pushes) and in definitions.push; keep one");
   }
   if (enabled) {
-    if (baseUrl === "") bad("flowcatalyst.base-url", "required while flowcatalyst.enabled is true");
-    else if (!isHttpUrl(baseUrl)) bad("flowcatalyst.base-url", "must be an absolute http or https URL");
-    if (application === "") bad("flowcatalyst.application", "required while flowcatalyst.enabled is true");
-    else if (!ApplicationCode.parse(application).ok) bad("flowcatalyst.application", "must match [a-z][a-z0-9-]*");
-    if (clientId === "") bad("flowcatalyst.client-id", "required while flowcatalyst.enabled is true");
-    if (clientSecret === "") bad("flowcatalyst.client-secret", "required while flowcatalyst.enabled is true");
+    if (baseUrl === "") bad("logres.base-url", "required while logres.enabled is true");
+    else if (!isHttpUrl(baseUrl)) bad("logres.base-url", "must be an absolute http or https URL");
+    if (application === "") bad("logres.application", "required while logres.enabled is true");
+    else if (!ApplicationCode.parse(application).ok) bad("logres.application", "must match [a-z][a-z0-9-]*");
+    if (clientId === "") bad("logres.client-id", "required while logres.enabled is true");
+    if (clientSecret === "") bad("logres.client-secret", "required while logres.enabled is true");
   }
 
   const app = ApplicationCode.parse(application).ok ? application : "app";
@@ -438,7 +441,7 @@ function buildFlowCatalyst(
       return 2;
     }
     if (!enabled) {
-      process.stderr.write("sync: flowcatalyst is disabled (flowcatalyst.enabled=false); nothing to sync\n");
+      process.stderr.write("sync: logres is disabled (logres.enabled=false); nothing to sync\n");
       return 2;
     }
     const res = await runSync(dryRun);
@@ -483,10 +486,10 @@ function buildFlowCatalyst(
   };
 
   if (!enabled) {
-    boot.logger.info("flowcatalyst: disabled (flowcatalyst.enabled=false)");
+    boot.logger.info("logres: disabled (logres.enabled=false)");
     if (opts.pushes !== undefined) {
       boot.logger.warn(
-        "flowcatalyst: the module is disabled; the push rules and ticket keys are not synced to the gateway",
+        "logres: the module is disabled; the push rules and ticket keys are not synced to the gateway",
       );
     }
   } else {
@@ -507,19 +510,19 @@ function buildFlowCatalyst(
       const t = await tokens();
       if (!t.ok) {
         boot.logger.warn(
-          "flowcatalyst: platform not usable at start-up; the application continues and the 'flowcatalyst' health check reports it",
+          "logres: platform not usable at start-up; the application continues and the 'flowcatalyst' health check reports it",
           { error: t.error },
         );
         return;
       }
-      boot.logger.info("flowcatalyst: platform reachable, credentials accepted");
+      boot.logger.info("logres: platform reachable, credentials accepted");
       if (!open || !hasHandlers()) return;
       const p = await principal();
       if (p.ok) {
-        boot.logger.info("flowcatalyst: receiver handlers run as the application's service principal", { principal: p.value.id });
+        boot.logger.info("logres: receiver handlers run as the application's service principal", { principal: p.value.id });
       } else {
         boot.logger.warn(
-          "flowcatalyst: cannot run receiver handlers yet; deliveries are answered 503 until the platform token names the application's service principal",
+          "logres: cannot run receiver handlers yet; deliveries are answered 503 until the platform token names the application's service principal",
           { error: p.error },
         );
       }
@@ -529,10 +532,10 @@ function buildFlowCatalyst(
       const outbox = await tableExists(db, "outbox_messages");
       if (!outbox.ok) {
         // unknown: the check reports the database error rather than hiding it
-        boot.logger.warn("flowcatalyst: could not look for table outbox_messages", { error: outbox.error.message });
+        boot.logger.warn("logres: could not look for table outbox_messages", { error: outbox.error.message });
       }
       if (outbox.ok && !outbox.value) {
-        boot.logger.info("flowcatalyst: the database has no outbox_messages table, so no 'outbox' health check");
+        boot.logger.info("logres: the database has no outbox_messages table, so no 'outbox' health check");
       } else {
         boot.health.add(
           "outbox",
@@ -543,11 +546,11 @@ function buildFlowCatalyst(
 
       const once = await tableExists(db, "fw_dispatch_once");
       if (!once.ok) {
-        boot.logger.warn("flowcatalyst: could not look for table fw_dispatch_once; no purge task", { error: once.error.message });
+        boot.logger.warn("logres: could not look for table fw_dispatch_once; no purge task", { error: once.error.message });
         return;
       }
       if (!once.value) {
-        boot.logger.info("flowcatalyst: no fw_dispatch_once table, so no purge task");
+        boot.logger.info("logres: no fw_dispatch_once table, so no purge task");
         return;
       }
       const retentionMs = ms(boot.read(h.rOnceRetention));
@@ -560,14 +563,14 @@ function buildFlowCatalyst(
         { intervalMs: ms(boot.read(h.rOncePurge)), ...(gate !== undefined ? { gate } : {}) },
         async () => {
           const res = await purgeDispatchOnce(db, formatRfc3339(instantFromMillis(boot.clock.now() - retentionMs)));
-          if (!res.ok) boot.logger.warn("flowcatalyst: purging fw_dispatch_once failed; will retry", { error: res.error.message });
-          else if (res.value > 0) boot.logger.info("flowcatalyst: purged old fw_dispatch_once rows", { rows: res.value });
+          if (!res.ok) boot.logger.warn("logres: purging fw_dispatch_once failed; will retry", { error: res.error.message });
+          else if (res.value > 0) boot.logger.info("logres: purged old fw_dispatch_once rows", { rows: res.value });
         },
       );
     };
     if (receiversOn && !requireSignature) {
       boot.logger.warn(
-        "flowcatalyst: flowcatalyst.receivers.require-signature is false: unsigned deliveries are accepted; anyone who can reach these routes can run your handlers",
+        "logres: logres.receivers.require-signature is false: unsigned deliveries are accepted; anyone who can reach these routes can run your handlers",
       );
     }
     boot.onStarted("flowcatalyst-open", async () => {
@@ -577,7 +580,7 @@ function buildFlowCatalyst(
       if (!receiversOn) {
         if (patterns.length + jobs.length > 0) {
           boot.logger.warn(
-            "flowcatalyst: handlers are registered but flowcatalyst.receivers.enabled is false; nothing is mounted, so the platform cannot deliver to them",
+            "logres: handlers are registered but logres.receivers.enabled is false; nothing is mounted, so the platform cannot deliver to them",
             { dispatch: patterns.join(", "), scheduled_jobs: jobs.join(", ") },
           );
         }
@@ -595,9 +598,9 @@ function buildFlowCatalyst(
           ? res.value.categories.filter((c) => c.status === "FAILED").map((c) => `${c.category}: ${c.error ?? "failed"}`)
           : res.error;
         if (failed.length > 0) {
-          boot.logger.error("flowcatalyst: sync on boot failed; the application continues", { problems: failed.join("; ") });
+          boot.logger.error("logres: sync on boot failed; the application continues", { problems: failed.join("; ") });
         } else if (res.ok) {
-          boot.logger.info("flowcatalyst: synced on boot", { report: formatSyncReport(res.value).join("; ") });
+          boot.logger.info("logres: synced on boot", { report: formatSyncReport(res.value).join("; ") });
         }
       }
       return ok(undefined);
@@ -646,7 +649,8 @@ function buildFlowCatalyst(
 export const FlowCatalystModule: Module<FlowCatalystDeclared> = {
   id: FLOWCATALYST_MODULE_ID,
   declare(d: Declarations): FlowCatalystDeclared {
-    d.claimComponent("flowcatalyst");
+    d.claimComponent("logres");
+    d.claimLegacyComponent("flowcatalyst");
     d.migrations(LOGRES_MIGRATION_SET.migrations);
     const s = flowcatalystSettings;
     const h: Handles = {

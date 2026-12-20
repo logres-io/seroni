@@ -171,7 +171,7 @@ public final class DefinitionSync {
    * @param mode {@link Mode#APPLY} to write, {@link Mode#DRY_RUN} to only report
    * @return one result per category
    * @throws SyncException when any category failed, after every category was attempted
-   * @throws IllegalStateException when the flowcatalyst module is disabled, or when a client-managed
+   * @throws IllegalStateException when the logres module is disabled, or when a client-managed
    *     role holds the permission of an operators-only admin section (nothing is sent)
    */
   public SyncReport run(Mode mode) {
@@ -179,11 +179,11 @@ public final class DefinitionSync {
     List<io.logres.seroni.core.Problem> refused = guard.problems(catalog);
     if (!refused.isEmpty()) {
       throw new IllegalStateException(
-          "flowcatalyst: the definitions are not sent: "
+          "logres: the definitions are not sent: "
               + refused.stream().map(io.logres.seroni.core.Problem::message).collect(java.util.stream.Collectors.joining("; ")));
     }
     if (!client.isEnabled()) {
-      throw new IllegalStateException("the flowcatalyst module is disabled (flowcatalyst.enabled)");
+      throw new IllegalStateException("the logres module is disabled (logres.enabled)");
     }
     warnAboutUnusedPermissions();
     DefinitionSet set = SdkMapping.toSet(client.application().value(), catalog, jobTargets.get());

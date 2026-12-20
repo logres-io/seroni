@@ -423,7 +423,7 @@ class PlatformUsersAdminTest {
   @Test
   void withoutAPlatformConnectionTheAnswerIs503() {
     app.close();
-    app = starting(Map.of("FLOWCATALYST_ENABLED", "false"));
+    app = starting(Map.of("LOGRES_ENABLED", "false"));
     client = TestClient.of(app.services(), PlatformAdminTest.permsResolver());
 
     assertThat(get("/api/admin/users", VIEW).status()).isEqualTo(503);

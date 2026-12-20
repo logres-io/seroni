@@ -108,7 +108,7 @@ func TestASignedDeliveryContinuesTheProducersTraceAndItsHandlerIsAConsumerSpan(t
 
 func TestAnUnsignedDeliveryCannotTurnCapturingOn(t *testing.T) {
 	r, sink := tracedRig(t, "0", rigOptions{
-		env:      map[string]string{"FLOWCATALYST_RECEIVERS_REQUIRE_SIGNATURE": "false", "FLOWCATALYST_RECEIVERS_SIGNING_SECRET": ""},
+		env:      map[string]string{"LOGRES_RECEIVERS_REQUIRE_SIGNATURE": "false", "LOGRES_RECEIVERS_SIGNING_SECRET": ""},
 		register: func(fc *logres.Platform) error { return logres.OnDispatch(fc.Receivers(), evt, ack) },
 	})
 	h := producer("01", time.Minute)

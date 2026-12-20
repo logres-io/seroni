@@ -67,6 +67,12 @@ export interface Declarations {
   declarationCommand(name: string, run: DeclarationCommandRun): void;
   /** Claims a component: any key under it that no module declares fails start-up as unknown. */
   claimComponent(component: string): void;
+  /**
+   * Claims a legacy component: under it the legacy keys of declared settings are the known keys, and any
+   * other key fails start-up as unknown (config-and-code contract section 8a item 9). A legacy key
+   * under a component nobody claims is still read.
+   */
+  claimLegacyComponent(component: string): void;
   /** Declares an instance section (`<path>.default`, `<path>.instances.<name>.<key>`), read with `boot.config.instances(path)`. */
   instances(section: Omit<InstanceSectionSpec, "module">): InstancesHandle;
 }
@@ -203,6 +209,7 @@ export const App = {
     const migrationSets: MigrationSetRef[] = [];
     const sections: InstanceSectionSpec[] = [];
     const claims: ComponentClaim[] = [{ module: CORE, component: "app" }];
+    const legacyClaims: ComponentClaim[] = [];
     const declarationCommands = new Map<string, { readonly module: string; readonly run: DeclarationCommandRun }>();
     const declarationProblems: StartupProblem[] = [];
 
@@ -265,6 +272,9 @@ export const App = {
           claimComponent: (component) => {
             claims.push({ module: mod.id, component });
           },
+          claimLegacyComponent: (component) => {
+            legacyClaims.push({ module: mod.id, component });
+          },
           instances: (section) => {
             sections.push({ ...section, module: mod.id });
             return { path: section.path };
@@ -291,6 +301,7 @@ export const App = {
           env,
           sections,
           claims,
+          legacyClaims,
           removed: FRAMEWORK_REMOVED_KEYS,
           ...(opts.configDir !== undefined ? { configDir: opts.configDir } : {}),
         });
@@ -316,6 +327,15 @@ export const App = {
         // a logger given in code is used as it is
         const logger =
           opts.logger ?? (format === "text" ? textLogger : jsonLogger)({ clock, level: config.get(core.logLevel) });
+        // once configuration has loaded, before any module is built: one warning per setting, never a value
+        for (const u of config.legacyUses) {
+          logger.warn(`configuration key '${u.legacyKey}' is a legacy spelling of '${u.key}'; rename it`, {
+            legacyKey: u.legacyKey,
+            key: u.key,
+            source: u.source,
+            declaredBy: u.module,
+          });
+        }
 
         const drainMs = Number(config.get(core.drain) / 1_000_000n);
         const health = new HealthRegistry({

@@ -11,7 +11,7 @@ use crate::runs::{EXPORT_KIND_NAME, TRANSITION_KIND_NAME};
 use crate::state::{EVENT_NAMES, event_type};
 
 /// Named dispatch endpoint dedicated to client lifecycle announcements and timers:
-/// `POST {flowcatalyst.receivers.path}/dispatch/client-lifecycle`.
+/// `POST {logres.receivers.path}/dispatch/client-lifecycle`.
 pub const ENDPOINT_NAME: &str = "client-lifecycle";
 
 /// Platform announcement event type (`platform:lifecycle:client:changed`).

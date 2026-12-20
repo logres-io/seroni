@@ -238,9 +238,9 @@ class PlatformSecretsTest {
     app.close();
     Throwable t =
         catchThrowable(
-            () -> app = starting(PlatformSecrets.store(), Map.of("FLOWCATALYST_ENABLED", "false")));
+            () -> app = starting(PlatformSecrets.store(), Map.of("LOGRES_ENABLED", "false")));
 
-    assertThat(t).isInstanceOf(StartupException.class).hasMessageContaining("flowcatalyst.enabled");
+    assertThat(t).isInstanceOf(StartupException.class).hasMessageContaining("logres.enabled");
     // keep @AfterEach happy
     app = starting(PlatformSecrets.store(), Map.of());
   }

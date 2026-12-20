@@ -30,7 +30,7 @@ import (
 const ModuleID = "longrun"
 
 // EndpointName is the named dispatch endpoint the runs' jobs are delivered to:
-// POST {flowcatalyst.receivers.path}/dispatch/long-runs.
+// POST {logres.receivers.path}/dispatch/long-runs.
 const EndpointName = "long-runs"
 
 // DefaultBasePath is the path the routes are served under unless [BasePath] says otherwise.
@@ -194,7 +194,7 @@ func WithLocks(l *locks.Locks) Option { return func(r *Runs) { r.locks = l } }
 // outbox and gives each one that is due to [Runs.Deliver], as a platform delivery would. It is for
 // a developer without the platform and for tests, and is allowed only when APP_ENV is local or
 // test: anywhere else Build refuses to start. It cannot be used together with the platform's
-// receiver (flowcatalyst.ServeLongRuns with the FlowCatalyst module enabled refuses to start).
+// receiver (logres.ServeLongRuns with the FlowCatalyst module enabled refuses to start).
 //
 // What differs from production: one process delivers one job at a time; a job is picked up at the
 // next poll ([LocalPollInterval]), by the application's clock; the jobs' code and events carry the
@@ -303,7 +303,7 @@ func (d *Declared) Build(ctx context.Context, b *fw.Boot, db *database.DB, parts
 	}
 	env := b.Environment()
 	if r.local && env != "local" && env != "test" {
-		add("longrun", "longrun.WithLocalDelivery delivers the runs' dispatch jobs in this process and is allowed only when APP_ENV is local or test (it is '"+env+"'); in every other environment the platform delivers them (flowcatalyst.ServeLongRuns)")
+		add("longrun", "longrun.WithLocalDelivery delivers the runs' dispatch jobs in this process and is allowed only when APP_ENV is local or test (it is '"+env+"'); in every other environment the platform delivers them (logres.ServeLongRuns)")
 	}
 	repairEvery := d.repairEvery.Get(b)
 	var gate background.Gate
@@ -348,7 +348,7 @@ func (r *Runs) Path(id string) string { return r.base + "/long-runs/" + id }
 // DeliverTo tells the module where the platform delivers the runs' dispatch jobs: application is
 // the application's code on the platform (the first segment of every job's code and of the type of
 // the event of a run that ended), targetURL the absolute address of the named dispatch endpoint.
-// flowcatalyst.ServeLongRuns calls it; until it is called no run can be started, unless the module
+// logres.ServeLongRuns calls it; until it is called no run can be started, unless the module
 // delivers the jobs itself ([WithLocalDelivery]), and then it fails: a run has one deliverer.
 func (r *Runs) DeliverTo(application, targetURL string) error {
 	if r.local {

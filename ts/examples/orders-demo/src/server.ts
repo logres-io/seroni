@@ -51,7 +51,7 @@ export interface OrdersDemo {
 
 export interface DeclaredOrdersDemo {
   readonly app: Declaring;
-  /** `platform` is the connection the platform sections read; the demo's own (`flowcatalyst.*`) when left out. */
+  /** `platform` is the connection the platform sections read; the demo's own (`logres.*`) when left out. */
   build(boot: Boot, options?: { readonly platform?: AdminPlatformPort }): Promise<Result<OrdersDemo, StartupError>>;
 }
 

@@ -44,7 +44,7 @@ func execute[T any](ctx context.Context, c caller, notFoundCode, notFoundMessage
 	var zero T
 	if !c.client.Enabled() {
 		return zero, httpfw.NewError(http.StatusServiceUnavailable, "PLATFORM_NOT_CONFIGURED",
-			"the application has no platform connection (flowcatalyst.enabled is false)")
+			"the application has no platform connection (logres.enabled is false)")
 	}
 	out, err := call()
 	if err == nil {
@@ -145,7 +145,7 @@ type Part interface {
 
 // Build binds the operations of the sections declared with DeclareCatalog, DeclareUsers and
 // DeclareActivity, in the build function, once the platform client exists. The client may be a
-// disabled one (flowcatalyst.enabled false): every operation then answers 503 PLATFORM_NOT_CONFIGURED.
+// disabled one (logres.enabled false): every operation then answers 503 PLATFORM_NOT_CONFIGURED.
 // An enabled client for another application than the sections serve fails the build.
 func Build(b *fw.Boot, client *logres.PlatformClient, parts ...Part) (*httpfw.Routes, error) {
 	rt := httpfw.NewRoutes("admin-platform")

@@ -59,7 +59,9 @@ type Context = {
 
 // --- config ------------------------------------------------------------------------
 const HTTP_PORT = Setting.integer("http.port", "port to listen on").default(8080);     // SettingHandle<number, "present">
-const FC_SECRET = Setting.secret("flowcatalyst.client-secret", "...").required();       // SettingHandle<Secret, "present">
+const FC_SECRET = Setting.secret("logres.client-secret", "...").required();       // SettingHandle<Secret, "present">
+const RENAMED = Setting.string("svc.name", "...").legacy("old.name").optional();    // also read as `old.name` (legacy key)
+// d.claimLegacyComponent("old"): under it only the legacy keys of declared settings are known
 
 // --- health ------------------------------------------------------------------------
 type Criticality = "critical" | "informational";
@@ -501,7 +503,10 @@ type OnceResult<T> = { kind: "ran"; value: T } | { kind: "already-done" };
 
 ### Verbatim
 
-Every setting and default; the client as the application's service account; the `flowcatalyst` and
+Every setting and default (the settings are `logres.*`; each is also read as `flowcatalyst.*`, its legacy
+key, and as `FLOWCATALYST_*`, with one warning per setting at start-up and never the value: core
+configuration, config-and-code contract section 8a; the module id stays `flowcatalyst`, and the module claims
+the component `logres` and the legacy component `flowcatalyst`); the client as the application's service account; the `flowcatalyst` and
 `outbox` health checks, informational by default, and the outbox query; definitions, their
 validation, the category order, `DRY_RUN` making no requests, sync exit codes; **the receivers in
 full** (prefix, both routes, signature rules and refusal codes and the 401 body, per-receiver
@@ -511,7 +516,7 @@ reasons cleaned and cut, 503 for an error or a timeout, 422 for no handler, `onc
 `fw_dispatch_once` and its purge; scheduled jobs: validation, 202 at once, 404 for an unknown code,
 the overlap lock with lease and refresh, every outcome and completion body, the 10 000-character cut,
 completion retried 4 calls in all, the log hook); 404 for a receiver without handlers;
-`flowcatalyst.receivers.enabled: false` mounts nothing; the start-up checks.
+`logres.receivers.enabled: false` mounts nothing; the start-up checks.
 
 ### Changes
 

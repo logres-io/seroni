@@ -246,7 +246,7 @@ func (a *App) newBoot() (*Boot, error) {
 	problems := slices.Clone(a.problems)
 	settings := slices.Clone(a.settings)
 	sections := slices.Clone(a.sections)
-	rules := config.KeyRules{Removed: config.FrameworkRemovedKeys(), Claims: slices.Clone(a.claims)}
+	rules := config.KeyRules{Removed: config.FrameworkRemovedKeys(), Claims: slices.Clone(a.claims), LegacyClaims: slices.Clone(a.legacyClaims)}
 	a.mu.Unlock()
 
 	values, cfgProblems := config.Load(config.Sources{Dir: a.opts.configDir, Env: env}, settings, sections, rules)
@@ -272,6 +272,11 @@ func (a *App) newBoot() (*Boot, error) {
 		return nil, &StartupError{Problems: problems}
 	}
 	a.configureLogging(b)
+	for _, u := range values.LegacyKeyUses() {
+		b.Logger("config").Warn("configuration key '"+u.LegacyKey+"' is a legacy spelling of '"+u.Key+"'; rename it",
+			slog.String("legacyKey", u.LegacyKey), slog.String("key", u.Key), slog.String("source", u.Source),
+			slog.String("declaredBy", u.Module))
+	}
 	mopts := []metrics.Option{metrics.WithMaxSeries(maxSeries), metrics.WithLogger(b.Logger("metrics"))}
 	if a.core.metricsDriver.Get(b) == MetricsNoop {
 		mopts = append(mopts, metrics.Noop())

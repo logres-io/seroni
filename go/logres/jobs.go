@@ -59,13 +59,13 @@ func (j *jobReceiver) handle(w http.ResponseWriter, r *http.Request) error {
 	firing := &parsed
 	h := j.recv.jobHandler(firing.JobCode)
 	if h == nil {
-		j.log.WarnContext(r.Context(), fmt.Sprintf("flowcatalyst: no handler for scheduled job %s (instance %s)", firing.JobCode, firing.InstanceID))
+		j.log.WarnContext(r.Context(), fmt.Sprintf("logres: no handler for scheduled job %s (instance %s)", firing.JobCode, firing.InstanceID))
 		return httpfw.NotFound("no handler for scheduled job " + firing.JobCode)
 	}
 	// before the 202: a firing that cannot run as the service principal is redelivered
 	principal, err := j.principal(r.Context())
 	if err != nil {
-		j.log.ErrorContext(r.Context(), fmt.Sprintf("flowcatalyst: scheduled job %s instance %s was not run: %s (%v); answered 503, the platform redelivers",
+		j.log.ErrorContext(r.Context(), fmt.Sprintf("logres: scheduled job %s instance %s was not run: %s (%v); answered 503, the platform redelivers",
 			firing.JobCode, firing.InstanceID, noPrincipal, err))
 		return unavailable(noPrincipal)
 	}
@@ -199,7 +199,7 @@ func (j *jobRunner) start(f *Firing, h *jobHandler, principal fw.PrincipalID, or
 	j.wg.Go(func() {
 		defer func() {
 			if p := recover(); p != nil {
-				j.log.Error(fmt.Sprintf("flowcatalyst: scheduled job %s instance %s ended unexpectedly: %v\n%s", f.JobCode, f.InstanceID, p, debug.Stack()))
+				j.log.Error(fmt.Sprintf("logres: scheduled job %s instance %s ended unexpectedly: %v\n%s", f.JobCode, f.InstanceID, p, debug.Stack()))
 			}
 		}()
 		j.run(f, h, principal, origin)
@@ -219,7 +219,7 @@ func (j *jobRunner) stop(drain time.Duration) {
 	select {
 	case <-done:
 	case <-t.C:
-		j.log.Warn("flowcatalyst: scheduled jobs still running after the drain; abandoned")
+		j.log.Warn("logres: scheduled jobs still running after the drain; abandoned")
 	}
 }
 
@@ -234,7 +234,7 @@ func (j *jobRunner) run(f *Firing, h *jobHandler, principal fw.PrincipalID, orig
 	// contract section 4b: the service principal acts; the delivered instance is the cause
 	cx, err := deliveryContext(PlatformClientID, principal, j.app, f.CorrelationID, f.InstanceID)
 	if err != nil {
-		j.log.Error(fmt.Sprintf("flowcatalyst: scheduled job %s instance %s was not run: %v", f.JobCode, f.InstanceID, err))
+		j.log.Error(fmt.Sprintf("logres: scheduled job %s instance %s was not run: %v", f.JobCode, f.InstanceID, err))
 		return
 	}
 	// a run outlives the 202 that accepted it, so it is a root of its own that links to that
@@ -248,7 +248,7 @@ func (j *jobRunner) run(f *Firing, h *jobHandler, principal fw.PrincipalID, orig
 	reportCtx := context.WithoutCancel(ctx)
 	f.log = func(level LogLevel, message string) {
 		if err := j.platform.LogJobInstance(reportCtx, f.InstanceID, level, message); err != nil {
-			j.log.Warn(fmt.Sprintf("flowcatalyst: could not append to the log of scheduled job %s instance %s: %T", f.JobCode, f.InstanceID, err))
+			j.log.Warn(fmt.Sprintf("logres: could not append to the log of scheduled job %s instance %s: %T", f.JobCode, f.InstanceID, err))
 		}
 	}
 	timeout := f.Timeout
@@ -263,7 +263,7 @@ func (j *jobRunner) run(f *Firing, h *jobHandler, principal fw.PrincipalID, orig
 	if h.opts.AlwaysConcurrent {
 		// the handler declared it never takes the overlap lock, but this firing asks for exclusion,
 		// which only the lock could give: refuse rather than run it unprotected
-		j.log.Error(fmt.Sprintf("flowcatalyst: scheduled job %s instance %s was not run: it is registered always-concurrent but the platform asked for an exclusive run (concurrent=false); "+
+		j.log.Error(fmt.Sprintf("logres: scheduled job %s instance %s was not run: it is registered always-concurrent but the platform asked for an exclusive run (concurrent=false); "+
 			"define the job with concurrent=true or register the handler without JobOptions.AlwaysConcurrent", f.JobCode, f.InstanceID))
 		rep.complete(outcomeRaw(CompletionFailure, `{"skipped":true,"reason":"not-registered-for-exclusive-run"}`))
 		return
@@ -287,18 +287,18 @@ func (j *jobRunner) run(f *Firing, h *jobHandler, principal fw.PrincipalID, orig
 		return j.invoke(actionCtx, h, cx, f, timeout, rep), nil
 	})
 	if err != nil {
-		j.log.Error(fmt.Sprintf("flowcatalyst: scheduled job %s instance %s did not run: the overlap lock could not be taken (%T)", f.JobCode, f.InstanceID, err))
+		j.log.Error(fmt.Sprintf("logres: scheduled job %s instance %s did not run: the overlap lock could not be taken (%T)", f.JobCode, f.InstanceID, err))
 		rep.complete(failureOutcome("the overlap lock could not be taken; the job did not run"))
 		return
 	}
 	switch res.Outcome {
 	case locks.NotAcquired:
-		j.log.Info(fmt.Sprintf("flowcatalyst: scheduled job %s instance %s skipped: another run holds its lock", f.JobCode, f.InstanceID))
+		j.log.Info(fmt.Sprintf("logres: scheduled job %s instance %s skipped: another run holds its lock", f.JobCode, f.InstanceID))
 		rep.complete(outcomeRaw(CompletionFailure, `{"skipped":true,"reason":"lock-held"}`))
 	case locks.Completed:
 		rep.complete(res.Value)
 	case locks.Lost:
-		j.log.Error(fmt.Sprintf("flowcatalyst: scheduled job %s instance %s lost its overlap lock while running; the handler was cancelled and the run is reported as failed", f.JobCode, f.InstanceID))
+		j.log.Error(fmt.Sprintf("logres: scheduled job %s instance %s lost its overlap lock while running; the handler was cancelled and the run is reported as failed", f.JobCode, f.InstanceID))
 		rep.complete(failureOutcome("the overlap lock was lost while the job ran"))
 	}
 }
@@ -335,7 +335,7 @@ func (j *jobRunner) invoke(parent context.Context, h *jobHandler, cx fw.Context,
 		cancel()
 		return failureOutcome("interrupted: the application is stopping")
 	case <-timer.C:
-		j.log.ErrorContext(parent, fmt.Sprintf("flowcatalyst: scheduled job %s instance %s did not finish within %v (correlation %s); cancelled it", f.JobCode, f.InstanceID, timeout, f.CorrelationID))
+		j.log.ErrorContext(parent, fmt.Sprintf("logres: scheduled job %s instance %s did not finish within %v (correlation %s); cancelled it", f.JobCode, f.InstanceID, timeout, f.CorrelationID))
 		// report now; keep the lock (the caller's With refreshes it) until the handler stops
 		rep.complete(failureOutcome("timed out after " + human(timeout)))
 		cancel()
@@ -350,10 +350,10 @@ func (j *jobRunner) invoke(parent context.Context, h *jobHandler, cx fw.Context,
 func (j *jobRunner) settle(f *Firing, out handlerResult) outcome {
 	switch {
 	case out.pan != nil:
-		j.log.Error(fmt.Sprintf("flowcatalyst: scheduled job %s instance %s panicked (correlation %s): %v", f.JobCode, f.InstanceID, f.CorrelationID, out.pan))
+		j.log.Error(fmt.Sprintf("logres: scheduled job %s instance %s panicked (correlation %s): %v", f.JobCode, f.InstanceID, f.CorrelationID, out.pan))
 		return failureOutcome("the handler panicked")
 	case out.err != nil:
-		j.log.Error(fmt.Sprintf("flowcatalyst: scheduled job %s instance %s failed (correlation %s): %v", f.JobCode, f.InstanceID, f.CorrelationID, out.err), errlog.Args(out.err)...)
+		j.log.Error(fmt.Sprintf("logres: scheduled job %s instance %s failed (correlation %s): %v", f.JobCode, f.InstanceID, f.CorrelationID, out.err), errlog.Args(out.err)...)
 		return failureOutcome(describeError(out.err))
 	}
 	switch r := out.res.(type) {
@@ -362,7 +362,7 @@ func (j *jobRunner) settle(f *Firing, out handlerResult) outcome {
 	case Failure:
 		return failureOutcome(r.Message)
 	case nil:
-		j.log.Error(fmt.Sprintf("flowcatalyst: scheduled job %s instance %s handler returned null (correlation %s)", f.JobCode, f.InstanceID, f.CorrelationID))
+		j.log.Error(fmt.Sprintf("logres: scheduled job %s instance %s handler returned null (correlation %s)", f.JobCode, f.InstanceID, f.CorrelationID))
 		return failureOutcome("the handler returned no result")
 	}
 	return failureOutcome("the handler returned a result of an unknown type")
@@ -462,11 +462,11 @@ func (r *report) complete(o outcome) {
 		if attempt == attempts {
 			break
 		}
-		r.j.log.Warn(fmt.Sprintf("flowcatalyst: completion of scheduled job %s instance %s failed (attempt %d of %d); retrying in %d ms",
+		r.j.log.Warn(fmt.Sprintf("logres: completion of scheduled job %s instance %s failed (attempt %d of %d); retrying in %d ms",
 			r.f.JobCode, r.f.InstanceID, attempt, attempts, delay.Milliseconds()))
 		t := time.NewTimer(delay)
 		<-t.C
 		delay *= 2
 	}
-	r.j.log.Error(fmt.Sprintf("flowcatalyst: could not report %s for scheduled job %s instance %s: %v", o.status, r.f.JobCode, r.f.InstanceID, last))
+	r.j.log.Error(fmt.Sprintf("logres: could not report %s for scheduled job %s instance %s: %v", o.status, r.f.JobCode, r.f.InstanceID, last))
 }

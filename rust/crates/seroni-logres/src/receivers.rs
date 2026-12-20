@@ -452,7 +452,7 @@ struct RegisteredJob {
 pub struct ReceiverConfig {
     /// Route prefix (`"/fc"` by default).
     pub prefix: String,
-    /// `flowcatalyst.subscription-target-base-url` (optional): the public base URL the platform
+    /// `logres.subscription-target-base-url` (optional): the public base URL the platform
     /// reaches this service at, used by [`Receivers::dispatch_target`].
     pub subscription_target_base_url: Option<String>,
     /// Owning application code.
@@ -463,11 +463,15 @@ pub struct ReceiverConfig {
     pub principal: ServicePrincipalProvider,
     /// Dispatch handler timeout (default 25s).
     pub dispatch_timeout: Duration,
-    /// Default scheduled-job timeout (default 5m).
+    /// Scheduled-job timeout when the envelope gives none. The application sets it; the setting
+    /// `logres.receivers.job-timeout` (`settings::RECEIVERS_JOB_TIMEOUT`) defaults to 10m.
     pub job_default_timeout: Duration,
-    /// Overlap lock lease duration for exclusive scheduled jobs (default 30s).
+    /// Overlap lock lease for exclusive scheduled jobs. The application sets it; the setting
+    /// `logres.receivers.job-lock-lease` (`settings::RECEIVERS_JOB_LOCK_LEASE`) defaults to 10m.
     pub job_lock_lease: Duration,
-    /// Initial completion retry delay (default 100ms).
+    /// Initial completion retry delay. The application sets it; the setting
+    /// `logres.receivers.completion-retry-delay` (`settings::RECEIVERS_COMPLETION_RETRY_DELAY`)
+    /// defaults to 1s.
     pub completion_retry_delay: Duration,
     /// Optional overlap lock instance for exclusive scheduled jobs.
     pub lock: Option<Lock>,
@@ -511,7 +515,7 @@ pub fn resolve_dispatch_target(
         .map(|s| s.trim_end_matches('/'))
         .filter(|s| !s.is_empty())
         .ok_or_else(|| {
-            "flowcatalyst.subscription-target-base-url is not set: a dispatch job's target must be an absolute URL, so set it to the address the platform reaches this service at".to_owned()
+            "logres.subscription-target-base-url is not set: a dispatch job's target must be an absolute URL, so set it to the address the platform reaches this service at".to_owned()
         })?;
     let prefix = receivers_path.trim().trim_end_matches('/');
     let mut target = format!("{base}{prefix}/dispatch");
@@ -890,7 +894,7 @@ impl Receivers {
     }
 
     /// Returns the absolute URL of a dispatch endpoint of this service:
-    /// `{flowcatalyst.subscription-target-base-url}{flowcatalyst.receivers.path}/dispatch/{endpoint}`
+    /// `{logres.subscription-target-base-url}{logres.receivers.path}/dispatch/{endpoint}`
     /// for a named endpoint, or `.../dispatch` for the default endpoint when `endpoint` is empty
     /// (flowcatalyst contract section 4, named dispatch endpoints).
     ///
@@ -2203,7 +2207,7 @@ mod tests {
             for endpoint in ["reminders", ""] {
                 let err = no_base.dispatch_target(endpoint).unwrap_err();
                 assert!(
-                    err.contains("flowcatalyst.subscription-target-base-url is not set")
+                    err.contains("logres.subscription-target-base-url is not set")
                         && err.contains("must be an absolute URL"),
                     "base={base:?} endpoint={endpoint:?}: {err}"
                 );

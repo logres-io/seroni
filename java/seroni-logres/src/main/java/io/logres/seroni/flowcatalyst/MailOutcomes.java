@@ -27,7 +27,7 @@ import tools.jackson.databind.json.JsonMapper;
  * });
  * }</pre>
  *
- * <p>The handler is registered on {@code POST {flowcatalyst.receivers.path}/dispatch/{endpoint}}
+ * <p>The handler is registered on {@code POST {logres.receivers.path}/dispatch/{endpoint}}
  * for {@link MailOutcome#PATTERN} and declares the subscription that delivers the outcomes: code
  * {@code mail-outcomes} for the endpoint of that name and {@code mail-outcomes-{endpoint}} otherwise (a
  * dot becomes a dash), to the event types of {@link MailOutcome#EVENT_TYPES}, targeted at the
@@ -39,7 +39,7 @@ import tools.jackson.databind.json.JsonMapper;
  * is rejected. An outcome event type this version does not know is acknowledged and logged at WARN,
  * without its data, so a new platform event does not fill the dead-letter queue.
  *
- * <p>With {@code flowcatalyst.enabled} true it needs {@code flowcatalyst.subscription-target-base-url};
+ * <p>With {@code logres.enabled} true it needs {@code logres.subscription-target-base-url};
  * with the module disabled it registers the handler and declares nothing. It needs no {@code
  * framework-mail}: an application can receive outcomes in a service other than the one that sends.
  */
@@ -117,7 +117,7 @@ public final class MailOutcomes {
       LOG.atWarn()
           .addKeyValue("event_type", delivery.eventType())
           .addKeyValue("job_id", delivery.jobId())
-          .log("flowcatalyst: a mail outcome of a type this version does not know was acknowledged");
+          .log("logres: a mail outcome of a type this version does not know was acknowledged");
       return DispatchResult.ack();
     }
     return handler.handle(context, delivery, outcome.get());

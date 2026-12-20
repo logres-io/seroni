@@ -363,7 +363,7 @@ with `OrdersModule` declaring the migration set `orders` and the event types for
   (`fw_usecase::testing`), not by types.
 - **Load once.** A convention, checked in debug and test builds by counting `find` calls
   (capabilities section 3).
-- **The application segment of an event type equals `flowcatalyst.application`.** Configuration,
+- **The application segment of an event type equals `logres.application`.** Configuration,
   checked at start-up.
 - **Configuration values.** Checked at start-up, all problems at once.
 

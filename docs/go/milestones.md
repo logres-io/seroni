@@ -63,7 +63,7 @@ Building started 2026-10-14 (owner go-ahead for G0 to G2). The guide's Go pages
 
 - *Code, not configuration.* Rate limiters (`ratelimit`, `redisrl`), secret stores and cache policies,
   named HTTP clients with their `RetryPolicy` and `ClientAuth` are declared in code. The service
-  settings stay configuration (`flowcatalyst.*`, `flowcatalyst.receivers.*`, `http-client.*`), with
+  settings stay configuration (`flowcatalyst.*`, `flowcatalyst.receivers.*`, `http-client.*`; since 2026-12-17 the module's are `logres.*` and `flowcatalyst.*` is their legacy spelling), with
   the component claimed and the removed keys of the Java names failing start-up with the Go API to
   use instead (`config.KeyRules`).
 - *`http-client.event-loops` is not declared*: `net/http` has no event loops to size. `max-connections-per-host`

@@ -47,11 +47,11 @@ class PlatformConfigRealPlatformTest {
     String code = System.getenv("FC_REAL_CLIENT_CODE");
 
     Map<String, String> env = new HashMap<>();
-    env.put("FLOWCATALYST_BASE_URL", url);
-    env.put("FLOWCATALYST_APPLICATION", application);
-    env.put("FLOWCATALYST_CLIENT_ID", System.getenv("FC_REAL_CLIENT_ID"));
-    env.put("FLOWCATALYST_CLIENT_SECRET", System.getenv("FC_REAL_CLIENT_SECRET"));
-    env.put("FLOWCATALYST_RECEIVERS_SIGNING_SECRET", "real-platform-test-signing-secret");
+    env.put("LOGRES_BASE_URL", url);
+    env.put("LOGRES_APPLICATION", application);
+    env.put("LOGRES_CLIENT_ID", System.getenv("FC_REAL_CLIENT_ID"));
+    env.put("LOGRES_CLIENT_SECRET", System.getenv("FC_REAL_CLIENT_SECRET"));
+    env.put("LOGRES_RECEIVERS_SIGNING_SECRET", "real-platform-test-signing-secret");
 
     record Rig(PlatformClient platform, SecretResolver resolver) {}
     App fw = App.create("real-platform-test", AppOptions.builder().configDirectory(dir).environment(env).build());

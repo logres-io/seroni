@@ -411,7 +411,7 @@ class DispatchVectorConformanceTest {
           app =
               Receiving.start(
                   dir,
-                  Receiving.env(platform, "FLOWCATALYST_RECEIVERS_DISPATCH_TIMEOUT", "200ms"),
+                  Receiving.env(platform, "LOGRES_RECEIVERS_DISPATCH_TIMEOUT", "200ms"),
                   () -> NOW,
                   r -> register(r, c, seen));
           client = Receiving.client(app);
