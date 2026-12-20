@@ -96,6 +96,14 @@ type TokenRef[T any] struct {
 // Raw returns the concrete token string (unique within a client for active runs).
 func (r TokenRef[T]) Raw() string { return r.raw }
 
+func (r TokenRef[T]) tokenRef() {}
+
+// AnyTokenRef is a [TokenRef] of any payload type, for [ClaimTokens].
+type AnyTokenRef interface {
+	Raw() string
+	tokenRef()
+}
+
 // RawToken creates an untyped-prefix concrete token carrying type T.
 func RawToken[T any](token string) TokenRef[T] { return TokenRef[T]{raw: token} }
 
@@ -218,9 +226,17 @@ func SleepUntil[D any](at time.Time, nextState StateName, data D) Transition[D] 
 	return Transition[D]{kind: transSleep, sleepUntil: at, next: nextState, data: data}
 }
 
-// Complete ends the run as COMPLETED with output and final data.
+// Complete ends the run as COMPLETED with output and final data. The output is not checked
+// against the kind's output type here; [Kind.Complete] checks it when the code compiles.
 func Complete[D any](output any, data D) Transition[D] {
 	return Transition[D]{kind: transComplete, output: output, hasOutput: true, data: data}
+}
+
+// Complete ends a run of this kind as COMPLETED with its output and final data. It is
+// [Complete] with the output's type checked against the kind's O, which the package function
+// cannot know: prefer it wherever the kind is in reach.
+func (k Kind[I, D, O]) Complete(output O, data D) Transition[D] {
+	return Complete(output, data)
 }
 
 // Fail ends the run as FAILED with a stable error code and reader-safe message (keep PII out).

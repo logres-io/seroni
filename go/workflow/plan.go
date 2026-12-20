@@ -61,6 +61,9 @@ func UniqueSkipIfActive() StartOption {
 // enters that wait. The run holds a claimed token from the start until that wait ends; then the
 // token is released as any wait's token is (see [WaitSpec.KeepTokens]). An unclaimed token has no
 // owner until the run first waits on it.
+//
+// Claim takes the token strings; [ClaimTokens] takes the typed references, so a token is spelled
+// once, where it is declared.
 func Claim(tokens ...string) StartOption {
 	return func(c *startCfg) {
 		for _, t := range tokens {
@@ -72,6 +75,18 @@ func Claim(tokens ...string) StartOption {
 			c.claims = append(c.claims, t)
 		}
 	}
+}
+
+// ClaimTokens is [Claim] for typed token references: workflow.ClaimTokens(verdict.For(orderID)).
+func ClaimTokens(refs ...AnyTokenRef) StartOption {
+	tokens := make([]string, 0, len(refs))
+	for _, r := range refs {
+		if r == nil {
+			return func(c *startCfg) { c.err = errors.New("workflow: a nil token reference was claimed") }
+		}
+		tokens = append(tokens, r.Raw())
+	}
+	return Claim(tokens...)
 }
 
 // Attr sets an initial searchable metadata attribute on the run (e.g., "order_id", "phase").

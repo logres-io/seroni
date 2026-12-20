@@ -82,7 +82,7 @@ func (u RequestReturnUseCase) Execute(_ context.Context, cx fw.Context, cmd usec
 	order := cmd.Command().OrderID
 	run, err := workflow.Start(u.Workflows, cx, returnKind, ReturnRequest{OrderID: order},
 		workflow.Unique("return:"+order), workflow.Attr("order", order),
-		workflow.Claim(verdictToken.For(order).Raw())) // a verdict that arrives early is kept
+		workflow.ClaimTokens(verdictToken.For(order))) // a verdict that arrives early is kept
 	if err != nil {
 		return nil, err
 	}

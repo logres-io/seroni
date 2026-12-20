@@ -335,6 +335,12 @@ func (w *Workflows) execWaitState(ctx context.Context, cx fw.Context, tx pgx.Tx,
 	if len(ws.branches) == 0 {
 		return w.endRun(ctx, cx, tx, rec, StateFailed, CodeUnknownState, "Wait state declared no signal branches.", "", startedAt)
 	}
+	// A timeout whose target the state did not declare (TimeoutTo, or TransitionsTo) would fail the
+	// run only when the timer fires, which can be days later: fail it now, when the wait is entered.
+	if ws.hasTimeout && !sd.allowsTarget(ws.timeoutTarget, true, false) {
+		return w.endRun(ctx, cx, tx, rec, StateFailed, CodeUndeclaredTransition,
+			fmt.Sprintf("Wait state %q names the undeclared timeout target %q.", sd.name, ws.timeoutTarget), "", startedAt)
+	}
 
 	tokens := make([]string, 0, len(ws.branches))
 	branchByToken := make(map[string]erasedWaitBranch, len(ws.branches))

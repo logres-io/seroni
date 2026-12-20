@@ -137,6 +137,8 @@ Before 2026-12-19 Go and TypeScript kept every token until the run ended and Jav
 4. Every state either declares at least one outgoing transition or is marked `Terminal()`.
 5. Every declared state is reachable from `InitialState` (prevents dead states).
 6. Runtime enforcement: a handler returning a `Goto`/`Sleep` target not listed in its state's `TransitionsTo(...)` fails the run with `UNDECLARED_TRANSITION`.
+7. A wait's timeout target is checked when the wait is **entered** (amended 2026-12-20). A wait is built by a function of the run's data, so its timeout target (`w.WithTimeout(d, target)`) cannot be checked at registration. A target the state did not declare (`TimeoutTo(target)`, or `TransitionsTo(...)`) fails the run with `UNDECLARED_TRANSITION` at once, where it used to fail only when the timer fired, which can be days later. Go built 2026-12-20.
+8. The output of a completed run is typed where the kind is in reach (2026-12-20): Go `kind.Complete(output O, data D)` checks the output against the kind's `O` when the code compiles; the package function `workflow.Complete(output any, data D)` does not. A token is claimed at the start by its typed reference: Go `workflow.ClaimTokens(refs ...)` beside `workflow.Claim(tokens ...string)`; Java's `StartOptions.claim` already takes the reference.
 
 ## 5. Mermaid diagram generation and Process catalog sync
 
