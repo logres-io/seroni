@@ -2153,7 +2153,7 @@
       } ],
       "followUp" : {
         "result" : "committed",
-        "events" : 2
+        "events" : 1
       },
       "seenByOthersBeforeEnd" : [ "t1|acme|1|bolt|B-1" ],
       "things" : [ "mine|acme|1|callers|C-1", "t1|acme|3|nut|B-1" ]
