@@ -81,18 +81,19 @@ enough, the framework's own build fails.
   public packages: a `settings.xml` server `github` with a username and a token that has
   `read:packages`. Releases before the first Central one are on GitHub Packages only.
 
-## 4. The FlowCatalyst Java SDK dependency
+## 4. The Logres Java SDK dependency
 
-`framework-flowcatalyst` depends on `io.flowcatalyst:flowcatalyst-sdk`, which no remote repository
-serves (STATUS). The workflow builds it to compile the framework and does **not** publish it. So an
-application that uses `framework-flowcatalyst` from GitHub Packages still has to install the SDK
-itself (getting started, step 1) until the SDK is published somewhere.
+`seroni-logres` (and `seroni-data`) depend on `io.logres:logres-sdk` at `seroni-bom`'s
+`logres-sdk.version`. The platform repository (`logres-io/logres`) publishes the SDK, on a
+`java-sdk/vX.Y.Z` tag, to Maven Central and to its GitHub Packages registry; Maven Central has it
+from 0.9.1. The BOM pins 0.9.1, so an application from Maven Central resolves the SDK with no extra
+repository. The publish workflow still builds the SDK from the platform repository's tag to compile
+the framework (it needs no registry for that) and does not publish it.
 
 ## Rulings pending owner
 
-1. **Publishing the SDK.** Either the platform repository publishes `flowcatalyst-sdk` (preferred:
-   it owns the artifact), or this workflow also deploys the SDK jar it builds into this repository's
-   package registry. The conservative choice taken: neither; documented.
+1. **Publishing the SDK.** Settled 2026-12-21: the platform repository publishes `io.logres:logres-sdk`
+   to Maven Central (from 0.9.1) and GitHub Packages; this workflow only builds it.
 2. **Group id and naming**: group id `io.logres`,
    artifacts `seroni-*` (rebranded from `io.flowcatalyst.framework` / `framework-*`).
 3. **First version number**: settled 2026-10-21. `v0.1.0` was tagged first and its publish run failed

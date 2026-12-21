@@ -1,6 +1,6 @@
 # Status
 
-Last verified against commit af1d8a1e (2026-12-21). Update this line, this page and the matching page
+Last verified against commit 759a60aa (2026-12-21). Update this line, this page and the matching page
 on the docs site (<https://docs.logres.io/framework/>, canonical source `../flowcatalyst-go/sites/docs`) with any
 change to public API or behaviour.
 
@@ -346,10 +346,11 @@ row of `implementation-plan.md`) or a milestone.
   Redlock.
 - **No external config stores**, no hot reload: config is read once at start-up.
 - **Docs sync is skipped**: `Definitions.docs(...)` is accepted but the Java SDK cannot sync docs.
-- **The FlowCatalyst Java SDK dependency** (`io.flowcatalyst:flowcatalyst-sdk:0.5.0`, the BOM's
-  `flowcatalyst-sdk.version`) is published to GitHub Packages
-  (`https://maven.pkg.github.com/flowcatalyst/flowcatalyst`), not Maven Central; add that repository,
-  or build the SDK from the tag `java-sdk/v0.5.0`. The Go module `go/logres` requires
+- **The Logres Java SDK dependency** (`io.logres:logres-sdk:0.9.1`, the BOM's `logres-sdk.version`)
+  is on Maven Central (from 0.9.1; earlier versions are on GitHub Packages only,
+  `https://maven.pkg.github.com/logres-io/logres`), so an application needs no extra repository for
+  it. 0.9.0 changed the platform's event and dispatch-job ids (an event's id is the event; a
+  deduplication id is opt-in) and the full build passes on 0.9.1. The Go module `go/logres` requires
   `github.com/flowcatalyst/go-sdk` v0.13.0. Neither the framework's code nor its tests use the SDK
   calls whose meaning changed in those releases (a subscription's pause now holds its jobs; disable
   stops them). Exact steps in
