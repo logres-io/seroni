@@ -16,6 +16,13 @@
       <url>https://www.apache.org/licenses/LICENSE-2.0.txt</url>
     </license>
   </licenses>
+  <developers>
+    <developer>
+      <id>logres-io</id>
+      <name>Logres</name>
+      <url>https://github.com/logres-io</url>
+    </developer>
+  </developers>
 
   <url>https://github.com/logres-io/seroni</url>
 
@@ -240,6 +247,71 @@
                 </goals>
               </execution>
             </executions>
+          </plugin>
+          <!-- Javadoc jars: Maven Central requires one beside every jar. doclint stays off, so a
+               missing tag never fails a release. -->
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-javadoc-plugin</artifactId>
+            <version>3.12.0</version>
+            <configuration>
+              <doclint>none</doclint>
+              <quiet>true</quiet>
+            </configuration>
+            <executions>
+              <execution>
+                <id>attach-javadocs</id>
+                <goals>
+                  <goal>jar</goal>
+                </goals>
+              </execution>
+            </executions>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+    <!-- Maven Central: `deploy -Prelease,central` (contracts/build.md section 3). Signs every file
+         (Bouncy Castle signer: the key comes from MAVEN_GPG_KEY and MAVEN_GPG_PASSPHRASE, no gpg
+         binary) and uploads one bundle through the Central Portal (server `central`), published
+         automatically once Central has validated it. seroni-parent, seroni-bom and
+         seroni-app-parent each carry this profile: the BOM and the app parent do not inherit. -->
+    <profile>
+      <id>central</id>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-gpg-plugin</artifactId>
+            <version>3.2.8</version>
+            <executions>
+              <execution>
+                <id>sign-artifacts</id>
+                <phase>verify</phase>
+                <goals>
+                  <goal>sign</goal>
+                </goals>
+                <configuration>
+                  <signer>bc</signer>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+          <plugin>
+            <groupId>org.sonatype.central</groupId>
+            <artifactId>central-publishing-maven-plugin</artifactId>
+            <version>0.12.0</version>
+            <extensions>true</extensions>
+            <configuration>
+              <publishingServerId>central</publishingServerId>
+              <autoPublish>true</autoPublish>
+              <waitUntil>published</waitUntil>
+                <!-- The examples inherit this profile but are not published. -->
+                <excludeArtifacts>
+                  <artifact>orders-demo</artifact>
+                  <artifact>orders-demo-jte</artifact>
+                  <artifact>tickets-trial</artifact>
+                </excludeArtifacts>
+            </configuration>
           </plugin>
         </plugins>
       </build>

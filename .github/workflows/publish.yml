@@ -1,11 +1,19 @@
-# Publishes the framework's artifacts to GitHub Packages when a version tag is pushed (MA item 1).
+# Publishes the framework's artifacts to Maven Central and GitHub Packages when a version tag is
+# pushed (MA item 1).
 #
 #   git tag v0.1.0 && git push origin v0.1.0
 #
 # The tag sets the version (v0.1.0 -> 0.1.0) of every module, seroni-bom included, then the full
-# build runs (tests need Docker, which GitHub's Ubuntu runners have) and deploys with -Prelease
-# (sources jars). Credentials: the workflow's own GITHUB_TOKEN, scoped to packages:write below; no
-# secret is stored in the repository. Contract: docs/contracts/build.md.
+# build runs (tests need Docker, which GitHub's Ubuntu runners have). Nothing is uploaded until it
+# has passed. Then `deploy -Prelease,central` uploads one signed bundle (jars, sources, javadoc)
+# to Maven Central, published automatically once Central validates it, and `deploy -Prelease`
+# uploads the same version to GitHub Packages.
+#
+# Credentials: the workflow's own GITHUB_TOKEN for GitHub Packages (packages:write below) and the
+# organisation secrets MAVEN_CENTRAL_USERNAME / MAVEN_CENTRAL_PASSWORD (a Central Portal user
+# token), GPG_SIGNING_KEY (ASCII-armored private key) and GPG_SIGNING_PASSWORD (its passphrase;
+# empty or unset for a key without one). None is stored in the repository.
+# Contract: docs/contracts/build.md.
 name: publish
 
 on:
@@ -102,7 +110,45 @@ jobs:
       - name: Build and test (nothing is uploaded)
         run: ./mvnw -B -Prelease verify
 
-      - name: Deploy
+      - name: Check the Maven Central secrets
+        if: github.event_name == 'push'
+        env:
+          CENTRAL_USER: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          CENTRAL_PASS: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+          SIGNING_KEY: ${{ secrets.GPG_SIGNING_KEY }}
+        run: |
+          missing=""
+          [ -n "$CENTRAL_USER" ] || missing="$missing MAVEN_CENTRAL_USERNAME"
+          [ -n "$CENTRAL_PASS" ] || missing="$missing MAVEN_CENTRAL_PASSWORD"
+          [ -n "$SIGNING_KEY" ] || missing="$missing GPG_SIGNING_KEY"
+          if [ -n "$missing" ]; then
+            echo "missing secrets:$missing" >&2
+            exit 1
+          fi
+
+      # setup-java wrote a settings.xml with the `github` server only; Central needs `central` too.
+      - name: Add the Central server to settings.xml
+        if: github.event_name == 'push'
+        run: |
+          cat > ~/.m2/settings.xml <<'XML'
+          <settings>
+            <servers>
+              <server><id>github</id><username>${env.GITHUB_ACTOR}</username><password>${env.GITHUB_TOKEN}</password></server>
+              <server><id>central</id><username>${env.MAVEN_CENTRAL_USERNAME}</username><password>${env.MAVEN_CENTRAL_PASSWORD}</password></server>
+            </servers>
+          </settings>
+          XML
+
+      - name: Deploy to Maven Central
+        if: github.event_name == 'push'
+        env:
+          MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+          MAVEN_GPG_KEY: ${{ secrets.GPG_SIGNING_KEY }}
+          MAVEN_GPG_PASSPHRASE: ${{ secrets.GPG_SIGNING_PASSWORD }}
+        run: ./mvnw -B -Prelease,central deploy -DskipTests
+
+      - name: Deploy to GitHub Packages
         if: github.event_name == 'push'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

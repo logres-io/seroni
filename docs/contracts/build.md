@@ -1,7 +1,7 @@
 # Contract: build, BOM and publishing (MA item 1)
 
-Status: built 2026-10-10. Nothing has been published: the configuration and the workflow are ready,
-and the first `v*` tag publishes. No credentials are in the repository.
+Status: built 2026-10-10; Maven Central added 2026-12-21 (the first `v*` tag after that change is the
+first Central release). No credentials are in the repository.
 
 ## 1. What an application needs
 
@@ -11,8 +11,9 @@ An application outside this repository needs **only**:
 2. the framework modules it uses, without versions;
 3. Java 25 (`maven.compiler.release` 25) and a surefire that runs JUnit 6 (3.x; the framework's own
    build uses 3.6.0);
-4. a repository that serves the artifacts (GitHub Packages, section 3, or the local repository after
-   `./mvnw install`; note that the poms carry `0.1.0-SNAPSHOT` even at a release tag, section 3).
+4. a repository that serves the artifacts (Maven Central, which every build already has; GitHub
+   Packages; or the local repository after `./mvnw install`, noting that the poms carry
+   `0.1.0-SNAPSHOT` even at a release tag), section 3.
 
 It does **not** need `framework-parent`, Error Prone, NullAway or `.mvn/jvm.config`. Those are the
 framework's own build strictness; the framework jars are ordinary Java 25 bytecode. (The first
@@ -43,28 +44,42 @@ enough, the framework's own build fails.
 - The Maven plugin `framework-sql-maven-plugin` cannot be managed by a BOM (plugins are not
   imported); an application writes its version, normally a `framework.version` property.
 
-## 3. Publishing (GitHub Packages)
+## 3. Publishing (Maven Central and GitHub Packages)
 
-- `distributionManagement` in `framework-parent` and in `framework-bom` (which does not inherit it):
-  repository id `github`, URL `https://maven.pkg.github.com/flowcatalyst/framework`.
-- Published: `framework-parent`, `framework-bom`, every `framework-*` jar with its sources jar
-  (profile `release`, `maven-source-plugin` `jar-no-fork`), the four test-jars, and
-  `framework-sql-maven-plugin`. Not published: the examples (`maven.deploy.skip=true`).
+- Maven Central, group `io.logres` (namespace verified on the Central Portal by a DNS TXT record on
+  `logres.io`), and GitHub Packages (`distributionManagement` in `seroni-parent`, `seroni-bom` and
+  `seroni-app-parent`, which do not inherit one another: repository id `github`, URL
+  `https://maven.pkg.github.com/logres-io/seroni`). Every release goes to both, at the same version.
+- Published: `seroni-parent`, `seroni-bom`, `seroni-app-parent`, every `seroni-*` jar with its
+  sources jar and javadoc jar (profile `release`: `maven-source-plugin` `jar-no-fork`,
+  `maven-javadoc-plugin` `jar` with doclint off; `seroni-errorprone` gives javadoc the same
+  `jdk.compiler` exports as its compiler), the test-jars, and `seroni-sql-maven-plugin`. Not
+  published: the examples (`maven.deploy.skip=true`, and the Central bundle excludes
+  `orders-demo`, `orders-demo-jte` and `tickets-trial`, which inherit the `central` profile).
+- Profile `central`, in each of the three POMs above: `maven-gpg-plugin` signs every file with the
+  Bouncy Castle signer (key from `MAVEN_GPG_KEY`, passphrase from `MAVEN_GPG_PASSPHRASE`, empty for
+  a key without one; no `gpg` binary), and `central-publishing-maven-plugin` replaces the deploy
+  step with one bundle uploaded to the Central Portal (server id `central`), published
+  automatically once Central has validated it (`autoPublish`, `waitUntil=published`). A version on
+  Central can never be deleted or replaced.
 - Workflow `.github/workflows/publish.yml`, on a pushed tag `v<major>.<minor>.<patch>[-qualifier]`:
   JDK 25 (Temurin) with a `github` server entry from the workflow's own `GITHUB_TOKEN`
-  (permissions `contents: read`, `packages: write`); builds and installs the FlowCatalyst Java SDK
+  (permissions `contents: read`, `packages: write`); builds and installs the Logres Java SDK
   from the platform repository's `java-sdk/v<sdk version>` tag (section 4); sets every module's
   version from the tag with `versions-maven-plugin:2.19.1:set -DprocessAllModules=true
   -DgenerateBackupPoms=false` (this moves the BOM, the parent, every module and the example's BOM
-  import together, checked on a copy of the repository); then `./mvnw -B -Prelease deploy`, which
-  runs the whole build including tests (Docker is available on GitHub's Ubuntu runners) before
-  anything is uploaded.
+  import together, checked on a copy of the repository); runs `./mvnw -B -Prelease verify`, the
+  whole build including tests (Docker is available on GitHub's Ubuntu runners), before anything is
+  uploaded; stops if the organisation secrets `MAVEN_CENTRAL_USERNAME`, `MAVEN_CENTRAL_PASSWORD`
+  (a Central Portal user token) or `GPG_SIGNING_KEY` are missing (`GPG_SIGNING_PASSWORD` is the
+  key's passphrase, optional); then `./mvnw -B -Prelease,central deploy -DskipTests` (Central) and
+  `./mvnw -B -Prelease deploy -DskipTests` (GitHub Packages).
 - Versions on `main` stay `-SNAPSHOT`; the tag's version is set only inside the workflow run and is
   not committed back.
-- Reading the packages: GitHub Packages requires authentication for Maven reads even for public
-  packages. A consuming build needs a `settings.xml` server `github` with a username and a token
-  that has `read:packages` (in CI, the workflow's `GITHUB_TOKEN` when the consumer is in the same
-  organisation and has been granted access). The guide shows both.
+- Reading the packages: from Maven Central, a consuming build needs nothing beyond the BOM import.
+  GitHub Packages still serves every release but requires authentication for Maven reads even for
+  public packages: a `settings.xml` server `github` with a username and a token that has
+  `read:packages`. Releases before the first Central one are on GitHub Packages only.
 
 ## 4. The FlowCatalyst Java SDK dependency
 
@@ -90,4 +105,4 @@ itself (getting started, step 1) until the SDK is published somewhere.
    `verify` on a race in a test (`LifecycleTest.adoptExistingWritesTheFirstListingActive`, the
    client-lifecycle fill loop listing the test platform before the test served its client), so nothing was
    uploaded as 0.10.0. The tag stays where it is; the release is `v0.10.1`.
-4. **Javadoc jars** are not produced (GitHub Packages does not require them; Maven Central would).
+4. **Javadoc jars** are produced in profile `release` since publishing moved to Maven Central, which requires them.

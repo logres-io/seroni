@@ -1,6 +1,6 @@
 # Status
 
-Last verified against commit 67794c02 (2026-12-20). Update this line, this page and the matching page
+Last verified against commit af1d8a1e (2026-12-21). Update this line, this page and the matching page
 on the docs site (<https://docs.logres.io/framework/>, canonical source `../flowcatalyst-go/sites/docs`) with any
 change to public API or behaviour.
 
@@ -188,7 +188,7 @@ row of `implementation-plan.md`) or a milestone.
 
 | Gap | What it means today | Plan |
 |---|---|---|
-| **Nothing published yet** | `seroni-bom` exists and is all an application imports (no framework parent, no Error Prone setup); the GitHub Packages configuration and the tag-triggered publish workflow are ready, but no version has been tagged. Until then build the repo with `./mvnw install`. See [Getting started](https://docs.logres.io/framework/getting-started/) | first `v*` tag (owner) |
+| **Not on Maven Central yet** | Released versions are on GitHub Packages, which needs a token with `read:packages` even for public packages. The build and the publish workflow now also publish every release to Maven Central as `io.logres:seroni-*` (signed, with sources and javadoc jars; [build contract](contracts/build.md) section 3), so from the first `v*` tag after this change an application needs nothing but the `seroni-bom` import. See [Getting started](https://docs.logres.io/framework/getting-started/) | first `v*` tag with the Central secrets set (owner) |
 | **Sessions keep no platform token** | A signed-in person's roles and permissions are those of the sign-in: a role change or a deactivation at the platform takes effect at the next sign-in, at most the absolute timeout (default 8 hours) later. No refresh. See [Sessions and login](https://docs.logres.io/framework/web/sessions-and-login/) | a later revalidation option (contract section 6.4 says what it needs) |
 | **The platform must be reachable at the issuer URL** | `auth.issuer` is both the browser-facing URL and the one the application calls; a separate internal URL (container networking) is not supported | open |
 | **Application UI is linked by path** | The shared UI package (`@seroni/ui`) and the generated-client SPAs (`ui/apps/orders`, `ui/apps/tickets`) run against real Java backends, and a built SPA is served by `Spa` ([static assets and the SPA](https://docs.logres.io/framework/web/static-assets-and-spa/)); the packages are not published, so an application links the UI package by path (`link:`; see `ui/README.md` for the tsconfig pitfall). The optional `seroni-ui` renders server-side pages ([JTE](https://docs.logres.io/framework/ui/server-rendered/)) | publishing (owner) |
