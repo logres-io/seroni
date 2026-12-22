@@ -28,7 +28,7 @@ Full page: <https://docs.logres.io/framework/getting-started/>.
 | Receivers and timers | `orders/receiver.go` (`flowcatalyst-events-and-dispatch`) | receiver wiring in `Application.java` | `Receivers::on_dispatch_named` (`seroni-logres`) | `src/orders/review.ts` (`receivers.onDispatchNamed`) |
 | Admin section | `orders/admin.go` (`flowcatalyst-admin-pages`) | `OrdersApi` / `AdminPages` | `AdminSection` on `AdminRegistry` (`seroni-admin`) | `src/orders/admin.ts` (`adminSection`, `@seroni/admin`) |
 | Permissions and roles | `orders/permissions.go`; `app/roles.go` | permissions + `Application.java` | permission constants + `RoleDef` in `src/app.rs` | `src/orders/domain.ts`; `ownRoles` in `src/app.ts` |
-| Config and secrets | `.env` (committed settings), `.env.example` (every setting), `.env.local` (secrets, git-ignored); `app.Defaults` for values the same everywhere | the same files; `Application.DEFAULTS` for values the same everywhere | the same files; `defaults()` in `src/app.rs` | the same files; `defaults` in `src/app.ts` |
+| Config and secrets | `.env` (committed settings), `.env.example` (every setting), `.env.local` (secrets, git-ignored); `app.Defaults` for values the same everywhere | the same files; `DEFAULTS` in `Application.java` for values the same everywhere | the same files; `defaults()` in `src/app.rs` | the same files; `defaults` in `src/app.ts` |
 | Framework modules | `app.Declare`, `app.Build` | `App.create` -> `Boot` in `Application.java` | `declare(&mut AppBuilder)`, `build(&mut Boot, ...)` in `src/app.rs` | `app.module(...)` in `declareService`, then `build(boot)` in `src/app.ts` |
 
 ## Adding a second aggregate
