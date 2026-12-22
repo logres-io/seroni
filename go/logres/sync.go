@@ -142,6 +142,22 @@ func (r CategoryResult) Describe() string {
 	return strings.TrimRight(sb.String(), " \t\n\r")
 }
 
+// logAttrs is the result as the fields of a log line: what [CategoryResult.Describe] prints.
+func (r CategoryResult) logAttrs() []slog.Attr {
+	attrs := []slog.Attr{slog.String("category", fmt.Sprint(r.Category)), slog.String("outcome", fmt.Sprint(r.Outcome))}
+	switch r.Outcome {
+	case OutcomeSynced:
+		attrs = append(attrs, slog.Int("sent", r.Sent), slog.Int("created", r.Created), slog.Int("updated", r.Updated), slog.Int("deleted", r.Deleted))
+	case OutcomeWouldSync:
+		attrs = append(attrs, slog.Int("would_send", r.Sent), slog.Any("codes", r.Codes))
+	case OutcomeSkipped, OutcomeFailed:
+	}
+	if r.Message != "" {
+		attrs = append(attrs, slog.String("detail", r.Message))
+	}
+	return attrs
+}
+
 // SyncReport is the result of a sync: one result per category, in sync order.
 type SyncReport struct {
 	Mode       SyncMode
@@ -280,32 +296,32 @@ func (p *Platform) Sync(ctx context.Context, mode SyncMode) (SyncReport, error) 
 			out := sy.Sync(ctx, set, opts)
 			res = fromSDK(st, st.pick(out))
 		}
-		p.log.InfoContext(ctx, "sync "+res.Describe())
+		p.log.LogAttrs(ctx, slog.LevelInfo, "logres: sync of a category", res.logAttrs()...)
 		report.Categories = append(report.Categories, res)
 		if st.category == CategoryEventTypes && p.cfg.mail != nil {
 			res := p.syncMailTypes(ctx, mode)
-			p.log.InfoContext(ctx, "sync "+res.Describe())
+			p.log.LogAttrs(ctx, slog.LevelInfo, "logres: sync of a category", res.logAttrs()...)
 			report.Categories = append(report.Categories, res)
 		}
 	}
 	if p.pushes != nil && p.pushes.UsesPlatform() {
 		res := p.syncPush(ctx, mode)
-		p.log.InfoContext(ctx, "sync "+res.Describe())
+		p.log.LogAttrs(ctx, slog.LevelInfo, "logres: sync of a category", res.logAttrs()...)
 		report.Categories = append(report.Categories, res)
 	}
 	if p.flags != nil {
 		res := p.syncFlags(ctx, mode)
-		p.log.InfoContext(ctx, "sync "+res.Describe())
+		p.log.LogAttrs(ctx, slog.LevelInfo, "logres: sync of a category", res.logAttrs()...)
 		report.Categories = append(report.Categories, res)
 	}
 	if p.meters != nil {
 		res := p.syncMeters(ctx, mode)
-		p.log.InfoContext(ctx, "sync "+res.Describe())
+		p.log.LogAttrs(ctx, slog.LevelInfo, "logres: sync of a category", res.logAttrs()...)
 		report.Categories = append(report.Categories, res)
 	}
 	if p.cfg.mcp != nil {
 		res := p.syncResources(ctx, mode)
-		p.log.InfoContext(ctx, "sync "+res.Describe())
+		p.log.LogAttrs(ctx, slog.LevelInfo, "logres: sync of a category", res.logAttrs()...)
 		report.Categories = append(report.Categories, res)
 	}
 	if report.HasFailures() {
@@ -348,7 +364,7 @@ func (p *Platform) warnAboutUnusedPermissions() {
 	}
 	for _, perm := range p.catalog.permissions {
 		if !granted[perm.Code] {
-			p.log.Warn(fmt.Sprintf("sync: permission '%s' is declared but no role grants it; permissions reach the platform only through roles, so it is not sent", perm.Code))
+			p.log.Warn("sync: a permission is declared but no role grants it; permissions reach the platform only through roles, so it is not sent", slog.String("permission", perm.Code))
 		}
 	}
 }
@@ -447,7 +463,8 @@ func (p *Platform) scheduledJob(j ScheduledJob) fcsync.ScheduledJobDefinition {
 		if b, err := javafmt.MarshalJSON(j.Payload); err == nil {
 			def.Payload = b
 		} else {
-			p.log.Warn(fmt.Sprintf("sync: the payload of scheduled job '%s' could not be encoded as JSON; it is not sent", j.Code), slog.String("type", fmt.Sprintf("%T", j.Payload)))
+			p.log.Warn("sync: the payload of a scheduled job could not be encoded as JSON; it is not sent",
+				slog.String("job_code", j.Code), slog.String("type", fmt.Sprintf("%T", j.Payload)))
 		}
 	}
 	if j.TimeoutSeconds > 0 {

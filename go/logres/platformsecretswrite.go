@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
-	"fmt"
+	"log/slog"
 
 	"seroni.logres.io/go/config"
 	"seroni.logres.io/go/fw"
@@ -52,7 +52,7 @@ func (s *platformSecretStore) Put(ctx context.Context, client fw.ClientID, name 
 	}
 	err := s.platform.SetConfigSecret(ctx, s.section, name, client.String(), value)
 	if err == nil {
-		s.log.DebugContext(ctx, fmt.Sprintf("secret store '%s': stored %s for client %s", s.instance, name, client))
+		s.log.DebugContext(ctx, "secret store: stored a secret", slog.String("store", s.instance), slog.String("secret", name), slog.String("client", client.String()))
 		return nil
 	}
 	if ctx.Err() != nil {

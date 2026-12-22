@@ -113,7 +113,7 @@ func (s *platformSecretStore) Find(ctx context.Context, client fw.ClientID, name
 	if revealed.Value.Reveal() == "" {
 		return nil, s.failure("answered without a value", client, name)
 	}
-	s.log.DebugContext(ctx, fmt.Sprintf("secret store '%s': found %s for client %s", s.instance, name, client))
+	s.log.DebugContext(ctx, "secret store: found a secret", slog.String("store", s.instance), slog.String("secret", name), slog.String("client", client.String()))
 	return secrets.Found{Secret: revealed.Value}, nil
 }
 

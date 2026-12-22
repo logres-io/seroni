@@ -146,7 +146,7 @@ func TestWithoutTheTableOrADatabaseThereIsNoOutboxCheck(t *testing.T) {
 	if _, ok := r.health().Result("outbox"); ok {
 		t.Fatal("a check without the table")
 	}
-	if !r.logs.has("has no outbox_messages table, so no 'outbox' health check") {
+	if !r.logs.has("the database has no outbox table, so no 'outbox' health check table=outbox_messages") {
 		t.Fatalf("logs:\n%s", r.logs.all())
 	}
 	r2 := startRig(t, rigOptions{})

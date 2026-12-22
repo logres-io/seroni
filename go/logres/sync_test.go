@@ -124,7 +124,7 @@ func TestTheBodiesCarryTheDeclaredDefinitions(t *testing.T) {
 	if d := body("docs", "docs"); d["slug"] != "guide" || d["content"] != "# Guide\ntext" {
 		t.Errorf("doc %v", d)
 	}
-	if !r.logs.has("permission 'orders:sales:order:orphan' is declared but no role grants it") {
+	if !r.logs.has("no role grants it; permissions reach the platform only through roles, so it is not sent permission=orders:sales:order:orphan") {
 		t.Errorf("no warning about the orphan permission:\n%s", r.logs.all())
 	}
 }

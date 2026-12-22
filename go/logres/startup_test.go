@@ -124,7 +124,9 @@ func TestWithHandlersTheCheckReportsAMissingServicePrincipal(t *testing.T) {
 
 func TestWithHandlersAndAServiceTokenTheCheckIsUpAndStartUpNamesThePrincipal(t *testing.T) {
 	r := startRig(t, rigOptions{register: both})
-	waitFor(t, "the principal in the log", func() bool { return r.logs.has("receiver handlers run as service principal " + servicePrincipal) })
+	waitFor(t, "the principal in the log", func() bool {
+		return r.logs.has("receiver handlers run as the service principal principal=" + servicePrincipal)
+	})
 	if res, _ := r.health().Result("flowcatalyst"); res.Status.String() != "UP" {
 		t.Fatalf("%+v", res)
 	}

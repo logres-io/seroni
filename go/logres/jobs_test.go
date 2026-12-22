@@ -322,6 +322,9 @@ func TestSuccessIsReportedWithTheResultAndFailuresWithTheMessage(t *testing.T) {
 				}
 				return
 			}
+			if c.name == "a panic" && (!r.logs.has("a scheduled job's handler panicked") || !r.logs.has("jobs_test.go")) {
+				t.Fatalf("the panic is not logged with its stack:\n%s", r.logs.all())
+			}
 			raw := r.completions(t, 1)[0].body
 			if !strings.Contains(raw, `"result":`+c.result) {
 				t.Fatalf("body %s lacks result %s", raw, c.result)
@@ -391,7 +394,7 @@ func TestACompletionThatKeepsFailingIsLoggedAtErrorAfterFourAttempts(t *testing.
 	r := jobRig(t, okJob, logres.JobOptions{}, rigOptions{platform: p})
 	r.fire(firingJSON(nil))
 	waitFor(t, "the ERROR line", func() bool {
-		return r.logs.has("ERROR logres: could not report SUCCESS for scheduled job nightly-export")
+		return r.logs.has("ERROR logres: could not report the completion of a scheduled job job_code=nightly-export") && r.logs.has("completion=SUCCESS")
 	})
 	if n := len(p.calls("complete")); n != 4 {
 		t.Fatalf("%d calls, want 4", n)
@@ -433,7 +436,7 @@ func TestTheLogHookPostsToTheInstanceLogAndNeverFails(t *testing.T) {
 	if m := logs[2].json(t)["message"].(string); len(m) != 10_000 {
 		t.Fatalf("a line of %d characters, want it cut to 10 000", len(m))
 	}
-	if !r.logs.has("could not append to the log of scheduled job") {
+	if !r.logs.has("could not append to the log of a scheduled job") {
 		t.Fatal("the failure is not logged")
 	}
 }
@@ -749,7 +752,7 @@ func TestAnExclusiveFiringForAnAlwaysConcurrentJobIsRefusedAndReported(t *testin
 	if b := c.json(t); b["status"] != "FAILURE" || !strings.Contains(c.body, `"reason":"not-registered-for-exclusive-run"`) || !strings.Contains(c.body, `"skipped":true`) {
 		t.Fatalf("completion %s", c.body)
 	}
-	if ran.Load() || !r.logs.has("ERROR logres: scheduled job nightly-export instance sji_0HZXEQ5Y8JY5Z was not run") {
+	if ran.Load() || !r.logs.has("ERROR logres: a scheduled job was not run") || !r.logs.has("job_code=nightly-export instance_id=sji_0HZXEQ5Y8JY5Z") {
 		t.Fatalf("ran=%v\n%s", ran.Load(), r.logs.all())
 	}
 	// untracked: refused silently (logged), not reported

@@ -135,8 +135,8 @@ func TestAPanickingHandlerIs503(t *testing.T) {
 	if got.status != 503 || strings.Contains(got.body, "hunter2") {
 		t.Fatalf("%d %s", got.status, got.body)
 	}
-	if r.logs.has("hunter2") == false {
-		t.Fatal("the panic is not logged")
+	if !r.logs.has("hunter2") || !r.logs.has("dispatch_test.go") {
+		t.Fatal("the panic is not logged with its stack")
 	}
 }
 
@@ -175,7 +175,7 @@ func TestNoHandlerForTheTypeIsATerminalReject(t *testing.T) {
 	if got.status != 422 || got.header.Get("FlowCatalyst-Outcome") != "reject" || !strings.Contains(got.body, "no handler for orders:billing:invoice:voided") {
 		t.Fatalf("%d %s", got.status, got.body)
 	}
-	if !r.logs.has("no dispatch handler for orders:billing:invoice:voided") {
+	if !r.logs.has("no dispatch handler for the event type") || !r.logs.has("event_type=orders:billing:invoice:voided") {
 		t.Fatal("not logged")
 	}
 }
@@ -317,7 +317,7 @@ func TestUnsignedIsAcceptedWhenNotRequiredAndStartUpWarns(t *testing.T) {
 	if got := r.post("/fc/dispatch", envelope, h); got.status != 200 {
 		t.Fatalf("%d %s", got.status, got.body)
 	}
-	if !r.logs.has("WARN logres: logres.receivers.require-signature is false") {
+	if !r.logs.has("WARN logres: unsigned deliveries are accepted") || !r.logs.has("setting=logres.receivers.require-signature") {
 		t.Fatalf("no start-up warning:\n%s", r.logs.all())
 	}
 }

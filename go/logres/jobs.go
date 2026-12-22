@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
-	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -59,14 +58,14 @@ func (j *jobReceiver) handle(w http.ResponseWriter, r *http.Request) error {
 	firing := &parsed
 	h := j.recv.jobHandler(firing.JobCode)
 	if h == nil {
-		j.log.WarnContext(r.Context(), fmt.Sprintf("logres: no handler for scheduled job %s (instance %s)", firing.JobCode, firing.InstanceID))
+		j.log.WarnContext(r.Context(), "logres: no handler for a scheduled job", firingArgs(firing)...)
 		return httpfw.NotFound("no handler for scheduled job " + firing.JobCode)
 	}
 	// before the 202: a firing that cannot run as the service principal is redelivered
 	principal, err := j.principal(r.Context())
 	if err != nil {
-		j.log.ErrorContext(r.Context(), fmt.Sprintf("logres: scheduled job %s instance %s was not run: %s (%v); answered 503, the platform redelivers",
-			firing.JobCode, firing.InstanceID, noPrincipal, err))
+		j.log.ErrorContext(r.Context(), "logres: a scheduled job was not run: "+noPrincipal+"; answered 503, the platform redelivers",
+			append(firingArgs(firing), errlog.Args(err)...)...)
 		return unavailable(noPrincipal)
 	}
 	origin, _ := trace.FromContext(r.Context())
@@ -199,7 +198,7 @@ func (j *jobRunner) start(f *Firing, h *jobHandler, principal fw.PrincipalID, or
 	j.wg.Go(func() {
 		defer func() {
 			if p := recover(); p != nil {
-				j.log.Error(fmt.Sprintf("logres: scheduled job %s instance %s ended unexpectedly: %v\n%s", f.JobCode, f.InstanceID, p, debug.Stack()))
+				j.log.ErrorContext(j.ctx, "logres: a scheduled job ended unexpectedly", append(firingArgs(f), errlog.Args(errlog.Recovered(p))...)...)
 			}
 		}()
 		j.run(f, h, principal, origin)
@@ -219,7 +218,7 @@ func (j *jobRunner) stop(drain time.Duration) {
 	select {
 	case <-done:
 	case <-t.C:
-		j.log.Warn("logres: scheduled jobs still running after the drain; abandoned")
+		j.log.WarnContext(j.ctx, "logres: scheduled jobs still running after the drain; abandoned")
 	}
 }
 
@@ -234,7 +233,7 @@ func (j *jobRunner) run(f *Firing, h *jobHandler, principal fw.PrincipalID, orig
 	// contract section 4b: the service principal acts; the delivered instance is the cause
 	cx, err := deliveryContext(PlatformClientID, principal, j.app, f.CorrelationID, f.InstanceID)
 	if err != nil {
-		j.log.Error(fmt.Sprintf("logres: scheduled job %s instance %s was not run: %v", f.JobCode, f.InstanceID, err))
+		j.log.ErrorContext(j.ctx, "logres: a scheduled job was not run: its context cannot be made", append(firingArgs(f), errlog.Args(err)...)...)
 		return
 	}
 	// a run outlives the 202 that accepted it, so it is a root of its own that links to that
@@ -248,7 +247,8 @@ func (j *jobRunner) run(f *Firing, h *jobHandler, principal fw.PrincipalID, orig
 	reportCtx := context.WithoutCancel(ctx)
 	f.log = func(level LogLevel, message string) {
 		if err := j.platform.LogJobInstance(reportCtx, f.InstanceID, level, message); err != nil {
-			j.log.Warn(fmt.Sprintf("logres: could not append to the log of scheduled job %s instance %s: %T", f.JobCode, f.InstanceID, err))
+			j.log.WarnContext(reportCtx, "logres: could not append to the log of a scheduled job's instance",
+				append(firingArgs(f), slog.String(errlog.KeyType, errlog.Type(err)))...)
 		}
 	}
 	timeout := f.Timeout
@@ -263,8 +263,8 @@ func (j *jobRunner) run(f *Firing, h *jobHandler, principal fw.PrincipalID, orig
 	if h.opts.AlwaysConcurrent {
 		// the handler declared it never takes the overlap lock, but this firing asks for exclusion,
 		// which only the lock could give: refuse rather than run it unprotected
-		j.log.Error(fmt.Sprintf("logres: scheduled job %s instance %s was not run: it is registered always-concurrent but the platform asked for an exclusive run (concurrent=false); "+
-			"define the job with concurrent=true or register the handler without JobOptions.AlwaysConcurrent", f.JobCode, f.InstanceID))
+		j.log.ErrorContext(ctx, "logres: a scheduled job was not run: it is registered always-concurrent but the platform asked for an exclusive run (concurrent=false); "+
+			"define the job with concurrent=true or register the handler without JobOptions.AlwaysConcurrent", firingArgs(f)...)
 		rep.complete(outcomeRaw(CompletionFailure, `{"skipped":true,"reason":"not-registered-for-exclusive-run"}`))
 		return
 	}
@@ -287,26 +287,32 @@ func (j *jobRunner) run(f *Firing, h *jobHandler, principal fw.PrincipalID, orig
 		return j.invoke(actionCtx, h, cx, f, timeout, rep), nil
 	})
 	if err != nil {
-		j.log.Error(fmt.Sprintf("logres: scheduled job %s instance %s did not run: the overlap lock could not be taken (%T)", f.JobCode, f.InstanceID, err))
+		j.log.ErrorContext(ctx, "logres: a scheduled job was not run: the overlap lock could not be taken",
+			append(firingArgs(f), slog.String(errlog.KeyType, errlog.Type(err)))...)
 		rep.complete(failureOutcome("the overlap lock could not be taken; the job did not run"))
 		return
 	}
 	switch res.Outcome {
 	case locks.NotAcquired:
-		j.log.Info(fmt.Sprintf("logres: scheduled job %s instance %s skipped: another run holds its lock", f.JobCode, f.InstanceID))
+		j.log.InfoContext(ctx, "logres: a scheduled job was skipped: another run holds its lock", firingArgs(f)...)
 		rep.complete(outcomeRaw(CompletionFailure, `{"skipped":true,"reason":"lock-held"}`))
 	case locks.Completed:
 		rep.complete(res.Value)
 	case locks.Lost:
-		j.log.Error(fmt.Sprintf("logres: scheduled job %s instance %s lost its overlap lock while running; the handler was cancelled and the run is reported as failed", f.JobCode, f.InstanceID))
+		j.log.ErrorContext(ctx, "logres: a scheduled job lost its overlap lock while running; its handler was cancelled and the run is reported as failed", firingArgs(f)...)
 		rep.complete(failureOutcome("the overlap lock was lost while the job ran"))
 	}
+}
+
+// firingArgs is the fields that name a firing on a log line.
+func firingArgs(f *Firing) []any {
+	return []any{slog.String("job_code", f.JobCode), slog.String("instance_id", f.InstanceID), correlation(f.CorrelationID)}
 }
 
 type handlerResult struct {
 	res JobResult
 	err error
-	pan any
+	pan *errlog.PanicError
 }
 
 // invoke runs the handler under its timeout. parent is cancelled when the lock is lost or the
@@ -319,7 +325,7 @@ func (j *jobRunner) invoke(parent context.Context, h *jobHandler, cx fw.Context,
 		var out handlerResult
 		defer func() {
 			if p := recover(); p != nil {
-				out = handlerResult{pan: p}
+				out = handlerResult{pan: errlog.Recovered(p)}
 			}
 			done <- out
 		}()
@@ -329,13 +335,14 @@ func (j *jobRunner) invoke(parent context.Context, h *jobHandler, cx fw.Context,
 	defer timer.Stop()
 	select {
 	case out := <-done:
-		return j.settle(f, out)
+		return j.settle(parent, f, out)
 	case <-parent.Done():
 		// the lock was lost (With turns this into Lost) or the application is stopping
 		cancel()
 		return failureOutcome("interrupted: the application is stopping")
 	case <-timer.C:
-		j.log.ErrorContext(parent, fmt.Sprintf("logres: scheduled job %s instance %s did not finish within %v (correlation %s); cancelled it", f.JobCode, f.InstanceID, timeout, f.CorrelationID))
+		j.log.ErrorContext(parent, "logres: a scheduled job did not finish in time; cancelled it",
+			append(firingArgs(f), slog.Duration("timeout", timeout))...)
 		// report now; keep the lock (the caller's With refreshes it) until the handler stops
 		rep.complete(failureOutcome("timed out after " + human(timeout)))
 		cancel()
@@ -347,13 +354,13 @@ func (j *jobRunner) invoke(parent context.Context, h *jobHandler, cx fw.Context,
 	}
 }
 
-func (j *jobRunner) settle(f *Firing, out handlerResult) outcome {
+func (j *jobRunner) settle(ctx context.Context, f *Firing, out handlerResult) outcome {
 	switch {
 	case out.pan != nil:
-		j.log.Error(fmt.Sprintf("logres: scheduled job %s instance %s panicked (correlation %s): %v", f.JobCode, f.InstanceID, f.CorrelationID, out.pan))
+		j.log.ErrorContext(ctx, "logres: a scheduled job's handler panicked", append(firingArgs(f), errlog.Args(out.pan)...)...)
 		return failureOutcome("the handler panicked")
 	case out.err != nil:
-		j.log.Error(fmt.Sprintf("logres: scheduled job %s instance %s failed (correlation %s): %v", f.JobCode, f.InstanceID, f.CorrelationID, out.err), errlog.Args(out.err)...)
+		j.log.ErrorContext(ctx, "logres: a scheduled job failed", append(firingArgs(f), errlog.Args(out.err)...)...)
 		return failureOutcome(describeError(out.err))
 	}
 	switch r := out.res.(type) {
@@ -362,7 +369,7 @@ func (j *jobRunner) settle(f *Firing, out handlerResult) outcome {
 	case Failure:
 		return failureOutcome(r.Message)
 	case nil:
-		j.log.Error(fmt.Sprintf("logres: scheduled job %s instance %s handler returned null (correlation %s)", f.JobCode, f.InstanceID, f.CorrelationID))
+		j.log.ErrorContext(ctx, "logres: a scheduled job's handler returned no result", firingArgs(f)...)
 		return failureOutcome("the handler returned no result")
 	}
 	return failureOutcome("the handler returned a result of an unknown type")
@@ -462,11 +469,12 @@ func (r *report) complete(o outcome) {
 		if attempt == attempts {
 			break
 		}
-		r.j.log.Warn(fmt.Sprintf("logres: completion of scheduled job %s instance %s failed (attempt %d of %d); retrying in %d ms",
-			r.f.JobCode, r.f.InstanceID, attempt, attempts, delay.Milliseconds()))
+		r.j.log.WarnContext(r.ctx, "logres: reporting the completion of a scheduled job failed; it is tried again",
+			append(firingArgs(r.f), append(errlog.Args(err), slog.Int("attempt", attempt), slog.Int("attempts", attempts), slog.Duration("retry_in", delay))...)...)
 		t := time.NewTimer(delay)
 		<-t.C
 		delay *= 2
 	}
-	r.j.log.Error(fmt.Sprintf("logres: could not report %s for scheduled job %s instance %s: %v", o.status, r.f.JobCode, r.f.InstanceID, last))
+	r.j.log.ErrorContext(r.ctx, "logres: could not report the completion of a scheduled job",
+		append(firingArgs(r.f), append(errlog.Args(last), slog.String("completion", string(o.status)))...)...)
 }

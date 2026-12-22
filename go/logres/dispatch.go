@@ -6,11 +6,9 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"regexp"
-	"runtime/debug"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -72,7 +70,8 @@ func (d *receiverDeps) refuse(r *http.Request, body func() ([]byte, error)) erro
 		return err
 	}
 	if f != "" {
-		d.log.WarnContext(r.Context(), fmt.Sprintf("logres: refused a delivery to %s: %s (correlation %s)", d.route, f, httpfw.CorrelationID(r)))
+		d.log.WarnContext(r.Context(), "logres: refused a delivery that could not be authenticated",
+			slog.String("route", d.route), slog.String("reason", string(f)), correlation(httpfw.CorrelationID(r)))
 		return httpfw.NewError(http.StatusUnauthorized, "UNAUTHENTICATED", "the delivery could not be authenticated", httpfw.Detail{Key: "reason", Value: string(f)})
 	}
 	if d.gate.proves(r.Header) {
@@ -145,20 +144,23 @@ func (d *dispatchReceiver) handle(w http.ResponseWriter, r *http.Request) error 
 	// the signature covers the envelope's clientCode but not the client header: when they disagree
 	// the header was not what the platform sent, so the job is refused for good, before any handler
 	if envelopeClient != "" && !client.IsZero() && envelopeClient != client.Code.String() {
-		d.log.WarnContext(r.Context(), fmt.Sprintf("logres: refused dispatch job %s (%s): the %s header names client %s, the signed envelope another (correlation %s)",
-			jobID, eventType, clientHeader, client.Code, httpfw.CorrelationID(r)))
+		d.log.WarnContext(r.Context(), "logres: refused a dispatch job: its client header and its signed envelope name different clients",
+			slog.String("job_id", jobID), slog.String("event_type", eventType), slog.String("header", clientHeader),
+			slog.String("header_client", client.Code.String()), correlation(httpfw.CorrelationID(r)))
 		return httpfw.NewError(http.StatusBadRequest, "CLIENT_MISMATCH",
 			"the "+clientHeader+" header and the envelope's clientCode name different clients")
 	}
 	h := d.recv.dispatchHandlerFor(d.endpoint, eventType)
 	if h == nil {
-		d.log.WarnContext(r.Context(), fmt.Sprintf("logres: no dispatch handler for %s on %s (job %s); rejected", eventType, d.route, jobID))
+		d.log.WarnContext(r.Context(), "logres: no dispatch handler for the event type; the job is rejected",
+			slog.String("job_id", jobID), slog.String("event_type", eventType), slog.String("route", d.route))
 		return reject(w, Reject{Reason: "no handler for " + eventType})
 	}
 	// never run a handler without the application's service principal (owner ruling 2026-10-12)
 	principal, err := d.principal(r.Context())
 	if err != nil {
-		d.log.ErrorContext(r.Context(), fmt.Sprintf("logres: dispatch job %s (%s) was not run: %s (%v); answered 503, the platform retries", jobID, eventType, noPrincipal, err))
+		d.log.ErrorContext(r.Context(), "logres: a dispatch job was not run: "+noPrincipal+"; answered 503, the platform retries",
+			append([]any{slog.String("job_id", jobID), slog.String("event_type", eventType)}, errlog.Args(err)...)...)
 		return unavailable(noPrincipal)
 	}
 	clientID := PlatformClientID
@@ -167,7 +169,8 @@ func (d *dispatchReceiver) handle(w http.ResponseWriter, r *http.Request) error 
 	}
 	cx, err := deliveryContext(clientID, principal, d.app, meta.CorrelationID, jobID)
 	if err != nil {
-		d.log.ErrorContext(r.Context(), "logres: "+err.Error())
+		d.log.ErrorContext(r.Context(), "logres: a dispatch job was not run: its context cannot be made; answered 503, the platform retries",
+			append([]any{slog.String("job_id", jobID), slog.String("event_type", eventType)}, errlog.Args(err)...)...)
 		return unavailable("the handler failed")
 	}
 	// the client lifecycle's gate (tenant-lifecycle contract section 8): a held client's delivery is
@@ -175,11 +178,12 @@ func (d *dispatchReceiver) handle(w http.ResponseWriter, r *http.Request) error 
 	if g := d.recv.clientGate(); g != nil && clientID != PlatformClientID && !g.exempt(d.endpoint, eventType) {
 		res, err := g.admit(d.placed(r.Context(), cx), cx)
 		if err != nil {
-			d.log.ErrorContext(r.Context(), fmt.Sprintf("logres: dispatch job %s (%s) was not run: the client's state could not be read; answered 503, the platform retries", jobID, eventType), errlog.Args(err)...)
+			d.log.ErrorContext(r.Context(), "logres: a dispatch job was not run: the client's state could not be read; answered 503, the platform retries",
+				append([]any{slog.String("job_id", jobID), slog.String("event_type", eventType)}, errlog.Args(err)...)...)
 			return unavailable("the client's state could not be read")
 		}
 		if res != nil {
-			return d.respond(w, meta, handlerOutcome{result: res})
+			return d.respond(r.Context(), w, meta, handlerOutcome{result: res})
 		}
 	}
 	return d.run(w, r, h, cx, meta, data, hasData)
@@ -212,6 +216,14 @@ func deliveryContext(client fw.ClientID, principal fw.PrincipalID, app fw.Applic
 	return cx.WithPrincipalOfKind(principal, fw.PrincipalService).WithApplication(app).WithCausation(cause).WithExecution(exec), nil
 }
 
+// correlation is the framework's correlation id as a log field.
+func correlation(id fw.CorrelationID) slog.Attr { return slog.String("correlation_id", id.String()) }
+
+// delivery is the fields that name a delivery on a log line.
+func delivery(meta DeliveryMeta) []any {
+	return []any{slog.String("job_id", meta.JobID), slog.String("event_type", meta.EventType), correlation(meta.CorrelationID)}
+}
+
 type handlerOutcome struct {
 	result DispatchResult
 	err    error
@@ -232,7 +244,7 @@ func (d *dispatchReceiver) run(w http.ResponseWriter, r *http.Request, h *dispat
 		func() {
 			defer func() {
 				if p := recover(); p != nil {
-					d.log.Error(fmt.Sprintf("logres: dispatch handler for %s panicked (job %s, correlation %s): %v\n%s", meta.EventType, meta.JobID, meta.CorrelationID, p, debug.Stack()))
+					d.log.ErrorContext(ctx, "logres: a dispatch handler panicked", append(delivery(meta), errlog.Args(errlog.Recovered(p))...)...)
 					out = handlerOutcome{err: errors.New("the handler panicked")}
 				}
 			}()
@@ -246,13 +258,13 @@ func (d *dispatchReceiver) run(w http.ResponseWriter, r *http.Request, h *dispat
 	defer timer.Stop()
 	select {
 	case out := <-done:
-		return d.respond(w, meta, out)
+		return d.respond(ctx, w, meta, out)
 	case <-timer.C:
 		cancel()
 		span.FailWith("the handler did not finish in time", nil)
 		span.End()
-		d.log.ErrorContext(r.Context(), fmt.Sprintf("logres: dispatch handler for %s did not finish within %v (job %s, correlation %s); cancelled it and answered 503, the platform retries",
-			meta.EventType, d.timeout, meta.JobID, meta.CorrelationID))
+		d.log.ErrorContext(ctx, "logres: a dispatch handler did not finish in time; cancelled it and answered 503, the platform retries",
+			append(delivery(meta), slog.Duration("timeout", d.timeout))...)
 		return unavailable("the handler did not finish in time")
 	}
 }
@@ -275,13 +287,15 @@ func endDispatch(span *trace.Span, out handlerOutcome) {
 	span.End()
 }
 
-func (d *dispatchReceiver) respond(w http.ResponseWriter, meta DeliveryMeta, out handlerOutcome) error {
+func (d *dispatchReceiver) respond(ctx context.Context, w http.ResponseWriter, meta DeliveryMeta, out handlerOutcome) error {
 	fail := func(why string) error {
-		d.log.Error(fmt.Sprintf("logres: dispatch handler for %s %s (job %s, correlation %s); answered 503, the platform retries", meta.EventType, why, meta.JobID, meta.CorrelationID))
+		d.log.ErrorContext(ctx, "logres: a dispatch handler's answer cannot be used; answered 503, the platform retries",
+			append(delivery(meta), slog.String("reason", why))...)
 		return unavailable("the handler failed")
 	}
 	if out.err != nil {
-		d.log.Error(fmt.Sprintf("logres: dispatch handler for %s failed (job %s, correlation %s): %v; answered 503, the platform retries", meta.EventType, meta.JobID, meta.CorrelationID, out.err), errlog.Args(out.err)...)
+		d.log.ErrorContext(ctx, "logres: a dispatch handler failed; answered 503, the platform retries",
+			append(delivery(meta), errlog.Args(out.err)...)...)
 		return unavailable("the handler failed")
 	}
 	switch res := out.result.(type) {

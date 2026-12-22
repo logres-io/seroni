@@ -14,6 +14,7 @@ import (
 	"seroni.logres.io/go/background"
 	"seroni.logres.io/go/config"
 	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/errlog"
 	"seroni.logres.io/go/flags"
 	"seroni.logres.io/go/fw"
 	"seroni.logres.io/go/httpfw"
@@ -273,11 +274,13 @@ func (p *Platform) addOutboxCheck(ctx context.Context, b *fw.Boot) {
 	present, err := db.TableExists(ctx, outboxTable)
 	if err != nil {
 		// unknown: add the check, which reports the database error rather than hiding it
-		p.log.WarnContext(ctx, fmt.Sprintf("logres: could not look for table %s in database instance '%s': %v", outboxTable, db.Name(), err))
+		p.log.WarnContext(ctx, "logres: could not look for the outbox table; its health check is added and reports the database's error",
+			append([]any{slog.String("table", outboxTable), slog.String("instance", db.Name())}, errlog.Args(err)...)...)
 		present = true
 	}
 	if !present {
-		p.log.InfoContext(ctx, fmt.Sprintf("logres: database instance '%s' has no %s table, so no 'outbox' health check", db.Name(), outboxTable))
+		p.log.InfoContext(ctx, "logres: the database has no outbox table, so no 'outbox' health check",
+			slog.String("table", outboxTable), slog.String("instance", db.Name()))
 		return
 	}
 	b.Health(OutboxCheckName, fw.Informational, outboxCheck(db, p.s.staleAfter.Get(b), b.Clock()))
@@ -313,11 +316,13 @@ func (p *Platform) addPurge(ctx context.Context, b *fw.Boot) {
 	}
 	present, err := db.TableExists(ctx, purgeTable)
 	if err != nil {
-		p.log.WarnContext(ctx, fmt.Sprintf("logres: could not look for table %s: %v; no purge task", purgeTable, err))
+		p.log.WarnContext(ctx, "logres: could not look for the table of the once records; no purge task",
+			append([]any{slog.String("table", purgeTable), slog.String("instance", db.Name())}, errlog.Args(err)...)...)
 		return
 	}
 	if !present {
-		p.log.InfoContext(ctx, fmt.Sprintf("logres: no %s table in '%s', so no purge task", purgeTable, db.Name()))
+		p.log.InfoContext(ctx, "logres: the database has no table of once records, so no purge task",
+			slog.String("table", purgeTable), slog.String("instance", db.Name()))
 		return
 	}
 	retention := p.s.rOnceRetention.Get(b)
@@ -326,13 +331,13 @@ func (p *Platform) addPurge(ctx context.Context, b *fw.Boot) {
 	if lock := p.defaultLock(); lock != nil {
 		key, err := purgeGateKey()
 		if err != nil {
-			p.log.WarnContext(ctx, "logres: "+err.Error())
+			p.log.WarnContext(ctx, "logres: the purge of old once records cannot take its lock; no purge task", errlog.Args(err)...)
 			return
 		}
 		// several replicas: the run takes the service lock without waiting and is skipped if it is held
 		gate, err := locks.NewGate(lock, key, 5*time.Minute)
 		if err != nil {
-			p.log.WarnContext(ctx, "logres: "+err.Error())
+			p.log.WarnContext(ctx, "logres: the purge of old once records cannot take its lock; no purge task", errlog.Args(err)...)
 			return
 		}
 		opts.Gate = gate
@@ -340,10 +345,10 @@ func (p *Platform) addPurge(ctx context.Context, b *fw.Boot) {
 	b.Loop("flowcatalyst-once-purge", opts, func(ctx context.Context, _ background.Tick) error {
 		n, err := purge.runOnce(ctx)
 		if n > 0 {
-			p.log.InfoContext(ctx, fmt.Sprintf("logres: purged %d %s rows older than %v", n, purgeTable, retention))
+			p.log.InfoContext(ctx, "logres: purged old once records", slog.Int64("rows", n), slog.String("table", purgeTable), slog.Duration("older_than", retention))
 		}
 		if err != nil {
-			p.log.WarnContext(ctx, fmt.Sprintf("logres: purging %s failed (%v); will retry", purgeTable, err))
+			p.log.WarnContext(ctx, "logres: purging old once records failed; will retry", append([]any{slog.String("table", purgeTable)}, errlog.Args(err)...)...)
 		}
 		return nil // never stops the task: the next run tries again
 	})
@@ -366,14 +371,14 @@ func (p *Platform) Routes() (*httpfw.Routes, error) {
 		return rt, nil
 	}
 	if !p.s.rEnabled.Get(p.b) {
-		p.log.Info(fmt.Sprintf("logres: %s is false, so the receiver routes are not mounted", p.s.rEnabled.Setting().Key()))
+		p.log.InfoContext(p.ctx, "logres: the receivers are switched off, so their routes are not mounted", slog.String("setting", p.s.rEnabled.Setting().Key()))
 		return rt, nil
 	}
 	prefix := p.s.rPath.Get(p.b)
 	require := p.s.rRequireSig.Get(p.b)
 	if !require {
-		p.log.Warn(fmt.Sprintf("logres: %s is false: unsigned deliveries to %s are accepted. Anyone who can reach these routes can run your handlers.",
-			p.s.rRequireSig.Setting().Key(), prefix))
+		p.log.WarnContext(p.ctx, "logres: unsigned deliveries are accepted: the setting that requires a signature is false. Anyone who can reach these routes can run your handlers.",
+			slog.String("setting", p.s.rRequireSig.Setting().Key()), slog.String("path", prefix))
 	}
 	deps := func(route string, secret, shared, bearer, sharedBearer config.Handle[config.Secret]) receiverDeps {
 		g := gate{require: require, clock: p.b.Clock()}
@@ -439,18 +444,18 @@ func (p *Platform) open(ctx context.Context) error {
 	}
 	if !p.s.rEnabled.Get(p.b) {
 		if have {
-			p.log.WarnContext(ctx, fmt.Sprintf("logres: handlers are registered (dispatch %v, scheduled jobs %v) but %s is false; nothing is mounted, so the platform cannot deliver to them",
-				p.recv.dispatchPatterns(), p.recv.jobCodes(), p.s.rEnabled.Setting().Key()))
+			p.log.WarnContext(ctx, "logres: handlers are registered but the receivers are switched off; nothing is mounted, so the platform cannot deliver to them",
+				slog.String("setting", p.s.rEnabled.Setting().Key()), slog.Any("dispatch", p.recv.dispatchPatterns()), slog.Any("scheduled_jobs", p.recv.jobCodes()))
 		}
 	} else if err := p.checkRegistrations(have); err != nil {
 		return err
 	}
 	if p.s.rEnabled.Get(p.b) {
 		if p.recv.hasDispatch() {
-			p.log.InfoContext(ctx, fmt.Sprintf("logres: dispatch handlers for %v", p.recv.dispatchPatterns()))
+			p.log.InfoContext(ctx, "logres: dispatch handlers", slog.Any("event_types", p.recv.dispatchPatterns()))
 		}
 		if p.recv.hasJobs() {
-			p.log.InfoContext(ctx, fmt.Sprintf("logres: scheduled-job handlers for %v", p.recv.jobCodes()))
+			p.log.InfoContext(ctx, "logres: scheduled-job handlers", slog.Any("job_codes", p.recv.jobCodes()))
 		}
 		p.ready.Store(true)
 	}
@@ -458,7 +463,7 @@ func (p *Platform) open(ctx context.Context) error {
 	if p.s.syncOnBoot.Get(p.b) {
 		// the platform is not on the request path: a failed sync is logged, never fatal
 		if _, err := p.Sync(ctx, SyncApply); err != nil {
-			p.log.ErrorContext(ctx, "logres: sync on boot failed; the application continues. "+err.Error())
+			p.log.ErrorContext(ctx, "logres: sync on boot failed; the application continues", errlog.Args(err)...)
 		}
 	}
 	return nil
@@ -503,15 +508,17 @@ func (p *Platform) startBackground(handlers bool) {
 	ctx := p.ctx
 	p.bg.Go(func() {
 		if err := p.client.VerifyCredentials(ctx); err != nil {
-			p.log.Warn(fmt.Sprintf("logres: platform not usable at start-up (%v); the application continues and the '%s' health check reports it", err, PlatformCheckName))
+			p.log.WarnContext(ctx, "logres: platform not usable at start-up; the application continues and the health check reports it",
+				append([]any{slog.String("check", PlatformCheckName)}, errlog.Args(err)...)...)
 			return
 		}
-		p.log.Info("logres: platform reachable, credentials accepted")
+		p.log.InfoContext(ctx, "logres: platform reachable, credentials accepted")
 		if handlers {
 			if id, err := p.client.ServicePrincipal(ctx); err != nil {
-				p.log.Warn(fmt.Sprintf("logres: cannot run receiver handlers yet: %v; deliveries are answered 503 until the platform token names the application's service principal", err))
+				p.log.WarnContext(ctx, "logres: cannot run receiver handlers yet; deliveries are answered 503 until the platform token names the application's service principal",
+					errlog.Args(err)...)
 			} else {
-				p.log.Info(fmt.Sprintf("logres: receiver handlers run as service principal %s", id))
+				p.log.InfoContext(ctx, "logres: receiver handlers run as the service principal", slog.String("principal", id.String()))
 			}
 		}
 	})
@@ -530,7 +537,7 @@ func (p *Platform) shutdown(context.Context) error {
 	select {
 	case <-done:
 	case <-t.C:
-		p.log.Warn("logres: dispatch handlers still running after the drain; abandoned")
+		p.log.WarnContext(p.ctx, "logres: dispatch handlers still running after the drain; abandoned")
 	}
 	return nil
 }

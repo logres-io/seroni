@@ -170,7 +170,7 @@ func TestDisabledReceiversMountNothingNeedNoSecretAndWarn(t *testing.T) {
 			t.Errorf("%s: %d, want 404 (nothing is mounted)", path, got.status)
 		}
 	}
-	if !r.logs.has("WARN logres: handlers are registered") || !r.logs.has("logres.receivers.enabled is false") {
+	if !r.logs.has("WARN logres: handlers are registered") || !r.logs.has("setting=logres.receivers.enabled") {
 		t.Fatalf("no warning naming the handlers:\n%s", r.logs.all())
 	}
 	// without handlers: no warning

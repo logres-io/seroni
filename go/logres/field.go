@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"seroni.logres.io/go/auth"
+	"seroni.logres.io/go/errlog"
 	"seroni.logres.io/go/fw"
 	"seroni.logres.io/go/httpfw"
 )
@@ -80,7 +81,7 @@ func (p *Platform) RequireLiveField(maxAge time.Duration) httpfw.Middleware {
 			}
 			active, err := p.introspect(r.Context(), r, a.Field)
 			if err != nil {
-				p.log.WarnContext(r.Context(), "the field token could not be checked online", "error", err.Error())
+				p.log.WarnContext(r.Context(), "the field token could not be checked online", errlog.Args(err)...)
 				return httpfw.NewError(http.StatusServiceUnavailable, "UNAVAILABLE", "the sign-in cannot be checked right now; try again")
 			}
 			if !active {
