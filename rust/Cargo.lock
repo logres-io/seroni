@@ -855,11 +855,16 @@ dependencies = [
 name = "cargo-seroni"
 version = "0.13.0"
 dependencies = [
+ "proc-macro2",
  "serde",
+ "serde_json",
+ "serde_norway",
  "seroni-core",
  "seroni-db",
  "seroni-test",
  "sqlx",
+ "syn 2.0.119",
+ "tempfile",
  "tokio",
  "toml",
 ]

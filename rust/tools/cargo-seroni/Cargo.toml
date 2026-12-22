@@ -1,6 +1,6 @@
 [package]
 name = "cargo-seroni"
-description = "cargo seroni sql prepare|check: regenerate or check the committed sqlx query data against the migrated schema."
+description = "cargo seroni: check the committed sqlx query data against the migrated schema (sql), and the module boundaries (modules)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,13 +8,21 @@ license.workspace = true
 publish = false
 
 [dependencies]
+# `span-locations`: a finding names the line of its statement.
+proc-macro2 = { workspace = true, features = ["span-locations"] }
 seroni-core = { workspace = true }
 seroni-db = { workspace = true }
 seroni-test = { workspace = true }
 serde = { workspace = true }
+serde_norway = { workspace = true }
 sqlx = { workspace = true }
+syn = { workspace = true, features = ["visit"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
 toml = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+tempfile = { workspace = true }
 
 [lints]
 workspace = true

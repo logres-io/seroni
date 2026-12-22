@@ -9,6 +9,11 @@
 //! `FW_SQL_DATABASE_URL` when set (it must be empty), otherwise a fresh database on the test server
 //! (`FW_TEST_DATABASE_URL`, else a Testcontainers `postgres:18-alpine`). Needs `sqlx-cli` at the
 //! version of the `sqlx` library (0.8.6).
+//!
+//! `cargo seroni modules check` and `cargo seroni modules baseline [--accept-new]` check an
+//! application's module boundaries (`docs/contracts/module-boundaries.md`); see [`modules`].
+
+mod modules;
 
 use std::env;
 use std::fs;
@@ -31,15 +36,20 @@ struct SetConfig {
     dir: PathBuf,
 }
 
-const USAGE: &str = "usage: cargo seroni sql prepare|check";
+const USAGE: &str = "usage: cargo seroni sql prepare|check
+       cargo seroni modules check|baseline [--accept-new] [--dir <directory of modules.yaml>]";
 
 #[tokio::main]
 async fn main() -> ExitCode {
     // `cargo seroni ...` passes "seroni" as the first argument; `cargo run -p cargo-seroni -- ...` does not.
-    let args: Vec<String> = env::args()
-        .skip(1)
-        .filter(|a| a != "seroni" && a != "fw")
-        .collect();
+    // Only the first: a later "fw" or "seroni" is somebody's directory.
+    let mut args: Vec<String> = env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == "seroni" || a == "fw") {
+        args.remove(0);
+    }
+    if args.first().is_some_and(|a| a == "modules") {
+        return modules::main(&args[1..], USAGE);
+    }
     let check = match args
         .iter()
         .map(String::as_str)
