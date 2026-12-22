@@ -105,6 +105,12 @@ can pass the fencing token on to what it writes.
    ones wrapped in `LockedActionException` (unchecked) with the original as cause. An
    `InterruptedException` from the action caused by a loss is not rethrown; it produces `Lost`.
 
+**Held throughout means held throughout (2026-12-22).** Each refresh, and the release, is bounded in time:
+a refresh that has not answered by the lease's local deadline counts as failed, and the lock is lost at
+that deadline even while the call to the store is still outstanding. `Completed` is never the answer when
+the lease's local deadline passed before the action ended, or when the release finds that the lease is not
+held any more (`NotHeld`): both are `Lost`.
+
 ## 5. Drivers
 
 *Amended 2026-10-14 ([config and code](config-and-code.md), section 3.7): lock stores are wired in code,

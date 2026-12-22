@@ -349,6 +349,11 @@ that register routes. `ContextResolver` is optional and found with `App.find`. S
   request arriving once shutdown has begun gets 503 `UNAVAILABLE` with `Connection: close`.
   `/health/ready` returns 503 from the moment shutdown begins.
 
+**A streamed response that fails part-way is cut off, not ended (2026-12-22).** Once the status line is sent
+an error cannot become an error response. The server then closes the connection (HTTP/2: resets the
+stream) without the normal end of the body, so the client sees a broken transfer and not a short, complete
+one. The error is logged. This holds with compression too. A client that went away is not an error.
+
 ## 9. Test support
 
 `TestClient` (in `framework-http`, main source set, small): builds against `Routes`, runs the

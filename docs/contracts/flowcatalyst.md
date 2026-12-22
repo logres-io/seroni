@@ -502,6 +502,12 @@ As built in slice 4 (signature check and the dispatch receiver, 2026-10-09):
   `OnceResult.AlreadyDone`. `work` receives the open `java.sql.Connection` (READ COMMITTED, not
   auto-commit; it must not commit). The record row is inserted first (`ON CONFLICT DO NOTHING`), so
   a concurrent repeat waits for the first and then skips (or runs, if the first rolled back).
+  **Work that failed is not done (2026-12-22).** The record commits only with work that succeeded. Work
+  that throws, or that *returns* a failure where the language returns failures as values, rolls the
+  transaction back, record included, so a redelivery runs it again. Java: work returning a
+  `UseCaseResult.Failed` gives `OnceResult.Failed(error)`. TypeScript: work returns a `Result`, and an
+  `err` rolls back and is the result of `once`. No change (`Unchanged`) is success. A failure that can
+  never succeed is the handler's to answer with a reject; the record is not needed for that.
   Table `fw_dispatch_once (handler, job_id, processed_at)`, migration set `flowcatalyst`
   (`V0001__create_dispatch_once.sql`), applied to the default database whenever the database
   module is listed. Handler names `[A-Za-z0-9._:-]{1,200}`. Old rows are purged (follow-up 2). The work may run a use case in this transaction (write-path contract section 4a, `UseCases.run(.., Tx.of(connection))`); an HTTP call in the work is in no transaction.
