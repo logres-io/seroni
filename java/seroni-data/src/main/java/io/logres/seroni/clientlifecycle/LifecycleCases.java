@@ -74,28 +74,22 @@ final class LifecycleCases {
             (cx, cmd) -> body.execute(cx, cmd, ClientRows.REPOSITORY.find(r.database(), cx.client(), () -> cmd.client().value())));
   }
 
-  private static Optional<UseCaseError> require(Context cx, String permission) {
-    return cx.hasPermission(permission)
-        ? Optional.empty()
-        : Optional.of(UseCaseError.authorization("PERMISSION_REQUIRED", "The permission " + permission + " is required."));
-  }
-
   private Optional<UseCaseError> operatorOnly(Context cx) {
     if (!cx.isPlatformOperator()) {
       return Optional.of(UseCaseError.authorization("OPERATORS_ONLY", "This is for platform operators only."));
     }
-    return require(cx, r.managePermission());
+    return Authorize.requirePermission(cx, r.managePermission());
   }
 
   private Optional<UseCaseError> authorizeExport(Context cx) {
     if (cx.isPlatformOperator()) {
-      return require(cx, r.managePermission());
+      return Authorize.requirePermission(cx, r.managePermission());
     }
     String permission = r.exportPermission();
     if (permission == null) {
       return Optional.of(UseCaseError.authorization("OPERATORS_ONLY", "Only an operator starts an export."));
     }
-    return require(cx, permission);
+    return Authorize.requirePermission(cx, permission);
   }
 
   // ---- helpers ---------------------------------------------------------------------------------

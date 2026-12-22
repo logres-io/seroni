@@ -18,6 +18,7 @@ import io.logres.seroni.examples.ticketstrial.TicketEvents.TicketCommented;
 import io.logres.seroni.examples.ticketstrial.TicketEvents.TicketOpened;
 import io.logres.seroni.examples.ticketstrial.TicketEvents.TicketSlaBreached;
 import io.logres.seroni.examples.ticketstrial.TicketEvents.TicketStatusChanged;
+import io.logres.seroni.usecase.Authorize;
 import io.logres.seroni.usecase.Check;
 import io.logres.seroni.usecase.CheckResult;
 import io.logres.seroni.settings.ClientSettings;
@@ -181,18 +182,6 @@ public final class TicketUseCases {
 
   // ---- authorization: who may run what ----------------------------------------------------------
 
-  /** A signed-in person holding the permission. */
-  private static Check<Object> requires(String permission) {
-    return (context, command) -> {
-      if (context.principal() == null) {
-        return Optional.of(UseCaseError.authorization("PRINCIPAL_REQUIRED", "Sign in to do this."));
-      }
-      return context.hasPermission(permission)
-          ? Optional.empty()
-          : Optional.of(UseCaseError.authorization("FORBIDDEN", "You may not do this."));
-    };
-  }
-
   /** The application's own service principal: what the platform's receivers run as. */
   private static final Check<Object> SERVICE_ONLY =
       (context, command) ->
@@ -217,7 +206,7 @@ public final class TicketUseCases {
               }
               return Optional.empty();
             })
-        .authorize(requires(Permissions.OPEN))
+        .authorize(Authorize.permission(Permissions.OPEN))
         .execute(
             (context, command) -> {
               Instant now = clock.instant();
@@ -254,7 +243,7 @@ public final class TicketUseCases {
                 command.assigneeId().isBlank() || command.assigneeId().length() > 100
                     ? Optional.of(UseCaseError.validation("ASSIGNEE_REQUIRED", "Name who should work on the ticket."))
                     : Optional.empty())
-        .authorize(requires(Permissions.WORK))
+        .authorize(Authorize.permission(Permissions.WORK))
         .load((context, command) -> load(context, command.ticketId()), TICKET_NOT_FOUND)
         .execute(
             (context, command, ticket) -> {
@@ -297,7 +286,7 @@ public final class TicketUseCases {
               }
               return Optional.empty();
             })
-        .authorize(requires(Permissions.WORK))
+        .authorize(Authorize.permission(Permissions.WORK))
         .load((context, command) -> load(context, command.ticketId()), TICKET_NOT_FOUND)
         .execute(
             (context, command, ticket) -> {
@@ -334,7 +323,7 @@ public final class TicketUseCases {
                 command.body().isBlank() || command.body().length() > TEXT_MAX
                     ? Optional.of(UseCaseError.validation("BODY_INVALID", "A comment is 1 to " + TEXT_MAX + " characters."))
                     : Optional.empty())
-        .authorize(requires(Permissions.COMMENT))
+        .authorize(Authorize.permission(Permissions.COMMENT))
         .load((context, command) -> load(context, command.ticketId()), TICKET_NOT_FOUND)
         // The record-level rule: a requester may comment only on the tickets they opened; whoever
         // works tickets, on any. It needs the ticket, so it runs after the load, before execute.
@@ -392,7 +381,7 @@ public final class TicketUseCases {
         .validate(
             (context, c) ->
                 TicketSettings.problem(minutes(c)).map(p -> UseCaseError.validation(p.code(), p.message())))
-        .authorize(requires(Permissions.SLA_MANAGE))
+        .authorize(Authorize.permission(Permissions.SLA_MANAGE))
         .execute(
             (context, c) -> {
               // The client's settings row (or an empty one for a client that never set anything), with

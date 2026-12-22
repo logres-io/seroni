@@ -288,8 +288,8 @@ class TicketUseCasesTest {
     String id = open(acme, Priority.NORMAL);
     int outbox = count("SELECT count(*) FROM outbox_messages");
 
-    assertThat(failed(useCases.run(tickets.openTicket(), Context.of(acme), new OpenTicket("x", "", Priority.LOW))).code()).isEqualTo("PRINCIPAL_REQUIRED");
-    assertThat(failed(useCases.run(tickets.assignTicket(), requester(acme, "req_1"), new AssignTicket(id, "req_1"))).code()).isEqualTo("FORBIDDEN");
+    assertThat(failed(useCases.run(tickets.openTicket(), Context.of(acme), new OpenTicket("x", "", Priority.LOW))).code()).isEqualTo("PERMISSION_REQUIRED");
+    assertThat(failed(useCases.run(tickets.assignTicket(), requester(acme, "req_1"), new AssignTicket(id, "req_1"))).code()).isEqualTo("PERMISSION_REQUIRED");
     assertThat(failed(useCases.run(tickets.setSlaPolicy(), requester(acme, "req_1"), new SetSlaPolicy(4, 3, 2, 1))).kind()).isEqualTo(ErrorKind.AUTHORIZATION);
     // the sweep's use case is the service's only: not even an agent may flag a ticket
     assertThat(failed(useCases.run(tickets.flagSlaBreach(), agent(acme), new FlagSlaBreach(id))).code()).isEqualTo("NOT_A_SERVICE");
