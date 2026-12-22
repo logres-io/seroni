@@ -16,23 +16,18 @@ framework, made by `seroni new --lang rust`. Where code lives:
 
 ## Commands
 
-- `make check` before every commit: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
-  `cargo test` (including OpenAPI drift), `cargo seroni modules check` (needs `cargo-seroni`), and
-  `cmp AGENTS.md CLAUDE.md`.
+- `make check` before every commit: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`
+  (including OpenAPI drift), `cargo seroni modules check` (needs `cargo-seroni`), and `cmp AGENTS.md CLAUDE.md`.
 - `make sql-prepare` after changing a migration or a `sqlx::query!` / `sqlx::query_as!` query;
   commit `.sqlx/`. `make sql-check` verifies `.sqlx/` against PostgreSQL 18 (needs `cargo-seroni` and
   `sqlx-cli` 0.8.6).
 - `make openapi` after changing an HTTP operation; commit `web/openapi.json`.
-- `make run` starts the service with `APP_ENV=local` on port `18091` (never use 8080 or 15432:
-  they belong to `logres`).
+- `make run` starts the service with `APP_ENV=local` on port `18091` (never use 8080 or 15432: they belong to `logres`).
 
 ## Rules for every change
 
-- A module reaches another only through that module's `pub(crate)` functions; its repository and
-  queries stay `pub(super)` or `pub(in crate::<module>)`. `modules.yaml` says which module may use
-  which (`uses`) and read whose tables (`reads`); no module writes another's table. Declare a new
-  module there, and every new table in the `tables` of its module. `modules.baseline`, if there is one, only shrinks: never add a line to
-  get past the check.
+- A module reaches another only through its `pub(crate)` functions, never its repository, queries or tables. `modules.yaml`
+  declares each module, its `tables`, what it `uses` and whose tables it `reads`; `modules.baseline` only shrinks.
 - Business data is written only by a `UseCase` (`seroni-usecase`), so validation, authorization, the
   event, the audit row and the outbox commit together or not at all.
 - Time comes from the injected `seroni_core::Clock` (`boot.clock()`) and ids from `boot.ids()`; never
@@ -42,8 +37,7 @@ framework, made by `seroni new --lang rust`. Where code lives:
 - A permission is declared on the `OperationBuilder` and checked again in `UseCase::authorize`.
   A role is written once, in `roles()` in `src/app.rs`: `sync` declares it to the platform and the
   sign-in maps it to its permissions. No role grants a wildcard.
-- An event type a use case writes is declared in `definitions()` in `src/app.rs`, or the platform
-  refuses the event.
+- An event type a use case writes is declared in `definitions()` in `src/app.rs`, or the platform refuses the event.
 - A deadline or a reminder is a dispatch job with `scheduled_for`, added to the plan with
   `and_dispatch`, never a timer in memory. Its handler is on a named dispatch endpoint of its own,
   runs a use case with `run_joined` inside `delivery.once(..)`, which owns the transaction.

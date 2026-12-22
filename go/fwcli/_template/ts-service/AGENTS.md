@@ -25,15 +25,11 @@ Sample Title (`sample-app`) is a TypeScript service on the Seroni framework, mad
 - Business data is written only by a `UseCase` (`@seroni/usecase`), so validation, authorization, the
   event, the audit row and the outbox commit together; no write or transaction in an HTTP handler or
   a step (`write-boundary`).
-- Time comes from the injected `Clock` (`boot.clock`), ids from `boot.ids`; never read the system
-  clock or call `new Date()` (`injected-clock`); a workflow handler takes no random value either
-  (`workflow-determinism`).
-- The client comes from the `Context`, never from a request; every query on an aggregate table
-  filters on `client_id`.
-- A folder under `src/` is a module of `modules.yaml`. It reaches another module only through that
-  module's `module.ts` and the functions it exports, never its repository or its tables; declare the
-  import in `uses`. `make lint` checks it (`seroni-lint modules`); fix a finding rather than add it to
-  `modules.baseline`.
+- Time comes from the injected `Clock` (`boot.clock`), ids from `boot.ids`; never read the system clock or call
+  `new Date()` (`injected-clock`); a workflow handler takes no random value either (`workflow-determinism`).
+- The client comes from the `Context`, never from a request; every query on an aggregate table filters on `client_id`.
+- A folder under `src/` is a module of `modules.yaml` and reaches another only through what that one exports, never its
+  repository or tables. `make lint` checks it: fix a finding rather than add it to `modules.baseline`.
 - A permission is declared on the operation or its group and checked again in `authorize`. A role is
   written once, in `ownRoles` in `src/app.ts`; the role `admin` is made from the admin sections. An
   event type a use case writes is declared in `definitions` there, or the platform refuses it.
@@ -48,12 +44,12 @@ Sample Title (`sample-app`) is a TypeScript service on the Seroni framework, mad
 - SQL is `defineQueries` with named parameters, every write included, checked by `test/sql.test.ts`.
   Kysely is only for a read whose filters, sorting or paging vary, or a batch insert of a variable
   number of rows; a test runs each form. Never build SQL from text; never edit a released migration.
-- No secret in the repository, a log or an error: values come from the environment or
-  `config/secrets.local.yaml` (only when `APP_ENV` is `local` or `test`). A revealed secret, protected
-  value or signed URL never reaches a log, an error, a span or audit data (`secret-sink`).
+- No secret in the repository, a log or an error: values come from the environment or `config/secrets.local.yaml` (only when `APP_ENV` is `local`
+  or `test`). A revealed secret, protected value or signed URL never reaches a log, an error, a span or audit data (`secret-sink`).
 - Pages are built with `h()` and the kit (`@seroni/views`, escaped); raw HTML only through `raw()` (`raw-html`).
 - Types are stripped, not compiled: no `enum`, namespace or parameter property; relative imports end
   in `.ts`; no `any`. Database tests run on a real PostgreSQL (`@seroni/testing`), never a mock.
+
 ## Skills
 
 The skills in `.agents/skills/` and `.claude/skills/` describe this framework version; load the one the task needs:
