@@ -325,6 +325,12 @@ impl Lock {
             let mut wait = period;
             loop {
                 time::sleep(wait).await;
+                // an action that did not yield may have run past the deadline before this could
+                // wake: the lease was not held throughout, whatever a refresh would answer now
+                if current.expired_locally() {
+                    tracing::warn!(key = %current.key(), "lock lost: its lease ran out before it could be refreshed");
+                    return None;
+                }
                 match self.refresh(current, length).await {
                     Ok(Refresh::Refreshed(next)) => return Some(next),
                     Ok(Refresh::Lost) => return None,
