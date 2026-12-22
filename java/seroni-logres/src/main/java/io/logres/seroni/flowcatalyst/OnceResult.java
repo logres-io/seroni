@@ -1,5 +1,7 @@
 package io.logres.seroni.flowcatalyst;
 
+import io.logres.seroni.usecase.UseCaseError;
+import io.logres.seroni.usecase.UseCaseResult;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -23,4 +25,14 @@ public sealed interface OnceResult<T extends @Nullable Object> {
    * @param <T> what the work returns
    */
   record AlreadyDone<T extends @Nullable Object>() implements OnceResult<T> {}
+
+  /**
+   * The work returned a failed use case ({@link UseCaseResult.Failed}): the transaction was rolled
+   * back with the job's record and everything the work wrote, so a redelivery runs the work again.
+   * When the failure can never succeed, answer the job with {@link DispatchResult#reject}.
+   *
+   * @param <T> what the work returns
+   * @param error why the use case failed
+   */
+  record Failed<T extends @Nullable Object>(UseCaseError error) implements OnceResult<T> {}
 }

@@ -6,6 +6,7 @@ import static io.logres.seroni.flowcatalyst.Receiving.TS;
 import static io.logres.seroni.flowcatalyst.Receiving.sign;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.logres.seroni.context.CorrelationId;
 import io.logres.seroni.core.AppOptions;
 import io.logres.seroni.core.App;
 import io.logres.seroni.core.Running;
@@ -23,6 +24,7 @@ import io.logres.seroni.usecase.ModuleStep;
 import io.logres.seroni.usecase.Plan;
 import io.logres.seroni.usecase.Tx;
 import io.logres.seroni.usecase.UseCase;
+import io.logres.seroni.usecase.UseCaseError;
 import io.logres.seroni.usecase.UseCaseResult;
 import io.logres.seroni.usecase.UseCases;
 import java.io.IOException;
@@ -60,8 +62,10 @@ class DispatchOnceUseCaseTest {
 
   final AtomicInteger useCaseRuns = new AtomicInteger();
   final List<String> afterCommit = new CopyOnWriteArrayList<>();
+  final List<OnceResult<?>> outcomes = new CopyOnWriteArrayList<>();
   FakePlatform platform;
   Running<Routes> app;
+  Database database;
 
   @BeforeAll
   static void startPostgres() {
@@ -113,6 +117,12 @@ class DispatchOnceUseCaseTest {
 
   /** The handler: once per job, the use case in the same transaction; optionally fails afterwards. */
   private void start(boolean failAfterTheUseCase) {
+    start(failAfterTheUseCase, 0);
+  }
+
+  /** As above; {@code refusals} is how many times a second use case in the work refuses first. */
+  private void start(boolean failAfterTheUseCase, int refusals) {
+    AtomicInteger refused = new AtomicInteger();
     AtomicInteger deliveries = new AtomicInteger();
     App fw =
         App.create(
@@ -130,6 +140,7 @@ class DispatchOnceUseCaseTest {
             b -> {
               Routes routes = new Routes();
               Database db = Databases.build(b).defaultInstance();
+              database = db;
               UseCases useCases = UseCases.build(b, db);
               Events events = Events.create(b);
               FlowCatalyst.Service fc = FlowCatalyst.builder(b).routes(routes).database(db).build();
@@ -148,9 +159,16 @@ class DispatchOnceUseCaseTest {
                                   if (failAfterTheUseCase && deliveries.incrementAndGet() == 1) {
                                     throw new IllegalStateException("the notification service is down");
                                   }
+                                  if (refused.getAndIncrement() < refusals) {
+                                    return new UseCaseResult.Failed<>(
+                                        UseCaseError.businessRule("PERIOD_CLOSED", "The period is closed."));
+                                  }
                                   return result;
                                 });
-                        return DispatchResult.ack();
+                        outcomes.add(once);
+                        return once instanceof OnceResult.Failed<?>
+                            ? DispatchResult.defer()
+                            : DispatchResult.ack();
                       });
               return routes;
             });
@@ -223,5 +241,36 @@ class DispatchOnceUseCaseTest {
 
     assertThat(deliver("dj_4")).isEqualTo(200);
     assertThat(afterCommit).containsExactly("job 42: once=1 events=1");
+  }
+
+  @Test
+  void workThatReturnsAFailedUseCaseIsNotDoneAndARedeliveryRunsItAgain() {
+    start(false, 1);
+
+    deliver("dj_5");
+    assertThat(outcomes).hasSize(1);
+    assertThat(outcomes.getFirst())
+        .isInstanceOfSatisfying(
+            OnceResult.Failed.class, f -> assertThat(f.error().code()).isEqualTo("PERIOD_CLOSED"));
+    assertThat(count("fw_dispatch_once")).as("no record of work that failed").isEqualTo("0");
+    assertThat(count("outbox_messages")).as("what the work wrote before it failed").isEqualTo("0");
+    assertThat(afterCommit).isEmpty();
+
+    deliver("dj_5");
+    assertThat(outcomes.getLast()).isInstanceOf(OnceResult.Ran.class);
+    assertThat(count("fw_dispatch_once")).isEqualTo("1");
+    assertThat(useCaseRuns).hasValue(2);
+  }
+
+  @Test
+  void aUseCaseThatChangesNothingIsDone() throws Exception {
+    start(false);
+    DispatchDelivery d =
+        new DispatchDelivery(
+            "dj_6", TYPE, 1, null, null, null, CorrelationId.generate(), null, List.of(), false, null, new byte[0]);
+    UseCaseResult<InvoiceSent> unchanged = new UseCaseResult.Unchanged<>();
+
+    assertThat(d.once(database, "nothing-to-do", tx -> unchanged)).isEqualTo(new OnceResult.Ran<>(unchanged));
+    assertThat(d.once(database, "nothing-to-do", tx -> unchanged)).isEqualTo(new OnceResult.AlreadyDone<>());
   }
 }

@@ -3,6 +3,7 @@ package io.logres.seroni.flowcatalyst;
 import io.logres.seroni.context.ClientId;
 import io.logres.seroni.context.CorrelationId;
 import io.logres.seroni.database.Database;
+import io.logres.seroni.usecase.UseCaseResult;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
@@ -224,13 +225,15 @@ public final class DispatchDelivery {
    * together ({@link OnceResult.Ran}). A concurrent second delivery of the same job waits on the
    * first's uncommitted record, then skips (first committed) or runs (first rolled back). If the
    * work throws, everything is rolled back and the exception propagates, so the platform retries.
+   * Work that returns a failed use case ({@link UseCaseResult.Failed}) is rolled back too: the job
+   * is not done, and a redelivery runs the work again ({@link OnceResult.Failed}).
    *
    * <p>The connection the work receives is the transaction of {@code once}, from the database's
    * pool, whatever transaction the calling thread is otherwise in. Run a use case in it with
    * {@code UseCases.run(.., Tx.of(connection))}: the use case's reads see what the work wrote, and
    * its {@code ModuleStep.afterCommit} functions run when {@code once} commits, after the work
-   * returned and before {@code once} returns; they do not run when the work throws or the record
-   * says the job was already handled.
+   * returned and before {@code once} returns; they do not run when the work throws or returns a
+   * failed use case, or when the record says the job was already handled.
    *
    * @param <T> what the work returns
    * @param db the database holding {@code fw_dispatch_once} (migrations create it on the default
@@ -264,6 +267,10 @@ public final class DispatchDelivery {
           return new OnceResult.AlreadyDone<>();
         }
         T value = work.run(c);
+        if (value instanceof UseCaseResult.Failed<?> failed) {
+          c.rollback();
+          return new OnceResult.Failed<>(failed.error());
+        }
         c.commit();
         return new OnceResult.Ran<>(value);
       } catch (Throwable t) {
