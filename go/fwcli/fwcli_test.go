@@ -919,7 +919,7 @@ func TestHelpAndVersionUseSeroniBranding(t *testing.T) {
 
 func TestRustTemplatePinsFrameworkGitSource(t *testing.T) {
 	set := rustModuleSet()
-	want := "git:https://github.com/logres-io/seroni@rust-v0.12.0"
+	want := "git:https://github.com/logres-io/seroni@rust-v0.13.0"
 	if set[rustFrameworkCrate] != want {
 		t.Errorf("rust framework source = %q, want %s", set[rustFrameworkCrate], want)
 	}
