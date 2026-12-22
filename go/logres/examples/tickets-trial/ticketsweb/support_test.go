@@ -2,7 +2,6 @@ package ticketsweb
 
 import (
 	"io"
-	"path/filepath"
 	"testing"
 
 	"seroni.logres.io/go/fw"
@@ -10,7 +9,7 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	ConfigDir = filepath.Join("..", "config")
+	ConfigDir = ".."
 	fwtest.Main(m)
 }
 

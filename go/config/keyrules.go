@@ -3,15 +3,15 @@ package config
 import (
 	"regexp"
 	"slices"
-	"sort"
 	"strings"
 )
 
 // RemovedKey is a configuration key whose behaviour moved to code (config-and-code contract
 // section 5). Giving it in a file or the environment fails start-up with MovedTo.
 type RemovedKey struct {
-	// Pattern is dotted segments; "*" matches one segment (an instance name). In a file a key
-	// matches when its leading segments match, so "locks" matches every key under it.
+	// Pattern is dotted segments; "*" matches one segment (an instance name). A key matches when
+	// its leading segments match, so "locks" matches every key under it; the environment variable
+	// of a key matches the same way (env-files contract section 5).
 	Pattern string
 	// Module is the module the key belonged to, named in the problem.
 	Module string
@@ -19,14 +19,15 @@ type RemovedKey struct {
 	MovedTo string
 }
 
-// ComponentClaim is a module's claim on a component: every key under it in a file must be
-// declared by some module, or start-up fails (config-and-code contract section 5).
+// ComponentClaim is a module's claim on a component: every name under it in a file must be the
+// environment variable of a declared setting, or start-up fails (config-and-code contract section 5
+// and env-files contract section 5, rule 2).
 type ComponentClaim struct {
 	Module    string
 	Component string
 }
 
-// KeyRules are the checks applied to the keys found in files and the environment. The zero value
+// KeyRules are the checks applied to the names found in files and the environment. The zero value
 // applies none: the loader alone, as the conformance vector config.json exercises it.
 type KeyRules struct {
 	Removed []RemovedKey
@@ -81,6 +82,8 @@ func FrameworkRemovedKeys() []RemovedKey {
 
 	k("database.instances.*.driver", "database", "nothing: PostgreSQL is the only database driver")
 	k("redis.instances.*.driver", "redis", "nothing: one Redis driver")
+	k("database.default", "database", "the first instance named in code: database.Declare(app, database.Instances(\"main\", ...))")
+	k("redis.default", "redis", "the first instance named in code: redisfw.Declare(app, redisfw.Instances(\"main\", ...))")
 
 	stores := "locks.Build(ctx, b, d, locks.WithStore(name, locks.Memory() | dblock.Store(dbs) | redislock.Store(clients)))"
 	k("locks.default", "locks", "locks.DefaultStore(name)")
@@ -120,148 +123,12 @@ func (l *loader) removedMatch(key string) (RemovedKey, bool) {
 	return RemovedKey{}, false
 }
 
-// checkKeyRules applies the removed-key and claimed-component checks (contract section 5).
-func (l *loader) checkKeyRules(declaredBy map[string]string) {
-	rules := l.rules
-	for _, r := range rules.Removed {
-		if !r.valid() {
-			l.problems = append(l.problems, Problem{Module: r.Module, Key: r.Pattern, Message: "invalid removed-key pattern"})
-		}
-	}
-	claimedBy := map[string]string{}
-	for _, c := range rules.Claims {
-		if !componentPattern.MatchString(c.Component) {
-			l.problems = append(l.problems, Problem{
-				Module: c.Module, Key: c.Component,
-				Message: "a claimed component must match [a-z][a-z0-9_-]*",
-			})
-			continue
-		}
-		if earlier, dup := claimedBy[c.Component]; dup {
-			l.problems = append(l.problems, Problem{
-				Module: c.Module, Key: c.Component,
-				Message: "component '" + c.Component + "' is already claimed by module '" + earlier + "'",
-			})
-			continue
-		}
-		claimedBy[c.Component] = c.Module
-	}
-
-	legacyClaimedBy := map[string]string{}
-	for _, c := range rules.LegacyClaims {
-		if !componentPattern.MatchString(c.Component) {
-			l.problems = append(l.problems, Problem{
-				Module: c.Module, Key: c.Component,
-				Message: "a claimed legacy component must match [a-z][a-z0-9_-]*",
-			})
-			continue
-		}
-		if earlier, dup := claimedBy[c.Component]; dup {
-			l.problems = append(l.problems, Problem{
-				Module: c.Module, Key: c.Component,
-				Message: "legacy component '" + c.Component + "' is a component claimed by module '" + earlier + "'",
-			})
-			continue
-		}
-		if earlier, dup := legacyClaimedBy[c.Component]; dup {
-			l.problems = append(l.problems, Problem{
-				Module: c.Module, Key: c.Component,
-				Message: "legacy component '" + c.Component + "' is already claimed by module '" + earlier + "'",
-			})
-			continue
-		}
-		legacyClaimedBy[c.Component] = c.Module
-	}
-	legacyDeclared := map[string]string{}
-	for lk, owner := range l.legacyOwner {
-		legacyDeclared[lk] = declaredBy[owner]
-	}
-
-	reported := map[string]bool{}
-	for _, key := range l.leaves.order {
-		lf := l.leaves.m[key]
-		if _, declared := declaredBy[key]; declared || l.emptyAboveDeclared(key, lf, declaredBy, legacyDeclared) {
-			continue
-		}
-		if r, ok := l.removedMatch(key); ok {
-			l.problems = append(l.problems, movedTo(r, key, lf.source))
-			reported[key] = true
-			continue
-		}
-		component, _, _ := strings.Cut(key, ".")
-		if claimer, ok := legacyClaimedBy[component]; ok {
-			l.problems = append(l.problems, Problem{
-				Module: claimer, Key: key, Source: lf.source,
-				Message: "unknown key: legacy component '" + component + "' belongs to module '" + claimer +
-					"', which reads " + declaredUnder(component, legacyDeclared),
-			})
-			reported[key] = true
-			continue
-		}
-		if claimer, ok := claimedBy[component]; ok {
-			l.problems = append(l.problems, Problem{
-				Module: claimer, Key: key, Source: lf.source,
-				Message: "unknown key: component '" + component + "' belongs to module '" + claimer +
-					"', which reads " + declaredUnder(component, declaredBy),
-			})
-			reported[key] = true
-		}
-	}
-
-	// the environment: names derived from removed patterns of two or more segments, each "*"
-	// replaced by the names found at that position in the files. Never scanned.
-	for _, r := range rules.Removed {
-		if !r.valid() || len(r.segments()) < 2 {
-			continue
-		}
-		for _, key := range expandPattern(r.segments(), l.leaves.order) {
-			if _, declared := declaredBy[key]; declared || reported[key] {
-				continue
-			}
-			name := EnvName(key)
-			if _, ok := l.env[name]; ok {
-				l.problems = append(l.problems, movedTo(r, key, "environment variable "+name))
-				reported[key] = true
-			}
-		}
-	}
-}
-
 func movedTo(r RemovedKey, key, source string) Problem {
 	return Problem{Module: r.Module, Key: key, Source: source, Message: "moved to code: " + r.MovedTo + guideHint}
 }
 
-// emptyAboveDeclared is an empty mapping (null) whose key is an ancestor of a declared key.
-func (l *loader) emptyAboveDeclared(key string, lf leaf, declaredBy, legacyDeclared map[string]string) bool {
-	if lf.value != nil {
-		return false
-	}
-	for _, set := range []map[string]string{declaredBy, legacyDeclared} {
-		for d := range set {
-			if strings.HasPrefix(d, key+".") {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func declaredUnder(component string, declaredBy map[string]string) string {
-	var keys []string
-	for d := range declaredBy {
-		if strings.HasPrefix(d, component+".") {
-			keys = append(keys, d)
-		}
-	}
-	if len(keys) == 0 {
-		return "no key under it (its behaviour is set in code)"
-	}
-	sort.Strings(keys)
-	return "only " + strings.Join(keys, ", ")
-}
-
 // expandPattern lists every key the pattern names, each "*" replaced by a name found there in
-// the file keys.
+// the declared keys (an instance named in code).
 func expandPattern(pattern, fileKeys []string) []string {
 	prefixes := []string{""}
 	for _, seg := range pattern {

@@ -78,7 +78,7 @@ func TestAHostsPoolBesideAConfiguredInstanceIsNotTheDefault(t *testing.T) {
 	pool := hostsPool(t)
 	env := map[string]string{"APP_ENV": "test", "DATABASE_INSTANCES_MAIN_URL": fwtest.NewDatabase(t).URL}
 	app := fw.New("embedded", fw.WithEnvironment(env), fw.WithConfigDir(configDir(t)), fw.WithOutput(&bytes.Buffer{}, &bytes.Buffer{}))
-	declared := database.Declare(app, database.WithPool("platform", pool))
+	declared := database.Declare(app, database.Instances("main"), database.WithPool("platform", pool))
 	var dbs *database.Databases
 	r, err := app.Start(t.Context(), func(ctx context.Context, b *fw.Boot) (fw.Serve, error) {
 		var err error
@@ -109,7 +109,7 @@ func TestAHostsPoolThatCannotBeAnInstanceFailsTheStartNamingEveryProblem(t *test
 	pool := hostsPool(t)
 	env := map[string]string{"APP_ENV": "test", "DATABASE_INSTANCES_MAIN_URL": fwtest.NewDatabase(t).URL}
 	app := fw.New("embedded", fw.WithEnvironment(env), fw.WithConfigDir(configDir(t)), fw.WithOutput(&bytes.Buffer{}, &bytes.Buffer{}))
-	declared := database.Declare(app,
+	declared := database.Declare(app, database.Instances("main"),
 		database.WithPool("main", pool),     // configured too
 		database.WithPool("Reports", pool),  // not an instance name
 		database.WithPool("archive", nil),   // no pool

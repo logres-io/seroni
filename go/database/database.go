@@ -3,9 +3,13 @@
 // migration runner on fw_schema_history (shared with the Java framework, so a Go service can take
 // over a Java service's database), and the dynamic-query [Filter].
 //
-//	db := database.Declare(app)                // in main, before Launch
+//	db := database.Declare(app)                // in main, before Launch: one instance, main
 //	dbs, err := database.Connect(ctx, b, db)   // in build: pools, pings, health, closed at shutdown
 //	err = database.Migrate(ctx, b, dbs)        // the declared migration sets, on the default instance
+//
+// The names of the instances are given in code (database.Instances); each one's settings are
+// database.instances.<name>.url and the others of [Declare], read from the environment or .env
+// (DATABASE_INSTANCES_MAIN_URL).
 package database
 
 import (
@@ -30,26 +34,44 @@ import (
 // ModuleID is the database module's id.
 const ModuleID = "database"
 
-// The keys of a database instance (database.instances.<name>.<key>).
-var (
-	keyURL = config.String("url",
-		"jdbc:postgresql://host:port/db or postgres://... (the jdbc: prefix is dropped)").Required()
-	keyUsername = config.String("username", "User name; wins over one in the URL.")
-	keyPassword = config.SecretValue("password", "Password; wins over one in the URL.")
-	keyPoolMax  = config.Int("pool.max", "Most connections in the pool (1 to 1000).").WithDefault(10).Checked(config.Between(1, 1000))
-	keyMinIdle  = config.Int("pool.min-idle", "Idle connections the pool keeps (0 to pool.max).").WithDefault(1)
-	keyTimeout  = config.Duration("pool.connect-timeout",
-		"Time to open a connection (250ms to 5m).").WithDefault(5 * time.Second).
-		Checked(config.Between(250*time.Millisecond, 5*time.Minute))
-	keyMigrate = config.Bool("migrate",
-		"Whether the migration sets are applied to this instance when it is the default one.").WithDefault(true)
-)
+// instance is the declared settings of one named database instance.
+type instance struct {
+	name     string
+	url      config.Handle[string]
+	username config.Handle[string]
+	password config.Handle[config.Secret]
+	poolMax  config.Handle[int]
+	minIdle  config.Handle[int]
+	timeout  config.Handle[time.Duration]
+	migrate  config.Handle[bool]
+}
+
+// declareInstance declares the settings database.instances.<name>.<key> of an instance: url,
+// username, password, pool.max, pool.min-idle, pool.connect-timeout and migrate.
+func declareInstance(d *fw.Declarer, name string) instance {
+	p := "database.instances." + name + "."
+	return instance{
+		name: name,
+		url: config.Declare(d, config.String(p+"url",
+			"jdbc:postgresql://host:port/db or postgres://... (the jdbc: prefix is dropped)").Required()),
+		username: config.Declare(d, config.String(p+"username", "User name; wins over one in the URL.")),
+		password: config.Declare(d, config.SecretValue(p+"password", "Password; wins over one in the URL.")),
+		poolMax: config.Declare(d, config.Int(p+"pool.max", "Most connections in the pool (1 to 1000).").
+			WithDefault(10).Checked(config.Between(1, 1000))),
+		minIdle: config.Declare(d, config.Int(p+"pool.min-idle", "Idle connections the pool keeps (0 to pool.max).").WithDefault(1)),
+		timeout: config.Declare(d, config.Duration(p+"pool.connect-timeout", "Time to open a connection (250ms to 5m).").
+			WithDefault(5*time.Second).Checked(config.Between(250*time.Millisecond, 5*time.Minute))),
+		migrate: config.Declare(d, config.Bool(p+"migrate",
+			"Whether the migration sets are applied to this instance when it is the default one.").WithDefault(true)),
+	}
+}
 
 // Declared is the database module's declaration, from [Declare].
 type Declared struct {
-	instances    fw.InstancesHandle
-	instancePath string
-	hostPools    []hostPool
+	instances []instance
+	names     []string
+	named     bool
+	hostPools []hostPool
 }
 
 // hostInstanceName is the grammar of an instance name, as a configuration key segment.
@@ -66,36 +88,51 @@ type DeclareOption func(*Declared)
 
 // WithPool hands the module a pool that the host process already owns, as the instance name. It
 // is for a process that embeds a framework application beside its own code and has its pool
-// already (the Logres platform's push gateway): an application of its own configures its instances
-// (database.instances.<name>) and does not use this.
+// already (the Logres platform's push gateway): an application of its own names its instances
+// ([Instances]) and does not use this.
 //
 // The instance is like a configured one to every module: [Databases.Get] returns it, it gets the
 // critical health check database:<name>, and [Connect] pings it. Three things differ, because the
 // pool is the host's:
 //
 //   - nothing about it is configured: no key under database.instances.<name> is read, and a
-//     configured instance of the same name fails the start;
+//     declared instance of the same name fails the start;
 //   - it is not closed at shutdown: the host closes it, after the application has stopped;
 //   - its statements are not timed or traced by the framework (the tracer is part of a pool's
 //     configuration when it is opened), so the instance's metrics and spans are missing unless the
 //     host's own pool configuration provides them.
 //
-// The default instance: when no instance is configured, the first pool handed over is the default.
-// When instances are configured too, the default is chosen among those as usual (database.default
-// names a configured instance, never a host's). A nil pool, a name that is not an instance name
+// With WithPool and no [Instances] option, [Declare] declares no instance of its own. The default
+// instance: when no instance is declared, the first pool handed over is the default. When instances
+// are declared too, the default is the first of those, never a host's. A nil pool, a name that is not an instance name
 // (lower-case letters, digits and hyphens, starting with a letter) and a name handed over twice
 // fail [Connect].
 func WithPool(name string, pool *pgxpool.Pool) DeclareOption {
 	return func(d *Declared) { d.hostPools = append(d.hostPools, hostPool{name: name, pool: pool}) }
 }
 
-// Declare declares the database module: the instance section "database" with its keys.
+// Instances names the database instances in code (env-files contract section 7): each gets the
+// settings database.instances.<name>.url and the others, and the first is the default instance.
+// Names match [a-z][a-z0-9-]*. Without this option [Declare] declares one instance, main (and none
+// when [WithPool] is given).
+func Instances(names ...string) DeclareOption {
+	return func(d *Declared) { d.names, d.named = slices.Clone(names), true }
+}
+
+// Declare declares the database module and its instances: main when no [Instances] option names
+// others, with the settings database.instances.main.url, .username, .password, .pool.max,
+// .pool.min-idle, .pool.connect-timeout and .migrate.
 func Declare(app *fw.App, opts ...DeclareOption) *Declared {
 	d := app.Module(ModuleID)
-	out := &Declared{instancePath: "database", instances: d.Instances("database", "database",
-		keyURL, keyUsername, keyPassword, keyPoolMax, keyMinIdle, keyTimeout, keyMigrate)}
+	out := &Declared{}
 	for _, o := range opts {
 		o(out)
+	}
+	if !out.named && len(out.hostPools) == 0 {
+		out.names = []string{"main"}
+	}
+	for _, name := range out.names {
+		out.instances = append(out.instances, declareInstance(d, name))
 	}
 	return out
 }
@@ -188,7 +225,7 @@ func (db *DB) RequireTable(ctx context.Context, qualifiedName, needer string) er
 	return nil
 }
 
-// Databases are the configured instances.
+// Databases are the declared instances.
 type Databases struct {
 	names  []string
 	def    string
@@ -207,7 +244,7 @@ func (d *Databases) Get(name string) (*DB, error) {
 	return nil, fmt.Errorf("no Database instance named '%s'; known instances: %s", name, known)
 }
 
-// Default returns the default instance, and false when no instance is configured.
+// Default returns the default instance, and false when no instance is declared.
 func (d *Databases) Default() (*DB, bool) {
 	db, ok := d.byName[d.def]
 	if !ok || db == nil {
@@ -216,7 +253,7 @@ func (d *Databases) Default() (*DB, bool) {
 	return db, true
 }
 
-// RequireDefault returns the default instance, or an error when no database instance is configured.
+// RequireDefault returns the default instance, or an error when no database instance is declared.
 func (d *Databases) RequireDefault() (*DB, error) {
 	db, ok := d.Default()
 	if !ok {
@@ -225,22 +262,23 @@ func (d *Databases) RequireDefault() (*DB, error) {
 	return db, nil
 }
 
-// Names returns the instances' names in configuration order.
+// Names returns the instances' names in declaration order.
 func (d *Databases) Names() []string { return slices.Clone(d.names) }
 
-// Connect opens a pool per configured instance and pings it; an instance that does not answer
+// Connect opens a pool per declared instance and pings it; an instance that does not answer
 // fails the start, naming it. Each instance gets the critical health check database:<name>, and
 // its pool is closed at shutdown.
 func Connect(ctx context.Context, b *fw.Boot, d *Declared) (*Databases, error) {
-	insts := b.Instances(d.instances)
-	out := &Databases{names: slices.Clone(insts.Names), def: insts.Default, byName: make(map[string]*DB)}
+	out := &Databases{byName: make(map[string]*DB)}
+	if len(d.instances) > 0 {
+		out.def = d.instances[0].name
+	}
 	// pool.min-idle against pool.max, before any pool opens: one problem per wrong value
 	var problems []fw.Problem
-	for _, name := range insts.Names {
-		in := insts.ByName[name]
-		if maxConns, minIdle := keyPoolMax.Get(in), keyMinIdle.Get(in); minIdle < 0 || minIdle > maxConns {
+	for _, in := range d.instances {
+		if maxConns, minIdle := in.poolMax.Get(b), in.minIdle.Get(b); minIdle < 0 || minIdle > maxConns {
 			problems = append(problems, fw.Problem{
-				Module: ModuleID, Key: d.instancePath + ".instances." + name + ".pool.min-idle",
+				Module: ModuleID, Key: "database.instances." + in.name + ".pool.min-idle",
 				Message: fmt.Sprintf("must be 0 to pool.max (%d), was %d", maxConns, minIdle),
 			})
 		}
@@ -248,9 +286,10 @@ func Connect(ctx context.Context, b *fw.Boot, d *Declared) (*Databases, error) {
 	if len(problems) > 0 {
 		return nil, &fw.StartupError{Problems: problems}
 	}
-	for _, name := range insts.Names {
-		in := insts.ByName[name]
-		cfg, err := poolConfig(in)
+	for _, in := range d.instances {
+		name := in.name
+		out.names = append(out.names, name)
+		cfg, err := poolConfig(b, in)
 		if err != nil {
 			return nil, fmt.Errorf("database instance '%s': %w", name, err)
 		}
@@ -263,7 +302,7 @@ func Connect(ctx context.Context, b *fw.Boot, d *Declared) (*Databases, error) {
 		if err != nil {
 			return nil, fmt.Errorf("database instance '%s': %w", name, err)
 		}
-		db := &DB{name: name, pool: pool, migrate: keyMigrate.Get(in)}
+		db := &DB{name: name, pool: pool, migrate: in.migrate.Get(b)}
 		b.OnShutdown("database:"+name, func(context.Context) error {
 			pool.Close()
 			return nil
@@ -285,7 +324,7 @@ func Connect(ctx context.Context, b *fw.Boot, d *Declared) (*Databases, error) {
 func connectHostPools(ctx context.Context, b *fw.Boot, d *Declared, out *Databases) error {
 	var problems []fw.Problem
 	problem := func(name, msg string) {
-		problems = append(problems, fw.Problem{Module: ModuleID, Key: d.instancePath + ".instances." + name, Message: msg})
+		problems = append(problems, fw.Problem{Module: ModuleID, Key: "database.instances." + name, Message: msg})
 	}
 	seen := map[string]bool{}
 	for _, h := range d.hostPools {
@@ -313,7 +352,7 @@ func connectHostPools(ctx context.Context, b *fw.Boot, d *Declared, out *Databas
 		out.names = append(out.names, h.name)
 		out.byName[h.name] = db
 	}
-	// with no configured instance the first pool handed over is the default
+	// with no declared instance the first pool handed over is the default
 	if out.def == "" && len(d.hostPools) > 0 && len(out.names) == len(d.hostPools) {
 		out.def = d.hostPools[0].name
 	}
@@ -342,20 +381,20 @@ func Open(ctx context.Context, name, rawURL string) (*DB, error) {
 // Close closes the pool (an application's pools are closed at shutdown; this is for [Open]).
 func (db *DB) Close() { db.pool.Close() }
 
-func poolConfig(in config.Instance) (*pgxpool.Config, error) {
-	cfg, err := parseURL(keyURL.Get(in))
+func poolConfig(b *fw.Boot, in instance) (*pgxpool.Config, error) {
+	cfg, err := parseURL(in.url.Get(b))
 	if err != nil {
 		return nil, err
 	}
-	if user, ok := keyUsername.Lookup(in); ok && user != "" {
+	if user, ok := in.username.Lookup(b); ok && user != "" {
 		cfg.ConnConfig.User = user
 	}
-	if pw, ok := keyPassword.Lookup(in); ok && pw.Reveal() != "" {
+	if pw, ok := in.password.Lookup(b); ok && pw.Reveal() != "" {
 		cfg.ConnConfig.Password = pw.Reveal()
 	}
-	cfg.MaxConns = int32(keyPoolMax.Get(in))     //nolint:gosec // range-checked 1 to 1000 when configured
-	cfg.MinIdleConns = int32(keyMinIdle.Get(in)) //nolint:gosec // checked against pool.max in Connect
-	cfg.ConnConfig.ConnectTimeout = keyTimeout.Get(in)
+	cfg.MaxConns = int32(in.poolMax.Get(b))     //nolint:gosec // range-checked 1 to 1000
+	cfg.MinIdleConns = int32(in.minIdle.Get(b)) //nolint:gosec // checked against pool.max in Connect
+	cfg.ConnConfig.ConnectTimeout = in.timeout.Get(b)
 	return cfg, nil
 }
 

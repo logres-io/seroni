@@ -9,8 +9,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -144,9 +142,6 @@ func newLongRunRig(t *testing.T, gateway ...string) *longRunRig {
 		"LONGRUN_DELIVERY_BUDGET": "0s", "LONGRUN_PROGRESS_INTERVAL": "0s", "LONGRUN_REPAIR_INTERVAL": "0s",
 	}
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "application.yaml"), []byte("database:\n  instances:\n    main: { url: placeholder }\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	r := &longRunRig{t: t, clock: fwtest.NewClock(time.Date(2026, 12, 4, 9, 0, 0, 0, time.UTC))}
 	app := fw.New("orders", fw.WithEnvironment(env), fw.WithConfigDir(dir), fw.WithClock(r.clock), fw.WithOutput(io.Discard, io.Discard))
 	dbDecl := database.Declare(app)

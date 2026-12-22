@@ -1,0 +1,106 @@
+# Every setting of this application as a NAME=value line, written by the config-schema --env command.
+# Copy the lines you need to .env (values for a developer's machine) or .env.local (secrets and personal
+# overrides); both are read only when APP_ENV is local or test. A deployment sets environment variables.
+
+# Names of health checks that decide readiness, whatever their module asked for.
+# Type: a list of strings (comma-separated text). Default: empty.
+# APP_HEALTH_CRITICAL=
+
+# Names of health checks that are reported but never make the application not ready.
+# Type: a list of strings (comma-separated text). Default: empty.
+# APP_HEALTH_INFORMATIONAL=
+
+# Time each health check may take before it reports TimedOut.
+# Type: a duration such as 500ms, 30s, 5m, 2h, 1d or PT30S. Default: 2s.
+# APP_HEALTH_TIMEOUT=2s
+
+# Format of the framework's log lines: json, or text (local and test only).
+# Type: one of json, text. Default: json.
+# APP_LOG_FORMAT=json
+
+# Lowest level the framework's logger writes: debug, info, warn or error.
+# Type: one of debug, info, warn, error. Default: info.
+# APP_LOG_LEVEL=info
+
+# Metrics driver: memory (readable, Prometheus endpoint) or noop.
+# Type: one of MEMORY, NOOP. Default: MEMORY.
+# APP_METRICS_DRIVER=MEMORY
+
+# Most series one metric may hold (1 to 100000); further label combinations are dropped.
+# Type: an integer. Default: 1000.
+# APP_METRICS_MAX_SERIES=1000
+
+# Time each shutdown step may take before it is logged as overrun.
+# Type: a duration such as 500ms, 30s, 5m, 2h, 1d or PT30S. Default: 10s.
+# APP_SHUTDOWN_DRAIN=10s
+
+# Empty.
+# Type: a string. Default: empty.
+# SVC_EMPTY=
+
+# Type: a string. Required.
+# SVC_NAME=
+
+# On <now> & then.
+# Type: true or false. Default: true.
+# SVC_ON=true
+
+# A short wait.
+# Type: a duration such as 500ms, 30s, 5m, 2h, 1d or PT30S. Default: 1.5ms.
+# SVC_SHORT=1.5ms
+
+# Size.
+# Type: a long integer. Default: 5242880.
+# SVC_SIZE=5242880
+
+# Tags.
+# Type: a list of strings (comma-separated text). Default: a,b.
+# SVC_TAGS=a,b
+
+# A token.
+# Type: a string. Secret: give it in .env.local or the environment, never in .env.
+# SVC_TOKEN=
+
+# Where.
+# Type: a URI.
+# SVC_URL=
+
+# How long.
+# Type: a duration such as 500ms, 30s, 5m, 2h, 1d or PT30S. Default: 5401500ms.
+# SVC_WAIT=5401500ms
+
+# Whether each database statement is a span. Statements are timed as metrics either way.
+# Type: true or false. Default: true.
+# TRACING_DATABASE=true
+
+# Where kept spans go: none (nothing is recorded), otlp, or log (local and test only).
+# Type: one of none, otlp, log. Default: none.
+# TRACING_EXPORTER=none
+
+# How long the spans of one run are held before they are decided on what they hold.
+# Type: a duration such as 500ms, 30s, 5m, 2h, 1d or PT30S. Default: 10m.
+# TRACING_MAX_PART_AGE=10m
+
+# Most spans recorded for one request, delivery or run; later ones are dropped and counted.
+# Type: an integer. Default: 512.
+# TRACING_MAX_SPANS=512
+
+# The collector's http or https URL; /v1/traces is used when it has no path. Required by the otlp exporter unless OTEL_EXPORTER_OTLP_TRACES_ENDPOINT or OTEL_EXPORTER_OTLP_ENDPOINT is set.
+# Type: a URI.
+# TRACING_OTLP_ENDPOINT=
+
+# Headers sent with every export, as Name=value pairs separated by commas.
+# Type: a string. Secret: give it in .env.local or the environment, never in .env.
+# TRACING_OTLP_HEADERS=
+
+# Most kept spans that wait to be exported; more are dropped and counted.
+# Type: an integer. Default: 2048.
+# TRACING_QUEUE_SIZE=2048
+
+# Share of traces kept whatever happens in them, a number from 0 to 1.
+# Type: a string. Default: 0.1.
+# TRACING_SAMPLE_RATIO=0.1
+
+# A request, delivery or run that lasted at least this long is kept; 0 turns the rule off.
+# Type: a duration such as 500ms, 30s, 5m, 2h, 1d or PT30S. Default: 2s.
+# TRACING_SLOW_THRESHOLD=2s

@@ -100,11 +100,13 @@ The phases' meaning and order (declare, configure, build, started actions after 
 built, loops after every started action); shutdown order and `app.shutdown.drain`; health checks
 with `app.health.timeout`, criticality and the `app.health.critical` / `app.health.informational`
 overrides (a name in both fails start-up, an unmatched name is a WARN); the instance rules (unknown
-driver lists the registered names, unread keys fail start-up, `default` rules, default drivers for
-single-driver capabilities); every `Context` field and id pattern; every config rule (key grammar,
-types, kinds, sources and their order, `APP_ENV`, `config/application.yaml` and
-`application-{env}.yaml`, env names and the collision check, durations and booleans, errors naming
-key and source and never a secret's text, `secrets.local.yaml` only for `local` and `test`,
+driver lists the registered names; instances of the database and Redis are named in code,
+`database.Declare(app, database.Instances(...))`, the first the default); every `Context` field and id pattern; every config rule (key grammar,
+types, kinds, sources and their order (declaration default, application defaults in code, `.env`,
+`.env.local`, environment), `APP_ENV`, the `.env` format, the names a file may hold (`docs/contracts/env-files.md`),
+env names and the collision check, durations and booleans, errors naming key and source and never
+a secret's text, `.env` and `.env.local` only for `local` and `test`, a YAML configuration file
+failing the start in every environment,
 platform addressing and the reserved components). Commands: a claimed first argument runs after
 build, without started actions or loops; two claims fail start-up. Checked by
 `conformance/config/config.json`.
@@ -120,7 +122,7 @@ build, without started actions or loops; two claims fail start-up. Checked by
 | `StartupException` with problems | `*fw.StartupError{Problems []Problem}`, one line each | same report |
 | `Secret` not serialisable (Jackson fails at run time) | `Secret` implements `fmt.Formatter`, `slog.LogValuer` and a failing `MarshalJSON` | Go cannot make "does not compile"; every formatting path redacts and JSON fails loudly |
 | `InstantSource`, seeded `MonotonicClock` | `fw.Clock` interface (`Now() time.Time`); monotonic time inside `time.Time` | Go keeps a monotonic reading in every `time.Time` |
-| YAML reader keeps the last duplicate key | `go.yaml.in/yaml/v3` refuses it | the library's behaviour; an allowed difference in the vectors |
+| Configuration files | `.env` and `.env.local` (a duplicate name in one file fails); YAML is not read | `docs/contracts/env-files.md`; `seroni config from-yaml` converts an old file |
 
 ### Open rulings
 
@@ -136,7 +138,7 @@ Contract: [`database-and-redis.md`](../contracts/database-and-redis.md).
 ```go
 package database
 
-type Declared struct{ /* the instance section and its keys */ }
+type Declared struct{ /* the named instances and their keys */ }
 func Declare(app *fw.App) *Declared
 func Connect(ctx context.Context, b *fw.Boot, d *Declared) (*Databases, error) // ping each; health database:<name>; close on shutdown
 

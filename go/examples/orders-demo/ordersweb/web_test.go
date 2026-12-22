@@ -54,7 +54,7 @@ func startWebWith(t *testing.T, extra map[string]string, ext Extension) *site {
 		"AUTH_PUBLIC_BASE_URL":             origin,
 	}
 	maps.Copy(env, extra)
-	app := NewApp(fw.WithEnvironment(env), fw.WithConfigDir("../config"), fw.WithOutput(io.Discard, io.Discard))
+	app := NewApp(fw.WithEnvironment(env), fw.WithConfigDir(".."), fw.WithOutput(io.Discard, io.Discard))
 	d := Declare(app, ext)
 	s := &site{base: origin, provider: provider}
 	run, err := app.Start(t.Context(), BuildWeb(d, Deps{Served: func(m *auth.Module, _ *database.DB) { s.mod = m }}))
@@ -379,7 +379,7 @@ func TestServingNeedsTheAuthSettings(t *testing.T) {
 		"DATABASE_INSTANCES_MAIN_USERNAME": "postgres", "DATABASE_INSTANCES_MAIN_PASSWORD": "postgres",
 		"HTTP_PORT": "0",
 	}
-	app := NewApp(fw.WithEnvironment(env), fw.WithConfigDir("../config"), fw.WithOutput(io.Discard, io.Discard))
+	app := NewApp(fw.WithEnvironment(env), fw.WithConfigDir(".."), fw.WithOutput(io.Discard, io.Discard))
 	_, err := app.Start(t.Context(), BuildWeb(Declare(app, nil), Deps{}))
 	if err == nil || !strings.Contains(err.Error(), "auth.issuer") {
 		t.Fatalf("got %v", err)
@@ -517,7 +517,14 @@ func TestTheAdminAreaWithoutThePlatform(t *testing.T) {
 	if overview.Open != 1 || overview.Cancelled != 0 {
 		t.Errorf("overview %+v", overview)
 	}
-	if a := s.apiAs(t, admin, "GET", "/api/admin/config", ""); a.status != 200 || strings.Contains(a.body, "postgres\"") {
+	// the password is a secret: its value is never in the page (the username, which is not, may be)
+	if a := s.apiAs(t, admin, "GET", "/api/admin/config", ""); a.status != 200 {
 		t.Errorf("config: %d", a.status)
+	} else {
+		i := strings.Index(a.body, `"key":"database.instances.main.password"`)
+		j := strings.Index(a.body[i:], "}")
+		if i < 0 || strings.Contains(a.body[i:i+j], `"value"`) {
+			t.Errorf("the password entry shows a value: %s", a.body[max(i, 0):i+j])
+		}
 	}
 }

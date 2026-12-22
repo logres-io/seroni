@@ -10,8 +10,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -92,15 +90,7 @@ func (r *rig) environment() map[string]string {
 }
 
 func (r *rig) configDir() string {
-	dir := r.t.TempDir()
-	yaml := "database:\n  instances:\n    main:\n      url: set-by-the-test\n"
-	if r.otherURL != "" {
-		yaml = "database:\n  default: main\n  instances:\n    main:\n      url: set-by-the-test\n    other:\n      url: set-by-the-test\n"
-	}
-	if err := os.WriteFile(filepath.Join(dir, "application.yaml"), []byte(yaml), 0o600); err != nil {
-		r.t.Fatal(err)
-	}
-	return dir
+	return r.t.TempDir()
 }
 
 func (r *rig) exec(sql string, args ...any) {
@@ -174,7 +164,12 @@ func (r *rig) start(c config) (*started, error) {
 		fw.WithConfigDir(r.configDir()), fw.WithClock(r.clock),
 		fw.WithLogger(slog.New(slog.NewTextHandler(r.logs, &slog.HandlerOptions{Level: slog.LevelInfo}))),
 		fw.WithOutput(&bytes.Buffer{}, &bytes.Buffer{}))
-	dbDecl := database.Declare(app)
+	var dbDecl *database.Declared
+	if r.otherURL != "" {
+		dbDecl = database.Declare(app, database.Instances("main", "other"))
+	} else {
+		dbDecl = database.Declare(app)
+	}
 	pd := partitions.Declare(app)
 	od := objectstore.Declare(app)
 	ld := locks.Declare(app)

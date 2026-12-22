@@ -8,13 +8,10 @@ import (
 	"seroni.logres.io/go/config"
 )
 
-// files writes name->content into a fresh "config" directory and returns its path.
+// files writes name->content into a fresh directory and returns its path.
 func files(t *testing.T, content map[string]string) string {
 	t.Helper()
-	dir := filepath.Join(t.TempDir(), "config")
-	if err := os.MkdirAll(dir, 0o750); err != nil {
-		t.Fatal(err)
-	}
+	dir := t.TempDir()
 	for name, text := range content {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
 			t.Fatal(err)
@@ -33,7 +30,7 @@ func load(t *testing.T, dir string, env map[string]string, decls ...config.Decl)
 	if env == nil {
 		env = map[string]string{}
 	}
-	v, ps := config.Load(config.Sources{Dir: dir, Env: env}, ds, nil, config.KeyRules{})
+	v, ps := config.Load(config.Sources{Dir: dir, Env: env}, ds, config.KeyRules{})
 	return v, problemTexts(ps)
 }
 

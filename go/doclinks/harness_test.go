@@ -9,8 +9,6 @@ import (
 	"log/slog"
 	"maps"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -172,10 +170,6 @@ func tryRig(t *testing.T, o rigOptions) (*rig, error) {
 	maps.Copy(env, o.env)
 	maps.DeleteFunc(env, func(_, v string) bool { return v == "" })
 	dir := t.TempDir()
-	yaml := "database:\n  instances:\n    main:\n      url: set-by-the-test\n"
-	if err := os.WriteFile(filepath.Join(dir, "application.yaml"), []byte(yaml), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	app := fw.New("test", fw.WithEnvironment(env), fw.WithConfigDir(dir), fw.WithClock(r.clock),
 		fw.WithLogger(slog.New(slog.NewTextHandler(r.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))),
 		fw.WithOutput(io.Discard, io.Discard))

@@ -24,17 +24,8 @@ type schemaEntry struct {
 	config.SettingSchema
 }
 
-type sectionSchemaEntry struct {
-	Module     string                 `json:"module"`
-	Path       string                 `json:"path"`
-	Capability string                 `json:"capability"`
-	NoDefault  bool                   `json:"noDefault,omitzero"`
-	Keys       []config.SettingSchema `json:"keys"`
-}
-
 type configSchemaOutput struct {
-	Settings []schemaEntry        `json:"settings"`
-	Sections []sectionSchemaEntry `json:"sections,omitzero"`
+	Settings []schemaEntry `json:"settings"`
 }
 
 func (a *App) listCommand(_ context.Context, args []string, out io.Writer) int {
@@ -67,13 +58,15 @@ func (a *App) listCommand(_ context.Context, args []string, out io.Writer) int {
 func (a *App) configSchemaCommand(_ context.Context, args []string, out io.Writer) int {
 	a.mu.Lock()
 	settings := slices.Clone(a.settings)
-	sections := slices.Clone(a.sections)
 	a.mu.Unlock()
 
-	doc := configSchemaOutput{
-		Settings: make([]schemaEntry, 0, len(settings)),
-		Sections: make([]sectionSchemaEntry, 0, len(sections)),
+	if slices.Contains(args, "--env") {
+		if err := config.WriteEnvExample(out, settings); err != nil {
+			return 1
+		}
+		return 0
 	}
+	doc := configSchemaOutput{Settings: make([]schemaEntry, 0, len(settings))}
 	for _, d := range settings {
 		doc.Settings = append(doc.Settings, schemaEntry{
 			Module:        d.Module,
@@ -81,22 +74,6 @@ func (a *App) configSchemaCommand(_ context.Context, args []string, out io.Write
 		})
 	}
 	slices.SortFunc(doc.Settings, func(x, y schemaEntry) int { return cmp.Compare(x.Key, y.Key) })
-
-	for _, sec := range sections {
-		keys := make([]config.SettingSchema, 0, len(sec.Keys))
-		for _, k := range sec.Keys {
-			keys = append(keys, config.SchemaOf(k))
-		}
-		slices.SortFunc(keys, func(x, y config.SettingSchema) int { return cmp.Compare(x.Key, y.Key) })
-		doc.Sections = append(doc.Sections, sectionSchemaEntry{
-			Module:     sec.Module,
-			Path:       sec.Path,
-			Capability: sec.Capability,
-			NoDefault:  sec.NoDefault,
-			Keys:       keys,
-		})
-	}
-	slices.SortFunc(doc.Sections, func(x, y sectionSchemaEntry) int { return cmp.Compare(x.Path, y.Path) })
 
 	if slices.Contains(args, "--json") {
 		raw, err := json.Marshal(doc)
@@ -128,20 +105,6 @@ func (a *App) configSchemaCommand(_ context.Context, args []string, out io.Write
 			line += "\t" + also
 		}
 		_, _ = fmt.Fprintln(tw, line)
-	}
-	for _, sec := range doc.Sections {
-		for _, k := range sec.Keys {
-			def := "-"
-			if k.HasDefault {
-				def = k.Default
-			}
-			fullKey := sec.Path + ".instances.<name>." + k.Key
-			line := fmt.Sprintf("%s\t%s\t%s\t%s\t%s\t%s", fullKey, config.EnvName(fullKey), k.Type, def, settingFlags(k), sec.Module)
-			if alsoRead {
-				line += "\t-"
-			}
-			_, _ = fmt.Fprintln(tw, line)
-		}
 	}
 	_ = tw.Flush()
 	return 0

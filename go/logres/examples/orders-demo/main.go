@@ -10,7 +10,7 @@
 //	orders-demo openapi    writes the OpenAPI document (--out file), with no configuration or database;
 //	                       it is the shared vector conformance/openapi/orders-demo-admin.json
 //
-// Configuration is config/application.yaml of go/examples/orders-demo (run from that directory).
+// Configuration is the .env of go/examples/orders-demo (run from that directory).
 package main
 
 import (

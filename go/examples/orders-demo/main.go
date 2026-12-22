@@ -14,7 +14,7 @@
 //	orders-demo mcp-tools  writes the tools an agent is offered over MCP (--out web/mcp-tools.json),
 //	                       the same way; `serve` offers them when MCP_ENABLED is true
 //
-// Configuration is config/application.yaml; DATABASE_INSTANCES_MAIN_URL and HTTP_PORT override.
+// Configuration is .env in the working directory; DATABASE_INSTANCES_MAIN_URL and HTTP_PORT override.
 package main
 
 import (

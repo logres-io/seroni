@@ -6,8 +6,6 @@ import (
 	"errors"
 	"log/slog"
 	"maps"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -247,15 +245,11 @@ func TestConnectFailures(t *testing.T) {
 	}
 }
 
-// configDir writes a configuration with one database instance, main, whose values the tests
-// give as environment variables (an instance exists only when a file names it).
+// configDir is an empty configuration directory: the instance, main, is declared in code and the
+// tests give its values as environment variables.
 func configDir(t *testing.T) string {
 	t.Helper()
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "application.yaml"), []byte("database:\n  instances:\n    main:\n      url: set-by-the-test\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return dir
+	return t.TempDir()
 }
 
 func TestFilter(t *testing.T) {

@@ -50,9 +50,9 @@ import (
 //	notifications                 what the notification service received
 //	notifier-status?value=500     what the notification service answers (empty: 202)
 
-// ConfigDir is the directory of config/application.yaml the launcher and the tests read, relative to
+// ConfigDir is the directory of the .env the launcher and the tests read, relative to
 // the working directory (the command runs from examples/tickets-trial).
-var ConfigDir = "config"
+var ConfigDir = "."
 
 const (
 	e2eClientID   = "tickets-web"
@@ -131,7 +131,7 @@ func RunE2E(ctx context.Context, args []string, out io.Writer) error {
 		"AUTH_ISSUER":    provider.Issuer(),
 		"AUTH_CLIENT_ID": e2eClientID,
 		// A blank environment value beats every file: the run does not read the developer's
-		// secrets.local.yaml secret, which would make this PUBLIC client confidential.
+		// .env.local secret, which would make this PUBLIC client confidential.
 		"AUTH_CLIENT_SECRET":                  "",
 		"AUTH_PUBLIC_BASE_URL":                origin,
 		"DATABASE_INSTANCES_MAIN_URL":         pgURL,

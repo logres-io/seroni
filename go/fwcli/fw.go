@@ -38,6 +38,12 @@ const usage = `seroni is the Seroni framework's tool.
   seroni skills install [--dir <repository>]
       The same, for a repository that has none yet.
 
+  seroni config from-yaml [dir]
+      Convert the YAML configuration of a service (application.yaml, application-local.yaml,
+      secrets.local.yaml; in dir or dir/config) to .env and .env.local in dir, print the
+      environment variables of every other application-<env>.yaml, and say which database and
+      Redis instance names the code must declare. It never overwrites a file.
+
   seroni version
       This seroni's version and the framework modules its templates require.
 `
@@ -54,6 +60,8 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		err = runNew(args[1:], stdout, stderr)
 	case "skills":
 		err = runSkills(args[1:], stdout, stderr)
+	case "config":
+		err = runConfig(args[1:], stdout, stderr)
 	case "version":
 		printVersion(stdout)
 	case "help", "-h", "--help":
@@ -246,7 +254,7 @@ Next, in %[1]s:
   logres start                   a local platform on :8080, its PostgreSQL on :15432
   logres init --framework --code %[3]s --name "%[4]s" --app-url http://localhost:%[5]d
                                  the application, its service account, its login client and its
-                                 database %[6]s; writes config/secrets.local.yaml (git-ignored)
+                                 database %[6]s; writes .env.local (git-ignored)
   make run                       the service on http://localhost:%[5]d
   go run . sync                  the event types and roles, once the platform is up
 

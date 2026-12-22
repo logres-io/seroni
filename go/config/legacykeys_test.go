@@ -42,7 +42,7 @@ func legacyLoad(t *testing.T, layers [][2]string, env map[string]string, decls [
 		env = map[string]string{}
 	}
 	env["APP_ENV"] = "test"
-	v, ps := config.Load(config.Sources{Dir: dir, Env: env}, decls, nil, legacyRules())
+	v, ps := config.Load(config.Sources{Dir: dir, Env: env}, decls, legacyRules())
 	return v, problemTexts(ps)
 }
 
@@ -57,19 +57,19 @@ func nameOf(t *testing.T, v *config.Values) string {
 
 func TestALegacyKeyInAFileIsTheCanonicalKeyInThatFile(t *testing.T) {
 	t.Parallel()
-	v, ps := legacyLoad(t, [][2]string{{"application.yaml", "old:\n  name: from-old\n"}}, nil, legacyDecls())
+	v, ps := legacyLoad(t, [][2]string{{".env", "OLD_NAME=from-old\n"}}, nil, legacyDecls())
 	if len(ps) != 0 || nameOf(t, v) != "from-old" {
 		t.Fatalf("%v", ps)
 	}
 	uses := v.LegacyKeyUses()
-	if len(uses) != 1 || uses[0].LegacyKey != "old.name" || uses[0].Key != "new.name" || !strings.HasSuffix(uses[0].Source, "application.yaml") {
+	if len(uses) != 1 || uses[0].LegacyKey != "old.name" || uses[0].Key != "new.name" || !strings.HasSuffix(uses[0].Source, ".env") {
 		t.Fatalf("%+v", uses)
 	}
 }
 
 func TestNothingLegacyIsNoWarning(t *testing.T) {
 	t.Parallel()
-	v, ps := legacyLoad(t, [][2]string{{"application.yaml", "new:\n  name: n\n"}}, map[string]string{"NEW_WAIT": "2s"}, legacyDecls())
+	v, ps := legacyLoad(t, [][2]string{{".env", "NEW_NAME=n\n"}}, map[string]string{"NEW_WAIT": "2s"}, legacyDecls())
 	if len(ps) != 0 || nameOf(t, v) != "n" || len(v.LegacyKeyUses()) != 0 {
 		t.Fatalf("%v %+v", ps, v.LegacyKeyUses())
 	}
@@ -77,8 +77,8 @@ func TestNothingLegacyIsNoWarning(t *testing.T) {
 
 func TestOneSourceGivingBothSpellingsIsAProblemEvenWhenEqual(t *testing.T) {
 	t.Parallel()
-	_, ps := legacyLoad(t, [][2]string{{"application.yaml", "new:\n  name: same\nold:\n  name: same\n"}}, nil, legacyDecls())
-	if len(ps) != 1 || !strings.Contains(ps[0], "key 'new.name'") || !strings.Contains(ps[0], "'old.name'") || !strings.Contains(ps[0], "application.yaml") {
+	_, ps := legacyLoad(t, [][2]string{{".env", "NEW_NAME=same\nOLD_NAME=same\n"}}, nil, legacyDecls())
+	if len(ps) != 1 || !strings.Contains(ps[0], "key 'new.name'") || !strings.Contains(ps[0], "'old.name'") || !strings.Contains(ps[0], ".env") {
 		t.Fatalf("file: %v", ps)
 	}
 	_, ps = legacyLoad(t, nil, map[string]string{"NEW_NAME": "same", "OLD_NAME": "same"}, legacyDecls())
@@ -90,33 +90,33 @@ func TestOneSourceGivingBothSpellingsIsAProblemEvenWhenEqual(t *testing.T) {
 func TestEachSourceIsReadOnItsOwnThenPrecedenceApplies(t *testing.T) {
 	t.Parallel()
 	// legacy in the environment beats canonical in a file
-	v, ps := legacyLoad(t, [][2]string{{"application.yaml", "new:\n  name: file\n"}}, map[string]string{"OLD_NAME": "env"}, legacyDecls())
+	v, ps := legacyLoad(t, [][2]string{{".env", "NEW_NAME=file\n"}}, map[string]string{"OLD_NAME": "env"}, legacyDecls())
 	if len(ps) != 0 || nameOf(t, v) != "env" || len(v.LegacyKeyUses()) != 1 {
 		t.Fatalf("%v", ps)
 	}
 	// canonical in the environment beats legacy in a file; the stale file key still warns
-	v, ps = legacyLoad(t, [][2]string{{"application.yaml", "old:\n  name: file\n"}}, map[string]string{"NEW_NAME": "env"}, legacyDecls())
+	v, ps = legacyLoad(t, [][2]string{{".env", "OLD_NAME=file\n"}}, map[string]string{"NEW_NAME": "env"}, legacyDecls())
 	if len(ps) != 0 || nameOf(t, v) != "env" || len(v.LegacyKeyUses()) != 1 {
 		t.Fatalf("%v", ps)
 	}
 	// a later file layer beats an earlier one in either spelling
-	v, _ = legacyLoad(t, [][2]string{{"application.yaml", "old:\n  name: first\n"}, {"application-test.yaml", "new:\n  name: second\n"}}, nil, legacyDecls())
+	v, _ = legacyLoad(t, [][2]string{{".env", "OLD_NAME=first\n"}, {".env.local", "NEW_NAME=second\n"}}, nil, legacyDecls())
 	if nameOf(t, v) != "second" {
 		t.Fatal("canonical later")
 	}
-	v, _ = legacyLoad(t, [][2]string{{"application.yaml", "new:\n  name: first\n"}, {"application-test.yaml", "old:\n  name: second\n"}}, nil, legacyDecls())
+	v, _ = legacyLoad(t, [][2]string{{".env", "NEW_NAME=first\n"}, {".env.local", "OLD_NAME=second\n"}}, nil, legacyDecls())
 	if nameOf(t, v) != "second" {
 		t.Fatal("legacy later")
 	}
 	// the two spellings in two different files are not a clash
-	if v, ps = legacyLoad(t, [][2]string{{"application.yaml", "new:\n  name: a\n"}, {"secrets.local.yaml", "old:\n  name: b\n"}}, nil, legacyDecls()); len(ps) != 0 || nameOf(t, v) != "b" {
+	if v, ps = legacyLoad(t, [][2]string{{".env", "NEW_NAME=a\n"}, {".env.local", "OLD_NAME=b\n"}}, nil, legacyDecls()); len(ps) != 0 || nameOf(t, v) != "b" {
 		t.Fatalf("%v", ps)
 	}
 }
 
 func TestOneWarningPerSettingNamingTheHighestPrecedenceSource(t *testing.T) {
 	t.Parallel()
-	v, ps := legacyLoad(t, [][2]string{{"application.yaml", "old:\n  name: a\n  wait: 5s\n"}, {"application-test.yaml", "old:\n  name: b\n"}},
+	v, ps := legacyLoad(t, [][2]string{{".env", "OLD_NAME=a\nOLD_WAIT=5s\n"}, {".env.local", "OLD_NAME=b\n"}},
 		map[string]string{"OLD_NAME": "c"}, legacyDecls())
 	if len(ps) != 0 {
 		t.Fatal(ps)
@@ -125,23 +125,19 @@ func TestOneWarningPerSettingNamingTheHighestPrecedenceSource(t *testing.T) {
 	if len(uses) != 2 || uses[0].Key != "new.name" || uses[1].Key != "new.wait" {
 		t.Fatalf("%+v", uses)
 	}
-	if uses[0].Source != "environment variable OLD_NAME" || !strings.HasSuffix(uses[1].Source, "application.yaml") {
+	if uses[0].Source != "environment variable OLD_NAME" || !strings.HasSuffix(uses[1].Source, ".env") {
 		t.Fatalf("%+v", uses)
 	}
 }
 
-func TestAnUnknownKeyUnderEitherComponentFailsListingTheLegacyKeys(t *testing.T) {
+func TestAnUnknownNameUnderEitherComponentFailsListingTheClosestNames(t *testing.T) {
 	t.Parallel()
-	_, ps := legacyLoad(t, [][2]string{{"application.yaml", "old:\n  nonsense: 1\n"}}, nil, legacyDecls())
-	if len(ps) != 1 || !strings.Contains(ps[0], "old.nonsense") || !strings.Contains(ps[0], "only old.name, old.token, old.wait") {
+	_, ps := legacyLoad(t, [][2]string{{".env", "OLD_NAMES=1\n"}}, nil, legacyDecls())
+	if len(ps) != 1 || !strings.Contains(ps[0], "OLD_NAMES") || !strings.Contains(ps[0], "the closest declared names are OLD_NAME, OLD_TOKEN, OLD_WAIT") {
 		t.Fatalf("%v", ps)
 	}
-	_, ps = legacyLoad(t, [][2]string{{"application.yaml", "new:\n  nonsense: 1\n"}}, nil, legacyDecls())
-	if len(ps) != 1 || !strings.Contains(ps[0], "new.nonsense") || !strings.Contains(ps[0], "only new.name, new.token, new.wait") {
-		t.Fatalf("%v", ps)
-	}
-	// an empty mapping at either component is not reported
-	if _, ps = legacyLoad(t, [][2]string{{"application.yaml", "old:\nnew:\n"}}, nil, legacyDecls()); len(ps) != 0 {
+	_, ps = legacyLoad(t, [][2]string{{".env", "NEW_NONSENSE=1\n"}}, nil, legacyDecls())
+	if len(ps) != 1 || !strings.Contains(ps[0], "NEW_NONSENSE") || !strings.Contains(ps[0], "the closest declared names are") {
 		t.Fatalf("%v", ps)
 	}
 }
@@ -197,7 +193,7 @@ func TestTheSchemaListsTheLegacyKeysAndTheirEnvironmentNames(t *testing.T) {
 func TestLegacyDeclarationErrors(t *testing.T) {
 	t.Parallel()
 	load := func(decls ...config.Declared) []string {
-		_, ps := config.Load(config.Sources{Dir: filepath.Join(t.TempDir(), "none"), Env: map[string]string{}}, decls, nil, config.KeyRules{})
+		_, ps := config.Load(config.Sources{Dir: filepath.Join(t.TempDir(), "none"), Env: map[string]string{}}, decls, config.KeyRules{})
 		return problemTexts(ps)
 	}
 	str := func(m, k string, legacy ...string) config.Declared {

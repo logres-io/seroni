@@ -25,8 +25,8 @@
 //	DEMO_DATABASE_URL    postgres:// URL of an existing database (required; ./pgdb starts one). It is
 //	                     the database instance "main"; its pool is DATABASE_INSTANCES_MAIN_POOL_MAX
 //	                     (24 here)
-//	DEMO_CONFIG_DIR      a configuration directory of your own, which must name the database instance
-//	                     main (default: a temporary one that names it and nothing else)
+//	DEMO_CONFIG_DIR      a configuration directory of your own, with a .env (default: an empty
+//	                     temporary one)
 //	DEMO_PORT            first port (default 18100)
 //	DEMO_PORTS           how many consecutive ports serve the same routes (default 8): macOS gives one
 //	                     source address about 16k ephemeral ports per destination address:port
@@ -47,7 +47,6 @@ import (
 	"net/http"
 	"net/http/pprof"
 	"os"
-	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -108,12 +107,8 @@ func run() int {
 			return 1
 		}
 		defer func() { _ = os.RemoveAll(dir) }()
-		// an instance exists once a file names it; its URL comes from the environment
-		yaml := "database:\n  instances:\n    main:\n      url: set-by-DATABASE_INSTANCES_MAIN_URL\n"
-		if err := os.WriteFile(filepath.Join(dir, "application.yaml"), []byte(yaml), 0o600); err != nil {
-			fmt.Fprintln(os.Stderr, "push-demo:", err)
-			return 1
-		}
+		// an empty directory: the demo is configured by its environment alone, not by a .env of the
+		// working directory
 		configDir = dir
 	}
 

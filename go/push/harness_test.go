@@ -12,8 +12,6 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -197,14 +195,9 @@ func tryNode(t *testing.T, url string, c nodeConfig) (*node, error) {
 	}
 	env["DATABASE_INSTANCES_MAIN_URL"] = url
 	configDir := t.TempDir()
-	yaml := "database:\n  instances:\n    main: { url: placeholder }\n"
 	if c.backend != nil && c.backend.driver == driverRedis {
 		env["PUSH_DRIVER"] = driverRedis
 		env["REDIS_INSTANCES_DEFAULT_URL"] = c.backend.redis.URL
-		yaml += "redis:\n  instances:\n    default: { url: placeholder }\n"
-	}
-	if err := os.WriteFile(filepath.Join(configDir, "application.yaml"), []byte(yaml), 0o600); err != nil {
-		t.Fatal(err)
 	}
 	maps.Copy(env, c.env)
 	maps.DeleteFunc(env, func(_, v string) bool { return v == "" }) // "" removes a variable
@@ -229,7 +222,7 @@ func tryNode(t *testing.T, url string, c nodeConfig) (*node, error) {
 	pd := DeclareWith(app, declareOpts...)
 	var rd *redisfw.Declared
 	if c.backend != nil && c.backend.driver == driverRedis {
-		rd = redisfw.Declare(app)
+		rd = redisfw.Declare(app, redisfw.Instances("default"))
 	}
 	if c.declare != nil {
 		c.declare(pd)
@@ -582,9 +575,6 @@ func (n *node) settle(count int) []int64 {
 func logParts(t *testing.T, url string, clock *fwtest.Clock) *partitions.Partitions {
 	t.Helper()
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "application.yaml"), []byte("database:\n  instances:\n    main: { url: placeholder }\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	app := fw.New("test", fw.WithEnvironment(map[string]string{"APP_ENV": "test", "DATABASE_INSTANCES_MAIN_URL": url}),
 		fw.WithConfigDir(dir), fw.WithClock(clock), fw.WithOutput(io.Discard, io.Discard), fw.WithLogger(slog.New(slog.DiscardHandler)))
 	dbd := database.Declare(app)

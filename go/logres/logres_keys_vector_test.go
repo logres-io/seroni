@@ -177,41 +177,20 @@ func (w *warnCapture) Handle(_ context.Context, r slog.Record) error {
 func (w *warnCapture) WithAttrs([]slog.Attr) slog.Handler { return w }
 func (w *warnCapture) WithGroup(string) slog.Handler      { return w }
 
-// writeNested writes flat dotted keys as nested YAML, one scalar each.
-func writeNested(t *testing.T, path string, keys map[string]string) {
+// writeEnvFile writes flat dotted keys as one NAME="value" line each, NAME being the key's
+// environment variable.
+func writeEnvFile(t *testing.T, path string, keys map[string]string) {
 	t.Helper()
-	tree := map[string]any{}
-	for k, val := range keys {
-		parts := strings.Split(k, ".")
-		m := tree
-		for _, p := range parts[:len(parts)-1] {
-			next, ok := m[p].(map[string]any)
-			if !ok {
-				next = map[string]any{}
-				m[p] = next
-			}
-			m = next
-		}
-		m[parts[len(parts)-1]] = val
+	names := make([]string, 0, len(keys))
+	for k := range keys {
+		names = append(names, k)
 	}
+	sort.Strings(names)
+	escape := strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`)
 	var sb strings.Builder
-	var emit func(m map[string]any, indent string)
-	emit = func(m map[string]any, indent string) {
-		names := make([]string, 0, len(m))
-		for k := range m {
-			names = append(names, k)
-		}
-		sort.Strings(names)
-		for _, k := range names {
-			if sub, ok := m[k].(map[string]any); ok {
-				sb.WriteString(indent + k + ":\n")
-				emit(sub, indent+"  ")
-				continue
-			}
-			sb.WriteString(indent + k + ": " + strconv.Quote(m[k].(string)) + "\n") // a JSON string is a YAML double-quoted string
-		}
+	for _, k := range names {
+		sb.WriteString(config.EnvName(k) + `="` + escape.Replace(keys[k]) + "\"\n")
 	}
-	emit(tree, "")
 	if err := os.WriteFile(path, []byte(sb.String()), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -246,7 +225,7 @@ func TestTheLegacyKeysResolveAsTheVectorSays(t *testing.T) {
 		t.Run(c.Name, func(t *testing.T) {
 			dir := t.TempDir()
 			for _, f := range c.Files {
-				writeNested(t, filepath.Join(dir, f.Name), f.Keys)
+				writeEnvFile(t, filepath.Join(dir, f.Name), f.Keys)
 			}
 			env := map[string]string{"APP_ENV": "test"}
 			maps.Copy(env, c.Environment)
@@ -283,7 +262,8 @@ func TestTheLegacyKeysResolveAsTheVectorSays(t *testing.T) {
 					found := false
 					for _, p := range se.Problems {
 						text := p.Key + " " + p.Message
-						if p.Key == want.Keys[0] && allIn(text, want.Keys[1:]) {
+						// the first is the problem's key, or the name in the file when it is no setting
+						if (p.Key == want.Keys[0] || strings.Contains(p.Message, want.Keys[0])) && allIn(text, want.Keys[1:]) {
 							found = true
 						}
 					}

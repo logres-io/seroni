@@ -10,7 +10,7 @@ framework version it requires is in `go.mod` and `.fw/template.json`. Where code
   package beside it, declared and built in `app/` (skill `flowcatalyst-application-layout`).
 - `sampleitem/migrations/` and `sampleitem/sql/` hold the schema and the checked queries; `sampleitem/internal/dbq/` and
   `.fw/schema/` are generated from them.
-- `i18n/en.json` holds the messages; `config/` the settings; `web/openapi.json` the API document.
+- `i18n/en.json` holds the messages; `.env` the settings of a developer's machine and the tests (`.env.example` lists every setting); `web/openapi.json` the API document.
 
 ## Commands
 
@@ -33,8 +33,10 @@ framework version it requires is in `go.mod` and `.fw/template.json`. Where code
   client is how one client reads another's data.
 - A permission is checked where data is shown and again in the use case; a role grants permissions
   in `app/roles.go`, and the platform learns the roles from `sync`.
-- No secret in the repository: values come from the environment or the git-ignored
-  `config/secrets.local.yaml`, which the framework reads only when `APP_ENV` is `local` or `test`.
+- No secret in the repository: values come from the environment or the git-ignored `.env.local`;
+  the framework reads `.env` and `.env.local` only when `APP_ENV` is `local` or `test`, and a
+  non-empty secret in `.env` fails the start. Values that are the same in every deployment are
+  application defaults (`app.Defaults`), not lines of a file in the image.
 - An aggregate package reaches another only through its exported functions, never through its tables or
   queries: Go keeps `<package>/internal/dbq` to the package, and `modules.yaml` says which package may
   import which and which tables of another its SQL may read (`make modules`). Adding a line there is a

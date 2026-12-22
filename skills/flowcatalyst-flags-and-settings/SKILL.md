@@ -122,8 +122,8 @@ saved, err := clientsettings.With(current.Settings(), SLA, m)
   `Declarations::claim_component`, TypeScript `claimComponent` on the declarations), so a misspelt key under it fails start-up instead of being ignored.
 - **No secret in the repository**: no password, token or key in code, configuration, tests or
   documents. A secret is a setting of type secret (Go `config.SecretValue`, Java `Setting.secret`,
-  Rust `seroni_core::Secret`, TypeScript `Secret` in `@seroni/core`) with no default, set by its environment variable. `config/secrets.local.yaml`
-  is git-ignored and read only when `APP_ENV` is `local` or `test`.
+  Rust `seroni_core::Secret`, TypeScript `Secret` in `@seroni/core`) with no default, set by its environment variable. In Go the file for it is `.env.local`, in the other languages `config/secrets.local.yaml`;
+  it is git-ignored and read only when `APP_ENV` is `local` or `test` (a non-empty secret in Go's committed `.env` fails the start).
 - **Reveal a secret only where you hand it to the library that needs it**, and never log the
   revealed string. Compare a presented credential with `Matches` / `matches` (constant time), not `==`.
 - **Resolve a client's secret for the client of the `Context`**: Go `resolver.Require(ctx, cx.Client(), ref)`,

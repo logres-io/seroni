@@ -8,8 +8,6 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -63,9 +61,6 @@ func newPushRig(t *testing.T, gateway string) *pushRig {
 		"PUSH_TICKET_KEY":             "test:" + base64.RawURLEncoding.EncodeToString(seed),
 	}
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "application.yaml"), []byte("database:\n  instances:\n    main: { url: placeholder }\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	app := fw.New("orders", fw.WithEnvironment(env), fw.WithConfigDir(dir), fw.WithClock(clock),
 		fw.WithOutput(io.Discard, io.Discard), fw.WithLogger(slog.New(slog.DiscardHandler)))
 	database.Declare(app)

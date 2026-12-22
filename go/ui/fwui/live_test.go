@@ -5,8 +5,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -42,9 +40,6 @@ func startLive(t *testing.T) (*push.Pushes, *fwui.Module) {
 		"PUSH_TICKET_KEY":             "test-2026-a:5BgJptHbkz4uIeRqgLz3Ws_38Ovwi1uCpSdyW45yMdc",
 	}
 	configDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(configDir, "application.yaml"), []byte("database:\n  instances:\n    main: { url: placeholder }\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 
 	app := fw.New("orders", fw.WithEnvironment(env), fw.WithConfigDir(configDir), fw.WithOutput(io.Discard, io.Discard))
 	pd := push.Declare(app)

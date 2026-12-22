@@ -82,7 +82,7 @@ func TestAdminWorkflowsPageRendersListDiagramWaterfallAndGatedPayload(t *testing
 	}
 
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "application.yaml"), []byte("app:\n  health:\n    timeout: 3s\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("APP_HEALTH_TIMEOUT=3s\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	a := fw.New(app,

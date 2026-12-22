@@ -10,8 +10,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -116,9 +114,6 @@ func TestWorkflowsLiveComponentRendersStagesStreamsUpdatesAndEnds(t *testing.T) 
 		"WORKFLOW_REPAIR_INTERVAL":    "0s",
 	}
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "application.yaml"), []byte("database:\n  instances:\n    main: { url: placeholder }\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	clock := fwtest.NewClock(time.Date(2026, 12, 11, 9, 0, 0, 0, time.UTC))
 	app := fw.New("orders", fw.WithEnvironment(env), fw.WithConfigDir(dir), fw.WithClock(clock), fw.WithOutput(io.Discard, io.Discard))
 	dbDecl := database.Declare(app)

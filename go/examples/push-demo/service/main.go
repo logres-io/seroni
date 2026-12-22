@@ -42,7 +42,6 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -103,12 +102,8 @@ func run() int {
 		return 1
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
-	// an instance exists once a file names it; its URL comes from the environment
-	yaml := "database:\n  instances:\n    main:\n      url: set-by-DATABASE_INSTANCES_MAIN_URL\n"
-	if err := os.WriteFile(filepath.Join(dir, "application.yaml"), []byte(yaml), 0o600); err != nil {
-		fmt.Fprintln(os.Stderr, "push-demo service:", err)
-		return 1
-	}
+	// an empty directory: the service is configured by its environment alone, not by a .env of the
+	// working directory
 
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	app := fw.New(application, fw.WithEnvironment(env), fw.WithConfigDir(dir), fw.WithLogger(logger))

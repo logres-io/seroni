@@ -298,7 +298,7 @@ func startRig(t *testing.T, o rigOptions, r *rig) error {
 	p := &platform{calls: map[string]int{}, fail: map[string]*httpfw.Error{}, link: "https://platform.example/invite/" + strings.Repeat("k", 24)}
 	env := map[string]string{"APP_ENV": "test", "HTTP_HOST": "127.0.0.1", "HTTP_PORT": "0"}
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "application.yaml"), []byte("app:\n  health:\n    timeout: 3s\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("APP_HEALTH_TIMEOUT=3s\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	a := fw.New(app, fw.WithEnvironment(env), fw.WithConfigDir(dir), fw.WithOutput(io.Discard, io.Discard), fw.WithLogger(slog.New(slog.DiscardHandler)))

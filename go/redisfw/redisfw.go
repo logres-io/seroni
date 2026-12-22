@@ -3,8 +3,12 @@
 // start-up ping and the critical health check redis:<name>. Redis Cluster and Sentinel are out of
 // scope.
 //
-//	rd := redisfw.Declare(app)                  // in main
+//	rd := redisfw.Declare(app)                  // in main: one instance, main
 //	clients, err := redisfw.Connect(ctx, b, rd) // in build
+//
+// The names of the instances are given in code (redisfw.Instances); each one's settings are
+// redis.instances.<name>.url and the others of [Declare], read from the environment or .env
+// (REDIS_INSTANCES_MAIN_URL).
 package redisfw
 
 import (
@@ -26,23 +30,61 @@ import (
 // ModuleID is the Redis module's id.
 const ModuleID = "redis"
 
-var (
-	keyURL     = config.String("url", "redis://[user[:password]@]host[:port][/db] or rediss://...").Required()
-	keyTimeout = config.Duration("timeout", "Connect, read and write timeout (more than 0, at most 5m).").
-			WithDefault(2 * time.Second).Checked(config.Between(time.Nanosecond, 5*time.Minute))
-	keyPoolMax  = config.Int("pool.max", "Most connections in the pool (1 to 1000).").WithDefault(16).Checked(config.Between(1, 1000))
-	keyPassword = config.SecretValue("password", "Password; wins over one in the URL.")
-)
+// instance is the declared settings of one named Redis instance.
+type instance struct {
+	name     string
+	url      config.Handle[string]
+	timeout  config.Handle[time.Duration]
+	poolMax  config.Handle[int]
+	password config.Handle[config.Secret]
+}
+
+// declareInstance declares the settings redis.instances.<name>.<key> of an instance: url, timeout,
+// pool.max and password.
+func declareInstance(d *fw.Declarer, name string) instance {
+	p := "redis.instances." + name + "."
+	return instance{
+		name: name,
+		url:  config.Declare(d, config.String(p+"url", "redis://[user[:password]@]host[:port][/db] or rediss://...").Required()),
+		timeout: config.Declare(d, config.Duration(p+"timeout", "Connect, read and write timeout (more than 0, at most 5m).").
+			WithDefault(2*time.Second).Checked(config.Between(time.Nanosecond, 5*time.Minute))),
+		poolMax:  config.Declare(d, config.Int(p+"pool.max", "Most connections in the pool (1 to 1000).").WithDefault(16).Checked(config.Between(1, 1000))),
+		password: config.Declare(d, config.SecretValue(p+"password", "Password; wins over one in the URL.")),
+	}
+}
 
 // Declared is the Redis module's declaration, from [Declare].
 type Declared struct {
-	instances fw.InstancesHandle
+	instances []instance
+	names     []string
+	named     bool
 }
 
-// Declare declares the Redis module: the instance section "redis" with its keys.
-func Declare(app *fw.App) *Declared {
+// DeclareOption changes the declaration of [Declare].
+type DeclareOption func(*Declared)
+
+// Instances names the Redis instances in code (env-files contract section 7): each gets the
+// settings redis.instances.<name>.url and the others, and the first is the default instance. Names
+// match [a-z][a-z0-9-]*. Without this option [Declare] declares one instance, main.
+func Instances(names ...string) DeclareOption {
+	return func(d *Declared) { d.names, d.named = slices.Clone(names), true }
+}
+
+// Declare declares the Redis module and its instances: main when no [Instances] option names
+// others, with the settings redis.instances.main.url, .timeout, .pool.max and .password.
+func Declare(app *fw.App, opts ...DeclareOption) *Declared {
 	d := app.Module(ModuleID)
-	return &Declared{instances: d.Instances("redis", "Redis", keyURL, keyTimeout, keyPoolMax, keyPassword)}
+	out := &Declared{}
+	for _, o := range opts {
+		o(out)
+	}
+	if !out.named {
+		out.names = []string{"main"}
+	}
+	for _, name := range out.names {
+		out.instances = append(out.instances, declareInstance(d, name))
+	}
+	return out
 }
 
 // Client is one Redis instance.
@@ -60,7 +102,7 @@ func (c *Client) Redis() *redis.Client { return c.client }
 // Ping checks that the server answers.
 func (c *Client) Ping(ctx context.Context) error { return c.client.Ping(ctx).Err() }
 
-// Clients are the configured Redis instances.
+// Clients are the declared Redis instances.
 type Clients struct {
 	names  []string
 	def    string
@@ -79,7 +121,7 @@ func (c *Clients) Get(name string) (*Client, error) {
 	return nil, fmt.Errorf("no Redis instance named '%s'; known instances: %s", name, known)
 }
 
-// Default returns the default instance, and false when none is configured.
+// Default returns the default instance, and false when none is declared.
 func (c *Clients) Default() (*Client, bool) {
 	x, ok := c.byName[c.def]
 	if !ok || x == nil {
@@ -88,7 +130,7 @@ func (c *Clients) Default() (*Client, bool) {
 	return x, true
 }
 
-// RequireDefault returns the default instance, or an error when no Redis instance is configured.
+// RequireDefault returns the default instance, or an error when no Redis instance is declared.
 func (c *Clients) RequireDefault() (*Client, error) {
 	x, ok := c.Default()
 	if !ok {
@@ -97,31 +139,34 @@ func (c *Clients) RequireDefault() (*Client, error) {
 	return x, nil
 }
 
-// Names returns the instances' names in configuration order.
+// Names returns the instances' names in declaration order.
 func (c *Clients) Names() []string { return slices.Clone(c.names) }
 
-// Connect opens a client per configured instance and pings it; one that does not answer fails
+// Connect opens a client per declared instance and pings it; one that does not answer fails
 // the start, naming it. Each gets the critical health check redis:<name> and is closed at
 // shutdown.
 func Connect(ctx context.Context, b *fw.Boot, d *Declared) (*Clients, error) {
-	insts := b.Instances(d.instances)
 	m, err := newRedisMetrics(b)
 	if err != nil {
 		return nil, err
 	}
-	out := &Clients{names: slices.Clone(insts.Names), def: insts.Default, byName: make(map[string]*Client)}
-	for _, name := range insts.Names {
-		in := insts.ByName[name]
-		opts, err := options(name, keyURL.Get(in))
+	out := &Clients{byName: make(map[string]*Client)}
+	if len(d.instances) > 0 {
+		out.def = d.instances[0].name
+	}
+	for _, in := range d.instances {
+		name := in.name
+		out.names = append(out.names, name)
+		opts, err := options(name, in.url.Get(b))
 		if err != nil {
 			return nil, err
 		}
-		if pw, ok := keyPassword.Lookup(in); ok {
+		if pw, ok := in.password.Lookup(b); ok {
 			opts.Password = pw.Reveal()
 		}
-		timeout := keyTimeout.Get(in)
+		timeout := in.timeout.Get(b)
 		opts.DialTimeout, opts.ReadTimeout, opts.WriteTimeout = timeout, timeout, timeout
-		opts.PoolSize = keyPoolMax.Get(in)
+		opts.PoolSize = in.poolMax.Get(b)
 		rc := redis.NewClient(opts)
 		rc.AddHook(newHook(name, opts, b.Clock(), m))
 		c := &Client{name: name, client: rc}

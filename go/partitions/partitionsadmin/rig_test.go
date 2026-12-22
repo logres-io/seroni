@@ -8,8 +8,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -115,9 +113,6 @@ func startRig(t *testing.T, adminOpts ...admin.Option) *rig {
 	}
 	r := &rig{t: t, db: db, clock: fwtest.NewClock(t0), logs: &logBuf{}}
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "application.yaml"), []byte("database:\n  instances:\n    main:\n      url: set-by-the-test\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	app := fw.New("pa-test", fw.WithEnvironment(map[string]string{
 		"APP_ENV": "test", "HTTP_HOST": "127.0.0.1", "HTTP_PORT": "0", "DATABASE_INSTANCES_MAIN_URL": d.URL,
 	}), fw.WithConfigDir(dir), fw.WithClock(r.clock), fw.WithOutput(io.Discard, io.Discard),

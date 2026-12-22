@@ -123,7 +123,7 @@
         }, {
           "key" : "demo.tags",
           "module" : "demo",
-          "type" : "a list of strings (YAML list, or comma-separated text)",
+          "type" : "a list of strings (comma-separated text)",
           "secret" : false,
           "required" : false,
           "state" : "SET",
@@ -224,7 +224,7 @@
         }, {
           "key" : "demo.tags",
           "module" : "demo",
-          "type" : "a list of strings (YAML list, or comma-separated text)",
+          "type" : "a list of strings (comma-separated text)",
           "secret" : false,
           "required" : false,
           "state" : "SET",
@@ -432,7 +432,7 @@
         }, {
           "key" : "demo.tags",
           "module" : "demo",
-          "type" : "a list of strings (YAML list, or comma-separated text)",
+          "type" : "a list of strings (comma-separated text)",
           "secret" : false,
           "required" : false,
           "state" : "SET",
