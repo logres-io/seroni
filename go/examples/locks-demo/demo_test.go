@@ -30,7 +30,7 @@ func TestLocksDemoWithThreeInstances(t *testing.T) {
 	var out bytes.Buffer
 	var mu sync.Mutex
 	var trace []string
-	app := newApp(fw.WithEnvironment(env), fw.WithConfigDir("config"), fw.WithOutput(&out, &bytes.Buffer{}))
+	app := newApp(fw.WithEnvironment(env), fw.WithConfigDir("."), fw.WithOutput(&out, &bytes.Buffer{}))
 	d := declare(app)
 	r, err := app.Start(t.Context(), build(d, deps{out: &out, trace: func(e string) {
 		mu.Lock()

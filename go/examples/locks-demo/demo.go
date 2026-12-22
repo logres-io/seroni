@@ -3,7 +3,7 @@
 // locks.With, then the health report. A loop gated by the default instance's lock shows the
 // shutdown order: loops stop first, then the shutdown actions run in reverse.
 //
-//	go run ./examples/locks-demo     (config/application.yaml; override with environment variables)
+//	go run ./examples/locks-demo     (.env in the working directory; override with environment variables)
 package main
 
 import (
@@ -33,7 +33,7 @@ type declared struct {
 func declare(app *fw.App) declared {
 	d := declared{
 		db:    database.Declare(app),
-		redis: redisfw.Declare(app),
+		redis: redisfw.Declare(app, redisfw.Instances("default")),
 		locks: locks.Declare(app),
 	}
 	dblock.Declare(app) // the fw_lock migration

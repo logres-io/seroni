@@ -19,8 +19,9 @@ import (
 // the first argument names a declaration-phase command ([Declarer.DeclarationCommand]) only that
 // runs, right after declaration: no configuration is read and nothing is built. Otherwise:
 //
-//  1. configure: read config files, the environment and secrets.local.yaml, check every declared
-//     setting and instance section; every problem is reported at once (exit 1);
+//  1. configure: read .env and .env.local (only when APP_ENV is local or test), the environment
+//     and the application's defaults, check every declared setting; every problem is reported at
+//     once (exit 1);
 //  2. build: call build, which constructs the services and registers lifecycle work;
 //  3. when the first argument is a command claimed during build, run it, shut down and return
 //     its exit code (no started actions, loops or serving);

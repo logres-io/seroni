@@ -90,9 +90,6 @@ func (b *Boot) ConfigValue(key string) (any, bool) { return b.values.ConfigValue
 // declaration order: its source and, where safe to show, its value (the admin config page).
 func (b *Boot) SettingStatuses() []config.SettingStatus { return b.values.Statuses() }
 
-// Instances returns the checked instances of a declared instance section.
-func (b *Boot) Instances(h InstancesHandle) config.Instances { return b.values.Instances(h.path) }
-
 // ModuleDeclared reports whether the application declared a module with this id (a capability's
 // Declare ran). A module's Build asks it about a module it works with, to refuse a build that
 // leaves the two unconnected: the client lifecycle refuses to be built without the protector of an
@@ -234,7 +231,7 @@ func (b *Boot) commandNames() []string {
 }
 
 // newBoot configures the application: it reads every source, resolves every declared setting
-// and instance section, and builds the core services. Every configuration problem is returned
+// and builds the core services. Every configuration problem is returned
 // at once.
 func (a *App) newBoot() (*Boot, error) {
 	a.seal()
@@ -245,11 +242,10 @@ func (a *App) newBoot() (*Boot, error) {
 	a.mu.Lock()
 	problems := slices.Clone(a.problems)
 	settings := slices.Clone(a.settings)
-	sections := slices.Clone(a.sections)
 	rules := config.KeyRules{Removed: config.FrameworkRemovedKeys(), Claims: slices.Clone(a.claims), LegacyClaims: slices.Clone(a.legacyClaims)}
 	a.mu.Unlock()
 
-	values, cfgProblems := config.Load(config.Sources{Dir: a.opts.configDir, Env: env}, settings, sections, rules)
+	values, cfgProblems := config.Load(config.Sources{Dir: a.opts.configDir, Env: env, Defaults: a.opts.defaults}, settings, rules)
 	problems = append(problems, cfgProblems...)
 	if values == nil || len(problems) > 0 {
 		return nil, &StartupError{Problems: problems}
@@ -272,6 +268,9 @@ func (a *App) newBoot() (*Boot, error) {
 		return nil, &StartupError{Problems: problems}
 	}
 	a.configureLogging(b)
+	for _, w := range values.Warnings() {
+		b.Logger("config").Warn(w)
+	}
 	for _, u := range values.LegacyKeyUses() {
 		b.Logger("config").Warn("configuration key '"+u.LegacyKey+"' is a legacy spelling of '"+u.Key+"'; rename it",
 			slog.String("legacyKey", u.LegacyKey), slog.String("key", u.Key), slog.String("source", u.Source),

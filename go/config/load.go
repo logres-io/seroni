@@ -1,46 +1,69 @@
 package config
 
 import (
+	"cmp"
 	"errors"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"unicode/utf8"
 )
+
+// The names of the files read from the configuration directory (env-files contract section 3).
+const (
+	fileEnv      = ".env"
+	fileEnvLocal = ".env.local"
+)
+
+// sourceDefaults is the source text of the application's defaults.
+const sourceDefaults = "application defaults"
 
 // loader holds the merged sources while one Load runs.
 type loader struct {
 	env      map[string]string
 	rules    KeyRules
-	leaves   *leafSet
 	problems []Problem
+	warnings []string
 	statuses []SettingStatus
+	// decls are the accepted declarations by key, declaredBy their modules.
+	decls      map[string]Decl
+	declaredBy map[string]string
 	// legacyOf maps a canonical key to its legacy keys, legacyOwner a legacy key to its canonical
 	// key (config-and-code contract section 8a); legacyModule is the declaring module.
 	legacyOf     map[string][]string
 	legacyOwner  map[string]string
 	legacyModule map[string]string
-	// layers are the files, each read on its own, in reading order.
-	layers []layer
+	// envKeys maps the environment variable of a declared key, or of one of its legacy keys, to the
+	// key it gives (env-files contract section 5, rule 1).
+	envKeys map[string]envOwner
+	// components are the prefixes (the environment form of a component, without its "_") under which
+	// a name in a file must be a setting (section 5, rule 2), sorted.
+	components []component
+	// given are the values the application's defaults and the files gave, the highest source last
+	// read winning, by canonical key.
+	given map[string]given
 	// used are the legacy keys given by a source, by canonical key, lowest precedence first.
 	used map[string][]legacyGiven
 }
 
-// layer is one file's own contents.
-type layer struct {
-	path   string
-	leaves *leafSet
-}
+// envOwner is the key an environment variable name stands for; legacy is the legacy key when the
+// name is that of one.
+type envOwner struct{ key, legacy string }
+
+// component is a prefix of environment variable names and the module it belongs to.
+type component struct{ prefix, module string }
+
+// given is a value text from a file or the application's defaults.
+type given struct{ text, source, legacy string }
 
 // legacyGiven is a legacy spelling a source gave.
 type legacyGiven struct{ legacyKey, source string }
 
-func load(src Sources, settings []Declared, sections []Section, rules KeyRules) (*Values, []Problem) {
+func load(src Sources, settings []Declared, rules KeyRules) (*Values, []Problem) {
 	env := src.Env
 	if env == nil {
 		env = Environment()
-	}
-	dir := src.Dir
-	if dir == "" {
-		dir = "config"
 	}
 	environment := env["APP_ENV"]
 	if isJavaBlank(environment) {
@@ -48,25 +71,39 @@ func load(src Sources, settings []Declared, sections []Section, rules KeyRules) 
 	}
 
 	l := &loader{
-		env: env, leaves: newLeafSet(), rules: rules,
+		env: env, rules: rules,
+		decls: map[string]Decl{}, declaredBy: map[string]string{},
 		legacyOf: map[string][]string{}, legacyOwner: map[string]string{}, legacyModule: map[string]string{},
-		used: map[string][]legacyGiven{},
+		envKeys: map[string]envOwner{}, given: map[string]given{}, used: map[string][]legacyGiven{},
 	}
-	names := []string{"application.yaml", "application-" + environment + ".yaml"}
-	if environment == "local" || environment == "test" {
-		names = append(names, "secrets.local.yaml")
-	}
-	for _, name := range names {
-		path := filepath.Join(dir, name)
-		own := newLeafSet()
-		if p, bad := readYAMLFile(path, own); bad {
-			l.problems = append(l.problems, p)
-		}
-		l.layers = append(l.layers, layer{path: path, leaves: own})
+	l.checkYAMLFiles(src.Dir)
+	accepted := l.declare(settings)
+	l.prepareRules()
+	l.applyDefaults(src.Defaults)
+	for _, name := range []string{fileEnv, fileEnvLocal} {
+		l.readFile(filepath.Join(src.Dir, name), name == fileEnv, environment)
 	}
 
 	values := map[string]any{}
-	declaredBy := map[string]string{}
+	l.checkBothSpellingsInEnvironment(accepted)
+	for _, d := range accepted {
+		l.resolveSetting(d.Module, d.Setting, values)
+	}
+
+	l.checkEnvironmentNames(settings)
+	l.checkRemovedInEnvironment()
+
+	if len(l.problems) > 0 {
+		return nil, l.problems
+	}
+	return &Values{
+		environment: environment, values: values, statuses: l.statuses,
+		legacyUses: l.legacyUses(accepted), warnings: l.warnings,
+	}, nil
+}
+
+// declare accepts the valid, distinct declarations, in order, and reports the others.
+func (l *loader) declare(settings []Declared) []Declared {
 	var accepted []Declared
 	for _, d := range settings {
 		key := d.Setting.Key()
@@ -74,7 +111,7 @@ func load(src Sources, settings []Declared, sections []Section, rules KeyRules) 
 			l.problems = append(l.problems, Problem{Module: d.Module, Key: key, Message: why})
 			continue
 		}
-		if earlier, dup := declaredBy[key]; dup {
+		if earlier, dup := l.declaredBy[key]; dup {
 			l.problems = append(l.problems, Problem{Module: d.Module, Key: key, Message: "declared twice (first by module '" + earlier + "')"})
 			continue
 		}
@@ -85,45 +122,117 @@ func load(src Sources, settings []Declared, sections []Section, rules KeyRules) 
 			})
 			continue
 		}
-		declaredBy[key] = d.Module
+		l.declaredBy[key] = d.Module
+		l.decls[key] = d.Setting
 		accepted = append(accepted, d)
-		l.declareLegacy(d, declaredBy)
+		l.declareLegacy(d, l.declaredBy)
 	}
-
-	l.mergeLayers()
-	l.checkBothSpellingsInEnvironment(accepted)
 	for _, d := range accepted {
-		l.resolveSetting(d.Module, d.Setting, values)
+		key := d.Setting.Key()
+		if _, taken := l.envKeys[EnvName(key)]; !taken {
+			l.envKeys[EnvName(key)] = envOwner{key: key}
+		}
+		for _, lk := range l.legacyOf[key] {
+			if _, taken := l.envKeys[EnvName(lk)]; !taken {
+				l.envKeys[EnvName(lk)] = envOwner{key: key, legacy: lk}
+			}
+		}
 	}
-
-	l.checkEnvironmentNames(settings)
-	l.checkKeyRules(declaredBy)
-
-	instances := map[string]Instances{}
-	for _, sec := range sections {
-		instances[sec.Path] = l.checkSection(sec)
-	}
-
-	if len(l.problems) > 0 {
-		return nil, l.problems
-	}
-	return &Values{
-		environment: environment, values: values, instances: instances, statuses: l.statuses,
-		legacyUses: l.legacyUses(accepted),
-	}, nil
+	return accepted
 }
 
-// find returns the raw value of a full key: the environment variable derived from the key, else
-// the environment variable of one of its legacy keys, else the file value (a legacy spelling in a
-// file was renamed to the canonical key by mergeLayers). found is false when none has one. The
-// source names the legacy key when it was what gave the value.
-func (l *loader) find(key string) (raw any, source string, found bool) {
-	raw, source, _, found = l.lookup(key)
-	return raw, source, found
+// checkYAMLFiles fails when the configuration directory, or config/ under the working directory,
+// holds a file of the YAML configuration that is no longer read (env-files contract section 8).
+func (l *loader) checkYAMLFiles(dir string) {
+	seen := map[string]bool{}
+	for _, d := range []string{dir, "config"} {
+		entries, err := os.ReadDir(cmp.Or(d, "."))
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			name := e.Name()
+			yaml := name == "application.yaml" || name == "secrets.local.yaml" ||
+				(strings.HasPrefix(name, "application-") && strings.HasSuffix(name, ".yaml"))
+			path := filepath.Join(d, name)
+			if !yaml || seen[path] || !e.Type().IsRegular() {
+				continue
+			}
+			seen[path] = true
+			l.problems = append(l.problems, Problem{Message: path + " is no longer read: move its values to .env, " +
+				"the defaults of the application, or the deployment's environment (`seroni config from-yaml` converts it)"})
+		}
+	}
+}
+
+// applyDefaults takes the application's defaults (section 6), the lowest source an application
+// controls: a default for a key no module declares, or for a secret, is a problem.
+func (l *loader) applyDefaults(defaults map[string]string) {
+	keys := make([]string, 0, len(defaults))
+	for key := range defaults {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+	for _, key := range keys {
+		d, declared := l.decls[key]
+		switch {
+		case !declared:
+			if r, removed := l.removedMatch(key); removed {
+				l.problems = append(l.problems, movedTo(r, key, sourceDefaults))
+				continue
+			}
+			l.problems = append(l.problems, Problem{Key: key, Source: sourceDefaults, Message: "unknown key: no module declares it"})
+		case d.isSecret():
+			l.problems = append(l.problems, Problem{
+				Module: l.declaredBy[key], Key: key, Source: sourceDefaults,
+				Message: "secret setting '" + key + "' cannot have a default",
+			})
+		default:
+			l.given[key] = given{text: defaults[key], source: sourceDefaults}
+		}
+	}
+}
+
+// readFile reads one of the files, when it is there. Outside local and test it is ignored, with a
+// warning that names it (section 2). committed says the file is .env, which holds no secret
+// (section 5, rule 4).
+func (l *loader) readFile(path string, committed bool, environment string) {
+	st, err := os.Stat(path)
+	if err != nil || !st.Mode().IsRegular() {
+		return
+	}
+	if environment != "local" && environment != "test" {
+		l.warnings = append(l.warnings, path+" is ignored: APP_ENV is '"+environment+
+			"', and the configuration files are read only when it is local or test")
+		return
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		l.problems = append(l.problems, Problem{Source: path, Message: "cannot read file: " + err.Error()})
+		return
+	}
+	if !utf8.Valid(data) {
+		l.problems = append(l.problems, Problem{Source: path, Message: "is not valid UTF-8 text"})
+		return
+	}
+	entries, failures := parseDotenv(string(data))
+	for _, f := range failures {
+		l.problems = append(l.problems, Problem{Source: path, Message: failureText(f)})
+	}
+	l.readNames(path, committed, entries)
+}
+
+// find returns the raw value text of a key: the environment variable derived from the key, else
+// the environment variable of one of its legacy keys, else the value a file or the application's
+// defaults gave. found is false when none has one. The source names the legacy key when it was
+// what gave the value.
+func (l *loader) find(key string) (text, source string, found bool) {
+	text, source, _, found = l.lookup(key)
+	return text, source, found
 }
 
 // lookup is find, with the legacy key that supplied the value ("" when the canonical spelling did).
-func (l *loader) lookup(key string) (raw any, source, legacyKey string, found bool) {
+func (l *loader) lookup(key string) (text, source, legacyKey string, found bool) {
 	name := EnvName(key)
 	if v, ok := l.env[name]; ok {
 		return v, "environment variable " + name, "", true
@@ -133,32 +242,23 @@ func (l *loader) lookup(key string) (raw any, source, legacyKey string, found bo
 			return v, "environment variable " + EnvName(lk) + " (legacy key " + lk + ")", lk, true
 		}
 	}
-	if lf, ok := l.leaves.m[key]; ok && lf.value != nil {
-		if lf.legacy != "" {
-			return lf.value, lf.source + " (legacy key " + lf.legacy + ")", lf.legacy, true
+	if g, ok := l.given[key]; ok {
+		if g.legacy != "" {
+			return g.text, g.source + " (legacy key " + g.legacy + ")", g.legacy, true
 		}
-		return lf.value, lf.source, "", true
+		return g.text, g.source, "", true
 	}
-	return nil, "", "", false
+	return "", "", "", false
 }
 
-// sourceOf is where the winning value of a key came from, "not set" when there is none.
-func (l *loader) sourceOf(key string) string {
-	if _, src, ok := l.find(key); ok {
-		return src
-	}
-	return "not set"
-}
-
-// read resolves one declaration at the full key (the declared key itself for a setting, the
-// instance path plus the relative key in an instance). It returns the parsed value, whether
-// there is one, and the problem message and source when the text does not parse.
+// read resolves one declaration at its key. It returns the parsed value, whether there is one, and
+// the problem message and source when the text does not parse.
 func (l *loader) read(key string, d Decl) (value any, ok bool, source, failure string) {
-	raw, src, found := l.find(key)
+	text, src, found := l.find(key)
 	if found {
-		v, err := d.resolve(raw)
+		v, err := d.resolve(text)
 		if err != nil {
-			return nil, false, src, failureText(d, raw, err)
+			return nil, false, src, valueFailure(d, text, err)
 		}
 		return v, true, src, ""
 	}
@@ -171,7 +271,7 @@ func (l *loader) read(key string, d Decl) (value any, ok bool, source, failure s
 	return nil, false, "", ""
 }
 
-func failureText(d Decl, raw any, err error) string {
+func valueFailure(d Decl, text string, err error) string {
 	if ce, ok := errors.AsType[*checkError](err); ok {
 		return ce.msg
 	}
@@ -183,10 +283,6 @@ func failureText(d Decl, raw any, err error) string {
 	if d.isSecret() {
 		return msg
 	}
-	if _, isList := raw.([]any); isList {
-		return msg + ", found 'a list'"
-	}
-	text, _ := raw.(string)
 	return msg + ", found '" + text + "'"
 }
 
@@ -205,9 +301,9 @@ func (l *loader) resolveSetting(module string, d Decl, values map[string]any) {
 		}
 		l.statuses = append(l.statuses, newStatus(module, d, v, true, origin, fromLegacy != ""))
 	case d.isRequired():
-		hint := "config/application.yaml"
+		hint := ".env (local and test only)"
 		if d.isSecret() {
-			hint += ", config/secrets.local.yaml (local and test only)"
+			hint = ".env.local (local and test only)"
 		}
 		l.problems = append(l.problems, Problem{
 			Module: module, Key: key,
@@ -218,8 +314,7 @@ func (l *loader) resolveSetting(module string, d Decl, values map[string]any) {
 	}
 }
 
-// checkEnvironmentNames fails when two different keys read the same environment variable: every
-// declared key, then the file keys that have an "instances" segment.
+// checkEnvironmentNames fails when two different declared keys read the same environment variable.
 func (l *loader) checkEnvironmentNames(settings []Declared) {
 	type claim struct{ key, label string }
 	claimed := map[string]claim{}
@@ -245,11 +340,6 @@ func (l *loader) checkEnvironmentNames(settings []Declared) {
 		try(d.Setting.Key(), "declared by module '"+d.Module+"'", d.Module)
 		for _, lk := range d.Setting.LegacyKeys() {
 			try(lk, "a legacy key of '"+d.Setting.Key()+"', declared by module '"+d.Module+"'", d.Module)
-		}
-	}
-	for _, key := range l.leaves.order {
-		if strings.HasPrefix(key, "instances.") || strings.Contains(key, ".instances.") {
-			try(key, "an instance setting in "+l.leaves.m[key].source, "")
 		}
 	}
 }
@@ -278,64 +368,6 @@ func (l *loader) declareLegacy(d Declared, declaredBy map[string]string) {
 			l.legacyModule[lk] = d.Module
 		}
 	}
-}
-
-// mergeLayers merges the files into one set, lowest precedence first. Each file is read on its own
-// (section 8a item 4): a value under a legacy key becomes the value of the canonical key in that
-// file, and a file that gives two spellings of one setting is a problem.
-func (l *loader) mergeLayers() {
-	for _, ly := range l.layers {
-		given := map[string][]string{} // canonical key -> spellings with a value in this file
-		for _, key := range ly.leaves.order {
-			lf := ly.leaves.m[key]
-			canonical := key
-			if owner, isLegacy := l.legacyOwner[key]; isLegacy {
-				canonical = owner
-			}
-			if _, has := l.legacyOf[canonical]; has && lf.value != nil {
-				given[canonical] = append(given[canonical], key)
-			}
-		}
-		clash := map[string]bool{}
-		for canonical, spellings := range given {
-			if len(spellings) > 1 {
-				clash[canonical] = true
-				l.problems = append(l.problems, Problem{
-					Module: l.moduleOf(canonical), Key: canonical, Source: ly.path,
-					Message: "given under more than one spelling: " + quoteList(spellings) + "; give it once, as '" + canonical + "'",
-				})
-			}
-		}
-		for _, key := range ly.leaves.order {
-			lf := ly.leaves.m[key]
-			if owner, isLegacy := l.legacyOwner[key]; isLegacy {
-				if lf.value == nil || clash[owner] {
-					continue // a null legacy key says nothing; a clash is already reported
-				}
-				l.used[owner] = append(l.used[owner], legacyGiven{legacyKey: key, source: lf.source})
-				lf.legacy = key
-				key = owner
-			}
-			mergeLeaf(l.leaves, key, lf)
-		}
-	}
-}
-
-// mergeLeaf is the file merge: a later file replaces a key, but a null never hides a value.
-func mergeLeaf(into *leafSet, key string, lf leaf) {
-	if _, exists := into.m[key]; lf.value == nil && exists {
-		return
-	}
-	into.put(key, lf)
-}
-
-func (l *loader) moduleOf(canonical string) string {
-	for lk, owner := range l.legacyOwner {
-		if owner == canonical {
-			return l.legacyModule[lk]
-		}
-	}
-	return ""
 }
 
 func quoteList(keys []string) string {

@@ -162,15 +162,6 @@ func TestSecretParsingNeverQuotesText(t *testing.T) {
 	if p != "" || got.Reveal() != "  hunter2 " {
 		t.Errorf("got %q, %q", got.Reveal(), p)
 	}
-	// a list is not a scalar: the problem has no found part
-	dir := files(t, map[string]string{"application.yaml": "pw: [a, b]\n"})
-	d := &declarer{}
-	config.Declare(d, s)
-	_, ps := load(t, dir, nil, d.decls...)
-	want := "module 'svc': key 'pw' (from " + dir + "/application.yaml): expected a string"
-	if len(ps) != 1 || ps[0] != want {
-		t.Errorf("problems = %q; want %q", ps, want)
-	}
 }
 
 func TestInvalidKeyAndSecretDefaultAreProblems(t *testing.T) {

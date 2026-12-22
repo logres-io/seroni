@@ -82,7 +82,7 @@ function. Go does the same, because a container in Go means `reflect` or `any` a
 failure where the compiler could have helped.
 
 - **Declaring returns typed handles.** Each capability package has a `Declare` function that
-  registers its settings, instance sections and driver key schemas, migration sets, definitions and
+  registers its settings, instances and driver key schemas, migration sets, definitions and
   commands, and returns a handle. A handle is the proof that a setting was declared, so reading it
   after configuration cannot fail.
 - **Building is plain code.** The application writes one `build` function that constructs its
@@ -125,8 +125,8 @@ func main() {
 }
 ```
 
-`Launch` runs: configure (read the files, the environment and `secrets.local.yaml`, validate every
-declared key and every instance section, collect every problem) → build → the command named by the
+`Launch` runs: configure (read `.env`, `.env.local` and the environment, validate every
+declared key, collect every problem) → build → the command named by the
 first argument, or start (started actions, then loops, then the server binds) → run until SIGTERM
 or SIGINT (`signal.NotifyContext`) → shutdown (section 1.6). Declaring after `Launch` has begun
 panics: it is a programming error, caught by the first test that starts the application.
@@ -547,8 +547,8 @@ slice can judge them on real code. Decision 13.
   [`../contracts/openapi.md`](../contracts/openapi.md), built first in Java (decisions 28, 31).
 - `contracts/flowcatalyst.md` 4a's "Unix seconds must be ASCII digits" should say the millisecond
   ISO-8601 form is accepted too (Rust design 5; still open).
-- YAML: `go.yaml.in/yaml/v3` refuses a duplicate key, as Rust's reader does; the Java reader keeps the
-  last. Recorded as an allowed difference in the config vectors.
+- YAML: the framework no longer reads YAML configuration (`docs/contracts/env-files.md`); `go.yaml.in/yaml/v3`
+  stays for `seronimodules` and `seroni config from-yaml`.
 
 ## 8. What was verified, and how
 
@@ -611,7 +611,7 @@ decision (old 25) are replaced by decisions 7, 18, 19 and 27 to 32.
 | 22 | **Receiver principal.** | Implement the ruling (service principal of kind Service; causation = the dispatch job id; execution id = the job id as Java). *2026-10-14: the contracts are amended and Java follows them (section 7); `fw.Context` has the kind since G2; Go's receivers (G4) compare `conformance/receivers/context.json`.* | G4 |
 | 23 | **Receiver semantics specific to Go.** | A typed dispatch handler whose payload does not decode answers `Reject` (as Rust decision 14); on a handler timeout the response is 503 at once and the goroutine is left running but tracked, so shutdown waits for it within the drain; the scheduled-job lock stays held until the handler returns. | G4 |
 | 24 | **Redis client.** | go-redis v9 (the platform's). | G1 |
-| 25 | **YAML.** | `go.yaml.in/yaml/v3` (the maintained successor of the archived `gopkg.in/yaml.v3`); a duplicate key is refused, recorded as an allowed difference from Java. | G1 |
+| 25 | **YAML.** | `go.yaml.in/yaml/v3` (the maintained successor of the archived `gopkg.in/yaml.v3`) reads `modules.yaml` and converts old configuration (`seroni config from-yaml`); configuration itself is `.env` files and the environment (`docs/contracts/env-files.md`). | G1 |
 | 26 | **Missing conformance vectors.** | The Java tests write the errors, health, metrics, rate-limit, secrets and receiver vectors as Go reaches each area; Java stays the reference (Rust decision 18). The Datastar and `htmlnorm` vectors are not needed by Go (decision 27). | G3, G4 |
 | 27 | **Datastar and the kit goldens are not implemented in Go's core.** | Record http contract section 10 and the `ui-kit/fixtures` goldens as not applicable to the Go core, in the conformance README and STATUS, as TypeScript decision 24 did. The optional templ + Datastar module (decision 32, later) implements both when it is built. | G3 |
 | 28 | **Static assets and the SPA in the HTTP contract.** | **Contract written 2026-10-14:** [`../contracts/static-assets-and-spa.md`](../contracts/static-assets-and-spa.md), shared with Java and mirroring the platform's F16 handler. Instead of a trailing-wildcard route, the SPA is the router's fallback (http section 2 unchanged); API prefixes derived from the routes; hashed assets `immutable`, a missing asset and an unknown API path the JSON 404, `index.html` `no-cache` with an ETag; the platform's baseline CSP by default, the strict policy opt-in until U0; embedded with `//go:embed` ([`ui.md`](ui.md) section 9). | G5a (U3) |

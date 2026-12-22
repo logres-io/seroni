@@ -67,12 +67,12 @@ func TestEverySettingHasItsRangeAndItsEnvironmentVariable(t *testing.T) {
 }
 
 func TestAMisspeltKeyUnderTheComponentFailsListingTheRealOnes(t *testing.T) {
-	_, err := tryRig(t, rigOptions{yaml: "logres:\n  receivrs:\n    path: /x\n"})
-	mustFail(t, err, "logres.receivrs.path", "logres.receivers.path")
+	_, err := tryRig(t, rigOptions{dotenv: "LOGRES_RECEIVRS_PATH=/x\n"})
+	mustFail(t, err, "LOGRES_RECEIVRS_PATH", "LOGRES_RECEIVERS_PATH")
 }
 
 func TestTheSettingsAreReadFromAFile(t *testing.T) {
-	r := startRig(t, rigOptions{register: both, yaml: "logres:\n  receivers:\n    path: /from-file\n"})
+	r := startRig(t, rigOptions{register: both, dotenv: "LOGRES_RECEIVERS_PATH=/from-file\n"})
 	if got := r.post("/from-file/dispatch", envelope, dispatchHeaders(envelope, evt, nil)); got.status != 200 {
 		t.Fatalf("%d", got.status)
 	}
@@ -187,7 +187,7 @@ func TestADeploymentOnTheLegacySettingsStillStartsAndWarnsOncePerSetting(t *test
 		"FLOWCATALYST_CLIENT_SECRET": fakeClientSecret, "FLOWCATALYST_RECEIVERS_SIGNING_SECRET": testSecret,
 		"FLOWCATALYST_RECEIVERS_COMPLETION_RETRY_DELAY": "0s",
 	}
-	r := startRig(t, rigOptions{platform: p, register: both, env: env, yaml: "flowcatalyst:\n  receivers:\n    path: /legacy-path\n"})
+	r := startRig(t, rigOptions{platform: p, register: both, env: env, dotenv: "FLOWCATALYST_RECEIVERS_PATH=/legacy-path\n"})
 	if got := r.post("/legacy-path/dispatch", envelope, dispatchHeaders(envelope, evt, nil)); got.status != 200 {
 		t.Fatalf("%d", got.status)
 	}

@@ -213,11 +213,11 @@ func TestSettingsAreCheckedAtStartup(t *testing.T) {
 func TestAMisspeltHttpKeyFailsStartup(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	writeFile(t, dir+"/application.yaml", "http:\n  prot: 9000\n  host: 127.0.0.1\n")
+	writeFile(t, dir+"/.env", "HTTP_PROT=9000\nHTTP_HOST=127.0.0.1\n")
 	app := fw.New("http-test", fw.WithEnvironment(map[string]string{"APP_ENV": "test"}), fw.WithConfigDir(dir), fw.WithOutput(io.Discard, io.Discard))
 	httpfw.Declare(app)
 	_, err := app.Start(t.Context(), func(context.Context, *fw.Boot) (fw.Serve, error) { return nil, nil })
-	if err == nil || !strings.Contains(err.Error(), "unknown key") || !strings.Contains(err.Error(), "http.port") {
+	if err == nil || !strings.Contains(err.Error(), "unknown setting") || !strings.Contains(err.Error(), "HTTP_PORT") {
 		t.Fatalf("want an unknown-key problem listing the http keys, got %v", err)
 	}
 }

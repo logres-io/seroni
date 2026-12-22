@@ -1,6 +1,6 @@
 {
-  "description": "The integration module's settings are logres.<rest>; flowcatalyst.<rest> is the legacy key of each and is still read (config-and-code contract sections 3.5 and 8a). Written 2026-12-17 from the contract text. 'keys' lists every setting the module declares: key, legacyKey, env and legacyEnv (the environment variables the key rule gives), type (string, uri, boolean, duration or secret), default as text when there is one (a duration as a decimal string of nanoseconds, as in config/config.json; a boolean true or false; a uri and a string as written), and secret. A language's module declares exactly this set, compared on key, legacyKey, type, default and secret; a setting added in one language and not here fails there. 'cases' resolve configuration through the module's real declarations: 'files' are file layers in reading order (each 'name' is application.yaml, application-test.yaml or secrets.local.yaml; 'keys' are flat dotted keys, written by the runner as nested YAML, one scalar each), 'environment' is the process environment. The runner always adds APP_ENV=test (so all three file names are read) and gives no other source. How each expect is read: 'values' maps a canonical key to the resolved value as text, in the form of 'keys' (the other settings are not asserted); 'unset' lists canonical keys that have no value; 'secrets' lists canonical keys whose resolved value is a secret (the runner reveals it to compare, and checks that no warning, problem or settings-report text of the case contains the secret's value); 'warnings' is the exact list, ordered as the settings are ordered in 'keys', of legacy-key warnings logged at WARN at start-up: legacyKey, key (canonical) and source, which is the file name of the layer (application.yaml) or the word environment, the highest-precedence source that gave that legacy spelling, one warning per setting; 'problems' is the list of start-up problems, in any order, each naming the keys listed in its 'keys' (the first is the problem's own key; a both-spellings problem names the canonical key then the legacy key; the others appear in the message): a case with problems has no values or warnings, because start-up fails.",
-  "howToRun": "Per language: (1) build the application with only the integration module (and the core), load the declarations' settings and claims through the real configuration loader with the framework's key rules, not the zero rules; (2) assert the module's declared settings equal 'keys' exactly (key, legacyKey, type, default, secret; env and legacyEnv are derived by the core rule, assert them too); the component claims are 'logres' and the legacy component 'flowcatalyst'; (3) per case write the files into an empty directory, set the environment, load, and compare 'values', 'unset', 'secrets', 'warnings' (captured from the framework's logger, level WARN) or 'problems' as described; a case with 'problems' expects load to fail with exactly those problems and no other; a case without 'problems' expects load to succeed.",
+  "description": "The integration module's settings are logres.<rest>; flowcatalyst.<rest> is the legacy key of each and is still read (config-and-code contract sections 3.5 and 8a). Written 2026-12-17 from the contract text. 'keys' lists every setting the module declares: key, legacyKey, env and legacyEnv (the environment variables the key rule gives), type (string, uri, boolean, duration or secret), default as text when there is one (a duration as a decimal string of nanoseconds, as in config/config.json; a boolean true or false; a uri and a string as written), and secret. A language's module declares exactly this set, compared on key, legacyKey, type, default and secret; a setting added in one language and not here fails there. 'cases' resolve configuration through the module's real declarations: 'files' are file layers in reading order (each 'name' is .env or .env.local; 'keys' are flat dotted keys, written by the runner as one NAME=\"value\" line each, NAME being the key's environment variable), 'environment' is the process environment. The runner always adds APP_ENV=test (so both files are read) and gives no other source. How each expect is read: 'values' maps a canonical key to the resolved value as text, in the form of 'keys' (the other settings are not asserted); 'unset' lists canonical keys that have no value; 'secrets' lists canonical keys whose resolved value is a secret (the runner reveals it to compare, and checks that no warning, problem or settings-report text of the case contains the secret's value); 'warnings' is the exact list, ordered as the settings are ordered in 'keys', of legacy-key warnings logged at WARN at start-up: legacyKey, key (canonical) and source, which is the file name of the layer (.env or .env.local) or the word environment, the highest-precedence source that gave that legacy spelling, one warning per setting; 'problems' is the list of start-up problems, in any order, each naming the keys listed in its 'keys' (the first is the problem's own key, or the name in the file when that name is no setting: an unknown name is reported by its environment variable, as the files hold names and not keys; a both-spellings problem names the canonical key then the legacy key; the others appear in the message): a case with problems has no values or warnings, because start-up fails.",
+  "howToRun": "Per language: (1) build the application with only the integration module (and the core), load the declarations' settings and claims through the real configuration loader with the framework's key rules, not the zero rules; (2) assert the module's declared settings equal 'keys' exactly (key, legacyKey, type, default, secret; env and legacyEnv are derived by the core rule, assert them too); the component claims are 'logres' and the legacy component 'flowcatalyst'; (3) per case write the files (.env, .env.local; each key as its environment variable) into an empty directory, set the environment, load, and compare 'values', 'unset', 'secrets', 'warnings' (captured from the framework's logger, level WARN) or 'problems' as described; a case with 'problems' expects load to fail with exactly those problems and no other; a case without 'problems' expects load to succeed.",
   "component": "logres",
   "legacyComponent": "flowcatalyst",
   "moduleId": "flowcatalyst",
@@ -235,7 +235,7 @@
       "name": "canonical key in a file: its value, no warning",
       "files": [
         {
-          "name": "application.yaml",
+          "name": ".env",
           "keys": {
             "logres.base-url": "https://platform.acme.test",
             "logres.timeout": "45s"
@@ -255,7 +255,7 @@
       "name": "legacy key in a file: its value is read, one warning",
       "files": [
         {
-          "name": "application.yaml",
+          "name": ".env",
           "keys": {
             "flowcatalyst.base-url": "https://platform.acme.test"
           }
@@ -270,7 +270,7 @@
           {
             "legacyKey": "flowcatalyst.base-url",
             "key": "logres.base-url",
-            "source": "application.yaml"
+            "source": ".env"
           }
         ]
       }
@@ -279,7 +279,7 @@
       "name": "both spellings in one file: a problem, even when the values are equal",
       "files": [
         {
-          "name": "application.yaml",
+          "name": ".env",
           "keys": {
             "logres.application": "orders",
             "flowcatalyst.application": "orders"
@@ -302,7 +302,7 @@
       "name": "legacy key in the environment over the canonical key in a file: the environment wins, one warning",
       "files": [
         {
-          "name": "application.yaml",
+          "name": ".env",
           "keys": {
             "logres.application": "from-file"
           }
@@ -328,7 +328,7 @@
       "name": "canonical key in the environment over the legacy key in a file: the environment wins, the stale file key still warns",
       "files": [
         {
-          "name": "application.yaml",
+          "name": ".env",
           "keys": {
             "flowcatalyst.application": "from-file"
           }
@@ -345,7 +345,7 @@
           {
             "legacyKey": "flowcatalyst.application",
             "key": "logres.application",
-            "source": "application.yaml"
+            "source": ".env"
           }
         ]
       }
@@ -354,13 +354,13 @@
       "name": "canonical key in a later file over the legacy key in an earlier one",
       "files": [
         {
-          "name": "application.yaml",
+          "name": ".env",
           "keys": {
             "flowcatalyst.application": "from-first"
           }
         },
         {
-          "name": "application-test.yaml",
+          "name": ".env.local",
           "keys": {
             "logres.application": "from-second"
           }
@@ -375,7 +375,7 @@
           {
             "legacyKey": "flowcatalyst.application",
             "key": "logres.application",
-            "source": "application.yaml"
+            "source": ".env"
           }
         ]
       }
@@ -384,13 +384,13 @@
       "name": "legacy key in a later file over the canonical key in an earlier one",
       "files": [
         {
-          "name": "application.yaml",
+          "name": ".env",
           "keys": {
             "logres.application": "from-first"
           }
         },
         {
-          "name": "application-test.yaml",
+          "name": ".env.local",
           "keys": {
             "flowcatalyst.application": "from-second"
           }
@@ -405,7 +405,7 @@
           {
             "legacyKey": "flowcatalyst.application",
             "key": "logres.application",
-            "source": "application-test.yaml"
+            "source": ".env.local"
           }
         ]
       }
@@ -431,13 +431,13 @@
       "name": "both spellings, each in its own file: no problem, the later file wins",
       "files": [
         {
-          "name": "application.yaml",
+          "name": ".env",
           "keys": {
             "logres.timeout": "10s"
           }
         },
         {
-          "name": "secrets.local.yaml",
+          "name": ".env.local",
           "keys": {
             "flowcatalyst.timeout": "20s"
           }
@@ -452,7 +452,7 @@
           {
             "legacyKey": "flowcatalyst.timeout",
             "key": "logres.timeout",
-            "source": "secrets.local.yaml"
+            "source": ".env.local"
           }
         ]
       }
@@ -461,7 +461,7 @@
       "name": "a secret setting in the legacy spelling in a file: read as a secret, the warning names no value",
       "files": [
         {
-          "name": "secrets.local.yaml",
+          "name": ".env.local",
           "keys": {
             "flowcatalyst.client-secret": "s3cr3t-acme"
           }
@@ -479,7 +479,7 @@
           {
             "legacyKey": "flowcatalyst.client-secret",
             "key": "logres.client-secret",
-            "source": "secrets.local.yaml"
+            "source": ".env.local"
           }
         ]
       }
@@ -506,10 +506,10 @@
       }
     },
     {
-      "name": "a setting with three key segments in the legacy spelling",
+      "name": "a setting with three key segments in the legacy spelling (a secret, so in .env.local)",
       "files": [
         {
-          "name": "application.yaml",
+          "name": ".env.local",
           "keys": {
             "flowcatalyst.receivers.scheduled-jobs.bearer-token": "tok-acme"
           }
@@ -524,7 +524,7 @@
           {
             "legacyKey": "flowcatalyst.receivers.scheduled-jobs.bearer-token",
             "key": "logres.receivers.scheduled-jobs.bearer-token",
-            "source": "application.yaml"
+            "source": ".env.local"
           }
         ]
       }
@@ -533,7 +533,7 @@
       "name": "an unknown key under logres is a problem",
       "files": [
         {
-          "name": "application.yaml",
+          "name": ".env",
           "keys": {
             "logres.nonsense": "1"
           }
@@ -544,7 +544,7 @@
         "problems": [
           {
             "keys": [
-              "logres.nonsense"
+              "LOGRES_NONSENSE"
             ]
           }
         ]
@@ -554,7 +554,7 @@
       "name": "a misspelt key under logres is a problem",
       "files": [
         {
-          "name": "application.yaml",
+          "name": ".env",
           "keys": {
             "logres.receivrs.path": "/x"
           }
@@ -565,7 +565,7 @@
         "problems": [
           {
             "keys": [
-              "logres.receivrs.path"
+              "LOGRES_RECEIVRS_PATH"
             ]
           }
         ]
@@ -575,7 +575,7 @@
       "name": "an unknown key under flowcatalyst is a problem",
       "files": [
         {
-          "name": "application.yaml",
+          "name": ".env",
           "keys": {
             "flowcatalyst.nonsense": "1"
           }
@@ -586,7 +586,7 @@
         "problems": [
           {
             "keys": [
-              "flowcatalyst.nonsense"
+              "FLOWCATALYST_NONSENSE"
             ]
           }
         ]
@@ -596,7 +596,7 @@
       "name": "an unknown key under flowcatalyst is a problem beside a good legacy key",
       "files": [
         {
-          "name": "application.yaml",
+          "name": ".env",
           "keys": {
             "flowcatalyst.application": "orders",
             "flowcatalyst.nonsense": "1"
@@ -608,7 +608,7 @@
         "problems": [
           {
             "keys": [
-              "flowcatalyst.nonsense"
+              "FLOWCATALYST_NONSENSE"
             ]
           }
         ]
@@ -618,7 +618,7 @@
       "name": "the same setting in the legacy spelling in two sources: one warning, naming the higher-precedence source",
       "files": [
         {
-          "name": "application.yaml",
+          "name": ".env",
           "keys": {
             "flowcatalyst.application": "from-file"
           }
@@ -644,13 +644,13 @@
       "name": "the same setting in the legacy spelling in two file layers: one warning, naming the later layer",
       "files": [
         {
-          "name": "application.yaml",
+          "name": ".env",
           "keys": {
             "flowcatalyst.application": "first"
           }
         },
         {
-          "name": "application-test.yaml",
+          "name": ".env.local",
           "keys": {
             "flowcatalyst.application": "second"
           }
@@ -665,7 +665,7 @@
           {
             "legacyKey": "flowcatalyst.application",
             "key": "logres.application",
-            "source": "application-test.yaml"
+            "source": ".env.local"
           }
         ]
       }
@@ -674,7 +674,7 @@
       "name": "several settings in the legacy spelling: one warning each, ordered as in keys",
       "files": [
         {
-          "name": "application.yaml",
+          "name": ".env",
           "keys": {
             "flowcatalyst.timeout": "1m",
             "flowcatalyst.application": "orders",
@@ -693,17 +693,17 @@
           {
             "legacyKey": "flowcatalyst.enabled",
             "key": "logres.enabled",
-            "source": "application.yaml"
+            "source": ".env"
           },
           {
             "legacyKey": "flowcatalyst.application",
             "key": "logres.application",
-            "source": "application.yaml"
+            "source": ".env"
           },
           {
             "legacyKey": "flowcatalyst.timeout",
             "key": "logres.timeout",
-            "source": "application.yaml"
+            "source": ".env"
           }
         ]
       }
@@ -712,7 +712,7 @@
       "name": "a value out of range under the legacy spelling is a problem under the canonical key",
       "files": [
         {
-          "name": "application.yaml",
+          "name": ".env",
           "keys": {
             "flowcatalyst.timeout": "0s"
           }
@@ -748,7 +748,7 @@
       "name": "a legacy key of one setting beside a canonical key of another: each read, one warning",
       "files": [
         {
-          "name": "application.yaml",
+          "name": ".env",
           "keys": {
             "logres.application": "orders",
             "flowcatalyst.client-id": "acme-svc"
@@ -765,7 +765,7 @@
           {
             "legacyKey": "flowcatalyst.client-id",
             "key": "logres.client-id",
-            "source": "application.yaml"
+            "source": ".env"
           }
         ]
       }

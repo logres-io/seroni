@@ -51,7 +51,7 @@ func TestBuiltInListAndConfigSchemaCommands(t *testing.T) {
 	}
 }
 
-// The output of the two commands is shared with the other languages: conformance/commands holds it
+// The output of the commands is shared with the other languages: conformance/commands holds it
 // for the application declared here. A port that declares tracing in a module of its own leaves the
 // tracing.* rows out.
 func TestCommandsMatchTheSharedVectors(t *testing.T) {
@@ -64,6 +64,7 @@ func TestCommandsMatchTheSharedVectors(t *testing.T) {
 		{"list.json", []string{"list", "--json"}},
 		{"config-schema.txt", []string{"config-schema"}},
 		{"config-schema.json", []string{"config-schema", "--json"}},
+		{"config-schema-env.txt", []string{"config-schema", "--env"}},
 	} {
 		t.Run(c.file, func(t *testing.T) {
 			t.Parallel()
@@ -79,8 +80,6 @@ func TestCommandsMatchTheSharedVectors(t *testing.T) {
 			config.Declare(m, config.Bool("svc.on", "On <now> & then.").WithDefault(true))
 			config.Declare(m, config.String("svc.empty", "Empty.").WithDefault(""))
 			config.Declare(m, config.URL("svc.url", "Where."))
-			m.Instances("stores", "store",
-				config.String("url", "Where it is.").Required(), config.SecretValue("pass-word", "Its password."))
 			code := app.Launch(t.Context(), c.args, func(context.Context, *fw.Boot) (fw.Serve, error) {
 				t.Error("build must not run for a declaration-phase command")
 				return nil, nil

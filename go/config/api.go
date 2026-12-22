@@ -1,13 +1,14 @@
-// Package config is the framework's configuration (core contract section 4): settings declared in
-// code with a type, an optional default and whether they are required; values from the
-// declaration's default, config/application.yaml, config/application-{env}.yaml,
-// config/secrets.local.yaml (only when APP_ENV is local or test) and environment variables, in
-// that order; every problem reported at once; and instance sections (core contract section 2)
-// whose keys are declared too, so they are checked when the application is configured.
+// Package config is the framework's configuration (core contract section 4, amended by the
+// env-files contract): settings declared in code with a type, an optional default and whether
+// they are required; values from the declaration's default, the application's defaults given in
+// code, .env and .env.local (only when APP_ENV is local or test) and environment variables, in
+// that order; and every problem reported at once. The names of database and Redis instances are a
+// code fact, so their keys are declared settings like any other.
 //
-// The rules and the problem texts are the Java framework's, checked by
-// conformance/config/config.json. One difference is allowed: a YAML file with a duplicate key is
-// refused here (go.yaml.in/yaml/v3), where the Java reader keeps the last value.
+// The files are in the .env format of env-files contract section 4, read by [Load]; they never set
+// process environment variables. A name in a file is read as the environment variable of a
+// declared setting, or fails or is ignored by the rules of section 5. The rules and the problem
+// texts are checked by conformance/config/config.json and dotenv.json.
 package config
 
 import (
@@ -22,8 +23,7 @@ import (
 
 // Setting declares one configuration value of type T: its key, type, optional default, whether
 // it is required, and a description for tooling. A Setting is an immutable descriptor; package
-// level variables may hold them. Settings with a relative key ("url", "pool.max") describe the
-// keys of an instance section's driver ([Driver]).
+// level variables may hold them.
 type Setting[T any] struct {
 	key         string
 	description string
@@ -56,7 +56,7 @@ func Duration(key, description string) Setting[time.Duration] {
 // URL declares a URI setting.
 func URL(key, description string) Setting[url.URL] { return newSetting(key, description, urlType) }
 
-// StringList declares a list of strings: a YAML list, or comma-separated text.
+// StringList declares a list of strings: comma-separated text.
 func StringList(key, description string) Setting[[]string] {
 	return newSetting(key, description, stringListType)
 }
@@ -83,7 +83,7 @@ func (s Setting[T]) WithDefault(v T) Setting[T] {
 }
 
 // WithLegacyKey returns a copy that is also read under the legacy key (config-and-code contract
-// section 8a). In each source (every file layer, the environment) a value found under the legacy
+// section 8a). In each source (every file, the environment) a value found under the legacy
 // key is the value of the canonical key in that source; a source that gives both is a start-up
 // problem; a legacy key that is used is one warning at start-up. The key has the grammar of a key
 // and must not be the canonical or legacy key of any setting. May be called more than once.
@@ -138,8 +138,7 @@ func EnvName(key string) string {
 	return strings.NewReplacer(".", "_", "-", "_").Replace(strings.ToUpper(key))
 }
 
-// Decl is a setting of any type, as the loader and the driver key schemas see it. Only
-// [Setting] implements it.
+// Decl is a setting of any type, as the loader sees it. Only [Setting] implements it.
 type Decl interface {
 	Key() string
 	// LegacyKeys are the other spellings of the key that are still read (section 8a).
@@ -147,9 +146,9 @@ type Decl interface {
 	isSecret() bool
 	// invalid is the reason the declaration is refused ("" when it is fine).
 	invalid() string
-	// resolve parses a raw value: a string, or a []any from a YAML list. The error's text is the
+	// resolve parses the text of a value and range-checks it. The error's text is the
 	// expected-type description.
-	resolve(raw any) (any, error)
+	resolve(text string) (any, error)
 	defaultValue() (any, bool)
 	// checkValue is the range check of a resolved value ("" when it passes).
 	checkValue(v any) string
@@ -201,8 +200,8 @@ func SchemaOf(d Decl) SettingSchema {
 
 func (s Setting[T]) isSecret() bool  { return s.typ.secret }
 func (s Setting[T]) invalid() string { return s.problem }
-func (s Setting[T]) resolve(raw any) (any, error) {
-	v, err := s.typ.parse(raw)
+func (s Setting[T]) resolve(text string) (any, error) {
+	v, err := s.typ.parse(text)
 	if err != nil {
 		return nil, err
 	}
@@ -243,7 +242,7 @@ type settingType[T any] struct {
 	name     string // "string", "integer", ... for tooling
 	describe string // the text after "expected " in a problem
 	secret   bool
-	parse    func(raw any) (T, error)
+	parse    func(text string) (T, error)
 }
 
 // Declarer receives declarations. fw.Declarer implements it; a capability's Declare function
@@ -308,31 +307,17 @@ type Declared struct {
 	Setting Decl
 }
 
-// Section declares an instance section (core contract section 2): the capability at Path
-// ("database", "redis") reads its instances from Path.instances.<name>, the default instance's
-// name from Path.default, and each instance's keys as Keys declare them. There is one key schema
-// for every instance of a section: no driver choice (config-and-code contract section 2.1).
-type Section struct {
-	// Module is the declaring module, named in problems.
-	Module string
-	// Path is the section's key ("database").
-	Path string
-	// Capability names the capability in problems ("database").
-	Capability string
-	// Keys are the keys of an instance, relative to it ("url", "pool.max").
-	Keys []Decl
-	// NoDefault says the section has no default instance: several instances need no
-	// <section>.default (a capability whose instances are named in code, such as the HTTP
-	// clients, where <section>.default is a removed key).
-	NoDefault bool
-}
-
 // Sources are where values come from.
 type Sources struct {
-	// Dir is the config directory (default "config").
+	// Dir is the configuration directory, where .env and .env.local are read (default: the working
+	// directory). A file named application.yaml, application-*.yaml or secrets.local.yaml in it, or
+	// in config/ under the working directory, fails the load whatever APP_ENV is.
 	Dir string
 	// Env is the environment: an explicit map in tests, else [Environment].
 	Env map[string]string
+	// Defaults are the application's defaults, by key (env-files contract section 6): above the
+	// declaration's default, below the files and the environment.
+	Defaults map[string]string
 }
 
 // Environment returns the process environment as a map. The one place the framework reads it.
@@ -348,7 +333,7 @@ func Environment() map[string]string {
 
 // Problem is one configuration problem: module, key and source where known, and the message.
 // Its String form is the Java framework's (module 'svc': key 'svc.port' (from
-// config/application.yaml): expected an integer, found 'eighty').
+// .env): expected an integer, found 'eighty').
 type Problem struct {
 	Module, Key, Source, Message string
 }
@@ -373,11 +358,11 @@ func (p Problem) String() string {
 	return sb.String()
 }
 
-// Load reads every source, resolves every declared setting, checks every instance section and
-// applies rules (the zero KeyRules applies none, as the conformance vector exercises the loader).
-// It returns the values, or every problem found.
-func Load(src Sources, settings []Declared, sections []Section, rules KeyRules) (*Values, []Problem) {
-	return load(src, settings, sections, rules)
+// Load reads every source, resolves every declared setting and applies rules (the zero KeyRules
+// applies none, as the conformance vector exercises the loader). It returns the values, or every
+// problem found.
+func Load(src Sources, settings []Declared, rules KeyRules) (*Values, []Problem) {
+	return load(src, settings, rules)
 }
 
 // Values are the resolved configuration. The methods of a nil *Values (what Load returns beside
@@ -385,9 +370,9 @@ func Load(src Sources, settings []Declared, sections []Section, rules KeyRules) 
 type Values struct {
 	environment string
 	values      map[string]any
-	instances   map[string]Instances
 	statuses    []SettingStatus
 	legacyUses  []LegacyKeyUse
+	warnings    []string
 }
 
 // LegacyKeyUse says a legacy key of a setting was given by a source: one per setting however many
@@ -411,6 +396,16 @@ func (v *Values) LegacyKeyUses() []LegacyKeyUse {
 	return slices.Clone(v.legacyUses)
 }
 
+// Warnings returns the start-up warnings of loading: a file that is ignored because APP_ENV is not
+// local or test, and the names in a file that are not settings. They never hold a value. The
+// framework logs each at WARN (empty for a nil *Values).
+func (v *Values) Warnings() []string {
+	if v == nil {
+		return []string{}
+	}
+	return slices.Clone(v.warnings)
+}
+
 // Environment returns APP_ENV, "local" when it is absent or blank.
 func (v *Values) Environment() string {
 	if v == nil {
@@ -426,59 +421,4 @@ func (v *Values) ConfigValue(key string) (any, bool) {
 	}
 	x, ok := v.values[key]
 	return x, ok
-}
-
-// Instances returns the checked instances of a declared section.
-func (v *Values) Instances(path string) Instances {
-	if v == nil {
-		return Instances{}
-	}
-	return v.instances[path]
-}
-
-// Instances are the configured instances of one section, checked.
-type Instances struct {
-	// Path is the section's key.
-	Path string
-	// Default is the default instance's name, "" when no instance is configured.
-	Default string
-	// Names are the instances' names in the order of the configuration file.
-	Names []string
-	// ByName maps each name to its instance.
-	ByName map[string]Instance
-}
-
-// Instance is one configured instance: its name and the values of its section's keys.
-type Instance struct {
-	Name   string
-	values map[string]any
-	keys   map[string]struct{} // the keys the driver declares
-}
-
-// Get returns the value of one of the section's keys in the instance. It panics when the key has
-// no value (an optional key without a default: use Lookup) or was not declared for the driver.
-func (s Setting[T]) Get(in Instance) T {
-	if _, declared := in.keys[s.key]; !declared {
-		panic("config: key '" + s.key + "' is not declared for the section of instance '" + in.Name + "'")
-	}
-	v, ok := s.Lookup(in)
-	if !ok {
-		panic("config: instance '" + in.Name + "' has no value for '" + s.key + "'; it is optional, use Lookup")
-	}
-	return v
-}
-
-// Lookup returns the value of one of the section's keys in the instance, or false when it has none
-// (or the section does not declare the key).
-func (s Setting[T]) Lookup(in Instance) (T, bool) {
-	var zero T
-	x, ok := in.values[s.key]
-	if !ok {
-		return zero, false
-	}
-	v, ok := x.(T)
-	if !ok {
-		panic(fmt.Sprintf("config: the value of '%s' in instance '%s' is a %T, not the declared type", s.key, in.Name, x))
-	}
-	return v, true
 }

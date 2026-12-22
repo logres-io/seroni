@@ -369,7 +369,7 @@ func TestClose(t *testing.T) {
 	t.Run("a leftover object-stores section fails start-up", func(t *testing.T) {
 		t.Parallel()
 		cfg := t.TempDir()
-		if err := os.WriteFile(filepath.Join(cfg, "application.yaml"), []byte("object-stores:\n  x: 1\n"), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(cfg, ".env"), []byte("OBJECT_STORES_X=1\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		app := fw.New("objectstore-test", fw.WithEnvironment(map[string]string{}), fw.WithConfigDir(cfg), fw.WithOutput(&bytes.Buffer{}, &bytes.Buffer{}))
@@ -378,7 +378,7 @@ func TestClose(t *testing.T) {
 			_, err := objectstore.Build(ctx, b, d, objectstore.WithStore("m", objectstore.Memory()))
 			return nil, err
 		})
-		if err == nil || !strings.Contains(err.Error(), "object-stores") {
+		if err == nil || !strings.Contains(err.Error(), "OBJECT_STORES_X") {
 			t.Errorf("%v", err)
 		}
 	})

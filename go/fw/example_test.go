@@ -31,7 +31,7 @@ func testApp(opts ...fw.Option) *fw.App {
 func ExampleNew() {
 	app := fw.New("orders",
 		fw.WithEnvironment(map[string]string{"APP_ENV": "test"}),
-		fw.WithConfigDir("config"),
+		fw.WithConfigDir("."),
 		fw.WithVersion("2026.12.1"),
 		fw.WithOutput(io.Discard, io.Discard),
 	)

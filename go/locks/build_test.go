@@ -85,12 +85,12 @@ func TestBuildStores(t *testing.T) {
 func TestLeftoverLocksConfigurationFailsStartup(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	writeFile(t, dir+"/application.yaml", "locks:\n  default: main\n  instances:\n    main: { driver: memory }\n")
+	writeFile(t, dir+"/.env", "LOCKS_DEFAULT=main\nLOCKS_INSTANCES_MAIN_DRIVER=memory\n")
 	app := fw.New("locks-test", fw.WithEnvironment(map[string]string{"APP_ENV": "test"}), fw.WithConfigDir(dir),
 		fw.WithOutput(&bytes.Buffer{}, &bytes.Buffer{}))
 	locks.Declare(app)
 	_, err := app.Start(t.Context(), func(context.Context, *fw.Boot) (fw.Serve, error) { return nil, nil })
-	if err == nil || !strings.Contains(err.Error(), "key 'locks.default'") || !strings.Contains(err.Error(), "moved to code") {
+	if err == nil || !strings.Contains(err.Error(), "LOCKS_DEFAULT") || !strings.Contains(err.Error(), "moved to code") {
 		t.Errorf("%v", err)
 	}
 }

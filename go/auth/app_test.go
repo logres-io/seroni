@@ -44,7 +44,7 @@ type config struct {
 	env     map[string]string
 	options []auth.Option
 	declare []auth.DeclareOption
-	files   string // application.yaml
+	files   string // .env.local (a client secret is a secret, so not in .env)
 	store   auth.StoreFactory
 	logger  *slog.Logger // default: discard
 	// wrap, when set, wraps the module's resolver (a test puts a value in the request context)
@@ -77,7 +77,7 @@ func startApp(t *testing.T, c config) (*app, error) {
 	}
 	dir := t.TempDir()
 	if c.files != "" {
-		if err := writeFile(dir+"/application.yaml", c.files); err != nil {
+		if err := writeFile(dir+"/.env.local", c.files); err != nil {
 			t.Fatal(err)
 		}
 	}

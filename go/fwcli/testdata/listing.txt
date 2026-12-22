@@ -1,4 +1,7 @@
 # seroni new's files for the answers twoWords (fwcli_test.go), and the tokens each template file holds.
+.dockerignore	
+.env	app_snake,plural,port,title
+.env.example	
 .fw/schema/00_outbox__V000001__create_outbox_messages.sql	
 .fw/schema/00_outbox__V000002__widen_outbox_client_id.sql	
 .fw/schema/00_outbox__V000003__outbox_worker_indexes.sql	
@@ -18,9 +21,6 @@ app/receivers_test.go	aggregatejoined,module,plural,plural_snake
 app/roles.go	aggregatejoined,app,module,plural words
 app/signout.go	
 app/web_test.go	aggregate,aggregatejoined,module,plural
-config/application-local.yaml	
-config/application.yaml	app,app_snake,plural,port,title
-config/secrets.local.example.yaml	
 go.mod	module
 go.sum	
 i18n/en.json	Aggregate words,Plural words,aggregate,aggregate words,aggregatejoined,plural words

@@ -6,7 +6,7 @@ Status: owner ruling 2026-12-22: *"we did not want spring style configuration. W
 defaults in code. Where the core contract, the [config and code](config-and-code.md) contract or
 the [database and Redis](database-and-redis.md) contract disagree with this text, this text wins.
 
-Implementations: none yet. The plan is section 11. It is **breaking** in every language: a YAML
+Implementations: Go (2026-12-22, not released). Java, TypeScript and Rust follow on the same branch. The plan is section 11. It is **breaking** in every language: a YAML
 configuration file fails start-up (section 8), and the YAML instance sections are gone (section 5).
 
 ## 1. Why
@@ -144,7 +144,8 @@ is now given in code:
   idiom with the same rule.
 - Each instance's keys are ordinary declared settings: `database.instances.<name>.url`,
   `.username`, `.password` (a secret), `.pool.max`, `.pool.min-idle`, `.pool.connect-timeout`,
-  `.pool.login-timeout`, `.migrate`, with the defaults and ranges of [config and
+  `.pool.login-timeout` (where the language reads it today: not Go or Rust), `.migrate`, with the
+  defaults and ranges of [config and
   code](config-and-code.md) section 3.2; and for Redis those of section 3.3. Their environment
   variables follow the usual rule: `DATABASE_INSTANCES_MAIN_URL`, `DATABASE_INSTANCES_MAIN_POOL_MAX`.
 - `database.default` and `redis.default` are removed keys (section 8): the default is the first

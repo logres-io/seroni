@@ -30,24 +30,13 @@ type formatError struct{ expected string }
 
 func (e *formatError) Error() string { return e.expected }
 
-// scalarText turns a raw value into text: a string is itself; a list (or anything else) is not a
-// scalar.
-func scalarText(raw any) (string, bool) {
-	s, ok := raw.(string)
-	return s, ok
-}
-
 // textType builds a type whose value is parsed from the stripped scalar text.
 func textType[T any](name, describe string, strip bool, parse func(text string) (T, bool)) settingType[T] {
 	return settingType[T]{
 		name:     name,
 		describe: describe,
-		parse: func(raw any) (T, error) {
+		parse: func(text string) (T, error) {
 			var zero T
-			text, ok := scalarText(raw)
-			if !ok {
-				return zero, &formatError{describe}
-			}
 			if strip {
 				text = javaStrip(text)
 			}
@@ -99,34 +88,14 @@ var (
 		name:     "secret",
 		describe: "a string",
 		secret:   true,
-		parse: func(raw any) (Secret, error) {
-			text, ok := scalarText(raw)
-			if !ok {
-				return Secret{}, &formatError{"a string"}
-			}
-			return NewSecret(text), nil
-		},
+		parse:    func(text string) (Secret, error) { return NewSecret(text), nil },
 	}
 
 	stringListType = settingType[[]string]{
 		name:     "stringList",
-		describe: "a list of strings (YAML list, or comma-separated text)",
-		parse: func(raw any) ([]string, error) {
+		describe: "a list of strings (comma-separated text)",
+		parse: func(text string) ([]string, error) {
 			out := []string{}
-			if list, ok := raw.([]any); ok {
-				for _, item := range list {
-					text, ok := scalarText(item)
-					if !ok {
-						return nil, &formatError{"a list of strings (YAML list, or comma-separated text)"}
-					}
-					out = append(out, text)
-				}
-				return out, nil
-			}
-			text, ok := scalarText(raw)
-			if !ok {
-				return nil, &formatError{"a list of strings (YAML list, or comma-separated text)"}
-			}
 			if text = javaStrip(text); text != "" {
 				for part := range strings.SplitSeq(text, ",") {
 					out = append(out, javaStrip(part))

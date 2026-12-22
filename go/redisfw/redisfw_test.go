@@ -3,8 +3,6 @@ package redisfw
 import (
 	"bytes"
 	"context"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -44,12 +42,9 @@ func TestConnectThroughAnApplication(t *testing.T) {
 	t.Parallel()
 	r := fwtest.NewRedis(t)
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "application.yaml"), []byte("redis:\n  instances:\n    default: { url: placeholder, timeout: 2s }\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	app := fw.New("r", fw.WithEnvironment(map[string]string{"REDIS_INSTANCES_DEFAULT_URL": r.URL}),
+	app := fw.New("r", fw.WithEnvironment(map[string]string{"REDIS_INSTANCES_DEFAULT_URL": r.URL, "REDIS_INSTANCES_DEFAULT_TIMEOUT": "2s"}),
 		fw.WithConfigDir(dir), fw.WithOutput(&bytes.Buffer{}, &bytes.Buffer{}))
-	d := Declare(app)
+	d := Declare(app, Instances("default"))
 	var c *Client
 	run, err := app.Start(t.Context(), func(ctx context.Context, b *fw.Boot) (fw.Serve, error) {
 		clients, err := Connect(ctx, b, d)
@@ -85,12 +80,9 @@ func TestRangesAreStartupProblems(t *testing.T) {
 		"0":    "must be 1 to 1000, was 0",
 	} {
 		dir := t.TempDir()
-		if err := os.WriteFile(filepath.Join(dir, "application.yaml"), []byte("redis:\n  instances:\n    default: { url: redis://h }\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		app := fw.New("r", fw.WithEnvironment(map[string]string{"REDIS_INSTANCES_DEFAULT_POOL_MAX": env}),
+		app := fw.New("r", fw.WithEnvironment(map[string]string{"REDIS_INSTANCES_DEFAULT_URL": "redis://h", "REDIS_INSTANCES_DEFAULT_POOL_MAX": env}),
 			fw.WithConfigDir(dir), fw.WithOutput(&bytes.Buffer{}, &bytes.Buffer{}))
-		Declare(app)
+		Declare(app, Instances("default"))
 		_, err := app.Start(t.Context(), func(context.Context, *fw.Boot) (fw.Serve, error) { return nil, nil })
 		if err == nil || !strings.Contains(err.Error(), "key 'redis.instances.default.pool.max'") || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v", env, err)
@@ -98,12 +90,9 @@ func TestRangesAreStartupProblems(t *testing.T) {
 	}
 	for env, want := range map[string]string{"6m": "must be 1ns to 5m0s, was 6m0s", "0s": "must be 1ns to 5m0s, was 0s"} {
 		dir := t.TempDir()
-		if err := os.WriteFile(filepath.Join(dir, "application.yaml"), []byte("redis:\n  instances:\n    default: { url: redis://h }\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		app := fw.New("r", fw.WithEnvironment(map[string]string{"REDIS_INSTANCES_DEFAULT_TIMEOUT": env}),
+		app := fw.New("r", fw.WithEnvironment(map[string]string{"REDIS_INSTANCES_DEFAULT_URL": "redis://h", "REDIS_INSTANCES_DEFAULT_TIMEOUT": env}),
 			fw.WithConfigDir(dir), fw.WithOutput(&bytes.Buffer{}, &bytes.Buffer{}))
-		Declare(app)
+		Declare(app, Instances("default"))
 		_, err := app.Start(t.Context(), func(context.Context, *fw.Boot) (fw.Serve, error) { return nil, nil })
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v", env, err)
@@ -129,9 +118,6 @@ func TestCommandsEmitClientSpansAndMetricsWithoutLeakingKeys(t *testing.T) {
 	t.Parallel()
 	r := fwtest.NewRedis(t)
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "application.yaml"), []byte("redis:\n  instances:\n    default: { url: placeholder, timeout: 2s }\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	sink := &spanSink{}
 	app := fw.New("r",
 		fw.WithEnvironment(map[string]string{
@@ -143,7 +129,7 @@ func TestCommandsEmitClientSpansAndMetricsWithoutLeakingKeys(t *testing.T) {
 		fw.WithOutput(&bytes.Buffer{}, &bytes.Buffer{}),
 		fw.WithTraceExporter(sink),
 	)
-	d := Declare(app)
+	d := Declare(app, Instances("default"))
 	var c *Client
 	run, err := app.Start(t.Context(), func(ctx context.Context, b *fw.Boot) (fw.Serve, error) {
 		clients, err := Connect(ctx, b, d)

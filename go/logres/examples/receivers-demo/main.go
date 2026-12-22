@@ -6,7 +6,7 @@
 //	receivers-demo serve   serves the receivers (POST /fc/dispatch and /fc/scheduled-jobs)
 //	receivers-demo sync    pushes the definitions to the platform (sync --dry-run to preview)
 //
-// Configuration is config/application.yaml; the environment overrides it
+// Configuration is .env in the working directory; the environment overrides it
 // (DATABASE_INSTANCES_MAIN_URL, LOGRES_*, HTTP_PORT).
 package main
 

@@ -1,398 +1,1229 @@
 {
-  "description" : "Config (core contract section 4). envNames: a key and the environment variable that overrides it. values: a setting type and a text, and the parsed value or the error ('expected ...' text). Normalised values: integer and long as JSON numbers, boolean as true/false, duration as a decimal string of nanoseconds, stringList as an array, secret as its revealed text, enum (members FAST and SLOW_START) as the member name. scenarios: config files, environment and declarations (type, optional typed default, required), and the resolved values (null when a setting has no value) or every start-up problem as the Java ConfigProblem text, with the config directory written as config/. Defaults are typed: durations as defaultMillis.",
-  "envNames" : [ {
-    "key" : "http.port",
-    "env" : "HTTP_PORT"
-  }, {
-    "key" : "database.instances.main.url",
-    "env" : "DATABASE_INSTANCES_MAIN_URL"
-  }, {
-    "key" : "mail.host-name",
-    "env" : "MAIL_HOST_NAME"
-  }, {
-    "key" : "mail.host_name",
-    "env" : "MAIL_HOST_NAME"
-  }, {
-    "key" : "a",
-    "env" : "A"
-  }, {
-    "key" : "app.metrics.max-series",
-    "env" : "APP_METRICS_MAX_SERIES"
-  } ],
-  "values" : [ {
-    "type" : "duration",
-    "text" : "500ms",
-    "value" : "500000000"
-  }, {
-    "type" : "duration",
-    "text" : "30s",
-    "value" : "30000000000"
-  }, {
-    "type" : "duration",
-    "text" : "5m",
-    "value" : "300000000000"
-  }, {
-    "type" : "duration",
-    "text" : "2h",
-    "value" : "7200000000000"
-  }, {
-    "type" : "duration",
-    "text" : "1d",
-    "value" : "86400000000000"
-  }, {
-    "type" : "duration",
-    "text" : " 10s ",
-    "value" : "10000000000"
-  }, {
-    "type" : "duration",
-    "text" : "PT30S",
-    "value" : "30000000000"
-  }, {
-    "type" : "duration",
-    "text" : "pt0.5s",
-    "value" : "500000000"
-  }, {
-    "type" : "duration",
-    "text" : "P1DT2H3M4.000000005S",
-    "value" : "93784000000005"
-  }, {
-    "type" : "duration",
-    "text" : "PT1H-30M",
-    "value" : "1800000000000"
-  }, {
-    "type" : "duration",
-    "text" : "-PT1S",
-    "error" : "a duration such as 500ms, 30s, 5m, 2h, 1d or PT30S"
-  }, {
-    "type" : "duration",
-    "text" : "PT",
-    "error" : "a duration such as 500ms, 30s, 5m, 2h, 1d or PT30S"
-  }, {
-    "type" : "duration",
-    "text" : "1.5s",
-    "error" : "a duration such as 500ms, 30s, 5m, 2h, 1d or PT30S"
-  }, {
-    "type" : "duration",
-    "text" : "10",
-    "error" : "a duration such as 500ms, 30s, 5m, 2h, 1d or PT30S"
-  }, {
-    "type" : "duration",
-    "text" : "1w",
-    "error" : "a duration such as 500ms, 30s, 5m, 2h, 1d or PT30S"
-  }, {
-    "type" : "duration",
-    "text" : "",
-    "error" : "a duration such as 500ms, 30s, 5m, 2h, 1d or PT30S"
-  }, {
-    "type" : "boolean",
-    "text" : "true",
-    "value" : true
-  }, {
-    "type" : "boolean",
-    "text" : "false",
-    "value" : false
-  }, {
-    "type" : "boolean",
-    "text" : " true ",
-    "value" : true
-  }, {
-    "type" : "boolean",
-    "text" : "TRUE",
-    "error" : "true or false"
-  }, {
-    "type" : "boolean",
-    "text" : "yes",
-    "error" : "true or false"
-  }, {
-    "type" : "boolean",
-    "text" : "1",
-    "error" : "true or false"
-  }, {
-    "type" : "integer",
-    "text" : "42",
-    "value" : 42
-  }, {
-    "type" : "integer",
-    "text" : "-7",
-    "value" : -7
-  }, {
-    "type" : "integer",
-    "text" : "+7",
-    "value" : 7
-  }, {
-    "type" : "integer",
-    "text" : " 8 ",
-    "value" : 8
-  }, {
-    "type" : "integer",
-    "text" : "2147483648",
-    "error" : "an integer"
-  }, {
-    "type" : "integer",
-    "text" : "4.0",
-    "error" : "an integer"
-  }, {
-    "type" : "integer",
-    "text" : "x",
-    "error" : "an integer"
-  }, {
-    "type" : "long",
-    "text" : "2147483648",
-    "value" : 2147483648
-  }, {
-    "type" : "long",
-    "text" : "9223372036854775808",
-    "error" : "a long integer"
-  }, {
-    "type" : "string",
-    "text" : "  as written  ",
-    "value" : "  as written  "
-  }, {
-    "type" : "stringList",
-    "text" : "a, b ,c",
-    "value" : [ "a", "b", "c" ]
-  }, {
-    "type" : "stringList",
-    "text" : "",
-    "value" : [ ]
-  }, {
-    "type" : "stringList",
-    "text" : "a,,b",
-    "value" : [ "a", "", "b" ]
-  }, {
-    "type" : "secret",
-    "text" : "hunter2",
-    "value" : "hunter2"
-  }, {
-    "type" : "enum",
-    "text" : "fast",
-    "value" : "FAST"
-  }, {
-    "type" : "enum",
-    "text" : "slow-start",
-    "value" : "SLOW_START"
-  }, {
-    "type" : "enum",
-    "text" : "SLOW_START",
-    "value" : "SLOW_START"
-  }, {
-    "type" : "enum",
-    "text" : "medium",
-    "error" : "one of FAST, SLOW_START"
-  } ],
-  "scenarios" : [ {
-    "name" : "sources in order: default, application.yaml, application-test.yaml, secrets.local.yaml, environment",
-    "env" : {
-      "APP_ENV" : "test",
-      "SVC_C" : "from-env"
+  "description" : "Config (core contract section 4, as amended by the env-files contract). envNames: a key and the environment variable that overrides it. values: a setting type and a text, and the parsed value or the error ('expected ...' text). Normalised values: integer and long as JSON numbers, boolean as true/false, duration as a decimal string of nanoseconds, stringList as an array, secret as its revealed text, enum (members FAST and SLOW_START) as the member name. scenarios: the files of a configuration directory ('files': name to text, with a '/' in the name for a subdirectory; the directory is the working directory, so '.env', '.env.local' and 'config/application.yaml' are the paths a start-up looks at), the environment ('env'; APP_ENV is local when absent), the application's defaults in code ('defaults': key to text, optional), declarations (type, optional typed default, required, optional legacyKeys), and optional 'rules' (the key rules of the framework: removed keys with their pattern, module and where they moved, claimed components and claimed legacy components; absent: none, as the loader alone is exercised). The expectation is the resolved values (null when a setting has no value) with, optionally, the exact 'warnings' the load gives (a file ignored because APP_ENV is not local or test, and the names in a file that are not settings; the legacy-key warnings of config-and-code section 8a are not among them), or every start-up problem in order, as each language's ConfigProblem text. A scenario with 'problems' has no values or warnings because start-up fails. Order of problems: YAML configuration files, declaration problems, rule problems, application defaults (by key), then each file in reading order (its failing lines, then its names), then the environment's both-spellings problems, then the declared settings in declaration order, then environment-name collisions, then removed keys found in the environment. The problem texts are Go's, which is the primary implementation. Defaults are typed: durations as defaultMillis. Not covered here, because the loader cannot see them: that database.Declare and the Redis equivalent declare main as the default instance, and the order of the instances; those are each language's own tests of its module.",
+  "envNames" : [
+    {
+      "key" : "http.port",
+      "env" : "HTTP_PORT"
     },
-    "files" : {
-      "application.yaml" : "svc:\n  a: from-app\n  b: from-app\n  c: from-app\n  d: from-app\n",
-      "application-test.yaml" : "svc:\n  b: from-env-file\n  c: from-env-file\n  d: from-env-file\n",
-      "secrets.local.yaml" : "svc:\n  d: from-secrets\n"
+    {
+      "key" : "database.instances.main.url",
+      "env" : "DATABASE_INSTANCES_MAIN_URL"
     },
-    "declarations" : [ {
-      "module" : "svc",
-      "key" : "svc.a",
-      "type" : "string"
-    }, {
-      "module" : "svc",
-      "key" : "svc.b",
-      "type" : "string"
-    }, {
-      "module" : "svc",
-      "key" : "svc.c",
-      "type" : "string"
-    }, {
-      "module" : "svc",
-      "key" : "svc.d",
-      "type" : "string"
-    }, {
-      "module" : "svc",
-      "key" : "svc.e",
-      "type" : "string",
-      "default" : "from-default"
-    }, {
-      "module" : "svc",
-      "key" : "svc.f",
-      "type" : "string"
-    } ],
-    "values" : {
-      "svc.a" : "from-app",
-      "svc.b" : "from-env-file",
-      "svc.c" : "from-env",
-      "svc.d" : "from-secrets",
-      "svc.e" : "from-default",
-      "svc.f" : null
-    }
-  }, {
-    "name" : "secrets.local.yaml is ignored outside local and test",
-    "env" : {
-      "APP_ENV" : "prod"
-    },
-    "files" : {
-      "secrets.local.yaml" : "svc:\n  password: hunter2\n"
-    },
-    "declarations" : [ {
-      "module" : "svc",
-      "key" : "svc.password",
-      "type" : "secret"
-    } ],
-    "values" : {
-      "svc.password" : null
-    }
-  }, {
-    "name" : "YAML scalars become text",
-    "env" : { },
-    "files" : {
-      "application.yaml" : "svc:\n  port: 8080\n  on: true\n  list: [a, 1, false]\n  csv: x, y\n  timeout: 30s\n  nothing:\n  empty: {}\n"
-    },
-    "declarations" : [ {
-      "module" : "svc",
-      "key" : "svc.port",
-      "type" : "integer"
-    }, {
-      "module" : "svc",
-      "key" : "svc.on",
-      "type" : "boolean"
-    }, {
-      "module" : "svc",
-      "key" : "svc.list",
-      "type" : "stringList"
-    }, {
-      "module" : "svc",
-      "key" : "svc.csv",
-      "type" : "stringList"
-    }, {
-      "module" : "svc",
-      "key" : "svc.timeout",
-      "type" : "duration"
-    }, {
-      "module" : "svc",
-      "key" : "svc.nothing",
-      "type" : "string",
-      "default" : "kept"
-    }, {
-      "module" : "svc",
-      "key" : "svc.empty",
-      "type" : "string"
-    } ],
-    "values" : {
-      "svc.port" : 8080,
-      "svc.on" : true,
-      "svc.list" : [ "a", "1", "false" ],
-      "svc.csv" : [ "x", "y" ],
-      "svc.timeout" : "30000000000",
-      "svc.nothing" : "kept",
-      "svc.empty" : null
-    }
-  }, {
-    "name" : "every problem at once; a secret's text is never quoted",
-    "env" : {
-      "SVC_PASSWORD" : "",
-      "SVC_RETRIES" : "many"
-    },
-    "files" : {
-      "application.yaml" : "svc:\n  port: eighty\n  timeout: 5 minutes\n  tags: { a: 1 }\n  mode: medium\n"
-    },
-    "declarations" : [ {
-      "module" : "svc",
-      "key" : "svc.port",
-      "type" : "integer",
-      "default" : 8080
-    }, {
-      "module" : "svc",
-      "key" : "svc.timeout",
-      "type" : "duration",
-      "defaultMillis" : 1000
-    }, {
-      "module" : "svc",
-      "key" : "svc.name",
-      "type" : "string",
-      "required" : true
-    }, {
-      "module" : "svc",
-      "key" : "svc.token",
-      "type" : "secret",
-      "required" : true
-    }, {
-      "module" : "svc",
-      "key" : "svc.retries",
-      "type" : "long"
-    }, {
-      "module" : "svc",
-      "key" : "svc.tags",
-      "type" : "stringList"
-    }, {
-      "module" : "svc",
-      "key" : "svc.mode",
-      "type" : "enum"
-    }, {
-      "module" : "svc",
-      "key" : "svc.password",
-      "type" : "string"
-    } ],
-    "problems" : [ "module 'svc': key 'svc.port' (from config/application.yaml): expected an integer, found 'eighty'", "module 'svc': key 'svc.timeout' (from config/application.yaml): expected a duration such as 500ms, 30s, 5m, 2h, 1d or PT30S, found '5 minutes'", "module 'svc': key 'svc.name': missing required setting; set it in config/application.yaml or as environment variable SVC_NAME", "module 'svc': key 'svc.token': missing required setting; set it in config/application.yaml, config/secrets.local.yaml (local and test only) or as environment variable SVC_TOKEN", "module 'svc': key 'svc.retries' (from environment variable SVC_RETRIES): expected a long integer, found 'many'", "module 'svc': key 'svc.mode' (from config/application.yaml): expected one of FAST, SLOW_START, found 'medium'" ]
-  }, {
-    "name" : "a required secret's hint names secrets.local.yaml",
-    "env" : { },
-    "files" : { },
-    "declarations" : [ {
-      "module" : "fc",
-      "key" : "flowcatalyst.client-secret",
-      "type" : "secret",
-      "required" : true
-    } ],
-    "problems" : [ "module 'fc': key 'flowcatalyst.client-secret': missing required setting; set it in config/application.yaml, config/secrets.local.yaml (local and test only) or as environment variable FLOWCATALYST_CLIENT_SECRET" ]
-  }, {
-    "name" : "duplicate declarations and environment-name collisions",
-    "env" : { },
-    "files" : {
-      "application.yaml" : "locks:\n  instances:\n    a-b: { driver: memory }\n    a_b: { driver: memory }\nother:\n  instances:\n    x: { url: u }\n"
-    },
-    "declarations" : [ {
-      "module" : "mail",
+    {
       "key" : "mail.host-name",
-      "type" : "string"
-    }, {
-      "module" : "mail",
+      "env" : "MAIL_HOST_NAME"
+    },
+    {
       "key" : "mail.host_name",
-      "type" : "string"
-    }, {
-      "module" : "other",
-      "key" : "mail.host-name",
-      "type" : "string"
-    }, {
-      "module" : "other",
-      "key" : "other.instances.x.url",
-      "type" : "string"
-    }, {
-      "module" : "web",
-      "key" : "mail.host.name",
-      "type" : "string"
-    } ],
-    "problems" : [ "module 'other': key 'mail.host-name': declared twice (first by module 'mail')", "module 'mail': key 'mail.host_name': reads environment variable MAIL_HOST_NAME, which key 'mail.host-name' (declared by module 'mail') reads too; keys may contain '_' and both '.' and '-' become '_', so rename one of them", "module 'web': key 'mail.host.name': reads environment variable MAIL_HOST_NAME, which key 'mail.host-name' (declared by module 'mail') reads too; keys may contain '_' and both '.' and '-' become '_', so rename one of them", "key 'locks.instances.a_b.driver': reads environment variable LOCKS_INSTANCES_A_B_DRIVER, which key 'locks.instances.a-b.driver' (an instance setting in config/application.yaml) reads too; keys may contain '_' and both '.' and '-' become '_', so rename one of them" ]
-  }, {
-    "name" : "APP_ENV blank means local",
-    "env" : {
-      "APP_ENV" : " "
+      "env" : "MAIL_HOST_NAME"
     },
-    "files" : {
-      "application-local.yaml" : "svc:\n  a: local-file\n",
-      "secrets.local.yaml" : "svc:\n  b: secret-file\n"
+    {
+      "key" : "a",
+      "env" : "A"
     },
-    "declarations" : [ {
-      "module" : "svc",
-      "key" : "svc.a",
-      "type" : "string"
-    }, {
-      "module" : "svc",
-      "key" : "svc.b",
-      "type" : "string"
-    } ],
-    "values" : {
-      "svc.a" : "local-file",
-      "svc.b" : "secret-file"
+    {
+      "key" : "app.metrics.max-series",
+      "env" : "APP_METRICS_MAX_SERIES"
     }
-  } ]
+  ],
+  "values" : [
+    {
+      "type" : "duration",
+      "text" : "500ms",
+      "value" : "500000000"
+    },
+    {
+      "type" : "duration",
+      "text" : "30s",
+      "value" : "30000000000"
+    },
+    {
+      "type" : "duration",
+      "text" : "5m",
+      "value" : "300000000000"
+    },
+    {
+      "type" : "duration",
+      "text" : "2h",
+      "value" : "7200000000000"
+    },
+    {
+      "type" : "duration",
+      "text" : "1d",
+      "value" : "86400000000000"
+    },
+    {
+      "type" : "duration",
+      "text" : " 10s ",
+      "value" : "10000000000"
+    },
+    {
+      "type" : "duration",
+      "text" : "PT30S",
+      "value" : "30000000000"
+    },
+    {
+      "type" : "duration",
+      "text" : "pt0.5s",
+      "value" : "500000000"
+    },
+    {
+      "type" : "duration",
+      "text" : "P1DT2H3M4.000000005S",
+      "value" : "93784000000005"
+    },
+    {
+      "type" : "duration",
+      "text" : "PT1H-30M",
+      "value" : "1800000000000"
+    },
+    {
+      "type" : "duration",
+      "text" : "-PT1S",
+      "error" : "a duration such as 500ms, 30s, 5m, 2h, 1d or PT30S"
+    },
+    {
+      "type" : "duration",
+      "text" : "PT",
+      "error" : "a duration such as 500ms, 30s, 5m, 2h, 1d or PT30S"
+    },
+    {
+      "type" : "duration",
+      "text" : "1.5s",
+      "error" : "a duration such as 500ms, 30s, 5m, 2h, 1d or PT30S"
+    },
+    {
+      "type" : "duration",
+      "text" : "10",
+      "error" : "a duration such as 500ms, 30s, 5m, 2h, 1d or PT30S"
+    },
+    {
+      "type" : "duration",
+      "text" : "1w",
+      "error" : "a duration such as 500ms, 30s, 5m, 2h, 1d or PT30S"
+    },
+    {
+      "type" : "duration",
+      "text" : "",
+      "error" : "a duration such as 500ms, 30s, 5m, 2h, 1d or PT30S"
+    },
+    {
+      "type" : "boolean",
+      "text" : "true",
+      "value" : true
+    },
+    {
+      "type" : "boolean",
+      "text" : "false",
+      "value" : false
+    },
+    {
+      "type" : "boolean",
+      "text" : " true ",
+      "value" : true
+    },
+    {
+      "type" : "boolean",
+      "text" : "TRUE",
+      "error" : "true or false"
+    },
+    {
+      "type" : "boolean",
+      "text" : "yes",
+      "error" : "true or false"
+    },
+    {
+      "type" : "boolean",
+      "text" : "1",
+      "error" : "true or false"
+    },
+    {
+      "type" : "integer",
+      "text" : "42",
+      "value" : 42
+    },
+    {
+      "type" : "integer",
+      "text" : "-7",
+      "value" : -7
+    },
+    {
+      "type" : "integer",
+      "text" : "+7",
+      "value" : 7
+    },
+    {
+      "type" : "integer",
+      "text" : " 8 ",
+      "value" : 8
+    },
+    {
+      "type" : "integer",
+      "text" : "2147483648",
+      "error" : "an integer"
+    },
+    {
+      "type" : "integer",
+      "text" : "4.0",
+      "error" : "an integer"
+    },
+    {
+      "type" : "integer",
+      "text" : "x",
+      "error" : "an integer"
+    },
+    {
+      "type" : "long",
+      "text" : "2147483648",
+      "value" : 2147483648
+    },
+    {
+      "type" : "long",
+      "text" : "9223372036854775808",
+      "error" : "a long integer"
+    },
+    {
+      "type" : "string",
+      "text" : "  as written  ",
+      "value" : "  as written  "
+    },
+    {
+      "type" : "stringList",
+      "text" : "a, b ,c",
+      "value" : [
+        "a",
+        "b",
+        "c"
+      ]
+    },
+    {
+      "type" : "stringList",
+      "text" : "",
+      "value" : []
+    },
+    {
+      "type" : "stringList",
+      "text" : "a,,b",
+      "value" : [
+        "a",
+        "",
+        "b"
+      ]
+    },
+    {
+      "type" : "secret",
+      "text" : "hunter2",
+      "value" : "hunter2"
+    },
+    {
+      "type" : "enum",
+      "text" : "fast",
+      "value" : "FAST"
+    },
+    {
+      "type" : "enum",
+      "text" : "slow-start",
+      "value" : "SLOW_START"
+    },
+    {
+      "type" : "enum",
+      "text" : "SLOW_START",
+      "value" : "SLOW_START"
+    },
+    {
+      "type" : "enum",
+      "text" : "medium",
+      "error" : "one of FAST, SLOW_START"
+    }
+  ],
+  "scenarios" : [
+    {
+      "name" : "sources in order: default, application defaults, .env, .env.local, environment",
+      "env" : {
+        "APP_ENV" : "test",
+        "SVC_E" : "from-env"
+      },
+      "defaults" : {
+        "svc.b" : "from-code",
+        "svc.c" : "from-code",
+        "svc.d" : "from-code",
+        "svc.e" : "from-code"
+      },
+      "files" : {
+        ".env" : "SVC_C=from-env-file\nSVC_D=from-env-file\nSVC_E=from-env-file\nSVC_F=from-env-file\n",
+        ".env.local" : "SVC_D=from-local-file\nSVC_E=from-local-file\n"
+      },
+      "declarations" : [
+        {
+          "module" : "svc",
+          "key" : "svc.a",
+          "type" : "string",
+          "default" : "from-default"
+        },
+        {
+          "module" : "svc",
+          "key" : "svc.b",
+          "type" : "string",
+          "default" : "from-default"
+        },
+        {
+          "module" : "svc",
+          "key" : "svc.c",
+          "type" : "string",
+          "default" : "from-default"
+        },
+        {
+          "module" : "svc",
+          "key" : "svc.d",
+          "type" : "string",
+          "default" : "from-default"
+        },
+        {
+          "module" : "svc",
+          "key" : "svc.e",
+          "type" : "string",
+          "default" : "from-default"
+        },
+        {
+          "module" : "svc",
+          "key" : "svc.f",
+          "type" : "string"
+        },
+        {
+          "module" : "svc",
+          "key" : "svc.g",
+          "type" : "string"
+        }
+      ],
+      "values" : {
+        "svc.a" : "from-default",
+        "svc.b" : "from-code",
+        "svc.c" : "from-env-file",
+        "svc.d" : "from-local-file",
+        "svc.e" : "from-env",
+        "svc.f" : "from-env-file",
+        "svc.g" : null
+      },
+      "warnings" : []
+    },
+    {
+      "name" : "a blank APP_ENV is local: the files are read",
+      "env" : {
+        "APP_ENV" : "  "
+      },
+      "files" : {
+        ".env" : "SVC_A=from-env-file\n",
+        ".env.local" : "SVC_B=from-local-file\n"
+      },
+      "declarations" : [
+        {
+          "module" : "svc",
+          "key" : "svc.a",
+          "type" : "string"
+        },
+        {
+          "module" : "svc",
+          "key" : "svc.b",
+          "type" : "string"
+        }
+      ],
+      "values" : {
+        "svc.a" : "from-env-file",
+        "svc.b" : "from-local-file"
+      },
+      "warnings" : []
+    },
+    {
+      "name" : "outside local and test the files are not read, and each one that is there is named once in a warning",
+      "env" : {
+        "APP_ENV" : "prod",
+        "SVC_C" : "from-env"
+      },
+      "defaults" : {
+        "svc.b" : "from-code"
+      },
+      "files" : {
+        ".env" : "SVC_A=from-file\nthis is not even valid\n",
+        ".env.local" : "SVC_B=from-file\nSVC_PASSWORD=hunter2\n"
+      },
+      "declarations" : [
+        {
+          "module" : "svc",
+          "key" : "svc.a",
+          "type" : "string"
+        },
+        {
+          "module" : "svc",
+          "key" : "svc.b",
+          "type" : "string"
+        },
+        {
+          "module" : "svc",
+          "key" : "svc.c",
+          "type" : "string"
+        },
+        {
+          "module" : "svc",
+          "key" : "svc.password",
+          "type" : "secret"
+        }
+      ],
+      "values" : {
+        "svc.a" : null,
+        "svc.b" : "from-code",
+        "svc.c" : "from-env",
+        "svc.password" : null
+      },
+      "warnings" : [
+        ".env is ignored: APP_ENV is 'prod', and the configuration files are read only when it is local or test",
+        ".env.local is ignored: APP_ENV is 'prod', and the configuration files are read only when it is local or test"
+      ]
+    },
+    {
+      "name" : "a file that is not there is not named, whatever APP_ENV is",
+      "env" : {
+        "APP_ENV" : "staging"
+      },
+      "files" : {
+        ".env.local" : "SVC_A=x\n"
+      },
+      "declarations" : [
+        {
+          "module" : "svc",
+          "key" : "svc.a",
+          "type" : "string"
+        }
+      ],
+      "values" : {
+        "svc.a" : null
+      },
+      "warnings" : [
+        ".env.local is ignored: APP_ENV is 'staging', and the configuration files are read only when it is local or test"
+      ]
+    },
+    {
+      "name" : "a name is the environment variable of a declared setting; the environment variable beats the file even when empty",
+      "env" : {
+        "SVC_RETRY_LIMIT" : ""
+      },
+      "files" : {
+        ".env" : "SVC_BASE_URL=https://example.test\nSVC_RETRY_LIMIT=5\nSVC_MAX_AGE=  15m  \nSVC_NOTE=\"a # b\"\n"
+      },
+      "declarations" : [
+        {
+          "module" : "svc",
+          "key" : "svc.base-url",
+          "type" : "string"
+        },
+        {
+          "module" : "svc",
+          "key" : "svc.retry_limit",
+          "type" : "string"
+        },
+        {
+          "module" : "svc",
+          "key" : "svc.max-age",
+          "type" : "duration"
+        },
+        {
+          "module" : "svc",
+          "key" : "svc.note",
+          "type" : "string"
+        }
+      ],
+      "values" : {
+        "svc.base-url" : "https://example.test",
+        "svc.retry_limit" : "",
+        "svc.max-age" : "900000000000",
+        "svc.note" : "a # b"
+      }
+    },
+    {
+      "name" : "a name under a declared component that is no setting fails, naming the closest declared names",
+      "files" : {
+        ".env" : "ORDERS_BASE_URL=x\nORDERS_BASE_UR=x\nORDERS_BASEURL=x\nSVC_NOTHING_LIKE_IT=x\n"
+      },
+      "declarations" : [
+        {
+          "module" : "orders",
+          "key" : "orders.base-url",
+          "type" : "string"
+        },
+        {
+          "module" : "orders",
+          "key" : "orders.retries",
+          "type" : "integer"
+        },
+        {
+          "module" : "orders",
+          "key" : "orders.timeout",
+          "type" : "duration"
+        },
+        {
+          "module" : "orders",
+          "key" : "orders.mode",
+          "type" : "string"
+        },
+        {
+          "module" : "svc",
+          "key" : "svc.a",
+          "type" : "string"
+        }
+      ],
+      "problems" : [
+        "module 'orders': .env: line 2: ORDERS_BASE_UR: unknown setting; the closest declared names are ORDERS_BASE_URL, ORDERS_TIMEOUT, ORDERS_MODE",
+        "module 'orders': .env: line 3: ORDERS_BASEURL: unknown setting; the closest declared names are ORDERS_BASE_URL, ORDERS_MODE, ORDERS_TIMEOUT",
+        "module 'svc': .env: line 4: SVC_NOTHING_LIKE_IT: unknown setting; the closest declared names are SVC_A"
+      ]
+    },
+    {
+      "name" : "a name under a claimed component fails when no setting is under it",
+      "files" : {
+        ".env" : "HTTP_PORT=8080\nLOCKS_DEFAULT=x\nLOCKS_X=1\n"
+      },
+      "rules" : {
+        "claims" : [
+          {
+            "module" : "http",
+            "component" : "http"
+          },
+          {
+            "module" : "locks",
+            "component" : "locks"
+          }
+        ]
+      },
+      "declarations" : [
+        {
+          "module" : "http",
+          "key" : "http.port",
+          "type" : "integer"
+        }
+      ],
+      "problems" : [
+        "module 'locks': .env: line 2: LOCKS_DEFAULT: not a setting; no setting is declared under LOCKS_",
+        "module 'locks': .env: line 3: LOCKS_X: not a setting; no setting is declared under LOCKS_"
+      ]
+    },
+    {
+      "name" : "any other name is ignored, with one warning per file listing the names and no value",
+      "env" : {
+        "APP_ENV" : "test"
+      },
+      "files" : {
+        ".env" : "AWS_PROFILE=dev\nHTTPS_PROXY=http://user:pw@proxy.test\nSVC_A=1\nHOME_OFFICE=1\nSVCX=1\n",
+        ".env.local" : "ORDERS_SWITCH=on\nSVC_A=2\n"
+      },
+      "declarations" : [
+        {
+          "module" : "svc",
+          "key" : "svc.a",
+          "type" : "integer"
+        }
+      ],
+      "values" : {
+        "svc.a" : 2
+      },
+      "warnings" : [
+        ".env: these names are not settings and are not passed to the environment, so they are ignored: AWS_PROFILE, HTTPS_PROXY, HOME_OFFICE, SVCX",
+        ".env.local: these names are not settings and are not passed to the environment, so they are ignored: ORDERS_SWITCH"
+      ]
+    },
+    {
+      "name" : "a component is the first segment of a declared key only up to '_': HTTPS_ is not under http",
+      "files" : {
+        ".env" : "HTTPS_PROXY=x\nHTTP_PORT=1\n"
+      },
+      "declarations" : [
+        {
+          "module" : "http",
+          "key" : "http.port",
+          "type" : "integer"
+        }
+      ],
+      "values" : {
+        "http.port" : 1
+      },
+      "warnings" : [
+        ".env: these names are not settings and are not passed to the environment, so they are ignored: HTTPS_PROXY"
+      ]
+    },
+    {
+      "name" : "a secret with a value fails in .env, and is read from .env.local; an empty secret is allowed in .env",
+      "files" : {
+        ".env" : "SVC_TOKEN=abc\nSVC_PASSWORD=\nSVC_OTHER=\"\"\n",
+        ".env.local" : "SVC_OTHER=from-local\n"
+      },
+      "declarations" : [
+        {
+          "module" : "svc",
+          "key" : "svc.token",
+          "type" : "secret"
+        },
+        {
+          "module" : "svc",
+          "key" : "svc.password",
+          "type" : "secret"
+        },
+        {
+          "module" : "svc",
+          "key" : "svc.other",
+          "type" : "secret"
+        }
+      ],
+      "problems" : [
+        "module 'svc': key 'svc.token' (from .env): line 1: SVC_TOKEN: a secret is not given in this file, which is committed; put it in .env.local or the environment"
+      ]
+    },
+    {
+      "name" : "secrets in .env.local and an empty secret in .env resolve",
+      "files" : {
+        ".env" : "SVC_PASSWORD=\n",
+        ".env.local" : "SVC_TOKEN=abc\n"
+      },
+      "declarations" : [
+        {
+          "module" : "svc",
+          "key" : "svc.token",
+          "type" : "secret"
+        },
+        {
+          "module" : "svc",
+          "key" : "svc.password",
+          "type" : "secret"
+        }
+      ],
+      "values" : {
+        "svc.token" : "abc",
+        "svc.password" : ""
+      }
+    },
+    {
+      "name" : "APP_ENV in a file fails, because it decides whether the file is read",
+      "env" : {
+        "APP_ENV" : "test"
+      },
+      "files" : {
+        ".env" : "APP_ENV=prod\nSVC_A=1\n",
+        ".env.local" : "APP_ENV=\n"
+      },
+      "declarations" : [
+        {
+          "module" : "svc",
+          "key" : "svc.a",
+          "type" : "integer"
+        }
+      ],
+      "problems" : [
+        ".env: line 1: APP_ENV: APP_ENV decides whether this file is read, so it is read from the environment only",
+        ".env.local: line 1: APP_ENV: APP_ENV decides whether this file is read, so it is read from the environment only"
+      ]
+    },
+    {
+      "name" : "the environment variable of a removed key fails with where it moved",
+      "files" : {
+        ".env" : "LOCKS_DEFAULT=main\nLOCKS_INSTANCES_MAIN_DRIVER=memory\nDATABASE_INSTANCES_MAIN_DRIVER=x\nDATABASE_DEFAULT=main\nDATABASE_INSTANCES_MAIN_URL=postgres://x\n"
+      },
+      "rules" : {
+        "removed" : [
+          {
+            "pattern" : "database.instances.*.driver",
+            "module" : "database",
+            "movedTo" : "nothing: PostgreSQL is the only database driver"
+          },
+          {
+            "pattern" : "database.default",
+            "module" : "database",
+            "movedTo" : "the first instance named in code"
+          },
+          {
+            "pattern" : "locks",
+            "module" : "locks",
+            "movedTo" : "locks.DefaultStore(name)"
+          }
+        ]
+      },
+      "declarations" : [
+        {
+          "module" : "database",
+          "key" : "database.instances.main.url",
+          "type" : "string"
+        }
+      ],
+      "problems" : [
+        "module 'locks': .env: line 1: LOCKS_DEFAULT: moved to code: locks.DefaultStore(name) (see /framework/core/config/#migrating-older-configuration)",
+        "module 'locks': .env: line 2: LOCKS_INSTANCES_MAIN_DRIVER: moved to code: locks.DefaultStore(name) (see /framework/core/config/#migrating-older-configuration)",
+        "module 'database': .env: line 3: DATABASE_INSTANCES_MAIN_DRIVER: moved to code: nothing: PostgreSQL is the only database driver (see /framework/core/config/#migrating-older-configuration)",
+        "module 'database': .env: line 4: DATABASE_DEFAULT: moved to code: the first instance named in code (see /framework/core/config/#migrating-older-configuration)"
+      ]
+    },
+    {
+      "name" : "a removed key in the process environment fails; the environment is never scanned, so only names that can be derived are looked up",
+      "env" : {
+        "DATABASE_DEFAULT" : "main",
+        "DATABASE_INSTANCES_MAIN_DRIVER" : "x",
+        "DATABASE_INSTANCES_OTHER_DRIVER" : "x",
+        "AWS_PROFILE" : "dev"
+      },
+      "rules" : {
+        "removed" : [
+          {
+            "pattern" : "database.instances.*.driver",
+            "module" : "database",
+            "movedTo" : "nothing: PostgreSQL is the only database driver"
+          },
+          {
+            "pattern" : "database.default",
+            "module" : "database",
+            "movedTo" : "the first instance named in code"
+          }
+        ]
+      },
+      "declarations" : [
+        {
+          "module" : "database",
+          "key" : "database.instances.main.url",
+          "type" : "string"
+        }
+      ],
+      "problems" : [
+        "module 'database': key 'database.instances.main.driver' (from environment variable DATABASE_INSTANCES_MAIN_DRIVER): moved to code: nothing: PostgreSQL is the only database driver (see /framework/core/config/#migrating-older-configuration)",
+        "module 'database': key 'database.default' (from environment variable DATABASE_DEFAULT): moved to code: the first instance named in code (see /framework/core/config/#migrating-older-configuration)"
+      ]
+    },
+    {
+      "name" : "a declared key is never a removed key",
+      "files" : {
+        ".env" : "SVC_OLD_KEPT=1\n"
+      },
+      "rules" : {
+        "removed" : [
+          {
+            "pattern" : "svc.old",
+            "module" : "svc",
+            "movedTo" : "code"
+          }
+        ]
+      },
+      "declarations" : [
+        {
+          "module" : "svc",
+          "key" : "svc.old.kept",
+          "type" : "integer"
+        }
+      ],
+      "values" : {
+        "svc.old.kept" : 1
+      }
+    },
+    {
+      "name" : "a legacy key's environment variable is read as the canonical key's, and any other name under the legacy component fails",
+      "files" : {
+        ".env" : "OLD_NAME=from-legacy\n"
+      },
+      "rules" : {
+        "claims" : [
+          {
+            "module" : "mod",
+            "component" : "new"
+          }
+        ],
+        "legacyClaims" : [
+          {
+            "module" : "mod",
+            "component" : "old"
+          }
+        ]
+      },
+      "declarations" : [
+        {
+          "module" : "mod",
+          "key" : "new.name",
+          "type" : "string",
+          "legacyKeys" : [
+            "old.name"
+          ]
+        },
+        {
+          "module" : "mod",
+          "key" : "new.wait",
+          "type" : "duration",
+          "legacyKeys" : [
+            "old.wait"
+          ]
+        }
+      ],
+      "values" : {
+        "new.name" : "from-legacy",
+        "new.wait" : null
+      }
+    },
+    {
+      "name" : "an unknown name under a legacy component or a canonical one fails",
+      "files" : {
+        ".env" : "OLD_NAMES=1\nNEW_NONSENSE=1\n"
+      },
+      "rules" : {
+        "claims" : [
+          {
+            "module" : "mod",
+            "component" : "new"
+          }
+        ],
+        "legacyClaims" : [
+          {
+            "module" : "mod",
+            "component" : "old"
+          }
+        ]
+      },
+      "declarations" : [
+        {
+          "module" : "mod",
+          "key" : "new.name",
+          "type" : "string",
+          "legacyKeys" : [
+            "old.name"
+          ]
+        },
+        {
+          "module" : "mod",
+          "key" : "new.wait",
+          "type" : "duration",
+          "legacyKeys" : [
+            "old.wait"
+          ]
+        }
+      ],
+      "problems" : [
+        "module 'mod': .env: line 1: OLD_NAMES: unknown setting; the closest declared names are OLD_NAME, OLD_WAIT",
+        "module 'mod': .env: line 2: NEW_NONSENSE: unknown setting; the closest declared names are NEW_NAME, NEW_WAIT"
+      ]
+    },
+    {
+      "name" : "both spellings of one setting in one file fail, even when the values are equal; in two files the later one wins",
+      "files" : {
+        ".env" : "NEW_NAME=same\nOLD_NAME=same\nNEW_WAIT=1s\n",
+        ".env.local" : "OLD_WAIT=2s\n"
+      },
+      "rules" : {
+        "claims" : [
+          {
+            "module" : "mod",
+            "component" : "new"
+          }
+        ],
+        "legacyClaims" : [
+          {
+            "module" : "mod",
+            "component" : "old"
+          }
+        ]
+      },
+      "declarations" : [
+        {
+          "module" : "mod",
+          "key" : "new.name",
+          "type" : "string",
+          "legacyKeys" : [
+            "old.name"
+          ]
+        },
+        {
+          "module" : "mod",
+          "key" : "new.wait",
+          "type" : "duration",
+          "legacyKeys" : [
+            "old.wait"
+          ]
+        }
+      ],
+      "problems" : [
+        "module 'mod': key 'new.name' (from .env): given under more than one spelling: 'new.name' and 'old.name'; give it once, as 'new.name'"
+      ]
+    },
+    {
+      "name" : "application defaults are parsed like file values; a bad one, an unknown key and a secret are problems naming the source",
+      "defaults" : {
+        "svc.port" : "eighty",
+        "svc.nope" : "x",
+        "svc.token" : "t",
+        "svc.timeout" : "5 minutes",
+        "svc.ok" : "fine"
+      },
+      "declarations" : [
+        {
+          "module" : "svc",
+          "key" : "svc.port",
+          "type" : "integer",
+          "default" : 8080
+        },
+        {
+          "module" : "svc",
+          "key" : "svc.timeout",
+          "type" : "duration",
+          "defaultMillis" : 1000
+        },
+        {
+          "module" : "svc",
+          "key" : "svc.token",
+          "type" : "secret"
+        },
+        {
+          "module" : "svc",
+          "key" : "svc.ok",
+          "type" : "string"
+        }
+      ],
+      "problems" : [
+        "key 'svc.nope' (from application defaults): unknown key: no module declares it",
+        "module 'svc': key 'svc.token' (from application defaults): secret setting 'svc.token' cannot have a default",
+        "module 'svc': key 'svc.port' (from application defaults): expected an integer, found 'eighty'",
+        "module 'svc': key 'svc.timeout' (from application defaults): expected a duration such as 500ms, 30s, 5m, 2h, 1d or PT30S, found '5 minutes'"
+      ]
+    },
+    {
+      "name" : "a default for a removed key fails with where it moved",
+      "defaults" : {
+        "database.default" : "main"
+      },
+      "rules" : {
+        "removed" : [
+          {
+            "pattern" : "database.default",
+            "module" : "database",
+            "movedTo" : "the first instance named in code"
+          }
+        ]
+      },
+      "declarations" : [
+        {
+          "module" : "database",
+          "key" : "database.instances.main.url",
+          "type" : "string"
+        }
+      ],
+      "problems" : [
+        "module 'database': key 'database.default' (from application defaults): moved to code: the first instance named in code (see /framework/core/config/#migrating-older-configuration)"
+      ]
+    },
+    {
+      "name" : "instances named in code are ordinary settings: their names in .env, their defaults, a misspelt name and an instance nobody declared",
+      "env" : {
+        "APP_ENV" : "test"
+      },
+      "files" : {
+        ".env" : "DATABASE_INSTANCES_MAIN_URL=jdbc:postgresql://localhost/main\nDATABASE_INSTANCES_REPORTING_URL=jdbc:postgresql://localhost/reporting\nDATABASE_INSTANCES_REPORTING_POOL_MAX=3\n",
+        ".env.local" : "DATABASE_INSTANCES_MAIN_PASSWORD=pw\n"
+      },
+      "declarations" : [
+        {
+          "module" : "database",
+          "key" : "database.instances.main.url",
+          "type" : "string",
+          "required" : true
+        },
+        {
+          "module" : "database",
+          "key" : "database.instances.main.password",
+          "type" : "secret"
+        },
+        {
+          "module" : "database",
+          "key" : "database.instances.main.pool.max",
+          "type" : "integer",
+          "default" : 10
+        },
+        {
+          "module" : "database",
+          "key" : "database.instances.reporting.url",
+          "type" : "string",
+          "required" : true
+        },
+        {
+          "module" : "database",
+          "key" : "database.instances.reporting.pool.max",
+          "type" : "integer",
+          "default" : 10
+        }
+      ],
+      "values" : {
+        "database.instances.main.url" : "jdbc:postgresql://localhost/main",
+        "database.instances.main.password" : "pw",
+        "database.instances.main.pool.max" : 10,
+        "database.instances.reporting.url" : "jdbc:postgresql://localhost/reporting",
+        "database.instances.reporting.pool.max" : 3
+      },
+      "warnings" : []
+    },
+    {
+      "name" : "a misspelt instance setting and an instance that is not declared fail; a missing required url is a problem as for any setting",
+      "env" : {
+        "APP_ENV" : "test"
+      },
+      "files" : {
+        ".env" : "DATABASE_INSTANCES_MAIN_UR=x\nDATABASE_INSTANCES_ARCHIVE_URL=x\n"
+      },
+      "declarations" : [
+        {
+          "module" : "database",
+          "key" : "database.instances.main.url",
+          "type" : "string",
+          "required" : true
+        },
+        {
+          "module" : "database",
+          "key" : "database.instances.main.pool.max",
+          "type" : "integer",
+          "default" : 10
+        }
+      ],
+      "problems" : [
+        "module 'database': .env: line 1: DATABASE_INSTANCES_MAIN_UR: unknown setting; the closest declared names are DATABASE_INSTANCES_MAIN_URL, DATABASE_INSTANCES_MAIN_POOL_MAX",
+        "module 'database': .env: line 2: DATABASE_INSTANCES_ARCHIVE_URL: unknown setting; the closest declared names are DATABASE_INSTANCES_MAIN_URL, DATABASE_INSTANCES_MAIN_POOL_MAX",
+        "module 'database': key 'database.instances.main.url': missing required setting; set it in .env (local and test only) or as environment variable DATABASE_INSTANCES_MAIN_URL"
+      ]
+    },
+    {
+      "name" : "a YAML configuration file fails the start in every environment, in the configuration directory and in config/",
+      "env" : {
+        "APP_ENV" : "prod"
+      },
+      "files" : {
+        "application.yaml" : "svc:\n  a: 1\n",
+        "application-local.yaml" : "svc:\n  a: 2\n",
+        "application-prod.yaml" : "svc:\n  a: 3\n",
+        "secrets.local.yaml" : "svc:\n  b: 4\n",
+        "secrets.local.example.yaml" : "svc:\n  b: change-me\n",
+        "config/application.yaml" : "svc:\n  a: 5\n",
+        "config/secrets.local.yaml" : "svc:\n  b: 6\n"
+      },
+      "declarations" : [
+        {
+          "module" : "svc",
+          "key" : "svc.a",
+          "type" : "integer"
+        }
+      ],
+      "problems" : [
+        "application-local.yaml is no longer read: move its values to .env, the defaults of the application, or the deployment's environment (`seroni config from-yaml` converts it)",
+        "application-prod.yaml is no longer read: move its values to .env, the defaults of the application, or the deployment's environment (`seroni config from-yaml` converts it)",
+        "application.yaml is no longer read: move its values to .env, the defaults of the application, or the deployment's environment (`seroni config from-yaml` converts it)",
+        "secrets.local.yaml is no longer read: move its values to .env, the defaults of the application, or the deployment's environment (`seroni config from-yaml` converts it)",
+        "config/application.yaml is no longer read: move its values to .env, the defaults of the application, or the deployment's environment (`seroni config from-yaml` converts it)",
+        "config/secrets.local.yaml is no longer read: move its values to .env, the defaults of the application, or the deployment's environment (`seroni config from-yaml` converts it)"
+      ]
+    },
+    {
+      "name" : "a YAML configuration file fails the start in local and test too, beside the files that are read",
+      "env" : {
+        "APP_ENV" : "local"
+      },
+      "files" : {
+        "config/application-test.yaml" : "svc:\n  a: 1\n",
+        ".env" : "SVC_A=1\n"
+      },
+      "declarations" : [
+        {
+          "module" : "svc",
+          "key" : "svc.a",
+          "type" : "integer"
+        }
+      ],
+      "problems" : [
+        "config/application-test.yaml is no longer read: move its values to .env, the defaults of the application, or the deployment's environment (`seroni config from-yaml` converts it)"
+      ]
+    },
+    {
+      "name" : "a .env file with failing lines reports every one, naming the file, the line and the name, never the value",
+      "env" : {
+        "APP_ENV" : "test"
+      },
+      "files" : {
+        ".env" : "SVC_A=ok\nsvc_b=1\nSVC_C\nSVC_D=\"never shown\nSVC_E=x #never shown\nSVC_F=\"\\t\"\nSVC_G=\"x\" never shown\nSVC_A=2\n=1\n",
+        ".env.local" : "SVC_A=\"unterminated\n"
+      },
+      "declarations" : [
+        {
+          "module" : "svc",
+          "key" : "svc.a",
+          "type" : "string"
+        }
+      ],
+      "problems" : [
+        ".env: line 2: 'svc_b' is not a name; names match [A-Z_][A-Z0-9_]*",
+        ".env: line 3: expected NAME=value",
+        ".env: line 4: SVC_D: the closing quote is missing; a quoted value ends on the line it starts on",
+        ".env: line 5: SVC_E: a '#' in an unquoted value; quote the value, or put the comment on a line of its own",
+        ".env: line 6: SVC_F: unknown escape in a double-quoted value; only \\\\, \\\" and \\n are escapes",
+        ".env: line 7: SVC_G: text after the closing quote; only blanks or a comment may follow it",
+        ".env: line 8: SVC_A: given twice in this file (first at line 1)",
+        ".env: line 9: no name before '='; names match [A-Z_][A-Z0-9_]*",
+        ".env.local: line 1: SVC_A: the closing quote is missing; a quoted value ends on the line it starts on"
+      ]
+    },
+    {
+      "name" : "every problem at once; a secret's text is never quoted",
+      "env" : {
+        "SVC_PASSWORD" : "",
+        "SVC_RETRIES" : "many"
+      },
+      "files" : {
+        ".env" : "SVC_PORT=eighty\nSVC_TIMEOUT=5 minutes\nSVC_MODE=medium\n"
+      },
+      "declarations" : [
+        {
+          "module" : "svc",
+          "key" : "svc.port",
+          "type" : "integer",
+          "default" : 8080
+        },
+        {
+          "module" : "svc",
+          "key" : "svc.timeout",
+          "type" : "duration",
+          "defaultMillis" : 1000
+        },
+        {
+          "module" : "svc",
+          "key" : "svc.name",
+          "type" : "string",
+          "required" : true
+        },
+        {
+          "module" : "svc",
+          "key" : "svc.token",
+          "type" : "secret",
+          "required" : true
+        },
+        {
+          "module" : "svc",
+          "key" : "svc.retries",
+          "type" : "long"
+        },
+        {
+          "module" : "svc",
+          "key" : "svc.tags",
+          "type" : "stringList"
+        },
+        {
+          "module" : "svc",
+          "key" : "svc.mode",
+          "type" : "enum"
+        },
+        {
+          "module" : "svc",
+          "key" : "svc.password",
+          "type" : "string"
+        }
+      ],
+      "problems" : [
+        "module 'svc': key 'svc.port' (from .env): expected an integer, found 'eighty'",
+        "module 'svc': key 'svc.timeout' (from .env): expected a duration such as 500ms, 30s, 5m, 2h, 1d or PT30S, found '5 minutes'",
+        "module 'svc': key 'svc.name': missing required setting; set it in .env (local and test only) or as environment variable SVC_NAME",
+        "module 'svc': key 'svc.token': missing required setting; set it in .env.local (local and test only) or as environment variable SVC_TOKEN",
+        "module 'svc': key 'svc.retries' (from environment variable SVC_RETRIES): expected a long integer, found 'many'",
+        "module 'svc': key 'svc.mode' (from .env): expected one of FAST, SLOW_START, found 'medium'"
+      ]
+    },
+    {
+      "name" : "a required secret's hint names .env.local",
+      "declarations" : [
+        {
+          "module" : "fc",
+          "key" : "fc.client-secret",
+          "type" : "secret",
+          "required" : true
+        }
+      ],
+      "problems" : [
+        "module 'fc': key 'fc.client-secret': missing required setting; set it in .env.local (local and test only) or as environment variable FC_CLIENT_SECRET"
+      ]
+    },
+    {
+      "name" : "values are text: a list is comma-separated, a quoted value keeps its blanks",
+      "files" : {
+        ".env" : "SVC_CSV=x, y\nSVC_EMPTY_LIST=\nSVC_QUOTED=\"  a b  \"\nSVC_ON= true \nSVC_PORT=8080\n"
+      },
+      "declarations" : [
+        {
+          "module" : "svc",
+          "key" : "svc.csv",
+          "type" : "stringList"
+        },
+        {
+          "module" : "svc",
+          "key" : "svc.empty_list",
+          "type" : "stringList"
+        },
+        {
+          "module" : "svc",
+          "key" : "svc.quoted",
+          "type" : "string"
+        },
+        {
+          "module" : "svc",
+          "key" : "svc.on",
+          "type" : "boolean"
+        },
+        {
+          "module" : "svc",
+          "key" : "svc.port",
+          "type" : "integer"
+        }
+      ],
+      "values" : {
+        "svc.csv" : [
+          "x",
+          "y"
+        ],
+        "svc.empty_list" : [],
+        "svc.quoted" : "  a b  ",
+        "svc.on" : true,
+        "svc.port" : 8080
+      }
+    },
+    {
+      "name" : "duplicate declarations and environment-name collisions",
+      "files" : {},
+      "declarations" : [
+        {
+          "module" : "mail",
+          "key" : "mail.host-name",
+          "type" : "string"
+        },
+        {
+          "module" : "mail",
+          "key" : "mail.host_name",
+          "type" : "string"
+        },
+        {
+          "module" : "other",
+          "key" : "mail.host-name",
+          "type" : "string"
+        },
+        {
+          "module" : "web",
+          "key" : "mail.host.name",
+          "type" : "string"
+        },
+        {
+          "module" : "database",
+          "key" : "database.instances.a-b.url",
+          "type" : "string"
+        },
+        {
+          "module" : "database",
+          "key" : "database.instances.a_b.url",
+          "type" : "string"
+        }
+      ],
+      "problems" : [
+        "module 'other': key 'mail.host-name': declared twice (first by module 'mail')",
+        "module 'mail': key 'mail.host_name': reads environment variable MAIL_HOST_NAME, which key 'mail.host-name' (declared by module 'mail') reads too; keys may contain '_' and both '.' and '-' become '_', so rename one of them",
+        "module 'web': key 'mail.host.name': reads environment variable MAIL_HOST_NAME, which key 'mail.host-name' (declared by module 'mail') reads too; keys may contain '_' and both '.' and '-' become '_', so rename one of them",
+        "module 'database': key 'database.instances.a_b.url': reads environment variable DATABASE_INSTANCES_A_B_URL, which key 'database.instances.a-b.url' (declared by module 'database') reads too; keys may contain '_' and both '.' and '-' become '_', so rename one of them"
+      ]
+    }
+  ]
 }

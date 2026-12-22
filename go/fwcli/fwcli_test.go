@@ -75,8 +75,8 @@ func TestTheTemplatesOwnTokensWriteTheTemplate(t *testing.T) {
 func TestNoTemplateWordSurvives(t *testing.T) {
 	for _, a := range []Answers{plain, twoWords} {
 		for p, data := range rendered(t, a) {
-			if strings.HasPrefix(p, ".agents/") || strings.HasPrefix(p, ".claude/") || strings.HasSuffix(p, "go.sum") {
-				continue // the skills are the framework's text; checksums are not words
+			if strings.HasPrefix(p, ".agents/") || strings.HasPrefix(p, ".claude/") || strings.HasSuffix(p, "go.sum") || p == ".env.example" {
+				continue // the skills are the framework's text; checksums are not words; .env.example lists the framework's own settings (TRACING_SAMPLE_RATIO)
 			}
 			for _, word := range []string{"sample", "Sample", "SAMPLE", "18091"} {
 				if i := bytes.Index(data, []byte(word)); i >= 0 {

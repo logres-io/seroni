@@ -44,9 +44,9 @@ import (
 // Without an [E2EHooks] extension there is no platform, and platform-reads answers ok and does
 // nothing.
 
-// ConfigDir is the directory of config/application.yaml the launcher reads, relative to the working
-// directory (the command runs from examples/orders-demo).
-var ConfigDir = "config"
+// ConfigDir is the directory of the .env the launcher reads, relative to the working directory (the
+// command runs from examples/orders-demo).
+var ConfigDir = "."
 
 const e2eClientID = "orders-web"
 
@@ -137,7 +137,7 @@ func RunE2E(ctx context.Context, args []string, out io.Writer, ext Extension) er
 		"AUTH_ISSUER":    provider.Issuer(),
 		"AUTH_CLIENT_ID": e2eClientID,
 		// A blank environment value beats every file: the run does not read the developer's
-		// secrets.local.yaml secret, which would make this PUBLIC client confidential.
+		// .env.local secret, which would make this PUBLIC client confidential.
 		"AUTH_CLIENT_SECRET":               "",
 		"AUTH_PUBLIC_BASE_URL":             origin,
 		"DATABASE_INSTANCES_MAIN_URL":      pgURL,

@@ -105,7 +105,7 @@ Application code that takes a lock uses the memory lock store in its tests.
 - **Each test starts from its own state.** In Go and Rust take a fresh database per test and a
   unique Redis prefix so tests run in parallel. In Java call `pg.reset()` before each test.
 - **Put `APP_ENV` in the environment map.** Without it the environment is `local`, and `local` and
-  `test` both read the developer's `config/secrets.local.yaml`, so tests differ per machine. Use
+  `test` both read the developer's secrets file (Go `.env.local`, other languages `config/secrets.local.yaml`), so tests differ per machine. Use
   another name (`ci`) unless the test needs `test` for a sign-in helper or an override.
 - **Never point a test at port 15432 or 8080.** They belong to the local development platform. Take a
   free port (Go `fwtest.FreePort()`, Java `HTTP_PORT=0`).
