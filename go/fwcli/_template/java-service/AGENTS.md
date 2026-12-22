@@ -11,7 +11,7 @@ version, Error Prone, NullAway (`@NullMarked`), `seroni-errorprone` guardrails a
   `SampleItemsApi` implement the aggregate, its use cases, typed operations and admin section.
 - `src/main/resources/db/migration/sample-items/` holds migrations; `src/main/sql/` holds checked
   queries; `src/main/java-generated/` and `web/openapi.json` are generated and committed.
-- `.env` holds the settings of a developer's machine and the tests (`.env.example` lists every setting); secrets live in the git-ignored `.env.local` or env vars. The application's own defaults are `Application.DEFAULTS`.
+- `.env` holds the settings of a developer's machine and the tests (`.env.example` lists every setting); secrets live in the git-ignored `.env.local` or env vars. The application's own defaults are `DEFAULTS` in `Application.java`.
 
 ## Commands
 
