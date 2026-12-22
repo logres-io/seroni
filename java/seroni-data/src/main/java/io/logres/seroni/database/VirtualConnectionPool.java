@@ -9,10 +9,9 @@ import java.sql.SQLFeatureNotSupportedException;
 import java.sql.SQLNonTransientConnectionException;
 import java.sql.SQLTransientConnectionException;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Properties;
@@ -470,19 +469,43 @@ public final class VirtualConnectionPool implements DataSource, AutoCloseable {
     try {
       long now = System.nanoTime();
       PooledEntry pooled;
-      while ((pooled = idle.pollFirst()) != null) {
-        if (usable(pooled, now)) {
-          pooled.lastUsedNanos = now;
-          pooled.lastValidatedNanos = now;
-          return markBorrowed(pooled);
+      // The permit bounds the borrowers, not the connections: housekeeping opens connections beside
+      // them. So a new one also needs a place under the maximum. When there is none, a connection
+      // is on its way back to the idle stack or being closed, and the borrower looks again.
+      while (true) {
+        while ((pooled = idle.pollFirst()) != null) {
+          if (usable(pooled, now)) {
+            pooled.lastUsedNanos = now;
+            pooled.lastValidatedNanos = now;
+            return markBorrowed(pooled);
+          }
+          retire(pooled);
         }
-        retire(pooled);
+        if (reserve(maxPoolSize)) {
+          return markBorrowed(connect(now));
+        }
+        if (closed) {
+          throw new SQLNonTransientConnectionException(
+              "Connection pool '" + poolName + "' is closed");
+        }
+        Thread.yield();
       }
-      return markBorrowed(connect(now));
     } catch (SQLException | RuntimeException | Error e) {
       permits.release();
       throw e;
     }
+  }
+
+  /** Counts a connection about to be opened, unless there are {@code limit} already. */
+  private boolean reserve(int limit) {
+    int now;
+    do {
+      now = open.get();
+      if (now >= limit) {
+        return false;
+      }
+    } while (!open.compareAndSet(now, now + 1));
+    return true;
   }
 
   private PooledEntry markBorrowed(PooledEntry pooled) {
@@ -559,25 +582,25 @@ public final class VirtualConnectionPool implements DataSource, AutoCloseable {
   }
 
   private boolean usable(PooledEntry pooled, long now) {
-    if (pooled.lifetimeNanos > 0 && now - pooled.createdNanos > pooled.lifetimeNanos) {
+    if (expired(pooled, now)) {
       return false;
     }
-    if (now - pooled.lastValidatedNanos <= TRUSTED_NANOS) {
-      return true;
-    }
-    try {
-      return pooled.connection.isValid(VALIDATION_SECONDS);
-    } catch (SQLException e) {
-      return false;
-    }
+    return now - pooled.lastValidatedNanos <= TRUSTED_NANOS || alive(pooled);
   }
 
+  /** Opens a connection in the place {@link #reserve} took; gives the place back on failure. */
   private PooledEntry connect(long now) throws SQLException {
-    Connection connection = driver.connect(url, connectProperties);
+    Connection connection = null;
+    try {
+      connection = driver.connect(url, connectProperties);
+    } finally {
+      if (connection == null) {
+        open.decrementAndGet();
+      }
+    }
     if (connection == null) {
       throw new SQLNonTransientConnectionException("the JDBC driver refused the database URL");
     }
-    open.incrementAndGet();
     totalCreated.increment();
     long lifetime = 0L;
     if (maxLifetimeNanos > 0) {
@@ -594,15 +617,16 @@ public final class VirtualConnectionPool implements DataSource, AutoCloseable {
   }
 
   private void retire(PooledEntry pooled) {
-    open.decrementAndGet();
     totalRetired.increment();
-    if (pooled.statementCache != null) {
-      pooled.statementCache.closeAll();
-    }
     try {
+      if (pooled.statementCache != null) {
+        pooled.statementCache.closeAll();
+      }
       pooled.connection.close();
     } catch (SQLException e) {
       LOG.debug("Ignoring error closing retired connection in pool '{}'", poolName, e);
+    } finally {
+      open.decrementAndGet(); // its place is free once the server has the connection back
     }
   }
 
@@ -617,44 +641,16 @@ public final class VirtualConnectionPool implements DataSource, AutoCloseable {
         return;
       }
       try {
-        long now = System.nanoTime();
-        int maxChecks = Math.max(1, open.get());
-        List<PooledEntry> keep = null;
-        PooledEntry oldest;
-        for (int i = 0; i < maxChecks && (oldest = idle.pollLast()) != null; i++) {
-          if (oldest.lifetimeNanos > 0 && now - oldest.createdNanos > oldest.lifetimeNanos) {
-            retire(oldest);
-            continue;
-          }
-          if (idleNanos > 0 && open.get() > minIdle && now - oldest.lastUsedNanos > idleNanos) {
-            retire(oldest);
-            continue;
-          }
-          if (keepaliveNanos > 0 && now - oldest.lastValidatedNanos >= keepaliveNanos) {
-            boolean alive;
-            try {
-              alive = oldest.connection.isValid(VALIDATION_SECONDS);
-            } catch (SQLException e) {
-              alive = false;
-            }
-            if (!alive) {
-              retire(oldest);
-              continue;
-            }
-            oldest.lastValidatedNanos = now;
-          }
-          if (keep == null) {
-            keep = new ArrayList<>();
-          }
-          keep.add(oldest);
-        }
-        if (keep != null) {
-          for (int i = keep.size() - 1; i >= 0; i--) {
-            idle.addLast(keep.get(i));
+        // One connection at a time: this holds one permit, so it may keep one connection from the
+        // borrowers. Holding more would leave them to open others past the maximum.
+        for (Iterator<PooledEntry> oldest = idle.descendingIterator(); !closed && oldest.hasNext(); ) {
+          PooledEntry pooled = oldest.next();
+          if (needsTending(pooled, System.nanoTime()) && idle.remove(pooled)) {
+            tend(pooled);
           }
         }
-        while (!closed && open.get() < minIdle) {
-          idle.addLast(connect(now));
+        while (!closed && reserve(minIdle)) {
+          idle.addLast(connect(System.nanoTime()));
         }
         if (closed) {
           drain();
@@ -666,6 +662,39 @@ public final class VirtualConnectionPool implements DataSource, AutoCloseable {
       }
     } finally {
       tending.set(false);
+    }
+  }
+
+  private boolean needsTending(PooledEntry pooled, long now) {
+    return expired(pooled, now)
+        || idledOut(pooled, now)
+        || (keepaliveNanos > 0 && now - pooled.lastValidatedNanos >= keepaliveNanos);
+  }
+
+  private static boolean expired(PooledEntry pooled, long now) {
+    return pooled.lifetimeNanos > 0 && now - pooled.createdNanos > pooled.lifetimeNanos;
+  }
+
+  private boolean idledOut(PooledEntry pooled, long now) {
+    return idleNanos > 0 && open.get() > minIdle && now - pooled.lastUsedNanos > idleNanos;
+  }
+
+  /** Retires a connection taken from the idle stack, or puts it back when a ping finds it alive. */
+  private void tend(PooledEntry pooled) {
+    long now = System.nanoTime();
+    if (expired(pooled, now) || idledOut(pooled, now) || !alive(pooled)) {
+      retire(pooled);
+      return;
+    }
+    pooled.lastValidatedNanos = now;
+    idle.addLast(pooled);
+  }
+
+  private static boolean alive(PooledEntry pooled) {
+    try {
+      return pooled.connection.isValid(VALIDATION_SECONDS);
+    } catch (SQLException e) {
+      return false;
     }
   }
 }
