@@ -5,7 +5,7 @@ go 1.27
 require (
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/logres-io/go-sdk v0.16.0
-	seroni.logres.io/go v0.21.0
+	seroni.logres.io/go v0.22.0
 )
 
 require (
