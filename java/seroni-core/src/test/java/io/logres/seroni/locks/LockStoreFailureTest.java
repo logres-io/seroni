@@ -5,9 +5,13 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Duration;
 import java.util.OptionalLong;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 /** How {@code withLock} behaves when the store fails, using a driver that can be told to. */
 class LockStoreFailureTest {
@@ -172,5 +176,119 @@ class LockStoreFailureTest {
   void aLeaseDoesNotPrintItsOwnerToken() {
     Lease lease = ((AcquireResult.Acquired) store.tryAcquire(key, Duration.ofSeconds(5))).lease();
     assertThat(lease.toString()).doesNotContain(lease.ownerToken()).contains("flaky");
+  }
+
+  @Test
+  void anActionThatEndsAfterTheLeaseRanOutIsNotCompleted() throws Exception {
+    AtomicLong now = new AtomicLong();
+    LockStore frozen = new LockStore(new MemoryLockDriver(now::get), now::get);
+    WithLockResult<String> r =
+        frozen.withLock(
+            key,
+            Duration.ofSeconds(30),
+            Duration.ZERO,
+            lease -> {
+              now.addAndGet(Duration.ofSeconds(60).toNanos()); // a paused process: no refresh ran
+              assertThat(frozen.tryAcquire(key, Duration.ofSeconds(30)))
+                  .as("somebody else has the lock now")
+                  .isInstanceOf(AcquireResult.Acquired.class);
+              return "done";
+            });
+    assertThat(r).isEqualTo(new WithLockResult.Lost<>("done"));
+  }
+
+  @Test
+  void aReleaseThatFindsTheLeaseGoneIsLost() throws Exception {
+    WithLockResult<String> r =
+        store.withLock(
+            key,
+            Duration.ofSeconds(30),
+            Duration.ZERO,
+            lease -> {
+              driver.inner.expireNow(key.stored()); // before any refresh could notice
+              return "done";
+            });
+    assertThat(r).isEqualTo(new WithLockResult.Lost<>("done"));
+    assertThat(Thread.currentThread().isInterrupted()).isFalse();
+  }
+
+  @Test
+  void aRefreshThatNeverAnswersLosesTheLockAtTheDeadline() throws Exception {
+    HangingDriver hanging = new HangingDriver();
+    hanging.refreshHangs = true;
+    LockStore s = new LockStore(hanging, System::nanoTime);
+    try {
+      WithLockResult<String> r =
+          s.withLock(
+              key,
+              Duration.ofMillis(300),
+              Duration.ZERO,
+              lease -> {
+                assertThat(hanging.never.await(5, TimeUnit.SECONDS)).isFalse();
+                return "nobody told the action";
+              });
+      assertThat(r).isEqualTo(new WithLockResult.Lost<>(null));
+      assertThat(s.activeRefreshers()).isZero();
+    } finally {
+      hanging.never.countDown();
+    }
+  }
+
+  @Test
+  @Timeout(6)
+  void aReleaseThatNeverAnswersDoesNotKeepTheCaller() throws Exception {
+    HangingDriver hanging = new HangingDriver();
+    hanging.releaseHangs = true;
+    LockStore s = new LockStore(hanging, System::nanoTime);
+    try {
+      WithLockResult<String> r =
+          s.withLock(key, Duration.ofMillis(500), Duration.ZERO, lease -> "done");
+      // as a release that fails: the action ended while the lease was held
+      assertThat(r).isEqualTo(new WithLockResult.Completed<>("done"));
+      assertThat(Thread.currentThread().isInterrupted()).isFalse();
+    } finally {
+      hanging.never.countDown();
+    }
+  }
+
+  /** A driver whose calls do not answer and do not react to an interrupt, as a dead socket read. */
+  private static final class HangingDriver implements LockDriver {
+    private final MemoryLockDriver inner = new MemoryLockDriver(System::nanoTime);
+    final CountDownLatch never = new CountDownLatch(1);
+    volatile boolean refreshHangs;
+    volatile boolean releaseHangs;
+
+    @Override
+    public OptionalLong tryAcquire(String key, String ownerToken, long leaseMillis) {
+      return inner.tryAcquire(key, ownerToken, leaseMillis);
+    }
+
+    @Override
+    public boolean refresh(String key, String ownerToken, long fencingToken, long leaseMillis) {
+      if (refreshHangs) {
+        hang();
+      }
+      return inner.refresh(key, ownerToken, fencingToken, leaseMillis);
+    }
+
+    @Override
+    public boolean release(String key, String ownerToken, long fencingToken) {
+      if (releaseHangs) {
+        hang();
+      }
+      return inner.release(key, ownerToken, fencingToken);
+    }
+
+    private void hang() {
+      // it does end, so that a caller that waits for it fails the test instead of hanging it
+      long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
+      while (never.getCount() > 0 && System.nanoTime() < end) {
+        try {
+          boolean ignored = never.await(8, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+          // a blocking read that ignores interrupts
+        }
+      }
+    }
   }
 }

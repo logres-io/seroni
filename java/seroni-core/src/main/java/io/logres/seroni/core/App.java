@@ -443,13 +443,9 @@ public final class App {
   }
 
   private <T extends @Nullable Object> T invokeBuild(Boot boot, BuildFunction<T> build) {
+    T services;
     try {
-      T services = build.build(boot);
-      if (!boot.problems().isEmpty()) {
-        new Running<>(name, services, boot).close();
-        throw new StartupException(boot.problems());
-      }
-      return services;
+      services = build.build(boot);
     } catch (StartupException e) {
       new Running<@Nullable Void>(name, null, boot).close();
       throw e;
@@ -460,6 +456,12 @@ public final class App {
       new Running<@Nullable Void>(name, null, boot).close();
       throw new StartupException(List.of(new Problem("build", null, null, describe(e), e)));
     }
+    // Outside the try: the catch blocks close too, and the shutdown actions run once.
+    if (!boot.problems().isEmpty()) {
+      new Running<>(name, services, boot).close();
+      throw new StartupException(boot.problems());
+    }
+    return services;
   }
 
   private <T extends @Nullable Object> Running<T> startAndServe(Boot boot, T services) {

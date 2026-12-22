@@ -11,7 +11,9 @@ import org.jspecify.annotations.Nullable;
 public sealed interface WithLockResult<T extends @Nullable Object> {
 
   /**
-   * The action returned and the lock was held throughout.
+   * The action returned and the lock was held throughout: the lease had not expired when the action
+   * ended, and the store did not say otherwise when it was released. A release that failed, or did
+   * not answer in time, does not change this result; the store then expires the lease.
    *
    * @param <T> the type the action returns
    * @param value what the action returned
@@ -26,8 +28,9 @@ public sealed interface WithLockResult<T extends @Nullable Object> {
   record NotAcquired<T extends @Nullable Object>() implements WithLockResult<T> {}
 
   /**
-   * The lock was lost while the action ran. The caller must treat the work as having run without
-   * exclusion.
+   * The lock was lost while the action ran: a refresh found it lost, the lease had expired when the
+   * action ended, or the release found it was no longer held. The caller must treat the work as
+   * having run without exclusion.
    *
    * @param <T> the type the action returns
    * @param result what the action returned, if it still returned normally with a non-null value

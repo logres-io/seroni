@@ -8,6 +8,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -174,5 +175,22 @@ class FailedLaunchTest {
 
     assertThat(t).isInstanceOf(NoClassDefFoundError.class);
     assertThat(holder.loop.running()).isFalse();
+  }
+
+  @Test
+  void aBuildThatReportsAProblemClosesWhatItBuiltOnce() {
+    AtomicInteger closed = new AtomicInteger();
+    Throwable thrown =
+        catchThrowable(
+            () ->
+                createApp()
+                    .start(
+                        boot -> {
+                          boot.onShutdown("pool", closed::incrementAndGet);
+                          boot.problem("orders", null, "bad");
+                          return "services";
+                        }));
+    assertThat(thrown).isInstanceOf(StartupException.class).hasMessageContaining("bad");
+    assertThat(closed).hasValue(1);
   }
 }

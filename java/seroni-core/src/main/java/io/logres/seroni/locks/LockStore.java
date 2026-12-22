@@ -11,7 +11,12 @@ import java.security.SecureRandom;
 import java.time.Duration;
 import java.util.HexFormat;
 import java.util.OptionalLong;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
@@ -36,6 +41,7 @@ public final class LockStore {
   private static final long BACKOFF_START_MS = 10;
   private static final long BACKOFF_MAX_MS = 250;
   private static final long REFRESH_RETRY_MAX_MS = 250;
+  private static final long RELEASE_WAIT_MAX_NANOS = Duration.ofSeconds(5).toNanos();
 
   private final LockDriver driver;
   private final MonotonicClock clock;
@@ -322,10 +328,12 @@ public final class LockStore {
    * Runs an action while holding the lock, refreshing the lease every third of its length on a
    * virtual thread that is always stopped before this method returns.
    *
-   * <p>If a refresh finds the lease lost, or keeps failing until the lease's local deadline has
-   * passed, the lock is lost: the calling thread is interrupted. The result is then
+   * <p>If a refresh finds the lease lost, or fails or does not answer until the lease's local
+   * deadline has passed, the lock is lost: the calling thread is interrupted. The result is then
    * {@link WithLockResult.Lost}, and the caller must treat the work as having run without
-   * exclusion. An exception from the action is rethrown after cleanup: unchecked ones unchanged,
+   * exclusion. It is {@code Lost} too when the lease has expired by the time the action ends, or
+   * when the release finds the lock no longer held. The release is waited for at most 5 seconds,
+   * and never past the lease's deadline. An exception from the action is rethrown after cleanup: unchecked ones unchanged,
    * checked ones wrapped in {@link LockedActionException}. An {@link InterruptedException} thrown
    * by the action because of a loss is not rethrown.
    *
@@ -420,7 +428,7 @@ public final class LockStore {
 
     Outcome<T> outcome = invoke(action, first);
 
-    boolean lost = held.endAction();
+    boolean lost = held.endAction() || held.current().expiredLocally();
     refresher.interrupt();
     boolean interruptedWhileJoining = false;
     while (true) {
@@ -440,17 +448,13 @@ public final class LockStore {
     }
 
     if (!lost) {
-      try {
-        release(held.current());
-      } catch (RuntimeException e) {
-        LOG.warn("could not release lock {}", first.key(), e);
-      }
+      lost = releaseFindsItLost(held.current());
     }
 
     return switch (outcome) {
       case Outcome.Threw<T> threw -> {
         Throwable thrown = threw.thrown();
-        if (lost && thrown instanceof InterruptedException) {
+        if (held.interruptSent() && thrown instanceof InterruptedException) {
           yield new WithLockResult.Lost<>(null);
         }
         if (thrown instanceof RuntimeException re) {
@@ -487,6 +491,58 @@ public final class LockStore {
     }
   }
 
+  /**
+   * Releases the lease after the action and answers whether the store said it was no longer held. A
+   * release that fails or does not answer says nothing about the time the action ran in.
+   */
+  private boolean releaseFindsItLost(Lease lease) {
+    long wait = Math.min(remainingNanos(lease), RELEASE_WAIT_MAX_NANOS);
+    boolean interrupted = Thread.interrupted(); // the release is sent whatever the action left set
+    long deadline = clock.nanos() + wait;
+    FutureTask<ReleaseResult> call = start("fw-lock-release", () -> release(lease));
+    try {
+      while (true) {
+        try {
+          return switch (call.get(Math.max(0, deadline - clock.nanos()), TimeUnit.NANOSECONDS)) {
+            case ReleaseResult.Released r -> false;
+            case ReleaseResult.NotHeld n -> {
+              LOG.warn("lock {} lost: it was no longer held when it was released", lease.key());
+              yield true;
+            }
+          };
+        } catch (InterruptedException e) {
+          interrupted = true;
+        }
+      }
+    } catch (TimeoutException e) {
+      call.cancel(true);
+      LOG.warn("releasing lock {} did not answer; it is left to expire", lease.key());
+    } catch (ExecutionException e) {
+      LOG.warn("could not release lock {}", lease.key(), e.getCause());
+    } finally {
+      if (interrupted) {
+        Thread.currentThread().interrupt();
+      }
+    }
+    return false;
+  }
+
+  private long remainingNanos(Lease lease) {
+    return Math.max(0, own(lease).deadlineNanos() - clock.nanos());
+  }
+
+  /**
+   * Starts a driver call on a thread of its own, inside the caller's span, so that a call that
+   * hangs can be given up. The caller cancels a call it gives up, but a driver may ignore that;
+   * what such a call answers later is not looked at.
+   */
+  private static <T> FutureTask<T> start(String name, Callable<T> call) {
+    Span span = Trace.current();
+    FutureTask<T> task = new FutureTask<>(call);
+    Thread.ofVirtual().name(name).start(() -> span.run(task::run));
+    return task;
+  }
+
   private void refreshLoop(Held held, Duration leaseLength) {
     try {
       long periodMs = Math.max(1L, leaseLength.toMillis() / 3);
@@ -495,8 +551,16 @@ public final class LockStore {
       while (true) {
         Thread.sleep(sleepMs); // an interrupt is the request to stop
         Lease current = held.current();
+        long remaining = remainingNanos(current);
+        if (remaining == 0) {
+          LOG.warn("lock {} lost: its lease ended before it was refreshed", current.key());
+          held.signalLoss();
+          return;
+        }
+        FutureTask<RefreshResult> call =
+            start("fw-lock-refresh", () -> refresh(current, leaseLength));
         try {
-          switch (refresh(current, leaseLength)) {
+          switch (call.get(remaining, TimeUnit.NANOSECONDS)) {
             case RefreshResult.Refreshed r -> {
               held.setCurrent(r.lease());
               sleepMs = periodMs;
@@ -506,17 +570,27 @@ public final class LockStore {
               return;
             }
           }
-        } catch (RuntimeException e) {
-          if (Thread.currentThread().isInterrupted()) {
-            return;
-          }
-          if (current.expiredLocally()) {
-            LOG.warn("lock {} lost: refresh kept failing until the lease deadline", current.key(), e);
+        } catch (TimeoutException e) {
+          call.cancel(true);
+          LOG.warn("lock {} lost: refresh did not answer until the lease deadline", current.key());
+          held.signalLoss();
+          return;
+        } catch (ExecutionException e) {
+          remaining = remainingNanos(current);
+          if (remaining == 0) {
+            LOG.warn(
+                "lock {} lost: refresh kept failing until the lease deadline",
+                current.key(),
+                e.getCause());
             held.signalLoss();
             return;
           }
-          LOG.warn("refreshing lock {} failed; will retry until its deadline", current.key(), e);
-          sleepMs = retryMs;
+          LOG.warn(
+              "refreshing lock {} failed; will retry until its deadline",
+              current.key(),
+              e.getCause());
+          // the last retry falls on the deadline, so the loss is told then and not a retry later
+          sleepMs = Math.min(retryMs, TimeUnit.NANOSECONDS.toMillis(remaining) + 1);
         }
       }
     } catch (InterruptedException e) {
