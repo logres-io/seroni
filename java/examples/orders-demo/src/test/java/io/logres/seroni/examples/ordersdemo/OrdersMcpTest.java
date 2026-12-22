@@ -76,7 +76,7 @@ class OrdersMcpTest {
             "AUTH_PUBLIC_BASE_URL", "http://127.0.0.1:4400",
             "MCP_ENABLED", "true"));
     try (Running<OrdersWeb.Services> running =
-        OrdersWeb.start(AppOptions.builder().configDirectory(Path.of("config")).environment(env).build())) {
+        OrdersWeb.start(AppOptions.builder().configDirectory(Path.of("")).environment(env).build())) {
       TestClient client = running.services().http().testClient();
       String clerk =
           DemoPlatform.sessionCookie(

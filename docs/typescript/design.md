@@ -158,7 +158,7 @@ process.exitCode = await launch(app, process.argv.slice(2), async (boot) => {
 (The `Result` checks after `connect`, `migrate` and the builders are elided here; the closure returns
 `Result<Serve, StartupError>`.)
 
-`launch` runs declare → configure (files, environment, `secrets.local.yaml`; every problem collected
+`launch` runs declare → configure (`.env` and `.env.local` in local and test, environment; every problem collected
 into one report) → build (the closure) → a command named by the first argument, or start (started
 actions, loops, then the server binds) → run until SIGTERM or SIGINT → shutdown. TypeScript has no
 move semantics, so the phases are separate objects (`Declaring`, `Configured`, `Running`) rather
@@ -637,7 +637,7 @@ section 3):
 | errors | the envelope, every status and code of http section 5, `ErrorKind` to status |
 | HTTP behaviour | routing rules, correlation id, health JSON (`UP`/`DEGRADED`/`DOWN`), body limit 413, drain 503 |
 | receivers | signature rules, headers, envelope parsing, every response, scheduled-job completion bodies and truncation, the receiver principal ruling |
-| config | key grammar, env names, sources and order, durations, `secrets.local.yaml`, collisions (`conformance/config/`) |
+| config | key grammar, env names, sources and order, durations, `.env` files, collisions (`conformance/config/`) |
 | secrets | `SecretRef` grammar, the `env` encoding, the `file` path rules |
 | framework tables and keys | `fw_schema_history` (rows and SHA-256 checksums, `conformance/migrations/`), `fw_lock`/`fw_lock_fence` and the three statements, `fw_dispatch_once`; the Redis lock and rate-limit keys and Lua scripts |
 | use cases | the envelope, the unit of work (one `READ COMMITTED` transaction: writes, events, dispatch jobs, one audit row), the failure table and step codes, the conflict policy, the authz model (`authorize` required, deliberate public grants), the receiver principal |

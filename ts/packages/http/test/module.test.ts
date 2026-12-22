@@ -49,12 +49,13 @@ function fakeAdapter(c: Captured, fail?: string): ServerAdapter {
 }
 
 async function configure(
-  yaml: string,
+  dotenv: string,
   env: Record<string, string> = {},
 ): Promise<{ ok: true; configured: Configured; http: HttpDeclared } | { ok: false; text: string; problems: number }> {
   const app = App.declare({
     name: "httptest",
-    fs: memoryFileSystem({ "config/application.yaml": yaml }),
+    // .env.local: the metrics and profiling bearer tokens are secrets
+    fs: memoryFileSystem({ ".env.local": dotenv }),
     env: memoryEnvironment({ APP_ENV: "test", ...env }),
     logger: noopLogger(),
   });
@@ -70,7 +71,7 @@ const call = (c: Captured, path: string, init?: RequestInit): Promise<Response> 
 
 describe("HttpModule", () => {
   it("defaults: host, port, body size, timeout; health routes work; metrics are off; CORS is off", async () => {
-    const c = await configure("app:\n  shutdown:\n    drain: 7s\n");
+    const c = await configure("APP_SHUTDOWN_DRAIN=7s\n");
     assert.equal(c.ok, true);
     if (!c.ok) return;
     const cap: Captured = {};
@@ -91,23 +92,20 @@ describe("HttpModule", () => {
     assert.equal(cap.closedWith, 7000);
   });
 
-  it("full YAML: port, host, body limit, grace, metrics with bearer, CORS; env wins over the file", async () => {
+  it("full file: port, host, body limit, grace, metrics with bearer, CORS; env wins over the file", async () => {
     const c = await configure(
       [
-        "http:",
-        "  host: 127.0.0.1",
-        "  port: 9191",
-        "  max-body-bytes: 100",
-        "  request-timeout: 5s",
-        "  shutdown-grace: 2s",
-        "  metrics:",
-        "    enabled: true",
-        "    path: /m/prom",
-        "    bearer-token: metrics-secret-token",
-        "  cors:",
-        "    allowed-origins: [https://a.example]",
-        "    allowed-headers: [x-one]",
-        "    max-age: 90s",
+        "HTTP_HOST=127.0.0.1",
+        "HTTP_PORT=9191",
+        "HTTP_MAX_BODY_BYTES=100",
+        "HTTP_REQUEST_TIMEOUT=5s",
+        "HTTP_SHUTDOWN_GRACE=2s",
+        "HTTP_METRICS_ENABLED=true",
+        "HTTP_METRICS_PATH=/m/prom",
+        "HTTP_METRICS_BEARER_TOKEN=metrics-secret-token",
+        "HTTP_CORS_ALLOWED_ORIGINS=https://a.example",
+        "HTTP_CORS_ALLOWED_HEADERS=x-one",
+        "HTTP_CORS_MAX_AGE=90s",
         "",
       ].join("\n"),
       { HTTP_PORT: "0" },
@@ -142,45 +140,43 @@ describe("HttpModule", () => {
   });
 
   it("refuses each wrong value and reports several at once", async () => {
-    const one = async (yaml: string, re: RegExp): Promise<void> => {
-      const c = await configure(yaml);
-      assert.equal(c.ok, false, yaml);
+    const one = async (dotenv: string, re: RegExp): Promise<void> => {
+      const c = await configure(dotenv);
+      assert.equal(c.ok, false, dotenv);
       if (!c.ok) assert.match(c.text, re);
     };
-    await one("http:\n  port: 70000\n", /key 'http\.port' .*must be 0 to 65535, was 70000/);
-    await one("http:\n  port: -1\n", /key 'http\.port' .*must be 0 to 65535, was -1/);
-    await one("http:\n  max-body-bytes: -5\n", /key 'http\.max-body-bytes' .*must be 0 to 9007199254740991, was -5/);
-    await one("http:\n  request-timeout: 0s\n", /key 'http\.request-timeout' .*must be positive/);
-    await one("http:\n  metrics:\n    path: metrics\n", /key 'http\.metrics\.path'/);
-    await one("http:\n  maxconn: 4\n", /key 'http\.maxconn' .*unknown key: component 'http' belongs to module 'http'/);
+    await one("HTTP_PORT=70000\n", /key 'http\.port' .*must be 0 to 65535, was 70000/);
+    await one("HTTP_PORT=-1\n", /key 'http\.port' .*must be 0 to 65535, was -1/);
+    await one("HTTP_MAX_BODY_BYTES=-5\n", /key 'http\.max-body-bytes' .*must be 0 to 9007199254740991, was -5/);
+    await one("HTTP_REQUEST_TIMEOUT=0s\n", /key 'http\.request-timeout' .*must be positive/);
+    await one("HTTP_METRICS_PATH=metrics\n", /key 'http\.metrics\.path'/);
+    await one("HTTP_MAXCONN=4\n", /module 'http': \.env\.local: line 1: HTTP_MAXCONN: unknown setting; the closest declared names are HTTP_/);
 
     const c = await configure(
       [
-        "http:",
-        "  port: 99999",
-        "  cors:",
-        "    allowed-origins: ['*', 'https://a.example']",
-        "    allowed-methods: ['GE T']",
-        "    max-age: -1s",
-        "  nope: 1",
+        "HTTP_PORT=99999",
+        "HTTP_CORS_ALLOWED_ORIGINS=*, https://a.example",
+        "HTTP_CORS_ALLOWED_METHODS=GE T",
+        "HTTP_CORS_MAX_AGE=-1s",
+        "HTTP_NOPE=1",
         "",
       ].join("\n"),
     );
     assert.equal(c.ok, false);
     if (!c.ok) {
       assert.match(c.text, /http\.port/);
-      assert.match(c.text, /http\.nope/);
+      assert.match(c.text, /HTTP_NOPE/);
       assert.equal(c.problems >= 2, true);
     }
     await one(
-      "http:\n  cors:\n    allowed-origins: ['*', 'https://a.example']\n",
+      "HTTP_CORS_ALLOWED_ORIGINS=*, https://a.example\n",
       /key 'http\.cors\.allowed-origins' .*\* allows any origin and cannot be listed with others/,
     );
-    await one("http:\n  cors:\n    allowed-methods: ['BREW']\n", /key 'http\.cors\.allowed-methods' .*'BREW' is not one of GET, HEAD/);
-    await one("http:\n  cors:\n    allowed-headers: ['bad header']\n", /key 'http\.cors\.allowed-headers' .*'bad header' is not a header name/);
-    await one("http:\n  cors:\n    max-age: 25h\n", /key 'http\.cors\.max-age' .*must be 0s? to 24h/);
+    await one("HTTP_CORS_ALLOWED_METHODS=BREW\n", /key 'http\.cors\.allowed-methods' .*'BREW' is not one of GET, HEAD/);
+    await one("HTTP_CORS_ALLOWED_HEADERS=bad header\n", /key 'http\.cors\.allowed-headers' .*'bad header' is not a header name/);
+    await one("HTTP_CORS_MAX_AGE=25h\n", /key 'http\.cors\.max-age' .*must be 0s? to 24h/);
     for (const origin of ["app.example.com", "https://app.example.com/path", "https://app.example.com/", "ftp://a.example"]) {
-      await one(`http:\n  cors:\n    allowed-origins: ['${origin}']\n`, /key 'http\.cors\.allowed-origins' .*is not an origin: scheme:\/\/host\[:port\]/);
+      await one(`HTTP_CORS_ALLOWED_ORIGINS=${origin}\n`, /key 'http\.cors\.allowed-origins' .*is not an origin: scheme:\/\/host\[:port\]/);
     }
   });
 
@@ -241,7 +237,7 @@ describe("HttpModule", () => {
 
 describe("http.max-connections", () => {
   it("is passed to the server when set, and is never negative", async () => {
-    const c = await configure("http:\n  max-connections: 50\n");
+    const c = await configure("HTTP_MAX_CONNECTIONS=50\n");
     assert.ok(c.ok);
     const cap: Captured = {};
     const built = c.http.build(c.configured.boot, { adapter: fakeAdapter(cap), routes: [hello] });
@@ -249,7 +245,7 @@ describe("http.max-connections", () => {
     await built.value.serve.start();
     assert.equal(cap.opts?.maxConnections, 50);
 
-    const bad = await configure("http:\n  max-connections: -1\n");
+    const bad = await configure("HTTP_MAX_CONNECTIONS=-1\n");
     assert.equal(bad.ok, false);
   });
 });
@@ -271,7 +267,7 @@ describe("profiling", () => {
       heap: () => new Response("{\"snapshot\":{}}").body!,
     };
   };
-  const on = "http:\n  profiling:\n    enabled: true\n    bearer-token: pprof-token-0123456789\n";
+  const on = "HTTP_PROFILING_ENABLED=true\nHTTP_PROFILING_BEARER_TOKEN=pprof-token-0123456789\n";
 
   it("is off by default, and needs a token when on", async () => {
     const off = await configure("");
@@ -282,8 +278,8 @@ describe("profiling", () => {
     await built.value.serve.start();
     assert.equal((await call(cap, "/debug/pprof/heap")).status, 404);
 
-    for (const yaml of ["http:\n  profiling:\n    enabled: true\n", "http:\n  profiling:\n    enabled: true\n    bearer-token: '  '\n"]) {
-      const c = await configure(yaml);
+    for (const dotenv of ["HTTP_PROFILING_ENABLED=true\n", "HTTP_PROFILING_ENABLED=true\nHTTP_PROFILING_BEARER_TOKEN='  '\n"]) {
+      const c = await configure(dotenv);
       assert.ok(c.ok);
       const r = c.http.build(c.configured.boot, { adapter: fakeAdapter({}), routes: [hello] });
       assert.equal(r.ok, false);

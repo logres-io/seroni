@@ -70,7 +70,7 @@ class OrdersAdminTest {
             "AUTH_ISSUER", provider.issuer().toString(),
             "AUTH_CLIENT_ID", "orders-web",
             "AUTH_PUBLIC_BASE_URL", "http://127.0.0.1:4400"));
-    running = OrdersWeb.start(AppOptions.builder().configDirectory(Path.of("config")).environment(env).build());
+    running = OrdersWeb.start(AppOptions.builder().configDirectory(Path.of("")).environment(env).build());
     client = running.services().http().testClient();
   }
 

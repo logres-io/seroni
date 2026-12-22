@@ -411,13 +411,13 @@ describe("createFlagsModule and buildFlags startup invariants", () => {
     for (const key of ["boot-error", "poll-interval", "stale-threshold"]) {
       const app = App.declare({
         name: "demo",
-        fs: memoryFileSystem({ "config/application.yaml": `flags:\n  ${key}: "1"\n` }),
+        fs: memoryFileSystem({ ".env": `FLAGS_${key.toUpperCase().replace(/-/g, "_")}=1\n` }),
         env: envFrom({ APP_ENV: "test" }),
       });
       app.module(createFlagsModule([flagLocating]));
       const cfg = await app.configure();
       assert.ok(!cfg.ok);
-      assert.match(cfg.error.problems[0]!.message, new RegExp(`'flags\\.${key}' .*unknown key: .*set in code`));
+      assert.match(cfg.error.problems[0]!.message, new RegExp(`FLAGS_${key.toUpperCase().replace(/-/g, "_")}: not a setting; no setting is declared under FLAGS_`));
     }
   });
 

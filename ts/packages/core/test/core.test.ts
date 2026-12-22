@@ -31,6 +31,7 @@ import {
   memoryLogger,
   ok,
   parseConfigValue,
+  parseDotenv,
   parseRfc3339,
   parseYaml,
   permission,
@@ -53,8 +54,14 @@ interface ConfigVector {
   values: { type: SettingType; text: string; value?: unknown; error?: string }[];
   scenarios: {
     name: string;
-    env: Record<string, string>;
-    files: Record<string, string>;
+    env?: Record<string, string>;
+    files?: Record<string, string>;
+    defaults?: Record<string, string>;
+    rules?: {
+      removed?: { pattern: string; module: string; movedTo: string }[];
+      claims?: { module: string; component: string }[];
+      legacyClaims?: { module: string; component: string }[];
+    };
     declarations: {
       module: string;
       key: string;
@@ -62,9 +69,20 @@ interface ConfigVector {
       default?: unknown;
       defaultMillis?: number;
       required?: boolean;
+      legacyKeys?: string[];
     }[];
     values?: Record<string, unknown>;
+    warnings?: string[];
     problems?: string[];
+  }[];
+}
+
+interface DotenvVector {
+  cases: {
+    name: string;
+    text: string;
+    entries?: { name: string; value: string }[];
+    errors?: { line: number; kind: string }[];
   }[];
 }
 
@@ -154,11 +172,7 @@ describe("@seroni/core conformance: config.json", () => {
 
   for (const sc of vec.scenarios) {
     it(`config scenario: ${sc.name}`, async () => {
-      const files: Record<string, string> = {};
-      for (const [name, content] of Object.entries(sc.files)) {
-        files[`config/${name}`] = content;
-      }
-
+      // the files are in the working directory, so ".env", ".env.local" and "config/application.yaml" are the paths looked at
       const declarations: DeclaredSetting[] = sc.declarations.map((d) => {
         let defaultVal: unknown = d.default;
         let hasDefault = d.default !== undefined;
@@ -176,15 +190,19 @@ describe("@seroni/core conformance: config.json", () => {
             hasDefault,
             ...(hasDefault ? { defaultValue: defaultVal } : {}),
             ...(d.type === "enum" ? { enumValues: ["FAST", "SLOW_START"] } : {}),
+            ...(d.legacyKeys !== undefined ? { legacyKeys: d.legacyKeys } : {}),
           },
         };
       });
 
       const res = await loadConfig({
         declarations,
-        fs: memoryFileSystem(files),
-        env: memoryEnvironment(sc.env),
-        configDir: "config",
+        fs: memoryFileSystem(sc.files ?? {}),
+        env: memoryEnvironment(sc.env ?? {}),
+        ...(sc.defaults !== undefined ? { defaults: sc.defaults } : {}),
+        removed: sc.rules?.removed ?? [],
+        claims: sc.rules?.claims ?? [],
+        legacyClaims: sc.rules?.legacyClaims ?? [],
       });
 
       if (sc.problems !== undefined) {
@@ -195,6 +213,7 @@ describe("@seroni/core conformance: config.json", () => {
         }
       } else {
         assert.equal(res.ok, true, `expected ok for '${sc.name}': ${!res.ok ? res.error.problems.map((p) => p.message).join("; ") : ""}`);
+        if (res.ok && sc.warnings !== undefined) assert.deepEqual(res.value.warnings, sc.warnings);
         if (res.ok && sc.values) {
           for (const [k, expected] of Object.entries(sc.values)) {
             const actual = res.value.getRaw(k);
@@ -209,6 +228,28 @@ describe("@seroni/core conformance: config.json", () => {
             }
           }
         }
+      }
+    });
+  }
+});
+
+describe("@seroni/core conformance: dotenv.json", () => {
+  const vec = readConformanceJson<DotenvVector>("config/dotenv.json");
+
+  for (const c of vec.cases) {
+    it(`.env format: ${c.name}`, () => {
+      const parsed = parseDotenv(c.text);
+      if (c.errors !== undefined) {
+        assert.deepEqual(
+          parsed.failures.map((f) => ({ line: f.line, kind: f.kind })),
+          c.errors,
+        );
+      } else {
+        assert.deepEqual(parsed.failures, []);
+        assert.deepEqual(
+          parsed.entries.map((e) => ({ name: e.name, value: e.value })),
+          c.entries,
+        );
       }
     });
   }
@@ -347,7 +388,7 @@ describe("@seroni/core primitives", () => {
   it("App.declare / configure resolves module handles", async () => {
     const app = App.declare({
       name: "demo",
-      fs: memoryFileSystem({ "config/application.yaml": "svc:\n  port: 9090\n" }),
+      fs: memoryFileSystem({ ".env": "SVC_PORT=9090\n" }),
       env: memoryEnvironment({}),
     });
     const svc = app.module({

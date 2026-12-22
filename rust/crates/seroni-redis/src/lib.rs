@@ -1,11 +1,14 @@
 //! Redis connections for the framework (database contract section 3): one standalone Redis or
 //! Valkey server per named instance, a start-up ping, the health check `redis:<name>`.
 //!
-//! ```yaml
-//! redis:
-//!   default: default
-//!   instances:
-//!     default: { url: "redis://localhost:6379/0", timeout: 2s }   # password: a secret, wins over the URL's
+//! The instances are named in code (`RedisModule::with_instances`, `main` by default) and their
+//! keys are ordinary settings, given in `.env` or the environment:
+//!
+//! ```text
+//! REDIS_INSTANCES_MAIN_URL=redis://localhost:6379/0
+//! REDIS_INSTANCES_MAIN_PASSWORD=       # a secret: .env.local or the environment; wins over the URL's
+//! REDIS_INSTANCES_MAIN_TIMEOUT=2s
+//! REDIS_INSTANCES_MAIN_POOL_MAX=16
 //! ```
 
 use std::collections::BTreeMap;
@@ -15,23 +18,136 @@ use std::time::Duration;
 
 use redis::aio::{ConnectionManager, ConnectionManagerConfig};
 use redis::{Client, IntoConnectionInfo, RedisError};
-use seroni_core::config::{
-    DriverSpec, InstanceConfig, InstanceSection, InstancesHandle, KeySpec, KeyType,
-};
+use seroni_core::config::{Config, Key, Optional, Present, Setting, SettingHandle};
 use seroni_core::health::{CheckResult, Criticality};
-use seroni_core::{Boot, Declarations, Module, ModuleId, Problem, StartupError};
+use seroni_core::{Boot, Declarations, Module, ModuleId, Problem, Secret, StartupError};
 
 const ID: ModuleId = ModuleId::of("redis");
-const DRIVER: &str = "redis";
+/// The instance a module gets when it names none.
+const DEFAULT_INSTANCE: &str = "main";
 
-/// Declares the `redis` section: named Redis connections.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct RedisModule;
+/// Declares the settings of the Redis instances, which the application names in code: with no names
+/// given, one instance, `main`, which is the default; with several, the first is the default
+/// (env-files contract section 7).
+///
+/// ```
+/// use seroni_redis::RedisModule;
+/// let one = RedisModule::default(); // `main`
+/// let two = RedisModule::with_instances(["main", "sessions"]);
+/// ```
+///
+/// Each instance's keys are ordinary settings: `redis.instances.<name>.url` (required),
+/// `.password` (a secret), `.timeout` and `.pool.max`, given as `REDIS_INSTANCES_MAIN_URL` and so on.
+#[derive(Debug, Clone)]
+pub struct RedisModule {
+    names: Vec<&'static str>,
+}
 
-/// What [`RedisModule`] declared.
+impl Default for RedisModule {
+    fn default() -> Self {
+        Self {
+            names: vec![DEFAULT_INSTANCE],
+        }
+    }
+}
+
+impl RedisModule {
+    /// Instances with these names, the first being the default. No names is `main`.
+    #[must_use]
+    pub fn with_instances(names: impl IntoIterator<Item = &'static str>) -> Self {
+        let names: Vec<&'static str> = names.into_iter().collect();
+        if names.is_empty() {
+            Self::default()
+        } else {
+            Self { names }
+        }
+    }
+}
+
+/// The settings of one declared instance.
 #[derive(Debug, Clone, Copy)]
+struct InstanceSettings {
+    name: &'static str,
+    url: SettingHandle<String, Present>,
+    password: SettingHandle<Secret, Optional>,
+    timeout: SettingHandle<Duration, Present>,
+    pool_max: SettingHandle<i32, Present>,
+}
+
+/// What [`RedisModule`] declared: the instances, the first being the default.
+#[derive(Debug, Clone)]
 pub struct RedisDeclared {
-    instances: InstancesHandle,
+    instances: Vec<InstanceSettings>,
+}
+
+impl RedisDeclared {
+    /// The declared instance names, the default first.
+    pub fn names(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.instances.iter().map(|i| i.name)
+    }
+}
+
+fn instance_key(name: &str, rest: &str) -> Option<Key> {
+    Key::from_text(&format!("redis.instances.{name}.{rest}")).ok()
+}
+
+impl InstanceSettings {
+    fn declare(d: &mut Declarations<'_>, name: &'static str) -> Option<Self> {
+        let (Some(url), Some(password), Some(timeout), Some(pool_max)) = (
+            instance_key(name, "url"),
+            instance_key(name, "password"),
+            instance_key(name, "timeout"),
+            instance_key(name, "pool.max"),
+        ) else {
+            d.problem(
+                Some(&format!("redis.instances.{name}")),
+                "an instance name matches [a-z][a-z0-9_-]*",
+            );
+            return None;
+        };
+        Some(Self {
+            name,
+            url: d.setting(
+                Setting::<String>::new(url, "Connection URL: redis:// or rediss://.").required(),
+            ),
+            password: d.setting(Setting::<Secret>::new(
+                password,
+                "Password; when set it replaces the URL's.",
+            )),
+            timeout: d.setting(
+                Setting::<Duration>::new(
+                    timeout,
+                    "Connection and response timeout (more than 0, at most 5m).",
+                )
+                .default(Duration::from_secs(2))
+                .with_range("0s<..=5m"),
+            ),
+            pool_max: d.setting(
+                Setting::<i32>::new(pool_max, "Pool size (1 to 1000).")
+                    .default(16)
+                    .with_range("1..=1000"),
+            ),
+        })
+    }
+
+    fn read(self, config: &Config) -> Values {
+        Values {
+            name: self.name,
+            url: config.get(self.url),
+            password: config.find(self.password),
+            timeout: config.get(self.timeout),
+            pool_max: config.get(self.pool_max),
+        }
+    }
+}
+
+/// The values of one instance's settings.
+struct Values {
+    name: &'static str,
+    url: String,
+    password: Option<Secret>,
+    timeout: Duration,
+    pool_max: i32,
 }
 
 impl Module for RedisModule {
@@ -42,20 +158,20 @@ impl Module for RedisModule {
     }
 
     fn declare(self, d: &mut Declarations<'_>) -> RedisDeclared {
-        let section = InstanceSection::new("redis", "RedisConnection")
-            .default_driver(DRIVER)
-            .driver(DriverSpec::new(
-                DRIVER,
-                [
-                    KeySpec::new("url", KeyType::String).required(),
-                    KeySpec::new("password", KeyType::Secret),
-                    KeySpec::new("timeout", KeyType::Duration),
-                    KeySpec::new("pool.max", KeyType::Integer),
-                ],
-            ));
-        RedisDeclared {
-            instances: d.instances(section),
+        let mut instances: Vec<InstanceSettings> = Vec::new();
+        for name in self.names {
+            if instances.iter().any(|i| i.name == name) {
+                d.problem(
+                    Some(&format!("redis.instances.{name}")),
+                    "instance named twice",
+                );
+                continue;
+            }
+            if let Some(i) = InstanceSettings::declare(d, name) {
+                instances.push(i);
+            }
         }
+        RedisDeclared { instances }
     }
 }
 
@@ -134,10 +250,14 @@ impl RedisConnections {
     ///
     /// The instances that could not be opened.
     pub async fn connect(boot: &mut Boot, declared: &RedisDeclared) -> Result<Self, StartupError> {
-        let configured = boot.config().instances(declared.instances).clone();
+        let configured: Vec<Values> = declared
+            .instances
+            .iter()
+            .map(|i| i.read(boot.config()))
+            .collect();
         let mut problems = Vec::new();
         let mut by_name = BTreeMap::new();
-        for instance in configured.iter() {
+        for instance in &configured {
             match open(instance).await {
                 Ok(c) => {
                     let check = c.clone();
@@ -154,7 +274,7 @@ impl RedisConnections {
                             }
                         },
                     )?;
-                    by_name.insert(instance.name().to_owned(), c);
+                    by_name.insert(instance.name.to_owned(), c);
                 }
                 Err(ps) => problems.extend(ps),
             }
@@ -163,7 +283,7 @@ impl RedisConnections {
             return Err(StartupError::new(problems));
         }
         Ok(Self {
-            default: configured.default_name().map(str::to_owned),
+            default: configured.first().map(|i| i.name.to_owned()),
             by_name,
         })
     }
@@ -212,13 +332,11 @@ fn key_problem(name: &str, key: &str, message: impl Into<String>) -> Problem {
     )
 }
 
-async fn open(instance: &InstanceConfig) -> Result<RedisConnection, Vec<Problem>> {
-    let name = instance.name();
+async fn open(instance: &Values) -> Result<RedisConnection, Vec<Problem>> {
+    let name = instance.name;
     let mut problems = Vec::new();
 
-    let timeout = instance
-        .duration("timeout")
-        .unwrap_or(Duration::from_secs(2));
+    let timeout = instance.timeout;
     if timeout.is_zero() || timeout > Duration::from_secs(300) {
         problems.push(key_problem(
             name,
@@ -226,12 +344,12 @@ async fn open(instance: &InstanceConfig) -> Result<RedisConnection, Vec<Problem>
             "must be greater than 0 and at most 5m",
         ));
     }
-    let pool_max = instance.integer("pool.max").unwrap_or(16);
+    let pool_max = instance.pool_max;
     if !(1..=1000).contains(&pool_max) {
         problems.push(key_problem(name, "pool.max", "must be 1 to 1000"));
     }
 
-    let url = instance.string("url").unwrap_or_default();
+    let url = instance.url.as_str();
     if !(url.starts_with("redis://") || url.starts_with("rediss://")) {
         problems.push(key_problem(
             name,
@@ -246,7 +364,7 @@ async fn open(instance: &InstanceConfig) -> Result<RedisConnection, Vec<Problem>
     let mut info = url
         .into_connection_info()
         .map_err(|e| vec![problem(name, format!("url is not a redis:// URL: {e}"))])?;
-    if let Some(password) = instance.secret("password").filter(|p| !p.is_empty()) {
+    if let Some(password) = instance.password.as_ref().filter(|p| !p.is_empty()) {
         info.redis.password = Some(password.reveal().to_owned());
     }
     let client =

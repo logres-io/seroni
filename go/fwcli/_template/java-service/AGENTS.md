@@ -11,7 +11,7 @@ version, Error Prone, NullAway (`@NullMarked`), `seroni-errorprone` guardrails a
   `SampleItemsApi` implement the aggregate, its use cases, typed operations and admin section.
 - `src/main/resources/db/migration/sample-items/` holds migrations; `src/main/sql/` holds checked
   queries; `src/main/java-generated/` and `web/openapi.json` are generated and committed.
-- `config/` holds settings; secrets live in the git-ignored `config/secrets.local.yaml` or env vars.
+- `.env` holds the settings of a developer's machine and the tests (`.env.example` lists every setting); secrets live in the git-ignored `.env.local` or env vars. The application's own defaults are `Application.DEFAULTS`.
 
 ## Commands
 
@@ -40,8 +40,8 @@ version, Error Prone, NullAway (`@NullMarked`), `seroni-errorprone` guardrails a
   aggregate table filters on `client_id`.
 - A permission is declared on the `Operation` and checked again in the use case; roles are mapped
   in `Application.java` and declared via `Definitions.in` for `sync`.
-- No secret in the repository: values come from environment variables or `config/secrets.local.yaml`
-  (read only when `APP_ENV` is `local` or `test`).
+- No secret in the repository: values come from environment variables or the git-ignored `.env.local`
+  (`.env` and `.env.local` are read only when `APP_ENV` is `local` or `test`).
 - Never edit generated files (`src/main/java-generated/`, `web/openapi.json`) by hand. Never pass
   `-Dfw.sql.skip=true` (it skips `add-source` and breaks compilation).
 - Tests run against real embedded PostgreSQL (`PostgresFixture` from `seroni-testing`); do not

@@ -89,7 +89,7 @@ class TicketsPlatformTest {
     running =
         TicketsWeb.start(
             AppOptions.builder()
-                .configDirectory(Path.of("config"))
+                .configDirectory(Path.of(""))
                 .environment(env)
                 .instantSource(now::get)
                 .build(),

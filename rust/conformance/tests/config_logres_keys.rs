@@ -3,7 +3,7 @@
 //! two spellings resolve through the real loader with the framework's key rules.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // helpers of a test crate, as tests (clippy.toml)
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fmt;
 use std::fs;
 use std::path::Path;
@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 use seroni_conformance::json;
-use seroni_core::config::{ComponentClaim, Config, Environment};
+use seroni_core::config::{ComponentClaim, Config, Environment, env_name};
 use seroni_core::{AppBuilder, AppName};
 use seroni_logres::{LogresSettings, LogresSettingsDeclared};
 use tracing::field::{Field, Visit};
@@ -246,36 +246,19 @@ fn vector_source(source: &str) -> String {
 
 // ---- the cases ------------------------------------------------------------------------------
 
-/// Flat dotted keys as nested YAML, one scalar each (a JSON string is a YAML double-quoted one).
-fn write_nested(path: &Path, keys: &serde_json::Map<String, Value>) {
-    #[derive(Default)]
-    struct Node {
-        leaf: Option<String>,
-        children: BTreeMap<String, Node>,
-    }
-    let mut root = Node::default();
-    for (k, v) in keys {
-        let mut node = &mut root;
-        for part in k.split('.') {
-            node = node.children.entry(part.to_owned()).or_default();
-        }
-        node.leaf = Some(v.as_str().unwrap().to_owned());
-    }
-    fn emit(node: &Node, indent: &str, out: &mut String) {
-        for (name, child) in &node.children {
-            match &child.leaf {
-                Some(v) => {
-                    out.push_str(&format!("{indent}{name}: {}\n", Value::String(v.clone())));
-                }
-                None => {
-                    out.push_str(&format!("{indent}{name}:\n"));
-                    emit(child, &format!("{indent}  "), out);
-                }
-            }
-        }
-    }
+/// Flat dotted keys as one `NAME="value"` line each, NAME being the key's environment variable.
+fn write_env_file(path: &Path, keys: &serde_json::Map<String, Value>) {
+    let mut names: Vec<&String> = keys.keys().collect();
+    names.sort();
     let mut text = String::new();
-    emit(&root, "", &mut text);
+    for key in names {
+        let value = keys[key].as_str().unwrap();
+        let escaped = value
+            .replace('\\', "\\\\")
+            .replace('"', "\\\"")
+            .replace('\n', "\\n");
+        text.push_str(&format!("{}=\"{escaped}\"\n", env_name(key)));
+    }
     fs::write(path, text).unwrap();
 }
 
@@ -347,7 +330,7 @@ async fn run_case(case: &Value) -> Vec<String> {
         .into_iter()
         .flatten()
     {
-        write_nested(
+        write_env_file(
             &dir.path().join(f["name"].as_str().unwrap()),
             f["keys"].as_object().unwrap(),
         );
@@ -382,7 +365,9 @@ async fn run_case(case: &Value) -> Vec<String> {
             let keys = strings(want.get("keys"));
             let found = e.problems().iter().any(|p| {
                 let text = format!("{} {}", p.key().unwrap_or(""), p.message());
-                p.key() == Some(keys[0].as_str()) && keys[1..].iter().all(|k| text.contains(k))
+                // the first is the problem's key, or the name in the file when it is no setting
+                (p.key() == Some(keys[0].as_str()) || p.message().contains(keys[0].as_str()))
+                    && keys[1..].iter().all(|k| text.contains(k))
             });
             if !found {
                 wrong.push(format!("no problem names {keys:?}: {got:?}"));

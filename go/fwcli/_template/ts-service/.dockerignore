@@ -1,0 +1,6 @@
+# The configuration files are for a developer's machine and the tests; an image gets its values from
+# the deployment's environment, and the framework ignores both files outside local and test.
+.env*
+.cookie-keys.local
+.git
+node_modules/

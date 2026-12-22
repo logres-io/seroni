@@ -31,7 +31,7 @@ class RedisSessionStoreTest extends SessionStoreContract {
   static void startRedis() throws Exception {
     redis = RedisFixture.start();
     Path dir = Files.createTempDirectory("auth-redis");
-    Files.writeString(dir.resolve("application.yaml"), "redis:\n  instances:\n    main: { url: \"" + redis.url() + "\" }\n");
+    Files.writeString(dir.resolve(".env"), "REDIS_INSTANCES_MAIN_URL=" + redis.url() + "\n");
     App fw = App.create("redis", AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
     RedisConnections.declare(fw);
     app = fw.start(RedisConnections::build);

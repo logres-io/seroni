@@ -18,8 +18,7 @@ import java.util.List;
 
 /**
  * Starts an application with a database, a Redis and a memory lock store, then takes a lock on
- * every one. Run it with a PostgreSQL and a Redis reachable at the addresses in {@code
- * config/application.yaml}.
+ * every one. Run it with a PostgreSQL and a Redis reachable at the addresses in {@code .env}.
  */
 public final class LocksDemo {
 
@@ -29,7 +28,7 @@ public final class LocksDemo {
   public static Running<Locks> start(AppOptions options) {
     App app = App.create("locks-demo", options);
     Databases.declare(app);
-    RedisConnections.declare(app);
+    RedisConnections.declare(app, "default");
     Locks.declare(app);
     DatabaseLockStores.declare(app);
 

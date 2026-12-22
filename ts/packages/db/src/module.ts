@@ -6,10 +6,11 @@ import {
   ok,
   startupError,
   type Boot,
-  type ConfigInstance,
   type Declarations,
-  type InstancesHandle,
   type Module,
+  type Presence,
+  type SettingHandle,
+  type SettingSpec,
   type Result,
   type StartupError,
   type StartupProblem,
@@ -22,29 +23,47 @@ export const DATABASE_MODULE_ID = "database";
 
 const MS = 1_000_000n;
 
-/** The keys of one database instance (`database.instances.<name>.<key>`), contract database-and-redis section 1. */
-export const databaseKeys = {
-  url: Setting.string(
-    "url",
-    "jdbc:postgresql://host:port/db, postgres://... or postgresql://... (the jdbc: prefix is dropped)",
-  ).required(),
-  username: Setting.string("username", "User name; wins over one in the URL.").optional(),
-  password: Setting.secret("password", "Password; wins over one in the URL.").optional(),
-  poolMax: Setting.integer("pool.max", "Most connections in the pool (1 to 1000).")
-    .checked(between(1, 1000))
-    .default(10),
-  poolMinIdle: Setting.integer("pool.min-idle", "Idle connections the pool keeps (0 to pool.max).").default(1),
-  poolConnectTimeout: Setting.duration(
-    "pool.connect-timeout",
-    "How long a caller waits for a connection (250ms to 5m).",
-  )
-    .checked(between(250n * MS, 300_000n * MS, formatNanos))
-    .default(5_000n * MS),
-  migrate: Setting.boolean(
-    "migrate",
-    "Whether the migration sets are applied to this instance when it is the default one.",
-  ).default(true),
-} as const;
+/** The grammar of an instance name: a configuration key segment (lower-case letters, digits and hyphens, starting with a letter). */
+const INSTANCE_NAME = /^[a-z][a-z0-9-]*$/;
+
+/**
+ * The settings of one database instance, `database.instances.<name>.<key>`, each read from the environment or `.env`
+ * (`DATABASE_INSTANCES_MAIN_URL`), contract database-and-redis section 1 and env-files contract section 7.
+ */
+export function databaseInstanceSettings(name: string) {
+  const p = `database.instances.${name}.`;
+  return {
+    url: Setting.string(
+      `${p}url`,
+      "jdbc:postgresql://host:port/db, postgres://... or postgresql://... (the jdbc: prefix is dropped)",
+    ).required(),
+    username: Setting.string(`${p}username`, "User name; wins over one in the URL.").optional(),
+    password: Setting.secret(`${p}password`, "Password; wins over one in the URL.").optional(),
+    poolMax: Setting.integer(`${p}pool.max`, "Most connections in the pool (1 to 1000).")
+      .checked(between(1, 1000))
+      .default(10),
+    poolMinIdle: Setting.integer(`${p}pool.min-idle`, "Idle connections the pool keeps (0 to pool.max).").default(1),
+    poolConnectTimeout: Setting.duration(
+      `${p}pool.connect-timeout`,
+      "How long a caller waits for a connection (250ms to 5m).",
+    )
+      .checked(between(250n * MS, 300_000n * MS, formatNanos))
+      .default(5_000n * MS),
+    migrate: Setting.boolean(
+      `${p}migrate`,
+      "Whether the migration sets are applied to this instance when it is the default one.",
+    ).default(true),
+  } as const;
+}
+
+/** Options of `databaseModule`. */
+export interface DatabaseModuleOptions {
+  /**
+   * The names of the instances, given in code (env-files contract section 7): each one's settings are
+   * `database.instances.<name>.url` and the others, and the first is the default instance. `["main"]` when absent.
+   */
+  readonly instances?: readonly string[];
+}
 
 export interface DatabaseConnectOptions {
   readonly tracer?: StatementTracer;
@@ -52,8 +71,9 @@ export interface DatabaseConnectOptions {
 
 /** What `app.module(DatabaseModule)` gives back. */
 export interface DatabaseDeclared {
-  readonly instances: InstancesHandle;
-  /** Opens a pool per configured instance and pings it; a health check `database:<name>` each; closed at shutdown. */
+  /** The names of the declared instances, the first being the default. */
+  readonly names: readonly string[];
+  /** Opens a pool per declared instance and pings it; a health check `database:<name>` each; closed at shutdown. */
   connect(
     boot: Boot,
     factory: SqlClientFactory,
@@ -84,10 +104,18 @@ export function checkPostgresUrl(raw: string): string | undefined {
   return undefined;
 }
 
-function instanceProblems(path: string, name: string, inst: ConfigInstance): StartupProblem[] {
+type InstanceSettings = ReturnType<typeof databaseInstanceSettings>;
+type InstanceHandles = {
+  readonly [K in keyof InstanceSettings]: SettingHandle<
+    InstanceSettings[K] extends SettingSpec<infer T, Presence> ? T : never,
+    InstanceSettings[K] extends SettingSpec<unknown, infer P> ? P : never
+  >;
+};
+
+function instanceProblems(name: string, max: number, minIdle: number, url: string): StartupProblem[] {
   const problems: StartupProblem[] = [];
-  const full = `${path}.instances.${name}`;
-  const urlProblem = checkPostgresUrl(inst.get(databaseKeys.url));
+  const full = `database.instances.${name}`;
+  const urlProblem = checkPostgresUrl(url);
   if (urlProblem !== undefined) {
     problems.push({
       module: DATABASE_MODULE_ID,
@@ -95,8 +123,6 @@ function instanceProblems(path: string, name: string, inst: ConfigInstance): Sta
       message: `module '${DATABASE_MODULE_ID}': key '${full}.url': ${urlProblem}`,
     });
   }
-  const max = inst.get(databaseKeys.poolMax);
-  const minIdle = inst.get(databaseKeys.poolMinIdle);
   if (minIdle < 0 || minIdle > max) {
     problems.push({
       module: DATABASE_MODULE_ID,
@@ -107,78 +133,113 @@ function instanceProblems(path: string, name: string, inst: ConfigInstance): Sta
   return problems;
 }
 
-export const DatabaseModule: Module<DatabaseDeclared> = {
-  id: DATABASE_MODULE_ID,
-  declare(d: Declarations): DatabaseDeclared {
-    const instances = d.instances({
-      path: "database",
-      capability: "database",
-      keys: Object.values(databaseKeys),
-    });
-    const connect: DatabaseDeclared["connect"] = async (boot, factory, opts) => {
-      const section = boot.config.instances(instances.path);
-      const problems: StartupProblem[] = [];
-      const configs: DatabaseInstanceConfig[] = [];
-      for (const name of section.names) {
-        const inst = section.byName.get(name);
-        if (inst === undefined) continue;
-        const bad = instanceProblems(instances.path, name, inst);
-        if (bad.length > 0) {
-          problems.push(...bad);
+/**
+ * The database module with its instances named in code (env-files contract section 7): `databaseModule()` declares
+ * `main`; `databaseModule({ instances: ["main", "reporting"] })` declares two, the first being the default.
+ */
+export function databaseModule(opts: DatabaseModuleOptions = {}): Module<DatabaseDeclared> {
+  const names = opts.instances ?? ["main"];
+  return {
+    id: DATABASE_MODULE_ID,
+    declare(d: Declarations): DatabaseDeclared {
+      const instances: { readonly name: string; readonly h: InstanceHandles }[] = [];
+      const nameProblems: StartupProblem[] = [];
+      const seen = new Set<string>();
+      for (const name of names) {
+        const bad = !INSTANCE_NAME.test(name)
+          ? "an instance name is lower-case letters, digits and hyphens, starting with a letter"
+          : seen.has(name)
+            ? "named twice"
+            : undefined;
+        if (bad !== undefined) {
+          const key = `database.instances.${name}`;
+          nameProblems.push({ module: DATABASE_MODULE_ID, key, message: `module '${DATABASE_MODULE_ID}': key '${key}': ${bad}` });
           continue;
         }
-        const username = inst.get(databaseKeys.username);
-        const password = inst.get(databaseKeys.password)?.reveal();
-        const options: SqlClientOptions = {
-          url: inst.get(databaseKeys.url),
-          ...(username !== undefined && username !== "" ? { username } : {}),
-          ...(password !== undefined && password !== "" ? { password } : {}),
-          maxConnections: inst.get(databaseKeys.poolMax),
-          minIdle: inst.get(databaseKeys.poolMinIdle),
-          connectTimeoutMs: Number(inst.get(databaseKeys.poolConnectTimeout) / MS),
-        };
-        configs.push({ name, options, migrate: inst.get(databaseKeys.migrate) });
+        seen.add(name);
+        const s = databaseInstanceSettings(name);
+        instances.push({
+          name,
+          h: {
+            url: d.setting(s.url),
+            username: d.setting(s.username),
+            password: d.setting(s.password),
+            poolMax: d.setting(s.poolMax),
+            poolMinIdle: d.setting(s.poolMinIdle),
+            poolConnectTimeout: d.setting(s.poolConnectTimeout),
+            migrate: d.setting(s.migrate),
+          },
+        });
       }
-      if (problems.length > 0) return err(startupError(problems));
-      if (configs.length === 0) {
-        return err(
-          startupError([
-            {
-              module: DATABASE_MODULE_ID,
-              key: "database.instances",
-              message: `module '${DATABASE_MODULE_ID}': key 'database.instances': no instance is configured; give database.instances.<name>.url in a config file`,
-            },
-          ]),
-        );
-      }
-      return Databases.connect(configs, factory, {
-        ...(section.default !== undefined ? { defaultName: section.default } : {}),
-        boot,
-        ...(opts?.tracer !== undefined ? { tracer: opts.tracer } : {}),
-      });
-    };
-    const migrate: DatabaseDeclared["migrate"] = async (boot, dbs) => {
-      if (!dbs.shouldMigrateDefault()) {
-        boot.logger.info("database: migrate is false on the default instance, so no migration is applied");
-        return ok(undefined);
-      }
-      const res = await runMigrations(dbs.defaultDb(), boot.migrationSets, boot.crypto, boot.logger);
-      return res.ok ? ok(undefined) : err(res.error);
-    };
-    return {
-      instances,
-      connect,
-      migrate,
-      async build(boot, factory, opts) {
-        const dbs = await connect(boot, factory, opts);
-        if (!dbs.ok) return dbs;
-        const mig = await migrate(boot, dbs.value);
-        if (!mig.ok) {
-          await dbs.value.close();
-          return err(mig.error);
+      const connect: DatabaseDeclared["connect"] = async (boot, factory, connectOpts) => {
+        if (nameProblems.length > 0) return err(startupError(nameProblems));
+        const problems: StartupProblem[] = [];
+        const configs: DatabaseInstanceConfig[] = [];
+        for (const { name, h } of instances) {
+          const url = boot.read(h.url);
+          const max = boot.read(h.poolMax);
+          const minIdle = boot.read(h.poolMinIdle);
+          const bad = instanceProblems(name, max, minIdle, url);
+          if (bad.length > 0) {
+            problems.push(...bad);
+            continue;
+          }
+          const username = boot.read(h.username);
+          const password = boot.read(h.password)?.reveal();
+          const options: SqlClientOptions = {
+            url,
+            ...(username !== undefined && username !== "" ? { username } : {}),
+            ...(password !== undefined && password !== "" ? { password } : {}),
+            maxConnections: max,
+            minIdle,
+            connectTimeoutMs: Number(boot.read(h.poolConnectTimeout) / MS),
+          };
+          configs.push({ name, options, migrate: boot.read(h.migrate) });
         }
-        return dbs;
-      },
-    };
-  },
-};
+        if (problems.length > 0) return err(startupError(problems));
+        if (configs.length === 0) {
+          return err(
+            startupError([
+              {
+                module: DATABASE_MODULE_ID,
+                key: "database.instances",
+                message: `module '${DATABASE_MODULE_ID}': key 'database.instances': no instance is declared; name one in databaseModule({ instances: [...] })`,
+              },
+            ]),
+          );
+        }
+        return Databases.connect(configs, factory, {
+          defaultName: configs[0]!.name,
+          boot,
+          ...(connectOpts?.tracer !== undefined ? { tracer: connectOpts.tracer } : {}),
+        });
+      };
+      const migrate: DatabaseDeclared["migrate"] = async (boot, dbs) => {
+        if (!dbs.shouldMigrateDefault()) {
+          boot.logger.info("database: migrate is false on the default instance, so no migration is applied");
+          return ok(undefined);
+        }
+        const res = await runMigrations(dbs.defaultDb(), boot.migrationSets, boot.crypto, boot.logger);
+        return res.ok ? ok(undefined) : err(res.error);
+      };
+      return {
+        names: instances.map((i) => i.name),
+        connect,
+        migrate,
+        async build(boot, factory, buildOpts) {
+          const dbs = await connect(boot, factory, buildOpts);
+          if (!dbs.ok) return dbs;
+          const mig = await migrate(boot, dbs.value);
+          if (!mig.ok) {
+            await dbs.value.close();
+            return err(mig.error);
+          }
+          return dbs;
+        },
+      };
+    },
+  };
+}
+
+/** The database module with one instance, `main`. */
+export const DatabaseModule: Module<DatabaseDeclared> = databaseModule();

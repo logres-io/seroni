@@ -101,15 +101,7 @@ class PushListenersTest {
     PostgresFixture p = pg();
     String name = "ui_push_" + NEXT.incrementAndGet();
     p.createDatabase(name);
-    Files.writeString(
-        dir.resolve("application.yaml"),
-        """
-        database:
-          default: main
-          instances:
-            main: { url: %s, username: %s, password: %s }
-        """
-            .formatted(p.jdbcUrl(name), p.username(), p.password()));
+    p.writeEnvFilesAt(dir, "main", p.jdbcUrl(name), "");
     // a key for this test, made now: never a literal in the repository
     byte[] seed = new byte[32];
     new SecureRandom().nextBytes(seed);

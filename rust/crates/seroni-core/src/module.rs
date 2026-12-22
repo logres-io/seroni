@@ -1,5 +1,5 @@
-//! Modules: declaration only (Rust design section 1.1). A module declares settings, instance
-//! sections and migration sets, and returns typed handles for what it declared. Building services
+//! Modules: declaration only (Rust design section 1.1). A module declares settings and migration
+//! sets, and returns typed handles for what it declared. Building services
 //! is the application's own `build` function; there is no container.
 
 use std::borrow::Cow;
@@ -12,10 +12,9 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::config::{
-    ComponentClaim, Declared, DeclaredSection, InstanceSection, InstancesHandle, SectionSchema,
-    Setting, SettingHandle, SettingSchema, SettingType, format_aligned_table,
-    render_config_schema_json, render_config_schema_table, render_config_schema_yaml,
-    section_schema_of, setting_schema_of, write_json_string,
+    ComponentClaim, Declared, Setting, SettingHandle, SettingSchema, SettingType,
+    format_aligned_table, render_config_schema_env, render_config_schema_json,
+    render_config_schema_table, setting_schema_of, write_json_string,
 };
 use crate::problem::Problem;
 
@@ -83,7 +82,7 @@ pub trait Module {
     /// The module's id.
     fn id(&self) -> ModuleId;
 
-    /// Declares settings, instance sections and migration sets.
+    /// Declares settings and migration sets.
     fn declare(self, d: &mut Declarations<'_>) -> Self::Declared;
 }
 
@@ -174,8 +173,7 @@ pub struct CommandInfo {
 }
 
 /// Read-only snapshot of everything modules declared during the declaration phase: registered
-/// module ids, CLI commands, configuration setting schemas, instance section schemas, and claimed
-/// configuration components.
+/// module ids, CLI commands, configuration setting schemas, and claimed configuration components.
 ///
 /// Passed to [`DeclarationCommand::run_with_snapshot`] and returned by
 /// [`crate::AppBuilder::declared_snapshot`].
@@ -187,8 +185,6 @@ pub struct DeclaredSnapshot {
     pub commands: Vec<CommandInfo>,
     /// Declared top-level setting schemas sorted by key.
     pub settings: Vec<SettingSchema>,
-    /// Declared instance section schemas sorted by section path.
-    pub sections: Vec<SectionSchema>,
     /// Claimed top-level configuration components sorted by component name.
     pub claimed_components: Vec<ComponentClaim>,
     /// Claimed legacy components (config-and-code contract section 8a) sorted by component name.
@@ -241,30 +237,23 @@ impl DeclaredSnapshot {
         out
     }
 
-    /// Formats declared commands as deterministic YAML.
-    #[must_use]
-    pub fn commands_yaml(&self) -> String {
-        serde_norway::to_string(&self.commands).unwrap_or_default()
-    }
-
-    /// Formats declared settings and sections as an aligned table matching Go & Java
-    /// `config-schema`.
+    /// Formats declared settings as an aligned table matching Go & Java `config-schema`.
     #[must_use]
     pub fn config_schema_table(&self) -> String {
-        render_config_schema_table(&self.settings, &self.sections)
+        render_config_schema_table(&self.settings)
     }
 
-    /// Formats declared settings and sections as deterministic JSON matching Go's
-    /// `config-schema --json`.
+    /// Formats declared settings as deterministic JSON matching Go's `config-schema --json`.
     #[must_use]
     pub fn config_schema_json(&self) -> String {
-        render_config_schema_json(&self.settings, &self.sections)
+        render_config_schema_json(&self.settings)
     }
 
-    /// Formats declared settings and sections as deterministic YAML.
+    /// Formats declared settings as the commented `.env` lines of `config-schema --env`
+    /// (env-files contract section 9): an application's `.env.example`.
     #[must_use]
-    pub fn config_schema_yaml(&self) -> String {
-        render_config_schema_yaml(&self.settings, &self.sections)
+    pub fn config_schema_env(&self) -> String {
+        render_config_schema_env(&self.settings)
     }
 }
 
@@ -301,7 +290,6 @@ pub trait DeclarationCommand: Send + Sync {
 pub(crate) struct DeclState {
     pub(crate) modules: Vec<ModuleId>,
     pub(crate) settings: Vec<Declared>,
-    pub(crate) sections: Vec<DeclaredSection>,
     pub(crate) migrations: Vec<MigrationSet>,
     pub(crate) claims: Vec<ComponentClaim>,
     pub(crate) legacy_claims: Vec<ComponentClaim>,
@@ -318,16 +306,6 @@ impl DeclState {
             .map(|d| setting_schema_of(&d.module, d.setting.as_ref()))
             .collect();
         out.sort_by(|a, b| a.key.cmp(&b.key).then_with(|| a.module.cmp(&b.module)));
-        out
-    }
-
-    pub(crate) fn section_schemas(&self) -> Vec<SectionSchema> {
-        let mut out: Vec<SectionSchema> = self
-            .sections
-            .iter()
-            .map(|s| section_schema_of(&s.module, &s.section))
-            .collect();
-        out.sort_by(|a, b| a.path.cmp(&b.path).then_with(|| a.module.cmp(&b.module)));
         out
     }
 
@@ -370,7 +348,6 @@ impl DeclState {
             modules: self.modules.clone(),
             commands,
             settings: self.setting_schemas(),
-            sections: self.section_schemas(),
             claimed_components,
             claimed_legacy_components,
         }
@@ -432,16 +409,12 @@ impl<'a> Declarations<'a> {
         }
     }
 
-    /// Declares a capability's instance section and its drivers.
-    pub fn instances(&mut self, section: InstanceSection) -> InstancesHandle {
-        let handle = InstancesHandle {
-            section: section.section(),
-        };
-        self.state.sections.push(DeclaredSection {
-            module: self.module.as_str().to_owned(),
-            section,
-        });
-        handle
+    /// Records a start-up problem of this module's declarations (a bad instance name, for
+    /// example), reported with every other configuration problem.
+    pub fn problem(&mut self, key: Option<&str>, message: impl Into<String>) {
+        self.state
+            .problems
+            .push(Problem::new(Some(self.module.as_str()), key, message));
     }
 
     /// Contributes a migration set, applied in declaration order to the default database instance.

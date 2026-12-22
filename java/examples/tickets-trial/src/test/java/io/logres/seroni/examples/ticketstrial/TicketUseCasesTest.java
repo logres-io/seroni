@@ -84,7 +84,7 @@ class TicketUseCasesTest {
     running =
         TicketsCore.start(
             AppOptions.builder()
-                .configDirectory(Path.of("config"))
+                .configDirectory(Path.of(""))
                 .environment(
                     Map.of(
                         "APP_ENV", "ci",

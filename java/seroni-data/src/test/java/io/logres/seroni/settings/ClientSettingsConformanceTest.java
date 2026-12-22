@@ -384,14 +384,7 @@ class ClientSettingsConformanceTest {
   private Run start() throws IOException {
     pg.reset();
     Path cfg = Files.createTempDirectory(dir, "app");
-    Files.writeString(
-        cfg.resolve("application.yaml"),
-        """
-        database:
-          instances:
-            main: { url: %s, username: %s, password: %s }
-        """
-            .formatted(pg.jdbcUrl(), pg.username(), pg.password()));
+    pg.writeEnvFiles(cfg, "main");
     App fw = App.create("app", AppOptions.builder().configDirectory(cfg).environment(Map.of()).build());
     Databases.declare(fw);
     UseCases.declare(fw);

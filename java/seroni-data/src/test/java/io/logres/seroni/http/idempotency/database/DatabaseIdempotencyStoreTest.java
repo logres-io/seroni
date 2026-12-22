@@ -84,17 +84,11 @@ class DatabaseIdempotencyStoreTest extends IdempotencyStoreContract {
   void theModuleMigratesTheTableAndProvidesTheStore() throws Exception {
     String database = "idem_module_" + Long.toHexString(System.nanoTime());
     pg.execute("CREATE DATABASE " + database);
-    Files.writeString(
-        dir.resolve("application.yaml"),
-        """
-        database:
-          instances:
-            main: { url: %s, username: %s, password: %s }
-        idempotency:
-          retention: 2h
-          wait: 3s
-          in-flight-timeout: 1m
-        """.formatted(pg.jdbcUrl(database), pg.username(), pg.password()));
+    pg.writeEnvFilesAt(
+        dir,
+        "main",
+        pg.jdbcUrl(database),
+        "IDEMPOTENCY_RETENTION=2h\nIDEMPOTENCY_WAIT=3s\nIDEMPOTENCY_IN_FLIGHT_TIMEOUT=1m\n");
     App fw =
         App.create(
             "app",

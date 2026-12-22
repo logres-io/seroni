@@ -95,15 +95,7 @@ class WorkflowTest {
   void fullExpenseApprovalLifecycleInServiceMode(@TempDir Path dir) throws Exception {
     MutableClock clock = new MutableClock(Instant.parse("2026-12-11T09:00:00Z"));
     String jdbcUrl = newDb();
-    Files.writeString(
-        dir.resolve("application.yaml"),
-        """
-        database:
-          default: main
-          instances:
-            main: { url: %s, username: %s, password: %s }
-        """
-            .formatted(jdbcUrl, pg().username(), pg().password()));
+    pg().writeEnvFilesAt(dir, "main", jdbcUrl, "");
 
     App app =
         App.create(
@@ -300,15 +292,7 @@ class WorkflowTest {
     // ctx.dispatcher() and ctx.events().
     MutableClock clock = new MutableClock(Instant.parse("2026-12-11T12:00:00Z"));
     String jdbcUrl = newDb();
-    Files.writeString(
-        dir.resolve("application.yaml"),
-        """
-        database:
-          default: main
-          instances:
-            main: { url: %s, username: %s, password: %s }
-        """
-            .formatted(jdbcUrl, pg().username(), pg().password()));
+    pg().writeEnvFilesAt(dir, "main", jdbcUrl, "");
 
     // Apply only the workflow migration (no outbox table needed in direct function mode!).
     App migrator =

@@ -9,8 +9,6 @@ import {
   type ComponentClaim,
   type ConfigSnapshot,
   type DeclaredSetting,
-  type InstanceSectionSpec,
-  type InstancesHandle,
   type Presence,
   type SettingHandle,
   type SettingSpec,
@@ -73,8 +71,6 @@ export interface Declarations {
    * under a component nobody claims is still read.
    */
   claimLegacyComponent(component: string): void;
-  /** Declares an instance section (`<path>.default`, `<path>.instances.<name>.<key>`), read with `boot.config.instances(path)`. */
-  instances(section: Omit<InstanceSectionSpec, "module">): InstancesHandle;
 }
 
 /** What a declaration-phase command writes to: the process's standard output unless a test gives its own. */
@@ -128,7 +124,19 @@ export interface Boot {
 
 export interface AppDeclareOptions {
   readonly name: string;
+  /** Where `.env` and `.env.local` are read (env-files contract section 2): the working directory when absent. */
   readonly configDir?: string;
+  /**
+   * The application's defaults for declared settings, its own or the framework's (env-files contract section 6): text,
+   * parsed and range-checked like a value from a file, by dotted key. They are above a declaration's default and below
+   * `.env`, `.env.local` and the environment, so a deployment can still change every value. A key that no module
+   * declares, and a secret, fail the start.
+   *
+   * ```ts
+   * App.declare({ name: "orders", defaults: { "logres.application": "orders", "app.shutdown.drain": "20s" } })
+   * ```
+   */
+  readonly defaults?: Readonly<Record<string, string>>;
   readonly fs?: FileSystemPort;
   readonly env?: EnvironmentPort;
   readonly clock?: Clock;
@@ -207,7 +215,6 @@ export const App = {
   declare(opts: AppDeclareOptions): Declaring {
     const declarations: DeclaredSetting[] = [];
     const migrationSets: MigrationSetRef[] = [];
-    const sections: InstanceSectionSpec[] = [];
     const claims: ComponentClaim[] = [{ module: CORE, component: "app" }];
     const legacyClaims: ComponentClaim[] = [];
     const declarationCommands = new Map<string, { readonly module: string; readonly run: DeclarationCommandRun }>();
@@ -242,7 +249,7 @@ export const App = {
     declarationCommands.set("config-schema", {
       module: CORE,
       run: async (args, out) => {
-        out.write(configSchemaText(declarations, sections, args));
+        out.write(configSchemaText(declarations, args));
         return 0;
       },
     });
@@ -275,10 +282,6 @@ export const App = {
           claimLegacyComponent: (component) => {
             legacyClaims.push({ module: mod.id, component });
           },
-          instances: (section) => {
-            sections.push({ ...section, module: mod.id });
-            return { path: section.path };
-          },
         };
         return mod.declare(d);
       },
@@ -299,11 +302,11 @@ export const App = {
           declarations,
           fs,
           env,
-          sections,
           claims,
           legacyClaims,
           removed: FRAMEWORK_REMOVED_KEYS,
           ...(opts.configDir !== undefined ? { configDir: opts.configDir } : {}),
+          ...(opts.defaults !== undefined ? { defaults: opts.defaults } : {}),
         });
         if (!cfgRes.ok) return cfgRes;
         const config = cfgRes.value;
@@ -327,7 +330,9 @@ export const App = {
         // a logger given in code is used as it is
         const logger =
           opts.logger ?? (format === "text" ? textLogger : jsonLogger)({ clock, level: config.get(core.logLevel) });
-        // once configuration has loaded, before any module is built: one warning per setting, never a value
+        // once configuration has loaded, before any module is built: a file that is ignored or a name that is no setting,
+        // and one warning per legacy spelling; never a value
+        for (const w of config.warnings) logger.warn(w);
         for (const u of config.legacyUses) {
           logger.warn(`configuration key '${u.legacyKey}' is a legacy spelling of '${u.key}'; rename it`, {
             legacyKey: u.legacyKey,

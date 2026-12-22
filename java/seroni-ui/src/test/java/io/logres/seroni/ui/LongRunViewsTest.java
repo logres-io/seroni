@@ -148,15 +148,7 @@ class LongRunViewsTest {
     PostgresFixture p = pg();
     String name = "ui_longrun_" + NEXT.incrementAndGet();
     p.createDatabase(name);
-    Files.writeString(
-        dir.resolve("application.yaml"),
-        """
-        database:
-          default: main
-          instances:
-            main: { url: %s, username: %s, password: %s }
-        """
-            .formatted(p.jdbcUrl(name), p.username(), p.password()));
+    p.writeEnvFilesAt(dir, "main", p.jdbcUrl(name), "");
     // keys for this test, made now: never a literal in the repository
     SecureRandom random = new SecureRandom();
     byte[] seed = new byte[32];

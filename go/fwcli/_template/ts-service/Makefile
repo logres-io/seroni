@@ -15,7 +15,7 @@
 # add RUNTIME=node to any of these (make test RUNTIME=node). Bun installs the packages for both.
 
 RUNTIME ?= bun
-COOKIE_KEY_FILE := config/cookie-keys.local
+COOKIE_KEY_FILE := .cookie-keys.local
 
 ifeq ($(RUNTIME),node)
 TEST := node --test
@@ -46,10 +46,10 @@ openapi:
 
 # AUTH_COOKIE_KEYS seals the cookie of a sign-in in progress. This machine's key is made once.
 run: $(COOKIE_KEY_FILE)
-	APP_ENV=local AUTH_COOKIE_KEYS="$${AUTH_COOKIE_KEYS:-$$(cat $(COOKIE_KEY_FILE))}" $(RUNTIME) src/main.ts serve
+	APP_ENV=local LOGRES_ENABLED=true AUTH_COOKIE_KEYS="$${AUTH_COOKIE_KEYS:-$$(cat $(COOKIE_KEY_FILE))}" $(RUNTIME) src/main.ts serve
 
 sync: $(COOKIE_KEY_FILE)
-	APP_ENV=local AUTH_COOKIE_KEYS="$${AUTH_COOKIE_KEYS:-$$(cat $(COOKIE_KEY_FILE))}" $(RUNTIME) src/main.ts sync
+	APP_ENV=local LOGRES_ENABLED=true AUTH_COOKIE_KEYS="$${AUTH_COOKIE_KEYS:-$$(cat $(COOKIE_KEY_FILE))}" $(RUNTIME) src/main.ts sync
 
 cookie-key:
 	@$(RUNTIME) -e 'console.log("k1:" + require("node:crypto").randomBytes(32).toString("base64url"))'

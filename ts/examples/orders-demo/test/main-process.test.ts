@@ -48,7 +48,7 @@ function freePort(): Promise<number> {
 }
 
 describe("orders-demo main.ts as a real process", () => {
-  it("starts from config/application.yaml and the environment, serves over HTTP against PostgreSQL, and stops on SIGTERM", { timeout: 60_000 }, async () => {
+  it("starts from .env and the environment, serves over HTTP against PostgreSQL, and stops on SIGTERM", { timeout: 60_000 }, async () => {
     iso = await createIsolatedDatabase(pg.baseUrl, createSqlClient);
     const port = await freePort();
     provider = await startProvider();

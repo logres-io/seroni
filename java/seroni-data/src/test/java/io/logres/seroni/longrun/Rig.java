@@ -352,20 +352,13 @@ final class Rig implements AutoCloseable {
   static DeclaredApp declareApp(Options o, Path dir, String database, TestClock clock) throws Exception {
     Files.createDirectories(dir);
     var pg = Pg.fixture();
-    Files.writeString(
-        dir.resolve("application.yaml"),
-        """
-        database:
-          default: main
-          instances:
-            main: { url: %s, username: %s, password: %s }
-        """
-            .formatted(database, pg.username(), pg.password()));
+    pg.writeEnvFilesAt(dir, "main", database, "");
     // keys for this test, made now: never a literal in the repository
     SecureRandom random = new SecureRandom();
     byte[] seed = new byte[32];
     random.nextBytes(seed);
     Map<String, String> env = new LinkedHashMap<>();
+    env.putAll(pg.env("main", database));
     env.put("APP_ENV", "test");
     env.put("PUSH_TICKET_KEY", "test:" + Base64.getUrlEncoder().withoutPadding().encodeToString(seed));
     // the repair loop is off unless a test turns it on: the tests call repair() themselves

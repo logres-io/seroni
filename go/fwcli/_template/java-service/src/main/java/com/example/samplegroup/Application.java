@@ -79,8 +79,14 @@ public final class Application {
    * @return the declared application
    */
   public static App declare() {
-    return declareAll(AppOptions.defaults()).app();
+    return declareAll(AppOptions.builder().applicationDefaults(DEFAULTS).build()).app();
   }
+
+  /**
+   * The application's own defaults: the values that are the same in every deployment, by setting
+   * key. They sit under {@code .env}, {@code .env.local} and the environment.
+   */
+  public static final Map<String, String> DEFAULTS = Map.of("logres.application", "sample-app");
 
   private static Declared declareAll(AppOptions options) {
     App app = App.create("sample-app", options);
@@ -273,7 +279,7 @@ public final class Application {
    * @param args CLI arguments
    */
   public static void main(String[] args) {
-    Declared declared = declareAll(AppOptions.builder().shutdownHook(true).build());
+    Declared declared = declareAll(AppOptions.builder().shutdownHook(true).applicationDefaults(DEFAULTS).build());
     switch (declared.app().launch(args, boot -> build(boot, declared))) {
       case App.LaunchResult.Ran<?> ran -> System.exit(ran.exitCode());
       case App.LaunchResult.Started<?> started -> {}

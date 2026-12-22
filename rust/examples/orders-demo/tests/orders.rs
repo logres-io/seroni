@@ -34,7 +34,7 @@ fn conformance(file: &str) -> PathBuf {
 
 async fn start_on(db: &TestDatabase, policies: Policies) -> Demo {
     let mut app = AppBuilder::new(AppName::of("orders-demo"))
-        .config_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/config"))
+        .config_dir(env!("CARGO_MANIFEST_DIR"))
         .environment(Environment::from_pairs([
             ("DATABASE_INSTANCES_MAIN_URL", db.jdbc_url.as_str()),
             ("DATABASE_INSTANCES_MAIN_USERNAME", db.username.as_str()),

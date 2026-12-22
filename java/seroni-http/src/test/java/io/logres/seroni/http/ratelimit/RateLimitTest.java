@@ -548,7 +548,7 @@ class RateLimitTest {
 
   @Test
   void limitersAreBuiltInCodeFromTheApplicationsOwnSettings() throws IOException {
-    Files.writeString(dir.resolve("application.yaml"), "ingest:\n  rate-limit: 20\n  rate-period: 10s\n");
+    Files.writeString(dir.resolve(".env"), "INGEST_RATE_LIMIT=20\nINGEST_RATE_PERIOD=10s\n");
     App app =
         App.create(
             "ingest",

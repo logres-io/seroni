@@ -1,14 +1,11 @@
-//! Configuration through the application builder: sources and their order, problems, instance
-//! sections (core contract sections 2 and 4).
+//! Configuration through the application builder: sources and their order, application defaults,
+//! `.env` files, problems (core contract section 4 and the env-files contract).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // helpers of a test crate, as tests (clippy.toml)
 
 use std::fs;
 use std::time::Duration;
 
-use seroni_core::config::{
-    DriverSpec, Environment, InstanceSection, InstancesHandle, Key, KeySpec, KeyType, Optional,
-    Present, Setting, SettingHandle,
-};
+use seroni_core::config::{Environment, Key, Optional, Present, Setting, SettingHandle};
 use seroni_core::{AppBuilder, AppName, Declarations, Module, ModuleId, Secret, StartupError};
 
 const PORT: Setting<i32, Present> = Setting::new(Key::of("svc.port"), "port").default(8080);
@@ -28,7 +25,6 @@ struct SvcHandles {
     timeout: SettingHandle<Duration, Present>,
     password: SettingHandle<Secret, Optional>,
     tags: SettingHandle<Vec<String>, Present>,
-    stores: InstancesHandle,
 }
 
 impl Module for Svc {
@@ -44,19 +40,6 @@ impl Module for Svc {
             timeout: d.setting(TIMEOUT),
             password: d.setting(PASSWORD),
             tags: d.setting(TAGS),
-            stores: d.instances(
-                InstanceSection::new("stores", "Store")
-                    .driver(DriverSpec::new("memory", []))
-                    .driver(DriverSpec::new(
-                        "remote",
-                        [
-                            KeySpec::new("url", KeyType::String).required(),
-                            KeySpec::new("pool.max", KeyType::Integer),
-                            KeySpec::new("password", KeyType::Secret),
-                        ],
-                    ))
-                    .not_compiled("redis", "`redis` of fw-store"),
-            ),
         }
     }
 }
@@ -77,7 +60,7 @@ fn lines(e: &StartupError, dir: &tempfile::TempDir) -> Vec<String> {
     let prefix = format!("{}/", dir.path().display());
     e.problems()
         .iter()
-        .map(|p| p.to_string().replace(&prefix, "config/"))
+        .map(|p| p.to_string().replace(&prefix, ""))
         .collect()
 }
 
@@ -86,11 +69,10 @@ async fn sources_in_order_and_typed_reads() {
     let dir = tempfile::tempdir().unwrap();
     write(
         &dir,
-        "application.yaml",
-        "svc:\n  name: from-file\n  port: 1\n  note: n\n  tags: [x, y]\n",
+        ".env",
+        "SVC_NAME=from-file\nSVC_PORT=1\nSVC_NOTE=n\nSVC_TAGS=x, y\nSVC_TIMEOUT=9s\n",
     );
-    write(&dir, "application-test.yaml", "svc:\n  port: 2\n");
-    write(&dir, "secrets.local.yaml", "svc:\n  password: hunter2\n");
+    write(&dir, ".env.local", "SVC_PORT=2\nSVC_PASSWORD=hunter2\n");
     let (app, h) = app(
         &dir,
         &[
@@ -99,6 +81,7 @@ async fn sources_in_order_and_typed_reads() {
             ("SVC_TIMEOUT", "PT0.5S"),
         ],
     );
+    let app = app.defaults([("svc.tags", "from-code"), ("svc.timeout", "7s")]);
     let c = app.configure().await.unwrap();
     let cfg = c.config();
     assert_eq!(cfg.environment(), "test");
@@ -108,19 +91,54 @@ async fn sources_in_order_and_typed_reads() {
     assert_eq!(cfg.get(h.timeout), Duration::from_millis(500));
     assert_eq!(cfg.find(h.password).unwrap().reveal(), "hunter2");
     assert_eq!(cfg.get(h.tags), vec!["x".to_owned(), "y".to_owned()]);
-    assert!(cfg.instances(h.stores).is_empty());
+    assert!(cfg.warnings().is_empty());
 }
 
 #[tokio::test]
-async fn secrets_local_is_ignored_outside_local_and_test() {
+async fn application_defaults_sit_above_the_declaration_and_below_every_file() {
     let dir = tempfile::tempdir().unwrap();
-    write(&dir, "secrets.local.yaml", "svc:\n  name: secret-file\n");
-    let (app, _h) = app(&dir, &[("APP_ENV", "prod")]);
-    let e = app.configure().await.unwrap_err();
+    write(&dir, ".env", "SVC_NAME=x\n");
+    let (app, h) = app(&dir, &[]);
+    let app = app.defaults([("svc.port", "9000"), ("svc.note", "from-code")]);
+    let c = app.configure().await.unwrap();
+    assert_eq!(c.config().get(h.port), 9000);
+    assert_eq!(c.config().find(h.note).as_deref(), Some("from-code"));
+    let status = c
+        .config()
+        .statuses()
+        .iter()
+        .find(|s| s.key == "svc.port")
+        .unwrap();
+    assert_eq!(status.source, "application defaults");
+}
+
+#[tokio::test]
+async fn the_files_are_ignored_outside_local_and_test_with_one_warning_each() {
+    let dir = tempfile::tempdir().unwrap();
+    write(&dir, ".env", "SVC_NAME=from-file\n");
+    write(&dir, ".env.local", "SVC_PASSWORD=hunter2\n");
+    let (first, _h) = app(&dir, &[("APP_ENV", "prod")]);
+    let e = first.configure().await.unwrap_err();
     assert_eq!(
         lines(&e, &dir),
         vec![
-            "module 'svc': key 'svc.name': missing required setting; set it in config/application.yaml or as environment variable SVC_NAME"
+            "module 'svc': key 'svc.name': missing required setting; set it in .env (local and test only) or as environment variable SVC_NAME"
+        ]
+    );
+    let (second, _h) = app(&dir, &[("APP_ENV", "prod"), ("SVC_NAME", "x")]);
+    let c = second.configure().await.unwrap();
+    let shown = |name: &str| format!("{}/{name}", dir.path().display());
+    assert_eq!(
+        c.config().warnings(),
+        [
+            format!(
+                "{} is ignored: APP_ENV is 'prod', and the configuration files are read only when it is local or test",
+                shown(".env")
+            ),
+            format!(
+                "{} is ignored: APP_ENV is 'prod', and the configuration files are read only when it is local or test",
+                shown(".env.local")
+            ),
         ]
     );
 }
@@ -128,71 +146,73 @@ async fn secrets_local_is_ignored_outside_local_and_test() {
 #[tokio::test]
 async fn every_problem_at_once_and_secrets_never_quoted() {
     let dir = tempfile::tempdir().unwrap();
-    write(
-        &dir,
-        "application.yaml",
-        "svc:\n  port: eighty\n  timeout: 5 minutes\n",
-    );
+    write(&dir, ".env", "SVC_PORT=eighty\nSVC_TIMEOUT=5 minutes\n");
     let (app, _h) = app(&dir, &[("SVC_PASSWORD", "")]);
     let e = app.configure().await.unwrap_err();
     assert_eq!(
         lines(&e, &dir),
         vec![
-            "module 'svc': key 'svc.port' (from config/application.yaml): expected an integer, found 'eighty'",
-            "module 'svc': key 'svc.name': missing required setting; set it in config/application.yaml or as environment variable SVC_NAME",
-            "module 'svc': key 'svc.timeout' (from config/application.yaml): expected a duration such as 500ms, 30s, 5m, 2h, 1d or PT30S, found '5 minutes'",
+            "module 'svc': key 'svc.port' (from .env): expected an integer, found 'eighty'",
+            "module 'svc': key 'svc.name': missing required setting; set it in .env (local and test only) or as environment variable SVC_NAME",
+            "module 'svc': key 'svc.timeout' (from .env): expected a duration such as 500ms, 30s, 5m, 2h, 1d or PT30S, found '5 minutes'",
         ]
     );
 }
 
 #[tokio::test]
-async fn instance_sections_are_checked_at_configure() {
+async fn a_yaml_configuration_file_fails_start_up() {
     let dir = tempfile::tempdir().unwrap();
-    write(
-        &dir,
-        "application.yaml",
-        "svc: { name: x }\nstores:\n  defualt: a\n  instances:\n    a: { driver: memory, extra: 1 }\n    b: { driver: remote, pool: { max: lots } }\n    c: { driver: redis }\n    d: { driver: nope }\n    e: {}\n",
+    write(&dir, ".env", "SVC_NAME=x\n");
+    write(&dir, "application.yaml", "svc:\n  name: y\n");
+    fs::create_dir(dir.path().join("config")).unwrap();
+    fs::write(
+        dir.path().join("config").join("secrets.local.yaml"),
+        "svc:\n  password: z\n",
+    )
+    .unwrap();
+    let (app, _h) = app(&dir, &[("APP_ENV", "prod"), ("SVC_NAME", "x")]);
+    let e = app.configure().await.unwrap_err();
+    let move_to = "no longer read: move its values to .env, the defaults of the application, or the deployment's environment (`seroni config from-yaml` converts it)";
+    assert_eq!(
+        lines(&e, &dir),
+        vec![
+            format!("application.yaml is {move_to}"),
+            format!("config/secrets.local.yaml is {move_to}"),
+        ]
     );
+}
+
+#[tokio::test]
+async fn a_secret_is_not_given_in_the_committed_file() {
+    let dir = tempfile::tempdir().unwrap();
+    write(&dir, ".env", "SVC_NAME=x\nSVC_PASSWORD=hunter2\n");
     let (app, _h) = app(&dir, &[]);
     let e = app.configure().await.unwrap_err();
     assert_eq!(
         lines(&e, &dir),
         vec![
-            "module 'svc': key 'stores.defualt' (from config/application.yaml): unknown key in section 'stores'",
-            "module 'svc': key 'stores.instances.a.extra' (from config/application.yaml): unknown key for driver 'memory'",
-            "module 'svc': key 'stores.instances.b.url': missing required key; set it in a config file or as environment variable STORES_INSTANCES_B_URL",
-            "module 'svc': key 'stores.instances.b.pool.max' (from config/application.yaml): expected an integer, found 'lots'",
-            "module 'svc': key 'stores.instances.c.driver': unknown driver 'redis' for Store; it needs the Cargo feature `redis` of fw-store; registered: memory, remote",
-            "module 'svc': key 'stores.instances.d.driver': unknown driver 'nope' for Store; registered: memory, remote",
-            "module 'svc': key 'stores.instances.e.driver': missing required key; set it in a config file or as environment variable STORES_INSTANCES_E_DRIVER",
-            "module 'svc': key 'stores.default': missing; several instances are configured (a, b, c, d, e) so one must be named as the default",
+            "module 'svc': key 'svc.password' (from .env): line 2: SVC_PASSWORD: a secret is not given in this file, which is committed; put it in .env.local or the environment"
         ]
     );
 }
 
 #[tokio::test]
-async fn instance_values_come_from_files_and_the_environment() {
+async fn names_that_are_not_settings_are_ignored_with_one_warning_per_file() {
     let dir = tempfile::tempdir().unwrap();
     write(
         &dir,
-        "application.yaml",
-        "svc: { name: x }\nstores:\n  instances:\n    main: { driver: remote, url: from-file }\n",
+        ".env",
+        "SVC_NAME=x\nAWS_PROFILE=dev\nHTTPS_PROXY=http://p\n",
     );
-    let (app, h) = app(
-        &dir,
-        &[
-            ("STORES_INSTANCES_MAIN_URL", "from-env"),
-            ("STORES_INSTANCES_MAIN_PASSWORD", "p"),
-        ],
-    );
+    let (app, _h) = app(&dir, &[]);
     let c = app.configure().await.unwrap();
-    let stores = c.config().instances(h.stores);
-    assert_eq!(stores.default_name(), Some("main"));
-    let main = stores.get("main").unwrap();
-    assert_eq!(main.driver(), "remote");
-    assert_eq!(main.string("url"), Some("from-env"));
-    assert_eq!(main.secret("password").unwrap().reveal(), "p");
-    assert_eq!(main.integer("pool.max"), None);
+    assert_eq!(
+        c.config().warnings(),
+        [format!(
+            "{}/.env: these names are not settings and are not passed to the environment, so they are ignored: AWS_PROFILE, HTTPS_PROXY",
+            dir.path().display()
+        )]
+    );
 }
 
 #[tokio::test]
@@ -220,11 +240,7 @@ async fn duplicate_declarations_modules_and_collisions() {
         fn declare(self, _d: &mut Declarations<'_>) {}
     }
     let dir = tempfile::tempdir().unwrap();
-    write(
-        &dir,
-        "application.yaml",
-        "svc: { name: x }\nlocks:\n  instances:\n    a-b: { driver: memory }\n    a_b: { driver: memory }\n",
-    );
+    write(&dir, ".env", "SVC_NAME=x\n");
     let (app, _h) = app(&dir, &[]);
     let mut app = app.without_key_rules();
     app.module(Mail);
@@ -236,7 +252,6 @@ async fn duplicate_declarations_modules_and_collisions() {
             "module 'mail': duplicate module id",
             "module 'mail': key 'mail.host-name': declared twice (first by module 'mail')",
             "module 'mail': key 'mail.host_name': reads environment variable MAIL_HOST_NAME, which key 'mail.host-name' (declared by module 'mail') reads too; keys may contain '_' and both '.' and '-' become '_', so rename one of them",
-            "key 'locks.instances.a_b.driver': reads environment variable LOCKS_INSTANCES_A_B_DRIVER, which key 'locks.instances.a-b.driver' (an instance setting in config/application.yaml) reads too; keys may contain '_' and both '.' and '-' become '_', so rename one of them",
         ]
     );
 }
@@ -246,28 +261,50 @@ async fn removed_keys_and_claimed_components_fail_startup() {
     let dir = tempfile::tempdir().unwrap();
     write(
         &dir,
-        "application.yaml",
-        "svc: { name: x }\napp: { unknown-key: 1 }\nlocks: { default: main }\nhttp-clients:\n  instances:\n    billing: { base-url: 'https://billing.example.com' }\n",
+        ".env",
+        "SVC_NAME=x\nAPP_UNKNOWN_KEY=1\nLOCKS_DEFAULT=main\nHTTP_CLIENTS_INSTANCES_BILLING_BASE_URL=https://billing.example.com\nDATABASE_DEFAULT=main\n",
     );
     let (app, _h) = app(&dir, &[]);
     let e = app.configure().await.unwrap_err();
     let msgs = lines(&e, &dir);
     assert!(
         msgs.iter()
-            .any(|m| m.contains("app.unknown-key") && m.contains("unknown key")),
+            .any(|m| m.contains("APP_UNKNOWN_KEY") && m.contains("unknown setting")),
         "{msgs:?}"
     );
     assert!(
-        msgs.iter().any(|m| m.contains("locks.default")
+        msgs.iter().any(|m| m.contains("LOCKS_DEFAULT")
             && m.contains("moved to code")
             && m.contains("/framework/core/config/#migrating-older-configuration")),
         "{msgs:?}"
     );
     assert!(
         msgs.iter()
-            .any(|m| m.contains("http-clients.instances.billing.base-url")
+            .any(|m| m.contains("HTTP_CLIENTS_INSTANCES_BILLING_BASE_URL")
                 && m.contains("moved to code")
                 && m.contains("HttpClients::register")),
         "{msgs:?}"
     );
+    assert!(
+        msgs.iter().any(|m| m.contains("DATABASE_DEFAULT")
+            && m.contains("moved to code")
+            && m.contains("the first instance named in code")),
+        "{msgs:?}"
+    );
+}
+
+#[test]
+fn config_schema_env_is_the_commented_env_example() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, _h) = app(&dir, &[]);
+    let mut out = Vec::new();
+    app.run_declaration_command("config-schema", vec!["--env".to_owned()], &mut out)
+        .unwrap();
+    let text = String::from_utf8(out).unwrap();
+    assert!(text.starts_with("# Every setting of this application as a NAME=value line"));
+    assert!(text.contains("\n# port\n# Type: an integer. Default: 8080.\n# SVC_PORT=8080\n"));
+    assert!(text.contains(
+        "\n# password\n# Type: a string. Secret: give it in .env.local or the environment, never in .env.\n# SVC_PASSWORD=\n"
+    ));
+    assert!(text.contains("\n# name\n# Type: a string. Required.\n# SVC_NAME=\n"));
 }

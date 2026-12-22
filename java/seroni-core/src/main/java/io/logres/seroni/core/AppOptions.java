@@ -11,7 +11,8 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * Options for creating an application with {@link App#create(String, AppOptions)}. Defaults suit
- * production ({@code config/}, process environment, system clocks, stdout); tests override what
+ * production (the working directory for {@code .env} files, process environment, system clocks,
+ * stdout); tests override what
  * they need.
  */
 public final class AppOptions {
@@ -19,6 +20,7 @@ public final class AppOptions {
   private static final AppOptions DEFAULTS = builder().build();
 
   private final Path configDirectory;
+  private final Map<String, String> defaults;
   private final Map<String, String> environment;
   private final InstantSource instantSource;
   private final MonotonicClock monotonicClock;
@@ -29,6 +31,7 @@ public final class AppOptions {
 
   private AppOptions(Builder b) {
     this.configDirectory = b.configDirectory;
+    this.defaults = Map.copyOf(b.defaults);
     this.environment = Map.copyOf(b.environment);
     this.instantSource = b.instantSource;
     this.monotonicClock = b.monotonicClock;
@@ -48,8 +51,22 @@ public final class AppOptions {
     return new Builder();
   }
 
+  /**
+   * The configuration directory: where {@code .env} and {@code .env.local} are read from.
+   *
+   * @return the working directory (the empty path) unless the application gave another
+   */
   public Path configDirectory() {
     return configDirectory;
+  }
+
+  /**
+   * The application's defaults in code (env-files contract, section 6).
+   *
+   * @return key to text; empty when the application gave none
+   */
+  public Map<String, String> applicationDefaults() {
+    return defaults;
   }
 
   public Map<String, String> environment() {
@@ -82,7 +99,8 @@ public final class AppOptions {
 
   /** Builder for {@link AppOptions}. */
   public static final class Builder {
-    private Path configDirectory = Path.of("config");
+    private Path configDirectory = Path.of("");
+    private Map<String, String> defaults = new LinkedHashMap<>();
     private Map<String, String> environment = System.getenv();
     private InstantSource instantSource = InstantSource.system();
     private MonotonicClock monotonicClock = MonotonicClock.system();
@@ -93,8 +111,41 @@ public final class AppOptions {
 
     private Builder() {}
 
+    /**
+     * Gives the directory the {@code .env} files are read from (the working directory otherwise).
+     *
+     * @param directory the directory
+     * @return this
+     */
     public Builder configDirectory(Path directory) {
       this.configDirectory = Objects.requireNonNull(directory, "configDirectory");
+      return this;
+    }
+
+    /**
+     * Gives defaults for declared settings, the application's own or the framework's (env-files
+     * contract, section 6): above the declaration's default, below every file and the environment.
+     * A default is text, parsed and range-checked like a value from a file; one for a key no module
+     * declares, or for a secret, fails start-up. May be called more than once; later keys win.
+     *
+     * @param values key to text, for example {@code Map.of("app.shutdown.drain", "20s")}
+     * @return this
+     */
+    public Builder applicationDefaults(Map<String, String> values) {
+      this.defaults.putAll(Objects.requireNonNull(values, "defaults"));
+      return this;
+    }
+
+    /**
+     * Gives one default for a declared setting.
+     *
+     * @param key the dotted key
+     * @param value the text
+     * @return this
+     * @see #applicationDefaults(Map)
+     */
+    public Builder applicationDefaults(String key, String value) {
+      this.defaults.put(Objects.requireNonNull(key, "key"), Objects.requireNonNull(value, "value"));
       return this;
     }
 

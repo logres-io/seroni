@@ -54,7 +54,8 @@ class ApplicationTest {
     running =
         Application.start(
             AppOptions.builder()
-                .configDirectory(Path.of("config"))
+                .configDirectory(Path.of(""))
+                .applicationDefaults(Application.DEFAULTS)
                 .environment(
                     Map.of(
                         "APP_ENV", "test",

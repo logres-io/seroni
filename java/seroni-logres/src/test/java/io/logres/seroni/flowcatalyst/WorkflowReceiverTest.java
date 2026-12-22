@@ -38,15 +38,7 @@ class WorkflowReceiverTest {
     PostgresFixture pg = PostgresFixture.start();
     pg.createDatabase("wf_recv_1");
     InstantSource clock = InstantSource.fixed(Instant.parse("2026-12-11T10:00:00Z"));
-    Files.writeString(
-        dir.resolve("application.yaml"),
-        """
-        database:
-          default: main
-          instances:
-            main: { url: %s, username: %s, password: %s }
-        """
-            .formatted(pg.jdbcUrl("wf_recv_1"), pg.username(), pg.password()));
+    pg.writeEnvFilesAt(dir, "main", pg.jdbcUrl("wf_recv_1"), "");
 
     App app =
         App.create(

@@ -51,6 +51,15 @@ import { sampleItemUseCases, type SampleItemUseCases } from "./sample-items/usec
 /** The application's code on the Logres platform: its permissions, events and roles start with it. */
 export const APPLICATION_CODE = "sample-app";
 
+/**
+ * The values that are the same in every deployment (env-files contract section 6): the lowest source the
+ * application controls, below .env, .env.local and the environment, so a deployment can still change each.
+ * Keys are those of `config-schema`; a secret has no default.
+ */
+const APPLICATION_DEFAULTS: Readonly<Record<string, string>> = {
+  "logres.application": APPLICATION_CODE,
+};
+
 /** The application's name as people read it. */
 export const TITLE = "Sample Title";
 
@@ -186,7 +195,9 @@ export interface DeclaredService {
 export function declareService(options: Pick<AppDeclareOptions, "env" | "clock" | "logger"> = {}): DeclaredService {
   const app = App.declare({
     name: APPLICATION_CODE,
-    configDir: fileURLToPath(new URL("../config", import.meta.url)),
+    // .env and .env.local sit beside package.json, whatever the working directory is
+    configDir: fileURLToPath(new URL("..", import.meta.url)),
+    defaults: APPLICATION_DEFAULTS,
     ...options,
   });
   const database = app.module(DatabaseModule);

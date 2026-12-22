@@ -268,14 +268,7 @@ class LongRunReceiverTest {
   Lr start(String database, Map<String, String> envOverride, Extra extra) throws Exception {
     Path appDir = dir.resolve("app" + apps.size());
     Files.createDirectories(appDir);
-    Files.writeString(
-        appDir.resolve("application.yaml"),
-        """
-        database:
-          instances:
-            main: { url: %s, username: %s, password: %s }
-        """
-            .formatted(database, pg.username(), pg.password()));
+    pg.writeEnvFilesAt(appDir, "main", database, "");
     List<String> pairs =
         new ArrayList<>(
             List.of(

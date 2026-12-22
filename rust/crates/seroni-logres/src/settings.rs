@@ -388,8 +388,8 @@ mod tests {
     async fn the_legacy_spelling_is_read_and_a_misspelt_key_fails_under_either_component() {
         let dir = tempfile::tempdir().unwrap();
         fs::write(
-            dir.path().join("application.yaml"),
-            "flowcatalyst:\n  receivers:\n    path: /hooks\n",
+            dir.path().join(".env"),
+            "FLOWCATALYST_RECEIVERS_PATH=/hooks\n",
         )
         .unwrap();
         let mut app = AppBuilder::new(AppName::of("orders"))
@@ -400,14 +400,14 @@ mod tests {
         assert_eq!(c.config().get(h.receivers_path), "/hooks");
         assert_eq!(c.config().legacy_key_uses().len(), 1);
 
-        for text in ["logres:\n  nonsense: 1\n", "flowcatalyst:\n  nonsense: 1\n"] {
-            fs::write(dir.path().join("application.yaml"), text).unwrap();
+        for text in ["LOGRES_NONSENSE=1\n", "FLOWCATALYST_NONSENSE=1\n"] {
+            fs::write(dir.path().join(".env"), text).unwrap();
             let e = builder(dir.path(), &[("APP_ENV", "test")])
                 .configure()
                 .await
                 .unwrap_err();
             assert_eq!(e.problems().len(), 1, "{e}");
-            assert!(e.to_string().contains("nonsense"), "{e}");
+            assert!(e.to_string().contains("NONSENSE"), "{e}");
         }
     }
 }

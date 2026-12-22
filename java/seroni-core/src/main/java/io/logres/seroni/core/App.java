@@ -3,6 +3,7 @@ package io.logres.seroni.core;
 import io.logres.seroni.config.ComponentClaim;
 import io.logres.seroni.config.Config;
 import io.logres.seroni.config.Declaration;
+import io.logres.seroni.config.EnvExample;
 import io.logres.seroni.config.EnvironmentVariables;
 import io.logres.seroni.config.KeyRules;
 import io.logres.seroni.config.Setting;
@@ -358,7 +359,12 @@ public final class App {
 
   private Boot configureAndCreateBoot() {
     Config config = null;
-    switch (Config.load(options.configDirectory(), options.environment(), declarations, KeyRules.framework(claims, legacyClaims))) {
+    switch (Config.load(
+            options.configDirectory(),
+            options.environment(),
+            options.applicationDefaults(),
+            declarations,
+            KeyRules.framework(claims, legacyClaims))) {
       case Config.Ok ok -> config = ok.config();
       case Config.Failed failed ->
           failed.problems().forEach(p -> problems.add(Problem.fromConfig(p, null)));
@@ -387,6 +393,9 @@ public final class App {
       throw new StartupException(problems);
     }
 
+    for (String warning : config.warnings()) {
+      LOG.warn("configuration: {}", warning);
+    }
     for (Config.LegacyKeyUse use : config.legacyKeyUses()) {
       LOG.warn(
           "configuration key '{}' is a legacy spelling of '{}' (declared by module '{}', read from {});"
@@ -568,11 +577,16 @@ public final class App {
 
       @Override
       public String description() {
-        return "Print every declared configuration setting, its type, default, and environment variable.";
+        return "Print every declared configuration setting, its type, default, and environment variable;"
+            + " --env writes them as a commented .env.example.";
       }
 
       @Override
       public int run(Declarations declarations, List<String> args, PrintStream out) {
+        if (args.contains("--env")) {
+          out.print(EnvExample.write(declarations.settings()));
+          return 0;
+        }
         List<Declaration> sorted = new ArrayList<>(declarations.settings());
         sorted.sort(Comparator.comparing(d -> d.setting().key()));
         boolean anyLegacy = sorted.stream().anyMatch(d -> !d.setting().legacyKeys().isEmpty());

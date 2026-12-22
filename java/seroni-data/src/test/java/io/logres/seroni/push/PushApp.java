@@ -84,15 +84,7 @@ final class PushApp implements AutoCloseable {
 
   static PushApp start(PostgresFixture pg, Path dir, Config config) throws IOException {
     Files.createDirectories(dir);
-    Files.writeString(
-        dir.resolve("application.yaml"),
-        """
-        database:
-          default: main
-          instances:
-            main: { url: %s, username: %s, password: %s }
-        """
-            .formatted(pg.jdbcUrl(), pg.username(), pg.password()));
+    pg.writeEnvFiles(dir, "main");
     Map<String, String> env = new HashMap<>();
     env.put("APP_ENV", "test");
     env.put("PUSH_TICKET_KEY", KEY_CURRENT + "," + KEY_PREVIOUS);

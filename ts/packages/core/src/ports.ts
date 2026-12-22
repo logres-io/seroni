@@ -118,7 +118,8 @@ export function memoryFileSystem(files: Readonly<Record<string, string | Uint8Ar
       return normalized.has(path.replace(/^\.\//, ""));
     },
     async listFiles(dir: string): Promise<Result<readonly string[], "not-found" | string>> {
-      const prefix = dir.replace(/^\.\//, "").replace(/\/$/, "") + "/";
+      const clean = dir.replace(/^\.\//, "").replace(/\/$/, "");
+      const prefix = clean === "" || clean === "." ? "" : `${clean}/`;
       const names = new Set<string>();
       for (const k of normalized.keys()) {
         if (k.startsWith(prefix)) {

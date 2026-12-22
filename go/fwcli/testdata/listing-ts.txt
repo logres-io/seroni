@@ -1,13 +1,13 @@
 # seroni new --lang ts files for twoWordsTS (typescript_test.go), and the tokens each template file holds.
+.dockerignore	
+.env	app,app_snake,plural,port,title
+.env.example	
 .github/workflows/ci.yml	
 .gitignore	
 AGENTS.md	aggregate words,app,plural,port,title
 Makefile	title
 README.md	app,app_snake,plural,port,title
 bunfig.toml	
-config/application-local.yaml	
-config/application.yaml	app,app_snake,plural,port,title
-config/secrets.local.example.yaml	
 i18n/en.json	Aggregate words,Plural words,aggregate,aggregate words,aggregatejoined,plural words
 migrations/V0001__create_repair_people.sql	plural words,plural_snake
 modules.yaml	plural,plural_snake

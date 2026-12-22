@@ -41,10 +41,10 @@ openapi:
 	cargo run -- openapi > web/openapi.json
 
 run:
-	APP_ENV=local cargo run -- serve
+	APP_ENV=local LOGRES_ENABLED=true cargo run -- serve
 
 sync:
-	APP_ENV=local cargo run -- sync
+	APP_ENV=local LOGRES_ENABLED=true cargo run -- sync
 
 rules-check:
 	@cmp AGENTS.md CLAUDE.md || { echo "CLAUDE.md must be a byte-identical copy of AGENTS.md"; exit 1; }

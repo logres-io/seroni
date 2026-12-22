@@ -42,14 +42,46 @@ class DatabaseModuleTest {
     pg.reset();
   }
 
-  private void yaml(String text) throws IOException {
-    Files.writeString(dir.resolve("application.yaml"), text);
+  private final StringBuilder envText = new StringBuilder();
+  private final StringBuilder localText = new StringBuilder();
+  private String[] names = {"main"};
+
+  /** The instances the application names in code; the first is the default. */
+  private void names(String... instances) {
+    this.names = instances;
+  }
+
+  /** Adds lines to {@code .env}, and writes both files. */
+  private void env(String text) throws IOException {
+    envText.append(text);
+    flush();
+  }
+
+  /** Adds lines to {@code .env.local}, where a secret goes, and writes both files. */
+  private void local(String text) throws IOException {
+    localText.append(text);
+    flush();
+  }
+
+  private void flush() throws IOException {
+    Files.writeString(dir.resolve(".env"), envText.toString());
+    Files.writeString(dir.resolve(".env.local"), localText.toString());
+  }
+
+  private static String prefix(String name) {
+    return "DATABASE_INSTANCES_" + name.toUpperCase(java.util.Locale.ROOT) + "_";
+  }
+
+  /** The test database as an instance, with the given extra {@code .env} lines. */
+  private void instance(String name, String url, String extra) throws IOException {
+    env(prefix(name) + "URL=" + url + "\n" + prefix(name) + "USERNAME=" + pg.username() + "\n" + extra);
+    local(prefix(name) + "PASSWORD=" + pg.password() + "\n");
   }
 
   private Running<Databases> start(Map<String, String> env) {
     App app =
         App.create("app", AppOptions.builder().configDirectory(dir).environment(env).build());
-    Databases.declare(app);
+    Databases.declare(app, names);
     return app.start(Databases::build);
   }
 
@@ -68,25 +100,13 @@ class DatabaseModuleTest {
     }
   }
 
-  private String instance(String name) {
-    return "%s: { url: %s, username: %s, password: %s }"
-        .formatted(name, pg.jdbcUrl(), pg.username(), pg.password());
-  }
-
   @Test
   void startsWithAPooledInstanceAndAHealthCheck() throws Exception {
-    yaml(
-        """
-        database:
-          instances:
-            main:
-              url: %s
-              username: %s
-              password: %s
-              pool: { max: 3, min-idle: 1, connect-timeout: 2s }
-              migrate: true
-        """
-            .formatted(pg.jdbcUrl(), pg.username(), pg.password()));
+    instance(
+        "main",
+        pg.jdbcUrl(),
+        "DATABASE_INSTANCES_MAIN_POOL_MAX=3\nDATABASE_INSTANCES_MAIN_POOL_MIN_IDLE=1\n"
+            + "DATABASE_INSTANCES_MAIN_POOL_CONNECT_TIMEOUT=2s\nDATABASE_INSTANCES_MAIN_MIGRATE=true\n");
     try (Running<Databases> app = start(Map.of())) {
       Database db = app.services().defaultInstance();
       assertThat(db.name()).isEqualTo("main");
@@ -102,13 +122,7 @@ class DatabaseModuleTest {
 
   @Test
   void passwordCanComeFromTheEnvironmentAsASecret() throws IOException {
-    yaml(
-        """
-        database:
-          instances:
-            main: { url: %s, username: %s }
-        """
-            .formatted(pg.jdbcUrl(), pg.username()));
+    env("DATABASE_INSTANCES_MAIN_URL=" + pg.jdbcUrl() + "\nDATABASE_INSTANCES_MAIN_USERNAME=" + pg.username() + "\n");
     try (Running<Databases> app = start(Map.of("DATABASE_INSTANCES_MAIN_PASSWORD", pg.password()))) {
       assertThat(app.services().defaultInstance()).isNotNull();
     }
@@ -118,47 +132,43 @@ class DatabaseModuleTest {
   void severalInstancesAndTheDefault() throws IOException {
     pg.execute("DROP DATABASE IF EXISTS other");
     pg.createDatabase("other");
-    yaml(
-        """
-        database:
-          default: second
-          instances:
-            first: { url: %s, username: %s, password: %s }
-            second: { url: %s, username: %s, password: %s }
-        """
-            .formatted(
-                pg.jdbcUrl(), pg.username(), pg.password(),
-                pg.jdbcUrl("other"), pg.username(), pg.password()));
+    names("second", "first");
+    instance("first", pg.jdbcUrl(), "");
+    instance("second", pg.jdbcUrl("other"), "");
     try (Running<Databases> app = start(Map.of())) {
       Databases dbs = app.services();
-      assertThat(dbs.names()).containsExactly("first", "second");
+      assertThat(dbs.names()).containsExactly("second", "first");
       assertThat(dbs.defaultInstance().name()).isEqualTo("second");
       assertThat(dbs.get("first").name()).isEqualTo("first");
       assertThatIllegalArgumentException()
           .isThrownBy(() -> dbs.get("third"))
-          .withMessageContaining("first, second");
+          .withMessageContaining("second, first");
       assertThat(app.health().check().results().keySet())
-          .containsExactly("database:first", "database:second");
+          .containsExactlyInAnyOrder("database:first", "database:second");
     }
   }
 
   @Test
-  void noInstancesIsValid() {
-    try (Running<Databases> app = start(Map.of())) {
-      Databases dbs = app.services();
-      assertThat(dbs.names()).isEmpty();
-      assertThatIllegalStateException().isThrownBy(dbs::defaultInstance);
-    }
+  void theInstanceNamedByDefaultIsMainAndItsUrlIsRequired() {
+    StartupException e = failure(Map.of());
+    assertThat(e.problems()).singleElement().satisfies(p -> {
+      assertThat(p.key()).isEqualTo("database.instances.main.url");
+      assertThat(p.message()).contains("missing required setting").contains("DATABASE_INSTANCES_MAIN_URL");
+    });
+  }
+
+  @Test
+  void aBadInstanceNameIsRefusedWhenDeclared() {
+    assertThatIllegalArgumentException().isThrownBy(() -> Databases.declare(App.create("app"), "Bad Name"));
+    assertThatIllegalArgumentException().isThrownBy(() -> Databases.declare(App.create("app"), "a", "a"));
   }
 
   @Test
   void anUnreachableDatabaseFailsStartUpNamingTheInstance() throws IOException {
-    yaml(
-        """
-        database:
-          instances:
-            main: { url: "jdbc:postgresql://127.0.0.1:1/none", username: u, password: hunter2, pool: { connect-timeout: 1s } }
-        """);
+    env(
+        "DATABASE_INSTANCES_MAIN_URL=jdbc:postgresql://127.0.0.1:1/none\nDATABASE_INSTANCES_MAIN_USERNAME=u\n"
+            + "DATABASE_INSTANCES_MAIN_POOL_CONNECT_TIMEOUT=1s\n");
+    local("DATABASE_INSTANCES_MAIN_PASSWORD=hunter2\n");
     StartupException e = failure(Map.of());
     assertThat(e.getMessage())
         .contains("module 'database'")
@@ -169,45 +179,29 @@ class DatabaseModuleTest {
 
   @Test
   void aWrongPasswordFailsAndTheMessageDoesNotRepeatIt() throws IOException {
-    yaml(
-        """
-        database:
-          instances:
-            main: { url: %s, username: %s, password: "wrong-password-xyz" }
-        """
-            .formatted(pg.jdbcUrl(), pg.username()));
+    env("DATABASE_INSTANCES_MAIN_URL=" + pg.jdbcUrl() + "\nDATABASE_INSTANCES_MAIN_USERNAME=" + pg.username() + "\n");
+    local("DATABASE_INSTANCES_MAIN_PASSWORD=wrong-password-xyz\n");
     StartupException e = failure(Map.of());
     assertThat(e.getMessage()).contains("main").doesNotContain("wrong-password-xyz");
   }
 
   @Test
-  void aMissingUrlAndAnUnknownKeyAreReported() throws IOException {
-    yaml(
-        """
-        database:
-          instances:
-            a: { username: u }
-            b: { url: %s, username: %s, password: %s, pool: { maxx: 3 }, typo: 1 }
-        """
-            .formatted(pg.jdbcUrl(), pg.username(), pg.password()));
+  void aMissingUrlAndAMisspeltNameAreReported() throws IOException {
+    names("a", "b");
+    env("DATABASE_INSTANCES_A_USERNAME=u\n");
+    instance("b", pg.jdbcUrl(), "DATABASE_INSTANCES_B_POOL_MAXX=3\nDATABASE_INSTANCES_B_TYPO=1\n");
     StartupException e = failure(Map.of());
     assertThat(e.getMessage())
         .contains("database.instances.a.url")
-        .contains("database.instances.b.pool.maxx")
-        .contains("database.instances.b.typo");
+        .contains("DATABASE_INSTANCES_B_POOL_MAXX: unknown setting")
+        .contains("DATABASE_INSTANCES_B_TYPO: unknown setting");
   }
 
   @Test
   void aFailureClosesTheInstancesAlreadyBuilt() throws IOException {
-    yaml(
-        """
-        database:
-          default: good
-          instances:
-            good: { url: %s, username: %s, password: %s }
-            bad: { url: "jdbc:postgresql://127.0.0.1:1/none", username: u, pool: { connect-timeout: 1s } }
-        """
-            .formatted(pg.jdbcUrl(), pg.username(), pg.password()));
+    names("good", "bad");
+    instance("good", pg.jdbcUrl(), "");
+    instance("bad", "jdbc:postgresql://127.0.0.1:1/none", "DATABASE_INSTANCES_BAD_POOL_CONNECT_TIMEOUT=1s\n");
     failure(Map.of());
     // The good pool is closed and uses zero platform threads; nothing should remain.
     assertThat(
@@ -218,7 +212,7 @@ class DatabaseModuleTest {
 
   @Test
   void closingTheApplicationClosesThePools() throws IOException {
-    yaml("database:\n  instances:\n    " + instance("main") + "\n");
+    instance("main", pg.jdbcUrl(), "");
     Running<Databases> app = start(Map.of());
     VirtualConnectionPool pool = pool(app.services().defaultInstance());
     app.close();
@@ -227,7 +221,7 @@ class DatabaseModuleTest {
 
   @Test
   void requireTableChecksExistenceAndExplainsThatMigrationsDoNotRunThere() throws Exception {
-    yaml("database:\n  instances:\n    " + instance("main") + "\n");
+    instance("main", pg.jdbcUrl(), "");
     pg.execute("CREATE TABLE present(id int)");
     try (Running<Databases> app = start(Map.of())) {
       Database db = app.services().defaultInstance();
@@ -244,7 +238,7 @@ class DatabaseModuleTest {
 
   @Test
   void healthIsDownWhenThePoolIsClosed() throws IOException {
-    yaml("database:\n  instances:\n    " + instance("main") + "\n");
+    instance("main", pg.jdbcUrl(), "");
     try (Running<Databases> app = start(Map.of())) {
       pool(app.services().defaultInstance()).close();
       assertThat(app.health().check().results().get("database:main"))
@@ -256,7 +250,7 @@ class DatabaseModuleTest {
 
   @Test
   void theDefaults() throws IOException {
-    yaml("database:\n  instances:\n    " + instance("main") + "\n");
+    instance("main", pg.jdbcUrl(), "");
     try (Running<Databases> app = start(Map.of())) {
       Database db = app.services().defaultInstance();
       VirtualConnectionPool pool = pool(db);
@@ -272,17 +266,12 @@ class DatabaseModuleTest {
   void eachInstanceHasItsOwnPoolAndTheEnvironmentOverridesOneValue() throws IOException {
     pg.execute("DROP DATABASE IF EXISTS other");
     pg.createDatabase("other");
-    yaml(
-        """
-        database:
-          default: first
-          instances:
-            first: { url: %s, username: %s, password: %s, pool: { max: 7 } }
-            second: { url: %s, username: %s, password: %s, pool: { max: 5, min-idle: 0 }, migrate: false }
-        """
-            .formatted(
-                pg.jdbcUrl(), pg.username(), pg.password(),
-                pg.jdbcUrl("other"), pg.username(), pg.password()));
+    names("first", "second");
+    instance("first", pg.jdbcUrl(), "DATABASE_INSTANCES_FIRST_POOL_MAX=7\n");
+    instance(
+        "second",
+        pg.jdbcUrl("other"),
+        "DATABASE_INSTANCES_SECOND_POOL_MAX=5\nDATABASE_INSTANCES_SECOND_POOL_MIN_IDLE=0\nDATABASE_INSTANCES_SECOND_MIGRATE=false\n");
     try (Running<Databases> app = start(Map.of("DATABASE_INSTANCES_SECOND_POOL_MAX", "2"))) {
       Databases dbs = app.services();
       assertThat(pool(dbs.get("first")).maxPoolSize()).isEqualTo(7);
@@ -293,7 +282,7 @@ class DatabaseModuleTest {
 
   @Test
   void thePoolRangesAreCheckedAtStartUp() throws IOException {
-    yaml("database:\n  instances:\n    " + instance("main") + "\n");
+    instance("main", pg.jdbcUrl(), "");
     // just inside every bound starts
     try (Running<Databases> app =
         start(
@@ -341,19 +330,14 @@ class DatabaseModuleTest {
 
   @Test
   void aDriverKeyFailsStartUpInAFileAndInTheEnvironment() throws IOException {
-    yaml(
-        """
-        database:
-          instances:
-            main: { url: %s, username: %s, password: %s, driver: postgresql }
-        """
-            .formatted(pg.jdbcUrl(), pg.username(), pg.password()));
+    instance("main", pg.jdbcUrl(), "DATABASE_INSTANCES_MAIN_DRIVER=postgresql\n");
     StartupException e = failure(Map.of());
     assertThat(e.problems()).singleElement().satisfies(p -> {
-      assertThat(p.key()).isEqualTo("database.instances.main.driver");
       assertThat(p.message()).contains("PostgreSQL is the only database driver");
     });
-    yaml("database:\n  instances:\n    " + instance("main") + "\n");
+    envText.setLength(0);
+    localText.setLength(0);
+    instance("main", pg.jdbcUrl(), "");
     assertThat(failure(Map.of("DATABASE_INSTANCES_MAIN_DRIVER", "postgresql")).problems())
         .singleElement()
         .satisfies(p -> assertThat(p.source()).isEqualTo("environment variable DATABASE_INSTANCES_MAIN_DRIVER"));

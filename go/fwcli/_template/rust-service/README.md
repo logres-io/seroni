@@ -41,14 +41,15 @@ make run                           # APP_ENV=local, on http://localhost:18091
 
 `logres init --framework` creates the application, its service account, its login client (with
 `http://localhost:18091/auth/callback`) and a database `sample_app` in logres's PostgreSQL, and
-writes every value the service needs to `config/secrets.local.yaml` (git-ignored).
-`config/application-local.yaml` switches the platform on for `make run`. Run `make sync` once the
+writes every value the service needs to `.env.local` (git-ignored). `make run` switches the platform
+on (`LOGRES_ENABLED=true`); `.env` holds the settings that are not secrets, and `.env.example` shows
+every setting as a line. Run `make sync` once the
 platform is up: it sends the event types the use cases write and the roles (`sample-app:viewer`,
 `sample-app:editor`, `sample-app:admin`), which `make run` does not do. `cargo run -- sync --dry-run`
 prints what it would send.
 
-To use a PostgreSQL of your own instead, pass `--no-app-db` and set `database.instances.main.*` in
-`config/secrets.local.yaml` (the keys are in `config/secrets.local.example.yaml`).
+To use a PostgreSQL of your own instead, pass `--no-app-db` and set `DATABASE_INSTANCES_MAIN_URL`,
+`DATABASE_INSTANCES_MAIN_USERNAME` and `DATABASE_INSTANCES_MAIN_PASSWORD` in `.env.local`.
 
 ## On a platform environment
 

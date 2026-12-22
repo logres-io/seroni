@@ -48,16 +48,9 @@ class RedisRateLimiterTest {
 
   /** Only the connection is configuration; the limiters are built in code. */
   Running<RedisConnections> start(RedisFixture fixture) throws IOException {
-    Files.writeString(
-        dir.resolve("application.yaml"),
-        """
-        redis:
-          instances:
-            default: { url: "%s" }
-        """
-            .formatted(fixture.url()));
+    Files.writeString(dir.resolve(".env"), "REDIS_INSTANCES_DEFAULT_URL=%s\n".formatted(fixture.url()));
     App fw = App.create("app", AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
-    RedisConnections.declare(fw);
+    RedisConnections.declare(fw, "default");
     return fw.start(RedisConnections::build);
   }
 

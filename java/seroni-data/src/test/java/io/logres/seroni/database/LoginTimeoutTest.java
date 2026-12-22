@@ -20,11 +20,11 @@ class LoginTimeoutTest {
 
   @TempDir Path dir;
 
-  private StartupException failure(String url, String pool, Map<String, String> env) throws Exception {
+  private StartupException failure(String url, String extra, Map<String, String> env) throws Exception {
     Files.writeString(
-        dir.resolve("application.yaml"),
-        "database:\n  instances:\n    main: { url: \"" + url + "\", username: u, password: p"
-            + pool + " }\n");
+        dir.resolve(".env"),
+        "DATABASE_INSTANCES_MAIN_URL=\"" + url + "\"\nDATABASE_INSTANCES_MAIN_USERNAME=u\n" + extra);
+    Files.writeString(dir.resolve(".env.local"), "DATABASE_INSTANCES_MAIN_PASSWORD=p\n");
     Throwable t =
         catchThrowable(
             () -> {
@@ -45,7 +45,7 @@ class LoginTimeoutTest {
     try (ServerSocket blackHole = new ServerSocket(0, 50, InetAddress.getLoopbackAddress())) {
       String url = "jdbc:postgresql://127.0.0.1:" + blackHole.getLocalPort() + "/none";
       long start = System.nanoTime();
-      StartupException e = failure(url, ", pool: { connect-timeout: 1s, login-timeout: 2s }", Map.of());
+      StartupException e = failure(url, "DATABASE_INSTANCES_MAIN_POOL_CONNECT_TIMEOUT=1s\nDATABASE_INSTANCES_MAIN_POOL_LOGIN_TIMEOUT=2s\n", Map.of());
       Duration took = Duration.ofNanos(System.nanoTime() - start);
 
       // Bounded by the login timeout (the pool waits for the hung attempt when it closes), with room

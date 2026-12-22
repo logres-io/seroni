@@ -47,15 +47,7 @@ final class WorkflowRig implements AutoCloseable {
     String name = "wfrig_" + DB_SEQ.incrementAndGet();
     pg.createDatabase(name);
     url = pg.jdbcUrl(name);
-    Files.writeString(
-        dir.resolve("application.yaml"),
-        """
-        database:
-          default: main
-          instances:
-            main: { url: %s, username: %s, password: %s }
-        """
-            .formatted(url, pg.username(), pg.password()));
+    pg.writeEnvFilesAt(dir, "main", url, "");
     App app =
         App.create(
             "billing",

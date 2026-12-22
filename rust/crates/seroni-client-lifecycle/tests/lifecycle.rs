@@ -151,11 +151,11 @@ async fn start_rig(opts: RigOptions) -> Rig {
     let pg = seroni_test::postgres().await.unwrap();
     let test_db = pg.fresh_database().await.unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let yaml = format!(
-        "database:\n  default: main\n  instances:\n    main:\n      url: \"{}\"\n",
-        test_db.url
-    );
-    fs::write(dir.path().join("application.yaml"), yaml).unwrap();
+    fs::write(
+        dir.path().join(".env"),
+        format!("DATABASE_INSTANCES_MAIN_URL=\"{}\"\n", test_db.url),
+    )
+    .unwrap();
 
     let clock = Arc::new(ManualClock::starting_at(base_time()));
     let mut env_pairs: BTreeMap<&str, &str> = BTreeMap::from([
@@ -173,7 +173,7 @@ async fn start_rig(opts: RigOptions) -> Rig {
         .clock(clock.clone())
         .environment(Environment::from_pairs(env_pairs));
 
-    let db_decl = app.module(DatabaseModule);
+    let db_decl = app.module(DatabaseModule::default());
     app.module(PartitionsMigrationModule);
     app.module(OutboxModule);
     app.module(ProtectModule);
@@ -405,11 +405,11 @@ async fn startup_refuses_invalid_prefixes_static_platform_conflict_and_settings(
     let pg = seroni_test::postgres().await.unwrap();
     let test_db = pg.fresh_database().await.unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let yaml = format!(
-        "database:\n  default: main\n  instances:\n    main:\n      url: \"{}\"\n",
-        test_db.url
-    );
-    fs::write(dir.path().join("application.yaml"), yaml).unwrap();
+    fs::write(
+        dir.path().join(".env"),
+        format!("DATABASE_INSTANCES_MAIN_URL=\"{}\"\n", test_db.url),
+    )
+    .unwrap();
 
     let mem_obj = MemoryObjectStore::new()
         .create("exports", "test")
@@ -423,6 +423,7 @@ async fn startup_refuses_invalid_prefixes_static_platform_conflict_and_settings(
         let clock = Arc::new(ManualClock::starting_at(base_time()));
         let env_pairs = BTreeMap::from([
             ("APP_ENV", "production"),
+            ("DATABASE_INSTANCES_MAIN_URL", test_db.url.as_str()), // no file is read in production
             ("LONGRUN_REPAIR_INTERVAL", "0s"),
             ("CLIENT_LIFECYCLE_BACKUP_RETENTION", "744h"), // 31d > 30d
             ("CLIENT_LIFECYCLE_MIN_WAIT", "0s"),
@@ -431,7 +432,7 @@ async fn startup_refuses_invalid_prefixes_static_platform_conflict_and_settings(
             .config_dir(dir.path())
             .clock(clock.clone())
             .environment(Environment::from_pairs(env_pairs));
-        let db_decl = app.module(DatabaseModule);
+        let db_decl = app.module(DatabaseModule::default());
         app.module(PartitionsMigrationModule);
         app.module(OutboxModule);
         let lr_decl = app.module(LongRunModule::new());
@@ -482,7 +483,7 @@ async fn startup_refuses_invalid_prefixes_static_platform_conflict_and_settings(
             .config_dir(dir.path())
             .clock(clock.clone())
             .environment(Environment::from_pairs(env_pairs));
-        let db_decl = app.module(DatabaseModule);
+        let db_decl = app.module(DatabaseModule::default());
         app.module(PartitionsMigrationModule);
         app.module(OutboxModule);
         let lr_decl = app.module(LongRunModule::new());
@@ -1663,11 +1664,11 @@ async fn static_clients_onboard_in_process_and_refuse_platform() {
     let pg = seroni_test::postgres().await.unwrap();
     let test_db = pg.fresh_database().await.unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let yaml = format!(
-        "database:\n  default: main\n  instances:\n    main:\n      url: \"{}\"\n",
-        test_db.url
-    );
-    fs::write(dir.path().join("application.yaml"), yaml).unwrap();
+    fs::write(
+        dir.path().join(".env"),
+        format!("DATABASE_INSTANCES_MAIN_URL=\"{}\"\n", test_db.url),
+    )
+    .unwrap();
 
     let clock = Arc::new(ManualClock::starting_at(base_time()));
     let env_pairs = BTreeMap::from([("APP_ENV", "test"), ("LONGRUN_REPAIR_INTERVAL", "0s")]);
@@ -1676,7 +1677,7 @@ async fn static_clients_onboard_in_process_and_refuse_platform() {
         .clock(clock.clone())
         .environment(Environment::from_pairs(env_pairs));
 
-    let db_decl = app.module(DatabaseModule);
+    let db_decl = app.module(DatabaseModule::default());
     app.module(PartitionsMigrationModule);
     app.module(OutboxModule);
     let lr_decl = app.module(LongRunModule::new());
@@ -2186,11 +2187,11 @@ async fn build_with_protection(
     let pg = seroni_test::postgres().await.unwrap();
     let test_db = pg.fresh_database().await.unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let yaml = format!(
-        "database:\n  default: main\n  instances:\n    main:\n      url: \"{}\"\n",
-        test_db.url
-    );
-    fs::write(dir.path().join("application.yaml"), yaml).unwrap();
+    fs::write(
+        dir.path().join(".env"),
+        format!("DATABASE_INSTANCES_MAIN_URL=\"{}\"\n", test_db.url),
+    )
+    .unwrap();
 
     let clock = Arc::new(ManualClock::starting_at(base_time()));
     let env_pairs = BTreeMap::from([("APP_ENV", "test"), ("LONGRUN_REPAIR_INTERVAL", "0s")]);
@@ -2198,7 +2199,7 @@ async fn build_with_protection(
         .config_dir(dir.path())
         .clock(clock.clone())
         .environment(Environment::from_pairs(env_pairs));
-    let db_decl = app.module(DatabaseModule);
+    let db_decl = app.module(DatabaseModule::default());
     app.module(PartitionsMigrationModule);
     app.module(OutboxModule);
     if declare_protect {

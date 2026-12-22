@@ -472,6 +472,10 @@ func TestNoJavaTemplateWordSurvives(t *testing.T) {
 			if strings.HasPrefix(p, ".agents/") || strings.HasPrefix(p, ".claude/") || p == "mvnw" || p == "mvnw.cmd" {
 				continue
 			}
+			if p == ".env.example" {
+				// the framework's own setting TRACING_SAMPLE_RATIO is not the template's name
+				data = bytes.ReplaceAll(data, []byte("TRACING_SAMPLE_RATIO"), nil)
+			}
 			for _, word := range []string{"sample", "Sample", "SAMPLE", "18091"} {
 				if i := bytes.Index(data, []byte(word)); i >= 0 {
 					t.Errorf("%s (%s): %q is left at %q", p, a.Aggregate, word, excerpt(data, i))
@@ -541,7 +545,9 @@ func TestNewJavaService(t *testing.T) {
 			"AGENTS.md",
 			"CLAUDE.md",
 			"README.md",
-			"config/application.yaml",
+			".env",
+			".env.example",
+			".dockerignore",
 			"web/openapi.json",
 			"src/main/resources/db/migration/repair-people/V0001__create_repair_people.sql",
 			"src/main/sql/com/example/fieldpeople/RepairPersonSql.sql",
@@ -802,9 +808,9 @@ func TestNewRustService(t *testing.T) {
 		"AGENTS.md",
 		"CLAUDE.md",
 		"README.md",
-		"config/application.yaml",
-		"config/application-local.yaml",
-		"config/secrets.local.example.yaml",
+		".env",
+		".env.example",
+		".dockerignore",
 		"migrations/V0001__create_repair_people.sql",
 		"web/openapi.json",
 		"src/main.rs",

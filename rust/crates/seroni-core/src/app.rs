@@ -7,7 +7,7 @@
 //! reverse). [`launch`] does all of it for a binary. Each phase is its own type, so a setting
 //! cannot be declared after configuration and nothing runs before every part is built.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 use std::io::{self, Write};
 use std::path::PathBuf;
@@ -23,8 +23,8 @@ use crate::BoxFuture;
 use crate::background::Background;
 use crate::clock::{Clock, SystemClock};
 use crate::config::{
-    self, Config, ConfigEnum, Environment, Key, KeyRules, Present, SectionSchema, Setting,
-    SettingHandle, SettingSchema,
+    self, Config, ConfigEnum, Environment, Key, KeyRules, Present, Setting, SettingHandle,
+    SettingSchema,
 };
 use crate::health::Health;
 use crate::ids::Ids;
@@ -129,16 +129,13 @@ pub mod settings {
 enum OutputFormat {
     Table,
     Json,
-    Yaml,
 }
 
 fn parse_format_args(args: &[String]) -> Option<OutputFormat> {
     match args {
         [] => Some(OutputFormat::Table),
         [flag] if flag == "--json" || flag == "--format=json" => Some(OutputFormat::Json),
-        [flag] if flag == "--yaml" || flag == "--format=yaml" => Some(OutputFormat::Yaml),
         [flag, value] if flag == "--format" && value == "json" => Some(OutputFormat::Json),
-        [flag, value] if flag == "--format" && value == "yaml" => Some(OutputFormat::Yaml),
         _ => None,
     }
 }
@@ -165,7 +162,7 @@ impl DeclarationCommand for ListCommand {
         out: &mut dyn Write,
     ) -> ExitCode {
         let Some(format) = parse_format_args(&args) else {
-            if writeln!(out, "usage: list [--json | --yaml]").is_err() {
+            if writeln!(out, "usage: list [--json]").is_err() {
                 return ExitCode::FAILURE;
             }
             return ExitCode::from(2);
@@ -173,7 +170,6 @@ impl DeclarationCommand for ListCommand {
         let rendered = match format {
             OutputFormat::Table => snapshot.commands_table(),
             OutputFormat::Json => format!("{}\n", snapshot.commands_json()),
-            OutputFormat::Yaml => snapshot.commands_yaml(),
         };
         if out.write_all(rendered.as_bytes()).is_err() {
             return ExitCode::FAILURE;
@@ -190,7 +186,7 @@ impl DeclarationCommand for ConfigSchemaCommand {
     }
 
     fn description(&self) -> &'static str {
-        "Print every declared configuration setting, its type, default, and environment variable."
+        "Print every declared configuration setting, its type, default, and environment variable (--env: as a commented .env file)."
     }
 
     fn run(&self, _args: Vec<String>, _out: &mut dyn Write) -> ExitCode {
@@ -203,16 +199,18 @@ impl DeclarationCommand for ConfigSchemaCommand {
         args: Vec<String>,
         out: &mut dyn Write,
     ) -> ExitCode {
-        let Some(format) = parse_format_args(&args) else {
-            if writeln!(out, "usage: config-schema [--json | --yaml]").is_err() {
-                return ExitCode::FAILURE;
-            }
-            return ExitCode::from(2);
-        };
-        let rendered = match format {
-            OutputFormat::Table => snapshot.config_schema_table(),
-            OutputFormat::Json => format!("{}\n", snapshot.config_schema_json()),
-            OutputFormat::Yaml => snapshot.config_schema_yaml(),
+        let rendered = match args.as_slice() {
+            [flag] if flag == "--env" => snapshot.config_schema_env(),
+            _ => match parse_format_args(&args) {
+                Some(OutputFormat::Table) => snapshot.config_schema_table(),
+                Some(OutputFormat::Json) => format!("{}\n", snapshot.config_schema_json()),
+                None => {
+                    if writeln!(out, "usage: config-schema [--json | --env]").is_err() {
+                        return ExitCode::FAILURE;
+                    }
+                    return ExitCode::from(2);
+                }
+            },
         };
         if out.write_all(rendered.as_bytes()).is_err() {
             return ExitCode::FAILURE;
@@ -237,8 +235,9 @@ pub struct AppBuilder {
     environment: Environment,
     clock: Arc<dyn Clock>,
     config_dir: Option<PathBuf>,
+    defaults: BTreeMap<String, String>,
     ids_seed: Option<u64>,
-    apply_key_rules: bool,
+    key_rules: Option<KeyRules>,
     decl: DeclState,
     core: CoreHandles,
 }
@@ -277,8 +276,9 @@ impl AppBuilder {
             environment: Environment::process(),
             clock: Arc::new(SystemClock),
             config_dir: None,
+            defaults: BTreeMap::new(),
             ids_seed: None,
-            apply_key_rules: true,
+            key_rules: None,
             decl,
             core,
         }
@@ -286,8 +286,15 @@ impl AppBuilder {
 
     /// Disables removed-key and claimed-component checks (for raw config-loader conformance tests).
     #[must_use]
-    pub fn without_key_rules(mut self) -> Self {
-        self.apply_key_rules = false;
+    pub fn without_key_rules(self) -> Self {
+        self.key_rules(KeyRules::none())
+    }
+
+    /// Replaces the framework's removed-key list and the modules' component claims with these
+    /// rules (for the config-loader conformance tests).
+    #[must_use]
+    pub fn key_rules(mut self, rules: KeyRules) -> Self {
+        self.key_rules = Some(rules);
         self
     }
 
@@ -302,12 +309,6 @@ impl AppBuilder {
     #[must_use]
     pub fn setting_schemas(&self) -> Vec<SettingSchema> {
         self.decl.setting_schemas()
-    }
-
-    /// Returns introspectable schemas for every declared instance section, sorted by path.
-    #[must_use]
-    pub fn section_schemas(&self) -> Vec<SectionSchema> {
-        self.decl.section_schemas()
     }
 
     /// Runs a declaration-phase command (e.g. `list`, `config-schema`, `openapi`, `mcp-tools`)
@@ -342,10 +343,33 @@ impl AppBuilder {
         self
     }
 
-    /// The configuration directory (default `config/` under the working directory).
+    /// The configuration directory, where `.env` and `.env.local` are read (default: the working
+    /// directory). A `application.yaml`, `application-*.yaml` or `secrets.local.yaml` in it, or in
+    /// `config/` under it, fails start-up whatever `APP_ENV` is.
     #[must_use]
     pub fn config_dir(mut self, dir: impl Into<PathBuf>) -> Self {
         self.config_dir = Some(dir.into());
+        self
+    }
+
+    /// The application's defaults, by key (env-files contract section 6): values that are the
+    /// same in every deployment, above the declaration's default and below `.env`, `.env.local`
+    /// and the environment, so a deployment can still change every one. A default is text, parsed
+    /// like a value from a file; a bad one, a key no module declares and a default for a secret
+    /// are start-up problems naming the source `application defaults`. May be called more than
+    /// once; a later call wins for a key it repeats.
+    ///
+    /// ```
+    /// use seroni_core::{AppBuilder, AppName};
+    /// let app = AppBuilder::new(AppName::of("orders")).defaults([("app.shutdown.drain", "20s")]);
+    /// ```
+    #[must_use]
+    pub fn defaults<K: Into<String>, V: Into<String>>(
+        mut self,
+        defaults: impl IntoIterator<Item = (K, V)>,
+    ) -> Self {
+        self.defaults
+            .extend(defaults.into_iter().map(|(k, v)| (k.into(), v.into())));
         self
     }
 
@@ -376,7 +400,7 @@ impl AppBuilder {
     /// # Errors
     ///
     /// Every configuration problem: malformed, missing, unknown or duplicate keys, environment
-    /// collisions, instance sections, duplicate modules.
+    /// collisions, names in files, YAML files left behind, duplicate modules.
     #[expect(
         clippy::unused_async,
         reason = "async from the start: external config stores (M5) read over the network"
@@ -387,22 +411,20 @@ impl AppBuilder {
             environment,
             clock,
             config_dir,
+            defaults,
             ids_seed,
-            apply_key_rules,
+            key_rules,
             mut decl,
             core,
         } = self;
         let snapshot = decl.snapshot();
-        let dir = config_dir.unwrap_or_else(|| PathBuf::from("config"));
+        let dir = config_dir.unwrap_or_else(|| PathBuf::from("."));
         let mut problems = mem::take(&mut decl.problems);
-        let rules = if apply_key_rules {
+        let rules = key_rules.unwrap_or_else(|| {
             KeyRules::framework(mem::take(&mut decl.claims))
                 .with_legacy_claims(mem::take(&mut decl.legacy_claims))
-        } else {
-            KeyRules::none()
-        };
-        let config = match config::load(&dir, &environment, &decl.settings, &decl.sections, &rules)
-        {
+        });
+        let config = match config::load(&dir, &environment, &decl.settings, &defaults, &rules) {
             Ok(c) => Some(c),
             Err(p) => {
                 problems.extend(p);
@@ -456,6 +478,11 @@ impl AppBuilder {
         else {
             return Err(StartupError::new(problems));
         };
+        // A file that is ignored, and the names in a file that are not settings (env-files contract
+        // sections 2 and 5): one warning each, never a value.
+        for w in config.warnings() {
+            tracing::warn!("{w}");
+        }
         // A legacy key in use is a warning, once per setting, once start-up can no longer fail on
         // configuration; never the value (config-and-code contract section 8a, item 7).
         for u in config.legacy_key_uses() {

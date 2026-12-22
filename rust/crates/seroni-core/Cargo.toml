@@ -20,7 +20,6 @@ indexmap = { workspace = true }
 jiff = { workspace = true }
 rand = { workspace = true }
 serde = { workspace = true }
-serde_norway = { workspace = true }
 sha2 = { workspace = true }
 sqlx = { workspace = true, optional = true }
 subtle = { workspace = true }

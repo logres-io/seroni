@@ -2,7 +2,6 @@ import { parseDurationNanos } from "./clock.ts";
 import type { EnvironmentPort, FileSystemPort } from "./ports.ts";
 import { err, ok, startupError, type Result, type StartupError, type StartupProblem } from "./result.ts";
 import { Secret } from "./secret.ts";
-import { parseYaml, type YamlValue } from "./yaml.ts";
 
 export type SettingType =
   | "string"
@@ -206,15 +205,6 @@ const INT32_MAX = 2147483647n;
 const INT64_MIN = -9223372036854775808n;
 const INT64_MAX = 9223372036854775807n;
 
-export type RawConfigEntry = {
-  readonly kind: "scalar" | "list";
-  readonly text?: string;
-  readonly list?: readonly string[];
-  readonly source: string;
-  /** The legacy key this entry was given under, when it was (the entry is then the canonical key's). */
-  readonly legacyKey?: string;
-};
-
 /** Go's and Java's check: no space, control or never-allowed character, and every `%` with two hex digits. */
 function isUri(text: string): boolean {
   if (/[\u0000-\u0020\u007f-\u009f"<>\\^`{|}\p{Z}]|%(?![0-9a-fA-F]{2})/u.test(text)) return false;
@@ -227,25 +217,20 @@ function isUri(text: string): boolean {
 }
 
 /**
- * Parses a setting text value (or YAML list) according to Seroni config rules (conformance/config/config.json).
+ * Parses a setting's text according to Seroni config rules (conformance/config/config.json). A list is
+ * comma-separated text.
  */
 export function parseConfigValue(
   type: SettingType,
-  raw: string | readonly string[],
+  text: string,
   enumValues?: readonly string[],
 ): Result<unknown, string> {
   if (type === "stringList") {
-    if (Array.isArray(raw)) {
-      return ok(raw);
-    }
-    const text = raw as string;
     if (text.trim().length === 0) {
       return ok([]);
     }
     return ok(text.split(",").map((part) => part.trim()));
   }
-
-  const text = Array.isArray(raw) ? raw.join(",") : (raw as string);
 
   switch (type) {
     case "string":
@@ -295,11 +280,11 @@ export function parseConfigValue(
   }
 }
 
-function parseSetting(spec: SettingSpec<unknown, Presence>, raw: string | readonly string[]): Result<unknown, string> {
-  const parsed = parseConfigValue(spec.type, raw, spec.enumValues);
+function parseSetting(spec: SettingSpec<unknown, Presence>, text: string): Result<unknown, string> {
+  const parsed = parseConfigValue(spec.type, text, spec.enumValues);
   if (spec.format !== "uri" || !parsed.ok) return parsed;
-  const text = (parsed.value as string).trim();
-  return isUri(text) ? ok(text) : err("a URI");
+  const uri = (parsed.value as string).trim();
+  return isUri(uri) ? ok(uri) : err("a URI");
 }
 
 export interface DeclaredSetting {
@@ -316,425 +301,608 @@ export interface LegacyKeyUse {
   /** The highest-precedence source that gave the legacy spelling: a file path or `environment variable NAME`. */
   readonly source: string;
 }
-
 export interface ConfigSnapshot {
   readonly appEnv: string;
   readonly values: ReadonlyMap<string, unknown>;
-  readonly rawEntries: ReadonlyMap<string, RawConfigEntry>;
-  readonly instanceSections: ReadonlyMap<string, ReadonlyMap<string, ReadonlyMap<string, RawConfigEntry>>>;
   /** Where each declared setting's value comes from, in declaration order; never a secret's value. */
   statuses(): readonly SettingStatus[];
   /** The legacy spellings in use, one per setting in declaration order; the framework logs a warning for each. */
   readonly legacyUses: readonly LegacyKeyUse[];
-  /** The checked instances of a declared instance section (empty when none is configured). */
-  instances(path: string): ConfigInstances;
+  /**
+   * The start-up warnings of loading (env-files contract sections 2 and 5): a file ignored because APP_ENV is not
+   * local or test, and the names in a file that are not settings. Never a value; the framework logs each at WARN.
+   */
+  readonly warnings: readonly string[];
   get<T>(handle: SettingHandle<T, "present">): T;
   get<T>(handle: SettingHandle<T, "optional">): T | undefined;
   getRaw(key: string): unknown;
 }
 
-function flattenYaml(
-  value: YamlValue,
-  prefix: string,
-  source: string,
-  out: Map<string, RawConfigEntry>,
-): void {
-  if (value === null) {
-    return;
+// ---------------------------------------------------------------------------
+// The .env format (env-files contract section 4). The vector is conformance/config/dotenv.json.
+// ---------------------------------------------------------------------------
+
+/** One `NAME=value` line of a file. */
+export interface DotenvEntry {
+  readonly name: string;
+  readonly value: string;
+  /** From 1. */
+  readonly line: number;
+}
+
+/** The kinds of a failing line, as the vector names them. */
+export type DotenvFailureKind =
+  | "bad-name"
+  | "no-equals"
+  | "unquoted-comment"
+  | "unclosed-quote"
+  | "bad-escape"
+  | "after-quote"
+  | "duplicate";
+
+/** One line that does not follow the format. `name` is the line's name when it has one; the value is never kept. */
+export interface DotenvFailure {
+  readonly line: number;
+  readonly kind: DotenvFailureKind;
+  readonly name: string;
+  /** The line of the first `NAME=value` of a duplicate. */
+  readonly first?: number;
+}
+
+const DOTENV_NAME = /^[A-Z_][A-Z0-9_]*$/;
+const trimLeftBlanks = (s: string): string => s.replace(/^[ \t]+/, "");
+const trimRightBlanks = (s: string): string => s.replace(/[ \t]+$/, "");
+
+/** After a closing quote only blanks may follow, or blanks and then a comment. */
+function afterQuote(rest: string): boolean {
+  const t = trimLeftBlanks(rest);
+  return t === "" || (t.startsWith("#") && t.length < rest.length);
+}
+
+/** What follows `NAME=` (its leading blanks removed): the value, or the kind of the failure. */
+function dotenvValue(rest: string): { readonly value: string } | { readonly kind: DotenvFailureKind } {
+  if (rest.startsWith("'")) {
+    const end = rest.indexOf("'", 1);
+    if (end < 0) return { kind: "unclosed-quote" };
+    return afterQuote(rest.slice(end + 1)) ? { value: rest.slice(1, end) } : { kind: "after-quote" };
   }
-  if (Array.isArray(value)) {
-    const items: string[] = [];
-    for (const item of value) {
-      if (item === null) {
-        items.push("");
-      } else if (typeof item === "string" || typeof item === "number" || typeof item === "boolean") {
-        items.push(String(item));
-      } else {
-        items.push(JSON.stringify(item));
+  if (rest.startsWith('"')) {
+    let out = "";
+    for (let i = 1; i < rest.length; i++) {
+      const c = rest[i]!;
+      if (c === '"') return afterQuote(rest.slice(i + 1)) ? { value: out } : { kind: "after-quote" };
+      if (c !== "\\") {
+        out += c;
+        continue;
       }
+      if (i + 1 === rest.length) return { kind: "unclosed-quote" };
+      i++;
+      const e = rest[i]!;
+      if (e === "\\" || e === '"') out += e;
+      else if (e === "n") out += "\n";
+      else return { kind: "bad-escape" };
     }
-    if (prefix.length > 0) {
-      out.set(prefix, { kind: "list", list: items, source });
-    }
-    return;
+    return { kind: "unclosed-quote" };
   }
-  if (typeof value === "object") {
-    for (const [k, v] of Object.entries(value)) {
-      const nextKey = prefix.length > 0 ? `${prefix}.${k}` : k;
-      flattenYaml(v, nextKey, source, out);
-    }
-    return;
+  const text = trimRightBlanks(rest);
+  if (text.startsWith("#") || text.includes(" #") || text.includes("\t#")) return { kind: "unquoted-comment" };
+  return { value: text };
+}
+
+/** Reads one line: an entry, a failure, or neither for a blank or comment line. */
+function dotenvLine(line: string): { readonly name: string; readonly value: string } | { readonly kind: DotenvFailureKind; readonly name: string } | undefined {
+  let s = trimLeftBlanks(line);
+  if (s === "" || s.startsWith("#")) return undefined;
+  if (s.startsWith("export")) {
+    const after = s.slice(6);
+    if (after !== "" && (after[0] === " " || after[0] === "\t")) s = trimLeftBlanks(after);
   }
-  if (prefix.length > 0) {
-    out.set(prefix, { kind: "scalar", text: String(value), source });
+  const eq = s.indexOf("=");
+  if (eq < 0) return { kind: "no-equals", name: "" };
+  const name = trimRightBlanks(s.slice(0, eq));
+  if (!DOTENV_NAME.test(name)) return { kind: "bad-name", name };
+  const v = dotenvValue(trimLeftBlanks(s.slice(eq + 1)));
+  return "kind" in v ? { kind: v.kind, name } : { name, value: v.value };
+}
+
+/** Reads the text of a file: its entries in file order, and every failing line. */
+export function parseDotenv(text: string): { readonly entries: readonly DotenvEntry[]; readonly failures: readonly DotenvFailure[] } {
+  const entries: DotenvEntry[] = [];
+  const failures: DotenvFailure[] = [];
+  const firstLine = new Map<string, number>();
+  const body = text.startsWith("﻿") ? text.slice(1) : text;
+  body.split("\n").forEach((raw, i) => {
+    const no = i + 1;
+    const r = dotenvLine(raw.endsWith("\r") ? raw.slice(0, -1) : raw);
+    if (r === undefined) return;
+    if ("kind" in r) {
+      failures.push({ line: no, kind: r.kind, name: r.name });
+      return;
+    }
+    const first = firstLine.get(r.name);
+    if (first !== undefined) {
+      failures.push({ line: no, kind: "duplicate", name: r.name, first });
+      return;
+    }
+    firstLine.set(r.name, no);
+    entries.push({ name: r.name, value: r.value, line: no });
+  });
+  return { entries, failures };
+}
+
+/** The problem message of a failing line (never the value). */
+function failureText(f: DotenvFailure): string {
+  const at = `line ${f.line}: `;
+  switch (f.kind) {
+    case "bad-name":
+      return f.name === ""
+        ? `${at}no name before '='; names match [A-Z_][A-Z0-9_]*`
+        : `${at}'${f.name}' is not a name; names match [A-Z_][A-Z0-9_]*`;
+    case "no-equals":
+      return `${at}expected NAME=value`;
+    case "unquoted-comment":
+      return `${at}${f.name}: a '#' in an unquoted value; quote the value, or put the comment on a line of its own`;
+    case "unclosed-quote":
+      return `${at}${f.name}: the closing quote is missing; a quoted value ends on the line it starts on`;
+    case "bad-escape":
+      return `${at}${f.name}: unknown escape in a double-quoted value; only \\\\, \\" and \\n are escapes`;
+    case "after-quote":
+      return `${at}${f.name}: text after the closing quote; only blanks or a comment may follow it`;
+    case "duplicate":
+      return `${at}${f.name}: given twice in this file (first at line ${f.first})`;
   }
 }
+
+// ---------------------------------------------------------------------------
+// Loading (env-files contract sections 2, 5, 6 and 8)
+// ---------------------------------------------------------------------------
 
 export interface LoadConfigOptions {
   readonly declarations: readonly DeclaredSetting[];
   readonly fs: FileSystemPort;
   readonly env: EnvironmentPort;
+  /** Where `.env` and `.env.local` are read: the working directory when absent. */
   readonly configDir?: string;
-  /** Instance sections (`database`, `redis`): checked against the files and the environment. */
-  readonly sections?: readonly InstanceSectionSpec[];
-  /** Components a module owns: any undeclared key under one fails start-up. */
+  /**
+   * The application's defaults (env-files contract section 6), by dotted key, as text: above a declaration's
+   * default, below the files and the environment.
+   */
+  readonly defaults?: Readonly<Record<string, string>>;
+  /** Components a module owns: any undeclared name under one fails start-up. */
   readonly claims?: readonly ComponentClaim[];
   /**
    * Legacy components a module claims: under one only the legacy keys of declared settings are
-   * known, any other key fails start-up (contract section 8a item 9).
+   * known, any other name fails start-up (contract section 8a item 9).
    */
   readonly legacyClaims?: readonly ComponentClaim[];
   /** Keys that moved to code: giving one fails start-up. */
   readonly removed?: readonly RemovedKey[];
 }
 
+const FILE_ENV = ".env";
+const FILE_ENV_LOCAL = ".env.local";
+const SOURCE_DEFAULTS = "application defaults";
+
+/** One start-up problem, before it is a message: the text is the one every language writes (module, key, source, message). */
+interface Prob {
+  readonly module?: string;
+  readonly key?: string;
+  readonly source?: string;
+  readonly message: string;
+}
+
+function problemOf(p: Prob): StartupProblem {
+  let text = "";
+  if (p.module !== undefined && p.module !== "") text += `module '${p.module}': `;
+  if (p.key !== undefined && p.key !== "") {
+    text += `key '${p.key}'`;
+    if (p.source !== undefined && p.source !== "") text += ` (from ${p.source})`;
+    text += ": ";
+  } else if (p.source !== undefined && p.source !== "") {
+    text += `${p.source}: `;
+  }
+  text += p.message;
+  return {
+    ...(p.module !== undefined && p.module !== "" ? { module: p.module } : {}),
+    ...(p.key !== undefined && p.key !== "" ? { key: p.key } : {}),
+    message: text,
+  };
+}
+
+function joinPath(dir: string, name: string): string {
+  return dir === "" || dir === "." ? name : `${dir.replace(/\/+$/, "")}/${name}`;
+}
+
+const isYamlConfigName = (name: string): boolean =>
+  name === "application.yaml" ||
+  name === "secrets.local.yaml" ||
+  (name.startsWith("application-") && name.endsWith(".yaml"));
+
+/** Levenshtein distance of two names. */
+function editDistance(a: string, b: string): number {
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      cur[j] = Math.min(prev[j]! + 1, cur[j - 1]! + 1, prev[j - 1]! + cost);
+    }
+    prev = cur;
+  }
+  return prev[b.length]!;
+}
+
+/** Up to three of the names nearest to `name`, nearest first, ties in name order. */
+function closestNames(name: string, pool: readonly string[]): string[] {
+  return [...pool]
+    .sort()
+    .map((n) => ({ n, d: editDistance(name, n) }))
+    .sort((x, y) => x.d - y.d)
+    .slice(0, 3)
+    .map((x) => x.n);
+}
+
+const quoteList = (keys: readonly string[]): string => keys.map((k) => `'${k}'`).join(" and ");
+
 /**
- * Loads configuration from application.yaml, application-{env}.yaml, secrets.local.yaml
- * (when APP_ENV is local or test), and environment variables.
- * Collects EVERY start-up problem into one report.
+ * Loads configuration (env-files contract section 2): the declaration's default, the application's defaults,
+ * `.env` and `.env.local` in the configuration directory (only when APP_ENV is local or test), then the
+ * environment. Collects EVERY start-up problem into one report. The files never set process environment variables.
  */
 export async function loadConfig(opts: LoadConfigOptions): Promise<Result<ConfigSnapshot, StartupError>> {
   const problems: StartupProblem[] = [];
-  const configDir = (opts.configDir ?? "config").replace(/\/$/, "");
+  const warnings: string[] = [];
+  const add = (p: Prob): void => void problems.push(problemOf(p));
+  const dir = opts.configDir ?? "";
+  const removedRules = opts.removed ?? [];
 
   const rawAppEnv = opts.env.get("APP_ENV");
   const appEnv = rawAppEnv === undefined || rawAppEnv.trim().length === 0 ? "local" : rawAppEnv.trim();
 
-  // 1. Load each YAML source on its own, in order
-  const fileSources: string[] = [
-    `${configDir}/application.yaml`,
-    `${configDir}/application-${appEnv}.yaml`,
-  ];
-  if (appEnv === "local" || appEnv === "test") {
-    fileSources.push(`${configDir}/secrets.local.yaml`);
+  // 1. YAML configuration files fail the start in every environment (section 8)
+  const seenYaml = new Set<string>();
+  for (const d of [dir, "config"]) {
+    const listed = await opts.fs.listFiles(d === "" ? "." : d);
+    if (!listed.ok) continue;
+    for (const name of [...listed.value].sort()) {
+      const path = joinPath(d, name);
+      if (!isYamlConfigName(name) || seenYaml.has(path)) continue;
+      seenYaml.add(path);
+      add({
+        message: `${path} is no longer read: move its values to .env, the defaults of the application, or the deployment's environment (\`seroni config from-yaml\` converts it)`,
+      });
+    }
   }
 
-  const layers: { readonly path: string; readonly entries: Map<string, RawConfigEntry> }[] = [];
-  for (const filePath of fileSources) {
-    const textRes = await opts.fs.readText(filePath);
-    if (!textRes.ok) {
-      if (textRes.error === "not-found") continue;
-      problems.push({ message: `${filePath}: failed to read: ${textRes.error}` });
-      continue;
-    }
-    const parsed = parseYaml(textRes.value);
-    if (!parsed.ok) {
-      problems.push({ message: `${filePath}: ${parsed.error}` });
-      continue;
-    }
-    const own = new Map<string, RawConfigEntry>();
-    flattenYaml(parsed.value, "", filePath, own);
-    layers.push({ path: filePath, entries: own });
-  }
-
-  // 2. Validate declarations: duplicates, legacy keys, then environment-name collisions
-  const uniqueDeclarations: DeclaredSetting[] = [];
-  const declaredByKey = new Map<string, DeclaredSetting>();
-  const envOwner = new Map<string, { readonly key: string; readonly desc: string }>();
+  // 2. Declarations: duplicates and legacy keys
+  const accepted: DeclaredSetting[] = [];
+  const declaredBy = new Map<string, string>();
+  const decls = new Map<string, SettingSpec<unknown, Presence>>();
   /** A canonical key to its legacy keys; a legacy key to its canonical key and declaring module. */
   const legacyOf = new Map<string, string[]>();
   const legacyOwner = new Map<string, { readonly key: string; readonly module: string }>();
-
   for (const decl of opts.declarations) {
     const key = decl.spec.key;
-    const existing = declaredByKey.get(key);
-    if (existing !== undefined) {
-      problems.push({
-        module: decl.module,
-        key,
-        message: `module '${decl.module}': key '${key}': declared twice (first by module '${existing.module}')`,
-      });
+    const earlier = declaredBy.get(key);
+    if (earlier !== undefined) {
+      add({ module: decl.module, key, message: `declared twice (first by module '${earlier}')` });
       continue;
     }
     const asLegacy = legacyOwner.get(key);
     if (asLegacy !== undefined) {
-      problems.push({
-        module: decl.module,
-        key,
-        message: `module '${decl.module}': key '${key}': is a legacy key of '${asLegacy.key}' (declared by module '${asLegacy.module}')`,
-      });
+      add({ module: decl.module, key, message: `is a legacy key of '${asLegacy.key}' (declared by module '${asLegacy.module}')` });
       continue;
     }
-    declaredByKey.set(key, decl);
-    uniqueDeclarations.push(decl);
+    declaredBy.set(key, decl.module);
+    decls.set(key, decl.spec);
+    accepted.push(decl);
     for (const lk of decl.spec.legacyKeys ?? []) {
-      const prefix = `module '${decl.module}': key '${key}': `;
       const owner = legacyOwner.get(lk);
       if (!isValidConfigKey(lk)) {
-        problems.push({ module: decl.module, key, message: `${prefix}legacy key '${lk}' is not a valid key` });
+        add({ module: decl.module, key, message: `legacy key '${lk}' is not a valid key` });
       } else if (lk === key) {
-        problems.push({ module: decl.module, key, message: `${prefix}declares itself as its legacy key` });
-      } else if (declaredByKey.has(lk)) {
-        problems.push({
-          module: decl.module,
-          key,
-          message: `${prefix}legacy key '${lk}' is the key of a setting declared by module '${declaredByKey.get(lk)!.module}'`,
-        });
+        add({ module: decl.module, key, message: "declares itself as its legacy key" });
+      } else if (declaredBy.has(lk)) {
+        add({ module: decl.module, key, message: `legacy key '${lk}' is the key of a setting declared by module '${declaredBy.get(lk)!}'` });
       } else if (owner !== undefined) {
-        problems.push({
-          module: decl.module,
-          key,
-          message: `${prefix}legacy key '${lk}' is already a legacy key of '${owner.key}' (module '${owner.module}')`,
-        });
+        add({ module: decl.module, key, message: `legacy key '${lk}' is already a legacy key of '${owner.key}' (module '${owner.module}')` });
       } else {
         legacyOwner.set(lk, { key, module: decl.module });
         legacyOf.set(key, [...(legacyOf.get(key) ?? []), lk]);
       }
     }
   }
-
-  for (const decl of uniqueDeclarations) {
+  /** The environment variable of a declared key, or of one of its legacy keys, to the key it gives (section 5, rule 1). */
+  const envKeys = new Map<string, { readonly key: string; readonly legacy?: string }>();
+  for (const decl of accepted) {
     const key = decl.spec.key;
-    const spellings: { readonly key: string; readonly desc: string }[] = [
-      { key, desc: `declared by module '${decl.module}'` },
-      ...(legacyOf.get(key) ?? []).map((lk) => ({
-        key: lk,
-        desc: `a legacy key of '${key}', declared by module '${decl.module}'`,
-      })),
-    ];
-    for (const sp of spellings) {
-      const envName = keyToEnvName(sp.key);
-      const prev = envOwner.get(envName);
-      if (prev !== undefined && prev.key !== sp.key) {
-        problems.push({
-          module: decl.module,
-          key,
-          message: `module '${decl.module}': key '${sp.key}': reads environment variable ${envName}, which key '${prev.key}' (${prev.desc}) reads too; keys may contain '_' and both '.' and '-' become '_', so rename one of them`,
-        });
-      } else if (prev === undefined) {
-        envOwner.set(envName, sp);
-      }
+    if (!envKeys.has(keyToEnvName(key))) envKeys.set(keyToEnvName(key), { key });
+    for (const lk of legacyOf.get(key) ?? []) {
+      if (!envKeys.has(keyToEnvName(lk))) envKeys.set(keyToEnvName(lk), { key, legacy: lk });
     }
   }
 
-  // Merge the layers, lowest precedence first. Each is read on its own (contract section 8a item 4):
-  // a value under a legacy key is the canonical key's value in that layer, and a layer that gives two
-  // spellings of one setting is a problem (item 6).
+  // 3. The key rules, and the components a name in a file may be under (section 5, rules 2 and 3)
+  const prefixes = new Map<string, string>();
+  for (const [key, module] of declaredBy) {
+    const p = keyToEnvName(key.split(".")[0]!);
+    const current = prefixes.get(p);
+    if (current === undefined || module < current) prefixes.set(p, module);
+  }
+  const claimedBy = new Map<string, string>();
+  for (const c of opts.claims ?? []) {
+    if (!COMPONENT_RE.test(c.component)) {
+      add({ module: c.module, key: c.component, message: "a claimed component must match [a-z][a-z0-9_-]*" });
+      continue;
+    }
+    const earlier = claimedBy.get(c.component);
+    if (earlier !== undefined) {
+      add({ module: c.module, key: c.component, message: `component '${c.component}' is already claimed by module '${earlier}'` });
+      continue;
+    }
+    claimedBy.set(c.component, c.module);
+    prefixes.set(keyToEnvName(c.component), c.module);
+  }
+  const legacyClaimedBy = new Map<string, string>();
+  for (const c of opts.legacyClaims ?? []) {
+    if (!COMPONENT_RE.test(c.component)) {
+      add({ module: c.module, key: c.component, message: "a claimed legacy component must match [a-z][a-z0-9_-]*" });
+      continue;
+    }
+    const owner = claimedBy.get(c.component);
+    if (owner !== undefined) {
+      add({ module: c.module, key: c.component, message: `legacy component '${c.component}' is a component claimed by module '${owner}'` });
+      continue;
+    }
+    const earlier = legacyClaimedBy.get(c.component);
+    if (earlier !== undefined) {
+      add({ module: c.module, key: c.component, message: `legacy component '${c.component}' is already claimed by module '${earlier}'` });
+      continue;
+    }
+    legacyClaimedBy.set(c.component, c.module);
+    prefixes.set(keyToEnvName(c.component), c.module);
+  }
+  const components = [...prefixes].map(([prefix, module]) => ({ prefix, module })).sort((a, b) => (a.prefix < b.prefix ? -1 : a.prefix > b.prefix ? 1 : 0));
+
+  // 4. The application's defaults (section 6), then the files
+  /** The values the application's defaults and the files gave, the highest source last read winning, by canonical key. */
+  const given = new Map<string, { readonly text: string; readonly source: string; readonly legacy?: string }>();
   const used = new Map<string, { readonly legacyKey: string; readonly source: string }[]>();
-  const rawEntries = new Map<string, RawConfigEntry>();
-  for (const layer of layers) {
-    const given = new Map<string, string[]>();
-    for (const key of layer.entries.keys()) {
-      const canonical = legacyOwner.get(key)?.key ?? key;
-      if (legacyOf.has(canonical)) given.set(canonical, [...(given.get(canonical) ?? []), key]);
+  for (const key of Object.keys(opts.defaults ?? {}).sort()) {
+    const spec = decls.get(key);
+    const text = opts.defaults![key]!;
+    if (spec === undefined) {
+      const r = firstRemoved(removedRules, key);
+      if (r !== undefined) problems.push(movedProblem(r, key, SOURCE_DEFAULTS));
+      else add({ key, source: SOURCE_DEFAULTS, message: "unknown key: no module declares it" });
+    } else if (spec.type === "secret") {
+      add({ module: declaredBy.get(key)!, key, source: SOURCE_DEFAULTS, message: `secret setting '${key}' cannot have a default` });
+    } else {
+      given.set(key, { text, source: SOURCE_DEFAULTS });
     }
-    const clash = new Set<string>();
-    for (const [canonical, spellings] of given) {
-      if (spellings.length < 2) continue;
-      clash.add(canonical);
-      const module = declaredByKey.get(canonical)!.module;
-      problems.push({
-        module,
-        key: canonical,
-        message: `module '${module}': key '${canonical}' (from ${layer.path}): given under more than one spelling: ${spellings.map((k) => `'${k}'`).join(" and ")}; give it once, as '${canonical}'`,
-      });
+  }
+
+  const rejectName = (path: string, e: DotenvEntry): boolean => {
+    const at = `line ${e.line}: ${e.name}: `;
+    const r = removedNameMatch(removedRules, e.name);
+    if (r !== undefined) {
+      add({ module: r.module, source: path, message: `${at}moved to code: ${r.movedTo}${GUIDE_HINT}` });
+      return true;
     }
-    for (const [key, entry] of layer.entries) {
-      const owner = legacyOwner.get(key);
-      if (owner === undefined) {
-        rawEntries.set(key, entry);
+    const under = components.filter((c) => e.name.startsWith(`${c.prefix}_`));
+    if (under.length === 0) return false;
+    const pool = [...envKeys.keys()].filter((n) => under.some((c) => n.startsWith(`${c.prefix}_`)));
+    const closest = closestNames(e.name, pool);
+    add({
+      module: under[0]!.module,
+      source: path,
+      message:
+        closest.length > 0
+          ? `${at}unknown setting; the closest declared names are ${closest.join(", ")}`
+          : `${at}not a setting; no setting is declared under ${under[0]!.prefix}_`,
+    });
+    return true;
+  };
+
+  /** The entries of one file (section 5): the environment variable of a declared setting gives its value; the others fail or are ignored. */
+  const readNames = (path: string, committed: boolean, entries: readonly DotenvEntry[]): void => {
+    const values: { readonly key: string; readonly legacy: string | undefined; readonly text: string }[] = [];
+    const order: string[] = [];
+    const spellings = new Map<string, string[]>();
+    const ignored: string[] = [];
+    for (const e of entries) {
+      const at = `line ${e.line}: ${e.name}: `;
+      if (e.name === "APP_ENV") {
+        add({ source: path, message: `${at}APP_ENV decides whether this file is read, so it is read from the environment only` });
         continue;
       }
-      if (clash.has(owner.key)) continue; // already reported
-      used.set(owner.key, [...(used.get(owner.key) ?? []), { legacyKey: key, source: layer.path }]);
-      rawEntries.set(owner.key, { ...entry, legacyKey: key });
+      const o = envKeys.get(e.name);
+      if (o === undefined) {
+        if (!rejectName(path, e)) ignored.push(e.name);
+        continue;
+      }
+      if (committed && decls.get(o.key)?.type === "secret" && e.value !== "") {
+        add({
+          module: declaredBy.get(o.key)!,
+          key: o.key,
+          source: path,
+          message: `${at}a secret is not given in this file, which is committed; put it in ${FILE_ENV_LOCAL} or the environment`,
+        });
+        continue;
+      }
+      if (!spellings.has(o.key)) {
+        order.push(o.key);
+        spellings.set(o.key, []);
+      }
+      spellings.get(o.key)!.push(o.legacy ?? o.key);
+      values.push({ key: o.key, legacy: o.legacy, text: e.value });
     }
+    const clash = new Set<string>();
+    for (const key of order) {
+      const s = spellings.get(key)!;
+      if (s.length < 2) continue;
+      clash.add(key);
+      add({ module: declaredBy.get(key)!, key, source: path, message: `given under more than one spelling: ${quoteList(s)}; give it once, as '${key}'` });
+    }
+    for (const v of values) {
+      if (v.legacy !== undefined) {
+        if (clash.has(v.key)) continue; // already reported
+        used.set(v.key, [...(used.get(v.key) ?? []), { legacyKey: v.legacy, source: path }]);
+      }
+      given.set(v.key, { text: v.text, source: path, ...(v.legacy !== undefined ? { legacy: v.legacy } : {}) });
+    }
+    if (ignored.length > 0) {
+      warnings.push(`${path}: these names are not settings and are not passed to the environment, so they are ignored: ${ignored.join(", ")}`);
+    }
+  };
+
+  for (const name of [FILE_ENV, FILE_ENV_LOCAL]) {
+    const path = joinPath(dir, name);
+    const read = await opts.fs.readBytes(path);
+    if (!read.ok) {
+      if (read.error !== "not-found") add({ source: path, message: `cannot read file: ${read.error}` });
+      continue;
+    }
+    if (appEnv !== "local" && appEnv !== "test") {
+      warnings.push(`${path} is ignored: APP_ENV is '${appEnv}', and the configuration files are read only when it is local or test`);
+      continue;
+    }
+    let text: string;
+    try {
+      text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(read.value);
+    } catch {
+      add({ source: path, message: "is not valid UTF-8 text" });
+      continue;
+    }
+    const parsed = parseDotenv(text);
+    for (const f of parsed.failures) add({ source: path, message: failureText(f) });
+    readNames(path, name === FILE_ENV, parsed.entries);
   }
 
-  // The environment is a source of its own too: two spellings given there are a problem.
-  for (const decl of uniqueDeclarations) {
+  // 5. The environment: two spellings of one setting are a problem (section 8a item 6)
+  for (const decl of accepted) {
     const key = decl.spec.key;
     const legacy = legacyOf.get(key);
     if (legacy === undefined) continue;
-    const given: string[] = [];
-    if (opts.env.get(keyToEnvName(key)) !== undefined) given.push(key);
+    const keys: string[] = [];
+    if (opts.env.get(keyToEnvName(key)) !== undefined) keys.push(key);
     for (const lk of legacy) {
       const name = keyToEnvName(lk);
       if (opts.env.get(name) === undefined) continue;
-      given.push(lk);
+      keys.push(lk);
       used.set(key, [...(used.get(key) ?? []), { legacyKey: lk, source: `environment variable ${name}` }]);
     }
-    if (given.length > 1) {
-      problems.push({
+    if (keys.length > 1) {
+      add({
         module: decl.module,
         key,
-        message: `module '${decl.module}': key '${key}' (from environment): given under more than one spelling: environment variables ${given.map((k) => keyToEnvName(k)).join(" and ")} (keys ${given.map((k) => `'${k}'`).join(" and ")}); set only '${key}'`,
+        source: "environment",
+        message: `given under more than one spelling: environment variables ${keys.map(keyToEnvName).join(" and ")} (keys ${quoteList(keys)}); set only '${key}'`,
       });
     }
   }
 
-  // Check instance keys from YAML files for env-name collisions
-  const instanceSections = new Map<string, Map<string, Map<string, RawConfigEntry>>>();
-  for (const [key, entry] of rawEntries.entries()) {
-    const parts = key.split(".");
-    if (parts.length >= 4 && parts[1] === "instances") {
-      const cap = parts[0]!;
-      const inst = parts[2]!;
-      const subKey = parts.slice(3).join(".");
-      let capMap = instanceSections.get(cap);
-      if (!capMap) {
-        capMap = new Map();
-        instanceSections.set(cap, capMap);
-      }
-      let instMap = capMap.get(inst);
-      if (!instMap) {
-        instMap = new Map();
-        capMap.set(inst, instMap);
-      }
-      instMap.set(subKey, entry);
-
-      const envName = keyToEnvName(key);
-      const prev = envOwner.get(envName);
-      if (prev !== undefined && prev.key !== key) {
-        problems.push({
-          key,
-          message: `key '${key}': reads environment variable ${envName}, which key '${prev.key}' (${prev.desc}) reads too; keys may contain '_' and both '.' and '-' become '_', so rename one of them`,
-        });
-      } else if (prev === undefined) {
-        envOwner.set(envName, {
-          key,
-          desc: `an instance setting in ${entry.source}`,
-        });
-      }
+  // 6. Resolve every declared setting
+  const lookup = (key: string): { readonly text: string; readonly source: string; readonly legacy?: string } | undefined => {
+    const name = keyToEnvName(key);
+    const v = opts.env.get(name);
+    if (v !== undefined) return { text: v, source: `environment variable ${name}` };
+    for (const lk of legacyOf.get(key) ?? []) {
+      const lv = opts.env.get(keyToEnvName(lk));
+      if (lv !== undefined) return { text: lv, source: `environment variable ${keyToEnvName(lk)} (legacy key ${lk})`, legacy: lk };
     }
-  }
-
-  // 3. Resolve every declared setting
+    const g = given.get(key);
+    if (g === undefined) return undefined;
+    return g.legacy !== undefined ? { ...g, source: `${g.source} (legacy key ${g.legacy})` } : g;
+  };
   const values = new Map<string, unknown>();
   const statuses: SettingStatus[] = [];
-  const applyCheck = (
-    decl: DeclaredSetting,
-    key: string,
-    value: unknown,
-    source: string | undefined,
-  ): boolean => {
+  const applyCheck = (decl: DeclaredSetting, key: string, value: unknown, source: string | undefined): boolean => {
     const msg = decl.spec.check?.(value as never);
     if (msg === undefined) return true;
-    problems.push({
-      module: decl.module,
-      key,
-      message: `module '${decl.module}': key '${key}'${source !== undefined ? ` (from ${source})` : ""}: ${msg}`,
-    });
+    add({ module: decl.module, key, ...(source !== undefined ? { source } : {}), message: msg });
     return false;
   };
-  for (const decl of uniqueDeclarations) {
+  for (const decl of accepted) {
     const spec = decl.spec;
     const key = spec.key;
-    const envName = keyToEnvName(key);
-
-    let chosenRaw: string | readonly string[] | undefined;
-    let sourceLabel: string | undefined;
-    let fromLegacy = false;
-
-    // the environment variable of the key, then of a legacy key, then the merged files
-    const envVal = opts.env.get(envName);
-    if (envVal !== undefined) {
-      chosenRaw = envVal;
-      sourceLabel = `environment variable ${envName}`;
-    } else {
-      for (const lk of legacyOf.get(key) ?? []) {
-        const legacyEnv = opts.env.get(keyToEnvName(lk));
-        if (legacyEnv === undefined) continue;
-        chosenRaw = legacyEnv;
-        sourceLabel = `environment variable ${keyToEnvName(lk)} (legacy key ${lk})`;
-        fromLegacy = true;
-        break;
-      }
-      const fileEntry = chosenRaw === undefined ? rawEntries.get(key) : undefined;
-      if (fileEntry !== undefined) {
-        chosenRaw = fileEntry.kind === "list" ? fileEntry.list : fileEntry.text;
-        sourceLabel =
-          fileEntry.legacyKey === undefined
-            ? fileEntry.source
-            : `${fileEntry.source} (legacy key ${fileEntry.legacyKey})`;
-        fromLegacy = fileEntry.legacyKey !== undefined;
-      }
-    }
-
-    if (chosenRaw === undefined) {
+    const found = lookup(key);
+    if (found === undefined) {
       if (spec.hasDefault) {
         if (applyCheck(decl, key, spec.defaultValue, undefined)) {
           values.set(key, spec.defaultValue);
           statuses.push(settingStatus(decl, spec.defaultValue, true, "default"));
         }
       } else if (spec.required) {
-        const where =
-          spec.type === "secret"
-            ? `${configDir}/application.yaml, ${configDir}/secrets.local.yaml (local and test only) or as environment variable ${envName}`
-            : `${configDir}/application.yaml or as environment variable ${envName}`;
-        problems.push({
-          module: decl.module,
-          key,
-          message: `module '${decl.module}': key '${key}': missing required setting; set it in ${where}`,
-        });
+        const hint = spec.type === "secret" ? `${FILE_ENV_LOCAL} (local and test only)` : `${FILE_ENV} (local and test only)`;
+        add({ module: decl.module, key, message: `missing required setting; set it in ${hint} or as environment variable ${keyToEnvName(key)}` });
       } else {
         values.set(key, undefined);
         statuses.push(settingStatus(decl, undefined, false, ""));
       }
       continue;
     }
-
-    const parsed = parseSetting(spec, chosenRaw);
+    const parsed = parseSetting(spec, found.text);
     if (!parsed.ok) {
-      const foundText =
-        spec.type === "secret"
-          ? "invalid value (redacted)"
-          : `found '${Array.isArray(chosenRaw) ? chosenRaw.join(",") : chosenRaw}'`;
-      problems.push({
-        module: decl.module,
-        key,
-        message: `module '${decl.module}': key '${key}' (from ${sourceLabel}): expected ${parsed.error}, ${foundText}`,
-      });
+      const shown = spec.type === "secret" ? "invalid value (redacted)" : `found '${found.text}'`;
+      add({ module: decl.module, key, source: found.source, message: `expected ${parsed.error}, ${shown}` });
       continue;
     }
-
-    if (!applyCheck(decl, key, parsed.value, sourceLabel)) continue;
+    if (!applyCheck(decl, key, parsed.value, found.source)) continue;
     values.set(key, parsed.value);
-    statuses.push(settingStatus(decl, parsed.value, true, sourceLabel ?? "", fromLegacy));
+    statuses.push(settingStatus(decl, parsed.value, true, found.source, found.legacy !== undefined));
   }
+
+  // 7. Two different declared keys reading one environment variable
+  const claimed = new Map<string, { readonly key: string; readonly label: string }>();
+  const tryClaim = (key: string, label: string, module: string): void => {
+    const name = keyToEnvName(key);
+    const first = claimed.get(name);
+    if (first === undefined) claimed.set(name, { key, label });
+    else if (first.key !== key) {
+      add({
+        module,
+        key,
+        message: `reads environment variable ${name}, which key '${first.key}' (${first.label}) reads too; keys may contain '_' and both '.' and '-' become '_', so rename one of them`,
+      });
+    }
+  };
+  for (const decl of opts.declarations) {
+    tryClaim(decl.spec.key, `declared by module '${decl.module}'`, decl.module);
+    for (const lk of decl.spec.legacyKeys ?? []) {
+      tryClaim(lk, `a legacy key of '${decl.spec.key}', declared by module '${decl.module}'`, decl.module);
+    }
+  }
+
+  // 8. Removed keys in the environment: the environment is never scanned, so only names derived from the declared keys are looked up
+  const declaredKeys = [...declaredBy.keys()].sort();
+  for (const r of removedRules) {
+    const segs = r.pattern.split(".");
+    if (segs.length < 2) continue;
+    for (const key of expandPattern(segs, declaredKeys)) {
+      if (declaredBy.has(key)) continue;
+      const name = keyToEnvName(key);
+      if (opts.env.get(name) !== undefined) problems.push(movedProblem(r, key, `environment variable ${name}`));
+    }
+  }
+
+  if (problems.length > 0) return err(startupError(problems));
 
   // The legacy keys in use, one per setting in declaration order, naming the highest-precedence source.
   const legacyUses: LegacyKeyUse[] = [];
-  for (const decl of uniqueDeclarations) {
+  for (const decl of accepted) {
     const list = used.get(decl.spec.key);
     const last = list?.[list.length - 1];
     if (last === undefined) continue;
     legacyUses.push({ module: decl.module, key: decl.spec.key, legacyKey: last.legacyKey, source: last.source });
   }
 
-  // 4. Removed keys, claimed components, instance sections
-  const declaredKeys = new Set(uniqueDeclarations.map((d) => d.spec.key));
-  const removed = opts.removed ?? [];
-  const claims = opts.claims ?? [];
-  checkKeyRules({
-    rawEntries,
-    env: opts.env,
-    declared: uniqueDeclarations,
-    declaredKeys,
-    removed,
-    claims,
-    legacyClaims: opts.legacyClaims ?? [],
-    legacyKeys: [...legacyOwner.keys()],
-    problems,
-  });
-  const sections = opts.sections ?? [];
-  const instances = new Map<string, ConfigInstances>();
-  for (const sec of sections) {
-    instances.set(sec.path, checkSection({ sec, rawEntries, env: opts.env, removed, problems, statuses }));
-  }
-
-  if (problems.length > 0) {
-    return err(startupError(problems));
-  }
-
   const snapshot: ConfigSnapshot = {
     appEnv,
     values,
-    rawEntries,
-    instanceSections,
     statuses: () => statuses,
     legacyUses,
-    instances: (path) => instances.get(path) ?? EMPTY_INSTANCES(path),
+    warnings,
     get<T>(handle: SettingHandle<T, Presence>): T {
       return values.get(handle.key) as T;
     },
@@ -742,63 +910,27 @@ export async function loadConfig(opts: LoadConfigOptions): Promise<Result<Config
       return values.get(key);
     },
   };
-
   return ok(snapshot);
 }
 
 // ---------------------------------------------------------------------------
-// Instance sections, removed keys, claimed components, status (core contract section 2;
-// config-and-code contract sections 2.1, 5 and 8)
+// Removed keys, claimed components, status (core contract section 4; config-and-code contract sections 5 and 8)
 // ---------------------------------------------------------------------------
 
 /** A key that moved to code: giving it in a file, or its environment variable, fails start-up. */
 export interface RemovedKey {
-  /** Dotted segments; `*` matches one segment. In a file a key matches when its leading segments match. */
+  /** Dotted segments; `*` matches one segment. A name matches when its leading segments match. */
   readonly pattern: string;
   readonly module: string;
   readonly movedTo: string;
 }
 
-/** A module's claim on a component: every key under it in a file must be declared by some module. */
+/** A module's claim on a component: every name under it in a file must be a declared setting's environment variable. */
 export interface ComponentClaim {
   readonly module: string;
   readonly component: string;
 }
 
-/** A section whose instances are named in the files: `<path>.default` and `<path>.instances.<name>.<key>`. */
-export interface InstanceSectionSpec {
-  readonly module: string;
-  readonly path: string;
-  /** Names the capability in problems (`database`). */
-  readonly capability: string;
-  /** The keys of one instance, relative to it (`url`, `pool.max`). */
-  readonly keys: readonly SettingSpec<unknown, Presence>[];
-  /** No `<path>.default`: several instances need no default. */
-  readonly noDefault?: boolean;
-}
-
-export interface InstancesHandle {
-  readonly path: string;
-}
-
-export interface ConfigInstance {
-  readonly name: string;
-  get<T>(spec: SettingSpec<T, "present">): T;
-  get<T>(spec: SettingSpec<T, Presence>): T | undefined;
-}
-
-export interface ConfigInstances {
-  readonly path: string;
-  /** The default instance's name; undefined when none is configured. */
-  readonly default: string | undefined;
-  /** Names in the order of the configuration files. */
-  readonly names: readonly string[];
-  readonly byName: ReadonlyMap<string, ConfigInstance>;
-}
-
-function EMPTY_INSTANCES(path: string): ConfigInstances {
-  return { path, default: undefined, names: [], byName: new Map() };
-}
 
 export type SettingState = "SET" | "DEFAULT" | "UNSET";
 
@@ -895,6 +1027,7 @@ function settingStatus(
 
 const GUIDE_HINT = " (see /framework/core/config/#migrating-older-configuration)";
 
+
 function matchesRemoved(r: RemovedKey, key: string): boolean {
   const k = key.split(".");
   const p = r.pattern.split(".");
@@ -909,15 +1042,22 @@ function firstRemoved(removed: readonly RemovedKey[], key: string): RemovedKey |
 const COMPONENT_RE = /^[a-z][a-z0-9_-]*$/;
 
 function movedProblem(r: RemovedKey, key: string, source: string): StartupProblem {
-  return {
-    module: r.module,
-    key,
-    message: `module '${r.module}': key '${key}' (from ${source}): moved to code: ${r.movedTo}${GUIDE_HINT}`,
-  };
+  return problemOf({ module: r.module, key, source, message: `moved to code: ${r.movedTo}${GUIDE_HINT}` });
 }
 
-/** Each `*` of the pattern replaced by the names found at that position in the file keys. */
-function expandPattern(pattern: readonly string[], fileKeys: readonly string[]): readonly string[] {
+/** The first removed key an environment variable name of a file matches: its segments in the environment form, `*` for any text. */
+function removedNameMatch(removed: readonly RemovedKey[], name: string): RemovedKey | undefined {
+  for (const r of removed) {
+    const parts = r.pattern
+      .split(".")
+      .map((seg) => (seg === "*" ? "[A-Z0-9_]+" : keyToEnvName(seg).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+    if (new RegExp(`^${parts.join("_")}(_[A-Z0-9_]*)?$`).test(name)) return r;
+  }
+  return undefined;
+}
+
+/** Each `*` of the pattern replaced by the names found at that position in the keys. */
+function expandPattern(pattern: readonly string[], keys: readonly string[]): readonly string[] {
   let prefixes: string[] = [""];
   for (const seg of pattern) {
     const next: string[] = [];
@@ -928,7 +1068,7 @@ function expandPattern(pattern: readonly string[], fileKeys: readonly string[]):
       }
       const head = `${prefix}.`;
       const names: string[] = [];
-      for (const k of fileKeys) {
+      for (const k of keys) {
         if (k.startsWith(head)) {
           const name = k.slice(head.length).split(".")[0]!;
           if (!names.includes(name)) names.push(name);
@@ -939,271 +1079,6 @@ function expandPattern(pattern: readonly string[], fileKeys: readonly string[]):
     prefixes = next;
   }
   return prefixes;
-}
-
-function checkKeyRules(args: {
-  readonly rawEntries: ReadonlyMap<string, RawConfigEntry>;
-  readonly env: EnvironmentPort;
-  readonly declared: readonly DeclaredSetting[];
-  readonly declaredKeys: ReadonlySet<string>;
-  readonly removed: readonly RemovedKey[];
-  readonly claims: readonly ComponentClaim[];
-  readonly legacyClaims: readonly ComponentClaim[];
-  readonly legacyKeys: readonly string[];
-  readonly problems: StartupProblem[];
-}): void {
-  const { rawEntries, env, declared, declaredKeys, removed, claims, legacyClaims, legacyKeys, problems } = args;
-  const claimedBy = new Map<string, string>();
-  for (const c of claims) {
-    if (!COMPONENT_RE.test(c.component)) {
-      problems.push({
-        module: c.module,
-        key: c.component,
-        message: `module '${c.module}': key '${c.component}': a claimed component must match [a-z][a-z0-9_-]*`,
-      });
-      continue;
-    }
-    const earlier = claimedBy.get(c.component);
-    if (earlier !== undefined) {
-      problems.push({
-        module: c.module,
-        key: c.component,
-        message: `module '${c.module}': key '${c.component}': component '${c.component}' is already claimed by module '${earlier}'`,
-      });
-      continue;
-    }
-    claimedBy.set(c.component, c.module);
-  }
-
-  const legacyClaimedBy = new Map<string, string>();
-  for (const c of legacyClaims) {
-    const prefix = `module '${c.module}': key '${c.component}': `;
-    const owner = claimedBy.get(c.component);
-    const earlier = legacyClaimedBy.get(c.component);
-    if (!COMPONENT_RE.test(c.component)) {
-      problems.push({
-        module: c.module,
-        key: c.component,
-        message: `${prefix}a claimed legacy component must match [a-z][a-z0-9_-]*`,
-      });
-    } else if (owner !== undefined) {
-      problems.push({
-        module: c.module,
-        key: c.component,
-        message: `${prefix}legacy component '${c.component}' is a component claimed by module '${owner}'`,
-      });
-    } else if (earlier !== undefined) {
-      problems.push({
-        module: c.module,
-        key: c.component,
-        message: `${prefix}legacy component '${c.component}' is already claimed by module '${earlier}'`,
-      });
-    } else {
-      legacyClaimedBy.set(c.component, c.module);
-    }
-  }
-
-  const fileKeys = [...rawEntries.keys()];
-  const reported = new Set<string>();
-  for (const key of fileKeys) {
-    if (declaredKeys.has(key)) continue;
-    const source = rawEntries.get(key)!.source;
-    const r = firstRemoved(removed, key);
-    if (r !== undefined) {
-      problems.push(movedProblem(r, key, source));
-      reported.add(key);
-      continue;
-    }
-    const component = key.split(".")[0]!;
-    const legacyClaimer = legacyClaimedBy.get(component);
-    if (legacyClaimer !== undefined) {
-      const under = legacyKeys.filter((k) => k.startsWith(`${component}.`)).sort();
-      const reads = under.length === 0 ? "no legacy key under it" : `only ${under.join(", ")}`;
-      problems.push({
-        module: legacyClaimer,
-        key,
-        message: `module '${legacyClaimer}': key '${key}' (from ${source}): unknown key: legacy component '${component}' belongs to module '${legacyClaimer}', which reads ${reads}`,
-      });
-      reported.add(key);
-      continue;
-    }
-    const claimer = claimedBy.get(component);
-    if (claimer !== undefined) {
-      const under = declared
-        .map((d) => d.spec.key)
-        .filter((k) => k.startsWith(`${component}.`))
-        .sort();
-      const reads =
-        under.length === 0
-          ? "no key under it (its behaviour is set in code)"
-          : `only ${under.join(", ")}`;
-      problems.push({
-        module: claimer,
-        key,
-        message: `module '${claimer}': key '${key}' (from ${source}): unknown key: component '${component}' belongs to module '${claimer}', which reads ${reads}`,
-      });
-      reported.add(key);
-    }
-  }
-
-  // The environment is never scanned: names derived from removed patterns of two or more segments.
-  for (const r of removed) {
-    const segs = r.pattern.split(".");
-    if (segs.length < 2) continue;
-    for (const key of expandPattern(segs, fileKeys)) {
-      if (declaredKeys.has(key) || reported.has(key)) continue;
-      const name = keyToEnvName(key);
-      if (env.get(name) !== undefined) {
-        problems.push(movedProblem(r, key, `environment variable ${name}`));
-        reported.add(key);
-      }
-    }
-  }
-}
-
-function checkSection(args: {
-  readonly sec: InstanceSectionSpec;
-  readonly rawEntries: ReadonlyMap<string, RawConfigEntry>;
-  readonly env: EnvironmentPort;
-  readonly removed: readonly RemovedKey[];
-  readonly problems: StartupProblem[];
-  readonly statuses: SettingStatus[];
-}): ConfigInstances {
-  const { sec, rawEntries, env, removed, problems, statuses } = args;
-  const add = (key: string, source: string | undefined, msg: string): void => {
-    problems.push({
-      module: sec.module,
-      key,
-      message: `module '${sec.module}': key '${key}'${source !== undefined && source !== "" ? ` (from ${source})` : ""}: ${msg}`,
-    });
-  };
-  const find = (key: string): { readonly raw: string | readonly string[]; readonly source: string } | undefined => {
-    const envName = keyToEnvName(key);
-    const ev = env.get(envName);
-    if (ev !== undefined) return { raw: ev, source: `environment variable ${envName}` };
-    const entry = rawEntries.get(key);
-    if (entry === undefined) return undefined;
-    const raw = entry.kind === "list" ? entry.list : entry.text;
-    return raw === undefined ? undefined : { raw, source: entry.source };
-  };
-
-  const fileKeys = [...rawEntries.keys()];
-  let defaultName: string | undefined;
-  if (!sec.noDefault) {
-    const found = find(`${sec.path}.default`);
-    if (found !== undefined) {
-      if (typeof found.raw === "string") defaultName = found.raw;
-      else add(`${sec.path}.default`, found.source, "expected a string, found 'a list'");
-    }
-  }
-
-  const prefix = `${sec.path}.`;
-  for (const full of fileKeys) {
-    if (!full.startsWith(prefix)) continue;
-    const rest = full.slice(prefix.length);
-    if (rest === "default" || rest === "instances" || rest.startsWith("instances.")) continue;
-    if (firstRemoved(removed, full) !== undefined) continue;
-    add(full, rawEntries.get(full)!.source, `unknown key in section '${sec.path}'`);
-  }
-
-  const instPrefix = `${sec.path}.instances.`;
-  const names: string[] = [];
-  for (const full of fileKeys) {
-    if (full.startsWith(instPrefix)) {
-      const name = full.slice(instPrefix.length).split(".")[0]!;
-      if (!names.includes(name)) names.push(name);
-    }
-  }
-
-  const byName = new Map<string, ConfigInstance>();
-  for (const name of names) {
-    const path = `${instPrefix}${name}`;
-    const values = new Map<string, unknown>();
-    let failed = false;
-    const declared = new Set<string>();
-    for (const spec of sec.keys) {
-      declared.add(spec.key);
-      const full = `${path}.${spec.key}`;
-      const found = find(full);
-      let value: unknown;
-      let has = false;
-      let origin = "default";
-      if (found !== undefined) {
-        const parsed = parseSetting(spec, found.raw);
-        if (!parsed.ok) {
-          const shown =
-            spec.type === "secret"
-              ? "invalid value (redacted)"
-              : `found '${Array.isArray(found.raw) ? found.raw.join(",") : found.raw}'`;
-          add(full, found.source, `expected ${parsed.error}, ${shown}`);
-          failed = true;
-          continue;
-        }
-        value = parsed.value;
-        has = true;
-        origin = found.source;
-      } else if (spec.hasDefault) {
-        value = spec.defaultValue;
-        has = true;
-      }
-      if (has) {
-        const msg = spec.check?.(value as never);
-        if (msg !== undefined) {
-          add(full, found?.source, msg);
-          failed = true;
-          continue;
-        }
-        values.set(spec.key, value);
-        statuses.push(statusOf(sec.module, spec, full, value, true, origin));
-      } else if (spec.required) {
-        add(
-          full,
-          undefined,
-          `missing required key; set it in a config file or as environment variable ${keyToEnvName(full)}`,
-        );
-        failed = true;
-      } else {
-        statuses.push(statusOf(sec.module, spec, full, undefined, false, ""));
-      }
-    }
-    for (const full of fileKeys) {
-      if (!full.startsWith(`${path}.`)) continue;
-      const rel = full.slice(path.length + 1);
-      if (declared.has(rel)) continue;
-      failed = true;
-      if (firstRemoved(removed, full) !== undefined) continue; // reported once, as a removed key
-      add(full, rawEntries.get(full)!.source, `unknown key for ${sec.capability} instance '${name}'`);
-    }
-    if (!failed) {
-      byName.set(name, {
-        name,
-        get: ((spec: SettingSpec<unknown, Presence>) => values.get(spec.key)) as ConfigInstance["get"],
-      });
-    }
-  }
-
-  let resolvedDefault: string | undefined;
-  if (!sec.noDefault) {
-    if (defaultName !== undefined) {
-      if (names.includes(defaultName)) resolvedDefault = defaultName;
-      else {
-        add(
-          `${sec.path}.default`,
-          undefined,
-          `names instance '${defaultName}', which is not configured; known: ${names.length === 0 ? "(none)" : names.join(", ")}`,
-        );
-      }
-    } else if (names.length === 1) {
-      resolvedDefault = names[0];
-    } else if (names.length > 1) {
-      add(
-        `${sec.path}.default`,
-        undefined,
-        `missing; several instances are configured (${names.join(", ")}) so one must be named as the default`,
-      );
-    }
-  }
-  return { path: sec.path, default: resolvedDefault, names, byName };
 }
 
 /**
@@ -1217,6 +1092,12 @@ export const FRAMEWORK_REMOVED_KEYS: readonly RemovedKey[] = (() => {
   };
   k("database.instances.*.driver", "database", "nothing: PostgreSQL is the only database driver");
   k("redis.instances.*.driver", "redis", "nothing: one Redis driver");
+  k(
+    "database.default",
+    "database",
+    "the first instance named in code: databaseModule({ instances: [\"main\", ...] })",
+  );
+  k("redis.default", "redis", "the first instance named in code: redisModule({ instances: [\"main\", ...] })");
   const stores =
     "locksModule().build(boot, { stores: { name: memoryLockStore() | databaseLockStore(db) | redisLockStore(redis) } })";
   k("locks.default", "locks", "the `default` option of locksModule().build");
@@ -1244,7 +1125,7 @@ export const FRAMEWORK_REMOVED_KEYS: readonly RemovedKey[] = (() => {
 })();
 
 /** Go's text of a duration (`time.Duration.String`): 10s, 5m0s, 1h30m0s, 500ms, 1.5s. */
-function goDuration(ns: bigint): string {
+export function formatGoDuration(ns: bigint): string {
   if (ns === 0n) return "0s";
   const sign = ns < 0n ? "-" : "";
   const abs = ns < 0n ? -ns : ns;
@@ -1278,7 +1159,7 @@ function typeText(spec: SettingSpec<unknown, Presence>): string {
     case "duration":
       return "a duration such as 500ms, 30s, 5m, 2h, 1d or PT30S";
     case "stringList":
-      return "a list of strings (YAML list, or comma-separated text)";
+      return "a list of strings (comma-separated text)";
     case "enum":
       return `one of ${(spec.enumValues ?? []).join(", ")}`;
   }
@@ -1306,7 +1187,7 @@ export function schemaOf(spec: SettingSpec<unknown, Presence>): SettingSchema {
   const hasDefault = spec.hasDefault && !secret;
   const v = spec.defaultValue;
   const legacy = spec.legacyKeys ?? [];
-  const text = typeof v === "bigint" ? goDuration(v) : Array.isArray(v) ? `[${v.join(" ")}]` : String(v);
+  const text = typeof v === "bigint" ? formatGoDuration(v) : Array.isArray(v) ? `[${v.join(" ")}]` : String(v);
   return {
     key: spec.key,
     env: keyToEnvName(spec.key),

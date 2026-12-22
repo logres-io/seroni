@@ -42,14 +42,27 @@ class RedisModuleTest {
     secured.close();
   }
 
-  private void yaml(String text) throws IOException {
-    Files.writeString(dir.resolve("application.yaml"), text);
+  /** The instances the application names in code; the first is the default. */
+  private String[] names = {"main"};
+
+  private void names(String... instances) {
+    this.names = instances;
+  }
+
+  /** Writes {@code .env}. */
+  private void env(String text) throws IOException {
+    Files.writeString(dir.resolve(".env"), text);
+  }
+
+  /** Writes {@code .env.local}, where a secret goes. */
+  private void local(String text) throws IOException {
+    Files.writeString(dir.resolve(".env.local"), text);
   }
 
   private Running<RedisConnections> start(Map<String, String> env) {
     App app =
         App.create("app", AppOptions.builder().configDirectory(dir).environment(env).build());
-    RedisConnections.declare(app);
+    RedisConnections.declare(app, names);
     return app.start(RedisConnections::build);
   }
 
@@ -61,7 +74,8 @@ class RedisModuleTest {
 
   @Test
   void startsPingsAndExposesAWorkingClient() throws IOException {
-    yaml("redis:\n  default: default\n  instances:\n    default: { url: \"" + plain.url() + "\", timeout: 2s }\n");
+    names("default");
+    env("REDIS_INSTANCES_DEFAULT_URL=" + plain.url() + "\nREDIS_INSTANCES_DEFAULT_TIMEOUT=2s\n");
     try (Running<RedisConnections> app = start(Map.of())) {
       RedisConnection c = app.services().defaultInstance();
       assertThat(c.name()).isEqualTo("default");
@@ -73,7 +87,8 @@ class RedisModuleTest {
 
   @Test
   void aSingleInstanceIsTheDefault() throws IOException {
-    yaml("redis:\n  instances:\n    only: { url: \"" + plain.url() + "\" }\n");
+    names("only");
+    env("REDIS_INSTANCES_ONLY_URL=" + plain.url() + "\n");
     try (Running<RedisConnections> app = start(Map.of())) {
       assertThat(app.services().defaultInstance().name()).isEqualTo("only");
     }
@@ -81,8 +96,9 @@ class RedisModuleTest {
 
   @Test
   void databaseNumberComesFromTheUrlPath() throws IOException {
-    yaml(
-        "redis:\n  default: a\n  instances:\n    a: { url: \"redis://%s:%d/1\" }\n    b: { url: \"redis://%s:%d/2\" }\n"
+    names("a", "b");
+    env(
+        "REDIS_INSTANCES_A_URL=redis://%s:%d/1\nREDIS_INSTANCES_B_URL=redis://%s:%d/2\n"
             .formatted(plain.host(), plain.port(), plain.host(), plain.port()));
     try (Running<RedisConnections> app = start(Map.of())) {
       RedisConnections r = app.services();
@@ -94,9 +110,8 @@ class RedisModuleTest {
 
   @Test
   void passwordInTheUrlWorks() throws IOException {
-    yaml(
-        "redis:\n  instances:\n    s: { url: \"redis://:s3cret-pw@%s:%d/0\" }\n"
-            .formatted(secured.host(), secured.port()));
+    names("s");
+    env("REDIS_INSTANCES_S_URL=redis://:s3cret-pw@%s:%d/0\n".formatted(secured.host(), secured.port()));
     try (Running<RedisConnections> app = start(Map.of())) {
       assertThat(app.services().defaultInstance().client().ping()).isEqualTo("PONG");
     }
@@ -104,9 +119,9 @@ class RedisModuleTest {
 
   @Test
   void passwordKeyIsASecretAndWinsOverTheUrl() throws IOException {
-    yaml(
-        "redis:\n  instances:\n    s: { url: \"redis://:wrong@%s:%d/0\", password: s3cret-pw }\n"
-            .formatted(secured.host(), secured.port()));
+    names("s");
+    env("REDIS_INSTANCES_S_URL=redis://:wrong@%s:%d/0\n".formatted(secured.host(), secured.port()));
+    local("REDIS_INSTANCES_S_PASSWORD=s3cret-pw\n");
     try (Running<RedisConnections> app = start(Map.of())) {
       assertThat(app.services().defaultInstance().client().ping()).isEqualTo("PONG");
     }
@@ -114,7 +129,8 @@ class RedisModuleTest {
 
   @Test
   void passwordCanComeFromTheEnvironment() throws IOException {
-    yaml("redis:\n  instances:\n    s: { url: \"%s\" }\n".formatted(secured.url()));
+    names("s");
+    env("REDIS_INSTANCES_S_URL=%s\n".formatted(secured.url()));
     try (Running<RedisConnections> app = start(Map.of("REDIS_INSTANCES_S_PASSWORD", "s3cret-pw"))) {
       assertThat(app.services().defaultInstance().client().ping()).isEqualTo("PONG");
     }
@@ -122,7 +138,9 @@ class RedisModuleTest {
 
   @Test
   void aWrongPasswordFailsStartUpNamingTheInstanceWithoutRepeatingIt() throws IOException {
-    yaml("redis:\n  instances:\n    s: { url: \"%s\", password: not-the-password-123 }\n".formatted(secured.url()));
+    names("s");
+    env("REDIS_INSTANCES_S_URL=%s\n".formatted(secured.url()));
+    local("REDIS_INSTANCES_S_PASSWORD=not-the-password-123\n");
     StartupException e = failure(Map.of());
     assertThat(e.getMessage()).contains("module 'redis'").contains("redis.instances.s").contains("'s'");
     assertThat(e.getMessage()).doesNotContain("not-the-password-123");
@@ -130,21 +148,20 @@ class RedisModuleTest {
 
   @Test
   void anUnreachableServerFailsStartUpNamingTheInstance() throws IOException {
-    yaml("redis:\n  instances:\n    gone: { url: \"redis://127.0.0.1:1/0\", timeout: 500ms }\n");
+    names("gone");
+    env("REDIS_INSTANCES_GONE_URL=redis://127.0.0.1:1/0\nREDIS_INSTANCES_GONE_TIMEOUT=500ms\n");
     assertThat(failure(Map.of()).getMessage()).contains("cannot reach redis instance 'gone'");
   }
 
   @Test
   void badUrlsAreReported() throws IOException {
-    yaml(
+    names("a", "b", "c", "d");
+    env(
         """
-        redis:
-          default: a
-          instances:
-            a: { url: "http://localhost:6379" }
-            b: { url: "redis://localhost:6379/abc" }
-            c: { url: "redis:///0" }
-            d: { url: "redis://:pw@exa mple" }
+        REDIS_INSTANCES_A_URL=http://localhost:6379
+        REDIS_INSTANCES_B_URL=redis://localhost:6379/abc
+        REDIS_INSTANCES_C_URL=redis:///0
+        REDIS_INSTANCES_D_URL=redis://:pw@exa mple
         """);
     StartupException e = failure(Map.of());
     assertThat(e.problems()).hasSize(4);
@@ -157,25 +174,45 @@ class RedisModuleTest {
   }
 
   @Test
-  void unknownKeysAndMissingUrlAreReported() throws IOException {
-    yaml("redis:\n  instances:\n    a: { timeout: 1s }\n    b: { url: \"" + plain.url() + "\", tmeout: 1s }\n  default: b\n");
+  void aMisspeltNameAndAMissingUrlAreReported() throws IOException {
+    names("a", "b");
+    env("REDIS_INSTANCES_A_TIMEOUT=1s\nREDIS_INSTANCES_B_URL=" + plain.url() + "\nREDIS_INSTANCES_B_TMEOUT=1s\n");
     StartupException e = failure(Map.of());
-    assertThat(e.getMessage()).contains("redis.instances.a.url").contains("redis.instances.b.tmeout");
+    assertThat(e.getMessage())
+        .contains("redis.instances.a.url")
+        .contains("REDIS_INSTANCES_A_URL")
+        .contains("REDIS_INSTANCES_B_TMEOUT: unknown setting");
   }
 
   @Test
-  void noInstancesIsValid() {
+  void theInstanceNamedByDefaultIsMainAndItsUrlIsRequired() {
+    StartupException e = failure(Map.of());
+    assertThat(e.problems()).singleElement().satisfies(p -> {
+      assertThat(p.key()).isEqualTo("redis.instances.main.url");
+      assertThat(p.message()).contains("missing required setting").contains("REDIS_INSTANCES_MAIN_URL");
+    });
+  }
+
+  @Test
+  void aBadInstanceNameIsRefusedWhenDeclared() {
+    assertThatIllegalArgumentException().isThrownBy(() -> RedisConnections.declare(App.create("app"), "Bad Name"));
+    assertThatIllegalArgumentException().isThrownBy(() -> RedisConnections.declare(App.create("app"), "a", "a"));
+  }
+
+  @Test
+  void anUnknownInstanceIsRefusedWhenAsked() throws IOException {
+    names("a");
+    env("REDIS_INSTANCES_A_URL=" + plain.url() + "\n");
     try (Running<RedisConnections> app = start(Map.of())) {
-      RedisConnections r = app.services();
-      assertThat(r.names()).isEmpty();
-      assertThatIllegalStateException().isThrownBy(r::defaultInstance);
-      assertThatIllegalArgumentException().isThrownBy(() -> r.get("x"));
+      assertThatIllegalArgumentException().isThrownBy(() -> app.services().get("x"));
+      assertThat(app.services().names()).containsExactly("a");
     }
   }
 
   @Test
   void closingTheApplicationClosesThePool() throws IOException {
-    yaml("redis:\n  instances:\n    a: { url: \"" + plain.url() + "\" }\n");
+    names("a");
+    env("REDIS_INSTANCES_A_URL=" + plain.url() + "\n");
     Running<RedisConnections> app = start(Map.of());
     RedisConnection c = app.services().defaultInstance();
     app.close();
@@ -194,8 +231,8 @@ class RedisModuleTest {
   void theTimeoutBoundsAServerThatNeverAnswersAndDefaultsToTwoSeconds() throws IOException {
     // A socket that accepts connections (in the backlog) and never answers: PING waits the timeout.
     try (ServerSocket silent = new ServerSocket(0)) {
-      String mute = "redis:\n  instances:\n    mute: { url: \"redis://127.0.0.1:" + silent.getLocalPort() + "/0\" }\n";
-      yaml(mute);
+      names("mute");
+      env("REDIS_INSTANCES_MUTE_URL=redis://127.0.0.1:" + silent.getLocalPort() + "/0\n");
       Duration configured =
           timeToFail(() -> assertThat(failure(Map.of("REDIS_INSTANCES_MUTE_TIMEOUT", "300ms")).getMessage())
               .contains("cannot reach redis instance 'mute'"));
@@ -209,12 +246,10 @@ class RedisModuleTest {
 
   @Test
   void poolMaxBoundsConcurrentConnectionsPerInstance() throws Exception {
-    yaml(
-        "redis:\n  instances:\n    a: { url: \""
-            + plain.url()
-            + "\", timeout: 300ms, pool: { max: 1 } }\n    b: { url: \""
-            + plain.url()
-            + "\", pool: { max: 2 } }\n  default: a\n");
+    names("a", "b");
+    env(
+        "REDIS_INSTANCES_A_URL=%s\nREDIS_INSTANCES_A_TIMEOUT=300ms\nREDIS_INSTANCES_A_POOL_MAX=1\nREDIS_INSTANCES_B_URL=%s\nREDIS_INSTANCES_B_POOL_MAX=2\n"
+            .formatted(plain.url(), plain.url()));
     try (Running<RedisConnections> app = start(Map.of())) {
       for (String name : new String[] {"a", "b"}) {
         RedisConnection c = app.services().get(name);
@@ -234,7 +269,8 @@ class RedisModuleTest {
 
   @Test
   void theRangesAreCheckedAtStartUp() throws IOException {
-    yaml("redis:\n  instances:\n    a: { url: \"" + plain.url() + "\" }\n");
+    names("a");
+    env("REDIS_INSTANCES_A_URL=" + plain.url() + "\n");
     start(Map.of("REDIS_INSTANCES_A_TIMEOUT", "5m", "REDIS_INSTANCES_A_POOL_MAX", "1")).close();
     assertInRange(Map.of("REDIS_INSTANCES_A_TIMEOUT", "1ms", "REDIS_INSTANCES_A_POOL_MAX", "1000"));
     assertOutOfRange("REDIS_INSTANCES_A_TIMEOUT", "0s", "redis.instances.a.timeout", "more than 0 and at most 5m");
@@ -272,12 +308,12 @@ class RedisModuleTest {
 
   @Test
   void aDriverKeyFailsStartUp() throws IOException {
-    yaml("redis:\n  instances:\n    a: { url: \"" + plain.url() + "\", driver: redis }\n");
+    names("a");
+    env("REDIS_INSTANCES_A_URL=" + plain.url() + "\nREDIS_INSTANCES_A_DRIVER=redis\n");
     assertThat(failure(Map.of()).problems())
         .singleElement()
         .satisfies(p -> {
-          assertThat(p.key()).isEqualTo("redis.instances.a.driver");
-          assertThat(p.message()).contains("one Redis driver");
+          assertThat(p.message()).startsWith("line 2: REDIS_INSTANCES_A_DRIVER: moved to code: nothing: one Redis driver");
         });
   }
 }

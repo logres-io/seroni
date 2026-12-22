@@ -3,27 +3,28 @@
 use std::time::Duration;
 
 use super::duration;
-use super::raw::Raw;
 use super::status::{ConfigUri, duration_iso8601};
 use crate::secret::Secret;
 use sealed::Malformed;
 
 pub(crate) mod sealed {
-    use super::Raw;
-
-    /// A raw value that does not have the expected shape.
+    /// A text that does not have the expected shape.
     #[derive(Debug, Clone, Copy)]
     pub struct Malformed;
 
-    /// The parsing half of [`super::SettingType`], sealed so the raw source representation stays
-    /// the framework's.
+    /// The parsing half of [`super::SettingType`], sealed so the parsing rules stay the
+    /// framework's.
     pub trait Parse: Sized {
         /// The accepted shape, for error messages (Java's `describe()`), for example "an integer".
         fn describe() -> String;
-        /// Parses a raw value; `Err` means "not of the expected shape".
-        fn parse(raw: &Raw) -> Result<Self, Malformed>;
+        /// Parses the text of a value; `Err` means "not of the expected shape".
+        fn parse(text: &str) -> Result<Self, Malformed>;
         /// Safe display value for admin/tooling inspection (secrets are withheld by caller).
         fn display_value(&self) -> String;
+        /// The value as text in a `.env` file (`config-schema --env`), which parses back to it.
+        fn text_value(&self) -> String {
+            self.display_value()
+        }
         /// Whether values are secrets (never quoted in an error message).
         const SECRET: bool = false;
     }
@@ -46,16 +47,12 @@ pub trait SettingType: sealed::Parse + Clone + Send + Sync + 'static {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NoDefault {}
 
-fn text(raw: &Raw) -> Result<&str, Malformed> {
-    raw.text().ok_or(Malformed)
-}
-
 impl sealed::Parse for String {
     fn describe() -> String {
         "a string".to_owned()
     }
-    fn parse(raw: &Raw) -> Result<Self, Malformed> {
-        text(raw).map(str::to_owned)
+    fn parse(text: &str) -> Result<Self, Malformed> {
+        Ok(text.to_owned())
     }
     fn display_value(&self) -> String {
         self.clone()
@@ -73,8 +70,8 @@ impl sealed::Parse for ConfigUri {
     fn describe() -> String {
         "a URI".to_owned()
     }
-    fn parse(raw: &Raw) -> Result<Self, Malformed> {
-        Self::parse(text(raw)?).map_err(|_| Malformed)
+    fn parse(text: &str) -> Result<Self, Malformed> {
+        Self::parse(text).map_err(|_| Malformed)
     }
     fn display_value(&self) -> String {
         self.redacted()
@@ -98,8 +95,8 @@ macro_rules! integer_type {
             fn describe() -> String {
                 $describe.to_owned()
             }
-            fn parse(raw: &Raw) -> Result<Self, Malformed> {
-                text(raw)?.trim().parse().map_err(|_| Malformed)
+            fn parse(text: &str) -> Result<Self, Malformed> {
+                text.trim().parse().map_err(|_| Malformed)
             }
             fn display_value(&self) -> String {
                 self.to_string()
@@ -126,8 +123,8 @@ impl sealed::Parse for bool {
     fn describe() -> String {
         "true or false".to_owned()
     }
-    fn parse(raw: &Raw) -> Result<Self, Malformed> {
-        match text(raw)?.trim() {
+    fn parse(text: &str) -> Result<Self, Malformed> {
+        match text.trim() {
             "true" => Ok(true),
             "false" => Ok(false),
             _ => Err(Malformed),
@@ -149,12 +146,67 @@ impl sealed::Parse for Duration {
     fn describe() -> String {
         "a duration such as 500ms, 30s, 5m, 2h, 1d or PT30S".to_owned()
     }
-    fn parse(raw: &Raw) -> Result<Self, Malformed> {
-        duration::parse(text(raw)?.trim()).ok_or(Malformed)
+    fn parse(text: &str) -> Result<Self, Malformed> {
+        duration::parse(text.trim()).ok_or(Malformed)
     }
     fn display_value(&self) -> String {
         duration_iso8601(*self)
     }
+    fn text_value(&self) -> String {
+        duration_text(*self)
+    }
+}
+
+/// A duration in the shortest whole unit of `h`, `m`, `s` or `ms` that holds it, else in Go's
+/// `Duration.String` form (`1.5ms`): the text a `.env` file would give.
+fn duration_text(d: Duration) -> String {
+    let nanos = d.as_nanos();
+    for (unit, size) in [
+        ("h", 3_600_000_000_000_u128),
+        ("m", 60_000_000_000),
+        ("s", 1_000_000_000),
+        ("ms", 1_000_000),
+    ] {
+        if nanos != 0 && nanos.is_multiple_of(size) {
+            return format!("{}{unit}", nanos / size);
+        }
+    }
+    if nanos == 0 {
+        return "0s".to_owned();
+    }
+    let fraction = |n: u128, size: u128| {
+        let whole = n / size;
+        let rest = n % size;
+        if rest == 0 {
+            return whole.to_string();
+        }
+        let width = size.to_string().len() - 1;
+        let digits = format!("{rest:0width$}");
+        format!("{whole}.{}", digits.trim_end_matches('0'))
+    };
+    if nanos < 1_000 {
+        return format!("{nanos}ns");
+    }
+    if nanos < 1_000_000 {
+        return format!("{}\u{b5}s", fraction(nanos, 1_000));
+    }
+    if nanos < 1_000_000_000 {
+        return format!("{}ms", fraction(nanos, 1_000_000));
+    }
+    let seconds = nanos / 1_000_000_000;
+    let (hours, minutes, rest) = (seconds / 3600, (seconds / 60) % 60, seconds % 60);
+    let mut out = String::new();
+    if hours > 0 {
+        out.push_str(&format!("{hours}h"));
+    }
+    if hours > 0 || minutes > 0 {
+        out.push_str(&format!("{minutes}m"));
+    }
+    out.push_str(&format!(
+        "{}s",
+        fraction(rest * 1_000_000_000 + nanos % 1_000_000_000, 1_000_000_000)
+    ));
+    out
 }
 
 impl SettingType for Duration {
@@ -166,20 +218,14 @@ impl SettingType for Duration {
 
 impl sealed::Parse for Vec<String> {
     fn describe() -> String {
-        "a list of strings (YAML list, or comma-separated text)".to_owned()
+        "a list of strings (comma-separated text)".to_owned()
     }
-    fn parse(raw: &Raw) -> Result<Self, Malformed> {
-        match raw {
-            Raw::List(items) => items.iter().map(|i| text(i).map(str::to_owned)).collect(),
-            Raw::Text(t) => {
-                let t = t.trim();
-                if t.is_empty() {
-                    Ok(Vec::new())
-                } else {
-                    Ok(t.split(',').map(|p| p.trim().to_owned()).collect())
-                }
-            }
-            Raw::Other => Err(Malformed),
+    fn parse(text: &str) -> Result<Self, Malformed> {
+        let t = text.trim();
+        if t.is_empty() {
+            Ok(Vec::new())
+        } else {
+            Ok(t.split(',').map(|p| p.trim().to_owned()).collect())
         }
     }
     fn display_value(&self) -> String {
@@ -198,8 +244,8 @@ impl sealed::Parse for Secret {
     fn describe() -> String {
         "a string".to_owned()
     }
-    fn parse(raw: &Raw) -> Result<Self, Malformed> {
-        text(raw).map(Secret::new)
+    fn parse(text: &str) -> Result<Self, Malformed> {
+        Ok(Secret::new(text))
     }
     fn display_value(&self) -> String {
         String::new()
@@ -240,8 +286,8 @@ impl<E: ConfigEnum> sealed::Parse for E {
         let names: Vec<&str> = E::VALUES.iter().map(|v| v.name()).collect();
         format!("one of {}", names.join(", "))
     }
-    fn parse(raw: &Raw) -> Result<Self, Malformed> {
-        let t = text(raw)?.trim().replace('-', "_");
+    fn parse(text: &str) -> Result<Self, Malformed> {
+        let t = text.trim().replace('-', "_");
         E::VALUES
             .iter()
             .copied()

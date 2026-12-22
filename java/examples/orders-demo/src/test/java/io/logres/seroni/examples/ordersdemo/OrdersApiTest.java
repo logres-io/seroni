@@ -68,7 +68,7 @@ class OrdersApiTest {
         App.create(
             "orders-demo",
             AppOptions.builder()
-                .configDirectory(Path.of("config"))
+                .configDirectory(Path.of(""))
                 .environment(
                     Map.of(
                         "DATABASE_INSTANCES_MAIN_URL", pg.jdbcUrl(),

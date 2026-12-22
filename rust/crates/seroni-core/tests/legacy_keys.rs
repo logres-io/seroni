@@ -162,21 +162,22 @@ impl Capture {
 
 #[tokio::test]
 async fn canonical_key_in_a_file_is_read_and_nothing_is_reported() {
-    let rig = Rig::new().file("application.yaml", "new:\n  base-url: https://a.test\n");
+    let rig = Rig::new().file(".env", "NEW_BASE_URL=https://a.test\n");
     let (app, h) = rig.builder();
     let c = app.configure().await.unwrap();
     assert_eq!(c.config().find(h.url).as_deref(), Some("https://a.test"));
     assert!(c.config().legacy_key_uses().is_empty());
-    assert!(c.config().statuses().iter().all(|s| !s.from_legacy_key
-        && (s.key != "new.base-url" || s.source.ends_with("application.yaml"))));
+    assert!(
+        c.config()
+            .statuses()
+            .iter()
+            .all(|s| !s.from_legacy_key && (s.key != "new.base-url" || s.source.ends_with(".env")))
+    );
 }
 
 #[tokio::test]
 async fn legacy_key_in_a_file_is_the_canonical_value_with_one_use() {
-    let rig = Rig::new().file(
-        "application.yaml",
-        "old:\n  base-url: https://a.test\n  timeout: 45s\n",
-    );
+    let rig = Rig::new().file(".env", "OLD_BASE_URL=https://a.test\nOLD_TIMEOUT=45s\n");
     let (app, h) = rig.builder();
     let c = app.configure().await.unwrap();
     let cfg = c.config();
@@ -202,8 +203,7 @@ async fn legacy_key_in_a_file_is_the_canonical_value_with_one_use() {
     assert!(st.from_legacy_key);
     assert_eq!(st.legacy_keys, ["old.base-url"]);
     assert!(
-        st.source
-            .ends_with("application.yaml (legacy key old.base-url)"),
+        st.source.ends_with(".env (legacy key old.base-url)"),
         "{}",
         st.source
     );
@@ -212,8 +212,8 @@ async fn legacy_key_in_a_file_is_the_canonical_value_with_one_use() {
 #[tokio::test]
 async fn both_spellings_in_one_file_fail_even_when_equal() {
     let rig = Rig::new().file(
-        "application.yaml",
-        "new:\n  base-url: https://a.test\nold:\n  base-url: https://a.test\n",
+        ".env",
+        "NEW_BASE_URL=https://a.test\nOLD_BASE_URL=https://a.test\n",
     );
     let (app, _) = rig.builder();
     let e = app.configure().await.unwrap_err();
@@ -225,25 +225,22 @@ async fn both_spellings_in_one_file_fail_even_when_equal() {
         "{}",
         t[0]
     );
-    assert!(t[0].contains("application.yaml"), "{}", t[0]);
+    assert!(t[0].contains(".env"), "{}", t[0]);
 }
 
 #[tokio::test]
-async fn a_null_legacy_key_says_nothing() {
-    let rig = Rig::new().file(
-        "application.yaml",
-        "new:\n  base-url: https://a.test\nold:\n  base-url:\n",
-    );
+async fn an_empty_value_under_a_legacy_key_is_a_value_and_a_use() {
+    let rig = Rig::new().file(".env", "OLD_BASE_URL=\n");
     let (app, h) = rig.builder();
     let c = app.configure().await.unwrap();
-    assert_eq!(c.config().find(h.url).as_deref(), Some("https://a.test"));
-    assert!(c.config().legacy_key_uses().is_empty());
+    assert_eq!(c.config().find(h.url).as_deref(), Some(""));
+    assert_eq!(c.config().legacy_key_uses().len(), 1);
 }
 
 #[tokio::test]
 async fn legacy_environment_variable_beats_a_canonical_file_value() {
     let rig = Rig::new()
-        .file("application.yaml", "new:\n  base-url: from-file\n")
+        .file(".env", "NEW_BASE_URL=from-file\n")
         .env("OLD_BASE_URL", "from-env");
     let (app, h) = rig.builder();
     let c = app.configure().await.unwrap();
@@ -266,7 +263,7 @@ async fn legacy_environment_variable_beats_a_canonical_file_value() {
 #[tokio::test]
 async fn canonical_environment_variable_beats_a_legacy_file_value_and_the_stale_key_still_warns() {
     let rig = Rig::new()
-        .file("application.yaml", "old:\n  base-url: from-file\n")
+        .file(".env", "OLD_BASE_URL=from-file\n")
         .env("NEW_BASE_URL", "from-env");
     let (app, h) = rig.builder();
     let c = app.configure().await.unwrap();
@@ -285,21 +282,21 @@ async fn canonical_environment_variable_beats_a_legacy_file_value_and_the_stale_
 #[tokio::test]
 async fn a_later_file_wins_whichever_spelling_each_file_uses() {
     let rig = Rig::new()
-        .file("application.yaml", "old:\n  timeout: 10s\n")
-        .file("application-test.yaml", "new:\n  timeout: 20s\n");
+        .file(".env", "OLD_TIMEOUT=10s\n")
+        .file(".env.local", "NEW_TIMEOUT=20s\n");
     let (app, h) = rig.builder();
     let c = app.configure().await.unwrap();
     assert_eq!(c.config().get(h.timeout), Duration::from_secs(20));
     let rig = Rig::new()
-        .file("application.yaml", "new:\n  timeout: 10s\n")
-        .file("application-test.yaml", "old:\n  timeout: 20s\n");
+        .file(".env", "NEW_TIMEOUT=10s\n")
+        .file(".env.local", "OLD_TIMEOUT=20s\n");
     let (app, h) = rig.builder();
     let c = app.configure().await.unwrap();
     assert_eq!(c.config().get(h.timeout), Duration::from_secs(20));
     assert!(
         c.config().legacy_key_uses()[0]
             .source
-            .ends_with("application-test.yaml")
+            .ends_with(".env.local")
     );
 }
 
@@ -319,7 +316,7 @@ async fn both_spellings_in_the_environment_fail_even_when_equal() {
 
 #[tokio::test]
 async fn two_legacy_keys_of_one_setting_in_one_source_fail() {
-    let rig = Rig::new().file("application.yaml", "old:\n  two: a\nolder:\n  two: b\n");
+    let rig = Rig::new().file(".env", "OLD_TWO=a\nOLDER_TWO=b\n");
     let mut rig = rig;
     rig.claim = false;
     let (app, _) = rig.builder();
@@ -334,7 +331,7 @@ async fn two_legacy_keys_of_one_setting_in_one_source_fail() {
 #[tokio::test]
 async fn the_second_legacy_key_is_read_and_the_use_names_the_highest_source() {
     let rig = Rig::new()
-        .file("application.yaml", "old:\n  two: first\n")
+        .file(".env", "OLD_TWO=first\n")
         .env("OLDER_TWO", "second");
     let mut rig = rig;
     rig.claim = false;
@@ -349,7 +346,7 @@ async fn the_second_legacy_key_is_read_and_the_use_names_the_highest_source() {
 
 #[tokio::test]
 async fn a_bad_value_under_a_legacy_key_is_reported_under_the_canonical_key() {
-    let rig = Rig::new().file("application.yaml", "old:\n  timeout: soon\n");
+    let rig = Rig::new().file(".env", "OLD_TIMEOUT=soon\n");
     let (app, _) = rig.builder();
     let e = app.configure().await.unwrap_err();
     let t = texts(&e);
@@ -365,7 +362,7 @@ async fn a_bad_value_under_a_legacy_key_is_reported_under_the_canonical_key() {
 
 #[tokio::test]
 async fn a_secret_under_its_legacy_key_is_a_secret() {
-    let rig = Rig::new().file("secrets.local.yaml", "old:\n  api-token: hunter2-acme\n");
+    let rig = Rig::new().file(".env.local", "OLD_API_TOKEN=hunter2-acme\n");
     let (app, h) = rig.builder();
     let c = app.configure().await.unwrap();
     assert_eq!(c.config().find(h.token).unwrap().reveal(), "hunter2-acme");
@@ -383,49 +380,44 @@ async fn a_secret_under_its_legacy_key_is_a_secret() {
 
 #[tokio::test]
 async fn unknown_keys_under_the_component_and_under_the_legacy_component_fail() {
-    for (text, key) in [
-        ("new:\n  nonsense: 1\n", "new.nonsense"),
-        ("old:\n  nonsense: 1\n", "old.nonsense"),
+    for (text, name) in [
+        ("NEW_NONSENSE=1\n", "NEW_NONSENSE"),
+        ("OLD_NONSENSE=1\n", "OLD_NONSENSE"),
     ] {
-        let rig = Rig::new().file("application.yaml", text);
+        let rig = Rig::new().file(".env", text);
         let (app, _) = rig.builder();
         let e = app.configure().await.unwrap_err();
         let t = texts(&e);
         assert_eq!(t.len(), 1, "{t:?}");
-        assert!(t[0].contains(&format!("key '{key}'")), "{}", t[0]);
+        assert!(
+            t[0].contains(&format!("{name}: unknown setting")),
+            "{}",
+            t[0]
+        );
     }
 }
 
 #[tokio::test]
-async fn the_legacy_component_message_names_the_legacy_keys_it_reads() {
-    let rig = Rig::new().file("application.yaml", "old:\n  nonsense: 1\n");
+async fn the_message_under_a_legacy_component_names_the_legacy_names_it_reads() {
+    let rig = Rig::new().file(".env", "OLD_NONSENSE=1\n");
     let (app, _) = rig.builder();
     let t = texts(&app.configure().await.unwrap_err());
     assert!(
-        t[0].contains("legacy component 'old'") && t[0].contains("old.base-url"),
+        t[0].contains("the closest declared names are OLD_"),
         "{}",
         t[0]
     );
-    assert!(!t[0].contains("new.base-url"), "{}", t[0]);
+    assert!(!t[0].contains("NEW_"), "{}", t[0]);
 }
 
 #[tokio::test]
-async fn an_empty_mapping_at_the_legacy_component_is_not_reported() {
-    let rig = Rig::new().file("application.yaml", "old:\n");
-    let (app, _) = rig.builder();
-    app.configure().await.unwrap();
-    let rig = Rig::new().file("application.yaml", "old:\n  base-url:\n");
-    let (app, _) = rig.builder();
-    app.configure().await.unwrap();
-}
-
-#[tokio::test]
-async fn without_a_legacy_claim_an_unknown_key_under_the_legacy_component_is_not_refused() {
-    let mut rig = Rig::new().file("application.yaml", "old:\n  base-url: x\n  nonsense: 1\n");
+async fn without_a_legacy_claim_an_unknown_name_under_the_legacy_component_is_only_ignored() {
+    let mut rig = Rig::new().file(".env", "OLD_BASE_URL=x\nOLD_NONSENSE=1\n");
     rig.claim = false;
     let (app, h) = rig.builder();
     let c = app.configure().await.unwrap();
     assert_eq!(c.config().find(h.url).as_deref(), Some("x"));
+    assert_eq!(c.config().warnings().len(), 1);
 }
 
 struct Claims(&'static str, &'static str, &'static str);
@@ -547,11 +539,8 @@ async fn one_warning_per_setting_however_many_sources_and_never_the_value() {
     let cap = Capture::default();
     let _guard = subscriber::set_default(cap.clone());
     let rig = Rig::new()
-        .file(
-            "application.yaml",
-            "old:\n  timeout: 10s\n  api-token: s3cret-acme\n",
-        )
-        .file("application-test.yaml", "old:\n  timeout: 20s\n")
+        .file(".env", "OLD_TIMEOUT=10s\n")
+        .file(".env.local", "OLD_TIMEOUT=20s\nOLD_API_TOKEN=s3cret-acme\n")
         .env("OLD_TIMEOUT", "30s");
     let (app, _) = rig.builder();
     app.configure().await.unwrap();
@@ -569,12 +558,12 @@ async fn one_warning_per_setting_however_many_sources_and_never_the_value() {
 async fn no_warning_when_nothing_is_legacy_and_none_when_start_up_fails() {
     let cap = Capture::default();
     let _guard = subscriber::set_default(cap.clone());
-    let rig = Rig::new().file("application.yaml", "new:\n  timeout: 20s\n");
+    let rig = Rig::new().file(".env", "NEW_TIMEOUT=20s\n");
     let (app, _) = rig.builder();
     app.configure().await.unwrap();
     assert!(cap.legacy_warnings().is_empty());
 
-    let rig = Rig::new().file("application.yaml", "old:\n  timeout: 20s\n  nonsense: 1\n");
+    let rig = Rig::new().file(".env", "OLD_TIMEOUT=20s\nOLD_NONSENSE=1\n");
     let (app, _) = rig.builder();
     app.configure().await.unwrap_err();
     assert!(

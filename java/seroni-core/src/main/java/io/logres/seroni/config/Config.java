@@ -14,38 +14,41 @@ import org.jspecify.annotations.Nullable;
  * Resolved configuration: typed values for declared settings, and sections for instance
  * configuration. Values do not change after loading.
  *
- * <p>Sources, lowest to highest: the declaration's default; {@code application.yaml} then
- * {@code application-{env}.yaml}; {@code secrets.local.yaml} when {@code env} is {@code local} or
- * {@code test}; environment variables.
+ * <p>Sources, lowest to highest: the declaration's default; the application's defaults in code;
+ * {@code .env}, then {@code .env.local}, when {@code APP_ENV} is {@code local} or {@code test};
+ * environment variables (env-files contract, section 2).
  */
 public final class Config {
 
   private final String environment;
   private final Map<String, Setting<?>> declared;
   private final Map<String, Object> values;
-  private final Sources sources;
+  private final Map<String, String> env;
   private final Map<String, String> modules;
   private final Map<String, String> origins;
   private final Set<String> fromLegacy;
   private final List<LegacyKeyUse> legacyUses;
+  private final List<String> warnings;
 
   private Config(
       String environment,
       Map<String, Setting<?>> declared,
       Map<String, Object> values,
-      Sources sources,
+      Map<String, String> env,
       Map<String, String> modules,
       Map<String, String> origins,
       Set<String> fromLegacy,
-      List<LegacyKeyUse> legacyUses) {
+      List<LegacyKeyUse> legacyUses,
+      List<String> warnings) {
     this.environment = environment;
     this.declared = declared;
     this.values = values;
-    this.sources = sources;
+    this.env = env;
     this.modules = modules;
     this.origins = origins;
     this.fromLegacy = fromLegacy;
     this.legacyUses = legacyUses;
+    this.warnings = warnings;
   }
 
   /** The outcome of {@link #load}. */
@@ -84,24 +87,25 @@ public final class Config {
   public record LegacyKeyUse(String module, String key, String legacyKey, String source) {}
 
   /**
-   * Loads and validates configuration.
+   * Loads and validates configuration, with no application defaults and no key rules.
    *
-   * @param directory the config directory, normally {@code config/}
+   * @param directory the configuration directory: where {@code .env} and {@code .env.local} are
+   *     (the working directory, unless the application gives another)
    * @param env the process environment (injected so tests do not touch the real one)
    * @param declarations every declared setting, in registration order
    * @return the configuration, or every problem found
    */
   public static Loaded load(
       Path directory, Map<String, String> env, List<Declaration> declarations) {
-    return load(directory, env, declarations, KeyRules.none());
+    return load(directory, env, Map.of(), declarations, KeyRules.none());
   }
 
   /**
    * Loads and validates configuration, then applies the key rules (config-and-code contract,
-   * section 5): a removed key given in a file or in the environment, and a key under a claimed
+   * section 5): a removed key given in a file or in the environment, and a name under a claimed
    * component that no module declares, are problems.
    *
-   * @param directory the config directory, normally {@code config/}
+   * @param directory the configuration directory
    * @param env the process environment (injected so tests do not touch the real one)
    * @param declarations every declared setting, in registration order
    * @param rules the removed keys and the claimed components
@@ -109,65 +113,52 @@ public final class Config {
    */
   public static Loaded load(
       Path directory, Map<String, String> env, List<Declaration> declarations, KeyRules rules) {
-    List<ConfigProblem> problems = new ArrayList<>();
+    return load(directory, env, Map.of(), declarations, rules);
+  }
 
+  /**
+   * Loads and validates configuration (env-files contract). The sources, lowest to highest: the
+   * declaration's default; the application's defaults; {@code .env} and {@code .env.local} in the
+   * directory, read only when {@code APP_ENV} is {@code local} or {@code test}; the environment.
+   *
+   * @param directory the configuration directory
+   * @param env the process environment (injected so tests do not touch the real one)
+   * @param defaults the application's defaults in code, key to text (contract section 6)
+   * @param declarations every declared setting, in registration order
+   * @param rules the removed keys and the claimed components
+   * @return the configuration, or every problem found
+   */
+  public static Loaded load(
+      Path directory,
+      Map<String, String> env,
+      Map<String, String> defaults,
+      List<Declaration> declarations,
+      KeyRules rules) {
     String environment = env.get("APP_ENV");
     if (environment == null || environment.isBlank()) {
       environment = "local";
     }
 
-    List<Path> files = new ArrayList<>();
-    files.add(directory.resolve("application.yaml"));
-    files.add(directory.resolve("application-" + environment + ".yaml"));
-    if (environment.equals("local") || environment.equals("test")) {
-      files.add(directory.resolve("secrets.local.yaml"));
-    }
-    List<LegacyKeys.Layer> layers = new ArrayList<>();
-    for (Path file : files) {
-      Map<String, Sources.Leaf> own = new LinkedHashMap<>();
-      YamlFiles.read(file, own, problems);
-      layers.add(new LegacyKeys.Layer(file.toString(), own));
-    }
+    Loader loader = new Loader(directory, env, rules);
+    loader.checkYamlFiles();
+    loader.declare(declarations);
+    loader.prepareRules();
+    loader.applyDefaults(defaults);
+    loader.readFile(Loader.FILE_ENV, true, environment);
+    loader.readFile(Loader.FILE_ENV_LOCAL, false, environment);
 
-    Map<String, Setting<?>> declared = new LinkedHashMap<>();
-    Map<String, String> declaredBy = new LinkedHashMap<>();
-    List<Declaration> accepted = new ArrayList<>();
-    for (Declaration d : declarations) {
-      Setting<?> s = d.setting();
-      String earlier = declaredBy.get(s.key());
-      if (earlier != null) {
-        problems.add(
-            new ConfigProblem(
-                d.module(),
-                s.key(),
-                null,
-                "declared twice (first by module '" + earlier + "')"));
-        continue;
-      }
-      declared.put(s.key(), s);
-      declaredBy.put(s.key(), d.module());
-      accepted.add(d);
-    }
-
-    LegacyKeys legacy = new LegacyKeys();
-    for (Declaration d : accepted) {
-      legacy.declare(d, declaredBy, problems);
-    }
-
-    Map<String, Sources.Leaf> leaves = new LinkedHashMap<>();
-    legacy.mergeLayers(layers, leaves, declaredBy, problems);
-    legacy.checkEnvironment(accepted, env, problems);
-    Sources sources = new Sources(leaves, Map.copyOf(env));
+    List<ConfigProblem> problems = loader.problems;
+    loader.legacy.checkEnvironment(loader.accepted, env, problems);
 
     Map<String, Object> values = new LinkedHashMap<>();
     Map<String, String> origins = new LinkedHashMap<>();
     Set<String> fromLegacy = new HashSet<>();
-    for (Declaration d : accepted) {
-      resolve(d.module(), d.setting(), legacy, sources, values, origins, fromLegacy, problems);
+    for (Declaration d : loader.accepted) {
+      resolve(d.module(), d.setting(), loader, values, origins, fromLegacy, problems);
     }
 
-    checkEnvironmentNames(accepted, legacy, leaves, problems);
-    KeyChecks.check(rules, declaredBy, legacy.declaredLegacy(), leaves, sources.env(), problems);
+    checkEnvironmentNames(loader.accepted, loader.legacy, problems);
+    loader.checkRemovedInEnvironment();
 
     if (!problems.isEmpty()) {
       return new Failed(problems);
@@ -175,29 +166,23 @@ public final class Config {
     return new Ok(
         new Config(
             environment,
-            declared,
+            loader.declared,
             values,
-            sources,
-            declaredBy,
+            Map.copyOf(env),
+            loader.declaredBy,
             origins,
             fromLegacy,
-            legacy.uses(accepted)));
+            loader.legacy.uses(loader.accepted),
+            List.copyOf(loader.warnings)));
   }
 
   /**
    * Fails when two different keys would read the same environment variable. Keys may contain
    * {@code _} and both {@code .} and {@code -} become {@code _}, so {@code a.b-c}, {@code a.b_c}
    * and {@code a.b.c} all read {@code A_B_C}: setting it would silently configure all of them.
-   *
-   * <p>Compared: every declared key with every other declared key, and the keys of instance
-   * sections found in the files (those with an {@code instances} segment, such as {@code
-   * database.instances.main.url}) with the declared keys and with each other.
    */
   private static void checkEnvironmentNames(
-      List<Declaration> declarations,
-      LegacyKeys legacy,
-      Map<String, Sources.Leaf> leaves,
-      List<ConfigProblem> problems) {
+      List<Declaration> declarations, LegacyKeys legacy, List<ConfigProblem> problems) {
     Map<String, String[]> claimed = new LinkedHashMap<>();
     for (Declaration d : declarations) {
       String key = d.setting().key();
@@ -208,30 +193,15 @@ public final class Config {
           "declared by module '" + d.module() + "'",
           d.module(),
           problems);
-    }
-    for (Declaration d : declarations) {
-      for (String legacyKey : legacy.of(d.setting().key())) {
+      for (String legacyKey : legacy.of(key)) {
         claim(
             claimed,
             EnvNames.of(legacyKey),
             legacyKey,
-            "a legacy key of '" + d.setting().key() + "', declared by module '" + d.module() + "'",
+            "a legacy key of '" + key + "', declared by module '" + d.module() + "'",
             d.module(),
             problems);
       }
-    }
-    for (Map.Entry<String, Sources.Leaf> e : leaves.entrySet()) {
-      String key = e.getKey();
-      if (!(key.startsWith("instances.") || key.contains(".instances."))) {
-        continue;
-      }
-      claim(
-          claimed,
-          EnvNames.of(key),
-          key,
-          "an instance setting in " + e.getValue().source(),
-          null,
-          problems);
     }
   }
 
@@ -263,37 +233,16 @@ public final class Config {
   private static <T> void resolve(
       String module,
       Setting<T> s,
-      LegacyKeys legacy,
-      Sources sources,
+      Loader loader,
       Map<String, Object> values,
       Map<String, String> origins,
       Set<String> fromLegacy,
       List<ConfigProblem> problems) {
     String envName = s.envName();
-    @Nullable Object raw = null;
-    @Nullable String source = null;
-    @Nullable String legacyKey = null;
-    String fromEnv = sources.env().get(envName);
-    if (fromEnv != null) {
-      raw = fromEnv;
-      source = "environment variable " + envName;
-    } else {
-      for (String lk : legacy.of(s.key())) {
-        String legacyValue = sources.env().get(EnvNames.of(lk));
-        if (legacyValue != null) {
-          raw = legacyValue;
-          legacyKey = lk;
-          source = LegacyKeys.sourceText(lk, "environment variable " + EnvNames.of(lk));
-          break;
-        }
-      }
-      Sources.Leaf leaf = sources.leaves().get(s.key());
-      if (raw == null && leaf != null && leaf.value() != null) {
-        raw = leaf.value();
-        legacyKey = leaf.legacyKey();
-        source = LegacyKeys.sourceText(leaf.legacyKey(), leaf.source());
-      }
-    }
+    Loader.@Nullable Found got = loader.find(s.key());
+    @Nullable String raw = got == null ? null : got.text();
+    @Nullable String source = got == null ? null : got.source();
+    @Nullable String legacyKey = got == null ? null : got.legacyKey();
     if (raw != null) {
       try {
         T parsed = s.type().parse(raw);
@@ -310,7 +259,7 @@ public final class Config {
           fromLegacy.add(s.key());
         }
       } catch (ValueFormatException e) {
-        String found = s.isSecret() ? "" : ", found '" + (raw instanceof List<?> ? "a list" : raw) + "'";
+        String found = s.isSecret() ? "" : ", found '" + raw + "'";
         problems.add(
             new ConfigProblem(module, s.key(), source, "expected " + e.getMessage() + found));
       }
@@ -333,9 +282,9 @@ public final class Config {
               module,
               s.key(),
               null,
-              "missing required setting; set it in config/application.yaml"
-                  + (s.isSecret() ? ", config/secrets.local.yaml (local and test only)" : "")
-                  + " or as environment variable "
+              "missing required setting; set it in "
+                  + (s.isSecret() ? Loader.FILE_ENV_LOCAL : Loader.FILE_ENV)
+                  + " (local and test only) or as environment variable "
                   + envName));
     }
   }
@@ -358,7 +307,7 @@ public final class Config {
    * @return the value when present and non-empty
    */
   public Optional<String> env(String name) {
-    String v = sources.env().get(name);
+    String v = env.get(name);
     return (v == null || v.isBlank()) ? Optional.empty() : Optional.of(v);
   }
 
@@ -430,13 +379,27 @@ public final class Config {
   }
 
   /**
-   * A section for instance configuration.
+   * The start-up warnings of loading: each configuration file that is there but ignored because
+   * {@code APP_ENV} is not {@code local} or {@code test}, and the names in a file that are not
+   * settings (env-files contract, sections 2 and 5). They carry no value. The application logs
+   * each as one warning.
    *
-   * @param path dotted path, for example {@code locks.instances.shared}
-   * @return a section with its own record of which keys were read
+   * @return the warnings, in the order found
    */
-  public InstanceConfig section(String path) {
-    return InstanceConfig.root(path, sources);
+  public List<String> warnings() {
+    return warnings;
+  }
+
+  /**
+   * Where the value of a setting came from, for a problem found after loading.
+   *
+   * @param setting the setting, exactly as declared
+   * @return the file or environment variable that gave the value, or null when the default
+   *     applies or there is no value
+   */
+  public @Nullable String sourceOf(Setting<?> setting) {
+    String origin = origins.get(setting.key());
+    return origin == null || origin.equals("default") ? null : origin;
   }
 
   @Override

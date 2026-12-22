@@ -53,8 +53,7 @@ interface Run {
 
 async function load(r: Run = {}) {
   const logs = memoryLogger();
-  const files: Record<string, string> = {};
-  for (const [name, text] of Object.entries(r.files ?? {})) files[`config/${name}`] = text;
+  const files: Record<string, string> = { ...(r.files ?? {}) };
   const app = App.declare({
     name: "t",
     fs: memoryFileSystem(files),
@@ -169,7 +168,7 @@ describe("legacy keys: declaration (item 2)", () => {
   });
 
   it("a declared legacy key is never a removed key, and a handle reads the canonical key", async () => {
-    const { config } = await ok({ files: { "application.yaml": "old:\n  application: orders\n" } });
+    const { config } = await ok({ files: { ".env": "OLD_APPLICATION=orders\n" } });
     assert.equal(config.get(h.application), "orders");
     assert.equal(config.getRaw("svc.application"), "orders");
     assert.equal(config.getRaw("old.application"), undefined);
@@ -179,24 +178,24 @@ describe("legacy keys: declaration (item 2)", () => {
 
 describe("legacy keys: resolution (items 4 to 8)", () => {
   it("canonical only: its value, no warning", async () => {
-    const { config, logs } = await ok({ files: { "application.yaml": "svc:\n  application: a\n" } });
+    const { config, logs } = await ok({ files: { ".env": "SVC_APPLICATION=a\n" } });
     assert.equal(config.get(h.application), "a");
     assert.deepEqual(warnings(logs.records), []);
     assert.equal(config.statuses().find((s) => s.key === "svc.application")?.fromLegacyKey, false);
   });
 
   it("legacy only, in a file: read, one warning naming the keys and the source but not the value", async () => {
-    const { config, logs } = await ok({ files: { "application.yaml": "old:\n  application: legacy-orders\n" } });
+    const { config, logs } = await ok({ files: { ".env": "OLD_APPLICATION=legacy-orders\n" } });
     assert.equal(config.get(h.application), "legacy-orders");
     const w = warnings(logs.records);
     assert.equal(w.length, 1);
     assert.equal(w[0]!.fields["legacyKey"], "old.application");
     assert.equal(w[0]!.fields["key"], "svc.application");
-    assert.equal(w[0]!.fields["source"], "config/application.yaml");
+    assert.equal(w[0]!.fields["source"], ".env");
     assert.equal(JSON.stringify(w[0]).includes("legacy-orders"), false);
     const st = config.statuses().find((s) => s.key === "svc.application")!;
     assert.equal(st.fromLegacyKey, true);
-    assert.equal(st.source, "config/application.yaml (legacy key old.application)");
+    assert.equal(st.source, ".env (legacy key old.application)");
     assert.deepEqual(st.legacyKeys, ["old.application"]);
   });
 
@@ -212,24 +211,25 @@ describe("legacy keys: resolution (items 4 to 8)", () => {
   });
 
   it("both spellings in one file is a problem, even when the values are equal", async () => {
-    const e = await failed({ files: { "application.yaml": "svc:\n  application: x\nold:\n  application: x\n" } });
+    const e = await failed({ files: { ".env": "SVC_APPLICATION=x\nOLD_APPLICATION=x\n" } });
     assert.equal(e.problems.length, 1);
     const p = e.problems[0]!;
     assert.equal(p.key, "svc.application");
-    assert.match(p.message, /\(from config\/application\.yaml\): given under more than one spelling: 'svc\.application' and 'old\.application'/);
+    assert.match(p.message, /\(from \.env\): given under more than one spelling: 'svc\.application' and 'old\.application'/);
   });
 
   it("two legacy spellings in one file is a problem naming both", async () => {
-    const e = await failed({ files: { "application.yaml": "old:\n  two: a\nolder:\n  two: b\n" } });
+    const e = await failed({ files: { ".env": "OLD_TWO=a\nOLDER_TWO=b\n" } });
     assert.equal(e.problems.length, 1);
     assert.match(e.problems[0]!.message, /'old\.two' and 'older\.two'/);
   });
 
-  it("a null or empty mapping counts as absent in a file", async () => {
-    const { config } = await ok({ files: { "application.yaml": "svc:\n  application:\nold:\n  application: legacy\n" } });
-    assert.equal(config.get(h.application), "legacy");
-    const empty = await ok({ files: { "application.yaml": "svc: {}\nold:\n  application: legacy\n" } });
-    assert.equal(empty.config.get(h.application), "legacy");
+  it("an empty value in a file is a value, so it is given under its spelling like any other", async () => {
+    const e = await failed({ files: { ".env": "SVC_APPLICATION=\nOLD_APPLICATION=legacy\n" } });
+    assert.equal(e.problems.length, 1);
+    assert.match(e.problems[0]!.message, /given under more than one spelling: 'svc\.application' and 'old\.application'/);
+    const own = await ok({ files: { ".env": "SVC_APPLICATION=\n", ".env.local": "OLD_APPLICATION=legacy\n" } });
+    assert.equal(own.config.get(h.application), "legacy");
   });
 
   it("a set but empty variable counts as given in the environment", async () => {
@@ -246,7 +246,7 @@ describe("legacy keys: resolution (items 4 to 8)", () => {
 
   it("the legacy environment variable beats the canonical key in a file, and still warns", async () => {
     const { config, logs } = await ok({
-      files: { "application.yaml": "svc:\n  application: from-file\n" },
+      files: { ".env": "SVC_APPLICATION=from-file\n" },
       env: { OLD_APPLICATION: "from-env" },
     });
     assert.equal(config.get(h.application), "from-env");
@@ -255,56 +255,56 @@ describe("legacy keys: resolution (items 4 to 8)", () => {
 
   it("the canonical environment variable beats the legacy key in a file, and the stale file key still warns", async () => {
     const { config, logs } = await ok({
-      files: { "application.yaml": "old:\n  application: from-file\n" },
+      files: { ".env": "OLD_APPLICATION=from-file\n" },
       env: { SVC_APPLICATION: "from-env" },
     });
     assert.equal(config.get(h.application), "from-env");
-    assert.deepEqual(warnings(logs.records).map((r) => r.fields["source"]), ["config/application.yaml"]);
+    assert.deepEqual(warnings(logs.records).map((r) => r.fields["source"]), [".env"]);
   });
 
   it("a later file layer beats an earlier one, whichever spelling each uses", async () => {
     const a = await ok({
-      files: { "application.yaml": "old:\n  application: first\n", "application-test.yaml": "svc:\n  application: second\n" },
+      files: { ".env": "OLD_APPLICATION=first\n", ".env.local": "SVC_APPLICATION=second\n" },
     });
     assert.equal(a.config.get(h.application), "second");
     const b = await ok({
-      files: { "application.yaml": "svc:\n  application: first\n", "application-test.yaml": "old:\n  application: second\n" },
+      files: { ".env": "SVC_APPLICATION=first\n", ".env.local": "OLD_APPLICATION=second\n" },
     });
     assert.equal(b.config.get(h.application), "second");
-    assert.deepEqual(warnings(b.logs.records).map((r) => r.fields["source"]), ["config/application-test.yaml"]);
+    assert.deepEqual(warnings(b.logs.records).map((r) => r.fields["source"]), [".env.local"]);
   });
 
   it("each spelling in its own file layer is no problem", async () => {
     const { config } = await ok({
-      files: { "application.yaml": "svc:\n  timeout: 10s\n", "secrets.local.yaml": "old:\n  timeout: 20s\n" },
+      files: { ".env": "SVC_TIMEOUT=10s\n", ".env.local": "OLD_TIMEOUT=20s\n" },
     });
     assert.equal(config.get(h.timeout), 20_000_000_000n);
   });
 
   it("one warning per setting however many sources use a legacy spelling, naming the highest-precedence source", async () => {
     const { logs } = await ok({
-      files: { "application.yaml": "old:\n  application: a\n", "application-test.yaml": "old:\n  application: b\n" },
+      files: { ".env": "OLD_APPLICATION=a\n", ".env.local": "OLD_APPLICATION=b\n" },
       env: { OLD_APPLICATION: "c" },
     });
     const w = warnings(logs.records);
     assert.equal(w.length, 1);
     assert.equal(w[0]!.fields["source"], "environment variable OLD_APPLICATION");
     const files = await ok({
-      files: { "application.yaml": "old:\n  application: a\n", "application-test.yaml": "old:\n  application: b\n" },
+      files: { ".env": "OLD_APPLICATION=a\n", ".env.local": "OLD_APPLICATION=b\n" },
     });
-    assert.deepEqual(warnings(files.logs.records).map((r) => r.fields["source"]), ["config/application-test.yaml"]);
+    assert.deepEqual(warnings(files.logs.records).map((r) => r.fields["source"]), [".env.local"]);
   });
 
   it("several settings: one warning each, in declaration order; none when nothing is legacy", async () => {
     const { logs } = await ok({
-      files: { "application.yaml": "old:\n  timeout: 1m\n  client-secret: x\n  application: orders\n" },
+      files: { ".env": "OLD_TIMEOUT=1m\nOLD_APPLICATION=orders\n", ".env.local": "OLD_CLIENT_SECRET=x\n" },
     });
     assert.deepEqual(warnings(logs.records).map((r) => r.fields["key"]), [
       "svc.application",
       "svc.timeout",
       "svc.client-secret",
     ]);
-    const none = await ok({ files: { "application.yaml": "svc:\n  application: orders\n  timeout: 1m\n" } });
+    const none = await ok({ files: { ".env": "SVC_APPLICATION=orders\nSVC_TIMEOUT=1m\n" } });
     assert.deepEqual(warnings(none.logs.records), []);
   });
 
@@ -321,9 +321,9 @@ describe("legacy keys: resolution (items 4 to 8)", () => {
   });
 
   it("a value out of range or not parseable under a legacy spelling is a problem under the canonical key, naming the legacy source", async () => {
-    const range = await failed({ files: { "application.yaml": "old:\n  timeout: nonsense\n" } });
+    const range = await failed({ files: { ".env": "OLD_TIMEOUT=nonsense\n" } });
     assert.equal(range.problems[0]!.key, "svc.timeout");
-    assert.match(range.problems[0]!.message, /\(from config\/application\.yaml \(legacy key old\.timeout\)\)/);
+    assert.match(range.problems[0]!.message, /\(from \.env \(legacy key old\.timeout\)\)/);
     const env = await failed({ env: { OLD_TIMEOUT: "nonsense" } });
     assert.match(env.problems[0]!.message, /key 'svc\.timeout' \(from environment variable OLD_TIMEOUT \(legacy key old\.timeout\)\)/);
   });
@@ -331,36 +331,34 @@ describe("legacy keys: resolution (items 4 to 8)", () => {
 
 describe("legacy keys: components (items 9 and 10)", () => {
   it("an unknown key under the canonical component and under the legacy component fails", async () => {
-    const canonical = await failed({ files: { "application.yaml": "svc:\n  nonsense: 1\n" } });
-    assert.match(text(canonical), /key 'svc\.nonsense' .*unknown key: component 'svc'/);
-    const legacy = await failed({ files: { "application.yaml": "old:\n  nonsense: 1\n" } });
+    const canonical = await failed({ files: { ".env": "SVC_NONSENSE=1\n" } });
+    assert.match(text(canonical), /module 'svc': \.env: line 1: SVC_NONSENSE: unknown setting; the closest declared names are SVC_/);
+    const legacy = await failed({ files: { ".env": "OLD_NONSENSE=1\n" } });
     assert.equal(legacy.problems.length, 1);
-    assert.equal(legacy.problems[0]!.key, "old.nonsense");
-    assert.match(legacy.problems[0]!.message, /unknown key: legacy component 'old' belongs to module 'svc', which reads only old\./);
-    assert.match(legacy.problems[0]!.message, /old\.application, old\.client-secret, old\.timeout, old\.two/);
+    assert.equal(legacy.problems[0]!.key, undefined);
+    assert.match(legacy.problems[0]!.message, /^module 'svc': \.env: line 1: OLD_NONSENSE: unknown setting; the closest declared names are /);
+    assert.match(legacy.problems[0]!.message, /OLD_(APPLICATION|CLIENT_SECRET|TIMEOUT|TWO)/);
   });
 
-  it("a canonical key is not a legacy key: svc.* keys are not read under the legacy component", async () => {
-    const e = await failed({ files: { "application.yaml": "old:\n  plain: 1\n" } });
-    assert.equal(e.problems[0]!.key, "old.plain");
+  it("a canonical key is not a legacy key: svc.plain is not read under the legacy component", async () => {
+    const e = await failed({ files: { ".env": "OLD_PLAIN=1\n" } });
+    assert.match(e.problems[0]!.message, /OLD_PLAIN: unknown setting/);
   });
 
   it("an unknown key beside a good legacy key is the only problem", async () => {
-    const e = await failed({ files: { "application.yaml": "old:\n  application: orders\n  nonsense: 1\n" } });
+    const e = await failed({ files: { ".env": "OLD_APPLICATION=orders\nOLD_NONSENSE=1\n" } });
     assert.equal(e.problems.length, 1);
-    assert.equal(e.problems[0]!.key, "old.nonsense");
+    assert.match(e.problems[0]!.message, /OLD_NONSENSE: unknown setting/);
   });
 
-  it("an empty mapping at the legacy component is not reported", async () => {
-    const { config } = await ok({ files: { "application.yaml": "old: {}\n" } });
+  it("an empty file reads nothing", async () => {
+    const { config } = await ok({ files: { ".env": "" } });
     assert.equal(config.get(h.application), undefined);
-    const bare = await ok({ files: { "application.yaml": "old:\n" } });
-    assert.equal(bare.config.get(h.application), undefined);
   });
 
   it("a legacy key under a component nobody claims is still read", async () => {
     const { config, logs } = await ok({
-      files: { "application.yaml": "old:\n  application: orders\n" },
+      files: { ".env": "OLD_APPLICATION=orders\n" },
       declare: (app) =>
         app.module({
           id: "svc",
@@ -376,7 +374,7 @@ describe("legacy keys: components (items 9 and 10)", () => {
 
 describe("legacy keys: secrets (item 13)", () => {
   it("a secret's legacy spelling is read as a secret and its value is in no report or warning", async () => {
-    const { config, logs } = await ok({ files: { "secrets.local.yaml": `old:\n  client-secret: ${SECRET}\n` } });
+    const { config, logs } = await ok({ files: { ".env.local": `OLD_CLIENT_SECRET=${SECRET}\n` } });
     assert.equal((config.get(h.key)!).reveal(), SECRET);
     const st = config.statuses().find((s) => s.key === "svc.client-secret")!;
     assert.equal(st.withheld, true);
@@ -391,7 +389,7 @@ describe("legacy keys: secrets (item 13)", () => {
       .checked((v) => ((v as Secret).reveal().length > 3 ? "too long" : undefined))
       .optional();
     const e = await failed({
-      files: { "secrets.local.yaml": `old:\n  checked: ${SECRET}\n  application: x\nsvc:\n  application: y\n` },
+      files: { ".env.local": `OLD_CHECKED=${SECRET}\nOLD_APPLICATION=x\nSVC_APPLICATION=y\n` },
       declare: (app) =>
         app.module({
           id: "svc",

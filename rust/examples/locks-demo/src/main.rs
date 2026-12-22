@@ -1,5 +1,5 @@
 //! `cargo run -p locks-demo` (from `rust/examples/locks-demo`, with PostgreSQL and Redis as in
-//! `config/application.yaml`): builds three lock instances, prints one `with_lock` per instance
+//! `.env`): builds three lock instances, prints one `with_lock` per instance
 //! and the health, runs the heartbeat loop until SIGTERM or SIGINT, then shuts down.
 
 use std::env;

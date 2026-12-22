@@ -49,25 +49,27 @@ class LocksDatabaseModuleTest {
     pg.createDatabase("second");
   }
 
-  private void yaml() throws IOException {
-    Files.writeString(
-        dir.resolve("application.yaml"),
-        """
-        database:
-          default: main
-          instances:
-            main: { url: %s, username: %s, password: %s }
-            second: { url: %s, username: %s, password: %s }
-        """
-            .formatted(
-                pg.jdbcUrl(), pg.username(), pg.password(),
-                pg.jdbcUrl("second"), pg.username(), pg.password()));
+  private void yaml() {
+    pg.writeEnvFilesAt(
+        dir,
+        "main",
+        pg.jdbcUrl(),
+        "DATABASE_INSTANCES_SECOND_URL=" + pg.jdbcUrl("second") + "\nDATABASE_INSTANCES_SECOND_USERNAME="
+            + pg.username() + "\n");
+    try {
+      Files.writeString(
+          dir.resolve(".env.local"),
+          "DATABASE_INSTANCES_MAIN_PASSWORD=" + pg.password() + "\nDATABASE_INSTANCES_SECOND_PASSWORD="
+              + pg.password() + "\n");
+    } catch (IOException e) {
+      throw new java.io.UncheckedIOException(e);
+    }
   }
 
   private Running<Locks> start(BiFunction<Databases, Boot, Locks> locksBuilder) throws IOException {
     yaml();
     App fw = App.create("app", AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
-    Databases.declare(fw);
+    Databases.declare(fw, "main", "second");
     Locks.declare(fw);
     DatabaseLockStores.declare(fw);
     return fw.start(
@@ -102,7 +104,7 @@ class LocksDatabaseModuleTest {
     App fw = App.create("app", AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
     DatabaseLockStores.declare(fw);
     Locks.declare(fw);
-    Databases.declare(fw);
+    Databases.declare(fw, "main", "second");
     try (Running<Locks> app =
         fw.start(
             b -> {
@@ -117,7 +119,7 @@ class LocksDatabaseModuleTest {
   void withoutTheMigrationModuleTheDefaultDatabaseStoreFailsStartUpSayingWhy() throws IOException {
     yaml();
     App fw = App.create("app", AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
-    Databases.declare(fw);
+    Databases.declare(fw, "main", "second");
     Locks.declare(fw);
     Throwable t =
         catchThrowable(

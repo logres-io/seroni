@@ -7,16 +7,10 @@ one crate: `memory` always, `database` with the feature `postgres`, `redis` with
 `redis`. Naming a driver whose feature is not compiled in fails start-up and says which feature to
 enable.
 
-The configuration is the Java one (`database` is the driver name, so one file serves both):
-
-```yaml
-locks:
-  default: main
-  instances:
-    main:   { driver: database }                          # database: optional, the default instance
-    shared: { driver: redis, connection: default, prefix: "fw:lock:" }
-    local:  { driver: memory }
-```
+The lock stores are named in code, not in configuration (`Locks::builder().store("main",
+LockStores::database())`, `LockStores::redis_with(...)`, `LockStores::memory()`); only the
+connections they use are settings, as `.env` lines (`DATABASE_INSTANCES_MAIN_URL`,
+`REDIS_INSTANCES_DEFAULT_URL`; see [database](database.md)).
 
 ## Building the instances
 

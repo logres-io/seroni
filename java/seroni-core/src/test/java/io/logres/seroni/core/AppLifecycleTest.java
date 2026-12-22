@@ -119,7 +119,7 @@ class AppLifecycleTest {
 
   @Test
   void declaredSettingsAreReadAfterStartUp() throws IOException {
-    Files.writeString(dir.resolve("application.yaml"), "my:\n  port: 8080\n");
+    Files.writeString(dir.resolve(".env"), "MY_PORT=8080\n");
     App app = createApp();
     Setting<Integer> port = app.module("m").declare(Setting.integer("my.port"));
     try (Running<?> running = app.startAction(b -> {})) {

@@ -51,7 +51,7 @@ const TYPE_TEXT: Readonly<Record<SettingType, string>> = {
   long: "an integer",
   boolean: "true or false",
   duration: "a duration such as 500ms, 30s, 5m, 2h, 1d or PT30S",
-  stringList: "a list of strings (YAML list, or comma-separated text)",
+  stringList: "a list of strings (comma-separated text)",
   enum: "one of the declared values",
 };
 
@@ -85,11 +85,6 @@ export function settingViewOf(s: SettingStatus, values: boolean): AdminConfigSet
     withheld: s.withheld || (!values && s.value !== undefined),
     ...(s.description !== "" ? { description: s.description } : {}),
   };
-}
-
-/** The keys of the database and Redis instance sections are not declared settings (contract section 10). */
-function declared(all: readonly SettingStatus[]): readonly SettingStatus[] {
-  return all.filter((s) => !s.key.includes(".instances."));
 }
 
 export interface ConfigAdmin {
@@ -133,7 +128,7 @@ export function configAdmin(application: ApplicationCode, options: ConfigSection
       operations: [list, get],
     }),
     bind(boot: Boot): readonly BoundOperation[] {
-      const all = declared(boot.config.statuses());
+      const all = boot.config.statuses();
       const count = (state: string): number => all.filter((s) => s.state === state).length;
       const opts = { logger: boot.logger, module: "admin" };
       return [

@@ -118,15 +118,7 @@ class WorkflowPushTest {
       After after)
       throws Exception {
     pg.reset();
-    Files.writeString(
-        dir.resolve("application.yaml"),
-        """
-        database:
-          default: main
-          instances:
-            main: { url: %s, username: %s, password: %s }
-        """
-            .formatted(pg.jdbcUrl(), pg.username(), pg.password()));
+    pg.writeEnvFiles(dir, "main");
     Map<String, String> settings = new java.util.HashMap<>(Map.of(
         "APP_ENV", "test",
         "WORKFLOW_REPAIR_INTERVAL", "0s",

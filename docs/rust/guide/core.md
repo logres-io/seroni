@@ -68,33 +68,32 @@ const TAGS: Setting<Vec<String>, Present> = Setting::new(Key::of("svc.tags"), "t
 `u64`, `bool`, `Duration`, `Vec<String>`, `Secret` (which cannot have a default: its default type has
 no values), and any enum implementing `ConfigEnum` (matched ignoring case, `-` read as `_`).
 
-Sources, keys, environment-variable names, value syntax, `secrets.local.yaml` and every error
-message are the Java framework's: see [Config](https://docs.flowcatalyst.tech/framework/core/config/). The shared vectors in
-`conformance/config/` check the environment names, value parsing and whole scenarios (sources in
-order, every problem at once, collisions) against the Java code.
+Configuration is `.env` style, not YAML (contract [env-files](../../contracts/env-files.md)). The
+sources, lowest to highest, are the setting's default, the application's defaults in code
+(`AppBuilder::defaults`, by key), `.env`, `.env.local` and the environment. The two files are read
+from the config directory (`AppBuilder::config_dir`, the working directory by default), only when
+`APP_ENV` is `local` or `test` (blank means `local`); in any other environment each file that is
+present is ignored with one warning naming it. A file never sets a process environment variable. A
+setting's environment name is its key in upper case with `.` and `-` as `_` (`svc.port` is
+`SVC_PORT`); a legacy name is read with a warning; a removed name fails and says where it moved; a
+name under a declared component that is no setting fails and names the closest settings; any other
+name is ignored with one warning per file. A non-empty secret in `.env`, and `APP_ENV` in a file,
+fail. A leftover `application.yaml`, `application-*.yaml` or `secrets.local.yaml` in the config
+directory or its `config/` fails start-up in every environment. Every problem is reported at once.
+`config-schema --env` writes the commented `.env.example`; `config::parse_dotenv` is the strict
+parser. The shared vectors in `conformance/config/` (`dotenv.json`, `config.json`, `logres-keys.json`)
+and `conformance/commands/config-schema-env.txt` check the format, the rules and the example file.
 
-## Named instances and drivers
+## Named instances
 
-A capability declares its section, its drivers and each driver's keys; `configure` then checks every
-configured instance, so an unknown driver, a malformed value, a missing required key and an unknown
-key are all in the one start-up report, before anything is built:
-
-```rust
-d.instances(
-    InstanceSection::new("stores", "Store")
-        .driver(DriverSpec::new("memory", []))
-        .driver(DriverSpec::new("remote", [
-            KeySpec::new("url", KeyType::String).required(),
-            KeySpec::new("pool.max", KeyType::Integer),
-            KeySpec::new("password", KeyType::Secret),
-        ]))
-        .not_compiled("redis", "`redis` of fw-store"),
-)
-```
-
-`Config::instances(handle)` returns the checked `ConfiguredInstances` (the default's name, each
-`InstanceConfig` with typed getters). Naming a driver whose Cargo feature was not compiled in says
-which feature to enable. The default rules are the Java ones (`default`, or the only instance).
+A database or Redis instance is named in code and its settings are ordinary ones, so the same
+reading, checking and reporting apply: `DatabaseModule::default()` declares the instance `main`,
+`DatabaseModule::with_instances(["main", "reports"])` declares two (the first is the default), and
+each declares `database.instances.<name>.url`, `.username`, `.password` and the pool keys
+(`DATABASE_INSTANCES_REPORTS_URL`, ...). `RedisModule::with_instances(["default"])` does the same
+for `redis.instances.<name>.*`. A module of your own that needs instances does the same with
+`Key::from_text` and `Declarations::setting`. The old `database.default` and `redis.default` keys
+are removed keys: setting one fails and says to name the default first in code.
 
 ## Context and ids
 
@@ -201,5 +200,5 @@ Moving from the previous API (`chrono`): [from chrono to jiff](from-chrono-to-ji
   location, which the framework ignores for an instant.
 - `Secret` is zeroised on drop; it has no `Display` and no `Serialize`, so it cannot be formatted or
   serialised by mistake.
-- YAML is read with `serde_norway`: a mapping with a duplicate key is an error, where the Java
-  reader keeps the last value.
+- A `.env` line that sets a name twice in one file is an error, as in the shared `dotenv.json`
+  vector; no YAML is read.

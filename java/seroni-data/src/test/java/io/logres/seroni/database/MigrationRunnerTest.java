@@ -46,31 +46,21 @@ class MigrationRunnerTest {
     configDir = Files.createDirectories(dir.resolve("config"));
     modA = Files.createDirectories(dir.resolve("a"));
     modB = Files.createDirectories(dir.resolve("b"));
-    yaml("main", "");
+    env("");
   }
 
-  private void yaml(String defaultName, String extra) throws IOException {
-    Files.writeString(
-        configDir.resolve("application.yaml"),
-        """
-        database:
-          default: %s
-          instances:
-            main:
-              url: %s
-              username: %s
-              password: %s
-              pool: { max: 4 }
-              %s
-        """
-            .formatted(defaultName, pg.jdbcUrl(), pg.username(), pg.password(), extra));
+  private void env(String extra) {
+    pg.writeEnvFilesWith(configDir, "DATABASE_INSTANCES_MAIN_POOL_MAX=4\n" + extra, "main");
   }
+
+  /** The instances the application names in code; the first is the default. */
+  private String[] instances = {"main"};
 
   private App buildApp(List<Consumer<App>> contributors) {
     App app =
         App.create(
             "app", AppOptions.builder().configDirectory(configDir).environment(Map.of()).build());
-    Databases.declare(app);
+    Databases.declare(app, instances);
     for (Consumer<App> c : contributors) {
       c.accept(app);
     }
@@ -217,7 +207,7 @@ class MigrationRunnerTest {
 
   @Test
   void migrationsDoNotRunWhenMigrateIsFalse() throws IOException {
-    yaml("main", "migrate: false");
+    env("DATABASE_INSTANCES_MAIN_MIGRATE=false\n");
     TestMigrations.write(modA, "V0001__a.sql", "CREATE TABLE a(id int);");
     startAndClose(TestMigrations.in("alpha", modA));
     assertThat(tableExists("a")).isFalse();
@@ -228,18 +218,14 @@ class MigrationRunnerTest {
   void migrationsRunOnTheDefaultInstanceOnly() throws IOException {
     pg.execute("DROP DATABASE IF EXISTS second");
     pg.createDatabase("second");
+    pg.writeEnvFilesAt(
+        configDir, "second", pg.jdbcUrl("second"), "DATABASE_INSTANCES_MAIN_URL=" + pg.jdbcUrl() + "\n"
+            + "DATABASE_INSTANCES_MAIN_USERNAME=" + pg.username() + "\n");
     Files.writeString(
-        configDir.resolve("application.yaml"),
-        """
-        database:
-          default: main
-          instances:
-            second: { url: %s, username: %s, password: %s }
-            main: { url: %s, username: %s, password: %s }
-        """
-            .formatted(
-                pg.jdbcUrl("second"), pg.username(), pg.password(),
-                pg.jdbcUrl(), pg.username(), pg.password()));
+        configDir.resolve(".env.local"),
+        "DATABASE_INSTANCES_SECOND_PASSWORD=" + pg.password() + "\nDATABASE_INSTANCES_MAIN_PASSWORD="
+            + pg.password() + "\n");
+    instances = new String[] {"main", "second"};
     TestMigrations.write(modA, "V0001__a.sql", "CREATE TABLE a(id int);");
     startAndClose(TestMigrations.in("alpha", modA));
     assertThat(tableExists("a")).isTrue();
