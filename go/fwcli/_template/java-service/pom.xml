@@ -6,7 +6,7 @@
   <parent>
     <groupId>io.logres</groupId>
     <artifactId>seroni-app-parent</artifactId>
-    <version>0.17.0</version>
+    <version>0.21.0</version>
     <relativePath/>
   </parent>
 
