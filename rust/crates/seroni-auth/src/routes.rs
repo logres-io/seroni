@@ -1,7 +1,6 @@
 //! OIDC login/callback/session/logout routes and request authentication resolution.
 
 use std::collections::BTreeMap;
-use std::mem;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, RwLock};
 use std::time::Duration;
@@ -614,7 +613,7 @@ impl AuthService {
         let exp = now + SignedDuration::from_secs(LOGIN_LIFETIME_SECS);
         let handle = match self.store.create(RecordKind::Login, bytes, exp).await {
             Ok(h) => h,
-            Err(_) => return HttpError::internal().into_response(),
+            Err(e) => return store_failed(&e).into_response(),
         };
 
         let callback_uri = format!("{}/auth/callback", self.cfg.public_base_url);
@@ -695,8 +694,8 @@ impl AuthService {
                     BTreeMap::new(),
                 );
             }
-            Err(_) => {
-                let mut resp = HttpError::internal().into_response();
+            Err(e) => {
+                let mut resp = store_failed(&e).into_response();
                 self.append_clear(&mut resp, &binding);
                 return resp;
             }
@@ -894,7 +893,9 @@ impl AuthService {
         if let Some(prev) = read_cookie(&req.headers, self.session_cookie_name())
             && let Err(e) = self.store.delete(RecordKind::Session, &prev).await
         {
-            tracing::warn!(error = %e, "failed to delete prior session during rotation");
+            let mut resp = store_failed(&e).into_response();
+            self.append_clear(&mut resp, &binding);
+            return resp;
         }
         let abs = SignedDuration::try_from(self.cfg.absolute_lifetime)
             .unwrap_or_else(|_| SignedDuration::from_secs(DEFAULT_ABSOLUTE_SECS));
@@ -916,8 +917,8 @@ impl AuthService {
             .await
         {
             Ok(h) => h,
-            Err(_) => {
-                let mut resp = HttpError::internal().into_response();
+            Err(e) => {
+                let mut resp = store_failed(&e).into_response();
                 self.append_clear(&mut resp, &binding);
                 return resp;
             }
@@ -983,17 +984,30 @@ impl AuthService {
     /// Reads the current browser session from request cookies, if valid and unexpired. The read
     /// counts as activity with every store but [`CookieSessionStore`](crate::CookieSessionStore),
     /// whose cookie only an answer can renew; the routes' own authentication does.
-    pub async fn current_session(&self, headers: &HeaderMap) -> Option<AuthenticatedSession> {
-        self.read_session(headers).await.map(|(session, _)| session)
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HttpError`] (`500`) when the session store fails: that is not "no session".
+    pub async fn current_session(
+        &self,
+        headers: &HeaderMap,
+    ) -> Result<Option<AuthenticatedSession>, HttpError> {
+        let read = self.read_session(headers).await;
+        Ok(read
+            .map_err(|e| store_failed(&e))?
+            .map(|(session, _)| session))
     }
 
     /// The session of a request; a cookie its activity renewed goes with the answer.
-    async fn session_of(&self, req: &Request) -> Option<AuthenticatedSession> {
-        let (session, renewed) = self.read_session(&req.headers).await?;
+    async fn session_of(&self, req: &Request) -> Result<Option<AuthenticatedSession>, HttpError> {
+        let read = self.read_session(&req.headers).await;
+        let Some((session, renewed)) = read.map_err(|e| store_failed(&e))? else {
+            return Ok(None);
+        };
         if let Some(cookie) = renewed.and_then(|c| HeaderValue::from_str(&c).ok()) {
             req.append_response_header(header::SET_COOKIE, cookie);
         }
-        Some(session)
+        Ok(Some(session))
     }
 
     /// Reads the session and writes its activity back when due. Also returns the session's new
@@ -1001,19 +1015,23 @@ impl AuthService {
     async fn read_session(
         &self,
         headers: &HeaderMap,
-    ) -> Option<(AuthenticatedSession, Option<String>)> {
-        let handle = read_cookie(headers, self.session_cookie_name())?;
-        let raw = self.store.read(RecordKind::Session, &handle).await.ok()??;
+    ) -> Result<Option<(AuthenticatedSession, Option<String>)>, StoreError> {
+        let Some(handle) = read_cookie(headers, self.session_cookie_name()) else {
+            return Ok(None);
+        };
+        let Some(raw) = self.store.read(RecordKind::Session, &handle).await? else {
+            return Ok(None);
+        };
         let now = self.clock.now();
         let live = Session::decode(&raw).filter(|s| now < self.idle_end(s));
         let Some(mut rec) = live else {
-            if let Err(error) = self.store.delete(RecordKind::Session, &handle).await {
-                tracing::warn!(%error, "a session that is over could not be deleted");
-            }
-            return None;
+            self.store.delete(RecordKind::Session, &handle).await?;
+            return Ok(None);
         };
-        let client = self.resolve_client(&rec.principal, headers)?;
-        let renewed = self.touch(&handle, &mut rec, now).await;
+        let Some(client) = self.resolve_client(&rec.principal, headers) else {
+            return Ok(None);
+        };
+        let renewed = self.touch(&handle, &mut rec, now).await?;
         let mut permissions = (self.cfg.permission_mapper)(&rec.principal);
         permissions.sort();
         permissions.dedup();
@@ -1025,7 +1043,7 @@ impl AuthService {
             auth_time: rec.auth_time,
             expires_at: rec.absolute_expires_at,
         };
-        Some((session, renewed))
+        Ok(Some((session, renewed)))
     }
 
     fn idle_lifetime(&self) -> SignedDuration {
@@ -1044,33 +1062,31 @@ impl AuthService {
 
     /// Writes the session's activity back, when that is due: not on every request of a busy
     /// session, but at most once a minute, or twice in a shorter idle lifetime.
-    async fn touch(&self, handle: &str, rec: &mut Session, now: Timestamp) -> Option<String> {
+    async fn touch(
+        &self,
+        handle: &str,
+        rec: &mut Session,
+        now: Timestamp,
+    ) -> Result<Option<String>, StoreError> {
         let every = (self.idle_lifetime() / 2).min(SignedDuration::from_mins(1));
         if now.duration_since(rec.last_seen_at) < every {
-            return None;
+            return Ok(None);
         }
-        let before = mem::replace(&mut rec.last_seen_at, now);
-        let written = match rec.encode() {
-            Ok(data) => {
-                self.store
-                    .update(RecordKind::Session, handle, data, self.idle_end(rec))
-                    .await
-            }
-            Err(e) => Err(StoreError::Invalid(e.to_string())),
-        };
-        match written {
-            Ok(new) if new != handle => Some(self.format_set_cookie(
+        rec.last_seen_at = now;
+        let data = rec
+            .encode()
+            .map_err(|e| StoreError::Invalid(e.to_string()))?;
+        let new = self
+            .store
+            .update(RecordKind::Session, handle, data, self.idle_end(rec))
+            .await?;
+        Ok((new != handle).then(|| {
+            self.format_set_cookie(
                 self.session_cookie_name(),
                 &new,
                 rec.absolute_expires_at.duration_since(now).as_secs(),
-            )),
-            Ok(_) => None,
-            Err(error) => {
-                tracing::warn!(%error, "a session's activity could not be written back");
-                rec.last_seen_at = before;
-                None
-            }
-        }
+            )
+        }))
     }
 
     fn resolve_client(&self, principal: &Principal, headers: &HeaderMap) -> Option<ClientId> {
@@ -1121,7 +1137,11 @@ impl AuthService {
 
     /// Handles `GET /auth/session` (`getAuthSession`).
     pub async fn handle_session(&self, req: &Request) -> Response<Body> {
-        let payload = match self.session_of(req).await {
+        let session = match self.session_of(req).await {
+            Ok(session) => session,
+            Err(e) => return e.into_response(),
+        };
+        let payload = match session {
             None => AuthSession::Anonymous(AuthSessionAnonymous {
                 authenticated: false,
                 login_url: "/auth/login".to_owned(),
@@ -1178,7 +1198,8 @@ impl AuthService {
                 return err.into_response();
             }
             if let Err(e) = self.store.delete(RecordKind::Session, &handle).await {
-                tracing::warn!(error = %e, "failed to delete session on logout");
+                // the session still works: the person is not signed out
+                return store_failed(&e).into_response();
             }
             clear_session = true;
         }
@@ -1265,7 +1286,7 @@ impl AuthService {
                     "unsupported authorization scheme",
                 ));
             }
-        } else if let Some(sess) = self.session_of(req).await {
+        } else if let Some(sess) = self.session_of(req).await? {
             let ctx = build_principal_context(sess.client, &sess.principal, &sess.permissions);
             ResolvedAuth {
                 context: ctx,
@@ -1488,6 +1509,12 @@ fn strip_scheme<'a>(header: &'a str, scheme: &str) -> Option<&'a str> {
     } else {
         None
     }
+}
+
+/// A failed store is a `500`, never "no session": the person must not be sent to sign in again.
+fn store_failed(error: &StoreError) -> HttpError {
+    tracing::error!(%error, "the session store failed");
+    HttpError::internal()
 }
 
 fn read_cookie(headers: &HeaderMap, name: &str) -> Option<String> {
@@ -2178,6 +2205,117 @@ mod tests {
         assert_eq!(browser.get("/api/me", 0).await, (200, false));
         assert_eq!(browser.get("/api/me", 1).await, (200, true));
         assert_eq!(browser.get("/api/me", 0).await, (200, false));
+    }
+
+    /// A memory store that fails when told to.
+    struct Failing {
+        store: MemorySessionStore,
+        fails: Arc<Mutex<&'static str>>,
+    }
+
+    impl Failing {
+        fn check(&self, operation: &str) -> Result<(), StoreError> {
+            if *self.fails.lock().unwrap() == operation {
+                return Err(StoreError::Backend("down".to_owned()));
+            }
+            Ok(())
+        }
+    }
+
+    impl SessionStore for Failing {
+        fn create<'a>(
+            &'a self,
+            kind: RecordKind,
+            data: Vec<u8>,
+            expires_at: Timestamp,
+        ) -> BoxFuture<'a, Result<String, StoreError>> {
+            self.store.create(kind, data, expires_at)
+        }
+
+        fn read<'a>(
+            &'a self,
+            kind: RecordKind,
+            handle: &'a str,
+        ) -> BoxFuture<'a, Result<Option<Vec<u8>>, StoreError>> {
+            Box::pin(async move {
+                self.check("read")?;
+                self.store.read(kind, handle).await
+            })
+        }
+
+        fn take<'a>(
+            &'a self,
+            kind: RecordKind,
+            handle: &'a str,
+        ) -> BoxFuture<'a, Result<Option<Vec<u8>>, StoreError>> {
+            self.store.take(kind, handle)
+        }
+
+        fn update<'a>(
+            &'a self,
+            kind: RecordKind,
+            handle: &'a str,
+            data: Vec<u8>,
+            expires_at: Timestamp,
+        ) -> BoxFuture<'a, Result<String, StoreError>> {
+            Box::pin(async move {
+                self.check("update")?;
+                self.store.update(kind, handle, data, expires_at).await
+            })
+        }
+
+        fn delete<'a>(
+            &'a self,
+            kind: RecordKind,
+            handle: &'a str,
+        ) -> BoxFuture<'a, Result<(), StoreError>> {
+            Box::pin(async move {
+                self.check("delete")?;
+                self.store.delete(kind, handle).await
+            })
+        }
+
+        fn revocable(&self) -> bool {
+            true
+        }
+    }
+
+    #[tokio::test]
+    async fn a_store_that_fails_is_an_error_and_never_no_session() {
+        let fails = Arc::new(Mutex::new(""));
+        let told = Arc::clone(&fails);
+        let (mut browser, _) = Browser::signed_in(move |clock| {
+            let store = MemorySessionStore::new(clock);
+            Arc::new(Failing { store, fails: told })
+        })
+        .await;
+        // the second is due to write the activity back
+        for operation in ["read", "update"] {
+            *fails.lock().unwrap() = operation;
+            for path in ["/api/me", "/auth/session"] {
+                assert_eq!(browser.get(path, 1).await.0, 500, "{operation} {path}");
+            }
+        }
+
+        *fails.lock().unwrap() = "delete";
+        let mut logout = Request::new(Method::POST, "/auth/logout");
+        for (name, value) in [
+            (
+                header::COOKIE,
+                format!("{SESSION_COOKIE_NAME}={}", browser.cookie),
+            ),
+            (header::ORIGIN, "https://app.example.test".to_owned()),
+            (header::CONTENT_TYPE, "application/json".to_owned()),
+        ] {
+            logout
+                .headers
+                .insert(name, HeaderValue::from_str(&value).unwrap());
+        }
+        let answer = browser.client.send(logout).await;
+        assert_eq!(answer.status, 500);
+        assert!(answer.header("set-cookie").is_none(), "still signed in");
+        *fails.lock().unwrap() = "";
+        assert_eq!(browser.get("/api/me", 1).await.0, 200);
     }
 
     #[tokio::test]
