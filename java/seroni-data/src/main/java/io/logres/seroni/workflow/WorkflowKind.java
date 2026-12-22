@@ -210,6 +210,11 @@ public final class WorkflowKind<I, D, O> {
       return this;
     }
 
+    /**
+     * Whether a run loses its input, data, output, pinned flags and signal payloads in the
+     * transaction that ends it, however it ends: completed, failed or cancelled. An operator cannot
+     * retry such a run.
+     */
     public Builder<I, D, O> purgeWhenFinished(boolean purge) {
       this.purgeWhenFinished = purge;
       return this;

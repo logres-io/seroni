@@ -111,6 +111,11 @@ public final class WorkflowTestPlatform {
     return pending.size();
   }
 
+  /** Marks one job as answered, so {@link #run} does not deliver it. */
+  void drop(Job job) {
+    done.add(job.id());
+  }
+
   /** Delivers every workflow job due at or before {@code clock.instant()} until quiescent. */
   public int run() throws SQLException {
     int count = 0;
