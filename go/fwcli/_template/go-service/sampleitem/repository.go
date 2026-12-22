@@ -12,10 +12,10 @@ import (
 	"seroni.logres.io/go/fw"
 	"seroni.logres.io/go/usecase"
 
-	"example.com/sample/service/internal/dbq"
+	"example.com/sample/service/sampleitem/internal/dbq"
 )
 
-// Repository stores sample items with the generated queries of sql/sample_items.sql. Find filters
+// Repository stores sample items with the generated queries of sampleitem/sql/sample_items.sql. Find filters
 // by client; Update and Delete match the id, the client and the version, so a concurrent change
 // is found stale instead of overwritten.
 type Repository struct{}

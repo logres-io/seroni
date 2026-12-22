@@ -2,11 +2,14 @@
 # The check (`go run ./tools/fwsql check`, part of `make check`) prepares every query against a
 # PostgreSQL migrated by the framework's runner (FW_SQL_DATABASE_URL, set by the tool) and fails
 # when the generated code is stale. sqlc v1.31.1 must be on PATH.
+#
+# One entry per aggregate package: its queries are in <package>/sql and the code goes to
+# <package>/internal/dbq, which Go lets only that package import. A second aggregate is a second entry.
 version: "2"
 sql:
   - engine: postgresql
     schema: [".fw/schema"] # written by the tool: the framework's sets, then the application's
-    queries: sql
+    queries: sampleitem/sql
     database:
       uri: ${FW_SQL_DATABASE_URL}
     analyzer:
@@ -15,13 +18,14 @@ sql:
     gen:
       go:
         package: dbq
-        out: internal/dbq
+        out: sampleitem/internal/dbq
         sql_package: pgx/v5
         emit_pointers_for_null_types: true
         emit_db_tags: true
         # a model is named after its table as written (sample_items gives SampleItems), never by
         # sqlc's guess at the singular
         emit_exact_table_names: true
+        omit_unused_structs: true
         overrides:
           # instants are time.Time
           - db_type: timestamptz

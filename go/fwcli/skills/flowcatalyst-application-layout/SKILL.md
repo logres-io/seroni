@@ -21,7 +21,7 @@ Full page: <https://docs.logres.io/framework/getting-started/>.
 | Events and definitions | `orders/events.go`, `definitions.go` | `OrderEvents.java`, `Application.java` | `src/orders/events.rs`, `src/app.rs` | `src/orders/domain.ts` (event types), `definitions` in `src/app.ts` |
 | Commands and validation | `orders/commands.go` (`validate.FieldOf`) | command records + `Validator` | command structs + `seroni_http::validate::Validator` | body schema in `src/orders/api.ts` (`Rec`, `Text`), value parsers in `domain.ts` |
 | Writes to business data | `orders/usecases.go` (`flowcatalyst-use-case`) | `OrderUseCases.java` | `src/orders/usecases.rs` (`seroni-usecase`) | `src/orders/usecases.ts` (`@seroni/usecase`) |
-| Checked queries | `sql/orders.sql` -> `make generate`; `orders/repository.go` | `@SqlQueries` interface + `SqlSchemaCheck.verify` (or `src/main/sql/...` -> `java-generated/`); `OrderRepository.java` | `sqlx::query!` in `repository.rs` -> `cargo seroni sql prepare` (`.sqlx/`) | `defineQueries` in `src/orders/repository.ts`, checked by `test/sql.test.ts` |
+| Checked queries | `orders/sql/orders.sql` -> `make generate` (code in `orders/internal/dbq`); `orders/repository.go` | `@SqlQueries` interface + `SqlSchemaCheck.verify` (or `src/main/sql/...` -> `java-generated/`); `OrderRepository.java` | `sqlx::query!` in `repository.rs` -> `cargo seroni sql prepare` (`.sqlx/`) | `defineQueries` in `src/orders/repository.ts`, checked by `test/sql.test.ts` |
 | Tables and columns | `orders/migrations/` (`flowcatalyst-schema`) | `src/main/resources/db/migration/orders/` | `migrations/orders/`, listed in `fw-sql.toml` | `migrations/`, listed in `src/orders/module.ts` |
 | JSON operations | `orders/api.go` (`httpfw.NewGroup`, `DeclareAPI`, `Bind`); `orders/web.go` (`DeclareWeb` and its `Build` method) | `OrdersApi.java` (`OpenApi.declare`, `routes.bind`) | `src/orders/api.rs` (`OperationBuilder`, `Router::operation`) | `src/orders/api.ts` (`group`, `operation`, `bind`) |
 | Pages and i18n | `orders/pages.templ`, `pages.go`; `i18n/en.json` | JTE templates; i18n catalogs | `seroni-ui` views and `seroni-i18n` catalogs | `src/orders/pages.ts` (`h()`, `@seroni/views`); `i18n/en.json` |
@@ -39,7 +39,7 @@ Full page: <https://docs.logres.io/framework/getting-started/>.
    via `app.Module(id).Migrations(...)` (Go), `MigrationSet.contribute(...)` (Java),
    `d.migrations(migration_set())` in `Module::declare` (Rust), or `d.migrations(...)` in the
    folder's `module.ts` and `app.module(InvoicesModule)` (TypeScript). Never edit released migrations.
-3. Register the migration set for checked SQL: Go `tools/fwsql/main.go` + `sql/invoices.sql` +
+3. Register the migration set for checked SQL: Go `tools/fwsql/main.go` + `invoices/sql/invoices.sql` with its own entry in `sqlc.yaml` +
    `make generate`; Java `@SqlQueries` interface verified with `SqlSchemaCheck.verify` (or legacy
    `src/main/sql/...` + `./mvnw -Pgenerate-sql -DskipTests package`); Rust add an entry to
    `fw-sql.toml` + `cargo seroni sql prepare` (committing `.sqlx/`); TypeScript a `defineQueries`
@@ -53,8 +53,9 @@ Full page: <https://docs.logres.io/framework/getting-started/>.
    Go the web side is one line, `d.invoices.Build(invoices.WebDeps{...})`, which binds the
    operations and adds the domain's route table. Ask
    for each dispatch target once (`DispatchTarget` / `dispatch_target`) and pass it as a value.
-6. Grant the new permissions to roles in the one roles list so `sync` declares them to the platform.
-7. Copy the tests' shape: use cases, repository, operations, receiver. Run `make check` and update
+6. Declare the new module in `modules.yaml`: its paths, and only the modules and tables it needs.
+7. Grant the new permissions to roles in the one roles list so `sync` declares them to the platform.
+8. Copy the tests' shape: use cases, repository, operations, receiver. Run `make check` and update
    the committed OpenAPI document.
 
 From the Go template's `app.Build` (Rust `src/app.rs` follows the same linear `declare` -> `build`
@@ -75,8 +76,12 @@ useCases, err := sampleitem.NewUseCases(runner, sampleitem.Deps{
   `Application.java`, `src/app.rs`, `src/app.ts`): building services inside another aggregate hides start-up order.
 - No DI container, no classpath/package scanning, no `init()` registration: wiring is plain calls
   so a missing piece fails at compile time or start-up.
-- An aggregate does not import another aggregate. When one must react to another, it subscribes to
-  the other's domain event on a named dispatch endpoint of its own.
+- One aggregate reaches another through what the other exports, never through its queries or its tables.
+  `modules.yaml` says which module may use which and which tables of another its SQL may read; `make check`
+  fails on anything else, on a circle, and on any write to another module's table. A line added there is a
+  design decision: give the reason in the commit. The contract is `docs/contracts/module-boundaries.md`.
+- Prefer no dependency at all: when one aggregate must react to another, it subscribes to the other's
+  domain event on a named dispatch endpoint of its own.
 - Dependencies (clock, ids, repositories, dispatch targets) are explicit values passed in at build
   time. Tests override them through the build options, never through globals.
 - Roles are declared once: sign-in permission mapping and `sync` read the same list, so the

@@ -32,6 +32,7 @@ jobs:
         with:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
+      - run: cargo install --locked --git https://github.com/logres-io/seroni --tag rust-v0.13.0 cargo-seroni
       - run: make check
 
   sqlx:
@@ -52,5 +53,5 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.98.1
       - uses: Swatinem/rust-cache@v2
       - run: cargo install sqlx-cli --version 0.8.6 --locked --no-default-features --features rustls,postgres
-      - run: cargo install --locked --git https://github.com/logres-io/seroni --tag rust-v0.9.0 cargo-seroni
+      - run: cargo install --locked --git https://github.com/logres-io/seroni --tag rust-v0.13.0 cargo-seroni
       - run: make sql-check

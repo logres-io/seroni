@@ -97,11 +97,8 @@ func render(a Answers) ([]file, error) {
 			out = append(out, file{"CLAUDE.md", []byte(rep.Replace(string(data))), 0o644})
 		}
 		text := rep.Replace(string(data))
-		switch rel {
-		case openAPIPath:
+		if rel == openAPIPath {
 			text = sortOpenAPI(text)
-		case modelsPath:
-			text = sortModels(text)
 		}
 		if source, ok := strings.CutSuffix(p, "_templ.go"); ok {
 			templ, err := templateFS.ReadFile(source + ".templ")

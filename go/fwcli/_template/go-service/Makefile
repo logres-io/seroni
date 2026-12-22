@@ -1,29 +1,30 @@
 # Sample Title. `make check` runs what CI runs; run it before every commit.
 #
-#   make check      formatting, lint, vet with the framework's analyzers, NilAway, the tests, the
-#                   checked SQL, and that the generated files and CLAUDE.md are current
+#   make check      formatting, lint, vet with the framework's analyzers, the module boundaries
+#                   (modules.yaml), NilAway, the tests, the checked SQL, and that the generated files and CLAUDE.md are current
 #   make generate   after a query, a template or an operation changed: sqlc, templ, the OpenAPI document
 #   make fmt        gofumpt and goimports
 #   make run        the service with APP_ENV=local (logres start, then logres init --framework: README.md)
 #
-# The tools are pinned: golangci-lint, NilAway and gofumpt in tools/lint/go.mod; templ and seronivet in
-# go.mod (seronivet from the framework version the service requires). sqlc must be on PATH, at the
+# The tools are pinned: golangci-lint, NilAway and gofumpt in tools/lint/go.mod; templ, seronivet and
+# seronimodules in go.mod (the last two from the framework version the service requires). sqlc must be on PATH, at the
 # version CI installs.
 
 GO ?= go
 # GOWORK=off: the pinned tools are a module of their own, and go tool -modfile does not run in a workspace.
 LINT_TOOLS := GOWORK=off $(GO) tool -modfile=$(CURDIR)/tools/lint/go.mod
-GOFILES = $$(find . -name '*.go' -not -name '*_templ.go' -not -path './internal/dbq/*' -not -path './tools/lint/*')
+GOFILES = $$(find . -name '*.go' -not -name '*_templ.go' -not -path '*/internal/dbq/*' -not -path './tools/lint/*')
 TEMPL_SUM = find . -name '*_templ.go' -not -path './tools/*' | LC_ALL=C sort | xargs cat | cksum
 
-.PHONY: check fmt fmt-check lint vet nilaway test sql-check generate templ-check rules-check run tools
+.PHONY: check fmt fmt-check lint vet modules nilaway test sql-check generate templ-check rules-check run tools
 
-check: fmt-check lint vet nilaway test sql-check templ-check rules-check
+check: fmt-check lint vet modules nilaway test sql-check templ-check rules-check
 
 tools:
 	GOWORK=off $(GO) build -modfile=$(CURDIR)/tools/lint/go.mod -o bin/golangci-lint github.com/golangci/golangci-lint/v2/cmd/golangci-lint
 	GOWORK=off $(GO) build -modfile=$(CURDIR)/tools/lint/go.mod -o bin/nilaway go.uber.org/nilaway/cmd/nilaway
 	$(GO) build -o bin/seronivet seroni.logres.io/go/cmd/seronivet
+	$(GO) build -o bin/seronimodules seroni.logres.io/go/cmd/seronimodules
 
 fmt: tools
 	$(LINT_TOOLS) gofumpt -w $(GOFILES)
@@ -38,6 +39,10 @@ lint: tools
 
 vet: tools
 	$(GO) vet -vettool=$(CURDIR)/bin/seronivet ./...
+
+# Which package may import which, and which owns which table: modules.yaml.
+modules: tools
+	bin/seronimodules check
 
 nilaway: tools
 	bin/nilaway -include-pkgs=example.com/sample/service ./...

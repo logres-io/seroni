@@ -623,14 +623,6 @@ func TestJavaTemplatePinsAppParentVersion(t *testing.T) {
 	}
 }
 
-func TestSortModels(t *testing.T) {
-	in := "package dbq\n\nimport (\n\t\"time\"\n)\n\ntype Outbox struct {\n\tA time.Time\n}\n\ntype Orders struct {\n\tB int\n}\n"
-	want := "package dbq\n\nimport (\n\t\"time\"\n)\n\ntype Orders struct {\n\tB int\n}\n\ntype Outbox struct {\n\tA time.Time\n}\n"
-	if got := sortModels(in); got != want {
-		t.Errorf("got\n%s", got)
-	}
-}
-
 var (
 	plainRust = Answers{
 		Lang: LangRust, App: "orders", Title: "Orders",

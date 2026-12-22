@@ -10,6 +10,7 @@ config/application.yaml	app,app_snake,plural,port,title
 config/secrets.local.example.yaml	
 i18n/en.json	Aggregate words,Plural words,aggregate,aggregate words,aggregatejoined,plural words
 migrations/V0001__create_repair_people.sql	plural words,plural_snake
+modules.yaml	plural,plural_snake
 package.json	app
 src/app.ts	AGGREGATE_UPPER,Aggregate,Aggregate words,Plural,aggregate words,aggregateCamel,aggregatejoined,app,plural,plural words,pluralCamel,title
 src/main.ts	

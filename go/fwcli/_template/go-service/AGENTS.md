@@ -8,7 +8,7 @@ framework version it requires is in `go.mod` and `.fw/template.json`. Where code
 - `sampleitem/` is the aggregate: its record, events, commands, use cases, repository, receiver,
   JSON operations, pages, admin section, definitions and permissions. A second aggregate is a second
   package beside it, declared and built in `app/` (skill `flowcatalyst-application-layout`).
-- `sampleitem/migrations/` and `sql/` hold the schema and the checked queries; `internal/dbq/` and
+- `sampleitem/migrations/` and `sampleitem/sql/` hold the schema and the checked queries; `sampleitem/internal/dbq/` and
   `.fw/schema/` are generated from them.
 - `i18n/en.json` holds the messages; `config/` the settings; `web/openapi.json` the API document.
 
@@ -35,7 +35,11 @@ framework version it requires is in `go.mod` and `.fw/template.json`. Where code
   in `app/roles.go`, and the platform learns the roles from `sync`.
 - No secret in the repository: values come from the environment or the git-ignored
   `config/secrets.local.yaml`, which the framework reads only when `APP_ENV` is `local` or `test`.
-- Generated files (`*_templ.go`, `internal/dbq/`, `.fw/schema/`, `web/openapi.json`) are committed
+- An aggregate package reaches another only through its exported functions, never through its tables or
+  queries: Go keeps `<package>/internal/dbq` to the package, and `modules.yaml` says which package may
+  import which and which tables of another its SQL may read (`make modules`). Adding a line there is a
+  design decision: give the reason in the commit. Export a name only when another package needs it.
+- Generated files (`*_templ.go`, `<package>/internal/dbq/`, `.fw/schema/`, `web/openapi.json`) are committed
   and regenerated with `make generate`, never edited by hand.
 - Tests run against a real PostgreSQL that `fwtest` starts embedded, each on a database of its own;
   do not mock the database or the repository.

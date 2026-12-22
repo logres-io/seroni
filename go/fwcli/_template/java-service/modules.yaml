@@ -1,0 +1,18 @@
+# The modules of this application, checked by ModuleBoundariesTest: which packages each may use, and
+# which tables its SQL may read and write. Paths are relative to a source root (src/main/java,
+# java-generated, sql, resources), so a module names its package and its migrations.
+#
+# A module reaches another through the other's public API only; its query interface stays
+# package-private. To add a second module, give it a package and a migration set of its own, move
+# what the two share or what puts the application together out of this package, and declare it:
+#
+#   roots: [the package of Application]
+#   modules:
+#     transport:
+#       paths: [the module's package, db/migration/transport]
+#       uses: [sample-items]    # the modules it may use
+#       reads: [sample_items]   # tables of other modules its SQL may read, never write
+version: 1
+modules:
+  sample-items:
+    paths: [com/example/samplegroup, db/migration/sample-items]

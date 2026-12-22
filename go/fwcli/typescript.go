@@ -28,7 +28,7 @@ var tsFrameworkURL = regexp.MustCompile(`^(https://github\.com/logres-io/seroni)
 
 // tsReservedPlurals are the names the plural may not take: it names the aggregate's module, its
 // migration set, its tag and its admin section, beside those of the framework.
-var tsReservedPlurals = []string{"about", "admin", "auth", "config", "core", "database", "flowcatalyst", "http", "me", "outbox"}
+var tsReservedPlurals = []string{"app", "main", "about", "admin", "auth", "config", "core", "database", "flowcatalyst", "http", "me", "outbox"}
 
 // renderTS returns every file seroni new --lang ts writes for the answers, in path order.
 func renderTS(a Answers) ([]file, error) {

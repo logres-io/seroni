@@ -1,0 +1,20 @@
+# The service's modules: which package may import which, and which owns which table. Checked by
+# seronimodules (make modules, part of make check). A table belongs to the module whose migrations create it.
+#
+# A second aggregate is a second module. One that needs another names it in uses, and its SQL may read
+# (never write) the other's tables that it names in reads:
+#
+#   invoices:
+#     paths: [invoices]
+#     uses: [sampleitem]
+#     reads: [sample_items]
+version: 1
+roots:
+  - .
+  - app
+  - tools
+shared:
+  - i18n
+modules:
+  sampleitem:
+    paths: [sampleitem]

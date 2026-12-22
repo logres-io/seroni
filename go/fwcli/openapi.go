@@ -63,24 +63,3 @@ func sortBlock(lines []string, opening string) []string {
 	}
 	return append(out, lines[end:]...)
 }
-
-// modelsPath is sqlc's file of table structs. sqlc writes them sorted by name, and the aggregate's
-// table's name is a token, so after the replacement they are sorted again (orders comes before
-// outbox_messages, sample_items after it): the file is then what sqlc generate writes, which the
-// service's make check compares.
-const modelsPath = "internal/dbq/models.go"
-
-// sortModels sorts the type declarations of a file sqlc wrote, each a block from its "type" line
-// to the blank line after it, keeping the text before the first one.
-func sortModels(src string) string {
-	head, rest, ok := strings.Cut(src, "\ntype ")
-	if !ok {
-		return src
-	}
-	blocks := strings.Split(strings.TrimSuffix("type "+rest, "\n"), "\n\ntype ")
-	for i := 1; i < len(blocks); i++ {
-		blocks[i] = "type " + blocks[i]
-	}
-	slices.Sort(blocks)
-	return head + "\n" + strings.Join(blocks, "\n\n") + "\n"
-}

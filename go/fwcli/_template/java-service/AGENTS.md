@@ -47,6 +47,9 @@ version, Error Prone, NullAway (`@NullMarked`), `seroni-errorprone` guardrails a
 - Tests run against real embedded PostgreSQL (`PostgresFixture` from `seroni-testing`); do not
   mock the database or repository.
 - A no-op returns `Decision.noChange`, never a business-rule error.
+- A module (`modules.yaml`) reaches another only through that module's public API, never its
+  tables or insides; its query interface stays package-private. `ModuleBoundariesTest` checks the
+  packages and the SQL; do not widen `uses` or `reads`, or add to `modules.baseline`, to get past it.
 
 ## Skills
 

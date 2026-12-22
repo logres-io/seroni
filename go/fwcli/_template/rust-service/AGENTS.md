@@ -17,7 +17,8 @@ framework, made by `seroni new --lang rust`. Where code lives:
 ## Commands
 
 - `make check` before every commit: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
-  `cargo test` (including OpenAPI drift), and `cmp AGENTS.md CLAUDE.md`.
+  `cargo test` (including OpenAPI drift), `cargo seroni modules check` (needs `cargo-seroni`), and
+  `cmp AGENTS.md CLAUDE.md`.
 - `make sql-prepare` after changing a migration or a `sqlx::query!` / `sqlx::query_as!` query;
   commit `.sqlx/`. `make sql-check` verifies `.sqlx/` against PostgreSQL 18 (needs `cargo-seroni` and
   `sqlx-cli` 0.8.6).
@@ -27,6 +28,11 @@ framework, made by `seroni new --lang rust`. Where code lives:
 
 ## Rules for every change
 
+- A module reaches another only through that module's `pub(crate)` functions; its repository and
+  queries stay `pub(super)` or `pub(in crate::<module>)`. `modules.yaml` says which module may use
+  which (`uses`) and read whose tables (`reads`); no module writes another's table. Declare a new
+  module there, and every new table in the `tables` of its module. `modules.baseline`, if there is one, only shrinks: never add a line to
+  get past the check.
 - Business data is written only by a `UseCase` (`seroni-usecase`), so validation, authorization, the
   event, the audit row and the outbox commit together or not at all.
 - Time comes from the injected `seroni_core::Clock` (`boot.clock()`) and ids from `boot.ids()`; never

@@ -17,6 +17,7 @@ config/application.yaml	app,app_snake,plural,port,title
 config/secrets.local.example.yaml	
 fw-sql.toml	plural
 migrations/V0001__create_repair_people.sql	plural words,plural_snake
+modules.yaml	plural_snake
 rust-toolchain.toml	
 src/app.rs	Aggregate,Aggregate words,Plural,Plural words,aggregate words,app,plural,plural words,plural_snake,port,title
 src/lib.rs	app,plural_snake,title

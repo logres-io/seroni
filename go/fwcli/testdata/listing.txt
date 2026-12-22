@@ -25,15 +25,16 @@ go.mod	module
 go.sum	
 i18n/en.json	Aggregate words,Plural words,aggregate,aggregate words,aggregatejoined,plural words
 i18n/i18n.go	
-internal/dbq/db.go	
-internal/dbq/models.go	Plural
-internal/dbq/repair_people.sql.go	Aggregate,Plural,plural words,plural_snake
 main.go	app,module,title
+modules.yaml	aggregatejoined,plural_snake
 repairperson/admin.go	Aggregate,Plural,Plural words,aggregatejoined,plural,plural words
 repairperson/api.go	Aggregate,Plural,aggregate words,aggregatejoined,plural,plural words
 repairperson/commands.go	aggregate words,aggregatejoined
 repairperson/definitions.go	Aggregate words,aggregate words,aggregatejoined,plural words
 repairperson/events.go	aggregate,aggregate words,aggregatejoined,app,subdomain
+repairperson/internal/dbq/db.go	
+repairperson/internal/dbq/models.go	
+repairperson/internal/dbq/repair_people.sql.go	Aggregate,Plural,plural words,plural_snake
 repairperson/main_test.go	aggregatejoined,app,module,port
 repairperson/migrations/V0001__create_repair_people.sql	plural words,plural_snake
 repairperson/pages.go	Aggregate,Aggregate words,aggregate,aggregatejoined,plural
@@ -44,11 +45,11 @@ repairperson/receiver.go	aggregate,aggregate words,aggregatejoined,plural
 repairperson/repository.go	Aggregate,Plural,aggregate words,aggregatejoined,module,plural words,plural_snake
 repairperson/repository_test.go	Aggregate,aggregatejoined,module
 repairperson/repairperson.go	Aggregate,aggregate words,aggregatejoined,plural,title
+repairperson/sql/repair_people.sql	Aggregate,Plural,plural words,plural_snake
 repairperson/usecases.go	AGGREGATE_UPPER,Aggregate,aggregate,aggregate words,aggregatejoined,app,plural words,subdomain
 repairperson/usecases_test.go	aggregate words,aggregatejoined,module,plural_snake
 repairperson/web.go	aggregatejoined,plural,plural words
-sql/repair_people.sql	Aggregate,Plural,plural words,plural_snake
-sqlc.yaml	Plural,plural_snake
+sqlc.yaml	Plural,aggregatejoined,plural_snake
 tools/fwsql/main.go	aggregatejoined,plural,plural words
 web/openapi.json	Aggregate,Plural,aggregate,aggregate words,app,plural,plural words,subdomain
 # and from elsewhere

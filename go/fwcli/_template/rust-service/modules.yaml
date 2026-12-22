@@ -1,0 +1,11 @@
+# The application's modules, checked by `cargo seroni modules check` (`make modules-check`). A unit is
+# a module's file without `.rs`. A module reaches another only through `uses`, and reads another's
+# tables only through `reads`; it never writes them.
+version: 1
+roots: [src/app, src/main, src/lib]
+modules:
+  "sample_items":
+    paths: ["src/sample_items"]
+    # The migrations are in the top `migrations/` directory, outside every module, so each table they
+    # create is named here; one that no module names fails the check.
+    tables: ["sample_items"]

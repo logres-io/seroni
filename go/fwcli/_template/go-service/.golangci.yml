@@ -66,7 +66,7 @@ linters:
         - G115 # integer conversions: checked where they matter
         - G304 # configuration and migration files are read by a computed path by design
   exclusions:
-    generated: lax # internal/dbq and the *_templ.go files
+    generated: lax # <aggregate>/internal/dbq and the *_templ.go files
     rules:
       - linters: [gosec, bodyclose, forbidigo]
         path: _test\.go

@@ -2,7 +2,8 @@
 #
 #   make install     install the dependencies and write bun.lock (commit it)
 #   make check       CLAUDE.md check, lint, tests (including OpenAPI drift and the checked SQL)
-#   make lint        type-check the sources and the tests, and check the framework's rules (seroni-lint)
+#   make lint        type-check the sources and the tests, check the framework's rules (seroni-lint) and the
+#                    module boundaries of modules.yaml (seroni-lint modules)
 #   make test        run all unit and integration tests (Docker, or FW_TEST_DATABASE_URL)
 #   make sql-check   verify every SQL query against the migrated schema on PostgreSQL 18 (in make test too)
 #   make openapi     regenerate web/openapi.json from the declared HTTP operations
@@ -32,6 +33,7 @@ install:
 
 lint:
 	$(RUNTIME) node_modules/@seroni/lint/dist/cli.js
+	$(RUNTIME) node_modules/@seroni/lint/dist/cli.js modules
 
 test:
 	$(TEST) ./test/*.test.ts

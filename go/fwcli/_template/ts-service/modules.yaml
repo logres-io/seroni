@@ -1,0 +1,13 @@
+# The modules of this service: what each may import and which tables each owns. `make check` holds the
+# sources to it (`seroni-lint modules`). A module reaches another through its `module.ts` and what it
+# exports, never through its repository or tables. A second aggregate is a second entry here; name in
+# `uses` each module it imports. Paths are files without their extension, or directories.
+version: 1
+# The files that put the service together: they import every module, and no module imports them.
+roots: [src/app, src/main]
+modules:
+  sample-items:
+    paths: [src/sample-items]
+    # The migrations are in the top migrations/ directory, which is no module's: each table they create
+    # is named in the tables of the module that owns it.
+    tables: [sample_items]

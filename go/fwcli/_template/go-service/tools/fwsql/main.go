@@ -3,7 +3,7 @@
 // applied in). The service's set is read from its directory by path, so the command compiles before
 // the code generated from it exists.
 //
-//	go run ./tools/fwsql generate   # .fw/schema and internal/dbq
+//	go run ./tools/fwsql generate   # .fw/schema and sampleitem/internal/dbq
 //	go run ./tools/fwsql check      # fails when either is stale or a query does not prepare
 package main
 

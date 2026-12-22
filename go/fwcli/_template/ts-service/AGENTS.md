@@ -30,6 +30,10 @@ Sample Title (`sample-app`) is a TypeScript service on the Seroni framework, mad
   (`workflow-determinism`).
 - The client comes from the `Context`, never from a request; every query on an aggregate table
   filters on `client_id`.
+- A folder under `src/` is a module of `modules.yaml`. It reaches another module only through that
+  module's `module.ts` and the functions it exports, never its repository or its tables; declare the
+  import in `uses`. `make lint` checks it (`seroni-lint modules`); fix a finding rather than add it to
+  `modules.baseline`.
 - A permission is declared on the operation or its group and checked again in `authorize`. A role is
   written once, in `ownRoles` in `src/app.ts`; the role `admin` is made from the admin sections. An
   event type a use case writes is declared in `definitions` there, or the platform refuses it.
