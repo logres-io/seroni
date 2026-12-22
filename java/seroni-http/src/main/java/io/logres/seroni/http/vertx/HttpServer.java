@@ -439,7 +439,9 @@ public final class HttpServer implements io.logres.seroni.http.HttpServer {
                     byte[] err =
                         "{\"error\":\"INTERNAL\",\"message\":\"internal error\"}"
                             .getBytes(StandardCharsets.UTF_8);
-                    resp.setStatusCode(500)
+                    resp.headers().clear(); // those of the answer that failed
+                    resp.setChunked(false)
+                        .setStatusCode(500)
                         .putHeader("Content-Type", "application/json")
                         .putHeader("X-Content-Type-Options", "nosniff")
                         .putHeader("Content-Length", Integer.toString(err.length))
@@ -553,10 +555,20 @@ public final class HttpServer implements io.logres.seroni.http.HttpServer {
             },
             request,
             false);
-        try (VertxResponseOutputStream os = new VertxResponseOutputStream(requestContext, resp)) {
+        // A body that fails leaves the response without its end, so the client can tell it from a
+        // complete one: the caller closes the connection, or answers 500 when nothing was sent yet.
+        VertxResponseOutputStream os = new VertxResponseOutputStream(requestContext, resp);
+        try {
           if (!out.writeBody(os)) {
             throw new IOException("client disconnected");
           }
+          os.finish();
+        } catch (IOException | RuntimeException | Error e) {
+          if (!os.disconnected() && !Thread.currentThread().isInterrupted()) {
+            LOG.error(
+                "the body of a streamed response failed: {} {}", request.method(), request.path(), e);
+          }
+          throw e;
         }
         if (closeConnection) {
           requestContext.runOnContext(ignored -> request.connection().close());

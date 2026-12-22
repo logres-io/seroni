@@ -17,6 +17,10 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *
  * <p>Each {@link #flush} (and every buffer fill) writes a chunk on the loop and waits for Vert.x's
  * write future, providing backpressure and surfacing client disconnects as {@link IOException}.
+ *
+ * <p>The body's writer may close it, which only sends what is buffered: a writer that is failing
+ * closes its stream too, on the way out. The response is ended by {@link #finish}, which the server
+ * calls once the writer has returned.
  */
 final class VertxResponseOutputStream extends OutputStream {
 
@@ -75,15 +79,23 @@ final class VertxResponseOutputStream extends OutputStream {
     if (closed) {
       return;
     }
-    closed = true;
-    if (!disconnected.get() && buffer.size() > 0) {
-      byte[] bytes = buffer.toByteArray();
-      buffer.reset();
-      writeChunk(Buffer.buffer(bytes));
+    if (!disconnected.get()) {
+      flush();
     }
+    closed = true;
+  }
+
+  /** Sends what is buffered and ends the response: the body is complete. */
+  void finish() throws IOException {
+    close();
     if (!disconnected.get()) {
       endResponse();
     }
+  }
+
+  /** Whether the client has gone, so that a write that failed says nothing about the body. */
+  boolean disconnected() {
+    return disconnected.get();
   }
 
   private void ensureOpen() throws IOException {

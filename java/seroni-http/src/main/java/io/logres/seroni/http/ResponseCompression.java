@@ -28,7 +28,7 @@ import org.jspecify.annotations.Nullable;
  * text/javascript}, {@code image/svg+xml}), compressed or not; nothing over an answer that already
  * has a {@code Content-Encoding}; no body for a {@code 204} or {@code 304}; an {@code ETag}
  * suffixed {@code -gz}; a stream's encoder flushed on every flush, so each server-sent event
- * reaches the browser, and ended with its trailer when the stream ends.
+ * reaches the browser, and ended with its trailer when the stream ends (not when it fails).
  *
  * <p><b>Conditional requests.</b> A handler compares {@code If-None-Match} with the tag it made.
  * Go rewrites the request so the variant's tag reads as the handler's; a Java {@link Request} is
@@ -234,30 +234,68 @@ public final class ResponseCompression {
 
   /**
    * A stream body written through a gzip encoder that is flushed whenever the stream is (so each
-   * event is sent as it is written) and finished, trailer included, when the body ends.
+   * event is sent as it is written) and finished, trailer included, when the body ends. A body that
+   * fails gets no trailer: with one, a cut-off body would decode as a complete one.
    */
   private static StreamBody gzipping(StreamBody inner) {
     return out -> {
-      try (GZIPOutputStream gz = new GZIPOutputStream(new Unclosed(out), 8192, true)) {
-        inner.writeTo(gz);
+      Encoder gz = new Encoder(out);
+      try {
+        inner.writeTo(new Unclosed(gz));
+        gz.finish();
+        out.flush();
+      } finally {
+        gz.free();
       }
     };
   }
 
-  /** The connection's stream, which the encoder's close must not close; bytes pass straight through. */
+  private static final class Encoder extends GZIPOutputStream {
+    Encoder(OutputStream out) throws IOException {
+      super(out, 8192, true);
+    }
+
+    /** Frees the native encoder without writing the trailer, as close() would. */
+    void free() {
+      def.end();
+    }
+  }
+
+  /**
+   * The encoder as the body's writer sees it. Closing it only sends what is written so far: a writer
+   * that is failing closes its stream too, and the encoder's own close writes the trailer.
+   */
   private static final class Unclosed extends FilterOutputStream {
+    private boolean closed;
+
     Unclosed(OutputStream out) {
       super(out);
     }
 
     @Override
+    public void write(int b) throws IOException {
+      ensureOpen();
+      out.write(b);
+    }
+
+    @Override
     public void write(byte[] b, int off, int len) throws IOException {
+      ensureOpen();
       out.write(b, off, len);
     }
 
     @Override
     public void close() throws IOException {
-      out.flush();
+      if (!closed) {
+        closed = true;
+        out.flush();
+      }
+    }
+
+    private void ensureOpen() throws IOException {
+      if (closed) {
+        throw new IOException("stream closed");
+      }
     }
   }
 }
