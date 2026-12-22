@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
-	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -102,10 +101,15 @@ func (d *Dispatcher) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = d.pipeline(rec, r)
 	}
 	d.endSpan(st, rec, r)
+	if st.cutOff {
+		// the only way to tell the client that the body it has is not the whole one: net/http closes the
+		// connection (HTTP/2: resets the stream) without the end of the body, and logs nothing
+		panic(http.ErrAbortHandler)
+	}
 }
 
 // endSpan names the request's span for its route, records how it was answered and ends it. Only a
-// 5xx is an error: a 4xx is an outcome. The message is the status and never the error's text, which
+// 5xx, or a response that was cut off, is an error: a 4xx is an outcome. The message is the status and never the error's text, which
 // the log line carries beside the trace id.
 func (d *Dispatcher) endSpan(st *reqState, rec *recorder, r *http.Request) {
 	if st.span == nil {
@@ -123,7 +127,10 @@ func (d *Dispatcher) endSpan(st *reqState, rec *recorder, r *http.Request) {
 		st.span.SetName(r.Method + " " + route)
 		st.span.SetAttr(trace.String("http.request.method", r.Method), trace.String("http.route", route),
 			trace.Int("http.response.status_code", int64(status)))
-		if status >= http.StatusInternalServerError {
+		switch {
+		case st.cutOff:
+			st.span.FailWith("the response was cut off", nil)
+		case status >= http.StatusInternalServerError:
 			st.span.FailWith("answered "+statusString(status), nil)
 		}
 	}
@@ -214,6 +221,16 @@ func (r *recorder) Write(b []byte) (int, error) {
 	return r.ResponseWriter.Write(b)
 }
 
+// FlushError is what http.ResponseController calls: a flush sends the header when nothing was
+// written yet, so the response has begun.
+func (r *recorder) FlushError() error {
+	err := http.NewResponseController(r.ResponseWriter).Flush()
+	if !r.wrote && !errors.Is(err, http.ErrNotSupported) {
+		r.status, r.wrote = http.StatusOK, true
+	}
+	return err
+}
+
 // Unwrap lets http.ResponseController reach the real writer.
 func (r *recorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
 
@@ -222,15 +239,32 @@ func asRecorder(w http.ResponseWriter) *recorder {
 	return rec
 }
 
-// errorMapping turns returned errors and panics into the envelope.
+func began(w http.ResponseWriter) bool {
+	rec := asRecorder(w)
+	return rec != nil && rec.wrote
+}
+
+// errorMapping turns returned errors and panics into the envelope. Once the response has begun there
+// is no envelope to send any more: the failure is logged and the response is marked to be cut off
+// (http contract section 8), so the client does not take the part it has for the whole.
 func (d *Dispatcher) errorMapping(next HandlerFunc) HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) (_ error) {
 		defer func() {
-			if p := recover(); p != nil {
-				d.opts.logger.ErrorContext(r.Context(), "unhandled panic", slog.String("correlation_id", stateOf(r).correlation.String()),
-					slog.Any("panic", p), slog.String("stack", string(debug.Stack())))
-				d.answerInternal(w)
+			p := recover()
+			switch p {
+			case nil:
+				return
+			case http.ErrAbortHandler: // the value a handler panics with to ask for exactly this
+				stateOf(r).cutOff = true
+				return
 			}
+			d.opts.logger.ErrorContext(r.Context(), "unhandled panic", slog.String("correlation_id", stateOf(r).correlation.String()),
+				slog.Any("panic", p), slog.String(errlog.KeyStack, errlog.Recovered(p).Stack))
+			if began(w) {
+				stateOf(r).cutOff = true
+				return
+			}
+			writeInternal(w)
 		}()
 		err := next(w, r)
 		if err == nil {
@@ -238,14 +272,17 @@ func (d *Dispatcher) errorMapping(next HandlerFunc) HandlerFunc {
 		}
 		cid := stateOf(r).correlation.String()
 		switch {
-		case canceled(r, err):
+		case canceled(r, err), began(w) && r.Context().Err() != nil:
+			// the request's own context ends when the client goes; a write to it then fails with whatever
+			// the connection says
 			d.opts.logger.DebugContext(r.Context(), "client disconnected", slog.String("correlation_id", cid))
+		case began(w):
+			if !errlog.Reported(err) {
+				d.opts.logger.ErrorContext(r.Context(), "error after the response began", failed(r, err)...)
+			}
+			stateOf(r).cutOff = true
 		case isService(err):
 			se, _ := errors.AsType[ServiceError](err)
-			if rec := asRecorder(w); rec != nil && rec.wrote {
-				d.opts.logger.ErrorContext(r.Context(), "error after the response began", failed(r, err)...)
-				return nil
-			}
 			// An expected outcome is not a failure and is on the access line. A 5xx is logged once:
 			// here, unless whoever made it already did (the use-case runner logs every INTERNAL).
 			if se.Status() >= http.StatusInternalServerError && !errlog.Reported(err) {
@@ -256,13 +293,11 @@ func (d *Dispatcher) errorMapping(next HandlerFunc) HandlerFunc {
 		default:
 			if secs, ok := unavailable(err); ok {
 				d.opts.logger.WarnContext(r.Context(), "service unavailable", failed(r, err)...)
-				if rec := asRecorder(w); rec == nil || !rec.wrote {
-					writeUnavailable(w, secs)
-				}
+				writeUnavailable(w, secs)
 				return nil
 			}
 			d.opts.logger.ErrorContext(r.Context(), "unhandled error", failed(r, err)...)
-			d.answerInternal(w)
+			writeInternal(w)
 		}
 		return nil
 	}
@@ -308,10 +343,7 @@ func isService(err error) bool {
 	return ok
 }
 
-func (d *Dispatcher) answerInternal(w http.ResponseWriter) {
-	if rec := asRecorder(w); rec != nil && rec.wrote {
-		return
-	}
+func writeInternal(w http.ResponseWriter) {
 	writeEnvelope(w, http.StatusInternalServerError, "INTERNAL", "internal error", nil)
 }
 

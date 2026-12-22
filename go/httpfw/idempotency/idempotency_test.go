@@ -366,3 +366,16 @@ func TestAnInvalidKeyAndAKeyWithoutACallerAreRefused(t *testing.T) {
 		t.Errorf("a route without a context: %d %s", r.status, r.body)
 	}
 }
+
+// The answer cannot be kept once the work is done: the client gets it whole all the same. Failing
+// the request there would cut the response off, and the client would send the work again.
+func TestAnAnswerThatCannotBeKeptIsStillAnswered(t *testing.T) {
+	t.Parallel()
+	s := startSite(t)
+	if _, err := s.db.Pool().Exec(t.Context(), `ALTER TABLE fw_idempotency_keys ADD CONSTRAINT keeps_nothing CHECK (status IS NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	if a := s.post(t, "/orders", "acme", "usr_1", "k-1", `{"n":1}`); a.status != 201 || a.body != `{"run":1,"path":"/orders"}` {
+		t.Fatalf("%d %q, want the whole answer", a.status, a.body)
+	}
+}

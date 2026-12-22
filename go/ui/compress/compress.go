@@ -214,8 +214,16 @@ func Handler(next http.Handler) http.Handler {
 			stripped, r.Header["If-None-Match"] = stripVariant(r.Header.Values("If-None-Match"), suffix(cw.coding))
 			cw.matchedVariant = stripped
 		}
-		defer cw.finish()
+		returned := false
+		defer func() {
+			if !returned {
+				cw.abandon()
+				return
+			}
+			cw.finish()
+		}()
 		next.ServeHTTP(cw, r)
+		returned = true
 	})
 }
 
@@ -342,6 +350,18 @@ func (w *writer) finish() {
 		return
 	}
 	_ = w.enc.Close() // the client may have gone; nothing to report to
+	w.putBack()
+}
+
+// abandon is finish for a handler that panicked (http.ErrAbortHandler is how a response that fails
+// part-way is cut off): the stream gets no trailer, so no decoder takes it for a whole one.
+func (w *writer) abandon() {
+	if w.enc != nil {
+		w.putBack()
+	}
+}
+
+func (w *writer) putBack() {
 	w.enc.Reset(io.Discard)
 	pools[w.coding].Put(w.enc)
 	w.enc = nil

@@ -100,6 +100,10 @@ func CallOperation(r *http.Request, op Described, call OperationCall) (Operation
 	buf := &callWriter{header: http.Header{}, limit: call.MaxResponse}
 	rec := &recorder{ResponseWriter: buf}
 	_ = d.errorMapping(route.handler)(rec, inner)
+	if st.cutOff {
+		span.FailWith("the response was cut off", nil)
+		return OperationResult{}, errors.New("httpfw: operation " + desc.label() + " failed after its response began")
+	}
 	status := http.StatusOK
 	if rec.wrote {
 		status = rec.status

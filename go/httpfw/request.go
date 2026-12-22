@@ -32,6 +32,7 @@ type reqState struct {
 	draining    <-chan struct{} // closed when the server's shutdown begins (Draining)
 	span        *trace.Span     // the request's SERVER span; one that does nothing without a tracer
 	dispatcher  *Dispatcher     // the dispatcher serving the request, for CallOperation
+	cutOff      bool            // the response failed after it began: ServeHTTP aborts it
 	sampled     bool            // the caller's traceparent said sampled; honoured once the caller is verified
 }
 

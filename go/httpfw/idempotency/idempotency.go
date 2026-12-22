@@ -32,6 +32,7 @@ import (
 
 	"seroni.logres.io/go/background"
 	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/errlog"
 	"seroni.logres.io/go/fw"
 	"seroni.logres.io/go/httpfw"
 )
@@ -272,7 +273,11 @@ func (k *Keys) first(w http.ResponseWriter, r *http.Request, next httpfw.Handler
 		return err
 	}
 	if err := k.complete(context.WithoutCancel(r.Context()), sc, token, rec); err != nil {
-		return err
+		// the work is done and its answer is written: returning the error would cut that answer off and
+		// make the client send the request again
+		k.log.ErrorContext(r.Context(), "the answer of an Idempotency-Key could not be kept; a retry with the key runs the request again",
+			errlog.Args(err)...)
+		return nil
 	}
 	completed = true
 	return nil

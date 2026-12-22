@@ -214,7 +214,7 @@ func (c *Client) Do(req *http.Request) *Response {
 		req.AddCookie(ck)
 	}
 	rec := httptest.NewRecorder()
-	c.handler.ServeHTTP(rec, req)
+	cutOff := serve(c.handler, rec, req)
 	res := rec.Result()
 	defer res.Body.Close()
 	for _, ck := range res.Cookies() {
@@ -231,7 +231,22 @@ func (c *Client) Do(req *http.Request) *Response {
 		status: rec.Code,
 		header: rec.Header().Clone(),
 		body:   slices.Clone(rec.Body.Bytes()),
+		cutOff: cutOff,
 	}
+}
+
+// serve runs the handler as a server does: http.ErrAbortHandler ends the response where it is.
+func serve(h http.Handler, w http.ResponseWriter, r *http.Request) (cutOff bool) {
+	defer func() {
+		if p := recover(); p != nil {
+			if p != http.ErrAbortHandler { //nolint:errorlint // the value itself is the signal
+				panic(p)
+			}
+			cutOff = true
+		}
+	}()
+	h.ServeHTTP(w, r)
+	return false
 }
 
 // Response is the recorded outcome of one [Client] request, with fluent test assertions.
@@ -242,7 +257,12 @@ type Response struct {
 	status int
 	header http.Header
 	body   []byte
+	cutOff bool
 }
+
+// CutOff reports whether the handler failed after its response had begun, so that a server would
+// have closed the connection part-way: Status and Body are what had been written by then.
+func (r *Response) CutOff() bool { return r.cutOff }
 
 // Status returns the HTTP status code.
 func (r *Response) Status() int { return r.status }
@@ -256,9 +276,14 @@ func (r *Response) Body() []byte { return r.body }
 // Text returns the response body as a string.
 func (r *Response) Text() string { return string(r.body) }
 
-// AssertStatus fails the test unless the response status equals want.
+// AssertStatus fails the test unless the response status equals want and the response is whole
+// (see [Response.CutOff]).
 func (r *Response) AssertStatus(want int) *Response {
 	r.t.Helper()
+	if r.cutOff {
+		r.t.Fatalf("%s %s: the handler failed after the response began (status %d); a client sees a broken transfer\nbody so far: %s",
+			r.method, r.path, r.status, string(r.body))
+	}
 	if r.status != want {
 		r.t.Fatalf("%s %s: status = %d, want %d\nbody: %s", r.method, r.path, r.status, want, string(r.body))
 	}

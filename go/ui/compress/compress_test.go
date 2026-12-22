@@ -353,3 +353,48 @@ func TestCompressibleVariantTagAndEncode(t *testing.T) {
 		}
 	}
 }
+
+// A handler that panics with http.ErrAbortHandler cuts its response off (the framework does so when
+// a response fails part-way): the client must see a broken transfer, and a decoder an unfinished
+// stream.
+func TestAnAbortedResponseGetsNoTrailer(t *testing.T) {
+	h := compress.Handler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = io.WriteString(w, "<p>row1</p>")
+		_ = http.NewResponseController(w).Flush()
+		panic(http.ErrAbortHandler)
+	}))
+	for _, coding := range []string{compress.Brotli, compress.Gzip} {
+		t.Run(coding, func(t *testing.T) {
+			srv := httptest.NewServer(h)
+			defer srv.Close()
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Accept-Encoding", coding)
+			res, err := srv.Client().Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer res.Body.Close()
+			if _, err := io.ReadAll(res.Body); err == nil {
+				t.Error("the transfer ended normally")
+			}
+
+			rec := httptest.NewRecorder()
+			func() {
+				defer func() {
+					if p := recover(); p != any(http.ErrAbortHandler) {
+						t.Errorf("recovered %v", p)
+					}
+				}()
+				h.ServeHTTP(rec, req)
+			}()
+			body, err := io.ReadAll(decode(t, coding, rec.Body))
+			if err == nil || string(body) != "<p>row1</p>" {
+				t.Errorf("decoded %q, %v: want what was flushed and an unfinished stream", body, err)
+			}
+		})
+	}
+}
