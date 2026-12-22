@@ -114,6 +114,10 @@ check is up, `criticality(name)` says which a check ran with.
 
 ## 2. Named instances and drivers
 
+*Amended 2026-12-22 ([`.env` files](env-files.md), section 7): database and Redis instances are named in
+code and their keys are declared settings; the instance sections below, `database.default` and
+`redis.default` are gone.*
+
 *Amended 2026-10-14 ([config and code](config-and-code.md), section 2.1): driver names are gone from configuration. `Drivers`,
 `DriverFactory` and `AppBuilder.drivers()` are removed; a capability whose instances come from
 configuration (database, Redis) builds each with one `InstanceFactory` (`Instances.build(capability,
@@ -282,6 +286,10 @@ it is recorded `Failed` like Java's `InterruptedException`. A nil logger logs no
 on the zero client or the zero Context, `EachClient` on the zero base Context.
 
 ## 4. Config
+
+*Amended 2026-12-22 ([`.env` files](env-files.md)): the YAML files are replaced by `.env` and
+`.env.local`, read only when `APP_ENV` is `local` or `test`; applications give defaults in code; a YAML
+configuration file fails start-up. "Sources" and "Secrets" below are superseded by that contract.*
 
 *Amended 2026-10-14 ([config and code](config-and-code.md)): configuration holds the settings of
 services and connections and secrets; things an application can have many of (lock stores, secret
