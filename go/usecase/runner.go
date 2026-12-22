@@ -3,7 +3,6 @@ package usecase
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"math/rand/v2"
 	"strings"
@@ -139,8 +138,9 @@ func attemptOnce[C any, E event.Event](ctx context.Context, d *Defined[C, E], cx
 	step := stepValidate
 	defer func() {
 		if p := recover(); p != nil {
-			log.Error("use case panicked", slog.String("step", step), slog.Any("panic", p))
-			ev, noChange, reason, err = zero, false, "", logged(step, fmt.Errorf("panic: %v", p))
+			pe := errlog.Recovered(p)
+			log.Error("use case panicked", slog.String("step", step), slog.Any("panic", p), slog.String(errlog.KeyStack, pe.Stack))
+			ev, noChange, reason, err = zero, false, "", logged(step, pe)
 		}
 	}()
 	if err := d.uc.Validate(ctx, cx, cmd); err != nil {

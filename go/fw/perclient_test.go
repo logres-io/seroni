@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"seroni.logres.io/go/fw"
@@ -74,7 +75,7 @@ func TestEachClientRecordsAPanicAsFailedAndGoesOn(t *testing.T) {
 		t.Fatalf("results %v", res)
 	}
 	var pe *fw.PanicError
-	if !errors.As(res[0].Err, &pe) || pe.Value != "nil map" {
+	if !errors.As(res[0].Err, &pe) || pe.Value != "nil map" || !strings.Contains(pe.Stack, "perclient_test.go") {
 		t.Errorf("a: %+v", res[0])
 	}
 	if !res[1].Done() || res[1].Value != 7 {

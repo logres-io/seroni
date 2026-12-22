@@ -14,12 +14,13 @@ import (
 	"log/slog"
 	"path"
 	"runtime"
+	"runtime/debug"
 	"strconv"
 	"strings"
 )
 
 // The keys [Attrs] writes. A [Fielder] adds its own; the framework's errors add [KeyCode],
-// [KeyKind], [KeyOrigin] and, for a cause, [KeyCause] and [KeyCauseType].
+// [KeyKind], [KeyOrigin] and, for a cause, [KeyCause] and [KeyCauseType]; a [PanicError] adds [KeyStack].
 const (
 	KeyError     = "error"
 	KeyType      = "error_type"
@@ -28,6 +29,7 @@ const (
 	KeyOrigin    = "error_origin"
 	KeyCause     = "error_cause"
 	KeyCauseType = "error_cause_type"
+	KeyStack     = "stack"
 )
 
 // Fielder is an error that has fields worth their own keys on a log line. *usecase.Error and
@@ -153,3 +155,33 @@ func Reported(err error) bool {
 	}](err)
 	return ok && r.Reported()
 }
+
+// PanicError is a panic that was recovered and turned into an error, with the stack it happened
+// on: once the recovering function has returned nothing else can tell where that was. Make one with
+// [Recovered].
+//
+// It does not unwrap to a panic value that is an error: a panic is a defect, and a caller that
+// looks for a certain error must not take it for that outcome.
+type PanicError struct {
+	// Value is what was given to panic.
+	Value any
+	// Stack is the goroutine's stack from the recovering function down to the panic.
+	Stack string
+}
+
+// Recovered makes the error of a panic. Call it in the deferred function that called recover,
+// where the stack still holds the frames of the panic:
+//
+//	defer func() {
+//		if p := recover(); p != nil {
+//			err = fmt.Errorf("the importer %w", errlog.Recovered(p))
+//		}
+//	}()
+func Recovered(p any) *PanicError { return &PanicError{Value: p, Stack: string(debug.Stack())} }
+
+// Error returns "panicked: " and the value, to stand behind the name of what panicked.
+func (e *PanicError) Error() string { return fmt.Sprintf("panicked: %v", e.Value) }
+
+// LogFields gives the stack to the log line ([Attrs]). It is never part of the error's text, which
+// may be stored or sent.
+func (e *PanicError) LogFields() []slog.Attr { return []slog.Attr{slog.String(KeyStack, e.Stack)} }

@@ -130,3 +130,37 @@ func TestReportedLooksThroughContext(t *testing.T) {
 		t.Fatal("a wrapped reported error is reported")
 	}
 }
+
+func blowUp() { panic(errors.New("card table is gone")) }
+
+func TestARecoveredPanicKeepsItsStack(t *testing.T) {
+	var err error
+	func() {
+		defer func() {
+			if p := recover(); p != nil {
+				err = fmt.Errorf("the payment %w", errlog.Recovered(p))
+			}
+		}()
+		blowUp()
+	}()
+	if err == nil {
+		t.Fatal("no error")
+	}
+	got := fields(err)
+	if got[errlog.KeyError] != "the payment panicked: card table is gone" || got[errlog.KeyType] != "*errlog.PanicError" {
+		t.Fatalf("fields = %v", got)
+	}
+	if !strings.Contains(got[errlog.KeyStack], "errlog_test.blowUp") {
+		t.Fatalf("the stack does not name the function that panicked:\n%s", got[errlog.KeyStack])
+	}
+	if strings.Contains(err.Error(), "goroutine") {
+		t.Fatal("the stack is no part of the text")
+	}
+}
+
+func TestAPanicWithAnErrorIsNotThatError(t *testing.T) {
+	sentinel := errors.New("not found")
+	if errors.Is(errlog.Recovered(sentinel), sentinel) {
+		t.Fatal("a caller that looks for the error must not take the panic for that outcome")
+	}
+}

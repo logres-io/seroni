@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
-	"runtime/debug"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -272,7 +271,7 @@ func (lp *loop) runOnce(ctx context.Context) (cont bool) {
 			lp.failure.Inc()
 			log.Error("loop run panicked; the loop has ended", slog.String("loop", lp.name),
 				slog.Uint64("run", number), slog.String("panic", ended), slog.Any("value", p),
-				slog.String("stack", string(debug.Stack())))
+				slog.String(errlog.KeyStack, errlog.Recovered(p).Stack))
 			cont = false
 		}
 		lp.mu.Lock()

@@ -176,6 +176,9 @@ func TestACallbackThatPanicsIsLeftOutAndWarnedOnce(t *testing.T) {
 	if strings.Contains(buf.String(), "secret") {
 		t.Fatal("panic value leaked")
 	}
+	if !strings.Contains(buf.String(), "metrics_test.go") {
+		t.Fatalf("no stack: %s", buf.String())
+	}
 }
 
 func TestTimersFillCumulativeBucketsSumAndCount(t *testing.T) {

@@ -334,6 +334,9 @@ func TestValidationAndAuthorizationFailures(t *testing.T) {
 	if n := e.count(t, "SELECT count(*) FROM outbox_messages"); n != 0 {
 		t.Errorf("%d outbox rows after failures", n)
 	}
+	if logs := e.logs.String(); strings.Count(logs, "use case panicked") != 2 || !strings.Contains(logs, "stack=") || !strings.Contains(logs, "runner_test.go") {
+		t.Errorf("the panics are not logged with their stacks:\n%s", logs)
+	}
 	ue, _ := usecase.AsError(func() error {
 		_, err := e.define(t, cases[7].uc).Run(t.Context(), e.cx, cmd{})
 		return err

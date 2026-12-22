@@ -293,6 +293,7 @@ func (a *App) newBoot() (*Boot, error) {
 	b.loops = loops
 	b.health = &health{
 		timeout:       a.core.healthTimeout.Get(b),
+		log:           a.opts.logger,
 		critical:      critical,
 		informational: informational,
 	}

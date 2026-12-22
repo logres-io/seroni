@@ -389,7 +389,7 @@ func backoffFor(base time.Duration, failures int) time.Duration {
 func safely(ctx context.Context, cx fw.Context, w *work, in stepInput) (out stepOutput, err error) {
 	defer func() {
 		if p := recover(); p != nil {
-			err = fmt.Errorf("the step panicked: %v", p)
+			err = fmt.Errorf("the step %w", errlog.Recovered(p))
 		}
 	}()
 	return w.run(ctx, cx, in)

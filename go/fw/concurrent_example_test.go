@@ -6,6 +6,8 @@ import (
 	"fmt"
 
 	"golang.org/x/sync/errgroup"
+
+	"seroni.logres.io/go/errlog"
 )
 
 // priceOf stands for a call that takes time: a query on its own connection, a request to another
@@ -33,7 +35,7 @@ func priceAll(ctx context.Context, skus []string) ([]int, error) {
 			// unless it is recovered here.
 			defer func() {
 				if p := recover(); p != nil {
-					err = fmt.Errorf("pricing %q panicked: %v", sku, p)
+					err = fmt.Errorf("pricing %q %w", sku, errlog.Recovered(p)) // keeps the stack for the log line
 				}
 			}()
 			prices[i], err = priceOf(ctx, sku)

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 
 	"seroni.logres.io/go/database"
+	"seroni.logres.io/go/errlog"
 	"seroni.logres.io/go/fw"
 )
 
@@ -55,7 +56,8 @@ func afterCommitFuncs(ctx context.Context, steps []Step, log *slog.Logger) []fun
 		fns = append(fns, func() {
 			defer func() {
 				if p := recover(); p != nil {
-					log.ErrorContext(ctx, "an after-commit function panicked; the run stays committed", slog.String("panic", fmt.Sprint(p)))
+					log.ErrorContext(ctx, "an after-commit function panicked; the run stays committed", slog.String("panic", fmt.Sprint(p)),
+						slog.String(errlog.KeyStack, errlog.Recovered(p).Stack))
 				}
 			}()
 			ac.fn(ctx)

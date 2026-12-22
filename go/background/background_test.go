@@ -291,7 +291,7 @@ func TestAPanicEndsTheLoopAndTheHealthCheckSaysSo(t *testing.T) {
 		if e.runs("doomed", "failure") != 1 {
 			t.Fatal("panic not counted as failure")
 		}
-		if out := e.log.String(); !strings.Contains(out, "level=ERROR") || !strings.Contains(out, "loop=doomed") {
+		if out := e.log.String(); !strings.Contains(out, "level=ERROR") || !strings.Contains(out, "loop=doomed") || !strings.Contains(out, "background_test.go") {
 			t.Fatalf("log: %s", out)
 		}
 		e.loops.Stop(time.Second)

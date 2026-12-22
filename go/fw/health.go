@@ -3,9 +3,12 @@ package fw
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"slices"
 	"sync"
 	"time"
+
+	"seroni.logres.io/go/errlog"
 )
 
 // Criticality says whether a health check decides readiness (core contract section 1).
@@ -112,6 +115,7 @@ type health struct {
 	mu      sync.Mutex
 	entries []healthEntry
 	timeout time.Duration
+	log     *slog.Logger
 	// overrides from app.health.critical / app.health.informational
 	critical, informational []string
 }
@@ -171,7 +175,7 @@ func (h *health) run(ctx context.Context) HealthReport {
 	for i, e := range entries {
 		wg.Go(func() {
 			results[i] = HealthResult{Name: e.name, Criticality: h.effective(e)}
-			status, reason := runCheck(ctx, e.check, timeout)
+			status, reason := h.runCheck(ctx, e, timeout)
 			results[i].Status, results[i].Reason = status, reason
 		})
 	}
@@ -179,17 +183,19 @@ func (h *health) run(ctx context.Context) HealthReport {
 	return HealthReport{Results: results}
 }
 
-func runCheck(ctx context.Context, check HealthCheck, timeout time.Duration) (HealthStatus, string) {
+func (h *health) runCheck(ctx context.Context, e healthEntry, timeout time.Duration) (HealthStatus, string) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
 		defer func() {
 			if p := recover(); p != nil {
+				// the reason of a report may be public: what was wrong is on the log line only
+				h.log.ErrorContext(ctx, "health check panicked", append([]any{slog.String("check", e.name)}, errlog.Args(errlog.Recovered(p))...)...)
 				done <- errors.New("the check panicked")
 			}
 		}()
-		done <- check(ctx)
+		done <- e.check(ctx)
 	}()
 	select {
 	case err := <-done:

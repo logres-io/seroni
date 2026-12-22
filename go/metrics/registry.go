@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
+
+	"seroni.logres.io/go/errlog"
 )
 
 const (
@@ -383,7 +385,7 @@ func (f *family[S]) callGauge(cb func() float64) (v float64, ok bool) {
 			ok = false
 			if f.callbackWarned.CompareAndSwap(false, true) {
 				f.reg.logger.Warn("callback gauge panicked; it is left out",
-					slog.String("metric", f.def.name), slog.String("panic", fmt.Sprintf("%T", p)))
+					slog.String("metric", f.def.name), slog.String("panic", fmt.Sprintf("%T", p)), slog.String(errlog.KeyStack, errlog.Recovered(p).Stack))
 			}
 		}
 	}()

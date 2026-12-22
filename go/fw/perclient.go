@@ -23,7 +23,18 @@ func (r ClientResult[R]) Done() bool { return r.Err == nil }
 func (r ClientResult[R]) Failed() bool { return r.Err != nil }
 
 // PanicError is the Err of a [ClientResult] whose task panicked.
-type PanicError struct{ Value any }
+type PanicError struct {
+	// Value is what was given to panic.
+	Value any
+	// Stack is the goroutine's stack at the panic; it is a field of the log line (errlog.Attrs) and no
+	// part of the error's text.
+	Stack string
+}
+
+// LogFields gives the stack to the log line.
+func (e *PanicError) LogFields() []slog.Attr {
+	return []slog.Attr{slog.String(errlog.KeyStack, e.Stack)}
+}
 
 // Error describes the panic.
 func (e *PanicError) Error() string { return fmt.Sprintf("fw: client task panicked: %v", e.Value) }
@@ -72,7 +83,7 @@ func runClientTask[R any](ctx context.Context, cx Context, task func(context.Con
 	defer func() {
 		if p := recover(); p != nil {
 			var zero R
-			v, err = zero, &PanicError{Value: p}
+			v, err = zero, &PanicError{Value: p, Stack: errlog.Recovered(p).Stack}
 		}
 	}()
 	return task(ctx, cx)

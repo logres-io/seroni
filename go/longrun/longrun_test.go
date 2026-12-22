@@ -292,7 +292,7 @@ func TestAFailedStepIsTriedAgainAfterABackoffAndGoesOn(t *testing.T) {
 		t.Fatalf("finished: %+v", run)
 	}
 	logs := r.logs.String()
-	if !strings.Contains(logs, "a step failed and is tried again") || !strings.Contains(logs, "the step panicked") {
+	if !strings.Contains(logs, "a step failed and is tried again") || !strings.Contains(logs, "the step panicked") || !strings.Contains(logs, "longrun_test.go") {
 		t.Fatalf("no warning:\n%s", logs)
 	}
 }

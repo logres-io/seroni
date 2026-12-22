@@ -138,7 +138,7 @@ func TestAPanicInAnAfterCommitFunctionIsLoggedAndTheRunStaysCommitted(t *testing
 	if _, err := d.Run(t.Context(), e.cx, cmd{}); err != nil {
 		t.Fatalf("a committed run failed: %v", err)
 	}
-	if !later || !strings.Contains(e.logs.String(), "an after-commit function panicked") {
+	if !later || !strings.Contains(e.logs.String(), "an after-commit function panicked") || !strings.Contains(e.logs.String(), "aftercommit_test.go") {
 		t.Errorf("later %v, logs:\n%s", later, e.logs.String())
 	}
 	if n := e.count(t, "SELECT count(*) FROM things WHERE id = 'thg_panic'"); n != 1 {

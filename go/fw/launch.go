@@ -11,6 +11,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"seroni.logres.io/go/errlog"
 )
 
 // Launch runs the application as its main function does, and returns the process exit code. When
@@ -68,7 +70,7 @@ func (a *App) Launch(ctx context.Context, args []string, build BuildFunc) int {
 	case <-r.Done():
 	}
 	if err := r.Shutdown(); err != nil {
-		a.opts.logger.ErrorContext(ctx, "application failed", slog.String("error", err.Error()))
+		a.opts.logger.ErrorContext(ctx, "application failed", errlog.Args(err)...)
 		return 1
 	}
 	return 0
@@ -106,7 +108,7 @@ func (a *App) configureAndBuild(ctx context.Context, build BuildFunc) (*Boot, Se
 func callBuild(ctx context.Context, build BuildFunc, b *Boot) (s Serve, err error) {
 	defer func() {
 		if p := recover(); p != nil {
-			err = fmt.Errorf("build panicked: %v", p)
+			err = fmt.Errorf("build %w", errlog.Recovered(p))
 		}
 	}()
 	return build(ctx, b)
@@ -115,7 +117,7 @@ func callBuild(ctx context.Context, build BuildFunc, b *Boot) (s Serve, err erro
 func runCommand(ctx context.Context, cmd CommandFunc, args []string, a *App) (code int) {
 	defer func() {
 		if p := recover(); p != nil {
-			a.opts.logger.Error("command panicked", slog.Any("panic", p))
+			a.opts.logger.ErrorContext(ctx, "command panicked", slog.Any("panic", p), slog.String(errlog.KeyStack, errlog.Recovered(p).Stack))
 			code = 1
 		}
 	}()
@@ -125,7 +127,7 @@ func runCommand(ctx context.Context, cmd CommandFunc, args []string, a *App) (co
 func runDeclarationCommand(ctx context.Context, cmd DeclarationCommandFunc, args []string, a *App) (code int) {
 	defer func() {
 		if p := recover(); p != nil {
-			a.opts.logger.Error("command panicked", slog.Any("panic", p))
+			a.opts.logger.ErrorContext(ctx, "command panicked", slog.Any("panic", p), slog.String(errlog.KeyStack, errlog.Recovered(p).Stack))
 			code = 1
 		}
 	}()
@@ -138,6 +140,9 @@ func (a *App) report(err error) {
 		return
 	}
 	_, _ = fmt.Fprintln(a.opts.stderr, "Application failed to start: "+err.Error())
+	if pe, ok := errors.AsType[*errlog.PanicError](err); ok {
+		_, _ = fmt.Fprintln(a.opts.stderr, pe.Stack)
+	}
 }
 
 func (a *App) reportUnknownCommand(name string, b *Boot) {
@@ -201,7 +206,7 @@ func (a *App) start(ctx context.Context, b *Boot, serve Serve) (*Running, error)
 func callServe(ctx context.Context, s Serve) (err error) {
 	defer func() {
 		if p := recover(); p != nil {
-			err = fmt.Errorf("serve panicked: %v", p)
+			err = fmt.Errorf("serve %w", errlog.Recovered(p))
 		}
 	}()
 	return s.Serve(ctx)
@@ -210,7 +215,7 @@ func callServe(ctx context.Context, s Serve) (err error) {
 func callAction(ctx context.Context, act namedAction) (err error) {
 	defer func() {
 		if p := recover(); p != nil {
-			err = fmt.Errorf("panicked: %v", p)
+			err = errlog.Recovered(p)
 		}
 	}()
 	return act.run(ctx)
@@ -293,7 +298,7 @@ func (r *Running) runShutdownActions() {
 		select {
 		case err := <-done:
 			if err != nil {
-				log.Error("shutdown action failed", slog.String("action", act.name), slog.String("error", err.Error()))
+				log.Error("shutdown action failed", append([]any{slog.String("action", act.name)}, errlog.Args(err)...)...)
 			}
 		case <-ctx.Done():
 			log.Warn("shutdown action overran app.shutdown.drain; continuing", slog.String("action", act.name),
