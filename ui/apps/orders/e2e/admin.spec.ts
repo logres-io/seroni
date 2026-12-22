@@ -187,11 +187,11 @@ test("config: settings with their source, the client secret as set and never sho
   await signInFresh(page, ADMIN);
   await openPage(page, "/admin/config", "Configuration");
   const table = page.getByTestId("fw-list-table");
-  const secret = rows(page).filter({ hasText: "flowcatalyst.client-secret" });
+  const secret = rows(page).filter({ hasText: "logres.client-secret" });
   await expect(secret).toContainText("Set (secret)");
-  await expect(secret).toContainText("environment variable FLOWCATALYST_CLIENT_SECRET");
+  await expect(secret).toContainText("environment variable LOGRES_CLIENT_SECRET");
   await expect(secret).toContainText("hidden");
-  await expect(rows(page).filter({ hasText: "flowcatalyst.timeout" })).toContainText("Default");
+  await expect(rows(page).filter({ hasText: "logres.timeout" })).toContainText("Default");
   await expect(page.getByTestId("config-health")).toContainText("Ready");
   await expect(page.getByTestId("config-summary")).toContainText("using their default");
   // the secret's text is nowhere on the page or in the API's answer
@@ -201,8 +201,8 @@ test("config: settings with their source, the client secret as set and never sho
   await page.getByRole("button", { name: /Filters/ }).click();
   await page.getByTestId("filter-state").click();
   await page.getByRole("option", { name: "Not set" }).click();
-  await expect(table).not.toContainText("flowcatalyst.client-secret");
-  await expect(table).toContainText("flowcatalyst.subscription-target-base-url");
+  await expect(table).not.toContainText("logres.client-secret");
+  await expect(table).toContainText("logres.subscription-target-base-url");
   await csp.expectClean();
 });
 
