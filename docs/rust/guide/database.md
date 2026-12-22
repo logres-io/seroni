@@ -2,18 +2,18 @@
 
 `fw-db` is the Rust counterpart of `framework-database` ([contract](../../contracts/database-and-redis.md)):
 named PostgreSQL instances on sqlx pools, a start-up ping and a health check per instance, and the
-framework's own migration runner. The configuration is the Java one, so one file serves both:
+framework's own migration runner. Instances are named in code (`DatabaseModule::default()` is the
+one instance `main`; `DatabaseModule::with_instances(["main", "reports"])` names more, the first is
+the default) and configured as `.env` lines, which a deployment sets as environment variables:
 
-```yaml
-database:
-  default: main
-  instances:
-    main:
-      url: jdbc:postgresql://localhost:5432/app   # or postgres://localhost:5432/app
-      username: app
-      password: ""                               # a secret
-      pool: { max: 10, min-idle: 1, connect-timeout: 5s }
-      migrate: true
+```
+DATABASE_INSTANCES_MAIN_URL=jdbc:postgresql://localhost:5432/app   # or postgres://localhost:5432/app
+DATABASE_INSTANCES_MAIN_USERNAME=app
+DATABASE_INSTANCES_MAIN_PASSWORD=...        # a secret: .env.local or the environment, never .env
+DATABASE_INSTANCES_MAIN_POOL_MAX=10
+DATABASE_INSTANCES_MAIN_POOL_MIN_IDLE=1
+DATABASE_INSTANCES_MAIN_POOL_CONNECT_TIMEOUT=5s
+DATABASE_INSTANCES_MAIN_MIGRATE=true
 ```
 
 The `url` is read in these forms (`fw_db::parse_url`):
@@ -36,7 +36,7 @@ connections, and `pool.connect-timeout` its acquire timeout (at least 250 ms).
 ## Using it
 
 ```rust
-let database = app.module(DatabaseModule);
+let database = app.module(DatabaseModule::default());
 app.module(Things);                                  // contributes a migration set
 let built = app.configure().await?.build(async |boot: &mut Boot| {
     let dbs = Databases::connect(boot, &database).await?;  // pings each, health `database:<name>`, closes at shutdown

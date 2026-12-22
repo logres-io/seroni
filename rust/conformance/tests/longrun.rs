@@ -165,11 +165,11 @@ async fn end_to_end_postgres_lifecycle_conformance() {
     let pg = seroni_test::postgres().await.unwrap();
     let test_db = pg.fresh_database().await.unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let yaml = format!(
-        "database:\n  default: main\n  instances:\n    main:\n      url: \"{}\"\n",
-        test_db.url
-    );
-    fs::write(dir.path().join("application.yaml"), yaml).unwrap();
+    fs::write(
+        dir.path().join(".env"),
+        format!("DATABASE_INSTANCES_MAIN_URL=\"{}\"\n", test_db.url),
+    )
+    .unwrap();
 
     let clock = Arc::new(ManualClock::starting_at(t0()));
     let env_pairs = BTreeMap::from([
@@ -183,7 +183,7 @@ async fn end_to_end_postgres_lifecycle_conformance() {
         .clock(clock.clone())
         .environment(Environment::from_pairs(env_pairs));
 
-    let db_decl = app.module(DatabaseModule);
+    let db_decl = app.module(DatabaseModule::default());
     app.module(PartitionsMigrationModule);
     app.module(OutboxModule);
     let lr_decl = app.module(

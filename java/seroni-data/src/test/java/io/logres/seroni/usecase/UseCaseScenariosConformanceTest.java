@@ -371,14 +371,7 @@ class UseCaseScenariosConformanceTest {
     w.sc = sc;
     pg.reset();
     Path cfg = Files.createTempDirectory(dir, "app");
-    Files.writeString(
-        cfg.resolve("application.yaml"),
-        """
-        database:
-          instances:
-            main: { url: %s, username: %s, password: %s }
-        """
-            .formatted(pg.jdbcUrl(), pg.username(), pg.password()));
+    pg.writeEnvFiles(cfg, "main");
     App fw =
         App.create(
             "app",

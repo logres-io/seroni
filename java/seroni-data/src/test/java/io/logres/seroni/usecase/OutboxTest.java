@@ -81,14 +81,7 @@ class OutboxTest {
   @BeforeEach
   void start() throws IOException {
     pg.reset();
-    Files.writeString(
-        dir.resolve("application.yaml"),
-        """
-        database:
-          instances:
-            main: { url: %s, username: %s, password: %s }
-        """
-            .formatted(pg.jdbcUrl(), pg.username(), pg.password()));
+    pg.writeEnvFiles(dir, "main");
     App fw =
         App.create(
             "app",

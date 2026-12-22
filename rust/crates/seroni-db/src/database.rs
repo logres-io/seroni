@@ -8,11 +8,9 @@ use std::sync::{Arc, Mutex as StdMutex, PoisonError};
 use std::time::Duration;
 
 use futures::FutureExt as _;
-use seroni_core::config::{
-    DriverSpec, InstanceConfig, InstanceSection, InstancesHandle, KeySpec, KeyType,
-};
+use seroni_core::config::{Config, Key, Optional, Present, Setting, SettingHandle};
 use seroni_core::health::{CheckResult, Criticality};
-use seroni_core::{Boot, BoxFuture, Declarations, Module, ModuleId, Problem, StartupError};
+use seroni_core::{Boot, BoxFuture, Declarations, Module, ModuleId, Problem, Secret, StartupError};
 use sqlx::pool::PoolConnection;
 use sqlx::postgres::PgPoolOptions;
 use sqlx::{Connection as _, Executor, PgConnection, PgPool, Postgres, Transaction};
@@ -25,17 +23,190 @@ use crate::url::parse_url;
 pub type DbError = sqlx::Error;
 
 const ID: ModuleId = ModuleId::of("database");
-/// The only driver: PostgreSQL on sqlx (the Java name, so one configuration serves both).
-const DRIVER: &str = "postgresql";
+/// The instance a module gets when it names none.
+const DEFAULT_INSTANCE: &str = "main";
 
-/// Declares the `database` section: named PostgreSQL instances.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct DatabaseModule;
+/// Declares the settings of the database instances, which the application names in code: with no
+/// names given, one instance, `main`, which is the default; with several, the first is the
+/// default (env-files contract section 7).
+///
+/// ```
+/// use seroni_db::DatabaseModule;
+/// let one = DatabaseModule::default(); // `main`
+/// let two = DatabaseModule::with_instances(["main", "reporting"]);
+/// ```
+///
+/// Each instance's keys are ordinary settings: `database.instances.<name>.url` (required),
+/// `.username`, `.password` (a secret), `.pool.max`, `.pool.min-idle`, `.pool.connect-timeout`,
+/// `.pool.login-timeout` and `.migrate`, given as `DATABASE_INSTANCES_MAIN_URL` and so on.
+#[derive(Debug, Clone)]
+pub struct DatabaseModule {
+    names: Vec<&'static str>,
+}
 
-/// What [`DatabaseModule`] declared.
+impl Default for DatabaseModule {
+    fn default() -> Self {
+        Self {
+            names: vec![DEFAULT_INSTANCE],
+        }
+    }
+}
+
+impl DatabaseModule {
+    /// Instances with these names, the first being the default. No names is `main`.
+    #[must_use]
+    pub fn with_instances(names: impl IntoIterator<Item = &'static str>) -> Self {
+        let names: Vec<&'static str> = names.into_iter().collect();
+        if names.is_empty() {
+            Self::default()
+        } else {
+            Self { names }
+        }
+    }
+}
+
+/// The settings of one declared instance.
 #[derive(Debug, Clone, Copy)]
+struct InstanceSettings {
+    name: &'static str,
+    url: SettingHandle<String, Present>,
+    username: SettingHandle<String, Optional>,
+    password: SettingHandle<Secret, Optional>,
+    pool_max: SettingHandle<i32, Present>,
+    pool_min_idle: SettingHandle<i32, Present>,
+    connect_timeout: SettingHandle<Duration, Present>,
+    login_timeout: SettingHandle<Duration, Present>,
+    migrate: SettingHandle<bool, Present>,
+}
+
+/// What [`DatabaseModule`] declared: the instances, the first being the default.
+#[derive(Debug, Clone)]
 pub struct DatabaseDeclared {
-    instances: InstancesHandle,
+    instances: Vec<InstanceSettings>,
+}
+
+impl DatabaseDeclared {
+    /// The declared instance names, the default first.
+    pub fn names(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.instances.iter().map(|i| i.name)
+    }
+}
+
+fn instance_key(name: &str, rest: &str) -> Option<Key> {
+    Key::from_text(&format!("database.instances.{name}.{rest}")).ok()
+}
+
+impl InstanceSettings {
+    fn declare(d: &mut Declarations<'_>, name: &'static str) -> Option<Self> {
+        let key = |rest: &str| instance_key(name, rest);
+        let (
+            Some(url),
+            Some(username),
+            Some(password),
+            Some(pool_max),
+            Some(min_idle),
+            Some(connect),
+            Some(login),
+            Some(migrate),
+        ) = (
+            key("url"),
+            key("username"),
+            key("password"),
+            key("pool.max"),
+            key("pool.min-idle"),
+            key("pool.connect-timeout"),
+            key("pool.login-timeout"),
+            key("migrate"),
+        )
+        else {
+            d.problem(
+                Some(&format!("database.instances.{name}")),
+                "an instance name matches [a-z][a-z0-9_-]*",
+            );
+            return None;
+        };
+        Some(Self {
+            name,
+            url: d.setting(
+                Setting::<String>::new(
+                    url,
+                    "Connection URL: postgres://, postgresql:// or jdbc:postgresql://.",
+                )
+                .required(),
+            ),
+            username: d.setting(Setting::<String>::new(
+                username,
+                "User name; when set it replaces the URL's.",
+            )),
+            password: d.setting(Setting::<Secret>::new(
+                password,
+                "Password; when set it replaces the URL's.",
+            )),
+            pool_max: d.setting(
+                Setting::<i32>::new(pool_max, "Most connections in the pool (1 to 1000).")
+                    .default(10)
+                    .with_range("1..=1000"),
+            ),
+            pool_min_idle: d.setting(
+                Setting::<i32>::new(
+                    min_idle,
+                    "Connections kept open when idle (0 to pool.max).",
+                )
+                .default(1)
+                .with_range("0..=pool.max"),
+            ),
+            connect_timeout: d.setting(
+                Setting::<Duration>::new(
+                    connect,
+                    "Time to wait for a connection from the pool (250ms to 5m).",
+                )
+                .default(Duration::from_secs(5))
+                .with_range("250ms..=5m"),
+            ),
+            login_timeout: d.setting(
+                Setting::<Duration>::new(
+                    login,
+                    "Time one connection attempt may take (1s to 5m, whole seconds).",
+                )
+                .default(Duration::from_secs(10))
+                .with_range("1s..=5m"),
+            ),
+            migrate: d.setting(
+                Setting::<bool>::new(
+                    migrate,
+                    "Whether migrations may run on this instance; only the default instance's value is used.",
+                )
+                .default(true),
+            ),
+        })
+    }
+
+    fn read(self, config: &Config) -> Values {
+        Values {
+            name: self.name,
+            url: config.get(self.url),
+            username: config.find(self.username),
+            password: config.find(self.password),
+            pool_max: config.get(self.pool_max),
+            pool_min_idle: config.get(self.pool_min_idle),
+            connect_timeout: config.get(self.connect_timeout),
+            login_timeout: config.get(self.login_timeout),
+            migrate: config.get(self.migrate),
+        }
+    }
+}
+
+/// The values of one instance's settings.
+struct Values {
+    name: &'static str,
+    url: String,
+    username: Option<String>,
+    password: Option<Secret>,
+    pool_max: i32,
+    pool_min_idle: i32,
+    connect_timeout: Duration,
+    login_timeout: Duration,
+    migrate: bool,
 }
 
 impl Module for DatabaseModule {
@@ -46,24 +217,20 @@ impl Module for DatabaseModule {
     }
 
     fn declare(self, d: &mut Declarations<'_>) -> DatabaseDeclared {
-        let section = InstanceSection::new("database", "Database")
-            .default_driver(DRIVER)
-            .driver(DriverSpec::new(
-                DRIVER,
-                [
-                    KeySpec::new("url", KeyType::String).required(),
-                    KeySpec::new("username", KeyType::String),
-                    KeySpec::new("password", KeyType::Secret),
-                    KeySpec::new("pool.max", KeyType::Integer),
-                    KeySpec::new("pool.min-idle", KeyType::Integer),
-                    KeySpec::new("pool.connect-timeout", KeyType::Duration),
-                    KeySpec::new("pool.login-timeout", KeyType::Duration),
-                    KeySpec::new("migrate", KeyType::Boolean),
-                ],
-            ));
-        DatabaseDeclared {
-            instances: d.instances(section),
+        let mut instances: Vec<InstanceSettings> = Vec::new();
+        for name in self.names {
+            if instances.iter().any(|i| i.name == name) {
+                d.problem(
+                    Some(&format!("database.instances.{name}")),
+                    "instance named twice",
+                );
+                continue;
+            }
+            if let Some(i) = InstanceSettings::declare(d, name) {
+                instances.push(i);
+            }
         }
+        DatabaseDeclared { instances }
     }
 }
 
@@ -565,10 +732,14 @@ impl Databases {
         boot: &mut Boot,
         declared: &DatabaseDeclared,
     ) -> Result<Self, StartupError> {
-        let configured = boot.config().instances(declared.instances).clone();
+        let configured: Vec<Values> = declared
+            .instances
+            .iter()
+            .map(|i| i.read(boot.config()))
+            .collect();
         let mut problems = Vec::new();
         let mut by_name = BTreeMap::new();
-        for instance in configured.iter() {
+        for instance in &configured {
             match open(instance).await {
                 Ok(db) => {
                     let pool = db.pool.clone();
@@ -589,7 +760,7 @@ impl Databases {
                             }
                         },
                     )?;
-                    by_name.insert(instance.name().to_owned(), db);
+                    by_name.insert(instance.name.to_owned(), db);
                 }
                 Err(ps) => problems.extend(ps),
             }
@@ -598,7 +769,7 @@ impl Databases {
             return Err(StartupError::new(problems));
         }
         Ok(Self {
-            default: configured.default_name().map(str::to_owned),
+            default: configured.first().map(|i| i.name.to_owned()),
             by_name,
         })
     }
@@ -672,15 +843,15 @@ fn key_problem(name: &str, key: &str, message: impl Into<String>) -> Problem {
     )
 }
 
-async fn open(instance: &InstanceConfig) -> Result<Db, Vec<Problem>> {
-    let name = instance.name();
+async fn open(instance: &Values) -> Result<Db, Vec<Problem>> {
+    let name = instance.name;
     let mut problems = Vec::new();
 
-    let max_i32 = instance.integer("pool.max").unwrap_or(10);
+    let max_i32 = instance.pool_max;
     if !(1..=1000).contains(&max_i32) {
         problems.push(key_problem(name, "pool.max", "must be 1 to 1000"));
     }
-    let min_i32 = instance.integer("pool.min-idle").unwrap_or(1);
+    let min_i32 = instance.pool_min_idle;
     if min_i32 < 0 || (max_i32 >= 1 && min_i32 > max_i32) {
         problems.push(key_problem(
             name,
@@ -688,9 +859,7 @@ async fn open(instance: &InstanceConfig) -> Result<Db, Vec<Problem>> {
             format!("must be 0 to pool.max ({max_i32})"),
         ));
     }
-    let timeout = instance
-        .duration("pool.connect-timeout")
-        .unwrap_or(Duration::from_secs(5));
+    let timeout = instance.connect_timeout;
     if timeout < Duration::from_millis(250) || timeout > Duration::from_secs(300) {
         problems.push(key_problem(
             name,
@@ -698,9 +867,7 @@ async fn open(instance: &InstanceConfig) -> Result<Db, Vec<Problem>> {
             "must be 250ms to 5m",
         ));
     }
-    let login_timeout = instance
-        .duration("pool.login-timeout")
-        .unwrap_or(Duration::from_secs(10));
+    let login_timeout = instance.login_timeout;
     if login_timeout < Duration::from_secs(1)
         || login_timeout > Duration::from_secs(300)
         || login_timeout.subsec_nanos() != 0
@@ -712,13 +879,12 @@ async fn open(instance: &InstanceConfig) -> Result<Db, Vec<Problem>> {
         ));
     }
 
-    let url = instance.string("url").unwrap_or_default();
-    let options = match parse_url(url) {
+    let options = match parse_url(&instance.url) {
         Ok(mut opts) => {
-            if let Some(user) = instance.string("username").filter(|u| !u.is_empty()) {
+            if let Some(user) = instance.username.as_deref().filter(|u| !u.is_empty()) {
                 opts = opts.username(user);
             }
-            if let Some(password) = instance.secret("password").filter(|p| !p.is_empty()) {
+            if let Some(password) = instance.password.as_ref().filter(|p| !p.is_empty()) {
                 opts = opts.password(password.reveal());
             }
             Some(opts)
@@ -756,7 +922,7 @@ async fn open(instance: &InstanceConfig) -> Result<Db, Vec<Problem>> {
     let db = Db {
         name: Arc::from(name),
         pool,
-        migrate: instance.boolean("migrate").unwrap_or(true),
+        migrate: instance.migrate,
     };
     if let Err(e) = db.ping().await {
         db.pool.close().await;

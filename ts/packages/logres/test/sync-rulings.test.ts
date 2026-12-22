@@ -11,14 +11,13 @@ import { FakeClock } from "@seroni/testing";
  * be sent (not even the token), items in declaration order.
  */
 
-const YAML = [
-  "logres:",
-  "  base-url: https://platform.example.test",
-  "  application: orders",
-  "  client-id: orders-sa",
-  "  client-secret: client-secret-x",
-  "  receivers:",
-  "    signing-secret: signing-secret-x",
+// .env.local, which is where secrets go
+const DOTENV = [
+  "LOGRES_BASE_URL=https://platform.example.test",
+  "LOGRES_APPLICATION=orders",
+  "LOGRES_CLIENT_ID=orders-sa",
+  "LOGRES_CLIENT_SECRET=client-secret-x",
+  "LOGRES_RECEIVERS_SIGNING_SECRET=signing-secret-x",
   "",
 ].join("\n");
 
@@ -30,7 +29,7 @@ interface Seen {
 async function syncOf(definitions: Omit<DefinitionsCatalog, "application">): Promise<{ readonly code: number; readonly seen: readonly Seen[] }> {
   const app = App.declare({
     name: "synctest",
-    fs: memoryFileSystem({ "config/application.yaml": YAML }),
+    fs: memoryFileSystem({ ".env.local": DOTENV }),
     env: memoryEnvironment({ APP_ENV: "test" }),
     logger: noopLogger(),
     clock: FakeClock.atIso("2026-12-17T10:00:00Z"),

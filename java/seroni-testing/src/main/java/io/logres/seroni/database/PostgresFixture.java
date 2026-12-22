@@ -218,14 +218,83 @@ public final class PostgresFixture implements AutoCloseable {
    * DATABASE_INSTANCES_<NAME>_URL}, {@code _USERNAME}, {@code _PASSWORD}).
    */
   public java.util.Map<String, String> env(String instanceName) {
+    return env(instanceName, jdbcUrl());
+  }
+
+  /**
+   * Environment variables configuring a named database instance at a given JDBC URL. These work in
+   * every environment; the {@code .env} files are read only when {@code APP_ENV} is local or test.
+   */
+  public java.util.Map<String, String> env(String instanceName, String url) {
     String prefix =
         "DATABASE_INSTANCES_"
             + instanceName.toUpperCase(java.util.Locale.ROOT).replace('-', '_')
             + "_";
     return java.util.Map.of(
-        prefix + "URL", jdbcUrl(),
+        prefix + "URL", url,
         prefix + "USERNAME", username(),
         prefix + "PASSWORD", password());
+  }
+
+  /**
+   * Writes the {@code .env} and {@code .env.local} that configure database instances in a
+   * directory: the URL and user name in {@code .env}, the password (a secret) in {@code .env.local}.
+   * The application names the instances in code ({@code Databases.declare}).
+   *
+   * @param dir the configuration directory
+   * @param instances the instance names
+   */
+  public void writeEnvFiles(Path dir, String... instances) {
+    writeEnvFilesWith(dir, "", instances);
+  }
+
+  /**
+   * As {@link #writeEnvFiles}, with more lines in {@code .env}.
+   *
+   * @param dir the configuration directory
+   * @param extra further {@code NAME=value} lines for {@code .env}, each ending with a line feed
+   * @param instances the instance names
+   */
+  public void writeEnvFilesWith(Path dir, String extra, String... instances) {
+    StringBuilder env = new StringBuilder(extra);
+    StringBuilder local = new StringBuilder();
+    for (String instance : instances) {
+      append(env, local, instance, jdbcUrl());
+    }
+    write(dir, env, local);
+  }
+
+  /**
+   * As {@link #writeEnvFiles} for one instance of another database on this server.
+   *
+   * @param dir the configuration directory
+   * @param instance the instance name
+   * @param url the JDBC URL of the database
+   * @param extra further {@code NAME=value} lines for {@code .env}, each ending with a line feed
+   */
+  public void writeEnvFilesAt(Path dir, String instance, String url, String extra) {
+    StringBuilder env = new StringBuilder(extra);
+    StringBuilder local = new StringBuilder();
+    append(env, local, instance, url);
+    write(dir, env, local);
+  }
+
+  private void append(StringBuilder env, StringBuilder local, String instance, String url) {
+    String prefix =
+        "DATABASE_INSTANCES_" + instance.toUpperCase(java.util.Locale.ROOT).replace('-', '_') + "_";
+    env.append(prefix).append("URL=").append(url).append('\n');
+    env.append(prefix).append("USERNAME=").append(username()).append('\n');
+    local.append(prefix).append("PASSWORD=").append(password()).append('\n');
+  }
+
+  private static void write(Path dir, StringBuilder env, StringBuilder local) {
+    try {
+      Files.createDirectories(dir);
+      Files.writeString(dir.resolve(".env"), env.toString());
+      Files.writeString(dir.resolve(".env.local"), local.toString());
+    } catch (IOException e) {
+      throw new java.io.UncheckedIOException(e);
+    }
   }
 
   /** Runs SQL as the superuser on the fixture's database. */

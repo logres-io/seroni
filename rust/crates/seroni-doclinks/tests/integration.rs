@@ -3,7 +3,6 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::error::Error;
-use std::fs;
 use std::io;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -379,11 +378,6 @@ async fn try_rig(opts: RigOptions) -> Result<Rig, StartupError> {
     let pg = seroni_test::postgres().await.unwrap();
     let test_db = pg.fresh_database().await.unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let yaml = format!(
-        "database:\n  default: main\n  instances:\n    main:\n      url: \"{}\"\n",
-        test_db.url
-    );
-    fs::write(dir.path().join("application.yaml"), yaml).unwrap();
     let clock = Arc::new(ManualClock::starting_at(t0()));
 
     let mut env_pairs: BTreeMap<String, String> = BTreeMap::from([
@@ -397,6 +391,11 @@ async fn try_rig(opts: RigOptions) -> Result<Rig, StartupError> {
             BASE_URL.to_owned(),
         ),
     ]);
+    // In the environment, not in .env: a rig that sets APP_ENV to production reads no file.
+    env_pairs.insert(
+        "DATABASE_INSTANCES_MAIN_URL".to_owned(),
+        test_db.url.clone(),
+    );
     for (k, v) in opts.env {
         env_pairs.insert(k, v);
     }
@@ -414,7 +413,7 @@ async fn try_rig(opts: RigOptions) -> Result<Rig, StartupError> {
     if opts.with_fake_auth {
         app.module(FakeAuthModule);
     }
-    let db_decl = app.module(DatabaseModule);
+    let db_decl = app.module(DatabaseModule::default());
     app.module(PartitionsMigrationModule);
     app.module(OutboxModule);
     let os_decl = app.module(ObjectStoresModule);

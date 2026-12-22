@@ -29,8 +29,8 @@ class CoreSettingsTest {
     return createApp(Map.of());
   }
 
-  private void file(String yaml) throws IOException {
-    Files.writeString(dir.resolve("application.yaml"), yaml);
+  private void file(String text) throws IOException {
+    Files.writeString(dir.resolve(".env"), text);
   }
 
   private static StartupException failure(App app) {
@@ -73,13 +73,15 @@ class CoreSettingsTest {
   }
 
   @Test
-  void everyKeyInAFileIsReadAndNoneFailsAsRemoved() throws IOException {
+  void everyNameInAFileIsReadAndNoneFailsAsRemoved() throws IOException {
     file(
         """
-        app:
-          shutdown: { drain: 5s }
-          health: { timeout: 1s, critical: [a], informational: [b] }
-          metrics: { driver: noop, max-series: 10 }
+        APP_SHUTDOWN_DRAIN=5s
+        APP_HEALTH_TIMEOUT=1s
+        APP_HEALTH_CRITICAL=a
+        APP_HEALTH_INFORMATIONAL=b
+        APP_METRICS_DRIVER=noop
+        APP_METRICS_MAX_SERIES=10
         """);
     try (Running<?> running = createApp().startAction(b -> {})) {
       assertThat(running.shutdownDrain()).isEqualTo(Duration.ofSeconds(5));
@@ -134,7 +136,7 @@ class CoreSettingsTest {
 
   @Test
   void theHealthOverridesComeFromConfiguration() throws IOException {
-    file("app:\n  health:\n    critical: [platform]\n    informational: [cache, typo]\n");
+    file("APP_HEALTH_CRITICAL=platform\nAPP_HEALTH_INFORMATIONAL=cache, typo\n");
     try (Running<?> running =
         createApp()
             .startAction(

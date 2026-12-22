@@ -273,15 +273,7 @@ class SqlQueriesProcessorTest {
 
     Path cfgDir = dir.resolve("trace-cfg");
     Files.createDirectories(cfgDir);
-    Files.writeString(
-        cfgDir.resolve("application.yaml"),
-        """
-        database:
-          instances:
-            main: { url: %s, username: %s, password: %s }
-        """
-            .formatted(pg.jdbcUrl(), pg.username(), pg.password()),
-        StandardCharsets.UTF_8);
+    pg.writeEnvFiles(cfgDir, "main");
     App def =
         App.create(
             "sql-queries-trace",

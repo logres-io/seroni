@@ -18,18 +18,20 @@ class AuthConfigTest {
 
   @Test
   void aKeyUnderAuthThatNoModuleDeclaresFailsStartUp() throws IOException {
-    Files.writeString(dir.resolve("application.yaml"), "auth:\n  isuer: https://typo.example.com\n  idle-timeout: 1h\n");
+    Files.writeString(dir.resolve(".env"), "AUTH_ISUER=https://typo.example.com\nAUTH_IDLE_TIMEOUT=1h\n");
     Throwable t = catchThrowable(() -> AuthApp.start(dir, b -> {}, Map.of()).close());
     assertThat(t).isInstanceOf(StartupException.class);
-    assertThat(((StartupException) t).problems())
-        .extracting(p -> p.key())
-        .containsExactlyInAnyOrder("auth.isuer", "auth.idle-timeout");
-    assertThat(t.getMessage()).contains("auth.issuer").contains("module 'auth'");
+    assertThat(((StartupException) t).problems()).hasSize(2);
+    assertThat(t.getMessage())
+        .contains("AUTH_ISUER: unknown setting")
+        .contains("AUTH_IDLE_TIMEOUT: unknown setting")
+        .contains("AUTH_ISSUER")
+        .contains("module 'auth'");
   }
 
   @Test
   void theDeclaredKeysAreAccepted() throws IOException {
-    Files.writeString(dir.resolve("application.yaml"), "auth:\n  client-id: from-file\n");
+    Files.writeString(dir.resolve(".env"), "AUTH_CLIENT_ID=from-file\n");
     try (AuthApp app = AuthApp.start(dir, b -> {}, Map.of())) {
       assertThat(app).isNotNull();
     }

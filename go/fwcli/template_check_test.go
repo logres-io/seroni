@@ -110,6 +110,29 @@ func TestTheGeneratedJavaServicePassesMavenVerify(t *testing.T) {
 			if err != nil {
 				t.Fatalf("./mvnw -B verify failed for %s: %v\n%s", a.Aggregate, err, out)
 			}
+			// .env.example is what the service's own config-schema --env writes.
+			cp := exec.CommandContext(t.Context(), "./mvnw", "-B", "-q", "compile", "dependency:build-classpath", "-Dmdep.outputFile=target/classpath.txt")
+			cp.Dir = dir
+			if out, err := cp.CombinedOutput(); err != nil {
+				t.Fatalf("building the classpath failed for %s: %v\n%s", a.Aggregate, err, out)
+			}
+			classpath, err := os.ReadFile(filepath.Join(dir, "target", "classpath.txt"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmd = exec.CommandContext(t.Context(), "java", "-cp", "target/classes:"+string(classpath), a.Group+".Application", "config-schema", "--env")
+			cmd.Dir = dir
+			written, err := cmd.Output()
+			if err != nil {
+				t.Fatalf("config-schema --env failed for %s: %v", a.Aggregate, err)
+			}
+			held, err := os.ReadFile(filepath.Join(dir, ".env.example"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(held) != string(written) {
+				t.Fatalf(".env.example differs from config-schema --env for %s; regenerate it: make env-example", a.Aggregate)
+			}
 			t.Logf("./mvnw -B verify passed for %s (%s)", a.Aggregate, mode)
 		})
 	}
@@ -247,6 +270,20 @@ func TestRustTemplateCheck(t *testing.T) {
 				if err != nil {
 					t.Fatalf("%s failed for %s: %v\n%s", strings.Join(args, " "), a.Aggregate, err, out)
 				}
+			}
+			// .env.example is what the service's own config-schema --env writes.
+			cmd := exec.CommandContext(t.Context(), "cargo", "run", "--quiet", "--", "config-schema", "--env")
+			cmd.Dir, cmd.Env = dir, env
+			written, err := cmd.Output()
+			if err != nil {
+				t.Fatalf("config-schema --env failed for %s: %v", a.Aggregate, err)
+			}
+			held, err := os.ReadFile(filepath.Join(dir, ".env.example"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(held) != string(written) {
+				t.Fatalf(".env.example differs from config-schema --env for %s; regenerate it:\ncargo run -q -- config-schema --env > .env.example", a.Aggregate)
 			}
 			t.Logf("rust template check passed for %s (%s)", a.Aggregate, mode)
 		})

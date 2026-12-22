@@ -1,5 +1,8 @@
 # seroni new --lang rust files for twoWordsRust (fwcli_test.go), and the tokens each template file holds.
 .cargo/config.toml	
+.dockerignore	
+.env	app,app_snake,plural,port,title
+.env.example	app,port
 .github/workflows/ci.yml	
 .gitignore	
 .sqlx/query-16673b78b9116025fec3b8b5d635021cd425422e92784689ce7398f4fa34e35c.json	Aggregate,plural_snake
@@ -12,9 +15,6 @@ Cargo.toml	app
 Makefile	title
 README.md	app,app_snake,plural,port,title
 clippy.toml	
-config/application-local.yaml	
-config/application.yaml	app,app_snake,plural,port,title
-config/secrets.local.example.yaml	
 fw-sql.toml	plural
 migrations/V0001__create_repair_people.sql	plural words,plural_snake
 modules.yaml	plural_snake

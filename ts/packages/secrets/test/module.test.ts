@@ -12,11 +12,11 @@ import {
 import { SecretsModule, memorySecretStore, type SecretsDeclared } from "@seroni/secrets";
 
 async function configure(
-  yaml = "",
+  dotenv = "",
 ): Promise<{ ok: true; configured: Configured; mod: SecretsDeclared } | { ok: false; text: string }> {
   const app = App.declare({
     name: "secretstest",
-    fs: memoryFileSystem({ "config/application.yaml": yaml }),
+    fs: memoryFileSystem({ ".env": dotenv }),
     env: memoryEnvironment({ APP_ENV: "test" }),
     logger: noopLogger(),
   });
@@ -64,15 +64,15 @@ describe("SecretsModule", () => {
   });
 
   it("a leftover secrets: section fails start-up as moved to code", async () => {
-    const c = await configure("secrets:\n  instances:\n    e:\n      driver: env\n");
+    const c = await configure("SECRETS_INSTANCES_E_DRIVER=env\n");
     assert.equal(c.ok, false);
-    if (!c.ok) assert.match(c.text, /key 'secrets\.instances\.e\.driver' .*moved to code/);
+    if (!c.ok) assert.match(c.text, /SECRETS_INSTANCES_E_DRIVER: moved to code/);
   });
 
   it("refuses a memory store outside local and test, with Go's message", async () => {
     const app = App.declare({
       name: "secretstest",
-      fs: memoryFileSystem({ "config/application.yaml": "" }),
+      fs: memoryFileSystem({}),
       env: memoryEnvironment({ APP_ENV: "prod" }),
       logger: noopLogger(),
     });

@@ -179,7 +179,7 @@ describe("the TLS configuration of outgoing calls", () => {
     });
     const app = App.declare({
       name: "tls",
-      fs: memoryFileSystem({ "config/application.yaml": "http-client:\n  max-connections-per-host: 2\n" }),
+      fs: memoryFileSystem({ ".env": "HTTP_CLIENT_MAX_CONNECTIONS_PER_HOST=2\n" }),
       env: memoryEnvironment({ APP_ENV: "test" }),
       logger: noopLogger(),
     });

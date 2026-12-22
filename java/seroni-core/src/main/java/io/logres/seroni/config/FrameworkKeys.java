@@ -18,9 +18,12 @@ final class FrameworkKeys {
   private static List<RemovedKey> build() {
     List<RemovedKey> l = new ArrayList<>();
 
-    // database and redis: instances are connections and stay configuration; only the driver went
+    // database and redis: instances are named in code (env-files contract, section 7); the driver
+    // and the default went
     l.add(k("database.instances.*.driver", "database", "nothing: PostgreSQL is the only database driver"));
     l.add(k("redis.instances.*.driver", "redis", "nothing: one Redis driver"));
+    l.add(k("database.default", "database", "the first instance named in code: Databases.declare(app, \"main\", ...)"));
+    l.add(k("redis.default", "redis", "the first instance named in code: RedisConnections.declare(app, \"main\", ...)"));
 
     // locks
     String stores =

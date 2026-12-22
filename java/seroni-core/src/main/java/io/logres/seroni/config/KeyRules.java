@@ -4,7 +4,8 @@ import java.util.List;
 
 /**
  * The checks {@link Config#load(java.nio.file.Path, java.util.Map, List, KeyRules)} applies to the
- * keys found in files and the environment (config-and-code contract, section 5).
+ * names found in files and the environment (config-and-code contract, section 5; env-files
+ * contract, section 5).
  *
  * @param removed keys whose behaviour moved to code; giving one fails start-up
  * @param claims components whose keys must all be declared

@@ -66,7 +66,7 @@ export interface TestService extends Service {
   stop(): Promise<void>;
 }
 
-/** The whole service, built from config/ and a fresh, migrated database; nothing listens. */
+/** The whole service, built from .env and a fresh, migrated database; nothing listens. */
 export async function startTestService(clock: Clock): Promise<TestService> {
   const signingSecret = randomKey();
   const postgres = await acquireTestPostgres();

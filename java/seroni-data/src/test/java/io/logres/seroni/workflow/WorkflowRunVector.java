@@ -162,15 +162,7 @@ abstract class WorkflowRunVector {
     if (setupSql() != null) {
       pg.execute(url, setupSql());
     }
-    Files.writeString(
-        dir.resolve("application.yaml"),
-        """
-        database:
-          default: main
-          instances:
-            main: { url: %s, username: %s, password: %s }
-        """
-            .formatted(url, pg.username(), pg.password()));
+    pg.writeEnvFilesAt(dir, "main", url, "");
     AtomicReference<Instant> time = new AtomicReference<>(T0);
     List<String> keys = new CopyOnWriteArrayList<>();
     List<String> failures = new ArrayList<>();

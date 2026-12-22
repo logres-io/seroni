@@ -91,14 +91,7 @@ class JoinedRunTest {
   @BeforeEach
   void start() throws IOException {
     pg.reset();
-    Files.writeString(
-        dir.resolve("application.yaml"),
-        """
-        database:
-          instances:
-            main: { url: %s, username: %s, password: %s, pool: { max: 1, min-idle: 0, connect-timeout: 250ms } }
-        """
-            .formatted(pg.jdbcUrl(), pg.username(), pg.password()));
+    pg.writeEnvFilesAt(dir, "main", pg.jdbcUrl(), "DATABASE_INSTANCES_MAIN_POOL_MAX=1\nDATABASE_INSTANCES_MAIN_POOL_MIN_IDLE=0\nDATABASE_INSTANCES_MAIN_POOL_CONNECT_TIMEOUT=250ms\n");
     App fw =
         App.create(
             "app",

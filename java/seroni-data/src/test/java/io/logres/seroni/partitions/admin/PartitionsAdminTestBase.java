@@ -157,16 +157,7 @@ abstract class PartitionsAdminTestBase {
 
   /** The application, not started (its declarations are what the OpenAPI document is made from). */
   DeclaredApp declareApp(boolean operatorsOnlyArea) throws IOException {
-    Files.writeString(
-        dir.resolve("application.yaml"),
-        """
-        database:
-          default: main
-          instances:
-            main: { url: "%s", username: %s, password: %s, pool: { max: 10, min-idle: 1 } }
-        """
-            .formatted(pg.jdbcUrl(), pg.username(), pg.password()),
-        StandardCharsets.UTF_8);
+    pg.writeEnvFilesAt(dir, "main", pg.jdbcUrl(), "DATABASE_INSTANCES_MAIN_POOL_MAX=10\nDATABASE_INSTANCES_MAIN_POOL_MIN_IDLE=1\n");
     App fw =
         App.create(
             "acme",

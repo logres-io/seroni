@@ -22,12 +22,12 @@ import {
 } from "@seroni/locks";
 
 async function configure(
-  yaml = "",
+  dotenv = "",
   logger: Logger = noopLogger(),
 ): Promise<{ ok: true; configured: Configured; mod: LocksDeclared } | { ok: false; text: string }> {
   const app = App.declare({
     name: "lockstest",
-    fs: memoryFileSystem({ "config/application.yaml": yaml }),
+    fs: memoryFileSystem({ ".env": dotenv }),
     env: memoryEnvironment({ APP_ENV: "test" }),
     logger,
   });
@@ -117,8 +117,8 @@ describe("LocksModule", () => {
   });
 
   it("a leftover locks: section fails start-up as moved to code", async () => {
-    const c = await configure("locks:\n  default: db\n");
+    const c = await configure("LOCKS_DEFAULT=db\n");
     assert.equal(c.ok, false);
-    if (!c.ok) assert.match(c.text, /key 'locks\.default' .*moved to code/);
+    if (!c.ok) assert.match(c.text, /LOCKS_DEFAULT: moved to code/);
   });
 });

@@ -144,7 +144,7 @@ is now given in code:
   idiom with the same rule.
 - Each instance's keys are ordinary declared settings: `database.instances.<name>.url`,
   `.username`, `.password` (a secret), `.pool.max`, `.pool.min-idle`, `.pool.connect-timeout`,
-  `.pool.login-timeout` (where the language reads it today: not Go or Rust), `.migrate`, with the
+  `.pool.login-timeout` (where the language reads it today: not Go), `.migrate`, with the
   defaults and ranges of [config and
   code](config-and-code.md) section 3.2; and for Redis those of section 3.3. Their environment
   variables follow the usual rule: `DATABASE_INSTANCES_MAIN_URL`, `DATABASE_INSTANCES_MAIN_POOL_MAX`.

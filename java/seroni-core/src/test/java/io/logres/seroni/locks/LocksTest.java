@@ -26,7 +26,7 @@ class LocksTest {
   @TempDir Path dir;
 
   private void yaml(String text) throws IOException {
-    Files.writeString(dir.resolve("application.yaml"), text);
+    Files.writeString(dir.resolve(".env"), text);
   }
 
   private App createApp(Map<String, String> env) {
@@ -156,17 +156,13 @@ class LocksTest {
 
   @Test
   void aLeftoverLocksSectionFailsStartUpNamingTheCode() throws IOException {
-    yaml("locks:\n  default: main\n  instances:\n    main: { driver: memory }\n    shared: { driver: redis, connection: default, prefix: \"p:\" }\n");
+    yaml("LOCKS_DEFAULT=main\nLOCKS_INSTANCES_MAIN_DRIVER=memory\nLOCKS_INSTANCES_SHARED_DRIVER=redis\nLOCKS_INSTANCES_SHARED_CONNECTION=default\nLOCKS_INSTANCES_SHARED_PREFIX=\"p:\"\n");
     StartupException e = failure(b -> Locks.builder().build());
-    assertThat(e.problems())
-        .extracting(p -> p.key())
-        .containsExactlyInAnyOrder(
-            "locks.default",
-            "locks.instances.main.driver",
-            "locks.instances.shared.driver",
-            "locks.instances.shared.connection",
-            "locks.instances.shared.prefix");
-    assertThat(e.getMessage()).contains("moved to code:").contains("store(name,");
+    assertThat(e.problems()).hasSize(5);
+    assertThat(e.getMessage())
+        .contains("LOCKS_DEFAULT: moved to code:")
+        .contains("LOCKS_INSTANCES_SHARED_PREFIX: moved to code:")
+        .contains("store(name,");
   }
 
   @Test

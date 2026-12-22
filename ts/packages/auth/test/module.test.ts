@@ -103,22 +103,22 @@ function idp(state: IdpState): HttpTransport {
   };
 }
 
+// .env.local holds the cookie keys, which are a secret, and the rest
 const GOOD = [
-  "auth:",
-  `  issuer: ${ISSUER}`,
-  "  client-id: my-app",
-  "  public-base-url: https://app.example.test",
-  `  cookie-keys: "${KEYS}"`,
+  `AUTH_ISSUER=${ISSUER}`,
+  "AUTH_CLIENT_ID=my-app",
+  "AUTH_PUBLIC_BASE_URL=https://app.example.test",
+  `AUTH_COOKIE_KEYS="${KEYS}"`,
   "",
 ].join("\n");
 
 async function configure(
-  yaml: string,
+  dotenv: string,
   env: Record<string, string> = {},
 ): Promise<{ ok: true; configured: Configured; auth: AuthDeclared } | { ok: false; text: string; problems: number }> {
   const app = App.declare({
     name: "authtest",
-    fs: memoryFileSystem({ "config/application.yaml": yaml }),
+    fs: memoryFileSystem({ ".env.local": dotenv }),
     env: memoryEnvironment({ APP_ENV: "test", ...env }),
     logger: noopLogger(),
     clock,
@@ -173,7 +173,7 @@ describe("AuthModule", () => {
     const logger = memoryLogger(clock);
     const app0 = App.declare({
       name: "authtest",
-      fs: memoryFileSystem({ "config/application.yaml": GOOD }),
+      fs: memoryFileSystem({ ".env.local": GOOD }),
       env: memoryEnvironment({ APP_ENV: "test" }),
       logger,
       clock,
@@ -253,11 +253,7 @@ describe("AuthModule", () => {
   });
 
   it("signs a user in over PKCE with the client secret in a Basic header, then /auth/session answers; the secret never shows", async () => {
-    const c = await configure(GOOD + `  client-secret: ${SECRET}\n`.replace(/^/, ""));
-    // the secret key sits inside the auth: mapping, so build the YAML explicitly
-    const yaml = GOOD.replace("  client-id: my-app\n", `  client-id: my-app\n  client-secret: ${SECRET}\n`);
-    const c2 = await configure(yaml);
-    void c;
+    const c2 = await configure(`${GOOD}AUTH_CLIENT_SECRET=${SECRET}\n`);
     if (!c2.ok) return assert.fail(c2.text);
     const st: IdpState = { tokenAuth: undefined, nonce: "", tokenCalls: 0 };
     const built = c2.auth.build(c2.configured.boot, opts(st));
@@ -406,7 +402,7 @@ describe("AuthModule", () => {
     assert.equal((await post("/api/things", urlencoded, { "Sec-Fetch-Site": "same-origin" })).status, 415);
   });
 
-  it("env overrides YAML", async () => {
+  it("env overrides the file", async () => {
     const c = await configure(GOOD, { AUTH_CLIENT_ID: "from-env" });
     if (!c.ok) return assert.fail(c.text);
     const st: IdpState = { tokenAuth: undefined, nonce: "", tokenCalls: 0 };
@@ -419,15 +415,15 @@ describe("AuthModule", () => {
   });
 
   it("refuses missing required keys, a bad URL, a path in the base URL, a missing cookie key, all at once, and an unknown key", async () => {
-    const miss = await configure("auth:\n  nope: 1\n");
+    const miss = await configure("AUTH_NOPE=1\n");
     assert.equal(miss.ok, false);
     if (!miss.ok) {
       assert.match(miss.text, /auth\.issuer': missing required setting/);
       assert.match(miss.text, /auth\.client-id': missing required setting/);
       assert.match(miss.text, /auth\.public-base-url': missing required setting/);
-      assert.match(miss.text, /auth\.nope' .*unknown key: component 'auth' belongs to module 'auth'/);
+      assert.match(miss.text, /module 'auth': \.env\.local: line 1: AUTH_NOPE: unknown setting; the closest declared names are AUTH_/);
     }
-    const c = await configure("auth:\n  issuer: not-a-url\n  client-id: x\n  public-base-url: https://app.example.test/base\n");
+    const c = await configure("AUTH_ISSUER=not-a-url\nAUTH_CLIENT_ID=x\nAUTH_PUBLIC_BASE_URL=https://app.example.test/base\n");
     if (!c.ok) return assert.fail(c.text);
     const st: IdpState = { tokenAuth: undefined, nonce: "", tokenCalls: 0 };
     const built = c.auth.build(c.configured.boot, opts(st, { scopes: ["profile", "offline_access"], idleTimeoutMs: 10, absoluteTimeoutMs: 5 }));
@@ -446,7 +442,14 @@ describe("AuthModule", () => {
 
   it("refuses plain http outside local and test, and a bad cookie key without echoing it", async () => {
     const yaml = GOOD.replace("https://app.example.test", "http://app.example.test").replace(KEYS, "not-a-key-hunter2");
-    const prod = await configure(yaml, { APP_ENV: "prod" });
+    // outside local and test the files are not read, so the values are in the environment
+    const prod = await configure("", {
+      APP_ENV: "prod",
+      AUTH_ISSUER: ISSUER,
+      AUTH_CLIENT_ID: "my-app",
+      AUTH_PUBLIC_BASE_URL: "http://app.example.test",
+      AUTH_COOKIE_KEYS: "not-a-key-hunter2",
+    });
     if (!prod.ok) return assert.fail(prod.text);
     const st: IdpState = { tokenAuth: undefined, nonce: "", tokenCalls: 0 };
     const built = prod.auth.build(prod.configured.boot, opts(st));

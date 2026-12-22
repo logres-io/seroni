@@ -8,13 +8,10 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * The legacy keys of the declared settings and what the sources gave under them (config-and-code
- * contract, section 8a): registers them, reads each source on its own, and finds the settings
- * given under two spellings.
+ * contract, section 8a): registers them, records the spellings the sources used, and finds the
+ * settings given under two spellings in the environment.
  */
 final class LegacyKeys {
-
-  /** One file, read on its own. */
-  record Layer(String source, Map<String, Sources.Leaf> leaves) {}
 
   /** A legacy spelling that a source gave. */
   private record Given(String legacyKey, String source) {}
@@ -78,59 +75,9 @@ final class LegacyKeys {
     return Map.copyOf(moduleOf);
   }
 
-  /**
-   * Merges the files into one set, lowest precedence first. Each file is read on its own (item
-   * 4): a value under a legacy key becomes the value of the canonical key in that file, and a file
-   * that gives two spellings of one setting is a problem (item 6). A null never hides a value from
-   * an earlier file.
-   */
-  void mergeLayers(
-      List<Layer> layers,
-      Map<String, Sources.Leaf> into,
-      Map<String, String> declaredBy,
-      List<ConfigProblem> problems) {
-    for (Layer layer : layers) {
-      Map<String, List<String>> given = new LinkedHashMap<>();
-      for (Map.Entry<String, Sources.Leaf> e : layer.leaves().entrySet()) {
-        String canonical = owner.getOrDefault(e.getKey(), e.getKey());
-        if (of.containsKey(canonical) && e.getValue().value() != null) {
-          given.computeIfAbsent(canonical, k -> new ArrayList<>()).add(e.getKey());
-        }
-      }
-      Map<String, Boolean> clash = new LinkedHashMap<>();
-      for (Map.Entry<String, List<String>> e : given.entrySet()) {
-        if (e.getValue().size() > 1) {
-          clash.put(e.getKey(), true);
-          problems.add(
-              new ConfigProblem(
-                  declaredBy.get(e.getKey()),
-                  e.getKey(),
-                  layer.source(),
-                  "given under more than one spelling: "
-                      + quoted(e.getValue())
-                      + "; give it once, as '"
-                      + e.getKey()
-                      + "'"));
-        }
-      }
-      for (Map.Entry<String, Sources.Leaf> e : layer.leaves().entrySet()) {
-        String key = e.getKey();
-        Sources.Leaf leaf = e.getValue();
-        String canonical = owner.get(key);
-        if (canonical != null) {
-          if (leaf.value() == null || clash.containsKey(canonical)) {
-            continue; // a null legacy key says nothing; a clash is already reported
-          }
-          used.computeIfAbsent(canonical, k -> new ArrayList<>()).add(new Given(key, leaf.source()));
-          leaf = new Sources.Leaf(leaf.value(), leaf.source(), key);
-          key = canonical;
-        }
-        if (leaf.value() == null && into.containsKey(key)) {
-          continue;
-        }
-        into.put(key, leaf);
-      }
-    }
+  /** Records a legacy spelling that a source gave, lowest-precedence source first. */
+  void recordUse(String canonical, String legacyKey, String source) {
+    used.computeIfAbsent(canonical, k -> new ArrayList<>()).add(new Given(legacyKey, source));
   }
 
   /**
@@ -195,7 +142,7 @@ final class LegacyKeys {
     return legacyKey == null ? source : source + " (legacy key " + legacyKey + ")";
   }
 
-  private static String quoted(List<String> keys) {
+  static String quoted(List<String> keys) {
     return String.join(" and ", keys.stream().map(k -> "'" + k + "'").toList());
   }
 }

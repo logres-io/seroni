@@ -188,16 +188,9 @@ final class Rig implements AutoCloseable {
     String name = "doclinks_" + NEXT.incrementAndGet();
     p.createDatabase(name);
     Files.createDirectories(dir);
-    Files.writeString(
-        dir.resolve("application.yaml"),
-        """
-        database:
-          default: main
-          instances:
-            main: { url: %s, username: %s, password: %s }
-        """
-            .formatted(p.jdbcUrl(name), p.username(), p.password()));
+    p.writeEnvFilesAt(dir, "main", p.jdbcUrl(name), "");
     Map<String, String> env = new HashMap<>();
+    env.putAll(p.env("main", p.jdbcUrl(name)));
     env.put("APP_ENV", "test");
     env.put("MAIL_DRIVER", "platform");
     env.put("DOCUMENT_LINKS_PUBLIC_BASE_URL", BASE_URL);

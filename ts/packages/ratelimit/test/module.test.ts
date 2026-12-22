@@ -11,11 +11,11 @@ import {
 import { RateLimitModule, type RateLimitDeclared } from "@seroni/ratelimit";
 
 async function configure(
-  yaml = "",
+  dotenv = "",
 ): Promise<{ ok: true; configured: Configured; mod: RateLimitDeclared } | { ok: false; text: string }> {
   const app = App.declare({
     name: "rltest",
-    fs: memoryFileSystem({ "config/application.yaml": yaml }),
+    fs: memoryFileSystem({ ".env": dotenv }),
     env: memoryEnvironment({ APP_ENV: "test" }),
     logger: noopLogger(),
   });
@@ -85,8 +85,8 @@ describe("RateLimitModule", () => {
   });
 
   it("a leftover rate-limits: section fails start-up as moved to code", async () => {
-    const c = await configure("rate-limits:\n  instances:\n    x:\n      limit: 5\n");
+    const c = await configure("RATE_LIMITS_INSTANCES_X_LIMIT=5\n");
     assert.equal(c.ok, false);
-    if (!c.ok) assert.match(c.text, /rate-limits\.instances\.x\.limit' .*moved to code/);
+    if (!c.ok) assert.match(c.text, /RATE_LIMITS_INSTANCES_X_LIMIT: moved to code/);
   });
 });

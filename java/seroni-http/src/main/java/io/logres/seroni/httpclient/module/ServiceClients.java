@@ -1,7 +1,6 @@
 package io.logres.seroni.httpclient.module;
 
 import io.logres.seroni.config.Config;
-import io.logres.seroni.config.InstanceConfig;
 import io.logres.seroni.config.Setting;
 import io.logres.seroni.context.Context;
 import io.logres.seroni.core.App;
@@ -140,14 +139,13 @@ public final class ServiceClients {
   static Engine engine(Config config) {
     int loops = config.get(EVENT_LOOPS);
     int connections = config.get(MAX_CONNECTIONS_PER_HOST);
-    InstanceConfig section = config.section("http-client");
     List<Problem> problems = new ArrayList<>();
     if (loops < 1 || loops > 64) {
       problems.add(
           new Problem(
               ID,
               EVENT_LOOPS.key(),
-              section.sourceOf("event-loops"),
+              config.sourceOf(EVENT_LOOPS),
               "must be 1 to 64, was " + loops,
               null));
     }
@@ -156,7 +154,7 @@ public final class ServiceClients {
           new Problem(
               ID,
               MAX_CONNECTIONS_PER_HOST.key(),
-              section.sourceOf("max-connections-per-host"),
+              config.sourceOf(MAX_CONNECTIONS_PER_HOST),
               "must be 1 to 1000, was " + connections,
               null));
     }

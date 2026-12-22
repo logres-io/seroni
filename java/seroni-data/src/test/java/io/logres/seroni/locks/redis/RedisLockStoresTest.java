@@ -47,17 +47,11 @@ class RedisLockStoresTest {
   private Running<Services> start(BiFunction<RedisConnections, Boot, Locks> locksBuilder)
       throws IOException {
     Files.writeString(
-        dir.resolve("application.yaml"),
-        """
-        redis:
-          default: one
-          instances:
-            one: { url: "%s" }
-            two: { url: "redis://%s:%d/3" }
-        """
+        dir.resolve(".env"),
+        "REDIS_INSTANCES_ONE_URL=%s\nREDIS_INSTANCES_TWO_URL=redis://%s:%d/3\n"
             .formatted(redis.url(), redis.host(), redis.port()));
     App fw = App.create("app", AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
-    RedisConnections.declare(fw);
+    RedisConnections.declare(fw, "one", "two");
     Locks.declare(fw);
     return fw.start(
         b -> {

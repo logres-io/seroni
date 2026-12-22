@@ -96,15 +96,9 @@ final class Rig implements AutoCloseable {
   static Running<Services> boot(
       PostgresFixture pg, Path dir, Map<String, String> env, Spec spec, InstantSource clock)
       throws IOException {
-    Files.writeString(
-        dir.resolve("application.yaml"),
-        """
-        database:
-          instances:
-            main: { url: %s, username: %s, password: %s }
-        """
-            .formatted(pg.jdbcUrl(), pg.username(), pg.password()));
-    Map<String, String> all = new HashMap<>(Map.of("APP_ENV", "test"));
+    pg.writeEnvFiles(dir, "main");
+    Map<String, String> all = new HashMap<>(pg.env("main"));
+    all.put("APP_ENV", "test");
     all.putAll(env);
     App fw =
         App.create(

@@ -45,7 +45,7 @@ pub use app::{
     launch, settings,
 };
 pub use clock::{Clock, FixedClock, ManualClock, SystemClock};
-pub use config::{ConfigSchemaOutput, SectionSchema, SettingSchema};
+pub use config::{ConfigSchemaOutput, SettingSchema};
 pub use context::{
     Actor, ApplicationCode, CausationId, ClientId, ClientResult, ClientTaskError, Context,
     CorrelationId, ExecutionId, IdTextError, Permission, PrincipalId, PrincipalKind, TIER_ANCHOR,

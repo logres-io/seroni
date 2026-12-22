@@ -62,7 +62,7 @@ class E2eLauncherTest {
 
   @Test
   void aSecretInTheDevelopersLocalFileDoesNotReachTheKitsPublicClient(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
-    java.nio.file.Files.writeString(dir.resolve("secrets.local.yaml"), "auth:\n  client-secret: a-real-secret\n");
+    java.nio.file.Files.writeString(dir.resolve(".env.local"), "AUTH_CLIENT_SECRET=a-real-secret\n");
     try (E2eLauncher launcher = E2eLauncher.start(new String[] {"4001", "4002"}, "demo-web")) {
       java.util.Map<String, String> env = launcher.environment();
       env.put("AUTH_PUBLIC_BASE_URL", "https://app.example");

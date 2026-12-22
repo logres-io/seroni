@@ -1,13 +1,11 @@
 //! Introspectable configuration schemas for CLI tooling (`config-schema`,
 //! `AppBuilder::setting_schemas`, matching Go `config.SettingSchema` and Java `config-schema`).
 
-use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use serde::{Deserialize, Serialize};
 
-use super::instances::InstanceSection;
-use super::key::{Key, env_name};
+use super::key::Key;
 use super::setting::ErasedSetting;
 
 /// Introspectable metadata for one declared configuration setting (used by `config-schema` and
@@ -50,38 +48,19 @@ pub struct SettingSchema {
     /// Optional range or constraint hint (e.g. `"1..=100000"`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub range: Option<String>,
+    /// The default as a value in a `.env` file (`2s`, `a,b`), for `config-schema --env`. Not part
+    /// of the JSON document.
+    #[serde(default, skip)]
+    pub env_default: Option<String>,
 }
 
-/// Introspectable metadata for one declared instance section (`config-schema`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SectionSchema {
-    /// Declaring module id.
-    pub module: String,
-    /// Section path (e.g. `"database"`, `"locks"`).
-    pub path: String,
-    /// Capability name (e.g. `"Database"`, `"LockStore"`).
-    pub capability: String,
-    /// Default driver name, when the section declares one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub default_driver: Option<String>,
-    /// Registered driver names, in declaration order.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub drivers: Vec<String>,
-    /// Sorted key schemas declared by this section's drivers.
-    pub keys: Vec<SettingSchema>,
-}
-
-/// Full deterministic document emitted by `config-schema --json` / `--yaml`, matching Go's
-/// `configSchemaOutput` shape (`settings` and optional `sections`).
+/// Full deterministic document emitted by `config-schema --json`, matching Go's
+/// `configSchemaOutput` shape.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConfigSchemaOutput {
-    /// Declared top-level settings, sorted by `key`.
+    /// Declared settings, sorted by `key`.
     pub settings: Vec<SettingSchema>,
-    /// Declared instance sections, sorted by `path` (omitted when empty).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub sections: Vec<SectionSchema>,
 }
 
 pub(crate) fn setting_schema_of(module: &str, setting: &dyn ErasedSetting) -> SettingSchema {
@@ -109,44 +88,7 @@ pub(crate) fn setting_schema_of(module: &str, setting: &dyn ErasedSetting) -> Se
         secret,
         description: setting.description().to_owned(),
         range: setting.range().map(str::to_owned),
-    }
-}
-
-pub(crate) fn section_schema_of(module: &str, section: &InstanceSection) -> SectionSchema {
-    let mut keys_by_path: BTreeMap<&'static str, SettingSchema> = BTreeMap::new();
-    let mut drivers = Vec::with_capacity(section.drivers().len());
-    for driver in section.drivers() {
-        drivers.push(driver.name().to_owned());
-        for spec in driver.keys() {
-            keys_by_path
-                .entry(spec.path())
-                .and_modify(|existing| {
-                    existing.required = existing.required && spec.is_required();
-                    existing.secret = existing.secret || spec.key_type().is_secret();
-                })
-                .or_insert_with(|| SettingSchema {
-                    module: String::new(),
-                    key: spec.path().to_owned(),
-                    env: env_name(spec.path()),
-                    legacy_keys: Vec::new(),
-                    legacy_envs: Vec::new(),
-                    value_type: spec.key_type().describe().to_owned(),
-                    default: None,
-                    has_default: false,
-                    required: spec.is_required(),
-                    secret: spec.key_type().is_secret(),
-                    description: String::new(),
-                    range: None,
-                });
-        }
-    }
-    SectionSchema {
-        module: module.to_owned(),
-        path: section.section().to_owned(),
-        capability: section.capability().to_owned(),
-        default_driver: section.default_driver_name().map(str::to_owned),
-        drivers,
-        keys: keys_by_path.into_values().collect(),
+        env_default: if secret { None } else { setting.default_text() },
     }
 }
 
@@ -241,44 +183,9 @@ fn write_setting_schema_json(out: &mut String, schema: &SettingSchema) {
     out.push('}');
 }
 
-fn write_section_schema_json(out: &mut String, section: &SectionSchema) {
-    out.push('{');
-    out.push_str("\"module\":");
-    write_json_string(out, &section.module);
-    out.push_str(",\"path\":");
-    write_json_string(out, &section.path);
-    out.push_str(",\"capability\":");
-    write_json_string(out, &section.capability);
-    if let Some(dd) = &section.default_driver {
-        out.push_str(",\"defaultDriver\":");
-        write_json_string(out, dd);
-    }
-    if !section.drivers.is_empty() {
-        out.push_str(",\"drivers\":[");
-        for (idx, driver) in section.drivers.iter().enumerate() {
-            if idx > 0 {
-                out.push(',');
-            }
-            write_json_string(out, driver);
-        }
-        out.push(']');
-    }
-    out.push_str(",\"keys\":[");
-    for (idx, key) in section.keys.iter().enumerate() {
-        if idx > 0 {
-            out.push(',');
-        }
-        write_setting_schema_json(out, key);
-    }
-    out.push_str("]}");
-}
-
-/// Renders `settings` and `sections` as deterministic single-line JSON matching Go's
-/// `config-schema --json` shape.
-pub(crate) fn render_config_schema_json(
-    settings: &[SettingSchema],
-    sections: &[SectionSchema],
-) -> String {
+/// Renders `settings` as deterministic single-line JSON matching Go's `config-schema --json`
+/// shape.
+pub(crate) fn render_config_schema_json(settings: &[SettingSchema]) -> String {
     let mut out = String::from("{\"settings\":[");
     for (idx, s) in settings.iter().enumerate() {
         if idx > 0 {
@@ -286,38 +193,12 @@ pub(crate) fn render_config_schema_json(
         }
         write_setting_schema_json(&mut out, s);
     }
-    out.push(']');
-    if !sections.is_empty() {
-        out.push_str(",\"sections\":[");
-        for (idx, sec) in sections.iter().enumerate() {
-            if idx > 0 {
-                out.push(',');
-            }
-            write_section_schema_json(&mut out, sec);
-        }
-        out.push(']');
-    }
-    out.push('}');
+    out.push_str("]}");
     out
 }
 
-/// Renders `settings` and `sections` as deterministic YAML.
-pub(crate) fn render_config_schema_yaml(
-    settings: &[SettingSchema],
-    sections: &[SectionSchema],
-) -> String {
-    let doc = ConfigSchemaOutput {
-        settings: settings.to_vec(),
-        sections: sections.to_vec(),
-    };
-    serde_norway::to_string(&doc).unwrap_or_default()
-}
-
-/// Renders `settings` and `sections` as an aligned table matching Go & Java `config-schema`.
-pub(crate) fn render_config_schema_table(
-    settings: &[SettingSchema],
-    sections: &[SectionSchema],
-) -> String {
+/// Renders `settings` as an aligned table matching Go & Java `config-schema`.
+pub(crate) fn render_config_schema_table(settings: &[SettingSchema]) -> String {
     // The ALSO READ AS column (legacy keys, config-and-code contract section 8a) only when some
     // setting has one.
     let also_read = settings.iter().any(|s| !s.legacy_keys.is_empty());
@@ -356,28 +237,6 @@ pub(crate) fn render_config_schema_table(
             });
         }
         rows.push(row);
-    }
-    for sec in sections {
-        for k in &sec.keys {
-            let full_key = format!("{}.instances.<name>.{}", sec.path, k.key);
-            let def = if k.has_default {
-                k.default.clone().unwrap_or_else(|| "-".to_owned())
-            } else {
-                "-".to_owned()
-            };
-            let mut row = vec![
-                full_key.clone(),
-                env_name(&full_key),
-                k.value_type.clone(),
-                def,
-                setting_flags(k),
-                sec.module.clone(),
-            ];
-            if also_read {
-                row.push("-".to_owned());
-            }
-            rows.push(row);
-        }
     }
     format_aligned_table(&rows)
 }
@@ -419,4 +278,70 @@ pub(crate) fn format_aligned_table<R: AsRef<[String]>>(rows: &[R]) -> String {
         out.push('\n');
     }
     out
+}
+
+/// Renders `settings` as the commented `.env` lines of `config-schema --env` (env-files contract
+/// section 9): the description, type, default and legacy names in the comment above each line, and
+/// the line itself commented out so that copying the file to `.env` sets nothing by accident. A
+/// secret is left empty and marked: it belongs in `.env.local` or the environment. Settings are
+/// in key order.
+pub(crate) fn render_config_schema_env(settings: &[SettingSchema]) -> String {
+    let mut sorted: Vec<&SettingSchema> = settings.iter().collect();
+    sorted.sort_by(|a, b| a.key.cmp(&b.key));
+    let mut out = String::new();
+    out.push_str(
+        "# Every setting of this application as a NAME=value line, written by the config-schema --env command.\n",
+    );
+    out.push_str(
+        "# Copy the lines you need to .env (values for a developer's machine) or .env.local (secrets and personal\n",
+    );
+    out.push_str(
+        "# overrides); both are read only when APP_ENV is local or test. A deployment sets environment variables.\n",
+    );
+    for s in sorted {
+        out.push('\n');
+        if !s.description.is_empty() {
+            out.push_str(&format!("# {}\n", s.description));
+        }
+        let mut info = format!("Type: {}.", s.value_type);
+        if s.secret {
+            info.push_str(" Secret: give it in .env.local or the environment, never in .env.");
+        } else if s.has_default {
+            let default = s.env_default.as_deref().filter(|d| !d.is_empty());
+            info.push_str(&format!(" Default: {}.", default.unwrap_or("empty")));
+        }
+        if s.required {
+            info.push_str(" Required.");
+        }
+        out.push_str(&format!("# {info}\n"));
+        if !s.legacy_envs.is_empty() {
+            out.push_str(&format!("# Also read as: {}.\n", s.legacy_envs.join(", ")));
+        }
+        out.push_str(&format!("# {}=", s.env));
+        if !s.secret && s.has_default {
+            out.push_str(&quote_env_value(
+                s.env_default.as_deref().unwrap_or_default(),
+            ));
+        }
+        out.push('\n');
+    }
+    out
+}
+
+/// Quotes a value when the `.env` format needs it: a `#` or a quote in it, or blanks at an end.
+fn quote_env_value(v: &str) -> String {
+    if v.is_empty() || (v == v.trim() && !v.contains(['#', '"', '\'', '\\', '\n'])) {
+        return v.to_owned();
+    }
+    let mut quoted = String::from("\"");
+    for c in v.chars() {
+        match c {
+            '\\' => quoted.push_str("\\\\"),
+            '"' => quoted.push_str("\\\""),
+            '\n' => quoted.push_str("\\n"),
+            c => quoted.push(c),
+        }
+    }
+    quoted.push('"');
+    quoted
 }

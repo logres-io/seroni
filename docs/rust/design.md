@@ -70,7 +70,7 @@ async fn main() -> ExitCode {
 ```
 
 `fw::launch` runs: declare (already done above, synchronously) → configure (read files,
-environment and `secrets.local.yaml`, validate every declared key and every instance section,
+`.env` and `.env.local` (local and test only) and the environment, validate every declared key,
 collect every problem) → build (the closure) → a command named by the first argument, or start
 (started actions, loops, then the server binds) → run until a signal → shutdown. The phases are a
 typestate on the builder (`AppBuilder<Declaring>` → `App<Configured>` → `Running<S>`), so a

@@ -232,7 +232,7 @@ public final class E2eLauncher implements AutoCloseable {
     env.put("AUTH_ISSUER", provider.issuer().toString());
     env.put("AUTH_CLIENT_ID", clientId);
     // The kit's login client is PUBLIC. An environment variable beats every file, so a blank one makes the
-    // run independent of a developer's config/secrets.local.yaml (read in test), whose real secret would
+    // run independent of a developer's .env.local (read in test), whose real secret would
     // otherwise turn this into a confidential client and fail every sign-in.
     env.put("AUTH_CLIENT_SECRET", "");
     env.put("AUTH_PUBLIC_BASE_URL", origin);

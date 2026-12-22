@@ -74,12 +74,11 @@ interface Health { add(name: string, c: Criticality, check: (signal: AbortSignal
 The phases and their order (declare, configure, build, start; started actions after every part is
 built; loops after every started action); shutdown order and `app.shutdown.drain`; health with
 `app.health.timeout`, criticality and the `app.health.critical` / `app.health.informational`
-overrides; the instance rules (unknown driver lists the registered names, unread keys fail start-up,
-`default` rules, single-driver defaults); every `Context` field and the `ClientId` and
+overrides; the instance rules (instances are named in code, `main` by default, and their keys are ordinary declared settings; `database.default` and `redis.default` are removed keys); every `Context` field and the `ClientId` and
 `ApplicationCode` patterns; every config rule (key grammar, types and kinds, sources and their
-order, `APP_ENV`, `config/application.yaml` and `application-{env}.yaml`, env names and the collision
+order, `APP_ENV`, `.env` and `.env.local` (strict format, read only for `local` and `test`), application defaults in code, env names and the collision
 check, durations and booleans, errors naming key and source and never a secret's text,
-`secrets.local.yaml` only for `local` and `test`, platform addressing and reserved components);
+a non-empty secret in `.env` refused, leftover YAML files refused, platform addressing and reserved components);
 commands (a claimed first argument runs after build without started actions or loops). The config
 and TSID vectors are run as they are for Rust.
 
@@ -90,9 +89,9 @@ and TSID vectors are run as they are for Rust.
 | `register`/`boot` hooks, `app.get(Class)` | `Module.declare` returns handles; services are built in the application's `build` | no container (design section 1.3) |
 | `AppBuilder.override` in test mode | tests pass fakes to their own `build` | no runtime type map |
 | `StartupException` thrown | `Result<_, StartupError>` with `problems: Problem[]`; `launch` prints one per line and returns exit code 1 | errors as values |
-| driver factories registered by name | each capability declares its drivers' key schemas, so `configure` checks every instance section; its own `build` constructs the driver named (as built in Rust R1) | the capability knows each driver's dependencies |
+| driver factories registered by name | PostgreSQL and Redis are the only drivers; `databaseModule({ instances })` and `redisModule({ instances })` declare each instance's keys as ordinary settings, and `configure` checks them | the capability knows each driver's dependencies |
 | `InstantSource`, `MonotonicClock` | `Clock { now(): Instant; monotonicMs(): number }`; `Instant` is a branded epoch-millisecond number with the framework's own RFC 3339 format and parse | scriptc's `Date` limits |
-| YAML reader keeps a duplicate key's last value | duplicate keys refused, as Rust does | Rust R1 finding; one documented difference with Java |
+| YAML configuration files | `.env` and `.env.local` (`docs/contracts/env-files.md`); the hand-written YAML reader stays only for `modules.yaml` | the owner ruled configuration is `.env` style |
 | health checks are `Callable`s with a timeout | `(signal) => Promise<CheckResult>` raced against `app.health.timeout`; the signal aborts on timeout | no preemption (design doubt 8) |
 | `Background` loops on virtual threads | `setTimeout` chains, one in flight per loop, fixed delay without overlap; a tick gets a `LoopTick` with an `AbortSignal` | single-threaded event loop |
 | a loop's `Error` (not `Exception`) stops it | a tick that returns `Err` is logged and the loop continues; a tick that **throws** is treated as Java's `Error`: logged, the loop stops, its health goes down | the closest equivalent of a programming error in a language where everything throws |

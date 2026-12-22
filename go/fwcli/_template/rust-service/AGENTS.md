@@ -11,7 +11,7 @@ framework, made by `seroni new --lang rust`. Where code lives:
   second aggregate is a second module beside it, declared and built in `src/app.rs` (skill
   `flowcatalyst-application-layout`).
 - `migrations/` holds SQL migrations; `fw-sql.toml` and `.sqlx/` hold the checked-SQL offline cache
-  (`.cargo/config.toml` sets `SQLX_OFFLINE = "true"`); `config/` holds settings; `web/openapi.json`
+  (`.cargo/config.toml` sets `SQLX_OFFLINE = "true"`); `.env` holds the settings that are not secrets (`.env.example` lists every setting; `cargo run -- config-schema --env` writes it); `web/openapi.json`
   is generated and committed; `tests/service.rs` holds integration and contract tests.
 
 ## Commands
@@ -41,8 +41,8 @@ framework, made by `seroni new --lang rust`. Where code lives:
 - A deadline or a reminder is a dispatch job with `scheduled_for`, added to the plan with
   `and_dispatch`, never a timer in memory. Its handler is on a named dispatch endpoint of its own,
   runs a use case with `run_joined` inside `delivery.once(..)`, which owns the transaction.
-- No secret in the repository: values come from environment variables or `config/secrets.local.yaml`
-  (read only when `APP_ENV` is `local` or `test`).
+- No secret in the repository: values come from environment variables or `.env.local`
+  (the `.env` files are read only when `APP_ENV` is `local` or `test`).
 - Never edit `web/openapi.json` or `.sqlx/` by hand; regenerate them with `make openapi` and
   `make sql-prepare`. Write fixed-shape queries as checked SQL (`sqlx::query!` / `sqlx::query_as!`,
   with `seroni_db::PgTimestamptz` for `TIMESTAMPTZ` columns).

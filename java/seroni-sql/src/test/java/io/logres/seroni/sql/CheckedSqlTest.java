@@ -309,14 +309,7 @@ class CheckedSqlTest {
     // so the span and the `query` label say which query it was and not only its first keyword.
     Map<String, String> generated = generateV1();
     ClassLoader loader = load(generated);
-    Files.writeString(
-        dir.resolve("application.yaml"),
-        """
-        database:
-          instances:
-            main: { url: %s, username: %s, password: %s }
-        """
-            .formatted(pg.jdbcUrl(), pg.username(), pg.password()));
+    pg.writeEnvFiles(dir, "main");
 
     App def = App.create("checked-sql", AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
     Databases.declare(def);

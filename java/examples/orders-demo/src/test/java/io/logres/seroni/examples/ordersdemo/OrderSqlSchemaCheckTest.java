@@ -36,7 +36,7 @@ class OrderSqlSchemaCheckTest {
     try (Running<OrdersDemo.Services> running =
         OrdersDemo.start(
             AppOptions.builder()
-                .configDirectory(Path.of("config"))
+                .configDirectory(Path.of(""))
                 .environment(pg.env())
                 .build())) {
       assertThat(OrderSqlImpl.QUERIES).hasSize(8);

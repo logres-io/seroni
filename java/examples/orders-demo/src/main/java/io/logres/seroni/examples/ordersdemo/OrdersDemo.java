@@ -23,7 +23,7 @@ import java.util.List;
 /**
  * Starts the application, places an order, adds two lines and cancels it, then lists the
  * client's orders. Run it with a PostgreSQL reachable at the address in
- * {@code config/application.yaml}.
+ * {@code .env}.
  */
 public final class OrdersDemo {
 

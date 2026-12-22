@@ -456,20 +456,18 @@ class SecretsTest {
   @Test
   void aLeftoverSecretsSectionFailsStartUpNamingTheCode() throws IOException {
     Files.writeString(
-        dir.resolve("application.yaml"),
-        "secrets:\n  default: env\n  instances:\n    env: { driver: env, prefix: CLIENT_SECRET_, cache-ttl: 1m }\n");
+        dir.resolve(".env"),
+        "SECRETS_INSTANCES_ENV_DRIVER=env\nSECRETS_INSTANCES_ENV_PREFIX=CLIENT_SECRET_\nSECRETS_INSTANCES_ENV_CACHE_TTL=1m\n");
     Throwable t =
         catchThrowable(
-            () -> start(b -> SecretResolver.builder(b).build(), Map.of("SECRETS_INSTANCES_ENV_CACHE_MAX", "5")));
+            () -> start(b -> SecretResolver.builder(b).build(), Map.of("SECRETS_DEFAULT", "env")));
     assertThat(t).isInstanceOf(StartupException.class);
     assertThat(((StartupException) t).problems())
         .extracting(Problem::key)
-        .containsExactlyInAnyOrder(
-            "secrets.default",
-            "secrets.instances.env.driver",
-            "secrets.instances.env.prefix",
-            "secrets.instances.env.cache-ttl",
-            "secrets.instances.env.cache-max");
-    assertThat(t.getMessage()).contains("SecretStores.env(prefix)");
+        .hasSize(4);
+    assertThat(t.getMessage())
+        .contains("SECRETS_INSTANCES_ENV_CACHE_TTL: moved to code:")
+        .contains("environment variable SECRETS_DEFAULT")
+        .contains("SecretStores.env(prefix)");
   }
 }

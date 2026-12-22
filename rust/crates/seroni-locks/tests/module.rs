@@ -17,9 +17,9 @@ use seroni_locks::{
 use seroni_redis::{RedisConnections, RedisModule};
 use tokio::time;
 
-fn app(yaml: &str) -> (AppBuilder, tempfile::TempDir) {
+fn app(dotenv: &str) -> (AppBuilder, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
-    fs::write(dir.path().join("application.yaml"), yaml).unwrap();
+    fs::write(dir.path().join(".env"), dotenv).unwrap();
     (
         AppBuilder::new(AppName::of("locks-test"))
             .config_dir(dir.path())
@@ -38,14 +38,14 @@ async fn three_drivers_from_configuration() {
         .unwrap();
     let redis = seroni_test::redis().await.unwrap();
     let (mut app, _dir) = app(&format!(
-        "database:\n  instances:\n    main: {{ url: \"{}\" }}\nredis:\n  instances:\n    default: {{ url: \"{}\" }}\n",
+        "DATABASE_INSTANCES_MAIN_URL=\"{}\"\nREDIS_INSTANCES_DEFAULT_URL=\"{}\"\n",
         db.url,
         redis.url(),
     ));
     let prefix = redis.unique_prefix();
     let (database, redis_decl, _locks_decl) = (
-        app.module(DatabaseModule),
-        app.module(RedisModule),
+        app.module(DatabaseModule::default()),
+        app.module(RedisModule::with_instances(["default"])),
         app.module(LocksModule),
     );
     let tokens = Arc::new(Mutex::new(Vec::new()));

@@ -1,3 +1,5 @@
+# Secrets: written by `logres init --framework`, never committed.
+.env.local
+# This machine's key for AUTH_COOKIE_KEYS, made by `make run`.
+.cookie-keys.local
 node_modules/
-config/secrets.local.yaml
-config/cookie-keys.local

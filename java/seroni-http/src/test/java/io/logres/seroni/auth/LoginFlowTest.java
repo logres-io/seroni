@@ -261,7 +261,7 @@ class LoginFlowTest {
     assertThat(first.jar).containsKey("__Host-fw_session");
 
     t.close();
-    java.nio.file.Files.writeString(dir.resolve("application.yaml"), "auth:\n  client-secret: \"  \"\n");
+    java.nio.file.Files.writeString(dir.resolve(".env.local"), "AUTH_CLIENT_SECRET=\"  \"\n");
     t = AuthApp.start(dir, b -> {}, Map.of());
     Browser second = t.browser();
     assertThat(second.signIn("/").status()).isEqualTo(302);

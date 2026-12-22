@@ -5,6 +5,7 @@ import {
   App,
   Secret,
   formatStartupError,
+  keyToEnvName,
   memoryEnvironment,
   memoryFileSystem,
   memoryLogger,
@@ -66,27 +67,12 @@ function typeOf(spec: SettingSpec<unknown>): string {
   return spec.format === "uri" ? "uri" : spec.type;
 }
 
-/** `{"a.b.c": "v"}` as nested YAML, one double-quoted scalar each. */
-function yamlOf(keys: Readonly<Record<string, string>>): string {
-  const tree: Record<string, unknown> = {};
-  for (const [dotted, value] of Object.entries(keys)) {
-    const parts = dotted.split(".");
-    let at = tree;
-    for (const part of parts.slice(0, -1)) at = (at[part] ??= {}) as Record<string, unknown>;
-    at[parts[parts.length - 1]!] = value;
-  }
-  const lines: string[] = [];
-  const write = (node: Record<string, unknown>, indent: string): void => {
-    for (const [k, v] of Object.entries(node)) {
-      if (typeof v === "string") lines.push(`${indent}${k}: ${JSON.stringify(v)}`);
-      else {
-        lines.push(`${indent}${k}:`);
-        write(v as Record<string, unknown>, `${indent}  `);
-      }
-    }
-  };
-  write(tree, "");
-  return `${lines.join("\n")}\n`;
+/** `{"a.b.c": "v"}` as one `NAME="value"` line each, NAME being the key's environment variable, in key order. */
+function envOf(keys: Readonly<Record<string, string>>): string {
+  return `${Object.keys(keys)
+    .sort()
+    .map((k) => `${keyToEnvName(k)}="${keys[k]!.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n")}"`)
+    .join("\n")}\n`;
 }
 
 /** A source as the vector names it: a file's name, or the word environment. */
@@ -129,7 +115,7 @@ describe("conformance/config/logres-keys.json", () => {
   for (const c of vector.cases) {
     it(c.name, async () => {
       const files: Record<string, string> = {};
-      for (const f of c.files ?? []) files[`config/${f.name}`] = yamlOf(f.keys);
+      for (const f of c.files ?? []) files[f.name] = envOf(f.keys);
       const logs = memoryLogger();
       const app = App.declare({
         name: "orders",
@@ -145,12 +131,15 @@ describe("conformance/config/logres-keys.json", () => {
         assert.equal(res.ok, false, "load should fail");
         if (res.ok) return;
         assert.deepEqual(warned, [], "a start-up that fails writes no warnings");
-        const want = c.expect.problems.map((p) => p.keys[0]!).sort();
-        const got = res.error.problems.map((p) => p.key ?? "").sort();
-        assert.deepEqual(got, want, formatStartupError(res.error));
-        for (const p of c.expect.problems) {
-          const found = res.error.problems.find((x) => x.key === p.keys[0])!;
-          for (const k of p.keys.slice(1)) assert.ok(found.message.includes(k), `${found.message} names ${k}`);
+        assert.equal(res.error.problems.length, c.expect.problems.length, formatStartupError(res.error));
+        for (const want of c.expect.problems) {
+          // the first is the problem's key, or the name in the file when that name is no setting
+          const found = res.error.problems.some(
+            (p) =>
+              (p.key === want.keys[0] || p.message.includes(want.keys[0]!)) &&
+              want.keys.slice(1).every((k) => `${p.key ?? ""} ${p.message}`.includes(k)),
+          );
+          assert.ok(found, `no problem names ${want.keys.join(", ")}: ${formatStartupError(res.error)}`);
         }
         return;
       }

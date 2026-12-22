@@ -65,7 +65,7 @@ class TicketsApiTest {
     // Comments are limited to 3 in a burst here, so the test can see the limit.
     running =
         TicketsWeb.start(
-            AppOptions.builder().configDirectory(Path.of("config")).environment(env).build(),
+            AppOptions.builder().configDirectory(Path.of("")).environment(env).build(),
             a -> a,
             new TicketsWeb.Tuning(new RateLimitPolicy(3, Duration.ofHours(1), 3), Duration.ofSeconds(30)));
     client = running.services().http().testClient();

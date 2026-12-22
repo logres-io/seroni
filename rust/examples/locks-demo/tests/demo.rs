@@ -20,7 +20,7 @@ async fn three_instances_report_and_shut_down_in_order() {
     let redis = seroni_test::redis().await.unwrap();
     // The committed configuration, with the servers overridden by environment variables.
     let mut app = AppBuilder::new(AppName::of("locks-demo"))
-        .config_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/config"))
+        .config_dir(env!("CARGO_MANIFEST_DIR"))
         .environment(Environment::from_pairs([
             ("DATABASE_INSTANCES_MAIN_URL", db.jdbc_url.as_str()),
             ("DATABASE_INSTANCES_MAIN_USERNAME", db.username.as_str()),

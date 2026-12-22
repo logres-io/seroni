@@ -35,6 +35,21 @@ impl Key {
         }
     }
 
+    /// A key made at run time, such as the key of an instance named in code
+    /// (`database.instances.<name>.url`). The text is kept for the life of the process, so make
+    /// one per declared key, not per use.
+    ///
+    /// # Errors
+    ///
+    /// When `text` is not a key.
+    pub fn from_text(text: &str) -> Result<Self, KeyError> {
+        if is_key(text) {
+            Ok(Self(Box::leak(text.to_owned().into_boxed_str())))
+        } else {
+            Err(KeyError(Box::leak(text.to_owned().into_boxed_str())))
+        }
+    }
+
     /// The key text.
     #[must_use]
     pub const fn as_str(&self) -> &'static str {

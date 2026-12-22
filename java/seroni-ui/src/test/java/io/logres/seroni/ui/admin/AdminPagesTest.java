@@ -162,7 +162,7 @@ class AdminPagesTest {
       sections.add(AdminSection.of("config", "Configuration", "/admin/config", perm("config", "view")).serving(get("/api/admin/config", "listAdminConfig", perm("config", "view"), r -> json(
           """
           {"environment":"test","total":1,"set":1,"defaulted":0,"unset":0,
-           "settings":[{"key":"app.health.timeout","module":"app","type":"DURATION","secret":false,"required":false,"state":"SET","source":"application.yaml","value":"PT3S","withheld":false,"description":"How long a health check may take"}],
+           "settings":[{"key":"app.health.timeout","module":"app","type":"DURATION","secret":false,"required":false,"state":"SET","source":".env","value":"PT3S","withheld":false,"description":"How long a health check may take"}],
            "health":{"ready":true,"checks":[]}}"""), STATE, Q)));
       sections.add(
           AdminSection.of("event-types", "Event types", "/admin/event-types", perm("event-types", "view"))

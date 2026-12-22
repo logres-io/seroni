@@ -166,7 +166,7 @@ class ObjectStoresTest {
 
   @Test
   void aLeftoverConfigKeyFailsStartup() throws IOException {
-    Files.writeString(dir.resolve("application.yaml"), "object-stores:\n  x: 1\n");
+    Files.writeString(dir.resolve(".env"), "OBJECT_STORES_X=1\n");
     Throwable t =
         catchThrowable(
             () ->

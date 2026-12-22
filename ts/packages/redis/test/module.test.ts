@@ -8,21 +8,23 @@ import {
   noopLogger,
   type Configured,
 } from "@seroni/core";
-import { RedisModule, type RedisDeclared } from "../src/index.ts";
+import { redisModule, RedisModule, type RedisDeclared } from "../src/index.ts";
 
 const REDIS_URL = process.env["FW_TEST_REDIS_URL"] ?? "";
 
+/** `dotenv` is `.env.local`, where the password is allowed; `instances` names them in code (`main` when absent). */
 async function configure(
-  yaml: string,
+  dotenv: string,
   env: Record<string, string> = {},
+  instances?: readonly string[],
 ): Promise<{ ok: true; configured: Configured; redis: RedisDeclared } | { ok: false; text: string; problems: number }> {
   const app = App.declare({
     name: "redistest",
-    fs: memoryFileSystem({ "config/application.yaml": yaml }),
+    fs: memoryFileSystem({ ".env.local": dotenv }),
     env: memoryEnvironment({ APP_ENV: "test", ...env }),
     logger: noopLogger(),
   });
-  const redis = app.module(RedisModule);
+  const redis = app.module(instances === undefined ? RedisModule : redisModule({ instances }));
   const res = await app.configure();
   if (!res.ok) return { ok: false, text: formatStartupError(res.error), problems: res.error.problems.length };
   return { ok: true, configured: res.value, redis };
@@ -31,7 +33,7 @@ async function configure(
 describe("RedisModule", () => {
   it("reads defaults, connects, runs commands under a random prefix, reports health, closes", async () => {
     assert.notEqual(REDIS_URL, "", "FW_TEST_REDIS_URL must name the test Redis");
-    const c = await configure(`redis:\n  instances:\n    cache:\n      url: ${REDIS_URL}\n`);
+    const c = await configure(`REDIS_INSTANCES_CACHE_URL=${REDIS_URL}\n`, {}, ["cache"]);
     assert.equal(c.ok, true);
     if (!c.ok) return;
     const conns = await c.redis.connect(c.configured.boot);
@@ -49,37 +51,38 @@ describe("RedisModule", () => {
     for (const h of c.configured.shutdownHooks) await h.fn();
   });
 
-  it("takes the full YAML: password, timeout, pool, two instances, a named default, env over YAML", async () => {
+  it("takes the full file: password, timeout, pool, two instances, the first named in code the default, env over the file", async () => {
     assert.notEqual(REDIS_URL, "");
     const c = await configure(
       [
-        "redis:",
-        "  default: b",
-        "  instances:",
-        "    a: { url: 'redis://127.0.0.1:1', timeout: 250ms, pool: { max: 2 } }",
-        "    b:",
-        "      url: 'redis://127.0.0.1:1'",
-        '      password: "pw-not-needed"',
+        "REDIS_INSTANCES_A_URL=redis://127.0.0.1:1",
+        "REDIS_INSTANCES_A_TIMEOUT=250ms",
+        "REDIS_INSTANCES_A_POOL_MAX=2",
+        "REDIS_INSTANCES_B_URL=redis://127.0.0.1:1",
+        'REDIS_INSTANCES_B_PASSWORD="pw-not-needed"',
         "",
       ].join("\n"),
       { REDIS_INSTANCES_A_URL: REDIS_URL, REDIS_INSTANCES_B_URL: REDIS_URL },
+      ["b", "a"],
     );
     assert.equal(c.ok, true);
     if (!c.ok) return;
-    const section = c.configured.config.instances("redis");
-    assert.equal(section.default, "b");
-    assert.deepEqual(section.names, ["a", "b"]);
+    assert.deepEqual(c.redis.names, ["b", "a"]);
     const st = c.configured.config.statuses();
     assert.equal(st.find((s) => s.key === "redis.instances.a.url")?.source, "environment variable REDIS_INSTANCES_A_URL");
+    assert.equal(st.find((s) => s.key === "redis.instances.a.pool.max")?.value, "2");
     assert.equal(JSON.stringify(st).includes("pw-not-needed"), false);
     // the server has no password set; a password sent to it is refused, and the message never shows it
     const conns = await c.redis.connect(c.configured.boot);
     if (!conns.ok) assert.equal(formatStartupError(conns.error).includes("pw-not-needed"), false);
-    else await conns.value.close();
+    else {
+      assert.equal(conns.value.defaultInstance(), conns.value.get("b"));
+      await conns.value.close();
+    }
   });
 
   it("applies pool.max: commands sent at the same time share that many connections", async () => {
-    const c = await configure(`redis:\n  instances:\n    main: { url: '${REDIS_URL}', pool: { max: 2 } }\n`);
+    const c = await configure(`REDIS_INSTANCES_MAIN_URL=${REDIS_URL}\nREDIS_INSTANCES_MAIN_POOL_MAX=2\n`);
     assert.ok(c.ok);
     const conns = await c.redis.connect(c.configured.boot);
     assert.ok(conns.ok);
@@ -90,7 +93,7 @@ describe("RedisModule", () => {
   });
 
   it("times each command by instance and name, and counts the failures but not a missing key", async () => {
-    const c = await configure(`redis:\n  instances:\n    main: { url: '${REDIS_URL}' }\n`);
+    const c = await configure(`REDIS_INSTANCES_MAIN_URL=${REDIS_URL}\n`);
     assert.ok(c.ok);
     const conns = await c.redis.connect(c.configured.boot);
     assert.ok(conns.ok);
@@ -132,16 +135,20 @@ describe("RedisModule", () => {
   it("refuses each wrong value and reports them together", async () => {
     const c = await configure(
       [
-        "redis:",
-        "  instances:",
-        "    a: { url: 'http://h' }",
-        "    b: { url: 'redis://h/notanumber' }",
-        "    c: { url: 'redis://h', timeout: 0s }",
-        "    d: { url: 'redis://h', timeout: 6m }",
-        "    e: { url: 'redis://h', pool: { max: 0 } }",
-        "    f: { url: 'redis://h', pool: { max: 1001 } }",
+        "REDIS_INSTANCES_A_URL=http://h",
+        "REDIS_INSTANCES_B_URL=redis://h/notanumber",
+        "REDIS_INSTANCES_C_URL=redis://h",
+        "REDIS_INSTANCES_C_TIMEOUT=0s",
+        "REDIS_INSTANCES_D_URL=redis://h",
+        "REDIS_INSTANCES_D_TIMEOUT=6m",
+        "REDIS_INSTANCES_E_URL=redis://h",
+        "REDIS_INSTANCES_E_POOL_MAX=0",
+        "REDIS_INSTANCES_F_URL=redis://h",
+        "REDIS_INSTANCES_F_POOL_MAX=1001",
         "",
       ].join("\n"),
+      {},
+      ["a", "b", "c", "d", "e", "f"],
     );
     assert.equal(c.ok, false);
     if (c.ok) return;
@@ -152,7 +159,9 @@ describe("RedisModule", () => {
     assert.equal(c.problems >= 4, true);
 
     const c2 = await configure(
-      "redis:\n  default: a\n  instances:\n    a: { url: 'http://h:secretpw@h' }\n    b: { url: 'redis://h/notanumber' }\n    g: { url: 'nonsense' }\n",
+      "REDIS_INSTANCES_A_URL=http://h:secretpw@h\nREDIS_INSTANCES_B_URL=redis://h/notanumber\nREDIS_INSTANCES_G_URL=nonsense\n",
+      {},
+      ["a", "b", "g"],
     );
     assert.equal(c2.ok, true);
     if (!c2.ok) return;
@@ -166,20 +175,29 @@ describe("RedisModule", () => {
     assert.equal(t.includes("secretpw"), false);
   });
 
-  it("refuses an unknown key, a leftover driver and a missing url", async () => {
+  it("refuses an unknown name, a leftover driver, a missing url and the removed default", async () => {
     const c = await configure(
-      "redis:\n  instances:\n    a: { url: 'redis://h', driver: redis, tls: true }\n    b: { timeout: 1s }\n",
+      "REDIS_INSTANCES_A_URL=redis://h\nREDIS_INSTANCES_A_DRIVER=redis\nREDIS_INSTANCES_A_TLS=true\nREDIS_INSTANCES_B_TIMEOUT=1s\n",
+      { REDIS_DEFAULT: "a" },
+      ["a", "b"],
     );
     assert.equal(c.ok, false);
     if (c.ok) return;
-    assert.match(c.text, /redis\.instances\.a\.driver'.*moved to code/);
-    assert.match(c.text, /redis\.instances\.a\.tls'.*unknown key for Redis instance 'a'/);
-    assert.match(c.text, /redis\.instances\.b\.url': missing required key/);
+    assert.match(c.text, /REDIS_INSTANCES_A_DRIVER: moved to code/);
+    assert.match(c.text, /REDIS_INSTANCES_A_TLS: unknown setting; the closest declared names are REDIS_INSTANCES_A_/);
+    assert.match(c.text, /redis\.instances\.b\.url': missing required setting/);
+    assert.match(c.text, /redis\.default' \(from environment variable REDIS_DEFAULT\): moved to code: the first instance named in code/);
+  });
+
+  it("declares main when no instance is named, so its url is required", async () => {
+    const c = await configure("");
+    assert.equal(c.ok, false);
+    if (!c.ok) assert.match(c.text, /redis\.instances\.main\.url': missing required setting; set it in \.env \(local and test only\) or as environment variable REDIS_INSTANCES_MAIN_URL/);
   });
 
   it("an instance that cannot be reached fails start-up naming it, without the password", async () => {
     const c = await configure(
-      "redis:\n  instances:\n    main:\n      url: redis://127.0.0.1:1\n      password: hunter2pw\n      timeout: 300ms\n",
+      "REDIS_INSTANCES_MAIN_URL=redis://127.0.0.1:1\nREDIS_INSTANCES_MAIN_PASSWORD=hunter2pw\nREDIS_INSTANCES_MAIN_TIMEOUT=300ms\n",
     );
     assert.equal(c.ok, true);
     if (!c.ok) return;

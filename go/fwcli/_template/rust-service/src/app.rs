@@ -135,7 +135,7 @@ impl DeclarationCommand for OpenApiCommand {
 }
 
 /// Declared module handles collected before configuration loads.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct Declared {
     /// Database module handle.
     pub database: DatabaseDeclared,
@@ -147,7 +147,7 @@ pub struct Declared {
 
 /// Declares all modules of this service onto `app`.
 pub fn declare(app: &mut AppBuilder) -> Declared {
-    let database = app.module(DatabaseModule);
+    let database = app.module(DatabaseModule::default());
     app.module(OutboxModule);
     app.module(LocksModule);
     let logres = app.module(LogresSettings);
@@ -160,10 +160,18 @@ pub fn declare(app: &mut AppBuilder) -> Declared {
     }
 }
 
+/// The application's defaults: the values that are the same in every deployment, above each
+/// setting's own default and below `.env`, `.env.local` and the environment, so a deployment can
+/// still change every one. Keys, not environment names; never a secret.
+#[must_use]
+pub fn defaults() -> Vec<(&'static str, &'static str)> {
+    vec![("logres.application", APPLICATION_CODE)]
+}
+
 /// Creates a new [`AppBuilder`] for this service with all modules declared.
 #[must_use]
 pub fn new_app() -> (AppBuilder, Declared) {
-    let mut app = AppBuilder::new(AppName::of(APPLICATION_CODE));
+    let mut app = AppBuilder::new(AppName::of(APPLICATION_CODE)).defaults(defaults());
     let declared = declare(&mut app);
     (app, declared)
 }

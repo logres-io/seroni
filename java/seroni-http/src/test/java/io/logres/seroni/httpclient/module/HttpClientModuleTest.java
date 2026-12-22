@@ -92,15 +92,15 @@ class HttpClientModuleTest {
     return "http://127.0.0.1:" + server.getAddress().getPort();
   }
 
-  Running<ServiceClients> start(String yaml, Map<String, String> env) throws IOException {
-    Files.writeString(dir.resolve("application.yaml"), yaml);
+  Running<ServiceClients> start(String dotenv, Map<String, String> env) throws IOException {
+    Files.writeString(dir.resolve(".env"), dotenv);
     App fw = App.create("test", AppOptions.builder().configDirectory(dir).environment(env).build());
     ServiceClients.declare(fw);
     return fw.start(ServiceClients::build);
   }
 
-  StartupException failure(String yaml, Map<String, String> env) {
-    Throwable t = catchThrowable(() -> start(yaml, env).close());
+  StartupException failure(String dotenv, Map<String, String> env) {
+    Throwable t = catchThrowable(() -> start(dotenv, env).close());
     assertThat(t).isInstanceOf(StartupException.class);
     return (StartupException) t;
   }
@@ -148,7 +148,7 @@ class HttpClientModuleTest {
 
   @Test
   void builderBuildsTheRegistryToo() throws IOException {
-    Files.writeString(dir.resolve("application.yaml"), "");
+    Files.writeString(dir.resolve(".env"), "");
     App fw = App.create("test", AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
     ServiceClients.declare(fw);
     try (var app = fw.start(boot -> ServiceClients.builder(boot).build())) {
@@ -165,13 +165,11 @@ class HttpClientModuleTest {
   @Test
   void urlAndCredentialsComeFromAppDeclaredSettings() throws IOException {
     Files.writeString(
-        dir.resolve("application.yaml"),
+        dir.resolve(".env"),
         """
-        demo:
-          platform:
-            base-url: %1$s
-            token-url: %1$s/oauth/token
-            client-id: orders-service
+        DEMO_PLATFORM_BASE_URL=%1$s
+        DEMO_PLATFORM_TOKEN_URL=%1$s/oauth/token
+        DEMO_PLATFORM_CLIENT_ID=orders-service
         """
             .formatted(base()));
     App fw =
@@ -291,7 +289,7 @@ class HttpClientModuleTest {
 
   @Test
   void theEngineSettingsComeFromAFileAndTheEnvironmentOverridesIt() throws IOException {
-    String yaml = "http-client:\n  event-loops: 4\n  max-connections-per-host: 7\n";
+    String yaml = "HTTP_CLIENT_EVENT_LOOPS=4\nHTTP_CLIENT_MAX_CONNECTIONS_PER_HOST=7\n";
     try (var app = start(yaml, Map.of())) {
       assertThat(settingValue(app.config(), "http-client.event-loops")).isEqualTo("4");
       assertThat(settingValue(app.config(), "http-client.max-connections-per-host")).isEqualTo("7");
@@ -304,11 +302,11 @@ class HttpClientModuleTest {
 
   @Test
   void theEngineSettingsAcceptTheirLimits() throws IOException {
-    try (var app = start("http-client: { event-loops: 1, max-connections-per-host: 1 }\n", Map.of())) {
+    try (var app = start("HTTP_CLIENT_EVENT_LOOPS=1\nHTTP_CLIENT_MAX_CONNECTIONS_PER_HOST=1\n", Map.of())) {
       assertThat(settingValue(app.config(), "http-client.event-loops")).isEqualTo("1");
       assertThat(settingValue(app.config(), "http-client.max-connections-per-host")).isEqualTo("1");
     }
-    try (var app = start("http-client: { event-loops: 64, max-connections-per-host: 1000 }\n", Map.of())) {
+    try (var app = start("HTTP_CLIENT_EVENT_LOOPS=64\nHTTP_CLIENT_MAX_CONNECTIONS_PER_HOST=1000\n", Map.of())) {
       assertThat(settingValue(app.config(), "http-client.event-loops")).isEqualTo("64");
       assertThat(settingValue(app.config(), "http-client.max-connections-per-host")).isEqualTo("1000");
     }
@@ -325,51 +323,47 @@ class HttpClientModuleTest {
       });
     }
     for (String bad : new String[] {"0", "1001"}) {
-      StartupException e = failure("http-client:\n  max-connections-per-host: " + bad + "\n", Map.of());
+      StartupException e = failure("HTTP_CLIENT_MAX_CONNECTIONS_PER_HOST=" + bad + "\n", Map.of());
       assertThat(e.problems()).singleElement().satisfies(p -> {
         assertThat(p.key()).isEqualTo("http-client.max-connections-per-host");
         assertThat(p.message()).contains("1 to 1000").contains(bad);
       });
     }
     // both wrong: both reported
-    assertThat(failure("http-client: { event-loops: 0, max-connections-per-host: 0 }\n", Map.of()).problems())
+    assertThat(failure("HTTP_CLIENT_EVENT_LOOPS=0\nHTTP_CLIENT_MAX_CONNECTIONS_PER_HOST=0\n", Map.of()).problems())
         .hasSize(2);
   }
 
   @Test
-  void aMisspeltHttpClientKeyFailsAsUnknownUnderClaimedComponent() {
-    StartupException e = failure("http-client:\n  event-loop: 3\n", Map.of());
-    assertThat(e.problems()).extracting(Problem::key).containsExactly("http-client.event-loop");
-    assertThat(e.getMessage()).doesNotContain("moved to code").contains("unknown key");
+  void aMisspeltHttpClientNameFailsAsUnknownUnderClaimedComponent() {
+    StartupException e = failure("HTTP_CLIENT_EVENT_LOOP=3\n", Map.of());
+    assertThat(e.getMessage())
+        .doesNotContain("moved to code")
+        .contains("HTTP_CLIENT_EVENT_LOOP: unknown setting")
+        .contains("HTTP_CLIENT_EVENT_LOOPS");
   }
 
   @Test
-  void httpClientsSectionInYamlFailsStartUpAsRemoved() {
+  void httpClientsNamesInDotenvFailStartUpAsRemoved() {
     StartupException e =
         failure(
             """
-            http-clients:
-              default: x
-              instances:
-                x:
-                  base-url: %s
-                  request-timeout: 5s
-                  auth: { token: t }
+            HTTP_CLIENTS_DEFAULT=x
+            HTTP_CLIENTS_INSTANCES_X_BASE_URL=%s
+            HTTP_CLIENTS_INSTANCES_X_REQUEST_TIMEOUT=5s
             """
                 .formatted(base()),
             Map.of());
-    assertThat(e.problems())
-        .extracting(Problem::key)
-        .containsExactlyInAnyOrder(
-            "http-clients.default",
-            "http-clients.instances.x.base-url",
-            "http-clients.instances.x.request-timeout",
-            "http-clients.instances.x.auth.token");
+    assertThat(e.problems()).hasSize(3);
+    assertThat(e.getMessage())
+        .contains("HTTP_CLIENTS_DEFAULT")
+        .contains("HTTP_CLIENTS_INSTANCES_X_BASE_URL")
+        .contains("HTTP_CLIENTS_INSTANCES_X_REQUEST_TIMEOUT");
     assertThat(e.problems())
         .allSatisfy(
             p ->
                 assertThat(p.message())
-                    .startsWith("moved to code: ")
+                    .contains(": moved to code: ")
                     .contains("ServiceClients.register(ServiceOptions)")
                     .contains("/framework/core/config/#migrating-older-configuration"));
   }
