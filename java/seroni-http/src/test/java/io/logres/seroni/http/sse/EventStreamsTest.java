@@ -1,6 +1,7 @@
 package io.logres.seroni.http.sse;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 
 import io.logres.seroni.http.Method;
@@ -192,18 +193,19 @@ class EventStreamsTest {
   }
 
   @Test
-  void aFailingReplayEndsTheStreamSoTheClientReconnects() throws Exception {
+  void aFailingReplayFailsTheStreamSoTheServerCutsItOff() {
     EventStreams streams = new EventStreams(Duration.ofSeconds(30));
-    TestResponse r =
+    CompletableFuture<TestResponse> response =
         open(
-                streams,
-                (a, l) -> {
-                  throw new IllegalStateException("database away");
-                },
-                Map.of("Last-Event-ID", "1"),
-                "/events")
-            .get(5, TimeUnit.SECONDS);
-    assertThat(r.body()).isEqualTo(RETRY);
+            streams,
+            (a, l) -> {
+              throw new IllegalStateException("database away");
+            },
+            Map.of("Last-Event-ID", "1"),
+            "/events");
+    assertThatThrownBy(() -> response.get(5, TimeUnit.SECONDS))
+        .hasStackTraceContaining("an event stream's replay after id 1 failed")
+        .hasStackTraceContaining("database away");
     assertThat(streams.open()).isZero();
   }
 

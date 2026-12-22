@@ -15,8 +15,6 @@ import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Predicate;
 import org.jspecify.annotations.Nullable;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 /**
  * Server-sent event streams: one instance per application (the HTTP module provides it), which the
@@ -31,9 +29,10 @@ import org.slf4j.LoggerFactory;
  *   <li>sends a {@code : ping} comment whenever it has been idle for the heartbeat, so proxies keep
  *       it open and a client that went away is noticed;
  *   <li>ends when the client goes, when it falls more than {@link #BUFFER} events behind (the
- *       client reconnects with its last id), when the replay fails, and on {@link #closeAll}, which
- *       the HTTP module runs when shutdown begins, before the drain (so open streams do not hold
- *       the drain for its grace).
+ *       client reconnects with its last id) and on {@link #closeAll}, which the HTTP module runs
+ *       when shutdown begins, before the drain (so open streams do not hold the drain for its
+ *       grace);
+ *   <li>is cut off when the replay fails, so the client reconnects.
  * </ul>
  *
  * <pre>{@code
@@ -52,7 +51,6 @@ import org.slf4j.LoggerFactory;
  */
 public final class EventStreams {
 
-  private static final Logger LOG = LoggerFactory.getLogger(EventStreams.class);
 
   /** The heartbeat the HTTP module uses unless {@code http.sse.heartbeat} says otherwise. */
   public static final Duration DEFAULT_HEARTBEAT = Duration.ofSeconds(25);
@@ -182,12 +180,13 @@ public final class EventStreams {
         List<SseEvent> missed;
         try {
           missed = replay.after(lastEventId, REPLAY_LIMIT);
-        } catch (Exception e) {
-          if (e instanceof InterruptedException) {
-            Thread.currentThread().interrupt();
-          }
-          LOG.warn("an event stream's replay after id {} failed; ending the stream", lastEventId, e);
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt(); // the drain's grace ran out
           return;
+        } catch (Exception e) {
+          // the server logs it and cuts the connection off, upon which the client connects again
+          throw new IllegalStateException(
+              "an event stream's replay after id " + lastEventId + " failed", e);
         }
         for (SseEvent event : missed) {
           if (event.id() > sent) {
