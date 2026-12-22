@@ -10,7 +10,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"seroni.logres.io/go/database"
 	"seroni.logres.io/go/errlog"
 	"seroni.logres.io/go/fw"
 	"seroni.logres.io/go/internal/dbtx"
@@ -44,6 +43,7 @@ func (w *Workflows) Deliver(ctx context.Context, cx fw.Context, d Delivery) (Dis
 	return t.answer, err
 }
 
+// turn is what one step of a delivery came to.
 type turn struct {
 	again    bool
 	answer   Disposition
@@ -51,6 +51,29 @@ type turn struct {
 	state    RunState
 	current  StateName
 	changed  bool
+}
+
+// visit is one visit of a delivery to the state a run is in: what the engine's functions work on
+// together. The run's lock is held by tx; an external state's handler runs without one (tx is nil).
+type visit struct {
+	cx  fw.Context
+	tx  pgx.Tx
+	rec *runRecord
+	// def, sd and meta are set once the run's state is about to be executed
+	def  *workflowDef
+	sd   *stateDef
+	meta RunMeta
+	// began is when the delivery began: its time budget counts from there
+	began time.Time
+	// startedAt and finishedAt are the attempt's own times, for the ledger
+	startedAt, finishedAt time.Time
+}
+
+// cause is what made a wait state's transition: the signal taken, or its timeout. It is empty for the
+// transition of any other state.
+type cause struct {
+	token, actor string
+	timedOut     bool
 }
 
 func (w *Workflows) deliver(ctx context.Context, cx fw.Context, d Delivery) (turn, error) {
@@ -106,6 +129,7 @@ func (w *Workflows) turn(ctx context.Context, cx fw.Context, d Delivery, began t
 		w.log.WarnContext(ctx, "workflow: delivery names a run this client does not have; acknowledged", "run", d.Run)
 		return turn{answer: ack()}, nil
 	}
+	v := visit{cx: cx, tx: tx, rec: rec, began: began}
 	here := turn{workflow: rec.workflow, state: rec.state, current: rec.currentState}
 	if rec.startTraceparent != "" {
 		trace.SpanFromContext(ctx).SetAttr(trace.String("fw.workflow.start_traceparent", rec.startTraceparent))
@@ -138,7 +162,7 @@ func (w *Workflows) turn(ctx context.Context, cx fw.Context, d Delivery, began t
 			here.answer = retryIn(rec.deadlineAt.Sub(now))
 			return here, nil
 		}
-		return w.endRun(ctx, cx, tx, rec, StateFailed, CodeTimedOut, "Workflow exceeded its overall deadline.", "", now)
+		return w.endRun(ctx, v, StateFailed, CodeTimedOut, "Workflow exceeded its overall deadline.", "", now)
 	}
 
 	// Stale delivery seq guard (unless an immediate wake is due after a sleep/retry hop).
@@ -152,11 +176,11 @@ func (w *Workflows) turn(ctx context.Context, cx fw.Context, d Delivery, began t
 
 	// Cancel mark takes priority before running another state.
 	if rec.cancelAt != nil {
-		return w.endRun(ctx, cx, tx, rec, StateCancelled, "", rec.cancelReason, rec.cancelBy, now)
+		return w.endRun(ctx, v, StateCancelled, "", rec.cancelReason, rec.cancelBy, now)
 	}
 	// Overall run deadline check.
 	if rec.deadlineAt != nil && !now.Before(*rec.deadlineAt) {
-		return w.endRun(ctx, cx, tx, rec, StateFailed, CodeTimedOut, "Workflow exceeded its overall deadline.", "", now)
+		return w.endRun(ctx, v, StateFailed, CodeTimedOut, "Workflow exceeded its overall deadline.", "", now)
 	}
 
 	def := w.def(rec.workflow)
@@ -219,12 +243,12 @@ func (w *Workflows) turn(ctx context.Context, cx fw.Context, d Delivery, began t
 
 	// Guard max transitions.
 	if rec.transitions >= def.spec.maxTransitions {
-		return w.endRun(ctx, cx, tx, rec, StateFailed, CodeMaxTransitions, "Workflow exceeded its maximum number of transitions.", "", now)
+		return w.endRun(ctx, v, StateFailed, CodeMaxTransitions, "Workflow exceeded its maximum number of transitions.", "", now)
 	}
 
 	sd := def.states[rec.currentState]
 	if sd == nil {
-		return w.endRun(ctx, cx, tx, rec, StateFailed, CodeUnknownState, fmt.Sprintf("State %q is not defined.", rec.currentState), "", now)
+		return w.endRun(ctx, v, StateFailed, CodeUnknownState, fmt.Sprintf("State %q is not defined.", rec.currentState), "", now)
 	}
 
 	attrs, err := readAttrs(ctx, tx, rec.id, rec.client)
@@ -247,98 +271,125 @@ func (w *Workflows) turn(ctx context.Context, cx fw.Context, d Delivery, began t
 		meta.lastError = &LastError{State: StateName(rec.errorStep), Code: rec.errorCode, Message: rec.errorMessage}
 	}
 
+	v.def, v.sd, v.meta = def, sd, meta
 	switch sd.kind {
 	case StateKindTx:
-		return w.execTxState(ctx, cx, tx, rec, def, sd, meta, began)
+		return w.execTxState(ctx, v)
 	case StateKindWait:
-		return w.execWaitState(ctx, cx, tx, rec, def, sd, meta, began)
+		return w.execWaitState(ctx, v)
 	case StateKindExternal:
 		// External state runs OUTSIDE any DB transaction! Release this read tx first.
-		attempt := rec.stateAttempts + 1
-		snapshot := *rec
+		v.tx = nil
 		_ = tx.Rollback(context.WithoutCancel(ctx))
-		return w.execExternalState(ctx, cx, &snapshot, def, sd, meta, attempt, began)
+		return w.execExternalState(ctx, v)
 	default:
-		return w.endRun(ctx, cx, tx, rec, StateFailed, CodeUnknownState, "Unsupported state kind.", "", now)
+		return w.endRun(ctx, v, StateFailed, CodeUnknownState, "Unsupported state kind.", "", now)
 	}
 }
 
-func (w *Workflows) execTxState(ctx context.Context, cx fw.Context, tx pgx.Tx, rec *runRecord, def *workflowDef, sd *stateDef, meta RunMeta, began time.Time) (turn, error) {
+func (w *Workflows) execTxState(ctx context.Context, v visit) (turn, error) {
+	rec, sd := v.rec, v.sd
 	stepCtx, span := trace.Start(ctx, "workflow.state "+string(sd.name),
 		trace.String("fw.workflow.state_kind", string(sd.kind)),
 		trace.Int("fw.workflow.attempt", int64(rec.stateAttempts+1)),
 	)
 	defer span.End()
 
-	startedAt := w.clock.Now()
-	tr, err := safelyTx(stepCtx, cx, dbtx.New(tx), sd, meta, rec.data)
-	finishedAt := w.clock.Now()
-	w.stateTime.With(rec.workflow, string(sd.name)).Record(finishedAt.Sub(startedAt))
+	v.startedAt = w.clock.Now()
+	tr, err := safelyTx(stepCtx, v.cx, v.tx, sd, v.meta, rec.data)
+	v.finishedAt = w.clock.Now()
+	w.stateTime.With(rec.workflow, string(sd.name)).Record(v.finishedAt.Sub(v.startedAt))
 
 	if err != nil {
 		span.Fail(err)
-		_ = tx.Rollback(context.WithoutCancel(ctx))
-		return w.handleStateFailure(ctx, cx, rec, def, sd, err, startedAt, finishedAt)
+		_ = v.tx.Rollback(context.WithoutCancel(ctx))
+		return w.handleStateFailure(ctx, v, err)
 	}
-	return w.applyTransition(ctx, cx, tx, rec, def, sd, tr, "", "", startedAt, finishedAt, began)
+	return w.applyTransition(ctx, v, tr, cause{})
 }
 
-func (w *Workflows) execExternalState(ctx context.Context, cx fw.Context, rec *runRecord, def *workflowDef, sd *stateDef, meta RunMeta, attempt int, began time.Time) (turn, error) {
+func (w *Workflows) execExternalState(ctx context.Context, v visit) (turn, error) {
+	rec, sd := v.rec, v.sd
+	attempt := rec.stateAttempts + 1
 	stepCtx, span := trace.Start(ctx, "workflow.state "+string(sd.name),
 		trace.String("fw.workflow.state_kind", string(sd.kind)),
 		trace.Int("fw.workflow.attempt", int64(attempt)),
 	)
 	defer span.End()
 
-	callCtx, cancel := context.WithTimeout(stepCtx, sd.stepTimeout)
-	defer cancel()
-
-	startedAt := w.clock.Now()
-	tr, err := safelyExt(callCtx, cx, sd, meta, attempt, sd.maxAttempts, rec.data)
-	finishedAt := w.clock.Now()
-	w.stateTime.With(rec.workflow, string(sd.name)).Record(finishedAt.Sub(startedAt))
+	v.startedAt = w.clock.Now()
+	tr, err := callExternal(stepCtx, v.cx, sd, v.meta, attempt, rec.data)
+	v.finishedAt = w.clock.Now()
+	w.stateTime.With(rec.workflow, string(sd.name)).Record(v.finishedAt.Sub(v.startedAt))
 
 	if err != nil {
 		span.Fail(err)
-		return w.handleStateFailure(ctx, cx, rec, def, sd, err, startedAt, finishedAt)
+		return w.handleStateFailure(ctx, v, err)
 	}
 
-	// Re-acquire advisory lock & verify record hasn't moved before committing the external outcome.
-	commitCtx, cancelCommit := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
-	defer cancelCommit()
-	tx, err := w.db.Pool().Begin(commitCtx)
+	return w.recordOutcome(ctx, v, func(ctx context.Context, fresh visit) (turn, error) {
+		return w.applyTransition(ctx, fresh, tr, cause{})
+	})
+}
+
+// recordOutcome records what an attempt led to when the attempt no longer holds the run: an external
+// state's, which ran without the lock, and any failed attempt's, whose transaction is rolled back.
+// record gets the visit with a new transaction that holds the run's lock, and the run as it is now.
+//
+// Delivery is at least once, so another delivery may have run the same state meanwhile. v.rec is the
+// run as the attempt began: when it has moved on since, or has ended, the state it was in is decided
+// already, and this outcome is dropped, success and failure alike (contract section 7a, item 2).
+func (w *Workflows) recordOutcome(ctx context.Context, v visit, record func(ctx context.Context, fresh visit) (turn, error)) (turn, error) {
+	rec := v.rec
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
+	defer cancel()
+	tx, err := w.db.Pool().Begin(ctx)
 	if err != nil {
 		return turn{}, err
 	}
-	defer func() { _ = tx.Rollback(context.WithoutCancel(commitCtx)) }()
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 
 	var locked bool
-	if err := tx.QueryRow(commitCtx, lockRunSQL, rec.id).Scan(&locked); err != nil {
+	if err := tx.QueryRow(ctx, lockRunSQL, rec.id).Scan(&locked); err != nil {
 		return turn{}, err
 	}
 	if !locked {
 		return turn{answer: retryIn(busyDelay)}, nil
 	}
-	fresh, err := readRun(commitCtx, tx, rec.id, rec.client)
-	if err != nil || fresh == nil || fresh.state.Terminal() || fresh.transitions != rec.transitions || fresh.currentState != rec.currentState {
-		return turn{workflow: rec.workflow, state: rec.state, current: rec.currentState}, err
+	fresh, err := readRun(ctx, tx, rec.id, rec.client)
+	if err != nil {
+		return turn{}, err
 	}
-	return w.applyTransition(commitCtx, cx, tx, fresh, def, sd, tr, "", "", startedAt, finishedAt, began)
+	if fresh == nil {
+		return turn{workflow: rec.workflow, state: rec.state, current: rec.currentState}, nil
+	}
+	if fresh.state.Terminal() || fresh.transitions != rec.transitions || fresh.currentState != rec.currentState {
+		w.log.InfoContext(ctx, "workflow: the run moved on while this attempt ran; its outcome is dropped",
+			slog.String("run", rec.id), slog.String("workflow", rec.workflow), slog.String("state", string(rec.currentState)))
+		return turn{workflow: fresh.workflow, state: fresh.state, current: fresh.currentState}, nil
+	}
+	v.tx, v.rec = tx, fresh
+	return record(ctx, v)
 }
 
-func (w *Workflows) execWaitState(ctx context.Context, cx fw.Context, tx pgx.Tx, rec *runRecord, def *workflowDef, sd *stateDef, meta RunMeta, began time.Time) (turn, error) {
+func (w *Workflows) execWaitState(ctx context.Context, v visit) (turn, error) {
+	cx, tx, rec, sd := v.cx, v.tx, v.rec, v.sd
 	startedAt := w.clock.Now()
-	ws, err := sd.runWait(meta, rec.data)
+	v.startedAt = startedAt
+	ws, err := safelyWait(sd, v.meta, rec.data)
 	if err != nil {
-		return w.endRun(ctx, cx, tx, rec, StateFailed, CodeDecodeFailed, "Failed to evaluate wait state.", "", startedAt)
+		w.log.ErrorContext(ctx, "workflow: the wait's function failed; the run ends", append([]any{
+			slog.String("run", rec.id), slog.String("workflow", rec.workflow), slog.String("state", string(sd.name)),
+		}, errlog.Args(err)...)...)
+		return w.endRun(ctx, v, StateFailed, CodeDecodeFailed, "Failed to evaluate wait state.", "", startedAt)
 	}
 	if len(ws.branches) == 0 {
-		return w.endRun(ctx, cx, tx, rec, StateFailed, CodeUnknownState, "Wait state declared no signal branches.", "", startedAt)
+		return w.endRun(ctx, v, StateFailed, CodeUnknownState, "Wait state declared no signal branches.", "", startedAt)
 	}
 	// A timeout whose target the state did not declare (TimeoutTo, or TransitionsTo) would fail the
 	// run only when the timer fires, which can be days later: fail it now, when the wait is entered.
 	if ws.hasTimeout && !sd.allowsTarget(ws.timeoutTarget, true, false) {
-		return w.endRun(ctx, cx, tx, rec, StateFailed, CodeUndeclaredTransition,
+		return w.endRun(ctx, v, StateFailed, CodeUndeclaredTransition,
 			fmt.Sprintf("Wait state %q names the undeclared timeout target %q.", sd.name, ws.timeoutTarget), "", startedAt)
 	}
 
@@ -349,42 +400,16 @@ func (w *Workflows) execWaitState(ctx context.Context, cx fw.Context, tx pgx.Tx,
 		branchByToken[b.token] = b
 	}
 
-	// Check for an already buffered (or just-arrived) unconsumed resume on any of the branches!
-	var sigToken, resumedBy, resumeTP string
-	var sigSeq int64
-	var sigPayload []byte
-	err = tx.QueryRow(ctx, selectNextUnconsumedResumeSQL, rec.id, tokens).Scan(&sigToken, &sigSeq, &sigPayload, &resumedBy, &resumeTP)
-	if err == nil {
-		// Signal ready! Consume it, end the wait (release or keep its tokens), and run its handler in
-		// this tx!
-		now := w.clock.Now()
-		if _, err := tx.Exec(ctx, markResumeConsumedSQL, rec.id, sigToken, sigSeq, now); err != nil {
-			return turn{}, err
-		}
-		if err := endWait(ctx, tx, rec.id, tokens, ws.keepTokens, now); err != nil {
-			return turn{}, err
-		}
-		if rec.state == StateWaiting {
-			w.waitTime.With(rec.workflow, string(sd.name)).Record(now.Sub(rec.updatedAt))
-		}
-		if resumeTP != "" {
-			trace.SpanFromContext(ctx).SetAttr(trace.String("fw.workflow.resume_traceparent", resumeTP))
-		}
-		br := branchByToken[sigToken]
-		tr, herr := br.handler(ctx, cx, dbtx.New(tx), meta, sigToken, resumedBy, rec.data, jsontext.Value(sigPayload))
-		finishedAt := w.clock.Now()
-		if herr != nil {
-			_ = tx.Rollback(context.WithoutCancel(ctx))
-			return w.handleStateFailure(ctx, cx, rec, def, sd, herr, startedAt, finishedAt)
-		}
-		return w.applyTransition(ctx, cx, tx, rec, def, sd, tr, sigToken, resumedBy, startedAt, finishedAt, began)
-	}
-	if !errors.Is(err, pgx.ErrNoRows) {
-		return turn{}, err
+	if t, taken, err := w.takeSignal(ctx, v, ws, tokens, branchByToken); taken || err != nil {
+		return t, err
 	}
 
+	if rec.state == StateWaiting && (!ws.hasTimeout || rec.wakeAt == nil) {
+		// a repeated delivery to a run that waits already: nothing to do, and nothing to write
+		return turn{workflow: rec.workflow, state: StateWaiting, current: rec.currentState}, nil
+	}
 	// No signal yet. If already WAITING and timeout has elapsed -> take timeout transition!
-	if rec.state == StateWaiting && ws.hasTimeout && rec.wakeAt != nil {
+	if rec.state == StateWaiting {
 		now := w.clock.Now()
 		if !now.Before(*rec.wakeAt) {
 			if err := endWait(ctx, tx, rec.id, tokens, ws.keepTokens, now); err != nil {
@@ -394,13 +419,17 @@ func (w *Workflows) execWaitState(ctx context.Context, cx fw.Context, tx pgx.Tx,
 			nextData := rec.data
 			if ws.timeoutData != nil {
 				var derr error
-				nextData, derr = ws.timeoutData(rec.data)
+				nextData, derr = safelyTimeoutData(sd, ws, rec.data)
 				if derr != nil {
-					return w.endRun(ctx, cx, tx, rec, StateFailed, CodeDecodeFailed, "Failed to update data on wait timeout.", "", now)
+					w.log.ErrorContext(ctx, "workflow: the wait's timeout-data function failed; the run ends", append([]any{
+						slog.String("run", rec.id), slog.String("workflow", rec.workflow), slog.String("state", string(sd.name)),
+					}, errlog.Args(derr)...)...)
+					return w.endRun(ctx, v, StateFailed, CodeDecodeFailed, "Failed to update data on wait timeout.", "", now)
 				}
 			}
 			tr := erasedTransition{kind: transGoto, next: ws.timeoutTarget, dataJSON: nextData}
-			return w.applyTransitionWithFlags(ctx, cx, tx, rec, def, sd, tr, "", "", "TIMED_OUT", true, false, startedAt, now, began)
+			v.finishedAt = now
+			return w.applyTransition(ctx, v, tr, cause{timedOut: true})
 		}
 		// Still waiting before timeout (possibly a max-sleep-hop wake-up!).
 		if rec.wakeAt.Sub(now) > maxDelay {
@@ -446,8 +475,15 @@ func (w *Workflows) execWaitState(ctx context.Context, cx fw.Context, tx pgx.Tx,
 			return turn{}, err
 		}
 		if tag.RowsAffected() == 0 {
-			return w.endRun(ctx, cx, tx, rec, StateFailed, CodeTokenInUse, fmt.Sprintf("Wait token %q is owned by another active workflow.", b.token), "", now)
+			return w.endRun(ctx, v, StateFailed, CodeTokenInUse, fmt.Sprintf("Wait token %q is owned by another active workflow.", b.token), "", now)
 		}
+	}
+
+	// Look again. A Resume of a token the run claimed beforehand that committed since the first look
+	// saw a run that was not waiting yet, so it wrote no wake-up. From here on the wait rows are
+	// locked by this transaction: any later Resume waits for it and then sees a waiting run.
+	if t, taken, err := w.takeSignal(ctx, v, ws, tokens, branchByToken); taken || err != nil {
+		return t, err
 	}
 
 	nextSeq := rec.dispatchSeq
@@ -500,6 +536,45 @@ func (w *Workflows) execWaitState(ctx context.Context, cx fw.Context, tx pgx.Tx,
 	return turn{workflow: rec.workflow, state: StateWaiting, current: rec.currentState, changed: true}, nil
 }
 
+// takeSignal takes the oldest signal stored for one of the wait's tokens, if there is one: it
+// consumes it, ends the wait and runs the signal's handler, all in tx. taken is false when no signal
+// is stored.
+func (w *Workflows) takeSignal(ctx context.Context, v visit, ws erasedWaitSpec, tokens []string, branchByToken map[string]erasedWaitBranch) (t turn, taken bool, err error) {
+	tx, rec, sd := v.tx, v.rec, v.sd
+	var sigToken, resumedBy, resumeTP string
+	var sigSeq int64
+	var sigPayload []byte
+	err = tx.QueryRow(ctx, selectNextUnconsumedResumeSQL, rec.id, tokens).Scan(&sigToken, &sigSeq, &sigPayload, &resumedBy, &resumeTP)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return turn{}, false, nil
+	}
+	if err != nil {
+		return turn{}, false, err
+	}
+	now := w.clock.Now()
+	if _, err := tx.Exec(ctx, markResumeConsumedSQL, rec.id, sigToken, sigSeq, now); err != nil {
+		return turn{}, true, err
+	}
+	if err := endWait(ctx, tx, rec.id, tokens, ws.keepTokens, now); err != nil {
+		return turn{}, true, err
+	}
+	if rec.state == StateWaiting {
+		w.waitTime.With(rec.workflow, string(sd.name)).Record(now.Sub(rec.updatedAt))
+	}
+	if resumeTP != "" {
+		trace.SpanFromContext(ctx).SetAttr(trace.String("fw.workflow.resume_traceparent", resumeTP))
+	}
+	tr, herr := safelySignal(ctx, v.cx, tx, sd, branchByToken[sigToken], v.meta, sigToken, resumedBy, rec.data, jsontext.Value(sigPayload))
+	v.finishedAt = w.clock.Now()
+	if herr != nil {
+		_ = tx.Rollback(context.WithoutCancel(ctx))
+		t, err = w.handleStateFailure(ctx, v, herr)
+		return t, true, err
+	}
+	t, err = w.applyTransition(ctx, v, tr, cause{token: sigToken, actor: resumedBy})
+	return t, true, err
+}
+
 // endWait ends a wait in tx: a signal was taken or its timeout fired. By default its tokens are
 // released (their fw_workflow_waits rows deleted) and every other unconsumed signal stored for them
 // is discarded (consumed without a handler), so it can never answer a later wait. A wait declared
@@ -528,26 +603,11 @@ func endWait(ctx context.Context, tx pgx.Tx, runID string, tokens []string, keep
 	return err
 }
 
-func (w *Workflows) applyTransition(ctx context.Context, cx fw.Context, tx pgx.Tx, rec *runRecord, def *workflowDef, sd *stateDef, tr erasedTransition, sigToken, actor string, startedAt, finishedAt, began time.Time) (turn, error) {
-	outcome := "GOTO"
-	switch tr.kind {
-	case transGoto:
-		if sigToken != "" {
-			outcome = "RESUMED"
-		}
-	case transSleep:
-		outcome = "SLEEP"
-	case transComplete:
-		outcome = "COMPLETED"
-	case transFail:
-		outcome = "FAILED"
-	}
-	return w.applyTransitionWithFlags(ctx, cx, tx, rec, def, sd, tr, sigToken, actor, outcome, false, false, startedAt, finishedAt, began)
-}
-
-func (w *Workflows) applyTransitionWithFlags(ctx context.Context, cx fw.Context, tx pgx.Tx, rec *runRecord, def *workflowDef, sd *stateDef, tr erasedTransition, sigToken, actor, outcome string, isTimeout, isError bool, startedAt, finishedAt, began time.Time) (turn, error) {
+// applyTransition writes what a state's handler returned: the end of the run, or its next state.
+func (w *Workflows) applyTransition(ctx context.Context, v visit, tr erasedTransition, by cause) (turn, error) {
+	cx, tx, rec, sd, startedAt, finishedAt := v.cx, v.tx, v.rec, v.sd, v.startedAt, v.finishedAt
 	if len(tr.dataJSON) > w.maxPayload || len(tr.outputJSON) > w.maxPayload {
-		return w.endRun(ctx, cx, tx, rec, StateFailed, CodePayloadTooLarge, "Workflow state data or output exceeded workflow.max-payload-bytes.", "", finishedAt)
+		return w.endRun(ctx, v, StateFailed, CodePayloadTooLarge, "Workflow state data or output exceeded workflow.max-payload-bytes.", "", finishedAt)
 	}
 
 	// Update any attributes attached to the transition.
@@ -569,47 +629,56 @@ func (w *Workflows) applyTransitionWithFlags(ctx context.Context, cx fw.Context,
 	switch tr.kind {
 	case transComplete:
 		if !sd.terminal {
-			return w.endRun(ctx, cx, tx, rec, StateFailed, CodeUndeclaredTransition, fmt.Sprintf("State %q returned Complete but is not marked Terminal().", sd.name), "", finishedAt)
+			return w.endRun(ctx, v, StateFailed, CodeUndeclaredTransition, fmt.Sprintf("State %q returned Complete but is not marked Terminal().", sd.name), "", finishedAt)
 		}
 		rec.data = tr.dataJSON
 		rec.output = tr.outputJSON
 		if _, err := tx.Exec(ctx, insertTransitionSQL,
 			rec.id, nextTransSeq, rec.client.String(), string(sd.name), string(sd.kind),
-			"COMPLETED", nil, nullableString(sigToken), rec.stateAttempts+1, nil, nil, nil, nullableString(actor),
+			"COMPLETED", nil, nullableString(by.token), rec.stateAttempts+1, nil, nil, nil, nullableString(by.actor),
 			startedAt, finishedAt, finishedAt.Sub(startedAt).Milliseconds(),
 		); err != nil {
 			return turn{}, err
 		}
 		rec.transitions = nextTransSeq
 		w.transitions.With(rec.workflow, string(sd.name), "completed").Inc()
-		return w.endRun(ctx, cx, tx, rec, StateCompleted, "", "", actor, finishedAt)
+		return w.endRun(ctx, v, StateCompleted, "", "", by.actor, finishedAt)
 
 	case transFail:
 		rec.data = tr.dataJSON
 		if _, err := tx.Exec(ctx, insertTransitionSQL,
 			rec.id, nextTransSeq, rec.client.String(), string(sd.name), string(sd.kind),
-			"FAILED", nil, nullableString(sigToken), rec.stateAttempts+1, nullableString(tr.errorCode), nullableString(tr.errorMsg), nil, nullableString(actor),
+			"FAILED", nil, nullableString(by.token), rec.stateAttempts+1, nullableString(tr.errorCode), nullableString(tr.errorMsg), nil, nullableString(by.actor),
 			startedAt, finishedAt, finishedAt.Sub(startedAt).Milliseconds(),
 		); err != nil {
 			return turn{}, err
 		}
 		rec.transitions = nextTransSeq
 		w.transitions.With(rec.workflow, string(sd.name), "failed").Inc()
-		return w.endRun(ctx, cx, tx, rec, StateFailed, tr.errorCode, tr.errorMsg, actor, finishedAt)
+		return w.endRun(ctx, v, StateFailed, tr.errorCode, tr.errorMsg, by.actor, finishedAt)
 
 	case transGoto, transSleep:
-		if !sd.allowsTarget(tr.next, isTimeout, isError) {
-			return w.endRun(ctx, cx, tx, rec, StateFailed, CodeUndeclaredTransition,
+		if !sd.allowsTarget(tr.next, by.timedOut, false) {
+			return w.endRun(ctx, v, StateFailed, CodeUndeclaredTransition,
 				fmt.Sprintf("State %q attempted undeclared transition to %q.", sd.name, tr.next), "", finishedAt)
 		}
-		nextSD := def.states[tr.next]
+		nextSD := v.def.states[tr.next]
 		if nextSD == nil {
-			return w.endRun(ctx, cx, tx, rec, StateFailed, CodeUnknownState,
+			return w.endRun(ctx, v, StateFailed, CodeUnknownState,
 				fmt.Sprintf("Target state %q is not defined.", tr.next), "", finishedAt)
+		}
+		outcome := "GOTO"
+		switch {
+		case tr.kind == transSleep:
+			outcome = "SLEEP"
+		case by.timedOut:
+			outcome = "TIMED_OUT"
+		case by.token != "":
+			outcome = "RESUMED"
 		}
 		if _, err := tx.Exec(ctx, insertTransitionSQL,
 			rec.id, nextTransSeq, rec.client.String(), string(sd.name), string(sd.kind),
-			outcome, string(tr.next), nullableString(sigToken), rec.stateAttempts+1, nil, nil, nil, nullableString(actor),
+			outcome, string(tr.next), nullableString(by.token), rec.stateAttempts+1, nil, nil, nil, nullableString(by.actor),
 			startedAt, finishedAt, finishedAt.Sub(startedAt).Milliseconds(),
 		); err != nil {
 			return turn{}, err
@@ -629,7 +698,7 @@ func (w *Workflows) applyTransitionWithFlags(ctx context.Context, cx fw.Context,
 		}
 
 		nextSeq := rec.dispatchSeq
-		handOver := tr.kind == transSleep || (w.budget == 0 || finishedAt.Sub(began) >= w.budget)
+		handOver := tr.kind == transSleep || (w.budget == 0 || finishedAt.Sub(v.began) >= w.budget)
 		if handOver {
 			nextSeq++
 		}
@@ -680,34 +749,22 @@ func (w *Workflows) applyTransitionWithFlags(ctx context.Context, cx fw.Context,
 	return turn{}, errors.New("workflow: unreachable transition kind")
 }
 
-func (w *Workflows) handleStateFailure(ctx context.Context, cx fw.Context, rec *runRecord, def *workflowDef, sd *stateDef, stateErr error, startedAt, finishedAt time.Time) (turn, error) {
-	recCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
-	defer cancel()
+func (w *Workflows) handleStateFailure(ctx context.Context, v visit, stateErr error) (turn, error) {
+	return w.recordOutcome(ctx, v, func(ctx context.Context, fresh visit) (turn, error) {
+		return w.recordFailure(ctx, fresh, stateErr)
+	})
+}
 
-	tx, err := w.db.Pool().Begin(recCtx)
-	if err != nil {
-		return turn{}, err
-	}
-	defer func() { _ = tx.Rollback(context.WithoutCancel(recCtx)) }()
-
-	var locked bool
-	if err := tx.QueryRow(recCtx, lockRunSQL, rec.id).Scan(&locked); err != nil {
-		return turn{}, err
-	}
-	if !locked {
-		return turn{answer: retryIn(busyDelay)}, nil
-	}
-	fresh, err := readRun(recCtx, tx, rec.id, rec.client)
-	if err != nil || fresh == nil || fresh.state.Terminal() {
-		return turn{workflow: rec.workflow, state: rec.state, current: rec.currentState}, err
-	}
-
+// recordFailure records a failed attempt of the state the run is in: another attempt after its
+// backoff, the state's compensation state, or the end of the run.
+func (w *Workflows) recordFailure(ctx context.Context, v visit, stateErr error) (turn, error) {
+	cx, tx, rec, sd, startedAt, finishedAt := v.cx, v.tx, v.rec, v.sd, v.startedAt, v.finishedAt
 	var fErr *fatalError
 	isFatal := errors.As(stateErr, &fErr) && fErr != nil
 	var raErr *retryAfterError
 	hasRetryAfter := errors.As(stateErr, &raErr) && raErr != nil
 
-	attempts := fresh.stateAttempts + 1
+	attempts := rec.stateAttempts + 1
 	errCode := CodeStepFailed
 	if isFatal && fErr != nil && fErr.code != "" {
 		errCode = fErr.code
@@ -715,8 +772,8 @@ func (w *Workflows) handleStateFailure(ctx context.Context, cx fw.Context, rec *
 
 	w.log.WarnContext(ctx, "workflow: state attempt failed",
 		append([]any{
-			slog.String("run", fresh.id),
-			slog.String("workflow", fresh.workflow),
+			slog.String("run", rec.id),
+			slog.String("workflow", rec.workflow),
 			slog.String("state", string(sd.name)),
 			slog.Int("attempt", attempts),
 			slog.Int("max_attempts", sd.maxAttempts),
@@ -730,87 +787,87 @@ func (w *Workflows) handleStateFailure(ctx context.Context, cx fw.Context, rec *
 			delay = raErr.delay
 		}
 		wakeAt := finishedAt.Add(delay)
-		nextSeq := fresh.dispatchSeq + 1
-		nextTransSeq := fresh.transitions + 1
-		if _, err := tx.Exec(recCtx, insertTransitionSQL,
-			fresh.id, nextTransSeq, fresh.client.String(), string(sd.name), string(sd.kind),
+		nextSeq := rec.dispatchSeq + 1
+		nextTransSeq := rec.transitions + 1
+		if _, err := tx.Exec(ctx, insertTransitionSQL,
+			rec.id, nextTransSeq, rec.client.String(), string(sd.name), string(sd.kind),
 			"RETRY", nil, nil, attempts, errCode, nil, nil, nil,
 			startedAt, finishedAt, finishedAt.Sub(startedAt).Milliseconds(),
 		); err != nil {
 			return turn{}, err
 		}
-		if _, err := tx.Exec(recCtx,
+		if _, err := tx.Exec(ctx,
 			`UPDATE fw_workflow_runs
 			 SET state = 'RETRYING', state_attempts = $3, transitions = $4, wake_at = $5, dispatch_seq = $6, updated_at = $7
 			 WHERE id = $1 AND client_id = $2`,
-			fresh.id, fresh.client.String(), attempts, nextTransSeq, wakeAt, nextSeq, finishedAt,
+			rec.id, rec.client.String(), attempts, nextTransSeq, wakeAt, nextSeq, finishedAt,
 		); err != nil {
 			return turn{}, err
 		}
-		job, err := w.wakeJob(fresh.workflow, fresh.id, nextSeq, w.hopTime(finishedAt, wakeAt))
+		job, err := w.wakeJob(rec.workflow, rec.id, nextSeq, w.hopTime(finishedAt, wakeAt))
 		if err != nil {
 			return turn{}, err
 		}
-		if err := w.outbox.WriteDispatchJobs(recCtx, dbtx.New(tx), cx, []usecase.DispatchJob{job}); err != nil {
+		if err := w.outbox.WriteDispatchJobs(ctx, dbtx.New(tx), cx, []usecase.DispatchJob{job}); err != nil {
 			return turn{}, err
 		}
-		fresh.state = StateRetrying
-		fresh.stateAttempts = attempts
-		fresh.transitions = nextTransSeq
-		fresh.wakeAt = &wakeAt
-		if err := w.pushChanged(recCtx, cx, tx, fresh, finishedAt, true); err != nil {
+		rec.state = StateRetrying
+		rec.stateAttempts = attempts
+		rec.transitions = nextTransSeq
+		rec.wakeAt = &wakeAt
+		if err := w.pushChanged(ctx, cx, tx, rec, finishedAt, true); err != nil {
 			return turn{}, err
 		}
-		if err := tx.Commit(recCtx); err != nil {
+		if err := tx.Commit(ctx); err != nil {
 			return turn{}, err
 		}
-		w.transitions.With(fresh.workflow, string(sd.name), "retry").Inc()
-		return turn{workflow: fresh.workflow, state: StateRetrying, current: fresh.currentState, changed: true}, nil
+		w.transitions.With(rec.workflow, string(sd.name), "retry").Inc()
+		return turn{workflow: rec.workflow, state: StateRetrying, current: rec.currentState, changed: true}, nil
 	}
 
 	// Permanent failure: transition to OnPermanentFailure compensation state if declared!
 	if sd.errorTarget != "" {
-		compSD := def.states[sd.errorTarget]
+		compSD := v.def.states[sd.errorTarget]
 		if compSD != nil {
-			nextTransSeq := fresh.transitions + 1
-			nextSeq := fresh.dispatchSeq + 1
-			if _, err := tx.Exec(recCtx, insertTransitionSQL,
-				fresh.id, nextTransSeq, fresh.client.String(), string(sd.name), string(sd.kind),
+			nextTransSeq := rec.transitions + 1
+			nextSeq := rec.dispatchSeq + 1
+			if _, err := tx.Exec(ctx, insertTransitionSQL,
+				rec.id, nextTransSeq, rec.client.String(), string(sd.name), string(sd.kind),
 				"FAILED", string(sd.errorTarget), nil, attempts, errCode, "State failed permanently; entering compensation state.", nil, nil,
 				startedAt, finishedAt, finishedAt.Sub(startedAt).Milliseconds(),
 			); err != nil {
 				return turn{}, err
 			}
-			if _, err := tx.Exec(recCtx,
+			if _, err := tx.Exec(ctx,
 				`UPDATE fw_workflow_runs
 				 SET state = 'RUNNING', current_state = $3, stage = $4, transitions = $5,
 				     state_attempts = 0, wake_at = NULL, dispatch_seq = $6,
 				     error_code = $7, error_step = $8, error_message = $9, updated_at = $10
 				 WHERE id = $1 AND client_id = $2`,
-				fresh.id, fresh.client.String(), string(sd.errorTarget), nullableString(compSD.stage),
+				rec.id, rec.client.String(), string(sd.errorTarget), nullableString(compSD.stage),
 				nextTransSeq, nextSeq, errCode, string(sd.name), "State failed permanently.", finishedAt,
 			); err != nil {
 				return turn{}, err
 			}
-			job, err := w.wakeJob(fresh.workflow, fresh.id, nextSeq, time.Time{})
+			job, err := w.wakeJob(rec.workflow, rec.id, nextSeq, time.Time{})
 			if err != nil {
 				return turn{}, err
 			}
-			if err := w.outbox.WriteDispatchJobs(recCtx, dbtx.New(tx), cx, []usecase.DispatchJob{job}); err != nil {
+			if err := w.outbox.WriteDispatchJobs(ctx, dbtx.New(tx), cx, []usecase.DispatchJob{job}); err != nil {
 				return turn{}, err
 			}
-			fresh.state = StateRunning
-			fresh.currentState = sd.errorTarget
-			fresh.stage = compSD.stage
-			fresh.transitions = nextTransSeq
-			if err := w.pushChanged(recCtx, cx, tx, fresh, finishedAt, true); err != nil {
+			rec.state = StateRunning
+			rec.currentState = sd.errorTarget
+			rec.stage = compSD.stage
+			rec.transitions = nextTransSeq
+			if err := w.pushChanged(ctx, cx, tx, rec, finishedAt, true); err != nil {
 				return turn{}, err
 			}
-			if err := tx.Commit(recCtx); err != nil {
+			if err := tx.Commit(ctx); err != nil {
 				return turn{}, err
 			}
-			w.transitions.With(fresh.workflow, string(sd.name), "failed").Inc()
-			return turn{workflow: fresh.workflow, state: StateRunning, current: sd.errorTarget, changed: true}, nil
+			w.transitions.With(rec.workflow, string(sd.name), "failed").Inc()
+			return turn{workflow: rec.workflow, state: StateRunning, current: sd.errorTarget, changed: true}, nil
 		}
 	}
 
@@ -820,21 +877,22 @@ func (w *Workflows) handleStateFailure(ctx context.Context, cx fw.Context, rec *
 	if isFatal {
 		failMsg = "State failed permanently."
 	}
-	nextTransSeq := fresh.transitions + 1
-	if _, err := tx.Exec(recCtx, insertTransitionSQL,
-		fresh.id, nextTransSeq, fresh.client.String(), string(sd.name), string(sd.kind),
+	nextTransSeq := rec.transitions + 1
+	if _, err := tx.Exec(ctx, insertTransitionSQL,
+		rec.id, nextTransSeq, rec.client.String(), string(sd.name), string(sd.kind),
 		"FAILED", nil, nil, attempts, errCode, failMsg, nil, nil,
 		startedAt, finishedAt, finishedAt.Sub(startedAt).Milliseconds(),
 	); err != nil {
 		return turn{}, err
 	}
-	fresh.transitions = nextTransSeq
-	fresh.stateAttempts = attempts
-	w.transitions.With(fresh.workflow, string(sd.name), "failed").Inc()
-	return w.endRun(recCtx, cx, tx, fresh, StateFailed, errCode, failMsg, "", finishedAt)
+	rec.transitions = nextTransSeq
+	rec.stateAttempts = attempts
+	w.transitions.With(rec.workflow, string(sd.name), "failed").Inc()
+	return w.endRun(ctx, v, StateFailed, errCode, failMsg, "", finishedAt)
 }
 
-func (w *Workflows) endRun(ctx context.Context, cx fw.Context, tx pgx.Tx, rec *runRecord, terminal RunState, errCode, errMsg, actor string, now time.Time) (turn, error) {
+func (w *Workflows) endRun(ctx context.Context, v visit, terminal RunState, errCode, errMsg, actor string, now time.Time) (turn, error) {
+	cx, tx, rec := v.cx, v.tx, v.rec
 	// The engine's own endings leave a SYSTEM row in the ledger, written in this transaction: a
 	// cancel (its reason is only in cancel_reason, never in error_message) and a run past its
 	// deadline or its maximum number of transitions (no state's own execution failed, so no
@@ -929,22 +987,96 @@ func (w *Workflows) endRun(ctx context.Context, cx fw.Context, tx pgx.Tx, rec *r
 	return turn{workflow: rec.workflow, state: terminal, current: rec.currentState, changed: true}, nil
 }
 
-func safelyTx(ctx context.Context, cx fw.Context, tx *database.Tx, sd *stateDef, meta RunMeta, rawData jsontext.Value) (out erasedTransition, err error) {
-	defer func() {
-		if r := recover(); r != nil {
-			err = fmt.Errorf("workflow state %q panicked: %v", sd.name, r)
-		}
+var (
+	errStepTimeout = errors.New("the attempt passed the state's step timeout")
+	errTxAborted   = errors.New("a statement of the handler failed and aborted its transaction, but the handler returned no error")
+	errNoReturn    = errors.New("the handler ended its goroutine without returning")
+)
+
+// callExternal runs one attempt of an external state, for no longer than its step timeout. The
+// handler's context ends at the step timeout, or before it with the delivery's own. An attempt that
+// passes the step timeout has failed whatever its handler does then: one that ignores its context is
+// left behind, and what it returns later is dropped.
+func callExternal(ctx context.Context, cx fw.Context, sd *stateDef, meta RunMeta, attempt int, rawData jsontext.Value) (erasedTransition, error) {
+	callCtx, cancel := context.WithTimeoutCause(ctx, sd.stepTimeout, errStepTimeout)
+	defer cancel()
+	type result struct {
+		tr  erasedTransition
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		out := result{err: errNoReturn}
+		defer func() { done <- out }()
+		out.tr, out.err = safelyExt(callCtx, cx, sd, meta, attempt, sd.maxAttempts, rawData)
 	}()
-	return sd.runTx(ctx, cx, tx, meta, rawData)
+
+	// not callCtx.Done: when the delivery is cancelled, a handler that is finishing still has the rest
+	// of its time
+	limit := time.NewTimer(sd.stepTimeout)
+	defer limit.Stop()
+	select {
+	case out := <-done:
+		if !timedOut(callCtx) {
+			return out.tr, out.err
+		}
+		if out.err == nil {
+			return erasedTransition{}, errStepTimeout
+		}
+		// its text only: a Fatal or a RetryAfter made of a call that was cut off says nothing about
+		// the next attempt
+		return erasedTransition{}, fmt.Errorf("%w: %s", errStepTimeout, out.err.Error())
+	case <-limit.C:
+		return erasedTransition{}, errStepTimeout
+	}
+}
+
+func timedOut(callCtx context.Context) bool { return errors.Is(context.Cause(callCtx), errStepTimeout) }
+
+// A panic in application code never leaves the engine (contract section 7a, item 4): each function
+// below turns one into an error that keeps the panic's stack for the log line.
+
+func safelyTx(ctx context.Context, cx fw.Context, tx pgx.Tx, sd *stateDef, meta RunMeta, rawData jsontext.Value) (out erasedTransition, err error) {
+	defer recovered(sd, "", &err)
+	out, err = sd.runTx(ctx, cx, dbtx.New(tx), meta, rawData)
+	return out, handlerError(tx, err)
+}
+
+func safelySignal(ctx context.Context, cx fw.Context, tx pgx.Tx, sd *stateDef, br erasedWaitBranch, meta RunMeta, token, resumedBy string, rawData, rawPayload jsontext.Value) (out erasedTransition, err error) {
+	defer recovered(sd, " signal handler", &err)
+	out, err = br.handler(ctx, cx, dbtx.New(tx), meta, token, resumedBy, rawData, rawPayload)
+	return out, handlerError(tx, err)
 }
 
 func safelyExt(ctx context.Context, cx fw.Context, sd *stateDef, meta RunMeta, attempt, maxAttempts int, rawData jsontext.Value) (out erasedTransition, err error) {
-	defer func() {
-		if r := recover(); r != nil {
-			err = fmt.Errorf("workflow state %q panicked: %v", sd.name, r)
-		}
-	}()
+	defer recovered(sd, "", &err)
 	return sd.runExt(ctx, cx, meta, attempt, maxAttempts, rawData)
+}
+
+func safelyWait(sd *stateDef, meta RunMeta, rawData jsontext.Value) (out erasedWaitSpec, err error) {
+	defer recovered(sd, " wait function", &err)
+	return sd.runWait(meta, rawData)
+}
+
+func safelyTimeoutData(sd *stateDef, ws erasedWaitSpec, rawData jsontext.Value) (out jsontext.Value, err error) {
+	defer recovered(sd, " timeout-data function", &err)
+	return ws.timeoutData(rawData)
+}
+
+// recovered is deferred itself, so that its recover sees the panic.
+func recovered(sd *stateDef, what string, err *error) {
+	if p := recover(); p != nil {
+		*err = fmt.Errorf("workflow state %q%s %w", sd.name, what, errlog.Recovered(p))
+	}
+}
+
+// handlerError is err, or errTxAborted when the handler swallowed the error of a statement: the
+// transition cannot be written in its transaction any more, so the attempt has failed.
+func handlerError(tx pgx.Tx, err error) error {
+	if err == nil && tx.Conn().PgConn().TxStatus() == 'E' {
+		return errTxAborted
+	}
+	return err
 }
 
 func oneRow(tag interface{ RowsAffected() int64 }, err error) error {

@@ -49,6 +49,7 @@ var ledgerApproval = workflow.NewToken[ledgerDecision]("approval")
 type ledgerKeys struct {
 	mu   sync.Mutex
 	keys []string
+	wf   *workflow.Workflows // set for the kinds of failures.json, whose handlers deliver again
 }
 
 func (k *ledgerKeys) add(s string) {
@@ -246,31 +247,39 @@ func ledgerStepKey(step string) string {
 }
 
 func TestLedgerVector(t *testing.T) {
-	var vec ledgerVector
-	conformance.ReadJSON(t, "workflows/ledger.json", &vec)
+	testRunVector(t, "workflows/ledger.json", ledgerKinds, ledgerStepNames, runLedger)
+}
 
-	// The vector and this file must name the same kinds, steps and runs.
+// testRunVector runs a vector of workflow runs: file names it, kinds and stepNames are what this
+// process defines for it, and record starts a run of a kind, applies the steps and reads what is left.
+func testRunVector(t *testing.T, file string, kinds map[string]func(*ledgerKeys) ledgerKind, stepNames []string,
+	record func(t *testing.T, kind func(*ledgerKeys) ledgerKind, steps []string) ledgerRaw,
+) {
+	var vec ledgerVector
+	conformance.ReadJSON(t, file, &vec)
+
+	// The vector and the test must name the same kinds, steps and runs.
 	vecKinds := slices.Sorted(maps.Keys(vec.Kinds))
-	ownKinds := slices.Sorted(maps.Keys(ledgerKinds))
+	ownKinds := slices.Sorted(maps.Keys(kinds))
 	if !slices.Equal(vecKinds, ownKinds) {
-		t.Fatalf("ledger.json 'kinds' names %v, this test defines %v", vecKinds, ownKinds)
+		t.Fatalf("%s 'kinds' names %v, this test defines %v", file, vecKinds, ownKinds)
 	}
-	if got, want := slices.Sorted(maps.Keys(vec.Steps)), slices.Sorted(slices.Values(ledgerStepNames)); !slices.Equal(got, want) {
-		t.Fatalf("ledger.json 'steps' names %v, this test runs %v", got, want)
+	if got, want := slices.Sorted(maps.Keys(vec.Steps)), slices.Sorted(slices.Values(stepNames)); !slices.Equal(got, want) {
+		t.Fatalf("%s 'steps' names %v, this test runs %v", file, got, want)
 	}
 	if len(vec.Runs) == 0 {
-		t.Fatal("ledger.json has no runs")
+		t.Fatalf("%s has no runs", file)
 	}
 	runNames := slices.Sorted(maps.Keys(vec.Runs))
 	used := map[string]bool{}
 	for _, name := range runNames {
 		r := vec.Runs[name]
-		if _, ok := ledgerKinds[r.Kind]; !ok {
+		if _, ok := kinds[r.Kind]; !ok {
 			t.Fatalf("run %s: unknown kind %q", name, r.Kind)
 		}
 		used[r.Kind] = true
 		for _, s := range r.Steps {
-			if !slices.Contains(ledgerStepNames, ledgerStepKey(s)) {
+			if !slices.Contains(stepNames, ledgerStepKey(s)) {
 				t.Fatalf("run %s: unknown step %q", name, s)
 			}
 			if d, ok := strings.CutPrefix(s, "advance:"); ok {
@@ -282,7 +291,7 @@ func TestLedgerVector(t *testing.T) {
 	}
 	for _, k := range ownKinds {
 		if !used[k] {
-			t.Fatalf("this test defines kind %q, which no run of ledger.json uses", k)
+			t.Fatalf("this test defines kind %q, which no run of %s uses", k, file)
 		}
 	}
 
@@ -293,7 +302,7 @@ func TestLedgerVector(t *testing.T) {
 			if err := json.Unmarshal(r.Expect, &want); err != nil {
 				t.Fatalf("decode expect: %v", err)
 			}
-			got := maskLedger(t, runLedger(t, r.Kind, r.Steps))
+			got := maskLedger(t, record(t, kinds[r.Kind], r.Steps))
 			for _, d := range diffLedger(name, "", want, got) {
 				t.Error(d)
 			}
@@ -310,6 +319,7 @@ type ledgerRaw struct {
 	externalKeys []string
 	failures     []string
 	dispositions []string
+	effects      []string // nil when the vector's record has no 'effects'
 }
 
 type ledgerOutboxRow struct {
@@ -318,11 +328,18 @@ type ledgerOutboxRow struct {
 }
 
 // runLedger starts one run of a kind (inside a use case for acme by usr_1) and applies the steps.
-func runLedger(t *testing.T, kind string, steps []string) ledgerRaw {
+func runLedger(t *testing.T, kind func(*ledgerKeys) ledgerKind, steps []string) ledgerRaw {
 	t.Helper()
 	rec := &ledgerKeys{}
-	def := ledgerKinds[kind](rec)
+	def := kind(rec)
 	rig := newRig(t, rigOptions{pushes: true, register: def.register})
+	return playLedger(t, rig, rec, def, steps, nil)
+}
+
+// playLedger is runLedger on a rig that is built already. A step that extra knows is extra's: it
+// answers the delivery's disposition when the step made one.
+func playLedger(t *testing.T, rig *wfRig, rec *ledgerKeys, def ledgerKind, steps []string, extra map[string]func() *workflow.Disposition) ledgerRaw {
+	t.Helper()
 	cx := fw.ContextFor(fw.MustClientID("acme")).WithPrincipal(fw.MustPrincipalID("usr_1"))
 	ctx := context.Background()
 
@@ -336,7 +353,16 @@ func runLedger(t *testing.T, kind string, steps []string) ledgerRaw {
 	}
 
 	var failures, dispositions []string
+	disposed := func(d workflow.Disposition) {
+		dispositions = append(dispositions, fmt.Sprintf("retryInMs=%d", d.RetryIn.Milliseconds()))
+	}
 	for _, s := range steps {
+		if step, ok := extra[s]; ok {
+			if d := step(); d != nil {
+				disposed(*d)
+			}
+			continue
+		}
 		switch {
 		case s == "run":
 			if _, err := rig.platform.Run(ctx); err != nil {
@@ -379,7 +405,7 @@ func runLedger(t *testing.T, kind string, steps []string) ledgerRaw {
 			if err != nil {
 				failures = append(failures, "deliver: "+err.Error())
 			} else {
-				dispositions = append(dispositions, fmt.Sprintf("retryInMs=%d", disp.RetryIn.Milliseconds()))
+				disposed(disp)
 			}
 		default:
 			t.Fatalf("unknown step %q", s)
@@ -619,6 +645,9 @@ func maskLedger(t *testing.T, raw ledgerRaw) any {
 	out["externalKeys"] = keys
 	out["dispositions"] = ledgerStrings(raw.dispositions)
 	out["failures"] = ledgerStrings(raw.failures)
+	if raw.effects != nil {
+		out["effects"] = ledgerStrings(raw.effects)
+	}
 
 	// through JSON, so that every number and null has the type the vector's decoding gives
 	b, err := json.Marshal(out)

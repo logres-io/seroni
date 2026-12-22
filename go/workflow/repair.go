@@ -27,6 +27,10 @@ var (
 	repairPrincipal  = fw.MustPrincipalID(RepairPrincipal)
 )
 
+// selectOverdueSQL finds the runs whose wake-up is overdue. A RUNNING run has no wake time: its
+// hand-over job was lost when nothing has touched it for longer than any attempt can take ($4). The
+// state condition is the predicate of the partial index fw_workflow_runs_active, so a pass reads
+// the active runs only, however many ended ones the partitions hold.
 const selectOverdueSQL = `SELECT r.id, r.client_id, r.workflow, r.correlation_id, r.dispatch_seq
 	FROM fw_workflow_runs r
 	WHERE r.state NOT IN ('COMPLETED', 'FAILED', 'CANCELLED')
@@ -35,6 +39,7 @@ const selectOverdueSQL = `SELECT r.id, r.client_id, r.workflow, r.correlation_id
 	    (r.wake_at IS NOT NULL AND r.wake_at < $1)
 	    OR (r.deadline_at IS NOT NULL AND r.deadline_at < $1)
 	    OR (r.state = 'QUEUED' AND r.created_at < $1)
+	    OR (r.state = 'RUNNING' AND r.updated_at < $4)
 	    OR (r.state = 'WAITING' AND EXISTS (
 	        SELECT 1 FROM fw_workflow_resumes rs
 	        WHERE rs.run_id = r.id AND rs.consumed_at IS NULL AND rs.created_at < $1
@@ -56,7 +61,7 @@ func (w *Workflows) Repair(ctx context.Context) (int, error) {
 	repaired, after := 0, ""
 	var failed []error
 	for ctx.Err() == nil {
-		page, err := w.findOverdue(ctx, before, after)
+		page, err := w.findOverdue(ctx, before, before.Add(-MaxStepTimeout), after)
 		if err != nil {
 			return repaired, errors.Join(append(failed, err)...)
 		}
@@ -78,8 +83,8 @@ func (w *Workflows) Repair(ctx context.Context) (int, error) {
 	return repaired, errors.Join(failed...)
 }
 
-func (w *Workflows) findOverdue(ctx context.Context, before time.Time, after string) ([]overdueRun, error) {
-	rows, err := w.db.Pool().Query(ctx, selectOverdueSQL, before, after, repairPage)
+func (w *Workflows) findOverdue(ctx context.Context, before, runningBefore time.Time, after string) ([]overdueRun, error) {
+	rows, err := w.db.Pool().Query(ctx, selectOverdueSQL, before, after, repairPage, runningBefore)
 	if err != nil {
 		return nil, err
 	}
@@ -95,7 +100,15 @@ func (w *Workflows) findOverdue(ctx context.Context, before time.Time, after str
 	return out, rows.Err()
 }
 
-func (w *Workflows) repairOne(ctx context.Context, o overdueRun) (bool, error) {
+// repairOne advances one run. A panic is this run's failure: the pass goes on with the next run.
+func (w *Workflows) repairOne(ctx context.Context, o overdueRun) (advanced bool, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			advanced, err = false, errlog.Recovered(p)
+			w.log.ErrorContext(ctx, "workflow: repairing a run panicked; the pass goes on",
+				append([]any{slog.String("run", o.id), slog.String("workflow", o.workflow)}, errlog.Args(err)...)...)
+		}
+	}()
 	client, err := fw.ParseClientID(o.client)
 	if err != nil {
 		return false, err

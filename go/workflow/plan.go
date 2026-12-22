@@ -40,7 +40,7 @@ type startCfg struct {
 
 // Unique enforces that at most one active run of this workflow kind exists for (client, key).
 // By default a duplicate start fails the use case with BUSINESS_RULE / WORKFLOW_ALREADY_ACTIVE;
-// pass [UniqueSkipIfActive] to instead succeed as a no-op referencing the active run.
+// its detail existingRunId names the active run. Pass [UniqueSkipIfActive] to start nothing instead.
 func Unique(key string) StartOption {
 	return func(c *startCfg) {
 		key = strings.TrimSpace(key)
@@ -52,7 +52,14 @@ func Unique(key string) StartOption {
 	}
 }
 
-// UniqueSkipIfActive makes a duplicate [Unique] start a safe no-op instead of a BUSINESS_RULE error.
+// UniqueSkipIfActive makes a duplicate [Unique] start do nothing instead of failing the use case:
+// the use case commits, no run is started, and the active run is left as it is. The input, claims and
+// attributes of the duplicate are dropped.
+//
+// [Started.ID] is then the id of a run that does not exist and never will: it is made before the
+// key is looked at, and neither [Start] nor the use case says that the start was skipped. Do not
+// store the id or put it in an event as if it named the run; [Workflows.View] does not find it. Where
+// the caller needs the run, leave this option out: the refusal names the active run.
 func UniqueSkipIfActive() StartOption {
 	return func(c *startCfg) { c.uniqueSkip = true }
 }
@@ -157,7 +164,8 @@ type Started struct {
 	step usecase.Step
 }
 
-// ID returns the run id (wfr_<TSID>) that will be written when the plan commits.
+// ID returns the run id (wfr_<TSID>) that will be written when the plan commits, unless the start is
+// a duplicate skipped by [UniqueSkipIfActive]: then no run ever has this id.
 func (s Started) ID() string { return s.id }
 
 // Step returns the plan step to include in usecase.NewPlan.
