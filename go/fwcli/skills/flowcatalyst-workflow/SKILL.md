@@ -133,7 +133,9 @@ whatever order the plan lists them (a use case that saves no record is audited a
 - **`Unique(key)` allows one active run per client and key**; a second start is `BUSINESS_RULE` / `WORKFLOW_ALREADY_ACTIVE`.
 - **Complete with a typed output**: `kind.Complete(output, data)` (Java `kind.complete`) checks the output's type; the
   state must be terminal. Fail with a code and a message safe to show, never personal data.
-- **Make an external call safe to repeat**: pass `IdempotencyKey()`; `RetryAfter` for a `429`, `Fatal` to skip the retries.
+- **Make an external call safe to repeat**: pass `IdempotencyKey()`; `RetryAfter` for a `429`, `Fatal` to skip the retries. An
+  attempt that passes its step timeout (30s unless set) has failed, so pass the handler's context or signal to the call.
+- **A failed attempt leaves nothing behind**: its writes are rolled back and a signal it took is there for the next one.
 - **Never call an API from a `TxState`**, and read time from the run's clock (`s.Now()`), never `time.Now()`.
 - **Never rename a state name with runs in flight** (reword the label, or bump the version), and set no `messageGroup` on workflow jobs.
 - **A flag is pinned on the run** (`workflow.PinBoolFlag`, `pinBoolFlag`): a toggle half-way changes nothing for it.

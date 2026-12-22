@@ -113,8 +113,8 @@ runner records `fw_usecase_runs_total{usecase,outcome}` and `fw_usecase_duration
 
 `use_cases.run_joined(&uc, &ctx, command, &mut tx)` (and `run_loaded_joined`, and the `_with`
 forms that take a `ConflictPolicy`) runs the same attempt on a `Tx` that the caller owns, for work
-that must commit with something else: the dispatch handler that claims a job with `claim_once` and
-runs a use case in the same transaction. Contract section 4a has the rules; in Rust:
+that must commit with something else: the dispatch handler that records a job as done
+(`Delivery::once`) and runs a use case in the same transaction. Contract section 4a has the rules; in Rust:
 
 - **The savepoint comes first.** After `validate` and `authorize` (no database) the runner takes a
   savepoint, then `load`, `authorize_loaded` and `execute` run under it, then the writes, the events
@@ -135,12 +135,13 @@ runs a use case in the same transaction. Contract section 4a has the rules; in R
   `commit` runs the queue, so there is no joined transaction for the runner to refuse.
 
 ```rust
-let mut tx = db.begin_read_committed().await?;           // the framework's helpers hand out a Tx
-if claim_once(&mut tx, HANDLER, &delivery.meta.job_id).await? {
-    use_cases.run_joined(&flag, &ctx, FlagSampleItem { id }, &mut tx).await?;
-}
-tx.commit().await?;                                       // the use case's after-commit functions run here
+let done = delivery
+    .once(&db, HANDLER, async |tx| use_cases.run_joined(&flag, &ctx, FlagSampleItem { id }, tx).await)
+    .await;                                               // commits, then runs the after-commit functions
 ```
+
+`once` answers `Once::Ran(value)` or `Once::AlreadyDone`. When the use case fails, nothing is kept, the job's
+record included, and the answer is `OnceError::Work(error)`: a redelivery runs it again.
 
 ## Events and the outbox
 

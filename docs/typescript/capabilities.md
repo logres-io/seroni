@@ -509,7 +509,7 @@ type DispatchHandler<T> = (ctx: Context, d: DispatchDelivery<T>, signal: AbortSi
 type DispatchResult = { kind: "ack" } | { kind: "defer"; delayMs: number } | { kind: "reject"; reason: string };
 type JobResult = { kind: "success"; result?: JsonValue } | { kind: "failure"; message: string };
 type OnceResult<T> = { kind: "ran"; value: T } | { kind: "already-done" };
-// d.once(db, handlerName, (tx) => Promise<Result<T, DbError>>): Promise<Result<OnceResult<T>, DbError>>
+// d.once(db, handlerName, (tx) => Promise<Result<T, E>>): Promise<Result<OnceResult<T>, E | DbError>>; an err rolls back
 ```
 
 ### Verbatim

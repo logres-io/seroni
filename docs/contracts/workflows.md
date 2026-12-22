@@ -113,7 +113,7 @@ A workflow is declared with `workflow.NewKind[I, D, O](name, opts...)` and defin
 - `MaxActivePerClient(n)`: default 100 (1..10,000).
 - `MaxTransitions(n)`: default 256 (1..10,000), preventing infinite loops.
 - `DefaultTimeout(d)`: optional overall run deadline (0 = none; up to 365 days).
-- `PurgeWhenFinished()`: wipes `input`, `data`, `output`, `fw_workflow_resumes.payload`, and `fw_workflow_transitions.detail` when the run reaches a terminal state, stamping `purged_at`.
+- `PurgeWhenFinished()`: wipes `input`, `data`, `output`, `fw_workflow_resumes.payload`, and `fw_workflow_transitions.detail` when the run reaches a terminal state, whichever it is (completed, failed or cancelled), stamping `purged_at`, in the transaction that ends the run. *(Until 2026-12-22 Java and Rust purged completed runs only and kept the signal payloads.)*
 - `Stages(Stage{Key, Label}...)`: optional ordered business-facing milestones rendered by `kit.WorkflowProgress`.
 
 Each state is one of three kinds:
@@ -186,7 +186,7 @@ Written after a review found that the four engines had drifted apart here and no
 5. **A repeated delivery to a run already waiting changes nothing.** With no stored signal and no timeout due it writes no ledger row, does not count a transition and does not write the wait again.
 6. **A wait token another active run owns** fails the run with `WORKFLOW_TOKEN_IN_USE` when the wait is entered.
 7. **A signal and a run entering its wait cannot miss each other.** `Resume` locks the wait row (`FOR UPDATE`) before it decides whether to write a wake-up.
-8. **Repair also finds a stranded `RUNNING` run**: one not updated for the repair grace plus the longest step timeout (5 minutes), whose hand-over job was lost.
+8. **Repair also finds a stranded `RUNNING` run**: one not updated for the repair grace plus the longest step timeout the language accepts (5 minutes in Go and TypeScript, 10 minutes in Java and Rust), whose hand-over job was lost.
 
 ## 8. Signed `POST` webhook callbacks (external third parties only)
 

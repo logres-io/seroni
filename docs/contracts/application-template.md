@@ -574,8 +574,8 @@ It is the service of section 4 with Rust names, in one crate:
   `Plan::no_change_because` for a record closed already. Flag admits only the service principal
   (`Grant::require_service`), retries a conflict, and is no change for a record closed or flagged.
 - **The receiver** (section 4.5): the timer's handler on the named endpoint `<plural>-review`
-  (`Receivers::on_dispatch_named`), which claims the delivery with `claim_once` and runs Flag with
-  `UseCases::run_joined` in one transaction. The target is `Receivers::dispatch_target(endpoint)`,
+  (`Receivers::on_dispatch_named`), which runs Flag with
+  `UseCases::run_joined` inside `Delivery::once`, in one transaction. The target is `Receivers::dispatch_target(endpoint)`,
   asked for once in the build function and handed to the use case as a value. The routes are
   mounted when `flowcatalyst.enabled` and `flowcatalyst.receivers.enabled` are true, and a
   delivery must be signed with `flowcatalyst.receivers.signing-secret`.

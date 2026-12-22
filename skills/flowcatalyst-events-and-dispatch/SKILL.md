@@ -85,9 +85,9 @@ res, err := logres.Once(t.Context(), deliveryMeta("dj_1"), r.db, "mark-paid", fu
 })
 ```
 
-In Java use `d.once(db, name, work)` with `useCases.run(useCase, context, command, Tx.of(connection))`.
-In Rust use `seroni_logres::claim_once(&mut tx, name, job_id)` and `use_cases.run_joined(&uc, &ctx, cmd, &mut tx)` in one `db.begin_read_committed()` transaction.
-In TypeScript use `delivery.once(db, name, tx => runner.runJoined(...))` (and `delivery.contextValue(key)` for context data).
+In Java use `d.once(db, name, work)` with `useCases.run(useCase, context, command, Tx.of(connection))`; in Rust `delivery.once(&db, name, async |tx| use_cases.run_joined(&uc, &ctx, cmd, tx).await)`; in TypeScript `delivery.once(db, name, tx => runner.runJoined(...))`. **Work that fails is not done**: return the use case's result
+from the work. A failure rolls all of it back, the job's record included, and comes out as `OnceResult.Failed` (Java),
+`OnceError::Work` (Rust) or an `err` (TypeScript, Go's `error`): `reject` one that can never succeed, else fail the delivery.
 
 A delivery carries the job's **context data**, the `{key, value}` strings of its event (or a direct
 job's metadata) in order: Go `DeliveryMeta.ContextValue(key)`, Java `DispatchDelivery.contextValue(key)`,

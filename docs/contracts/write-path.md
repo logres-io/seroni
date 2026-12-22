@@ -868,5 +868,5 @@ run that edits the row the caller inserted in the same transaction and a second 
 changed). The sink's events stand for
 the outbox rows (`outbox/outbox.json` covers the rows themselves). Not in the contract and not in the vector:
 the joined run names its savepoint-release step `SAVEPOINT`, and a repository that affects more than one row is
-`INTERNAL`/`PERSIST`. The codes `PERMISSION_REQUIRED` and `NOT_AUTHORIZED` do not exist in the Java framework
-(`Authorize` is an application check; the application picks the error), so the vector has no such case.
+`INTERNAL`/`PERSIST`. The vector has no case for `PERMISSION_REQUIRED` (in Java since 2026-12-22, as
+`Authorize.permission` and `Authorize.requirePermission`) or `NOT_AUTHORIZED`, which Java does not have.
