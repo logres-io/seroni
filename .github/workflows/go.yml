@@ -1,7 +1,7 @@
 # The Go framework (go/): format, lints, the framework's analyzers, NilAway, tests with -race, and
 # govulncheck, over the four modules (core, go/flowcatalyst, go/ui, go/ui/fwui) and the templ check (ui-verify);
 # go/fwcli (the fw command) is linted, vetted and tested with them, and its template is generated and checked.
-# The Java build is separate (publish.yml runs it on tags); this workflow runs only when the Go tree,
+# The Java build is separate (java.yml, and publish.yml on tags); this workflow runs only when the Go tree,
 # the shared conformance vectors, the UI kit or its static files, or this file change. The toolchain
 # is Go 1.27.4 (the go directive in go/go.mod); the lint tools are pinned in go/tools/go.mod and
 # built by it.
