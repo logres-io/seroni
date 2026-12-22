@@ -186,7 +186,9 @@ pub fn serve_sse(
                         }
                     }
                     Err(err) => {
-                        tracing::warn!(error = %err, after = sent_id, "SSE replay failed");
+                        // The client must not take what it has for all there is.
+                        let e = format!("the replay after event {sent_id} failed: {err}");
+                        tx.send(Err(IoError::other(e))).await.ok();
                         return;
                     }
                 }

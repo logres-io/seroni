@@ -24,6 +24,8 @@ struct HttpErrorInner {
     details: Vec<(String, String)>,
     headers: Vec<(String, String)>,
     details_map: BTreeMap<String, String>,
+    /// The framework has logged this failure already ([`ServiceError::reported`]).
+    reported: bool,
 }
 
 impl HttpError {
@@ -36,6 +38,7 @@ impl HttpError {
             details: Vec::new(),
             headers: Vec::new(),
             details_map: BTreeMap::new(),
+            reported: false,
         }))
     }
 
@@ -136,7 +139,9 @@ impl HttpError {
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
-        Self::new(err.http_status(), err.code(), err.message()).with_details(details)
+        let mut e = Self::new(err.http_status(), err.code(), err.message()).with_details(details);
+        e.0.reported = err.reported();
+        e
     }
 
     /// Converts this error into an HTTP response carrying the platform JSON error envelope.
@@ -188,6 +193,14 @@ impl ServiceError for HttpError {
 
     fn details(&self) -> &BTreeMap<String, String> {
         &self.0.details_map
+    }
+
+    fn reported(&self) -> bool {
+        self.0.reported
+    }
+
+    fn mark_reported(&mut self) {
+        self.0.reported = true;
     }
 }
 

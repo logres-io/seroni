@@ -12,6 +12,7 @@ pub mod json;
 pub mod openapi;
 pub mod ops;
 pub mod router;
+mod server;
 pub mod spa;
 pub mod sse;
 pub mod validate;

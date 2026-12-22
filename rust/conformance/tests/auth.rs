@@ -12,13 +12,14 @@ use http::{HeaderName, HeaderValue, Method};
 use jiff::Timestamp;
 use serde_json::Value;
 use seroni_auth::{
-    AuthConfig, AuthService, CookieKeys, FieldActor, FieldNonces, FieldResult, FieldTokens,
-    MemoryFieldReplayCache, MemorySessionStore, PlatformJwks, RecordKind, redirect_failures_to,
+    AuthConfig, AuthService, CookieKeys, FieldActor, FieldNonces, FieldPermissions, FieldResult,
+    FieldTokens, LoginRateLimit, MemoryFieldReplayCache, MemorySessionStore, PlatformJwks,
+    RecordKind, redirect_failures_to,
 };
 use seroni_conformance::{json, text};
-use seroni_core::FixedClock;
+use seroni_core::{FixedClock, PrincipalKind};
 use seroni_http::{DispatcherConfig, Request, Router, TestClient};
-use seroni_ratelimit::{MemoryRateLimiter, RateLimitPolicy, RateLimiter};
+use seroni_ratelimit::{MemoryRateLimiter, RateLimitPolicy, RateLimiter, client_address};
 
 #[test]
 fn openapi_auth_document_matches_byte_for_byte() {
@@ -77,9 +78,9 @@ async fn login_failure_conformance_vectors() {
         if condition == "RATE_LIMITED" {
             let policy = RateLimitPolicy::of(1, Duration::from_secs(60)).unwrap();
             let limiter = Arc::new(MemoryRateLimiter::new("login", policy, 100).unwrap());
-            // Exhaust the single token for "127.0.0.1".
-            let _ = limiter.acquire("127.0.0.1", 1).await.unwrap();
-            cfg.login_rate_limit = Some((limiter, policy));
+            // Exhaust the single token of the connection's address.
+            let _ = limiter.acquire("ip:127.0.0.1", 1).await.unwrap();
+            cfg.login_rate_limit = Some(LoginRateLimit::new(limiter, client_address()));
         }
 
         let svc = Arc::new(AuthService::new(cfg, platform, store, clock));
@@ -240,6 +241,58 @@ async fn field_worker_dpop_conformance_vectors() {
         };
 
         assert_eq!(got, case["expect"].as_str().unwrap(), "{name}");
+    }
+}
+
+#[tokio::test]
+async fn a_field_workers_request_is_one_whoever_asks() {
+    let fixture = json("field/cases.json");
+    let case = &fixture["cases"][0];
+    assert_eq!(case["expect"], "valid");
+    let clock = Arc::new(FixedClock::at(
+        case["now"].as_str().unwrap().parse().unwrap(),
+    ));
+    let platform = Arc::new(
+        PlatformJwks::new(
+            fixture["issuer"].as_str().unwrap(),
+            Duration::from_secs(1),
+            clock.clone(),
+            false,
+        )
+        .unwrap(),
+    );
+    platform.load_static_jwks(&json("field/jwks.json")).await;
+    let url = case["url"].as_str().unwrap();
+    let (base, path) = url.split_at(url.match_indices('/').nth(2).unwrap().0);
+    let service = || {
+        let tokens = FieldTokens::for_conformance(
+            Arc::clone(&platform),
+            clock.clone(),
+            fixture["appCode"].as_str().unwrap(),
+            base,
+            Arc::new(MemoryFieldReplayCache::new(clock.clone())),
+            Duration::from_secs(5 * 60),
+        );
+        AuthService::new(
+            AuthConfig::new("app-client", base),
+            Arc::clone(&platform),
+            Arc::new(MemorySessionStore::new(clock.clone())),
+            clock.clone(),
+        )
+        .with_field_workers(Arc::new(tokens), Arc::new(FieldPermissions::None))
+    };
+    let mut req = Request::new(case["method"].as_str().unwrap().parse().unwrap(), path);
+    let authorization = format!("DPoP {}", case["accessToken"].as_str().unwrap());
+    req.headers
+        .insert("authorization", authorization.parse().unwrap());
+    req.headers
+        .insert("dpop", case["dpopProof"].as_str().unwrap().parse().unwrap());
+
+    let page = service().authenticate(&req).await.unwrap().context;
+    let route = service().resolve_context_from_request(&req).await.unwrap();
+    for cx in [&page, &route] {
+        assert_eq!(cx.principal_kind(), Some(PrincipalKind::FieldWorker));
+        assert_eq!(cx.principal().unwrap().as_str(), "fwu_0FIXTUREWORKER");
     }
 }
 

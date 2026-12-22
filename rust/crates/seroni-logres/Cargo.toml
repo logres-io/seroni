@@ -54,16 +54,21 @@ percent-encoding = { workspace = true }
 http = { workspace = true }
 axum = { workspace = true }
 bytes = { workspace = true }
-tokio = { workspace = true, features = ["sync", "time", "rt"] }
-tokio-util = { workspace = true }
+tokio = { workspace = true, features = ["sync", "time", "rt", "macros"] }
+tokio-util = { workspace = true, features = ["rt"] }
 
 [dev-dependencies]
 seroni-db = { workspace = true }
 seroni-test = { workspace = true }
 sqlx = { workspace = true }
 tempfile = { workspace = true }
-tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "test-util"] }
+tracing-subscriber = { workspace = true }
 
 [[test]]
 name = "once_joined"
+required-features = ["postgres"]
+
+[[test]]
+name = "wiring"
 required-features = ["postgres"]

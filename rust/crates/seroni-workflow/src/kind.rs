@@ -341,7 +341,9 @@ impl<I, D, O> WorkflowKind<I, D, O> {
         self
     }
 
-    /// Nulls `input`, `data`, `output`, and `pinned_flags` when the run completes.
+    /// Wipes the run's input, data, output and pinned flags, the payloads of its signals and the
+    /// details of its transitions in the transaction that ends it, however it ends, and stamps
+    /// `purged_at`.
     #[must_use]
     pub const fn purge_when_finished(mut self, yes: bool) -> Self {
         self.purge_when_finished = yes;

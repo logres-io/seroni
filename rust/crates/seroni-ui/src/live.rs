@@ -43,7 +43,7 @@ impl Default for LiveOptions {
 /// A long-lived Datastar `text/event-stream` response that:
 /// 1. Optionally performs an initial render on connect.
 /// 2. Calls `render` again every `opts.fallback_poll` until the client disconnects or `render`
-///    fails.
+///    fails, which cuts the connection.
 #[must_use]
 pub fn live_stream<F>(opts: LiveOptions, mut render: F) -> Response<Body>
 where
@@ -54,7 +54,8 @@ where
     tokio::spawn(async move {
         if opts.initial_render {
             let mut patches = Patches::new();
-            if render(&mut patches).is_err() {
+            if let Err(e) = render(&mut patches) {
+                tx.send(Err(io::Error::other(e))).await.ok();
                 return;
             }
             let data = patches.into_string();
@@ -81,7 +82,8 @@ where
                     }
                 } => {
                     let mut patches = Patches::new();
-                    if render(&mut patches).is_err() {
+                    if let Err(e) = render(&mut patches) {
+                        tx.send(Err(io::Error::other(e))).await.ok();
                         break;
                     }
                     let data = patches.into_string();

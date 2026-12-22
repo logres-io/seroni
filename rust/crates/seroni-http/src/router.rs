@@ -1,15 +1,13 @@
-//! Framework HTTP router, fixed middleware pipeline, server runtime, and in-process [`TestClient`].
+//! Framework HTTP router, fixed middleware pipeline, and in-process [`TestClient`].
 
 use std::any::{Any, TypeId};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::convert::Infallible;
 use std::future::ready;
-use std::io::Error as IoError;
-use std::net::SocketAddr;
+use std::mem;
 use std::panic::AssertUnwindSafe;
 use std::str::FromStr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use axum::body::Body;
@@ -18,10 +16,6 @@ use futures::FutureExt;
 use http::header::{ALLOW, CONTENT_LENGTH, CONTENT_TYPE};
 use http::{HeaderMap, HeaderName, HeaderValue, Method, Response, StatusCode};
 use http_body_util::BodyExt;
-use hyper::body::Incoming;
-use hyper::service::service_fn;
-use hyper_util::rt::{TokioExecutor, TokioIo};
-use hyper_util::server::conn::auto::Builder as AutoServerBuilder;
 use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 use serde::de::DeserializeOwned;
 use seroni_core::health::{CheckResult, Health};
@@ -30,7 +24,6 @@ use seroni_core::{
     BoxFuture, Context, CorrelationId, DrainSignal, Permission, ServiceError, Unavailability,
 };
 use thiserror::Error;
-use tokio::net::TcpListener;
 use url::form_urlencoded;
 
 use crate::bind::Binder;
@@ -58,6 +51,8 @@ pub struct Request {
     pub headers: HeaderMap,
     /// Buffered request body bytes (checked against global/route body limits).
     pub body: Bytes,
+    /// Why the body could not be read: the answer once the route is known.
+    pub(crate) body_error: Option<HttpError>,
     /// Optional peer address (`"10.0.0.1"` or `"10.0.0.1:54321"`).
     pub remote_addr: Option<String>,
     /// Extracted path parameter values (populated after routing).
@@ -72,6 +67,8 @@ pub struct Request {
     pub open_to_held_clients: bool,
     /// Dispatcher currently serving this request (for in-process [`Request::call_operation`]).
     dispatcher: Option<Dispatcher>,
+    /// What [`Request::append_response_header`] was given.
+    response_headers: Arc<Mutex<HeaderMap>>,
     /// Arbitrary typed extensions for middleware (such as auth session info).
     extensions: HashMap<TypeId, Box<dyn Any + Send + Sync>>,
 }
@@ -89,6 +86,7 @@ impl Request {
             query,
             headers: HeaderMap::new(),
             body: Bytes::new(),
+            body_error: None,
             remote_addr: None,
             path_params: BTreeMap::new(),
             correlation_id: CorrelationId::generate(),
@@ -96,8 +94,41 @@ impl Request {
             accept_forms: false,
             open_to_held_clients: false,
             dispatcher: None,
+            response_headers: Arc::default(),
             extensions: HashMap::new(),
         }
+    }
+
+    /// A copy without the body, the context and the extensions, for code that looks at the head of
+    /// a request while the request itself goes on. Both add to the same response.
+    pub fn head(&self) -> Self {
+        Self {
+            method: self.method.clone(),
+            raw_path: self.raw_path.clone(),
+            query: self.query.clone(),
+            headers: self.headers.clone(),
+            body: Bytes::new(),
+            body_error: None,
+            remote_addr: self.remote_addr.clone(),
+            path_params: self.path_params.clone(),
+            correlation_id: self.correlation_id.clone(),
+            context: None,
+            accept_forms: self.accept_forms,
+            open_to_held_clients: self.open_to_held_clients,
+            dispatcher: self.dispatcher.clone(),
+            response_headers: Arc::clone(&self.response_headers),
+            extensions: HashMap::new(),
+        }
+    }
+
+    /// Adds a header to the response of this request, whoever answers it: a context resolver
+    /// renews a cookie with it. It comes before the headers of the response itself, so a cookie
+    /// the handler sets or clears wins.
+    pub fn append_response_header(&self, name: HeaderName, value: HeaderValue) {
+        self.response_headers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .append(name, value);
     }
 
     /// Returns a path parameter by name.
@@ -882,8 +913,14 @@ impl Router {
 /// Runtime configuration for [`Dispatcher`].
 #[derive(Clone)]
 pub struct DispatcherConfig {
-    /// Global maximum request body bytes (default `1 MiB`).
+    /// Global maximum request body bytes (default [`DEFAULT_MAX_BODY_BYTES`]).
     pub max_body_bytes: usize,
+    /// How long a request may take to arrive, its head and then its body, and how long a
+    /// connection may stay idle (default [`DEFAULT_REQUEST_TIMEOUT`]).
+    pub request_timeout: Duration,
+    /// How long the requests in flight may take once shutdown has begun (default 10 seconds;
+    /// [`Dispatcher::serve_with`] sets `app.shutdown.drain`).
+    pub shutdown_grace: Duration,
     /// Optional CORS handler.
     pub cors: Option<Cors>,
     /// `APP_ENV` (`local`, `test`, `staging`, `production`).
@@ -902,6 +939,8 @@ impl Default for DispatcherConfig {
     fn default() -> Self {
         Self {
             max_body_bytes: DEFAULT_MAX_BODY_BYTES,
+            request_timeout: DEFAULT_REQUEST_TIMEOUT,
+            shutdown_grace: Duration::from_secs(10),
             cors: None,
             environment: "test".to_owned(),
             health: None,
@@ -912,6 +951,7 @@ impl Default for DispatcherConfig {
     }
 }
 
+#[derive(Clone)]
 struct DispatcherInner {
     routes: Vec<CompiledRoute>,
     operations: Vec<OperationSpec>,
@@ -1127,6 +1167,8 @@ impl Dispatcher {
             req.body = body;
         }
 
+        let raw_path = req.raw_path.clone();
+        let correlation_id = req.correlation_id.clone();
         let resp_res: HandlerResult = async {
             let limit = route
                 .options
@@ -1166,7 +1208,10 @@ impl Dispatcher {
 
         let resp = match resp_res {
             Ok(r) => r,
-            Err(err) => err.into_response(),
+            Err(err) => {
+                self.log_failure(&err, &route.method, &raw_path, &correlation_id);
+                err.into_response()
+            }
         };
 
         let status = resp.status();
@@ -1194,7 +1239,9 @@ impl Dispatcher {
     pub async fn dispatch(&self, mut req: Request) -> Response<Body> {
         let started = Instant::now();
         let method = req.method.clone();
+        let raw_path = req.raw_path.clone();
         let req_headers = req.headers.clone();
+        let response_headers = Arc::clone(&req.response_headers);
 
         // 1. Correlation ID (honor inbound valid X-Correlation-Id or generate one).
         if let Some(inbound) = req
@@ -1223,7 +1270,9 @@ impl Dispatcher {
         if let Some(drain) = &self.inner.config.drain
             && drain.is_draining()
         {
-            let resp = HttpError::unavailable("server is shutting down", 5).into_response();
+            let resp = HttpError::unavailable("server is shutting down", 5)
+                .with_header("Connection", "close")
+                .into_response();
             return finalize_response(
                 resp,
                 &corr_id,
@@ -1251,14 +1300,29 @@ impl Dispatcher {
 
         // A handler that panics is an uncaught failure: answered `500 INTERNAL`, never unwound
         // through the server (http contract section 5); the cause is logged, never returned.
-        let resp = match AssertUnwindSafe(chain(req)).catch_unwind().await {
+        let mut resp = match AssertUnwindSafe(chain(req)).catch_unwind().await {
             Ok(Ok(r)) => r,
-            Ok(Err(err)) => err.into_response(),
+            Ok(Err(err)) => {
+                self.log_failure(&err, &method, &raw_path, &corr_id);
+                err.into_response()
+            }
             Err(_) => {
                 tracing::error!(correlation_id = %corr_id, "unhandled panic in a request handler");
                 HttpError::internal().into_response()
             }
         };
+
+        let mut headers = mem::take(
+            &mut *response_headers
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+        if !headers.is_empty() {
+            for (name, value) in resp.headers() {
+                headers.append(name, value.clone());
+            }
+            *resp.headers_mut() = headers;
+        }
 
         let status = resp.status().as_u16();
         let elapsed = started.elapsed();
@@ -1375,61 +1439,82 @@ impl Dispatcher {
         }
     }
 
-    /// Serves this dispatcher over TCP using `hyper` HTTP/1.1 until `drain` triggers.
-    pub async fn serve(self, listener: TcpListener, drain: DrainSignal) -> Result<(), IoError> {
-        let max_body = self.inner.config.max_body_bytes;
-        loop {
-            tokio::select! {
-                _ = drain.draining() => {
-                    break;
-                }
-                accepted = listener.accept() => {
-                    let (stream, peer) = accepted?;
-                    let disp = self.clone();
-                    tokio::spawn(async move {
-                        let io = TokioIo::new(stream);
-                        let svc = service_fn(move |hyper_req: http::Request<Incoming>| {
-                            let disp = disp.clone();
-                            async move {
-                                let resp = handle_hyper_request(disp, hyper_req, peer, max_body).await;
-                                Ok::<_, Infallible>(resp)
-                            }
-                        });
-                        if let Err(err) = AutoServerBuilder::new(TokioExecutor::new())
-                            .serve_connection(io, svc)
-                            .await
-                        {
-                            tracing::debug!(error = %err, "HTTP connection ended");
-                        }
-                    });
-                }
-            }
+    pub(crate) fn config(&self) -> &DispatcherConfig {
+        &self.inner.config
+    }
+
+    pub(crate) fn with_shutdown_grace(mut self, grace: Duration) -> Self {
+        // A dispatcher that is shared already keeps its own; its copy here serves.
+        Arc::make_mut(&mut self.inner).config.shutdown_grace = grace;
+        self
+    }
+
+    /// The largest body a request may have: its route's own limit, or the server's.
+    pub(crate) fn body_limit(&self, method: &Method, raw_path: &str) -> usize {
+        self.route_of(method, raw_path)
+            .and_then(|route| route.options.max_body_bytes)
+            .unwrap_or(self.inner.config.max_body_bytes)
+    }
+
+    fn route_of(&self, method: &Method, raw_path: &str) -> Option<&CompiledRoute> {
+        let decoded = split_and_decode_segments(raw_path).ok()?;
+        self.inner
+            .find(method, &decoded)
+            .ok()
+            .map(|(route, _)| route)
+    }
+
+    /// The one line of a request that ended with a server error (http contract section 5). It
+    /// names the route's pattern, never the path.
+    fn log_failure(
+        &self,
+        err: &HttpError,
+        method: &Method,
+        raw_path: &str,
+        correlation_id: &CorrelationId,
+    ) {
+        if err.status_code() < 500 || err.reported() {
+            return;
         }
-        Ok(())
+        let route = self
+            .route_of(method, raw_path)
+            .map(|route| route.pattern.as_str());
+        let (code, error) = (err.code(), err.message());
+        if code == "UNAVAILABLE" {
+            tracing::warn!(%correlation_id, %method, route, error_code = code, error, "service unavailable");
+        } else {
+            tracing::error!(%correlation_id, %method, route, error_code = code, error, "request failed");
+        }
     }
 }
 
-async fn handle_hyper_request(
-    dispatcher: Dispatcher,
-    hyper_req: http::Request<Incoming>,
-    peer: SocketAddr,
-    max_body_bytes: usize,
-) -> Response<Body> {
-    let (parts, body) = hyper_req.into_parts();
-    let collected = match body.collect().await {
-        Ok(c) => c.to_bytes(),
-        Err(_) => return HttpError::validation("failed to read request body").into_response(),
-    };
-    let uri = parts.uri.path_and_query().map_or("/", |pq| pq.as_str());
-    let mut req = Request::new(parts.method, uri);
-    req.headers = parts.headers;
-    req.remote_addr = Some(peer.to_string());
-    if collected.len() > max_body_bytes {
-        // Still allow per-route larger limits if configured, handled in dispatch_routed;
-        // default check happens there against route override or global max.
+impl DispatcherInner {
+    /// The route of a request with its path parameters, or the methods the path has routes for.
+    fn find(
+        &self,
+        method: &Method,
+        decoded: &[String],
+    ) -> Result<(&CompiledRoute, BTreeMap<String, String>), BTreeSet<String>> {
+        // A HEAD request is answered by the GET route.
+        let wanted = if *method == Method::HEAD {
+            &Method::GET
+        } else {
+            method
+        };
+        let mut allowed = BTreeSet::new();
+        for route in &self.routes {
+            if let Some(params) = route.matches(decoded) {
+                if route.method == *wanted {
+                    return Ok((route, params));
+                }
+                allowed.insert(route.method.as_str().to_owned());
+                if route.method == Method::GET {
+                    allowed.insert("HEAD".to_owned());
+                }
+            }
+        }
+        Err(allowed)
     }
-    req.body = collected;
-    dispatcher.dispatch(req).await
 }
 
 async fn dispatch_routed(dispatcher: &Dispatcher, mut req: Request) -> HandlerResult {
@@ -1447,30 +1532,12 @@ async fn dispatch_routed(dispatcher: &Dispatcher, mut req: Request) -> HandlerRe
         }
     };
 
-    // Match exact method first (or GET for HEAD).
-    let match_method = if req.method == Method::HEAD {
-        Method::GET
-    } else {
-        req.method.clone()
-    };
-
-    let mut matched_route: Option<(&CompiledRoute, BTreeMap<String, String>)> = None;
-    let mut allowed_methods: BTreeSet<String> = BTreeSet::new();
-
-    for route in &inner.routes {
-        if let Some(params) = route.matches(&decoded) {
-            allowed_methods.insert(route.method.as_str().to_owned());
-            if route.method == Method::GET {
-                allowed_methods.insert("HEAD".to_owned());
-            }
-            if matched_route.is_none() && route.method == match_method {
-                matched_route = Some((route, params));
-            }
+    let found = inner.find(&req.method, &decoded);
+    if let Ok((route, params)) = found {
+        if let Some(e) = req.body_error.take() {
+            return Err(e);
         }
-    }
-
-    if let Some((route, params)) = matched_route {
-        // Check body limit (route override or global).
+        // A request that did not come through the server has its body already.
         let limit = route
             .options
             .max_body_bytes
@@ -1544,7 +1611,9 @@ async fn dispatch_routed(dispatcher: &Dispatcher, mut req: Request) -> HandlerRe
     }
 
     // Path matched another method -> OPTIONS or 405 Method Not Allowed.
-    if !allowed_methods.is_empty() {
+    if let Err(mut allowed_methods) = found
+        && !allowed_methods.is_empty()
+    {
         allowed_methods.insert("OPTIONS".to_owned());
         let allow = allowed_methods.into_iter().collect::<Vec<_>>().join(", ");
         if req.method == Method::OPTIONS {

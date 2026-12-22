@@ -22,19 +22,24 @@
 //! timeout bounds) and produce deterministic Mermaid `stateDiagram-v2` diagrams matching
 //! `conformance/workflows/mermaid.json` byte for byte.
 
+mod ended;
 mod engine;
 mod kind;
+mod module;
 mod push;
+mod repair;
+mod steps;
+mod store;
 pub mod testing;
+mod turn;
+mod views;
 
 pub use engine::{
-    CODE_ALREADY_ACTIVE, CODE_CANCELLED, CODE_INVALID_TRANSITION, CODE_LIMIT, CODE_MAX_TRANSITIONS,
-    CODE_PAYLOAD_TOO_LARGE, CODE_STEP_FAILED, CODE_TIMED_OUT, CODE_TOKEN_IN_USE,
-    CODE_UNDECLARED_TRANSITION, CODE_UNKNOWN_STATE, CODE_WAIT_NOT_FOUND, Cancelled,
-    DefinitionSummary, ENDPOINT_NAME, ID_PREFIX, ListFilter, MODULE_ID, PayloadView, PendingWait,
-    ResumeOptions, Resumed, RunDetail, RunPage, RunView, StartOptions, Started, TransitionView,
-    WaitView, WorkflowConfig, WorkflowDefinitions, WorkflowDelivery, WorkflowDisposition,
-    WorkflowEnded, WorkflowError, WorkflowEventTypeDef, WorkflowProcessDef, Workflows,
+    CODE_ALREADY_ACTIVE, CODE_CANCELLED, CODE_DATA_DECODE_FAILED, CODE_INVALID_TRANSITION,
+    CODE_LIMIT, CODE_MAX_TRANSITIONS, CODE_PAYLOAD_TOO_LARGE, CODE_STEP_FAILED, CODE_TIMED_OUT,
+    CODE_TOKEN_IN_USE, CODE_UNDECLARED_TRANSITION, CODE_UNKNOWN_STATE, CODE_WAIT_NOT_FOUND,
+    Cancelled, ENDPOINT_NAME, ID_PREFIX, MODULE_ID, ResumeOptions, Resumed, StartOptions, Started,
+    WorkflowConfig, WorkflowDelivery, WorkflowDisposition, WorkflowError, Workflows,
     ended_event_type, job_code_pattern, migration_set, process_code, tables, topic_pattern,
     workflow_definitions,
 };
@@ -44,4 +49,12 @@ pub use kind::{
     StateOptions, Token, TokenRef, Transition, TxContext, WaitMeta, WaitSpec, WorkflowKind,
     WorkflowSpec,
 };
+pub use module::{
+    REPAIR_LOCK_NAME, REPAIR_LOOP_NAME, WorkflowBuilder, WorkflowDeclared, WorkflowModule, settings,
+};
 pub use push::{PUSH_TYPE, WorkflowPushes};
+pub use views::{
+    DefinitionSummary, ListFilter, PayloadView, PendingWait, RunDetail, RunPage, RunView,
+    TransitionView, WaitView, WorkflowDefinitions, WorkflowEnded, WorkflowEventTypeDef,
+    WorkflowProcessDef,
+};

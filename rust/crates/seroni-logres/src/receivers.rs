@@ -4,7 +4,7 @@ use std::any::type_name;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use axum::body::Body;
@@ -18,19 +18,32 @@ use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value};
 use seroni_core::{
     ApplicationCode, BoxFuture, CausationId, ClientId, Context, CorrelationId, ExecutionId,
-    PrincipalId, PrincipalKind,
+    PrincipalId, PrincipalKind, ServiceError,
 };
 use seroni_http::{HttpError, Request, RouteOptions, Router, TestClient, TestResponse};
-use seroni_locks::{Acquire, LeaseLength, Lock, LockKey, LockName};
-use tokio::sync::Notify;
+use seroni_locks::{LeaseLength, Lock, LockKey, LockName, MaxWait, WithLock};
+use tokio::task::JoinError;
 use tokio::time::{sleep, timeout};
 use tokio_util::sync::CancellationToken;
+use tokio_util::task::{AbortOnDropHandle, TaskTracker};
 
 use seroni_usecase::JobType;
 
 use crate::catalog::Catalog;
 use crate::client::PlatformClient;
 use crate::gate::{SIGNATURE_HEADER, SignatureGate, TIMESTAMP_HEADER, hmac_hex};
+
+/// Logs a failure of one firing at ERROR, with what names it.
+macro_rules! firing_error {
+    ($firing:expr, $($line:tt)+) => {
+        tracing::error!(
+            job_code = %$firing.job_code,
+            instance_id = %$firing.instance_id,
+            correlation_id = %$firing.correlation_id,
+            $($line)+
+        )
+    };
+}
 
 const JOB_ID_HEADER: &str = "x-dispatch-job-id";
 const EVENT_TYPE_HEADER: &str = "x-event-type";
@@ -388,6 +401,14 @@ struct DispatchTable {
 }
 
 impl DispatchTable {
+    fn patterns(&self) -> impl Iterator<Item = String> {
+        let families = self.family.keys().map(|prefix| match prefix.as_str() {
+            "" => "*".to_owned(),
+            prefix => format!("{prefix}:*"),
+        });
+        self.exact.keys().cloned().chain(families)
+    }
+
     fn register(&mut self, pattern: &str, handler: DispatchHandler) -> Result<(), String> {
         let is_family = pattern == "*" || pattern.ends_with(":*");
         let key = if pattern == "*" {
@@ -833,14 +854,28 @@ pub async fn deliver_to_path(
     Ok(client.send(req).await)
 }
 
+/// What [`Receivers::registered`] found, for the start-up checks.
+#[derive(Debug, Default)]
+pub(crate) struct Registered {
+    /// Names every handler, for a message.
+    pub(crate) handlers: Vec<String>,
+    pub(crate) has_dispatch: bool,
+    pub(crate) has_jobs: bool,
+    /// The codes of the jobs whose firings may ask for the overlap lock.
+    pub(crate) exclusive_jobs: Vec<String>,
+}
+
 /// Registry and runtime for FlowCatalyst dispatch and scheduled-job receivers.
 pub struct Receivers {
     cfg: ReceiverConfig,
+    /// The scheduled jobs' own gate, when it is not the dispatch deliveries'.
+    jobs_gate: Option<SignatureGate>,
     ready: Arc<AtomicBool>,
-    stopping: Arc<AtomicBool>,
+    /// False once `stop` was called. A firing is counted in `running` under this lock, so `stop`
+    /// waits for every firing that was accepted.
+    accepting: Mutex<bool>,
+    running: TaskTracker,
     cancel: CancellationToken,
-    done_notify: Arc<Notify>,
-    in_flight: Arc<Mutex<usize>>,
     dispatch: Mutex<DispatchTable>,
     named: Mutex<HashMap<String, DispatchTable>>,
     jobs: Mutex<HashMap<String, RegisteredJob>>,
@@ -853,16 +888,54 @@ impl Receivers {
     pub fn new(cfg: ReceiverConfig) -> Self {
         Self {
             cfg,
+            jobs_gate: None,
             ready: Arc::new(AtomicBool::new(true)),
-            stopping: Arc::new(AtomicBool::new(false)),
+            accepting: Mutex::new(true),
+            running: TaskTracker::new(),
             cancel: CancellationToken::new(),
-            done_notify: Arc::new(Notify::new()),
-            in_flight: Arc::new(Mutex::new(0)),
             dispatch: Mutex::new(DispatchTable::default()),
             named: Mutex::new(HashMap::new()),
             jobs: Mutex::new(HashMap::new()),
             job_types: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Checks scheduled-job firings with `gate` instead of [`ReceiverConfig::gate`]: they are signed
+    /// by the application's service account, a dispatch job by its subscription's or connection's,
+    /// which may be another one.
+    #[must_use]
+    pub fn with_scheduled_jobs_gate(mut self, gate: SignatureGate) -> Self {
+        self.jobs_gate = Some(gate);
+        self
+    }
+
+    pub(crate) const fn config(&self) -> &ReceiverConfig {
+        &self.cfg
+    }
+
+    /// What has a handler now.
+    pub(crate) fn registered(&self) -> Registered {
+        let mut found = Registered::default();
+        let default = self.dispatch.lock().unwrap_or_else(PoisonError::into_inner);
+        found.handlers.extend(default.patterns());
+        let named = self.named.lock().unwrap_or_else(PoisonError::into_inner);
+        for (endpoint, table) in named.iter() {
+            found
+                .handlers
+                .extend(table.patterns().map(|p| format!("{endpoint}/{p}")));
+        }
+        found.has_dispatch = !found.handlers.is_empty();
+        let jobs = self.jobs.lock().unwrap_or_else(PoisonError::into_inner);
+        found.has_jobs = !jobs.is_empty();
+        for (code, job) in jobs.iter() {
+            found.handlers.push(format!("scheduled job {code}"));
+            if !job.opts.always_concurrent {
+                found.exclusive_jobs.push(code.clone());
+            }
+        }
+        found.handlers.sort();
+        found.exclusive_jobs.sort();
+        found
     }
 
     /// Creates a [`ServicePrincipalProvider`] backed by [`PlatformClient`].
@@ -1182,23 +1255,21 @@ impl Receivers {
         Ok(())
     }
 
-    /// Stops accepting new scheduled jobs, cancels running jobs, and waits up to `drain`.
+    /// Stops accepting scheduled jobs, cancels the running ones (each is reported failed,
+    /// "interrupted: the application is stopping"), and waits up to `drain` until their handlers
+    /// have ended.
     pub async fn stop(&self, drain: Duration) {
-        self.stopping.store(true, Ordering::Release);
+        *self
+            .accepting
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = false;
         self.cancel.cancel();
-        if timeout(drain, async {
-            loop {
-                let remaining = self.in_flight.lock().map(|g| *g).unwrap_or(0);
-                if remaining == 0 {
-                    break;
-                }
-                self.done_notify.notified().await;
-            }
-        })
-        .await
-        .is_err()
-        {
-            tracing::warn!("scheduled jobs still running after drain timeout");
+        self.running.close();
+        if timeout(drain, self.running.wait()).await.is_err() {
+            tracing::warn!(
+                jobs = self.running.len(),
+                "scheduled jobs still running after drain timeout"
+            );
         }
     }
 
@@ -1310,8 +1381,8 @@ impl Receivers {
             ));
         }
 
-        let handler = self.lookup_dispatch(endpoint, &event_type);
-        let Some(handler) = handler else {
+        let Some(handler) = self.lookup_dispatch(endpoint, &event_type) else {
+            tracing::warn!(job_id = %job_id, event_type = %event_type, "no handler for a dispatch delivery; rejected it");
             return Err(reject_error(&format!("no handler for {event_type}")));
         };
 
@@ -1334,34 +1405,50 @@ impl Receivers {
         )
         .map_err(|_| HttpError::new(503, "UNAVAILABLE", "the handler failed"))?;
 
-        let delivery = Delivery { meta, data };
-        let run_fut = async move {
-            let join = tokio::spawn(async move { handler(ctx, delivery).await });
-            match join.await {
-                Ok(res) => res,
-                Err(_) => Err("the handler panicked".to_owned()),
-            }
+        let correlation_id = meta.correlation_id.clone();
+        // the cause goes to the log with what names the delivery; the caller gets a fixed message
+        let failed = |cause: &str, answer: &str| {
+            tracing::error!(
+                job_id = %job_id, event_type = %event_type, correlation_id = %correlation_id,
+                error = cause,
+                "a dispatch handler failed; answered 503, the platform redelivers"
+            );
+            let mut e = HttpError::new(503, "UNAVAILABLE", answer);
+            e.mark_reported();
+            e
         };
+        let delivery = Delivery { meta, data };
+        // a task of its own, so that a panic is caught and a handler that blocks its thread does not
+        // hold the time limit up; it is aborted when it is dropped
+        let task =
+            AbortOnDropHandle::new(tokio::spawn(async move { handler(ctx, delivery).await }));
 
-        match timeout(self.cfg.dispatch_timeout, run_fut).await {
-            Err(_) => Err(HttpError::new(
-                503,
-                "UNAVAILABLE",
+        match timeout(self.cfg.dispatch_timeout, task).await {
+            Err(_) => Err(failed(
+                &format!(
+                    "no result after {}; cancelled it",
+                    format_human_duration(self.cfg.dispatch_timeout)
+                ),
                 "the handler did not finish in time",
             )),
-            Ok(Err(_)) => Err(HttpError::new(503, "UNAVAILABLE", "the handler failed")),
-            Ok(Ok(DispatchResult::Ack)) => Ok(json_response(StatusCode::OK, r#"{"ack":true}"#)),
-            Ok(Ok(DispatchResult::Defer(delay))) => {
-                let secs = ceil_defer_seconds(delay)
-                    .ok_or_else(|| HttpError::new(503, "UNAVAILABLE", "the handler failed"))?;
+            Ok(Err(e)) => Err(failed(&join_failure(e), "the handler failed")),
+            Ok(Ok(Err(e))) => Err(failed(&e, "the handler failed")),
+            Ok(Ok(Ok(DispatchResult::Ack))) => Ok(json_response(StatusCode::OK, r#"{"ack":true}"#)),
+            Ok(Ok(Ok(DispatchResult::Defer(delay)))) => {
+                let secs = ceil_defer_seconds(delay).ok_or_else(|| {
+                    failed(
+                        "it deferred for longer than can be told",
+                        "the handler failed",
+                    )
+                })?;
                 Ok(json_response(
                     StatusCode::OK,
                     &format!(r#"{{"ack":false,"delaySeconds":{secs}}}"#),
                 ))
             }
-            Ok(Ok(DispatchResult::Reject(reason))) => {
+            Ok(Ok(Ok(DispatchResult::Reject(reason)))) => {
                 if is_java_blank(&reason) {
-                    return Err(HttpError::new(503, "UNAVAILABLE", "the handler failed"));
+                    return Err(failed("it rejected without a reason", "the handler failed"));
                 }
                 Err(reject_error(&reason))
             }
@@ -1398,7 +1485,12 @@ impl Receivers {
                 "the receivers are not ready",
             ));
         }
-        if let Err(failure) = self.cfg.gate.verify(&req.headers, &req.body) {
+        if let Err(failure) = self
+            .jobs_gate
+            .as_ref()
+            .unwrap_or(&self.cfg.gate)
+            .verify(&req.headers, &req.body)
+        {
             return Err(HttpError::new(
                 401,
                 "UNAUTHENTICATED",
@@ -1428,168 +1520,164 @@ impl Receivers {
                 "the application's service principal is not available",
             )
         })?;
-        if self.stopping.load(Ordering::Acquire) {
-            return Err(HttpError::new(
-                503,
-                "UNAVAILABLE",
-                "the application is stopping",
-            ));
-        }
-
-        if let Ok(mut n) = self.in_flight.lock() {
-            *n += 1;
-        }
-        let this = Arc::clone(self);
-        tokio::spawn(async move {
-            this.run_firing(firing, job, principal).await;
-            if let Ok(mut n) = this.in_flight.lock() {
-                *n = n.saturating_sub(1);
-                if *n == 0 {
-                    this.done_notify.notify_waiters();
-                }
+        {
+            let accepting = self
+                .accepting
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if !*accepting {
+                return Err(HttpError::new(
+                    503,
+                    "UNAVAILABLE",
+                    "the application is stopping",
+                ));
             }
-        });
+            let this = Arc::clone(self);
+            self.running
+                .spawn(async move { this.run_firing(firing, job, principal).await });
+        }
 
         Ok(json_response(StatusCode::ACCEPTED, r#"{"ok":true}"#))
     }
 
-    async fn run_firing(&self, mut firing: Firing, job: RegisteredJob, principal: PrincipalId) {
-        let Ok(ctx) = build_delivery_context(
+    async fn run_firing(&self, firing: Firing, job: RegisteredJob, principal: PrincipalId) {
+        let ctx = match build_delivery_context(
             ClientId::platform(),
             principal,
             self.cfg.application.clone(),
             firing.correlation_id.clone(),
             &firing.instance_id,
-        ) else {
-            return;
+        ) {
+            Ok(ctx) => ctx,
+            Err(e) => {
+                firing_error!(firing, error = %e, "a scheduled job was not run: its context cannot be made");
+                return;
+            }
         };
-        let timeout = firing.timeout.unwrap_or(self.cfg.job_default_timeout);
-
-        if firing.concurrent {
-            let outcome = self
-                .invoke_job(
-                    ctx,
-                    firing.clone(),
-                    job.handler,
-                    timeout,
-                    self.cancel.child_token(),
-                )
-                .await;
+        if let Some(outcome) = self.run_as_asked(ctx, &firing, job).await {
             self.report_completion(&firing, outcome).await;
-            return;
         }
-
-        if job.opts.always_concurrent {
-            self.report_completion(
-                &firing,
-                JobOutcome::Raw(
-                    "FAILURE",
-                    Some(
-                        r#"{"skipped":true,"reason":"not-registered-for-exclusive-run"}"#
-                            .to_owned(),
-                    ),
-                ),
-            )
-            .await;
-            return;
-        }
-
-        let Some(lock) = &self.cfg.lock else {
-            self.report_completion(
-                &firing,
-                JobOutcome::Failure(
-                    "no lock instance is configured for the overlap lock".to_owned(),
-                ),
-            )
-            .await;
-            return;
-        };
-        let Ok(lock_name) = LockName::parse(&format!("{LOCK_PREFIX}{}", firing.job_code)) else {
-            self.report_completion(
-                &firing,
-                JobOutcome::Failure(
-                    "the overlap lock could not be taken; the job did not run".to_owned(),
-                ),
-            )
-            .await;
-            return;
-        };
-        let key = LockKey::service(&lock_name);
-        let Ok(lease_len) = LeaseLength::new(self.cfg.job_lock_lease) else {
-            self.report_completion(
-                &firing,
-                JobOutcome::Failure(
-                    "the overlap lock could not be taken; the job did not run".to_owned(),
-                ),
-            )
-            .await;
-            return;
-        };
-
-        let lease = match lock.try_acquire(&key, lease_len).await {
-            Ok(Acquire::Acquired(lease)) => lease,
-            Ok(Acquire::Busy) => {
-                self.report_completion(
-                    &firing,
-                    JobOutcome::Raw(
-                        "FAILURE",
-                        Some(r#"{"skipped":true,"reason":"lock-held"}"#.to_owned()),
-                    ),
-                )
-                .await;
-                return;
-            }
-            Err(_) => {
-                self.report_completion(
-                    &firing,
-                    JobOutcome::Failure(
-                        "the overlap lock could not be taken; the job did not run".to_owned(),
-                    ),
-                )
-                .await;
-                return;
-            }
-        };
-
-        firing.fencing_token = Some(lease.fencing_token());
-        let child = self.cancel.child_token();
-        let outcome = self
-            .invoke_job(ctx, firing.clone(), job.handler, timeout, child)
-            .await;
-        if let Err(e) = lock.release(&lease).await {
-            tracing::warn!(error = %e, "failed to release scheduled-job overlap lock");
-        }
-        self.report_completion(&firing, outcome).await;
     }
 
+    /// Runs the firing with the exclusion it asks for: how it ended, or `None` when that is
+    /// reported already.
+    async fn run_as_asked(
+        &self,
+        ctx: Context,
+        firing: &Firing,
+        job: RegisteredJob,
+    ) -> Option<JobOutcome> {
+        if firing.concurrent {
+            return self
+                .invoke_job(ctx, firing.clone(), job.handler, &AtomicBool::new(false))
+                .await;
+        }
+        if job.opts.always_concurrent {
+            firing_error!(
+                firing,
+                "a scheduled job was not run: it is registered always-concurrent but the platform \
+                 asked for an exclusive run"
+            );
+            return Some(JobOutcome::Raw(
+                "FAILURE",
+                Some(r#"{"skipped":true,"reason":"not-registered-for-exclusive-run"}"#.to_owned()),
+            ));
+        }
+        let Some(lock) = &self.cfg.lock else {
+            firing_error!(
+                firing,
+                "a scheduled job was not run: the receivers have no lock for an exclusive run"
+            );
+            return Some(JobOutcome::Failure(
+                "no lock instance is configured for the overlap lock".to_owned(),
+            ));
+        };
+
+        // Set once the timeout or the shutdown is reported, which is before the handler ends.
+        let reported = AtomicBool::new(false);
+        let held = match (
+            LockName::parse(&format!("{LOCK_PREFIX}{}", firing.job_code)),
+            LeaseLength::new(self.cfg.job_lock_lease),
+        ) {
+            (Ok(name), Ok(lease)) => lock
+                .with_lock(
+                    &LockKey::service(&name),
+                    lease,
+                    MaxWait::ZERO,
+                    async |lease| {
+                        let firing = Firing {
+                            fencing_token: Some(lease.fencing_token()),
+                            ..firing.clone()
+                        };
+                        self.invoke_job(ctx, firing, job.handler, &reported).await
+                    },
+                )
+                .await
+                .map_err(|e| e.to_string()),
+            (Err(e), _) | (_, Err(e)) => Err(e.to_string()),
+        };
+        match held {
+            Ok(WithLock::Completed(outcome)) => outcome,
+            Ok(WithLock::NotAcquired) => {
+                tracing::info!(
+                    job_code = %firing.job_code, instance_id = %firing.instance_id,
+                    "a scheduled job was skipped: another run holds its lock"
+                );
+                Some(JobOutcome::Raw(
+                    "FAILURE",
+                    Some(r#"{"skipped":true,"reason":"lock-held"}"#.to_owned()),
+                ))
+            }
+            Ok(WithLock::Lost(_)) => {
+                firing_error!(
+                    firing,
+                    "a scheduled job lost its overlap lock while it ran; its handler was cancelled"
+                );
+                (!reported.load(Ordering::Acquire)).then(|| {
+                    JobOutcome::Failure("the overlap lock was lost while the job ran".to_owned())
+                })
+            }
+            Err(e) => {
+                firing_error!(firing, error = %e, "a scheduled job was not run: its overlap lock could not be taken");
+                Some(JobOutcome::Failure(
+                    "the overlap lock could not be taken; the job did not run".to_owned(),
+                ))
+            }
+        }
+    }
+
+    /// Runs the handler until it has ended, whatever is reported before that: when its time is up
+    /// or the application stops, its token is cancelled and the outcome reported at once, and
+    /// `None` is returned when it has really ended. Dropping this future (the lock was lost)
+    /// cancels the token and aborts the handler.
     async fn invoke_job(
         &self,
         ctx: Context,
         firing: Firing,
         handler: JobHandler,
-        job_timeout: Duration,
-        cancel: CancellationToken,
-    ) -> JobOutcome {
-        let child = cancel.child_token();
-        let fut = tokio::spawn(async move { handler(ctx, firing, child).await });
-        tokio::select! {
-            res = timeout(job_timeout, fut) => {
-                match res {
-                    Err(_) => {
-                        cancel.cancel();
-                        JobOutcome::Failure(format!("timed out after {}", format_human_duration(job_timeout)))
-                    }
-                    Ok(Err(_)) => JobOutcome::Failure("the handler panicked".to_owned()),
-                    Ok(Ok(Err(msg))) => JobOutcome::Failure(msg),
-                    Ok(Ok(Ok(JobResult::Success(val)))) => JobOutcome::Success(val),
-                    Ok(Ok(Ok(JobResult::Failure(msg)))) => JobOutcome::Failure(msg),
-                }
+        reported: &AtomicBool,
+    ) -> Option<JobOutcome> {
+        let limit = firing.timeout.unwrap_or(self.cfg.job_default_timeout);
+        let cancel = CancellationToken::new();
+        let _cancelled_on_drop = cancel.clone().drop_guard();
+        let (f, token) = (firing.clone(), cancel.clone());
+        let mut task =
+            AbortOnDropHandle::new(tokio::spawn(async move { handler(ctx, f, token).await }));
+        let ended_early = tokio::select! {
+            result = &mut task => return Some(settle(&firing, result)),
+            () = sleep(limit) => {
+                let limit = format_human_duration(limit);
+                firing_error!(firing, timeout = %limit, "a scheduled job did not finish in time; cancelled it");
+                format!("timed out after {limit}")
             }
-            () = self.cancel.cancelled() => {
-                cancel.cancel();
-                JobOutcome::Failure("interrupted: the application is stopping".to_owned())
-            }
-        }
+            () = self.cancel.cancelled() => "interrupted: the application is stopping".to_owned(),
+        };
+        cancel.cancel();
+        self.report_completion(&firing, JobOutcome::Failure(ended_early))
+            .await;
+        reported.store(true, Ordering::Release);
+        settle(&firing, task.await);
+        None
     }
 
     async fn report_completion(&self, firing: &Firing, outcome: JobOutcome) {
@@ -1619,22 +1707,54 @@ impl Receivers {
             .cfg
             .completion_retry_delay
             .max(Duration::from_millis(1));
-        for attempt in 0..=COMPLETION_RETRIES {
-            if reporter(
-                firing.instance_id.clone(),
-                status.to_owned(),
-                payload.clone(),
-            )
-            .await
-            .is_ok()
-            {
+        let mut attempt = 0;
+        while let Err(e) = reporter(
+            firing.instance_id.clone(),
+            status.to_owned(),
+            payload.clone(),
+        )
+        .await
+        {
+            if attempt == COMPLETION_RETRIES {
+                firing_error!(firing, status, error = %e, "how a scheduled job ended could not be reported to the platform");
                 return;
             }
-            if attempt < COMPLETION_RETRIES {
-                sleep(delay).await;
-                delay *= 2;
-            }
+            attempt += 1;
+            sleep(delay).await;
+            delay *= 2;
         }
+    }
+}
+
+/// How a handler's task ended, as it is reported; a failure of the handler itself is logged.
+fn settle(firing: &Firing, result: Result<Result<JobResult, String>, JoinError>) -> JobOutcome {
+    let error = match result {
+        Ok(Ok(JobResult::Success(value))) => return JobOutcome::Success(value),
+        Ok(Ok(JobResult::Failure(message))) => return JobOutcome::Failure(message),
+        Ok(Err(e)) => {
+            firing_error!(firing, error = %e, "a scheduled job failed");
+            e
+        }
+        Err(e) => {
+            firing_error!(firing, error = %join_failure(e), "a scheduled job's handler panicked");
+            "the handler panicked".to_owned()
+        }
+    };
+    JobOutcome::Failure(error)
+}
+
+/// What a handler's panic said, for the log.
+fn join_failure(e: JoinError) -> String {
+    match e.try_into_panic() {
+        Ok(panic) => {
+            let text = panic
+                .downcast_ref::<&str>()
+                .copied()
+                .or_else(|| panic.downcast_ref::<String>().map(String::as_str))
+                .unwrap_or("a panic without a text");
+            format!("the handler panicked: {text}")
+        }
+        Err(e) => e.to_string(),
     }
 }
 

@@ -16,22 +16,22 @@ use seroni_auth::{
     AuthConfig, AuthService, MemorySessionStore, PermissionMapper, PlatformJwks,
     PostgresSessionStore, Principal, SessionStore,
 };
-use seroni_core::config::{Optional, Present, SettingHandle};
+use seroni_core::config::{Present, SettingHandle};
 use seroni_core::{
     AppBuilder, AppName, ApplicationCode, Boot, DeclarationCommand, Declarations, Module, ModuleId,
-    Problem, Secret, StartupError,
+    Problem, StartupError,
 };
 use seroni_db::{DatabaseDeclared, DatabaseModule, Databases, Db};
 use seroni_http::openapi::{OpenApiInfo, OpenApiInput, emit};
 use seroni_http::{Dispatcher, DispatcherConfig, Router};
+use seroni_locks::{LockStores, Locks, LocksModule};
 use seroni_logres::{
-    Catalog, CatalogConfig, Definitions, JobTargetConfig, PlatformClient, PlatformConfig,
-    ReceiverConfig, Receivers, RoleDef, SignatureGate, SyncCommand,
+    Catalog, CatalogConfig, Definitions, Logres, LogresSettings, LogresSettingsDeclared, RoleDef,
+    SyncCommand, register_sync_on_boot,
 };
 use seroni_ui::kit::appshell::{AppShellProps, Brand, NavGroup, NavItem};
 use seroni_ui::{Assets, Views, ViewsConfig};
 use seroni_usecase::{DomainEvent, Events, OutboxModule, UseCases};
-use tokio::net::TcpListener;
 
 use crate::sample_items as domain;
 
@@ -41,15 +41,11 @@ pub const APPLICATION_CODE: &str = "sample-app";
 /// Default local HTTP port.
 pub const DEFAULT_PORT: u16 = 18091;
 
-/// Path prefix of the receivers: the platform delivers to `{RECEIVERS_PATH}/dispatch/{endpoint}`.
-pub const RECEIVERS_PATH: &str = "/fc";
-
 /// Configuration settings declared by this service.
 pub mod service_settings {
-    use seroni_core::Secret;
-    use seroni_core::config::{Key, Optional, Present, Setting};
+    use seroni_core::config::{Key, Present, Setting};
 
-    use super::{APPLICATION_CODE, DEFAULT_PORT};
+    use super::DEFAULT_PORT;
 
     /// HTTP listening port (`HTTP_PORT`).
     pub const HTTP_PORT: Setting<u16, Present> =
@@ -73,74 +69,6 @@ pub mod service_settings {
         "Public base URL for OIDC callbacks.",
     )
     .default("http://localhost:18091");
-
-    /// Whether the Logres platform client is enabled (`LOGRES_ENABLED`).
-    pub const FC_ENABLED: Setting<bool, Present> = Setting::new(
-        Key::of("logres.enabled"),
-        "Enable the Logres platform integration.",
-    )
-    .default(false)
-    .with_legacy_keys(&[Key::of("flowcatalyst.enabled")]);
-
-    /// Application code on the platform (`LOGRES_APPLICATION`).
-    pub const FC_APPLICATION: Setting<String, Present> = Setting::new(
-        Key::of("logres.application"),
-        "Application code on the Logres platform.",
-    )
-    .default(APPLICATION_CODE)
-    .with_legacy_keys(&[Key::of("flowcatalyst.application")]);
-
-    /// Platform base URL (`LOGRES_BASE_URL`).
-    pub const FC_BASE_URL: Setting<String, Present> =
-        Setting::new(Key::of("logres.base-url"), "Logres platform base URL.")
-            .default("http://localhost:8080")
-            .with_legacy_keys(&[Key::of("flowcatalyst.base-url")]);
-
-    /// Service account client id (`LOGRES_CLIENT_ID`).
-    pub const FC_CLIENT_ID: Setting<String, Present> = Setting::new(
-        Key::of("logres.client-id"),
-        "Service account OAuth2 client id.",
-    )
-    .default("")
-    .with_legacy_keys(&[Key::of("flowcatalyst.client-id")]);
-
-    /// Service account client secret (`LOGRES_CLIENT_SECRET`).
-    pub const FC_CLIENT_SECRET: Setting<Secret, Optional> = Setting::new(
-        Key::of("logres.client-secret"),
-        "Service account OAuth2 client secret.",
-    )
-    .with_legacy_keys(&[Key::of("flowcatalyst.client-secret")]);
-
-    /// Public base URL for platform webhook deliveries (`LOGRES_SUBSCRIPTION_TARGET_BASE_URL`).
-    pub const FC_TARGET_BASE_URL: Setting<String, Present> = Setting::new(
-        Key::of("logres.subscription-target-base-url"),
-        "Public base URL for Logres dispatch targets.",
-    )
-    .default("http://localhost:18091")
-    .with_legacy_keys(&[Key::of("flowcatalyst.subscription-target-base-url")]);
-
-    /// Whether the receivers' routes are mounted when the platform is on
-    /// (`LOGRES_RECEIVERS_ENABLED`).
-    pub const FC_RECEIVERS_ENABLED: Setting<bool, Present> = Setting::new(
-        Key::of("logres.receivers.enabled"),
-        "Mount the receivers' routes when logres.enabled is true.",
-    )
-    .default(true)
-    .with_legacy_keys(&[Key::of("flowcatalyst.receivers.enabled")]);
-
-    /// HMAC signing secret for webhook deliveries (`LOGRES_RECEIVERS_SIGNING_SECRET`).
-    pub const FC_SIGNING_SECRET: Setting<Secret, Optional> = Setting::new(
-        Key::of("logres.receivers.signing-secret"),
-        "HMAC signing secret for Logres deliveries.",
-    )
-    .with_legacy_keys(&[Key::of("flowcatalyst.receivers.signing-secret")]);
-
-    /// Optional bearer token for webhook deliveries (`LOGRES_RECEIVERS_BEARER_TOKEN`).
-    pub const FC_BEARER_TOKEN: Setting<Secret, Optional> = Setting::new(
-        Key::of("logres.receivers.bearer-token"),
-        "Optional bearer token for Logres deliveries.",
-    )
-    .with_legacy_keys(&[Key::of("flowcatalyst.receivers.bearer-token")]);
 }
 
 /// Handles for this service's declared settings.
@@ -154,28 +82,10 @@ pub struct ServiceSettingsDeclared {
     pub auth_client_id: SettingHandle<String, Present>,
     /// `auth.public-base-url`.
     pub auth_public_base_url: SettingHandle<String, Present>,
-    /// `logres.enabled`.
-    pub fc_enabled: SettingHandle<bool, Present>,
-    /// `logres.application`.
-    pub fc_application: SettingHandle<String, Present>,
-    /// `logres.base-url`.
-    pub fc_base_url: SettingHandle<String, Present>,
-    /// `logres.client-id`.
-    pub fc_client_id: SettingHandle<String, Present>,
-    /// `logres.client-secret`.
-    pub fc_client_secret: SettingHandle<Secret, Optional>,
-    /// `logres.subscription-target-base-url`.
-    pub fc_target_base_url: SettingHandle<String, Present>,
-    /// `logres.receivers.enabled`.
-    pub fc_receivers_enabled: SettingHandle<bool, Present>,
-    /// `logres.receivers.signing-secret`.
-    pub fc_signing_secret: SettingHandle<Secret, Optional>,
-    /// `logres.receivers.bearer-token`.
-    pub fc_bearer_token: SettingHandle<Secret, Optional>,
 }
 
-/// Declares the service's HTTP, auth and Logres settings, auth session migrations, and the
-/// `openapi` declaration-phase command.
+/// Declares the service's HTTP and auth settings, auth session migrations, and the `openapi`
+/// declaration-phase command.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct ServiceConfigModule;
 
@@ -189,8 +99,6 @@ impl Module for ServiceConfigModule {
     fn declare(self, d: &mut Declarations<'_>) -> Self::Declared {
         d.claim_component("http");
         d.claim_component("auth");
-        d.claim_component("logres");
-        d.claim_legacy_component("flowcatalyst");
         d.migrations(seroni_auth::migration_set());
         d.declaration_command(OpenApiCommand);
         ServiceSettingsDeclared {
@@ -198,15 +106,6 @@ impl Module for ServiceConfigModule {
             auth_issuer: d.setting(service_settings::AUTH_ISSUER),
             auth_client_id: d.setting(service_settings::AUTH_CLIENT_ID),
             auth_public_base_url: d.setting(service_settings::AUTH_PUBLIC_BASE_URL),
-            fc_enabled: d.setting(service_settings::FC_ENABLED),
-            fc_application: d.setting(service_settings::FC_APPLICATION),
-            fc_base_url: d.setting(service_settings::FC_BASE_URL),
-            fc_client_id: d.setting(service_settings::FC_CLIENT_ID),
-            fc_client_secret: d.setting(service_settings::FC_CLIENT_SECRET),
-            fc_target_base_url: d.setting(service_settings::FC_TARGET_BASE_URL),
-            fc_receivers_enabled: d.setting(service_settings::FC_RECEIVERS_ENABLED),
-            fc_signing_secret: d.setting(service_settings::FC_SIGNING_SECRET),
-            fc_bearer_token: d.setting(service_settings::FC_BEARER_TOKEN),
         }
     }
 }
@@ -240,6 +139,8 @@ impl DeclarationCommand for OpenApiCommand {
 pub struct Declared {
     /// Database module handle.
     pub database: DatabaseDeclared,
+    /// The platform integration: its settings, `logres.*`.
+    pub logres: LogresSettingsDeclared,
     /// Service settings handle.
     pub settings: ServiceSettingsDeclared,
 }
@@ -248,9 +149,15 @@ pub struct Declared {
 pub fn declare(app: &mut AppBuilder) -> Declared {
     let database = app.module(DatabaseModule);
     app.module(OutboxModule);
+    app.module(LocksModule);
+    let logres = app.module(LogresSettings);
     app.module(domain::SampleItemsModule);
     let settings = app.module(ServiceConfigModule);
-    Declared { database, settings }
+    Declared {
+        database,
+        logres,
+        settings,
+    }
 }
 
 /// Creates a new [`AppBuilder`] for this service with all modules declared.
@@ -436,10 +343,8 @@ pub struct AppServices {
     pub dispatcher: Dispatcher,
     /// Server-rendered UI views.
     pub views: Arc<Views>,
-    /// Logres platform client.
-    pub platform: Arc<PlatformClient>,
-    /// The receivers of the platform's deliveries.
-    pub receivers: Arc<Receivers>,
+    /// The platform client and the receivers of the platform's deliveries.
+    pub logres: Logres,
     /// The validated definitions `sync` sends.
     pub catalog: Catalog,
     /// Configured HTTP port.
@@ -458,52 +363,29 @@ pub async fn build(boot: &mut Boot, declared: &Declared) -> Result<AppServices, 
     dbs.migrate(boot).await?;
     let db = dbs.require_default("app")?.clone();
 
+    // The lock of the exclusive scheduled jobs, in the service's own database, so that it holds
+    // across replicas.
+    let locks = Locks::builder()
+        .store("main", LockStores::database())
+        .databases(&dbs)
+        .build()
+        .await?;
+
+    // The platform client and the receivers, from the settings `logres.*`. A delivery is refused
+    // unless it is signed with logres.receivers.signing-secret, and its handler runs as the
+    // application's service principal, which the client reads from its own token.
+    let logres = declared
+        .logres
+        .builder()
+        .with_locks(locks)
+        .with_once_records(db.clone())
+        .build(boot)?;
+    let app_code = logres.application().clone();
+
     let cfg = boot.config();
     let port = cfg.get(declared.settings.http_port);
     let env_name = cfg.environment().to_owned();
     let allow_plain_http = env_name == "local" || env_name == "test";
-
-    let app_code = ApplicationCode::try_from(cfg.get(declared.settings.fc_application).as_str())
-        .map_err(|e| startup_problem("logres.application", e.to_string()))?;
-
-    let platform_cfg = PlatformConfig {
-        enabled: cfg.get(declared.settings.fc_enabled),
-        base_url: cfg.get(declared.settings.fc_base_url),
-        application: app_code.clone(),
-        client_id: cfg.get(declared.settings.fc_client_id),
-        client_secret: cfg.find(declared.settings.fc_client_secret),
-        static_token: None,
-        static_service_principal: None,
-        timeout: Duration::from_secs(10),
-    };
-    let platform = Arc::new(
-        PlatformClient::new(platform_cfg, boot.clock())
-            .map_err(|e| startup_problem("flowcatalyst", e.to_string()))?,
-    );
-
-    // The receivers of the platform's deliveries. A delivery is refused unless it is signed with
-    // logres.receivers.signing-secret, and its handler runs as the application's service
-    // principal, which the platform client reads from its own token.
-    let target_base_url = cfg.get(declared.settings.fc_target_base_url);
-    let receivers = Arc::new(Receivers::new(ReceiverConfig {
-        prefix: RECEIVERS_PATH.to_owned(),
-        subscription_target_base_url: Some(target_base_url.clone()),
-        application: app_code.clone(),
-        gate: SignatureGate::new(
-            cfg.find(declared.settings.fc_signing_secret),
-            cfg.find(declared.settings.fc_bearer_token),
-            true,
-            boot.clock(),
-        ),
-        principal: Receivers::principal_from_client(Arc::clone(&platform)),
-        dispatch_timeout: Duration::from_secs(25),
-        job_default_timeout: Duration::from_secs(300),
-        job_lock_lease: Duration::from_secs(30),
-        completion_retry_delay: Duration::from_millis(100),
-        lock: None,
-        completion_reporter: None,
-    }));
-    let serve_receivers = platform.enabled() && cfg.get(declared.settings.fc_receivers_enabled);
 
     // The use cases. The review timer's target is this service's own review endpoint, asked for
     // once here and handed to the use case as a value.
@@ -511,12 +393,18 @@ pub async fn build(boot: &mut Boot, declared: &Declared) -> Result<AppServices, 
     let events = Events::new(boot.clock(), boot.ids().clone());
     let review = domain::Review {
         after: domain::REVIEW_AFTER,
-        target: receivers
+        target: logres
+            .receivers()
             .dispatch_target(domain::REVIEW_ENDPOINT)
             .map_err(|e| startup_problem("logres.subscription-target-base-url", e))?,
     };
     let ids = boot.ids().clone();
     let sample_items = domain::SampleItemUseCases::new(ids, boot.clock(), events, review);
+
+    // The handlers of the platform's deliveries, before the catalog, which checks that what it
+    // declares has one: the review timer's, on its own named endpoint.
+    domain::register_review(logres.receivers(), &db, &use_cases, &sample_items)
+        .map_err(|e| startup_problem("logres.receivers", e))?;
 
     // The admin area, then the definitions: the catalog needs the sections, for the `admin` role
     // and to refuse a client-managed role that would grant an operators-only permission.
@@ -535,12 +423,7 @@ pub async fn build(boot: &mut Boot, declared: &Declared) -> Result<AppServices, 
         .catalog(
             &app_code,
             &CatalogConfig {
-                targets: JobTargetConfig {
-                    subscription_target_base_url: Some(target_base_url),
-                    receivers_path: RECEIVERS_PATH.to_owned(),
-                    receivers_enabled: serve_receivers,
-                    has_scheduled_job_handler: false,
-                },
+                targets: logres.job_targets(),
                 admin_sections: &admin_sections,
             },
         )
@@ -589,13 +472,9 @@ pub async fn build(boot: &mut Boot, declared: &Declared) -> Result<AppServices, 
         )
     })?;
 
-    // The review timer's handler, on its own named endpoint. The routes are mounted only with the
-    // platform on: without it nothing can sign a delivery or name the service principal.
-    domain::register_review(&receivers, &db, &use_cases, &sample_items)
-        .map_err(|e| startup_problem("logres.receivers", e))?;
-    if serve_receivers {
-        receivers.mount(&mut router);
-    }
+    // The receivers' routes; none with the platform off: without it nothing can sign a delivery or
+    // name the service principal.
+    logres.mount(&mut router)?;
 
     let dispatcher = router
         .build(DispatcherConfig {
@@ -614,25 +493,23 @@ pub async fn build(boot: &mut Boot, declared: &Declared) -> Result<AppServices, 
             )
         })?;
 
-    // Start the HTTP listener when serving (skipped for CLI commands like `sync`).
-    let serve_dispatcher = dispatcher.clone();
-    let drain = boot.drain_signal();
-    boot.on_started("http-server", move || async move {
-        let addr = SocketAddr::from(([0, 0, 0, 0], port));
-        let listener = TcpListener::bind(addr)
-            .await
-            .map_err(|e| startup_problem("http.port", format!("cannot bind {addr}: {e}")))?;
-        tracing::info!(%addr, "listening");
-        tokio::spawn(async move {
-            if let Err(err) = serve_dispatcher.serve(listener, drain).await {
-                tracing::error!(error = %err, "HTTP server exited with error");
-            }
-        });
-        Ok(())
-    });
+    // Serves when the application has started (not for a command like `sync`), and lets the requests
+    // in flight finish when it stops.
+    dispatcher
+        .clone()
+        .serve_with(boot, SocketAddr::from(([0, 0, 0, 0], port)));
 
     // `sync` (and `sync --dry-run`) sends the definitions; every deploy runs it.
-    boot.command(SyncCommand::new(Arc::clone(&platform), catalog.clone()));
+    boot.command(SyncCommand::new(
+        Arc::clone(logres.client()),
+        catalog.clone(),
+    ));
+    register_sync_on_boot(
+        boot,
+        declared.logres.sync_on_boot,
+        Arc::clone(logres.client()),
+        Arc::new(catalog.clone()),
+    );
 
     Ok(AppServices {
         databases: dbs,
@@ -641,8 +518,7 @@ pub async fn build(boot: &mut Boot, declared: &Declared) -> Result<AppServices, 
         sample_items,
         dispatcher,
         views,
-        platform,
-        receivers,
+        logres,
         catalog,
         port,
     })

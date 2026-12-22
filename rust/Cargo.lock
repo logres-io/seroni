@@ -3327,6 +3327,7 @@ dependencies = [
 name = "seroni-auth"
 version = "0.11.0"
 dependencies = [
+ "aws-lc-rs",
  "axum",
  "base64 0.22.1",
  "bytes",
@@ -3590,6 +3591,7 @@ dependencies = [
  "tokio-stream",
  "tokio-util",
  "tracing",
+ "tracing-subscriber",
  "url",
  "uuid",
 ]
@@ -3686,6 +3688,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
+ "tracing-subscriber",
  "url",
 ]
 
@@ -4047,12 +4050,14 @@ dependencies = [
 name = "seroni-workflow"
 version = "0.11.0"
 dependencies = [
+ "futures",
  "jiff 1.0.1",
  "regex",
  "serde",
  "serde_json",
  "seroni-core",
  "seroni-db",
+ "seroni-locks",
  "seroni-logres",
  "seroni-partitions",
  "seroni-push",

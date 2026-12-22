@@ -11,23 +11,26 @@ publish.workspace = true
 [dependencies]
 seroni-core = { workspace = true }
 seroni-db = { workspace = true }
+seroni-locks = { workspace = true }
 seroni-partitions = { workspace = true }
 seroni-push = { workspace = true }
 seroni-trace = { workspace = true }
 seroni-usecase = { workspace = true }
+futures = { workspace = true }
 jiff = { workspace = true }
 regex = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sqlx = { workspace = true }
 thiserror = { workspace = true }
+tokio = { workspace = true, features = ["time"] }
 tracing = { workspace = true }
 
 [dev-dependencies]
 seroni-logres = { workspace = true, features = ["push"] }
 tempfile = { workspace = true }
 seroni-test = { workspace = true }
-tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time"] }
 
 [lints]
 workspace = true

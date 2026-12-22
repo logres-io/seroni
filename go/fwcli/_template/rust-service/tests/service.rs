@@ -24,8 +24,7 @@ use seroni_logres::{
 use seroni_usecase::{DomainEvent, ErrorKind, Events, UseCase};
 
 use sample_app::app::{
-    APPLICATION_CODE, RECEIVERS_PATH, build, build_views, declare, definitions, openapi_json,
-    permission_mapper,
+    APPLICATION_CODE, build, build_views, declare, definitions, openapi_json, permission_mapper,
 };
 use sample_app::sample_items as domain;
 
@@ -118,18 +117,18 @@ fn domain_validation_and_authorization_rules() {
     assert!(!closed.is_open());
     assert_eq!(closed.status, domain::SampleItemStatus::Closed);
 
-    // Authorization checks: unauthenticated -> PRINCIPAL_REQUIRED, missing permission -> FORBIDDEN.
+    // Authorization checks: without the permission, signed in or not, PERMISSION_REQUIRED.
     let anonymous = Context::new(ClientId::new("acme").unwrap());
     let err = domain::authorize_manage(&anonymous).unwrap_err();
     assert_eq!(err.kind(), ErrorKind::Authorization);
-    assert_eq!(err.code(), "PRINCIPAL_REQUIRED");
+    assert_eq!(err.code(), "PERMISSION_REQUIRED");
 
     let reader = Context::new(ClientId::new("acme").unwrap())
         .with_principal(PrincipalId::new("user-1").unwrap())
         .with_permissions(vec![Permission::try_from(domain::READ_PERMISSION).unwrap()]);
     let err = domain::authorize_manage(&reader).unwrap_err();
     assert_eq!(err.kind(), ErrorKind::Authorization);
-    assert_eq!(err.code(), "FORBIDDEN");
+    assert_eq!(err.code(), "PERMISSION_REQUIRED");
 
     let editor = Context::new(ClientId::new("acme").unwrap())
         .with_principal(PrincipalId::new("user-1").unwrap())
@@ -189,7 +188,7 @@ async fn definitions_are_declared_and_a_dry_run_sync_reports_them() {
             &CatalogConfig {
                 targets: JobTargetConfig {
                     subscription_target_base_url: Some("http://localhost:18091".to_owned()),
-                    receivers_path: RECEIVERS_PATH.to_owned(),
+                    receivers_path: "/fc".to_owned(),
                     receivers_enabled: true,
                     has_scheduled_job_handler: false,
                 },
@@ -477,7 +476,8 @@ async fn postgres_end_to_end_use_cases_outbox_and_review_timer() {
     assert_eq!(
         job["targetUrl"],
         services
-            .receivers
+            .logres
+            .receivers()
             .dispatch_target(domain::REVIEW_ENDPOINT)
             .unwrap()
     );

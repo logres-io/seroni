@@ -14,6 +14,9 @@ use std::time::Duration;
 use seroni_core::config::{ConfigUri, Key, Optional, Present, Setting, SettingHandle};
 use seroni_core::{Declarations, Module, ModuleId, Secret};
 
+#[cfg(feature = "postgres")]
+use crate::once::migration_set;
+
 /// The module id of the integration module: `flowcatalyst`, whatever the keys are called.
 pub const MODULE_ID: ModuleId = ModuleId::of("flowcatalyst");
 
@@ -222,11 +225,18 @@ pub const RECEIVERS_ONCE_PURGE_INTERVAL: Setting<Duration, Present> = Setting::n
 .with_range("positive")
 .with_legacy_keys(&[Key::of("flowcatalyst.receivers.once-purge-interval")]);
 
-/// The integration module's settings as a module: declares every setting above, claims the
-/// component `logres` and the legacy component `flowcatalyst`, and returns the handles.
+/// The integration module: declares every setting above, claims the component `logres` and the
+/// legacy component `flowcatalyst`, contributes the migration set of `fw_dispatch_once` (with the
+/// feature `postgres`), and returns the handles, from which the platform client and the receivers
+/// are built:
 ///
-/// An application that declares these keys itself (as the service template does) does not also
-/// add this module: a key declared twice fails start-up.
+/// ```ignore
+/// let logres = app.module(LogresSettings);
+/// // in the build function:
+/// let logres = logres.builder().with_locks(locks).with_once_records(db).build(boot)?;
+/// logres.receivers().on_dispatch("orders:sales:*", handler)?;
+/// logres.mount(&mut router)?;
+/// ```
 #[derive(Debug, Clone, Copy, Default)]
 pub struct LogresSettings;
 
@@ -297,6 +307,8 @@ impl Module for LogresSettings {
     fn declare(self, d: &mut Declarations<'_>) -> LogresSettingsDeclared {
         d.claim_component("logres");
         d.claim_legacy_component("flowcatalyst");
+        #[cfg(feature = "postgres")]
+        d.migrations(migration_set());
         LogresSettingsDeclared {
             enabled: d.setting(ENABLED),
             base_url: d.setting(BASE_URL),

@@ -1,10 +1,14 @@
 //! `conformance/workflows/ledger.json`: the record a workflow run leaves (its row, ledger rows,
 //! wake jobs, pushes, end event, delivery answers and the external state's key per attempt), for
-//! fourteen small runs. The kinds and the steps are the ones the vector describes; the reference
-//! is `go/workflow/ledger_vector_test.go`.
+//! fourteen small runs, and `conformance/workflows/failures.json`: the same record of runs in which
+//! something fails or arrives twice, with the rows the handlers committed. The kinds and the steps
+//! are the ones the vectors describe; the references are `go/workflow/ledger_vector_test.go` and
+//! `go/workflow/failures_vector_test.go`.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 mod common;
+#[path = "common/failure_kinds.rs"]
+mod failure_kinds;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -568,11 +572,71 @@ fn parse_duration(s: &str) -> SignedDuration {
     }
 }
 
+/// Delivers `delivery` as the test platform does and records the answer.
+async fn deliver_recorded(rig: &Rig, cx: &Context, delivery: &WorkflowDelivery, trace: &mut Trace) {
+    match rig.wf.deliver(cx, delivery).await {
+        Ok(WorkflowDisposition::Ack) => trace.dispositions.push("retryInMs=0".into()),
+        Ok(WorkflowDisposition::Retry(d)) => trace
+            .dispositions
+            .push(format!("retryInMs={}", d.as_millis())),
+        Err(e) => trace.failures.push(format!("deliver: {e}")),
+    }
+}
+
+fn service() -> Context {
+    Context::service(
+        ClientId::new("acme").unwrap(),
+        PrincipalId::new("svc_workflowtest").unwrap(),
+    )
+}
+
+/// Starts another run that waits on `approval:k1`, and takes its rows out of the outbox.
+async fn occupy(rig: &Rig, cx: &Context) {
+    let (kind, spec) = failure_kinds::occupier();
+    rig.wf.register(spec).expect("register the occupier");
+    let wf = rig.wf.clone();
+    let run = act(
+        rig,
+        cx,
+        Box::new(move |ctx| {
+            let started = wf.start(ctx, &kind, &PIn {}, StartOptions::new())?;
+            Ok((started.id().to_owned(), started.into_step()))
+        }),
+    )
+    .await
+    .expect("start the occupier");
+    let delivery = WorkflowDelivery {
+        run: run.clone(),
+        seq: 1,
+        deadline: false,
+    };
+    rig.wf
+        .deliver(&service(), &delivery)
+        .await
+        .expect("deliver the occupier's job");
+    sqlx::query("DELETE FROM outbox_messages WHERE payload::text LIKE '%' || $1 || '%'")
+        .bind(&run)
+        .execute(rig.db.pool())
+        .await
+        .expect("drop the occupier's rows");
+}
+
 async fn run_case(kind_name: &str, steps: &[String]) -> Value {
     let rig = rig(true).await;
     let t0 = rig.clock_dyn.now().as_millisecond();
     let keys = Arc::new(Mutex::new(Vec::new()));
-    let (kind, spec) = kind_of(kind_name, &keys);
+    let failures = kind_name.starts_with("f-");
+    let (kind, spec) = if failures {
+        sqlx::query(
+            "CREATE TABLE wf_effects (run_id text NOT NULL, label text NOT NULL, n serial)",
+        )
+        .execute(rig.db.pool())
+        .await
+        .expect("wf_effects");
+        failure_kinds::kind_of(kind_name, &keys, &rig.wf)
+    } else {
+        kind_of(kind_name, &keys)
+    };
     rig.wf.register(spec).expect("register");
     let cx = Context::new(ClientId::new("acme").unwrap())
         .with_principal(PrincipalId::new("usr_1").unwrap());
@@ -651,20 +715,42 @@ async fn run_case(kind_name: &str, steps: &[String]) -> Value {
                     PrincipalId::new("svc_workflowtest").unwrap(),
                 )
                 .with_execution(ExecutionId::new("exec-ledger").unwrap());
-                let delivery: WorkflowDelivery = job.delivery.clone();
-                match rig.wf.deliver(&dcx, &delivery).await {
-                    Ok(WorkflowDisposition::Ack) => trace.dispositions.push("retryInMs=0".into()),
-                    Ok(WorkflowDisposition::Retry(d)) => trace
-                        .dispositions
-                        .push(format!("retryInMs={}", d.as_millis())),
-                    Err(e) => trace.failures.push(format!("deliver: {e}")),
-                }
+                deliver_recorded(&rig, &dcx, &job.delivery, &mut trace).await;
+            }
+            "occupy" => occupy(&rig, &cx).await,
+            "redeliver" => {
+                let pending: BTreeSet<String> = platform
+                    .jobs()
+                    .await
+                    .expect("jobs")
+                    .into_iter()
+                    .map(|j| j.id)
+                    .collect();
+                let all = WorkflowTestPlatform::new(rig.wf.clone(), rig.clock_dyn.clone())
+                    .jobs()
+                    .await
+                    .expect("jobs");
+                let last = all
+                    .iter()
+                    .rfind(|j| !pending.contains(&j.id))
+                    .expect("an acknowledged wake job");
+                deliver_recorded(&rig, &service(), &last.delivery, &mut trace).await;
             }
             other => panic!("the vector has a step this runner does not know: {other}"),
         }
     }
     let keys = keys.lock().unwrap().clone();
-    dump(&rig, &run_id, t0, &keys, &trace).await
+    let mut record = dump(&rig, &run_id, t0, &keys, &trace).await;
+    if failures {
+        let effects: Vec<String> =
+            sqlx::query_scalar("SELECT label FROM wf_effects WHERE run_id = $1 ORDER BY n")
+                .bind(&run_id)
+                .fetch_all(rig.db.pool())
+                .await
+                .expect("effects");
+        record["effects"] = json!(effects);
+    }
+    record
 }
 
 fn cancel_step(wf: seroni_workflow::Workflows, id: String) -> MakeStep {
@@ -708,17 +794,27 @@ fn diff(path: &str, expected: &Value, actual: &Value, out: &mut Vec<String>) {
 
 #[tokio::test]
 async fn the_record_of_every_run_is_the_vector() {
+    check("ledger.json", 14).await;
+}
+
+#[tokio::test]
+async fn the_record_of_every_failing_run_is_the_vector() {
+    check("failures.json", 11).await;
+}
+
+async fn check(file: &str, count: usize) {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../conformance/workflows/ledger.json");
-    let vector: Value = serde_json::from_str(&fs::read_to_string(&path).expect("read ledger.json"))
-        .expect("parse ledger.json");
+        .join("../../../conformance/workflows")
+        .join(file);
+    let vector: Value = serde_json::from_str(&fs::read_to_string(&path).expect("read the vector"))
+        .expect("parse the vector");
     let runs: BTreeMap<String, Value> = vector["runs"]
         .as_object()
         .expect("runs")
         .iter()
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
-    assert_eq!(runs.len(), 14, "the vector holds fourteen runs");
+    assert_eq!(runs.len(), count, "the runs of {file}");
     let only = env::var("LEDGER_ONLY").ok();
 
     let mut failed = Vec::new();

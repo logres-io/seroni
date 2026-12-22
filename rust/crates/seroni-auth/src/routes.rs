@@ -1,6 +1,7 @@
 //! OIDC login/callback/session/logout routes and request authentication resolution.
 
 use std::collections::BTreeMap;
+use std::mem;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, RwLock};
 use std::time::Duration;
@@ -19,7 +20,10 @@ use seroni_http::{
     ClientGate, ContextResolver, HttpError, Request, ResourceAudience, ResourceResolver,
     RouteOptions, Router,
 };
-use seroni_ratelimit::{Decision, RateLimitPolicy, RateLimiter};
+use seroni_ratelimit::{
+    DEFAULT_MAX_KEYS, Decision, KeyFn, MemoryRateLimiter, RateLimitError, RateLimitPolicy,
+    RateLimiter, ceil_seconds, client_address, forwarded_for, resolve_key,
+};
 use sha2::{Digest, Sha256};
 use url::{Url, form_urlencoded};
 
@@ -39,7 +43,7 @@ use crate::openapi::{
     get_auth_session_spec, logout_spec,
 };
 use crate::principal::{AuthSource, AuthenticatedSession, Principal};
-use crate::store::{RecordKind, SessionStore};
+use crate::store::{RecordKind, SessionStore, StoreError};
 use crate::tokens::{PlatformTokens, TokenResult};
 
 const LOGIN_LIFETIME_SECS: i64 = 10 * 60;
@@ -99,6 +103,57 @@ fn error_code_regex() -> &'static Regex {
 /// Role-to-permission mapper for browser sessions and bearer principals.
 pub type PermissionMapper = Arc<dyn Fn(&Principal) -> Vec<String> + Send + Sync>;
 
+/// The rate limit of the sign-in routes, which are public and make this service call the platform:
+/// a limiter, and what a caller is known by.
+#[derive(Clone)]
+pub struct LoginRateLimit {
+    limiter: Arc<dyn RateLimiter>,
+    keys: KeyFn,
+    /// The keys are the default ones, which take every caller behind a proxy for one.
+    by_peer: bool,
+}
+
+impl LoginRateLimit {
+    /// Limits the callers `keys` tells apart with `limiter`, for example one in Redis that the
+    /// replicas share.
+    #[must_use]
+    pub fn new(limiter: Arc<dyn RateLimiter>, keys: KeyFn) -> Self {
+        Self {
+            limiter,
+            keys,
+            by_peer: false,
+        }
+    }
+
+    /// The default limit for a service behind `trusted_proxies` proxies (1 to 10): the client's
+    /// address is the entry of `X-Forwarded-For` the outermost of them wrote.
+    ///
+    /// # Errors
+    ///
+    /// When `trusted_proxies` is not 1 to 10.
+    pub fn behind_proxies(trusted_proxies: usize) -> Result<Self, RateLimitError> {
+        Ok(Self::new(
+            Self::default().limiter,
+            forwarded_for(trusted_proxies)?,
+        ))
+    }
+}
+
+/// 20 requests a minute, 20 at once, for each address a connection comes from, in memory.
+impl Default for LoginRateLimit {
+    fn default() -> Self {
+        #[expect(clippy::expect_used, reason = "constant policy")]
+        let limiter = RateLimitPolicy::of(20, Duration::from_secs(60))
+            .and_then(|policy| MemoryRateLimiter::new("auth", policy, DEFAULT_MAX_KEYS))
+            .expect("a valid limiter");
+        Self {
+            limiter: Arc::new(limiter),
+            keys: client_address(),
+            by_peer: true,
+        }
+    }
+}
+
 /// Configuration for [`AuthService`].
 #[derive(Clone)]
 pub struct AuthConfig {
@@ -126,8 +181,9 @@ pub struct AuthConfig {
     pub return_to_policy: ReturnToPolicy,
     /// Role -> permission mapper.
     pub permission_mapper: PermissionMapper,
-    /// Optional rate limiter + policy protecting `/auth/login` and `/auth/callback`.
-    pub login_rate_limit: Option<(Arc<dyn RateLimiter>, RateLimitPolicy)>,
+    /// The rate limit of `/auth/login` and `/auth/callback` (default [`LoginRateLimit::default`]);
+    /// `None` turns it off.
+    pub login_rate_limit: Option<LoginRateLimit>,
     /// Custom claim mapper for standalone OIDC providers (defaults to FlowCatalyst claim layout).
     pub claims_mapper: ClaimsMapper,
     /// Optional expected `aud` claim on bearer access tokens (defaults to issuer URL).
@@ -156,7 +212,7 @@ impl AuthConfig {
             failure_handler: json_failures(),
             return_to_policy: same_origin_return_to(),
             permission_mapper: Arc::new(|p| p.scopes.clone()),
-            login_rate_limit: None,
+            login_rate_limit: Some(LoginRateLimit::default()),
             claims_mapper: default_claims_mapper(),
             access_token_audience: None,
             required_token_use: Some("api".to_owned()),
@@ -231,6 +287,7 @@ pub struct AuthService {
     field: Option<(Arc<FieldTokens>, Arc<dyn FieldPermissionResolver>)>,
     client_gate: RwLock<Option<Arc<dyn ClientGate>>>,
     issuer_audience_warned: AtomicBool,
+    proxy_warned: AtomicBool,
 }
 
 impl AuthService {
@@ -263,6 +320,7 @@ impl AuthService {
             field: None,
             client_gate: RwLock::new(None),
             issuer_audience_warned: AtomicBool::new(false),
+            proxy_warned: AtomicBool::new(false),
         }
     }
 
@@ -281,10 +339,8 @@ impl AuthService {
         let svc = Arc::clone(self);
         Arc::new(move |req: &mut Request| {
             let svc = Arc::clone(&svc);
-            let mut snapshot = snapshot_request_for_auth(req);
-            let open = req.open_to_held_clients;
-            snapshot.open_to_held_clients = open;
-            Box::pin(async move { svc.resolve_context_from_request(&snapshot).await })
+            let head = req.head();
+            Box::pin(async move { svc.resolve_context_from_request(&head).await })
         })
     }
 
@@ -478,32 +534,40 @@ impl AuthService {
     }
 
     async fn check_login_rate_limit(&self, req: &Request) -> Option<Response<Body>> {
-        let (limiter, policy) = self.cfg.login_rate_limit.as_ref()?;
-        let key = req
-            .headers
-            .get("x-forwarded-for")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|s| s.split(',').next())
-            .map(str::trim)
-            .or(req.remote_addr.as_deref())
-            .unwrap_or("unknown");
-        match limiter.acquire_with(key, 1, *policy).await {
-            Ok(Decision::Allowed { .. }) => None,
-            Ok(Decision::Limited { .. }) => {
-                let failure = LoginFailure {
-                    status: 429,
-                    code: "RATE_LIMITED".to_owned(),
-                    message: "too many sign-in attempts; wait a minute and try again".to_owned(),
-                    details: BTreeMap::new(),
-                };
-                if is_navigation(&req.method, &req.headers) {
-                    Some((self.cfg.failure_handler)(&failure))
-                } else {
-                    Some(HttpError::new(429, failure.code, failure.message).into_response())
-                }
-            }
-            Err(_) => None,
+        let limit = self.cfg.login_rate_limit.as_ref()?;
+        if limit.by_peer
+            && req.headers.contains_key("x-forwarded-for")
+            && !self.proxy_warned.swap(true, Ordering::Relaxed)
+        {
+            tracing::warn!(
+                "sign-in is rate limited by the connection's address, and this service is behind a proxy: every user shares one limit; set AuthConfig::login_rate_limit to LoginRateLimit::behind_proxies"
+            );
         }
+        let limiter = &limit.limiter;
+        let key = resolve_key(&limit.keys, req);
+        let retry_after = match limiter.acquire_with(&key, 1, limiter.policy()).await {
+            Ok(Decision::Allowed { .. }) => return None,
+            Ok(Decision::Limited { retry_after, .. }) => ceil_seconds(retry_after),
+            Err(error) => {
+                tracing::warn!(%error, "the sign-in rate limit could not be checked; the request goes on");
+                return None;
+            }
+        };
+        let limited = HttpError::rate_limited(retry_after).into_response();
+        if !is_navigation(&req.method, &req.headers) {
+            return Some(limited);
+        }
+        let mut resp = (self.cfg.failure_handler)(&LoginFailure {
+            status: 429,
+            code: "RATE_LIMITED".to_owned(),
+            message: "too many sign-in attempts; wait a minute and try again".to_owned(),
+            details: BTreeMap::new(),
+        });
+        if let Some(value) = limited.headers().get(header::RETRY_AFTER) {
+            resp.headers_mut()
+                .insert(header::RETRY_AFTER, value.clone());
+        }
+        Some(resp)
     }
 
     /// Handles `GET /auth/login`.
@@ -860,13 +924,11 @@ impl AuthService {
         }
         let abs = SignedDuration::try_from(self.cfg.absolute_lifetime)
             .unwrap_or_else(|_| SignedDuration::from_secs(DEFAULT_ABSOLUTE_SECS));
-        let idle = SignedDuration::try_from(self.cfg.idle_lifetime)
-            .unwrap_or_else(|_| SignedDuration::from_secs(DEFAULT_IDLE_SECS));
         let sess_record = SessionRecord {
             principal,
             auth_time,
             expires_at: now + abs,
-            idle_expires_at: (now + idle).min(now + abs),
+            idle_expires_at: self.idle_end(now, now + abs),
         };
         let Ok(sess_bytes) = serde_json::to_vec(&sess_record) else {
             let mut resp = HttpError::internal().into_response();
@@ -875,7 +937,7 @@ impl AuthService {
         };
         let sess_handle = match self
             .store
-            .create(RecordKind::Session, sess_bytes, sess_record.expires_at)
+            .create(RecordKind::Session, sess_bytes, sess_record.idle_expires_at)
             .await
         {
             Ok(h) => h,
@@ -943,27 +1005,92 @@ impl AuthService {
         }
     }
 
-    /// Reads the current browser session from request cookies, if valid and unexpired.
+    /// Reads the current browser session from request cookies, if valid and unexpired. The read
+    /// counts as activity with every store but [`CookieSessionStore`](crate::CookieSessionStore),
+    /// whose cookie only an answer can renew; the routes' own authentication does.
     pub async fn current_session(&self, headers: &HeaderMap) -> Option<AuthenticatedSession> {
+        self.read_session(headers).await.map(|(session, _)| session)
+    }
+
+    /// The session of a request; a cookie its activity renewed goes with the answer.
+    async fn session_of(&self, req: &Request) -> Option<AuthenticatedSession> {
+        let (session, renewed) = self.read_session(&req.headers).await?;
+        if let Some(cookie) = renewed.and_then(|c| HeaderValue::from_str(&c).ok()) {
+            req.append_response_header(header::SET_COOKIE, cookie);
+        }
+        Some(session)
+    }
+
+    /// Reads the session and writes its activity back when due. Also returns the session's new
+    /// cookie, when the store keeps the session in it.
+    async fn read_session(
+        &self,
+        headers: &HeaderMap,
+    ) -> Option<(AuthenticatedSession, Option<String>)> {
         let handle = read_cookie(headers, self.session_cookie_name())?;
         let raw = self.store.read(RecordKind::Session, &handle).await.ok()??;
-        let rec: SessionRecord = serde_json::from_slice(&raw).ok()?;
+        let mut rec: SessionRecord = serde_json::from_slice(&raw).ok()?;
         let now = self.clock.now();
         if now >= rec.expires_at || now >= rec.idle_expires_at {
             return None;
         }
         let client = self.resolve_client(&rec.principal, headers)?;
+        let renewed = self.touch(&handle, &mut rec, now).await;
         let mut permissions = (self.cfg.permission_mapper)(&rec.principal);
         permissions.sort();
         permissions.dedup();
-        Some(AuthenticatedSession {
+        let session = AuthenticatedSession {
             principal: rec.principal,
             client,
             permissions,
             auth_time: rec.auth_time,
             expires_at: rec.expires_at,
             idle_expires_at: rec.idle_expires_at,
-        })
+        };
+        Some((session, renewed))
+    }
+
+    fn idle_lifetime(&self) -> SignedDuration {
+        SignedDuration::try_from(self.cfg.idle_lifetime)
+            .unwrap_or_else(|_| SignedDuration::from_secs(DEFAULT_IDLE_SECS))
+    }
+
+    /// When a session last active `at` ends unless there is more activity.
+    fn idle_end(&self, at: Timestamp, absolute_end: Timestamp) -> Timestamp {
+        at.checked_add(self.idle_lifetime())
+            .map_or(absolute_end, |end| end.min(absolute_end))
+    }
+
+    /// Moves the session's idle end on, when that is due: not on every request of a busy session,
+    /// but at most once a minute, or twice in a shorter idle lifetime.
+    async fn touch(&self, handle: &str, rec: &mut SessionRecord, now: Timestamp) -> Option<String> {
+        let idle_end = self.idle_end(now, rec.expires_at);
+        let every = (self.idle_lifetime() / 2).min(SignedDuration::from_mins(1));
+        if idle_end.duration_since(rec.idle_expires_at) < every {
+            return None;
+        }
+        let before = mem::replace(&mut rec.idle_expires_at, idle_end);
+        let written = match serde_json::to_vec(rec) {
+            Ok(data) => {
+                self.store
+                    .update(RecordKind::Session, handle, data, idle_end)
+                    .await
+            }
+            Err(e) => Err(StoreError::Invalid(e.to_string())),
+        };
+        match written {
+            Ok(new) if new != handle => Some(self.format_set_cookie(
+                self.session_cookie_name(),
+                &new,
+                rec.expires_at.duration_since(now).as_secs(),
+            )),
+            Ok(_) => None,
+            Err(error) => {
+                tracing::warn!(%error, "a session's activity could not be written back");
+                rec.idle_expires_at = before;
+                None
+            }
+        }
     }
 
     fn resolve_client(&self, principal: &Principal, headers: &HeaderMap) -> Option<ClientId> {
@@ -1014,7 +1141,7 @@ impl AuthService {
 
     /// Handles `GET /auth/session` (`getAuthSession`).
     pub async fn handle_session(&self, req: &Request) -> Response<Body> {
-        let payload = match self.current_session(&req.headers).await {
+        let payload = match self.session_of(req).await {
             None => AuthSession::Anonymous(AuthSessionAnonymous {
                 authenticated: false,
                 login_url: "/auth/login".to_owned(),
@@ -1115,21 +1242,50 @@ impl AuthService {
     /// `CLIENT_CLOSED`, 503, or 302 login redirect for browser navigations) when credentials are
     /// missing, invalid, gated, or require a fresh DPoP nonce.
     pub async fn authenticate(&self, req: &Request) -> Result<ResolvedAuth, Box<Response<Body>>> {
+        match self.resolve(req).await {
+            Ok(Some(resolved)) => Ok(resolved),
+            Ok(None) => {
+                if is_navigation(&req.method, &req.headers) {
+                    let target = match &req.query {
+                        Some(q) if !q.is_empty() => format!("{}?{q}", req.raw_path),
+                        _ => req.raw_path.clone(),
+                    };
+                    let encoded = utf8_percent_encode(&target, NON_ALPHANUMERIC).to_string();
+                    let loc = format!("/auth/login?returnTo={encoded}");
+                    let mut resp = Response::new(Body::empty());
+                    *resp.status_mut() = StatusCode::FOUND;
+                    if let Ok(val) = HeaderValue::from_str(&loc) {
+                        resp.headers_mut().insert(header::LOCATION, val);
+                    }
+                    resp.headers_mut()
+                        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+                    return Err(Box::new(resp));
+                }
+                Err(Box::new(
+                    HttpError::unauthenticated("authentication required").into_response(),
+                ))
+            }
+            Err(e) => Err(Box::new(e.into_response())),
+        }
+    }
+
+    /// Who a request is from, with the client gate checked; `None` when it carries no credentials.
+    async fn resolve(&self, req: &Request) -> Result<Option<ResolvedAuth>, HttpError> {
         let resolved = if let Some(auth_hdr) = req
             .headers
             .get(header::AUTHORIZATION)
             .and_then(|v| v.to_str().ok())
         {
             if let Some(token) = strip_scheme(auth_hdr, "DPoP") {
-                self.authenticate_field(req, token).await?
+                self.resolve_field(req, token).await?
             } else if let Some(token) = strip_scheme(auth_hdr, "Bearer") {
-                self.authenticate_bearer(&req.headers, token).await?
+                self.resolve_bearer(&req.headers, token).await?
             } else {
-                return Err(Box::new(
-                    HttpError::unauthenticated("unsupported authorization scheme").into_response(),
+                return Err(HttpError::unauthenticated(
+                    "unsupported authorization scheme",
                 ));
             }
-        } else if let Some(sess) = self.current_session(&req.headers).await {
+        } else if let Some(sess) = self.session_of(req).await {
             let ctx = build_principal_context(sess.client, &sess.principal, &sess.permissions);
             ResolvedAuth {
                 context: ctx,
@@ -1138,35 +1294,11 @@ impl AuthService {
                 principal: Some(sess.principal),
             }
         } else {
-            if is_navigation(&req.method, &req.headers) {
-                let target = match &req.query {
-                    Some(q) if !q.is_empty() => format!("{}?{q}", req.raw_path),
-                    _ => req.raw_path.clone(),
-                };
-                let encoded = utf8_percent_encode(&target, NON_ALPHANUMERIC).to_string();
-                let loc = format!("/auth/login?returnTo={encoded}");
-                let mut resp = Response::new(Body::empty());
-                *resp.status_mut() = StatusCode::FOUND;
-                if let Ok(val) = HeaderValue::from_str(&loc) {
-                    resp.headers_mut().insert(header::LOCATION, val);
-                }
-                resp.headers_mut()
-                    .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-                return Err(Box::new(resp));
-            }
-
-            return Err(Box::new(
-                HttpError::unauthenticated("authentication required").into_response(),
-            ));
+            return Ok(None);
         };
-
-        if let Err(err) = self
-            .check_client_gate(&resolved.context, req.open_to_held_clients)
-            .await
-        {
-            return Err(Box::new(err.into_response()));
-        }
-        Ok(resolved)
+        self.check_client_gate(&resolved.context, req.open_to_held_clients)
+            .await?;
+        Ok(Some(resolved))
     }
 
     /// Resolves a framework [`Context`] for standard routes (used by [`AuthService::context_resolver`]).
@@ -1176,35 +1308,10 @@ impl AuthService {
     /// Returns [`HttpError`] (`401`, `403`, or `503`) on missing/invalid credentials or a
     /// [`ClientGate`] refusal.
     pub async fn resolve_context_from_request(&self, req: &Request) -> Result<Context, HttpError> {
-        let resolved = if let Some(auth_hdr) = req
-            .headers
-            .get(header::AUTHORIZATION)
-            .and_then(|v| v.to_str().ok())
-        {
-            if let Some(token) = strip_scheme(auth_hdr, "DPoP") {
-                self.resolve_field_http_err(req, token).await?
-            } else if let Some(token) = strip_scheme(auth_hdr, "Bearer") {
-                self.resolve_bearer_http_err(&req.headers, token).await?
-            } else {
-                return Err(HttpError::unauthenticated(
-                    "unsupported authorization scheme",
-                ));
-            }
-        } else if let Some(sess) = self.current_session(&req.headers).await {
-            let ctx = build_principal_context(sess.client, &sess.principal, &sess.permissions);
-            ResolvedAuth {
-                context: ctx,
-                source: AuthSource::Session,
-                field: None,
-                principal: Some(sess.principal),
-            }
-        } else {
-            return Err(HttpError::unauthenticated("authentication required"));
-        };
-
-        self.check_client_gate(&resolved.context, req.open_to_held_clients)
-            .await?;
-        Ok(resolved.context)
+        match self.resolve(req).await? {
+            Some(resolved) => Ok(resolved.context),
+            None => Err(HttpError::unauthenticated("authentication required")),
+        }
     }
 
     /// Resolves a framework [`Context`] for a protected-resource route (`RouteOptions::for_resource`,
@@ -1271,7 +1378,7 @@ impl AuthService {
         }
     }
 
-    async fn resolve_bearer_http_err(
+    async fn resolve_bearer(
         &self,
         headers: &HeaderMap,
         token: &str,
@@ -1298,41 +1405,48 @@ impl AuthService {
         }
     }
 
-    async fn resolve_field_http_err(
-        &self,
-        req: &Request,
-        token: &str,
-    ) -> Result<ResolvedAuth, HttpError> {
-        let Some((field_tokens, perm_resolver)) = &self.field else {
+    /// Verifies a field worker's token and proof. Every refusal carries a fresh nonce, so the
+    /// device's next attempt need not be refused for want of one.
+    async fn resolve_field(&self, req: &Request, token: &str) -> Result<ResolvedAuth, HttpError> {
+        let Some((tokens, permissions)) = &self.field else {
             return Err(HttpError::unauthenticated(
                 "DPoP authentication is not enabled",
             ));
         };
+        self.verify_field(tokens, permissions.as_ref(), req, token)
+            .await
+            .map_err(|e| e.with_header("dpop-nonce", tokens.nonce()))
+    }
+
+    async fn verify_field(
+        &self,
+        tokens: &FieldTokens,
+        permissions: &dyn FieldPermissionResolver,
+        req: &Request,
+        token: &str,
+    ) -> Result<ResolvedAuth, HttpError> {
         let proof = req
             .headers
             .get("dpop")
             .and_then(|v| v.to_str().ok())
             .unwrap_or("");
-        let fresh_nonce = field_tokens.nonce();
-        match field_tokens
+        match tokens
             .verify(token, proof, req.method.as_str(), &req.raw_path)
             .await
         {
             FieldResult::Valid(fp) => {
-                let perms = perm_resolver
+                let perms = permissions
                     .resolve(&fp)
                     .await
                     .map_err(|_| HttpError::unavailable("permissions unavailable", 5))?;
-                let Ok(client) = ClientId::try_from(fp.client_identifier.as_str()) else {
-                    return Err(HttpError::unauthenticated("invalid client identifier"));
-                };
+                let client = ClientId::try_from(fp.client_identifier.as_str())
+                    .map_err(|_| HttpError::unauthenticated("invalid client identifier"))?;
                 let mut ctx = Context::new(client);
                 if let Ok(pid) = PrincipalId::try_from(fp.worker_id.as_str()) {
                     ctx = ctx.with_principal_of_kind(pid, PrincipalKind::FieldWorker);
                 }
-                ctx = ctx.with_permissions(parse_permissions(&perms));
                 Ok(ResolvedAuth {
-                    context: ctx,
+                    context: ctx.with_permissions(parse_permissions(&perms)),
                     source: AuthSource::Field,
                     field: Some(*fp),
                     principal: None,
@@ -1341,105 +1455,17 @@ impl AuthService {
             FieldResult::Invalid("pcr") => Err(HttpError::forbidden(
                 "PIN_CHANGE_REQUIRED",
                 "worker must change PIN",
-            )
-            .with_header("dpop-nonce", fresh_nonce)),
-            FieldResult::Invalid(_) => Err(HttpError::unauthenticated("invalid DPoP credential")
-                .with_header("dpop-nonce", fresh_nonce)),
+            )),
+            FieldResult::Invalid(_) => Err(HttpError::unauthenticated("invalid DPoP credential")),
             FieldResult::NonceRequired => {
                 Err(
                     HttpError::new(401, "USE_DPOP_NONCE", "fresh DPoP nonce required")
-                        .with_header("WWW-Authenticate", r#"DPoP error="use_dpop_nonce""#)
-                        .with_header("dpop-nonce", fresh_nonce),
+                        .with_header("WWW-Authenticate", r#"DPoP error="use_dpop_nonce""#),
                 )
             }
             FieldResult::Unavailable(_) => Err(HttpError::unavailable(
                 "authentication service unavailable",
                 5,
-            )
-            .with_header("dpop-nonce", fresh_nonce)),
-        }
-    }
-
-    async fn authenticate_bearer(
-        &self,
-        headers: &HeaderMap,
-        token: &str,
-    ) -> Result<ResolvedAuth, Box<Response<Body>>> {
-        self.resolve_bearer_http_err(headers, token)
-            .await
-            .map_err(|e| Box::new(e.into_response()))
-    }
-
-    async fn authenticate_field(
-        &self,
-        req: &Request,
-        token: &str,
-    ) -> Result<ResolvedAuth, Box<Response<Body>>> {
-        let Some((field_tokens, perm_resolver)) = &self.field else {
-            return Err(Box::new(
-                HttpError::unauthenticated("DPoP authentication is not enabled").into_response(),
-            ));
-        };
-        let proof = req
-            .headers
-            .get("dpop")
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or("");
-        let fresh_nonce = field_tokens.nonce();
-        let attach_nonce = |mut resp: Response<Body>| {
-            if let Ok(val) = HeaderValue::from_str(&fresh_nonce) {
-                resp.headers_mut().insert("dpop-nonce", val);
-            }
-            Box::new(resp)
-        };
-        match field_tokens
-            .verify(token, proof, req.method.as_str(), &req.raw_path)
-            .await
-        {
-            FieldResult::Valid(fp) => {
-                let perms = match perm_resolver.resolve(&fp).await {
-                    Ok(ps) => ps,
-                    Err(_) => {
-                        return Err(attach_nonce(
-                            HttpError::unavailable("permissions unavailable", 5).into_response(),
-                        ));
-                    }
-                };
-                let Ok(client) = ClientId::try_from(fp.client_identifier.as_str()) else {
-                    return Err(attach_nonce(
-                        HttpError::unauthenticated("invalid client identifier").into_response(),
-                    ));
-                };
-                let mut ctx = Context::new(client);
-                if let Ok(pid) = PrincipalId::try_from(fp.worker_id.as_str()) {
-                    ctx = ctx.with_principal(pid);
-                }
-                ctx = ctx.with_permissions(parse_permissions(&perms));
-                Ok(ResolvedAuth {
-                    context: ctx,
-                    source: AuthSource::Field,
-                    field: Some(*fp),
-                    principal: None,
-                })
-            }
-            FieldResult::Invalid("pcr") => Err(attach_nonce(
-                HttpError::forbidden("PIN_CHANGE_REQUIRED", "worker must change PIN")
-                    .into_response(),
-            )),
-            FieldResult::Invalid(_) => Err(attach_nonce(
-                HttpError::unauthenticated("invalid DPoP credential").into_response(),
-            )),
-            FieldResult::NonceRequired => {
-                let mut resp = HttpError::new(401, "USE_DPOP_NONCE", "fresh DPoP nonce required")
-                    .into_response();
-                resp.headers_mut().insert(
-                    header::WWW_AUTHENTICATE,
-                    HeaderValue::from_static(r#"DPoP error="use_dpop_nonce""#),
-                );
-                Err(attach_nonce(resp))
-            }
-            FieldResult::Unavailable(_) => Err(attach_nonce(
-                HttpError::unavailable("authentication service unavailable", 5).into_response(),
             )),
         }
     }
@@ -1467,15 +1493,6 @@ fn build_principal_context(client: ClientId, principal: &Principal, perms: &[Str
         ctx = ctx.with_subject_name(principal.name.clone());
     }
     ctx.with_permissions(parse_permissions(perms))
-}
-
-fn snapshot_request_for_auth(req: &Request) -> Request {
-    let mut copy = Request::new(req.method.clone(), &req.raw_path);
-    copy.query = req.query.clone();
-    copy.headers = req.headers.clone();
-    copy.remote_addr = req.remote_addr.clone();
-    copy.open_to_held_clients = req.open_to_held_clients;
-    copy
 }
 
 fn parse_permissions(raw: &[String]) -> Vec<Permission> {
@@ -1528,11 +1545,12 @@ mod tests {
     use ring::rsa::KeyPair as RsaKeyPair;
     use ring::signature::RSA_PKCS1_SHA256;
     use serde_json::{Map, Value, json};
-    use seroni_core::FixedClock;
+    use seroni_core::{FixedClock, ManualClock};
     use seroni_http::{DispatcherConfig, TestClient, client_gate_fn, json_response};
 
     use super::*;
-    use crate::store::MemorySessionStore;
+    use crate::cookie_keys::CookieKeys;
+    use crate::store::{CookieSessionStore, MemorySessionStore};
 
     const ISSUER: &str = "https://platform.example.test";
     const RESOURCE: &str = "https://app.example.test/mcp";
@@ -2057,5 +2075,149 @@ mod tests {
             resp.header("set-cookie").is_none(),
             "must not set state cookie on secondary host"
         );
+    }
+
+    fn minutes(n: i64) -> SignedDuration {
+        SignedDuration::from_mins(n)
+    }
+
+    /// A browser: a session of the service's idle lifetime (one hour) in `store`, and the cookie
+    /// as the answers renew it.
+    struct Browser {
+        clock: Arc<ManualClock>,
+        client: TestClient,
+        cookie: String,
+    }
+
+    impl Browser {
+        async fn signed_in(
+            store: impl FnOnce(Arc<dyn Clock>) -> Arc<dyn SessionStore>,
+        ) -> (Self, Arc<dyn SessionStore>) {
+            let now: Timestamp = "2026-10-18T08:00:00Z".parse().unwrap();
+            let clock = Arc::new(ManualClock::starting_at(now));
+            let store = store(clock.clone());
+            let platform = Arc::new(
+                PlatformJwks::new(ISSUER, Duration::from_secs(2), clock.clone(), false).unwrap(),
+            );
+            let svc = Arc::new(AuthService::new(
+                AuthConfig::new("app-client", "https://app.example.test"),
+                platform,
+                Arc::clone(&store),
+                clock.clone(),
+            ));
+            let record = json!({
+                "principal": {
+                    "id": "prn_ANN", "kind": "USER", "name": "Ann", "email": "ann@example.test",
+                    "tier": "CLIENT", "homeClient": "", "clients": ["clt_1:acme"],
+                    "applications": [], "roles": [], "scopes": [],
+                },
+                "auth_time": "2026-10-18T08:00:00Z",
+                "expires_at": "2026-10-18T16:00:00Z",
+                "idle_expires_at": "2026-10-18T09:00:00Z",
+            });
+            let cookie = store
+                .create(
+                    RecordKind::Session,
+                    serde_json::to_vec(&record).unwrap(),
+                    now + minutes(60),
+                )
+                .await
+                .unwrap();
+            let mut router = Router::new();
+            svc.mount(&mut router);
+            svc.install_resolvers(&mut router);
+            router.route(
+                Method::GET,
+                "/api/me",
+                Arc::new(|_req| Box::pin(async { Ok(Response::new(Body::empty())) })),
+                RouteOptions::new().require_context(),
+            );
+            let client = TestClient::new(router.build(DispatcherConfig::default()).unwrap());
+            (
+                Self {
+                    clock,
+                    client,
+                    cookie,
+                },
+                store,
+            )
+        }
+
+        /// The status of a request `after` more minutes, and whether it renewed the cookie.
+        async fn get(&mut self, path: &str, after: i64) -> (u16, bool) {
+            self.clock.advance(minutes(after));
+            let mut req = Request::new(Method::GET, path);
+            let cookie = format!("{SESSION_COOKIE_NAME}={}", self.cookie);
+            req.headers
+                .insert(header::COOKIE, HeaderValue::from_str(&cookie).unwrap());
+            let resp = self.client.send(req).await;
+            let renewed = resp.header("set-cookie").map(|set| {
+                assert!(set.contains("; HttpOnly; Secure; SameSite=Lax; "), "{set}");
+                set.split_once(';').unwrap().0.split_once('=').unwrap().1
+            });
+            if let Some(value) = renewed {
+                self.cookie = value.to_owned();
+            }
+            (resp.status, renewed.is_some())
+        }
+    }
+
+    fn sealed(clock: Arc<dyn Clock>) -> Arc<dyn SessionStore> {
+        let keys = CookieKeys::parse(&CookieKeys::generate("k1").unwrap()).unwrap();
+        Arc::new(CookieSessionStore::new(keys, clock))
+    }
+
+    #[tokio::test]
+    async fn an_active_user_is_not_signed_out_at_the_idle_limit() {
+        for path in ["/api/me", "/auth/session"] {
+            let (mut browser, _) =
+                Browser::signed_in(|clock| Arc::new(MemorySessionStore::new(clock))).await;
+            for after in [50, 50, 50] {
+                assert_eq!(browser.get(path, after).await, (200, false));
+            }
+            // Idle for the whole limit, and the session is over; so it is at the absolute limit.
+            assert_eq!(browser.get("/api/me", 60).await.0, 401);
+        }
+
+        let (mut browser, _) = Browser::signed_in(sealed).await;
+        for after in [50, 50, 50] {
+            assert_eq!(browser.get("/api/me", after).await, (200, true));
+        }
+        for _ in 0..6 {
+            browser.get("/api/me", 50).await;
+        }
+        assert_eq!(browser.get("/api/me", 30).await.0, 401, "after eight hours");
+    }
+
+    #[tokio::test]
+    async fn activity_is_written_back_at_most_once_a_minute() {
+        let (mut browser, _) = Browser::signed_in(sealed).await;
+        assert_eq!(browser.get("/api/me", 0).await, (200, false));
+        assert_eq!(browser.get("/api/me", 1).await, (200, true));
+        assert_eq!(browser.get("/api/me", 0).await, (200, false));
+    }
+
+    #[tokio::test]
+    async fn sign_in_is_limited_by_the_connections_address() {
+        let (browser, _) =
+            Browser::signed_in(|clock| Arc::new(MemorySessionStore::new(clock))).await;
+        let attempt = |peer: String| {
+            let mut req = Request::new(Method::GET, "/auth/callback");
+            // What the caller says of itself does not count.
+            let claimed = HeaderValue::from_str(&peer.replace(':', ".")).unwrap();
+            req.headers.insert("x-forwarded-for", claimed);
+            req.remote_addr = Some(peer);
+            browser.client.send(req)
+        };
+        for port in 0..20 {
+            assert_eq!(
+                attempt(format!("192.0.2.7:{}", 4000 + port)).await.status,
+                400
+            );
+        }
+        let refused = attempt("192.0.2.7:5000".to_owned()).await;
+        assert_eq!(refused.status, 429);
+        assert!(refused.header("retry-after").is_some());
+        assert_eq!(attempt("192.0.2.8:5000".to_owned()).await.status, 400);
     }
 }

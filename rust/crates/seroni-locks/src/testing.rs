@@ -485,8 +485,8 @@ pub mod cases {
         let lock = h.lock();
         let k = key("funnel-refresh");
         let res = lock
-            .with_funnel(&k, 2, lease(300), MaxWait::ZERO, async |_l| {
-                h.pass(Duration::from_millis(700)).await;
+            .with_funnel(&k, 2, lease(900), MaxWait::ZERO, async |_l| {
+                h.pass(Duration::from_millis(1500)).await;
                 42
             })
             .await

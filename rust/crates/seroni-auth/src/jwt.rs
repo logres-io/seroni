@@ -1,9 +1,10 @@
-//! RS256 JWT verification, OIDC discovery, and JWKS caching (sessions contract section 5).
+//! JWT verification (RS256 and ML-DSA-65), OIDC discovery, and JWKS caching (sessions contract section 5).
 
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+use aws_lc_rs::signature::{ML_DSA_65, UnparsedPublicKey};
 use jiff::{SignedDuration, Timestamp};
 use reqwest::redirect::Policy;
 use ring::signature::{RSA_PKCS1_2048_8192_SHA256, RsaPublicKeyComponents};
@@ -19,6 +20,8 @@ use crate::principal::Principal;
 
 pub(crate) const MAX_TOKEN_LENGTH: usize = 16_384;
 pub(crate) const CLOCK_SKEW_SECS: i64 = 60;
+const MLDSA65_PUBLIC_KEY_LENGTH: usize = 1_952;
+const MLDSA65_SIGNATURE_LENGTH: usize = 3_309;
 const JWKS_TTL_SECS: i64 = 300;
 const JWKS_MIN_REFRESH_SECS: i64 = 15;
 
@@ -64,9 +67,7 @@ impl RsaJwk {
         if obj.get("kty")?.as_str()? != "RSA" {
             return None;
         }
-        if let Some(use_val) = obj.get("use").and_then(Value::as_str)
-            && use_val != "sig"
-        {
+        if !absent_or(obj, "use", "sig") || !absent_or(obj, "alg", "RS256") {
             return None;
         }
         let n_raw = decode_strict_b64url(obj.get("n")?.as_str()?)?;
@@ -91,6 +92,70 @@ impl RsaJwk {
     }
 }
 
+fn absent_or(obj: &Map<String, Value>, member: &str, value: &str) -> bool {
+    obj.get(member)
+        .is_none_or(|v| v.is_null() || v.as_str() == Some(value))
+}
+
+/// A kept key of the platform, with the one algorithm it verifies (sessions contract section 5.2).
+#[derive(Debug, Clone)]
+enum PlatformKey {
+    Rs256(RsaJwk),
+    /// The raw public key.
+    MlDsa65(Vec<u8>),
+}
+
+impl PlatformKey {
+    fn from_jwk(obj: &Map<String, Value>) -> Option<Self> {
+        match obj.get("kty")?.as_str()? {
+            "RSA" => RsaJwk::from_jwk(obj).map(Self::Rs256),
+            "AKP" => {
+                if obj.get("alg")?.as_str()? != "ML-DSA-65"
+                    || !absent_or(obj, "use", "sig")
+                    || obj.contains_key("priv")
+                {
+                    return None;
+                }
+                let key = decode_strict_b64url(obj.get("pub")?.as_str()?)?;
+                (key.len() == MLDSA65_PUBLIC_KEY_LENGTH).then_some(Self::MlDsa65(key))
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether `signature` is this key's over `signing_input`. A key is never tried with the
+    /// other algorithm.
+    fn verifies(&self, alg: Algorithm, signing_input: &[u8], signature: &[u8]) -> bool {
+        match (self, alg) {
+            (Self::Rs256(key), Algorithm::Rs256) => key.verify_rs256(signing_input, signature),
+            (Self::MlDsa65(key), Algorithm::MlDsa65) => {
+                signature.len() == MLDSA65_SIGNATURE_LENGTH
+                    && UnparsedPublicKey::new(&ML_DSA_65, key)
+                        .verify(signing_input, signature)
+                        .is_ok()
+            }
+            (Self::Rs256(_), Algorithm::MlDsa65) | (Self::MlDsa65(_), Algorithm::Rs256) => false,
+        }
+    }
+}
+
+/// The algorithms a platform token may be signed with.
+#[derive(Clone, Copy)]
+enum Algorithm {
+    Rs256,
+    MlDsa65,
+}
+
+impl Algorithm {
+    fn of(header: &Map<String, Value>) -> Option<Self> {
+        match header.get("alg")?.as_str()? {
+            "RS256" => Some(Self::Rs256),
+            "ML-DSA-65" => Some(Self::MlDsa65),
+            _ => None,
+        }
+    }
+}
+
 fn strip_leading_zeros(bytes: &[u8]) -> Vec<u8> {
     let first_non_zero = bytes.iter().position(|&b| b != 0).unwrap_or(bytes.len());
     bytes[first_non_zero..].to_vec()
@@ -98,7 +163,7 @@ fn strip_leading_zeros(bytes: &[u8]) -> Vec<u8> {
 
 struct JwksState {
     discovery: Option<DiscoveryDoc>,
-    keys: HashMap<String, RsaJwk>,
+    keys: HashMap<String, PlatformKey>,
     fetched_at: Option<Timestamp>,
     last_attempt: Option<Timestamp>,
 }
@@ -256,12 +321,19 @@ impl PlatformJwks {
     }
 
     /// Looks up a public RSA key by `kid`, refreshing JWKS if empty, expired, or unknown `kid`
-    /// (subject to minimum refresh interval).
+    /// (subject to minimum refresh interval). `None` also when `kid` names an ML-DSA-65 key.
     ///
     /// # Errors
     ///
     /// Returns [`PlatformError::Unavailable`] when keys have never been fetched and the fetch fails.
     pub async fn key(&self, kid: &str) -> Result<Option<RsaJwk>, PlatformError> {
+        Ok(match self.platform_key(kid).await? {
+            Some(PlatformKey::Rs256(key)) => Some(key),
+            Some(PlatformKey::MlDsa65(_)) | None => None,
+        })
+    }
+
+    async fn platform_key(&self, kid: &str) -> Result<Option<PlatformKey>, PlatformError> {
         let now = self.clock.now();
         {
             let st = self.state.read().await;
@@ -341,7 +413,7 @@ impl PlatformJwks {
     }
 }
 
-fn parse_jwks(val: &Value) -> HashMap<String, RsaJwk> {
+fn parse_jwks(val: &Value) -> HashMap<String, PlatformKey> {
     let mut out = HashMap::new();
     let Some(arr) = val.get("keys").and_then(Value::as_array) else {
         return out;
@@ -356,8 +428,8 @@ fn parse_jwks(val: &Value) -> HashMap<String, RsaJwk> {
         if kid.is_empty() {
             continue;
         }
-        if let Some(jwk) = RsaJwk::from_jwk(obj) {
-            out.insert(kid.to_owned(), jwk);
+        if let Some(key) = PlatformKey::from_jwk(obj) {
+            out.insert(kid.to_owned(), key);
         }
     }
     out
@@ -372,7 +444,7 @@ pub(crate) enum CheckedJwt {
     Invalid(&'static str),
 }
 
-/// Verifies a compact RS256 JWS against `platform` (sessions contract section 5.5, steps 1–4).
+/// Verifies a compact JWS, signed with RS256 or ML-DSA-65, against `platform` (sessions contract section 5.5, steps 1–4).
 pub(crate) async fn verify_jwt(
     token: &str,
     platform: &PlatformJwks,
@@ -387,9 +459,9 @@ pub(crate) async fn verify_jwt(
     let Some(header) = decode_json_object(parts[0]) else {
         return Ok(CheckedJwt::Invalid("malformed"));
     };
-    if header.get("alg").and_then(Value::as_str) != Some("RS256") {
+    let Some(alg) = Algorithm::of(&header) else {
         return Ok(CheckedJwt::Invalid("alg"));
-    }
+    };
     if header.contains_key("crit") {
         return Ok(CheckedJwt::Invalid("crit"));
     }
@@ -399,7 +471,7 @@ pub(crate) async fn verify_jwt(
     if kid.is_empty() {
         return Ok(CheckedJwt::Invalid("kid"));
     }
-    let Some(key) = platform.key(kid).await? else {
+    let Some(key) = platform.platform_key(kid).await? else {
         return Ok(CheckedJwt::Invalid("unknown_kid"));
     };
     let Some(sig) = decode_strict_b64url(parts[2]) else {
@@ -409,7 +481,7 @@ pub(crate) async fn verify_jwt(
         return Ok(CheckedJwt::Invalid("signature"));
     }
     let signing_input = format!("{}.{}", parts[0], parts[1]);
-    if !key.verify_rs256(signing_input.as_bytes(), &sig) {
+    if !key.verifies(alg, signing_input.as_bytes(), &sig) {
         return Ok(CheckedJwt::Invalid("signature"));
     }
     let Some(claims) = decode_json_object(parts[1]) else {

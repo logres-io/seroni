@@ -26,6 +26,7 @@ seroni-redis = { workspace = true, optional = true }
 sqlx = { workspace = true, optional = true }
 redis = { workspace = true, optional = true }
 ring = { workspace = true }
+aws-lc-rs = { workspace = true }
 hmac = { workspace = true }
 hkdf = { workspace = true }
 sha2 = { workspace = true }

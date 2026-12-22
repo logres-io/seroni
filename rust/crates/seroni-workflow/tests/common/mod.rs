@@ -54,6 +54,7 @@ impl DomainEvent for Started {
 struct Start {
     pub wf: Workflows,
     kind: WorkflowKind<String, String, String>,
+    options: StartOptions,
     ids: Ids,
     pub clock: Arc<dyn Clock>,
     run_id: Arc<Mutex<String>>,
@@ -81,7 +82,7 @@ impl UseCase for Start {
         let input: &String = &cmd;
         let started = self
             .wf
-            .start(ctx, &self.kind, input, StartOptions::new())
+            .start(ctx, &self.kind, input, self.options.clone())
             .map_err(|e| UseCaseError::conflict(ErrorCode::of("WORKFLOW_START"), e.to_string()))?;
         *self.run_id.lock().unwrap() = started.id().to_owned();
         let meta = EventMetadata::new(
@@ -152,6 +153,15 @@ pub async fn rig(with_pushes: bool) -> Rig {
 impl Rig {
     /// Starts one run of `kind` in a use case and returns its id.
     pub async fn start(&self, kind: WorkflowKind<String, String, String>) -> String {
+        self.start_with(kind, StartOptions::new()).await
+    }
+
+    /// [`Rig::start`] with options.
+    pub async fn start_with(
+        &self,
+        kind: WorkflowKind<String, String, String>,
+        options: StartOptions,
+    ) -> String {
         let ids = Ids::new(self.clock_dyn.clone());
         let runner = UseCases::new(
             self.db.clone(),
@@ -164,6 +174,7 @@ impl Rig {
         let start = Start {
             wf: self.wf.clone(),
             kind,
+            options,
             ids,
             clock: self.clock_dyn.clone(),
             run_id: Arc::clone(&run_id),

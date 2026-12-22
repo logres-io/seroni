@@ -78,7 +78,8 @@ pub trait SessionStore: Send + Sync {
         handle: &'a str,
     ) -> BoxFuture<'a, Result<Option<Vec<u8>>, StoreError>>;
 
-    /// Replaces a stored record, returning the (possibly new) cookie handle.
+    /// Replaces a stored record, returning the (possibly new) cookie handle. A record that is gone
+    /// stays gone: a request in flight must not bring back a session that was signed out.
     fn update<'a>(
         &'a self,
         kind: RecordKind,
@@ -215,14 +216,10 @@ impl SessionStore for MemorySessionStore {
                 .entries
                 .lock()
                 .map_err(|_| StoreError::Backend("session store lock poisoned".to_owned()))?;
-            map.insert(
-                key,
-                MemEntry {
-                    kind,
-                    data,
-                    expires_at,
-                },
-            );
+            if let Some(entry) = map.get_mut(&key).filter(|e| e.kind == kind) {
+                entry.data = data;
+                entry.expires_at = expires_at;
+            }
             Ok(handle.to_owned())
         })
     }
@@ -645,8 +642,13 @@ mod rd {
                 let key = self.key(kind, handle);
                 let ttl = self.ttl_ms(expires_at).cast_unsigned();
                 let mut mgr = self.conn.manager();
-                let _: () = mgr
-                    .pset_ex(&key, data, ttl)
+                let _: () = redis::cmd("SET")
+                    .arg(&key)
+                    .arg(data)
+                    .arg("XX")
+                    .arg("PX")
+                    .arg(ttl)
+                    .query_async(&mut mgr)
                     .await
                     .map_err(|e| StoreError::Backend(e.to_string()))?;
                 Ok(handle.to_owned())
@@ -677,3 +679,29 @@ mod rd {
 
 #[cfg(feature = "redis")]
 pub use rd::RedisSessionStore;
+
+#[cfg(test)]
+mod tests {
+    use seroni_core::SystemClock;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn an_update_does_not_bring_back_a_deleted_session() {
+        let store = MemorySessionStore::new(Arc::new(SystemClock));
+        let later = Timestamp::MAX;
+        let kind = RecordKind::Session;
+        let handle = store.create(kind, b"{}".to_vec(), later).await;
+        let Ok(handle) = handle else {
+            unreachable!("a memory store takes every record");
+        };
+        assert!(store.delete(kind, &handle).await.is_ok());
+        assert!(
+            store
+                .update(kind, &handle, b"{}".to_vec(), later)
+                .await
+                .is_ok()
+        );
+        assert!(matches!(store.read(kind, &handle).await, Ok(None)));
+    }
+}

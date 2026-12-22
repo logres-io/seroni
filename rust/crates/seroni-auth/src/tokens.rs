@@ -53,7 +53,8 @@ pub enum TokenResult {
     Unavailable(String),
 }
 
-/// Verifies OIDC / FlowCatalyst bearer access tokens (`RS256`, default `token_use=api`).
+/// Verifies OIDC / FlowCatalyst bearer access tokens (`RS256` or `ML-DSA-65`, default
+/// `token_use=api`).
 pub struct PlatformTokens {
     platform: Arc<PlatformJwks>,
     clock: Arc<dyn Clock>,

@@ -12,6 +12,7 @@ pub mod gate;
 pub mod longrun;
 #[cfg(feature = "mail")]
 pub mod mail;
+mod module;
 pub mod once;
 #[cfg(feature = "push")]
 pub mod push;
@@ -46,8 +47,11 @@ pub use gate::{
     SIGNATURE_HEADER, SignatureFailure, SignatureGate, TIMESTAMP_HEADER, check_bearer, hmac_hex,
     parse_timestamp,
 };
+pub use module::{Logres, LogresBuilder};
 #[cfg(feature = "postgres")]
-pub use once::{FLOWCATALYST_MODULE_ID, claim_once, migration_set, purge_once_before};
+pub use once::{
+    FLOWCATALYST_MODULE_ID, Once, OnceError, claim_once, migration_set, purge_once_before,
+};
 pub use receivers::{
     CompletionReporter, ContextEntry, Delivery, DeliveryClient, DeliveryMeta, DispatchHandler,
     DispatchResult, FIELD_DEVICE_REVOKED_EVENT, FIELD_SESSION_REVOKED_EVENT,

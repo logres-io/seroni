@@ -187,9 +187,9 @@ impl Db {
     /// When the transaction cannot begin.
     #[doc(hidden)]
     pub async fn begin_read_committed(&self) -> Result<Tx, DbError> {
-        let mut inner = self.pool.begin().await?;
-        inner
-            .execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+        let inner = self
+            .pool
+            .begin_with("BEGIN ISOLATION LEVEL READ COMMITTED")
             .await?;
         Ok(Tx {
             inner,
@@ -433,13 +433,18 @@ impl Tx {
     ///
     /// # Errors
     ///
-    /// When the commit fails.
+    /// When the commit fails, and when an earlier statement failed and its error was ignored:
+    /// PostgreSQL has then aborted the transaction (SQLSTATE `25P02`) and nothing of it is kept.
     #[doc(hidden)]
     pub async fn commit(self) -> Result<(), DbError> {
         let Self {
-            inner,
+            mut inner,
             after_commit,
         } = self;
+        // PostgreSQL answers COMMIT in an aborted transaction with a rollback and no error, and
+        // the driver does not pass that answer on. Any statement is refused there, so one that
+        // does nothing tells.
+        inner.execute("SELECT 1").await?;
         inner.commit().await?;
         let queued = after_commit
             .into_inner()

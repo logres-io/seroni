@@ -18,6 +18,8 @@ use crate::store::{LockStore, LockStoreError};
 const BACKOFF_START: Duration = Duration::from_millis(10);
 const BACKOFF_MAX: Duration = Duration::from_millis(250);
 const REFRESH_RETRY_MAX: Duration = Duration::from_millis(250);
+/// Bounds the release; the rest of the lease bounds it too, since the lock is free after that.
+const RELEASE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// One named lock instance over a driver. Cloning shares it.
 #[derive(Clone)]
@@ -171,12 +173,14 @@ impl Lock {
     /// Runs `action` while holding the lock (locks contract section 4), refreshing the lease every
     /// third of its length.
     ///
-    /// If a refresh finds the lease lost, or refreshes keep failing until the local deadline has
-    /// passed, the lock is lost: `lease.lost()` is cancelled, the action is polled once more (a
-    /// cooperative action can return then, giving `Lost(Some(value))`), and otherwise its future is
-    /// dropped (`Lost(None)`), which stops the work at its next `.await` (design decision 15). When
-    /// the action ends with the lock held, the lock is released (a release failure is logged). The
-    /// action's own errors are its value: `T` is usually a `Result`.
+    /// If a refresh finds the lease lost, or none succeeds before the local deadline (they fail, or
+    /// the store does not answer), the lock is lost: `lease.lost()` is cancelled, the action is
+    /// polled once more (a cooperative action can return then, giving `Lost(Some(value))`), and
+    /// otherwise its future is dropped (`Lost(None)`), which stops the work at its next `.await`
+    /// (design decision 15). When the action ends with the lock held, the lock is released, waiting
+    /// at most 10 s (a release failure is logged). An action that ended after the local deadline, or
+    /// whose release finds the lease gone, is `Lost(Some(value))` too. The action's own errors are
+    /// its value: `T` is usually a `Result`.
     ///
     /// # Errors
     ///
@@ -282,46 +286,86 @@ impl Lock {
         Ok(Acquire::Busy)
     }
 
+    /// The action and the next refresh run side by side in one task, so a store that is slow to
+    /// answer never holds the action up.
     async fn run_with_lease<T>(
         &self,
         first: Lease,
         lease: LeaseLength,
         action: impl AsyncFnOnce(&Lease) -> T,
     ) -> WithLock<T> {
-        let period = (lease.get() / 3).max(Duration::from_millis(1));
-        let retry = period.clamp(Duration::from_millis(10), REFRESH_RETRY_MAX);
         let mut current = first.clone();
-        let mut next_refresh = Instant::now() + period;
         let mut run = pin!(action(&first));
         loop {
             tokio::select! {
                 value = &mut run => {
-                    if let Err(e) = self.release(&current).await {
-                        tracing::warn!(key = %first.key(), error = %e, "could not release lock");
-                    }
-                    return WithLock::Completed(value);
+                    return if self.held_to_the_end(&current).await {
+                        WithLock::Completed(value)
+                    } else {
+                        WithLock::Lost(Some(value))
+                    };
                 }
-                () = time::sleep_until(next_refresh) => {
-                    match self.refresh(&current, lease).await {
-                        Ok(Refresh::Refreshed(l)) => {
-                            current = l;
-                            next_refresh = Instant::now() + period;
-                        }
-                        Ok(Refresh::Lost) => break,
-                        Err(e) if current.expired_locally() => {
-                            tracing::warn!(key = %first.key(), error = %e, "lock lost: refresh kept failing until the lease deadline");
-                            break;
-                        }
-                        Err(e) => {
-                            tracing::warn!(key = %first.key(), error = %e, "refreshing lock failed; will retry until its deadline");
-                            next_refresh = Instant::now() + retry;
-                        }
-                    }
-                }
+                refreshed = self.refresh_in_time(&current, lease) => match refreshed {
+                    Some(next) => current = next,
+                    None => break,
+                },
             }
         }
         first.lost.cancel();
         WithLock::Lost(run.now_or_never())
+    }
+
+    /// Waits a third of the lease, then refreshes it, trying again while the store fails: the new
+    /// lease, or `None` when the lock is lost, which it is at the lease's local deadline whatever
+    /// the store is doing then.
+    async fn refresh_in_time(&self, current: &Lease, length: LeaseLength) -> Option<Lease> {
+        let period = (length.get() / 3).max(Duration::from_millis(1));
+        let retry = period.clamp(Duration::from_millis(10), REFRESH_RETRY_MAX);
+        let attempts = async {
+            let mut wait = period;
+            loop {
+                time::sleep(wait).await;
+                match self.refresh(current, length).await {
+                    Ok(Refresh::Refreshed(next)) => return Some(next),
+                    Ok(Refresh::Lost) => return None,
+                    Err(e) => {
+                        tracing::warn!(key = %current.key(), error = %e, "refreshing lock failed; will retry until its deadline");
+                        wait = retry;
+                    }
+                }
+            }
+        };
+        time::timeout_at(current.deadline, attempts)
+            .await
+            .unwrap_or_else(|_| {
+                tracing::warn!(key = %current.key(), "lock lost: no refresh succeeded until the lease deadline");
+                None
+            })
+    }
+
+    /// Releases the lease after the action, and says whether the lock was held until then. A
+    /// release that fails or is not answered says nothing about that: the lease runs out by itself.
+    async fn held_to_the_end(&self, lease: &Lease) -> bool {
+        if lease.expired_locally() {
+            tracing::warn!(key = %lease.key(), "lock lost: its lease ran out before the work ended");
+            return false;
+        }
+        let limit = lease.remaining().min(RELEASE_TIMEOUT);
+        match time::timeout(limit, self.release(lease)).await {
+            Ok(Ok(Release::Released)) => true,
+            Ok(Ok(Release::NotHeld)) => {
+                tracing::warn!(key = %lease.key(), "lock lost: it was not held any more when it was released");
+                false
+            }
+            Ok(Err(e)) => {
+                tracing::warn!(key = %lease.key(), error = %e, "could not release lock");
+                true
+            }
+            Err(_) => {
+                tracing::warn!(key = %lease.key(), "could not release lock: the store did not answer in time");
+                true
+            }
+        }
     }
 }
 

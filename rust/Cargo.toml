@@ -89,7 +89,7 @@ http-body = "1"
 http-body-util = "0.1"
 bytes = "1"
 hyper = { version = "1", features = ["http1", "server"] }
-hyper-util = { version = "0.1", features = ["tokio", "http1", "server-auto"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
 tower = { version = "0.5", default-features = false, features = ["util"] }
 tokio-stream = "0.1"
 regex = "1"
@@ -104,6 +104,8 @@ webpki-roots = "1"
 hmac = "0.12"
 hkdf = "0.12"
 ring = "0.17"
+# ML-DSA-65 verification, which ring does not have. The implementation is AWS-LC's.
+aws-lc-rs = { version = "1.18", default-features = false, features = ["aws-lc-sys", "alloc"] }
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 flate2 = "1"
 # Brotli for response compression (seroni-http compress): pure Rust, BSD-3-Clause AND MIT. 9.1.3 is the newest in the offline cache.

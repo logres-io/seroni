@@ -19,7 +19,7 @@ use seroni_http::{
     HttpError, OperationBuilder, Request, RouteOptions, Router, json_response, map_service_error,
     validate,
 };
-use seroni_logres::{Delivery, DispatchHandler, DispatchResult, Receivers, claim_once};
+use seroni_logres::{Delivery, DispatchHandler, DispatchResult, OnceError, Receivers};
 use seroni_ui::kit::display::{
     BadgeProps, EmptyStateProps, PageHeaderProps, badge, empty_state, page_header,
 };
@@ -45,8 +45,6 @@ pub const MANAGE_PERMISSION: &str = "sample-app:sample-domain:sample-item:manage
 /// Permission required to view the sample items admin overview.
 pub const ADMIN_VIEW_PERMISSION: &str = "sample-app:admin:sample-items:view";
 
-const PRINCIPAL_REQUIRED: ErrorCode = ErrorCode::of("PRINCIPAL_REQUIRED");
-const FORBIDDEN: ErrorCode = ErrorCode::of("FORBIDDEN");
 const TITLE_REQUIRED: ErrorCode = ErrorCode::of("TITLE_REQUIRED");
 const TITLE_TOO_LONG: ErrorCode = ErrorCode::of("TITLE_TOO_LONG");
 const SAMPLE_ITEM_NOT_FOUND: ErrorCode = ErrorCode::of("SAMPLE_ITEM_NOT_FOUND");
@@ -81,8 +79,6 @@ impl Module for SampleItemsModule {
 
     fn declare(self, d: &mut Declarations<'_>) {
         d.migrations(migration_set());
-        // `fw_dispatch_once`: the review receiver does a delivery's work once.
-        d.migrations(seroni_logres::migration_set());
     }
 }
 
@@ -487,23 +483,10 @@ impl Repository<SampleItem> for SampleItemRepository {
 ///
 /// # Errors
 ///
-/// Returns `PRINCIPAL_REQUIRED` if unauthenticated or `FORBIDDEN` if the caller lacks
-/// [`MANAGE_PERMISSION`].
+/// Returns `PERMISSION_REQUIRED` if the caller lacks [`MANAGE_PERMISSION`].
 pub fn authorize_manage(ctx: &Context) -> Result<Grant, UseCaseError> {
-    if ctx.principal().is_none() {
-        return Err(UseCaseError::authorization(
-            PRINCIPAL_REQUIRED,
-            "Sign in to manage sample items.",
-        ));
-    }
     let required = Permission::try_from(MANAGE_PERMISSION).map_err(UseCaseError::failure)?;
-    if !ctx.has_permission(&required) {
-        return Err(UseCaseError::authorization(
-            FORBIDDEN,
-            format!("This requires the permission {MANAGE_PERMISSION}."),
-        ));
-    }
-    Ok(Grant::allowed())
+    Grant::require(ctx, &required)
 }
 
 /// Command to open a new `SampleItem`.
@@ -779,8 +762,7 @@ pub fn register_review(
 
 /// The review timer's handler. A delivery can arrive more than once, and a timer cannot be taken
 /// back, so it decides from the state it finds: the Flag use case returns no change for a
-/// sample item closed or flagged since, and the claim in `fw_dispatch_once` skips a job done
-/// already.
+/// sample item closed or flagged since, and `Delivery::once` skips a job done already.
 /// It answers `Ack` when the work is done or there is nothing left to do, `Reject` for a delivery
 /// that can never be processed, and an error for a failure that may pass, which the platform
 /// retries.
@@ -792,7 +774,8 @@ fn review_handler(db: Db, use_cases: UseCases, flag: FlagSampleItemUseCase) -> D
         Box::pin(async move {
             let Some(data) = delivery
                 .data
-                .and_then(|value| serde_json::from_value::<ReviewData>(value).ok())
+                .as_ref()
+                .and_then(|value| ReviewData::deserialize(value).ok())
             else {
                 return Ok(DispatchResult::Reject(
                     "the delivery names no sample item".to_owned(),
@@ -804,34 +787,21 @@ fn review_handler(db: Db, use_cases: UseCases, flag: FlagSampleItemUseCase) -> D
                 ));
             };
 
-            // One transaction: the claim, the sample item, its event and its audit row commit
-            // together, so a delivery that fails half way is done again in full.
-            let mut tx = db.begin_read_committed().await.map_err(|e| e.to_string())?;
-            let first = claim_once(&mut tx, REVIEW_HANDLER, &delivery.meta.job_id)
-                .await
-                .map_err(|e| e.to_string())?;
-            if !first {
-                tx.rollback().await.map_err(|e| e.to_string())?;
-                return Ok(DispatchResult::Ack);
-            }
-            match use_cases
-                .run_joined(&flag, &ctx, FlagSampleItem { id }, &mut tx)
-                .await
-            {
-                Ok(_) => {
-                    tx.commit().await.map_err(|e| e.to_string())?;
-                    Ok(DispatchResult::Ack)
-                }
-                Err(err) if err.kind() == ErrorKind::NotFound => {
-                    tx.rollback().await.map_err(|e| e.to_string())?;
-                    Ok(DispatchResult::Reject(
-                        "the sample item does not exist".to_owned(),
-                    ))
-                }
-                Err(err) => {
-                    tx.rollback().await.map_err(|e| e.to_string())?;
-                    Err(err.to_string())
-                }
+            // One transaction: the record of the job, the sample item, its event and its audit row
+            // commit together, so a delivery that fails half way is done again in full.
+            let done = delivery
+                .once(&db, REVIEW_HANDLER, async |tx| {
+                    use_cases
+                        .run_joined(&flag, &ctx, FlagSampleItem { id }, tx)
+                        .await
+                })
+                .await;
+            match done {
+                Ok(_) => Ok(DispatchResult::Ack),
+                Err(OnceError::Work(e)) if e.kind() == ErrorKind::NotFound => Ok(
+                    DispatchResult::Reject("the sample item does not exist".to_owned()),
+                ),
+                Err(e) => Err(e.to_string()),
             }
         })
     })

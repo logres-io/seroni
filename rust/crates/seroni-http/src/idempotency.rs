@@ -3,17 +3,20 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use std::{fmt, mem};
 
-use axum::body::Body;
-use http::header::{CONTENT_LENGTH, CONTENT_TYPE};
-use http::{HeaderValue, Response, StatusCode};
+use axum::body::{Body, HttpBody};
+use http::header::CONTENT_TYPE;
+use http::response::Parts;
+use http::{HeaderMap, HeaderValue, Response, StatusCode};
 use http_body_util::BodyExt;
 use jiff::Timestamp;
-use seroni_core::{BoxFuture, Clock, SystemClock};
+use seroni_core::{BoxFuture, Clock, ServiceError, SystemClock};
 #[cfg(feature = "postgres")]
 use seroni_db::PgTimestamptz;
 use sha2::{Digest, Sha256};
-use tokio::time;
+use tokio::runtime::Handle;
+use tokio::time::{self, Instant};
 use uuid::Uuid;
 
 use crate::error::HttpError;
@@ -32,6 +35,10 @@ pub const DEFAULT_RETENTION: Duration = Duration::from_secs(24 * 3600);
 pub const DEFAULT_WAIT: Duration = Duration::from_secs(10);
 /// Default in-flight reservation timeout (`5m`).
 pub const DEFAULT_IN_FLIGHT_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+
+/// How often a repeat looks whether the first request has ended: doubling between these.
+const POLL_START: Duration = Duration::from_millis(20);
+const POLL_MAX: Duration = Duration::from_millis(250);
 
 /// SQL migration creating `fw_idempotency_keys`.
 pub const MIGRATION_V0001: &str = r#"CREATE TABLE fw_idempotency_keys (
@@ -104,7 +111,7 @@ pub enum ReserveOutcome {
 pub struct IdempotencyScope<'a> {
     /// Client id.
     pub client_id: &'a str,
-    /// Principal id (or `"-"`).
+    /// Principal id.
     pub principal_id: &'a str,
     /// Caller-provided `Idempotency-Key` value.
     pub key: &'a str,
@@ -115,7 +122,7 @@ pub struct IdempotencyScope<'a> {
 pub struct CompletedResponse<'a> {
     /// HTTP status code.
     pub status: u16,
-    /// Response `Content-Type`.
+    /// Response `Content-Type`, empty when it has none.
     pub content_type: &'a str,
     /// Response body bytes.
     pub body: &'a [u8],
@@ -148,7 +155,7 @@ pub trait IdempotencyStore: Send + Sync + 'static {
         response: CompletedResponse<'a>,
     ) -> BoxFuture<'a, Result<(), String>>;
 
-    /// Releases an in-flight reservation when the handler failed with a 5xx or error.
+    /// Releases an in-flight reservation: the request did not succeed.
     fn release<'a>(
         &'a self,
         scope: IdempotencyScope<'a>,
@@ -334,7 +341,8 @@ impl IdempotencyStore for PostgresIdempotencyStore {
             let in_flight_cutoff =
                 now - jiff::SignedDuration::try_from(config.in_flight_timeout).unwrap_or_default();
 
-            let inserted = sqlx::query(
+            loop {
+                let inserted = sqlx::query(
                 "INSERT INTO fw_idempotency_keys \
                  (client_id, principal_id, idempotency_key, request_hash, token, created_at) \
                  VALUES ($1, $2, $3, $4, $5, $6) \
@@ -361,13 +369,13 @@ impl IdempotencyStore for PostgresIdempotencyStore {
             .await
             .map_err(|e| format!("idempotency reserve: {e}"))?;
 
-            if inserted.rows_affected() > 0 {
-                return Ok(ReserveOutcome::Acquired { token });
-            }
-            let existing = self.get(scope).await?;
-            match existing {
-                Some(resp) => Ok(ReserveOutcome::Existing(resp)),
-                None => Err("idempotency key disappeared concurrently".to_owned()),
+                if inserted.rows_affected() > 0 {
+                    return Ok(ReserveOutcome::Acquired { token });
+                }
+                // a key that was freed between the two statements is taken
+                if let Some(kept) = self.get(scope).await? {
+                    return Ok(ReserveOutcome::Existing(kept));
+                }
             }
         })
     }
@@ -460,7 +468,21 @@ impl IdempotencyStore for PostgresIdempotencyStore {
     }
 }
 
-/// Builds route middleware enforcing `Idempotency-Key` semantics per `(client, principal, key)`.
+/// Builds route middleware that runs a request with an `Idempotency-Key` once per client, principal
+/// and key (http contract section 13.6), for routes that resolve a context:
+///
+/// - the first request takes the key. A `2xx` answer is kept: its status, `Content-Type` and body.
+///   Anything else frees the key, so that a retry does the work: another status, an error, a
+///   panic, a streamed answer, or a client that went away before the handler ended;
+/// - a repeat of the same request (method, path, query and body) gets the kept answer with
+///   `Idempotency-Replayed: true`. While the first runs it waits, [`IdempotencyConfig::wait`] at
+///   most, then `409 IDEMPOTENCY_IN_PROGRESS`;
+/// - another request under the key is `422 IDEMPOTENCY_KEY_REUSED`;
+/// - a key that is not 1 to 200 printable ASCII characters, sent once, is
+///   `400 IDEMPOTENCY_KEY_INVALID`, and one from a caller without a principal
+///   `400 IDEMPOTENCY_KEY_UNSUPPORTED`.
+///
+/// A request without the header runs as it is.
 pub fn idempotency_middleware(
     store: Arc<dyn IdempotencyStore>,
     config: IdempotencyConfig,
@@ -472,167 +494,251 @@ pub fn idempotency_middleware(
         let config = config.clone();
         let clock = Arc::clone(&clock);
         Box::pin(async move {
-            let Some(raw_key) = req
-                .headers
-                .get(IDEMPOTENCY_KEY_HEADER)
-                .and_then(|v| v.to_str().ok())
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(ToOwned::to_owned)
-            else {
+            let Some(key) = sent_key(&req.headers)? else {
                 return next(req).await;
             };
-            if raw_key.chars().count() > MAX_KEY_LENGTH {
-                return Err(HttpError::validation(
-                    "Idempotency-Key must be at most 200 characters",
+            // without a principal the key would be shared by every anonymous caller
+            let caller = req
+                .context()
+                .and_then(|cx| Some((cx.client().as_str(), cx.principal()?.as_str())));
+            let Some((client_id, principal_id)) = caller else {
+                return Err(HttpError::new(
+                    400,
+                    "IDEMPOTENCY_KEY_UNSUPPORTED",
+                    "an Idempotency-Key needs an authenticated caller",
                 ));
-            }
-            let (client_id, principal_id) = match req.context() {
-                Some(cx) => (
-                    cx.client().as_str().to_owned(),
-                    cx.principal()
-                        .map_or_else(|| "-".to_owned(), |p| p.as_str().to_owned()),
-                ),
-                None => ("-".to_owned(), "-".to_owned()),
             };
-            let scope = IdempotencyScope {
-                client_id: &client_id,
-                principal_id: &principal_id,
-                key: &raw_key,
+            let owner = KeyOwner {
+                client_id: client_id.to_owned(),
+                principal_id: principal_id.to_owned(),
+                key,
             };
-            let request_hash = fingerprint(&req);
-            let now = clock.now();
-            match store
-                .reserve(scope, &request_hash, now, &config)
-                .await
-                .map_err(|_| HttpError::internal())?
-            {
-                ReserveOutcome::Acquired { token } => {
-                    let res = next(req).await;
-                    match res {
-                        Ok(resp) => {
-                            let status = resp.status().as_u16();
-                            if status >= 500 {
-                                if let Err(err) = store.release(scope, &token).await {
-                                    tracing::warn!(error = %err, "idempotency release failed");
-                                }
-                                return Ok(resp);
-                            }
-                            let ct = resp
-                                .headers()
-                                .get(CONTENT_TYPE)
-                                .and_then(|v| v.to_str().ok())
-                                .unwrap_or("application/json")
-                                .to_owned();
-                            let (parts, body) = resp.into_parts();
-                            let bytes = body
-                                .collect()
-                                .await
-                                .map(|c| c.to_bytes().to_vec())
-                                .unwrap_or_default();
-                            if let Err(err) = store
-                                .complete(
-                                    scope,
-                                    &token,
-                                    CompletedResponse {
-                                        status,
-                                        content_type: &ct,
-                                        body: &bytes,
-                                        now: clock.now(),
-                                    },
-                                )
-                                .await
-                            {
-                                tracing::warn!(error = %err, "idempotency complete failed");
-                            }
-                            Ok(Response::from_parts(parts, Body::from(bytes)))
-                        }
-                        Err(err) => {
-                            if err.status_code() >= 500 {
-                                if let Err(e) = store.release(scope, &token).await {
-                                    tracing::warn!(error = %e, "idempotency release failed");
-                                }
-                            } else {
-                                let resp = err.clone().into_response();
-                                let status = resp.status().as_u16();
-                                let bytes = resp
-                                    .into_body()
-                                    .collect()
-                                    .await
-                                    .map(|c| c.to_bytes().to_vec())
-                                    .unwrap_or_default();
-                                if let Err(e) = store
-                                    .complete(
-                                        scope,
-                                        &token,
-                                        CompletedResponse {
-                                            status,
-                                            content_type: "application/json",
-                                            body: &bytes,
-                                            now: clock.now(),
-                                        },
-                                    )
-                                    .await
-                                {
-                                    tracing::warn!(error = %e, "idempotency complete failed");
-                                }
-                            }
-                            Err(err)
-                        }
-                    }
-                }
-                ReserveOutcome::Existing(mut existing) => {
-                    if existing.request_hash != request_hash {
-                        return Err(HttpError::new(
-                            422,
-                            "IDEMPOTENCY_KEY_REUSED",
-                            "Idempotency-Key was already used for a different request",
-                        ));
-                    }
-                    if existing.status.is_none() {
-                        let deadline = time::Instant::now() + config.wait;
-                        while existing.status.is_none() && time::Instant::now() < deadline {
-                            time::sleep(Duration::from_millis(25)).await;
-                            if let Ok(Some(fresh)) = store.get(scope).await {
-                                existing = fresh;
-                            } else {
-                                break;
-                            }
-                        }
-                    }
-                    let Some(status) = existing.status else {
-                        return Err(HttpError::conflict(
-                            "IDEMPOTENCY_IN_PROGRESS",
-                            "a request with this Idempotency-Key is still in progress",
-                        ));
+            let hash = request_hash(&req);
+            match take_key(&store, &owner, &hash, &config, clock.as_ref()).await? {
+                Taken::Reserved(token) => {
+                    let reservation = Reservation {
+                        store,
+                        owner,
+                        token,
+                        open: true,
                     };
-                    let mut builder = Response::builder()
-                        .status(StatusCode::from_u16(status).unwrap_or(StatusCode::OK))
-                        .header(
-                            IDEMPOTENCY_REPLAYED_HEADER,
-                            HeaderValue::from_static("true"),
-                        )
-                        .header(CONTENT_LENGTH, existing.body.len().to_string());
-                    if let Some(ct) = existing.content_type
-                        && let Ok(hv) = HeaderValue::from_str(&ct)
-                    {
-                        builder = builder.header(CONTENT_TYPE, hv);
-                    }
-                    Ok(builder
-                        .body(Body::from(existing.body))
-                        .unwrap_or_else(|_| Response::new(Body::empty())))
+                    let resp = next(req).await?;
+                    reservation.answer(resp, clock).await
                 }
+                Taken::Answered(kept, status) => replay(kept, status),
             }
         })
     })
 }
 
-fn fingerprint(req: &Request) -> String {
+/// The key a request carries, `None` without the header.
+fn sent_key(headers: &HeaderMap) -> Result<Option<String>, HttpError> {
+    let mut sent = headers.get_all(IDEMPOTENCY_KEY_HEADER).iter();
+    let Some(key) = sent.next() else {
+        return Ok(None);
+    };
+    let key = key.as_bytes().trim_ascii();
+    let valid = sent.next().is_none()
+        && (1..=MAX_KEY_LENGTH).contains(&key.len())
+        && key.iter().all(u8::is_ascii_graphic);
+    str::from_utf8(key)
+        .ok()
+        .filter(|_| valid)
+        .map(|k| Some(k.to_owned()))
+        .ok_or_else(|| {
+            HttpError::new(
+                400,
+                "IDEMPOTENCY_KEY_INVALID",
+                format!(
+                    "an Idempotency-Key is 1 to {MAX_KEY_LENGTH} printable ASCII characters, sent once"
+                ),
+            )
+        })
+}
+
+/// What a key was used for: hex SHA-256 of `METHOD SP path "?" query LF body`.
+fn request_hash(req: &Request) -> String {
     let mut h = Sha256::new();
-    h.update(req.method.as_str().as_bytes());
-    h.update(b"\0");
-    h.update(req.raw_path.as_bytes());
-    h.update(b"\0");
+    h.update(req.method.as_str());
+    h.update(" ");
+    h.update(&req.raw_path);
+    h.update("?");
+    h.update(req.query.as_deref().unwrap_or_default());
+    h.update("\n");
     h.update(&req.body);
     hex::encode(h.finalize())
+}
+
+/// An [`IdempotencyScope`] that owns its parts.
+struct KeyOwner {
+    client_id: String,
+    principal_id: String,
+    key: String,
+}
+
+impl KeyOwner {
+    fn scope(&self) -> IdempotencyScope<'_> {
+        IdempotencyScope {
+            client_id: &self.client_id,
+            principal_id: &self.principal_id,
+            key: &self.key,
+        }
+    }
+}
+
+enum Taken {
+    /// This request runs; the reservation's token.
+    Reserved(String),
+    /// An earlier request has the answer, with its status.
+    Answered(StoredResponse, u16),
+}
+
+/// Takes the key, or waits for the request that holds it; a key that is freed meanwhile is taken.
+async fn take_key(
+    store: &Arc<dyn IdempotencyStore>,
+    owner: &KeyOwner,
+    hash: &str,
+    config: &IdempotencyConfig,
+    clock: &dyn Clock,
+) -> Result<Taken, HttpError> {
+    let deadline = Instant::now() + config.wait;
+    let mut poll = POLL_START;
+    loop {
+        let kept = match store
+            .reserve(owner.scope(), hash, clock.now(), config)
+            .await
+        {
+            Ok(ReserveOutcome::Acquired { token }) => return Ok(Taken::Reserved(token)),
+            Ok(ReserveOutcome::Existing(kept)) => kept,
+            Err(e) => return Err(internal(&e)),
+        };
+        if kept.request_hash != hash {
+            return Err(HttpError::new(
+                422,
+                "IDEMPOTENCY_KEY_REUSED",
+                "Idempotency-Key was already used for a different request",
+            ));
+        }
+        if let Some(status) = kept.status {
+            return Ok(Taken::Answered(kept, status));
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(HttpError::conflict(
+                "IDEMPOTENCY_IN_PROGRESS",
+                "a request with this Idempotency-Key is still in progress",
+            ));
+        }
+        time::sleep(poll.min(left)).await;
+        poll = (poll * 2).min(POLL_MAX);
+    }
+}
+
+/// `500 INTERNAL`, with the cause in the log.
+fn internal(error: &dyn fmt::Display) -> HttpError {
+    tracing::error!(%error, "a request with an Idempotency-Key failed in the middleware");
+    let mut e = HttpError::internal();
+    e.mark_reported();
+    e
+}
+
+/// A key this request holds. Dropping it frees the key: that is what an error of the handler, its
+/// panic and a client that went away have in common.
+struct Reservation {
+    store: Arc<dyn IdempotencyStore>,
+    owner: KeyOwner,
+    token: String,
+    open: bool,
+}
+
+impl Reservation {
+    /// Keeps a `2xx` answer and hands the answer on.
+    async fn answer(
+        self,
+        resp: Response<Body>,
+        clock: Arc<dyn Clock>,
+    ) -> Result<Response<Body>, HttpError> {
+        // a body of unknown length is a stream, which may never end
+        if !resp.status().is_success() || resp.body().size_hint().exact().is_none() {
+            return Ok(resp);
+        }
+        // The work is done: from here on a client that goes away must not free the key, so this is
+        // a task of its own.
+        let keeping = tokio::spawn(async move {
+            let (parts, body) = resp.into_parts();
+            let body = body.collect().await?.to_bytes();
+            self.keep(&parts, &body, clock.now()).await;
+            Ok::<_, axum::Error>(Response::from_parts(parts, Body::from(body)))
+        });
+        match keeping.await {
+            Ok(Ok(resp)) => Ok(resp),
+            Ok(Err(e)) => Err(internal(&e)),
+            Err(e) => Err(internal(&e)),
+        }
+    }
+
+    async fn keep(mut self, parts: &Parts, body: &[u8], now: Timestamp) {
+        let content_type = parts
+            .headers
+            .get(CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default();
+        let response = CompletedResponse {
+            status: parts.status.as_u16(),
+            content_type,
+            body,
+            now,
+        };
+        match self
+            .store
+            .complete(self.owner.scope(), &self.token, response)
+            .await
+        {
+            Ok(()) => self.open = false,
+            Err(error) => {
+                tracing::error!(%error, "the answer of an Idempotency-Key could not be kept; a retry with the key runs the request again");
+            }
+        }
+    }
+}
+
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        if !self.open {
+            return;
+        }
+        let store = Arc::clone(&self.store);
+        let owner = KeyOwner {
+            client_id: mem::take(&mut self.owner.client_id),
+            principal_id: mem::take(&mut self.owner.principal_id),
+            key: mem::take(&mut self.owner.key),
+        };
+        let token = mem::take(&mut self.token);
+        // without a runtime (it is shutting down) the reservation times out by itself
+        if let Ok(runtime) = Handle::try_current() {
+            runtime.spawn(async move {
+                if let Err(error) = store.release(owner.scope(), &token).await {
+                    tracing::warn!(%error, "an Idempotency-Key could not be freed; it is freed when its reservation times out");
+                }
+            });
+        }
+    }
+}
+
+fn replay(kept: StoredResponse, status: u16) -> Result<Response<Body>, HttpError> {
+    let mut resp = Response::new(Body::from(kept.body));
+    *resp.status_mut() = StatusCode::from_u16(status).map_err(|e| internal(&e))?;
+    let headers = resp.headers_mut();
+    headers.insert(
+        IDEMPOTENCY_REPLAYED_HEADER,
+        HeaderValue::from_static("true"),
+    );
+    if let Some(content_type) = kept
+        .content_type
+        .filter(|ct| !ct.is_empty())
+        .and_then(|ct| HeaderValue::from_str(&ct).ok())
+    {
+        headers.insert(CONTENT_TYPE, content_type);
+    }
+    Ok(resp)
 }

@@ -9,9 +9,12 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use serde::Serialize;
 use seroni_core::metrics::Metrics;
-use seroni_core::{ClientId, Clock, Context, FixedClock, Ids, PrincipalId};
-use seroni_db::{Db, Reader, migrations};
-use seroni_logres::{claim_once, migration_set as once_migrations};
+use seroni_core::{ClientId, Clock, Context, CorrelationId, FixedClock, Ids, PrincipalId};
+use seroni_db::{Db, Reader, Tx, migrations};
+use seroni_logres::{
+    Delivery, DeliveryMeta, Once, OnceError, claim_once, migration_set as once_migrations,
+    purge_once_before,
+};
 use seroni_usecase::{
     Authorized, DomainEvent, EventMetadata, EventType, Events, Grant, ModuleStep, Plan, UseCase,
     UseCaseError, UseCaseName, UseCases, Valid, migration_set,
@@ -171,4 +174,114 @@ async fn the_after_commit_function_runs_after_the_owner_commits_and_not_when_its
     // A duplicate is claimed already: the use case does not run, so the function does not.
     assert_eq!(rig.deliver("job-1", false).await, "duplicate");
     assert_eq!(rig.ran.load(Ordering::SeqCst), 1);
+}
+
+fn delivery(job_id: &str) -> Delivery {
+    Delivery {
+        meta: DeliveryMeta {
+            job_id: job_id.to_owned(),
+            event_type: "shop:stock:thing:review".to_owned(),
+            client: None,
+            attempt: 1,
+            source: String::new(),
+            subject: String::new(),
+            message_group: String::new(),
+            correlation_id: CorrelationId::generate(),
+            data_only: false,
+            raw: Vec::new(),
+            context_data: Vec::new(),
+        },
+        data: None,
+    }
+}
+
+#[tokio::test]
+async fn once_commits_the_work_with_its_record_and_only_when_it_succeeded() {
+    let rig = rig().await;
+    let delivery = delivery("job-1");
+    let flag = async |tx: &mut Tx| {
+        rig.runner
+            .run_joined(&rig.flag, &rig.ctx, "thing-1".to_owned(), tx)
+            .await
+            .unwrap();
+    };
+
+    let failed = delivery
+        .once(&rig.db, "review", async |tx| {
+            flag(tx).await;
+            Err::<(), _>("the owner's own work failed")
+        })
+        .await;
+    assert!(
+        matches!(failed, Err(OnceError::Work("the owner's own work failed"))),
+        "{failed:?}"
+    );
+    assert_eq!(rig.ran.load(Ordering::SeqCst), 0);
+    assert_eq!(rig.count("SELECT count(*) FROM fw_dispatch_once").await, 0);
+    assert_eq!(rig.count("SELECT count(*) FROM outbox_messages").await, 0);
+
+    // redelivered: it runs, and is kept
+    let ran = delivery
+        .once(&rig.db, "review", async |tx| {
+            flag(tx).await;
+            Ok::<_, &str>(7)
+        })
+        .await;
+    assert_eq!(ran.unwrap(), Once::Ran(7));
+    assert_eq!(rig.ran.load(Ordering::SeqCst), 1);
+    assert_eq!(rig.count("SELECT count(*) FROM fw_dispatch_once").await, 1);
+
+    let again = delivery
+        .once(&rig.db, "review", async |tx| {
+            flag(tx).await;
+            Ok::<_, &str>(8)
+        })
+        .await;
+    assert_eq!(again.unwrap(), Once::AlreadyDone);
+    assert_eq!(rig.ran.load(Ordering::SeqCst), 1);
+
+    // another handler does its own work for the same job
+    let other = delivery
+        .once(&rig.db, "notify", async |_tx| Ok::<_, &str>(9))
+        .await;
+    assert_eq!(other.unwrap(), Once::Ran(9));
+
+    let misnamed = delivery
+        .once(&rig.db, "no spaces", async |_tx| Ok::<_, &str>(9))
+        .await;
+    assert!(matches!(misnamed, Err(OnceError::HandlerName(_))));
+}
+
+#[tokio::test]
+async fn a_purge_deletes_the_old_records_in_batches_and_no_others() {
+    let rig = rig().await;
+    sqlx::query(
+        "INSERT INTO fw_dispatch_once (handler, job_id, processed_at) \
+         SELECT 'h', 'old-' || g, timestamptz '2026-11-01T00:00:00Z' FROM generate_series(1, 12000) g \
+         UNION ALL SELECT 'h', 'new', timestamptz '2026-12-01T00:00:00Z'",
+    )
+    .execute(rig.db.pool())
+    .await
+    .unwrap();
+    // records what each statement deletes
+    sqlx::raw_sql(
+        "CREATE TABLE batches (n bigint);
+         CREATE FUNCTION note_batch() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN INSERT INTO batches SELECT count(*) FROM gone; RETURN NULL; END $$;
+         CREATE TRIGGER note AFTER DELETE ON fw_dispatch_once REFERENCING OLD TABLE AS gone
+         FOR EACH STATEMENT EXECUTE FUNCTION note_batch();",
+    )
+    .execute(rig.db.pool())
+    .await
+    .unwrap();
+
+    let before = "2026-11-22T00:00:00Z".parse().unwrap();
+    assert_eq!(purge_once_before(&rig.db, before).await.unwrap(), 12_000);
+    assert_eq!(rig.count("SELECT max(n) FROM batches").await, 5_000);
+    assert_eq!(
+        rig.count("SELECT count(*) FROM fw_dispatch_once WHERE job_id = 'new'")
+            .await,
+        1
+    );
+    assert_eq!(rig.count("SELECT count(*) FROM fw_dispatch_once").await, 1);
 }

@@ -40,7 +40,7 @@ framework, made by `seroni new --lang rust`. Where code lives:
   refuses the event.
 - A deadline or a reminder is a dispatch job with `scheduled_for`, added to the plan with
   `and_dispatch`, never a timer in memory. Its handler is on a named dispatch endpoint of its own,
-  claims the delivery with `claim_once` and runs a use case with `run_joined` in one transaction.
+  runs a use case with `run_joined` inside `delivery.once(..)`, which owns the transaction.
 - No secret in the repository: values come from environment variables or `config/secrets.local.yaml`
   (read only when `APP_ENV` is `local` or `test`).
 - Never edit `web/openapi.json` or `.sqlx/` by hand; regenerate them with `make openapi` and

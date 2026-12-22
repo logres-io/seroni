@@ -32,7 +32,7 @@ pub use openapi::{
     get_auth_session_spec, logout_spec,
 };
 pub use principal::{AuthSource, AuthenticatedSession, Principal};
-pub use routes::{AuthConfig, AuthService, PermissionMapper, ResolvedAuth};
+pub use routes::{AuthConfig, AuthService, LoginRateLimit, PermissionMapper, ResolvedAuth};
 pub use seroni_http::{ClientGate, ResourceAudience, ResourceResolver, client_gate_fn};
 #[cfg(feature = "redis")]
 pub use store::RedisSessionStore;
