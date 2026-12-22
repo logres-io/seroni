@@ -986,10 +986,20 @@ async fn create_session_cookie(
 ) -> String {
     let exp = now + SignedDuration::from_hours(1);
     let rec = json!({
-        "principal": principal,
-        "auth_time": now.to_string(),
-        "expires_at": exp.to_string(),
-        "idle_expires_at": exp.to_string(),
+        "v": 1,
+        "principal": {
+            "id": principal.id, "kind": principal.kind,
+            "name": principal.name, "email": principal.email,
+        },
+        "tier": principal.tier,
+        "homeClient": principal.home_client,
+        "clients": principal.clients,
+        "applications": principal.applications,
+        "roles": principal.roles,
+        "authTime": now.to_string(),
+        "createdAt": now.to_string(),
+        "lastSeenAt": now.to_string(),
+        "absoluteExpiresAt": exp.to_string(),
     });
     let handle = store
         .create(RecordKind::Session, serde_json::to_vec(&rec).unwrap(), exp)

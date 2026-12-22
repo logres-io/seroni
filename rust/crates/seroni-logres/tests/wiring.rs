@@ -6,9 +6,11 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use axum::routing::post;
 use http::StatusCode;
 use jiff::Timestamp;
 use seroni_core::config::Environment;
+use seroni_core::health::CheckResult;
 use seroni_core::{AppBuilder, AppName, Boot, FixedClock, StartupError};
 use seroni_db::{Db, migrations};
 use seroni_http::{DispatcherConfig, Router, TestClient};
@@ -17,6 +19,7 @@ use seroni_logres::{
     DispatchResult, JobOptions, JobResult, Logres, LogresSettings, TestDelivery, deliver,
 };
 use sqlx::PgPool;
+use tokio::net::TcpListener;
 use tokio::time;
 
 fn now() -> Timestamp {
@@ -307,4 +310,102 @@ async fn the_once_records_past_their_retention_are_purged() {
     .expect("the old record is never purged");
     assert_eq!(left, ["new"]);
     running.shutdown().await;
+}
+
+/// What the health check `name` of a service with an outbox answers; `None` when it has no such
+/// check.
+async fn checked(pool: &PgPool, env: &[(&str, &str)], name: &str) -> Option<CheckResult> {
+    let dir = tempfile::tempdir().unwrap();
+    let env = [&[("APP_ENV", "test")], env].concat();
+    let mut app = AppBuilder::new(AppName::of("orders-app"))
+        .config_dir(dir.path())
+        .clock(Arc::new(FixedClock::at(now())))
+        .environment(Environment::from_pairs(env));
+    let settings = app.module(LogresSettings);
+    let db = Db::from_pool("main", pool.clone(), true);
+    let mut health = None;
+    app.configure()
+        .await
+        .unwrap()
+        .build(async |boot: &mut Boot| {
+            settings.builder().with_outbox(db).build(boot)?;
+            health = Some(boot.health().clone());
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let health = health.unwrap();
+    let report = health.check().await;
+    assert!(report.is_ready(), "both checks are informational");
+    report.result(name).cloned()
+}
+
+#[tokio::test]
+async fn the_outbox_check_is_down_while_a_row_waits_too_long() {
+    let database = seroni_test::postgres()
+        .await
+        .unwrap()
+        .fresh_database()
+        .await
+        .unwrap();
+    let pool = PgPool::connect(&database.url).await.unwrap();
+    let down = |r: &Option<CheckResult>, text: &str| matches!(r, Some(CheckResult::Down(why)) if why.contains(text));
+
+    let unreadable = checked(&pool, ON, "outbox").await;
+    assert!(down(&unreadable, "could not be read"), "{unreadable:?}");
+    migrations::apply("main", &pool, &[seroni_usecase::migration_set()])
+        .await
+        .unwrap();
+    assert_eq!(checked(&pool, ON, "outbox").await, Some(CheckResult::Up));
+
+    // it is 10:00 and a row is stale after 5 minutes; 2 is a row that failed for good
+    for (id, status, created_at) in [
+        ("failed", 2_i16, "2026-12-22T09:00:00Z"),
+        ("in-time", 0, "2026-12-22T09:55:00Z"),
+    ] {
+        insert(&pool, id, status, created_at).await;
+    }
+    assert_eq!(checked(&pool, ON, "outbox").await, Some(CheckResult::Up));
+    insert(&pool, "in-progress", 9, "2026-12-22T09:54:58Z").await;
+    let stale = checked(&pool, ON, "outbox").await;
+    assert!(down(&stale, "waited 302s (stale after 300s)"), "{stale:?}");
+
+    let off = with(&[("LOGRES_ENABLED", "false")]);
+    for name in ["outbox", "flowcatalyst"] {
+        assert_eq!(checked(&pool, &off, name).await, None, "{name}");
+    }
+}
+
+async fn insert(pool: &PgPool, id: &str, status: i16, created_at: &str) {
+    sqlx::query(
+        "INSERT INTO outbox_messages (id, type, payload, status, created_at) \
+         VALUES ($1, 'EVENT', '{}', $2, $3::timestamptz)",
+    )
+    .bind(id)
+    .bind(status)
+    .bind(created_at)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn the_platform_check_asks_for_a_token() {
+    let pool = PgPool::connect_lazy("postgres://nobody@127.0.0.1:9/none").unwrap();
+    let router = axum::Router::new().route(
+        "/oauth/token",
+        post(|| async { r#"{"access_token":"a.b.c","expires_in":300}"# }),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, router).await });
+    let answers = with(&[("LOGRES_BASE_URL", &*url.leak())]);
+    let up = checked(&pool, &answers, "flowcatalyst").await;
+    assert_eq!(up, Some(CheckResult::Up));
+    // nothing listens at the address of ON
+    let unreachable = checked(&pool, ON, "flowcatalyst").await;
+    assert!(
+        matches!(&unreachable, Some(CheckResult::Down(_))),
+        "{unreachable:?}"
+    );
 }

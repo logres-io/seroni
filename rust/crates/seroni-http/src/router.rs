@@ -18,7 +18,8 @@ use http::{HeaderMap, HeaderName, HeaderValue, Method, Response, StatusCode};
 use http_body_util::BodyExt;
 use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 use serde::de::DeserializeOwned;
-use seroni_core::health::{CheckResult, Health};
+use serde_json::{Map, Value, json};
+use seroni_core::health::{CheckResult, Criticality, Health, HealthReport};
 use seroni_core::metrics::{CONTENT_TYPE as PROMETHEUS_CONTENT_TYPE, Metrics, prometheus_text};
 use seroni_core::{
     BoxFuture, Context, CorrelationId, DrainSignal, Permission, ServiceError, Unavailability,
@@ -1367,54 +1368,13 @@ impl Dispatcher {
             }
             "/health/ready" => {
                 let health = self.inner.config.health.as_ref()?;
-                let report = health.check().await;
-                let ready = report.is_ready();
-                let status = if ready {
-                    StatusCode::OK
-                } else {
-                    StatusCode::SERVICE_UNAVAILABLE
-                };
-                let mut checks = serde_json::Map::new();
-                for (name, res, _) in report.results() {
-                    let mut entry = serde_json::Map::new();
-                    match res {
-                        CheckResult::Up => {
-                            entry.insert(
-                                "status".to_owned(),
-                                serde_json::Value::String("UP".to_owned()),
-                            );
-                        }
-                        CheckResult::Down(msg) => {
-                            entry.insert(
-                                "status".to_owned(),
-                                serde_json::Value::String("DOWN".to_owned()),
-                            );
-                            entry.insert(
-                                "message".to_owned(),
-                                serde_json::Value::String(msg.clone()),
-                            );
-                        }
-                        CheckResult::TimedOut => {
-                            entry.insert(
-                                "status".to_owned(),
-                                serde_json::Value::String("DOWN".to_owned()),
-                            );
-                            entry.insert(
-                                "message".to_owned(),
-                                serde_json::Value::String("timed out".to_owned()),
-                            );
-                        }
-                    }
-                    checks.insert(name.clone(), serde_json::Value::Object(entry));
+                let drain = self.inner.config.drain.as_ref();
+                if drain.is_some_and(DrainSignal::is_draining) {
+                    let body = br#"{"status":"DOWN","reason":"shutting down"}"#.to_vec();
+                    let status = StatusCode::SERVICE_UNAVAILABLE;
+                    return Some(build_static_json(status, body, &req.method));
                 }
-                let mut root = serde_json::Map::new();
-                root.insert(
-                    "status".to_owned(),
-                    serde_json::Value::String(if ready { "UP" } else { "DOWN" }.to_owned()),
-                );
-                root.insert("checks".to_owned(), serde_json::Value::Object(checks));
-                let body = serde_json::to_vec(&serde_json::Value::Object(root))
-                    .unwrap_or_else(|_| br#"{"status":"DOWN"}"#.to_vec());
+                let (status, body) = readiness(&health.check().await);
                 Some(build_static_json(status, body, &req.method))
             }
             "/metrics" => {
@@ -1659,6 +1619,35 @@ fn finalize_response(
         return Response::from_parts(parts, Body::empty());
     }
     resp
+}
+
+/// The answer of `GET /health/ready` (http contract section 8): `UP`, or `DEGRADED` while only
+/// informational checks are not up, both 200; `DOWN` is 503.
+fn readiness(report: &HealthReport) -> (StatusCode, Vec<u8>) {
+    let checks: Map<String, Value> = report
+        .results()
+        .iter()
+        .map(|(name, result, criticality)| {
+            let mut check = match result {
+                CheckResult::Up => json!({"status": "UP"}),
+                CheckResult::Down(reason) => json!({"status": "DOWN", "reason": reason}),
+                CheckResult::TimedOut => json!({"status": "TIMED_OUT"}),
+            };
+            if *criticality == Criticality::Informational {
+                check["informational"] = Value::Bool(true);
+            }
+            (name.clone(), check)
+        })
+        .collect();
+    let (code, status) = if report.is_up() {
+        (StatusCode::OK, "UP")
+    } else if report.is_ready() {
+        (StatusCode::OK, "DEGRADED")
+    } else {
+        (StatusCode::SERVICE_UNAVAILABLE, "DOWN")
+    };
+    let body = json!({"status": status, "checks": checks});
+    (code, body.to_string().into_bytes())
 }
 
 fn build_static_json(status: StatusCode, body: Vec<u8>, method: &Method) -> Response<Body> {

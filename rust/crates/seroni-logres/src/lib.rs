@@ -8,6 +8,7 @@ pub mod client;
 pub mod client_lifecycle;
 pub mod definitions;
 pub mod gate;
+mod health;
 #[cfg(feature = "longrun")]
 pub mod longrun;
 #[cfg(feature = "mail")]
@@ -47,6 +48,7 @@ pub use gate::{
     SIGNATURE_HEADER, SignatureFailure, SignatureGate, TIMESTAMP_HEADER, check_bearer, hmac_hex,
     parse_timestamp,
 };
+pub use health::{OUTBOX_CHECK_NAME, PLATFORM_CHECK_NAME};
 pub use module::{Logres, LogresBuilder};
 #[cfg(feature = "postgres")]
 pub use once::{

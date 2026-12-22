@@ -74,7 +74,7 @@ A request is checked in a fixed order before the handler runs: the context (`401
 
 | The need | Add to the route |
 |---|---|
-| A client retries a `POST` (an offline queue) | `Idempotency-Key` middleware: Go `httpfw.With(keys.Middleware)`, Java `DatabaseIdempotencyStore` (`seroni-data`), Rust `idempotency_middleware` + `PostgresIdempotencyStore`, TS `idempotencyMiddlewareFor(db)` (`@seroni/idempotency`) |
+| A client retries a `POST` (an offline queue) | `Idempotency-Key` middleware: Go `httpfw.With(keys.Middleware)`, Java `DatabaseIdempotencyStore` (`seroni-data`), Rust `idempotency_middleware` + `PostgresIdempotencyStore`, and `spawn_idempotency_prune` once, TS `idempotencyMiddlewareFor(db)` (`@seroni/idempotency`) |
 | "How often may this caller do this?" | rate limit: Go `ratelimit.Middleware(..., ratelimit.Principal())`, Java `RateLimit.by(..., KeyResolvers.principal())`, Rust `seroni_ratelimit::rate_limit_middleware` + `principal()`, TS `rateLimitMiddleware` (`@seroni/ratelimit`) |
 | One route takes a larger body than `http.max-body-bytes` | the route's own limit: Go `httpfw.MaxBody(n)`, Java `RouteOptions.none().maxBodyBytes(n)`, Rust `RouteOptions { max_body_bytes: Some(n), .. }`, TS `maxBodyBytes` on the operation |
 

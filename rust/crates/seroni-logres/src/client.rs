@@ -222,6 +222,16 @@ impl PlatformClient {
         ))
     }
 
+    /// Checks that the platform gives this service a token, asking for one unless a current one is
+    /// held.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PlatformError`] when it does not, and when the client is disabled.
+    pub async fn verify_credentials(&self) -> Result<(), PlatformError> {
+        self.access_token().await.map(drop)
+    }
+
     async fn access_token(&self) -> Result<String, PlatformError> {
         if !self.cfg.enabled {
             return Err(PlatformError::disabled());

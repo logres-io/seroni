@@ -6,6 +6,7 @@ pub mod field;
 pub mod jwt;
 pub mod openapi;
 pub mod principal;
+mod record;
 pub mod routes;
 pub mod store;
 pub mod testing;

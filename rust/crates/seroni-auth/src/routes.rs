@@ -13,7 +13,6 @@ use http::{HeaderMap, HeaderValue, Method, Response, StatusCode, header};
 use jiff::{SignedDuration, Timestamp};
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use regex::Regex;
-use serde::{Deserialize, Serialize};
 use seroni_core::{BoxFuture, ClientId, Clock, Context, Permission, PrincipalId, PrincipalKind};
 use seroni_http::csrf::CsrfGuard;
 use seroni_http::{
@@ -43,13 +42,14 @@ use crate::openapi::{
     get_auth_session_spec, logout_spec,
 };
 use crate::principal::{AuthSource, AuthenticatedSession, Principal};
+use crate::record::{Login, Session};
 use crate::store::{RecordKind, SessionStore, StoreError};
 use crate::tokens::{PlatformTokens, TokenResult};
 
 const LOGIN_LIFETIME_SECS: i64 = 10 * 60;
 const LOGIN_HINT_LIFETIME_SECS: i64 = 30 * 24 * 60 * 60;
 const DEFAULT_ABSOLUTE_SECS: i64 = 8 * 60 * 60;
-const DEFAULT_IDLE_SECS: i64 = 60 * 60;
+const DEFAULT_IDLE_SECS: i64 = 30 * 60;
 
 fn sanitize_login_hint(raw: &str) -> Option<String> {
     let s = raw.trim().to_ascii_lowercase();
@@ -173,7 +173,7 @@ pub struct AuthConfig {
     pub secure_cookies: bool,
     /// Absolute session lifetime (default 8h).
     pub absolute_lifetime: Duration,
-    /// Idle session lifetime (default 1h).
+    /// How long a session lasts without activity (default 30 minutes).
     pub idle_lifetime: Duration,
     /// Failure handler for `/auth/callback` and browser-navigation failures on `/auth/login`.
     pub failure_handler: LoginFailureHandler,
@@ -240,27 +240,6 @@ impl AuthConfig {
         self.required_token_use = value;
         self
     }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct LoginRecord {
-    state: String,
-    nonce: String,
-    code_verifier: String,
-    return_to: String,
-    #[serde(with = "seroni_core::instant_serde")]
-    created_at: Timestamp,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct SessionRecord {
-    principal: Principal,
-    #[serde(with = "seroni_core::instant_serde")]
-    auth_time: Timestamp,
-    #[serde(with = "seroni_core::instant_serde")]
-    expires_at: Timestamp,
-    #[serde(with = "seroni_core::instant_serde")]
-    idle_expires_at: Timestamp,
 }
 
 /// Resolved request identity (used by HTTP routes and middleware).
@@ -627,17 +606,12 @@ impl AuthService {
             }
         };
 
-        let record = LoginRecord {
-            state: state.clone(),
-            nonce: nonce.clone(),
-            code_verifier,
-            return_to,
-            created_at: self.clock.now(),
-        };
-        let Ok(bytes) = serde_json::to_vec(&record) else {
+        let now = self.clock.now();
+        let record = Login::new(state.clone(), nonce.clone(), code_verifier, return_to, now);
+        let Ok(bytes) = record.encode() else {
             return HttpError::internal().into_response();
         };
-        let exp = self.clock.now() + SignedDuration::from_secs(LOGIN_LIFETIME_SECS);
+        let exp = now + SignedDuration::from_secs(LOGIN_LIFETIME_SECS);
         let handle = match self.store.create(RecordKind::Login, bytes, exp).await {
             Ok(h) => h,
             Err(_) => return HttpError::internal().into_response(),
@@ -727,7 +701,7 @@ impl AuthService {
                 return resp;
             }
         };
-        let Ok(login) = serde_json::from_slice::<LoginRecord>(&raw) else {
+        let Some(login) = Login::decode(&raw) else {
             return self.fail_callback(
                 Some(&binding),
                 400,
@@ -924,20 +898,21 @@ impl AuthService {
         }
         let abs = SignedDuration::try_from(self.cfg.absolute_lifetime)
             .unwrap_or_else(|_| SignedDuration::from_secs(DEFAULT_ABSOLUTE_SECS));
-        let sess_record = SessionRecord {
+        let session = Session {
             principal,
             auth_time,
-            expires_at: now + abs,
-            idle_expires_at: self.idle_end(now, now + abs),
+            created_at: now,
+            last_seen_at: now,
+            absolute_expires_at: now + abs,
         };
-        let Ok(sess_bytes) = serde_json::to_vec(&sess_record) else {
+        let Ok(sess_bytes) = session.encode() else {
             let mut resp = HttpError::internal().into_response();
             self.append_clear(&mut resp, &binding);
             return resp;
         };
         let sess_handle = match self
             .store
-            .create(RecordKind::Session, sess_bytes, sess_record.idle_expires_at)
+            .create(RecordKind::Session, sess_bytes, self.idle_end(&session))
             .await
         {
             Ok(h) => h,
@@ -955,7 +930,7 @@ impl AuthService {
         }
         resp.headers_mut()
             .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-        let hint_email = sanitize_login_hint(&sess_record.principal.email);
+        let hint_email = sanitize_login_hint(&session.principal.email);
         let sess_cookie =
             self.format_set_cookie(self.session_cookie_name(), &sess_handle, abs.as_secs());
         if let Ok(val) = HeaderValue::from_str(&sess_cookie) {
@@ -1029,23 +1004,26 @@ impl AuthService {
     ) -> Option<(AuthenticatedSession, Option<String>)> {
         let handle = read_cookie(headers, self.session_cookie_name())?;
         let raw = self.store.read(RecordKind::Session, &handle).await.ok()??;
-        let mut rec: SessionRecord = serde_json::from_slice(&raw).ok()?;
         let now = self.clock.now();
-        if now >= rec.expires_at || now >= rec.idle_expires_at {
+        let live = Session::decode(&raw).filter(|s| now < self.idle_end(s));
+        let Some(mut rec) = live else {
+            if let Err(error) = self.store.delete(RecordKind::Session, &handle).await {
+                tracing::warn!(%error, "a session that is over could not be deleted");
+            }
             return None;
-        }
+        };
         let client = self.resolve_client(&rec.principal, headers)?;
         let renewed = self.touch(&handle, &mut rec, now).await;
         let mut permissions = (self.cfg.permission_mapper)(&rec.principal);
         permissions.sort();
         permissions.dedup();
         let session = AuthenticatedSession {
+            idle_expires_at: self.idle_end(&rec),
             principal: rec.principal,
             client,
             permissions,
             auth_time: rec.auth_time,
-            expires_at: rec.expires_at,
-            idle_expires_at: rec.idle_expires_at,
+            expires_at: rec.absolute_expires_at,
         };
         Some((session, renewed))
     }
@@ -1055,25 +1033,27 @@ impl AuthService {
             .unwrap_or_else(|_| SignedDuration::from_secs(DEFAULT_IDLE_SECS))
     }
 
-    /// When a session last active `at` ends unless there is more activity.
-    fn idle_end(&self, at: Timestamp, absolute_end: Timestamp) -> Timestamp {
-        at.checked_add(self.idle_lifetime())
-            .map_or(absolute_end, |end| end.min(absolute_end))
+    /// When the session ends unless there is more activity.
+    fn idle_end(&self, session: &Session) -> Timestamp {
+        let absolute = session.absolute_expires_at;
+        session
+            .last_seen_at
+            .checked_add(self.idle_lifetime())
+            .map_or(absolute, |end| end.min(absolute))
     }
 
-    /// Moves the session's idle end on, when that is due: not on every request of a busy session,
-    /// but at most once a minute, or twice in a shorter idle lifetime.
-    async fn touch(&self, handle: &str, rec: &mut SessionRecord, now: Timestamp) -> Option<String> {
-        let idle_end = self.idle_end(now, rec.expires_at);
+    /// Writes the session's activity back, when that is due: not on every request of a busy
+    /// session, but at most once a minute, or twice in a shorter idle lifetime.
+    async fn touch(&self, handle: &str, rec: &mut Session, now: Timestamp) -> Option<String> {
         let every = (self.idle_lifetime() / 2).min(SignedDuration::from_mins(1));
-        if idle_end.duration_since(rec.idle_expires_at) < every {
+        if now.duration_since(rec.last_seen_at) < every {
             return None;
         }
-        let before = mem::replace(&mut rec.idle_expires_at, idle_end);
-        let written = match serde_json::to_vec(rec) {
+        let before = mem::replace(&mut rec.last_seen_at, now);
+        let written = match rec.encode() {
             Ok(data) => {
                 self.store
-                    .update(RecordKind::Session, handle, data, idle_end)
+                    .update(RecordKind::Session, handle, data, self.idle_end(rec))
                     .await
             }
             Err(e) => Err(StoreError::Invalid(e.to_string())),
@@ -1082,12 +1062,12 @@ impl AuthService {
             Ok(new) if new != handle => Some(self.format_set_cookie(
                 self.session_cookie_name(),
                 &new,
-                rec.expires_at.duration_since(now).as_secs(),
+                rec.absolute_expires_at.duration_since(now).as_secs(),
             )),
             Ok(_) => None,
             Err(error) => {
                 tracing::warn!(%error, "a session's activity could not be written back");
-                rec.idle_expires_at = before;
+                rec.last_seen_at = before;
                 None
             }
         }
@@ -2099,21 +2079,24 @@ mod tests {
             let platform = Arc::new(
                 PlatformJwks::new(ISSUER, Duration::from_secs(2), clock.clone(), false).unwrap(),
             );
+            let mut cfg = AuthConfig::new("app-client", "https://app.example.test");
+            cfg.idle_lifetime = Duration::from_secs(60 * 60);
             let svc = Arc::new(AuthService::new(
-                AuthConfig::new("app-client", "https://app.example.test"),
+                cfg,
                 platform,
                 Arc::clone(&store),
                 clock.clone(),
             ));
             let record = json!({
+                "v": 1,
                 "principal": {
                     "id": "prn_ANN", "kind": "USER", "name": "Ann", "email": "ann@example.test",
-                    "tier": "CLIENT", "homeClient": "", "clients": ["clt_1:acme"],
-                    "applications": [], "roles": [], "scopes": [],
                 },
-                "auth_time": "2026-10-18T08:00:00Z",
-                "expires_at": "2026-10-18T16:00:00Z",
-                "idle_expires_at": "2026-10-18T09:00:00Z",
+                "tier": "CLIENT", "clients": ["clt_1:acme"], "applications": [], "roles": [],
+                "authTime": "2026-10-18T08:00:00Z",
+                "createdAt": "2026-10-18T08:00:00Z",
+                "lastSeenAt": "2026-10-18T08:00:00Z",
+                "absoluteExpiresAt": "2026-10-18T16:00:00Z",
             });
             let cookie = store
                 .create(

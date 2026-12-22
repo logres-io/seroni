@@ -75,3 +75,34 @@ async fn only_the_token_that_holds_the_key_completes_or_frees_it() {
     };
     assert_eq!((kept.status, &*kept.body), (Some(201), &b"new"[..]));
 }
+
+#[tokio::test]
+async fn old_keys_are_pruned_in_batches_and_the_others_stay() {
+    let database = seroni_test::postgres()
+        .await
+        .unwrap()
+        .fresh_database()
+        .await
+        .unwrap();
+    let pool = PgPool::connect(&database.url).await.unwrap();
+    sqlx::raw_sql(MIGRATION_V0001).execute(&pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO fw_idempotency_keys \
+         (client_id, principal_id, idempotency_key, request_hash, token, created_at) \
+         SELECT 'acme', 'usr_ann', 'k' || n, 'h', 't', \
+                CASE WHEN n > 2100 THEN timestamptz '2026-12-22T10:00:00Z' \
+                     ELSE timestamptz '2026-12-22T09:59:59Z' END \
+         FROM generate_series(1, 2103) n",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let store = PostgresIdempotencyStore::new(Db::from_pool("main", pool.clone(), true));
+    let before = "2026-12-22T10:00:00Z".parse().unwrap();
+    assert_eq!(store.prune(before).await.unwrap(), 2100);
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM fw_idempotency_keys")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(left, 3);
+}

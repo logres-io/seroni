@@ -12,7 +12,7 @@ use serde_json::{Map, Value};
 use seroni_core::{Clock, PrincipalKind};
 use subtle::ConstantTimeEq;
 use thiserror::Error;
-use tokio::sync::RwLock;
+use tokio::sync::{Mutex, RwLock};
 use url::Url;
 
 use crate::cookie_keys::decode_strict_b64url;
@@ -22,8 +22,12 @@ pub(crate) const MAX_TOKEN_LENGTH: usize = 16_384;
 pub(crate) const CLOCK_SKEW_SECS: i64 = 60;
 const MLDSA65_PUBLIC_KEY_LENGTH: usize = 1_952;
 const MLDSA65_SIGNATURE_LENGTH: usize = 3_309;
-const JWKS_TTL_SECS: i64 = 300;
-const JWKS_MIN_REFRESH_SECS: i64 = 15;
+/// How long the keys are used before they are read again.
+const KEYS_LAST: SignedDuration = SignedDuration::from_hours(1);
+/// The least time between two reads, so that made-up key ids do not each cost a platform call.
+const REFETCH_AT_MOST_EVERY: SignedDuration = SignedDuration::from_mins(1);
+/// The least time between two reads while no key was ever read.
+const FIRST_READ_RETRY_AFTER: SignedDuration = SignedDuration::from_secs(5);
 
 /// Errors contacting or configuring the OIDC issuer / JWKS endpoint.
 #[derive(Debug, Error)]
@@ -161,6 +165,7 @@ fn strip_leading_zeros(bytes: &[u8]) -> Vec<u8> {
     bytes[first_non_zero..].to_vec()
 }
 
+#[derive(Default)]
 struct JwksState {
     discovery: Option<DiscoveryDoc>,
     keys: HashMap<String, PlatformKey>,
@@ -168,11 +173,23 @@ struct JwksState {
     last_attempt: Option<Timestamp>,
 }
 
-/// Shared OIDC discovery and JWKS cache for a FlowCatalyst platform issuer.
-pub struct PlatformJwks {
-    issuer: String,
+/// Shared OIDC discovery and JWKS cache for a FlowCatalyst platform issuer (sessions contract
+/// sections 5.1 and 5.2).
+///
+/// The keys are read on first use, again after an hour, and again when a token names a key that is
+/// not held, at most once a minute. The keys already read stay in use when a later read fails.
+pub struct PlatformJwks(Arc<Inner>);
+
+struct Inner {
+    issuer: Url,
+    /// The issuer as tokens name it: no trailing slash.
+    issuer_text: String,
+    allow_plain_http: bool,
     http: reqwest::Client,
     clock: Arc<dyn Clock>,
+    /// Held while the platform is read, so that callers at the same time share one read.
+    reading: Mutex<()>,
+    /// Never held during a read.
     state: RwLock<JwksState>,
 }
 
@@ -208,30 +225,28 @@ impl PlatformJwks {
             .redirect(Policy::none())
             .build()
             .map_err(|e| PlatformError::Unavailable(e.to_string()))?;
-        Ok(Self {
-            issuer: trimmed,
+        Ok(Self(Arc::new(Inner {
+            issuer: parsed,
+            issuer_text: trimmed,
+            allow_plain_http,
             http,
             clock,
-            state: RwLock::new(JwksState {
-                discovery: None,
-                keys: HashMap::new(),
-                fetched_at: None,
-                last_attempt: None,
-            }),
-        })
+            reading: Mutex::new(()),
+            state: RwLock::default(),
+        })))
     }
 
     /// Returns the normalized issuer base URL (no trailing slash).
     #[must_use]
     pub fn issuer(&self) -> &str {
-        &self.issuer
+        &self.0.issuer_text
     }
 
     /// Injects a static JWKS document (for unit/conformance tests without network I/O).
     pub async fn load_static_jwks(&self, jwks_json: &Value) {
         let keys = parse_jwks(jwks_json);
-        let now = self.clock.now();
-        let mut st = self.state.write().await;
+        let now = self.0.clock.now();
+        let mut st = self.0.state.write().await;
         st.keys = keys;
         st.fetched_at = Some(now);
         st.last_attempt = Some(now);
@@ -239,85 +254,27 @@ impl PlatformJwks {
 
     /// Injects a static discovery document (for tests).
     pub async fn load_static_discovery(&self, doc: DiscoveryDoc) {
-        let mut st = self.state.write().await;
-        st.discovery = Some(doc);
+        self.0.state.write().await.discovery = Some(doc);
     }
 
-    /// Returns the OIDC discovery document, fetching `/.well-known/openid-configuration` if needed.
+    /// The OIDC discovery document, read from `/.well-known/openid-configuration` on first use.
+    /// A failed read is not kept.
     ///
     /// # Errors
     ///
-    /// Returns [`PlatformError::Unavailable`] if the discovery document cannot be fetched or parsed.
+    /// Returns [`PlatformError::Unavailable`] if the document cannot be read, or is refused: another
+    /// issuer, an endpoint that is missing, an authorization endpoint without https, a token or keys
+    /// endpoint outside the issuer's origin, or no support of PKCE `S256`.
     pub async fn discovery(&self) -> Result<DiscoveryDoc, PlatformError> {
-        {
-            let st = self.state.read().await;
-            if let Some(doc) = &st.discovery {
-                return Ok(doc.clone());
-            }
+        if let Some(doc) = &self.0.state.read().await.discovery {
+            return Ok(doc.clone());
         }
-        let url = format!("{}/.well-known/openid-configuration", self.issuer);
-        let resp =
-            self.http.get(&url).send().await.map_err(|e| {
-                PlatformError::Unavailable(format!("discovery request failed: {e}"))
-            })?;
-        if !resp.status().is_success() {
-            return Err(PlatformError::Unavailable(format!(
-                "discovery returned HTTP {}",
-                resp.status().as_u16()
-            )));
-        }
-        let val: Value = resp
-            .json()
-            .await
-            .map_err(|e| PlatformError::Unavailable(format!("invalid discovery JSON: {e}")))?;
-        let obj = val.as_object().ok_or_else(|| {
-            PlatformError::Unavailable("discovery is not a JSON object".to_owned())
-        })?;
-        let issuer = obj
-            .get("issuer")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .trim_end_matches('/')
-            .to_owned();
-        if issuer != self.issuer {
-            return Err(PlatformError::Unavailable(format!(
-                "discovery issuer '{issuer}' does not match configured '{}'",
-                self.issuer
-            )));
-        }
-        let authorization_endpoint = obj
-            .get("authorization_endpoint")
-            .and_then(Value::as_str)
-            .ok_or_else(|| {
-                PlatformError::Unavailable("discovery missing authorization_endpoint".to_owned())
-            })?
-            .to_owned();
-        let token_endpoint = obj
-            .get("token_endpoint")
-            .and_then(Value::as_str)
-            .ok_or_else(|| {
-                PlatformError::Unavailable("discovery missing token_endpoint".to_owned())
-            })?
-            .to_owned();
-        let jwks_uri = obj
-            .get("jwks_uri")
-            .and_then(Value::as_str)
-            .ok_or_else(|| PlatformError::Unavailable("discovery missing jwks_uri".to_owned()))?
-            .to_owned();
-        let end_session_endpoint = obj
-            .get("end_session_endpoint")
-            .and_then(Value::as_str)
-            .map(ToOwned::to_owned);
-        let doc = DiscoveryDoc {
-            issuer,
-            authorization_endpoint,
-            token_endpoint,
-            jwks_uri,
-            end_session_endpoint,
-        };
-        let mut st = self.state.write().await;
-        st.discovery = Some(doc.clone());
-        Ok(doc)
+        let inner = Arc::clone(&self.0);
+        detached(async move {
+            let _reading = inner.reading.lock().await;
+            inner.discovery().await
+        })
+        .await
     }
 
     /// Looks up a public RSA key by `kid`, refreshing JWKS if empty, expired, or unknown `kid`
@@ -334,82 +291,184 @@ impl PlatformJwks {
     }
 
     async fn platform_key(&self, kid: &str) -> Result<Option<PlatformKey>, PlatformError> {
-        let now = self.clock.now();
-        {
-            let st = self.state.read().await;
-            if let Some(fetched) = st.fetched_at {
-                let fresh = now < fetched + SignedDuration::from_secs(JWKS_TTL_SECS);
-                if let Some(k) = st.keys.get(kid)
-                    && fresh
-                {
-                    return Ok(Some(k.clone()));
+        let now = self.0.clock.now();
+        let (first_read, due) = {
+            let st = self.0.state.read().await;
+            let held = st.keys.get(kid);
+            let fresh = st.fetched_at.is_some_and(|at| now < at + KEYS_LAST);
+            if fresh && held.is_some() {
+                return Ok(held.cloned());
+            }
+            let first_read = st.fetched_at.is_none();
+            (
+                first_read,
+                first_read || !st.attempted_within(REFETCH_AT_MOST_EVERY, now),
+            )
+        };
+        if due {
+            let inner = Arc::clone(&self.0);
+            let read = detached(async move { inner.refresh().await }).await;
+            match read {
+                Err(e) if first_read => return Err(e),
+                Err(error) => {
+                    tracing::warn!(%error, "the platform's keys could not be read again; keeping the keys already read");
                 }
-                // If already fetched recently and kid wasn't there, don't hammer the endpoint.
-                if let Some(last) = st.last_attempt
-                    && now < last + SignedDuration::from_secs(JWKS_MIN_REFRESH_SECS)
-                {
-                    return Ok(st.keys.get(kid).cloned());
-                }
+                Ok(()) => {}
             }
         }
-        self.refresh_jwks().await?;
-        let st = self.state.read().await;
-        Ok(st.keys.get(kid).cloned())
+        Ok(self.0.state.read().await.keys.get(kid).cloned())
     }
 
-    async fn refresh_jwks(&self) -> Result<(), PlatformError> {
-        let jwks_uri = match self.discovery().await {
-            Ok(doc) => doc.jwks_uri,
-            Err(e) => {
-                // Fall back to existing cached keys if we already had them.
-                let st = self.state.read().await;
-                if st.fetched_at.is_some() {
-                    return Ok(());
-                }
-                return Err(e);
-            }
-        };
+    /// Underlying reqwest client for token exchange.
+    pub(crate) fn http(&self) -> &reqwest::Client {
+        &self.0.http
+    }
+}
+
+/// Runs a read of the platform to its end even when the caller goes away: what it reads is for
+/// every caller, so a client that hangs up must neither cancel it nor leave the next one waiting.
+async fn detached<T: Send + 'static>(
+    read: impl Future<Output = Result<T, PlatformError>> + Send + 'static,
+) -> Result<T, PlatformError> {
+    tokio::spawn(read)
+        .await
+        .unwrap_or_else(|e| Err(PlatformError::Unavailable(e.to_string())))
+}
+
+impl JwksState {
+    fn attempted_within(&self, time: SignedDuration, now: Timestamp) -> bool {
+        self.last_attempt.is_some_and(|at| now < at + time)
+    }
+}
+
+impl Inner {
+    /// Reads the keys, unless another caller did while this one waited for its turn.
+    async fn refresh(&self) -> Result<(), PlatformError> {
+        let _reading = self.reading.lock().await;
         let now = self.clock.now();
         {
             let mut st = self.state.write().await;
+            if st.fetched_at.is_none() {
+                if st.attempted_within(FIRST_READ_RETRY_AFTER, now) {
+                    return Err(PlatformError::Unavailable(
+                        "the platform's keys could not be read moments ago".to_owned(),
+                    ));
+                }
+            } else if st.attempted_within(REFETCH_AT_MOST_EVERY, now) {
+                return Ok(());
+            }
             st.last_attempt = Some(now);
         }
-        let resp = match self.http.get(&jwks_uri).send().await {
-            Ok(r) if r.status().is_success() => r,
-            Ok(r) => {
-                let st = self.state.read().await;
-                if st.fetched_at.is_some() {
-                    return Ok(());
-                }
-                return Err(PlatformError::Unavailable(format!(
-                    "jwks returned HTTP {}",
-                    r.status().as_u16()
-                )));
-            }
-            Err(e) => {
-                let st = self.state.read().await;
-                if st.fetched_at.is_some() {
-                    return Ok(());
-                }
-                return Err(PlatformError::Unavailable(format!(
-                    "jwks request failed: {e}"
-                )));
-            }
-        };
-        let val: Value = resp
-            .json()
-            .await
-            .map_err(|e| PlatformError::Unavailable(format!("invalid jwks JSON: {e}")))?;
-        let keys = parse_jwks(&val);
+        let jwks_uri = self.discovery().await?.jwks_uri;
+        let keys = parse_jwks(&self.get_json("jwks", &jwks_uri).await?);
         let mut st = self.state.write().await;
         st.keys = keys;
         st.fetched_at = Some(now);
         Ok(())
     }
 
-    /// Underlying reqwest client for token exchange.
-    pub(crate) fn http(&self) -> &reqwest::Client {
-        &self.http
+    /// The discovery document; the caller holds `reading`.
+    async fn discovery(&self) -> Result<DiscoveryDoc, PlatformError> {
+        if let Some(doc) = &self.state.read().await.discovery {
+            return Ok(doc.clone());
+        }
+        let url = format!("{}/.well-known/openid-configuration", self.issuer_text);
+        let doc = self.checked(&self.get_json("discovery", &url).await?)?;
+        self.state.write().await.discovery = Some(doc.clone());
+        Ok(doc)
+    }
+
+    async fn get_json(&self, what: &str, url: &str) -> Result<Value, PlatformError> {
+        let failed = |e| PlatformError::Unavailable(format!("{what} request failed: {e}"));
+        let resp = self.http.get(url).send().await.map_err(failed)?;
+        if !resp.status().is_success() {
+            return Err(PlatformError::Unavailable(format!(
+                "{what} returned HTTP {}",
+                resp.status().as_u16()
+            )));
+        }
+        let value: Value = resp
+            .json()
+            .await
+            .map_err(|e| PlatformError::Unavailable(format!("invalid {what} JSON: {e}")))?;
+        if !value.is_object() {
+            return Err(PlatformError::Unavailable(format!(
+                "{what} is not a JSON object"
+            )));
+        }
+        Ok(value)
+    }
+
+    /// Checks the discovery document, so that a tampered one can send neither the browser, nor the
+    /// login code, nor the read of the keys elsewhere.
+    fn checked(&self, doc: &Value) -> Result<DiscoveryDoc, PlatformError> {
+        let refused = |why: String| {
+            PlatformError::Unavailable(format!(
+                "the platform's discovery document is refused: {why}"
+            ))
+        };
+        let text = |name: &str| doc.get(name).and_then(Value::as_str);
+        let endpoint = |name: &str| {
+            let value = text(name).ok_or_else(|| refused(format!("it names no {name}")))?;
+            let url =
+                Url::parse(value).map_err(|_| refused(format!("{name} is not an absolute URL")))?;
+            Ok((value.to_owned(), url))
+        };
+        let issuer = text("issuer").unwrap_or_default().trim_end_matches('/');
+        if issuer != self.issuer_text {
+            return Err(refused(format!(
+                "its issuer is '{issuer}', not the configured '{}'",
+                self.issuer_text
+            )));
+        }
+        let (authorization_endpoint, authorization_url) = endpoint("authorization_endpoint")?;
+        let (token_endpoint, token_url) = endpoint("token_endpoint")?;
+        let (jwks_uri, jwks_url) = endpoint("jwks_uri")?;
+        if !self.is_safe_scheme(&authorization_url) {
+            return Err(refused("authorization_endpoint must be https".to_owned()));
+        }
+        if !self.is_of_issuer(&token_url) || !self.is_of_issuer(&jwks_url) {
+            return Err(refused(
+                "token_endpoint and jwks_uri must be on the issuer's origin".to_owned(),
+            ));
+        }
+        let methods = doc.get("code_challenge_methods_supported");
+        if let Some(methods) = methods.and_then(Value::as_array)
+            && !methods.iter().any(|m| m == "S256")
+        {
+            return Err(refused("it does not support PKCE S256".to_owned()));
+        }
+        let end_session_endpoint = text("end_session_endpoint")
+            .filter(|value| {
+                let safe = Url::parse(value).is_ok_and(|u| {
+                    self.is_safe_scheme(&u)
+                        && self.is_of_issuer(&u)
+                        && u.username().is_empty()
+                        && u.password().is_none()
+                });
+                if !safe {
+                    tracing::warn!(
+                        "the platform's end_session_endpoint is ignored: it must be https on the issuer's origin"
+                    );
+                }
+                safe
+            })
+            .map(ToOwned::to_owned);
+        Ok(DiscoveryDoc {
+            issuer: issuer.to_owned(),
+            authorization_endpoint,
+            token_endpoint,
+            jwks_uri,
+            end_session_endpoint,
+        })
+    }
+
+    fn is_safe_scheme(&self, url: &Url) -> bool {
+        url.scheme() == "https" || (self.allow_plain_http && url.scheme() == "http")
+    }
+
+    fn is_of_issuer(&self, url: &Url) -> bool {
+        url.origin() == self.issuer.origin()
     }
 }
 
@@ -701,4 +760,223 @@ pub(crate) fn principal_of(claims: &Map<String, Value>, with_scopes: bool) -> Op
         roles: claim_strings(claims.get("roles")),
         scopes,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use std::sync::Mutex as StdMutex;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    use axum::Router;
+    use axum::extract::State;
+    use axum::http::StatusCode;
+    use axum::routing::get;
+    use base64::Engine;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    use serde_json::json;
+    use seroni_core::ManualClock;
+    use tokio::net::TcpListener;
+    use tokio::sync::Semaphore;
+    use tokio::task::yield_now;
+
+    use super::*;
+
+    /// A platform that publishes one key, whose reads are counted and can be made to fail or wait.
+    struct Platform {
+        kid: StdMutex<&'static str>,
+        /// The answer to a read of the keys, instead of them.
+        broken: StdMutex<Option<(StatusCode, &'static str)>>,
+        reads: AtomicU32,
+        /// A read of the keys is answered with a permit of this.
+        gate: Semaphore,
+    }
+
+    async fn keys(State(p): State<Arc<Platform>>) -> (StatusCode, String) {
+        p.reads.fetch_add(1, Ordering::SeqCst);
+        p.gate.acquire().await.unwrap().forget();
+        if let Some((status, body)) = *p.broken.lock().unwrap() {
+            return (status, body.to_owned());
+        }
+        let key = URL_SAFE_NO_PAD.encode(vec![7_u8; MLDSA65_PUBLIC_KEY_LENGTH]);
+        let kid = *p.kid.lock().unwrap();
+        let jwk = json!({"kty": "AKP", "alg": "ML-DSA-65", "kid": kid, "pub": key});
+        (StatusCode::OK, json!({"keys": [jwk]}).to_string())
+    }
+
+    struct Rig {
+        platform: Arc<Platform>,
+        clock: Arc<ManualClock>,
+        jwks: Arc<PlatformJwks>,
+    }
+
+    impl Rig {
+        async fn start() -> Self {
+            let platform = Arc::new(Platform {
+                kid: StdMutex::new("k1"),
+                broken: StdMutex::new(None),
+                reads: AtomicU32::new(0),
+                gate: Semaphore::new(1000),
+            });
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let issuer = format!("http://{}", listener.local_addr().unwrap());
+            let doc = document(&issuer).to_string();
+            let router = Router::new()
+                .route("/.well-known/openid-configuration", get(async || doc))
+                .route("/jwks", get(keys))
+                .with_state(Arc::clone(&platform));
+            tokio::spawn(async move { axum::serve(listener, router).await });
+            let start = "2026-12-22T10:00:00Z".parse().unwrap();
+            let clock = Arc::new(ManualClock::starting_at(start));
+            let timeout = Duration::from_secs(10);
+            let jwks = PlatformJwks::new(issuer, timeout, clock.clone(), true).unwrap();
+            Self {
+                platform,
+                clock,
+                jwks: Arc::new(jwks),
+            }
+        }
+
+        async fn holds(&self, kid: &str) -> Result<bool, PlatformError> {
+            Ok(self.jwks.platform_key(kid).await?.is_some())
+        }
+
+        fn reads(&self) -> u32 {
+            self.platform.reads.load(Ordering::SeqCst)
+        }
+
+        fn after(&self, seconds: i64) {
+            self.clock.advance(SignedDuration::from_secs(seconds));
+        }
+
+        fn answer(&self, broken: Option<(StatusCode, &'static str)>) {
+            *self.platform.broken.lock().unwrap() = broken;
+        }
+    }
+
+    fn document(issuer: &str) -> Value {
+        json!({
+            "issuer": issuer,
+            "authorization_endpoint": format!("{issuer}/authorize"),
+            "token_endpoint": format!("{issuer}/token"),
+            "jwks_uri": format!("{issuer}/jwks"),
+            "end_session_endpoint": format!("{issuer}/logout"),
+            "code_challenge_methods_supported": ["S256"],
+        })
+    }
+
+    #[tokio::test]
+    async fn the_keys_last_an_hour_and_outlive_a_failed_read() {
+        let rig = Rig::start().await;
+        assert!(rig.holds("k1").await.unwrap());
+        rig.after(3599);
+        assert!(rig.holds("k1").await.unwrap());
+        assert_eq!(rig.reads(), 1);
+
+        for (n, broken) in [(StatusCode::BAD_GATEWAY, ""), (StatusCode::OK, "<html>")]
+            .into_iter()
+            .enumerate()
+        {
+            rig.answer(Some(broken));
+            rig.after(60);
+            assert!(rig.holds("k1").await.unwrap(), "{broken:?}");
+            assert!(rig.holds("k1").await.unwrap(), "{broken:?}");
+            assert_eq!(rig.reads() as usize, 2 + n, "one failed read a minute");
+        }
+
+        rig.answer(None);
+        *rig.platform.kid.lock().unwrap() = "k2";
+        rig.after(60);
+        assert!(!rig.holds("k1").await.unwrap(), "withdrawn by the platform");
+        assert!(rig.holds("k2").await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn an_unknown_key_costs_one_read_a_minute() {
+        let rig = Rig::start().await;
+        assert!(rig.holds("k1").await.unwrap());
+        *rig.platform.kid.lock().unwrap() = "k2";
+        rig.after(59);
+        assert!(!rig.holds("k2").await.unwrap());
+        assert_eq!(rig.reads(), 1);
+        rig.after(1);
+        assert!(rig.holds("k2").await.unwrap());
+        assert!(!rig.holds("made-up").await.unwrap());
+        assert_eq!(rig.reads(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_failed_first_read_is_tried_again_after_five_seconds() {
+        let rig = Rig::start().await;
+        rig.answer(Some((StatusCode::BAD_GATEWAY, "")));
+        assert!(rig.holds("k1").await.is_err());
+        rig.answer(None);
+        rig.after(4);
+        assert!(rig.holds("k1").await.is_err());
+        assert_eq!(rig.reads(), 1);
+        rig.after(1);
+        assert!(rig.holds("k1").await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn callers_share_a_read_and_one_that_goes_away_does_not_end_it() {
+        let rig = Rig::start().await;
+        rig.platform.gate.forget_permits(1000);
+        let callers: Vec<_> = (0..5)
+            .map(|_| {
+                let jwks = Arc::clone(&rig.jwks);
+                tokio::spawn(async move { jwks.platform_key("k1").await })
+            })
+            .collect();
+        while rig.reads() == 0 {
+            yield_now().await;
+        }
+        for caller in &callers {
+            caller.abort();
+        }
+        for caller in callers {
+            assert!(caller.await.unwrap_err().is_cancelled());
+        }
+        rig.platform.gate.add_permits(1);
+        // the only permit: a second read would never be answered
+        assert!(rig.holds("k1").await.unwrap());
+        assert_eq!(rig.reads(), 1);
+    }
+
+    #[test]
+    fn a_tampered_discovery_document_is_refused() {
+        let issuer = "https://platform.example.test";
+        let clock = Arc::new(ManualClock::starting_at(Timestamp::UNIX_EPOCH));
+        let jwks = PlatformJwks::new(issuer, Duration::from_secs(1), clock, false).unwrap();
+        let checked = |field: &str, value: Value| {
+            let mut doc = document(issuer);
+            doc[field] = value;
+            jwks.0.checked(&doc)
+        };
+        let good = checked("issuer", json!(issuer)).unwrap();
+        assert!(good.end_session_endpoint.is_some());
+        for (field, value) in [
+            ("issuer", json!("https://other.example.test")),
+            ("authorization_endpoint", json!("javascript:alert(1)")),
+            (
+                "authorization_endpoint",
+                json!("http://platform.example.test/a"),
+            ),
+            ("token_endpoint", json!("https://evil.example.test/token")),
+            ("jwks_uri", json!("https://platform.example.test:8443/jwks")),
+            ("jwks_uri", Value::Null),
+            ("code_challenge_methods_supported", json!(["plain"])),
+        ] {
+            assert!(checked(field, value.clone()).is_err(), "{field} {value}");
+        }
+        for end in [
+            "http://platform.example.test/logout",
+            "https://evil.example.test/logout",
+            "https://user@platform.example.test/logout",
+        ] {
+            let doc = checked("end_session_endpoint", json!(end)).unwrap();
+            assert_eq!(doc.end_session_endpoint, None, "{end}");
+        }
+    }
 }

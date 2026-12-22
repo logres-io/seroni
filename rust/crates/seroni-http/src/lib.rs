@@ -34,7 +34,7 @@ pub use idempotency::PostgresIdempotencyStore;
 pub use idempotency::{
     CompletedResponse, DEFAULT_IN_FLIGHT_TIMEOUT, DEFAULT_RETENTION, DEFAULT_WAIT,
     IDEMPOTENCY_KEY_HEADER, IDEMPOTENCY_REPLAYED_HEADER, IdempotencyConfig, IdempotencyScope,
-    IdempotencyStore, MemoryIdempotencyStore, idempotency_middleware,
+    IdempotencyStore, MemoryIdempotencyStore, idempotency_middleware, spawn_idempotency_prune,
 };
 pub use json::{bytes_response, decode_json, json_response, no_content_response};
 pub use ops::{CursorPage, NoBody, OperationBuilder};

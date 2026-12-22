@@ -15,6 +15,7 @@ use seroni_locks::Locks;
 use crate::client::{PlatformClient, PlatformConfig};
 use crate::definitions::JobTargetConfig;
 use crate::gate::SignatureGate;
+use crate::health;
 use crate::receivers::{ReceiverConfig, Receivers};
 use crate::settings::{LogresSettingsDeclared, MODULE_ID};
 
@@ -57,6 +58,8 @@ impl LogresSettingsDeclared {
             locks: None,
             #[cfg(feature = "postgres")]
             once_records: None,
+            #[cfg(feature = "postgres")]
+            outbox: None,
         }
     }
 
@@ -114,6 +117,8 @@ pub struct LogresBuilder<'a> {
     locks: Option<Locks>,
     #[cfg(feature = "postgres")]
     once_records: Option<seroni_db::Db>,
+    #[cfg(feature = "postgres")]
+    outbox: Option<seroni_db::Db>,
 }
 
 impl fmt::Debug for LogresBuilder<'_> {
@@ -145,9 +150,22 @@ impl LogresBuilder<'_> {
         self
     }
 
+    /// The database of `outbox_messages`. While the platform is on, the informational health check
+    /// `outbox` is down when a row has waited there longer than `logres.outbox.stale-after`: the
+    /// platform's outbox processor does not run against this database, or cannot keep up.
+    #[cfg(feature = "postgres")]
+    #[must_use]
+    pub fn with_outbox(mut self, db: seroni_db::Db) -> Self {
+        self.outbox = Some(db);
+        self
+    }
+
     /// Checks the settings and builds the client and the receivers; at shutdown the running
     /// scheduled jobs are cancelled and waited for. Register the handlers on
     /// [`Logres::receivers`], then call [`Logres::mount`].
+    ///
+    /// While the platform is on, the informational health check `flowcatalyst` says whether the
+    /// platform gives this service its token.
     ///
     /// # Errors
     ///
@@ -258,6 +276,14 @@ impl LogresBuilder<'_> {
         #[cfg(feature = "postgres")]
         if let Some(db) = self.once_records {
             purge::schedule(boot, &settings, db, self.locks.as_ref())?;
+        }
+        if enabled {
+            health::add_platform_check(boot, &logres)?;
+            #[cfg(feature = "postgres")]
+            if let Some(db) = self.outbox {
+                let stale_after = boot.config().get(settings.outbox_stale_after);
+                health::add_outbox_check(boot, db, stale_after)?;
+            }
         }
         let (receivers, drain) = (Arc::clone(&logres.receivers), boot.drain());
         boot.on_shutdown(MODULE_ID.as_str(), move || async move {

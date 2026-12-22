@@ -3,6 +3,8 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -13,6 +15,7 @@ use thiserror::Error;
 use crate::cookie_keys::{CookieKeys, random_token};
 
 const MAX_COOKIE_VALUE_LENGTH: usize = 3_800;
+const MEMORY_SWEEP_EVERY: u32 = 1024;
 
 /// Kind of stored record (isolates sessions from login bindings).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -99,9 +102,18 @@ pub trait SessionStore: Send + Sync {
     fn revocable(&self) -> bool;
 }
 
-fn hash_handle(handle: &str) -> String {
-    let digest = Sha256::digest(handle.as_bytes());
-    hex::encode(digest)
+/// What a server store keeps of a handle: `base64url(SHA-256(handle))`, so that a copy of the store
+/// holds no usable cookie. `None` for what cannot be a handle, which is never looked up.
+fn handle_hash(handle: &str) -> Option<String> {
+    let well_formed = handle.len() == 43
+        && handle
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'));
+    well_formed.then(|| hash_of(handle))
+}
+
+fn hash_of(handle: &str) -> String {
+    URL_SAFE_NO_PAD.encode(Sha256::digest(handle.as_bytes()))
 }
 
 #[derive(Clone)]
@@ -111,10 +123,17 @@ struct MemEntry {
     expires_at: Timestamp,
 }
 
-/// In-memory session store (single-process / development / tests).
+/// In-memory session store (single-process / development / tests). An expired record is dropped when
+/// it is read, and all of them every 1024 creations.
 pub struct MemorySessionStore {
     clock: Arc<dyn Clock>,
-    entries: Mutex<HashMap<String, MemEntry>>,
+    entries: Mutex<MemEntries>,
+}
+
+#[derive(Default)]
+struct MemEntries {
+    by_hash: HashMap<String, MemEntry>,
+    created: u32,
 }
 
 impl MemorySessionStore {
@@ -123,7 +142,7 @@ impl MemorySessionStore {
     pub fn new(clock: Arc<dyn Clock>) -> Self {
         Self {
             clock,
-            entries: Mutex::new(HashMap::new()),
+            entries: Mutex::default(),
         }
     }
 }
@@ -137,12 +156,17 @@ impl SessionStore for MemorySessionStore {
     ) -> BoxFuture<'a, Result<String, StoreError>> {
         Box::pin(async move {
             let handle = random_token(32);
-            let key = hash_handle(&handle);
+            let key = hash_of(&handle);
             let mut map = self
                 .entries
                 .lock()
                 .map_err(|_| StoreError::Backend("session store lock poisoned".to_owned()))?;
-            map.insert(
+            map.created = map.created.wrapping_add(1);
+            if map.created.is_multiple_of(MEMORY_SWEEP_EVERY) {
+                let now = self.clock.now();
+                map.by_hash.retain(|_, entry| now < entry.expires_at);
+            }
+            map.by_hash.insert(
                 key,
                 MemEntry {
                     kind,
@@ -160,20 +184,22 @@ impl SessionStore for MemorySessionStore {
         handle: &'a str,
     ) -> BoxFuture<'a, Result<Option<Vec<u8>>, StoreError>> {
         Box::pin(async move {
-            let key = hash_handle(handle);
+            let Some(key) = handle_hash(handle) else {
+                return Ok(None);
+            };
             let now = self.clock.now();
             let mut map = self
                 .entries
                 .lock()
                 .map_err(|_| StoreError::Backend("session store lock poisoned".to_owned()))?;
-            let Some(entry) = map.get(&key) else {
+            let Some(entry) = map.by_hash.get(&key) else {
                 return Ok(None);
             };
             if entry.kind != kind {
                 return Ok(None);
             }
             if now >= entry.expires_at {
-                map.remove(&key);
+                map.by_hash.remove(&key);
                 return Ok(None);
             }
             Ok(Some(entry.data.clone()))
@@ -186,19 +212,21 @@ impl SessionStore for MemorySessionStore {
         handle: &'a str,
     ) -> BoxFuture<'a, Result<Option<Vec<u8>>, StoreError>> {
         Box::pin(async move {
-            let key = hash_handle(handle);
+            let Some(key) = handle_hash(handle) else {
+                return Ok(None);
+            };
             let now = self.clock.now();
             let mut map = self
                 .entries
                 .lock()
                 .map_err(|_| StoreError::Backend("session store lock poisoned".to_owned()))?;
-            let Some(entry) = map.get(&key) else {
+            let Some(entry) = map.by_hash.get(&key) else {
                 return Ok(None);
             };
             if entry.kind != kind {
                 return Ok(None);
             }
-            let removed = map.remove(&key);
+            let removed = map.by_hash.remove(&key);
             Ok(removed.filter(|e| now < e.expires_at).map(|e| e.data))
         })
     }
@@ -211,12 +239,14 @@ impl SessionStore for MemorySessionStore {
         expires_at: Timestamp,
     ) -> BoxFuture<'a, Result<String, StoreError>> {
         Box::pin(async move {
-            let key = hash_handle(handle);
+            let Some(key) = handle_hash(handle) else {
+                return Ok(handle.to_owned());
+            };
             let mut map = self
                 .entries
                 .lock()
                 .map_err(|_| StoreError::Backend("session store lock poisoned".to_owned()))?;
-            if let Some(entry) = map.get_mut(&key).filter(|e| e.kind == kind) {
+            if let Some(entry) = map.by_hash.get_mut(&key).filter(|e| e.kind == kind) {
                 entry.data = data;
                 entry.expires_at = expires_at;
             }
@@ -230,12 +260,14 @@ impl SessionStore for MemorySessionStore {
         handle: &'a str,
     ) -> BoxFuture<'a, Result<(), StoreError>> {
         Box::pin(async move {
-            let key = hash_handle(handle);
+            let Some(key) = handle_hash(handle) else {
+                return Ok(());
+            };
             let mut map = self
                 .entries
                 .lock()
                 .map_err(|_| StoreError::Backend("session store lock poisoned".to_owned()))?;
-            map.remove(&key);
+            map.by_hash.remove(&key);
             Ok(())
         })
     }
@@ -361,12 +393,20 @@ impl SessionStore for CookieSessionStore {
 mod pg {
     use jiff::Timestamp;
     use serde_json::Value;
-    use seroni_core::{BoxFuture, Clock, MigrationFile, MigrationSet, ModuleId};
-    use seroni_db::Db;
+    use seroni_core::background::LoopOptions;
+    use seroni_core::{
+        Boot, BoxFuture, Clock, MigrationFile, MigrationSet, ModuleId, StartupError,
+    };
+    use seroni_db::{Db, PgTimestamptz};
     use std::sync::Arc;
+    use std::time::Duration;
 
-    use super::{RecordKind, SessionStore, StoreError, hash_handle};
+    use super::{RecordKind, SessionStore, StoreError, handle_hash, hash_of};
     use crate::cookie_keys::random_token;
+
+    const PURGE_INTERVAL: Duration = Duration::from_secs(10 * 60);
+    /// How many rows one statement of the purge deletes at most.
+    const PURGE_BATCH: u32 = 1000;
 
     /// Module id of the PostgreSQL auth session migration set.
     pub const AUTH_DB_MODULE_ID: ModuleId = ModuleId::of("auth");
@@ -396,19 +436,53 @@ mod pg {
             Self { db, clock }
         }
 
-        /// Deletes expired rows from `fw_session` and returns the deleted count.
+        /// Deletes the expired rows of `fw_session`, 1000 at a time, and returns how many.
         ///
         /// # Errors
         ///
         /// Returns [`StoreError::Backend`] on database error.
         pub async fn purge_expired(&self) -> Result<u64, StoreError> {
-            let now = self.clock.now();
-            let res = sqlx::query("DELETE FROM fw_session WHERE expires_at <= $1")
-                .bind(seroni_db::PgTimestamptz(now))
+            let mut total = 0;
+            loop {
+                let deleted = sqlx::query(
+                    "DELETE FROM fw_session WHERE expires_at <= $1 AND id_hash IN \
+                     (SELECT id_hash FROM fw_session WHERE expires_at <= $1 LIMIT $2)",
+                )
+                .bind(PgTimestamptz(self.clock.now()))
+                .bind(i64::from(PURGE_BATCH))
                 .execute(self.db.pool())
                 .await
-                .map_err(|e| StoreError::Backend(e.to_string()))?;
-            Ok(res.rows_affected())
+                .map_err(|e| StoreError::Backend(e.to_string()))?
+                .rows_affected();
+                total += deleted;
+                if deleted < u64::from(PURGE_BATCH) {
+                    return Ok(total);
+                }
+            }
+        }
+
+        /// Starts the loop `auth-session-purge`, which calls [`Self::purge_expired`] every 10
+        /// minutes on every replica. Expired rows are refused without it, but stay in the table.
+        ///
+        /// # Errors
+        ///
+        /// When the application has the loop already.
+        pub fn spawn_purge(self: &Arc<Self>, boot: &Boot) -> Result<(), StartupError> {
+            let store = Arc::clone(self);
+            boot.background().spawn_loop(
+                "auth-session-purge",
+                LoopOptions::every(PURGE_INTERVAL),
+                move |_tick| {
+                    let store = Arc::clone(&store);
+                    Box::pin(async move {
+                        let deleted = store.purge_expired().await?;
+                        if deleted > 0 {
+                            tracing::debug!(deleted, "purged expired sessions and login records");
+                        }
+                        Ok(())
+                    })
+                },
+            )
         }
     }
 
@@ -421,7 +495,7 @@ mod pg {
         ) -> BoxFuture<'a, Result<String, StoreError>> {
             Box::pin(async move {
                 let handle = random_token(32);
-                let id_hash = hash_handle(&handle);
+                let id_hash = hash_of(&handle);
                 let json: Value = serde_json::from_slice(&data)
                     .map_err(|e| StoreError::Invalid(e.to_string()))?;
                 sqlx::query(
@@ -430,7 +504,7 @@ mod pg {
                 .bind(&id_hash)
                 .bind(kind.as_str())
                 .bind(json)
-                .bind(seroni_db::PgTimestamptz(expires_at))
+                .bind(PgTimestamptz(expires_at))
                 .execute(self.db.pool())
                 .await
                 .map_err(|e| StoreError::Backend(e.to_string()))?;
@@ -444,14 +518,16 @@ mod pg {
             handle: &'a str,
         ) -> BoxFuture<'a, Result<Option<Vec<u8>>, StoreError>> {
             Box::pin(async move {
-                let id_hash = hash_handle(handle);
+                let Some(id_hash) = handle_hash(handle) else {
+                    return Ok(None);
+                };
                 let now = self.clock.now();
                 let row: Option<(Value,)> = sqlx::query_as(
                     "SELECT data FROM fw_session WHERE id_hash = $1 AND kind = $2 AND expires_at > $3",
                 )
                 .bind(&id_hash)
                 .bind(kind.as_str())
-                .bind(seroni_db::PgTimestamptz(now))
+                .bind(PgTimestamptz(now))
                 .fetch_optional(self.db.pool())
                 .await
                 .map_err(|e| StoreError::Backend(e.to_string()))?;
@@ -470,9 +546,11 @@ mod pg {
             handle: &'a str,
         ) -> BoxFuture<'a, Result<Option<Vec<u8>>, StoreError>> {
             Box::pin(async move {
-                let id_hash = hash_handle(handle);
+                let Some(id_hash) = handle_hash(handle) else {
+                    return Ok(None);
+                };
                 let now = self.clock.now();
-                let row: Option<(Value, seroni_db::PgTimestamptz)> = sqlx::query_as(
+                let row: Option<(Value, PgTimestamptz)> = sqlx::query_as(
                     "DELETE FROM fw_session WHERE id_hash = $1 AND kind = $2 RETURNING data, expires_at",
                 )
                 .bind(&id_hash)
@@ -497,16 +575,20 @@ mod pg {
             expires_at: Timestamp,
         ) -> BoxFuture<'a, Result<String, StoreError>> {
             Box::pin(async move {
-                let id_hash = hash_handle(handle);
+                let Some(id_hash) = handle_hash(handle) else {
+                    return Ok(handle.to_owned());
+                };
                 let json: Value = serde_json::from_slice(&data)
                     .map_err(|e| StoreError::Invalid(e.to_string()))?;
                 sqlx::query(
-                    "UPDATE fw_session SET data = $3, expires_at = $4 WHERE id_hash = $1 AND kind = $2",
+                    "UPDATE fw_session SET data = $3, expires_at = $4 \
+                     WHERE id_hash = $1 AND kind = $2 AND expires_at > $5",
                 )
                 .bind(&id_hash)
                 .bind(kind.as_str())
                 .bind(json)
-                .bind(seroni_db::PgTimestamptz(expires_at))
+                .bind(PgTimestamptz(expires_at))
+                .bind(PgTimestamptz(self.clock.now()))
                 .execute(self.db.pool())
                 .await
                 .map_err(|e| StoreError::Backend(e.to_string()))?;
@@ -520,7 +602,9 @@ mod pg {
             handle: &'a str,
         ) -> BoxFuture<'a, Result<(), StoreError>> {
             Box::pin(async move {
-                let id_hash = hash_handle(handle);
+                let Some(id_hash) = handle_hash(handle) else {
+                    return Ok(());
+                };
                 sqlx::query("DELETE FROM fw_session WHERE id_hash = $1")
                     .bind(&id_hash)
                     .execute(self.db.pool())
@@ -547,10 +631,12 @@ mod rd {
     use seroni_redis::RedisConnection;
     use std::sync::Arc;
 
-    use super::{RecordKind, SessionStore, StoreError, hash_handle};
+    use super::{RecordKind, SessionStore, StoreError, handle_hash, hash_of};
     use crate::cookie_keys::random_token;
 
-    /// Redis-backed revocable session store (`fw:session:<kind>:<sha256(handle)>`).
+    /// Redis-backed revocable session store (`fw:sess:<kind>:<hash of the handle>`). The value is
+    /// `<expiry in epoch milliseconds>\n<record>`, so that the application's clock decides what has
+    /// expired, as in the other stores; Redis drops the key too.
     pub struct RedisSessionStore {
         conn: RedisConnection,
         clock: Arc<dyn Clock>,
@@ -564,18 +650,36 @@ mod rd {
             Self {
                 conn,
                 clock,
-                prefix: "fw:session".to_owned(),
+                prefix: "fw:sess".to_owned(),
             }
         }
 
-        fn key(&self, kind: RecordKind, handle: &str) -> String {
-            format!("{}:{}:{}", self.prefix, kind.as_str(), hash_handle(handle))
+        fn key(&self, kind: RecordKind, handle: &str) -> Option<String> {
+            Some(self.key_of(kind, &handle_hash(handle)?))
+        }
+
+        fn key_of(&self, kind: RecordKind, hash: &str) -> String {
+            format!("{}:{}:{hash}", self.prefix, kind.as_str())
+        }
+
+        /// The record of a stored value, unless it has expired.
+        fn unexpired(&self, value: Vec<u8>) -> Option<Vec<u8>> {
+            let line_end = value.iter().position(|&b| b == b'\n')?;
+            let millis = str::from_utf8(&value[..line_end]).ok()?.parse().ok()?;
+            let expires_at = Timestamp::from_millisecond(millis).ok()?;
+            (self.clock.now() < expires_at).then(|| value[line_end + 1..].to_vec())
         }
 
         fn ttl_ms(&self, expires_at: Timestamp) -> i64 {
             let diff = expires_at.duration_since(self.clock.now());
             i64::try_from(diff.as_millis()).unwrap_or(i64::MAX).max(1)
         }
+    }
+
+    fn stored(expires_at: Timestamp, data: &[u8]) -> Vec<u8> {
+        let mut value = format!("{}\n", expires_at.as_millisecond()).into_bytes();
+        value.extend_from_slice(data);
+        value
     }
 
     impl SessionStore for RedisSessionStore {
@@ -587,11 +691,11 @@ mod rd {
         ) -> BoxFuture<'a, Result<String, StoreError>> {
             Box::pin(async move {
                 let handle = random_token(32);
-                let key = self.key(kind, &handle);
+                let key = self.key_of(kind, &hash_of(&handle));
                 let ttl = self.ttl_ms(expires_at).cast_unsigned();
                 let mut mgr = self.conn.manager();
                 let _: () = mgr
-                    .pset_ex(&key, data, ttl)
+                    .pset_ex(&key, stored(expires_at, &data), ttl)
                     .await
                     .map_err(|e| StoreError::Backend(e.to_string()))?;
                 Ok(handle)
@@ -604,13 +708,15 @@ mod rd {
             handle: &'a str,
         ) -> BoxFuture<'a, Result<Option<Vec<u8>>, StoreError>> {
             Box::pin(async move {
-                let key = self.key(kind, handle);
+                let Some(key) = self.key(kind, handle) else {
+                    return Ok(None);
+                };
                 let mut mgr = self.conn.manager();
                 let val: Option<Vec<u8>> = mgr
                     .get(&key)
                     .await
                     .map_err(|e| StoreError::Backend(e.to_string()))?;
-                Ok(val)
+                Ok(val.and_then(|v| self.unexpired(v)))
             })
         }
 
@@ -620,14 +726,16 @@ mod rd {
             handle: &'a str,
         ) -> BoxFuture<'a, Result<Option<Vec<u8>>, StoreError>> {
             Box::pin(async move {
-                let key = self.key(kind, handle);
+                let Some(key) = self.key(kind, handle) else {
+                    return Ok(None);
+                };
                 let mut mgr = self.conn.manager();
                 let val: Option<Vec<u8>> = redis::cmd("GETDEL")
                     .arg(&key)
                     .query_async(&mut mgr)
                     .await
                     .map_err(|e| StoreError::Backend(e.to_string()))?;
-                Ok(val)
+                Ok(val.and_then(|v| self.unexpired(v)))
             })
         }
 
@@ -639,12 +747,14 @@ mod rd {
             expires_at: Timestamp,
         ) -> BoxFuture<'a, Result<String, StoreError>> {
             Box::pin(async move {
-                let key = self.key(kind, handle);
+                let Some(key) = self.key(kind, handle) else {
+                    return Ok(handle.to_owned());
+                };
                 let ttl = self.ttl_ms(expires_at).cast_unsigned();
                 let mut mgr = self.conn.manager();
                 let _: () = redis::cmd("SET")
                     .arg(&key)
-                    .arg(data)
+                    .arg(stored(expires_at, &data))
                     .arg("XX")
                     .arg("PX")
                     .arg(ttl)
@@ -661,7 +771,9 @@ mod rd {
             handle: &'a str,
         ) -> BoxFuture<'a, Result<(), StoreError>> {
             Box::pin(async move {
-                let key = self.key(kind, handle);
+                let Some(key) = self.key(kind, handle) else {
+                    return Ok(());
+                };
                 let mut mgr = self.conn.manager();
                 let _: () = mgr
                     .del(&key)

@@ -45,6 +45,8 @@ tokio-util = { workspace = true }
 tracing = { workspace = true }
 seroni-objectstore = { workspace = true }
 seroni-test = { workspace = true }
+seroni-redis = { workspace = true }
+redis = { workspace = true }
 seroni-usecase = { workspace = true }
 jiff = { workspace = true }
 hex = { workspace = true }

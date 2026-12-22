@@ -379,6 +379,7 @@ pub async fn build(boot: &mut Boot, declared: &Declared) -> Result<AppServices, 
         .builder()
         .with_locks(locks)
         .with_once_records(db.clone())
+        .with_outbox(db.clone())
         .build(boot)?;
     let app_code = logres.application().clone();
 
@@ -441,7 +442,9 @@ pub async fn build(boot: &mut Boot, declared: &Declared) -> Result<AppServices, 
     let sessions: Arc<dyn SessionStore> = if env_name == "test" {
         Arc::new(MemorySessionStore::new(boot.clock()))
     } else {
-        Arc::new(PostgresSessionStore::new(db.clone(), boot.clock()))
+        let store = Arc::new(PostgresSessionStore::new(db.clone(), boot.clock()));
+        store.spawn_purge(boot)?;
+        store
     };
     let mut auth_cfg = AuthConfig::new(
         cfg.get(declared.settings.auth_client_id),

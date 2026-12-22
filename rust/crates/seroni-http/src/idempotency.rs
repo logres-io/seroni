@@ -10,8 +10,9 @@ use http::header::CONTENT_TYPE;
 use http::response::Parts;
 use http::{HeaderMap, HeaderValue, Response, StatusCode};
 use http_body_util::BodyExt;
-use jiff::Timestamp;
-use seroni_core::{BoxFuture, Clock, ServiceError, SystemClock};
+use jiff::{SignedDuration, Timestamp};
+use seroni_core::background::LoopOptions;
+use seroni_core::{Boot, BoxFuture, Clock, ServiceError, StartupError, SystemClock};
 #[cfg(feature = "postgres")]
 use seroni_db::PgTimestamptz;
 use sha2::{Digest, Sha256};
@@ -35,6 +36,12 @@ pub const DEFAULT_RETENTION: Duration = Duration::from_secs(24 * 3600);
 pub const DEFAULT_WAIT: Duration = Duration::from_secs(10);
 /// Default in-flight reservation timeout (`5m`).
 pub const DEFAULT_IN_FLIGHT_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+
+/// How often the answers past their retention are deleted.
+const PRUNE_INTERVAL: Duration = Duration::from_secs(3600);
+/// How many rows one statement of the PostgreSQL store's prune deletes at most.
+#[cfg(feature = "postgres")]
+const PRUNE_BATCH: u32 = 1000;
 
 /// How often a repeat looks whether the first request has ended: doubling between these.
 const POLL_START: Duration = Duration::from_millis(20);
@@ -458,14 +465,62 @@ impl IdempotencyStore for PostgresIdempotencyStore {
 
     fn prune<'a>(&'a self, before: Timestamp) -> BoxFuture<'a, Result<u64, String>> {
         Box::pin(async move {
-            let res = sqlx::query("DELETE FROM fw_idempotency_keys WHERE created_at < $1")
+            let mut total = 0;
+            loop {
+                // the outer condition keeps a key that was taken again since the inner read
+                let deleted = sqlx::query(
+                    "DELETE FROM fw_idempotency_keys WHERE created_at < $1 \
+                     AND (client_id, principal_id, idempotency_key) IN (\
+                     SELECT client_id, principal_id, idempotency_key FROM fw_idempotency_keys \
+                     WHERE created_at < $1 LIMIT $2)",
+                )
                 .bind(PgTimestamptz(before))
+                .bind(i64::from(PRUNE_BATCH))
                 .execute(self.db.pool())
                 .await
-                .map_err(|e| format!("idempotency prune: {e}"))?;
-            Ok(res.rows_affected())
+                .map_err(|e| format!("idempotency prune: {e}"))?
+                .rows_affected();
+                total += deleted;
+                if deleted < u64::from(PRUNE_BATCH) {
+                    return Ok(total);
+                }
+            }
         })
     }
+}
+
+/// Starts the loop `http-idempotency-prune`, which deletes the answers older than `retention`
+/// every hour, on every replica. Call it once for the store given to [`idempotency_middleware`],
+/// with the retention of its [`IdempotencyConfig`].
+///
+/// # Errors
+///
+/// When the application has the loop already.
+pub fn spawn_idempotency_prune(
+    boot: &Boot,
+    store: Arc<dyn IdempotencyStore>,
+    retention: Duration,
+) -> Result<(), StartupError> {
+    let retention = SignedDuration::try_from(retention).unwrap_or(SignedDuration::MAX);
+    let clock = boot.clock();
+    boot.background().spawn_loop(
+        "http-idempotency-prune",
+        LoopOptions::every(PRUNE_INTERVAL),
+        move |_tick| {
+            let (store, clock) = (Arc::clone(&store), Arc::clone(&clock));
+            Box::pin(async move {
+                // a retention that reaches back before all time keeps every answer
+                let Ok(before) = clock.now().checked_sub(retention) else {
+                    return Ok(());
+                };
+                let deleted = store.prune(before).await?;
+                if deleted > 0 {
+                    tracing::debug!(deleted, "pruned old idempotency keys");
+                }
+                Ok(())
+            })
+        },
+    )
 }
 
 /// Builds route middleware that runs a request with an `Idempotency-Key` once per client, principal
