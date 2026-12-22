@@ -400,6 +400,27 @@ export const App = {
   },
 } as const;
 
+/** What a step of the start threw, in the shape of a start-up error, so that it is reported as one. */
+function thrownAtStart(step: string, thrown: unknown): StartupError {
+  return startupError([`${step} failed: ${thrown instanceof Error ? thrown.message : String(thrown)}`]);
+}
+
+async function attempted<T>(step: string, fn: () => Promise<Result<T, StartupError>>): Promise<Result<T, StartupError>> {
+  try {
+    return await fn();
+  } catch (e: unknown) {
+    return err(thrownAtStart(step, e));
+  }
+}
+
+/**
+ * Runs the application: a declaration-phase command, or `build` and then a command or the server until the
+ * shutdown signal. Returns the exit code.
+ *
+ * Whatever ends it once `build` has begun, a throw included, the shutdown hooks registered so far run in
+ * reverse order. Each may take `app.shutdown.drain`: one that takes longer is logged as overrun and left
+ * behind, and the next one runs (core contract section 1).
+ */
 export async function launch(
   app: Declaring,
   args: readonly string[],
@@ -428,26 +449,32 @@ export async function launch(
   const configured = configuredRes.value;
   const { boot, startHooks, shutdownHooks, commands, drainMs, signals } = configured;
 
-  const runShutdown = async (): Promise<void> => {
-    for (let i = shutdownHooks.length - 1; i >= 0; i--) {
-      const hook = shutdownHooks[i]!;
-      try {
-        await hook.fn();
-      } catch (e: unknown) {
-        boot.logger.error("shutdown hook failed", {
-          hook: hook.name,
-          error: e instanceof Error ? e.message : String(e),
-        });
-      }
+  const stopStep = async (step: string, fn: () => Promise<void>): Promise<void> => {
+    try {
+      await fn();
+    } catch (e: unknown) {
+      boot.logger.error("shutdown hook failed", { hook: step, error: e instanceof Error ? e.message : String(e) });
     }
   };
-
-  const serveRes = await build(boot);
-  if (!serveRes.ok) {
-    process.stderr.write(`${formatStartupError(serveRes.error)}\n`);
+  const runShutdown = async (): Promise<void> => {
+    for (const hook of shutdownHooks.toReversed()) {
+      const ran = stopStep(hook.name, async () => hook.fn());
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const overrun = new Promise<true>((resolve) => (timer = setTimeout(() => resolve(true), drainMs)));
+      if ((await Promise.race([ran, overrun])) === true) {
+        boot.logger.warn("shutdown hook overran app.shutdown.drain; the next one runs", { hook: hook.name, drain_ms: drainMs });
+      }
+      clearTimeout(timer);
+    }
+  };
+  const failStart = async (error: StartupError): Promise<number> => {
+    process.stderr.write(`${formatStartupError(error)}\n`);
     await runShutdown();
     return 1;
-  }
+  };
+
+  const serveRes = await attempted("building the application", () => build(boot));
+  if (!serveRes.ok) return failStart(serveRes.error);
 
   // Command mode: if first arg matches a registered command, run it and exit without started hooks or loops
   const firstArg = args[0];
@@ -469,24 +496,18 @@ export async function launch(
 
   // Run started hooks in order
   for (const hook of startHooks) {
-    const res = await hook.fn();
-    if (!res.ok) {
-      process.stderr.write(`${formatStartupError(res.error)}\n`);
-      await runShutdown();
-      return 1;
-    }
+    const res = await attempted(`start hook '${hook.name}'`, () => hook.fn());
+    if (!res.ok) return failStart(res.error);
   }
 
   // Start background loops after every started hook
   boot.background.startAll();
 
   // Start serving
-  const listeningRes = await serveRes.value.start();
+  const listeningRes = await attempted("starting the server", () => serveRes.value.start());
   if (!listeningRes.ok) {
-    process.stderr.write(`${formatStartupError(listeningRes.error)}\n`);
-    await boot.background.stopAll(drainMs);
-    await runShutdown();
-    return 1;
+    await stopStep("background loops", () => boot.background.stopAll(drainMs));
+    return failStart(listeningRes.error);
   }
   const runningServer = listeningRes.value;
 
@@ -499,8 +520,8 @@ export async function launch(
   });
 
   // Shutdown order: loops first, then server drain, then shutdown hooks in reverse
-  await boot.background.stopAll(drainMs);
-  await runningServer.close(drainMs);
+  await stopStep("background loops", () => boot.background.stopAll(drainMs));
+  await stopStep("server", () => runningServer.close(drainMs));
   await runShutdown();
   return 0;
 }

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import { ClientId, CorrelationId, Ids, PrincipalId, createContext, eventTypeCode, ok, useCaseName } from "@seroni/core";
-import { runMigrations } from "@seroni/db";
+import { ClientId, CorrelationId, Ids, PrincipalId, createContext, err, eventTypeCode, ok, useCaseName, type Result } from "@seroni/core";
+import { runMigrations, type Tx } from "@seroni/db";
 import { FakeClock, acquireTestPostgres, createIsolatedDatabase, type IsolatedDatabase } from "@seroni/testing";
 import {
   Events,
@@ -74,7 +74,7 @@ describe("a use case joined to a dispatch once", () => {
       const run = await runner.runJoined(notify(log), ctx, { n: "1" }, tx);
       assert.equal(run.ok, true);
       assert.deepEqual(log, [], "the run has resolved and the owner has not committed");
-      return "done";
+      return ok("done");
     });
     assert.equal(res.ok && res.value.kind, "ran");
     assert.deepEqual(log, ["after"]);
@@ -92,5 +92,30 @@ describe("a use case joined to a dispatch once", () => {
       /the handler failed/,
     );
     assert.deepEqual(log, []);
+  });
+});
+
+describe("a dispatch once whose work failed", () => {
+  it("rolls back an err, record included, returns it, and runs the work again", async () => {
+    const made = await iso.db.execute("CREATE TABLE once_effects (x text NOT NULL)");
+    assert.equal(made.ok, true);
+    const rows = async (sql: string): Promise<unknown> => {
+      const res = await iso.db.query(sql);
+      return res.ok ? res.value.rows[0]?.["n"] : res;
+    };
+    let closed = true;
+    const work = async (tx: Tx): Promise<Result<string, { readonly kind: "period-closed" }>> => {
+      const wrote = await tx.execute("INSERT INTO once_effects VALUES ('partial')");
+      assert.equal(wrote.ok, true);
+      return closed ? err({ kind: "period-closed" }) : ok("done");
+    };
+    assert.deepEqual(await runDispatchOnce(iso.db, "projector", "dj_err", work), err({ kind: "period-closed" }));
+    assert.equal(await rows("SELECT count(*)::int AS n FROM once_effects"), 0);
+    assert.equal(await rows("SELECT count(*)::int AS n FROM fw_dispatch_once WHERE job_id = 'dj_err'"), 0);
+
+    closed = false;
+    assert.deepEqual(await runDispatchOnce(iso.db, "projector", "dj_err", work), ok({ kind: "ran", value: "done" }));
+    assert.deepEqual(await runDispatchOnce(iso.db, "projector", "dj_err", work), ok({ kind: "already-done" }));
+    assert.equal(await rows("SELECT count(*)::int AS n FROM once_effects"), 1);
   });
 });

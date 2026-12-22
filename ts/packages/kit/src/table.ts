@@ -35,7 +35,7 @@ const SORT_LINK =
 /** table.md's Props table (the container + `<table>`). */
 export interface TableProps {
   /** On the scrolling container (a patch target for the whole table). */
-  readonly id?: string;
+  readonly id?: string | undefined;
   readonly caption?: string;
   /** The users-list cell padding override. */
   readonly dense?: boolean;
@@ -82,7 +82,7 @@ export function THead(p: THeadProps, ...children: Child[]): Html {
 /** table.md's table_body. */
 export interface TBodyProps {
   /** The rows' patch target (e.g. `pools-rows`). */
-  readonly id?: string;
+  readonly id?: string | undefined;
   readonly striped?: boolean;
   readonly attrs?: Attrs;
 }
@@ -130,7 +130,7 @@ export function TR(p: TRProps, ...children: Child[]): Html {
 /** table.md's table_head. */
 export interface THProps {
   /** Adds e.g. a fixed width (`w-[20%]`). */
-  readonly class?: string;
+  readonly class?: string | undefined;
   readonly attrs?: Attrs;
 }
 
@@ -173,17 +173,17 @@ export type SortDirection = "" | "asc" | "desc";
 
 /** data-table.md's server-side sort heading (c): a real link inside `<th aria-sort>`. */
 export interface SortableHeaderProps {
-  readonly label?: string;
+  readonly label?: string | undefined;
   /** The URL that sorts by this column (the next direction). */
   readonly href?: string;
   /** This column's current sort (`""` when another column sorts). */
-  readonly direction?: SortDirection;
-  readonly class?: string;
+  readonly direction?: SortDirection | undefined;
+  readonly class?: string | undefined;
   /** On the `<a>` (the Datastar `@get` enhancement). */
-  readonly linkAttrs?: Attrs;
+  readonly linkAttrs?: Attrs | undefined;
 }
 
-function direction(p: { readonly direction?: SortDirection }): SortDirection {
+function direction(p: { readonly direction?: SortDirection | undefined }): SortDirection {
   return oneOf("sort direction", p.direction, "", ["", "asc", "desc"]);
 }
 
@@ -451,7 +451,7 @@ export interface DataTableProps {
   readonly bodyId?: string;
   readonly columns?: readonly DataColumn[];
   /** Replaces the rows with one EmptyRow spanning all columns. */
-  readonly empty?: EmptyStateProps;
+  readonly empty?: EmptyStateProps | undefined;
 }
 
 /** data-table.md's table part. Slot: the rows (TR + TD/RowActions). */

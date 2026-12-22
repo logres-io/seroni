@@ -561,7 +561,7 @@
         "@seroni/core": "workspace:*",
         "@seroni/db": "workspace:*",
         "@seroni/http": "workspace:*",
-        "postgres": "^3.4.5",
+        "postgres": "3.4.11",
       },
       "optionalDependencies": {
         "uWebSockets.js": "github:uNetworking/uWebSockets.js#v20.72.0",

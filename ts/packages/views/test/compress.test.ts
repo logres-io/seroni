@@ -192,3 +192,22 @@ test("a variant tag in If-None-Match is matched as the plain tag, and the 304 ca
   const other = await run(new Request("http://h/", { headers: { "Accept-Encoding": "br", "If-None-Match": `"0123abcd-gz"` } }), handler);
   assert.equal(other.res.status, 200);
 });
+
+test("a body that fails is not finished by the encoder", async () => {
+  for (const coding of ["br", "gzip"]) {
+    let sent = false;
+    const failing = new ReadableStream<Uint8Array>({
+      pull(c) {
+        if (sent) return c.error(new Error("the source broke"));
+        sent = true;
+        c.enqueue(new TextEncoder().encode("half"));
+      },
+    });
+    const { res } = await run(
+      new Request("http://h/", { headers: { "Accept-Encoding": coding } }),
+      () => new Response(failing, { headers: { "Content-Type": "text/html" } }),
+    );
+    assert.equal(res.headers.get("Content-Encoding"), coding);
+    await assert.rejects(res.arrayBuffer(), /the source broke/, coding);
+  }
+});

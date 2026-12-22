@@ -89,7 +89,7 @@ export interface AlertProps {
   readonly role?: "" | "alert" | "status";
   readonly icon?: string;
   readonly title?: string;
-  readonly description?: string;
+  readonly description?: string | undefined;
   readonly id?: string;
   readonly class?: string;
 }
@@ -322,10 +322,10 @@ export function EmptyState(p: EmptyStateProps): Html {
 
 /** page-header.md's props. */
 export interface PageHeaderProps {
-  readonly title?: string;
-  readonly subtitle?: string;
+  readonly title?: string | undefined;
+  readonly subtitle?: string | undefined;
   /** The right-aligned slot (the wrapper is always rendered). */
-  readonly actions?: Child;
+  readonly actions?: Child | undefined;
 }
 
 /** page-header.md: title, subtitle and actions. */

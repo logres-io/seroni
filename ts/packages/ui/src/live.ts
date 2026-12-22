@@ -56,8 +56,9 @@ function duration(v: number | undefined, fallback: number): number {
  * 3. sends a `: ping` comment when idle (`heartbeatMs`, default 25 s; a render restarts the idle time).
  *
  * A service does not host push streams (push contract section 18), so there is no stream to follow and the poll is
- * the refresh. The stream ends when the request is aborted, when the server drains, or when a render or a write
- * fails (`onError` is told); a render never overlaps the one before it.
+ * the refresh. The stream ends when the request is aborted, when the server drains or when a render throws
+ * {@link LiveDone}. A render that fails otherwise is told to `onError` and breaks the connection off, so the browser
+ * connects again. A render never overlaps the one before it.
  */
 export function live(
   views: Views,
@@ -71,65 +72,63 @@ export function live(
   return views.live(
     req,
     async (p) => {
-      if (opts.initialRender !== false) await render(p);
-      const drain = draining(req);
-      await new Promise<void>((resolve, reject) => {
-        let stopPoll: (() => void) | undefined;
-        let stopBeat: (() => void) | undefined;
-        let ended = false;
-        let busy = false;
-        const end = (e?: unknown): void => {
-          if (ended) return;
-          ended = true;
-          stopPoll?.();
-          stopBeat?.();
-          p.signal.removeEventListener("abort", onAbort);
-          drain?.removeEventListener("abort", onAbort);
-          if (e === undefined) resolve();
-          else reject(e);
-        };
-        const onAbort = (): void => end();
-        const beat = (): void => {
-          stopBeat?.();
-          stopBeat = undefined;
-          if (beatMs > 0) {
-            stopBeat = timers.every(beatMs, () => {
-              try {
-                p.ping();
-              } catch (e) {
-                end(e);
-              }
+      try {
+        if (opts.initialRender !== false) await render(p);
+        const drain = draining(req);
+        await new Promise<void>((resolve, reject) => {
+          let stopPoll: (() => void) | undefined;
+          let stopBeat: (() => void) | undefined;
+          let ended = false;
+          let busy = false;
+          const end = (e?: unknown): void => {
+            if (ended) return;
+            ended = true;
+            stopPoll?.();
+            stopBeat?.();
+            p.signal.removeEventListener("abort", onAbort);
+            drain?.removeEventListener("abort", onAbort);
+            if (e === undefined) resolve();
+            else reject(e);
+          };
+          const onAbort = (): void => end();
+          const beat = (): void => {
+            stopBeat?.();
+            stopBeat = undefined;
+            if (beatMs > 0) {
+              stopBeat = timers.every(beatMs, () => {
+                try {
+                  p.ping();
+                } catch (e) {
+                  end(e);
+                }
+              });
+            }
+          };
+          if (p.signal.aborted || drain?.aborted === true) return end();
+          p.signal.addEventListener("abort", onAbort, { once: true });
+          drain?.addEventListener("abort", onAbort, { once: true });
+          if (pollMs > 0) {
+            stopPoll = timers.every(pollMs, () => {
+              if (busy || ended) return;
+              busy = true;
+              void (async () => {
+                try {
+                  await render(p);
+                  if (!ended) beat();
+                } catch (e) {
+                  end(e);
+                } finally {
+                  busy = false;
+                }
+              })();
             });
           }
-        };
-        if (p.signal.aborted || drain?.aborted === true) return end();
-        p.signal.addEventListener("abort", onAbort, { once: true });
-        drain?.addEventListener("abort", onAbort, { once: true });
-        if (pollMs > 0) {
-          stopPoll = timers.every(pollMs, () => {
-            if (busy || ended) return;
-            busy = true;
-            void (async () => {
-              try {
-                await render(p);
-                if (!ended) beat();
-              } catch (e) {
-                end(e);
-              } finally {
-                busy = false;
-              }
-            })();
-          });
-        }
-        beat();
-      });
+          beat();
+        });
+      } catch (e) {
+        if (!(e instanceof LiveDone)) throw e;
+      }
     },
-    opts.onError === undefined
-      ? {}
-      : {
-          onError: (e) => {
-            if (!(e instanceof LiveDone)) opts.onError?.(e);
-          },
-        },
+    opts.onError === undefined ? {} : { onError: opts.onError },
   );
 }

@@ -79,7 +79,8 @@ describe("HttpModule", () => {
     if (!built.ok) return;
     const running = await built.value.serve.start();
     assert.equal(running.ok, true);
-    assert.deepEqual(cap.opts, { host: "0.0.0.0", port: 8080, requestTimeoutMs: 30_000 });
+    assert.ok(cap.opts?.logger);
+    assert.deepEqual(cap.opts, { host: "0.0.0.0", port: 8080, requestTimeoutMs: 30_000, logger: cap.opts.logger });
     assert.equal(built.value.url(), "http://0.0.0.0:8080");
     assert.equal((await call(cap, "/hello")).status, 200);
     assert.equal((await call(cap, "/health/live")).status, 200);
@@ -118,7 +119,8 @@ describe("HttpModule", () => {
     assert.equal(built.ok, true);
     if (!built.ok) return;
     const running = await built.value.serve.start();
-    assert.deepEqual(cap.opts, { host: "127.0.0.1", port: 0, requestTimeoutMs: 5000 });
+    assert.ok(cap.opts?.logger);
+    assert.deepEqual(cap.opts, { host: "127.0.0.1", port: 0, requestTimeoutMs: 5000, logger: cap.opts.logger });
     assert.equal((await call(cap, "/m/prom")).status, 401);
     const m = await call(cap, "/m/prom", { headers: { authorization: "Bearer metrics-secret-token" } });
     assert.equal(m.status, 200);

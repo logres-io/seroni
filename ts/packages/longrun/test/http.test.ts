@@ -134,7 +134,7 @@ describe("long runs: HTTP routes", () => {
   });
 
   it("lists the caller's own runs newest first, with filters and a cursor", async () => {
-    const rig = await rigOf({ kind: undefined });
+    const rig = await rigOf({});
     const http = httpClient(rig);
     const ann: string[] = [];
     for (let i = 0; i < 2; i++) {

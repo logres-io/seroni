@@ -109,8 +109,9 @@ export function normalizePostgresUrl(opts: SqlClientOptions): string {
 }
 
 /**
- * Translates JDBC-style `?` placeholders outside quotes/comments into PostgreSQL `$1, $2, ...`.
- * Leaves already-numbered `$1` queries untouched.
+ * Translates JDBC-style `?` placeholders outside quotes/comments into PostgreSQL `$1, $2, ...`: the SQL that
+ * the languages share has them (`conformance/sql`). SQL that has a `$1` of its own comes back as it is: a `?`
+ * in it is one of PostgreSQL's `jsonb` operators.
  */
 export function translateQuestionPlaceholders(sql: string): string {
   if (!sql.includes("?")) return sql;
@@ -168,6 +169,7 @@ export function translateQuestionPlaceholders(sql: string): string {
       inDouble = !inDouble;
       continue;
     }
+    if (ch === "$" && !inSingle && !inDouble && next !== undefined && next >= "0" && next <= "9") return sql;
     if (ch === "?" && !inSingle && !inDouble) {
       out += `$${idx++}`;
       continue;

@@ -190,6 +190,10 @@ export const MARK_RESUME_CONSUMED =
 export const PURGE_RESUMES = "UPDATE fw_workflow_resumes SET payload = NULL WHERE run_id = $1";
 export const PURGE_TRANSITIONS = "UPDATE fw_workflow_transitions SET detail = NULL WHERE run_id = $1";
 
+/**
+ * The runs whose wake-up is overdue. A RUNNING run has no wake time: its hand-over job was lost when nothing
+ * has touched it for longer than any attempt can take ($4).
+ */
 export const SELECT_OVERDUE = `SELECT r.id, r.client_id, r.workflow, r.correlation_id, r.dispatch_seq
   FROM fw_workflow_runs r
   WHERE r.state NOT IN ('COMPLETED', 'FAILED', 'CANCELLED')
@@ -198,6 +202,7 @@ export const SELECT_OVERDUE = `SELECT r.id, r.client_id, r.workflow, r.correlati
       (r.wake_at IS NOT NULL AND r.wake_at < $1::timestamptz)
       OR (r.deadline_at IS NOT NULL AND r.deadline_at < $1::timestamptz)
       OR (r.state = 'QUEUED' AND r.created_at < $1::timestamptz)
+      OR (r.state = 'RUNNING' AND r.updated_at < $4::timestamptz)
       OR (r.state = 'WAITING' AND EXISTS (
         SELECT 1 FROM fw_workflow_resumes rs
         WHERE rs.run_id = r.id AND rs.consumed_at IS NULL AND rs.created_at < $1::timestamptz

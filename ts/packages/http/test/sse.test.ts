@@ -145,7 +145,7 @@ describe("sseResponse", () => {
     const c = new Reader(await s.client.get("/stream"));
     await c.next();
     live.offer({ id: 1, type: "pick\ndata: forged", data: "x" });
-    assert.equal(await c.next(), undefined, "nothing of the event was written");
+    await assert.rejects(c.next(), /line break/, "nothing of the event was written");
     assert.deepEqual(ended, ["bad-event", "sse: an event type must not contain a line break"]);
 
     ended = undefined;
@@ -153,7 +153,7 @@ describe("sseResponse", () => {
     const s2 = serve((req) => sseResponse(src(req), { replay: async () => bad, onEnd: (r) => (ended = [r, undefined]) }));
     const c2 = new Reader(await s2.client.get("/stream", { "Last-Event-ID": "0" }));
     await c2.next();
-    assert.equal(await c2.next(), undefined);
+    await assert.rejects(c2.next(), /line break/);
     assert.equal(ended?.[0], "bad-event");
   });
 
@@ -169,8 +169,22 @@ describe("sseResponse", () => {
     );
     const c = new Reader(await s.client.get("/stream", { "Last-Event-ID": "3" }));
     await c.next();
-    assert.equal(await c.next(), undefined);
+    await assert.rejects(c.next(), /the replay after 3 failed: log down/);
     assert.deepEqual(ended, ["replay-failed", "sse: the replay after 3 failed: log down"]);
+  });
+
+  it("fails after the events it sent when the live source fails", async () => {
+    let ended: [string, string | undefined] | undefined;
+    const live = async function* (): AsyncGenerator<SseEvent> {
+      yield { id: 1, data: "a" };
+      throw new Error("source down");
+    };
+    const s = serve((req) => sseResponse(src(req), { live: live(), onEnd: (r, e) => (ended = [r, e?.message]) }));
+    const c = new Reader(await s.client.get("/stream"));
+    await c.next();
+    assert.notEqual(await c.next(), undefined);
+    await assert.rejects(c.next(), /source down/);
+    assert.deepEqual(ended, ["source", "source down"]);
   });
 
   it("ends when the client goes and tells the source to stop", async () => {

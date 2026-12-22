@@ -1,4 +1,4 @@
-import { err, ok, type Result } from "@seroni/core";
+import { ok, type Result } from "@seroni/core";
 import { withTransaction, type Db, type DbError, type MigrationSet, type Tx } from "@seroni/db";
 
 const HANDLER_NAME_RE = /^[A-Za-z0-9._:-]{1,200}$/;
@@ -32,13 +32,16 @@ export type OnceResult<T> =
  * `READ COMMITTED` transaction on `fw_dispatch_once`.
  * Inserts the sentinel row FIRST (`ON CONFLICT DO NOTHING`) so concurrent repeats block
  * on the primary key until the first transaction commits (and then skip) or rolls back (and then run).
+ *
+ * The record commits only with work that succeeded: an `err` rolls everything back, record included, and is
+ * the result; a throw rolls back and is thrown on. Either way a redelivery runs the work again.
  */
-export async function runDispatchOnce<T>(
+export async function runDispatchOnce<T, E>(
   db: Db,
   handlerName: string,
   jobId: string,
-  work: (tx: Tx) => Promise<T>,
-): Promise<Result<OnceResult<T>, DbError>> {
+  work: (tx: Tx) => Promise<Result<T, E>>,
+): Promise<Result<OnceResult<T>, E | DbError>> {
   if (!HANDLER_NAME_RE.test(handlerName)) {
     throw new Error(`Invalid dispatch once handler name '${handlerName}'`);
   }
@@ -46,11 +49,7 @@ export async function runDispatchOnce<T>(
     throw new Error("Invalid dispatch jobId");
   }
 
-  let outcome: OnceResult<T> = { kind: "already-done" };
-  let workError: unknown;
-  let hadWorkError = false;
-
-  const txRes = await withTransaction<OnceResult<T>, DbError>(
+  return withTransaction<OnceResult<T>, E | DbError>(
     db,
     async (tx) => {
       const ins = await tx.execute(
@@ -58,27 +57,12 @@ export async function runDispatchOnce<T>(
         [handlerName, jobId],
       );
       if (!ins.ok) return ins;
-      if (ins.value === 0) {
-        outcome = { kind: "already-done" };
-        return ok(outcome);
-      }
-      try {
-        const value = await work(tx);
-        outcome = { kind: "ran", value };
-        return ok(outcome);
-      } catch (e: unknown) {
-        hadWorkError = true;
-        workError = e;
-        return err({ kind: "other", message: "dispatch once work threw" });
-      }
+      if (ins.value === 0) return ok({ kind: "already-done" });
+      const done = await work(tx);
+      return done.ok ? ok({ kind: "ran", value: done.value }) : done;
     },
     (e) => e,
   );
-
-  if (hadWorkError) {
-    throw workError;
-  }
-  return txRes;
 }
 
 /**

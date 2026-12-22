@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { Ids, PrincipalId, err, type LockKey, memoryLogger, ok, serviceError, type MemoryLogger, type Principal } from "@seroni/core";
+import { Ids, PrincipalId, err, memoryLogger, ok, serviceError, type MemoryLogger, type Principal } from "@seroni/core";
 import { TestClient, compileApp } from "@seroni/http";
-import { memoryLockStore, type Lease, type LockStore } from "@seroni/locks";
+import { LockStore, type LockDriver } from "@seroni/locks";
 import { FakeClock } from "@seroni/testing";
 import {
   JobResults,
@@ -22,6 +22,13 @@ const TS = "2026-10-09T12:00:00.000Z";
 const SECRET = "whsec-test-only";
 const EVENT = "orders:billing:invoice:created";
 const PRINCIPAL: Principal = { id: PrincipalId.of("prn_orders"), kind: "service", permissions: [] };
+
+const HELD_BY_US: LockDriver = {
+  id: Symbol("lock driver"),
+  tryAcquire: async () => ok({ acquired: true, fencingToken: 1n }),
+  refresh: async () => ok(true),
+  release: async () => ok(true),
+};
 
 interface Rig {
   readonly receivers: Receivers;
@@ -91,7 +98,7 @@ describe("what a receiver logs", () => {
 
   it("a job without a service principal is answered 503, not run, and says why", async () => {
     let ran = 0;
-    const r = rig({ servicePrincipal: undefined, tokenProvider: async () => ok("opaque-token") } as Partial<ReceiversOptions>);
+    const r = rig({ servicePrincipal: undefined, tokenProvider: async () => ok("opaque-token") });
     r.receivers.onDispatch(EVENT, () => (ran++, { kind: "ack" }) as never);
     r.receivers.onScheduledJob("nightly", () => (ran++, JobResults.success()));
     assert.equal((await r.dispatch()).status, 503);
@@ -129,20 +136,16 @@ describe("what a receiver logs", () => {
     assert.equal(thrown["error_type"], "TypeError");
     assert.equal((await one(() => undefined as never))["msg"], "scheduled job handler returned no result");
 
-    const broken = { ...memoryLockStore(), tryAcquire: async () => err({ kind: "unavailable", message: "connection refused" }) };
-    const refused = await one(() => JobResults.success(), { concurrent: false }, { lockStore: broken as unknown as LockStore });
+    const broken = new LockStore({ ...HELD_BY_US, tryAcquire: async () => err({ kind: "unavailable", message: "connection refused" }) });
+    const refused = await one(() => JobResults.success(), { concurrent: false }, { lockStore: broken });
     assert.match(String(refused["msg"]), /the overlap lock could not be taken/);
     assert.match(String(refused["error"]), /connection refused/);
   });
 
-  it("a run whose lock could not be given back: a warning with its key and the reason, and the run completes", async () => {
-    const { store } = memoryLockStore(FakeClock.atIso(NOW));
-    const stuck = {
-      tryAcquire: (key: LockKey, leaseMs: number) => store.tryAcquire(key, leaseMs),
-      refresh: (lease: Lease, leaseMs: number) => store.refresh(lease, leaseMs),
-      release: async () => err({ kind: "unavailable", message: "connection reset" }),
-    };
-    const r = rig({ lockStore: stuck as unknown as LockStore });
+  it("a run whose lock could not be given back: the lock store warns with its key and the reason, and the run completes", async () => {
+    const logger = memoryLogger();
+    const stuck = { ...HELD_BY_US, release: async () => err({ kind: "unavailable" as const, message: "connection reset" }) };
+    const r = rig({ lockStore: new LockStore(stuck, { clock: FakeClock.atIso(NOW), logger }) });
     let ran = 0;
     r.receivers.onScheduledJob("nightly", () => {
       ran++;
@@ -151,14 +154,11 @@ describe("what a receiver logs", () => {
     assert.equal((await r.fire({ concurrent: false })).status, 202);
     assert.equal(ran, 1);
     assert.deepEqual(errors(r.log), []);
-    const warned = r.log.records.filter((w) => w.level === "warn");
+    const warned = logger.records.filter((w) => w.level === "warn");
     assert.equal(warned.length, 1, JSON.stringify(warned));
     assert.equal(warned[0]?.msg, "could not release lock");
-    assert.equal(warned[0]?.fields["job_code"], "nightly");
-    assert.match(String(warned[0]?.fields["key"]), /nightly/);
+    assert.match(String(warned[0]?.fields["key"]), /scheduled-job:nightly/);
     assert.match(String(warned[0]?.fields["error"]), /connection reset/);
-    // the line carries the run's context, as the other lines of a run
-    assert.equal(warned[0]?.fields["causation_id"], "ins_1");
   });
 });
 

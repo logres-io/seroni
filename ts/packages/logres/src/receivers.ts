@@ -29,7 +29,7 @@ import {
   type Result,
 } from "@seroni/core";
 import type { Db, DbError, Tx } from "@seroni/db";
-import type { Lease, LockStore } from "@seroni/locks";
+import type { LockStore } from "@seroni/locks";
 import { json, problem, readBody, route, type Route } from "@seroni/http";
 import { validateSchema } from "@seroni/schema";
 import { isJobType, type JobType } from "@seroni/usecase";
@@ -115,7 +115,17 @@ export interface DispatchDelivery {
   readonly rawBody: string;
   readonly rawBodyBytes: Uint8Array;
   contextValue(key: string): string | undefined;
-  once<T>(db: Db, handlerName: string, work: (tx: Tx) => Promise<T>): Promise<Result<OnceResult<T>, DbError>>;
+  /**
+   * Runs `work` once per delivered job and `handlerName`, its writes and the record of it in one transaction.
+   * Work that fails is not done: an `err` rolls back and is returned, a throw rolls back and is thrown on, and
+   * a redelivery runs the work again. A failure that can never succeed is the handler's to answer with
+   * `DispatchResults.reject`.
+   */
+  once<T, E>(
+    db: Db,
+    handlerName: string,
+    work: (tx: Tx) => Promise<Result<T, E>>,
+  ): Promise<Result<OnceResult<T>, E | DbError>>;
 }
 
 export type DispatchResult =
@@ -233,12 +243,19 @@ export type ScheduledJobHandler = (
 
 export type ServiceTokenProvider = () => Promise<Result<string, string>>;
 
+type JobCompletion = { readonly status: "SUCCESS" | "FAILURE"; readonly result?: unknown };
+
 export interface ScheduledJobCompletionReporter {
-  complete(
-    instanceId: string,
-    payload: { readonly status: "SUCCESS" | "FAILURE"; readonly result?: unknown },
-  ): Promise<Result<void, string>>;
+  complete(instanceId: string, payload: JobCompletion): Promise<Result<void, string>>;
 }
+
+type JobRunFields = { readonly job_code: string; readonly instance_id: string; readonly correlation: string };
+
+/** How a job's handler ended; `cut-short` was reported while the handler still ran. */
+type JobEnd =
+  | { readonly kind: "returned"; readonly result: ScheduledJobResult | null | undefined }
+  | { readonly kind: "threw"; readonly thrown: unknown }
+  | { readonly kind: "cut-short"; readonly reported: Promise<void> };
 
 export interface ReceiversOptions {
   readonly application: string;
@@ -252,7 +269,7 @@ export interface ReceiversOptions {
   readonly scheduledJobsGate?: ReceiverGateConfig;
   readonly tokenProvider?: ServiceTokenProvider;
   /** Optional pre-resolved service principal (convenience for tests/standalone). */
-  readonly servicePrincipal?: Principal;
+  readonly servicePrincipal?: Principal | undefined;
   readonly lockStore?: LockStore;
   readonly completionReporter?: ScheduledJobCompletionReporter;
   readonly dispatchTimeoutMs?: number;
@@ -419,7 +436,7 @@ function formatNormalizedUtcIso(epochMs: number): string {
 /** The first outcome of a run goes on the job's span: a failure is an error, a skip because another run holds the lock is an outcome. */
 function recordJobOutcome(
   span: ActiveSpan | undefined,
-  payload: { readonly status: "SUCCESS" | "FAILURE"; readonly result?: unknown },
+  payload: JobCompletion,
 ): void {
   if (span === undefined) return;
   if (payload.status === "SUCCESS") {
@@ -449,6 +466,12 @@ function dispatchAnswer(result: DispatchResult): Response {
         "FlowCatalyst-Outcome": "reject",
       });
   }
+}
+
+/** Resolves when `signal` aborts; it stops listening once `until` has. */
+function whenAborted(signal: AbortSignal, until: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve();
+  return new Promise((resolve) => signal.addEventListener("abort", () => resolve(), { once: true, signal: until }));
 }
 
 function sleep(ms: number): Promise<void> {
@@ -486,6 +509,7 @@ export class Receivers {
     { readonly handler: ScheduledJobHandler; readonly alwaysConcurrent: boolean }
   >();
   readonly #backgroundTasks = new Set<Promise<void>>();
+  readonly #stopping = new AbortController();
   /** The declared job types it receives (`onJob`) or the definitions declare, by code. */
   readonly #jobTypes = new Map<string, KnownJobType>();
 
@@ -685,12 +709,23 @@ export class Receivers {
   }
 
   /**
-   * Waits for all in-flight asynchronous scheduled-job tasks to settle (for graceful shutdown / tests).
+   * Waits for all in-flight asynchronous scheduled-job tasks to settle, without stopping them.
    */
   async drainBackground(): Promise<void> {
     while (this.#backgroundTasks.size > 0) {
       await Promise.allSettled([...this.#backgroundTasks]);
     }
+  }
+
+  /**
+   * Shutdown: takes no more deliveries, interrupts the scheduled jobs that run (each is reported as failed,
+   * "interrupted") and resolves when their handlers have returned. `launch` bounds that wait by
+   * `app.shutdown.drain`, as it does for every shutdown hook.
+   */
+  async stop(): Promise<void> {
+    this.#ready = false;
+    this.#stopping.abort();
+    await this.drainBackground();
   }
 
   async #resolveServicePrincipal(): Promise<Result<Principal, string>> {
@@ -950,7 +985,7 @@ export class Receivers {
         }
         return undefined;
       },
-      once<T>(db: Db, handlerName: string, work: (tx: Tx) => Promise<T>) {
+      once<T, E>(db: Db, handlerName: string, work: (tx: Tx) => Promise<Result<T, E>>) {
         return runDispatchOnce(db, handlerName, jobId, work);
       },
     };
@@ -1151,6 +1186,11 @@ export class Receivers {
       );
     }
 
+    // `stop` may have come while the principal was awaited
+    if (!this.#ready) {
+      return problem(serviceError(503, "UNAVAILABLE", "the receivers are not ready"));
+    }
+
     const correlation = this.#resolveCorrelation(rawCorrelation);
     const made = deliveryContext(undefined, acting.value, this.application, correlation, instanceId);
     if (!made.ok) {
@@ -1199,14 +1239,13 @@ export class Receivers {
   async #reportCompletion(
     instanceId: string,
     tracksCompletion: boolean,
-    payload: { readonly status: "SUCCESS" | "FAILURE"; readonly result?: unknown },
+    payload: JobCompletion,
   ): Promise<void> {
     recordJobOutcome(activeSpan(), payload);
     if (!tracksCompletion || !this.#completionReporter) return;
     // 1 initial attempt + 3 retries = 4 total attempts
     for (let attempt = 1; attempt <= 4; attempt++) {
-      const res = await this.#completionReporter.complete(instanceId, payload);
-      if (res.ok) return;
+      if (await this.#sendCompletion(this.#completionReporter, instanceId, payload)) return;
       if (attempt < 4) {
         await sleep(this.#completionRetryDelayMs * 2 ** (attempt - 1));
       }
@@ -1216,221 +1255,159 @@ export class Receivers {
     });
   }
 
+  async #sendCompletion(reporter: ScheduledJobCompletionReporter, instanceId: string, payload: JobCompletion): Promise<boolean> {
+    try {
+      return (await reporter.complete(instanceId, payload)).ok;
+    } catch {
+      return false;
+    }
+  }
+
   async #runScheduledJobAsync(
     ctx: Context,
     reg: { readonly handler: ScheduledJobHandler; readonly alwaysConcurrent: boolean },
     base: Omit<ScheduledJobFiring, "fencingToken">,
   ): Promise<void> {
-    const run = { job_code: base.jobCode, instance_id: base.instanceId, correlation: base.correlationId };
+    const run: JobRunFields = { job_code: base.jobCode, instance_id: base.instanceId, correlation: base.correlationId };
+    const report = (payload: JobCompletion): Promise<void> =>
+      this.#reportCompletion(base.instanceId, base.tracksCompletion, payload);
     // alwaysConcurrent handler rejects exclusive firing
     if (reg.alwaysConcurrent && !base.concurrent) {
       this.#logger.error("scheduled job not run: it is registered alwaysConcurrent, and the platform asked for an exclusive run", run, ctx);
-      await this.#reportCompletion(base.instanceId, base.tracksCompletion, {
-        status: "FAILURE",
-        result: { skipped: true, reason: "not-registered-for-exclusive-run" },
-      });
-      return;
+      return report({ status: "FAILURE", result: { skipped: true, reason: "not-registered-for-exclusive-run" } });
+    }
+    if (base.concurrent) {
+      const end = await this.#runJobHandler(ctx, reg.handler, { ...base, fencingToken: null }, run, report);
+      return this.#reportJobEnd(ctx, end, run, report);
     }
 
-    let lease: Lease | null = null;
-    let fencingToken: bigint | null = null;
-
-    if (!base.concurrent) {
-      if (!this.#lockStore) {
-        await this.#reportCompletion(base.instanceId, base.tracksCompletion, {
-          status: "FAILURE",
-          result: { error: "the overlap lock could not be taken; the job did not run" },
-        });
-        return;
+    const locked = await this.#lockStore?.withLock(
+      LockKey.service(`scheduled-job:${base.jobCode}`),
+      this.#jobLockLeaseMs,
+      0,
+      (lease, lost) => this.#runJobHandler(ctx, reg.handler, { ...base, fencingToken: lease.fencingToken }, run, report, lost),
+    );
+    if (locked?.ok !== true) {
+      if (locked !== undefined) {
+        this.#logger.error("scheduled job not run: the overlap lock could not be taken", { ...run, ...errorFields(locked.error) }, ctx);
       }
-
-      const key = LockKey.service(`scheduled-job:${base.jobCode}`);
-      const acq = await this.#lockStore.tryAcquire(key, this.#jobLockLeaseMs);
-      if (!acq.ok) {
-        this.#logger.error("scheduled job not run: the overlap lock could not be taken", { ...run, ...errorFields(acq.error) }, ctx);
-        await this.#reportCompletion(base.instanceId, base.tracksCompletion, {
-          status: "FAILURE",
-          result: { error: "the overlap lock could not be taken; the job did not run" },
-        });
-        return;
-      }
-      if (acq.value.kind === "busy") {
-        this.#logger.info("scheduled job skipped: another run holds its lock", run, ctx);
-        await this.#reportCompletion(base.instanceId, base.tracksCompletion, {
-          status: "FAILURE",
-          result: { skipped: true, reason: "lock-held" },
-        });
-        return;
-      }
-      lease = acq.value.lease;
-      fencingToken = lease.fencingToken;
+      return report({ status: "FAILURE", result: { error: "the overlap lock could not be taken; the job did not run" } });
     }
+    const outcome = locked.value;
+    if (outcome.kind === "not-acquired") {
+      this.#logger.info("scheduled job skipped: another run holds its lock", run, ctx);
+      return report({ status: "FAILURE", result: { skipped: true, reason: "lock-held" } });
+    }
+    if (outcome.kind === "lost" && outcome.value?.kind !== "cut-short") return this.#reportLockLost(ctx, run, report);
+    if (outcome.value !== undefined) return this.#reportJobEnd(ctx, outcome.value, run, report);
+  }
 
-    const firing: ScheduledJobFiring = { ...base, fencingToken };
-    const timeoutMs =
-      base.timeoutSeconds !== null ? base.timeoutSeconds * 1000 : this.#jobTimeoutMs;
+  /**
+   * Runs the handler until it returns. A run that is cut short (its time is up, its lock is lost, the
+   * application stops) is reported at once and its handler told to stop, but this still waits for the
+   * handler: until then the overlap lock must be held, or the next firing would run beside it.
+   */
+  async #runJobHandler(
+    ctx: Context,
+    handler: ScheduledJobHandler,
+    firing: ScheduledJobFiring,
+    run: JobRunFields,
+    report: (payload: JobCompletion) => Promise<void>,
+    lockLost?: AbortSignal,
+  ): Promise<JobEnd> {
+    const interrupted = (): Promise<void> => {
+      this.#logger.warn("scheduled job interrupted: the application is stopping", run, ctx);
+      return report({ status: "FAILURE", result: { error: "interrupted: the application is stopping" } });
+    };
+    if (this.#stopping.signal.aborted) return { kind: "cut-short", reported: interrupted() };
 
-    const controller = new AbortController();
-    let timedOut = false;
+    const timeoutMs = firing.timeoutSeconds !== null ? firing.timeoutSeconds * 1000 : this.#jobTimeoutMs;
+    const cancel = new AbortController();
+    const decided = new AbortController();
+    const ended = (async (): Promise<JobEnd> => {
+      try {
+        return { kind: "returned", result: await handler(ctx, firing, cancel.signal) };
+      } catch (thrown: unknown) {
+        return { kind: "threw", thrown };
+      }
+    })();
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const timeoutPromise = new Promise<"__timeout__">((resolve) => {
-      timer = setTimeout(() => {
-        timedOut = true;
-        controller.abort();
-        resolve("__timeout__");
-      }, timeoutMs);
-    });
+    const first = await Promise.race([
+      ended,
+      new Promise<"timeout">((resolve) => (timer = setTimeout(() => resolve("timeout"), timeoutMs))),
+      whenAborted(this.#stopping.signal, decided.signal).then(() => "stopping" as const),
+      ...(lockLost !== undefined ? [whenAborted(lockLost, decided.signal).then(() => "lock-lost" as const)] : []),
+    ]);
+    clearTimeout(timer);
+    decided.abort();
+    if (typeof first !== "string") return first;
 
-    // Periodic lease refresh while running
-    let lockLost = false;
-    let refreshTimer: ReturnType<typeof setInterval> | undefined;
-    let resolveLockLost: (() => void) | undefined;
-    const lockLostPromise = new Promise<"__lock_lost__">((resolve) => {
-      resolveLockLost = () => resolve("__lock_lost__");
-    });
-
-    if (lease && this.#lockStore) {
-      const store = this.#lockStore;
-      const intervalMs = Math.max(50, Math.floor(this.#jobLockLeaseMs / 3));
-      refreshTimer = setInterval(() => {
-        if (!lease || lockLost) return;
-        void store.refresh(lease, this.#jobLockLeaseMs).then((r) => {
-          if (!r.ok || r.value.kind === "lost") {
-            lockLost = true;
-            controller.abort();
-            resolveLockLost?.();
-          } else {
-            lease = r.value.lease;
-          }
-        });
-      }, intervalMs);
+    cancel.abort();
+    let reported: Promise<void>;
+    switch (first) {
+      case "timeout":
+        this.#logger.error("scheduled job timed out", { ...run, timeout_ms: timeoutMs }, ctx);
+        reported = report({ status: "FAILURE", result: { error: `timed out after ${formatDurationCompact(timeoutMs)}` } });
+        break;
+      case "stopping":
+        reported = interrupted();
+        break;
+      case "lock-lost":
+        reported = this.#reportLockLost(ctx, run, report);
+        break;
     }
+    await ended;
+    return { kind: "cut-short", reported };
+  }
 
-    let handlerRes: ScheduledJobResult | null | undefined | "__timeout__" | "__lock_lost__";
-    let thrownError: unknown = undefined;
-    let didThrow = false;
+  #reportLockLost(ctx: Context, run: JobRunFields, report: (payload: JobCompletion) => Promise<void>): Promise<void> {
+    this.#logger.error("scheduled job lost its overlap lock while running; the run is reported as failed", run, ctx);
+    return report({ status: "FAILURE", result: { error: "the overlap lock was lost while the job ran" } });
+  }
 
-    try {
-      handlerRes = await Promise.race([
-        Promise.resolve().then(() => reg.handler(ctx, firing, controller.signal)),
-        timeoutPromise,
-        lockLostPromise,
-      ]);
-    } catch (e: unknown) {
-      didThrow = true;
-      thrownError = e;
-      handlerRes = undefined;
-    } finally {
-      if (timer !== undefined) clearTimeout(timer);
-      if (refreshTimer !== undefined) clearInterval(refreshTimer);
-    }
-
-    // Check if lock was lost before releasing
-    if (lease && this.#lockStore) {
-      if (!lockLost) {
-        const stillValid = await this.#lockStore.refresh(lease, this.#jobLockLeaseMs);
-        if (!stillValid.ok || stillValid.value.kind === "lost") {
-          lockLost = true;
-        } else {
-          lease = stillValid.value.lease;
-        }
-      }
-      // as Go's locks.With: a release that fails is logged, and the lease runs out by itself
-      const released = await this.#lockStore.release(lease);
-      if (!released.ok) {
-        this.#logger.warn("could not release lock", { ...run, key: lease.key.stored, ...errorFields(released.error) }, ctx);
-      }
-    }
-
-    if (lockLost || handlerRes === "__lock_lost__") {
-      this.#logger.error("scheduled job lost its overlap lock while running; the run is reported as failed", run, ctx);
-      await this.#reportCompletion(base.instanceId, base.tracksCompletion, {
-        status: "FAILURE",
-        result: { error: "the overlap lock was lost while the job ran" },
-      });
-      return;
-    }
-
-    if (timedOut || handlerRes === "__timeout__") {
-      this.#logger.error("scheduled job timed out", { ...run, timeout_ms: timeoutMs }, ctx);
-      await this.#reportCompletion(base.instanceId, base.tracksCompletion, {
-        status: "FAILURE",
-        result: { error: `timed out after ${formatDurationCompact(timeoutMs)}` },
-      });
-      return;
-    }
-
-    if (didThrow) {
-      this.#logger.error("scheduled job failed", { ...run, ...errorFields(thrownError) }, ctx);
+  /** Reports how a run ended, unless it was cut short and so reported already. */
+  async #reportJobEnd(
+    ctx: Context,
+    end: JobEnd,
+    run: JobRunFields,
+    report: (payload: JobCompletion) => Promise<void>,
+  ): Promise<void> {
+    if (end.kind === "cut-short") return end.reported;
+    if (end.kind === "threw") {
+      const { thrown } = end;
+      this.#logger.error("scheduled job failed", { ...run, ...errorFields(thrown) }, ctx);
       let msg = "Error";
-      if (thrownError instanceof Error) {
-        msg = thrownError.message && thrownError.message.trim().length > 0
-          ? thrownError.message
-          : thrownError.name || "Error";
-      } else if (typeof thrownError === "string" && thrownError.trim().length > 0) {
-        msg = thrownError;
+      if (thrown instanceof Error) {
+        msg = thrown.message && thrown.message.trim().length > 0 ? thrown.message : thrown.name || "Error";
+      } else if (typeof thrown === "string" && thrown.trim().length > 0) {
+        msg = thrown;
       }
-      await this.#reportCompletion(base.instanceId, base.tracksCompletion, {
-        status: "FAILURE",
-        result: { error: msg },
-      });
-      return;
+      return report({ status: "FAILURE", result: { error: msg } });
     }
-
-    if (!handlerRes) {
+    const { result } = end;
+    if (!result) {
       this.#logger.error("scheduled job handler returned no result", run, ctx);
-      await this.#reportCompletion(base.instanceId, base.tracksCompletion, {
-        status: "FAILURE",
-        result: { error: "the handler returned no result" },
-      });
-      return;
+      return report({ status: "FAILURE", result: { error: "the handler returned no result" } });
     }
-
-    if (handlerRes.status === "FAILURE") {
-      await this.#reportCompletion(base.instanceId, base.tracksCompletion, {
-        status: "FAILURE",
-        result: { error: handlerRes.error },
-      });
-      return;
-    }
-
-    // SUCCESS
-    if (handlerRes.result === undefined) {
-      await this.#reportCompletion(base.instanceId, base.tracksCompletion, {
-        status: "SUCCESS",
-      });
-      return;
-    }
+    if (result.status === "FAILURE") return report({ status: "FAILURE", result: { error: result.error } });
+    if (result.result === undefined) return report({ status: "SUCCESS" });
 
     let serialized: string;
     try {
-      serialized = JSON.stringify(handlerRes.result);
+      serialized = JSON.stringify(result.result);
       if (serialized === undefined) {
         throw new Error("undefined json");
       }
     } catch {
-      await this.#reportCompletion(base.instanceId, base.tracksCompletion, {
-        status: "SUCCESS",
-        result: { unserialisable: true },
-      });
-      return;
+      return report({ status: "SUCCESS", result: { unserialisable: true } });
     }
-
     if (serialized.length > MAX_JOB_RESULT_JSON_CHARS) {
-      await this.#reportCompletion(base.instanceId, base.tracksCompletion, {
+      return report({
         status: "SUCCESS",
-        result: {
-          truncated: true,
-          preview: serialized.slice(0, MAX_JOB_RESULT_JSON_CHARS),
-        },
+        result: { truncated: true, preview: serialized.slice(0, MAX_JOB_RESULT_JSON_CHARS) },
       });
-      return;
     }
-
-    await this.#reportCompletion(base.instanceId, base.tracksCompletion, {
-      status: "SUCCESS",
-      result: handlerRes.result,
-    });
+    return report({ status: "SUCCESS", result: result.result });
   }
 
   /**

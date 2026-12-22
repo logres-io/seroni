@@ -57,10 +57,10 @@ export interface TableToolbarProps {
 /** table-toolbar.md's state part props (`table-toolbar-state`). */
 export interface TableToolbarStateProps {
   readonly formId: string;
-  readonly hidden?: readonly HiddenField[];
-  readonly clearHref?: string;
-  readonly clearAttrs?: Attrs;
-  readonly activeFilterCount?: number;
+  readonly hidden?: readonly HiddenField[] | undefined;
+  readonly clearHref?: string | undefined;
+  readonly clearAttrs?: Attrs | undefined;
+  readonly activeFilterCount?: number | undefined;
   /** Renders the Filters button (the toolbar has a filters popover). */
   readonly filters?: boolean;
 }

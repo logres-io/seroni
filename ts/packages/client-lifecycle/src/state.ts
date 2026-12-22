@@ -116,45 +116,45 @@ export interface Client {
   /** When the row was first inserted. */
   readonly firstSeenAt: Instant;
   /** When onboarding hooks finished. */
-  readonly onboardedAt?: Instant;
+  readonly onboardedAt?: Instant | undefined;
   /** Last suspension instant. */
-  readonly suspendedAt?: Instant;
+  readonly suspendedAt?: Instant | undefined;
   /** Last resume instant. */
-  readonly resumedAt?: Instant;
+  readonly resumedAt?: Instant | undefined;
   /** Open offboarding id (`cof_...`). */
-  readonly offboardingId?: string;
+  readonly offboardingId?: string | undefined;
   /** When the platform announced the offboarding. */
-  readonly offboardingAnnouncedAt?: Instant;
+  readonly offboardingAnnouncedAt?: Instant | undefined;
   /** Platform offboarding deadline date. */
-  readonly offboardDate?: Instant;
+  readonly offboardDate?: Instant | undefined;
   /** When the purge starts. */
-  readonly purgeAt?: Instant;
+  readonly purgeAt?: Instant | undefined;
   /** Operator principal who confirmed a near date. */
-  readonly dateConfirmedBy?: string;
+  readonly dateConfirmedBy?: string | undefined;
   /** When the offboarding export succeeded. */
-  readonly exportedAt?: Instant;
+  readonly exportedAt?: Instant | undefined;
   /** Run id of the offboarding export. */
-  readonly exportRunId?: string;
+  readonly exportRunId?: string | undefined;
   /** Latest export run id of any kind (`GET {base}/client-export`). */
-  readonly latestExportRunId?: string;
+  readonly latestExportRunId?: string | undefined;
   /** Operator principal who forced a purge without an export. */
-  readonly purgeForcedBy?: string;
+  readonly purgeForcedBy?: string | undefined;
   /** When `PURGING` started. */
-  readonly purgeStartedAt?: Instant;
+  readonly purgeStartedAt?: Instant | undefined;
   /** When the client's data key was destroyed. */
-  readonly keyDestroyedAt?: Instant;
+  readonly keyDestroyedAt?: Instant | undefined;
   /** When `PURGED` completed. */
-  readonly purgedAt?: Instant;
+  readonly purgedAt?: Instant | undefined;
   /** Long-run id of the transition currently under way. */
-  readonly runId?: string;
+  readonly runId?: string | undefined;
   /** Transition name of `runId` (`onboard`, `suspend`, `resume`, `purge`). */
-  readonly runTransition?: string;
+  readonly runTransition?: string | undefined;
   /** Transition waiting for `runId` to end. */
-  readonly pendingTransition?: string;
+  readonly pendingTransition?: string | undefined;
   /** Failure code of the last failure (never a message). */
-  readonly failureCode?: string;
+  readonly failureCode?: string | undefined;
   /** When the last failure was recorded. */
-  readonly failureAt?: Instant;
+  readonly failureAt?: Instant | undefined;
   /** Number of consecutive transition failures. */
   readonly failures: number;
   /** Row creation timestamp. */

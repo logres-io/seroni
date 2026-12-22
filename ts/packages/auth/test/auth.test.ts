@@ -455,7 +455,7 @@ describe("@seroni/auth — conformance vectors", () => {
         manager: new SessionManager(memorySessionStore()),
         cookies: new CookieNames(true),
         failurePage: vec.failurePage,
-        rateLimiter: c.condition === "RATE_LIMITED" ? limiter : undefined,
+        ...(c.condition === "RATE_LIMITED" ? { rateLimiter: limiter } : {}),
       });
 
       const compiled = compileApp({ routes });

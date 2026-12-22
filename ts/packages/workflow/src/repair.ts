@@ -1,5 +1,5 @@
 import { ClientId, CorrelationId, PrincipalId, createContext, type Context } from "@seroni/core";
-import { REPAIR_PAGE, REPAIR_PRINCIPAL } from "./constants.ts";
+import { MAX_STEP_TIMEOUT_MS, REPAIR_PAGE, REPAIR_PRINCIPAL } from "./constants.ts";
 import type { EngineCore } from "./core.ts";
 import { num, str, ts } from "./db.ts";
 import { SELECT_OVERDUE } from "./record.ts";
@@ -15,7 +15,7 @@ interface Overdue {
 
 /**
  * One pass of the repair loop: every active run overdue by more than `workflow.repair-grace`
- * (wake time, deadline, a queued start or an unconsumed signal that nothing acted on) is given the
+ * (wake time, deadline, a queued start, a lost hand-over or an unconsumed signal that nothing acted on) is given the
  * delivery its lost wake job would have made. Returns how many runs it advanced and the failures
  * of single runs, after every run was tried.
  */
@@ -23,12 +23,14 @@ export async function repairPass(
   core: EngineCore,
   signal?: AbortSignal,
 ): Promise<{ readonly repaired: number; readonly failures: readonly string[] }> {
-  const before = ts(core.clock.now() - core.repairGraceMs);
+  const overdue = core.clock.now() - core.repairGraceMs;
+  const before = ts(overdue);
+  const runningBefore = ts(overdue - MAX_STEP_TIMEOUT_MS);
   let repaired = 0;
   let after = "";
   const failures: string[] = [];
   while (signal?.aborted !== true) {
-    const res = await core.db.query(SELECT_OVERDUE, [before, after, REPAIR_PAGE]);
+    const res = await core.db.query(SELECT_OVERDUE, [before, after, REPAIR_PAGE, runningBefore]);
     if (!res.ok) {
       failures.push(res.error.message);
       break;

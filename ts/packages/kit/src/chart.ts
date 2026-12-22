@@ -288,13 +288,13 @@ function textOr(cx: RenderContext, v: string | undefined, key: string): string {
 }
 
 interface Shell {
-  readonly title?: string;
-  readonly id?: string;
-  readonly class?: string;
-  readonly hideTitle?: boolean;
+  readonly title?: string | undefined;
+  readonly id?: string | undefined;
+  readonly class?: string | undefined;
+  readonly hideTitle?: boolean | undefined;
   readonly series: readonly ChartSeries[];
-  readonly dataLabel?: string;
-  readonly categoryLabel?: string;
+  readonly dataLabel?: string | undefined;
+  readonly categoryLabel?: string | undefined;
 }
 
 function figure(s: Shell, p: Plot): Html {

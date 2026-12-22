@@ -869,7 +869,8 @@ export class S3ObjectStore implements ObjectStore, Presigner, Streamer, Lister, 
 
     const abortIfStarted = async (): Promise<void> => {
       if (upload) {
-        await this.abortUpload(upload).catch(() => {});
+        // the write has failed already; the module's clean-up aborts an upload that this leaves behind
+        void (await this.abortUpload(upload).catch(() => {}));
       }
     };
 
@@ -1223,7 +1224,8 @@ export class S3ObjectStore implements ObjectStore, Presigner, Streamer, Lister, 
     const total = totalRes.value;
     const limitCheck = checkStreamSize(total, this.#maxStreamBytes);
     if (!limitCheck.ok) {
-      await this.abortUpload(upload).catch(() => {});
+      // the module's clean-up aborts an upload that this leaves behind
+      void (await this.abortUpload(upload).catch(() => {}));
       return limitCheck;
     }
 

@@ -1,8 +1,10 @@
 import {
   CorrelationId,
+  errorFields,
   instantFromMillis,
   withCorrelation,
   type Context,
+  type Result,
 } from "@seroni/core";
 import { attrInt, attrStr, currentSpan, traced } from "@seroni/trace";
 import {
@@ -41,7 +43,7 @@ import {
   toRecord,
   type RunRecord,
 } from "./record.ts";
-import type { Tx } from "@seroni/db";
+import type { DbError, Tx } from "@seroni/db";
 
 /**
  * What to answer the platform for a delivery: acknowledge it (no `retryInMs`), or deliver it
@@ -106,7 +108,7 @@ export async function deliverRun(
   try {
     for (;;) {
       if (signal?.aborted === true) return { ok: true, value: idle(retryIn(1000)) };
-      const t = await turn(core, ctx, d, began);
+      const t = await turn(core, ctx, d, began, signal);
       if (t.workflow !== "" && t.state !== undefined) {
         span?.setAttrs([
           attrStr("fw.workflow.kind", t.workflow),
@@ -127,10 +129,10 @@ function runCtx(ctx: Context, rec: RunRecord): Context {
   return corr.ok ? withCorrelation(ctx, corr.value) : ctx;
 }
 
-async function turn(core: EngineCore, ctx: Context, d: Delivery, began: number): Promise<Turn> {
+async function turn(core: EngineCore, ctx: Context, d: Delivery, began: number, signal: AbortSignal | undefined): Promise<Turn> {
   const t = await Txn.begin(core.db);
   try {
-    return await turnBody(core, ctx, d, began, t);
+    return await turnBody(core, ctx, d, began, t, signal);
   } finally {
     await t.close();
   }
@@ -193,7 +195,7 @@ function buildMeta(rec: RunRecord, nowMs: number, attrs: Map<string, string>): R
   };
 }
 
-async function turnBody(core: EngineCore, ctx: Context, d: Delivery, began: number, t: Txn): Promise<Turn> {
+async function turnBody(core: EngineCore, ctx: Context, d: Delivery, began: number, t: Txn, signal: AbortSignal | undefined): Promise<Turn> {
   const tx = t.tx;
   if (!(await takeLock(tx, d.run))) return { ...idle({ retryInMs: BUSY_DELAY_MS }) };
   const rec = await readRecord(tx, d.run, ctx.client);
@@ -308,7 +310,7 @@ async function turnBody(core: EngineCore, ctx: Context, d: Delivery, began: numb
       const attempt = rec.stateAttempts + 1;
       const snapshot: RunRecord = { ...rec };
       await t.close();
-      return execExternalState(core, ctx, snapshot, def, sd, facts, attempt, began);
+      return execExternalState(core, ctx, snapshot, def, sd, facts, attempt, began, signal);
     }
     default:
       return endRun(core, ctx, t, rec, "FAILED", Codes.UNKNOWN_STATE, "Unsupported state kind.", "", now);
@@ -346,11 +348,10 @@ async function execTxState(
   try {
     tr = await traced(
       `workflow.state ${sd.name}`,
-      () => (sd.runTx as NonNullable<StateDef["runTx"]>)(facts, t.tx),
+      () => inHandlersTx(t.tx, (tx) => (sd.runTx as NonNullable<StateDef["runTx"]>)(facts, tx)),
       { attrs: [attrStr("fw.workflow.state_kind", sd.kind), attrInt("fw.workflow.attempt", rec.stateAttempts + 1)] },
     );
   } catch (e: unknown) {
-    if (e instanceof DbFailure) throw e;
     failure = e;
   }
   const finishedAt = core.clock.now();
@@ -362,6 +363,29 @@ async function execTxState(
   return applyTransition(core, ctx, t, rec, def, sd, tr, "", "", startedAt, finishedAt, began);
 }
 
+/**
+ * Runs a handler with the transaction it writes in. A statement that PostgreSQL refused aborts the
+ * transaction, and here it comes back as an `err` that a handler may overlook: the transition could not be
+ * written any more, so the attempt has failed then, whatever the handler returned.
+ */
+async function inHandlersTx<T>(tx: Tx, run: (tx: Tx) => Promise<T>): Promise<T> {
+  let refused: DbError | undefined;
+  const watch = async <R extends Result<unknown, DbError>>(statement: Promise<R>): Promise<R> => {
+    const res = await statement;
+    if (!res.ok) refused = res.error;
+    return res;
+  };
+  const out = await run({
+    ...tx,
+    query: (sql, params) => watch(tx.query(sql, params)),
+    execute: (sql, params) => watch(tx.execute(sql, params)),
+    execSimple: (sql) => watch(tx.execSimple(sql)),
+  });
+  // asked, for a handler that went back to a savepoint has a transaction that works
+  if (refused !== undefined && !(await tx.query("SELECT 1")).ok) throw new DbFailure(refused);
+  return out;
+}
+
 async function execExternalState(
   core: EngineCore,
   ctx: Context,
@@ -371,17 +395,15 @@ async function execExternalState(
   facts: RunFacts,
   attempt: number,
   began: number,
+  delivery: AbortSignal | undefined,
 ): Promise<Turn> {
   const startedAt = core.clock.now();
-  const signal = AbortSignal.timeout(sd.stepTimeoutMs);
   let tr: ErasedTransition | undefined;
   let failure: unknown;
   try {
-    tr = await traced(
-      `workflow.state ${sd.name}`,
-      () => withAbort(signal, (sd.runExternal as NonNullable<StateDef["runExternal"]>)(facts, attempt, sd.maxAttempts, signal)),
-      { attrs: [attrStr("fw.workflow.state_kind", sd.kind), attrInt("fw.workflow.attempt", attempt)] },
-    );
+    tr = await traced(`workflow.state ${sd.name}`, () => callExternal(sd, facts, attempt, delivery), {
+      attrs: [attrStr("fw.workflow.state_kind", sd.kind), attrInt("fw.workflow.attempt", attempt)],
+    });
   } catch (e: unknown) {
     failure = e;
   }
@@ -390,45 +412,69 @@ async function execExternalState(
   if (tr === undefined) {
     return handleStateFailure(core, ctx, rec, def, sd, failure, startedAt, finishedAt);
   }
+  const done = tr;
+  return recordOutcome(core, ctx, rec, (t, fresh) => applyTransition(core, ctx, t, fresh, def, sd, done, "", "", startedAt, finishedAt, began));
+}
 
-  // re-take the run's lock and check it has not moved before the outcome is committed
-  const t = await Txn.begin(core.db);
+/**
+ * One attempt of an external state, for no longer than its step timeout. The handler's signal fires at the
+ * step timeout, or before it with the delivery's own; a handler that is finishing then still has the rest
+ * of its time. An attempt that passes the step timeout has failed whatever its handler does: what one that
+ * ignores its signal returns later is dropped.
+ */
+async function callExternal(
+  sd: StateDef,
+  facts: RunFacts,
+  attempt: number,
+  delivery: AbortSignal | undefined,
+): Promise<ErasedTransition> {
+  const step = new AbortController();
+  const signal = delivery === undefined ? step.signal : AbortSignal.any([delivery, step.signal]);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      const reason = new DOMException("the attempt passed the state's step timeout", "TimeoutError");
+      // rejected before the handler hears of it: a fatal error made of a call that was cut off says nothing
+      reject(reason);
+      step.abort(reason);
+    }, sd.stepTimeoutMs);
+  });
   try {
-    if (!(await takeLock(t.tx, rec.id))) return idle({ retryInMs: BUSY_DELAY_MS });
-    const fresh = await readRecord(t.tx, rec.id, rec.client);
-    if (
-      fresh === undefined ||
-      isTerminal(fresh.state) ||
-      fresh.transitions !== rec.transitions ||
-      fresh.currentState !== rec.currentState
-    ) {
-      return { ...idle(ACK), workflow: rec.workflow, state: rec.state, current: rec.currentState };
-    }
-    return await applyTransition(core, ctx, t, fresh, def, sd, tr, "", "", startedAt, finishedAt, began);
+    const run = sd.runExternal as NonNullable<StateDef["runExternal"]>;
+    return await Promise.race([timedOut, run(facts, attempt, sd.maxAttempts, signal)]);
   } finally {
-    await t.close();
+    clearTimeout(timer);
   }
 }
 
-/** Rejects when `signal` aborts, so a handler that ignores its signal still times out. */
-function withAbort<T>(signal: AbortSignal, work: Promise<T>): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const onAbort = (): void => reject(new Error("workflow: the step timed out"));
-    if (signal.aborted) {
-      onAbort();
-      return;
+/**
+ * Records what an attempt led to when it no longer holds the run: an external state's, which ran without the
+ * lock, and any failed attempt's, whose transaction is rolled back. `record` gets a new transaction that
+ * holds the run's lock, and the run as it is now.
+ *
+ * Delivery is at least once, so another delivery may have run the same state meanwhile. `rec` is the run as
+ * the attempt began: when it has moved on since, or has ended, the state it was in is decided already, and
+ * this outcome is dropped, success and failure alike (workflows contract section 7a, item 2).
+ */
+function recordOutcome(
+  core: EngineCore,
+  ctx: Context,
+  rec: RunRecord,
+  record: (t: Txn, fresh: RunRecord) => Promise<Turn>,
+): Promise<Turn> {
+  return inTxn(core.db, async (t) => {
+    if (!(await takeLock(t.tx, rec.id))) return idle({ retryInMs: BUSY_DELAY_MS });
+    const fresh = await readRecord(t.tx, rec.id, rec.client);
+    if (fresh === undefined) return { ...idle(ACK), workflow: rec.workflow, state: rec.state, current: rec.currentState };
+    if (isTerminal(fresh.state) || fresh.transitions !== rec.transitions || fresh.currentState !== rec.currentState) {
+      core.logger.info(
+        "workflow: the run moved on while this attempt ran; its outcome is dropped",
+        { run: rec.id, workflow: rec.workflow, state: rec.currentState },
+        ctx,
+      );
+      return { ...idle(ACK), workflow: fresh.workflow, state: fresh.state, current: fresh.currentState };
     }
-    signal.addEventListener("abort", onAbort, { once: true });
-    work.then(
-      (v) => {
-        signal.removeEventListener("abort", onAbort);
-        resolve(v);
-      },
-      (e: unknown) => {
-        signal.removeEventListener("abort", onAbort);
-        reject(e);
-      },
-    );
+    return record(t, fresh);
   });
 }
 
@@ -447,7 +493,12 @@ async function execWaitState(
   let ws;
   try {
     ws = (sd.runWait as NonNullable<StateDef["runWait"]>)(facts);
-  } catch {
+  } catch (e: unknown) {
+    core.logger.error(
+      "workflow: the wait's function failed; the run ends",
+      { run: rec.id, workflow: rec.workflow, state: sd.name, ...errorFields(e) },
+      ctx,
+    );
     return endRun(core, ctx, t, rec, "FAILED", Codes.DECODE_FAILED, "Failed to evaluate wait state.", "", startedAt);
   }
   if (ws.branches.length === 0) {
@@ -459,44 +510,9 @@ async function execWaitState(
     return endRun(core, ctx, t, rec, "FAILED", Codes.UNDECLARED_TRANSITION, `Wait state "${sd.name}" names the undeclared timeout target "${ws.timeout.target}".`, "", startedAt);
   }
   const tokens = ws.branches.map((b) => b.token);
-  const byToken = new Map(ws.branches.map((b) => [b.token, b]));
 
-  // an already buffered (or just arrived) unconsumed resume on any branch
-  const buffered = await rows(tx, selectNextResume(tokens.length), [rec.id, ...tokens]);
-  const sig = buffered[0];
-  if (sig !== undefined) {
-    const token = str(sig["token"]);
-    const seq = Number(sig["seq"]);
-    const now = core.clock.now();
-    await exec(tx, MARK_RESUME_CONSUMED, [rec.id, token, seq, ts(now)]);
-    await endWait(tx, rec, ws, tokens, now);
-    if (rec.state === "WAITING") {
-      core.metrics.waitTime.labels(rec.workflow, sd.name).recordSeconds(secs(now - rec.updatedAt));
-    }
-    const resumeTp = str(sig["traceparent"]);
-    if (resumeTp !== "") currentSpan()?.setAttr(attrStr("fw.workflow.resume_traceparent", resumeTp));
-    const resumedBy = str(sig["resumed_by"]);
-    const rawPayload = sig["payload"] === null || sig["payload"] === undefined ? undefined : str(sig["payload"]);
-    const branch = byToken.get(token);
-    let tr: ErasedTransition | undefined;
-    let failure: unknown;
-    if (branch === undefined) {
-      failure = new Error("workflow: a signal for a token the state does not wait for");
-    } else {
-      try {
-        tr = await branch.handle(facts, tx, token, resumedBy === "" ? undefined : resumedBy, rawPayload);
-      } catch (e: unknown) {
-        if (e instanceof DbFailure) throw e;
-        failure = e;
-      }
-    }
-    const finishedAt = core.clock.now();
-    if (tr === undefined) {
-      await t.close();
-      return handleStateFailure(core, ctx, rec, def, sd, failure, startedAt, finishedAt);
-    }
-    return applyTransition(core, ctx, t, rec, def, sd, tr, token, resumedBy, startedAt, finishedAt, began);
-  }
+  const signalled = await takeSignal(core, ctx, t, rec, def, sd, facts, ws, startedAt, began);
+  if (signalled !== undefined) return signalled;
 
   // no signal yet: already waiting and the timeout has elapsed -> the timeout transition
   if (rec.state === "WAITING") {
@@ -509,7 +525,12 @@ async function execWaitState(
         if (ws.timeout.update !== undefined) {
           try {
             nextData = ws.timeout.update(rec.data);
-          } catch {
+          } catch (e: unknown) {
+            core.logger.error(
+              "workflow: the wait's timeout-data function failed; the run ends",
+              { run: rec.id, workflow: rec.workflow, state: sd.name, ...errorFields(e) },
+              ctx,
+            );
             return endRun(core, ctx, t, rec, "FAILED", Codes.DECODE_FAILED, "Failed to update data on wait timeout.", "", now);
           }
         }
@@ -568,6 +589,13 @@ async function execWaitState(
       return endRun(core, ctx, t, rec, "FAILED", Codes.TOKEN_IN_USE, `Wait token "${b.token}" is owned by another active workflow.`, "", now);
     }
   }
+
+  // Look again. A resume of a token the run claimed beforehand that committed since the first look saw a run
+  // that was not waiting yet, so it wrote no wake-up. From here on this transaction holds the wait rows: any
+  // later resume waits for it and then sees a waiting run.
+  const arrived = await takeSignal(core, ctx, t, rec, def, sd, facts, ws, startedAt, began);
+  if (arrived !== undefined) return arrived;
+
   const nextSeq = timeoutAt !== undefined ? rec.dispatchSeq + 1 : rec.dispatchSeq;
   await exec(
     tx,
@@ -611,6 +639,56 @@ async function execWaitState(
   await t.commit();
   core.metrics.transitions.labels(rec.workflow, sd.name, "wait").inc();
   return { ...idle(ACK), workflow: rec.workflow, state: "WAITING", current: rec.currentState, changed: true };
+}
+
+/**
+ * Takes the oldest signal stored for one of the wait's tokens: consumes it, ends the wait and runs the
+ * signal's handler, all in `t`. Undefined when no signal is stored.
+ */
+async function takeSignal(
+  core: EngineCore,
+  ctx: Context,
+  t: Txn,
+  rec: RunRecord,
+  def: WorkflowDef,
+  sd: StateDef,
+  facts: RunFacts,
+  ws: ErasedWait,
+  startedAt: number,
+  began: number,
+): Promise<Turn | undefined> {
+  const tx = t.tx;
+  const tokens = ws.branches.map((b) => b.token);
+  const sig = (await rows(tx, selectNextResume(tokens.length), [rec.id, ...tokens]))[0];
+  if (sig === undefined) return undefined;
+  const token = str(sig["token"]);
+  const seq = Number(sig["seq"]);
+  const now = core.clock.now();
+  await exec(tx, MARK_RESUME_CONSUMED, [rec.id, token, seq, ts(now)]);
+  await endWait(tx, rec, ws, tokens, now);
+  if (rec.state === "WAITING") {
+    core.metrics.waitTime.labels(rec.workflow, sd.name).recordSeconds(secs(now - rec.updatedAt));
+  }
+  const resumeTp = str(sig["traceparent"]);
+  if (resumeTp !== "") currentSpan()?.setAttr(attrStr("fw.workflow.resume_traceparent", resumeTp));
+  const resumedBy = str(sig["resumed_by"]);
+  const rawPayload = sig["payload"] === null || sig["payload"] === undefined ? undefined : str(sig["payload"]);
+  let tr: ErasedTransition | undefined;
+  let failure: unknown;
+  try {
+    // the last of two branches with one token, as a map of them would have it
+    const branch = ws.branches.findLast((b) => b.token === token);
+    if (branch === undefined) throw new Error("workflow: a signal for a token the state does not wait for");
+    tr = await inHandlersTx(tx, (own) => branch.handle(facts, own, token, resumedBy === "" ? undefined : resumedBy, rawPayload));
+  } catch (e: unknown) {
+    failure = e;
+  }
+  const finishedAt = core.clock.now();
+  if (tr === undefined) {
+    await t.close();
+    return handleStateFailure(core, ctx, rec, def, sd, failure, startedAt, finishedAt);
+  }
+  return applyTransition(core, ctx, t, rec, def, sd, tr, token, resumedBy, startedAt, finishedAt, began);
 }
 
 /**
@@ -797,13 +875,8 @@ async function handleStateFailure(
   startedAt: number,
   finishedAt: number,
 ): Promise<Turn> {
-  return inTxn(core.db, async (t) => {
+  return recordOutcome(core, ctx, rec, async (t, fresh) => {
     const tx = t.tx;
-    if (!(await takeLock(tx, rec.id))) return idle({ retryInMs: BUSY_DELAY_MS });
-    const fresh = await readRecord(tx, rec.id, rec.client);
-    if (fresh === undefined || isTerminal(fresh.state)) {
-      return { ...idle(ACK), workflow: rec.workflow, state: rec.state, current: rec.currentState };
-    }
     const isFatal = stateErr instanceof FatalError;
     const raDelay = stateErr instanceof RetryAfterError ? stateErr.delayMs : 0;
     const attempts = fresh.stateAttempts + 1;

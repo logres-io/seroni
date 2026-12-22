@@ -29,7 +29,7 @@ export interface SseOptions {
   readonly heartbeatMs?: number;
   /** The reconnection delay sent first (default 3000 ms). */
   readonly retryMs?: number;
-  /** Called once when the stream ends; `error` is set for "replay-failed" and "bad-event" (the response has begun, so it cannot be answered). */
+  /** Called once when the stream ends; `error` is set for "replay-failed", "bad-event" and a "source" that failed (the response has begun, so it cannot be answered). */
   readonly onEnd?: (reason: SseEndReason, error?: Error) => void;
 }
 
@@ -83,7 +83,9 @@ class EndStream extends Error {
 /**
  * A text/event-stream response: headers, a `retry:` field, the replay after the client's Last-Event-ID,
  * then the live events (each once, ids already sent are skipped), `: ping` while idle. It ends when the
- * client goes, the live source ends, the drain begins or the replay fails.
+ * client goes, the live source ends or the drain begins. When the replay or the live source fails, or an
+ * event is malformed, the body fails with that error: it is logged, and the server cuts the connection off
+ * (http contract section 8), upon which the client connects again.
  *
  * Backpressure: the live source is read one event at a time, and only when the client has read the
  * last chunk, so a slow client buffers nothing here; bound the source with `sseQueue`. The response is
@@ -113,7 +115,8 @@ export function sseResponse(source: SseSource, opts: SseOptions = {}): Response 
       // an observer must not break the stream
     }
     try {
-      controllerRef?.close();
+      if (error === undefined) controllerRef?.close();
+      else controllerRef?.error(error);
     } catch {
       // already closed or cancelled
     }
@@ -230,7 +233,7 @@ export function sseResponse(source: SseSource, opts: SseOptions = {}): Response 
           controller.enqueue(enc.encode(r.value));
         } catch (e: unknown) {
           if (e instanceof EndStream) finish(e.reason, e.cause2);
-          else finish("client", e instanceof Error ? e : new Error(String(e)));
+          else finish("source", e instanceof Error ? e : new Error(String(e)));
         }
       },
       cancel() {

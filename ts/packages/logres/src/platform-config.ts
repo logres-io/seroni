@@ -69,14 +69,14 @@ export type PlatformConfigClientOptions = PlatformConfigClientSource & {
 export interface ListPlatformConfigOptions {
   readonly section?: string;
   readonly clientId?: string;
-  readonly bypassCache?: boolean;
+  readonly bypassCache?: boolean | undefined;
 }
 
 export interface GetPlainConfigOptions {
   readonly clientId?: string;
   /** When `true` and no client-scoped property exists, falls back to the global property. Default `true`. */
   readonly fallbackToGlobal?: boolean;
-  readonly bypassCache?: boolean;
+  readonly bypassCache?: boolean | undefined;
 }
 
 function resolvePlatform(opts: PlatformConfigClientOptions): PlatformClient {
@@ -211,7 +211,7 @@ export class PlatformConfigClient {
    * using the bounded TTL cache (and stale-on-error fallback if configured).
    */
   async getSnapshot(opts?: {
-    readonly bypassCache?: boolean;
+    readonly bypassCache?: boolean | undefined;
   }): Promise<Result<PlatformConfigSnapshot, PlatformError>> {
     const now = this.#clock.monotonicMs();
     if (!opts?.bypassCache && this.#cacheTtlMs > 0 && this.#cached) {
@@ -399,7 +399,7 @@ export function platformConfigPermissions(application: string): PlatformConfigPe
 }
 
 export interface PlatformConfigAdminCaller {
-  readonly principalId?: string;
+  readonly principalId?: string | undefined;
   readonly client?: string;
   readonly permissions: readonly string[];
 }

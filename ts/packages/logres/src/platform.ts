@@ -73,25 +73,25 @@ export interface RevealedPlatformSecret {
 export interface SetPlatformConfigPropertyInput {
   readonly section: string;
   readonly property: string;
-  readonly clientId?: string | null;
+  readonly clientId?: string | null | undefined;
   readonly value: string;
   readonly valueType: PlatformConfigValueType;
-  readonly description?: string;
-  readonly onBehalfOf?: string | null;
+  readonly description?: string | undefined;
+  readonly onBehalfOf?: string | null | undefined;
 }
 
 export interface DeletePlatformConfigPropertyInput {
   readonly section: string;
   readonly property: string;
-  readonly clientId?: string | null;
-  readonly onBehalfOf?: string | null;
+  readonly clientId?: string | null | undefined;
+  readonly onBehalfOf?: string | null | undefined;
 }
 
 export interface RevealPlatformConfigSecretInput {
   readonly section: string;
   readonly property: string;
-  readonly clientId?: string | null;
-  readonly onBehalfOf?: string | null;
+  readonly clientId?: string | null | undefined;
+  readonly onBehalfOf?: string | null | undefined;
 }
 
 // ---------------------------------------------------------------------------
@@ -106,8 +106,8 @@ export interface PlatformClientOptions {
   readonly subscriptionTargetBaseUrl?: string | null;
   readonly receiversPath?: string;
   readonly receiversEnabled?: boolean;
-  readonly clock?: Clock;
-  readonly logger?: Logger;
+  readonly clock?: Clock | undefined;
+  readonly logger?: Logger | undefined;
 }
 
 export interface PlatformExchangeOptions {
@@ -115,7 +115,7 @@ export interface PlatformExchangeOptions {
   readonly query?: Readonly<Record<string, string | readonly string[]>>;
   readonly headers?: Readonly<Record<string, string>>;
   readonly json?: unknown;
-  readonly onBehalfOf?: string | null;
+  readonly onBehalfOf?: string | null | undefined;
   readonly classifyRejected?: boolean;
   readonly expectJson?: boolean;
   readonly signal?: AbortSignal;
@@ -487,7 +487,7 @@ export class PlatformClient implements ScheduledJobCompletionReporter {
     section: string,
     property: string,
     clientId?: string | null,
-    opts?: { readonly onBehalfOf?: string | null },
+    opts?: { readonly onBehalfOf?: string | null | undefined },
   ): Promise<Result<RevealedPlatformSecret, PlatformError>> {
     const clientRef = clientId ? clientId.trim() : "";
     const query: Record<string, string> = {};

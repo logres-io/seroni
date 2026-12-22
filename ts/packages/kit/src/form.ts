@@ -160,7 +160,7 @@ function formDialogFooter(p: FormDialogProps): Html {
 /** form-dialog.md (part form-dialog-error) props. */
 export interface FormDialogErrorProps {
   readonly dialogId: string;
-  readonly message?: string;
+  readonly message?: string | undefined;
 }
 
 /** The form-level error region: always present so a failed submit patches it by id; empty without a message. */
@@ -282,7 +282,7 @@ export function Autocomplete(p: AutocompleteProps): Html {
 export interface AutocompleteOptionsProps {
   /** The datalist id (`{input id}-options`). */
   readonly id: string;
-  readonly options?: readonly Option[];
+  readonly options?: readonly Option[] | undefined;
 }
 
 /** The datalist; the search endpoint answers with it, patched by id. */

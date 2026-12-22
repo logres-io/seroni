@@ -94,7 +94,7 @@ test("the workflow component renders stages, streams updates and ends", async ()
   const res = await client.send({ method: "GET", path: `/ui/workflows/${ID}/live`, headers: ANN });
   const stream = new Reader(res);
   await stream.until('data-state="waiting"');
-  wf.set("RUNNING", { stage: "done", activeWaits: undefined });
+  wf.set("RUNNING", { stage: "done", activeWaits: [] });
   timers.fire(20);
   await stream.until('data-state="running"');
   wf.set("COMPLETED", { stage: "done" });
@@ -186,7 +186,8 @@ test("workflow props map the stages by the current stage and the state", async (
   assert.equal(stages(wfc.props(cx, view({ stages: three, stage: "b", state: "COMPLETED" }))), "a:done b:done c:done");
   assert.equal(stages(wfc.props(cx, view({ stages: three, stage: "zz", state: "RUNNING" }))), "a:pending b:pending c:pending");
   assert.equal(stages(wfc.props(cx, view({ stages: three, state: "RUNNING" }))), "a:pending b:pending c:pending");
-  assert.equal(wfc.props(cx, view({ stages: undefined })).stages, undefined);
+  const { stages: _stages, activeWaits: _waits, ...bare } = view();
+  assert.equal(wfc.props(cx, bare).stages, undefined);
 
   const p = wfc.props(cx, view({ state: "FAILED", errorMessage: "The card was refused" }));
   assert.equal(p.id, "workflow-wfr_1");
@@ -203,7 +204,7 @@ test("workflow props map the stages by the current stage and the state", async (
     { token: "4", waiting: true, label: "Third", createdAt: "t" as never },
   ];
   assert.equal(wfc.props(cx, view({ activeWaits: waits })).waitLabel, "Second");
-  assert.equal(wfc.props(cx, view({ activeWaits: undefined })).waitLabel, undefined);
+  assert.equal(wfc.props(cx, bare).waitLabel, undefined);
 
   // the rendered failure
   const html = render(wfc.component(view({ state: "FAILED", errorMessage: "The card was refused" })));

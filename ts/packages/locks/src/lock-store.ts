@@ -1,4 +1,5 @@
 import {
+  err,
   nodeCrypto,
   noopLogger,
   ok,
@@ -355,95 +356,98 @@ export class LockStore {
     leaseMs: number,
     action: (lease: Lease, lost: AbortSignal) => Promise<T>,
   ): Promise<Result<WithLock<T>, LockStoreError>> {
-    let currentLease = firstLease;
-    const lostController = new AbortController();
-    let lost = false;
-    let actionFinished = false;
+    let lease = firstLease;
+    const lost = new AbortController();
+    const ended = new AbortController();
     const refreshIntervalMs = Math.max(20, Math.floor(leaseMs / 3));
     const retryIntervalMs = Math.max(10, Math.min(refreshIntervalMs, 250));
-    let nextWaitMs = refreshIntervalMs;
 
-    const refresherStop = new AbortController();
-    const refresher = (async () => {
-      while (!actionFinished && !refresherStop.signal.aborted) {
-        const waited = await sleepAbortable(nextWaitMs, refresherStop.signal);
-        if (!waited || actionFinished) break;
-        const ref = await this.refresh(currentLease, leaseMs);
-        if (!ref.ok) {
-          const fields = {
-            module: "locks",
-            key: currentLease.key.stored,
-            error: ref.error.message,
-          };
-          const expired = currentLease.expiredLocally(this.#clock);
-          this.#logger.warn(
-            expired
-              ? "lock lost: refresh kept failing until the lease deadline"
-              : "refreshing lock failed; will retry until its deadline",
-            fields,
-          );
-          if (actionFinished) break;
-          if (expired) {
-            lost = true;
-            lostController.abort();
-            break;
+    const keepRefreshed = async (): Promise<void> => {
+      let waitMs = refreshIntervalMs;
+      let failure = NO_ANSWER;
+      while (await sleepAbortable(waitMs, ended.signal)) {
+        let expired = lease.expiredLocally(this.#clock);
+        if (!expired) {
+          const refreshed = await answerWithin(lease.remainingMs(this.#clock), () => this.refresh(lease, leaseMs), ended.signal);
+          if (ended.signal.aborted) return;
+          expired = refreshed === "no-answer" || lease.expiredLocally(this.#clock);
+          if (refreshed === "no-answer") failure = NO_ANSWER;
+          else if (!refreshed.ok) failure = refreshed.error.message;
+          else if (refreshed.value.kind === "lost") break;
+          else if (!expired) {
+            lease = refreshed.value.lease;
+            waitMs = refreshIntervalMs;
+            continue;
           }
-          nextWaitMs = retryIntervalMs;
-          continue;
         }
-        if (actionFinished) break;
-        if (ref.value.kind === "lost") {
-          lost = true;
-          lostController.abort();
-          break;
-        }
-        currentLease = ref.value.lease;
-        nextWaitMs = refreshIntervalMs;
+        this.#logger.warn(
+          expired
+            ? "lock lost: refresh kept failing until the lease deadline"
+            : "refreshing lock failed; will retry until its deadline",
+          { module: "locks", key: lease.key.stored, error: failure },
+        );
+        if (expired) break;
+        waitMs = Math.min(retryIntervalMs, lease.remainingMs(this.#clock));
       }
-    })();
+      if (!ended.signal.aborted) lost.abort();
+    };
+    // Not awaited: a refresh that is still out when the action ends changes nothing any more. The release
+    // asks the store itself whether the lease was held to the end.
+    void keepRefreshed();
 
-    let actionValue: T | undefined;
-    let hasValue = false;
-    let actionThrown: unknown;
-    let didThrow = false;
-
+    let outcome: { readonly value: T } | { readonly thrown: unknown };
     try {
-      actionValue = await action(currentLease, lostController.signal);
-      hasValue = true;
-    } catch (e: unknown) {
-      didThrow = true;
-      actionThrown = e;
-    } finally {
-      actionFinished = true;
-      refresherStop.abort();
-      await refresher;
-      if (!lost) {
-        const released = await this.release(currentLease);
-        if (!released.ok) {
-          this.#logger.warn("could not release lock", {
-            module: "locks",
-            key: currentLease.key.stored,
-            error: released.error.message,
-          });
-        }
-      }
+      outcome = { value: await action(lease, lost.signal) };
+    } catch (thrown: unknown) {
+      outcome = { thrown };
     }
+    ended.abort();
+    const held = !lost.signal.aborted && !lease.expiredLocally(this.#clock) && (await this.#releaseHeld(lease));
 
-    if (lost) {
+    if ("thrown" in outcome) {
       // An error that is not the cancellation itself is the action's own and must reach the caller.
-      if (didThrow && !isCancellation(actionThrown, lostController.signal)) {
-        throw actionThrown;
-      }
-      if (hasValue) {
-        return ok({ kind: "lost", value: actionValue as T });
-      }
+      if (held || !isCancellation(outcome.thrown, lost.signal)) throw outcome.thrown;
       return ok({ kind: "lost" });
     }
-    if (didThrow) {
-      throw actionThrown;
-    }
-    return ok({ kind: "completed", value: actionValue as T });
+    return ok({ kind: held ? "completed" : "lost", value: outcome.value });
   }
+
+  /** Releases at the end of an action: false when the lease was not held any more. A failure is logged only. */
+  async #releaseHeld(lease: Lease): Promise<boolean> {
+    const waitMs = Math.min(lease.remainingMs(this.#clock), RELEASE_WAIT_MS);
+    const released = await answerWithin(waitMs, () => this.release(lease));
+    if (released !== "no-answer" && released.ok) return released.value.kind === "released";
+    this.#logger.warn("could not release lock", {
+      module: "locks",
+      key: lease.key.stored,
+      error: released === "no-answer" ? NO_ANSWER : released.error.message,
+    });
+    return true;
+  }
+}
+
+/** How long a release is waited for at most: the lease runs out by itself. */
+const RELEASE_WAIT_MS = 5_000;
+const NO_ANSWER = "the lock store did not answer in time";
+
+/**
+ * The store's answer to `ask`, or "no-answer" after `ms` or once `signal` aborts. The call itself cannot be
+ * taken back, so an answer that comes later is dropped. A driver that throws has failed.
+ */
+async function answerWithin<T>(
+  ms: number,
+  ask: () => Promise<Result<T, LockStoreError>>,
+  signal?: AbortSignal,
+): Promise<Result<T, LockStoreError> | "no-answer"> {
+  if (ms <= 0) return "no-answer";
+  const answered = new AbortController();
+  const answer = ask().catch(
+    (e: unknown): Result<T, LockStoreError> => err({ kind: "unavailable", message: e instanceof Error ? e.message : String(e) }),
+  );
+  const timeUp = sleepAbortable(ms, signal === undefined ? answered.signal : AbortSignal.any([answered.signal, signal]));
+  const first = await Promise.race([answer, timeUp.then((): "no-answer" => "no-answer")]);
+  answered.abort();
+  return first;
 }
 
 function isCancellation(thrown: unknown, signal: AbortSignal): boolean {

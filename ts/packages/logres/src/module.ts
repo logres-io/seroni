@@ -606,8 +606,7 @@ function buildFlowCatalyst(
       return ok(undefined);
     });
     boot.onShutdown("flowcatalyst", async () => {
-      receivers.setReady(false);
-      await receivers.drainBackground();
+      await receivers.stop();
       await checking;
     });
   }

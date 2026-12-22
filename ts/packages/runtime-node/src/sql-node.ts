@@ -102,6 +102,11 @@ class Reserved {
   }
 }
 
+/** The statement for the driver. One without parameters has no placeholder, so its `?` is an operator. */
+function numbered(sql: string, params: readonly SqlValue[]): string {
+  return params.length === 0 ? sql : translateQuestionPlaceholders(sql);
+}
+
 class PostgresJsTx implements SqlTx {
   readonly #conn: Reserved;
   #finished = false;
@@ -112,7 +117,7 @@ class PostgresJsTx implements SqlTx {
 
   async query(sql: string, params: readonly SqlValue[] = []): Promise<Result<SqlRows, DbError>> {
     try {
-      const pgSql = translateQuestionPlaceholders(sql);
+      const pgSql = numbered(sql, params);
       const bound = params.map(normalizeParam);
       const res = await this.#conn.unsafe(pgSql, bound);
       const rows = Array.from(res, normalizeRow);
@@ -325,7 +330,7 @@ export async function postgresSqlClient(opts: SqlClientOptions): Promise<SqlClie
 
     query(sql: string, params: readonly SqlValue[] = []): Promise<Result<SqlRows, DbError>> {
       return single(async () =>
-        client.unsafe(translateQuestionPlaceholders(sql), params.map(normalizeParam)),
+        client.unsafe(numbered(sql, params), params.map(normalizeParam)),
       );
     },
 

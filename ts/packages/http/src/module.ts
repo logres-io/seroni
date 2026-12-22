@@ -291,6 +291,7 @@ export const HttpModule: Module<HttpDeclared> = {
               port: boot.read(h.port),
               ...(maxConnections > 0 ? { maxConnections } : {}),
               requestTimeoutMs: Number(boot.read(h.requestTimeout) / NS_PER_MS),
+              logger: boot.logger,
             });
             if (!res.ok) return res;
             listening = res.value;

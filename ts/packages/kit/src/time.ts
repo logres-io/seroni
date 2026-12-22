@@ -12,8 +12,8 @@ const ZERO_TIME_MS = -62135596800000; // Go's zero time, 0001-01-01T00:00:00Z
 /** local-time.md's props. */
 export interface LocalTimeProps {
   /** The instant, RFC 3339 text (or a Date); absent or the zero time renders `empty`. */
-  readonly at?: string | Date;
-  readonly dateOnly?: boolean;
+  readonly at?: string | Date | undefined;
+  readonly dateOnly?: boolean | undefined;
   /** The text for a missing `at` (default "-"). */
   readonly empty?: string;
 }

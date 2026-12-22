@@ -2,6 +2,7 @@ import {
   serviceError,
   type Context,
   type CorrelationId,
+  type Logger,
   type Middleware,
   type Permission,
   type Result,
@@ -52,6 +53,8 @@ export interface ListenOptions {
    * Used by multi-worker HTTP clusters (`runCluster` / `serveCluster`).
    */
   readonly reusePort?: boolean;
+  /** Where the server says what an operator should know of it; the HTTP module gives the application's. */
+  readonly logger?: Logger;
 }
 
 export interface ListeningServer {

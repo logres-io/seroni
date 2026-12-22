@@ -27,16 +27,16 @@ export interface PurgeRecord {
   readonly offboardingId: string;
   readonly announcedAt: Instant;
   readonly offboardDate: Instant;
-  readonly exportRunId?: string;
-  readonly exportedAt?: Instant;
+  readonly exportRunId?: string | undefined;
+  readonly exportedAt?: Instant | undefined;
   readonly purgeRunId: string;
   readonly purgeStartedAt: Instant;
-  readonly keyDestroyedAt?: Instant;
+  readonly keyDestroyedAt?: Instant | undefined;
   readonly purgedAt: Instant;
   readonly noCopyAfter: Instant;
   readonly hooks: readonly HookCount[];
-  readonly forcedBy?: string;
-  readonly reportedAt?: Instant;
+  readonly forcedBy?: string | undefined;
+  readonly reportedAt?: Instant | undefined;
 }
 
 type SqlQueryable = Pick<Db | Tx, "query" | "execute">;

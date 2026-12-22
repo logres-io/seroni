@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import net from "node:net";
 import { describe, it } from "node:test";
-import { noopLogger, type Logger } from "@seroni/core";
+import { memoryLogger, noopLogger, type Logger } from "@seroni/core";
 import { compileApp, route, sseQueue, sseResponse, type AppHandler, type ListenOptions, type ServerAdapter } from "@seroni/http";
 
 export interface SuiteOptions {
@@ -478,6 +478,47 @@ export function serverSuite(name: string, make: () => ServerAdapter, opts: Suite
         const text = await exchange(port, ["GET / HTTP/1.1\r\nHost: x\r\n\r\n"]);
         assert.match(text, /^HTTP\/1\.1 200 /);
         assert.doesNotMatch(text, /\r\n0\r\n\r\n$/);
+      });
+    });
+
+    it("cuts off an answer that failed after it began, and the application logs the failure once", async () => {
+      const halves = (n: number): ReadableStream<Uint8Array> => {
+        let sent = 0;
+        return new ReadableStream<Uint8Array>({
+          async pull(c) {
+            await new Promise((r) => setTimeout(r, 5));
+            if (sent++ < n) c.enqueue(enc.encode("half"));
+            else c.error(new Error("the source broke"));
+          },
+        });
+      };
+      const live = async function* (): AsyncGenerator<{ readonly data: string }> {
+        yield { data: "half" };
+        await new Promise((r) => setTimeout(r, 5));
+        throw new Error("the source broke");
+      };
+      const answers: Readonly<Record<string, (req: Request) => Response>> = {
+        "/chunked": () => new Response(halves(3)),
+        "/sized": () => new Response(halves(1), { headers: { "content-length": "100" } }),
+        "/events": (request) => sseResponse({ request }, { live: live() }),
+      };
+      const log = memoryLogger();
+      const app = compileApp({
+        logger: log,
+        routes: Object.entries(answers).map(([path, answer]) =>
+          route({ method: "GET", path, module: "t", auth: "public", handler: async (req) => answer(req) }),
+        ),
+      });
+      assert.ok(app.ok, JSON.stringify(app));
+      await withServer(app.value.handler, async (_url, port) => {
+        for (const path of Object.keys(answers)) {
+          const before = log.records.length;
+          const text = await exchange(port, [`GET ${path} HTTP/1.1\r\nHost: x\r\n\r\n`]);
+          assert.match(text, /^HTTP\/1\.1 200 [^]*half/, path);
+          assert.doesNotMatch(text, /\r\n0\r\n/, `${path} must not end as a whole answer does`);
+          const failures = log.records.slice(before).filter((r) => r.level === "error");
+          assert.deepEqual(failures.map((r) => r.msg), ["error after the response began"], path);
+        }
       });
     });
 

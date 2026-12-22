@@ -519,7 +519,7 @@ describe("@seroni/logres — scheduled-jobs conformance (all 64 cases)", () => {
         application: "orders",
         gate: { signingSecret: "whsec-test-only", requireSignature: true, clock },
         servicePrincipal: DEFAULT_SVC_PRINCIPAL,
-        lockStore,
+        ...(lockStore !== undefined ? { lockStore } : {}),
         completionReporter,
         jobTimeoutMs,
         jobLockLeaseMs,
@@ -858,7 +858,7 @@ describe("@seroni/logres — named endpoints, PostgreSQL once(), sync, and outbo
         receivers.onDispatch("orders:invoice:created", async (_ctx, delivery) => {
           const r = await delivery.once(iso.db, "invoice-projector", async () => {
             workCount++;
-            return "done";
+            return ok("done");
           });
           assert.equal(r.ok, true);
           return DispatchResults.ack();

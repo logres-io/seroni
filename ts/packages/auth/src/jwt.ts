@@ -410,12 +410,12 @@ export interface JwtVerifierOptions {
   readonly jwks: JwksCache;
   readonly clock?: Clock;
   /** Pinned allowed algorithms (default: ["RS256", "ML-DSA-65"] matching platform defaults). */
-  readonly allowedAlgs?: readonly JwtAlgorithm[];
+  readonly allowedAlgs?: readonly JwtAlgorithm[] | undefined;
   /** Clock skew tolerance in seconds (default: 60). */
   readonly clockSkewSec?: number;
   /** Expected `token_use` claim for access tokens (default: "api"; pass "" to disable). */
   readonly requireTokenUse?: string;
-  readonly claimsMapper?: ClaimsMapper;
+  readonly claimsMapper?: ClaimsMapper | undefined;
 }
 
 function parseJsonObject(bytes: Uint8Array): Record<string, unknown> | null {

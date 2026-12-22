@@ -150,7 +150,8 @@ export class LongRuns {
               req,
               async (p) => {
                 const now = await this.#runs.view(c.ctx, id);
-                if (!now.ok) throw now.error;
+                // the run is gone or not the caller's any more: nothing more to show
+                if (!now.ok) throw now.error.httpStatus < 500 ? new LiveDone() : now.error;
                 p.outer(this.component(now.value));
                 if (isTerminal(now.value.state)) throw new LiveDone();
               },

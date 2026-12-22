@@ -121,7 +121,9 @@ test("stylesheets: the look's, then the theme, then the further ones, once each"
 test("the session-expired listener carries returnTo by default, or the given parameter; a bad login is refused", async () => {
   const body = await (await views({ login: { path: "/sso/start", param: "next" } }).page(nav("/x"), "X", h("p"))).text();
   assert.ok(body.includes("window.location.assign(&#39;/sso/start?next=&#39; + encodeURIComponent(location.pathname + location.search))"));
-  const none = await (await views({ login: undefined }).page(nav("/x"), "X", h("p"))).text();
+  const open = Views.create(ASSETS, { look: testLook });
+  assert.ok(open.ok);
+  const none = await (await open.value.page(nav("/x"), "X", h("p"))).text();
   assert.ok(none.includes("<body><main"));
   for (const login of [{ path: "login" }, { path: "//evil" }, { path: "/a?b" }, { path: "/a'" }, { path: "/x", param: "1a" }, { path: "/x", param: "a-b" }, { path: "/x", param: "" }]) {
     assert.equal(Views.create(ASSETS, { look: testLook, login }).ok, false, JSON.stringify(login));

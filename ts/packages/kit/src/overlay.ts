@@ -26,10 +26,10 @@ const DIALOG_WIDTHS: Readonly<Record<DialogWidth, string>> = {
 export interface DialogProps {
   /** Required: the trigger (`openModal(id)`) and the aria ids use it. */
   readonly id: string;
-  readonly title?: string;
-  readonly description?: string;
+  readonly title?: string | undefined;
+  readonly description?: string | undefined;
   readonly mask?: DialogMask;
-  readonly width?: DialogWidth;
+  readonly width?: DialogWidth | undefined;
   /** Turns light dismiss (mask click closes) off. */
   readonly persistent?: boolean;
   /** Renders the X button. */

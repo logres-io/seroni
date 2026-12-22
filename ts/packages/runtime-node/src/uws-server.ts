@@ -1,5 +1,5 @@
 import { STATUS_CODES } from "node:http";
-import { err, ok, startupError, type Result, type StartupError } from "@seroni/core";
+import { err, errorFields, ok, startupError, type Result, type StartupError } from "@seroni/core";
 import { declaredLength, limitRequestBodies, type AppHandler, type ListenOptions, type ListeningServer, type ServerAdapter } from "@seroni/http";
 import {
   COLLECT_BYTES,
@@ -60,14 +60,18 @@ interface UwsModule {
 }
 
 export async function tryLoadUws(): Promise<UwsModule | undefined> {
+  const loaded = await loadUws();
+  return loaded.ok ? loaded.value : undefined;
+}
+
+async function loadUws(): Promise<Result<UwsModule, unknown>> {
   try {
     const modName = "uWebSockets.js";
     const mod = (await import(modName)) as { default?: UwsModule } & Partial<UwsModule>;
     const uws = (mod.default ?? mod) as UwsModule;
-    if (typeof uws.App === "function") return uws;
-    return undefined;
-  } catch {
-    return undefined;
+    return typeof uws.App === "function" ? ok(uws) : err(new Error("the module has no App"));
+  } catch (e: unknown) {
+    return err(e);
   }
 }
 
@@ -357,7 +361,7 @@ class UwsExchange implements Sink {
 
 /**
  * High-performance Node.js `ServerAdapter` powered by `uWebSockets.js`
- * (automatically falls back to `node:http` if the native addon cannot be loaded).
+ * (falls back to `node:http`, with a warning, if the native addon cannot be loaded).
  *
  * The engine ends a connection on which nothing moved for about ten seconds while it was idle, while a body
  * was arriving, or while a client did not read what waits for it. A stream that is only silent is kept.
@@ -374,11 +378,13 @@ export function uwsServer(): ServerAdapter {
       app: AppHandler,
       opts: ListenOptions = {},
     ): Promise<Result<ListeningServer, StartupError>> {
-      const uws = await tryLoadUws();
-      if (!uws) {
+      const loaded = await loadUws();
+      if (!loaded.ok) {
         activeEngine = "node:http";
+        opts.logger?.warn("http: uWebSockets.js could not be loaded; serving with node:http, which is slower", errorFields(loaded.error));
         return nodeServer().listen(app, opts);
       }
+      const uws = loaded.value;
 
       const handler = opts.maxBodyBytes === undefined ? app : limitRequestBodies(app, opts.maxBodyBytes);
       const host = opts.host ?? "127.0.0.1";

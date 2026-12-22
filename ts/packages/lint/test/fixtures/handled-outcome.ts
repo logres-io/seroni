@@ -3,6 +3,8 @@ import type { SqlTx } from "@seroni/db";
 
 declare function store(): Promise<Result<void, string>>;
 declare function send(): Promise<number>;
+declare const ready: boolean;
+declare const maybe: { check(n: number): Result<number, string> } | undefined;
 const check = (n: number): Result<number, string> => (n > 0 ? ok(n) : err("n is not positive"));
 
 export async function bad(): Promise<void> {
@@ -10,6 +12,9 @@ export async function bad(): Promise<void> {
   check(1); // want: handled-outcome
   send(); // want: handled-outcome
   send().finally(() => undefined); // want: handled-outcome
+  ready && (await store()); // want: handled-outcome
+  ready ? await send() : send(); // want: handled-outcome
+  maybe?.check(1); // want: handled-outcome
 }
 
 export async function good(tx: SqlTx): Promise<void> {

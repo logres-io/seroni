@@ -196,33 +196,33 @@ function ctxFor(client: string): Context {
 
 interface RawOp {
   readonly op: string;
-  readonly as?: string;
-  readonly id?: string;
-  readonly client?: string;
-  readonly setting?: string;
-  readonly version?: number;
-  readonly valueRaw?: string;
-  readonly settingsRaw?: string;
-  readonly note?: string;
+  readonly as?: string | undefined;
+  readonly id?: string | undefined;
+  readonly client?: string | undefined;
+  readonly setting?: string | undefined;
+  readonly version?: number | undefined;
+  readonly valueRaw?: string | undefined;
+  readonly settingsRaw?: string | undefined;
+  readonly note?: string | undefined;
 }
 
 interface RawExpect {
   readonly ok: boolean;
-  readonly valueRaw?: string;
-  readonly result?: string;
-  readonly code?: string;
-  readonly kind?: string;
-  readonly found?: boolean;
-  readonly version?: number;
-  readonly id?: string;
-  readonly valuesRaw?: string;
-  readonly problem?: string | null;
+  readonly valueRaw?: string | undefined;
+  readonly result?: string | undefined;
+  readonly code?: string | undefined;
+  readonly kind?: string | undefined;
+  readonly found?: boolean | undefined;
+  readonly version?: number | undefined;
+  readonly id?: string | undefined;
+  readonly valuesRaw?: string | undefined;
+  readonly problem?: string | null | undefined;
   readonly error?: {
     readonly exception: string;
     readonly messageJava?: string;
     readonly namesKey?: boolean;
     readonly namesClient?: boolean;
-  };
+  } | undefined;
 }
 
 interface RawRow {
@@ -696,9 +696,10 @@ describe("@seroni/client-settings PostgreSQL 18 conformance & integration", () =
           {},
         );
         // Deliberately save a stale version (loaded version + 99 via a second write) or fail in plan
+        const { loaded: _loaded, ...current } = c.value;
         const badPlan = repo.savePlan(
           ctx,
-          { ...c.value, loaded: undefined, found: false, version: 0 }, // triggers UNIQUE_VIOLATION on existing row
+          { ...current, found: false, version: 0 }, // triggers UNIQUE_VIOLATION on existing row
           w.value,
           ev,
         );

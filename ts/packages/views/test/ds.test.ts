@@ -224,11 +224,16 @@ test("a live answer reports a handler error, not a client that left", async () =
   const errors: unknown[] = [];
   const res = datastarLive(
     new Request("http://h/x"),
-    () => {
+    (s) => {
+      s.write(PING_EVENT);
+      s.write(PING_EVENT);
       throw new Error("boom");
     },
     { onError: (e) => errors.push(e) },
   );
-  assert.equal(await res.text(), "");
+  const reader = (res.body as ReadableStream<Uint8Array>).getReader();
+  assert.equal((await reader.read()).done, false);
+  assert.equal((await reader.read()).done, false, "what was written before the failure arrives");
+  await assert.rejects(reader.read(), /boom/, "the body is not ended as a whole one");
   assert.equal((errors[0] as Error).message, "boom");
 });

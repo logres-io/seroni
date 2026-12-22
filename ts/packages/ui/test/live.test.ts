@@ -160,7 +160,7 @@ test("live ends at once for a server that is already draining", async () => {
   assert.equal(timers.active().length, 0);
 });
 
-test("a render error ends the stream and is reported", async () => {
+test("a render error breaks the stream off and is reported", async () => {
   const timers = new ManualTimers();
   const errors: unknown[] = [];
   const { res } = start({ timers, onError: (e) => errors.push(e) }, new AbortController(), (p, n) => {
@@ -170,7 +170,7 @@ test("a render error ends the stream and is reported", async () => {
   const r = new Reader(res);
   await r.until("q1");
   timers.fire(15_000);
-  await r.ended();
+  await assert.rejects(r.ended(), /render failed/);
   assert.equal(errors.length, 1);
   assert.equal((errors[0] as Error).message, "render failed");
   assert.equal(timers.active().length, 0);
@@ -178,7 +178,7 @@ test("a render error ends the stream and is reported", async () => {
   const first = start({ timers: new ManualTimers(), onError: (e) => errors.push(e) }, new AbortController(), () => {
     throw new Error("first failed");
   });
-  await new Reader(first.res).ended();
+  await assert.rejects(new Reader(first.res).ended(), /first failed/);
   assert.equal(errors.length, 2);
 });
 
@@ -227,10 +227,11 @@ test("live with real short intervals polls and pings", async () => {
 test("Ui.live logs a render error at warning level", async () => {
   const { ui, logs } = built("test");
   const req = new Request("http://localhost/board", { headers: { "Datastar-Request": "true" } });
-  await new Reader(
+  const r = new Reader(
     ui.live(req, () => {
       throw new Error("boom");
     }),
-  ).ended();
+  );
+  await assert.rejects(r.ended(), /boom/);
   assert.equal(logs.records.filter((x) => x.level === "warn" && x.msg === "ui: a live stream ended").length, 1);
 });

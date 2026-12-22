@@ -253,9 +253,10 @@ export async function datastarAnswer(req: Request, fn: (sink: DatastarSink) => v
 }
 
 /**
- * A Datastar answer sent at once and written to while `fn` runs (a live stream). The stream ends when `fn` ends,
- * throws (`onError` is told, unless the client left) or the client goes away; a write after that throws
- * {@link ClientGone}.
+ * A Datastar answer sent at once and written to while `fn` runs (a live stream). The stream ends when `fn` ends
+ * or the client goes away; a write after that throws {@link ClientGone}. When `fn` throws anything else, `onError`
+ * is told and the body fails with it after the events written so far: the application logs it, and the server
+ * cuts the connection off (http contract section 8).
  */
 export function datastarLive(
   req: Request,
@@ -265,11 +266,14 @@ export function datastarLive(
   const stop = new AbortController();
   const encoder = new TextEncoder();
   let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
+  let failure: { readonly error: unknown } | undefined;
   const end = (): void => {
     if (stop.signal.aborted) return;
     stop.abort();
     try {
-      controller?.close();
+      // an error discards what is queued, so events the client has not read yet go first (`pull`)
+      if (failure === undefined) controller?.close();
+      else if (controller?.desiredSize === 1) controller.error(failure.error);
     } catch {
       // already closed or cancelled
     }
@@ -289,12 +293,18 @@ export function datastarLive(
             },
           });
         } catch (e) {
-          if (!(e instanceof ClientGone)) opts.onError?.(e);
+          if (!(e instanceof ClientGone)) {
+            failure = { error: e };
+            opts.onError?.(e);
+          }
         } finally {
           req.signal.removeEventListener("abort", end);
           end();
         }
       })();
+    },
+    pull(c) {
+      if (failure !== undefined) c.error(failure.error);
     },
     cancel() {
       end();

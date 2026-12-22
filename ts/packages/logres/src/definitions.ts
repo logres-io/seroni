@@ -290,9 +290,9 @@ export function formatSyncReport(report: SyncReport): readonly string[] {
 // ---------------------------------------------------------------------------
 
 export interface ScheduledJobTargetOptions {
-  readonly subscriptionTargetBaseUrl?: string | null;
-  readonly receiversPath?: string;
-  readonly receiversEnabled?: boolean;
+  readonly subscriptionTargetBaseUrl?: string | null | undefined;
+  readonly receiversPath?: string | undefined;
+  readonly receiversEnabled?: boolean | undefined;
   readonly hasAnyScheduledJobHandler: boolean;
 }
 
@@ -506,9 +506,9 @@ export function canonicalResourceUri(raw: string): Result<string, string> {
 
 export interface ClientManagedGuardOptions {
   /** Concrete permissions belonging to operators-only admin sections or operations. */
-  readonly operatorsOnlyPermissions?: readonly string[];
+  readonly operatorsOnlyPermissions?: readonly string[] | undefined;
   /** Optional application permission mapper (given full role names `[`${app}:${role}`]`, returns granted permissions). */
-  readonly permissionMapper?: (roles: readonly string[]) => readonly string[];
+  readonly permissionMapper?: ((roles: readonly string[]) => readonly string[]) | undefined;
 }
 
 export function shortRoleName(application: string, roleName: string): string {
@@ -631,7 +631,7 @@ export interface ValidateCatalogOptions extends ClientManagedGuardOptions {
   readonly receiversEnabled?: boolean;
   readonly hasAnyScheduledJobHandler?: boolean;
   /** When `true`, rejects wildcard permissions inside roles (default `false` for compatibility). */
-  readonly forbidRoleWildcards?: boolean;
+  readonly forbidRoleWildcards?: boolean | undefined;
 }
 
 export interface ValidatedScheduledJob extends ScheduledJobDef {
