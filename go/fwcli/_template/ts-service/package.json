@@ -8,25 +8,25 @@
     "node": ">=24"
   },
   "dependencies": {
-    "@seroni/admin": "https://github.com/logres-io/seroni/releases/download/ts-v0.5.0/seroni-admin-0.5.0.tgz",
-    "@seroni/admin-ui": "https://github.com/logres-io/seroni/releases/download/ts-v0.5.0/seroni-admin-ui-0.5.0.tgz",
-    "@seroni/auth": "https://github.com/logres-io/seroni/releases/download/ts-v0.5.0/seroni-auth-0.5.0.tgz",
-    "@seroni/core": "https://github.com/logres-io/seroni/releases/download/ts-v0.5.0/seroni-core-0.5.0.tgz",
-    "@seroni/db": "https://github.com/logres-io/seroni/releases/download/ts-v0.5.0/seroni-db-0.5.0.tgz",
-    "@seroni/http": "https://github.com/logres-io/seroni/releases/download/ts-v0.5.0/seroni-http-0.5.0.tgz",
-    "@seroni/i18n": "https://github.com/logres-io/seroni/releases/download/ts-v0.5.0/seroni-i18n-0.5.0.tgz",
-    "@seroni/kit": "https://github.com/logres-io/seroni/releases/download/ts-v0.5.0/seroni-kit-0.5.0.tgz",
-    "@seroni/logres": "https://github.com/logres-io/seroni/releases/download/ts-v0.5.0/seroni-logres-0.5.0.tgz",
-    "@seroni/openapi": "https://github.com/logres-io/seroni/releases/download/ts-v0.5.0/seroni-openapi-0.5.0.tgz",
-    "@seroni/runtime": "https://github.com/logres-io/seroni/releases/download/ts-v0.5.0/seroni-runtime-0.5.0.tgz",
-    "@seroni/schema": "https://github.com/logres-io/seroni/releases/download/ts-v0.5.0/seroni-schema-0.5.0.tgz",
-    "@seroni/ui": "https://github.com/logres-io/seroni/releases/download/ts-v0.5.0/seroni-ui-0.5.0.tgz",
-    "@seroni/usecase": "https://github.com/logres-io/seroni/releases/download/ts-v0.5.0/seroni-usecase-0.5.0.tgz",
-    "@seroni/views": "https://github.com/logres-io/seroni/releases/download/ts-v0.5.0/seroni-views-0.5.0.tgz"
+    "@seroni/admin": "https://github.com/logres-io/seroni/releases/download/ts-v0.6.0/seroni-admin-0.6.0.tgz",
+    "@seroni/admin-ui": "https://github.com/logres-io/seroni/releases/download/ts-v0.6.0/seroni-admin-ui-0.6.0.tgz",
+    "@seroni/auth": "https://github.com/logres-io/seroni/releases/download/ts-v0.6.0/seroni-auth-0.6.0.tgz",
+    "@seroni/core": "https://github.com/logres-io/seroni/releases/download/ts-v0.6.0/seroni-core-0.6.0.tgz",
+    "@seroni/db": "https://github.com/logres-io/seroni/releases/download/ts-v0.6.0/seroni-db-0.6.0.tgz",
+    "@seroni/http": "https://github.com/logres-io/seroni/releases/download/ts-v0.6.0/seroni-http-0.6.0.tgz",
+    "@seroni/i18n": "https://github.com/logres-io/seroni/releases/download/ts-v0.6.0/seroni-i18n-0.6.0.tgz",
+    "@seroni/kit": "https://github.com/logres-io/seroni/releases/download/ts-v0.6.0/seroni-kit-0.6.0.tgz",
+    "@seroni/logres": "https://github.com/logres-io/seroni/releases/download/ts-v0.6.0/seroni-logres-0.6.0.tgz",
+    "@seroni/openapi": "https://github.com/logres-io/seroni/releases/download/ts-v0.6.0/seroni-openapi-0.6.0.tgz",
+    "@seroni/runtime": "https://github.com/logres-io/seroni/releases/download/ts-v0.6.0/seroni-runtime-0.6.0.tgz",
+    "@seroni/schema": "https://github.com/logres-io/seroni/releases/download/ts-v0.6.0/seroni-schema-0.6.0.tgz",
+    "@seroni/ui": "https://github.com/logres-io/seroni/releases/download/ts-v0.6.0/seroni-ui-0.6.0.tgz",
+    "@seroni/usecase": "https://github.com/logres-io/seroni/releases/download/ts-v0.6.0/seroni-usecase-0.6.0.tgz",
+    "@seroni/views": "https://github.com/logres-io/seroni/releases/download/ts-v0.6.0/seroni-views-0.6.0.tgz"
   },
   "devDependencies": {
-    "@seroni/lint": "https://github.com/logres-io/seroni/releases/download/ts-v0.5.0/seroni-lint-0.5.0.tgz",
-    "@seroni/testing": "https://github.com/logres-io/seroni/releases/download/ts-v0.5.0/seroni-testing-0.5.0.tgz",
+    "@seroni/lint": "https://github.com/logres-io/seroni/releases/download/ts-v0.6.0/seroni-lint-0.6.0.tgz",
+    "@seroni/testing": "https://github.com/logres-io/seroni/releases/download/ts-v0.6.0/seroni-testing-0.6.0.tgz",
     "@types/node": "^24.0.0",
     "typescript": "^5.8.3"
   }

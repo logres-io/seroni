@@ -232,7 +232,7 @@ func TestNewTSService(t *testing.T) {
 // The template names one release of the framework, for every package: two would install two copies
 // of @seroni/core.
 func TestTSTemplatePinsFrameworkRelease(t *testing.T) {
-	want := "release:https://github.com/logres-io/seroni@ts-v0.5.0"
+	want := "release:https://github.com/logres-io/seroni@ts-v0.6.0"
 	if got := tsModuleSet()[tsFrameworkPackage]; got != want {
 		t.Errorf("typescript framework source = %q, want %s", got, want)
 	}
@@ -246,7 +246,7 @@ func TestTSTemplatePinsFrameworkRelease(t *testing.T) {
 			t.Errorf("%s: %q is not a tarball of a release", name, source)
 			continue
 		}
-		if m[2] != "ts-v0.5.0" || m[3] != m[5] || tsFrameworkScope+m[4] != name {
+		if m[2] != "ts-v0.6.0" || m[3] != m[5] || tsFrameworkScope+m[4] != name {
 			t.Errorf("%s: %q names another package or version", name, source)
 		}
 	}

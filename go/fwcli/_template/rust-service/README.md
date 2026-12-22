@@ -11,7 +11,7 @@ to this service. The rules for working in it, for people and coding agents, are 
 - `logres` for running against a local Logres platform.
 - Docker (or `FW_TEST_DATABASE_URL`) for running PostgreSQL integration tests via `seroni-test`.
 - `cargo-seroni` for `make check` (the module boundaries) and for checked SQL:
-  `cargo install --locked --git https://github.com/logres-io/seroni --tag rust-v0.13.0 cargo-seroni`.
+  `cargo install --locked --git https://github.com/logres-io/seroni --tag rust-v0.14.0 cargo-seroni`.
 - For changing migrations or checked SQL queries also `sqlx-cli` 0.8.6
   (`cargo install sqlx-cli --version 0.8.6 --locked --no-default-features --features rustls,postgres`).
   Ordinary builds need neither: `.cargo/config.toml` sets `SQLX_OFFLINE = "true"` and reads `.sqlx/`.
