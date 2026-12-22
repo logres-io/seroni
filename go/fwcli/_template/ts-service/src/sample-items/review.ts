@@ -36,19 +36,13 @@ export function registerReview(receivers: Receivers, deps: ReviewDeps): void {
     const id = SampleItemId.parse(reviewedId(delivery.data));
     if (!id.ok) return DispatchResults.reject("the delivery names no sample item");
 
-    // One transaction: the claim, the sample item, its event and its audit row commit together, so a
-    // delivery that fails half way is done again in full.
-    const done = await delivery.once(deps.db, REVIEW_HANDLER, async (tx) => {
-      const run = await deps.runner.runJoined(deps.useCases.flag, ctx, { id: id.value }, tx, {
-        conflict: retryOnConflict(3),
-      });
-      if (run.ok) return "flagged";
-      if (run.error.kind === "NOT_FOUND") return "missing";
-      throw new Error(`flag-sample-item failed: ${run.error.code}`);
-    });
-    if (!done.ok) throw new Error(`the review could not be stored: ${done.error.kind}`);
-    return done.value.kind === "ran" && done.value.value === "missing"
-      ? DispatchResults.reject("the sample item does not exist")
-      : DispatchResults.ack();
+    // One transaction: the claim, the sample item, its event and its audit row commit together. Work that
+    // returns an error is rolled back with its claim, so a delivery that fails is done again in full.
+    const done = await delivery.once(deps.db, REVIEW_HANDLER, (tx) =>
+      deps.runner.runJoined(deps.useCases.flag, ctx, { id: id.value }, tx, { conflict: retryOnConflict(3) }),
+    );
+    if (done.ok) return DispatchResults.ack();
+    if (done.error.kind === "NOT_FOUND") return DispatchResults.reject("the sample item does not exist");
+    throw new Error(`flag-sample-item failed: ${"code" in done.error ? done.error.code : done.error.kind}`);
   });
 }
