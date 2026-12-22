@@ -8,6 +8,7 @@ import com.example.samplegroup.SampleItemEvents.SampleItemOpened;
 import io.logres.seroni.core.Ids;
 import io.logres.seroni.database.Database;
 import io.logres.seroni.usecase.AuditData;
+import io.logres.seroni.usecase.Authorize;
 import io.logres.seroni.usecase.Check;
 import io.logres.seroni.usecase.Decision;
 import io.logres.seroni.usecase.Events;
@@ -57,18 +58,7 @@ public final class SampleItemUseCases {
   }
 
   private static final Check<Object> REQUIRE_MANAGE =
-      (context, command) -> {
-        if (context.principal() == null) {
-          return Optional.of(
-              UseCaseError.authorization("PRINCIPAL_REQUIRED", "Sign in to manage sample items."));
-        }
-        if (!context.hasPermission(SampleItemsApi.MANAGE)) {
-          return Optional.of(
-              UseCaseError.authorization(
-                  "FORBIDDEN", "This requires the permission " + SampleItemsApi.MANAGE + "."));
-        }
-        return Optional.empty();
-      };
+      Authorize.permission(SampleItemsApi.MANAGE);
 
   private final SampleItemRepository repository;
   private final Database database;

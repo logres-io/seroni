@@ -192,14 +192,12 @@ public final class Application {
           SampleItemStatus status = r.query(SampleItemsApi.STATUS);
           String after = r.query(SampleItemsApi.AFTER);
           int limit = Math.max(1, Math.min(r.query(SampleItemsApi.LIMIT), 200));
-          List<SampleItemView> filtered =
-              repository.list(db, r.context().client()).stream()
-                  .filter(item -> status == null || item.status() == status)
-                  .filter(item -> after == null || item.id().value().compareTo(after) < 0)
-                  .map(SampleItemView::of)
-                  .toList();
-          List<SampleItemView> page = filtered.subList(0, Math.min(limit, filtered.size()));
-          String nextCursor = filtered.size() > limit ? page.getLast().id() : null;
+          List<SampleItem> found =
+              repository.page(db, r.context().client(), status, after, limit + 1);
+          boolean more = found.size() > limit;
+          List<SampleItemView> page =
+              found.stream().limit(limit).map(SampleItemView::of).toList();
+          String nextCursor = more ? page.getLast().id() : null;
           return Outcome.ok(new Page<>(page, nextCursor));
         });
 
@@ -259,16 +257,12 @@ public final class Application {
         .bind(
             SampleItemsApi.ADMIN_OVERVIEW,
             r -> {
-              int open = 0;
-              int closed = 0;
-              for (SampleItem item : repository.list(db, r.context().client())) {
-                if (item.isOpen()) {
-                  open++;
-                } else {
-                  closed++;
-                }
-              }
-              return Outcome.ok(new SampleItemsOverview(open, closed));
+              Map<SampleItemStatus, Long> counts =
+                  repository.countByStatus(db, r.context().client());
+              return Outcome.ok(
+                  new SampleItemsOverview(
+                      counts.getOrDefault(SampleItemStatus.OPEN, 0L).intValue(),
+                      counts.getOrDefault(SampleItemStatus.CLOSED, 0L).intValue()));
             });
   }
 

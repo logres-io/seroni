@@ -5,12 +5,14 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Types;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import org.jspecify.annotations.Nullable;
 
 /** Typed queries of src/main/sql/com/example/samplegroup/SampleItemSql.sql. Generated; do not edit. */
 public final class SampleItemSql {
@@ -76,8 +78,8 @@ public final class SampleItemSql {
     return new FindByIdRow(v0, v1, v2, v3, v4);
   }
 
-  /** One row of {@link #listByClient}. */
-  public record ListByClientRow(
+  /** One row of {@link #listPage}. */
+  public record ListPageRow(
       com.example.samplegroup.SampleItemId id,
       long version,
       String title,
@@ -85,54 +87,136 @@ public final class SampleItemSql {
       Instant createdAt,
       Instant updatedAt) {}
 
-  /** The text of {@link #listByClient}, as executed. */
-  // src/main/sql/com/example/samplegroup/SampleItemSql.sql:18
-  public static final String LIST_BY_CLIENT_SQL =
+  /** The text of {@link #listPage}, as executed. */
+  // src/main/sql/com/example/samplegroup/SampleItemSql.sql:21
+  public static final String LIST_PAGE_SQL =
       """
-      -- name: listByClient :many
+      -- name: listPage :many
       SELECT id, version, title, status, created_at, updated_at
         FROM sample_items
        WHERE client_id = ?
-       ORDER BY id DESC""";
+         AND (?::text IS NULL OR status = ?::text)
+         AND (?::text IS NULL OR id < ?::text)
+       ORDER BY id DESC
+       LIMIT ?""";
 
   /**
-   * All sample items of a client, newest first (id descending).
+   * One page of a client's sample items, newest first (id descending). The status filter and the
+   * cursor are optional (null means any); the cursor is the id of the last item of the previous page.
    *
    * <p>From src/main/sql/com/example/samplegroup/SampleItemSql.sql:13.
    *
    * @param connection the connection, for example a transaction's
    * @param clientId :client_id
+   * @param status :status
+   * @param after :after
+   * @param pageSize :page_size
    * @return the rows, in the order the database returned them
    * @throws SQLException on a database error
    */
-  public static List<ListByClientRow> listByClient(
+  public static List<ListPageRow> listPage(
       Connection connection,
-      io.logres.seroni.context.ClientId clientId)
+      io.logres.seroni.context.ClientId clientId,
+      com.example.samplegroup.@Nullable SampleItemStatus status,
+      @Nullable String after,
+      long pageSize)
       throws SQLException {
-    try (PreparedStatement ps = connection.prepareStatement(LIST_BY_CLIENT_SQL)) {
+    try (PreparedStatement ps = connection.prepareStatement(LIST_PAGE_SQL)) {
       ps.setString(1, clientId.value());
+      if (status == null) {
+        ps.setNull(2, Types.VARCHAR);
+      } else {
+        ps.setString(2, status.name());
+      }
+      if (status == null) {
+        ps.setNull(3, Types.VARCHAR);
+      } else {
+        ps.setString(3, status.name());
+      }
+      if (after == null) {
+        ps.setNull(4, Types.VARCHAR);
+      } else {
+        ps.setString(4, after);
+      }
+      if (after == null) {
+        ps.setNull(5, Types.VARCHAR);
+      } else {
+        ps.setString(5, after);
+      }
+      ps.setLong(6, pageSize);
       try (ResultSet rs = ps.executeQuery()) {
-        List<ListByClientRow> list = new ArrayList<>();
+        List<ListPageRow> list = new ArrayList<>();
         while (rs.next()) {
-          list.add(readListByClientRow(rs));
+          list.add(readListPageRow(rs));
         }
         return list;
       }
     }
   }
 
-  private static ListByClientRow readListByClientRow(ResultSet rs) throws SQLException {
+  private static ListPageRow readListPageRow(ResultSet rs) throws SQLException {
     com.example.samplegroup.SampleItemId v0 = new com.example.samplegroup.SampleItemId(rs.getString(1));
     long v1 = rs.getLong(2);
     String v2 = rs.getString(3);
     com.example.samplegroup.SampleItemStatus v3 = com.example.samplegroup.SampleItemStatus.valueOf(rs.getString(4));
     Instant v4 = rs.getObject(5, OffsetDateTime.class).toInstant();
     Instant v5 = rs.getObject(6, OffsetDateTime.class).toInstant();
-    return new ListByClientRow(v0, v1, v2, v3, v4, v5);
+    return new ListPageRow(v0, v1, v2, v3, v4, v5);
+  }
+
+  /** One row of {@link #countByStatus}. */
+  public record CountByStatusRow(
+      com.example.samplegroup.SampleItemStatus status,
+      long total) {}
+
+  /** The text of {@link #countByStatus}, as executed. */
+  // src/main/sql/com/example/samplegroup/SampleItemSql.sql:34
+  public static final String COUNT_BY_STATUS_SQL =
+      """
+      -- name: countByStatus :many
+      SELECT status, count(*) AS total
+        FROM sample_items
+       WHERE client_id = ?
+       GROUP BY status""";
+
+  /**
+   * How many sample items a client has in each status it has any in.
+   *
+   * <p>From src/main/sql/com/example/samplegroup/SampleItemSql.sql:29.
+   *
+   * @param connection the connection, for example a transaction's
+   * @param clientId :client_id
+   * @return the rows, in the order the database returned them
+   * @throws SQLException on a database error
+   */
+  public static List<CountByStatusRow> countByStatus(
+      Connection connection,
+      io.logres.seroni.context.ClientId clientId)
+      throws SQLException {
+    try (PreparedStatement ps = connection.prepareStatement(COUNT_BY_STATUS_SQL)) {
+      ps.setString(1, clientId.value());
+      try (ResultSet rs = ps.executeQuery()) {
+        List<CountByStatusRow> list = new ArrayList<>();
+        while (rs.next()) {
+          list.add(readCountByStatusRow(rs));
+        }
+        return list;
+      }
+    }
+  }
+
+  private static CountByStatusRow readCountByStatusRow(ResultSet rs) throws SQLException {
+    com.example.samplegroup.SampleItemStatus v0 = com.example.samplegroup.SampleItemStatus.valueOf(rs.getString(1));
+    long r1 = rs.getLong(2);
+    if (rs.wasNull()) {
+      throw nullRead("countByStatus", "total");
+    }
+    long v1 = r1;
+    return new CountByStatusRow(v0, v1);
   }
 
   /** The text of {@link #insertRow}, as executed. */
-  // src/main/sql/com/example/samplegroup/SampleItemSql.sql:27
+  // src/main/sql/com/example/samplegroup/SampleItemSql.sql:43
   public static final String INSERT_ROW_SQL =
       """
       -- name: insertRow :exec
@@ -142,7 +226,7 @@ public final class SampleItemSql {
   /**
    * The {@code insertRow} query.
    *
-   * <p>From src/main/sql/com/example/samplegroup/SampleItemSql.sql:23.
+   * <p>From src/main/sql/com/example/samplegroup/SampleItemSql.sql:39.
    *
    * @param connection the connection, for example a transaction's
    * @param id :id
@@ -175,7 +259,7 @@ public final class SampleItemSql {
   }
 
   /** The text of {@link #updateRow}, as executed. */
-  // src/main/sql/com/example/samplegroup/SampleItemSql.sql:35
+  // src/main/sql/com/example/samplegroup/SampleItemSql.sql:51
   public static final String UPDATE_ROW_SQL =
       """
       -- name: updateRow :exec
@@ -186,7 +270,7 @@ public final class SampleItemSql {
   /**
    * Optimistic-locking update: the row count says whether the version still matched.
    *
-   * <p>From src/main/sql/com/example/samplegroup/SampleItemSql.sql:30.
+   * <p>From src/main/sql/com/example/samplegroup/SampleItemSql.sql:46.
    *
    * @param connection the connection, for example a transaction's
    * @param newVersion :new_version
@@ -222,7 +306,7 @@ public final class SampleItemSql {
   }
 
   /** The text of {@link #deleteRow}, as executed. */
-  // src/main/sql/com/example/samplegroup/SampleItemSql.sql:42
+  // src/main/sql/com/example/samplegroup/SampleItemSql.sql:58
   public static final String DELETE_ROW_SQL =
       """
       -- name: deleteRow :exec
@@ -232,7 +316,7 @@ public final class SampleItemSql {
   /**
    * The {@code deleteRow} query.
    *
-   * <p>From src/main/sql/com/example/samplegroup/SampleItemSql.sql:39.
+   * <p>From src/main/sql/com/example/samplegroup/SampleItemSql.sql:55.
    *
    * @param connection the connection, for example a transaction's
    * @param id :id
@@ -253,5 +337,11 @@ public final class SampleItemSql {
       ps.setLong(3, version);
       return ps.executeUpdate();
     }
+  }
+
+  private static IllegalStateException nullRead(String query, String column) {
+    return new IllegalStateException(
+        "query " + query + ": column " + column
+            + " was NULL but is declared non-null with '!'");
   }
 }

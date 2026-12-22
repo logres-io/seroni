@@ -13,6 +13,8 @@ import io.logres.seroni.http.openapi.OpenApiTesting;
 import io.logres.seroni.usecase.OutboxTesting;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
@@ -155,6 +157,67 @@ class ApplicationTest {
             .tree();
     assertThat(listed.get("items").size()).isEqualTo(1);
     assertThat(listed.get("items").get(0).get("id").asString()).isEqualTo(id);
+  }
+
+  @Test
+  void theListIsPagedNewestFirstAndCountsEveryItem() {
+    String acmeEditor = editorCookie("clt_acme", "acme");
+    List<String> opened = new ArrayList<>();
+    for (String title : List.of("one", "two", "three")) {
+      opened.add(open(acmeEditor, title));
+    }
+    open(editorCookie("clt_globex", "globex"), "not acme's");
+
+    JsonNode first = list(acmeEditor, "?limit=2");
+    assertThat(ids(first)).containsExactly(opened.get(2), opened.get(1));
+    String cursor = first.get("nextCursor").asString();
+    assertThat(cursor).isEqualTo(opened.get(1));
+
+    JsonNode last = list(acmeEditor, "?limit=2&after=" + cursor);
+    assertThat(ids(last)).containsExactly(opened.get(0));
+    assertThat(last.hasNonNull("nextCursor")).isFalse();
+    assertThat(list(acmeEditor, "?limit=3").hasNonNull("nextCursor")).isFalse();
+    assertThat(ids(list(acmeEditor, "?status=CLOSED"))).isEmpty();
+
+    JsonNode overview =
+        client
+            .get("/api/admin/sample-items/overview")
+            .header("Cookie", auth.cookie(
+                AuthTesting.clientUser("prn_admin_acme", "clt_acme", "acme", "sample-app:admin")))
+            .header("Accept", "application/json")
+            .send()
+            .tree();
+    assertThat(overview.get("open").asInt()).isEqualTo(3);
+    assertThat(overview.get("closed").asInt()).isZero();
+  }
+
+  String open(String cookie, String title) {
+    TestResponse created =
+        client
+            .post("/api/sample-items")
+            .header("Cookie", cookie)
+            .header("Sec-Fetch-Site", "same-origin")
+            .jsonBody("{\"title\":\"" + title + "\"}")
+            .send();
+    assertThat(created.status()).isEqualTo(201);
+    return created.tree().get("id").asString();
+  }
+
+  JsonNode list(String cookie, String query) {
+    TestResponse listed =
+        client
+            .get("/api/sample-items" + query)
+            .header("Cookie", cookie)
+            .header("Accept", "application/json")
+            .send();
+    assertThat(listed.status()).isEqualTo(200);
+    return listed.tree();
+  }
+
+  static List<String> ids(JsonNode page) {
+    List<String> ids = new ArrayList<>();
+    page.get("items").forEach(item -> ids.add(item.get("id").asString()));
+    return ids;
   }
 
   @Test

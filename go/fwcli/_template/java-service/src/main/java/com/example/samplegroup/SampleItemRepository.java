@@ -1,5 +1,6 @@
 package com.example.samplegroup;
 
+import com.example.samplegroup.SampleItemSql.CountByStatusRow;
 import com.example.samplegroup.SampleItemSql.FindByIdRow;
 import io.logres.seroni.context.ClientId;
 import io.logres.seroni.database.Database;
@@ -8,7 +9,10 @@ import io.logres.seroni.usecase.Tx;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.stream.Collectors;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Persistence for {@link SampleItem}, backed by the checked queries in {@code SampleItemSql.sql}.
@@ -31,16 +35,25 @@ public final class SampleItemRepository implements Repository<SampleItemId, Samp
   }
 
   /**
-   * Lists every sample item belonging to {@code client}, newest first (id descending).
+   * Reads one page of {@code client}'s sample items, newest first (id descending).
    *
    * @param db the database
    * @param client the owning client
-   * @return the client's sample items
+   * @param status only items in this status, or null for any
+   * @param after the id of the last item of the previous page, or null for the first page
+   * @param size how many to read; one more than the page shows whether there is a next one
+   * @return the sample items
    * @throws SQLException on a database error
    */
-  public List<SampleItem> list(Database db, ClientId client) throws SQLException {
+  public List<SampleItem> page(
+      Database db,
+      ClientId client,
+      @Nullable SampleItemStatus status,
+      @Nullable String after,
+      int size)
+      throws SQLException {
     try (Connection c = db.dataSource().getConnection()) {
-      return SampleItemSql.listByClient(c, client).stream()
+      return SampleItemSql.listPage(c, client, status, after, size).stream()
           .map(
               r ->
                   new SampleItem(
@@ -52,6 +65,22 @@ public final class SampleItemRepository implements Repository<SampleItemId, Samp
                       r.createdAt(),
                       r.updatedAt()))
           .toList();
+    }
+  }
+
+  /**
+   * Counts {@code client}'s sample items by status.
+   *
+   * @param db the database
+   * @param client the owning client
+   * @return the count of each status the client has items in
+   * @throws SQLException on a database error
+   */
+  public Map<SampleItemStatus, Long> countByStatus(Database db, ClientId client)
+      throws SQLException {
+    try (Connection c = db.dataSource().getConnection()) {
+      return SampleItemSql.countByStatus(c, client).stream()
+          .collect(Collectors.toMap(CountByStatusRow::status, CountByStatusRow::total));
     }
   }
 
