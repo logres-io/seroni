@@ -264,6 +264,16 @@ interface case). The framework's rules:
   `idconv`), checks the literal arguments of `Must*` calls and route patterns at lint time, so the
   editor and CI report them before a test runs.
 
+### 1.7a Between modules
+
+The compiler stops at the package: `internal/` keeps a directory's insides to it, and an import circle
+is refused. An application of several modules needs one level more, which module may use which and which
+owns a table, and that is `modules.yaml` and `cmd/seronimodules`
+([module boundaries contract](../contracts/module-boundaries.md)). It is a command of its own and not an
+analyzer of `seronivet`, because `go vet` shows an analyzer one package at a time and a table's owner, a
+finished baseline and an unused export are facts of the whole application. A module's checked queries are
+generated into `<module>/internal/dbq`, so that another module's call to one does not compile.
+
 ### 1.8 What does not move
 
 `Context` is a value passed explicitly as a parameter, never stored in `context.Context` and never
@@ -324,6 +334,7 @@ go/
   fwtest/                    embedded PostgreSQL and Redis per test binary, a database per test, fixed clocks
   sqlfw/                     the `fw sql` command: check (sqlc vet against a migrated database), jet generation
   cmd/fwvet/                 the analyzer suite (section 1.7)
+  cmd/seronimodules/         the module boundary check (section 1.7a)
   internal/conformance/      the conformance tests (read ../conformance)
   examples/locks-demo/, examples/orders-demo/
 ```

@@ -1,0 +1,355 @@
+{
+  "description": "What the module boundary check reads in SQL (docs/contracts/module-boundaries.md section 4). `uses`: the statements of `sql`, read with the tables of `known` owned by some module, name the tables of `expect` in this order, each written or read; `line` (counted from 1) is given where it is checked. `owned`: the migrations, read in this order, leave the module with the tables of `expect`, sorted.",
+  "howToRun": "Written by hand; every language compares. Order and count of `expect` are exact.",
+  "known": [
+    "trips",
+    "orders",
+    "notices"
+  ],
+  "uses": [
+    {
+      "name": "select",
+      "sql": "SELECT id FROM trips WHERE id = $1",
+      "expect": [
+        {
+          "table": "trips",
+          "write": false
+        }
+      ]
+    },
+    {
+      "name": "join",
+      "sql": "SELECT 1 FROM trips t JOIN orders o ON o.id = t.order_id",
+      "expect": [
+        {
+          "table": "trips",
+          "write": false
+        },
+        {
+          "table": "orders",
+          "write": false
+        }
+      ]
+    },
+    {
+      "name": "comma list",
+      "sql": "SELECT 1 FROM trips t, orders AS o WHERE true",
+      "expect": [
+        {
+          "table": "trips",
+          "write": false
+        },
+        {
+          "table": "orders",
+          "write": false
+        }
+      ]
+    },
+    {
+      "name": "comma after a join's condition",
+      "sql": "SELECT 1 FROM trips t JOIN notices n ON n.id = t.id, orders",
+      "expect": [
+        {
+          "table": "trips",
+          "write": false
+        },
+        {
+          "table": "notices",
+          "write": false
+        },
+        {
+          "table": "orders",
+          "write": false
+        }
+      ]
+    },
+    {
+      "name": "a column named as a table",
+      "sql": "SELECT id, notices, orders FROM trips ORDER BY id, notices",
+      "expect": [
+        {
+          "table": "trips",
+          "write": false
+        }
+      ]
+    },
+    {
+      "name": "subquery",
+      "sql": "SELECT 1 FROM (SELECT id, orders FROM trips) x, orders",
+      "expect": [
+        {
+          "table": "trips",
+          "write": false
+        },
+        {
+          "table": "orders",
+          "write": false
+        }
+      ]
+    },
+    {
+      "name": "exists",
+      "sql": "SELECT 1 FROM trips t WHERE NOT EXISTS (SELECT 1 FROM notices n WHERE n.id = t.id)",
+      "expect": [
+        {
+          "table": "trips",
+          "write": false
+        },
+        {
+          "table": "notices",
+          "write": false
+        }
+      ]
+    },
+    {
+      "name": "parenthesised join",
+      "sql": "SELECT 1 FROM (trips CROSS JOIN orders)",
+      "expect": [
+        {
+          "table": "trips",
+          "write": false
+        },
+        {
+          "table": "orders",
+          "write": false
+        }
+      ]
+    },
+    {
+      "name": "insert",
+      "sql": "INSERT INTO trips (id, orders) VALUES ($1, $2)",
+      "expect": [
+        {
+          "table": "trips",
+          "write": true
+        }
+      ]
+    },
+    {
+      "name": "insert select",
+      "sql": "INSERT INTO trips SELECT id FROM orders",
+      "expect": [
+        {
+          "table": "trips",
+          "write": true
+        },
+        {
+          "table": "orders",
+          "write": false
+        }
+      ]
+    },
+    {
+      "name": "upsert",
+      "sql": "INSERT INTO trips (id) VALUES (1) ON CONFLICT (id) DO UPDATE SET id = 2",
+      "expect": [
+        {
+          "table": "trips",
+          "write": true
+        }
+      ]
+    },
+    {
+      "name": "update from",
+      "sql": "UPDATE trips SET a = 1 FROM orders WHERE true",
+      "expect": [
+        {
+          "table": "trips",
+          "write": true
+        },
+        {
+          "table": "orders",
+          "write": false
+        }
+      ]
+    },
+    {
+      "name": "update only",
+      "sql": "UPDATE ONLY trips SET a = 1",
+      "expect": [
+        {
+          "table": "trips",
+          "write": true
+        }
+      ]
+    },
+    {
+      "name": "delete using",
+      "sql": "DELETE FROM trips USING orders WHERE true",
+      "expect": [
+        {
+          "table": "trips",
+          "write": true
+        },
+        {
+          "table": "orders",
+          "write": false
+        }
+      ]
+    },
+    {
+      "name": "row lock",
+      "sql": "SELECT 1 FROM trips FOR UPDATE",
+      "expect": [
+        {
+          "table": "trips",
+          "write": false
+        }
+      ]
+    },
+    {
+      "name": "row lock skipping",
+      "sql": "SELECT 1 FROM trips FOR NO KEY UPDATE SKIP LOCKED",
+      "expect": [
+        {
+          "table": "trips",
+          "write": false
+        }
+      ]
+    },
+    {
+      "name": "merge",
+      "sql": "MERGE INTO trips t USING orders o ON true WHEN MATCHED THEN UPDATE SET a = 1",
+      "expect": [
+        {
+          "table": "trips",
+          "write": true
+        },
+        {
+          "table": "orders",
+          "write": false
+        }
+      ]
+    },
+    {
+      "name": "truncate",
+      "sql": "TRUNCATE trips",
+      "expect": [
+        {
+          "table": "trips",
+          "write": true
+        }
+      ]
+    },
+    {
+      "name": "write in a WITH",
+      "sql": "WITH gone AS (DELETE FROM trips RETURNING id) INSERT INTO orders SELECT id FROM gone",
+      "expect": [
+        {
+          "table": "trips",
+          "write": true
+        },
+        {
+          "table": "orders",
+          "write": true
+        }
+      ]
+    },
+    {
+      "name": "a WITH name hides a table",
+      "sql": "WITH orders AS (SELECT 1 FROM trips), notices (a) AS MATERIALIZED (SELECT 1) SELECT 1 FROM orders, notices",
+      "expect": [
+        {
+          "table": "trips",
+          "write": false
+        }
+      ]
+    },
+    {
+      "name": "the WITH name ends with its statement",
+      "sql": "WITH orders AS (SELECT 1) SELECT 1 FROM orders; SELECT 1 FROM orders",
+      "expect": [
+        {
+          "table": "orders",
+          "write": false
+        }
+      ]
+    },
+    {
+      "name": "join using columns",
+      "sql": "SELECT 1 FROM trips JOIN orders USING (id, notices)",
+      "expect": [
+        {
+          "table": "trips",
+          "write": false
+        },
+        {
+          "table": "orders",
+          "write": false
+        }
+      ]
+    },
+    {
+      "name": "is distinct from",
+      "sql": "SELECT 1 FROM trips WHERE a IS DISTINCT FROM orders",
+      "expect": [
+        {
+          "table": "trips",
+          "write": false
+        }
+      ]
+    },
+    {
+      "name": "schema and quotes",
+      "sql": "SELECT 1 FROM public.trips, \"orders\"",
+      "expect": [
+        {
+          "table": "trips",
+          "write": false
+        },
+        {
+          "table": "orders",
+          "write": false
+        }
+      ]
+    },
+    {
+      "name": "comments and strings",
+      "sql": "SELECT 'FROM orders', 'it''s FROM notices' -- FROM orders\n/* FROM /* nested */ notices */ FROM trips",
+      "expect": [
+        {
+          "table": "trips",
+          "write": false
+        }
+      ]
+    },
+    {
+      "name": "unknown",
+      "sql": "SELECT 1 FROM elsewhere, unnest($1::text[]) x",
+      "expect": []
+    },
+    {
+      "name": "the line of a table",
+      "sql": "/* one\ntwo */\nSELECT 'a\nb'\nFROM trips",
+      "expect": [
+        {
+          "table": "trips",
+          "write": false,
+          "line": 5
+        }
+      ]
+    }
+  ],
+  "owned": [
+    {
+      "name": "created, renamed, dropped",
+      "migrations": [
+        "CREATE TABLE IF NOT EXISTS public.trips (id text);\nCREATE UNLOGGED TABLE marks (id text);\nCREATE TABLE trips_2026 PARTITION OF trips FOR VALUES IN (1);\nCREATE TABLE trips_new (id text);",
+        "DROP TABLE IF EXISTS trips;\nALTER TABLE trips_new RENAME TO trips;\nALTER TABLE ONLY marks RENAME COLUMN a TO b;"
+      ],
+      "expect": [
+        "marks",
+        "trips"
+      ]
+    },
+    {
+      "name": "a name in a comment or a string creates nothing",
+      "migrations": [
+        "-- CREATE TABLE a (id text);\nCREATE TABLE b (note text DEFAULT 'CREATE TABLE c');"
+      ],
+      "expect": [
+        "b"
+      ]
+    }
+  ]
+}

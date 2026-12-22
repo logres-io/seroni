@@ -1,0 +1,2369 @@
+{
+  "description": "The findings of the module boundary check (docs/contracts/module-boundaries.md sections 2 to 5). A case is an application: `config` is its modules.yaml (written here as JSON, which is YAML), `units` its units, `imports` the imports among them as [from, to], `files` its SQL files by path, `baseline` the lines of modules.baseline (none when absent). `expect.new` are the keys of the findings the check fails on, sorted; `expect.fixed` (compared where given) the baseline lines whose finding is gone; `expect.error` that the check refuses to run.",
+  "howToRun": "Written by hand; every language compares. Give the checker the units and imports in place of what it reads from source, and the files from a temporary directory, in which the directory of each unit is made first. A language whose migrations directories are named otherwise maps the paths that contain /migrations/ to its own form, and back in the keys.",
+  "cases": [
+    {
+      "name": "an application that keeps its rules",
+      "config": {
+        "version": 1,
+        "roots": [
+          ".",
+          "tools"
+        ],
+        "shared": [
+          "internal/own"
+        ],
+        "modules": {
+          "orders": {
+            "paths": [
+              "internal/orders"
+            ]
+          },
+          "transport": {
+            "paths": [
+              "internal/transport"
+            ],
+            "uses": [
+              "orders"
+            ],
+            "reads": [
+              "orders"
+            ]
+          }
+        }
+      },
+      "units": [
+        ".",
+        "internal/orders",
+        "internal/own",
+        "internal/transport",
+        "tools"
+      ],
+      "imports": [
+        [
+          ".",
+          "internal/transport"
+        ],
+        [
+          "internal/orders",
+          "internal/own"
+        ],
+        [
+          "internal/transport",
+          "internal/orders"
+        ]
+      ],
+      "files": {
+        "internal/orders/migrations/V0001__a.sql": "CREATE TABLE orders (id text);",
+        "internal/transport/migrations/V0001__b.sql": "CREATE TABLE trips (id text);",
+        "internal/orders/sql/o.sql": "SELECT id FROM orders;",
+        "internal/transport/sql/t.sql": "SELECT 1 FROM trips JOIN orders USING (id);"
+      },
+      "expect": {
+        "new": []
+      }
+    },
+    {
+      "name": "an import the module does not declare",
+      "config": {
+        "version": 1,
+        "roots": [
+          ".",
+          "tools"
+        ],
+        "shared": [
+          "internal/own"
+        ],
+        "modules": {
+          "orders": {
+            "paths": [
+              "internal/orders"
+            ]
+          },
+          "transport": {
+            "paths": [
+              "internal/transport"
+            ],
+            "reads": [
+              "orders"
+            ]
+          }
+        }
+      },
+      "units": [
+        ".",
+        "internal/orders",
+        "internal/own",
+        "internal/transport",
+        "tools"
+      ],
+      "imports": [
+        [
+          ".",
+          "internal/transport"
+        ],
+        [
+          "internal/orders",
+          "internal/own"
+        ],
+        [
+          "internal/transport",
+          "internal/orders"
+        ]
+      ],
+      "files": {
+        "internal/orders/migrations/V0001__a.sql": "CREATE TABLE orders (id text);",
+        "internal/transport/migrations/V0001__b.sql": "CREATE TABLE trips (id text);",
+        "internal/orders/sql/o.sql": "SELECT id FROM orders;",
+        "internal/transport/sql/t.sql": "SELECT 1 FROM trips JOIN orders USING (id);"
+      },
+      "expect": {
+        "new": [
+          "import internal/transport -> internal/orders"
+        ]
+      }
+    },
+    {
+      "name": "a use that is not needed",
+      "config": {
+        "version": 1,
+        "roots": [
+          ".",
+          "tools"
+        ],
+        "shared": [
+          "internal/own"
+        ],
+        "modules": {
+          "orders": {
+            "paths": [
+              "internal/orders"
+            ]
+          },
+          "transport": {
+            "paths": [
+              "internal/transport"
+            ],
+            "uses": [
+              "orders"
+            ],
+            "reads": [
+              "orders"
+            ]
+          }
+        }
+      },
+      "units": [
+        ".",
+        "internal/orders",
+        "internal/own",
+        "internal/transport",
+        "tools"
+      ],
+      "imports": [
+        [
+          ".",
+          "internal/transport"
+        ],
+        [
+          "internal/orders",
+          "internal/own"
+        ]
+      ],
+      "files": {
+        "internal/orders/migrations/V0001__a.sql": "CREATE TABLE orders (id text);",
+        "internal/transport/migrations/V0001__b.sql": "CREATE TABLE trips (id text);",
+        "internal/orders/sql/o.sql": "SELECT id FROM orders;",
+        "internal/transport/sql/t.sql": "SELECT 1 FROM trips JOIN orders USING (id);"
+      },
+      "expect": {
+        "new": [
+          "unneeded-use transport -> orders"
+        ]
+      }
+    },
+    {
+      "name": "a unit nobody placed",
+      "config": {
+        "version": 1,
+        "roots": [
+          ".",
+          "tools"
+        ],
+        "shared": [
+          "internal/own"
+        ],
+        "modules": {
+          "orders": {
+            "paths": [
+              "internal/orders"
+            ]
+          },
+          "transport": {
+            "paths": [
+              "internal/transport"
+            ],
+            "uses": [
+              "orders"
+            ],
+            "reads": [
+              "orders"
+            ]
+          }
+        }
+      },
+      "units": [
+        ".",
+        "internal/new",
+        "internal/orders",
+        "internal/own",
+        "internal/transport",
+        "tools"
+      ],
+      "imports": [
+        [
+          ".",
+          "internal/transport"
+        ],
+        [
+          "internal/orders",
+          "internal/own"
+        ],
+        [
+          "internal/transport",
+          "internal/orders"
+        ]
+      ],
+      "files": {
+        "internal/orders/migrations/V0001__a.sql": "CREATE TABLE orders (id text);",
+        "internal/transport/migrations/V0001__b.sql": "CREATE TABLE trips (id text);",
+        "internal/orders/sql/o.sql": "SELECT id FROM orders;",
+        "internal/transport/sql/t.sql": "SELECT 1 FROM trips JOIN orders USING (id);"
+      },
+      "expect": {
+        "new": [
+          "unplaced internal/new"
+        ]
+      }
+    },
+    {
+      "name": "an import of a unit nobody placed is reported once, at the unit",
+      "config": {
+        "version": 1,
+        "roots": [
+          ".",
+          "tools"
+        ],
+        "shared": [
+          "internal/own"
+        ],
+        "modules": {
+          "orders": {
+            "paths": [
+              "internal/orders"
+            ]
+          },
+          "transport": {
+            "paths": [
+              "internal/transport"
+            ],
+            "uses": [
+              "orders"
+            ],
+            "reads": [
+              "orders"
+            ]
+          }
+        }
+      },
+      "units": [
+        ".",
+        "internal/new",
+        "internal/orders",
+        "internal/own",
+        "internal/transport",
+        "tools"
+      ],
+      "imports": [
+        [
+          ".",
+          "internal/transport"
+        ],
+        [
+          "internal/orders",
+          "internal/own"
+        ],
+        [
+          "internal/transport",
+          "internal/orders"
+        ],
+        [
+          "internal/orders",
+          "internal/new"
+        ]
+      ],
+      "files": {
+        "internal/orders/migrations/V0001__a.sql": "CREATE TABLE orders (id text);",
+        "internal/transport/migrations/V0001__b.sql": "CREATE TABLE trips (id text);",
+        "internal/orders/sql/o.sql": "SELECT id FROM orders;",
+        "internal/transport/sql/t.sql": "SELECT 1 FROM trips JOIN orders USING (id);"
+      },
+      "expect": {
+        "new": [
+          "unplaced internal/new"
+        ]
+      }
+    },
+    {
+      "name": "a unit below the top that no path covers is not covered by \".\"",
+      "config": {
+        "version": 1,
+        "roots": [
+          ".",
+          "tools"
+        ],
+        "shared": [
+          "internal/own"
+        ],
+        "modules": {
+          "orders": {
+            "paths": [
+              "internal/orders"
+            ]
+          },
+          "transport": {
+            "paths": [
+              "internal/transport"
+            ],
+            "uses": [
+              "orders"
+            ],
+            "reads": [
+              "orders"
+            ]
+          }
+        }
+      },
+      "units": [
+        ".",
+        "cmd",
+        "internal/orders",
+        "internal/own",
+        "internal/transport",
+        "tools"
+      ],
+      "imports": [
+        [
+          ".",
+          "internal/transport"
+        ],
+        [
+          "internal/orders",
+          "internal/own"
+        ],
+        [
+          "internal/transport",
+          "internal/orders"
+        ]
+      ],
+      "files": {
+        "internal/orders/migrations/V0001__a.sql": "CREATE TABLE orders (id text);",
+        "internal/transport/migrations/V0001__b.sql": "CREATE TABLE trips (id text);",
+        "internal/orders/sql/o.sql": "SELECT id FROM orders;",
+        "internal/transport/sql/t.sql": "SELECT 1 FROM trips JOIN orders USING (id);"
+      },
+      "expect": {
+        "new": [
+          "unplaced cmd"
+        ]
+      }
+    },
+    {
+      "name": "a shared unit that imports a module",
+      "config": {
+        "version": 1,
+        "roots": [
+          ".",
+          "tools"
+        ],
+        "shared": [
+          "internal/own"
+        ],
+        "modules": {
+          "orders": {
+            "paths": [
+              "internal/orders"
+            ]
+          },
+          "transport": {
+            "paths": [
+              "internal/transport"
+            ],
+            "uses": [
+              "orders"
+            ],
+            "reads": [
+              "orders"
+            ]
+          }
+        }
+      },
+      "units": [
+        ".",
+        "internal/orders",
+        "internal/own",
+        "internal/transport",
+        "tools"
+      ],
+      "imports": [
+        [
+          ".",
+          "internal/transport"
+        ],
+        [
+          "internal/transport",
+          "internal/orders"
+        ],
+        [
+          "internal/own",
+          "internal/orders"
+        ]
+      ],
+      "files": {
+        "internal/orders/migrations/V0001__a.sql": "CREATE TABLE orders (id text);",
+        "internal/transport/migrations/V0001__b.sql": "CREATE TABLE trips (id text);",
+        "internal/orders/sql/o.sql": "SELECT id FROM orders;",
+        "internal/transport/sql/t.sql": "SELECT 1 FROM trips JOIN orders USING (id);"
+      },
+      "expect": {
+        "new": [
+          "import internal/own -> internal/orders"
+        ]
+      }
+    },
+    {
+      "name": "a module that imports a root",
+      "config": {
+        "version": 1,
+        "roots": [
+          ".",
+          "tools"
+        ],
+        "shared": [
+          "internal/own"
+        ],
+        "modules": {
+          "orders": {
+            "paths": [
+              "internal/orders"
+            ]
+          },
+          "transport": {
+            "paths": [
+              "internal/transport"
+            ],
+            "uses": [
+              "orders"
+            ],
+            "reads": [
+              "orders"
+            ]
+          }
+        }
+      },
+      "units": [
+        ".",
+        "internal/orders",
+        "internal/own",
+        "internal/transport",
+        "tools",
+        "tools/t"
+      ],
+      "imports": [
+        [
+          ".",
+          "internal/transport"
+        ],
+        [
+          "internal/orders",
+          "internal/own"
+        ],
+        [
+          "internal/transport",
+          "internal/orders"
+        ],
+        [
+          "internal/orders",
+          "tools/t"
+        ]
+      ],
+      "files": {
+        "internal/orders/migrations/V0001__a.sql": "CREATE TABLE orders (id text);",
+        "internal/transport/migrations/V0001__b.sql": "CREATE TABLE trips (id text);",
+        "internal/orders/sql/o.sql": "SELECT id FROM orders;",
+        "internal/transport/sql/t.sql": "SELECT 1 FROM trips JOIN orders USING (id);"
+      },
+      "expect": {
+        "new": [
+          "import internal/orders -> tools/t"
+        ]
+      }
+    },
+    {
+      "name": "modules that use each other",
+      "config": {
+        "version": 1,
+        "roots": [
+          ".",
+          "tools"
+        ],
+        "shared": [
+          "internal/own"
+        ],
+        "modules": {
+          "orders": {
+            "paths": [
+              "internal/orders"
+            ],
+            "uses": [
+              "transport"
+            ]
+          },
+          "transport": {
+            "paths": [
+              "internal/transport"
+            ],
+            "uses": [
+              "orders"
+            ],
+            "reads": [
+              "orders"
+            ]
+          }
+        }
+      },
+      "units": [
+        ".",
+        "internal/orders",
+        "internal/orders/late",
+        "internal/own",
+        "internal/transport",
+        "tools"
+      ],
+      "imports": [
+        [
+          ".",
+          "internal/transport"
+        ],
+        [
+          "internal/orders",
+          "internal/own"
+        ],
+        [
+          "internal/transport",
+          "internal/orders"
+        ],
+        [
+          "internal/orders/late",
+          "internal/transport"
+        ]
+      ],
+      "files": {
+        "internal/orders/migrations/V0001__a.sql": "CREATE TABLE orders (id text);",
+        "internal/transport/migrations/V0001__b.sql": "CREATE TABLE trips (id text);",
+        "internal/orders/sql/o.sql": "SELECT id FROM orders;",
+        "internal/transport/sql/t.sql": "SELECT 1 FROM trips JOIN orders USING (id);"
+      },
+      "expect": {
+        "new": [
+          "cycle orders -> transport",
+          "cycle transport -> orders"
+        ]
+      }
+    },
+    {
+      "name": "the longest path wins",
+      "config": {
+        "version": 1,
+        "roots": [
+          ".",
+          "tools"
+        ],
+        "shared": [
+          "internal/own"
+        ],
+        "modules": {
+          "orders": {
+            "paths": [
+              "internal/orders"
+            ],
+            "uses": [
+              "model"
+            ]
+          },
+          "transport": {
+            "paths": [
+              "internal/transport"
+            ],
+            "uses": [
+              "model",
+              "orders"
+            ],
+            "reads": [
+              "orders"
+            ]
+          },
+          "model": {
+            "paths": [
+              "internal/orders/domain"
+            ]
+          }
+        }
+      },
+      "units": [
+        ".",
+        "internal/orders",
+        "internal/orders/domain",
+        "internal/own",
+        "internal/transport",
+        "tools"
+      ],
+      "imports": [
+        [
+          ".",
+          "internal/transport"
+        ],
+        [
+          "internal/orders",
+          "internal/own"
+        ],
+        [
+          "internal/transport",
+          "internal/orders"
+        ],
+        [
+          "internal/orders",
+          "internal/orders/domain"
+        ],
+        [
+          "internal/transport",
+          "internal/orders/domain"
+        ]
+      ],
+      "files": {
+        "internal/orders/migrations/V0001__a.sql": "CREATE TABLE orders (id text);",
+        "internal/transport/migrations/V0001__b.sql": "CREATE TABLE trips (id text);",
+        "internal/orders/sql/o.sql": "SELECT id FROM orders;",
+        "internal/transport/sql/t.sql": "SELECT 1 FROM trips JOIN orders USING (id);"
+      },
+      "expect": {
+        "new": []
+      }
+    },
+    {
+      "name": "a read that is not declared",
+      "config": {
+        "version": 1,
+        "roots": [
+          ".",
+          "tools"
+        ],
+        "shared": [
+          "internal/own"
+        ],
+        "modules": {
+          "orders": {
+            "paths": [
+              "internal/orders"
+            ]
+          },
+          "transport": {
+            "paths": [
+              "internal/transport"
+            ],
+            "uses": [
+              "orders"
+            ]
+          }
+        }
+      },
+      "units": [
+        ".",
+        "internal/orders",
+        "internal/own",
+        "internal/transport",
+        "tools"
+      ],
+      "imports": [
+        [
+          ".",
+          "internal/transport"
+        ],
+        [
+          "internal/orders",
+          "internal/own"
+        ],
+        [
+          "internal/transport",
+          "internal/orders"
+        ]
+      ],
+      "files": {
+        "internal/orders/migrations/V0001__a.sql": "CREATE TABLE orders (id text);",
+        "internal/transport/migrations/V0001__b.sql": "CREATE TABLE trips (id text);",
+        "internal/orders/sql/o.sql": "SELECT id FROM orders;",
+        "internal/transport/sql/t.sql": "SELECT 1 FROM trips JOIN orders USING (id);"
+      },
+      "expect": {
+        "new": [
+          "read internal/transport/sql/t.sql -> orders"
+        ]
+      }
+    },
+    {
+      "name": "a read that is not needed",
+      "config": {
+        "version": 1,
+        "roots": [
+          ".",
+          "tools"
+        ],
+        "shared": [
+          "internal/own"
+        ],
+        "modules": {
+          "orders": {
+            "paths": [
+              "internal/orders"
+            ]
+          },
+          "transport": {
+            "paths": [
+              "internal/transport"
+            ],
+            "uses": [
+              "orders"
+            ],
+            "reads": [
+              "orders"
+            ]
+          }
+        }
+      },
+      "units": [
+        ".",
+        "internal/orders",
+        "internal/own",
+        "internal/transport",
+        "tools"
+      ],
+      "imports": [
+        [
+          ".",
+          "internal/transport"
+        ],
+        [
+          "internal/orders",
+          "internal/own"
+        ],
+        [
+          "internal/transport",
+          "internal/orders"
+        ]
+      ],
+      "files": {
+        "internal/orders/migrations/V0001__a.sql": "CREATE TABLE orders (id text);",
+        "internal/transport/migrations/V0001__b.sql": "CREATE TABLE trips (id text);",
+        "internal/orders/sql/o.sql": "SELECT id FROM orders;",
+        "internal/transport/sql/t.sql": "SELECT 1 FROM trips;"
+      },
+      "expect": {
+        "new": [
+          "unneeded-read transport -> orders"
+        ]
+      }
+    },
+    {
+      "name": "reads does not allow a write",
+      "config": {
+        "version": 1,
+        "roots": [
+          ".",
+          "tools"
+        ],
+        "shared": [
+          "internal/own"
+        ],
+        "modules": {
+          "orders": {
+            "paths": [
+              "internal/orders"
+            ]
+          },
+          "transport": {
+            "paths": [
+              "internal/transport"
+            ],
+            "uses": [
+              "orders"
+            ],
+            "reads": [
+              "orders"
+            ]
+          }
+        }
+      },
+      "units": [
+        ".",
+        "internal/orders",
+        "internal/own",
+        "internal/transport",
+        "tools"
+      ],
+      "imports": [
+        [
+          ".",
+          "internal/transport"
+        ],
+        [
+          "internal/orders",
+          "internal/own"
+        ],
+        [
+          "internal/transport",
+          "internal/orders"
+        ]
+      ],
+      "files": {
+        "internal/orders/migrations/V0001__a.sql": "CREATE TABLE orders (id text);",
+        "internal/transport/migrations/V0001__b.sql": "CREATE TABLE trips (id text);",
+        "internal/orders/sql/o.sql": "SELECT id FROM orders;",
+        "internal/transport/sql/t.sql": "UPDATE orders SET id = 1;"
+      },
+      "expect": {
+        "new": [
+          "unneeded-read transport -> orders",
+          "write internal/transport/sql/t.sql -> orders"
+        ]
+      }
+    },
+    {
+      "name": "a query file nobody claims",
+      "config": {
+        "version": 1,
+        "roots": [
+          ".",
+          "tools"
+        ],
+        "shared": [
+          "internal/own"
+        ],
+        "modules": {
+          "orders": {
+            "paths": [
+              "internal/orders"
+            ]
+          },
+          "transport": {
+            "paths": [
+              "internal/transport"
+            ],
+            "uses": [
+              "orders"
+            ],
+            "reads": [
+              "orders"
+            ]
+          }
+        },
+        "queries": [
+          "sql"
+        ]
+      },
+      "units": [
+        ".",
+        "internal/orders",
+        "internal/own",
+        "internal/transport",
+        "tools"
+      ],
+      "imports": [
+        [
+          ".",
+          "internal/transport"
+        ],
+        [
+          "internal/orders",
+          "internal/own"
+        ],
+        [
+          "internal/transport",
+          "internal/orders"
+        ]
+      ],
+      "files": {
+        "internal/orders/migrations/V0001__a.sql": "CREATE TABLE orders (id text);",
+        "internal/transport/migrations/V0001__b.sql": "CREATE TABLE trips (id text);",
+        "internal/orders/sql/o.sql": "SELECT id FROM orders;",
+        "internal/transport/sql/t.sql": "SELECT 1 FROM trips JOIN orders USING (id);",
+        "sql/x.sql": "SELECT 1;"
+      },
+      "expect": {
+        "new": [
+          "unclaimed sql/x.sql"
+        ]
+      }
+    },
+    {
+      "name": "a query file outside the module, claimed",
+      "config": {
+        "version": 1,
+        "roots": [
+          ".",
+          "tools"
+        ],
+        "shared": [
+          "internal/own"
+        ],
+        "modules": {
+          "orders": {
+            "paths": [
+              "internal/orders"
+            ]
+          },
+          "transport": {
+            "paths": [
+              "internal/transport"
+            ],
+            "uses": [
+              "orders"
+            ],
+            "reads": [
+              "orders"
+            ],
+            "queries": [
+              "sql/x.sql"
+            ]
+          }
+        },
+        "queries": [
+          "sql"
+        ]
+      },
+      "units": [
+        ".",
+        "internal/orders",
+        "internal/own",
+        "internal/transport",
+        "tools"
+      ],
+      "imports": [
+        [
+          ".",
+          "internal/transport"
+        ],
+        [
+          "internal/orders",
+          "internal/own"
+        ],
+        [
+          "internal/transport",
+          "internal/orders"
+        ]
+      ],
+      "files": {
+        "internal/orders/migrations/V0001__a.sql": "CREATE TABLE orders (id text);",
+        "internal/transport/migrations/V0001__b.sql": "CREATE TABLE trips (id text);",
+        "internal/orders/sql/o.sql": "SELECT id FROM orders;",
+        "internal/transport/sql/t.sql": "SELECT 1 FROM trips JOIN orders USING (id);",
+        "sql/x.sql": "DELETE FROM orders;"
+      },
+      "expect": {
+        "new": [
+          "write sql/x.sql -> orders"
+        ]
+      }
+    },
+    {
+      "name": "a table claimed from the module whose migration made it",
+      "config": {
+        "version": 1,
+        "roots": [
+          ".",
+          "tools"
+        ],
+        "shared": [
+          "internal/own"
+        ],
+        "modules": {
+          "orders": {
+            "paths": [
+              "internal/orders"
+            ]
+          },
+          "transport": {
+            "paths": [
+              "internal/transport"
+            ],
+            "uses": [
+              "orders"
+            ],
+            "reads": [
+              "orders"
+            ],
+            "tables": [
+              "notes"
+            ]
+          }
+        }
+      },
+      "units": [
+        ".",
+        "internal/orders",
+        "internal/own",
+        "internal/transport",
+        "tools"
+      ],
+      "imports": [
+        [
+          ".",
+          "internal/transport"
+        ],
+        [
+          "internal/orders",
+          "internal/own"
+        ],
+        [
+          "internal/transport",
+          "internal/orders"
+        ]
+      ],
+      "files": {
+        "internal/orders/migrations/V0001__a.sql": "CREATE TABLE orders (id text);",
+        "internal/transport/migrations/V0001__b.sql": "CREATE TABLE trips (id text);",
+        "internal/orders/sql/o.sql": "SELECT id FROM orders;",
+        "internal/transport/sql/t.sql": "SELECT 1 FROM trips JOIN orders USING (id);",
+        "internal/orders/migrations/V0002__c.sql": "CREATE TABLE notes (id text);",
+        "internal/transport/sql/n.sql": "INSERT INTO notes VALUES (1);"
+      },
+      "expect": {
+        "new": []
+      }
+    },
+    {
+      "name": "a table no module owns is not checked",
+      "config": {
+        "version": 1,
+        "roots": [
+          ".",
+          "tools"
+        ],
+        "shared": [
+          "internal/own"
+        ],
+        "modules": {
+          "orders": {
+            "paths": [
+              "internal/orders"
+            ]
+          },
+          "transport": {
+            "paths": [
+              "internal/transport"
+            ],
+            "uses": [
+              "orders"
+            ],
+            "reads": [
+              "orders"
+            ]
+          }
+        }
+      },
+      "units": [
+        ".",
+        "internal/orders",
+        "internal/own",
+        "internal/transport",
+        "tools"
+      ],
+      "imports": [
+        [
+          ".",
+          "internal/transport"
+        ],
+        [
+          "internal/orders",
+          "internal/own"
+        ],
+        [
+          "internal/transport",
+          "internal/orders"
+        ]
+      ],
+      "files": {
+        "internal/orders/migrations/V0001__a.sql": "CREATE TABLE orders (id text);",
+        "internal/transport/migrations/V0001__b.sql": "CREATE TABLE trips (id text);",
+        "internal/orders/sql/o.sql": "SELECT id FROM orders;",
+        "internal/transport/sql/t.sql": "SELECT 1 FROM trips JOIN orders USING (id);",
+        "internal/transport/sql/f.sql": "INSERT INTO outbox_messages SELECT 1;"
+      },
+      "expect": {
+        "new": []
+      }
+    },
+    {
+      "name": "test data is not read",
+      "config": {
+        "version": 1,
+        "roots": [
+          ".",
+          "tools"
+        ],
+        "shared": [
+          "internal/own"
+        ],
+        "modules": {
+          "orders": {
+            "paths": [
+              "internal/orders"
+            ]
+          },
+          "transport": {
+            "paths": [
+              "internal/transport"
+            ],
+            "uses": [
+              "orders"
+            ],
+            "reads": [
+              "orders"
+            ]
+          }
+        }
+      },
+      "units": [
+        ".",
+        "internal/orders",
+        "internal/own",
+        "internal/transport",
+        "tools"
+      ],
+      "imports": [
+        [
+          ".",
+          "internal/transport"
+        ],
+        [
+          "internal/orders",
+          "internal/own"
+        ],
+        [
+          "internal/transport",
+          "internal/orders"
+        ]
+      ],
+      "files": {
+        "internal/orders/migrations/V0001__a.sql": "CREATE TABLE orders (id text);",
+        "internal/transport/migrations/V0001__b.sql": "CREATE TABLE trips (id text);",
+        "internal/orders/sql/o.sql": "SELECT id FROM orders;",
+        "internal/transport/sql/t.sql": "SELECT 1 FROM trips JOIN orders USING (id);",
+        "internal/transport/testdata/bad.sql": "DELETE FROM orders;"
+      },
+      "expect": {
+        "new": []
+      }
+    },
+    {
+      "name": "a finding of the baseline",
+      "config": {
+        "version": 1,
+        "roots": [
+          ".",
+          "tools"
+        ],
+        "shared": [
+          "internal/own"
+        ],
+        "modules": {
+          "orders": {
+            "paths": [
+              "internal/orders"
+            ]
+          },
+          "transport": {
+            "paths": [
+              "internal/transport"
+            ],
+            "uses": [
+              "orders"
+            ],
+            "reads": [
+              "orders"
+            ]
+          }
+        }
+      },
+      "units": [
+        ".",
+        "internal/orders",
+        "internal/own",
+        "internal/transport",
+        "tools"
+      ],
+      "imports": [
+        [
+          ".",
+          "internal/transport"
+        ],
+        [
+          "internal/orders",
+          "internal/own"
+        ],
+        [
+          "internal/transport",
+          "internal/orders"
+        ]
+      ],
+      "files": {
+        "internal/orders/migrations/V0001__a.sql": "CREATE TABLE orders (id text);",
+        "internal/transport/migrations/V0001__b.sql": "CREATE TABLE trips (id text);",
+        "internal/orders/sql/o.sql": "SELECT id FROM orders;",
+        "internal/transport/sql/t.sql": "SELECT 1 FROM trips JOIN orders USING (id); UPDATE orders SET id = 1;"
+      },
+      "baseline": [
+        "write internal/transport/sql/t.sql -> orders"
+      ],
+      "expect": {
+        "new": [],
+        "fixed": []
+      }
+    },
+    {
+      "name": "a line of the baseline that is fixed",
+      "config": {
+        "version": 1,
+        "roots": [
+          ".",
+          "tools"
+        ],
+        "shared": [
+          "internal/own"
+        ],
+        "modules": {
+          "orders": {
+            "paths": [
+              "internal/orders"
+            ]
+          },
+          "transport": {
+            "paths": [
+              "internal/transport"
+            ],
+            "uses": [
+              "orders"
+            ],
+            "reads": [
+              "orders"
+            ]
+          }
+        }
+      },
+      "units": [
+        ".",
+        "internal/orders",
+        "internal/own",
+        "internal/transport",
+        "tools"
+      ],
+      "imports": [
+        [
+          ".",
+          "internal/transport"
+        ],
+        [
+          "internal/orders",
+          "internal/own"
+        ],
+        [
+          "internal/transport",
+          "internal/orders"
+        ]
+      ],
+      "files": {
+        "internal/orders/migrations/V0001__a.sql": "CREATE TABLE orders (id text);",
+        "internal/transport/migrations/V0001__b.sql": "CREATE TABLE trips (id text);",
+        "internal/orders/sql/o.sql": "SELECT id FROM orders;",
+        "internal/transport/sql/t.sql": "SELECT 1 FROM trips JOIN orders USING (id);"
+      },
+      "baseline": [
+        "write internal/transport/sql/t.sql -> orders"
+      ],
+      "expect": {
+        "new": [],
+        "fixed": [
+          "write internal/transport/sql/t.sql -> orders"
+        ]
+      }
+    },
+    {
+      "name": "a mistake in the declaration is not excused by the baseline",
+      "config": {
+        "version": 1,
+        "roots": [
+          ".",
+          "tools"
+        ],
+        "shared": [
+          "internal/own"
+        ],
+        "modules": {
+          "orders": {
+            "paths": [
+              "internal/orders"
+            ]
+          },
+          "transport": {
+            "paths": [
+              "internal/transport"
+            ],
+            "uses": [
+              "orders"
+            ],
+            "reads": [
+              "orders"
+            ]
+          }
+        }
+      },
+      "units": [
+        ".",
+        "internal/new",
+        "internal/orders",
+        "internal/own",
+        "internal/transport",
+        "tools"
+      ],
+      "imports": [
+        [
+          ".",
+          "internal/transport"
+        ],
+        [
+          "internal/orders",
+          "internal/own"
+        ],
+        [
+          "internal/transport",
+          "internal/orders"
+        ]
+      ],
+      "files": {
+        "internal/orders/migrations/V0001__a.sql": "CREATE TABLE orders (id text);",
+        "internal/transport/migrations/V0001__b.sql": "CREATE TABLE trips (id text);",
+        "internal/orders/sql/o.sql": "SELECT id FROM orders;",
+        "internal/transport/sql/t.sql": "SELECT 1 FROM trips JOIN orders USING (id);"
+      },
+      "baseline": [
+        "unplaced internal/new"
+      ],
+      "expect": {
+        "new": [
+          "unplaced internal/new"
+        ],
+        "fixed": []
+      }
+    },
+    {
+      "name": "a table with two owners",
+      "config": {
+        "version": 1,
+        "roots": [
+          ".",
+          "tools"
+        ],
+        "shared": [
+          "internal/own"
+        ],
+        "modules": {
+          "orders": {
+            "paths": [
+              "internal/orders"
+            ]
+          },
+          "transport": {
+            "paths": [
+              "internal/transport"
+            ],
+            "uses": [
+              "orders"
+            ],
+            "reads": [
+              "orders"
+            ]
+          }
+        }
+      },
+      "units": [
+        ".",
+        "internal/orders",
+        "internal/own",
+        "internal/transport",
+        "tools"
+      ],
+      "imports": [
+        [
+          ".",
+          "internal/transport"
+        ],
+        [
+          "internal/orders",
+          "internal/own"
+        ],
+        [
+          "internal/transport",
+          "internal/orders"
+        ]
+      ],
+      "files": {
+        "internal/orders/migrations/V0001__a.sql": "CREATE TABLE orders (id text);",
+        "internal/transport/migrations/V0001__b.sql": "CREATE TABLE trips (id text);",
+        "internal/orders/sql/o.sql": "SELECT id FROM orders;",
+        "internal/transport/sql/t.sql": "SELECT 1 FROM trips JOIN orders USING (id);",
+        "internal/transport/migrations/V0002__c.sql": "CREATE TABLE orders (id text);"
+      },
+      "expect": {
+        "error": true
+      }
+    },
+    {
+      "name": "a table claimed twice",
+      "config": {
+        "version": 1,
+        "roots": [
+          ".",
+          "tools"
+        ],
+        "shared": [
+          "internal/own"
+        ],
+        "modules": {
+          "orders": {
+            "paths": [
+              "internal/orders"
+            ],
+            "tables": [
+              "notes"
+            ]
+          },
+          "transport": {
+            "paths": [
+              "internal/transport"
+            ],
+            "uses": [
+              "orders"
+            ],
+            "reads": [
+              "orders"
+            ],
+            "tables": [
+              "notes"
+            ]
+          }
+        }
+      },
+      "units": [
+        ".",
+        "internal/orders",
+        "internal/own",
+        "internal/transport",
+        "tools"
+      ],
+      "imports": [
+        [
+          ".",
+          "internal/transport"
+        ],
+        [
+          "internal/orders",
+          "internal/own"
+        ],
+        [
+          "internal/transport",
+          "internal/orders"
+        ]
+      ],
+      "files": {
+        "internal/orders/migrations/V0001__a.sql": "CREATE TABLE orders (id text);",
+        "internal/transport/migrations/V0001__b.sql": "CREATE TABLE trips (id text);",
+        "internal/orders/sql/o.sql": "SELECT id FROM orders;",
+        "internal/transport/sql/t.sql": "SELECT 1 FROM trips JOIN orders USING (id);"
+      },
+      "expect": {
+        "error": true
+      }
+    },
+    {
+      "name": "a read of a table no module owns",
+      "config": {
+        "version": 1,
+        "roots": [
+          ".",
+          "tools"
+        ],
+        "shared": [
+          "internal/own"
+        ],
+        "modules": {
+          "orders": {
+            "paths": [
+              "internal/orders"
+            ]
+          },
+          "transport": {
+            "paths": [
+              "internal/transport"
+            ],
+            "uses": [
+              "orders"
+            ],
+            "reads": [
+              "nothing"
+            ]
+          }
+        }
+      },
+      "units": [
+        ".",
+        "internal/orders",
+        "internal/own",
+        "internal/transport",
+        "tools"
+      ],
+      "imports": [
+        [
+          ".",
+          "internal/transport"
+        ],
+        [
+          "internal/orders",
+          "internal/own"
+        ],
+        [
+          "internal/transport",
+          "internal/orders"
+        ]
+      ],
+      "files": {
+        "internal/orders/migrations/V0001__a.sql": "CREATE TABLE orders (id text);",
+        "internal/transport/migrations/V0001__b.sql": "CREATE TABLE trips (id text);",
+        "internal/orders/sql/o.sql": "SELECT id FROM orders;",
+        "internal/transport/sql/t.sql": "SELECT 1 FROM trips JOIN orders USING (id);"
+      },
+      "expect": {
+        "error": true
+      }
+    },
+    {
+      "name": "another version",
+      "config": {
+        "version": 2,
+        "roots": [
+          ".",
+          "tools"
+        ],
+        "shared": [
+          "internal/own"
+        ],
+        "modules": {
+          "orders": {
+            "paths": [
+              "internal/orders"
+            ]
+          },
+          "transport": {
+            "paths": [
+              "internal/transport"
+            ],
+            "uses": [
+              "orders"
+            ],
+            "reads": [
+              "orders"
+            ]
+          }
+        }
+      },
+      "units": [
+        ".",
+        "internal/orders",
+        "internal/own",
+        "internal/transport",
+        "tools"
+      ],
+      "imports": [
+        [
+          ".",
+          "internal/transport"
+        ],
+        [
+          "internal/orders",
+          "internal/own"
+        ],
+        [
+          "internal/transport",
+          "internal/orders"
+        ]
+      ],
+      "files": {
+        "internal/orders/migrations/V0001__a.sql": "CREATE TABLE orders (id text);",
+        "internal/transport/migrations/V0001__b.sql": "CREATE TABLE trips (id text);",
+        "internal/orders/sql/o.sql": "SELECT id FROM orders;",
+        "internal/transport/sql/t.sql": "SELECT 1 FROM trips JOIN orders USING (id);"
+      },
+      "expect": {
+        "error": true
+      }
+    },
+    {
+      "name": "an unknown key",
+      "config": {
+        "version": 1,
+        "roots": [
+          ".",
+          "tools"
+        ],
+        "shared": [
+          "internal/own"
+        ],
+        "modules": {
+          "orders": {
+            "paths": [
+              "internal/orders"
+            ]
+          },
+          "transport": {
+            "paths": [
+              "internal/transport"
+            ],
+            "uses": [
+              "orders"
+            ],
+            "reads": [
+              "orders"
+            ],
+            "use": [
+              "orders"
+            ]
+          }
+        }
+      },
+      "units": [
+        ".",
+        "internal/orders",
+        "internal/own",
+        "internal/transport",
+        "tools"
+      ],
+      "imports": [
+        [
+          ".",
+          "internal/transport"
+        ],
+        [
+          "internal/orders",
+          "internal/own"
+        ],
+        [
+          "internal/transport",
+          "internal/orders"
+        ]
+      ],
+      "files": {
+        "internal/orders/migrations/V0001__a.sql": "CREATE TABLE orders (id text);",
+        "internal/transport/migrations/V0001__b.sql": "CREATE TABLE trips (id text);",
+        "internal/orders/sql/o.sql": "SELECT id FROM orders;",
+        "internal/transport/sql/t.sql": "SELECT 1 FROM trips JOIN orders USING (id);"
+      },
+      "expect": {
+        "error": true
+      }
+    },
+    {
+      "name": "no modules",
+      "config": {
+        "version": 1,
+        "roots": [
+          ".",
+          "tools"
+        ],
+        "shared": [
+          "internal/own"
+        ],
+        "modules": {}
+      },
+      "units": [
+        ".",
+        "internal/orders",
+        "internal/own",
+        "internal/transport",
+        "tools"
+      ],
+      "imports": [
+        [
+          ".",
+          "internal/transport"
+        ],
+        [
+          "internal/orders",
+          "internal/own"
+        ],
+        [
+          "internal/transport",
+          "internal/orders"
+        ]
+      ],
+      "files": {
+        "internal/orders/migrations/V0001__a.sql": "CREATE TABLE orders (id text);",
+        "internal/transport/migrations/V0001__b.sql": "CREATE TABLE trips (id text);",
+        "internal/orders/sql/o.sql": "SELECT id FROM orders;",
+        "internal/transport/sql/t.sql": "SELECT 1 FROM trips JOIN orders USING (id);"
+      },
+      "expect": {
+        "error": true
+      }
+    },
+    {
+      "name": "a module without paths",
+      "config": {
+        "version": 1,
+        "roots": [
+          ".",
+          "tools"
+        ],
+        "shared": [
+          "internal/own"
+        ],
+        "modules": {
+          "orders": {
+            "paths": []
+          },
+          "transport": {
+            "paths": [
+              "internal/transport"
+            ],
+            "uses": [
+              "orders"
+            ],
+            "reads": [
+              "orders"
+            ]
+          }
+        }
+      },
+      "units": [
+        ".",
+        "internal/orders",
+        "internal/own",
+        "internal/transport",
+        "tools"
+      ],
+      "imports": [
+        [
+          ".",
+          "internal/transport"
+        ],
+        [
+          "internal/orders",
+          "internal/own"
+        ],
+        [
+          "internal/transport",
+          "internal/orders"
+        ]
+      ],
+      "files": {
+        "internal/orders/migrations/V0001__a.sql": "CREATE TABLE orders (id text);",
+        "internal/transport/migrations/V0001__b.sql": "CREATE TABLE trips (id text);",
+        "internal/orders/sql/o.sql": "SELECT id FROM orders;",
+        "internal/transport/sql/t.sql": "SELECT 1 FROM trips JOIN orders USING (id);"
+      },
+      "expect": {
+        "error": true
+      }
+    },
+    {
+      "name": "a path given twice",
+      "config": {
+        "version": 1,
+        "roots": [
+          ".",
+          "tools"
+        ],
+        "shared": [
+          "internal/orders"
+        ],
+        "modules": {
+          "orders": {
+            "paths": [
+              "internal/orders"
+            ]
+          },
+          "transport": {
+            "paths": [
+              "internal/transport"
+            ],
+            "uses": [
+              "orders"
+            ],
+            "reads": [
+              "orders"
+            ]
+          }
+        }
+      },
+      "units": [
+        ".",
+        "internal/orders",
+        "internal/own",
+        "internal/transport",
+        "tools"
+      ],
+      "imports": [
+        [
+          ".",
+          "internal/transport"
+        ],
+        [
+          "internal/orders",
+          "internal/own"
+        ],
+        [
+          "internal/transport",
+          "internal/orders"
+        ]
+      ],
+      "files": {
+        "internal/orders/migrations/V0001__a.sql": "CREATE TABLE orders (id text);",
+        "internal/transport/migrations/V0001__b.sql": "CREATE TABLE trips (id text);",
+        "internal/orders/sql/o.sql": "SELECT id FROM orders;",
+        "internal/transport/sql/t.sql": "SELECT 1 FROM trips JOIN orders USING (id);"
+      },
+      "expect": {
+        "error": true
+      }
+    },
+    {
+      "name": "a path outside the directory",
+      "config": {
+        "version": 1,
+        "roots": [
+          ".",
+          "tools"
+        ],
+        "shared": [
+          "../own"
+        ],
+        "modules": {
+          "orders": {
+            "paths": [
+              "internal/orders"
+            ]
+          },
+          "transport": {
+            "paths": [
+              "internal/transport"
+            ],
+            "uses": [
+              "orders"
+            ],
+            "reads": [
+              "orders"
+            ]
+          }
+        }
+      },
+      "units": [
+        ".",
+        "internal/orders",
+        "internal/own",
+        "internal/transport",
+        "tools"
+      ],
+      "imports": [
+        [
+          ".",
+          "internal/transport"
+        ],
+        [
+          "internal/orders",
+          "internal/own"
+        ],
+        [
+          "internal/transport",
+          "internal/orders"
+        ]
+      ],
+      "files": {
+        "internal/orders/migrations/V0001__a.sql": "CREATE TABLE orders (id text);",
+        "internal/transport/migrations/V0001__b.sql": "CREATE TABLE trips (id text);",
+        "internal/orders/sql/o.sql": "SELECT id FROM orders;",
+        "internal/transport/sql/t.sql": "SELECT 1 FROM trips JOIN orders USING (id);"
+      },
+      "expect": {
+        "error": true
+      }
+    },
+    {
+      "name": "a use of no module",
+      "config": {
+        "version": 1,
+        "roots": [
+          ".",
+          "tools"
+        ],
+        "shared": [
+          "internal/own"
+        ],
+        "modules": {
+          "orders": {
+            "paths": [
+              "internal/orders"
+            ]
+          },
+          "transport": {
+            "paths": [
+              "internal/transport"
+            ],
+            "uses": [
+              "order"
+            ],
+            "reads": [
+              "orders"
+            ]
+          }
+        }
+      },
+      "units": [
+        ".",
+        "internal/orders",
+        "internal/own",
+        "internal/transport",
+        "tools"
+      ],
+      "imports": [
+        [
+          ".",
+          "internal/transport"
+        ],
+        [
+          "internal/orders",
+          "internal/own"
+        ],
+        [
+          "internal/transport",
+          "internal/orders"
+        ]
+      ],
+      "files": {
+        "internal/orders/migrations/V0001__a.sql": "CREATE TABLE orders (id text);",
+        "internal/transport/migrations/V0001__b.sql": "CREATE TABLE trips (id text);",
+        "internal/orders/sql/o.sql": "SELECT id FROM orders;",
+        "internal/transport/sql/t.sql": "SELECT 1 FROM trips JOIN orders USING (id);"
+      },
+      "expect": {
+        "error": true
+      }
+    },
+    {
+      "name": "a use of itself",
+      "config": {
+        "version": 1,
+        "roots": [
+          ".",
+          "tools"
+        ],
+        "shared": [
+          "internal/own"
+        ],
+        "modules": {
+          "orders": {
+            "paths": [
+              "internal/orders"
+            ]
+          },
+          "transport": {
+            "paths": [
+              "internal/transport"
+            ],
+            "uses": [
+              "transport"
+            ],
+            "reads": [
+              "orders"
+            ]
+          }
+        }
+      },
+      "units": [
+        ".",
+        "internal/orders",
+        "internal/own",
+        "internal/transport",
+        "tools"
+      ],
+      "imports": [
+        [
+          ".",
+          "internal/transport"
+        ],
+        [
+          "internal/orders",
+          "internal/own"
+        ],
+        [
+          "internal/transport",
+          "internal/orders"
+        ]
+      ],
+      "files": {
+        "internal/orders/migrations/V0001__a.sql": "CREATE TABLE orders (id text);",
+        "internal/transport/migrations/V0001__b.sql": "CREATE TABLE trips (id text);",
+        "internal/orders/sql/o.sql": "SELECT id FROM orders;",
+        "internal/transport/sql/t.sql": "SELECT 1 FROM trips JOIN orders USING (id);"
+      },
+      "expect": {
+        "error": true
+      }
+    },
+    {
+      "name": "a path that is not there",
+      "config": {
+        "version": 1,
+        "roots": [
+          ".",
+          "tools"
+        ],
+        "shared": [
+          "internal/own"
+        ],
+        "modules": {
+          "orders": {
+            "paths": [
+              "internal/orders",
+              "internal/gone"
+            ]
+          },
+          "transport": {
+            "paths": [
+              "internal/transport"
+            ],
+            "uses": [
+              "orders"
+            ],
+            "reads": [
+              "orders"
+            ]
+          }
+        }
+      },
+      "units": [
+        ".",
+        "internal/orders",
+        "internal/own",
+        "internal/transport",
+        "tools"
+      ],
+      "imports": [
+        [
+          ".",
+          "internal/transport"
+        ],
+        [
+          "internal/orders",
+          "internal/own"
+        ],
+        [
+          "internal/transport",
+          "internal/orders"
+        ]
+      ],
+      "files": {
+        "internal/orders/migrations/V0001__a.sql": "CREATE TABLE orders (id text);",
+        "internal/transport/migrations/V0001__b.sql": "CREATE TABLE trips (id text);",
+        "internal/orders/sql/o.sql": "SELECT id FROM orders;",
+        "internal/transport/sql/t.sql": "SELECT 1 FROM trips JOIN orders USING (id);"
+      },
+      "expect": {
+        "error": true
+      }
+    },
+    {
+      "name": "a table whose migration is in no module, and no module claims",
+      "config": {
+        "version": 1,
+        "roots": [
+          ".",
+          "tools"
+        ],
+        "shared": [
+          "internal/own"
+        ],
+        "modules": {
+          "orders": {
+            "paths": [
+              "internal/orders"
+            ]
+          },
+          "transport": {
+            "paths": [
+              "internal/transport"
+            ],
+            "uses": [
+              "orders"
+            ],
+            "reads": [
+              "orders"
+            ]
+          }
+        }
+      },
+      "units": [
+        ".",
+        "internal/orders",
+        "internal/own",
+        "internal/transport",
+        "tools"
+      ],
+      "imports": [
+        [
+          ".",
+          "internal/transport"
+        ],
+        [
+          "internal/orders",
+          "internal/own"
+        ],
+        [
+          "internal/transport",
+          "internal/orders"
+        ]
+      ],
+      "files": {
+        "internal/orders/migrations/V0001__a.sql": "CREATE TABLE orders (id text);",
+        "internal/transport/migrations/V0001__b.sql": "CREATE TABLE trips (id text);",
+        "internal/orders/sql/o.sql": "SELECT id FROM orders;",
+        "internal/transport/sql/t.sql": "SELECT 1 FROM trips JOIN orders USING (id);",
+        "migrations/V0001__c.sql": "CREATE TABLE notes (id text); CREATE TABLE old (id text); DROP TABLE old;"
+      },
+      "expect": {
+        "new": [
+          "unowned notes"
+        ]
+      }
+    },
+    {
+      "name": "a table whose migration is in no module, claimed",
+      "config": {
+        "version": 1,
+        "roots": [
+          ".",
+          "tools"
+        ],
+        "shared": [
+          "internal/own"
+        ],
+        "modules": {
+          "orders": {
+            "paths": [
+              "internal/orders"
+            ],
+            "tables": [
+              "notes"
+            ]
+          },
+          "transport": {
+            "paths": [
+              "internal/transport"
+            ],
+            "uses": [
+              "orders"
+            ],
+            "reads": [
+              "orders"
+            ]
+          }
+        }
+      },
+      "units": [
+        ".",
+        "internal/orders",
+        "internal/own",
+        "internal/transport",
+        "tools"
+      ],
+      "imports": [
+        [
+          ".",
+          "internal/transport"
+        ],
+        [
+          "internal/orders",
+          "internal/own"
+        ],
+        [
+          "internal/transport",
+          "internal/orders"
+        ]
+      ],
+      "files": {
+        "internal/orders/migrations/V0001__a.sql": "CREATE TABLE orders (id text);",
+        "internal/transport/migrations/V0001__b.sql": "CREATE TABLE trips (id text);",
+        "internal/orders/sql/o.sql": "SELECT id FROM orders;",
+        "internal/transport/sql/t.sql": "SELECT 1 FROM trips JOIN orders USING (id);",
+        "migrations/V0001__c.sql": "CREATE TABLE notes (id text); CREATE TABLE old (id text); DROP TABLE old;",
+        "internal/transport/sql/n.sql": "UPDATE notes SET id = 1;"
+      },
+      "expect": {
+        "new": [
+          "write internal/transport/sql/n.sql -> notes"
+        ]
+      }
+    },
+    {
+      "name": "a table whose migration is under a root's or shared path has no owner either",
+      "config": {
+        "version": 1,
+        "roots": [
+          ".",
+          "tools"
+        ],
+        "shared": [
+          "internal/own"
+        ],
+        "modules": {
+          "orders": {
+            "paths": [
+              "internal/orders"
+            ]
+          },
+          "transport": {
+            "paths": [
+              "internal/transport"
+            ],
+            "uses": [
+              "orders"
+            ],
+            "reads": [
+              "orders"
+            ]
+          }
+        }
+      },
+      "units": [
+        ".",
+        "internal/orders",
+        "internal/own",
+        "internal/transport",
+        "tools"
+      ],
+      "imports": [
+        [
+          ".",
+          "internal/transport"
+        ],
+        [
+          "internal/orders",
+          "internal/own"
+        ],
+        [
+          "internal/transport",
+          "internal/orders"
+        ]
+      ],
+      "files": {
+        "internal/orders/migrations/V0001__a.sql": "CREATE TABLE orders (id text);",
+        "internal/transport/migrations/V0001__b.sql": "CREATE TABLE trips (id text);",
+        "internal/orders/sql/o.sql": "SELECT id FROM orders;",
+        "internal/transport/sql/t.sql": "SELECT 1 FROM trips JOIN orders USING (id);",
+        "tools/migrations/V0001__c.sql": "CREATE TABLE notes (id text);"
+      },
+      "expect": {
+        "new": [
+          "unowned notes"
+        ]
+      }
+    },
+    {
+      "name": "a migration in a module inside another's directory belongs to the inner one",
+      "config": {
+        "version": 1,
+        "roots": [
+          ".",
+          "tools"
+        ],
+        "shared": [
+          "internal/own"
+        ],
+        "modules": {
+          "orders": {
+            "paths": [
+              "internal/orders"
+            ]
+          },
+          "transport": {
+            "paths": [
+              "internal/transport"
+            ],
+            "uses": [
+              "orders"
+            ],
+            "reads": [
+              "orders"
+            ]
+          },
+          "model": {
+            "paths": [
+              "internal/orders/model"
+            ]
+          }
+        }
+      },
+      "units": [
+        ".",
+        "internal/orders",
+        "internal/orders/model",
+        "internal/own",
+        "internal/transport",
+        "tools"
+      ],
+      "imports": [
+        [
+          ".",
+          "internal/transport"
+        ],
+        [
+          "internal/orders",
+          "internal/own"
+        ],
+        [
+          "internal/transport",
+          "internal/orders"
+        ]
+      ],
+      "files": {
+        "internal/orders/migrations/V0001__a.sql": "CREATE TABLE orders (id text);",
+        "internal/transport/migrations/V0001__b.sql": "CREATE TABLE trips (id text);",
+        "internal/orders/sql/o.sql": "SELECT id FROM orders;",
+        "internal/transport/sql/t.sql": "SELECT 1 FROM trips JOIN orders USING (id);",
+        "internal/orders/model/migrations/V0001__c.sql": "CREATE TABLE notes (id text);",
+        "internal/orders/sql/n.sql": "UPDATE notes SET id = 1;"
+      },
+      "expect": {
+        "new": [
+          "write internal/orders/sql/n.sql -> notes"
+        ]
+      }
+    }
+  ]
+}

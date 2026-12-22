@@ -16,6 +16,7 @@ end of [STATUS](../STATUS.md#where-the-guide-and-the-contracts-can-differ).
 | [locks](locks.md) | keys, leases, fencing tokens, `withLock`, the three drivers, the contract test suite | [Locks](https://docs.flowcatalyst.tech/framework/core/locks/) |
 | [write path](write-path.md) | aggregates, repositories, use cases, optimistic locking, events, the outbox, ids | [The write path](https://docs.flowcatalyst.tech/framework/core/write-path/) |
 | [checked SQL](checked-sql.md) | query files, types, generated code, the Maven plugin | [Checked SQL](https://docs.flowcatalyst.tech/framework/core/checked-sql/) |
+| [module boundaries](module-boundaries.md) (2026-12-22) | `modules.yaml`: which module of an application may import which, which owns a table and who may read it; the baseline of old findings; the check of each language | not written yet |
 | [HTTP](http.md) | routing, middleware, validation, errors, Jetty, Datastar | [HTTP](https://docs.flowcatalyst.tech/framework/web/http/) |
 | [static assets and the SPA](static-assets-and-spa.md) | serving one built single-page application as the router's fallback: API prefixes, missing assets, caching, ETags, security headers, build integration (built in Java, Go, Rust and TypeScript) | none yet ([STATUS](../STATUS.md), row MS) |
 | [OpenAPI](openapi.md) | typed operations declared in code, the emitted OpenAPI 3.1 document, the `openapi` command, the generated TypeScript client, operation groups (built in Java, Go, Rust and TypeScript; groups in Go and TypeScript) | none yet ([STATUS](../STATUS.md), row MO) |
