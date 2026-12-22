@@ -64,10 +64,12 @@ The format is a strict subset of what dotenv tools accept, the same in every lan
 3. Every other line is `NAME=value`, optionally preceded by `export ` (so the file can be sourced
    by a shell). Blanks (spaces and tabs) around `NAME` and right after `=` are ignored.
 4. `NAME` matches `[A-Z_][A-Z0-9_]*`. Any other name, a line without `=`, or an empty name fails.
-5. **Unquoted value:** the rest of the line, with trailing blanks removed. A `#` that follows a blank
-   fails the line ("quote the value, or put the comment on a line of its own"): dotenv tools differ
-   on whether it starts a comment, so the format refuses to guess. A `#` with no blank before it
-   (`a#b`) is part of the value. A value that starts with `"` or `'` is quoted (rules 6 and 7).
+5. **Unquoted value:** the rest of the line, with trailing blanks removed. A `#` at the start of the
+   value or after a blank fails the line ("quote the value, or put the comment on a line of its
+   own"): dotenv tools differ on whether it starts a comment, so the format refuses to guess
+   (`A= # note` fails, and so does `COLOUR=#fff`, which is written `COLOUR="#fff"`). A `#` after any
+   other character (`a#b`) is part of the value. A value that starts with `"` or `'` is quoted
+   (rules 6 and 7).
 6. **Single-quoted value** (`'...'`): the text between the quotes, exactly, with no escapes. The
    closing quote must be on the same line.
 7. **Double-quoted value** (`"..."`): the text between the quotes, where `\\` is `\`, `\"` is `"`
@@ -81,7 +83,10 @@ The format is a strict subset of what dotenv tools accept, the same in every lan
 11. An empty value (`NAME=`, `NAME=""`, `NAME=''`) is a value: the empty text, as an empty
     environment variable is today.
 
-Every failure names the file, the line number and the name when there is one, never the value.
+Every failing line is reported (all at once, with the other configuration problems), naming the
+file, the line number and the name when there is one, never the value. A name given twice is
+reported at its second line. The vector gives each failure as a line and a kind: `bad-name`,
+`no-equals`, `unquoted-comment`, `unclosed-quote`, `bad-escape`, `after-quote`, `duplicate`.
 
 ## 5. What a name in a file must be
 
