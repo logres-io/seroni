@@ -9,6 +9,8 @@ Package {
         Dep { name: "seroni.data", caps: [.Clock, .Fs, .Net, .Random] }
         Dep { name: "seroni.http", caps: [.Clock, .Net, .Random, .Stdio, .Scheduler, .Process, .Fs] }
         Dep { name: "seroni.auth", caps: [.Clock, .Net, .Fs, .Random, .Scheduler, .Process, .Stdio] }
+        Dep { name: "seroni.mail", caps: [.Clock, .Random] }
+        Dep { name: "seroni.mail.senders", caps: [.Clock, .Env, .Fs, .Net, .Random, .Stdio] }
         Dep { name: "seroni.locks", caps: [.Clock, .Random] }
         Dep { name: "seroni.locks.database", caps: [.Clock, .Fs, .Net, .Random] }
         Dep { name: "seroni.logres", caps: [.Clock, .Fs, .Net, .Random, .Scheduler, .Process, .Stdio] }

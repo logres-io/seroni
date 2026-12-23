@@ -1,0 +1,27 @@
+/// The settings, read as a service reads them.
+namespace seroni.mail.senders.settings_test
+
+priv fn read(environment: str, given: Vec<(str, str)>) -> seroni.config.Values fails { seroni.config.Problems } {
+    let env: Map<str, str> = Map.new()
+    env.insert("APP_ENV", environment.clone())
+    for (k, v) in given { env.insert(seroni.config.env_name(k), v.clone()) }
+    seroni.config.load(seroni.config.Sources { env }, seroni.mail.senders.settings(), seroni.config.Rules {})?
+}
+priv fn wrong(v: seroni.config.Values, has_sender: bool) -> u64 {
+    let _ = seroni.mail.senders.configured(v, has_sender) catch { e => return e.problems.len() }
+    0
+}
+
+test "mail settings: the driver of each environment, and what is refused" {
+    assert seroni.mail.senders.configured(read("local", [])?)?.driver == "log"
+    assert seroni.mail.senders.configured(read("production", [])?)?.driver == "platform"
+    assert wrong(read("production", [("mail.driver", "log")])?, false) == 1
+    assert wrong(read("local", [("mail.driver", "custom")])?, false) == 1
+    assert wrong(read("local", [("mail.driver", "custom")])?, true) == 0
+    assert wrong(read("local", [("mail.driver", "platform")])?, true) == 1
+    assert wrong(read("local", [("mail.driver", "smtp")])?, false) == 2
+    let full: Vec<(str, str)> = [("mail.driver", "smtp"), ("mail.smtp.host", "mail.example"), ("mail.smtp.from", "Orders <a@b.example>"), ("mail.smtp.tls", "none")]
+    assert wrong(read("production", full)?, false) == 1
+    let c = seroni.mail.senders.configured(read("test", full)?)?
+    assert c.way == .Direct && c.server.port == 587 && c.server.security == .Plain
+}

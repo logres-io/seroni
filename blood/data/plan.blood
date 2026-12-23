@@ -18,6 +18,7 @@ pub struct Plan {
     pub events: Vec<Event> = [],
     pub jobs: Vec<DispatchJob> = [],
     pub pushes: Vec<Push> = [],
+    pub mails: Vec<seroni.mail.Message> = [],
 }
 
 /// Starts a plan. Its first event is the use case's result.
@@ -49,12 +50,18 @@ pub fn Plan.push(move p: Plan, move push: Push) -> Plan {
     p.pushes.push(move push)
     p
 }
+/// Sends a mail when the change is committed. It is no event either.
+pub fn Plan.mail(move p: Plan, move m: seroni.mail.Message) -> Plan {
+    p.mails.push(move m)
+    p
+}
 /// Everything of `other` after everything of `p`, for one transaction.
 pub fn Plan.merge(move p: Plan, move other: Plan) -> Plan {
     p.writes.append_move(move other.writes)
     p.events.append_move(move other.events)
     p.jobs.append_move(move other.jobs)
     p.pushes.append_move(move other.pushes)
+    p.mails.append_move(move other.mails)
     p
 }
 

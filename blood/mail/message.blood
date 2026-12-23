@@ -1,0 +1,164 @@
+/// A mail and its rules (mail contract sections 3 and 5).
+namespace seroni.mail
+
+@derive(Eq, Show)
+pub struct Address { pub address: str, pub name: str = "" }
+
+/// One mail. Its bodies are rendered by the application.
+@derive(Eq, Show)
+pub struct Message {
+    /// A declared type: `{application}:{subdomain}:{aggregate}:{message}`.
+    pub kind: str,
+    pub to: Vec<Address>,
+    pub subject: str,
+    pub text: str = "",
+    pub html: str = "",
+    pub cc: Vec<Address> = [],
+    pub bcc: Vec<Address> = [],
+    /// The code of a sender the platform holds. Only the platform knows the address behind it.
+    pub sender: Option<str> = .None,
+    pub reply_to: Option<str> = .None,
+    /// What the mail is about, such as `order:ord_1`: operators search by it, and outcomes carry it.
+    pub reference: Option<str> = .None,
+    /// The platform drops a second mail with the same key, for 7 days.
+    pub idempotency_key: Option<str> = .None,
+    /// Not sent after it.
+    pub expires_at: Option<std.time.Timestamp> = .None,
+}
+
+const BODY_BYTES: u64 = 262144
+
+/// Why the platform would not take it, as a code. `declared` are the types of the application.
+pub fn Message.problem(m: Message, declared: Vec<str>) -> Option<str> {
+    if !declared.contains(m.kind) { return .Some("TYPE_NOT_DECLARED") }
+    if m.to.is_empty() { return .Some("NO_RECIPIENT") }
+    if m.recipients() > 50 { return .Some("TOO_MANY_RECIPIENTS") }
+    for list in [m.to.clone(), m.cc.clone(), m.bcc.clone()] {
+        for a in list {
+            if address_problem(a.address) is .Some(why) { return .Some(why) }
+            if has_line_break(a.name) { return .Some("HEADER_INJECTION") }
+            if characters(a.name) > 100 || has_control(a.name) { return .Some("INVALID_NAME") }
+        }
+    }
+    if m.sender is .Some(s) && !is_sender(s) { return .Some("INVALID_SENDER") }
+    if m.reply_to is .Some(a) { if address_problem(a) is .Some(why) { return .Some(why) } }
+    if has_line_break(m.subject) { return .Some("HEADER_INJECTION") }
+    if m.subject.is_empty() || characters(m.subject) > 255 || has_control(m.subject) { return .Some("INVALID_SUBJECT") }
+    if m.text.is_empty() && m.html.is_empty() { return .Some("NO_BODY") }
+    if m.text.len() + m.html.len() > BODY_BYTES { return .Some("BODY_TOO_LARGE") }
+    // Such a link stops working long before the mail is read, and it is a credential.
+    for body in [m.text.clone(), m.html.clone()] {
+        let low = std.text.ascii_lower_str(body)
+        for mark in ["x-amz-signature=", "x-amz-credential=", "awsaccesskeyid="] { if low.contains(mark) { return .Some("SIGNED_URL") } }
+    }
+    if m.reference is .Some(r) {
+        if has_line_break(r) { return .Some("HEADER_INJECTION") }
+        if r.is_empty() || characters(r) > 255 { return .Some("INVALID_REFERENCE") }
+    }
+    if m.idempotency_key is .Some(k) && (k.trim().is_empty() || k.len() > 100) { return .Some("INVALID_IDEMPOTENCY_KEY") }
+    .None
+}
+
+pub fn Message.recipients(m: Message) -> u64 { m.to.len() + m.cc.len() + m.bcc.len() }
+
+/// Whether a mail can go to it. Narrower than what other systems take: ASCII, one `@`, a domain with a dot.
+pub fn is_address(address: str) -> bool { address_problem(address) == .None }
+
+priv fn address_problem(a: str) -> Option<str> {
+    if has_line_break(a) { return .Some("HEADER_INJECTION") }
+    let bad: Option<str> = .Some("INVALID_ADDRESS")
+    if a.len() > 254 { return bad }
+    for i in 0..a.len() {
+        let c = a.byte(i)
+        if c <= ' ' || c >= 127 { return bad }
+        for k in 0..SPECIALS.len() { if c == SPECIALS.byte(k) { return bad } }
+    }
+    let parts = a.split("@")
+    if parts.len() != 2 || parts[0].is_empty() || parts[0].len() > 64 || !parts[1].contains(".") { return bad }
+    for label in parts[1].split(".") { if label.is_empty() { return bad } }
+    .None
+}
+const SPECIALS: str = "<>()[],;:\\\""
+
+priv fn is_sender(s: str) -> bool {
+    if s.is_empty() || s.byte(0) < 'a' || s.byte(0) > 'z' { return false }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-') { return false }
+    }
+    true
+}
+
+priv fn has_line_break(s: str) -> bool { s.contains("\r") || s.contains("\n") }
+
+/// Of Unicode, so U+0080 to U+009F too.
+priv fn has_control(s: str) -> bool {
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c < ' ' || c == 127 || (c == 0xC2 && s.byte(i + 1) < 0xA0) { return true }
+    }
+    false
+}
+
+/// Code points.
+priv fn characters(s: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..s.len() { if s.byte(i) < 0x80 || s.byte(i) >= 0xC0 { n += 1 } }
+    n
+}
+
+/// A message on its way: with its id, and for whom it is sent.
+@derive(Eq, Show)
+pub struct Outgoing { pub id: str, pub client: Option<str>, pub correlation: str, pub message: Message }
+
+pub fn outgoing(cx: seroni.Context, id: str, m: Message) -> Outgoing {
+    Outgoing { id: id.clone(), client: cx.client_code(), correlation: cx.correlation.clone(), message: m.clone() }
+}
+
+/// What the platform is given.
+pub fn Outgoing.item(o: Outgoing) -> str {
+    let m = o.message
+    let parts: Vec<str> = []
+    member(mut parts, "id", o.id)
+    member(mut parts, "type", m.kind)
+    parts.push("\"to\":${addresses(m.to)}")
+    if !m.cc.is_empty() { parts.push("\"cc\":${addresses(m.cc)}") }
+    if !m.bcc.is_empty() { parts.push("\"bcc\":${addresses(m.bcc)}") }
+    if m.sender is .Some(s) { member(mut parts, "sender", s) }
+    if m.reply_to is .Some(s) { member(mut parts, "replyTo", s) }
+    member(mut parts, "subject", m.subject)
+    if !m.text.is_empty() { member(mut parts, "text", m.text) }
+    if !m.html.is_empty() { member(mut parts, "html", m.html) }
+    if m.reference is .Some(s) { member(mut parts, "reference", s) }
+    member(mut parts, "correlationId", o.correlation)
+    if o.client is .Some(s) { member(mut parts, "clientCode", s) }
+    if m.idempotency_key is .Some(s) { member(mut parts, "idempotencyKey", s) }
+    if m.expires_at is .Some(t) { member(mut parts, "expiresAt", seroni.instant_text(t)) }
+    "{${std.text.join(parts, ",")}}"
+}
+
+priv fn member(mut parts: Vec<str>, key: str, value: str) { parts.push("\"$key\":${quoted(value)}") }
+
+priv fn addresses(list: Vec<Address>) -> str {
+    let all = [if a.name.is_empty() { "{\"address\":${quoted(a.address)}}" } else { "{\"address\":${quoted(a.address)},\"name\":${quoted(a.name)}}" } for a in list]
+    "[${std.text.join(all, ",")}]"
+}
+
+/// A JSON string. A control character without a short escape is written with upper-case digits.
+priv fn quoted(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_byte('"')
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c >= ' ' && c != '"' && c != '\\' { out.push_byte(c); continue }
+        if c == '"' || c == '\\' { out.push_byte('\\'); out.push_byte(c); continue }
+        let short: Option<str> = if c == 8 { .Some("\\b") } else if c == '\t' { .Some("\\t") } else if c == '\n' { .Some("\\n") }
+            else if c == 12 { .Some("\\f") } else if c == '\r' { .Some("\\r") } else { .None }
+        match short {
+            .Some(e) => out.push_str(e)
+            .None => { out.push_str("\\u00"); out.push_str(std.enc.hex_str_in([c], .Upper)) }
+        }
+    }
+    out.push_byte('"')
+    out.to_str() ?? ""
+}

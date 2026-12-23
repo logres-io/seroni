@@ -1,0 +1,55 @@
+/// Who sends a service's mail (mail contract sections 4 and 6).
+namespace seroni.mail
+
+@derive(Copy, Eq, Show)
+pub enum Way {
+    /// The platform: the mail is a row of the outbox, written with the change it tells of.
+    Row,
+    /// Nobody: it is printed.
+    Printed,
+    /// A `Sender`, after the change is committed.
+    Direct,
+}
+
+/// `why` never holds an address.
+@derive(Eq, Show)
+pub enum NotSent { Expired, Failed(str) }
+
+/// The runner asks this for every mail of a plan.
+pub shareable service Mailer default Mailer.None {
+    /// The declared types. A mail of another type is refused.
+    fn types() -> Vec<str>
+    fn way() -> Way
+    /// Sends or prints it now.
+    fn now(mail: Outgoing) fails { NotSent }
+    fn note(line: str)
+}
+
+/// For a service without mail: every mail is refused.
+pub layer Mailer.None: Mailer {
+    fn types() -> Vec<str> { [] }
+    fn way() -> Way { .Row }
+    fn now(_mail: Outgoing) fails { NotSent } {}
+    fn note(_line: str) {}
+}
+
+/// Sends one mail, or says why not. The bodies and addresses are personal data: never print them.
+pub shareable service Sender default Sender.None {
+    fn send(mail: Outgoing) fails { NotSent }
+}
+
+/// There is none.
+pub layer Sender.None: Sender {
+    fn send(_mail: Outgoing) fails { NotSent } { fail NotSent.Failed("no sender is provided") }
+}
+
+/// What is left to do for a mail once its change is committed. The change stands whatever comes of it.
+pub fn after_commit(o: Outgoing) needs { Mailer } {
+    let about = "id=${o.id} type=${o.message.kind}"
+    if Mailer.way() == .Row { Mailer.note("mail queued $about client=${o.client.clone() ?? "-"} recipients=${o.message.recipients()}"); return }
+    let reference = o.message.reference.clone() ?? "-"
+    Mailer.now(o) catch {
+        NotSent.Expired => Mailer.note("warning mail expired, not sent $about reference=$reference")
+        NotSent.Failed(why) => Mailer.note("error mail not sent $about reference=$reference: $why")
+    }
+}

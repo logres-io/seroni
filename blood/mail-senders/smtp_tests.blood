@@ -1,0 +1,41 @@
+/// conformance/mail/smtp.json
+namespace seroni.mail.senders.smtp_test
+
+priv fn text(c: std.json.Cursor, name: str) -> str fails { std.json.Bad } {
+    match c.get_field(name)? { .Some(v) => v.as_str()?, .None => "" }
+}
+priv fn list(c: std.json.Cursor, name: str) -> Vec<seroni.mail.Address> fails { std.json.Bad } {
+    let out: Vec<seroni.mail.Address> = []
+    if c.get_field(name)? is .Some(v) {
+        let all = v
+        while all.next_elem()? is .Some(a) { out.push(seroni.mail.Address { address: text(a, "address")?, name: text(a, "name")? }) }
+    }
+    out
+}
+
+test "conformance smtp: every mail, byte for byte, and every sender that is refused" {
+    provide { std.sys.Host } {
+        let doc = std.json.Cursor.new(std.sys.Fs.read_text("../conformance/mail/smtp.json")?)
+        let wrong: Vec<str> = []
+        let ran: u64 = 0
+        let cases = doc.field("cases")?
+        while cases.next_elem()? is .Some(c) {
+            ran += 1
+            let p = c.field("payload")?
+            let reply = text(p, "replyTo")?
+            let m = seroni.mail.Message {
+                kind: text(p, "type")?, to: list(p, "to")?, cc: list(p, "cc")?, bcc: list(p, "bcc")?, subject: text(p, "subject")?,
+                text: text(p, "text")?, html: text(p, "html")?, reply_to: if reply.is_empty() { .None } else { .Some(reply) },
+            }
+            let from = text(c, "from")?
+            if seroni.mail.senders.envelope(from) != .Some(text(c, "envelope")?) { wrong.push("the envelope of $from") }
+            let got = seroni.mail.senders.mime(from, m, "BOUNDARY")
+            if got != text(c, "message")? { wrong.push("${text(c, "name")?}:\n$got\n--- not\n${text(c, "message")?}") }
+        }
+        let bad = doc.field("invalidFrom")?
+        while bad.next_elem()? is .Some(f) { ran += 1; if seroni.mail.senders.envelope(f.as_str()?) is .Some(_) { wrong.push("took ${f.as_str()?}") } }
+        for w in wrong { std.sys.Stdio.eprintln(w) }
+        assert wrong.is_empty()
+        assert ran == 11
+    }
+}

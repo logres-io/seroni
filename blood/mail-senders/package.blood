@@ -1,0 +1,14 @@
+/// Who sends the mail: the platform, a log for development, or a server of one's own.
+Package {
+    name: "seroni.mail.senders"
+    version: "0.1.0"
+    caps: [.Clock, .Env, .Fs, .Net, .Random, .Stdio]
+    test_caps: [.Clock, .Random, .Fs, .Env, .Net, .Process, .Stdio, .Tty, .Scheduler]
+    deps: [
+        Dep { name: "seroni", caps: [.Clock, .Random] }
+        Dep { name: "seroni.config", caps: [.Env, .Fs] }
+        Dep { name: "seroni.mail", caps: [.Clock, .Random] }
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
+        Dep { name: "tls.io", source: .Blood, caps: [.Fs, .Net] }
+    ]
+}

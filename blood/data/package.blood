@@ -6,6 +6,7 @@ Package {
     test_caps: [.Clock, .Random, .Fs, .Env, .Net, .Process, .Stdio, .Tty, .Scheduler]
     deps: [
         Dep { name: "seroni", caps: [.Clock, .Random] }
+        Dep { name: "seroni.mail", caps: [.Clock, .Random] }
         Dep { name: "pg", source: .Blood, caps: [.Clock, .Fs, .Net, .Random] }
     ]
 }

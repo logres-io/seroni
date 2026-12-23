@@ -31,13 +31,14 @@ pub fn list(client: str, limit: i64) -> seroni.data.Statement {
 }
 
 /// The caller makes the id, so that running the command again cannot make a second order.
-pub struct PlaceOrder { pub id: str, pub customer: str, pub quantity: i64 }
+pub struct PlaceOrder { pub id: str, pub customer: str, pub quantity: i64, pub email: Option<str> = .None }
 
 impl seroni.data.Command for PlaceOrder {
     fn name(cmd: Self) -> str { "place-order" }
     fn validate(cmd: Self) fails { seroni.Error } {
         if cmd.customer.trim().is_empty() { fail seroni.validation("CUSTOMER_REQUIRED", "An order needs a customer.") }
         if cmd.quantity < 1 { fail seroni.validation("QUANTITY_REQUIRED", "An order needs at least one item.") }
+        if cmd.email is .Some(e) && !seroni.mail.is_address(e) { fail seroni.validation("EMAIL_INVALID", "This is not an e-mail address.") }
     }
     fn authorize(cmd: Self, cx: seroni.Context) fails { seroni.Error } { cx.require(PLACE)? }
     fn load(cmd: Self, cx: seroni.Context) -> Vec<seroni.data.Statement> { [] }
@@ -50,9 +51,11 @@ impl seroni.data.UseCase<()> for PlaceOrder {
     fn execute(cmd: Self, cx: seroni.Context, record: ()) -> seroni.data.Decision fails { seroni.Error } {
         let placed = seroni.data.Event.new("orders:sales:order:placed", cmd.id,
             OrderPlaced { orderId: cmd.id.clone(), customer: cmd.customer.clone(), quantity: cmd.quantity })
-        .Commit(seroni.data.Plan.new(placed).insert("Order", cmd.id, cx.client,
+        let plan = seroni.data.Plan.new(placed).insert("Order", cmd.id, cx.client,
             seroni.data.Statement.new("INSERT INTO orders (id, client_id, version, customer, quantity, status) VALUES ($$1, $$2, 1, $$3, $$4, 'PLACED')")
-                .bind(cmd.id).bind(cx.client).bind(cmd.customer).bind(cmd.quantity)))
+                .bind(cmd.id).bind(cx.client).bind(cmd.customer).bind(cmd.quantity))
+        if cmd.email is .Some(e) { plan.mails.push(confirmation(cmd, e)) }
+        .Commit(plan)
     }
 }
 
@@ -62,6 +65,13 @@ priv fn changed(id: str, version: i64) -> seroni.data.Push {
 }
 @derive(std.Json)
 priv struct OrderChanged { orderId: str, version: i64 }
+
+priv fn confirmation(cmd: PlaceOrder, email: str) -> seroni.mail.Message {
+    seroni.mail.Message {
+        kind: CONFIRMATION, to: [seroni.mail.Address { address: email.clone() }], subject: "Your order ${cmd.id}",
+        text: "Thank you, ${cmd.customer}. We have your order for ${cmd.quantity}.", reference: .Some("order:${cmd.id}"),
+    }
+}
 
 pub struct CancelOrder { pub id: str, pub reason: str }
 

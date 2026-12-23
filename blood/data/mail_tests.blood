@@ -1,0 +1,88 @@
+/// Mails that are written or sent with a change, and the ones that stop it.
+namespace seroni.data.mail_test
+
+priv const KIND: str = "a:b:c:sent"
+
+struct Write { kind: str }
+impl seroni.data.Command for Write {
+    fn name(cmd: Self) -> str { "write" }
+    fn validate(cmd: Self) fails { seroni.Error } {}
+    fn authorize(cmd: Self, cx: seroni.Context) fails { seroni.Error } {}
+    fn load(cmd: Self, cx: seroni.Context) -> Vec<seroni.data.Statement> { [] }
+    fn audit_data(cmd: Self) -> Option<str> { .None }
+}
+impl seroni.data.UseCase<()> for Write {
+    fn loaded(cmd: Self, rows: [Vec<seroni.data.Row>]) -> () fails { seroni.Error } {}
+    fn authorize_loaded(cmd: Self, cx: seroni.Context, record: ()) fails { seroni.Error } {}
+    fn execute(cmd: Self, cx: seroni.Context, record: ()) -> seroni.data.Decision fails { seroni.Error } {
+        let event = seroni.data.Event { kind: "a:b:c:d", subject_id: "1", data: "{}" }
+        .Commit(seroni.data.Plan.new(event).mail(letter(cmd.kind)))
+    }
+}
+priv fn letter(kind: str) -> seroni.mail.Message {
+    seroni.mail.Message { kind: kind.clone(), to: [seroni.mail.Address { address: "a@b.example" }], subject: "s", text: "t" }
+}
+
+/// Notes each mail that is sent, and fails when `works` is false.
+layer Noted(way: seroni.mail.Way, move log: std.sync.Shared<std.sync.Mutex<Vec<str>>>, works: bool): seroni.mail.Mailer {
+    let state: std.sync.Shared<std.sync.Mutex<Vec<str>>> = move log
+    defer release_log(move state)
+    fn types() -> Vec<str> { [KIND.clone()] }
+    fn way() -> seroni.mail.Way { way }
+    fn now(o: seroni.mail.Outgoing) fails { seroni.mail.NotSent } {
+        std.sync.Shared.with_mutex(state, { mut l => l.push("sent ${o.message.kind}") })
+        if !works { fail seroni.mail.NotSent.Failed("down") }
+    }
+    fn note(line: str) { std.sync.Shared.with_mutex(state, { mut l => l.push(line.clone()) }) }
+}
+priv fn release_log(move log: std.sync.Shared<std.sync.Mutex<Vec<str>>>) { std.sync.Shared.release_mutex(move log) }
+
+test "with the platform a mail is a row of the same transaction" {
+    let log = std.sync.Shared.new_mutex<Vec<str>>([])
+    defer std.sync.Shared.release_mutex(move log)
+    provide { std.sys.Host, seroni.Ids.Live, seroni.data.Phases.Unwatched, Noted(.Row, log.share(), true) } {
+        let db = seroni.data.testdb.fresh("t_mail_row")?
+        defer pg.Conn.close(move db)
+        let _ = seroni.data.migrate(mut db, seroni.data.outbox_migrations())?
+        let cx = seroni.Context { client: "acme", correlation: "c" }
+        let once = seroni.data.ConflictPolicy.retry(2, 0)
+        let bad = try seroni.data.run<(), Write>(mut db, cx, Write { kind: "a:b:c:unknown" }, once)
+        let .Err(e) = bad else { assert false; return }
+        assert e.code == "INVALID_MAIL" && e.kind == .Internal
+        assert seroni.data.testdb.lines(mut db, "SELECT type FROM outbox_messages")? == []
+        let _ = seroni.data.run<(), Write>(mut db, cx, Write { kind: KIND.clone() }, once)?
+        assert seroni.data.testdb.lines(mut db, "SELECT type FROM outbox_messages ORDER BY ctid")? == ["MAIL", "EVENT", "AUDIT_LOG"]
+        assert seroni.data.testdb.lines(mut db, "SELECT payload::json->>'type' FROM outbox_messages WHERE type = 'MAIL'")? == [KIND]
+        assert seroni.data.send_mail(mut db, cx, letter(KIND))? == .Sent
+        assert seroni.data.testdb.lines(mut db, "SELECT count(*)::text FROM outbox_messages WHERE type = 'MAIL'")? == ["2"]
+    }
+}
+
+test "a direct sender sends after the commit, and only where the commit can be seen" {
+    let log = std.sync.Shared.new_mutex<Vec<str>>([])
+    defer std.sync.Shared.release_mutex(move log)
+    provide { std.sys.Host, seroni.Ids.Live, seroni.data.Phases.Unwatched, Noted(.Direct, log.share(), false) } {
+        let db = seroni.data.testdb.fresh("t_mail_direct")?
+        defer pg.Conn.close(move db)
+        let _ = seroni.data.migrate(mut db, seroni.data.outbox_migrations())?
+        let cx = seroni.Context { client: "acme", correlation: "c" }
+        // The change stands, although the mail could not be sent.
+        let _ = seroni.data.run<(), Write>(mut db, cx, Write { kind: KIND.clone() }, seroni.data.ConflictPolicy.retry(2, 0))?
+        assert seroni.data.testdb.lines(mut db, "SELECT type FROM outbox_messages ORDER BY ctid")? == ["EVENT", "AUDIT_LOG"]
+        let said = std.sync.Shared.with_mutex(log, { l => l.clone() })
+        assert said.len() == 2 && said[0] == "sent $KIND" && said[1].contains(KIND) && !said[1].contains("a@b.example")
+        // Alone, its caller hears of it.
+        let alone = try seroni.data.send_mail(mut db, cx, letter(KIND))
+        let .Err(e) = alone else { assert false; return }
+        assert e.code == "MAIL"
+        let _ = db.simple_query("BEGIN")?
+        let inside = try seroni.data.send_mail(mut db, cx, letter(KIND))
+        let .Err(e) = inside else { assert false; return }
+        assert e.code == "MAIL_IN_TRANSACTION"
+        let joined = try seroni.data.run_joined<(), Write>(mut db, cx, Write { kind: KIND.clone() }, seroni.data.ConflictPolicy.fail_fast())
+        let .Err(e) = joined else { assert false; return }
+        assert e.code == "MAIL_IN_JOINED_RUN"
+        let _ = db.simple_query("ROLLBACK")?
+        assert std.sync.Shared.with_mutex(log, { l => l.len() }) == 3
+    }
+}

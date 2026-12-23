@@ -1,0 +1,74 @@
+/// conformance/mail/messages.json
+namespace seroni.mail.test
+
+priv const KIND: str = "test:billing:invoice:issued"
+
+/// Text, or `{repeat, times}`.
+priv fn text(c: std.json.Cursor) -> str fails { std.json.Bad } {
+    if c.kind()? == .Object { c.field("repeat")?.as_str()?.repeat(c.field("times")?.as_i64()?.to_u64()) } else { c.as_str()? }
+}
+priv fn opt(c: std.json.Cursor, name: str) -> Option<str> fails { std.json.Bad } {
+    match c.get_field(name)? { .Some(v) => .Some(text(v)?), .None => .None }
+}
+priv fn list(c: std.json.Cursor, name: str) -> Vec<seroni.mail.Address> fails { std.json.Bad } {
+    let out: Vec<seroni.mail.Address> = []
+    if c.get_field(name)? is .Some(v) {
+        let all = v
+        while all.next_elem()? is .Some(a) { out.push(seroni.mail.Address { address: text(a.field("address")?)?, name: opt(a, "name")? ?? "" }) }
+    }
+    out
+}
+/// The JSON with every `{repeat, times}` written out, and without white space.
+priv fn plain(v: std.json.Cursor) -> str fails { std.json.Bad } {
+    let c = v
+    match v.kind()? {
+        .Object => {
+            if v.get_field("repeat")? is .Some(_) { return std.json.encode(text(v)?) }
+            let parts: Vec<str> = []
+            while c.next_field()? is .Some(f) { parts.push("${std.json.encode(f.key_str()?)}:${plain(f.value)?}") }
+            "{${std.text.join(parts, ",")}}"
+        }
+        .Array => {
+            let parts: Vec<str> = []
+            while c.next_elem()? is .Some(e) { parts.push(plain(e)?) }
+            "[${std.text.join(parts, ",")}]"
+        }
+        // The file writes these digits in lower case, and asks for upper case.
+        _ => std.text.from_utf8_lossy(v.raw()?).replace("\\u001b", "\\u001B")
+    }
+}
+
+test "conformance mail messages: every item, byte for byte, and every refusal" {
+    provide { std.sys.Host } {
+        let cases = std.json.Cursor.new(std.sys.Fs.read_text("../conformance/mail/messages.json")?).field("cases")?
+        let wrong: Vec<str> = []
+        let ran: u64 = 0
+        while cases.next_elem()? is .Some(c) {
+            let name = c.field("name")?.as_str()?
+            // Blood has no zero instant to give.
+            if name.starts_with("the zero instant") { continue }
+            ran += 1
+            let given = c.field("message")?
+            let m = seroni.mail.Message {
+                kind: KIND, to: list(given, "to")?, cc: list(given, "cc")?, bcc: list(given, "bcc")?, subject: opt(given, "subject")? ?? "",
+                text: opt(given, "text")? ?? "", html: opt(given, "html")? ?? "", sender: opt(given, "sender")?, reply_to: opt(given, "replyTo")?,
+                reference: opt(given, "reference")?, idempotency_key: opt(given, "idempotencyKey")?,
+            }
+            if opt(given, "expiresAt")? is .Some(t) { m.expires_at = .Some(std.time.parse_rfc3339(t)?) }
+            let declared: Vec<str> = []
+            if given.get_field("declared")? is .None && c.get_field("declared")? is .None { declared.push(KIND.clone()) }
+            let expect = c.field("expect")?
+            let refused = opt(expect, "refused")?
+            if m.problem(declared) != refused { wrong.push("$name: ${m.problem(declared)}") }
+            if refused is .None {
+                let who = c.field("context")?
+                let cx = seroni.Context { client: who.field("client")?.as_str()?, correlation: who.field("correlation")?.as_str()? }
+                let got = seroni.mail.outgoing(cx, c.field("id")?.as_str()?, m).item()
+                if got != plain(expect.field("item")?)? { wrong.push("$name: ${got.len()} ${got[..std.num.min(got.len(), 300)]}") }
+            }
+        }
+        for w in wrong { std.sys.Stdio.eprintln(w) }
+        assert wrong.is_empty()
+        assert ran == 57
+    }
+}

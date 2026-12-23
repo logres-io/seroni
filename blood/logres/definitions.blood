@@ -9,6 +9,7 @@ pub struct Definitions {
     @std.Json(rename_all: "camelCase") pub permissions: Vec<PermissionDef> = [],
     pub roles: Vec<RoleDef> = [],
     pub event_types: Vec<EventTypeDef> = [],
+    pub mail_types: Vec<MailTypeDef> = [],
     pub connections: Vec<ConnectionDef> = [],
     pub dispatch_pools: Vec<DispatchPoolDef> = [],
     pub subscriptions: Vec<SubscriptionDef> = [],
@@ -33,6 +34,17 @@ pub struct RoleDef {
 
 @derive(std.Json)
 pub struct EventTypeDef { pub code: str, pub name: str, @std.Json(omit_empty: true) pub description: Option<str> = .None }
+
+/// A mail that the application sends.
+@derive(std.Json)
+pub struct MailTypeDef {
+    @std.Json(rename_all: "camelCase") pub code: str,
+    pub name: str,
+    @std.Json(omit_empty: true) pub description: Option<str> = .None,
+    /// The same mail to the same person is not sent again within it, at most a day; 0 turns that off. An operator may
+    /// change it on the platform, and `sync` does not change it back.
+    pub repeat_window_seconds: i64 = 600,
+}
 
 @derive(std.Json)
 pub struct ConnectionDef { pub code: str, pub name: str, @std.Json(omit_empty: true) pub description: Option<str> = .None }
@@ -152,6 +164,10 @@ pub fn Definitions.problems(d: Definitions, application: str, reach: Reach) -> V
         c.unique("role", x.name)
     }
     for x in d.event_types { c.four("an event type", x.code, true); c.filled(x.code, "name", x.name); c.unique("event type", x.code) }
+    for x in d.mail_types {
+        c.four("a mail type", x.code, true); c.filled(x.code, "name", x.name); c.unique("mail type", x.code)
+        if x.repeat_window_seconds < 0 || x.repeat_window_seconds > 86400 { c.say(x.code, "repeatWindowSeconds must be 0 to 86400") }
+    }
     for x in d.connections { c.code("connection", x.code); c.filled(x.code, "name", x.name); c.unique("connection", x.code) }
     for x in d.dispatch_pools {
         c.code("dispatch pool", x.code); c.filled(x.code, "name", x.name); c.unique("dispatch pool", x.code)
@@ -220,6 +236,7 @@ pub fn Definitions.requests(d: Definitions, application: str, reach: Reach) -> V
     let at = "/api/applications/$application"
     push_kind(mut out, "ROLES", "$at/roles/sync", "roles", [x.name.clone() for x in d.roles], [std.json.encode(x) for x in d.roles])
     push_kind(mut out, "EVENT_TYPES", "$at/event-types/sync", "eventTypes", [x.code.clone() for x in d.event_types], [std.json.encode(x) for x in d.event_types])
+    push_kind(mut out, "MAIL_TYPES", "$at/mail-types/sync", "mailTypes", [x.code.clone() for x in d.mail_types], [std.json.encode(x) for x in d.mail_types])
     push_kind(mut out, "CONNECTIONS", "$at/connections/sync", "connections", [x.code.clone() for x in d.connections], [std.json.encode(x) for x in d.connections])
     push_kind(mut out, "DISPATCH_POOLS", "$at/dispatch-pools/sync", "pools", [x.code.clone() for x in d.dispatch_pools], [std.json.encode(x) for x in d.dispatch_pools])
     push_kind(mut out, "SUBSCRIPTIONS", "$at/subscriptions/sync", "subscriptions", [x.code.clone() for x in d.subscriptions], [std.json.encode(wire_of(x, reach)) for x in d.subscriptions])

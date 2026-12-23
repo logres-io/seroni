@@ -12,6 +12,7 @@ priv fn definitions() -> seroni.logres.Definitions {
             seroni.logres.EventTypeDef { code: "orders:sales:order:cancelled", name: "Order cancelled" },
             seroni.logres.EventTypeDef { code: "orders:sales:order:shipped", name: "Order shipped" },
         ],
+        mail_types: [seroni.logres.MailTypeDef { code: CONFIRMATION, name: "Order confirmation", description: .Some("Says that an order was placed.") }],
         connections: [seroni.logres.ConnectionDef { code: "self", name: "Orders service" }],
         subscriptions: [seroni.logres.SubscriptionDef {
             code: "parcel-sent", name: "Parcel sent", target: "/fc/dispatch", event_types: [PARCEL_SENT], connection_code: .Some("self"),
@@ -19,6 +20,9 @@ priv fn definitions() -> seroni.logres.Definitions {
         scheduled_jobs: [seroni.logres.ScheduledJobDef { code: SUMMARY, name: "Orders summary", crons: ["0 0 3 * * *"], tracks_completion: true }],
     }
 }
+
+/// The mail that says an order was placed.
+const CONFIRMATION: str = "orders:sales:order:confirmation"
 
 /// Who may listen to which topic.
 priv fn topics() -> Vec<seroni.logres.TopicRule> { [seroni.logres.topic("orders:order:{id}").with_permission(READ)] }

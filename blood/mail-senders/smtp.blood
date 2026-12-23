@@ -1,0 +1,312 @@
+/// Mail over SMTP (mail contract section 6): one connection for each mail.
+namespace seroni.mail.senders
+
+@derive(Copy, Eq, Show)
+pub enum Security {
+    /// Plain at first, and refused when the server cannot turn on TLS.
+    StartTls,
+    Tls,
+    /// For a server on the developer's own computer.
+    Plain,
+}
+
+/// Has no `Show`, so that the password cannot be logged.
+pub struct SmtpServer {
+    pub host: str,
+    pub port: u16 = 587,
+    /// `Orders <noreply@orders.example>`, or only the address.
+    pub from: str,
+    pub user: str = "",
+    pub password: str = "",
+    pub security: Security = .StartTls,
+    /// For the whole exchange.
+    pub timeout_ms: u64 = 30000,
+}
+
+/// Sends each mail through a server.
+pub layer Smtp(server: SmtpServer): seroni.mail.Sender needs {
+    std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} {
+    fn send(o: seroni.mail.Outgoing) fails { seroni.mail.NotSent } { deliver(server, o)? }
+}
+
+priv fn failed(why: str) -> seroni.mail.NotSent { seroni.mail.NotSent.Failed(why.clone()) }
+
+/// The address in a `From` header, when the header is well formed.
+pub fn envelope(from: str) -> Option<str> {
+    if from.contains("\r") || from.contains("\n") { return .None }
+    let text = from.trim()
+    let address = text.clone()
+    if text.ends_with(">") {
+        let open = text.rfind("<") catch { _ => return .None }
+        let name = text[..open].trim()
+        if name.starts_with("\"") {
+            if name.len() < 2 || !name.ends_with("\"") || name[1..name.len() - 1].contains("\"") { return .None }
+        } else { for i in 0..name.len() { if in_set(name.byte(i), "()<>[]:;@\\,\"") { return .None } } }
+        address = text[open + 1..text.len() - 1].clone()
+    }
+    let parts = address.split("@")
+    if parts.len() != 2 || !plain_local(parts[0]) || !plain_local(parts[1]) { return .None }
+    .Some(address)
+}
+
+/// The wire: plain, or TLS over it.
+priv linear enum Pipe { Plain(std.os.Fd), Tls(tls.io.Stream) }
+
+priv fn Pipe.close(move p: Pipe) needs { std.sys.Net } {
+    match move p { .Plain(fd) => std.sys.Net.close_quiet(move fd), .Tls(s) => s.close() }
+}
+
+priv struct Session { poll: std.sys.Poller, events: Vec<std.sys.PollEvent>, deadline: u64, rx: std.bytes.Bytes }
+
+priv fn deliver(server: SmtpServer, o: seroni.mail.Outgoing) needs {
+    std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} fails { seroni.mail.NotSent } {
+    let from = match envelope(server.from) { .Some(a) => a, .None => fail failed("the configured sender is not an address") }
+    let seed = std.sys.Random.bytes(16) catch { _ => fail failed("no system randomness") }
+    let mail = dotted(mime(server.from, o.message, std.enc.hex_str(seed)))
+    let recipients = [a.address.clone() for a in o.message.to]
+    for a in o.message.cc { recipients.push(a.address.clone()) }
+    for a in o.message.bcc { recipients.push(a.address.clone()) }
+
+    let deadline = std.sys.Clock.now() + server.timeout_ms * 1000000
+    let fd = dial(server.host, server.port, deadline)?
+    let poll = std.sys.Poll.open() catch { _ => { std.sys.Net.close_quiet(move fd); fail failed("no poller") } }
+    let s = Session { poll, events: [], deadline, rx: std.bytes.Bytes.new() }
+    defer { let _ = try std.sys.Poll.close(mut s.poll) }
+    let watched = try watch(mut s, fd.borrow())
+    if watched is .Err(e) { std.sys.Net.close_quiet(move fd); fail e.clone() }
+    if server.security == .StartTls {
+        let begun = try start_tls(mut s, fd)
+        if begun is .Err(e) { std.sys.Net.close_quiet(move fd); fail e.clone() }
+    }
+    let pipe = if server.security == .Plain { Pipe.Plain(fd) } else { Pipe.Tls(secure(mut s, server.host, move fd)?) }
+    let done = try transact(mut s, mut pipe, server, from, recipients, mail)
+    pipe.close()
+    if done is .Err(e) { fail e.clone() }
+}
+
+/// The part before TLS. Nothing of the mail is said yet.
+priv fn start_tls(mut s: Session, fd: std.os.Fd) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { seroni.mail.NotSent } {
+    let _ = plain_answer(mut s, fd, "greeting", 220)?
+    plain_send(mut s, fd, HELLO)?
+    if !plain_answer(mut s, fd, "EHLO", 250)?.contains("STARTTLS") { fail failed("the server does not offer STARTTLS") }
+    plain_send(mut s, fd, "STARTTLS\r\n")?
+    let _ = plain_answer(mut s, fd, "STARTTLS", 220)?
+    // What came before TLS could be from somebody in between.
+    if s.rx.len() > 0 { fail failed("the server spoke before TLS began") }
+}
+
+const HELLO: str = "EHLO localhost\r\n"
+
+priv fn transact(mut s: Session, mut pipe: Pipe, server: SmtpServer, from: str, recipients: Vec<str>, mail: str)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { seroni.mail.NotSent } {
+    if server.security != .StartTls { let _ = answer(mut s, mut pipe, "greeting", 220)? }
+    let can = ask(mut s, mut pipe, "EHLO", HELLO, 250)?
+    if !server.user.is_empty() {
+        // Never in the clear, except on the developer's own computer.
+        if server.security == .Plain && server.host != "localhost" && server.host != "127.0.0.1" { fail failed("the password is not sent without TLS") }
+        let plain = false
+        for line in can { if line.starts_with("AUTH ") && line.split(" ").contains("PLAIN") { plain = true } }
+        if !plain { fail failed("the server does not offer AUTH PLAIN") }
+        let word = std.enc.base64_str("\0${server.user}\0${server.password}", .Standard)
+        let _ = ask(mut s, mut pipe, "AUTH", "AUTH PLAIN $word\r\n", 235)?
+    }
+    let _ = ask(mut s, mut pipe, "MAIL FROM", "MAIL FROM:<$from>\r\n", 250)?
+    for to in recipients { let _ = ask(mut s, mut pipe, "RCPT TO", "RCPT TO:<${envelope_text(to)}>\r\n", 250)? }
+    let _ = ask(mut s, mut pipe, "DATA", "DATA\r\n", 354)?
+    let _ = ask(mut s, mut pipe, "the mail", mail, 250)?
+    // The server has it now: how it says goodbye does not matter.
+    let _ = try ask(mut s, mut pipe, "QUIT", "QUIT\r\n", 221)
+}
+
+/// An unusual local part needs quotes here too.
+priv fn envelope_text(address: str) -> str {
+    let parts = address.split("@")
+    if plain_local(parts[0]) { address.clone() } else { "${quoted_text(parts[0])}@${parts[1]}" }
+}
+
+/// With a dot before each line that starts with one, and the dot that ends the mail.
+priv fn dotted(mail: str) -> str {
+    let lines = [if l.starts_with(".") { ".$l" } else { l.clone() } for l in mail.split("\r\n")]
+    let text = std.text.join(lines, "\r\n")
+    if text.ends_with("\r\n") { "$text.\r\n" } else { "$text\r\n.\r\n" }
+}
+
+priv fn ask(mut s: Session, mut pipe: Pipe, step: str, line: str, want: i64) -> Vec<str>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { seroni.mail.NotSent } {
+    send(mut s, mut pipe, line)?
+    answer(mut s, mut pipe, step, want)?
+}
+
+/// The lines of an answer in the buffer without their codes, when all of it is there.
+priv fn taken(mut s: Session, step: str, want: i64) -> Option<Vec<str>> fails { seroni.mail.NotSent } {
+    let text = std.text.from_utf8_lossy(s.rx.view_of())
+    let lines: Vec<str> = []
+    let parts = text.split("\r\n")
+    for i in 0..parts.len() - 1 {
+        let l = parts[i]
+        if l.len() < 3 { fail failed("$step: the server's answer is not SMTP") }
+        lines.push(if l.len() > 4 { l[4..].clone() } else { "" })
+        if l.len() > 3 && l.byte(3) == '-' { continue }
+        // Its words may name a recipient, so only the code is kept.
+        let code = std.text.parse_i64(l[..3]) catch { _ => fail failed("$step: the server's answer is not SMTP") }
+        if code != want && !(want == 250 && code == 251) { fail failed("$step: the server answered $code") }
+        s.rx = std.bytes.Bytes.new()
+        s.rx.push_str(std.text.join([p.clone() for p in parts[i + 1..]], "\r\n"))
+        return .Some(lines)
+    }
+    if s.rx.len() > 65536 { fail failed("$step: the server's answer is too long") }
+    .None
+}
+
+priv fn answer(mut s: Session, mut pipe: Pipe, step: str, want: i64) -> Vec<str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { seroni.mail.NotSent } {
+    loop {
+        if taken(mut s, step, want)? is .Some(lines) { return lines.clone() }
+        let cur = move pipe
+        match move cur {
+            .Plain(fd) => {
+                let got = try plain_more(mut s, fd, step)
+                pipe = .Plain(fd)
+                if got is .Err(e) { fail e.clone() }
+            }
+            .Tls(t) => {
+                let (next, flow) = t.read(mut s.rx)
+                let waited: Result<(), seroni.mail.NotSent> = if flow is .Blocked { try ready(mut s, next.borrow_fd(), if next.wants_write() { .Writable } else { .Readable }) } else { .Ok(()) }
+                pipe = .Tls(next)
+                if waited is .Err(e) { fail e.clone() }
+                if flow is .Ended || flow is .Failed { .. } { fail failed("$step: the connection ended") }
+            }
+        }
+    }
+}
+
+priv fn send(mut s: Session, mut pipe: Pipe, text: str) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { seroni.mail.NotSent } {
+    let cur = move pipe
+    match move cur {
+        .Plain(fd) => {
+            let sent = try plain_send(mut s, fd, text)
+            pipe = .Plain(fd)
+            if sent is .Err(e) { fail e.clone() }
+        }
+        .Tls(t) => {
+            let stream = t
+            let at: u64 = 0
+            let bad: Option<seroni.mail.NotSent> = .None
+            while bad is .None && (at < text.len() || stream.wants_write()) {
+                let blocked = false
+                if at < text.len() {
+                    let (next, flow) = stream.write(text[at..std.num.min(at + 16384, text.len())])
+                    stream = next
+                    match flow {
+                        .Moved { n } => at += n
+                        .Blocked => blocked = true
+                        _ => bad = .Some(failed("the connection ended"))
+                    }
+                } else {
+                    match stream.flush() { .Done => {}, .Pending => blocked = true, .Failed { .. } => bad = .Some(failed("the connection ended")) }
+                }
+                if blocked { let waited = try ready(mut s, stream.borrow_fd(), .Writable); if waited is .Err(e) { bad = .Some(e.clone()) } }
+            }
+            pipe = .Tls(stream)
+            if bad is .Some(e) { fail e.clone() }
+        }
+    }
+}
+
+// ---- the plain socket ----
+
+priv fn plain_answer(mut s: Session, fd: std.os.Fd, step: str, want: i64) -> Vec<str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { seroni.mail.NotSent } {
+    loop {
+        if taken(mut s, step, want)? is .Some(lines) { return lines.clone() }
+        plain_more(mut s, fd, step)?
+    }
+}
+
+priv fn plain_more(mut s: Session, fd: std.os.Fd, step: str) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { seroni.mail.NotSent } {
+    ready(mut s, fd.borrow(), .Readable)?
+    let n = std.sys.Net.recv_upto(fd, mut s.rx, 16384) catch { e => { if again(e) { return }; fail failed("$step: the connection ended") } }
+    if n == 0 { fail failed("$step: the connection ended") }
+}
+
+priv fn plain_send(mut s: Session, fd: std.os.Fd, text: str) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { seroni.mail.NotSent } {
+    let none: [u8; 0] = []
+    let at: u64 = 0
+    while at < text.len() {
+        ready(mut s, fd.borrow(), .Writable)?
+        at += std.sys.Net.send_vectored2(fd, text[at..], none) catch { e => { if again(e) { 0u64 } else { fail failed("the connection ended") } } }
+    }
+}
+
+/// Nothing is wrong: ask once more.
+priv fn again(e: std.sys.IoError) -> bool {
+    if e.is_interrupted() || e.kind is .WouldBlock { return true }
+    if e.kind is .Other { code } { return code == std.os.EAGAIN }
+    false
+}
+
+priv fn watch(mut s: Session, fd: std.os.BorrowedFd) needs { std.sys.Poll } fails { seroni.mail.NotSent } {
+    std.sys.Poll.register_fd(mut s.poll, fd, std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable)) catch { _ => fail failed("no poller") }
+}
+
+/// Waits until the socket can go on, or the time for the whole mail is up.
+priv fn ready(mut s: Session, fd: std.os.BorrowedFd, want: std.sys.InterestFlag) needs { std.sys.Poll, std.sys.Clock } fails { seroni.mail.NotSent } {
+    std.sys.Poll.modify_fd(mut s.poll, fd, std.sys.Token { raw: 1 }, std.sys.Interest.of(want)) catch { _ => fail failed("no poller") }
+    loop {
+        let now = std.sys.Clock.now()
+        if now >= s.deadline { fail failed("the server took too long") }
+        s.events.clear()
+        let n = std.sys.Poll.wait(mut s.poll, mut s.events, .Some(s.deadline - now)) catch { e => { if e.is_interrupted() { 0u64 } else { fail failed("no poller") } } }
+        if n > 0 { return }
+    }
+}
+
+/// Connects over IPv4, the only kind Blood dials.
+priv fn dial(host: str, port: u16, deadline: u64) -> std.os.Fd needs { std.sys.Net, std.sys.Dns, std.sys.Clock } fails { seroni.mail.NotSent } {
+    let list = std.sys.Dns.resolve(host) catch { _ => fail failed("the server's name is not known") }
+    for a in list {
+        let ip = std.sys.Ipv4Addr.parse(a) catch { _ => continue }
+        let now = std.sys.Clock.now()
+        if now >= deadline { break }
+        let left = deadline - now
+        let time = std.os.Timespec { sec: (left / 1000000000).to_i64(), nsec: (left % 1000000000).to_i64() }
+        let got = try std.sys.Net.connect(std.sys.SocketAddr.v4(ip, port), .Some(time))
+        match move got {
+            .Err(_) => {}
+            .Ok(fd) => {
+                std.sys.Net.set_nonblocking(fd, true) catch { _ => { std.sys.Net.close_quiet(move fd); fail failed("the socket cannot be used") } }
+                return fd
+            }
+        }
+    }
+    fail failed("the server cannot be reached")
+}
+
+/// The server's name, the certificates of the machine, and fresh randomness for one connection.
+priv fn terms(host: str, mut seed: [u8; 32]) -> tls.ClientConfig needs { std.sys.Random, std.sys.TlsRoots } fails { seroni.mail.NotSent } {
+    let server_name = tls.ServerName.parse(host) catch { _ => fail failed("TLS needs the server's name, not an address") }
+    let roots = tls.TrustStore.system() catch { _ => fail failed("the machine's certificates cannot be read") }
+    let random = std.sys.Random.bytes(32) catch { _ => fail failed("no system randomness") }
+    for i in 0..32 { seed[i] = random[i] }
+    tls.ClientConfig { server_name, roots }
+}
+
+/// TLS 1.3, with the server's certificate checked. Closes the socket when it fails.
+priv fn secure(mut s: Session, host: str, move fd: std.os.Fd) -> tls.io.Stream
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { seroni.mail.NotSent } {
+    let seed: [u8; 32] = [0u8; 32]
+    defer std.mem.volatile_zero(mut seed)
+    let config = terms(host, mut seed) catch { e => { std.sys.Net.close_quiet(move fd); fail e } }
+    let first = tls.io.Handshake.client_manual(config, move fd, seed, std.sys.Clock.wall())
+    loop (hs: tls.io.Handshake = first) {
+        let step = hs.advance() catch { e => fail failed("TLS: $e") }
+        match move step {
+            .Open { stream } => { break stream }
+            .Waiting { hs: next } => {
+                let waited = try ready(mut s, next.borrow_fd(), if next.wants_write() { .Writable } else { .Readable })
+                if waited is .Err(e) { next.close(); fail e.clone() }
+                continue(next)
+            }
+        }
+    }
+}

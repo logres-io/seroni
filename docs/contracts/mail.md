@@ -3,8 +3,8 @@
 Status: **approved 2026-12-03; the framework half built in Go 2026-12-04** (`go/mail`, the plan step
 in `go/usecase`, the sync and the outcome events in `go/flowcatalyst`; what the build settled is
 section 15), and in Java 2026-12-04 (`framework-mail`, `PlatformMail` and `MailOutcomes` in `framework-flowcatalyst`; section 16), and in TypeScript 2026-12-17 (`@seroni/mail`, the sync
-and outcomes in `@seroni/logres`; it runs `conformance/mail/`). **Nothing is sent yet:** the platform's half (section 12) does not exist,
-so a `MAIL` row waits in the outbox and the mail-type sync fails. Proposed 2026-12-03; the owner's
+and outcomes in `@seroni/logres`; it runs `conformance/mail/`). The platform's half (section 12) is on the main branch of
+Logres; a Logres without it leaves a `MAIL` row waiting in the outbox and fails the mail-type sync. Proposed 2026-12-03; the owner's
 rulings, which settle every question the proposal left open, are in section 13. The platform has no mail capability for
 applications today: it sends its own security mail through one SMTP relay
 (`flowcatalyst-go/internal/platform/shared/email`) and offers no route or SDK call for it. This

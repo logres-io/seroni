@@ -1,0 +1,25 @@
+namespace seroni.mail.senders.test
+
+priv const KIND: str = "test:billing:invoice:issued"
+
+/// Says that it was asked.
+layer Asked: seroni.mail.Sender {
+    fn send(_o: seroni.mail.Outgoing) fails { seroni.mail.NotSent } { fail seroni.mail.NotSent.Failed("asked") }
+}
+priv fn until(ns: i64) -> seroni.mail.Outgoing {
+    let m = seroni.mail.Message { kind: KIND, to: [seroni.mail.Address { address: "a@b.example" }], subject: "s", text: "t", expires_at: .Some(std.time.Timestamp { ns }) }
+    seroni.mail.Outgoing { id: "1", client: .None, correlation: "c", message: m }
+}
+priv fn answer(o: seroni.mail.Outgoing) -> Option<seroni.mail.NotSent> needs { seroni.mail.Mailer } {
+    seroni.mail.Mailer.now(o) catch { e => return .Some(e) }
+    .None
+}
+
+test "a sender is not asked to send a mail that expired" {
+    provide { std.sys.Host, Asked } {
+        provide { seroni.mail.senders.Mail(.Direct, [KIND]) } {
+            assert answer(until(1)) == .Some(seroni.mail.NotSent.Expired)
+            assert answer(until(std.sys.Clock.wall().ns + 60000000000)) == .Some(seroni.mail.NotSent.Failed("asked"))
+        }
+    }
+}

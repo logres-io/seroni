@@ -1,0 +1,50 @@
+/// The `mail.*` settings that every language names the same.
+namespace seroni.mail.senders
+
+pub fn settings() -> Vec<seroni.config.Declared> {
+    [
+        of(seroni.config.choice("mail.driver", "How mail is sent: platform (a row of the outbox; no mail is lost), smtp (by the service itself, after the commit), custom (by a Sender in code, after the commit) or log (printed, never sent; only when APP_ENV is local or test). Without it: log when APP_ENV is local or test, otherwise platform.",
+            ["platform", "smtp", "custom", "log"])),
+        of(seroni.config.text("mail.smtp.host", "The SMTP server, for the driver smtp.")),
+        of(seroni.config.int("mail.smtp.port", "Its port.").or(.Int(587))),
+        of(seroni.config.text("mail.smtp.from", "The sender: an address, or Name <address>.")),
+        of(seroni.config.text("mail.smtp.username", "For a server that asks for a sign-in.")),
+        of(seroni.config.secret("mail.smtp.password", "Its password.")),
+        of(seroni.config.choice("mail.smtp.tls", "starttls, tls (from the first byte) or none (only when APP_ENV is local or test).", ["starttls", "tls", "none"]).or(.Text("starttls"))),
+    ]
+}
+
+priv fn of(move s: seroni.config.Setting) -> seroni.config.Declared { seroni.config.Declared { module: "mail", setting: s } }
+
+/// `server` is only filled in for the driver smtp.
+pub struct Configured { pub driver: str, pub way: seroni.mail.Way, pub server: SmtpServer }
+
+@derive(Eq, Show)
+pub struct BadMail { pub problems: Vec<str> }
+
+/// What the settings say, or everything that is wrong with them. `has_sender` says that the service has a `Sender` of
+/// its own, which only the driver custom uses.
+pub fn configured(values: seroni.config.Values, has_sender: bool = false) -> Configured fails { BadMail } {
+    let local = values.environment == "local" || values.environment == "test"
+    let driver = values.text("mail.driver") ?? (if local { "log" } else { "platform" })
+    let problems: Vec<str> = []
+    let server = SmtpServer { host: "", from: "" }
+    if driver == "log" && !local { problems.push("mail.driver: log sends nothing, so it is only for APP_ENV local or test") }
+    if driver == "custom" && !has_sender { problems.push("mail.driver: custom needs a Sender in code") }
+    if driver != "custom" && has_sender { problems.push("mail.driver: the service has a Sender in code, which only custom uses") }
+    if driver == "smtp" {
+        server.host = values.text("mail.smtp.host") ?? ""
+        server.from = values.text("mail.smtp.from") ?? ""
+        server.user = values.text("mail.smtp.username") ?? ""
+        if (try values.secret("mail.smtp.password")) is .Ok(p) { server.password = p.reveal() }
+        if server.host.is_empty() { problems.push("mail.smtp.host: the driver smtp needs it") }
+        if envelope(server.from) is .None { problems.push("mail.smtp.from: it must be an address, or Name <address>") }
+        let port = values.int("mail.smtp.port") ?? 587
+        if port < 1 || port > 65535 { problems.push("mail.smtp.port: it must be 1 to 65535") } else { server.port = port.to_u16() }
+        let security = values.text("mail.smtp.tls") ?? "starttls"
+        server.security = if security == "tls" { .Tls } else if security == "none" { .Plain } else { .StartTls }
+        if server.security == .Plain && !local { problems.push("mail.smtp.tls: none is only for APP_ENV local or test") }
+    }
+    if !problems.is_empty() { fail BadMail { problems } }
+    Configured { driver: driver.clone(), way: if driver == "platform" { .Row } else if driver == "log" { .Printed } else { .Direct }, server }
+}

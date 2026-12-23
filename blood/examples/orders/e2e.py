@@ -5,7 +5,7 @@
 
 Needs openssl and psql. Exits 1 when a check fails.
 """
-import base64, hashlib, hmac, http.client, http.server, json, os, subprocess, sys, tempfile, threading, time
+import base64, hashlib, hmac, http.client, http.server, json, os, socketserver, subprocess, sys, tempfile, threading, time
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 BINARY, DATABASE = os.path.abspath(sys.argv[1]), sys.argv[2]
@@ -127,6 +127,29 @@ class Browser:
 failures = []
 
 
+class Post(socketserver.StreamRequestHandler):
+    """An SMTP server that keeps what it is given."""
+    kept = []
+    def handle(self):
+        say = lambda line: self.wfile.write(line.encode() + b"\r\n")
+        got = {"asked": []}
+        say("220 e2e")
+        while line := self.rfile.readline().decode().rstrip("\r\n"):
+            got["asked"].append(line)
+            word = line.split(" ")[0]
+            if word == "EHLO": say("250-e2e\r\n250 AUTH PLAIN")
+            elif word == "AUTH": say("235 yes")
+            elif word == "RCPT" and "refused" in line: say("550 nobody is called " + line)
+            elif word == "DATA":
+                say("354 go on")
+                text = b""
+                while not text.endswith(b"\r\n.\r\n"): text += self.rfile.readline()
+                self.kept.append({"asked": list(got["asked"]), "text": text.decode()})
+                say("250 kept")
+            elif word == "QUIT": return say("221 bye")
+            else: say("250 yes")
+
+
 def check(what, got, want):
     print(("ok   " if got == want else "FAIL ") + what + ("" if got == want else f": {got!r}, not {want!r}"))
     if got != want: failures.append(what)
@@ -134,7 +157,7 @@ def check(what, got, want):
 
 env = {**os.environ, "APP_ENV": "local", "HTTP_PORT": str(PORT), "DATABASE_INSTANCES_MAIN_URL": DATABASE, "AUTH_ISSUER": ISSUER,
        "AUTH_CLIENT_ID": "app-1", "AUTH_CLIENT_SECRET": "s3cret/+", "AUTH_PUBLIC_BASE_URL": APP, "AUTH_PROXIES": "0", "AUTH_COOKIE_KEYS": "k1:" + b64(os.urandom(32)), "LOGRES_CLIENT_ID": "svc-1", "LOGRES_CLIENT_SECRET": "own", "LOGRES_RECEIVERS_SIGNING_SECRET": "whsec",
-       "HTTP_CORS_ALLOWED_ORIGINS": "https://pages.test", "PUSH_TICKET_KEY": "k9:" + b64(os.urandom(32))}
+       "HTTP_CORS_ALLOWED_ORIGINS": "https://pages.test", "PUSH_TICKET_KEY": "k9:" + b64(os.urandom(32)), "MAIL_DRIVER": "platform"}
 log = open(os.path.join(work.name, "log"), "w+")
 service = subprocess.Popen([BINARY], env=env, cwd=work.name, stdout=log, stderr=log)
 try:
@@ -300,6 +323,37 @@ try:
     def rows(what): return subprocess.run(["psql", DATABASE, "-qtAc", what], capture_output=True, text=True, check=True).stdout.strip()
     pushed = json.loads(rows(f"SELECT payload FROM outbox_messages WHERE type = 'PUSH' AND message_group = 'orders:order:{placed}'"))
     check("a shipped order is pushed to its topic, once", (pushed["type"], pushed["data"], pushed["clientCode"]), ("order.updated", {"orderId": placed, "version": 2}, "quiet"))
+    def with_mail(address, port=PORT):
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=15)
+        c.request("POST", "/orders", json.dumps({"customer": "Zoë", "quantity": 3, "email": address}), {"Authorization": other, "Content-Type": "application/json"})
+        answer = c.getresponse()
+        return answer.status, json.loads(answer.read())
+    status, answer = with_mail("zoe@example.com")
+    mail = json.loads(rows("SELECT payload FROM outbox_messages WHERE type = 'MAIL'"))
+    check("an order with an address writes its mail, once", (status, mail["type"], mail["to"], mail["clientCode"]), (201, "orders:sales:order:confirmation", [{"address": "zoe@example.com"}], "quiet"))
+    check("a bad address is the caller's mistake", (with_mail("zoe")[0], rows("SELECT count(*) FROM outbox_messages WHERE type = 'MAIL'")), (400, "1"))
+    post = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Post)
+    threading.Thread(target=post.serve_forever, daemon=True).start()
+    smtp = {"MAIL_DRIVER": "smtp", "MAIL_SMTP_HOST": "127.0.0.1", "MAIL_SMTP_PORT": str(post.server_address[1]), "MAIL_SMTP_FROM": "Orders <noreply@orders.example>",
+            "MAIL_SMTP_USERNAME": "u", "MAIL_SMTP_PASSWORD": "s3cret-mail", "MAIL_SMTP_TLS": "none", "HTTP_PORT": str(PORT + 1)}
+    direct = subprocess.Popen([BINARY], env={**env, **smtp}, cwd=work.name, stdout=log, stderr=log)
+    try:
+        for _ in range(100):
+            try:
+                with_mail("", PORT + 1)
+                break
+            except OSError: time.sleep(0.1)
+        status, _ = with_mail("zoe@example.com", PORT + 1)
+        got = Post.kept[0]
+        check("the service sends its mail itself over SMTP", (status, got["asked"][1:]), (201, ["AUTH PLAIN " + base64.b64encode(b"\0u\0s3cret-mail").decode(), "MAIL FROM:<noreply@orders.example>", "RCPT TO:<zoe@example.com>", "DATA"]))
+        check("with its headers", ("To: <zoe@example.com>\r\n" in got["text"], "MIME-Version: 1.0\r\n" in got["text"]), (True, True))
+        check("and writes no row for it", rows("SELECT count(*) FROM outbox_messages WHERE type = 'MAIL'"), "1")
+        check("an order stands when its mail is refused", (with_mail("refused@example.com", PORT + 1)[0], len(Post.kept)), (201, 1))
+    finally:
+        direct.terminate()
+        check("that service stops cleanly too", direct.wait(20), 0)
+    odd = subprocess.run([BINARY], env={**env, **smtp, "APP_ENV": "production", "MAIL_SMTP_FROM": ""}, cwd=work.name, capture_output=True, text=True, timeout=20)
+    check("it does not start with a bad mail setting, and names each", (odd.returncode != 0, "mail.smtp.from" in odd.stderr, "mail.smtp.tls" in odd.stderr), (True, True, True))
     def ticket(topics, auth=other): return raw("POST", "/api/push/ticket", json.dumps({"topics": topics}), Authorization=auth, Content_Type="application/json")
     got = ticket(["orders:order:" + placed])
     head, claims = [json.loads(base64.urlsafe_b64decode(p + "==")) for p in json.loads(got.text)["ticket"].split(".")[:2]]
@@ -321,14 +375,15 @@ try:
     code, said = sync("--dry-run")
     check("a dry run sends nothing", (code, synced, "SUBSCRIPTIONS would send 1: parcel-sent" in said), (0, [], True))
     code, said = sync()
-    check("sync sends each kind once", (code, [s[0].split("/")[4] for s in synced]), (0, ["roles", "event-types", "connections", "subscriptions", "scheduled-jobs", "push"]))
+    check("sync sends each kind once", (code, [s[0].split("/")[4] for s in synced]), (0, ["roles", "event-types", "mail-types", "connections", "subscriptions", "scheduled-jobs", "push"]))
     check("and says what came of the rules", "PUSH sent=1 created=7" in said, True)
-    check("with the topic rules and the public key only", (synced[5][1]["rules"], synced[5][1]["keys"]["keys"][0]["kid"], "d" in synced[5][1]["keys"]["keys"][0]), ([{"pattern": "orders:order:{id}", "requires": ["orders:order:read"], "public": False}], "k9", False))
-    check("with this service as the target", (synced[3][1]["subscriptions"][0]["target"], synced[4][1]["jobs"][0]["targetUrl"]), (APP + "/fc/dispatch", APP + "/fc/scheduled-jobs"))
+    check("with the topic rules and the public key only", (synced[6][1]["rules"], synced[6][1]["keys"]["keys"][0]["kid"], "d" in synced[6][1]["keys"]["keys"][0]), ([{"pattern": "orders:order:{id}", "requires": ["orders:order:read"], "public": False}], "k9", False))
+    check("with this service as the target", (synced[4][1]["subscriptions"][0]["target"], synced[5][1]["jobs"][0]["targetUrl"]), (APP + "/fc/dispatch", APP + "/fc/scheduled-jobs"))
+    check("the mail types with them", synced[2][1]["mailTypes"], [{"code": "orders:sales:order:confirmation", "name": "Order confirmation", "description": "Says that an order was placed.", "repeatWindowSeconds": 600}])
     synced.clear()
     twist["deny"] = "event-types"
     code, said = sync()
-    check("a kind that is refused fails the sync, after the others", (code, len(synced), "EVENT_TYPES FAILED 403 FORBIDDEN no" in said), (1, 6, True))
+    check("a kind that is refused fails the sync, after the others", (code, len(synced), "EVENT_TYPES FAILED 403 FORBIDDEN no" in said), (1, 7, True))
     check("a service cannot hold the streams itself", (lambda r: (r[0], "push gateway" in r[1]))(sync(PUSH_DRIVER="postgres")), (1, True))
     check("a path without an address is refused", sync(LOGRES_SUBSCRIPTION_TARGET_BASE_URL="")[0], 1)
     # Several connections, so several of the service's workers: they share one budget.
@@ -343,6 +398,7 @@ finally:
     check("it stops cleanly", service.wait(20), 0)
 log.seek(0)
 text = log.read()
+check("a mail that failed is in the log, without its recipient", ("the server answered 550" in text, "refused@example.com" in text), (True, False))
 check("no secret, token or code is in the log", [s for s in ("s3cret", "eyJ", "never-kept", "code=ey", "PRIVATE") if s in text], [])
 if failures: print(text[-4000:])
 sys.exit(1 if failures else 0)

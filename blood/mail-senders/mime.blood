@@ -1,0 +1,146 @@
+/// A mail as SMTP carries it. The bytes are the ones every language writes (conformance/mail/smtp.json).
+namespace seroni.mail.senders
+
+/// The mail with its headers. `from` is as configured. Nobody in `bcc` is named.
+pub fn mime(from: str, m: seroni.mail.Message, boundary: str) -> str {
+    let out = "From: $from\r\nTo: ${header_addresses(m.to)}\r\n"
+    if !m.cc.is_empty() { out.push("Cc: ${header_addresses(m.cc)}\r\n") }
+    if m.reply_to is .Some(a) { out.push("Reply-To: $a\r\n") }
+    out.push("Subject: ${q_words(m.subject)}\r\nMIME-Version: 1.0\r\n")
+    let encoding = "Content-Transfer-Encoding: quoted-printable\r\n"
+    if m.text.is_empty() || m.html.is_empty() {
+        let (kind, body) = if m.html.is_empty() { ("plain", m.text.clone()) } else { ("html", m.html.clone()) }
+        out.push("Content-Type: text/$kind; charset=utf-8\r\n$encoding\r\n${quoted_printable(body)}")
+        return out
+    }
+    out.push("Content-Type: multipart/alternative; boundary=\"$boundary\"\r\n\r\n")
+    out.push("--$boundary\r\n${encoding}Content-Type: text/plain; charset=utf-8\r\n\r\n${quoted_printable(m.text)}")
+    out.push("\r\n--$boundary\r\n${encoding}Content-Type: text/html; charset=utf-8\r\n\r\n${quoted_printable(m.html)}\r\n--$boundary--\r\n")
+    out
+}
+
+priv fn header_addresses(list: Vec<seroni.mail.Address>) -> str { std.text.join([header_address(a) for a in list], ", ") }
+
+priv fn header_address(a: seroni.mail.Address) -> str {
+    let parts = a.address.split("@")
+    let local = parts[0].clone()
+    let mail = "<${if plain_local(local) { local } else { quoted_text(local) }}@${parts[1]}>"
+    if a.name.is_empty() { return mail }
+    let ascii = true
+    let special = false
+    for i in 0..a.name.len() {
+        let c = a.name.byte(i)
+        if (c < ' ' && c != '\t') || c > '~' { ascii = false }
+        if in_set(c, "\"#$%&'(),.:;<>@[]^`{|}~") { special = true }
+    }
+    if ascii { return "${quoted_text(a.name)} $mail" }
+    // Quotes and brackets may not stand in a Q word of a name.
+    "${if special { b_words(a.name) } else { q_words(a.name) }} $mail"
+}
+
+/// Atoms with single dots between them.
+priv fn plain_local(s: str) -> bool {
+    for part in s.split(".") {
+        if part.is_empty() { return false }
+        for i in 0..part.len() { let c = part.byte(i); if c <= ' ' || c > '~' || in_set(c, "()<>[]:;@\\,\"") { return false } }
+    }
+    true
+}
+
+priv fn in_set(c: u8, set: str) -> bool {
+    for i in 0..set.len() { if set.byte(i) == c { return true } }
+    false
+}
+
+priv fn quoted_text(s: str) -> str { "\"${s.replace("\\", "\\\\").replace("\"", "\\\"")}\"" }
+
+/// The length of the character that starts at `i`.
+priv fn width(s: str, i: u64) -> u64 {
+    let c = s.byte(i)
+    if c < 0x80 { 1 } else if c < 0xE0 { 2 } else if c < 0xF0 { 3 } else { 4 }
+}
+
+/// What fits in one encoded word of 75 characters.
+const WORD: u64 = 63
+
+/// Encoded words (RFC 2047) when the text needs them. No character is split between two.
+priv fn q_words(s: str) -> str {
+    let needed = false
+    for i in 0..s.len() { let c = s.byte(i); if (c < ' ' || c > '~') && c != '\t' { needed = true } }
+    if !needed { return s.clone() }
+    let out = std.bytes.Bytes.new()
+    out.push_str("=?utf-8?q?")
+    let (i, used) = (0u64, 0u64)
+    while i < s.len() {
+        let c = s.byte(i)
+        let plain = c >= ' ' && c <= '~' && c != '=' && c != '?' && c != '_'
+        let n = if plain { 1 } else { width(s, i) }
+        let cost = if plain { 1 } else { 3 * n }
+        if used + cost > WORD { out.push_str("?= =?utf-8?q?"); used = 0 }
+        for k in i..i + n {
+            let b = s.byte(k)
+            if b == ' ' { out.push_byte('_') } else if plain { out.push_byte(b) } else { out.push_byte('='); out.push_str(std.enc.hex_str_in([b], .Upper)) }
+        }
+        used += cost
+        i += n
+    }
+    out.push_str("?=")
+    out.to_str() ?? ""
+}
+
+priv fn b_words(s: str) -> str {
+    let words: Vec<str> = []
+    let whole = std.enc.base64_str(s, .Standard)
+    if whole.len() <= WORD { return "=?utf-8?b?$whole?=" }
+    let (from, i) = (0u64, 0u64)
+    while i < s.len() {
+        let n = width(s, i)
+        if i + n - from > WORD / 4 * 3 { words.push(std.enc.base64_str(s[from..i], .Standard)); from = i }
+        i += n
+    }
+    words.push(std.enc.base64_str(s[from..], .Standard))
+    std.text.join(["=?utf-8?b?$w?=" for w in words], " ")
+}
+
+/// Lines of at most 76 characters, each ended by CR LF (RFC 2045).
+priv fn quoted_printable(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let line = std.bytes.Bytes.new()
+    let after_cr = false
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c == '\r' || c == '\n' {
+            if after_cr && c == '\n' { after_cr = false; continue }
+            end_line(mut out, mut line)
+            out.push_str("\r\n")
+            after_cr = c == '\r'
+            continue
+        }
+        after_cr = false
+        if c == '=' || c > '~' || (c < ' ' && c != '\t') { hex(mut out, mut line, c); continue }
+        if line.len() == 75 { soft_break(mut out, mut line) }
+        line.push_byte(c)
+    }
+    end_line(mut out, mut line)
+    out.to_str() ?? ""
+}
+
+priv fn hex(mut out: std.bytes.Bytes, mut line: std.bytes.Bytes, c: u8) {
+    if line.len() > 72 { soft_break(mut out, mut line) }
+    line.push_byte('=')
+    line.push_str(std.enc.hex_str_in([c], .Upper))
+}
+priv fn soft_break(mut out: std.bytes.Bytes, mut line: std.bytes.Bytes) {
+    out.push_bytes(line.view_of())
+    out.push_str("=\r\n")
+    line.clear()
+}
+/// A blank at the end of a line is encoded: servers on the way may cut it off.
+priv fn end_line(mut out: std.bytes.Bytes, mut line: std.bytes.Bytes) {
+    if line.len() > 0 {
+        let last = line.view_of()[line.len() - 1]
+        if last == ' ' || last == '\t' { line.truncate(line.len() - 1); hex(mut out, mut line, last) }
+    }
+    out.push_bytes(line.view_of())
+    line.clear()
+}

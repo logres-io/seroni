@@ -55,13 +55,13 @@ pub layer Phases.Unwatched: Phases {
 /// Runs a use case in a transaction of its own. The answer is its first event, or `.None` when
 /// nothing needed to change.
 pub fn run<L, C: Command + UseCase<L>>(mut db: pg.Conn, cx: seroni.Context, cmd: C, policy: ConflictPolicy) -> Option<Event>
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.Ids, Phases } fails { seroni.Error } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.Ids, Phases, seroni.mail.Mailer } fails { seroni.Error } {
     run_attempts<L, C>(mut db, cx, cmd, policy, false)?
 }
 
 /// Runs a use case inside the caller's open transaction, under a savepoint. The caller commits.
 pub fn run_joined<L, C: Command + UseCase<L>>(mut tx: pg.Conn, cx: seroni.Context, cmd: C, policy: ConflictPolicy) -> Option<Event>
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.Ids, Phases } fails { seroni.Error } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.Ids, Phases, seroni.mail.Mailer } fails { seroni.Error } {
     if !(tx.tx_status() is .InTx) { fail seroni.internal("NOT_IN_TRANSACTION", "run_joined needs the caller's open transaction") }
     run_attempts<L, C>(mut tx, cx, cmd, policy, true)?
 }
@@ -70,7 +70,7 @@ pub fn run_joined<L, C: Command + UseCase<L>>(mut tx: pg.Conn, cx: seroni.Contex
 priv enum Stop { Conflict, Refused(seroni.Error) }
 
 priv fn run_attempts<L, C: Command + UseCase<L>>(mut db: pg.Conn, cx: seroni.Context, cmd: C, policy: ConflictPolicy, joined: bool) -> Option<Event>
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.Ids, Phases } fails { seroni.Error } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.Ids, Phases, seroni.mail.Mailer } fails { seroni.Error } {
     for attempt in 1..=policy.attempts {
         let result: Result<Option<Event>, Stop> = try attempt_once<L, C>(mut db, cx, cmd, attempt, joined)
         match result {
@@ -90,7 +90,7 @@ priv fn run_attempts<L, C: Command + UseCase<L>>(mut db: pg.Conn, cx: seroni.Con
 priv fn jittered(ms: u64, noise: u64) -> u64 { ms / 2 + (if ms == 0 { 0 } else { noise % (ms + 1) }) }
 
 priv fn attempt_once<L, C: Command + UseCase<L>>(mut db: pg.Conn, cx: seroni.Context, cmd: C, attempt: u64, joined: bool) -> Option<Event>
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.Ids, Phases } fails { Stop } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.Ids, Phases, seroni.mail.Mailer } fails { Stop } {
     Phases.begins(.Validate, attempt)
     Command.validate(cmd) catch { e => fail refused(e, "VALIDATE") }
     Phases.begins(.Authorize, attempt)
@@ -113,15 +113,22 @@ priv fn attempt_once<L, C: Command + UseCase<L>>(mut db: pg.Conn, cx: seroni.Con
     for p in plan.pushes {
         if p.problem(PUSH_DATA_BYTES) is .Some(why) { fail Stop.Refused(seroni.internal("INVALID_PUSH", why)) }
     }
+    for m in plan.mails {
+        if m.problem(seroni.mail.Mailer.types()) is .Some(why) { fail Stop.Refused(seroni.internal("INVALID_MAIL", why)) }
+    }
+    if joined && !plan.mails.is_empty() && seroni.mail.Mailer.way() == .Direct {
+        fail Stop.Refused(seroni.internal("MAIL_IN_JOINED_RUN", "a direct sender cannot see the commit of the caller: let the platform send this mail, or run the use case alone"))
+    }
     if !joined {
         let _ = db.simple_query(begin) catch { e => fail refused(seroni.internal("", "$e"), "BEGIN") }
         open = true
     }
-    apply(mut db, cx, plan, Command.name(cmd), Command.audit_data(cmd))?
+    let mails = apply(mut db, cx, plan, Command.name(cmd), Command.audit_data(cmd))?
     let done = db.simple_query(commit) catch { e => fail database_stop(e, "COMMIT") }
     // PostgreSQL answers ROLLBACK, without an error, to the COMMIT of a failed transaction.
     if !joined && done[0].command_tag != "COMMIT" { fail Stop.Refused(seroni.internal("COMMIT", "the server answered ${done[0].command_tag}")) }
     open = false
+    for o in mails { seroni.mail.after_commit(o) }
     .Some(plan.events[0].clone())
 }
 
@@ -140,9 +147,9 @@ priv fn decide<L, C: Command + UseCase<L>>(mut db: pg.Conn, cx: seroni.Context, 
     UseCase.execute(cmd, cx, record) catch { e => fail refused(e, "EXECUTE") }
 }
 
-/// The plan's writes, its events and jobs, then one audit row.
-priv fn apply(mut tx: pg.Conn, cx: seroni.Context, plan: Plan, operation: str, audit_data: Option<str>)
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.Ids } fails { Stop } {
+/// The plan's writes, its mails, events, jobs and pushes, then one audit row. The answer is the mails, with their ids.
+priv fn apply(mut tx: pg.Conn, cx: seroni.Context, plan: Plan, operation: str, audit_data: Option<str>) -> Vec<seroni.mail.Outgoing>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.Ids, seroni.mail.Mailer } fails { Stop } {
     for w in plan.writes {
         let changed = exec(mut tx, w.statement) catch { e => fail database_stop(e, "PERSIST") }
         if (w.kind == .Update || w.kind == .Delete) && changed == 0 { fail Stop.Conflict }
@@ -151,6 +158,12 @@ priv fn apply(mut tx: pg.Conn, cx: seroni.Context, plan: Plan, operation: str, a
         }
     }
     let at = std.sys.Clock.wall()
+    let mails: Vec<seroni.mail.Outgoing> = []
+    for m in plan.mails {
+        let o = seroni.mail.outgoing(cx, seroni.Ids.next(), m)
+        if seroni.mail.Mailer.way() == .Row { write_mail(mut tx, cx, o, at) catch { e => fail database_stop(e, "MAIL") } }
+        mails.push(o)
+    }
     write_events(mut tx, cx, plan.events, plan.jobs, at) catch { e => fail database_stop(e, "OUTBOX") }
     write_pushes(mut tx, cx, plan.pushes, at) catch { e => fail database_stop(e, "PUSH") }
     let (entity_type, entity_id) = plan.audit_subject()
@@ -158,6 +171,7 @@ priv fn apply(mut tx: pg.Conn, cx: seroni.Context, plan: Plan, operation: str, a
     let source = if first is .Some(n) { "${n.application}:${n.domain}" } else { "" }
     let entry = AuditEntry { entity_type, entity_id, operation: operation.clone(), source, data: audit_data.clone() }
     write_audit(mut tx, cx, entry, at) catch { e => fail database_stop(e, "AUDIT") }
+    mails
 }
 
 /// An internal failure without a code happened in `step`.

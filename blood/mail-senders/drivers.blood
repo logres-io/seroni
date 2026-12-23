@@ -1,0 +1,27 @@
+/// The ways to send a service's mail (mail contract section 6).
+namespace seroni.mail.senders
+
+/// Sends the mails of these types in one of three ways:
+/// - `.Row`, the platform. Use it in production: no mail is lost, and limits, repeats and refused addresses are watched
+///   in one place.
+/// - `.Printed`, for development: each mail is printed with its addresses and text, and nothing is sent.
+/// - `.Direct`: the `seroni.mail.Sender` that is provided sends it, right after the commit. A crash in between loses it.
+pub layer Mail(way: seroni.mail.Way, types: Vec<str>): seroni.mail.Mailer needs { seroni.mail.Sender, std.sys.Clock, std.sys.Stdio } {
+    fn types() -> Vec<str> { types.clone() }
+    fn way() -> seroni.mail.Way { way }
+    fn now(o: seroni.mail.Outgoing) fails { seroni.mail.NotSent } {
+        if o.message.expires_at is .Some(t) && std.sys.Clock.wall().ns >= t.ns { fail seroni.mail.NotSent.Expired }
+        match way {
+            .Row => {}
+            .Printed => std.sys.Stdio.eprintln(printed(o))
+            .Direct => seroni.mail.Sender.send(o)?
+        }
+    }
+    fn note(line: str) { std.sys.Stdio.eprintln(line) }
+}
+
+priv fn printed(o: seroni.mail.Outgoing) -> str {
+    let m = o.message
+    "mail not sent, only printed: id=${o.id} type=${m.kind} client=${o.client.clone() ?? "-"} to=${names(m.to)} cc=${names(m.cc)} bcc=${names(m.bcc)} subject=${m.subject} html_bytes=${m.html.len()}\n${m.text}"
+}
+priv fn names(list: Vec<seroni.mail.Address>) -> str { std.text.join([a.address.clone() for a in list], ",") }

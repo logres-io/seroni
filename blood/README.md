@@ -19,6 +19,8 @@ writes, because the port is not released.
 | `redis` (`seroni.redis`) | rate limits and locks that replicas share, in Redis or Valkey |
 | `logres` (`seroni.logres`) | what the platform sends: signed deliveries of events and jobs, work done once for each job, scheduled jobs, the definitions that `sync` sends, the service's own account; topics and tickets for push |
 | `logres-settings` (`seroni.logres.settings`) | the `push.*` settings |
+| `mail` (`seroni.mail`) | messages, and what is checked before one is sent |
+| `mail-senders` (`seroni.mail.senders`) | the platform, SMTP or printing as the way out, and the `mail.*` settings |
 | `examples/orders` | a small service with all of it |
 
 ## Run it
@@ -146,6 +148,27 @@ API.
 `push.ticket.key` is `{kid}:{base64url of a 32-byte Ed25519 seed}`. To change it, put the new key first and the old one after a
 comma, and run `sync`.
 
+## Mail
+
+A plan may carry mails: `Plan.new(event).mail(seroni.mail.Message { kind: CONFIRMATION, to: [..], subject: .., text: .. })`.
+The type of a mail is declared twice: in the definitions (`mail_types`), which `sync` sends, and in the list given to
+`seroni.mail.senders.Mail(way, types)`, which refuses any other. A mail that may not be sent (no recipient, more than 50,
+a bad address, a signed URL in its text) stops the use case with `INVALID_MAIL`. So check an address that a caller gives
+in `validate`, with `seroni.mail.is_address`.
+
+| `mail.driver` | What happens |
+|---|---|
+| `platform` | a row of the outbox, written with the change. The platform sends it, and no mail is lost. The default outside `local` and `test` |
+| `smtp` | the service sends it itself, right after the commit. When that fails, or the process stops in between, the mail is lost and the change stands; the log names the mail, not its recipient |
+| `custom` | as `smtp`, through a layer for `seroni.mail.Sender` of your own |
+| `log` | printed with its recipients and text, never sent. Only in `local` and `test`, and the default there |
+
+`smtp` needs `mail.smtp.host` and `mail.smtp.from`; the server must speak TLS 1.3, unless `mail.smtp.tls` is `none`, which
+only `local` and `test` allow. With `platform` an administrator must first give the application a sender there. Without
+one the platform refuses the mail with `SENDER_NOT_FOUND`, which shows on its row of the outbox and not in the service.
+
+`seroni.data.send_mail` sends one without a use case, such as from a delivery's handler, and its caller hears of a failure.
+
 ## How it differs from the other languages
 
 - **A use case is pure.** A Blood trait cannot reach the outside world, so `load` returns statements and
@@ -168,6 +191,8 @@ comma, and run `sync`.
 | `config/config.json`, `config/dotenv.json` | every case | |
 | `migrations/outbox.json`, `outbox/outbox.json`, `outbox/outbox-push.json` | every case | |
 | `push/topics.json`, `push/mint.json` | every case | |
+| `mail/messages.json` | 57 of 58 cases | the zero instant as an expiry: Blood has an `Option` |
+| `mail/smtp.json` | every case, byte for byte | |
 | `push/tickets.json` | the key set; the rest is for the gateway | |
 | `usecase/scenarios.json` | 55 of 56 | no thread can be interrupted while it waits |
 | `http/errors.json` | 74 of 76 | see the first two gaps |
@@ -206,4 +231,7 @@ comma, and run `sync`.
   keeps its lock, until it returns. A long one asks `std.tasks.scope_cancelled()` now and then.
 - **Firings wait in memory.** One that was answered and still waits when the process is killed does not run.
 - **A push holds 16384 bytes of data at most.** `push.max-data-bytes` is ignored, with a warning.
-- Not built: metrics (a limiter's too), pages that listen to pushes (`<fc-push>`), push at start-up `sync`, mail, workflows, tracing, warnings about legacy setting names, dispatch job timers, pools and connection codes.
+- **A use case that joins a transaction cannot send mail directly.** With `smtp` or `custom` it is refused with
+  `MAIL_IN_JOINED_RUN`, and `send_mail` in a transaction with `MAIL_IN_TRANSACTION`: the runner cannot see that commit. The
+  other languages wait for it. With `platform` both work.
+- Not built: metrics (a limiter's too), pages that listen to pushes (`<fc-push>`), push at start-up `sync`, the outcomes of mails (delivered, bounced), workflows, tracing, warnings about legacy setting names, dispatch job timers, pools and connection codes.
