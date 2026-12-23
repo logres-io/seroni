@@ -132,3 +132,29 @@ func TestTheTransitionAcceptsTheIssuerAudienceAndSaysSoOnce(t *testing.T) {
 		t.Errorf("the warning is at WARN and carries no token data:\n%s", text)
 	}
 }
+
+// A token requested without scopes carries roles alone. When they are mapped to nothing the log says
+// why the caller is refused, once for each principal.
+func TestRolesThatGiveNoPermissionsAreExplainedOnce(t *testing.T) {
+	a, logs := resourceApp(t, "")
+	token := func(sub, scope string, roles ...string) string {
+		return a.provider.AccessToken(map[string]any{"sub": sub, "scope": scope, "roles": roles})
+	}
+	for _, tok := range []string{
+		token("prn_ROLES", "", "other:clerk"), token("prn_ROLES", "", "other:clerk"), token("prn_SECOND", "", "other:clerk"),
+		token("prn_SCOPED", "orders:order:read", "other:clerk"), token("prn_NEITHER", ""),
+	} {
+		if r := a.bearer("GET", "/api/me", tok); r.status != 200 {
+			t.Fatalf("%d %s", r.status, r.body)
+		}
+	}
+	text := logs.String()
+	if n := strings.Count(text, "gives no permissions here"); n != 2 {
+		t.Errorf("%d warnings, want one for each of the two:\n%s", n, text)
+	}
+	for _, want := range []string{`"token_principal":"prn_ROLES"`, `"token_principal":"prn_SECOND"`, `"token_roles":["other:clerk"]`} {
+		if !strings.Contains(text, want) {
+			t.Errorf("no %s in:\n%s", want, text)
+		}
+	}
+}

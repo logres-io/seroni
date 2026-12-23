@@ -26,7 +26,7 @@ import { isDpopRequest, type FieldWorkerContextResolver } from "./field.ts";
 import { JwksCache, JwtVerifier, resolveClientForPrincipal, toAuthPrincipal, type ClaimsMapper, type JwtAlgorithm } from "./jwt.ts";
 import { decodeLoginHint, encodeLoginHint, LOGIN_HINT_LIFETIME_SEC, sanitizeLoginHint, sanitizePrompt } from "./login-hint.ts";
 import { sanitizeReturnTo, type OidcClient } from "./oidc.ts";
-import { isSameOriginPath, type SessionManager } from "./session-manager.ts";
+import { isSameOriginPath, type AuthPrincipal, type SessionManager } from "./session-manager.ts";
 import {
   CookieNames,
   DEFAULT_LOGIN_COOKIE,
@@ -92,6 +92,8 @@ export class BearerContextResolver implements ResourceResolver {
   readonly #permissions: PermissionMapper;
   readonly #logger: Logger | undefined;
   #issuerWarned = false;
+  /** Whom `#warnUnmappedRoles` named, a thousand at most. */
+  readonly #unmapped = new Set<string>();
 
   constructor(opts: BearerContextResolverOptions) {
     this.#verifier = opts.verifier;
@@ -133,6 +135,20 @@ export class BearerContextResolver implements ResourceResolver {
     return second.ok ? second : first;
   }
 
+  /**
+   * Explains the 403s to come, once for each principal: the platform leaves the permissions out of a
+   * token that was requested without scopes, and only its roles remain.
+   */
+  #warnUnmappedRoles(p: AuthPrincipal, granted: readonly string[]): void {
+    if (granted.length > 0 || p.scopes.length > 0 || p.roles.length === 0) return;
+    if (this.#unmapped.has(p.id) || this.#unmapped.size >= 1000) return;
+    this.#unmapped.add(p.id);
+    this.#logger?.warn(
+      "a bearer token has roles but gives no permissions here: the caller must ask for its permissions as scopes when it requests the token, or the application must map its roles",
+      { token_principal: p.id, token_roles: p.roles },
+    );
+  }
+
   async #resolveWith(
     verifier: JwtVerifier,
     request: Request,
@@ -162,7 +178,9 @@ export class BearerContextResolver implements ResourceResolver {
       return err(serviceError(403, "CLIENT_NOT_PERMITTED", clientRes.error));
     }
     const auth = toAuthPrincipal(mapped);
-    const principal = corePrincipal(auth, this.#permissions(auth), this.#logger);
+    const granted = this.#permissions(auth);
+    this.#warnUnmappedRoles(auth, granted);
+    const principal = corePrincipal(auth, granted, this.#logger);
     if (!principal.ok) return principal;
 
     return ok(

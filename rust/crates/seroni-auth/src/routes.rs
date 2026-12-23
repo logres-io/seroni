@@ -1,8 +1,8 @@
 //! OIDC login/callback/session/logout routes and request authentication resolution.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
 use std::time::Duration;
 
 use axum::body::Body;
@@ -265,6 +265,8 @@ pub struct AuthService {
     field: Option<(Arc<FieldTokens>, Arc<dyn FieldPermissionResolver>)>,
     client_gate: RwLock<Option<Arc<dyn ClientGate>>>,
     issuer_audience_warned: AtomicBool,
+    /// Whom `warn_unmapped_roles` named, a thousand at most.
+    unmapped_warned: Mutex<HashSet<String>>,
     proxy_warned: AtomicBool,
 }
 
@@ -298,6 +300,7 @@ impl AuthService {
             field: None,
             client_gate: RwLock::new(None),
             issuer_audience_warned: AtomicBool::new(false),
+            unmapped_warned: Mutex::new(HashSet::new()),
             proxy_warned: AtomicBool::new(false),
         }
     }
@@ -1360,6 +1363,7 @@ impl AuthService {
                     return Err(HttpError::forbidden("FORBIDDEN", "no accessible client"));
                 };
                 let perms = (self.cfg.permission_mapper)(&at.principal);
+                self.warn_unmapped_roles(&at.principal, &perms);
                 let ctx = build_principal_context(client, &at.principal, &perms);
                 self.check_client_gate(&ctx, req.open_to_held_clients)
                     .await?;
@@ -1379,6 +1383,28 @@ impl AuthService {
         }
     }
 
+    /// Explains the 403s to come, once for each principal: the platform leaves the permissions out
+    /// of a token that was requested without scopes, and only its roles remain.
+    fn warn_unmapped_roles(&self, p: &Principal, permissions: &[String]) {
+        if !permissions.is_empty() || !p.scopes.is_empty() || p.roles.is_empty() {
+            return;
+        }
+        {
+            let mut warned = self
+                .unmapped_warned
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if warned.len() >= 1000 || !warned.insert(p.id.clone()) {
+                return;
+            }
+        }
+        tracing::warn!(
+            token_principal = %p.id,
+            token_roles = ?p.roles,
+            "a bearer token has roles but gives no permissions here: the caller must ask for its permissions as scopes when it requests the token, or the application must map its roles"
+        );
+    }
+
     async fn resolve_bearer(
         &self,
         headers: &HeaderMap,
@@ -1390,6 +1416,7 @@ impl AuthService {
                     return Err(HttpError::forbidden("FORBIDDEN", "no accessible client"));
                 };
                 let perms = (self.cfg.permission_mapper)(&at.principal);
+                self.warn_unmapped_roles(&at.principal, &perms);
                 let ctx = build_principal_context(client, &at.principal, &perms);
                 Ok(ResolvedAuth {
                     context: ctx,
@@ -1932,6 +1959,31 @@ mod tests {
                 .status,
             401
         );
+    }
+
+    /// A token requested without scopes carries roles alone. When they are mapped to nothing the log
+    /// says why the caller is refused, once for each principal.
+    #[tokio::test]
+    async fn roles_that_give_no_permissions_are_explained_once() {
+        let now: Timestamp = "2026-10-18T12:00:00Z".parse().unwrap();
+        let (provider, svc, client) = setup_service(now, false).await;
+        let named = || svc.unmapped_warned.lock().unwrap().len();
+        for (sub, scope, roles, want) in [
+            ("prn_SCOPED", "orders:order:read", json!(["other:clerk"]), 0),
+            ("prn_NEITHER", "", json!([]), 0),
+            ("prn_ROLES", "", json!(["other:clerk"]), 1),
+            ("prn_ROLES", "", json!(["other:clerk"]), 1),
+            ("prn_SECOND", "", json!(["other:clerk"]), 2),
+        ] {
+            let mut claims = Map::new();
+            claims.insert("aud".to_owned(), json!(RESOURCE));
+            claims.insert("sub".to_owned(), json!(sub));
+            claims.insert("scope".to_owned(), json!(scope));
+            claims.insert("roles".to_owned(), roles);
+            let token = provider.sign_token(claims);
+            let resp = client.send(bearer_req(Method::POST, "/mcp", &token)).await;
+            assert_eq!((resp.status, named()), (200, want), "{sub}");
+        }
     }
 
     #[tokio::test]

@@ -652,6 +652,15 @@ returns the `scope` list of a bearer token and nothing for a session (an id_toke
 permissions; the application knows what its own roles mean). Provided helpers: the scopes; a
 role-to-permissions table; the union of two mappings.
 
+The platform leaves the permissions out of a token that was requested without permission scopes: the
+full list can pass a load balancer's 16 KB header limit. Such a token holds its roles alone, so the
+default grants it nothing. The caller asks for its permissions as scopes, by name, or all of them
+with `scope=*` when their size is no concern (from the Logres release after v0.56.2). When a bearer
+token has roles, no scopes and the mapping grants nothing, the framework says so at `WARN`, once for
+each principal and process (a thousand principals at most), with `token_principal` and `token_roles`
+(added 2026-12-23). The default does not map roles by itself: that would give back what a caller
+left out of a narrower token.
+
 **Matching a permission** (core contract section 3, amended by M4c): a held permission matches a
 required one when both have the same number of `:`-separated segments and each held segment is `*`
 or equal to the required one (the platform's rule). `Context.hasPermission(required)`.
