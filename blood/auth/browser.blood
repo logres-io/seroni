@@ -151,4 +151,5 @@ pub layer Browser(sign_in: SignIn, move application: str): seroni.http.Callers
         }
     }
     fn sign_in() -> Option<str> { .Some("/auth/login") }
+    fn headers(_head: seroni.http.Head) -> Vec<(str, str)> { [] }
 }

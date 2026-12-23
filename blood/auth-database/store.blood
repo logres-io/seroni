@@ -27,10 +27,7 @@ pub layer Store(pool: sql.pg.Pool): seroni.auth.Store needs {
         let handle = seroni.auth.new_handle()?
         let _ = run(pool, seroni.data.Statement.new("INSERT INTO fw_session (id_hash, kind, data, expires_at) VALUES ($$1, $$2, $$3::jsonb, $$4::timestamptz) RETURNING 1")
             .bind(seroni.auth.handle_hash(handle)).bind(kind.text()).bind(json).bind(seroni.instant_text(expires)))?
-        let now = std.sys.Clock.now()
-        let last = std.sync.Atomic.load(purged, .Acquire)
-        let due = last == 0 || now - last >= PURGE_EVERY
-        if due && std.sync.Atomic.compare_exchange(purged, last, now, .AcqRel, .Acquire).1 { purge(pool) }
+        if due(purged) { purge(pool, "fw_session", "id_hash", "sessions and sign-ins") }
         handle
     }
     fn read(kind: seroni.auth.Record, handle: str) -> Option<str> fails { seroni.auth.StoreFailed } {
@@ -56,6 +53,38 @@ pub layer Store(pool: sql.pg.Pool): seroni.auth.Store needs {
     }
 }
 
+/// The table of `FieldReplay`, for a service that takes field workers and runs more than once.
+pub fn field_replay_migrations() -> Vec<seroni.data.Migration> {
+    [seroni.data.Migration { module: "auth-field-replay", file: "V0001__create_dpop_replay_table.sql", sql: r"CREATE TABLE fw_dpop_replay (
+    key_hash   text        PRIMARY KEY,
+    expires_at timestamptz NOT NULL
+);
+CREATE INDEX fw_dpop_replay_expires_at ON fw_dpop_replay (expires_at);
+" }]
+}
+
+/// The used proofs of field workers, shared by every copy of a service.
+pub layer FieldReplay(pool: sql.pg.Pool): seroni.auth.FieldReplay needs {
+    seroni.http.RequestLog, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} {
+    let purged: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+
+    fn first(thumbprint: str, id: str) -> bool fails { seroni.auth.StoreFailed } {
+        let until = std.time.Timestamp { ns: std.sys.Clock.wall().ns + seroni.auth.REPLAY_MS * 1000000 }
+        let new = run(pool, seroni.data.Statement.new("INSERT INTO fw_dpop_replay (key_hash, expires_at) VALUES ($$1, $$2::timestamptz) ON CONFLICT (key_hash) DO UPDATE SET expires_at = EXCLUDED.expires_at WHERE fw_dpop_replay.expires_at <= $$3::timestamptz RETURNING 1")
+            .bind(std.enc.hex_32(std.crypto.sha256("$thumbprint\0$id"))).bind(seroni.instant_text(until)).bind(now_text()))?
+        if due(purged) { purge(pool, "fw_dpop_replay", "key_hash", "used proofs") }
+        !new.is_empty()
+    }
+}
+
+/// Whether it is time to delete what expired; true for one caller only.
+priv fn due(purged: std.sync.Atomic<u64>) -> bool needs { std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    let last = std.sync.Atomic.load(purged, .Acquire)
+    (last == 0 || now - last >= PURGE_EVERY) && std.sync.Atomic.compare_exchange(purged, last, now, .AcqRel, .Acquire).1
+}
+
 priv fn now_text() -> str needs { std.sys.Clock } { seroni.instant_text(std.sys.Clock.wall()) }
 
 priv fn first(rows: Vec<seroni.data.Row>) -> Option<str> {
@@ -70,10 +99,10 @@ priv fn run(pool: sql.pg.Pool, s: seroni.data.Statement) -> Vec<seroni.data.Row>
 }
 
 /// Deletes what expired. That it failed is only logged: reading refuses those rows anyway.
-priv fn purge(pool: sql.pg.Pool) needs {
+priv fn purge(pool: sql.pg.Pool, table: str, key: str, what: str) needs {
     seroni.http.RequestLog, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
 } {
-    let gone = run(pool, seroni.data.Statement.new("DELETE FROM fw_session WHERE id_hash IN (SELECT id_hash FROM fw_session WHERE expires_at <= $$1::timestamptz LIMIT $$2) RETURNING 1")
-        .bind(now_text()).bind(PURGE_BATCH)) catch { e => { seroni.http.RequestLog.line("warning expired sessions could not be deleted: ${e.why}"); return } }
-    if !gone.is_empty() { seroni.http.RequestLog.line("deleted ${gone.len()} expired sessions and sign-ins") }
+    let gone = run(pool, seroni.data.Statement.new("DELETE FROM $table WHERE $key IN (SELECT $key FROM $table WHERE expires_at <= $$1::timestamptz LIMIT $$2) RETURNING 1")
+        .bind(now_text()).bind(PURGE_BATCH)) catch { e => { seroni.http.RequestLog.line("warning expired $what could not be deleted: ${e.why}"); return } }
+    if !gone.is_empty() { seroni.http.RequestLog.line("deleted ${gone.len()} expired $what") }
 }

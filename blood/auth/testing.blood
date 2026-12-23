@@ -32,3 +32,17 @@ pub fn check_store(revokes: bool) -> Vec<str> needs { Store, seroni.http.Hands, 
     }
     wrong
 }
+
+/// What every store of used proofs must do. It turns the clock; run it on an empty store.
+pub fn check_replay() -> Vec<str> needs { FieldReplay, seroni.http.Hands } fails { StoreFailed } {
+    let wrong: Vec<str> = []
+    if !FieldReplay.first("key-1", "a")? { wrong.push("a proof is new once") }
+    if FieldReplay.first("key-1", "a")? { wrong.push("a proof is not new twice") }
+    if !FieldReplay.first("key-2", "a")? { wrong.push("another key's proof is another proof") }
+    if !FieldReplay.first("key-1", "b")? { wrong.push("another proof of the key is new") }
+    seroni.http.Hands.turn(REPLAY_MS - 1000)
+    if FieldReplay.first("key-1", "a")? { wrong.push("a proof is remembered for eleven minutes") }
+    seroni.http.Hands.turn(2000)
+    if !FieldReplay.first("key-1", "a")? { wrong.push("a proof is forgotten after that") }
+    wrong
+}

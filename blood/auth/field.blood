@@ -1,0 +1,348 @@
+/// Field workers: a token bound to a device's key, and a proof with each request (contract section 15).
+namespace seroni.auth
+
+/// Someone who signed in with a worker code on a device. The platform gives them no authority of their own.
+pub struct FieldWorker {
+    pub id: str,
+    pub code: str,
+    pub name: str,
+    /// The platform's id of the worker's one client, and its code.
+    pub client_id: str,
+    pub client: str,
+    pub application: str,
+    /// `.None` when the key is not an enrolled device's.
+    pub device: Option<str> = .None,
+    /// `PERSONAL`, `SHARED` or `UNENROLLED`.
+    pub mode: str,
+    /// How the worker signed in, for example `pin`.
+    pub methods: Vec<str> = [],
+    pub signed_in: Option<i64> = .None,
+    /// The same in every token of one sign-in.
+    pub session: str,
+    pub expires: i64,
+    pub actor: Option<seroni.Actor> = .None,
+    pub is_test: bool = false,
+    /// The platform user this worker is linked to. For audits only: it grants nothing.
+    pub linked_principal: Option<str> = .None,
+    /// Of the device's key.
+    pub thumbprint: str,
+}
+
+@derive(Eq, Show)
+pub enum FieldRejected {
+    Invalid(str),
+    /// The proof needs a nonce of this application.
+    NonceNeeded,
+    Unavailable(str),
+}
+
+/// What field workers may do. The platform gives them no permissions. A failure is answered with 503, not
+/// with "no permissions".
+pub shareable service FieldPermissions { fn of(worker: FieldWorker) -> Vec<str> fails { Unreachable } }
+
+pub layer FieldPermissions.Nothing: FieldPermissions { fn of(_w: FieldWorker) -> Vec<str> fails { Unreachable } { [] } }
+
+/// A set for each device mode. A mode that is not in the table gets nothing.
+pub layer FieldPermissions.ByMode(move table: Map<str, Vec<str>>): FieldPermissions {
+    let grants: Map<str, Vec<str>> = move table
+    fn of(w: FieldWorker) -> Vec<str> fails { Unreachable } { grants.lookup(w.mode) ?? [] }
+}
+
+/// The proofs that were used. Copies of a service must share one store, or a proof can be used once with each.
+pub shareable service FieldReplay {
+    /// Remembers a proof for `REPLAY_MS`. Whether it is new.
+    fn first(thumbprint: str, id: str) -> bool fails { StoreFailed }
+}
+
+/// How long a nonce can be good, and a minute.
+pub const REPLAY_MS: i64 = 660000
+
+priv struct Seen { until: Map<str, u64>, added: u64 = 0 }
+
+/// For a service that runs once.
+pub layer FieldReplay.Memory: FieldReplay needs { std.sys.Clock } {
+    let all: std.sync.Shared<std.sync.Mutex<Vec<Seen>>> = std.sync.Shared.new_mutex<Vec<Seen>>([])
+
+    fn first(thumbprint: str, id: str) -> bool fails { StoreFailed } {
+        let now = std.sys.Clock.now()
+        std.sync.Shared.with_mutex(all, { mut s => remember(mut s, "$thumbprint $id", now) })
+    }
+}
+
+priv fn remember(mut all: Vec<Seen>, key: str, now: u64) -> bool {
+    if all.is_empty() { all.push(Seen { until: Map.new() }) }
+    if all[0].until.lookup(key) is .Some(t) && now < t { return false }
+    all[0].until.insert(key.clone(), now + REPLAY_MS.to_u64() * 1000000)
+    all[0].added += 1
+    if all[0].added % 1024 == 0 {
+        for k in all[0].until.keys() { if (all[0].until.lookup(k) ?? 0) <= now { let _ = all[0].until.remove(k) } }
+    }
+    true
+}
+
+/// The keys of the nonces, one from each cookie key. It has no `Show`, so that it cannot be logged.
+pub struct FieldNonces { priv keys: Vec<Vec<u8>> }
+
+priv const NONCE_LABEL: str = "fw-field-nonce"
+
+pub fn FieldNonces.of(ring: CookieKeys) -> FieldNonces {
+    let keys: Vec<Vec<u8>> = []
+    for k in ring.keys {
+        let prk = std.crypto.hkdf_sha256_extract([], k.bytes)
+        // 32 bytes are never too many.
+        keys.push(std.crypto.hkdf_sha256_expand(prk, NONCE_LABEL, 32) ?? [])
+    }
+    FieldNonces { keys }
+}
+
+priv fn bucket_at(at: std.time.Timestamp) -> i64 { std.num.max(at.ns, 0) / 300000000000 }
+
+/// The bucket as 8 bytes, the highest first, and 16 bytes that only the key can make.
+priv fn nonce_bytes(key: Vec<u8>, bucket: i64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..8 { out.push(((bucket.to_u64() >> ((7 - i) * 8).to_u32()) & 0xff).to_u8()) }
+    let mac = std.crypto.HmacSha256.new(key)
+    mac.update(NONCE_LABEL)
+    mac.update(out)
+    let sum = mac.finish()
+    for i in 0..16 { out.push(sum[i]) }
+    out
+}
+
+pub fn FieldNonces.issue(n: FieldNonces, now: std.time.Timestamp) -> str { std.enc.base64_str(nonce_bytes(n.keys[0], bucket_at(now)), .UrlNoPad) }
+
+/// Whether this five minutes or the five before it issued the nonce, with any of the keys.
+pub fn FieldNonces.valid(n: FieldNonces, nonce: str, now: std.time.Timestamp) -> bool {
+    let bytes = canonical(nonce) catch { _ => return false }
+    if bytes.len() != 24 { return false }
+    let good = false
+    for key in n.keys {
+        for back in 0i64..2 {
+            let bucket = bucket_at(now) - back
+            if bucket >= 0 && std.crypto.ct_eq(nonce_bytes(key, bucket), bytes) { good = true }
+        }
+    }
+    good
+}
+
+/// Which credentials are accepted.
+pub struct FieldRules {
+    pub issuer: str,
+    pub application: str,
+    /// `.None` only for the platform's vectors, whose proofs carry its own nonces.
+    pub nonces: Option<FieldNonces>,
+    /// How far a device's clock may be off, in seconds. The nonce says that a proof is fresh.
+    pub window: f64 = 86400.0,
+}
+
+priv fn field_invalid(reason: str) -> FieldRejected { .Invalid(reason.clone()) }
+
+/// Checks a token and the proof that came with a request for `url`, which has no query.
+pub fn verify_field(rules: FieldRules, token: str, proof: str, method: str, url: str, now: std.time.Timestamp) -> FieldWorker
+    needs { Keys, FieldReplay } fails { FieldRejected } {
+    let payload = signed_payload(token) catch {
+        Rejected.Invalid(why) => fail field_invalid(why)
+        Rejected.Unavailable => fail FieldRejected.Unavailable("the platform's keys cannot be read")
+    }
+    let head = text_part(token.split(".")[0]) ?? ""
+    let kind = text(std.json.Cursor.new(head), "typ")
+    if kind != .Some("logres-field+jwt") && kind != .Some("fc-field+jwt") { fail field_invalid("wrong_typ") }
+    let worker = worker_of(std.json.Cursor.new(payload), rules, now)?
+    check_proof(rules, worker, token, proof, method, url, now)?
+    worker
+}
+
+priv fn worker_of(body: std.json.Cursor, rules: FieldRules, now: std.time.Timestamp) -> FieldWorker fails { FieldRejected } {
+    if text(body, "iss") != .Some(rules.issuer.clone()) { fail field_invalid("iss") }
+    if text(body, "aud") != .Some(rules.application.clone()) { fail field_invalid("wrong_aud") }
+    in_time(body, now) catch {
+        Rejected.Invalid(why) => fail field_invalid(why)
+        Rejected.Unavailable => fail field_invalid("expired")
+    }
+    if text(body, "token_use") != .Some("field") { fail field_invalid("wrong_token_use") }
+    let id = text(body, "sub") ?? ""
+    if !id.starts_with("fwu_") || id.len() == 4 { fail field_invalid("sub") }
+    let w = claims_of(body, id)
+    if w.client_id.is_empty() || !seroni.is_client_id(w.client) || w.session.is_empty() || w.thumbprint.is_empty() { fail field_invalid("claims") }
+    // The worker must choose a new PIN first, and this token is good for that only.
+    if yes(body, "pcr") { fail field_invalid("pcr") }
+    w
+}
+
+/// The worker that a payload names, which was checked before.
+priv fn claims_of(body: std.json.Cursor, id: str) -> FieldWorker {
+    let w = FieldWorker {
+        id: id.clone(), code: text(body, "worker_code") ?? "", name: text(body, "name") ?? "",
+        client_id: text(body, "client_id") ?? "", client: text(body, "client_identifier") ?? "", application: text(body, "aud") ?? "",
+        device: filled(body, "device_id"), mode: text(body, "device_mode") ?? "", methods: strings(body, "amr"),
+        session: text(body, "sid") ?? "", expires: whole(body, "exp") ?? 0, signed_in: whole(body, "auth_time"),
+        is_test: yes(body, "test"), linked_principal: filled(body, "linked_principal_id"), thumbprint: "",
+    }
+    if (body.get_field("cnf") ?? .None) is .Some(c) { w.thumbprint = text(c, "jkt") ?? "" }
+    if (body.get_field("act") ?? .None) is .Some(a) && filled(a, "sub") is .Some(who) {
+        w.actor = .Some(seroni.Actor { id: who, kind: text(a, "typ") ?? "", name: text(a, "name") ?? "" })
+    }
+    w
+}
+
+priv fn yes(c: std.json.Cursor, key: str) -> bool {
+    match (c.get_field(key) ?? .None) { .Some(v) => v.as_bool() ?? false, .None => false }
+}
+priv fn whole(c: std.json.Cursor, key: str) -> Option<i64> {
+    match number(c, key) { .Some(n) if n >= 0.0 && n < 9000000000.0 => .Some(n.to_i64()), _ => .None }
+}
+
+priv struct Proof { thumbprint: str, method: str, url: str, token_hash: str, nonce: str, id: str, at: f64 }
+
+priv fn check_proof(rules: FieldRules, w: FieldWorker, token: str, proof: str, method: str, url: str, now: std.time.Timestamp)
+    needs { FieldReplay } fails { FieldRejected } {
+    if proof.trim().is_empty() { fail field_invalid("missing_proof") }
+    let p = proof_of(proof) catch { _ => fail field_invalid("invalid_proof") }
+    if !std.crypto.ct_eq(p.thumbprint, w.thumbprint) { fail field_invalid("jkt_mismatch") }
+    if p.method != method { fail field_invalid("htm_mismatch") }
+    if p.url != url { fail field_invalid("htu_mismatch") }
+    if !std.crypto.ct_eq(p.token_hash, std.enc.base64_str(std.crypto.sha256(token), .UrlNoPad)) { fail field_invalid("ath_mismatch") }
+    let off = now.ns.to_f64() / 1000000000.0 - p.at
+    if !(off <= rules.window && off >= 0.0 - rules.window) { fail field_invalid("stale_proof") }
+    if rules.nonces is .Some(n) && !n.valid(p.nonce, now) { fail FieldRejected.NonceNeeded }
+    // Last, so that only a good proof is remembered.
+    let new = FieldReplay.first(p.thumbprint, p.id) catch { e => fail FieldRejected.Unavailable(e.why) }
+    if !new { fail field_invalid("replayed") }
+}
+
+/// Reads a proof and checks its signature with the key it carries.
+priv fn proof_of(proof: str) -> Proof fails { std.Malformed } {
+    let bad = std.Malformed { at: 0 }
+    let parts = proof.split(".")
+    if proof.len() > MAX_TOKEN || parts.len() != 3 { fail bad }
+    let head_json = object_part(parts[0])?
+    let head = std.json.Cursor.new(head_json)
+    if text(head, "typ") != .Some("dpop+jwt") || text(head, "alg") != .Some("ES256") || has(head, "crit") { fail bad }
+    let jwk = match (head.get_field("jwk") ?? .None) { .Some(k) => k, .None => fail bad }
+    // A private key in a request is no secret any more.
+    if text(jwk, "kty") != .Some("EC") || text(jwk, "crv") != .Some("P-256") || has(jwk, "d") { fail bad }
+    let (xs, ys) = (text(jwk, "x") ?? "", text(jwk, "y") ?? "")
+    let (x, y) = (canonical(xs)?, canonical(ys)?)
+    let signature = canonical(parts[2])?
+    if x.len() != 32 || y.len() != 32 || signature.len() != 64 { fail bad }
+    let point: Vec<u8> = [4]
+    for b in x { point.push(b) }
+    for b in y { point.push(b) }
+    let digest = std.crypto.sha256("${parts[0]}.${parts[1]}")
+    tls.ecdsa_verify(.P256, point, digest, der_signature(signature)) catch { _ => fail bad }
+    let body_json = object_part(parts[1])?
+    let body = std.json.Cursor.new(body_json)
+    let id = text(body, "jti") ?? ""
+    let at = match number(body, "iat") { .Some(t) => t, .None => fail bad }
+    if id.is_empty() || id.len() > 256 { fail bad }
+    Proof {
+        thumbprint: std.enc.base64_str(std.crypto.sha256("{\"crv\":\"P-256\",\"kty\":\"EC\",\"x\":\"$xs\",\"y\":\"$ys\"}"), .UrlNoPad),
+        method: text(body, "htm") ?? "", url: text(body, "htu") ?? "", token_hash: text(body, "ath") ?? "", nonce: text(body, "nonce") ?? "", id, at,
+    }
+}
+
+/// The text of a segment that is one JSON object.
+priv fn object_part(part: str) -> str fails { std.Malformed } {
+    let bad = std.Malformed { at: 0 }
+    let json = std.text.from_utf8(canonical(part)?) catch { _ => fail bad }
+    let end = std.json.Cursor.new(json)
+    end.skip_value() catch { _ => fail bad }
+    let c = std.json.Cursor.new(json)
+    if !end.at_end() || (c.kind() catch { _ => fail bad }) != .Object { fail bad }
+    json
+}
+
+/// The two 32-byte numbers of a JOSE signature as DER, which Blood's verifier reads.
+priv fn der_signature(raw: Vec<u8>) -> Vec<u8> {
+    let inner: Vec<u8> = []
+    for half in 0..2 {
+        let from: u64 = half * 32
+        let to = from + 32
+        while from < to - 1 && raw[from] == 0 { from += 1 }
+        let pad = raw[from] >= 0x80
+        inner.push(2)
+        inner.push((to - from + (if pad { 1 } else { 0 })).to_u8())
+        if pad { inner.push(0) }
+        for i in from..to { inner.push(raw[i]) }
+    }
+    let out: Vec<u8> = [0x30, inner.len().to_u8()]
+    for b in inner { out.push(b) }
+    out
+}
+
+/// The rules for the workers of an application, whose nonces come from its cookie keys.
+pub fn FieldRules.of(issuer: str, application: str, ring: CookieKeys) -> FieldRules {
+    FieldRules { issuer: issuer.clone(), application: application.clone(), nonces: .Some(FieldNonces.of(ring)) }
+}
+
+/// Accepts field workers besides the callers it is put around. Only a request with the `DPoP` scheme is a
+/// field worker's, and a bad one is not made good by a cookie. `base_url` is the origin that devices send to.
+pub layer WithFieldWorkers(move accept: FieldRules, base_url: str): seroni.http.Callers needs {
+    seroni.http.Callers, Keys, FieldPermissions, FieldReplay, seroni.http.RequestLog, std.sys.Clock
+} {
+    let rules: FieldRules = move accept
+
+    fn resolve(head: seroni.http.Head) -> seroni.http.Caller fails { seroni.http.Refused } {
+        match head.credential("dpop") {
+            .Some(token) => seroni.http.Caller { context: field_context(rules, head, token, "$base_url${head.path}")? }
+            .None => inner_resolve(head)?
+        }
+    }
+    fn sign_in() -> Option<str> { inner_sign_in() }
+    /// Each answer brings the nonce for the next request.
+    fn headers(head: seroni.http.Head) -> Vec<(str, str)> {
+        let out = inner_headers(head)
+        if head.credential("dpop") is .Some(_) && rules.nonces is .Some(n) { out.push(("DPoP-Nonce", n.issue(std.sys.Clock.wall()))) }
+        out
+    }
+}
+priv fn inner_resolve(head: seroni.http.Head) -> seroni.http.Caller needs { seroni.http.Callers } fails { seroni.http.Refused } { seroni.http.Callers.resolve(head)? }
+priv fn inner_sign_in() -> Option<str> needs { seroni.http.Callers } { seroni.http.Callers.sign_in() }
+priv fn inner_headers(head: seroni.http.Head) -> Vec<(str, str)> needs { seroni.http.Callers } { seroni.http.Callers.headers(head) }
+
+priv fn field_context(rules: FieldRules, head: seroni.http.Head, token: str, url: str) -> seroni.Context
+    needs { Keys, FieldPermissions, FieldReplay, seroni.http.RequestLog, std.sys.Clock } fails { seroni.http.Refused } {
+    let proofs = [v.clone() for (k, v) in head.headers if k == "dpop"]
+    if proofs.len() > 1 { fail not_a_worker() }
+    let proof = if proofs.is_empty() { "" } else { proofs[0].clone() }
+    let w = verify_field(rules, token, proof, head.method, url, std.sys.Clock.wall()) catch {
+        FieldRejected.Invalid(why) => {
+            if why == "pcr" { fail seroni.http.Refused.new(403, "PIN_CHANGE_REQUIRED", "the worker must change the PIN before using this application") }
+            fail not_a_worker()
+        }
+        FieldRejected.NonceNeeded => fail seroni.http.Refused.new(401, "USE_DPOP_NONCE", "the proof needs a current DPoP-Nonce; retry with the one in the response")
+            .with_header("WWW-Authenticate", "DPoP error=\"use_dpop_nonce\"")
+        FieldRejected.Unavailable(why) => {
+            seroni.http.RequestLog.line("warning a field credential could not be checked: $why")
+            fail seroni.http.unavailable("tokens cannot be checked right now")
+        }
+    }
+    let permissions = FieldPermissions.of(w) catch { e => {
+        seroni.http.RequestLog.line("warning a field worker's permissions could not be found: ${e.why}")
+        fail seroni.http.unavailable("permissions cannot be checked right now")
+    } }
+    seroni.Context {
+        client: w.client.clone(), correlation: "", principal: .Some(w.id.clone()), kind: "FIELD_WORKER",
+        name: if w.name.is_empty() { .None } else { .Some(w.name.clone()) }, actor: w.actor.clone(),
+        application: .Some(w.application.clone()), permissions,
+    }
+}
+
+/// The refusal of a field credential. It does not say why.
+pub fn not_a_worker() -> seroni.http.Refused {
+    seroni.http.unauthenticated("authentication is required").with_header("WWW-Authenticate", "DPoP error=\"invalid_token\"")
+}
+
+/// The field worker who is calling: for a route that is theirs only, or that needs the device or the session.
+pub fn field_worker(call: seroni.http.Call) -> FieldWorker fails { seroni.http.Refused } {
+    let cx = call.caller()?
+    let refused = seroni.http.forbidden("this is for field workers only")
+    if cx.kind != "FIELD_WORKER" { fail refused }
+    // The context has that kind only after the token of this very request was checked.
+    let token = head_token(call.head) catch { _ => fail refused }
+    claims_of(std.json.Cursor.new(token), cx.principal ?? "")
+}
+priv fn head_token(head: seroni.http.Head) -> str fails { std.NotFound } {
+    let token = match head.credential("dpop") { .Some(t) => t, .None => fail std.NotFound {} }
+    text_part(token.split(".")[1]) catch { _ => fail std.NotFound {} }
+}

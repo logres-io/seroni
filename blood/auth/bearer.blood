@@ -11,6 +11,7 @@ pub layer Bearer(move issuer: str, move application: str): seroni.http.Callers n
         seroni.http.Caller { context: bearer_context(head, iss, app)? }
     }
     fn sign_in() -> Option<str> { .None }
+    fn headers(_head: seroni.http.Head) -> Vec<(str, str)> { [] }
 }
 
 /// The context of a request that has an `Authorization` header.

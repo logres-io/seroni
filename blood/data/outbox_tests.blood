@@ -150,3 +150,20 @@ test "conformance outbox: jobs the platform would refuse" {
         assert count == 21
     }
 }
+
+test "someone who acts as a worker is named in events and audits" {
+    let cx = seroni.Context {
+        client: "acme", correlation: "c", principal: .Some("fwu_1"), execution: .Some("x"),
+        actor: .Some(seroni.Actor { id: "prn_9", kind: "principal" }),
+    }
+    let event = seroni.data.event_payload(cx, seroni.data.Event { kind: "a:b:c:d", subject_id: "1", data: "{}" }, "e1")
+    assert event.contains(r#""contextData":[{"key":"principalId","value":"fwu_1"},{"key":"operatorId","value":"prn_9"},{"key":"operatorType","value":"principal"},{"key":"executionId","value":"x"}]"#)
+    let at = std.time.Timestamp { ns: 0 }
+    let entry = seroni.data.AuditEntry { entity_type: "Order", entity_id: "1", operation: "ShipOrder", source: "s" }
+    let operator = r#"\"operatorId\":\"prn_9\",\"operatorType\":\"principal\"}""#
+    assert seroni.data.audit_payload(cx, entry, at).contains("\"operationData\":\"{$operator")
+    entry.data = .Some("{\"note\":1}")
+    assert seroni.data.audit_payload(cx, entry, at).contains("\"operationData\":\"{\\\"note\\\":1,$operator")
+    cx.actor = .None
+    assert !seroni.data.audit_payload(cx, entry, at).contains("operatorId")
+}

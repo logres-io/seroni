@@ -28,6 +28,7 @@ layer Someone: seroni.http.Callers {
         seroni.http.Caller { context: seroni.Context { client: head.header("x-client") ?? "acme", correlation: "", principal: head.header("x-principal") } }
     }
     fn sign_in() -> Option<str> { .None }
+    fn headers(_head: seroni.http.Head) -> Vec<(str, str)> { [] }
 }
 layer Down: seroni.http.KeptAnswers {
     fn times() -> Option<seroni.http.KeyTimes> { .Some(seroni.http.KeyTimes {}) }

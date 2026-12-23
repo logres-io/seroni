@@ -61,6 +61,13 @@ pub fn routes() -> Vec<seroni.http.Route> {
     ]
 }
 
+/// `schemes`, and the one of field workers.
+pub fn schemes_with_field_workers() -> Vec<seroni.http.Scheme> {
+    let all = schemes()
+    all.push(seroni.http.Scheme { name: "dpop", json: "{\"type\":\"http\",\"scheme\":\"DPoP\",\"bearerFormat\":\"fc-field+jwt\",\"description\":\"A FlowCatalyst field access token as `Authorization: DPoP <token>`, with a `DPoP` proof header (RFC 9449, ES256). The application answers `401` with a `DPoP-Nonce` header when the proof needs its nonce.\"}" })
+    all
+}
+
 /// How callers of a `Browser` application authenticate.
 pub fn schemes() -> Vec<seroni.http.Scheme> {
     [

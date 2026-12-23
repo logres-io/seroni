@@ -35,6 +35,10 @@ pub fn event_payload(cx: seroni.Context, e: Event, id: str) -> str {
         optional(mut o, "clientCode", cx.client_code())
         let extra: Vec<Pair> = []
         if cx.principal is .Some(p) { extra.push(Pair { key: "principalId", value: p.clone() }) }
+        if cx.actor is .Some(a) {
+            extra.push(Pair { key: "operatorId", value: a.id.clone() })
+            extra.push(Pair { key: "operatorType", value: a.kind.clone() })
+        }
         if cx.execution is .Some(x) { extra.push(Pair { key: "executionId", value: x.clone() }) }
         pairs(mut o, "contextData", extra)
     })
@@ -52,7 +56,7 @@ pub fn audit_payload(cx: seroni.Context, a: AuditEntry, at: std.time.Timestamp) 
         o.field_str("entityType", a.entity_type)
         o.field_str("entityId", a.entity_id)
         o.field_str("operation", a.operation)
-        optional(mut o, "operationData", a.data)
+        optional(mut o, "operationData", with_operator(cx, a.data))
         optional(mut o, "principalId", cx.principal)
         o.field_str("performedAt", seroni.instant_text(at))
         o.field_str("source", a.source)
@@ -61,6 +65,15 @@ pub fn audit_payload(cx: seroni.Context, a: AuditEntry, at: std.time.Timestamp) 
         optional(mut o, "clientCode", cx.client_code())
     })
     w.finish()
+}
+
+/// The command's data, and who acted as the principal after it.
+priv fn with_operator(cx: seroni.Context, data: Option<str>) -> Option<str> {
+    let a = match cx.actor { .Some(a) => a.clone(), .None => return data.clone() }
+    let own = (data.clone() ?? "{}").trim()
+    let start = if own.ends_with("}") { own[..own.len() - 1].trim() } else { "{" }
+    let comma = if start == "{" { "" } else { "," }
+    .Some("$start$comma\"operatorId\":${std.json.encode(a.id)},\"operatorType\":${std.json.encode(a.kind)}}")
 }
 
 pub fn job_payload(cx: seroni.Context, j: DispatchJob, id: str) -> str {

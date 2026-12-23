@@ -1,0 +1,141 @@
+/// conformance/field and the field parts of conformance/auth. Whole requests are in examples/orders/e2e.py.
+namespace seroni.auth.field
+
+priv const RING: str = "test1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+priv const OTHER: str = "new:HxwdGhsYGRYXFBUSExARDg8MDQoLCAkGBwQFAgMAAQA"
+
+priv fn json(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text("../conformance/$path") ?? "" }
+priv fn at(when: str) -> std.time.Timestamp { std.time.parse_rfc3339(when) ?? std.time.Timestamp { ns: 0 } }
+
+/// The rules of a vector file: the platform's own nonces, and a proof window of five minutes.
+priv fn rules(doc: std.json.Cursor) -> seroni.auth.FieldRules fails { std.json.Bad } {
+    seroni.auth.FieldRules { issuer: doc.field("issuer")?.as_str()?, application: doc.field("appCode")?.as_str()?, nonces: .None, window: 300.0 }
+}
+
+/// `valid`, or why not. Each with a memory of its own, so that no case sees another's proof.
+priv fn answer(r: seroni.auth.FieldRules, token: str, proof: str, c: std.json.Cursor) -> str needs { seroni.auth.Keys, std.sys.Clock } fails { std.json.Bad } {
+    let (method, url, now) = (c.field("method")?.as_str()?, c.field("url")?.as_str()?, at(c.field("now")?.as_str()?))
+    provide { seroni.auth.FieldReplay.Memory } {
+        let got = try seroni.auth.verify_field(r, token, proof, method, url.split("?")[0], now)
+        match got { .Ok(_) => "valid", .Err(.Invalid(why)) => why.clone(), .Err(e) => std.text.show(e) }
+    }
+}
+
+/// The names of the vectors for any refusal of the token itself.
+priv fn as_expected(got: str, want: str) -> bool {
+    let of_the_token: Vec<str> = ["malformed", "alg", "crit", "kid", "unknown_kid", "signature", "expired"]
+    got == want || (want == "invalid_token" && of_the_token.contains(got))
+}
+
+test "conformance field: every case, and the worker each names" {
+    provide { std.sys.Host } {
+        let text = json("field/cases.json")
+        let doc = std.json.Cursor.new(text)
+        let r = rules(doc)?
+        let wrong: Vec<str> = []
+        let (count, named) = (0u64, 0u64)
+        provide { seroni.auth.Keys.Fixed(seroni.auth.parse_keys(json("field/jwks.json"))?), seroni.auth.FieldReplay.Memory } {
+            let cases = doc.field("cases")?
+            while cases.next_elem()? is .Some(c) {
+                count += 1
+                let name = c.field("name")?.as_str()?
+                let (token, proof) = (c.field("accessToken")?.as_str()?, (c.opt_str("dpopProof") ?? .None) ?? "")
+                let got = answer(r, token, proof, c)?
+                if !as_expected(got, c.field("expect")?.as_str()?) { wrong.push("$name: $got") }
+                let p = match c.get_field("principal")? { .Some(p) => p, .None => continue }
+                named += 1
+                let w = seroni.auth.verify_field(r, token, proof, "POST", "https://app.example.test/api/orders", at(c.field("now")?.as_str()?))?
+                let actor = match p.get_field("actor")? {
+                    .Some(a) => "${a.field("id")?.as_str()?} ${a.field("type")?.as_str()?} ${a.field("name")?.as_str()?}"
+                    .None => ""
+                }
+                let who = match w.actor { .Some(a) => "${a.id} ${a.kind} ${a.name}", .None => "" }
+                let methods: Vec<str> = []
+                let list = p.field("amr")?
+                while list.next_elem()? is .Some(m) { methods.push(m.as_str()?) }
+                let same = (w.device.clone() ?? "") == p.field("deviceId")?.as_str()? && w.mode == p.field("deviceMode")?.as_str()? && w.methods == methods
+                    && w.is_test == p.field("test")?.as_bool()? && (w.linked_principal.clone() ?? "") == p.field("linkedPrincipalId")?.as_str()? && who == actor
+                if !same { wrong.push("$name: another worker") }
+            }
+        }
+        assert wrong == []
+        assert count == 22
+        assert named == 5
+    }
+}
+
+test "conformance spelling: field tokens, proofs and nonces" {
+    provide { std.sys.Host } {
+        let text = json("auth/spelling.json")
+        let doc = std.json.Cursor.new(text)
+        let f = doc.field("field")?
+        let r = rules(f)?
+        let wrong: Vec<str> = []
+        let count: u64 = 0
+        provide { seroni.auth.Keys.Fixed(seroni.auth.parse_keys(json("field/jwks.json"))?) } {
+            for what in ["token", "proof"] {
+                let part = f.field(what)?
+                let other = part.field(if what == "token" { "proof" } else { "token" })?.as_str()?
+                let issued = part.field("issued")?.as_str()?
+                assert (if what == "token" { answer(r, issued, other, f)? } else { answer(r, other, issued, f)? }) == "valid"
+                for group in ["respelled", "tampered"] {
+                    let list = part.field(group)?
+                    while list.next_elem()? is .Some(x) {
+                        count += 1
+                        let v = x.field("value")?.as_str()?
+                        let got = if what == "token" { answer(r, v, other, f)? } else { answer(r, other, v, f)? }
+                        if got != x.field("expect")?.as_str()? { wrong.push("$what ${x.field("name")?.as_str()?}: $got") }
+                    }
+                }
+            }
+        }
+        let n = doc.field("fieldNonces")?
+        let nonces = seroni.auth.FieldNonces.of(seroni.auth.CookieKeys.parse(n.field("cookieKeys")?.as_str()?)?)
+        let cases = n.field("cases")?
+        while cases.next_elem()? is .Some(c) {
+            let now = at(c.field("now")?.as_str()?)
+            assert nonces.issue(now) == c.field("issued")?.as_str()?
+            assert nonces.valid(c.field("issued")?.as_str()?, now)
+            for group in ["respelled", "tampered"] {
+                let list = c.field(group)?
+                while list.next_elem()? is .Some(x) {
+                    count += 1
+                    if nonces.valid(x.field("value")?.as_str()?, now) != (x.field("expect")?.as_str()? == "valid") { wrong.push(x.field("name")?.as_str()?) }
+                }
+            }
+        }
+        assert wrong == []
+        assert count == 28 + 6 + 27 + 6 + 12 + 5 + 11 + 5
+    }
+}
+
+test "conformance issued-before: nonces" {
+    provide { std.sys.Host } {
+        let text = json("auth/issued-before.json")
+        let list = std.json.Cursor.new(text).field("fieldNonces")?
+        let nonces = seroni.auth.FieldNonces.of(seroni.auth.CookieKeys.parse(RING)?)
+        while list.next_elem()? is .Some(c) { assert nonces.valid(c.field("nonce")?.as_str()?, at(c.field("now")?.as_str()?)) }
+        // What Go and Java issue for the same key and time.
+        assert nonces.issue(at("2026-11-03T12:00:00Z")) == "AAAAAABbO5BhEQP-hvoGRRcossz6o4Nz"
+    }
+}
+
+test "a nonce lives for this five minutes and the next, under every key that is still there" {
+    let old = seroni.auth.FieldNonces.of(seroni.auth.CookieKeys.parse(RING)?)
+    let rotated = seroni.auth.FieldNonces.of(seroni.auth.CookieKeys.parse("$OTHER,$RING")?)
+    let without = seroni.auth.FieldNonces.of(seroni.auth.CookieKeys.parse(OTHER)?)
+    let nonce = old.issue(at("2026-11-03T12:04:59Z"))
+    assert old.valid(nonce, at("2026-11-03T12:00:00Z"))
+    assert old.valid(nonce, at("2026-11-03T12:09:59Z"))
+    assert !old.valid(nonce, at("2026-11-03T12:10:00Z"))
+    assert !old.valid(nonce, at("2026-11-03T11:59:59Z"))
+    assert rotated.valid(nonce, at("2026-11-03T12:05:00Z"))
+    assert !without.valid(nonce, at("2026-11-03T12:05:00Z"))
+    assert !old.valid("", at("2026-11-03T12:05:00Z"))
+}
+
+test "the memory store does what every replay store does" {
+    provide { seroni.http.StoppedClock(at("2026-11-03T12:00:00Z")) } { provide { seroni.auth.FieldReplay.Memory } {
+        assert seroni.auth.check_replay()? == []
+    } }
+}

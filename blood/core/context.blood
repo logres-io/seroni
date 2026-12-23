@@ -4,13 +4,21 @@ namespace seroni
 /// The client of work done for the platform itself. It is never sent as a client code.
 pub const PLATFORM_CLIENT: str = "_platform"
 
+/// Who acts as the principal: a supervisor (`field_worker`) or a user of the platform (`principal`) who is
+/// signed in as a field worker. What they do is still the worker's.
+@derive(Eq, Show)
+pub struct Actor { pub id: str, pub kind: str, pub name: str = "" }
+
 @derive(Eq, Show)
 pub struct Context {
     pub client: str,
     pub correlation: str,
     pub principal: Option<str> = .None,
-    /// `USER` or `SERVICE`, when the principal's kind is known.
+    /// `USER`, `SERVICE` or `FIELD_WORKER`, when the principal's kind is known.
     pub kind: str = "",
+    /// The principal's own name, never the actor's. It is not in events, and does not belong in logs.
+    pub name: Option<str> = .None,
+    pub actor: Option<Actor> = .None,
     pub application: Option<str> = .None,
     pub causation: Option<str> = .None,
     pub execution: Option<str> = .None,

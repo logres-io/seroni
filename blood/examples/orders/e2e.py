@@ -18,11 +18,32 @@ b64 = lambda raw: base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
 modulus = subprocess.run(["openssl", "rsa", "-in", KEY, "-noout", "-modulus"], check=True, capture_output=True, text=True).stdout.strip().split("=")[1]
 
 
-def token(claims):
+def token(claims, typ=None):
     now = int(time.time())
     body = {"iss": ISSUER, "iat": now, "exp": now + 600, "sub": "prn_ada", "type": "USER", "tier": "CLIENT", "clients": ["clt_1:acme"], **claims}
-    signed = b64(b'{"alg":"RS256","kid":"k1"}') + "." + b64(json.dumps(body).encode())
+    signed = b64(json.dumps({"alg": "RS256", "kid": "k1", **({"typ": typ} if typ else {})}).encode()) + "." + b64(json.dumps(body).encode())
     return signed + "." + b64(subprocess.run(["openssl", "dgst", "-sha256", "-sign", KEY], input=signed.encode(), check=True, capture_output=True).stdout)
+
+
+class Device:
+    """A field worker's device: an EC key, and a proof for each request."""
+    def __init__(self, name):
+        self.key = os.path.join(work.name, name)
+        subprocess.run(["openssl", "ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", self.key], check=True, capture_output=True)
+        point = subprocess.run(["openssl", "ec", "-in", self.key, "-pubout", "-outform", "DER"], check=True, capture_output=True).stdout[-64:]
+        self.jwk = {"crv": "P-256", "kty": "EC", "x": b64(point[:32]), "y": b64(point[32:])}
+        self.jkt = b64(hashlib.sha256(json.dumps(self.jwk, separators=(",", ":")).encode()).digest())
+        self.nonce = ""
+
+    def proof(self, method, path, access, **changed):
+        body = {"htm": method, "htu": APP + path, "iat": int(time.time()), "jti": b64(os.urandom(12)), "ath": b64(hashlib.sha256(access.encode()).digest()), "nonce": self.nonce, **changed}
+        signed = b64(json.dumps({"typ": "dpop+jwt", "alg": "ES256", "jwk": self.jwk}).encode()) + "." + b64(json.dumps(body).encode())
+        der, numbers, at = subprocess.run(["openssl", "dgst", "-sha256", "-sign", self.key], input=signed.encode(), check=True, capture_output=True).stdout, b"", 2
+        for _ in range(2):
+            size = der[at + 1]
+            numbers += der[at + 2:at + 2 + size].lstrip(b"\0").rjust(32, b"\0")
+            at += 2 + size
+        return signed + "." + b64(numbers)
 
 
 codes, seen, reports, synced = {}, [], [], []
@@ -49,6 +70,11 @@ class Platform(http.server.BaseHTTPRequestHandler):
         self.answer(404, {})
 
     def do_POST(self):
+        if self.path == "/api/field-tokens/introspect":
+            asked = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if twist.get("live") == "down": return self.answer(500, {})
+            good = self.headers["Authorization"].startswith("Bearer eyJ") and asked["token"].count(".") == 2
+            return self.answer(200, {"active": good and twist.get("live", True), "sub": "fwu_1"})
         if self.path.startswith("/api/scheduled-jobs/"):
             reports.append((self.path.removeprefix("/api/scheduled-jobs/instances/"), json.loads(self.rfile.read(int(self.headers["Content-Length"]))), self.headers["Authorization"][:10]))
             return self.answer(500 if len(reports) == 1 else 200, {})
@@ -107,7 +133,7 @@ def check(what, got, want):
 
 
 env = {**os.environ, "APP_ENV": "local", "HTTP_PORT": str(PORT), "DATABASE_INSTANCES_MAIN_URL": DATABASE, "AUTH_ISSUER": ISSUER,
-       "AUTH_CLIENT_ID": "app-1", "AUTH_CLIENT_SECRET": "s3cret/+", "AUTH_PUBLIC_BASE_URL": APP, "AUTH_PROXIES": "0", "LOGRES_CLIENT_ID": "svc-1", "LOGRES_CLIENT_SECRET": "own", "LOGRES_RECEIVERS_SIGNING_SECRET": "whsec",
+       "AUTH_CLIENT_ID": "app-1", "AUTH_CLIENT_SECRET": "s3cret/+", "AUTH_PUBLIC_BASE_URL": APP, "AUTH_PROXIES": "0", "AUTH_COOKIE_KEYS": "k1:" + b64(os.urandom(32)), "LOGRES_CLIENT_ID": "svc-1", "LOGRES_CLIENT_SECRET": "own", "LOGRES_RECEIVERS_SIGNING_SECRET": "whsec",
        "HTTP_CORS_ALLOWED_ORIGINS": "https://pages.test"}
 log = open(os.path.join(work.name, "log"), "w+")
 service = subprocess.Popen([BINARY], env=env, cwd=work.name, stdout=log, stderr=log)
@@ -225,6 +251,48 @@ try:
         time.sleep(0.1)
     check("its end is reported, again when the platform failed", [(r[0], r[1]["status"], r[2]) for r in reports], [("i1/complete", "SUCCESS", "Bearer eyJ")] * 2)
     check("with the job's own result", (reports[-1][1]["result"]["SHIPPED"], reports[-1][1]["result"]["CANCELLED"] > 0), (1, True))
+    phone, thief = Device("phone.pem"), Device("thief.pem")
+    def worker(typ="logres-field+jwt", **claims):
+        return token({"aud": "orders", "token_use": "field", "sub": "fwu_1", "worker_code": "W1", "name": "Finn", "client_id": "clt_8", "client_identifier": "quiet",
+                      "device_id": "fwd_1", "device_mode": "PERSONAL", "amr": ["pin"], "sid": "fws_1", "cnf": {"jkt": phone.jkt}, **claims}, typ)
+    finn = worker()
+    def field(method, path, access=finn, body=None, proof=None, device=phone):
+        extra = {} if proof == "" else {"DPoP": proof or device.proof(method, path.split("?")[0], access)}
+        if body: extra["Content_Type"] = "application/json"
+        r = raw(method, path, json.dumps(body) if body else None, Authorization="DPoP " + access, **extra)
+        r.said = (r.status, json.loads(r.text).get("error"), r.headers["WWW-Authenticate"])
+        return r
+    first = field("GET", "/orders")
+    check("a field worker needs a nonce first", first.said, (401, "USE_DPOP_NONCE", 'DPoP error="use_dpop_nonce"'))
+    phone.nonce = thief.nonce = first.headers["DPoP-Nonce"]
+    got = field("GET", "/orders?limit=5")
+    check("and then reads the orders of the client", (got.status, len(json.loads(got.text)["items"]) > 0, len(got.headers.get_all("DPoP-Nonce"))), (200, True, 1))
+    used = phone.proof("GET", "/orders", finn)
+    check("a proof is good once", (field("GET", "/orders", proof=used).status, field("GET", "/orders", proof=used).said), (200, (401, "UNAUTHENTICATED", 'DPoP error="invalid_token"')))
+    refused = {
+        "no proof": field("GET", "/orders", proof=""),
+        "another device's proof": field("GET", "/orders", device=thief),
+        "a proof for another method": field("GET", "/orders", proof=phone.proof("POST", "/orders", finn)),
+        "a proof for another path": field("GET", "/orders", proof=phone.proof("GET", "/health", finn)),
+        "a proof for another token": field("GET", "/orders", proof=phone.proof("GET", "/orders", finn + "x")),
+        "a proof two days old": field("GET", "/orders", proof=phone.proof("GET", "/orders", finn, iat=int(time.time()) - 172800)),
+        "an API token as a field token": field("GET", "/orders", access=token({"aud": "orders", "token_use": "api"})),
+        "a token for another application": field("GET", "/orders", access=worker(aud="other")),
+        "a token that ended": field("GET", "/orders", access=worker(exp=int(time.time()) - 120)),
+    }
+    for what, r in refused.items(): check("refused: " + what, (r.said[:2], bool(r.headers["DPoP-Nonce"])), ((401, "UNAUTHENTICATED"), True))
+    check("refused: a field token as a bearer token", raw("GET", "/orders", Authorization="Bearer " + finn).status, 401)
+    check("a temporary PIN must be changed first", field("GET", "/orders", access=worker(pcr=True)).said[:2], (403, "PIN_CHANGE_REQUIRED"))
+    shared, unknown = worker(device_mode="SHARED"), worker(device_mode="UNENROLLED")
+    check("each device mode has its own permissions", [field("GET", "/orders", access=a).status for a in (shared, unknown)] + [field("POST", f"/orders/{kept}/cancel", access=shared, body={"reason": "x"}).status], [200, 403, 403])
+    lost = json.loads(place("k-5").text)["id"]
+    def cancel(access=finn): return field("POST", f"/orders/{lost}/cancel", access=access, body={"reason": "lost"})
+    twist["live"] = False
+    check("a revoked device cannot cancel", (cancel().said[:2], order_of(lost)["status"]), ((401, "UNAUTHENTICATED"), "PLACED"))
+    twist["live"] = "down"
+    check("nor can one when the platform cannot be asked", (cancel().status, order_of(lost)["status"]), (503, "PLACED"))
+    twist["live"] = True
+    check("a live one can, and a supervisor in the worker's place", cancel(worker(act={"sub": "fwu_boss", "typ": "field_worker", "name": "Bo"})).status, 200)
     def sync(*more, **changed):
         r = subprocess.run([BINARY, "sync", *more], env={**env, "LOGRES_SUBSCRIPTION_TARGET_BASE_URL": APP, **changed}, cwd=work.name, capture_output=True, text=True, timeout=30)
         return r.returncode, r.stderr

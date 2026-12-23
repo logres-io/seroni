@@ -63,6 +63,7 @@ layer Fixture: seroni.http.Api needs { Ran } {
 
 layer Headers: seroni.http.Callers {
     fn sign_in() -> Option<str> { .None }
+    fn headers(_head: seroni.http.Head) -> Vec<(str, str)> { [] }
     fn resolve(req: seroni.http.Head) -> seroni.http.Caller fails { seroni.http.Refused } {
         let who = req.header("x-test-principal") ?? ""
         if who.trim().is_empty() { fail seroni.http.unauthenticated("no credentials") }

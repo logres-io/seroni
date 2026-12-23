@@ -24,8 +24,8 @@ blood test                # the data tests need PostgreSQL: SERONI_TEST_DATABASE
 blood build orders.main -o ./orders-service
 ```
 
-The example needs `DATABASE_INSTANCES_MAIN_URL`, `AUTH_ISSUER`, `AUTH_CLIENT_ID` and `AUTH_PUBLIC_BASE_URL`, in
-`.env.local` or the environment, and `AUTH_CLIENT_SECRET` for a confidential client.
+The example needs `DATABASE_INSTANCES_MAIN_URL`, `AUTH_ISSUER`, `AUTH_CLIENT_ID`, `AUTH_PUBLIC_BASE_URL` and
+`AUTH_COOKIE_KEYS`, in `.env.local` or the environment, and `AUTH_CLIENT_SECRET` for a confidential client.
 
 ```sh
 ./orders-service openapi --out openapi.json    # needs no settings and no database
@@ -42,6 +42,19 @@ Pick a store: `seroni.auth.database.Store(pool)`, `seroni.auth.Store.Memory` (on
 `seroni.auth.Store.Cookie(keys)`, which keeps nothing on the server and so cannot revoke a copied cookie.
 A session has roles and no permissions of its own: `seroni.auth.Permissions.ByRole(table)` says what each role
 may do.
+
+## Field workers
+
+`seroni.auth.WithFieldWorkers(rules, base_url)` around the other callers accepts the platform's field tokens
+(`Authorization: DPoP`), each with a proof made by the device's key. The application issues the nonces, from
+`auth.cookie-keys`. `seroni.auth.FieldPermissions` says what a worker may do, by device mode or in a layer of your own;
+the platform gives them nothing. Used proofs are remembered by `seroni.auth.database.FieldReplay(pool)`, or by
+`FieldReplay.Memory` in a service that runs once.
+
+`seroni.auth.field_worker(call)` gives the worker, the device and the session, and refuses anyone else.
+`seroni.logres.require_live_field(issuer, call)` also asks the platform whether the sign-in still holds, for an action
+that cannot wait ten minutes; it asks each time and keeps no answer. `delivery.field_revocation()` reads the platform's
+events about suspended workers and revoked devices and sessions.
 
 ## Rate limits and CORS
 
@@ -105,8 +118,9 @@ pages) is one `seroni.logres.Definitions` literal. `orders-service sync` sends i
 | `migrations/outbox.json`, `outbox/outbox.json` | every case | |
 | `usecase/scenarios.json` | 55 of 56 | no thread can be interrupted while it waits |
 | `http/errors.json` | 74 of 76 | see the first two gaps |
-| `auth/spelling.json` | segments, access tokens, sealed cookies | field tokens are not built |
-| `auth/issued-before.json` | sealed cookies | field tokens are not built |
+| `auth/spelling.json` | every case | |
+| `auth/issued-before.json` | every case | |
+| `field/cases.json` | every case | |
 | `auth/login-failure.json` | every case | |
 | `ratelimit/gcra.json` | every step, policy and name | |
 | `ratelimit/http.json` | 99 requests | four odd spellings of an address (`1.2.3`, `2130706433`, leading zeros, a numeric zone) are refused; Java reads them |
@@ -137,5 +151,5 @@ pages) is one `seroni.logres.Definitions` literal. `orders-service sync` sends i
 - **A scheduled job must stop by itself.** When its time is up that is reported at once, but the job runs on, and
   keeps its lock, until it returns. A long one asks `std.tasks.scope_cancelled()` now and then.
 - **Firings wait in memory.** One that was answered and still waits when the process is killed does not run.
-- Not built: field-worker tokens, form posts, a Redis limiter, limiter metrics, push,
+- Not built: form posts, a Redis limiter, limiter metrics, push,
   mail, workflows, tracing, warnings about legacy setting names, dispatch job timers, pools and connection codes.

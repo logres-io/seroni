@@ -15,12 +15,15 @@ pub shareable service Callers {
     fn resolve(head: Head) -> Caller fails { Refused }
     /// Where a browser that opens a page is sent to sign in, instead of a 401.
     fn sign_in() -> Option<str>
+    /// Headers for every answer to this request, a refusal too.
+    fn headers(head: Head) -> Vec<(str, str)>
 }
 
 /// Nobody can be identified: for a service whose routes are all public.
 pub layer Callers.Nobody: Callers {
     fn resolve(_head: Head) -> Caller fails { Refused } { fail unauthenticated("no credentials") }
     fn sign_in() -> Option<str> { .None }
+    fn headers(_head: Head) -> Vec<(str, str)> { [] }
 }
 
 /// Where the lines about requests go.
@@ -45,6 +48,7 @@ pub layer Front(move routes: Vec<Route>): http.App needs { Api, Callers, CrossOr
         let cross = CrossOrigin.answer(head)
         // Headers that every answer to this request carries, a refusal too.
         let extra = cross.headers.clone()
+        for h in Callers.headers(head) { extra.push(h.clone()) }
         let response = if cross.preflight { http.Response.no_content() } else {
             answer(table, req, head, correlation, mut extra) catch {
                 r => {

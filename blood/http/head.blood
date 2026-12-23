@@ -37,11 +37,14 @@ pub fn Head.header(h: Head, name: str) -> Option<str> {
 }
 
 /// The token of the request's one `Authorization: Bearer` header.
-pub fn Head.bearer(h: Head) -> Option<str> {
+pub fn Head.bearer(h: Head) -> Option<str> { h.credential("bearer") }
+
+/// What the request's one `Authorization` header holds, when its scheme (in lower case) is this one.
+pub fn Head.credential(h: Head, scheme: str) -> Option<str> {
     let sent = [v.clone() for (k, v) in h.headers if k == "authorization"]
     if sent.len() != 1 { return .None }
     let parts = [p.clone() for p in sent[0].split(" ") if !p.is_empty()]
-    if parts.len() != 2 || std.text.ascii_lower_str(parts[0]) != "bearer" { return .None }
+    if parts.len() != 2 || std.text.ascii_lower_str(parts[0]) != scheme { return .None }
     .Some(parts[1].clone())
 }
 

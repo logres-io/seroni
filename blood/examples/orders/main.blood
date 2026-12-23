@@ -11,6 +11,7 @@ priv fn settings() -> Vec<seroni.config.Declared> {
         seroni.config.Declared { module: "auth", setting: seroni.config.text("auth.client-id", "The OAuth client that signs people in.").must() },
         seroni.config.Declared { module: "auth", setting: seroni.config.secret("auth.client-secret", "Its secret, for a confidential client.") },
         seroni.config.Declared { module: "auth", setting: seroni.config.text("auth.public-base-url", "The service's origin as the browser sees it.").must() },
+        seroni.config.Declared { module: "auth", setting: seroni.config.secret("auth.cookie-keys", "Keys for the nonces of field workers: {kid}:{base64url of 32 bytes}, separated by commas.").must() },
         seroni.config.Declared { module: "auth", setting: seroni.config.int("auth.proxies", "How many proxies add to X-Forwarded-For.").or(.Int(0)) },
         seroni.config.Declared { module: "logres", setting: seroni.config.text("logres.client-id", "The OAuth client of the service's own account.").must() },
         seroni.config.Declared { module: "logres", setting: seroni.config.secret("logres.client-secret", "Its secret.").must() },
@@ -31,7 +32,7 @@ pub fn main() -> u8 {
             std.sys.Stdio.eprintln("usage: sync [--dry-run]")
             return 2
         }
-        if !to_sync && seroni.http.openapi_command(args, "orders", "1", all, seroni.auth.schemes()) is .Some(code) { return code }
+        if !to_sync && seroni.http.openapi_command(args, "orders", "1", all, seroni.auth.schemes_with_field_workers()) is .Some(code) { return code }
         start(args) catch { why => {
             std.sys.Stdio.eprintln("orders could not start: ${why.why}")
             1
@@ -60,6 +61,8 @@ priv fn start(args: [str]) -> u8 needs {
         base_url: values.text("auth.public-base-url") catch { e => fail not_started("$e") },
         proxies: (values.int("auth.proxies") catch { e => fail not_started("$e") }).to_u64(),
     }
+    let cookie_keys = (values.secret("auth.cookie-keys") catch { e => fail not_started("$e") }).reveal()
+    let ring = seroni.auth.CookieKeys.parse(cookie_keys) catch { seroni.auth.BadCookieKeys { why } => fail not_started("auth.cookie-keys: $why") }
     let cors = seroni.http.settings.cors_of(values) catch { e => fail not_started("$e") }
     let own_id = values.text("logres.client-id") catch { e => fail not_started("$e") }
     let own_secret = (values.secret("logres.client-secret") catch { e => fail not_started("$e") }).reveal()
@@ -102,10 +105,13 @@ priv fn start(args: [str]) -> u8 needs {
 
     provide { http.DnsLookup, seroni.http.CrossOrigin.Allow(cors), seroni.http.Limiters.Memory(100000) } {
         provide { http.ClientFetch(client) } {
-            provide { seroni.auth.Platform.Remote(issuer.clone()), seroni.auth.Permissions.ByRole(grants()), seroni.auth.database.Store(pool), seroni.idempotency.database.Store(pool, seroni.http.KeyTimes {}), OrdersApi(pool), Parcels(pool), Jobs(pool), seroni.locks.database.Store(pool), seroni.logres.JobQueue.Memory(100) } {
+            provide { seroni.auth.Platform.Remote(issuer.clone()), seroni.auth.Permissions.ByRole(grants()), seroni.auth.database.Store(pool), seroni.idempotency.database.Store(pool, seroni.http.KeyTimes {}), seroni.auth.database.FieldReplay(pool), seroni.auth.FieldPermissions.ByMode(field_grants()), Parcels(pool), Jobs(pool), seroni.locks.database.Store(pool), seroni.logres.JobQueue.Memory(100) } {
                 provide { seroni.auth.Keys.Remote, seroni.logres.ServiceAccount.Remote(own_id, own_secret) } {
-                    provide { seroni.logres.JobReports.Remote(issuer.clone()), seroni.logres.WithReceivers(receivers), seroni.logres.WithJobs(receivers), seroni.auth.WithSignIn(sign_in), seroni.auth.Browser(sign_in, "orders") } {
-                        seroni.logres.serve_with_jobs(seroni.http.Listen { port, workers, public }, times) catch { e => fail not_started(std.text.join(e.problems, "\n  ")) }
+                    provide { OrdersApi(pool, issuer.clone()), seroni.auth.Browser(sign_in, "orders") } {
+                        let field = seroni.auth.FieldRules.of(issuer, "orders", ring)
+                        provide { seroni.logres.JobReports.Remote(issuer.clone()), seroni.logres.WithReceivers(receivers), seroni.logres.WithJobs(receivers), seroni.auth.WithSignIn(sign_in), seroni.auth.WithFieldWorkers(field, sign_in.base_url.clone()) } {
+                            seroni.logres.serve_with_jobs(seroni.http.Listen { port, workers, public }, times) catch { e => fail not_started(std.text.join(e.problems, "\n  ")) }
+                        }
                     }
                 }
             }
@@ -122,6 +128,14 @@ priv fn grants() -> Map<str, Vec<str>> {
     table
 }
 
+/// What field workers may do. A shared device may only read, and an unknown one nothing.
+priv fn field_grants() -> Map<str, Vec<str>> {
+    let table: Map<str, Vec<str>> = Map.new()
+    table.insert("PERSONAL", [READ, CANCEL])
+    table.insert("SHARED", [READ])
+    table
+}
+
 priv fn migrate_all(pool: sql.pg.Pool) needs {
     std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, seroni.http.RequestLog
 } fails { NotStarted } {
@@ -129,6 +143,7 @@ priv fn migrate_all(pool: sql.pg.Pool) needs {
     defer sql.pg.Pool.release(pool, move lease)
     let all = seroni.data.outbox_migrations()
     for m in seroni.auth.database.migrations() { all.push(m.clone()) }
+    for m in seroni.auth.database.field_replay_migrations() { all.push(m.clone()) }
     for m in seroni.locks.database.migrations() { all.push(m.clone()) }
     for m in seroni.logres.migrations() { all.push(m.clone()) }
     for m in seroni.idempotency.database.migrations() { all.push(m.clone()) }

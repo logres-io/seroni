@@ -164,6 +164,7 @@ layer ByHeader: seroni.http.Callers {
         seroni.http.Caller { context: seroni.Context { client, correlation: "", principal: .Some("p") }, cookies: ["s=1"] }
     }
     fn sign_in() -> Option<str> { .None }
+    fn headers(_head: seroni.http.Head) -> Vec<(str, str)> { [] }
 }
 priv fn call(line: str, headers: [str]) -> seroni.http.Answer
     needs { seroni.http.Api, seroni.http.Callers, seroni.http.CrossOrigin, seroni.http.Limiters, seroni.http.KeptAnswers, seroni.http.RequestLog, seroni.Ids, std.sys.Clock } {

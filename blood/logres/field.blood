@@ -1,0 +1,67 @@
+/// Field workers and the platform: asking whether a sign-in still holds, and hearing that one ended
+/// (sessions-and-login contract 15.6 and 15.7).
+namespace seroni.logres
+
+/// Asks the platform whether the caller's token still counts, for an action that cannot wait the ten minutes
+/// until it ends: opening a gate, releasing a load. Without an answer the action is refused with 503. The
+/// service's account needs the permission `platform:iam:field-token:introspect`.
+pub fn require_live_field(platform: str, call: seroni.http.Call) -> seroni.auth.FieldWorker
+    needs { ServiceAccount, http.Client, seroni.http.RequestLog } fails { seroni.http.Refused } {
+    let worker = seroni.auth.field_worker(call)?
+    let live = is_live(platform, call.head.credential("dpop") ?? "", worker.id) catch { e => {
+        seroni.http.RequestLog.line("warning a field token could not be checked online: ${e.why}")
+        fail seroni.http.unavailable("the sign-in cannot be checked right now; try again")
+    } }
+    if !live { fail seroni.auth.not_a_worker() }
+    worker
+}
+
+priv fn is_live(platform: str, token: str, worker: str) -> bool needs { ServiceAccount, http.Client } fails { seroni.auth.Unreachable } {
+    let own = ServiceAccount.token()?
+    let request = try {
+        http.ClientRequest.post("$platform/api/field-tokens/introspect").with_text_body("{\"token\":${std.json.encode(token)}}")
+            .with_timeout(http.ClientTimeout { connect_ms: 5000, headers_ms: 10000, total_ms: 10000, idle_ms: 10000 })
+            .with_header("Content-Type", "application/json")?.with_header("Authorization", "Bearer $own")?
+    } catch { _ => fail down("the request cannot be written") }
+    let answer = http.Client.execute(request) catch { e => fail down("$e") }
+    if answer.status != 200 { fail down("the platform answered ${answer.status}") }
+    let body = std.json.Cursor.new(std.text.from_utf8_lossy(answer.body.view_of()))
+    let active = match (body.get_field("active") ?? .None) {
+        .Some(v) => v.as_bool() catch { _ => fail down("the platform's answer is not an introspection") }
+        .None => fail down("the platform's answer is not an introspection")
+    }
+    let who = (body.opt_str("sub") ?? .None) ?? ""
+    active && (who.is_empty() || who == worker)
+}
+
+pub const WORKER_SUSPENDED: str = "platform:iam:field-worker:suspended"
+pub const DEVICE_REVOKED: str = "platform:iam:field-device:revoked"
+pub const SESSION_REVOKED: str = "platform:iam:field-session:revoked"
+
+/// What ended. It is for what the application itself keeps, such as who works on what: tokens end by
+/// themselves. A text that the platform did not send is empty.
+@derive(Eq, Show)
+pub enum FieldRevocation {
+    WorkerSuspended { worker: str, client_id: str },
+    DeviceRevoked { device: str, client_id: str },
+    /// Of one sign-in, or of all of a worker's or a device's: then `session` is empty.
+    SessionRevoked { session: str, worker: str, device: str, client_id: str, reason: str },
+}
+
+/// Reads one of the three events. The application subscribes to them in its definitions and names them in
+/// its `Handlers.patterns`.
+pub fn Delivery.field_revocation(d: Delivery) -> FieldRevocation fails { Reject } {
+    let body = std.json.Cursor.new(d.data.clone() ?? "{}")
+    let (worker, device, client_id) = (member(body, "workerId"), member(body, "deviceId"), member(body, "clientId"))
+    let session = member(body, "familyId")
+    match d.event_type {
+        x if x == WORKER_SUSPENDED => if !worker.is_empty() { return .WorkerSuspended { worker, client_id } }
+        x if x == DEVICE_REVOKED => if !device.is_empty() { return .DeviceRevoked { device, client_id } }
+        x if x == SESSION_REVOKED => if !session.is_empty() || !worker.is_empty() || !device.is_empty() {
+            return .SessionRevoked { session, worker, device, client_id, reason: member(body, "reason") }
+        }
+        _ => fail reject("${d.event_type} is not about field workers")
+    }
+    fail reject("the data of ${d.event_type} does not say which worker, device or session it is about")
+}
+priv fn member(body: std.json.Cursor, name: str) -> str { (body.opt_str(name) ?? .None) ?? "" }

@@ -221,3 +221,17 @@ test "the routes: none without a handler, and one for each named endpoint" {
     assert receivers().problems(["orders:billing:*", "*"]) == []
     assert receivers().problems(["orders:*:created", "a", "a", ""]).len() == 3
 }
+
+priv fn told(kind: str, data: str) -> seroni.logres.Delivery {
+    seroni.logres.Delivery { job: "j", event_type: kind.clone(), pattern: kind.clone(), data: .Some(data.clone()), body: std.bytes.Bytes.new() }
+}
+
+test "the platform's field revocations are read, and one that names nobody is rejected" {
+    assert told(seroni.logres.WORKER_SUSPENDED, "{\"workerId\":\"fwu_1\",\"clientId\":\"clt_1\"}").field_revocation()? == .WorkerSuspended { worker: "fwu_1", client_id: "clt_1" }
+    assert told(seroni.logres.DEVICE_REVOKED, "{\"deviceId\":\"fwd_1\",\"clientId\":\"clt_1\"}").field_revocation()? == .DeviceRevoked { device: "fwd_1", client_id: "clt_1" }
+    assert told(seroni.logres.SESSION_REVOKED, "{\"familyId\":\"fws_1\",\"clientId\":\"clt_1\",\"reason\":\"REUSE\"}").field_revocation()?
+        == .SessionRevoked { session: "fws_1", worker: "", device: "", client_id: "clt_1", reason: "REUSE" }
+    for kind in [seroni.logres.WORKER_SUSPENDED, seroni.logres.DEVICE_REVOKED, seroni.logres.SESSION_REVOKED, "orders:a:b:c"] {
+        assert (try told(kind, "{\"clientId\":\"clt_1\"}").field_revocation()) is .Err(_)
+    }
+}

@@ -39,7 +39,8 @@ priv fn view_of(o: Order) -> OrderView {
     OrderView { id: o.id.clone(), version: o.version, customer: o.customer.clone(), quantity: o.quantity, status: o.status.clone() }
 }
 
-pub layer OrdersApi(pool: sql.pg.Pool): seroni.http.Api needs {
+pub layer OrdersApi(pool: sql.pg.Pool, platform: str): seroni.http.Api needs {
+    seroni.logres.ServiceAccount, http.Client, seroni.http.RequestLog,
     seroni.Ids, seroni.data.Phases, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
 } {
     fn routes() -> Vec<seroni.http.Route> { routes() }
@@ -69,6 +70,8 @@ pub layer OrdersApi(pool: sql.pg.Pool): seroni.http.Api needs {
                 http.Response.json(201, view_of(one(mut lease.conn, id, cx.client)?)).with_header("Location", "/orders/$id")
             }
             _ => {
+                // A device may have been revoked since its token was made.
+                if cx.kind == "FIELD_WORKER" { let _ = seroni.logres.require_live_field(platform, call)? }
                 let body: Cancel = call.json()?
                 let id = call.param("id")?
                 let _ = seroni.data.run<Order, CancelOrder>(mut lease.conn, cx, CancelOrder { id: id.clone(), reason: body.reason.clone() }, retry)?
