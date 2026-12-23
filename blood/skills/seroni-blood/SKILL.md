@@ -1,0 +1,75 @@
+---
+name: seroni-blood
+description: Use when writing or changing a service on the experimental Blood port of Seroni (`.blood` files, `seroni.data`, `seroni.http`, `seroni.logres`), such as a new command, a route, an event handler, a scheduled job, a field-worker route or a test, or when the Blood compiler refuses code and the message is unclear.
+---
+
+# A Seroni service in Blood
+
+The port is an experiment on Blood 0.0.19, a pre-alpha. Do not start a production service on it. What it has, what it
+lacks and how it differs from Go, Java, Rust and TypeScript is in `blood/README.md`; read "Known gaps" first.
+
+Copy the orders example (`blood/examples/orders`): it has one of each thing below.
+
+| Task | Look at |
+|---|---|
+| A command and its rules | `order.blood`, tested without a database in `order_tests.blood` |
+| Routes and their handler | `api.blood` |
+| Handling an event of the platform | `parcels.blood` |
+| A scheduled job | `summary.blood` |
+| Roles, event types, subscriptions, jobs sent by `sync` | `definitions.blood` |
+| Settings, start-up, which layers go where | `main.blood` |
+
+## Writing data
+
+Every write is a use case: a type with `seroni.data.Command` and `seroni.data.UseCase<Loaded>`.
+
+- `load` returns statements and `execute` returns a `Decision`; neither can reach the database. The runner does that,
+  in one transaction, with the events and the audit row.
+- Every statement filters on `client_id`, and every `UPDATE` or `DELETE` also on `version`, so that one client cannot
+  reach another's rows and two edits cannot overwrite each other.
+- `authorize` is `cx.require(PERMISSION)?`. A use case that only the platform's deliveries run asks
+  `cx.require_service()?`: such a caller has no permissions.
+- When there is nothing to do, return `.NoChange`. An error would make the platform send the event again.
+- The caller makes the id of a new record, so that a retry cannot make a second one.
+
+## Routes
+
+- Group the routes of a domain: `seroni.http.group("/orders", .Permission(READ))`. A read takes the group's access. A
+  write names its own, or it does not compile.
+- `.takes(..)`, `.answers(..)` and `.error(..)` are the OpenAPI document and the check of the request at once. Put the
+  rules on the fields of the body with `@seroni.http.Described(..)`, and give a required field a default, so that a
+  missing one is refused by its rule.
+- `.once()` makes a write safe to repeat with an `Idempotency-Key`; `.rate(..)` limits it.
+- A bearer token names permissions only when its caller asked for them. For other callers, map roles with
+  `seroni.auth.Permissions.ByRole`, which adds to what a token names.
+- For a route that only field workers use, call `seroni.auth.field_worker(call)?`. Before something that cannot be
+  undone, call `seroni.logres.require_live_field(issuer, call)?`, which asks the platform whether the device still counts.
+
+## Events and jobs from the platform
+
+- Wrap the work of an event in `seroni.logres.run_once`: the platform may send it more than once.
+- `fail seroni.logres.reject(..)` when it can never succeed. Any other failure is tried again.
+- Nothing can stop a handler from outside. Set a `statement_timeout`, and let a long job ask
+  `std.tasks.scope_cancelled()` now and then.
+
+## When the compiler refuses
+
+| Message or symptom | Do |
+|---|---|
+| `view_escapes` | `.clone()` the value where it is kept or returned |
+| `unsupported construct: layer_step` | a layer's `let` cannot build a struct or own a channel: pass the value in as a `move` parameter, or keep a `std.sync.Shared` mutex of a `Vec` |
+| `ambiguous` providers | the same service is twice in one `provide` list: nest a second `provide` |
+| `catch` does not parse | it goes on the line of its expression, and an arm of several statements needs braces |
+| a `const` is refused as a pattern | `x if x == CONST =>` |
+| `.contains` is missing on an array literal | bind it first: `let list: Vec<str> = [..]` |
+| `try` gives the wrong type | it works for one failure type only; with several, use `try { .. } catch { A { .. } => .., B { .. } => .. }` |
+| `blood check` passes and the build fails | `all { }` is one cause: use `scope` with `fork` |
+| a trap ends the process | an overflow or an index out of bounds: check before you index, nothing can catch it |
+
+`blood show --docs NAME` and `blood map --sig 'std.x*'` say what a function takes. Quote the pattern in zsh.
+
+## When you are done
+
+- `blood check` and `blood test` pass. The data tests need PostgreSQL (`SERONI_TEST_DATABASE_URL`).
+- `python3 examples/orders/e2e.py ./orders-service "$EMPTY_DATABASE_URL"` passes after a change to the packages.
+- A new event type, role, subscription or job is in the definitions: the platform refuses what it does not know.

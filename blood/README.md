@@ -2,6 +2,9 @@
 
 Experimental. Built on Blood 0.0.19, which is a pre-alpha: do not run it in production.
 
+For coding agents: [`skills/seroni-blood`](skills/seroni-blood/SKILL.md). It is not among the skills that `seroni new`
+writes, because the port is not released.
+
 | Package | What it holds |
 |---|---|
 | `core` (`seroni`) | ids, errors, the request context |
@@ -9,8 +12,8 @@ Experimental. Built on Blood 0.0.19, which is a pre-alpha: do not run it in prod
 | `data` (`seroni.data`) | use cases, the runner, the outbox, migrations; PostgreSQL |
 | `http` (`seroni.http`) | routes with their access rule, checked parameters and bodies, the error envelope, OpenAPI, rate limits, CORS, idempotency keys, the server |
 | `http-settings` (`seroni.http.settings`) | the `http.cors.*` settings |
-| `auth` (`seroni.auth`) | the platform's tokens (RS256), browser sign-in, sessions, the rules against other sites |
-| `auth-database` (`seroni.auth.database`) | sessions in PostgreSQL |
+| `auth` (`seroni.auth`) | the platform's tokens (RS256), browser sign-in, sessions, the rules against other sites, field workers |
+| `auth-database` (`seroni.auth.database`) | sessions, and the used proofs of field workers, in PostgreSQL |
 | `idempotency-database` (`seroni.idempotency.database`) | `Idempotency-Key`s in PostgreSQL |
 | `locks`, `locks-database` | one holder at a time, with fencing tokens: in memory, or in the PostgreSQL table every language shares |
 | `logres` (`seroni.logres`) | what the platform sends: signed deliveries of events and jobs, work done once for each job, scheduled jobs, the definitions that `sync` sends, the service's own account |
@@ -41,7 +44,7 @@ the answers that must be refused.
 Pick a store: `seroni.auth.database.Store(pool)`, `seroni.auth.Store.Memory` (one instance, or tests), or
 `seroni.auth.Store.Cookie(keys)`, which keeps nothing on the server and so cannot revoke a copied cookie.
 A session has roles and no permissions of its own: `seroni.auth.Permissions.ByRole(table)` says what each role
-may do.
+may do. It also counts for bearer tokens, which name permissions only when their caller asked for them.
 
 ## Field workers
 
