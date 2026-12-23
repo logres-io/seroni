@@ -1,0 +1,133 @@
+/// Messages for screens that are open (push contract sections 1, 2 and 18). They are written with the change they
+/// tell of, and the platform's push gateway brings them to browsers and devices.
+namespace seroni.data
+
+@derive(Eq, Show)
+pub enum PushOrder { ByTopic, With(str), Unordered }
+
+/// Say what changed, not the new state: who listens reads that through the API, which checks their access.
+@derive(Eq, Show)
+pub struct Push {
+    /// `{application}:{segment}...`, such as `orders:order:ord_1`.
+    pub topic: str,
+    /// Such as `order.updated`.
+    pub kind: str,
+    /// A JSON object.
+    pub data: str,
+    pub id: Option<str> = .None,
+    /// A client other than the context's.
+    pub client: Option<str> = .None,
+    pub order: PushOrder = .ByTopic,
+}
+
+pub fn Push.new<T: std.Json>(topic: str, kind: str, data: T) -> Push {
+    Push { topic: topic.clone(), kind: kind.clone(), data: std.json.encode(data) }
+}
+/// Pushes with the same group arrive in the order they were written. Without this a topic is a group.
+pub fn Push.in_group(move p: Push, group: str) -> Push { p.order = .With(group.clone()); p }
+/// It may arrive before or after any other.
+pub fn Push.unordered(move p: Push) -> Push { p.order = .Unordered; p }
+
+/// The most bytes of data, by default.
+pub const PUSH_DATA_BYTES: u64 = 16384
+
+/// Why the gateway would not take it, as a code.
+pub fn Push.problem(p: Push, max_bytes: u64) -> Option<str> {
+    if !is_topic(p.topic) { return .Some("TOPIC_INVALID") }
+    if push_kind_problem(p.kind) is .Some(why) { return .Some(why) }
+    let value = std.json.decode<std.json.Value>(p.data) catch { _ => return .Some("DATA_INVALID") }
+    let _ = value
+    let text = compact(p.data)
+    if !text.starts_with("{") { return .Some("DATA_NOT_OBJECT") }
+    if text.len() > max_bytes { return .Some("DATA_TOO_LARGE") }
+    if p.id is .Some(id) && (id.is_empty() || id.len() > 26 || !all_of(id, "-_")) { return .Some("PUSH_ID_INVALID") }
+    if p.client is .Some(c) && !seroni.is_client_id(c) { return .Some("CLIENT_INVALID") }
+    .None
+}
+
+/// Whether it is one topic: a pattern with a placeholder is not.
+pub fn is_topic(topic: str) -> bool {
+    if topic.len() > 255 { return false }
+    let parts = topic.split(":")
+    if parts.len() < 2 || !is_word(parts[0]) { return false }
+    for i in 1..parts.len() { if parts[i].is_empty() || !all_of(parts[i], "_.-") { return false } }
+    true
+}
+
+pub fn push_kind_problem(kind: str) -> Option<str> {
+    if kind.len() > 100 { return .Some("TYPE_INVALID") }
+    for part in kind.split(".") { if !is_word(part) { return .Some("TYPE_INVALID") } }
+    if kind == "reset" || kind == "auth-expired" || kind == "subscribed" || kind.starts_with("fw.") { return .Some("TYPE_RESERVED") }
+    .None
+}
+
+/// `[a-z][a-z0-9-]*`
+priv fn is_word(s: str) -> bool {
+    if s.is_empty() || s.byte(0) < 'a' || s.byte(0) > 'z' { return false }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-') { return false }
+    }
+    true
+}
+
+/// Letters, digits, and the characters of `more`.
+priv fn all_of(s: str, more: str) -> bool {
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        let fine = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+        for k in 0..more.len() { if c == more.byte(k) { fine = true } }
+        if !fine { return false }
+    }
+    true
+}
+
+/// JSON without the white space between its parts.
+pub fn compact(json: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let quoted = false
+    let escaped = false
+    for i in 0..json.len() {
+        let c = json.byte(i)
+        if quoted {
+            out.push_byte(c)
+            if escaped { escaped = false } else if c == '\\' { escaped = true } else if c == '"' { quoted = false }
+        } else if c > ' ' {
+            out.push_byte(c)
+            if c == '"' { quoted = true }
+        }
+    }
+    out.to_str() ?? ""
+}
+
+pub fn push_payload(cx: seroni.Context, p: Push, id: str) -> str {
+    let code: Option<str> = if p.client is .Some(c) { .Some(c.clone()) } else { cx.client_code() }
+    let client = if code is .Some(c) { "\"clientCode\":${std.json.encode(c)}," } else { "" }
+    "{\"topic\":${std.json.encode(p.topic)},\"type\":${std.json.encode(p.kind)},\"data\":${compact(p.data)},${client}\"pushId\":${std.json.encode(id)}}"
+}
+
+/// The platform's outbox processor is told when the transaction commits, and not before.
+const INSERT_PUSH: str = r"WITH woken AS (SELECT pg_notify('fc_outbox_push', ''))
+INSERT INTO outbox_messages (
+  id, type, message_group, payload, status, created_at, updated_at,
+  client_id, payload_size, headers
+)
+SELECT $1::text, $2::text, $3::text, $4::text, $5::smallint, $6::timestamptz, $7::timestamptz,
+  $8::text, $9::integer, $10::jsonb
+FROM woken"
+
+/// Writes pushes in the caller's transaction, for work without a use case. A plan does this itself.
+pub fn publish(mut tx: pg.Conn, cx: seroni.Context, pushes: [Push]) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.Ids } fails { seroni.Error } {
+    for p in pushes { if p.problem(PUSH_DATA_BYTES) is .Some(why) { fail seroni.internal("INVALID_PUSH", why) } }
+    write_pushes(mut tx, cx, pushes, std.sys.Clock.wall()) catch { e => fail seroni.internal("PUSH", "$e") }
+}
+
+/// Unchecked, for the runner.
+pub fn write_pushes(mut tx: pg.Conn, cx: seroni.Context, pushes: [Push], at: std.time.Timestamp)
+    needs { std.sys.Net, std.sys.Poll, seroni.Ids } fails { pg.Error } {
+    for p in pushes {
+        let id = if p.id is .Some(given) { given.clone() } else { seroni.Ids.next() }
+        let group: Option<str> = match p.order { .ByTopic => .Some(p.topic.clone()), .With(g) => .Some(g.clone()), .Unordered => .None }
+        insert_with(mut tx, INSERT_PUSH, cx, id, "PUSH", group, push_payload(cx, p, id), at)?
+    }
+}

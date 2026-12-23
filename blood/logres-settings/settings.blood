@@ -1,0 +1,55 @@
+/// The settings of `seroni.logres` that every language names the same. They have a package of their own so that
+/// `seroni.logres` needs no access to the environment.
+namespace seroni.logres.settings
+
+/// The settings of the platform's gateway, which holds the streams. A service that still has one starts all the same.
+const OF_THE_HOST: Vec<str> = [
+    "push.redis-instance", "push.retention", "push.max-topics", "push.relay.batch", "push.relay.interval", "push.relay.lease",
+    "push.stream.buffer", "push.stream.max-lifetime", "push.recent", "push.max-streams", "push.max-streams-per-principal",
+    "push.stream.secret",
+]
+
+/// The `push.*` settings, for a service that declares topics.
+pub fn push() -> Vec<seroni.config.Declared> {
+    let all = [
+        of(seroni.config.secret("push.ticket.key", "Signs push tickets: {kid}:{base64url of a 32-byte Ed25519 seed}; during a rotation the previous key after a comma.").must()),
+        of(seroni.config.text("push.driver", "Only platform: the platform's push gateway holds the streams.").or(.Text("platform"))),
+        of(seroni.config.text("push.max-data-bytes", "Ignored by the Blood port, whose limit is 16384.")),
+    ]
+    for key in OF_THE_HOST { all.push(of(seroni.config.secret(key, "A setting of the platform's push gateway; a service ignores it."))) }
+    all
+}
+
+priv fn of(move s: seroni.config.Setting) -> seroni.config.Declared { seroni.config.Declared { module: "push", setting: s } }
+
+/// `why` never holds any part of a key.
+@derive(Eq, Show)
+pub struct BadTopics { pub problems: Vec<str> }
+
+/// The topics of `application` with the keys of the settings, or everything that is wrong with either.
+pub fn topics_of(values: seroni.config.Values, application: str, rules: Vec<seroni.logres.TopicRule>) -> seroni.logres.Topics fails { BadTopics } {
+    let problems: Vec<str> = []
+    let driver = values.text("push.driver") ?? "platform"
+    if driver != "platform" {
+        problems.push("push.driver: '$driver' is not for a service: only the platform's push gateway holds streams, and a service publishes through it (platform)")
+    }
+    let spec = match (try values.secret("push.ticket.key")) { .Ok(s) => s.reveal(), .Err(_) => "" }
+    let read = try seroni.logres.TicketKeys.parse(spec)
+    match move read {
+        .Ok(keys) => {
+            let topics = seroni.logres.Topics { application: application.clone(), rules: rules.clone(), keys }
+            for p in topics.problems() { problems.push(p.clone()) }
+            if problems.is_empty() { return topics }
+        }
+        .Err(e) => problems.push("push.ticket.key: ${e.why}")
+    }
+    fail BadTopics { problems }
+}
+
+/// One warning that names the settings which do nothing here, when there are any.
+pub fn push_warning(values: seroni.config.Values) -> Option<str> {
+    let set: Vec<str> = []
+    for key in OF_THE_HOST { if values.get(key) is .Some(_) { set.push(key.clone()) } }
+    if values.get("push.max-data-bytes") is .Some(_) { set.push("push.max-data-bytes") }
+    if set.is_empty() { .None } else { .Some("these settings do nothing in this service: ${std.text.join(set, ", ")}") }
+}

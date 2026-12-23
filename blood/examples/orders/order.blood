@@ -56,6 +56,13 @@ impl seroni.data.UseCase<()> for PlaceOrder {
     }
 }
 
+/// Tells the pages that show this order to read it again. It says that it changed, and not what is in it.
+priv fn changed(id: str, version: i64) -> seroni.data.Push {
+    seroni.data.Push.new("orders:order:$id", "order.updated", OrderChanged { orderId: id.clone(), version })
+}
+@derive(std.Json)
+priv struct OrderChanged { orderId: str, version: i64 }
+
 pub struct CancelOrder { pub id: str, pub reason: str }
 
 impl seroni.data.Command for CancelOrder {
@@ -80,7 +87,7 @@ impl seroni.data.UseCase<Order> for CancelOrder {
         let cancelled = seroni.data.Event.new("orders:sales:order:cancelled", cmd.id, OrderCancelled { orderId: cmd.id.clone(), reason: cmd.reason.clone() })
         .Commit(seroni.data.Plan.new(cancelled).update("Order", cmd.id, cx.client,
             seroni.data.Statement.new("UPDATE orders SET version = version + 1, status = 'CANCELLED' WHERE id = $$1 AND client_id = $$2 AND version = $$3")
-                .bind(cmd.id).bind(cx.client).bind(record.version)))
+                .bind(cmd.id).bind(cx.client).bind(record.version)).push(changed(cmd.id, record.version + 1)))
     }
 }
 
@@ -107,7 +114,7 @@ impl seroni.data.UseCase<Order> for ShipOrder {
         let shipped = seroni.data.Event.new("orders:sales:order:shipped", cmd.id, OrderShipped { orderId: cmd.id.clone() })
         .Commit(seroni.data.Plan.new(shipped).update("Order", cmd.id, cx.client,
             seroni.data.Statement.new("UPDATE orders SET version = version + 1, status = 'SHIPPED' WHERE id = $$1 AND client_id = $$2 AND version = $$3")
-                .bind(cmd.id).bind(cx.client).bind(record.version)))
+                .bind(cmd.id).bind(cx.client).bind(record.version)).push(changed(cmd.id, record.version + 1)))
     }
 }
 

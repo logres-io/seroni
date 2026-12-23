@@ -1,0 +1,108 @@
+/// conformance/push: the rules, the keys and the tickets.
+namespace seroni.logres.push_test
+
+priv const NOW: i64 = 1794139200
+priv fn texts(c: std.json.Cursor, name: str) -> Vec<str> fails { std.json.Bad } {
+    let out: Vec<str> = []
+    if c.get_field(name)? is .Some(v) { let list = v; while list.next_elem()? is .Some(x) { out.push(x.as_str()?) } }
+    out
+}
+priv fn text(c: std.json.Cursor, name: str) -> Option<str> {
+    let v = c.get_field(name) ?? .None
+    match v { .Some(x) => .Some(x.as_str() catch { _ => return .None }), .None => .None }
+}
+priv fn rule_of(c: std.json.Cursor) -> seroni.logres.TopicRule fails { std.json.Bad } {
+    seroni.logres.TopicRule { pattern: c.field("pattern")?.as_str()?, permissions: texts(c, "requires")?, public: c.get_field("public")? is .Some(_) }
+}
+priv fn topics(spec: str) -> seroni.logres.Topics fails { seroni.logres.BadTicketKeys } {
+    seroni.logres.Topics {
+        application: "fulfil", keys: seroni.logres.TicketKeys.parse(spec)?,
+        rules: [seroni.logres.topic("fulfil:order:{id}").with_permission("fulfil:order:view"), seroni.logres.topic("fulfil:user:{principal}")],
+    }
+}
+priv fn someone() -> seroni.Context { seroni.Context { client: "acme", correlation: "c", principal: .Some("prn_1"), permissions: ["fulfil:order:view"] } }
+
+test "conformance push topics: patterns and rules" {
+    provide { std.sys.Host } {
+        let doc = std.json.Cursor.new(std.sys.Fs.read_text("../conformance/push/topics.json")?)
+        let wrong: Vec<str> = []
+        let count: u64 = 0
+        let patterns = doc.field("patterns")?
+        while patterns.next_elem()? is .Some(c) {
+            count += 1
+            let r = rule_of(c)?
+            if (r.problem("fulfil") is .Some(_)) != c.field("refused")?.as_bool()? { wrong.push(r.pattern) }
+        }
+        let rules = doc.field("rules")?
+        while rules.next_elem()? is .Some(c) {
+            count += 1
+            let given = c.field("context")?
+            let who: Option<seroni.Context> = if given.kind()? == .Null { .None } else {
+                .Some(seroni.Context { client: given.field("client")?.as_str()?, correlation: "c", principal: text(given, "principal"), permissions: texts(given, "permissions")? })
+            }
+            let topic = c.field("topic")?.as_str()?
+            if rule_of(c.field("rule")?)?.allows(who, topic) != c.field("allowed")?.as_bool()? { wrong.push("$count $topic") }
+        }
+        assert wrong == []
+        assert count == 29
+    }
+}
+
+test "conformance push mint and jwks: every ticket, byte for byte" {
+    provide { std.sys.Host } {
+        let doc = std.json.Cursor.new(std.sys.Fs.read_text("../conformance/push/mint.json")?)
+        let keys = std.json.Cursor.new(std.sys.Fs.read_text("../conformance/push/tickets.json")?)
+        let spec: Vec<str> = []
+        for k in ["current", "previous"] { let one = keys.field("keys")?.field(k)?; spec.push("${one.field("kid")?.as_str()?}:${one.field("seed")?.as_str()?}") }
+        let t = topics(std.text.join(spec, ","))?
+        assert t.keys.jwks() == seroni.data.compact(std.text.from_utf8_lossy(keys.field("jwks")?.raw()?))
+        let count: u64 = 0
+        provide { seroni.http.StoppedClock(std.time.Timestamp { ns: NOW * 1000000000 }) } {
+            let cases = doc.field("cases")?
+            while cases.next_elem()? is .Some(c) {
+                count += 1
+                let given = c.field("topics")?
+                let wanted = if given.kind()? == .Object { ["fulfil:order:o$i" for i in 0u64..101] } else { texts(c, "topics")? }
+                let cx = seroni.Context { client: c.field("client")?.as_str()?, correlation: "c", principal: text(c, "principal") }
+                let ends = c.field("streamExpiry")?
+                let more = seroni.logres.TicketOptions { proof_key: text(c, "proofKey"), stream_ends: if ends.kind()? == .Null { .None } else { .Some(ends.as_i64()?) } }
+                let got = (try t.ticket(cx, wanted, more)).ok()
+                assert got == text(c.field("expect")?, "token")
+            }
+        }
+        assert count == 12
+    }
+}
+
+priv fn refusal(t: seroni.logres.Topics, list: Vec<str>) -> Option<seroni.logres.NoTicket> needs { std.sys.Clock } {
+    let _ = t.ticket_under_rules(someone(), list) catch { e => return .Some(e) }
+    .None
+}
+
+test "a ticket under the rules: one topic too many refuses all" {
+    provide { std.sys.Host } {
+        let t = topics("k:5BgJptHbkz4uIeRqgLz3Ws_38Ovwi1uCpSdyW45yMdc")?
+        assert t.problems() == []
+        assert t.ticket_under_rules(someone(), ["fulfil:order:1", "fulfil:user:prn_1"])?.split(".").len() == 3
+        let many = ["fulfil:order:$i" for i in 0u64..101]
+        assert refusal(t, ["fulfil:order:1", "fulfil:user:prn_2"]) == .Some(seroni.logres.NoTicket.Forbidden)
+        assert refusal(t, ["fulfil:store:1"]) == .Some(seroni.logres.NoTicket.Forbidden)
+        let none: Vec<str> = []
+        let lists: Vec<Vec<str>> = [["fulfil:order:{id}"], ["other:order:1"], many, none]
+        for list in lists {
+            assert refusal(t, list) == .Some(seroni.logres.NoTicket.BadTopics)
+        }
+        t.rules.push(seroni.logres.topic("fulfil:order:{id}"))
+        assert t.problems().len() == 2
+    }
+}
+
+test "ticket keys that are refused, without the key" {
+    for bad in ["", "k", "k:AAEC", "a b:5BgJptHbkz4uIeRqgLz3Ws_38Ovwi1uCpSdyW45yMdc", "k:5BgJptHbkz4uIeRqgLz3Ws_38Ovwi1uCpSdyW45yMdd=",
+        "k:5BgJptHbkz4uIeRqgLz3Ws_38Ovwi1uCpSdyW45yMdc,k:5BgJptHbkz4uIeRqgLz3Ws_38Ovwi1uCpSdyW45yMdc"] {
+        let why = ""
+        let read = try seroni.logres.TicketKeys.parse(bad)
+        if read is .Err(e) { why = e.why.clone() }
+        assert !why.is_empty() && !why.contains("5BgJ")
+    }
+}

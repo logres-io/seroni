@@ -19,3 +19,6 @@ priv fn definitions() -> seroni.logres.Definitions {
         scheduled_jobs: [seroni.logres.ScheduledJobDef { code: SUMMARY, name: "Orders summary", crons: ["0 0 3 * * *"], tracks_completion: true }],
     }
 }
+
+/// Who may listen to which topic.
+priv fn topics() -> Vec<seroni.logres.TopicRule> { [seroni.logres.topic("orders:order:{id}").with_permission(READ)] }

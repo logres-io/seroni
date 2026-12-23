@@ -28,23 +28,7 @@ priv fn raw_of(c: std.json.Cursor, key: str) -> Option<str> {
     .Some(compact(s))
 }
 
-/// The JSON without the white space the vector file is laid out with.
-priv fn compact(json: str) -> str {
-    let out = std.bytes.Bytes.new()
-    let quoted = false
-    let escaped = false
-    for i in 0..json.len() {
-        let c = json.byte(i)
-        if quoted {
-            out.push_byte(c)
-            if escaped { escaped = false } else if c == '\\' { escaped = true } else if c == '"' { quoted = false }
-        } else if c > ' ' {
-            out.push_byte(c)
-            if c == '"' { quoted = true }
-        }
-    }
-    out.to_str() ?? ""
-}
+priv fn compact(json: str) -> str { seroni.data.compact(json) }
 
 /// The members of an array, each as JSON text of its own.
 priv fn items(json: str, key: str) -> Vec<str> fails { std.json.Bad, std.Malformed } {
@@ -97,14 +81,73 @@ priv fn event_of(json: str) -> seroni.data.Event {
     }
 }
 
+priv fn push_of(json: str) -> seroni.data.Push {
+    let c = std.json.Cursor.new(json)
+    let p = seroni.data.Push {
+        topic: text_of(c, "topic") ?? "", kind: text_of(c, "type") ?? "", data: raw_of(c, "data") ?? text_of(c, "dataText") ?? "{}",
+        id: text_of(c, "id"), client: text_of(c, "clientCode"),
+    }
+    if int_of(c, "padBytes") is .Some(n) { p.data = "{\"s\":\"${"a".repeat(n.to_u64() - 8)}\"}" }
+    if text_of(c, "messageGroup") is .Some(g) { p.order = .With(g.clone()) }
+    if raw_of(c, "ungrouped") == .Some("true") { p.order = .Unordered }
+    p
+}
+
+test "conformance outbox: pushes the gateway would refuse" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for x in items(std.sys.Fs.read_text("../conformance/outbox/outbox-push.json")?, "invalidPushes")? {
+            count += 1
+            assert push_of(x).problem(seroni.data.PUSH_DATA_BYTES) == text_of(std.json.Cursor.new(x), "code")
+        }
+        assert count == 16
+        let odd = seroni.data.Push { topic: "a:b", kind: "c", data: "{}", id: .Some("a b") }
+        assert odd.problem(100) == .Some("PUSH_ID_INVALID")
+        odd.id = .None
+        odd.client = .Some("a/b")
+        assert odd.problem(100) == .Some("CLIENT_INVALID")
+    }
+}
+
+test "conformance push topics: topics, types and data" {
+    provide { std.sys.Host } {
+        let doc = std.sys.Fs.read_text("../conformance/push/topics.json")?
+        let count: u64 = 0
+        for x in items(doc, "topics")? {
+            let c = std.json.Cursor.new(x)
+            count += 1
+            let topic = if int_of(c, "topicOfLength") is .Some(n) { "a:${"b".repeat(n.to_u64() - 2)}" } else { text_of(c, "topic") ?? "" }
+            assert seroni.data.is_topic(topic) == (raw_of(c, "accepted") == .Some("true"))
+        }
+        for x in items(doc, "types")? {
+            let c = std.json.Cursor.new(x)
+            count += 1
+            let kind = if int_of(c, "typeOfLength") is .Some(n) { "a".repeat(n.to_u64()) } else { text_of(c, "type") ?? "" }
+            assert seroni.data.push_kind_problem(kind) == text_of(c, "code")
+        }
+        for x in items(doc, "data")? {
+            let c = std.json.Cursor.new(x)
+            count += 1
+            let data = if int_of(c, "stringOfLength") is .Some(n) { "{\"s\":\"${"a".repeat(n.to_u64())}\"}" } else { text_of(c, "json") ?? "" }
+            let p = seroni.data.Push { topic: "a:b", kind: "c", data }
+            assert p.problem((int_of(c, "maxBytes") ?? 0).to_u64()) == text_of(c, "code")
+            if text_of(c, "stored") is .Some(stored) { assert seroni.data.compact(p.data) == stored }
+        }
+        assert count == 49
+    }
+}
+
 test "conformance outbox: every row, byte for byte" {
     provide { std.sys.Host, seroni.Ids.Live } {
         let doc = std.sys.Fs.read_text("../conformance/outbox/outbox.json")?
+        let pushes = std.sys.Fs.read_text("../conformance/outbox/outbox-push.json")?
         let db = seroni.data.testdb.fresh("t_outbox")?
         defer pg.Conn.close(move db)
         let _ = seroni.data.migrate(mut db, seroni.data.outbox_migrations())?
         let count: u64 = 0
-        for case in items(doc, "cases")? {
+        let cases = items(doc, "cases")?
+        for x in items(pushes, "cases")? { cases.push(x.clone()) }
+        for case in cases {
             let c = std.json.Cursor.new(case)
             count += 1
             let _ = db.simple_query("DELETE FROM outbox_messages")?
@@ -123,6 +166,9 @@ test "conformance outbox: every row, byte for byte" {
                 source: audit.source.clone(), data: raw_of(c.field("audit")?, "data"),
             }
             seroni.data.write_events(mut db, cx, events, jobs, at)?
+            let sent = [push_of(p) for p in items(case, "pushes") ?? []]
+            for p in sent { assert p.problem(seroni.data.PUSH_DATA_BYTES) == .None }
+            seroni.data.write_pushes(mut db, cx, sent, at)?
             seroni.data.write_audit(mut db, cx, entry, at)?
             let want: Vec<str> = []
             for r in std.json.decode<Vec<WantRow>>(raw_of(c, "rows") ?? "")? {
@@ -135,7 +181,7 @@ test "conformance outbox: every row, byte for byte" {
                 FROM outbox_messages ORDER BY ctid"#)?
             assert got == want
         }
-        assert count == 4
+        assert count == 6
     }
 }
 

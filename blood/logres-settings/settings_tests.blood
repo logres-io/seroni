@@ -1,0 +1,35 @@
+/// The settings, read as a service reads them.
+namespace seroni.logres.settings.test
+
+priv const KEY: str = "k:5BgJptHbkz4uIeRqgLz3Ws_38Ovwi1uCpSdyW45yMdc"
+
+priv fn read(given: Vec<(str, str)>) -> seroni.config.Values fails { seroni.config.Problems } {
+    let env: Map<str, str> = Map.new()
+    for (k, v) in given { env.insert(seroni.config.env_name(k), v.clone()) }
+    seroni.config.load(seroni.config.Sources { env }, seroni.logres.settings.push(), seroni.config.Rules {})?
+}
+
+test "push settings: a key is enough" {
+    provide { std.sys.Host } {
+        let values = read([("push.ticket.key", KEY)])?
+        let t = seroni.logres.settings.topics_of(values, "orders", [seroni.logres.topic("orders:order:{id}").with_permission("orders:order:read")])?
+        assert t.keys.jwks().contains("\"kid\":\"k\"")
+        assert seroni.logres.settings.push_warning(values) == .None
+    }
+}
+
+test "push settings: hosting is refused, and what only a host reads is named once" {
+    provide { std.sys.Host } {
+        for driver in ["postgres", "redis", "memory"] {
+            let values = read([("push.ticket.key", KEY), ("push.driver", driver.clone())])?
+            let got = try seroni.logres.settings.topics_of(values, "orders", [])
+            let .Err(e) = got else { assert false; return }
+            assert e.problems.len() == 1 && e.problems[0].contains("push gateway")
+        }
+        let values = read([("push.ticket.key", KEY), ("push.retention", "24h"), ("push.max-data-bytes", "100")])?
+        assert seroni.logres.settings.push_warning(values) == .Some("these settings do nothing in this service: push.retention, push.max-data-bytes")
+        let bad = try seroni.logres.settings.topics_of(read([("push.ticket.key", "k:short")])?, "orders", [])
+        let .Err(e) = bad else { assert false; return }
+        assert !e.problems[0].contains("short")
+    }
+}

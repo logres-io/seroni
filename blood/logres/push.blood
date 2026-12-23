@@ -1,0 +1,181 @@
+/// Who may listen to which topic, and the tickets that let them (push contract sections 6.3, 6.4 and 18). The
+/// platform's push gateway holds the streams; a service writes pushes (`seroni.data.Push`) and mints tickets.
+namespace seroni.logres
+
+/// Who may listen to the topics of a pattern. `{principal}` is the caller's own id and `{client}` their client; any
+/// other `{name}` stands for one segment.
+@derive(Eq, Show, std.Json)
+pub struct TopicRule { pub pattern: str, @std.Json(rename: "requires") pub permissions: Vec<str> = [], pub public: bool = false }
+
+pub fn topic(pattern: str) -> TopicRule { TopicRule { pattern: pattern.clone() } }
+/// Anyone may listen, without signing in.
+pub fn public_topic(pattern: str) -> TopicRule { TopicRule { pattern: pattern.clone(), public: true } }
+/// All of the permissions are needed.
+pub fn TopicRule.with_permission(move r: TopicRule, permission: str) -> TopicRule { r.permissions.push(permission.clone()); r }
+
+/// What is wrong with a rule of `application`.
+pub fn TopicRule.problem(r: TopicRule, application: str) -> Option<str> {
+    if !is_pattern(r.pattern) { return .Some("a topic pattern is {application}:{segment}..., each segment a word or a {placeholder}") }
+    if !r.pattern.starts_with("$application:") { return .Some("the pattern must start with the application '$application'") }
+    if !r.public && r.permissions.is_empty() && !r.pattern.split(":").contains("{principal}") {
+        return .Some("without {principal} or a permission anyone who is signed in could listen; say public_topic if they may")
+    }
+    .None
+}
+
+/// A topic whose segments may be placeholders.
+priv fn is_pattern(pattern: str) -> bool {
+    let parts = [if is("\\{[a-z][A-Za-z0-9]*\\}", p) { "x" } else { p.clone() } for p in pattern.split(":")]
+    !pattern.starts_with("{") && pattern.len() <= 255 && seroni.data.is_topic(std.text.join(parts, ":"))
+}
+
+/// Whether the rule lets the caller listen to one topic. `.None` is somebody who is not signed in.
+pub fn TopicRule.allows(r: TopicRule, who: Option<seroni.Context>, topic: str) -> bool {
+    if who is .None && !r.public { return false }
+    let (want, have) = (r.pattern.split(":"), topic.split(":"))
+    if want.len() != have.len() { return false }
+    for i in 0..want.len() {
+        if want[i] == "{principal}" {
+            let me = match who { .Some(cx) => cx.principal.clone() ?? "", .None => "" }
+            if me.is_empty() || me != have[i] { return false }
+        } else if want[i] == "{client}" {
+            let mine = match who { .Some(cx) => cx.client.clone(), .None => "" }
+            if mine.is_empty() || mine != have[i] { return false }
+        } else if !want[i].starts_with("{") && want[i] != have[i] { return false }
+    }
+    for p in r.permissions { match who { .Some(cx) => if !cx.may(p) { return false }, .None => return false } }
+    true
+}
+
+priv struct TicketKey { kid: str, seed: [u8; 32] }
+
+/// The keys that sign tickets. It has no `Show`, so that it cannot be logged.
+pub struct TicketKeys { priv keys: Vec<TicketKey> }
+
+/// `why` never holds any part of a key.
+@derive(Eq, Show)
+pub struct BadTicketKeys { pub why: str }
+priv fn bad_ticket_keys(why: str) -> BadTicketKeys { BadTicketKeys { why: why.clone() } }
+
+/// Reads `push.ticket.key`: `{kid}:{base64url of a 32-byte Ed25519 seed}`. During a rotation the previous key follows
+/// after a comma; the first one signs.
+pub fn TicketKeys.parse(spec: str) -> TicketKeys fails { BadTicketKeys } {
+    let keys: Vec<TicketKey> = []
+    for entry in spec.split(",") {
+        let parts = entry.trim().split(":")
+        if parts.len() != 2 { fail bad_ticket_keys("an entry must be {kid}:{base64url of 32 bytes}") }
+        if !is("[A-Za-z0-9_.-]{1,64}", parts[0]) { fail bad_ticket_keys("a key id must be 1 to 64 letters, digits, . _ or -") }
+        for k in keys { if k.kid == parts[0] { fail bad_ticket_keys("the key id ${k.kid} is there twice") } }
+        let bytes = seroni.auth.canonical(parts[1]) catch { _ => fail bad_ticket_keys("the key ${parts[0]} is not base64url without padding") }
+        if bytes.len() != 32 { fail bad_ticket_keys("the key ${parts[0]} is not 32 bytes") }
+        let seed: [u8; 32] = [0u8; 32]
+        for i in 0..32 { seed[i] = bytes[i] }
+        keys.push(TicketKey { kid: parts[0].clone(), seed })
+    }
+    if keys.len() > 2 { fail bad_ticket_keys("there may be two keys at most, the current one and the previous one") }
+    TicketKeys { keys }
+}
+
+/// The public halves, as the gateway takes them.
+pub fn TicketKeys.jwks(ring: TicketKeys) -> str {
+    let list = ["{\"alg\":\"EdDSA\",\"crv\":\"Ed25519\",\"kid\":${std.json.encode(k.kid)},\"kty\":\"OKP\",\"use\":\"sig\",\"x\":\"${std.enc.base64_str(std.crypto.ed25519_public(k.seed), .UrlNoPad)}\"}" for k in ring.keys]
+    "{\"keys\":[${std.text.join(list, ",")}]}"
+}
+
+/// What a ticket may say besides its topics.
+pub struct TicketOptions {
+    /// The thumbprint of a device's key: only that device can use the ticket.
+    pub proof_key: Option<str> = .None,
+    /// In seconds since 1970: the stream ends then at the latest.
+    pub stream_ends: Option<i64> = .None,
+}
+
+@derive(Eq, Show)
+pub enum NoTicket { BadTopics, Forbidden }
+
+/// The topics of an application: who may listen, and the keys of its tickets.
+pub struct Topics { pub application: str, pub rules: Vec<TopicRule>, pub keys: TicketKeys }
+
+/// Everything wrong with the rules. A service does not start with any.
+pub fn Topics.problems(t: Topics) -> Vec<str> {
+    let out: Vec<str> = []
+    let seen: Vec<str> = []
+    for r in t.rules {
+        if r.problem(t.application) is .Some(why) { out.push("${r.pattern}: $why") }
+        if seen.contains(r.pattern) { out.push("${r.pattern}: the topic is declared twice") }
+        seen.push(r.pattern.clone())
+    }
+    out
+}
+
+/// A ticket for topics or patterns, for two minutes. It checks no access, and whoever holds it may listen: use it only
+/// after a check of your own that the rules cannot express. Never log it.
+pub fn Topics.ticket(t: Topics, cx: seroni.Context, topics: Vec<str>, more: TicketOptions = TicketOptions {}) -> str
+    needs { std.sys.Clock } fails { NoTicket } {
+    if topics.is_empty() || topics.len() > 100 { fail NoTicket.BadTopics }
+    for x in topics { if !is_pattern(x) || !x.starts_with("${t.application}:") { fail NoTicket.BadTopics } }
+    let now = std.sys.Clock.wall().ns / 1000000000
+    let w = std.json.Writer.new()
+    w.object({ mut o =>
+        o.field_str("iss", t.application)
+        o.field_str("aud", "fw-push")
+        o.field_str("client", cx.client)
+        o.field_array("topics", { mut a => for x in topics { a.str(x) } })
+        if cx.principal is .Some(p) { o.field_str("sub", p) }
+        if more.proof_key is .Some(k) { o.field_object("cnf", { mut c => c.field_str("jkt", k) }) }
+        o.field_i64("iat", now)
+        o.field_i64("exp", now + 120)
+        if more.stream_ends is .Some(n) { o.field_i64("stream-exp", n) }
+    })
+    let key = t.keys.keys[0]
+    let head = "{\"alg\":\"EdDSA\",\"kid\":${std.json.encode(key.kid)}}"
+    let signed = "${std.enc.base64_str(head, .UrlNoPad)}.${std.enc.base64_str(w.finish(), .UrlNoPad)}"
+    "$signed.${std.enc.base64_str(std.crypto.ed25519_sign_bytes(key.seed, signed), .UrlNoPad)}"
+}
+
+/// A ticket for topics that the rules let this caller listen to. One they do not refuses all.
+pub fn Topics.ticket_under_rules(t: Topics, cx: seroni.Context, topics: Vec<str>) -> str needs { std.sys.Clock } fails { NoTicket } {
+    if topics.is_empty() || topics.len() > 100 { fail NoTicket.BadTopics }
+    for x in topics { if !seroni.data.is_topic(x) || !x.starts_with("${t.application}:") { fail NoTicket.BadTopics } }
+    for x in topics {
+        let allowed = false
+        for r in t.rules { if r.allows(.Some(cx.clone()), x) { allowed = true } }
+        if !allowed { fail NoTicket.Forbidden }
+    }
+    t.ticket(cx, topics)?
+}
+
+/// `POST /api/push/ticket` with `{"topics": [..]}`: the ticket for a page's reader, under the rules.
+pub layer WithTickets(topics: Topics, move prefix: str): seroni.http.Api needs { seroni.http.Api, seroni.http.RequestLog, std.sys.Clock } {
+    fn routes() -> Vec<seroni.http.Route> {
+        let all = inner_routes()
+        all.push(seroni.http.post(TICKET, "$prefix/push/ticket", .Caller).limit(65536))
+        all
+    }
+    fn handle(call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } {
+        if call.route != TICKET { return inner_handle(call)? }
+        let cx = call.caller()?
+        let asked = call.json<TicketRequest>() catch { e => { if e.status == 415 { fail e.clone() }; fail bad_topics() } }
+        let ticket = topics.ticket_under_rules(cx, asked.topics) catch { e => {
+            seroni.http.RequestLog.line("refused a push ticket principal=${cx.principal.clone() ?? "-"} topics=${asked.topics.len()}")
+            if e == NoTicket.Forbidden { fail seroni.http.Refused.new(403, "TOPIC_FORBIDDEN", "you may not listen to one of the topics") }
+            fail bad_topics()
+        } }
+        http.Response.text(200, "{\"ticket\":\"$ticket\"}").with_content_type("application/json").with_header("Cache-Control", "no-store")
+    }
+}
+
+priv fn bad_topics() -> seroni.http.Refused { seroni.http.Refused.new(400, "VALIDATION", "a ticket is for 1 to 100 topics of this application: {\"topics\": [..]}") }
+priv const TICKET: str = "logres.push-ticket"
+@derive(std.Json, seroni.http.Described)
+priv struct TicketRequest { topics: Vec<str> = [] }
+priv fn inner_routes() -> Vec<seroni.http.Route> needs { seroni.http.Api } { seroni.http.Api.routes() }
+priv fn inner_handle(call: seroni.http.Call) -> http.Response needs { seroni.http.Api } fails { seroni.Error, seroni.http.Refused } { seroni.http.Api.handle(call)? }
+
+/// What `sync` tells the gateway: the rules and the public keys, which replace the ones it had.
+pub fn Topics.request(t: Topics) -> SyncRequest {
+    SyncRequest {
+        category: "PUSH", path: "/api/applications/${t.application}/push/sync", codes: [r.pattern.clone() for r in t.rules],
+        body: "{\"rules\":[${std.text.join([std.json.encode(r) for r in t.rules], ",")}],\"keys\":${t.keys.jwks()}}",
+    }
+}

@@ -1,0 +1,54 @@
+/// Pushes that are written with a change, and the ones that stop it.
+namespace seroni.data.push_test
+
+struct Tell { data: str }
+impl seroni.data.Command for Tell {
+    fn name(cmd: Self) -> str { "tell" }
+    fn validate(cmd: Self) fails { seroni.Error } {}
+    fn authorize(cmd: Self, cx: seroni.Context) fails { seroni.Error } {}
+    fn load(cmd: Self, cx: seroni.Context) -> Vec<seroni.data.Statement> { [] }
+    fn audit_data(cmd: Self) -> Option<str> { .None }
+}
+impl seroni.data.UseCase<()> for Tell {
+    fn loaded(cmd: Self, rows: [Vec<seroni.data.Row>]) -> () fails { seroni.Error } {}
+    fn authorize_loaded(cmd: Self, cx: seroni.Context, record: ()) fails { seroni.Error } {}
+    fn execute(cmd: Self, cx: seroni.Context, record: ()) -> seroni.data.Decision fails { seroni.Error } {
+        let event = seroni.data.Event { kind: "a:b:c:d", subject_id: "1", data: "{}" }
+        .Commit(seroni.data.Plan.new(event).push(seroni.data.Push { topic: "a:b", kind: "c.told", data: cmd.data.clone() }))
+    }
+}
+
+test "a push the gateway would refuse stops the whole use case" {
+    provide { std.sys.Host, seroni.Ids.Live, seroni.data.Phases.Unwatched } {
+        let db = seroni.data.testdb.fresh("t_push")?
+        defer pg.Conn.close(move db)
+        let _ = seroni.data.migrate(mut db, seroni.data.outbox_migrations())?
+        let cx = seroni.Context { client: "acme", correlation: "c" }
+        let once = seroni.data.ConflictPolicy.retry(2, 0)
+        let bad = try seroni.data.run<(), Tell>(mut db, cx, Tell { data: "[1]" }, once)
+        let .Err(e) = bad else { assert false; return }
+        assert e.code == "INVALID_PUSH" && e.kind == .Internal
+        assert seroni.data.testdb.lines(mut db, "SELECT type FROM outbox_messages")? == []
+        let _ = seroni.data.run<(), Tell>(mut db, cx, Tell { data: "{ \"n\": 1 }" }, once)?
+        assert seroni.data.testdb.lines(mut db, "SELECT type FROM outbox_messages ORDER BY ctid")? == ["EVENT", "PUSH", "AUDIT_LOG"]
+    }
+}
+
+test "pushes outside a use case are checked too, and end with their transaction" {
+    provide { std.sys.Host, seroni.Ids.Live } {
+        let db = seroni.data.testdb.fresh("t_publish")?
+        defer pg.Conn.close(move db)
+        let _ = seroni.data.migrate(mut db, seroni.data.outbox_migrations())?
+        let cx = seroni.Context { client: "acme", correlation: "c" }
+        let good = seroni.data.Push { topic: "a:b", kind: "c", data: "{}" }
+        let _ = db.simple_query("BEGIN")?
+        seroni.data.publish(mut db, cx, [good.clone()])?
+        let _ = db.simple_query("ROLLBACK")?
+        let bad = try seroni.data.publish(mut db, cx, [good.clone(), seroni.data.Push { topic: "a", kind: "c", data: "{}" }])
+        let .Err(e) = bad else { assert false; return }
+        assert e.cause == "TOPIC_INVALID"
+        assert seroni.data.testdb.lines(mut db, "SELECT id FROM outbox_messages")? == []
+        seroni.data.publish(mut db, cx, [good])?
+        assert seroni.data.testdb.lines(mut db, "SELECT type FROM outbox_messages")? == ["PUSH"]
+    }
+}

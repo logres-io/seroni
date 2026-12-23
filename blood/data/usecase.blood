@@ -110,6 +110,9 @@ priv fn attempt_once<L, C: Command + UseCase<L>>(mut db: pg.Conn, cx: seroni.Con
     for j in plan.jobs {
         if j.problem() is .Some(why) { fail Stop.Refused(seroni.internal("INVALID_DISPATCH_JOB", why)) }
     }
+    for p in plan.pushes {
+        if p.problem(PUSH_DATA_BYTES) is .Some(why) { fail Stop.Refused(seroni.internal("INVALID_PUSH", why)) }
+    }
     if !joined {
         let _ = db.simple_query(begin) catch { e => fail refused(seroni.internal("", "$e"), "BEGIN") }
         open = true
@@ -149,6 +152,7 @@ priv fn apply(mut tx: pg.Conn, cx: seroni.Context, plan: Plan, operation: str, a
     }
     let at = std.sys.Clock.wall()
     write_events(mut tx, cx, plan.events, plan.jobs, at) catch { e => fail database_stop(e, "OUTBOX") }
+    write_pushes(mut tx, cx, plan.pushes, at) catch { e => fail database_stop(e, "PUSH") }
     let (entity_type, entity_id) = plan.audit_subject()
     let first = plan.events[0].names()
     let source = if first is .Some(n) { "${n.application}:${n.domain}" } else { "" }

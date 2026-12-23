@@ -17,6 +17,7 @@ pub struct Plan {
     pub writes: Vec<Write> = [],
     pub events: Vec<Event> = [],
     pub jobs: Vec<DispatchJob> = [],
+    pub pushes: Vec<Push> = [],
 }
 
 /// Starts a plan. Its first event is the use case's result.
@@ -43,11 +44,17 @@ pub fn Plan.dispatch(move p: Plan, move job: DispatchJob) -> Plan {
     p.jobs.push(move job)
     p
 }
+/// Tells the screens that listen. It is no event: nothing is audited, and a plan still needs its event.
+pub fn Plan.push(move p: Plan, move push: Push) -> Plan {
+    p.pushes.push(move push)
+    p
+}
 /// Everything of `other` after everything of `p`, for one transaction.
 pub fn Plan.merge(move p: Plan, move other: Plan) -> Plan {
     p.writes.append_move(move other.writes)
     p.events.append_move(move other.events)
     p.jobs.append_move(move other.jobs)
+    p.pushes.append_move(move other.pushes)
     p
 }
 

@@ -17,7 +17,8 @@ writes, because the port is not released.
 | `idempotency-database` (`seroni.idempotency.database`) | `Idempotency-Key`s in PostgreSQL |
 | `locks`, `locks-database` | one holder at a time, with fencing tokens: in memory, or in the PostgreSQL table every language shares |
 | `redis` (`seroni.redis`) | rate limits and locks that replicas share, in Redis or Valkey |
-| `logres` (`seroni.logres`) | what the platform sends: signed deliveries of events and jobs, work done once for each job, scheduled jobs, the definitions that `sync` sends, the service's own account |
+| `logres` (`seroni.logres`) | what the platform sends: signed deliveries of events and jobs, work done once for each job, scheduled jobs, the definitions that `sync` sends, the service's own account; topics and tickets for push |
+| `logres-settings` (`seroni.logres.settings`) | the `push.*` settings |
 | `examples/orders` | a small service with all of it |
 
 ## Run it
@@ -29,7 +30,7 @@ blood build orders.main -o ./orders-service
 ```
 
 The example needs `DATABASE_INSTANCES_MAIN_URL`, `AUTH_ISSUER`, `AUTH_CLIENT_ID`, `AUTH_PUBLIC_BASE_URL` and
-`AUTH_COOKIE_KEYS`, in `.env.local` or the environment, and `AUTH_CLIENT_SECRET` for a confidential client.
+`AUTH_COOKIE_KEYS`, `PUSH_TICKET_KEY`, in `.env.local` or the environment, and `AUTH_CLIENT_SECRET` for a confidential client.
 
 ```sh
 ./orders-service openapi --out openapi.json    # needs no settings and no database
@@ -127,6 +128,24 @@ pages) is one `seroni.logres.Definitions` literal. `orders-service sync` sends i
 `sync --dry-run` only says what it would send. Nothing is deleted there. Logres reads its subscriptions every
 5 seconds, so an event published right after the first sync can still miss a new one.
 
+## Push to open pages
+
+A plan may carry pushes: `Plan.new(event).push(seroni.data.Push.new("orders:order:$id", "order.updated", data))`. They are
+rows of the outbox, written with the change, and the platform's push gateway brings them to browsers and devices. A
+service holds no stream itself, and `push.driver` other than `platform` stops the start. Pushes of one topic arrive in
+order; `.in_group(name)` and `.unordered()` change that. `seroni.data.publish` writes them outside a use case, in the
+transaction of its caller. A push that the gateway would refuse stops the use case with `INVALID_PUSH`.
+
+Who may listen is a list of rules, `seroni.logres.topic("orders:order:{id}").with_permission(READ)`; `{principal}` and
+`{client}` stand for the caller's own. `sync` sends the rules and the public ticket keys. `WithTickets(topics, "/api")`
+adds `POST /api/push/ticket`, which gives a page's reader a ticket for the topics that the rules let its user listen to.
+`Topics.ticket` mints one without any check, for what the rules cannot say. A rule looks nothing up: `{id}` admits any id,
+and the gateway keeps clients apart. So push what changed (an id, a version) and let the page read the rest through the
+API.
+
+`push.ticket.key` is `{kid}:{base64url of a 32-byte Ed25519 seed}`. To change it, put the new key first and the old one after a
+comma, and run `sync`.
+
 ## How it differs from the other languages
 
 - **A use case is pure.** A Blood trait cannot reach the outside world, so `load` returns statements and
@@ -147,7 +166,9 @@ pages) is one `seroni.logres.Definitions` literal. `orders-service sync` sends i
 |---|---|---|
 | `tsid/tsid.json` | the decode cases | |
 | `config/config.json`, `config/dotenv.json` | every case | |
-| `migrations/outbox.json`, `outbox/outbox.json` | every case | |
+| `migrations/outbox.json`, `outbox/outbox.json`, `outbox/outbox-push.json` | every case | |
+| `push/topics.json`, `push/mint.json` | every case | |
+| `push/tickets.json` | the key set; the rest is for the gateway | |
 | `usecase/scenarios.json` | 55 of 56 | no thread can be interrupted while it waits |
 | `http/errors.json` | 74 of 76 | see the first two gaps |
 | `auth/spelling.json` | every case | |
@@ -184,5 +205,5 @@ pages) is one `seroni.logres.Definitions` literal. `orders-service sync` sends i
 - **A scheduled job must stop by itself.** When its time is up that is reported at once, but the job runs on, and
   keeps its lock, until it returns. A long one asks `std.tasks.scope_cancelled()` now and then.
 - **Firings wait in memory.** One that was answered and still waits when the process is killed does not run.
-- Not built: metrics (a limiter's too), push,
-  mail, workflows, tracing, warnings about legacy setting names, dispatch job timers, pools and connection codes.
+- **A push holds 16384 bytes of data at most.** `push.max-data-bytes` is ignored, with a warning.
+- Not built: metrics (a limiter's too), pages that listen to pushes (`<fc-push>`), push at start-up `sync`, mail, workflows, tracing, warnings about legacy setting names, dispatch job timers, pools and connection codes.

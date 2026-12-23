@@ -16,7 +16,7 @@ Copy the orders example (`blood/examples/orders`): it has one of each thing belo
 | Routes and their handler | `api.blood` |
 | Handling an event of the platform | `parcels.blood` |
 | A scheduled job | `summary.blood` |
-| Roles, event types, subscriptions, jobs sent by `sync` | `definitions.blood` |
+| Roles, event types, subscriptions, jobs, push topics sent by `sync` | `definitions.blood` |
 | Settings, start-up, which layers go where | `main.blood` |
 
 ## Writing data
@@ -54,6 +54,15 @@ Every write is a use case: a type with `seroni.data.Command` and `seroni.data.Us
 - `fail seroni.logres.reject(..)` when it can never succeed. Any other failure is tried again.
 - Nothing can stop a handler from outside. Set a `statement_timeout`, and let a long job ask
   `std.tasks.scope_cancelled()` now and then.
+
+## Push
+
+- Tell open pages of a change with `.push(seroni.data.Push.new(topic, kind, data))` on the plan, never by a call of your
+  own: it must not be sent when the transaction fails.
+- Send what changed (an id, a version), not the record: whoever may listen to the topic sees it.
+- Every topic needs a rule in `definitions.blood`; without `{principal}` or a permission it does not start.
+- Give pages tickets with `WithTickets`. `Topics.ticket` checks no access, so call it only after a check of your own, and
+  never log a ticket.
 
 ## When the compiler refuses
 

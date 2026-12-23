@@ -3,7 +3,7 @@
 
     python3 e2e.py ./orders-service postgres://user:password@127.0.0.1:5432/an_empty_database?sslmode=disable
 
-Needs openssl. Exits 1 when a check fails.
+Needs openssl and psql. Exits 1 when a check fails.
 """
 import base64, hashlib, hmac, http.client, http.server, json, os, subprocess, sys, tempfile, threading, time
 from urllib.parse import parse_qs, urlencode, urlsplit
@@ -80,7 +80,7 @@ class Platform(http.server.BaseHTTPRequestHandler):
             return self.answer(500 if len(reports) == 1 else 200, {})
         if self.path.startswith("/api/applications/"):
             synced.append((self.path, json.loads(self.rfile.read(int(self.headers["Content-Length"]))), self.headers["Authorization"][:10]))
-            return self.answer(403 if "/docs/" in self.path or twist.get("deny") in self.path.split("/") else 200, {"created": 1, "error": "FORBIDDEN", "message": "no"})
+            return self.answer(403 if "/docs/" in self.path or twist.get("deny") in self.path.split("/") else 200, {"rules": {"created": 7}} if "/push/" in self.path else {"created": 1, "error": "FORBIDDEN", "message": "no"})
         form = {k: v[0] for k, v in parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode()).items()}
         seen.append((form, self.headers.get("Authorization")))
         asked = codes.pop(form.get("code"), None)
@@ -134,7 +134,7 @@ def check(what, got, want):
 
 env = {**os.environ, "APP_ENV": "local", "HTTP_PORT": str(PORT), "DATABASE_INSTANCES_MAIN_URL": DATABASE, "AUTH_ISSUER": ISSUER,
        "AUTH_CLIENT_ID": "app-1", "AUTH_CLIENT_SECRET": "s3cret/+", "AUTH_PUBLIC_BASE_URL": APP, "AUTH_PROXIES": "0", "AUTH_COOKIE_KEYS": "k1:" + b64(os.urandom(32)), "LOGRES_CLIENT_ID": "svc-1", "LOGRES_CLIENT_SECRET": "own", "LOGRES_RECEIVERS_SIGNING_SECRET": "whsec",
-       "HTTP_CORS_ALLOWED_ORIGINS": "https://pages.test"}
+       "HTTP_CORS_ALLOWED_ORIGINS": "https://pages.test", "PUSH_TICKET_KEY": "k9:" + b64(os.urandom(32))}
 log = open(os.path.join(work.name, "log"), "w+")
 service = subprocess.Popen([BINARY], env=env, cwd=work.name, stdout=log, stderr=log)
 try:
@@ -142,6 +142,7 @@ try:
         try:
             if Browser().ask("GET", "/health")[0] == 200: break
         except OSError: time.sleep(0.1)
+        if service.poll() is not None: sys.exit("the service stopped: " + open(log.name).read())
     same = {"Sec_Fetch_Site": "same-origin"}
     ada = Browser()
     check("a page without a session goes to the sign-in", ada.ask("GET", "/orders", Sec_Fetch_Mode="navigate")[:2], (302, "/auth/login?returnTo=%2Forders"))
@@ -296,15 +297,39 @@ try:
     def sync(*more, **changed):
         r = subprocess.run([BINARY, "sync", *more], env={**env, "LOGRES_SUBSCRIPTION_TARGET_BASE_URL": APP, **changed}, cwd=work.name, capture_output=True, text=True, timeout=30)
         return r.returncode, r.stderr
+    def rows(what): return subprocess.run(["psql", DATABASE, "-qtAc", what], capture_output=True, text=True, check=True).stdout.strip()
+    pushed = json.loads(rows(f"SELECT payload FROM outbox_messages WHERE type = 'PUSH' AND message_group = 'orders:order:{placed}'"))
+    check("a shipped order is pushed to its topic, once", (pushed["type"], pushed["data"], pushed["clientCode"]), ("order.updated", {"orderId": placed, "version": 2}, "quiet"))
+    def ticket(topics, auth=other): return raw("POST", "/api/push/ticket", json.dumps({"topics": topics}), Authorization=auth, Content_Type="application/json")
+    got = ticket(["orders:order:" + placed])
+    head, claims = [json.loads(base64.urlsafe_b64decode(p + "==")) for p in json.loads(got.text)["ticket"].split(".")[:2]]
+    check("who may read orders gets a ticket for one", (got.status, got.headers["Cache-Control"], head["kid"], claims["iss"], claims["client"], claims["topics"], claims["exp"] - claims["iat"]),
+          (200, "no-store", "k9", "orders", "quiet", ["orders:order:" + placed], 120))
+    def said_no(r): return r.status, json.loads(r.text)["error"]
+    nobody = "Bearer " + token({"aud": ISSUER, "token_use": "api", "scope": "other:x:y"})
+    check("who may not does not", said_no(ticket(["orders:order:" + placed], nobody)), (403, "TOPIC_FORBIDDEN"))
+    check("one topic too many refuses all", said_no(ticket(["orders:order:1", "orders:secret"])), (403, "TOPIC_FORBIDDEN"))
+    check("a pattern is no topic", said_no(ticket(["orders:order:{id}"])), (400, "VALIDATION"))
+    check("nor is nothing", said_no(ticket([])), (400, "VALIDATION"))
+    check("nor a body that is not JSON", said_no(raw("POST", "/api/push/ticket", "{", Authorization=other, Content_Type="application/json")), (400, "VALIDATION"))
+    page = Browser()
+    page.ask("GET", page.start()[0])
+    check("a page of this site gets one with its session", page.ask("POST", "/api/push/ticket", {"topics": ["orders:order:1"]}, **same)[0], 200)
+    check("another site does not", page.ask("POST", "/api/push/ticket", {"topics": ["orders:order:1"]}, Sec_Fetch_Site="cross-site")[0], 403)
+    check("a ticket needs a caller", raw("POST", "/api/push/ticket", "{}", Content_Type="application/json").status, 401)
+    check("the body has a limit", ticket(["orders:" + "x" * 66000]).status, 413)
     code, said = sync("--dry-run")
     check("a dry run sends nothing", (code, synced, "SUBSCRIPTIONS would send 1: parcel-sent" in said), (0, [], True))
     code, said = sync()
-    check("sync sends each kind once", (code, [s[0].split("/")[4] for s in synced]), (0, ["roles", "event-types", "connections", "subscriptions", "scheduled-jobs"]))
+    check("sync sends each kind once", (code, [s[0].split("/")[4] for s in synced]), (0, ["roles", "event-types", "connections", "subscriptions", "scheduled-jobs", "push"]))
+    check("and says what came of the rules", "PUSH sent=1 created=7" in said, True)
+    check("with the topic rules and the public key only", (synced[5][1]["rules"], synced[5][1]["keys"]["keys"][0]["kid"], "d" in synced[5][1]["keys"]["keys"][0]), ([{"pattern": "orders:order:{id}", "requires": ["orders:order:read"], "public": False}], "k9", False))
     check("with this service as the target", (synced[3][1]["subscriptions"][0]["target"], synced[4][1]["jobs"][0]["targetUrl"]), (APP + "/fc/dispatch", APP + "/fc/scheduled-jobs"))
     synced.clear()
     twist["deny"] = "event-types"
     code, said = sync()
-    check("a kind that is refused fails the sync, after the others", (code, len(synced), "EVENT_TYPES FAILED 403 FORBIDDEN no" in said), (1, 5, True))
+    check("a kind that is refused fails the sync, after the others", (code, len(synced), "EVENT_TYPES FAILED 403 FORBIDDEN no" in said), (1, 6, True))
+    check("a service cannot hold the streams itself", (lambda r: (r[0], "push gateway" in r[1]))(sync(PUSH_DRIVER="postgres")), (1, True))
     check("a path without an address is refused", sync(LOGRES_SUBSCRIPTION_TARGET_BASE_URL="")[0], 1)
     # Several connections, so several of the service's workers: they share one budget.
     with ThreadPoolExecutor(8) as pool:

@@ -255,14 +255,17 @@ priv fn aimed(j: ScheduledJobDef, reach: Reach) -> ScheduledJobDef {
 
 /// `sync` or `sync --dry-run`: sends the definitions, and says what came of each kind. The exit code is 0, or 1
 /// when a kind failed; the others are still sent. `platform` is its address.
-pub fn sync(platform: str, d: Definitions, application: str, reach: Reach, dry_run: bool) -> u8
+pub fn sync(platform: str, d: Definitions, application: str, reach: Reach, dry_run: bool, topics: Option<Topics> = .None) -> u8
     needs { ServiceAccount, http.Client, std.sys.Stdio } {
     let problems = d.problems(application, reach)
+    if topics is .Some(t) { for p in t.problems() { problems.push(p.clone()) } }
     for p in problems { std.sys.Stdio.eprintln(p) }
     if !problems.is_empty() { return 1 }
     for p in d.ungranted() { std.sys.Stdio.eprintln("warning no role grants the permission $p, so it is not sent") }
     let failed = false
-    for r in d.requests(application, reach) {
+    let all = d.requests(application, reach)
+    if topics is .Some(t) { all.push(t.request()) }
+    for r in all {
         if dry_run { std.sys.Stdio.eprintln("${r.category} would send ${r.codes.len()}: ${std.text.join(r.codes, ", ")}"); continue }
         let sent = try send_one(platform, r)
         match sent {
@@ -286,6 +289,8 @@ priv fn send_one(platform: str, r: SyncRequest) -> str needs { ServiceAccount, h
     if answer.status < 200 || answer.status >= 300 {
         fail down("${answer.status} ${(body.opt_str("error") ?? .None) ?? ""} ${one_line((body.opt_str("message") ?? .None) ?? "")}")
     }
+    // The push gateway counts rules and keys apart.
+    if (body.get_field("rules") ?? .None) is .Some(rules) { body = rules }
     "created=${how_many(body, "created")} updated=${how_many(body, "updated")}"
 }
 
