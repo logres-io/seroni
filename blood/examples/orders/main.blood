@@ -74,7 +74,7 @@ priv fn start() needs {
     client.allow_private_ips = local
     provide { http.DnsLookup, seroni.http.CrossOrigin.Allow(cors), seroni.http.Limiters.Memory(100000) } {
         provide { http.ClientFetch(client) } {
-            provide { seroni.auth.Platform.Remote(issuer.clone()), seroni.auth.Permissions.ByRole(grants()), seroni.auth.database.Store(pool), OrdersApi(pool) } {
+            provide { seroni.auth.Platform.Remote(issuer.clone()), seroni.auth.Permissions.ByRole(grants()), seroni.auth.database.Store(pool), seroni.idempotency.database.Store(pool, seroni.http.KeyTimes {}), OrdersApi(pool) } {
                 provide { seroni.auth.Keys.Remote } {
                     provide { seroni.auth.WithSignIn(sign_in), seroni.auth.Browser(sign_in, "orders") } {
                         seroni.http.serve(seroni.http.Listen { port, workers, public }) catch {
@@ -104,6 +104,7 @@ priv fn migrate_all(pool: sql.pg.Pool) needs {
     defer sql.pg.Pool.release(pool, move lease)
     let all = seroni.data.outbox_migrations()
     for m in seroni.auth.database.migrations() { all.push(m.clone()) }
+    for m in seroni.idempotency.database.migrations() { all.push(m.clone()) }
     for m in migrations() { all.push(m.clone()) }
     let count = seroni.data.migrate(mut lease.conn, all) catch { e => fail not_started(std.text.join(e.problems, "\n  ")) }
     seroni.http.RequestLog.line("migrations applied=$count")

@@ -1,0 +1,14 @@
+/// Idempotency-Keys in PostgreSQL: table `fw_idempotency_keys`, the same rows as every other language of the framework writes.
+Package {
+    name: "seroni.idempotency.database"
+    version: "0.1.0"
+    caps: [.Clock, .Fs, .Net, .Random, .Scheduler, .Process, .Stdio]
+    test_caps: [.Clock, .Random, .Fs, .Env, .Net, .Process, .Stdio, .Tty, .Scheduler]
+    deps: [
+        Dep { name: "seroni", caps: [.Clock, .Random] }
+        Dep { name: "seroni.data", caps: [.Clock, .Fs, .Net, .Random] }
+        Dep { name: "seroni.http", caps: [.Clock, .Net, .Random, .Stdio, .Scheduler, .Process, .Fs] }
+        Dep { name: "pg", source: .Blood, caps: [.Clock, .Fs, .Net, .Random] }
+        Dep { name: "sql.pg", source: .Blood, caps: [.Clock, .Fs, .Net, .Random] }
+    ]
+}

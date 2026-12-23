@@ -1,0 +1,85 @@
+/// `Idempotency-Key`, through the front of a service.
+namespace seroni.http.once
+
+test "the memory store does what every store does" {
+    provide { std.sys.Host } {
+        provide { seroni.http.StoppedClock(std.time.parse_rfc3339("2026-10-13T08:00:00Z")?) } {
+            provide { seroni.http.KeptAnswers.Memory(seroni.http.KeyTimes {}) } { assert seroni.http.check_kept_answers()? == [] }
+        }
+    }
+}
+
+/// Counts its runs. The body says how it ends.
+layer Counting: seroni.http.Api {
+    let runs: std.sync.Atomic<i64> = std.sync.Atomic.new<i64>(0)
+    fn routes() -> Vec<seroni.http.Route> { [seroni.http.post("place", "/orders", .Caller).once(), seroni.http.post("other", "/other", .Caller).once()] }
+    fn handle(call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } {
+        let n = runs.fetch_add(1, .AcqRel) + 1
+        match std.text.from_utf8_lossy(call.body.view_of()) {
+            "error" => fail seroni.conflict("BUSY", "busy")
+            "refuse" => fail seroni.http.forbidden("no")
+            "409" => http.Response.empty(409)
+            _ => http.Response.text(201, "run $n").with_header("Location", "/orders/$n")
+        }
+    }
+}
+layer Someone: seroni.http.Callers {
+    fn resolve(head: seroni.http.Head) -> seroni.http.Caller fails { seroni.http.Refused } {
+        seroni.http.Caller { context: seroni.Context { client: head.header("x-client") ?? "acme", correlation: "", principal: head.header("x-principal") } }
+    }
+    fn sign_in() -> Option<str> { .None }
+}
+layer Down: seroni.http.KeptAnswers {
+    fn times() -> Option<seroni.http.KeyTimes> { .Some(seroni.http.KeyTimes {}) }
+    fn reserve(_s: seroni.http.KeySlot, _h: str) -> Option<str> fails { seroni.http.KeysDown } { .Some("t") }
+    fn find(_s: seroni.http.KeySlot) -> Option<seroni.http.KeptAnswer> fails { seroni.http.KeysDown } { fail seroni.http.KeysDown { why: "down" } }
+    fn keep(_s: seroni.http.KeySlot, _t: str, _a: seroni.http.KeptAnswer) fails { seroni.http.KeysDown } { fail seroni.http.KeysDown { why: "down" } }
+    fn free(_s: seroni.http.KeySlot, _t: str) fails { seroni.http.KeysDown } { fail seroni.http.KeysDown { why: "down" } }
+}
+
+priv fn post(path: str, body: str, headers: [str]) -> str
+    needs { seroni.http.Api, seroni.http.Callers, seroni.http.CrossOrigin, seroni.http.Limiters, seroni.http.KeptAnswers, seroni.http.RequestLog, seroni.Ids, std.sys.Clock } {
+    let wire = "POST $path HTTP/1.1\r\nHost: api.test\r\nContent-Length: ${body.len()}\r\n"
+    for h in headers { wire.push("$h\r\n") }
+    let a = seroni.http.read_answer(seroni.http.send("$wire\r\n$body") ?? "HTTP/1.1 998 routes\r\n\r\n")
+    let code = if a.body.starts_with("{") { a.body.split("\"")[3].clone() } else { a.body.clone() }
+    "${a.status} $code ${a.header("idempotency-replayed")}${a.header("location")}"
+}
+
+test "a key runs a request once, belongs to its caller, and is freed by a failure" {
+    provide { std.sys.Host, seroni.Ids.Live, seroni.http.RequestLog.Quiet, seroni.http.CrossOrigin.Off, seroni.http.Limiters.Memory(10), Someone, Counting } {
+        provide { seroni.http.StoppedClock(std.time.parse_rfc3339("2026-10-13T08:00:00Z")?) } { provide { seroni.http.KeptAnswers.Memory(seroni.http.KeyTimes {}) } {
+            let me = "X-Principal: p1"
+            assert post("/orders", "a", [me.clone(), "Idempotency-Key: k"]) == "201 run 1 /orders/1"
+            assert post("/orders", "a", [me.clone(), "Idempotency-Key: k"]) == "201 run 1 true"
+            assert post("/orders", "a", [me.clone()]) == "201 run 2 /orders/2"
+            assert post("/orders", "a", ["X-Principal: p2", "Idempotency-Key: k"]) == "201 run 3 /orders/3"
+            assert post("/orders", "a", [me.clone(), "X-Client: globex", "Idempotency-Key: k"]) == "201 run 4 /orders/4"
+            assert post("/orders", "b", [me.clone(), "Idempotency-Key: k"]) == "422 IDEMPOTENCY_KEY_REUSED "
+            assert post("/other", "a", [me.clone(), "Idempotency-Key: k"]) == "422 IDEMPOTENCY_KEY_REUSED "
+            assert post("/orders?x=1", "a", [me.clone(), "Idempotency-Key: k"]) == "422 IDEMPOTENCY_KEY_REUSED "
+            assert post("/orders", "error", [me.clone(), "Idempotency-Key: f"]) == "409 BUSY "
+            assert post("/orders", "refuse", [me.clone(), "Idempotency-Key: f"]) == "403 FORBIDDEN "
+            assert post("/orders", "409", [me.clone(), "Idempotency-Key: f"]) == "409  "
+            assert post("/orders", "a", [me.clone(), "Idempotency-Key: f"]) == "201 run 8 /orders/8"
+            // Refused before anything runs.
+            assert post("/orders", "a", ["Idempotency-Key: k"]) == "400 IDEMPOTENCY_KEY_UNSUPPORTED "
+            assert post("/orders", "a", [me.clone(), "Idempotency-Key: k", "Idempotency-Key: k"]) == "400 IDEMPOTENCY_KEY_INVALID "
+            for bad in ["", "two words", "café", "k".repeat(201)] { assert post("/orders", "a", [me.clone(), "Idempotency-Key: $bad"]) == "400 IDEMPOTENCY_KEY_INVALID " }
+            assert post("/orders", "a", [me.clone(), "Idempotency-Key: ${"k".repeat(200)}"]) == "201 run 9 /orders/9"
+            // Another process holds the key and does not finish: the repeat waits, then is told to retry.
+            let body = std.bytes.Bytes.new()
+            body.push_str("a")
+            let hash = seroni.http.request_hash(seroni.http.Head { method: "POST", path: "/orders", query: "" }, body)
+            assert seroni.http.KeptAnswers.reserve(seroni.http.KeySlot { client: "acme", principal: "p1", key: "w" }, hash)? is .Some(_)
+            let before = std.sys.Clock.now()
+            assert post("/orders", "a", [me.clone(), "Idempotency-Key: w"]) == "409 IDEMPOTENCY_IN_PROGRESS "
+            let waited = (std.sys.Clock.now() - before) / 1000000
+            assert waited >= 10000 && waited <= 10250
+        } }
+        // The work is done, so its answer goes out although it cannot be kept.
+        provide { Down } { assert post("/orders", "a", ["X-Principal: p1", "Idempotency-Key: z"]) == "201 run 10 /orders/10" }
+    }
+    let public = seroni.http.operation_problems([seroni.http.post("p", "/p", .Public).once()])
+    assert public.len() == 1
+}

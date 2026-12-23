@@ -7,10 +7,11 @@ Experimental. Built on Blood 0.0.19, which is a pre-alpha: do not run it in prod
 | `core` (`seroni`) | ids, errors, the request context |
 | `config` (`seroni.config`) | declared settings, `.env` files, every problem at once |
 | `data` (`seroni.data`) | use cases, the runner, the outbox, migrations; PostgreSQL |
-| `http` (`seroni.http`) | routes with their access rule, checked parameters and bodies, the error envelope, OpenAPI, rate limits, CORS, the server |
+| `http` (`seroni.http`) | routes with their access rule, checked parameters and bodies, the error envelope, OpenAPI, rate limits, CORS, idempotency keys, the server |
 | `http-settings` (`seroni.http.settings`) | the `http.cors.*` settings |
 | `auth` (`seroni.auth`) | the platform's tokens (RS256), browser sign-in, sessions, the rules against other sites |
 | `auth-database` (`seroni.auth.database`) | sessions in PostgreSQL |
+| `idempotency-database` (`seroni.idempotency.database`) | `Idempotency-Key`s in PostgreSQL |
 | `examples/orders` | a small service with all of it |
 
 ## Run it
@@ -46,6 +47,13 @@ route. `Limiters.Memory` keeps the budgets in one process: with several instance
 that is looked up for each request, the handler calls `seroni.http.check_limit` itself.
 
 CORS is off until `http.cors.allowed-origins` names an origin. Credentials are never allowed.
+
+## Idempotency keys
+
+`route.once()` runs a request with an `Idempotency-Key` once; a repeat gets the first answer. The keys are kept by
+`seroni.idempotency.database.Store(pool, KeyTimes {})`, in the table that the other languages use too. A repeat that
+arrives while the first request runs waits up to 10 s for it and holds one of `http.workers` meanwhile, so a service
+with few workers may want a shorter `wait_ms`.
 
 ## How it differs from the other languages
 
@@ -92,5 +100,5 @@ CORS is off until `http.cors.allowed-origins` names an origin. Credentials are n
 - **An error status that the document does not list** is answered without a warning in the log.
 - **No ML-DSA-65.** Blood does not have it. The platform must sign this application's tokens with RS256.
 - **Blood's cryptography and TLS are unaudited**, TLS is 1.3 only, and it dials IPv4 only.
-- Not built: operation groups, field-worker tokens, form posts, a Redis limiter, limiter metrics, idempotency keys, push,
+- Not built: operation groups, field-worker tokens, form posts, a Redis limiter, limiter metrics, push,
   mail, workflows, tracing, warnings about legacy setting names, dispatch job timers, pools and connection codes.

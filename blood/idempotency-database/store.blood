@@ -1,0 +1,105 @@
+/// Idempotency-Keys and their answers in PostgreSQL (http contract 13.6): table `fw_idempotency_keys`, the same
+/// rows as every other language of the framework writes.
+namespace seroni.idempotency.database
+
+/// The table, under the module name that every language records: a shared database is migrated once.
+pub fn migrations() -> Vec<seroni.data.Migration> {
+    [seroni.data.Migration { module: "http-idempotency", file: "V0001__create_idempotency_keys.sql", sql: r"-- Requests sent with an Idempotency-Key (an offline queue replays what it could not confirm): the
+-- first one's answer, so a repeat gets that answer instead of running again. One row per client,
+-- caller and key; `token` names the reservation of the request that is running it (status NULL
+-- until it completes). Rows older than the retention are expired: a repeat runs again, and the
+-- framework prunes them.
+CREATE TABLE fw_idempotency_keys (
+    client_id       TEXT        NOT NULL,
+    principal_id    TEXT        NOT NULL,
+    idempotency_key TEXT        NOT NULL CHECK (length(idempotency_key) BETWEEN 1 AND 200),
+    request_hash    TEXT        NOT NULL,
+    token           TEXT        NOT NULL,
+    status          INTEGER,
+    content_type    TEXT,
+    response_body   BYTEA,
+    created_at      TIMESTAMPTZ NOT NULL,
+    completed_at    TIMESTAMPTZ,
+    PRIMARY KEY (client_id, principal_id, idempotency_key)
+);
+
+CREATE INDEX idx_fw_idempotency_keys_created ON fw_idempotency_keys (created_at);
+" }]
+}
+
+priv const PURGE_EVERY: u64 = 3600000000000
+priv const PURGE_BATCH: u64 = 1000
+
+/// Keeps keys in the pool's database. A key that expired is free at once; its row is deleted in batches, at
+/// most hourly, when another key is taken.
+pub layer Store(pool: sql.pg.Pool, times: seroni.http.KeyTimes): seroni.http.KeptAnswers needs {
+    seroni.http.RequestLog, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} {
+    let purged: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+
+    fn times() -> Option<seroni.http.KeyTimes> {
+        .Some(seroni.http.KeyTimes { retention_ms: times.retention_ms, wait_ms: times.wait_ms, in_flight_ms: times.in_flight_ms })
+    }
+    fn reserve(slot: seroni.http.KeySlot, hash: str) -> Option<str> fails { seroni.http.KeysDown } {
+        let token = seroni.http.new_token()?
+        let rows = run(pool, for_slot("INSERT INTO fw_idempotency_keys (client_id, principal_id, idempotency_key, request_hash, token, created_at)
+VALUES ($$1, $$2, $$3, $$4, $$5, $$6::timestamptz)
+ON CONFLICT (client_id, principal_id, idempotency_key) DO UPDATE
+   SET request_hash = EXCLUDED.request_hash, token = EXCLUDED.token, status = NULL, content_type = NULL,
+       response_body = NULL, created_at = EXCLUDED.created_at, completed_at = NULL
+ WHERE fw_idempotency_keys.created_at < $$7::timestamptz
+    OR (fw_idempotency_keys.status IS NULL AND fw_idempotency_keys.created_at < $$8::timestamptz)
+RETURNING 1", slot).bind(hash).bind(token).bind(ago(0)).bind(ago(times.retention_ms)).bind(ago(times.in_flight_ms)))?
+        let now = std.sys.Clock.now()
+        let last = std.sync.Atomic.load(purged, .Acquire)
+        let due = last == 0 || now - last >= PURGE_EVERY
+        if due && std.sync.Atomic.compare_exchange(purged, last, now, .AcqRel, .Acquire).1 { purge(pool, times.retention_ms) }
+        if rows.is_empty() { .None } else { .Some(token) }
+    }
+    fn find(slot: seroni.http.KeySlot) -> Option<seroni.http.KeptAnswer> fails { seroni.http.KeysDown } {
+        let rows = run(pool, for_slot("SELECT request_hash, status, content_type, encode(response_body, 'hex') FROM fw_idempotency_keys
+ WHERE client_id = $$1 AND principal_id = $$2 AND idempotency_key = $$3", slot))?
+        if rows.is_empty() { return .None }
+        .Some(answer_of(rows[0]) catch { e => fail seroni.http.KeysDown { why: "$e" } })
+    }
+    fn keep(slot: seroni.http.KeySlot, token: str, answer: seroni.http.KeptAnswer) fails { seroni.http.KeysDown } {
+        let _ = run(pool, for_slot("UPDATE fw_idempotency_keys SET status = $$5::int, content_type = $$6, response_body = decode($$7, 'hex'), completed_at = $$8::timestamptz
+ WHERE client_id = $$1 AND principal_id = $$2 AND idempotency_key = $$3 AND token = $$4 RETURNING 1", slot)
+            .bind(token).bind_opt(answer.status).bind(answer.content_type).bind(std.enc.hex_str(answer.body)).bind(ago(0)))?
+    }
+    fn free(slot: seroni.http.KeySlot, token: str) fails { seroni.http.KeysDown } {
+        let _ = run(pool, for_slot("DELETE FROM fw_idempotency_keys
+ WHERE client_id = $$1 AND principal_id = $$2 AND idempotency_key = $$3 AND token = $$4 AND status IS NULL RETURNING 1", slot).bind(token))?
+    }
+}
+
+/// A statement whose first three parameters are the slot.
+priv fn for_slot(sql: str, slot: seroni.http.KeySlot) -> seroni.data.Statement {
+    seroni.data.Statement.new(sql).bind(slot.client).bind(slot.principal).bind(slot.key)
+}
+
+priv fn answer_of(r: seroni.data.Row) -> seroni.http.KeptAnswer fails { seroni.data.BadColumn } {
+    let status: Option<u16> = if r.cells[1] is .Some(_) { .Some(r.i64(1)?.to_u16()) } else { .None }
+    let body = std.enc.hex_decode_vec(r.opt_text(3)? ?? "") catch { _ => fail seroni.data.BadColumn { column: 3, wanted: "hex" } }
+    seroni.http.KeptAnswer { hash: r.text(0)?, status, content_type: r.opt_text(2)? ?? "", body }
+}
+
+priv fn ago(ms: i64) -> str needs { std.sys.Clock } {
+    seroni.instant_text(std.time.Timestamp { ns: std.sys.Clock.wall().ns - ms * 1000000 })
+}
+
+priv fn run(pool: sql.pg.Pool, s: seroni.data.Statement) -> Vec<seroni.data.Row>
+    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { seroni.http.KeysDown } {
+    let lease = pool.acquire() catch { e => fail seroni.http.KeysDown { why: "$e" } }
+    defer sql.pg.Pool.release(pool, move lease)
+    seroni.data.query(mut lease.conn, s) catch { e => fail seroni.http.KeysDown { why: "$e" } }
+}
+
+/// Deletes what expired. That it failed is only logged: `reserve` takes such a key over anyway.
+priv fn purge(pool: sql.pg.Pool, retention_ms: i64) needs {
+    seroni.http.RequestLog, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} {
+    let gone = run(pool, seroni.data.Statement.new("DELETE FROM fw_idempotency_keys WHERE ctid IN (SELECT ctid FROM fw_idempotency_keys WHERE created_at < $$1::timestamptz LIMIT $$2) RETURNING 1")
+        .bind(ago(retention_ms)).bind(PURGE_BATCH)) catch { e => { seroni.http.RequestLog.line("warning expired Idempotency-Keys could not be deleted: ${e.why}"); return } }
+    if !gone.is_empty() { seroni.http.RequestLog.line("deleted ${gone.len()} expired Idempotency-Keys") }
+}

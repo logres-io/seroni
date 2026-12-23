@@ -158,11 +158,11 @@ try:
     check("a bearer token still reads", Browser().ask("GET", "/orders", Authorization=bearer)[0], 200)
     check("and may not write", Browser().ask("POST", "/orders", {"customer": "A", "quantity": 1}, Authorization=bearer)[0], 403)
 
-    def raw(method, path, **headers):
+    def raw(method, path, body=None, **headers):
         c = http.client.HTTPConnection("127.0.0.1", PORT, timeout=15)
-        c.request(method, path, None, {k.replace("_", "-"): v for k, v in headers.items()})
+        c.request(method, path, body, {k.replace("_", "-"): v for k, v in headers.items()})
         r = c.getresponse()
-        r.read()
+        r.text = r.read().decode()
         c.close()
         return r
 
@@ -171,12 +171,23 @@ try:
     check("no credentials for it", pre.headers["Access-Control-Allow-Credentials"], None)
     check("nothing for another origin", raw("OPTIONS", "/orders", Origin="https://evil.test", Access_Control_Request_Method="POST").headers["Access-Control-Allow-Origin"], None)
     placer = "Bearer " + token({"aud": ISSUER, "token_use": "api", "scope": "orders:order:*", "clients": ["clt_9:busy"]})
-    # Several connections, so several of the service's workers: they share one budget.
     from concurrent.futures import ThreadPoolExecutor
+    other = "Bearer " + token({"aud": ISSUER, "token_use": "api", "scope": "orders:order:*", "clients": ["clt_8:quiet"]})
+    def place(key, quantity=1, auth=other):
+        return raw("POST", "/orders", json.dumps({"customer": "Once", "quantity": quantity}), Authorization=auth, Idempotency_Key=key, Content_Type="application/json")
+    with ThreadPoolExecutor(8) as pool:
+        got = list(pool.map(lambda _: place("k-1"), range(8)))
+    check("eight copies of one order are answered alike", ([g.status for g in got], len({g.text for g in got})), ([201] * 8, 1))
+    check("one of them placed it", [g.headers["Idempotency-Replayed"] for g in got].count(None), 1)
+    mine = json.loads(raw("GET", "/orders", Authorization=other).text)["items"]
+    check("and there is one order", len([o for o in mine if o["customer"] == "Once"]), 1)
+    again = place("k-1", quantity=2)
+    check("the key cannot be used for another order", (again.status, json.loads(again.text)["error"]), (422, "IDEMPOTENCY_KEY_REUSED"))
+    check("a refused order frees its key", (place("k-2", quantity=0).status, place("k-2").status), (400, 201))
+    # Several connections, so several of the service's workers: they share one budget.
     with ThreadPoolExecutor(8) as pool:
         got = list(pool.map(lambda _: Browser().ask("POST", "/orders", {"customer": "A", "quantity": 1}, Authorization=placer)[0], range(80)))
     check("a client that places too many orders is stopped", (50 <= got.count(201) <= 55, got.count(201) + got.count(429)), (True, 80))
-    other = "Bearer " + token({"aud": ISSUER, "token_use": "api", "scope": "orders:order:*", "clients": ["clt_8:quiet"]})
     check("another client is not", Browser().ask("POST", "/orders", {"customer": "A", "quantity": 1}, Authorization=other)[0], 201)
     tries = [Browser().ask("GET", "/auth/login")[0] for _ in range(21)]
     check("sign-in attempts are limited", tries[-1], 429)

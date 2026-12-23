@@ -14,6 +14,7 @@ pub struct Route {
     /// What the route takes and answers, when it is in the OpenAPI document.
     pub operation: Option<Operation> = .None,
     pub limit: Option<Limit> = .None,
+    pub once: bool = false,
 }
 
 pub fn get(id: str, pattern: str, access: Access) -> Route { route(id, .Get, pattern, access) }
@@ -27,6 +28,8 @@ pub fn route(id: str, method: http.Method, pattern: str, access: Access) -> Rout
 }
 
 pub fn Route.limit(move r: Route, bytes: u64) -> Route { r.max_body = bytes; r }
+/// A request with an `Idempotency-Key` runs once, and a repeat gets the first answer.
+pub fn Route.once(move r: Route) -> Route { r.once = true; r }
 /// How many requests one caller may send.
 pub fn Route.rate(move r: Route, move limit: Limit) -> Route { r.limit = .Some(limit); r }
 

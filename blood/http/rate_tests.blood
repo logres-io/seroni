@@ -166,7 +166,7 @@ layer ByHeader: seroni.http.Callers {
     fn sign_in() -> Option<str> { .None }
 }
 priv fn call(line: str, headers: [str]) -> seroni.http.Answer
-    needs { seroni.http.Api, seroni.http.Callers, seroni.http.CrossOrigin, seroni.http.Limiters, seroni.http.RequestLog, seroni.Ids, std.sys.Clock } {
+    needs { seroni.http.Api, seroni.http.Callers, seroni.http.CrossOrigin, seroni.http.Limiters, seroni.http.KeptAnswers, seroni.http.RequestLog, seroni.Ids, std.sys.Clock } {
     let wire = "$line HTTP/1.1\r\nHost: api.test\r\n"
     for h in headers { wire.push("$h\r\n") }
     seroni.http.read_answer(seroni.http.send("$wire\r\n") ?? "HTTP/1.1 998 routes\r\n\r\n")
@@ -176,7 +176,7 @@ priv fn rules(origins: [str]) -> seroni.http.Cors {
 }
 
 test "a route's limit: its headers on refusals too, and a budget for each client" {
-    provide { std.sys.Host, seroni.Ids.Live, seroni.http.RequestLog.Quiet, seroni.http.CrossOrigin.Off, seroni.http.Limiters.Memory(100), ByHeader, Small } {
+    provide { std.sys.Host, seroni.Ids.Live, seroni.http.RequestLog.Quiet, seroni.http.KeptAnswers.Nowhere, seroni.http.CrossOrigin.Off, seroni.http.Limiters.Memory(100), ByHeader, Small } {
         let bad = call("GET /a", [])
         assert bad.status == 400 && bad.header("ratelimit-remaining") == "1"
         assert call("GET /a?n=1", []).status == 204
@@ -192,7 +192,7 @@ test "a route's limit: its headers on refusals too, and a budget for each client
 }
 
 test "cross-origin requests: allowed origins, preflights, and no credentials" {
-    provide { std.sys.Host, seroni.Ids.Live, seroni.http.RequestLog.Quiet, seroni.http.Limiters.Memory(100), ByHeader, Small } {
+    provide { std.sys.Host, seroni.Ids.Live, seroni.http.RequestLog.Quiet, seroni.http.KeptAnswers.Nowhere, seroni.http.Limiters.Memory(100), ByHeader, Small } {
         provide { seroni.http.CrossOrigin.Allow(rules(["https://app.test"])) } {
             // Answered without a caller, and for a path that needs one.
             let pre = call("OPTIONS /mine", ["Origin: https://app.test", "Access-Control-Request-Method: GET"])

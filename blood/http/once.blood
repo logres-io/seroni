@@ -1,0 +1,218 @@
+/// `Idempotency-Key` (http contract 13.6): a request sent twice with one key runs once, and the repeat gets
+/// the first answer again.
+namespace seroni.http
+
+/// Whose key it is. Two callers that choose the same key do not meet.
+@derive(Eq, Show)
+pub struct KeySlot { pub client: str, pub principal: str, pub key: str }
+
+/// What is known of a key: the request it was used for, and its answer once there is one.
+pub struct KeptAnswer { pub hash: str, pub status: Option<u16> = .None, pub content_type: str = "", pub body: Vec<u8> = [] }
+
+pub struct KeyTimes {
+    /// How long a key and its answer are kept.
+    pub retention_ms: i64 = 86400000,
+    /// How long a repeat waits for the first request to finish. It takes one of the service's workers.
+    pub wait_ms: i64 = 10000,
+    /// After this a request that did not finish loses its key: its process may have stopped.
+    pub in_flight_ms: i64 = 300000,
+}
+
+@derive(Eq, Show)
+pub struct KeysDown { pub why: str }
+
+/// Where keys and their answers are kept.
+pub shareable service KeptAnswers {
+    /// `.None` when there is no store.
+    fn times() -> Option<KeyTimes>
+    /// Takes the key, or one that expired or was abandoned, and gives the token that holds it.
+    fn reserve(slot: KeySlot, hash: str) -> Option<str> fails { KeysDown }
+    fn find(slot: KeySlot) -> Option<KeptAnswer> fails { KeysDown }
+    /// Both do nothing for a request that no longer holds the key.
+    fn keep(slot: KeySlot, token: str, answer: KeptAnswer) fails { KeysDown }
+    fn free(slot: KeySlot, token: str) fails { KeysDown }
+}
+
+/// For a service without such routes. One that has them does not start with it.
+pub layer KeptAnswers.Nowhere: KeptAnswers {
+    fn times() -> Option<KeyTimes> { .None }
+    fn reserve(_slot: KeySlot, _hash: str) -> Option<str> fails { KeysDown } { fail KeysDown { why: "there is no store of keys" } }
+    fn find(_slot: KeySlot) -> Option<KeptAnswer> fails { KeysDown } { .None }
+    fn keep(_slot: KeySlot, _token: str, _answer: KeptAnswer) fails { KeysDown } {}
+    fn free(_slot: KeySlot, _token: str) fails { KeysDown } {}
+}
+
+priv struct Kept { slot: KeySlot, token: str, at: i64, answer: KeptAnswer }
+
+/// In this process only: for tests, and for a service that runs once.
+pub layer KeptAnswers.Memory(times: KeyTimes): KeptAnswers needs { std.sys.Clock, std.sys.Random } {
+    let all: std.sync.Shared<std.sync.Mutex<Vec<Kept>>> = std.sync.Shared.new_mutex<Vec<Kept>>([])
+
+    fn times() -> Option<KeyTimes> { .Some(KeyTimes { retention_ms: times.retention_ms, wait_ms: times.wait_ms, in_flight_ms: times.in_flight_ms }) }
+    fn reserve(slot: KeySlot, hash: str) -> Option<str> fails { KeysDown } {
+        let token = new_token()?
+        let now = std.sys.Clock.wall().ns / 1000000
+        std.sync.Shared.with_mutex(all, { mut list => take_key(mut list, slot, hash, token, now, times) })
+    }
+    fn find(slot: KeySlot) -> Option<KeptAnswer> fails { KeysDown } {
+        std.sync.Shared.with_mutex(all, { mut list => find_key(list, slot) })
+    }
+    fn keep(slot: KeySlot, token: str, answer: KeptAnswer) fails { KeysDown } {
+        std.sync.Shared.with_mutex(all, { mut list => { for i in 0..list.len() { if list[i].slot == slot && list[i].token == token { list[i].answer = copy_of(answer) } } } })
+    }
+    fn free(slot: KeySlot, token: str) fails { KeysDown } {
+        std.sync.Shared.with_mutex(all, { mut list => { for i in 0..list.len() {
+            if list[i].slot == slot && list[i].token == token && list[i].answer.status is .None { drop_key(mut list, i); return }
+        } } })
+    }
+}
+
+priv fn drop_key(mut list: Vec<Kept>, i: u64) { let _ = list.swap_remove(i) catch { _ => return } }
+priv fn copy_of(a: KeptAnswer) -> KeptAnswer {
+    KeptAnswer { hash: a.hash.clone(), status: a.status, content_type: a.content_type.clone(), body: a.body.clone() }
+}
+priv fn find_key(list: Vec<Kept>, slot: KeySlot) -> Option<KeptAnswer> {
+    for k in list { if k.slot == slot { return .Some(copy_of(k.answer)) } }
+    .None
+}
+priv fn take_key(mut list: Vec<Kept>, slot: KeySlot, hash: str, token: str, now: i64, times: KeyTimes) -> Option<str> {
+    let i: u64 = 0
+    while i < list.len() {
+        let age = now - list[i].at
+        if age > times.retention_ms || (list[i].answer.status is .None && age > times.in_flight_ms) { drop_key(mut list, i) } else { i += 1 }
+    }
+    for k in list { if k.slot == slot { return .None } }
+    list.push(Kept { slot: slot.clone(), token: token.clone(), at: now, answer: KeptAnswer { hash: hash.clone() } })
+    .Some(token.clone())
+}
+
+/// 16 random bytes in hex.
+pub fn new_token() -> str needs { std.sys.Random } fails { KeysDown } {
+    let bytes = std.sys.Random.bytes(16) catch { _ => fail KeysDown { why: "no system randomness" } }
+    std.enc.hex_str(bytes)
+}
+
+/// The slot of a request, when it sent a key.
+priv fn slot_of(head: Head, context: Option<seroni.Context>) -> Option<KeySlot> fails { Refused } {
+    let sent = [v.clone() for (k, v) in head.headers if k == "idempotency-key"]
+    if sent.is_empty() { return .None }
+    let good = sent.len() == 1 && !sent[0].is_empty() && sent[0].len() <= 200
+    for i in 0..sent[0].len() { if sent[0].byte(i) < 33 || sent[0].byte(i) > 126 { good = false } }
+    if !good { fail Refused.new(400, "IDEMPOTENCY_KEY_INVALID", "an Idempotency-Key is 1 to 200 printable ASCII characters, sent once") }
+    let nobody = Refused.new(400, "IDEMPOTENCY_KEY_UNSUPPORTED", "an Idempotency-Key needs an authenticated caller")
+    let cx = match context { .Some(cx) => cx.clone(), .None => fail nobody }
+    let principal = match cx.principal { .Some(p) => p.clone(), .None => fail nobody }
+    .Some(KeySlot { client: cx.client.clone(), principal, key: sent[0].clone() })
+}
+
+/// What the key was used for: method, path, query and body, as sent.
+pub fn request_hash(head: Head, body: std.bytes.Bytes) -> str {
+    let all = std.bytes.Bytes.new()
+    all.push_str("${head.method} ${head.path}?${head.query}\n")
+    all.push_bytes(body.view_of())
+    std.enc.hex_32(std.crypto.sha256(all.view_of()))
+}
+
+/// Runs a request once for its key.
+priv fn handle_once(call: Call) -> http.Response
+    needs { Api, KeptAnswers, RequestLog, std.sys.Clock } fails { seroni.Error, Refused } {
+    let slot = match slot_of(call.head, call.context)? { .Some(s) => s, .None => return Api.handle(call)? }
+    let hash = request_hash(call.head, call.body)
+    let wait = match KeptAnswers.times() { .Some(t) => t.wait_ms, .None => 0 }
+    let deadline = std.sys.Clock.now() + wait.to_u64() * 1000000
+    let pause: i64 = 20000000
+    while true {
+        let reserved = KeptAnswers.reserve(slot, hash) catch { e => fail keys_down(e) }
+        if reserved is .Some(token) { return first(call, slot, token, hash)? }
+        let known = KeptAnswers.find(slot) catch { e => fail keys_down(e) }
+        if known is .Some(k) {
+            if k.hash != hash { fail Refused.new(422, "IDEMPOTENCY_KEY_REUSED", "this Idempotency-Key was used for another request") }
+            if k.status is .Some(status) {
+                let r = http.Response.bytes(status, k.body.clone())
+                r.content_type = k.content_type.clone()
+                return r.with_header("Idempotency-Replayed", "true")
+            }
+        }
+        if std.sys.Clock.now() >= deadline {
+            fail Refused.new(409, "IDEMPOTENCY_IN_PROGRESS", "the first request with this Idempotency-Key is still running; retry shortly")
+        }
+        std.sys.Clock.sleep(std.time.Duration { ns: pause })
+        pause = std.num.min(pause * 2, 250000000)
+    }
+    fail Refused.new(500, "INTERNAL", "internal error")
+}
+
+/// The request that holds the key. Only a success is kept: after anything else a retry does the work.
+priv fn first(call: Call, slot: KeySlot, token: str, hash: str) -> http.Response needs { Api, KeptAnswers, RequestLog } fails { seroni.Error, Refused } {
+    let r = try { Api.handle(call)? } catch {
+        seroni.Error { kind, code, message, details, cause } => {
+            free_key(slot, token)
+            fail seroni.Error { kind, code, message, details, cause }
+        }
+        Refused { status, code, message, details, headers } => {
+            free_key(slot, token)
+            fail Refused { status, code, message, details, headers }
+        }
+    }
+    if r.status < 200 || r.status > 299 {
+        free_key(slot, token)
+        return r
+    }
+    let sent = std.bytes.Bytes.new()
+    match r.body { .Empty => {}, .Text(t) => sent.push_str(t), .Bytes(b) => sent.push_bytes(b) }
+    let body = sent.view_of().to_vec()
+    // The work is done, so its answer goes out even when it cannot be kept.
+    KeptAnswers.keep(slot, token, KeptAnswer { hash: hash.clone(), status: .Some(r.status), content_type: r.content_type.clone(), body }) catch {
+        e => RequestLog.line("error the answer of an Idempotency-Key could not be kept: ${e.why}")
+    }
+    r
+}
+
+priv fn free_key(slot: KeySlot, token: str) needs { KeptAnswers, RequestLog } {
+    KeptAnswers.free(slot, token) catch { e => RequestLog.line("warning an Idempotency-Key could not be freed; that happens when its reservation times out: ${e.why}") }
+}
+
+priv fn keys_down(e: KeysDown) -> Refused needs { RequestLog } {
+    RequestLog.line("error the store of Idempotency-Keys does not work: ${e.why}")
+    Refused.new(500, "INTERNAL", "internal error")
+}
+
+priv fn done(hash: str, body: [u8]) -> KeptAnswer { KeptAnswer { hash: hash.clone(), status: .Some(201), content_type: "application/json", body: body.to_vec() } }
+
+/// What every store must do, with the default times. It turns the clock; run it on an empty store.
+pub fn check_kept_answers() -> Vec<str> needs { KeptAnswers, Hands } fails { KeysDown } {
+    let wrong: Vec<str> = []
+    let s = KeySlot { client: "clt_1", principal: "prn_1", key: "k" }
+    let t = KeptAnswers.reserve(s, "h")? ?? ""
+    if t.is_empty() { wrong.push("a new key is reserved") }
+    if KeptAnswers.reserve(s, "h")? is .Some(_) { wrong.push("a held key is not reserved again") }
+    if (KeptAnswers.find(s)? ?? KeptAnswer { hash: "", status: .Some(1) }).status is .Some(_) { wrong.push("a held key has no answer") }
+    for other in [KeySlot { client: "clt_2", principal: "prn_1", key: "k" }, KeySlot { client: "clt_1", principal: "prn_2", key: "k" }] {
+        if KeptAnswers.reserve(other, "h")? is .None { wrong.push("a key belongs to one client and caller") }
+    }
+    KeptAnswers.free(s, "another token")?
+    if KeptAnswers.find(s)? is .None { wrong.push("only the holder frees a key") }
+    KeptAnswers.free(s, t)?
+    if KeptAnswers.find(s)? is .Some(_) { wrong.push("a freed key is gone") }
+    // Abandoned, and taken over: the first holder can no longer write or free it.
+    let old = KeptAnswers.reserve(s, "h")? ?? ""
+    Hands.turn(299000)
+    if KeptAnswers.reserve(s, "h")? is .Some(_) { wrong.push("a key is held for the in-flight time") }
+    Hands.turn(2000)
+    let new = KeptAnswers.reserve(s, "h2")? ?? ""
+    if new.is_empty() { wrong.push("an abandoned key is taken over") }
+    KeptAnswers.keep(s, old, done("h", [1]))?
+    KeptAnswers.free(s, old)?
+    if (KeptAnswers.find(s)? ?? KeptAnswer { hash: "" }).hash != "h2" { wrong.push("the old holder lost the key") }
+    KeptAnswers.keep(s, new, done("h2", [0, 255, 10]))?
+    let k = KeptAnswers.find(s)? ?? KeptAnswer { hash: "" }
+    if k.status != .Some(201) || k.content_type != "application/json" || k.body != [0, 255, 10] { wrong.push("an answer is kept byte for byte") }
+    KeptAnswers.free(s, new)?
+    if KeptAnswers.find(s)? is .None { wrong.push("a kept answer is not freed") }
+    Hands.turn(86000000)
+    if KeptAnswers.reserve(s, "h")? is .Some(_) { wrong.push("an answer is kept for the retention") }
+    Hands.turn(500000)
+    if KeptAnswers.reserve(s, "h")? is .None { wrong.push("an expired key is free again") }
+    if (KeptAnswers.find(s)? ?? KeptAnswer { hash: "", status: .Some(1) }).status is .Some(_) { wrong.push("an expired answer is forgotten") }
+    wrong
+}

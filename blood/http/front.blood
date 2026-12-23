@@ -30,7 +30,7 @@ pub layer RequestLog.Stderr: RequestLog needs { std.sys.Stdio } { fn line(text: 
 pub layer RequestLog.Quiet: RequestLog { fn line(text: str) {} }
 
 /// The front of the provided `Api`. Give it the api's own routes: `Front(seroni.http.Api.routes())`.
-pub layer Front(move routes: Vec<Route>): http.App needs { Api, Callers, CrossOrigin, Limiters, RequestLog, seroni.Ids, std.sys.Clock } {
+pub layer Front(move routes: Vec<Route>): http.App needs { Api, Callers, CrossOrigin, Limiters, KeptAnswers, RequestLog, seroni.Ids, std.sys.Clock } {
     let table: Vec<Route> = move routes
 
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
@@ -80,14 +80,14 @@ priv fn correlation_of(req: http.Request) -> str needs { seroni.Ids } {
 }
 
 priv fn answer(table: Vec<Route>, req: http.Request, head: Head, correlation: str, mut extra: Vec<(str, str)>) -> http.Response
-    needs { Api, Callers, Limiters, RequestLog } fails { Refused } {
+    needs { Api, Callers, Limiters, KeptAnswers, RequestLog, std.sys.Clock } fails { Refused } {
     if req.match_status == 405 { return other_method(req) }
     if req.match_status != 200 || req.route_id.to_u64() >= table.len() { fail Refused.new(404, "NOT_FOUND", "no route for this path") }
     serve_route(table[req.route_id.to_u64()], req, head, correlation, mut extra)?
 }
 
 priv fn serve_route(route: Route, req: http.Request, head: Head, correlation: str, mut extra: Vec<(str, str)>) -> http.Response
-    needs { Api, Callers, Limiters, RequestLog } fails { Refused } {
+    needs { Api, Callers, Limiters, KeptAnswers, RequestLog, std.sys.Clock } fails { Refused } {
     let context = admit(route, head, correlation, mut extra)?
     if route.limit is .Some(l) { for h in check_limit(l, limit_key(l.by, head, context), .Default)? { extra.push(h.clone()) } }
     if req.body_bytes().len > route.max_body { fail Refused.new(413, "PAYLOAD_TOO_LARGE", "request body is too large") }
@@ -100,7 +100,7 @@ priv fn serve_route(route: Route, req: http.Request, head: Head, correlation: st
         route: route.id.clone(), correlation: correlation.clone(), head: head.clone(), context, content_type: req.header("content-type") ?? "",
         body, params, query,
     }
-    try { Api.handle(call)? } catch {
+    try { if route.once { handle_once(call)? } else { Api.handle(call)? } } catch {
         seroni.Error { kind, code, message, details, cause } => {
             let e = seroni.Error { kind, code, message, details, cause }
             if e.kind == .Internal { RequestLog.line("error correlation=$correlation route=${route.id} code=${e.code} cause=${e.cause}") }

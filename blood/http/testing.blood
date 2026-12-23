@@ -26,7 +26,7 @@ pub fn read_answer(wire: str) -> Answer {
 }
 
 /// Sends the bytes of one request to the provided `Api` and gives the bytes of the answer.
-pub fn send(wire: str) -> str needs { Api, Callers, CrossOrigin, Limiters, RequestLog, seroni.Ids, std.sys.Clock } fails { http.RouteConflict } {
+pub fn send(wire: str) -> str needs { Api, Callers, CrossOrigin, Limiters, KeptAnswers, RequestLog, seroni.Ids, std.sys.Clock } fails { http.RouteConflict } {
     let out = std.bytes.Bytes.new()
     provide { Front(Api.routes()) } {
         let router = http.compile_app()?
@@ -42,4 +42,17 @@ pub fn send(wire: str) -> str needs { Api, Callers, CrossOrigin, Limiters, Reque
         }
     }
     std.text.from_utf8_lossy(out.view_of())
+}
+
+/// A clock that stands still until a test moves it.
+pub shareable service Hands { fn turn(ms: i64) }
+
+pub layer StoppedClock(at: std.time.Timestamp): std.sys.Clock, Hands {
+    let gone: std.sync.Atomic<i64> = std.sync.Atomic.new<i64>(0)
+
+    fn turn(ms: i64) { let _ = gone.fetch_add(ms * 1000000, .AcqRel) }
+    fn now() -> u64 { std.sync.Atomic.load(gone, .Acquire).to_u64() + 1000000000 }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: at.ns + std.sync.Atomic.load(gone, .Acquire) } }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
+    fn sleep(d: std.time.Duration) { let _ = gone.fetch_add(d.ns, .AcqRel) }
 }

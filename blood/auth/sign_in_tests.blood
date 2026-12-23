@@ -21,7 +21,7 @@ layer Things: seroni.http.Api {
 }
 
 priv fn ask(line: str, headers: Vec<str>) -> seroni.http.Answer
-    needs { seroni.http.Api, seroni.http.Callers, seroni.http.CrossOrigin, seroni.http.Limiters, seroni.http.RequestLog, seroni.Ids, std.sys.Clock } {
+    needs { seroni.http.Api, seroni.http.Callers, seroni.http.CrossOrigin, seroni.http.Limiters, seroni.http.KeptAnswers, seroni.http.RequestLog, seroni.Ids, std.sys.Clock } {
     let wire = "$line HTTP/1.1\r\nHost: app.test\r\n"
     for h in headers { wire.push("$h\r\n") }
     seroni.http.read_answer(seroni.http.send("$wire\r\n") ?? "HTTP/1.1 998 routes\r\n\r\n")
@@ -71,7 +71,7 @@ test "cookie keys: rotation, and lists that are refused" {
 test "the memory and cookie stores do what every store does" {
     provide { std.sys.Host } {
         let t = std.time.parse_rfc3339("2026-10-13T08:00:00Z")?
-        provide { seroni.auth.StoppedClock(t) } {
+        provide { seroni.http.StoppedClock(t) } {
             provide { seroni.auth.Store.Memory } { assert seroni.auth.check_store(true)? == [] }
             let ring = seroni.auth.CookieKeys.parse(KEYS)?
             provide { seroni.auth.Store.Cookie(move ring) } {
@@ -87,24 +87,24 @@ test "a session: its record, idle and absolute timeouts" {
     provide { std.sys.Host } {
         let t = std.time.parse_rfc3339("2026-10-13T08:00:03Z")?
         let l = seroni.auth.Lifetimes { idle_ms: 1800000, absolute_ms: 3600000 }
-        provide { seroni.auth.StoppedClock(t) } {
+        provide { seroni.http.StoppedClock(t) } {
             provide { seroni.auth.Store.Memory } {
                 let h = seroni.auth.start_session(ada(), .Some(1791878400), l)?
                 assert seroni.auth.Store.read(.Session, h)? == .Some("{\"v\":1,\"principal\":{\"id\":\"prn_1\",\"kind\":\"USER\",\"name\":\"Ada\",\"email\":\"ada@example.com\"},\"tier\":\"CLIENT\",\"homeClient\":\"clt_1\",\"clients\":[\"clt_1:acme\"],\"applications\":[\"orders\"],\"roles\":[\"orders:clerk\"],\"authTime\":\"2026-10-13T08:00:00Z\",\"createdAt\":\"2026-10-13T08:00:03Z\",\"lastSeenAt\":\"2026-10-13T08:00:03Z\",\"absoluteExpiresAt\":\"2026-10-13T09:00:03Z\"}")
                 // Seen within the minute: nothing is written.
-                seroni.auth.Hands.turn(59000)
+                seroni.http.Hands.turn(59000)
                 let a = seroni.auth.find_session(h, l)?
                 assert a is .Some(x) && x.session.last_seen == t && x.session.principal == ada()
-                seroni.auth.Hands.turn(1000)
+                seroni.http.Hands.turn(1000)
                 let b = seroni.auth.find_session(h, l)?
                 assert b is .Some(y) && y.session.last_seen == std.sys.Clock.wall()
-                seroni.auth.Hands.turn(1799000)
+                seroni.http.Hands.turn(1799000)
                 assert seroni.auth.find_session(h, l)? is .Some(_)
                 // An hour after it began, although it was busy.
-                seroni.auth.Hands.turn(1741000)
+                seroni.http.Hands.turn(1741000)
                 assert seroni.auth.find_session(h, l)? is .None
                 let idle = seroni.auth.start_session(ada(), .None, l)?
-                seroni.auth.Hands.turn(1800000)
+                seroni.http.Hands.turn(1800000)
                 assert seroni.auth.find_session(idle, l)? is .None
             }
         }
@@ -138,7 +138,7 @@ test "id_token claims: each rule has its reason" {
 }
 
 test "conformance login-failure: every case" {
-    provide { std.sys.Host, seroni.Ids.Live, seroni.http.RequestLog.Quiet, seroni.http.CrossOrigin.Off, seroni.auth.Permissions.Scopes, seroni.auth.Keys.Fixed(Map.new()), Things } {
+    provide { std.sys.Host, seroni.Ids.Live, seroni.http.RequestLog.Quiet, seroni.http.CrossOrigin.Off, seroni.http.KeptAnswers.Nowhere, seroni.auth.Permissions.Scopes, seroni.auth.Keys.Fixed(Map.new()), Things } {
         let list = std.json.Cursor.new(std.sys.Fs.read_text("../conformance/auth/login-failure.json")?).field("cases")?
         let wrong: Vec<str> = []
         let count: u64 = 0
@@ -176,7 +176,7 @@ test "the routes: starting, sessions, other sites, signing out" {
     table.insert("orders:clerk", ["orders:order:read"])
     let s = settings()
     let config = http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get, http.StubMatch.Exact { path: "/.well-known/openid-configuration" }, 200, discovery))
-    provide { std.sys.Host, seroni.Ids.Live, seroni.http.RequestLog.Quiet, seroni.http.CrossOrigin.Off, seroni.auth.Permissions.ByRole(move table), seroni.auth.Keys.Fixed(Map.new()), Things, seroni.http.Limiters.Memory(1000), seroni.auth.Store.Memory, http.Client.Stub(config) } {
+    provide { std.sys.Host, seroni.Ids.Live, seroni.http.RequestLog.Quiet, seroni.http.CrossOrigin.Off, seroni.http.KeptAnswers.Nowhere, seroni.auth.Permissions.ByRole(move table), seroni.auth.Keys.Fixed(Map.new()), Things, seroni.http.Limiters.Memory(1000), seroni.auth.Store.Memory, http.Client.Stub(config) } {
         provide { seroni.auth.Platform.Remote("https://platform.test") } { provide { seroni.auth.WithSignIn(s), seroni.auth.Browser(s, "orders") } {
             let wrong: Vec<str> = []
             // A page goes to the sign-in and back; a fetch gets a 401.
@@ -246,7 +246,7 @@ test "sign-in attempts are counted for each address behind the proxies" {
     let s = settings()
     s.per_minute = 2
     s.proxies = 1
-    provide { std.sys.Host, seroni.Ids.Live, seroni.http.RequestLog.Quiet, seroni.http.CrossOrigin.Off, seroni.auth.Permissions.Scopes, seroni.auth.Keys.Fixed(Map.new()), Things, seroni.http.Limiters.Memory(1000), seroni.auth.Store.Memory, http.Client.Stub(http.ClientStubConfig.empty()) } {
+    provide { std.sys.Host, seroni.Ids.Live, seroni.http.RequestLog.Quiet, seroni.http.CrossOrigin.Off, seroni.http.KeptAnswers.Nowhere, seroni.auth.Permissions.Scopes, seroni.auth.Keys.Fixed(Map.new()), Things, seroni.http.Limiters.Memory(1000), seroni.auth.Store.Memory, http.Client.Stub(http.ClientStubConfig.empty()) } {
         provide { seroni.auth.Platform.Remote("https://platform.test") } { provide { seroni.auth.WithSignIn(s), seroni.auth.Browser(s, "orders") } {
             // Only the last entry is our proxy's; the ones before it are whatever the caller wrote.
             assert ask("GET /auth/login", ["X-Forwarded-For: 1.1.1.1, 9.9.9.9"]).status == 502
