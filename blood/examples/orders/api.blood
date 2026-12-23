@@ -18,19 +18,20 @@ priv struct OrderList { items: Vec<OrderView> }
 
 /// The application's own routes. The document is written from them, without starting anything.
 pub fn routes() -> Vec<seroni.http.Route> {
+    let orders = seroni.http.group("/orders", .Permission(READ)).tag("orders")
+    let order = orders.group("/{id}").error(404, "ORDER_NOT_FOUND", "there is no such order")
     [
         seroni.http.get("welcome", "/", .Public),
         seroni.http.get("health", "/health", .Public),
-        seroni.http.get("listOrders", "/orders", .Permission(READ)).describe("List orders").tag("orders")
+        orders.get("listOrders", "").describe("List orders")
             .query(seroni.http.int32("limit").or("100")).answers(200, seroni.http.model<OrderList>()),
-        seroni.http.get("getOrder", "/orders/{id}", .Permission(READ)).describe("Read an order").tag("orders")
-            .answers(200, seroni.http.model<OrderView>()).error(404, "ORDER_NOT_FOUND", "there is no such order"),
-        seroni.http.post("placeOrder", "/orders", .Permission(PLACE)).describe("Place an order").tag("orders")
+        order.get("getOrder", "").describe("Read an order").answers(200, seroni.http.model<OrderView>()),
+        orders.post("placeOrder", "", .Permission(PLACE)).describe("Place an order")
             .takes(seroni.http.model<NewOrder>()).answers(201, seroni.http.model<OrderView>())
             .rate(seroni.http.Limit { name: "place-order", policy: seroni.http.per_minute(300).with_burst(50), by: .Client }).once(),
-        seroni.http.post("cancelOrder", "/orders/{id}/cancel", .Permission(CANCEL)).describe("Cancel an order").tag("orders")
+        order.post("cancelOrder", "/cancel", .Permission(CANCEL)).describe("Cancel an order")
             .takes(seroni.http.model<Cancel>()).answers(200, seroni.http.model<OrderView>())
-            .error(404, "ORDER_NOT_FOUND", "there is no such order").error(409, "ORDER_SHIPPED", "a shipped order cannot be cancelled").once(),
+            .error(409, "ORDER_SHIPPED", "a shipped order cannot be cancelled").once(),
     ]
 }
 

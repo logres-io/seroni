@@ -113,6 +113,34 @@ priv fn api() -> Vec<seroni.http.Route> {
         seroni.http.get("health.live", "/health", .Public),
     ]
 }
+/// The same API, with groups.
+priv fn grouped() -> Vec<seroni.http.Route> {
+    let shape = seroni.http.model<Widget>()
+    let widgets = seroni.http.group("/api/widgets", .Caller).tag("widgets")
+    let widget = widgets.group("/{id}")
+    let may: seroni.http.Access = .Permission(MANAGE)
+    [
+        seroni.http.group("/api", .Public).post("ping", "/ping", .Public).describe("Answer at once")
+            .details("A public operation without a body or parameters: only the default response.").answers(200, seroni.http.model<Pong>()),
+        widget.delete("deleteWidget", "", may).path(seroni.http.text("id")).answers_nothing(),
+        widgets.route("listWidgets", .Get, "", .Public).describe("List widgets")
+            .query(colour("colour").optional()).query(seroni.http.int32("limit").or("20")).query(seroni.http.text("cursor").optional())
+            .query(colour("status").repeated()).query(seroni.http.flag("includeArchived").or("false"))
+            .answers(200, seroni.http.model<CursorPage<Widget>>()),
+        widget.get("getWidget", "").describe("Read a widget").answers(200, shape).error(404, "WIDGET_NOT_FOUND", "no widget has this id"),
+        // The group's first error is described otherwise; the route's own takes its place.
+        seroni.http.group("/api/widgets", .Caller).tag("widgets").error(409, "NAME_TAKEN", "taken").error(409, "CODE_TAKEN", "a widget has this code")
+            .post("createWidget", "", may).describe("Create a widget").takes(seroni.http.model<WidgetBody>()).answers(201, shape)
+            .error(409, "NAME_TAKEN", "a widget has this name"),
+        widget.put("replaceWidget", "", may).takes(seroni.http.model<WidgetBody>()).answers(200, shape),
+        widget.patch("noteWidget", "/note", may).tag("widgets").takes(seroni.http.model<NoteBody>()).answers(202, shape),
+        seroni.http.group("/api/widgets/{id}/shapes/{index}", .Caller).tag("shapes").path(seroni.http.int32("index"))
+            .get("getWidgetShape", "").query(seroni.http.int64("after")).answers(200, seroni.http.model<Shape>()),
+        seroni.http.group("/api/colours/{colour}", .Caller).path(colour("colour"))
+            .get("getWidgetByColour", "/{version}").path(seroni.http.int64("version")).answers(200, shape),
+        seroni.http.get("health.live", "/health", .Public),
+    ]
+}
 priv fn schemes() -> Vec<seroni.http.Scheme> {
     [
         seroni.http.Scheme { name: "basic", json: "{\"type\":\"http\",\"scheme\":\"basic\"}" },
@@ -137,7 +165,33 @@ test "conformance openapi: the fixture's document, byte for byte" {
         let want = std.sys.Fs.read_text("../conformance/openapi/fixture.json")?
         assert difference(got, want) == ""
         assert got == want
+        assert difference(seroni.http.document("fixture", "1", grouped(), schemes())?, want) == ""
     }
+}
+
+test "a group gives its routes what it has, and is not changed by what comes from it" {
+    let orders = seroni.http.group("/orders", .Permission("a:b:read")).tag("orders").limit(10)
+        .rate(seroni.http.Limit { name: "orders", policy: seroni.http.per_minute(5), by: .Client })
+    let order = orders.group("/{id}").tag("one").error(404, "GONE", "gone")
+    let read = order.get("getOrder", "")
+    assert read.pattern == "/orders/{id}"
+    assert read.access == .Permission("a:b:read")
+    assert read.max_body == 10
+    assert read.limit is .Some(_)
+    assert read.operation is .Some(o) && o.tags == ["orders", "one"] && o.errors.len() == 1
+    let list = orders.get("listOrders", "")
+    assert list.operation is .Some(o) && o.tags == ["orders"] && o.errors.is_empty()
+    assert order.post("cancelOrder", "/cancel", .Permission("a:b:cancel")).access == .Permission("a:b:cancel")
+}
+
+test "what is wrong with a group is wrong with its routes" {
+    let bad = seroni.http.group("orders", .Caller).group("/x/")
+    assert seroni.http.operation_problems([bad.get("one", "y").answers_nothing()]).len() == 3
+    let twice = seroni.http.get("one", "/x", .Caller).answers_nothing().error(404, "GONE", "gone").error(404, "GONE", "gone")
+    assert seroni.http.operation_problems([twice]).len() == 1
+    let operators = seroni.http.group("/ops", .Operators)
+    assert seroni.http.operation_problems([operators.get("one", "").answers_nothing(), operators.post("two", "/two", .Operators).answers_nothing()]) == []
+    assert seroni.http.operation_problems([operators.post("two", "/two", .Caller).answers_nothing()]).len() == 1
 }
 
 @derive(std.Json, seroni.http.Described)

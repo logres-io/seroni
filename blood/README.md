@@ -58,6 +58,13 @@ CORS is off until `http.cors.allowed-origins` names an origin. Credentials are n
 arrives while the first request runs waits up to 10 s for it and holds one of `http.workers` meanwhile, so a service
 with few workers may want a shorter `wait_ms`.
 
+## Groups of routes
+
+`seroni.http.group("/orders", .Permission(READ))` holds what the routes of a domain share: the path, tags, typed path
+parameters, errors, a body limit and a rate limit. `group("/{id}")` on it makes a group below it. A read takes the group's
+access. A write must name its own: `post`, `put`, `patch` and `delete` have a parameter for it, so one without does not
+compile. The document is the same as without groups.
+
 ## Deliveries from the platform
 
 The service provides `seroni.logres.Handlers`: the event types it takes, and one function that receives them.
@@ -108,7 +115,7 @@ pages) is one `seroni.logres.Definitions` literal. `orders-service sync` sends i
 | `receivers/context.json` | every case | |
 | `receivers/scheduled-jobs.json` | 63 of 64 cases | a handler that returns nothing: Blood has none |
 | `flowcatalyst/sync-bodies.json`, `job-targets.json` | every case | |
-| `openapi/fixture.json`, `openapi/auth.json` | byte for byte | |
+| `openapi/fixture.json`, `openapi/auth.json` | byte for byte, the fixture also with groups | |
 | `auth/mldsa-token.json` | RS256 as written | ML-DSA-65 tokens are refused with `alg` |
 
 ## Known gaps
@@ -130,5 +137,5 @@ pages) is one `seroni.logres.Definitions` literal. `orders-service sync` sends i
 - **A scheduled job must stop by itself.** When its time is up that is reported at once, but the job runs on, and
   keeps its lock, until it returns. A long one asks `std.tasks.scope_cancelled()` now and then.
 - **Firings wait in memory.** One that was answered and still waits when the process is killed does not run.
-- Not built: operation groups, field-worker tokens, form posts, a Redis limiter, limiter metrics, push,
+- Not built: field-worker tokens, form posts, a Redis limiter, limiter metrics, push,
   mail, workflows, tracing, warnings about legacy setting names, dispatch job timers, pools and connection codes.

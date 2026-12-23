@@ -15,6 +15,8 @@ pub struct Route {
     pub operation: Option<Operation> = .None,
     pub limit: Option<Limit> = .None,
     pub once: bool = false,
+    /// What its group found wrong with it. The service does not start with any.
+    pub problems: Vec<str> = [],
 }
 
 pub fn get(id: str, pattern: str, access: Access) -> Route { route(id, .Get, pattern, access) }

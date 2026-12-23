@@ -21,7 +21,11 @@ pub fn Param.or(move p: Param, value: str) -> Param {
 /// It may be there more than once: `?status=A&status=B`.
 pub fn Param.repeated(move p: Param) -> Param { p.required = false; p.many = true; p }
 
-pub struct Failure { pub status: u16, pub code: str, pub message: str }
+pub struct Failure {
+    pub status: u16, pub code: str, pub message: str,
+    /// It is its group's. The route's own with the same status and code takes its place.
+    pub shared: bool = false,
+}
 
 pub struct Operation {
     pub summary: str = "",
@@ -37,15 +41,17 @@ pub struct Operation {
 
 /// Puts the route in the document. Its id is then the name of the function in a generated client.
 pub fn Route.describe(move r: Route, summary: str) -> Route {
-    r.operation = .Some(Operation { summary: summary.clone() })
-    r
+    let (x, o) = edited(move r)
+    o.summary = summary.clone()
+    x.operation = .Some(o)
+    x
 }
 priv fn edited(move r: Route) -> (Route, Operation) {
     let o = match r.operation { .Some(o) => o.clone(), .None => Operation {} }
     (r, o)
 }
 pub fn Route.details(move r: Route, text: str) -> Route { let (x, o) = edited(move r); o.description = text.clone(); x.operation = .Some(o); x }
-pub fn Route.tag(move r: Route, name: str) -> Route { let (x, o) = edited(move r); o.tags.push(name.clone()); x.operation = .Some(o); x }
+pub fn Route.tag(move r: Route, name: str) -> Route { let (x, o) = edited(move r); if !o.tags.contains(name) { o.tags.push(name.clone()) }; x.operation = .Some(o); x }
 /// The type of a path parameter. One that is not declared is a text.
 pub fn Route.path(move r: Route, p: Param) -> Route { let (x, o) = edited(move r); o.path.push(p.clone()); x.operation = .Some(o); x }
 pub fn Route.query(move r: Route, p: Param) -> Route { let (x, o) = edited(move r); o.query.push(p.clone()); x.operation = .Some(o); x }
@@ -62,7 +68,7 @@ pub fn Route.answers(move r: Route, status: u16, answer: Model) -> Route {
 pub fn Route.answers_nothing(move r: Route) -> Route { let (x, o) = edited(move r); o.status = 204; o.answer = .None; x.operation = .Some(o); x }
 pub fn Route.error(move r: Route, status: u16, code: str, message: str) -> Route {
     let (x, o) = edited(move r)
-    o.errors.push(Failure { status, code: code.clone(), message: message.clone() })
+    put_error(mut o.errors, Failure { status, code: code.clone(), message: message.clone() })
     x.operation = .Some(o)
     x
 }
@@ -118,6 +124,7 @@ pub fn operation_problems(routes: Vec<Route>) -> Vec<str> {
         let at = "${http.method_name(r.method)} ${r.pattern}"
         if ids.contains(r.id) { out.push("$at: the id ${r.id} is another route's") }
         ids.push(r.id.clone())
+        for p in r.problems { out.push("$at: $p") }
         if r.limit is .Some(l) && !l.problem().is_empty() { out.push("$at: ${l.problem()}") }
         if r.once && r.access == .Public { out.push("$at: an Idempotency-Key needs to know its caller, and the route is public") }
         let o = match r.operation { .Some(o) => o.clone(), .None => continue }

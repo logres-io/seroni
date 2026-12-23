@@ -1,0 +1,72 @@
+/// Routes that share a path and defaults: a domain (`/api/orders`), or one thing in it
+/// (`/api/orders/{id}`). A group is a value and registers nothing (openapi contract section 14).
+namespace seroni.http
+
+pub struct Group {
+    pub prefix: str,
+    /// Who may read. A write says itself who may, so it can never be open to all who read.
+    pub reads: Access,
+    pub tags: Vec<str> = [],
+    pub path: Vec<Param> = [],
+    pub errors: Vec<Failure> = [],
+    pub max_body: Option<u64> = .None,
+    pub limit: Option<Limit> = .None,
+    pub problems: Vec<str> = [],
+}
+
+pub fn group(prefix: str, reads: Access) -> Group {
+    let g = Group { prefix: prefix.clone(), reads: reads.clone() }
+    g.check("prefix", prefix, false)
+    g
+}
+
+/// A group below this one, with everything this one has. This one stays as it is.
+pub fn Group.group(g: Group, prefix: str) -> Group {
+    let below = g.clone()
+    below.check("prefix", prefix, false)
+    below.prefix = "${g.prefix}$prefix"
+    below
+}
+pub fn Group.tag(move g: Group, name: str) -> Group { if !g.tags.contains(name) { g.tags.push(name.clone()) }; g }
+/// The type of a parameter in the prefix. One that is not declared is a text.
+pub fn Group.path(move g: Group, p: Param) -> Group { g.path.push(p.clone()); g }
+pub fn Group.error(move g: Group, status: u16, code: str, message: str) -> Group {
+    put_error(mut g.errors, Failure { status, code: code.clone(), message: message.clone(), shared: true })
+    g
+}
+pub fn Group.limit(move g: Group, bytes: u64) -> Group { g.max_body = .Some(bytes); g }
+/// All its routes count towards this limit together.
+pub fn Group.rate(move g: Group, limit: Limit) -> Group { g.limit = .Some(limit.clone()); g }
+
+/// A read, for those who may read the group. The suffix is empty or starts with `/`.
+pub fn Group.get(g: Group, id: str, suffix: str) -> Route { g.route(id, .Get, suffix, g.reads) }
+pub fn Group.post(g: Group, id: str, suffix: str, access: Access) -> Route { g.route(id, .Post, suffix, access) }
+pub fn Group.put(g: Group, id: str, suffix: str, access: Access) -> Route { g.route(id, .Put, suffix, access) }
+pub fn Group.patch(g: Group, id: str, suffix: str, access: Access) -> Route { g.route(id, .Patch, suffix, access) }
+pub fn Group.delete(g: Group, id: str, suffix: str, access: Access) -> Route { g.route(id, .Delete, suffix, access) }
+
+/// Any route of the group; also a read that others than the group's readers may do.
+pub fn Group.route(g: Group, id: str, method: http.Method, suffix: str, access: Access) -> Route {
+    let r = seroni.http.route(id, method, "${g.prefix}$suffix", access)
+    r.operation = .Some(Operation { tags: g.tags.clone(), path: g.path.clone(), errors: g.errors.clone() })
+    if g.max_body is .Some(n) { r.max_body = n }
+    r.limit = g.limit.clone()
+    let own = g.clone()
+    own.check("suffix", suffix, true)
+    if g.reads == .Operators && access != .Operators { own.problems.push("the group ${g.prefix} is for operators only, and a route cannot open it") }
+    r.problems = own.problems.clone()
+    r
+}
+
+priv fn Group.check(mut g: Group, what: str, path: str, empty: bool) {
+    if (path.is_empty() && !empty) || (!path.is_empty() && !path.starts_with("/")) || path.ends_with("/") || path.contains("//") {
+        g.problems.push("the $what '$path' of a group must start with / and not end with it")
+    }
+}
+
+/// Takes the place of a group's error with the same status and code. Two of the route's own are a mistake,
+/// which `operation_problems` reports.
+priv fn put_error(mut list: Vec<Failure>, f: Failure) {
+    for i in 0..list.len() { if list[i].shared && list[i].status == f.status && list[i].code == f.code { list[i] = f.clone(); return } }
+    list.push(f.clone())
+}
