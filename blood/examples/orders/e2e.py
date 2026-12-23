@@ -25,7 +25,7 @@ def token(claims):
     return signed + "." + b64(subprocess.run(["openssl", "dgst", "-sha256", "-sign", KEY], input=signed.encode(), check=True, capture_output=True).stdout)
 
 
-codes, seen = {}, []
+codes, seen, reports = {}, [], []
 twist = {"claims": {}, "break": False, "status": 200}
 
 
@@ -49,6 +49,9 @@ class Platform(http.server.BaseHTTPRequestHandler):
         self.answer(404, {})
 
     def do_POST(self):
+        if self.path.startswith("/api/scheduled-jobs/"):
+            reports.append((self.path.removeprefix("/api/scheduled-jobs/instances/"), json.loads(self.rfile.read(int(self.headers["Content-Length"]))), self.headers["Authorization"][:10]))
+            return self.answer(500 if len(reports) == 1 else 200, {})
         form = {k: v[0] for k, v in parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode()).items()}
         seen.append((form, self.headers.get("Authorization")))
         asked = codes.pop(form.get("code"), None)
@@ -208,6 +211,17 @@ try:
     check("so is an event nobody handles", deliver("dj_3", kept, kind="warehouse:shipping:parcel:lost").status, 422)
     raw("POST", f"/orders/{kept}/cancel", json.dumps({"reason": "x"}), Authorization=other, Content_Type="application/json")
     check("a cancelled order is not shipped", (deliver("dj_4", kept).status, order_of(kept)["status"]), (422, "CANCELLED"))
+    def fire(instance, code="orders-summary", secret="whsec"):
+        body = json.dumps({"jobId": "sj_1", "jobCode": code, "instanceId": instance, "firedAt": "2026-10-09T12:00:00Z", "triggerKind": "MANUAL", "tracksCompletion": True})
+        at = str(int(time.time()))
+        return raw("POST", "/fc/scheduled-jobs", body, X_Logres_Signature=hmac.new(secret.encode(), (at + body).encode(), "sha256").hexdigest(), X_Logres_Timestamp=at)
+    check("a forged firing and an unknown job are refused", (fire("i0", secret="guess").status, fire("i0", code="other").status), (401, 404))
+    check("a firing is answered before it runs", (fire("i1").status, len(reports)), (202, 0))
+    for _ in range(60):
+        if len(reports) == 2: break
+        time.sleep(0.1)
+    check("its end is reported, again when the platform failed", [(r[0], r[1]["status"], r[2]) for r in reports], [("i1/complete", "SUCCESS", "Bearer eyJ")] * 2)
+    check("with the job's own result", (reports[-1][1]["result"]["SHIPPED"], reports[-1][1]["result"]["CANCELLED"] > 0), (1, True))
     # Several connections, so several of the service's workers: they share one budget.
     with ThreadPoolExecutor(8) as pool:
         got = list(pool.map(lambda _: Browser().ask("POST", "/orders", {"customer": "A", "quantity": 1}, Authorization=placer)[0], range(80)))

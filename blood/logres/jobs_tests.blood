@@ -1,0 +1,153 @@
+/// conformance/receivers/scheduled-jobs.json, and stopping with jobs that run and wait.
+namespace seroni.logres.jobs_test
+
+shareable service Told { fn runs() -> Vec<str>; fn reports() -> Vec<str> }
+
+/// The jobs' handler, the locks and the platform of one case.
+layer Played(kind: str, arg: str, overlaps: bool, lock: str, refuse: i64): seroni.logres.JobHandlers, seroni.locks.Locks, seroni.logres.JobReports, Told {
+    let ran: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex<Vec<str>>([])
+    let sent: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex<Vec<str>>([])
+
+    fn runs() -> Vec<str> { std.sync.Shared.with_mutex(ran, { mut r => r.clone() }) }
+    fn reports() -> Vec<str> { std.sync.Shared.with_mutex(sent, { mut s => s.clone() }) }
+
+    fn jobs() -> Vec<seroni.logres.Job> { [seroni.logres.Job { code: "nightly-export", overlaps }] }
+    fn run(cx: seroni.Context, f: seroni.logres.Firing) -> Option<str> fails { seroni.Error } {
+        std.sync.Shared.with_mutex(ran, { mut r => r.push(told(cx, f)) })
+        match kind {
+            "success" => .None
+            "result" => .Some(arg.clone())
+            "longString" => .Some("\"${"x".repeat(std.text.parse_u64(arg) ?? 0)}\"")
+            "unserialisable" => .Some("{\"a\":")
+            "hang" => { while !std.tasks.scope_cancelled() { pause() }; .None }
+            "failure" => fail seroni.business_rule("NOTHING", arg)
+            "throwBlank" => fail seroni.business_rule("IllegalStateException", "")
+            _ => fail seroni.internal("", arg)
+        }
+    }
+
+    fn take(key: str, ms: i64) -> Option<seroni.locks.Lease> fails { seroni.locks.Unavailable } {
+        if lock == "down" || lock == "none" || key != "svc:scheduled-job:nightly-export" { fail seroni.locks.Unavailable { why: "no store for $key" } }
+        if lock == "held" { .None } else { .Some(seroni.locks.Lease { key: key.clone(), owner: "me", fence: 7, until: 18000000000000000000 }) }
+    }
+    fn refresh(lease: seroni.locks.Lease, ms: i64) -> Option<seroni.locks.Lease> fails { seroni.locks.Unavailable } { if lock == "lost" { .None } else { .Some(lease.clone()) } }
+    fn release(lease: seroni.locks.Lease) -> bool fails { seroni.locks.Unavailable } { lock != "lost" }
+
+    fn complete(instance: str, body: str) -> bool {
+        std.sync.Shared.with_mutex(sent, { mut s => { s.push("/api/scheduled-jobs/instances/$instance/complete $body"); s.len().to_i64() > refuse } })
+    }
+    fn log(instance: str, level: str, message: str) {}
+}
+
+priv fn pause() { let f = std.sync.WaitFlag.new(); let _ = f.wait_timeout(5000000); std.sync.WaitFlag.close(move f) }
+priv fn or_null(t: Option<str>) -> str { t.clone() ?? "null" }
+
+priv fn told(cx: seroni.Context, f: seroni.logres.Firing) -> str {
+    let at = match f.scheduled_for { .Some(t) => seroni.instant_text(t), .None => "null" }
+    let payload = match f.payload { .Some(p) => match (try std.json.Value.parse(p)) { .Ok(v) => std.json.encode(v), .Err(_) => "bad" }, .None => "null" }
+    let seconds = match f.timeout_ms { .Some(ms) => "${ms / 1000}", .None => "null" }
+    "${f.job}|${f.code}|${f.instance}|$at|${seroni.instant_text(f.fired_at)}|${if f.manual { "MANUAL" } else { "CRON" }}|$payload|${f.tracked}|$seconds|${f.concurrent}|${f.fence is .Some(_)}|${cx.client}|${or_null(cx.execution)}|${or_null(cx.causation)}|${cx.correlation}"
+}
+/// What a case expects of `told`.
+priv fn expected(f: std.json.Cursor) -> str fails { std.json.Bad } {
+    let parts: Vec<str> = []
+    for name in ["jobId", "jobCode", "instanceId", "scheduledFor", "firedAt", "triggerKind"] { parts.push(or_null(f.opt_str(name)?)) }
+    for name in ["payload", "tracksCompletion", "timeoutSeconds", "concurrent", "fencingTokenPresent"] {
+        parts.push(match f.get_field(name)? { .Some(v) => std.json.encode(std.json.Value.parse(std.text.from_utf8_lossy(v.raw()?))?), .None => "null" })
+    }
+    for name in ["contextClient", "executionId", "causationId"] { parts.push(or_null(f.opt_str(name)?)) }
+    let correlation = f.field("correlationId")?.as_str()?
+    parts.push(if correlation == "<generated>" { "made-here" } else { correlation })
+    std.text.join(parts, "|")
+}
+
+priv fn millis(t: Option<str>, default: i64) -> i64 {
+    let text = match t { .Some(x) => x.clone(), .None => return default }
+    if text.ends_with("ms") { std.text.parse_i64(text[..text.len() - 2]) ?? 0 } else { (std.text.parse_i64(text[..text.len() - 1]) ?? 0) * 1000 }
+}
+
+priv fn signed(body: str) -> seroni.http.Head {
+    let head = seroni.http.Head { method: "POST", path: "/fc/scheduled-jobs", query: "" }
+    head.headers.push(("x-flowcatalyst-timestamp", "2026-10-09T12:00:00.000Z"))
+    head.headers.push(("x-flowcatalyst-signature", seroni.logres.signature("whsec-test-only", "2026-10-09T12:00:00.000Z", body)))
+    head
+}
+priv fn receivers() -> seroni.logres.Receivers {
+    // A connection's secret does not open this door.
+    seroni.logres.Receivers {
+        application: "orders", signing: seroni.logres.Signing { secret: "of-the-connection" },
+        job_signing: .Some(seroni.logres.Signing { secret: "whsec-test-only" }),
+    }
+}
+
+test "conformance scheduled jobs: every firing, its run and its reports" {
+    provide { std.sys.Host, std.tasks.PoolTasks, seroni.http.RequestLog.Quiet, seroni.logres.ServiceAccount.Fixed("prn_1"), seroni.logres.JobQueue.Memory(1) } {
+        let cases = std.json.Cursor.new(std.sys.Fs.read_text("../conformance/receivers/scheduled-jobs.json")?).field("cases")?
+        let noon = std.time.parse_rfc3339("2026-10-09T12:00:00Z")?
+        let wrong: Vec<str> = []
+        let ran: u64 = 0
+        while cases.next_elem()? is .Some(c) {
+            let name = c.field("name")?.as_str()?
+            let kind = c.field("handler")?.as_str()?
+            // A Blood handler always returns something or fails.
+            if kind == "null" { continue }
+            ran += 1
+            let body = match c.opt_str("rawBody")? { .Some(b) => b, .None => std.text.from_utf8_lossy(c.field("envelope")?.raw()?) }
+            let head = if c.field("sign")?.as_bool()? { signed(body) } else { seroni.http.Head { method: "POST", path: "", query: "" } }
+            let arg = match c.get_field("arg")? { .Some(v) => std.text.from_utf8_lossy(v.raw()?), _ => "" }
+            let plain = c.opt_str("arg") ?? .None
+            let env = c.field("env")?
+            let times = seroni.logres.JobTimes {
+                timeout_ms: millis(env.opt_str("FLOWCATALYST_RECEIVERS_JOB_TIMEOUT")?, 600000),
+                lease_ms: millis(env.opt_str("FLOWCATALYST_RECEIVERS_JOB_LOCK_LEASE")?, 600000), retry_ms: 10,
+            }
+            let want = c.field("expect")?
+            provide { Played(kind, plain ?? arg, c.field("options")?.as_str()? == "alwaysConcurrent", c.field("lock")?.as_str()?, c.field("completionFailures")?.as_i64()?) } {
+                let bytes = std.bytes.Bytes.new()
+                bytes.push_str(body)
+                let r = provide { seroni.http.StoppedClock(noon) } { try seroni.logres.fired(receivers(), head, bytes, "made-here") }
+                let answer = match r { .Ok(a) => a.clone(), .Err(e) => e.response() }
+                if answer.status.to_u64() != want.field("status")?.as_u64()? { wrong.push("$name: ${answer.status}") }
+                let text = match answer.body { .Text(t) => t.clone(), _ => "" }
+                let expected_body = want.field("body")?
+                if std.json.Cursor.new(text).opt_str("error")? != expected_body.opt_str("error")? { wrong.push("$name: $text") }
+                if answer.status != 400 && std.json.Value.parse(text)? != std.json.Value.parse(std.text.from_utf8_lossy(expected_body.raw()?))? { wrong.push("$name: $text") }
+                if seroni.logres.JobQueue.next(0) is .Some(due) { seroni.logres.run_due(times, due) }
+
+                let runs = Told.runs()
+                if runs.len() != want.field("handlerRuns")?.as_u64()? { wrong.push("$name: ran ${runs.len()} times") }
+                if runs.len() == 1 && runs[0] != expected(want.field("firing")?)? { wrong.push("$name: ${runs[0]}, not ${expected(want.field("firing")?)?}") }
+                let reports = Told.reports()
+                let completions = want.field("completions")?
+                let k: u64 = 0
+                while completions.next_elem()? is .Some(e) {
+                    if k >= reports.len() { wrong.push("$name: a report is missing"); break }
+                    let got = reports[k].strip_prefix("${e.field("path")?.as_str()?} ") ?? "null"
+                    if std.json.Value.parse(got)? != std.json.Value.parse(std.text.from_utf8_lossy(e.field("body")?.raw()?))? { wrong.push("$name: report $k is ${reports[k]}") }
+                    k += 1
+                }
+                if reports.len() != k { wrong.push("$name: ${reports.len()} reports, not $k") }
+            }
+        }
+        assert wrong == []
+        assert ran == 63
+    }
+}
+
+test "a job that runs when the service stops is told so, and one that waits does not run" {
+    provide { std.sys.Host, std.tasks.PoolTasks, seroni.http.RequestLog.Quiet, seroni.logres.JobQueue.Memory(2), Played("hang", "", false, "free", 0) } {
+        let one = seroni.logres.Due { cx: seroni.Context { client: "_platform", correlation: "c" }, firing: seroni.logres.Firing { job: "j", code: "nightly-export", instance: "i1", fired_at: std.sys.Clock.wall(), manual: false, tracked: true } }
+        let start = std.sys.Clock.now()
+        scope {
+            let running = fork { seroni.logres.run_due(seroni.logres.JobTimes {}, one) }
+            while Told.runs().is_empty() { pause() }
+            seroni.logres.JobQueue.stop()
+            std.tasks.Task.join_ok(move running)
+        }
+        assert std.sys.Clock.now() - start < 2000000000
+        seroni.logres.run_due(seroni.logres.JobTimes {}, one)
+        assert Told.runs().len() == 1
+        assert Told.reports().len() == 2
+        for r in Told.reports() { assert r.contains("interrupted: the application is stopping") }
+    }
+}

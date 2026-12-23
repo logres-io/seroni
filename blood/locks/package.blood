@@ -1,0 +1,7 @@
+/// Locks: one holder at a time for a bounded time, across every copy of a service.
+Package {
+    name: "seroni.locks"
+    version: "0.1.0"
+    caps: [.Clock, .Random]
+    test_caps: [.Clock, .Random, .Fs, .Env, .Net, .Process, .Stdio, .Tty, .Scheduler]
+}

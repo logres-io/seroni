@@ -71,8 +71,9 @@ priv fn start() needs {
     let public = values.flag("http.public") catch { e => fail not_started("$e") }
 
     let config = sql.pg.PoolConfig.from_pg(pg.Config.from_url(url.reveal()) catch { _ => fail not_started("database.instances.main.url is not a PostgreSQL URL") })
-    // A handler never holds a connection while the session store takes one.
-    config.max_size = workers
+    let times = seroni.logres.JobTimes {}
+    // A request holds one connection at a time; a job may need a second one to keep its lock.
+    config.max_size = workers + 2 * times.workers
     config.idle_ttl_ns = 60000000000
     config.test_on_checkout = true
     let pool = sql.pg.Pool.open(config) catch { e => fail not_started("$e") }
@@ -84,14 +85,10 @@ priv fn start() needs {
     client.allow_private_ips = local
     provide { http.DnsLookup, seroni.http.CrossOrigin.Allow(cors), seroni.http.Limiters.Memory(100000) } {
         provide { http.ClientFetch(client) } {
-            provide { seroni.auth.Platform.Remote(issuer.clone()), seroni.auth.Permissions.ByRole(grants()), seroni.auth.database.Store(pool), seroni.idempotency.database.Store(pool, seroni.http.KeyTimes {}), OrdersApi(pool), Parcels(pool) } {
+            provide { seroni.auth.Platform.Remote(issuer.clone()), seroni.auth.Permissions.ByRole(grants()), seroni.auth.database.Store(pool), seroni.idempotency.database.Store(pool, seroni.http.KeyTimes {}), OrdersApi(pool), Parcels(pool), Jobs(pool), seroni.locks.database.Store(pool), seroni.logres.JobQueue.Memory(100) } {
                 provide { seroni.auth.Keys.Remote, seroni.logres.ServiceAccount.Remote(own_id, own_secret) } {
-                    provide { seroni.logres.WithReceivers(receivers), seroni.auth.WithSignIn(sign_in), seroni.auth.Browser(sign_in, "orders") } {
-                        seroni.http.serve(seroni.http.Listen { port, workers, public }) catch {
-                            std.sys.IoError { kind, path } => fail not_started(std.text.show(std.sys.io(kind, path)))
-                            seroni.http.NoDocument { problems } => fail not_started(std.text.join(problems, "\n  "))
-                            _ => fail not_started("two routes conflict")
-                        }
+                    provide { seroni.logres.JobReports.Remote(issuer.clone()), seroni.logres.WithReceivers(receivers), seroni.logres.WithJobs(receivers), seroni.auth.WithSignIn(sign_in), seroni.auth.Browser(sign_in, "orders") } {
+                        seroni.logres.serve_with_jobs(seroni.http.Listen { port, workers, public }, times) catch { e => fail not_started(std.text.join(e.problems, "\n  ")) }
                     }
                 }
             }
@@ -114,6 +111,7 @@ priv fn migrate_all(pool: sql.pg.Pool) needs {
     defer sql.pg.Pool.release(pool, move lease)
     let all = seroni.data.outbox_migrations()
     for m in seroni.auth.database.migrations() { all.push(m.clone()) }
+    for m in seroni.locks.database.migrations() { all.push(m.clone()) }
     for m in seroni.logres.migrations() { all.push(m.clone()) }
     for m in seroni.idempotency.database.migrations() { all.push(m.clone()) }
     for m in migrations() { all.push(m.clone()) }

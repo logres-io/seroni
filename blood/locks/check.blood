@@ -1,0 +1,28 @@
+/// What every store must do (locks contract section 3). A store's own test calls this.
+namespace seroni.locks
+
+/// What is wrong with the provided store; nothing when all is well. It waits for a short lease to end.
+pub fn check_locks(wait: |i64| -> ()) -> Vec<str> needs { Locks } fails { Unavailable } {
+    let bad: Vec<str> = []
+    let a = service_key("check")
+    let first = match Locks.take(a, 60000)? { .Some(l) => l, .None => return ["a free lock was not given"] }
+    if Locks.take(a, 60000)? is .Some(_) { bad.push("a held lock was given again") }
+    match Locks.take(client_key("acme", "check"), 60000)? { .Some(l) => { let _ = Locks.release(l)? }, .None => bad.push("a client's lock is the service's") }
+    match Locks.refresh(first, 60000)? {
+        .Some(l) => if l.fence != first.fence || l.owner != first.owner { bad.push("a refresh changed who holds the lock") }
+        .None => bad.push("a held lock could not be refreshed")
+    }
+    if !Locks.release(first)? { bad.push("a held lock could not be released") }
+    if Locks.release(first)? { bad.push("a lock was released twice") }
+    if Locks.refresh(first, 60000)? is .Some(_) { bad.push("a released lock was refreshed") }
+    let short = match Locks.take(a, 100)? { .Some(l) => l, .None => return ["a released lock was not given"] }
+    if short.fence <= first.fence { bad.push("the fencing token did not rise after a release") }
+    wait(150)
+    if Locks.refresh(short, 60000)? is .Some(_) { bad.push("a lease that ended was refreshed") }
+    if Locks.release(short)? { bad.push("a lease that ended was released") }
+    let next = match Locks.take(a, 60000)? { .Some(l) => l, .None => return ["a lock whose lease ended was not given"] }
+    if next.fence <= short.fence { bad.push("the fencing token did not rise after a lease ended") }
+    if Locks.release(short)? { bad.push("an old holder released the lock of the new one") }
+    if !Locks.release(next)? { bad.push("the new holder had lost its lock") }
+    bad
+}

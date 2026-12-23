@@ -1,0 +1,56 @@
+/// Locks in PostgreSQL (locks contract section 5): the statements and the table of every other language of the
+/// framework, so their copies and this one exclude each other on one database.
+namespace seroni.locks.database
+
+/// The table, under the module name that every language records.
+pub fn migrations() -> Vec<seroni.data.Migration> {
+    [seroni.data.Migration { module: "locks-database", file: "V0001__create_lock_table.sql", sql: r"CREATE SEQUENCE fw_lock_fence;
+CREATE TABLE fw_lock (
+    lock_key      text        PRIMARY KEY,
+    owner_token   text,
+    fencing_token bigint      NOT NULL,
+    expires_at    timestamptz NOT NULL
+);
+" }]
+}
+
+pub layer Store(pool: sql.pg.Pool): seroni.locks.Locks needs {
+    std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} {
+    fn take(key: str, ms: i64) -> Option<seroni.locks.Lease> fails { seroni.locks.Unavailable } {
+        if seroni.locks.refusal(key, ms) is .Some(why) { fail down(why) }
+        let owner = seroni.locks.new_owner()?
+        let until = seroni.locks.until(ms)
+        let rows = run(pool, seroni.data.Statement.new("INSERT INTO fw_lock (lock_key, owner_token, fencing_token, expires_at)
+VALUES ($$1, $$2, nextval('fw_lock_fence'), clock_timestamp() + $$3 * interval '1 millisecond')
+ON CONFLICT (lock_key) DO UPDATE
+   SET owner_token = EXCLUDED.owner_token,
+       fencing_token = EXCLUDED.fencing_token,
+       expires_at = EXCLUDED.expires_at
+ WHERE fw_lock.expires_at <= clock_timestamp()
+RETURNING fencing_token").bind(key).bind(owner).bind(ms))?
+        if rows.is_empty() { return .None }
+        .Some(seroni.locks.Lease { key: key.clone(), owner, fence: rows[0].i64(0) catch { e => fail down("$e") }, until })
+    }
+    fn refresh(lease: seroni.locks.Lease, ms: i64) -> Option<seroni.locks.Lease> fails { seroni.locks.Unavailable } {
+        if seroni.locks.refusal(lease.key, ms) is .Some(why) { fail down(why) }
+        let until = seroni.locks.until(ms)
+        let rows = run(pool, seroni.data.Statement.new("UPDATE fw_lock SET expires_at = clock_timestamp() + $$1 * interval '1 millisecond'
+ WHERE lock_key = $$2 AND owner_token = $$3 AND fencing_token = $$4 AND expires_at > clock_timestamp() RETURNING 1").bind(ms).bind(lease.key).bind(lease.owner).bind(lease.fence))?
+        if rows.is_empty() { return .None }
+        .Some(seroni.locks.Lease { key: lease.key.clone(), owner: lease.owner.clone(), fence: lease.fence, until })
+    }
+    fn release(lease: seroni.locks.Lease) -> bool fails { seroni.locks.Unavailable } {
+        !run(pool, seroni.data.Statement.new("UPDATE fw_lock SET owner_token = NULL, expires_at = clock_timestamp()
+ WHERE lock_key = $$1 AND owner_token = $$2 AND fencing_token = $$3 AND expires_at > clock_timestamp() RETURNING 1").bind(lease.key).bind(lease.owner).bind(lease.fence))?.is_empty()
+    }
+}
+
+priv fn down(why: str) -> seroni.locks.Unavailable { seroni.locks.Unavailable { why: why.clone() } }
+
+priv fn run(pool: sql.pg.Pool, s: seroni.data.Statement) -> Vec<seroni.data.Row>
+    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { seroni.locks.Unavailable } {
+    let lease = pool.acquire() catch { e => fail down("$e") }
+    defer sql.pg.Pool.release(pool, move lease)
+    seroni.data.query(mut lease.conn, s) catch { e => fail down("$e") }
+}

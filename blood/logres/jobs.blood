@@ -1,0 +1,392 @@
+/// Scheduled jobs: the platform says that one is due. The answer is 202 at once; the work follows, under a
+/// lock, and its end is reported (flowcatalyst contract, "Scheduled-job firings").
+namespace seroni.logres
+
+@derive(Eq, Show)
+pub struct Job {
+    pub code: str,
+    /// Its runs may overlap, so it takes no lock. A firing that asks for an exclusive run is then refused.
+    pub overlaps: bool = false,
+}
+
+pub struct Firing {
+    pub job: str,
+    pub code: str,
+    pub instance: str,
+    pub scheduled_for: Option<std.time.Timestamp> = .None,
+    pub fired_at: std.time.Timestamp,
+    /// A person started it; else its schedule did.
+    pub manual: bool,
+    /// JSON.
+    pub payload: Option<str> = .None,
+    pub tracked: bool,
+    pub timeout_ms: Option<i64> = .None,
+    pub concurrent: bool = false,
+    /// Of the lock it runs under.
+    pub fence: Option<i64> = .None,
+}
+
+/// What a service does when a job is due.
+pub shareable service JobHandlers {
+    fn jobs() -> Vec<Job>
+    /// Gives the result to report as JSON, if any. A handler cannot be stopped from outside: a long one asks
+    /// `std.tasks.scope_cancelled()` now and then, which says that its time is up, its lock is gone or the
+    /// service stops. Until it returns, the job does not run again.
+    fn run(cx: seroni.Context, firing: Firing) -> Option<str> fails { seroni.Error }
+}
+
+pub struct JobTimes {
+    /// For a job whose firing names no time.
+    pub timeout_ms: i64 = 600000,
+    /// Refreshed at every third of it.
+    pub lease_ms: i64 = 600000,
+    /// Before a report is sent again; twice as long each time.
+    pub retry_ms: i64 = 1000,
+    /// How many run at once in this process.
+    pub workers: u64 = 4,
+}
+
+pub fn JobTimes.problems(t: JobTimes) -> Vec<str> {
+    let out: Vec<str> = []
+    if t.timeout_ms <= 0 { out.push("logres.receivers.job-timeout must be positive") }
+    if t.lease_ms < 1000 || t.lease_ms > 86400000 { out.push("logres.receivers.job-lock-lease must be 1 s to 24 h") }
+    if t.retry_ms < 0 || t.retry_ms > 60000 { out.push("logres.receivers.completion-retry-delay must be 0 to 1 m") }
+    if t.workers == 0 { out.push("at least one job must be able to run") }
+    out
+}
+
+/// Everything wrong with the jobs a service names.
+pub fn job_problems(jobs: Vec<Job>) -> Vec<str> {
+    let out: Vec<str> = []
+    let seen: Vec<str> = []
+    for j in jobs {
+        if !is(JOB_CODE, j.code) { out.push("'${j.code}' is not the code of a scheduled job") }
+        if seen.contains(j.code) { out.push("the scheduled job ${j.code} is named twice") }
+        seen.push(j.code.clone())
+    }
+    out
+}
+
+/// A firing that was answered and now waits for its turn.
+pub struct Due { pub cx: seroni.Context, pub firing: Firing }
+
+pub shareable service JobQueue {
+    /// Whether there was room.
+    fn offer(move due: Due) -> bool
+    fn next(wait_ns: u64) -> Option<Due>
+    fn stop()
+    fn stopping() -> bool
+}
+
+/// In this process. A firing that waits here when the process dies is not run; the platform sees no end of it.
+pub layer JobQueue.Memory(room: u64): JobQueue needs { std.sys.Clock } {
+    let waiting: std.sync.Shared<std.sync.Mutex<Vec<Due>>> = std.sync.Shared.new_mutex<Vec<Due>>([])
+    let ending: std.sync.Atomic<bool> = std.sync.Atomic.new<bool>(false)
+
+    fn offer(move due: Due) -> bool {
+        // Decided under the lock, so nothing is taken after the last worker looked.
+        std.sync.Shared.with_mutex(waiting, { mut w => {
+            if w.len() >= room || std.sync.Atomic.load(ending, .Acquire) { return false }
+            w.push(move due)
+            true
+        } })
+    }
+    fn next(wait_ns: u64) -> Option<Due> {
+        let first = std.sync.Shared.with_mutex(waiting, { mut w => match (try w.remove(0)) { .Ok(d) => .Some(d), .Err(_) => .None } })
+        if first is .None && !std.sync.Atomic.load(ending, .Acquire) { std.sys.Clock.sleep(std.time.nanos(wait_ns)) }
+        first
+    }
+    fn stop() { std.sync.Shared.with_mutex(waiting, { mut _w => std.sync.Atomic.store(ending, true, .Release) }) }
+    fn stopping() -> bool { std.sync.Atomic.load(ending, .Acquire) }
+}
+
+/// Tells the platform about a run.
+pub shareable service JobReports {
+    /// Sends how it ended, once. Whether the platform took it.
+    fn complete(instance: str, body: str) -> bool
+    /// Adds a line to the run's log, if it can. The level is `DEBUG`, `INFO`, `WARN` or `ERROR`.
+    fn log(instance: str, level: str, message: str)
+}
+
+pub layer JobReports.Remote(platform: str): JobReports needs { ServiceAccount, http.Client, seroni.http.RequestLog } {
+    fn complete(instance: str, body: str) -> bool { post("$platform/api/scheduled-jobs/instances/$instance/complete", body) }
+    fn log(instance: str, level: str, message: str) {
+        let _ = post("$platform/api/scheduled-jobs/instances/$instance/log", "{\"level\":${std.json.encode(level)},\"message\":${std.json.encode(first_chars(message, MOST))}}")
+    }
+}
+
+priv fn post(url: str, body: str) -> bool needs { ServiceAccount, http.Client, seroni.http.RequestLog } {
+    let token = ServiceAccount.token() catch { e => { seroni.http.RequestLog.line("warning $url was not called: ${e.why}"); return false } }
+    let request = try {
+        http.ClientRequest.post(url).with_text_body(body)
+            .with_timeout(http.ClientTimeout { connect_ms: 10000, headers_ms: 10000, total_ms: 10000, idle_ms: 10000 })
+            .with_header("Content-Type", "application/json")?.with_header("Authorization", "Bearer $token")?
+    } catch { _ => return false }
+    let answer = http.Client.execute(request) catch { e => { seroni.http.RequestLog.line("warning $url: $e"); return false } }
+    if answer.status >= 200 && answer.status < 300 { return true }
+    seroni.http.RequestLog.line("warning $url answered ${answer.status}")
+    false
+}
+
+priv const JOB_CODE: str = "[A-Za-z0-9._:-]{1,186}"
+priv const JOBS: str = "logres.scheduled-jobs"
+/// Characters of JSON in a report, and of a line in a log.
+priv const MOST: u64 = 10000
+
+/// Adds `POST {prefix}/scheduled-jobs` to the service's own routes. `serve_with_jobs` runs what comes in.
+pub layer WithJobs(receivers: Receivers): seroni.http.Api needs {
+    seroni.http.Api, JobHandlers, JobQueue, ServiceAccount, seroni.http.RequestLog, std.sys.Clock
+} {
+    fn routes() -> Vec<seroni.http.Route> {
+        let all = own_routes()
+        if !JobHandlers.jobs().is_empty() { all.push(seroni.http.post(JOBS, "${receivers.prefix}/scheduled-jobs", .Public)) }
+        all
+    }
+    fn handle(call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } {
+        if call.route != JOBS { return own_handle(call)? }
+        fired(receivers, call.head, call.body, call.correlation)?
+    }
+}
+
+/// One firing, from its signature to its answer. The work is left to the queue.
+pub fn fired(r: Receivers, head: seroni.http.Head, body: std.bytes.Bytes, correlation: str) -> http.Response
+    needs { JobHandlers, JobQueue, ServiceAccount, seroni.http.RequestLog, std.sys.Clock } fails { seroni.http.Refused } {
+    let signing = match r.job_signing { .Some(s) => s, .None => r.signing }
+    authenticate(signing, head, body)?
+    let text = std.text.from_utf8_slice(body.view_of()) catch { _ => fail bad("the scheduled-job envelope is not text") }
+    if !is_strict_object(text) { fail bad("the scheduled-job envelope must be one JSON object with unique keys") }
+    let (firing, own) = try { firing_of(std.json.Cursor.new(text))? } catch {
+        std.json.Bad { .. } => fail bad("the scheduled-job envelope is malformed")
+        Reject { reason } => fail bad("the scheduled-job envelope is malformed: $reason")
+    }
+    if ![j.code.clone() for j in JobHandlers.jobs()].contains(firing.code) {
+        fail seroni.http.Refused.new(404, "NOT_FOUND", "no handler for scheduled job ${firing.code}")
+    }
+    let cx = context_of(r, "_platform", firing.instance, own ?? "", correlation)?
+    let named = "${firing.code} instance=${firing.instance}"
+    if !JobQueue.offer(Due { cx, firing }) {
+        seroni.http.RequestLog.line("error scheduled job $named was not taken: the service stops, or too many wait")
+        fail seroni.http.unavailable("the service takes no scheduled jobs now")
+    }
+    http.Response.text(202, "{\"ok\":true}").with_content_type("application/json")
+}
+
+/// The firing, and the correlation id that came with it.
+priv fn firing_of(env: std.json.Cursor) -> (Firing, Option<str>) fails { std.json.Bad, Reject } {
+    let kind = env.field("triggerKind")?.as_str()?
+    if kind != "CRON" && kind != "MANUAL" { fail reject("triggerKind must be CRON or MANUAL") }
+    let f = Firing {
+        job: matching(env, "jobId", "[A-Za-z0-9._:-]{1,128}")?, code: matching(env, "jobCode", JOB_CODE)?,
+        // It goes into an address of the platform.
+        instance: matching(env, "instanceId", "[A-Za-z0-9._:-]{1,128}")?,
+        fired_at: moment("firedAt", env.field("firedAt")?.as_str()?)?, manual: kind == "MANUAL",
+        tracked: env.field("tracksCompletion")?.as_bool()?,
+    }
+    if optional(env, "scheduledFor")? is .Some(t) { f.scheduled_for = .Some(moment("scheduledFor", t)?) }
+    if env.get_field("concurrent")? is .Some(v) && v.kind()? != .Null { f.concurrent = v.as_bool()? }
+    if env.get_field("timeoutSeconds")? is .Some(v) && v.kind()? != .Null {
+        let seconds = v.as_i64()?
+        if seconds < 1 || seconds > 31536000 { fail reject("timeoutSeconds must be a positive integer") }
+        f.timeout_ms = .Some(seconds * 1000)
+    }
+    if env.get_field("payload")? is .Some(v) { f.payload = json_of(v) }
+    (f, optional(env, "correlationId")?)
+}
+priv fn matching(env: std.json.Cursor, name: str, pattern: str) -> str fails { std.json.Bad, Reject } {
+    let v = env.field(name)?.as_str()?
+    if !is(pattern, v) { fail reject("$name is not well formed") }
+    v
+}
+priv fn moment(name: str, text: str) -> std.time.Timestamp fails { Reject } {
+    std.time.parse_rfc3339(text) catch { _ => fail reject("$name must be an RFC 3339 time") }
+}
+
+/// `seroni.http.serve`, and the scheduled jobs beside it. When the service stops, jobs are told to stop too,
+/// and those that wait are reported as not run. It fails with everything that kept it from serving.
+pub fn serve_with_jobs(at: seroni.http.Listen, times: JobTimes)
+    needs {
+        JobHandlers, JobQueue, JobReports, seroni.locks.Locks, seroni.http.Api, seroni.http.Callers, seroni.http.CrossOrigin, seroni.http.Limiters,
+        seroni.http.KeptAnswers, seroni.http.RequestLog, seroni.Ids, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.tasks.Tasks
+    }
+    fails { seroni.http.NoDocument } {
+    let problems = job_problems(JobHandlers.jobs())
+    for p in times.problems() { problems.push(p.clone()) }
+    if !problems.is_empty() { fail seroni.http.NoDocument { problems } }
+    scope {
+        let working = fork { let _ = std.tasks.run_workers<bool>(times.workers, |_k: u64| -> bool { work(times); true }) }
+        problems = serve_then_stop(at)
+        std.tasks.Task.join_ok(move working)
+    }
+    if !problems.is_empty() { fail seroni.http.NoDocument { problems } }
+}
+
+/// Why it could not serve; nothing after an orderly stop.
+priv fn serve_then_stop(at: seroni.http.Listen) -> Vec<str>
+    needs {
+        JobQueue, seroni.http.Api, seroni.http.Callers, seroni.http.CrossOrigin, seroni.http.Limiters, seroni.http.KeptAnswers,
+        seroni.http.RequestLog, seroni.Ids, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.tasks.Tasks
+    } {
+    defer JobQueue.stop()
+    seroni.http.serve(at) catch {
+        std.sys.IoError { kind, path } => return [std.text.show(std.sys.io(kind, path))]
+        seroni.http.NoDocument { problems } => return problems.clone()
+        _ => return ["two routes conflict"]
+    }
+    []
+}
+
+priv const LOOK: u64 = 100000000
+
+priv fn work(times: JobTimes) needs { JobHandlers, JobQueue, JobReports, seroni.locks.Locks, seroni.http.RequestLog, std.sys.Clock, std.tasks.Tasks } {
+    loop {
+        // What waits when the service stops is taken once more, to report that it did not run.
+        let last = JobQueue.stopping()
+        match JobQueue.next(LOOK) {
+            .Some(due) => run_due(times, due)
+            .None => if last { return }
+        }
+    }
+}
+
+@derive(Copy, Eq, Show)
+priv enum End { Returned, TimedOut, LockLost, Stopping }
+
+/// Runs one firing to its end and reports it.
+pub fn run_due(times: JobTimes, due: Due) needs {
+    JobHandlers, JobQueue, JobReports, seroni.locks.Locks, seroni.http.RequestLog, std.sys.Clock, std.tasks.Tasks
+} {
+    let f = due.firing
+    let named = "${f.code} instance=${f.instance} correlation=${due.cx.correlation}"
+    let alone = !f.concurrent
+    if alone && [j.code.clone() for j in JobHandlers.jobs() if j.overlaps].contains(f.code) {
+        seroni.http.RequestLog.line("error scheduled job $named was not run: it takes no lock, and the platform asked for an exclusive run")
+        return report(times, f, "FAILURE", .Some("{\"skipped\":true,\"reason\":\"not-registered-for-exclusive-run\"}"))
+    }
+    if JobQueue.stopping() { return report(times, f, "FAILURE", .Some(error_of(STOPPING))) }
+    let lease: Option<seroni.locks.Lease> = .None
+    if alone {
+        lease = seroni.locks.Locks.take(seroni.locks.service_key("scheduled-job:${f.code}"), times.lease_ms) catch { e => {
+            seroni.http.RequestLog.line("error scheduled job $named was not run: ${e.why}")
+            return report(times, f, "FAILURE", .Some(error_of("the overlap lock could not be taken; the job did not run")))
+        } }
+        match lease {
+            .Some(l) => f.fence = .Some(l.fence)
+            .None => {
+                seroni.http.RequestLog.line("scheduled job $named was skipped: another run holds its lock")
+                return report(times, f, "FAILURE", .Some("{\"skipped\":true,\"reason\":\"lock-held\"}"))
+            }
+        }
+    }
+
+    let limit = f.timeout_ms ?? times.timeout_ms
+    let deadline = std.sys.Clock.now() + limit.to_u64() * 1000000
+    let done = std.sync.WaitFlag.new()
+    let result: Option<std.Result<Option<str>, seroni.Error>> = .None
+    let end: End = .Returned
+    scope {
+        let handler = fork {
+            defer done.notify_all()
+            JobHandlers.run(due.cx, f)?
+        }
+        end = watch(times, done, mut lease, .Some(deadline))
+        if end == .Returned {
+            result = .Some(std.tasks.Task.join(move handler))
+        } else {
+            std.tasks.Task.cancel(move handler)
+            let why = match end { .TimedOut => "timed out after ${short(limit)}", .LockLost => LOST, _ => STOPPING }
+            seroni.http.RequestLog.line("error scheduled job $named: $why")
+            report(times, f, "FAILURE", .Some(error_of(why)))
+            // The lock is kept until the handler returns: the next run must not start beside it.
+            let _ = watch(times, done, mut lease, .None)
+        }
+    }
+    std.sync.WaitFlag.close(move done)
+    let kept = let_go(lease, named)
+    let ran = match result { .Some(r) => r, .None => return }
+    if !kept {
+        seroni.http.RequestLog.line("error scheduled job $named: $LOST")
+        return report(times, f, "FAILURE", .Some(error_of(LOST)))
+    }
+    match ran {
+        .Ok(value) => report(times, f, "SUCCESS", value.clone())
+        .Err(e) => {
+            let why = if !e.cause.is_empty() { e.cause } else if !e.message.is_empty() { e.message } else { e.code }
+            seroni.http.RequestLog.line("error scheduled job $named failed: ${e.kind.text()} ${e.code} $why")
+            report(times, f, "FAILURE", .Some(error_of(why)))
+        }
+    }
+}
+
+priv const STOPPING: str = "interrupted: the application is stopping"
+priv const LOST: str = "the overlap lock was lost while the job ran"
+
+priv fn short(ms: i64) -> str { if ms % 1000 == 0 { "${ms / 1000}s" } else { "${ms}ms" } }
+priv fn error_of(why: str) -> str { "{\"error\":${std.json.encode(why)}}" }
+
+/// Waits until the handler returned, and refreshes the lock meanwhile. With a deadline it also gives up at
+/// the deadline, when the lock is lost and when the service stops.
+priv fn watch(times: JobTimes, done: std.sync.WaitFlag, mut lease: Option<seroni.locks.Lease>, deadline: Option<u64>) -> End
+    needs { JobQueue, seroni.locks.Locks, std.sys.Clock } {
+    let third = times.lease_ms.to_u64() * 1000000 / 3
+    let refresh_at = std.sys.Clock.now() + third
+    loop {
+        let now = std.sys.Clock.now()
+        let wait = std.num.min(LOOK, third)
+        if deadline is .Some(d) { wait = std.num.min(wait, if d > now { d - now } else { 0 }) }
+        if done.wait_timeout(wait) { return .Returned }
+        now = std.sys.Clock.now()
+        if deadline is .Some(d) {
+            if JobQueue.stopping() { return .Stopping }
+            if now >= d { return .TimedOut }
+        }
+        if lease is .Some(held) && now >= refresh_at {
+            match (try seroni.locks.Locks.refresh(held, times.lease_ms)) {
+                .Ok(.Some(l)) => { lease = .Some(l.clone()); refresh_at = now + third }
+                .Ok(.None) => { lease = .None; if deadline is .Some(_) { return .LockLost } }
+                // Nobody else can have it before the lease ends, so there is time to ask again.
+                .Err(_) => if held.over() { lease = .None; if deadline is .Some(_) { return .LockLost } } else { refresh_at = now + std.num.min(third, 1000000000) }
+            }
+        }
+    }
+}
+
+/// Releases the lock. False when it was not held to the end.
+priv fn let_go(lease: Option<seroni.locks.Lease>, named: str) -> bool needs { seroni.locks.Locks, seroni.http.RequestLog, std.sys.Clock } {
+    let held = match lease { .Some(l) => l, .None => return true }
+    let in_time = !held.over()
+    let released = seroni.locks.Locks.release(held) catch { e => {
+        seroni.http.RequestLog.line("warning the lock of scheduled job $named could not be released: ${e.why}")
+        true
+    } }
+    in_time && released
+}
+
+/// Tells the platform how a run ended, when it wants to know: four times at most.
+priv fn report(times: JobTimes, f: Firing, status: str, result: Option<str>) needs { JobReports, seroni.http.RequestLog, std.sys.Clock } {
+    if !f.tracked { return }
+    let body = match result { .Some(json) => "{\"result\":${fitting(json)},\"status\":\"$status\"}", .None => "{\"status\":\"$status\"}" }
+    let pause = times.retry_ms
+    for attempt in 0..4 {
+        if attempt > 0 { std.sys.Clock.sleep(std.time.millis(pause)); pause = pause * 2 }
+        if JobReports.complete(f.instance, body) { return }
+    }
+    seroni.http.RequestLog.line("error the end of scheduled job ${f.code} instance=${f.instance} could not be reported: $status")
+}
+
+/// The result as the platform takes it: JSON, and not too much of it.
+priv fn fitting(json: str) -> str {
+    let c = std.json.Cursor.new(json)
+    c.skip_value() catch { _ => return "{\"unserialisable\":true}" }
+    if !c.at_end() { return "{\"unserialisable\":true}" }
+    if json.char_count() <= MOST { return json.clone() }
+    "{\"truncated\":true,\"preview\":${std.json.encode(first_chars(json, MOST))}}"
+}
+
+priv fn first_chars(text: str, most: u64) -> str {
+    let count: u64 = 0
+    for (at, _c) in std.text.char_indices(text) {
+        if count == most { return text[..at].clone() }
+        count += 1
+    }
+    text.clone()
+}

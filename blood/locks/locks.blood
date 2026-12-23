@@ -1,0 +1,98 @@
+/// Locks (locks contract). A holder can lose its lock without knowing it, by a pause or a network split, so
+/// every lease carries a fencing token: what the work writes to should refuse a lower one than it has seen.
+namespace seroni.locks
+
+@derive(Eq, Show)
+pub struct Lease {
+    pub key: str,
+    pub owner: str,
+    /// Higher at every acquisition of the key.
+    pub fence: i64,
+    /// By the holder's own clock (`std.sys.Clock.now`), and never later than the store's expiry.
+    pub until: u64,
+}
+
+pub fn Lease.over(l: Lease) -> bool needs { std.sys.Clock } { std.sys.Clock.now() >= l.until }
+
+/// The store could not be reached: nobody knows who holds the lock. That it is taken is not a failure.
+@derive(Eq, Show)
+pub struct Unavailable { pub why: str }
+
+pub shareable service Locks {
+    /// `.None` when it is held, also by the caller itself. A lease is 100 ms to 24 h.
+    fn take(key: str, ms: i64) -> Option<Lease> fails { Unavailable }
+    /// The same lease with a new end, or `.None` when it is lost.
+    fn refresh(lease: Lease, ms: i64) -> Option<Lease> fails { Unavailable }
+    /// Whether it was still held.
+    fn release(lease: Lease) -> bool fails { Unavailable }
+}
+
+/// The key of a lock of the whole service.
+pub fn service_key(name: str) -> str { "svc:$name" }
+/// The key of a lock of one client.
+pub fn client_key(client: str, name: str) -> str { "client:$client:$name" }
+
+/// Everything wrong with a key or the length of a lease.
+pub fn refusal(key: str, ms: i64) -> Option<str> {
+    let rest = key.strip_prefix("client:") ?? ""
+    let colon = rest.find(":") ?? 0
+    let name = if colon > 0 { rest[colon + 1..].clone() } else { key.strip_prefix("svc:") ?? "" }
+    if name.is_empty() || name.len() > 200 || !is_name(name) { return .Some("'$key' is not the key of a lock: a name is 1 to 200 of A-Z a-z 0-9 . _ : -") }
+    if ms < 100 || ms > 86400000 { return .Some("a lease is 100 ms to 24 h, not $ms ms") }
+    .None
+}
+
+priv fn is_name(s: str) -> bool {
+    for c in std.text.chars(s) {
+        let u: u32 = c
+        let fine = (u >= 48 && u <= 57) || (u >= 65 && u <= 90) || (u >= 97 && u <= 122) || u == 46 || u == 95 || u == 58 || u == 45
+        if !fine { return false }
+    }
+    true
+}
+
+/// A new name for a holder: 128 random bits.
+pub fn new_owner() -> str needs { std.sys.Random } fails { Unavailable } {
+    std.enc.hex_str(std.sys.Random.bytes(16) catch { _ => fail Unavailable { why: "no system randomness" } })
+}
+
+/// The end of a lease that is asked for now. Read it before the store is asked.
+pub fn until(ms: i64) -> u64 needs { std.sys.Clock } { std.sys.Clock.now() + ms.to_u64() * 1000000 }
+
+/// Locks within this process only: for a service that runs once, and for tests.
+pub layer Locks.Memory: Locks needs { std.sys.Clock, std.sys.Random } {
+    let held: std.sync.Shared<std.sync.Mutex<Vec<Lease>>> = std.sync.Shared.new_mutex<Vec<Lease>>([])
+    let fences: std.sync.Atomic<i64> = std.sync.Atomic.new<i64>(0)
+
+    fn take(key: str, ms: i64) -> Option<Lease> fails { Unavailable } {
+        if refusal(key, ms) is .Some(why) { fail Unavailable { why } }
+        let owner = new_owner()?
+        let now = std.sys.Clock.now()
+        let end = until(ms)
+        std.sync.Shared.with_mutex(held, { mut h => {
+            for l in h { if l.key == key && now < l.until { return .None } }
+            h = [l.clone() for l in h if l.key != key && now < l.until]
+            let lease = Lease { key: key.clone(), owner: owner.clone(), fence: fences.fetch_add(1, .AcqRel) + 1, until: end }
+            h.push(lease.clone())
+            .Some(lease)
+        } })
+    }
+    fn refresh(lease: Lease, ms: i64) -> Option<Lease> fails { Unavailable } {
+        let now = std.sys.Clock.now()
+        let end = until(ms)
+        std.sync.Shared.with_mutex(held, { mut h => {
+            for i in 0..h.len() {
+                if h[i].owner == lease.owner && now < h[i].until { h[i].until = end; return .Some(h[i].clone()) }
+            }
+            .None
+        } })
+    }
+    fn release(lease: Lease) -> bool fails { Unavailable } {
+        let now = std.sys.Clock.now()
+        std.sync.Shared.with_mutex(held, { mut h => {
+            let before = h.len()
+            h = [l.clone() for l in h if !(l.owner == lease.owner && now < l.until)]
+            h.len() < before
+        } })
+    }
+}

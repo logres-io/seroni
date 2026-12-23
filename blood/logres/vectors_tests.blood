@@ -1,4 +1,4 @@
-/// conformance/receivers: signature.json, dispatch.json, and the dispatch cases of context.json.
+/// conformance/receivers: signature.json, dispatch.json and context.json (`jobs_tests.blood` has the scheduled jobs).
 namespace seroni.logres.vectors
 
 shareable service Seen { fn take() -> Vec<str> }
@@ -41,6 +41,7 @@ priv fn or_dash(t: Option<str>) -> str { t.clone() ?? "-" }
 /// The account of a token, as the platform would hand it out.
 layer FromToken(token: str): seroni.logres.ServiceAccount {
     fn principal() -> str fails { seroni.auth.Unreachable } { seroni.logres.service_principal(token)? }
+    fn token() -> str fails { seroni.auth.Unreachable } { token.clone() }
 }
 
 /// A member that is there and not `null`.
@@ -62,6 +63,19 @@ priv fn send(head: seroni.http.Head, body: str) -> (u16, str, str)
     let answer = match r { .Ok(a) => a.clone(), .Err(e) => e.response() }
     let text = match answer.body { .Text(t) => t.clone(), _ => "" }
     (answer.status, answer.header("FlowCatalyst-Outcome") ?? "-", text)
+}
+
+/// The answer to one firing.
+priv fn fire(r: seroni.logres.Receivers, head: seroni.http.Head, body: str) -> (u16, str, str)
+    needs { seroni.logres.JobHandlers, seroni.logres.JobQueue, seroni.logres.ServiceAccount, seroni.http.RequestLog, std.sys.Clock } {
+    let answer = match (try seroni.logres.fired(r, head, bytes_of(body), "made-here")) { .Ok(a) => a.clone(), .Err(e) => e.response() }
+    let text = match answer.body { .Text(t) => t.clone(), _ => "" }
+    (answer.status, "-", text)
+}
+
+layer OneJob: seroni.logres.JobHandlers {
+    fn jobs() -> Vec<seroni.logres.Job> { [seroni.logres.Job { code: "nightly-export" }] }
+    fn run(_cx: seroni.Context, _f: seroni.logres.Firing) -> Option<str> fails { seroni.Error } { .None }
 }
 
 test "conformance signature: every signature and every delivery" {
@@ -156,7 +170,7 @@ test "conformance context: who acts, and that nothing runs without them" {
         let wrong: Vec<str> = []
         let ran: u64 = 0
         while cases.next_elem()? is .Some(c) {
-            if c.field("receiver")?.as_str()? != "dispatch" { continue }
+            let is_job = c.field("receiver")?.as_str()? != "dispatch"
             ran += 1
             let name = c.field("name")?.as_str()?
             let token = match c.field("token")?.opt_field("claims")? {
@@ -164,15 +178,19 @@ test "conformance context: who acts, and that nothing runs without them" {
                 .None => "opaque"
             }
             let request = c.field("request")?
-            let head = seroni.http.Head { method: "POST", path: "/fc/dispatch", query: "" }
+            let head = seroni.http.Head { method: "POST", path: "", query: "" }
             let hs = request.field("headers")?
             while hs.next_field()? is .Some(f) { head.headers.push((std.text.ascii_lower_str(f.key_str()?), f.value.as_str()?)) }
             let want = c.field("expect")?
-            provide { Scripted([("orders:billing:invoice:created", "ack", "")]), FromToken(token) } {
-                let (status, _, text) = send(head, request.field("body")?.as_str()?)
+            provide { Scripted([("orders:billing:invoice:created", "ack", "")]), FromToken(token), OneJob, seroni.logres.JobQueue.Memory(1) } {
+                let (status, _, text) = if is_job { fire(receivers(), head, request.field("body")?.as_str()?) } else { send(head, request.field("body")?.as_str()?) }
                 if status.to_u64() != want.field("status")?.as_u64()? { wrong.push("$name: $status $text") }
                 if want.opt_str("message")? is .Some(m) && std.json.Cursor.new(text).field("message")?.as_str()? != m { wrong.push("$name: $text") }
                 let seen = Seen.take()
+                if is_job && seroni.logres.JobQueue.next(0) is .Some(due) {
+                    let x = due.cx
+                    for part in ["", "", x.client, x.correlation, "${or_dash(x.principal)} ${x.kind} ${or_dash(x.application)} ${or_dash(x.causation)} ${or_dash(x.execution)} ${x.permissions.len()}"] { seen.push(part.clone()) }
+                }
                 let cx = match there(want, "context")? { .Some(x) => x, _ => { if !seen.is_empty() { wrong.push("$name: a handler ran") }; continue } }
                 let correlation = cx.field("correlationId")?.as_str()?
                 if seen[2] != cx.field("client")?.as_str()? { wrong.push("$name: ${seen[2]}") }
@@ -182,7 +200,7 @@ test "conformance context: who acts, and that nothing runs without them" {
             }
         }
         assert wrong == []
-        assert ran == 9
+        assert ran == 11
     } }
 }
 

@@ -58,6 +58,9 @@ pub struct Receivers {
     /// The code of this application at the platform.
     pub application: str,
     pub signing: Signing,
+    /// Of the firings of scheduled jobs, which the application's own account signs. The same when not given:
+    /// a connection may have another account.
+    pub job_signing: Option<Signing> = .None,
     /// The path in front of `/dispatch`.
     pub prefix: str = "/fc",
     /// Deliveries to `{prefix}/dispatch/{name}` too, each of its own subscription. The handler is told which.
@@ -110,12 +113,7 @@ priv fn bad(message: str) -> seroni.http.Refused { seroni.http.Refused.new(400, 
 /// One delivery, from its signature to its answer.
 pub fn dispatch(r: Receivers, endpoint: str, head: seroni.http.Head, body: std.bytes.Bytes, correlation: str) -> http.Response
     needs { Handlers, ServiceAccount, seroni.http.RequestLog, std.sys.Clock } fails { seroni.http.Refused } {
-    if r.signing.refusal(head, body.view_of(), std.sys.Clock.wall()) is .Some(why) {
-        seroni.http.RequestLog.line("warning a delivery was refused: $why")
-        let refused = seroni.http.Refused.new(401, "UNAUTHENTICATED", "the delivery could not be authenticated")
-        refused.details.push(seroni.Detail { key: "reason", value: why })
-        fail refused
-    }
+    authenticate(r.signing, head, body)?
     let (d, cause) = delivery_of(head, body, endpoint)?
     match most_specific(Handlers.patterns(), d.event_type) {
         .Some(p) => d.pattern = p.clone()
@@ -124,16 +122,8 @@ pub fn dispatch(r: Receivers, endpoint: str, head: seroni.http.Head, body: std.b
             return rejected("no handler for ${d.event_type}")
         }
     }
-    let principal = ServiceAccount.principal() catch { e => {
-        seroni.http.RequestLog.line("error job=${d.job} was not run: ${e.why}")
-        fail seroni.http.unavailable("the application's service principal is not available")
-    } }
-    let own = cause ?? ""
-    let cx = seroni.Context {
-        client: match d.client { .Some(c) => c.code.clone(), .None => "_platform" },
-        correlation: if seroni.is_client_id(own) { own } else { correlation.clone() },
-        principal: .Some(principal), kind: "SERVICE", application: .Some(r.application.clone()), causation: .Some(d.job.clone()), execution: .Some(d.job.clone()),
-    }
+    let client = match d.client { .Some(c) => c.code.clone(), .None => "_platform" }
+    let cx = context_of(r, client, d.job, cause ?? "", correlation)?
     let outcome = try { Handlers.receive(cx, d)? } catch {
         seroni.Error { kind, code, message, details, cause } => {
             let why = if cause.is_empty() { message } else { cause }
@@ -147,6 +137,30 @@ pub fn dispatch(r: Receivers, endpoint: str, head: seroni.http.Head, body: std.b
     }
     let json = match outcome { .Done => "{\"ack\":true}", .Later { ms } => "{\"ack\":false,\"delaySeconds\":${(std.num.max(ms, 0) + 999) / 1000}}" }
     http.Response.text(200, json).with_content_type("application/json")
+}
+
+/// Refuses what the platform did not sign.
+priv fn authenticate(signing: Signing, head: seroni.http.Head, body: std.bytes.Bytes)
+    needs { seroni.http.RequestLog, std.sys.Clock } fails { seroni.http.Refused } {
+    if signing.refusal(head, body.view_of(), std.sys.Clock.wall()) is .Some(why) {
+        seroni.http.RequestLog.line("warning a delivery was refused: $why")
+        let refused = seroni.http.Refused.new(401, "UNAUTHENTICATED", "the delivery could not be authenticated")
+        refused.details.push(seroni.Detail { key: "reason", value: why })
+        fail refused
+    }
+}
+
+/// The service's own account at work on `job`: the cause and the execution, with no permissions.
+priv fn context_of(r: Receivers, client: str, job: str, correlation: str, made: str) -> seroni.Context
+    needs { ServiceAccount, seroni.http.RequestLog } fails { seroni.http.Refused } {
+    let principal = ServiceAccount.principal() catch { e => {
+        seroni.http.RequestLog.line("error job=$job was not run: ${e.why}")
+        fail seroni.http.unavailable("the application's service principal is not available")
+    } }
+    seroni.Context {
+        client: client.clone(), correlation: if seroni.is_client_id(correlation) { correlation.clone() } else { made.clone() },
+        principal: .Some(principal), kind: "SERVICE", application: .Some(r.application.clone()), causation: .Some(job.clone()), execution: .Some(job.clone()),
+    }
 }
 
 priv fn rejected(reason: str) -> http.Response {
