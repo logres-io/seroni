@@ -83,6 +83,11 @@ Every write is a use case: a type with `seroni.data.Command` and `seroni.data.Us
 - Never give a label an id, a path or anything a caller typed: each new value is a new series, and they are limited.
 - Requests, use cases, mails and the limiter are measured already. Record after the change is committed.
 
+## Traces
+
+- Pass the `cx` you were given to `run` and `send_mail`; one you build yourself has no trace, so its rows have none.
+- Send `trace.headers()` of `cx.trace` with a call to another service. Never decide anything by a trace: anyone can send one.
+
 ## When the compiler refuses
 
 | Message or symptom | Do |

@@ -43,6 +43,7 @@ pub struct Call {
     /// The id of the matched route.
     pub route: str,
     pub correlation: str,
+    pub trace: seroni.Trace,
     pub head: Head,
     /// The caller, on every route that is not public.
     pub context: Option<seroni.Context>,

@@ -151,6 +151,6 @@ priv fn insert_with(mut tx: pg.Conn, sql: str, cx: seroni.Context, id: str, kind
     needs { std.sys.Net, std.sys.Poll } fails { pg.Error } {
     let now = seroni.instant_text(at)
     let s = Statement.new(sql).bind(id).bind(kind).bind_opt(group).bind(payload).bind(0i64)
-        .bind(now).bind(now).bind(cx.client).bind(payload.len()).bind_opt(Option<str>.None)
+        .bind(now).bind(now).bind(cx.client).bind(payload.len()).bind_opt(match cx.trace { .Some(t) => .Some(t.row(at)), .None => .None })
     let _ = exec(mut tx, s)?
 }

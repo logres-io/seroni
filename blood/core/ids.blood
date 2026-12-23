@@ -5,6 +5,8 @@ namespace seroni
 pub shareable service Ids {
     /// A new 13-character id, later than every id this process made before it.
     fn next() -> str
+    /// This many random bytes in lower-case hexadecimal, never all zero.
+    fn random_hex(bytes: u64) -> str
 }
 
 /// The next id value after `last` for this moment: ids made in one millisecond still increase.
@@ -24,7 +26,14 @@ pub layer Ids.Live: Ids needs { std.sys.Clock, std.sys.Random } {
             tsid.encode(l)
         })
     }
+    fn random_hex(bytes: u64) -> str {
+        let made = std.enc.hex_str(std.sys.Random.bytes(bytes) ?? [])
+        // Not a secret either: without system randomness the clock does.
+        if made.len() == 2 * bytes && made != "0".repeat(2 * bytes) { made } else { hex_of("${std.sys.Clock.wall().ns}.${std.sys.Clock.now()}", bytes) }
+    }
 }
+
+priv fn hex_of(text: str, bytes: u64) -> str { std.enc.hex_32(std.crypto.sha256(text))[..2 * bytes].clone() }
 
 /// Ids 0000000000001, 0000000000002 and so on.
 pub layer Ids.Sequence: Ids {
@@ -35,6 +44,9 @@ pub layer Ids.Sequence: Ids {
             l += 1
             tsid.encode(l)
         })
+    }
+    fn random_hex(bytes: u64) -> str {
+        hex_of(std.sync.Shared.with_mutex(last, { mut l => { l += 1; "$l" } }), bytes)
     }
 }
 

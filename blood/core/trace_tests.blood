@@ -1,0 +1,58 @@
+/// The cases of `go/trace/wire_test.go`.
+namespace seroni.trace_test
+
+const T: str = "4bf92f3577b34da6a3ce929d0e0e4736"
+const S: str = "00f067aa0ba902b7"
+
+priv fn read(parent: str) -> Option<seroni.Trace> { seroni.Trace.of_headers([("traceparent", parent.clone())]) }
+priv fn with_state(state: str) -> seroni.Trace { seroni.Trace { trace_id: T.clone(), span_id: S.clone(), state: state.clone() } }
+
+test "a traceparent is read and written back" {
+    for flags in ["00", "01"] {
+        let sent = "00-$T-$S-$flags"
+        let t = read(sent) ?? with_state("none")
+        assert t.trace_id == T && t.span_id == S && t.parent() == sent
+    }
+    // Only the last bit of the flags counts, and a later version is read by its first fields.
+    for (sent, sampled) in [("00-$T-$S-fe", false), ("00-$T-$S-03", true), ("01-$T-$S-01-what-comes-later", true), ("cc-$T-$S-00", false)] {
+        assert (read(sent) ?? with_state("none")).sampled == sampled && read(sent) is .Some(_)
+    }
+}
+
+test "a malformed traceparent, or two, are as none" {
+    let bad = [
+        "", "00-$T-$S-0", "ff-$T-$S-01", "00-$T-$S-01-extra", "01-$T-$S-01extra", "00-${std.text.ascii_upper_str(T)}-$S-01", "00-$T-${std.text.ascii_upper_str(S)}-01",
+        "00-${"0".repeat(32)}-$S-01", "00-$T-${"0".repeat(16)}-01", "00-${"g".repeat(32)}-$S-01", "00-$T-$S-zz", "00_${T}_${S}_01", "0x-$T-$S-01", "00-$T-$S-é",
+    ]
+    for b in bad { assert read(b) is .None }
+    assert seroni.Trace.of_headers([("traceparent", "00-$T-$S-01"), ("traceparent", "00-$T-$S-01")]) is .None
+    assert seroni.Trace.of_headers([]) is .None
+}
+
+test "the state is passed on when it may be, with our entry only on rows" {
+    let parent = ("traceparent", "00-$T-$S-00")
+    let two = seroni.Trace.of_headers([parent.clone(), ("tracestate", "vendor=a"), ("tracestate", "other=b")]) ?? with_state("")
+    assert two.state == "vendor=a,other=b"
+    for bad in ["k=${"v".repeat(511)}", "k=a\tb", "k=é"] {
+        assert (seroni.Trace.of_headers([parent.clone(), ("tracestate", bad.clone())]) ?? with_state("none")).state == ""
+    }
+    let at = std.time.Timestamp { ns: 1796290200750000000 }
+    let row = with_state("vendor=a, fw=t1 ,other=b").row(at)
+    assert row == "{\"traceparent\":\"00-$T-$S-00\",\"tracestate\":\"fw=t1796290200,vendor=a,other=b\"}"
+    let long = "a=${"x".repeat(300)}"
+    assert with_state("$long,b=${"y".repeat(300)}").row(at).contains("\"fw=t1796290200,$long\"")
+    assert with_state("vendor=a, fw=t1 ,other=b").headers()[1] == ("tracestate", "vendor=a,other=b")
+    assert with_state("fw=t1").headers().len() == 1
+    assert with_state("vendorfw=t1").headers()[1] == ("tracestate", "vendorfw=t1")
+}
+
+test "a request joins its caller's trace, and a late delivery begins its own" {
+    provide { seroni.Ids.Sequence } {
+        let now = std.time.Timestamp { ns: 1796290200000000000 }
+        for (state, joins) in [("", true), ("fw=t1796290200", true), ("fw=t1796286600,a=b", true), ("fw=t1796286599", false), ("fw=x", false), ("a=b,fw=t", false)] {
+            let t = seroni.Trace.enter([("traceparent", "00-$T-$S-01"), ("tracestate", state.clone())], now)
+            assert (t.trace_id == T) == joins && t.sampled == joins && t.span_id != S
+            assert t.trace_id.len() == 32 && t.span_id.len() == 16
+        }
+    }
+}

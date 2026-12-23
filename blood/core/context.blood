@@ -25,6 +25,8 @@ pub struct Context {
     pub permissions: Vec<str> = [],
     /// `ANCHOR`, `PARTNER` or `CLIENT`, as the platform's token says it.
     pub tier: Option<str> = .None,
+    /// The trace this work belongs to. Outbox rows carry it on; pass `trace.headers()` to the services you call.
+    pub trace: Option<Trace> = .None,
 }
 
 /// Whether `text` is a client id: `[A-Za-z0-9._-]{1,100}`.

@@ -144,12 +144,12 @@ pub layer WithJobs(receivers: Receivers): seroni.http.Api needs {
     }
     fn handle(call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } {
         if call.route != JOBS { return own_handle(call)? }
-        fired(receivers, call.head, call.body, call.correlation)?
+        fired(receivers, call.head, call.body, call.correlation, .Some(call.trace.clone()))?
     }
 }
 
 /// One firing, from its signature to its answer. The work is left to the queue.
-pub fn fired(r: Receivers, head: seroni.http.Head, body: std.bytes.Bytes, correlation: str) -> http.Response
+pub fn fired(r: Receivers, head: seroni.http.Head, body: std.bytes.Bytes, correlation: str, trace: Option<seroni.Trace> = .None) -> http.Response
     needs { JobHandlers, JobQueue, ServiceAccount, seroni.http.RequestLog, std.sys.Clock } fails { seroni.http.Refused } {
     let signing = match r.job_signing { .Some(s) => s, .None => r.signing }
     authenticate(signing, head, body)?
@@ -163,6 +163,7 @@ pub fn fired(r: Receivers, head: seroni.http.Head, body: std.bytes.Bytes, correl
         fail seroni.http.Refused.new(404, "NOT_FOUND", "no handler for scheduled job ${firing.code}")
     }
     let cx = context_of(r, "_platform", firing.instance, own ?? "", correlation)?
+    cx.trace = trace.clone()
     let named = "${firing.code} instance=${firing.instance}"
     if !JobQueue.offer(Due { cx, firing }) {
         seroni.http.RequestLog.line("error scheduled job $named was not taken: the service stops, or too many wait")

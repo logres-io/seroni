@@ -1,0 +1,92 @@
+/// The trace of a request (tracing contract sections 2, 3 and 5): W3C Trace Context, level 1. It says which work
+/// belongs together, in this service and in the ones before and after it. No rule is ever read from it.
+namespace seroni
+
+@derive(Eq, Show)
+pub struct Trace {
+    /// 32 lower-case hexadecimal digits.
+    pub trace_id: str,
+    /// 16, of the step that is under way.
+    pub span_id: str,
+    /// Whether whoever began the trace keeps it.
+    pub sampled: bool = false,
+    /// What others passed along in `tracestate`.
+    pub state: str = "",
+}
+
+/// How long after its row was written a delivery still belongs to the trace that wrote it.
+priv const LATE_NS: i64 = 3600000000000
+
+/// The trace that a request names. A malformed `traceparent`, or more than one, is as none.
+pub fn Trace.of_headers(headers: [(str, str)]) -> Option<Trace> {
+    let parents = [v.clone() for (k, v) in headers if k == "traceparent"]
+    if parents.len() != 1 { return .None }
+    let t = match parse_parent(parents[0]) { .Some(t) => t, .None => return .None }
+    let state = std.text.join([v.clone() for (k, v) in headers if k == "tracestate"], ",")
+    if may_pass(state) { t.state = state }
+    .Some(t)
+}
+
+/// A step of its own in the trace that `headers` name, or in a new one. A delivery that comes more than an hour
+/// after its row was written begins a new trace, so that no trace stays open for days.
+pub fn Trace.enter(headers: [(str, str)], now: std.time.Timestamp) -> Trace needs { Ids } {
+    if Trace.of_headers(headers) is .Some(from) && !too_late(from.state, now) {
+        return Trace { trace_id: from.trace_id.clone(), span_id: Ids.random_hex(8), sampled: from.sampled, state: from.state.clone() }
+    }
+    Trace { trace_id: Ids.random_hex(16), span_id: Ids.random_hex(8) }
+}
+
+pub fn Trace.parent(t: Trace) -> str { "00-${t.trace_id}-${t.span_id}-${if t.sampled { "01" } else { "00" }}" }
+
+/// The headers for a call to another service.
+pub fn Trace.headers(t: Trace) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = [("traceparent", t.parent())]
+    let state = std.text.join(others(t.state), ",")
+    if !state.is_empty() { out.push(("tracestate", if t.state.contains("fw=") { state } else { t.state.clone() })) }
+    out
+}
+
+/// The `headers` column of an outbox row, with the second it was written.
+pub fn Trace.row(t: Trace, at: std.time.Timestamp) -> str {
+    let members: Vec<str> = ["fw=t${at.ns / 1000000000}"]
+    for m in others(t.state) { members.push(m.clone()) }
+    while std.text.join(members, ",").len() > 512 { let _ = members.pop() ?? "" }
+    "{\"traceparent\":${std.json.encode(t.parent())},\"tracestate\":${std.json.encode(std.text.join(members, ","))}}"
+}
+
+priv fn parse_parent(sent: str) -> Option<Trace> {
+    let s = sent.trim()
+    if s.len() < 55 || s.byte(2) != '-' || s.byte(35) != '-' || s.byte(52) != '-' { return .None }
+    // Checked first, so that no cut below falls inside a character.
+    for i in 0..55 { if i != 2 && i != 35 && i != 52 && !is_hex(s.byte(i)) { return .None } }
+    let version = s[..2].clone()
+    if version == "ff" || (version == "00" && s.len() != 55) || (s.len() > 55 && s.byte(55) != '-') { return .None }
+    let t = Trace { trace_id: s[3..35].clone(), span_id: s[36..52].clone(), sampled: "13579bdf".contains(s[54..55].clone()) }
+    if t.trace_id == "0".repeat(32) || t.span_id == "0".repeat(16) { .None } else { .Some(t) }
+}
+priv fn is_hex(c: u8) -> bool { (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') }
+
+priv fn may_pass(state: str) -> bool {
+    if state.len() > 512 { return false }
+    for i in 0..state.len() { if state.byte(i) < 0x20 || state.byte(i) > 0x7E { return false } }
+    true
+}
+
+/// The entries of other parties. Ours is `fw`.
+priv fn others(state: str) -> Vec<str> {
+    let all = [m.trim() for m in state.split(",")]
+    [m.clone() for m in all if m.contains("=") && !m.starts_with("fw=")]
+}
+
+/// Only a delivery has our entry. One that cannot be read counts as late.
+priv fn too_late(state: str, now: std.time.Timestamp) -> bool {
+    for part in state.split(",") {
+        let m = part.trim()
+        if !m.starts_with("fw=") { continue }
+        if m.len() < 5 || m.len() > 16 || m.byte(3) != 't' { return true }
+        for i in 4..m.len() { if m.byte(i) < '0' || m.byte(i) > '9' { return true } }
+        let written = std.text.parse_i64(m[4..]) catch { _ => return true }
+        return now.ns / 1000000000 - written > LATE_NS / 1000000000
+    }
+    false
+}

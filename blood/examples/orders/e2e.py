@@ -245,11 +245,11 @@ try:
     check("a refused order frees its key", (place("k-2", quantity=0).status, place("k-2").status), (400, 201))
     placed = json.loads(place("k-3").text)["id"]
     kept = json.loads(place("k-4").text)["id"]
-    def deliver(job, order, secret="whsec", kind="warehouse:shipping:parcel:sent"):
+    def deliver(job, order, secret="whsec", kind="warehouse:shipping:parcel:sent", **more):
         body = json.dumps({"id": job, "type": kind, "attemptNumber": 1, "correlationId": "corr-9", "clientId": "clt_8", "clientCode": "quiet", "data": {"orderId": order}})
         at = str(int(time.time()))
         mark = hmac.new(secret.encode(), (at + body).encode(), "sha256").hexdigest()
-        return raw("POST", "/fc/dispatch", body, X_Dispatch_Job_Id=job, X_Event_Type=kind, X_Logres_Client="clt_8:quiet", X_Logres_Signature=mark, X_Logres_Timestamp=at)
+        return raw("POST", "/fc/dispatch", body, X_Dispatch_Job_Id=job, X_Event_Type=kind, X_Logres_Client="clt_8:quiet", X_Logres_Signature=mark, X_Logres_Timestamp=at, **more)
     def order_of(id): return json.loads(raw("GET", "/orders/" + id, Authorization=other).text)
     check("a forged delivery is refused", (deliver("dj_1", placed, secret="guess").status, order_of(placed)["status"]), (401, "PLACED"))
     twist["own"] = "USER"
@@ -386,6 +386,19 @@ try:
     check("a kind that is refused fails the sync, after the others", (code, len(synced), "EVENT_TYPES FAILED 403 FORBIDDEN no" in said), (1, 7, True))
     check("a service cannot hold the streams itself", (lambda r: (r[0], "push gateway" in r[1]))(sync(PUSH_DRIVER="postgres")), (1, True))
     check("a path without an address is refused", sync(LOGRES_SUBSCRIPTION_TARGET_BASE_URL="")[0], 1)
+    trace, span = "4bf92f3577b34da6a3ce929d0e0e4736", "00f067aa0ba902b7"
+    joined = raw("POST", "/orders", json.dumps({"customer": "Traced", "quantity": 1}), Authorization=other, Content_Type="application/json", traceparent=f"00-{trace}-{span}-01", tracestate="vendor=a")
+    _, same, step, flags = joined.headers["traceparent"].split("-")
+    check("an order joins its caller's trace, as a step of its own", (same, step != span, flags), (trace, True, "01"))
+    traced = json.loads(joined.text)["id"]
+    kept = json.loads(rows(f"SELECT headers FROM outbox_messages WHERE type = 'EVENT' AND payload LIKE '%.{traced}%'"))
+    check("its event carries the trace on", (kept["traceparent"], kept["tracestate"].split(",")[0][:4], kept["tracestate"].split(",")[1]), (joined.headers["traceparent"], "fw=t", "vendor=a"))
+    check("the event's delivery is in the same trace", deliver("dj_t1", traced, **kept).headers["traceparent"].split("-")[1], trace)
+    check("and so are the rows that it writes", rows(f"SELECT count(*) FROM outbox_messages WHERE payload LIKE '%{traced}%' AND headers->>'traceparent' LIKE '00-{trace}-%' AND type = 'PUSH'"), "1")
+    late = deliver("dj_t2", traced, traceparent=kept["traceparent"], tracestate=f"fw=t{int(time.time()) - 3700}")
+    check("a delivery hours later is not", late.headers["traceparent"].split("-")[1] == trace, False)
+    fresh = [raw("GET", p).headers["traceparent"] for p in ("/health", "/nowhere")]
+    check("every answer names a trace, errors too", (len(set(fresh)), [len(f) for f in fresh]), (2, [55, 55]))
     def metrics():
         text = raw("GET", "/metrics", Authorization="Bearer never-kept-metrics").text
         return {line.rsplit(" ", 1)[0]: float(line.rsplit(" ", 1)[1]) for line in text.splitlines() if not line.startswith("#")}
@@ -403,7 +416,7 @@ try:
     check("they count the orders, and the pieces", (value(DONE) - before[0], value("orders_pieces_total") - before[1]), (got.count(201), got.count(201)))
     check("the limiter's refusals", value('fw_http_rate_limited_total{limiter="place-order"}'), float(got.count(429)))
     check("the mails", value('fw_mail_messages_total{type="orders:sales:order:confirmation"}'), 1.0)
-    check("and unknown paths as one", value('fw_http_server_requests_total{method="GET",route="<unmatched>",status="404"}'), 2.0)
+    check("and unknown paths as one", value('fw_http_server_requests_total{method="GET",route="<unmatched>",status="404"}'), 3.0)
     check("another client is not", Browser().ask("POST", "/orders", {"customer": "A", "quantity": 1}, Authorization=other)[0], 201)
     tries = [Browser().ask("GET", "/auth/login")[0] for _ in range(21)]
     check("sign-in attempts are limited", tries[-1], 429)

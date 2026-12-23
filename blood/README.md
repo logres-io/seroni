@@ -186,11 +186,22 @@ or is over `app.metrics.max-series` is dropped, and counted in `fw_metrics_dropp
 
 `http.metrics.enabled` shows them at `/metrics`. Set `http.metrics.bearer-token` too, or keep that path away from the outside.
 
+## Traces
+
+Every answer has a `traceparent`, and so has every row of the outbox: a request joins the trace that its caller names, or
+begins one. `trace=` on the line of a request in the log is its id. The context of a handler or a job holds it
+(`cx.trace`); send `trace.headers()` with a call to another service, so that its work belongs to the same trace. A
+delivery more than an hour after its event begins a trace of its own.
+
+Only the ids travel. This port records no spans and sends nothing to a collector. The Logres outbox poller does not pass
+a row's trace on yet, so a delivery begins a new one until it does; until then the correlation id joins the two.
+
 ## How it differs from the other languages
 
 - **A use case is pure.** A Blood trait cannot reach the outside world, so `load` returns statements and
   `execute` returns a plan. Only the runner touches the database, and a rule is tested without one.
 - **Reads belong to the load step.** `execute` cannot read anything more.
+- **The trace is in `seroni.Context`.** Blood has no hidden context that follows a request, so it is passed like the rest.
 - **Dependencies are in the signature.** Code that makes an id says `needs { seroni.Ids }`, and a test provides
   a known sequence.
 - **A body's rules are its schema.** `@derive(std.Json, seroni.http.Described)` gives a type its schema, with the
@@ -252,4 +263,4 @@ or is over `app.metrics.max-series` is dropped, and counted in `fw_metrics_dropp
   `MAIL_IN_JOINED_RUN`, and `send_mail` in a transaction with `MAIL_IN_TRANSACTION`: the runner cannot see that commit. The
   other languages wait for it. With `platform` both work.
 - **A dropped metric is counted, not logged.** The other languages also warn once.
-- Not built: metrics of the database pool and of Redis, pages that listen to pushes (`<fc-push>`), push at start-up `sync`, the outcomes of mails (delivered, bounced), workflows, tracing, warnings about legacy setting names, dispatch job timers, pools and connection codes.
+- Not built: metrics of the database pool and of Redis, pages that listen to pushes (`<fc-push>`), push at start-up `sync`, the outcomes of mails (delivered, bounced), workflows, spans and their export, warnings about legacy setting names, dispatch job timers, pools and connection codes.

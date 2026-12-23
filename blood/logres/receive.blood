@@ -100,7 +100,7 @@ pub layer WithReceivers(receivers: Receivers): seroni.http.Api needs {
     }
     fn handle(call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } {
         if call.route != DISPATCH && !call.route.starts_with("$DISPATCH/") { return own_handle(call)? }
-        dispatch(receivers, call.route.strip_prefix("$DISPATCH/") ?? "", call.head, call.body, call.correlation)?
+        dispatch(receivers, call.route.strip_prefix("$DISPATCH/") ?? "", call.head, call.body, call.correlation, .Some(call.trace.clone()))?
     }
 }
 
@@ -111,7 +111,7 @@ priv fn own_handle(call: seroni.http.Call) -> http.Response needs { seroni.http.
 priv fn bad(message: str) -> seroni.http.Refused { seroni.http.Refused.new(400, "VALIDATION", message) }
 
 /// One delivery, from its signature to its answer.
-pub fn dispatch(r: Receivers, endpoint: str, head: seroni.http.Head, body: std.bytes.Bytes, correlation: str) -> http.Response
+pub fn dispatch(r: Receivers, endpoint: str, head: seroni.http.Head, body: std.bytes.Bytes, correlation: str, trace: Option<seroni.Trace> = .None) -> http.Response
     needs { Handlers, ServiceAccount, seroni.http.RequestLog, std.sys.Clock } fails { seroni.http.Refused } {
     authenticate(r.signing, head, body)?
     let (d, cause) = delivery_of(head, body, endpoint)?
@@ -124,6 +124,7 @@ pub fn dispatch(r: Receivers, endpoint: str, head: seroni.http.Head, body: std.b
     }
     let client = match d.client { .Some(c) => c.code.clone(), .None => "_platform" }
     let cx = context_of(r, client, d.job, cause ?? "", correlation)?
+    cx.trace = trace.clone()
     let outcome = try { Handlers.receive(cx, d)? } catch {
         seroni.Error { kind, code, message, details, cause } => {
             let why = if cause.is_empty() { message } else { cause }
