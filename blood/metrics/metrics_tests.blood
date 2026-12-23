@@ -1,0 +1,77 @@
+/// The same cases as `go/metrics/metrics_test.go`.
+namespace seroni.metrics.test
+
+test "the text, byte for byte" {
+    let families: Vec<seroni.metrics.Family> = [
+        seroni.metrics.counter("app_requests_total", "Requests,\nby \\ path.", ["route", "status"]),
+        seroni.metrics.gauge("app_depth", "Depth.", []),
+        seroni.metrics.timer("app_job_seconds", "Job.", ["job"]).with_buckets([0.5, 1.0]),
+    ]
+    assert seroni.metrics.problems(families) == []
+    provide { seroni.metrics.Metrics.Memory(families, 1000) } {
+        seroni.metrics.Metrics.count("app_requests_total", ["/b", "200"], 2)
+        seroni.metrics.Metrics.count("app_requests_total", ["/a \"quoted\"\nline\\", "500"], 1)
+        seroni.metrics.Metrics.set("app_depth", [], 0.25)
+        seroni.metrics.Metrics.time("app_job_seconds", ["x"], 250000000)
+        seroni.metrics.Metrics.time("app_job_seconds", ["x"], 2000000000)
+        let want = r#"# HELP app_depth Depth.
+# TYPE app_depth gauge
+app_depth 0.25
+# HELP app_job_seconds Job.
+# TYPE app_job_seconds histogram
+app_job_seconds_bucket{job="x",le="0.5"} 1
+app_job_seconds_bucket{job="x",le="1"} 1
+app_job_seconds_bucket{job="x",le="+Inf"} 2
+app_job_seconds_sum{job="x"} 2.25
+app_job_seconds_count{job="x"} 2
+# HELP app_requests_total Requests,\nby \\ path.
+# TYPE app_requests_total counter
+app_requests_total{route="/a \"quoted\"\nline\\",status="500"} 1
+app_requests_total{route="/b",status="200"} 2
+# HELP fw_metrics_dropped_series_total Recordings dropped because a metric reached app.metrics.max-series.
+# TYPE fw_metrics_dropped_series_total counter
+"#
+        assert seroni.metrics.Metrics.text() == .Some(want)
+    }
+}
+
+test "numbers as Java writes them" {
+    let cases = [
+        (3.0f64, "3"), (-2.0, "-2"), (0.1, "0.1"), (0.0001, "1.0E-4"), (1.0e20, "1.0E20"), (std.f64.INFINITY, "+Inf"), (std.f64.NEG_INFINITY, "-Inf"),
+        (std.f64.NAN, "NaN"), (123456789012345.0, "123456789012345"), (1.0e15, "1.0E15"), (-0.0, "0"), (1234567.5, "1234567.5"),
+        (0.001234, "0.001234"), (12345678.5, "1.23456785E7"), (0.30000000000000004, "0.30000000000000004"), (-0.00025, "-2.5E-4"), (10.25, "10.25"),
+    ]
+    for (v, want) in cases { assert seroni.metrics.number(v) == want }
+}
+
+test "a family is bounded, and what is dropped is counted" {
+    let families: Vec<seroni.metrics.Family> = [seroni.metrics.counter("app_x_total", "X.", ["a"])]
+    provide { seroni.metrics.Metrics.Memory(families, 2) } {
+        for a in ["1", "2", "3", "1"] { seroni.metrics.Metrics.count("app_x_total", [a.clone()], 1) }
+        seroni.metrics.Metrics.count("app_x_total", ["1", "2"], 1)
+        seroni.metrics.Metrics.count("app_unknown_total", [], 1)
+        let text = seroni.metrics.Metrics.text() ?? ""
+        assert text.contains("app_x_total{a=\"1\"} 2\n") && !text.contains("a=\"3\"")
+        assert text.contains("fw_metrics_dropped_series_total{metric=\"app_x_total\"} 2\n")
+        assert text.contains("fw_metrics_dropped_series_total{metric=\"app_unknown_total\"} 1\n")
+    }
+    let long = "é".repeat(300)
+    provide { seroni.metrics.Metrics.Memory(families, 2) } {
+        seroni.metrics.Metrics.count("app_x_total", [long], 1)
+        assert (seroni.metrics.Metrics.text() ?? "").contains("a=\"${"é".repeat(200)}\"")
+    }
+    provide { seroni.metrics.Metrics.Memory(families, 0) } {
+        seroni.metrics.Metrics.count("app_x_total", ["1"], 1)
+        assert seroni.metrics.Metrics.text() is .None
+    }
+}
+
+test "the rules of names, labels and buckets" {
+    let bad: Vec<seroni.metrics.Family> = [
+        seroni.metrics.counter("app_x", "X.", []), seroni.metrics.gauge("app_total", "X.", []), seroni.metrics.timer("app_x", "X.", []),
+        seroni.metrics.gauge("App", "X.", []), seroni.metrics.gauge("app_a", " ", []), seroni.metrics.gauge("app_b", "X.", ["le"]),
+        seroni.metrics.gauge("app_c", "X.", ["a", "a"]), seroni.metrics.timer("app_d_seconds", "X.", []).with_buckets([1.0, 1.0]),
+        seroni.metrics.counter("fw_metrics_dropped_series_total", "X.", []),
+    ]
+    for f in bad { assert seroni.metrics.problems([f.clone()]).len() == 1 }
+}

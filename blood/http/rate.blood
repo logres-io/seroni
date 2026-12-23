@@ -127,7 +127,7 @@ pub enum Choice {
 
 /// Counts one request, and gives the headers for its answer. A route's `rate` calls it; a handler calls it
 /// itself when it chooses the policy.
-pub fn check_limit(l: Limit, key: Option<str>, choice: Choice) -> Vec<(str, str)> needs { Limiters, RequestLog } fails { Refused } {
+pub fn check_limit(l: Limit, key: Option<str>, choice: Choice) -> Vec<(str, str)> needs { Limiters, seroni.metrics.Metrics, RequestLog } fails { Refused } {
     let policy = l.policy
     let failed = ""
     match choice {
@@ -141,11 +141,13 @@ pub fn check_limit(l: Limit, key: Option<str>, choice: Choice) -> Vec<(str, str)
         .Unknown(why) => failed = why.clone()
     }
     if !failed.is_empty() {
+        seroni.metrics.Metrics.count("fw_http_rate_limit_policy_failures_total", [l.name.clone()], 1)
         RequestLog.line("warning limiter ${l.name} has no policy for a request: $failed")
         if l.deny { fail unavailable("the rate limit cannot be checked right now") }
     }
     let d = Limiters.take(l.name, bucket_key(key), l.cost, policy) catch {
         e => {
+            seroni.metrics.Metrics.count("fw_http_rate_limit_store_failures_total", [l.name.clone()], 1)
             RequestLog.line("warning limiter ${l.name} does not work: ${e.why}")
             if l.deny { fail unavailable("the rate limit cannot be checked right now") }
             return []
@@ -159,6 +161,7 @@ pub fn check_limit(l: Limit, key: Option<str>, choice: Choice) -> Vec<(str, str)
         headers.push(("RateLimit-Reset", "${seconds(reset)}"))
     }
     if d is .Limited { retry_ns, .. } {
+        seroni.metrics.Metrics.count("fw_http_rate_limited_total", [l.name.clone()], 1)
         let r = Refused.new(429, "RATE_LIMITED", "too many requests").with_header("Retry-After", "${std.num.max(seconds(retry_ns), 1)}")
         for (name, value) in headers { r = r.with_header(name, value) }
         fail r

@@ -13,7 +13,7 @@ layer Forms: seroni.http.Api {
 }
 
 priv fn post(kind: str, body: str) -> seroni.http.Answer needs { std.sys.Clock, std.sys.Random } {
-    provide { Forms, seroni.http.Callers.Nobody, seroni.http.CrossOrigin.Off, seroni.http.Limiters.Memory(1000), seroni.http.KeptAnswers.Nowhere, seroni.http.RequestLog.Quiet, seroni.Ids.Live } {
+    provide { Forms, seroni.http.Callers.Nobody, seroni.http.CrossOrigin.Off, seroni.http.Limiters.Memory(1000), seroni.metrics.Metrics.None, seroni.http.KeptAnswers.Nowhere, seroni.http.RequestLog.Quiet, seroni.Ids.Live } {
         seroni.http.read_answer(seroni.http.send("POST /form HTTP/1.1\r\nHost: a\r\nContent-Type: $kind\r\nContent-Length: ${body.len()}\r\n\r\n$body") ?? "HTTP/1.1 998 x\r\n\r\n")
     }
 }

@@ -11,3 +11,19 @@ test "cors settings: off by default, and with their defaults" {
         assert std.text.join(c.methods, ",") == "GET,HEAD,POST,PUT,PATCH,DELETE"
     }
 }
+
+priv fn given(pairs: Vec<(str, str)>) -> seroni.config.Values fails { seroni.config.Problems } {
+    let env: Map<str, str> = Map.new()
+    for (k, v) in pairs { env.insert(seroni.config.env_name(k), v.clone()) }
+    seroni.config.load(seroni.config.Sources { env }, seroni.http.settings.metrics(), seroni.config.Rules {})?
+}
+
+test "metrics settings: kept but not shown by default" {
+    let off = seroni.http.settings.metrics_of(given([])?)?
+    assert off.max_series == 1000 && off.path is .None && off.warnings.is_empty()
+    let on = seroni.http.settings.metrics_of(given([("http.metrics.enabled", "true"), ("http.metrics.bearer-token", "t"), ("app.metrics.driver", "noop")])?)?
+    assert on.max_series == 0 && on.path == .Some("/metrics") && on.token == .Some("t") && on.warnings.len() == 1
+    let bad = try seroni.http.settings.metrics_of(given([("app.metrics.max-series", "0"), ("http.metrics.path", "/a/{b}")])?)
+    let .Err(e) = bad else { assert false; return }
+    assert e.problems.len() == 2
+}

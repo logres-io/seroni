@@ -19,7 +19,7 @@ impl seroni.data.UseCase<()> for Tell {
 }
 
 test "a push the gateway would refuse stops the whole use case" {
-    provide { std.sys.Host, seroni.Ids.Live, seroni.data.Phases.Unwatched, seroni.mail.Mailer.None } {
+    provide { std.sys.Host, seroni.Ids.Live, seroni.data.Phases.Unwatched, seroni.mail.Mailer.None, seroni.metrics.Metrics.None } {
         let db = seroni.data.testdb.fresh("t_push")?
         defer pg.Conn.close(move db)
         let _ = seroni.data.migrate(mut db, seroni.data.outbox_migrations())?

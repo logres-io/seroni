@@ -1,5 +1,5 @@
 Workspace {
-    members: ["core", "config", "mail", "mail-senders", "data", "http", "http-settings", "auth", "auth-database", "idempotency-database", "locks", "locks-database", "redis", "logres", "logres-settings", "examples/orders"]
+    members: ["core", "config", "metrics", "mail", "mail-senders", "data", "http", "http-settings", "auth", "auth-database", "idempotency-database", "locks", "locks-database", "redis", "logres", "logres-settings", "examples/orders"]
     grants: [
         Grant { via: ["http", "schedule"], caps: [.Clock] }
     ]

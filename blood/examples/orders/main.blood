@@ -19,6 +19,7 @@ priv fn settings() -> Vec<seroni.config.Declared> {
         seroni.config.Declared { module: "logres", setting: seroni.config.text("logres.subscription-target-base-url", "Where the platform reaches this service.") },
     ]
     for d in seroni.http.settings.cors() { all.push(d.clone()) }
+    for d in seroni.http.settings.metrics() { all.push(d.clone()) }
     for d in seroni.logres.settings.push() { all.push(d.clone()) }
     for d in seroni.mail.senders.settings() { all.push(d.clone()) }
     all
@@ -83,10 +84,15 @@ priv fn start(args: [str]) -> u8 needs {
     if push is .Err(e) { for p in e.problems { problems.push(p.clone()) } }
     let mail = try seroni.mail.senders.configured(values)
     if mail is .Err(e) { for p in e.problems { problems.push(p.clone()) } }
+    let shown = try seroni.http.settings.metrics_of(values)
+    if shown is .Err(e) { for p in e.problems { problems.push(p.clone()) } }
+    for p in seroni.metrics.problems(families()) { problems.push(p.clone()) }
     for p in cors.problems() { problems.push(p.clone()) }
     if !problems.is_empty() { fail not_started(std.text.join(problems, "\n  ")) }
     let .Ok(topics) = move push else { fail not_started("the topics are wrong") }
     let .Ok(mail_set) = move mail else { fail not_started("the mail settings are wrong") }
+    let .Ok(metrics_set) = move shown else { fail not_started("the metrics settings are wrong") }
+    for w in metrics_set.warnings { seroni.http.RequestLog.line("warning $w") }
     let workers = (values.int("http.workers") catch { e => fail not_started("$e") }).to_u64()
     let port = (values.int("http.port") catch { e => fail not_started("$e") }).to_u16()
     let public = values.flag("http.public") catch { e => fail not_started("$e") }
@@ -112,13 +118,13 @@ priv fn start(args: [str]) -> u8 needs {
     defer sql.pg.Pool.close(move pool)
     migrate_all(pool)?
 
-    provide { http.DnsLookup, seroni.mail.senders.Smtp(mail_set.server), seroni.mail.senders.Mail(mail_set.way, [CONFIRMATION]), seroni.http.CrossOrigin.Allow(cors), seroni.http.Limiters.Memory(100000) } {
+    provide { http.DnsLookup, seroni.mail.senders.Smtp(mail_set.server), seroni.mail.senders.Mail(mail_set.way, [CONFIRMATION]), seroni.http.CrossOrigin.Allow(cors), seroni.http.Limiters.Memory(100000), seroni.metrics.Metrics.Memory(families(), metrics_set.max_series) } {
         provide { http.ClientFetch(client) } {
             provide { seroni.auth.Platform.Remote(issuer.clone()), seroni.auth.Permissions.ByRole(grants()), seroni.auth.database.Store(pool), seroni.idempotency.database.Store(pool, seroni.http.KeyTimes {}), seroni.auth.database.FieldReplay(pool), seroni.auth.FieldPermissions.ByMode(field_grants()), Parcels(pool), Jobs(pool), seroni.locks.database.Store(pool), seroni.logres.JobQueue.Memory(100) } {
                 provide { seroni.auth.Keys.Remote, seroni.logres.ServiceAccount.Remote(own_id, own_secret) } {
                     provide { OrdersApi(pool, issuer.clone()), seroni.auth.Browser(sign_in, "orders") } {
                         let field = seroni.auth.FieldRules.of(issuer, "orders", ring)
-                        provide { seroni.logres.JobReports.Remote(issuer.clone()), seroni.logres.WithReceivers(receivers), seroni.logres.WithJobs(receivers), seroni.logres.WithTickets(topics, "/api"), seroni.auth.WithSignIn(sign_in), seroni.auth.WithFieldWorkers(field, sign_in.base_url.clone()) } {
+                        provide { seroni.logres.JobReports.Remote(issuer.clone()), seroni.logres.WithReceivers(receivers), seroni.logres.WithJobs(receivers), seroni.logres.WithTickets(topics, "/api"), seroni.auth.WithSignIn(sign_in), seroni.http.WithMetrics(metrics_set.path, metrics_set.token), seroni.auth.WithFieldWorkers(field, sign_in.base_url.clone()) } {
                             seroni.logres.serve_with_jobs(seroni.http.Listen { port, workers, public }, times) catch { e => fail not_started(std.text.join(e.problems, "\n  ")) }
                         }
                     }
@@ -127,6 +133,15 @@ priv fn start(args: [str]) -> u8 needs {
         }
     }
     0
+}
+
+/// What the service measures: Seroni's own, and orders by how many pieces they are for.
+priv fn families() -> Vec<seroni.metrics.Family> {
+    let all = seroni.http.metrics()
+    for f in seroni.data.metrics() { all.push(f.clone()) }
+    for f in seroni.mail.metrics() { all.push(f.clone()) }
+    all.push(seroni.metrics.counter("orders_pieces_total", "Pieces ordered.", []))
+    all
 }
 
 /// What the application's roles may do.

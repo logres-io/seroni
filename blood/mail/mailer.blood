@@ -43,13 +43,34 @@ pub layer Sender.None: Sender {
     fn send(_mail: Outgoing) fails { NotSent } { fail NotSent.Failed("no sender is provided") }
 }
 
+/// What this package records, for `seroni.metrics.Metrics.Memory`.
+pub fn metrics() -> Vec<seroni.metrics.Family> {
+    [
+        seroni.metrics.counter("fw_mail_messages_total", "Mails handed to the sender or written to the outbox, by message type (the log driver counts too).", ["type"]),
+        seroni.metrics.counter("fw_mail_send_failures_total", "Mails the sender of a direct driver (smtp, custom) failed to send after the use case committed, by message type.", ["type"]),
+    ]
+}
+
 /// What is left to do for a mail once its change is committed. The change stands whatever comes of it.
-pub fn after_commit(o: Outgoing) needs { Mailer } {
+pub fn after_commit(o: Outgoing) needs { Mailer, seroni.metrics.Metrics } {
     let about = "id=${o.id} type=${o.message.kind}"
-    if Mailer.way() == .Row { Mailer.note("mail queued $about client=${o.client.clone() ?? "-"} recipients=${o.message.recipients()}"); return }
+    if Mailer.way() == .Row {
+        seroni.metrics.Metrics.count("fw_mail_messages_total", [o.message.kind.clone()], 1)
+        Mailer.note("mail queued $about client=${o.client.clone() ?? "-"} recipients=${o.message.recipients()}")
+        return
+    }
     let reference = o.message.reference.clone() ?? "-"
-    Mailer.now(o) catch {
+    send(o) catch {
         NotSent.Expired => Mailer.note("warning mail expired, not sent $about reference=$reference")
         NotSent.Failed(why) => Mailer.note("error mail not sent $about reference=$reference: $why")
     }
+}
+
+/// Sends at once, and counts it.
+pub fn send(o: Outgoing) needs { Mailer, seroni.metrics.Metrics } fails { NotSent } {
+    Mailer.now(o) catch { e => {
+        if e is .Failed(_) { seroni.metrics.Metrics.count("fw_mail_send_failures_total", [o.message.kind.clone()], 1) }
+        fail e
+    } }
+    seroni.metrics.Metrics.count("fw_mail_messages_total", [o.message.kind.clone()], 1)
 }

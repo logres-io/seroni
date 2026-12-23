@@ -1,0 +1,40 @@
+/// What this package records, and the endpoint that shows everything recorded.
+namespace seroni.http
+
+/// The families of this package, for `seroni.metrics.Metrics.Memory`.
+pub fn metrics() -> Vec<seroni.metrics.Family> {
+    [
+        seroni.metrics.counter("fw_http_server_requests_total", "HTTP requests by method, route pattern and status.", ["method", "route", "status"]),
+        seroni.metrics.timer("fw_http_server_request_duration_seconds", "HTTP request duration by method and route pattern.", ["method", "route"]),
+        seroni.metrics.counter("fw_http_rate_limited_total", "Requests answered 429 by a rate limiter.", ["limiter"]),
+        seroni.metrics.counter("fw_http_rate_limit_store_failures_total", "Requests a rate limiter could not decide because its store failed.", ["limiter"]),
+        seroni.metrics.counter("fw_http_rate_limit_policy_failures_total", "Requests whose rate limit policy could not be resolved.", ["limiter"]),
+    ]
+}
+
+priv const METRICS: str = "metrics"
+
+/// Adds `GET {path}` with every metric to the service's own routes, or nothing when there is no path. With a token
+/// the reader sends `Authorization: Bearer <token>`. Without one keep the path away from the outside: it shows the
+/// routes and how much each is used.
+pub layer WithMetrics(path: Option<str>, token: Option<str>): Api needs { Api, seroni.metrics.Metrics } {
+    fn routes() -> Vec<Route> {
+        let all = inner_routes()
+        if path is .Some(p) { all.push(get(METRICS, p, .Public)) }
+        all
+    }
+    fn handle(call: Call) -> http.Response fails { seroni.Error, Refused } {
+        if call.route != METRICS { return inner_handle(call)? }
+        if token is .Some(t) && !shows(call.head, t) { fail unauthenticated("a bearer token is required") }
+        http.Response.text(200, seroni.metrics.Metrics.text() ?? "").with_content_type(seroni.metrics.CONTENT_TYPE).with_header("Cache-Control", "no-store")
+    }
+}
+
+/// Compared as digests, so that the time taken says nothing about the token.
+priv fn shows(head: Head, token: str) -> bool {
+    let given = [v.clone() for (k, v) in head.headers if k == "authorization"]
+    if given.len() != 1 || given[0].len() < 7 || std.text.ascii_lower_str(given[0][..7].clone()) != "bearer " { return false }
+    std.crypto.ct_eq(std.crypto.sha256(given[0][7..]), std.crypto.sha256(token))
+}
+priv fn inner_routes() -> Vec<Route> needs { Api } { Api.routes() }
+priv fn inner_handle(call: Call) -> http.Response needs { Api } fails { seroni.Error, Refused } { Api.handle(call)? }

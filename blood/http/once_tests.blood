@@ -39,7 +39,7 @@ layer Down: seroni.http.KeptAnswers {
 }
 
 priv fn post(path: str, body: str, headers: [str]) -> str
-    needs { seroni.http.Api, seroni.http.Callers, seroni.http.CrossOrigin, seroni.http.Limiters, seroni.http.KeptAnswers, seroni.http.RequestLog, seroni.Ids, std.sys.Clock } {
+    needs { seroni.http.Api, seroni.http.Callers, seroni.http.CrossOrigin, seroni.http.Limiters, seroni.metrics.Metrics, seroni.http.KeptAnswers, seroni.http.RequestLog, seroni.Ids, std.sys.Clock } {
     let wire = "POST $path HTTP/1.1\r\nHost: api.test\r\nContent-Length: ${body.len()}\r\n"
     for h in headers { wire.push("$h\r\n") }
     let a = seroni.http.read_answer(seroni.http.send("$wire\r\n$body") ?? "HTTP/1.1 998 routes\r\n\r\n")
@@ -48,7 +48,7 @@ priv fn post(path: str, body: str, headers: [str]) -> str
 }
 
 test "a key runs a request once, belongs to its caller, and is freed by a failure" {
-    provide { std.sys.Host, seroni.Ids.Live, seroni.http.RequestLog.Quiet, seroni.http.CrossOrigin.Off, seroni.http.Limiters.Memory(10), Someone, Counting } {
+    provide { std.sys.Host, seroni.Ids.Live, seroni.http.RequestLog.Quiet, seroni.http.CrossOrigin.Off, seroni.http.Limiters.Memory(10), seroni.metrics.Metrics.None, Someone, Counting } {
         provide { seroni.http.StoppedClock(std.time.parse_rfc3339("2026-10-13T08:00:00Z")?) } { provide { seroni.http.KeptAnswers.Memory(seroni.http.KeyTimes {}) } {
             let me = "X-Principal: p1"
             assert post("/orders", "a", [me.clone(), "Idempotency-Key: k"]) == "201 run 1 /orders/1"

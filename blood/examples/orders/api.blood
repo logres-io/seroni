@@ -43,7 +43,7 @@ priv fn view_of(o: Order) -> OrderView {
 
 pub layer OrdersApi(pool: sql.pg.Pool, platform: str): seroni.http.Api needs {
     seroni.logres.ServiceAccount, http.Client, seroni.http.RequestLog,
-    seroni.Ids, seroni.data.Phases, seroni.mail.Mailer, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+    seroni.Ids, seroni.data.Phases, seroni.mail.Mailer, seroni.metrics.Metrics, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
 } {
     fn routes() -> Vec<seroni.http.Route> { routes() }
 
@@ -69,6 +69,7 @@ pub layer OrdersApi(pool: sql.pg.Pool, platform: str): seroni.http.Api needs {
                 let body: NewOrder = call.json()?
                 let id = seroni.new_id("ord")
                 let _ = seroni.data.run<(), PlaceOrder>(mut lease.conn, cx, PlaceOrder { id: id.clone(), customer: body.customer.clone(), quantity: body.quantity, email: body.email.clone() }, seroni.data.ConflictPolicy.fail_fast())?
+                seroni.metrics.Metrics.count("orders_pieces_total", [], body.quantity.to_u64())
                 http.Response.json(201, view_of(one(mut lease.conn, id, cx.client)?)).with_header("Location", "/orders/$id")
             }
             _ => {

@@ -206,7 +206,7 @@ priv fn moment(name: str, text: str) -> std.time.Timestamp fails { Reject } {
 pub fn serve_with_jobs(at: seroni.http.Listen, times: JobTimes)
     needs {
         JobHandlers, JobQueue, JobReports, seroni.locks.Locks, seroni.http.Api, seroni.http.Callers, seroni.http.CrossOrigin, seroni.http.Limiters,
-        seroni.http.KeptAnswers, seroni.http.RequestLog, seroni.Ids, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.tasks.Tasks
+        seroni.http.KeptAnswers, seroni.metrics.Metrics, seroni.http.RequestLog, seroni.Ids, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.tasks.Tasks
     }
     fails { seroni.http.NoDocument } {
     let problems = job_problems(JobHandlers.jobs())
@@ -223,7 +223,7 @@ pub fn serve_with_jobs(at: seroni.http.Listen, times: JobTimes)
 /// Why it could not serve; nothing after an orderly stop.
 priv fn serve_then_stop(at: seroni.http.Listen) -> Vec<str>
     needs {
-        JobQueue, seroni.http.Api, seroni.http.Callers, seroni.http.CrossOrigin, seroni.http.Limiters, seroni.http.KeptAnswers,
+        JobQueue, seroni.http.Api, seroni.http.Callers, seroni.http.CrossOrigin, seroni.http.Limiters, seroni.http.KeptAnswers, seroni.metrics.Metrics,
         seroni.http.RequestLog, seroni.Ids, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.tasks.Tasks
     } {
     defer JobQueue.stop()

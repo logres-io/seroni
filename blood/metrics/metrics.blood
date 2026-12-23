@@ -1,0 +1,161 @@
+/// Metrics (background-and-metrics contract section 2). A service declares its families when it starts and records
+/// by name. Recording never fails.
+namespace seroni.metrics
+
+@derive(Copy, Eq, Show)
+pub enum Kind { Counter, Gauge, Timer }
+
+/// One metric and the names of its labels. Never give a label an id, a path or anything a user typed.
+pub struct Family {
+    pub kind: Kind,
+    pub name: str,
+    pub help: str,
+    pub labels: Vec<str> = [],
+    /// Of a timer: the upper bounds of its buckets, in seconds.
+    pub buckets: Vec<f64> = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0],
+}
+
+/// Its name ends in `_total`.
+pub fn counter(name: str, help: str, labels: Vec<str>) -> Family { Family { kind: .Counter, name: name.clone(), help: help.clone(), labels: labels.clone() } }
+pub fn gauge(name: str, help: str, labels: Vec<str>) -> Family { Family { kind: .Gauge, name: name.clone(), help: help.clone(), labels: labels.clone() } }
+/// Its name ends in `_seconds`.
+pub fn timer(name: str, help: str, labels: Vec<str>) -> Family { Family { kind: .Timer, name: name.clone(), help: help.clone(), labels: labels.clone() } }
+pub fn Family.with_buckets(move f: Family, bounds: Vec<f64>) -> Family { f.buckets = bounds.clone(); f }
+
+/// Everything wrong with these families; check it before the service starts. `fw_` names are for Seroni's own.
+pub fn problems(families: Vec<Family>) -> Vec<str> {
+    let out: Vec<str> = []
+    let seen: Vec<str> = [DROPPED.clone()]
+    for f in families {
+        if !is_name(f.name) { out.push("the metric '${f.name}' must match [a-z][a-z0-9_]*, at most 200 characters") }
+        if seen.contains(f.name) { out.push("the metric ${f.name} is declared twice") }
+        seen.push(f.name.clone())
+        let as_kind = match f.kind {
+            .Counter => f.name.ends_with("_total")
+            .Timer => f.name.ends_with("_seconds")
+            .Gauge => !f.name.ends_with("_total") && !f.name.ends_with("_seconds")
+        }
+        if !as_kind { out.push("the metric ${f.name}: a counter ends in _total, a timer in _seconds, a gauge in neither") }
+        if f.help.trim().is_empty() || f.help.len() > 500 { out.push("the metric ${f.name}: its help must be 1 to 500 bytes") }
+        if f.labels.len() > 10 { out.push("the metric ${f.name}: at most 10 labels") }
+        let names: Vec<str> = []
+        for l in f.labels {
+            if !is_name(l) || l == "le" || l == "quantile" || names.contains(l) { out.push("the metric ${f.name} cannot have the label '$l'") }
+            names.push(l.clone())
+        }
+        if f.kind == .Timer {
+            let good = f.buckets.len() >= 1 && f.buckets.len() <= 50
+            let last = 0.0
+            for b in f.buckets { if !std.f64.is_finite(b) || b <= last { good = false }; last = b }
+            if !good { out.push("the metric ${f.name}: 1 to 50 bucket bounds, each above the one before and above 0") }
+        }
+    }
+    out
+}
+
+priv fn is_name(s: str) -> bool {
+    if s.is_empty() || s.len() > 200 || s.byte(0) < 'a' || s.byte(0) > 'z' { return false }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_') { return false }
+    }
+    true
+}
+
+/// Where a service records. The values of the labels are in the order of the family's label names.
+pub shareable service Metrics default Metrics.None {
+    fn count(name: str, labels: [str], by: u64)
+    fn set(name: str, labels: [str], value: f64)
+    fn time(name: str, labels: [str], ns: u64)
+    /// Everything recorded, as Prometheus reads it; `.None` when nothing is kept.
+    fn text() -> Option<str>
+}
+
+/// Keeps nothing.
+pub layer Metrics.None: Metrics {
+    fn count(_name: str, _labels: [str], _by: u64) {}
+    fn set(_name: str, _labels: [str], _value: f64) {}
+    fn time(_name: str, _labels: [str], _ns: u64) {}
+    fn text() -> Option<str> { .None }
+}
+
+pub const DROPPED: str = "fw_metrics_dropped_series_total"
+
+priv struct Series { labels: Vec<str>, value: f64 = 0.0, count: u64 = 0, buckets: Vec<u64> = [] }
+priv struct Held { family: Family, at: Map<str, u64> = Map.new(), series: Vec<Series> = [] }
+
+/// Keeps every series in this process. A family has at most `max_series`: what would add one more is dropped, and
+/// counted in `fw_metrics_dropped_series_total`. So is what names no family, or gives it the wrong labels. With a
+/// `max_series` of 0 nothing is kept.
+pub layer Metrics.Memory(families: Vec<Family>, max_series: u64): Metrics {
+    let all: std.sync.Shared<std.sync.Mutex<Vec<Held>>> = std.sync.Shared.new_mutex<Vec<Held>>([])
+
+    fn count(name: str, labels: [str], by: u64) {
+        std.sync.Shared.with_mutex(all, { mut list => record(mut list, families, name, labels, .Counter, by.to_f64(), max_series) })
+    }
+    fn set(name: str, labels: [str], value: f64) {
+        std.sync.Shared.with_mutex(all, { mut list => record(mut list, families, name, labels, .Gauge, value, max_series) })
+    }
+    fn time(name: str, labels: [str], ns: u64) {
+        std.sync.Shared.with_mutex(all, { mut list => record(mut list, families, name, labels, .Timer, ns.to_f64() / 1000000000.0, max_series) })
+    }
+    fn text() -> Option<str> {
+        if max_series == 0 { return .None }
+        .Some(std.sync.Shared.with_mutex(all, { mut list => { if list.is_empty() { list = held(families) }; render(list) } }))
+    }
+}
+
+/// Sorted by name, as they are printed. Made at the first use: a layer cannot call this when it is built.
+priv fn held(families: Vec<Family>) -> Vec<Held> {
+    let sorted = [f.clone() for f in families]
+    sorted.push(counter(DROPPED, "Recordings dropped because a metric reached app.metrics.max-series.", ["metric"]))
+    sorted.sort_by(|a, b| std.text.cmp(a.name, b.name))
+    [Held { family: f.clone() } for f in sorted]
+}
+
+priv fn record(mut list: Vec<Held>, families: Vec<Family>, name: str, labels: [str], kind: Kind, value: f64, max: u64) {
+    if max == 0 { return }
+    if list.is_empty() { list = held(families) }
+    if !add(mut list, name, labels, kind, value, max) && name != DROPPED { let _ = add(mut list, DROPPED, [name.clone()], .Counter, 1.0, max) }
+}
+
+priv fn add(mut list: Vec<Held>, name: str, labels: [str], kind: Kind, value: f64, max: u64) -> bool {
+    let (low, high) = (0u64, list.len())
+    while low < high { let mid = (low + high) / 2; if std.text.cmp(list[mid].family.name, name) == .Less { low = mid + 1 } else { high = mid } }
+    if low == list.len() || list[low].family.name != name { return false }
+    if list[low].family.kind != kind || list[low].family.labels.len() != labels.len() { return false }
+    let values: Vec<str> = []
+    let key = ""
+    for l in labels { let v = cut(l); key.push("${v.len()}:"); key.push(v); values.push(v) }
+    let at = match list[low].at.lookup(key) {
+        .Some(i) => i
+        .None => {
+            let next = list[low].series.len()
+            if next >= max { return false }
+            let buckets: Vec<u64> = if kind == .Timer { [0u64 for _b in list[low].family.buckets] } else { [] }
+            list[low].series.push(Series { labels: values, buckets })
+            list[low].at.insert(key, next)
+            next
+        }
+    }
+    match kind {
+        .Gauge => list[low].series[at].value = value
+        .Counter => list[low].series[at].value += value
+        .Timer => {
+            list[low].series[at].value += value
+            list[low].series[at].count += 1
+            for i in 0..list[low].family.buckets.len() { if value <= list[low].family.buckets[i] { list[low].series[at].buckets[i] += 1 } }
+        }
+    }
+    true
+}
+
+/// The first 200 characters.
+priv fn cut(s: str) -> str {
+    if s.len() <= 200 { return s.clone() }
+    let n: u64 = 0
+    for i in 0..s.len() {
+        if s.byte(i) < 0x80 || s.byte(i) >= 0xC0 { if n == 200 { return s[..i].clone() }; n += 1 }
+    }
+    s.clone()
+}

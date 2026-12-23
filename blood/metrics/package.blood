@@ -1,0 +1,7 @@
+/// Counters, gauges and timers, and the text that Prometheus reads. It reaches nothing outside the process.
+Package {
+    name: "seroni.metrics"
+    version: "0.1.0"
+    caps: []
+    test_caps: [.Clock, .Random, .Fs, .Env, .Net, .Process, .Stdio, .Tty, .Scheduler]
+}

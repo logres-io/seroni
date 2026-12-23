@@ -18,7 +18,7 @@ Copy the orders example (`blood/examples/orders`): it has one of each thing belo
 | A scheduled job | `summary.blood` |
 | A mail with a change | `order.blood` (`confirmation`) |
 | Roles, event types, mail types, subscriptions, jobs, push topics sent by `sync` | `definitions.blood` |
-| Settings, start-up, which layers go where | `main.blood` |
+| Settings, start-up, metrics, which layers go where | `main.blood` |
 
 ## Writing data
 
@@ -75,6 +75,13 @@ Every write is a use case: a type with `seroni.data.Command` and `seroni.data.Us
 - Set `reference` to find a mail again. Never log an address, and never put a signed URL in a text.
 - For a delivered event, put the mail on the plan of the use case that `run_once` runs. That needs the driver `platform`.
 - Without a use case call `seroni.data.send_mail`, and give the message an `idempotency_key` when it may run twice.
+
+## Metrics
+
+- Name a metric in `main.blood` (`families`) and record it with `seroni.metrics.Metrics.count`, `.set` or `.time`. A name
+  that is not in the list is dropped without an error, so look for it at `/metrics` once.
+- Never give a label an id, a path or anything a caller typed: each new value is a new series, and they are limited.
+- Requests, use cases, mails and the limiter are measured already. Record after the change is committed.
 
 ## When the compiler refuses
 

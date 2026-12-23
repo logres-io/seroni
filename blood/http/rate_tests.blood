@@ -26,7 +26,7 @@ test "conformance ratelimit gcra: every step, policy and name" {
         let scenarios = doc.field("scenarios")?
         while scenarios.next_elem()? is .Some(s) {
             let base = policy_of(s.field("policy")?)?
-            provide { Pinned } { provide { seroni.http.Limiters.Memory(s.field("maxKeys")?.as_u64()?) } {
+            provide { Pinned } { provide { seroni.http.Limiters.Memory(s.field("maxKeys")?.as_u64()?), seroni.metrics.Metrics.None } {
                 let list = s.field("steps")?
                 while list.next_elem()? is .Some(x) {
                     steps += 1
@@ -102,7 +102,7 @@ test "conformance ratelimit http: every answer and key" {
             }
             if !limit.problem().is_empty() { wrong.push("$name: ${limit.problem()}") }
             let down = c.opt_bool("storeDown")? ?? false
-            provide { Pinned } { provide { seroni.http.Limiters.Memory(100000) } {
+            provide { Pinned } { provide { seroni.http.Limiters.Memory(100000), seroni.metrics.Metrics.None } {
                 let (sent, wanted) = (c.field("requests")?, c.field("expect")?)
                 while sent.next_elem()? is .Some(r) {
                     let want = wanted.next_elem()? ?? r
@@ -140,7 +140,7 @@ test "conformance ratelimit http: every answer and key" {
     }
 }
 
-priv fn ask(l: seroni.http.Limit, key: Option<str>, choice: seroni.http.Choice) -> str needs { seroni.http.Limiters, seroni.http.RequestLog } {
+priv fn ask(l: seroni.http.Limit, key: Option<str>, choice: seroni.http.Choice) -> str needs { seroni.http.Limiters, seroni.metrics.Metrics, seroni.http.RequestLog } {
     let r = try seroni.http.check_limit(l, key, choice)
     let (status, headers): (u16, Vec<(str, str)>) = match r { .Ok(h) => (200, h.clone()), .Err(e) => (e.status, e.headers.clone()) }
     let out = "$status"
@@ -167,7 +167,7 @@ layer ByHeader: seroni.http.Callers {
     fn headers(_head: seroni.http.Head) -> Vec<(str, str)> { [] }
 }
 priv fn call(line: str, headers: [str]) -> seroni.http.Answer
-    needs { seroni.http.Api, seroni.http.Callers, seroni.http.CrossOrigin, seroni.http.Limiters, seroni.http.KeptAnswers, seroni.http.RequestLog, seroni.Ids, std.sys.Clock } {
+    needs { seroni.http.Api, seroni.http.Callers, seroni.http.CrossOrigin, seroni.http.Limiters, seroni.metrics.Metrics, seroni.http.KeptAnswers, seroni.http.RequestLog, seroni.Ids, std.sys.Clock } {
     let wire = "$line HTTP/1.1\r\nHost: api.test\r\n"
     for h in headers { wire.push("$h\r\n") }
     seroni.http.read_answer(seroni.http.send("$wire\r\n") ?? "HTTP/1.1 998 routes\r\n\r\n")
@@ -177,7 +177,7 @@ priv fn rules(origins: [str]) -> seroni.http.Cors {
 }
 
 test "a route's limit: its headers on refusals too, and a budget for each client" {
-    provide { std.sys.Host, seroni.Ids.Live, seroni.http.RequestLog.Quiet, seroni.http.KeptAnswers.Nowhere, seroni.http.CrossOrigin.Off, seroni.http.Limiters.Memory(100), ByHeader, Small } {
+    provide { std.sys.Host, seroni.Ids.Live, seroni.http.RequestLog.Quiet, seroni.http.KeptAnswers.Nowhere, seroni.http.CrossOrigin.Off, seroni.http.Limiters.Memory(100), seroni.metrics.Metrics.None, ByHeader, Small } {
         let bad = call("GET /a", [])
         assert bad.status == 400 && bad.header("ratelimit-remaining") == "1"
         assert call("GET /a?n=1", []).status == 204
@@ -193,7 +193,7 @@ test "a route's limit: its headers on refusals too, and a budget for each client
 }
 
 test "cross-origin requests: allowed origins, preflights, and no credentials" {
-    provide { std.sys.Host, seroni.Ids.Live, seroni.http.RequestLog.Quiet, seroni.http.KeptAnswers.Nowhere, seroni.http.Limiters.Memory(100), ByHeader, Small } {
+    provide { std.sys.Host, seroni.Ids.Live, seroni.http.RequestLog.Quiet, seroni.http.KeptAnswers.Nowhere, seroni.http.Limiters.Memory(100), seroni.metrics.Metrics.None, ByHeader, Small } {
         provide { seroni.http.CrossOrigin.Allow(rules(["https://app.test"])) } {
             // Answered without a caller, and for a path that needs one.
             let pre = call("OPTIONS /mine", ["Origin: https://app.test", "Access-Control-Request-Method: GET"])
@@ -222,4 +222,20 @@ test "cross-origin requests: allowed origins, preflights, and no credentials" {
     assert rules(["https://app.test", "http://localhost:3000"]).problems() == []
     for bad in ["app.test", "https://app.test/", "https://app.test/x", "ftp://app.test", "https://", "https://u@app.test", "https://*.app.test?"] { assert rules([bad.clone()]).problems().len() == 1 }
     assert rules(["*", "https://app.test"]).problems().len() == 1
+}
+
+test "requests are counted by their pattern, and the endpoint wants its token" {
+    provide { std.sys.Host, seroni.Ids.Live, seroni.http.RequestLog.Quiet, seroni.http.KeptAnswers.Nowhere, seroni.http.CrossOrigin.Off, seroni.http.Limiters.Memory(100), seroni.metrics.Metrics.Memory(seroni.http.metrics(), 100), ByHeader, Small } {
+        provide { seroni.http.WithMetrics(.Some("/metrics"), .Some("t")) } {
+            for path in ["/a?n=1", "/a?n=1", "/a?n=1", "/x1", "/x2"] { let _ = call("GET $path", []) }
+            assert call("GET /metrics", []).status == 401
+            assert call("GET /metrics", ["Authorization: Bearer"]).status == 401
+            assert call("GET /metrics", ["Authorization: Bearer tt"]).status == 401
+            let shown = call("GET /metrics", ["Authorization: bearer t"])
+            assert shown.header("content-type") == "text/plain; version=0.0.4; charset=utf-8"
+            for want in ["_requests_total{method=\"GET\",route=\"/a\",status=\"204\"} 2\n", "route=\"/a\",status=\"429\"} 1\n",
+                "route=\"<unmatched>\",status=\"404\"} 2\n", "_duration_seconds_count{method=\"GET\",route=\"/a\"} 3\n", "fw_http_rate_limited_total{limiter="] { assert shown.body.contains(want) }
+        }
+        provide { seroni.http.WithMetrics(.None, .None) } { assert call("GET /metrics", []).status == 404 }
+    }
 }

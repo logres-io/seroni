@@ -11,7 +11,7 @@ writes, because the port is not released.
 | `config` (`seroni.config`) | declared settings, `.env` files, every problem at once |
 | `data` (`seroni.data`) | use cases, the runner, the outbox, migrations; PostgreSQL |
 | `http` (`seroni.http`) | routes with their access rule, checked parameters and bodies, the error envelope, OpenAPI, rate limits, CORS, idempotency keys, the server |
-| `http-settings` (`seroni.http.settings`) | the `http.cors.*` settings |
+| `http-settings` (`seroni.http.settings`) | the `http.cors.*`, `http.metrics.*` and `app.metrics.*` settings |
 | `auth` (`seroni.auth`) | the platform's tokens (RS256), browser sign-in, sessions, the rules against other sites, field workers |
 | `auth-database` (`seroni.auth.database`) | sessions, and the used proofs of field workers, in PostgreSQL |
 | `idempotency-database` (`seroni.idempotency.database`) | `Idempotency-Key`s in PostgreSQL |
@@ -19,6 +19,7 @@ writes, because the port is not released.
 | `redis` (`seroni.redis`) | rate limits and locks that replicas share, in Redis or Valkey |
 | `logres` (`seroni.logres`) | what the platform sends: signed deliveries of events and jobs, work done once for each job, scheduled jobs, the definitions that `sync` sends, the service's own account; topics and tickets for push |
 | `logres-settings` (`seroni.logres.settings`) | the `push.*` settings |
+| `metrics` (`seroni.metrics`) | counters, gauges and timers, in the text that Prometheus reads |
 | `mail` (`seroni.mail`) | messages, and what is checked before one is sent |
 | `mail-senders` (`seroni.mail.senders`) | the platform, SMTP or printing as the way out, and the `mail.*` settings |
 | `examples/orders` | a small service with all of it |
@@ -169,6 +170,22 @@ one the platform refuses the mail with `SENDER_NOT_FOUND`, which shows on its ro
 
 `seroni.data.send_mail` sends one without a use case, such as from a delivery's handler, and its caller hears of a failure.
 
+## Metrics
+
+A service names its metrics when it starts and records by name:
+
+```blood
+seroni.metrics.counter("orders_pieces_total", "Pieces ordered.", [])      // in the list given to Metrics.Memory
+seroni.metrics.Metrics.count("orders_pieces_total", [], 3)
+```
+
+`seroni.http.metrics()`, `seroni.data.metrics()` and `seroni.mail.metrics()` are Seroni's own: requests, refusals of
+the limiter, runs of use cases, mails. The names and labels are those of the other languages, so one dashboard serves
+all. `seroni.metrics.problems` checks the ones you add. Recording never fails: what names no metric, has the wrong labels
+or is over `app.metrics.max-series` is dropped, and counted in `fw_metrics_dropped_series_total`.
+
+`http.metrics.enabled` shows them at `/metrics`. Set `http.metrics.bearer-token` too, or keep that path away from the outside.
+
 ## How it differs from the other languages
 
 - **A use case is pure.** A Blood trait cannot reach the outside world, so `load` returns statements and
@@ -234,4 +251,5 @@ one the platform refuses the mail with `SENDER_NOT_FOUND`, which shows on its ro
 - **A use case that joins a transaction cannot send mail directly.** With `smtp` or `custom` it is refused with
   `MAIL_IN_JOINED_RUN`, and `send_mail` in a transaction with `MAIL_IN_TRANSACTION`: the runner cannot see that commit. The
   other languages wait for it. With `platform` both work.
-- Not built: metrics (a limiter's too), pages that listen to pushes (`<fc-push>`), push at start-up `sync`, the outcomes of mails (delivered, bounced), workflows, tracing, warnings about legacy setting names, dispatch job timers, pools and connection codes.
+- **A dropped metric is counted, not logged.** The other languages also warn once.
+- Not built: metrics of the database pool and of Redis, pages that listen to pushes (`<fc-push>`), push at start-up `sync`, the outcomes of mails (delivered, bounced), workflows, tracing, warnings about legacy setting names, dispatch job timers, pools and connection codes.

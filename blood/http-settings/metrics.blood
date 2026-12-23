@@ -1,0 +1,39 @@
+/// The settings of metrics.
+namespace seroni.http.settings
+
+pub fn metrics() -> Vec<seroni.config.Declared> {
+    [
+        seroni.config.Declared { module: "app", setting: seroni.config.choice("app.metrics.driver", "memory, or noop to keep none.", ["memory", "noop"]).or(.Text("memory")) },
+        seroni.config.Declared { module: "app", setting: seroni.config.int("app.metrics.max-series", "The most series (label combinations) of one metric; more are dropped. 1 to 100000.").or(.Int(1000)) },
+        of(seroni.config.flag("http.metrics.enabled", "Show the metrics at http.metrics.path, for Prometheus.").or(.Flag(false))),
+        of(seroni.config.text("http.metrics.path", "Their path: literal segments, no slash at the end.").or(.Text("/metrics"))),
+        of(seroni.config.secret("http.metrics.bearer-token", "When set, the reader must send Authorization: Bearer with it.")),
+    ]
+}
+
+/// For `seroni.metrics.Metrics.Memory` and `seroni.http.WithMetrics`.
+pub struct MetricsSet { pub max_series: u64, pub path: Option<str> = .None, pub token: Option<str> = .None, pub warnings: Vec<str> = [] }
+
+@derive(Eq, Show)
+pub struct BadMetrics { pub problems: Vec<str> }
+
+/// Reads those settings.
+pub fn metrics_of(values: seroni.config.Values) -> MetricsSet fails { BadMetrics } {
+    let keeps = (values.text("app.metrics.driver") ?? "memory") == "memory"
+    let max = values.int("app.metrics.max-series") ?? 1000
+    let problems: Vec<str> = []
+    if max < 1 || max > 100000 { problems.push("app.metrics.max-series: it must be 1 to 100000") }
+    let path = values.text("http.metrics.path") ?? "/metrics"
+    let good = path.starts_with("/") && path.len() > 1
+    let parts = path.split("/")
+    for part in parts[1..] { if part.is_empty() || part.contains("{") || part.contains("*") || part == ".." || part == "." { good = false } }
+    if !good { problems.push("http.metrics.path: it must be literal segments, such as /metrics") }
+    if !problems.is_empty() { fail BadMetrics { problems } }
+    let set = MetricsSet { max_series: if keeps { max.to_u64() } else { 0 } }
+    if !(values.flag("http.metrics.enabled") ?? false) { return set }
+    set.path = .Some(path)
+    if (try values.secret("http.metrics.bearer-token")) is .Ok(t) && !t.reveal().trim().is_empty() { set.token = .Some(t.reveal()) }
+    if set.token is .None { set.warnings.push("the metrics can be read without http.metrics.bearer-token") }
+    if !keeps { set.warnings.push("the metrics are shown, but app.metrics.driver keeps none") }
+    set
+}

@@ -157,7 +157,7 @@ def check(what, got, want):
 
 env = {**os.environ, "APP_ENV": "local", "HTTP_PORT": str(PORT), "DATABASE_INSTANCES_MAIN_URL": DATABASE, "AUTH_ISSUER": ISSUER,
        "AUTH_CLIENT_ID": "app-1", "AUTH_CLIENT_SECRET": "s3cret/+", "AUTH_PUBLIC_BASE_URL": APP, "AUTH_PROXIES": "0", "AUTH_COOKIE_KEYS": "k1:" + b64(os.urandom(32)), "LOGRES_CLIENT_ID": "svc-1", "LOGRES_CLIENT_SECRET": "own", "LOGRES_RECEIVERS_SIGNING_SECRET": "whsec",
-       "HTTP_CORS_ALLOWED_ORIGINS": "https://pages.test", "PUSH_TICKET_KEY": "k9:" + b64(os.urandom(32)), "MAIL_DRIVER": "platform"}
+       "HTTP_CORS_ALLOWED_ORIGINS": "https://pages.test", "PUSH_TICKET_KEY": "k9:" + b64(os.urandom(32)), "MAIL_DRIVER": "platform", "HTTP_METRICS_ENABLED": "true", "HTTP_METRICS_BEARER_TOKEN": "never-kept-metrics"}
 log = open(os.path.join(work.name, "log"), "w+")
 service = subprocess.Popen([BINARY], env=env, cwd=work.name, stdout=log, stderr=log)
 try:
@@ -386,10 +386,24 @@ try:
     check("a kind that is refused fails the sync, after the others", (code, len(synced), "EVENT_TYPES FAILED 403 FORBIDDEN no" in said), (1, 7, True))
     check("a service cannot hold the streams itself", (lambda r: (r[0], "push gateway" in r[1]))(sync(PUSH_DRIVER="postgres")), (1, True))
     check("a path without an address is refused", sync(LOGRES_SUBSCRIPTION_TARGET_BASE_URL="")[0], 1)
+    def metrics():
+        text = raw("GET", "/metrics", Authorization="Bearer never-kept-metrics").text
+        return {line.rsplit(" ", 1)[0]: float(line.rsplit(" ", 1)[1]) for line in text.splitlines() if not line.startswith("#")}
+    DONE = 'fw_usecase_runs_total{usecase="place-order",outcome="committed"}'
+    before = [metrics()[name] for name in (DONE, "orders_pieces_total")]
     # Several connections, so several of the service's workers: they share one budget.
     with ThreadPoolExecutor(8) as pool:
         got = list(pool.map(lambda _: Browser().ask("POST", "/orders", {"customer": "A", "quantity": 1}, Authorization=placer)[0], range(80)))
     check("a client that places too many orders is stopped", (50 <= got.count(201) <= 55, got.count(201) + got.count(429)), (True, 80))
+    for path in ("/made-up-1", "/made-up-2"): raw("GET", path)
+    check("the metrics need their token", [raw("GET", "/metrics", **h).status for h in ({}, {"Authorization": "Bearer x"}, {"Authorization": other})], [401] * 3)
+    shown = raw("GET", "/metrics", Authorization="Bearer never-kept-metrics")
+    value = metrics().get
+    check("and are Prometheus's", (shown.status, shown.headers["Content-Type"]), (200, "text/plain; version=0.0.4; charset=utf-8"))
+    check("they count the orders, and the pieces", (value(DONE) - before[0], value("orders_pieces_total") - before[1]), (got.count(201), got.count(201)))
+    check("the limiter's refusals", value('fw_http_rate_limited_total{limiter="place-order"}'), float(got.count(429)))
+    check("the mails", value('fw_mail_messages_total{type="orders:sales:order:confirmation"}'), 1.0)
+    check("and unknown paths as one", value('fw_http_server_requests_total{method="GET",route="<unmatched>",status="404"}'), 2.0)
     check("another client is not", Browser().ask("POST", "/orders", {"customer": "A", "quantity": 1}, Authorization=other)[0], 201)
     tries = [Browser().ask("GET", "/auth/login")[0] for _ in range(21)]
     check("sign-in attempts are limited", tries[-1], 429)

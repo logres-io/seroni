@@ -6,7 +6,7 @@ priv const HINT_SECONDS: i64 = 2592000
 
 /// Adds the sign-in to an application: its own routes first, then those of the `Api` it is provided inside.
 pub layer WithSignIn(sign_in: SignIn): seroni.http.Api needs {
-    seroni.http.Api, seroni.http.Limiters, Store, Platform, Keys, Permissions, seroni.http.RequestLog, http.Client, std.sys.Clock, std.sys.Random
+    seroni.http.Api, seroni.http.Limiters, seroni.metrics.Metrics, Store, Platform, Keys, Permissions, seroni.http.RequestLog, http.Client, std.sys.Clock, std.sys.Random
 } {
     fn routes() -> Vec<seroni.http.Route> {
         let out = routes()
@@ -31,7 +31,7 @@ priv fn inner_handle(call: seroni.http.Call) -> http.Response needs { seroni.htt
 
 /// Counts a request that starts work at the platform, and answers it when its address sent too many.
 priv fn over_budget(s: SignIn, call: seroni.http.Call) -> Option<http.Response>
-    needs { seroni.http.Limiters, seroni.http.RequestLog } fails { seroni.http.Refused } {
+    needs { seroni.http.Limiters, seroni.metrics.Metrics, seroni.http.RequestLog } fails { seroni.http.Refused } {
     let key = seroni.http.forwarded_key(call.head, s.proxies)
     let r = try seroni.http.check_limit(s.attempts(), key, .Default)
     match r {

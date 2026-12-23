@@ -55,22 +55,42 @@ pub layer Phases.Unwatched: Phases {
 /// Runs a use case in a transaction of its own. The answer is its first event, or `.None` when
 /// nothing needed to change.
 pub fn run<L, C: Command + UseCase<L>>(mut db: pg.Conn, cx: seroni.Context, cmd: C, policy: ConflictPolicy) -> Option<Event>
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.Ids, Phases, seroni.mail.Mailer } fails { seroni.Error } {
-    run_attempts<L, C>(mut db, cx, cmd, policy, false)?
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.Ids, Phases, seroni.mail.Mailer, seroni.metrics.Metrics } fails { seroni.Error } {
+    counted<L, C>(mut db, cx, cmd, policy, false)?
 }
 
 /// Runs a use case inside the caller's open transaction, under a savepoint. The caller commits.
 pub fn run_joined<L, C: Command + UseCase<L>>(mut tx: pg.Conn, cx: seroni.Context, cmd: C, policy: ConflictPolicy) -> Option<Event>
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.Ids, Phases, seroni.mail.Mailer } fails { seroni.Error } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.Ids, Phases, seroni.mail.Mailer, seroni.metrics.Metrics } fails { seroni.Error } {
     if !(tx.tx_status() is .InTx) { fail seroni.internal("NOT_IN_TRANSACTION", "run_joined needs the caller's open transaction") }
-    run_attempts<L, C>(mut tx, cx, cmd, policy, true)?
+    counted<L, C>(mut tx, cx, cmd, policy, true)?
+}
+
+/// What this package records, for `seroni.metrics.Metrics.Memory`.
+pub fn metrics() -> Vec<seroni.metrics.Family> {
+    [
+        seroni.metrics.counter("fw_usecase_runs_total", "Use case runs by use case and outcome: committed, or the failure's kind.", ["usecase", "outcome"]),
+        seroni.metrics.timer("fw_usecase_duration_seconds", "Use case run duration, all attempts included.", ["usecase"]),
+    ]
+}
+
+/// One run, whatever number of attempts it takes.
+priv fn counted<L, C: Command + UseCase<L>>(mut db: pg.Conn, cx: seroni.Context, cmd: C, policy: ConflictPolicy, joined: bool) -> Option<Event>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.Ids, Phases, seroni.mail.Mailer, seroni.metrics.Metrics } fails { seroni.Error } {
+    let started = std.sys.Clock.now()
+    let result: Result<Option<Event>, seroni.Error> = try run_attempts<L, C>(mut db, cx, cmd, policy, joined)
+    let outcome = match result { .Ok(.Some(_)) => "committed", .Ok(.None) => "no_change", .Err(e) => std.text.ascii_lower_str(e.kind.text()) }
+    let name = Command.name(cmd)
+    seroni.metrics.Metrics.count("fw_usecase_runs_total", [name.clone(), outcome.clone()], 1)
+    seroni.metrics.Metrics.time("fw_usecase_duration_seconds", [name], std.sys.Clock.now() - started)
+    match result { .Ok(event) => event.clone(), .Err(e) => fail e.clone() }
 }
 
 /// Why an attempt ended: a conflict the policy decides about, or an answer.
 priv enum Stop { Conflict, Refused(seroni.Error) }
 
 priv fn run_attempts<L, C: Command + UseCase<L>>(mut db: pg.Conn, cx: seroni.Context, cmd: C, policy: ConflictPolicy, joined: bool) -> Option<Event>
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.Ids, Phases, seroni.mail.Mailer } fails { seroni.Error } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.Ids, Phases, seroni.mail.Mailer, seroni.metrics.Metrics } fails { seroni.Error } {
     for attempt in 1..=policy.attempts {
         let result: Result<Option<Event>, Stop> = try attempt_once<L, C>(mut db, cx, cmd, attempt, joined)
         match result {
@@ -90,7 +110,7 @@ priv fn run_attempts<L, C: Command + UseCase<L>>(mut db: pg.Conn, cx: seroni.Con
 priv fn jittered(ms: u64, noise: u64) -> u64 { ms / 2 + (if ms == 0 { 0 } else { noise % (ms + 1) }) }
 
 priv fn attempt_once<L, C: Command + UseCase<L>>(mut db: pg.Conn, cx: seroni.Context, cmd: C, attempt: u64, joined: bool) -> Option<Event>
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.Ids, Phases, seroni.mail.Mailer } fails { Stop } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.Ids, Phases, seroni.mail.Mailer, seroni.metrics.Metrics } fails { Stop } {
     Phases.begins(.Validate, attempt)
     Command.validate(cmd) catch { e => fail refused(e, "VALIDATE") }
     Phases.begins(.Authorize, attempt)
@@ -149,7 +169,7 @@ priv fn decide<L, C: Command + UseCase<L>>(mut db: pg.Conn, cx: seroni.Context, 
 
 /// The plan's writes, its mails, events, jobs and pushes, then one audit row. The answer is the mails, with their ids.
 priv fn apply(mut tx: pg.Conn, cx: seroni.Context, plan: Plan, operation: str, audit_data: Option<str>) -> Vec<seroni.mail.Outgoing>
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.Ids, seroni.mail.Mailer } fails { Stop } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.Ids, seroni.mail.Mailer, seroni.metrics.Metrics } fails { Stop } {
     for w in plan.writes {
         let changed = exec(mut tx, w.statement) catch { e => fail database_stop(e, "PERSIST") }
         if (w.kind == .Update || w.kind == .Delete) && changed == 0 { fail Stop.Conflict }

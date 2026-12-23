@@ -1,0 +1,67 @@
+/// The text format of Prometheus, version 0.0.4, byte for byte as the other languages write it.
+namespace seroni.metrics
+
+pub const CONTENT_TYPE: str = "text/plain; version=0.0.4; charset=utf-8"
+
+priv fn render(list: Vec<Held>) -> str {
+    let out = ""
+    for h in list {
+        let f = h.family
+        out.push("# HELP ${f.name} ${f.help.replace("\\", "\\\\").replace("\n", "\\n")}\n")
+        out.push("# TYPE ${f.name} ${match f.kind { .Counter => "counter", .Gauge => "gauge", .Timer => "histogram" }}\n")
+        let order = [i for i in 0..h.series.len()]
+        order.sort_by(|a, b| before(h.series[a].labels, h.series[b].labels))
+        for i in order {
+            let s = h.series[i]
+            if f.kind != .Timer { line(mut out, f.name, f.labels, s.labels, "", s.value); continue }
+            for k in 0..f.buckets.len() { line(mut out, "${f.name}_bucket", f.labels, s.labels, number(f.buckets[k]), s.buckets[k].to_f64()) }
+            line(mut out, "${f.name}_bucket", f.labels, s.labels, "+Inf", s.count.to_f64())
+            line(mut out, "${f.name}_sum", f.labels, s.labels, "", s.value)
+            line(mut out, "${f.name}_count", f.labels, s.labels, "", s.count.to_f64())
+        }
+    }
+    out
+}
+
+priv fn before(a: Vec<str>, b: Vec<str>) -> std.Ordering {
+    for i in 0..a.len() { let c = std.text.cmp(a[i], b[i]); if c != .Equal { return c } }
+    .Equal
+}
+
+priv fn line(mut out: str, name: str, names: Vec<str>, values: Vec<str>, le: str, v: f64) {
+    out.push(name)
+    let parts = ["${names[i]}=\"${escaped(values[i])}\"" for i in 0..names.len()]
+    if !le.is_empty() { parts.push("le=\"$le\"") }
+    if !parts.is_empty() { out.push("{${std.text.join(parts, ",")}}") }
+    out.push(" ${number(v)}\n")
+}
+
+priv fn escaped(s: str) -> str { s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n") }
+
+/// Whole numbers without a fraction; others with the fewest digits that name them, as Java writes them.
+pub fn number(v: f64) -> str {
+    if std.f64.is_nan(v) { return "NaN" }
+    if std.f64.is_infinite(v) { return if v > 0.0 { "+Inf" } else { "-Inf" } }
+    let size = if v < 0.0 { -v } else { v }
+    if size < 1000000000000000.0 && v.to_i64().to_f64() == v { return "${v.to_i64()}" }
+    // The digits, and the power of ten of the first one, whichever way Blood printed them.
+    let halves = std.text.show(size).split("e")
+    let power: i64 = if halves.len() > 1 { std.text.parse_i64(halves[1].replace("+", "")) ?? 0 } else { 0 }
+    let parts = halves[0].split(".")
+    let digits = parts[0].clone()
+    let whole = digits.len()
+    if parts.len() > 1 { digits.push(parts[1]) }
+    let zeros: u64 = 0
+    while zeros + 1 < digits.len() && digits.byte(zeros) == '0' { zeros += 1 }
+    power += whole.to_i64() - 1 - zeros.to_i64()
+    let end = digits.len()
+    while end > zeros + 1 && digits.byte(end - 1) == '0' { end -= 1 }
+    digits = digits[zeros..end].clone()
+    let sign = if v < 0.0 { "-" } else { "" }
+    if size >= 0.001 && size < 10000000.0 {
+        if power < 0 { return "${sign}0.${"0".repeat((-power - 1).to_u64())}$digits" }
+        let n = power.to_u64() + 1
+        return "$sign${digits[..n]}.${digits[n..]}"
+    }
+    "$sign${digits[..1]}.${if digits.len() > 1 { digits[1..].clone() } else { "0" }}E$power"
+}

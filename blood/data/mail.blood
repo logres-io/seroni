@@ -13,7 +13,7 @@ pub enum Mailed { Sent, Expired }
 /// again. With the platform this writes a row, in the caller's transaction when one is open. A direct sender sends
 /// at once, so it is refused inside a transaction, which may still roll back.
 pub fn send_mail(mut db: pg.Conn, cx: seroni.Context, m: seroni.mail.Message) -> Mailed
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.Ids, seroni.mail.Mailer } fails { seroni.Error } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.Ids, seroni.mail.Mailer, seroni.metrics.Metrics } fails { seroni.Error } {
     if m.problem(seroni.mail.Mailer.types()) is .Some(why) { fail seroni.internal("INVALID_MAIL", why) }
     let o = seroni.mail.outgoing(cx, seroni.Ids.next(), m)
     if seroni.mail.Mailer.way() == .Row {
@@ -24,7 +24,7 @@ pub fn send_mail(mut db: pg.Conn, cx: seroni.Context, m: seroni.mail.Message) ->
     if seroni.mail.Mailer.way() == .Direct && db.tx_status() is .InTx {
         fail seroni.internal("MAIL_IN_TRANSACTION", "a direct sender cannot see the commit: send after it, or let the platform send this mail")
     }
-    seroni.mail.Mailer.now(o) catch {
+    seroni.mail.send(o) catch {
         seroni.mail.NotSent.Expired => return .Expired
         seroni.mail.NotSent.Failed(why) => fail seroni.internal("MAIL", why)
     }
