@@ -15,7 +15,7 @@ priv fn ada() -> seroni.auth.Principal {
 
 layer Things: seroni.http.Api {
     fn routes() -> Vec<seroni.http.Route> {
-        [seroni.http.get("read", "/things", .Permission("orders:order:read")), seroni.http.post("write", "/things", .Caller)]
+        [seroni.http.get("read", "/things", .Permission("orders:order:read")), seroni.http.post("write", "/things", .Caller), seroni.http.post("form", "/form", .Caller).forms()]
     }
     fn handle(call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } { http.Response.text(200, "${call.caller()?.client}") }
 }
@@ -229,6 +229,29 @@ test "the routes: starting, sessions, other sites, signing out" {
             // A form of any site has one of three media types; none of them is taken.
             let form = seroni.http.read_answer(seroni.http.send("POST /things HTTP/1.1\r\nHost: app.test\r\n$mine\r\nSec-Fetch-Site: same-origin\r\nContent-Type: text/plain\r\nContent-Length: 2\r\n\r\n{}")?)
             assert form.status == 415
+            // A route for forms takes the two a page of ours sends, after the same rules.
+            let coded = "application/x-www-form-urlencoded"
+            for (expect, path, from, kind) in [
+                (200u64, "/form", "Sec-Fetch-Site: same-origin", "$coded"),
+                (200u64, "/form", "Sec-Fetch-Site: same-origin", "$coded; charset=utf-8"),
+                (200u64, "/form", "Sec-Fetch-Site: same-origin", "multipart/form-data; boundary=xyz"),
+                (200u64, "/form", "Origin: https://app.test", "$coded"),
+                (200u64, "/form", "Origin: https://app.test", "multipart/form-data; boundary=xyz"),
+                (200u64, "/form", "Sec-Fetch-Site: same-origin", "application/json"),
+                (403u64, "/form", "Sec-Fetch-Site: cross-site", "$coded"),
+                (403u64, "/form", "Origin: https://evil.test", "$coded"),
+                (403u64, "/form", "X-None: 1", "$coded"),
+                (415u64, "/form", "Sec-Fetch-Site: same-origin", "text/plain"),
+                (415u64, "/form", "Sec-Fetch-Site: same-origin", ""),
+                (415u64, "/form", "Sec-Fetch-Site: same-origin", "multipart/form-data; boundary"),
+                (415u64, "/things", "Sec-Fetch-Site: same-origin", "$coded"),
+                (415u64, "/things", "Sec-Fetch-Site: same-origin", "multipart/form-data; boundary=xyz"),
+            ] {
+                let line = if kind.is_empty() { "" } else { "Content-Type: $kind\r\n" }
+                let a = seroni.http.read_answer(seroni.http.send("POST $path HTTP/1.1\r\nHost: app.test\r\n$mine\r\n$from\r\n${line}Content-Length: 3\r\n\r\na=1")?)
+                if a.status != expect { wrong.push("$path $from $kind: ${a.status}") }
+            }
+            assert wrong == []
 
             // Another site's request comes without the cookie, and signs nobody out.
             let forged = ask("POST /auth/logout", ["Sec-Fetch-Site: cross-site"])

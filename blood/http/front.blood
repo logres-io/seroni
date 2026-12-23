@@ -90,8 +90,10 @@ priv fn answer(table: Vec<Route>, req: http.Request, head: Head, correlation: st
     serve_route(table[req.route_id.to_u64()], req, head, correlation, mut extra)?
 }
 
-priv fn serve_route(route: Route, req: http.Request, head: Head, correlation: str, mut extra: Vec<(str, str)>) -> http.Response
+priv fn serve_route(route: Route, req: http.Request, sent: Head, correlation: str, mut extra: Vec<(str, str)>) -> http.Response
     needs { Api, Callers, Limiters, KeptAnswers, RequestLog, std.sys.Clock } fails { Refused } {
+    let head = sent.clone()
+    head.forms = route.forms
     let context = admit(route, head, correlation, mut extra)?
     if route.limit is .Some(l) { for h in check_limit(l, limit_key(l.by, head, context), .Default)? { extra.push(h.clone()) } }
     if req.body_bytes().len > route.max_body { fail Refused.new(413, "PAYLOAD_TOO_LARGE", "request body is too large") }

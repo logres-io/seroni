@@ -9,6 +9,8 @@ pub struct Head {
     pub query: str,
     /// Every header in order, its name in lower case.
     pub headers: Vec<(str, str)> = [],
+    /// Whether the route takes a page's own form (`Route.forms`).
+    pub forms: bool = false,
 }
 
 pub fn Head.of(req: http.Request) -> Head {

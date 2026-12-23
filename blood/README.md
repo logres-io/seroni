@@ -81,6 +81,17 @@ parameters, errors, a body limit and a rate limit. `group("/{id}")` on it makes 
 access. A write must name its own: `post`, `put`, `patch` and `delete` have a parameter for it, so one without does not
 compile. The document is the same as without groups.
 
+## Forms of your own pages
+
+`.forms()` on a route, or on a group, lets a signed-in browser post a form there
+(`application/x-www-form-urlencoded` or `multipart/form-data`); every other route takes only JSON from a session. The
+rules against other sites are the same and come first. The handler reads it with `call.form()?`: `value(name)`,
+`all(name)` and `files`. A form that cannot be read is a `400 INVALID_FORM`. A file's name and type are what the browser
+said, and nothing has checked them. The whole body is in memory, so set `.limit(bytes)` on a route that takes files.
+
+A form's fields are not in the OpenAPI document, and `.takes(..)` still describes JSON. Rendering pages, and the message
+after a redirect, are not built.
+
 ## Deliveries from the platform
 
 The service provides `seroni.logres.Handlers`: the event types it takes, and one function that receives them.
@@ -154,5 +165,5 @@ pages) is one `seroni.logres.Definitions` literal. `orders-service sync` sends i
 - **A scheduled job must stop by itself.** When its time is up that is reported at once, but the job runs on, and
   keeps its lock, until it returns. A long one asks `std.tasks.scope_cancelled()` now and then.
 - **Firings wait in memory.** One that was answered and still waits when the process is killed does not run.
-- Not built: form posts, a Redis limiter, limiter metrics, push,
+- Not built: a Redis limiter, limiter metrics, push,
   mail, workflows, tracing, warnings about legacy setting names, dispatch job timers, pools and connection codes.

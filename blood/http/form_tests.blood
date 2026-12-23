@@ -1,0 +1,63 @@
+/// Reading forms.
+namespace seroni.http.form
+
+layer Forms: seroni.http.Api {
+    fn routes() -> Vec<seroni.http.Route> { [seroni.http.post("form", "/form", .Public).forms()] }
+    fn handle(call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } {
+        let f = call.form()?
+        let out = ""
+        for (k, v) in f.fields { out.push("$k=$v|") }
+        for x in f.files { out.push("${x.name}:${x.file_name}:${x.content_type}:${x.bytes.len()}|") }
+        http.Response.text(200, out)
+    }
+}
+
+priv fn post(kind: str, body: str) -> seroni.http.Answer needs { std.sys.Clock, std.sys.Random } {
+    provide { Forms, seroni.http.Callers.Nobody, seroni.http.CrossOrigin.Off, seroni.http.Limiters.Memory(1000), seroni.http.KeptAnswers.Nowhere, seroni.http.RequestLog.Quiet, seroni.Ids.Live } {
+        seroni.http.read_answer(seroni.http.send("POST /form HTTP/1.1\r\nHost: a\r\nContent-Type: $kind\r\nContent-Length: ${body.len()}\r\n\r\n$body") ?? "HTTP/1.1 998 x\r\n\r\n")
+    }
+}
+priv fn part(headers: str, body: str) -> str { "--xyz\r\n$headers\r\n\r\n$body\r\n" }
+
+test "a urlencoded form" {
+    provide { std.sys.Host } {
+        assert post("application/x-www-form-urlencoded; charset=utf-8", "a=1+2&b=%C3%A9&a=3&c=").body == "a=1 2|b=é|a=3|c=|"
+        assert post("application/x-www-form-urlencoded", "a=%zz").status == 400
+        assert post("application/x-www-form-urlencoded", "a=%ff").status == 400
+        assert post("application/json", "{}").status == 415
+        assert post("text/plain", "a=1").status == 415
+    }
+}
+
+test "a multipart form, with a file" {
+    provide { std.sys.Host } {
+        let kind = "multipart/form-data; boundary=\"xyz\""
+        let field = part("Content-Disposition: form-data; name=\"note\"", "two\r\nlines --xyz")
+        let file = part("content-disposition: form-data; name=\"proof\"; filename=\"a;b.png\"\r\nContent-Type: image/png", "\r\n\r\n1234")
+        let none = part("Content-Disposition: form-data; name=\"other\"; filename=\"\"\r\nContent-Type: application/octet-stream", "")
+        assert post(kind, "$field$file$none--xyz--\r\n").body == "note=two\r\nlines --xyz|proof:a;b.png:image/png:8|other::application/octet-stream:0|"
+        assert post(kind, "a preamble\r\n$field--xyz--").status == 200
+        assert post(kind, "--xyz--").body == ""
+    }
+}
+
+test "a multipart form that is broken" {
+    provide { std.sys.Host } {
+        let good = part("Content-Disposition: form-data; name=\"a\"", "1")
+        for (kind, body) in [
+            ("multipart/form-data", "$good--xyz--"),
+            ("multipart/form-data; boundary=xyz", good.clone()),
+            ("multipart/form-data; boundary=xyz", ""),
+            ("multipart/form-data; boundary=xyz", "--xyz\r\nContent-Disposition: form-data; name=\"a\""),
+            ("multipart/form-data; boundary=xyz", "--xyzz\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\n1\r\n--xyz--"),
+            ("multipart/form-data; boundary=xyz", "--xyz\r\nContent-Disposition: form-data\r\n\r\n1\r\n--xyz--"),
+            ("multipart/form-data; boundary=xyz", "--xyz\r\nContent-Disposition: attachment; name=\"a\"\r\n\r\n1\r\n--xyz--"),
+            ("multipart/form-data; boundary=xyz", "--xyz\r\n\r\n1\r\n--xyz--"),
+        ] {
+            let a = post(kind, body)
+            assert a.status == 400
+            assert a.body.contains("INVALID_FORM")
+        }
+        assert post("multipart/form-data; boundary", "$good--xyz--").status == 415
+    }
+}

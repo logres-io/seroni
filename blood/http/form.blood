@@ -1,0 +1,123 @@
+/// Bodies that a browser's own form sends: `application/x-www-form-urlencoded` and `multipart/form-data`
+/// (RFC 7578).
+namespace seroni.http
+
+pub struct FormFile {
+    /// The name of the field.
+    pub name: str,
+    /// As the browser sent it. It is the user's text: never use it as a path.
+    pub file_name: str,
+    /// What the browser says it is. Nothing has checked that.
+    pub content_type: str,
+    pub bytes: std.bytes.Bytes,
+}
+
+pub struct Form { pub fields: Vec<(str, str)> = [], pub files: Vec<FormFile> = [] }
+
+/// The first value of a field. A form does not send a checkbox that is off, so absent is not an error.
+pub fn Form.value(f: Form, name: str) -> Option<str> {
+    for (k, v) in f.fields { if k == name { return .Some(v.clone()) } }
+    .None
+}
+/// Every value of a field that may repeat.
+pub fn Form.all(f: Form, name: str) -> Vec<str> { [v.clone() for (k, v) in f.fields if k == name] }
+
+/// The most fields and files one form may have.
+priv const MAX_PARTS: u64 = 1000
+
+/// The body as a form. The route must be one that `.forms()` opened, else a browser's session cannot send one.
+pub fn Call.form(c: Call) -> Form fails { Refused } {
+    let (media, params) = media_type(c.content_type) catch { _ => fail not_a_form() }
+    if media == "multipart/form-data" { return multipart(c.body, find(params, "boundary") catch { _ => fail broken("has no boundary") })? }
+    if media != "application/x-www-form-urlencoded" { fail not_a_form() }
+    let text = std.text.from_utf8_slice(c.body.view_of()) catch { _ => fail broken("is not UTF-8") }
+    let fields = http.parse_query_pairs(text) catch { _ => fail broken("has a malformed percent-escape") }
+    if fields.len() > MAX_PARTS { fail broken("has too many fields") }
+    Form { fields }
+}
+
+/// Whether a header names one of the two media types of a form, and can be read whole.
+pub fn is_form(content_type: str) -> bool {
+    let (media, _params) = media_type(content_type) catch { _ => return false }
+    media == "application/x-www-form-urlencoded" || media == "multipart/form-data"
+}
+
+priv fn not_a_form() -> Refused { Refused.new(415, "UNSUPPORTED_MEDIA_TYPE", "content type must be application/x-www-form-urlencoded or multipart/form-data") }
+priv fn broken(why: str) -> Refused { invalid("body", "INVALID_FORM", why) }
+
+/// A header's value and its parameters, `form-data; name="a"`. The value and the names are in lower case.
+priv fn media_type(header: str) -> (str, Vec<(str, str)>) fails { std.NotFound } {
+    let parts: Vec<str> = []
+    let part = ""
+    let quoted = false
+    for i in 0..header.len() {
+        let c = header[i..i + 1].clone()
+        if c == "\"" { quoted = !quoted }
+        if c == ";" && !quoted { parts.push(part.clone()); part = "" } else { part.push(c) }
+    }
+    if quoted { fail std.NotFound {} }
+    parts.push(part.clone())
+    let params: Vec<(str, str)> = []
+    for i in 1..parts.len() {
+        if i + 1 == parts.len() && parts[i].trim().is_empty() { continue }
+        let eq = parts[i].find("=")?
+        let name = parts[i][..eq].clone()
+        let sent = parts[i][eq + 1..].clone()
+        let value = sent.trim()
+        let bare = value.len() >= 2 && value.starts_with("\"") && value.ends_with("\"")
+        if name.trim().is_empty() { fail std.NotFound {} }
+        params.push((std.text.ascii_lower_str(name.trim()), if bare { value[1..value.len() - 1].clone() } else { value }))
+    }
+    (std.text.ascii_lower_str(parts[0].trim()), params)
+}
+
+priv fn multipart(body: std.bytes.Bytes, boundary: str) -> Form fails { Refused } {
+    if boundary.is_empty() || boundary.len() > 70 { fail broken("has a bad boundary") }
+    // Every delimiter starts a line. The first may be the first line.
+    let raw = std.bytes.Bytes.new()
+    raw.push_str("\r\n")
+    raw.push_bytes(body.view_of())
+    let all: [u8] = raw.view_of()
+    let line = "\r\n--$boundary"
+    let form = Form {}
+    let count: u64 = 0
+    let at = std.bytes.find(all, 0, all.len, line)
+    loop {
+        if at >= all.len { fail broken("ends before its last boundary") }
+        let from = at + line.len()
+        if std.bytes.starts_with(all[from..all.len], "--") { return form }
+        let start = std.bytes.find(all, from, all.len, "\r\n")
+        let next = std.bytes.find(all, from, all.len, line)
+        // Without headers the blank line follows at once.
+        let head_end = std.bytes.find(all, start, all.len, "\r\n\r\n")
+        if next >= all.len || head_end >= next { fail broken("has a part that is cut off") }
+        for i in from..start { if all[i] != 32 && all[i] != 9 { fail broken("has a bad boundary line") } }
+        count += 1
+        if count > MAX_PARTS { fail broken("has too many fields") }
+        let head = std.text.from_utf8_slice(all[start..head_end]) catch { _ => fail broken("has a part whose headers are not UTF-8") }
+        let disposition = ""
+        let kind = "text/plain"
+        for h in head.split("\r\n") {
+            let colon = h.find(":") catch { _ => continue }
+            let name = h[..colon].clone()
+            let value = h[colon + 1..].clone()
+            if std.text.ascii_lower_str(name.trim()) == "content-disposition" { disposition = value.trim() }
+            if std.text.ascii_lower_str(name.trim()) == "content-type" { kind = value.trim() }
+        }
+        let (what, params) = media_type(disposition) catch { _ => fail broken("has a part with a bad Content-Disposition") }
+        if what != "form-data" { fail broken("has a part that is not form-data") }
+        let name = find(params, "name") catch { _ => fail broken("has a part without a name") }
+        let content: [u8] = all[head_end + 4..next]
+        let file = find(params, "filename") catch { _ => "" }
+        let is_file = [k.clone() for (k, _v) in params].contains("filename")
+        if is_file {
+            let bytes = std.bytes.Bytes.new()
+            bytes.push_bytes(content)
+            form.files.push(FormFile { name, file_name: file, content_type: kind, bytes })
+        } else {
+            let text = std.text.from_utf8_slice(content) catch { _ => fail broken("has a field that is not UTF-8") }
+            form.fields.push((name, text.clone()))
+        }
+        at = next
+    }
+}

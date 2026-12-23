@@ -11,6 +11,7 @@ pub struct Group {
     pub errors: Vec<Failure> = [],
     pub max_body: Option<u64> = .None,
     pub limit: Option<Limit> = .None,
+    pub forms: bool = false,
     pub problems: Vec<str> = [],
 }
 
@@ -35,6 +36,8 @@ pub fn Group.error(move g: Group, status: u16, code: str, message: str) -> Group
     g
 }
 pub fn Group.limit(move g: Group, bytes: u64) -> Group { g.max_body = .Some(bytes); g }
+/// All its routes take a page's own form (`Route.forms`).
+pub fn Group.forms(move g: Group) -> Group { g.forms = true; g }
 /// All its routes count towards this limit together.
 pub fn Group.rate(move g: Group, limit: Limit) -> Group { g.limit = .Some(limit.clone()); g }
 
@@ -51,6 +54,7 @@ pub fn Group.route(g: Group, id: str, method: http.Method, suffix: str, access: 
     r.operation = .Some(Operation { tags: g.tags.clone(), path: g.path.clone(), errors: g.errors.clone() })
     if g.max_body is .Some(n) { r.max_body = n }
     r.limit = g.limit.clone()
+    r.forms = g.forms
     let own = g.clone()
     own.check("suffix", suffix, true)
     if g.reads == .Operators && access != .Operators { own.problems.push("the group ${g.prefix} is for operators only, and a route cannot open it") }

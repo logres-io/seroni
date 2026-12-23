@@ -115,7 +115,9 @@ pub fn check_origin(s: SignIn, head: seroni.http.Head) needs { seroni.http.Reque
     }
     let length = head.header("content-length") ?? ""
     let has_body = head.header("transfer-encoding") is .Some(_) || !(length.is_empty() || length.replace("0", "").is_empty())
-    let media = std.text.ascii_lower_str((head.header("content-type") ?? "").split(";")[0].trim())
+    let kind = head.header("content-type") ?? ""
+    if head.forms && seroni.http.is_form(kind) { return }
+    let media = std.text.ascii_lower_str(kind.split(";")[0].trim())
     if has_body && media != "application/json" && !(media.starts_with("application/") && media.ends_with("+json")) {
         fail seroni.http.Refused.new(415, "UNSUPPORTED_MEDIA_TYPE", "content type must be application/json")
     }

@@ -39,6 +39,8 @@ Every write is a use case: a type with `seroni.data.Command` and `seroni.data.Us
 - `.takes(..)`, `.answers(..)` and `.error(..)` are the OpenAPI document and the check of the request at once. Put the
   rules on the fields of the body with `@seroni.http.Described(..)`, and give a required field a default, so that a
   missing one is refused by its rule.
+- A route that a page's own form posts to needs `.forms()`; read it with `call.form()?`. Other routes take only JSON from
+  a browser's session, because any site can send a form.
 - `.once()` makes a write safe to repeat with an `Idempotency-Key`; `.rate(..)` limits it.
 - A bearer token names permissions only when its caller asked for them. For other callers, map roles with
   `seroni.auth.Permissions.ByRole`, which adds to what a token names.
