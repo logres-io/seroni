@@ -139,9 +139,10 @@ priv fn shown(head: seroni.http.Head, name: str) -> str {
 pub layer Browser(sign_in: SignIn, move application: str): seroni.http.Callers
     needs { Keys, Permissions, Store, seroni.http.RequestLog, std.sys.Clock } {
     let app: str = move application
+    let warned: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex<Vec<str>>([])
 
     fn resolve(head: seroni.http.Head) -> seroni.http.Caller fails { seroni.http.Refused } {
-        if head.header("authorization") is .Some(_) { return seroni.http.Caller { context: bearer_context(head, sign_in.issuer, app)? } }
+        if head.header("authorization") is .Some(_) { return seroni.http.Caller { context: bearer_context(head, sign_in.issuer, app, warned)? } }
         let now = current(sign_in, head)?
         match now.live {
             .Some(l) => seroni.http.Caller { context: context_of(l.session.principal, app), cookies: now.cookies.clone() }

@@ -420,12 +420,16 @@ try:
     check("another client is not", Browser().ask("POST", "/orders", {"customer": "A", "quantity": 1}, Authorization=other)[0], 201)
     tries = [Browser().ask("GET", "/auth/login")[0] for _ in range(21)]
     check("sign-in attempts are limited", tries[-1], 429)
+    unscoped = {"aud": ISSUER, "token_use": "api", "clients": ["clt_8:quiet"], "sub": "prn_unscoped"}
+    roles_only = ["Bearer " + token({**unscoped, "roles": r}) for r in (["other:clerk"], ["other:clerk"], [])]
+    check("roles that are not mapped give nothing", [raw("GET", "/orders", Authorization=t).status for t in roles_only], [403] * 3)
 finally:
     service.terminate()
     check("it stops cleanly", service.wait(20), 0)
 log.seek(0)
 text = log.read()
 check("a mail that failed is in the log, without its recipient", ("the server answered 550" in text, "refused@example.com" in text), (True, False))
+check("and the log says why, once", text.count("gives no permissions here"), 1)
 check("no secret, token or code is in the log", [s for s in ("s3cret", "eyJ", "never-kept", "code=ey", "PRIVATE") if s in text], [])
 if failures: print(text[-4000:])
 sys.exit(1 if failures else 0)

@@ -49,7 +49,8 @@ the answers that must be refused.
 Pick a store: `seroni.auth.database.Store(pool)`, `seroni.auth.Store.Memory` (one instance, or tests), or
 `seroni.auth.Store.Cookie(keys)`, which keeps nothing on the server and so cannot revoke a copied cookie.
 A session has roles and no permissions of its own: `seroni.auth.Permissions.ByRole(table)` says what each role
-may do. It also counts for bearer tokens, which name permissions only when their caller asked for them.
+may do. It also counts for bearer tokens, which name permissions only when their caller asked for them, by name or
+all with `scope=*` (Logres releases after v0.56.2). A token whose roles give nothing is named in the log once.
 
 ## Field workers
 

@@ -44,7 +44,8 @@ Every write is a use case: a type with `seroni.data.Command` and `seroni.data.Us
   a browser's session, because any site can send a form.
 - `.once()` makes a write safe to repeat with an `Idempotency-Key`; `.rate(..)` limits it. With several
   replicas provide `seroni.redis.Limits`, else each counts for itself.
-- A bearer token names permissions only when its caller asked for them. For other callers, map roles with
+- A bearer token names permissions only when its caller asked for them (`scope=*` for all, once Logres has it; a
+  large set can pass a proxy's header limit). For other callers, map roles with
   `seroni.auth.Permissions.ByRole`, which adds to what a token names.
 - For a route that only field workers use, call `seroni.auth.field_worker(call)?`. Before something that cannot be
   undone, call `seroni.logres.require_live_field(issuer, call)?`, which asks the platform whether the device still counts.

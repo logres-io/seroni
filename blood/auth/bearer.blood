@@ -2,25 +2,41 @@
 namespace seroni.auth
 
 /// Callers of an application that accepts the access tokens of `issuer`, and nothing else.
-pub layer Bearer(move issuer: str, move application: str): seroni.http.Callers needs { Keys, Permissions, std.sys.Clock } {
+pub layer Bearer(move issuer: str, move application: str): seroni.http.Callers needs { Keys, Permissions, seroni.http.RequestLog, std.sys.Clock } {
+    let warned: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex<Vec<str>>([])
     let iss: str = move issuer
     let app: str = move application
 
     fn resolve(head: seroni.http.Head) -> seroni.http.Caller fails { seroni.http.Refused } {
         if head.header("authorization") is .None { fail seroni.http.unauthenticated("no credentials") }
-        seroni.http.Caller { context: bearer_context(head, iss, app)? }
+        seroni.http.Caller { context: bearer_context(head, iss, app, warned)? }
     }
     fn sign_in() -> Option<str> { .None }
     fn headers(_head: seroni.http.Head) -> Vec<(str, str)> { [] }
 }
 
 /// The context of a request that has an `Authorization` header.
-priv fn bearer_context(head: seroni.http.Head, issuer: str, application: str) -> seroni.Context
-    needs { Keys, Permissions, std.sys.Clock } fails { seroni.http.Refused } {
+priv fn bearer_context(head: seroni.http.Head, issuer: str, application: str, warned: std.sync.Shared<std.sync.Mutex<Vec<str>>>) -> seroni.Context
+    needs { Keys, Permissions, seroni.http.RequestLog, std.sys.Clock } fails { seroni.http.Refused } {
     let token = match head.bearer() { .Some(t) => t, .None => fail seroni.http.unauthenticated("only bearer tokens are accepted") }
     let who = verify(token, issuer, std.sys.Clock.wall()) catch {
         Rejected.Invalid(_) => fail seroni.http.unauthenticated("the token is not valid")
         Rejected.Unavailable => fail seroni.http.unavailable("tokens cannot be checked right now")
     }
-    context_of(who, application)
+    let cx = context_of(who, application)
+    if cx.permissions.is_empty() && who.scopes.is_empty() && !who.roles.is_empty() { warn_unmapped_roles(who, warned) }
+    cx
+}
+
+/// Explains the 403s to come, once for each principal and for a thousand at most: the platform leaves the
+/// permissions out of a token that was requested without scopes, and only its roles remain.
+priv fn warn_unmapped_roles(who: Principal, warned: std.sync.Shared<std.sync.Mutex<Vec<str>>>) needs { seroni.http.RequestLog } {
+    let first = std.sync.Shared.with_mutex(warned, { mut w =>
+        let new = w.len() < 1000 && !w.contains(who.id)
+        if new { w.push(who.id.clone()) }
+        new
+    })
+    if first {
+        seroni.http.RequestLog.line("warning a bearer token has roles but gives no permissions here: the caller must ask for its permissions as scopes when it requests the token, or the application must map its roles token_principal=${who.id} token_roles=${std.text.join(who.roles, ",")}")
+    }
 }
