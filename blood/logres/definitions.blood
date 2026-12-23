@@ -1,0 +1,299 @@
+/// What an application tells the platform about itself: its roles, events, subscriptions, jobs and pages.
+/// `sync` sends them when the service is deployed (flowcatalyst contract section 2).
+namespace seroni.logres
+
+/// Written as one literal in the service. Taking an entry away here does not delete it on the platform.
+@derive(std.Json)
+pub struct Definitions {
+    /// They reach the platform only inside the roles that grant them.
+    @std.Json(rename_all: "camelCase") pub permissions: Vec<PermissionDef> = [],
+    pub roles: Vec<RoleDef> = [],
+    pub event_types: Vec<EventTypeDef> = [],
+    pub connections: Vec<ConnectionDef> = [],
+    pub dispatch_pools: Vec<DispatchPoolDef> = [],
+    pub subscriptions: Vec<SubscriptionDef> = [],
+    pub processes: Vec<ProcessDef> = [],
+    pub scheduled_jobs: Vec<ScheduledJobDef> = [],
+    pub docs: Vec<DocDef> = [],
+}
+
+@derive(std.Json)
+pub struct PermissionDef { pub code: str, @std.Json(omit_empty: true) pub description: Option<str> = .None }
+
+@derive(std.Json)
+pub struct RoleDef {
+    /// Without the application's code in front.
+    @std.Json(rename_all: "camelCase") pub name: str,
+    @std.Json(omit_empty: true) pub display_name: Option<str> = .None,
+    @std.Json(omit_empty: true) pub description: Option<str> = .None,
+    pub permissions: Vec<str> = [],
+    /// A client's own administrators may give it to their people.
+    pub client_managed: bool = false,
+}
+
+@derive(std.Json)
+pub struct EventTypeDef { pub code: str, pub name: str, @std.Json(omit_empty: true) pub description: Option<str> = .None }
+
+@derive(std.Json)
+pub struct ConnectionDef { pub code: str, pub name: str, @std.Json(omit_empty: true) pub description: Option<str> = .None }
+
+@derive(std.Json)
+pub struct DispatchPoolDef {
+    @std.Json(rename_all: "camelCase") pub code: str,
+    pub name: str,
+    @std.Json(omit_empty: true) pub description: Option<str> = .None,
+    @std.Json(omit_empty: true) pub concurrency: Option<i64> = .None,
+    /// A minute.
+    @std.Json(omit_empty: true) pub rate_limit: Option<i64> = .None,
+}
+
+@derive(std.Json)
+pub struct SubscriptionDef {
+    @std.Json(rename_all: "camelCase") pub code: str,
+    pub name: str,
+    @std.Json(omit_empty: true) pub description: Option<str> = .None,
+    /// An http(s) address, or a path of this service.
+    pub target: str,
+    /// Codes, of any application.
+    pub event_types: Vec<str>,
+    @std.Json(omit_empty: true) pub connection_code: Option<str> = .None,
+    /// The connection is another application's.
+    pub shared_connection: bool = false,
+    @std.Json(omit_empty: true) pub dispatch_pool_code: Option<str> = .None,
+    /// `IMMEDIATE` or `BLOCK_ON_ERROR`.
+    @std.Json(omit_empty: true) pub mode: Option<str> = .None,
+    @std.Json(omit_empty: true) pub max_retries: Option<i64> = .None,
+    @std.Json(omit_empty: true) pub timeout_seconds: Option<i64> = .None,
+    pub data_only: bool = false,
+}
+
+@derive(std.Json)
+pub struct ProcessDef {
+    @std.Json(rename_all: "camelCase") pub code: str,
+    pub name: str,
+    @std.Json(omit_empty: true) pub description: Option<str> = .None,
+    @std.Json(omit_empty: true) pub body: Option<str> = .None,
+    @std.Json(omit_empty: true) pub diagram_type: Option<str> = .None,
+    @std.Json(omit_empty: true) pub tags: Vec<str> = [],
+}
+
+@derive(std.Json)
+pub struct ScheduledJobDef {
+    @std.Json(rename_all: "camelCase") pub code: str,
+    pub name: str,
+    @std.Json(omit_empty: true) pub description: Option<str> = .None,
+    /// Six fields each, seconds first.
+    pub crons: Vec<str>,
+    @std.Json(omit_empty: true) pub timezone: Option<str> = .None,
+    @std.Json(omit_empty: true) pub payload: Option<std.json.Value> = .None,
+    pub concurrent: bool = false,
+    pub tracks_completion: bool = false,
+    @std.Json(omit_empty: true) pub timeout_seconds: Option<i64> = .None,
+    @std.Json(omit_empty: true) pub delivery_max_attempts: Option<i64> = .None,
+    /// This service, when not given.
+    @std.Json(omit_empty: true) pub target_url: Option<str> = .None,
+}
+
+@derive(std.Json)
+pub struct DocDef { pub slug: str, @std.Json(omit_empty: true) pub title: Option<str> = .None, pub content: str }
+
+/// Where the platform reaches this service.
+pub struct Reach {
+    /// `logres.subscription-target-base-url`.
+    pub base: Option<str> = .None,
+    /// Of the receivers.
+    pub prefix: str = "/fc",
+    /// It handles scheduled jobs, so a job without a target comes to it.
+    pub jobs: bool = false,
+}
+
+/// A target as the platform is told it.
+priv fn Reach.of(r: Reach, target: str) -> str {
+    let t = target.trim()
+    let base = match r.base { .Some(b) => b.clone(), .None => return t }
+    if !t.starts_with("/") { return t }
+    while base.ends_with("/") { base = base[..base.len() - 1].clone() }
+    "$base$t"
+}
+
+priv struct Checks { app: str, reach: bool, seen: Vec<str>, out: Vec<str> }
+
+priv const SEGMENT: str = "[a-z0-9][a-z0-9_-]*"
+priv const CODE: str = "[a-z][a-z0-9_-]*"
+
+priv fn Checks.say(mut c: Checks, key: str, why: str) { c.out.push("$key: $why") }
+priv fn Checks.unique(mut c: Checks, what: str, key: str) {
+    let id = "$what $key"
+    if c.seen.contains(id) { c.say(key, "the $what is declared twice") }
+    c.seen.push(id)
+}
+priv fn Checks.code(mut c: Checks, what: str, key: str) { if !is(CODE, key) { c.say(key, "the code of a $what must match ^$CODE$$") } }
+priv fn Checks.filled(mut c: Checks, key: str, field: str, value: str) { if value.trim().is_empty() { c.say(key, "$field is blank") } }
+priv fn Checks.positive(mut c: Checks, key: str, field: str, value: Option<i64>) { if value is .Some(n) && n <= 0 { c.say(key, "$field must be positive") } }
+priv fn Checks.four(mut c: Checks, what: str, key: str, own: bool) {
+    if !is("$SEGMENT:$SEGMENT:$SEGMENT:$SEGMENT", key) { c.say(key, "the code of $what must be {application}:{domain}:{aggregate}:{action}, in lower case") }
+    else if own && !key.starts_with("${c.app}:") { c.say(key, "the code of $what must start with the application '${c.app}'") }
+}
+priv fn Checks.target(mut c: Checks, key: str, field: str, target: str) {
+    if target.starts_with("/") {
+        if !c.reach { c.say(key, "$field '$target' is a path; set logres.subscription-target-base-url or use an absolute URL") }
+    } else if !is("https?://[^/?#@ ]+([/?#].*)?", target) {
+        c.say(key, "$field must be an absolute http(s) URL or a path starting with '/'")
+    }
+}
+
+/// Everything wrong with the definitions of `application`. A service does not start with any.
+pub fn Definitions.problems(d: Definitions, application: str, reach: Reach) -> Vec<str> {
+    let c = Checks { app: application.clone(), reach: reach.base is .Some(_), seen: [], out: [] }
+    for x in d.permissions { c.four("a permission", x.code, true); c.unique("permission", x.code) }
+    for x in d.roles {
+        if x.name.contains(":") { c.say(x.name, "the name of a role must not include the application; the platform adds it") } else { c.code("role", x.name) }
+        for p in x.permissions { c.four("a role's permission", p, false) }
+        c.unique("role", x.name)
+    }
+    for x in d.event_types { c.four("an event type", x.code, true); c.filled(x.code, "name", x.name); c.unique("event type", x.code) }
+    for x in d.connections { c.code("connection", x.code); c.filled(x.code, "name", x.name); c.unique("connection", x.code) }
+    for x in d.dispatch_pools {
+        c.code("dispatch pool", x.code); c.filled(x.code, "name", x.name); c.unique("dispatch pool", x.code)
+        c.positive(x.code, "concurrency", x.concurrency); c.positive(x.code, "rateLimit", x.rate_limit)
+    }
+    for x in d.subscriptions {
+        c.code("subscription", x.code); c.filled(x.code, "name", x.name); c.unique("subscription", x.code)
+        if x.event_types.is_empty() { c.say(x.code, "a subscription needs at least one event type") }
+        for e in x.event_types { c.four("a subscription's event type", e, false) }
+        match x.connection_code { .Some(k) => c.code("connection", k), .None => if x.shared_connection { c.say(x.code, "sharedConnection needs a connection code") } }
+        if x.dispatch_pool_code is .Some(k) { c.code("dispatch pool", k) }
+        if x.mode is .Some(m) && m != "IMMEDIATE" && m != "BLOCK_ON_ERROR" { c.say(x.code, "mode must be IMMEDIATE or BLOCK_ON_ERROR") }
+        c.positive(x.code, "maxRetries", x.max_retries); c.positive(x.code, "timeoutSeconds", x.timeout_seconds)
+        c.target(x.code, "target", x.target.trim())
+    }
+    for x in d.processes {
+        if !is("$SEGMENT:$SEGMENT:$SEGMENT", x.code) { c.say(x.code, "the code of a process must be {application}:{subdomain}:{process}") }
+        else if !x.code.starts_with("$application:") { c.say(x.code, "the code of a process must start with the application '$application'") }
+        c.filled(x.code, "name", x.name); c.unique("process", x.code)
+    }
+    for x in d.scheduled_jobs {
+        c.code("scheduled job", x.code); c.filled(x.code, "name", x.name); c.unique("scheduled job", x.code)
+        if x.crons.is_empty() { c.say(x.code, "a scheduled job needs at least one cron expression") }
+        for e in x.crons { if !is("\\s*\\S+(\\s+\\S+){5}\\s*", e) { c.say(x.code, "cron '$e' must have 6 fields, seconds first") } }
+        c.positive(x.code, "timeoutSeconds", x.timeout_seconds); c.positive(x.code, "deliveryMaxAttempts", x.delivery_max_attempts)
+        if x.target_url is .Some(t) && !t.trim().is_empty() { c.target(x.code, "targetUrl", t.trim()) }
+    }
+    for x in d.docs {
+        if !is("[a-z0-9][a-z0-9-]*", x.slug) { c.say(x.slug, "the slug of a page must be of a-z, 0-9 and -") }
+        c.filled(x.slug, "content", x.content); c.unique("page", x.slug)
+    }
+    c.out
+}
+
+/// The permissions that no role grants: the platform does not hear of them.
+pub fn Definitions.ungranted(d: Definitions) -> Vec<str> {
+    let granted: Vec<str> = []
+    for r in d.roles { for p in r.permissions { granted.push(p.clone()) } }
+    [p.code.clone() for p in d.permissions if !granted.contains(p.code)]
+}
+
+pub struct SyncRequest { pub category: str, pub path: str, pub codes: Vec<str>, pub body: str }
+
+@derive(std.Json)
+priv struct Bound { eventTypeCode: str }
+@derive(std.Json)
+priv struct SubscriptionWire {
+    @std.Json(rename_all: "camelCase") code: str,
+    name: str,
+    @std.Json(omit_empty: true) description: Option<str>,
+    target: str,
+    event_types: Vec<Bound>,
+    @std.Json(omit_empty: true) connection_code: Option<str>,
+    shared_connection: bool,
+    @std.Json(omit_empty: true) dispatch_pool_code: Option<str>,
+    @std.Json(omit_empty: true) mode: Option<str>,
+    @std.Json(omit_empty: true) max_retries: Option<i64>,
+    @std.Json(omit_empty: true) timeout_seconds: Option<i64>,
+    data_only: bool,
+}
+
+/// What `sync` sends: one request for each kind that has an entry, in the order they need each other. An empty
+/// list is never sent: for pages it would remove them all.
+pub fn Definitions.requests(d: Definitions, application: str, reach: Reach) -> Vec<SyncRequest> {
+    let out: Vec<SyncRequest> = []
+    let at = "/api/applications/$application"
+    push_kind(mut out, "ROLES", "$at/roles/sync", "roles", [x.name.clone() for x in d.roles], [std.json.encode(x) for x in d.roles])
+    push_kind(mut out, "EVENT_TYPES", "$at/event-types/sync", "eventTypes", [x.code.clone() for x in d.event_types], [std.json.encode(x) for x in d.event_types])
+    push_kind(mut out, "CONNECTIONS", "$at/connections/sync", "connections", [x.code.clone() for x in d.connections], [std.json.encode(x) for x in d.connections])
+    push_kind(mut out, "DISPATCH_POOLS", "$at/dispatch-pools/sync", "pools", [x.code.clone() for x in d.dispatch_pools], [std.json.encode(x) for x in d.dispatch_pools])
+    push_kind(mut out, "SUBSCRIPTIONS", "$at/subscriptions/sync", "subscriptions", [x.code.clone() for x in d.subscriptions], [std.json.encode(wire_of(x, reach)) for x in d.subscriptions])
+    push_kind(mut out, "PROCESSES", "$at/processes/sync", "processes", [x.code.clone() for x in d.processes], [std.json.encode(x) for x in d.processes])
+    push_kind(mut out, "SCHEDULED_JOBS", "$at/scheduled-jobs/sync", "jobs", [x.code.clone() for x in d.scheduled_jobs], [std.json.encode(aimed(x, reach)) for x in d.scheduled_jobs])
+    push_kind(mut out, "DOCS", "$at/docs/sync", "docs", [x.slug.clone() for x in d.docs], [std.json.encode(x) for x in d.docs])
+    out
+}
+
+priv fn push_kind(mut out: Vec<SyncRequest>, category: str, path: str, member: str, codes: Vec<str>, items: Vec<str>) {
+    if items.is_empty() { return }
+    out.push(SyncRequest { category: category.clone(), path: path.clone(), codes: codes.clone(), body: "{\"$member\":[${std.text.join(items, ",")}]}" })
+}
+
+priv fn wire_of(s: SubscriptionDef, reach: Reach) -> SubscriptionWire {
+    SubscriptionWire {
+        code: s.code.clone(), name: s.name.clone(), description: s.description.clone(), target: reach.of(s.target),
+        event_types: [Bound { eventTypeCode: e.clone() } for e in s.event_types], connection_code: s.connection_code.clone(),
+        shared_connection: s.shared_connection, dispatch_pool_code: s.dispatch_pool_code.clone(), mode: s.mode.clone(),
+        max_retries: s.max_retries, timeout_seconds: s.timeout_seconds, data_only: s.data_only,
+    }
+}
+
+/// The platform has no target of its own for a job: without one every firing fails.
+priv fn aimed(j: ScheduledJobDef, reach: Reach) -> ScheduledJobDef {
+    let out = j.clone()
+    let target = (j.target_url.clone() ?? "").trim()
+    out.target_url = if !target.is_empty() { .Some(reach.of(target)) }
+        else if reach.jobs && reach.base is .Some(_) { .Some(reach.of("${reach.prefix}/scheduled-jobs")) }
+        else { .None }
+    out
+}
+
+/// `sync` or `sync --dry-run`: sends the definitions, and says what came of each kind. The exit code is 0, or 1
+/// when a kind failed; the others are still sent. `platform` is its address.
+pub fn sync(platform: str, d: Definitions, application: str, reach: Reach, dry_run: bool) -> u8
+    needs { ServiceAccount, http.Client, std.sys.Stdio } {
+    let problems = d.problems(application, reach)
+    for p in problems { std.sys.Stdio.eprintln(p) }
+    if !problems.is_empty() { return 1 }
+    for p in d.ungranted() { std.sys.Stdio.eprintln("warning no role grants the permission $p, so it is not sent") }
+    let failed = false
+    for r in d.requests(application, reach) {
+        if dry_run { std.sys.Stdio.eprintln("${r.category} would send ${r.codes.len()}: ${std.text.join(r.codes, ", ")}"); continue }
+        let sent = try send_one(platform, r)
+        match sent {
+            .Ok(said) => std.sys.Stdio.eprintln("${r.category} sent=${r.codes.len()} $said")
+            .Err(e) => { failed = true; std.sys.Stdio.eprintln("${r.category} FAILED ${e.why}") }
+        }
+    }
+    if failed { 1 } else { 0 }
+}
+
+priv fn send_one(platform: str, r: SyncRequest) -> str needs { ServiceAccount, http.Client } fails { seroni.auth.Unreachable } {
+    let token = ServiceAccount.token()?
+    let request = try {
+        http.ClientRequest.post("$platform${r.path}").with_text_body(r.body)
+            .with_timeout(http.ClientTimeout { connect_ms: 10000, headers_ms: 30000, total_ms: 30000, idle_ms: 30000 })
+            .with_header("Content-Type", "application/json")?.with_header("Authorization", "Bearer $token")?
+    } catch { _ => fail down("the request cannot be written") }
+    let answer = http.Client.execute(request) catch { e => fail down("$e") }
+    let text = std.text.from_utf8_lossy(answer.body.view_of())
+    let body = std.json.Cursor.new(text)
+    if answer.status < 200 || answer.status >= 300 {
+        fail down("${answer.status} ${(body.opt_str("error") ?? .None) ?? ""} ${one_line((body.opt_str("message") ?? .None) ?? "")}")
+    }
+    "created=${how_many(body, "created")} updated=${how_many(body, "updated")}"
+}
+
+/// A number, or the length of a list.
+priv fn how_many(body: std.json.Cursor, name: str) -> i64 {
+    let v = match (body.get_field(name) ?? .None) { .Some(v) => v, .None => return 0 }
+    if (v.kind() catch { _ => return 0 }) != .Array { return v.as_i64() ?? 0 }
+    let n: i64 = 0
+    while (v.next_elem() ?? .None) is .Some(_) { n += 1 }
+    n
+}

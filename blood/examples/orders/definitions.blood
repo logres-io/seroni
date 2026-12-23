@@ -1,0 +1,21 @@
+/// What the service tells the platform about itself: `orders-service sync` sends it.
+namespace orders
+
+priv fn definitions() -> seroni.logres.Definitions {
+    seroni.logres.Definitions {
+        roles: [
+            seroni.logres.RoleDef { name: "clerk", display_name: .Some("Clerk"), description: .Some("Places and cancels orders") },
+            seroni.logres.RoleDef { name: "viewer", display_name: .Some("Viewer"), description: .Some("Reads orders") },
+        ],
+        event_types: [
+            seroni.logres.EventTypeDef { code: "orders:sales:order:placed", name: "Order placed" },
+            seroni.logres.EventTypeDef { code: "orders:sales:order:cancelled", name: "Order cancelled" },
+            seroni.logres.EventTypeDef { code: "orders:sales:order:shipped", name: "Order shipped" },
+        ],
+        connections: [seroni.logres.ConnectionDef { code: "self", name: "Orders service" }],
+        subscriptions: [seroni.logres.SubscriptionDef {
+            code: "parcel-sent", name: "Parcel sent", target: "/fc/dispatch", event_types: [PARCEL_SENT], connection_code: .Some("self"),
+        }],
+        scheduled_jobs: [seroni.logres.ScheduledJobDef { code: SUMMARY, name: "Orders summary", crons: ["0 0 3 * * *"], tracks_completion: true }],
+    }
+}

@@ -13,7 +13,7 @@ Experimental. Built on Blood 0.0.19, which is a pre-alpha: do not run it in prod
 | `auth-database` (`seroni.auth.database`) | sessions in PostgreSQL |
 | `idempotency-database` (`seroni.idempotency.database`) | `Idempotency-Key`s in PostgreSQL |
 | `locks`, `locks-database` | one holder at a time, with fencing tokens: in memory, or in the PostgreSQL table every language shares |
-| `logres` (`seroni.logres`) | what the platform sends: signed deliveries of events and jobs, work done once for each job, scheduled jobs, the service's own account |
+| `logres` (`seroni.logres`) | what the platform sends: signed deliveries of events and jobs, work done once for each job, scheduled jobs, the definitions that `sync` sends, the service's own account |
 | `examples/orders` | a small service with all of it |
 
 ## Run it
@@ -29,6 +29,7 @@ The example needs `DATABASE_INSTANCES_MAIN_URL`, `AUTH_ISSUER`, `AUTH_CLIENT_ID`
 
 ```sh
 ./orders-service openapi --out openapi.json    # needs no settings and no database
+./orders-service sync --dry-run                # what the platform would be told
 python3 examples/orders/e2e.py ./orders-service "$EMPTY_DATABASE_URL"
 ```
 
@@ -69,6 +70,11 @@ Scheduled jobs work alike: provide `seroni.logres.JobHandlers`, add `WithJobs`, 
 firing is answered at once and then run by one of a few workers under a lock, so that two copies of the service do
 not run it at the same time. Its result, or why it failed, is reported to the platform.
 
+What the service is to the platform (roles, event types, connections, pools, subscriptions, processes, scheduled jobs,
+pages) is one `seroni.logres.Definitions` literal. `orders-service sync` sends it when the service is deployed, and
+`sync --dry-run` only says what it would send. Nothing is deleted there. Logres reads its subscriptions every
+5 seconds, so an event published right after the first sync can still miss a new one.
+
 ## How it differs from the other languages
 
 - **A use case is pure.** A Blood trait cannot reach the outside world, so `load` returns statements and
@@ -101,6 +107,7 @@ not run it at the same time. Its result, or why it failed, is reported to the pl
 | `receivers/dispatch.json` | 71 of 75 cases | a handler that hangs or returns nothing, and a service that is not ready: Blood has none of these. No handlers: there is no route |
 | `receivers/context.json` | every case | |
 | `receivers/scheduled-jobs.json` | 63 of 64 cases | a handler that returns nothing: Blood has none |
+| `flowcatalyst/sync-bodies.json`, `job-targets.json` | every case | |
 | `openapi/fixture.json`, `openapi/auth.json` | byte for byte | |
 | `auth/mldsa-token.json` | RS256 as written | ML-DSA-65 tokens are refused with `alg` |
 

@@ -25,7 +25,7 @@ def token(claims):
     return signed + "." + b64(subprocess.run(["openssl", "dgst", "-sha256", "-sign", KEY], input=signed.encode(), check=True, capture_output=True).stdout)
 
 
-codes, seen, reports = {}, [], []
+codes, seen, reports, synced = {}, [], [], []
 twist = {"claims": {}, "break": False, "status": 200}
 
 
@@ -52,6 +52,9 @@ class Platform(http.server.BaseHTTPRequestHandler):
         if self.path.startswith("/api/scheduled-jobs/"):
             reports.append((self.path.removeprefix("/api/scheduled-jobs/instances/"), json.loads(self.rfile.read(int(self.headers["Content-Length"]))), self.headers["Authorization"][:10]))
             return self.answer(500 if len(reports) == 1 else 200, {})
+        if self.path.startswith("/api/applications/"):
+            synced.append((self.path, json.loads(self.rfile.read(int(self.headers["Content-Length"]))), self.headers["Authorization"][:10]))
+            return self.answer(403 if "/docs/" in self.path or twist.get("deny") in self.path.split("/") else 200, {"created": 1, "error": "FORBIDDEN", "message": "no"})
         form = {k: v[0] for k, v in parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode()).items()}
         seen.append((form, self.headers.get("Authorization")))
         asked = codes.pop(form.get("code"), None)
@@ -222,6 +225,19 @@ try:
         time.sleep(0.1)
     check("its end is reported, again when the platform failed", [(r[0], r[1]["status"], r[2]) for r in reports], [("i1/complete", "SUCCESS", "Bearer eyJ")] * 2)
     check("with the job's own result", (reports[-1][1]["result"]["SHIPPED"], reports[-1][1]["result"]["CANCELLED"] > 0), (1, True))
+    def sync(*more, **changed):
+        r = subprocess.run([BINARY, "sync", *more], env={**env, "LOGRES_SUBSCRIPTION_TARGET_BASE_URL": APP, **changed}, cwd=work.name, capture_output=True, text=True, timeout=30)
+        return r.returncode, r.stderr
+    code, said = sync("--dry-run")
+    check("a dry run sends nothing", (code, synced, "SUBSCRIPTIONS would send 1: parcel-sent" in said), (0, [], True))
+    code, said = sync()
+    check("sync sends each kind once", (code, [s[0].split("/")[4] for s in synced]), (0, ["roles", "event-types", "connections", "subscriptions", "scheduled-jobs"]))
+    check("with this service as the target", (synced[3][1]["subscriptions"][0]["target"], synced[4][1]["jobs"][0]["targetUrl"]), (APP + "/fc/dispatch", APP + "/fc/scheduled-jobs"))
+    synced.clear()
+    twist["deny"] = "event-types"
+    code, said = sync()
+    check("a kind that is refused fails the sync, after the others", (code, len(synced), "EVENT_TYPES FAILED 403 FORBIDDEN no" in said), (1, 5, True))
+    check("a path without an address is refused", sync(LOGRES_SUBSCRIPTION_TARGET_BASE_URL="")[0], 1)
     # Several connections, so several of the service's workers: they share one budget.
     with ThreadPoolExecutor(8) as pool:
         got = list(pool.map(lambda _: Browser().ask("POST", "/orders", {"customer": "A", "quantity": 1}, Authorization=placer)[0], range(80)))

@@ -1,0 +1,118 @@
+/// conformance/flowcatalyst: sync-bodies.json and job-targets.json.
+namespace seroni.logres.definitions_test
+
+/// JSON with sorted keys and without the members of `absent`: those the platform reads as not given.
+priv fn plain(v: std.json.Cursor, absent: Vec<str>) -> str fails { std.json.Bad } {
+    let c = v
+    match v.kind()? {
+        .Object => {
+            let parts: Vec<str> = []
+            while c.next_field()? is .Some(f) {
+                let one = "${std.json.encode(f.key_str()?)}:${plain(f.value, absent)?}"
+                if !absent.contains(one) { parts.push(one) }
+            }
+            parts.sort()
+            "{${std.text.join(parts, ",")}}"
+        }
+        .Array => {
+            let parts: Vec<str> = []
+            while c.next_elem()? is .Some(e) { parts.push(plain(e, absent)?) }
+            "[${std.text.join(parts, ",")}]"
+        }
+        .Str => std.json.encode(v.as_str()?)
+        _ => std.text.from_utf8_lossy(v.raw()?)
+    }
+}
+
+test "conformance sync bodies: every request of every case" {
+    provide { std.sys.Host } {
+        let doc = std.json.Cursor.new(std.sys.Fs.read_text("../conformance/flowcatalyst/sync-bodies.json")?)
+        let absent: Vec<str> = []
+        let members = doc.field("absentEquals")?.field("members")?
+        while members.next_elem()? is .Some(m) {
+            let path = m.field("member")?.as_str()?.split(".")
+            absent.push("${std.json.encode(path[path.len() - 1])}:${std.text.from_utf8_lossy(m.field("value")?.raw()?)}")
+        }
+        let wrong: Vec<str> = []
+        let ran: u64 = 0
+        let cases = doc.field("cases")?
+        while cases.next_elem()? is .Some(c) {
+            ran += 1
+            let name = c.field("name")?.as_str()?
+            let app = c.field("application")?
+            let d: seroni.logres.Definitions = std.json.decode<seroni.logres.Definitions>(std.text.from_utf8_lossy(c.field("definitions")?.raw()?))?
+            let handlers = match app.get_field("handlers")? { .Some(h) => { let list = h; list.next_elem()? is .Some(_) }, .None => false }
+            let reach = seroni.logres.Reach { base: app.opt_str("subscriptionTargetBaseUrl")?, prefix: app.opt_str("receiversPath")? ?? "/fc", jobs: handlers }
+            let code = app.field("code")?.as_str()?
+            for p in d.problems(code, reach) { wrong.push("$name: $p") }
+            let got = [("POST ${r.path}", r.body.clone()) for r in d.requests(code, reach)]
+            // Listed in the order they are sent.
+            let k: u64 = 0
+            let want = c.field("expect")?.field("requests")?
+            while want.next_elem()? is .Some(r) {
+                if k >= got.len() { wrong.push("$name: request $k is missing"); break }
+                let line = "${r.field("method")?.as_str()?} ${r.field("path")?.as_str()?}"
+                let a = plain(std.json.Cursor.new(got[k].1), absent)?
+                let b = plain(r.field("body")?, absent)?
+                if got[k].0 != line || a != b { wrong.push("$name: ${got[k].0} $a, not $line $b") }
+                k += 1
+            }
+            if got.len() != k { wrong.push("$name: ${got.len()} requests, not $k") }
+        }
+        assert wrong == []
+        assert ran == 27
+    }
+}
+
+test "conformance job targets: where every job is sent" {
+    provide { std.sys.Host } {
+        let cases = std.json.Cursor.new(std.sys.Fs.read_text("../conformance/flowcatalyst/job-targets.json")?).field("cases")?
+        let wrong: Vec<str> = []
+        let ran: u64 = 0
+        while cases.next_elem()? is .Some(c) {
+            ran += 1
+            let name = c.field("name")?.as_str()?
+            let setup = c.field("setup")?
+            let settings = setup.field("settings")?
+            let handlers = setup.field("handlers")?
+            let reach = seroni.logres.Reach {
+                base: settings.opt_str("flowcatalyst.subscription-target-base-url")?, prefix: settings.opt_str("flowcatalyst.receivers.path")? ?? "/fc",
+                jobs: handlers.next_elem()? is .Some(_) && (settings.opt_str("flowcatalyst.receivers.enabled")? ?? "true") == "true",
+            }
+            let d = seroni.logres.Definitions {}
+            let jobs = setup.field("jobs")?
+            while jobs.next_elem()? is .Some(j) {
+                d.scheduled_jobs.push(seroni.logres.ScheduledJobDef { code: j.field("code")?.as_str()?, name: "A job", crons: ["0 0 3 * * *"], target_url: j.opt_str("targetUrl")? })
+            }
+            let problems = d.problems("orders", reach)
+            let expect = c.field("expect")?
+            if expect.opt_str("problem")? is .Some(why) {
+                if problems.len() != 1 || !problems[0].contains(why) { wrong.push("$name: ${std.text.join(problems, "; ")}") }
+                continue
+            }
+            for p in problems { wrong.push("$name: $p") }
+            let sent = std.json.Cursor.new(d.requests("orders", reach)[0].body).field("jobs")?
+            let targets = expect.field("targets")?
+            while targets.next_elem()? is .Some(t) {
+                let got: Option<str> = match sent.next_elem()? { .Some(j) => j.opt_str("targetUrl")?, .None => .Some("missing") }
+                let want: Option<str> = if t.kind()? == .Null { .None } else { .Some(t.as_str()?) }
+                if got != want { wrong.push("$name: ${got ?? "none"}, not ${want ?? "none"}") }
+            }
+        }
+        assert wrong == []
+        assert ran == 11
+    }
+}
+
+test "a definition the platform would refuse is named before anything is sent" {
+    let d = seroni.logres.Definitions {
+        permissions: [seroni.logres.PermissionDef { code: "billing:a:b:c" }, seroni.logres.PermissionDef { code: "orders:a:b:c" }],
+        roles: [seroni.logres.RoleDef { name: "orders:clerk" }, seroni.logres.RoleDef { name: "Clerk" }],
+        event_types: [seroni.logres.EventTypeDef { code: "orders:sales:order:placed", name: "Placed" }, seroni.logres.EventTypeDef { code: "orders:sales:order:placed", name: " " }],
+        subscriptions: [seroni.logres.SubscriptionDef { code: "s", name: "S", target: "/fc/dispatch", event_types: [], mode: .Some("LATER") }],
+        scheduled_jobs: [seroni.logres.ScheduledJobDef { code: "j", name: "J", crons: ["0 3 * * *"], timeout_seconds: .Some(0) }],
+        docs: [seroni.logres.DocDef { slug: "A b", content: "x" }],
+    }
+    assert d.problems("orders", seroni.logres.Reach {}).len() == 11
+    assert d.ungranted() == ["billing:a:b:c", "orders:a:b:c"]
+}
