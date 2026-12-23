@@ -3,8 +3,11 @@
 /// process; and a path with a malformed escape is refused by Blood's parser, with a plain 400 and no envelope.
 namespace seroni.http.vectors
 
-@derive(std.Json, seroni.http.Body)
-struct Thing { name: Option<str> = .None, count: i32 = 0 }
+@derive(std.Json, seroni.http.Described)
+struct Thing {
+    @seroni.http.Described(not_blank: true, max_length: 10) name: str = "",
+    @seroni.http.Described(min: 1, max: 99) count: i32 = 0,
+}
 
 shareable service Ran { fn mark(route: str) }
 layer Recorded(move log: std.sync.Shared<std.sync.Mutex<Vec<str>>>): Ran {
@@ -32,13 +35,7 @@ layer Fixture: seroni.http.Api needs { Ran } {
     fn handle(call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } {
         // The framework reads parameters and bodies when the handler asks: a call counts once they are read.
         match call.route {
-            "guarded" | "create" | "limited" => {
-                let t: Thing = call.json()?
-                let c = seroni.http.Checks.new()
-                let _ = c.text("name", t.name, 10)
-                let _ = c.range("count", t.count.to_i64(), 1, 99)
-                c.done()?
-            }
+            "guarded" | "create" | "limited" => { let _t: Thing = call.json()? }
             "read" | "remove" => { let _ = call.int_param("id")? }
             _ => {}
         }
@@ -65,34 +62,16 @@ layer Fixture: seroni.http.Api needs { Ran } {
 }
 
 layer Headers: seroni.http.Callers {
-    fn resolve(req: http.Request) -> seroni.Context fails { seroni.http.Refused } {
+    fn sign_in() -> Option<str> { .None }
+    fn resolve(req: seroni.http.Head) -> seroni.http.Caller fails { seroni.http.Refused } {
         let who = req.header("x-test-principal") ?? ""
         if who.trim().is_empty() { fail seroni.http.unauthenticated("no credentials") }
-        seroni.Context {
+        seroni.http.Caller { context: seroni.Context {
             client: req.header("x-test-client") ?? "acme", correlation: "", principal: .Some(who),
             permissions: [p.trim() for p in (req.header("x-test-permissions") ?? "").split(",") if !p.trim().is_empty()],
             tier: req.header("x-test-tier"),
-        }
+        } }
     }
-}
-
-struct Answer { status: u64, headers: Vec<(str, str)>, body: str }
-
-priv fn read_answer(wire: str) -> Answer {
-    let end = wire.find("\r\n\r\n") ?? 0
-    let lines = wire[..end].clone().split("\r\n")
-    let headers: Vec<(str, str)> = []
-    for i in 1..lines.len() {
-        let colon = lines[i].find(":") ?? 0
-        let name = lines[i][..colon].clone()
-        let value = lines[i][colon + 1..].clone()
-        headers.push((std.text.ascii_lower_str(name), value.trim()))
-    }
-    Answer { status: std.text.parse_u64(lines[0].split(" ")[1]) ?? 0, headers, body: wire[end + 4..].clone() }
-}
-fn Answer.header(a: Answer, name: str) -> str {
-    for (k, v) in a.headers { if k == std.text.ascii_lower_str(name) { return v.clone() } }
-    ""
 }
 
 priv fn raw(c: std.json.Cursor) -> str {
@@ -109,7 +88,7 @@ priv fn pairs(c: std.json.Cursor, key: str) -> Vec<(str, str)> fails { std.json.
 }
 
 /// What is wrong with the answer to one case, or nothing.
-priv fn compare(case: std.json.Cursor, a: Answer, ran: Vec<str>) -> Vec<str> fails { std.json.Bad } {
+priv fn compare(case: std.json.Cursor, a: seroni.http.Answer, ran: Vec<str>) -> Vec<str> fails { std.json.Bad } {
     let wrong: Vec<str> = []
     let want = case.field("expect")?
     if a.status != want.field("status")?.as_u64()? { wrong.push("status ${a.status}") }
@@ -176,25 +155,12 @@ test "conformance http errors: every case but the panic" {
             }
             let log: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex<Vec<str>>([])
             defer release_log(move log)
-            let out = std.bytes.Bytes.new()
+            let text = ""
             provide { Recorded(log.share()), Fixture } {
-                provide { seroni.http.Front(seroni.http.Api.routes()) } {
-                    let router = http.compile_app()?
-                    let rx = std.bytes.Bytes.new()
-                    rx.push_str(wire)
-                    let scan: u64 = 0
-                    match http.next_request(rx.view_of(), mut scan, rx.len()) {
-                        .Whole { req } => {
-                            let r = http.Request.from_wire(req, move rx)
-                            let _ = http.response_service(router, mut r, b"Thu, 01 Jan 1970 00:00:00 GMT", mut out)
-                        }
-                        _ => out.push_str("HTTP/1.1 999 not a request\r\n\r\n")
-                    }
-                }
+                text = seroni.http.send(wire)?
             }
             let ran = std.sync.Shared.with_mutex(log, { mut l => l.clone() })
-            let text = out.to_str()?
-            let found: Vec<str> = compare(case, read_answer(text), ran) catch { e => { let v: Vec<str> = ["$e in $text"]; v } }
+            let found: Vec<str> = compare(case, seroni.http.read_answer(text), ran) catch { e => { let v: Vec<str> = ["$e in $text"]; v } }
             for w in found { wrong.push("${case.field("name")?.as_str()?}: $w") }
         }
         for w in wrong { std.sys.Stdio.eprintln(w) }

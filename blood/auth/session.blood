@@ -1,0 +1,142 @@
+/// Browser sessions and sign-ins in progress: their records and their lifetimes (contract 6).
+namespace seroni.auth
+
+@derive(Eq, Show)
+pub struct Session {
+    pub principal: Principal,
+    pub auth_time: std.time.Timestamp,
+    pub created: std.time.Timestamp,
+    pub last_seen: std.time.Timestamp,
+    /// The session ends here, however busy it is.
+    pub ends: std.time.Timestamp,
+}
+
+@derive(std.Json)
+priv struct PrincipalRecord {
+    id: str, kind: str,
+    @std.Json(omit_empty: true) name: Option<str> = .None,
+    @std.Json(omit_empty: true) email: Option<str> = .None,
+}
+@derive(std.Json)
+priv struct SessionRecord {
+    v: i64, principal: PrincipalRecord,
+    @std.Json(omit_empty: true) tier: Option<str> = .None,
+    @std.Json(omit_empty: true) homeClient: Option<str> = .None,
+    clients: Vec<str>, applications: Vec<str>, roles: Vec<str>,
+    authTime: str, createdAt: str, lastSeenAt: str, absoluteExpiresAt: str,
+}
+@derive(std.Json)
+priv struct LoginRecord { v: i64, state: str, nonce: str, codeVerifier: str, returnTo: str, createdAt: str }
+
+/// The stored JSON of a session. Every language writes the same.
+pub fn Session.encode(s: Session) -> str {
+    let p = s.principal.clone()
+    std.json.encode(SessionRecord {
+        v: 1, principal: PrincipalRecord { id: p.id, kind: p.kind, name: p.name, email: p.email },
+        tier: p.tier, homeClient: p.home_client, clients: p.clients, applications: p.applications, roles: p.roles,
+        authTime: seroni.instant_text(s.auth_time), createdAt: seroni.instant_text(s.created),
+        lastSeenAt: seroni.instant_text(s.last_seen), absoluteExpiresAt: seroni.instant_text(s.ends),
+    })
+}
+
+/// Reads a stored session. Members it does not know are ignored; a record that is not one is `.None`.
+pub fn Session.decode(json: str) -> Option<Session> {
+    let c = std.json.Cursor.new(json)
+    if number(c, "v") != .Some(1.0) { return .None }
+    let who = c.field("principal") catch { _ => return .None }
+    let id = text(who, "id") ?? ""
+    if id.trim().is_empty() { return .None }
+    let when: Vec<std.time.Timestamp> = []
+    for key in ["authTime", "createdAt", "lastSeenAt", "absoluteExpiresAt"] {
+        when.push(std.time.parse_rfc3339(text(c, key) ?? "") catch { _ => return .None })
+    }
+    .Some(Session {
+        principal: Principal {
+            id, kind: if text(who, "kind") == .Some("SERVICE") { "SERVICE" } else { "USER" },
+            name: filled(who, "name"), email: filled(who, "email"), tier: filled(c, "tier"), home_client: filled(c, "homeClient"),
+            clients: strings(c, "clients"), applications: strings(c, "applications"), roles: strings(c, "roles"),
+        },
+        auth_time: when[0], created: when[1], last_seen: when[2], ends: when[3],
+    })
+}
+
+/// How long sessions last.
+@derive(Copy, Eq, Show)
+pub struct Lifetimes { pub idle_ms: i64 = 1800000, pub absolute_ms: i64 = 28800000 }
+
+priv const MS: i64 = 1000000
+pub const LOGIN_MS: i64 = 600000
+
+priv fn later(t: std.time.Timestamp, ms: i64) -> std.time.Timestamp { std.time.Timestamp { ns: t.ns + ms * MS } }
+
+/// Now, in whole milliseconds.
+priv fn wall_ms() -> std.time.Timestamp needs { std.sys.Clock } {
+    let ns = std.sys.Clock.wall().ns
+    std.time.Timestamp { ns: ns - ns % MS }
+}
+
+/// When a session ends if nothing more is heard of it.
+pub fn Session.idle_end(s: Session, l: Lifetimes) -> std.time.Timestamp {
+    let idle = later(s.last_seen, l.idle_ms)
+    if idle.ns < s.ends.ns { idle } else { s.ends }
+}
+
+pub fn start_session(who: Principal, auth_time: Option<i64>, l: Lifetimes) -> str needs { Store, std.sys.Clock } fails { StoreFailed } {
+    let now = wall_ms()
+    let since = if auth_time is .Some(s) { std.time.Timestamp { ns: s * 1000000000 } } else { now }
+    let s = Session { principal: who.clone(), auth_time: since, created: now, last_seen: now, ends: later(now, l.absolute_ms) }
+    Store.create(.Session, s.encode(), s.idle_end(l))?
+}
+
+/// A session that is still good, and the handle to send when it changed.
+pub struct Live { pub session: Session, pub new_handle: Option<str> = .None }
+
+/// Reads a session. One that is over is deleted. That it was seen is written back at most once a minute.
+pub fn find_session(handle: str, l: Lifetimes) -> Option<Live> needs { Store, std.sys.Clock } fails { StoreFailed } {
+    let json = match Store.read(.Session, handle)? { .Some(j) => j, .None => return .None }
+    let now = wall_ms()
+    let s = match Session.decode(json) {
+        .Some(s) if now.ns < s.idle_end(l).ns => s
+        _ => {
+            Store.delete(.Session, handle)?
+            return .None
+        }
+    }
+    let due = std.num.min(l.idle_ms / 2, 60000) * MS
+    if now.ns - s.last_seen.ns < due { return .Some(Live { session: s }) }
+    s.last_seen = now
+    let next = Store.update(.Session, handle, s.encode(), s.idle_end(l))?
+    .Some(Live { session: s, new_handle: if next == handle { .None } else { .Some(next) } })
+}
+
+/// A sign-in in progress.
+@derive(Eq)
+pub struct Started { pub state: str, pub nonce: str, pub verifier: str, pub return_to: str }
+
+pub fn start_login(s: Started) -> str needs { Store, std.sys.Clock } fails { StoreFailed } {
+    let now = wall_ms()
+    let json = std.json.encode(LoginRecord {
+        v: 1, state: s.state.clone(), nonce: s.nonce.clone(), codeVerifier: s.verifier.clone(),
+        returnTo: s.return_to.clone(), createdAt: seroni.instant_text(now),
+    })
+    Store.create(.Login, json, later(now, LOGIN_MS))?
+}
+
+/// Reads and deletes a sign-in, so that it completes once.
+pub fn take_login(handle: str) -> Option<Started> needs { Store } fails { StoreFailed } {
+    let json = match Store.take(.Login, handle)? { .Some(j) => j, .None => return .None }
+    let c = std.json.Cursor.new(json)
+    let s = Started { state: text(c, "state") ?? "", nonce: text(c, "nonce") ?? "", verifier: text(c, "codeVerifier") ?? "", return_to: text(c, "returnTo") ?? "" }
+    if number(c, "v") != .Some(1.0) || s.state.is_empty() || s.nonce.is_empty() || s.verifier.is_empty() || !is_own_path(s.return_to) { return .None }
+    .Some(s)
+}
+
+/// Whether `text` is a path of this origin, which a sign-in may return to (contract 4.1).
+pub fn is_own_path(text: str) -> bool {
+    if !text.starts_with("/") || text.starts_with("//") || text.len() > 2048 { return false }
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if c < 0x20 || c == 0x7f || c == '\\' { return false }
+    }
+    true
+}

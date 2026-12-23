@@ -1,19 +1,13 @@
-/// The checks of an access token (sessions-and-login contract 5.5 steps 1 to 4, and 5.6).
+/// The checks of the platform's tokens (sessions-and-login contract 5.5 and 5.6).
 namespace seroni.auth
 
 /// Why a token was not accepted. A token whose keys cannot be read is not a bad token.
 @derive(Eq, Show)
 pub enum Rejected { Invalid(str), Unavailable }
 
-/// What a verified access token says.
+/// What a verified id_token says.
 @derive(Eq, Show)
-pub struct Claims {
-    pub subject: str,
-    pub kind: str,
-    pub tier: Option<str>,
-    pub scopes: Vec<str>,
-    pub clients: Vec<str>,
-}
+pub struct SignedIn { pub principal: Principal, pub auth_time: Option<i64> }
 
 priv const MAX_TOKEN: u64 = 16384
 /// Seconds a clock may be off.
@@ -25,7 +19,47 @@ priv struct Header { alg: Option<str> = .None, kid: Option<str> = .None }
 priv fn invalid(reason: str) -> Rejected { Rejected.Invalid(reason.clone()) }
 
 /// Verifies `token` as an access token of `issuer` at `now`.
-pub fn verify(token: str, issuer: str, now: std.time.Timestamp) -> Claims needs { Keys } fails { Rejected } {
+pub fn verify(token: str, issuer: str, now: std.time.Timestamp) -> Principal needs { Keys } fails { Rejected } {
+    let body = std.json.Cursor.new(signed_payload(token)?)
+    common(body, issuer, issuer)?
+    in_time(body, now)?
+    if text(body, "token_use") != .Some("api") { fail invalid("token_use") }
+    let subject = text(body, "sub") ?? ""
+    if subject.is_empty() { fail invalid("sub") }
+    let p = principal_of(body, subject)
+    p.scopes = [s.clone() for s in (text(body, "scope") ?? "").split(" ") if !s.is_empty()]
+    p
+}
+
+/// Verifies `token` as the id_token of the sign-in that sent `nonce`.
+pub fn verify_id_token(token: str, issuer: str, client_id: str, nonce: str, now: std.time.Timestamp) -> SignedIn
+    needs { Keys } fails { Rejected } {
+    check_id_token(signed_payload(token)?, issuer, client_id, nonce, now)?
+}
+
+/// The rules about what an id_token says, once its signature is known to be good.
+pub fn check_id_token(payload: str, issuer: str, client_id: str, nonce: str, now: std.time.Timestamp) -> SignedIn fails { Rejected } {
+    let body = std.json.Cursor.new(payload)
+    common(body, issuer, client_id)?
+    let azp = has(body, "azp")
+    if strings(body, "aud").len() > 1 && !azp { fail invalid("azp") }
+    if azp && text(body, "azp") != .Some(client_id.clone()) { fail invalid("azp") }
+    in_time(body, now)?
+    let got = text(body, "nonce") ?? ""
+    if nonce.is_empty() || !std.crypto.ct_eq(got, nonce) { fail invalid("nonce") }
+    let subject = text(body, "sub") ?? ""
+    if subject.is_empty() { fail invalid("sub") }
+    // An access token has one: it is never taken for an id_token.
+    if has(body, "token_use") { fail invalid("token_use") }
+    let auth_time: Option<i64> = match number(body, "auth_time") {
+        .Some(t) if t >= 0.0 && t < 9000000000.0 => .Some(t.to_i64())
+        _ => .None
+    }
+    SignedIn { principal: principal_of(body, subject), auth_time }
+}
+
+/// Steps 1 to 4: the payload of a token that one of the platform's keys signed.
+priv fn signed_payload(token: str) -> str needs { Keys } fails { Rejected } {
     let parts = token.split(".")
     if token.len() > MAX_TOKEN || parts.len() != 3 || parts[0].is_empty() || parts[1].is_empty() { fail invalid("malformed") }
     let header_text = text_part(parts[0])?
@@ -49,31 +83,24 @@ pub fn verify(token: str, issuer: str, now: std.time.Timestamp) -> Claims needs 
         }
         .MlDsa65 => fail invalid("signature")
     }
-    check_claims(text_part(parts[1])?, issuer, now)?
+    let payload = text_part(parts[1])?
+    let whole = std.json.Cursor.new(payload)
+    whole.skip_value() catch { _ => fail invalid("malformed") }
+    let kind = std.json.Cursor.new(payload).kind() catch { _ => fail invalid("malformed") }
+    if kind != .Object || !whole.at_end() { fail invalid("malformed") }
+    payload
 }
 
-priv fn check_claims(json: str, issuer: str, now: std.time.Timestamp) -> Claims fails { Rejected } {
-    let whole = std.json.Cursor.new(json)
-    whole.skip_value() catch { _ => fail invalid("malformed") }
-    let body = std.json.Cursor.new(json)
-    let kind = body.kind() catch { _ => fail invalid("malformed") }
-    if kind != .Object || !whole.at_end() { fail invalid("malformed") }
+priv fn common(body: std.json.Cursor, issuer: str, audience: str) fails { Rejected } {
     if text(body, "iss") != .Some(issuer.clone()) { fail invalid("iss") }
-    if !strings(body, "aud").contains(issuer) { fail invalid("aud") }
+    if !strings(body, "aud").contains(audience) { fail invalid("aud") }
+}
+
+priv fn in_time(body: std.json.Cursor, now: std.time.Timestamp) fails { Rejected } {
     let at = now.ns.to_f64() / 1000000000.0
     match number(body, "exp") { .Some(exp) if at < exp + LEEWAY => {}, _ => fail invalid("expired") }
     if has(body, "nbf") { match number(body, "nbf") { .Some(nbf) if at >= nbf - LEEWAY => {}, _ => fail invalid("not_yet_valid") } }
     if has(body, "iat") { match number(body, "iat") { .Some(iat) if iat <= at + LEEWAY => {}, _ => fail invalid("iat") } }
-    if text(body, "token_use") != .Some("api") { fail invalid("token_use") }
-    let subject = text(body, "sub") ?? ""
-    if subject.is_empty() { fail invalid("sub") }
-    Claims {
-        subject,
-        kind: if text(body, "type") == .Some("SERVICE") { "SERVICE" } else { "USER" },
-        tier: text(body, "tier"),
-        scopes: [s.clone() for s in (text(body, "scope") ?? "").split(" ") if !s.is_empty()],
-        clients: strings(body, "clients"),
-    }
 }
 
 /// The bytes of canonical base64url without padding: another spelling of the same bytes is refused.

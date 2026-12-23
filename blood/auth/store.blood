@@ -1,0 +1,122 @@
+/// Where sessions and sign-ins in progress are kept (contract 6.3 and 6.5). A record is JSON text that a
+/// store never reads; its handle is the cookie's value.
+namespace seroni.auth
+
+@derive(Copy, Eq, Show)
+pub enum Record { Session, Login }
+
+pub fn Record.text(r: Record) -> str { match r { .Session => "session", .Login => "login" } }
+
+/// The store did not work. It is never read as "no session".
+@derive(Eq, Show)
+pub struct StoreFailed { pub why: str }
+
+pub shareable service Store {
+    /// Keeps a new record and gives its handle.
+    fn create(kind: Record, json: str, expires: std.time.Timestamp) -> str fails { StoreFailed }
+    /// `.None` when it is not there, expired, of the other kind, or the handle is malformed.
+    fn read(kind: Record, handle: str) -> Option<str> fails { StoreFailed }
+    /// Reads and deletes in one step.
+    fn take(kind: Record, handle: str) -> Option<str> fails { StoreFailed }
+    /// Replaces a record that is still there, and gives the handle to send from now on.
+    fn update(kind: Record, handle: str, json: str, expires: std.time.Timestamp) -> str fails { StoreFailed }
+    fn delete(kind: Record, handle: str) fails { StoreFailed }
+}
+
+/// 32 random bytes in base64url: 43 characters.
+pub fn new_handle() -> str needs { std.sys.Random } fails { StoreFailed } {
+    let bytes = std.sys.Random.bytes(32) catch { _ => fail StoreFailed { why: "no system randomness" } }
+    std.enc.base64_str(bytes, .UrlNoPad)
+}
+
+pub fn is_handle(text: str) -> bool {
+    if text.len() != 43 { return false }
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        let word = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+        if !word && c != '_' && c != '-' { return false }
+    }
+    true
+}
+
+/// What a server store keeps in place of a handle, so that a copy of the store holds no usable cookie.
+pub fn handle_hash(handle: str) -> str { std.enc.base64_str(std.crypto.sha256(handle), .UrlNoPad) }
+
+priv struct Kept { json: str, expires: i64 }
+
+/// In this process only: for tests and a single instance.
+pub layer Store.Memory: Store needs { std.sys.Clock, std.sys.Random } {
+    let kept: std.sync.Shared<std.sync.Mutex<Map<str, Kept>>> = std.sync.Shared.new_mutex<Map<str, Kept>>(Map.new())
+
+    fn create(kind: Record, json: str, expires: std.time.Timestamp) -> str fails { StoreFailed } {
+        let handle = new_handle()?
+        let now = std.sys.Clock.wall().ns
+        std.sync.Shared.with_mutex(kept, { mut m =>
+            if m.len() % 1024 == 1023 {
+                for k in m.keys() { if m.lookup(k) is .Some(old) && now >= old.expires { let _ = m.remove(k) } }
+            }
+            m.insert(memory_key(kind, handle), Kept { json: json.clone(), expires: expires.ns })
+        })
+        handle
+    }
+    fn read(kind: Record, handle: str) -> Option<str> fails { StoreFailed } {
+        let now = std.sys.Clock.wall().ns
+        std.sync.Shared.with_mutex(kept, { mut m => live(m.lookup(memory_key(kind, handle)), now) })
+    }
+    fn take(kind: Record, handle: str) -> Option<str> fails { StoreFailed } {
+        let now = std.sys.Clock.wall().ns
+        std.sync.Shared.with_mutex(kept, { mut m =>
+            let found = live(m.lookup(memory_key(kind, handle)), now)
+            let _ = m.remove(memory_key(kind, handle))
+            found
+        })
+    }
+    fn update(kind: Record, handle: str, json: str, expires: std.time.Timestamp) -> str fails { StoreFailed } {
+        std.sync.Shared.with_mutex(kept, { mut m =>
+            let key = memory_key(kind, handle)
+            if m.contains(key) { m.insert(key, Kept { json: json.clone(), expires: expires.ns }) }
+        })
+        handle.clone()
+    }
+    fn delete(kind: Record, handle: str) fails { StoreFailed } {
+        std.sync.Shared.with_mutex(kept, { mut m => let _ = m.remove(memory_key(kind, handle)) })
+    }
+}
+
+priv fn memory_key(kind: Record, handle: str) -> str { "${kind.text()}:$handle" }
+priv fn live(k: Option<Kept>, now: i64) -> Option<str> {
+    match k { .Some(r) if now < r.expires => .Some(r.json.clone()), _ => .None }
+}
+
+/// The record itself travels in the cookie, sealed. Nothing is kept here, so signing out cannot revoke a
+/// copy of the cookie.
+pub layer Store.Cookie(move keys: CookieKeys): Store needs { std.sys.Clock, std.sys.Random } {
+    let ring: CookieKeys = move keys
+
+    fn create(kind: Record, json: str, expires: std.time.Timestamp) -> str fails { StoreFailed } { seal_record(ring, kind, json, expires)? }
+    fn read(kind: Record, handle: str) -> Option<str> fails { StoreFailed } { open_record(ring, kind, handle, std.sys.Clock.wall()) }
+    fn take(kind: Record, handle: str) -> Option<str> fails { StoreFailed } { open_record(ring, kind, handle, std.sys.Clock.wall()) }
+    fn update(kind: Record, _handle: str, json: str, expires: std.time.Timestamp) -> str fails { StoreFailed } { seal_record(ring, kind, json, expires)? }
+    fn delete(_kind: Record, _handle: str) fails { StoreFailed } {}
+}
+
+/// Browsers drop a cookie over 4096 bytes, its name and attributes included.
+priv const MAX_SEALED: u64 = 3800
+
+priv fn seal_record(ring: CookieKeys, kind: Record, json: str, expires: std.time.Timestamp) -> str needs { std.sys.Random } fails { StoreFailed } {
+    let sealed = ring.seal(kind.text(), "{\"exp\":\"${seroni.instant_text(expires)}\",\"data\":$json}")?
+    if sealed.len() > MAX_SEALED {
+        fail StoreFailed { why: "a sealed ${kind.text()} record has ${sealed.len()} characters, over $MAX_SEALED: use another store" }
+    }
+    sealed
+}
+
+priv fn open_record(ring: CookieKeys, kind: Record, handle: str, now: std.time.Timestamp) -> Option<str> {
+    let json = match ring.open(kind.text(), handle) { .Some(t) => t, .None => return .None }
+    let c = std.json.Cursor.new(json)
+    let expires = std.time.parse_rfc3339(text(c, "exp") ?? "") catch { _ => return .None }
+    if now.ns >= expires.ns { return .None }
+    let data = c.field("data") catch { _ => return .None }
+    let raw = data.raw() catch { _ => return .None }
+    .Some(std.text.from_utf8_slice(raw) catch { _ => return .None })
+}

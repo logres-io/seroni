@@ -1,0 +1,79 @@
+/// The session store on PostgreSQL (sessions-and-login contract 6.3).
+namespace seroni.auth.database
+
+/// The table, under the module name that every language records: a shared database is migrated once.
+pub fn migrations() -> Vec<seroni.data.Migration> {
+    [seroni.data.Migration { module: "auth-database", file: "V0001__create_session_table.sql", sql: r"CREATE TABLE fw_session (
+    id_hash    text        PRIMARY KEY,
+    kind       text        NOT NULL,
+    data       jsonb       NOT NULL,
+    expires_at timestamptz NOT NULL
+);
+CREATE INDEX fw_session_expires_at ON fw_session (expires_at);
+" }]
+}
+
+priv const PURGE_EVERY: u64 = 600000000000
+priv const PURGE_BATCH: u64 = 1000
+
+/// Keeps records in the pool's database. Rows that expired are refused when read, and deleted in batches,
+/// at most every ten minutes, when a new record is made.
+pub layer Store(pool: sql.pg.Pool): seroni.auth.Store needs {
+    seroni.http.RequestLog, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} {
+    let purged: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+
+    fn create(kind: seroni.auth.Record, json: str, expires: std.time.Timestamp) -> str fails { seroni.auth.StoreFailed } {
+        let handle = seroni.auth.new_handle()?
+        let _ = run(pool, seroni.data.Statement.new("INSERT INTO fw_session (id_hash, kind, data, expires_at) VALUES ($$1, $$2, $$3::jsonb, $$4::timestamptz) RETURNING 1")
+            .bind(seroni.auth.handle_hash(handle)).bind(kind.text()).bind(json).bind(seroni.instant_text(expires)))?
+        let now = std.sys.Clock.now()
+        let last = std.sync.Atomic.load(purged, .Acquire)
+        let due = last == 0 || now - last >= PURGE_EVERY
+        if due && std.sync.Atomic.compare_exchange(purged, last, now, .AcqRel, .Acquire).1 { purge(pool) }
+        handle
+    }
+    fn read(kind: seroni.auth.Record, handle: str) -> Option<str> fails { seroni.auth.StoreFailed } {
+        if !seroni.auth.is_handle(handle) { return .None }
+        first(run(pool, seroni.data.Statement.new("SELECT data::text FROM fw_session WHERE id_hash = $$1 AND kind = $$2 AND expires_at > $$3::timestamptz")
+            .bind(seroni.auth.handle_hash(handle)).bind(kind.text()).bind(now_text()))?)
+    }
+    fn take(kind: seroni.auth.Record, handle: str) -> Option<str> fails { seroni.auth.StoreFailed } {
+        if !seroni.auth.is_handle(handle) { return .None }
+        first(run(pool, seroni.data.Statement.new("WITH gone AS (DELETE FROM fw_session WHERE id_hash = $$1 AND kind = $$2 RETURNING data, expires_at) SELECT data::text FROM gone WHERE expires_at > $$3::timestamptz")
+            .bind(seroni.auth.handle_hash(handle)).bind(kind.text()).bind(now_text()))?)
+    }
+    fn update(kind: seroni.auth.Record, handle: str, json: str, expires: std.time.Timestamp) -> str fails { seroni.auth.StoreFailed } {
+        if seroni.auth.is_handle(handle) {
+            let _ = run(pool, seroni.data.Statement.new("UPDATE fw_session SET data = $$1::jsonb, expires_at = $$2::timestamptz WHERE id_hash = $$3 AND kind = $$4 AND expires_at > $$5::timestamptz RETURNING 1")
+                .bind(json).bind(seroni.instant_text(expires)).bind(seroni.auth.handle_hash(handle)).bind(kind.text()).bind(now_text()))?
+        }
+        handle.clone()
+    }
+    fn delete(kind: seroni.auth.Record, handle: str) fails { seroni.auth.StoreFailed } {
+        if !seroni.auth.is_handle(handle) { return }
+        let _ = run(pool, seroni.data.Statement.new("DELETE FROM fw_session WHERE id_hash = $$1 AND kind = $$2 RETURNING 1").bind(seroni.auth.handle_hash(handle)).bind(kind.text()))?
+    }
+}
+
+priv fn now_text() -> str needs { std.sys.Clock } { seroni.instant_text(std.sys.Clock.wall()) }
+
+priv fn first(rows: Vec<seroni.data.Row>) -> Option<str> {
+    if rows.is_empty() { .None } else { rows[0].cells[0].clone() }
+}
+
+priv fn run(pool: sql.pg.Pool, s: seroni.data.Statement) -> Vec<seroni.data.Row>
+    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { seroni.auth.StoreFailed } {
+    let lease = pool.acquire() catch { e => fail seroni.auth.StoreFailed { why: "$e" } }
+    defer sql.pg.Pool.release(pool, move lease)
+    seroni.data.query(mut lease.conn, s) catch { e => fail seroni.auth.StoreFailed { why: "$e" } }
+}
+
+/// Deletes what expired. That it failed is only logged: reading refuses those rows anyway.
+priv fn purge(pool: sql.pg.Pool) needs {
+    seroni.http.RequestLog, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} {
+    let gone = run(pool, seroni.data.Statement.new("DELETE FROM fw_session WHERE id_hash IN (SELECT id_hash FROM fw_session WHERE expires_at <= $$1::timestamptz LIMIT $$2) RETURNING 1")
+        .bind(now_text()).bind(PURGE_BATCH)) catch { e => { seroni.http.RequestLog.line("warning expired sessions could not be deleted: ${e.why}"); return } }
+    if !gone.is_empty() { seroni.http.RequestLog.line("deleted ${gone.len()} expired sessions and sign-ins") }
+}

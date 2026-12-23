@@ -1,0 +1,147 @@
+/// Who is calling, from a session cookie or a bearer token, and the rules that keep other sites from using
+/// the cookie (contract 5.3, 7.1 and 7.2).
+namespace seroni.auth
+
+/// How an application signs people in. Connections and secrets come from its settings, the rest from code.
+/// It has no `Show`, so that the secret cannot be logged.
+pub struct SignIn {
+    pub issuer: str,
+    pub client_id: str,
+    /// Set for a confidential client only.
+    pub client_secret: Option<str> = .None,
+    /// The application's origin as the browser sees it.
+    pub base_url: str,
+    pub scopes: Vec<str> = ["openid", "profile", "email"],
+    /// A client identifier: the platform shows that client's theme.
+    pub theme: Option<str> = .None,
+    /// Where a sign-in ends that did not say where to return to.
+    pub landing: str = "/",
+    /// Gets `?error=CODE` when a sign-in fails in a browser. Without one the answer is JSON.
+    pub failure_page: Option<str> = .None,
+    /// Where the platform sends the browser after it signed out there too.
+    pub signed_out_page: Option<str> = .None,
+    pub lifetimes: Lifetimes = Lifetimes {},
+    /// Sign-in requests a minute from one address.
+    pub per_minute: u64 = 20,
+    /// How many proxies in front of the application add to `X-Forwarded-For`. Blood does not tell a handler
+    /// the address of its peer, so with 0 all callers share one budget.
+    pub proxies: u64 = 0,
+}
+
+/// Everything wrong with the settings. Plain http is for development (`local`) only: a session cookie would
+/// travel in clear text.
+pub fn SignIn.problems(s: SignIn, local: bool) -> Vec<str> {
+    let out: Vec<str> = []
+    for (key, url) in [("auth.issuer", s.issuer.clone()), ("auth.public-base-url", s.base_url.clone())] {
+        let parsed = try http.parse_url(url)
+        if parsed is .Err(_) { out.push("$key must be an absolute http(s) URL") }
+        else if url.starts_with("http://") && !local { out.push("$key is plain http, which is allowed only when APP_ENV is local or test") }
+        else if url.ends_with("/") { out.push("$key must not end with /") }
+    }
+    if s.base_url.split("/").len() != 3 || s.base_url.contains("?") || s.base_url.contains("#") { out.push("auth.public-base-url must be an origin, without a path") }
+    if s.client_id.trim().is_empty() { out.push("auth.client-id must not be blank") }
+    if !s.scopes.contains("openid") { out.push("the scopes must contain openid") }
+    if s.scopes.contains("offline_access") { out.push("offline_access is not supported: a session keeps no refresh token") }
+    if !is_own_path(s.landing) { out.push("the landing page must be a path of this origin") }
+    let l = s.lifetimes
+    if l.idle_ms < 1000 || l.absolute_ms < l.idle_ms { out.push("the idle timeout must be a second or more, and not longer than the absolute one") }
+    out
+}
+
+/// `__Host-` and `Secure` need https, so development over http goes without them.
+pub fn SignIn.secure(s: SignIn) -> bool { s.base_url.starts_with("https://") }
+pub fn SignIn.cookie_name(s: SignIn, name: str) -> str { if s.secure() { "__Host-$name" } else { name.clone() } }
+pub fn SignIn.session_cookie(s: SignIn) -> str { s.cookie_name("fw_session") }
+pub fn SignIn.hint_cookie(s: SignIn) -> str { s.cookie_name("fw_login_hint") }
+/// Each sign-in has a cookie of its own, so that two tabs do not disturb each other.
+pub fn SignIn.login_cookie(s: SignIn, state: str) -> str {
+    let hash = std.enc.hex_32(std.crypto.sha256(state))
+    s.cookie_name("fw_login_${hash[..16]}")
+}
+/// A `Set-Cookie` value. The names and values are all of this package's own making.
+pub fn SignIn.set_cookie(s: SignIn, name: str, value: str, seconds: i64) -> str {
+    let tail = if s.secure() { "; Secure" } else { "" }
+    "$name=$value; Path=/; Max-Age=${std.num.max(seconds, 0)}; HttpOnly; SameSite=Lax$tail"
+}
+pub fn SignIn.clear_cookie(s: SignIn, name: str) -> str { s.set_cookie(name, "", 0) }
+
+priv fn store_broke(e: StoreFailed) -> seroni.http.Refused needs { seroni.http.RequestLog } {
+    seroni.http.RequestLog.line("error the session store failed: ${e.why}")
+    seroni.http.Refused.new(500, "INTERNAL", "internal error")
+}
+
+/// What the session cookie of a request leads to.
+priv struct Current { live: Option<Live>, cookies: Vec<str> }
+
+/// Reads the request's session. A cookie without a good session is cleared; one that was sealed again is sent
+/// again.
+priv fn current(s: SignIn, head: seroni.http.Head) -> Current
+    needs { Store, seroni.http.RequestLog, std.sys.Clock } fails { seroni.http.Refused } {
+    let handle = match head.cookie(s.session_cookie()) { .Some(h) if !h.is_empty() => h, _ => return Current { live: .None, cookies: [] } }
+    check_origin(s, head)?
+    let live = find_session(handle, s.lifetimes) catch { e => fail store_broke(e) }
+    let cookies: Vec<str> = []
+    match live {
+        .None => cookies.push(s.clear_cookie(s.session_cookie()))
+        .Some(l) => if l.new_handle is .Some(next) {
+            cookies.push(s.set_cookie(s.session_cookie(), next, (l.session.ends.ns - std.sys.Clock.wall().ns) / 1000000000))
+        }
+    }
+    Current { live, cookies }
+}
+
+/// Refuses an unsafe request that did not come from the application's own pages, or whose body a form of
+/// another site could have sent.
+pub fn check_origin(s: SignIn, head: seroni.http.Head) needs { seroni.http.RequestLog } fails { seroni.http.Refused } {
+    if head.method == "GET" || head.method == "HEAD" || head.method == "OPTIONS" { return }
+    let allowed = match head.header("sec-fetch-site") {
+        // Sent but empty is not "none".
+        .Some(site) => { let v = std.text.ascii_lower_str(site); v == "same-origin" || v == "none" }
+        .None => match head.header("origin") {
+            .Some(o) => o.split("/").len() == 3 && !o.contains("?") && !o.contains("#") && same_origin(o, s.base_url)
+            .None => false
+        }
+    }
+    if !allowed {
+        seroni.http.RequestLog.line("refused a cross-origin request method=${head.method} path=${head.path} site=${shown(head, "sec-fetch-site")} origin=${shown(head, "origin")}")
+        fail seroni.http.Refused.new(403, "CROSS_ORIGIN_REQUEST", "cross-origin requests are not allowed here")
+    }
+    let length = head.header("content-length") ?? ""
+    let has_body = head.header("transfer-encoding") is .Some(_) || !(length.is_empty() || length.replace("0", "").is_empty())
+    let media = std.text.ascii_lower_str((head.header("content-type") ?? "").split(";")[0].trim())
+    if has_body && media != "application/json" && !(media.starts_with("application/") && media.ends_with("+json")) {
+        fail seroni.http.Refused.new(415, "UNSUPPORTED_MEDIA_TYPE", "content type must be application/json")
+    }
+}
+
+/// A header's value as a log line may hold it.
+priv fn shown(head: seroni.http.Head, name: str) -> str {
+    let v = head.header(name) ?? "-"
+    let out = ""
+    for i in 0..std.num.min(v.len(), 100) {
+        let c = v.byte(i)
+        if c > 0x20 && c < 0x7f { out.push(v[i..i + 1]) } else { out.push("?") }
+    }
+    out
+}
+
+/// Callers with a session cookie, or with a bearer token: the token counts when there is one, and a bad one is
+/// not made good by the cookie.
+pub layer Browser(sign_in: SignIn, move application: str): seroni.http.Callers
+    needs { Keys, Permissions, Store, seroni.http.RequestLog, std.sys.Clock } {
+    let app: str = move application
+
+    fn resolve(head: seroni.http.Head) -> seroni.http.Caller fails { seroni.http.Refused } {
+        if head.header("authorization") is .Some(_) { return seroni.http.Caller { context: bearer_context(head, sign_in.issuer, app)? } }
+        let now = current(sign_in, head)?
+        match now.live {
+            .Some(l) => seroni.http.Caller { context: context_of(l.session.principal, app), cookies: now.cookies.clone() }
+            .None => {
+                let r = seroni.http.unauthenticated("no credentials")
+                for c in now.cookies { r = r.with_header("Set-Cookie", c) }
+                fail r
+            }
+        }
+    }
+    fn sign_in() -> Option<str> { .Some("/auth/login") }
+}

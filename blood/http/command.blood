@@ -1,0 +1,32 @@
+/// `<service> openapi`: writes the document. It needs no settings, no database and no network.
+namespace seroni.http
+
+/// Runs the command when `args` ask for it, and gives the exit code; `.None` when they ask for nothing.
+pub fn openapi_command(args: [str], title: str, version: str, routes: Vec<Route>, schemes: Vec<Scheme>) -> Option<u8>
+    needs { std.sys.Fs, std.sys.Stdio } {
+    if args.len == 0 { return .None }
+    let to_file = args.len == 3 && args[1] == "--out"
+    if args[0] != "openapi" || (args.len != 1 && !to_file) {
+        std.sys.Stdio.eprintln("usage: openapi [--out FILE], or nothing to run the service")
+        return .Some(2)
+    }
+    let json = document(title, version, routes, schemes) catch {
+        e => {
+            for p in e.problems { std.sys.Stdio.eprintln(p) }
+            return .Some(1)
+        }
+    }
+    if !to_file {
+        std.sys.Stdio.write_out(json) catch { _ => return .Some(1) }
+        return .Some(0)
+    }
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_str(json)
+    std.sys.Fs.write(args[2], bytes.view_of().to_vec()) catch {
+        _ => {
+            std.sys.Stdio.eprintln("${args[2]} cannot be written")
+            return .Some(1)
+        }
+    }
+    .Some(0)
+}

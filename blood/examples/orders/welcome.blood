@@ -30,6 +30,6 @@ pub fn welcome() -> http.Response {
         b.elem("code", [], route)
         b.raw("</li>")
     }
-    b.raw("</ul><a href=\"https://blood-lang.org/\">Read about Blood</a></section><section class=\"mark\"><div><strong>Seroni Blood</strong><span>v0.1.0, experimental</span></div></section></main></body></html>")
+    b.raw("</ul><a href=\"/auth/login?returnTo=/orders\">Sign in and see the orders</a></section><section class=\"mark\"><div><strong>Seroni Blood</strong><span>v0.1.0, experimental</span></div></section></main></body></html>")
     http.Response.html(200, b.finish()).with_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")
 }

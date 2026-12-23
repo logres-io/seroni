@@ -1,0 +1,137 @@
+/// The deriver of `Described`: a struct is an object, an enum without payloads is a list of texts, and an
+/// enum with payloads and a `tag` is a union of one component for each variant.
+namespace seroni.http
+
+@budget(max_steps: 4000000)
+pub fn derive_described(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let info = std.meta.def_info(s, s.target)
+    let b = std.meta.builder(s)
+    let body = match info.shape {
+        std.meta.DefShape.Struct { linear: false, fields } => {
+            let name = quote { $(info.name) }
+            let types: Vec<std.meta.Ty> = []
+            for f in fields { type_params(s, f.ty, mut types, 0) }
+            for t in types {
+                let argument = described(mut b, s, t)
+                let join = use_of(s, 9)
+                name = quote { $join($name, $argument) }
+            }
+            let object = component(mut b, s, name, "", "", fields, info.path)?
+            object
+        }
+        std.meta.DefShape.Enum { linear: false, variants } => {
+            let plain = true
+            let names = ""
+            let pairs = ""
+            for v in variants {
+                if !v.fields.is_empty() { plain = false }
+                let wire = std.meta.attr_str(v.attrs, "name", v.name)?
+                if !names.is_empty() {
+                    names.push(",")
+                    pairs.push(",")
+                }
+                names.push(wire)
+                pairs.push("$wire=${info.name}${v.name}")
+            }
+            if plain {
+                let texts = use_of(s, 8)
+                quote { $texts($names) }
+            } else {
+                let tag = std.meta.attr_str(std.meta.def_attrs(s, s.target), "tag", "")?
+                if tag.is_empty() { fail std.meta.Refused { field: "", reason: "an enum with payloads needs @seroni.http.Described(tag: ..), as its std.Json has" } }
+                let stmts: Vec<std.meta.Expr> = []
+                for v in variants {
+                    let wire = std.meta.attr_str(v.attrs, "name", v.name)?
+                    let of = "${info.name}${v.name}"
+                    let whole = component(mut b, s, quote { $of }, tag, wire, v.fields, "${info.path}.${v.name}")?
+                    let schema = std.meta.named_ty(mut b, use_of(s, 1))
+                    stmts.push(quote { let _part: $(schema) = $whole; })
+                }
+                let (union, open, close, refer) = (use_of(s, 10), use_of(s, 2), use_of(s, 5), use_of(s, 6))
+                let out = std.meta.param(mut b, 1)
+                let all = std.meta.block_stmts(mut b, stmts)
+                let (name, path) = (info.name.clone(), info.path.clone())
+                quote {
+                    if $open(mut $out, $name, $path) { $all; $close(mut $out, $name, $union($tag, $pairs)) }
+                    $refer($name)
+                }
+            }
+        }
+        _ => fail std.meta.Refused { field: "", reason: "only a struct or an enum has a described JSON form" }
+    }
+    std.meta.emit(b, [std.meta.ImplFn { name: "describe", overflow: std.meta.OverflowMode.Default, body }])
+}
+
+/// The definitions of the trait's `uses`, by their place in that list.
+priv fn use_of(s: std.meta.Schema, i: u64) -> std.meta.Def { s.uses[i] }
+
+/// Every type parameter in `t`, once, in the order they are met.
+priv fn type_params(s: std.meta.Schema, t: std.meta.Ty, mut out: Vec<std.meta.Ty>, depth: u64) {
+    if depth > 8 { return }
+    match std.meta.ty_node(s, t) {
+        std.meta.TyNode.Param { .. } => {
+            for o in out { if o.id == t.id { return } }
+            out.push(t)
+        }
+        std.meta.TyNode.Named { args, .. } => for a in args { type_params(s, a, mut out, depth + 1) }
+        _ => {}
+    }
+}
+
+/// `Described.describe(Option<ty>.None, mut out)`.
+priv fn described(mut b: std.meta.Builder, s: std.meta.Schema, ty: std.meta.Ty) -> std.meta.Expr {
+    let option = use_of(s, 0)
+    let probe = std.meta.push_ty(mut b, std.meta.TyNode.Named { def: option, args: [ty] })
+    let out = std.meta.param(mut b, 1)
+    let tr = s.trait_def
+    quote {
+        let probe: $(probe) = $option.None {};
+        $tr.describe(probe, mut $out)
+    }
+}
+
+/// Fills the component `name` when it is new, and gives a reference to it.
+priv fn component(mut b: std.meta.Builder, s: std.meta.Schema, name: std.meta.Expr, tag: str, wire: str, fields: Vec<std.meta.Field>, path: str) -> std.meta.Expr fails { std.meta.Refused } {
+    let schema = std.meta.named_ty(mut b, use_of(s, 1))
+    let (open, blank, put, close, refer, rule, fixed) = (use_of(s, 2), use_of(s, 3), use_of(s, 4), use_of(s, 5), use_of(s, 6), use_of(s, 7), use_of(s, 11))
+    let out = std.meta.param(mut b, 1)
+    let object = quote { $blank() }
+    let node = std.meta.local(mut b, "node")
+    let stmts: Vec<std.meta.Expr> = []
+    if !tag.is_empty() { stmts.push(quote { $put(mut $node, $tag, true, $fixed($wire)) }) }
+    for f in fields {
+        let required = std.meta.instance_item(s, f.ty, "std.Option") is .None
+        let value = described(mut b, s, f.ty)
+        let a = f.attrs
+        if !a.is_empty() {
+            let at = "$path.${f.name}"
+            let low = if std.meta.has_attr(a, "min")? { number_of(a, "min")? } else { std.meta.attr_str(a, "at_least", "")? }
+            let high = if std.meta.has_attr(a, "max")? { number_of(a, "max")? } else { std.meta.attr_str(a, "at_most", "")? }
+            let (not_blank, pattern) = (std.meta.attr_bool(a, "not_blank")?, std.meta.attr_str(a, "pattern", "")?)
+            let (shortest, longest) = (number_of(a, "min_length")?, number_of(a, "max_length")?)
+            let (fewest, most, each) = (number_of(a, "min_items")?, number_of(a, "max_items")?, number_of(a, "item_max_length")?)
+            let (one_of, format, constant) = (std.meta.attr_str(a, "one_of", "")?, std.meta.attr_str(a, "format", "")?, std.meta.attr_str(a, "constant", "")?)
+            value = quote {
+                let plain: $(schema) = $value;
+                $rule(plain, mut $out, $at, $not_blank, $shortest, $longest, $pattern, $low, $high, $fewest, $most, $each, $one_of, $format, $constant)
+            }
+        }
+        let field = f.name.clone()
+        stmts.push(quote {
+            let value: $(schema) = $value;
+            $put(mut $node, $field, $required, value)
+        })
+    }
+    let all = std.meta.block_stmts(mut b, stmts)
+    let filled = std.meta.let_expr(mut b, "node", schema, object, quote { $all; $close(mut $out, $name, $node) })
+    quote {
+        if $open(mut $out, $name, $path) { $filled }
+        $refer($name)
+    }
+}
+
+/// A whole-number attribute as text, or an empty text when it is not there.
+priv fn number_of(attrs: Vec<std.meta.AttrArg>, key: str) -> str fails { std.meta.Refused } {
+    if !std.meta.has_attr(attrs, key)? { return "" }
+    "${std.meta.attr_int(attrs, key, 0)?}"
+}

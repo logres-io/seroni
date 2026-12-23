@@ -7,14 +7,20 @@ pub shareable service Api {
     fn handle(call: Call) -> http.Response fails { seroni.Error, Refused }
 }
 
+/// The caller of a request, and the cookies to set on its answer.
+pub struct Caller { pub context: seroni.Context, pub cookies: Vec<str> = [] }
+
 /// Who is calling. `resolve` runs only for a route that is not public.
 pub shareable service Callers {
-    fn resolve(req: http.Request) -> seroni.Context fails { Refused }
+    fn resolve(head: Head) -> Caller fails { Refused }
+    /// Where a browser that opens a page is sent to sign in, instead of a 401.
+    fn sign_in() -> Option<str>
 }
 
 /// Nobody can be identified: for a service whose routes are all public.
 pub layer Callers.Nobody: Callers {
-    fn resolve(req: http.Request) -> seroni.Context fails { Refused } { fail unauthenticated("no credentials") }
+    fn resolve(_head: Head) -> Caller fails { Refused } { fail unauthenticated("no credentials") }
+    fn sign_in() -> Option<str> { .None }
 }
 
 /// Where the lines about requests go.
@@ -35,17 +41,32 @@ pub layer Front(move routes: Vec<Route>): http.App needs { Api, Callers, Request
         let started = std.sys.Clock.now()
         let correlation = correlation_of(req)
         let code = ""
-        let response = answer(table, req, correlation) catch {
+        let head = Head.of(req)
+        let cookies: Vec<str> = []
+        let response = answer(table, req, head, correlation, mut cookies) catch {
             r => {
                 code = " code=${r.code}"
-                r.response()
+                refusal(r, head)
             }
         }
+        for c in cookies { response = response.with_added_header("Set-Cookie", c) }
         let ms = (std.sys.Clock.now() - started) / 1000000
         let pattern = if req.pattern.is_empty() { "-" } else { req.pattern.clone() }
         RequestLog.line("request method=${http.method_name(req.method())} route=$pattern status=${response.status} ms=$ms correlation=$correlation$code")
         response.with_header("X-Content-Type-Options", "nosniff").with_header("X-Correlation-Id", correlation)
     }
+}
+
+/// The answer of a refusal. A browser that opens a page without a session goes to the sign-in and back.
+priv fn refusal(r: Refused, head: Head) -> http.Response needs { Callers } {
+    if r.status != 401 || !head.is_navigation() { return r.response() }
+    let page = match Callers.sign_in() { .Some(p) => p, .None => return r.response() }
+    let here = if head.query.is_empty() { head.path.clone() } else { "${head.path}?${head.query}" }
+    let to = ""
+    std.url.push_with_query(mut to, page, "returnTo", here)
+    let response = http.Response.empty(302).with_header("Location", to).with_header("Cache-Control", "no-store")
+    for (name, value) in r.headers { response = response.with_added_header(name, value) }
+    response
 }
 
 /// The request's correlation id when it is a valid one, else a new one.
@@ -54,18 +75,25 @@ priv fn correlation_of(req: http.Request) -> str needs { seroni.Ids } {
     seroni.Ids.next()
 }
 
-priv fn answer(table: Vec<Route>, req: http.Request, correlation: str) -> http.Response
+priv fn answer(table: Vec<Route>, req: http.Request, head: Head, correlation: str, mut cookies: Vec<str>) -> http.Response
     needs { Api, Callers, RequestLog } fails { Refused } {
     if req.match_status == 405 { return other_method(req) }
     if req.match_status != 200 || req.route_id.to_u64() >= table.len() { fail Refused.new(404, "NOT_FOUND", "no route for this path") }
-    let route = table[req.route_id.to_u64()].clone()
-    let context = admit(route, req, correlation)?
+    serve_route(table[req.route_id.to_u64()], req, head, correlation, mut cookies)?
+}
+
+priv fn serve_route(route: Route, req: http.Request, head: Head, correlation: str, mut cookies: Vec<str>) -> http.Response
+    needs { Api, Callers, RequestLog } fails { Refused } {
+    let context = admit(route, head, correlation, mut cookies)?
     if req.body_bytes().len > route.max_body { fail Refused.new(413, "PAYLOAD_TOO_LARGE", "request body is too large") }
+    let params = params_of(route, req)?
+    let query = query_of(req)?
+    if route.operation is .Some(o) { check_params(o, params, mut query)? }
     let body = std.bytes.Bytes.new()
     body.push_bytes(req.body_bytes())
     let call = Call {
-        route: route.id.clone(), correlation: correlation.clone(), context, content_type: req.header("content-type") ?? "",
-        body, params: params_of(route, req)?, query: query_of(req)?,
+        route: route.id.clone(), correlation: correlation.clone(), head: head.clone(), context, content_type: req.header("content-type") ?? "",
+        body, params, query,
     }
     try { Api.handle(call)? } catch {
         seroni.Error { kind, code, message, details, cause } => {
@@ -73,14 +101,16 @@ priv fn answer(table: Vec<Route>, req: http.Request, correlation: str) -> http.R
             if e.kind == .Internal { RequestLog.line("error correlation=$correlation route=${route.id} code=${e.code} cause=${e.cause}") }
             fail Refused.of(e)
         }
-        Refused { status, code, message, details } => fail Refused { status, code, message, details }
+        Refused { status, code, message, details, headers } => fail Refused { status, code, message, details, headers }
     }
 }
 
 /// Resolves the caller when the route wants one, and checks what the route asks of them.
-priv fn admit(route: Route, req: http.Request, correlation: str) -> Option<seroni.Context> needs { Callers } fails { Refused } {
+priv fn admit(route: Route, head: Head, correlation: str, mut cookies: Vec<str>) -> Option<seroni.Context> needs { Callers } fails { Refused } {
     if route.access == .Public { return .None }
-    let cx = Callers.resolve(req)?
+    let caller = Callers.resolve(head)?
+    for c in caller.cookies { cookies.push(c.clone()) }
+    let cx = caller.context.clone()
     cx.correlation = correlation.clone()
     match route.access {
         .Permission(p) => if !cx.may(p) { fail forbidden("this needs the permission $p") }

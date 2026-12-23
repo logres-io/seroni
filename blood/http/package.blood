@@ -7,5 +7,6 @@ Package {
     deps: [
         Dep { name: "seroni", caps: [.Clock, .Random] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "regex", source: .Blood, caps: [] }
     ]
 }

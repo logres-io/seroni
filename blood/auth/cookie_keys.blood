@@ -1,0 +1,65 @@
+/// The keys that seal cookies: AES-256-GCM, `v1.{kid}.{base64url(iv, ciphertext, tag)}` (contract 6.5).
+namespace seroni.auth
+
+priv struct CookieKey { kid: str, bytes: Vec<u8> }
+
+/// Has no `Show`, so that it cannot be logged.
+pub struct CookieKeys { priv keys: Vec<CookieKey> }
+
+/// `why` never holds any part of a key.
+@derive(Eq, Show)
+pub struct BadCookieKeys { pub why: str }
+
+priv fn bad_keys(why: str) -> BadCookieKeys { BadCookieKeys { why: why.clone() } }
+
+/// Reads `auth.cookie-keys`: `{kid}:{base64url of 32 bytes}`, separated by commas. The first one seals; all
+/// of them open.
+pub fn CookieKeys.parse(spec: str) -> CookieKeys fails { BadCookieKeys } {
+    let keys: Vec<CookieKey> = []
+    for entry in spec.split(",") {
+        let parts = entry.trim().split(":")
+        if parts.len() != 2 { fail bad_keys("an entry must be {kid}:{base64url of 32 bytes}") }
+        let kid = parts[0].clone()
+        if !is_kid(kid) { fail bad_keys("a key id must be 1 to 16 letters, digits, - or _") }
+        for k in keys { if k.kid == kid { fail bad_keys("the key id $kid is there twice") } }
+        let bytes = canonical(parts[1]) catch { _ => fail bad_keys("the key $kid is not base64url without padding") }
+        if bytes.len() != 32 { fail bad_keys("the key $kid is not 32 bytes") }
+        keys.push(CookieKey { kid, bytes })
+    }
+    CookieKeys { keys }
+}
+
+priv fn is_kid(s: str) -> bool {
+    if s.is_empty() || s.len() > 16 { return false }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        let word = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+        if !word && c != '_' && c != '-' { return false }
+    }
+    true
+}
+
+/// Seals `text` for one kind of record: it does not open as another kind.
+pub fn CookieKeys.seal(ring: CookieKeys, kind: str, text: str) -> str needs { std.sys.Random } fails { StoreFailed } {
+    let first = ring.keys[0]
+    let iv = std.sys.Random.bytes(12) catch { _ => fail StoreFailed { why: "no system randomness" } }
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(iv)
+    std.crypto.aes_gcm_seal(first.bytes, iv, "fw:$kind", text, mut out) catch { _ => fail StoreFailed { why: "a record could not be sealed" } }
+    "v1.${first.kid}.${std.enc.base64_str(out.view_of(), .UrlNoPad)}"
+}
+
+pub fn CookieKeys.open(ring: CookieKeys, kind: str, sealed: str) -> Option<str> {
+    let parts = sealed.split(".")
+    if parts.len() != 3 || parts[0] != "v1" { return .None }
+    let bytes = canonical(parts[2]) catch { _ => return .None }
+    if bytes.len() < 28 { return .None }
+    for k in ring.keys {
+        if k.kid != parts[1] { continue }
+        let out = std.bytes.Bytes.new()
+        std.crypto.aes_gcm_open(k.bytes, bytes[..12], "fw:$kind", bytes[12..], mut out) catch { _ => return .None }
+        let text = std.text.from_utf8_slice(out.view_of()) catch { _ => return .None }
+        return .Some(text)
+    }
+    .None
+}

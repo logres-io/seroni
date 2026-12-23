@@ -1,0 +1,70 @@
+/// What the sign-in's routes are in an application's OpenAPI document (openapi contract section 8).
+namespace seroni.auth
+
+@derive(std.Json, seroni.http.Described)
+priv struct AuthPrincipal {
+    id: str,
+    @seroni.http.Described(one_of: "USER,SERVICE") kind: str,
+    @std.Json(omit_empty: true) name: Option<str> = .None,
+    @std.Json(omit_empty: true) email: Option<str> = .None,
+}
+@derive(std.Json, seroni.http.Described)
+priv struct AuthCsrf {
+    @seroni.http.Described(constant: "\"fetch-metadata\"") mode: str = "fetch-metadata",
+    @seroni.http.Described(constant: "true") jsonBodies: bool = true,
+}
+@derive(std.Json, seroni.http.Described)
+priv struct AuthSessionAuthenticated {
+    @seroni.http.Described(constant: "true") authenticated: bool = true,
+    principal: AuthPrincipal,
+    @std.Json(omit_empty: true) @seroni.http.Described(one_of: "ANCHOR,PARTNER,CLIENT") tier: Option<str> = .None,
+    client: str, clients: Vec<str>, applications: Vec<str>, roles: Vec<str>, permissions: Vec<str>,
+    @seroni.http.Described(format: "date-time") authTime: str,
+    @seroni.http.Described(format: "date-time") expiresAt: str,
+    @seroni.http.Described(format: "date-time") idleExpiresAt: str,
+    csrf: AuthCsrf = AuthCsrf {},
+}
+@derive(std.Json, seroni.http.Described)
+priv struct AuthSessionAnonymous {
+    @seroni.http.Described(constant: "false") authenticated: bool = false,
+    loginUrl: str = "/auth/login",
+}
+@derive(std.Json, seroni.http.Described)
+priv struct AuthLogout {
+    @seroni.http.Described(constant: "true") loggedOut: bool = true,
+    @std.Json(omit_empty: true) endSessionUrl: Option<str> = .None,
+}
+/// Either of the two.
+priv struct AuthSession {}
+impl seroni.http.Described for AuthSession {
+    fn describe(probe: Option<Self>, mut out: seroni.http.Shapes) -> seroni.http.Schema {
+        if seroni.http.opened(mut out, "AuthSession", "seroni.auth.AuthSession") {
+            let (yes, no): (Option<AuthSessionAuthenticated>, Option<AuthSessionAnonymous>) = (.None, .None)
+            let both = [seroni.http.Described.describe(yes, mut out).ref, seroni.http.Described.describe(no, mut out).ref]
+            seroni.http.closed(mut out, "AuthSession", seroni.http.Schema { one_of: both.to_vec() })
+        }
+        seroni.http.reference("AuthSession")
+    }
+}
+
+/// The sign-in's own routes. The two that a browser navigates to are not in the document.
+pub fn routes() -> Vec<seroni.http.Route> {
+    [
+        seroni.http.get("auth.login", "/auth/login", .Public),
+        seroni.http.get("auth.callback", "/auth/callback", .Public),
+        seroni.http.get("getAuthSession", "/auth/session", .Public).describe("Read the browser session").tag("auth")
+            .answers(200, seroni.http.model<AuthSession>()),
+        seroni.http.post("logout", "/auth/logout", .Public).describe("Sign out of the application").tag("auth")
+            .answers(200, seroni.http.model<AuthLogout>())
+            .error(403, "CROSS_ORIGIN_REQUEST", "the request did not come from this application's pages")
+            .error(415, "UNSUPPORTED_MEDIA_TYPE", "a request body must be JSON"),
+    ]
+}
+
+/// How callers of a `Browser` application authenticate.
+pub fn schemes() -> Vec<seroni.http.Scheme> {
+    [
+        seroni.http.Scheme { name: "session", json: "{\"type\":\"apiKey\",\"in\":\"cookie\",\"name\":\"__Host-fw_session\"}" },
+        seroni.http.Scheme { name: "bearer", json: "{\"type\":\"http\",\"scheme\":\"bearer\",\"bearerFormat\":\"JWT\"}" },
+    ]
+}

@@ -65,30 +65,36 @@ test "conformance mldsa-token: RS256 as the vector says, ML-DSA-65 refused" {
     }
 }
 
-test "claims become a context" {
-    let c = seroni.auth.Claims { subject: "prn_1", kind: "USER", tier: .Some("CLIENT"), scopes: ["orders:order:*"], clients: ["clt_1:acme"] }
-    let cx = seroni.auth.context_of(c, "orders")
-    assert cx.client == "acme"
-    assert cx.may("orders:order:read")
-    assert !cx.may("orders:order")
-    c.clients = ["*"]
-    assert seroni.auth.context_of(c, "orders").client == seroni.PLATFORM_CLIENT
+test "a principal becomes a context" {
+    provide { seroni.auth.Permissions.Scopes } {
+        let p = seroni.auth.Principal { id: "prn_1", tier: .Some("CLIENT"), scopes: ["orders:order:*"], clients: ["clt_1:acme"] }
+        let cx = seroni.auth.context_of(p, "orders")
+        assert cx.client == "acme"
+        assert cx.may("orders:order:read")
+        assert !cx.may("orders:order")
+        p.clients = ["*"]
+        assert seroni.auth.client_of(p) == seroni.PLATFORM_CLIENT
+        p.clients = ["clt_1:acme", "clt_2:other"]
+        assert seroni.auth.client_of(p) == seroni.PLATFORM_CLIENT
+        p.home_client = .Some("clt_2")
+        assert seroni.auth.client_of(p) == "other"
+    }
 }
 
 test "remote keys: read through discovery, refused from another issuer" {
     provide { std.sys.Host, seroni.http.RequestLog.Quiet } {
         let doc = std.json.Cursor.new(std.sys.Fs.read_text("../conformance/auth/mldsa-token.json")?)
         let config = http.ClientStubConfig.empty()
-        config = config.with_route(http.StubRoute.text(.Get, http.StubMatch.Exact { path: "/.well-known/openid-configuration" }, 200, "{\"issuer\":\"https://platform.test\",\"jwks_uri\":\"https://platform.test/keys\"}"))
+        config = config.with_route(http.StubRoute.text(.Get, http.StubMatch.Exact { path: "/.well-known/openid-configuration" }, 200, "{\"issuer\":\"https://platform.test\",\"authorization_endpoint\":\"https://platform.test/authorize\",\"token_endpoint\":\"https://platform.test/token\",\"jwks_uri\":\"https://platform.test/keys\"}"))
         config = config.with_route(http.StubRoute.text(.Get, http.StubMatch.Exact { path: "/keys" }, 200, raw(doc.field("jwks")?)))
         provide { http.Client.Stub(config) } {
-            provide { seroni.auth.Keys.Remote("https://platform.test") } {
+            provide { seroni.auth.Platform.Remote("https://platform.test") } { provide { seroni.auth.Keys.Remote } {
                 assert seroni.auth.Keys.find("vec-rsa-1") is .Found(_)
                 assert seroni.auth.Keys.find("nobody") is .Unknown
-            }
-            provide { seroni.auth.Keys.Remote("https://elsewhere.test") } {
+            } }
+            provide { seroni.auth.Platform.Remote("https://elsewhere.test") } { provide { seroni.auth.Keys.Remote } {
                 assert seroni.auth.Keys.find("vec-rsa-1") is .Unavailable
-            }
+            } }
         }
     }
 }

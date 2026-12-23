@@ -1,0 +1,76 @@
+/// Who signed in or sent a token, and the context they act in (contract 7.3).
+namespace seroni.auth
+
+@derive(Eq, Show)
+pub struct Principal {
+    pub id: str,
+    /// `USER` or `SERVICE`.
+    pub kind: str = "USER",
+    pub name: Option<str> = .None,
+    pub email: Option<str> = .None,
+    /// `ANCHOR`, `PARTNER` or `CLIENT`.
+    pub tier: Option<str> = .None,
+    /// The platform id of the principal's own client.
+    pub home_client: Option<str> = .None,
+    pub clients: Vec<str> = [],
+    pub applications: Vec<str> = [],
+    pub roles: Vec<str> = [],
+    /// The permissions a token carries. A browser session has none: see `Permissions`.
+    pub scopes: Vec<str> = [],
+}
+
+/// What a principal may do. Asked on every request, so a new mapping counts at once.
+pub shareable service Permissions { fn of(who: Principal) -> Vec<str> }
+
+/// Only what a token carries. A browser session may do nothing.
+pub layer Permissions.Scopes: Permissions { fn of(who: Principal) -> Vec<str> { who.scopes.clone() } }
+
+/// What a token carries, and what the application grants to each of its roles.
+pub layer Permissions.ByRole(move table: Map<str, Vec<str>>): Permissions {
+    let grants: Map<str, Vec<str>> = move table
+    fn of(who: Principal) -> Vec<str> {
+        let out = who.scopes.clone()
+        for role in who.roles {
+            for p in grants.lookup(role) ?? [] { if !out.contains(p) { out.push(p.clone()) } }
+        }
+        out
+    }
+}
+
+pub fn context_of(p: Principal, application: str) -> seroni.Context needs { Permissions } {
+    seroni.Context {
+        client: client_of(p), correlation: "", principal: .Some(p.id.clone()),
+        application: .Some(application.clone()), permissions: Permissions.of(p), tier: p.tier.clone(),
+    }
+}
+
+/// The code of the principal's own client, else of the only client there is (`{id}:{code}`), else no
+/// particular client.
+pub fn client_of(p: Principal) -> str {
+    if p.home_client is .Some(home) {
+        for c in p.clients { if c.starts_with("$home:") && code_in(c) is .Some(code) { return code.clone() } }
+    }
+    if p.clients.len() == 1 && code_in(p.clients[0]) is .Some(code) { return code.clone() }
+    seroni.PLATFORM_CLIENT
+}
+
+priv fn code_in(entry: str) -> Option<str> {
+    let parts = entry.split(":")
+    if parts.len() == 2 && seroni.is_client_id(parts[1]) { .Some(parts[1].clone()) } else { .None }
+}
+
+/// The principal a verified token describes.
+priv fn principal_of(body: std.json.Cursor, id: str) -> Principal {
+    Principal {
+        id: id.clone(),
+        kind: if text(body, "type") == .Some("SERVICE") { "SERVICE" } else { "USER" },
+        name: filled(body, "name"), email: filled(body, "email"), tier: filled(body, "tier"),
+        home_client: filled(body, "client_id"),
+        clients: strings(body, "clients"), applications: strings(body, "applications"), roles: strings(body, "roles"),
+    }
+}
+
+/// A member that is a string and not empty.
+priv fn filled(c: std.json.Cursor, key: str) -> Option<str> {
+    match text(c, key) { .Some(s) if !s.is_empty() => .Some(s), _ => .None }
+}

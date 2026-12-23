@@ -66,9 +66,8 @@ priv fn is_due(h: Held, known: bool, now: u64) -> bool {
     false
 }
 
-/// The keys of the platform at `issuer`, read over HTTP when they are first needed.
-pub layer Keys.Remote(move issuer: str): Keys needs { http.Client, seroni.http.RequestLog, std.sys.Clock } {
-    let at: str = move issuer
+/// The platform's keys, read over HTTP when they are first needed.
+pub layer Keys.Remote: Keys needs { http.Client, Platform, seroni.http.RequestLog, std.sys.Clock } {
     let held: std.sync.Shared<std.sync.Mutex<Held>> = std.sync.Shared.new_mutex<Held>(Held {})
 
     fn find(kid: str) -> Lookup {
@@ -79,7 +78,7 @@ pub layer Keys.Remote(move issuer: str): Keys needs { http.Client, seroni.http.R
             yes
         })
         if due {
-            match read_keys(at) {
+            match read_keys() {
                 .Ok(keys) => std.sync.Shared.with_mutex(held, { mut h => h.keys = keys.clone(); h.read = now })
                 .Err(why) => seroni.http.RequestLog.line("warning the platform's keys could not be read: $why")
             }
@@ -93,27 +92,9 @@ pub layer Keys.Remote(move issuer: str): Keys needs { http.Client, seroni.http.R
     }
 }
 
-/// Reads the discovery document, then the keys it names. Both must be the issuer's own.
-priv fn read_keys(issuer: str) -> Result<Map<str, Key>, str> needs { http.Client } {
-    let doc = match read(issuer, "$issuer/.well-known/openid-configuration") { .Ok(t) => t, .Err(e) => return .Err(e) }
-    let c = std.json.Cursor.new(doc)
-    if (c.opt_str("issuer") ?? .None) != .Some(issuer.clone()) { return .Err("the discovery document is of another issuer") }
-    let uri = (c.opt_str("jwks_uri") ?? .None) ?? ""
-    let jwks = match read(issuer, uri) { .Ok(t) => t, .Err(e) => return .Err(e) }
+priv fn read_keys() -> Result<Map<str, Key>, str> needs { http.Client, Platform } {
+    let at = Platform.endpoints() catch { e => return .Err(e.why.clone()) }
+    let jwks = fetch(at.keys) catch { e => return .Err(e.why.clone()) }
     let keys = parse_keys(jwks) catch { _ => return .Err("the key set is not one") }
     .Ok(keys)
-}
-
-priv fn read(issuer: str, url: str) -> Result<str, str> needs { http.Client } {
-    if !same_origin(issuer, url) { return .Err("jwks_uri is not on the issuer's origin") }
-    let r = http.Client.execute(http.ClientRequest.get(url)) catch { e => return .Err("$e") }
-    if r.status != 200 { return .Err("status ${r.status}") }
-    let text = std.text.from_utf8_slice(r.body.view_of()) catch { _ => return .Err("not text") }
-    .Ok(text)
-}
-
-priv fn same_origin(a: str, b: str) -> bool {
-    let x = http.parse_url(a) catch { _ => return false }
-    let y = http.parse_url(b) catch { _ => return false }
-    http.same_origin(x, y)
 }

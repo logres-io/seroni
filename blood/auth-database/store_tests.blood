@@ -1,0 +1,29 @@
+/// The store on a real PostgreSQL (`SERONI_TEST_DATABASE_URL`).
+namespace seroni.auth.database.test
+
+test "the database store does what every store does, and keeps no usable handle" {
+    provide { std.sys.Host, seroni.http.RequestLog.Quiet } {
+        let url = std.sys.Env.var("SERONI_TEST_DATABASE_URL") ?? "postgres://spike:spike@127.0.0.1:55439/spike?sslmode=disable"
+        let config = sql.pg.PoolConfig.from_pg(pg.Config.from_url(url)?)
+        config.max_size = 2
+        let pool = sql.pg.Pool.open(config)?
+        defer sql.pg.Pool.close(move pool)
+        let lease = pool.acquire()?
+        defer sql.pg.Pool.release(pool, move lease)
+        let _ = lease.conn.simple_query("SET client_min_messages = warning; DROP TABLE IF EXISTS fw_session")?
+        let _ = lease.conn.simple_query(seroni.auth.database.migrations()[0].sql)?
+        let clock = std.time.parse_rfc3339("2026-10-13T08:00:00Z")?
+        provide { seroni.auth.StoppedClock(clock) } {
+            provide { seroni.auth.database.Store(pool) } {
+                assert seroni.auth.check_store(true)? == []
+                let h = seroni.auth.Store.create(.Session, "{}", std.time.Timestamp { ns: std.sys.Clock.wall().ns + 1000000000 })?
+                let rows = seroni.data.query(mut lease.conn, seroni.data.Statement.new("SELECT id_hash FROM fw_session WHERE id_hash = $$1").bind(h))?
+                assert rows.is_empty()
+                seroni.auth.Hands.turn(700000)
+                let _ = seroni.auth.Store.create(.Login, "{}", std.time.Timestamp { ns: std.sys.Clock.wall().ns + 1000000000 })?
+                let left = seroni.data.query(mut lease.conn, seroni.data.Statement.new("SELECT count(*) FROM fw_session"))?
+                assert left[0].i64(0)? == 1
+            }
+        }
+    }
+}

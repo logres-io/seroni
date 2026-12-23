@@ -1,0 +1,196 @@
+/// The fixture API of conformance/openapi/README.md: its document must be `fixture.json`, byte for byte.
+namespace seroni.http.fixture
+
+@derive(seroni.http.Described)
+enum Colour { RED, GREEN, BLUE }
+
+/// A value type says what it looks like itself.
+struct Money { minor: i64 }
+impl seroni.http.Described for Money {
+    fn describe(probe: Option<Self>, mut out: seroni.http.Shapes) -> seroni.http.Schema {
+        seroni.http.Schema { kind: "string", pattern: "^-?[0-9]+\\.[0-9]{2}$$", description: "an amount with two decimals" }
+    }
+}
+struct Blob { bytes: Vec<u8> }
+impl seroni.http.Described for Blob {
+    fn describe(probe: Option<Self>, mut out: seroni.http.Shapes) -> seroni.http.Schema { seroni.http.Schema { kind: "string", encoding: "base64" } }
+}
+struct Anything {}
+impl seroni.http.Described for Anything {
+    fn describe(probe: Option<Self>, mut out: seroni.http.Shapes) -> seroni.http.Schema { seroni.http.Schema {} }
+}
+struct ColourSet { colours: Vec<Colour> }
+impl seroni.http.Described for ColourSet {
+    fn describe(probe: Option<Self>, mut out: seroni.http.Shapes) -> seroni.http.Schema {
+        let list: Option<Vec<Colour>> = .None
+        let s = seroni.http.Described.describe(list, mut out)
+        s.unique = true
+        s
+    }
+}
+struct ClientId { id: str }
+impl seroni.http.Described for ClientId {
+    fn describe(probe: Option<Self>, mut out: seroni.http.Shapes) -> seroni.http.Schema { seroni.http.Schema { kind: "string", pattern: "^[A-Za-z0-9._-]{1,100}$$" } }
+}
+struct ApplicationCode { code: str }
+impl seroni.http.Described for ApplicationCode {
+    fn describe(probe: Option<Self>, mut out: seroni.http.Shapes) -> seroni.http.Schema { seroni.http.Schema { kind: "string", pattern: "^[a-z][a-z0-9-]*$$" } }
+}
+
+@derive(seroni.http.Described)
+struct Scalars {
+    text: str, flag: bool, maybeFlag: Option<bool>, count: i32, maybeCount: Option<i32>, big: i64, maybeBig: Option<i64>,
+    ratio: f64, maybeRatio: Option<f64>,
+    @seroni.http.Described(format: "decimal") amount: str,
+    @seroni.http.Described(format: "date-time") at: str,
+    @seroni.http.Described(format: "date") day: str,
+    @seroni.http.Described(format: "duration") timeout: str,
+    @seroni.http.Described(format: "uuid") uuid: str,
+    blob: Blob, anything: Anything, colour: Colour, price: Money,
+}
+@derive(seroni.http.Described)
+struct Ids {
+    client: ClientId, @seroni.http.Described(not_blank: true) principal: str, application: ApplicationCode,
+    @seroni.http.Described(not_blank: true) correlation: str,
+}
+@derive(std.Json, seroni.http.Described)
+struct Line {
+    @seroni.http.Described(not_blank: true) sku: str = "",
+    @seroni.http.Described(min: 1, max: 99) quantity: i32 = 0,
+}
+@derive(seroni.http.Described)
+struct Collections { tags: Vec<str>, counts: Vec<i32>, colours: ColourSet, totals: Map<str, i64>, lines: Vec<Line>, groups: Map<str, Vec<str>> }
+@derive(seroni.http.Described)
+@seroni.http.Described(tag: "kind")
+enum Shape {
+    @seroni.http.Described(name: "square") Square { side: f64, label: Option<str> },
+    @seroni.http.Described(name: "circle") Circle { radius: f64 },
+}
+@derive(seroni.http.Described)
+struct CursorPage<T> { items: Vec<T>, hasMore: bool, nextCursor: Option<str> }
+@derive(seroni.http.Described)
+struct Widget { id: str, name: str, shape: Shape, scalars: Scalars, ids: Ids, collections: Collections, note: Option<str> }
+@derive(seroni.http.Described)
+struct WidgetBody {
+    @seroni.http.Described(not_blank: true, max_length: 100) name: str,
+    @seroni.http.Described(min_length: 3, max_length: 12, pattern: "[A-Z][A-Z0-9-]*") code: str,
+    @seroni.http.Described(max_length: 500) note: Option<str>,
+    @seroni.http.Described(min: 1, max: 1000) quantity: i32,
+    @seroni.http.Described(at_least: "0.5", at_most: "2.5") ratio: f64,
+    @seroni.http.Described(min_items: 1, max_items: 5, item_max_length: 20) tags: Vec<str>,
+    @seroni.http.Described(one_of: "red,green") colour: str,
+    shape: Shape, line: Line, lines: Vec<Line>, free: str,
+}
+@derive(seroni.http.Described)
+struct NoteBody { @seroni.http.Described(max_length: 500) note: Option<str> }
+@derive(seroni.http.Described)
+struct Pong { @seroni.http.Described(format: "date-time") at: str }
+
+priv const MANAGE: str = "fixture:widget:manage"
+priv fn colour(name: str) -> seroni.http.Param { seroni.http.choice(name, ["RED", "GREEN", "BLUE"]) }
+
+/// Not in the document's order.
+priv fn api() -> Vec<seroni.http.Route> {
+    let widget = seroni.http.model<Widget>()
+    [
+        seroni.http.post("ping", "/api/ping", .Public).describe("Answer at once")
+            .details("A public operation without a body or parameters: only the default response.").answers(200, seroni.http.model<Pong>()),
+        seroni.http.delete("deleteWidget", "/api/widgets/{id}", .Permission(MANAGE)).tag("widgets").path(seroni.http.text("id")).answers_nothing(),
+        seroni.http.get("listWidgets", "/api/widgets", .Public).describe("List widgets").tag("widgets")
+            .query(colour("colour").optional()).query(seroni.http.int32("limit").or("20")).query(seroni.http.text("cursor").optional())
+            .query(colour("status").repeated()).query(seroni.http.flag("includeArchived").or("false"))
+            .answers(200, seroni.http.model<CursorPage<Widget>>()),
+        seroni.http.get("getWidget", "/api/widgets/{id}", .Caller).describe("Read a widget").tag("widgets").answers(200, widget)
+            .error(404, "WIDGET_NOT_FOUND", "no widget has this id"),
+        seroni.http.post("createWidget", "/api/widgets", .Permission(MANAGE)).describe("Create a widget").tag("widgets")
+            .takes(seroni.http.model<WidgetBody>()).answers(201, widget)
+            .error(409, "NAME_TAKEN", "a widget has this name").error(409, "CODE_TAKEN", "a widget has this code"),
+        seroni.http.put("replaceWidget", "/api/widgets/{id}", .Permission(MANAGE)).tag("widgets").takes(seroni.http.model<WidgetBody>()).answers(200, widget),
+        seroni.http.patch("noteWidget", "/api/widgets/{id}/note", .Permission(MANAGE)).tag("widgets").takes(seroni.http.model<NoteBody>()).answers(202, widget),
+        seroni.http.get("getWidgetShape", "/api/widgets/{id}/shapes/{index}", .Caller).tag("shapes").path(seroni.http.int32("index"))
+            .query(seroni.http.int64("after")).answers(200, seroni.http.model<Shape>()),
+        seroni.http.get("getWidgetByColour", "/api/colours/{colour}/{version}", .Caller).path(seroni.http.int64("version")).path(colour("colour")).answers(200, widget),
+        seroni.http.get("health.live", "/health", .Public),
+    ]
+}
+priv fn schemes() -> Vec<seroni.http.Scheme> {
+    [
+        seroni.http.Scheme { name: "basic", json: "{\"type\":\"http\",\"scheme\":\"basic\"}" },
+        seroni.http.Scheme { name: "bearer", json: "{\"type\":\"http\",\"scheme\":\"bearer\",\"bearerFormat\":\"JWT\"}" },
+        seroni.http.Scheme { name: "session", json: "{\"type\":\"apiKey\",\"in\":\"cookie\",\"name\":\"__Host-fw_session\"}" },
+    ]
+}
+
+/// The first line that differs.
+priv fn difference(got: str, want: str) -> str {
+    let (g, w) = (got.split("\n"), want.split("\n"))
+    for i in 0..std.num.max(g.len(), w.len()) {
+        let (a, b) = (if i < g.len() { g[i].clone() } else { "(end)" }, if i < w.len() { w[i].clone() } else { "(end)" })
+        if a != b { return "line ${i + 1}: got $a, want $b" }
+    }
+    ""
+}
+
+test "conformance openapi: the fixture's document, byte for byte" {
+    provide { std.sys.Host } {
+        let got = seroni.http.document("fixture", "1", api(), schemes())?
+        let want = std.sys.Fs.read_text("../conformance/openapi/fixture.json")?
+        assert difference(got, want) == ""
+        assert got == want
+    }
+}
+
+@derive(std.Json, seroni.http.Described)
+struct BadPattern { @seroni.http.Described(pattern: "[A-") code: str = "" }
+
+test "mistakes in what a route says are all reported" {
+    let bad: Vec<seroni.http.Route> = [
+        seroni.http.get("Bad-id", "/a/{id}", .Caller).tag("Tag").path(seroni.http.int32("other")).query(seroni.http.int32("n").or("x"))
+            .query(seroni.http.text("n")).answers(203, seroni.http.model<Pong>()).error(200, "nope", " "),
+        seroni.http.get("same", "/b", .Public).answers(200, seroni.http.model<Vec<str>>()),
+        seroni.http.post("same", "/c", .Public).describe("no answer").takes(seroni.http.model<BadPattern>()),
+    ]
+    let failed = try seroni.http.document("", "1", bad, [])
+    match failed {
+        .Ok(_) => assert false
+        .Err(e) => {
+            let all = std.text.join(e.problems, "\n")
+            for part in ["the id Bad-id must", "the tag Tag", "no parameter other", "n is declared twice", "default of n must be an integer", "must say what it answers",
+                "not an error status", "error code nope", "has no message", "not a bare array", "the id same is another", "how callers authenticate", "title and a version", "BadPattern.code is not a regular"] {
+                if !all.contains(part) { assert part == all }
+            }
+        }
+    }
+}
+
+@derive(std.Json, seroni.http.Described)
+struct Basket {
+    lines: Vec<Line> = [],
+    first: Line = Line {},
+    @seroni.http.Described(min_items: 1, max_items: 2, item_max_length: 3) tags: Vec<str> = [],
+    @seroni.http.Described(pattern: "[A-Z]{2}") code: str = "",
+    @seroni.http.Described(one_of: "red,green") colour: Option<str> = .None,
+    @seroni.http.Described(at_least: "0.5", at_most: "2.5") ratio: f64 = 0.0,
+}
+priv fn refusal(json: str) -> str {
+    let r = try seroni.http.decode<Basket>(json)
+    match r { .Ok(_) => "ok", .Err(e) => std.text.join(["${d.key} ${d.value.split(":")[0]}" for d in e.details], ", ") }
+}
+
+test "a body is checked against the schema that the document shows, at every depth" {
+    let line = "{\"sku\":\"a\",\"quantity\":1}"
+    let good = "{\"lines\":[$line],\"first\":$line,\"tags\":[\"abc\"],\"code\":\"AB\",\"ratio\":1.5}"
+    assert refusal(good) == "ok"
+    assert refusal(good.replace("\"lines\":[$line]", "\"lines\":[$line,{\"sku\":\" \",\"quantity\":100}]")) == "lines[1].sku NOT_BLANK, lines[1].quantity OUT_OF_RANGE"
+    assert refusal(good.replace("[\"abc\"]", "[\"abcd\"]")) == "tags[0] TOO_LONG"
+    assert refusal(good.replace("[\"abc\"]", "[]")) == "tags SIZE"
+    assert refusal(good.replace("\"AB\"", "\"ABC\"")) == "code PATTERN"
+    assert refusal(good.replace("1.5", "2.6")) == "ratio OUT_OF_RANGE"
+    assert refusal(good.replace("\"ratio\"", "\"colour\":\"blue\",\"ratio\"")) == "colour NOT_ONE_OF"
+    assert refusal(good.replace("\"ratio\"", "\"colour\":null,\"ratio\"")) == "ok"
+    assert refusal(good.replace("\"lines\":[$line]", "\"lines\":[{\"sku\":\"a\",\"quantity\":1,\"x\":1}]")) == "lines[0].x INVALID_JSON"
+    assert refusal(good.replace("\"ratio\"", "\"x\":null,\"ratio\"")) == "x INVALID_JSON"
+    assert refusal(good.replace("\"quantity\":1}],", "\"quantity\":null}],")) == "lines[0].quantity OUT_OF_RANGE"
+    assert refusal(good.replace("1.5", "\"1.5\"")) == "ratio INVALID_JSON"
+    assert refusal("{}") == "first.sku NOT_BLANK, first.quantity OUT_OF_RANGE, tags SIZE, code PATTERN, ratio OUT_OF_RANGE"
+}

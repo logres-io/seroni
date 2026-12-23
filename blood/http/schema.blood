@@ -1,0 +1,201 @@
+/// What a type looks like in JSON: the schema in the OpenAPI document, and the rules a request body is
+/// checked against. Both are this one value, so the document cannot say what the server does not do.
+namespace seroni.http
+
+/// One JSON Schema. An empty text, an empty list or `.None` is a keyword that is left out.
+@derive(Eq, Show)
+pub struct Schema {
+    /// The name of a component; every other keyword is then in that component.
+    pub ref: str = "",
+    pub kind: str = "",
+    /// Raw JSON.
+    pub constant: str = "",
+    pub values: Vec<str> = [],
+    pub format: str = "",
+    pub encoding: str = "",
+    pub pattern: str = "",
+    pub min_length: Option<i64> = .None,
+    pub max_length: Option<i64> = .None,
+    /// Numbers, as they are written.
+    pub min: str = "",
+    pub max: str = "",
+    /// One element: the schema of an array's items.
+    pub items: Vec<Schema> = [],
+    pub min_items: Option<i64> = .None,
+    pub max_items: Option<i64> = .None,
+    pub unique: bool = false,
+    pub properties: Vec<Property> = [],
+    /// One element: the schema of a map's values.
+    pub additional: Vec<Schema> = [],
+    /// Names of components.
+    pub one_of: Vec<str> = [],
+    pub tag: str = "",
+    /// The tag's value for each of `one_of`.
+    pub tags: Vec<str> = [],
+    /// Raw JSON.
+    pub default: str = "",
+    pub description: str = "",
+    /// Not blank: a text with something besides white space.
+    pub not_blank: bool = false,
+}
+
+@derive(Eq, Show)
+pub struct Property { pub name: str, pub schema: Schema, pub required: bool }
+
+/// The components that the described types need.
+pub struct Shapes { pub list: Vec<Component> = [], pub problems: Vec<str> = [] }
+pub struct Component { pub name: str, pub origin: str, pub schema: Schema }
+
+/// A type's schema with the components it refers to.
+pub struct Model { pub schema: Schema, pub shapes: Shapes }
+
+pub fn model<T: Described>() -> Model {
+    let shapes = Shapes {}
+    let probe: Option<T> = .None
+    let schema = Described.describe(probe, mut shapes)
+    Model { schema, shapes }
+}
+
+pub fn Shapes.find(s: Shapes, name: str) -> Option<Schema> {
+    for c in s.list { if c.name == name { return .Some(c.schema.clone()) } }
+    .None
+}
+
+/// The rules a field can have, as attributes: `@seroni.http.Described(not_blank: true, max_length: 100)`.
+/// A field without rules needs none; an `Option` may be left out.
+pub struct Rules {
+    pub not_blank: bool = false,
+    pub min_length: i64 = 0,
+    pub max_length: i64 = 0,
+    /// The whole text must match.
+    pub pattern: str = "",
+    pub min: i64 = 0,
+    pub max: i64 = 0,
+    /// Bounds of a number with a fraction: `at_least: "0.5"`.
+    pub at_least: str = "",
+    pub at_most: str = "",
+    pub min_items: i64 = 0,
+    pub max_items: i64 = 0,
+    pub item_max_length: i64 = 0,
+    /// Allowed texts, separated by commas.
+    pub one_of: str = "",
+    pub format: str = "",
+    /// The only value there is, as raw JSON.
+    pub constant: str = "",
+    /// On an enum with payloads: the member that says which variant it is, as `std.Json(tag: ..)`.
+    pub tag: str = "",
+    /// On a variant: its name in JSON, as `std.Json(rename: ..)`.
+    pub name: str = "",
+}
+
+@deriver(seroni.http.derive_described, attrs: seroni.http.Rules, uses: [
+    std.Option, seroni.http.Schema, seroni.http.opened, seroni.http.blank, seroni.http.property, seroni.http.closed, seroni.http.reference,
+    seroni.http.ruled, seroni.http.texts, seroni.http.generic, seroni.http.union, seroni.http.fixed
+])
+pub trait Described {
+    /// The schema where the type is used: a reference for a struct, whose component goes to `out`.
+    fn describe(probe: Option<Self>, mut out: Shapes) -> Schema
+}
+
+impl Described for str { fn describe(probe: Option<Self>, mut out: Shapes) -> Schema { text_schema("") } }
+impl Described for bool { fn describe(probe: Option<Self>, mut out: Shapes) -> Schema { Schema { kind: "boolean" } } }
+impl Described for i32 { fn describe(probe: Option<Self>, mut out: Shapes) -> Schema { Schema { kind: "integer", format: "int32" } } }
+impl Described for i64 { fn describe(probe: Option<Self>, mut out: Shapes) -> Schema { Schema { kind: "integer", format: "int64" } } }
+impl Described for f64 { fn describe(probe: Option<Self>, mut out: Shapes) -> Schema { Schema { kind: "number", format: "double" } } }
+impl<T: Described> Described for Option<T> {
+    fn describe(probe: Option<Self>, mut out: Shapes) -> Schema {
+        let inner: Option<T> = .None
+        Described.describe(inner, mut out)
+    }
+}
+impl<T: Described> Described for Vec<T> {
+    fn describe(probe: Option<Self>, mut out: Shapes) -> Schema {
+        let inner: Option<T> = .None
+        Schema { kind: "array", items: [Described.describe(inner, mut out)] }
+    }
+}
+impl<T: Described> Described for Map<str, T> {
+    fn describe(probe: Option<Self>, mut out: Shapes) -> Schema {
+        let inner: Option<T> = .None
+        Schema { kind: "object", additional: [Described.describe(inner, mut out)] }
+    }
+}
+
+/// A text, of a `format` when that is not empty: for the `describe` of a value type.
+pub fn text_schema(format: str) -> Schema { Schema { kind: "string", format: format.clone() } }
+
+// What derived code calls.
+
+/// Starts a component. False when it is there already, which also ends the walk of a recursive type.
+pub fn opened(mut out: Shapes, name: str, origin: str) -> bool {
+    for c in out.list {
+        if c.name == name {
+            if c.origin != origin { out.problems.push("$origin and ${c.origin} are both named $name in the document: rename one") }
+            return false
+        }
+    }
+    if name == "Error" { out.problems.push("$origin: the name Error is the framework's own: rename it") }
+    out.list.push(Component { name: name.clone(), origin: origin.clone(), schema: Schema { kind: "object" } })
+    true
+}
+pub fn blank() -> Schema { Schema { kind: "object" } }
+pub fn property(mut into: Schema, name: str, required: bool, schema: Schema) {
+    into.properties.push(Property { name: name.clone(), schema: schema.clone(), required })
+}
+pub fn closed(mut out: Shapes, name: str, schema: Schema) {
+    for i in 0..out.list.len() { if out.list[i].name == name { out.list[i].schema = schema.clone() } }
+}
+pub fn reference(name: str) -> Schema { Schema { ref: name.clone() } }
+pub fn generic(name: str, argument: Schema) -> str {
+    if argument.ref.is_empty() { "$name${argument.kind}" } else { "$name${argument.ref}" }
+}
+/// The values of an enum without payloads.
+pub fn texts(list: str) -> Schema { Schema { kind: "string", values: [v.clone() for v in list.split(",")] } }
+/// The member that says which variant a component is.
+pub fn fixed(value: str) -> Schema { Schema { kind: "string", constant: std.json.encode(value) } }
+/// A union: `list` is `value=Component,...`.
+pub fn union(tag: str, list: str) -> Schema {
+    let pairs = [p.clone() for p in list.split(",")]
+    pairs.sort_by(|a, b| std.text.cmp(a, b))
+    Schema { tag: tag.clone(), tags: [p.split("=")[0].clone() for p in pairs], one_of: [p.split("=")[1].clone() for p in pairs] }
+}
+
+/// `schema` with a field's rules. A number that is empty is a rule that is not there.
+pub fn ruled(
+    schema: Schema, mut out: Shapes, at: str, not_blank: bool, min_length: str, max_length: str, pattern: str, min: str, max: str,
+    min_items: str, max_items: str, item_max_length: str, one_of: str, format: str, constant: str,
+) -> Schema {
+    let s = schema.clone()
+    let text = s.kind == "string"
+    let number = s.kind == "integer" || s.kind == "number"
+    let list = s.kind == "array"
+    if (not_blank || !min_length.is_empty() || !max_length.is_empty() || !pattern.is_empty() || !one_of.is_empty() || !format.is_empty()) && !text {
+        out.problems.push("$at: only a text has these rules")
+    }
+    if (!min.is_empty() || !max.is_empty()) && !number { out.problems.push("$at: only a number has bounds") }
+    if (!min_items.is_empty() || !max_items.is_empty() || !item_max_length.is_empty()) && !list { out.problems.push("$at: only a list has a number of items") }
+    if not_blank {
+        s.not_blank = true
+        s.min_length = .Some(1)
+        s.pattern = "\\S"
+    }
+    if whole(min_length) is .Some(n) { s.min_length = .Some(if not_blank { std.num.max(n, 1) } else { n }) }
+    if !max_length.is_empty() { s.max_length = whole(max_length) }
+    if !pattern.is_empty() {
+        s.pattern = "^(?:$pattern)$$"
+        for part in ["(?i", "(?s", "(?m", "(?>", "\\A", "\\Z", "\\z", "\\h", "\\p", "\\P", "\\Q", "\\x{", "++", "*+", "?+", "&&"] {
+            if pattern.contains(part) { out.problems.push("$at: a browser does not know $part in a pattern") }
+        }
+    }
+    if !min.is_empty() { s.min = min.clone() }
+    if !max.is_empty() { s.max = max.clone() }
+    if !min_items.is_empty() { s.min_items = whole(min_items) }
+    if !max_items.is_empty() { s.max_items = whole(max_items) }
+    if list && !item_max_length.is_empty() { s.items[0].max_length = whole(item_max_length) }
+    if !one_of.is_empty() { s.values = [v.trim() for v in one_of.split(",")] }
+    if !format.is_empty() { s.format = format.clone() }
+    if !constant.is_empty() { s.constant = constant.clone() }
+    s
+}
+
+priv fn whole(s: str) -> Option<i64> { .Some(std.text.parse_i64(s) catch { _ => return .None }) }

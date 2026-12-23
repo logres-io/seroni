@@ -8,11 +8,19 @@ priv fn settings() -> Vec<seroni.config.Declared> {
         seroni.config.Declared { module: "http", setting: seroni.config.flag("http.public", "Listen on every interface.").or(.Flag(false)) },
         seroni.config.Declared { module: "database", setting: seroni.config.secret("database.instances.main.url", "The PostgreSQL URL, with its password.").must() },
         seroni.config.Declared { module: "auth", setting: seroni.config.text("auth.issuer", "The platform whose access tokens are accepted.").must() },
+        seroni.config.Declared { module: "auth", setting: seroni.config.text("auth.client-id", "The OAuth client that signs people in.").must() },
+        seroni.config.Declared { module: "auth", setting: seroni.config.secret("auth.client-secret", "Its secret, for a confidential client.") },
+        seroni.config.Declared { module: "auth", setting: seroni.config.text("auth.public-base-url", "The service's origin as the browser sees it.").must() },
+        seroni.config.Declared { module: "auth", setting: seroni.config.int("auth.proxies", "How many proxies add to X-Forwarded-For.").or(.Int(0)) },
     ]
 }
 
 pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks, seroni.Ids.Live, seroni.data.Phases.Unwatched, seroni.http.RequestLog.Stderr } {
+        let all = seroni.auth.routes()
+        for r in routes() { all.push(r.clone()) }
+        let args = std.os.args()
+        if seroni.http.openapi_command(args, "orders", "1", all, seroni.auth.schemes()) is .Some(code) { return code }
         let ran = try start()
         if ran is .Err(why) {
             std.sys.Stdio.eprintln("orders could not start: ${why.why}")
@@ -35,12 +43,21 @@ priv fn start() needs {
     let local = values.environment == "local" || values.environment == "test"
     let url = values.secret("database.instances.main.url") catch { e => fail not_started("$e") }
     let issuer = values.text("auth.issuer") catch { e => fail not_started("$e") }
-    if !issuer.starts_with("https://") && !local { fail not_started("auth.issuer must be https") }
+    let sign_in = seroni.auth.SignIn {
+        issuer: issuer.clone(),
+        client_id: values.text("auth.client-id") catch { e => fail not_started("$e") },
+        client_secret: match (try values.secret("auth.client-secret")) { .Ok(s) => .Some(s.reveal()), .Err(_) => .None },
+        base_url: values.text("auth.public-base-url") catch { e => fail not_started("$e") },
+        proxies: (values.int("auth.proxies") catch { e => fail not_started("$e") }).to_u64(),
+    }
+    let problems = sign_in.problems(local)
+    if !problems.is_empty() { fail not_started(std.text.join(problems, "\n  ")) }
     let workers = (values.int("http.workers") catch { e => fail not_started("$e") }).to_u64()
     let port = (values.int("http.port") catch { e => fail not_started("$e") }).to_u16()
     let public = values.flag("http.public") catch { e => fail not_started("$e") }
 
     let config = sql.pg.PoolConfig.from_pg(pg.Config.from_url(url.reveal()) catch { _ => fail not_started("database.instances.main.url is not a PostgreSQL URL") })
+    // A handler never holds a connection while the session store takes one.
     config.max_size = workers
     config.idle_ttl_ns = 60000000000
     config.test_on_checkout = true
@@ -53,16 +70,27 @@ priv fn start() needs {
     client.allow_private_ips = local
     provide { http.DnsLookup } {
         provide { http.ClientFetch(client) } {
-            provide { seroni.auth.Keys.Remote(issuer.clone()) } {
-                provide { seroni.auth.Bearer(issuer, "orders"), OrdersApi(pool) } {
-                    seroni.http.serve(seroni.http.Listen { port, workers, public }) catch {
-                        std.sys.IoError { kind, path } => fail not_started(std.text.show(std.sys.io(kind, path)))
-                        _ => fail not_started("two routes conflict")
+            provide { seroni.auth.Platform.Remote(issuer.clone()), seroni.auth.Permissions.ByRole(grants()), seroni.auth.database.Store(pool), OrdersApi(pool) } {
+                provide { seroni.auth.Keys.Remote } {
+                    provide { seroni.auth.WithSignIn(sign_in), seroni.auth.Browser(sign_in, "orders") } {
+                        seroni.http.serve(seroni.http.Listen { port, workers, public }) catch {
+                            std.sys.IoError { kind, path } => fail not_started(std.text.show(std.sys.io(kind, path)))
+                            seroni.http.NoDocument { problems } => fail not_started(std.text.join(problems, "\n  "))
+                            _ => fail not_started("two routes conflict")
+                        }
                     }
                 }
             }
         }
     }
+}
+
+/// What the application's roles may do.
+priv fn grants() -> Map<str, Vec<str>> {
+    let table: Map<str, Vec<str>> = Map.new()
+    table.insert("orders:clerk", ["orders:order:*"])
+    table.insert("orders:viewer", [READ])
+    table
 }
 
 priv fn migrate_all(pool: sql.pg.Pool) needs {
@@ -71,6 +99,7 @@ priv fn migrate_all(pool: sql.pg.Pool) needs {
     let lease = pool.acquire() catch { e => fail not_started("the database cannot be reached: $e") }
     defer sql.pg.Pool.release(pool, move lease)
     let all = seroni.data.outbox_migrations()
+    for m in seroni.auth.database.migrations() { all.push(m.clone()) }
     for m in migrations() { all.push(m.clone()) }
     let count = seroni.data.migrate(mut lease.conn, all) catch { e => fail not_started(std.text.join(e.problems, "\n  ")) }
     seroni.http.RequestLog.line("migrations applied=$count")

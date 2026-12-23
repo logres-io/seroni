@@ -1,0 +1,219 @@
+/// The OpenAPI 3.1 document of the routes that describe themselves (openapi contract section 4). The same
+/// routes give the same bytes, in every language of the framework.
+namespace seroni.http
+
+/// How callers authenticate: a scheme's name and its object, as raw JSON.
+pub struct Scheme { pub name: str, pub json: str }
+
+/// Why there is no document.
+@derive(Eq, Show)
+pub struct NoDocument { pub problems: Vec<str> }
+
+pub fn document(title: str, version: str, routes: Vec<Route>, schemes: Vec<Scheme>) -> str fails { NoDocument } {
+    let problems = operation_problems(routes)
+    let shapes: Vec<Component> = [Component { name: "Error", origin: "", schema: error_schema() }]
+    let paths: Vec<str> = []
+    let tags: Vec<str> = []
+    for r in routes {
+        let o = match r.operation { .Some(o) => o.clone(), .None => continue }
+        if !paths.contains(r.pattern) { paths.push(r.pattern.clone()) }
+        for t in o.tags { if !tags.contains(t) { tags.push(t.clone()) } }
+        if r.access != .Public && schemes.is_empty() { problems.push("${r.id} needs a caller, and nothing says how callers authenticate") }
+        for m in [o.body.clone(), o.answer.clone()] {
+            let m = match m { .Some(m) => m, .None => continue }
+            for c in m.shapes.list {
+                let known = false
+                for old in shapes {
+                    if old.name != c.name { continue }
+                    known = true
+                    if old.origin != c.origin { problems.push("${c.origin} and ${old.origin} are both named ${c.name} in the document: rename one") }
+                }
+                if !known { shapes.push(c.clone()) }
+            }
+        }
+    }
+    if title.trim().is_empty() || version.trim().is_empty() { problems.push("the document needs a title and a version") }
+    if !problems.is_empty() { fail NoDocument { problems } }
+    paths.sort_by(|a, b| std.text.cmp(a, b))
+    tags.sort_by(|a, b| std.text.cmp(a, b))
+    shapes.sort_by(|a, b| std.text.cmp(a.name, b.name))
+    let ordered = ordered_schemes(schemes)
+
+    let items: Vec<str> = []
+    for path in paths {
+        let methods: Vec<str> = []
+        for (name, method) in [("get", http.Method.Get), ("put", http.Method.Put), ("post", http.Method.Post), ("delete", http.Method.Delete), ("patch", http.Method.Patch)] {
+            for r in routes {
+                if r.pattern == path && http.method_name(r.method) == http.method_name(method) && r.operation is .Some(o) {
+                    methods.push(member(name, operation_json(r, o, ordered)))
+                }
+            }
+        }
+        items.push(member(path, object(methods)))
+    }
+    let content = "{\"application/json\":{\"schema\":${ref_json("Error")}}}"
+    let parts = [
+        member("schemas", object([member(c.name, schema_json(c.schema)) for c in shapes])),
+        member("responses", "{\"Error\":{\"description\":\"Error\",\"content\":$content}}"),
+    ].to_vec()
+    if !ordered.is_empty() { parts.push(member("securitySchemes", object([member(s.name, s.json) for s in ordered]))) }
+    let all = [
+        member("openapi", "\"3.1.0\""), member("info", object([member("title", quoted(title)), member("version", quoted(version))])),
+        member("paths", object(items)), member("components", object(parts)),
+    ].to_vec()
+    if !tags.is_empty() { all.push(member("tags", list(["{\"name\":${quoted(t)}}" for t in tags]))) }
+    indented(object(all))
+}
+
+/// `session`, then `bearer`, then the others by name.
+priv fn ordered_schemes(schemes: Vec<Scheme>) -> Vec<Scheme> {
+    let rank = [s.clone() for s in schemes]
+    rank.sort_by(|a, b| std.text.cmp(scheme_key(a.name), scheme_key(b.name)))
+    rank
+}
+priv fn scheme_key(name: str) -> str { match name { "session" => "0", "bearer" => "1", _ => "2$name" } }
+
+priv fn operation_json(r: Route, o: Operation, schemes: Vec<Scheme>) -> str {
+    let out = [member("operationId", quoted(r.id))].to_vec()
+    if !o.summary.is_empty() { out.push(member("summary", quoted(o.summary))) }
+    if !o.description.is_empty() { out.push(member("description", quoted(o.description))) }
+    if !o.tags.is_empty() { out.push(member("tags", list([quoted(t) for t in o.tags]))) }
+    let params: Vec<str> = []
+    for name in param_names(r.pattern) {
+        let schema = text_schema("")
+        for p in o.path { if p.name == name { schema = p.schema.clone() } }
+        params.push("{\"name\":${quoted(name)},\"in\":\"path\",\"required\":true,\"schema\":${schema_json(schema)}}")
+    }
+    for p in o.query {
+        let start = "{\"name\":${quoted(p.name)},\"in\":\"query\",\"required\":${p.required}"
+        if p.many { params.push("$start,\"style\":\"form\",\"explode\":true,\"schema\":{\"type\":\"array\",\"items\":${schema_json(p.schema)}}}") }
+        else { params.push("$start,\"schema\":${schema_json(p.schema)}}") }
+    }
+    if !params.is_empty() { out.push(member("parameters", list(params))) }
+    let has_body = o.body is .Some(_)
+    if o.body is .Some(m) { out.push(member("requestBody", "{\"required\":true,\"content\":{\"application/json\":{\"schema\":${schema_json(m.schema)}}}}")) }
+    out.push(member("responses", responses(r, o, has_body, !params.is_empty())))
+    if r.access != .Public { out.push(member("security", list(["{${quoted(s.name)}:[]}" for s in schemes]))) }
+    if r.access is .Permission(p) { out.push(member("x-fw-permission", quoted(p))) }
+    if r.access is .Operators { out.push(member("x-fw-operators-only", "true")) }
+    object(out)
+}
+
+priv fn responses(r: Route, o: Operation, has_body: bool, has_params: bool) -> str {
+    let word = match o.status { 201 => "Created", 202 => "Accepted", 204 => "No Content", _ => "OK" }
+    let content = if o.answer is .Some(m) { ",\"content\":{\"application/json\":{\"schema\":${schema_json(m.schema)}}}" } else { "" }
+    let out = [member("${o.status}", "{\"description\":\"$word\"$content}")].to_vec()
+    let shared = "{\"$$ref\":\"#/components/responses/Error\"}"
+    let statuses: Vec<u16> = []
+    if has_body || has_params { statuses.push(400) }
+    if r.access != .Public { for s in [401u16, 403] { statuses.push(s) } }
+    if has_body { for s in [413u16, 415] { statuses.push(s) } }
+    for e in o.errors { if !statuses.contains(e.status) { statuses.push(e.status) } }
+    statuses.sort()
+    for status in statuses {
+        let lines = ["${e.code}: ${e.message}" for e in o.errors if e.status == status]
+        lines.sort_by(|a, b| std.text.cmp(a, b))
+        if lines.is_empty() { out.push(member("$status", shared)) }
+        else { out.push(member("$status", "{\"description\":${quoted(std.text.join(lines, "\n"))},\"content\":{\"application/json\":{\"schema\":${ref_json("Error")}}}}")) }
+    }
+    out.push(member("default", shared))
+    object(out)
+}
+
+priv fn error_schema() -> Schema {
+    let text = text_schema("")
+    Schema { kind: "object", properties: [
+        Property { name: "error", schema: text.clone(), required: true }, Property { name: "message", schema: text.clone(), required: true },
+        Property { name: "details", schema: Schema { kind: "object", additional: [text] }, required: false },
+    ] }
+}
+
+/// The keywords, in the order of the contract's section 5.4.
+priv fn schema_json(s: Schema) -> str {
+    if !s.ref.is_empty() { return ref_json(s.ref) }
+    let out: Vec<str> = []
+    if !s.kind.is_empty() { out.push(member("type", quoted(s.kind))) }
+    if !s.constant.is_empty() { out.push(member("const", s.constant)) }
+    if !s.values.is_empty() { out.push(member("enum", list([quoted(v) for v in s.values]))) }
+    if !s.format.is_empty() { out.push(member("format", quoted(s.format))) }
+    if !s.encoding.is_empty() { out.push(member("contentEncoding", quoted(s.encoding))) }
+    if !s.pattern.is_empty() { out.push(member("pattern", quoted(s.pattern))) }
+    if s.min_length is .Some(n) { out.push(member("minLength", "$n")) }
+    if s.max_length is .Some(n) { out.push(member("maxLength", "$n")) }
+    if !s.min.is_empty() { out.push(member("minimum", s.min)) }
+    if !s.max.is_empty() { out.push(member("maximum", s.max)) }
+    for i in s.items { out.push(member("items", schema_json(i))) }
+    if s.min_items is .Some(n) { out.push(member("minItems", "$n")) }
+    if s.max_items is .Some(n) { out.push(member("maxItems", "$n")) }
+    if s.unique { out.push(member("uniqueItems", "true")) }
+    if s.kind == "object" {
+        for a in s.additional { out.push(member("additionalProperties", schema_json(a))) }
+        if s.additional.is_empty() {
+            out.push(member("properties", object([member(p.name, schema_json(p.schema)) for p in s.properties])))
+            let required = [quoted(p.name) for p in s.properties if p.required]
+            if !required.is_empty() { out.push(member("required", list(required))) }
+            out.push(member("additionalProperties", "false"))
+        }
+    }
+    if !s.one_of.is_empty() {
+        out.push(member("oneOf", list([ref_json(n) for n in s.one_of])))
+        if !s.tag.is_empty() {
+            let mapping = [member(s.tags[i], quoted("#/components/schemas/${s.one_of[i]}")) for i in 0..s.tags.len()]
+            out.push(member("discriminator", "{\"propertyName\":${quoted(s.tag)},\"mapping\":${object(mapping)}}"))
+        }
+    }
+    if !s.default.is_empty() { out.push(member("default", s.default)) }
+    if !s.description.is_empty() { out.push(member("description", quoted(s.description))) }
+    object(out)
+}
+
+priv fn ref_json(name: str) -> str { "{\"$$ref\":\"#/components/schemas/$name\"}" }
+priv fn quoted(s: str) -> str { std.json.encode(s) }
+priv fn member(name: str, value: str) -> str { "${quoted(name)}:$value" }
+priv fn object(members: Vec<str>) -> str { "{${std.text.join(members, ",")}}" }
+priv fn list(items: Vec<str>) -> str { "[${std.text.join(items, ",")}]" }
+
+/// Compact JSON as `JSON.stringify(value, null, 2)` writes it, with a last line end.
+pub fn indented(json: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let (depth, in_text, i): (u64, bool, u64) = (0, false, 0)
+    while i < json.len() {
+        let c = json.byte(i)
+        if in_text {
+            out.push_byte(c)
+            if c == '\\' {
+                i += 1
+                out.push_byte(json.byte(i))
+            } else if c == '"' { in_text = false }
+        } else if c == '{' || c == '[' {
+            out.push_byte(c)
+            if json.byte(i + 1) == '}' || json.byte(i + 1) == ']' {
+                i += 1
+                out.push_byte(json.byte(i))
+            } else {
+                depth += 1
+                new_line(mut out, depth)
+            }
+        } else if c == '}' || c == ']' {
+            depth -= 1
+            new_line(mut out, depth)
+            out.push_byte(c)
+        } else if c == ',' {
+            out.push_byte(c)
+            new_line(mut out, depth)
+        } else if c == ':' {
+            out.push_byte(c)
+            out.push_byte(' ')
+        } else {
+            out.push_byte(c)
+            if c == '"' { in_text = true }
+        }
+        i += 1
+    }
+    out.push_byte('\n')
+    std.text.from_utf8_lossy(out.view_of())
+}
+priv fn new_line(mut out: std.bytes.Bytes, depth: u64) {
+    out.push_byte('\n')
+    for _ in 0..depth * 2 { out.push_byte(' ') }
+}

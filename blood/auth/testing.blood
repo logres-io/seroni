@@ -1,0 +1,46 @@
+/// A clock that stands still until a test moves it.
+namespace seroni.auth
+
+pub shareable service Hands { fn turn(ms: i64) }
+
+pub layer StoppedClock(at: std.time.Timestamp): std.sys.Clock, Hands {
+    let gone: std.sync.Atomic<i64> = std.sync.Atomic.new<i64>(0)
+
+    fn turn(ms: i64) { let _ = gone.fetch_add(ms * 1000000, .AcqRel) }
+    fn now() -> u64 { std.sync.Atomic.load(gone, .Acquire).to_u64() + 1000000000 }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: at.ns + std.sync.Atomic.load(gone, .Acquire) } }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
+    fn sleep(d: std.time.Duration) { let _ = gone.fetch_add(d.ns, .AcqRel) }
+}
+
+/// What every store must do. It turns the clock; run it on an empty store.
+pub fn check_store(revokes: bool) -> Vec<str> needs { Store, Hands, std.sys.Clock } fails { StoreFailed } {
+    let wrong: Vec<str> = []
+    let soon = std.time.Timestamp { ns: std.sys.Clock.wall().ns + 60000000000 }
+    let late = std.time.Timestamp { ns: std.sys.Clock.wall().ns + 120000000000 }
+    let h = Store.create(.Session, "{\"a\":1}", soon)?
+    if (Store.read(.Session, h)? ?? "").replace(" ", "") != "{\"a\":1}" { wrong.push("a record is read back") }
+    if Store.read(.Login, h)? is .Some(_) { wrong.push("a record is not of another kind") }
+    if Store.take(.Login, h)? is .Some(_) { wrong.push("a record is not taken as another kind") }
+    if Store.read(.Session, "nonsense")? is .Some(_) { wrong.push("a malformed handle finds nothing") }
+    let next = Store.update(.Session, h, "{\"a\":2}", late)?
+    if revokes && next != h { wrong.push("a server store keeps the handle") }
+    if (Store.read(.Session, next)? ?? "").replace(" ", "") != "{\"a\":2}" { wrong.push("an update is read back") }
+    Hands.turn(90000)
+    if Store.read(.Session, next)? is .None { wrong.push("an update moves the expiry") }
+    Hands.turn(31000)
+    if Store.read(.Session, next)? is .Some(_) { wrong.push("an expired record is gone") }
+    if Store.take(.Session, next)? is .Some(_) { wrong.push("an expired record is not taken") }
+    let later = std.time.Timestamp { ns: std.sys.Clock.wall().ns + 60000000000 }
+    if revokes {
+        let l = Store.create(.Login, "{}", later)?
+        if Store.take(.Login, l)? is .None { wrong.push("a record is taken") }
+        if Store.take(.Login, l)? is .Some(_) { wrong.push("a record is taken once") }
+        let d = Store.create(.Session, "{}", later)?
+        Store.delete(.Session, d)?
+        if Store.read(.Session, d)? is .Some(_) { wrong.push("a deleted record is gone") }
+        let _ = Store.update(.Session, d, "{}", later)?
+        if Store.read(.Session, d)? is .Some(_) { wrong.push("an update does not bring a record back") }
+    }
+    wrong
+}

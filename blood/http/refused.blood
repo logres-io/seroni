@@ -8,10 +8,17 @@ pub struct Refused {
     pub code: str,
     pub message: str,
     pub details: Vec<seroni.Detail> = [],
+    /// Extra headers of the answer.
+    pub headers: Vec<(str, str)> = [],
 }
 
 pub fn Refused.new(status: u16, code: str, message: str) -> Refused {
     Refused { status, code: code.clone(), message: message.clone() }
+}
+
+pub fn Refused.with_header(move r: Refused, name: str, value: str) -> Refused {
+    r.headers.push((name.clone(), value.clone()))
+    r
 }
 
 pub fn unauthenticated(message: str) -> Refused { Refused.new(401, "UNAUTHENTICATED", message) }
@@ -46,5 +53,7 @@ pub fn Refused.response(r: Refused) -> http.Response {
         body.push("}")
     }
     body.push("}")
-    http.Response.text(r.status, body).with_content_type("application/json")
+    let response = http.Response.text(r.status, body).with_content_type("application/json")
+    for (name, value) in r.headers { response = response.with_added_header(name, value) }
+    response
 }

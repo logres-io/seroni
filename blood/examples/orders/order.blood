@@ -22,8 +22,9 @@ pub fn find(id: str, client: str) -> seroni.data.Statement {
     seroni.data.Statement.new("SELECT id, version, customer, quantity, status FROM orders WHERE id = $$1 AND client_id = $$2").bind(id).bind(client)
 }
 
-pub fn list(client: str) -> seroni.data.Statement {
-    seroni.data.Statement.new("SELECT id, version, customer, quantity, status FROM orders WHERE client_id = $$1 ORDER BY id DESC LIMIT 100").bind(client)
+/// The newest orders, at most 100.
+pub fn list(client: str, limit: i64) -> seroni.data.Statement {
+    seroni.data.Statement.new("SELECT id, version, customer, quantity, status FROM orders WHERE client_id = $$1 ORDER BY id DESC LIMIT $$2").bind(client).bind(std.num.max(1i64, std.num.min(limit, 100i64)))
 }
 
 /// The caller makes the id, so that running the command again cannot make a second order.

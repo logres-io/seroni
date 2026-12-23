@@ -1,0 +1,45 @@
+/// Sending a request to a service without a socket: through the same parser, front and response writer.
+namespace seroni.http
+
+pub struct Answer { pub status: u64, pub headers: Vec<(str, str)>, pub body: str }
+
+/// The first header of this name (in lower case), or an empty text.
+pub fn Answer.header(a: Answer, name: str) -> str {
+    for (k, v) in a.headers { if k == std.text.ascii_lower_str(name) { return v.clone() } }
+    ""
+}
+
+pub fn Answer.all(a: Answer, name: str) -> Vec<str> { [v.clone() for (k, v) in a.headers if k == name] }
+
+/// Reads the bytes of an answer.
+pub fn read_answer(wire: str) -> Answer {
+    let end = wire.find("\r\n\r\n") ?? 0
+    let lines = wire[..end].clone().split("\r\n")
+    let headers: Vec<(str, str)> = []
+    for i in 1..lines.len() {
+        let colon = lines[i].find(":") ?? 0
+        let name = lines[i][..colon].clone()
+        let value = lines[i][colon + 1..].clone()
+        headers.push((std.text.ascii_lower_str(name), value.trim()))
+    }
+    Answer { status: std.text.parse_u64(lines[0].split(" ")[1]) ?? 0, headers, body: wire[end + 4..].clone() }
+}
+
+/// Sends the bytes of one request to the provided `Api` and gives the bytes of the answer.
+pub fn send(wire: str) -> str needs { Api, Callers, RequestLog, seroni.Ids, std.sys.Clock } fails { http.RouteConflict } {
+    let out = std.bytes.Bytes.new()
+    provide { Front(Api.routes()) } {
+        let router = http.compile_app()?
+        let rx = std.bytes.Bytes.new()
+        rx.push_str(wire)
+        let scan: u64 = 0
+        match http.next_request(rx.view_of(), mut scan, rx.len()) {
+            .Whole { req } => {
+                let r = http.Request.from_wire(req, move rx)
+                let _ = http.response_service(router, mut r, b"Thu, 01 Jan 1970 00:00:00 GMT", mut out)
+            }
+            _ => out.push_str("HTTP/1.1 999 not a request\r\n\r\n")
+        }
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}

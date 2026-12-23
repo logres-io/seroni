@@ -1,0 +1,274 @@
+/// Sessions and the sign-in, without a platform: sealed cookies, stores, lifetimes, the routes and their
+/// refusals. A whole sign-in with a real signature is in examples/orders/e2e.py.
+namespace seroni.auth.sign_in
+
+priv const KEYS: str = "test1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+priv const ORIGIN: str = "https://app.test"
+
+priv fn settings() -> seroni.auth.SignIn { seroni.auth.SignIn { issuer: "https://platform.test", client_id: "app-1", base_url: ORIGIN } }
+priv fn ada() -> seroni.auth.Principal {
+    seroni.auth.Principal {
+        id: "prn_1", name: .Some("Ada"), email: .Some("ada@example.com"), tier: .Some("CLIENT"), home_client: .Some("clt_1"),
+        clients: ["clt_1:acme"], applications: ["orders"], roles: ["orders:clerk"],
+    }
+}
+
+layer Things: seroni.http.Api {
+    fn routes() -> Vec<seroni.http.Route> {
+        [seroni.http.get("read", "/things", .Permission("orders:order:read")), seroni.http.post("write", "/things", .Caller)]
+    }
+    fn handle(call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } { http.Response.text(200, "${call.caller()?.client}") }
+}
+
+priv fn ask(line: str, headers: Vec<str>) -> seroni.http.Answer
+    needs { seroni.http.Api, seroni.http.Callers, seroni.http.RequestLog, seroni.Ids, std.sys.Clock } {
+    let wire = "$line HTTP/1.1\r\nHost: app.test\r\n"
+    for h in headers { wire.push("$h\r\n") }
+    seroni.http.read_answer(seroni.http.send("$wire\r\n") ?? "HTTP/1.1 998 routes\r\n\r\n")
+}
+
+test "conformance spelling and issued-before: sealed cookies" {
+    provide { std.sys.Host } {
+        let sealed = std.json.Cursor.new(std.sys.Fs.read_text("../conformance/auth/spelling.json")?).field("sealedCookies")?
+        let ring = seroni.auth.CookieKeys.parse(sealed.field("cookieKeys")?.as_str()?)?
+        let wrong: Vec<str> = []
+        let count: u64 = 0
+        let cases = sealed.field("cases")?
+        while cases.next_elem()? is .Some(c) {
+            let kind = c.field("kind")?.as_str()?
+            if ring.open(kind, c.field("issued")?.as_str()?) != .Some(c.field("plaintext")?.as_str()?) { wrong.push("issued") }
+            for group in ["respelled", "tampered"] {
+                let list = c.field(group)?
+                while list.next_elem()? is .Some(x) {
+                    count += 1
+                    let opened = ring.open(kind, x.field("value")?.as_str()?) is .Some(_)
+                    if opened != (x.field("expect")?.as_str()? == "opens") { wrong.push(x.field("name")?.as_str()?) }
+                }
+            }
+        }
+        assert wrong == []
+        assert count > 80
+        let before = std.json.Cursor.new(std.sys.Fs.read_text("../conformance/auth/issued-before.json")?).field("sealedCookies")?
+        while before.next_elem()? is .Some(c) { assert ring.open(c.field("kind")?.as_str()?, c.field("value")?.as_str()?) == .Some(c.field("plaintext")?.as_str()?) }
+        let ours = ring.seal("session", "hello")?
+        assert ring.open("session", ours) == .Some("hello")
+        assert ring.open("login", ours) == .None
+    }
+}
+
+test "cookie keys: rotation, and lists that are refused" {
+    provide { std.sys.Host } {
+        let old = seroni.auth.CookieKeys.parse(KEYS)?
+        let both = seroni.auth.CookieKeys.parse("new:HxwdGhsYGRYXFBUSExARDg8MDQoLCAkGBwQFAgMAAQA,$KEYS")?
+        assert both.open("session", old.seal("session", "x")?) == .Some("x")
+        assert old.open("session", both.seal("session", "x")?) == .None
+        for bad in ["", "test1", "a:b:c", "bad id:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8", "k:AAEC", "$KEYS,$KEYS", "k:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh9"] {
+            assert (try seroni.auth.CookieKeys.parse(bad)) is .Err(_)
+        }
+    }
+}
+
+test "the memory and cookie stores do what every store does" {
+    provide { std.sys.Host } {
+        let t = std.time.parse_rfc3339("2026-10-13T08:00:00Z")?
+        provide { seroni.auth.StoppedClock(t) } {
+            provide { seroni.auth.Store.Memory } { assert seroni.auth.check_store(true)? == [] }
+            let ring = seroni.auth.CookieKeys.parse(KEYS)?
+            provide { seroni.auth.Store.Cookie(move ring) } {
+                assert seroni.auth.check_store(false)? == []
+                let big = "{\"a\":\"${std.text.repeat("x", 4000)}\"}"
+                assert (try seroni.auth.Store.create(.Session, big, std.time.Timestamp { ns: std.sys.Clock.wall().ns + 1000000000 })) is .Err(_)
+            }
+        }
+    }
+}
+
+test "a session: its record, idle and absolute timeouts" {
+    provide { std.sys.Host } {
+        let t = std.time.parse_rfc3339("2026-10-13T08:00:03Z")?
+        let l = seroni.auth.Lifetimes { idle_ms: 1800000, absolute_ms: 3600000 }
+        provide { seroni.auth.StoppedClock(t) } {
+            provide { seroni.auth.Store.Memory } {
+                let h = seroni.auth.start_session(ada(), .Some(1791878400), l)?
+                assert seroni.auth.Store.read(.Session, h)? == .Some("{\"v\":1,\"principal\":{\"id\":\"prn_1\",\"kind\":\"USER\",\"name\":\"Ada\",\"email\":\"ada@example.com\"},\"tier\":\"CLIENT\",\"homeClient\":\"clt_1\",\"clients\":[\"clt_1:acme\"],\"applications\":[\"orders\"],\"roles\":[\"orders:clerk\"],\"authTime\":\"2026-10-13T08:00:00Z\",\"createdAt\":\"2026-10-13T08:00:03Z\",\"lastSeenAt\":\"2026-10-13T08:00:03Z\",\"absoluteExpiresAt\":\"2026-10-13T09:00:03Z\"}")
+                // Seen within the minute: nothing is written.
+                seroni.auth.Hands.turn(59000)
+                let a = seroni.auth.find_session(h, l)?
+                assert a is .Some(x) && x.session.last_seen == t && x.session.principal == ada()
+                seroni.auth.Hands.turn(1000)
+                let b = seroni.auth.find_session(h, l)?
+                assert b is .Some(y) && y.session.last_seen == std.sys.Clock.wall()
+                seroni.auth.Hands.turn(1799000)
+                assert seroni.auth.find_session(h, l)? is .Some(_)
+                // An hour after it began, although it was busy.
+                seroni.auth.Hands.turn(1741000)
+                assert seroni.auth.find_session(h, l)? is .None
+                let idle = seroni.auth.start_session(ada(), .None, l)?
+                seroni.auth.Hands.turn(1800000)
+                assert seroni.auth.find_session(idle, l)? is .None
+            }
+        }
+    }
+}
+
+priv fn reason(json: str) -> str {
+    let now = std.time.parse_rfc3339("2026-10-13T08:00:00Z") ?? std.time.Timestamp { ns: 0 }
+    let r = try seroni.auth.check_id_token("{$json}", "https://p", "app", "n1", now)
+    match r { .Ok(_) => "ok", .Err(.Invalid(why)) => why, .Err(.Unavailable) => "unavailable" }
+}
+
+test "id_token claims: each rule has its reason" {
+    let now = std.time.parse_rfc3339("2026-10-13T08:00:00Z")?
+    let t = now.ns / 1000000000
+    let good = "\"iss\":\"https://p\",\"aud\":\"app\",\"sub\":\"prn_1\",\"nonce\":\"n1\",\"exp\":${t + 60}"
+    assert reason(good) == "ok"
+    assert reason(good.replace("https://p", "https://q")) == "iss"
+    assert reason(good.replace("\"app\"", "\"https://p\"")) == "aud"
+    assert reason(good.replace("\"app\"", "[\"app\",\"b\"]")) == "azp"
+    assert reason("${good.replace("\"app\"", "[\"app\",\"b\"]")},\"azp\":\"app\"") == "ok"
+    assert reason("$good,\"azp\":\"b\"") == "azp"
+    assert reason(good.replace("${t + 60}", "${t - 60}")) == "expired"
+    assert reason(good.replace("${t + 60}", "${t - 59}")) == "ok"
+    assert reason("$good,\"nbf\":${t + 61}") == "not_yet_valid"
+    assert reason("$good,\"iat\":${t + 61}") == "iat"
+    assert reason(good.replace("n1", "n2")) == "nonce"
+    assert reason(good.replace("\"nonce\":\"n1\",", "")) == "nonce"
+    assert reason(good.replace("prn_1", "")) == "sub"
+    assert reason("$good,\"token_use\":\"api\"") == "token_use"
+}
+
+test "conformance login-failure: every case" {
+    provide { std.sys.Host, seroni.Ids.Live, seroni.http.RequestLog.Quiet, seroni.auth.Permissions.Scopes, seroni.auth.Keys.Fixed(Map.new()), Things } {
+        let list = std.json.Cursor.new(std.sys.Fs.read_text("../conformance/auth/login-failure.json")?).field("cases")?
+        let wrong: Vec<str> = []
+        let count: u64 = 0
+        while list.next_elem()? is .Some(c) {
+            count += 1
+            let s = settings()
+            s.failure_page = .Some("/sign-in-failed")
+            if c.field("condition")?.as_str()? == "RATE_LIMITED" { s.per_minute = 0 }
+            let request = c.field("request")?
+            let headers: Vec<str> = []
+            let sent = request.field("headers")?
+            while sent.next_field()? is .Some(f) { headers.push("${f.key_str()?}: ${f.value.as_str()?}") }
+            // A stub without routes answers nothing: the platform cannot be read.
+            provide { http.Client.Stub(http.ClientStubConfig.empty()), seroni.auth.Store.Memory } { provide { seroni.auth.Platform.Remote("https://platform.test") } {
+                provide { seroni.auth.WithSignIn(s), seroni.auth.Browser(s, "orders") } {
+                    let a = ask("${request.field("method")?.as_str()?} ${request.field("path")?.as_str()?}", headers)
+                    let want = c.field("expect")?
+                    let ok = a.status == want.field("status")?.as_u64()? && a.header("location") == (want.opt_str("location")? ?? "") && a.header("set-cookie").is_empty()
+                    let code = want.opt_str("error")?
+                    let same = if code is .Some(e) { a.body.starts_with("{\"error\":\"$e\",\"message\":\"") } else { a.header("cache-control") == "no-store" }
+                    if !ok || !same { wrong.push("${c.field("name")?.as_str()?}: ${a.status} ${a.header("location")} ${a.body}") }
+                }
+            } }
+        }
+        assert wrong == []
+        assert count == 20
+    }
+}
+
+test "the routes: starting, sessions, other sites, signing out" {
+    let discovery = "{\"issuer\":\"https://platform.test\",\"authorization_endpoint\":\"https://platform.test/authorize\",\"token_endpoint\":\"https://platform.test/token\",\"jwks_uri\":\"https://platform.test/keys\",\"end_session_endpoint\":\"https://platform.test/end\"}"
+    let table: Map<str, Vec<str>> = Map.new()
+    table.insert("orders:clerk", ["orders:order:read"])
+    let s = settings()
+    let config = http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get, http.StubMatch.Exact { path: "/.well-known/openid-configuration" }, 200, discovery))
+    provide { std.sys.Host, seroni.Ids.Live, seroni.http.RequestLog.Quiet, seroni.auth.Permissions.ByRole(move table), seroni.auth.Keys.Fixed(Map.new()), Things, seroni.auth.Store.Memory, http.Client.Stub(config) } {
+        provide { seroni.auth.Platform.Remote("https://platform.test") } { provide { seroni.auth.WithSignIn(s), seroni.auth.Browser(s, "orders") } {
+            let wrong: Vec<str> = []
+            // A page goes to the sign-in and back; a fetch gets a 401.
+            let page = ask("GET /things?a=1&b=2", ["Sec-Fetch-Mode: navigate"])
+            assert page.status == 302
+            assert page.header("location") == "/auth/login?returnTo=%2Fthings%3Fa%3D1%26b%3D2"
+            assert ask("GET /things", ["Sec-Fetch-Mode: cors"]).status == 401
+
+            let start = ask("GET /auth/login?returnTo=%2Fthings", [])
+            assert start.status == 302
+            assert start.header("location").starts_with("https://platform.test/authorize?response_type=code&client_id=app-1&redirect_uri=https%3A%2F%2Fapp.test%2Fauth%2Fcallback&scope=openid+profile+email&state=")
+            assert start.header("set-cookie").starts_with("__Host-fw_login_")
+            assert start.header("set-cookie").ends_with("; Path=/; Max-Age=600; HttpOnly; SameSite=Lax; Secure")
+            assert ask("GET /auth/login?returnTo=%2Fthings", ["X-Forwarded-Host: other.test"]).header("location") == "https://app.test/auth/login?returnTo=%2Fthings"
+
+            // The callback: another browser, then a refusal, then the same answer once more.
+            let state = start.header("location").split("&state=")[1].split("&")[0].clone()
+            assert ask("GET /auth/callback?state=short", []).body.contains("INVALID_CALLBACK")
+            assert ask("GET /auth/callback?state=$state&code=c", []).body.contains("LOGIN_NOT_STARTED_HERE")
+            let cookie = "Cookie: ${start.header("set-cookie").split(";")[0]}"
+            let refused = ask("GET /auth/callback?state=$state&error=access_denied", [cookie.clone()])
+            assert refused.status == 400
+            assert refused.body.contains("\"LOGIN_REFUSED\"") && refused.body.contains("\"error\":\"access_denied\"")
+            assert refused.header("set-cookie").contains("; Max-Age=0;")
+            assert ask("GET /auth/callback?state=$state&code=c", [cookie.clone()]).body.contains("INVALID_STATE")
+
+            assert ask("GET /auth/session", []).body == "{\"authenticated\":false,\"loginUrl\":\"/auth/login\"}"
+            let h = seroni.auth.start_session(ada(), .None, s.lifetimes)?
+            let mine = "Cookie: a=b; __Host-fw_session=$h"
+            let me = ask("GET /auth/session", [mine.clone()])
+            assert me.body.starts_with("{\"authenticated\":true,\"principal\":{\"id\":\"prn_1\",\"kind\":\"USER\",\"name\":\"Ada\",\"email\":\"ada@example.com\"},\"tier\":\"CLIENT\",\"client\":\"acme\",\"clients\":[\"clt_1:acme\"],\"applications\":[\"orders\"],\"roles\":[\"orders:clerk\"],\"permissions\":[\"orders:order:read\"],\"authTime\":\"")
+            assert me.body.ends_with("\"csrf\":{\"mode\":\"fetch-metadata\",\"jsonBodies\":true}}")
+            assert ask("GET /things", [mine.clone()]).body == "acme"
+            // The cookie twice counts as none, and a bad bearer token is not made good by the cookie.
+            assert ask("GET /things", ["$mine; __Host-fw_session=x"]).status == 401
+            assert ask("GET /things", [mine.clone(), "Authorization: Bearer x.y.z"]).status == 401
+            let stale = ask("GET /things", ["Cookie: __Host-fw_session=${seroni.auth.new_handle()?}"])
+            assert stale.status == 401 && stale.header("set-cookie").starts_with("__Host-fw_session=; Path=/; Max-Age=0;")
+
+            for case in [
+                "200 Sec-Fetch-Site: same-origin", "200 Sec-Fetch-Site: none", "403 Sec-Fetch-Site: cross-site", "403 Sec-Fetch-Site: same-site",
+                "403 Sec-Fetch-Site:", "200 Origin: https://app.test", "200 Origin: https://app.test:443", "403 Origin: http://app.test",
+                "403 Origin: https://evil.test", "403 Origin: https://app.test/x", "403 Origin: null", "403 X-None: 1",
+                "403 Sec-Fetch-Site: cross-site\r\nOrigin: https://app.test",
+            ] {
+                let a = ask("POST /things", [case[4..].clone(), mine.clone(), "Content-Length: 0"])
+                if "${a.status}" != case[..3] { wrong.push("$case: ${a.status}") }
+            }
+            assert wrong == []
+            // A form of any site has one of three media types; none of them is taken.
+            let form = seroni.http.read_answer(seroni.http.send("POST /things HTTP/1.1\r\nHost: app.test\r\n$mine\r\nSec-Fetch-Site: same-origin\r\nContent-Type: text/plain\r\nContent-Length: 2\r\n\r\n{}")?)
+            assert form.status == 415
+
+            // Another site's request comes without the cookie, and signs nobody out.
+            let forged = ask("POST /auth/logout", ["Sec-Fetch-Site: cross-site"])
+            assert forged.status == 200 && forged.header("set-cookie").is_empty()
+            assert ask("POST /auth/logout", [mine.clone(), "Sec-Fetch-Site: cross-site"]).status == 403
+            let out = ask("POST /auth/logout", [mine.clone(), "Sec-Fetch-Site: same-origin"])
+            assert out.body == "{\"loggedOut\":true,\"endSessionUrl\":\"https://platform.test/end?client_id=app-1\"}"
+            assert out.all("set-cookie").len() == 2
+            assert ask("GET /things", [mine.clone()]).status == 401
+        } }
+    }
+}
+
+test "sign-in attempts are counted for each address behind the proxies" {
+    let s = settings()
+    s.per_minute = 2
+    s.proxies = 1
+    provide { std.sys.Host, seroni.Ids.Live, seroni.http.RequestLog.Quiet, seroni.auth.Permissions.Scopes, seroni.auth.Keys.Fixed(Map.new()), Things, seroni.auth.Store.Memory, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        provide { seroni.auth.Platform.Remote("https://platform.test") } { provide { seroni.auth.WithSignIn(s), seroni.auth.Browser(s, "orders") } {
+            // Only the last entry is our proxy's; the ones before it are whatever the caller wrote.
+            assert ask("GET /auth/login", ["X-Forwarded-For: 1.1.1.1, 9.9.9.9"]).status == 502
+            assert ask("GET /auth/login", ["X-Forwarded-For: 2.2.2.2, 9.9.9.9"]).status == 502
+            let third = ask("GET /auth/login", ["X-Forwarded-For: 3.3.3.3, 9.9.9.9"])
+            assert third.status == 429 && !third.header("retry-after").is_empty()
+            assert ask("GET /auth/login", ["X-Forwarded-For: 8.8.8.8"]).status == 502
+        } }
+    }
+}
+
+test "settings that would send a session in clear text are refused" {
+    assert settings().problems(false) == []
+    let s = settings()
+    s.base_url = "http://app.test"
+    assert s.problems(false).len() == 1
+    assert s.problems(true) == []
+    s.base_url = "https://app.test/path"
+    s.scopes = ["openid", "offline_access"]
+    assert s.problems(false).len() == 2
+}
+
+test "conformance openapi: the sign-in's operations, byte for byte" {
+    provide { std.sys.Host } {
+        assert seroni.http.document("flowcatalyst-auth", "1", seroni.auth.routes(), seroni.auth.schemes())? == std.sys.Fs.read_text("../conformance/openapi/auth.json")?
+    }
+}

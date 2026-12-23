@@ -1,0 +1,293 @@
+/// The four routes of a browser's sign-in (contract 4): `/auth/login`, `/auth/callback`, `/auth/session` and
+/// `/auth/logout`.
+namespace seroni.auth
+
+priv const HINT_SECONDS: i64 = 2592000
+
+/// Adds the sign-in to an application: its own routes first, then those of the `Api` it is provided inside.
+pub layer WithSignIn(sign_in: SignIn): seroni.http.Api needs {
+    seroni.http.Api, Store, Platform, Keys, Permissions, seroni.http.RequestLog, http.Client, std.sys.Clock, std.sys.Random
+} {
+    let budget: std.sync.Shared<std.sync.Mutex<Vec<ratelimit.KeyedLimiter<str>>>> = std.sync.Shared.new_mutex<Vec<ratelimit.KeyedLimiter<str>>>([])
+
+    fn routes() -> Vec<seroni.http.Route> {
+        let out = routes()
+        for r in inner_routes() { out.push(r.clone()) }
+        out
+    }
+    fn handle(call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } {
+        match call.route {
+            "auth.login" => { if over_budget(sign_in, call, budget)? is .Some(r) { return r }; login(sign_in, call)? }
+            "auth.callback" => { if over_budget(sign_in, call, budget)? is .Some(r) { return r }; callback(sign_in, call)? }
+            "getAuthSession" => session_view(sign_in, call)?
+            "logout" => logout(sign_in, call)?
+            _ => inner_handle(call)?
+        }
+    }
+}
+
+priv fn inner_routes() -> Vec<seroni.http.Route> needs { seroni.http.Api } { seroni.http.Api.routes() }
+priv fn inner_handle(call: seroni.http.Call) -> http.Response needs { seroni.http.Api } fails { seroni.Error, seroni.http.Refused } {
+    seroni.http.Api.handle(call)?
+}
+
+/// Takes one request of `who` from the budget, made when it is first needed. The answer is how long to wait,
+/// or 0. The cap on addresses keeps made-up ones from filling the memory.
+priv fn spend(mut budget: Vec<ratelimit.KeyedLimiter<str>>, per_minute: u64, who: str, now: u64) -> u64 fails { ratelimit.Error } {
+    if budget.is_empty() {
+        budget.push(ratelimit.KeyedLimiter.new<str>(ratelimit.KeyedConfig { rate: ratelimit.Rate.per_minute(per_minute), burst: per_minute, max_keys: 100000 })?)
+    }
+    match budget[0].check(who, now)? {
+        .Allowed => 0
+        .Denied { retry_after_ns } => retry_after_ns
+        .ExceedsBurst => 60000000000
+    }
+}
+
+/// Counts a request that starts work at the platform, and answers it when its address sent too many.
+priv fn over_budget(s: SignIn, call: seroni.http.Call, budget: std.sync.Shared<std.sync.Mutex<Vec<ratelimit.KeyedLimiter<str>>>>) -> Option<http.Response>
+    needs { seroni.http.RequestLog, std.sys.Clock } fails { seroni.http.Refused } {
+    let now = std.sys.Clock.now()
+    let who = address(s, call.head)
+    // A budget that cannot count another address lets nobody new in.
+    let wait = std.sync.Shared.with_mutex(budget, { mut b => spend(mut b, s.per_minute, who, now) catch { _ => 60000000000 } })
+    if wait == 0 { return .None }
+    let r = seroni.http.Refused.new(429, "RATE_LIMITED", "too many sign-in attempts")
+    if s.failure_page is .None || !call.head.is_navigation() { r = r.with_header("Retry-After", "${(wait + 999999999) / 1000000000}") }
+    .Some(failed(s, call.head, r)?)
+}
+
+/// The caller's address: the entry the outermost of our own proxies added.
+priv fn address(s: SignIn, head: seroni.http.Head) -> str {
+    let hops: Vec<str> = []
+    for (k, v) in head.headers { if k == "x-forwarded-for" { for hop in v.split(",") { hops.push(hop.trim()) } } }
+    if s.proxies == 0 || hops.len() < s.proxies { return "" }
+    hops[hops.len() - s.proxies].clone()
+}
+
+/// The answer of a sign-in that failed: the failure page for a browser that opens one, else JSON.
+priv fn failed(s: SignIn, head: seroni.http.Head, r: seroni.http.Refused) -> http.Response needs { seroni.http.RequestLog } fails { seroni.http.Refused } {
+    if s.failure_page is .Some(page) && head.is_navigation() {
+        seroni.http.RequestLog.line("sign-in failed code=${r.code}")
+        let to = ""
+        std.url.push_with_query(mut to, page, "error", r.code)
+        let out = http.Response.empty(302).with_header("Location", to).with_header("Cache-Control", "no-store")
+        for (name, value) in r.headers { out = out.with_added_header(name, value) }
+        return out
+    }
+    if r.status == 429 { fail r.clone() }
+    fail r.clone().with_header("Cache-Control", "no-store")
+}
+
+priv fn platform_down(e: Unreachable) -> seroni.http.Refused needs { seroni.http.RequestLog } {
+    seroni.http.RequestLog.line("warning the platform cannot be used: ${e.why}")
+    seroni.http.Refused.new(502, "PLATFORM_UNAVAILABLE", "the identity provider cannot be reached")
+}
+
+/// The host name of an authority such as `app.example.com:8080`.
+priv fn host_name(authority: str) -> str {
+    let a = std.text.ascii_lower_str(authority.split(",")[0].trim())
+    if a.starts_with("[") { return a.split("]")[0].clone() }
+    a.split(":")[0].clone()
+}
+
+priv fn login(s: SignIn, call: seroni.http.Call) -> http.Response
+    needs { Store, Platform, seroni.http.RequestLog, std.sys.Clock, std.sys.Random } fails { seroni.http.Refused } {
+    // The cookie must be written on the host that the platform will send the browser back to.
+    let asked = host_name(call.head.header("x-forwarded-host") ?? call.head.header("host") ?? "")
+    if !asked.is_empty() && asked != host_name(s.base_url.split("/")[2]) {
+        let to = "${s.base_url}/auth/login"
+        for key in ["returnTo", "prompt", "login_hint"] {
+            if call.query(key) is .Some(v) && !v.is_empty() {
+                let next = ""
+                std.url.push_with_query(mut next, to, key, v)
+                to = next
+            }
+        }
+        return http.Response.empty(302).with_header("Location", to).with_header("Cache-Control", "no-store")
+    }
+    let at = Platform.endpoints() catch { e => return failed(s, call.head, platform_down(e))? }
+    let wanted = call.query("returnTo") ?? ""
+    let started = try {
+        Started { state: new_handle()?, nonce: new_handle()?, verifier: new_handle()?, return_to: if is_own_path(wanted) { wanted } else { s.landing.clone() } }
+    } catch { e => fail store_broke(e) }
+    let handle = start_login(started) catch { e => fail store_broke(e) }
+
+    let prompt = call.query("prompt") ?? ""
+    let hint = clean_hint(call.query("login_hint") ?? "")
+    if hint.is_empty() && prompt != "select_account" { hint = remembered(call.head.cookie(s.hint_cookie()) ?? "") }
+    let fields: Vec<(str, str)> = [
+        ("response_type", "code"), ("client_id", s.client_id.clone()), ("redirect_uri", "${s.base_url}/auth/callback"),
+        ("scope", std.text.join(s.scopes, " ")), ("state", started.state.clone()), ("nonce", started.nonce.clone()),
+        ("code_challenge", std.enc.base64_str(std.crypto.sha256(started.verifier), .UrlNoPad)), ("code_challenge_method", "S256"),
+    ]
+    if s.theme is .Some(t) { fields.push(("client", t.clone())) }
+    if !hint.is_empty() { fields.push(("login_hint", hint)) }
+    if prompt == "select_account" || prompt == "login" { fields.push(("prompt", prompt)) }
+    let to = at.authorization.clone()
+    for (k, v) in fields {
+        let next = ""
+        std.url.push_with_query(mut next, to, k, v)
+        to = next
+    }
+    http.Response.empty(302).with_header("Location", to).with_header("Cache-Control", "no-store")
+        .with_added_header("Set-Cookie", s.set_cookie(s.login_cookie(started.state), handle, LOGIN_MS / 1000))
+}
+
+priv fn callback(s: SignIn, call: seroni.http.Call) -> http.Response
+    needs { Store, Platform, Keys, seroni.http.RequestLog, http.Client, std.sys.Clock } fails { seroni.http.Refused } {
+    let state = call.query("state") ?? ""
+    if !is_handle(state) { return failed(s, call.head, seroni.http.Refused.new(400, "INVALID_CALLBACK", "the sign-in answer is incomplete"))? }
+    let cookie = s.login_cookie(state)
+    // Every answer from here on clears the sign-in's cookie.
+    let clear = s.clear_cookie(cookie)
+    let who = signed_in(s, call, state, call.head.cookie(cookie) ?? "") catch {
+        r => return failed(s, call.head, r.with_header("Set-Cookie", clear))?
+    }
+    let handle = try {
+        // Signing in always makes a new session: the one this browser had is over.
+        if call.head.cookie(s.session_cookie()) is .Some(old) { Store.delete(.Session, old)? }
+        start_session(who.signed.principal, who.signed.auth_time, s.lifetimes)?
+    } catch { e => fail store_broke(e).with_header("Set-Cookie", clear) }
+    let out = http.Response.empty(302).with_header("Location", who.return_to).with_header("Cache-Control", "no-store")
+        .with_added_header("Set-Cookie", s.set_cookie(s.session_cookie(), handle, s.lifetimes.absolute_ms / 1000))
+        .with_added_header("Set-Cookie", clear)
+    let hint = clean_hint(who.signed.principal.email ?? "")
+    if hint.is_empty() { return out }
+    out.with_added_header("Set-Cookie", s.set_cookie(s.hint_cookie(), std.enc.base64_str(hint, .UrlNoPad), HINT_SECONDS))
+}
+
+priv struct Completed { signed: SignedIn, return_to: str }
+
+/// Steps 2 to 8 of the callback: who signed in, or why nobody did.
+priv fn signed_in(s: SignIn, call: seroni.http.Call, state: str, handle: str) -> Completed
+    needs { Store, Platform, Keys, seroni.http.RequestLog, http.Client, std.sys.Clock } fails { seroni.http.Refused } {
+    if handle.is_empty() {
+        fail seroni.http.Refused.new(400, "LOGIN_NOT_STARTED_HERE", "This sign-in was not started in this browser. Start the sign-in again.")
+    }
+    let started = match take_login(handle) catch { e => fail store_broke(e) } {
+        .Some(l) if std.crypto.ct_eq(state, l.state) => l
+        _ => fail seroni.http.Refused.new(400, "INVALID_STATE", "this sign-in has expired or was already used; start again")
+    }
+    if call.query("error") is .Some(e) && !e.is_empty() { fail with_reason("LOGIN_REFUSED", "the sign-in was not completed", "error", error_code(e)) }
+    let code = call.query("code") ?? ""
+    if code.is_empty() || code.len() > 512 { fail seroni.http.Refused.new(400, "INVALID_CALLBACK", "the sign-in answer is incomplete") }
+    let token = match exchange(s, code, started.verifier) {
+        .Token(t) => t
+        .Refused(e) => fail with_reason("LOGIN_FAILED", "the platform refused the sign-in", "error", e)
+        .Down(why) => fail platform_down(Unreachable { why })
+    }
+    let signed = verify_id_token(token, s.issuer, s.client_id, started.nonce, std.sys.Clock.wall()) catch {
+        Rejected.Invalid(why) => fail with_reason("INVALID_ID_TOKEN", "the platform's answer cannot be trusted", "reason", why)
+        Rejected.Unavailable => fail platform_down(Unreachable { why: "its keys cannot be read" })
+    }
+    Completed { signed, return_to: started.return_to.clone() }
+}
+
+priv fn with_reason(code: str, message: str, key: str, value: str) -> seroni.http.Refused {
+    let r = seroni.http.Refused.new(400, code, message)
+    r.details.push(seroni.Detail { key: key.clone(), value: value.clone() })
+    r
+}
+
+/// An OAuth error code as an answer may repeat it.
+priv fn error_code(s: str) -> str {
+    if s.is_empty() || s.len() > 64 { return "invalid" }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if !(c >= 'a' && c <= 'z') && c != '_' { return "invalid" }
+    }
+    s.clone()
+}
+
+priv enum Exchanged { Token(str), Refused(str), Down(str) }
+
+/// Trades the code for an id_token (contract 5.4). Any other token in the answer is dropped here.
+priv fn exchange(s: SignIn, code: str, verifier: str) -> Exchanged needs { Platform, http.Client } {
+    let at = Platform.endpoints() catch { e => return .Down(e.why.clone()) }
+    let form = ""
+    for (k, v) in [("grant_type", "authorization_code"), ("code", code.clone()), ("redirect_uri", "${s.base_url}/auth/callback"), ("client_id", s.client_id.clone()), ("code_verifier", verifier.clone())] {
+        if !form.is_empty() { form.push("&") }
+        std.url.push_query(mut form, k, v)
+    }
+    let request = try {
+        let r = http.ClientRequest.post(at.token).with_text_body(form).with_timeout(timeout())
+            .with_header("Content-Type", "application/x-www-form-urlencoded")?.with_header("Accept", "application/json")?
+        let secret = s.client_secret ?? ""
+        if secret.trim().is_empty() { r } else {
+            let pair = ""
+            std.url.encode_form(mut pair, s.client_id)
+            pair.push(":")
+            std.url.encode_form(mut pair, secret)
+            r.with_header("Authorization", "Basic ${std.enc.base64_str(pair, .Standard)}")?
+        }
+    } catch { _ => return .Down("the token request cannot be written") }
+    let answer = http.Client.execute(request) catch { e => return .Down("$e") }
+    let body = std.text.from_utf8_lossy(answer.body.view_of())
+    if answer.status >= 400 && answer.status < 500 { return .Refused(error_code(text(std.json.Cursor.new(body), "error") ?? "")) }
+    if answer.status != 200 { return .Down("the token endpoint answered ${answer.status}") }
+    match filled(std.json.Cursor.new(body), "id_token") { .Some(t) => .Token(t), .None => .Down("the token endpoint gave no id_token") }
+}
+
+priv fn session_view(s: SignIn, call: seroni.http.Call) -> http.Response
+    needs { Store, Permissions, seroni.http.RequestLog, std.sys.Clock } fails { seroni.http.Refused } {
+    let now = current(s, call.head)?
+    let out = match now.live {
+        .None => http.Response.json(200, AuthSessionAnonymous {})
+        .Some(l) => {
+            let p = l.session.principal.clone()
+            let permissions = Permissions.of(p)
+            permissions.sort_by(|a, b| std.text.cmp(a, b))
+            let known = p.tier == .Some("ANCHOR") || p.tier == .Some("PARTNER") || p.tier == .Some("CLIENT")
+            http.Response.json(200, AuthSessionAuthenticated {
+                client: client_of(p), permissions, tier: if known { p.tier.clone() } else { .None },
+                principal: AuthPrincipal { id: p.id, kind: p.kind, name: p.name, email: p.email },
+                clients: p.clients, applications: p.applications, roles: p.roles,
+                authTime: std.time.format_rfc3339(l.session.auth_time), expiresAt: std.time.format_rfc3339(l.session.ends),
+                idleExpiresAt: std.time.format_rfc3339(l.session.idle_end(s.lifetimes)),
+            })
+        }
+    }
+    out = out.with_header("Cache-Control", "no-store")
+    for c in now.cookies { out = out.with_added_header("Set-Cookie", c) }
+    out
+}
+
+priv fn logout(s: SignIn, call: seroni.http.Call) -> http.Response
+    needs { Store, Platform, seroni.http.RequestLog } fails { seroni.http.Refused } {
+    let cookies: Vec<str> = []
+    // Without the cookie there is nothing to sign out of, and nothing is cleared: another site's request comes
+    // without it, and must not sign anyone out.
+    if call.head.cookie(s.session_cookie()) is .Some(handle) {
+        check_origin(s, call.head)?
+        Store.delete(.Session, handle) catch { e => fail store_broke(e) }
+        cookies = [s.clear_cookie(s.session_cookie()), s.clear_cookie(s.hint_cookie())]
+    }
+    let end: Option<str> = try { Platform.endpoints()?.end_session } catch { _ => .None }
+    if end is .Some(url) {
+        let to = ""
+        std.url.push_with_query(mut to, url, "client_id", s.client_id)
+        if s.signed_out_page is .Some(page) {
+            let next = ""
+            std.url.push_with_query(mut next, to, "post_logout_redirect_uri", "${s.base_url}$page")
+            to = next
+        }
+        end = .Some(to)
+    }
+    let out = http.Response.json(200, AuthLogout { endSessionUrl: end }).with_header("Cache-Control", "no-store")
+    for c in cookies { out = out.with_added_header("Set-Cookie", c) }
+    out
+}
+
+/// An email as a sign-in hint, or an empty text when it does not look like one.
+priv fn clean_hint(raw: str) -> str {
+    let s = std.text.ascii_lower_str(raw.trim())
+    if s.len() > 320 || s.split("@").len() != 2 || s.starts_with("@") || s.ends_with("@") { return "" }
+    for i in 0..s.len() { if s.byte(i) <= 0x20 || s.byte(i) == 0x7f { return "" } }
+    s
+}
+priv fn remembered(cookie: str) -> str {
+    if cookie.len() > 512 { return "" }
+    let bytes = canonical(cookie) catch { _ => return "" }
+    clean_hint(std.text.from_utf8_slice(bytes) ?? "")
+}

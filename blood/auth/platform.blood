@@ -1,0 +1,63 @@
+/// The platform's own endpoints, as its discovery document names them (contract 5.1).
+namespace seroni.auth
+
+@derive(Eq, Show)
+pub struct Endpoints { pub authorization: str, pub token: str, pub keys: str, pub end_session: Option<str> = .None }
+
+/// The platform could not be reached, or answered something it should not.
+@derive(Eq, Show)
+pub struct Unreachable { pub why: str }
+
+pub shareable service Platform {
+    fn endpoints() -> Endpoints fails { Unreachable }
+}
+
+/// Read when first needed, then kept. A failed read is not kept.
+pub layer Platform.Remote(move issuer: str): Platform needs { http.Client } {
+    let at: str = move issuer
+    let held: std.sync.Shared<std.sync.Mutex<Option<Endpoints>>> = std.sync.Shared.new_mutex<Option<Endpoints>>(.None)
+
+    fn endpoints() -> Endpoints fails { Unreachable } {
+        let known = std.sync.Shared.with_mutex(held, { mut h => h.clone() })
+        if known is .Some(e) { return e.clone() }
+        let read = discover(at)?
+        std.sync.Shared.with_mutex(held, { mut h => h = .Some(read.clone()) })
+        read
+    }
+}
+
+priv fn unreachable(why: str) -> Unreachable { Unreachable { why: why.clone() } }
+
+priv fn discover(issuer: str) -> Endpoints needs { http.Client } fails { Unreachable } {
+    let c = std.json.Cursor.new(fetch("$issuer/.well-known/openid-configuration")?)
+    if text(c, "issuer") != .Some(issuer.clone()) { fail unreachable("the discovery document is of another issuer") }
+    let authorization = text(c, "authorization_endpoint") ?? ""
+    let token = text(c, "token_endpoint") ?? ""
+    let keys = text(c, "jwks_uri") ?? ""
+    // A tampered document must not send the code, the keys' read or the browser elsewhere. Only an issuer
+    // that is itself plain http (development) may name plain http.
+    if !same_origin(issuer, token) || !same_origin(issuer, keys) { fail unreachable("an endpoint is not on the issuer's origin") }
+    if !authorization.starts_with("https://") && !(issuer.starts_with("http://") && authorization.starts_with("http://")) {
+        fail unreachable("the authorization endpoint is not https")
+    }
+    if has(c, "code_challenge_methods_supported") && !strings(c, "code_challenge_methods_supported").contains("S256") {
+        fail unreachable("the platform does not support S256")
+    }
+    let end = text(c, "end_session_endpoint") ?? ""
+    Endpoints { authorization, token, keys, end_session: if same_origin(issuer, end) { .Some(end) } else { .None } }
+}
+
+priv fn timeout() -> http.ClientTimeout { http.ClientTimeout { connect_ms: 10000, headers_ms: 10000, total_ms: 10000, idle_ms: 10000 } }
+
+priv fn fetch(url: str) -> str needs { http.Client } fails { Unreachable } {
+    let r = http.Client.execute(http.ClientRequest.get(url).with_timeout(timeout())) catch { e => fail unreachable("$e") }
+    if r.status != 200 { fail unreachable("status ${r.status}") }
+    std.text.from_utf8_slice(r.body.view_of()) catch { _ => fail unreachable("not text") }
+}
+
+/// Whether two URLs have one origin. One that carries a user name has none.
+pub fn same_origin(a: str, b: str) -> bool {
+    let x = http.parse_url(a) catch { _ => return false }
+    let y = http.parse_url(b) catch { _ => return false }
+    http.same_origin(x, y)
+}

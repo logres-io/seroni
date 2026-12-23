@@ -1,0 +1,74 @@
+/// A request's head as the framework reads it: what decides who is calling.
+namespace seroni.http
+
+pub struct Head {
+    pub method: str,
+    /// As sent, not decoded.
+    pub path: str,
+    /// As sent, without the `?`.
+    pub query: str,
+    /// Every header in order, its name in lower case.
+    pub headers: Vec<(str, str)> = [],
+}
+
+pub fn Head.of(req: http.Request) -> Head {
+    let span = req.head().headers
+    let from = span.off.to_u64()
+    let raw = std.text.from_utf8_lossy(req.rx.view_of()[from..from + span.len.to_u64()])
+    let headers: Vec<(str, str)> = []
+    for line in raw.split("\n") {
+        let colon = line.find(":") catch { _ => continue }
+        let name = line[..colon].clone()
+        let value = line[colon + 1..].clone()
+        headers.push((std.text.ascii_lower_str(name.trim()), value.trim()))
+    }
+    Head {
+        method: http.method_name(req.method()),
+        path: std.text.from_utf8_lossy(req.path()),
+        query: std.text.from_utf8_lossy(req.query()),
+        headers,
+    }
+}
+
+/// The value of the first header of this name (in lower case).
+pub fn Head.header(h: Head, name: str) -> Option<str> {
+    for (k, v) in h.headers { if k == name { return .Some(v.clone()) } }
+    .None
+}
+
+/// The token of the request's one `Authorization: Bearer` header.
+pub fn Head.bearer(h: Head) -> Option<str> {
+    let sent = [v.clone() for (k, v) in h.headers if k == "authorization"]
+    if sent.len() != 1 { return .None }
+    let parts = [p.clone() for p in sent[0].split(" ") if !p.is_empty()]
+    if parts.len() != 2 || std.text.ascii_lower_str(parts[0]) != "bearer" { return .None }
+    .Some(parts[1].clone())
+}
+
+/// The value of a cookie that was sent exactly once. One sent twice counts as absent, so that a sibling
+/// host cannot shadow ours.
+pub fn Head.cookie(h: Head, name: str) -> Option<str> {
+    let found: Vec<str> = []
+    for (k, v) in h.headers {
+        if k != "cookie" { continue }
+        for pair in v.split(";") {
+            let eq = pair.find("=") catch { _ => continue }
+            let key = pair[..eq].clone()
+            if key.trim() != name { continue }
+            let text = pair[eq + 1..].clone()
+            let value = text.trim()
+            let quoted = value.len() >= 2 && value.starts_with("\"") && value.ends_with("\"")
+            found.push(if quoted { value[1..value.len() - 1].clone() } else { value })
+        }
+    }
+    if found.len() == 1 { .Some(found[0].clone()) } else { .None }
+}
+
+/// Whether a browser is opening a page: it can follow a redirect to a sign-in. A `fetch` cannot.
+pub fn Head.is_navigation(h: Head) -> bool {
+    if (h.method != "GET" && h.method != "HEAD") || h.header("authorization") is .Some(_) { return false }
+    match h.header("sec-fetch-mode") {
+        .Some(mode) => std.text.ascii_lower_str(mode) == "navigate"
+        .None => (h.header("accept") ?? "").contains("text/html")
+    }
+}

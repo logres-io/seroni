@@ -11,11 +11,14 @@ pub struct Route {
     pub pattern: str,
     pub access: Access,
     pub max_body: u64 = 1048576,
+    /// What the route takes and answers, when it is in the OpenAPI document.
+    pub operation: Option<Operation> = .None,
 }
 
 pub fn get(id: str, pattern: str, access: Access) -> Route { route(id, .Get, pattern, access) }
 pub fn post(id: str, pattern: str, access: Access) -> Route { route(id, .Post, pattern, access) }
 pub fn put(id: str, pattern: str, access: Access) -> Route { route(id, .Put, pattern, access) }
+pub fn patch(id: str, pattern: str, access: Access) -> Route { route(id, .Patch, pattern, access) }
 pub fn delete(id: str, pattern: str, access: Access) -> Route { route(id, .Delete, pattern, access) }
 
 pub fn route(id: str, method: http.Method, pattern: str, access: Access) -> Route {
@@ -28,6 +31,7 @@ pub struct Call {
     /// The id of the matched route.
     pub route: str,
     pub correlation: str,
+    pub head: Head,
     /// The caller, on every route that is not public.
     pub context: Option<seroni.Context>,
     pub content_type: str,
@@ -48,10 +52,15 @@ pub fn Call.param(c: Call, name: str) -> str fails { Refused } {
 /// A path parameter as a 64-bit integer: an optional sign and decimal digits.
 pub fn Call.int_param(c: Call, name: str) -> i64 fails { Refused } {
     let s = c.param(name)?
-    let digits = s.strip_prefix("+") ?? s.clone()
-    let bare = if digits.len() == s.len() { digits.strip_prefix("-") ?? digits.clone() } else { digits.clone() }
-    if bare.is_empty() || bare.skip_bytes(0, std.text.is_ascii_digit) != bare.len() { fail invalid(name, "INVALID", "must be a whole number") }
-    std.text.parse_i64(digits) catch { _ => fail invalid(name, "INVALID", "must be a whole number") }
+    whole_number(s) catch { _ => fail invalid(name, "INVALID", "must be an integer") }
+}
+
+/// Every value of a repeated query parameter.
+pub fn Call.query_all(c: Call, name: str) -> Vec<str> { [v.clone() for (k, v) in c.query if k == name] }
+
+/// A query parameter as an integer. One that is declared and required, or has a default, is always there.
+pub fn Call.query_int(c: Call, name: str) -> Option<i64> {
+    match c.query(name) { .Some(v) => .Some(whole_number(v) catch { _ => return .None }), .None => .None }
 }
 
 pub fn Call.query(c: Call, name: str) -> Option<str> {
@@ -60,7 +69,7 @@ pub fn Call.query(c: Call, name: str) -> Option<str> {
 }
 
 /// The JSON body, decoded strictly.
-pub fn Call.json<T: std.Json + Body>(c: Call) -> T fails { Refused } {
+pub fn Call.json<T: std.Json + Described>(c: Call) -> T fails { Refused } {
     let media = std.text.ascii_lower_str(c.content_type.split(";")[0].trim())
     if media != "application/json" { fail Refused.new(415, "UNSUPPORTED_MEDIA_TYPE", "content type must be application/json") }
     decode<T>(c.body.view_of())?

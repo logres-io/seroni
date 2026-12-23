@@ -1,0 +1,169 @@
+/// Routes that say what they take and answer. Such a route is in the OpenAPI document, and its parameters
+/// are checked before the handler runs.
+namespace seroni.http
+
+/// A query parameter, or a path parameter that is not just a text.
+pub struct Param { pub name: str, pub schema: Schema, pub required: bool = true, pub many: bool = false }
+
+pub fn text(name: str) -> Param { Param { name: name.clone(), schema: text_schema("") } }
+pub fn int32(name: str) -> Param { Param { name: name.clone(), schema: Schema { kind: "integer", format: "int32" } } }
+pub fn int64(name: str) -> Param { Param { name: name.clone(), schema: Schema { kind: "integer", format: "int64" } } }
+pub fn flag(name: str) -> Param { Param { name: name.clone(), schema: Schema { kind: "boolean" } } }
+pub fn choice(name: str, values: [str]) -> Param { Param { name: name.clone(), schema: Schema { kind: "string", values: [v.clone() for v in values] } } }
+
+pub fn Param.optional(move p: Param) -> Param { p.required = false; p }
+/// What the parameter is when it is left out, written as in a query.
+pub fn Param.or(move p: Param, value: str) -> Param {
+    p.required = false
+    p.schema.default = if p.schema.kind == "string" { std.json.encode(value) } else { value.clone() }
+    p
+}
+/// It may be there more than once: `?status=A&status=B`.
+pub fn Param.repeated(move p: Param) -> Param { p.required = false; p.many = true; p }
+
+pub struct Failure { pub status: u16, pub code: str, pub message: str }
+
+pub struct Operation {
+    pub summary: str = "",
+    pub description: str = "",
+    pub tags: Vec<str> = [],
+    pub path: Vec<Param> = [],
+    pub query: Vec<Param> = [],
+    pub body: Option<Model> = .None,
+    pub status: u16 = 0,
+    pub answer: Option<Model> = .None,
+    pub errors: Vec<Failure> = [],
+}
+
+/// Puts the route in the document. Its id is then the name of the function in a generated client.
+pub fn Route.describe(move r: Route, summary: str) -> Route {
+    r.operation = .Some(Operation { summary: summary.clone() })
+    r
+}
+priv fn edited(move r: Route) -> (Route, Operation) {
+    let o = match r.operation { .Some(o) => o.clone(), .None => Operation {} }
+    (r, o)
+}
+pub fn Route.details(move r: Route, text: str) -> Route { let (x, o) = edited(move r); o.description = text.clone(); x.operation = .Some(o); x }
+pub fn Route.tag(move r: Route, name: str) -> Route { let (x, o) = edited(move r); o.tags.push(name.clone()); x.operation = .Some(o); x }
+/// The type of a path parameter. One that is not declared is a text.
+pub fn Route.path(move r: Route, p: Param) -> Route { let (x, o) = edited(move r); o.path.push(p.clone()); x.operation = .Some(o); x }
+pub fn Route.query(move r: Route, p: Param) -> Route { let (x, o) = edited(move r); o.query.push(p.clone()); x.operation = .Some(o); x }
+/// The body: `seroni.http.model<NewOrder>()`.
+pub fn Route.takes(move r: Route, body: Model) -> Route { let (x, o) = edited(move r); o.body = .Some(body.clone()); x.operation = .Some(o); x }
+pub fn Route.answers(move r: Route, status: u16, answer: Model) -> Route {
+    let (x, o) = edited(move r)
+    o.status = status
+    o.answer = .Some(answer.clone())
+    x.operation = .Some(o)
+    x
+}
+/// Answers 204, without a body.
+pub fn Route.answers_nothing(move r: Route) -> Route { let (x, o) = edited(move r); o.status = 204; o.answer = .None; x.operation = .Some(o); x }
+pub fn Route.error(move r: Route, status: u16, code: str, message: str) -> Route {
+    let (x, o) = edited(move r)
+    o.errors.push(Failure { status, code: code.clone(), message: message.clone() })
+    x.operation = .Some(o)
+    x
+}
+
+/// Checks a request's parameters, and adds the defaults of those that were left out.
+priv fn check_params(o: Operation, params: Vec<(str, str)>, mut query: Vec<(str, str)>) fails { Refused } {
+    let c = Checks.new()
+    for p in o.path {
+        for (name, value) in params { if name == p.name && wrong(p.schema, value) is .Some(why) { c.reject(name, "INVALID", why) } }
+    }
+    for p in o.query {
+        let count: u64 = 0
+        for (name, value) in query {
+            if name != p.name || (count > 0 && !p.many) { continue }
+            count += 1
+            if wrong(p.schema, value) is .Some(why) { c.reject(name, "INVALID", why) }
+        }
+        if count > 0 { continue }
+        if p.required { c.reject(p.name, "REQUIRED", "is required") }
+        else if !p.schema.default.is_empty() {
+            let raw = p.schema.default
+            query.push((p.name.clone(), if p.schema.kind == "string" { std.json.decode<str>(raw) ?? raw.clone() } else { raw.clone() }))
+        }
+    }
+    c.done()?
+}
+
+/// Why a parameter's text is not a value of its schema.
+priv fn wrong(s: Schema, value: str) -> Option<str> {
+    match s.kind {
+        "integer" => {
+            let n = whole_number(value) catch { _ => return .Some("must be an integer") }
+            if s.format == "int32" && (n < -2147483648 || n > 2147483647) { .Some("must be an integer") } else { .None }
+        }
+        "boolean" => if value == "true" || value == "false" { .None } else { .Some("must be true or false") }
+        _ => if s.values.is_empty() || s.values.contains(value) { .None } else { .Some("must be one of: ${std.text.join(s.values, ", ")}") }
+    }
+}
+
+/// An optional sign and decimal digits that fit 64 bits.
+priv fn whole_number(s: str) -> i64 fails { std.NotFound } {
+    let digits = s.strip_prefix("+") ?? s.clone()
+    let bare = if digits.len() == s.len() { digits.strip_prefix("-") ?? digits.clone() } else { digits.clone() }
+    if bare.is_empty() || bare.skip_bytes(0, std.text.is_ascii_digit) != bare.len() { fail std.NotFound {} }
+    std.text.parse_i64(digits) catch { _ => fail std.NotFound {} }
+}
+
+/// Everything wrong with what the routes say about themselves.
+pub fn operation_problems(routes: Vec<Route>) -> Vec<str> {
+    let out: Vec<str> = []
+    let ids: Vec<str> = []
+    for r in routes {
+        let at = "${http.method_name(r.method)} ${r.pattern}"
+        if ids.contains(r.id) { out.push("$at: the id ${r.id} is another route's") }
+        ids.push(r.id.clone())
+        let o = match r.operation { .Some(o) => o.clone(), .None => continue }
+        if !matches("[a-z][A-Za-z0-9]*", r.id) { out.push("$at: the id ${r.id} must be a lower-case letter, then letters and digits") }
+        for t in o.tags { if !matches("[a-z][a-z0-9-]*", t) { out.push("$at: the tag $t must be lower-case letters, digits and -") } }
+        let names = param_names(r.pattern)
+        let seen: Vec<str> = []
+        for p in o.path {
+            if !names.contains(p.name) { out.push("$at: the path has no parameter ${p.name}") }
+            if seen.contains(p.name) { out.push("$at: the parameter ${p.name} is declared twice") }
+            seen.push(p.name.clone())
+        }
+        let asked: Vec<str> = []
+        for p in o.query {
+            if !matches("[A-Za-z][A-Za-z0-9_.-]*", p.name) { out.push("$at: the parameter name ${p.name} cannot be in a query") }
+            if asked.contains(p.name) { out.push("$at: the parameter ${p.name} is declared twice") }
+            asked.push(p.name.clone())
+            let d = std.json.decode<str>(p.schema.default) ?? p.schema.default.clone()
+            if !p.schema.default.is_empty() && wrong(p.schema, d) is .Some(why) { out.push("$at: the default of ${p.name} $why") }
+        }
+        if o.status != 200 && o.status != 201 && o.status != 202 && o.status != 204 { out.push("$at: it must say what it answers, with 200, 201, 202 or 204") }
+        if (o.status == 204) != (o.answer is .None) { out.push("$at: an answer has a body, except with 204") }
+        if o.body is .Some(_) && (r.method is .Get || r.method is .Delete) { out.push("$at: a GET or DELETE takes no body") }
+        let codes: Vec<str> = []
+        for e in o.errors {
+            let key = "${e.status} ${e.code}"
+            if e.status < 400 || e.status > 599 { out.push("$at: $key is not an error status") }
+            if !matches("[A-Z][A-Z0-9_]*", e.code) { out.push("$at: the error code ${e.code} must be upper-case letters, digits and _") }
+            if e.message.trim().is_empty() { out.push("$at: the error $key has no message") }
+            if codes.contains(key) { out.push("$at: the error $key is declared twice") }
+            codes.push(key)
+        }
+        for m in [o.body.clone(), o.answer.clone()] {
+            let m = match m { .Some(m) => m, .None => continue }
+            for p in m.shapes.problems { out.push("$at: $p") }
+            for c in m.shapes.list {
+                for p in c.schema.properties {
+                    if (try regex.Matcher.compile(p.schema.pattern, budget: .Runtime)) is .Err(_) { out.push("$at: the pattern of ${c.name}.${p.name} is not a regular expression") }
+                }
+            }
+            if m.schema.ref.is_empty() { out.push("$at: a body or an answer must be a struct or a tagged enum, not a bare ${m.schema.kind}") }
+        }
+    }
+    out
+}
+
+/// Whether the whole of `text` matches `pattern`.
+priv fn matches(pattern: str, text: str) -> bool {
+    let m = regex.Matcher.compile("^(?:$pattern)$$", budget: .Runtime) catch { _ => return false }
+    regex.is_match(m, text)
+}
