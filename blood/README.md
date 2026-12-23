@@ -16,6 +16,7 @@ writes, because the port is not released.
 | `auth-database` (`seroni.auth.database`) | sessions, and the used proofs of field workers, in PostgreSQL |
 | `idempotency-database` (`seroni.idempotency.database`) | `Idempotency-Key`s in PostgreSQL |
 | `locks`, `locks-database` | one holder at a time, with fencing tokens: in memory, or in the PostgreSQL table every language shares |
+| `redis` (`seroni.redis`) | rate limits and locks that replicas share, in Redis or Valkey |
 | `logres` (`seroni.logres`) | what the platform sends: signed deliveries of events and jobs, work done once for each job, scheduled jobs, the definitions that `sync` sends, the service's own account |
 | `examples/orders` | a small service with all of it |
 
@@ -62,7 +63,8 @@ events about suspended workers and revoked devices and sessions.
 ## Rate limits and CORS
 
 `route.rate(seroni.http.Limit { name: "place-order", policy: seroni.http.per_minute(300), by: .Client })` limits a
-route. `Limiters.Memory` keeps the budgets in one process: with several instances each has its own. For a policy
+route. `Limiters.Memory` keeps the budgets in one process: with several instances each has its own. `seroni.redis.Limits`
+(below) keeps one for all of them. For a policy
 that is looked up for each request, the handler calls `seroni.http.check_limit` itself.
 
 CORS is off until `http.cors.allowed-origins` names an origin. Credentials are never allowed.
@@ -80,6 +82,22 @@ with few workers may want a shorter `wait_ms`.
 parameters, errors, a body limit and a rate limit. `group("/{id}")` on it makes a group below it. A read takes the group's
 access. A write must name its own: `post`, `put`, `patch` and `delete` have a parameter for it, so one without does not
 compile. The document is the same as without groups.
+
+## Redis
+
+```blood
+let server = seroni.redis.Server.open(url)?          // connects, so a wrong URL stops the start
+defer seroni.redis.Server.close(move server)
+provide { seroni.redis.Limits(server, seroni.redis.LIMITS), seroni.redis.Locks(server, seroni.redis.LOCKS) } { .. }
+```
+
+One standalone server, `redis://` or `rediss://`. Both layers take a key prefix; with the two constants the keys and
+scripts are those of Go, Java, Rust and TypeScript, so copies in different languages share a budget and exclude each
+other. When the server cannot be asked, a limited route lets the request through, or answers `503` when its limit says
+`deny`; a lock fails with `Unavailable`. The example keeps its limits in memory and its locks in PostgreSQL. A server that
+loses its data forgets who holds a lock: use `seroni.locks.database` where that matters.
+
+Name the setting for the URL `redis.instances.default.url`, a secret, as in the other languages.
 
 ## Forms of your own pages
 
@@ -137,6 +155,7 @@ pages) is one `seroni.logres.Definitions` literal. `orders-service sync` sends i
 | `field/cases.json` | every case | |
 | `auth/login-failure.json` | every case | |
 | `ratelimit/gcra.json` | every step, policy and name | |
+| `lua/locks/*.lua` | byte for byte; `gcra.lua` against Go's copy | |
 | `ratelimit/http.json` | 99 requests | four odd spellings of an address (`1.2.3`, `2130706433`, leading zeros, a numeric zone) are refused; Java reads them |
 | `receivers/signature.json` | every signature and delivery | |
 | `receivers/dispatch.json` | 71 of 75 cases | a handler that hangs or returns nothing, and a service that is not ready: Blood has none of these. No handlers: there is no route |
@@ -165,5 +184,5 @@ pages) is one `seroni.logres.Definitions` literal. `orders-service sync` sends i
 - **A scheduled job must stop by itself.** When its time is up that is reported at once, but the job runs on, and
   keeps its lock, until it returns. A long one asks `std.tasks.scope_cancelled()` now and then.
 - **Firings wait in memory.** One that was answered and still waits when the process is killed does not run.
-- Not built: a Redis limiter, limiter metrics, push,
+- Not built: metrics (a limiter's too), push,
   mail, workflows, tracing, warnings about legacy setting names, dispatch job timers, pools and connection codes.

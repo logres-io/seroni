@@ -103,7 +103,7 @@ Owner rulings of 2026-12-17 (from the API and contracts review; the reports and 
   a crate's API that breaks that service fixes the template (`go/fwcli/_template/rust-service`) in the
   same commit. Time is `jiff`, never `chrono`.
 - **Blood (`blood/`, experimental, branch `experiment/blood` only).** From `blood/`: `blood check`, `blood test`
-  (the data tests need `SERONI_TEST_DATABASE_URL`), `blood build orders.main -o PATH` and `examples/orders/e2e.py`.
+  (the data tests need `SERONI_TEST_DATABASE_URL`, the Redis ones `SERONI_TEST_REDIS_URL`), `blood build orders.main -o PATH` and `examples/orders/e2e.py`.
   It runs the shared vectors of `conformance/`; a case it cannot run is listed in the README with the reason. No
   release, no CI and no page on the docs site: a change updates `blood/README.md` and `blood/skills/seroni-blood`.
 - **Rust releases are git tags, `rust-vX.Y.Z`, cut by `scripts/release-rust.sh`** (contract section 7;

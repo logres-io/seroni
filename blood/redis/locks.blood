@@ -1,0 +1,49 @@
+/// Locks in Redis (locks contract section 4), with the scripts and keys of every other language, so their copies and
+/// this one exclude each other. A server that loses its data forgets who held what; use the database where that matters.
+namespace seroni.redis
+
+pub const LOCKS: str = "fw:lock:"
+
+pub const ACQUIRE: str = r"if redis.call('EXISTS', KEYS[1]) == 1 then return nil end
+local fence = redis.call('INCR', KEYS[2])
+redis.call('SET', KEYS[1], ARGV[1] .. ':' .. fence, 'PX', ARGV[2])
+return fence"
+pub const ACQUIRE_SHA: str = "437aa35ae78647629fdab4277058c6a5911a5221"
+pub const REFRESH: str = r"if redis.call('GET', KEYS[1]) == ARGV[1] then
+  redis.call('PEXPIRE', KEYS[1], ARGV[2])
+  return 1
+end
+return 0"
+pub const REFRESH_SHA: str = "dd28310c669f81d9ce39356a18da8070d4398972"
+pub const RELEASE: str = r"if redis.call('GET', KEYS[1]) == ARGV[1] then
+  redis.call('DEL', KEYS[1])
+  return 1
+end
+return 0"
+pub const RELEASE_SHA: str = "51bcb92584b752bc08d5426511b9cd29997681d2"
+
+pub layer Locks(server: Server, move prefix: str): seroni.locks.Locks needs {
+    std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} {
+    fn take(key: str, ms: i64) -> Option<seroni.locks.Lease> fails { seroni.locks.Unavailable } {
+        if seroni.locks.refusal(key, ms) is .Some(why) { fail seroni.locks.Unavailable { why } }
+        let owner = seroni.locks.new_owner()?
+        let until = seroni.locks.until(ms)
+        let answer = run_script(server, ACQUIRE, ACQUIRE_SHA, ["$prefix$key", "${prefix}__fence"], [owner.clone(), "$ms"]) catch { e => fail lost(e) }
+        if answer.is_null() { return .None }
+        .Some(seroni.locks.Lease { key: key.clone(), owner, fence: whole(answer) catch { e => fail lost(e) }, until })
+    }
+    fn refresh(lease: seroni.locks.Lease, ms: i64) -> Option<seroni.locks.Lease> fails { seroni.locks.Unavailable } {
+        if seroni.locks.refusal(lease.key, ms) is .Some(why) { fail seroni.locks.Unavailable { why } }
+        let until = seroni.locks.until(ms)
+        let answer = run_script(server, REFRESH, REFRESH_SHA, ["$prefix${lease.key}"], ["${lease.owner}:${lease.fence}", "$ms"]) catch { e => fail lost(e) }
+        if (whole(answer) catch { e => fail lost(e) }) != 1 { return .None }
+        .Some(seroni.locks.Lease { key: lease.key.clone(), owner: lease.owner.clone(), fence: lease.fence, until })
+    }
+    fn release(lease: seroni.locks.Lease) -> bool fails { seroni.locks.Unavailable } {
+        let answer = run_script(server, RELEASE, RELEASE_SHA, ["$prefix${lease.key}"], ["${lease.owner}:${lease.fence}"]) catch { e => fail lost(e) }
+        (whole(answer) catch { e => fail lost(e) }) == 1
+    }
+}
+
+priv fn lost(e: Down) -> seroni.locks.Unavailable { seroni.locks.Unavailable { why: "Redis: ${e.why}" } }

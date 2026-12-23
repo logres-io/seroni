@@ -1,0 +1,50 @@
+/// Rate limits that every replica shares (rate-limiting contract section 2, `redis`): one decision is one script, on
+/// the server's own clock.
+namespace seroni.redis
+
+pub const LIMITS: str = "fw:rl:"
+
+/// The script of every other language, and its SHA-1.
+pub const GCRA: str = r"local t = redis.call('TIME')
+local now = tonumber(t[1]) * 1000000 + tonumber(t[2])
+local interval = tonumber(ARGV[1])
+local burst = tonumber(ARGV[2])
+local cost = tonumber(ARGV[3])
+local window = burst * interval
+local stored = redis.call('GET', KEYS[1])
+local tat = now
+if stored then
+  stored = tonumber(stored)
+  tat = math.min(math.max(stored, now), now + window)
+end
+local nxt = tat + interval * cost
+local allow_at = nxt - window
+if now < allow_at then
+  if stored and tat < stored then
+    redis.call('SET', KEYS[1], string.format('%d', tat), 'PX', math.ceil((tat - now) / 1000) + 1)
+  end
+  return {0, allow_at - now, tat - now}
+end
+redis.call('SET', KEYS[1], string.format('%d', nxt), 'PX', math.ceil((nxt - now) / 1000) + 1)
+return {1, math.floor((now - allow_at) / interval), nxt - now}"
+pub const GCRA_SHA: str = "f42fbf53e85b148851bb31d04cf72157446a5fe2"
+
+/// Buckets at `<prefix><limiter>:<key>`. Every replica needs the same prefix. A key ends when its bucket is full.
+pub layer Limits(server: Server, move prefix: str): seroni.http.Limiters needs {
+    std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} {
+    fn take(limiter: str, key: str, cost: i64, policy: seroni.http.Policy) -> seroni.http.Decision fails { seroni.http.LimiterDown } {
+        let each_us = policy.period_ns / policy.limit / 1000
+        let answer = run_script(server, GCRA, GCRA_SHA, ["$prefix$limiter:$key"], ["$each_us", "${policy.burst}", "$cost"]) catch { e => fail seroni.http.LimiterDown { why: "Redis: ${e.why}" } }
+        let n = three(move answer) catch { e => fail seroni.http.LimiterDown { why: "Redis: ${e.why}" } }
+        if n[0] == 1 { .Allowed { remaining: n[1], reset_ns: n[2] * 1000 } } else { .Limited { retry_ns: n[1] * 1000, reset_ns: n[2] * 1000 } }
+    }
+}
+
+priv fn three(move v: redis.Value) -> Vec<i64> fails { Down } {
+    let list = v.into_array() catch { _ => fail Down { why: "an answer that was not understood" } }
+    if list.len() != 3 { fail Down { why: "an answer that was not understood" } }
+    let out: Vec<i64> = []
+    for x in list { out.push(whole(x)?) }
+    out
+}

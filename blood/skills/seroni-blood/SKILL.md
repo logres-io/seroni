@@ -41,7 +41,8 @@ Every write is a use case: a type with `seroni.data.Command` and `seroni.data.Us
   missing one is refused by its rule.
 - A route that a page's own form posts to needs `.forms()`; read it with `call.form()?`. Other routes take only JSON from
   a browser's session, because any site can send a form.
-- `.once()` makes a write safe to repeat with an `Idempotency-Key`; `.rate(..)` limits it.
+- `.once()` makes a write safe to repeat with an `Idempotency-Key`; `.rate(..)` limits it. With several
+  replicas provide `seroni.redis.Limits`, else each counts for itself.
 - A bearer token names permissions only when its caller asked for them. For other callers, map roles with
   `seroni.auth.Permissions.ByRole`, which adds to what a token names.
 - For a route that only field workers use, call `seroni.auth.field_worker(call)?`. Before something that cannot be
@@ -72,6 +73,7 @@ Every write is a use case: a type with `seroni.data.Command` and `seroni.data.Us
 
 ## When you are done
 
-- `blood check` and `blood test` pass. The data tests need PostgreSQL (`SERONI_TEST_DATABASE_URL`).
+- `blood check` and `blood test` pass. The data tests need PostgreSQL
+  (`SERONI_TEST_DATABASE_URL`), those of `redis` a Redis (`SERONI_TEST_REDIS_URL`).
 - `python3 examples/orders/e2e.py ./orders-service "$EMPTY_DATABASE_URL"` passes after a change to the packages.
 - A new event type, role, subscription or job is in the definitions: the platform refuses what it does not know.

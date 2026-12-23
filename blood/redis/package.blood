@@ -1,0 +1,14 @@
+/// What a service keeps in Redis or Valkey: rate limits and locks that its replicas share, with the same scripts
+/// and keys as every other language of the framework.
+Package {
+    name: "seroni.redis"
+    version: "0.1.0"
+    caps: [.Clock, .Fs, .Net, .Random, .Stdio, .Scheduler, .Process]
+    test_caps: [.Clock, .Random, .Fs, .Env, .Net, .Process, .Stdio, .Tty, .Scheduler]
+    deps: [
+        Dep { name: "seroni", caps: [.Clock, .Random] }
+        Dep { name: "seroni.http", caps: [.Clock, .Net, .Random, .Stdio, .Scheduler, .Process, .Fs] }
+        Dep { name: "seroni.locks", caps: [.Clock, .Random] }
+        Dep { name: "redis", source: .Blood, caps: [.Clock, .Fs, .Net, .Random] }
+    ]
+}

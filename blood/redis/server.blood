@@ -1,0 +1,102 @@
+/// Connections to one standalone Redis or Valkey server (database contract section 3).
+namespace seroni.redis
+
+/// The server could not be reached, or did not do what was asked. It never holds the URL.
+@derive(Eq, Show)
+pub struct Down { pub why: str }
+
+/// A few connections, opened when they are needed and kept for the next caller.
+pub struct Server {
+    priv config: redis.Config,
+    priv wait_ms: i64,
+    priv permits: std.sync.Shared<std.sync.Semaphore>,
+    priv idle: std.sync.Shared<std.sync.Mutex<Vec<redis.Client>>>,
+}
+
+/// Connects once, so that a service with a wrong URL does not start. `wait_ms` limits a connection attempt, the
+/// wait for a free connection, and each answer.
+pub fn Server.open(url: str, wait_ms: i64 = 2000, connections: u64 = 8) -> Server
+    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { Down } {
+    if wait_ms < 1 || wait_ms > 300000 { fail Down { why: "the timeout must be more than 0 and at most 5 minutes" } }
+    if connections < 1 { fail Down { why: "at least one connection is needed" } }
+    let config = redis.Config.from_url(url) catch { _ => fail Down { why: "not a redis:// or rediss:// URL" } }
+    config.connect_timeout_ms = wait_ms.to_u64()
+    config.read_timeout_ms = wait_ms.to_u64()
+    config.write_timeout_ms = wait_ms.to_u64()
+    let first = redis.Client.connect(config) catch { e => fail Down { why: said(e) } }
+    Server {
+        config, wait_ms, permits: std.sync.Shared.new<std.sync.Semaphore>(std.sync.Semaphore.new(connections)),
+        idle: std.sync.Shared.new_mutex<Vec<redis.Client>>([move first]),
+    }
+}
+
+/// Closes the idle connections. Nothing may use the server any more.
+pub fn Server.close(move s: Server) needs { std.sys.Net, std.sys.Poll } {
+    let Server { permits, idle, .. } = move s
+    std.sync.Shared.release(move permits)
+    std.sync.Shared.release_mutex_with(move idle) { move list => for c in move list { c.close() } }
+}
+
+/// Whether the server answers, for a health check.
+pub fn Server.ping(s: Server) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { Down } {
+    let _ = run_script(s, "return 1", "e0e1f9fabfc9d4800c877a703b823ac0578ff8db", [], [])?
+}
+
+/// An idle connection, the last one used.
+priv fn kept(s: Server) -> Option<redis.Client> {
+    std.sync.Shared.with_mutex(s.idle, { mut list => {
+        let last = try list.pop()
+        match move last {
+            .Ok(c) => .Some(move c)
+            .Err(_) => .None
+        }
+    } })
+}
+
+/// Runs a script. Redis keeps scripts by their SHA-1, so the text is sent only when it does not know it.
+priv fn run_script(s: Server, script: str, sha: str, keys: Vec<str>, args: Vec<str>) -> redis.Value
+    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { Down } {
+    let free = std.sync.Shared.with(s.permits, |p: std.sync.Semaphore| -> bool { p.acquire_timeout(1, std.time.millis(s.wait_ms)) })
+    if !free { fail Down { why: "no connection became free in time" } }
+    defer std.sync.Shared.with(s.permits, |p: std.sync.Semaphore| { p.release(1) })
+    if move kept(s) is .Some(old) {
+        let answer = s.ask(move old, script, sha, keys, args)
+        match move answer {
+            .Ok(v) => return v.clone()
+            // The server closes connections that were idle for long. Any other failure counts.
+            .Err(redis.Error.Closed) | .Err(redis.Error.Io(_)) | .Err(redis.Error.Protocol(.UnexpectedEof)) => {}
+            .Err(e) => fail Down { why: said(e) }
+        }
+    }
+    let fresh = redis.Client.connect(s.config) catch { e => fail Down { why: said(e) } }
+    match move s.ask(move fresh, script, sha, keys, args) { .Ok(v) => move v, .Err(e) => fail Down { why: said(e) } }
+}
+
+/// One script on one connection, which is kept unless its state is unknown.
+priv fn Server.ask(s: Server, move c: redis.Client, script: str, sha: str, keys: Vec<str>, args: Vec<str>) -> Result<redis.Value, redis.Error>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let words: Vec<redis.Arg> = [.Str("EVALSHA"), .Str(sha.clone()), .Uint(keys.len())]
+    for k in keys { words.push(.Str(k.clone())) }
+    for a in args { words.push(.Str(a.clone())) }
+    let answer = try c.cmd(words)
+    if answer is .Err(redis.Error.Server(e)) && e.is_noscript() { answer = try c.eval(script, keys, args) }
+    let known = answer is .Ok(_) || answer is .Err(redis.Error.Server(_))
+    if known { std.sync.Shared.with_mutex(s.idle, { mut list => list.push(move c) }) } else { c.close() }
+    answer
+}
+
+/// What went wrong, without what was sent.
+priv fn said(e: redis.Error) -> str {
+    match e {
+        .Config(_) => "the URL is not usable"
+        .Io(_) => "the connection failed"
+        .Timeout(_) => "no answer in time"
+        .Closed | .Protocol(.UnexpectedEof) => "the connection was closed"
+        .Auth(_) => "the user or password was refused"
+        .Tls(_) => "the TLS handshake failed"
+        .Server(x) => "the server answered ${x.code()}"
+        _ => "an answer that was not understood"
+    }
+}
+
+priv fn whole(v: redis.Value) -> i64 fails { Down } { v.clone().into_i64() catch { _ => fail Down { why: "an answer that was not understood" } } }
