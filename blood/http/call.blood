@@ -13,6 +13,7 @@ pub struct Route {
     pub max_body: u64 = 1048576,
     /// What the route takes and answers, when it is in the OpenAPI document.
     pub operation: Option<Operation> = .None,
+    pub limit: Option<Limit> = .None,
 }
 
 pub fn get(id: str, pattern: str, access: Access) -> Route { route(id, .Get, pattern, access) }
@@ -26,6 +27,8 @@ pub fn route(id: str, method: http.Method, pattern: str, access: Access) -> Rout
 }
 
 pub fn Route.limit(move r: Route, bytes: u64) -> Route { r.max_body = bytes; r }
+/// How many requests one caller may send.
+pub fn Route.rate(move r: Route, move limit: Limit) -> Route { r.limit = .Some(limit); r }
 
 pub struct Call {
     /// The id of the matched route.

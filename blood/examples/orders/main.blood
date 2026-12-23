@@ -2,7 +2,7 @@
 namespace orders
 
 priv fn settings() -> Vec<seroni.config.Declared> {
-    [
+    let all: Vec<seroni.config.Declared> = [
         seroni.config.Declared { module: "http", setting: seroni.config.int("http.port", "The port the service listens on.").or(.Int(8080)) },
         seroni.config.Declared { module: "http", setting: seroni.config.int("http.workers", "How many requests are handled at once.").or(.Int(4)) },
         seroni.config.Declared { module: "http", setting: seroni.config.flag("http.public", "Listen on every interface.").or(.Flag(false)) },
@@ -13,6 +13,8 @@ priv fn settings() -> Vec<seroni.config.Declared> {
         seroni.config.Declared { module: "auth", setting: seroni.config.text("auth.public-base-url", "The service's origin as the browser sees it.").must() },
         seroni.config.Declared { module: "auth", setting: seroni.config.int("auth.proxies", "How many proxies add to X-Forwarded-For.").or(.Int(0)) },
     ]
+    for d in seroni.http.settings.cors() { all.push(d.clone()) }
+    all
 }
 
 pub fn main() -> u8 {
@@ -50,7 +52,9 @@ priv fn start() needs {
         base_url: values.text("auth.public-base-url") catch { e => fail not_started("$e") },
         proxies: (values.int("auth.proxies") catch { e => fail not_started("$e") }).to_u64(),
     }
+    let cors = seroni.http.settings.cors_of(values) catch { e => fail not_started("$e") }
     let problems = sign_in.problems(local)
+    for p in cors.problems() { problems.push(p.clone()) }
     if !problems.is_empty() { fail not_started(std.text.join(problems, "\n  ")) }
     let workers = (values.int("http.workers") catch { e => fail not_started("$e") }).to_u64()
     let port = (values.int("http.port") catch { e => fail not_started("$e") }).to_u16()
@@ -68,7 +72,7 @@ priv fn start() needs {
     let client = http.ClientFetchConfig.default()
     client.allow_http = local
     client.allow_private_ips = local
-    provide { http.DnsLookup } {
+    provide { http.DnsLookup, seroni.http.CrossOrigin.Allow(cors), seroni.http.Limiters.Memory(100000) } {
         provide { http.ClientFetch(client) } {
             provide { seroni.auth.Platform.Remote(issuer.clone()), seroni.auth.Permissions.ByRole(grants()), seroni.auth.database.Store(pool), OrdersApi(pool) } {
                 provide { seroni.auth.Keys.Remote } {

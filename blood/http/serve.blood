@@ -16,7 +16,7 @@ priv const SIGNAL_CHECK: u64 = 100000000
 /// Serves the provided `Api` until SIGTERM or SIGINT, then lets the open requests finish. It does not start
 /// when a route says something wrong about itself.
 pub fn serve(at: Listen)
-    needs { Api, Callers, RequestLog, seroni.Ids, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.tasks.Tasks }
+    needs { Api, Callers, CrossOrigin, Limiters, RequestLog, seroni.Ids, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.tasks.Tasks }
     fails { std.sys.IoError, http.RouteConflict, NoDocument } {
     let problems = operation_problems(Api.routes())
     if !problems.is_empty() { fail NoDocument { problems } }
@@ -56,7 +56,7 @@ priv fn watch(signals: std.sys.SignalWatcher, stop: std.sync.Atomic<bool>) needs
 }
 
 priv fn one_reactor(listener: std.os.Fd, at: Listen, stop: std.sync.Atomic<bool>) -> Option<str>
-    needs { Api, Callers, RequestLog, seroni.Ids, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    needs { Api, Callers, CrossOrigin, Limiters, RequestLog, seroni.Ids, std.sys.Net, std.sys.Poll, std.sys.Clock } {
     provide { Front(Api.routes()) } {
         let options = http.ServeOptions { tick_ms: .Some(100), drain_ms: at.drain_ms }
         http.serve_on(listener, options, |_ms: u64| -> http.TickAction {

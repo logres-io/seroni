@@ -1,0 +1,26 @@
+/// The settings of `seroni.http` that every language names the same. They have a package of their own so that
+/// `seroni.http` needs no access to the environment.
+namespace seroni.http.settings
+
+/// The `http.cors.*` settings.
+pub fn cors() -> Vec<seroni.config.Declared> {
+    [
+        of(seroni.config.list("http.cors.allowed-origins", "Origins (scheme://host[:port]) whose pages may call this service, or *; empty turns CORS off.").or(.List([]))),
+        of(seroni.config.list("http.cors.allowed-methods", "Methods a cross-origin request may use.").or(.List(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]))),
+        of(seroni.config.list("http.cors.allowed-headers", "Request headers a cross-origin request may send.")
+            .or(.List(["Authorization", "Content-Type", "DPoP", "Idempotency-Key", "Last-Event-ID", "X-Correlation-Id", "traceparent", "tracestate"]))),
+        of(seroni.config.list("http.cors.exposed-headers", "Response headers a cross-origin page may read.").or(.List(["X-Correlation-Id", "Idempotency-Replayed", "traceparent"]))),
+        of(seroni.config.duration("http.cors.max-age", "How long a browser may keep a preflight's answer.").or(.Duration(600000000000))),
+    ]
+}
+
+priv fn of(move s: seroni.config.Setting) -> seroni.config.Declared { seroni.config.Declared { module: "http", setting: s } }
+
+/// Reads those settings.
+pub fn cors_of(values: seroni.config.Values) -> seroni.http.Cors fails { seroni.config.Unset } {
+    seroni.http.Cors {
+        origins: values.list("http.cors.allowed-origins")?, methods: values.list("http.cors.allowed-methods")?,
+        headers: values.list("http.cors.allowed-headers")?, exposed: values.list("http.cors.exposed-headers")?,
+        max_age_s: values.duration("http.cors.max-age")? / 1000000000,
+    }
+}

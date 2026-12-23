@@ -30,7 +30,7 @@ pub layer RequestLog.Stderr: RequestLog needs { std.sys.Stdio } { fn line(text: 
 pub layer RequestLog.Quiet: RequestLog { fn line(text: str) {} }
 
 /// The front of the provided `Api`. Give it the api's own routes: `Front(seroni.http.Api.routes())`.
-pub layer Front(move routes: Vec<Route>): http.App needs { Api, Callers, RequestLog, seroni.Ids, std.sys.Clock } {
+pub layer Front(move routes: Vec<Route>): http.App needs { Api, Callers, CrossOrigin, Limiters, RequestLog, seroni.Ids, std.sys.Clock } {
     let table: Vec<Route> = move routes
 
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
@@ -42,14 +42,18 @@ pub layer Front(move routes: Vec<Route>): http.App needs { Api, Callers, Request
         let correlation = correlation_of(req)
         let code = ""
         let head = Head.of(req)
-        let cookies: Vec<str> = []
-        let response = answer(table, req, head, correlation, mut cookies) catch {
-            r => {
-                code = " code=${r.code}"
-                refusal(r, head)
+        let cross = CrossOrigin.answer(head)
+        // Headers that every answer to this request carries, a refusal too.
+        let extra = cross.headers.clone()
+        let response = if cross.preflight { http.Response.no_content() } else {
+            answer(table, req, head, correlation, mut extra) catch {
+                r => {
+                    code = " code=${r.code}"
+                    refusal(r, head)
+                }
             }
         }
-        for c in cookies { response = response.with_added_header("Set-Cookie", c) }
+        for (name, value) in extra { response = response.with_added_header(name, value) }
         let ms = (std.sys.Clock.now() - started) / 1000000
         let pattern = if req.pattern.is_empty() { "-" } else { req.pattern.clone() }
         RequestLog.line("request method=${http.method_name(req.method())} route=$pattern status=${response.status} ms=$ms correlation=$correlation$code")
@@ -75,16 +79,17 @@ priv fn correlation_of(req: http.Request) -> str needs { seroni.Ids } {
     seroni.Ids.next()
 }
 
-priv fn answer(table: Vec<Route>, req: http.Request, head: Head, correlation: str, mut cookies: Vec<str>) -> http.Response
-    needs { Api, Callers, RequestLog } fails { Refused } {
+priv fn answer(table: Vec<Route>, req: http.Request, head: Head, correlation: str, mut extra: Vec<(str, str)>) -> http.Response
+    needs { Api, Callers, Limiters, RequestLog } fails { Refused } {
     if req.match_status == 405 { return other_method(req) }
     if req.match_status != 200 || req.route_id.to_u64() >= table.len() { fail Refused.new(404, "NOT_FOUND", "no route for this path") }
-    serve_route(table[req.route_id.to_u64()], req, head, correlation, mut cookies)?
+    serve_route(table[req.route_id.to_u64()], req, head, correlation, mut extra)?
 }
 
-priv fn serve_route(route: Route, req: http.Request, head: Head, correlation: str, mut cookies: Vec<str>) -> http.Response
-    needs { Api, Callers, RequestLog } fails { Refused } {
-    let context = admit(route, head, correlation, mut cookies)?
+priv fn serve_route(route: Route, req: http.Request, head: Head, correlation: str, mut extra: Vec<(str, str)>) -> http.Response
+    needs { Api, Callers, Limiters, RequestLog } fails { Refused } {
+    let context = admit(route, head, correlation, mut extra)?
+    if route.limit is .Some(l) { for h in check_limit(l, limit_key(l.by, head, context), .Default)? { extra.push(h.clone()) } }
     if req.body_bytes().len > route.max_body { fail Refused.new(413, "PAYLOAD_TOO_LARGE", "request body is too large") }
     let params = params_of(route, req)?
     let query = query_of(req)?
@@ -106,10 +111,10 @@ priv fn serve_route(route: Route, req: http.Request, head: Head, correlation: st
 }
 
 /// Resolves the caller when the route wants one, and checks what the route asks of them.
-priv fn admit(route: Route, head: Head, correlation: str, mut cookies: Vec<str>) -> Option<seroni.Context> needs { Callers } fails { Refused } {
+priv fn admit(route: Route, head: Head, correlation: str, mut extra: Vec<(str, str)>) -> Option<seroni.Context> needs { Callers } fails { Refused } {
     if route.access == .Public { return .None }
     let caller = Callers.resolve(head)?
-    for c in caller.cookies { cookies.push(c.clone()) }
+    for c in caller.cookies { extra.push(("Set-Cookie", c.clone())) }
     let cx = caller.context.clone()
     cx.correlation = correlation.clone()
     match route.access {

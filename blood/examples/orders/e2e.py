@@ -99,7 +99,7 @@ def check(what, got, want):
 
 
 env = {**os.environ, "APP_ENV": "local", "HTTP_PORT": str(PORT), "DATABASE_INSTANCES_MAIN_URL": DATABASE, "AUTH_ISSUER": ISSUER,
-       "AUTH_CLIENT_ID": "app-1", "AUTH_CLIENT_SECRET": "s3cret/+", "AUTH_PUBLIC_BASE_URL": APP, "AUTH_PROXIES": "0"}
+       "AUTH_CLIENT_ID": "app-1", "AUTH_CLIENT_SECRET": "s3cret/+", "AUTH_PUBLIC_BASE_URL": APP, "AUTH_PROXIES": "0", "HTTP_CORS_ALLOWED_ORIGINS": "https://pages.test"}
 log = open(os.path.join(work.name, "log"), "w+")
 service = subprocess.Popen([BINARY], env=env, cwd=work.name, stdout=log, stderr=log)
 try:
@@ -157,6 +157,29 @@ try:
     bearer = "Bearer " + token({"aud": ISSUER, "token_use": "api", "scope": "orders:order:read"})
     check("a bearer token still reads", Browser().ask("GET", "/orders", Authorization=bearer)[0], 200)
     check("and may not write", Browser().ask("POST", "/orders", {"customer": "A", "quantity": 1}, Authorization=bearer)[0], 403)
+
+    def raw(method, path, **headers):
+        c = http.client.HTTPConnection("127.0.0.1", PORT, timeout=15)
+        c.request(method, path, None, {k.replace("_", "-"): v for k, v in headers.items()})
+        r = c.getresponse()
+        r.read()
+        c.close()
+        return r
+
+    pre = raw("OPTIONS", "/orders", Origin="https://pages.test", Access_Control_Request_Method="POST")
+    check("a preflight from an allowed origin", (pre.status, pre.headers["Access-Control-Allow-Origin"], pre.headers["Access-Control-Max-Age"]), (204, "https://pages.test", "600"))
+    check("no credentials for it", pre.headers["Access-Control-Allow-Credentials"], None)
+    check("nothing for another origin", raw("OPTIONS", "/orders", Origin="https://evil.test", Access_Control_Request_Method="POST").headers["Access-Control-Allow-Origin"], None)
+    placer = "Bearer " + token({"aud": ISSUER, "token_use": "api", "scope": "orders:order:*", "clients": ["clt_9:busy"]})
+    # Several connections, so several of the service's workers: they share one budget.
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(8) as pool:
+        got = list(pool.map(lambda _: Browser().ask("POST", "/orders", {"customer": "A", "quantity": 1}, Authorization=placer)[0], range(80)))
+    check("a client that places too many orders is stopped", (50 <= got.count(201) <= 55, got.count(201) + got.count(429)), (True, 80))
+    other = "Bearer " + token({"aud": ISSUER, "token_use": "api", "scope": "orders:order:*", "clients": ["clt_8:quiet"]})
+    check("another client is not", Browser().ask("POST", "/orders", {"customer": "A", "quantity": 1}, Authorization=other)[0], 201)
+    tries = [Browser().ask("GET", "/auth/login")[0] for _ in range(21)]
+    check("sign-in attempts are limited", tries[-1], 429)
 finally:
     service.terminate()
     check("it stops cleanly", service.wait(20), 0)

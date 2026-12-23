@@ -7,7 +7,8 @@ Experimental. Built on Blood 0.0.19, which is a pre-alpha: do not run it in prod
 | `core` (`seroni`) | ids, errors, the request context |
 | `config` (`seroni.config`) | declared settings, `.env` files, every problem at once |
 | `data` (`seroni.data`) | use cases, the runner, the outbox, migrations; PostgreSQL |
-| `http` (`seroni.http`) | routes with their access rule, checked parameters and bodies, the error envelope, OpenAPI, the server |
+| `http` (`seroni.http`) | routes with their access rule, checked parameters and bodies, the error envelope, OpenAPI, rate limits, CORS, the server |
+| `http-settings` (`seroni.http.settings`) | the `http.cors.*` settings |
 | `auth` (`seroni.auth`) | the platform's tokens (RS256), browser sign-in, sessions, the rules against other sites |
 | `auth-database` (`seroni.auth.database`) | sessions in PostgreSQL |
 | `examples/orders` | a small service with all of it |
@@ -38,6 +39,14 @@ Pick a store: `seroni.auth.database.Store(pool)`, `seroni.auth.Store.Memory` (on
 A session has roles and no permissions of its own: `seroni.auth.Permissions.ByRole(table)` says what each role
 may do.
 
+## Rate limits and CORS
+
+`route.rate(seroni.http.Limit { name: "place-order", policy: seroni.http.per_minute(300), by: .Client })` limits a
+route. `Limiters.Memory` keeps the budgets in one process: with several instances each has its own. For a policy
+that is looked up for each request, the handler calls `seroni.http.check_limit` itself.
+
+CORS is off until `http.cors.allowed-origins` names an origin. Credentials are never allowed.
+
 ## How it differs from the other languages
 
 - **A use case is pure.** A Blood trait cannot reach the outside world, so `load` returns statements and
@@ -64,6 +73,8 @@ may do.
 | `auth/spelling.json` | segments, access tokens, sealed cookies | field tokens are not built |
 | `auth/issued-before.json` | sealed cookies | field tokens are not built |
 | `auth/login-failure.json` | every case | |
+| `ratelimit/gcra.json` | every step, policy and name | |
+| `ratelimit/http.json` | 99 requests | four odd spellings of an address (`1.2.3`, `2130706433`, leading zeros, a numeric zone) are refused; Java reads them |
 | `openapi/fixture.json`, `openapi/auth.json` | byte for byte | |
 | `auth/mldsa-token.json` | RS256 as written | ML-DSA-65 tokens are refused with `alg` |
 
@@ -73,13 +84,13 @@ may do.
   can catch it. The other languages answer `500` and go on. Run more than one instance.
 - **A malformed `%` escape in a path** is refused by Blood's own parser, with a plain `400` and no envelope. So is
   a body over 1 MiB (`413`).
-- **A handler cannot see the caller's address.** Blood does not pass it on. Sign-in attempts are counted by
-  `X-Forwarded-For`, so set `auth.proxies` to the number of proxies in front. With 0, all callers share one
-  budget of 20 a minute, and one caller can use it up for everyone.
+- **A handler cannot see the caller's address.** Blood does not pass it on. A limit by address, the sign-in's
+  included, reads `X-Forwarded-For`, so say how many proxies are in front (`auth.proxies` for the sign-in). Without
+  one, all callers share one budget, and one caller can use it up for everyone.
 - **JSON names are said twice.** A field or variant renamed with `std.Json(rename: ..)` still has its own name in
   the document; `Described(name: ..)` exists for variants only. Do not rename fields.
 - **An error status that the document does not list** is answered without a warning in the log.
 - **No ML-DSA-65.** Blood does not have it. The platform must sign this application's tokens with RS256.
 - **Blood's cryptography and TLS are unaudited**, TLS is 1.3 only, and it dials IPv4 only.
-- Not built: operation groups, field-worker tokens, form posts, CORS, general rate limits, idempotency keys, push,
+- Not built: operation groups, field-worker tokens, form posts, a Redis limiter, limiter metrics, idempotency keys, push,
   mail, workflows, tracing, warnings about legacy setting names, dispatch job timers, pools and connection codes.

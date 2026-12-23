@@ -6,10 +6,8 @@ priv const HINT_SECONDS: i64 = 2592000
 
 /// Adds the sign-in to an application: its own routes first, then those of the `Api` it is provided inside.
 pub layer WithSignIn(sign_in: SignIn): seroni.http.Api needs {
-    seroni.http.Api, Store, Platform, Keys, Permissions, seroni.http.RequestLog, http.Client, std.sys.Clock, std.sys.Random
+    seroni.http.Api, seroni.http.Limiters, Store, Platform, Keys, Permissions, seroni.http.RequestLog, http.Client, std.sys.Clock, std.sys.Random
 } {
-    let budget: std.sync.Shared<std.sync.Mutex<Vec<ratelimit.KeyedLimiter<str>>>> = std.sync.Shared.new_mutex<Vec<ratelimit.KeyedLimiter<str>>>([])
-
     fn routes() -> Vec<seroni.http.Route> {
         let out = routes()
         for r in inner_routes() { out.push(r.clone()) }
@@ -17,8 +15,8 @@ pub layer WithSignIn(sign_in: SignIn): seroni.http.Api needs {
     }
     fn handle(call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } {
         match call.route {
-            "auth.login" => { if over_budget(sign_in, call, budget)? is .Some(r) { return r }; login(sign_in, call)? }
-            "auth.callback" => { if over_budget(sign_in, call, budget)? is .Some(r) { return r }; callback(sign_in, call)? }
+            "auth.login" => { if over_budget(sign_in, call)? is .Some(r) { return r }; login(sign_in, call)? }
+            "auth.callback" => { if over_budget(sign_in, call)? is .Some(r) { return r }; callback(sign_in, call)? }
             "getAuthSession" => session_view(sign_in, call)?
             "logout" => logout(sign_in, call)?
             _ => inner_handle(call)?
@@ -31,38 +29,15 @@ priv fn inner_handle(call: seroni.http.Call) -> http.Response needs { seroni.htt
     seroni.http.Api.handle(call)?
 }
 
-/// Takes one request of `who` from the budget, made when it is first needed. The answer is how long to wait,
-/// or 0. The cap on addresses keeps made-up ones from filling the memory.
-priv fn spend(mut budget: Vec<ratelimit.KeyedLimiter<str>>, per_minute: u64, who: str, now: u64) -> u64 fails { ratelimit.Error } {
-    if budget.is_empty() {
-        budget.push(ratelimit.KeyedLimiter.new<str>(ratelimit.KeyedConfig { rate: ratelimit.Rate.per_minute(per_minute), burst: per_minute, max_keys: 100000 })?)
-    }
-    match budget[0].check(who, now)? {
-        .Allowed => 0
-        .Denied { retry_after_ns } => retry_after_ns
-        .ExceedsBurst => 60000000000
-    }
-}
-
 /// Counts a request that starts work at the platform, and answers it when its address sent too many.
-priv fn over_budget(s: SignIn, call: seroni.http.Call, budget: std.sync.Shared<std.sync.Mutex<Vec<ratelimit.KeyedLimiter<str>>>>) -> Option<http.Response>
-    needs { seroni.http.RequestLog, std.sys.Clock } fails { seroni.http.Refused } {
-    let now = std.sys.Clock.now()
-    let who = address(s, call.head)
-    // A budget that cannot count another address lets nobody new in.
-    let wait = std.sync.Shared.with_mutex(budget, { mut b => spend(mut b, s.per_minute, who, now) catch { _ => 60000000000 } })
-    if wait == 0 { return .None }
-    let r = seroni.http.Refused.new(429, "RATE_LIMITED", "too many sign-in attempts")
-    if s.failure_page is .None || !call.head.is_navigation() { r = r.with_header("Retry-After", "${(wait + 999999999) / 1000000000}") }
-    .Some(failed(s, call.head, r)?)
-}
-
-/// The caller's address: the entry the outermost of our own proxies added.
-priv fn address(s: SignIn, head: seroni.http.Head) -> str {
-    let hops: Vec<str> = []
-    for (k, v) in head.headers { if k == "x-forwarded-for" { for hop in v.split(",") { hops.push(hop.trim()) } } }
-    if s.proxies == 0 || hops.len() < s.proxies { return "" }
-    hops[hops.len() - s.proxies].clone()
+priv fn over_budget(s: SignIn, call: seroni.http.Call) -> Option<http.Response>
+    needs { seroni.http.Limiters, seroni.http.RequestLog } fails { seroni.http.Refused } {
+    let key = seroni.http.forwarded_key(call.head, s.proxies)
+    let r = try seroni.http.check_limit(s.attempts(), key, .Default)
+    match r {
+        .Ok(_) => .None
+        .Err(r) => .Some(failed(s, call.head, r)?)
+    }
 }
 
 /// The answer of a sign-in that failed: the failure page for a browser that opens one, else JSON.
@@ -72,7 +47,8 @@ priv fn failed(s: SignIn, head: seroni.http.Head, r: seroni.http.Refused) -> htt
         let to = ""
         std.url.push_with_query(mut to, page, "error", r.code)
         let out = http.Response.empty(302).with_header("Location", to).with_header("Cache-Control", "no-store")
-        for (name, value) in r.headers { out = out.with_added_header(name, value) }
+        // A browser that follows a redirect has no use for Retry-After.
+        for (name, value) in r.headers { if name != "Retry-After" { out = out.with_added_header(name, value) } }
         return out
     }
     if r.status == 429 { fail r.clone() }

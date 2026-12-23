@@ -1,0 +1,224 @@
+/// conformance/ratelimit: the decisions (`gcra.json`), and the answers and keys (`http.json`).
+namespace seroni.http.rates
+
+shareable service Hands { fn set(ns: i64) }
+layer Pinned: std.sys.Clock, Hands {
+    let at: std.sync.Atomic<i64> = std.sync.Atomic.new<i64>(0)
+    fn set(ns: i64) { std.sync.Atomic.store(at, ns, .Release) }
+    fn now() -> u64 { std.sync.Atomic.load(at, .Acquire).to_u64() }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: std.sync.Atomic.load(at, .Acquire) } }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
+    fn sleep(_d: std.time.Duration) {}
+}
+layer Broken: seroni.http.Limiters {
+    fn take(_l: str, _k: str, _c: i64, _p: seroni.http.Policy) -> seroni.http.Decision fails { seroni.http.LimiterDown } { fail seroni.http.LimiterDown { why: "down" } }
+}
+
+priv fn policy_of(c: std.json.Cursor) -> seroni.http.Policy fails { std.json.Bad } {
+    seroni.http.Policy { limit: c.field("limit")?.as_i64()?, period_ns: c.field("periodNanos")?.as_i64()?, burst: c.field("burst")?.as_i64()? }
+}
+
+test "conformance ratelimit gcra: every step, policy and name" {
+    provide { std.sys.Host } {
+        let doc = std.json.Cursor.new(std.sys.Fs.read_text("../conformance/ratelimit/gcra.json")?)
+        let wrong: Vec<str> = []
+        let steps: u64 = 0
+        let scenarios = doc.field("scenarios")?
+        while scenarios.next_elem()? is .Some(s) {
+            let base = policy_of(s.field("policy")?)?
+            provide { Pinned } { provide { seroni.http.Limiters.Memory(s.field("maxKeys")?.as_u64()?) } {
+                let list = s.field("steps")?
+                while list.next_elem()? is .Some(x) {
+                    steps += 1
+                    Hands.set(x.field("at")?.as_i64()?)
+                    let policy = match x.opt_field("policy")? { .Some(p) => policy_of(p)?, .None => base }
+                    let cost = x.field("cost")?.as_i64()?
+                    let want = x.field("expect")?
+                    let limit = seroni.http.Limit { name: "x", policy, by: .Everyone, cost }
+                    let got = if !limit.problem().is_empty() { "error" } else {
+                        match seroni.http.Limiters.take("x", x.field("key")?.as_str()?, cost, policy)? {
+                            .Allowed { remaining, reset_ns } => "allowed $remaining $reset_ns"
+                            .Limited { retry_ns, reset_ns } => "limited $retry_ns $reset_ns"
+                        }
+                    }
+                    let expected = match want.field("result")?.as_str()? {
+                        "allowed" => "allowed ${want.field("remaining")?.as_i64()?} ${want.field("resetAfterNanos")?.as_i64()?}"
+                        "limited" => "limited ${want.field("retryAfterNanos")?.as_i64()?} ${want.field("resetAfterNanos")?.as_i64()?}"
+                        _ => "error"
+                    }
+                    if got != expected { wrong.push("${s.field("name")?.as_str()?}: $got, not $expected") }
+                }
+            } }
+        }
+        let checks = doc.field("policyChecks")?
+        while checks.next_elem()? is .Some(c) {
+            let p = policy_of(c.field("policy")?)?
+            if p.problem().is_empty() != c.field("accepted")?.as_bool()? { wrong.push("$p") }
+        }
+        let names = doc.field("names")?
+        while names.next_elem()? is .Some(c) {
+            let l = seroni.http.Limit { name: c.field("name")?.as_str()?, policy: seroni.http.per_second(1), by: .Everyone }
+            if l.problem().is_empty() != c.field("accepted")?.as_bool()? { wrong.push("name ${l.name}") }
+        }
+        assert wrong == []
+        assert steps == 91
+    }
+}
+
+/// The policy that a test header asks for.
+priv fn choice_of(h: str) -> seroni.http.Choice {
+    match h {
+        "" | "null" => .Default
+        "throw" => .Unknown("the lookup failed")
+        "unlimited" => .Unlimited
+        _ => {
+            let n = [std.text.parse_i64(p) ?? 0 for p in h.split("/")]
+            .Own(seroni.http.Policy { limit: n[0], period_ns: n[1] * 1000000, burst: n[2] })
+        }
+    }
+}
+
+/// Blood's parser of addresses is stricter than Java's: these spellings are no address here.
+priv fn stricter_here(address: str) -> bool { address == "010.001.001.001" || address == "1.2.3" || address == "2130706433" || address == "fe80::1%1" }
+
+test "conformance ratelimit http: every answer and key" {
+    provide { std.sys.Host, seroni.http.RequestLog.Quiet } {
+        let cases = std.json.Cursor.new(std.sys.Fs.read_text("../conformance/ratelimit/http.json")?).field("cases")?
+        let wrong: Vec<str> = []
+        let requests: u64 = 0
+        let stricter: u64 = 0
+        while cases.next_elem()? is .Some(c) {
+            let name = c.field("name")?.as_str()?
+            let resolver = c.field("resolver")?.as_str()?
+            let trusted = c.opt_u64("trusted")? ?? 0
+            let policy = match c.opt_field("policy")? { .Some(p) => policy_of(p)?, .None => seroni.http.per_second(1000) }
+            let limit = seroni.http.Limit {
+                name: "x", policy, by: if resolver == "forwardedFor" { .Address { proxies: trusted } } else { .Everyone },
+                cost: c.opt_i64("cost")? ?? 1, headers: c.opt_bool("headers")? ?? true, deny: (c.opt_str("onStoreFailure")? ?? "") == "DENY",
+            }
+            if c.opt_str("buildError")? is .Some(_) {
+                if limit.problem().is_empty() { wrong.push("$name: built") }
+                continue
+            }
+            if !limit.problem().is_empty() { wrong.push("$name: ${limit.problem()}") }
+            let down = c.opt_bool("storeDown")? ?? false
+            provide { Pinned } { provide { seroni.http.Limiters.Memory(100000) } {
+                let (sent, wanted) = (c.field("requests")?, c.field("expect")?)
+                while sent.next_elem()? is .Some(r) {
+                    let want = wanted.next_elem()? ?? r
+                    requests += 1
+                    Hands.set(r.field("at")?.as_i64()?)
+                    let head = seroni.http.Head { method: "GET", path: "/", query: "" }
+                    let list = r.field("headers")?
+                    while list.next_elem()? is .Some(h) { head.headers.push((std.text.ascii_lower_str(h.index(0)?.as_str()?), h.index(1)?.as_str()?)) }
+                    let remote = r.opt_str("remote")? ?? ""
+                    let key: Option<str> = match resolver {
+                        "literal" => head.header("x-test-key")
+                        "header" => seroni.http.limit_key(.Header(c.field("headerName")?.as_str()?), head, .None)
+                        "clientAddress" => seroni.http.address_key(remote)
+                        _ => match seroni.http.limit_key(limit.by, head, .None) { .Some(k) => .Some(k), .None => seroni.http.address_key(remote) }
+                    }
+                    if stricter_here(remote) {
+                        stricter += 1
+                        if key is .Some(_) { wrong.push("$name: $remote is an address") }
+                        continue
+                    }
+                    if want.opt_str("key")? is .Some(k) && k != seroni.http.bucket_key(key) { wrong.push("$name: the key is ${seroni.http.bucket_key(key)}, not $k") }
+                    let choice = choice_of(head.header("x-test-policy") ?? "")
+                    let answer = if down { provide { Broken } { ask(limit, key, choice) } } else { ask(limit, key, choice) }
+                    let expected = "${want.field("status")?.as_u64()?}"
+                    if want.opt_field("headers")? is .Some(hs) {
+                        for h in ["Retry-After", "RateLimit-Limit", "RateLimit-Remaining", "RateLimit-Reset"] { if hs.opt_str(h)? is .Some(v) { expected.push(" $h=$v") } }
+                    }
+                    if answer != expected { wrong.push("$name: $answer, not $expected") }
+                }
+            } }
+        }
+        assert wrong == []
+        assert requests == 99
+        assert stricter == 4
+    }
+}
+
+priv fn ask(l: seroni.http.Limit, key: Option<str>, choice: seroni.http.Choice) -> str needs { seroni.http.Limiters, seroni.http.RequestLog } {
+    let r = try seroni.http.check_limit(l, key, choice)
+    let (status, headers): (u16, Vec<(str, str)>) = match r { .Ok(h) => (200, h.clone()), .Err(e) => (e.status, e.headers.clone()) }
+    let out = "$status"
+    for (k, v) in headers { out.push(" $k=$v") }
+    out
+}
+
+layer Small: seroni.http.Api {
+    fn routes() -> Vec<seroni.http.Route> {
+        let all = seroni.http.Limit { name: "all", policy: seroni.http.per_minute(2), by: .Everyone }
+        [
+            seroni.http.get("a", "/a", .Public).query(seroni.http.int32("n")).answers_nothing().rate(all.clone()),
+            seroni.http.get("mine", "/mine", .Caller).rate(seroni.http.Limit { name: "mine", policy: seroni.http.per_minute(1), by: .Client }),
+        ]
+    }
+    fn handle(_call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } { http.Response.no_content() }
+}
+layer ByHeader: seroni.http.Callers {
+    fn resolve(head: seroni.http.Head) -> seroni.http.Caller fails { seroni.http.Refused } {
+        let client = match head.header("x-client") { .Some(c) => c, .None => fail seroni.http.unauthenticated("no credentials") }
+        seroni.http.Caller { context: seroni.Context { client, correlation: "", principal: .Some("p") }, cookies: ["s=1"] }
+    }
+    fn sign_in() -> Option<str> { .None }
+}
+priv fn call(line: str, headers: [str]) -> seroni.http.Answer
+    needs { seroni.http.Api, seroni.http.Callers, seroni.http.CrossOrigin, seroni.http.Limiters, seroni.http.RequestLog, seroni.Ids, std.sys.Clock } {
+    let wire = "$line HTTP/1.1\r\nHost: api.test\r\n"
+    for h in headers { wire.push("$h\r\n") }
+    seroni.http.read_answer(seroni.http.send("$wire\r\n") ?? "HTTP/1.1 998 routes\r\n\r\n")
+}
+priv fn rules(origins: [str]) -> seroni.http.Cors {
+    seroni.http.Cors { origins: origins.to_vec(), methods: ["GET", "POST"], headers: ["Authorization"], exposed: ["X-Correlation-Id"], max_age_s: 600 }
+}
+
+test "a route's limit: its headers on refusals too, and a budget for each client" {
+    provide { std.sys.Host, seroni.Ids.Live, seroni.http.RequestLog.Quiet, seroni.http.CrossOrigin.Off, seroni.http.Limiters.Memory(100), ByHeader, Small } {
+        let bad = call("GET /a", [])
+        assert bad.status == 400 && bad.header("ratelimit-remaining") == "1"
+        assert call("GET /a?n=1", []).status == 204
+        let over = call("GET /a?n=1", [])
+        assert over.status == 429 && over.header("retry-after") == "30" && over.body == "{\"error\":\"RATE_LIMITED\",\"message\":\"too many requests\"}"
+        assert over.all("ratelimit-limit") == ["2"]
+        assert call("GET /mine", ["X-Client: acme"]).status == 204
+        let again = call("GET /mine", ["X-Client: acme"])
+        assert again.status == 429 && again.header("set-cookie") == "s=1"
+        assert call("GET /mine", ["X-Client: other"]).status == 204
+        assert call("GET /mine", []).status == 401
+    }
+}
+
+test "cross-origin requests: allowed origins, preflights, and no credentials" {
+    provide { std.sys.Host, seroni.Ids.Live, seroni.http.RequestLog.Quiet, seroni.http.Limiters.Memory(100), ByHeader, Small } {
+        provide { seroni.http.CrossOrigin.Allow(rules(["https://app.test"])) } {
+            // Answered without a caller, and for a path that needs one.
+            let pre = call("OPTIONS /mine", ["Origin: https://app.test", "Access-Control-Request-Method: GET"])
+            assert pre.status == 204
+            assert pre.header("access-control-allow-origin") == "https://app.test"
+            assert pre.header("access-control-allow-methods") == "GET, POST"
+            assert pre.header("access-control-allow-headers") == "Authorization"
+            assert pre.header("access-control-max-age") == "600"
+            // An error can be read by the page too.
+            let refused = call("GET /mine", ["Origin: https://app.test"])
+            assert refused.status == 401 && refused.header("access-control-allow-origin") == "https://app.test"
+            assert refused.header("access-control-expose-headers") == "X-Correlation-Id"
+            for origin in ["https://evil.test", "http://app.test", "https://app.test:8443", "https://app.test.evil.test", "null", "HTTPS://APP.TEST"] {
+                let other = call("GET /mine", ["Origin: $origin"])
+                assert other.header("access-control-allow-origin").is_empty() && other.header("vary") == "Origin"
+                assert call("OPTIONS /mine", ["Origin: $origin", "Access-Control-Request-Method: GET"]).header("access-control-allow-methods").is_empty()
+            }
+            for a in [pre, refused] { assert a.header("access-control-allow-credentials").is_empty() }
+        }
+        provide { seroni.http.CrossOrigin.Allow(rules(["*"])) } { assert call("GET /mine", ["Origin: https://any.test"]).header("access-control-allow-origin") == "*" }
+        provide { seroni.http.CrossOrigin.Allow(rules([])) } {
+            let off = call("GET /mine", ["Origin: https://app.test"])
+            assert off.header("vary").is_empty() && off.header("access-control-allow-origin").is_empty()
+        }
+    }
+    assert rules(["https://app.test", "http://localhost:3000"]).problems() == []
+    for bad in ["app.test", "https://app.test/", "https://app.test/x", "ftp://app.test", "https://", "https://u@app.test", "https://*.app.test?"] { assert rules([bad.clone()]).problems().len() == 1 }
+    assert rules(["*", "https://app.test"]).problems().len() == 1
+}

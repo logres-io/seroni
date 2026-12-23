@@ -1,0 +1,64 @@
+/// Pages of other origins that may call the service (http contract 13.4). Credentials are never allowed: such
+/// a page sends a bearer token, and a session cookie is of no use to it.
+namespace seroni.http
+
+pub struct Cors {
+    /// `scheme://host[:port]`, or `*` alone. None of them: off.
+    pub origins: Vec<str>,
+    pub methods: Vec<str>,
+    pub headers: Vec<str>,
+    /// What a page may read of an answer.
+    pub exposed: Vec<str>,
+    /// How long a browser may keep the answer to a preflight.
+    pub max_age_s: i64 = 600,
+}
+
+pub fn Cors.problems(c: Cors) -> Vec<str> {
+    let out: Vec<str> = []
+    for o in c.origins {
+        if o == "*" {
+            if c.origins.len() > 1 { out.push("http.cors.allowed-origins: * allows any origin and cannot be listed with others") }
+        } else if !is_origin(o) { out.push("http.cors.allowed-origins: '$o' is not an origin: scheme://host[:port], nothing after it") }
+    }
+    for m in c.methods {
+        if !["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"].to_vec().contains(m) { out.push("http.cors.allowed-methods: '$m' is not a method") }
+    }
+    for (key, names) in [("allowed-headers", c.headers.clone()), ("exposed-headers", c.exposed.clone())] {
+        for n in names { if !matches("[A-Za-z0-9!#$$%&'*+.^_`|~-]+", n) { out.push("http.cors.$key: '$n' is not a header name") } }
+    }
+    if c.max_age_s < 0 || c.max_age_s > 86400 { out.push("http.cors.max-age: must be from 0 to 24 hours") }
+    out
+}
+
+priv fn is_origin(o: str) -> bool {
+    if (!o.starts_with("http://") && !o.starts_with("https://")) || o.split("/").len() != 3 { return false }
+    for part in ["?", "#", "@", " ", "\\"] { if o.contains(part) { return false } }
+    (try http.parse_url(o)) is .Ok(_)
+}
+
+/// What the rules say about one request.
+pub struct CorsAnswer { pub headers: Vec<(str, str)> = [], pub preflight: bool = false }
+
+pub shareable service CrossOrigin { fn answer(head: Head) -> CorsAnswer }
+
+pub layer CrossOrigin.Off: CrossOrigin { fn answer(_head: Head) -> CorsAnswer { CorsAnswer {} } }
+
+pub layer CrossOrigin.Allow(cors: Cors): CrossOrigin {
+    fn answer(head: Head) -> CorsAnswer {
+        if cors.origins.is_empty() { return CorsAnswer {} }
+        let headers: Vec<(str, str)> = [("Vary", "Origin")]
+        let origin = head.header("origin") ?? ""
+        let any = cors.origins[0] == "*"
+        if origin.is_empty() || (!any && !cors.origins.contains(origin)) { return CorsAnswer { headers } }
+        headers.push(("Access-Control-Allow-Origin", if any { "*" } else { origin }))
+        // Answered before anyone asks who is calling: a browser sends no credentials with a preflight.
+        if head.method == "OPTIONS" && head.header("access-control-request-method") is .Some(_) {
+            headers.push(("Access-Control-Allow-Methods", std.text.join(cors.methods, ", ")))
+            if !cors.headers.is_empty() { headers.push(("Access-Control-Allow-Headers", std.text.join(cors.headers, ", "))) }
+            headers.push(("Access-Control-Max-Age", "${cors.max_age_s}"))
+            return CorsAnswer { headers, preflight: true }
+        }
+        if !cors.exposed.is_empty() { headers.push(("Access-Control-Expose-Headers", std.text.join(cors.exposed, ", "))) }
+        CorsAnswer { headers }
+    }
+}

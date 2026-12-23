@@ -22,7 +22,7 @@ pub struct SignIn {
     pub signed_out_page: Option<str> = .None,
     pub lifetimes: Lifetimes = Lifetimes {},
     /// Sign-in requests a minute from one address.
-    pub per_minute: u64 = 20,
+    pub per_minute: i64 = 20,
     /// How many proxies in front of the application add to `X-Forwarded-For`. Blood does not tell a handler
     /// the address of its peer, so with 0 all callers share one budget.
     pub proxies: u64 = 0,
@@ -45,7 +45,14 @@ pub fn SignIn.problems(s: SignIn, local: bool) -> Vec<str> {
     if !is_own_path(s.landing) { out.push("the landing page must be a path of this origin") }
     let l = s.lifetimes
     if l.idle_ms < 1000 || l.absolute_ms < l.idle_ms { out.push("the idle timeout must be a second or more, and not longer than the absolute one") }
+    if !s.attempts().policy.problem().is_empty() { out.push("the sign-in attempts a minute must be from 1 to 1000000") }
+    if s.proxies > 10 { out.push("auth.proxies must be from 0 to 10") }
     out
+}
+
+/// The limit on sign-in requests.
+pub fn SignIn.attempts(s: SignIn) -> seroni.http.Limit {
+    seroni.http.Limit { name: "sign-in", policy: seroni.http.per_minute(s.per_minute), by: .Address { proxies: s.proxies }, headers: false, deny: true }
 }
 
 /// `__Host-` and `Secure` need https, so development over http goes without them.

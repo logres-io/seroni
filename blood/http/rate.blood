@@ -1,0 +1,225 @@
+/// Rate limits (rate-limiting contract): how many requests one caller may send. The algorithm is GCRA, a
+/// bucket of `burst` tokens that fills at `limit` a period, kept as one time for each key.
+namespace seroni.http
+
+@derive(Copy, Eq, Show)
+pub struct Policy { pub limit: i64, pub period_ns: i64, pub burst: i64 }
+
+pub fn per_second(limit: i64) -> Policy { Policy { limit, period_ns: 1000000000, burst: limit } }
+pub fn per_minute(limit: i64) -> Policy { Policy { limit, period_ns: 60000000000, burst: limit } }
+pub fn Policy.with_burst(move p: Policy, burst: i64) -> Policy { p.burst = burst; p }
+
+/// Why a limiter cannot work with this policy, or an empty text.
+pub fn Policy.problem(p: Policy) -> str {
+    if p.limit < 1 || p.limit > 1000000 || p.burst < 1 || p.burst > 1000000 { return "limit and burst must be from 1 to 1000000" }
+    if p.period_ns < 1000000 || p.period_ns > 86400000000000 { return "the period must be from 1 ms to 1 day" }
+    let each = p.period_ns / p.limit
+    if each < 1000 { return "there must be at least 1 microsecond for each request" }
+    if each > 2305843009213693951 / p.burst { return "the burst takes too long to fill again" }
+    ""
+}
+
+@derive(Copy, Eq, Show)
+pub enum Decision { Allowed { remaining: i64, reset_ns: i64 }, Limited { retry_ns: i64, reset_ns: i64 } }
+
+/// Decides one request of `cost`, from 1 to the burst. `stored` is when the key's bucket is full again.
+pub fn decide(mut stored: i64, now: i64, cost: i64, p: Policy) -> Decision {
+    let each = p.period_ns / p.limit
+    let window = each * p.burst
+    let capped = stored > now + window
+    let full = std.num.min(std.num.max(stored, now), now + window)
+    let next = full + cost * each
+    if now >= next - window {
+        stored = next
+        return .Allowed { remaining: (now - (next - window)) / each, reset_ns: next - now }
+    }
+    // After a change of policy the bucket may be more than empty; what is over is forgiven.
+    if capped { stored = full }
+    .Limited { retry_ns: next - window - now, reset_ns: full - now }
+}
+
+/// The store did not answer.
+@derive(Eq, Show)
+pub struct LimiterDown { pub why: str }
+
+/// Where the buckets are kept.
+pub shareable service Limiters {
+    fn take(limiter: str, key: str, cost: i64, policy: Policy) -> Decision fails { LimiterDown }
+}
+
+priv struct Buckets { limiter: str, full_at: Map<str, i64>, overflow: i64 = 0, purged: i64 = 0 }
+
+/// In this process only, so each instance of a service has budgets of its own. At most `max_keys` keys for a
+/// limiter; when there are more, the new ones share one bucket.
+pub layer Limiters.Memory(max_keys: u64): Limiters needs { std.sys.Clock } {
+    let all: std.sync.Shared<std.sync.Mutex<Vec<Buckets>>> = std.sync.Shared.new_mutex<Vec<Buckets>>([])
+
+    fn take(limiter: str, key: str, cost: i64, policy: Policy) -> Decision fails { LimiterDown } {
+        let now = std.sys.Clock.now().to_i64()
+        std.sync.Shared.with_mutex(all, { mut list => take_from(mut list, limiter, key, cost, policy, now, max_keys) })
+    }
+}
+
+priv fn take_from(mut list: Vec<Buckets>, limiter: str, key: str, cost: i64, p: Policy, now: i64, max_keys: u64) -> Decision {
+    let at = list.len()
+    for i in 0..list.len() { if list[i].limiter == limiter { at = i } }
+    if at == list.len() { list.push(Buckets { limiter: limiter.clone(), full_at: Map.new(), purged: now - 1000000000 }) }
+    let known = list[at].full_at.lookup(key)
+    if known is .None && list[at].full_at.len() >= max_keys && now - list[at].purged >= 1000000000 {
+        list[at].purged = now
+        for k in list[at].full_at.keys() {
+            if (list[at].full_at.lookup(k) ?? now) <= now { let _ = list[at].full_at.remove(k) }
+        }
+    }
+    if known is .None && list[at].full_at.len() >= max_keys { return decide(mut list[at].overflow, now, cost, p) }
+    let stored = known ?? now
+    let d = decide(mut stored, now, cost, p)
+    list[at].full_at.insert(key.clone(), stored)
+    d
+}
+
+/// Whose requests are counted together.
+@derive(Eq, Show)
+pub enum KeyBy {
+    /// Everyone's.
+    Everyone,
+    /// The address that the outermost of this many of our own proxies wrote in `X-Forwarded-For`. Blood does
+    /// not tell a handler the address of its peer, so a request without that entry shares one bucket with
+    /// every other such request.
+    Address { proxies: u64 },
+    /// A header such as an API key, kept as a hash.
+    Header(str),
+    Client,
+    Principal,
+}
+
+/// A route's limit: `route.rate(seroni.http.Limit { name: "api", policy: seroni.http.per_minute(100), by: .Client })`.
+/// Routes with the same name share their buckets.
+pub struct Limit {
+    pub name: str,
+    pub policy: Policy,
+    pub by: KeyBy,
+    pub cost: i64 = 1,
+    /// Whether answers carry the `RateLimit-*` headers.
+    pub headers: bool = true,
+    /// What happens when the limiter cannot decide: 503, or let the request through.
+    pub deny: bool = false,
+}
+
+pub fn Limit.problem(l: Limit) -> str {
+    if !matches("[a-z][a-z0-9_-]{0,62}", l.name) { return "the limiter name ${l.name} must be a lower-case letter, then lower-case letters, digits, _ and -" }
+    let bad = l.policy.problem()
+    if !bad.is_empty() { return bad }
+    if l.cost < 1 || l.cost > l.policy.burst { return "the cost must be from 1 to the burst" }
+    if l.by is .Address { proxies } && (proxies < 1 || proxies > 10) { return "the number of proxies must be from 1 to 10" }
+    ""
+}
+
+/// The policy of one request, for a limit that is looked up. It must not come from what the caller sent.
+pub enum Choice {
+    /// The limit's own.
+    Default,
+    Own(Policy),
+    Unlimited,
+    /// The lookup failed. The limit's own policy holds, or the answer is 503 with `deny`.
+    Unknown(str),
+}
+
+/// Counts one request, and gives the headers for its answer. A route's `rate` calls it; a handler calls it
+/// itself when it chooses the policy.
+pub fn check_limit(l: Limit, key: Option<str>, choice: Choice) -> Vec<(str, str)> needs { Limiters, RequestLog } fails { Refused } {
+    let policy = l.policy
+    let failed = ""
+    match choice {
+        .Default => {}
+        .Unlimited => return []
+        .Own(p) => {
+            if !p.problem().is_empty() { failed = p.problem() }
+            else if p.burst < l.cost { failed = "its burst is less than the cost" }
+            else { policy = p }
+        }
+        .Unknown(why) => failed = why.clone()
+    }
+    if !failed.is_empty() {
+        RequestLog.line("warning limiter ${l.name} has no policy for a request: $failed")
+        if l.deny { fail unavailable("the rate limit cannot be checked right now") }
+    }
+    let d = Limiters.take(l.name, bucket_key(key), l.cost, policy) catch {
+        e => {
+            RequestLog.line("warning limiter ${l.name} does not work: ${e.why}")
+            if l.deny { fail unavailable("the rate limit cannot be checked right now") }
+            return []
+        }
+    }
+    let (remaining, reset) = match d { .Allowed { remaining, reset_ns } => (remaining, reset_ns), .Limited { reset_ns, .. } => (0i64, reset_ns) }
+    let headers: Vec<(str, str)> = []
+    if l.headers {
+        headers.push(("RateLimit-Limit", "${policy.burst}"))
+        headers.push(("RateLimit-Remaining", "$remaining"))
+        headers.push(("RateLimit-Reset", "${seconds(reset)}"))
+    }
+    if d is .Limited { retry_ns, .. } {
+        let r = Refused.new(429, "RATE_LIMITED", "too many requests").with_header("Retry-After", "${std.num.max(seconds(retry_ns), 1)}")
+        for (name, value) in headers { r = r.with_header(name, value) }
+        fail r
+    }
+    headers
+}
+
+/// Whole seconds, rounded up.
+priv fn seconds(ns: i64) -> i64 { (ns + 999999999) / 1000000000 }
+
+/// A request without a key shares one bucket with every other such request: leaving it out is no way round
+/// the limit.
+pub fn bucket_key(key: Option<str>) -> str {
+    let k = key.clone() ?? ""
+    if k.is_empty() { return "-" }
+    if utf16_len(k) > 200 { "sha256:${std.enc.hex_32(std.crypto.sha256(k))}" } else { k }
+}
+
+pub fn limit_key(by: KeyBy, head: Head, context: Option<seroni.Context>) -> Option<str> {
+    match by {
+        .Everyone => .Some("all")
+        .Address { proxies } => forwarded_key(head, proxies)
+        .Header(name) => match head.header(std.text.ascii_lower_str(name)) {
+            .Some(v) if !v.is_empty() => .Some("h:${std.enc.hex_32(std.crypto.sha256(v))}")
+            _ => .None
+        }
+        .Client => match context { .Some(cx) => .Some(cx.client.clone()), .None => .None }
+        .Principal => match context { .Some(cx) => cx.principal.clone(), .None => .None }
+    }
+}
+
+/// The key of the address that our outermost proxy saw. What is left of it is whatever the caller wrote.
+pub fn forwarded_key(head: Head, proxies: u64) -> Option<str> {
+    let hops: Vec<str> = []
+    for (k, v) in head.headers {
+        if k == "x-forwarded-for" { for hop in v.split(",") { if !hop.trim().is_empty() { hops.push(hop.trim()) } } }
+    }
+    if proxies == 0 || hops.len() < proxies { return .None }
+    address_key(hops[hops.len() - proxies])
+}
+
+/// The key of an address: an IPv6 one counts with its whole /64, which one host commonly has.
+pub fn address_key(address: str) -> Option<str> {
+    let bare = if address.starts_with("[") && address.ends_with("]") { address[1..address.len() - 1].clone() } else { address.clone() }
+    match http.parse_ip(bare) {
+        .Some(ip) => .Some(ip_key(ip))
+        .None => .None
+    }
+}
+priv fn ip_key(ip: http.Ip) -> str {
+    let (hi, lo): (u64, u64) = match ip {
+        .V4 { addr } => (0, 0xffff00000000 + addr.to_u64())
+        .V6 { hi, lo } => (hi, lo)
+    }
+    // An IPv4 address written as IPv6 is that IPv4 address.
+    if hi == 0 && lo >> 32 == 0xffff { return "ip:${(lo >> 24) & 255}.${(lo >> 16) & 255}.${(lo >> 8) & 255}.${lo & 255}" }
+    let digits = "0123456789abcdef"
+    let hex = ""
+    for i in 0..16 {
+        let d = (hi >> (60 - 4 * i)) & 15
+        hex.push(digits[d..d + 1])
+    }
+    "ip6:$hex::/64"
+}

@@ -1,0 +1,13 @@
+/// The settings, read as a service reads them.
+namespace seroni.http.settings.test
+
+test "cors settings: off by default, and with their defaults" {
+    provide { std.sys.Host } {
+        let values = seroni.config.read("/nonexistent", Map.new(), seroni.http.settings.cors(), seroni.config.Rules {})?
+        let c = seroni.http.settings.cors_of(values)?
+        assert c.origins.is_empty()
+        assert c.problems() == []
+        assert c.max_age_s == 600
+        assert std.text.join(c.methods, ",") == "GET,HEAD,POST,PUT,PATCH,DELETE"
+    }
+}

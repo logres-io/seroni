@@ -26,7 +26,8 @@ pub fn routes() -> Vec<seroni.http.Route> {
         seroni.http.get("getOrder", "/orders/{id}", .Permission(READ)).describe("Read an order").tag("orders")
             .answers(200, seroni.http.model<OrderView>()).error(404, "ORDER_NOT_FOUND", "there is no such order"),
         seroni.http.post("placeOrder", "/orders", .Permission(PLACE)).describe("Place an order").tag("orders")
-            .takes(seroni.http.model<NewOrder>()).answers(201, seroni.http.model<OrderView>()),
+            .takes(seroni.http.model<NewOrder>()).answers(201, seroni.http.model<OrderView>())
+            .rate(seroni.http.Limit { name: "place-order", policy: seroni.http.per_minute(300).with_burst(50), by: .Client }),
         seroni.http.post("cancelOrder", "/orders/{id}/cancel", .Permission(CANCEL)).describe("Cancel an order").tag("orders")
             .takes(seroni.http.model<Cancel>()).answers(200, seroni.http.model<OrderView>())
             .error(404, "ORDER_NOT_FOUND", "there is no such order").error(409, "ORDER_SHIPPED", "a shipped order cannot be cancelled"),

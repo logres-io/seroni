@@ -118,6 +118,7 @@ pub fn operation_problems(routes: Vec<Route>) -> Vec<str> {
         let at = "${http.method_name(r.method)} ${r.pattern}"
         if ids.contains(r.id) { out.push("$at: the id ${r.id} is another route's") }
         ids.push(r.id.clone())
+        if r.limit is .Some(l) && !l.problem().is_empty() { out.push("$at: ${l.problem()}") }
         let o = match r.operation { .Some(o) => o.clone(), .None => continue }
         if !matches("[a-z][A-Za-z0-9]*", r.id) { out.push("$at: the id ${r.id} must be a lower-case letter, then letters and digits") }
         for t in o.tags { if !matches("[a-z][a-z0-9-]*", t) { out.push("$at: the tag $t must be lower-case letters, digits and -") } }
