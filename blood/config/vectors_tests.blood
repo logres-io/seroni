@@ -1,0 +1,209 @@
+/// Runs conformance/config/{config,dotenv}.json.
+namespace seroni.config.vectors
+
+priv fn items(c: std.json.Cursor, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let list = c.field(key) catch { _ => return out }
+    while (list.next_elem() catch { _ => return out }) is .Some(e) { out.push(raw(e)) }
+    out
+}
+priv fn raw(c: std.json.Cursor) -> str {
+    let bytes = c.raw() catch { _ => return "" }
+    std.text.from_utf8_slice(bytes) ?? ""
+}
+priv fn text_of(c: std.json.Cursor, key: str) -> Option<str> { c.opt_str(key) ?? .None }
+
+/// The members of the object at `key`: name and JSON text.
+priv fn pairs(c: std.json.Cursor, key: str) -> Vec<(str, str)> fails { std.json.Bad } {
+    let out: Vec<(str, str)> = []
+    if c.opt_field(key)? is .Some(o) {
+        while o.next_field()? is .Some(f) { out.push((f.key_str()?, raw(f.value))) }
+    }
+    out
+}
+priv fn texts(c: std.json.Cursor, key: str) -> Vec<str> fails { std.json.Bad } {
+    let out: Vec<str> = []
+    for i in items(c, key) { out.push(std.json.decode<str>(i)?) }
+    out
+}
+
+/// A list without the white space the vector file is laid out with; anything else as it is.
+priv fn tidy(json: str) -> str {
+    if json.starts_with("[") { std.json.encode(std.json.decode<Vec<str>>(json) ?? []) } else { json.clone() }
+}
+
+priv fn type_of(name: str) -> seroni.config.Type {
+    match name {
+        "string" => .Text
+        "integer" => .Int
+        "long" => .Long
+        "boolean" => .Flag
+        "duration" => .Duration
+        "stringList" => .List
+        "secret" => .Secret
+        _ => .Choice(["FAST", "SLOW_START"])
+    }
+}
+
+/// A value as the vector writes it.
+priv fn shown(v: Option<seroni.config.Value>) -> str {
+    match v {
+        .None => "null"
+        .Some(.Text(s)) => std.json.encode(s)
+        .Some(.Int(n)) => "$n"
+        .Some(.Flag(b)) => "$b"
+        .Some(.Duration(n)) => "\"$n\""
+        .Some(.List(l)) => std.json.encode(l)
+        .Some(.Secret(s)) => std.json.encode(s.reveal())
+    }
+}
+
+test "conformance dotenv: every case" {
+    provide { std.sys.Host } {
+        let doc = std.sys.Fs.read_text("../conformance/config/dotenv.json")?
+        let count: u64 = 0
+        for case in items(std.json.Cursor.new(doc), "cases") {
+            count += 1
+            let c = std.json.Cursor.new(case)
+            let got = seroni.config.parse_dotenv(text_of(c, "text") ?? "?")
+            let want: Vec<str> = []
+            for e in items(c, "entries") { let x = std.json.Cursor.new(e); want.push("${text_of(x, "name") ?? ""}=${text_of(x, "value") ?? ""}") }
+            for e in items(c, "errors") { let x = std.json.Cursor.new(e); want.push("${x.opt_i64("line")? ?? 0}:${text_of(x, "kind") ?? ""}") }
+            let have: Vec<str> = []
+            if got.bad.is_empty() { for e in got.entries { have.push("${e.name}=${e.value}") } }
+            for b in got.bad {
+                let kind = match b.fault {
+                    .BadName => "bad-name"
+                    .NoEquals => "no-equals"
+                    .UnquotedComment => "unquoted-comment"
+                    .UnclosedQuote => "unclosed-quote"
+                    .BadEscape => "bad-escape"
+                    .AfterQuote => "after-quote"
+                    .Duplicate(_) => "duplicate"
+                }
+                have.push("${b.line}:$kind")
+            }
+            assert have == want
+        }
+        assert count == 29
+    }
+}
+
+test "conformance config: names and values" {
+    provide { std.sys.Host } {
+        let doc = std.sys.Fs.read_text("../conformance/config/config.json")?
+        let c = std.json.Cursor.new(doc)
+        let wrong: Vec<str> = []
+        for n in items(c, "envNames") {
+            let x = std.json.Cursor.new(n)
+            assert text_of(x, "env") == .Some(seroni.config.env_name(text_of(x, "key") ?? ""))
+        }
+        let count: u64 = 0
+        for v in items(c, "values") {
+            count += 1
+            let x = std.json.Cursor.new(v)
+            let t = type_of(text_of(x, "type") ?? "")
+            let got = t.parse(text_of(x, "text") ?? "?")
+            let ok = if text_of(x, "error") is .Some(e) { got == .None && t.expected() == e } else { shown(got) == tidy(raw(x.field("value")?)) }
+            if !ok { wrong.push("$v gave ${shown(got)}") }
+        }
+        for w in wrong { std.sys.Stdio.eprintln(w) }
+        assert wrong.len() == 0
+        assert count == 40
+    }
+}
+
+test "conformance config: every scenario" {
+    provide { std.sys.Host } {
+        let doc = std.sys.Fs.read_text("../conformance/config/config.json")?
+        let wrong: Vec<str> = []
+        let count: u64 = 0
+        for scenario in items(std.json.Cursor.new(doc), "scenarios") {
+            count += 1
+            let c = std.json.Cursor.new(scenario)
+            let name = text_of(c, "name") ?? ""
+            let src = seroni.config.Sources { env: Map.new() }
+            for (k, v) in pairs(c, "env")? { src.env.insert(k.clone(), std.json.decode<str>(v)?) }
+            for (k, v) in pairs(c, "defaults")? { src.defaults.insert(k.clone(), std.json.decode<str>(v)?) }
+            let files = pairs(c, "files")?
+            for want in [".env", ".env.local"] {
+                for (path, v) in files { if path == want { src.files.push(seroni.config.File { path: path.clone(), text: std.json.decode<str>(v)? }) } }
+            }
+            for dir in ["", "config/"] {
+                let found = [path[dir.len()..].clone() for (path, _) in files if path.starts_with(dir)]
+                found.sort_by(|a, b| std.text.cmp(a, b))
+                for f in found { if seroni.config.is_old_yaml(f) { src.yaml.push("$dir$f") } }
+            }
+            let rules = seroni.config.Rules {}
+            if c.opt_field("rules")? is .Some(r) {
+                for x in items(r, "removed") {
+                    let i = std.json.Cursor.new(x)
+                    rules.removed.push(seroni.config.Removed { pattern: text_of(i, "pattern") ?? "", module: text_of(i, "module") ?? "", moved_to: text_of(i, "movedTo") ?? "" })
+                }
+                for x in items(r, "claims") {
+                    let i = std.json.Cursor.new(x)
+                    rules.claims.push(seroni.config.Claim { module: text_of(i, "module") ?? "", component: text_of(i, "component") ?? "" })
+                }
+                for x in items(r, "legacyClaims") {
+                    let i = std.json.Cursor.new(x)
+                    rules.legacy_claims.push(seroni.config.Claim { module: text_of(i, "module") ?? "", component: text_of(i, "component") ?? "" })
+                }
+            }
+            let declared: Vec<seroni.config.Declared> = []
+            for x in items(c, "declarations") {
+                let i = std.json.Cursor.new(x)
+                let s = seroni.config.Setting { key: text_of(i, "key") ?? "", about: "", kind: type_of(text_of(i, "type") ?? "") }
+                s.required = i.bool_or("required", false)?
+                for l in texts(i, "legacyKeys")? { s.legacy.push(l.clone()) }
+                if i.opt_i64("defaultMillis")? is .Some(ms) { s.default = .Some(.Duration(ms * 1000000)) }
+                if i.opt_field("default")? is .Some(d) {
+                    if d.kind()? == .Str { s.default = .Some(.Text(d.as_str()?)) } else { s.default = .Some(.Int(d.as_i64()?)) }
+                }
+                declared.push(seroni.config.Declared { module: text_of(i, "module") ?? "", setting: s })
+            }
+            let got: Vec<str> = []
+            let want: Vec<str> = []
+            let answer = try seroni.config.load(src, declared, rules)
+            match answer {
+                .Ok(values) => {
+                    for (key, v) in pairs(c, "values")? {
+                        want.push("$key=${tidy(v)}")
+                        got.push("$key=${shown(values.get(key))}")
+                    }
+                    if c.opt_field("warnings")? is .Some(_) {
+                        for w in texts(c, "warnings")? { want.push(w.clone()) }
+                        for w in values.warnings { got.push(w.clone()) }
+                    }
+                    if !items(c, "problems").is_empty() { want.push("problems") }
+                }
+                .Err(p) => {
+                    for x in texts(c, "problems")? { want.push(x.clone()) }
+                    for x in p.list { got.push(x.text()) }
+                }
+            }
+            if got != want { wrong.push("$name\n got  $got\n want $want\n") }
+        }
+        for w in wrong { std.sys.Stdio.eprintln(w) }
+        assert wrong.len() == 0
+        assert count == 29
+    }
+}
+
+test "read: files, the environment and the old YAML files of a directory" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        std.sys.Fs.write("$dir/.env", b"SVC_A=file\nSVC_B=file\n".to_vec())?
+        let declared: Vec<seroni.config.Declared> = [
+            seroni.config.Declared { module: "svc", setting: seroni.config.text("svc.a", "") },
+            seroni.config.Declared { module: "svc", setting: seroni.config.text("svc.b", "") },
+        ]
+        let env = std.sys.EnvMap.from([("SVC_B", "environment")])?
+        provide { std.sys.Env.Fixed(env) } {
+            let v = seroni.config.read(dir, Map.new(), declared, seroni.config.Rules {})?
+            assert v.text("svc.a")? == "file"
+            assert v.text("svc.b")? == "environment"
+        }
+    }
+}

@@ -1,0 +1,52 @@
+/// Where new ids come from. Code that makes an id says so with `needs { seroni.Ids }`, and a test
+/// provides `Ids.Sequence` to know every id in advance.
+namespace seroni
+
+pub shareable service Ids {
+    /// A new 13-character id, later than every id this process made before it.
+    fn next() -> str
+}
+
+/// The next id value after `last` for this moment: ids made in one millisecond still increase.
+pub fn ids_after(last: u64, millis: u64, random: u64) -> u64 {
+    let fresh = tsid.at(millis, random)
+    if fresh > last { fresh } else { last + 1 }
+}
+
+pub layer Ids.Live: Ids needs { std.sys.Clock, std.sys.Random } {
+    let last: std.sync.Shared<std.sync.Mutex<u64>> = std.sync.Shared.new_mutex<u64>(0)
+
+    fn next() -> str {
+        let millis = (std.sys.Clock.wall().ns / 1_000_000).to_u64()
+        let random = random_bits()
+        std.sync.Shared.with_mutex(last, { mut l =>
+            l = ids_after(l, millis, random)
+            tsid.encode(l)
+        })
+    }
+}
+
+/// Ids 0000000000001, 0000000000002 and so on.
+pub layer Ids.Sequence: Ids {
+    let last: std.sync.Shared<std.sync.Mutex<u64>> = std.sync.Shared.new_mutex<u64>(0)
+
+    fn next() -> str {
+        std.sync.Shared.with_mutex(last, { mut l =>
+            l += 1
+            tsid.encode(l)
+        })
+    }
+}
+
+/// `{prefix}_{id}`, the form of an aggregate's id.
+pub fn new_id(prefix: str) -> str needs { Ids } requires tsid.is_prefix(prefix) {
+    let id = Ids.next()
+    "${prefix}_$id"
+}
+
+/// 24 random bits. An id is not a secret, so without system randomness the clock's low bits do.
+priv fn random_bits() -> u64 needs { std.sys.Clock, std.sys.Random } {
+    let bytes = std.sys.Random.bytes(3) ?? []
+    if bytes.len() < 3 { return std.sys.Clock.now() }
+    (bytes[0].to_u64() << 16) | (bytes[1].to_u64() << 8) | bytes[2].to_u64()
+}

@@ -1,0 +1,50 @@
+/// The answers that are not a success, and their envelope: `{"error", "message", "details"}`.
+namespace seroni.http
+
+/// A refusal the HTTP layer makes itself. A use case fails with `seroni.Error` instead.
+@derive(Eq, Show)
+pub struct Refused {
+    pub status: u16,
+    pub code: str,
+    pub message: str,
+    pub details: Vec<seroni.Detail> = [],
+}
+
+pub fn Refused.new(status: u16, code: str, message: str) -> Refused {
+    Refused { status, code: code.clone(), message: message.clone() }
+}
+
+pub fn unauthenticated(message: str) -> Refused { Refused.new(401, "UNAUTHENTICATED", message) }
+pub fn forbidden(message: str) -> Refused { Refused.new(403, "FORBIDDEN", message) }
+pub fn unavailable(message: str) -> Refused { Refused.new(503, "UNAVAILABLE", message) }
+
+/// A 400 with one failed field.
+pub fn invalid(field: str, code: str, message: str) -> Refused {
+    let r = Refused.new(400, "VALIDATION", "request is invalid")
+    r.details.push(seroni.Detail { key: field.clone(), value: "$code: $message" })
+    r
+}
+
+/// What a caller sees of a use case's error. An internal error without a code is a bug: nothing of it is
+/// shown.
+pub fn Refused.of(e: seroni.Error) -> Refused {
+    if e.kind == .Internal && e.code.is_empty() { return Refused.new(500, "INTERNAL", "internal error") }
+    Refused { status: e.kind.status(), code: e.code.clone(), message: e.message.clone(), details: e.details.clone() }
+}
+
+pub fn Refused.response(r: Refused) -> http.Response {
+    let body = "{\"error\":${std.json.encode(r.code)},\"message\":${std.json.encode(r.message)}"
+    if !r.details.is_empty() {
+        let seen: Vec<str> = []
+        body.push(",\"details\":{")
+        for d in r.details {
+            if seen.contains(d.key) { continue }
+            if !seen.is_empty() { body.push(",") }
+            body.push("${std.json.encode(d.key)}:${std.json.encode(d.value)}")
+            seen.push(d.key.clone())
+        }
+        body.push("}")
+    }
+    body.push("}")
+    http.Response.text(r.status, body).with_content_type("application/json")
+}

@@ -1,0 +1,70 @@
+/// The one error a use case, a handler and the HTTP layer share.
+namespace seroni
+
+@derive(Copy, Eq, Show)
+pub enum Kind { Validation, Unauthorized, Authorization, NotFound, Conflict, BusinessRule, Unavailable, Internal }
+
+pub fn Kind.status(k: Kind) -> u16 {
+    match k {
+        .Validation => 400
+        .Unauthorized => 401
+        .Authorization => 403
+        .NotFound => 404
+        .Conflict | .BusinessRule => 409
+        .Unavailable => 503
+        .Internal => 500
+    }
+}
+
+/// The kind as the contracts spell it.
+pub fn Kind.text(k: Kind) -> str {
+    match k {
+        .Validation => "VALIDATION"
+        .Unauthorized => "UNAUTHORIZED"
+        .Authorization => "AUTHORIZATION"
+        .NotFound => "NOT_FOUND"
+        .Conflict => "CONFLICT"
+        .BusinessRule => "BUSINESS_RULE"
+        .Unavailable => "UNAVAILABLE"
+        .Internal => "INTERNAL"
+    }
+}
+
+@derive(Eq, Show)
+pub struct Detail { pub key: str, pub value: str }
+
+/// `message` and `details` may reach a caller. `cause` never does: it is for the log.
+@derive(Eq, Show)
+pub struct Error {
+    pub kind: Kind,
+    pub code: str,
+    pub message: str,
+    pub details: Vec<Detail> = [],
+    pub cause: str = "",
+}
+
+pub fn Error.new(kind: Kind, code: str, message: str) -> Error {
+    Error { kind, code: code.clone(), message: message.clone() }
+}
+
+pub fn validation(code: str, message: str) -> Error { Error.new(.Validation, code, message) }
+pub fn unauthorized(message: str) -> Error { Error.new(.Unauthorized, "UNAUTHORIZED", message) }
+pub fn authorization(code: str, message: str) -> Error { Error.new(.Authorization, code, message) }
+pub fn not_found(code: str, message: str) -> Error { Error.new(.NotFound, code, message) }
+pub fn conflict(code: str, message: str) -> Error { Error.new(.Conflict, code, message) }
+pub fn business_rule(code: str, message: str) -> Error { Error.new(.BusinessRule, code, message) }
+
+/// A bug or a broken dependency. The caller sees only the code.
+pub fn internal(code: str, cause: str) -> Error {
+    Error {
+        kind: .Internal,
+        code: code.clone(),
+        message: "The operation could not be completed ($code).",
+        cause: cause.clone(),
+    }
+}
+
+pub fn Error.with_detail(move e: Error, key: str, value: str) -> Error {
+    e.details.push(Detail { key: key.clone(), value: value.clone() })
+    e
+}

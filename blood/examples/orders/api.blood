@@ -1,0 +1,74 @@
+/// The orders API and its welcome page.
+namespace orders
+
+@derive(std.Json, seroni.http.Body)
+priv struct NewOrder { customer: Option<str> = .None, quantity: i64 = 0 }
+@derive(std.Json, seroni.http.Body)
+priv struct Cancel { reason: Option<str> = .None }
+@derive(std.Json)
+priv struct OrderView { id: str, version: i64, customer: str, quantity: i64, status: str }
+
+priv fn view_of(o: Order) -> OrderView {
+    OrderView { id: o.id.clone(), version: o.version, customer: o.customer.clone(), quantity: o.quantity, status: o.status.clone() }
+}
+
+pub layer OrdersApi(pool: sql.pg.Pool): seroni.http.Api needs {
+    seroni.Ids, seroni.data.Phases, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} {
+    fn routes() -> Vec<seroni.http.Route> {
+        [
+            seroni.http.get("welcome", "/", .Public),
+            seroni.http.get("health", "/health", .Public),
+            seroni.http.get("list", "/orders", .Permission(READ)),
+            seroni.http.get("read", "/orders/{id}", .Permission(READ)),
+            seroni.http.post("place", "/orders", .Permission(PLACE)),
+            seroni.http.post("cancel", "/orders/{id}/cancel", .Permission(CANCEL)),
+        ]
+    }
+
+    fn handle(call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } {
+        if call.route == "welcome" { return welcome() }
+        let lease = pool.acquire() catch { e => fail seroni.internal("DATABASE", "$e") }
+        defer sql.pg.Pool.release(pool, move lease)
+        if call.route == "health" {
+            let _ = lease.conn.simple_query("SELECT 1") catch { e => fail seroni.internal("DATABASE", "$e") }
+            return http.Response.text(200, "{\"ok\":true}").with_content_type("application/json")
+        }
+        let cx = call.caller()?
+        let retry = seroni.data.ConflictPolicy.retry(3, 20)
+        match call.route {
+            "list" => {
+                let rows = seroni.data.query(mut lease.conn, list(cx.client)) catch { e => fail seroni.internal("DATABASE", "$e") }
+                let views: Vec<OrderView> = []
+                for r in rows { views.push(view_of(order_of(r) catch { e => fail seroni.data.bad_column(e) })) }
+                http.Response.json(200, views)
+            }
+            "read" => http.Response.json(200, view_of(one(mut lease.conn, call.param("id")?, cx.client)?))
+            "place" => {
+                let body: NewOrder = call.json()?
+                let checks = seroni.http.Checks.new()
+                let customer = checks.text("customer", body.customer, 100)
+                let quantity = checks.range("quantity", body.quantity, 1, 1000)
+                checks.done()?
+                let id = seroni.new_id("ord")
+                let _ = seroni.data.run<(), PlaceOrder>(mut lease.conn, cx, PlaceOrder { id: id.clone(), customer, quantity }, seroni.data.ConflictPolicy.fail_fast())?
+                http.Response.json(201, view_of(one(mut lease.conn, id, cx.client)?)).with_header("Location", "/orders/$id")
+            }
+            _ => {
+                let body: Cancel = call.json()?
+                let checks = seroni.http.Checks.new()
+                let reason = checks.text("reason", body.reason, 200)
+                checks.done()?
+                let id = call.param("id")?
+                let _ = seroni.data.run<Order, CancelOrder>(mut lease.conn, cx, CancelOrder { id: id.clone(), reason }, retry)?
+                http.Response.json(200, view_of(one(mut lease.conn, id, cx.client)?))
+            }
+        }
+    }
+}
+
+priv fn one(mut db: pg.Conn, id: str, client: str) -> Order needs { std.sys.Net, std.sys.Poll } fails { seroni.Error } {
+    let rows = seroni.data.query(mut db, find(id, client)) catch { e => fail seroni.internal("DATABASE", "$e") }
+    if rows.is_empty() { fail seroni.not_found("ORDER_NOT_FOUND", "There is no such order.") }
+    order_of(rows[0]) catch { e => fail seroni.data.bad_column(e) }
+}

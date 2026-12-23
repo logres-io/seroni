@@ -1,0 +1,94 @@
+/// Orders and the two things that can be done to them. Nothing here touches a database.
+namespace orders
+
+pub const PLACE: str = "orders:order:place"
+pub const CANCEL: str = "orders:order:cancel"
+pub const READ: str = "orders:order:read"
+
+@derive(Eq, Show)
+pub struct Order { pub id: str, pub version: i64, pub customer: str, pub quantity: i64, pub status: str }
+
+@derive(std.Json)
+priv struct OrderPlaced { orderId: str, customer: str, quantity: i64 }
+@derive(std.Json)
+priv struct OrderCancelled { orderId: str, reason: str }
+
+/// The order of a row of `find` or `list`.
+pub fn order_of(r: seroni.data.Row) -> Order fails { seroni.data.BadColumn } {
+    Order { id: r.text(0)?, version: r.i64(1)?, customer: r.text(2)?, quantity: r.i64(3)?, status: r.text(4)? }
+}
+
+pub fn find(id: str, client: str) -> seroni.data.Statement {
+    seroni.data.Statement.new("SELECT id, version, customer, quantity, status FROM orders WHERE id = $$1 AND client_id = $$2").bind(id).bind(client)
+}
+
+pub fn list(client: str) -> seroni.data.Statement {
+    seroni.data.Statement.new("SELECT id, version, customer, quantity, status FROM orders WHERE client_id = $$1 ORDER BY id DESC LIMIT 100").bind(client)
+}
+
+/// The caller makes the id, so that running the command again cannot make a second order.
+pub struct PlaceOrder { pub id: str, pub customer: str, pub quantity: i64 }
+
+impl seroni.data.Command for PlaceOrder {
+    fn name(cmd: Self) -> str { "place-order" }
+    fn validate(cmd: Self) fails { seroni.Error } {
+        if cmd.customer.trim().is_empty() { fail seroni.validation("CUSTOMER_REQUIRED", "An order needs a customer.") }
+        if cmd.quantity < 1 { fail seroni.validation("QUANTITY_REQUIRED", "An order needs at least one item.") }
+    }
+    fn authorize(cmd: Self, cx: seroni.Context) fails { seroni.Error } { cx.require(PLACE)? }
+    fn load(cmd: Self, cx: seroni.Context) -> Vec<seroni.data.Statement> { [] }
+    fn audit_data(cmd: Self) -> Option<str> { .None }
+}
+
+impl seroni.data.UseCase<()> for PlaceOrder {
+    fn loaded(cmd: Self, rows: [Vec<seroni.data.Row>]) -> () fails { seroni.Error } {}
+    fn authorize_loaded(cmd: Self, cx: seroni.Context, record: ()) fails { seroni.Error } {}
+    fn execute(cmd: Self, cx: seroni.Context, record: ()) -> seroni.data.Decision fails { seroni.Error } {
+        let placed = seroni.data.Event.new("orders:sales:order:placed", cmd.id,
+            OrderPlaced { orderId: cmd.id.clone(), customer: cmd.customer.clone(), quantity: cmd.quantity })
+        .Commit(seroni.data.Plan.new(placed).insert("Order", cmd.id, cx.client,
+            seroni.data.Statement.new("INSERT INTO orders (id, client_id, version, customer, quantity, status) VALUES ($$1, $$2, 1, $$3, $$4, 'PLACED')")
+                .bind(cmd.id).bind(cx.client).bind(cmd.customer).bind(cmd.quantity)))
+    }
+}
+
+pub struct CancelOrder { pub id: str, pub reason: str }
+
+impl seroni.data.Command for CancelOrder {
+    fn name(cmd: Self) -> str { "cancel-order" }
+    fn validate(cmd: Self) fails { seroni.Error } {
+        if cmd.reason.trim().is_empty() { fail seroni.validation("REASON_REQUIRED", "Say why the order is cancelled.") }
+    }
+    fn authorize(cmd: Self, cx: seroni.Context) fails { seroni.Error } { cx.require(CANCEL)? }
+    fn load(cmd: Self, cx: seroni.Context) -> Vec<seroni.data.Statement> { [find(cmd.id, cx.client)] }
+    fn audit_data(cmd: Self) -> Option<str> { .None }
+}
+
+impl seroni.data.UseCase<Order> for CancelOrder {
+    fn loaded(cmd: Self, rows: [Vec<seroni.data.Row>]) -> Order fails { seroni.Error } {
+        if rows[0].is_empty() { fail seroni.not_found("ORDER_NOT_FOUND", "There is no such order.") }
+        order_of(rows[0][0]) catch { e => fail seroni.data.bad_column(e) }
+    }
+    fn authorize_loaded(cmd: Self, cx: seroni.Context, record: Order) fails { seroni.Error } {}
+    fn execute(cmd: Self, cx: seroni.Context, record: Order) -> seroni.data.Decision fails { seroni.Error } {
+        if record.status == "CANCELLED" { return .NoChange }
+        if record.status == "SHIPPED" { fail seroni.business_rule("ORDER_SHIPPED", "A shipped order cannot be cancelled.") }
+        let cancelled = seroni.data.Event.new("orders:sales:order:cancelled", cmd.id, OrderCancelled { orderId: cmd.id.clone(), reason: cmd.reason.clone() })
+        .Commit(seroni.data.Plan.new(cancelled).update("Order", cmd.id, cx.client,
+            seroni.data.Statement.new("UPDATE orders SET version = version + 1, status = 'CANCELLED' WHERE id = $$1 AND client_id = $$2 AND version = $$3")
+                .bind(cmd.id).bind(cx.client).bind(record.version)))
+    }
+}
+
+pub fn migrations() -> Vec<seroni.data.Migration> {
+    [seroni.data.Migration { module: "orders", file: "V1__orders.sql", sql: r"CREATE TABLE orders (
+    id        text   PRIMARY KEY,
+    client_id text   NOT NULL,
+    version   bigint NOT NULL,
+    customer  text   NOT NULL,
+    quantity  bigint NOT NULL,
+    status    text   NOT NULL
+);
+CREATE INDEX orders_by_client ON orders (client_id, id);
+" }]
+}

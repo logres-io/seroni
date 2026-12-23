@@ -1,0 +1,33 @@
+/// Domain events (write-path contract, section 6).
+namespace seroni.data
+
+/// Something that happened to one aggregate. `data` is the event's own fields as a JSON object.
+@derive(Eq, Show)
+pub struct Event {
+    pub kind: str,
+    pub subject_id: str,
+    pub data: str,
+    pub id: Option<str> = .None,
+    pub group: Option<str> = .None,
+}
+
+/// `kind` is `{application}:{domain}:{aggregate}:{action}`; `data` is any type that derives `std.Json`.
+pub fn Event.new<T: std.Json>(kind: str, subject_id: str, data: T) -> Event {
+    Event { kind: kind.clone(), subject_id: subject_id.clone(), data: std.json.encode(data) }
+}
+
+/// Delivers this event in order with others of `group`, instead of with its own aggregate's.
+pub fn Event.in_group(move e: Event, group: str) -> Event {
+    e.group = .Some(group.clone())
+    e
+}
+
+/// The four names in an event's kind.
+pub struct EventNames { pub application: str, pub domain: str, pub aggregate: str, pub action: str }
+
+pub fn Event.names(e: Event) -> Option<EventNames> {
+    let parts = e.kind.split(":")
+    if parts.len() != 4 { return .None }
+    for p in parts { if p.is_empty() { return .None } }
+    .Some(EventNames { application: parts[0].clone(), domain: parts[1].clone(), aggregate: parts[2].clone(), action: parts[3].clone() })
+}

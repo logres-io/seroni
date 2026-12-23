@@ -1,0 +1,130 @@
+/// The `.env` file format (env-files contract section 4).
+namespace seroni.config
+
+@derive(Eq, Show)
+pub struct Entry { pub name: str, pub value: str, pub line: u64 }
+
+@derive(Copy, Eq, Show)
+pub enum Fault { BadName, NoEquals, UnquotedComment, UnclosedQuote, BadEscape, AfterQuote, Duplicate(u64) }
+
+/// A line that does not follow the format. The value is never kept.
+@derive(Eq, Show)
+pub struct BadLine { pub line: u64, pub name: str, pub fault: Fault }
+
+pub struct Dotenv { pub entries: Vec<Entry>, pub bad: Vec<BadLine> }
+
+/// Reads a file's text: its entries in file order, and every failing line.
+pub fn parse_dotenv(text: str) -> Dotenv {
+    let entries: Vec<Entry> = []
+    let bad: Vec<BadLine> = []
+    let first_line: Map<str, u64> = Map.new()
+    let rest = text.strip_prefix("\u{feff}") ?? text.clone()
+    let line: u64 = 0
+    for raw in rest.split("\n") {
+        line += 1
+        let l = raw.strip_suffix("\r") ?? raw.clone()
+        let r = try parse_line(l, line)
+        match r {
+            .Err(b) => bad.push(b)
+            .Ok(.None) => {}
+            .Ok(.Some(e)) => {
+                if first_line.lookup(e.name) is .Some(first) {
+                    bad.push(BadLine { line, name: e.name, fault: .Duplicate(first) })
+                } else {
+                    first_line.insert(e.name.clone(), line)
+                    entries.push(e)
+                }
+            }
+        }
+    }
+    Dotenv { entries, bad }
+}
+
+priv fn is_blank(c: u8) -> bool { c == ' ' || c == '\t' }
+
+priv fn is_name(s: str) -> bool {
+    if s.is_empty() || std.text.is_ascii_digit(s.byte(0)) { return false }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if !std.text.is_ascii_upper(c) && !std.text.is_ascii_digit(c) && c != '_' { return false }
+    }
+    true
+}
+
+/// One line: an entry, or nothing for a blank line or a comment.
+priv fn parse_line(raw: str, line: u64) -> Option<Entry> fails { BadLine } {
+    let s = trim_left(raw)
+    if s.is_empty() || s.byte(0) == '#' { return .None }
+    if s.starts_with("export") && s.len() > 6 && is_blank(s.byte(6)) { s = trim_left(s[6..].clone()) }
+    let eq = s.find("=") catch { _ => fail BadLine { line, name: "", fault: .NoEquals } }
+    let name = s[..eq].trim_bytes(is_blank)
+    if !is_name(name) { fail BadLine { line, name, fault: .BadName } }
+    let value = parse_value(trim_left(s[eq + 1..].clone())) catch { f => fail BadLine { line, name, fault: f } }
+    .Some(Entry { name, value, line })
+}
+
+priv fn trim_left(s: str) -> str { s[s.skip_bytes(0, is_blank)..].clone() }
+
+priv fn parse_value(rest: str) -> str fails { Fault } {
+    if rest.starts_with("'") {
+        let end = rest.find_from("'", 1) catch { _ => fail Fault.UnclosedQuote }
+        after_quote(rest[end + 1..])?
+        return rest[1..end].clone()
+    }
+    if rest.starts_with("\"") { return double_quoted(rest)? }
+    let v = rest[..rest.rskip_bytes(rest.len(), is_blank)].clone()
+    if v.starts_with("#") || v.contains(" #") || v.contains("\t#") { fail Fault.UnquotedComment }
+    v
+}
+
+/// A double-quoted value: `\\`, `\"` and `\n` are the only escapes.
+priv fn double_quoted(rest: str) -> str fails { Fault } {
+    let out = ""
+    let from: u64 = 1
+    let i: u64 = 1
+    while i < rest.len() {
+        let c = rest.byte(i)
+        if c == '"' {
+            after_quote(rest[i + 1..])?
+            out.push(rest[from..i])
+            return out
+        }
+        if c == '\\' {
+            if i + 1 == rest.len() { fail Fault.UnclosedQuote }
+            out.push(rest[from..i])
+            match rest.byte(i + 1) {
+                '\\' => out.push("\\")
+                '"' => out.push("\"")
+                'n' => out.push("\n")
+                _ => fail Fault.BadEscape
+            }
+            i += 2
+            from = i
+        } else {
+            i += 1
+        }
+    }
+    fail Fault.UnclosedQuote
+}
+
+/// Only blanks, or blanks and then a comment, may follow a closing quote.
+priv fn after_quote(rest: str) fails { Fault } {
+    let t = trim_left(rest)
+    if t.is_empty() || (t.byte(0) == '#' && t.len() < rest.len()) { return }
+    fail Fault.AfterQuote
+}
+
+/// The problem text of a failing line.
+pub fn BadLine.text(b: BadLine) -> str {
+    let at = "line ${b.line}: "
+    match b.fault {
+        .BadName if b.name.is_empty() => "${at}no name before '='; names match [A-Z_][A-Z0-9_]*"
+        .BadName => "$at'${b.name}' is not a name; names match [A-Z_][A-Z0-9_]*"
+        .NoEquals => "${at}expected NAME=value"
+        .UnquotedComment => "$at${b.name}: a '#' in an unquoted value; quote the value, or put the comment on a line of its own"
+        .UnclosedQuote => "$at${b.name}: the closing quote is missing; a quoted value ends on the line it starts on"
+        .BadEscape => "$at${b.name}: unknown escape in a double-quoted value; only \\\\, \\\" and \\n are escapes"
+        .AfterQuote => "$at${b.name}: text after the closing quote; only blanks or a comment may follow it"
+        .Duplicate(first) => "$at${b.name}: given twice in this file (first at line $first)"
+    }
+}

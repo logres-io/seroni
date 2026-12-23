@@ -1,0 +1,94 @@
+/// Runs the access-token cases of conformance/auth/{spelling,mldsa-token}.json. ML-DSA-65 tokens are answered
+/// `alg`, whatever the vector says, until Blood can verify them.
+namespace seroni.auth.vectors
+
+priv fn raw(c: std.json.Cursor) -> str {
+    let bytes = c.raw() catch { _ => return "" }
+    std.text.from_utf8_slice(bytes) ?? ""
+}
+
+priv fn answer(token: str, issuer: str, now: std.time.Timestamp) -> str needs { seroni.auth.Keys } {
+    let r = try seroni.auth.verify(token, issuer, now)
+    match r { .Ok(_) => "valid", .Err(.Invalid(why)) => why, .Err(.Unavailable) => "unavailable" }
+}
+
+test "conformance spelling: segments and access tokens" {
+    provide { std.sys.Host } {
+        let doc = std.json.Cursor.new(std.sys.Fs.read_text("../conformance/auth/spelling.json")?)
+        let wrong: Vec<str> = []
+        let count: u64 = 0
+        let segments = doc.field("segments")?
+        while segments.next_elem()? is .Some(s) {
+            count += 1
+            let got = try seroni.auth.canonical(s.field("text")?.as_str()?)
+            let ok = match got {
+                .Ok(bytes) => s.field("canonical")?.as_bool()? && std.text.to_hex(bytes) == s.field("hex")?.as_str()?
+                .Err(_) => !s.field("canonical")?.as_bool()?
+            }
+            if !ok { wrong.push(raw(s)) }
+        }
+        let a = doc.field("accessToken")?
+        let issuer = a.field("issuer")?.as_str()?
+        let now = std.time.parse_rfc3339(a.field("now")?.as_str()?)?
+        provide { seroni.auth.Keys.Fixed(seroni.auth.parse_keys(raw(a.field("jwks")?))?) } {
+            assert answer(a.field("issued")?.as_str()?, issuer, now) == "valid"
+            for group in ["respelled", "tampered", "resigned"] {
+                let list = a.field(group)?
+                while list.next_elem()? is .Some(x) {
+                    count += 1
+                    let got = answer(x.field("value")?.as_str()?, issuer, now)
+                    if got != x.field("expect")?.as_str()? { wrong.push("$group ${x.field("name")?.as_str()?}: $got") }
+                }
+            }
+        }
+        for w in wrong { std.sys.Stdio.eprintln(w) }
+        assert wrong.len() == 0
+        assert count == 86 + 28 + 6 + 58
+    }
+}
+
+test "conformance mldsa-token: RS256 as the vector says, ML-DSA-65 refused" {
+    provide { std.sys.Host } {
+        let doc = std.json.Cursor.new(std.sys.Fs.read_text("../conformance/auth/mldsa-token.json")?)
+        let issuer = doc.field("issuer")?.as_str()?
+        let now = std.time.parse_rfc3339(doc.field("now")?.as_str()?)?
+        let got: Vec<str> = []
+        provide { seroni.auth.Keys.Fixed(seroni.auth.parse_keys(raw(doc.field("jwks")?))?) } {
+            let cases = doc.field("cases")?
+            while cases.next_elem()? is .Some(c) { got.push("${c.field("name")?.as_str()?} ${answer(c.field("token")?.as_str()?, issuer, now)}") }
+        }
+        assert got == [
+            "valid_ml_dsa_65 alg", "valid_rs256 valid", "ml_dsa_65_token_naming_the_rsa_key alg",
+            "rs256_token_naming_the_ml_dsa_key signature", "ml_dsa_65_signature_of_3308_bytes alg",
+            "ml_dsa_65_signature_of_3310_bytes alg", "ml_dsa_65_tampered_payload alg", "eddsa_header alg", "expired_ml_dsa_65 alg",
+        ]
+    }
+}
+
+test "claims become a context" {
+    let c = seroni.auth.Claims { subject: "prn_1", kind: "USER", tier: .Some("CLIENT"), scopes: ["orders:order:*"], clients: ["clt_1:acme"] }
+    let cx = seroni.auth.context_of(c, "orders")
+    assert cx.client == "acme"
+    assert cx.may("orders:order:read")
+    assert !cx.may("orders:order")
+    c.clients = ["*"]
+    assert seroni.auth.context_of(c, "orders").client == seroni.PLATFORM_CLIENT
+}
+
+test "remote keys: read through discovery, refused from another issuer" {
+    provide { std.sys.Host, seroni.http.RequestLog.Quiet } {
+        let doc = std.json.Cursor.new(std.sys.Fs.read_text("../conformance/auth/mldsa-token.json")?)
+        let config = http.ClientStubConfig.empty()
+        config = config.with_route(http.StubRoute.text(.Get, http.StubMatch.Exact { path: "/.well-known/openid-configuration" }, 200, "{\"issuer\":\"https://platform.test\",\"jwks_uri\":\"https://platform.test/keys\"}"))
+        config = config.with_route(http.StubRoute.text(.Get, http.StubMatch.Exact { path: "/keys" }, 200, raw(doc.field("jwks")?)))
+        provide { http.Client.Stub(config) } {
+            provide { seroni.auth.Keys.Remote("https://platform.test") } {
+                assert seroni.auth.Keys.find("vec-rsa-1") is .Found(_)
+                assert seroni.auth.Keys.find("nobody") is .Unknown
+            }
+            provide { seroni.auth.Keys.Remote("https://elsewhere.test") } {
+                assert seroni.auth.Keys.find("vec-rsa-1") is .Unavailable
+            }
+        }
+    }
+}

@@ -1,0 +1,165 @@
+/// Settings: what an application declares, and how a text becomes a value.
+namespace seroni.config
+
+/// A text that must not reach a log. It has no `Show`; `reveal` is the one way to read it.
+@derive(Eq)
+pub struct Secret { priv text: str }
+
+pub fn Secret.of(text: str) -> Secret { Secret { text: text.clone() } }
+pub fn Secret.reveal(s: Secret) -> str { s.text.clone() }
+
+@derive(Eq, Show)
+pub enum Type { Text, Int, Long, Flag, Duration, List, Secret, Choice(Vec<str>) }
+
+/// A duration is a number of nanoseconds. A choice is the member's name as declared.
+@derive(Eq)
+pub enum Value { Text(str), Int(i64), Flag(bool), Duration(i64), List(Vec<str>), Secret(Secret) }
+
+@derive(Eq)
+pub struct Setting {
+    pub key: str,
+    pub about: str,
+    pub kind: Type,
+    pub default: Option<Value> = .None,
+    pub required: bool = false,
+    pub legacy: Vec<str> = [],
+}
+
+priv fn setting(key: str, about: str, move kind: Type) -> Setting {
+    Setting { key: key.clone(), about: about.clone(), kind }
+}
+
+pub fn text(key: str, about: str) -> Setting { setting(key, about, .Text) }
+pub fn int(key: str, about: str) -> Setting { setting(key, about, .Int) }
+pub fn flag(key: str, about: str) -> Setting { setting(key, about, .Flag) }
+pub fn duration(key: str, about: str) -> Setting { setting(key, about, .Duration) }
+pub fn list(key: str, about: str) -> Setting { setting(key, about, .List) }
+pub fn secret(key: str, about: str) -> Setting { setting(key, about, .Secret) }
+pub fn choice(key: str, about: str, members: Vec<str>) -> Setting { setting(key, about, .Choice(members.clone())) }
+
+pub fn Setting.or(move s: Setting, move value: Value) -> Setting { s.default = .Some(value); s }
+pub fn Setting.must(move s: Setting) -> Setting { s.required = true; s }
+/// Another spelling of the key that is still read.
+pub fn Setting.legacy_key(move s: Setting, key: str) -> Setting { s.legacy.push(key.clone()); s }
+
+/// The environment variable of a key: upper case, with `.` and `-` as `_`.
+pub fn env_name(key: str) -> str { std.text.ascii_upper_str(key).replace(".", "_").replace("-", "_") }
+
+/// What a text must be, as a problem says it.
+pub fn Type.expected(t: Type) -> str {
+    match t {
+        .Text | .Secret => "a string"
+        .Int => "an integer"
+        .Long => "a long integer"
+        .Flag => "true or false"
+        .Duration => "a duration such as 500ms, 30s, 5m, 2h, 1d or PT30S"
+        .List => "a list of strings (comma-separated text)"
+        .Choice(members) => "one of ${std.text.join(members, ", ")}"
+    }
+}
+
+/// The value of `text`, or `None` when it is not one of this type.
+pub fn Type.parse(t: Type, text: str) -> Option<Value> {
+    let s = text.trim()
+    match t {
+        .Text => .Some(.Text(text.clone()))
+        .Secret => .Some(.Secret(Secret.of(text)))
+        .Int => match parse_whole(s) {
+            .Some(n) if n >= -2147483648 && n <= 2147483647 => .Some(.Int(n))
+            _ => .None
+        }
+        .Long => match parse_whole(s) { .Some(n) => .Some(.Int(n)), .None => .None }
+        .Flag => if s == "true" { .Some(.Flag(true)) } else if s == "false" { .Some(.Flag(false)) } else { .None }
+        .Duration => match parse_duration(s) { .Some(n) => .Some(.Duration(n)), .None => .None }
+        .List => if s.is_empty() { .Some(.List([])) } else { .Some(.List([p.trim() for p in s.split(",")])) }
+        .Choice(members) => {
+            let want = s.replace("-", "_")
+            for m in members { if std.text.eq_ignore_ascii_case(m, want) { return .Some(.Text(m.clone())) } }
+            .None
+        }
+    }
+}
+
+/// An optional sign and decimal digits, within 64 bits.
+priv fn parse_whole(s: str) -> Option<i64> {
+    let digits = if s.starts_with("+") || s.starts_with("-") { s[1..].clone() } else { s.clone() }
+    if digits.is_empty() || digits.skip_bytes(0, std.text.is_ascii_digit) != digits.len() { return .None }
+    let signed = if s.starts_with("-") { s.clone() } else { digits }
+    let n = std.text.parse_i64(signed) catch { _ => return .None }
+    .Some(n)
+}
+
+priv const SECOND: i64 = 1000000000
+
+/// `500ms`, `30s`, `5m`, `2h`, `1d`, or ISO 8601 (`PT30S`). A negative duration, and one over 64 bits of
+/// nanoseconds, is refused.
+pub fn parse_duration(s: str) -> Option<i64> {
+    let digits = s.skip_bytes(0, std.text.is_ascii_digit)
+    if digits > 0 && digits <= 15 {
+        let unit: i64 = match s[digits..].clone() {
+            "ms" => 1000000
+            "s" => SECOND
+            "m" => 60 * SECOND
+            "h" => 3600 * SECOND
+            "d" => 86400 * SECOND
+            _ => return .None
+        }
+        let n = std.text.parse_i64(s[..digits]) catch { _ => return .None }
+        let total = std.i64.checked_mul(n, unit) catch { _ => return .None }
+        return .Some(total)
+    }
+    let total = iso_duration(std.text.ascii_upper_str(s)) catch { _ => return .None }
+    if total < 0 { .None } else { .Some(total) }
+}
+
+/// `[+-]P[nD][T[nH][nM][n.nS]]`, each number with a sign of its own, as Java's `Duration.parse` reads it.
+priv fn iso_duration(s: str) -> i64 fails { std.Malformed, std.Overflow } {
+    let at: u64 = if s.starts_with("+") || s.starts_with("-") { 1 } else { 0 }
+    if at >= s.len() || s.byte(at) != 'P' { fail std.Malformed { at } }
+    at += 1
+    let total: i64 = 0
+    let parts: u64 = 0
+    let timed = false
+    // The next unit must stand after the last: D, then H, M, S behind the T.
+    let rank: u64 = 0
+    while at < s.len() {
+        if s.byte(at) == 'T' && !timed {
+            timed = true
+            at += 1
+            if at == s.len() { fail std.Malformed { at } }
+            continue
+        }
+        let from = at
+        if s.byte(at) == '+' || s.byte(at) == '-' { at += 1 }
+        let first = at
+        at = s.skip_bytes(at, std.text.is_ascii_digit)
+        if at == first || at == s.len() { fail std.Malformed { at } }
+        let n = std.text.parse_i64(if s.byte(from) == '+' { s[first..at] } else { s[from..at] })?
+        let nanos: i64 = 0
+        let dotted = false
+        if s.byte(at) == '.' || s.byte(at) == ',' {
+            dotted = true
+            let f = at + 1
+            at = s.skip_bytes(f, std.text.is_ascii_digit)
+            if at - f > 9 || at == s.len() { fail std.Malformed { at } }
+            let padded = "${s[f..at]}000000000"
+            nanos = std.text.parse_i64(padded[..9])?
+            if s.byte(from) == '-' { nanos = -nanos }
+        }
+        let (order, unit): (u64, i64) = match s.byte(at) {
+            'D' if !timed => (1, 86400)
+            'H' if timed => (2, 3600)
+            'M' if timed => (3, 60)
+            'S' if timed => (4, 1)
+            _ => fail std.Malformed { at }
+        }
+        if order <= rank || (dotted && order != 4) { fail std.Malformed { at } }
+        rank = order
+        let part = std.i64.checked_mul(std.i64.checked_mul(n, unit)?, SECOND)?
+        total = std.i64.checked_add(total, std.i64.checked_add(part, nanos)?)?
+        parts += 1
+        at += 1
+    }
+    if parts == 0 { fail std.Malformed { at } }
+    if s.starts_with("-") { std.i64.checked_neg(total)? } else { total }
+}

@@ -1,0 +1,67 @@
+/// Running a service: several reactors on one listener, until the process is told to stop.
+namespace seroni.http
+
+pub struct Listen {
+    pub port: u16,
+    /// Every interface, or the machine itself only.
+    pub public: bool = false,
+    /// How many requests are handled at once. A handler waits for its database on its own reactor.
+    pub workers: u64 = 4,
+    /// How long requests that are being answered may take once the process is told to stop.
+    pub drain_ms: u64 = 10000,
+}
+
+priv const SIGNAL_CHECK: u64 = 100000000
+
+/// Serves the provided `Api` until SIGTERM or SIGINT, then lets the open requests finish.
+pub fn serve(at: Listen)
+    needs { Api, Callers, RequestLog, seroni.Ids, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.tasks.Tasks }
+    fails { std.sys.IoError, http.RouteConflict } {
+    // A route conflict is found here, before the port is taken.
+    provide { Front(Api.routes()) } { let _ = http.compile_app()? }
+    let listener = http.listen_on(if at.public { http.ANY_ADDR } else { http.LOOPBACK }, at.port)?
+    defer { std.sys.Net.close(move listener) ?? () }
+    let signals = std.sys.Signals.open([.Term, .Int])?
+    defer { std.sys.Signals.close(move signals) ?? () }
+    let stop: std.sync.Atomic<bool> = std.sync.Atomic.new<bool>(false)
+    RequestLog.line("listening port=${std.sys.Net.local_port(listener)?} workers=${at.workers}")
+
+    let ended: Vec<Option<str>> = scope {
+        let reactors = fork {
+            std.tasks.run_workers<Option<str>>(at.workers, |_k: u64| -> Option<str> {
+                let why = one_reactor(listener, at, stop)
+                // A reactor that fails takes the others with it: half a service is worse than a restart.
+                std.sync.Atomic.store(stop, true, .Release)
+                why
+            })
+        }
+        watch(signals, stop)
+        std.tasks.Task.join_ok(move reactors)
+    }
+    for e in ended { if e is .Some(why) { RequestLog.line("error a reactor failed: $why") } }
+    RequestLog.line("stopped")
+}
+
+priv fn watch(signals: std.sys.SignalWatcher, stop: std.sync.Atomic<bool>) needs { std.sys.Signals, RequestLog } {
+    while !std.sync.Atomic.load(stop, .Acquire) {
+        let got = std.sys.Signals.wait(signals, .Some(SIGNAL_CHECK)) catch { _ => .None }
+        if got is .Some(_) {
+            RequestLog.line("stopping")
+            std.sync.Atomic.store(stop, true, .Release)
+        }
+    }
+}
+
+priv fn one_reactor(listener: std.os.Fd, at: Listen, stop: std.sync.Atomic<bool>) -> Option<str>
+    needs { Api, Callers, RequestLog, seroni.Ids, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    provide { Front(Api.routes()) } {
+        let options = http.ServeOptions { tick_ms: .Some(100), drain_ms: at.drain_ms }
+        http.serve_on(listener, options, |_ms: u64| -> http.TickAction {
+            if std.sync.Atomic.load(stop, .Acquire) { http.TickAction.Stop } else { http.TickAction.Continue }
+        }) catch {
+            std.sys.IoError { kind, path } => return .Some(std.text.show(std.sys.io(kind, path)))
+            _ => return .Some("two routes conflict")
+        }
+    }
+    .None
+}

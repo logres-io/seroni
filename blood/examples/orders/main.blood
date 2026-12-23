@@ -1,0 +1,77 @@
+/// Start-up: settings, database, migrations, then the server.
+namespace orders
+
+priv fn settings() -> Vec<seroni.config.Declared> {
+    [
+        seroni.config.Declared { module: "http", setting: seroni.config.int("http.port", "The port the service listens on.").or(.Int(8080)) },
+        seroni.config.Declared { module: "http", setting: seroni.config.int("http.workers", "How many requests are handled at once.").or(.Int(4)) },
+        seroni.config.Declared { module: "http", setting: seroni.config.flag("http.public", "Listen on every interface.").or(.Flag(false)) },
+        seroni.config.Declared { module: "database", setting: seroni.config.secret("database.instances.main.url", "The PostgreSQL URL, with its password.").must() },
+        seroni.config.Declared { module: "auth", setting: seroni.config.text("auth.issuer", "The platform whose access tokens are accepted.").must() },
+    ]
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, seroni.Ids.Live, seroni.data.Phases.Unwatched, seroni.http.RequestLog.Stderr } {
+        let ran = try start()
+        if ran is .Err(why) {
+            std.sys.Stdio.eprintln("orders could not start: ${why.why}")
+            return 1
+        }
+    }
+    0
+}
+
+@derive(Eq, Show)
+priv struct NotStarted { why: str }
+priv fn not_started(why: str) -> NotStarted { NotStarted { why: why.clone() } }
+
+priv fn start() needs {
+    std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Signals,
+    std.tasks.Tasks, seroni.Ids, seroni.data.Phases, seroni.http.RequestLog
+} fails { NotStarted } {
+    let values = seroni.config.read(".", Map.new(), settings(), seroni.config.Rules {}) catch { p => fail not_started(std.text.join([x.text() for x in p.list], "\n  ")) }
+    for w in values.warnings { seroni.http.RequestLog.line("warning $w") }
+    let local = values.environment == "local" || values.environment == "test"
+    let url = values.secret("database.instances.main.url") catch { e => fail not_started("$e") }
+    let issuer = values.text("auth.issuer") catch { e => fail not_started("$e") }
+    if !issuer.starts_with("https://") && !local { fail not_started("auth.issuer must be https") }
+    let workers = (values.int("http.workers") catch { e => fail not_started("$e") }).to_u64()
+    let port = (values.int("http.port") catch { e => fail not_started("$e") }).to_u16()
+    let public = values.flag("http.public") catch { e => fail not_started("$e") }
+
+    let config = sql.pg.PoolConfig.from_pg(pg.Config.from_url(url.reveal()) catch { _ => fail not_started("database.instances.main.url is not a PostgreSQL URL") })
+    config.max_size = workers
+    config.idle_ttl_ns = 60000000000
+    config.test_on_checkout = true
+    let pool = sql.pg.Pool.open(config) catch { e => fail not_started("$e") }
+    defer sql.pg.Pool.close(move pool)
+    migrate_all(pool)?
+
+    let client = http.ClientFetchConfig.default()
+    client.allow_http = local
+    client.allow_private_ips = local
+    provide { http.DnsLookup } {
+        provide { http.ClientFetch(client) } {
+            provide { seroni.auth.Keys.Remote(issuer.clone()) } {
+                provide { seroni.auth.Bearer(issuer, "orders"), OrdersApi(pool) } {
+                    seroni.http.serve(seroni.http.Listen { port, workers, public }) catch {
+                        std.sys.IoError { kind, path } => fail not_started(std.text.show(std.sys.io(kind, path)))
+                        _ => fail not_started("two routes conflict")
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn migrate_all(pool: sql.pg.Pool) needs {
+    std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, seroni.http.RequestLog
+} fails { NotStarted } {
+    let lease = pool.acquire() catch { e => fail not_started("the database cannot be reached: $e") }
+    defer sql.pg.Pool.release(pool, move lease)
+    let all = seroni.data.outbox_migrations()
+    for m in migrations() { all.push(m.clone()) }
+    let count = seroni.data.migrate(mut lease.conn, all) catch { e => fail not_started(std.text.join(e.problems, "\n  ")) }
+    seroni.http.RequestLog.line("migrations applied=$count")
+}

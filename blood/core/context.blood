@@ -1,0 +1,55 @@
+/// Who is asking, for which client, and what led to it.
+namespace seroni
+
+/// The client of work done for the platform itself. It is never sent as a client code.
+pub const PLATFORM_CLIENT: str = "_platform"
+
+@derive(Eq, Show)
+pub struct Context {
+    pub client: str,
+    pub correlation: str,
+    pub principal: Option<str> = .None,
+    pub application: Option<str> = .None,
+    pub causation: Option<str> = .None,
+    pub execution: Option<str> = .None,
+    pub permissions: Vec<str> = [],
+    /// `ANCHOR`, `PARTNER` or `CLIENT`, as the platform's token says it.
+    pub tier: Option<str> = .None,
+}
+
+/// Whether `text` is a client id: `[A-Za-z0-9._-]{1,100}`.
+pub fn is_client_id(text: str) -> bool {
+    if text.is_empty() || text.len() > 100 { return false }
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        let word = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+        if !word && c != '.' && c != '_' && c != '-' { return false }
+    }
+    true
+}
+
+/// The client code to send to the platform, when the context names a real client.
+pub fn Context.client_code(cx: Context) -> Option<str> {
+    if cx.client == PLATFORM_CLIENT { .None } else { .Some(cx.client.clone()) }
+}
+
+/// Whether the context holds `permission`. A held permission has as many `:` segments, each of them equal
+/// or `*`.
+pub fn Context.may(cx: Context, permission: str) -> bool {
+    let want = permission.split(":")
+    for held in cx.permissions {
+        let have = held.split(":")
+        if have.len() != want.len() { continue }
+        let same = true
+        for i in 0..want.len() { if have[i] != "*" && have[i] != want[i] { same = false } }
+        if same { return true }
+    }
+    false
+}
+
+/// Refuses the caller unless the context holds `permission`.
+pub fn Context.require(cx: Context, permission: str) fails { Error } {
+    if !cx.may(permission) {
+        fail authorization("PERMISSION_REQUIRED", "You do not have permission to do this.")
+    }
+}

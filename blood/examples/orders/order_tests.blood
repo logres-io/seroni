@@ -1,0 +1,32 @@
+/// The rules, tested without a database: a use case only says what to write.
+namespace orders.rules
+
+priv fn someone() -> seroni.Context { seroni.Context { client: "acme", correlation: "c1", permissions: ["orders:order:*"] } }
+priv fn an_order(status: str) -> orders.Order { orders.Order { id: "ord_1", version: 3, customer: "Ada", quantity: 2, status: status.clone() } }
+
+test "placing writes the order for the caller's client and says so" {
+    let cmd = orders.PlaceOrder { id: "ord_1", customer: "Ada", quantity: 2 }
+    seroni.data.Command.validate(cmd)?
+    seroni.data.Command.authorize(cmd, someone())?
+    let .Commit(plan) = seroni.data.UseCase.execute(cmd, someone(), ())? else { assert false; return }
+    assert plan.events[0].kind == "orders:sales:order:placed"
+    assert plan.events[0].data == "{\"orderId\":\"ord_1\",\"customer\":\"Ada\",\"quantity\":2}"
+    assert plan.writes[0].client == "acme"
+}
+
+test "cancelling guards the version, and a shipped order stays" {
+    let cmd = orders.CancelOrder { id: "ord_1", reason: "changed my mind" }
+    let .Commit(plan) = seroni.data.UseCase.execute(cmd, someone(), an_order("PLACED"))? else { assert false; return }
+    assert plan.writes[0].statement.params[2] == .Some("3")
+    assert seroni.data.UseCase.execute(cmd, someone(), an_order("CANCELLED"))? is .NoChange
+    let refused = try seroni.data.UseCase.execute(cmd, someone(), an_order("SHIPPED"))
+    let .Err(e) = refused else { assert false; return }
+    assert e.code == "ORDER_SHIPPED"
+}
+
+test "nobody without the permission places an order" {
+    let cx = someone()
+    cx.permissions = ["orders:order:read"]
+    let refused = try seroni.data.Command.authorize(orders.PlaceOrder { id: "ord_1", customer: "Ada", quantity: 2 }, cx)
+    assert refused is .Err(_)
+}

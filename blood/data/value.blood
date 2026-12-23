@@ -1,0 +1,80 @@
+/// Statements as data: SQL and its parameters, with nothing run yet.
+namespace seroni.data
+
+/// One SQL statement. Placeholders are `$$1`, `$$2` and so on.
+@derive(Eq, Show)
+pub struct Statement { pub sql: str, pub params: Vec<Option<str>> = [] }
+
+pub fn Statement.new(sql: str) -> Statement { Statement { sql: sql.clone() } }
+
+/// Adds the next parameter. PostgreSQL reads the text as the type the statement needs.
+pub fn Statement.bind<T: std.Show>(move s: Statement, value: T) -> Statement {
+    s.params.push(.Some("$value"))
+    s
+}
+
+pub fn Statement.bind_opt<T: std.Show>(move s: Statement, value: Option<T>) -> Statement {
+    let text: Option<str> = if value is .Some(v) { .Some("$v") } else { .None }
+    s.params.push(move text)
+    s
+}
+
+/// One row of a result. A column is read by its place in the select list.
+pub struct Row { pub cells: Vec<Option<str>> }
+
+/// A row did not hold what the code read from it. The runner reports it as a bug, never to a caller.
+@derive(Eq, Show)
+pub struct BadColumn { pub column: u64, pub wanted: str }
+
+pub fn Row.text(r: Row, column: u64) -> str fails { BadColumn } {
+    r.opt_text(column)? ?? fail BadColumn { column, wanted: "text" }
+}
+
+pub fn Row.opt_text(r: Row, column: u64) -> Option<str> fails { BadColumn } {
+    if column >= r.cells.len() { fail BadColumn { column, wanted: "a column" } }
+    r.cells[column].clone()
+}
+
+pub fn Row.i64(r: Row, column: u64) -> i64 fails { BadColumn } {
+    let text = r.text(column)?
+    std.num.parse_i64(text) ?? fail BadColumn { column, wanted: "i64" }
+}
+
+pub fn Row.bool(r: Row, column: u64) -> bool fails { BadColumn } { r.text(column)? == "t" }
+
+/// A column read wrongly inside a use case is a bug in that use case.
+pub fn bad_column(e: BadColumn) -> seroni.Error { seroni.internal("", "$e") }
+
+/// Runs a statement and returns its rows as text.
+pub fn query(mut db: pg.Conn, s: Statement) -> Vec<Row> needs { std.sys.Net, std.sys.Poll } fails { pg.Error } {
+    let result = db.query(s.sql, params_of(s), statement_id(s.sql), .Auto)?
+    let rows: Vec<Row> = []
+    for source in result.rows {
+        let cells: Vec<Option<str>> = []
+        for cell in source {
+            if cell is .Some(bytes) {
+                let text = std.text.from_utf8_slice(bytes) catch { _ => fail pg.Error.Codec("a column is not UTF-8 text") }
+                cells.push(.Some(text))
+            } else {
+                cells.push(.None)
+            }
+        }
+        rows.push(Row { cells })
+    }
+    rows
+}
+
+/// Runs a statement and returns how many rows it changed.
+pub fn exec(mut db: pg.Conn, s: Statement) -> i64 needs { std.sys.Net, std.sys.Poll } fails { pg.Error } {
+    db.exec(s.sql, params_of(s), statement_id(s.sql), .Auto)?
+}
+
+priv fn params_of(s: Statement) -> Vec<pg.Param> {
+    let out: Vec<pg.Param> = []
+    for p in s.params {
+        if p is .Some(text) { out.push(pg.Param.text(text)) } else { out.push(pg.Param.null()) }
+    }
+    out
+}
+
+priv fn statement_id(sql: str) -> u64 { std.hash.fnv1a(sql) }

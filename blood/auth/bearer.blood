@@ -1,0 +1,34 @@
+/// Who is calling, from a bearer token (sessions-and-login contract 7.1 and 7.3).
+namespace seroni.auth
+
+/// Callers of an application that accepts the access tokens of `issuer`.
+pub layer Bearer(move issuer: str, move application: str): seroni.http.Callers needs { Keys, std.sys.Clock } {
+    let iss: str = move issuer
+    let app: str = move application
+
+    fn resolve(req: http.Request) -> seroni.Context fails { seroni.http.Refused } {
+        if req.header("authorization") is .None { fail seroni.http.unauthenticated("no credentials") }
+        let token = match req.bearer() { .Some(t) => t, .None => fail seroni.http.unauthenticated("only bearer tokens are accepted") }
+        let claims = verify(token, iss, std.sys.Clock.wall()) catch {
+            Rejected.Invalid(_) => fail seroni.http.unauthenticated("the token is not valid")
+            Rejected.Unavailable => fail seroni.http.unavailable("tokens cannot be checked right now")
+        }
+        context_of(claims, app)
+    }
+}
+
+pub fn context_of(c: Claims, application: str) -> seroni.Context {
+    seroni.Context {
+        client: client_of(c.clients), correlation: "", principal: .Some(c.subject.clone()),
+        application: .Some(application.clone()), permissions: c.scopes.clone(), tier: c.tier.clone(),
+    }
+}
+
+/// The code of the one client a token is for (`{id}:{code}`), else no particular client.
+priv fn client_of(clients: Vec<str>) -> str {
+    if clients.len() == 1 {
+        let parts = clients[0].split(":")
+        if parts.len() == 2 && seroni.is_client_id(parts[1]) { return parts[1].clone() }
+    }
+    seroni.PLATFORM_CLIENT
+}

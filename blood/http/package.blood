@@ -1,0 +1,11 @@
+/// HTTP: routes that say who may call them, one error envelope, checked request bodies.
+Package {
+    name: "seroni.http"
+    version: "0.1.0"
+    caps: [.Clock, .Net, .Random, .Stdio, .Scheduler, .Process, .Fs]
+    test_caps: [.Clock, .Random, .Fs, .Env, .Net, .Process, .Stdio, .Tty, .Scheduler]
+    deps: [
+        Dep { name: "seroni", caps: [.Clock, .Random] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}

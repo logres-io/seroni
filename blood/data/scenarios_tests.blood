@@ -1,0 +1,301 @@
+/// Runs conformance/usecase/scenarios.json. Faults are made in the database, where they happen in
+/// production: triggers raise the errors, and `dblink` is the other writer.
+namespace seroni.data.scenarios
+
+@derive(std.Json)
+struct Conflict { policy: str, maxAttempts: Option<u64> = .None, backoffMs: Option<u64> = .None }
+@derive(std.Json)
+struct Shape { validate: str, authorize: str, load: str, authorizeLoaded: str, execute: str, conflict: Conflict }
+@derive(std.Json)
+struct Ask { op: str, id: str, name: Option<str> = .None, code: Option<str> = .None }
+@derive(std.Json)
+struct Fault { kind: str, attempts: Vec<i64>, state: Option<str> = .None }
+@derive(std.Json)
+struct Join { callerInsert: bool, end: str, autoCommit: bool, followUp: Option<Ask> = .None }
+@derive(std.Json)
+struct WantError { kind: str, code: str, httpStatus: u16, details: Map<str, str> }
+@derive(std.Json)
+struct WantEvent { r#type: str, subject: str }
+@derive(std.Json)
+struct WantAudit { entityType: str, entityId: str, operation: str }
+@derive(std.Json)
+struct WantFollowUp { result: str, events: u64 }
+@derive(std.Json)
+struct Expect {
+    result: Option<str> = .None, error: Option<WantError> = .None, throws: Option<str> = .None,
+    attempts: Option<u64> = .None, waits: Option<u64> = .None, trace: Vec<str> = [],
+    events: Vec<WantEvent> = [], audits: Vec<WantAudit> = [], things: Vec<str> = [],
+    seenByOthersBeforeEnd: Vec<str> = [], followUp: Option<WantFollowUp> = .None,
+}
+@derive(std.Json)
+struct Scenario {
+    name: str, prior: Vec<str>, useCase: Shape, command: Ask, client: str,
+    faults: Vec<Fault> = [], join: Option<Join> = .None, expect: Expect,
+}
+@derive(std.Json)
+struct Vector { scenarios: Vec<Scenario> }
+
+// ---- the use case under test ----
+
+struct Thing { id: str, client: str, version: i64, name: str, code: Option<str> }
+struct Change { ask: Ask, shape: Shape, connected: bool }
+@derive(std.Json)
+struct Changed { id: str }
+
+const SECRET: str = "secret detail that must not leak"
+priv fn thrown() -> seroni.Error { seroni.internal("", SECRET) }
+priv fn missing() -> seroni.Error { seroni.not_found("THING_NOT_FOUND", "There is no such thing.") }
+priv fn locked() -> seroni.Error { seroni.authorization("LOCKED", "This thing is locked.") }
+
+impl seroni.data.Command for Change {
+    fn name(_cmd: Self) -> str { "scenario" }
+    fn validate(cmd: Self) fails { seroni.Error } {
+        if cmd.shape.validate == "throw" { fail thrown() }
+        if cmd.shape.validate == "refuse" { fail seroni.validation("NAME_REQUIRED", "A name is required.") }
+    }
+    fn authorize(cmd: Self, _cx: seroni.Context) fails { seroni.Error } {
+        if cmd.shape.authorize == "throw" { fail thrown() }
+        if cmd.shape.authorize == "refuse" { fail seroni.authorization("FORBIDDEN_OP", "You may not do this.") }
+    }
+    fn load(cmd: Self, cx: seroni.Context) -> Vec<seroni.data.Statement> {
+        if !cmd.connected { return [] }
+        [
+            seroni.data.Statement.new("SELECT id, client_id, version, name, code FROM thing WHERE id = $$1 AND client_id = $$2").bind(cmd.ask.id).bind(cx.client),
+            seroni.data.Statement.new("SELECT after_load($$1)::text").bind(cmd.ask.id),
+        ]
+    }
+    fn audit_data(_cmd: Self) -> Option<str> { .None }
+}
+
+impl seroni.data.UseCase<Option<Thing>> for Change {
+    fn loaded(cmd: Self, rows: [Vec<seroni.data.Row>]) -> Option<Thing> fails { seroni.Error } {
+        if cmd.shape.load == "throw" { fail thrown() }
+        if rows.len() == 0 || rows[0].is_empty() {
+            if cmd.shape.load == "ok" { fail missing() }
+            return .None
+        }
+        let r = rows[0][0]
+        try {
+            .Some(Thing { id: r.text(0)?, client: r.text(1)?, version: r.i64(2)?, name: r.text(3)?, code: r.opt_text(4)? })
+        } catch { e => fail seroni.data.bad_column(e) }
+    }
+    fn authorize_loaded(cmd: Self, _cx: seroni.Context, record: Option<Thing>) fails { seroni.Error } {
+        let rule = cmd.shape.authorizeLoaded
+        if rule == "throw" { fail thrown() }
+        if rule == "refuse" { fail locked() }
+        if rule == "hide" { fail missing() }
+        if rule == "ok" && record is .Some(t) && t.name == "locked" { fail locked() }
+    }
+    fn execute(cmd: Self, cx: seroni.Context, record: Option<Thing>) -> seroni.data.Decision fails { seroni.Error } {
+        let ask = cmd.ask
+        let how = cmd.shape.execute
+        if how == "throw" { fail thrown() }
+        if how == "reject" { fail seroni.business_rule("REJECTED", "The rules do not allow this.") }
+        if how == "create" { return .Commit(create(ask.id, cx.client, ask.name ?? "", ask.code)) }
+        if how == "createThenClash" {
+            return .Commit(create("n1", cx.client, "first", .Some("N-1")).merge(create("n2", cx.client, "second", ask.code)))
+        }
+        if how == "crossClient" || how == "crossClientDelete" {
+            let sql = seroni.data.Statement.new("DELETE FROM thing WHERE id = $$1").bind(ask.id)
+            let plan = seroni.data.Plan.new(event("changed", ask.id))
+            return .Commit(if how == "crossClient" { plan.update("Thing", ask.id, "other", sql) } else { plan.delete("Thing", ask.id, "other", sql) })
+        }
+        let .Some(t) = record else { fail missing() }
+        if how == "emit" { return .Commit(seroni.data.Plan.new(event("changed", t.id))) }
+        if how == "remove" {
+            let sql = seroni.data.Statement.new("DELETE FROM thing WHERE id = $$1 AND client_id = $$2 AND version = $$3").bind(t.id).bind(t.client).bind(t.version)
+            return .Commit(seroni.data.Plan.new(event("removed", t.id)).delete("Thing", t.id, t.client, sql))
+        }
+        let code: Option<str> = if ask.code is .Some(_) { ask.code.clone() } else { t.code.clone() }
+        let sql = seroni.data.Statement.new("UPDATE thing SET version = version + 1, name = $$4, code = $$5 WHERE id = $$1 AND client_id = $$2 AND version = $$3")
+            .bind(t.id).bind(t.client).bind(t.version).bind(ask.name ?? t.name.clone()).bind_opt(code)
+        .Commit(seroni.data.Plan.new(event("changed", t.id)).update("Thing", t.id, t.client, sql))
+    }
+}
+
+priv fn event(action: str, id: str) -> seroni.data.Event {
+    seroni.data.Event.new("things:stock:thing:$action", id, Changed { id: id.clone() })
+}
+
+priv fn create(id: str, client: str, name: str, code: Option<str>) -> seroni.data.Plan {
+    let sql = seroni.data.Statement.new("INSERT INTO thing(id, client_id, version, name, code) VALUES ($$1, $$2, 1, $$3, $$4)")
+        .bind(id).bind(client).bind(name).bind_opt(code)
+    seroni.data.Plan.new(event("created", id)).insert("Thing", id, client, sql)
+}
+
+// ---- the harness ----
+
+layer Recorded(move log: std.sync.Shared<std.sync.Mutex<Vec<str>>>): seroni.data.Phases {
+    let state: std.sync.Shared<std.sync.Mutex<Vec<str>>> = move log
+    defer release_log(move state)
+    fn begins(phase: seroni.data.Phase, _attempt: u64) {
+        std.sync.Shared.with_mutex(state, { mut l => l.push("$phase".replace("Phase.", "")) })
+    }
+}
+
+priv fn release_log(move log: std.sync.Shared<std.sync.Mutex<Vec<str>>>) { std.sync.Shared.release_mutex(move log) }
+
+const FAULTS: str = r"
+CREATE EXTENSION IF NOT EXISTS dblink SCHEMA public;
+CREATE TABLE thing(id text PRIMARY KEY, client_id text, version bigint, name text, code text UNIQUE);
+CREATE TABLE fault(kind text, state text, attempts int[]);
+CREATE TABLE writer(dsn text);
+CREATE SEQUENCE attempt;
+CREATE FUNCTION active(k text) RETURNS text LANGUAGE sql AS
+  $f$ SELECT coalesce(state, '') FROM fault WHERE kind = k AND (SELECT last_value FROM attempt) = ANY(attempts) $f$;
+CREATE FUNCTION after_load(thing_id text) RETURNS void LANGUAGE plpgsql AS $f$
+BEGIN
+  PERFORM nextval('attempt');
+  IF active('concurrentWrite') IS NOT NULL THEN
+    PERFORM dblink_exec((SELECT dsn FROM writer), format('UPDATE %I.thing SET version = version + 1 WHERE id = %L', current_schema(), thing_id));
+  END IF;
+END $f$;
+CREATE FUNCTION on_thing() RETURNS trigger LANGUAGE plpgsql AS $f$
+DECLARE s text := coalesce(active('sqlState'), active('persistError'));
+BEGIN
+  IF s IS NOT NULL THEN RAISE EXCEPTION 'injected' USING ERRCODE = s; END IF;
+  RETURN NEW;
+END $f$;
+CREATE TRIGGER on_thing BEFORE UPDATE ON thing FOR EACH ROW WHEN (pg_trigger_depth() = 0 AND NEW.name <> OLD.name) EXECUTE FUNCTION on_thing();
+CREATE FUNCTION on_outbox() RETURNS trigger LANGUAGE plpgsql AS $f$
+BEGIN
+  IF (NEW.type = 'EVENT' AND active('events') IS NOT NULL) OR (NEW.type = 'AUDIT_LOG' AND active('audit') IS NOT NULL) THEN
+    RAISE EXCEPTION 'injected';
+  END IF;
+  RETURN NEW;
+END $f$;
+CREATE TRIGGER on_outbox BEFORE INSERT ON outbox_messages FOR EACH ROW EXECUTE FUNCTION on_outbox();
+CREATE FUNCTION on_commit() RETURNS trigger LANGUAGE plpgsql AS $f$
+BEGIN
+  IF active('commitTrigger') IS NOT NULL THEN RAISE EXCEPTION 'injected'; END IF;
+  RETURN NULL;
+END $f$;
+CREATE CONSTRAINT TRIGGER on_commit AFTER INSERT ON thing DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION on_commit();
+"
+const RESET: str = "TRUNCATE thing, fault, outbox_messages; ALTER SEQUENCE attempt RESTART"
+const THINGS: str = "SELECT id, client_id, version, name, code FROM thing ORDER BY id"
+
+/// Go, Java, Rust and TypeScript read inside `execute` when a use case has no load phase. Here every
+/// read is in the load phase, so `find` has no step of its own and the two load phases always run.
+priv fn same_trace(want: [str], got: [str], shape: Shape) -> bool {
+    let w = [t.clone() for t in want if t != "find"]
+    let g: Vec<str> = []
+    for t in got {
+        if t == "Wait" { continue }
+        if shape.load == "none" && (t == "Load" || t == "AuthorizeLoaded") { continue }
+        if shape.authorizeLoaded == "none" && t == "AuthorizeLoaded" { continue }
+        g.push(match t { "Validate" => "validate", "Authorize" => "authorize", "Load" => "load", "AuthorizeLoaded" => "authorizeLoaded", _ => "execute" })
+    }
+    w == g
+}
+
+priv fn problem(want: Expect, got: Result<Option<seroni.data.Event>, seroni.Error>) -> str {
+    match got {
+        .Ok(_) => if want.result == .Some("committed") { "" } else { "committed" }
+        .Err(e) => {
+            let .Some(w) = want.error else { return "failed: $e" }
+            if e.kind.text() != w.kind || e.code != w.code || e.kind.status() != w.httpStatus { return "error $e" }
+            if e.message.contains(SECRET) || e.message.contains("injected") { return "the message leaks the cause" }
+            if e.details.len() != w.details.len() { return "details $e" }
+            for d in e.details { if w.details.lookup(d.key) != .Some(d.value.clone()) { return "details $e" } }
+            ""
+        }
+    }
+}
+
+test "conformance usecase: every scenario" {
+    provide { std.sys.Host, seroni.Ids.Live } {
+        let vector = std.json.decode<Vector>(std.sys.Fs.read_text("../conformance/usecase/scenarios.json")?)?
+        assert vector.scenarios.len() == 56
+        let db = seroni.data.testdb.fresh("t_scenarios")?
+        defer pg.Conn.close(move db)
+        let others = seroni.data.testdb.open("t_scenarios")?
+        defer pg.Conn.close(move others)
+        let _ = seroni.data.migrate(mut others, seroni.data.outbox_migrations())?
+        let _ = others.simple_query(FAULTS)?
+        let _ = others.simple_query("INSERT INTO writer VALUES ('host=127.0.0.1 port=5432 dbname=spike user=spike password=spike')")?
+        let failures: Vec<str> = []
+        let ran: u64 = 0
+        for s in vector.scenarios {
+            // Blood has no thread to interrupt: a wait between attempts always ends.
+            if s.name == "interrupted while waiting between attempts" { continue }
+            ran += 1
+            let why = run_one(mut db, mut others, s)?
+            if !why.is_empty() { failures.push("${s.name}: $why") }
+        }
+        assert std.text.join(failures, "\n") == ""
+        assert ran == 55
+    }
+}
+
+priv fn run_one(mut db: pg.Conn, mut others: pg.Conn, s: Scenario) -> str
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Dns, std.sys.Random, std.sys.TlsRoots, std.sys.Env, seroni.Ids } fails { pg.Error } {
+    let _ = others.simple_query(RESET)?
+    for p in s.prior {
+        let c = p.split("|")
+        let code: Option<str> = if c[4] == "-" { .None } else { .Some(c[4].clone()) }
+        let _ = seroni.data.exec(mut others, seroni.data.Statement.new("INSERT INTO thing VALUES ($$1, $$2, $$3, $$4, $$5)").bind(c[0]).bind(c[1]).bind(c[2]).bind(c[3]).bind_opt(code))?
+    }
+    let dead = false
+    for f in s.faults {
+        if f.kind == "begin" { dead = true }
+        let list = std.text.join(["$a" for a in f.attempts], ",")
+        let _ = seroni.data.exec(mut others, seroni.data.Statement.new("INSERT INTO fault VALUES ($$1, $$2, $$3)").bind(f.kind).bind_opt(f.state).bind("{$list}"))?
+    }
+    let cx = seroni.Context { client: s.client.clone(), correlation: "corr-1", principal: .Some("usr_1") }
+    let retry = s.useCase.conflict
+    let policy = if retry.policy == "retry" {
+        seroni.data.ConflictPolicy.retry(retry.maxAttempts ?? 2, retry.backoffMs ?? 5)
+    } else { seroni.data.ConflictPolicy.fail_fast() }
+    let log = std.sync.Shared.new_mutex<Vec<str>>([])
+    defer std.sync.Shared.release_mutex(move log)
+    let change = Change { ask: s.command.clone(), shape: s.useCase.clone(), connected: !dead }
+    let why = ""
+    if s.join is .Some(join) {
+        if !join.autoCommit { let _ = db.simple_query("BEGIN")? }
+        if join.callerInsert { let _ = db.simple_query("INSERT INTO thing VALUES ('mine', 'acme', 1, 'callers', 'C-1')")? }
+        let got = provide { Recorded(log.share()) } { try seroni.data.run_joined<Option<Thing>, Change>(mut db, cx, change, policy) }
+        if s.expect.throws is .Some(_) { return if got is .Err(_) { "" } else { "a joined run needs a transaction" } }
+        why = problem(s.expect, got)
+        if join.followUp is .Some(next) {
+            let shape = s.useCase.clone()
+            shape.execute = next.op.clone()
+            let _ = others.simple_query("DELETE FROM fault")?
+            let after = Change { ask: next.clone(), shape, connected: true }
+            let second = provide { seroni.data.Phases.Unwatched } { try seroni.data.run_joined<Option<Thing>, Change>(mut db, cx, after, policy) }
+            if second is .Err(e) { why.push(" follow-up failed: $e") }
+        }
+        let seen = seroni.data.testdb.lines(mut others, THINGS)?
+        if seen != s.expect.seenByOthersBeforeEnd { why.push(" seen by others: $seen") }
+        let _ = db.simple_query(if join.end == "commit" { "COMMIT" } else { "ROLLBACK" })?
+    } else if dead {
+        let gone = seroni.data.testdb.open("t_scenarios")?
+        defer pg.Conn.close(move gone)
+        let _ = seroni.data.testdb.lines(mut others, "SELECT pg_terminate_backend(${gone.backend_pid()})::text")?
+        let got = provide { Recorded(log.share()) } { try seroni.data.run<Option<Thing>, Change>(mut gone, cx, change, policy) }
+        why = problem(s.expect, got)
+    } else {
+        let got = provide { Recorded(log.share()) } { try seroni.data.run<Option<Thing>, Change>(mut db, cx, change, policy) }
+        why = problem(s.expect, got)
+        if !(db.tx_status() is .Idle) { why.push(" the connection was left in a transaction") }
+    }
+    let trace = std.sync.Shared.with_mutex(log, { l => l.clone() })
+    if !same_trace(s.expect.trace, trace, s.useCase) { why.push(" trace $trace") }
+    let waits = [t.clone() for t in trace if t == "Wait"].len()
+    let attempts = [t.clone() for t in trace if t == "Validate"].len()
+    if s.expect.waits != .Some(waits) || s.expect.attempts != .Some(attempts) { why.push(" attempts $attempts waits $waits") }
+    let things = seroni.data.testdb.lines(mut others, THINGS)?
+    if things != s.expect.things { why.push(" things $things") }
+
+    let rolled_back = s.join is .Some(j) && j.end == "rollback"
+    let committed = s.expect.result == .Some("committed") && !rolled_back
+    let want_events = [e.r#type.clone() for e in s.expect.events if committed]
+    let want_audits = ["${a.entityType}|${a.entityId}|${a.operation}" for a in s.expect.audits if committed]
+    let extra = if s.expect.followUp is .Some(f) { f.events } else { 0 }
+    let events = seroni.data.testdb.lines(mut others, "SELECT payload::jsonb->>'type' FROM outbox_messages WHERE type = 'EVENT' ORDER BY id")?
+    let audits = seroni.data.testdb.lines(mut others, "SELECT payload::jsonb->>'entityType', payload::jsonb->>'entityId', payload::jsonb->>'operation' FROM outbox_messages WHERE type = 'AUDIT_LOG' ORDER BY id")?
+    if events.len() != want_events.len() + extra || audits.len() != want_audits.len() + extra { why.push(" outbox $events $audits") }
+    for i in 0..want_events.len() { if events[i] != want_events[i] { why.push(" event ${events[i]}") } }
+    for i in 0..want_audits.len() { if audits[i] != want_audits[i] { why.push(" audit ${audits[i]}") } }
+    why
+}

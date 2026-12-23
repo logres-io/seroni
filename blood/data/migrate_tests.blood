@@ -1,0 +1,37 @@
+namespace seroni.data
+
+@derive(std.Json)
+struct HistoryRow { version: i64, description: str, checksum: str }
+@derive(std.Json)
+struct HistoryVector { rows: Vec<HistoryRow> }
+
+test "conformance migrations: outbox history rows" {
+    provide { std.sys.Host } {
+        let vector = std.json.decode<HistoryVector>(std.sys.Fs.read_text("../conformance/migrations/outbox.json")?)?
+        let db = testdb.fresh("t_migrate")?
+        defer pg.Conn.close(move db)
+        assert migrate(mut db, outbox_migrations())? == 5
+        let want = ["outbox|${r.version}|${r.description}|${r.checksum}" for r in vector.rows]
+        assert want.len() == 5
+        assert testdb.lines(mut db, "SELECT module, version, description, checksum FROM fw_schema_history ORDER BY version")? == want
+        // A second start has nothing to do.
+        assert migrate(mut db, outbox_migrations())? == 0
+    }
+}
+
+priv fn step(file: str, sql: str) -> Migration { Migration { module: "shop", file: file.clone(), sql: sql.clone() } }
+
+test "a failed file rolls back, and applied files cannot change, vanish or be joined from below" {
+    provide { std.sys.Host } {
+        let db = testdb.fresh("t_migrate_bad")?
+        defer pg.Conn.close(move db)
+        let broken = try migrate(mut db, [step("V1__a.sql", "CREATE TABLE a(); SELECT nonsense")])
+        assert broken is .Err(_)
+        assert testdb.lines(mut db, "SELECT to_regclass('a')::text, count(*) FROM fw_schema_history")? == ["-|0"]
+        assert migrate(mut db, [step("V2__a.sql", "CREATE TABLE a()")])? == 1
+        assert (try migrate(mut db, [step("V2__a.sql", "CREATE TABLE a(b int)")])) is .Err(_)
+        assert (try migrate(mut db, [step("V3__b.sql", "SELECT 1")])) is .Err(_)
+        assert (try migrate(mut db, [step("V1__z.sql", "SELECT 1"), step("V2__a.sql", "CREATE TABLE a()")])) is .Err(_)
+        assert (try migrate(mut db, [step("a.sql", "SELECT 1")])) is .Err(_)
+    }
+}

@@ -1,0 +1,116 @@
+/// Request bodies: strict JSON decoding, and checks that report every failed field.
+namespace seroni.http
+
+/// The member names of a body, so that an unknown one can be refused. Derive it beside `std.Json`:
+/// `@derive(std.Json, seroni.http.Body)`.
+@deriver(seroni.http.derive_body)
+pub trait Body {
+    /// Every member name, each between commas: `,name,count,`.
+    fn members(body: Self) -> str
+}
+
+@budget(max_steps: 500000)
+pub fn derive_body(s: std.meta.Schema) -> std.meta.DerivePlan {
+    let info = std.meta.def_info(s, s.target)
+    let fields = match info.shape {
+        std.meta.DefShape.Struct { linear: false, fields } => fields
+        _ => return std.meta.DerivePlan.Refuse { field: "", reason: "seroni.http.Body can only be derived for a struct" }
+    }
+    let names = ","
+    for f in fields {
+        names.push(f.name)
+        names.push(",")
+    }
+    let b = std.meta.builder(s)
+    let text = std.meta.str_lit(mut b, names)
+    std.meta.emit(b, [std.meta.ImplFn { name: "members", overflow: std.meta.OverflowMode.Default, body: text }])
+}
+
+/// Decodes one JSON object. A failure names the member being read, or `body`, and never the value.
+pub fn decode<T: std.Json + Body>(bytes: [u8]) -> T fails { Refused } {
+    // A `null` document is an object with no members.
+    if is_null(bytes) { return std.json.decode<T>("{}") catch { _ => fail not_json("body") } }
+    let value: T = std.json.decode_bytes<T>(bytes) catch { e => fail not_json(e.path() ?? failed_member(bytes)) }
+    let known = Body.members(value)
+    let at = ""
+    try { read_members(bytes, known, mut at)? } catch { _ => fail not_json(at) }
+    value
+}
+
+priv fn is_null(bytes: [u8]) -> bool {
+    let text = std.text.from_utf8_slice(bytes) catch { _ => return false }
+    text.trim() == "null"
+}
+
+/// The member whose value could not be read, or `body`.
+priv fn failed_member(bytes: [u8]) -> str {
+    let at = "body"
+    try { read_members(bytes, "", mut at)? } catch { _ => return at }
+    "body"
+}
+
+priv fn not_json(field: str) -> Refused { invalid(field, "INVALID_JSON", "cannot be read") }
+
+/// Walks the members of the document's object, leaving in `at` the one it was reading when it failed: a
+/// value that cannot be read, or a name that is not in `known` (when that is not empty).
+priv fn read_members(bytes: [u8], known: str, mut at: str) fails { std.json.Bad } {
+    let p = std.json.Pull.new(bytes)
+    p.enter_object()?
+    while p.next_field_key()? is .Some(raw) {
+        let name = std.text.from_utf8_lossy(raw)
+        at = name.clone()
+        if !known.is_empty() && !known.contains(",$name,") {
+            fail std.json.Bad { at: p.offset(), field: .Some(name), expected: "a known member", found: .Str }
+        }
+        p.skip_value()?
+        at = "body"
+    }
+}
+
+/// Collects failed checks; `done` refuses with all of them. A check returns the value it looked at, so a
+/// handler goes on with plain values and not with options.
+pub struct Checks { priv failed: Vec<seroni.Detail> = [] }
+
+pub fn Checks.new() -> Checks { Checks {} }
+
+/// Records a failure of `field`. Only the first of a field is kept.
+pub fn Checks.reject(mut c: Checks, field: str, code: str, message: str) {
+    for d in c.failed { if d.key == field { return } }
+    c.failed.push(seroni.Detail { key: field.clone(), value: "$code: $message" })
+}
+
+/// A text that must be there, of at most `max` characters.
+pub fn Checks.text(mut c: Checks, field: str, value: Option<str>, max: u64) -> str {
+    let s = value.clone() ?? ""
+    if s.trim().is_empty() { c.reject(field, "NOT_BLANK", "must not be blank") }
+    else if utf16_len(s) > max { c.reject(field, "TOO_LONG", "must have at most $max characters") }
+    s
+}
+
+/// A text that may be left out, of at most `max` characters when it is there.
+pub fn Checks.optional_text(mut c: Checks, field: str, value: Option<str>, max: u64) -> Option<str> {
+    if value is .Some(s) && utf16_len(s) > max { c.reject(field, "TOO_LONG", "must have at most $max characters") }
+    value.clone()
+}
+
+/// A whole number from `min` to `max`, both included.
+pub fn Checks.range(mut c: Checks, field: str, value: i64, min: i64, max: i64) -> i64 {
+    if value < min || value > max { c.reject(field, "OUT_OF_RANGE", "must be from $min to $max") }
+    value
+}
+
+pub fn Checks.done(c: Checks) fails { Refused } {
+    if c.failed.is_empty() { return }
+    fail Refused { status: 400, code: "VALIDATION", message: "request is invalid", details: c.failed.clone() }
+}
+
+/// Length in UTF-16 code units, as every other language of the framework counts it.
+priv fn utf16_len(s: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b < 0x80 || b >= 0xc0 { n += 1 }
+        if b >= 0xf0 { n += 1 }
+    }
+    n
+}

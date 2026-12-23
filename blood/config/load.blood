@@ -1,0 +1,458 @@
+/// Loading: default, application defaults, `.env`, `.env.local`, environment, in that order; every problem
+/// at once. `load` is pure; `read` (start.blood) gathers its input from the host.
+namespace seroni.config
+
+@derive(Eq)
+pub struct Declared { pub module: str, pub setting: Setting }
+
+/// A key that is no longer a setting. `*` in the pattern stands for one segment, and a pattern covers every
+/// key under it.
+@derive(Eq, Show)
+pub struct Removed { pub pattern: str, pub module: str, pub moved_to: str }
+
+/// A component whose names belong to `module`, whether or not a setting is declared under it.
+@derive(Eq, Show)
+pub struct Claim { pub module: str, pub component: str }
+
+pub struct Rules { pub removed: Vec<Removed> = [], pub claims: Vec<Claim> = [], pub legacy_claims: Vec<Claim> = [] }
+
+/// A file that is there, and its text.
+@derive(Eq, Show)
+pub struct File { pub path: str, pub text: str }
+
+pub struct Sources {
+    pub env: Map<str, str>,
+    /// The application's own defaults, by key.
+    pub defaults: Map<str, str> = Map.new(),
+    /// `.env` and `.env.local`, in that order, when they are there.
+    pub files: Vec<File> = [],
+    /// Files of the older YAML configuration that were found.
+    pub yaml: Vec<str> = [],
+}
+
+@derive(Eq, Show)
+pub struct Problem { pub module: str = "", pub key: str = "", pub source: str = "", pub message: str }
+
+pub fn Problem.text(p: Problem) -> str {
+    let out = ""
+    if !p.module.is_empty() { out.push("module '${p.module}': ") }
+    if !p.key.is_empty() {
+        out.push("key '${p.key}'")
+        if !p.source.is_empty() { out.push(" (from ${p.source})") }
+        out.push(": ")
+    } else if !p.source.is_empty() {
+        out.push("${p.source}: ")
+    }
+    out.push(p.message)
+    out
+}
+
+@derive(Eq, Show)
+pub struct Problems { pub list: Vec<Problem> }
+
+/// Nothing gave the setting a value, or it was asked for as another type.
+@derive(Eq, Show)
+pub struct Unset { pub key: str }
+
+pub struct Values { pub environment: str, pub warnings: Vec<str>, priv values: Map<str, Value> }
+
+pub fn Values.get(v: Values, key: str) -> Option<Value> { v.values.lookup(key) }
+pub fn Values.text(v: Values, key: str) -> str fails { Unset } {
+    match v.get(key) { .Some(.Text(s)) => s, _ => fail Unset { key: key.clone() } }
+}
+pub fn Values.int(v: Values, key: str) -> i64 fails { Unset } {
+    match v.get(key) { .Some(.Int(n)) => n, _ => fail Unset { key: key.clone() } }
+}
+pub fn Values.flag(v: Values, key: str) -> bool fails { Unset } {
+    match v.get(key) { .Some(.Flag(b)) => b, _ => fail Unset { key: key.clone() } }
+}
+/// Nanoseconds.
+pub fn Values.duration(v: Values, key: str) -> i64 fails { Unset } {
+    match v.get(key) { .Some(.Duration(n)) => n, _ => fail Unset { key: key.clone() } }
+}
+pub fn Values.list(v: Values, key: str) -> Vec<str> fails { Unset } {
+    match v.get(key) { .Some(.List(l)) => l, _ => fail Unset { key: key.clone() } }
+}
+pub fn Values.secret(v: Values, key: str) -> Secret fails { Unset } {
+    match v.get(key) { .Some(.Secret(s)) => s, _ => fail Unset { key: key.clone() } }
+}
+
+priv const GUIDE: str = " (see /framework/core/config/#migrating-older-configuration)"
+priv const DEFAULTS: str = "application defaults"
+priv const COMMITTED: str = ".env"
+
+@derive(Eq)
+priv struct Owner { key: str, legacy: str }
+@derive(Eq)
+priv struct Given { text: str, source: str, legacy: str }
+@derive(Eq)
+priv struct Component { prefix: str, module: str }
+
+priv struct Loader {
+    problems: Vec<Problem> = [],
+    warnings: Vec<str> = [],
+    settings: Map<str, Declared> = Map.new(),
+    legacy_owner: Map<str, str> = Map.new(),
+    /// Environment variable name to the key it gives.
+    names: Map<str, Owner> = Map.new(),
+    components: Vec<Component> = [],
+    given: Map<str, Given> = Map.new(),
+}
+
+/// Resolves every declared setting, or fails with every problem, in the contract's order.
+pub fn load(src: Sources, declared: Vec<Declared>, rules: Rules) -> Values fails { Problems } {
+    let app_env = src.env.lookup("APP_ENV") ?? ""
+    let environment = if app_env.trim().is_empty() { "local" } else { app_env }
+    let l = Loader {}
+    for path in src.yaml {
+        l.problems.push(Problem {
+            message: "$path is no longer read: move its values to .env, the defaults of the application, or the deployment's environment (`seroni config from-yaml` converts it)",
+        })
+    }
+    let accepted = l.declare(declared)
+    l.find_components(accepted, rules)
+    l.apply_defaults(src.defaults, rules)
+    for f in src.files { l.read_file(f, environment, rules) }
+    l.check_spellings(accepted, src.env)
+    let values: Map<str, Value> = Map.new()
+    for d in accepted { l.resolve(d, src.env, mut values) }
+    l.check_collisions(declared)
+    l.check_removed(accepted, src.env, rules)
+    if !l.problems.is_empty() { fail Problems { list: l.problems } }
+    Values { environment, warnings: l.warnings, values }
+}
+
+priv fn Loader.report(mut l: Loader, module: str, key: str, source: str, message: str) {
+    l.problems.push(Problem { module: module.clone(), key: key.clone(), source: source.clone(), message: message.clone() })
+}
+
+/// `[a-z][a-z0-9_-]*`.
+priv fn is_segment(s: str) -> bool {
+    if s.is_empty() || !std.text.is_ascii_lower(s.byte(0)) { return false }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if !std.text.is_ascii_lower(c) && !std.text.is_ascii_digit(c) && c != '_' && c != '-' { return false }
+    }
+    true
+}
+
+priv fn is_key(key: str) -> bool {
+    for s in key.split(".") { if !is_segment(s) { return false } }
+    true
+}
+
+priv fn Loader.declare(mut l: Loader, declared: Vec<Declared>) -> Vec<Declared> {
+    let accepted: Vec<Declared> = []
+    for d in declared {
+        let key = d.setting.key.clone()
+        if !is_key(key) {
+            l.report(d.module, key, "", "a key is dot-separated segments that match [a-z][a-z0-9_-]*")
+            continue
+        }
+        if d.setting.kind == .Secret && d.setting.default is .Some(_) {
+            l.report(d.module, key, "", "secret setting '$key' cannot have a default")
+            continue
+        }
+        if l.settings.lookup(key) is .Some(earlier) {
+            l.report(d.module, key, "", "declared twice (first by module '${earlier.module}')")
+            continue
+        }
+        if l.legacy_owner.lookup(key) is .Some(owner) {
+            l.report(d.module, key, "", "is a legacy key of '$owner'")
+            continue
+        }
+        for lk in d.setting.legacy {
+            if l.settings.contains(lk) || l.legacy_owner.contains(lk) || lk == key {
+                l.report(d.module, key, "", "legacy key '$lk' is already a key")
+                continue
+            }
+            l.legacy_owner.insert(lk.clone(), key.clone())
+        }
+        l.settings.insert(key, d.clone())
+        accepted.push(d.clone())
+    }
+    for d in accepted {
+        let name = env_name(d.setting.key)
+        if !l.names.contains(name) { l.names.insert(name, Owner { key: d.setting.key.clone(), legacy: "" }) }
+        for lk in d.setting.legacy {
+            let legacy = env_name(lk)
+            if !l.names.contains(legacy) { l.names.insert(legacy, Owner { key: d.setting.key.clone(), legacy: lk.clone() }) }
+        }
+    }
+    accepted
+}
+
+/// The prefixes under which a name in a file must be a setting: the first segment of every declared key,
+/// and every claimed component.
+priv fn Loader.find_components(mut l: Loader, accepted: Vec<Declared>, rules: Rules) {
+    let owners: Map<str, str> = Map.new()
+    for d in accepted {
+        let prefix = env_name(d.setting.key.split(".")[0])
+        let current = owners.lookup(prefix)
+        if current is .Some(m) { if std.text.cmp(m, d.module) != .Less { owners.insert(prefix, d.module.clone()) } }
+        else { owners.insert(prefix, d.module.clone()) }
+    }
+    for c in rules.claims { owners.insert(env_name(c.component), c.module.clone()) }
+    for c in rules.legacy_claims { owners.insert(env_name(c.component), c.module.clone()) }
+    for prefix in sorted(owners.keys()) { l.components.push(Component { module: owners.lookup(prefix) ?? "", prefix: prefix.clone() }) }
+}
+
+priv fn sorted(move list: Vec<str>) -> Vec<str> { list.sort_by(|a, b| std.text.cmp(a, b)); list }
+
+priv fn Loader.apply_defaults(mut l: Loader, defaults: Map<str, str>, rules: Rules) {
+    for key in sorted(defaults.keys()) {
+        if l.settings.lookup(key) is .Some(d) {
+            if d.setting.kind == .Secret {
+                l.report(d.module, key, DEFAULTS, "secret setting '$key' cannot have a default")
+            } else {
+                l.given.insert(key.clone(), Given { text: defaults.lookup(key) ?? "", source: DEFAULTS, legacy: "" })
+            }
+        } else if removed_key(rules, key) is .Some(r) {
+            l.report(r.module, key, DEFAULTS, moved(r))
+        } else {
+            l.report("", key, DEFAULTS, "unknown key: no module declares it")
+        }
+    }
+}
+
+priv fn moved(r: Removed) -> str { "moved to code: ${r.moved_to}$GUIDE" }
+
+priv fn removed_key(rules: Rules, key: str) -> Option<Removed> {
+    let segments = key.split(".")
+    for r in rules.removed {
+        let pattern = r.pattern.split(".")
+        if segments.len() < pattern.len() { continue }
+        let same = true
+        for i in 0..pattern.len() { if pattern[i] != "*" && pattern[i] != segments[i] { same = false } }
+        if same { return .Some(r.clone()) }
+    }
+    .None
+}
+
+/// The removed key whose environment variable `name` is, with `*` for any text.
+priv fn removed_name(rules: Rules, name: str) -> Option<Removed> {
+    for r in rules.removed {
+        let parts = [if p == "*" { "*" } else { env_name(p) } for p in r.pattern.split(".")]
+        if name_matches(name, parts, 0) { return .Some(r.clone()) }
+    }
+    .None
+}
+
+/// Whether `name` is `parts[at..]` joined by `_`, then nothing or `_` and more.
+priv fn name_matches(name: str, parts: Vec<str>, at: u64) -> bool {
+    if at == parts.len() { return true }
+    if parts[at] != "*" {
+        if !name.starts_with(parts[at]) { return false }
+        let rest = name[parts[at].len()..].clone()
+        if rest.is_empty() { return at + 1 == parts.len() }
+        return rest.starts_with("_") && name_matches(rest[1..], parts, at + 1)
+    }
+    if at + 1 == parts.len() { return !name.is_empty() }
+    for i in 1..name.len() {
+        if name.byte(i) == '_' && name_matches(name[i + 1..], parts, at + 1) { return true }
+    }
+    false
+}
+
+priv fn Loader.read_file(mut l: Loader, f: File, environment: str, rules: Rules) {
+    if environment != "local" && environment != "test" {
+        l.warnings.push("${f.path} is ignored: APP_ENV is '$environment', and the configuration files are read only when it is local or test")
+        return
+    }
+    let parsed = parse_dotenv(f.text)
+    for b in parsed.bad { l.report("", "", f.path, b.text()) }
+    let committed = f.path == COMMITTED || f.path.ends_with("/$COMMITTED")
+    let ignored: Vec<str> = []
+    let order: Vec<str> = []
+    let spellings: Map<str, Vec<str>> = Map.new()
+    let taken: Vec<(Owner, str)> = []
+    for e in parsed.entries {
+        let at = "line ${e.line}: ${e.name}: "
+        if e.name == "APP_ENV" {
+            l.report("", "", f.path, "${at}APP_ENV decides whether this file is read, so it is read from the environment only")
+            continue
+        }
+        let owner = match l.names.lookup(e.name) {
+            .Some(o) => o
+            .None => {
+                if !l.reject_name(f.path, e, rules) { ignored.push(e.name.clone()) }
+                continue
+            }
+        }
+        if l.settings.lookup(owner.key) is .Some(d) && d.setting.kind == .Secret && committed && !e.value.is_empty() {
+            l.report(d.module, owner.key, f.path, "${at}a secret is not given in this file, which is committed; put it in .env.local or the environment")
+            continue
+        }
+        let spelling = if owner.legacy.is_empty() { owner.key.clone() } else { owner.legacy.clone() }
+        let seen = spellings.lookup(owner.key) ?? []
+        if seen.is_empty() { order.push(owner.key.clone()) }
+        seen.push(spelling)
+        spellings.insert(owner.key.clone(), seen)
+        taken.push((owner, e.value.clone()))
+    }
+    for key in order {
+        let names = spellings.lookup(key) ?? []
+        if names.len() > 1 {
+            l.report(l.module_of(key), key, f.path, "given under more than one spelling: ${quoted(names)}; give it once, as '$key'")
+        }
+    }
+    for (owner, value) in taken {
+        l.given.insert(owner.key.clone(), Given { text: value.clone(), source: f.path.clone(), legacy: owner.legacy.clone() })
+    }
+    if !ignored.is_empty() {
+        l.warnings.push("${f.path}: these names are not settings and are not passed to the environment, so they are ignored: ${std.text.join(ignored, ", ")}")
+    }
+}
+
+priv fn Loader.module_of(l: Loader, key: str) -> str {
+    match l.settings.lookup(key) { .Some(d) => d.module, .None => "" }
+}
+
+priv fn quoted(names: Vec<str>) -> str { std.text.join(["'$n'" for n in names], " and ") }
+
+/// Reports a name that is a removed key's, or lies under a component. Any other name is not ours.
+priv fn Loader.reject_name(mut l: Loader, path: str, e: Entry, rules: Rules) -> bool {
+    let at = "line ${e.line}: ${e.name}: "
+    if removed_name(rules, e.name) is .Some(r) {
+        l.report(r.module, "", path, "$at${moved(r)}")
+        return true
+    }
+    let under = [c.clone() for c in l.components if e.name.starts_with("${c.prefix}_")]
+    if under.is_empty() { return false }
+    let near: Vec<(u64, str)> = []
+    for name in sorted(l.names.keys()) {
+        for c in under {
+            if name.starts_with("${c.prefix}_") {
+                near.push((edit_distance(e.name, name), name.clone()))
+                break
+            }
+        }
+    }
+    near.sort_by_key(|n| n.0)
+    let message = if near.is_empty() {
+        "${at}not a setting; no setting is declared under ${under[0].prefix}_"
+    } else {
+        let closest: Vec<str> = []
+        for (_, name) in near { if closest.len() < 3 { closest.push(name.clone()) } }
+        "${at}unknown setting; the closest declared names are ${std.text.join(closest, ", ")}"
+    }
+    l.report(under[0].module, "", path, message)
+    true
+}
+
+/// The Levenshtein distance of two names.
+priv fn edit_distance(a: str, b: str) -> u64 {
+    let prev = [j for j in 0..b.len() + 1]
+    for i in 0..a.len() {
+        let cur: Vec<u64> = [i + 1]
+        for j in 0..b.len() {
+            let swap = prev[j] + (if a.byte(i) == b.byte(j) { 0u64 } else { 1u64 })
+            let best = if prev[j + 1] < cur[j] { prev[j + 1] + 1 } else { cur[j] + 1 }
+            cur.push(if swap < best { swap } else { best })
+        }
+        prev = cur
+    }
+    prev[b.len()]
+}
+
+priv fn Loader.check_spellings(mut l: Loader, accepted: Vec<Declared>, env: Map<str, str>) {
+    for d in accepted {
+        let keys: Vec<str> = []
+        if env.contains(env_name(d.setting.key)) { keys.push(d.setting.key.clone()) }
+        for lk in d.setting.legacy { if env.contains(env_name(lk)) { keys.push(lk.clone()) } }
+        if keys.len() > 1 {
+            let names = std.text.join([env_name(k) for k in keys], " and ")
+            l.report(d.module, d.setting.key, "environment",
+                "given under more than one spelling: environment variables $names (keys ${quoted(keys)}); set only '${d.setting.key}'")
+        }
+    }
+}
+
+/// The text that gives the setting its value, and where it is from. The environment beats every file.
+priv fn Loader.find(l: Loader, s: Setting, env: Map<str, str>) -> Option<(str, str)> {
+    let name = env_name(s.key)
+    if env.lookup(name) is .Some(text) { return .Some((text, "environment variable $name")) }
+    for lk in s.legacy {
+        let legacy = env_name(lk)
+        if env.lookup(legacy) is .Some(text) { return .Some((text, "environment variable $legacy (legacy key $lk)")) }
+    }
+    if l.given.lookup(s.key) is .Some(g) {
+        let source = if g.legacy.is_empty() { g.source } else { "${g.source} (legacy key ${g.legacy})" }
+        return .Some((g.text, source))
+    }
+    .None
+}
+
+priv fn Loader.resolve(mut l: Loader, d: Declared, env: Map<str, str>, mut values: Map<str, Value>) {
+    let s = d.setting.clone()
+    if l.find(s, env) is .Some((text, source)) {
+        if s.kind.parse(text) is .Some(v) {
+            values.insert(s.key, v)
+        } else {
+            let found = if s.kind == .Secret { "" } else { ", found '$text'" }
+            l.report(d.module, s.key, source, "expected ${s.kind.expected()}$found")
+        }
+    } else if s.default is .Some(v) {
+        values.insert(s.key.clone(), v.clone())
+    } else if s.required {
+        let file = if s.kind == .Secret { ".env.local" } else { ".env" }
+        l.report(d.module, s.key, "", "missing required setting; set it in $file (local and test only) or as environment variable ${env_name(s.key)}")
+    }
+}
+
+/// Two different keys must not read one environment variable.
+priv fn Loader.check_collisions(mut l: Loader, declared: Vec<Declared>) {
+    let claimed: Map<str, (str, str)> = Map.new()
+    for d in declared {
+        if !is_key(d.setting.key) { continue }
+        let tries: Vec<(str, str)> = [(d.setting.key.clone(), "declared by module '${d.module}'")]
+        for lk in d.setting.legacy { tries.push((lk.clone(), "a legacy key of '${d.setting.key}', declared by module '${d.module}'")) }
+        for (key, label) in tries {
+            let name = env_name(key)
+            if claimed.lookup(name) is .Some((first, owner)) {
+                if first != key {
+                    l.report(d.module, key, "", "reads environment variable $name, which key '$first' ($owner) reads too; keys may contain '_' and both '.' and '-' become '_', so rename one of them")
+                }
+            } else {
+                claimed.insert(name, (key.clone(), label.clone()))
+            }
+        }
+    }
+}
+
+/// Removed keys set in the environment. The environment is never scanned: only names that follow from the
+/// patterns and the declared instances are looked up.
+priv fn Loader.check_removed(mut l: Loader, accepted: Vec<Declared>, env: Map<str, str>, rules: Rules) {
+    let keys = sorted([d.setting.key.clone() for d in accepted])
+    for r in rules.removed {
+        let pattern = r.pattern.split(".")
+        if pattern.len() < 2 { continue }
+        for key in expand(pattern, keys) {
+            let name = env_name(key)
+            if !l.settings.contains(key) && env.contains(name) { l.report(r.module, key, "environment variable $name", moved(r)) }
+        }
+    }
+}
+
+/// The keys of a pattern, `*` standing for each name the declared keys have at that place.
+priv fn expand(pattern: Vec<str>, keys: Vec<str>) -> Vec<str> {
+    let prefixes: Vec<str> = [""]
+    for seg in pattern {
+        let next: Vec<str> = []
+        for prefix in prefixes {
+            let head = if prefix.is_empty() { "" } else { "$prefix." }
+            if seg != "*" {
+                next.push("$head$seg")
+                continue
+            }
+            for k in keys {
+                if k.starts_with(head) {
+                    let one = "$head${k[head.len()..].clone().split(".")[0]}"
+                    if !next.contains(one) { next.push(one) }
+                }
+            }
+        }
+        prefixes = next
+    }
+    prefixes
+}

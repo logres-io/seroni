@@ -1,0 +1,13 @@
+/// Moments as the contracts write them: UTC, with no fraction or 3, 6 or 9 digits of it.
+namespace seroni
+
+pub fn instant_text(t: std.time.Timestamp) -> str {
+    let short = std.time.format_rfc3339(t)
+    let dot = short.find(".") catch { _ => return short }
+    let digits = short.len() - dot - 2
+    let zeros = (3 - digits % 3) % 3
+    let out = short[..short.len() - 1].clone()
+    for _ in 0..zeros { out.push("0") }
+    out.push("Z")
+    out
+}

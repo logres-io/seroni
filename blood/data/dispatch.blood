@@ -1,0 +1,105 @@
+/// Dispatch jobs: work the Logres platform delivers after the commit (write-path contract, 7a).
+namespace seroni.data
+
+@derive(Eq, Show)
+pub struct Pair { pub key: str, pub value: str }
+
+/// A job as the platform's batch endpoint reads it. Start with `DispatchJob.new` and set what differs.
+@derive(Eq, Show)
+pub struct DispatchJob {
+    pub code: str,
+    pub target_url: str,
+    pub payload: str = "{}",
+    pub content_type: str = "application/json",
+    pub kind: str = "TASK",
+    pub source: str = "",
+    pub data_only: bool = false,
+    /// Leave unset. Set it, with an id from `seroni.Ids`, only to know it before the commit.
+    pub id: Option<str> = .None,
+    pub subject: Option<str> = .None,
+    pub external_id: Option<str> = .None,
+    pub event_id: Option<str> = .None,
+    pub platform_client_id: Option<str> = .None,
+    pub subscription_id: Option<str> = .None,
+    pub service_account_id: Option<str> = .None,
+    pub dispatch_pool_id: Option<str> = .None,
+    pub message_group: Option<str> = .None,
+    pub mode: Option<str> = .None,
+    pub sequence: Option<i64> = .None,
+    pub timeout_seconds: Option<i64> = .None,
+    pub max_retries: Option<i64> = .None,
+    pub metadata: Vec<Pair> = [],
+    pub queue: Option<str> = .None,
+    pub descriptor: Option<str> = .None,
+    pub connection_id: Option<str> = .None,
+    pub idempotency_key: Option<str> = .None,
+}
+
+/// A job for `target_url` with `payload` as JSON. `code` is `{application}:{rest}`.
+pub fn DispatchJob.new<T: std.Json>(code: str, target_url: str, payload: T) -> DispatchJob {
+    DispatchJob { code: code.clone(), target_url: target_url.clone(), payload: std.json.encode(payload), source: application_of(code) }
+}
+
+/// The application named by a code's first segment.
+pub fn application_of(code: str) -> str {
+    let colon = code.find(":") ?? code.len()
+    code[..colon].clone()
+}
+
+/// Why the platform would refuse this job for good, or `.None`. The runner checks every job, so a
+/// row that can never be delivered is never written.
+pub fn DispatchJob.problem(j: DispatchJob) -> Option<str> {
+    if !is_job_code(j.code) {
+        return .Some("dispatch job code must be {application}:{rest} (application [a-z][a-z0-9-]*), at most 255 characters: ${j.code}")
+    }
+    if !is_web_url(j.target_url) {
+        return .Some("dispatch job targetUrl must be an absolute http(s) URL with a host and no user info")
+    }
+    if j.id is .Some(id) && !seroni.tsid.is_canonical(id) {
+        return .Some("id must be a TSID (13 upper-case Crockford base-32 characters, as the framework's TSID generator makes them): the platform reads the job's creation time from it and treats a repeated id as the same job")
+    }
+    if j.source.trim().is_empty() || j.source.len() > 255 { return .Some("source must be 1 to 255 characters") }
+    if j.content_type.trim().is_empty() || j.content_type.len() > 100 {
+        return .Some("payloadContentType must be 1 to 100 characters")
+    }
+    if j.sequence is .Some(n) && n < 1 { return .Some("sequence must be at least 1 (the platform turns 0 into its default)") }
+    for p in j.metadata { if p.key.trim().is_empty() { return .Some("metadata keys must not be blank") } }
+    if j.idempotency_key is .Some(k) && (k.trim().is_empty() || k.len() > 100) {
+        return .Some("idempotencyKey must not be blank and at most 100 bytes (UTF-8)")
+    }
+    if j.connection_id is .Some(c) && !is_platform_id(c) { return .Some("connectionId must match [0-9A-Za-z_-]{1,17}") }
+    .None
+}
+
+priv fn is_job_code(code: str) -> bool {
+    let application = application_of(code)
+    if code.len() > 255 || application.is_empty() || code.len() < application.len() + 2 { return false }
+    for i in 0..application.len() {
+        let c = application.byte(i)
+        let letter = c >= 'a' && c <= 'z'
+        if !letter && !(i > 0 && ((c >= '0' && c <= '9') || c == '-')) { return false }
+    }
+    true
+}
+
+priv fn is_web_url(url: str) -> bool {
+    let rest = if url.starts_with("https://") { url[8..] } else if url.starts_with("http://") { url[7..] } else { return false }
+    let end: u64 = rest.len()
+    for i in 0..rest.len() {
+        let c = rest.byte(i)
+        if c <= ' ' { return false }
+        if i < end && (c == '/' || c == '?' || c == '#') { end = i }
+    }
+    let host = rest[..end]
+    !host.is_empty() && !host.starts_with(":") && !host.contains("@")
+}
+
+priv fn is_platform_id(id: str) -> bool {
+    if id.is_empty() || id.len() > 17 { return false }
+    for i in 0..id.len() {
+        let c = id.byte(i)
+        let word = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+        if !word && c != '_' && c != '-' { return false }
+    }
+    true
+}

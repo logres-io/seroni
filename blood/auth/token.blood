@@ -1,0 +1,105 @@
+/// The checks of an access token (sessions-and-login contract 5.5 steps 1 to 4, and 5.6).
+namespace seroni.auth
+
+/// Why a token was not accepted. A token whose keys cannot be read is not a bad token.
+@derive(Eq, Show)
+pub enum Rejected { Invalid(str), Unavailable }
+
+/// What a verified access token says.
+@derive(Eq, Show)
+pub struct Claims {
+    pub subject: str,
+    pub kind: str,
+    pub tier: Option<str>,
+    pub scopes: Vec<str>,
+    pub clients: Vec<str>,
+}
+
+priv const MAX_TOKEN: u64 = 16384
+/// Seconds a clock may be off.
+priv const LEEWAY: f64 = 60.0
+
+@derive(std.Json)
+priv struct Header { alg: Option<str> = .None, kid: Option<str> = .None }
+
+priv fn invalid(reason: str) -> Rejected { Rejected.Invalid(reason.clone()) }
+
+/// Verifies `token` as an access token of `issuer` at `now`.
+pub fn verify(token: str, issuer: str, now: std.time.Timestamp) -> Claims needs { Keys } fails { Rejected } {
+    let parts = token.split(".")
+    if token.len() > MAX_TOKEN || parts.len() != 3 || parts[0].is_empty() || parts[1].is_empty() { fail invalid("malformed") }
+    let header_text = text_part(parts[0])?
+    let header = std.json.decode<Header>(header_text) catch { _ => fail invalid("malformed") }
+    // Anything else is refused before a key is looked at. ML-DSA-65 is one of them for now.
+    if header.alg != .Some("RS256") { fail invalid("alg") }
+    if has(std.json.Cursor.new(header_text), "crit") { fail invalid("crit") }
+    let kid = header.kid ?? ""
+    if kid.is_empty() { fail invalid("kid") }
+    let key = match Keys.find(kid) {
+        .Found(k) => k
+        .Unknown => fail invalid("unknown_kid")
+        .Unavailable => fail Rejected.Unavailable
+    }
+    let signature = canonical(parts[2]) catch { _ => fail invalid("signature") }
+    let signed = "${parts[0]}.${parts[1]}"
+    match key {
+        .Rsa { n, e } => {
+            let digest = std.crypto.sha256(signed)
+            tls.rsa_pkcs1_verify(n, e, .Sha256, digest, signature) catch { _ => fail invalid("signature") }
+        }
+        .MlDsa65 => fail invalid("signature")
+    }
+    check_claims(text_part(parts[1])?, issuer, now)?
+}
+
+priv fn check_claims(json: str, issuer: str, now: std.time.Timestamp) -> Claims fails { Rejected } {
+    let whole = std.json.Cursor.new(json)
+    whole.skip_value() catch { _ => fail invalid("malformed") }
+    let body = std.json.Cursor.new(json)
+    let kind = body.kind() catch { _ => fail invalid("malformed") }
+    if kind != .Object || !whole.at_end() { fail invalid("malformed") }
+    if text(body, "iss") != .Some(issuer.clone()) { fail invalid("iss") }
+    if !strings(body, "aud").contains(issuer) { fail invalid("aud") }
+    let at = now.ns.to_f64() / 1000000000.0
+    match number(body, "exp") { .Some(exp) if at < exp + LEEWAY => {}, _ => fail invalid("expired") }
+    if has(body, "nbf") { match number(body, "nbf") { .Some(nbf) if at >= nbf - LEEWAY => {}, _ => fail invalid("not_yet_valid") } }
+    if has(body, "iat") { match number(body, "iat") { .Some(iat) if iat <= at + LEEWAY => {}, _ => fail invalid("iat") } }
+    if text(body, "token_use") != .Some("api") { fail invalid("token_use") }
+    let subject = text(body, "sub") ?? ""
+    if subject.is_empty() { fail invalid("sub") }
+    Claims {
+        subject,
+        kind: if text(body, "type") == .Some("SERVICE") { "SERVICE" } else { "USER" },
+        tier: text(body, "tier"),
+        scopes: [s.clone() for s in (text(body, "scope") ?? "").split(" ") if !s.is_empty()],
+        clients: strings(body, "clients"),
+    }
+}
+
+/// The bytes of canonical base64url without padding: another spelling of the same bytes is refused.
+pub fn canonical(part: str) -> Vec<u8> fails { std.Malformed } {
+    let bytes = std.enc.base64_decode_vec(part, .UrlNoPad)?
+    if std.enc.base64_str(bytes, .UrlNoPad) != part { fail std.Malformed { at: 0 } }
+    bytes
+}
+
+priv fn text_part(part: str) -> str fails { Rejected } {
+    let bytes = canonical(part) catch { _ => fail invalid("malformed") }
+    std.text.from_utf8(bytes) catch { _ => fail invalid("malformed") }
+}
+
+priv fn has(c: std.json.Cursor, key: str) -> bool {
+    let v = c.get_field(key) catch { _ => return false }
+    v is .Some(_)
+}
+/// A member that is a string. One of another type counts as not there.
+priv fn text(c: std.json.Cursor, key: str) -> Option<str> { c.opt_str(key) ?? .None }
+priv fn number(c: std.json.Cursor, key: str) -> Option<f64> { c.opt_f64(key) ?? .None }
+/// A string as a list of one, or the strings of an array.
+priv fn strings(c: std.json.Cursor, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if text(c, key) is .Some(one) { out.push(one); return out }
+    let v = c.field(key) catch { _ => return out }
+    while (v.next_elem() catch { _ => return out }) is .Some(e) { out.push(e.as_str() catch { _ => continue }) }
+    out
+}

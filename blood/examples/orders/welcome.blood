@@ -1,0 +1,35 @@
+/// The page at `/`.
+namespace orders
+
+priv const STYLE: str = r"
+:root { color-scheme: light dark; --page: #fdfdfc; --card: #fff; --line: #1914001f; --text: #1b1b18; --soft: #6b6a63; --blood: #b3122a }
+@media (prefers-color-scheme: dark) { :root { --page: #0a0a0a; --card: #161615; --line: #fffaed2d; --text: #ededec; --soft: #a1a09a; --blood: #ff5468 } }
+* { box-sizing: border-box }
+body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 1.5rem; background: var(--page); color: var(--text); font: 15px/1.55 ui-sans-serif, system-ui, sans-serif }
+main { width: 100%; max-width: 54rem; display: grid; grid-template-columns: 1.3fr 1fr; background: var(--card); border: 1px solid var(--line); border-radius: 8px; overflow: hidden }
+section { padding: 2.5rem }
+h1 { margin: 0 0 .25rem; font-size: 1.15rem; font-weight: 600 }
+p { margin: 0 0 1.25rem; color: var(--soft) }
+ul { list-style: none; margin: 0 0 1.5rem; padding: 0 }
+li { padding: .55rem 0; border-top: 1px solid var(--line) }
+code { font: 13px ui-monospace, monospace }
+a { color: var(--blood); font-weight: 500; text-underline-offset: 4px }
+.mark { display: grid; place-items: center; background: var(--blood); color: #fff }
+.mark strong { display: block; font-size: 2.6rem; line-height: 1; letter-spacing: -.03em }
+.mark span { font-size: .95rem }
+@media (max-width: 44rem) { main { grid-template-columns: 1fr } .mark { order: -1 } }
+"
+
+pub fn welcome() -> http.Response {
+    let b = http.HtmlBuf.new()
+    b.raw("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Seroni Blood</title><style>")
+    b.raw(STYLE)
+    b.raw("</style></head><body><main><section><h1>Your service is running</h1><p>Orders, an example of Seroni on Blood. Its routes:</p><ul>")
+    for route in ["GET /health", "GET /orders", "POST /orders", "GET /orders/{id}", "POST /orders/{id}/cancel"] {
+        b.raw("<li>")
+        b.elem("code", [], route)
+        b.raw("</li>")
+    }
+    b.raw("</ul><a href=\"https://blood-lang.org/\">Read about Blood</a></section><section class=\"mark\"><div><strong>Seroni Blood</strong><span>v0.1.0, experimental</span></div></section></main></body></html>")
+    http.Response.html(200, b.finish()).with_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")
+}

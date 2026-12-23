@@ -1,0 +1,40 @@
+/// Reading the configuration of the running process.
+namespace seroni.config
+
+/// Reads `dir`'s files and the environment, and resolves the declared settings.
+pub fn read(dir: str, defaults: Map<str, str>, declared: Vec<Declared>, rules: Rules) -> Values
+    needs { std.sys.Env, std.sys.Fs } fails { Problems } {
+    let env: Map<str, str> = Map.new()
+    for (name, value) in std.sys.Env.vars() { env.insert(name.clone(), value.clone()) }
+    let at = if dir.is_empty() || dir == "." { "" } else { "$dir/" }
+    let files: Vec<File> = []
+    for name in [".env", ".env.local"] {
+        let path = "$at$name"
+        if !is_file(path) { continue }
+        let bytes = std.sys.Fs.read(path) catch {
+            e => fail Problems { list: [Problem { source: path, message: "cannot read file: $e" }] }
+        }
+        let text = std.text.from_utf8(bytes) catch {
+            _ => fail Problems { list: [Problem { source: path, message: "is not valid UTF-8 text" }] }
+        }
+        files.push(File { path, text })
+    }
+    let yaml = yaml_files(if at.is_empty() { "." } else { dir }, at)
+    if at != "config/" { for path in yaml_files("config", "config/") { yaml.push(path.clone()) } }
+    load(Sources { env, defaults: defaults.clone(), files, yaml }, declared, rules)?
+}
+
+/// Whether `name` is a file of the YAML configuration, which is no longer read.
+pub fn is_old_yaml(name: str) -> bool {
+    name == "application.yaml" || name == "secrets.local.yaml" || (name.starts_with("application-") && name.ends_with(".yaml"))
+}
+
+priv fn is_file(path: str) -> bool needs { std.sys.Fs } {
+    let st = std.sys.Fs.stat(path) catch { _ => return false }
+    st.kind == .File
+}
+
+priv fn yaml_files(dir: str, prefix: str) -> Vec<str> needs { std.sys.Fs } {
+    let entries = std.sys.Fs.list(dir) catch { _ => return [] }
+    ["$prefix${e.name}" for e in entries if is_old_yaml(e.name) && is_file("$prefix${e.name}")]
+}

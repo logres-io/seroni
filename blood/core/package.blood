@@ -1,0 +1,8 @@
+/// Ids, errors and the request context: the parts every Seroni package shares. No host access of
+/// its own except the clock and random numbers the id generator asks for.
+Package {
+    name: "seroni"
+    version: "0.1.0"
+    caps: [.Clock, .Random]
+    test_caps: [.Clock, .Random, .Fs, .Env, .Net, .Process, .Stdio, .Tty, .Scheduler]
+}

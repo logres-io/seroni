@@ -1,0 +1,167 @@
+/// Applies SQL migrations at start-up (migrations contract): one history table shared with the other
+/// languages, one advisory lock, and no edits to a file once it is applied.
+namespace seroni.data
+
+/// One file, named `V<version>__<description>.sql`.
+@derive(Eq, Show)
+pub struct Migration { pub module: str, pub file: str, pub sql: str }
+
+/// Everything wrong with the migrations, each as one line for the start-up report.
+@derive(Eq, Show)
+pub struct MigrationError { pub problems: Vec<str> }
+
+const LOCK_KEY: str = "5068624691175313985"
+const LOCK_POLL_MS: i64 = 200
+const NO_TRANSACTION: str = "-- no-transaction"
+const CREATE_HISTORY: str = r"CREATE TABLE IF NOT EXISTS fw_schema_history (
+    module      text        NOT NULL,
+    version     int         NOT NULL,
+    description text        NOT NULL,
+    checksum    text        NOT NULL,
+    applied_at  timestamptz NOT NULL,
+    PRIMARY KEY (module, version)
+)"
+const INVALID_INDEXES: str = r"SELECT quote_ident(c.relname) FROM pg_index i
+  JOIN pg_class c ON c.oid = i.indexrelid
+  JOIN pg_namespace n ON n.oid = c.relnamespace
+ WHERE NOT i.indisvalid AND c.relkind = 'i' AND n.nspname = current_schema()
+   AND NOT EXISTS (SELECT 1 FROM pg_stat_progress_create_index p WHERE p.index_relid = i.indexrelid)
+ ORDER BY c.relname"
+
+pub struct MigrationFile { pub module: str, pub file: str, pub version: i64, pub description: str, pub checksum: str, pub sql: str }
+priv struct Applied { module: str, version: i64, description: str, checksum: str }
+
+/// Reads a file's name and content. The checksum is SHA-256 of the exact bytes, in hex.
+pub fn Migration.read(m: Migration) -> MigrationFile fails { MigrationError } {
+    let bad = "${m.module}: ${m.file} does not match V<version>__<description>.sql"
+    if !m.file.starts_with("V") || !m.file.ends_with(".sql") { fail one_problem(bad) }
+    let name = m.file[1..m.file.len() - 4]
+    let split = name.find("__") catch { _ => fail one_problem(bad) }
+    let version = std.num.parse_i64(name[..split]) catch { _ => fail one_problem(bad) }
+    let description = name[split + 2..].clone().replace("_", " ")
+    if version < 1 || description.is_empty() { fail one_problem(bad) }
+    MigrationFile {
+        module: m.module.clone(),
+        file: m.file.clone(),
+        version,
+        description,
+        checksum: std.enc.hex_32(std.crypto.sha256(m.sql)),
+        sql: m.sql.clone(),
+    }
+}
+
+/// What still has to run, in order, or every reason not to run anything.
+priv fn pending(files: [MigrationFile], applied: [Applied]) -> Vec<MigrationFile> fails { MigrationError } {
+    let problems: Vec<str> = []
+    for a in applied {
+        let known = false
+        let module_present = false
+        for f in files {
+            if f.module != a.module { continue }
+            module_present = true
+            if f.version != a.version { continue }
+            known = true
+            if f.checksum != a.checksum {
+                problems.push("${f.module}: ${f.file} changed after it was applied; applied migrations must never be edited, add a new version")
+            }
+        }
+        if module_present && !known {
+            problems.push("${a.module}: version ${a.version} (${a.description}) was applied but its file is gone")
+        }
+    }
+    let out: Vec<MigrationFile> = []
+    for i in 0..files.len() {
+        let f = files[i]
+        for j in 0..i {
+            if files[j].module == f.module && files[j].version == f.version {
+                problems.push("${f.module}: ${f.file} has the same version (${f.version}) as ${files[j].file}")
+            }
+        }
+        let highest: i64 = 0
+        let done = false
+        for a in applied {
+            if a.module != f.module { continue }
+            highest = std.num.max(highest, a.version)
+            if a.version == f.version { done = true }
+        }
+        if done { continue }
+        if f.version < highest {
+            problems.push("${f.module}: ${f.file} was never applied, but a higher version ($highest) already was; versions must not be added below the applied ones")
+        }
+        out.push(f.clone())
+    }
+    if !problems.is_empty() { fail MigrationError { problems } }
+    out
+}
+
+/// Applies every migration that has not run. Give each module's files in version order. Safe to
+/// call from several processes at once: they take turns.
+pub fn migrate(mut db: pg.Conn, migrations: [Migration]) -> u64
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { MigrationError } {
+    let files: Vec<MigrationFile> = []
+    for m in migrations { files.push(m.read()?) }
+    take_lock(mut db)?
+    let result = try migrate_locked(mut db, files)
+    let unlocked = try db.simple_query("SELECT pg_advisory_unlock($LOCK_KEY)")
+    match result {
+        .Ok(count) => {
+            if unlocked is .Err(e) { fail one_problem("could not release the migration lock: $e") }
+            count
+        }
+        .Err(e) => fail e.clone()
+    }
+}
+
+/// Polls instead of waiting inside PostgreSQL: a waiting backend holds a snapshot, and
+/// CREATE INDEX CONCURRENTLY in the process that has the lock would wait for that snapshot.
+priv fn take_lock(mut db: pg.Conn) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { MigrationError } {
+    while true {
+        let rows = query(mut db, Statement.new("SELECT pg_try_advisory_lock($LOCK_KEY)")) catch { e => fail database_problem(e) }
+        let got = rows[0].bool(0) ?? false
+        if got { return }
+        std.sys.Clock.sleep(std.time.millis(LOCK_POLL_MS))
+    }
+}
+
+priv fn migrate_locked(mut db: pg.Conn, files: [MigrationFile]) -> u64 needs { std.sys.Net, std.sys.Poll } fails { MigrationError } {
+    let _ = db.simple_query(CREATE_HISTORY) catch { e => fail database_problem(e) }
+    let rows = query(mut db, Statement.new("SELECT module, version, description, checksum FROM fw_schema_history ORDER BY module, version")) catch { e => fail database_problem(e) }
+    let applied: Vec<Applied> = []
+    for r in rows {
+        let row: Applied = try {
+            Applied { module: r.text(0)?, version: r.i64(1)?, description: r.text(2)?, checksum: r.text(3)? }
+        } catch { e => fail one_problem("cannot read fw_schema_history: $e") }
+        applied.push(row)
+    }
+    let todo = pending(files, applied)?
+    for f in todo { apply_file(mut db, f)? }
+    todo.len()
+}
+
+priv fn apply_file(mut db: pg.Conn, f: MigrationFile) needs { std.sys.Net, std.sys.Poll } fails { MigrationError } {
+    let history = Statement.new("INSERT INTO fw_schema_history (module, version, description, checksum, applied_at) VALUES ($$1, $$2, $$3, $$4, now())")
+        .bind(f.module).bind(f.version).bind(f.description).bind(f.checksum)
+    let first_line = f.sql.lines()[0].trim()
+    if first_line == NO_TRANSACTION {
+        let _ = db.simple_query(f.sql) catch { e => fail one_problem("${f.module}: ${f.file} failed; it ran outside a transaction, so nothing was rolled back: $e") }
+        let invalid = query(mut db, Statement.new(INVALID_INDEXES)) catch { e => fail database_problem(e) }
+        if !invalid.is_empty() {
+            let name = invalid[0].text(0) ?? "?"
+            fail one_problem("${f.module}: ${f.file} left INVALID index $name; run DROP INDEX CONCURRENTLY $name; and start again")
+        }
+        let _ = exec(mut db, history) catch { e => fail database_problem(e) }
+        return
+    }
+    let ran = try apply_in_transaction(mut db, f.sql, history)
+    if ran is .Err(e) { fail one_problem("${f.module}: ${f.file} failed and was rolled back: $e") }
+}
+
+priv fn apply_in_transaction(mut db: pg.Conn, sql: str, history: Statement) -> i64 needs { std.sys.Net, std.sys.Poll } fails { pg.Error } {
+    db.tx<i64>({ mut tx =>
+        let _ = tx.simple_query(sql)?
+        exec(mut tx, history)?
+    })?
+}
+
+priv fn one_problem(text: str) -> MigrationError { MigrationError { problems: [text.clone()] } }
+priv fn database_problem(e: pg.Error) -> MigrationError { one_problem("migrations failed: $e") }

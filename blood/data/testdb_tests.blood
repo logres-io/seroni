@@ -1,0 +1,33 @@
+/// PostgreSQL for this package's tests: a schema of its own for every test, dropped and made again.
+namespace seroni.data.testdb
+
+pub fn url() -> str needs { std.sys.Env } {
+    std.sys.Env.var("SERONI_TEST_DATABASE_URL") ?? "postgres://spike:spike@127.0.0.1:55439/spike?sslmode=disable"
+}
+
+pub fn open(schema: str) -> pg.Conn
+    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env } fails { pg.Error } {
+    let config = pg.Config.from_url(url())?
+    let db = pg.connect(config)?
+    errdefer { pg.Conn.close(move db) }
+    let _ = db.simple_query("SET search_path = $schema, public; SET lock_timeout = 2000")?
+    db
+}
+
+pub fn fresh(schema: str) -> pg.Conn
+    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env } fails { pg.Error } {
+    let db = open(schema)?
+    errdefer { pg.Conn.close(move db) }
+    let _ = db.simple_query("SET client_min_messages = warning; DROP SCHEMA IF EXISTS $schema CASCADE; CREATE SCHEMA $schema")?
+    db
+}
+
+/// Every row of a query, its columns joined with `|`.
+pub fn lines(mut db: pg.Conn, sql: str) -> Vec<str> needs { std.sys.Net, std.sys.Poll } fails { pg.Error } {
+    let out: Vec<str> = []
+    for r in seroni.data.query(mut db, seroni.data.Statement.new(sql))? {
+        let cells = [c.clone() ?? "-" for c in r.cells]
+        out.push(std.text.join(cells, "|"))
+    }
+    out
+}

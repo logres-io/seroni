@@ -1,0 +1,86 @@
+/// What a use case decided to write, as data. Nothing in a plan has happened yet.
+namespace seroni.data
+
+@derive(Copy, Eq, Show)
+pub enum WriteKind { Insert, Update, Delete, Append }
+
+/// One write of an aggregate, or an append-only row. An update or delete that changes no row means
+/// somebody else changed the aggregate first, so its SQL must compare the version it read.
+@derive(Eq, Show)
+pub struct Write { pub kind: WriteKind, pub entity: str, pub id: str, pub client: str, pub statement: Statement }
+
+@derive(Eq, Show)
+pub struct AuditField { pub key: str, pub json: str }
+
+@derive(Eq, Show)
+pub struct Plan {
+    pub writes: Vec<Write> = [],
+    pub events: Vec<Event> = [],
+    pub jobs: Vec<DispatchJob> = [],
+}
+
+/// Starts a plan. Its first event is the use case's result.
+pub fn Plan.new(move event: Event) -> Plan { Plan { events: [move event] } }
+
+pub fn Plan.insert(move p: Plan, entity: str, id: str, client: str, move statement: Statement) -> Plan {
+    p.with_write(.Insert, entity, id, client, move statement)
+}
+pub fn Plan.update(move p: Plan, entity: str, id: str, client: str, move statement: Statement) -> Plan {
+    p.with_write(.Update, entity, id, client, move statement)
+}
+pub fn Plan.delete(move p: Plan, entity: str, id: str, client: str, move statement: Statement) -> Plan {
+    p.with_write(.Delete, entity, id, client, move statement)
+}
+/// A row that is only ever inserted, such as an order's line. It is no aggregate: it has no version.
+pub fn Plan.append(move p: Plan, move statement: Statement) -> Plan {
+    p.with_write(.Append, "", "", "", move statement)
+}
+pub fn Plan.emit(move p: Plan, move event: Event) -> Plan {
+    p.events.push(move event)
+    p
+}
+pub fn Plan.dispatch(move p: Plan, move job: DispatchJob) -> Plan {
+    p.jobs.push(move job)
+    p
+}
+/// Everything of `other` after everything of `p`, for one transaction.
+pub fn Plan.merge(move p: Plan, move other: Plan) -> Plan {
+    p.writes.append_move(move other.writes)
+    p.events.append_move(move other.events)
+    p.jobs.append_move(move other.jobs)
+    p
+}
+
+priv fn Plan.with_write(move p: Plan, kind: WriteKind, entity: str, id: str, client: str, move statement: Statement) -> Plan {
+    p.writes.push(Write { kind, entity: entity.clone(), id: id.clone(), client: client.clone(), statement: move statement })
+    p
+}
+
+/// What a use case answers: write this, or nothing needs to change. It refuses by failing.
+@derive(Eq, Show)
+pub enum Decision { Commit(Plan), NoChange }
+
+/// Which aggregate the audit row is about: the first one written, else the first event's subject.
+pub fn Plan.audit_subject(p: Plan) -> (str, str) {
+    for w in p.writes { if w.kind != .Append { return (w.entity.clone(), w.id.clone()) } }
+    let first = p.events[0]
+    if first.names() is .Some(n) { return (n.aggregate.clone(), first.subject_id.clone()) }
+    ("", first.subject_id.clone())
+}
+
+/// Bugs in a plan, found before the transaction begins.
+pub fn Plan.verify(p: Plan, client: str) fails { seroni.Error } {
+    if p.events.is_empty() { fail seroni.internal("NO_EVENT", "a plan needs at least one event") }
+    let appends: u64 = 0
+    for w in p.writes {
+        if w.kind == .Append { appends += 1 } else if w.client != client {
+            fail seroni.internal("CROSS_CLIENT_WRITE", "the plan writes ${w.entity} ${w.id} of client ${w.client} for client $client")
+        }
+    }
+    if appends > 0 && appends == p.writes.len() {
+        fail seroni.internal("APPEND_ONLY_PLAN", "the plan only appends rows; they belong to an aggregate change")
+    }
+    for e in p.events {
+        if e.names() is .None { fail seroni.internal("INVALID_EVENT", "event kind ${e.kind} is not application:domain:aggregate:action") }
+    }
+}

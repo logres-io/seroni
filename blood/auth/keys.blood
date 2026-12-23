@@ -1,0 +1,119 @@
+/// The platform's signing keys (sessions-and-login contract 5.1 and 5.2).
+namespace seroni.auth
+
+/// ML-DSA-65 keys are known by name only, so that a token that names one is refused for its signature and
+/// not as an unknown key.
+@derive(Eq)
+pub enum Key { Rsa { n: Vec<u8>, e: Vec<u8> }, MlDsa65 }
+
+pub enum Lookup { Found(Key), Unknown, Unavailable }
+
+pub shareable service Keys { fn find(kid: str) -> Lookup }
+
+/// A key set that does not change: for tests.
+pub layer Keys.Fixed(move keys: Map<str, Key>): Keys {
+    let state: Map<str, Key> = move keys
+    fn find(kid: str) -> Lookup {
+        match state.lookup(kid) { .Some(k) => .Found(k), .None => .Unknown }
+    }
+}
+
+@derive(std.Json)
+priv struct Jwk {
+    kty: Option<str> = .None, kid: Option<str> = .None, alg: Option<str> = .None, r#use: Option<str> = .None,
+    n: Option<str> = .None, e: Option<str> = .None, r#pub: Option<str> = .None, r#priv: Option<str> = .None,
+}
+
+/// The keys of a JWKS document that can sign a token. Every other key is left out; of two with one `kid`,
+/// the later one counts.
+pub fn parse_keys(json: str) -> Map<str, Key> fails { std.json.Bad } {
+    let out: Map<str, Key> = Map.new()
+    let list = std.json.Cursor.new(json).field("keys")?
+    while list.next_elem()? is .Some(item) {
+        let k: Jwk = item.decode() catch { _ => continue }
+        let kid = k.kid ?? ""
+        if kid.is_empty() || (k.r#use ?? "sig") != "sig" { continue }
+        let kind = k.kty ?? ""
+        if kind == "RSA" && (k.alg ?? "RS256") == "RS256" {
+            let n = canonical(k.n ?? "") catch { _ => continue }
+            let e = canonical(k.e ?? "") catch { _ => continue }
+            if tls.rsa_key_ok(n, e) { out.insert(kid, .Rsa { n, e }) }
+        } else if kind == "AKP" && k.alg == .Some("ML-DSA-65") && k.r#priv == .None {
+            let bytes = canonical(k.r#pub ?? "") catch { _ => continue }
+            if bytes.len() == 1952 { out.insert(kid, .MlDsa65) }
+        }
+    }
+    out
+}
+
+priv const SECOND: u64 = 1000000000
+/// Keys are read again after an hour.
+priv const FRESH: u64 = 3600 * SECOND
+/// An unknown `kid` causes a read, at most once a minute, so that made-up ones cannot flood the platform.
+priv const UNKNOWN_KID: u64 = 60 * SECOND
+/// While nothing was ever read, a failed read is tried again after five seconds.
+priv const RETRY: u64 = 5 * SECOND
+
+/// `tried` and `read` are monotonic nanoseconds; 0 is never.
+priv struct Held { keys: Map<str, Key> = Map.new(), read: u64 = 0, tried: u64 = 0 }
+
+/// Whether to read the keys now.
+priv fn is_due(h: Held, known: bool, now: u64) -> bool {
+    if h.tried == 0 { return true }
+    let since = now - h.tried
+    if h.read == 0 { return since >= RETRY }
+    if !known || now - h.read >= FRESH { return since >= UNKNOWN_KID }
+    false
+}
+
+/// The keys of the platform at `issuer`, read over HTTP when they are first needed.
+pub layer Keys.Remote(move issuer: str): Keys needs { http.Client, seroni.http.RequestLog, std.sys.Clock } {
+    let at: str = move issuer
+    let held: std.sync.Shared<std.sync.Mutex<Held>> = std.sync.Shared.new_mutex<Held>(Held {})
+
+    fn find(kid: str) -> Lookup {
+        let now = std.sys.Clock.now()
+        let due = std.sync.Shared.with_mutex(held, { mut h =>
+            let yes = is_due(h, h.keys.contains(kid), now)
+            if yes { h.tried = now }
+            yes
+        })
+        if due {
+            match read_keys(at) {
+                .Ok(keys) => std.sync.Shared.with_mutex(held, { mut h => h.keys = keys.clone(); h.read = now })
+                .Err(why) => seroni.http.RequestLog.line("warning the platform's keys could not be read: $why")
+            }
+        }
+        std.sync.Shared.with_mutex(held, { mut h =>
+            match h.keys.lookup(kid) {
+                .Some(k) => Lookup.Found(k)
+                .None => if h.read == 0 { Lookup.Unavailable } else { Lookup.Unknown }
+            }
+        })
+    }
+}
+
+/// Reads the discovery document, then the keys it names. Both must be the issuer's own.
+priv fn read_keys(issuer: str) -> Result<Map<str, Key>, str> needs { http.Client } {
+    let doc = match read(issuer, "$issuer/.well-known/openid-configuration") { .Ok(t) => t, .Err(e) => return .Err(e) }
+    let c = std.json.Cursor.new(doc)
+    if (c.opt_str("issuer") ?? .None) != .Some(issuer.clone()) { return .Err("the discovery document is of another issuer") }
+    let uri = (c.opt_str("jwks_uri") ?? .None) ?? ""
+    let jwks = match read(issuer, uri) { .Ok(t) => t, .Err(e) => return .Err(e) }
+    let keys = parse_keys(jwks) catch { _ => return .Err("the key set is not one") }
+    .Ok(keys)
+}
+
+priv fn read(issuer: str, url: str) -> Result<str, str> needs { http.Client } {
+    if !same_origin(issuer, url) { return .Err("jwks_uri is not on the issuer's origin") }
+    let r = http.Client.execute(http.ClientRequest.get(url)) catch { e => return .Err("$e") }
+    if r.status != 200 { return .Err("status ${r.status}") }
+    let text = std.text.from_utf8_slice(r.body.view_of()) catch { _ => return .Err("not text") }
+    .Ok(text)
+}
+
+priv fn same_origin(a: str, b: str) -> bool {
+    let x = http.parse_url(a) catch { _ => return false }
+    let y = http.parse_url(b) catch { _ => return false }
+    http.same_origin(x, y)
+}

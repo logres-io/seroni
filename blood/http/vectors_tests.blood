@@ -1,0 +1,205 @@
+/// Runs conformance/http/errors.json through the parser, the front and the response writer, and reads the
+/// answer back from the bytes. Two cases differ (README.md): a panic is not run, since a Blood trap ends the
+/// process; and a path with a malformed escape is refused by Blood's parser, with a plain 400 and no envelope.
+namespace seroni.http.vectors
+
+@derive(std.Json, seroni.http.Body)
+struct Thing { name: Option<str> = .None, count: i32 = 0 }
+
+shareable service Ran { fn mark(route: str) }
+layer Recorded(move log: std.sync.Shared<std.sync.Mutex<Vec<str>>>): Ran {
+    let state: std.sync.Shared<std.sync.Mutex<Vec<str>>> = move log
+    defer release_log(move state)
+    fn mark(route: str) { std.sync.Shared.with_mutex(state, { mut l => l.push(route.clone()) }) }
+}
+priv fn release_log(move log: std.sync.Shared<std.sync.Mutex<Vec<str>>>) { std.sync.Shared.release_mutex(move log) }
+
+layer Fixture: seroni.http.Api needs { Ran } {
+    fn routes() -> Vec<seroni.http.Route> {
+        [
+            seroni.http.get("open", "/fixture/open", .Public),
+            seroni.http.get("secure", "/fixture/secure", .Caller),
+            seroni.http.post("guarded", "/fixture/guarded", .Permission("fixture:thing:write")),
+            seroni.http.get("operators", "/fixture/operators", .Operators),
+            seroni.http.post("create", "/fixture/things", .Public),
+            seroni.http.post("limited", "/fixture/limited", .Public).limit(64),
+            seroni.http.get("read", "/fixture/things/{id}", .Public),
+            seroni.http.delete("remove", "/fixture/things/{id}", .Public),
+            seroni.http.get("fail", "/fixture/fail/{kind}", .Public),
+            seroni.http.get("boom", "/fixture/boom", .Public),
+        ]
+    }
+    fn handle(call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } {
+        // The framework reads parameters and bodies when the handler asks: a call counts once they are read.
+        match call.route {
+            "guarded" | "create" | "limited" => {
+                let t: Thing = call.json()?
+                let c = seroni.http.Checks.new()
+                let _ = c.text("name", t.name, 10)
+                let _ = c.range("count", t.count.to_i64(), 1, 99)
+                c.done()?
+            }
+            "read" | "remove" => { let _ = call.int_param("id")? }
+            _ => {}
+        }
+        Ran.mark(call.route)
+        match call.route {
+            "remove" => return http.Response.no_content()
+            "boom" => fail seroni.internal("", "db down: password=hunter2")
+            "fail" => {
+                let kind: seroni.Kind = match call.param("kind")? {
+                    "VALIDATION" => .Validation
+                    "AUTHORIZATION" => .Authorization
+                    "NOT_FOUND" => .NotFound
+                    "CONFLICT" => .Conflict
+                    "BUSINESS_RULE" => .BusinessRule
+                    _ => .Internal
+                }
+                let e = seroni.Error.new(kind, call.query("code") ?? "", call.query("message") ?? "")
+                if call.query("detailKey") is .Some(k) { e = e.with_detail(k, call.query("detailValue") ?? "") }
+                fail e
+            }
+            _ => http.Response.text(200, "{\"ok\":true}").with_content_type("application/json")
+        }
+    }
+}
+
+layer Headers: seroni.http.Callers {
+    fn resolve(req: http.Request) -> seroni.Context fails { seroni.http.Refused } {
+        let who = req.header("x-test-principal") ?? ""
+        if who.trim().is_empty() { fail seroni.http.unauthenticated("no credentials") }
+        seroni.Context {
+            client: req.header("x-test-client") ?? "acme", correlation: "", principal: .Some(who),
+            permissions: [p.trim() for p in (req.header("x-test-permissions") ?? "").split(",") if !p.trim().is_empty()],
+            tier: req.header("x-test-tier"),
+        }
+    }
+}
+
+struct Answer { status: u64, headers: Vec<(str, str)>, body: str }
+
+priv fn read_answer(wire: str) -> Answer {
+    let end = wire.find("\r\n\r\n") ?? 0
+    let lines = wire[..end].clone().split("\r\n")
+    let headers: Vec<(str, str)> = []
+    for i in 1..lines.len() {
+        let colon = lines[i].find(":") ?? 0
+        let name = lines[i][..colon].clone()
+        let value = lines[i][colon + 1..].clone()
+        headers.push((std.text.ascii_lower_str(name), value.trim()))
+    }
+    Answer { status: std.text.parse_u64(lines[0].split(" ")[1]) ?? 0, headers, body: wire[end + 4..].clone() }
+}
+fn Answer.header(a: Answer, name: str) -> str {
+    for (k, v) in a.headers { if k == std.text.ascii_lower_str(name) { return v.clone() } }
+    ""
+}
+
+priv fn raw(c: std.json.Cursor) -> str {
+    let bytes = c.raw() catch { _ => return "" }
+    std.text.from_utf8_slice(bytes) ?? ""
+}
+priv fn pairs(c: std.json.Cursor, key: str) -> Vec<(str, str)> fails { std.json.Bad } {
+    let out: Vec<(str, str)> = []
+    if c.opt_field(key)? is .Some(o) {
+        while o.next_field()? is .Some(f) { out.push((f.key_str()?, f.value.as_str()?)) }
+    }
+    out.sort_by(|a, b| std.text.cmp(a.0, b.0))
+    out
+}
+
+/// What is wrong with the answer to one case, or nothing.
+priv fn compare(case: std.json.Cursor, a: Answer, ran: Vec<str>) -> Vec<str> fails { std.json.Bad } {
+    let wrong: Vec<str> = []
+    let want = case.field("expect")?
+    if a.status != want.field("status")?.as_u64()? { wrong.push("status ${a.status}") }
+    if (ran.len() == 1) != want.field("handled")?.as_bool()? { wrong.push("ran $ran") }
+    if ran.len() == 1 && ran[0] != case.field("route")?.as_str()? { wrong.push("ran $ran") }
+    if a.header("x-content-type-options") != "nosniff" { wrong.push("no nosniff") }
+    if a.header("x-correlation-id").is_empty() { wrong.push("no correlation id") }
+    for (k, v) in pairs(want, "headers")? {
+        let got = a.header(k)
+        if got.replace(" ", "") != v.replace(" ", "") { wrong.push("$k is $got") }
+    }
+    if want.bool_or("empty", false)? && !a.body.is_empty() { wrong.push("body ${a.body}") }
+    if want.opt_field("json")? is .Some(j) {
+        if a.body != raw(j).replace(" ", "").replace("\n", "") { wrong.push("body ${a.body}") }
+    }
+    if want.opt_field("body")? is .Some(b) {
+        if !a.header("content-type").starts_with("application/json") { wrong.push("content type") }
+        let got = std.json.Cursor.new(a.body)
+        if got.field("error")?.as_str()? != b.field("error")?.as_str()? { wrong.push("body ${a.body}") }
+        let message = got.field("message")?.as_str()?
+        if message.is_empty() { wrong.push("no message") }
+        if b.opt_str("message")? is .Some(m) && m != message { wrong.push("message $message") }
+        let details = pairs(got, "details")?
+        if b.opt_field("detailCodes")? is .Some(_) {
+            let codes: Vec<(str, str)> = []
+            for (k, v) in details {
+                let at = v.find(": ") ?? 0
+                if at == 0 || at + 2 >= v.len() { wrong.push("detail $v") }
+                codes.push((k.clone(), v[..at].clone()))
+            }
+            if codes != pairs(b, "detailCodes")? { wrong.push("details ${a.body}") }
+        } else if details != pairs(b, "details")? {
+            wrong.push("details ${a.body}")
+        }
+    }
+    if want.opt_field("bodyMustNotContain")? is .Some(list) {
+        while list.next_elem()? is .Some(e) { if a.body.contains(e.as_str()?) { wrong.push("body ${a.body}") } }
+    }
+    wrong
+}
+
+test "conformance http errors: every case but the panic" {
+    provide { std.sys.Host, seroni.Ids.Live, seroni.http.RequestLog.Quiet, Headers } {
+        let doc = std.sys.Fs.read_text("../conformance/http/errors.json")?
+        let list = std.json.Cursor.new(doc).field("cases")?
+        let run: u64 = 0
+        let parser: u64 = 0
+        let wrong: Vec<str> = []
+        while list.next_elem()? is .Some(case) {
+            if case.field("route")?.as_str()? == "panic" { continue }
+            run += 1
+            let request = case.field("request")?
+            let body = request.field("body")?.as_str()?
+            let wire = "${request.field("method")?.as_str()?} ${request.field("path")?.as_str()?} HTTP/1.1\r\nHost: localhost\r\n"
+            let headers = request.field("headers")?
+            while headers.next_elem()? is .Some(h) { wire.push("${h.index(0)?.as_str()?}: ${h.index(1)?.as_str()?}\r\n") }
+            if !body.is_empty() || request.field("method")?.as_str()? == "POST" { wire.push("Content-Length: ${body.len()}\r\n") }
+            wire.push("\r\n$body")
+            if case.field("name")?.as_str()?.starts_with("a malformed percent-escape in a path") {
+                let scan: u64 = 0
+                assert http.next_request(wire, mut scan, wire.len()) is .Refused { status: 400, .. }
+                parser += 1
+                continue
+            }
+            let log: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex<Vec<str>>([])
+            defer release_log(move log)
+            let out = std.bytes.Bytes.new()
+            provide { Recorded(log.share()), Fixture } {
+                provide { seroni.http.Front(seroni.http.Api.routes()) } {
+                    let router = http.compile_app()?
+                    let rx = std.bytes.Bytes.new()
+                    rx.push_str(wire)
+                    let scan: u64 = 0
+                    match http.next_request(rx.view_of(), mut scan, rx.len()) {
+                        .Whole { req } => {
+                            let r = http.Request.from_wire(req, move rx)
+                            let _ = http.response_service(router, mut r, b"Thu, 01 Jan 1970 00:00:00 GMT", mut out)
+                        }
+                        _ => out.push_str("HTTP/1.1 999 not a request\r\n\r\n")
+                    }
+                }
+            }
+            let ran = std.sync.Shared.with_mutex(log, { mut l => l.clone() })
+            let text = out.to_str()?
+            let found: Vec<str> = compare(case, read_answer(text), ran) catch { e => { let v: Vec<str> = ["$e in $text"]; v } }
+            for w in found { wrong.push("${case.field("name")?.as_str()?}: $w") }
+        }
+        for w in wrong { std.sys.Stdio.eprintln(w) }
+        assert wrong.len() == 0
+        assert run == 75
+        assert parser == 1
+    }
+}

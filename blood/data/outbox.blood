@@ -1,0 +1,140 @@
+/// The rows the Logres outbox poller reads (write-path contract, section 7). The payloads are the
+/// platform's own DTOs, so member names and their order are part of the contract.
+namespace seroni.data
+
+const INSERT_OUTBOX: str = r"INSERT INTO outbox_messages (
+  id, type, message_group, payload, status, created_at, updated_at,
+  client_id, payload_size, headers
+)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)"
+
+/// Who did what to which aggregate.
+@derive(Eq, Show)
+pub struct AuditEntry {
+    pub entity_type: str,
+    pub entity_id: str,
+    pub operation: str,
+    pub source: str,
+    /// A JSON object of what the command said, when the use case chose to record it.
+    pub data: Option<str> = .None,
+}
+
+pub fn event_payload(cx: seroni.Context, e: Event, id: str) -> str {
+    let names = e.names() ?? EventNames { application: "", domain: "", aggregate: "", action: "" }
+    let w = std.json.Writer.new()
+    w.object({ mut o =>
+        o.field_str("specVersion", "1.0")
+        o.field_str("type", e.kind)
+        o.field_str("source", "${names.application}:${names.domain}")
+        o.field_str("subject", "${names.domain}.${names.aggregate}.${e.subject_id}")
+        o.field_str("data", e.data)
+        o.field_str("correlationId", cx.correlation)
+        optional(mut o, "causationId", cx.causation)
+        o.field_str("deduplicationId", id)
+        o.field_str("messageGroup", event_group(e))
+        optional(mut o, "clientCode", cx.client_code())
+        let extra: Vec<Pair> = []
+        if cx.principal is .Some(p) { extra.push(Pair { key: "principalId", value: p.clone() }) }
+        if cx.execution is .Some(x) { extra.push(Pair { key: "executionId", value: x.clone() }) }
+        pairs(mut o, "contextData", extra)
+    })
+    w.finish()
+}
+
+pub fn event_group(e: Event) -> str {
+    if e.group is .Some(g) { return g.clone() }
+    if e.names() is .Some(n) { "${n.domain}:${n.aggregate}:${e.subject_id}" } else { e.subject_id.clone() }
+}
+
+pub fn audit_payload(cx: seroni.Context, a: AuditEntry, at: std.time.Timestamp) -> str {
+    let w = std.json.Writer.new()
+    w.object({ mut o =>
+        o.field_str("entityType", a.entity_type)
+        o.field_str("entityId", a.entity_id)
+        o.field_str("operation", a.operation)
+        optional(mut o, "operationData", a.data)
+        optional(mut o, "principalId", cx.principal)
+        o.field_str("performedAt", seroni.instant_text(at))
+        o.field_str("source", a.source)
+        o.field_str("correlationId", cx.correlation)
+        optional(mut o, "applicationCode", cx.application)
+        optional(mut o, "clientCode", cx.client_code())
+    })
+    w.finish()
+}
+
+pub fn job_payload(cx: seroni.Context, j: DispatchJob, id: str) -> str {
+    let w = std.json.Writer.new()
+    w.object({ mut o =>
+        o.field_str("id", id)
+        o.field_str("kind", j.kind)
+        o.field_str("code", j.code)
+        o.field_str("source", j.source)
+        optional(mut o, "subject", j.subject)
+        o.field_str("targetUrl", j.target_url)
+        o.field_str("payload", j.payload)
+        o.field_str("payloadContentType", j.content_type)
+        o.field_bool("dataOnly", j.data_only)
+        optional(mut o, "externalId", j.external_id)
+        optional(mut o, "eventId", j.event_id)
+        o.field_str("correlationId", cx.correlation)
+        optional(mut o, "clientId", j.platform_client_id)
+        if j.platform_client_id is .None { optional(mut o, "clientCode", cx.client_code()) }
+        optional(mut o, "subscriptionId", j.subscription_id)
+        optional(mut o, "serviceAccountId", j.service_account_id)
+        optional(mut o, "dispatchPoolId", j.dispatch_pool_id)
+        optional(mut o, "messageGroup", j.message_group)
+        optional(mut o, "mode", j.mode)
+        if j.sequence is .Some(n) { o.field_i64("sequence", n) }
+        if j.timeout_seconds is .Some(n) { o.field_i64("timeoutSeconds", n) }
+        if j.max_retries is .Some(n) { o.field_i64("maxRetries", n) }
+        pairs(mut o, "metadata", j.metadata)
+        optional(mut o, "queue", j.queue)
+        optional(mut o, "descriptor", j.descriptor)
+        optional(mut o, "connectionId", j.connection_id)
+        optional(mut o, "idempotencyKey", j.idempotency_key)
+    })
+    w.finish()
+}
+
+priv fn optional(mut o: std.json.Writer, name: str, value: Option<str>) {
+    if value is .Some(v) { o.field_str(name, v) }
+}
+
+priv fn pairs(mut o: std.json.Writer, name: str, list: [Pair]) {
+    if list.is_empty() { return }
+    o.field_array(name, { mut a =>
+        for p in list {
+            a.object({ mut x =>
+                x.field_str("key", p.key)
+                x.field_str("value", p.value)
+            })
+        }
+    })
+}
+
+/// Writes the plan's events and then its dispatch jobs. Call it only inside the plan's transaction.
+pub fn write_events(mut tx: pg.Conn, cx: seroni.Context, events: [Event], jobs: [DispatchJob], at: std.time.Timestamp)
+    needs { std.sys.Net, std.sys.Poll, seroni.Ids } fails { pg.Error } {
+    for e in events {
+        let id = if e.id is .Some(given) { given.clone() } else { seroni.Ids.next() }
+        insert_row(mut tx, cx, id, "EVENT", .Some(event_group(e)), event_payload(cx, e, id), at)?
+    }
+    for j in jobs {
+        let id = if j.id is .Some(given) { given.clone() } else { seroni.Ids.next() }
+        insert_row(mut tx, cx, id, "DISPATCH_JOB", j.message_group.clone(), job_payload(cx, j, id), at)?
+    }
+}
+
+pub fn write_audit(mut tx: pg.Conn, cx: seroni.Context, a: AuditEntry, at: std.time.Timestamp)
+    needs { std.sys.Net, std.sys.Poll, seroni.Ids } fails { pg.Error } {
+    insert_row(mut tx, cx, seroni.Ids.next(), "AUDIT_LOG", .None, audit_payload(cx, a, at), at)?
+}
+
+priv fn insert_row(mut tx: pg.Conn, cx: seroni.Context, id: str, kind: str, group: Option<str>, payload: str, at: std.time.Timestamp)
+    needs { std.sys.Net, std.sys.Poll } fails { pg.Error } {
+    let now = seroni.instant_text(at)
+    let s = Statement.new(INSERT_OUTBOX).bind(id).bind(kind).bind_opt(group).bind(payload).bind(0i64)
+        .bind(now).bind(now).bind(cx.client).bind(payload.len()).bind_opt(Option<str>.None)
+    let _ = exec(mut tx, s)?
+}

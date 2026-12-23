@@ -1,0 +1,173 @@
+/// Use cases and the one runner that applies them (write-path contract, sections 3 to 5).
+///
+/// A Blood trait cannot touch the outside world, so a use case is pure: it says what to read, gets
+/// the rows, and answers what to write. Every rule can be tested without a database.
+namespace seroni.data
+
+/// A command, and what is known about it before anything is read. Refuse by failing with a
+/// `seroni.Error`; a failure of kind `Internal` with no code is a bug, and the runner names the
+/// step it happened in.
+pub trait Command {
+    /// `[a-z][a-z0-9-]*`, for logs and the audit row.
+    fn name(cmd: Self) -> str;
+    /// The command's shape.
+    fn validate(cmd: Self) fails { seroni.Error };
+    /// Whether this caller may do this at all.
+    fn authorize(cmd: Self, cx: seroni.Context) fails { seroni.Error };
+    /// The reads the decision needs. Every one must filter by `cx.client`.
+    fn load(cmd: Self, cx: seroni.Context) -> Vec<Statement>;
+    /// What to record of the command in the audit row, as a JSON object.
+    fn audit_data(cmd: Self) -> Option<str>;
+}
+
+/// The business operation a command asks for. `L` is what it loads.
+pub trait UseCase<L> {
+    /// Turns the rows, one list for each statement of `load`, into `L`. A missing record is refused here.
+    fn loaded(cmd: Self, rows: [Vec<Row>]) -> L from {} fails { seroni.Error };
+    /// Whether this caller may do this to this record.
+    fn authorize_loaded(cmd: Self, cx: seroni.Context, record: L) fails { seroni.Error };
+    /// The business rules.
+    fn execute(cmd: Self, cx: seroni.Context, record: L) -> Decision fails { seroni.Error };
+}
+
+/// What to do when somebody else changed the data first.
+@derive(Copy, Eq, Show)
+pub struct ConflictPolicy { pub attempts: u64 = 1, pub backoff_ms: u64 = 0 }
+
+pub fn ConflictPolicy.fail_fast() -> ConflictPolicy { ConflictPolicy {} }
+
+/// Runs the whole use case again, up to `attempts` times in all.
+pub fn ConflictPolicy.retry(attempts: u64, backoff_ms: u64) -> ConflictPolicy requires attempts >= 2 && attempts <= 10 {
+    ConflictPolicy { attempts, backoff_ms }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Phase { Validate, Authorize, Load, AuthorizeLoaded, Execute, Wait }
+
+/// Sees each phase as it begins. For tests and tracing.
+pub shareable service Phases default Phases.Unwatched {
+    fn begins(phase: Phase, attempt: u64)
+}
+pub layer Phases.Unwatched: Phases {
+    fn begins(_phase: Phase, _attempt: u64) {}
+}
+
+/// Runs a use case in a transaction of its own. The answer is its first event, or `.None` when
+/// nothing needed to change.
+pub fn run<L, C: Command + UseCase<L>>(mut db: pg.Conn, cx: seroni.Context, cmd: C, policy: ConflictPolicy) -> Option<Event>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.Ids, Phases } fails { seroni.Error } {
+    run_attempts<L, C>(mut db, cx, cmd, policy, false)?
+}
+
+/// Runs a use case inside the caller's open transaction, under a savepoint. The caller commits.
+pub fn run_joined<L, C: Command + UseCase<L>>(mut tx: pg.Conn, cx: seroni.Context, cmd: C, policy: ConflictPolicy) -> Option<Event>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.Ids, Phases } fails { seroni.Error } {
+    if !(tx.tx_status() is .InTx) { fail seroni.internal("NOT_IN_TRANSACTION", "run_joined needs the caller's open transaction") }
+    run_attempts<L, C>(mut tx, cx, cmd, policy, true)?
+}
+
+/// Why an attempt ended: a conflict the policy decides about, or an answer.
+priv enum Stop { Conflict, Refused(seroni.Error) }
+
+priv fn run_attempts<L, C: Command + UseCase<L>>(mut db: pg.Conn, cx: seroni.Context, cmd: C, policy: ConflictPolicy, joined: bool) -> Option<Event>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.Ids, Phases } fails { seroni.Error } {
+    for attempt in 1..=policy.attempts {
+        let result: Result<Option<Event>, Stop> = try attempt_once<L, C>(mut db, cx, cmd, attempt, joined)
+        match result {
+            .Ok(event) => return event.clone()
+            .Err(.Refused(e)) => fail e.clone()
+            .Err(.Conflict) => {}
+        }
+        if attempt < policy.attempts {
+            Phases.begins(.Wait, attempt)
+            std.sys.Clock.sleep(std.time.millis(jittered(policy.backoff_ms, std.sys.Clock.now()).to_i64()))
+        }
+    }
+    fail seroni.conflict("STALE_AGGREGATE", "Someone else changed this at the same time. Load it again and retry.")
+}
+
+/// Half to one and a half times `ms`.
+priv fn jittered(ms: u64, noise: u64) -> u64 { ms / 2 + (if ms == 0 { 0 } else { noise % (ms + 1) }) }
+
+priv fn attempt_once<L, C: Command + UseCase<L>>(mut db: pg.Conn, cx: seroni.Context, cmd: C, attempt: u64, joined: bool) -> Option<Event>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.Ids, Phases } fails { Stop } {
+    Phases.begins(.Validate, attempt)
+    Command.validate(cmd) catch { e => fail refused(e, "VALIDATE") }
+    Phases.begins(.Authorize, attempt)
+    Command.authorize(cmd, cx) catch { e => fail refused(e, "AUTHORIZE") }
+    let begin = if joined { "SAVEPOINT seroni_run" } else { "BEGIN ISOLATION LEVEL READ COMMITTED" }
+    let commit = if joined { "RELEASE SAVEPOINT seroni_run" } else { "COMMIT" }
+    let rollback = if joined { "ROLLBACK TO SAVEPOINT seroni_run; RELEASE SAVEPOINT seroni_run" } else { "ROLLBACK" }
+
+    // A joined run reads under its savepoint; a run of its own reads before its transaction.
+    if joined { let _ = db.simple_query(begin) catch { e => fail refused(seroni.internal("", "$e"), "BEGIN") } }
+    let open = joined
+    defer { if open { let _ = try db.simple_query(rollback) } }
+
+    let decision = decide<L, C>(mut db, cx, cmd, attempt)?
+    let .Commit(plan) = decision else { return .None }
+    plan.verify(cx.client) catch { e => fail Stop.Refused(e.clone()) }
+    for j in plan.jobs {
+        if j.problem() is .Some(why) { fail Stop.Refused(seroni.internal("INVALID_DISPATCH_JOB", why)) }
+    }
+    if !joined {
+        let _ = db.simple_query(begin) catch { e => fail refused(seroni.internal("", "$e"), "BEGIN") }
+        open = true
+    }
+    apply(mut db, cx, plan, Command.name(cmd), Command.audit_data(cmd))?
+    let done = db.simple_query(commit) catch { e => fail database_stop(e, "COMMIT") }
+    // PostgreSQL answers ROLLBACK, without an error, to the COMMIT of a failed transaction.
+    if !joined && done[0].command_tag != "COMMIT" { fail Stop.Refused(seroni.internal("COMMIT", "the server answered ${done[0].command_tag}")) }
+    open = false
+    .Some(plan.events[0].clone())
+}
+
+/// The phases that only read.
+priv fn decide<L, C: Command + UseCase<L>>(mut db: pg.Conn, cx: seroni.Context, cmd: C, attempt: u64) -> Decision
+    needs { std.sys.Net, std.sys.Poll, Phases } fails { Stop } {
+    Phases.begins(.Load, attempt)
+    let rows: Vec<Vec<Row>> = []
+    for s in Command.load(cmd, cx) {
+        rows.push(query(mut db, s) catch { e => fail database_stop(e, "LOAD") })
+    }
+    let record: L = UseCase.loaded(cmd, rows) catch { e => fail refused(e, "LOAD") }
+    Phases.begins(.AuthorizeLoaded, attempt)
+    UseCase.authorize_loaded(cmd, cx, record) catch { e => fail refused(e, "AUTHORIZE") }
+    Phases.begins(.Execute, attempt)
+    UseCase.execute(cmd, cx, record) catch { e => fail refused(e, "EXECUTE") }
+}
+
+/// The plan's writes, its events and jobs, then one audit row.
+priv fn apply(mut tx: pg.Conn, cx: seroni.Context, plan: Plan, operation: str, audit_data: Option<str>)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.Ids } fails { Stop } {
+    for w in plan.writes {
+        let changed = exec(mut tx, w.statement) catch { e => fail database_stop(e, "PERSIST") }
+        if (w.kind == .Update || w.kind == .Delete) && changed == 0 { fail Stop.Conflict }
+        if changed != 1 && w.kind != .Append {
+            fail Stop.Refused(seroni.internal("PERSIST", "${w.entity} ${w.id}: one write changed $changed rows"))
+        }
+    }
+    let at = std.sys.Clock.wall()
+    write_events(mut tx, cx, plan.events, plan.jobs, at) catch { e => fail database_stop(e, "OUTBOX") }
+    let (entity_type, entity_id) = plan.audit_subject()
+    let first = plan.events[0].names()
+    let source = if first is .Some(n) { "${n.application}:${n.domain}" } else { "" }
+    let entry = AuditEntry { entity_type, entity_id, operation: operation.clone(), source, data: audit_data.clone() }
+    write_audit(mut tx, cx, entry, at) catch { e => fail database_stop(e, "AUDIT") }
+}
+
+/// An internal failure without a code happened in `step`.
+priv fn refused(e: seroni.Error, step: str) -> Stop {
+    if e.kind == .Internal && e.code.is_empty() { Stop.Refused(seroni.internal(step, e.cause)) } else { Stop.Refused(e.clone()) }
+}
+
+priv fn database_stop(e: pg.Error, step: str) -> Stop {
+    if e is .Server(s) {
+        if s.is_serialization_failure() || s.is_deadlock() { return Stop.Conflict }
+        if s.is_unique() {
+            let error = seroni.conflict("UNIQUE_VIOLATION", "This already exists.")
+            return Stop.Refused(if s.constraint.is_empty() { error } else { error.with_detail("constraint", s.constraint) })
+        }
+    }
+    Stop.Refused(seroni.internal(step, "$e"))
+}

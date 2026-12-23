@@ -1,0 +1,59 @@
+namespace seroni.tsid
+
+@derive(std.Json)
+struct DecodeCase { text: str, value: Option<str>, canonical: Option<bool> = .None }
+@derive(std.Json)
+struct PrefixCase { prefix: str, valid: bool }
+@derive(std.Json)
+struct LayoutCase { millis: u64, millisBits: str }
+
+fn vector() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    std.sys.Fs.read_text("../conformance/tsid/tsid.json")?
+}
+
+fn section<T: std.Json>(doc: str, name: str) -> Vec<T> fails { std.json.Bad, std.Malformed } {
+    let raw = std.json.Cursor.new(doc).field(name)?.raw()?
+    std.json.decode<Vec<T>>(std.text.from_utf8_slice(raw)?)?
+}
+
+test "conformance tsid: decode" {
+    provide { std.sys.Host } {
+        let doc = vector()?
+        let cases = section<DecodeCase>(doc, "decode")?
+        assert cases.len() == 21
+        for c in cases {
+            let got: Option<str> = if decode(c.text) is .Some(v) { .Some("$v") } else { .None }
+            assert got == c.value
+            assert is_canonical(c.text) == (c.canonical ?? false)
+        }
+    }
+}
+
+test "conformance tsid: prefixes and layout" {
+    provide { std.sys.Host } {
+        let doc = vector()?
+        for c in section<PrefixCase>(doc, "prefixes")? { assert is_prefix(c.prefix) == c.valid }
+        for c in section<LayoutCase>(doc, "layout")? {
+            let v = at(c.millis, 4_194_303)
+            assert "${millis(v)}" == c.millisBits
+            assert decode(encode(v)) == .Some(v)
+        }
+    }
+}
+
+test "ids made in one millisecond still increase" {
+    let first = seroni.ids_after(0, 1_000, 4_194_303)
+    let second = seroni.ids_after(first, 1_000, 0)
+    assert second > first
+    provide { std.sys.Host, seroni.Ids.Live } {
+        let a = seroni.Ids.next()
+        let b = seroni.Ids.next()
+        assert is_canonical(a) && is_canonical(b) && a < b
+    }
+}
+
+test "an instant has 0, 3, 6 or 9 fraction digits" {
+    for text in ["2026-10-08T10:15:30Z", "2026-10-08T10:15:30.500Z", "2026-10-08T10:15:30.000123Z"] {
+        assert seroni.instant_text(std.time.parse_rfc3339(text)?) == text
+    }
+}

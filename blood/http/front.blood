@@ -1,0 +1,122 @@
+/// The front of a service: matching, access, limits, errors and the headers every answer carries.
+namespace seroni.http
+
+/// An application: its routes, and what each of them does.
+pub shareable service Api {
+    fn routes() -> Vec<Route>
+    fn handle(call: Call) -> http.Response fails { seroni.Error, Refused }
+}
+
+/// Who is calling. `resolve` runs only for a route that is not public.
+pub shareable service Callers {
+    fn resolve(req: http.Request) -> seroni.Context fails { Refused }
+}
+
+/// Nobody can be identified: for a service whose routes are all public.
+pub layer Callers.Nobody: Callers {
+    fn resolve(req: http.Request) -> seroni.Context fails { Refused } { fail unauthenticated("no credentials") }
+}
+
+/// Where the lines about requests go.
+pub shareable service RequestLog { fn line(text: str) }
+
+pub layer RequestLog.Stderr: RequestLog needs { std.sys.Stdio } { fn line(text: str) { std.sys.Stdio.eprintln(text) } }
+pub layer RequestLog.Quiet: RequestLog { fn line(text: str) {} }
+
+/// The front of the provided `Api`. Give it the api's own routes: `Front(seroni.http.Api.routes())`.
+pub layer Front(move routes: Vec<Route>): http.App needs { Api, Callers, RequestLog, seroni.Ids, std.sys.Clock } {
+    let table: Vec<Route> = move routes
+
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        for i in 0..table.len() { b.add(table[i].method, table[i].pattern, i.to_u32())? }
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        let started = std.sys.Clock.now()
+        let correlation = correlation_of(req)
+        let code = ""
+        let response = answer(table, req, correlation) catch {
+            r => {
+                code = " code=${r.code}"
+                r.response()
+            }
+        }
+        let ms = (std.sys.Clock.now() - started) / 1000000
+        let pattern = if req.pattern.is_empty() { "-" } else { req.pattern.clone() }
+        RequestLog.line("request method=${http.method_name(req.method())} route=$pattern status=${response.status} ms=$ms correlation=$correlation$code")
+        response.with_header("X-Content-Type-Options", "nosniff").with_header("X-Correlation-Id", correlation)
+    }
+}
+
+/// The request's correlation id when it is a valid one, else a new one.
+priv fn correlation_of(req: http.Request) -> str needs { seroni.Ids } {
+    if req.header("x-correlation-id") is .Some(id) && seroni.is_client_id(id) { return id }
+    seroni.Ids.next()
+}
+
+priv fn answer(table: Vec<Route>, req: http.Request, correlation: str) -> http.Response
+    needs { Api, Callers, RequestLog } fails { Refused } {
+    if req.match_status == 405 { return other_method(req) }
+    if req.match_status != 200 || req.route_id.to_u64() >= table.len() { fail Refused.new(404, "NOT_FOUND", "no route for this path") }
+    let route = table[req.route_id.to_u64()].clone()
+    let context = admit(route, req, correlation)?
+    if req.body_bytes().len > route.max_body { fail Refused.new(413, "PAYLOAD_TOO_LARGE", "request body is too large") }
+    let body = std.bytes.Bytes.new()
+    body.push_bytes(req.body_bytes())
+    let call = Call {
+        route: route.id.clone(), correlation: correlation.clone(), context, content_type: req.header("content-type") ?? "",
+        body, params: params_of(route, req)?, query: query_of(req)?,
+    }
+    try { Api.handle(call)? } catch {
+        seroni.Error { kind, code, message, details, cause } => {
+            let e = seroni.Error { kind, code, message, details, cause }
+            if e.kind == .Internal { RequestLog.line("error correlation=$correlation route=${route.id} code=${e.code} cause=${e.cause}") }
+            fail Refused.of(e)
+        }
+        Refused { status, code, message, details } => fail Refused { status, code, message, details }
+    }
+}
+
+/// Resolves the caller when the route wants one, and checks what the route asks of them.
+priv fn admit(route: Route, req: http.Request, correlation: str) -> Option<seroni.Context> needs { Callers } fails { Refused } {
+    if route.access == .Public { return .None }
+    let cx = Callers.resolve(req)?
+    cx.correlation = correlation.clone()
+    match route.access {
+        .Permission(p) => if !cx.may(p) { fail forbidden("this needs the permission $p") }
+        .Operators => if cx.tier != .Some("ANCHOR") { fail forbidden("this is for platform operators only") }
+        _ => {}
+    }
+    .Some(cx)
+}
+
+/// `OPTIONS` of a known path, or a method it does not have.
+priv fn other_method(req: http.Request) -> http.Response {
+    let methods = [m.trim() for m in req.allow.split(",") if !m.trim().is_empty()]
+    if !methods.contains("OPTIONS") { methods.push("OPTIONS") }
+    methods.sort_by(|a, b| std.text.cmp(a, b))
+    let allow = ""
+    for m in methods {
+        if !allow.is_empty() { allow.push(", ") }
+        allow.push(m)
+    }
+    if req.method() is .Options { return http.Response.no_content().with_header("Allow", allow) }
+    Refused.new(405, "METHOD_NOT_ALLOWED", "method not allowed for this path").response().with_header("Allow", allow)
+}
+
+priv fn params_of(route: Route, req: http.Request) -> Vec<(str, str)> fails { Refused } {
+    let out: Vec<(str, str)> = []
+    let names = param_names(route.pattern)
+    for i in 0..names.len() {
+        let raw = req.param(i) ?? ""
+        let bytes = std.enc.percent_decode_bytes(raw) catch { _ => fail invalid("path", "INVALID_ENCODING", "has a malformed percent-escape") }
+        let text = std.text.from_utf8(bytes) catch { _ => fail invalid("path", "INVALID_ENCODING", "is not UTF-8") }
+        out.push((names[i].clone(), text))
+    }
+    out
+}
+
+priv fn query_of(req: http.Request) -> Vec<(str, str)> fails { Refused } {
+    let raw = std.text.from_utf8_slice(req.query()) catch { _ => fail invalid("query", "INVALID_ENCODING", "is not UTF-8") }
+    http.parse_query_pairs(raw) catch { _ => fail invalid("query", "INVALID_ENCODING", "has a malformed percent-escape") }
+}

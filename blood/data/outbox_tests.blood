@@ -1,0 +1,152 @@
+/// Runs conformance/outbox/outbox.json: the stored rows, and the payload text byte for byte.
+namespace seroni.data.outbox_vector
+
+@derive(std.Json)
+struct Who { client: str, correlation: str, principal: Option<str> = .None, application: Option<str> = .None, causation: Option<str> = .None, execution: Option<str> = .None }
+@derive(std.Json)
+struct Audit { entityType: str, entityId: str, operation: str, source: str }
+@derive(std.Json)
+struct WantRow {
+    id: str, r#type: str, message_group: Option<str>, client_id: str, payload_size: u64,
+    created_at: str, updated_at: str, payloadText: str,
+}
+
+priv fn text_of(c: std.json.Cursor, key: str) -> Option<str> {
+    let v = c.field(key) catch { _ => return .None }
+    let s = v.as_str() catch { _ => return .None }
+    .Some(s)
+}
+priv fn int_of(c: std.json.Cursor, key: str) -> Option<i64> {
+    let v = c.field(key) catch { _ => return .None }
+    let n = v.as_i64() catch { _ => return .None }
+    .Some(n)
+}
+priv fn raw_of(c: std.json.Cursor, key: str) -> Option<str> {
+    let v = c.field(key) catch { _ => return .None }
+    let raw = v.raw() catch { _ => return .None }
+    let s = std.text.from_utf8_slice(raw) catch { _ => return .None }
+    .Some(compact(s))
+}
+
+/// The JSON without the white space the vector file is laid out with.
+priv fn compact(json: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let quoted = false
+    let escaped = false
+    for i in 0..json.len() {
+        let c = json.byte(i)
+        if quoted {
+            out.push_byte(c)
+            if escaped { escaped = false } else if c == '\\' { escaped = true } else if c == '"' { quoted = false }
+        } else if c > ' ' {
+            out.push_byte(c)
+            if c == '"' { quoted = true }
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// The members of an array, each as JSON text of its own.
+priv fn items(json: str, key: str) -> Vec<str> fails { std.json.Bad, std.Malformed } {
+    let list = std.json.Cursor.new(json).field(key)?
+    let out: Vec<str> = []
+    while list.next_elem()? is .Some(e) { out.push(std.text.from_utf8_slice(e.raw()?)?) }
+    out
+}
+
+priv fn job_of(json: str) -> seroni.data.DispatchJob {
+    let c = std.json.Cursor.new(json)
+    let code = text_of(c, "code") ?? ""
+    let j = seroni.data.DispatchJob { code: code.clone(), target_url: text_of(c, "targetUrl") ?? "", source: seroni.data.application_of(code) }
+    j.id = text_of(c, "id")
+    if text_of(c, "kind") is .Some(v) { j.kind = v.clone() }
+    if text_of(c, "source") is .Some(v) { j.source = v.clone() }
+    if text_of(c, "payloadText") is .Some(v) { j.payload = v.clone() }
+    if raw_of(c, "jsonPayload") is .Some(v) { j.payload = v.clone() }
+    if text_of(c, "contentType") is .Some(v) { j.content_type = v.clone() }
+    if raw_of(c, "dataOnly") == .Some("true") { j.data_only = true }
+    j.subject = text_of(c, "subject")
+    j.external_id = text_of(c, "externalId")
+    j.event_id = text_of(c, "eventId")
+    j.platform_client_id = text_of(c, "platformClientId")
+    j.subscription_id = text_of(c, "subscriptionId")
+    j.service_account_id = text_of(c, "serviceAccountId")
+    j.dispatch_pool_id = text_of(c, "dispatchPoolId")
+    j.message_group = text_of(c, "messageGroup")
+    j.mode = text_of(c, "mode")
+    j.sequence = int_of(c, "sequence")
+    j.timeout_seconds = int_of(c, "timeoutSeconds")
+    j.max_retries = int_of(c, "maxRetries")
+    j.queue = text_of(c, "queue")
+    j.descriptor = text_of(c, "descriptor")
+    j.connection_id = text_of(c, "connectionId")
+    j.idempotency_key = text_of(c, "idempotencyKey")
+    if raw_of(c, "metadata") is .Some(text) {
+        for p in std.json.decode<Vec<Vec<str>>>(text) ?? [] { j.metadata.push(seroni.data.Pair { key: p[0].clone(), value: p[1].clone() }) }
+    }
+    j
+}
+
+/// An event's fields without the ones that are null: a type that derives `std.Json` leaves those out.
+priv fn event_of(json: str) -> seroni.data.Event {
+    let c = std.json.Cursor.new(json)
+    let data = raw_of(c, "fields") ?? "{}"
+    seroni.data.Event {
+        kind: text_of(c, "type") ?? "", subject_id: text_of(c, "subjectId") ?? "",
+        data: data.replace(",\"note\":null", ""), id: text_of(c, "eventId"), group: text_of(c, "messageGroup"),
+    }
+}
+
+test "conformance outbox: every row, byte for byte" {
+    provide { std.sys.Host, seroni.Ids.Live } {
+        let doc = std.sys.Fs.read_text("../conformance/outbox/outbox.json")?
+        let db = seroni.data.testdb.fresh("t_outbox")?
+        defer pg.Conn.close(move db)
+        let _ = seroni.data.migrate(mut db, seroni.data.outbox_migrations())?
+        let count: u64 = 0
+        for case in items(doc, "cases")? {
+            let c = std.json.Cursor.new(case)
+            count += 1
+            let _ = db.simple_query("DELETE FROM outbox_messages")?
+            let who = std.json.decode<Who>(raw_of(c, "context") ?? "")?
+            let cx = seroni.Context {
+                client: who.client.clone(), correlation: who.correlation.clone(), principal: who.principal.clone(),
+                application: who.application.clone(), causation: who.causation.clone(), execution: who.execution.clone(),
+            }
+            let at = std.time.parse_rfc3339(text_of(c, "now") ?? "")?
+            let events = [event_of(e) for e in items(case, "events")?]
+            let jobs = [job_of(j) for j in items(case, "dispatchJobs")?]
+            for j in jobs { assert j.problem() == .None }
+            let audit = std.json.decode<Audit>(raw_of(c, "audit") ?? "")?
+            let entry = seroni.data.AuditEntry {
+                entity_type: audit.entityType.clone(), entity_id: audit.entityId.clone(), operation: audit.operation.clone(),
+                source: audit.source.clone(), data: raw_of(c.field("audit")?, "data"),
+            }
+            seroni.data.write_events(mut db, cx, events, jobs, at)?
+            seroni.data.write_audit(mut db, cx, entry, at)?
+            let want: Vec<str> = []
+            for r in std.json.decode<Vec<WantRow>>(raw_of(c, "rows") ?? "")? {
+                let id = if r.id == "<tsid>" { "true" } else { r.id.clone() }
+                want.push("$id|${r.r#type}|${r.message_group.clone() ?? "-"}|0|0|${r.client_id}|${r.payload_size}|-|-|${r.created_at}|${r.updated_at}|${r.payloadText}")
+            }
+            let got = seroni.data.testdb.lines(mut db, r#"SELECT CASE type WHEN 'AUDIT_LOG' THEN (id ~ '^[0-7][0-9A-HJKMNP-TV-Z]{12}$')::text ELSE id END,
+                type, message_group, status, retry_count, client_id, payload_size, headers, error_message,
+                to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'), to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'), payload
+                FROM outbox_messages ORDER BY ctid"#)?
+            assert got == want
+        }
+        assert count == 4
+    }
+}
+
+test "conformance outbox: jobs the platform would refuse" {
+    provide { std.sys.Host } {
+        let doc = std.sys.Fs.read_text("../conformance/outbox/outbox.json")?
+        let count: u64 = 0
+        for job in items(doc, "invalidDispatchJobs")? {
+            count += 1
+            assert job_of(job).problem() == text_of(std.json.Cursor.new(job), "error")
+        }
+        assert count == 21
+    }
+}
