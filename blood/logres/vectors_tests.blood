@@ -1,0 +1,205 @@
+/// conformance/receivers: signature.json, dispatch.json, and the dispatch cases of context.json.
+namespace seroni.logres.vectors
+
+shareable service Seen { fn take() -> Vec<str> }
+
+/// Handlers that do what a case says, and note what they were given.
+layer Scripted(script: Vec<(str, str, str)>): seroni.logres.Handlers, Seen {
+    let notes: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex<Vec<str>>([])
+
+    fn take() -> Vec<str> { std.sync.Shared.with_mutex(notes, { mut n => n.clone() }) }
+    fn patterns() -> Vec<str> { [p.clone() for (p, _k, _a) in script] }
+    fn receive(cx: seroni.Context, d: seroni.logres.Delivery) -> seroni.logres.Outcome fails { seroni.Error, seroni.logres.Reject } {
+        std.sync.Shared.with_mutex(notes, { mut n => note(mut n, cx, d) })
+        for (pattern, kind, arg) in script {
+            if pattern != d.pattern { continue }
+            match kind {
+                "ack" => return .Done
+                "defer" => return .Later { ms: std.text.parse_i64(arg) ?? 0 }
+                "deferDefault" => return seroni.logres.later()
+                "reject" => fail seroni.logres.reject(arg)
+                _ => fail seroni.internal("", arg)
+            }
+        }
+        .Done
+    }
+}
+
+priv fn note(mut n: Vec<str>, cx: seroni.Context, d: seroni.logres.Delivery) {
+    let client = match d.client { .Some(c) => "${c.id}:${c.code}", .None => "-" }
+    let attempt = match d.attempt { .Some(a) => "$a", .None => "-" }
+    let more = ""
+    for (k, v) in d.context_data { more.push("[$k=$v]") }
+    n.push("${d.pattern}|${d.job}|${d.event_type}|$attempt|${or_dash(d.source)}|${or_dash(d.subject)}|${or_dash(d.group)}|$client|$more|${std.text.from_utf8_lossy(d.body.view_of())}")
+    n.push(d.data.clone() ?? "null")
+    n.push(cx.client.clone())
+    n.push(cx.correlation.clone())
+    n.push("${or_dash(cx.principal)} ${cx.kind} ${or_dash(cx.application)} ${or_dash(cx.causation)} ${or_dash(cx.execution)} ${cx.permissions.len()}")
+}
+priv fn or_dash(t: Option<str>) -> str { t.clone() ?? "-" }
+
+/// The account of a token, as the platform would hand it out.
+layer FromToken(token: str): seroni.logres.ServiceAccount {
+    fn principal() -> str fails { seroni.auth.Unreachable } { seroni.logres.service_principal(token)? }
+}
+
+/// A member that is there and not `null`.
+priv fn there(c: std.json.Cursor, name: str) -> Option<std.json.Cursor> fails { std.json.Bad } {
+    let v = match c.get_field(name)? { .Some(v) => v, .None => return .None }
+    if v.kind()? == .Null { .None } else { .Some(v) }
+}
+
+priv fn bytes_of(text: str) -> std.bytes.Bytes { let b = std.bytes.Bytes.new(); b.push_str(text); b }
+priv fn receivers() -> seroni.logres.Receivers {
+    seroni.logres.Receivers { application: "orders", signing: seroni.logres.Signing { secret: "whsec-test-only" } }
+}
+priv fn at_noon() -> std.time.Timestamp fails { std.Malformed } { std.time.parse_rfc3339("2026-10-09T12:00:00Z")? }
+
+/// Status, outcome, error, message and body of the answer, one after the other.
+priv fn send(head: seroni.http.Head, body: str) -> (u16, str, str)
+    needs { seroni.logres.Handlers, seroni.logres.ServiceAccount, seroni.http.RequestLog, std.sys.Clock } {
+    let r = try seroni.logres.dispatch(receivers(), "", head, bytes_of(body), "made-here")
+    let answer = match r { .Ok(a) => a.clone(), .Err(e) => e.response() }
+    let text = match answer.body { .Text(t) => t.clone(), _ => "" }
+    (answer.status, answer.header("FlowCatalyst-Outcome") ?? "-", text)
+}
+
+test "conformance signature: every signature and every delivery" {
+    provide { std.sys.Host } {
+        let doc = std.json.Cursor.new(std.sys.Fs.read_text("../conformance/receivers/signature.json")?)
+        let now = at_noon()?
+        let wrong: Vec<str> = []
+        let macs = doc.field("hmacVectors")?
+        while macs.next_elem()? is .Some(v) {
+            let body = v.field("body")?.as_str()?
+            let got = seroni.logres.signature(v.field("secret")?.as_str()?, v.field("timestamp")?.as_str()?, body)
+            if got != v.field("hex")?.as_str()? { wrong.push(v.field("name")?.as_str()?) }
+        }
+        let count: u64 = 0
+        let cases = doc.field("cases")?
+        while cases.next_elem()? is .Some(c) {
+            count += 1
+            let setup = c.field("setup")?
+            let s = seroni.logres.Signing { secret: setup.opt_str("signingSecret")? ?? "", bearer: setup.opt_str("bearerToken")?, required: setup.field("requireSignature")?.as_bool()? }
+            let head = seroni.http.Head { method: "POST", path: "/", query: "" }
+            let list = c.field("headers")?
+            while list.next_elem()? is .Some(h) { head.headers.push((std.text.ascii_lower_str(h.index(0)?.as_str()?), h.index(1)?.as_str()?)) }
+            let body = c.field("body")?.as_str()?
+            let got = s.refusal(head, body, now) ?? "accepted"
+            let want = c.field("expect")?
+            let expected = if want.field("accepted")?.as_bool()? { "accepted" } else { want.field("reason")?.as_str()? }
+            if got != expected { wrong.push("${c.field("name")?.as_str()?}: $got, not $expected") }
+        }
+        assert wrong == []
+        assert count == 56
+    }
+}
+
+test "conformance dispatch: every delivery that Blood can answer" {
+    provide { std.sys.Host, seroni.http.RequestLog.Quiet, seroni.logres.ServiceAccount.Fixed("prn_1") } { provide { seroni.http.StoppedClock(at_noon()?) } {
+        let cases = std.json.Cursor.new(std.sys.Fs.read_text("../conformance/receivers/dispatch.json")?).field("cases")?
+        let wrong: Vec<str> = []
+        let ran: u64 = 0
+        let left: Vec<str> = []
+        while cases.next_elem()? is .Some(c) {
+            let name = c.field("name")?.as_str()?
+            let script: Vec<(str, str, str)> = []
+            let hs = c.field("handlers")?
+            let runs = c.field("ready")?.as_bool()?
+            while hs.next_elem()? is .Some(h) {
+                let kind = h.field("kind")?.as_str()?
+                if kind == "hang" || kind == "null" { runs = false }
+                script.push((h.field("pattern")?.as_str()?, kind, h.opt_str("arg")? ?? ""))
+            }
+            // Without handlers there is no route: `routes` below. A service that is not ready does not listen.
+            if !runs || script.is_empty() { left.push(name); continue }
+            ran += 1
+            let head = seroni.http.Head { method: "POST", path: "/fc/dispatch", query: "" }
+            let list = c.field("headers")?
+            while list.next_elem()? is .Some(h) { head.headers.push((std.text.ascii_lower_str(h.index(0)?.as_str()?), h.index(1)?.as_str()?)) }
+            let want = c.field("expect")?
+            provide { Scripted(script) } {
+                let (status, outcome, text) = send(head, c.field("body")?.as_str()?)
+                if status.to_u64() != want.field("status")?.as_u64()? { wrong.push("$name: $status $text") }
+                if outcome != (want.opt_str("outcome")? ?? "-") { wrong.push("$name: the outcome is $outcome") }
+                let body = want.field("body")?
+                let got = std.json.Cursor.new(text)
+                if got.opt_str("error")? != body.opt_str("error")? { wrong.push("$name: $text") }
+                if status != 400 && std.json.Value.parse(text)? != std.json.Value.parse(std.text.from_utf8_lossy(body.raw()?))? { wrong.push("$name: $text") }
+                let seen = Seen.take()
+                match there(want, "delivery")? {
+                    .Some(d) => {
+                        let more = ""
+                        let entries = d.field("contextData")?
+                        while entries.next_elem()? is .Some(e) { more.push("[${e.field("key")?.as_str()?}=${e.field("value")?.as_str()?}]") }
+                        let client = match there(d, "client")? { .Some(x) => "${x.field("id")?.as_str()?}:${x.field("code")?.as_str()?}", _ => "-" }
+                        let attempt = match d.opt_i64("attemptNumber")? { .Some(a) => "$a", .None => "-" }
+                        let expected = "${want.field("handler")?.as_str()?}|${d.field("jobId")?.as_str()?}|${d.field("eventType")?.as_str()?}|$attempt|${d.opt_str("source")? ?? "-"}|${d.opt_str("subject")? ?? "-"}|${d.opt_str("messageGroup")? ?? "-"}|$client|$more|${d.field("rawBody")?.as_str()?}"
+                        if seen.len() != 5 || seen[0] != expected { wrong.push("$name: ${seen[0]}, not $expected"); continue }
+                        if std.json.Value.parse(seen[1])? != std.json.Value.parse(std.text.from_utf8_lossy(d.field("data")?.raw()?))? { wrong.push("$name: the data is ${seen[1]}") }
+                        if seen[2] != want.field("contextClient")?.as_str()? { wrong.push("$name: the client is ${seen[2]}") }
+                        if (attempt == "-") != d.field("dataOnly")?.as_bool()? { wrong.push("$name: data only") }
+                    }
+                    _ => if !seen.is_empty() { wrong.push("$name: a handler ran") }
+                }
+            }
+        }
+        assert wrong == []
+        assert std.text.join(left, "; ") == "handler exceeds the dispatch timeout; handler returns null; no handlers at all: 404 before any signature work; not ready: 503"
+        assert ran == 71
+    } }
+}
+
+test "conformance context: who acts, and that nothing runs without them" {
+    provide { std.sys.Host, seroni.http.RequestLog.Quiet } { provide { seroni.http.StoppedClock(at_noon()?) } {
+        let cases = std.json.Cursor.new(std.sys.Fs.read_text("../conformance/receivers/context.json")?).field("cases")?
+        let wrong: Vec<str> = []
+        let ran: u64 = 0
+        while cases.next_elem()? is .Some(c) {
+            if c.field("receiver")?.as_str()? != "dispatch" { continue }
+            ran += 1
+            let name = c.field("name")?.as_str()?
+            let token = match c.field("token")?.opt_field("claims")? {
+                .Some(claims) => "e30.${std.enc.base64_str(claims.raw()?, .UrlNoPad)}.c2ln"
+                .None => "opaque"
+            }
+            let request = c.field("request")?
+            let head = seroni.http.Head { method: "POST", path: "/fc/dispatch", query: "" }
+            let hs = request.field("headers")?
+            while hs.next_field()? is .Some(f) { head.headers.push((std.text.ascii_lower_str(f.key_str()?), f.value.as_str()?)) }
+            let want = c.field("expect")?
+            provide { Scripted([("orders:billing:invoice:created", "ack", "")]), FromToken(token) } {
+                let (status, _, text) = send(head, request.field("body")?.as_str()?)
+                if status.to_u64() != want.field("status")?.as_u64()? { wrong.push("$name: $status $text") }
+                if want.opt_str("message")? is .Some(m) && std.json.Cursor.new(text).field("message")?.as_str()? != m { wrong.push("$name: $text") }
+                let seen = Seen.take()
+                let cx = match there(want, "context")? { .Some(x) => x, _ => { if !seen.is_empty() { wrong.push("$name: a handler ran") }; continue } }
+                let correlation = cx.field("correlationId")?.as_str()?
+                if seen[2] != cx.field("client")?.as_str()? { wrong.push("$name: ${seen[2]}") }
+                if seen[3] != (if correlation == "<generated>" { "made-here" } else { correlation }) { wrong.push("$name: ${seen[3]}") }
+                let expected = "${cx.field("principal")?.as_str()?} ${cx.field("principalKind")?.as_str()?} ${cx.field("application")?.as_str()?} ${cx.field("causationId")?.as_str()?} ${cx.field("executionId")?.as_str()?} 0"
+                if seen[4] != expected { wrong.push("$name: ${seen[4]}, not $expected") }
+            }
+        }
+        assert wrong == []
+        assert ran == 9
+    } }
+}
+
+layer NoRoutes: seroni.http.Api {
+    fn routes() -> Vec<seroni.http.Route> { [] }
+    fn handle(_call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } { http.Response.no_content() }
+}
+
+test "the routes: none without a handler, and one for each named endpoint" {
+    provide { std.sys.Host, seroni.http.RequestLog.Quiet, seroni.logres.ServiceAccount.Fixed("prn_1"), NoRoutes } {
+        let r = receivers()
+        r.endpoints = ["billing"]
+        provide { Scripted([]) } { provide { seroni.logres.WithReceivers(r) } { assert seroni.http.Api.routes().is_empty() } }
+        provide { Scripted([("*", "ack", "")]) } { provide { seroni.logres.WithReceivers(r) } {
+            assert [x.pattern.clone() for x in seroni.http.Api.routes()] == ["/fc/dispatch", "/fc/dispatch/billing"]
+        } }
+    }
+    assert receivers().problems(["orders:billing:*", "*"]) == []
+    assert receivers().problems(["orders:*:created", "a", "a", ""]).len() == 3
+}

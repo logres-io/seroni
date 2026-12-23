@@ -1,0 +1,26 @@
+/// What the service is sent: the warehouse says that an order's parcel left.
+namespace orders
+
+priv const PARCEL_SENT: str = "warehouse:shipping:parcel:sent"
+
+@derive(std.Json)
+priv struct ParcelSent { orderId: str, carrier: str = "" }
+
+pub layer Parcels(pool: sql.pg.Pool): seroni.logres.Handlers needs {
+    seroni.Ids, seroni.data.Phases, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} {
+    fn patterns() -> Vec<str> { [PARCEL_SENT] }
+
+    fn receive(cx: seroni.Context, d: seroni.logres.Delivery) -> seroni.logres.Outcome fails { seroni.Error, seroni.logres.Reject } {
+        let sent: ParcelSent = d.json()?
+        let lease = pool.acquire() catch { e => fail seroni.internal("DATABASE", "$e") }
+        defer sql.pg.Pool.release(pool, move lease)
+        let ran = try seroni.logres.run_once<Order, ShipOrder>(mut lease.conn, "ship-order", d, cx, ShipOrder { id: sent.orderId.clone() }, seroni.data.ConflictPolicy.retry(3, 20))
+        match ran {
+            .Ok(_) => .Done
+            // An order that is not there or was cancelled stays so: sending the event again is no use.
+            .Err(e) if e.kind == .NotFound || e.kind == .BusinessRule => fail seroni.logres.reject(e.message)
+            .Err(e) => fail e.clone()
+        }
+    }
+}

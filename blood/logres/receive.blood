@@ -1,0 +1,250 @@
+/// Dispatch jobs: the platform posts an event, or a job of the service's own, and the answer says whether it
+/// is done (flowcatalyst contract section 4).
+namespace seroni.logres
+
+@derive(Eq, Show)
+pub struct ClientRef { pub id: str, pub code: str }
+
+pub struct Delivery {
+    /// One job may be delivered more than once: `run_once` makes that harmless.
+    pub job: str,
+    pub event_type: str,
+    /// The pattern of the handler that matched.
+    pub pattern: str,
+    /// The named endpoint it came to, or an empty text.
+    pub endpoint: str = "",
+    /// `.None` when the platform sends the data only.
+    pub attempt: Option<i64> = .None,
+    pub source: Option<str> = .None,
+    pub subject: Option<str> = .None,
+    pub group: Option<str> = .None,
+    /// The event's data as JSON. `.None` when there is none, or when it is not JSON.
+    pub data: Option<str> = .None,
+    pub client: Option<ClientRef> = .None,
+    pub context_data: Vec<(str, str)> = [],
+    pub body: std.bytes.Bytes,
+}
+
+/// The data as a type. Data that does not fit never will, so the job is refused for good.
+pub fn Delivery.json<T: std.Json>(d: Delivery) -> T fails { Reject } {
+    let text = match d.data { .Some(t) => t.clone(), .None => fail reject("the delivery has no JSON data") }
+    std.json.decode<T>(text) catch { _ => fail reject("the data of ${d.event_type} does not decode into what its handler takes") }
+}
+
+/// The job can never succeed: the platform does not send it again. The reason is shown there.
+@derive(Eq, Show)
+pub struct Reject { pub reason: str }
+pub fn reject(reason: str) -> Reject { Reject { reason: reason.clone() } }
+
+@derive(Copy, Eq, Show)
+pub enum Outcome {
+    Done,
+    /// Not now: the platform sends it again after this, and that does not count as a failed attempt.
+    Later { ms: i64 },
+}
+
+/// `Later`, after the usual half a minute.
+pub fn later() -> Outcome { .Later { ms: 30000 } }
+
+/// What a service does with what it is sent. A failure that is not a `Reject` is a passing one: the platform
+/// tries again.
+pub shareable service Handlers {
+    /// The event types it takes: exact, `orders:billing:*` or `*`. The most specific one counts.
+    fn patterns() -> Vec<str>
+    fn receive(cx: seroni.Context, d: Delivery) -> Outcome fails { seroni.Error, Reject }
+}
+
+pub struct Receivers {
+    /// The code of this application at the platform.
+    pub application: str,
+    pub signing: Signing,
+    /// The path in front of `/dispatch`.
+    pub prefix: str = "/fc",
+    /// Deliveries to `{prefix}/dispatch/{name}` too, each of its own subscription. The handler is told which.
+    pub endpoints: Vec<str> = [],
+}
+
+/// Everything wrong with the settings and the patterns.
+pub fn Receivers.problems(r: Receivers, patterns: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    if !seroni.is_client_id(r.application) { out.push("logres.application must be the application's code") }
+    if r.signing.required && r.signing.secret.is_empty() { out.push("logres.receivers.signing-secret is not set") }
+    if !r.prefix.starts_with("/") || r.prefix.ends_with("/") { out.push("logres.receivers.path must start with / and not end with it") }
+    for e in r.endpoints { if !is("[a-z0-9][a-z0-9._-]{0,63}", e) { out.push("dispatch endpoint '$e' is malformed: use [a-z0-9][a-z0-9._-]{0,63}") } }
+    let seen: Vec<str> = []
+    for p in patterns {
+        let base = p.strip_suffix(":*") ?? p.clone()
+        if p != "*" && !is(EVENT_TYPE, base) { out.push("'$p' is not an event type, nor one that ends in :*") }
+        if seen.contains(p) { out.push("the event type $p has two handlers") }
+        seen.push(p.clone())
+    }
+    out
+}
+
+priv const EVENT_TYPE: str = "[A-Za-z0-9._:-]{1,255}"
+
+/// Adds the routes to the service's own.
+pub layer WithReceivers(receivers: Receivers): seroni.http.Api needs {
+    seroni.http.Api, Handlers, ServiceAccount, seroni.http.RequestLog, std.sys.Clock
+} {
+    fn routes() -> Vec<seroni.http.Route> {
+        let all = own_routes()
+        if Handlers.patterns().is_empty() { return all }
+        // The signature says who is calling, not a session or a token.
+        all.push(seroni.http.post(DISPATCH, "${receivers.prefix}/dispatch", .Public))
+        for e in receivers.endpoints { all.push(seroni.http.post("$DISPATCH/$e", "${receivers.prefix}/dispatch/$e", .Public)) }
+        all
+    }
+    fn handle(call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } {
+        if call.route != DISPATCH && !call.route.starts_with("$DISPATCH/") { return own_handle(call)? }
+        dispatch(receivers, call.route.strip_prefix("$DISPATCH/") ?? "", call.head, call.body, call.correlation)?
+    }
+}
+
+priv const DISPATCH: str = "logres.dispatch"
+priv fn own_routes() -> Vec<seroni.http.Route> needs { seroni.http.Api } { seroni.http.Api.routes() }
+priv fn own_handle(call: seroni.http.Call) -> http.Response needs { seroni.http.Api } fails { seroni.Error, seroni.http.Refused } { seroni.http.Api.handle(call)? }
+
+priv fn bad(message: str) -> seroni.http.Refused { seroni.http.Refused.new(400, "VALIDATION", message) }
+
+/// One delivery, from its signature to its answer.
+pub fn dispatch(r: Receivers, endpoint: str, head: seroni.http.Head, body: std.bytes.Bytes, correlation: str) -> http.Response
+    needs { Handlers, ServiceAccount, seroni.http.RequestLog, std.sys.Clock } fails { seroni.http.Refused } {
+    if r.signing.refusal(head, body.view_of(), std.sys.Clock.wall()) is .Some(why) {
+        seroni.http.RequestLog.line("warning a delivery was refused: $why")
+        let refused = seroni.http.Refused.new(401, "UNAUTHENTICATED", "the delivery could not be authenticated")
+        refused.details.push(seroni.Detail { key: "reason", value: why })
+        fail refused
+    }
+    let (d, cause) = delivery_of(head, body, endpoint)?
+    match most_specific(Handlers.patterns(), d.event_type) {
+        .Some(p) => d.pattern = p.clone()
+        .None => {
+            seroni.http.RequestLog.line("warning job=${d.job} has no handler for ${d.event_type}")
+            return rejected("no handler for ${d.event_type}")
+        }
+    }
+    let principal = ServiceAccount.principal() catch { e => {
+        seroni.http.RequestLog.line("error job=${d.job} was not run: ${e.why}")
+        fail seroni.http.unavailable("the application's service principal is not available")
+    } }
+    let own = cause ?? ""
+    let cx = seroni.Context {
+        client: match d.client { .Some(c) => c.code.clone(), .None => "_platform" },
+        correlation: if seroni.is_client_id(own) { own } else { correlation.clone() },
+        principal: .Some(principal), kind: "SERVICE", application: .Some(r.application.clone()), causation: .Some(d.job.clone()), execution: .Some(d.job.clone()),
+    }
+    let outcome = try { Handlers.receive(cx, d)? } catch {
+        seroni.Error { kind, code, message, details, cause } => {
+            let why = if cause.is_empty() { message } else { cause }
+            seroni.http.RequestLog.line("error job=${d.job} type=${d.event_type} correlation=${cx.correlation} failed: ${kind.text()} $code $why")
+            fail seroni.http.unavailable("the handler failed")
+        }
+        Reject { reason } => {
+            seroni.http.RequestLog.line("warning job=${d.job} type=${d.event_type} correlation=${cx.correlation} was rejected: ${one_line(reason)}")
+            return rejected(reason)
+        }
+    }
+    let json = match outcome { .Done => "{\"ack\":true}", .Later { ms } => "{\"ack\":false,\"delaySeconds\":${(std.num.max(ms, 0) + 999) / 1000}}" }
+    http.Response.text(200, json).with_content_type("application/json")
+}
+
+priv fn rejected(reason: str) -> http.Response {
+    seroni.http.Refused.new(422, "REJECTED", one_line(reason)).with_header("FlowCatalyst-Outcome", "reject").response()
+}
+
+/// A reason without control characters, 500 characters at most.
+priv fn one_line(reason: str) -> str {
+    let out = ""
+    let count: u64 = 0
+    for c in std.text.chars(reason) {
+        if count == 500 { break }
+        count += 1
+        let code: u32 = c
+        if code < 32 || (code >= 127 && code < 160) { out.push(" ") } else { std.text.push_char(mut out, c) }
+    }
+    out
+}
+
+/// The pattern that fits `event_type` best: itself, else the longest prefix, else `*`.
+pub fn most_specific(patterns: Vec<str>, event_type: str) -> Option<str> {
+    if patterns.contains(event_type) { return .Some(event_type.clone()) }
+    let best = ""
+    for p in patterns {
+        let start = p.strip_suffix("*") ?? ""
+        if p.ends_with(":*") && event_type.len() > start.len() && event_type.starts_with(start) && p.len() > best.len() { best = p.clone() }
+    }
+    if !best.is_empty() { .Some(best) } else if patterns.contains("*") { .Some("*") } else { .None }
+}
+
+priv fn once_only(head: seroni.http.Head, name: str, pattern: str) -> str fails { seroni.http.Refused } {
+    match sent(head, name) { .Once(v) if is(pattern, v) => v, _ => fail bad("the header $name is missing or malformed") }
+}
+
+/// Reads a delivery, and the correlation id that its envelope carries. A body whose id and type are the
+/// headers' is an envelope, and must be a good one; any other is the data itself.
+priv fn delivery_of(head: seroni.http.Head, body: std.bytes.Bytes, endpoint: str) -> (Delivery, Option<str>) fails { seroni.http.Refused } {
+    let copy = std.bytes.Bytes.new()
+    copy.push_bytes(body.view_of())
+    let d = Delivery {
+        job: once_only(head, "x-dispatch-job-id", "[A-Za-z0-9._:-]{1,128}")?,
+        event_type: once_only(head, "x-event-type", EVENT_TYPE)?, pattern: "", endpoint: endpoint.clone(), body: copy,
+    }
+    match either(head, "client") {
+        .Absent => {}
+        .Once(v) if is("[A-Za-z0-9._-]{1,100}:[A-Za-z0-9._-]{1,100}", v) => {
+            let parts = v.split(":")
+            d.client = .Some(ClientRef { id: parts[0].clone(), code: parts[1].clone() })
+        }
+        _ => fail bad("the client header is malformed")
+    }
+    let text = std.text.from_utf8_slice(body.view_of()) catch { _ => return (d, .None) }
+    let whole = std.json.Cursor.new(text)
+    whole.skip_value() catch { _ => return (d, .None) }
+    if !whole.at_end() { return (d, .None) }
+    let env = std.json.Cursor.new(text)
+    let is_object = (env.kind() catch { _ => return (d, .None) }) == .Object
+    let mine = is_object && (env.opt_str("id") ?? .None) == .Some(d.job.clone()) && (env.opt_str("type") ?? .None) == .Some(d.event_type.clone())
+    if !mine {
+        d.data = json_of(env)
+        return (d, .None)
+    }
+    if !is_strict_object(text) { fail bad("the envelope has a member twice") }
+    let cause = try { envelope(mut d, env)? } catch {
+        std.json.Bad { .. } => fail bad("the envelope is malformed")
+        Reject { reason } => fail bad("the envelope's $reason is malformed")
+    }
+    let named = env.opt_str("clientCode") ?? .None
+    if d.client is .Some(c) && named is .Some(n) && !n.is_empty() && n != c.code {
+        fail seroni.http.Refused.new(400, "CLIENT_MISMATCH", "the client header and the envelope name two clients")
+    }
+    (d, cause)
+}
+
+/// A value as JSON text; `null` is none.
+priv fn json_of(v: std.json.Cursor) -> Option<str> {
+    if (v.kind() catch { _ => return .None }) == .Null { return .None }
+    .Some(std.text.from_utf8_lossy(v.raw() catch { _ => return .None }))
+}
+
+priv fn envelope(mut d: Delivery, env: std.json.Cursor) -> Option<str> fails { std.json.Bad, Reject } {
+    let attempt = env.field("attemptNumber")?.as_i64()?
+    if attempt < 1 { fail reject("attemptNumber") }
+    d.attempt = .Some(attempt)
+    d.source = optional(env, "source")?
+    d.subject = optional(env, "subject")?
+    d.group = optional(env, "messageGroup")?
+    let _ = optional(env, "clientId")?
+    let _ = optional(env, "clientCode")?
+    d.data = match env.get_field("data")? { .Some(v) => json_of(v), .None => .None }
+    if env.get_field("contextData")? is .Some(list) && list.kind()? != .Null {
+        if list.kind()? != .Array { fail reject("contextData") }
+        while list.next_elem()? is .Some(e) { d.context_data.push((e.field("key")?.as_str()?, e.field("value")?.as_str()?)) }
+    }
+    optional(env, "correlationId")?
+}
+/// A text that may be missing or `null`, and nothing else.
+priv fn optional(env: std.json.Cursor, name: str) -> Option<str> fails { std.json.Bad } {
+    let v = match env.get_field(name)? { .Some(v) => v, .None => return .None }
+    if v.kind()? == .Null { .None } else { .Some(v.as_str()?) }
+}

@@ -5,7 +5,7 @@
 
 Needs openssl. Exits 1 when a check fails.
 """
-import base64, hashlib, http.client, http.server, json, os, subprocess, sys, tempfile, threading, time
+import base64, hashlib, hmac, http.client, http.server, json, os, subprocess, sys, tempfile, threading, time
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 BINARY, DATABASE = os.path.abspath(sys.argv[1]), sys.argv[2]
@@ -54,6 +54,8 @@ class Platform(http.server.BaseHTTPRequestHandler):
         asked = codes.pop(form.get("code"), None)
         good = asked and b64(hashlib.sha256(form["code_verifier"].encode()).digest()) == asked["code_challenge"] and form["redirect_uri"] == asked["redirect_uri"]
         if twist["status"] != 200: return self.answer(twist["status"], {"error": "server_error"})
+        if form.get("grant_type") == "client_credentials":
+            return self.answer(200, {"access_token": token({"sub": "prn_orders", "type": twist.get("own", "SERVICE")}), "expires_in": 600})
         if not good: return self.answer(400, {"error": "invalid_grant"})
         t = token({"aud": "app-1", "nonce": asked["nonce"], "roles": ["orders:clerk"], "email": "ada@example.com", "name": "Ada", **twist["claims"]})
         if twist["break"]: t = t[:-10] + ("A" if t[-10] != "A" else "B") + t[-9:]
@@ -99,7 +101,8 @@ def check(what, got, want):
 
 
 env = {**os.environ, "APP_ENV": "local", "HTTP_PORT": str(PORT), "DATABASE_INSTANCES_MAIN_URL": DATABASE, "AUTH_ISSUER": ISSUER,
-       "AUTH_CLIENT_ID": "app-1", "AUTH_CLIENT_SECRET": "s3cret/+", "AUTH_PUBLIC_BASE_URL": APP, "AUTH_PROXIES": "0", "HTTP_CORS_ALLOWED_ORIGINS": "https://pages.test"}
+       "AUTH_CLIENT_ID": "app-1", "AUTH_CLIENT_SECRET": "s3cret/+", "AUTH_PUBLIC_BASE_URL": APP, "AUTH_PROXIES": "0", "LOGRES_CLIENT_ID": "svc-1", "LOGRES_CLIENT_SECRET": "own", "LOGRES_RECEIVERS_SIGNING_SECRET": "whsec",
+       "HTTP_CORS_ALLOWED_ORIGINS": "https://pages.test"}
 log = open(os.path.join(work.name, "log"), "w+")
 service = subprocess.Popen([BINARY], env=env, cwd=work.name, stdout=log, stderr=log)
 try:
@@ -184,6 +187,27 @@ try:
     again = place("k-1", quantity=2)
     check("the key cannot be used for another order", (again.status, json.loads(again.text)["error"]), (422, "IDEMPOTENCY_KEY_REUSED"))
     check("a refused order frees its key", (place("k-2", quantity=0).status, place("k-2").status), (400, 201))
+    placed = json.loads(place("k-3").text)["id"]
+    kept = json.loads(place("k-4").text)["id"]
+    def deliver(job, order, secret="whsec", kind="warehouse:shipping:parcel:sent"):
+        body = json.dumps({"id": job, "type": kind, "attemptNumber": 1, "correlationId": "corr-9", "clientId": "clt_8", "clientCode": "quiet", "data": {"orderId": order}})
+        at = str(int(time.time()))
+        mark = hmac.new(secret.encode(), (at + body).encode(), "sha256").hexdigest()
+        return raw("POST", "/fc/dispatch", body, X_Dispatch_Job_Id=job, X_Event_Type=kind, X_Logres_Client="clt_8:quiet", X_Logres_Signature=mark, X_Logres_Timestamp=at)
+    def order_of(id): return json.loads(raw("GET", "/orders/" + id, Authorization=other).text)
+    check("a forged delivery is refused", (deliver("dj_1", placed, secret="guess").status, order_of(placed)["status"]), (401, "PLACED"))
+    twist["own"] = "USER"
+    check("nothing runs without a service account", (deliver("dj_1", placed).status, order_of(placed)["status"]), (503, "PLACED"))
+    twist["own"] = "SERVICE"
+    with ThreadPoolExecutor(4) as pool:
+        got = list(pool.map(lambda _: deliver("dj_1", placed), range(4)))
+    check("a job delivered four times is acknowledged each time", [(g.status, g.text) for g in got], [(200, '{"ack":true}')] * 4)
+    check("and ships the order once", (order_of(placed)["status"], order_of(placed)["version"]), ("SHIPPED", 2))
+    gone = deliver("dj_2", "ord_gone")
+    check("an order that is not there is rejected for good", (gone.status, gone.headers["FlowCatalyst-Outcome"], json.loads(gone.text)["message"]), (422, "reject", "There is no such order."))
+    check("so is an event nobody handles", deliver("dj_3", kept, kind="warehouse:shipping:parcel:lost").status, 422)
+    raw("POST", f"/orders/{kept}/cancel", json.dumps({"reason": "x"}), Authorization=other, Content_Type="application/json")
+    check("a cancelled order is not shipped", (deliver("dj_4", kept).status, order_of(kept)["status"]), (422, "CANCELLED"))
     # Several connections, so several of the service's workers: they share one budget.
     with ThreadPoolExecutor(8) as pool:
         got = list(pool.map(lambda _: Browser().ask("POST", "/orders", {"customer": "A", "quantity": 1}, Authorization=placer)[0], range(80)))

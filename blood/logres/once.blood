@@ -1,0 +1,41 @@
+/// Work that is done once for each delivered job, although the job may be delivered again.
+namespace seroni.logres
+
+/// The table, under the module name that every language records: a shared database is migrated once.
+pub fn migrations() -> Vec<seroni.data.Migration> {
+    [seroni.data.Migration { module: "flowcatalyst", file: "V0001__create_dispatch_once.sql", sql: r"-- DispatchDelivery.once: one row per (handler, dispatch job) whose work has committed.
+CREATE TABLE fw_dispatch_once (
+    handler      text        NOT NULL,
+    job_id       text        NOT NULL,
+    processed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (handler, job_id)
+);
+" }]
+}
+
+/// Runs a use case for a delivered job, in one transaction with the record that `handler` did it. The answer
+/// is whether it ran: `false` is a repeat. A failure undoes both, so the next delivery runs it again.
+pub fn run_once<L, C: seroni.data.Command + seroni.data.UseCase<L>>(
+    mut db: pg.Conn, handler: str, d: Delivery, cx: seroni.Context, cmd: C, policy: seroni.data.ConflictPolicy,
+) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.Ids, seroni.data.Phases } fails { seroni.Error } {
+    if !is("[A-Za-z0-9._:-]{1,200}", handler) { fail seroni.internal("", "the handler name $handler is malformed") }
+    let _ = db.simple_query("BEGIN ISOLATION LEVEL READ COMMITTED") catch { e => fail seroni.internal("BEGIN", "$e") }
+    let open = true
+    defer { if open { let _ = try db.simple_query("ROLLBACK") } }
+    // A second delivery at the same time waits here until the first one ends.
+    let claim = seroni.data.Statement.new("INSERT INTO fw_dispatch_once (handler, job_id) VALUES ($$1, $$2) ON CONFLICT (handler, job_id) DO NOTHING").bind(handler).bind(d.job)
+    let mine = seroni.data.exec(mut db, claim) catch { e => fail seroni.internal("ONCE", "$e") }
+    if mine == 0 { return false }
+    let _ = seroni.data.run_joined<L, C>(mut db, cx, cmd, policy)?
+    let done = db.simple_query("COMMIT") catch { e => fail seroni.internal("COMMIT", "$e") }
+    if done[0].command_tag != "COMMIT" { fail seroni.internal("COMMIT", "the server answered ${done[0].command_tag}") }
+    open = false
+    true
+}
+
+/// Deletes the records of jobs from before `before`, at most `batch` of them, and gives how many. Keep them
+/// for as long as the platform may send a job again.
+pub fn purge_once(mut db: pg.Conn, before: std.time.Timestamp, batch: u64) -> i64 needs { std.sys.Net, std.sys.Poll } fails { pg.Error } {
+    seroni.data.exec(mut db, seroni.data.Statement.new("DELETE FROM fw_dispatch_once WHERE ctid IN (SELECT ctid FROM fw_dispatch_once WHERE processed_at < $$1::timestamptz LIMIT $$2)")
+        .bind(seroni.instant_text(before)).bind(batch))?
+}

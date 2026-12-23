@@ -24,6 +24,16 @@ test "cancelling guards the version, and a shipped order stays" {
     assert e.code == "ORDER_SHIPPED"
 }
 
+test "only a service ships an order, and not a cancelled one" {
+    let cmd = orders.ShipOrder { id: "ord_1" }
+    let cx = someone()
+    assert (try seroni.data.Command.authorize(cmd, cx)) is .Err(_)
+    cx.kind = "SERVICE"
+    seroni.data.Command.authorize(cmd, cx)?
+    assert seroni.data.UseCase.execute(cmd, cx, an_order("PLACED"))? is .Commit(_)
+    assert (try seroni.data.UseCase.execute(cmd, cx, an_order("CANCELLED"))) is .Err(_)
+}
+
 test "nobody without the permission places an order" {
     let cx = someone()
     cx.permissions = ["orders:order:read"]

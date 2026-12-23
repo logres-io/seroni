@@ -12,6 +12,7 @@ Experimental. Built on Blood 0.0.19, which is a pre-alpha: do not run it in prod
 | `auth` (`seroni.auth`) | the platform's tokens (RS256), browser sign-in, sessions, the rules against other sites |
 | `auth-database` (`seroni.auth.database`) | sessions in PostgreSQL |
 | `idempotency-database` (`seroni.idempotency.database`) | `Idempotency-Key`s in PostgreSQL |
+| `logres` (`seroni.logres`) | what the platform sends: signed deliveries of events and jobs, work done once for each job, the service's own account |
 | `examples/orders` | a small service with all of it |
 
 ## Run it
@@ -55,6 +56,14 @@ CORS is off until `http.cors.allowed-origins` names an origin. Credentials are n
 arrives while the first request runs waits up to 10 s for it and holds one of `http.workers` meanwhile, so a service
 with few workers may want a shorter `wait_ms`.
 
+## Deliveries from the platform
+
+The service provides `seroni.logres.Handlers`: the event types it takes, and one function that receives them.
+`WithReceivers` adds `POST /fc/dispatch`. It checks the signature, reads the envelope and calls the handler as the
+service's own account, with no permissions: a use case for deliveries asks for `cx.require_service()`. The answer is
+`.Done`, `.Later`, or the failure `Reject`, after which the platform stops trying; any other failure is tried again.
+A job may arrive twice, so `run_once` records the job in the transaction of its work.
+
 ## How it differs from the other languages
 
 - **A use case is pure.** A Blood trait cannot reach the outside world, so `load` returns statements and
@@ -83,6 +92,9 @@ with few workers may want a shorter `wait_ms`.
 | `auth/login-failure.json` | every case | |
 | `ratelimit/gcra.json` | every step, policy and name | |
 | `ratelimit/http.json` | 99 requests | four odd spellings of an address (`1.2.3`, `2130706433`, leading zeros, a numeric zone) are refused; Java reads them |
+| `receivers/signature.json` | every signature and delivery | |
+| `receivers/dispatch.json` | 71 of 75 cases | a handler that hangs or returns nothing, and a service that is not ready: Blood has none of these. No handlers: there is no route |
+| `receivers/context.json` | the 9 dispatch cases | scheduled jobs |
 | `openapi/fixture.json`, `openapi/auth.json` | byte for byte | |
 | `auth/mldsa-token.json` | RS256 as written | ML-DSA-65 tokens are refused with `alg` |
 
@@ -100,5 +112,7 @@ with few workers may want a shorter `wait_ms`.
 - **An error status that the document does not list** is answered without a warning in the log.
 - **No ML-DSA-65.** Blood does not have it. The platform must sign this application's tokens with RS256.
 - **Blood's cryptography and TLS are unaudited**, TLS is 1.3 only, and it dials IPv4 only.
-- Not built: operation groups, field-worker tokens, form posts, a Redis limiter, limiter metrics, push,
+- **A handler has no time limit.** Blood cannot stop one that runs, so give the database connection a
+  `statement_timeout`. The platform gives up after 30 s and sends the job again.
+- Not built: scheduled jobs, operation groups, field-worker tokens, form posts, a Redis limiter, limiter metrics, push,
   mail, workflows, tracing, warnings about legacy setting names, dispatch job timers, pools and connection codes.

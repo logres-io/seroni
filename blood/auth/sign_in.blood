@@ -178,6 +178,15 @@ priv fn error_code(s: str) -> str {
 
 priv enum Exchanged { Token(str), Refused(str), Down(str) }
 
+/// The `Authorization` header of a client at the token endpoint.
+pub fn basic(client_id: str, secret: str) -> str {
+    let pair = ""
+    std.url.encode_form(mut pair, client_id)
+    pair.push(":")
+    std.url.encode_form(mut pair, secret)
+    "Basic ${std.enc.base64_str(pair, .Standard)}"
+}
+
 /// Trades the code for an id_token (contract 5.4). Any other token in the answer is dropped here.
 priv fn exchange(s: SignIn, code: str, verifier: str) -> Exchanged needs { Platform, http.Client } {
     let at = Platform.endpoints() catch { e => return .Down(e.why.clone()) }
@@ -191,11 +200,7 @@ priv fn exchange(s: SignIn, code: str, verifier: str) -> Exchanged needs { Platf
             .with_header("Content-Type", "application/x-www-form-urlencoded")?.with_header("Accept", "application/json")?
         let secret = s.client_secret ?? ""
         if secret.trim().is_empty() { r } else {
-            let pair = ""
-            std.url.encode_form(mut pair, s.client_id)
-            pair.push(":")
-            std.url.encode_form(mut pair, secret)
-            r.with_header("Authorization", "Basic ${std.enc.base64_str(pair, .Standard)}")?
+            r.with_header("Authorization", basic(s.client_id, secret))?
         }
     } catch { _ => return .Down("the token request cannot be written") }
     let answer = http.Client.execute(request) catch { e => return .Down("$e") }

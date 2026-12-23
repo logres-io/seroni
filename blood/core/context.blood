@@ -9,6 +9,8 @@ pub struct Context {
     pub client: str,
     pub correlation: str,
     pub principal: Option<str> = .None,
+    /// `USER` or `SERVICE`, when the principal's kind is known.
+    pub kind: str = "",
     pub application: Option<str> = .None,
     pub causation: Option<str> = .None,
     pub execution: Option<str> = .None,
@@ -52,4 +54,10 @@ pub fn Context.require(cx: Context, permission: str) fails { Error } {
     if !cx.may(permission) {
         fail authorization("PERMISSION_REQUIRED", "You do not have permission to do this.")
     }
+}
+
+/// Refuses anyone but a service: for what only the platform's deliveries or the application's own services
+/// do. They carry no permissions, so `require` cannot say this.
+pub fn Context.require_service(cx: Context) fails { Error } {
+    if cx.kind != "SERVICE" { fail authorization("SERVICE_REQUIRED", "Only a service may do this.") }
 }

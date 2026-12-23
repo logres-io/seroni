@@ -1,0 +1,70 @@
+/// The check that a delivery comes from the platform (flowcatalyst contract section 4).
+namespace seroni.logres
+
+pub struct Signing {
+    /// Shared with the platform. Without one, every signed delivery is refused.
+    pub secret: str,
+    /// When there is one, `Authorization: Bearer` must carry it too.
+    pub bearer: Option<str> = .None,
+    /// `false` also accepts deliveries without a signature: for local work only.
+    pub required: bool = true,
+}
+
+/// Lower-case hex of HMAC-SHA256 over the timestamp as sent, then the body.
+pub fn signature(secret: str, timestamp: str, body: [u8]) -> str {
+    let all = std.bytes.Bytes.new()
+    all.push_str(timestamp)
+    all.push_bytes(body)
+    std.enc.hex_32(std.crypto.hmac_sha256(secret, all.view_of()))
+}
+
+/// A header that must be there once at most.
+priv enum Sent { Absent, Twice, Once(str) }
+
+priv fn sent(head: seroni.http.Head, name: str) -> Sent {
+    let all = [v.clone() for (k, v) in head.headers if k == name]
+    if all.is_empty() { return .Absent }
+    if all.len() > 1 { .Twice } else { .Once(all[0].clone()) }
+}
+
+/// The platform sends each value under two names. The first settles it when it is there.
+priv fn either(head: seroni.http.Head, name: str) -> Sent {
+    match sent(head, "x-logres-$name") { .Absent => sent(head, "x-flowcatalyst-$name"), .Twice => .Twice, .Once(v) => .Once(v) }
+}
+
+/// Why the delivery is refused, or `.None`.
+pub fn Signing.refusal(s: Signing, head: seroni.http.Head, body: [u8], now: std.time.Timestamp) -> Option<str> {
+    if s.bearer is .Some(want) && !want.is_empty() {
+        let got = match sent(head, "authorization") { .Absent => return .Some("MISSING_BEARER"), .Twice => return .Some("DUPLICATE_HEADER"), .Once(v) => v }
+        let token = got.strip_prefix("Bearer ") catch { _ => return .Some("MISSING_BEARER") }
+        // Of the hashes, so that the time says nothing about the length either.
+        if !std.crypto.ct_eq(std.crypto.sha256(token), std.crypto.sha256(want)) { return .Some("INVALID_BEARER") }
+    }
+    let given = either(head, "signature")
+    let stamp = either(head, "timestamp")
+    if given is .Twice || stamp is .Twice { return .Some("DUPLICATE_HEADER") }
+    if !s.required && (s.secret.is_empty() || (given is .Absent && stamp is .Absent)) { return .None }
+    if s.secret.is_empty() { return .Some("MISSING_SECRET") }
+    let hex = match given { .Once(v) if !v.is_empty() => v, _ => return .Some("MISSING_SIGNATURE") }
+    let at = match stamp { .Once(v) if !v.is_empty() => v, _ => return .Some("MISSING_TIMESTAMP") }
+    let seconds = match seconds_of(at) { .Some(n) => n, .None => return .Some("INVALID_TIMESTAMP") }
+    let today = std.i64.div_floor(now.ns, 1000000000)
+    if seconds < today - 300 { return .Some("TIMESTAMP_EXPIRED") }
+    if seconds > today + 60 { return .Some("TIMESTAMP_IN_FUTURE") }
+    if !is("[0-9a-fA-F]{64}", hex) { return .Some("INVALID_SIGNATURE") }
+    if std.crypto.ct_eq(std.text.ascii_lower_str(hex), signature(s.secret, at, body)) { .None } else { .Some("INVALID_SIGNATURE") }
+}
+
+/// Unix seconds in digits, or RFC 3339.
+priv fn seconds_of(text: str) -> Option<i64> {
+    if text.is_empty() || text.len() > 64 { return .None }
+    if is("[0-9]{1,18}", text) { return .Some(std.text.parse_i64(text) catch { _ => return .None }) }
+    let t = std.time.parse_rfc3339(text) catch { _ => return .None }
+    .Some(std.i64.div_floor(t.ns, 1000000000))
+}
+
+/// Whether the whole of `text` matches.
+priv fn is(pattern: str, text: str) -> bool {
+    let m = regex.Matcher.compile("^(?:$pattern)$$", budget: .Runtime) catch { _ => return false }
+    regex.is_match(m, text)
+}

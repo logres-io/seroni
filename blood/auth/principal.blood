@@ -39,7 +39,7 @@ pub layer Permissions.ByRole(move table: Map<str, Vec<str>>): Permissions {
 
 pub fn context_of(p: Principal, application: str) -> seroni.Context needs { Permissions } {
     seroni.Context {
-        client: client_of(p), correlation: "", principal: .Some(p.id.clone()),
+        client: client_of(p), correlation: "", principal: .Some(p.id.clone()), kind: p.kind.clone(),
         application: .Some(application.clone()), permissions: Permissions.of(p), tier: p.tier.clone(),
     }
 }
