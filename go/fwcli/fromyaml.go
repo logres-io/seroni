@@ -12,8 +12,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-
-	"go.yaml.in/yaml/v3"
 )
 
 // runConfig runs `seroni config ...`; the only subcommand is from-yaml.
@@ -259,67 +257,13 @@ func orderInstances(names []string, def string) []string {
 	return out
 }
 
-// readFlat reads a YAML file into dotted keys (a list becomes comma-separated text), in file order.
+// readFlat reads a YAML file into dotted keys (see parseFlatYAML).
 func readFlat(path string) (map[string]string, []string, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, nil, err
 	}
-	var root yaml.Node
-	if err := yaml.Unmarshal(data, &root); err != nil {
-		return nil, nil, fmt.Errorf("%s: %w", path, err)
-	}
-	m := map[string]string{}
-	var order []string
-	if len(root.Content) == 0 {
-		return m, order, nil
-	}
-	top := root.Content[0]
-	if top.Kind != yaml.MappingNode {
-		return nil, nil, fmt.Errorf("%s: the top level is not a mapping", path)
-	}
-	var walk func(prefix string, n *yaml.Node) error
-	walk = func(prefix string, n *yaml.Node) error {
-		switch n.Kind {
-		case yaml.MappingNode:
-			for i := 0; i+1 < len(n.Content); i += 2 {
-				k := n.Content[i].Value
-				key := k
-				if prefix != "" {
-					key = prefix + "." + k
-				}
-				if err := walk(key, n.Content[i+1]); err != nil {
-					return err
-				}
-			}
-		case yaml.SequenceNode:
-			var items []string
-			for _, c := range n.Content {
-				if c.Kind != yaml.ScalarNode {
-					return fmt.Errorf("%s: %s: a list of anything but plain values has no .env form", path, prefix)
-				}
-				items = append(items, c.Value)
-			}
-			m[prefix] = strings.Join(items, ",")
-			order = append(order, prefix)
-		case yaml.ScalarNode:
-			v := n.Value
-			if n.Tag == "!!null" {
-				v = ""
-			}
-			m[prefix] = v
-			order = append(order, prefix)
-		case yaml.DocumentNode, yaml.AliasNode:
-			return fmt.Errorf("%s: %s: an alias or a nested document has no .env form", path, prefix)
-		default:
-			return fmt.Errorf("%s: %s: unsupported YAML", path, prefix)
-		}
-		return nil
-	}
-	if err := walk("", top); err != nil {
-		return nil, nil, err
-	}
-	return m, order, nil
+	return parseFlatYAML(path, data)
 }
 
 // envName is the environment variable name of a dotted key: upper case, '.' and '-' as '_'.
