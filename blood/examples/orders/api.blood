@@ -44,6 +44,12 @@ pub fn routes() -> Vec<seroni.http.Route> {
         seroni.http.get("welcome", "/", .Public),
         orders.get("listOrders", "").describe("List orders")
             .query(seroni.http.int32("limit").or("100")).answers(200, seroni.http.model<OrderList>()),
+        order.put("recordPhone", "/phone", .Permission(PLACE)).describe("Record the phone number of whoever takes the parcel")
+            .takes(seroni.http.model<PhoneNumber>()).answers_nothing(),
+        seroni.http.group("/orders/{id}/phone", .Permission(CONTACT)).tag("orders").error(404, "ORDER_NOT_FOUND", "there is no such order").get("readPhone", "").describe("Read that phone number").answers(200, seroni.http.model<PhoneView>()),
+        // The number is in the body, because addresses are written in logs.
+        orders.post("findByPhone", "/find-by-phone", .Permission(CONTACT)).describe("Find the orders with a phone number")
+            .takes(seroni.http.model<PhoneNumber>()).answers(200, seroni.http.model<OrderIds>()),
         seroni.http.group("/colours", .Permission(COLOURS)).tag("clients").put("changeColours", "", .Permission(COLOURS)).describe("Change the colours of the client's pages")
             .takes(seroni.http.model<NewColours>()).answers_nothing(),
         seroni.http.get("orderPage", "/orders/{id}/page", .Permission(READ)),
@@ -76,13 +82,14 @@ priv fn view_of(o: Order) -> OrderView {
 }
 
 pub layer OrdersApi(pool: sql.pg.Pool, platform: str, site: seroni.pages.Site, webhooks: seroni.workflow.Webhooks, chasing: seroni.workflow.Workflows): seroni.http.Api needs {
-    seroni.flags.Flags, seroni.pages.Frame, seroni.i18n.Words, seroni.objectstore.Objects, seroni.logres.ServiceAccount, http.Client, seroni.http.RequestLog,
+    seroni.protect.Protection, seroni.flags.Flags, seroni.pages.Frame, seroni.i18n.Words, seroni.objectstore.Objects, seroni.logres.ServiceAccount, http.Client, seroni.http.RequestLog,
     seroni.Ids, seroni.data.Phases, seroni.data.Modules, seroni.mail.Mailer, seroni.metrics.Metrics, seroni.trace.Spans, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
 } {
     fn routes() -> Vec<seroni.http.Route> { routes() }
 
     fn handle(call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } {
         if call.route == "welcome" { return welcome() }
+        if call.route.contains("Phone") { return phones(call, pool)? }
         let lease = seroni.data.take(pool) catch { e => fail seroni.internal("DATABASE", "$e") }
         defer seroni.data.give(pool, move lease)
         let cx = call.caller()?

@@ -17,6 +17,7 @@ writes, because the port is not released.
 | `auth-database` (`seroni.auth.database`) | sessions, and the used proofs of field workers, in PostgreSQL |
 | `idempotency-database` (`seroni.idempotency.database`) | `Idempotency-Key`s in PostgreSQL |
 | `locks`, `locks-database` | one holder at a time, with fencing tokens: in memory, or in the PostgreSQL table every language shares |
+| `protect` (`seroni.protect`) | fields about people that only their client's key opens, and erasure by destroying that key |
 | `settings` (`seroni.settings`) | settings that differ from client to client |
 | `flags` (`seroni.flags`), `flags-database` | feature flags: what the code declares, the rules by which an operator changes it, the PostgreSQL tables every language shares, and the API to change them |
 | `redis` (`seroni.redis`) | rate limits, locks and feature flags that replicas share, in Redis or Valkey |
@@ -569,6 +570,40 @@ The checks run beside the server, every 5 seconds, and `ready` gives the latest 
 hangs, and a change shows up to 5 seconds later than in the other languages. A check that never returns keeps the process from
 stopping by itself.
 
+## Data protection
+
+Names, numbers and addresses of people can be stored so that a copy of the database says nothing, that a log never shows them, and
+that they are gone everywhere, backups included, when their client leaves (`docs/contracts/data-protection.md`). The stored form is the
+same in every language.
+
+```blood
+pub struct Phone {}
+impl seroni.protect.Field for Phone {
+    fn label(_f: Self) -> str { "order.phone" }                 // never changes once something is stored
+    fn normal(_f: Self, value: str) -> str { value.replace(" ", "") }   // how two values are compared
+}
+provide { seroni.logres.secrets.Platform(section), seroni.secrets.Secrets.Of("platform", seroni.secrets.Policy {}), seroni.protect.Protection.Of([(Phone {}).label()], key) } { … }
+
+let phone = seroni.protect.Protected.of(body.phone)             // printing it gives Protected[****]
+let sealed = seroni.protect.seal(cx, Phone {}, phone)?          // for a text column
+let index = seroni.protect.index(cx, Phone {}, phone)?          // for an indexed column beside it, to find the row by
+match seroni.protect.open(cx, Phone {}, sealed)? { .Opened(p) => p.reveal(), .Erased => … }
+```
+
+- Each client has a key of its own: its secret `data-key` in the service's store of secrets. The first write makes it, under a lock
+  that all instances share (`seroni.locks.database.Store`). A store that is only read (variables, files) is filled by hand.
+- When the key cannot be read, nothing is stored and the error answers 503. There is never a plain value instead.
+- **Seal and open while you hold no database connection.** The key may have to come from the platform, and the lock takes a connection
+  itself. `examples/orders/phone.blood` shows it, with a command that has only the sealed text in it.
+- Rows are found with `search`: `phone_index = ANY(…)`. Whoever reads that column sees which rows of a client are equal, so index only what is
+  nearly unique. There is no search by a part, no order and no range.
+- To replace a key, put the new one first in the secret and keep the old. `needs_reseal` says which rows still have the old one.
+- `destroy(cx)` replaces the key with a mark. **It cannot be undone.** Every sealed value of the client then opens as `Erased`, also in
+  events that carry a sealed text, and nothing can be written for the client. The answer has the day after which no backup has the
+  key either. Audit it in your own use case.
+- An event, an audit row, a log line or an address never has the plain value. Give the service `seroni.protect.metrics()` and check
+  `seroni.protect.problems(labels, key)`.
+
 ## Settings of clients
 
 What differs from one client to the next and changes while the service runs, like the minutes in which a ticket must be answered,
@@ -713,6 +748,7 @@ A test provides `seroni.trace.Spans.None`.
 | `ui-theme/theme-files.json`, `ui-theme/values.json`, `ui-theme/client-themes.json` | every case | |
 | `objectstore/keys.json` | every case | |
 | `secrets/env.json` | every case | |
+| `protect/seal.json`, `protect/index.json`, `protect/keyrings.json` | every case | |
 | `mail/messages.json` | 57 of 58 cases | the zero instant as an expiry: Blood has an `Option` |
 | `mail/smtp.json` | every case, byte for byte | |
 | `push/tickets.json` | the key set; the rest is for the gateway | |

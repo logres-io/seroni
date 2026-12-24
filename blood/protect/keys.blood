@@ -1,0 +1,230 @@
+/// The keys of the clients: read, made at the first write, and destroyed.
+namespace seroni.protect
+
+/// How long the lock of a client's key is taken for, and how long others wait for it.
+@derive(Copy)
+struct LockTimes { lease_ms: i64 = 30000, wait_ms: i64 = 10000 }
+priv const LOOK_MS: i64 = 50
+
+/// `labels` are those of all protected fields of the service. `Locks` must be one that all its instances share, because
+/// only one of them may make the key of a client.
+pub layer Protection.Of(labels: Vec<str>, key: seroni.secrets.Ref): Protection needs {
+    seroni.secrets.Secrets, seroni.locks.Locks, seroni.metrics.Metrics, seroni.http.RequestLog, std.sys.Clock, std.sys.Random, std.tasks.Tasks
+} {
+    fn seal(client: str, label: str, value: Protected) -> str fails { ProtectError } {
+        declared(labels, label)?
+        counted("seal", try sealed(client, label, value, key))?
+    }
+    fn open(client: str, label: str, sealed: str) -> Opening fails { ProtectError } {
+        declared(labels, label)?
+        let out = try opened(client, label, sealed, key)
+        if out is .Ok(.Erased) { note("open", "erased"); return .Erased }
+        counted("open", out)?
+    }
+    fn index(client: str, label: str, normal: Protected) -> str fails { ProtectError } {
+        declared(labels, label)?
+        counted("index", try indexed(client, label, normal, key))?
+    }
+    fn search(client: str, label: str, normal: Protected) -> Vec<str> fails { ProtectError } {
+        declared(labels, label)?
+        let out = try searched(client, label, normal, key)
+        if out is .Ok(all) && all.is_empty() { note("index", "erased"); return [] }
+        counted("index", out)?
+    }
+    fn needs_reseal(client: str, sealed: str) -> bool fails { ProtectError } {
+        let s = match parts_of(sealed) { .Some(s) => s, .None => fail ProtectError.Malformed { why: "client $client: the text is not fwp1.<kid>.<data>" } }
+        let ring = ring_to_read(client, key)?
+        ring.len() > 0 && ring[0].kid != s.kid && place_of(ring, s.kid) is .Some(_)
+    }
+    fn provision(client: str) -> Provisioned fails { ProtectError } {
+        let made = ring_to_write(client, key, LockTimes {})?
+        Provisioned { key_id: made.ring[0].kid.clone(), created: made.created }
+    }
+    fn destroy(client: str) -> Destroyed fails { ProtectError } { wiped(client, key, LockTimes {})? }
+}
+
+priv fn declared(labels: Vec<str>, label: str) fails { ProtectError } {
+    if !labels.contains(label) { fail ProtectError.Unknown { why: "'$label' is not among the protected fields of Protection.Of" } }
+}
+priv fn note(op: str, outcome: str) needs { seroni.metrics.Metrics } { seroni.metrics.Metrics.count("fw_protect_operations_total", [op.clone(), outcome.clone()], 1) }
+priv fn counted<T>(op: str, move r: std.Result<T, ProtectError>) -> T needs { seroni.metrics.Metrics } fails { ProtectError } {
+    match r {
+        .Ok(v) => { note(op, "ok"); v }
+        .Err(e) => {
+            note(op, match e { .Erased { .. } => "erased", .NoKey { .. } => "no_key", .Malformed { .. } => "malformed", _ => "unavailable" })
+            fail e
+        }
+    }
+}
+priv fn unavailable(client: str, why: str) -> ProtectError { .Unavailable { why: "client $client: $why" } }
+priv const BROKEN: str = "the client's secret is not a key ring"
+
+priv fn sealed(client: str, label: str, value: Protected, key: seroni.secrets.Ref) -> str needs {
+    seroni.secrets.Secrets, seroni.locks.Locks, seroni.http.RequestLog, std.sys.Clock, std.sys.Random, std.tasks.Tasks
+} fails { ProtectError } {
+    let made = ring_to_write(client, key, LockTimes {})?
+    let nonce = std.sys.Random.bytes(12) catch { _ => fail unavailable(client, "no random bytes for a nonce") }
+    seal_text(made.ring[0], client, label, nonce, value.reveal()) catch { e => fail unavailable(client, e.why) }
+}
+priv fn opened(client: str, label: str, sealed: str, key: seroni.secrets.Ref) -> Opening needs { seroni.secrets.Secrets, seroni.http.RequestLog } fails { ProtectError } {
+    // The text is read first: what is no sealed text is that whatever the key is.
+    let s = match parts_of(sealed) { .Some(s) => s, .None => fail malformed(client, label, "the text is not fwp1.<kid>.<data>") }
+    let ring = ring_to_read(client, key)?
+    let at = match place_of(ring, s.kid) { .Some(i) => i, .None => return .Erased }
+    match open_data(ring[at], client, label, s.data) catch { e => fail unavailable(client, e.why) } {
+        .Some(text) => .Opened(Protected.of(text))
+        .None => fail malformed(client, label, "the text does not open for this client and field with its key")
+    }
+}
+/// The log says which client and field, and never the text.
+priv fn malformed(client: str, label: str, why: str) -> ProtectError needs { seroni.http.RequestLog } {
+    seroni.http.RequestLog.line("error a stored text of client $client is not a sealed text of the field '$label': $why")
+    .Malformed { why: "client $client, field $label: $why" }
+}
+priv fn indexed(client: str, label: str, normal: Protected, key: seroni.secrets.Ref) -> str needs {
+    seroni.secrets.Secrets, seroni.locks.Locks, seroni.http.RequestLog, std.sys.Clock, std.sys.Random, std.tasks.Tasks
+} fails { ProtectError } {
+    let made = ring_to_write(client, key, LockTimes {})?
+    index_text(made.ring[0], label, normal.reveal()) catch { e => fail unavailable(client, e.why) }
+}
+priv fn searched(client: str, label: str, normal: Protected, key: seroni.secrets.Ref) -> Vec<str> needs { seroni.secrets.Secrets, seroni.http.RequestLog } fails { ProtectError } {
+    let out: Vec<str> = []
+    for k in ring_to_read(client, key)? { out.push(index_text(k, label, normal.reveal()) catch { e => fail unavailable(client, e.why) }) }
+    out
+}
+
+fn place_of(ring: Vec<RingKey>, kid: str) -> Option<u64> { for i in 0..ring.len() { if ring[i].kid == kid { return .Some(i) } }; .None }
+
+/// What the store holds now, or `.None` when it is certain that there is nothing.
+priv fn held_by(client: str, key: seroni.secrets.Ref) -> Option<Held> needs { seroni.secrets.Secrets, seroni.http.RequestLog } fails { ProtectError } {
+    match seroni.secrets.Secrets.find(client, key) catch { e => fail unavailable(client, "the key could not be read: $e") } {
+        .NotFound => .None
+        // Refused is not "there is none": nothing is made, and nothing reads as erased.
+        .Refused { why } => fail unavailable(client, "the store refused the key's secret: $why")
+        .Found(s) => {
+            let held = read_secret(s.reveal())
+            if held is .Broken(why) { seroni.http.RequestLog.line("error the secret '$key' of client $client is neither a key ring nor the mark of an erasure: $why") }
+            .Some(held)
+        }
+    }
+}
+/// Empty for a client without a key, or whose key was destroyed.
+priv fn ring_to_read(client: str, key: seroni.secrets.Ref) -> Vec<RingKey> needs { seroni.secrets.Secrets, seroni.http.RequestLog } fails { ProtectError } {
+    match held_by(client, key)? { .None => [], .Some(.Erased(_)) => [], .Some(.Ring(ring)) => ring, .Some(.Broken(_)) => fail unavailable(client, BROKEN) }
+}
+
+struct Made { ring: Vec<RingKey>, created: bool }
+priv fn existing(client: str, held: Option<Held>) -> Option<Made> fails { ProtectError } {
+    match held {
+        .None => .None
+        .Some(.Ring(ring)) => .Some(Made { ring: ring.clone(), created: false })
+        .Some(.Erased(_)) => fail ProtectError.Erased { why: "the key of client $client was destroyed" }
+        .Some(.Broken(_)) => fail unavailable(client, BROKEN)
+    }
+}
+/// The client's keys, the current one first. Makes the first one when there is certainly none.
+fn ring_to_write(client: str, key: seroni.secrets.Ref, times: LockTimes) -> Made needs {
+    seroni.secrets.Secrets, seroni.locks.Locks, seroni.http.RequestLog, std.sys.Clock, std.sys.Random, std.tasks.Tasks
+} fails { ProtectError } {
+    if existing(client, held_by(client, key)?)? is .Some(m) { return m }
+    if !can_write(client, key)? { fail ProtectError.NoKey { why: "client $client has no secret '$key', and its store can only be read" } }
+    match under_lock(client, key, times, .Create)? { .Made(m) => m, .Wiped(_) => fail unavailable(client, BROKEN) }
+}
+priv fn can_write(client: str, key: seroni.secrets.Ref) -> bool needs { seroni.secrets.Secrets } fails { ProtectError } {
+    seroni.secrets.Secrets.writable(key) catch { e => fail unavailable(client, "$e") }
+}
+
+enum Work { Create, Destroy }
+enum Done { Made(Made), Wiped(Destroyed) }
+
+/// Two instances of the service that work on one client's key at once would lose data, so one waits for the other.
+priv fn under_lock(client: str, key: seroni.secrets.Ref, times: LockTimes, work: Work) -> Done needs {
+    seroni.secrets.Secrets, seroni.locks.Locks, seroni.http.RequestLog, std.sys.Clock, std.sys.Random, std.tasks.Tasks
+} fails { ProtectError } {
+    let lease = lock_of(client, key, times)?
+    let done = std.sync.WaitFlag.new()
+    let out: Option<std.Result<Done, ProtectError>> = .None
+    scope {
+        let keeper = fork { keep(lease.clone(), times, done) }
+        out = .Some(match work { .Create => try create(client, key, times, lease), .Destroy => try mark(client, key, times, lease) })
+        done.notify_all()
+        std.tasks.Task.join_ok(move keeper)
+    }
+    std.sync.WaitFlag.close(move done)
+    // The store knows best whether it was held to the end. If not, somebody else may have worked at the same time: the
+    // caller tries again, and finds what there is now.
+    let kept = seroni.locks.Locks.release(lease) catch { e => fail unavailable(client, "the lock of its key: ${e.why}") }
+    match out {
+        .Some(.Err(e)) => fail e.clone()
+        .Some(.Ok(d)) if kept => d
+        _ => fail lost(client)
+    }
+}
+priv fn lost(client: str) -> ProtectError { unavailable(client, "the lock of its key was lost") }
+priv fn lock_of(client: str, key: seroni.secrets.Ref, times: LockTimes) -> seroni.locks.Lease needs { seroni.locks.Locks, std.sys.Clock } fails { ProtectError } {
+    let name = seroni.locks.client_key(client, lock_name(key))
+    let until = std.sys.Clock.now() + times.wait_ms.to_u64() * 1000000
+    loop {
+        let taken = seroni.locks.Locks.take(name, times.lease_ms) catch { e => fail unavailable(client, "the lock of its key: ${e.why}") }
+        if taken is .Some(l) { return l.clone() }
+        if std.sys.Clock.now() >= until { fail unavailable(client, "another instance holds the lock of its key") }
+        std.sys.Clock.sleep(std.time.millis(LOOK_MS))
+    }
+}
+/// Renews the lock while the work runs.
+priv fn keep(lease: seroni.locks.Lease, times: LockTimes, done: std.sync.WaitFlag) needs { seroni.locks.Locks, std.sys.Clock } {
+    let third = times.lease_ms.to_u64() * 1000000 / 3
+    while !done.wait_timeout(third) { let _ = try seroni.locks.Locks.refresh(lease, times.lease_ms) }
+}
+/// Asked right before a write: without the lock nothing is written.
+priv fn still(client: str, times: LockTimes, lease: seroni.locks.Lease) needs { seroni.locks.Locks, std.sys.Clock } fails { ProtectError } {
+    let l = seroni.locks.Locks.refresh(lease, times.lease_ms) catch { e => fail unavailable(client, "the lock of its key: ${e.why}") }
+    if l is .None { fail lost(client) }
+}
+
+priv fn create(client: str, key: seroni.secrets.Ref, times: LockTimes, lease: seroni.locks.Lease) -> Done needs {
+    seroni.secrets.Secrets, seroni.locks.Locks, seroni.http.RequestLog, std.sys.Clock, std.sys.Random
+} fails { ProtectError } {
+    // "There is none" is never kept, so this asks the store itself.
+    if existing(client, held_by(client, key)?)? is .Some(m) { return .Made(m) }
+    let id = std.sys.Random.bytes(6) catch { _ => fail unavailable(client, "no random bytes for a new key") }
+    let bytes = std.sys.Random.bytes(KEY_LEN) catch { _ => fail unavailable(client, "no random bytes for a new key") }
+    // The id is random too: what was sealed with a destroyed key must not look as if this one had been used.
+    let fresh = RingKey { kid: std.enc.hex_str(id), key: bytes }
+    let kid = fresh.kid.clone()
+    still(client, times, lease)?
+    seroni.secrets.Secrets.put(client, key, seroni.config.Secret.of(write_ring([fresh]))) catch { e => fail unavailable(client, "the new key could not be stored: $e") }
+    // The store has the last word: what it holds is what is used.
+    match existing(client, held_by(client, key)?)? {
+        .Some(m) => {
+            let created = m.ring[0].kid == kid
+            if created { seroni.http.RequestLog.line("info created the data key of client $client kid=$kid") }
+            .Made(Made { ring: m.ring.clone(), created })
+        }
+        .None => fail unavailable(client, "the store does not hold the key that it was given")
+    }
+}
+
+priv const WAIT_NS: i64 = 30 * 24 * 3600 * 1000000000
+priv fn after(at: std.time.Timestamp) -> std.time.Timestamp { std.time.Timestamp { ns: at.ns + WAIT_NS } }
+
+fn wiped(client: str, key: seroni.secrets.Ref, times: LockTimes) -> Destroyed needs {
+    seroni.secrets.Secrets, seroni.locks.Locks, seroni.http.RequestLog, std.sys.Clock, std.sys.Random, std.tasks.Tasks
+} fails { ProtectError } {
+    if !can_write(client, key)? { fail ProtectError.ReadOnly { why: "client $client: the store of the secret '$key' can only be read" } }
+    match under_lock(client, key, times, .Destroy)? { .Wiped(d) => d, .Made(_) => fail unavailable(client, BROKEN) }
+}
+priv fn mark(client: str, key: seroni.secrets.Ref, times: LockTimes, lease: seroni.locks.Lease) -> Done needs {
+    seroni.secrets.Secrets, seroni.locks.Locks, seroni.http.RequestLog, std.sys.Clock
+} fails { ProtectError } {
+    // What the store holds decides, and not what this process remembers.
+    seroni.secrets.Secrets.evict(client, key) catch { e => fail unavailable(client, "$e") }
+    let held = held_by(client, key)?
+    if held is .Some(.Erased(.Some(at))) { return .Wiped(Destroyed { at, complete_after: after(at), already: true }) }
+    still(client, times, lease)?
+    let at = whole_second(std.sys.Clock.wall())
+    seroni.secrets.Secrets.put(client, key, seroni.config.Secret.of(marker_of(at))) catch { e => fail unavailable(client, "the mark of the erasure could not be stored: $e") }
+    let kids: Vec<str> = match held { .Some(.Ring(ring)) => [k.kid.clone() for k in ring], _ => [] }
+    seroni.http.RequestLog.line("info destroyed the data key of client $client kids=${std.text.join(kids, ",")} complete_after=${std.time.format_rfc3339(after(at))}")
+    .Wiped(Destroyed { at, complete_after: after(at), already: false })
+}

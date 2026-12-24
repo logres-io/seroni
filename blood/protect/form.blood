@@ -1,0 +1,111 @@
+/// The stored forms (data protection contract, sections 4, 6 and 8): byte for byte what the other languages write.
+namespace seroni.protect
+
+/// The most keys that a client's ring may hold.
+pub const MAX_KEYS: u64 = 16
+priv const KEY_LEN: u64 = 32
+priv const NONCE_LEN: u64 = 12
+priv const TAG_LEN: u64 = 16
+priv const MARKER: str = "erased:"
+priv const FORMAT: str = "fw-protect/v1"
+
+/// It has no `Show`, because of the key.
+struct RingKey { kid: str, key: Vec<u8> }
+/// What the client's secret holds.
+enum Held { Ring(Vec<RingKey>), Erased(Option<std.time.Timestamp>), Broken(str) }
+
+fn read_secret(text: str) -> Held {
+    let t = trimmed(text)
+    if t.starts_with(MARKER) { return .Erased(instant_of(t[MARKER.len()..])) }
+    match (try read_ring(t)) { .Ok(ring) => .Ring(ring), .Err(e) => .Broken(e.why.clone()) }
+}
+
+struct BadRing { why: str }
+fn read_ring(text: str) -> Vec<RingKey> fails { BadRing } {
+    let ring: Vec<RingKey> = []
+    for part in text.split(",") {
+        let entry = trimmed(part)
+        let colon = entry.find(":") ?? 0
+        let kid = entry[0..colon].clone()
+        if !is_kid(kid) { fail BadRing { why: "each entry is <kid>:<base64url of 32 random bytes>, the kid [a-z0-9]{1,16} and not 'erased'" } }
+        let end = entry.len()
+        while end > colon + 1 && entry.byte(end - 1) == '=' { end -= 1 }
+        let key = decoded(entry[colon + 1..end]) ?? []
+        if key.len() != KEY_LEN { fail BadRing { why: "the key '$kid' is not the base64url of 32 bytes" } }
+        for k in ring { if k.kid == kid { fail BadRing { why: "the kid '$kid' is given twice" } } }
+        if ring.len() == MAX_KEYS { fail BadRing { why: "a key ring holds at most $MAX_KEYS keys" } }
+        ring.push(RingKey { kid, key })
+    }
+    ring
+}
+fn write_ring(ring: Vec<RingKey>) -> str { std.text.join(["${k.kid}:${encoded(k.key)}" for k in ring], ",") }
+
+/// `erased:YYYY-MM-DDTHH:MM:SSZ`
+fn marker_of(at: std.time.Timestamp) -> str { "$MARKER${std.time.format_rfc3339(whole_second(at))}" }
+fn whole_second(at: std.time.Timestamp) -> std.time.Timestamp { std.time.Timestamp { ns: at.ns - at.ns % 1000000000 } }
+priv fn instant_of(text: str) -> Option<std.time.Timestamp> {
+    if text.len() != 20 { return .None }
+    let at = std.time.parse_rfc3339(text) catch { _ => return .None }
+    // Written any other way it is no instant.
+    if std.time.format_rfc3339(at) == text { .Some(at) } else { .None }
+}
+
+priv fn is_kid(s: str) -> bool {
+    if s.is_empty() || s.len() > 16 || s == "erased" { return false }
+    let b: [u8] = s
+    for c in b { if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) { return false } }
+    true
+}
+/// Without the white space that secret stores and operators add.
+priv fn trimmed(s: str) -> str {
+    let b: [u8] = s
+    let (from, to) = (0u64, b.len())
+    while from < to && is_white(b[from]) { from += 1 }
+    while to > from && is_white(b[to - 1]) { to -= 1 }
+    s[from..to].clone()
+}
+priv fn is_white(c: u8) -> bool { c == ' ' || c == '\t' || c == '\r' || c == '\n' }
+
+priv fn encoded(bytes: [u8]) -> str { std.enc.base64_str(bytes, .UrlNoPad) }
+/// The decoder refuses every other way to write the same bytes; the vectors check that.
+priv fn decoded(text: str) -> Option<Vec<u8>> { .Some(std.enc.base64_decode_vec(std.bytes.of_str(text), .UrlNoPad) catch { _ => return .None }) }
+
+/// The cryptography refused: nothing was sealed.
+@derive(Show)
+struct NoCrypto { why: str }
+priv fn derived(key: Vec<u8>, purpose: str, label: str) -> Vec<u8> fails { NoCrypto } {
+    let info = "$FORMAT/$purpose/$label"
+    std.crypto.hkdf_sha256_expand(std.crypto.hkdf_sha256_extract([], key), std.bytes.of_str(info), KEY_LEN) catch { _ => fail NoCrypto { why: "the key of the field could not be derived" } }
+}
+/// The client and the field are bound into the text, so it opens for no other.
+priv fn bound_to(client: str, label: str) -> str { "$FORMAT\0$client\0$label\0" }
+
+/// The nonce is random, and never twice the same: only the tests choose one.
+fn seal_text(k: RingKey, client: str, label: str, nonce: Vec<u8>, plain: str) -> str fails { NoCrypto } {
+    let data = std.bytes.Bytes.new()
+    data.push_bytes(nonce)
+    let body = std.bytes.Bytes.new()
+    std.crypto.aes_gcm_seal(derived(k.key, "seal", label)?, nonce, std.bytes.of_str(bound_to(client, label)), std.bytes.of_str(plain), mut body) catch { _ => fail NoCrypto { why: "the value could not be sealed" } }
+    data.push_bytes(body.view_of())
+    "fwp1.${k.kid}.${encoded(data.view_of())}"
+}
+
+struct Sealed { kid: str, data: Vec<u8> }
+/// `.None` for what is not `fwp1.<kid>.<data>`.
+fn parts_of(text: str) -> Option<Sealed> {
+    let parts: Vec<str> = [p.clone() for p in text.split(".")]
+    if parts.len() != 3 || parts[0] != "fwp1" || !is_kid(parts[1]) { return .None }
+    let data = decoded(parts[2])?
+    if data.len() < NONCE_LEN + TAG_LEN { return .None }
+    .Some(Sealed { kid: parts[1].clone(), data })
+}
+/// `.None` when it was not sealed for this client and field with this key, or was altered.
+fn open_data(k: RingKey, client: str, label: str, data: Vec<u8>) -> Option<str> fails { NoCrypto } {
+    let plain = std.bytes.Bytes.new()
+    std.crypto.aes_gcm_open(derived(k.key, "seal", label)?, data[0..NONCE_LEN], std.bytes.of_str(bound_to(client, label)), data[NONCE_LEN..], mut plain) catch { _ => return .None }
+    let text = std.text.from_utf8_slice(plain.view_of()) catch { _ => return .None }
+    .Some(text.clone())
+}
+fn index_text(k: RingKey, label: str, normal: str) -> str fails { NoCrypto } {
+    "${k.kid}.${encoded(std.crypto.hmac_sha256(derived(k.key, "index", label)?, std.bytes.of_str(normal)))}"
+}

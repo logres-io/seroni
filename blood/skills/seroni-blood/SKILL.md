@@ -174,6 +174,15 @@ Use one for work that waits for people, for other services or for days. For one 
 - Never give a label an id, a path or anything a caller typed: each new value is a new series, and they are limited.
 - Requests, use cases, mails and the limiter are measured already. Record after the change is committed.
 
+## Data about people
+
+- Store names, addresses, phone and identity numbers sealed: a `seroni.protect.Field`, `seal` for the column, and `index` beside it when
+  rows must be found by the value. Follow `examples/orders/phone.blood`.
+- Seal and open before you take a database connection, never while you hold one.
+- Put the sealed text in the command, not the value. Never put a value in an event, an audit row, a log line or a URL; a search by one is a `POST`.
+- Reading a value has a permission of its own. `.Erased` is an answer to show, not an error.
+- Do not protect what the service sorts, sums or searches by a part.
+
 ## Settings of clients
 
 - A value that a client changes is a `seroni.settings.Setting`, a type without fields with `key`, `standard` and `problem`. Never make a

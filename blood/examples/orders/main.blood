@@ -156,6 +156,7 @@ priv fn start(args: [str]) -> u8 needs {
     defer sql.pg.Pool.close(move pool)
     migrate_all(pool)?
 
+    let data_key = seroni.secrets.Ref.parse(seroni.protect.KEY) catch { e => fail not_started("$e") }
     provide { Colours(pool), seroni.i18n.Words.Of(words, ["af"]), seroni.background.Loops.Watched, seroni.metrics.Metrics.Memory(families(), metrics_set.max_series), seroni.trace.Outbound.Memory(tracing.room), seroni.flags.database.Source(pool), seroni.flags.Flags.Live(flags), seroni.flags.Capturing, seroni.trace.Spans.Recorded(tracing.rules) } {
     // Without them the service runs, with the flags as the code has them.
     seroni.flags.database.sync(pool, flags) catch { e => seroni.http.RequestLog.line("warning the feature flags were not declared: ${e.why}") }
@@ -164,11 +165,15 @@ priv fn start(args: [str]) -> u8 needs {
         provide { http.ClientFetch(client) } {
             provide { seroni.auth.Platform.Remote(issuer.clone()), seroni.auth.Permissions.ByRole(grants()), seroni.auth.database.Store(pool), seroni.idempotency.database.Store(pool, seroni.http.KeyTimes {}), seroni.auth.database.FieldReplay(pool), seroni.auth.FieldPermissions.ByMode(field_grants()), Parcels(pool), Jobs(pool), seroni.locks.database.Store(pool), seroni.logres.JobQueue.Memory(100) } {
                 provide { seroni.auth.Keys.Remote, seroni.logres.ServiceAccount.Remote(own_id, own_secret) } {
+                    // Each client's key is its secret `data-key` at the platform.
+                    provide { seroni.logres.secrets.Platform(seroni.logres.secrets.SecretSection { platform: issuer.clone(), application: "orders" }), seroni.secrets.Secrets.Of("platform", seroni.secrets.Policy {}), seroni.protect.Protection.Of([(Phone {}).label()], data_key) } {
                     // Photos are forgotten with the process here. A real service keeps them in S3: seroni.objectstore.s3.Objects(bucket).
                     provide { seroni.objectstore.Objects.Memory(photo_links), Around, OrdersApi(pool, issuer.clone(), site, webhooks, chasing), seroni.auth.Browser(sign_in, "orders") } {
                         let field = seroni.auth.FieldRules.of(issuer, "orders", ring)
                         provide { seroni.logres.JobReports.Remote(issuer.clone()), seroni.logres.WithReceivers(receivers), seroni.logres.workflows.WithWorkflows(receivers, chasing, pool), seroni.logres.workflows.WithWebhooks(webhooks, chasing, pool, couriers), seroni.logres.workflows.WithAdmin(chasing, pool), seroni.flags.database.WithAdmin("orders", pool), seroni.logres.workflows.WithAdminPages(chasing, pool, site, "/api/push/ticket"), seroni.logres.WithJobs(receivers), seroni.logres.WithTickets(topics, "/api"), seroni.pages.WithPages(site), seroni.kit.WithKit, seroni.kit.WithClientThemes, seroni.auth.WithSignIn(sign_in), seroni.http.WithMetrics(metrics_set.path, metrics_set.token), seroni.auth.WithFieldWorkers(field, sign_in.base_url.clone()), seroni.objectstore.WithObjects(photo_links), seroni.mcp.WithTools(tools, endpoint), seroni.http.WithCompression } {
                             provide { seroni.Health.Unchecked, seroni.data.DatabaseCheck(pool), seroni.flags.FlagsCheck, seroni.logres.PlatformCheck, seroni.logres.OutboxCheck(pool, seroni.logres.settings.stale_ms_of(values)), seroni.trace.export.TracingCheck, seroni.background.LoopsCheck([seroni.objectstore.LOOP, seroni.logres.workflows.LOOP]) } {
+                            let unfit = seroni.protect.problems([(Phone {}).label()], data_key)
+                            if !unfit.is_empty() { fail not_started(std.text.join(unfit, "\n  ")) }
                             // The platform is not needed to serve: a sync that fails is only said.
                             if on_boot && seroni.logres.sync(issuer, told, "orders", reach, false, .Some(topics.clone())) != 0 {
                                 seroni.http.RequestLog.line("warning the definitions were not all sent at start-up; the service continues")
@@ -194,6 +199,7 @@ priv fn start(args: [str]) -> u8 needs {
                             }
                         }
                     }
+                    }
                 }
             }
         }
@@ -217,6 +223,7 @@ priv fn families() -> Vec<seroni.metrics.Family> {
     for f in seroni.trace.metrics() { all.push(f.clone()) }
     for f in seroni.background.metrics() { all.push(f.clone()) }
     for f in seroni.flags.metrics() { all.push(f.clone()) }
+    for f in seroni.protect.metrics() { all.push(f.clone()) }
     for f in seroni.workflow.metrics() { all.push(f.clone()) }
     for f in seroni.mcp.metrics() { all.push(f.clone()) }
     all.push(seroni.metrics.counter("orders_pieces_total", "Pieces ordered.", []))
@@ -228,7 +235,7 @@ priv fn grants() -> Map<str, Vec<str>> {
     let table: Map<str, Vec<str>> = Map.new()
     table.insert("orders:clerk", [READ, PLACE, CANCEL])
     // Reading orders is what lets their pages listen to the pushes.
-    let support: Vec<str> = [READ, COLOURS]
+    let support: Vec<str> = [READ, CONTACT, COLOURS]
     for a in seroni.logres.workflows.ADMIN_ACTIONS { support.push(seroni.logres.workflows.admin_permission("orders", a)) }
     for a in seroni.flags.database.ADMIN_ACTIONS { support.push(seroni.flags.database.admin_permission("orders", a)) }
     table.insert("orders:support", support)

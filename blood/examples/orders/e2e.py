@@ -48,6 +48,7 @@ class Device:
 
 codes, seen, reports, synced = {}, [], [], []
 batches = []
+vault = {}  # What the platform keeps for the clients: their keys.
 twist = {"claims": {}, "break": False, "status": 200}
 
 
@@ -66,9 +67,19 @@ class Platform(http.server.BaseHTTPRequestHandler):
         if self.path == "/.well-known/openid-configuration":
             return self.answer(200, {"issuer": ISSUER, "authorization_endpoint": ISSUER + "/authorize", "token_endpoint": ISSUER + "/token",
                                      "jwks_uri": ISSUER + "/keys", "end_session_endpoint": ISSUER + "/end", "code_challenge_methods_supported": ["S256"]})
+        if self.path.startswith("/api/config/orders/secrets/data-key/secret?clientId="):
+            client = self.path.split("=")[1]
+            if twist.get("vault") == "down": return self.answer(500, {})
+            return self.answer(200, {"value": vault[client], "clientId": client}) if client in vault else self.answer(404, {"error": "Config_NOT_FOUND"})
         if self.path == "/keys":
             return self.answer(200, {"keys": [{"kty": "RSA", "kid": "k1", "use": "sig", "alg": "RS256", "n": b64(bytes.fromhex(modulus)), "e": "AQAB"}]})
         self.answer(404, {})
+
+    def do_PUT(self):
+        sent = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        assert self.path.startswith("/api/config/orders/secrets/data-key?clientId=") and sent["valueType"] == "SECRET"
+        vault[self.path.split("=")[1]] = sent["value"]
+        self.answer(200, {"value": "***"})
 
     def do_POST(self):
         if self.path == "/v1/traces":
@@ -339,6 +350,20 @@ try:
         c.request("POST", "/orders", json.dumps({"customer": "Zoë", "quantity": 3, "email": address}), {"Authorization": other, "Content-Type": "application/json"})
         answer = c.getresponse()
         return answer.status, json.loads(answer.read())
+    def phone(who, path, number=None, method="PUT"):
+        r = raw("GET" if number is None else method, path, None if number is None else json.dumps({"phone": number}), Authorization=who, Content_Type="application/json")
+        return r.status, r.text
+    reader = "Bearer " + token({"aud": ISSUER, "token_use": "api", "scope": "orders:sales:contact:read", "clients": ["clt_9:quiet"]})
+    at = "/orders/" + placed + "/phone"
+    twist["vault"] = "down"
+    check("without the key's store no number is stored", (phone(other, at, "+27 82 555 0101")[0], rows(f"SELECT phone_sealed IS NULL FROM orders WHERE id = '{placed}'")), (503, "t"))
+    twist["vault"] = "up"
+    check("a wrong number is refused, without repeating it", (lambda r: (r[0], "zero-eight" in r[1]))(phone(other, at, "zero-eight")), (400, False))
+    check("the first number makes the client's key", (phone(other, at, "+27 82 555 0101")[0], list(vault)), (204, ["quiet"]))
+    dump = subprocess.run(["pg_dump", "--inserts", DATABASE], capture_output=True, text=True).stdout or rows("SELECT string_agg(t::text, ' ') FROM orders t") + rows("SELECT string_agg(t::text, ' ') FROM outbox_messages t")
+    check("the database has only a sealed text", ("fwp1." + vault["quiet"].split(":")[0] + "." in dump, "555" + " 0101" in dump, vault["quiet"].split(":")[1] in dump), (True, False, False))
+    check("only who may reads the number", (phone(other, at)[0], json.loads(phone(reader, at)[1])), (403, {"phone": "+27 82 555 0101", "erased": False}))
+    check("and finds the order by it", (json.loads(phone(reader, "/orders/find-by-phone", "+27825550101", "POST")[1]), json.loads(phone(reader, "/orders/find-by-phone", "+27825550102", "POST")[1])), ({"ids": [placed]}, {"ids": []}))
     status, answer = with_mail("zoe@example.com")
     mail = json.loads(rows("SELECT payload FROM outbox_messages WHERE type = 'MAIL'"))
     check("an order with an address writes its mail, once", (status, mail["type"], mail["to"], mail["clientCode"]), (201, "orders:sales:order:confirmation", [{"address": "zoe@example.com"}], "quiet"))
@@ -390,7 +415,7 @@ try:
     check("a dry run sends nothing", (code, synced, "SUBSCRIPTIONS would send 2: parcel-sent, mail-outcomes" in said), (0, [], True))
     code, said = sync()
     check("sync sends each kind once", (code, [s[0].split("/")[4] for s in synced]), (0, ["roles", "event-types", "mail-types", "connections", "subscriptions", "processes", "scheduled-jobs", "push", "resources"]))
-    check("the roles with what they may do", {r["name"]: r["permissions"] for r in synced[0][1]["roles"]}, {"clerk": ["orders:sales:order:read", "orders:sales:order:place", "orders:sales:order:cancel"], "viewer": ["orders:sales:order:read"], "support": ["orders:sales:order:read", "orders:admin:colours:edit"] + ["orders:admin:workflows:" + a for a in ("view", "inspect-payload", "retry", "cancel", "signal")] + ["orders:admin:flags:" + a for a in ("view", "manage-client", "manage")], "agent": ["orders:admin:mcp:call", "orders:sales:order:read", "orders:sales:order:place"]})
+    check("the roles with what they may do", {r["name"]: r["permissions"] for r in synced[0][1]["roles"]}, {"clerk": ["orders:sales:order:read", "orders:sales:order:place", "orders:sales:order:cancel"], "viewer": ["orders:sales:order:read"], "support": ["orders:sales:order:read", "orders:sales:contact:read", "orders:admin:colours:edit"] + ["orders:admin:workflows:" + a for a in ("view", "inspect-payload", "retry", "cancel", "signal")] + ["orders:admin:flags:" + a for a in ("view", "manage-client", "manage")], "agent": ["orders:admin:mcp:call", "orders:sales:order:read", "orders:sales:order:place"]})
     check("so agents can get tokens", "so no agent gets a token" in said, False)
     check("and the address that agents get tokens for", synced[8][:2], ("/api/applications/orders/resources/sync", {"resources": [{"uri": APP + "/mcp", "name": "orders tools"}]}))
     check("the workflow's diagram too", (lambda p: (p["code"], p["diagramType"], p["body"].splitlines()[1]))(synced[5][1]["processes"][0]), ("orders:workflow:chase-parcel", "mermaid", "    [*] --> await-parcel"))

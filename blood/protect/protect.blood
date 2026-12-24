@@ -1,0 +1,144 @@
+/// Fields about people that are stored so that only their client's key opens them, that cannot be printed by accident, and
+/// that are gone everywhere, backups included, when that key is destroyed (data protection contract).
+///
+/// The key is a secret of the client, in the store that `seroni.secrets` has for the service. Nothing here keeps a copy.
+namespace seroni.protect
+
+/// The name of the secret that holds a client's keys.
+pub const KEY: str = "data-key"
+
+/// A field that is protected, as a type of its own.
+pub trait Field {
+    /// Such as `customer.identity-number`: two or more words with dots between them. It is bound into what is stored, so
+    /// it never changes, also when the column gets another name.
+    fn label(f: Self) -> str
+    /// The form in which values are compared, such as an e-mail address in lower case. It never changes either. Return
+    /// `value.clone()` to compare them as they are. What is sealed is always the value itself.
+    fn normal(f: Self, value: str) -> str
+}
+
+/// A value of a protected field. Printing it gives `Protected[****]`, and it cannot be written as JSON.
+pub struct Protected { priv text: str }
+pub fn Protected.of(text: str) -> Protected { Protected { text: text.clone() } }
+/// The value itself. Check first that the caller may see it, and never log it or put it in an event.
+pub fn Protected.reveal(p: Protected) -> str { p.text.clone() }
+impl std.Show for Protected { fn show(_p: Self, mut s: str) { s.push("Protected[****]") } }
+impl std.Eq for Protected { fn eq(a: Self, b: Self) -> bool { std.crypto.ct_eq(std.bytes.of_str(a.text), std.bytes.of_str(b.text)) } }
+
+/// What a stored text gives.
+@derive(Show, Eq)
+pub enum Opening {
+    Opened(Protected),
+    /// Nobody can read it any more: the client's key was destroyed or taken away. Show it as that; it is no error.
+    Erased,
+}
+
+@derive(Show, Eq)
+pub enum ProtectError {
+    /// The client has no key, and its store can only be read.
+    NoKey { why: str },
+    /// The client's key was destroyed, so nothing is written for it any more.
+    Erased { why: str },
+    /// The key could not be read or made now. Try again, and never store the plain value instead.
+    Unavailable { why: str },
+    /// Not a sealed text of this client and field: a bug, or somebody changed it.
+    Malformed { why: str },
+    /// The store of the keys can only be read: an operator removes the key.
+    ReadOnly { why: str },
+    /// The field is not one of the service's.
+    Unknown { why: str },
+}
+/// As the error of a use case.
+pub fn ProtectError.error(e: ProtectError) -> seroni.Error {
+    match e {
+        .Erased { .. } => seroni.business_rule("ERASED", "The data of this client was erased.")
+        .Unavailable { why } => {
+            let out = seroni.internal("DATA_KEY_UNAVAILABLE", why)
+            out.kind = .Unavailable
+            out
+        }
+        .NoKey { why } => seroni.internal("NO_KEY", why)
+        .Malformed { why } => seroni.internal("SEALED_TEXT_MALFORMED", why)
+        .ReadOnly { why } => seroni.internal("DATA_KEY_READ_ONLY", why)
+        .Unknown { why } => seroni.internal("FIELD_NOT_PROTECTED", why)
+    }
+}
+
+@derive(Show, Eq)
+pub struct Provisioned {
+    pub key_id: str,
+    /// Whether this call made it.
+    pub created: bool,
+}
+/// What the record of an erasure needs.
+@derive(Show, Eq)
+pub struct Destroyed {
+    pub at: std.time.Timestamp,
+    /// After this no backup has the key either: 30 days later.
+    pub complete_after: std.time.Timestamp,
+    /// It had been destroyed before; `at` is when.
+    pub already: bool,
+}
+
+/// Use the functions below, which take the caller and the field.
+pub shareable service Protection {
+    fn seal(client: str, label: str, value: Protected) -> str fails { ProtectError }
+    fn open(client: str, label: str, sealed: str) -> Opening fails { ProtectError }
+    fn index(client: str, label: str, normal: Protected) -> str fails { ProtectError }
+    fn search(client: str, label: str, normal: Protected) -> Vec<str> fails { ProtectError }
+    fn needs_reseal(client: str, sealed: str) -> bool fails { ProtectError }
+    fn provision(client: str) -> Provisioned fails { ProtectError }
+    fn destroy(client: str) -> Destroyed fails { ProtectError }
+}
+
+/// The text to store. The first one for a client makes its key.
+pub fn seal<F: Field>(cx: seroni.Context, f: F, value: Protected) -> str needs { Protection } fails { ProtectError } { Protection.seal(cx.client, f.label(), value)? }
+/// Check first that the caller may see the value.
+pub fn open<F: Field>(cx: seroni.Context, f: F, sealed: str) -> Opening needs { Protection } fails { ProtectError } { Protection.open(cx.client, f.label(), sealed)? }
+/// What to store beside the sealed text, in an indexed column of its own, so that the row can be found by the value. Whoever
+/// reads that column sees which rows have the same value: so only for values that are nearly unique.
+pub fn index<F: Field>(cx: seroni.Context, f: F, value: Protected) -> str needs { Protection } fails { ProtectError } {
+    Protection.index(cx.client, f.label(), Protected.of(f.normal(value.text)))?
+}
+/// What that column may hold for a value: `WHERE client_id = $1 AND email_index = ANY($2)`. Empty when the client has no key.
+pub fn search<F: Field>(cx: seroni.Context, f: F, value: Protected) -> Vec<str> needs { Protection } fails { ProtectError } {
+    Protection.search(cx.client, f.label(), Protected.of(f.normal(value.text)))?
+}
+/// Whether the text was sealed with an older key of the client: then open it, seal it again and compute its index again.
+pub fn needs_reseal(cx: seroni.Context, sealed: str) -> bool needs { Protection } fails { ProtectError } { Protection.needs_reseal(cx.client, sealed)? }
+/// Makes the client's key before anything is written. That is never necessary.
+pub fn provision(cx: seroni.Context) -> Provisioned needs { Protection } fails { ProtectError } { Protection.provision(cx.client)? }
+/// Destroys the client's key, and with it every protected value of the client. **It cannot be undone.** Export first what
+/// must be kept. Other instances of the service may read on until their cache of secrets ends. For a key that is a
+/// reference to AWS an operator deletes the secret there.
+pub fn destroy(cx: seroni.Context) -> Destroyed needs { Protection } fails { ProtectError } { Protection.destroy(cx.client)? }
+
+/// Everything wrong with the fields and the key's reference. Check it before the service starts.
+pub fn problems(labels: Vec<str>, key: seroni.secrets.Ref) -> Vec<str> needs { seroni.secrets.Secrets } {
+    let all: Vec<str> = []
+    let known: Vec<str> = []
+    for l in labels {
+        if !is_label(l) { all.push("the label '$l' of a protected field is not [a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)+ of at most 100 characters") }
+        else if known.contains(l) { all.push("two protected fields have the label '$l'") }
+        known.push(l.clone())
+    }
+    if lock_name(key).len() > 200 { all.push("the name of the secret with the clients' keys is too long for the name of a lock") }
+    let _ = seroni.secrets.Secrets.writable(key) catch { e => { all.push("the clients' keys: $e"); false } }
+    all
+}
+priv fn is_label(s: str) -> bool {
+    if s.len() > 100 { return false }
+    let words: Vec<str> = [w.clone() for w in s.split(".")]
+    if words.len() < 2 { return false }
+    for w in words {
+        let b: [u8] = w
+        if b.len() == 0 || b[0] < 'a' || b[0] > 'z' { return false }
+        for c in b { if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-') { return false } }
+    }
+    true
+}
+priv fn lock_name(key: seroni.secrets.Ref) -> str { "fw-protect:$key" }
+
+pub fn metrics() -> Vec<seroni.metrics.Family> {
+    [seroni.metrics.counter("fw_protect_operations_total", "Seals, opens and index values of protected fields, by operation and outcome.", ["op", "outcome"])]
+}

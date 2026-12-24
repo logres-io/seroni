@@ -1,0 +1,286 @@
+/// The bytes that every language writes, and what happens to keys when stores, locks and people fail.
+namespace seroni.protect
+
+priv struct Identity {}
+impl Field for Identity {
+    fn label(_f: Self) -> str { "customer.identity-number" }
+    fn normal(_f: Self, value: str) -> str { value.replace(" ", "") }
+}
+priv struct Email {}
+impl Field for Email {
+    fn label(_f: Self) -> str { "customer.email" }
+    fn normal(_f: Self, value: str) -> str { std.text.ascii_lower_str(value.trim()) }
+}
+priv const LABELS: Vec<str> = ["customer.identity-number", "customer.email"]
+priv const PLAIN: str = "800101 5009087"
+
+/// A store of secrets that the test drives.
+priv struct Vault { values: Map<str, str> = Map.new(), fails: bool = false, refuses: bool = false, reads_only: bool = false, puts: u64 = 0, slow: bool = false, lines: Vec<str> = [] }
+priv shareable service Hand {
+    fn put_in(client: str, text: str)
+    fn take_out(client: str)
+    fn holds(client: str) -> Option<str>
+    fn fail_now(on: bool)
+    fn refuse_now(on: bool)
+    fn read_only(on: bool)
+    fn slow_now(on: bool)
+    fn puts() -> u64
+    fn lines() -> str
+}
+priv layer Safe: seroni.secrets.Driver, Hand, seroni.http.RequestLog needs { std.sys.Clock } {
+    let v: std.sync.Shared<std.sync.Mutex<Vault>> = std.sync.Shared.new_mutex<Vault>(Vault {})
+    fn put_in(client: str, text: str) { std.sync.Shared.with_mutex(v, { mut x => { x.values.insert(client.clone(), text.clone()) } }) }
+    fn take_out(client: str) { std.sync.Shared.with_mutex(v, { mut x => { let _ = x.values.remove(client) } }) }
+    fn holds(client: str) -> Option<str> { std.sync.Shared.with_mutex(v, { mut x => match x.values.lookup(client) { .Some(t) => .Some(t.clone()), .None => .None } }) }
+    fn fail_now(on: bool) { std.sync.Shared.with_mutex(v, { mut x => { x.fails = on } }) }
+    fn refuse_now(on: bool) { std.sync.Shared.with_mutex(v, { mut x => { x.refuses = on } }) }
+    fn read_only(on: bool) { std.sync.Shared.with_mutex(v, { mut x => { x.reads_only = on } }) }
+    fn slow_now(on: bool) { std.sync.Shared.with_mutex(v, { mut x => { x.slow = on } }) }
+    fn puts() -> u64 { std.sync.Shared.with_mutex(v, { mut x => x.puts }) }
+    fn lines() -> str { std.sync.Shared.with_mutex(v, { mut x => std.text.join(x.lines, "\n") }) }
+    fn line(text: str) { std.sync.Shared.with_mutex(v, { mut x => { x.lines.push(text.clone()) } }) }
+
+    fn find(client: str, name: str) -> seroni.secrets.Answer fails { seroni.secrets.SecretError } {
+        let (fails, refuses, slow) = std.sync.Shared.with_mutex(v, { mut x => (x.fails, x.refuses, x.slow) })
+        if slow { std.sys.Clock.sleep(std.time.millis(260)) }
+        if fails { fail seroni.secrets.SecretError.Failed { why: "down" } }
+        if refuses { return .Refused { why: "not a secret" } }
+        std.sync.Shared.with_mutex(v, { mut x => match x.values.lookup(client) { .Some(t) => seroni.secrets.Answer.Found(seroni.config.Secret.of(t)), .None => seroni.secrets.Answer.NotFound } })
+    }
+    fn put(client: str, name: str, value: seroni.config.Secret) fails { seroni.secrets.SecretError } { std.sync.Shared.with_mutex(v, { mut x => { x.puts += 1; x.values.insert(client.clone(), value.reveal()) } }) }
+    fn writable() -> bool { !std.sync.Shared.with_mutex(v, { mut x => x.reads_only }) }
+    fn canonical(client: str) -> str { client.clone() }
+}
+
+priv fn who(client: str) -> seroni.Context { seroni.Context { principal: .Some("p"), kind: "USER", client: client.clone(), correlation: "c" } }
+priv fn key() -> seroni.secrets.Ref fails { seroni.secrets.SecretError } { seroni.secrets.Ref.parse(KEY)? }
+priv const K0: str = "k0:ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8"
+priv const K1: str = "k1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+priv fn told(r: std.Result<str, ProtectError>) -> str {
+    match r { .Ok(_) => "ok", .Err(e) => match e { .NoKey { .. } => "NO_KEY", .Erased { .. } => "ERASED", .Unavailable { .. } => "unavailable", .Malformed { .. } => "malformed", .ReadOnly { .. } => "read-only", .Unknown { .. } => "unknown" } }
+}
+priv fn seen(cx: seroni.Context, sealed: str) -> str needs { Protection } {
+    match (try open(cx, Identity {}, sealed)) { .Ok(.Opened(v)) => v.reveal(), .Ok(.Erased) => "erased", .Err(e) => told(.Err(e.clone())) }
+}
+/// Every answer of the stores is asked for again.
+priv const FRESH: seroni.secrets.Policy = seroni.secrets.Policy { seconds: 0, most: 1, stale_seconds: 0 }
+
+test "conformance protect" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { provide { Safe, seroni.locks.Locks.Memory, seroni.metrics.Metrics.None } { provide { seroni.secrets.Secrets.Of("p", FRESH) } {
+        let wrong: Vec<str> = []
+        let seals: u64 = 0
+        let file = std.json.Cursor.new(std.sys.Fs.read_text("../conformance/protect/seal.json")?)
+        let all = file.field("seal")?
+        while all.next_elem()? is .Some(c) {
+            seals += 1
+            let ring = match read_secret(c.field("ring")?.as_str()?) { .Ring(r) => r, _ => [] }
+            let (client, label, plain, want) = (c.field("client")?.as_str()?, c.field("field")?.as_str()?, c.field("plaintext")?.as_str()?, c.field("sealed")?.as_str()?)
+            Hand.put_in(client, c.field("ring")?.as_str()?)
+            provide { Protection.Of([label.clone()], key()?) } {
+                let good = seal_text(ring[0], client, label, std.enc.hex_decode_vec(c.field("nonce")?.as_str()?)?, plain)? == want
+                    && Protection.open(client, label, want)? == .Opened(Protected.of(plain))
+                    && Protection.open(client, label, Protection.seal(client, label, Protected.of(plain))?)? == .Opened(Protected.of(plain))
+                if !good { wrong.push(c.field("name")?.as_str()?) }
+            }
+        }
+        let opens: u64 = 0
+        let texts = std.json.Cursor.new(std.sys.Fs.read_text("../conformance/protect/seal.json")?).field("open")?
+        while texts.next_elem()? is .Some(c) {
+            opens += 1
+            let named = c.field("client")?.as_str()?
+            let label = c.field("field")?.as_str()?
+            provide { Safe, seroni.secrets.Secrets.Of("p", FRESH) } { provide { Protection.Of([label.clone()], key()?) } {
+                if c.opt_str("ring")? is .Some(ring) { Hand.put_in(named, ring) }
+                let got = match (try Protection.open(named, label, c.field("sealed")?.as_str()?)) { .Ok(.Opened(v)) => "opened ${v.reveal()}", .Ok(.Erased) => "erased", .Err(.Malformed { .. }) => "malformed", .Err(e) => "$e" }
+                let e = c.field("expect")?
+                let want = match e.opt_str("plaintext")? { .Some(p) => "opened $p", .None => e.field("outcome")?.as_str()? }
+                if got != want { wrong.push("${c.field("name")?.as_str()?}: $got") }
+                assert Hand.puts() == 0
+            } }
+        }
+        let indexes: u64 = 0
+        let values = std.json.Cursor.new(std.sys.Fs.read_text("../conformance/protect/index.json")?).field("cases")?
+        while values.next_elem()? is .Some(c) {
+            indexes += 1
+            let label = c.field("field")?.as_str()?
+            Hand.put_in("acme", c.field("ring")?.as_str()?)
+            let want: Vec<str> = []
+            let each = c.field("values")?
+            while each.next_elem()? is .Some(v) { want.push(v.as_str()?) }
+            provide { Protection.Of([label.clone()], key()?) } {
+                let normal = Protected.of(c.field("normalised")?.as_str()?)
+                if Protection.search("acme", label, normal)? != want || Protection.index("acme", label, normal)? != want[0] { wrong.push(c.field("name")?.as_str()?) }
+            }
+        }
+        let rings: u64 = 0
+        let secrets = std.json.Cursor.new(std.sys.Fs.read_text("../conformance/protect/keyrings.json")?).field("cases")?
+        while secrets.next_elem()? is .Some(c) {
+            rings += 1
+            let got = match read_secret(c.field("secret")?.as_str()?) {
+                .Ring(r) => { assert match read_secret(write_ring(r)) { .Ring(again) => again.len() == r.len(), _ => false }; "ring ${std.text.join([k.kid.clone() for k in r], ",")}" }
+                .Erased(at) => match at { .Some(t) => "erased ${std.time.format_rfc3339(t)}", .None => "erased" }
+                .Broken(_) => "refused"
+            }
+            let e = c.field("expect")?
+            let want = e.field("outcome")?.as_str()?
+            if want == "ring" {
+                let kids: Vec<str> = []
+                let each = e.field("kids")?
+                while each.next_elem()? is .Some(k) { kids.push(k.as_str()?) }
+                want = "ring ${std.text.join(kids, ",")}"
+            }
+            if e.opt_str("erasedAt")? is .Some(t) { want = "erased $t" }
+            if got != want { wrong.push("${c.field("name")?.as_str()?}: $got") }
+        }
+        assert wrong == []
+        assert seals == 9 && opens == 29 && indexes == 6 && rings == 26
+    } } }
+}
+
+test "a client's key is made at the first write, and only then" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { provide { Safe, seroni.locks.Locks.Memory, seroni.metrics.Metrics.Memory(metrics(), 100) } { provide { seroni.secrets.Secrets.Of("p", seroni.secrets.Policy {}) } { provide { Protection.Of(LABELS.clone(), key()?) } {
+        let (acme, globex) = (who("acme"), who("globex"))
+        let p = Protected.of(PLAIN)
+        // Neither reading nor searching makes one.
+        assert seen(acme, "fwp1.k1.AAECAwQFBgcICQoL3reHTlwoMIqY_r16WuJrU_e7D-GkJObhKeE1xvY") == "erased" && search(acme, Identity {}, p)? == [] && Hand.puts() == 0
+        let one = seal(acme, Identity {}, p)?
+        let two = seal(acme, Identity {}, p)?
+        assert one != two && !one.contains("5009087") && Hand.puts() == 1
+        assert seen(acme, one) == PLAIN && seen(acme, two) == PLAIN
+        // For another client and another field it does not open, with and without a key of theirs.
+        assert seen(globex, one) == "erased"
+        let made = provision(globex)?
+        assert made.created && !provision(globex)?.created && made.key_id.len() == 12 && seen(globex, one) == "erased"
+        assert (try open(acme, Email {}, one)) is .Err(.Malformed { .. })
+        // What is found is the same value in the form of the field.
+        assert search(acme, Identity {}, Protected.of("8001015009087"))? == [index(acme, Identity {}, p)?] && index(acme, Email {}, p)? != index(acme, Identity {}, p)?
+        assert index(acme, Email {}, Protected.of(" Ada@Example.org"))? == index(acme, Email {}, Protected.of("ada@example.org"))?
+        // Printed it says nothing, and neither does the log.
+        assert "$p ${open(acme, Identity {}, one)?}" == "Protected[****] Opening.Opened { 0: Protected[****] }" && p == Protected.of(PLAIN) && p != Protected.of("x")
+        assert (try Protection.seal("acme", "customer.other", p)) is .Err(.Unknown { .. })
+        let said = Hand.lines()
+        assert said.contains("created the data key of client acme") && said.contains("customer.email") && !said.contains("5009087") && !said.contains(one)
+        let stored = Hand.holds("acme") ?? ""
+        assert !said.contains(stored[13..])
+        let counts = seroni.metrics.Metrics.text() ?? ""
+        for line in ["{op=\"seal\",outcome=\"ok\"} 2", "{op=\"open\",outcome=\"ok\"} 3", "{op=\"open\",outcome=\"erased\"} 3", "{op=\"open\",outcome=\"malformed\"} 1", "{op=\"index\",outcome=\"erased\"} 1"] { assert counts.contains("fw_protect_operations_total$line") }
+    } } } }
+}
+
+test "many first writes at once end with one key" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { provide { Safe, seroni.locks.Locks.Memory, seroni.metrics.Metrics.None } {
+        Hand.slow_now(true)
+        let all: Vec<str> = []
+        // Each with a cache of its own, as the instances of a service have.
+        for r in std.tasks.par_map_dynamic<u64, Option<str>>([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], 1, { _ => first_write() }) { if r is .Some(s) { all.push(s.clone()) } }
+        assert all.len() == 12 && Hand.puts() == 1
+        provide { seroni.secrets.Secrets.Of("p", FRESH) } { provide { Protection.Of(LABELS.clone(), key()?) } { for s in all { assert seen(who("acme"), s) == PLAIN } } }
+    } }
+}
+priv fn first_write() -> Option<str> needs { seroni.secrets.Driver, seroni.locks.Locks, seroni.metrics.Metrics, seroni.http.RequestLog, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    let at = key() catch { _ => return .None }
+    provide { seroni.secrets.Secrets.Of("p", seroni.secrets.Policy {}) } { provide { Protection.Of(LABELS.clone(), at) } {
+        match (try seal(who("acme"), Identity {}, Protected.of(PLAIN))) { .Ok(s) => .Some(s), .Err(_) => .None }
+    } }
+}
+
+test "a store that fails never means that there is no key" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { provide { Safe, seroni.locks.Locks.Memory, seroni.metrics.Metrics.None } { provide { seroni.secrets.Secrets.Of("p", FRESH) } { provide { Protection.Of(LABELS.clone(), key()?) } {
+        let acme = who("acme")
+        let p = Protected.of(PLAIN)
+        let one = "fwp1.k1.AAECAwQFBgcICQoL3reHTlwoMIqY_r16WuJrU_e7D-GkJObhKeE1xvY"
+        Hand.fail_now(true)
+        assert told(try seal(acme, Identity {}, p)) == "unavailable" && seen(acme, one) == "unavailable" && (try search(acme, Identity {}, p)) is .Err(.Unavailable { .. }) && (try destroy(acme)) is .Err(.Unavailable { .. })
+        Hand.fail_now(false)
+        Hand.refuse_now(true)
+        assert told(try seal(acme, Identity {}, p)) == "unavailable" && seen(acme, one) == "unavailable" && (try destroy(acme)) is .Err(.Unavailable { .. })
+        Hand.refuse_now(false)
+        // Something else is in the secret: it stays, until somebody erases the client.
+        Hand.put_in("acme", "a password")
+        assert told(try seal(acme, Identity {}, p)) == "unavailable" && seen(acme, one) == "unavailable" && Hand.puts() == 0 && Hand.holds("acme") == .Some("a password")
+        assert Hand.lines().contains("neither a key ring") && !Hand.lines().contains("a password")
+        assert !destroy(acme)?.already && told(try seal(acme, Identity {}, p)) == "ERASED"
+        // A store that is only read.
+        Hand.read_only(true)
+        let globex = who("globex")
+        assert told(try seal(globex, Identity {}, p)) == "NO_KEY" && (try destroy(globex)) is .Err(.ReadOnly { .. })
+        Hand.put_in("globex", K1)
+        assert seen(globex, seal(globex, Identity {}, p)?) == PLAIN && Hand.puts() == 1
+        assert ProtectError.Unavailable { why: "x" }.error().kind.status() == 503 && ProtectError.Erased { why: "x" }.error().code == "ERASED"
+    } } } }
+}
+
+test "a destroyed key erases everything of the client, and nothing of others" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { provide { Safe, seroni.locks.Locks.Memory, seroni.metrics.Metrics.None } { provide { seroni.secrets.Secrets.Of("p", seroni.secrets.Policy {}) } { provide { Protection.Of(LABELS.clone(), key()?) } {
+        let (acme, globex) = (who("acme"), who("globex"))
+        let p = Protected.of(PLAIN)
+        let (mine, theirs) = (seal(acme, Identity {}, p)?, seal(globex, Identity {}, p)?)
+        let gone = destroy(acme)?
+        assert !gone.already && gone.complete_after.ns - gone.at.ns == 30 * 24 * 3600 * 1000000000 && Hand.holds("acme") == .Some("erased:${std.time.format_rfc3339(gone.at)}")
+        assert seen(acme, mine) == "erased" && seen(globex, theirs) == PLAIN && search(acme, Identity {}, p)? == []
+        for r in [try seal(acme, Identity {}, p), try index(acme, Identity {}, p)] { assert told(r) == "ERASED" }
+        assert (try provision(acme)) is .Err(.Erased { .. })
+        std.sys.Clock.sleep(std.time.millis(1100))
+        assert destroy(acme)? == Destroyed { at: gone.at, complete_after: gone.complete_after, already: true }
+        // A client that never had a key does not get one later.
+        let never = who("never")
+        assert !destroy(never)?.already && told(try seal(never, Identity {}, p)) == "ERASED"
+        // A mark without an instant is one too, and gets its instant.
+        Hand.put_in("hand", "erased:")
+        assert told(try seal(who("hand"), Identity {}, p)) == "ERASED" && !destroy(who("hand"))?.already && Hand.holds("hand") != .Some("erased:")
+        // Another instance destroyed it, while this one still remembers the key.
+        assert seen(globex, theirs) == PLAIN
+        Hand.put_in("globex", "erased:2026-12-03T10:15:30Z")
+        assert seen(globex, theirs) == PLAIN && destroy(globex)?.already && seen(globex, theirs) == "erased"
+        // An operator takes the mark away: a new key, and the old values stay erased.
+        Hand.take_out("acme")
+        seroni.secrets.Secrets.evict_all()
+        assert seen(acme, seal(acme, Identity {}, p)?) == PLAIN && seen(acme, mine) == "erased"
+    } } } }
+}
+
+test "a key is replaced step by step" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { provide { Safe, seroni.locks.Locks.Memory, seroni.metrics.Metrics.None } { provide { seroni.secrets.Secrets.Of("p", FRESH) } { provide { Protection.Of(LABELS.clone(), key()?) } {
+        let acme = who("acme")
+        let p = Protected.of(PLAIN)
+        Hand.put_in("acme", K0)
+        let (old, old_index) = (seal(acme, Identity {}, p)?, index(acme, Identity {}, p)?)
+        assert !needs_reseal(acme, old)?
+        Hand.put_in("acme", "$K1,$K0")
+        assert seen(acme, old) == PLAIN && needs_reseal(acme, old)? && search(acme, Identity {}, p)?.contains(old_index) && search(acme, Identity {}, p)?.len() == 2
+        let new = seal(acme, Identity {}, p)?
+        assert new.starts_with("fwp1.k1.") && !needs_reseal(acme, new)? && (try needs_reseal(acme, "x")) is .Err(.Malformed { .. })
+        Hand.put_in("acme", K1)
+        assert seen(acme, old) == "erased" && !needs_reseal(acme, old)? && seen(acme, new) == PLAIN
+    } } } }
+}
+
+/// A lock that is lost as soon as somebody looks.
+priv layer Slippery: seroni.locks.Locks {
+    fn take(key: str, ms: i64) -> Option<seroni.locks.Lease> fails { seroni.locks.Unavailable } { .Some(seroni.locks.Lease { key: key.clone(), owner: "me", fence: 1, until: 0 }) }
+    fn refresh(lease: seroni.locks.Lease, ms: i64) -> Option<seroni.locks.Lease> fails { seroni.locks.Unavailable } { .None }
+    fn release(lease: seroni.locks.Lease) -> bool fails { seroni.locks.Unavailable } { false }
+}
+test "without the lock no key is made" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { provide { Safe, seroni.locks.Locks.Memory } { provide { seroni.secrets.Secrets.Of("p", FRESH) } {
+        let times = LockTimes { lease_ms: 200, wait_ms: 120 }
+        let name = seroni.locks.client_key("acme", "fw-protect:data-key")
+        let other = seroni.locks.Locks.take(name, 60000)? ?? assert_lease()
+        assert (try ring_to_write("acme", key()?, times)) is .Err(.Unavailable { .. }) && (try wiped("acme", key()?, times)) is .Err(.Unavailable { .. }) && Hand.puts() == 0
+        assert seroni.locks.Locks.release(other)?
+        // Work that takes longer than the lease keeps the lock.
+        Hand.slow_now(true)
+        assert ring_to_write("acme", key()?, times)?.created && Hand.puts() == 1
+        Hand.slow_now(false)
+        assert seroni.locks.Locks.take(name, 1000)? is .Some(_)
+        provide { Slippery } { assert (try ring_to_write("globex", key()?, times)) is .Err(.Unavailable { .. }) && (try wiped("globex", key()?, times)) is .Err(.Unavailable { .. }) && Hand.puts() == 1 }
+    } } }
+}
+priv fn assert_lease() -> seroni.locks.Lease { seroni.locks.Lease { key: "", owner: "", fence: 0, until: 0 } }
+
+test "what is wrong is said before the service starts" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { provide { Safe } { provide { seroni.secrets.Secrets.Of("p", FRESH) } {
+        assert problems(LABELS.clone(), key()?) == []
+        assert problems(["email", "customer.", "Customer.email", "customer.email", "customer.email"], seroni.secrets.Ref.parse("other:key")?).len() == 5
+    } } }
+}

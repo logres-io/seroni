@@ -160,5 +160,7 @@ pub fn migrations() -> Vec<seroni.data.Migration> {
     status    text   NOT NULL
 );
 CREATE INDEX orders_by_client ON orders (client_id, id);
+" }, seroni.data.Migration { module: "orders", file: "V2__phone.sql", sql: r"ALTER TABLE orders ADD COLUMN phone_sealed text, ADD COLUMN phone_index text;
+CREATE INDEX orders_by_phone ON orders (client_id, phone_index);
 " }]
 }
