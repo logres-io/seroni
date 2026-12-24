@@ -183,7 +183,7 @@ pub fn Html.form_error(mut h: Html, dialog: str, message: str) {
     h.raw("</div>")
 }
 /// What the form began with. A page that is fetched again does not have it.
-priv fn Html.keeps_snapshot(mut h: Html) { h.attr("data-preserve-attr", "data-snapshot") }
+fn Html.keeps_snapshot(mut h: Html) { h.attr("data-preserve-attr", "data-snapshot") }
 
 pub struct DirtyForm {
     pub id: str,

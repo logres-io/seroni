@@ -2,8 +2,8 @@
 namespace seroni.kit.kit_test
 
 /// The components of the kit that this port does not have yet.
-priv const NOT_YET: [str; 12] = [
-    "bar-chart", "calendar", "code-editor", "diagram", "line-chart", "long-run", "long-run-push", "markdown", "pick-list", "push-listener", "sparkline", "tree",
+priv const NOT_YET: [str; 4] = [
+    "code-editor", "diagram", "markdown", "push-listener",
 ]
 
 /// The props of a fixture. It notes the names that were asked for, so a prop that nobody knows is found.
@@ -147,6 +147,33 @@ priv fn toolbar_of(mut p: Props, id: str) -> seroni.kit.Toolbar fails { std.json
         size = s.u64_or("selected", 0)?
     }
     seroni.kit.Toolbar { id: p.str(id)?, action: p.str("action")?, search: p.str("searchPlaceholder")?, query: p.str("searchValue")?, sizes, size, clear_href: p.str("clearHref")?, clear_attrs: p.attrs("clearAttrs")?, active: p.count("activeFilterCount")?, hidden: hidden_of(mut p, "hidden")?, search_attrs: p.attrs("searchAttrs")?, form_attrs: p.attrs("formAttrs")? }
+}
+priv fn chart_of(mut p: Props) -> seroni.kit.Chart fails { std.json.Bad } {
+    let series: Vec<seroni.kit.Series> = []
+    for x in p.list("series")? {
+        let one = x.clone()
+        series.push(seroni.kit.Series { label: one.str("label")?, values: std.json.decode<Vec<f64>>(raw_of(mut one, "values")?)? })
+    }
+    seroni.kit.Chart { title: p.str("title")?, hide_title: p.on("hideTitle")?, id: p.str("id")?, categories: words_of(mut p, "categories")?, series, width: p.count("width", 480)?.to_i64(), height: p.count("height", 200)?.to_i64(), data_label: p.str("dataLabel", "Show data")?, category_label: p.str("categoryLabel", "Category")?, class: p.str("class")? }
+}
+priv fn nodes_of(mut p: Props, name: str) -> Vec<seroni.kit.Node> fails { std.json.Bad } {
+    let out: Vec<seroni.kit.Node> = []
+    for x in p.list(name)? {
+        let n = x.clone()
+        out.push(seroni.kit.Node { label: n.str("label")?, href: n.str("href")?, icon: n.str("icon")?, current: n.on("current")?, open: n.on("open")?, children: nodes_of(mut n, "children")?, branch: n.on("branch")?, id: n.str("id")?, attrs: n.attrs()? })
+    }
+    out
+}
+priv fn run_of(mut p: Props) -> seroni.kit.LongRun fails { std.json.Bad, Strange } {
+    let state: seroni.kit.RunState = match p.str("state")? { "QUEUED" => .Queued, "RUNNING" => .Running, "SUCCEEDED" => .Succeeded, "FAILED" => .Failed, "CANCELLED" => .Cancelled, x => fail Strange { word: x.clone() } }
+    let (id, gateway) = (p.str("id")?, p.str("gateway")?)
+    let push: Option<seroni.pages.Listener> = .None
+    if !gateway.is_empty() {
+        let local = p.on("allowLoopback")?
+        let found = seroni.pages.gateway_of(gateway, local) catch { e => fail Strange { word: e.why.clone() } }
+        if found.gateway is .Some(g) { push = .Some(seroni.pages.Listener { id: "$id-push", gateway: g.clone(), topics: [p.str("topic")?], refresh: .Some(p.str("refresh")?), ticket_path: p.str("ticketUrl")? }) }
+    }
+    seroni.kit.LongRun { id, title: p.str("title", "Background work")?, state, done: p.count("done")?, total: p.count("total")?, retrying: p.on("retrying")?, cancelling: p.on("cancelRequested")?, error: p.str("errorMessage")?, result: p.str("resultHref")?, result_name: p.str("resultName")?, cancel: p.str("cancelAction")?, push, live: p.str("live")?, class: p.str("class")? }
 }
 priv fn words_of(mut p: Props, name: str) -> Vec<str> fails { std.json.Bad } {
     p.seen.push(name.clone())
@@ -397,6 +424,36 @@ priv fn draw(name: str, mut p: Props, mut slots: Props) -> Option<str> fails { s
             let like = seroni.kit.Palette { id: "a", signal: "a", groups: [] }
             h.palette(seroni.kit.Palette { id: p.str("id")?, signal: p.str("signal")?, label: p.str("label", like.label)?, placeholder: p.str("placeholder", like.placeholder)?, groups, empty_text: p.str("emptyText", like.empty_text)?, shortcut: !p.on("noShortcut")?, input_attrs: p.attrs("inputAttrs")? })
         }
+        "bar-chart" => {
+            let stacked = p.on("stacked")?
+            h.bars(chart_of(mut p)?, stacked)
+        }
+        "line-chart" => {
+            let area = p.on("area")?
+            h.lines(chart_of(mut p)?, area)
+        }
+        "sparkline" => h.spark(seroni.kit.Spark { values: std.json.decode<Vec<f64>>(raw_of(mut p, "values")?)?, label: p.str("label")?, width: p.count("width", 96)?.to_i64(), height: p.count("height", 24)?.to_i64(), class: p.str("class")? })
+        "calendar" => {
+            let marks: Vec<seroni.kit.Mark> = []
+            for m in p.list("marks")? {
+                let one = m.clone()
+                marks.push(seroni.kit.Mark { date: one.str("date")?, label: one.str("label")? })
+            }
+            let week_start: seroni.kit.WeekStart = match p.str("weekStart")? { "" => .Monday, "sunday" => .Sunday, "saturday" => .Saturday, x => fail Strange { word: x.clone() } }
+            h.calendar(seroni.kit.Calendar { id: p.str("id")?, month: p.str("month")?, selected: p.str("selected")?, today: p.str("today")?, min: p.str("min")?, max: p.str("max")?, closed: words_of(mut p, "disabledDates")?, marks, week_start, href: p.str("href")?, name: p.str("name")?, previous: p.str("prevHref")?, next: p.str("nextHref")?, nav_attrs: p.attrs("navAttrs")?, day_attrs: p.attrs("dayAttrs")?, required: p.on("required")?, disabled: p.on("disabled")?, class: p.str("class")? })
+        }
+        "tree" => h.tree(p.str("label")?, nodes_of(mut p, "nodes")?, p.str("id")?, p.str("class")?)
+        "pick-list" => {
+            let items: Vec<seroni.kit.Pick> = []
+            for x in p.list("items")? {
+                let i = x.clone()
+                items.push(seroni.kit.Pick { value: i.str("value")?, name: i.str("name")?, code: i.str("code")?, description: i.str("description")?, note: i.str("note")?, picked: i.on("checked")?, locked: i.on("locked")?, group: i.str("group")?, key: i.str("key")? })
+            }
+            let _ = p.on("embedded")?
+            h.pick_list(seroni.kit.PickList { id: p.str("id")?, signal: p.str("signal")?, filter_signal: p.str("filterSignal")?, name: p.str("name")?, prefix: p.str("itemIdPrefix")?, items, available: p.str("availableTitle")?, selected: p.str("selectedTitle", "Selected")?, placeholder: p.str("filterPlaceholder")?, empty_text: p.str("emptyText")?, bulk: p.on("bulk")?, save: p.str("saveLabel")?, action: p.str("action")?, form_attrs: p.attrs("formAttrs")? })
+        }
+        "long-run" => h.long_run(run_of(mut p)?)
+        "long-run-push" => h.long_run(run_of(mut p)?)
         _ => return .None
     }
     if p.unknown()? is .Some(x) { fail Strange { word: x } }
@@ -436,7 +493,7 @@ test "the shared fixtures" {
         for m in missing { if !late.contains(m) { wrong.push("$m is not in NOT_YET") } }
         for m in NOT_YET { if !missing.contains(m) { wrong.push("$m is in NOT_YET, but is there") } }
         assert std.text.join(wrong, "\n") == ""
-        assert count >= 230
+        assert count >= 284
     }
 }
 
@@ -581,7 +638,7 @@ test "the style sheet and the icons" {
         assert ask("/fw-ui/other.css")?.status == 404
         // A component names no icon that is not there.
         let gone: Vec<str> = []
-        for f in ["show", "form", "table", "shell", "overlay", "details", "fields", "choose", "notice", "list", "amounts", "palette"] {
+        for f in ["show", "form", "table", "shell", "overlay", "details", "fields", "choose", "notice", "list", "amounts", "palette", "calendar", "tree", "pick"] {
             let src = std.sys.Fs.read_text("kit/$f.blood")?
             let parts = src.split("h.icon(\"")
             for i in 1..parts.len() {
@@ -828,4 +885,99 @@ test "a list that is fetched again keeps what the browser wrote" {
     h.context_menu("c", one)
     let shown = h.finish()?.into_str()
     assert shown.split(" popover ").len() == 4 && shown.split("data-preserve-attr=\"style\"").len() == 4 && shown.contains("fc-toolbar-search\" data-ignore-morph>")
+}
+
+test "what a chart refuses" {
+    let taken: Vec<str> = []
+    let day: Vec<str> = ["a"]
+    let one: Vec<seroni.kit.Series> = [seroni.kit.Series { label: "A", values: [1.0] }]
+    let bad: Vec<seroni.kit.Chart> = [
+        seroni.kit.Chart { title: "", categories: day.clone(), series: one.clone() },
+        seroni.kit.Chart { title: "A", categories: ["a", "b"], series: one.clone() },
+        seroni.kit.Chart { title: "A", categories: [], series: one.clone() },
+        seroni.kit.Chart { title: "A", categories: day.clone(), series: one.clone(), width: 159 },
+        seroni.kit.Chart { title: "A", categories: day.clone(), series: one.clone(), height: 2001 },
+        seroni.kit.Chart { title: "A", categories: day.clone(), series: [one[0].clone() for _ in 0..9] },
+        seroni.kit.Chart { title: "A", categories: day.clone(), series: [seroni.kit.Series { label: "A", values: [0.0 / 0.0] }] },
+        seroni.kit.Chart { title: "A", categories: day.clone(), series: [seroni.kit.Series { label: "A", values: [1.0 / 0.0] }] },
+        seroni.kit.Chart { title: "A", categories: day.clone(), series: [seroni.kit.Series { label: "A", values: [-10_000_000_001.0] }] },
+    ]
+    for i in 0..bad.len() {
+        for lines in [true, false] {
+            let h = seroni.kit.Html.new()
+            if lines { h.lines(bad[i]) } else { h.bars(bad[i]) }
+            if (try h.finish()) is .Ok(_) { taken.push("$i $lines") }
+        }
+    }
+    let h = seroni.kit.Html.new()
+    h.bars(seroni.kit.Chart { title: "A", categories: day.clone(), series: [seroni.kit.Series { label: "A", values: [-1.0] }] }, true)
+    if (try h.finish()) is .Ok(_) { taken.push("stacked") }
+    let s = seroni.kit.Html.new()
+    s.spark(seroni.kit.Spark { values: [1.0], width: 15 })
+    if (try s.finish()) is .Ok(_) { taken.push("spark") }
+    assert taken == []
+    // The largest that it takes, and only noughts.
+    for v in [10_000_000_000.0f64, -10_000_000_000.0, 0.0] {
+        let g = seroni.kit.Html.new()
+        g.bars(seroni.kit.Chart { title: "A", categories: day.clone(), series: [seroni.kit.Series { label: "A", values: [v] } for _ in 0..8], height: 2000 }, v >= 0.0)
+        assert g.finish()?.into_str().contains("fc-chart-axis")
+    }
+}
+
+test "months" {
+    let good = ["0001-01", "2026-12", "9999-12"]
+    let bad = ["", "2026", "2026-13", "2026-00", "0000-01", "2026-1", "2026-011", "2026/12", "+026-12", "20é6-12"]
+    assert [seroni.kit.is_month(m) for m in good] == [true, true, true] && ![seroni.kit.is_month(m) for m in bad].contains(true)
+    let moved = [seroni.kit.shift_month(m, by) for (m, by) in [("2026-12", 1i64), ("2026-01", -1i64), ("2026-05", 0i64), ("2026-05", -25i64), ("0001-01", -1i64), ("9999-12", 1i64), ("0009-12", 1i64), ("x", 1i64), ("2026-01", 9223372036854775807i64)]]
+    assert moved == ["2027-01", "2025-12", "2026-05", "2024-04", "", "", "0010-01", "", ""]
+    // How many days a month has, and the empty cells before its first in a week from Monday.
+    let seen: Vec<str> = []
+    for m in ["1900-02", "2000-02", "2024-02", "2027-02", "0001-01", "9999-12"] {
+        let h = seroni.kit.Html.new()
+        h.calendar(seroni.kit.Calendar { id: "c", month: m.clone(), href: "/{date}" })
+        let html = h.finish()?.into_str()
+        seen.push("${html.split("href=\"/$m-").len() - 1}/${html.split("<td></td>").len() - 1}/${html.split("<tr>").len() - 2}")
+        assert html.split("<td>").len() - 1 == (html.split("<tr>").len() - 2) * 7
+    }
+    // The empty cells are before and after.
+    assert seen == ["28/7/5", "29/6/5", "29/6/5", "28/0/4", "31/4/5", "31/4/5"]
+    for bad_one in [seroni.kit.Calendar { id: "c", month: "2026-13", href: "/" }, seroni.kit.Calendar { id: "c", month: "2026-12" }] {
+        let h = seroni.kit.Html.new()
+        h.calendar(bad_one)
+        assert (try h.finish()) is .Err(_)
+    }
+}
+
+test "what was fetched into a tree stays" {
+    let h = seroni.kit.Html.new()
+    h.tree("Places", [seroni.kit.Node { label: "A", branch: true, id: "a" }, seroni.kit.Node { label: "B", id: "b", children: [seroni.kit.Node { label: "C" }] }])
+    let shown = h.finish()?.into_str()
+    assert shown.contains("id=\"a\" data-ignore-morph>") && shown.contains("id=\"b\">")
+}
+
+test "what a run refuses" {
+    for bad in [seroni.kit.LongRun { id: "r", state: .Running, live: "//x" }, seroni.kit.LongRun { id: "r", state: .Queued, cancel: "/a'b" }, seroni.kit.LongRun { id: "r 1", state: .Queued }] {
+        let h = seroni.kit.Html.new()
+        h.long_run(bad)
+        assert (try h.finish()) is .Err(_)
+    }
+}
+
+test "what can be picked may be any text" {
+    let h = seroni.kit.Html.new()
+    let odd = "a'b\\c\n</script>\""
+    h.pick_list(seroni.kit.PickList { id: "p", signal: "picked", filter_signal: "pickQ", name: "v", prefix: "p-", available: "A", placeholder: "Find", empty_text: "None", items: [
+        seroni.kit.Pick { value: odd.clone(), key: "a", name: "Odd", picked: true, group: "g" }, seroni.kit.Pick { value: "b", name: "B", group: "g" },
+        seroni.kit.Pick { value: "c", name: "C", locked: true, group: "g" }, seroni.kit.Pick { value: "d", name: "D", group: "h" },
+    ] })
+    let shown = h.finish()?.into_str()
+    let signals = plain(shown.split("data-signals=\"")[1].split("\"")[0].clone())
+    // A slot for each that can change, so none for the locked one.
+    assert signals == "{picked: ['a\\'b\\\\c\\n\\x3c/script>\"', '', ''], pickQ: ''}"
+    assert !shown.contains("</script>") && shown.contains(">2</span>)") && shown.split("data-members=").len() == 2
+    for (value, key) in [("a:b", ""), ("a", "b c")] {
+        let bad = seroni.kit.Html.new()
+        bad.pick_list(seroni.kit.PickList { id: "p", signal: "picked", filter_signal: "pickQ", name: "v", prefix: "", available: "A", placeholder: "Find", empty_text: "None", items: [seroni.kit.Pick { value: value.clone(), key: key.clone(), name: "X" }] })
+        assert (try bad.finish()) is .Err(_)
+    }
 }

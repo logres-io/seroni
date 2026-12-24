@@ -301,9 +301,10 @@ site.answer(call, "Orders", h.finish()?)
 - Classes work only when they are in `kit.css`, which has what the components and the pages of the other languages use. Put
   others in a style sheet of your own.
 
-There are 90 of the 102 kinds of fixture: the shell, buttons, forms with a field for every kind of value, tables, notices, cards,
-steps, dialogs, sheets, drawers, menus, tabs, timelines, a search over all pages and what a list or a detail page needs.
-`NOT_YET` in `kit/kit_tests.blood` lists the others: charts, a calendar, the editors, a tree and what shows a long run.
+There are 98 of the 102 kinds of fixture: the shell, buttons, forms with a field for every kind of value, tables, notices, cards,
+steps, dialogs, sheets, drawers, menus, tabs, timelines, charts, a calendar, a tree, a search over all pages and what a list or a
+detail page needs.
+`NOT_YET` in `kit/kit_tests.blood` lists the others: the code editor, diagrams and Markdown.
 `push-listener` is there too, as `site.listener`.
 
 A question before something is done is a `confirm`, and a button opens it:
@@ -317,6 +318,22 @@ The route that it posts to has `.forms()`. A dialog, a menu and an unfolded part
 itself again: they have `data-preserve-attr`. The other languages do not write it yet, nor the attributes that `only_here` in the tests names. `tab_list` writes the selected tab
 to the address: give it `selected` from `seroni.pages.signal(call, "orderTab") ?? call.query("tab")`, so that neither a reload nor a
 push changes it.
+
+#### Charts, calendars, trees and long work
+
+```blood
+h.bars(seroni.kit.Chart { title: "Orders a day", categories: days, series: [seroni.kit.Series { label: "Placed", values: placed }] }, true)
+```
+
+- `bars` (side by side, or stacked with `true`), `lines` and the small `spark` are drawn on the server, without a script. A chart
+  has its numbers in a table below it. Values keep three decimals and are at most 10 thousand million; anything else is refused.
+- `calendar` knows no clock and no month from a request: check it with `is_month`, and give it `shift_month(month, 1)` for the next
+  page. With `name` in place of `href` its days are the choices of a form.
+- A `Node` of a `tree` with `branch: true` asks for its children when it is opened. Answer with `Changes.inside(id, ..)` and
+  `tree_items`. A refresh of the page keeps what was fetched, so it does not update those either.
+- `long_run` shows how far work is, with a cancel and a result. `push` is a `Listener` whose `refresh` answers with the same
+  `long_run`; `live` is a stream in its place, which you write yourself. When the work is over neither is in the page any more.
+- `pick_list` sends every picked value under one name: `form.all(name)`. Check the locked ones again; a browser can send anything.
 
 #### Lists
 
@@ -655,7 +672,7 @@ A test provides `seroni.trace.Spans.None`.
 - **A plain `query` or `exec` is not measured**, and the database and the Redis are always called `main` in the metrics. A
   script on Redis is one `EVALSHA`, with the wait for a connection.
 - **A dropped metric is counted, not logged.** The other languages also warn once.
-- **Of pages, these are not built:** 12 of the kit's 102 components, a theme of the application or of
+- **Of pages, these are not built:** 4 of the kit's 102 components, a theme of the application or of
   a client, the redirect of an open page whose session ended, translations, streams that the service holds
   itself, and compression. The page policy allows `'unsafe-eval'`, which Datastar needs.
 - **Of object stores:** the routes behind the

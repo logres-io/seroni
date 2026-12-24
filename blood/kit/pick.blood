@@ -1,0 +1,211 @@
+/// Two lists side by side: what there is, and what is picked.
+namespace seroni.kit
+
+pub struct Pick {
+    /// What is sent. It may be any text.
+    pub value: str,
+    pub name: str,
+    pub code: str = "",
+    pub description: str = "",
+    pub note: str = "",
+    pub picked: bool = false,
+    /// Always picked, and nobody can take it away here. It is sent too: check it again.
+    pub locked: bool = false,
+    /// A heading over those that are one after the other with the same group.
+    pub group: str = "",
+    /// Its part of the checkbox's id, for a value that is none, like `orders:clerk`. No two are the same.
+    pub key: str = "",
+}
+pub struct PickList {
+    pub id: str,
+    /// Two signals: what is picked, and what is searched for.
+    pub signal: str,
+    pub filter_signal: str,
+    /// Every picked value is sent under it: `form.all(name)`.
+    pub name: str,
+    /// In front of each checkbox's id.
+    pub prefix: str,
+    pub items: Vec<Pick>,
+    pub available: str,
+    pub selected: str = "Selected",
+    pub placeholder: str,
+    pub empty_text: str,
+    /// Buttons to pick all that the search shows, and to let go of all.
+    pub bulk: bool = false,
+    /// The words of its button. Without them it is a part of the form around it.
+    pub save: str = "",
+    pub action: str = "",
+    pub form_attrs: Vec<(str, str)> = [],
+}
+priv const PICK_PANE: str = "flex min-w-0 flex-col overflow-hidden rounded-lg border border-border"
+priv const PICK_HEADING: str = "text-[12px] font-semibold tracking-wider text-subtle-foreground uppercase"
+priv const PICK_LEFT: str = "flex cursor-pointer items-center justify-between gap-3 rounded-md px-2 py-1.5 hover:bg-foreground/5 has-[:checked]:bg-primary/10"
+priv const PICK_RIGHT: str = "flex items-center justify-between gap-3 rounded-md px-2 py-1.5"
+priv const PICK_GROUP: str = "px-2 pt-2 pb-1 text-[11px] font-semibold tracking-wider text-subtle-foreground uppercase"
+// Datastar sets the checkboxes when the handler is over, and the form around them asks what is in it then.
+priv const PICK_TELL: str = "; const f = el.closest('form'); queueMicrotask(() => f && f.dispatchEvent(new Event('input', {bubbles: true})))"
+
+pub fn Html.pick_list(mut h: Html, p: PickList) {
+    let (s, _) = (h.signal(p.signal), h.signal(p.filter_signal))
+    let form = !p.save.is_empty()
+    h.raw(if form { "<form" } else { "<div" })
+    h.id("id", p.id)
+    h.raw(" class=\"grid grid-cols-1 gap-4 sm:grid-cols-2\"")
+    // A slot for each checkbox that can be changed, in their order: that is how Datastar binds several under one signal.
+    let slots = [if i.picked { quoted_js(i.value) } else { "''" } for i in p.items if !i.locked]
+    h.attr("data-signals", "{${p.signal}: [${std.text.join(slots, ", ")}], ${p.filter_signal}: ''}")
+    if form {
+        h.keeps_snapshot()
+        h.attr("data-init", "el.dataset.snapshot = JSON.stringify($s)")
+        if !p.action.is_empty() {
+            h.raw(" method=\"post\"")
+            h.link("action", p.action)
+        }
+        h.attrs(p.form_attrs)
+    }
+    h.body()
+    h.available(p, s)
+    h.picked(p, s)
+    if form {
+        h.raw("<div class=\"sm:col-span-2 flex justify-end gap-2\">")
+        h.button(Button { submit: true, disabled: true, icon: "check", attrs: [("data-attr:disabled", "JSON.stringify($s) === el.form.dataset.snapshot")] }, text(p.save))
+        h.raw("</div></form>")
+    } else { h.raw("</div>") }
+}
+priv fn Html.available(mut h: Html, p: PickList, s: str) {
+    let q = "$$${p.filter_signal}.trim()"
+    let shown = "!$q || el.dataset.filterText.includes($q.toLowerCase())"
+    h.div(PICK_PANE)
+    h.raw("<div class=\"flex flex-col gap-2 border-b border-border bg-subtle p-3\"><h4 class=\"$PICK_HEADING\">")
+    h.text(p.available)
+    h.raw("</h4>")
+    h.input(Input { kind: "search", placeholder: p.placeholder.clone(), attrs: [("aria-label", p.placeholder.clone()), ("data-bind:${kebab(p.filter_signal)}", "")] })
+    if p.bulk {
+        h.raw("<div class=\"flex gap-2\">")
+        h.button(Button { look: .Outline, size: .Sm, attrs: [("data-on:click", "const c = [...document.getElementById('${p.id}').querySelectorAll('input[type=checkbox]:not(:disabled)')]; $s = c.map((x, i) => x.closest('label').style.display === 'none' ? $s[i] : x.value)$PICK_TELL")] }, text("Select shown"))
+        h.button(Button { look: .Ghost, size: .Sm, attrs: [("data-on:click", "$s = $s.map(() => '')$PICK_TELL")] }, text("Clear"))
+        h.raw("</div>")
+    }
+    h.raw("</div><div class=\"h-[200px] overflow-y-auto p-1\">")
+    for i in 0..p.items.len() {
+        let x = p.items[i]
+        if p.begins(i) {
+            h.raw("<div")
+            h.attr("data-show", shown)
+            h.attr("data-filter-text", std.text.join([p.items[n].found_by() for n in i..p.group_end(i)], " "))
+            h.raw(" class=\"$PICK_GROUP\">")
+            h.text(x.group)
+            h.raw("</div>")
+        }
+        h.raw("<label")
+        h.id("for", p.item_id(x))
+        h.attr("data-show", shown)
+        h.attr("data-filter-text", x.found_by())
+        h.raw(if x.locked { " class=\"$PICK_LEFT cursor-default opacity-70\">" } else { " class=\"$PICK_LEFT\">" })
+        h.pick_text(x)
+        if x.locked {
+            h.checkbox_with(Checkbox { id: p.item_id(x), checked: true, disabled: true }, [Hidden { name: p.name.clone(), value: x.value.clone() }])
+        } else {
+            h.checkbox(Checkbox { id: p.item_id(x), name: p.name.clone(), value: x.value.clone(), checked: x.picked, attrs: [("data-bind:${kebab(p.signal)}", "")] })
+        }
+        h.raw("</label>")
+    }
+    h.raw("</div></div>")
+}
+priv fn Html.picked(mut h: Html, p: PickList, s: str) {
+    let (locked, all): (u64, u64) = (0, 0)
+    for x in p.items {
+        if x.locked { locked += 1 }
+        if x.locked || x.picked { all += 1 }
+    }
+    let count = if locked > 0 { "$s.filter(Boolean).length + $locked" } else { "$s.filter(Boolean).length" }
+    h.div(PICK_PANE)
+    h.raw("<div class=\"border-b border-border bg-subtle p-3\"><h4 class=\"$PICK_HEADING\">")
+    h.text(p.selected)
+    h.raw(" (<span")
+    h.attr("data-text", count)
+    h.raw(">$all</span>)</h4></div><div class=\"h-[200px] overflow-y-auto p-1\">")
+    for i in 0..p.items.len() {
+        let x = p.items[i]
+        if p.begins(i) {
+            let free: Vec<str> = [p.items[n].value.clone() for n in i..p.group_end(i) if !p.items[n].locked]
+            let any = false
+            for n in i..p.group_end(i) { if p.items[n].picked { any = true } }
+            h.raw("<div")
+            // One with a locked item is always there.
+            if free.len() == p.group_end(i) - i {
+                h.attr("data-members", std.json.encode(free))
+                h.attr("data-show", "JSON.parse(el.dataset.members).some(v => $s.includes(v))")
+                if !any { h.raw(" style=\"display: none\"") }
+            }
+            h.raw(" class=\"$PICK_GROUP\">")
+            h.text(x.group)
+            h.raw("</div>")
+        }
+        h.raw("<div")
+        if !x.locked {
+            h.attr("data-value", x.value)
+            h.attr("data-show", "$s.includes(el.dataset.value)")
+            if !x.picked { h.raw(" style=\"display: none\"") }
+        }
+        h.raw(" class=\"$PICK_RIGHT\">")
+        h.pick_text(x)
+        if x.locked {
+            h.raw("<span class=\"inline-flex size-7 shrink-0 items-center justify-center text-muted-foreground\" role=\"img\" title=\"Cannot be changed\"")
+            h.attr("aria-label", "${x.name} cannot be changed")
+            h.body()
+            h.icon("lock", "size-[0.9rem]")
+            h.raw("</span>")
+        } else {
+            h.raw("<label")
+            h.id("for", p.item_id(x))
+            h.raw(" title=\"Remove\"")
+            h.attr("aria-label", "Remove ${x.name}")
+            h.attr("class", classes(button_classes(.Ghost, .Icon), "[&]:size-7 [&]:rounded-full cursor-pointer text-destructive"))
+            h.body()
+            h.icon("x", "size-[0.9rem]")
+            h.raw("</label>")
+        }
+        h.raw("</div>")
+    }
+    h.raw("<p")
+    h.attr("data-show", "$count === 0")
+    if all > 0 { h.raw(" style=\"display: none\"") }
+    h.raw(" class=\"p-3 text-center text-muted-foreground\">")
+    h.text(p.empty_text)
+    h.raw("</p></div></div>")
+}
+priv fn Html.pick_text(mut h: Html, x: Pick) {
+    h.raw("<span class=\"flex min-w-0 flex-col\"><span class=\"truncate font-medium\">")
+    h.text(x.name)
+    h.raw("</span><span class=\"truncate font-mono text-[12px] text-muted-foreground\">")
+    h.text(x.code)
+    h.raw("</span>")
+    if !x.description.is_empty() {
+        h.raw("<span class=\"truncate text-[12px] text-muted-foreground\"")
+        h.attr("title", x.description)
+        h.body()
+        h.text(x.description)
+        h.raw("</span>")
+    }
+    if !x.note.is_empty() {
+        h.raw("<span class=\"text-[11px] font-semibold tracking-wide text-muted-foreground uppercase\">")
+        h.text(x.note)
+        h.raw("</span>")
+    }
+    h.raw("</span>")
+}
+priv fn Pick.found_by(x: Pick) -> str { std.text.lower("${x.name} ${x.code} ${x.description}") }
+priv fn PickList.item_id(p: PickList, x: Pick) -> str { "${p.prefix}${if x.key.is_empty() { x.value } else { x.key }}" }
+priv fn PickList.begins(p: PickList, i: u64) -> bool { !p.items[i].group.is_empty() && (i == 0 || p.items[i - 1].group != p.items[i].group) }
+priv fn PickList.group_end(p: PickList, i: u64) -> u64 {
+    let n = i
+    while n < p.items.len() && p.items[n].group == p.items[i].group { n += 1 }
+    n
+}
+/// A text in an expression. `<` is written so that it is no tag, wherever the text ends up.
+priv fn quoted_js(s: str) -> str {
+    let out = s.clone()
+    for (from, to) in [("\\", "\\\\"), ("'", "\\'"), ("\n", "\\n"), ("\r", "\\r"), ("<", "\\x3c"), ("\u{2028}", "\\u2028"), ("\u{2029}", "\\u2029")] { out = std.text.replace(out, from, to) }
+    "'$out'"
+}

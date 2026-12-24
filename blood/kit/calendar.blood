@@ -1,0 +1,133 @@
+/// A month whose days are links, or the choices of a form.
+namespace seroni.kit
+
+@derive(Copy, Eq, Show)
+pub enum WeekStart { Monday, Sunday, Saturday }
+/// A dot on a day like `2026-12-24`. The label is read with the day.
+pub struct Mark { pub date: str, pub label: str }
+/// It knows no clock: the page says what today is. All days are like `2026-12-24`.
+pub struct Calendar {
+    pub id: str,
+    /// Like `2026-12`. Check one of a request with `is_month`.
+    pub month: str,
+    pub selected: str = "",
+    pub today: str = "",
+    /// Days before and after cannot be chosen, nor can those in `closed`.
+    pub min: str = "",
+    pub max: str = "",
+    pub closed: Vec<str> = [],
+    pub marks: Vec<Mark> = [],
+    pub week_start: WeekStart = .Monday,
+    /// The address of a day, with `{date}` for it.
+    pub href: str = "",
+    /// In place of `href`: the days are the choices of this field of a form.
+    pub name: str = "",
+    /// The page with the month before and after: `shift_month`. An empty one is off.
+    pub previous: str = "",
+    pub next: str = "",
+    pub nav_attrs: Vec<(str, str)> = [],
+    pub day_attrs: Vec<(str, str)> = [],
+    pub required: bool = false,
+    pub disabled: bool = false,
+    pub class: str = "",
+}
+
+pub fn is_month(s: str) -> bool {
+    if s.len() != 7 || s.byte(4) != '-' || s.starts_with("0000") { return false }
+    for i in 0..7 { if i != 4 && !digit(s.byte(i)) { return false } }
+    let m = std.text.parse_u64(s[5..].clone()) ?? 0
+    m >= 1 && m <= 12
+}
+/// So many months later, or earlier. It is empty when there is none in the years 1 to 9999.
+pub fn shift_month(month: str, by: i64) -> str {
+    if !is_month(month) || by < -200_000 || by > 200_000 { return "" }
+    let n = (std.text.parse_i64(month[..4].clone()) ?? 0) * 12 + (std.text.parse_i64(month[5..].clone()) ?? 1) - 1 + by
+    if n < 12 || n >= 120_000 { "" } else { "${padded(n / 12, 4)}-${padded(n % 12 + 1, 2)}" }
+}
+priv fn padded(n: i64, width: u64) -> str {
+    let s = "$n"
+    while s.len() < width { s = "0$s" }
+    s
+}
+priv const MONTHS: [str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+priv const WEEKDAYS: [str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+
+pub fn Html.calendar(mut h: Html, p: Calendar) {
+    if !is_month(p.month) { return h.refuse("a month '${p.month}'") }
+    if p.name.is_empty() && p.href.is_empty() { h.refuse("a calendar whose days do nothing") }
+    let first = (std.time.parse_date("${p.month}-01") catch { _ => return h.refuse("a month '${p.month}'") })
+    let count = std.time.days_in_month(first.year, first.month).to_u64()
+    let begin: u64 = match p.week_start { .Sunday => 0, .Monday => 1, .Saturday => 6 }
+    // The first day of 1970 was a Thursday, and no year is as far back as these weeks.
+    let weekday = ((std.time.days_from_civil(first) + 4 + 7 * 1_000_000) % 7).to_u64()
+    let lead = (weekday + 7 - begin) % 7
+    let named = "${MONTHS[(std.text.parse_u64(p.month[5..].clone()) ?? 1) - 1]} ${std.text.parse_u64(p.month[..4].clone()) ?? 0}"
+
+    h.raw("<div")
+    h.id("id", p.id)
+    h.attr("class", classes("fc-calendar", p.class))
+    h.raw(" role=\"group\"")
+    h.attr("aria-labelledby", "${p.id}-caption")
+    h.raw("><div class=\"fc-calendar-header\">")
+    h.month_link(p.previous, "Previous month", "chevron-left", p.nav_attrs)
+    h.raw("<span")
+    h.attr("id", "${p.id}-caption")
+    h.raw(" class=\"fc-calendar-caption\" aria-live=\"polite\">$named</span>")
+    h.month_link(p.next, "Next month", "chevron-right", p.nav_attrs)
+    h.raw("</div><table class=\"fc-calendar-grid\"><thead><tr>")
+    for i in 0..7 {
+        let long = WEEKDAYS[(begin + i) % 7]
+        h.raw("<th scope=\"col\" abbr=\"$long\">${long[..2]}</th>")
+    }
+    h.raw("</tr></thead><tbody>")
+    for cell in 0..(lead + count + 6) / 7 * 7 {
+        if cell % 7 == 0 { h.raw("<tr>") }
+        h.raw("<td>")
+        if cell >= lead && cell < lead + count { h.month_day(p, cell - lead + 1, "${WEEKDAYS[(begin + cell) % 7]} ${cell - lead + 1} $named") }
+        h.raw("</td>")
+        if cell % 7 == 6 { h.raw("</tr>") }
+    }
+    h.raw("</tbody></table></div>")
+}
+priv fn Html.month_link(mut h: Html, href: str, label: str, icon: str, attrs: Vec<(str, str)>) {
+    h.raw(if href.is_empty() { "<button type=\"button\" class=\"fc-icon-btn\" aria-disabled=\"true\"" } else { "<a class=\"fc-icon-btn\"" })
+    if !href.is_empty() { h.link("href", href) }
+    h.attr("aria-label", label)
+    if !href.is_empty() { h.attrs(attrs) }
+    h.body()
+    h.icon(icon, "size-4")
+    h.raw(if href.is_empty() { "</button>" } else { "</a>" })
+}
+priv fn Html.month_day(mut h: Html, p: Calendar, day: u64, name: str) {
+    let date = "${p.month}-${padded(day.to_i64(), 2)}"
+    let form = !p.name.is_empty()
+    let off = (!p.min.is_empty() && date < p.min) || (!p.max.is_empty() && date > p.max) || p.closed.contains(date)
+    let tag = if form { "label" } else if off { "span" } else { "a" }
+    h.tag(tag)
+    h.attr("class", if date == p.today { "fc-calendar-day fc-calendar-today" } else { "fc-calendar-day" })
+    if form {
+        h.raw("><input type=\"radio\" class=\"fc-calendar-radio\"")
+        h.attr("name", p.name)
+        h.attr("value", date)
+        h.flag("checked", date == p.selected)
+        h.flag("disabled", off || p.disabled)
+        h.flag("required", p.required)
+        h.attrs(p.day_attrs)
+    } else if off { h.attr("aria-disabled", "true") } else {
+        h.link("href", std.text.replace(p.href, "{date}", date))
+        if date == p.selected { h.attr("aria-current", "date") }
+        h.attrs(p.day_attrs)
+    }
+    h.raw("><span aria-hidden=\"true\">$day</span><span class=\"fc-sr-only\">$name")
+    if date == p.today { h.raw(", Today") }
+    let marked = false
+    for m in p.marks {
+        if m.date != date || marked { continue }
+        marked = true
+        h.text(", ${m.label}")
+    }
+    if off && !form { h.raw(", Not available") }
+    h.raw("</span>")
+    if marked { h.raw("<span class=\"fc-calendar-mark\" aria-hidden=\"true\"></span>") }
+    h.end(tag)
+}

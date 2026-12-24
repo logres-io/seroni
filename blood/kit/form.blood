@@ -190,10 +190,12 @@ pub struct Checkbox {
     pub attrs: Vec<(str, str)> = [],
 }
 
-pub fn Html.checkbox(mut h: Html, p: Checkbox) { h.tick(p, false) }
+pub fn Html.checkbox(mut h: Html, p: Checkbox) { h.tick(p, false, []) }
+/// With hidden fields beside it.
+fn Html.checkbox_with(mut h: Html, p: Checkbox, more: Vec<Hidden>) { h.tick(p, false, more) }
 /// A checkbox that looks like a switch.
-pub fn Html.switch(mut h: Html, p: Checkbox) { h.tick(p, true) }
-priv fn Html.tick(mut h: Html, p: Checkbox, switch: bool) {
+pub fn Html.switch(mut h: Html, p: Checkbox) { h.tick(p, true, []) }
+priv fn Html.tick(mut h: Html, p: Checkbox, switch: bool, more: Vec<Hidden>) {
     h.tag("span")
     h.attr("class", classes("peer relative inline-flex shrink-0 has-[:disabled]:opacity-50", p.class))
     h.raw("><input type=\"checkbox\"")
@@ -207,6 +209,7 @@ priv fn Html.tick(mut h: Html, p: Checkbox, switch: bool) {
     h.attrs(p.attrs)
     h.body()
     if switch { h.raw("<span class=\"pointer-events-none absolute top-1/2 left-0.5 size-3.5 -translate-y-1/2 rounded-full bg-background shadow-xs transition-transform peer-checked:translate-x-3.5\"></span>") } else { h.icon("check", "pointer-events-none absolute inset-0 m-auto size-3.5 text-primary-foreground opacity-0 peer-checked:opacity-100") }
+    h.hidden(more)
     h.raw("</span>")
     if !p.label.is_empty() { h.label(p.id, text(p.label)) }
 }

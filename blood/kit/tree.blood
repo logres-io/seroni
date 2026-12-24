@@ -1,0 +1,152 @@
+/// A tree to look through, and the state of work that goes on behind a page.
+namespace seroni.kit
+
+pub struct Node {
+    pub label: str,
+    pub href: str = "",
+    pub icon: str = "",
+    /// The page that is shown. Everything above it is open.
+    pub current: bool = false,
+    pub open: bool = false,
+    pub children: Vec<Node> = [],
+    /// What is in it comes when it is opened: give `id`, and `attrs` that ask for it once, like
+    /// `("data-on:toggle__once", "el.open && @get('/places/7')")`. Answer with `Changes.inside(id, ..)` and `tree_items`.
+    pub branch: bool = false,
+    /// Of the list of its children.
+    pub id: str = "",
+    pub attrs: Vec<(str, str)> = [],
+}
+pub fn Html.tree(mut h: Html, label: str, nodes: Vec<Node>, id: str = "", class: str = "") {
+    h.raw("<ul")
+    h.attr("class", classes("fc-tree", class))
+    if !id.is_empty() { h.id("id", id) }
+    h.some("aria-label", label)
+    h.body()
+    h.tree_items(nodes)
+    h.raw("</ul>")
+}
+/// Only the items of one list.
+pub fn Html.tree_items(mut h: Html, nodes: Vec<Node>) {
+    for n in nodes {
+        h.raw("<li>")
+        if n.children.is_empty() && !n.branch {
+            let tag = if n.href.is_empty() { "span" } else { "a" }
+            h.tag(tag)
+            h.raw(" class=\"fc-tree-row fc-tree-leaf\"")
+            if !n.href.is_empty() { h.link("href", n.href) }
+            if n.current { h.attr("aria-current", "page") }
+            h.attrs(n.attrs)
+            h.body()
+            if !n.icon.is_empty() { h.icon(n.icon, "fc-tree-icon") }
+            h.raw("<span class=\"fc-tree-label\">")
+            h.text(n.label)
+            h.raw("</span>")
+            h.end(tag)
+        } else {
+            h.raw("<details class=\"fc-tree-branch\"")
+            h.stays_open()
+            h.flag("open", n.open || n.above())
+            h.attrs(n.attrs)
+            h.raw("><summary class=\"fc-tree-row\">")
+            h.icon("chevron-right", "fc-tree-chevron")
+            if !n.icon.is_empty() { h.icon(n.icon, "fc-tree-icon") }
+            let tag = if n.href.is_empty() { "span" } else { "a" }
+            h.tag(tag)
+            h.raw(" class=\"fc-tree-label\"")
+            if !n.href.is_empty() { h.link("href", n.href) }
+            if n.current { h.attr("aria-current", "page") }
+            h.body()
+            h.text(n.label)
+            h.end(tag)
+            h.raw("</summary><ul class=\"fc-tree-group\"")
+            if !n.id.is_empty() { h.id("id", n.id) }
+            // A page that is fetched again must not empty a list that was filled since.
+            if n.branch && n.children.is_empty() { h.raw(" data-ignore-morph") }
+            h.body()
+            h.tree_items(n.children)
+            h.raw("</ul></details>")
+        }
+        h.raw("</li>")
+    }
+}
+/// The current page is somewhere below it.
+priv fn Node.above(n: Node) -> bool {
+    for c in n.children { if c.current || c.above() { return true } }
+    false
+}
+
+@derive(Copy, Eq, Show)
+pub enum RunState { Queued, Running, Succeeded, Failed, Cancelled }
+/// Work that takes longer than a request.
+pub struct LongRun {
+    pub id: str,
+    pub title: str = "Background work",
+    pub state: RunState,
+    pub done: u64 = 0,
+    /// 0 is not known.
+    pub total: u64 = 0,
+    pub retrying: bool = false,
+    pub cancelling: bool = false,
+    /// Why it failed.
+    pub error: str = "",
+    pub result: str = "",
+    pub result_name: str = "",
+    /// Where a cancel is posted to. Leave it out for who may not.
+    pub cancel: str = "",
+    /// While it goes on it is kept up to date by a push, whose `refresh` answers with this again, or by the stream at `live`.
+    pub push: Option<seroni.pages.Listener> = .None,
+    pub live: str = "",
+    pub class: str = "",
+}
+pub fn Html.long_run(mut h: Html, p: LongRun) {
+    let going = p.state == .Queued || p.state == .Running
+    if p.push is .Some(_) && !p.live.is_empty() { h.refuse("a run with a push and a stream") }
+    for path in [p.live.clone(), p.cancel.clone()] { if !path.is_empty() && !plain_path(path) { h.refuse("a path '$path'") } }
+    let (state, word, colour): (str, str, Severity) = match p.state {
+        .Queued => ("queued", "Waiting to start", .Secondary)
+        .Running => ("running", "Running", .Info)
+        .Succeeded => ("succeeded", "Finished", .Success)
+        .Failed => ("failed", "Failed", .Danger)
+        .Cancelled => ("cancelled", "Cancelled", .Warn)
+    }
+    h.raw("<div")
+    h.attr("class", classes("fc-long-run", p.class))
+    h.id("id", p.id)
+    h.attr("data-state", state)
+    h.raw(" role=\"group\"")
+    h.attr("aria-labelledby", "${p.id}-title")
+    if going && !p.live.is_empty() {
+        h.attr("data-live-url", p.live)
+        h.raw(" data-init=\"@get(el.dataset.liveUrl, {retry: 'always'})\"")
+    }
+    h.body()
+    if p.push is .Some(l) {
+        match try l.html() {
+            .Ok(x) => { if going { h.safe(x) } }
+            .Err(e) => h.refuse(e.message)
+        }
+    }
+    h.raw("<div class=\"fc-long-run-head\"><span class=\"fc-long-run-title\"")
+    h.attr("id", "${p.id}-title")
+    h.body()
+    h.text(p.title)
+    h.raw("</span> <span role=\"status\">")
+    h.severity(colour, word)
+    h.raw("</span></div>")
+    if going {
+        let known = p.state == .Running && p.total > 0
+        h.progress(Progress { label: p.title.clone(), value: if known { .Some(std.num.min(p.done, p.total).to_f64()) } else { .None }, max: if known { p.total.to_f64() } else { 100.0 } })
+    }
+    if p.total > 0 { h.raw("<p class=\"fc-long-run-count\">${p.done} of ${p.total}</p>") } else if p.done > 0 { h.raw("<p class=\"fc-long-run-count\">${p.done} done</p>") }
+    if p.state == .Running && p.retrying { h.raw("<p class=\"fc-long-run-note\">A step failed. It will be tried again.</p>") }
+    if going && p.cancelling { h.raw("<p class=\"fc-long-run-note\">Stopping after the current step.</p>") }
+    if p.state == .Failed { h.alert(Alert { look: .Destructive, icon: "circle-x", title: "The work did not finish.", description: p.error.clone() }) }
+    let (result, cancel) = (p.state == .Succeeded && !p.result.is_empty(), going && !p.cancelling && !p.cancel.is_empty())
+    if result || cancel {
+        h.raw("<div class=\"fc-long-run-actions\">")
+        if result { h.button(Button { look: .Outline, size: .Sm, href: p.result.clone(), icon: "download" }, text(if p.result_name.is_empty() { "Download the result" } else { p.result_name.clone() })) }
+        if cancel { h.button(Button { look: .Outline, size: .Sm, icon: "ban", attrs: [("data-action", p.cancel.clone()), ("data-on:click", "@post(el.dataset.action, {retryMaxCount: 0})")] }, text("Cancel")) }
+        h.raw("</div>")
+    }
+    h.raw("</div>")
+}

@@ -1,0 +1,282 @@
+/// Charts that the service draws. They have the numbers in a table too.
+namespace seroni.kit
+
+// Everything after `milli` is whole numbers, so all languages draw the same to the last digit: a place is in tenths, a value
+// in thousandths.
+
+/// A value for each category.
+pub struct Series { pub label: str, pub values: Vec<f64> }
+/// What bars and lines share.
+pub struct Chart {
+    pub title: str,
+    /// For a page that has a heading for it. The title still names the drawing.
+    pub hide_title: bool = false,
+    pub id: str = "",
+    pub categories: Vec<str>,
+    /// At most 8. The colour of one is by its place.
+    pub series: Vec<Series>,
+    /// The size that it is drawn in. In the page it is as wide as there is room.
+    pub width: i64 = 480,
+    pub height: i64 = 200,
+    pub data_label: str = "Show data",
+    pub category_label: str = "Category",
+    pub class: str = "",
+}
+
+/// Amounts of each category, side by side or stacked. Stacked ones cannot be below zero.
+pub fn Html.bars(mut h: Html, p: Chart, stacked: bool = false) {
+    let vals = h.chart_values(p)
+    let n = p.categories.len()
+    let (lo, hi): (i64, i64) = (0, 0)
+    for i in 0..n {
+        let sum: i64 = 0
+        for one in vals {
+            if stacked && one[i] < 0 { h.refuse("a stacked chart with a value below zero") }
+            sum += one[i]
+            if !stacked {
+                lo = std.num.min(lo, one[i])
+                hi = std.num.max(hi, one[i])
+            }
+        }
+        if stacked { hi = std.num.max(hi, sum) }
+    }
+    if !h.chart_begin(p) { return }
+    let a = Axis.new(lo, hi, p.width, p.height)
+    h.chart_frame(p, a)
+    let count = vals.len().to_i64()
+    let avail = down(down(a.plot_w * 10, n.to_i64()) * 7, 10)
+    let zero = a.y(0)
+    for i in 0..n {
+        let middle = a.center(i, n)
+        if stacked {
+            let wide = std.num.min(240i64, avail)
+            let base: i64 = 0
+            for j in 0..vals.len() {
+                let v = vals[j][i]
+                if v <= 0 { continue }
+                let (bottom, top) = (a.y(base), a.y(base + v))
+                let high = bottom - top
+                if base > 0 && high > 20 { high -= 20 }
+                base += v
+                if high <= 0 { continue }
+                h.raw("<rect class=\"fc-chart-bar fc-chart-s${j + 1}\" x=\"${tenths(middle - down(wide, 2))}\" y=\"${tenths(top)}\" width=\"${tenths(wide)}\" height=\"${tenths(high)}\"><title>")
+                h.chart_tip(p, j, i, v)
+                h.raw("</title></rect>")
+            }
+            continue
+        }
+        let wide = std.num.max(10i64, std.num.min(240i64, down(avail - 20 * (count - 1), count)))
+        let left = middle - down(wide * count + 20 * (count - 1), 2)
+        for j in 0..vals.len() {
+            let v = vals[j][i]
+            if v == 0 { continue }
+            let x = left + j.to_i64() * (wide + 20)
+            let end = if v > 0 { std.num.min(a.y(v), zero - 10) } else { std.num.max(a.y(v), zero + 10) }
+            let r = std.num.min(std.num.min(40i64, down(wide, 2)), std.num.max(zero - end, end - zero))
+            let inner = if v < 0 { end - r } else { end + r }
+            h.raw("<path class=\"fc-chart-bar fc-chart-s${j + 1}\" d=\"M${tenths(x)},${tenths(zero)}V${tenths(inner)}Q${tenths(x)},${tenths(end)} ${tenths(x + r)},${tenths(end)}H${tenths(x + wide - r)}Q${tenths(x + wide)},${tenths(end)} ${tenths(x + wide)},${tenths(inner)}V${tenths(zero)}Z\"><title>")
+            h.chart_tip(p, j, i, v)
+            h.raw("</title></path>")
+        }
+    }
+    h.chart_end(p, vals)
+}
+
+/// How something changes along the categories. `area` fills what is between a line and zero.
+pub fn Html.lines(mut h: Html, p: Chart, area: bool = false) {
+    let vals = h.chart_values(p)
+    let n = p.categories.len()
+    let (lo, hi): (i64, i64) = (0, 0)
+    for one in vals { for v in one {
+                lo = std.num.min(lo, v)
+                hi = std.num.max(hi, v)
+            } }
+    if !h.chart_begin(p) { return }
+    let a = Axis.new(lo, hi, p.width, p.height)
+    h.chart_frame(p, a)
+    let zero = tenths(a.y(0))
+    for j in 0..vals.len() {
+        let points = std.text.join(["${tenths(a.center(i, n))},${tenths(a.y(vals[j][i]))}" for i in 0..n], " ")
+        if area { h.raw("<polygon class=\"fc-chart-area fc-chart-s${j + 1}\" points=\"${tenths(a.center(0, n))},$zero $points ${tenths(a.center(n - 1, n))},$zero\"></polygon>") }
+        h.raw("<polyline class=\"fc-chart-line fc-chart-s${j + 1}\" points=\"$points\"></polyline>")
+        if n > 24 { continue }
+        for i in 0..n {
+            let at = "cx=\"${tenths(a.center(i, n))}\" cy=\"${tenths(a.y(vals[j][i]))}\""
+            h.raw("<g><circle class=\"fc-chart-hit\" $at r=\"10\"></circle><circle class=\"fc-chart-dot fc-chart-s${j + 1}\" $at r=\"4\"></circle><title>")
+            h.chart_tip(p, j, i, vals[j][i])
+            h.raw("</title></g>")
+        }
+    }
+    h.chart_end(p, vals)
+}
+
+pub struct Spark {
+    pub values: Vec<f64>,
+    /// For screen readers, unless a number beside it says the same.
+    pub label: str = "",
+    pub width: i64 = 96,
+    pub height: i64 = 24,
+    pub class: str = "",
+}
+/// A small line without axes, beside a number. Without values there is nothing.
+pub fn Html.spark(mut h: Html, p: Spark) {
+    if p.width < 16 || p.width > 2000 || p.height < 8 || p.height > 2000 { return h.refuse("a line of the size ${p.width} by ${p.height}") }
+    if p.values.is_empty() { return }
+    let vals = [h.milli(v) for v in p.values]
+    let (lo, hi) = (vals[0], vals[0])
+    for v in vals {
+                lo = std.num.min(lo, v)
+                hi = std.num.max(hi, v)
+            }
+    let (points, x, y): (Vec<str>, str, str) = ([], "", "")
+    for i in 0..vals.len() {
+        x = tenths(if vals.len() > 1 { 30 + down(i.to_i64() * (p.width - 6) * 10, vals.len().to_i64() - 1) } else { p.width * 5 })
+        y = tenths(if lo != hi { (p.height - 3) * 10 - near((vals[i] - lo) * (p.height - 6) * 10, hi - lo) } else { p.height * 5 })
+        points.push("$x,$y")
+    }
+    h.raw("<svg")
+    h.attr("class", classes("fc-sparkline", p.class))
+    h.raw(" width=\"${p.width}\" height=\"${p.height}\" viewBox=\"0 0 ${p.width} ${p.height}\"")
+    if p.label.is_empty() { h.raw(" aria-hidden=\"true\"") } else {
+        h.raw(" role=\"img\"")
+        h.attr("aria-label", p.label)
+    }
+    h.raw("><polyline class=\"fc-chart-line fc-chart-s1\" points=\"${std.text.join(points, " ")}\"></polyline><circle class=\"fc-chart-dot fc-chart-s1\" cx=\"$x\" cy=\"$y\" r=\"3\"></circle></svg>")
+}
+
+/// In thousandths.
+priv fn Html.milli(mut h: Html, v: f64) -> i64 {
+    // One that is no number is in no range.
+    if !(v >= -10_000_000_000.0 && v <= 10_000_000_000.0) {
+        h.refuse("a chart with the value $v")
+        return 0
+    }
+    std.f64.floor(v * 1000.0 + 0.5).to_i64()
+}
+priv fn Html.chart_values(mut h: Html, p: Chart) -> Vec<Vec<i64>> {
+    if p.title.is_empty() { h.refuse("a chart without a title") }
+    if p.series.len() > 8 { h.refuse("a chart with ${p.series.len()} series") }
+    if p.width < 160 || p.width > 2000 || p.height < 100 || p.height > 2000 { h.refuse("a chart of the size ${p.width} by ${p.height}") }
+    let out: Vec<Vec<i64>> = []
+    for s in p.series {
+        if s.values.len() != p.categories.len() { h.refuse("a chart with ${s.values.len()} values for ${p.categories.len()} categories") }
+        // A short one is filled, for the drawing that nobody gets.
+        out.push([if i < s.values.len() { h.milli(s.values[i]) } else { 0i64 } for i in 0..p.categories.len()])
+    }
+    out
+}
+/// Up to the drawing. It is false when there is nothing to draw, or when the page is refused.
+priv fn Html.chart_begin(mut h: Html, p: Chart) -> bool {
+    h.raw("<figure")
+    h.attr("class", classes("fc-chart", p.class))
+    if !p.id.is_empty() { h.id("id", p.id) }
+    h.body()
+    if !p.hide_title {
+        h.raw("<figcaption class=\"fc-chart-title\">")
+        h.text(p.title)
+        h.raw("</figcaption>")
+    }
+    if p.categories.is_empty() || p.series.is_empty() {
+        h.raw("<p class=\"fc-chart-empty\">No data</p></figure>")
+        return false
+    }
+    if h.wrong is .Some(_) { return false }
+    if p.series.len() > 1 {
+        h.raw("<ul class=\"fc-chart-legend\">")
+        for j in 0..p.series.len() {
+            h.raw("<li><span class=\"fc-chart-swatch fc-chart-s${j + 1}\" aria-hidden=\"true\"></span>")
+            h.text(p.series[j].label)
+            h.raw("</li>")
+        }
+        h.raw("</ul>")
+    }
+    h.raw("<svg class=\"fc-chart-plot\" viewBox=\"0 0 ${p.width} ${p.height}\" role=\"img\"")
+    h.attr("aria-label", p.title)
+    h.body()
+    true
+}
+priv fn Html.chart_frame(mut h: Html, p: Chart, a: Axis) {
+    let t = a.low
+    while t <= a.high {
+        let y = tenths(a.y(t))
+        h.raw("<line class=\"${if t == 0 { "fc-chart-axis" } else { "fc-chart-grid" }}\" x1=\"48\" x2=\"${a.right}\" y1=\"$y\" y2=\"$y\"></line><text class=\"fc-chart-tick\" x=\"40\" y=\"$y\" text-anchor=\"end\" dominant-baseline=\"middle\">${a.tick(t)}</text>")
+        t += a.step
+    }
+    let n = p.categories.len()
+    let every = up(n.to_i64(), std.num.max(2i64, a.plot_w / 48)).to_u64()
+    for i in 0..n {
+        if i % every != 0 { continue }
+        h.raw("<text class=\"fc-chart-label\" x=\"${tenths(a.center(i, n))}\" y=\"${p.height - 8}\" text-anchor=\"middle\">")
+        h.text(p.categories[i])
+        h.raw("</text>")
+    }
+}
+priv fn Html.chart_tip(mut h: Html, p: Chart, j: u64, i: u64, v: i64) {
+    h.text(if p.series.len() == 1 { "${p.categories[i]}: ${plainly(v, 1000)}" } else { "${p.series[j].label}, ${p.categories[i]}: ${plainly(v, 1000)}" })
+}
+priv fn Html.chart_end(mut h: Html, p: Chart, vals: Vec<Vec<i64>>) {
+    h.raw("</svg><details class=\"fc-chart-data\"")
+    h.stays_open()
+    h.raw("><summary>")
+    h.text(p.data_label)
+    h.raw("</summary><table><thead><tr><th scope=\"col\">")
+    h.text(p.category_label)
+    h.raw("</th>")
+    for s in p.series {
+        h.raw("<th scope=\"col\">")
+        h.text(if s.label.is_empty() { "Value" } else { s.label })
+        h.raw("</th>")
+    }
+    h.raw("</tr></thead><tbody>")
+    for i in 0..p.categories.len() {
+        h.raw("<tr><th scope=\"row\">")
+        h.text(p.categories[i])
+        h.raw("</th>")
+        for one in vals { h.raw("<td>${plainly(one[i], 1000)}</td>") }
+        h.raw("</tr>")
+    }
+    h.raw("</tbody></table></details></figure>")
+}
+
+priv struct Axis { right: i64, bottom: i64, plot_w: i64, plot_h: i64, step: i64, low: i64, high: i64, div: i64, suffix: str }
+/// At most five steps of 1, 2 or 5 and noughts, with zero among them.
+priv fn Axis.new(lo: i64, hi: i64, width: i64, height: i64) -> Axis {
+    let top = if lo == hi { 1000i64 } else { hi }
+    let step: i64 = 0
+    let k: i64 = 1
+    while step == 0 {
+        for base in [1i64, 2i64, 5i64] { if step == 0 && up(top, base * k) - down(lo, base * k) <= 5 { step = base * k } }
+        k *= 10
+    }
+    let (low, high) = (down(lo, step) * step, up(top, step) * step)
+    let most = std.num.max(-low, high)
+    let (div, suffix) = if most >= 1_000_000_000_000 { (1_000_000_000_000i64, "B") } else if most >= 1_000_000_000 { (1_000_000_000i64, "M") } else if most >= 10_000_000 { (1_000_000i64, "K") } else { (1000i64, "") }
+    Axis { right: width - 12, bottom: height - 28, plot_w: width - 60, plot_h: height - 40, step, low, high, div, suffix }
+}
+priv fn Axis.y(a: Axis, t: i64) -> i64 { a.bottom * 10 - near((t - a.low) * a.plot_h * 10, a.high - a.low) }
+priv fn Axis.center(a: Axis, i: u64, n: u64) -> i64 { 480 + down((2 * i.to_i64() + 1) * a.plot_w * 10, 2 * n.to_i64()) }
+priv fn Axis.tick(a: Axis, t: i64) -> str { if t == 0 { "0" } else { "${plainly(t, a.div)}${a.suffix}" } }
+
+/// Rounded down, up, and to the nearest. `b` is above zero.
+priv fn down(a: i64, b: i64) -> i64 {
+    let q = a / b
+    if a % b < 0 { q - 1 } else { q }
+}
+priv fn up(a: i64, b: i64) -> i64 { -down(-a, b) }
+priv fn near(a: i64, b: i64) -> i64 { down(2 * a + b, 2 * b) }
+priv fn tenths(t: i64) -> str {
+    let q = down(t, 10)
+    if t == q * 10 { "$q" } else { "$q.${t - q * 10}" }
+}
+/// `t / div` without noughts at its end. `div` is 1 and noughts.
+priv fn plainly(t: i64, div: i64) -> str {
+    let sign = if t < 0 { "-" } else { "" }
+    let n = if t < 0 { -t } else { t }
+    let rest = n % div
+    if rest == 0 { return "$sign${n / div}" }
+    // The 1 in front keeps the noughts.
+    let digits = "${div + rest}"
+    let end = digits.len()
+    while digits.byte(end - 1) == '0' { end -= 1 }
+    "$sign${n / div}.${digits[1..end]}"
+}

@@ -139,6 +139,10 @@ Use one for work that waits for people, for other services or for days. For one 
   not know the reader's filters. Read pages of a large table with a key (`id < $4 .. LIMIT size + 1`), not with a number.
 - What can be done with a row is an `Act`, in `row_actions` and, if you like, the same in a `context_menu`. Put a `context_menu`
   inside a cell, never straight into a row. One that is not possible now stays, with `refused: "why"`.
+- Numbers in a page: `bars`, `lines` or `spark`, never a script. A `calendar` is told what today is, and its month from a request is
+  checked with `is_month`. Children of a `tree` that are fetched later: `branch: true`, an `id`, and `Changes.inside(id, ..)`.
+- Work that takes longer than a request is a workflow, shown with `long_run` and a push. `pick_list` is for several of many: read
+  `form.all(name)`, and check the locked ones again.
 - To act on a bounce, read `delivery.mail_outcome()` on the endpoint `mail-outcomes`, in a `run_once`. An outcome is `Done`
   for those that do not matter, `Unknown` too.
 - Without a use case call `seroni.data.send_mail`, and give the message an `idempotency_key` when it may run twice.
