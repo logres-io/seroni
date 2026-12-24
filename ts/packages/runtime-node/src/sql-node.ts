@@ -12,6 +12,7 @@ import {
   type SqlTx,
   type SqlValue,
 } from "@seroni/db";
+import { readArraysExactly, type PostgresJsTypes } from "./pg-array.ts";
 import { Places, numbered } from "./places.ts";
 
 type PostgresJsResult = Array<Record<string, unknown>> & { count?: number; command?: string };
@@ -31,6 +32,7 @@ interface PostgresJsReserved {
 }
 
 interface PostgresJsClient {
+  readonly options: PostgresJsTypes;
   unsafe(sql: string, params?: unknown[], opts?: { simple?: boolean }): Promise<PostgresJsResult>;
   reserve(): Promise<PostgresJsReserved>;
   end(opts?: { timeout?: number }): Promise<void>;
@@ -203,6 +205,7 @@ export async function postgresSqlClient(opts: SqlClientOptions): Promise<SqlClie
       },
     },
   }) as unknown as PostgresJsClient;
+  readArraysExactly(client.options);
 
   const minIdle = Math.min(opts.minIdle ?? 0, max);
   let warming = false;

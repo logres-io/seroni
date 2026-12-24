@@ -6,6 +6,8 @@
  * repeated here and `CHECK_SQL` proves it on the Bun in use.
  */
 
+import { parseArray } from "@seroni/runtime-node";
+
 export type Decode = (bytes: Buffer) => unknown;
 
 export const INT8 = 20;
@@ -196,38 +198,9 @@ const PLAIN: ReadonlySet<number> = new Set([
   18, 19, 20, 25, 705, 869, 650, 790, 829, 1042, 1043, 1082, 1083, 1114, 1184, 1186, 1266, 1700, 2278, 2950, 3614,
 ]);
 
-/** PostgreSQL's array text, `{a,"b,c",NULL}`, with each element read by `element`. */
+/** PostgreSQL's array text with each element read by `element`. */
 export function textArray(element: Decode, delimiter = ","): Decode {
-  return (bytes) => {
-    const s = bytes.toString("utf8");
-    let i = s.indexOf("{"); // past the bounds of an array that does not start at 1: `[0:1]={5,6}`
-    const read = (): unknown[] => {
-      const out: unknown[] = [];
-      i++;
-      while (s[i] !== "}") {
-        if (s[i] === delimiter) i++;
-        if (s[i] === "{") {
-          out.push(read());
-        } else if (s[i] === '"') {
-          let item = "";
-          for (i++; s[i] !== '"'; i++) {
-            if (s[i] === "\\") i++;
-            item += s[i];
-          }
-          i++;
-          out.push(element(Buffer.from(item)));
-        } else {
-          const from = i;
-          while (s[i] !== delimiter && s[i] !== "}") i++;
-          const item = s.slice(from, i);
-          out.push(item === "NULL" ? null : element(Buffer.from(item)));
-        }
-      }
-      i++;
-      return out;
-    };
-    return read();
-  };
+  return (bytes) => parseArray(bytes.toString("utf8"), (item) => element(Buffer.from(item)), delimiter);
 }
 
 /**

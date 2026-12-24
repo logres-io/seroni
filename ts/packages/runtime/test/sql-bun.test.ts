@@ -33,14 +33,14 @@ const VALUES: readonly (readonly [type: string, ...literals: string[]])[] = [
   ["jsonb", '{"a":[1,{"b":null}]}', "3"],
   ["inet", "10.0.0.1/24"],
   ["oid", "4294967295"],
-  ["int4[]", "{}", "{1,-3}", "{{1,2},{3,4}}"],
+  ["int4[]", "{}", "{1,-3}", "{{1,2},{3,4}}", "{1,NULL}", "[0:1]={5,6}"],
   ["int8[]", "{9007199254740993}"],
   ["int2[]", "{1,2}"],
-  ["float4[]", "{0.1}"],
+  ["float4[]", "{0.1}", "{0.1,NULL}"],
   ["float8[]", "{0.1}"],
   ["numeric[]", "{1.50}"],
-  ["bool[]", "{t,f}"],
-  ["text[]", '{}', '{a,"b,c","NULL","","q\\"x\\\\","{}",é}', "{{a,b},{c,d}}"],
+  ["bool[]", "{t,f}", "{t,NULL}"],
+  ["text[]", '{}', '{a,"b,c","NULL","","q\\"x\\\\","{}",é}', "{{a,b},{c,d}}", '{a,NULL,"NULL"}'],
   ["uuid[]", "{00000000-0000-0000-0000-0000000000ff}"],
   ["timestamptz[]", '{"2026-10-13 08:00:03.123456+00"}'],
   ["date[]", "{2026-10-13}"],
@@ -48,13 +48,13 @@ const VALUES: readonly (readonly [type: string, ...literals: string[]])[] = [
   ["bytea[]", '{"\\\\xdead"}'],
   ["inet[]", "{10.0.0.1}"],
   ["mood", "sad"],
-  ["mood[]", "{sad,ok}"],
+  ["mood[]", "{sad,ok}", "{sad,NULL}"],
 ];
 
 const PARAMS: readonly (readonly [type: string, value: SqlValue])[] = [
   ["int4", 5], ["int4", "5"], ["text", 5], ["int8", "9007199254740993"], ["int8", 9007199254740993n], ["numeric", 1.5], ["float8", 0.1],
   ["bool", true], ["text", true], ["timestamptz", "2026-10-08T10:15:30.123456Z"], ["date", "2026-10-08"], ["jsonb", '{"a":1}'],
-  ["bytea", new Uint8Array([0, 222, 173])], ["text[]", ["a", 'b,"c\\', "NULL", ""]], ["int4[]", [1, 2]], ["int8[]", ["5"]],
+  ["bytea", new Uint8Array([0, 222, 173])], ["text[]", ["a", 'b,"c\\', "NULL", "", null]], ["int4[]", [1, 2]], ["int8[]", ["5"]],
   ["text[]", []], ["uuid", "00000000-0000-0000-0000-0000000000ff"], ["text", null], ["mood", "ok"], ["mood[]", ["ok"]],
 ];
 
@@ -123,8 +123,6 @@ describe("Bun.SQL gives what postgres.js gives", { skip: !onBun }, () => {
     for (const [type, value] of PARAMS) await both(`SELECT $1::${type} AS x`, [value]);
   });
 
-  // postgres.js reads a NULL in an array as the element 'NULL' (NaN in a number array, false in a bool one),
-  // and nests an array that does not start at 1.
   it("reads a NULL in an array as null, and bounds", async () => {
     const sql = `SELECT '{1,NULL}'::int4[] AS i, '{9,NULL}'::int8[] AS l, '{0.1,NULL}'::float4[] AS f, '{t,NULL}'::bool[] AS b, '{a,NULL,"NULL"}'::text[] AS t, '[0:1]={5,6}'::int4[] AS o`;
     const row = { i: [1, null], l: ["9", null], f: [0.1, null], b: [true, null], t: ["a", null, "NULL"], o: [5, 6] };

@@ -48,6 +48,41 @@ describe("createSqlClient returns the same values on every runtime", () => {
     }
   });
 
+  it("a NULL in an array is null, the text 'NULL' is not, and an array need not start at 1", async () => {
+    const pg = await acquireTestPostgres();
+    const iso = await createIsolatedDatabase(pg.baseUrl);
+    const client = await createSqlClient({ url: iso.url });
+    try {
+      // made while the client is open: the array type of an application's own enum
+      assert.ok((await client.execSimple("CREATE TYPE mood AS ENUM ('sad', 'ok')")).ok);
+      const fresh = await createSqlClient({ url: iso.url });
+      try {
+        const sql = `SELECT '{1,NULL}'::int4[] AS i, '{9007199254740993,NULL}'::int8[] AS l, '{0.5,NULL,NaN}'::float8[] AS f,
+          '{t,NULL,f}'::bool[] AS b, '{a,NULL,"NULL","null",""}'::text[] AS t, '{{a,NULL},{NULL,"b,}"}}'::text[] AS n, '{NULL}'::uuid[] AS u,
+          '{"2026-10-13 08:00:03.123456+00",NULL}'::timestamptz[] AS tz, ARRAY['{"a":null}', NULL, 'null']::jsonb[] AS j,
+          '{sad,NULL}'::mood[] AS m, '[0:1]={5,NULL}'::int4[] AS o, '[-1:0][2:3]={{1,2},{NULL,4}}'::int4[] AS o2, '{}'::text[] AS e,
+          '{(1,1),(0,0);NULL}'::box[] AS x, NULL::int4[] AS z`;
+        const row = {
+          i: [1, null], l: ["9007199254740993", null], f: [0.5, null, NaN], b: [true, null, false], t: ["a", null, "NULL", "null", ""],
+          n: [["a", null], [null, "b,}"]], u: [null], tz: ["2026-10-13 08:00:03.123456+00", null], j: [{ a: null }, null, null],
+          m: ["sad", null], o: [5, null], o2: [[1, 2], [null, 4]], e: [], x: ["(1,1),(0,0)", null], z: null,
+        };
+        assert.deepEqual(await fresh.query(sql), { ok: true, value: { rows: [row], rowCount: 1 } });
+        assert.deepEqual(await fresh.query(`${sql} WHERE $1::int = 1`, [1]), { ok: true, value: { rows: [row], rowCount: 1 } });
+        const read = await fresh.transaction((tx) => tx.query(sql));
+        assert.deepEqual(read, { ok: true, value: { rows: [row], rowCount: 1 } });
+        const bound = await fresh.query("SELECT $1::text[] AS t, $2::int4[] AS i, $3::mood[] AS m", [["a", null, "NULL"], [1, null], ["ok", null]]);
+        assert.deepEqual(bound, { ok: true, value: { rows: [{ t: ["a", null, "NULL"], i: [1, null], m: ["ok", null] }], rowCount: 1 } });
+      } finally {
+        await fresh.close();
+      }
+    } finally {
+      await client.close();
+      await iso.drop();
+      pg.release();
+    }
+  });
+
   // Go and Java decode timestamptz in binary (no zone), Rust's sqlx sets the session TimeZone to UTC: so does this
   // client, as a startup parameter (a RESET ALL or a pool's reset keeps it), whatever the server, the database or
   // the role says.
