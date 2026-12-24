@@ -521,6 +521,7 @@ export class FlagsAdminService {
       signal,
     );
     if (!updatedRes.ok) return updatedRes;
+    this.#flags.logChange(ctx, "UpdateFeatureFlag", key);
     // the write is made; a failed refresh is logged and counted by refresh itself, as Go's Refresh is
     void (await this.#flags.refresh(signal));
     return ok(projectFlag(updatedRes.value, ctx, true));
@@ -574,10 +575,12 @@ export class FlagsAdminService {
         subRules: subRulesRes.value,
         ...(body.setSubRules !== undefined ? { setSubRules: body.setSubRules } : {}),
         ...(body.locked !== undefined ? { locked: body.locked } : {}),
+        asClient: !isOp,
       },
       signal,
     );
     if (!updatedRes.ok) return updatedRes;
+    this.#flags.logChange(ctx, "SetFeatureFlagClientOverride", key, clientId);
     // the write is made; a failed refresh is logged and counted by refresh itself, as Go's Refresh is
     void (await this.#flags.refresh(signal));
     return ok(projectFlag(updatedRes.value, ctx, isOp));
@@ -611,8 +614,9 @@ export class FlagsAdminService {
       }
     }
 
-    const updatedRes = await manager.deleteClientOverride(ctx, key, clientId, signal);
+    const updatedRes = await manager.deleteClientOverride(ctx, key, clientId, { asClient: !isOp }, signal);
     if (!updatedRes.ok) return updatedRes;
+    this.#flags.logChange(ctx, "DeleteFeatureFlagClientOverride", key, clientId);
     // the write is made; a failed refresh is logged and counted by refresh itself, as Go's Refresh is
     void (await this.#flags.refresh(signal));
     return ok(projectFlag(updatedRes.value, ctx, isOp));
@@ -663,6 +667,7 @@ export class FlagsAdminService {
     if (!manager) return err(flagReadOnlyError());
     const delRes = await manager.deleteOrphan(ctx, key, signal);
     if (!delRes.ok) return delRes;
+    this.#flags.logChange(ctx, "DeleteFeatureFlag", key);
     // the write is made; a failed refresh is logged and counted by refresh itself, as Go's Refresh is
     void (await this.#flags.refresh(signal));
     return ok(undefined);

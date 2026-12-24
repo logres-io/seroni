@@ -1,6 +1,9 @@
 package io.logres.seroni.flags.database;
 
+import io.logres.seroni.context.Actor;
+import io.logres.seroni.context.ApplicationCode;
 import io.logres.seroni.context.Context;
+import io.logres.seroni.context.PrincipalId;
 import io.logres.seroni.flags.FlagDefinition;
 import io.logres.seroni.flags.FlagDefinition.Governance;
 import io.logres.seroni.flags.FlagDefinition.Lifecycle;
@@ -18,6 +21,9 @@ import io.logres.seroni.flags.FlagModel.Rollout;
 import io.logres.seroni.flags.FlagModel.Rule;
 import io.logres.seroni.flags.FlagModel.UpdateFlagInput;
 import io.logres.seroni.flags.SnapshotSource;
+import io.logres.seroni.usecase.AuditEntry;
+import io.logres.seroni.usecase.OutboxWriter;
+import io.logres.seroni.usecase.Tx;
 import java.sql.Array;
 import java.sql.Connection;
 import java.sql.Date;
@@ -57,10 +63,61 @@ public final class DatabaseFlagStore implements SnapshotSource, FlagManager {
 
   private final DataSource dataSource;
   private final InstantSource clock;
+  private final @Nullable OutboxWriter outbox;
+  private final String application;
 
+  /** The entity type of the audit rows of flag changes; the entity id is the flag's key. */
+  public static final String AUDIT_ENTITY_TYPE = "FeatureFlag";
+
+  /** A store whose changes write no audit row. */
   public DatabaseFlagStore(DataSource dataSource, InstantSource clock) {
+    this(dataSource, clock, null, "");
+  }
+
+  /**
+   * A store that writes an audit row in the transaction of every change an operator or a client's
+   * administrator makes: who, which flag, and what was asked for.
+   *
+   * @param dataSource the database, which must have the table {@code outbox_messages} when {@code
+   *     outbox} is given
+   * @param clock the clock
+   * @param outbox writes the audit rows, or null for none
+   * @param application the application the rows name
+   */
+  public DatabaseFlagStore(
+      DataSource dataSource, InstantSource clock, @Nullable OutboxWriter outbox, String application) {
     this.dataSource = dataSource;
     this.clock = clock;
+    this.outbox = outbox;
+    this.application = application;
+  }
+
+  private void audit(Connection conn, Context cx, String key, String operation, @Nullable Map<String, Object> data)
+      throws SQLException {
+    if (outbox == null) {
+      return;
+    }
+    Optional<Actor> actor = cx.findActor();
+    outbox.writeAudit(
+        Tx.of(conn),
+        new AuditEntry(
+            AUDIT_ENTITY_TYPE,
+            key,
+            operation,
+            data,
+            cx.findPrincipal().map(PrincipalId::value).orElse(null),
+            clock.instant(),
+            application,
+            cx.correlationId().value(),
+            cx.findApplication().map(ApplicationCode::value).orElse(application),
+            cx.client(),
+            actor.map(Actor::id).orElse(null),
+            actor.map(Actor::type).orElse(null)));
+  }
+
+  /** The value as the platform reads it: JSON's null for one that was cleared. */
+  private static Object orNull(@Nullable Object value) {
+    return value == null ? MAPPER.nullNode() : value;
   }
 
   @Override
@@ -230,6 +287,17 @@ public final class DatabaseFlagStore implements SnapshotSource, FlagManager {
           ps.setString(5, key);
           ps.executeUpdate();
         }
+        Map<String, Object> asked = new LinkedHashMap<>();
+        if (in.killed() != null) {
+          asked.put("killed", killed);
+        }
+        if (in.clearDefault() || in.setDefault()) {
+          asked.put("defaultOverride", orNull(defVal));
+        }
+        if (in.setRules()) {
+          asked.put("rules", MAPPER.readTree(encodeRules(rules)));
+        }
+        audit(conn, context, key, "UpdateFeatureFlag", asked.isEmpty() ? null : asked);
         bumpAndNotify(conn, now);
         conn.commit();
         return getFlag(conn, key);
@@ -261,6 +329,9 @@ public final class DatabaseFlagStore implements SnapshotSource, FlagManager {
           }
         }
         ClientOverride prev = loadOverride(conn, key, clientId);
+        if (in.asClient()) {
+          FlagManager.requireClientMayChange(mf.definition(), prev);
+        }
         @Nullable Object val = in.clearValue() ? null : (in.setValue() ? in.value() : (prev == null ? null : prev.value()));
         List<Rule> subRules = in.setSubRules() ? in.subRules() : (prev == null ? List.of() : prev.subRules());
         boolean locked = in.locked() != null ? in.locked() : (prev != null && prev.locked());
@@ -289,6 +360,18 @@ public final class DatabaseFlagStore implements SnapshotSource, FlagManager {
           ps.setTimestamp(6, Timestamp.from(now));
           ps.executeUpdate();
         }
+        Map<String, Object> asked = new LinkedHashMap<>();
+        asked.put("clientId", clientId);
+        if (in.clearValue() || in.setValue()) {
+          asked.put("value", orNull(val));
+        }
+        if (in.setSubRules()) {
+          asked.put("subRules", MAPPER.readTree(encodeRules(subRules)));
+        }
+        if (in.locked() != null) {
+          asked.put("locked", locked);
+        }
+        audit(conn, context, key, "SetFeatureFlagClientOverride", asked);
         bumpAndNotify(conn, now);
         conn.commit();
         return getFlag(conn, key);
@@ -302,18 +385,22 @@ public final class DatabaseFlagStore implements SnapshotSource, FlagManager {
   }
 
   @Override
-  public ManagedFlag deleteClientOverride(Context context, String key, String clientId) {
+  public ManagedFlag deleteClientOverride(Context context, String key, String clientId, boolean asClient) {
     Instant now = clock.instant();
     try (Connection conn = dataSource.getConnection()) {
       conn.setAutoCommit(false);
       try {
-        getFlagForUpdate(conn, key);
+        ManagedFlag mf = getFlagForUpdate(conn, key);
+        if (asClient) {
+          FlagManager.requireClientMayChange(mf.definition(), loadOverride(conn, key, clientId));
+        }
         try (PreparedStatement ps =
             conn.prepareStatement("DELETE FROM fw_feature_flag_overrides WHERE flag_key = ? AND client_id = ?")) {
           ps.setString(1, key);
           ps.setString(2, clientId);
           ps.executeUpdate();
         }
+        audit(conn, context, key, "DeleteFeatureFlagClientOverride", Map.of("clientId", clientId));
         bumpAndNotify(conn, now);
         conn.commit();
         return getFlag(conn, key);
@@ -340,6 +427,7 @@ public final class DatabaseFlagStore implements SnapshotSource, FlagManager {
           ps.setString(1, key);
           ps.executeUpdate();
         }
+        audit(conn, context, key, "DeleteFeatureFlag", null);
         bumpAndNotify(conn, now);
         conn.commit();
       } catch (RuntimeException | SQLException e) {

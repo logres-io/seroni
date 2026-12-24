@@ -37,7 +37,9 @@ import {
   flagNotFoundError,
   flagUnavailableError,
   flagValidationError,
+  clientMayChange,
   type ClientOverrideInput,
+  type DeleteOverrideInput,
   type FlagManager,
   type FlagsDriver,
   type LoadSnapshotResult,
@@ -741,6 +743,10 @@ export class RedisFlagStore implements SnapshotSource, FlagManager {
         ...(mf.state.clientOverrides ?? {}),
       };
       const prev = overrides[clientId] ?? {};
+      if (input.asClient) {
+        const may = clientMayChange(mf.definition, prev);
+        if (!may.ok) return may;
+      }
       const nextValue = input.clearValue
         ? undefined
         : input.setValue
@@ -781,11 +787,16 @@ export class RedisFlagStore implements SnapshotSource, FlagManager {
     _ctx: Context,
     key: string,
     clientId: string,
+    input?: DeleteOverrideInput,
   ): Promise<Result<ManagedFlag, ServiceError>> {
     return this.#change(key, (mf) => {
       const overrides: Record<string, ClientOverride> = {
         ...(mf.state.clientOverrides ?? {}),
       };
+      if (input?.asClient) {
+        const may = clientMayChange(mf.definition, overrides[clientId]);
+        if (!may.ok) return may;
+      }
       delete overrides[clientId];
 
       const updated: ManagedFlag = {

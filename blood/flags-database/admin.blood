@@ -109,7 +109,7 @@ pub fn admin_routes(application: str) -> Vec<seroni.http.Route> {
 /// Adds the routes that show and change flags. A change holds here at once, and in the other copies of the service when they
 /// read the flags again.
 pub layer WithAdmin(application: str, pool: sql.pg.Pool): seroni.http.Api needs {
-    seroni.http.Api, seroni.flags.Flags, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+    seroni.http.Api, seroni.flags.Flags, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.Ids, seroni.trace.Spans, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
 } {
     fn routes() -> Vec<seroni.http.Route> {
         let all = own_routes()
@@ -129,7 +129,7 @@ priv fn no_flag(key: str) -> seroni.http.Refused { refused(404, "FLAG_NOT_FOUND"
 priv fn broken(why: str) -> seroni.Error { seroni.internal("FLAGS", why) }
 
 priv fn administer(application: str, pool: sql.pg.Pool, call: seroni.http.Call) -> http.Response needs {
-    seroni.flags.Flags, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+    seroni.flags.Flags, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.Ids, seroni.trace.Spans, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
 } fails { seroni.Error, seroni.http.Refused } {
     let cx = call.caller()?
     let anchor = cx.tier == .Some("ANCHOR")
@@ -141,7 +141,7 @@ priv fn administer(application: str, pool: sql.pg.Pool, call: seroni.http.Call) 
     let key = call.param("key")?
     if call.route == "simulateAdminFlag" { return simulate(call, key)? }
     if !reading {
-        change(pool, call, cx, operator, key)?
+        change(application, pool, call, cx, operator, key)?
         seroni.http.RequestLog.line("flag $key: ${call.route}${if for_client { " for ${call.param("clientId")?}" } else { "" }} by ${cx.principal ?? "-"} correlation=${cx.correlation}")
         // The change is made; when this fails, it holds at the next reading.
         let _ = try seroni.flags.Flags.refresh()
@@ -212,10 +212,10 @@ priv fn asked(mut db: pg.Conn, cx: seroni.Context, s: seroni.data.Statement) -> 
     seroni.data.query_in(mut db, cx, s) catch { e => fail broken("$e") }
 }
 
-/// One change, with the new revision, in one transaction. Who may make it is checked while the flag is held, so that an
+/// One change, with its audit row and the new revision, in one transaction. Who may make it is checked while the flag is held, so that an
 /// operator's lock cannot come between.
-priv fn change(pool: sql.pg.Pool, call: seroni.http.Call, cx: seroni.Context, operator: bool, key: str) needs {
-    seroni.metrics.Metrics, seroni.trace.Spans, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+priv fn change(application: str, pool: sql.pg.Pool, call: seroni.http.Call, cx: seroni.Context, operator: bool, key: str) needs {
+    seroni.metrics.Metrics, seroni.Ids, seroni.trace.Spans, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
 } fails { seroni.Error, seroni.http.Refused } {
     let lease = seroni.data.take(pool) catch { e => fail seroni.internal("DATABASE", "$e") }
     defer seroni.data.give(pool, move lease)
@@ -263,6 +263,10 @@ priv fn change(pool: sql.pg.Pool, call: seroni.http.Call, cx: seroni.Context, op
             }
         }
     }
+    let named = cx.clone()
+    if named.application is .None { named.application = .Some(application.clone()) }
+    let (operation, said) = told(call)?
+    seroni.data.write_audit(mut lease.conn, named, seroni.data.AuditEntry { entity_type: "FeatureFlag", entity_id: key.clone(), operation, source: application.clone(), data: said }, std.sys.Clock.wall()) catch { e => fail broken("$e") }
     let _ = asked(mut lease.conn, cx, seroni.data.Statement.new(r"WITH revised AS (
     INSERT INTO fw_feature_flag_revisions AS r (singleton, revision, updated_at) VALUES (1, 1, now())
     ON CONFLICT (singleton) DO UPDATE SET revision = r.revision + 1, updated_at = EXCLUDED.updated_at RETURNING revision
@@ -270,6 +274,38 @@ priv fn change(pool: sql.pg.Pool, call: seroni.http.Call, cx: seroni.Context, op
     let done = seroni.data.command_in(mut lease.conn, cx, "COMMIT") catch { e => fail broken("$e") }
     if done != "COMMIT" { fail broken("the server answered $done") }
     open = false
+}
+
+/// What the audit row says of a change: its name, and what was asked for.
+priv fn told(call: seroni.http.Call) -> (str, Option<str>) fails { seroni.http.Refused } {
+    let said: Vec<str> = []
+    let name = match call.route {
+        "updateAdminFlag" => {
+            let b: AdminFlagUpdateBody = call.json()?
+            if b.killed is .Some(k) { said.push("\"killed\":$k") }
+            if b.clearDefault || b.setDefault { said.push("\"defaultOverride\":${shown(b.defaultOverride, b.clearDefault)}") }
+            if b.setRules { said.push("\"rules\":${std.json.encode(b.rules.clone() ?? [])}") }
+            "UpdateFeatureFlag"
+        }
+        "setAdminFlagClientOverride" => {
+            let b: AdminFlagClientOverrideBody = call.json()?
+            said.push("\"clientId\":${std.json.encode(call.param("clientId")?)}")
+            if b.clearValue || b.setValue { said.push("\"value\":${shown(b.value, b.clearValue)}") }
+            if b.setSubRules { said.push("\"subRules\":${std.json.encode(b.subRules.clone() ?? [])}") }
+            if b.locked is .Some(l) { said.push("\"locked\":$l") }
+            "SetFeatureFlagClientOverride"
+        }
+        "deleteAdminFlagClientOverride" => {
+            said.push("\"clientId\":${std.json.encode(call.param("clientId")?)}")
+            "DeleteFeatureFlagClientOverride"
+        }
+        _ => "DeleteFeatureFlag"
+    }
+    (name, if said.is_empty() { .None } else { .Some("{${std.text.join(said, ",")}}") })
+}
+priv fn shown(value: Option<AdminFlagValue>, cleared: bool) -> str {
+    if cleared { return "null" }
+    match value { .Some(v) => std.json.encode(v), .None => "null" }
 }
 
 /// The JSON to store; nothing when it is to be cleared, or is not to be changed.

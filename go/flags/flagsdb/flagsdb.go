@@ -21,6 +21,8 @@ import (
 	"seroni.logres.io/go/database"
 	"seroni.logres.io/go/flags"
 	"seroni.logres.io/go/fw"
+	"seroni.logres.io/go/internal/dbtx"
+	"seroni.logres.io/go/usecase"
 )
 
 // ModuleID is the migration-set id shared with framework-flags-database (Java).
@@ -78,6 +80,13 @@ func Driver(dbs *database.Databases, opts ...Option) flags.DriverFactory {
 			}
 		}
 		st := NewStore(db, b.Clock())
+		audited, err := db.TableExists(ctx, "outbox_messages")
+		if err != nil {
+			return flags.DriverResult{}, fmt.Errorf("flagsdb: look for the outbox: %w", err)
+		}
+		if audited {
+			st = st.WithAudit(b.Ids(), b.AppName())
+		}
 		if len(defs) > 0 {
 			if err := st.SyncDefinitions(ctx, defs); err != nil {
 				return flags.DriverResult{}, err
@@ -89,8 +98,10 @@ func Driver(dbs *database.Databases, opts ...Option) flags.DriverFactory {
 
 // Store implements flags.SnapshotSource and flags.Manager against PostgreSQL.
 type Store struct {
-	db    *database.DB
-	clock fw.Clock
+	db          *database.DB
+	clock       fw.Clock
+	outbox      *usecase.OutboxWriter // nil when changes write no audit row
+	application string
 }
 
 var (
@@ -104,6 +115,42 @@ func NewStore(db *database.DB, clock fw.Clock) *Store {
 		clock = fw.SystemClock()
 	}
 	return &Store{db: db, clock: clock}
+}
+
+// AuditEntityType is the entity type of the audit rows of flag changes; the entity id is the flag's key.
+const AuditEntityType = "FeatureFlag"
+
+// WithAudit returns the store writing an audit row in the transaction of every change an operator or
+// a client's administrator makes: who, which flag, and what was asked for. It needs the table
+// outbox_messages in the same database ([usecase.Declare]). [Driver] calls it when that table is there.
+func (s *Store) WithAudit(ids *fw.Ids, application string) *Store {
+	st := *s
+	st.outbox, st.application = usecase.NewOutboxWriter(ids, s.clock), application
+	return &st
+}
+
+func (s *Store) audit(ctx context.Context, tx pgx.Tx, cx fw.Context, key, operation string, data ...usecase.AuditField) error {
+	if s.outbox == nil {
+		return nil
+	}
+	e := usecase.AuditEntry{
+		EntityType: AuditEntityType, EntityID: key, Operation: operation, Data: data, HasData: len(data) > 0,
+		PerformedAt: s.clock.Now(), Source: s.application, ApplicationCode: s.application,
+		CorrelationID: cx.Correlation().String(), Client: cx.Client(),
+	}
+	if p, ok := cx.Principal(); ok {
+		e.PrincipalID = p.String()
+	}
+	if a, ok := cx.Actor(); ok {
+		e.OperatorID, e.OperatorType = a.ID, a.Type
+	}
+	if app, ok := cx.Application(); ok {
+		e.ApplicationCode = app.String()
+	}
+	if err := s.outbox.WriteAudit(ctx, dbtx.New(tx), e); err != nil {
+		return fmt.Errorf("flagsdb: write the audit row of %q: %w", key, err)
+	}
+	return nil
 }
 
 // Load implements flags.SnapshotSource.
@@ -339,7 +386,7 @@ SELECT client_id, value, sub_rules, locked
 }
 
 // UpdateFlag implements flags.Manager.
-func (s *Store) UpdateFlag(ctx context.Context, _ fw.Context, key string, in flags.UpdateFlagInput) (flags.ManagedFlag, error) {
+func (s *Store) UpdateFlag(ctx context.Context, cx fw.Context, key string, in flags.UpdateFlagInput) (flags.ManagedFlag, error) {
 	tx, err := s.db.Pool().Begin(ctx)
 	if err != nil {
 		return flags.ManagedFlag{}, fmt.Errorf("flagsdb: begin update tx: %w", err)
@@ -410,6 +457,19 @@ UPDATE fw_feature_flags
 	if err != nil {
 		return flags.ManagedFlag{}, fmt.Errorf("flagsdb: update flag %q: %w", key, err)
 	}
+	var asked []usecase.AuditField
+	if in.Killed != nil {
+		asked = append(asked, usecase.Field("killed", *in.Killed))
+	}
+	if in.ClearDefault || in.SetDefault {
+		asked = append(asked, usecase.Field("defaultOverride", defVal))
+	}
+	if in.SetRules {
+		asked = append(asked, usecase.Field("rules", rules))
+	}
+	if err := s.audit(ctx, tx, cx, key, "UpdateFeatureFlag", asked...); err != nil {
+		return flags.ManagedFlag{}, err
+	}
 	if err := bumpAndNotify(ctx, tx, now); err != nil {
 		return flags.ManagedFlag{}, err
 	}
@@ -420,7 +480,7 @@ UPDATE fw_feature_flags
 }
 
 // SetClientOverride implements flags.Manager.
-func (s *Store) SetClientOverride(ctx context.Context, _ fw.Context, key, clientID string, in flags.ClientOverrideInput) (flags.ManagedFlag, error) {
+func (s *Store) SetClientOverride(ctx context.Context, cx fw.Context, key, clientID string, in flags.ClientOverrideInput) (flags.ManagedFlag, error) {
 	if strings.TrimSpace(clientID) == "" {
 		return flags.ManagedFlag{}, fmt.Errorf("%w: client id is required", flags.ErrValidation)
 	}
@@ -470,6 +530,11 @@ SELECT value, sub_rules, locked
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return flags.ManagedFlag{}, fmt.Errorf("flagsdb: read override: %w", err)
 	}
+	if in.AsClient {
+		if err := flags.ClientMayChange(mf.Definition, existing); err != nil {
+			return flags.ManagedFlag{}, err
+		}
+	}
 
 	if in.ClearValue {
 		existing.Value = nil
@@ -512,6 +577,19 @@ ON CONFLICT (flag_key, client_id) DO UPDATE SET
 	if err != nil {
 		return flags.ManagedFlag{}, fmt.Errorf("flagsdb: upsert override: %w", err)
 	}
+	asked := []usecase.AuditField{usecase.Field("clientId", clientID)}
+	if in.ClearValue || in.SetValue {
+		asked = append(asked, usecase.Field("value", existing.Value))
+	}
+	if in.SetSubRules {
+		asked = append(asked, usecase.Field("subRules", subRules))
+	}
+	if in.Locked != nil {
+		asked = append(asked, usecase.Field("locked", existing.Locked))
+	}
+	if err := s.audit(ctx, tx, cx, key, "SetFeatureFlagClientOverride", asked...); err != nil {
+		return flags.ManagedFlag{}, err
+	}
 	if err := bumpAndNotify(ctx, tx, now); err != nil {
 		return flags.ManagedFlag{}, err
 	}
@@ -522,22 +600,36 @@ ON CONFLICT (flag_key, client_id) DO UPDATE SET
 }
 
 // DeleteClientOverride implements flags.Manager.
-func (s *Store) DeleteClientOverride(ctx context.Context, _ fw.Context, key, clientID string) (flags.ManagedFlag, error) {
+func (s *Store) DeleteClientOverride(ctx context.Context, cx fw.Context, key, clientID string, in flags.DeleteOverrideInput) (flags.ManagedFlag, error) {
 	tx, err := s.db.Pool().Begin(ctx)
 	if err != nil {
 		return flags.ManagedFlag{}, fmt.Errorf("flagsdb: begin delete override tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 
-	var exists bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM fw_feature_flags WHERE flag_key = $1)`, key).Scan(&exists); err != nil {
+	// The flag is held first, as SetClientOverride holds it: a lock set meanwhile waits, or is seen.
+	var governance string
+	if err := tx.QueryRow(ctx, `SELECT governance FROM fw_feature_flags WHERE flag_key = $1 FOR UPDATE`, key).Scan(&governance); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return flags.ManagedFlag{}, flags.ErrNotFound
+		}
 		return flags.ManagedFlag{}, fmt.Errorf("flagsdb: check flag: %w", err)
 	}
-	if !exists {
-		return flags.ManagedFlag{}, flags.ErrNotFound
+	if in.AsClient {
+		var locked bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM fw_feature_flag_overrides WHERE flag_key = $1 AND client_id = $2 AND locked)`, key, clientID).Scan(&locked); err != nil {
+			return flags.ManagedFlag{}, fmt.Errorf("flagsdb: read lock: %w", err)
+		}
+		def := flags.Definition{Key: key, Governance: flags.Governance(governance)}
+		if err := flags.ClientMayChange(def, flags.ClientOverride{Locked: locked}); err != nil {
+			return flags.ManagedFlag{}, err
+		}
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM fw_feature_flag_overrides WHERE flag_key = $1 AND client_id = $2`, key, clientID); err != nil {
 		return flags.ManagedFlag{}, fmt.Errorf("flagsdb: delete override: %w", err)
+	}
+	if err := s.audit(ctx, tx, cx, key, "DeleteFeatureFlagClientOverride", usecase.Field("clientId", clientID)); err != nil {
+		return flags.ManagedFlag{}, err
 	}
 	if err := bumpAndNotify(ctx, tx, s.clock.Now().UTC()); err != nil {
 		return flags.ManagedFlag{}, err
@@ -549,7 +641,7 @@ func (s *Store) DeleteClientOverride(ctx context.Context, _ fw.Context, key, cli
 }
 
 // DeleteOrphan implements flags.Manager.
-func (s *Store) DeleteOrphan(ctx context.Context, _ fw.Context, key string) error {
+func (s *Store) DeleteOrphan(ctx context.Context, cx fw.Context, key string) error {
 	tx, err := s.db.Pool().Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("flagsdb: begin delete orphan tx: %w", err)
@@ -568,6 +660,9 @@ func (s *Store) DeleteOrphan(ctx context.Context, _ fw.Context, key string) erro
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM fw_feature_flags WHERE flag_key = $1`, key); err != nil {
 		return fmt.Errorf("flagsdb: delete flag %q: %w", key, err)
+	}
+	if err := s.audit(ctx, tx, cx, key, "DeleteFeatureFlag"); err != nil {
+		return err
 	}
 	if err := bumpAndNotify(ctx, tx, s.clock.Now().UTC()); err != nil {
 		return err

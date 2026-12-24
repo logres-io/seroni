@@ -36,9 +36,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /** Direct in-process service for server-rendered admin pages and HTTP handlers. */
 public final class FlagsAdminService {
+
+  private static final Logger LOG = LoggerFactory.getLogger(FlagsAdminService.class);
 
   private final Flags flags;
   private final String managePermission;
@@ -108,6 +112,7 @@ public final class FlagsAdminService {
                   Boolean.TRUE.equals(body.clearDefault()),
                   rules,
                   Boolean.TRUE.equals(body.setRules())));
+      logChange(cx, "UpdateFeatureFlag", key, null);
       safeRefresh();
       return project(updated, cx, true);
     } catch (FlagException e) {
@@ -146,7 +151,9 @@ public final class FlagsAdminService {
                   Boolean.TRUE.equals(body.clearValue()),
                   subRules,
                   Boolean.TRUE.equals(body.setSubRules()),
-                  body.locked()));
+                  body.locked(),
+                  !isOp));
+      logChange(cx, "SetFeatureFlagClientOverride", key, clientId);
       safeRefresh();
       return project(updated, cx, isOp);
     } catch (FlagException e) {
@@ -169,7 +176,8 @@ public final class FlagsAdminService {
           throw new HttpException(403, "FLAG_LOCKED", "client override for '" + key + "' is locked by an operator");
         }
       }
-      ManagedFlag updated = m.deleteClientOverride(cx, key, clientId);
+      ManagedFlag updated = m.deleteClientOverride(cx, key, clientId, !isOp);
+      logChange(cx, "DeleteFeatureFlagClientOverride", key, clientId);
       safeRefresh();
       return project(updated, cx, isOp);
     } catch (FlagException e) {
@@ -208,10 +216,27 @@ public final class FlagsAdminService {
     FlagManager m = requireManager();
     try {
       m.deleteOrphan(cx, key);
+      logChange(cx, "DeleteFeatureFlag", key, null);
       safeRefresh();
     } catch (FlagException e) {
       throw mapException(e);
     }
+  }
+
+  /** The one log line of a change: which flag, by whom, and for which client; never the value. */
+  private static void logChange(Context cx, String operation, String key, @Nullable String clientId) {
+    var line = LOG.atInfo().addKeyValue("operation", operation).addKeyValue("flag", key);
+    line = line.addKeyValue("correlation_id", cx.correlationId().value());
+    if (clientId != null) {
+      line = line.addKeyValue("for_client", clientId);
+    }
+    if (cx.findPrincipal().isPresent()) {
+      line = line.addKeyValue("principal", cx.findPrincipal().get().value());
+    }
+    if (cx.findActor().isPresent()) {
+      line = line.addKeyValue("operator", cx.findActor().get().id());
+    }
+    line.log("feature flag changed");
   }
 
   private boolean isOperatorManager(Context cx) {

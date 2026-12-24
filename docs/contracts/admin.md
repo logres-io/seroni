@@ -526,7 +526,8 @@ Vector `conformance/admin/activity.json`.
    password); add it as an optional body field when the first application wants it.
 4. Event payloads and attempt bodies are shown (bounded). An option to hide them is a small addition.
 5. Admin writes are not audited by the framework: the platform records them against the service account, not
-   against the signed-in user. (Platform gap: no way to name the acting user.)
+   against the signed-in user. (Platform gap: no way to name the acting user.) Changes of feature flags kept in
+   the application's own database are the exception since 2026-12-24: [flags](flags.md) section 7.
 
 ## 13. The shared data pages (owner ruling 2026-10-18, friction F18)
 

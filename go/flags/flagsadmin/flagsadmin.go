@@ -452,6 +452,7 @@ func (s *Service) Update(ctx context.Context, cx fw.Context, key string, body Up
 	if err != nil {
 		return FlagItem{}, mapErr(err)
 	}
+	s.flags.LogChange(ctx, cx, "UpdateFeatureFlag", key, "")
 	_ = s.flags.Refresh(ctx)
 	return projectFlag(updated, cx, true), nil
 }
@@ -497,10 +498,12 @@ func (s *Service) SetClientOverride(ctx context.Context, cx fw.Context, key, cli
 		SubRules:    subRules,
 		SetSubRules: body.SetSubRules,
 		Locked:      body.Locked,
+		AsClient:    !isOp,
 	})
 	if err != nil {
 		return FlagItem{}, mapErr(err)
 	}
+	s.flags.LogChange(ctx, cx, "SetFeatureFlagClientOverride", key, clientID)
 	_ = s.flags.Refresh(ctx)
 	return projectFlag(updated, cx, isOp), nil
 }
@@ -527,10 +530,11 @@ func (s *Service) DeleteClientOverride(ctx context.Context, cx fw.Context, key, 
 			return FlagItem{}, httpfw.NewError(http.StatusForbidden, "FLAG_LOCKED", "client override for '"+key+"' is locked by an operator")
 		}
 	}
-	updated, err := m.DeleteClientOverride(ctx, cx, key, clientID)
+	updated, err := m.DeleteClientOverride(ctx, cx, key, clientID, flags.DeleteOverrideInput{AsClient: !isOp})
 	if err != nil {
 		return FlagItem{}, mapErr(err)
 	}
+	s.flags.LogChange(ctx, cx, "DeleteFeatureFlagClientOverride", key, clientID)
 	_ = s.flags.Refresh(ctx)
 	return projectFlag(updated, cx, isOp), nil
 }
@@ -571,6 +575,7 @@ func (s *Service) DeleteOrphan(ctx context.Context, cx fw.Context, key string) e
 	if err := m.DeleteOrphan(ctx, cx, key); err != nil {
 		return mapErr(err)
 	}
+	s.flags.LogChange(ctx, cx, "DeleteFeatureFlag", key, "")
 	_ = s.flags.Refresh(ctx)
 	return nil
 }

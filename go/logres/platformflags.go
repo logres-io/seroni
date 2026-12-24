@@ -386,7 +386,8 @@ func (d *platformFlagsDriver) UpdateFlag(ctx context.Context, cx fw.Context, key
 }
 
 // SetClientOverride implements [flags.Manager] by calling
-// PUT /api/applications/{app}/flags/{key}/clients/{clientId} with X-On-Behalf-Of.
+// PUT /api/applications/{app}/flags/{key}/clients/{clientId} with X-On-Behalf-Of. The platform makes
+// the check of AsClient itself, for every change that carries that header, and writes the audit row.
 func (d *platformFlagsDriver) SetClientOverride(ctx context.Context, cx fw.Context, key string, clientID string, in flags.ClientOverrideInput) (flags.ManagedFlag, error) {
 	h, err := d.client.admin()
 	if err != nil {
@@ -418,7 +419,7 @@ func (d *platformFlagsDriver) SetClientOverride(ctx context.Context, cx fw.Conte
 
 // DeleteClientOverride implements [flags.Manager] by calling
 // DELETE /api/applications/{app}/flags/{key}/clients/{clientId} with X-On-Behalf-Of.
-func (d *platformFlagsDriver) DeleteClientOverride(ctx context.Context, cx fw.Context, key string, clientID string) (flags.ManagedFlag, error) {
+func (d *platformFlagsDriver) DeleteClientOverride(ctx context.Context, cx fw.Context, key string, clientID string, _ flags.DeleteOverrideInput) (flags.ManagedFlag, error) {
 	h, err := d.client.admin()
 	if err != nil {
 		return flags.ManagedFlag{}, err

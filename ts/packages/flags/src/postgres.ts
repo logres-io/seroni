@@ -1,4 +1,5 @@
 import {
+  ApplicationCode,
   err,
   formatRfc3339,
   instantFromMillis,
@@ -8,6 +9,7 @@ import {
   type Clock,
   type Context,
   type Instant,
+  type PreciseInstant,
   type Result,
   type ServiceError,
 } from "@seroni/core";
@@ -20,6 +22,7 @@ import {
   type SqlRow,
   type Tx,
 } from "@seroni/db";
+import { OutboxWriter, type JsonObject, type JsonValue } from "@seroni/usecase";
 import {
   validateRule,
   type ClientOverride,
@@ -43,7 +46,9 @@ import {
   flagNotFoundError,
   flagUnavailableError,
   flagValidationError,
+  clientMayChange,
   type ClientOverrideInput,
+  type DeleteOverrideInput,
   type FlagManager,
   type FlagsDriver,
   type LoadSnapshotResult,
@@ -126,7 +131,16 @@ export type PostgresListenFn = (
 export interface PostgresFlagStoreOptions {
   readonly clock?: Clock;
   readonly listen?: PostgresListenFn;
+  /**
+   * The application's code. With it, every change an operator or a client's administrator makes
+   * writes an audit row in its own transaction: who, which flag, and what was asked for. The table
+   * `outbox_messages` (`OUTBOX_MIGRATION_SET`) must be in the same database.
+   */
+  readonly application?: string;
 }
+
+/** The entity type of the audit rows of flag changes; the entity id is the flag's key. */
+export const FLAG_AUDIT_ENTITY_TYPE = "FeatureFlag";
 
 const SELECT_FLAG_COLS = `
   flag_key,
@@ -309,6 +323,16 @@ async function bumpAndNotify(tx: Tx, nowIso: string): Promise<Result<string, Ser
   return ok(rev);
 }
 
+function preciseOf(ms: Instant): PreciseInstant {
+  const secs = Math.floor(ms / 1000);
+  return { epochSeconds: BigInt(secs), nanos: (ms - secs * 1000) * 1_000_000 };
+}
+
+/** Rules as the JSON they are stored as. */
+function plain(rules: readonly Rule[]): JsonValue {
+  return JSON.parse(JSON.stringify(rules)) as JsonValue;
+}
+
 /**
  * PostgreSQL feature-flag driver (`docs/contracts/flags.md` §5–§6):
  * uses `fw_feature_flags`, `fw_feature_flag_overrides`, `fw_feature_flag_revisions`
@@ -319,11 +343,36 @@ export class PostgresFlagStore implements SnapshotSource, FlagManager {
   readonly #db: Db;
   readonly #clock: Clock;
   readonly #listen: PostgresListenFn | undefined;
+  readonly #application: string | undefined;
+  readonly #outbox: OutboxWriter;
 
   constructor(db: Db, opts?: PostgresFlagStoreOptions) {
     this.#db = db;
     this.#clock = opts?.clock ?? systemClock();
     this.#listen = opts?.listen;
+    this.#application = opts?.application;
+    this.#outbox = new OutboxWriter(undefined, this.#clock);
+  }
+
+  async #audit(
+    tx: Tx,
+    ctx: Context,
+    key: string,
+    operation: string,
+    data?: JsonObject,
+  ): Promise<Result<void, ServiceError>> {
+    const application = this.#application;
+    if (application === undefined) return ok(undefined);
+    const row = { entityType: FLAG_AUDIT_ENTITY_TYPE, entityId: key, operation, source: application };
+    const code = ApplicationCode.parse(application);
+    const named = ctx.application !== undefined || !code.ok ? ctx : { ...ctx, application: code.value };
+    const written = await this.#outbox.writeAudit(
+      tx,
+      named,
+      data === undefined ? row : { ...row, data },
+      preciseOf(this.#clock.now()),
+    );
+    return written.ok ? ok(undefined) : err(mapDbErr(`flagsdb: write the audit row of '${key}'`, written.error));
   }
 
   async load(sinceRevision: string): Promise<Result<LoadSnapshotResult, ServiceError>> {
@@ -548,7 +597,7 @@ export class PostgresFlagStore implements SnapshotSource, FlagManager {
   }
 
   async updateFlag(
-    _ctx: Context,
+    ctx: Context,
     key: string,
     input: UpdateFlagInput,
   ): Promise<Result<ManagedFlag, ServiceError>> {
@@ -609,6 +658,12 @@ export class PostgresFlagStore implements SnapshotSource, FlagManager {
           return err(mapDbErr(`flagsdb: update flag '${key}'`, upd.error));
         }
 
+        const audited = await this.#audit(tx, ctx, key, "UpdateFeatureFlag", {
+          ...(input.killed !== undefined ? { killed } : {}),
+          ...(input.clearDefault || input.setDefault ? { defaultOverride: (defVal ?? null) as JsonValue } : {}),
+          ...(input.setRules ? { rules: plain(rules) } : {}),
+        });
+        if (!audited.ok) return audited;
         const bump = await bumpAndNotify(tx, nowIso);
         if (!bump.ok) return bump;
         return ok(undefined);
@@ -620,7 +675,7 @@ export class PostgresFlagStore implements SnapshotSource, FlagManager {
   }
 
   async setClientOverride(
-    _ctx: Context,
+    ctx: Context,
     key: string,
     clientId: string,
     input: ClientOverrideInput,
@@ -672,6 +727,10 @@ export class PostgresFlagStore implements SnapshotSource, FlagManager {
           if (!decOv.ok) return decOv;
           existing = decOv.value;
         }
+        if (input.asClient) {
+          const may = clientMayChange(mf.definition, existing);
+          if (!may.ok) return may;
+        }
 
         const nextVal = input.clearValue
           ? null
@@ -706,6 +765,13 @@ export class PostgresFlagStore implements SnapshotSource, FlagManager {
           return err(mapDbErr("flagsdb: upsert override", upsert.error));
         }
 
+        const audited = await this.#audit(tx, ctx, key, "SetFeatureFlagClientOverride", {
+          clientId,
+          ...(input.clearValue || input.setValue ? { value: (nextVal ?? null) as JsonValue } : {}),
+          ...(input.setSubRules ? { subRules: plain(nextSubRules) } : {}),
+          ...(input.locked !== undefined ? { locked: nextLocked } : {}),
+        });
+        if (!audited.ok) return audited;
         const bump = await bumpAndNotify(tx, nowIso);
         if (!bump.ok) return bump;
         return ok(undefined);
@@ -717,23 +783,39 @@ export class PostgresFlagStore implements SnapshotSource, FlagManager {
   }
 
   async deleteClientOverride(
-    _ctx: Context,
+    ctx: Context,
     key: string,
     clientId: string,
+    input?: DeleteOverrideInput,
   ): Promise<Result<ManagedFlag, ServiceError>> {
     const nowIso = formatRfc3339(this.#clock.now());
     const txRes = await withTransaction<void, ServiceError>(
       this.#db,
       async (tx) => {
-        const existsRes = await tx.query(
-          `SELECT 1 AS ok FROM fw_feature_flags WHERE flag_key = $1`,
+        // The flag is held first, as setClientOverride holds it: a lock set meanwhile waits, or is seen.
+        const heldRes = await tx.query(
+          `SELECT ${SELECT_FLAG_COLS} FROM fw_feature_flags WHERE flag_key = $1 FOR UPDATE`,
           [key],
         );
-        if (!existsRes.ok) {
-          return err(mapDbErr("flagsdb: check flag", existsRes.error));
+        if (!heldRes.ok) {
+          return err(mapDbErr("flagsdb: check flag", heldRes.error));
         }
-        if (existsRes.value.rows.length === 0) {
+        const held = heldRes.value.rows[0];
+        if (!held) {
           return err(flagNotFoundError(key));
+        }
+        if (input?.asClient) {
+          const mf = decodeFlagRow(held);
+          if (!mf.ok) return mf;
+          const lockedRes = await tx.query(
+            `SELECT 1 AS locked FROM fw_feature_flag_overrides WHERE flag_key = $1 AND client_id = $2 AND locked`,
+            [key, clientId],
+          );
+          if (!lockedRes.ok) {
+            return err(mapDbErr("flagsdb: read lock", lockedRes.error));
+          }
+          const may = clientMayChange(mf.value.definition, { locked: lockedRes.value.rows.length > 0 });
+          if (!may.ok) return may;
         }
         const del = await tx.execute(
           `DELETE FROM fw_feature_flag_overrides WHERE flag_key = $1 AND client_id = $2`,
@@ -742,6 +824,8 @@ export class PostgresFlagStore implements SnapshotSource, FlagManager {
         if (!del.ok) {
           return err(mapDbErr("flagsdb: delete override", del.error));
         }
+        const audited = await this.#audit(tx, ctx, key, "DeleteFeatureFlagClientOverride", { clientId });
+        if (!audited.ok) return audited;
         const bump = await bumpAndNotify(tx, nowIso);
         if (!bump.ok) return bump;
         return ok(undefined);
@@ -752,7 +836,7 @@ export class PostgresFlagStore implements SnapshotSource, FlagManager {
     return this.getFlag(key);
   }
 
-  async deleteOrphan(_ctx: Context, key: string): Promise<Result<void, ServiceError>> {
+  async deleteOrphan(ctx: Context, key: string): Promise<Result<void, ServiceError>> {
     const nowIso = formatRfc3339(this.#clock.now());
     return withTransaction<void, ServiceError>(
       this.#db,
@@ -775,6 +859,8 @@ export class PostgresFlagStore implements SnapshotSource, FlagManager {
         if (!del.ok) {
           return err(mapDbErr(`flagsdb: delete flag '${key}'`, del.error));
         }
+        const audited = await this.#audit(tx, ctx, key, "DeleteFeatureFlag");
+        if (!audited.ok) return audited;
         const bump = await bumpAndNotify(tx, nowIso);
         if (!bump.ok) return bump;
         return ok(undefined);

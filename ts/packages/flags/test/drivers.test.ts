@@ -9,11 +9,14 @@ import {
   PLATFORM_CLIENT_ID,
   PrincipalId,
   createContext,
+  ok,
   type Context,
+  type ServiceError,
 } from "@seroni/core";
-import { readSchemaHistory, runMigrations } from "@seroni/db";
+import { readSchemaHistory, runMigrations, withTransaction, type DbError } from "@seroni/db";
 import { ServiceClient, noRetry } from "@seroni/httpclient";
 import { createSqlClient } from "@seroni/runtime";
+import { OUTBOX_MIGRATION_SET } from "@seroni/usecase";
 import {
   FakeClock,
   acquireTestPostgres,
@@ -247,6 +250,78 @@ describe("PostgresFlagStore (PostgreSQL 18)", () => {
       assert.equal(w2.ok, true);
       assert.equal(listenedChannel, FLAGS_NOTIFY_CHANNEL);
       assert.equal(notified, 1);
+    } finally {
+      await iso.drop();
+    }
+  });
+
+  it("writes an audit row with every change, and never passes a lock set at the same moment", async () => {
+    const iso = await createIsolatedDatabase(pgHandle.baseUrl, createSqlClient);
+    try {
+      must(await runMigrations(iso.db, [FLAGS_MIGRATION_SET, OUTBOX_MIGRATION_SET]));
+      const store = postgresFlagsDriver(iso.db, { application: "orders" }).source as PostgresFlagStore;
+      const photos = must(defineBoolFlag("orders.photos", false, { governance: "CLIENT_MANAGED" })).definition;
+      const archive = must(defineBoolFlag("orders.archive", false, {})).definition;
+      must(await store.syncDefinitions([photos, archive]));
+      const op = createContext({ client: PLATFORM_CLIENT_ID, correlation: CorrelationId.of("corr_audit"), principal: { id: must(PrincipalId.parse("prn_op")), kind: "user", permissions: [] }, tier: "ANCHOR" });
+      const theirs = createContext({ client: ACME, correlation: CorrelationId.of("corr_audit"), principal: { id: must(PrincipalId.parse("prn_acme")), kind: "user", permissions: [] }, tier: "CLIENT" });
+      const on = { setValue: true, value: true, asClient: true };
+
+      must(await store.updateFlag(op, "orders.photos", { killed: true, setDefault: true, defaultValue: true }));
+      must(await store.updateFlag(op, "orders.photos", { clearDefault: true }));
+      must(await store.setClientOverride(theirs, "orders.photos", ACME, on));
+      must(await store.setClientOverride(op, "orders.photos", ACME, { locked: true }));
+      must(await store.deleteClientOverride(op, "orders.photos", ACME));
+      must(await store.syncDefinitions([archive]));
+      must(await store.deleteOrphan(op, "orders.photos"));
+      const rows = must(
+        await iso.db.query(
+          `SELECT concat_ws(' ', p->>'entityType', p->>'entityId', p->>'operation', p->>'principalId',
+             p->>'applicationCode', coalesce(p->>'clientCode', '-'), coalesce(p->>'operationData', '-')) AS line
+             FROM (SELECT id, payload::jsonb AS p FROM outbox_messages WHERE type = 'AUDIT_LOG') x ORDER BY id`,
+        ),
+      ).rows.map((r) => String(r["line"]));
+      const acme = String(ACME);
+      assert.deepEqual(rows, [
+        'FeatureFlag orders.photos UpdateFeatureFlag prn_op orders - {"killed":true,"defaultOverride":true}',
+        'FeatureFlag orders.photos UpdateFeatureFlag prn_op orders - {"defaultOverride":null}',
+        `FeatureFlag orders.photos SetFeatureFlagClientOverride prn_acme orders ${acme} {"clientId":"${acme}","value":true}`,
+        `FeatureFlag orders.photos SetFeatureFlagClientOverride prn_op orders - {"clientId":"${acme}","locked":true}`,
+        `FeatureFlag orders.photos DeleteFeatureFlagClientOverride prn_op orders - {"clientId":"${acme}"}`,
+        "FeatureFlag orders.photos DeleteFeatureFlag prn_op orders - -",
+      ]);
+
+      // No audit row, no change.
+      must(await iso.db.execute("ALTER TABLE outbox_messages RENAME TO hidden"));
+      assert.ok(!(await store.updateFlag(op, "orders.archive", { killed: true })).ok);
+      assert.equal(must(await store.getFlag("orders.archive")).state.killed, false);
+      must(await iso.db.execute("ALTER TABLE hidden RENAME TO outbox_messages"));
+
+      const theirsNot = await store.setClientOverride(theirs, "orders.archive", ACME, on);
+      assert.ok(!theirsNot.ok && theirsNot.error.code === "FLAG_OPERATORS_ONLY");
+      must(await store.syncDefinitions([photos, archive]));
+      must(await store.setClientOverride(theirs, "orders.photos", ACME, on));
+      const changes = await withTransaction<Promise<{ ok: boolean; error?: ServiceError }>[], DbError>(
+        iso.db,
+        async (tx) => {
+          must(await tx.query("SELECT 1 FROM fw_feature_flags WHERE flag_key = 'orders.photos' FOR UPDATE"));
+          must(await tx.execute("UPDATE fw_feature_flag_overrides SET locked = TRUE WHERE flag_key = 'orders.photos'"));
+          const waiting = [
+            store.setClientOverride(theirs, "orders.photos", ACME, on),
+            store.deleteClientOverride(theirs, "orders.photos", ACME, { asClient: true }),
+          ];
+          for (;;) {
+            const n = must(await iso.db.query("SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"));
+            if (Number(n.rows[0]?.["n"]) === 2) return ok(waiting);
+            await new Promise((r) => setTimeout(r, 10));
+          }
+        },
+        (e) => e,
+      );
+      for (const change of must(changes)) {
+        const r = await change;
+        assert.ok(!r.ok && r.error?.code === "FLAG_LOCKED", JSON.stringify(r));
+      }
     } finally {
       await iso.drop();
     }

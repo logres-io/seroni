@@ -210,6 +210,23 @@ func (f *Flags) HealthCheck(_ context.Context) error {
 	return nil
 }
 
+// LogChange writes the one log line of a change that an operator or a client's administrator made:
+// which flag, by whom, and for which client. The value is not in it. The admin section calls it after
+// every change, whatever the driver; a page of the application's own that calls a [Manager] calls it too.
+func (f *Flags) LogChange(ctx context.Context, cx fw.Context, operation, key, clientID string) {
+	attrs := []slog.Attr{slog.String("operation", operation), slog.String("flag", key), slog.String("correlation_id", cx.Correlation().String())}
+	if clientID != "" {
+		attrs = append(attrs, slog.String("for_client", clientID))
+	}
+	if p, ok := cx.Principal(); ok {
+		attrs = append(attrs, slog.String("principal", p.String()))
+	}
+	if a, ok := cx.Actor(); ok {
+		attrs = append(attrs, slog.String("operator", a.ID))
+	}
+	f.logger.LogAttrs(ctx, slog.LevelInfo, "feature flag changed", attrs...)
+}
+
 // Refresh pulls the latest snapshot from the backing source. On error, the previous snapshot stays
 // active (staleIfError) and the error is returned.
 func (f *Flags) Refresh(ctx context.Context) error {

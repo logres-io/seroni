@@ -393,6 +393,11 @@ func (s *Store) SetClientOverride(ctx context.Context, _ fw.Context, key, client
 			mf.State.ClientOverrides = map[string]flags.ClientOverride{}
 		}
 		ov := mf.State.ClientOverrides[clientID]
+		if in.AsClient {
+			if err := flags.ClientMayChange(mf.Definition, ov); err != nil {
+				return err
+			}
+		}
 		if in.ClientIdentifier != "" {
 			ov.ClientIdentifier = in.ClientIdentifier
 		}
@@ -413,8 +418,13 @@ func (s *Store) SetClientOverride(ctx context.Context, _ fw.Context, key, client
 }
 
 // DeleteClientOverride implements flags.Manager.
-func (s *Store) DeleteClientOverride(ctx context.Context, _ fw.Context, key, clientID string) (flags.ManagedFlag, error) {
+func (s *Store) DeleteClientOverride(ctx context.Context, _ fw.Context, key, clientID string, in flags.DeleteOverrideInput) (flags.ManagedFlag, error) {
 	return s.change(ctx, key, func(mf *flags.ManagedFlag) error {
+		if in.AsClient {
+			if err := flags.ClientMayChange(mf.Definition, mf.State.ClientOverrides[clientID]); err != nil {
+				return err
+			}
+		}
 		delete(mf.State.ClientOverrides, clientID)
 		return nil
 	})

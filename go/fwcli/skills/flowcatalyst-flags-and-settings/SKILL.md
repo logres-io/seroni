@@ -74,6 +74,9 @@ flagHaulLink := flags.Bool("haul-link.auto-dispatch", false).
   for a flag a client's own administrator should switch for their client. `{app}:admin:flags:manage`
   is for operators: start-up and sync refuse a client-managed role granting it (including via
   wildcards). Give client administrators `view` and `manage-client` only.
+- **Flag changes are audited** by the database driver when the application has the outbox (TypeScript: pass
+  `application` to `postgresFlagsDriver`), and logged with every driver. A page of your own that changes flags
+  for a client's administrator sets `AsClient`/`asClient`: the store then refuses a locked or operators' flag.
 - **Do not declare the key `tracing-capture`.** The flags module declares it (`flags.TracingCapture`,
   Java `Flags.TRACING_CAPTURE`, Rust `seroni_flags::TRACING_CAPTURE_KEY` / `tracing_capture()`,
   TypeScript `TRACING_CAPTURE_FLAG`), for

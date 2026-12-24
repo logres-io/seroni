@@ -297,6 +297,19 @@ export class Flags {
   }
 
   /**
+   * Writes the one log line of a change that an operator or a client's administrator made: which flag,
+   * by whom, and for which client. The value is not in it. The admin service calls it after every
+   * change, whatever the driver; a page of the application's own that calls a `FlagManager` calls it too.
+   */
+  logChange(ctx: Context, operation: string, key: string, clientId?: string): void {
+    this.#logger.info("feature flag changed", {
+      operation,
+      flag: key,
+      ...(clientId !== undefined ? { for_client: clientId } : {}),
+    }, ctx);
+  }
+
+  /**
    * Pulls the latest snapshot from the backing source. On error, keeps serving the previous
    * snapshot (`staleIfError`), increments `fw_flags_refresh_errors_total{driver}`, and logs WARN.
    */

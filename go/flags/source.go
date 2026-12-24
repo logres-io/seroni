@@ -3,6 +3,7 @@ package flags
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"seroni.logres.io/go/fw"
@@ -66,6 +67,29 @@ type ClientOverrideInput struct {
 	SubRules         []Rule
 	SetSubRules      bool
 	Locked           *bool
+	// AsClient makes the change as an administrator of the client and not as an operator: the store
+	// refuses it with ErrOperatorsOnly unless the flag is CLIENT_MANAGED, and with ErrLocked while an
+	// operator has locked the override. It checks both where it writes, so that a lock set at the
+	// same moment is never passed.
+	AsClient bool
+}
+
+// DeleteOverrideInput says how one client's override is removed.
+type DeleteOverrideInput struct {
+	// AsClient is [ClientOverrideInput]'s.
+	AsClient bool
+}
+
+// ClientMayChange is the check a [Manager] makes for a change with AsClient, on the flag as it is
+// at the moment of the write.
+func ClientMayChange(def Definition, override ClientOverride) error {
+	if def.Governance != GovernanceClientManaged {
+		return fmt.Errorf("%w: flag '%s'", ErrOperatorsOnly, def.Key)
+	}
+	if override.Locked {
+		return fmt.Errorf("%w: flag '%s'", ErrLocked, def.Key)
+	}
+	return nil
 }
 
 // Manager is the optional read/write management contract implemented by memory, database, redis,
@@ -82,7 +106,7 @@ type Manager interface {
 	// SetClientOverride sets or updates one client's override.
 	SetClientOverride(ctx context.Context, cx fw.Context, key string, clientID string, in ClientOverrideInput) (ManagedFlag, error)
 	// DeleteClientOverride removes one client's override.
-	DeleteClientOverride(ctx context.Context, cx fw.Context, key string, clientID string) (ManagedFlag, error)
+	DeleteClientOverride(ctx context.Context, cx fw.Context, key string, clientID string, in DeleteOverrideInput) (ManagedFlag, error)
 	// DeleteOrphan deletes a flag whose InCode is false.
 	DeleteOrphan(ctx context.Context, cx fw.Context, key string) error
 }

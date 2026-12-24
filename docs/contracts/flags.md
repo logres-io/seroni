@@ -253,6 +253,27 @@ the entire `flags` section is operators-only.
 | `deleteAdminFlagClientOverride` | `DELETE /api/admin/flags/{key}/clients/{clientId}` | `manage-client` (or `manage` for other clients/locks) | no (enforced in handler + lock check) |
 | `simulateAdminFlag` | `POST /api/admin/flags/{key}/simulate` | `manage` | **yes** |
 
+*Amended 2026-12-24 (owner ruling):*
+
+- **The store decides, at the write.** A change by somebody who is not an operator carries `asClient` (Go
+  `ClientOverrideInput.AsClient`, `DeleteOverrideInput.AsClient`), and the store refuses it unless the flag is
+  `CLIENT_MANAGED` and the override is not locked: in PostgreSQL while it holds the flag's row, in Redis under the
+  revision check of section 5. Before, only the admin service checked, ahead of the write, and an operator's lock
+  set in between was passed. The platform makes this check itself.
+- **Every change of section 7 has an audit row** in the database driver, in the change's own transaction (no row,
+  no change), when the application has the outbox: Go and Java see the table `outbox_messages` in the flags'
+  database at the start, TypeScript is given `postgresFlagsDriver(db, { application })`, Blood always writes it.
+  Entity type `FeatureFlag`, entity id the key, operation `UpdateFeatureFlag`, `SetFeatureFlagClientOverride`,
+  `DeleteFeatureFlagClientOverride` or `DeleteFeatureFlag`, and as data what was asked for: `killed`,
+  `defaultOverride`, `rules`; `clientId`, `value`, `subRules`, `locked`; `null` for a value that was cleared.
+  The start-up sync writes none. With the platform driver the platform writes the row. Redis has no transaction
+  with the outbox, so its driver writes none.
+- **Every change is one log line**, whatever the driver: `feature flag changed` at INFO with `operation`, `flag`,
+  `for_client`, `principal`, `operator` and `correlation_id`, never the value. A page of the application's own
+  that calls the manager directly calls `LogChange` (Go), `logChange` (TypeScript) too.
+
+Rust has no flag administration, so none of this applies to it.
+
 ## 8. Metrics and health
 
 - Counter `fw_flags_evaluations_total{flag,reason}` — incremented per evaluation.

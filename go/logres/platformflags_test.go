@@ -400,7 +400,7 @@ func TestPlatformFlagsManagerProxyOnBehalfOfAndErrors(t *testing.T) {
 	srv.overrideStatus = http.StatusForbidden
 	srv.overrideBody = `{"error":"FLAG_OPERATORS_ONLY","message":"Operators only"}`
 	srv.mu.Unlock()
-	if _, err := mgr.DeleteClientOverride(t.Context(), cx, "locating.enabled", "clt_0ACME"); !errors.Is(err, flags.ErrOperatorsOnly) {
+	if _, err := mgr.DeleteClientOverride(t.Context(), cx, "locating.enabled", "clt_0ACME", flags.DeleteOverrideInput{}); !errors.Is(err, flags.ErrOperatorsOnly) {
 		t.Fatalf("expected flags.ErrOperatorsOnly, got %v", err)
 	}
 }

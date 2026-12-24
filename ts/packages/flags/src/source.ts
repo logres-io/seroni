@@ -1,5 +1,7 @@
 import {
   ErrorKind,
+  err,
+  ok,
   serviceError,
   type Context,
   type Instant,
@@ -14,7 +16,7 @@ import type {
   Rule,
   Snapshot,
 } from "./eval.ts";
-import type { FlagDefinition, FlagValue } from "./flag.ts";
+import { Governance, type FlagDefinition, type FlagValue } from "./flag.ts";
 
 /** Standard error codes returned by feature-flag drivers and admin services. */
 export const FlagErrorCode = {
@@ -139,6 +141,32 @@ export interface ClientOverrideInput {
   readonly subRules?: readonly Rule[];
   readonly setSubRules?: boolean;
   readonly locked?: boolean;
+  /**
+   * Makes the change as an administrator of the client and not as an operator: the store refuses it
+   * unless the flag is `CLIENT_MANAGED`, and while an operator has locked the override. It checks both
+   * where it writes, so that a lock set at the same moment is never passed.
+   */
+  readonly asClient?: boolean;
+}
+
+/** How `FlagManager.deleteClientOverride` removes one client's override. */
+export interface DeleteOverrideInput {
+  /** `ClientOverrideInput`'s. */
+  readonly asClient?: boolean;
+}
+
+/** The check of a change with `asClient`, on the flag as it is at the moment of the write. */
+export function clientMayChange(
+  definition: FlagDefinition,
+  override: ClientOverride | undefined,
+): Result<void, ServiceError> {
+  if (definition.governance !== Governance.CLIENT_MANAGED) {
+    return err(flagOperatorsOnlyError(`flag '${definition.key}' is operators-only`));
+  }
+  if (override?.locked) {
+    return err(flagLockedError(`client override for '${definition.key}' is locked by an operator`));
+  }
+  return ok(undefined);
 }
 
 /** Optional read/write management contract implemented by memory, database, redis, and platform drivers. */
@@ -166,6 +194,7 @@ export interface FlagManager {
     ctx: Context,
     key: string,
     clientId: string,
+    input?: DeleteOverrideInput,
     signal?: AbortSignal,
   ): Promise<Result<ManagedFlag, ServiceError>>;
   deleteOrphan(

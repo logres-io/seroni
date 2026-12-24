@@ -30,6 +30,7 @@ import {
   flagUnavailableError,
   flagValidationError,
   type ClientOverrideInput,
+  type DeleteOverrideInput,
   type FlagManager,
   type FlagsDriver,
   type LoadSnapshotResult,
@@ -605,6 +606,8 @@ export class PlatformFlagStore implements SnapshotSource, FlagManager {
     ctx: Context,
     key: string,
     clientId: string,
+    // the platform makes the check of asClient itself, for every change made on behalf of somebody
+    _input?: DeleteOverrideInput,
     signal?: AbortSignal,
   ): Promise<Result<ManagedFlag, ServiceError>> {
     const hdrs = onBehalfHeaders(ctx);

@@ -396,7 +396,8 @@ public final class PlatformFlags {
     }
 
     @Override
-    public ManagedFlag deleteClientOverride(Context context, String key, String clientId) {
+    public ManagedFlag deleteClientOverride(Context context, String key, String clientId, boolean asClient) {
+      // the platform makes the check of asClient itself, for every change made on behalf of somebody
       String path =
           client.appPath() + "/flags/" + PlatformHttp.enc(key) + "/clients/" + PlatformHttp.enc(clientId);
       try {

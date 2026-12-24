@@ -27,7 +27,9 @@ import {
   cloneRules,
   flagNotFoundError,
   flagValidationError,
+  clientMayChange,
   type ClientOverrideInput,
+  type DeleteOverrideInput,
   type FlagManager,
   type FlagsDriver,
   type LoadSnapshotResult,
@@ -246,6 +248,10 @@ export class MemoryFlagStore implements SnapshotSource, FlagManager {
     }
 
     const prev = mf.state.clientOverrides[clientId] ?? {};
+    if (input.asClient) {
+      const may = clientMayChange(mf.definition, prev);
+      if (!may.ok) return may;
+    }
     const nextValue = input.clearValue
       ? undefined
       : input.setValue
@@ -277,9 +283,14 @@ export class MemoryFlagStore implements SnapshotSource, FlagManager {
     _ctx: Context,
     key: string,
     clientId: string,
+    input?: DeleteOverrideInput,
   ): Promise<Result<ManagedFlag, ServiceError>> {
     const mf = this.#flags.get(key);
     if (!mf) return err(flagNotFoundError(key));
+    if (input?.asClient) {
+      const may = clientMayChange(mf.definition, mf.state.clientOverrides[clientId]);
+      if (!may.ok) return may;
+    }
     delete mf.state.clientOverrides[clientId];
     mf.version += 1;
     mf.updatedAt = this.#clock.now();

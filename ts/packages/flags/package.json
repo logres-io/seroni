@@ -13,7 +13,8 @@
     "@seroni/core": "workspace:*",
     "@seroni/db": "workspace:*",
     "@seroni/httpclient": "workspace:*",
-    "@seroni/redis": "workspace:*"
+    "@seroni/redis": "workspace:*",
+    "@seroni/usecase": "workspace:*"
   },
   "devDependencies": {
     "@seroni/runtime": "workspace:*",

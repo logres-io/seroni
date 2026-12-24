@@ -262,6 +262,9 @@ public final class RedisFlagStore implements SnapshotSource, FlagManager {
       }
       Map<String, ClientOverride> overrides = new LinkedHashMap<>(mf.state().clientOverrides());
       ClientOverride prev = overrides.get(clientId);
+      if (in.asClient()) {
+        FlagManager.requireClientMayChange(mf.definition(), prev);
+      }
       @Nullable String alias = in.clientIdentifier() != null ? in.clientIdentifier() : (prev == null ? null : prev.clientIdentifier());
       boolean locked = in.locked() != null ? in.locked() : (prev != null && prev.locked());
       @Nullable Object val = in.clearValue() ? null : (in.setValue() ? in.value() : (prev == null ? null : prev.value()));
@@ -274,9 +277,12 @@ public final class RedisFlagStore implements SnapshotSource, FlagManager {
   }
 
   @Override
-  public ManagedFlag deleteClientOverride(Context context, String key, String clientId) {
+  public ManagedFlag deleteClientOverride(Context context, String key, String clientId, boolean asClient) {
     return change(key, mf -> {
       Map<String, ClientOverride> overrides = new LinkedHashMap<>(mf.state().clientOverrides());
+      if (asClient) {
+        FlagManager.requireClientMayChange(mf.definition(), overrides.get(clientId));
+      }
       overrides.remove(clientId);
       FlagState old = mf.state();
       FlagState nextState = new FlagState(old.key(), old.valueType(), old.killed(), old.defaultValue(), old.salt(), old.rules(), overrides);

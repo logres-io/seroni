@@ -237,6 +237,11 @@ func (f *Fake) SetClientOverride(_ context.Context, _ fw.Context, key, clientID 
 		mf.State.ClientOverrides = map[string]ClientOverride{}
 	}
 	ov := mf.State.ClientOverrides[clientID]
+	if in.AsClient {
+		if err := ClientMayChange(mf.Definition, ov); err != nil {
+			return ManagedFlag{}, err
+		}
+	}
 	if in.ClientIdentifier != "" {
 		ov.ClientIdentifier = in.ClientIdentifier
 	}
@@ -259,12 +264,17 @@ func (f *Fake) SetClientOverride(_ context.Context, _ fw.Context, key, clientID 
 }
 
 // DeleteClientOverride implements Manager.
-func (f *Fake) DeleteClientOverride(_ context.Context, _ fw.Context, key, clientID string) (ManagedFlag, error) {
+func (f *Fake) DeleteClientOverride(_ context.Context, _ fw.Context, key, clientID string, in DeleteOverrideInput) (ManagedFlag, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	mf, ok := f.flags[key]
 	if !ok {
 		return ManagedFlag{}, ErrNotFound
+	}
+	if in.AsClient {
+		if err := ClientMayChange(mf.Definition, mf.State.ClientOverrides[clientID]); err != nil {
+			return ManagedFlag{}, err
+		}
 	}
 	delete(mf.State.ClientOverrides, clientID)
 	mf.Version++

@@ -176,7 +176,14 @@ public final class FlagModel {
     }
   }
 
-  /** Per-client override update request. */
+  /**
+   * Per-client override update request.
+   *
+   * @param asClient makes the change as an administrator of the client and not as an operator: the
+   *     store refuses it unless the flag is {@code CLIENT_MANAGED}, and while an operator has locked
+   *     the override. It checks both where it writes, so that a lock set at the same moment is never
+   *     passed
+   */
   public record ClientOverrideInput(
       @Nullable String clientIdentifier,
       @Nullable Object value,
@@ -184,9 +191,22 @@ public final class FlagModel {
       boolean clearValue,
       List<Rule> subRules,
       boolean setSubRules,
-      @Nullable Boolean locked) {
+      @Nullable Boolean locked,
+      boolean asClient) {
     public ClientOverrideInput {
       subRules = List.copyOf(subRules);
+    }
+
+    /** An operator's change. */
+    public ClientOverrideInput(
+        @Nullable String clientIdentifier,
+        @Nullable Object value,
+        boolean setValue,
+        boolean clearValue,
+        List<Rule> subRules,
+        boolean setSubRules,
+        @Nullable Boolean locked) {
+      this(clientIdentifier, value, setValue, clearValue, subRules, setSubRules, locked, false);
     }
   }
 
