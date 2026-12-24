@@ -136,6 +136,7 @@ pub fn revoke_about(reference: str) -> seroni.data.ModuleStep fails { Unfit } {
 priv fn revocation(id: str, reference: str) -> seroni.data.ModuleStep { seroni.data.ModuleStep { module: MODULE, action: "revoke", data: std.json.encode(Revoke { id: id.clone(), reference: reference.clone() }) } }
 
 priv const MODULE: str = "document-links"
+priv fn outer_committed(step: seroni.data.ModuleStep) needs { seroni.data.Modules } { seroni.data.Modules.committed(step) }
 priv fn outer(mut tx: pg.Conn, cx: seroni.Context, step: seroni.data.ModuleStep) needs { seroni.data.Modules } fails { seroni.Error } { seroni.data.Modules.apply(mut tx, cx, step)? }
 
 /// Does the steps of links, and gives every other step to the `Modules` provided around it.
@@ -147,6 +148,7 @@ pub layer Steps: seroni.data.Modules needs { seroni.data.Modules, seroni.http.Re
         if step.action == "revoke" { return end(mut tx, cx, std.json.decode<Revoke>(step.data) catch { _ => fail malformed.clone() })? }
         fail malformed.clone()
     }
+    fn committed(step: seroni.data.ModuleStep) { outer_committed(step) }
 }
 /// Outside a use case: stores the link in your transaction, the one that also writes the message.
 pub fn write(mut tx: pg.Conn, cx: seroni.Context, k: Link) needs { seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { seroni.Error } { store(mut tx, cx, k.row)? }

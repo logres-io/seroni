@@ -25,10 +25,11 @@ writes, because the port is not released.
 | `flags` (`seroni.flags`), `flags-database` | feature flags: what the code declares, the rules by which an operator changes it, the PostgreSQL tables every language shares, and the API to change them |
 | `redis` (`seroni.redis`) | rate limits, locks and feature flags that replicas share, in Redis or Valkey |
 | `logres` (`seroni.logres`) | what the platform sends: signed deliveries of events and jobs, work done once for each job, scheduled jobs, the definitions that `sync` sends, the service's own account; topics and tickets for push |
-| `logres-settings` (`seroni.logres.settings`) | the `push.*` and `workflow.*` settings |
+| `logres-settings` (`seroni.logres.settings`) | the `push.*`, `workflow.*` and `metering.*` settings |
 | `workflow` (`seroni.workflow`) | durable workflows in PostgreSQL: the states, their diagram, the engine, the repair |
 | `logres-workflows` (`seroni.logres.workflows`) | the routes of the platform's wake-ups and of signed webhook links, the operators' API, and the repair beside the server |
 | `process` (`seroni.process`) | process managers: flows that events of many systems move on; the graph, its diagram and the decisions |
+| `metering` (`seroni.metering`) | what each client uses: records written with the change, and quota checks before the work |
 | `longrun` (`seroni.longrun`) | long-running operations: work that a request starts and a person waits for, in steps, with progress, a cancel and a result |
 | `logres-longruns` (`seroni.logres.longruns`) | the route of the platform's jobs for them, and a run on a page |
 | `mcp` (`seroni.mcp`) | chosen routes as tools for AI agents, over the Model Context Protocol |
@@ -562,6 +563,33 @@ A scenario is a place where each client may have a flow of its own. Declare it i
 `seroni.logres.candidates` lists the flows a client may choose, `choose_flow` takes one and `default_flow` goes back. Check first
 that the person may change this client's settings: these calls act as the service. Instances under way end on the flow they have.
 
+## Metering and quotas
+
+A meter counts what a client uses, such as orders placed or bytes stored. The platform adds it up for each client and month, and may
+hold a quota (`docs/contracts/metering.md`). Declare a `seroni.metering.Meter` in a function, and give it to the definitions'
+`meters` and to `seroni.logres.settings.metering_of`. Its code starts with the application; code and unit never change once
+something is recorded. `examples/orders` counts every order.
+
+```blood
+// In execute: counted when the change is committed, and not at all when it is not.
+plan.step(seroni.metering.record(orders_placed(), 1, cmd.id))
+// In the route, before the work: 429 QUOTA_EXCEEDED with Retry-After, or 503.
+seroni.metering.check(cx, orders_placed(), 1, .Allow)?.or_refuse()?
+```
+
+- The last argument of `record` says what it was for, by an id. Never put a person there: the platform keeps it as written.
+- `.Allow` and `.Refuse` say what happens when the platform cannot be asked. There is no default: it is a decision of the business.
+- A check is advice. Two at one moment may both be allowed, and an answer is used again for `metering.check.cache-ttl` (10 s). A
+  limit that must hold exactly belongs in your own data. An allowed check is no permission either.
+- A use case never fails because of a quota, but a meter that is not declared, a quantity under 1 or over 10^12 and a context without a
+  client are mistakes, and undo it.
+
+Provide `seroni.metering.Steps(meters)` after the other layers of steps, `seroni.logres.Quotas(platform)` and
+`seroni.metering.Checks.Live(meters)`; fork `seroni.metering.keep_counting(meters, pool, stop)` beside the server, and give
+`meters.loops()` to `LoopsCheck`. The loop finds records that the platform refused, and logs and counts each once in
+`fw_usage_refused_total`. With `metering.driver` `log`, for your own machine only, it logs what is recorded instead of sending it, and
+every check is allowed.
+
 ## Long-running operations
 
 An export or an import takes longer than a request may, and somebody waits for it. A route starts it, answers `202` with where to
@@ -946,6 +974,7 @@ A test provides `seroni.trace.Spans.None`.
 | `workflows/ledger.json`, `workflows/tokens.json`, `workflows/mermaid.json` | every run and case | |
 | `workflows/failures.json` | all 11 runs | where another language's handler panics, this one fails |
 | `process/*` | the four diagrams and graphs byte for byte, and the list of problems | |
+| `outbox/outbox-usage.json` | the three payloads, and the refused meters, quantities and clients | a record's id and instant are never the caller's, a context always has a correlation id, and no record has a message group |
 | `partitions/bounds.json` | every case | |
 | `document-links/links.json` | every case | |
 | `filesign/fcsig-v1.json`, `zip-v1.json` | all 21 cases, 8 with another result | the policies `hybrid` and `pq` accept nothing without ML-DSA-65, so four genuine and four wrong files are refused with `policy_not_met`. The wrong ones are refused for the right reason under `classical` |
@@ -979,6 +1008,7 @@ A test provides `seroni.trace.Spans.None`.
   `std.tasks.scope_cancelled()`.
 - **Signed questions for process managers do not arrive yet.** Logres signs them unlike its other deliveries, with a dot between the
   time and the body, so every service refuses them with a 401, in the other languages too. That is for Logres to correct.
+- **`fw_usage_recorded_total` counts a joined use case when it ends**, though its caller may still roll back. The rows are right.
 - **A step of a long run must not trap, and must stop by itself**, for the same reasons.
 - **Of long-running operations:** the page asks every 15 seconds where the other languages hold a stream, so there is no
   `GET {prefix}/long-runs/{id}/live`.

@@ -6,6 +6,7 @@ Package {
     test_caps: [.Clock, .Random, .Fs, .Env, .Net, .Process, .Stdio, .Tty, .Scheduler]
     deps: [
         Dep { name: "seroni.config", caps: [.Env, .Fs] }
+        Dep { name: "seroni.metering", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
         Dep { name: "seroni.workflow", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
         Dep { name: "seroni.logres.workflows", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
         Dep { name: "seroni.logres", caps: [.Clock, .Fs, .Net, .Random, .Scheduler, .Process, .Stdio] }

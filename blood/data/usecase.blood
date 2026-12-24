@@ -161,6 +161,7 @@ priv fn attempt_once<L, C: Command + UseCase<L>>(mut db: pg.Conn, cx: seroni.Con
     if !joined && done != "COMMIT" { fail Stop.Refused(seroni.internal("COMMIT", "the server answered $done")) }
     open = false
     for o in mails { seroni.mail.after_commit(o) }
+    for s in plan.steps { Modules.committed(s) }
     .Some(plan.events[0].clone())
 }
 

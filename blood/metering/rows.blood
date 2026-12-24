@@ -1,0 +1,93 @@
+/// The loop beside the server: it counts the records that the platform refused, or, with the log driver, says what is
+/// recorded in place of sending it (metering contract, sections 4 and 8).
+namespace seroni.metering
+
+/// The loop that `keep_counting` is, for `seroni.background.LoopsCheck`; none when there is nothing to look for.
+pub fn Meters.loops(m: Meters) -> Vec<str> { if m.driver == .Log { ["metering-log"] } else if m.refusals_ms > 0 { ["metering-refusals"] } else { [] } }
+priv const LEASE_MS: i64 = 60000
+
+/// Marks the refused rows that were not counted yet, and gives them. The status and the text of the platform stay as they are.
+priv const TAKE_REFUSED: str = r"UPDATE outbox_messages o SET headers = COALESCE(o.headers, '{}'::jsonb) || jsonb_build_object('fw-usage-refusal-counted', $1::text)
+    FROM (SELECT id FROM outbox_messages WHERE type = 'USAGE' AND status IN (2, 5) AND headers -> 'fw-usage-refusal-counted' IS NULL
+        ORDER BY created_at, id LIMIT 200 FOR UPDATE SKIP LOCKED) r
+    WHERE o.id = r.id RETURNING o.id, o.status, COALESCE(o.error_message, ''), o.payload, COALESCE(o.client_id, '')"
+/// Marks the rows handled, as the platform's processor marks what it has sent.
+priv const TAKE_ALL: str = r"UPDATE outbox_messages SET status = 1, updated_at = $1::timestamptz WHERE id IN (
+    SELECT id FROM outbox_messages WHERE type = 'USAGE' AND status = 0 ORDER BY created_at, id LIMIT 500 FOR UPDATE SKIP LOCKED) RETURNING id, payload"
+
+/// Looks until `stop`. One instance does at a time for the refused records.
+pub fn keep_counting(m: Meters, pool: sql.pg.Pool, stop: std.sync.WaitFlag) needs {
+    seroni.locks.Locks, seroni.background.Loops, seroni.metrics.Metrics, seroni.http.RequestLog, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} {
+    let every = if m.driver == .Log { 1000i64 } else { m.refusals_ms }
+    if every <= 0 { return }
+    let name = m.loops()[0].clone()
+    // A tenth more or less, so that the copies of a service do not all look at once.
+    while !stop.wait_timeout((every * 9 / 10 + (std.sys.Clock.now() % (every / 5 + 1).to_u64()).to_i64()).to_u64() * 1000000) {
+        if m.driver == .Log { counted_pass(m, name, pool); continue }
+        let began = seroni.background.began()
+        let took = seroni.locks.Locks.take(seroni.locks.service_key("fw-metering-refusals"), LEASE_MS) catch { e => {
+            seroni.http.RequestLog.line("warning refused usage was not counted: ${e.why}")
+            seroni.background.finished(name, false, began)
+            continue
+        } }
+        let lease = match took { .Some(l) => l.clone(), .None => { seroni.background.skipped(name); continue } }
+        counted_pass(m, name, pool)
+        let _ = try seroni.locks.Locks.release(lease)
+    }
+}
+
+priv fn counted_pass(m: Meters, name: str, pool: sql.pg.Pool) needs {
+    seroni.background.Loops, seroni.metrics.Metrics, seroni.http.RequestLog, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} {
+    let began = seroni.background.began()
+    let done = try pass(m, pool)
+    if done is .Err(e) { seroni.http.RequestLog.line("error the outbox was not searched for usage: ${e.why}") }
+    seroni.background.finished(name, done is .Ok(_), began)
+}
+
+/// One look at the outbox. It gives how many rows it dealt with.
+pub fn pass(m: Meters, pool: sql.pg.Pool) -> u64 needs {
+    seroni.metrics.Metrics, seroni.http.RequestLog, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} fails { seroni.data.NotAsked } {
+    let now = seroni.instant_text(std.sys.Clock.wall())
+    let rows = seroni.data.ask(pool, seroni.data.Statement.new(if m.driver == .Log { TAKE_ALL } else { TAKE_REFUSED }).bind(now))?
+    for r in rows {
+        if m.driver == .Log {
+            let id = r.text(0) ?? ""
+            let c = std.json.Cursor.new(r.text(1) ?? "")
+            seroni.http.RequestLog.line("info usage recorded: meter=${c.str_or("meter", "") ?? ""} quantity=${c.i64_or("quantity", 0) ?? 0} client=${c.str_or("clientCode", "") ?? ""} id=$id")
+            continue
+        }
+        let meter = m.known_meter(r.text(3) ?? "")
+        let code = refusal_code(r.text(2) ?? "")
+        seroni.metrics.Metrics.count("fw_usage_refused_total", [meter.clone(), code.clone()], 1)
+        let status = if (r.i64(1) ?? 0) == 5 { "FORBIDDEN" } else { "BAD_REQUEST" }
+        seroni.http.RequestLog.line("error the platform refused a record of usage, which is a mistake of this service; it is kept and not sent again: id=${r.text(0) ?? ""} meter=$meter code=$code status=$status client=${r.text(4) ?? ""}")
+    }
+    rows.len()
+}
+
+/// A meter that the service does not have is no label of a metric.
+priv fn Meters.known_meter(m: Meters, payload: str) -> str {
+    let code = std.json.Cursor.new(payload).str_or("meter", "") ?? ""
+    for x in m.all { if x.code == code { return code } }
+    "undeclared"
+}
+
+/// The word in capitals before the first colon, after what the processor puts before it in brackets. The rest is the
+/// platform's text, and is never used.
+priv fn refusal_code(message: str) -> str {
+    let rest = message.clone()
+    for _ in 0..3 {
+        if !rest.starts_with("[") { break }
+        rest = (rest.split_once("] ") catch { _ => break }).after.clone()
+    }
+    let word = (rest.split_once(":") catch { _ => return "UNKNOWN" }).before.clone()
+    if word.is_empty() || word.len() > 64 || word.byte(0) < 'A' || word.byte(0) > 'Z' { return "UNKNOWN" }
+    for i in 0..word.len() {
+        let b = word.byte(i)
+        if !((b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_') { return "UNKNOWN" }
+    }
+    word
+}

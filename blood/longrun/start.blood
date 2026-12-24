@@ -15,6 +15,7 @@ pub fn start<P: std.Json>(kind: str, run: str, params: P) -> seroni.data.ModuleS
     seroni.data.ModuleStep { module: "longrun", action: "start", data: std.json.encode(s), entity: "LongRun", id: run.clone() }
 }
 
+priv fn outer_committed(step: seroni.data.ModuleStep) needs { seroni.data.Modules } { seroni.data.Modules.committed(step) }
 priv fn outer(mut tx: pg.Conn, cx: seroni.Context, step: seroni.data.ModuleStep) needs { seroni.data.Modules } fails { seroni.Error } { seroni.data.Modules.apply(mut tx, cx, step)? }
 
 /// Does the starts of plans. Provide it where the use cases run, after the layers of other packages with steps.
@@ -25,6 +26,7 @@ pub layer Steps(r: LongRuns): seroni.data.Modules needs { seroni.data.Modules, s
         if step.action != "start" { fail malformed.clone() }
         begin(r, mut tx, cx, std.json.decode<Start>(step.data) catch { _ => fail malformed.clone() })?
     }
+    fn committed(step: seroni.data.ModuleStep) { outer_committed(step) }
 }
 
 /// One start of a client and kind at a time, so that the count is right.

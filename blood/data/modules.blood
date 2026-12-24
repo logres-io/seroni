@@ -18,6 +18,9 @@ pub struct ModuleStep {
 /// Does the steps of plans. A refusal undoes the whole use case.
 pub shareable service Modules default Modules.None {
     fn apply(mut tx: pg.Conn, cx: seroni.Context, step: ModuleStep) fails { seroni.Error }
+    /// The change that `step` belongs to is committed. It is for counting: nothing can be refused any more. A joined run
+    /// says it when it ends, though its caller may still roll back.
+    fn committed(step: ModuleStep)
 }
 
 /// No package has steps.
@@ -25,4 +28,5 @@ pub layer Modules.None: Modules {
     fn apply(mut _tx: pg.Conn, _cx: seroni.Context, step: ModuleStep) fails { seroni.Error } {
         fail seroni.internal("NO_MODULE", "nothing here does the step ${step.module} ${step.action}: provide the package's layer of seroni.data.Modules")
     }
+    fn committed(_step: ModuleStep) {}
 }

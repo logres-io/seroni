@@ -1,0 +1,232 @@
+/// Recording and refusals on a real PostgreSQL (`SERONI_TEST_DATABASE_URL`), and the checks with a platform of their own.
+namespace seroni.metering
+
+priv const T0: str = "2026-12-04T10:15:30Z"
+priv fn placed() -> Meter { Meter { code: "shop:sales:order:placed", name: "Orders placed", unit: "count" } }
+priv fn meters() -> Meters { Meters { application: "shop", all: [placed()] } }
+priv fn someone() -> seroni.Context { seroni.Context { client: "acme", correlation: "corr-1", principal: .Some("prn_1") } }
+
+test "the payloads are those of the platform's SDK, and what it refuses is refused" {
+    provide { std.sys.Host } {
+        let all = std.json.Cursor.new(std.sys.Fs.read_text("../conformance/outbox/outbox-usage.json")?)
+        let n: u64 = 0
+        let cases = all.field("cases")?
+        while cases.next_elem()? is .Some(c) {
+            let u = c.field("usage")?
+            let got = usage_payload(u.field("id")?.as_str()?, u.field("meter")?.as_str()?, u.field("quantity")?.as_i64()?, std.time.parse_rfc3339(u.field("occurredAt")?.as_str()?)?,
+                u.str_or("clientCode", c.field("writerClientCode")?.as_str()?)?, u.field("correlationId")?.as_str()?, u.str_or("reference", "")?)
+            assert got == c.field("row")?.field("payload")?.as_str()?
+            n += 1
+        }
+        assert n == 3
+        let invalid = all.field("invalid")?
+        let seen: Map<str, u64> = Map.new()
+        while invalid.next_elem()? is .Some(c) {
+            let u = c.field("usage")?
+            let code = c.field("code")?.as_str()?
+            seen.insert(code.clone(), (seen.lookup(code) ?? 0) + 1)
+            let meter = Meter { code: u.field("meter")?.as_str()?, name: "A", unit: "count" }
+            if code == "METER_INVALID" { assert !meter.problems("shop").is_empty(); continue }
+            // The id and the instant are never the caller's here, and a context always has a correlation id.
+            if code != "QUANTITY_INVALID" && code != "CLIENT_INVALID" { continue }
+            let cx = seroni.Context { client: u.str_or("clientCode", c.field("writerClientCode")?.as_str()?)?, correlation: "c" }
+            assert (try may_use(Meters { application: "shop", all: [meter.clone()] }, cx, meter, u.field("quantity")?.as_i64()?)) is .Err(_)
+        }
+        assert (seen.lookup("METER_INVALID") ?? 0) >= 3 && seen.lookup("QUANTITY_INVALID") == .Some(3) && seen.lookup("CLIENT_INVALID") == .Some(3)
+    }
+}
+
+test "what is wrong with meters and their settings is said together" {
+    assert meters().problems(false) == []
+    let m = Meters { application: "shop", all: [placed(), placed(), Meter { code: "files:a:b:c", name: " ", unit: "Bytes" }], driver: .Log, cache_ms: 300001, wait_ms: 10, refusals_ms: 5000 }
+    let all = m.problems(false)
+    assert all.len() == 8 && all[0].contains("declared twice") && all[1].contains("start with the application 'shop'")
+    assert m.problems(true).len() == 7
+    m.refusals_ms = 0
+    assert m.problems(true).len() == 6
+    assert [refusal_code(x) for x in ["METER_NOT_FOUND: no meter", "[blocking] [skipped by operator] PAYLOAD_TOO_LARGE: x", "no code: here", "", "[x", "A-B: c"]]
+        == ["METER_NOT_FOUND", "PAYLOAD_TOO_LARGE", "UNKNOWN", "UNKNOWN", "UNKNOWN", "UNKNOWN"]
+}
+
+// ---- checks ----
+
+/// Answers by the meter's quota of 10 in this hour, of which `used` counts; and notes every question.
+priv shareable service Desk {
+    fn answers(what: str)
+    fn asked() -> Vec<str>
+}
+priv struct Notes { what: str = "free", asked: Vec<str> = [] }
+layer Desk.One: Desk, Quotas needs { std.sys.Clock } {
+    let now: std.sync.Shared<std.sync.Mutex<Notes>> = std.sync.Shared.new_mutex<Notes>(Notes {})
+    fn answers(what: str) { std.sync.Shared.with_mutex(now, { mut d => d.what = what.clone() }) }
+    fn asked() -> Vec<str> { std.sync.Shared.with_mutex(now, { d => d.asked.clone() }) }
+    fn ask(_cx: seroni.Context, q: Question, wait_ms: i64) -> Reply fails { Unasked } {
+        let what = std.sync.Shared.with_mutex(now, { mut d => { d.asked.push("${q.client} ${q.quantity} $wait_ms"); d.what.clone() } })
+        let until = std.time.parse_rfc3339("2026-12-04T11:00:00Z") catch { _ => fail Unasked { why: "time" } }
+        if what == "down" { fail Unasked { why: "no answer" } }
+        if what == "unknown" { fail Unasked { why: "refused", status: 404, code: "METER_NOT_FOUND" } }
+        if what == "free" { return .NoQuota }
+        let used = if what == "7" { 7i64 } else { 10i64 }
+        if used + q.quantity > 10 { .Past { quota: 10, used, window: "HOUR", until } } else { .Within(Room { remaining: 10 - used - q.quantity, window: "HOUR", until }) }
+    }
+}
+/// What was logged.
+priv shareable service Said { fn lines() -> Vec<str> }
+layer Said.Kept: Said, seroni.http.RequestLog {
+    let all: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex<Vec<str>>([])
+    fn line(text: str) { std.sync.Shared.with_mutex(all, { mut l => l.push(text.clone()) }) }
+    fn lines() -> Vec<str> { std.sync.Shared.with_mutex(all, { l => l.clone() }) }
+}
+
+priv fn ask(n: i64) -> Answer needs { Checks } fails { seroni.Error } { check(someone(), placed(), n, .Refuse)? }
+
+test "a check asks once in a while, and asks again when its answer cannot tell" {
+    provide { std.sys.Host, Said.Kept, seroni.metrics.Metrics.Memory(metrics(), 100) } { provide { seroni.http.StoppedClock(std.time.parse_rfc3339(T0)?) } { provide { Desk.One } { provide { Checks.Live(meters()) } {
+        assert ask(5)? == .Allowed(.None) && ask(900)? == .Allowed(.None) && Desk.asked() == ["acme 5 500"]
+        // The time is up.
+        seroni.http.Hands.turn(10000)
+        Desk.answers("7")
+        let .Allowed(.Some(room)) = ask(1)? else { assert false; return }
+        let .Allowed(.Some(less)) = ask(3)? else { assert false; return }
+        assert (room.remaining, less.remaining, Desk.asked().len()) == (2, 0, 2)
+        // Four are more than the three that are left, so the platform is asked, and its no answers for four but not for two.
+        let .Exceeded(over) = ask(4)? else { assert false; return }
+        assert (over.quota, over.used, over.retry_after_ms) == (10, 7, 2660000) && over.window == "HOUR" && Desk.asked().len() == 3
+        assert ask(4)? is .Exceeded(_) && Desk.asked().len() == 3 && ask(2)? is .Allowed(_) && Desk.asked().len() == 4
+        let .Some(r) = Answer.Exceeded(over).refusal() else { assert false; return }
+        assert (r.status, r.code.clone(), r.headers.clone()) == (429, "QUOTA_EXCEEDED", [("Retry-After", "2660")]) && [d.value.clone() for d in r.details] == ["shop:sales:order:placed", "HOUR", "2026-12-04T11:00:00Z"]
+        // Another client's answer is its own.
+        let other = someone()
+        other.client = "globex"
+        let _ = check(other, placed(), 1, .Refuse)?
+        assert Desk.asked().len() == 5
+        // An answer of no lasts at most until its window ends.
+        Desk.answers("10")
+        seroni.http.Hands.turn(2654000)
+        assert ask(1)? is .Exceeded(_)
+        seroni.http.Hands.turn(7000)
+        Desk.answers("free")
+        assert ask(1)? == .Allowed(.None)
+        let text = seroni.metrics.Metrics.text() ?? ""
+        assert text.contains("fw_usage_checks_total{meter=\"shop:sales:order:placed\",outcome=\"exceeded_cached\"} 1") && text.contains("outcome=\"allowed_cached\"} 2")
+        assert Said.lines()[0] == "info a quota is used up: meter=shop:sales:order:placed window=HOUR client=acme"
+    } } } }
+}
+
+test "a platform that does not answer: the check says what then" {
+    provide { std.sys.Host, Said.Kept, seroni.metrics.Metrics.Memory(metrics(), 100) } { provide { seroni.http.StoppedClock(std.time.parse_rfc3339(T0)?) } { provide { Desk.One } {
+        provide { Checks.Live(meters()) } {
+            Desk.answers("down")
+            assert check(someone(), placed(), 1, .Allow)? == .Allowed(.None)
+            let no = check(someone(), placed(), 1, .Refuse)?
+            // Nothing of it is remembered.
+            assert no == .Unavailable("shop:sales:order:placed") && Desk.asked().len() == 2
+            let .Err(r) = try no.or_refuse() else { assert false; return }
+            assert (r.status, r.code.clone(), r.headers.clone()) == (503, "UNAVAILABLE", [("Retry-After", "1")])
+            Desk.answers("unknown")
+            let _ = check(someone(), placed(), 1, .Allow)?
+            let lines = Said.lines()
+            assert lines[0].starts_with("warning ") && lines[2].starts_with("error ") && lines[2].contains("status=404 code=METER_NOT_FOUND")
+            // Mistakes of the service.
+            let nobody = seroni.Context { client: seroni.PLATFORM_CLIENT, correlation: "c" }
+            let pages = Meter { code: "shop:sales:order:placed", name: "Orders placed", unit: "pages" }
+            assert (try check(nobody, placed(), 1, .Allow)) is .Err(_) && (try check(someone(), pages, 1, .Allow)) is .Err(_) && (try check(someone(), placed(), 0, .Allow)) is .Err(_)
+        }
+        let local = meters()
+        local.driver = .Log
+        let before = Desk.asked().len()
+        provide { Checks.Live(local) } { assert check(someone(), placed(), 1, .Refuse)? == .Allowed(.None) && Desk.asked().len() == before }
+    } } }
+}
+
+// ---- records ----
+
+priv struct Place { steps: Vec<seroni.data.ModuleStep> }
+impl seroni.data.Command for Place {
+    fn name(_c: Self) -> str { "place" }
+    fn validate(_c: Self) fails { seroni.Error } {}
+    fn authorize(_c: Self, _cx: seroni.Context) fails { seroni.Error } {}
+    fn load(_c: Self, _cx: seroni.Context) -> Vec<seroni.data.Statement> { [] }
+    fn audit_data(_c: Self) -> Option<str> { .None }
+}
+impl seroni.data.UseCase<()> for Place {
+    fn loaded(_c: Self, _rows: [Vec<seroni.data.Row>]) -> () fails { seroni.Error } {}
+    fn authorize_loaded(_c: Self, _cx: seroni.Context, _r: ()) fails { seroni.Error } {}
+    fn execute(c: Self, _cx: seroni.Context, _r: ()) -> seroni.data.Decision fails { seroni.Error } {
+        let plan = seroni.data.Plan.new(seroni.data.Event.new("shop:sales:order:placed", "ord_1", 1i64))
+        for s in c.steps { plan = plan.step(s.clone()) }
+        .Commit(plan)
+    }
+}
+priv fn place(pool: sql.pg.Pool, cx: seroni.Context, steps: Vec<seroni.data.ModuleStep>)
+    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, seroni.Ids, seroni.metrics.Metrics } fails { seroni.Error } {
+    let lease = pool.acquire() catch { e => fail seroni.internal("POOL", "$e") }
+    defer sql.pg.Pool.release(pool, move lease)
+    provide { seroni.data.Phases.Unwatched, seroni.mail.Mailer.None, seroni.trace.Spans.None } { provide { seroni.data.Modules.None } { provide { Steps(meters()) } {
+        let _ = seroni.data.run<(), Place>(mut lease.conn, cx, Place { steps: steps.clone() }, seroni.data.ConflictPolicy.fail_fast())?
+    } } }
+}
+priv fn all_rows(pool: sql.pg.Pool, text: str) -> Vec<str> needs { seroni.metrics.Metrics, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { seroni.data.NotAsked } {
+    [std.text.join([c.clone() ?? "-" for c in r.cells], "|") for r in seroni.data.ask(pool, seroni.data.Statement.new(text))?]
+}
+priv fn fresh(name: str) -> sql.pg.Pool needs { std.sys.Env, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { seroni.Error } {
+    let config = pg.Config.from_url(std.sys.Env.var("SERONI_TEST_DATABASE_URL") ?? "postgres://spike:spike@127.0.0.1:55439/spike?sslmode=disable") catch { e => fail seroni.internal("URL", "$e") }
+    {
+        let first = pg.connect(config) catch { e => fail seroni.internal("SQL", "$e") }
+        defer pg.Conn.close(move first)
+        for s in ["SET client_min_messages = warning", "DROP DATABASE IF EXISTS $name WITH (FORCE)", "CREATE DATABASE $name"] { let _ = first.simple_query(s) catch { e => fail seroni.internal("SQL", "$e") } }
+    }
+    config.database = name.clone()
+    let pool = sql.pg.Pool.open(sql.pg.PoolConfig.from_pg(config)) catch { e => fail seroni.internal("POOL", "$e") }
+    errdefer { sql.pg.Pool.close(move pool) }
+    {
+        let lease = pool.acquire() catch { e => fail seroni.internal("POOL", "$e") }
+        defer sql.pg.Pool.release(pool, move lease)
+        let _ = seroni.data.migrate(mut lease.conn, seroni.data.outbox_migrations()) catch { e => fail seroni.internal("MIGRATE", "$e") }
+    }
+    pool
+}
+priv const RECORDED: str = "fw_usage_recorded_total{meter=\"shop:sales:order:placed\"} "
+
+test "usage is recorded with the change, and not without it" {
+    provide { std.sys.Host, seroni.metrics.Metrics.Memory(metrics(), 100) } { provide { seroni.http.StoppedClock(std.time.parse_rfc3339(T0)?) } { provide { seroni.Ids.Live } {
+        let pool = fresh("mt_record")?
+        defer sql.pg.Pool.close(move pool)
+        place(pool, someone(), [record(placed(), 3, "ord_1"), record(placed(), 1)])?
+        let shape = "SELECT payload::jsonb->>'id' = id, message_group, client_id, status, payload::jsonb->>'quantity', payload::jsonb->>'occurredAt', payload::jsonb->>'clientCode', payload::jsonb->>'reference' FROM outbox_messages WHERE type = 'USAGE' ORDER BY id"
+        assert all_rows(pool, shape)? == ["t|-|acme|0|3|2026-12-04T10:15:30Z|acme|ord_1", "t|-|acme|0|1|2026-12-04T10:15:30Z|acme|-"]
+        assert (seroni.metrics.Metrics.text() ?? "").contains("${RECORDED}2")
+        // Each of these undoes the whole use case, with the good record before it.
+        let far = someone()
+        far.correlation = "c".repeat(101)
+        for (cx, bad) in [
+            (someone(), record(placed(), 0)), (someone(), record(placed(), MAX_QUANTITY + 1)), (someone(), record(placed(), 1, "r".repeat(201))), (far.clone(), record(placed(), 1)),
+            (someone(), record(Meter { code: "shop:sales:order:other", name: "O", unit: "count" }, 1)), (someone(), seroni.data.ModuleStep { module: "metering", action: "forget", data: "{}" }),
+            (someone(), seroni.data.ModuleStep { module: "other", action: "x", data: "{}" }),
+        ] { assert (try place(pool, cx, [record(placed(), 1), bad.clone()])) is .Err(_) }
+        assert all_rows(pool, "SELECT count(*) FROM outbox_messages")? == ["4"] && (seroni.metrics.Metrics.text() ?? "").contains("${RECORDED}2")
+    } } }
+}
+
+test "a refused record is counted once, and the platform's words stay as they are" {
+    provide { std.sys.Host, Said.Kept, seroni.metrics.Metrics.Memory(metrics(), 100) } { provide { seroni.http.StoppedClock(std.time.parse_rfc3339(T0)?) } { provide { seroni.Ids.Live } {
+        let pool = fresh("mt_refused")?
+        defer sql.pg.Pool.close(move pool)
+        place(pool, someone(), [record(placed(), 1, "one"), record(placed(), 1, "two"), record(placed(), 1, "three"), record(placed(), 1, "four")])?
+        let _ = all_rows(pool, "UPDATE outbox_messages SET status = 2, headers = '{\"traceparent\": \"t\"}', error_message = '[blocking] METER_NOT_FOUND: Ada has none' WHERE payload LIKE '%one%'")?
+        let _ = all_rows(pool, "UPDATE outbox_messages SET status = 5, error_message = 'nothing', payload = '{\"meter\": \"elsewhere\"}' WHERE payload LIKE '%\"two%'")?
+        // One that failed for a while is not refused.
+        let _ = all_rows(pool, "UPDATE outbox_messages SET status = 3 WHERE payload LIKE '%three%'")?
+        assert (pass(meters(), pool)?, pass(meters(), pool)?) == (2, 0)
+        let text = seroni.metrics.Metrics.text() ?? ""
+        assert text.contains("fw_usage_refused_total{meter=\"shop:sales:order:placed\",code=\"METER_NOT_FOUND\"} 1") && text.contains("fw_usage_refused_total{meter=\"undeclared\",code=\"UNKNOWN\"} 1")
+        assert all_rows(pool, "SELECT status, error_message, headers->>'traceparent', headers->>'fw-usage-refusal-counted' FROM outbox_messages WHERE status = 2")? == ["2|[blocking] METER_NOT_FOUND: Ada has none|t|2026-12-04T10:15:30Z"]
+        assert Said.lines().len() == 2 && Said.lines()[0].contains("code=METER_NOT_FOUND status=BAD_REQUEST client=acme") && !Said.lines()[0].contains("Ada")
+        // With the log driver, what waits is said and is done.
+        let local = meters()
+        local.driver = .Log
+        assert (pass(local, pool)?, pass(local, pool)?) == (1, 0)
+        assert Said.lines()[2].starts_with("info usage recorded: meter=shop:sales:order:placed quantity=1 client=acme id=")
+        assert all_rows(pool, "SELECT string_agg(status::text, ',' ORDER BY status) FROM outbox_messages WHERE type = 'USAGE'")? == ["1,2,3,5"]
+    } } }
+}

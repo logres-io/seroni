@@ -18,6 +18,7 @@ Copy the orders example (`blood/examples/orders`): it has one of each thing belo
 | A scheduled job | `summary.blood` |
 | A workflow: states, a wait, a timeout | `chase.blood` |
 | A process manager: a flow over events of several systems | `delivery.blood` |
+| Counting what a client uses, and a quota | `order.blood` (`orders_placed`), `api.blood` (`placeOrder`) |
 | Work that takes longer than a request: steps, progress, a file at the end | `archive.blood`, `api.blood` (`archiveOrders`) |
 | Tools for AI agents | `tools.blood` |
 | Files, and links to them | `api.blood` (`addPhoto`, `photo`), `main.blood` |
@@ -101,6 +102,15 @@ decision. For work on this service's own database, started by its own use case, 
 - Add `seroni.logres.WithProcesses(receivers)`, and `seroni.logres.managers(..)` to the definitions' `processes`. `sync` sends diagrams only;
   the graph is registered at the platform once (`Manager.graph_json()`).
 - Test `decide` through `Manager.answer(Case { .. })`, and the graph with `m.problems() == []`.
+
+## Metering and quotas
+
+- Record in `execute`: `plan.step(seroni.metering.record(meter(), n, id))`. Never call the platform to count, and never record in a route.
+- Check in the route, before the work: `seroni.metering.check(cx, meter(), n, .Allow or .Refuse)?.or_refuse()?`. Ask the person which of
+  the two when the task does not say: it decides whether work is given away while the platform is down.
+- The reference is an id, never a name or an address. A quota is no permission: still check that.
+- Every meter goes in one place, the definitions' `meters`, and from there into `metering_of`. Never change the code or the unit of one in
+  use: declare another. Run `sync` before the first record, or the platform refuses it and it is lost to the bill.
 
 ## Long-running operations
 

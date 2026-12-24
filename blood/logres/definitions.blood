@@ -16,6 +16,8 @@ pub struct Definitions {
     pub processes: Vec<ProcessDef> = [],
     /// Where each client may have a flow of its own.
     pub scenarios: Vec<ScenarioDef> = [],
+    /// What clients' use is counted on. A meter that is no longer here is retired, and what it counted stays.
+    pub meters: Vec<seroni.metering.Meter> = [],
     pub scheduled_jobs: Vec<ScheduledJobDef> = [],
     pub docs: Vec<DocDef> = [],
     /// What the platform issues tokens for besides its own API: the MCP endpoint. Set it only in a process that serves
@@ -200,6 +202,7 @@ pub fn Definitions.problems(d: Definitions, application: str, reach: Reach) -> V
         else if !x.code.starts_with("$application:") { c.say(x.code, "the code of a scenario must start with the application '$application'") }
         c.filled(x.code, "name", x.name); c.unique("scenario", x.code)
     }
+    for x in d.meters { for p in x.problems(application) { c.out.push(p.clone()) }; c.unique("meter", x.code) }
     for x in d.scheduled_jobs {
         c.code("scheduled job", x.code); c.filled(x.code, "name", x.name); c.unique("scheduled job", x.code)
         if x.crons.is_empty() { c.say(x.code, "a scheduled job needs at least one cron expression") }
@@ -304,6 +307,7 @@ pub fn sync(platform: str, d: Definitions, application: str, reach: Reach, dry_r
     let failed = false
     let all = d.requests(application, reach)
     if topics is .Some(t) { all.push(t.request()) }
+    push_kind(mut all, "METERS", "/api/applications/$application/meters/sync", "meters", [x.code.clone() for x in d.meters], [std.json.encode(x) for x in d.meters])
     push_kind(mut all, "SCENARIOS", "/api/applications/$application/process-scenarios/sync", "scenarios", [x.code.clone() for x in d.scenarios], [std.json.encode(x) for x in d.scenarios])
     push_kind(mut all, "RESOURCES", "/api/applications/$application/resources/sync", "resources", [x.uri.clone() for x in d.resources], [std.json.encode(x) for x in d.resources])
     for r in all {

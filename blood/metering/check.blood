@@ -1,0 +1,152 @@
+/// Asking whether a client may still use something (metering contract, section 5).
+namespace seroni.metering
+
+/// What a check answers when the platform cannot be asked. There is no default: whether to give work away or to refuse it
+/// is for the business to say, where the work is.
+@derive(Copy, Eq, Show)
+pub enum WhenUnavailable { Allow, Refuse }
+
+/// What is left in the tightest window after this quantity.
+@derive(Eq, Show)
+pub struct Room { pub remaining: i64, pub window: str, pub until: std.time.Timestamp }
+
+/// The window whose quota would be passed. `window` is `HOUR`, `DAY` or `MONTH`, in UTC.
+@derive(Eq, Show)
+pub struct Over { pub meter: str, pub quota: i64, pub used: i64, pub window: str, pub until: std.time.Timestamp, pub retry_after_ms: i64 }
+
+@derive(Eq, Show)
+pub enum Answer {
+    /// `.None` when the client has no quota, or when the platform could not be asked and the check allows that.
+    Allowed(Option<Room>),
+    Exceeded(Over),
+    /// The platform could not be asked, and the check refuses then.
+    Unavailable(str),
+}
+
+/// Why the work may not go ahead, as a route answers it: 429 `QUOTA_EXCEEDED` until the window ends, or 503. The quota and
+/// the use are not in it.
+pub fn Answer.refusal(a: Answer) -> Option<seroni.http.Refused> {
+    match a {
+        .Allowed(_) => .None
+        .Exceeded(o) => {
+            let r = seroni.http.Refused.new(429, "QUOTA_EXCEEDED", "The quota for this is used up; try again when its window ends.")
+            for (key, value) in [("meter", o.meter.clone()), ("window", o.window.clone()), ("windowEndsAt", seroni.instant_text(o.until))] { r.details.push(seroni.Detail { key: key.clone(), value: value.clone() }) }
+            .Some(r.with_header("Retry-After", "${std.num.max((o.retry_after_ms + 999) / 1000, 1i64)}"))
+        }
+        .Unavailable(_) => .Some(seroni.http.unavailable("This cannot be checked at the moment; try again shortly.").with_header("Retry-After", "1"))
+    }
+}
+/// Fails with the refusal, when there is one.
+pub fn Answer.or_refuse(a: Answer) fails { seroni.http.Refused } { if a.refusal() is .Some(r) { fail r.clone() } }
+
+// ---- the platform ----
+
+@derive(Eq, Show)
+pub struct Question { pub meter: str, pub quantity: i64, pub client: str }
+
+@derive(Eq, Show)
+pub enum Reply {
+    NoQuota,
+    /// `remaining` is after the quantity asked for.
+    Within(Room),
+    Past { quota: i64, used: i64, window: str, until: std.time.Timestamp },
+}
+
+/// The platform gave no answer. With `status` it refused the question itself (4xx), as for a meter that was not synced:
+/// that is a mistake of the application.
+@derive(Eq, Show)
+pub struct Unasked { pub why: str, pub status: u16 = 0, pub code: str = "" }
+
+/// Who keeps the quotas. `seroni.logres.Quotas` is the platform; a test has its own.
+pub shareable service Quotas {
+    fn ask(cx: seroni.Context, q: Question, wait_ms: i64) -> Reply fails { Unasked }
+}
+/// Nobody has a quota.
+pub layer Quotas.None: Quotas {
+    fn ask(_cx: seroni.Context, _q: Question, _wait_ms: i64) -> Reply fails { Unasked } { .NoQuota }
+}
+
+// ---- the check ----
+
+/// The most answers that are remembered.
+priv const MOST: u64 = 10000
+
+/// `headroom` is what an allowed answer leaves for any quantity.
+priv struct Kept { until: i64, reply: Reply, headroom: i64 }
+
+/// Quota checks, with their answers remembered for a moment.
+pub shareable service Checks {
+    /// Whether the caller's client may use `quantity` of `meter` now. It fails only for a mistake of the application.
+    fn check(cx: seroni.Context, meter: Meter, quantity: i64, when: WhenUnavailable) -> Answer fails { seroni.Error }
+}
+
+/// Whether the caller's client may use `quantity` of `meter` now. It is advice and no reservation: two checks at one moment may
+/// both be allowed. A limit that must hold exactly belongs in the application's own data. And it is no permission.
+pub fn check(cx: seroni.Context, meter: Meter, quantity: i64, when: WhenUnavailable) -> Answer needs { Checks } fails { seroni.Error } { Checks.check(cx, meter, quantity, when)? }
+
+pub layer Checks.Live(m: Meters): Checks needs { Quotas, seroni.metrics.Metrics, seroni.http.RequestLog, std.sys.Clock } {
+    let known: std.sync.Shared<std.sync.Mutex<Map<str, Kept>>> = std.sync.Shared.new_mutex<Map<str, Kept>>(Map.new())
+
+    fn check(cx: seroni.Context, meter: Meter, quantity: i64, when: WhenUnavailable) -> Answer fails { seroni.Error } {
+        may_use(m, cx, meter, quantity)?
+        if m.driver == .Log { said(meter, "allowed"); return .Allowed(.None) }
+        let key = "${cx.client} ${meter.code}"
+        let now = std.sys.Clock.wall().ns
+        let from_before = std.sync.Shared.with_mutex(known, { mut k => remembered(mut k, key, quantity, now) })
+        if from_before is .Some(r) { return told(cx, meter, r, now, "_cached") }
+        let asked = try Quotas.ask(cx, Question { meter: meter.code.clone(), quantity, client: cx.client_code() ?? "" }, m.wait_ms)
+        match asked {
+            .Ok(reply) => {
+                let after = std.sys.Clock.wall().ns
+                std.sync.Shared.with_mutex(known, { mut k => remember(mut k, key, quantity, reply, after, m.cache_ms) })
+                told(cx, meter, reply, after, "")
+            }
+            .Err(e) => {
+                said(meter, "unavailable")
+                let about = "meter=${meter.code} client=${cx.client} allowed=${when == .Allow}"
+                if e.status != 0 { seroni.http.RequestLog.line("error the platform refused a quota check, which is a mistake of this service: $about status=${e.status} code=${e.code}") }
+                else { seroni.http.RequestLog.line("warning a quota could not be checked: $about why=${e.why}") }
+                if when == .Allow { .Allowed(.None) } else { .Unavailable(meter.code.clone()) }
+            }
+        }
+    }
+}
+
+priv fn said(meter: Meter, outcome: str) needs { seroni.metrics.Metrics } { seroni.metrics.Metrics.count("fw_usage_checks_total", [meter.code.clone(), outcome.clone()], 1) }
+
+priv fn told(cx: seroni.Context, meter: Meter, reply: Reply, now: i64, how: str) -> Answer needs { seroni.metrics.Metrics, seroni.http.RequestLog } {
+    match reply {
+        .NoQuota => { said(meter, "allowed$how"); .Allowed(.None) }
+        .Within(r) => { said(meter, "allowed$how"); .Allowed(.Some(r.clone())) }
+        .Past { quota, used, window, until } => {
+            said(meter, "exceeded$how")
+            seroni.http.RequestLog.line("info a quota is used up: meter=${meter.code} window=$window client=${cx.client}")
+            .Exceeded(Over { meter: meter.code.clone(), quota, used, window: window.clone(), until, retry_after_ms: std.num.max((until.ns - now) / 1000000, 0i64) })
+        }
+    }
+}
+
+/// An answer from before, when it also answers for `quantity`.
+priv fn remembered(mut all: Map<str, Kept>, key: str, quantity: i64, now: i64) -> Option<Reply> {
+    let k = all.get(key) catch { _ => return .None }
+    if k.until <= now { let _ = all.remove(key.clone()); return .None }
+    match k.reply {
+        .NoQuota => .Some(.NoQuota)
+        .Within(r) => if quantity <= k.headroom { .Some(.Within(Room { remaining: k.headroom - quantity, window: r.window.clone(), until: r.until })) } else { .None }
+        // A smaller quantity may still fit.
+        .Past { quota, used, .. } => if used > quota - quantity { .Some(k.reply.clone()) } else { .None }
+    }
+}
+
+priv fn remember(mut all: Map<str, Kept>, key: str, quantity: i64, reply: Reply, now: i64, keep_ms: i64) {
+    let until = now + keep_ms * 1000000
+    let headroom: i64 = 0
+    match reply {
+        .Within(r) => headroom = r.remaining + quantity
+        .Past { until: ends, .. } => until = std.num.min(until, ends.ns)
+        .NoQuota => {}
+    }
+    if until <= now { return }
+    if all.len() >= MOST { all.clear() }
+    all.insert(key.clone(), Kept { until, reply: reply.clone(), headroom })
+}

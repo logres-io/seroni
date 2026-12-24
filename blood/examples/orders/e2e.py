@@ -48,7 +48,7 @@ class Device:
         return signed + "." + b64(numbers)
 
 
-codes, seen, reports, synced = {}, [], [], []
+codes, seen, reports, synced, questions = {}, [], [], [], []
 batches = []
 vault = {}  # What the platform keeps for the clients: their keys.
 twist = {"claims": {}, "break": False, "status": 200}
@@ -93,6 +93,11 @@ class Platform(http.server.BaseHTTPRequestHandler):
             if twist.get("live") == "down": return self.answer(500, {})
             good = self.headers["Authorization"].startswith("Bearer eyJ") and asked["token"].count(".") == 2
             return self.answer(200, {"active": good and twist.get("live", True), "sub": "fwu_1"})
+        if self.path == "/api/usage/check":
+            asked = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            questions.append(asked)
+            if asked["clientCode"] != "spent": return self.answer(200, {"outcome": "ALLOWED"})
+            return self.answer(200, {"outcome": "EXCEEDED", "quota": 5, "used": 5, "window": "MONTH", "windowEndsAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 1000))})
         if self.path.startswith("/api/scheduled-jobs/"):
             reports.append((self.path.removeprefix("/api/scheduled-jobs/instances/"), json.loads(self.rfile.read(int(self.headers["Content-Length"]))), self.headers["Authorization"][:10]))
             return self.answer(500 if len(reports) == 1 else 200, {})
@@ -174,6 +179,7 @@ def check(what, got, want):
 
 
 env = {**os.environ, "APP_ENV": "local", "HTTP_PORT": str(PORT), "DATABASE_INSTANCES_MAIN_URL": DATABASE, "AUTH_ISSUER": ISSUER,
+       "METERING_CHECK_CACHE_TTL": "5m", "METERING_REFUSALS_INTERVAL": "10s",
        "MCP_ENABLED": "true", "AUTH_CLIENT_ID": "app-1", "AUTH_CLIENT_SECRET": "s3cret/+", "AUTH_PUBLIC_BASE_URL": APP, "AUTH_PROXIES": "0", "AUTH_COOKIE_KEYS": "k1:" + b64(os.urandom(32)), "FLOWCATALYST_CLIENT_ID": "svc-1", "LOGRES_CLIENT_SECRET": "own", "LOGRES_RECEIVERS_SIGNING_SECRET": "whsec", "LOGRES_SUBSCRIPTION_TARGET_BASE_URL": APP,
        "HTTP_CORS_ALLOWED_ORIGINS": "https://pages.test", "PUSH_TICKET_KEY": "k9:" + b64(os.urandom(32)), "FILE_SIGNING_KID": "files-1", "FILE_SIGNING_KEY": open(FILES).read(), "MAIL_DRIVER": "platform", "HTTP_METRICS_ENABLED": "true", "HTTP_METRICS_BEARER_TOKEN": "never-kept-metrics",
        "TRACING_EXPORTER": "otlp", "TRACING_OTLP_ENDPOINT": ISSUER, "TRACING_OTLP_HEADERS": "X-Collector-Key=never-kept-key", "TRACING_SAMPLE_RATIO": "0"}
@@ -396,7 +402,7 @@ try:
                 break
             except OSError: time.sleep(0.1)
         status, _ = with_mail("zoe@example.com", PORT + 1)
-        check("it sent the definitions first, and serves although the platform refused some", (len(synced) - sent_before, status), (10, 201))
+        check("it sent the definitions first, and serves although the platform refused some", (len(synced) - sent_before, status), (11, 201))
         got = Post.kept[0]
         check("the service sends its mail itself over SMTP", (status, got["asked"][1:]), (201, ["AUTH PLAIN " + base64.b64encode(b"\0u\0s3cret-mail").decode(), "MAIL FROM:<noreply@orders.example>", "RCPT TO:<zoe@example.com>", "DATA"]))
         check("with its headers", ("To: <zoe@example.com>\r\n" in got["text"], "MIME-Version: 1.0\r\n" in got["text"]), (True, True))
@@ -429,21 +435,22 @@ try:
     code, said = sync("--dry-run")
     check("a dry run sends nothing", (code, synced, "SUBSCRIPTIONS would send 2: parcel-sent, mail-outcomes" in said), (0, [], True))
     code, said = sync()
-    check("sync sends each kind once", (code, [s[0].split("/")[4] for s in synced]), (0, ["roles", "event-types", "mail-types", "connections", "subscriptions", "processes", "scheduled-jobs", "push", "process-scenarios", "resources"]))
+    check("sync sends each kind once", (code, [s[0].split("/")[4] for s in synced]), (0, ["roles", "event-types", "mail-types", "connections", "subscriptions", "processes", "scheduled-jobs", "push", "meters", "process-scenarios", "resources"]))
     check("the roles with what they may do", {r["name"]: r["permissions"] for r in synced[0][1]["roles"]}, {"clerk": ["orders:sales:order:read", "orders:sales:order:place", "orders:sales:order:cancel"], "viewer": ["orders:sales:order:read"], "support": ["orders:sales:order:read", "orders:sales:contact:read", "orders:admin:colours:edit"] + ["orders:admin:workflows:" + a for a in ("view", "inspect-payload", "retry", "cancel", "signal")] + ["orders:admin:flags:" + a for a in ("view", "manage-client", "manage")], "agent": ["orders:admin:mcp:call", "orders:sales:order:read", "orders:sales:order:place"]})
     check("so agents can get tokens", "so no agent gets a token" in said, False)
-    check("and the address that agents get tokens for", synced[9][:2], ("/api/applications/orders/resources/sync", {"resources": [{"uri": APP + "/mcp", "name": "orders tools"}]}))
+    check("and the address that agents get tokens for", synced[10][:2], ("/api/applications/orders/resources/sync", {"resources": [{"uri": APP + "/mcp", "name": "orders tools"}]}))
     check("the workflow's diagram too", (lambda p: (p["code"], p["diagramType"], p["body"].splitlines()[1]))(synced[5][1]["processes"][0]), ("orders:workflow:chase-parcel", "mermaid", "    [*] --> await-parcel"))
-    check("and the process manager's, with the scenario it is the default of", (lambda p, s: (p["code"], p["tags"], s["defaultManagerCode"], s["allowedDispatchCodes"]))(synced[5][1]["processes"][1], synced[8][1]["scenarios"][0]),
+    check("and the process manager's, with the scenario it is the default of", (lambda p, s: (p["code"], p["tags"], s["defaultManagerCode"], s["allowedDispatchCodes"]))(synced[5][1]["processes"][1], synced[9][1]["scenarios"][0]),
           ("orders:sales:delivery", ["process-manager", "scenario:orders:sales:order-to-door"], "orders:sales:delivery", ["warehouse:pick-order", "warehouse:put-back"]))
     check("and says what came of the rules", "PUSH sent=4 created=7" in said, True)
+    check("the meters", synced[8][1]["meters"], [{"code": "orders:sales:order:placed", "name": "Orders placed", "description": "One for each order, also when it is cancelled later.", "unit": "count"}])
     check("with the topic rules and the public key only", (synced[7][1]["rules"], synced[7][1]["keys"]["keys"][0]["kid"], "d" in synced[7][1]["keys"]["keys"][0]), ([{"pattern": "orders:long-run:{principal}:{run}", "requires": [], "public": False}] + [{"pattern": p, "requires": ["orders:sales:order:read"], "public": False} for p in ("orders:order:{id}", "orders:desk", "orders:workflow:{run}")], "k9", False))
     check("with this service as the target", (synced[4][1]["subscriptions"][0]["target"], synced[6][1]["jobs"][0]["targetUrl"]), (APP + "/fc/dispatch", APP + "/fc/scheduled-jobs"))
     check("the mail types with them", synced[2][1]["mailTypes"], [{"code": "orders:sales:order:confirmation", "name": "Order confirmation", "description": "Says that an order was placed.", "repeatWindowSeconds": 600}, {"code": "orders:sales:order:receipt", "name": "Receipt", "description": "Has a link to the receipt of an order.", "repeatWindowSeconds": 600}])
     synced.clear()
     twist["deny"] = "event-types"
     code, said = sync()
-    check("a kind that is refused fails the sync, after the others", (code, len(synced), "EVENT_TYPES FAILED 403 FORBIDDEN no" in said), (1, 10, True))
+    check("a kind that is refused fails the sync, after the others", (code, len(synced), "EVENT_TYPES FAILED 403 FORBIDDEN no" in said), (1, 11, True))
     check("a service cannot hold the streams itself", (lambda r: (r[0], "push gateway" in r[1]))(sync(PUSH_DRIVER="postgres")), (1, True))
     check("a path without an address is refused", sync(LOGRES_SUBSCRIPTION_TARGET_BASE_URL="")[0], 1)
 
@@ -844,7 +851,7 @@ try:
     mine = [r["id"] for r in json.loads(raw("GET", "/api/long-runs", Authorization=keeper).text)["items"]]
     check("a list of one's own", (mine, json.loads(raw("GET", "/api/long-runs", Authorization=colleague).text)["items"]), ([second, run["id"]], []))
     up, info = {"status": "UP"}, {"informational": True}
-    checks = {"database:main": up, "flowcatalyst": {**up, **info}, "outbox": {**up, **info}, "flags": {**up, **info}, "tracing": {**up, **info}, "background:object-stores-upload-cleanup": {**up, **info}, "background:fw-workflows-repair": {**up, **info}, "background:partitions": {**up, **info}, "background:long-runs-repair": {**up, **info}, "partitions:fw_long_runs": up,
+    checks = {"database:main": up, "flowcatalyst": {**up, **info}, "outbox": {**up, **info}, "flags": {**up, **info}, "tracing": {**up, **info}, "background:object-stores-upload-cleanup": {**up, **info}, "background:fw-workflows-repair": {**up, **info}, "background:partitions": {**up, **info}, "background:long-runs-repair": {**up, **info}, "background:metering-refusals": {**up, **info}, "partitions:fw_long_runs": up,
               **{f"partitions:fw_workflow_{t}": up for t in ("runs", "transitions", "resumes", "attributes")}, "partitions:fw_document_links": up}
     check("the service lives", (raw("GET", "/health/live").status, raw("GET", "/health/live").text), (200, '{"status":"UP"}'))
     check("it is ready, and says of what", until((200, {"status": "UP", "checks": checks})), (200, {"status": "UP", "checks": checks}))
@@ -858,8 +865,24 @@ try:
     def metrics():
         text = raw("GET", "/metrics", Authorization="Bearer never-kept-metrics").text
         return {line.rsplit(" ", 1)[0]: float(line.rsplit(" ", 1)[1]) for line in text.splitlines() if not line.startswith("#")}
+    spent = "Bearer " + token({"aud": ISSUER, "token_use": "api", "scope": "orders:sales:order:*", "clients": ["clt_5:spent"]})
+    def spend(): return raw("POST", "/orders", json.dumps({"customer": "Over", "quantity": 1}), Authorization=spent, Content_Type="application/json")
+    no = [spend(), spend()]
+    detail = json.loads(no[0].text)
+    check("a client that used up its quota is told until when", ([r.status for r in no], detail["error"], detail["details"]["meter"], detail["details"]["window"], 900 < int(no[0].headers["Retry-After"]) <= 1000, "quota\"" in no[0].text),
+          ([429, 429], "QUOTA_EXCEEDED", "orders:sales:order:placed", "MONTH", True, False))
+    check("the platform was asked once for it", [q for q in questions if q["clientCode"] == "spent"], [{"meter": "orders:sales:order:placed", "quantity": 1, "clientCode": "spent"}])
+    check("and no order was placed", rows("SELECT count(*) FROM orders WHERE customer = 'Over'"), "0")
+    check("every order that was placed is counted once, for its client", rows("SELECT string_agg(o.id || o.client_id, ',' ORDER BY o.id) = (SELECT string_agg((u.payload::jsonb->>'reference') || u.client_id, ',' ORDER BY u.payload::jsonb->>'reference') FROM outbox_messages u WHERE u.type = 'USAGE') FROM orders o WHERE o.id NOT LIKE 'ord_arch%'"), "t")
+    rows("UPDATE outbox_messages SET status = 2, error_message = 'METER_NOT_FOUND: no meter' WHERE id = (SELECT min(id) FROM outbox_messages WHERE type = 'USAGE')")
+    REFUSED = 'fw_usage_refused_total{meter="orders:sales:order:placed",code="METER_NOT_FOUND"}'
+    for _ in range(150):
+        if REFUSED in metrics(): break
+        time.sleep(0.1)
+    check("a record that the platform refused is counted", metrics().get(REFUSED), 1.0)
+    RECORDED = 'fw_usage_recorded_total{meter="orders:sales:order:placed"}'
     DONE = 'fw_usecase_runs_total{usecase="place-order",outcome="committed"}'
-    before = [metrics()[name] for name in (DONE, "orders_pieces_total")]
+    before = [metrics()[name] for name in (DONE, "orders_pieces_total", RECORDED)]
     # Several connections, so several of the service's workers: they share one budget.
     began = time.monotonic()
     with ThreadPoolExecutor(8) as pool:
@@ -871,7 +894,7 @@ try:
     shown = raw("GET", "/metrics", Authorization="Bearer never-kept-metrics")
     value = metrics().get
     check("and are Prometheus's", (shown.status, shown.headers["Content-Type"]), (200, "text/plain; version=0.0.4; charset=utf-8"))
-    check("they count the orders, and the pieces", (value(DONE) - before[0], value("orders_pieces_total") - before[1]), (got.count(201), got.count(201)))
+    check("they count the orders, the pieces, and what the client used", (value(DONE) - before[0], value("orders_pieces_total") - before[1], value(RECORDED) - before[2]), (got.count(201),) * 3)
     check("the limiter's refusals", value('fw_http_rate_limited_total{limiter="place-order"}'), float(got.count(429)))
     check("the database: its connections, and no statement that failed", (value('fw_db_pool_connections{database="main",state="max"}') > 0, value('fw_db_pool_wait_duration_seconds_count{database="main"}') > 80, value('fw_db_query_duration_seconds_count{database="main",query="COMMIT"}') > 50, [k for k in metrics() if "query_errors" in k]), (True, True, True, []))
     check("the flags", (value("fw_tracing_capture_clients"), value("fw_tracing_capture_all"), value('fw_flags_evaluations_total{flag="orders.parcel-photos",reason="CLIENT_OVERRIDE"}') >= 2), (1.0, 0.0, True))

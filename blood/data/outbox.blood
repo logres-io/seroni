@@ -148,6 +148,10 @@ pub fn write_audit(mut tx: pg.Conn, cx: seroni.Context, a: AuditEntry, at: std.t
     insert_row(mut tx, cx, seroni.Ids.next(), "AUDIT_LOG", .None, audit_payload(cx, a, at), at)?
 }
 
+/// One record of what a client used, for `seroni.metering`.
+pub fn write_usage(mut tx: pg.Conn, cx: seroni.Context, id: str, payload: str, at: std.time.Timestamp)
+    needs { seroni.metrics.Metrics, std.sys.Net, std.sys.Poll, seroni.trace.Spans, std.sys.Clock } fails { pg.Error } { insert_row(mut tx, cx, id, "USAGE", .None, payload, at)? }
+
 priv fn insert_row(mut tx: pg.Conn, cx: seroni.Context, id: str, kind: str, group: Option<str>, payload: str, at: std.time.Timestamp)
     needs { seroni.metrics.Metrics, std.sys.Net, std.sys.Poll, seroni.trace.Spans, std.sys.Clock } fails { pg.Error } { insert_with(mut tx, INSERT_OUTBOX, cx, id, kind, group, payload, at)? }
 

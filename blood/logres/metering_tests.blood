@@ -1,0 +1,42 @@
+/// Quota checks at the platform.
+namespace seroni.logres.metering_test
+
+priv fn ask() -> Result<seroni.metering.Reply, seroni.metering.Unasked> needs { seroni.metering.Quotas } {
+    try seroni.metering.Quotas.ask(seroni.Context { client: "acme", correlation: "c" }, seroni.metering.Question { meter: "shop:a:b:c", quantity: 2, client: "acme" }, 500)
+}
+
+test "the platform's answers to a check" {
+    provide { std.sys.Host, seroni.Ids.Live, seroni.logres.ServiceAccount.Fixed("svc"), seroni.trace.Spans.None } { provide { http.Client.Stub(http.ClientStubConfig.empty()) } { provide { seroni.logres.Quotas("https://platform.test") } {
+        let until = std.time.parse_rfc3339("2027-01-01T00:00:00Z")?
+        let end = "\"window\":\"MONTH\",\"windowEndsAt\":\"2027-01-01T00:00:00Z\""
+        http.ClientStubCtrl.on(http.Method.Post, .Exact { path: "/api/usage/check" }, 200, "{\"outcome\":\"ALLOWED\"}")
+        assert ask() == .Ok(.NoQuota)
+        let sent = http.ClientStubCtrl.requests()[0].clone()
+        assert (match sent.body { .Text { data } => data.clone(), _ => "" }) == "{\"meter\":\"shop:a:b:c\",\"quantity\":2,\"clientCode\":\"acme\"}" && sent.headers.get("authorization") == .Some("Bearer token-of-svc")
+        let cases: Vec<(u16, str, str)> = [
+            (200, "{\"outcome\":\"ALLOWED\",\"remaining\":4,$end}", "4"), (200, "{\"outcome\":\"EXCEEDED\",\"quota\":10,\"used\":9,$end}", "9 of 10"),
+            (200, "{\"outcome\":\"ALLOWED\",\"remaining\":4}", "0 "), (200, "{\"outcome\":\"MAYBE\",$end}", "0 "), (200, "<html>", "0 "), (502, "", "0 "),
+            (404, "{\"code\":\"METER_NOT_FOUND\"}", "404 METER_NOT_FOUND"), (403, "{\"error\":\"CLIENT_FORBIDDEN\"}", "403 CLIENT_FORBIDDEN"),
+        ]
+        for (status, body, want) in cases {
+            http.ClientStubCtrl.clear_routes()
+            http.ClientStubCtrl.on(http.Method.Post, .Exact { path: "/api/usage/check" }, status, body)
+            let got = match ask() {
+                .Ok(.Within(r)) => { assert r.window == "MONTH" && r.until == until; "${r.remaining}" }
+                .Ok(.Past { quota, used, .. }) => "$used of $quota"
+                .Ok(.NoQuota) => "no quota"
+                .Err(e) => "${e.status} ${e.code}"
+            }
+            assert got == want
+        }
+    } } }
+}
+
+test "meters are among the definitions" {
+    let d = seroni.logres.Definitions { meters: [seroni.metering.Meter { code: "shop:a:b:c", name: "C", description: "Of b.", unit: "count" }] }
+    let reach = seroni.logres.Reach {}
+    assert d.problems("shop", reach) == [] && d.problems("other", reach).len() == 1
+    assert std.json.encode(d.meters[0]) == r#"{"code":"shop:a:b:c","name":"C","description":"Of b.","unit":"count"}"#
+    d.meters.push(d.meters[0].clone())
+    assert d.problems("shop", reach).len() == 1
+}

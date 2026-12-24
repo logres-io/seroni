@@ -1,0 +1,41 @@
+/// The platform's half of `seroni.metering`: it keeps the quotas (metering contract, section 5).
+namespace seroni.logres
+
+/// `platform` is its address. It asks as the service account.
+pub layer Quotas(platform: str): seroni.metering.Quotas needs { ServiceAccount, http.Client, seroni.trace.Spans } {
+    fn ask(cx: seroni.Context, q: seroni.metering.Question, wait_ms: i64) -> seroni.metering.Reply fails { seroni.metering.Unasked } {
+        let token = ServiceAccount.token() catch { e => fail unasked(e.why) }
+        let body = "{\"meter\":${std.json.encode(q.meter)},\"quantity\":${q.quantity},\"clientCode\":${std.json.encode(q.client)}}"
+        let ms = wait_ms.to_u64()
+        let request = try {
+            http.ClientRequest.post("$platform/api/usage/check").with_text_body(body).with_timeout(http.ClientTimeout { connect_ms: ms, headers_ms: ms, total_ms: ms, idle_ms: ms })
+                .with_header("Content-Type", "application/json")?.with_header("Authorization", "Bearer $token")?
+        } catch { _ => fail unasked("the request cannot be written") }
+        let answer = seroni.http.send_out(cx, "flowcatalyst", "/api/usage/check", move request) catch { e => fail unasked("$e") }
+        let text = std.text.from_utf8_lossy(answer.body.view_of())
+        if answer.status >= 400 && answer.status < 500 {
+            let c = std.json.Cursor.new(text)
+            let code = one_line((c.opt_str("code") ?? .None) ?? (c.opt_str("error") ?? .None) ?? "")
+            fail seroni.metering.Unasked { why: "it was refused", status: answer.status, code }
+        }
+        if answer.status != 200 { fail unasked("answered ${answer.status}") }
+        (quota_reply(text) catch { _ => fail unasked("the answer cannot be read") }) ?? fail unasked("the answer cannot be read")
+    }
+}
+priv fn unasked(why: str) -> seroni.metering.Unasked { seroni.metering.Unasked { why: one_line(why) } }
+
+/// What the platform said, or nothing when it cannot be read.
+priv fn quota_reply(text: str) -> Option<seroni.metering.Reply> fails { std.json.Bad, std.Malformed } {
+    let c = std.json.Cursor.new(text)
+    let outcome = c.field("outcome")?.as_str()?
+    let left = c.opt_i64("remaining")?
+    if outcome == "ALLOWED" && left is .None { return .Some(.NoQuota) }
+    let window = c.field("window")?.as_str()?
+    let until = std.time.parse_rfc3339(c.field("windowEndsAt")?.as_str()?)?
+    if window.is_empty() { return .None }
+    match outcome {
+        "ALLOWED" => .Some(.Within(seroni.metering.Room { remaining: left ?? 0, window, until }))
+        "EXCEEDED" => .Some(.Past { quota: c.field("quota")?.as_i64()?, used: c.field("used")?.as_i64()?, window, until })
+        _ => .None
+    }
+}

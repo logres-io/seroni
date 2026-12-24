@@ -1,0 +1,146 @@
+/// Meters, their settings, and recording on them (metering contract, sections 2, 3 and 8).
+namespace seroni.metering
+
+/// A quantity that adds up, such as documents rendered. Declare it once, as a constant function. Its code and unit never
+/// change once something is recorded on it: another unit is another meter.
+@derive(std.Json, Eq, Show)
+pub struct Meter {
+    /// `{application}:{subdomain}:{aggregate}:{meter}`, each part of a-z, 0-9 and `-`.
+    pub code: str,
+    /// For the operators and the statement.
+    pub name: str,
+    pub description: str = "",
+    /// Such as `count`, `bytes` or `pages`. It is shown, and never converted.
+    pub unit: str,
+}
+
+@derive(Copy, Eq, Show)
+pub enum Driver {
+    /// The platform counts and answers.
+    Platform,
+    /// For work on one's own machine: what is recorded is said in the log, and every check is allowed.
+    Log,
+}
+
+/// The meters of a service, and how it goes about them.
+@derive(Eq, Show)
+pub struct Meters {
+    pub application: str,
+    pub all: Vec<Meter>,
+    pub driver: Driver = .Platform,
+    /// How long an answer to a check is used again; 0 is never.
+    pub cache_ms: i64 = 10000,
+    /// The longest that a check waits for the platform.
+    pub wait_ms: i64 = 500,
+    /// How often refused records are looked for; 0 is never.
+    pub refusals_ms: i64 = 60000,
+}
+
+/// The most of one record, so that a bug cannot write a statement that nobody can correct.
+pub const MAX_QUANTITY: i64 = 1000000000000
+
+priv fn is_part(s: str) -> bool {
+    if s.is_empty() || s.byte(0) < 'a' || s.byte(0) > 'z' { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if !((b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-') { return false }
+    }
+    true
+}
+
+pub fn Meter.problems(m: Meter, application: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let parts = m.code.split(":")
+    let well = parts.len() == 4 && m.code.len() <= 255
+    for p in parts { if !is_part(p) { well = false } }
+    if !well { out.push("the code must be {application}:{subdomain}:{aggregate}:{meter}, each part of a-z, 0-9 and '-' from a letter on, and at most 255 characters") }
+    else if parts[0] != application { out.push("the code must start with the application '$application': a service records only on its own meters") }
+    if !is_part(m.unit) || m.unit.len() > 32 { out.push("the unit '${m.unit}' must be of a-z, 0-9 and '-' from a letter on, at most 32 characters, such as count or bytes") }
+    if m.name.trim().is_empty() || m.name.char_count() > 100 { out.push("the name must have 1 to 100 characters") }
+    if m.description.char_count() > 1000 { out.push("the description must have at most 1000 characters") }
+    ["the meter ${m.code}: $p" for p in out]
+}
+
+/// Everything wrong with them, for the start. `local` is whether `APP_ENV` is local or test.
+pub fn Meters.problems(m: Meters, local: bool) -> Vec<str> {
+    let out: Vec<str> = []
+    let seen: Vec<str> = []
+    for x in m.all {
+        for p in x.problems(m.application) { out.push(p.clone()) }
+        if seen.contains(x.code) { out.push("the meter ${x.code}: it is declared twice") }
+        seen.push(x.code.clone())
+    }
+    if m.driver == .Log && !local { out.push("metering.driver: log is only for APP_ENV local or test") }
+    if m.cache_ms < 0 || m.cache_ms > 300000 { out.push("metering.check.cache-ttl: it must be from 0 to 5m") }
+    if m.wait_ms < 50 || m.wait_ms > 5000 { out.push("metering.check.timeout: it must be from 50ms to 5s") }
+    if m.refusals_ms != 0 && (m.refusals_ms < 10000 || m.refusals_ms > 3600000) { out.push("metering.refusals.interval: it must be 0s, or from 10s to 1h") }
+    out
+}
+
+pub fn metrics() -> Vec<seroni.metrics.Family> {
+    [
+        seroni.metrics.counter("fw_usage_recorded_total", "Records of usage that were committed.", ["meter"]),
+        seroni.metrics.counter("fw_usage_refused_total", "Records of usage that the platform refused, each counted once.", ["meter", "code"]),
+        seroni.metrics.counter("fw_usage_checks_total", "Quota checks by their answer; `_cached` when the platform was not asked again.", ["meter", "outcome"]),
+    ]
+}
+
+// ---- recording ----
+
+priv const MODULE: str = "metering"
+
+@derive(Eq, Show, std.Json)
+priv struct Record { meter: Meter, quantity: i64, reference: str }
+
+/// A step for the plan that records `quantity` on a meter for the caller's client: it is counted when the change is
+/// committed, once, and not at all when it is not. `reference` names what it was for, such as an order's id, and never a
+/// person: the ledger is kept as it is written. It never refuses because of a quota; `check` before the work.
+pub fn record(meter: Meter, quantity: i64, reference: str = "") -> seroni.data.ModuleStep {
+    seroni.data.ModuleStep { module: MODULE, action: "record", data: std.json.encode(Record { meter: meter.clone(), quantity, reference: reference.clone() }) }
+}
+
+priv fn outer(mut tx: pg.Conn, cx: seroni.Context, step: seroni.data.ModuleStep) needs { seroni.data.Modules } fails { seroni.Error } { seroni.data.Modules.apply(mut tx, cx, step)? }
+priv fn outer_committed(step: seroni.data.ModuleStep) needs { seroni.data.Modules } { seroni.data.Modules.committed(step) }
+
+/// Does the records of plans, and gives every other step to the `Modules` provided around it.
+pub layer Steps(m: Meters): seroni.data.Modules needs { seroni.data.Modules, seroni.metrics.Metrics, std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.Ids, seroni.trace.Spans } {
+    fn apply(mut tx: pg.Conn, cx: seroni.Context, step: seroni.data.ModuleStep) fails { seroni.Error } {
+        if step.module != MODULE { return outer(mut tx, cx, step)? }
+        let r = std.json.decode<Record>(step.data) catch { _ => fail misuse("the step ${step.action} is none of metering's") }
+        if step.action != "record" { fail misuse("the step ${step.action} is none of metering's") }
+        may_use(m, cx, r.meter, r.quantity)?
+        if r.reference.char_count() > 200 { fail misuse("a reference has at most 200 characters") }
+        if cx.correlation.char_count() > 100 { fail misuse("the platform takes a correlation id of at most 100 characters") }
+        let id = seroni.Ids.next()
+        let at = std.sys.Clock.wall()
+        seroni.data.write_usage(mut tx, cx, id, usage_payload(id, r.meter.code, r.quantity, at, cx.client_code() ?? "", cx.correlation, r.reference), at) catch { e => fail seroni.internal("OUTBOX", "$e") }
+    }
+    fn committed(step: seroni.data.ModuleStep) {
+        if step.module != MODULE { return outer_committed(step) }
+        if (try std.json.decode<Record>(step.data)) is .Ok(r) { seroni.metrics.Metrics.count("fw_usage_recorded_total", [r.meter.code.clone()], 1) }
+    }
+}
+
+priv fn misuse(why: str) -> seroni.Error { seroni.internal("METERING", why) }
+
+/// A mistake of the application, and no outcome.
+priv fn may_use(m: Meters, cx: seroni.Context, meter: Meter, quantity: i64) fails { seroni.Error } {
+    if cx.client.trim().is_empty() || cx.client == seroni.PLATFORM_CLIENT { fail misuse("usage is always a client's, and this context has none") }
+    if !m.all.contains(meter) { fail misuse("the meter ${meter.code} is not among the service's meters") }
+    if quantity < 1 || quantity > MAX_QUANTITY { fail misuse("a quantity on ${meter.code} is from 1 to $MAX_QUANTITY, and not $quantity") }
+}
+
+/// The row's payload, which the platform's outbox processor sends as it is. The order of its members is fixed.
+priv fn usage_payload(id: str, meter: str, quantity: i64, at: std.time.Timestamp, client: str, correlation: str, reference: str) -> str {
+    let w = std.json.Writer.new()
+    w.object({ mut o =>
+        o.field_str("id", id)
+        o.field_str("meter", meter)
+        o.field_i64("quantity", quantity)
+        o.field_str("occurredAt", seroni.instant_text(at))
+        o.field_str("clientCode", client)
+        o.field_str("correlationId", correlation)
+        if !reference.is_empty() { o.field_str("reference", reference) }
+    })
+    w.finish()
+}

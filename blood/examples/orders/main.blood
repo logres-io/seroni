@@ -20,6 +20,7 @@ priv fn settings() -> Vec<seroni.config.Declared> {
     for d in seroni.trace.export.settings() { all.push(d.clone()) }
     for d in seroni.logres.settings.logres() { all.push(d.clone()) }
     for d in seroni.logres.settings.push() { all.push(d.clone()) }
+    for d in seroni.logres.settings.metering() { all.push(d.clone()) }
     for d in seroni.logres.settings.workflows() { all.push(d.clone()) }
     for d in seroni.mail.senders.settings() { all.push(d.clone()) }
     for d in seroni.objectstore.settings() { all.push(d.clone()) }
@@ -94,6 +95,8 @@ priv fn start(args: [str]) -> u8 needs {
     let (runs, run_repairs) = seroni.longrun.configured(values, "orders", seroni.logres.longruns.target(base, receivers), kinds()) catch { e => fail not_started("$e") }
     for p in runs.problems(values.environment) { problems.push(p.clone()) }
     for p in run_repairs.problems() { problems.push(p.clone()) }
+    let meters = seroni.logres.settings.metering_of(values, "orders", definitions().meters) catch { e => fail not_started("$e") }
+    for p in meters.problems(local) { problems.push(p.clone()) }
     let webhooks = seroni.logres.settings.webhooks_of(values, sign_in.base_url)
     for p in webhooks.problems() { problems.push(p.clone()) }
     // Any courier's address may come from the same proxy, so all of them share this.
@@ -161,8 +164,8 @@ priv fn start(args: [str]) -> u8 needs {
 
     let config = sql.pg.PoolConfig.from_pg(pg.Config.from_url(url.reveal()) catch { _ => fail not_started("database.instances.main.url is not a PostgreSQL URL") })
     let times = seroni.logres.JobTimes {}
-    // A request holds one connection at a time; a job may need a second one to keep its lock. One is for the repair of workflows, and two each for the partitions and the repair of long runs, whose locks take one.
-    config.max_size = workers + 2 * times.workers + 5
+    // A request holds one connection at a time; a job may need a second one to keep its lock. One is for the repair of workflows, and two each for the partitions, the repair of long runs and the refused usage, whose locks take one.
+    config.max_size = workers + 2 * times.workers + 7
     config.idle_ttl_ns = 60000000000
     config.test_on_checkout = true
     let pool = sql.pg.Pool.open(config) catch { e => fail not_started("$e") }
@@ -174,17 +177,17 @@ priv fn start(args: [str]) -> u8 needs {
     // Without them the service runs, with the flags as the code has them.
     seroni.flags.database.sync(pool, flags) catch { e => seroni.http.RequestLog.line("warning the feature flags were not declared: ${e.why}") }
     seroni.flags.Flags.refresh() catch { e => seroni.http.RequestLog.line("warning the feature flags were not read: ${e.why}") }
-    provide { http.DnsLookup, seroni.workflow.Steps(chasing), seroni.doclinks.Steps, seroni.longrun.Steps(runs), seroni.longrun.Journal.Logged, seroni.doclinks.Page.Plain, seroni.doclinks.Served.Everyone, seroni.objectstore.Stores.None, Chasing, seroni.logres.workflows.Logged, seroni.mail.senders.Smtp(mail_set.server), seroni.mail.senders.Mail(mail_set.way, [CONFIRMATION, RECEIPT]), seroni.http.CrossOrigin.Allow(cors), seroni.http.Limiters.Memory(100000) } {
+    provide { http.DnsLookup, seroni.workflow.Steps(chasing), seroni.doclinks.Steps, seroni.longrun.Steps(runs), seroni.metering.Steps(meters), seroni.longrun.Journal.Logged, seroni.doclinks.Page.Plain, seroni.doclinks.Served.Everyone, seroni.objectstore.Stores.None, Chasing, seroni.logres.workflows.Logged, seroni.mail.senders.Smtp(mail_set.server), seroni.mail.senders.Mail(mail_set.way, [CONFIRMATION, RECEIPT]), seroni.http.CrossOrigin.Allow(cors), seroni.http.Limiters.Memory(100000) } {
         provide { http.ClientFetch(client) } {
             provide { seroni.auth.Platform.Remote(issuer.clone()), seroni.auth.Permissions.ByRole(grants()), seroni.auth.database.Store(pool), seroni.idempotency.database.Store(pool, seroni.http.KeyTimes {}), seroni.auth.database.FieldReplay(pool), seroni.auth.FieldPermissions.ByMode(field_grants()), Parcels(pool), Jobs(pool), seroni.locks.database.Store(pool), seroni.logres.JobQueue.Memory(100) } {
                 provide { seroni.auth.Keys.Remote, seroni.logres.ServiceAccount.Remote(own_id, own_secret) } {
                     // Each client's key is its secret `data-key` at the platform.
                     provide { seroni.logres.secrets.Platform(seroni.logres.secrets.SecretSection { platform: issuer.clone(), application: "orders" }), seroni.secrets.Secrets.Of("platform", seroni.secrets.Policy {}), seroni.protect.Protection.Of([(Phone {}).label()], data_key) } {
                     // Photos are forgotten with the process here. A real service keeps them in S3: seroni.objectstore.s3.Objects(bucket).
-                    provide { seroni.objectstore.Objects.Memory(photo_links), seroni.objectstore.Stores.With("photos"), Archiving, Deliveries, Around, seroni.filesign.Signer.With(move file_keys, older_keys), OrdersApi(pool, issuer.clone(), sign_in.base_url.clone(), site, webhooks, chasing, receipts, runs, views), seroni.auth.Browser(sign_in, "orders") } {
+                    provide { seroni.objectstore.Objects.Memory(photo_links), seroni.objectstore.Stores.With("photos"), Archiving, seroni.logres.Quotas(issuer.clone()), seroni.metering.Checks.Live(meters), Deliveries, Around, seroni.filesign.Signer.With(move file_keys, older_keys), OrdersApi(pool, issuer.clone(), sign_in.base_url.clone(), site, webhooks, chasing, receipts, runs, views), seroni.auth.Browser(sign_in, "orders") } {
                         let field = seroni.auth.FieldRules.of(issuer, "orders", ring)
                         provide { seroni.logres.JobReports.Remote(issuer.clone()), seroni.logres.WithReceivers(receivers), seroni.logres.WithProcesses(receivers), seroni.logres.workflows.WithWorkflows(receivers, chasing, pool), seroni.longrun.WithLongRuns(runs, pool), seroni.logres.longruns.WithDeliveries(receivers, runs, pool), seroni.logres.longruns.WithViews(views, runs, pool), seroni.logres.workflows.WithWebhooks(webhooks, chasing, pool, couriers), seroni.logres.workflows.WithAdmin(chasing, pool), seroni.flags.database.WithAdmin("orders", pool), seroni.logres.workflows.WithAdminPages(chasing, pool, site, "/api/push/ticket"), seroni.logres.WithJobs(receivers), seroni.logres.WithTickets(topics, "/api"), seroni.pages.WithPages(site), seroni.kit.WithKit, seroni.kit.WithClientThemes, seroni.auth.WithSignIn(sign_in), seroni.http.WithMetrics(metrics_set.path, metrics_set.token), seroni.auth.WithFieldWorkers(field, sign_in.base_url.clone()), seroni.objectstore.WithObjects(photo_links), seroni.doclinks.WithDocumentLinks(receipts, pool), seroni.filesign.WithFileKeys, seroni.mcp.WithTools(tools, endpoint), seroni.http.WithCompression } {
-                            provide { seroni.Health.Unchecked, seroni.data.DatabaseCheck(pool), seroni.flags.FlagsCheck, seroni.logres.PlatformCheck, seroni.logres.OutboxCheck(pool, seroni.logres.settings.stale_ms_of(values)), seroni.trace.export.TracingCheck, seroni.background.LoopsCheck([seroni.objectstore.LOOP, seroni.logres.workflows.LOOP, seroni.longrun.LOOP, seroni.partitions.LOOP]), seroni.partitions.PartitionsCheck(pool, cut()) } {
+                            provide { seroni.Health.Unchecked, seroni.data.DatabaseCheck(pool), seroni.flags.FlagsCheck, seroni.logres.PlatformCheck, seroni.logres.OutboxCheck(pool, seroni.logres.settings.stale_ms_of(values)), seroni.trace.export.TracingCheck, seroni.background.LoopsCheck([seroni.objectstore.LOOP, seroni.logres.workflows.LOOP, seroni.longrun.LOOP, seroni.partitions.LOOP]), seroni.background.LoopsCheck(meters.loops()), seroni.partitions.PartitionsCheck(pool, cut()) } {
                             let unfit = seroni.protect.problems([(Phone {}).label()], data_key)
                             for p in receipts.problems(cut(), local) { unfit.push(p.clone()) }
                             if !unfit.is_empty() { fail not_started(std.text.join(unfit, "\n  ")) }
@@ -204,6 +207,7 @@ priv fn start(args: [str]) -> u8 needs {
                                 let flagging = fork { seroni.flags.keep_fresh(FLAGS_EVERY_MS, stop) }
                                 let cutting = fork { seroni.partitions.keep(pool, cut(), seroni.partitions.EVERY_MS, stop) }
                                 let mending = fork { seroni.longrun.keep_repairing(runs, pool, run_repairs, stop) }
+                                let counting = fork { seroni.metering.keep_counting(meters, pool, stop) }
                                 ended = try seroni.logres.workflows.serve(seroni.http.Listen { port, workers, public, health: seroni.http.settings.health_of(values) }, times, chasing, pool, repairs)
                                 stop.notify_all()
                                 std.tasks.Task.join_ok(move sending)
@@ -211,6 +215,7 @@ priv fn start(args: [str]) -> u8 needs {
                                 std.tasks.Task.join_ok(move flagging)
                                 std.tasks.Task.join_ok(move cutting)
                                 std.tasks.Task.join_ok(move mending)
+                                std.tasks.Task.join_ok(move counting)
                             }
                             std.sync.WaitFlag.close(move stop)
                             if ended is .Err(e) { fail not_started(std.text.join(e.problems, "\n  ")) }
@@ -245,6 +250,7 @@ priv fn families() -> Vec<seroni.metrics.Family> {
     for f in seroni.partitions.metrics() { all.push(f.clone()) }
     for f in seroni.doclinks.metrics() { all.push(f.clone()) }
     for f in seroni.longrun.metrics() { all.push(f.clone()) }
+    for f in seroni.metering.metrics() { all.push(f.clone()) }
     for f in seroni.workflow.metrics() { all.push(f.clone()) }
     for f in seroni.mcp.metrics() { all.push(f.clone()) }
     all.push(seroni.metrics.counter("orders_pieces_total", "Pieces ordered.", []))

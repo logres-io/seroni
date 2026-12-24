@@ -61,6 +61,7 @@ pub layer Steps(w: Workflows): seroni.data.Modules needs { seroni.metrics.Metric
         if step.action == "cancel" { return stop(w, mut tx, cx, std.json.decode<Cancel>(step.data) catch { _ => fail malformed.clone() })? }
         fail malformed.clone()
     }
+    fn committed(_step: seroni.data.ModuleStep) {}
 }
 
 priv fn misuse(why: str) -> seroni.Error { seroni.internal("WORKFLOW", why) }

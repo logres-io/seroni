@@ -1,0 +1,21 @@
+/// How usage is counted and quotas are asked for (metering contract, section 8).
+namespace seroni.logres.settings
+
+pub fn metering() -> Vec<seroni.config.Declared> {
+    let all = [
+        seroni.config.choice("metering.driver", "Where what clients use is counted: the platform, or only the log (when APP_ENV is local or test).", ["platform", "log"]).or(.Text("platform")),
+        seroni.config.duration("metering.check.cache-ttl", "How long an answer to a quota check is used again (0 to 5m).").or(.Duration(10000000000)),
+        seroni.config.duration("metering.check.timeout", "The longest wait for the answer to a quota check (50ms to 5s).").or(.Duration(500000000)),
+        seroni.config.duration("metering.refusals.interval", "How often to look for records that the platform refused (10s to 1h); 0s is never.").or(.Duration(60000000000)),
+    ]
+    [seroni.config.Declared { module: "metering", setting: s.clone() } for s in all]
+}
+
+/// The meters with these settings. `Meters.problems` says what is wrong with them.
+pub fn metering_of(values: seroni.config.Values, application: str, all: Vec<seroni.metering.Meter>) -> seroni.metering.Meters fails { seroni.config.Unset } {
+    seroni.metering.Meters {
+        application: application.clone(), all: all.clone(), driver: if values.text("metering.driver")? == "log" { .Log } else { .Platform },
+        cache_ms: values.duration("metering.check.cache-ttl")? / 1000000, wait_ms: values.duration("metering.check.timeout")? / 1000000,
+        refusals_ms: values.duration("metering.refusals.interval")? / 1000000,
+    }
+}

@@ -70,6 +70,7 @@ pub fn routes() -> Vec<seroni.http.Route> {
         order.get("getOrder", "").describe("Read an order").answers(200, seroni.http.model<OrderView>()),
         orders.post("placeOrder", "", .Permission(PLACE)).describe("Place an order")
             .takes(seroni.http.model<NewOrder>()).answers(201, seroni.http.model<OrderView>())
+            .error(429, "QUOTA_EXCEEDED", "the client has placed as many orders as it may in this window")
             .rate(seroni.http.Limit { name: "place-order", policy: seroni.http.per_minute(300).with_burst(50), by: .Client }).once(),
         order.post("mailReceipt", "/receipt", .Permission(PLACE)).describe("Mail a link to the order's receipt")
             .takes(seroni.http.model<ReceiptTo>()).answers_nothing().error(409, "ORDER_CANCELLED", "a cancelled order has no receipt"),
@@ -90,7 +91,7 @@ priv fn view_of(o: Order) -> OrderView {
 }
 
 pub layer OrdersApi(pool: sql.pg.Pool, platform: str, base: str, site: seroni.pages.Site, webhooks: seroni.workflow.Webhooks, chasing: seroni.workflow.Workflows, receipts: seroni.doclinks.Links, runs: seroni.longrun.LongRuns, views: seroni.logres.longruns.Views): seroni.http.Api needs {
-    seroni.protect.Protection, seroni.filesign.Signer, seroni.flags.Flags, seroni.pages.Frame, seroni.i18n.Words, seroni.objectstore.Objects, seroni.objectstore.Stores, seroni.logres.ServiceAccount, http.Client, seroni.http.RequestLog,
+    seroni.metering.Checks, seroni.protect.Protection, seroni.filesign.Signer, seroni.flags.Flags, seroni.pages.Frame, seroni.i18n.Words, seroni.objectstore.Objects, seroni.objectstore.Stores, seroni.logres.ServiceAccount, http.Client, seroni.http.RequestLog,
     seroni.Ids, seroni.data.Phases, seroni.data.Modules, seroni.mail.Mailer, seroni.metrics.Metrics, seroni.trace.Spans, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
 } {
     fn routes() -> Vec<seroni.http.Route> { routes() }
@@ -230,6 +231,8 @@ pub layer OrdersApi(pool: sql.pg.Pool, platform: str, base: str, site: seroni.pa
             }
             "placeOrder" => {
                 let body: NewOrder = call.json()?
+                // An order is worth more than its place in the count: when the platform cannot be asked, it is taken.
+                seroni.metering.check(cx, orders_placed(), 1, .Allow)?.or_refuse()?
                 let id = seroni.new_id("ord")
                 let _ = seroni.data.run<(), PlaceOrder>(mut lease.conn, cx, PlaceOrder { id: id.clone(), run: seroni.workflow.new_run(), customer: body.customer.clone(), quantity: body.quantity, email: body.email.clone() }, seroni.data.ConflictPolicy.fail_fast())?
                 seroni.metrics.Metrics.count("orders_pieces_total", [], body.quantity.to_u64())
