@@ -1,0 +1,221 @@
+/// The shared vector, on a real PostgreSQL (`SERONI_TEST_DATABASE_URL`).
+namespace seroni.settings.test
+
+@derive(std.Json)
+struct Minutes { low: i64 = 0, normal: i64 = 0, high: i64 = 0, urgent: i64 = 0 }
+struct Sla {}
+impl seroni.settings.Setting<Minutes> for Sla {
+    fn key(s: Self) -> str { "tickets.sla" }
+    fn standard(s: Self) -> Minutes { Minutes { low: 2880, normal: 1440, high: 480, urgent: 60 } }
+    fn problem(s: Self, v: Minutes) -> Option<str> {
+        for m in [v.low, v.normal, v.high, v.urgent] { if m < 1 || m > 43200 { return .Some("Each time is 1 to 43200 minutes.") } }
+        if v.urgent > v.high || v.high > v.normal || v.normal > v.low { return .Some("A more urgent ticket cannot be given more time.") }
+        .None
+    }
+}
+@derive(std.Json)
+enum Mode { MANUAL, AUTO }
+struct Billing {}
+impl seroni.settings.Setting<Mode> for Billing {
+    fn key(s: Self) -> str { "billing.mode" }
+    fn standard(s: Self) -> Mode { .MANUAL }
+    fn problem(s: Self, v: Mode) -> Option<str> { .None }
+}
+struct Prefix {}
+impl seroni.settings.Setting<str> for Prefix {
+    fn key(s: Self) -> str { "invoice.prefix" }
+    fn standard(s: Self) -> str { "INV-" }
+    fn problem(s: Self, v: str) -> Option<str> { .None }
+}
+struct Big {}
+impl seroni.settings.Setting<i64> for Big {
+    fn key(s: Self) -> str { "counter.big" }
+    fn standard(s: Self) -> i64 { 0 }
+    fn problem(s: Self, v: i64) -> Option<str> { .None }
+}
+struct Limit {}
+impl seroni.settings.Setting<i32> for Limit {
+    fn key(s: Self) -> str { "api.limit" }
+    fn standard(s: Self) -> i32 { 100 }
+    fn problem(s: Self, v: i32) -> Option<str> { .None }
+}
+struct Beta {}
+impl seroni.settings.Setting<bool> for Beta {
+    fn key(s: Self) -> str { "ui.beta" }
+    fn standard(s: Self) -> bool { false }
+    fn problem(s: Self, v: bool) -> Option<str> { .None }
+}
+struct Ratio {}
+impl seroni.settings.Setting<f64> for Ratio {
+    fn key(s: Self) -> str { "tax.ratio" }
+    fn standard(s: Self) -> f64 { 0.2 }
+    fn problem(s: Self, v: f64) -> Option<str> { .None }
+}
+struct Tags {}
+impl seroni.settings.Setting<Vec<str>> for Tags {
+    fn key(s: Self) -> str { "ticket.tags" }
+    fn standard(s: Self) -> Vec<str> { [] }
+    fn problem(s: Self, v: Vec<str>) -> Option<str> { .None }
+}
+
+/// What an operation of a script does with one setting: its JSON, the settings after it, or what the rule says.
+struct Done { json: str = "", next: Option<seroni.settings.Settings> = .None, problem: Option<str> = .None }
+fn one<T: std.Json, S: seroni.settings.Setting<T>>(setting: S, op: str, s: seroni.settings.Settings, json: str) -> Done fails { seroni.Error } {
+    if op == "get" { return Done { json: std.json.encode(s.get(setting)?) } }
+    if op == "unset" || op == "without" { return Done { next: .Some(s.without(setting)) } }
+    let value: T = std.json.decode<T>(json) catch { _ => fail seroni.internal("SCRIPT", "the script has another type") }
+    if op == "check" { return Done { problem: setting.problem(value) } }
+    Done { next: .Some(s.with(setting, value)?) }
+}
+fn done(name: str, op: str, s: seroni.settings.Settings, json: str) -> Done fails { seroni.Error } {
+    match name {
+        "sla" => one(Sla {}, op, s, json)?
+        "mode" => one(Billing {}, op, s, json)?
+        "prefix" => one(Prefix {}, op, s, json)?
+        "big" => one(Big {}, op, s, json)?
+        "limit" => one(Limit {}, op, s, json)?
+        "flag" => one(Beta {}, op, s, json)?
+        "ratio" => one(Ratio {}, op, s, json)?
+        _ => one(Tags {}, op, s, json)?
+    }
+}
+
+struct Save { settings: seroni.settings.Settings }
+@derive(std.Json)
+struct Changed { id: str }
+impl seroni.data.Command for Save {
+    fn name(cmd: Self) -> str { "save-client-settings" }
+    fn validate(cmd: Self) fails { seroni.Error } {}
+    fn authorize(cmd: Self, cx: seroni.Context) fails { seroni.Error } {}
+    fn load(cmd: Self, cx: seroni.Context) -> Vec<seroni.data.Statement> { [] }
+    fn audit_data(cmd: Self) -> Option<str> { .None }
+}
+impl seroni.data.UseCase<()> for Save {
+    fn loaded(cmd: Self, rows: [Vec<seroni.data.Row>]) -> () fails { seroni.Error } {}
+    fn authorize_loaded(cmd: Self, cx: seroni.Context, record: ()) fails { seroni.Error } {}
+    fn execute(cmd: Self, cx: seroni.Context, record: ()) -> seroni.data.Decision fails { seroni.Error } {
+        .Commit(seroni.settings.saved(seroni.data.Plan.new(seroni.data.Event.new("settings:client:settings:changed", cmd.settings.client(), Changed { id: cmd.settings.client() })), cmd.settings))
+    }
+}
+
+priv fn of(mut db: pg.Conn, client: str) -> seroni.settings.Settings needs { std.sys.Net, std.sys.Poll } fails { pg.Error, seroni.Error } {
+    seroni.settings.of_rows(seroni.data.query(mut db, seroni.settings.find(client))?)?
+}
+priv fn save(mut db: pg.Conn, client: str, s: seroni.settings.Settings) -> str
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    provide { seroni.Ids.Live, seroni.metrics.Metrics.None, seroni.trace.Spans.None, seroni.mail.Mailer.None, seroni.data.Phases.Unwatched, seroni.data.Modules.None } {
+        let cx = seroni.Context { client: client.clone(), correlation: "c", principal: .Some("usr_1") }
+        match try seroni.data.run(mut db, cx, Save { settings: s.clone() }, seroni.data.ConflictPolicy.fail_fast()) { .Ok(_) => "committed", .Err(e) => e.code.clone() }
+    }
+}
+priv fn same(mut db: pg.Conn, a: str, b: str) -> bool needs { std.sys.Net, std.sys.Poll } fails { pg.Error, seroni.data.BadColumn } {
+    seroni.data.query(mut db, seroni.data.Statement.new("SELECT $$1::jsonb = $$2::jsonb").bind(a).bind(b))?[0].bool(0)?
+}
+priv fn raw(c: std.json.Cursor, name: str) -> str fails { std.json.Bad } {
+    match c.get_field(name)? { .Some(v) => std.text.from_utf8_lossy(v.raw()?), .None => "" }
+}
+priv fn text(c: std.json.Cursor, name: str) -> str fails { std.json.Bad } { c.opt_str(name)? ?? "" }
+
+test "the shared vector" {
+    provide { std.sys.Host } {
+        let url = std.sys.Env.var("SERONI_TEST_DATABASE_URL") ?? "postgres://spike:spike@127.0.0.1:55439/spike?sslmode=disable"
+        let db = pg.connect(pg.Config.from_url(url)?)?
+        defer { pg.Conn.close(move db) }
+        let _ = db.simple_query("SET client_min_messages = warning; DROP SCHEMA IF EXISTS client_settings CASCADE; CREATE SCHEMA client_settings; SET search_path = client_settings")?
+        let _ = seroni.data.migrate(mut db, seroni.data.outbox_migrations())?
+        let _ = seroni.data.migrate(mut db, seroni.settings.migrations())?
+        let sum = std.json.Cursor.new(std.sys.Fs.read_text("../conformance/migrations/client-settings.json")?).field("rows")?.index(0)?.field("checksum")?.as_str()?
+        assert seroni.settings.migrations()[0].read()?.checksum == sum
+        let file = std.sys.Fs.read_text("../conformance/settings/client-settings.json")?
+        let whole = std.json.Cursor.new(file)
+        let wrong: Vec<str> = []
+        let keys = whole.field("keys")?
+        while keys.next_elem()? is .Some(k) { if seroni.settings.is_key(k.field("key")?.as_str()?) != k.field("accepted")?.as_bool()? { wrong.push("key ${k.field("key")?.as_str()?}") } }
+        let count: u64 = 0
+        let scripts = whole.field("scripts")?
+        while scripts.next_elem()? is .Some(script) {
+            count += 1
+            let _ = db.simple_query("DELETE FROM fw_client_settings")?
+            let held: Map<str, seroni.settings.Settings> = Map.new()
+            let ops = script.field("ops")?
+            let n: u64 = 0
+            while ops.next_elem()? is .Some(o) {
+                let want = script.field("expect")?.index(n)?
+                n += 1
+                let (op, client, name, id) = (text(o, "op")?, text(o, "client")?, text(o, "setting")?, text(o, "as")?)
+                let at = "${text(script, "name")?}, $n $op $name"
+                let good = want.field("ok")?.as_bool()?
+                if op == "rawSet" {
+                    let _ = seroni.data.exec(mut db, seroni.data.Statement.new("INSERT INTO fw_client_settings (client_id, version, settings) VALUES ($$1, $$2, $$3::jsonb) ON CONFLICT (client_id) DO UPDATE SET version = EXCLUDED.version, settings = EXCLUDED.settings").bind(client).bind(o.field("version")?.as_i64()?).bind(raw(o, "settings")?))?
+                    continue
+                }
+                if op == "find" {
+                    // `find` takes only a client, so it cannot ask for another client's.
+                    continue
+                }
+                if op == "load" {
+                    let s = of(mut db, client)?
+                    if s.version() != want.field("version")?.as_i64()? || s.client() != text(want, "id")? || s.values().len() != count_of(raw(want, "values")?)? { wrong.push(at.clone()) }
+                    held.insert(id, s)
+                    continue
+                }
+                if op == "save" || op == "saveAs" {
+                    let s = held.get(id)?
+                    let result = save(mut db, if op == "save" { s.client() } else { client.clone() }, s)
+                    if result != (if good { "committed" } else { text(want, "code")? }) { wrong.push("$at: $result") }
+                    continue
+                }
+                let s = if op == "with" || op == "without" { held.get(id)?.clone() } else if op == "check" { of(mut db, "none")? } else { of(mut db, client)? }
+                let got = try done(name, op, s, raw(o, "value")?)
+                if text(o, "note")?.contains("coerces the string") {
+                    // Java reads the text "12" as a number. Blood refuses it, as Go does.
+                    if got is .Ok(_) { wrong.push(at.clone()) }
+                    continue
+                }
+                match got {
+                    .Err(e) => {
+                        let why = "$e"
+                        let expected = want.get_field("error")?
+                        if expected is .Some(x) {
+                            let message = text(x, "messageJava")?
+                            if text(x, "exception")? == "IllegalArgumentException" && !why.contains(message) { wrong.push("$at: $why") }
+                            if x.opt_bool("namesKey")? == .Some(true) && !why.contains(key_of(whole, name)?) { wrong.push("$at names no key: $why") }
+                            if x.opt_bool("namesClient")? == .Some(true) && !why.contains("client $client ") { wrong.push("$at names no client: $why") }
+                        }
+                        if good { wrong.push("$at: $why") }
+                    }
+                    .Ok(d) => {
+                        if !good { wrong.push("$at was accepted") }
+                        if op == "get" && !same(mut db, d.json, raw(want, "value")?)? { wrong.push("$at: ${d.json}") }
+                        if op == "check" && (d.problem ?? "") != text(want, "problem")? { wrong.push("$at: ${d.problem ?? ""}") }
+                        if d.next is .Some(next) {
+                            if op == "set" || op == "unset" {
+                                let result = save(mut db, client, next)
+                                if result != "committed" { wrong.push("$at: $result") }
+                            } else { held.insert(id, next.clone()) }
+                        }
+                    }
+                }
+            }
+            let rows = seroni.data.query(mut db, seroni.data.Statement.new("SELECT client_id, version, settings::text FROM fw_client_settings ORDER BY client_id"))?
+            let expected = script.field("rows")?
+            let i: u64 = 0
+            while expected.next_elem()? is .Some(r) {
+                if i >= rows.len() || rows[i].text(0)? != text(r, "client_id")? || rows[i].i64(1)? != r.field("version")?.as_i64()? || !same(mut db, rows[i].text(2)?, raw(r, "settings")?)? { wrong.push("${text(script, "name")?}: row $i") }
+                i += 1
+            }
+            if i != rows.len() { wrong.push("${text(script, "name")?}: ${rows.len()} rows") }
+        }
+        assert wrong == [] && count == 16
+        // The runs that failed wrote nothing, and each of the others an event and an audit record.
+        let told = seroni.data.query(mut db, seroni.data.Statement.new("SELECT count(*) FILTER (WHERE type = 'EVENT') = count(*) FILTER (WHERE type = 'AUDIT_LOG'), count(*) > 20 FROM outbox_messages"))?
+        assert told[0].bool(0)? && told[0].bool(1)?
+    }
+}
+priv fn count_of(json: str) -> u64 fails { std.json.Bad } {
+    let c = std.json.Cursor.new(json)
+    let n: u64 = 0
+    while c.next_field()? is .Some(_) { n += 1 }
+    n
+}
+priv fn key_of(whole: std.json.Cursor, name: str) -> str fails { std.json.Bad } { whole.field("catalog")?.field(name)?.field("key")?.as_str()? }

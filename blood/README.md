@@ -17,6 +17,7 @@ writes, because the port is not released.
 | `auth-database` (`seroni.auth.database`) | sessions, and the used proofs of field workers, in PostgreSQL |
 | `idempotency-database` (`seroni.idempotency.database`) | `Idempotency-Key`s in PostgreSQL |
 | `locks`, `locks-database` | one holder at a time, with fencing tokens: in memory, or in the PostgreSQL table every language shares |
+| `settings` (`seroni.settings`) | settings that differ from client to client |
 | `flags` (`seroni.flags`), `flags-database` | feature flags: what the code declares, the rules by which an operator changes it, the PostgreSQL tables every language shares, and the API to change them |
 | `redis` (`seroni.redis`) | rate limits, locks and feature flags that replicas share, in Redis or Valkey |
 | `logres` (`seroni.logres`) | what the platform sends: signed deliveries of events and jobs, work done once for each job, scheduled jobs, the definitions that `sync` sends, the service's own account; topics and tickets for push |
@@ -422,7 +423,7 @@ let theme = seroni.kit.AppTheme.of(css)?          // fails, with the line, when 
 Site { styles: [seroni.kit.STYLE, theme.path()] } // and seroni.kit.WithTheme(theme) serves it
 ```
 
-A client can have its own colours and logo too. Provide a `seroni.kit.ClientThemes`, which gives the theme of a context's client,
+A client can have its own colours and logo too, kept as a setting of the client (see "Settings of clients"). Provide a `seroni.kit.ClientThemes`, which gives the theme of a context's client,
 and `seroni.kit.WithClientThemes`, and give `dress` the theme, `seroni.kit.client_theme(call)`; `examples/orders/around.blood` does.
 
 - `ClientTheme.read(json)` reads the JSON that every language stores, by a strict grammar without `var()` or `url()`. Read one
@@ -568,6 +569,29 @@ The checks run beside the server, every 5 seconds, and `ready` gives the latest 
 hangs, and a change shows up to 5 seconds later than in the other languages. A check that never returns keeps the process from
 stopping by itself.
 
+## Settings of clients
+
+What differs from one client to the next and changes while the service runs, like the minutes in which a ticket must be answered,
+is a setting. It is defined in code, as a type of its own with a key, a default and a rule, and the values are in the table that
+every language uses (`docs/contracts/client-settings.md`):
+
+```blood
+pub struct SlaMinutes {}
+impl seroni.settings.Setting<Sla> for SlaMinutes {
+    fn key(s: Self) -> str { "tickets.sla" }
+    fn standard(s: Self) -> Sla { Sla { normal: 1440, urgent: 60 } }
+    fn problem(s: Self, v: Sla) -> Option<str> { if v.urgent > v.normal { .Some("An urgent ticket cannot take longer.") } else { .None } }
+}
+let sla = seroni.settings.read(pool, cx.client, SlaMinutes {})?
+```
+
+- Writing one is a use case of your own, because only you know who may do it: `load` it with `seroni.settings.find(cx.client)`, read
+  that with `of_rows`, change it with `with` or `without`, and add `saved(plan, settings)`. `examples/orders/colours.blood` does.
+- All settings of a client are one row with one version. Of two people who change some at once, one gets `STALE_AGGREGATE`; a retry
+  policy tries again.
+- A stored value that the type cannot read is an error, never the default. Give new fields of a struct a default.
+- `read` asks the database every time. `migrations()` has the table.
+
 ## Feature flags
 
 A flag is on or off, or one of a few words, and operators change it while the service runs: for everybody, for a client, for a
@@ -684,6 +708,7 @@ A test provides `seroni.trace.Spans.None`.
 | `migrations/outbox.json`, `outbox/outbox.json`, `outbox/outbox-push.json`, `outbox/outbox-timers.json` | every case | |
 | `push/topics.json`, `push/mint.json` | every case | |
 | `flags/evaluation.json` | every case | |
+| `settings/client-settings.json` | every script | the text `"12"` for a whole number is refused, as in Go; `find` cannot name another client |
 | `i18n/cases.json` | every case | |
 | `ui-theme/theme-files.json`, `ui-theme/values.json`, `ui-theme/client-themes.json` | every case | |
 | `objectstore/keys.json` | every case | |

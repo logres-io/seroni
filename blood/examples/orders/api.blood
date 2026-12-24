@@ -15,6 +15,12 @@ priv struct OrderView {
     id: str, version: i64, customer: str, quantity: i64,
     @seroni.http.Described(one_of: "PLACED,CANCELLED,SHIPPED") status: str,
 }
+/// The main colour of the pages, like `#7c3aed`, for the light and the dark mode.
+@derive(std.Json, seroni.http.Described)
+priv struct NewColours {
+    @seroni.http.Described(not_blank: true, max_length: 100) light: str = "",
+    @seroni.http.Described(not_blank: true, max_length: 100) dark: str = "",
+}
 /// The photo of a parcel, which the client sends to the store itself.
 @derive(std.Json, seroni.http.Described)
 priv struct NewPhoto {
@@ -38,6 +44,8 @@ pub fn routes() -> Vec<seroni.http.Route> {
         seroni.http.get("welcome", "/", .Public),
         orders.get("listOrders", "").describe("List orders")
             .query(seroni.http.int32("limit").or("100")).answers(200, seroni.http.model<OrderList>()),
+        seroni.http.group("/colours", .Permission(COLOURS)).tag("clients").put("changeColours", "", .Permission(COLOURS)).describe("Change the colours of the client's pages")
+            .takes(seroni.http.model<NewColours>()).answers_nothing(),
         seroni.http.get("orderPage", "/orders/{id}/page", .Permission(READ)),
         // The button on that page. A page's form needs no script.
         seroni.http.post("cancelOnPage", "/orders/{id}/page/cancel", .Permission(CANCEL)).forms(),
@@ -169,6 +177,11 @@ pub layer OrdersApi(pool: sql.pg.Pool, platform: str, site: seroni.pages.Site, w
                 let body: NewPhoto = call.json()?
                 let link = seroni.objectstore.Objects.write_url(photo_key(o), seroni.objectstore.Upload { size: body.size.to_u64(), content_type: body.contentType.clone(), seconds: 300 }) catch { e => fail e.error() }
                 http.Response.json(201, UploadView { method: link.method.clone(), url: link.url.clone(), contentType: body.contentType.clone(), expiresAt: std.time.format_rfc3339(link.until) })
+            }
+            "changeColours" => {
+                let body: NewColours = call.json()?
+                let _ = seroni.data.run<seroni.settings.Settings, ChangeColours>(mut lease.conn, cx, ChangeColours { light: body.light.clone(), dark: body.dark.clone() }, retry)?
+                http.Response.empty(204)
             }
             "photo" => {
                 let o = one(mut lease.conn, call.param("id")?, cx)?

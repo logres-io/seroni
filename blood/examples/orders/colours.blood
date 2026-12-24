@@ -1,0 +1,46 @@
+/// The colours of a client's pages: a setting that clients change for themselves.
+namespace orders
+
+pub const COLOURS: str = "orders:admin:colours:edit"
+
+pub struct Look {}
+impl seroni.settings.Setting<seroni.kit.ClientTheme> for Look {
+    fn key(s: Self) -> str { "orders.look" }
+    fn standard(s: Self) -> seroni.kit.ClientTheme { seroni.kit.ClientTheme {} }
+    fn problem(s: Self, value: seroni.kit.ClientTheme) -> Option<str> {
+        match try value.check() { .Ok(_) => .None, .Err(e) => .Some(e.why.clone()) }
+    }
+}
+
+/// The main colour, for pages in the light and in the dark mode.
+pub struct ChangeColours { pub light: str, pub dark: str }
+@derive(std.Json)
+priv struct ColoursChanged { light: str, dark: str }
+
+fn ChangeColours.look(c: ChangeColours) -> seroni.kit.ClientTheme {
+    seroni.kit.ClientTheme { root: [("--primary", c.light.clone())], dark: [("--primary", c.dark.clone())] }
+}
+impl seroni.data.Command for ChangeColours {
+    fn name(cmd: Self) -> str { "change-colours" }
+    fn validate(cmd: Self) fails { seroni.Error } {
+        if (Look {}).problem(cmd.look()) is .Some(why) { fail seroni.validation("COLOUR_INVALID", why) }
+    }
+    fn authorize(cmd: Self, cx: seroni.Context) fails { seroni.Error } { cx.require(COLOURS)? }
+    fn load(cmd: Self, cx: seroni.Context) -> Vec<seroni.data.Statement> { [seroni.settings.find(cx.client)] }
+    fn audit_data(cmd: Self) -> Option<str> { .None }
+}
+impl seroni.data.UseCase<seroni.settings.Settings> for ChangeColours {
+    fn loaded(cmd: Self, rows: [Vec<seroni.data.Row>]) -> seroni.settings.Settings fails { seroni.Error } { seroni.settings.of_rows(rows[0])? }
+    fn authorize_loaded(cmd: Self, cx: seroni.Context, now: seroni.settings.Settings) fails { seroni.Error } {}
+    fn execute(cmd: Self, cx: seroni.Context, now: seroni.settings.Settings) -> seroni.data.Decision fails { seroni.Error } {
+        let changed = seroni.data.Event.new("orders:admin:colours:changed", cx.client, ColoursChanged { light: cmd.light.clone(), dark: cmd.dark.clone() })
+        .Commit(seroni.settings.saved(seroni.data.Plan.new(changed), now.with(Look {}, cmd.look())?))
+    }
+}
+
+/// Every document reads the row of the reader's client. A service with many readers keeps it for a while.
+pub layer Colours(pool: sql.pg.Pool): seroni.kit.ClientThemes needs {
+    seroni.metrics.Metrics, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} {
+    fn of(cx: seroni.Context) -> seroni.kit.ClientTheme fails { seroni.Error } { seroni.settings.read(pool, cx.client, Look {})? }
+}

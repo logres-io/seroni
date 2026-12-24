@@ -174,6 +174,13 @@ Use one for work that waits for people, for other services or for days. For one 
 - Never give a label an id, a path or anything a caller typed: each new value is a new series, and they are limited.
 - Requests, use cases, mails and the limiter are measured already. Record after the change is committed.
 
+## Settings of clients
+
+- A value that a client changes is a `seroni.settings.Setting`, a type without fields with `key`, `standard` and `problem`. Never make a
+  table for it, and never put it in the configuration.
+- Change it in a use case: `find` in `load`, `of_rows`, `with(Look {}, value)?`, `saved(plan, settings)`. Follow
+  `examples/orders/colours.blood`.
+
 ## Feature flags
 
 - Declare one with `seroni.flags.toggle` or `choice` in a function, add it to the list in `main.blood`, and ask `seroni.flags.on(cx, flag())`.

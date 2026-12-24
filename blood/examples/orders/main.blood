@@ -156,7 +156,7 @@ priv fn start(args: [str]) -> u8 needs {
     defer sql.pg.Pool.close(move pool)
     migrate_all(pool)?
 
-    provide { Colours, seroni.i18n.Words.Of(words, ["af"]), seroni.background.Loops.Watched, seroni.metrics.Metrics.Memory(families(), metrics_set.max_series), seroni.trace.Outbound.Memory(tracing.room), seroni.flags.database.Source(pool), seroni.flags.Flags.Live(flags), seroni.flags.Capturing, seroni.trace.Spans.Recorded(tracing.rules) } {
+    provide { Colours(pool), seroni.i18n.Words.Of(words, ["af"]), seroni.background.Loops.Watched, seroni.metrics.Metrics.Memory(families(), metrics_set.max_series), seroni.trace.Outbound.Memory(tracing.room), seroni.flags.database.Source(pool), seroni.flags.Flags.Live(flags), seroni.flags.Capturing, seroni.trace.Spans.Recorded(tracing.rules) } {
     // Without them the service runs, with the flags as the code has them.
     seroni.flags.database.sync(pool, flags) catch { e => seroni.http.RequestLog.line("warning the feature flags were not declared: ${e.why}") }
     seroni.flags.Flags.refresh() catch { e => seroni.http.RequestLog.line("warning the feature flags were not read: ${e.why}") }
@@ -228,7 +228,7 @@ priv fn grants() -> Map<str, Vec<str>> {
     let table: Map<str, Vec<str>> = Map.new()
     table.insert("orders:clerk", [READ, PLACE, CANCEL])
     // Reading orders is what lets their pages listen to the pushes.
-    let support: Vec<str> = [READ]
+    let support: Vec<str> = [READ, COLOURS]
     for a in seroni.logres.workflows.ADMIN_ACTIONS { support.push(seroni.logres.workflows.admin_permission("orders", a)) }
     for a in seroni.flags.database.ADMIN_ACTIONS { support.push(seroni.flags.database.admin_permission("orders", a)) }
     table.insert("orders:support", support)
@@ -254,6 +254,7 @@ priv fn migrate_all(pool: sql.pg.Pool) needs {
     for m in seroni.auth.database.migrations() { all.push(m.clone()) }
     for m in seroni.auth.database.field_replay_migrations() { all.push(m.clone()) }
     for m in seroni.locks.database.migrations() { all.push(m.clone()) }
+    for m in seroni.settings.migrations() { all.push(m.clone()) }
     for m in seroni.flags.database.migrations() { all.push(m.clone()) }
     for m in seroni.logres.migrations() { all.push(m.clone()) }
     for m in seroni.idempotency.database.migrations() { all.push(m.clone()) }

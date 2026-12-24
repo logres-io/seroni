@@ -231,6 +231,34 @@ priv fn rule(selector: str, all: Vec<(str, str)>) -> str {
     "$selector{${std.text.join(lines, ";")}}\n"
 }
 
+/// The JSON that `read` reads, with the tokens in the order of their names.
+pub fn ClientTheme.json(t: ClientTheme) -> str {
+    let b = t.brand
+    let brand: Vec<str> = []
+    if !b.name.is_empty() { brand.push("\"name\":${std.json.encode(b.name)}") }
+    if !b.logo_url.is_empty() { brand.push("\"logoUrl\":${std.json.encode(b.logo_url)}") }
+    if !b.logo_svg.is_empty() { brand.push("\"logoSvg\":${std.json.encode(b.logo_svg)}") }
+    if b.logo_height != 32 { brand.push("\"logoHeight\":${b.logo_height}") }
+    "{\"tokens\":{\"root\":${object_of(t.root)},\"dark\":${object_of(t.dark)}},\"brand\":{${std.text.join(brand, ",")}}}"
+}
+priv fn object_of(all: Vec<(str, str)>) -> str {
+    let lines = ["${std.json.encode(k)}:${std.json.encode(v)}" for (k, v) in all]
+    lines.sort()
+    "{${std.text.join(lines, ",")}}"
+}
+/// So that a client's theme can be the value of a `seroni.settings.Setting`.
+impl std.Json for ClientTheme {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { std.json.put_raw_or_null(mut out, mut at, x.json()) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } {
+        ClientTheme.from_json_at(bytes, mut at, 0)?
+    }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let v = std.json.Value.from_json_at(bytes, mut at, depth)?
+        ClientTheme.read(std.json.encode(v)) catch { _ => fail std.json.Bad { at, expected: "a client's theme", found: .Other } }
+    }
+    fn absent() -> Self fails { std.json.Bad } { ClientTheme {} }
+}
+
 /// The theme of a reader's client. Read it from where the service keeps its clients' settings, and keep it for a while: every
 /// document asks.
 pub shareable service ClientThemes { fn of(cx: seroni.Context) -> ClientTheme fails { seroni.Error } }

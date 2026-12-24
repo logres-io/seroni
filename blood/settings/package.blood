@@ -1,0 +1,16 @@
+/// Settings that differ from one client to the next, in the table that every language uses.
+Package {
+    name: "seroni.settings"
+    version: "0.1.0"
+    caps: [.Clock, .Fs, .Net, .Random, .Scheduler, .Process, .Stdio]
+    test_caps: [.Clock, .Random, .Fs, .Env, .Net, .Process, .Stdio, .Tty, .Scheduler]
+    deps: [
+        Dep { name: "seroni.metrics", caps: [] }
+        Dep { name: "seroni", caps: [.Clock, .Random] }
+        Dep { name: "seroni.data", caps: [.Clock, .Fs, .Net, .Random] }
+        Dep { name: "seroni.mail", caps: [.Clock, .Random] }
+        Dep { name: "seroni.trace", caps: [.Clock, .Random] }
+        Dep { name: "pg", source: .Blood, caps: [.Clock, .Fs, .Net, .Random] }
+        Dep { name: "sql.pg", source: .Blood, caps: [.Clock, .Fs, .Net, .Random] }
+    ]
+}
