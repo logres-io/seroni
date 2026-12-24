@@ -13,8 +13,8 @@ pub layer Parcels(pool: sql.pg.Pool): seroni.logres.Handlers needs {
 
     fn receive(cx: seroni.Context, d: seroni.logres.Delivery) -> seroni.logres.Outcome fails { seroni.Error, seroni.logres.Reject } {
         let sent: ParcelSent = d.json()?
-        let lease = pool.acquire() catch { e => fail seroni.internal("DATABASE", "$e") }
-        defer sql.pg.Pool.release(pool, move lease)
+        let lease = seroni.data.take(pool) catch { e => fail seroni.internal("DATABASE", "$e") }
+        defer seroni.data.give(pool, move lease)
         let ran = try seroni.logres.run_once<Order, ShipOrder>(mut lease.conn, "ship-order", d, cx, ShipOrder { id: sent.orderId.clone() }, seroni.data.ConflictPolicy.retry(3, 20))
         match ran {
             .Ok(_) => .Done

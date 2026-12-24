@@ -161,7 +161,7 @@ def check(what, got, want):
 
 
 env = {**os.environ, "APP_ENV": "local", "HTTP_PORT": str(PORT), "DATABASE_INSTANCES_MAIN_URL": DATABASE, "AUTH_ISSUER": ISSUER,
-       "AUTH_CLIENT_ID": "app-1", "AUTH_CLIENT_SECRET": "s3cret/+", "AUTH_PUBLIC_BASE_URL": APP, "AUTH_PROXIES": "0", "AUTH_COOKIE_KEYS": "k1:" + b64(os.urandom(32)), "LOGRES_CLIENT_ID": "svc-1", "LOGRES_CLIENT_SECRET": "own", "LOGRES_RECEIVERS_SIGNING_SECRET": "whsec", "LOGRES_SUBSCRIPTION_TARGET_BASE_URL": APP,
+       "AUTH_CLIENT_ID": "app-1", "AUTH_CLIENT_SECRET": "s3cret/+", "AUTH_PUBLIC_BASE_URL": APP, "AUTH_PROXIES": "0", "AUTH_COOKIE_KEYS": "k1:" + b64(os.urandom(32)), "FLOWCATALYST_CLIENT_ID": "svc-1", "LOGRES_CLIENT_SECRET": "own", "LOGRES_RECEIVERS_SIGNING_SECRET": "whsec", "LOGRES_SUBSCRIPTION_TARGET_BASE_URL": APP,
        "HTTP_CORS_ALLOWED_ORIGINS": "https://pages.test", "PUSH_TICKET_KEY": "k9:" + b64(os.urandom(32)), "MAIL_DRIVER": "platform", "HTTP_METRICS_ENABLED": "true", "HTTP_METRICS_BEARER_TOKEN": "never-kept-metrics",
        "TRACING_EXPORTER": "otlp", "TRACING_OTLP_ENDPOINT": ISSUER, "TRACING_OTLP_HEADERS": "X-Collector-Key=never-kept-key", "TRACING_SAMPLE_RATIO": "0"}
 log = open(os.path.join(work.name, "log"), "w+")
@@ -341,8 +341,9 @@ try:
     post = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Post)
     threading.Thread(target=post.serve_forever, daemon=True).start()
     smtp = {"MAIL_DRIVER": "smtp", "MAIL_SMTP_HOST": "127.0.0.1", "MAIL_SMTP_PORT": str(post.server_address[1]), "MAIL_SMTP_FROM": "Orders <noreply@orders.example>",
-            "MAIL_SMTP_USERNAME": "u", "MAIL_SMTP_PASSWORD": "s3cret-mail", "MAIL_SMTP_TLS": "none", "HTTP_PORT": str(PORT + 1)}
+            "MAIL_SMTP_USERNAME": "u", "MAIL_SMTP_PASSWORD": "s3cret-mail", "MAIL_SMTP_TLS": "none", "HTTP_PORT": str(PORT + 1), "LOGRES_SYNC_ON_BOOT": "true"}
     direct = subprocess.Popen([BINARY], env={**env, **smtp}, cwd=work.name, stdout=log, stderr=log)
+    sent_before = len(synced)
     try:
         for _ in range(100):
             try:
@@ -350,6 +351,7 @@ try:
                 break
             except OSError: time.sleep(0.1)
         status, _ = with_mail("zoe@example.com", PORT + 1)
+        check("it sent the definitions first, and serves although the platform refused some", (len(synced) - sent_before, status), (8, 201))
         got = Post.kept[0]
         check("the service sends its mail itself over SMTP", (status, got["asked"][1:]), (201, ["AUTH PLAIN " + base64.b64encode(b"\0u\0s3cret-mail").decode(), "MAIL FROM:<noreply@orders.example>", "RCPT TO:<zoe@example.com>", "DATA"]))
         check("with its headers", ("To: <zoe@example.com>\r\n" in got["text"], "MIME-Version: 1.0\r\n" in got["text"]), (True, True))
@@ -357,6 +359,7 @@ try:
         check("an order stands when its mail is refused", (with_mail("refused@example.com", PORT + 1)[0], len(Post.kept)), (201, 1))
     finally:
         direct.terminate()
+        del synced[sent_before:]
         check("that service stops cleanly too", direct.wait(20), 0)
     odd = subprocess.run([BINARY], env={**env, **smtp, "APP_ENV": "production", "MAIL_SMTP_FROM": ""}, cwd=work.name, capture_output=True, text=True, timeout=20)
     check("it does not start with a bad mail setting, and names each", (odd.returncode != 0, "mail.smtp.from" in odd.stderr, "mail.smtp.tls" in odd.stderr), (True, True, True))
@@ -449,6 +452,7 @@ try:
     check("and are Prometheus's", (shown.status, shown.headers["Content-Type"]), (200, "text/plain; version=0.0.4; charset=utf-8"))
     check("they count the orders, and the pieces", (value(DONE) - before[0], value("orders_pieces_total") - before[1]), (got.count(201), got.count(201)))
     check("the limiter's refusals", value('fw_http_rate_limited_total{limiter="place-order"}'), float(got.count(429)))
+    check("the database: its connections, and no statement that failed", (value('fw_db_pool_connections{database="main",state="max"}') > 0, value('fw_db_pool_wait_duration_seconds_count{database="main"}') > 80, value('fw_db_query_duration_seconds_count{database="main",query="COMMIT"}') > 50, [k for k in metrics() if "query_errors" in k]), (True, True, True, []))
     check("the mails", value('fw_mail_messages_total{type="orders:sales:order:confirmation"}'), 1.0)
     check("and unknown paths as one", value('fw_http_server_requests_total{method="GET",route="<unmatched>",status="404"}'), 3.0)
     check("another client is not", Browser().ask("POST", "/orders", {"customer": "A", "quantity": 1}, Authorization=other)[0], 201)
@@ -479,6 +483,7 @@ log.seek(0)
 text = log.read()
 check("a mail that failed is in the log, without its recipient", ("the server answered 550" in text, "refused@example.com" in text), (True, False))
 check("and the log says why, once", text.count("gives no permissions here"), 1)
+check("a setting under its older name is read, and said once by each of the two that ran", text.count("FLOWCATALYST_CLIENT_ID is an older name; set LOGRES_CLIENT_ID instead"), 2)
 check("no secret, token or code is in the log", [s for s in ("s3cret", "eyJ", "never-kept", "code=ey", "PRIVATE") if s in text], [])
 if failures: print(text[-4000:])
 sys.exit(1 if failures else 0)

@@ -2,13 +2,13 @@
 namespace seroni.locks.database.test
 
 test "the migration is the other languages' file, byte for byte" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, seroni.metrics.Metrics.None } {
         assert seroni.locks.database.migrations()[0].sql == std.sys.Fs.read_text("../go/locks/dblock/migrations/V0001__create_lock_table.sql")?
     }
 }
 
 test "the database store does what every store does, for many at once too" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
+    provide { std.sys.Host, seroni.metrics.Metrics.None, std.tasks.PoolTasks } {
         let url = std.sys.Env.var("SERONI_TEST_DATABASE_URL") ?? "postgres://spike:spike@127.0.0.1:55439/spike?sslmode=disable"
         let config = sql.pg.PoolConfig.from_pg(pg.Config.from_url(url)?)
         config.max_size = 8

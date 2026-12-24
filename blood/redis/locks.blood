@@ -23,7 +23,7 @@ return 0"
 pub const RELEASE_SHA: str = "51bcb92584b752bc08d5426511b9cd29997681d2"
 
 pub layer Locks(server: Server, move prefix: str): seroni.locks.Locks needs {
-    std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+    seroni.metrics.Metrics, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
 } {
     fn take(key: str, ms: i64) -> Option<seroni.locks.Lease> fails { seroni.locks.Unavailable } {
         if seroni.locks.refusal(key, ms) is .Some(why) { fail seroni.locks.Unavailable { why } }

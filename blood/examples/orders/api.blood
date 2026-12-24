@@ -49,8 +49,8 @@ pub layer OrdersApi(pool: sql.pg.Pool, platform: str): seroni.http.Api needs {
 
     fn handle(call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } {
         if call.route == "welcome" { return welcome() }
-        let lease = pool.acquire() catch { e => fail seroni.internal("DATABASE", "$e") }
-        defer sql.pg.Pool.release(pool, move lease)
+        let lease = seroni.data.take(pool) catch { e => fail seroni.internal("DATABASE", "$e") }
+        defer seroni.data.give(pool, move lease)
         if call.route == "health" {
             let _ = lease.conn.simple_query("SELECT 1") catch { e => fail seroni.internal("DATABASE", "$e") }
             return http.Response.text(200, "{\"ok\":true}").with_content_type("application/json")
@@ -84,7 +84,7 @@ pub layer OrdersApi(pool: sql.pg.Pool, platform: str): seroni.http.Api needs {
     }
 }
 
-priv fn one(mut db: pg.Conn, id: str, cx: seroni.Context) -> Order needs { std.sys.Net, std.sys.Poll, seroni.trace.Spans } fails { seroni.Error } {
+priv fn one(mut db: pg.Conn, id: str, cx: seroni.Context) -> Order needs { seroni.metrics.Metrics, std.sys.Net, std.sys.Poll, seroni.trace.Spans, std.sys.Clock } fails { seroni.Error } {
     let rows = seroni.data.query_in(mut db, cx, find(id, cx.client)) catch { e => fail seroni.internal("DATABASE", "$e") }
     if rows.is_empty() { fail seroni.not_found("ORDER_NOT_FOUND", "There is no such order.") }
     order_of(rows[0]) catch { e => fail seroni.data.bad_column(e) }

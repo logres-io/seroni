@@ -33,7 +33,7 @@ priv const PURGE_BATCH: u64 = 1000
 /// Keeps keys in the pool's database. A key that expired is free at once; its row is deleted in batches, at
 /// most hourly, when another key is taken.
 pub layer Store(pool: sql.pg.Pool, times: seroni.http.KeyTimes): seroni.http.KeptAnswers needs {
-    seroni.http.RequestLog, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+    seroni.metrics.Metrics, seroni.http.RequestLog, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
 } {
     let purged: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
 
@@ -89,15 +89,13 @@ priv fn ago(ms: i64) -> str needs { std.sys.Clock } {
 }
 
 priv fn run(pool: sql.pg.Pool, s: seroni.data.Statement) -> Vec<seroni.data.Row>
-    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { seroni.http.KeysDown } {
-    let lease = pool.acquire() catch { e => fail seroni.http.KeysDown { why: "$e" } }
-    defer sql.pg.Pool.release(pool, move lease)
-    seroni.data.query(mut lease.conn, s) catch { e => fail seroni.http.KeysDown { why: "$e" } }
+    needs { seroni.metrics.Metrics, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { seroni.http.KeysDown } {
+    seroni.data.ask(pool, s) catch { e => fail seroni.http.KeysDown { why: e.why } }
 }
 
 /// Deletes what expired. That it failed is only logged: `reserve` takes such a key over anyway.
 priv fn purge(pool: sql.pg.Pool, retention_ms: i64) needs {
-    seroni.http.RequestLog, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+    seroni.metrics.Metrics, seroni.http.RequestLog, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
 } {
     let gone = run(pool, seroni.data.Statement.new("DELETE FROM fw_idempotency_keys WHERE ctid IN (SELECT ctid FROM fw_idempotency_keys WHERE created_at < $$1::timestamptz LIMIT $$2) RETURNING 1")
         .bind(ago(retention_ms)).bind(PURGE_BATCH)) catch { e => { seroni.http.RequestLog.line("warning expired Idempotency-Keys could not be deleted: ${e.why}"); return } }

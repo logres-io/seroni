@@ -71,6 +71,10 @@ pub fn metrics() -> Vec<seroni.metrics.Family> {
     [
         seroni.metrics.counter("fw_usecase_runs_total", "Use case runs by use case and outcome: committed, or the failure's kind.", ["usecase", "outcome"]),
         seroni.metrics.timer("fw_usecase_duration_seconds", "Use case run duration, all attempts included.", ["usecase"]),
+        seroni.metrics.timer("fw_db_query_duration_seconds", "Time a statement took, by instance and query: a generated query's name, or the statement's first keyword.", ["database", "query"]),
+        seroni.metrics.counter("fw_db_query_errors_total", "Statements that failed for a reason other than cancellation, a retryable conflict or a constraint.", ["database", "query"]),
+        seroni.metrics.gauge("fw_db_pool_connections", "Connections of the pool by state: idle, in_use, max.", ["database", "state"]),
+        seroni.metrics.timer("fw_db_pool_wait_duration_seconds", "Time a caller waited for a connection from the pool.", ["database"]),
     ]
 }
 
@@ -162,7 +166,7 @@ priv fn attempt_once<L, C: Command + UseCase<L>>(mut db: pg.Conn, cx: seroni.Con
 
 /// The phases that only read.
 priv fn decide<L, C: Command + UseCase<L>>(mut db: pg.Conn, cx: seroni.Context, cmd: C, attempt: u64) -> Decision
-    needs { std.sys.Net, std.sys.Poll, Phases, seroni.trace.Spans } fails { Stop } {
+    needs { seroni.metrics.Metrics, std.sys.Net, std.sys.Poll, Phases, seroni.trace.Spans, std.sys.Clock } fails { Stop } {
     Phases.begins(.Load, attempt)
     let rows: Vec<Vec<Row>> = []
     for s in Command.load(cmd, cx) {

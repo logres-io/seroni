@@ -54,7 +54,12 @@ pub struct Problems { pub list: Vec<Problem> }
 @derive(Eq, Show)
 pub struct Unset { pub key: str }
 
-pub struct Values { pub environment: str, pub warnings: Vec<str>, priv values: Map<str, Value> }
+/// A setting that some source gives under an older name. Never its value.
+@derive(Eq, Show)
+pub struct Stale { pub legacy: str, pub key: str, pub source: str }
+
+/// `warnings` says everything of `stale` too, in words.
+pub struct Values { pub environment: str, pub warnings: Vec<str>, pub stale: Vec<Stale>, priv values: Map<str, Value> }
 
 pub fn Values.get(v: Values, key: str) -> Option<Value> { v.values.lookup(key) }
 pub fn Values.text(v: Values, key: str) -> str fails { Unset } {
@@ -97,6 +102,8 @@ priv struct Loader {
     names: Map<str, Owner> = Map.new(),
     components: Vec<Component> = [],
     given: Map<str, Given> = Map.new(),
+    /// Key to the last file that gave it under an older name.
+    stale: Map<str, Stale> = Map.new(),
 }
 
 /// Resolves every declared setting, or fails with every problem, in the contract's order.
@@ -119,7 +126,16 @@ pub fn load(src: Sources, declared: Vec<Declared>, rules: Rules) -> Values fails
     l.check_collisions(declared)
     l.check_removed(accepted, src.env, rules)
     if !l.problems.is_empty() { fail Problems { list: l.problems } }
-    Values { environment, warnings: l.warnings, values }
+    let stale: Vec<Stale> = []
+    for d in accepted {
+        let old = l.stale.lookup(d.setting.key)
+        for lk in d.setting.legacy { if src.env.contains(env_name(lk)) { old = .Some(Stale { legacy: lk.clone(), key: d.setting.key.clone(), source: "environment" }) } }
+        if old is .Some(s) {
+            l.warnings.push("${s.source}: ${env_name(s.legacy)} is an older name; set ${env_name(s.key)} instead (key '${s.legacy}' is now '${s.key}')")
+            stale.push(s.clone())
+        }
+    }
+    Values { environment, warnings: l.warnings, stale, values }
 }
 
 priv fn Loader.report(mut l: Loader, module: str, key: str, source: str, message: str) {
@@ -297,6 +313,7 @@ priv fn Loader.read_file(mut l: Loader, f: File, environment: str, rules: Rules)
         }
     }
     for (owner, value) in taken {
+        if !owner.legacy.is_empty() { l.stale.insert(owner.key.clone(), Stale { legacy: owner.legacy.clone(), key: owner.key.clone(), source: f.path.clone() }) }
         l.given.insert(owner.key.clone(), Given { text: value.clone(), source: f.path.clone(), legacy: owner.legacy.clone() })
     }
     if !ignored.is_empty() {

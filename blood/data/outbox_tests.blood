@@ -144,7 +144,7 @@ test "conformance push topics: topics, types and data" {
 }
 
 test "conformance outbox: every row, byte for byte" {
-    provide { std.sys.Host, seroni.Ids.Live, seroni.trace.Spans.None } {
+    provide { std.sys.Host, seroni.Ids.Live, seroni.metrics.Metrics.None, seroni.trace.Spans.None } {
         let doc = std.sys.Fs.read_text("../conformance/outbox/outbox.json")?
         let pushes = std.sys.Fs.read_text("../conformance/outbox/outbox-push.json")?
         let db = seroni.data.testdb.fresh("t_outbox")?

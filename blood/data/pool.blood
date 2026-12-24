@@ -1,0 +1,55 @@
+/// Connections, and what is measured of them (`fw_db_*`, the names of every language).
+namespace seroni.data
+
+/// The database that the metrics name. A service has one: `database.instances.main`.
+pub const MAIN: str = "main"
+
+/// A connection of the pool. Give it back with `give`:
+///
+///     let lease = seroni.data.take(pool)?
+///     defer seroni.data.give(pool, move lease)
+pub fn take(pool: sql.pg.Pool) -> sql.pg.Lease
+    needs { seroni.metrics.Metrics, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { sql.Error } {
+    let began = std.sys.Clock.now()
+    let lease = try pool.acquire()
+    seroni.metrics.Metrics.time("fw_db_pool_wait_duration_seconds", [MAIN.clone()], std.sys.Clock.now() - began)
+    observe(pool)
+    match move lease { .Ok(l) => move l, .Err(e) => fail e }
+}
+
+pub fn give(pool: sql.pg.Pool, move lease: sql.pg.Lease) needs { seroni.metrics.Metrics, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    sql.pg.Pool.release(pool, move lease)
+    observe(pool)
+}
+
+priv fn observe(pool: sql.pg.Pool) needs { seroni.metrics.Metrics } {
+    let s = pool.stats()
+    for (state, n) in [("idle", s.idle), ("in_use", s.in_use), ("max", s.max_size)] { seroni.metrics.Metrics.set("fw_db_pool_connections", [MAIN.clone(), state.clone()], n.to_f64()) }
+}
+
+@derive(Eq, Show)
+pub struct NotAsked { pub why: str }
+
+/// One statement on a connection of its own, outside every trace: what a store of sessions, keys or locks does.
+pub fn ask(pool: sql.pg.Pool, s: Statement) -> Vec<Row>
+    needs { seroni.metrics.Metrics, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { NotAsked } {
+    let lease = take(pool) catch { e => fail NotAsked { why: "$e" } }
+    defer give(pool, move lease)
+    let began = std.sys.Clock.now()
+    let result: Result<Vec<Row>, pg.Error> = try query(mut lease.conn, s)
+    match move result {
+        .Ok(rows) => { measured(s.sql, began, .None); rows }
+        .Err(e) => { measured(s.sql, began, .Some(e.clone())); fail NotAsked { why: "$e" } }
+    }
+}
+
+/// A conflict and a broken constraint are outcomes, not failures.
+priv fn failed(e: Option<pg.Error>) -> bool {
+    match e { .Some(.Server(s)) => !s.code.starts_with("40") && !s.code.starts_with("23"), .Some(_) => true, .None => false }
+}
+
+priv fn measured(sql: str, began: u64, e: Option<pg.Error>) needs { seroni.metrics.Metrics, std.sys.Clock } {
+    let labels: Vec<str> = [MAIN.clone(), statement_name(sql)]
+    seroni.metrics.Metrics.time("fw_db_query_duration_seconds", labels, std.sys.Clock.now() - began)
+    if failed(e) { seroni.metrics.Metrics.count("fw_db_query_errors_total", labels, 1) }
+}

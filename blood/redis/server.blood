@@ -38,7 +38,7 @@ pub fn Server.close(move s: Server) needs { std.sys.Net, std.sys.Poll } {
 }
 
 /// Whether the server answers, for a health check.
-pub fn Server.ping(s: Server) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { Down } {
+pub fn Server.ping(s: Server) needs { seroni.metrics.Metrics, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { Down } {
     let _ = run_script(s, "return 1", "e0e1f9fabfc9d4800c877a703b823ac0578ff8db", [], [])?
 }
 
@@ -53,8 +53,30 @@ priv fn kept(s: Server) -> Option<redis.Client> {
     } })
 }
 
-/// Runs a script. Redis keeps scripts by their SHA-1, so the text is sent only when it does not know it.
+/// The Redis that the metrics name. A service has one.
+priv const MAIN: str = "main"
+
+/// What this package records, for `seroni.metrics.Metrics.Memory`.
+pub fn metrics() -> Vec<seroni.metrics.Family> {
+    [
+        seroni.metrics.timer("fw_redis_command_duration_seconds", "Time a Redis command or pipeline took, by instance and command.", ["instance", "command"]),
+        seroni.metrics.counter("fw_redis_command_errors_total", "Redis commands or pipelines that failed (excluding cache misses and cancellation).", ["instance", "command"]),
+    ]
+}
+
+/// Runs a script and measures it, the wait for a connection included.
 priv fn run_script(s: Server, script: str, sha: str, keys: Vec<str>, args: Vec<str>) -> redis.Value
+    needs { seroni.metrics.Metrics, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { Down } {
+    let began = std.sys.Clock.now()
+    let labels: Vec<str> = [MAIN.clone(), "EVALSHA"]
+    let answer = try ask_any(s, script, sha, keys, args)
+    seroni.metrics.Metrics.time("fw_redis_command_duration_seconds", labels, std.sys.Clock.now() - began)
+    if answer is .Err(_) { seroni.metrics.Metrics.count("fw_redis_command_errors_total", labels, 1) }
+    match move answer { .Ok(v) => move v, .Err(e) => fail e }
+}
+
+/// Redis keeps scripts by their SHA-1, so the text is sent only when it does not know it.
+priv fn ask_any(s: Server, script: str, sha: str, keys: Vec<str>, args: Vec<str>) -> redis.Value
     needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { Down } {
     let free = std.sync.Shared.with(s.permits, |p: std.sync.Semaphore| -> bool { p.acquire_timeout(1, std.time.millis(s.wait_ms)) })
     if !free { fail Down { why: "no connection became free in time" } }

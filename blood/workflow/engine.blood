@@ -78,8 +78,8 @@ priv fn advance(w: Workflows, pool: sql.pg.Pool, cx: seroni.Context, wake: Wake)
 priv fn visit(w: Workflows, pool: sql.pg.Pool, cx: seroni.Context, wake: Wake, began: std.time.Timestamp) -> Turn needs {
     States, Journal, seroni.metrics.Metrics, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, seroni.trace.Spans
 } fails { seroni.Error } {
-    let lease = pool.acquire() catch { e => fail seroni.internal("WORKFLOW", "$e") }
-    defer sql.pg.Pool.release(pool, move lease)
+    let lease = seroni.data.take(pool) catch { e => fail seroni.internal("WORKFLOW", "$e") }
+    defer seroni.data.give(pool, move lease)
     let _ = seroni.data.command_in(mut lease.conn, cx, "BEGIN ISOLATION LEVEL READ COMMITTED") catch { e => fail broken(e) }
     let open = true
     defer { if open { let _ = try seroni.data.command_in(mut lease.conn, cx, "ROLLBACK") } }
@@ -92,12 +92,12 @@ priv fn visit(w: Workflows, pool: sql.pg.Pool, cx: seroni.Context, wake: Wake, b
     turn
 }
 
-priv fn commit(mut tx: pg.Conn, cx: seroni.Context) needs { std.sys.Net, std.sys.Poll, seroni.trace.Spans } fails { seroni.Error } {
+priv fn commit(mut tx: pg.Conn, cx: seroni.Context) needs { seroni.metrics.Metrics, std.sys.Net, std.sys.Poll, seroni.trace.Spans, std.sys.Clock } fails { seroni.Error } {
     let done = seroni.data.command_in(mut tx, cx, "COMMIT") catch { e => fail broken(e) }
     if done != "COMMIT" { fail seroni.internal("WORKFLOW", "the server answered $done to COMMIT") }
 }
 
-priv fn locked(mut tx: pg.Conn, cx: seroni.Context, run: str) -> bool needs { std.sys.Net, std.sys.Poll, seroni.trace.Spans } fails { seroni.Error } {
+priv fn locked(mut tx: pg.Conn, cx: seroni.Context, run: str) -> bool needs { seroni.metrics.Metrics, std.sys.Net, std.sys.Poll, seroni.trace.Spans, std.sys.Clock } fails { seroni.Error } {
     let r = rows(mut tx, cx, sql(LOCK_RUN).bind(run))?
     r[0].bool(0) catch { e => fail seroni.data.bad_column(e) }
 }
@@ -108,8 +108,8 @@ priv fn settle(w: Workflows, pool: sql.pg.Pool, cx: seroni.Context, v: Visit, re
     Journal, seroni.metrics.Metrics, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, seroni.trace.Spans
 } fails { seroni.Error } {
     let finished = now()
-    let lease = pool.acquire() catch { e => fail seroni.internal("WORKFLOW", "$e") }
-    defer sql.pg.Pool.release(pool, move lease)
+    let lease = seroni.data.take(pool) catch { e => fail seroni.internal("WORKFLOW", "$e") }
+    defer seroni.data.give(pool, move lease)
     let _ = seroni.data.command_in(mut lease.conn, cx, "BEGIN ISOLATION LEVEL READ COMMITTED") catch { e => fail broken(e) }
     let open = true
     defer { if open { let _ = try seroni.data.command_in(mut lease.conn, cx, "ROLLBACK") } }
@@ -164,7 +164,7 @@ priv fn fits(next: Next) -> Next fails { Failed } {
 
 /// From the lock to the state's handler.
 priv fn in_state(w: Workflows, mut tx: pg.Conn, cx: seroni.Context, wake: Wake, began: std.time.Timestamp, mut notes: Notes) -> Turn
-    needs { States, seroni.Ids, std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.trace.Spans } fails { seroni.Error } {
+    needs { seroni.metrics.Metrics, States, seroni.Ids, std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.trace.Spans } fails { seroni.Error } {
     if !locked(mut tx, cx, wake.run)? { return .Stop { retry_ms: BUSY_MS, moved: false } }
     let run = match read_run(mut tx, cx, wake.run, cx.client)? { .Some(r) => r.clone(), .None => {
         notes.lines.push("warning workflow run=${wake.run} is none of client ${cx.client}'s; its wake-up is acknowledged")
@@ -227,12 +227,12 @@ priv fn in_state(w: Workflows, mut tx: pg.Conn, cx: seroni.Context, wake: Wake, 
 }
 
 /// The span of one call of a state's handler. Why it failed is in the log, not here: it may repeat the run's data.
-priv fn enters(cx: seroni.Context, s: Step, kind: StateKind) -> seroni.Context needs { seroni.trace.Spans } {
+priv fn enters(cx: seroni.Context, s: Step, kind: StateKind) -> seroni.Context needs { seroni.metrics.Metrics, seroni.trace.Spans, std.sys.Clock } {
     let inner = seroni.trace.step(cx, "workflow.state ${s.state}")
     seroni.trace.Spans.set(inner.trace, [seroni.trace.text("fw.workflow.state_kind", kind.text()), seroni.trace.int("fw.workflow.attempt", s.attempt)])
     inner
 }
-priv fn leaves(inner: seroni.Context, made: Result<Next, Failed>) needs { seroni.trace.Spans } {
+priv fn leaves(inner: seroni.Context, made: Result<Next, Failed>) needs { seroni.metrics.Metrics, seroni.trace.Spans, std.sys.Clock } {
     if made is .Err(why) { seroni.trace.Spans.fail(inner.trace, "the state failed", why.code.clone() ?? "Failed") }
     seroni.trace.end_step(inner)
 }
@@ -247,7 +247,7 @@ priv fn whole(tx: pg.Conn) fails { Failed } {
     if !(tx.tx_status() is .InTx) { fail failed("a statement of the handler failed or ended its transaction, and the handler did not say so") }
 }
 
-priv fn step_of(mut tx: pg.Conn, cx: seroni.Context, run: Run, state: State, at: std.time.Timestamp) -> Step needs { std.sys.Net, std.sys.Poll, seroni.trace.Spans } fails { seroni.Error } {
+priv fn step_of(mut tx: pg.Conn, cx: seroni.Context, run: Run, state: State, at: std.time.Timestamp) -> Step needs { seroni.metrics.Metrics, std.sys.Net, std.sys.Poll, seroni.trace.Spans, std.sys.Clock } fails { seroni.Error } {
     let attributes: Vec<seroni.data.Pair> = []
     for r in rows(mut tx, cx, sql(r"SELECT name, value FROM fw_workflow_attributes WHERE run_id = $1 AND client_id = $2 ORDER BY name").bind(run.id).bind(run.client))? {
         attributes.push(seroni.data.Pair { key: r.text(0) ?? "", value: r.text(1) ?? "" })
@@ -263,7 +263,7 @@ priv fn step_of(mut tx: pg.Conn, cx: seroni.Context, run: Run, state: State, at:
 
 /// The run is not due yet: a later delivery, or for a long pause the next wake-up on the way.
 priv fn wait_on(w: Workflows, mut tx: pg.Conn, cx: seroni.Context, mut run: Run, due: std.time.Timestamp, at: std.time.Timestamp) -> Turn
-    needs { seroni.Ids, std.sys.Net, std.sys.Poll, seroni.trace.Spans } fails { seroni.Error } {
+    needs { seroni.metrics.Metrics, seroni.Ids, std.sys.Net, std.sys.Poll, seroni.trace.Spans, std.sys.Clock } fails { seroni.Error } {
     let left = ms_between(at, due)
     if left <= MOST_MS { return .Stop { retry_ms: again_in(left), moved: false } }
     save(mut run, mut tx, cx, 1, at)?
@@ -285,7 +285,7 @@ priv const OPEN_WAIT: str = r"INSERT INTO fw_workflow_waits (
 
 /// A visit to a wait state: a signal that is stored, the end of its time, or the beginning of the wait.
 priv fn in_wait(w: Workflows, mut tx: pg.Conn, cx: seroni.Context, mut run: Run, v: Visit, old: bool, mut notes: Notes) -> Turn
-    needs { States, seroni.Ids, std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.trace.Spans } fails { seroni.Error } {
+    needs { seroni.metrics.Metrics, States, seroni.Ids, std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.trace.Spans } fails { seroni.Error } {
     let at = v.started
     let asked: Result<Wait, Failed> = try awaited(v.step)
     let wait = match asked { .Ok(a) => a.clone(), .Err(e) => {
@@ -341,7 +341,7 @@ priv fn awaited(s: Step) -> Wait needs { States } fails { Failed } {
 
 /// Takes the oldest signal that is stored for the wait, ends the wait and runs the signal's handler.
 priv fn take(w: Workflows, mut tx: pg.Conn, cx: seroni.Context, mut run: Run, v: Visit, wait: Wait, tokens: Vec<str>, mut notes: Notes) -> Option<Turn>
-    needs { States, seroni.Ids, std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.trace.Spans } fails { seroni.Error } {
+    needs { seroni.metrics.Metrics, States, seroni.Ids, std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.trace.Spans } fails { seroni.Error } {
     let found = rows(mut tx, cx, sql(TAKE_SIGNAL).bind(run.id).bind(std.json.encode(tokens)))?
     if found.is_empty() { return .None }
     let r = found[0]
@@ -372,7 +372,7 @@ priv fn answered(mut tx: pg.Conn, cx: seroni.Context, s: Step, signal: Signal) -
 /// The wait is over. Its tokens are let go and what else is stored for them is dropped, so that a stale answer never
 /// counts for a later wait; or the run keeps both. Two statements on purpose: the delete waits for a signal that
 /// is being written, and the update then sees it.
-priv fn end_wait(mut tx: pg.Conn, cx: seroni.Context, run: str, tokens: Vec<str>, keep: bool, at: std.time.Timestamp) needs { std.sys.Net, std.sys.Poll, seroni.trace.Spans } fails { seroni.Error } {
+priv fn end_wait(mut tx: pg.Conn, cx: seroni.Context, run: str, tokens: Vec<str>, keep: bool, at: std.time.Timestamp) needs { seroni.metrics.Metrics, std.sys.Net, std.sys.Poll, seroni.trace.Spans, std.sys.Clock } fails { seroni.Error } {
     if keep {
         let _ = change(mut tx, cx, sql(r"UPDATE fw_workflow_waits SET waiting = FALSE, timeout_at = NULL, assignee_role = NULL, assignee_principal = NULL, label = NULL WHERE run_id = $1 AND waiting").bind(run))?
         return
@@ -388,7 +388,7 @@ priv fn may_go(s: State, to: str, timed_out: bool) -> bool { s.to.contains(to) |
 
 /// Writes where a state's handler sent the run.
 priv fn apply(w: Workflows, mut tx: pg.Conn, cx: seroni.Context, mut run: Run, v: Visit, next: Next, by: Cause, at: std.time.Timestamp, mut notes: Notes) -> Turn
-    needs { seroni.Ids, std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.trace.Spans } fails { seroni.Error } {
+    needs { seroni.metrics.Metrics, seroni.Ids, std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.trace.Spans } fails { seroni.Error } {
     let most = w.max_payload_bytes.to_u64()
     let output = if next.way is .Complete { output } { output.clone() } else { "" }
     if next.data.len() > most || output.len() > most {
@@ -469,7 +469,7 @@ priv fn short_code(code: str) -> str { if code.is_empty() || code.len() > 100 { 
 
 /// An attempt failed: another one after a pause, the state for that, or the end of the run.
 priv fn attempt_failed(w: Workflows, mut tx: pg.Conn, cx: seroni.Context, mut run: Run, v: Visit, why: Failed, at: std.time.Timestamp, mut notes: Notes) -> Turn
-    needs { seroni.Ids, std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.trace.Spans } fails { seroni.Error } {
+    needs { seroni.metrics.Metrics, seroni.Ids, std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.trace.Spans } fails { seroni.Error } {
     let fatal = why.code is .Some(_)
     let code = short_code(why.code.clone() ?? STEP_FAILED)
     let state = run.current.clone()
@@ -516,12 +516,12 @@ priv struct Ending { state: str, code: str = "", message: str = "", actor: Optio
 priv fn wrong(code: str, message: str) -> Ending { Ending { state: "FAILED", code: code.clone(), message: message.clone() } }
 
 priv fn overdue(w: Workflows, mut tx: pg.Conn, cx: seroni.Context, mut run: Run, at: std.time.Timestamp, mut notes: Notes) -> Turn
-    needs { seroni.Ids, std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.trace.Spans } fails { seroni.Error } {
+    needs { seroni.metrics.Metrics, seroni.Ids, std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.trace.Spans } fails { seroni.Error } {
     finish(w, mut tx, cx, mut run, Ending { state: "FAILED", code: TIMED_OUT, message: "Workflow exceeded its overall deadline.", system: true }, at, mut notes)?
 }
 
 priv fn finish(w: Workflows, mut tx: pg.Conn, cx: seroni.Context, mut run: Run, end: Ending, at: std.time.Timestamp, mut notes: Notes) -> Turn
-    needs { seroni.Ids, std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.trace.Spans } fails { seroni.Error } {
+    needs { seroni.metrics.Metrics, seroni.Ids, std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.trace.Spans } fails { seroni.Error } {
     if end.system {
         note(mut run, mut tx, cx, Line {
             state: run.current.clone(), kind: "SYSTEM", outcome: end.state.clone(), code: some_text(end.code), message: some_text(end.message),
@@ -576,7 +576,7 @@ priv fn ended(run: Run) -> str {
 
 /// Tells the pages that show the run. Without `always` no more often than `progress_ms`.
 priv fn show(w: Workflows, mut tx: pg.Conn, cx: seroni.Context, mut run: Run, at: std.time.Timestamp, always: bool)
-    needs { seroni.Ids, std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.trace.Spans } fails { seroni.Error } {
+    needs { seroni.metrics.Metrics, seroni.Ids, std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.trace.Spans } fails { seroni.Error } {
     if !w.pushes || (!always && run.pushed is .Some(last) && ms_between(last, at) < w.progress_ms) { return }
     let o = std.json.Writer.new()
     o.object({ mut o =>

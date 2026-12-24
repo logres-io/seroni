@@ -19,7 +19,7 @@ priv const PURGE_BATCH: u64 = 1000
 /// Keeps records in the pool's database. Rows that expired are refused when read, and deleted in batches,
 /// at most every ten minutes, when a new record is made.
 pub layer Store(pool: sql.pg.Pool): seroni.auth.Store needs {
-    seroni.http.RequestLog, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+    seroni.metrics.Metrics, seroni.http.RequestLog, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
 } {
     let purged: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
 
@@ -65,7 +65,7 @@ CREATE INDEX fw_dpop_replay_expires_at ON fw_dpop_replay (expires_at);
 
 /// The used proofs of field workers, shared by every copy of a service.
 pub layer FieldReplay(pool: sql.pg.Pool): seroni.auth.FieldReplay needs {
-    seroni.http.RequestLog, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+    seroni.metrics.Metrics, seroni.http.RequestLog, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
 } {
     let purged: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
 
@@ -92,15 +92,13 @@ priv fn first(rows: Vec<seroni.data.Row>) -> Option<str> {
 }
 
 priv fn run(pool: sql.pg.Pool, s: seroni.data.Statement) -> Vec<seroni.data.Row>
-    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { seroni.auth.StoreFailed } {
-    let lease = pool.acquire() catch { e => fail seroni.auth.StoreFailed { why: "$e" } }
-    defer sql.pg.Pool.release(pool, move lease)
-    seroni.data.query(mut lease.conn, s) catch { e => fail seroni.auth.StoreFailed { why: "$e" } }
+    needs { seroni.metrics.Metrics, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { seroni.auth.StoreFailed } {
+    seroni.data.ask(pool, s) catch { e => fail seroni.auth.StoreFailed { why: e.why } }
 }
 
 /// Deletes what expired. That it failed is only logged: reading refuses those rows anyway.
 priv fn purge(pool: sql.pg.Pool, table: str, key: str, what: str) needs {
-    seroni.http.RequestLog, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+    seroni.metrics.Metrics, seroni.http.RequestLog, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
 } {
     let gone = run(pool, seroni.data.Statement.new("DELETE FROM $table WHERE $key IN (SELECT $key FROM $table WHERE expires_at <= $$1::timestamptz LIMIT $$2) RETURNING 1")
         .bind(now_text()).bind(PURGE_BATCH)) catch { e => { seroni.http.RequestLog.line("warning expired $what could not be deleted: ${e.why}"); return } }

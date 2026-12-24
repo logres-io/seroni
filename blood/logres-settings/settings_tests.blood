@@ -51,3 +51,16 @@ test "push settings: hosting is refused, and what only a host reads is named onc
         assert !e.problems[0].contains("short")
     }
 }
+
+test "the logres settings are those of the vector, and are read under both names" {
+    provide { std.sys.Host } {
+        let vector = std.sys.Fs.read_text("../conformance/config/logres-keys.json")?
+        let env: Map<str, str> = Map.new()
+        for d in seroni.logres.settings.logres() {
+            assert vector.contains("\"key\": \"${d.setting.key}\"") && vector.contains("\"legacyKey\": \"${d.setting.legacy[0]}\"")
+            env.insert(seroni.config.env_name(d.setting.legacy[0]), if d.setting.kind == .Flag { "true" } else { "x" })
+        }
+        let values = seroni.config.load(seroni.config.Sources { env }, seroni.logres.settings.logres(), seroni.logres.settings.rules())?
+        assert values.text("logres.client-id")? == "x" && values.flag("logres.sync.on-boot")? && values.stale.len() == 5
+    }
+}

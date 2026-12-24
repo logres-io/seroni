@@ -23,8 +23,8 @@ pub fn repair(w: Workflows, pool: sql.pg.Pool, stop: || -> bool, trace: Option<s
     States, Journal, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.tasks.Tasks
 } fails { seroni.Error } {
     {
-        let lease = pool.acquire() catch { e => fail seroni.internal("WORKFLOW", "$e") }
-        defer sql.pg.Pool.release(pool, move lease)
+        let lease = seroni.data.take(pool) catch { e => fail seroni.internal("WORKFLOW", "$e") }
+        defer seroni.data.give(pool, move lease)
         for name in prepare(mut lease.conn)? { Journal.line("workflow partition $name was made") }
     }
     let before = later_by(now(), -w.repair_grace_ms)
@@ -52,9 +52,9 @@ pub fn repair(w: Workflows, pool: sql.pg.Pool, stop: || -> bool, trace: Option<s
 }
 
 priv fn overdue_runs(pool: sql.pg.Pool, before: std.time.Timestamp, after: str) -> Vec<Overdue>
-    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { seroni.Error } {
-    let lease = pool.acquire() catch { e => fail seroni.internal("WORKFLOW", "$e") }
-    defer sql.pg.Pool.release(pool, move lease)
+    needs { seroni.metrics.Metrics, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { seroni.Error } {
+    let lease = seroni.data.take(pool) catch { e => fail seroni.internal("WORKFLOW", "$e") }
+    defer seroni.data.give(pool, move lease)
     let s = sql(OVERDUE).bind(seroni.instant_text(before)).bind(after).bind(PAGE).bind(seroni.instant_text(later_by(before, -MAX_STEP_MS)))
     let out: Vec<Overdue> = []
     for r in read(mut lease.conn, s)? {

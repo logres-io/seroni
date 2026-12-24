@@ -9,6 +9,8 @@ Package {
         Dep { name: "seroni.trace", caps: [.Clock, .Random] }
         Dep { name: "seroni", caps: [.Clock, .Random] }
         Dep { name: "seroni.mail", caps: [.Clock, .Random] }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+        Dep { name: "sql.pg", source: .Blood, caps: [.Clock, .Fs, .Net, .Random] }
         Dep { name: "pg", source: .Blood, caps: [.Clock, .Fs, .Net, .Random] }
     ]
 }

@@ -3,7 +3,7 @@ namespace seroni.data
 
 /// For the runner.
 priv fn write_mail(mut tx: pg.Conn, cx: seroni.Context, o: seroni.mail.Outgoing, at: std.time.Timestamp)
-    needs { std.sys.Net, std.sys.Poll, seroni.trace.Spans } fails { pg.Error } { insert_row(mut tx, cx, o.id, "MAIL", .None, o.item(), at)? }
+    needs { seroni.metrics.Metrics, std.sys.Net, std.sys.Poll, seroni.trace.Spans, std.sys.Clock } fails { pg.Error } { insert_row(mut tx, cx, o.id, "MAIL", .None, o.item(), at)? }
 
 /// Whether it went out, or was too late to be of use.
 @derive(Eq, Show)

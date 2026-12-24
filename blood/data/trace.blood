@@ -1,44 +1,47 @@
-/// The spans of statements (tracing contract, section 6.4): their text, never their values.
+/// The spans of statements (tracing contract, section 6.4): their text, never their values. They are timed too.
 namespace seroni.data
 
 /// `query`, as a step of the work in `cx`.
-pub fn query_in(mut db: pg.Conn, cx: seroni.Context, s: Statement) -> Vec<Row> needs { std.sys.Net, std.sys.Poll, seroni.trace.Spans } fails { pg.Error } {
+pub fn query_in(mut db: pg.Conn, cx: seroni.Context, s: Statement) -> Vec<Row> needs { seroni.metrics.Metrics, std.sys.Net, std.sys.Poll, seroni.trace.Spans, std.sys.Clock } fails { pg.Error } {
+    let began = std.sys.Clock.now()
     let span = begins(cx.trace, s.sql)
     let result: Result<Vec<Row>, pg.Error> = try query(mut db, s)
-    match move result { .Ok(rows) => { ends(span, .None); rows }, .Err(e) => { ends(span, .Some(e.clone())); fail e } }
+    match move result { .Ok(rows) => { ends(span, s.sql, began, .None); rows }, .Err(e) => { ends(span, s.sql, began, .Some(e.clone())); fail e } }
 }
 
 /// `exec`, as a step of the work in `cx`.
-pub fn exec_in(mut db: pg.Conn, cx: seroni.Context, s: Statement) -> i64 needs { std.sys.Net, std.sys.Poll, seroni.trace.Spans } fails { pg.Error } {
+pub fn exec_in(mut db: pg.Conn, cx: seroni.Context, s: Statement) -> i64 needs { seroni.metrics.Metrics, std.sys.Net, std.sys.Poll, seroni.trace.Spans, std.sys.Clock } fails { pg.Error } {
+    let began = std.sys.Clock.now()
     let span = begins(cx.trace, s.sql)
     let result: Result<i64, pg.Error> = try exec(mut db, s)
-    match result { .Ok(n) => { ends(span, .None); n }, .Err(e) => { ends(span, .Some(e.clone())); fail e.clone() } }
+    match result { .Ok(n) => { ends(span, s.sql, began, .None); n }, .Err(e) => { ends(span, s.sql, began, .Some(e.clone())); fail e.clone() } }
 }
 
 /// `BEGIN`, `COMMIT` and the like, as a step of the work in `cx`. The answer is the server's command tag.
-pub fn command_in(mut db: pg.Conn, cx: seroni.Context, sql: str) -> str needs { std.sys.Net, std.sys.Poll, seroni.trace.Spans } fails { pg.Error } {
+pub fn command_in(mut db: pg.Conn, cx: seroni.Context, sql: str) -> str needs { seroni.metrics.Metrics, std.sys.Net, std.sys.Poll, seroni.trace.Spans, std.sys.Clock } fails { pg.Error } {
+    let began = std.sys.Clock.now()
     let span = begins(cx.trace, sql)
     let result = try db.simple_query(sql)
     match result {
-        .Ok(done) => { ends(span, .None); if done.is_empty() { "" } else { done[0].command_tag.clone() } }
-        .Err(e) => { ends(span, .Some(e.clone())); fail e.clone() }
+        .Ok(done) => { ends(span, sql, began, .None); if done.is_empty() { "" } else { done[0].command_tag.clone() } }
+        .Err(e) => { ends(span, sql, began, .Some(e.clone())); fail e.clone() }
     }
 }
 
-priv fn begins(parent: Option<seroni.Trace>, sql: str) -> Option<seroni.Trace> needs { seroni.trace.Spans } {
+priv fn begins(parent: Option<seroni.Trace>, sql: str) -> Option<seroni.Trace> needs { seroni.metrics.Metrics, seroni.trace.Spans, std.sys.Clock } {
     if parent is .None || !seroni.trace.Spans.statements() { return .None }
     let span = seroni.trace.Spans.start(parent, .Client, "db ${statement_name(sql)}")
     seroni.trace.Spans.set(span, [seroni.trace.text("db.system.name", "postgresql"), seroni.trace.text(seroni.trace.QUERY_TEXT, scrubbed(sql))])
     span
 }
 
-/// The server's message can repeat a value, so the span has only its SQLSTATE. A conflict and a broken constraint are
-/// outcomes, not failures.
-priv fn ends(span: Option<seroni.Trace>, e: Option<pg.Error>) needs { seroni.trace.Spans } {
+/// The server's message can repeat a value, so the span has only its SQLSTATE.
+priv fn ends(span: Option<seroni.Trace>, sql: str, began: u64, e: Option<pg.Error>) needs { seroni.metrics.Metrics, seroni.trace.Spans, std.sys.Clock } {
+    measured(sql, began, e)
     match e {
         .Some(.Server(s)) => {
             seroni.trace.Spans.set(span, [seroni.trace.text("db.response.status_code", s.code)])
-            if !s.code.starts_with("40") && !s.code.starts_with("23") { seroni.trace.Spans.fail(span, "SQLSTATE ${s.code}", "pg.Error") }
+            if failed(e) { seroni.trace.Spans.fail(span, "SQLSTATE ${s.code}", "pg.Error") }
         }
         .Some(_) => seroni.trace.Spans.fail(span, "statement failed", "pg.Error")
         .None => {}

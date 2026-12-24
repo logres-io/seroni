@@ -2,7 +2,7 @@
 namespace seroni.auth.database.test
 
 test "the database store does what every store does, and keeps no usable handle" {
-    provide { std.sys.Host, seroni.http.RequestLog.Quiet } {
+    provide { std.sys.Host, seroni.metrics.Metrics.None, seroni.http.RequestLog.Quiet } {
         let url = std.sys.Env.var("SERONI_TEST_DATABASE_URL") ?? "postgres://spike:spike@127.0.0.1:55439/spike?sslmode=disable"
         let config = sql.pg.PoolConfig.from_pg(pg.Config.from_url(url)?)
         config.max_size = 2

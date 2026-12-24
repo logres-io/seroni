@@ -1,4 +1,4 @@
-/// Runs conformance/config/{config,dotenv}.json.
+/// Runs conformance/config/{config,dotenv,logres-keys}.json.
 namespace seroni.config.vectors
 
 priv fn items(c: std.json.Cursor, key: str) -> Vec<str> {
@@ -205,5 +205,67 @@ test "read: files, the environment and the old YAML files of a directory" {
             assert v.text("svc.a")? == "file"
             assert v.text("svc.b")? == "environment"
         }
+    }
+}
+
+/// The members of a list of objects, as `legacyKey key source`.
+priv fn warned(c: std.json.Cursor) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in items(c, "warnings") { let x = std.json.Cursor.new(w); out.push("${text_of(x, "legacyKey") ?? ""} ${text_of(x, "key") ?? ""} ${text_of(x, "source") ?? ""}") }
+    out
+}
+
+test "conformance logres keys: older names are read, and said once" {
+    provide { std.sys.Host } {
+        let doc = std.sys.Fs.read_text("../conformance/config/logres-keys.json")?
+        let c = std.json.Cursor.new(doc)
+        let declared: Vec<seroni.config.Declared> = []
+        for k in items(c, "keys") {
+            let x = std.json.Cursor.new(k)
+            let s = seroni.config.Setting { key: text_of(x, "key") ?? "", about: "", kind: match text_of(x, "type") ?? "" { "boolean" => .Flag, "duration" => .Duration, "secret" => .Secret, _ => .Text }, legacy: [text_of(x, "legacyKey") ?? ""] }
+            assert text_of(x, "legacyEnv") == .Some(seroni.config.env_name(s.legacy[0]))
+            if text_of(x, "default") is .Some(d) { s.default = if s.kind == .Duration { .Some(.Duration(std.text.parse_i64(d)?)) } else { s.kind.parse(d) } }
+            declared.push(seroni.config.Declared { module: "logres", setting: s })
+        }
+        let rules = seroni.config.Rules { claims: [seroni.config.Claim { module: "logres", component: "logres" }], legacy_claims: [seroni.config.Claim { module: "logres", component: "flowcatalyst" }] }
+        let wrong: Vec<str> = []
+        let count: u64 = 0
+        for item in items(c, "cases") {
+            let x = std.json.Cursor.new(item)
+            let name = text_of(x, "name") ?? ""
+            // Whether a duration may be 0 is for the package that uses it, not for this one.
+            if name.starts_with("a value out of range") { continue }
+            count += 1
+            let src = seroni.config.Sources { env: Map.new() }
+            for (k, v) in pairs(x, "environment")? { src.env.insert(k.clone(), std.json.decode<str>(v)?) }
+            for f in items(x, "files") {
+                let i = std.json.Cursor.new(f)
+                let text = ""
+                for (k, v) in pairs(i, "keys")? { text.push("${seroni.config.env_name(k)}=${std.json.decode<str>(v)?}\n") }
+                src.files.push(seroni.config.File { path: text_of(i, "name") ?? "", text })
+            }
+            let want = x.field("expect")?
+            match (try seroni.config.load(src, declared, rules)) {
+                .Ok(values) => {
+                    for (key, v) in pairs(want, "values")? {
+                        let has = shown(values.get(key))
+                        if has.replace("\"", "") != std.json.decode<str>(v)? { wrong.push("$name: $key is $has") }
+                    }
+                    for key in texts(want, "unset")? { if values.get(key) is .Some(_) { wrong.push("$name: $key is set") } }
+                    let said = ["${s.legacy} ${s.key} ${s.source}" for s in values.stale]
+                    if said != warned(want) || values.warnings.len() != said.len() { wrong.push("$name: $said") }
+                    for w in values.warnings { if w.contains("s3cr3t") || w.contains("whsec") || w.contains("tok-acme") { wrong.push("$name: the warning has the value") } }
+                    if !items(want, "problems").is_empty() { wrong.push("$name: no problem") }
+                }
+                .Err(p) => {
+                    let expected = items(want, "problems")
+                    if expected.len() != p.list.len() { wrong.push("$name: ${p.list.len()} problems") }
+                    for i in 0..expected.len() { for key in texts(std.json.Cursor.new(expected[i]), "keys")? { if i < p.list.len() && !p.list[i].text().contains(key) { wrong.push("$name: ${p.list[i].text()}") } } }
+                }
+            }
+        }
+        for w in wrong { std.sys.Stdio.eprintln(w) }
+        assert wrong.is_empty()
+        assert count == 22
     }
 }

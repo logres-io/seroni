@@ -6,7 +6,7 @@ priv fn fresh() -> str needs { std.sys.Random } { "test:${std.enc.hex_str(std.sy
 priv fn sha(s: str) -> str { std.enc.hex_str(std.crypto.sha1(s)) }
 
 test "the scripts are the other languages' files, byte for byte" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, seroni.metrics.Metrics.None } {
         assert seroni.redis.GCRA == std.sys.Fs.read_text("../go/ratelimit/redisrl/lua/gcra.lua")?
         assert seroni.redis.ACQUIRE == std.sys.Fs.read_text("../conformance/lua/locks/acquire.lua")?
         assert seroni.redis.REFRESH == std.sys.Fs.read_text("../conformance/lua/locks/refresh.lua")?
@@ -19,7 +19,7 @@ test "the scripts are the other languages' files, byte for byte" {
 }
 
 test "the lock store does what every store does, for many at once too" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
+    provide { std.sys.Host, seroni.metrics.Metrics.None, std.tasks.PoolTasks } {
         let server = seroni.redis.Server.open(url())?
         defer seroni.redis.Server.close(move server)
         provide { seroni.redis.Locks(server, fresh()) } {
@@ -32,7 +32,7 @@ test "the lock store does what every store does, for many at once too" {
 }
 
 test "replicas share a bucket, and it fills by the server's clock" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, seroni.metrics.Metrics.None } {
         let prefix = fresh()
         let a = seroni.redis.Server.open(url())?
         defer seroni.redis.Server.close(move a)
@@ -58,7 +58,7 @@ test "replicas share a bucket, and it fills by the server's clock" {
 }
 
 test "a server that forgot its scripts, or closed the connections, is asked again" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, seroni.metrics.Metrics.None } {
         // In a database of its own, so that only its connections are cut.
         let server = seroni.redis.Server.open("${url().strip_suffix("/0") ?? url()}/5")?
         defer seroni.redis.Server.close(move server)
@@ -80,7 +80,7 @@ test "a server that forgot its scripts, or closed the connections, is asked agai
 }
 
 test "no server, a wrong URL and a wrong timeout are refused, without the password" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, seroni.metrics.Metrics.None } {
         for bad in ["redis://:secret@127.0.0.1:1/0", "http://secret", "secret"] {
             let opened = try seroni.redis.Server.open(bad, 500)
             match move opened {
@@ -90,5 +90,22 @@ test "no server, a wrong URL and a wrong timeout are refused, without the passwo
         }
         let opened = try seroni.redis.Server.open(url(), 0)
         match move opened { .Ok(s) => { s.close(); assert false }, .Err(e) => { assert e.why.contains("timeout") } }
+    }
+}
+
+test "a script is timed, and one that fails is counted" {
+    provide { std.sys.Host, seroni.metrics.Metrics.Memory(seroni.redis.metrics(), 100) } {
+        assert seroni.metrics.problems(seroni.redis.metrics()) == []
+        let server = seroni.redis.Server.open(url())?
+        defer seroni.redis.Server.close(move server)
+        let prefix = fresh()
+        // This key is where the script counts, so that the next count fails.
+        provide { seroni.redis.Locks(server, prefix.clone()) } { let _ = seroni.locks.Locks.take("svc:a__fence", 60000)? }
+        provide { seroni.redis.Locks(server, "${prefix}svc:a") } {
+            assert (try seroni.locks.Locks.take("svc:timed-2", 60000)) is .Err(_)
+        }
+        let shown = seroni.metrics.Metrics.text() ?? ""
+        assert shown.contains("fw_redis_command_duration_seconds_count{instance=\"main\",command=\"EVALSHA\"} 2\n")
+        assert shown.contains("fw_redis_command_errors_total{instance=\"main\",command=\"EVALSHA\"} 1\n")
     }
 }

@@ -35,7 +35,7 @@ test "a push the gateway would refuse stops the whole use case" {
 }
 
 test "pushes outside a use case are checked too, and end with their transaction" {
-    provide { std.sys.Host, seroni.Ids.Live, seroni.trace.Spans.None } {
+    provide { std.sys.Host, seroni.Ids.Live, seroni.metrics.Metrics.None, seroni.trace.Spans.None } {
         let db = seroni.data.testdb.fresh("t_publish")?
         defer pg.Conn.close(move db)
         let _ = seroni.data.migrate(mut db, seroni.data.outbox_migrations())?

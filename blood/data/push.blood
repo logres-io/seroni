@@ -117,14 +117,14 @@ SELECT $1::text, $2::text, $3::text, $4::text, $5::smallint, $6::timestamptz, $7
 FROM woken"
 
 /// Writes pushes in the caller's transaction, for work without a use case. A plan does this itself.
-pub fn publish(mut tx: pg.Conn, cx: seroni.Context, pushes: [Push]) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.Ids, seroni.trace.Spans } fails { seroni.Error } {
+pub fn publish(mut tx: pg.Conn, cx: seroni.Context, pushes: [Push]) needs { seroni.metrics.Metrics, std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.Ids, seroni.trace.Spans } fails { seroni.Error } {
     for p in pushes { if p.problem(PUSH_DATA_BYTES) is .Some(why) { fail seroni.internal("INVALID_PUSH", why) } }
     write_pushes(mut tx, cx, pushes, std.sys.Clock.wall()) catch { e => fail seroni.internal("PUSH", "$e") }
 }
 
 /// Unchecked, for the runner.
 pub fn write_pushes(mut tx: pg.Conn, cx: seroni.Context, pushes: [Push], at: std.time.Timestamp)
-    needs { std.sys.Net, std.sys.Poll, seroni.Ids, seroni.trace.Spans } fails { pg.Error } {
+    needs { seroni.metrics.Metrics, std.sys.Net, std.sys.Poll, seroni.Ids, seroni.trace.Spans, std.sys.Clock } fails { pg.Error } {
     for p in pushes {
         let id = if p.id is .Some(given) { given.clone() } else { seroni.Ids.next() }
         let group: Option<str> = match p.order { .ByTopic => .Some(p.topic.clone()), .With(g) => .Some(g.clone()), .Unordered => .None }

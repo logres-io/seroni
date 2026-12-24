@@ -132,8 +132,13 @@ not run it at the same time. Its result, or why it failed, is reported to the pl
 
 What the service is to the platform (roles, event types, connections, pools, subscriptions, processes, scheduled jobs,
 pages) is one `seroni.logres.Definitions` literal. `orders-service sync` sends it when the service is deployed, and
-`sync --dry-run` only says what it would send. Nothing is deleted there. Logres reads its subscriptions every
+`sync --dry-run` only says what it would send. With `logres.sync.on-boot=true` it is sent at every start as well, and a
+service that the platform refuses then still serves. Nothing is deleted there. Logres reads its subscriptions every
 5 seconds, so an event published right after the first sync can still miss a new one.
+
+`seroni.logres.settings.logres()` has the settings, and `.rules()` makes a misspelt `LOGRES_` name in a file a mistake.
+Each is still read under its older name (`FLOWCATALYST_CLIENT_ID`), with one warning at the start that names the new one.
+Declare another `logres.*` setting with `seroni.logres.settings.renamed(..)`.
 
 ## Push to open pages
 
@@ -217,9 +222,13 @@ seroni.metrics.Metrics.count("orders_pieces_total", [], 3)
 ```
 
 `seroni.http.metrics()`, `seroni.data.metrics()`, `seroni.mail.metrics()`, `seroni.workflow.metrics()` and
-`seroni.trace.metrics()` are Seroni's own: requests, refusals of the limiter, runs of use cases, mails, workflows, spans. The names and labels are those of the other languages, so one dashboard serves
-all. `seroni.metrics.problems` checks the ones you add. Recording never fails: what names no metric, has the wrong labels
+`seroni.trace.metrics()` are Seroni's own: requests, refusals of the limiter, runs of use cases, statements and connections,
+mails, workflows, spans; `seroni.redis.metrics()` for a service that uses Redis. The names and labels are those of the
+other languages, so one dashboard serves all. `seroni.metrics.problems` checks the ones you add. Recording never fails: what names no metric, has the wrong labels
 or is over `app.metrics.max-series` is dropped, and counted in `fw_metrics_dropped_series_total`.
+
+Statements are measured by `query_in`, `exec_in` and `ask`, and connections by `seroni.data.take(pool)` and
+`give(pool, move lease)`, which take the place of `pool.acquire()` and `Pool.release`.
 
 `http.metrics.enabled` shows them at `/metrics`. Set `http.metrics.bearer-token` too, or keep that path away from the outside.
 
@@ -282,6 +291,7 @@ A test provides `seroni.trace.Spans.None`.
 | `mail/smtp.json` | every case, byte for byte | |
 | `push/tickets.json` | the key set; the rest is for the gateway | |
 | `usecase/scenarios.json` | 55 of 56 | no thread can be interrupted while it waits |
+| `config/logres-keys.json` | 22 of 23 cases | whether a duration may be 0 is for the package that uses it |
 | `http/errors.json` | 74 of 76 | see the first two gaps |
 | `auth/spelling.json` | every case | |
 | `auth/issued-before.json` | every case | |
@@ -335,5 +345,7 @@ A test provides `seroni.trace.Spans.None`.
 - **Of tracing, these are not built:** the flag `tracing-capture` (there are no feature flags in this port), the health check,
   the `OTEL_*` variables as a second source of settings, and the server's address and name on a statement's span. The
   collector must speak plain HTTP or TLS 1.3.
+- **A plain `query` or `exec` is not measured**, and the database and the Redis are always called `main` in the metrics. A
+  script on Redis is one `EVALSHA`, with the wait for a connection.
 - **A dropped metric is counted, not logged.** The other languages also warn once.
-- Not built: MCP tools for AI agents (`mcp`), metrics of the database pool and of Redis, pages that listen to pushes (`<fc-push>`), push at start-up `sync`, the outcomes of mails (delivered, bounced), warnings about legacy setting names.
+- Not built: MCP tools for AI agents (`mcp`), pages that listen to pushes (`<fc-push>`), the outcomes of mails (delivered, bounced).

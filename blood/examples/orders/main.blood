@@ -13,14 +13,11 @@ priv fn settings() -> Vec<seroni.config.Declared> {
         seroni.config.Declared { module: "auth", setting: seroni.config.text("auth.public-base-url", "The service's origin as the browser sees it.").must() },
         seroni.config.Declared { module: "auth", setting: seroni.config.secret("auth.cookie-keys", "Keys for the nonces of field workers: {kid}:{base64url of 32 bytes}, separated by commas.").must() },
         seroni.config.Declared { module: "auth", setting: seroni.config.int("auth.proxies", "How many proxies add to X-Forwarded-For.").or(.Int(0)) },
-        seroni.config.Declared { module: "logres", setting: seroni.config.text("logres.client-id", "The OAuth client of the service's own account.").must() },
-        seroni.config.Declared { module: "logres", setting: seroni.config.secret("logres.client-secret", "Its secret.").must() },
-        seroni.config.Declared { module: "logres", setting: seroni.config.secret("logres.receivers.signing-secret", "What the platform signs its deliveries with.").must() },
-        seroni.config.Declared { module: "logres", setting: seroni.config.text("logres.subscription-target-base-url", "Where the platform reaches this service.").must() },
     ]
     for d in seroni.http.settings.cors() { all.push(d.clone()) }
     for d in seroni.http.settings.metrics() { all.push(d.clone()) }
     for d in seroni.trace.export.settings() { all.push(d.clone()) }
+    for d in seroni.logres.settings.logres() { all.push(d.clone()) }
     for d in seroni.logres.settings.push() { all.push(d.clone()) }
     for d in seroni.logres.settings.workflows() { all.push(d.clone()) }
     for d in seroni.mail.senders.settings() { all.push(d.clone()) }
@@ -54,7 +51,7 @@ priv fn start(args: [str]) -> u8 needs {
     std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Signals,
     std.sys.Stdio, std.tasks.Tasks, seroni.Ids, seroni.data.Phases, seroni.http.RequestLog
 } fails { NotStarted } {
-    let values = seroni.config.read(".", Map.new(), settings(), seroni.config.Rules {}) catch { p => fail not_started(std.text.join([x.text() for x in p.list], "\n  ")) }
+    let values = seroni.config.read(".", Map.new(), settings(), seroni.logres.settings.rules()) catch { p => fail not_started(std.text.join([x.text() for x in p.list], "\n  ")) }
     for w in values.warnings { seroni.http.RequestLog.line("warning $w") }
     let local = values.environment == "local" || values.environment == "test"
     let url = values.secret("database.instances.main.url") catch { e => fail not_started("$e") }
@@ -101,6 +98,7 @@ priv fn start(args: [str]) -> u8 needs {
     for w in metrics_set.warnings { seroni.http.RequestLog.line("warning $w") }
     let workers = (values.int("http.workers") catch { e => fail not_started("$e") }).to_u64()
     let port = (values.int("http.port") catch { e => fail not_started("$e") }).to_u16()
+    let on_boot = values.flag("logres.sync.on-boot") catch { e => fail not_started("$e") }
     let public = values.flag("http.public") catch { e => fail not_started("$e") }
 
     let client = http.ClientFetchConfig.default()
@@ -132,6 +130,10 @@ priv fn start(args: [str]) -> u8 needs {
                     provide { OrdersApi(pool, issuer.clone()), seroni.auth.Browser(sign_in, "orders") } {
                         let field = seroni.auth.FieldRules.of(issuer, "orders", ring)
                         provide { seroni.logres.JobReports.Remote(issuer.clone()), seroni.logres.WithReceivers(receivers), seroni.logres.workflows.WithWorkflows(receivers, chasing, pool), seroni.logres.WithJobs(receivers), seroni.logres.WithTickets(topics, "/api"), seroni.auth.WithSignIn(sign_in), seroni.http.WithMetrics(metrics_set.path, metrics_set.token), seroni.auth.WithFieldWorkers(field, sign_in.base_url.clone()) } {
+                            // The platform is not needed to serve: a sync that fails is only said.
+                            if on_boot && seroni.logres.sync(issuer, definitions(), "orders", reach, false, .Some(topics.clone())) != 0 {
+                                seroni.http.RequestLog.line("warning the definitions were not all sent at start-up; the service continues")
+                            }
                             // The spans that are kept are sent meanwhile, and the last of them after the server stopped.
                             let stop = std.sync.WaitFlag.new()
                             let ended: Result<(), seroni.http.NoDocument> = .Ok(())

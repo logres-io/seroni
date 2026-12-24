@@ -102,3 +102,29 @@ test "a use case is a step, and its statements are steps in it" {
         } }
     }
 }
+
+test "statements and connections are measured" {
+    provide { std.sys.Host, seroni.Ids.Live, seroni.trace.Spans.None, seroni.metrics.Metrics.Memory(seroni.data.metrics(), 100) } {
+        assert seroni.metrics.problems(seroni.data.metrics()) == []
+        let config = sql.pg.PoolConfig.from_pg(pg.Config.from_url(seroni.data.testdb.url())?)
+        config.max_size = 3
+        let pool = sql.pg.Pool.open(config)?
+        defer sql.pg.Pool.close(move pool)
+        let cx = seroni.Context { client: "acme", correlation: "c" }
+        {
+            let lease = seroni.data.take(pool)?
+            defer seroni.data.give(pool, move lease)
+            assert (seroni.metrics.Metrics.text() ?? "").contains("fw_db_pool_connections{database=\"main\",state=\"in_use\"} 1\n")
+            let _ = seroni.data.query_in(mut lease.conn, cx, seroni.data.Statement.new("-- name: OneRow :one\nSELECT 1"))?
+            let _ = try seroni.data.query_in(mut lease.conn, cx, seroni.data.Statement.new("SELECT 'x'::integer"))
+        }
+        assert seroni.data.ask(pool, seroni.data.Statement.new("SELECT 2"))?.len() == 1
+        assert (try seroni.data.ask(pool, seroni.data.Statement.new("SELECT nothing"))) is .Err(_)
+        let shown = seroni.metrics.Metrics.text() ?? ""
+        for want in [
+            "fw_db_pool_connections{database=\"main\",state=\"in_use\"} 0\n", "state=\"idle\"} 1\n", "state=\"max\"} 3\n", "fw_db_pool_wait_duration_seconds_count{database=\"main\"} 3\n",
+            "fw_db_query_duration_seconds_count{database=\"main\",query=\"OneRow\"} 1\n", "fw_db_query_duration_seconds_count{database=\"main\",query=\"SELECT\"} 3\n",
+            "fw_db_query_errors_total{database=\"main\",query=\"SELECT\"} 2\n",
+        ] { assert shown.contains(want) }
+    }
+}
