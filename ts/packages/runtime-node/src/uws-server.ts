@@ -1,5 +1,5 @@
 import { STATUS_CODES } from "node:http";
-import { err, errorFields, ok, startupError, type Result, type StartupError } from "@seroni/core";
+import { err, ok, startupError, type Result, type StartupError } from "@seroni/core";
 import { declaredLength, limitRequestBodies, type AppHandler, type ListenOptions, type ListeningServer, type ServerAdapter } from "@seroni/http";
 import {
   COLLECT_BYTES,
@@ -58,6 +58,9 @@ interface UwsModule {
   us_socket_local_port(token: unknown): number;
   readonly LIBUS_LISTEN_EXCLUSIVE_PORT?: number;
 }
+
+/** As in this package's `optionalDependencies`; a test compares them. */
+export const UWS_SPEC = "github:uNetworking/uWebSockets.js#v20.72.0";
 
 export async function tryLoadUws(): Promise<UwsModule | undefined> {
   const loaded = await loadUws();
@@ -360,8 +363,9 @@ class UwsExchange implements Sink {
 }
 
 /**
- * High-performance Node.js `ServerAdapter` powered by `uWebSockets.js`
- * (falls back to `node:http`, with a warning, if the native addon cannot be loaded).
+ * High-performance Node.js `ServerAdapter` powered by `uWebSockets.js`. When the native addon cannot be loaded the
+ * application does not start: serving with `node:http`, several times slower, is a choice (`nodeServer()`) and not
+ * an accident of an install. A program compiled by Perry, which cannot load an addon, is served by `node:http`.
  *
  * The engine ends a connection on which nothing moved for about ten seconds while it was idle, while a body
  * was arriving, or while a client did not read what waits for it. A stream that is only silent is kept.
@@ -378,11 +382,22 @@ export function uwsServer(): ServerAdapter {
       app: AppHandler,
       opts: ListenOptions = {},
     ): Promise<Result<ListeningServer, StartupError>> {
+      if (process.versions["perry"] !== undefined) {
+        activeEngine = "node:http";
+        return nodeServer().listen(app, opts);
+      }
       const loaded = await loadUws();
       if (!loaded.ok) {
-        activeEngine = "node:http";
-        opts.logger?.warn("http: uWebSockets.js could not be loaded; serving with node:http, which is slower", errorFields(loaded.error));
-        return nodeServer().listen(app, opts);
+        const reason = loaded.error instanceof Error ? loaded.error.message.split("\n", 1)[0]! : String(loaded.error);
+        return err(
+          startupError([
+            `uWebSockets.js could not be loaded on Node ${process.versions.node} (${process.platform} ${process.arch}): ${reason}. ` +
+              "Install the optional dependencies (`optional = false` in bunfig.toml and `npm install --omit=optional` leave them out). " +
+              `npm 12 skips this one unless the application's own optionalDependencies have "uWebSockets.js": "${UWS_SPEC}" ` +
+              "and its .npmrc has allow-git=root; pnpm 12 needs `blockExoticSubdeps: false` in pnpm-workspace.yaml. " +
+              "Or choose the slower node:http with createServerAdapter({ preferNodeHttp: true })",
+          ]),
+        );
       }
       const uws = loaded.value;
 

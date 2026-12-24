@@ -10,6 +10,10 @@ import {
 
 export const RUNTIME_NAME = "node" as const;
 
+/**
+ * `uWebSockets.js`, without which the application does not start; `preferNodeHttp` chooses `node:http` instead.
+ * A program compiled by Perry is always served by `node:http`.
+ */
 export function createServerAdapter(opts?: { readonly preferNodeHttp?: boolean }): ServerAdapter {
   return opts?.preferNodeHttp ? nodeServer() : uwsServer();
 }

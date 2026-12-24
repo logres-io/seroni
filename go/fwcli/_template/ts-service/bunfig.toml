@@ -1,4 +1,4 @@
 [install]
-# The only optional dependency is uWebSockets.js (90 MB), a faster HTTP engine for Node. Bun does not
-# use it, and on Node the service listens with node:http without it. Set this to true to have it.
-optional = false
+# The only optional dependency is uWebSockets.js (90 MB), the HTTP engine on Node, where the service does not
+# start without it. Bun does not use it: a service that never runs on Node can set this to false.
+optional = true
