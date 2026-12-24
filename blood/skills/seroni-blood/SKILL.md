@@ -106,6 +106,7 @@ Use one for work that waits for people, for other services or for days. For one 
 - To let agents use a route, add `seroni.mcp.tool(route_id, name, description)` to the offer, marked `.writes()` or
   `.destructive()` when it is. Choose few, and only those that a role should give an agent. The description says what it does,
   when to use it and what it returns; no stored text goes into it. Then write the list again: `mcp-tools --out FILE`.
+- With several stores, name each with `Stores.With(name)` and choose one with `provide { Objects.Of(name) } { .. }`.
 - Files go into `seroni.objectstore.Objects`, never into the database. Build a key from what was read (the order's id), never
   from the request, and put the client's id in it when you list by client. Check the caller, then sign a link; say the size and
   the type of an upload, and refuse types that you do not want. Do not log a link or keep it.

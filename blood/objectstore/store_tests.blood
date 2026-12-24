@@ -199,3 +199,55 @@ test "limits of values in parts, and their clean-up" {
         }
     }
 }
+
+test "stores with names: each keeps its own, has its own links and is cleaned" {
+    provide { std.sys.Host, std.tasks.PoolTasks, seroni.http.RequestLog.Quiet } {
+        let (a, b) = (links(K1)?, links(K1)?)
+        a.store = "photos"
+        b.store = "archive"
+        b.max = 7
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let folder = seroni.objectstore.Folder.open("${tmp.path()}/store", "test")?
+        provide { seroni.objectstore.Stores.None } { provide { seroni.objectstore.Objects.Memory(a) } { provide { seroni.objectstore.Stores.With("photos") } {
+            provide { seroni.objectstore.Objects.Folder(folder, b) } { provide { seroni.objectstore.Stores.With("archive") } {
+                assert seroni.objectstore.Stores.names() == ["photos", "archive"] && seroni.objectstore.store_problems() == []
+                provide { seroni.objectstore.Stores.With("archive") } { provide { seroni.objectstore.Stores.With("A b") } { assert seroni.objectstore.store_problems().len() == 2 } }
+                for name in ["photos", "archive"] {
+                    let content: [u8] = name
+                    provide { seroni.objectstore.Objects.Of(name.clone()) } { seroni.objectstore.Objects.put("k", seroni.objectstore.Object { content: std.slice.to_vec(content), content_type: "text/plain" })? }
+                }
+                assert seroni.objectstore.Stores.list("photos", "", "", 9)?.entries.len() == 1
+                assert seroni.objectstore.Stores.limits("photos").whole != 7 && seroni.objectstore.Stores.limits("archive").whole == 7
+                assert (try seroni.objectstore.Stores.get("none", "k")) is .Err(.Refused { .. })
+                provide { seroni.objectstore.Objects.Of("photos") } { assert seroni.objectstore.check_objects()? == [] && seroni.objectstore.check_parts_and_pieces()? == [] }
+                let wanted = seroni.objectstore.Link { seconds: 60 }
+                let one = query(seroni.objectstore.Stores.read_url("photos", "k", wanted)?.url)
+                let two = query(seroni.objectstore.Stores.read_url("archive", "k", wanted)?.url)
+                provide { Nothing, seroni.http.Callers.Nobody, seroni.http.CrossOrigin.Off, seroni.http.Limiters.Memory(1000), seroni.metrics.Metrics.None, seroni.trace.Spans.None, seroni.http.KeptAnswers.Nowhere, seroni.Ids.Live } {
+                    provide { seroni.objectstore.WithStores([a.clone(), b.clone()]) } {
+                        for (store, q, status, body) in [("photos", one.clone(), 200u16, "photos"), ("archive", two.clone(), 200u16, "archive"), ("archive", one.clone(), 403u16, ""), ("photos", two.clone(), 403u16, ""), ("none", one.clone(), 403u16, "")] {
+                            let sent = seroni.http.read_answer(seroni.http.send("GET /object-stores/$store?$q HTTP/1.1\r\nHost: a\r\n\r\n") ?? "HTTP/1.1 998 x\r\n\r\n")
+                            assert sent.status == status
+                            assert status != 200 || sent.body == body
+                        }
+                    }
+                }
+                let old: Vec<(str, seroni.objectstore.PartUpload)> = []
+                for name in ["photos", "archive"] { old.push((name.clone(), seroni.objectstore.Stores.start_upload(name, "u", "")?)) }
+                let stop = std.sync.WaitFlag.new()
+                scope {
+                    let cleaning = fork { seroni.objectstore.keep_cleaning_all(seroni.objectstore.Cleaning { max_age_ms: -1000 }, stop) }
+                    for (name, up) in old {
+                        let gone = false
+                        for _i in 0..100 { if (try seroni.objectstore.Stores.write_part(name, up, 1, [1])) is .Err(.NoUpload { .. }) { gone = true; break }; std.sys.Clock.sleep(std.time.millis(10)) }
+                        assert gone
+                    }
+                    stop.notify_all()
+                    std.tasks.Task.join_ok(move cleaning)
+                }
+                std.sync.WaitFlag.close(move stop)
+            } }
+        } } }
+    }
+}

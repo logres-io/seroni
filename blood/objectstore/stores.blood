@@ -1,0 +1,134 @@
+/// Several stores in one service, each with a name. `Stores.With` gives a name to the store that is provided around it, and
+/// `Objects.Of` makes the one of a name the store that a block of code uses, so that `Reading`, `Writing` and all else work
+/// with it. Provide the stores from the outside in, and `Stores.None` around them:
+///
+///     provide { Stores.None } { provide { Objects.Memory(a) } { provide { Stores.With("a") } { provide { Objects.Memory(b) } { provide { Stores.With("b") } { .. } } } } }
+namespace seroni.objectstore
+
+pub shareable service Stores {
+    /// In the order in which they were provided.
+    fn names() -> Vec<str>
+    fn put(store: str, key: str, value: Object) fails { StoreError }
+    fn get(store: str, key: str) -> Option<Object> fails { StoreError }
+    fn delete(store: str, key: str) fails { StoreError }
+    fn list(store: str, prefix: str, after: str, limit: u64) -> Page fails { StoreError }
+    fn read_url(store: str, key: str, link: Link) -> SignedUrl fails { StoreError }
+    fn write_url(store: str, key: str, upload: Upload) -> SignedUrl fails { StoreError }
+    fn limits(store: str) -> Limits
+    fn piece(store: str, key: str, version: str, from: u64, length: u64) -> Option<Piece> fails { StoreError }
+    fn start_upload(store: str, key: str, content_type: str) -> PartUpload fails { StoreError }
+    fn write_part(store: str, upload: PartUpload, number: u64, content: Vec<u8>) -> str fails { StoreError }
+    fn part_url(store: str, upload: PartUpload, link: PartLink) -> SignedUrl fails { StoreError }
+    fn complete(store: str, upload: PartUpload, parts: Vec<Part>) -> u64 fails { StoreError }
+    fn abort(store: str, upload: PartUpload) fails { StoreError }
+    fn abort_before(store: str, moment: std.time.Timestamp) -> u64 fails { StoreError }
+}
+
+pub layer Stores.None: Stores {
+    fn names() -> Vec<str> { [] }
+    fn put(store: str, _key: str, _value: Object) fails { StoreError } { fail no("there is no object store '$store'") }
+    fn get(store: str, _key: str) -> Option<Object> fails { StoreError } { fail no("there is no object store '$store'") }
+    fn delete(store: str, _key: str) fails { StoreError } { fail no("there is no object store '$store'") }
+    fn list(store: str, _prefix: str, _after: str, _limit: u64) -> Page fails { StoreError } { fail no("there is no object store '$store'") }
+    fn read_url(store: str, _key: str, _link: Link) -> SignedUrl fails { StoreError } { fail no("there is no object store '$store'") }
+    fn write_url(store: str, _key: str, _upload: Upload) -> SignedUrl fails { StoreError } { fail no("there is no object store '$store'") }
+    fn limits(_store: str) -> Limits { Limits { whole: 0, parts: 0 } }
+    fn piece(store: str, _key: str, _version: str, _from: u64, _length: u64) -> Option<Piece> fails { StoreError } { fail no("there is no object store '$store'") }
+    fn start_upload(store: str, _key: str, _content_type: str) -> PartUpload fails { StoreError } { fail no("there is no object store '$store'") }
+    fn write_part(store: str, _upload: PartUpload, _number: u64, _content: Vec<u8>) -> str fails { StoreError } { fail no("there is no object store '$store'") }
+    fn part_url(store: str, _upload: PartUpload, _link: PartLink) -> SignedUrl fails { StoreError } { fail no("there is no object store '$store'") }
+    fn complete(store: str, _upload: PartUpload, _parts: Vec<Part>) -> u64 fails { StoreError } { fail no("there is no object store '$store'") }
+    fn abort(store: str, _upload: PartUpload) fails { StoreError } { fail no("there is no object store '$store'") }
+    fn abort_before(store: str, _moment: std.time.Timestamp) -> u64 fails { StoreError } { fail no("there is no object store '$store'") }
+}
+
+/// The store that is provided here, under this name, and those that were given a name around it.
+pub layer Stores.With(name: str): Stores needs { Stores, Objects } {
+    fn names() -> Vec<str> {
+        let all = outer_names()
+        all.push(name.clone())
+        all
+    }
+    fn put(store: str, key: str, value: Object) fails { StoreError } { if store == name { here_put(key, value)? } else { outer_put(store, key, value)? } }
+    fn get(store: str, key: str) -> Option<Object> fails { StoreError } { if store == name { here_get(key)? } else { outer_get(store, key)? } }
+    fn delete(store: str, key: str) fails { StoreError } { if store == name { here_delete(key)? } else { outer_delete(store, key)? } }
+    fn list(store: str, prefix: str, after: str, limit: u64) -> Page fails { StoreError } { if store == name { here_list(prefix, after, limit)? } else { outer_list(store, prefix, after, limit)? } }
+    fn read_url(store: str, key: str, link: Link) -> SignedUrl fails { StoreError } { if store == name { here_read_url(key, link)? } else { outer_read_url(store, key, link)? } }
+    fn write_url(store: str, key: str, upload: Upload) -> SignedUrl fails { StoreError } { if store == name { here_write_url(key, upload)? } else { outer_write_url(store, key, upload)? } }
+    fn limits(store: str) -> Limits { if store == name { here_limits() } else { outer_limits(store) } }
+    fn piece(store: str, key: str, version: str, from: u64, length: u64) -> Option<Piece> fails { StoreError } { if store == name { here_piece(key, version, from, length)? } else { outer_piece(store, key, version, from, length)? } }
+    fn start_upload(store: str, key: str, content_type: str) -> PartUpload fails { StoreError } { if store == name { here_start_upload(key, content_type)? } else { outer_start_upload(store, key, content_type)? } }
+    fn write_part(store: str, upload: PartUpload, number: u64, content: Vec<u8>) -> str fails { StoreError } { if store == name { here_write_part(upload, number, content)? } else { outer_write_part(store, upload, number, content)? } }
+    fn part_url(store: str, upload: PartUpload, link: PartLink) -> SignedUrl fails { StoreError } { if store == name { here_part_url(upload, link)? } else { outer_part_url(store, upload, link)? } }
+    fn complete(store: str, upload: PartUpload, parts: Vec<Part>) -> u64 fails { StoreError } { if store == name { here_complete(upload, parts)? } else { outer_complete(store, upload, parts)? } }
+    fn abort(store: str, upload: PartUpload) fails { StoreError } { if store == name { here_abort(upload)? } else { outer_abort(store, upload)? } }
+    fn abort_before(store: str, moment: std.time.Timestamp) -> u64 fails { StoreError } { if store == name { here_abort_before(moment)? } else { outer_abort_before(store, moment)? } }
+}
+// Inside a layer the service means the layer itself, so what is around it is called from here.
+priv fn outer_names() -> Vec<str> needs { Stores } { Stores.names() }
+priv fn here_put(key: str, value: Object) needs { Objects } fails { StoreError } { Objects.put(key, value)? }
+priv fn outer_put(store: str, key: str, value: Object) needs { Stores } fails { StoreError } { Stores.put(store, key, value)? }
+priv fn here_get(key: str) -> Option<Object> needs { Objects } fails { StoreError } { Objects.get(key)? }
+priv fn outer_get(store: str, key: str) -> Option<Object> needs { Stores } fails { StoreError } { Stores.get(store, key)? }
+priv fn here_delete(key: str) needs { Objects } fails { StoreError } { Objects.delete(key)? }
+priv fn outer_delete(store: str, key: str) needs { Stores } fails { StoreError } { Stores.delete(store, key)? }
+priv fn here_list(prefix: str, after: str, limit: u64) -> Page needs { Objects } fails { StoreError } { Objects.list(prefix, after, limit)? }
+priv fn outer_list(store: str, prefix: str, after: str, limit: u64) -> Page needs { Stores } fails { StoreError } { Stores.list(store, prefix, after, limit)? }
+priv fn here_read_url(key: str, link: Link) -> SignedUrl needs { Objects } fails { StoreError } { Objects.read_url(key, link)? }
+priv fn outer_read_url(store: str, key: str, link: Link) -> SignedUrl needs { Stores } fails { StoreError } { Stores.read_url(store, key, link)? }
+priv fn here_write_url(key: str, upload: Upload) -> SignedUrl needs { Objects } fails { StoreError } { Objects.write_url(key, upload)? }
+priv fn outer_write_url(store: str, key: str, upload: Upload) -> SignedUrl needs { Stores } fails { StoreError } { Stores.write_url(store, key, upload)? }
+priv fn here_limits() -> Limits needs { Objects } { Objects.limits() }
+priv fn outer_limits(store: str) -> Limits needs { Stores } { Stores.limits(store) }
+priv fn here_piece(key: str, version: str, from: u64, length: u64) -> Option<Piece> needs { Objects } fails { StoreError } { Objects.piece(key, version, from, length)? }
+priv fn outer_piece(store: str, key: str, version: str, from: u64, length: u64) -> Option<Piece> needs { Stores } fails { StoreError } { Stores.piece(store, key, version, from, length)? }
+priv fn here_start_upload(key: str, content_type: str) -> PartUpload needs { Objects } fails { StoreError } { Objects.start_upload(key, content_type)? }
+priv fn outer_start_upload(store: str, key: str, content_type: str) -> PartUpload needs { Stores } fails { StoreError } { Stores.start_upload(store, key, content_type)? }
+priv fn here_write_part(upload: PartUpload, number: u64, content: Vec<u8>) -> str needs { Objects } fails { StoreError } { Objects.write_part(upload, number, content)? }
+priv fn outer_write_part(store: str, upload: PartUpload, number: u64, content: Vec<u8>) -> str needs { Stores } fails { StoreError } { Stores.write_part(store, upload, number, content)? }
+priv fn here_part_url(upload: PartUpload, link: PartLink) -> SignedUrl needs { Objects } fails { StoreError } { Objects.part_url(upload, link)? }
+priv fn outer_part_url(store: str, upload: PartUpload, link: PartLink) -> SignedUrl needs { Stores } fails { StoreError } { Stores.part_url(store, upload, link)? }
+priv fn here_complete(upload: PartUpload, parts: Vec<Part>) -> u64 needs { Objects } fails { StoreError } { Objects.complete(upload, parts)? }
+priv fn outer_complete(store: str, upload: PartUpload, parts: Vec<Part>) -> u64 needs { Stores } fails { StoreError } { Stores.complete(store, upload, parts)? }
+priv fn here_abort(upload: PartUpload) needs { Objects } fails { StoreError } { Objects.abort(upload)? }
+priv fn outer_abort(store: str, upload: PartUpload) needs { Stores } fails { StoreError } { Stores.abort(store, upload)? }
+priv fn here_abort_before(moment: std.time.Timestamp) -> u64 needs { Objects } fails { StoreError } { Objects.abort_before(moment)? }
+priv fn outer_abort_before(store: str, moment: std.time.Timestamp) -> u64 needs { Stores } fails { StoreError } { Stores.abort_before(store, moment)? }
+
+/// The store of this name, for the code inside: `provide { Objects.Of("archive") } { Objects.put(key, value)? }`.
+pub layer Objects.Of(store: str): Objects needs { Stores } {
+    fn put(key: str, value: Object) fails { StoreError } { Stores.put(store, key, value)? }
+    fn get(key: str) -> Option<Object> fails { StoreError } { Stores.get(store, key)? }
+    fn delete(key: str) fails { StoreError } { Stores.delete(store, key)? }
+    fn list(prefix: str, after: str, limit: u64) -> Page fails { StoreError } { Stores.list(store, prefix, after, limit)? }
+    fn read_url(key: str, link: Link) -> SignedUrl fails { StoreError } { Stores.read_url(store, key, link)? }
+    fn write_url(key: str, upload: Upload) -> SignedUrl fails { StoreError } { Stores.write_url(store, key, upload)? }
+    fn limits() -> Limits { Stores.limits(store) }
+    fn piece(key: str, version: str, from: u64, length: u64) -> Option<Piece> fails { StoreError } { Stores.piece(store, key, version, from, length)? }
+    fn start_upload(key: str, content_type: str) -> PartUpload fails { StoreError } { Stores.start_upload(store, key, content_type)? }
+    fn write_part(upload: PartUpload, number: u64, content: Vec<u8>) -> str fails { StoreError } { Stores.write_part(store, upload, number, content)? }
+    fn part_url(upload: PartUpload, link: PartLink) -> SignedUrl fails { StoreError } { Stores.part_url(store, upload, link)? }
+    fn complete(upload: PartUpload, parts: Vec<Part>) -> u64 fails { StoreError } { Stores.complete(store, upload, parts)? }
+    fn abort(upload: PartUpload) fails { StoreError } { Stores.abort(store, upload)? }
+    fn abort_before(moment: std.time.Timestamp) -> u64 fails { StoreError } { Stores.abort_before(store, moment)? }
+}
+
+/// What is wrong with the names. Ask it at the start.
+pub fn store_problems() -> Vec<str> needs { Stores } {
+    let out: Vec<str> = []
+    let seen: Vec<str> = []
+    for n in Stores.names() {
+        if !is_store_name(n) { out.push("the object store '$n': $NAME_RULE") }
+        if seen.contains(n) { out.push("the object store '$n' is there twice") }
+        seen.push(n.clone())
+    }
+    out
+}
+
+priv const NAME_RULE: str = "a name is a-z, then a-z, 0-9 and '-'"
+priv fn is_store_name(s: str) -> bool {
+    let name = bytes_of(s)
+    if name.is_empty() || name[0] < 'a' || name[0] > 'z' { return false }
+    for c in name { if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-') { return false } }
+    true
+}

@@ -22,11 +22,39 @@ pub layer WithObjects(links: Links): seroni.http.Api needs { seroni.http.Api, Ob
     }
 }
 
+/// The same for several stores. Give it the links of those in memory and in folders; S3 checks its own.
+pub layer WithStores(links: Vec<Links>): seroni.http.Api needs { seroni.http.Api, Stores, std.sys.Clock } {
+    fn routes() -> Vec<seroni.http.Route> {
+        let all = inner_routes()
+        let path = ""
+        let max: u64 = 0
+        for l in links {
+            if l.base.is_empty() { continue }
+            path = l.path.clone()
+            if l.max > max { max = l.max }
+        }
+        if path.is_empty() { return all }
+        all.push(seroni.http.get(READ, "$path/{store}", .Public))
+        all.push(seroni.http.put(WRITE, "$path/{store}", .Public).limit(max))
+        all
+    }
+    fn handle(call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } {
+        if call.route != READ && call.route != WRITE { return inner_handle(call)? }
+        let store = call.param("store")?
+        for l in links {
+            if l.store != store { continue }
+            provide { Objects.Of(store) } { return if call.route == READ { answer_read(l, call)? } else { answer_write(l, call)? } }
+        }
+        fail invalid_link()
+    }
+}
+priv fn invalid_link() -> seroni.http.Refused { seroni.http.Refused.new(403, "SIGNED_URL_INVALID", "the URL is not a valid signed URL of this application") }
+
 priv fn allowed(links: Links, method: str, call: seroni.http.Call) -> Allowed needs { std.sys.Clock } fails { seroni.http.Refused } {
     let store = call.param("store")?
     links.check(method, store, call.head.query) catch {
         BadLink.Expired => fail seroni.http.Refused.new(403, "SIGNED_URL_EXPIRED", "the signed URL has expired; ask for a new one")
-        BadLink.Invalid { .. } => fail seroni.http.Refused.new(403, "SIGNED_URL_INVALID", "the URL is not a valid signed URL of this application")
+        BadLink.Invalid { .. } => fail invalid_link()
     }
 }
 
@@ -79,10 +107,7 @@ pub fn links_of(values: seroni.config.Values, store: str, base: str) -> Links ne
     let local = values.environment == "local" || values.environment == "test"
     let problems: Vec<str> = []
     let links = Links { store: store.clone(), base: values.text("object-stores.signed-urls.public-base-url") ?? base.clone(), path: values.text("object-stores.signed-urls.path") ?? "/object-stores" }
-    let name = bytes_of(store)
-    let good = !name.is_empty() && name[0] >= 'a' && name[0] <= 'z'
-    for c in name { if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-') { good = false } }
-    if !good { problems.push("the object store '$store': a name is a-z, then a-z, 0-9 and '-'") }
+    if !is_store_name(store) { problems.push("the object store '$store': $NAME_RULE") }
     let at = try http.parse_url(links.base)
     let https = links.base.starts_with("https://")
     if at is .Err(_) || links.base.contains("?") || links.base.contains("#") || links.base.ends_with("/") || !(https || (local && links.base.starts_with("http://"))) {

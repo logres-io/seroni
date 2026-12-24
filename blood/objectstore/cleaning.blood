@@ -26,14 +26,27 @@ pub fn cleaning_of(values: seroni.config.Values) -> Cleaning fails { BadStores }
 /// It takes no lock: two instances that clean at the same time do no harm.
 pub fn keep_cleaning(c: Cleaning, stop: std.sync.WaitFlag) needs { Objects, seroni.http.RequestLog, std.sys.Clock, std.sys.Random } {
     while true {
-        let before = std.time.Timestamp { ns: std.sys.Clock.wall().ns - c.max_age_ms * 1000000 }
-        match (try Objects.abort_before(before)) {
-            .Ok(n) => if n > 0 { seroni.http.RequestLog.line("object store: $n abandoned uploads were aborted") }
-            .Err(e) => seroni.http.RequestLog.line("warning abandoned uploads were not cleaned up: $e")
-        }
-        // A tenth more or less, so that the instances do not run in step.
-        let dice: Vec<u8> = std.sys.Random.bytes(1) catch { _ => [128] }
-        let pause = c.every_ms * (900 + dice[0].to_i64() * 200 / 255) / 1000
-        if stop.wait_timeout(pause.to_u64() * 1000000) { return }
+        clean(c, "object store")
+        if stop.wait_timeout(c.pause()) { return }
     }
+}
+/// The same in every store that has a name.
+pub fn keep_cleaning_all(c: Cleaning, stop: std.sync.WaitFlag) needs { Stores, seroni.http.RequestLog, std.sys.Clock, std.sys.Random } {
+    while true {
+        for name in Stores.names() { provide { Objects.Of(name.clone()) } { clean(c, "object store $name") } }
+        if stop.wait_timeout(c.pause()) { return }
+    }
+}
+
+priv fn clean(c: Cleaning, what: str) needs { Objects, seroni.http.RequestLog, std.sys.Clock } {
+    let before = std.time.Timestamp { ns: std.sys.Clock.wall().ns - c.max_age_ms * 1000000 }
+    match (try Objects.abort_before(before)) {
+        .Ok(n) => if n > 0 { seroni.http.RequestLog.line("$what: $n abandoned uploads were aborted") }
+        .Err(e) => seroni.http.RequestLog.line("warning $what: abandoned uploads were not cleaned up: $e")
+    }
+}
+/// In nanoseconds: a tenth more or less, so that the instances do not run in step.
+priv fn Cleaning.pause(c: Cleaning) -> u64 needs { std.sys.Random } {
+    let dice: Vec<u8> = std.sys.Random.bytes(1) catch { _ => [128] }
+    (c.every_ms * (900 + dice[0].to_i64() * 200 / 255) / 1000).to_u64() * 1000000
 }

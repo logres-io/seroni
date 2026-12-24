@@ -196,8 +196,19 @@ provide { seroni.aws.Credentials.Of(seroni.aws.source()?) } {
 ```
 
 or `Objects.Memory(links)` in tests, or `Objects.Folder(folder, links)`, which is refused unless `APP_ENV` is `local` or `test`.
-Check `bucket.problems()` at the start, and `bucket.reach()` where the role has `s3:ListBucket`. A service with a second store
-declares a service of its own over it.
+Check `bucket.problems()` at the start, and `bucket.reach()` where the role has `s3:ListBucket`.
+
+A service with more than one store gives each a name, from the outside in:
+
+```blood
+provide { Stores.None } { provide { s3.Objects(files) } { provide { Stores.With("files") } {
+    provide { s3.Objects(archive) } { provide { Stores.With("archive") } { .. } }
+} } }
+```
+
+`provide { Objects.Of("archive") } { .. }` makes one of them the store that the code inside uses, with `Reading`, `Writing` and
+links; `Stores.get("archive", key)` asks one directly. An unknown name is refused. Check `store_problems()` at the start. Use
+`WithStores([links, ..])` instead of `WithObjects`, and `keep_cleaning_all` instead of `keep_cleaning`.
 
 `read_url` and `write_url` sign a link, with which a browser fetches or sends one value itself. An upload is for exactly one
 size and type. **A link is a credential:** check the caller first, keep it short, and never log or store it; it shows as
@@ -574,7 +585,7 @@ A test provides `seroni.trace.Spans.None`.
 - **Of pages, these are not built:** 62 of the kit's 102 components, a theme of the application or of
   a client, the redirect of an open page whose session ended, flash messages, translations, streams that the service holds
   itself, and compression. The page policy allows `'unsafe-eval'`, which Datastar needs.
-- **Of object stores, these are not built:** several named stores, and a health check of the clean-up. The routes behind the
+- **Of object stores, this is not built:** a health check of the clean-up. The routes behind the
   links of a store in memory or in a folder hold the whole body, so a value or a part has 64 MiB at most there unless the store
   says otherwise; links to S3 do not have this limit. Reading a value that is replaced meanwhile fails, where the other
   languages go on with the old one. It was tested with RustFS and LocalStack, not with Amazon S3.
