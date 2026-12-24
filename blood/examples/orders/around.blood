@@ -1,7 +1,18 @@
 /// What is around the pages of the service: its sidebar, its user menu and the theme.
 namespace orders
 
-pub layer Around: seroni.pages.Frame {
+/// The colours of the clients. A real service keeps the JSON of `seroni.kit.ClientTheme.read` in a client's settings.
+pub layer Colours: seroni.kit.ClientThemes {
+    fn of(cx: seroni.Context) -> seroni.kit.ClientTheme fails { seroni.Error } {
+        if cx.client != "acme" { return seroni.kit.ClientTheme {} }
+        seroni.kit.ClientTheme {
+            root: [("--primary", "#7c3aed"), ("--primary-hover", "#6d28d9"), ("--radius-lg", "2px")],
+            dark: [("--primary", "#a78bfa"), ("--primary-hover", "#c4b5fd")],
+        }
+    }
+}
+
+pub layer Around: seroni.pages.Frame needs { seroni.kit.ClientThemes, seroni.http.RequestLog } {
     fn dress(call: seroni.http.Call, page: http.SafeHtml) -> seroni.pages.Dressed fails { seroni.Error } {
         let nav: Vec<seroni.kit.NavGroup> = [seroni.kit.NavGroup { items: [seroni.kit.NavItem { label: seroni.i18n.word("app.home"), href: "/", icon: "house" }] }]
         let user = seroni.kit.ShellUser {}
@@ -17,6 +28,6 @@ pub layer Around: seroni.pages.Frame {
             let name = cx.name.clone() ?? seroni.i18n.word("app.signed_in")
             user = seroni.kit.ShellUser { name: name.clone(), email: "", initials: seroni.kit.initials(name) }
         }
-        seroni.kit.dress(call, .Some(seroni.kit.Shell { nav, user, brand: seroni.kit.Brand { name: "Orders" }, sign_out_attrs: seroni.kit.sign_out_attrs() }), page, said)?
+        seroni.kit.dress(call, .Some(seroni.kit.Shell { nav, user, brand: seroni.kit.Brand { name: "Orders" }, sign_out_attrs: seroni.kit.sign_out_attrs() }), page, said, seroni.kit.client_theme(call))?
     }
 }

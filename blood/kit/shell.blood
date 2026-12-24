@@ -66,8 +66,10 @@ priv fn first_letter(word: str) -> str {
 /// `seroni.pages.Frame`. `said` are messages of the page, for a form that was answered with a redirect to it: choose them by
 /// a word in the address, and never show what the address says.
 ///
+/// `client` is what `client_theme(call)` gives. Its logo is shown when the shell has none.
+///
 /// The messages, and the dialogs that the server sends, are beside the content, so a page that is fetched again keeps them.
-pub fn dress(call: seroni.http.Call, shell: Option<Shell>, main: http.SafeHtml, move said: Html = nothing()) -> seroni.pages.Dressed fails { seroni.Error } {
+pub fn dress(call: seroni.http.Call, shell: Option<Shell>, main: http.SafeHtml, move said: Html = nothing(), client: ClientTheme = unchanged()) -> seroni.pages.Dressed fails { seroni.Error } {
     let theme: Theme = match call.head.cookie("fc_theme") ?? "" { "light" => .Light, "dark" => .Dark, _ => .System }
     let dark = theme == .Dark || (theme == .System && call.head.cookie("fc_scheme") == .Some("dark"))
     let collapsed = shell is .Some(_) && call.head.cookie("fc_sidebar") == .Some("collapsed")
@@ -96,6 +98,8 @@ pub fn dress(call: seroni.http.Call, shell: Option<Shell>, main: http.SafeHtml, 
             a.attr("data-class:fc-mobile-open", r"$sidebarMobileOpen")
             let own = s.clone()
             own.theme = .Some(theme)
+            let b = own.brand
+            if b.name.is_empty() && b.logo_url.is_empty() && b.logo_svg.is_empty() { own.brand = client.brand.clone() }
             own.nav_open = call.head.cookie("fc_nav") ?? ""
             let at = std.text.parse_u64(call.head.cookie("fc_nav_scroll") ?? "") catch { _ => 0 }
             own.nav_scroll = if at > 100000 { 0 } else { at }
@@ -103,8 +107,9 @@ pub fn dress(call: seroni.http.Call, shell: Option<Shell>, main: http.SafeHtml, 
             h.shell(own, content)
         }
     }
-    seroni.pages.Dressed { attrs: a.finish()?, body: h.finish()? }
+    seroni.pages.Dressed { attrs: a.finish()?, body: h.finish()?, styles: client.styles() }
 }
+fn unchanged() -> ClientTheme { ClientTheme {} }
 
 /// The item with the longest address that the path is under is the current one, unless one says that it is.
 pub fn marked(nav: Vec<NavGroup>, path: str) -> Vec<NavGroup> {

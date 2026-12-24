@@ -412,6 +412,27 @@ every whole document, with the request: show only the pages that the caller may 
 address, and reads from the browser's cookies which theme, section and width the reader left. `sign_out_attrs()` lets the menu
 sign out by `/auth/logout`. With `.None` in place of the shell a page has the theme and no sidebar.
 
+### Colours and fonts
+
+The colours, sizes and fonts are tokens with fixed names (`ui-kit/theme/tokens.json`), as in the other languages. A business
+theme is one file with a `:root { .. }` and a `.dark { .. }` that set them:
+
+```blood
+let theme = seroni.kit.AppTheme.of(css)?          // fails, with the line, when it is anything else
+Site { styles: [seroni.kit.STYLE, theme.path()] } // and seroni.kit.WithTheme(theme) serves it
+```
+
+A client can have its own colours and logo too. Provide a `seroni.kit.ClientThemes`, which gives the theme of a context's client,
+and `seroni.kit.WithClientThemes`, and give `dress` the theme, `seroni.kit.client_theme(call)`; `examples/orders/around.blood` does.
+
+- `ClientTheme.read(json)` reads the JSON that every language stores, by a strict grammar without `var()` or `url()`. Read one
+  before you store it.
+- A token of a colour or a shadow needs a value for the dark mode too.
+- A page links only the style sheet of its reader's client, and its address does not say which client. A theme that is wrong or
+  cannot be read is logged, and the page has the application's.
+- `ClientThemes` is asked for every document, so keep what it reads for a while.
+- The logo shows when the shell has no `brand`. When it is on another host, name that in `Site.images`.
+
 ### Languages
 
 A page is in the language of its reader when its texts are words instead of English:
@@ -659,6 +680,7 @@ A test provides `seroni.trace.Spans.None`.
 | `push/topics.json`, `push/mint.json` | every case | |
 | `flags/evaluation.json` | every case | |
 | `i18n/cases.json` | every case | |
+| `ui-theme/theme-files.json`, `ui-theme/values.json`, `ui-theme/client-themes.json` | every case | |
 | `objectstore/keys.json` | every case | |
 | `secrets/env.json` | every case | |
 | `mail/messages.json` | 57 of 58 cases | the zero instant as an expiry: Blood has an `Option` |
@@ -724,9 +746,7 @@ A test provides `seroni.trace.Spans.None`.
 - **A plain `query` or `exec` is not measured**, and the database and the Redis are always called `main` in the metrics. A
   script on Redis is one `EVALSHA`, with the wait for a connection.
 - **A dropped metric is counted, not logged.** The other languages also warn once.
-- **Of pages, these are not built:** a theme of the application or of
-  a client, streams that the service holds
-  itself, and compression. The page policy allows `'unsafe-eval'`, which Datastar needs.
+- **Of pages, these are not built:** streams that the service holds itself, and compression. The page policy allows `'unsafe-eval'`, which Datastar needs.
 - **Of object stores:** the routes behind the
   links of a store in memory or in a folder hold the whole body, so a value or a part has 64 MiB at most there unless the store
   says otherwise; links to S3 do not have this limit. Reading a value that is replaced meanwhile fails, where the other

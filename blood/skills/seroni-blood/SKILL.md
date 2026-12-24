@@ -149,6 +149,12 @@ Use one for work that waits for people, for other services or for days. For one 
   for those that do not matter, `Unknown` too.
 - Without a use case call `seroni.data.send_mail`, and give the message an `idempotency_key` when it may run twice.
 
+### Colours
+
+- Change how pages look only with the tokens in `ui-kit/theme/tokens.json`: `AppTheme` for the application, `ClientThemes` for its
+  clients. A colour always gets a dark value too. Do not write a style sheet that overrides classes of the kit.
+- Never put a client's id or colours in an address or a `style` attribute.
+
 ### Texts
 
 - Write every text of a page as `seroni.i18n.word("app.key", [("name", value)])`, and add the key to both catalogs in

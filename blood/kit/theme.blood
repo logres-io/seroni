@@ -1,0 +1,385 @@
+/// The colours, sizes and fonts of the pages (contract, section 18): the application's theme, and what a client changes in it.
+/// Only the names in `ui-kit/theme/tokens.json` can be set. They stay the same between releases, unlike classes and markup.
+namespace seroni.kit
+
+/// It names the token, and never repeats a client's value.
+@derive(Eq, Show)
+pub struct BadTheme { pub why: str }
+
+@derive(Copy, Eq)
+priv enum Kind { Colour, Background, Shadow, Length, Number, Font }
+
+priv fn kind_of(name: str) -> Option<Kind> {
+    if !name.starts_with("--") || name.contains(" ") { return .None }
+    if COLOURS.contains(" $name ") { return .Some(.Colour) }
+    if BACKGROUNDS.contains(" $name ") { return .Some(.Background) }
+    if SHADOWS.contains(" $name ") { return .Some(.Shadow) }
+    if LENGTHS.contains(" $name ") { return .Some(.Length) }
+    if NUMBERS.contains(" $name ") { return .Some(.Number) }
+    if FONTS.contains(" $name ") { return .Some(.Font) }
+    .None
+}
+/// Whether it has a light and a dark value.
+priv fn Kind.has_dark(k: Kind) -> bool { k == .Colour || k == .Background || k == .Shadow }
+
+// ---- the application's theme
+
+/// The application's own style sheet: at most one `:root { .. }` and one `.dark { .. }`, which set tokens. Every colour and
+/// shadow that is set in the first is also set in the second.
+pub struct AppTheme { priv css: str, priv hash: str }
+
+pub fn AppTheme.of(css: str) -> AppTheme fails { BadTheme } {
+    check_theme(css)?
+    AppTheme { css: css.clone(), hash: std.enc.hex_32(std.crypto.sha256(css)) }
+}
+/// For `Site.styles`, after `STYLE`. `WithTheme` serves it.
+pub fn AppTheme.path(t: AppTheme) -> str { "$APP_THEME?v=${t.hash[0..12]}" }
+
+priv const APP_THEME: str = "/fw-ui/theme/app.css"
+priv const THEME_FILE: str = "kit.theme"
+pub layer WithTheme(theme: AppTheme): seroni.http.Api needs { seroni.http.Api } {
+    fn routes() -> Vec<seroni.http.Route> {
+        let all = inner_routes()
+        all.push(seroni.http.get(THEME_FILE, APP_THEME, .Public))
+        all
+    }
+    fn handle(call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } {
+        if call.route != THEME_FILE { return inner_handle(call)? }
+        file_answer(call, theme.hash, if call.query("v") is .Some(_) { FOREVER } else { AN_HOUR }, CSS, theme.css.clone())
+    }
+}
+
+/// What is read of the file. Every byte that matters is ASCII, so a position is never inside a character.
+priv struct Reading { css: str, at: u64 = 0 }
+
+priv fn Reading.bad(r: Reading, why: str) -> BadTheme {
+    let line: u64 = 1
+    for i in 0..r.at { if i < r.css.len() && r.css.byte(i) == '\n' { line += 1 } }
+    BadTheme { why: "line $line: $why" }
+}
+priv fn Reading.done(r: Reading) -> bool { r.at >= r.css.len() }
+priv fn Reading.sees(r: Reading, text: str) -> bool { r.at + text.len() <= r.css.len() && std.text.find_sub_in(r.css, r.at, r.at + text.len(), text) is .Some(_) }
+/// Goes past white space and comments.
+priv fn Reading.space(mut r: Reading) fails { BadTheme } {
+    while !r.done() {
+        let c = r.css.byte(r.at)
+        if c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == 12 { r.at += 1 } else if r.sees("/*") {
+            match std.text.find_sub_in(r.css, r.at + 2, r.css.len(), "*/") {
+                .Some(end) => { r.at = end + 2 }
+                .None => fail r.bad("a comment is not closed")
+            }
+        } else { return }
+    }
+}
+
+priv fn check_theme(css: str) fails { BadTheme } {
+    let r = Reading { css: css.clone() }
+    let root: Option<Vec<str>> = .None
+    let dark: Option<Vec<str>> = .None
+    while true {
+        r.space()?
+        if r.done() { break }
+        let start = r.at
+        while !r.done() && r.css.byte(r.at) != '{' {
+            let c = r.css.byte(r.at)
+            if c == '@' { fail r.bad("a theme has no @ rules") }
+            if c == '}' || c == ';' { fail r.bad("expected :root { or .dark {") }
+            r.at += 1
+        }
+        if r.done() { fail r.bad("expected :root { or .dark {") }
+        let selector = r.css[start..r.at].trim()
+        r.at += 1
+        if selector == ":root" {
+            if root is .Some(_) { fail r.bad(":root appears twice") }
+            root = .Some(r.declarations(false)?)
+        } else if selector == ".dark" {
+            if dark is .Some(_) { fail r.bad(".dark appears twice") }
+            dark = .Some(r.declarations(true)?)
+        } else { fail r.bad("a theme has only :root and .dark") }
+    }
+    let in_dark = dark ?? []
+    for name in root ?? [] {
+        if (kind_of(name) ?? .Length).has_dark() && !in_dark.contains(name) { fail BadTheme { why: "$name is set in :root but not in .dark, so its light value would show in the dark mode too" } }
+    }
+}
+
+priv fn Reading.declarations(mut r: Reading, dark: bool) -> Vec<str> fails { BadTheme } {
+    let names: Vec<str> = []
+    while true {
+        r.space()?
+        if r.done() { fail r.bad("a rule is not closed") }
+        if r.css.byte(r.at) == '}' {
+            r.at += 1
+            break
+        }
+        let start = r.at
+        while !r.done() && r.css.byte(r.at) != ':' && r.css.byte(r.at) != ';' && r.css.byte(r.at) != '}' { r.at += 1 }
+        if r.done() || r.css.byte(r.at) != ':' { fail r.bad("expected --token: value") }
+        let name = r.css[start..r.at].trim()
+        let kind = match kind_of(name) { .Some(k) => k, .None => fail r.bad("'$name' is not a design token") }
+        if names.contains(name) { fail r.bad("$name is set twice in one rule") }
+        if dark && !kind.has_dark() { fail r.bad("$name does not change with the mode: set it in :root only") }
+        r.at += 1
+        r.value(name)?
+        names.push(name)
+    }
+    names
+}
+
+/// Up to the `;`, or to the `}` of the rule, which stays.
+priv fn Reading.value(mut r: Reading, name: str) fails { BadTheme } {
+    let start = r.at
+    let depth: u64 = 0
+    let quote: u8 = 0
+    while !r.done() {
+        let c = r.css.byte(r.at)
+        if c == '<' || c == '\\' || c == '@' || c == '!' || c == '{' { fail r.bad("the value of $name has a character that it may not have") }
+        if quote != 0 {
+            if c == '\n' { fail r.bad("a quote in the value of $name is not closed") }
+            if c == quote { quote = 0 }
+        } else if c == '"' || c == '\'' { quote = c } else if c == '(' { depth += 1 } else if c == ')' || (c == '}' && depth > 0) {
+            if c == '}' || depth == 0 { fail r.bad("the parentheses of $name do not match") }
+            depth -= 1
+        } else if (c == ';' || c == '}') && depth == 0 {
+            let value = r.css[start..r.at].trim()
+            if value.is_empty() || value.len() > 1000 { fail r.bad("the value of $name must have 1 to 1000 characters") }
+            if value.contains("/*") { fail r.bad("a comment is inside the value of $name") }
+            if c == ';' { r.at += 1 }
+            return
+        }
+        r.at += 1
+    }
+    fail r.bad("the value of $name is not closed")
+}
+
+// ---- a client's theme
+
+/// What a client changes: tokens, by their names with the `--`, and the logo. Colours and shadows have a value in `dark` too.
+pub struct ClientTheme { pub root: Vec<(str, str)> = [], pub dark: Vec<(str, str)> = [], pub brand: Brand = Brand {} }
+
+/// From the JSON that every language keeps in a client's settings:
+/// `{"tokens": {"root": {"--primary": "#1d4ed8"}, "dark": {"--primary": "#60a5fa"}}, "brand": {"name": "..", "logoUrl": ".."}}`.
+/// Read one before you store it: one mistake refuses the whole theme.
+pub fn ClientTheme.read(json: str) -> ClientTheme fails { BadTheme } {
+    let t = sent_theme(json) catch { _ => fail BadTheme { why: "it is not the JSON of a client's theme" } }
+    if t.brand.logo_height > 128 { fail BadTheme { why: "the height of the logo must be 0 to 128" } }
+    t.check()?
+    t
+}
+priv fn sent_theme(json: str) -> ClientTheme fails { std.json.Bad } {
+    let out = ClientTheme {}
+    let c = std.json.Cursor.new(json)
+    if c.get_field("tokens")? is .Some(t) {
+        let tokens = t
+        if tokens.get_field("root")? is .Some(m) { out.root = pairs(m)? }
+        if tokens.get_field("dark")? is .Some(m) { out.dark = pairs(m)? }
+    }
+    if c.get_field("brand")? is .Some(b) {
+        let brand = b
+        if brand.get_field("name")? is .Some(v) { out.brand.name = v.as_str()? }
+        if brand.get_field("logoUrl")? is .Some(v) { out.brand.logo_url = v.as_str()? }
+        if brand.get_field("logoSvg")? is .Some(v) { out.brand.logo_svg = v.as_str()? }
+        if brand.get_field("logoHeight")? is .Some(v) {
+            let high = v.as_i64()?
+            // Out of range on purpose, so the check refuses it.
+            out.brand.logo_height = if high < 0 { 1000 } else { high.to_u64() }
+        }
+    }
+    out
+}
+priv fn pairs(m: std.json.Cursor) -> Vec<(str, str)> fails { std.json.Bad } {
+    let out: Vec<(str, str)> = []
+    let c = m
+    while c.next_field()? is .Some(f) { out.push((f.key_str()?, f.value.as_str()?)) }
+    out
+}
+
+priv fn value_in(all: Vec<(str, str)>, name: str) -> Option<str> {
+    for (k, v) in all { if k == name { return .Some(v.clone()) } }
+    .None
+}
+
+/// Refuses it when anything in it is not as the contract has it.
+pub fn ClientTheme.check(t: ClientTheme) fails { BadTheme } {
+    for (dark, all) in [(false, t.root.clone()), (true, t.dark.clone())] {
+        let seen: Vec<str> = []
+        for (name, value) in all {
+            let kind = match kind_of(name) { .Some(k) => k, .None => fail BadTheme { why: "'$name' is not a design token" } }
+            if seen.contains(name) { fail BadTheme { why: "$name is set twice" } }
+            seen.push(name.clone())
+            if dark && !kind.has_dark() { fail BadTheme { why: "$name does not change with the mode: set it in root only" } }
+            if !dark && kind.has_dark() && value_in(t.dark, name) is .None { fail BadTheme { why: "$name is set for the light mode but not for the dark one" } }
+            if !takes(kind, value) { fail BadTheme { why: "the value of $name is not one that the kit accepts" } }
+        }
+    }
+    let b = t.brand
+    if b.name.char_count() > 100 { fail BadTheme { why: "the name has more than 100 characters" } }
+    if !b.logo_url.is_empty() && !is_logo(b.logo_url) { fail BadTheme { why: "the address of the logo must be a local path, or start with https:// or http://" } }
+    if !b.logo_svg.is_empty() && (b.logo_svg.len() > 32768 || !b.logo_svg.contains("<svg")) { fail BadTheme { why: "the SVG of the logo must contain <svg and have at most 32768 bytes" } }
+    if b.logo_height > 128 { fail BadTheme { why: "the height of the logo must be 0 to 128" } }
+}
+
+/// Its style sheet, empty when it sets no token.
+pub fn ClientTheme.css(t: ClientTheme) -> str fails { BadTheme } {
+    t.check()?
+    "${rule(":root", t.root)}${rule(".dark", t.dark)}"
+}
+priv fn rule(selector: str, all: Vec<(str, str)>) -> str {
+    if all.is_empty() { return "" }
+    let lines = ["$k:$v" for (k, v) in all]
+    lines.sort_by(|a, b| std.text.cmp(a.split(":")[0], b.split(":")[0]))
+    "$selector{${std.text.join(lines, ";")}}\n"
+}
+
+/// The theme of a reader's client. Read it from where the service keeps its clients' settings, and keep it for a while: every
+/// document asks.
+pub shareable service ClientThemes { fn of(cx: seroni.Context) -> ClientTheme fails { seroni.Error } }
+
+/// The theme of the reader's client for `dress`, or none when nobody is signed in. One that cannot be read or is wrong is only
+/// logged: the page is shown without it.
+pub fn client_theme(call: seroni.http.Call) -> ClientTheme needs { ClientThemes, seroni.http.RequestLog } {
+    let cx = match call.context { .Some(c) => c, .None => return ClientTheme {} }
+    let t = ClientThemes.of(cx) catch { e => {
+        seroni.http.RequestLog.line("warning the theme of the client was not read: ${e.code}")
+        return ClientTheme {}
+    } }
+    t.check() catch { e => {
+        seroni.http.RequestLog.line("warning the theme of the client is refused: ${e.why}")
+        return ClientTheme {}
+    } }
+    t
+}
+
+priv const CLIENT_THEME: str = "/fw-ui/client/theme.css"
+priv const CLIENT_FILE: str = "kit.client-theme"
+/// The paths of its style sheet, for `Dressed.styles`.
+fn ClientTheme.styles(t: ClientTheme) -> Vec<str> {
+    let css = t.css() catch { _ => return [] }
+    if css.is_empty() { return [] }
+    let hash = std.enc.hex_32(std.crypto.sha256(css))
+    ["$CLIENT_THEME?v=${hash[0..12]}"]
+}
+
+/// Serves each reader the style sheet of their own client. The address says nothing about the client, so nobody can ask for
+/// another's.
+pub layer WithClientThemes: seroni.http.Api needs { seroni.http.Api, ClientThemes, seroni.http.RequestLog } {
+    fn routes() -> Vec<seroni.http.Route> {
+        let all = inner_routes()
+        all.push(seroni.http.get(CLIENT_FILE, CLIENT_THEME, .Caller))
+        all
+    }
+    fn handle(call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } {
+        if call.route != CLIENT_FILE { return inner_handle(call)? }
+        let cx = call.caller()?
+        let t = ClientThemes.of(cx) catch { e => {
+            seroni.http.RequestLog.line("warning the theme of the client was not read: ${e.code}")
+            return http.Response.text(503, "the theme is unavailable").with_header("Cache-Control", "no-store")
+        } }
+        let css = t.css() catch { e => {
+            seroni.http.RequestLog.line("warning the theme of the client is refused: ${e.why}")
+            ""
+        } }
+        if css.is_empty() { return http.Response.empty(404).with_header("Cache-Control", "private, no-cache") }
+        let hash = std.enc.hex_32(std.crypto.sha256(css))
+        let keep = if call.query("v") == .Some(hash[0..12].clone()) { "private, max-age=31536000, immutable" } else { "private, no-cache" }
+        file_answer(call, hash, keep, CSS, move css)
+    }
+}
+
+// ---- the values that a client may give
+
+priv fn shaped(pattern: str, text: str) -> bool {
+    let m = regex.Matcher.compile("^(?:$pattern)$$", budget: .Runtime) catch { _ => return false }
+    regex.is_match(m, text)
+}
+priv fn is_logo(url: str) -> bool {
+    if url.len() > 2048 { return false }
+    for i in 0..url.len() { if url.byte(i) <= 32 || url.byte(i) == 127 { return false } }
+    if url.starts_with("/") { return !url.starts_with("//") && !url.contains("\\") }
+    shaped(r"[Hh][Tt][Tt][Pp][Ss]?://[^/?#@\\]+([/?#].*)?", url)
+}
+
+priv const NUMBER: str = r"([0-9]+([.][0-9]+)?|[.][0-9]+)"
+
+priv fn takes(kind: Kind, value: str) -> bool {
+    if value.is_empty() || value.len() > 200 { return false }
+    for i in 0..value.len() { if value.byte(i) < 32 || value.byte(i) > 126 { return false } }
+    match kind {
+        .Colour => is_colour(value)
+        .Background => is_colour(value) || is_gradient(value)
+        .Shadow => is_shadow(value)
+        .Length => shaped("0|$NUMBER(px|rem|em)", value) && below(std.text.replace(std.text.replace(std.text.replace(value, "px", ""), "rem", ""), "em", ""), 10000.0)
+        .Number => shaped(NUMBER, value) && below(value, 100.0)
+        .Font => is_font(value)
+    }
+}
+priv fn below(number: str, limit: f64) -> bool {
+    let n = std.num.parse_f64(if number.starts_with(".") { "0$number" } else { number.clone() }) catch { _ => return false }
+    n < limit
+}
+priv fn is_colour(v: str) -> bool {
+    if v == "transparent" || shaped("#([0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})", v) { return true }
+    if !shaped(r"(rgb|rgba|hsl|hsla|oklch|oklab|lab|lch)[(][^()]*[)]", v) { return false }
+    let open = std.text.find_byte_in(v, 0, v.len(), '(')
+    let halves = v[open + 1..v.len() - 1].clone().split("/")
+    let parts = words_of(halves[0])
+    if halves.len() > 2 || (halves.len() == 2 && (parts.len() != 3 || words_of(halves[1]).len() != 1)) { return false }
+    if halves.len() == 2 { parts.push(words_of(halves[1])[0].clone()) } else if parts.len() != 3 && parts.len() != 4 { return false }
+    for p in parts { if !shaped("none|[+-]?$NUMBER(%|deg|rad|grad|turn)?", p) { return false } }
+    true
+}
+priv fn words_of(text: str) -> Vec<str> { [w.clone() for w in std.text.replace(text, ",", " ").split(" ") if !w.is_empty()] }
+
+/// The parts between the separators that are outside parentheses. None when these do not match.
+priv fn outside(text: str, sep: u8) -> Option<Vec<str>> {
+    let out: Vec<str> = []
+    let depth: u64 = 0
+    let start: u64 = 0
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if c == '(' { depth += 1 } else if c == ')' {
+            if depth == 0 { return .None }
+            depth -= 1
+        } else if c == sep && depth == 0 {
+            out.push(text[start..i].clone())
+            start = i + 1
+        }
+    }
+    if depth != 0 { return .None }
+    out.push(text[start..].clone())
+    .Some(out)
+}
+priv fn is_gradient(v: str) -> bool {
+    if !v.starts_with("linear-gradient(") || !v.ends_with(")") { return false }
+    let parts = outside(v["linear-gradient(".len()..v.len() - 1], ',') ?? []
+    if parts.len() < 3 || parts.len() > 6 { return false }
+    if !shaped("[+-]?${NUMBER}deg|to (left|right|top|bottom)( (left|right|top|bottom))?", parts[0].trim()) { return false }
+    for i in 1..parts.len() {
+        let stop = parts[i].trim()
+        if is_colour(stop) { continue }
+        let at = std.text.rfind(stop, " ") catch { _ => return false }
+        if !shaped("$NUMBER%", stop[at + 1..]) || !is_colour(stop[0..at]) { return false }
+    }
+    true
+}
+priv fn is_shadow(v: str) -> bool {
+    if v == "none" { return true }
+    let shadows = outside(v, ',') ?? []
+    if shadows.is_empty() || shadows.len() > 4 { return false }
+    for s in shadows {
+        let words = outside(s.trim(), ' ') ?? []
+        let from: u64 = if words.len() > 0 && words[0] == "inset" { 1 } else { 0 }
+        if words.len() < from + 3 || words.len() > from + 5 || !is_colour(words[words.len() - 1]) { return false }
+        for i in from..words.len() - 1 { if !shaped("0|-?$NUMBER(px|rem|em)", words[i]) { return false } }
+    }
+    true
+}
+priv fn is_font(v: str) -> bool {
+    let all = v.split(",")
+    if all.len() > 8 { return false }
+    for i in 0..all.len() {
+        let f = if i > 0 && all[i].starts_with(" ") { all[i][1..].clone() } else { all[i].clone() }
+        if !shaped("\"[A-Za-z0-9 _-]{1,64}\"|[A-Za-z][A-Za-z0-9-]*( [A-Za-z][A-Za-z0-9-]*){0,3}", f) { return false }
+    }
+    true
+}

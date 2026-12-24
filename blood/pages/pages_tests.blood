@@ -44,6 +44,16 @@ test "a gateway that a page may not call" {
     assert seroni.pages.gateway_of("", false)? == seroni.pages.Found {}
 }
 
+test "where images may come from" {
+    let good = seroni.pages.Site { images: ["https://tile.example.org", "https://*.example.org:8443", "https://TILE.example.org"] }
+    assert good.problems() == [] && good.policy().contains("; img-src 'self' data: https://tile.example.org https://*.example.org:8443; ")
+    let taken: Vec<str> = []
+    for x in ["", "*", "https:", "https://*", "https://*.*.example.org", "https://a.*.org", "http://example.org", "data:", "blob:", "'self'", "https://example.org/", "https://example.org/a", "https://example.org?a", "https://u@example.org", "https://example.org:0", "https://example.org:080", "https://example.org:65536", "https://example.org x", "https://example.org;", "https://example.org,https://b.org", "https://-a.org", "example.org", "https://example.org\n"] {
+        if (seroni.pages.Site { images: [x.clone()] }).problems() == [] { taken.push(x.clone()) }
+    }
+    assert taken == []
+}
+
 test "what may not be in a listener" {
     let good = seroni.pages.Listener { id: "a", gateway: gateway()?, topics: ["orders:board"] }
     assert (try good.html()) is .Ok(_)

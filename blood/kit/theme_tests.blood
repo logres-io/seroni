@@ -1,0 +1,145 @@
+/// The shared vectors of the themes, and their files.
+namespace seroni.kit.theme_test
+
+priv fn cases(name: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let out: Vec<str> = []
+    let all = std.json.Cursor.new(std.sys.Fs.read_text("../conformance/ui-theme/$name.json")?).field("cases")?
+    while all.next_elem()? is .Some(c) { out.push(std.text.from_utf8_lossy(c.raw()?)) }
+    out
+}
+
+test "an application's theme file" {
+    provide { std.sys.Host } {
+        let wrong: Vec<str> = []
+        let all = cases("theme-files")?
+        for one in all {
+            let c = std.json.Cursor.new(one)
+            let ok = (try seroni.kit.AppTheme.of(c.field("css")?.as_str()?)) is .Ok(_)
+            if ok != c.field("ok")?.as_bool()? { wrong.push(c.field("name")?.as_str()?) }
+        }
+        assert wrong == [] && all.len() == 23
+        let example = seroni.kit.AppTheme.of(std.sys.Fs.read_text("../ui-kit/theme/example-theme.css")?)?
+        assert example.path().starts_with("/fw-ui/theme/app.css?v=")
+        assert (try seroni.kit.AppTheme.of(":root {\n  --radius-md: 6px;\n  color: red;\n}")) is .Err(e) && e.why == "line 3: 'color' is not a design token"
+    }
+}
+
+test "a client's values" {
+    provide { std.sys.Host } {
+        let wrong: Vec<str> = []
+        let all = cases("values")?
+        for one in all {
+            let c = std.json.Cursor.new(one)
+            let (token, value) = (c.field("token")?.as_str()?, c.field("value")?.as_str()?)
+            // Every token is given a dark value too, where it has one.
+            let both = seroni.kit.ClientTheme { root: [(token.clone(), value.clone())], dark: [(token.clone(), value.clone())] }
+            let light = seroni.kit.ClientTheme { root: [(token.clone(), value.clone())] }
+            let ok = (try both.check()) is .Ok(_) || (try light.check()) is .Ok(_)
+            if ok != c.field("ok")?.as_bool()? { wrong.push("$token: $value") }
+        }
+        assert wrong == [] && all.len() == 88
+    }
+}
+
+test "a client's theme" {
+    provide { std.sys.Host } {
+        let wrong: Vec<str> = []
+        let all = cases("client-themes")?
+        for one in all {
+            let c = std.json.Cursor.new(one)
+            let raw = std.text.from_utf8_lossy(c.field("theme")?.raw()?)
+            let name = c.field("name")?.as_str()?
+            let read = try seroni.kit.ClientTheme.read(raw)
+            let ok = c.field("ok")?.as_bool()?
+            if (read is .Ok(_)) != ok { wrong.push(name.clone()) }
+            if read is .Ok(t) && ok && t.css()? != c.field("css")?.as_str()? { wrong.push("$name: ${t.css()?}") }
+        }
+        assert wrong == [] && all.len() == 23
+    }
+}
+
+priv layer Nothing: seroni.http.Api {
+    fn routes() -> Vec<seroni.http.Route> { [] }
+    fn handle(call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } { fail seroni.http.Refused.new(404, "NOT_FOUND", call.route) }
+}
+/// Who asks is the client in the `Client` header.
+priv layer Named: seroni.http.Callers {
+    fn resolve(head: seroni.http.Head) -> seroni.http.Caller fails { seroni.http.Refused } {
+        match head.header("client") {
+            .Some(c) => seroni.http.Caller { context: seroni.Context { client: c, correlation: "c" } }
+            .None => fail seroni.http.Refused.new(401, "UNAUTHENTICATED", "nobody")
+        }
+    }
+    fn sign_in() -> Option<str> { .None }
+    fn headers(_head: seroni.http.Head) -> Vec<(str, str)> { [] }
+}
+priv layer Purple: seroni.kit.ClientThemes {
+    fn of(cx: seroni.Context) -> seroni.kit.ClientTheme fails { seroni.Error } {
+        match cx.client {
+            "purple" => seroni.kit.ClientTheme { root: [("--primary", "#7c3aed")], dark: [("--primary", "#a78bfa")], brand: seroni.kit.Brand { name: "Purple" } }
+            "broken" => seroni.kit.ClientTheme { root: [("--primary", "red}body{display:none")] }
+            "gone" => fail seroni.internal("DOWN", "no settings")
+            _ => seroni.kit.ClientTheme {}
+        }
+    }
+}
+
+/// A page in its shell, for the client that asks.
+priv layer Page: seroni.http.Api needs { seroni.kit.ClientThemes, seroni.http.RequestLog, seroni.i18n.Words } {
+    fn routes() -> Vec<seroni.http.Route> { [seroni.http.get("page", "/page", .Caller), seroni.http.get("open", "/open", .Public)] }
+    fn handle(call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } {
+        let site = seroni.pages.Site { styles: [seroni.kit.STYLE] }
+        provide { Shelled } { site.answer(call, "A", http.SafeHtml.raw_trusted("a"))? }
+    }
+}
+priv layer Shelled: seroni.pages.Frame needs { seroni.kit.ClientThemes, seroni.http.RequestLog } {
+    fn dress(call: seroni.http.Call, page: http.SafeHtml) -> seroni.pages.Dressed fails { seroni.Error } {
+        seroni.kit.dress(call, .Some(seroni.kit.Shell { nav: [] }), page, seroni.kit.Html.new(), seroni.kit.client_theme(call))?
+    }
+}
+priv fn ask(path: str, client: str, more: str = "") -> seroni.http.Answer needs { std.sys.Clock, std.sys.Random } fails { http.RouteConflict, seroni.i18n.BadCatalog, seroni.kit.BadTheme } {
+    let wire = ""
+    let who = if client.is_empty() { "" } else { "Client: $client\r\n" }
+    let theme = seroni.kit.AppTheme.of(":root { --radius-md: 6px }")?
+    provide { seroni.Ids.Live, Named, Purple, seroni.i18n.Words.English, seroni.http.CrossOrigin.Off, seroni.http.Limiters.Memory(10), seroni.metrics.Metrics.None, seroni.trace.Spans.None, seroni.http.KeptAnswers.Nowhere, seroni.http.RequestLog.Quiet } {
+        provide { Page } { provide { seroni.kit.WithTheme(theme), seroni.kit.WithClientThemes } { wire = seroni.http.send("GET $path HTTP/1.1\r\nHost: a\r\n$who$more\r\n")? } }
+    }
+    seroni.http.read_answer(wire)
+}
+
+test "each reader gets the style sheet of their own client" {
+    provide { std.sys.Host } {
+        let page = ask("/page", "purple")?
+        let from = std.text.find(page.body, "/fw-ui/client/theme.css?v=")?
+        let path = page.body[from..from + "/fw-ui/client/theme.css?v=".len() + 12].clone()
+        // It is the last one, and the logo is the client's.
+        assert page.body.contains("<link rel=\"stylesheet\" href=\"${seroni.kit.STYLE}\"><link rel=\"stylesheet\" href=\"$path\"><script")
+        assert page.body.contains("aria-label=\"Purple\"")
+        let css = ask(path, "purple")?
+        assert css.status == 200 && css.body == ":root{--primary:#7c3aed}\n.dark{--primary:#a78bfa}\n" && css.header("content-type") == "text/css; charset=utf-8"
+        assert css.header("cache-control") == "private, max-age=31536000, immutable"
+        assert ask(path, "purple", "If-None-Match: ${css.header("etag")}\r\n")?.status == 304
+        assert ask("/fw-ui/client/theme.css?v=000000000000", "purple")?.header("cache-control") == "private, no-cache"
+        // The same address gives another client nothing.
+        assert ask(path, "other")?.status == 404 && ask(path, "")?.status == 401
+        // What is wrong with a theme never costs the page.
+        for client in ["other", "broken", "gone"] {
+            let plain = ask("/page", client)?
+            assert plain.status == 200 && !plain.body.contains("client/theme.css")
+        }
+        assert ask(path, "broken")?.status == 404
+        let down = ask(path, "gone")?
+        assert down.status == 503 && down.header("cache-control") == "no-store"
+        assert !ask("/open", "purple")?.body.contains("client/theme.css")
+    }
+}
+
+test "the application's theme is served" {
+    provide { std.sys.Host } {
+        let path = seroni.kit.AppTheme.of(":root { --radius-md: 6px }")?.path()
+        let a = ask(path, "")?
+        assert a.status == 200 && a.body == ":root { --radius-md: 6px }" && a.header("cache-control") == "public, max-age=31536000, immutable"
+        assert ask(path, "", "If-None-Match: ${a.header("etag")}\r\n")?.status == 304
+        assert seroni.pages.Site { styles: [seroni.kit.STYLE, path] }.problems() == []
+    }
+}

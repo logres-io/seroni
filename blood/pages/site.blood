@@ -17,6 +17,8 @@ pub struct Site {
     /// Where somebody signs in, like `/auth/login`. An open page whose session ended goes there at its next fetch, and comes back
     /// to where it was. Without it the page stays, and does nothing.
     pub sign_in: str = "",
+    /// Where images may come from besides this service, like `https://cdn.example.org` or `https://*.example.org`.
+    pub images: Vec<str> = [],
 }
 
 /// Everything wrong with it. A service does not start with any.
@@ -25,8 +27,17 @@ pub fn Site.problems(s: Site) -> Vec<str> {
     if s.prefix.len() < 2 || s.prefix.ends_with("/") || !is_path(s.prefix) { out.push("the prefix '${s.prefix}' of the pages must be like /ui") }
     for x in s.styles { if !own_file(x) { out.push("the style sheet '$x' must be a path of this service") } }
     for x in s.scripts { if !own_file(x) { out.push("the script '$x' must be a path of this service") } }
+    for x in s.images { if !is_origin(x) { out.push("the source '$x' of images must be like https://host or https://host:port") } }
     if !s.sign_in.is_empty() && (!is("/[A-Za-z0-9/_.-]*", s.sign_in) || s.sign_in.starts_with("//")) { out.push("the sign-in '${s.sign_in}' must be a path of this service") }
     out
+}
+
+/// By the contract (section 6 rule 1): https, one wildcard label in front at most, and nothing after the port.
+priv fn is_origin(text: str) -> bool {
+    let label = "[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?"
+    if !is("https://([*][.])?$label([.]$label)*(:[1-9][0-9]{0,4})?", std.text.ascii_lower_str(text)) { return false }
+    let port = std.text.rsplit_once(text, ":") catch { _ => return false }
+    port.after.starts_with("//") || (std.text.parse_u64(port.after) catch { _ => 0 }) <= 65535
 }
 
 priv fn own_file(path: str) -> bool { is("/[A-Za-z0-9/_.-]*([?]v=[A-Za-z0-9]+)?", path) && !path.starts_with("//") }
@@ -35,8 +46,13 @@ priv fn own_file(path: str) -> bool { is("/[A-Za-z0-9/_.-]*([?]v=[A-Za-z0-9]+)?"
 /// attributes, so 'unsafe-eval' has to be allowed: never write what a user typed without escaping it.
 pub fn Site.policy(s: Site) -> str {
     let gateway = match s.gateway { .Some(g) => " ${g.origin}", .None => "" }
+    let images = ""
+    for x in s.images {
+        let one = std.text.ascii_lower_str(x)
+        if !" $images ".contains(" $one ") { images.push(" $one") }
+    }
     let styles = if s.inline_styles { " 'unsafe-inline'" } else { "" }
-    "default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self'$styles; style-src-attr 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'$gateway; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'"
+    "default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self'$styles; style-src-attr 'unsafe-inline'; img-src 'self' data:$images; font-src 'self'; connect-src 'self'$gateway; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'"
 }
 
 /// The element that refreshes the page at `path` when one of the topics gets a push, or nothing without a gateway. With an
@@ -49,7 +65,12 @@ pub fn Site.listener(s: Site, id: str, path: str, topics: Vec<str>, ticket_path:
 }
 
 /// A page with what is around it, and the attributes of its `<html>`.
-pub struct Dressed { pub attrs: http.SafeHtml, pub body: http.SafeHtml }
+pub struct Dressed {
+    pub attrs: http.SafeHtml,
+    pub body: http.SafeHtml,
+    /// Paths of style sheets for this reader, after those of the site.
+    pub styles: Vec<str> = [],
+}
 
 /// What is around every page: navigation, a menu, a theme. It is asked only for whole documents.
 pub shareable service Frame {
@@ -79,6 +100,7 @@ pub fn Site.answer(s: Site, call: seroni.http.Call, title: str, content: http.Sa
     b.raw("><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">")
     b.elem("title", [], title)
     for x in s.styles { b.raw("<link rel=\"stylesheet\" href=\"$x\">") }
+    for x in whole.styles { if own_file(x) { b.raw("<link rel=\"stylesheet\" href=\"$x\">") } }
     b.raw("<script type=\"module\" src=\"${s.prefix}/assets/$DATASTAR_VERSION/datastar.js\"></script>")
     if s.gateway is .Some(_) { b.raw("<script defer src=\"${s.prefix}/assets/$FC_PUSH_VERSION/fc-push.js\"></script>") }
     for x in s.scripts { b.raw("<script defer src=\"$x\"></script>") }
@@ -91,7 +113,7 @@ pub fn Site.answer(s: Site, call: seroni.http.Call, title: str, content: http.Sa
     b.raw(">")
     b.safe(whole.body)
     b.raw("</body></html>")
-    http.Response.html(200, http.SafeHtml.raw_trusted(seroni.i18n.Words.put(language, b.finish().into_str()))).with_header("Content-Security-Policy", s.policy()).with_header("Referrer-Policy", "same-origin").with_header("Cache-Control", "no-store")
+    http.Response.html(200, http.SafeHtml.raw_trusted(seroni.i18n.Words.put(language, b.finish().into_str()))).with_header("Content-Security-Policy", s.policy()).with_header("Referrer-Policy", "same-origin").with_header("Cross-Origin-Opener-Policy", "same-origin").with_header("Permissions-Policy", "camera=(), microphone=(), geolocation=()").with_header("Cache-Control", "no-store")
 }
 
 /// Whether Datastar sent the request, from a page that is open.
