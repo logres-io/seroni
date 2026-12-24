@@ -1,19 +1,16 @@
-//! Removed-key and claimed-component checks (config-and-code contract sections 5 and 8).
+//! Removed-key and claimed-component rules (config-and-code contract sections 5 and 8, applied to
+//! the names in files and the environment by env-files contract section 5).
 
-use std::collections::{BTreeMap, HashSet};
-
-use super::Sources;
-use super::key::env_name;
-use super::raw::Leaf;
 use crate::problem::Problem;
 
-const GUIDE_HINT: &str = " (see /framework/core/config/#migrating-older-configuration)";
+pub(crate) const GUIDE_HINT: &str = " (see /framework/core/config/#migrating-older-configuration)";
 
 /// A configuration key whose behaviour moved to code (config-and-code contract section 5).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemovedKey {
-    /// Dotted segments; `*` matches one segment (an instance name). In a file a key matches when
-    /// its leading segments match, so `"locks"` matches every key under it.
+    /// Dotted segments; `*` matches one segment (an instance name). A key matches when its
+    /// leading segments match, so `"locks"` matches every key under it; the environment variable
+    /// of a key matches the same way.
     pub pattern: String,
     /// The module the key belonged to, named in the problem.
     pub module: String,
@@ -36,7 +33,7 @@ impl RemovedKey {
         }
     }
 
-    fn valid(&self) -> bool {
+    pub(crate) fn valid(&self) -> bool {
         if self.moved_to.trim().is_empty() {
             return false;
         }
@@ -45,7 +42,7 @@ impl RemovedKey {
             .all(|seg| seg == "*" || is_component_segment(seg))
     }
 
-    fn matches(&self, key: &str) -> bool {
+    pub(crate) fn matches(&self, key: &str) -> bool {
         let mut ks = key.split('.');
         for pat in self.pattern.split('.') {
             let Some(k) = ks.next() else {
@@ -59,8 +56,9 @@ impl RemovedKey {
     }
 }
 
-/// A module's claim on a top-level component: every key under it in a file must be declared by
-/// some module, or start-up fails (config-and-code contract section 5).
+/// A module's claim on a top-level component: every name under it in a file must be the
+/// environment variable of a declared setting, or start-up fails (config-and-code contract
+/// section 5 and env-files contract section 5, rule 2).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ComponentClaim {
     /// The claiming module id.
@@ -69,7 +67,7 @@ pub struct ComponentClaim {
     pub component: String,
 }
 
-/// Checks applied to keys found in files and the environment.
+/// Checks applied to the names found in files and the environment.
 #[derive(Debug, Clone, Default)]
 pub struct KeyRules {
     /// Removed keys that fail start-up naming where they moved.
@@ -82,7 +80,7 @@ pub struct KeyRules {
 }
 
 impl KeyRules {
-    /// No rules applied (used by raw loader conformance tests).
+    /// No rules applied (the raw loader, as the conformance vector exercises it).
     #[must_use]
     pub fn none() -> Self {
         Self::default()
@@ -106,7 +104,7 @@ impl KeyRules {
     }
 }
 
-fn is_component_segment(seg: &str) -> bool {
+pub(crate) fn is_component_segment(seg: &str) -> bool {
     let b = seg.as_bytes();
     !b.is_empty()
         && b[0].is_ascii_lowercase()
@@ -132,6 +130,16 @@ pub fn framework_removed_keys() -> Vec<RemovedKey> {
         "redis.instances.*.driver",
         "redis",
         "nothing: one Redis driver",
+    );
+    k(
+        "database.default",
+        "database",
+        "the first instance named in code: DatabaseModule::with_instances([\"main\", ...])",
+    );
+    k(
+        "redis.default",
+        "redis",
+        "the first instance named in code: RedisModule::with_instances([\"main\", ...])",
     );
 
     let locks = "Locks::builder(boot).store(name, ...).build()";
@@ -190,155 +198,7 @@ pub fn framework_removed_keys() -> Vec<RemovedKey> {
     l
 }
 
-/// `legacy_declared` maps each legacy key of a declared setting to the declaring module.
-pub(crate) fn check(
-    rules: &KeyRules,
-    declared_by: &BTreeMap<String, String>,
-    legacy_declared: &BTreeMap<String, String>,
-    sources: &Sources,
-    problems: &mut Vec<Problem>,
-) {
-    if rules.removed.is_empty() && rules.claims.is_empty() && rules.legacy_claims.is_empty() {
-        return;
-    }
-
-    for r in &rules.removed {
-        if !r.valid() {
-            problems.push(Problem::new(
-                Some(&r.module),
-                Some(&r.pattern),
-                "invalid removed-key pattern",
-            ));
-        }
-    }
-
-    let mut claimed_by: BTreeMap<&str, &str> = BTreeMap::new();
-    for c in &rules.claims {
-        if !is_component_segment(&c.component) {
-            problems.push(Problem::new(
-                Some(&c.module),
-                Some(&c.component),
-                "a claimed component must match [a-z][a-z0-9_-]*",
-            ));
-            continue;
-        }
-        if let Some(earlier) = claimed_by.get(c.component.as_str()) {
-            problems.push(Problem::new(
-                Some(&c.module),
-                Some(&c.component),
-                format!(
-                    "component '{}' is already claimed by module '{earlier}'",
-                    c.component
-                ),
-            ));
-            continue;
-        }
-        claimed_by.insert(&c.component, &c.module);
-    }
-
-    let mut legacy_claimed_by: BTreeMap<&str, &str> = BTreeMap::new();
-    for c in &rules.legacy_claims {
-        if !is_component_segment(&c.component) {
-            problems.push(Problem::new(
-                Some(&c.module),
-                Some(&c.component),
-                "a claimed legacy component must match [a-z][a-z0-9_-]*",
-            ));
-            continue;
-        }
-        if let Some(earlier) = claimed_by.get(c.component.as_str()) {
-            problems.push(Problem::new(
-                Some(&c.module),
-                Some(&c.component),
-                format!(
-                    "legacy component '{}' is a component claimed by module '{earlier}'",
-                    c.component
-                ),
-            ));
-            continue;
-        }
-        if let Some(earlier) = legacy_claimed_by.get(c.component.as_str()) {
-            problems.push(Problem::new(
-                Some(&c.module),
-                Some(&c.component),
-                format!(
-                    "legacy component '{}' is already claimed by module '{earlier}'",
-                    c.component
-                ),
-            ));
-            continue;
-        }
-        legacy_claimed_by.insert(&c.component, &c.module);
-    }
-
-    let mut reported: HashSet<String> = HashSet::new();
-    for (key, leaf) in &sources.leaves {
-        if declared_by.contains_key(key)
-            || empty_above_declared(key, leaf, declared_by, legacy_declared)
-        {
-            continue;
-        }
-        if let Some(r) = rules.removed.iter().find(|r| r.valid() && r.matches(key)) {
-            problems.push(moved_to(r, key, &leaf.source));
-            reported.insert(key.clone());
-            continue;
-        }
-        let component = key.split('.').next().unwrap_or(key);
-        if let Some(claimer) = legacy_claimed_by.get(component) {
-            problems.push(
-                Problem::new(
-                    Some(claimer),
-                    Some(key),
-                    format!(
-                        "unknown key: legacy component '{component}' belongs to module '{claimer}', which reads {}",
-                        declared_under(component, legacy_declared)
-                    ),
-                )
-                .with_source(leaf.source.clone()),
-            );
-            reported.insert(key.clone());
-            continue;
-        }
-        if let Some(claimer) = claimed_by.get(component) {
-            problems.push(
-                Problem::new(
-                    Some(claimer),
-                    Some(key),
-                    format!(
-                        "unknown key: component '{component}' belongs to module '{claimer}', which reads {}",
-                        declared_under(component, declared_by)
-                    ),
-                )
-                .with_source(leaf.source.clone()),
-            );
-            reported.insert(key.clone());
-        }
-    }
-
-    // Check environment variables for removed patterns of >= 2 segments without scanning the env.
-    let file_keys: Vec<&str> = sources.leaves.keys().map(String::as_str).collect();
-    for r in &rules.removed {
-        if !r.valid() {
-            continue;
-        }
-        let segments: Vec<&str> = r.pattern.split('.').collect();
-        if segments.len() < 2 {
-            continue;
-        }
-        for key in expand_pattern(&segments, &file_keys) {
-            if declared_by.contains_key(&key) || reported.contains(&key) {
-                continue;
-            }
-            let var = env_name(&key);
-            if sources.env.get(&var).is_some() {
-                problems.push(moved_to(r, &key, &format!("environment variable {var}")));
-                reported.insert(key);
-            }
-        }
-    }
-}
-
-fn moved_to(r: &RemovedKey, key: &str, source: &str) -> Problem {
+pub(crate) fn moved_to(r: &RemovedKey, key: &str, source: &str) -> Problem {
     Problem::new(
         Some(&r.module),
         Some(key),
@@ -347,37 +207,7 @@ fn moved_to(r: &RemovedKey, key: &str, source: &str) -> Problem {
     .with_source(source)
 }
 
-fn empty_above_declared(
-    key: &str,
-    leaf: &Leaf,
-    declared_by: &BTreeMap<String, String>,
-    legacy_declared: &BTreeMap<String, String>,
-) -> bool {
-    if leaf.value.is_some() {
-        return false;
-    }
-    let prefix = format!("{key}.");
-    declared_by
-        .keys()
-        .chain(legacy_declared.keys())
-        .any(|d| d.starts_with(&prefix))
-}
-
-fn declared_under(component: &str, declared_by: &BTreeMap<String, String>) -> String {
-    let prefix = format!("{component}.");
-    let mut keys: Vec<&str> = declared_by
-        .keys()
-        .filter(|d| d.starts_with(&prefix))
-        .map(String::as_str)
-        .collect();
-    if keys.is_empty() {
-        return "no key under it (its behaviour is set in code)".to_owned();
-    }
-    keys.sort_unstable();
-    format!("only {}", keys.join(", "))
-}
-
-fn expand_pattern(segments: &[&str], file_keys: &[&str]) -> Vec<String> {
+pub(crate) fn expand_pattern(segments: &[&str], file_keys: &[&str]) -> Vec<String> {
     let mut prefixes = vec![String::new()];
     for &seg in segments {
         let mut next = Vec::new();

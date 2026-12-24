@@ -9,6 +9,7 @@ import io.logres.seroni.http.Request;
 import io.logres.seroni.http.ResourceAudience;
 import io.logres.seroni.http.ResourceResolver;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -35,6 +36,8 @@ public final class AuthContextResolver implements ResourceResolver {
   // set once a token issued for the platform was let through on a resource route by the transition
   // setting, so the WARN line is written once per process
   private final AtomicBoolean issuerWarned = new AtomicBoolean();
+  // whom warnUnmappedRoles named, a thousand at most
+  private final Set<String> unmapped = new HashSet<>();
 
   AuthContextResolver(Sessions sessions, @Nullable PlatformTokens bearer, Authorities authorities) {
     this(sessions, bearer, authorities, null);
@@ -138,12 +141,35 @@ public final class AuthContextResolver implements ResourceResolver {
   /** The context of an authenticated request, through the client lifecycle's gate. */
   private Context contextOf(Request request, Authenticated a) throws Exception {
     request.attribute(RequestState.AUTHENTICATED, a);
+    warnUnmappedRoles(a);
     Context cx = authorities.context(a, request);
     ClientGate g = gate;
     if (g != null && !cx.client().equals(ClientId.PLATFORM)) {
       g.check(cx, request.openToHeldClients());
     }
     return cx;
+  }
+
+  /**
+   * Explains the 403s to come, once for each principal: the platform leaves the permissions out of a
+   * token that was requested without scopes, and only its roles remain.
+   */
+  private void warnUnmappedRoles(Authenticated a) {
+    Principal p = a.principal();
+    if (a.source() != Authenticated.Source.BEARER || !a.permissions().isEmpty() || !p.scopes().isEmpty() || p.roles().isEmpty()) {
+      return;
+    }
+    synchronized (unmapped) {
+      if (unmapped.size() >= 1000 || !unmapped.add(p.id().value())) {
+        return;
+      }
+    }
+    LOG.atWarn()
+        .addKeyValue("token_principal", p.id().value())
+        .addKeyValue("token_roles", p.roles())
+        .log(
+            "a bearer token has roles but gives no permissions here: the caller must ask for its permissions as scopes when it"
+                + " requests the token, or the application must map its roles");
   }
 
   private Authenticated authenticate(Request request) throws Exception {

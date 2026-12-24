@@ -179,9 +179,9 @@ func TestNewTSService(t *testing.T) {
 		"AGENTS.md",
 		"CLAUDE.md",
 		"README.md",
-		"config/application.yaml",
-		"config/application-local.yaml",
-		"config/secrets.local.example.yaml",
+		".env",
+		".env.example",
+		".dockerignore",
 		"migrations/V0001__create_repair_people.sql",
 		"web/openapi.json",
 		"src/main.ts",
@@ -209,8 +209,14 @@ func TestNewTSService(t *testing.T) {
 	if s := read("src/repair-people/domain.ts"); !strings.Contains(s, "export interface RepairPerson {") {
 		t.Errorf("domain.ts does not declare RepairPerson:\n%s", s)
 	}
-	if s := read(".gitignore"); !strings.Contains(s, "config/secrets.local.yaml") {
+	if s := read(".gitignore"); !strings.Contains(s, ".env.local") {
 		t.Errorf(".gitignore does not name the secrets file:\n%s", s)
+	}
+	if s := read(".dockerignore"); !strings.Contains(s, ".env*") {
+		t.Errorf(".dockerignore does not keep the configuration files out of an image:\n%s", s)
+	}
+	if _, err := os.Stat(filepath.Join(target, "config")); err == nil {
+		t.Error("the service has a config/ directory: its settings are .env lines")
 	}
 	for _, step := range []string{"make install", "make check", "logres start", "logres init --framework --code field-people"} {
 		if !strings.Contains(stdout.String(), step) {
@@ -232,7 +238,7 @@ func TestNewTSService(t *testing.T) {
 // The template names one release of the framework, for every package: two would install two copies
 // of @seroni/core.
 func TestTSTemplatePinsFrameworkRelease(t *testing.T) {
-	want := "release:https://github.com/logres-io/seroni@ts-v0.6.0"
+	want := "release:https://github.com/logres-io/seroni@ts-v0.7.0"
 	if got := tsModuleSet()[tsFrameworkPackage]; got != want {
 		t.Errorf("typescript framework source = %q, want %s", got, want)
 	}
@@ -246,7 +252,7 @@ func TestTSTemplatePinsFrameworkRelease(t *testing.T) {
 			t.Errorf("%s: %q is not a tarball of a release", name, source)
 			continue
 		}
-		if m[2] != "ts-v0.6.0" || m[3] != m[5] || tsFrameworkScope+m[4] != name {
+		if m[2] != "ts-v0.7.0" || m[3] != m[5] || tsFrameworkScope+m[4] != name {
 			t.Errorf("%s: %q names another package or version", name, source)
 		}
 	}

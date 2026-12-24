@@ -254,11 +254,11 @@ class TracingCoreTest {
   }
 
   @Test
-  void aMisspeltTracingKeyInAFileFailsStartUp() throws Exception {
-    java.nio.file.Files.writeString(dir.resolve("application.yaml"), "tracing:\n  exportr: otlp\n");
+  void aMisspeltTracingNameInAFileFailsStartUp() throws Exception {
+    java.nio.file.Files.writeString(dir.resolve(".env"), "TRACING_EXPORTR=otlp\n");
     List<Problem> found = problems(createApp(Map.of()));
     assertThat(found).hasSize(1);
-    assertThat(found.get(0).key()).isEqualTo("tracing.exportr");
+    assertThat(found.get(0).message()).contains("TRACING_EXPORTR: unknown setting").contains("TRACING_EXPORTER");
   }
 
   @Test

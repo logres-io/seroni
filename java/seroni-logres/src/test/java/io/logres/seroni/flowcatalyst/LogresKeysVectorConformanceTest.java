@@ -127,40 +127,17 @@ class LogresKeysVectorConformanceTest {
     assertThat(got).hasSize(24);
   }
 
-  /** Writes flat dotted keys as nested YAML, one scalar each (a JSON string is a YAML double-quoted string). */
-  private static void writeNested(Path file, JsonNode keys) throws IOException {
-    Map<String, Object> tree = new LinkedHashMap<>();
+  /** Writes flat dotted keys as one environment variable per line ({@code NAME=value}), quoting the value. */
+  private static void writeDotenv(Path file, JsonNode keys) throws IOException {
+    StringBuilder sb = new StringBuilder();
     keys.properties()
         .forEach(
-            e -> {
-              String[] parts = e.getKey().split("\\.");
-              Map<String, Object> m = tree;
-              for (int i = 0; i < parts.length - 1; i++) {
-                @SuppressWarnings("unchecked")
-                Map<String, Object> next = (Map<String, Object>) m.computeIfAbsent(parts[i], k -> new LinkedHashMap<String, Object>());
-                m = next;
-              }
-              m.put(parts[parts.length - 1], e.getValue().asString());
-            });
-    StringBuilder sb = new StringBuilder();
-    emit(sb, tree, "");
+            e ->
+                sb.append(e.getKey().toUpperCase(java.util.Locale.ROOT).replace('.', '_').replace('-', '_'))
+                    .append('=')
+                    .append(JsonVectors.mapper().writeValueAsString(e.getValue().asString()))
+                    .append('\n'));
     Files.writeString(file, sb.toString());
-  }
-
-  @SuppressWarnings("unchecked")
-  private static void emit(StringBuilder sb, Map<String, Object> m, String indent) {
-    for (Map.Entry<String, Object> e : m.entrySet()) {
-      if (e.getValue() instanceof Map<?, ?> sub) {
-        sb.append(indent).append(e.getKey()).append(":\n");
-        emit(sb, (Map<String, Object>) sub, indent + "  ");
-      } else {
-        sb.append(indent)
-            .append(e.getKey())
-            .append(": ")
-            .append(JsonVectors.mapper().writeValueAsString(e.getValue()))
-            .append('\n');
-      }
-    }
   }
 
   private static String vectorSource(String source) {
@@ -186,7 +163,7 @@ class LogresKeysVectorConformanceTest {
     Path caseDir = Files.createTempDirectory(dir, "case");
     if (c.has("files")) {
       for (JsonNode f : c.get("files")) {
-        writeNested(caseDir.resolve(f.get("name").asString()), f.get("keys"));
+        writeDotenv(caseDir.resolve(f.get("name").asString()), f.get("keys"));
       }
     }
     Map<String, String> env = new HashMap<>();
@@ -260,7 +237,7 @@ class LogresKeysVectorConformanceTest {
         boolean found = false;
         for (Problem p : o.problems()) {
           String message = String.valueOf(p.message());
-          if (keys.getFirst().equals(p.key()) && keys.subList(1, keys.size()).stream().allMatch(message::contains)) {
+          if ((keys.getFirst().equals(p.key()) || message.contains(keys.getFirst())) && keys.subList(1, keys.size()).stream().allMatch(message::contains)) {
             found = true;
           }
         }

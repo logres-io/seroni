@@ -22,7 +22,7 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	ConfigDir = "../config"
+	ConfigDir = ".."
 	fwtest.Main(m)
 }
 

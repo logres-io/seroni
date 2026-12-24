@@ -103,13 +103,12 @@ The four phases' meaning and order (declare, configure, build, start; started ac
 part is built; loops after every started action); shutdown order and `app.shutdown.drain`; health
 checks with `app.health.timeout`, criticality and the `app.health.critical` /
 `app.health.informational` overrides (a name in both fails start-up, an unmatched name is a WARN);
-the instance rules (unknown driver lists the registered names, unread keys fail start-up, `default`
-rules, defaults for single-driver capabilities, wrappers see the instances already built); every
+the instance rules (instances are named in code and their keys are ordinary settings; the
+removed `database.default` and `redis.default` keys fail and say so); every
 `Context` field and the `ClientId` and `ApplicationCode` patterns; every config rule: key grammar,
-types, kinds, sources and their order, `APP_ENV`, `config/application.yaml` and
-`application-{env}.yaml`, the env-name mapping and the collision check, value syntax (durations,
-booleans), errors that name the key and source and never a secret's text, `secrets.local.yaml` only
-for `local` and `test`, platform addressing and the reserved components. Commands: a claimed first
+types, kinds, sources and their order, `APP_ENV`, `.env` and `.env.local` (read only for `local` and
+`test`), the env-name mapping and the collision check, value syntax (durations,
+booleans), errors that name the key and source and never a secret's text, platform addressing and the reserved components. Commands: a claimed first
 argument runs the command after build, without started actions or loops; two claims fail start-up.
 
 ### Changes

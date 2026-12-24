@@ -4,8 +4,6 @@ import (
 	"context"
 	"io"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -44,9 +42,6 @@ func TestClientLifecycleExportAndPurge(t *testing.T) {
 
 	clock := fwtest.NewClock(t0)
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "application.yaml"), []byte("database:\n  instances:\n    main:\n      url: set-by-test\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 
 	app := fw.New("orders",
 		fw.WithEnvironment(map[string]string{

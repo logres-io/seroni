@@ -38,6 +38,12 @@ const usage = `seroni is the Seroni framework's tool.
   seroni skills install [--dir <repository>]
       The same, for a repository that has none yet.
 
+  seroni config from-yaml [dir]
+      Convert the YAML configuration of a service (application.yaml, application-local.yaml,
+      secrets.local.yaml; in dir or dir/config) to .env and .env.local in dir, print the
+      environment variables of every other application-<env>.yaml, and say which database and
+      Redis instance names the code must declare. It never overwrites a file.
+
   seroni version
       This seroni's version and the framework modules its templates require.
 `
@@ -54,6 +60,8 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		err = runNew(args[1:], stdout, stderr)
 	case "skills":
 		err = runSkills(args[1:], stdout, stderr)
+	case "config":
+		err = runConfig(args[1:], stdout, stderr)
 	case "version":
 		printVersion(stdout)
 	case "help", "-h", "--help":
@@ -173,16 +181,17 @@ Next, in %[1]s:
   logres start                   a local platform on :8080, its PostgreSQL on :15432
   logres init --framework --code %[3]s --name "%[4]s" --app-url http://localhost:%[5]d
                                  the application, its service account, its login client and its
-                                 database %[6]s; writes config/secrets.local.yaml (git-ignored)
+                                 database %[6]s; writes .env.local (git-ignored)
   make run                       the service on http://localhost:%[5]d
   make sync                      the event types and roles, once the platform is up
 
 On a platform environment, an anchor administrator creates:
-  - %-44[7]s -> logres.application
-  - its service account                          -> logres.client-id, logres.client-secret,
-                                                    logres.receivers.signing-secret, .bearer-token
+  - %-44[7]s -> LOGRES_APPLICATION (or the application's defaults)
+  - its service account                          -> LOGRES_CLIENT_ID, LOGRES_CLIENT_SECRET,
+                                                    LOGRES_RECEIVERS_SIGNING_SECRET,
+                                                    LOGRES_RECEIVERS_BEARER_TOKEN
   - its login client, a public client with {public base URL}/auth/callback
-                                                 -> auth.client-id (auth.issuer, auth.public-base-url)
+                                                 -> AUTH_CLIENT_ID (AUTH_ISSUER, AUTH_PUBLIC_BASE_URL)
   - the outbox relay pointed at the service's database
 and every deploy runs '%[3]s sync'. README.md links the docs pages.
 `, dir, a.Group, a.App, a.Title, a.Port, db, "the application "+a.App)
@@ -197,16 +206,17 @@ Next, in %[1]s:
   logres start                   a local platform on :8080, its PostgreSQL on :15432
   logres init --framework --code %[2]s --name "%[3]s" --app-url http://localhost:%[4]d
                                  the application, its service account, its login client and its
-                                 database %[5]s; writes config/secrets.local.yaml (git-ignored)
+                                 database %[5]s; writes .env.local (git-ignored)
   make run                       the service on http://localhost:%[4]d
   make sync                      the event types and roles, once the platform is up
 
 On a platform environment, an anchor administrator creates:
-  - %-44[6]s -> logres.application
-  - its service account                          -> logres.client-id, logres.client-secret,
-                                                    logres.receivers.signing-secret, .bearer-token
+  - %-44[6]s -> LOGRES_APPLICATION (or the application's defaults)
+  - its service account                          -> LOGRES_CLIENT_ID, LOGRES_CLIENT_SECRET,
+                                                    LOGRES_RECEIVERS_SIGNING_SECRET,
+                                                    LOGRES_RECEIVERS_BEARER_TOKEN
   - its login client, a public client with {public base URL}/auth/callback
-                                                 -> auth.client-id (auth.issuer, auth.public-base-url)
+                                                 -> AUTH_CLIENT_ID (AUTH_ISSUER, AUTH_PUBLIC_BASE_URL)
   - the outbox relay pointed at the service's database
 and every deploy runs '%[2]s sync'. README.md links the docs pages.
 `, dir, a.App, a.Title, a.Port, db, "the application "+a.App)
@@ -222,18 +232,19 @@ Next, in %[1]s:
   logres start                   a local platform on :8080, its PostgreSQL on :15432
   logres init --framework --code %[2]s --name "%[3]s" --app-url http://localhost:%[4]d
                                  the application, its service account, its login client and its
-                                 database %[5]s; writes config/secrets.local.yaml (git-ignored)
+                                 database %[5]s; writes .env.local (git-ignored)
   make run                       the service on http://localhost:%[4]d
   make sync                      the event types and roles, once the platform is up
 
 On a platform environment, an anchor administrator creates:
-  - %-44[6]s -> logres.application
-  - its service account                          -> logres.client-id, logres.client-secret,
-                                                    logres.receivers.signing-secret, .bearer-token
+  - %-44[6]s -> LOGRES_APPLICATION (or the application's defaults)
+  - its service account                          -> LOGRES_CLIENT_ID, LOGRES_CLIENT_SECRET,
+                                                    LOGRES_RECEIVERS_SIGNING_SECRET,
+                                                    LOGRES_RECEIVERS_BEARER_TOKEN
   - its login client, a public client with {public base URL}/auth/callback
-                                                 -> auth.client-id (auth.issuer, auth.public-base-url)
+                                                 -> AUTH_CLIENT_ID (AUTH_ISSUER, AUTH_PUBLIC_BASE_URL)
   - the outbox relay pointed at the service's database
-you make a key for its cookies with 'make cookie-key' (-> auth.cookie-keys), and every deploy runs
+you make a key for its cookies with 'make cookie-key' (-> AUTH_COOKIE_KEYS), and every deploy runs
 'bun src/main.ts sync'. README.md links the docs pages.
 `, dir, a.App, a.Title, a.Port, db, "the application "+a.App)
 		return
@@ -246,16 +257,17 @@ Next, in %[1]s:
   logres start                   a local platform on :8080, its PostgreSQL on :15432
   logres init --framework --code %[3]s --name "%[4]s" --app-url http://localhost:%[5]d
                                  the application, its service account, its login client and its
-                                 database %[6]s; writes config/secrets.local.yaml (git-ignored)
+                                 database %[6]s; writes .env.local (git-ignored)
   make run                       the service on http://localhost:%[5]d
   go run . sync                  the event types and roles, once the platform is up
 
 On a platform environment, an anchor administrator creates:
-  - %-44[7]s -> logres.application
-  - its service account                          -> logres.client-id, logres.client-secret,
-                                                    logres.receivers.signing-secret, .bearer-token
+  - %-44[7]s -> LOGRES_APPLICATION (or the application's defaults)
+  - its service account                          -> LOGRES_CLIENT_ID, LOGRES_CLIENT_SECRET,
+                                                    LOGRES_RECEIVERS_SIGNING_SECRET,
+                                                    LOGRES_RECEIVERS_BEARER_TOKEN
   - its login client, a public client with {public base URL}/auth/callback
-                                                 -> auth.client-id (auth.issuer, auth.public-base-url)
+                                                 -> AUTH_CLIENT_ID (AUTH_ISSUER, AUTH_PUBLIC_BASE_URL)
   - the outbox relay pointed at the service's database
 and every deploy runs '%[3]s sync'. README.md links the docs pages.
 `, dir, a.Module, a.App, a.Title, a.Port, db, "the application "+a.App)

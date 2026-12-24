@@ -194,14 +194,6 @@ describe("the list and config-schema commands", () => {
         d.setting(Setting.boolean("svc.on", "On <now> & then.").default(true));
         d.setting(Setting.string("svc.empty", "Empty.").default(""));
         d.setting(Setting.url("svc.url", "Where.").optional());
-        d.instances({
-          path: "stores",
-          capability: "store",
-          keys: [
-            Setting.string("url", "Where it is.").required(),
-            Setting.secret("pass-word", "Its password.").optional(),
-          ],
-        });
       },
     });
     return app;
@@ -218,6 +210,13 @@ describe("the list and config-schema commands", () => {
     const json = JSON.parse(vector("config-schema.json")) as { settings: { key: string }[] };
     json.settings = json.settings.filter((s) => !s.key.startsWith("tracing."));
     assert.equal(await run(app, "config-schema", "--json"), `${JSON.stringify(json)}\n`);
+    // the .env.example of env-files contract section 9: one block per setting, the tracing ones left out
+    const withoutTracingBlocks = vector("config-schema-env.txt")
+      .split("\n\n")
+      .filter((block) => !/^# TRACING_/m.test(block))
+      .join("\n\n")
+      .replace(/\n*$/, "\n");
+    assert.equal(await run(app, "config-schema", "--env"), withoutTracingBlocks);
   });
 
   it("are the core's, so a module cannot claim them", () => {

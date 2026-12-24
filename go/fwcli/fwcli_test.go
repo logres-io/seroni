@@ -75,8 +75,8 @@ func TestTheTemplatesOwnTokensWriteTheTemplate(t *testing.T) {
 func TestNoTemplateWordSurvives(t *testing.T) {
 	for _, a := range []Answers{plain, twoWords} {
 		for p, data := range rendered(t, a) {
-			if strings.HasPrefix(p, ".agents/") || strings.HasPrefix(p, ".claude/") || strings.HasSuffix(p, "go.sum") {
-				continue // the skills are the framework's text; checksums are not words
+			if strings.HasPrefix(p, ".agents/") || strings.HasPrefix(p, ".claude/") || strings.HasSuffix(p, "go.sum") || p == ".env.example" {
+				continue // the skills are the framework's text; checksums are not words; .env.example lists the framework's own settings (TRACING_SAMPLE_RATIO)
 			}
 			for _, word := range []string{"sample", "Sample", "SAMPLE", "18091"} {
 				if i := bytes.Index(data, []byte(word)); i >= 0 {
@@ -472,6 +472,10 @@ func TestNoJavaTemplateWordSurvives(t *testing.T) {
 			if strings.HasPrefix(p, ".agents/") || strings.HasPrefix(p, ".claude/") || p == "mvnw" || p == "mvnw.cmd" {
 				continue
 			}
+			if p == ".env.example" {
+				// the framework's own setting TRACING_SAMPLE_RATIO is not the template's name
+				data = bytes.ReplaceAll(data, []byte("TRACING_SAMPLE_RATIO"), nil)
+			}
 			for _, word := range []string{"sample", "Sample", "SAMPLE", "18091"} {
 				if i := bytes.Index(data, []byte(word)); i >= 0 {
 					t.Errorf("%s (%s): %q is left at %q", p, a.Aggregate, word, excerpt(data, i))
@@ -541,7 +545,9 @@ func TestNewJavaService(t *testing.T) {
 			"AGENTS.md",
 			"CLAUDE.md",
 			"README.md",
-			"config/application.yaml",
+			".env",
+			".env.example",
+			".dockerignore",
 			"web/openapi.json",
 			"src/main/resources/db/migration/repair-people/V0001__create_repair_people.sql",
 			"src/main/sql/com/example/fieldpeople/RepairPersonSql.sql",
@@ -571,7 +577,7 @@ func TestNewJavaService(t *testing.T) {
 		}
 		if !strings.Contains(string(pom), "<groupId>com.example.fieldpeople</groupId>") ||
 			!strings.Contains(string(pom), "<artifactId>field-people</artifactId>") ||
-			!strings.Contains(string(pom), "<version>0.22.0</version>") ||
+			!strings.Contains(string(pom), "<version>0.23.0</version>") ||
 			!strings.Contains(string(pom), "https://maven.pkg.github.com/logres-io/seroni") {
 			t.Errorf("pom.xml:\n%s", pom)
 		}
@@ -586,7 +592,7 @@ func TestNewJavaService(t *testing.T) {
 		if err := json.Unmarshal(raw, &r); err != nil {
 			t.Fatal(err)
 		}
-		if r.Template != "java-service" || r.Answers.Group != "com.example.fieldpeople" || r.Modules[javaFrameworkParent] != "0.22.0" {
+		if r.Template != "java-service" || r.Answers.Group != "com.example.fieldpeople" || r.Modules[javaFrameworkParent] != "0.23.0" {
 			t.Errorf("record %+v", r)
 		}
 	})
@@ -618,8 +624,8 @@ func TestNewJavaService(t *testing.T) {
 
 func TestJavaTemplatePinsAppParentVersion(t *testing.T) {
 	set := javaModuleSet()
-	if set[javaFrameworkParent] != "0.22.0" {
-		t.Errorf("java parent version = %q, want 0.22.0", set[javaFrameworkParent])
+	if set[javaFrameworkParent] != "0.23.0" {
+		t.Errorf("java parent version = %q, want 0.23.0", set[javaFrameworkParent])
 	}
 }
 
@@ -802,9 +808,9 @@ func TestNewRustService(t *testing.T) {
 		"AGENTS.md",
 		"CLAUDE.md",
 		"README.md",
-		"config/application.yaml",
-		"config/application-local.yaml",
-		"config/secrets.local.example.yaml",
+		".env",
+		".env.example",
+		".dockerignore",
 		"migrations/V0001__create_repair_people.sql",
 		"web/openapi.json",
 		"src/main.rs",
@@ -911,7 +917,7 @@ func TestHelpAndVersionUseSeroniBranding(t *testing.T) {
 
 func TestRustTemplatePinsFrameworkGitSource(t *testing.T) {
 	set := rustModuleSet()
-	want := "git:https://github.com/logres-io/seroni@rust-v0.14.0"
+	want := "git:https://github.com/logres-io/seroni@rust-v0.15.0"
 	if set[rustFrameworkCrate] != want {
 		t.Errorf("rust framework source = %q, want %s", set[rustFrameworkCrate], want)
 	}

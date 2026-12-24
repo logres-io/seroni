@@ -26,7 +26,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * endpoints; this class adds the orders' own. Nothing here touches a developer's database or port 8080.
  *
  * <p>{@code java -cp ... OrdersE2e <app-port> <control-port> [<public-origin>]}, from {@code examples/orders-demo}
- * (it reads {@code config/application.yaml}). It prints {@code READY} when both servers answer.
+ * (it reads {@code .env}). It prints {@code READY} when both servers answer.
  *
  * <p>Control endpoints (all {@code POST} except {@code GET /control/ready}):
  *
@@ -73,7 +73,7 @@ public final class OrdersE2e {
         };
     e2e.own(
         OrdersWeb.start(
-            AppOptions.builder().configDirectory(Path.of("config")).environment(env).build(),
+            AppOptions.builder().configDirectory(Path.of("")).environment(env).build(),
             auth -> auth.rateLimit(switchable)));
 
     AtomicInteger limiters = new AtomicInteger();

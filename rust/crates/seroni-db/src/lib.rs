@@ -3,16 +3,14 @@
 //! `fw_schema_history` (shared with the Java framework, so either implementation accepts a
 //! database the other migrated), and the transaction type the use-case runner writes in.
 //!
-//! ```yaml
-//! database:
-//!   default: main
-//!   instances:
-//!     main:
-//!       url: postgres://localhost:5432/app      # postgres://, postgresql:// or jdbc:postgresql://
-//!       username: app
-//!       password: ""                            # a secret
-//!       pool: { max: 10, min-idle: 1, connect-timeout: 5s }
-//!       migrate: true
+//! The instances are named in code (`DatabaseModule::with_instances`, `main` by default) and their
+//! keys are ordinary settings, given in `.env` or the environment:
+//!
+//! ```text
+//! DATABASE_INSTANCES_MAIN_URL=postgres://localhost:5432/app   # postgres://, postgresql:// or jdbc:postgresql://
+//! DATABASE_INSTANCES_MAIN_USERNAME=app
+//! DATABASE_INSTANCES_MAIN_PASSWORD=                           # a secret: .env.local or the environment
+//! DATABASE_INSTANCES_MAIN_POOL_MAX=10
 //! ```
 
 mod database;

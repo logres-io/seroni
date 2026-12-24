@@ -288,7 +288,7 @@ func TestConfidentialClientUsesBasic(t *testing.T) {
 
 func TestBlankClientSecretIsAPublicClient(t *testing.T) {
 	for _, blank := range []string{`""`, `"  "`} {
-		a := mustStart(t, config{files: "auth:\n  client-secret: " + blank + "\n"})
+		a := mustStart(t, config{files: "AUTH_CLIENT_SECRET=" + blank + "\n"})
 		if a.browser().signIn("/").status != 302 {
 			t.Fatal("sign in")
 		}

@@ -1,9 +1,10 @@
 package io.logres.seroni.database;
 
-import io.logres.seroni.config.InstanceConfig;
+import io.logres.seroni.config.Config;
 import io.logres.seroni.config.Secret;
-import io.logres.seroni.core.Boot;
 import io.logres.seroni.core.App;
+import io.logres.seroni.core.Boot;
+import io.logres.seroni.core.Declarer;
 import io.logres.seroni.core.Instances;
 import io.logres.seroni.core.MonotonicClock;
 import io.logres.seroni.core.Problem;
@@ -12,8 +13,9 @@ import io.logres.seroni.core.TracingSettings;
 import io.logres.seroni.metrics.Metrics;
 import java.sql.SQLException;
 import java.time.Duration;
-import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /** The registry of named database instances. */
@@ -46,27 +48,50 @@ public final class Databases implements AutoCloseable {
     this.instances = instances;
   }
 
-  /** Declares the {@code database} module on an application for linear assembly. */
-  public static void declare(App app) {
-    app.module(ID);
+  /**
+   * Declares the {@code database} module on an application for linear assembly, with its instances
+   * named in code (env-files contract, section 7). Each instance's keys are ordinary settings:
+   * {@code database.instances.<name>.url}, {@code .username}, {@code .password} (a secret), {@code
+   * .pool.max}, {@code .migrate} and the others of {@link InstanceSettings}.
+   *
+   * @param app the application
+   * @param names the instance names; the first is the default, and migrations run on it. None
+   *     declares one instance, {@code main}.
+   * @throws IllegalArgumentException for a name that is not a valid key segment, or one given twice
+   */
+  public static void declare(App app, String... names) {
+    Declarer d = app.module(ID);
+    Map<String, InstanceSettings> byName = new LinkedHashMap<>();
+    for (String name : Instances.names(ID, names)) {
+      byName.put(name, InstanceSettings.declare(d, name));
+    }
+    d.contribute(Declared.class, new Declared(byName));
   }
 
+  /** The instances the application named and their declared settings, contributed by {@link #declare}. */
+  record Declared(Map<String, InstanceSettings> instances) {}
+
   /**
-   * Builds all configured {@code database} instances, applies all declared {@link MigrationSet}s to
-   * the default instance, registers {@code database:<name>} health checks, and closes pools on
-   * shutdown.
+   * Builds all declared {@code database} instances, applies all declared {@link MigrationSet}s to
+   * the default instance (the first named), registers {@code database:<name>} health checks, and
+   * closes pools on shutdown.
    */
   public static Databases build(Boot boot) {
+    Map<String, InstanceSettings> declared =
+        boot.contributions(Declared.class).stream()
+            .findFirst()
+            .map(Declared::instances)
+            .orElseThrow(() -> new IllegalStateException("Databases.declare(app) was not called"));
     Instances<Database> instances =
         Instances.build(
             Database.class,
             ID,
-            "database",
-            boot.config(),
-            (name, section, built) ->
+            List.copyOf(declared.keySet()),
+            (name, built) ->
                 createInstance(
                     name,
-                    section,
+                    java.util.Objects.requireNonNull(declared.get(name)),
+                    boot.config(),
                     boot.config().get(TracingSettings.DATABASE),
                     boot.metrics(),
                     boot.monotonicClock()));
@@ -97,55 +122,36 @@ public final class Databases implements AutoCloseable {
   }
 
   static Database createInstance(
-      String name, InstanceConfig config, boolean spans, Metrics metrics, MonotonicClock clock) {
-    String url = config.string("url");
-    String username = config.string("username", "");
-    Secret password = config.findSecret("password").orElse(Secret.of(""));
-    InstanceConfig pool = config.section("pool");
-    int max = pool.integer("max", 10);
-    int minIdle = pool.integer("min-idle", 1);
-    Duration connectTimeout = pool.duration("connect-timeout", Duration.ofSeconds(5));
-    Duration loginTimeout = pool.duration("login-timeout", DEFAULT_LOGIN_TIMEOUT);
-    Duration idleTimeout = pool.duration("idle-timeout", VirtualConnectionPool.DEFAULT_IDLE_TIMEOUT);
-    Duration maxLifetime = pool.duration("max-lifetime", VirtualConnectionPool.DEFAULT_MAX_LIFETIME);
-    Duration keepalive = pool.duration("keepalive", Duration.ZERO);
-    Duration leakDetection = pool.duration("leak-detection", Duration.ZERO);
-    boolean migrate = config.bool("migrate", true);
+      String name,
+      InstanceSettings in,
+      Config config,
+      boolean spans,
+      Metrics metrics,
+      MonotonicClock clock) {
+    String url = config.get(in.url());
+    String username = config.get(in.username());
+    Secret password = config.find(in.password()).orElse(Secret.of(""));
+    int max = config.get(in.poolMax());
+    int minIdle = config.get(in.poolMinIdle());
+    Duration connectTimeout = config.get(in.poolConnectTimeout());
+    Duration loginTimeout = config.get(in.poolLoginTimeout());
+    Duration idleTimeout = config.get(in.poolIdleTimeout());
+    Duration maxLifetime = config.get(in.poolMaxLifetime());
+    Duration keepalive = config.get(in.poolKeepalive());
+    Duration leakDetection = config.get(in.poolLeakDetection());
+    boolean migrate = config.get(in.migrate());
 
-    // Checked before any connection is opened; every problem of the instance at once.
-    List<Problem> problems = new ArrayList<>();
-    boolean maxValid = max >= 1 && max <= MAX_POOL;
-    if (!maxValid) {
-      problems.add(outOfRange(pool, "max", "must be 1 to 1000, was " + max));
-    }
-    // against pool.max only when that is valid, so one wrong value is one problem
-    if (minIdle < 0 || (maxValid && minIdle > max)) {
-      problems.add(outOfRange(pool, "min-idle", "must be 0 to pool.max (" + max + "), was " + minIdle));
-    }
-    if (connectTimeout.compareTo(MIN_CONNECT_TIMEOUT) < 0
-        || connectTimeout.compareTo(MAX_CONNECT_TIMEOUT) > 0) {
-      problems.add(outOfRange(pool, "connect-timeout", "must be 250ms to 5m, was " + connectTimeout));
-    }
-    if (loginTimeout.compareTo(MIN_LOGIN_TIMEOUT) < 0
-        || loginTimeout.compareTo(MAX_LOGIN_TIMEOUT) > 0
-        || loginTimeout.toMillis() % 1000 != 0) {
-      problems.add(
-          outOfRange(pool, "login-timeout", "must be 1s to 5m in whole seconds, was " + loginTimeout));
-    }
-    if (idleTimeout.isNegative()) {
-      problems.add(outOfRange(pool, "idle-timeout", "must be >= 0s, was " + idleTimeout));
-    }
-    if (maxLifetime.isNegative()) {
-      problems.add(outOfRange(pool, "max-lifetime", "must be >= 0s, was " + maxLifetime));
-    }
-    if (keepalive.isNegative()) {
-      problems.add(outOfRange(pool, "keepalive", "must be >= 0s, was " + keepalive));
-    }
-    if (leakDetection.isNegative()) {
-      problems.add(outOfRange(pool, "leak-detection", "must be >= 0s, was " + leakDetection));
-    }
-    if (!problems.isEmpty()) {
-      throw new StartupException(problems);
+    // min-idle against pool.max: the one range that needs two values; each range alone is checked
+    // when configuration loads.
+    if (max >= 1 && max <= MAX_POOL && minIdle > max) {
+      throw new StartupException(
+          List.of(
+              new Problem(
+                  ID,
+                  in.poolMinIdle().key(),
+                  config.sourceOf(in.poolMinIdle()),
+                  "must be 0 to pool.max (" + max + "), was " + minIdle,
+                  null)));
     }
 
     VirtualConnectionPool.Builder poolBuilder =
@@ -163,6 +169,7 @@ public final class Databases implements AutoCloseable {
             // The driver's own limit for one attempt (pgjdbc "loginTimeout", seconds): without it a
             // server that accepts the connection and never answers holds the attempt for ever.
             .driverProperty("loginTimeout", String.valueOf(loginTimeout.toSeconds()));
+
     // Enable server-side prepared statements and statement caching on PostgreSQL so repeated
     // queries skip parse/bind overhead (Seroni benchmark lesson).
     if (url.startsWith("jdbc:postgresql:")) {
@@ -222,10 +229,6 @@ public final class Databases implements AutoCloseable {
     return false;
   }
 
-  private static Problem outOfRange(InstanceConfig section, String key, String message) {
-    return new Problem(ID, section.path() + "." + key, section.sourceOf(key), message, null);
-  }
-
   /**
    * Returns the named instance.
    *
@@ -240,7 +243,7 @@ public final class Databases implements AutoCloseable {
   /**
    * The default instance, the one migrations run on.
    *
-   * @return the instance named by {@code database.default}, or the only instance
+   * @return the first instance named in code
    * @throws IllegalStateException when no instance is configured
    */
   public Database defaultInstance() {

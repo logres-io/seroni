@@ -11,8 +11,6 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -94,10 +92,6 @@ func newRig(t *testing.T, opts rigOptions) *wfRig {
 	maps.Copy(env, opts.env)
 
 	dir := t.TempDir()
-	yaml := "database:\n  instances:\n    main:\n      url: set-by-the-test\n"
-	if err := os.WriteFile(filepath.Join(dir, "application.yaml"), []byte(yaml), 0o600); err != nil {
-		t.Fatal(err)
-	}
 
 	app := fw.New("orders",
 		fw.WithEnvironment(env),

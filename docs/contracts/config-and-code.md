@@ -20,6 +20,10 @@ checked at load, ranges checked at start-up. The Rust implementation (R1, parked
 names for locks, secrets and HTTP clients from configuration; it follows this contract when it is
 resumed (the conformance vectors are unchanged by it, section 6).
 
+*Amended 2026-12-22 ([`.env` files](env-files.md)): configuration is given by the environment and, on a
+developer's machine, `.env` files instead of YAML; database and Redis instances are named in code
+(sections 2.1, 3.2 and 3.3); `database.default` and `redis.default` are removed keys.*
+
 ## 1. The rule
 
 **Configuration** (files, environment variables, `secrets.local.yaml`, later the platform's store)

@@ -34,10 +34,10 @@ func (s *syncBuf) String() string {
 	return s.b.String()
 }
 
-func startLogged(t *testing.T, yaml string) (result, *syncBuf, error) {
+func startLogged(t *testing.T, dotenv string) (result, *syncBuf, error) {
 	t.Helper()
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "application.yaml"), []byte(yaml), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte(dotenv), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	logs := &syncBuf{}

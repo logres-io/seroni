@@ -1,0 +1,382 @@
+{
+  "description": "The .env file format (env-files contract section 4). Each case is a file's text and either its entries, in file order (name and value after unquoting), or every failure as a line number (from 1) and a kind: bad-name, no-equals, unquoted-comment, unclosed-quote, bad-escape, after-quote, duplicate. A case with failures has no entries. Messages are each language's own; they name the file, the line and the name when there is one, never the value.",
+  "cases": [
+    {
+      "name": "an empty file",
+      "text": "",
+      "entries": []
+    },
+    {
+      "name": "blank lines and comments are ignored",
+      "text": "\n# a comment\n   # an indented comment\n\t\nA=1\n",
+      "entries": [
+        {
+          "name": "A",
+          "value": "1"
+        }
+      ]
+    },
+    {
+      "name": "CRLF line ends",
+      "text": "A=1\r\nB=2\r\n",
+      "entries": [
+        {
+          "name": "A",
+          "value": "1"
+        },
+        {
+          "name": "B",
+          "value": "2"
+        }
+      ]
+    },
+    {
+      "name": "a byte-order mark at the start is ignored",
+      "text": "﻿A=1\n",
+      "entries": [
+        {
+          "name": "A",
+          "value": "1"
+        }
+      ]
+    },
+    {
+      "name": "no line end after the last line",
+      "text": "A=1",
+      "entries": [
+        {
+          "name": "A",
+          "value": "1"
+        }
+      ]
+    },
+    {
+      "name": "export prefix",
+      "text": "export A=1\nexport   B=2\n",
+      "entries": [
+        {
+          "name": "A",
+          "value": "1"
+        },
+        {
+          "name": "B",
+          "value": "2"
+        }
+      ]
+    },
+    {
+      "name": "blanks around the name and after = are ignored, trailing blanks removed",
+      "text": "  A =  hello  \n\tB\t=\tv\t\n",
+      "entries": [
+        {
+          "name": "A",
+          "value": "hello"
+        },
+        {
+          "name": "B",
+          "value": "v"
+        }
+      ]
+    },
+    {
+      "name": "blanks inside an unquoted value are kept",
+      "text": "A=hello  world\n",
+      "entries": [
+        {
+          "name": "A",
+          "value": "hello  world"
+        }
+      ]
+    },
+    {
+      "name": "a # after another character is part of the value",
+      "text": "A=a#b\nB=x#\n",
+      "entries": [
+        {
+          "name": "A",
+          "value": "a#b"
+        },
+        {
+          "name": "B",
+          "value": "x#"
+        }
+      ]
+    },
+    {
+      "name": "= inside a value",
+      "text": "A=b=c\n",
+      "entries": [
+        {
+          "name": "A",
+          "value": "b=c"
+        }
+      ]
+    },
+    {
+      "name": "a quote inside an unquoted value",
+      "text": "A=it's\nB=say \"hi\"\n",
+      "entries": [
+        {
+          "name": "A",
+          "value": "it's"
+        },
+        {
+          "name": "B",
+          "value": "say \"hi\""
+        }
+      ]
+    },
+    {
+      "name": "no interpolation",
+      "text": "A=$HOME ${B} $\n",
+      "entries": [
+        {
+          "name": "A",
+          "value": "$HOME ${B} $"
+        }
+      ]
+    },
+    {
+      "name": "empty values",
+      "text": "A=\nB=\"\"\nC=''\nD=   \n",
+      "entries": [
+        {
+          "name": "A",
+          "value": ""
+        },
+        {
+          "name": "B",
+          "value": ""
+        },
+        {
+          "name": "C",
+          "value": ""
+        },
+        {
+          "name": "D",
+          "value": ""
+        }
+      ]
+    },
+    {
+      "name": "names with underscores and digits",
+      "text": "_A_1=x\nA9=y\n",
+      "entries": [
+        {
+          "name": "_A_1",
+          "value": "x"
+        },
+        {
+          "name": "A9",
+          "value": "y"
+        }
+      ]
+    },
+    {
+      "name": "single quotes are literal",
+      "text": "A='a \\n $B # c \\\\'\n",
+      "entries": [
+        {
+          "name": "A",
+          "value": "a \\n $B # c \\\\"
+        }
+      ]
+    },
+    {
+      "name": "double quotes: three escapes",
+      "text": "A=\"a\\\\b \\\"q\\\" x\\ny\"\n",
+      "entries": [
+        {
+          "name": "A",
+          "value": "a\\b \"q\" x\ny"
+        }
+      ]
+    },
+    {
+      "name": "double quotes keep # and blanks",
+      "text": "A=\"  # not a comment  \"\n",
+      "entries": [
+        {
+          "name": "A",
+          "value": "  # not a comment  "
+        }
+      ]
+    },
+    {
+      "name": "a comment after a closing quote",
+      "text": "A=\"x\"   # note\nB='y'\t# note\nC=\"z\"   \n",
+      "entries": [
+        {
+          "name": "A",
+          "value": "x"
+        },
+        {
+          "name": "B",
+          "value": "y"
+        },
+        {
+          "name": "C",
+          "value": "z"
+        }
+      ]
+    },
+    {
+      "name": "a quote character inside the other quotes",
+      "text": "A=\"it's\"\nB='say \"hi\"'\n",
+      "entries": [
+        {
+          "name": "A",
+          "value": "it's"
+        },
+        {
+          "name": "B",
+          "value": "say \"hi\""
+        }
+      ]
+    },
+    {
+      "name": "a # after a blank in an unquoted value",
+      "text": "A=a #b\nB=a\t#b\n",
+      "errors": [
+        {
+          "line": 1,
+          "kind": "unquoted-comment"
+        },
+        {
+          "line": 2,
+          "kind": "unquoted-comment"
+        }
+      ]
+    },
+    {
+      "name": "an unquoted value that starts with #",
+      "text": "A=#fff\nB= # note\n",
+      "errors": [
+        {
+          "line": 1,
+          "kind": "unquoted-comment"
+        },
+        {
+          "line": 2,
+          "kind": "unquoted-comment"
+        }
+      ]
+    },
+    {
+      "name": "names that are not upper case",
+      "text": "a=1\n1A=1\nA-B=1\nA.B=1\n",
+      "errors": [
+        {
+          "line": 1,
+          "kind": "bad-name"
+        },
+        {
+          "line": 2,
+          "kind": "bad-name"
+        },
+        {
+          "line": 3,
+          "kind": "bad-name"
+        },
+        {
+          "line": 4,
+          "kind": "bad-name"
+        }
+      ]
+    },
+    {
+      "name": "an empty name",
+      "text": "=1\n",
+      "errors": [
+        {
+          "line": 1,
+          "kind": "bad-name"
+        }
+      ]
+    },
+    {
+      "name": "a line without =",
+      "text": "A\nexport B\n",
+      "errors": [
+        {
+          "line": 1,
+          "kind": "no-equals"
+        },
+        {
+          "line": 2,
+          "kind": "no-equals"
+        }
+      ]
+    },
+    {
+      "name": "an unclosed quote",
+      "text": "A=\"abc\nB='abc\n",
+      "errors": [
+        {
+          "line": 1,
+          "kind": "unclosed-quote"
+        },
+        {
+          "line": 2,
+          "kind": "unclosed-quote"
+        }
+      ]
+    },
+    {
+      "name": "an unknown escape in double quotes",
+      "text": "A=\"\\t\"\nB=\"\\$\"\n",
+      "errors": [
+        {
+          "line": 1,
+          "kind": "bad-escape"
+        },
+        {
+          "line": 2,
+          "kind": "bad-escape"
+        }
+      ]
+    },
+    {
+      "name": "text after a closing quote",
+      "text": "A=\"x\" y\nB='a'b\nC=\"z\"#c\n",
+      "errors": [
+        {
+          "line": 1,
+          "kind": "after-quote"
+        },
+        {
+          "line": 2,
+          "kind": "after-quote"
+        },
+        {
+          "line": 3,
+          "kind": "after-quote"
+        }
+      ]
+    },
+    {
+      "name": "a name given twice is reported at its second line",
+      "text": "A=1\nB=2\nA=3\n",
+      "errors": [
+        {
+          "line": 3,
+          "kind": "duplicate"
+        }
+      ]
+    },
+    {
+      "name": "every failing line is reported, good lines around them do not hide them",
+      "text": "A=1\nb=2\nC=3\nD=x #y\n",
+      "errors": [
+        {
+          "line": 2,
+          "kind": "bad-name"
+        },
+        {
+          "line": 4,
+          "kind": "unquoted-comment"
+        }
+      ]
+    }
+  ]
+}

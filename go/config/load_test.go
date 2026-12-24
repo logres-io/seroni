@@ -11,43 +11,45 @@ import (
 func TestSourcesInOrder(t *testing.T) {
 	t.Parallel()
 	dir := files(t, map[string]string{
-		"application.yaml":      "svc:\n  a: app\n  b: app\n  c: app\n  d: app\n",
-		"application-test.yaml": "svc:\n  b: envfile\n  c: envfile\n  d: envfile\n",
-		"secrets.local.yaml":    "svc:\n  d: secrets\n",
+		".env":       "SVC_A=env-file\nSVC_B=env-file\nSVC_C=env-file\nSVC_D=env-file\nSVC_E=env-file\n",
+		".env.local": "SVC_B=local-file\nSVC_C=local-file\nSVC_D=local-file\n",
 	})
 	d := &declarer{}
-	hs := make([]config.Handle[string], 0, 6)
-	for _, k := range []string{"svc.a", "svc.b", "svc.c", "svc.d", "svc.e", "svc.f"} {
+	hs := make([]config.Handle[string], 0, 7)
+	for _, k := range []string{"svc.a", "svc.b", "svc.c", "svc.d", "svc.e", "svc.f", "svc.g"} {
 		s := config.String(k, "")
-		if k == "svc.e" {
+		if k == "svc.f" {
 			s = s.WithDefault("default")
 		}
 		hs = append(hs, config.Declare(d, s))
 	}
-	v, ps := load(t, dir, map[string]string{"APP_ENV": "test", "SVC_C": "env"}, d.decls...)
+	decls := make([]config.Declared, 0, len(d.decls))
+	for _, decl := range d.decls {
+		decls = append(decls, config.Declared{Module: "svc", Setting: decl})
+	}
+	defaults := map[string]string{"svc.a": "code", "svc.b": "code", "svc.c": "code", "svc.d": "code", "svc.e": "code", "svc.f": "code", "svc.g": "code"}
+	v, ps := config.Load(config.Sources{Dir: dir, Env: map[string]string{"APP_ENV": "test", "SVC_D": "env"}, Defaults: defaults}, decls, config.KeyRules{})
 	if len(ps) != 0 {
 		t.Fatal(ps)
 	}
-	want := []string{"app", "envfile", "env", "secrets", "default"}
+	want := []string{"env-file", "local-file", "local-file", "env", "env-file", "code", "code"}
 	for i, w := range want {
 		if got := hs[i].Get(v); got != w {
 			t.Errorf("%s = %q; want %q", hs[i].Setting().Key(), got, w)
 		}
-	}
-	if _, ok := hs[5].Lookup(v); ok {
-		t.Error("svc.f must have no value")
 	}
 	if v.Environment() != "test" {
 		t.Errorf("Environment() = %q", v.Environment())
 	}
 }
 
-func TestSecretsFileOnlyForLocalAndTest(t *testing.T) {
+func TestFilesAreReadOnlyForLocalAndTest(t *testing.T) {
 	t.Parallel()
-	dir := files(t, map[string]string{"secrets.local.yaml": "svc:\n  password: hunter2\n", "application-prod.yaml": "svc:\n  other: x\n"})
+	dir := files(t, map[string]string{".env": "SVC_A=file\n", ".env.local": "SVC_B=file\n"})
 	for env, want := range map[string]bool{"prod": false, "local": true, "test": true, "": true, " \t": true, "staging": false} { //nolint:gocritic // the whitespace is the case under test
 		d := &declarer{}
-		h := config.Declare(d, config.SecretValue("svc.password", ""))
+		a := config.Declare(d, config.String("svc.a", ""))
+		b := config.Declare(d, config.String("svc.b", ""))
 		e := map[string]string{}
 		if env != "" || want {
 			e["APP_ENV"] = env
@@ -56,16 +58,36 @@ func TestSecretsFileOnlyForLocalAndTest(t *testing.T) {
 		if len(ps) != 0 {
 			t.Fatal(ps)
 		}
-		_, got := h.Lookup(v)
-		if got != want {
-			t.Errorf("APP_ENV=%q: password present = %v; want %v", env, got, want)
+		_, gotA := a.Lookup(v)
+		_, gotB := b.Lookup(v)
+		if gotA != want || gotB != want {
+			t.Errorf("APP_ENV=%q: values present = %v, %v; want %v", env, gotA, gotB, want)
 		}
+		warned := len(v.Warnings()) == 2
+		if warned == want {
+			t.Errorf("APP_ENV=%q: warnings = %q", env, v.Warnings())
+		}
+	}
+}
+
+func TestAFileThatIsIgnoredIsNamedOnceAndNotRead(t *testing.T) {
+	t.Parallel()
+	dir := files(t, map[string]string{".env": "this is not a file\n"})
+	d := &declarer{}
+	config.Declare(d, config.String("svc.a", ""))
+	v, ps := load(t, dir, map[string]string{"APP_ENV": "prod"}, d.decls...)
+	if len(ps) != 0 {
+		t.Fatal(ps)
+	}
+	want := []string{filepath.Join(dir, ".env") + " is ignored: APP_ENV is 'prod', and the configuration files are read only when it is local or test"}
+	if !equalStrings(v.Warnings(), want) {
+		t.Errorf("warnings %q; want %q", v.Warnings(), want)
 	}
 }
 
 func TestBlankAppEnvMeansLocal(t *testing.T) {
 	t.Parallel()
-	dir := files(t, map[string]string{"application-local.yaml": "svc:\n  a: local-file\n"})
+	dir := files(t, map[string]string{".env": "SVC_A=local-file\n"})
 	d := &declarer{}
 	h := config.Declare(d, config.String("svc.a", ""))
 	v, _ := load(t, dir, map[string]string{"APP_ENV": " "}, d.decls...)
@@ -76,7 +98,7 @@ func TestBlankAppEnvMeansLocal(t *testing.T) {
 
 func TestEnvironmentVariableBeatsFileEvenWhenEmpty(t *testing.T) {
 	t.Parallel()
-	dir := files(t, map[string]string{"application.yaml": "svc:\n  a: file\n"})
+	dir := files(t, map[string]string{".env": "SVC_A=file\n"})
 	d := &declarer{}
 	h := config.Declare(d, config.String("svc.a", ""))
 	v, _ := load(t, dir, map[string]string{"SVC_A": ""}, d.decls...)
@@ -85,30 +107,46 @@ func TestEnvironmentVariableBeatsFileEvenWhenEmpty(t *testing.T) {
 	}
 }
 
+func TestAnEmptyValueInAFileIsAValue(t *testing.T) {
+	t.Parallel()
+	dir := files(t, map[string]string{".env": "SVC_A=\n"})
+	d := &declarer{}
+	a := config.Declare(d, config.String("svc.a", "").WithDefault("dflt"))
+	v, ps := load(t, dir, nil, d.decls...)
+	if len(ps) != 0 || a.Get(v) != "" {
+		t.Errorf("svc.a = %q, problems %q", a.Get(v), ps)
+	}
+	dir = files(t, map[string]string{".env": "SVC_B=\"\"\n"})
+	d = &declarer{}
+	config.Declare(d, config.Int("svc.b", "").WithDefault(1))
+	_, ps = load(t, dir, nil, d.decls...)
+	if want := []string{"module 'svc': key 'svc.b' (from " + filepath.Join(dir, ".env") + "): expected an integer, found ''"}; !equalStrings(ps, want) {
+		t.Errorf("problems %q; want %q", ps, want)
+	}
+}
+
 func TestProblemsAllAtOnceAndSecretNeverQuoted(t *testing.T) {
 	t.Parallel()
-	dir := files(t, map[string]string{"application.yaml": "svc:\n  port: eighty\n  timeout: 5 minutes\n  tags: { a: 1 }\n  mode: medium\n  list: [a]\n  token: [x]\n"})
+	dir := files(t, map[string]string{".env": "SVC_PORT=eighty\nSVC_TIMEOUT=5 minutes\nSVC_MODE=medium\nSVC_TOKEN_TWO=x\n"})
 	d := &declarer{}
 	config.Declare(d, config.Int("svc.port", "").WithDefault(8080))
 	config.Declare(d, config.Duration("svc.timeout", "").WithDefault(time1s))
 	config.Declare(d, config.String("svc.name", "").Required())
 	config.Declare(d, config.SecretValue("svc.secret", "").Required())
 	config.Declare(d, config.Int64("svc.retries", ""))
-	config.Declare(d, config.StringList("svc.tags", ""))
 	config.Declare(d, config.Enum("svc.mode", "", fast, slowStart))
-	config.Declare(d, config.String("svc.list", ""))
-	config.Declare(d, config.SecretValue("svc.token", ""))
+	config.Declare(d, config.SecretValue("svc.token-two", ""))
 	_, ps := load(t, dir, map[string]string{"SVC_RETRIES": "many"}, d.decls...)
-	src := " (from " + dir + "/application.yaml)"
+	src := " (from " + dir + "/.env)"
 	want := []string{
+		// a secret in .env is reported while the file is read, before the others
+		"module 'svc': key 'svc.token-two'" + src + ": line 4: SVC_TOKEN_TWO: a secret is not given in this file, which is committed; put it in .env.local or the environment",
 		"module 'svc': key 'svc.port'" + src + ": expected an integer, found 'eighty'",
 		"module 'svc': key 'svc.timeout'" + src + ": expected " + durationExpected + ", found '5 minutes'",
-		"module 'svc': key 'svc.name': missing required setting; set it in config/application.yaml or as environment variable SVC_NAME",
-		"module 'svc': key 'svc.secret': missing required setting; set it in config/application.yaml, config/secrets.local.yaml (local and test only) or as environment variable SVC_SECRET",
+		"module 'svc': key 'svc.name': missing required setting; set it in .env (local and test only) or as environment variable SVC_NAME",
+		"module 'svc': key 'svc.secret': missing required setting; set it in .env.local (local and test only) or as environment variable SVC_SECRET",
 		"module 'svc': key 'svc.retries' (from environment variable SVC_RETRIES): expected a long integer, found 'many'",
 		"module 'svc': key 'svc.mode'" + src + ": expected one of FAST, SLOW_START, found 'medium'",
-		"module 'svc': key 'svc.list'" + src + ": expected a string, found 'a list'",
-		"module 'svc': key 'svc.token'" + src + ": expected a string",
 	}
 	if !equalStrings(ps, want) {
 		t.Errorf("problems:\n got %q\nwant %q", ps, want)
@@ -119,20 +157,20 @@ const time1s = 1_000_000_000
 
 func TestDuplicateDeclarationAndEnvironmentNameCollisions(t *testing.T) {
 	t.Parallel()
-	dir := files(t, map[string]string{"application.yaml": "locks:\n  instances:\n    a-b: { driver: memory }\n    a_b: { driver: memory }\nother:\n  instances:\n    x: { url: u }\n"})
 	decls := []config.Declared{
 		{Module: "mail", Setting: config.String("mail.host-name", "")},
 		{Module: "mail", Setting: config.String("mail.host_name", "")},
 		{Module: "other", Setting: config.String("mail.host-name", "")},
-		{Module: "other", Setting: config.String("other.instances.x.url", "")},
 		{Module: "web", Setting: config.String("mail.host.name", "")},
+		{Module: "db", Setting: config.String("database.instances.a-b.url", "")},
+		{Module: "db", Setting: config.String("database.instances.a_b.url", "")},
 	}
-	_, ps := config.Load(config.Sources{Dir: dir, Env: map[string]string{}}, decls, nil, config.KeyRules{})
+	_, ps := config.Load(config.Sources{Dir: t.TempDir(), Env: map[string]string{}}, decls, config.KeyRules{})
 	want := []string{
 		"module 'other': key 'mail.host-name': declared twice (first by module 'mail')",
 		"module 'mail': key 'mail.host_name': reads environment variable MAIL_HOST_NAME, which key 'mail.host-name' (declared by module 'mail') reads too; keys may contain '_' and both '.' and '-' become '_', so rename one of them",
 		"module 'web': key 'mail.host.name': reads environment variable MAIL_HOST_NAME, which key 'mail.host-name' (declared by module 'mail') reads too; keys may contain '_' and both '.' and '-' become '_', so rename one of them",
-		"key 'locks.instances.a_b.driver': reads environment variable LOCKS_INSTANCES_A_B_DRIVER, which key 'locks.instances.a-b.driver' (an instance setting in " + dir + "/application.yaml) reads too; keys may contain '_' and both '.' and '-' become '_', so rename one of them",
+		"module 'db': key 'database.instances.a_b.url': reads environment variable DATABASE_INSTANCES_A_B_URL, which key 'database.instances.a-b.url' (declared by module 'db') reads too; keys may contain '_' and both '.' and '-' become '_', so rename one of them",
 	}
 	if got := problemTexts(ps); !equalStrings(got, want) {
 		t.Errorf("problems:\n got %q\nwant %q", got, want)
@@ -182,33 +220,30 @@ func TestEnvironmentReadsProcessEnvironment(t *testing.T) {
 	h := config.Declare(d, config.String("svc.from-process", ""))
 	var ds []config.Declared
 	ds = append(ds, config.Declared{Module: "svc", Setting: d.decls[0]})
-	v, ps := config.Load(config.Sources{Dir: filepath.Join(t.TempDir(), "none")}, ds, nil, config.KeyRules{})
+	v, ps := config.Load(config.Sources{Dir: filepath.Join(t.TempDir(), "none")}, ds, config.KeyRules{})
 	if len(ps) != 0 || h.Get(v) != "p" {
 		t.Errorf("nil Env: %v %v", ps, v)
 	}
 }
 
-func TestDefaultDirIsConfig(t *testing.T) {
+func TestDefaultDirIsTheWorkingDirectory(t *testing.T) {
 	root := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, "config"), 0o750); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "config", "application.yaml"), []byte("svc:\n  a: x\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(root, ".env"), []byte("SVC_A=x\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	t.Chdir(root)
 	d := &declarer{}
 	h := config.Declare(d, config.String("svc.a", ""))
-	v, ps := config.Load(config.Sources{Env: map[string]string{}}, []config.Declared{{Module: "svc", Setting: d.decls[0]}}, nil, config.KeyRules{})
+	v, ps := config.Load(config.Sources{Env: map[string]string{}}, []config.Declared{{Module: "svc", Setting: d.decls[0]}}, config.KeyRules{})
 	if len(ps) != 0 || h.Get(v) != "x" {
 		t.Errorf("got %v %v", ps, v)
 	}
-	// and the problem source is config/application.yaml
-	if err := os.WriteFile(filepath.Join(root, "config", "application.yaml"), []byte("svc: [\n"), 0o600); err != nil {
+	// and the problem source is .env
+	if err := os.WriteFile(filepath.Join(root, ".env"), []byte("SVC_A=x\nbad line\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, ps = config.Load(config.Sources{Env: map[string]string{}}, nil, nil, config.KeyRules{})
-	if len(ps) != 1 || ps[0].Source != "config/application.yaml" {
+	_, ps = config.Load(config.Sources{Env: map[string]string{}}, nil, config.KeyRules{})
+	if len(ps) != 1 || ps[0].Source != ".env" {
 		t.Errorf("source = %+v", ps)
 	}
 }

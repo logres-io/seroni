@@ -1,6 +1,6 @@
 // Command sample-app is Sample Title, a service on the Seroni framework.
 //
-//	go run .           # serve, with config/ (go run . serve says the same)
+//	go run .           # serve, with .env and .env.local (go run . serve says the same)
 //	go run . openapi   # the OpenAPI document (--out web/openapi.json), no database or configuration
 //	go run . sync      # declare the definitions to the platform (sync --dry-run to preview)
 package main

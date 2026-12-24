@@ -70,23 +70,21 @@ class FlowCatalystSettingsTest {
   @Test
   void everyKeyInAFileIsReadAndNoneFailsAsRemoved() throws IOException {
     Files.writeString(
-        dir.resolve("application.yaml"),
+        dir.resolve(".env"),
         """
-        logres:
-          enabled: true
-          timeout: 10s
-          sync: { on-boot: false }
-          outbox: { stale-after: 2m }
-          receivers:
-            enabled: true
-            path: /hooks/flowcatalyst
-            require-signature: true
-            dispatch-timeout: 20s
-            job-timeout: 5m
-            job-lock-lease: 2m
-            completion-retry-delay: 500ms
-            once-retention: 7d
-            once-purge-interval: 30m
+        LOGRES_ENABLED=true
+        LOGRES_TIMEOUT=10s
+        LOGRES_SYNC_ON_BOOT=false
+        LOGRES_OUTBOX_STALE_AFTER=2m
+        LOGRES_RECEIVERS_ENABLED=true
+        LOGRES_RECEIVERS_PATH=/hooks/flowcatalyst
+        LOGRES_RECEIVERS_REQUIRE_SIGNATURE=true
+        LOGRES_RECEIVERS_DISPATCH_TIMEOUT=20s
+        LOGRES_RECEIVERS_JOB_TIMEOUT=5m
+        LOGRES_RECEIVERS_JOB_LOCK_LEASE=2m
+        LOGRES_RECEIVERS_COMPLETION_RETRY_DELAY=500ms
+        LOGRES_RECEIVERS_ONCE_RETENTION=7d
+        LOGRES_RECEIVERS_ONCE_PURGE_INTERVAL=30m
         """);
     try (Running<Receiving.Rig> app = start()) {
       assertThat(app.config().get(FlowCatalyst.TIMEOUT)).isEqualTo(Duration.ofSeconds(10));
@@ -150,18 +148,17 @@ class FlowCatalystSettingsTest {
 
   @Test
   void aMisspeltKeyUnderTheComponentFailsStartUpListingTheKeys() throws IOException {
-    Files.writeString(dir.resolve("application.yaml"), "logres:\n  receivers:\n    enabeld: false\n");
+    Files.writeString(dir.resolve(".env"), "LOGRES_RECEIVERS_ENABELD=false\n");
     StartupException e = failure();
     assertThat(e.problems()).singleElement().satisfies(p -> {
-      assertThat(p.key()).isEqualTo("logres.receivers.enabeld");
       assertThat(p.module()).isEqualTo("flowcatalyst");
-      assertThat(p.message()).contains("logres.receivers.enabled");
+      assertThat(p.message()).contains("LOGRES_RECEIVERS_ENABELD: unknown setting").contains("LOGRES_RECEIVERS_ENABLED");
     });
   }
 
   @Test
   void receiversOffInAFileMountsNothing() throws IOException {
-    Files.writeString(dir.resolve("application.yaml"), "logres:\n  receivers:\n    enabled: false\n");
+    Files.writeString(dir.resolve(".env"), "LOGRES_RECEIVERS_ENABLED=false\n");
     try (Running<Receiving.Rig> app = start()) {
       assertThat(Receiving.client(app).post("/fc/dispatch").body("{}").send().status()).isEqualTo(404);
     }
@@ -171,20 +168,18 @@ class FlowCatalystSettingsTest {
 
   @Test
   void aMisspeltKeyUnderTheLegacyComponentFailsStartUpListingTheLegacyKeys() throws IOException {
-    Files.writeString(dir.resolve("application.yaml"), "flowcatalyst:\n  receivers:\n    enabeld: false\n");
+    Files.writeString(dir.resolve(".env"), "FLOWCATALYST_RECEIVERS_ENABELD=false\n");
     StartupException e = failure();
     assertThat(e.problems()).singleElement().satisfies(p -> {
-      assertThat(p.key()).isEqualTo("flowcatalyst.receivers.enabeld");
       assertThat(p.module()).isEqualTo("flowcatalyst");
-      assertThat(p.message()).contains("legacy component 'flowcatalyst'").contains("flowcatalyst.receivers.enabled");
+      assertThat(p.message()).contains("FLOWCATALYST_RECEIVERS_ENABELD: unknown setting").contains("FLOWCATALYST_RECEIVERS_ENABLED");
     });
   }
 
   @Test
   void aLegacyKeyInAFileIsStillReadAndWarnsOnce() throws IOException {
     Files.writeString(
-        dir.resolve("application.yaml"),
-        "flowcatalyst:\n  receivers:\n    enabled: false\n    path: /legacy\n");
+        dir.resolve(".env"), "FLOWCATALYST_RECEIVERS_ENABLED=false\nFLOWCATALYST_RECEIVERS_PATH=/legacy\n");
     try (io.logres.seroni.core.LogCapture log = io.logres.seroni.core.LogCapture.start();
         Running<Receiving.Rig> app = start()) {
       assertThat(app.config().get(FlowCatalyst.RECEIVERS_ENABLED)).isFalse();
@@ -196,7 +191,7 @@ class FlowCatalystSettingsTest {
 
   @Test
   void aLegacyEnvironmentVariableIsStillReadAndBeatsTheCanonicalKeyInAFile() throws IOException {
-    Files.writeString(dir.resolve("application.yaml"), "logres:\n  timeout: 10s\n");
+    Files.writeString(dir.resolve(".env"), "LOGRES_TIMEOUT=10s\n");
     try (Running<Receiving.Rig> app = start("FLOWCATALYST_TIMEOUT", "3s")) {
       assertThat(app.config().get(FlowCatalyst.TIMEOUT)).isEqualTo(Duration.ofSeconds(3));
     }

@@ -85,4 +85,27 @@ class ResourceTokenTest {
       assertThat(text).contains("resource=" + RESOURCE).doesNotContain(platform.substring(7));
     }
   }
+
+  /**
+   * A token requested without scopes carries roles alone. When they are mapped to nothing the log
+   * says why the caller is refused, once for each principal.
+   */
+  @Test
+  void rolesThatGiveNoPermissionsAreExplainedOnce() {
+    try (LogCapture log = LogCapture.start()) {
+      for (Map<String, Object> claims :
+          List.<Map<String, Object>>of(
+              Map.of("sub", "prn_ROLES", "scope", "", "roles", List.of("other:clerk")),
+              Map.of("sub", "prn_ROLES", "scope", "", "roles", List.of("other:clerk")),
+              Map.of("sub", "prn_SECOND", "scope", "", "roles", List.of("other:clerk")),
+              Map.of("sub", "prn_SCOPED", "scope", "orders:thing:view", "roles", List.of("other:clerk")),
+              Map.of("sub", "prn_NEITHER", "scope", "", "roles", List.of()))) {
+        String bearer = "Bearer " + t.provider.accessToken(claims);
+        assertThat(t.client.get("/api/me").header("Authorization", bearer).send().status()).isEqualTo(200);
+      }
+      String text = log.text();
+      assertThat(text.split("gives no permissions here", -1)).hasSize(3);
+      assertThat(text).contains("prn_ROLES", "prn_SECOND", "other:clerk").doesNotContain("prn_SCOPED", "prn_NEITHER");
+    }
+  }
 }

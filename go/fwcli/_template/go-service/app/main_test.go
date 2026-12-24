@@ -62,16 +62,16 @@ func startSite(t *testing.T, env map[string]string) *site {
 	return s
 }
 
-// committedConfig is a directory holding only the committed config/application.yaml, so a test never
-// reads a developer's config/secrets.local.yaml (read when APP_ENV is test) or application-local.yaml.
+// committedConfig is a directory holding only the committed .env, so a test never reads a
+// developer's .env.local (read when APP_ENV is test).
 func committedConfig(t *testing.T) string {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join("..", "config", "application.yaml"))
+	data, err := os.ReadFile(filepath.Join("..", ".env"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "application.yaml"), data, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, ".env"), data, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return dir

@@ -209,10 +209,10 @@ describe("the module's job types", () => {
       return ok<TransportResponse>({ status: 200, headers, body: new TextEncoder().encode("{}") });
     },
   };
-  const build = async (yaml: string, jobTypes: readonly JobType<unknown>[]) => {
+  const build = async (dotenv: string, jobTypes: readonly JobType<unknown>[]) => {
     const app = App.declare({
       name: "jobtypes",
-      fs: memoryFileSystem({ "config/application.yaml": yaml }),
+      fs: memoryFileSystem({ ".env.local": dotenv }),
       env: memoryEnvironment({ APP_ENV: "test" }),
       logger: noopLogger(),
       clock,
@@ -223,13 +223,11 @@ describe("the module's job types", () => {
     return mod.build(configured.value.boot, { transport, definitions: { jobTypes } });
   };
   const ENABLED = [
-    "logres:",
-    "  base-url: https://platform.example.test",
-    "  application: orders",
-    "  client-id: orders-sa",
-    "  client-secret: client-secret-test-only",
-    "  receivers:",
-    "    signing-secret: signing-secret-test-only",
+    "LOGRES_BASE_URL=https://platform.example.test",
+    "LOGRES_APPLICATION=orders",
+    "LOGRES_CLIENT_ID=orders-sa",
+    "LOGRES_CLIENT_SECRET=client-secret-test-only",
+    "LOGRES_RECEIVERS_SIGNING_SECRET=signing-secret-test-only",
     "",
   ].join("\n");
   const Sent = jobType("orders:audit:archive", Obj({ day: Str() }));
@@ -254,7 +252,7 @@ describe("the module's job types", () => {
   });
 
   it("declares none while the module is disabled, as for the other definitions", async () => {
-    const built = await build("logres:\n  enabled: false\n", [Sent]);
+    const built = await build("LOGRES_ENABLED=false\n", [Sent]);
     if (!built.ok) return assert.fail(formatStartupError(built.error));
     assert.deepEqual(built.value.jobTypes(), []);
   });

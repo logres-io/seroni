@@ -6,6 +6,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -29,7 +30,6 @@ type App struct {
 	problems     []Problem
 	modules      []string
 	settings     []config.Declared
-	sections     []config.Section
 	claims       []config.ComponentClaim
 	legacyClaims []config.ComponentClaim
 	declared     []declaredCommand
@@ -43,6 +43,7 @@ type Option func(*appOptions)
 
 type appOptions struct {
 	env       map[string]string
+	defaults  map[string]string
 	clock     Clock
 	configDir string
 	logger    *slog.Logger
@@ -62,8 +63,26 @@ func WithEnvironment(env map[string]string) Option {
 // WithClock sets the application's wall clock (tests; default [SystemClock]).
 func WithClock(c Clock) Option { return func(o *appOptions) { o.clock = c } }
 
-// WithConfigDir sets the configuration directory (default "config").
+// WithConfigDir sets the configuration directory, where .env and .env.local are read (default: the
+// working directory). The files are read only when APP_ENV is local or test (env-files contract
+// section 2).
 func WithConfigDir(dir string) Option { return func(o *appOptions) { o.configDir = dir } }
+
+// WithDefaults gives the application's defaults for declared settings, its own or the framework's
+// (env-files contract section 6): text, parsed and range-checked like a value from a file, keyed by
+// the setting's dotted key. They are above a declaration's default and below .env, .env.local and
+// the environment, so a deployment can still change every value. A key that no module declares, and
+// a secret, fail the start. Called more than once, the later call's value wins.
+//
+//	fw.WithDefaults(map[string]string{"logres.application": "orders", "app.shutdown.drain": "20s"})
+func WithDefaults(defaults map[string]string) Option {
+	return func(o *appOptions) {
+		if o.defaults == nil {
+			o.defaults = map[string]string{}
+		}
+		maps.Copy(o.defaults, defaults)
+	}
+}
 
 // WithLogger sets the application's logger (default: JSON lines on standard error, at
 // app.log.level, in app.log.format). A logger given here is used as it is, so those two settings do
@@ -95,9 +114,6 @@ func New(name string, opts ...Option) *App {
 	if a.opts.clock == nil {
 		a.opts.clock = SystemClock()
 	}
-	if a.opts.configDir == "" {
-		a.opts.configDir = "config"
-	}
 	if a.opts.stdout == nil {
 		a.opts.stdout = os.Stdout
 	}
@@ -120,7 +136,7 @@ func New(name string, opts ...Option) *App {
 // Name returns the application's name.
 func (a *App) Name() string { return a.name }
 
-// Declarer declares the settings, instance sections and migrations of one module. Every
+// Declarer declares the settings and migrations of one module. Every
 // capability's Declare function asks the App for one, so problems name their module.
 type Declarer struct {
 	app    *App
@@ -158,37 +174,10 @@ func (d *Declarer) DeclareSetting(s config.Decl) {
 	d.app.settings = append(d.app.settings, config.Declared{Module: d.module, Setting: s})
 }
 
-// InstancesHandle is the proof that an instance section was declared; [Boot.Instances] reads
-// the checked instances with it.
-type InstancesHandle struct{ path string }
-
-// Instances declares an instance section (core contract section 2.1): the instances at
-// path.instances.<name>, each with the keys given (one schema for every instance; there is no
-// driver choice). They are checked when the application is configured: an unread key is an
-// unknown key. capability names the capability in problems.
-func (d *Declarer) Instances(path, capability string, keys ...config.Decl) InstancesHandle {
-	d.app.mu.Lock()
-	defer d.app.mu.Unlock()
-	d.app.mustNotBeSealed("Instances")
-	for _, s := range d.app.sections {
-		if s.Path == path {
-			d.app.problems = append(d.app.problems, Problem{
-				Module: d.module, Key: path,
-				Message: fmt.Sprintf("instance section declared twice (first by module '%s')", s.Module),
-			})
-			return InstancesHandle{path: path}
-		}
-	}
-	d.app.sections = append(d.app.sections, config.Section{
-		Module: d.module, Path: path, Capability: capability, Keys: keys,
-	})
-	return InstancesHandle{path: path}
-}
-
 // ClaimComponent claims a configuration component for the declarer's module (config-and-code
-// contract section 5): every key under it in a file must then be declared by some module, or is a
-// removed key; any other key, a misspelt one included, fails start-up as unknown. Two modules
-// claiming one component fail start-up.
+// contract section 5): every name under it in a file (HTTP_ for http) must then be the environment
+// variable of a declared setting, or of a removed key; any other name, a misspelt one included,
+// fails start-up as unknown. Two modules claiming one component fail start-up.
 func (d *Declarer) ClaimComponent(component string) {
 	d.app.mu.Lock()
 	defer d.app.mu.Unlock()
@@ -199,7 +188,7 @@ func (d *Declarer) ClaimComponent(component string) {
 // ClaimLegacyComponent claims a legacy component for the declarer's module (config-and-code
 // contract section 8a, item 9): the component whose keys are the legacy keys of the module's
 // settings ([config.Setting.WithLegacyKey]). Under it the legacy keys are the declared set, so any
-// other key fails start-up as unknown. A component may be claimed once, and not as both.
+// other name in a file fails start-up as unknown. A component may be claimed once, and not as both.
 func (d *Declarer) ClaimLegacyComponent(component string) {
 	d.app.mu.Lock()
 	defer d.app.mu.Unlock()

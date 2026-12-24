@@ -71,7 +71,8 @@ export function declareOrdersDemo(options: OrdersDemoOptions = {}): DeclaredOrde
   const { admin, ...appOptions } = options;
   const app = App.declare({
     name: "orders-demo",
-    configDir: fileURLToPath(new URL("../config", import.meta.url)),
+    // .env and .env.local sit beside package.json, whatever the working directory is
+    configDir: fileURLToPath(new URL("..", import.meta.url)),
     ...appOptions,
   });
   const database = app.module(DatabaseModule);

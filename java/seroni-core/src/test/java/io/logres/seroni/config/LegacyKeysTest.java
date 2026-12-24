@@ -93,22 +93,22 @@ class LegacyKeysTest {
 
   @Test
   void aLegacyKeyInAFileIsTheCanonicalValueAndWarnsOnce() throws IOException {
-    write("application.yaml", "old:\n  name: from-legacy\n");
+    write(".env", "OLD_NAME=from-legacy\n");
     Config c = load(Map.of(), NAME);
     assertThat(c.get(NAME)).isEqualTo("from-legacy");
     assertThat(c.legacyKeyUses())
         .containsExactly(
-            new Config.LegacyKeyUse("mod", "new.name", "old.name", dir.resolve("application.yaml").toString()));
+            new Config.LegacyKeyUse("mod", "new.name", "old.name", dir.resolve(".env").toString()));
     SettingStatus st = c.statuses().getFirst();
     assertThat(st.key()).isEqualTo("new.name");
     assertThat(st.fromLegacyKey()).isTrue();
     assertThat(st.legacyKeys()).containsExactly("old.name", "older.name");
-    assertThat(st.source()).endsWith("application.yaml (legacy key old.name)");
+    assertThat(st.source()).endsWith(".env (legacy key old.name)");
   }
 
   @Test
   void theCanonicalKeyAloneDoesNotWarn() throws IOException {
-    write("application.yaml", "new:\n  name: canonical\n");
+    write(".env", "NEW_NAME=canonical\n");
     Config c = load(Map.of(), NAME);
     assertThat(c.get(NAME)).isEqualTo("canonical");
     assertThat(c.legacyKeyUses()).isEmpty();
@@ -117,7 +117,7 @@ class LegacyKeysTest {
 
   @Test
   void theLegacyEnvironmentVariableBeatsTheCanonicalKeyInAFile() throws IOException {
-    write("application.yaml", "new:\n  name: from-file\n");
+    write(".env", "NEW_NAME=from-file\n");
     Config c = load(Map.of("OLD_NAME", "from-env"), NAME);
     assertThat(c.get(NAME)).isEqualTo("from-env");
     assertThat(c.legacyKeyUses()).singleElement().satisfies(u -> {
@@ -129,32 +129,32 @@ class LegacyKeysTest {
 
   @Test
   void theCanonicalEnvironmentVariableBeatsTheLegacyKeyInAFileButStillWarns() throws IOException {
-    write("application.yaml", "old:\n  name: stale\n");
+    write(".env", "OLD_NAME=stale\n");
     Config c = load(Map.of("NEW_NAME", "from-env"), NAME);
     assertThat(c.get(NAME)).isEqualTo("from-env");
     assertThat(c.statuses().getFirst().fromLegacyKey()).isFalse();
-    assertThat(c.legacyKeyUses()).singleElement().satisfies(u -> assertThat(u.source()).endsWith("application.yaml"));
+    assertThat(c.legacyKeyUses()).singleElement().satisfies(u -> assertThat(u.source()).endsWith(".env"));
   }
 
   @Test
-  void aCanonicalKeyInALaterLayerBeatsALegacyKeyInAnEarlierOne() throws IOException {
-    write("application.yaml", "old:\n  name: first\n");
-    write("application-local.yaml", "new:\n  name: second\n");
+  void aCanonicalKeyInALaterFileBeatsALegacyKeyInAnEarlierOne() throws IOException {
+    write(".env", "OLD_NAME=first\n");
+    write(".env.local", "NEW_NAME=second\n");
     assertThat(load(Map.of(), NAME).get(NAME)).isEqualTo("second");
   }
 
   @Test
-  void aLegacyKeyInALaterLayerBeatsTheCanonicalKeyInAnEarlierOne() throws IOException {
-    write("application.yaml", "new:\n  name: first\n");
-    write("application-local.yaml", "old:\n  name: second\n");
+  void aLegacyKeyInALaterFileBeatsTheCanonicalKeyInAnEarlierOne() throws IOException {
+    write(".env", "NEW_NAME=first\n");
+    write(".env.local", "OLD_NAME=second\n");
     Config c = load(Map.of(), NAME);
     assertThat(c.get(NAME)).isEqualTo("second");
-    assertThat(c.legacyKeyUses().getFirst().source()).endsWith("application-local.yaml");
+    assertThat(c.legacyKeyUses().getFirst().source()).endsWith(".env.local");
   }
 
   @Test
   void anotherLegacyKeyOfTheSameSettingIsRead() throws IOException {
-    write("application.yaml", "older:\n  name: oldest\n");
+    write(".env", "OLDER_NAME=oldest\n");
     Config c = load(Map.of(), NAME);
     assertThat(c.get(NAME)).isEqualTo("oldest");
     assertThat(c.legacyKeyUses().getFirst().legacyKey()).isEqualTo("older.name");
@@ -164,18 +164,18 @@ class LegacyKeysTest {
 
   @Test
   void bothSpellingsInOneFileAreAProblemEvenWhenEqual() throws IOException {
-    write("application.yaml", "new:\n  name: same\nold:\n  name: same\n");
+    write(".env", "NEW_NAME=same\nOLD_NAME=same\n");
     List<ConfigProblem> found = problems(Map.of(), NAME);
     assertThat(found).singleElement().satisfies(p -> {
       assertThat(p.key()).isEqualTo("new.name");
-      assertThat(p.source()).endsWith("application.yaml");
+      assertThat(p.source()).endsWith(".env");
       assertThat(p.message()).contains("'new.name'").contains("'old.name'");
     });
   }
 
   @Test
   void twoLegacyKeysInOneFileAreAProblem() throws IOException {
-    write("application.yaml", "old:\n  name: a\nolder:\n  name: b\n");
+    write(".env", "OLD_NAME=a\nOLDER_NAME=b\n");
     assertThat(problems(Map.of(), NAME)).singleElement().satisfies(p ->
         assertThat(p.message()).contains("'old.name'").contains("'older.name'"));
   }
@@ -196,26 +196,24 @@ class LegacyKeysTest {
   }
 
   @Test
-  void aNullSpellingCountsAsAbsent() throws IOException {
-    write("application.yaml", "new:\n  name: canonical\nold:\n  name:\n");
-    Config c = load(Map.of(), NAME);
-    assertThat(c.get(NAME)).isEqualTo("canonical");
-    assertThat(c.legacyKeyUses()).isEmpty();
+  void anEmptyValueInAFileCountsAsGiven() throws IOException {
+    write(".env", "NEW_NAME=canonical\nOLD_NAME=\n");
+    assertThat(problems(Map.of(), NAME)).hasSize(1);
   }
 
   @Test
-  void eachSpellingInItsOwnLayerIsNotAProblem() throws IOException {
-    write("application.yaml", "new:\n  wait: 10s\n");
-    write("application-local.yaml", "old:\n  wait: 20s\n");
+  void eachSpellingInItsOwnFileIsNotAProblem() throws IOException {
+    write(".env", "NEW_WAIT=10s\n");
+    write(".env.local", "OLD_WAIT=20s\n");
     assertThat(load(Map.of(), WAIT).get(WAIT)).isEqualTo(Duration.ofSeconds(20));
   }
 
   @Test
   void aProblemUnderALegacyKeyIsReportedUnderTheCanonicalKeyWithTheLegacySource() throws IOException {
-    write("application.yaml", "old:\n  wait: soon\n");
+    write(".env", "OLD_WAIT=soon\n");
     assertThat(problems(Map.of(), WAIT)).singleElement().satisfies(p -> {
       assertThat(p.key()).isEqualTo("new.wait");
-      assertThat(p.source()).endsWith("application.yaml (legacy key old.wait)");
+      assertThat(p.source()).endsWith(".env (legacy key old.wait)");
     });
     assertThat(problems(Map.of("OLD_WAIT", "soon"), WAIT)).singleElement().satisfies(p ->
         assertThat(p.source()).isEqualTo("environment variable OLD_WAIT (legacy key old.wait)"));
@@ -225,17 +223,18 @@ class LegacyKeysTest {
 
   @Test
   void aSettingGivenUnderItsLegacyKeyInTwoSourcesIsOneUseNamingTheHigherSource() throws IOException {
-    write("application.yaml", "old:\n  name: file\n");
-    write("application-local.yaml", "old:\n  name: file-two\n");
+    write(".env", "OLD_NAME=file\n");
+    write(".env.local", "OLD_NAME=file-two\n");
     Config twoLayers = load(Map.of(), NAME);
-    assertThat(twoLayers.legacyKeyUses()).singleElement().satisfies(u -> assertThat(u.source()).endsWith("application-local.yaml"));
+    assertThat(twoLayers.legacyKeyUses()).singleElement().satisfies(u -> assertThat(u.source()).endsWith(".env.local"));
     Config withEnv = load(Map.of("OLD_NAME", "env"), NAME);
     assertThat(withEnv.legacyKeyUses()).singleElement().satisfies(u -> assertThat(u.source()).isEqualTo("environment variable OLD_NAME"));
   }
 
   @Test
   void theUsesAreInDeclarationOrderAndNeverCarryAValue() throws IOException {
-    write("application.yaml", "old:\n  wait: 7s\n  token: hunter2-secret\n  name: visible\n");
+    write(".env", "OLD_WAIT=7s\nOLD_NAME=visible\n");
+    write(".env.local", "OLD_TOKEN=hunter2-secret\n");
     Config c = load(Map.of(), NAME, WAIT, TOKEN);
     assertThat(c.legacyKeyUses()).extracting(Config.LegacyKeyUse::key).containsExactly("new.name", "new.wait", "new.token");
     assertThat(c.legacyKeyUses().toString()).doesNotContain("hunter2-secret").doesNotContain("visible");
@@ -250,28 +249,23 @@ class LegacyKeysTest {
 
   @Test
   void anUnknownKeyUnderTheLegacyComponentIsRefusedNamingTheLegacyKeysThatAreRead() throws IOException {
-    write("application.yaml", "old:\n  name: ok\n  nonsense: 1\n");
+    write(".env", "OLD_NAME=ok\nOLD_NONSENSE=1\n");
     assertThat(problems(Map.of(), NAME, WAIT)).singleElement().satisfies(p -> {
-      assertThat(p.key()).isEqualTo("old.nonsense");
-      assertThat(p.message()).contains("legacy component 'old'").contains("old.name").contains("old.wait");
+      assertThat(p.module()).isEqualTo("mod");
+      assertThat(p.message())
+          .isEqualTo("line 2: OLD_NONSENSE: unknown setting; the closest declared names are OLD_NAME, OLD_WAIT");
     });
   }
 
   @Test
   void anUnknownKeyUnderTheCanonicalComponentIsRefused() throws IOException {
-    write("application.yaml", "new:\n  nonsense: 1\n");
-    assertThat(problems(Map.of(), NAME)).singleElement().satisfies(p -> assertThat(p.key()).isEqualTo("new.nonsense"));
-  }
-
-  @Test
-  void anEmptyMappingAtTheLegacyComponentIsNotReported() throws IOException {
-    write("application.yaml", "old:\nnew:\n");
-    assertThat(load(Map.of(), NAME).legacyKeyUses()).isEmpty();
+    write(".env", "NEW_NONSENSE=1\n");
+    assertThat(problems(Map.of(), NAME)).singleElement().satisfies(p -> assertThat(p.message()).contains("NEW_NONSENSE: unknown setting"));
   }
 
   @Test
   void aLegacyKeyOutsideAClaimedLegacyComponentIsStillRead() throws IOException {
-    write("application.yaml", "old:\n  name: read\n");
+    write(".env", "OLD_NAME=read\n");
     Config.Loaded loaded = Config.load(dir, Map.of(), declare(NAME), KeyRules.none());
     assertThat(((Config.Ok) loaded).config().get(NAME)).isEqualTo("read");
   }
@@ -292,7 +286,7 @@ class LegacyKeysTest {
 
   @Test
   void aSecretUnderItsLegacyKeyIsASecretEverywhere() throws IOException {
-    write("secrets.local.yaml", "old:\n  token: s3cr3t-legacy-value\n");
+    write(".env.local", "OLD_TOKEN=s3cr3t-legacy-value\n");
     Config c = load(Map.of("APP_ENV", "local"), TOKEN);
     assertThat(c.get(TOKEN).reveal()).isEqualTo("s3cr3t-legacy-value");
     SettingStatus st = c.statuses().getFirst();

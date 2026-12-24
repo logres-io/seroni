@@ -1,5 +1,5 @@
 //! `cargo run -p orders-demo -- demo` (from `rust/examples/orders-demo`, with PostgreSQL as in
-//! `config/application.yaml`): places an order, adds two lines and cancels it, printing each
+//! `.env`): places an order, adds two lines and cancels it, printing each
 //! committed event; without a command it starts and runs until SIGTERM or SIGINT.
 
 use std::env;

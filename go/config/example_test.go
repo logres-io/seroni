@@ -20,7 +20,7 @@ func (s *settings) DeclareSetting(d config.Decl) {
 // loadFrom reads the declared settings from an environment map (the process environment in an
 // application; there is no configuration directory here).
 func loadFrom(s *settings, env map[string]string) (*config.Values, []config.Problem) {
-	return config.Load(config.Sources{Dir: "no-config-dir", Env: env}, s.declared, nil, config.KeyRules{})
+	return config.Load(config.Sources{Dir: "no-config-dir", Env: env}, s.declared, config.KeyRules{})
 }
 
 // A module declares its settings once, with a type, a default and a description, and keeps the
@@ -108,7 +108,7 @@ func ExampleSetting_Required() {
 		fmt.Println(p)
 	}
 	// Output:
-	// module 'invoicing': key 'invoicing.ledger': missing required setting; set it in config/application.yaml or as environment variable INVOICING_LEDGER
+	// module 'invoicing': key 'invoicing.ledger': missing required setting; set it in .env (local and test only) or as environment variable INVOICING_LEDGER
 	// module 'invoicing': key 'invoicing.batch' (from environment variable INVOICING_BATCH): must be 1 to 1000, was 5000
 	// module 'invoicing': key 'invoicing.lines' (from environment variable INVOICING_LINES): must be a multiple of 10
 }
@@ -151,7 +151,7 @@ func ExampleLoad() {
 
 	_, problems := config.Load(
 		config.Sources{Dir: "config", Env: map[string]string{"INVOICING_PORT": "eighty"}},
-		d.declared, nil, config.KeyRules{})
+		d.declared, config.KeyRules{})
 	for _, p := range problems {
 		fmt.Println(p.Module, p.Key, p.Source, "|", p.Message)
 	}
@@ -211,45 +211,32 @@ func ExampleSchemaOf() {
 	// a duration such as 500ms, 30s, 5m, 2h, 1d or PT30S
 }
 
-// An instance section lets a capability have several named instances of one shape, in a file as
-// ledger.instances.<name>.<key>. The section's keys are declared once; Setting.Get reads a key
-// in one instance. Capability packages declare their sections through fw.Declarer.Instances.
-func ExampleSection() {
-	url := config.String("url", "Connection URL.").Required()
-	pool := config.Int("pool.max", "Connections.").WithDefault(10)
-	section := config.Section{
-		Module: "ledger", Path: "ledger", Capability: "ledger store",
-		Keys: []config.Decl{url, pool},
-	}
+// Values come from the declaration's default, the application's defaults given in code, .env,
+// .env.local and the environment, in that order. A name in a file is the environment variable of a
+// declared setting; the files are read only when APP_ENV is local or test.
+func ExampleSources() {
+	d := &settings{}
+	currency := config.Declare(d, config.String("invoicing.currency", "Currency.").WithDefault("EUR"))
+	region := config.Declare(d, config.String("invoicing.region", "Tax region."))
+	retries := config.Declare(d, config.Int("invoicing.retries", "Attempts.").WithDefault(3))
 
 	dir, _ := os.MkdirTemp("", "config")
 	defer func() { _ = os.RemoveAll(dir) }()
-	_ = os.WriteFile(filepath.Join(dir, "application.yaml"), []byte(`
-ledger:
-  default: main
-  instances:
-    main:
-      url: postgres://ledger-main
-    archive:
-      url: postgres://ledger-archive
-      pool: { max: 2 }
-`), 0o600)
-
-	v, problems := config.Load(config.Sources{Dir: dir, Env: map[string]string{}},
-		nil, []config.Section{section}, config.KeyRules{})
+	_ = os.WriteFile(filepath.Join(dir, ".env"), []byte("INVOICING_REGION=eu\nINVOICING_RETRIES=5\n"), 0o600)
+	_ = os.WriteFile(filepath.Join(dir, ".env.local"), []byte("INVOICING_RETRIES=7 # not a comment, so this fails\n"), 0o600)
+	_, problems := config.Load(config.Sources{Dir: dir, Env: map[string]string{}}, d.declared, config.KeyRules{})
 	fmt.Println(len(problems))
 
-	in := v.Instances("ledger")
-	fmt.Println(in.Default)
-	for _, name := range []string{"main", "archive"} {
-		inst, ok := in.ByName[name]
-		fmt.Println(name, ok, url.Get(inst), pool.Get(inst))
-	}
+	_ = os.WriteFile(filepath.Join(dir, ".env.local"), []byte("INVOICING_RETRIES=7\n"), 0o600)
+	v, _ := config.Load(config.Sources{
+		Dir:      dir,
+		Env:      map[string]string{"INVOICING_REGION": "us"},
+		Defaults: map[string]string{"invoicing.currency": "USD"},
+	}, d.declared, config.KeyRules{})
+	fmt.Println(currency.Get(v), region.Get(v), retries.Get(v))
 	// Output:
-	// 0
-	// main
-	// main true postgres://ledger-main 10
-	// archive true postgres://ledger-archive 2
+	// 1
+	// USD us 7
 }
 
 // KeyRules make a key that used to exist, or a typo under a claimed component, a start-up error
@@ -263,6 +250,6 @@ func ExampleKeyRules() {
 		Removed: []config.RemovedKey{{Pattern: "invoicing.legacy-mode", Module: "invoicing", MovedTo: "nothing: legacy mode is gone"}},
 		Claims:  []config.ComponentClaim{{Module: "invoicing", Component: "invoicing"}},
 	}
-	_, problems := config.Load(config.Sources{Dir: "no-config-dir", Env: map[string]string{}}, d.declared, nil, rules)
+	_, problems := config.Load(config.Sources{Dir: "no-config-dir", Env: map[string]string{}}, d.declared, rules)
 	fmt.Println(len(problems), len(config.FrameworkRemovedKeys()) > 0)
 }

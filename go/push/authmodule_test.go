@@ -8,8 +8,6 @@ import (
 	"io"
 	"log/slog"
 	"maps"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -52,9 +50,6 @@ func startAuthNode(t *testing.T) *authNode {
 	url := fwtest.NewDatabase(t).URL
 	env["DATABASE_INSTANCES_MAIN_URL"] = url
 	configDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(configDir, "application.yaml"), []byte("database:\n  instances:\n    main: { url: placeholder }\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	app := fw.New("test", fw.WithEnvironment(maps.Clone(env)), fw.WithConfigDir(configDir), fw.WithClock(clock),
 		fw.WithOutput(io.Discard, io.Discard), fw.WithLogger(slog.New(slog.DiscardHandler)))
 	web := httpfw.Declare(app)

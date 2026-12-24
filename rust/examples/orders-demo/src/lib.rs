@@ -49,14 +49,14 @@ pub fn migration_set() -> MigrationSet {
 }
 
 /// The modules' handles.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct Declared {
     database: DatabaseDeclared,
 }
 
 /// Adds the modules: database, outbox (its migrations), orders (its migrations).
 pub fn declare(app: &mut AppBuilder) -> Declared {
-    let database = app.module(DatabaseModule);
+    let database = app.module(DatabaseModule::default());
     app.module(OutboxModule);
     app.module(OrdersModule);
     Declared { database }

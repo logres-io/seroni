@@ -40,15 +40,7 @@ class WorkflowSettingsTest {
   }
 
   private static void launch(Path dir, Map<String, String> settings) throws Exception {
-    Files.writeString(
-        dir.resolve("application.yaml"),
-        """
-        database:
-          default: main
-          instances:
-            main: { url: %s, username: %s, password: %s }
-        """
-            .formatted(pg.jdbcUrl(), pg.username(), pg.password()));
+    pg.writeEnvFiles(dir, "main");
     Map<String, String> env = new HashMap<>(Map.of("APP_ENV", "test"));
     settings.forEach(
         (key, value) -> env.put(key.toUpperCase(Locale.ROOT).replace('.', '_').replace('-', '_'), value));

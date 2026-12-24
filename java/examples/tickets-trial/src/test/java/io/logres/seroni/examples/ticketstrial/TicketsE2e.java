@@ -33,7 +33,7 @@ import tools.jackson.databind.json.JsonMapper;
  * touches a developer's database or port 8080.
  *
  * <p>{@code java -cp ... TicketsE2e <app-port> <control-port> [<public-origin>]}, from {@code
- * examples/tickets-trial} (it reads {@code config/application.yaml}). It prints {@code READY} when
+ * examples/tickets-trial} (it reads {@code .env}). It prints {@code READY} when
  * both servers answer.
  *
  * <p>Control endpoints (all {@code POST} except {@code GET /control/ready} and {@code GET
@@ -93,7 +93,7 @@ public final class TicketsE2e {
     e2e.own(
         TicketsWeb.start(
             AppOptions.builder()
-                .configDirectory(Path.of("config"))
+                .configDirectory(Path.of(""))
                 .environment(env)
                 .instantSource(clock)
                 .build(),

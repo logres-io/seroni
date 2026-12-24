@@ -168,16 +168,9 @@ final class Rig implements AutoCloseable {
         .execute(database, "CREATE TABLE tickets (client_id text NOT NULL, id int NOT NULL, note text NOT NULL, PRIMARY KEY (client_id, id))");
     Files.createDirectories(dir);
     var pg = Pg.fixture();
-    Files.writeString(
-        dir.resolve("application.yaml"),
-        """
-        database:
-          default: main
-          instances:
-            main: { url: %s, username: %s, password: %s }
-        """
-            .formatted(database, pg.username(), pg.password()));
+    pg.writeEnvFilesAt(dir, "main", database, "");
     Map<String, String> env = new LinkedHashMap<>();
+    env.putAll(pg.env("main", database));
     env.put("APP_ENV", "test");
     env.put("LONGRUN_REPAIR_INTERVAL", "0s");
     env.put("DOCUMENT_LINKS_PUBLIC_BASE_URL", "https://app.example.test");

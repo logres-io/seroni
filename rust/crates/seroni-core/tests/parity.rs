@@ -12,10 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::Value;
-use seroni_core::config::{
-    ConfigSchemaOutput, DriverSpec, Environment, InstanceSection, Key, KeySpec, KeyType, Optional,
-    Present, Setting,
-};
+use seroni_core::config::{ConfigSchemaOutput, Environment, Key, Optional, Present, Setting};
 use seroni_core::errlog::{
     self, ErrorFields, ErrorOrigin, Fielder, KEY_CAUSE, KEY_CAUSE_TYPE, KEY_CODE, KEY_ERROR,
     KEY_KIND, KEY_ORIGIN, KEY_TYPE, Reported, ReportedBox, ReportedError,
@@ -399,17 +396,6 @@ impl Module for OrdersModule {
         d.setting(ORDERS_API_KEY);
         d.setting(ORDERS_CRED_TEXT);
         d.setting(ORDERS_TIMEOUT);
-        d.instances(
-            InstanceSection::new("stores", "ObjectStore")
-                .default_driver("s3")
-                .driver(DriverSpec::new(
-                    "s3",
-                    [
-                        KeySpec::new("bucket", KeyType::String).required(),
-                        KeySpec::new("secret-key", KeyType::Secret).required(),
-                    ],
-                )),
-        );
         d.declaration_command(LegacyDeclCommand);
         d.declaration_command(SnapshotInspectCommand);
         d.command("sync", "Synchronize definitions with the platform.");
@@ -423,7 +409,7 @@ fn demo_app() -> AppBuilder {
 }
 
 #[test]
-fn list_command_outputs_sorted_table_json_and_yaml() {
+fn list_command_outputs_sorted_table_and_json() {
     let app = demo_app();
 
     // Default table
@@ -466,16 +452,6 @@ fn list_command_outputs_sorted_table_json_and_yaml() {
     let sync_cmd = parsed.iter().find(|c| c.name == "sync").unwrap();
     assert_eq!(sync_cmd.phase, "boot");
     assert_eq!(sync_cmd.module, "orders");
-
-    // --yaml
-    let mut yaml_out = Vec::new();
-    let code = app
-        .run_declaration_command("list", vec!["--yaml".to_owned()], &mut yaml_out)
-        .unwrap();
-    assert_eq!(code, ExitCode::SUCCESS);
-    let yaml_parsed: Vec<CommandInfo> =
-        serde_norway::from_str(&String::from_utf8(yaml_out).unwrap()).unwrap();
-    assert_eq!(yaml_parsed, parsed);
 
     // Invalid flag -> exit 2
     let mut bad_out = Vec::new();
@@ -529,8 +505,6 @@ fn config_schema_command_matches_go_java_and_withholds_secret_defaults() {
     assert!(table.contains("orders.api-key"));
     assert!(table.contains("ORDERS_API_KEY"));
     assert!(table.contains("required,secret"));
-    assert!(table.contains("stores.instances.<name>.bucket"));
-    assert!(table.contains("STORES_INSTANCES_<NAME>_BUCKET"));
     assert!(!table.contains("do-not-expose"));
 
     // --json exact Go key shape check via serde_json::Value
@@ -565,22 +539,30 @@ fn config_schema_command_matches_go_java_and_withholds_secret_defaults() {
     assert_eq!(api_entry["required"], true);
     assert_eq!(api_entry["secret"], true);
 
-    let sections_arr = v["sections"].as_array().unwrap();
-    assert_eq!(sections_arr.len(), 1);
-    assert_eq!(sections_arr[0]["path"], "stores");
-    assert_eq!(sections_arr[0]["capability"], "ObjectStore");
-    assert_eq!(sections_arr[0]["defaultDriver"], "s3");
+    assert!(v.get("sections").is_none());
 
-    // --yaml parses cleanly into ConfigSchemaOutput
-    let mut yaml_out = Vec::new();
+    // --json parses back into ConfigSchemaOutput
+    let doc: ConfigSchemaOutput = serde_json::from_str(&json_text).unwrap();
+    let expected: Vec<_> = schemas
+        .iter()
+        .cloned()
+        .map(|mut s| {
+            s.env_default = None; // not part of the JSON document
+            s
+        })
+        .collect();
+    assert_eq!(doc.settings, expected);
+
+    // --env is the commented .env example; a secret's line is empty
+    let mut env_out = Vec::new();
     let code = app
-        .run_declaration_command("config-schema", vec!["--yaml".to_owned()], &mut yaml_out)
+        .run_declaration_command("config-schema", vec!["--env".to_owned()], &mut env_out)
         .unwrap();
     assert_eq!(code, ExitCode::SUCCESS);
-    let yaml_doc: ConfigSchemaOutput =
-        serde_norway::from_str(&String::from_utf8(yaml_out).unwrap()).unwrap();
-    assert_eq!(yaml_doc.settings, schemas);
-    assert_eq!(yaml_doc.sections.len(), 1);
+    let env_text = String::from_utf8(env_out).unwrap();
+    assert!(env_text.contains("# ORDERS_PORT=8080\n"));
+    assert!(env_text.contains("# ORDERS_API_KEY=\n"));
+    assert!(!env_text.contains("do-not-expose"));
 }
 
 #[test]

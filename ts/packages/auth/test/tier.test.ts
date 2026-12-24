@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync, sign as cryptoSign } from "node:crypto";
 import { describe, it } from "node:test";
+import type { Logger } from "@seroni/core";
 import { TestClient, compileApp, json, route } from "@seroni/http";
 import { FakeClock } from "@seroni/testing";
 import {
@@ -101,5 +102,42 @@ describe("tier reaches the Context (operators-only gates)", () => {
       });
       assert.equal(session.status, status, `session tier ${String(tier)}`);
     }
+  });
+});
+
+// A token requested without scopes carries roles alone. When they are mapped to nothing the log says
+// why the caller is refused, once for each principal.
+describe("roles that give no permissions", () => {
+  it("are explained once for each principal", async () => {
+    const clock = new FakeClock(nowSec * 1000);
+    const warnings: unknown[] = [];
+    const note = (): void => {};
+    const logger = { debug: note, info: note, error: note, warn: (_m: string, f?: unknown) => void warnings.push(f) };
+    const resolver = new BearerContextResolver({
+      verifier: new JwtVerifier({ issuer: ISSUER, audience: ISSUER, jwks: JwksCache.fromStatic([pub]), clock }),
+      logger: logger as unknown as Logger,
+    });
+    const app = compileApp({
+      clock,
+      resolver,
+      routes: [route({ method: "GET", path: "/api/me", auth: { context: true }, handler: async () => json(200, {}) })],
+    });
+    assert.ok(app.ok);
+    const tc = new TestClient(app.value.handler);
+    for (const [sub, scope, roles] of [
+      ["prn_ROLES", "", ["other:clerk"]],
+      ["prn_ROLES", "", ["other:clerk"]],
+      ["prn_SECOND", "", ["other:clerk"]],
+      ["prn_SCOPED", "orders:order:read", ["other:clerk"]],
+      ["prn_NEITHER", "", []],
+    ] as const) {
+      const claims = { iss: ISSUER, aud: ISSUER, sub, type: "SERVICE", clients: ["*"], token_use: "api", iat: nowSec - 10, exp: nowSec + 600 };
+      const Authorization = `Bearer ${jwt({ ...claims, scope, roles })}`;
+      assert.equal((await tc.send({ method: "GET", path: "/api/me", headers: { Authorization } })).status, 200);
+    }
+    assert.deepEqual(warnings, [
+      { token_principal: "prn_ROLES", token_roles: ["other:clerk"] },
+      { token_principal: "prn_SECOND", token_roles: ["other:clerk"] },
+    ]);
   });
 });

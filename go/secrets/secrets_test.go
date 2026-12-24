@@ -48,11 +48,11 @@ func (s *syncBuffer) Write(p []byte) (int, error) {
 func (s *syncBuffer) String() string { s.mu.Lock(); defer s.mu.Unlock(); return s.b.String() }
 
 // build starts an application and builds the resolver with the stores given; the logger records.
-func build(t *testing.T, env map[string]string, clock fw.Clock, yaml string, opts ...secrets.BuildOption) (*secrets.Resolver, *syncBuffer, error) {
+func build(t *testing.T, env map[string]string, clock fw.Clock, dotenv string, opts ...secrets.BuildOption) (*secrets.Resolver, *syncBuffer, error) {
 	t.Helper()
 	dir := t.TempDir()
-	if yaml != "" {
-		if err := os.WriteFile(filepath.Join(dir, "application.yaml"), []byte(yaml), 0o600); err != nil {
+	if dotenv != "" {
+		if err := os.WriteFile(filepath.Join(dir, ".env"), []byte(dotenv), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -730,12 +730,12 @@ func TestACustomStoreFactoryIsUsedAsGiven(t *testing.T) {
 func TestALeftoverSecretsSectionFailsStartUpNamingTheCode(t *testing.T) {
 	t.Parallel()
 	r := newRig(t, nil)
-	yaml := "secrets:\n  default: files\n  instances:\n    files: { driver: file, directory: /run/secrets }\n"
-	_, _, err := build(t, nil, nil, yaml, secrets.WithStore("files", secrets.File(r.root)))
+	dotenv := "SECRETS_DEFAULT=files\nSECRETS_INSTANCES_FILES_DRIVER=file\nSECRETS_INSTANCES_FILES_DIRECTORY=/run/secrets\n"
+	_, _, err := build(t, nil, nil, dotenv, secrets.WithStore("files", secrets.File(r.root)))
 	if err == nil {
 		t.Fatal("a leftover secrets section was accepted")
 	}
-	for _, want := range []string{"secrets.default", "moved to code", "secrets.WithStore", "secrets.instances.files.driver"} {
+	for _, want := range []string{"SECRETS_DEFAULT", "moved to code", "secrets.WithStore", "SECRETS_INSTANCES_FILES_DRIVER"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("startup error lacks %q:\n%v", want, err)
 		}
@@ -750,8 +750,8 @@ func TestALeftoverSecretsSectionFailsStartUpNamingTheCode(t *testing.T) {
 func TestAMisspeltSecretsKeyFails(t *testing.T) {
 	t.Parallel()
 	r := newRig(t, nil)
-	_, _, err := build(t, nil, nil, "secrets:\n  verbose: true\n", secrets.WithStore("files", secrets.File(r.root)))
-	if err == nil || !strings.Contains(err.Error(), "secrets.verbose") {
+	_, _, err := build(t, nil, nil, "SECRETS_VERBOSE=true\n", secrets.WithStore("files", secrets.File(r.root)))
+	if err == nil || !strings.Contains(err.Error(), "SECRETS_VERBOSE") {
 		t.Fatalf("%v", err)
 	}
 }

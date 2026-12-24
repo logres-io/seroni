@@ -43,10 +43,10 @@ class SettingStatusTest {
 
   @Test
   void aSecretFromAFileNamesTheFileAndStillHasNoValue() throws IOException {
-    Files.writeString(dir.resolve("application.yaml"), "api:\n  token: tok-123456\n");
+    Files.writeString(dir.resolve(".env.local"), "API_TOKEN=tok-123456\n");
     Config c = load(Map.of(), Setting.secret("api.token"));
     SettingStatus st = status(c, "api.token");
-    assertThat(st.source()).contains("application.yaml");
+    assertThat(st.source()).contains(".env.local");
     assertThat(st.value()).isNull();
     assertThat(c.statuses().toString()).doesNotContain("tok-123456");
   }

@@ -44,7 +44,7 @@ class LocksDemoTest {
 
   @Test
   void startsWithAllThreeLockInstancesAndTakesALockOnEach() throws Exception {
-    AppOptions opts = AppOptions.builder().configDirectory(Path.of("config")).environment(env()).build();
+    AppOptions opts = AppOptions.builder().configDirectory(Path.of("")).environment(env()).build();
     try (Running<Locks> app = LocksDemo.start(opts)) {
       List<String> report = LocksDemo.run(app);
       assertThat(report.get(0)).startsWith("main: completed with token ");
@@ -66,7 +66,7 @@ class LocksDemoTest {
             "DATABASE_INSTANCES_MAIN_PASSWORD", "x",
             "DATABASE_INSTANCES_MAIN_POOL_CONNECT_TIMEOUT", "1s",
             "REDIS_INSTANCES_DEFAULT_URL", redis.url());
-    AppOptions opts = AppOptions.builder().configDirectory(Path.of("config")).environment(bad).build();
+    AppOptions opts = AppOptions.builder().configDirectory(Path.of("")).environment(bad).build();
     Throwable t = catchThrowable(() -> LocksDemo.start(opts));
     assertThat(t).isInstanceOf(StartupException.class);
     assertThat(t.getMessage()).contains("database.instances.main").contains("cannot connect");

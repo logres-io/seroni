@@ -52,18 +52,13 @@ class CallersConnectionTest {
   @BeforeEach
   void start() throws IOException {
     pg.reset();
-    Files.writeString(
-        dir.resolve("application.yaml"),
-        """
-        database:
-          default: main
-          instances:
-            main: { url: %1$s, username: %2$s, password: %3$s, pool: { max: 4 } }
-            other: { url: %1$s, username: %2$s, password: %3$s, pool: { max: 4 }, migrate: false }
-        """
-            .formatted(pg.jdbcUrl(), pg.username(), pg.password()));
+    pg.writeEnvFilesWith(
+        dir,
+        "DATABASE_INSTANCES_MAIN_POOL_MAX=4\nDATABASE_INSTANCES_OTHER_POOL_MAX=4\nDATABASE_INSTANCES_OTHER_MIGRATE=false\n",
+        "main",
+        "other");
     App fw = App.create("app", AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
-    Databases.declare(fw);
+    Databases.declare(fw, "main", "other");
     app = fw.start(Databases::build);
     main = app.services().get("main");
     other = app.services().get("other");

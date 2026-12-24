@@ -18,14 +18,17 @@ make run                           # APP_ENV=local, on http://localhost:18091
 
 `logres init --framework` creates the application, its service account and its login client (with
 `http://localhost:18091/auth/callback`), a database `sample_app` in logres's PostgreSQL, and writes
-every value the service needs to `config/secrets.local.yaml`, which is git-ignored and refuses to be
-written otherwise. `config/application-local.yaml` switches the platform on for `make run`. Sign in
+every value the service needs to `.env.local`, which is git-ignored and refuses to be written
+otherwise. `make run` switches the platform on (`LOGRES_ENABLED=true`). Sign in
 with the administrator `logres init` printed, and give yourself a role of this application on the
 platform's console (`sample-app:editor` to open and close, `sample-app:admin` for the admin area).
 The roles exist on the platform after the first `go run . sync`, which `make run` does not do.
 
-To use a PostgreSQL of your own instead, pass `--no-app-db` and set `database.instances.main.*` in
-`config/secrets.local.yaml` (the keys are in `config/secrets.local.example.yaml`).
+To use a PostgreSQL of your own instead, pass `--no-app-db` and set `DATABASE_INSTANCES_MAIN_URL`,
+`DATABASE_INSTANCES_MAIN_USERNAME` and `DATABASE_INSTANCES_MAIN_PASSWORD` in `.env.local`. Every
+setting is a line of `.env.example`; `.env` holds the committed ones. Both files are read only when
+`APP_ENV` is `local` or `test`: a deployment gives its values as environment variables, and the
+image does not hold the files (`.dockerignore`).
 
 `make check` runs everything CI runs, with no platform and no Docker: the tests start an embedded
 PostgreSQL of their own.

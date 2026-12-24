@@ -81,8 +81,8 @@ class CircuitBreakerModuleTest {
     return "http://127.0.0.1:" + server.getAddress().getPort();
   }
 
-  Running<Services> app(String yaml) throws IOException {
-    Files.writeString(dir.resolve("application.yaml"), yaml);
+  Running<Services> app(String env) throws IOException {
+    Files.writeString(dir.resolve(".env"), env);
     App fw = App.create("test", AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
     ServiceClients.declare(fw);
     return fw.start(boot -> new Services(ServiceClients.build(boot), boot.unavailability()));

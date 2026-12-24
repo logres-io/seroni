@@ -5,7 +5,6 @@ use std::fmt;
 use std::marker::PhantomData;
 
 use super::key::Key;
-use super::raw::Raw;
 use super::status::is_credential_key;
 use super::types::SettingType;
 
@@ -229,8 +228,9 @@ pub(crate) trait ErasedSetting: Send + Sync {
     fn legacy_keys(&self) -> &'static [Key];
     fn describe(&self) -> String;
     fn default_display(&self) -> Option<String>;
+    fn default_text(&self) -> Option<String>;
     fn range(&self) -> Option<&'static str>;
-    fn resolve(&self, raw: Option<&Raw>) -> Resolved;
+    fn resolve(&self, text: Option<&str>) -> Resolved;
 }
 
 impl<T: SettingType, P: 'static> ErasedSetting for Setting<T, P> {
@@ -258,12 +258,18 @@ impl<T: SettingType, P: 'static> ErasedSetting for Setting<T, P> {
         }
         self.default.map(|c| T::from_const(c).display_value())
     }
+    fn default_text(&self) -> Option<String> {
+        if T::SECRET || is_credential_key(self.key.as_str()) {
+            return None;
+        }
+        self.default.map(|c| T::from_const(c).text_value())
+    }
     fn range(&self) -> Option<&'static str> {
         self.range
     }
-    fn resolve(&self, raw: Option<&Raw>) -> Resolved {
-        match raw {
-            Some(raw) => match T::parse(raw) {
+    fn resolve(&self, text: Option<&str>) -> Resolved {
+        match text {
+            Some(text) => match T::parse(text) {
                 Ok(v) => {
                     let display = v.display_value();
                     Resolved::Value {

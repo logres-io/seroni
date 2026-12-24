@@ -51,7 +51,7 @@ type rig struct {
 // options of a rig.
 type rigOptions struct {
 	env       map[string]string // extra or overriding environment (a "" value removes the variable)
-	yaml      string            // application.yaml
+	dotenv    string            // the text of .env
 	define    func(d *logres.Declared)
 	register  func(fc *logres.Platform) error // handlers, in the build function
 	buildOpts func(b *fw.Boot) []logres.BuildOption
@@ -111,12 +111,11 @@ func tryRig(t *testing.T, o rigOptions) (*rig, error) {
 		}
 	}
 	dir := t.TempDir()
-	yaml := o.yaml
 	if o.dbURL != "" {
-		yaml += "\ndatabase:\n  instances:\n    main:\n      url: \"" + o.dbURL + "\"\n"
+		env["DATABASE_INSTANCES_MAIN_URL"] = o.dbURL
 	}
-	if yaml != "" {
-		if err := os.WriteFile(filepath.Join(dir, "application.yaml"), []byte(yaml), 0o600); err != nil {
+	if o.dotenv != "" {
+		if err := os.WriteFile(filepath.Join(dir, ".env"), []byte(o.dotenv), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -8,9 +8,9 @@ use seroni_core::health::CheckResult;
 use seroni_core::{AppBuilder, AppName, Boot};
 use seroni_redis::{RedisConnections, RedisModule};
 
-fn app(yaml: &str) -> (AppBuilder, tempfile::TempDir) {
+fn app(dotenv: &str) -> (AppBuilder, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
-    fs::write(dir.path().join("application.yaml"), yaml).unwrap();
+    fs::write(dir.path().join(".env"), dotenv).unwrap();
     let app = AppBuilder::new(AppName::of("redis-test"))
         .config_dir(dir.path())
         .environment(Environment::from_pairs::<&str, &str>([]));
@@ -21,10 +21,10 @@ fn app(yaml: &str) -> (AppBuilder, tempfile::TempDir) {
 async fn connects_pings_and_reports_health() {
     let server = seroni_test::redis().await.unwrap();
     let (mut app, _dir) = app(&format!(
-        "redis:\n  instances:\n    default: {{ url: \"{}\", timeout: 2s }}\n",
+        "REDIS_INSTANCES_DEFAULT_URL=\"{}\"\nREDIS_INSTANCES_DEFAULT_TIMEOUT=2s\n",
         server.url()
     ));
-    let redis = app.module(RedisModule);
+    let redis = app.module(RedisModule::with_instances(["default"]));
     let built = app
         .configure()
         .await
@@ -47,9 +47,9 @@ async fn connects_pings_and_reports_health() {
 #[tokio::test]
 async fn an_instance_that_does_not_answer_fails_start_up_naming_it() {
     let (mut app, _dir) = app(
-        "redis:\n  instances:\n    cache: { url: \"redis://127.0.0.1:1/0\", timeout: 250ms }\n",
+        "REDIS_INSTANCES_CACHE_URL=redis://127.0.0.1:1/0\nREDIS_INSTANCES_CACHE_TIMEOUT=250ms\n",
     );
-    let redis = app.module(RedisModule);
+    let redis = app.module(RedisModule::with_instances(["cache"]));
     let e = app
         .configure()
         .await

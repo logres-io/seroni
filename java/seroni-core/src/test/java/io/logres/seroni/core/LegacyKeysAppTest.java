@@ -39,14 +39,14 @@ class LegacyKeysAppTest {
     return app;
   }
 
-  private void file(String name, String yaml) throws IOException {
-    Files.writeString(dir.resolve(name), yaml);
+  private void file(String name, String text) throws IOException {
+    Files.writeString(dir.resolve(name), text);
   }
 
   @Test
   void aUsedLegacyKeyIsOneWarningThatNamesTheKeysAndTheSourceButNotTheValue() throws IOException {
-    file("application.yaml", "old:\n  name: private-value-1\n");
-    file("application-local.yaml", "old:\n  name: private-value-2\n");
+    file(".env", "OLD_NAME=private-value-1\n");
+    file(".env.local", "OLD_NAME=private-value-2\n");
     try (LogCapture log = LogCapture.start();
         Running<?> running = app(Map.of("OLD_NAME", "private-value-3"), new ByteArrayOutputStream()).startAction(b -> {})) {
       assertThat(running.config().get(NAME)).isEqualTo("private-value-3");
@@ -60,7 +60,7 @@ class LegacyKeysAppTest {
 
   @Test
   void nothingLegacyIsNoWarning() throws IOException {
-    file("application.yaml", "new:\n  name: canonical\n");
+    file(".env", "NEW_NAME=canonical\n");
     try (LogCapture log = LogCapture.start();
         Running<?> running = app(Map.of(), new ByteArrayOutputStream()).startAction(b -> {})) {
       assertThat(running.config().get(NAME)).isEqualTo("canonical");
@@ -70,7 +70,7 @@ class LegacyKeysAppTest {
 
   @Test
   void aStartUpThatFailsWritesNoLegacyWarning() throws IOException {
-    file("application.yaml", "old:\n  name: x\nnew:\n  nonsense: 1\n");
+    file(".env", "OLD_NAME=x\nNEW_NONSENSE=1\n");
     try (LogCapture log = LogCapture.start()) {
       Throwable t = catchThrowable(() -> app(Map.of(), new ByteArrayOutputStream()).startAction(b -> {}));
       assertThat(t).isInstanceOf(StartupException.class);
@@ -80,13 +80,12 @@ class LegacyKeysAppTest {
 
   @Test
   void anUnknownKeyUnderTheLegacyComponentFailsStartUp() throws IOException {
-    file("application.yaml", "old:\n  nonsense: 1\n");
+    file(".env", "OLD_NONSENSE=1\n");
     Throwable t = catchThrowable(() -> app(Map.of(), new ByteArrayOutputStream()).startAction(b -> {}));
     assertThat(t).isInstanceOf(StartupException.class);
     assertThat(((StartupException) t).problems()).singleElement().satisfies(p -> {
-      assertThat(p.key()).isEqualTo("old.nonsense");
       assertThat(p.module()).isEqualTo("mine");
-      assertThat(p.message()).contains("legacy component 'old'").contains("old.name");
+      assertThat(p.message()).contains("OLD_NONSENSE").contains("unknown setting").contains("OLD_NAME");
     });
   }
 

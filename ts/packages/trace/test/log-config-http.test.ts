@@ -141,10 +141,10 @@ describe("TracingModule config parsing and buildTracing", () => {
   });
 
   it("reads Go's keys only, with OpenTelemetry's variables as the endpoint's fallback", async () => {
-    const resolve = async (env: Record<string, string>, yaml = "") => {
+    const resolve = async (env: Record<string, string>, dotenv = "") => {
       const app = App.declare({
         name: "orders",
-        fs: memoryFileSystem(yaml === "" ? {} : { "config/application.yaml": yaml }),
+        fs: memoryFileSystem(dotenv === "" ? {} : { ".env": dotenv }),
         env: mapEnv({ APP_ENV: "test", ...env }),
       });
       const handles = app.module(TracingModule);
@@ -176,9 +176,9 @@ describe("TracingModule config parsing and buildTracing", () => {
     );
 
     for (const old of ["enabled", "endpoint", "export-interval", "max-queue", "sample-rate", "service-name"]) {
-      const r = await resolve({}, `tracing:\n  ${old}: "1"\n`);
+      const r = await resolve({}, `TRACING_${old.toUpperCase().replace(/-/g, "_")}=1\n`);
       assert.ok(!r.ok, old);
-      assert.match(formatStartupError(r.error), new RegExp(`key 'tracing\\.${old}' .*unknown key`));
+      assert.match(formatStartupError(r.error), new RegExp(`TRACING_${old.toUpperCase().replace(/-/g, "_")}: unknown setting`));
     }
     for (const [env, text] of [
       ["TRACING_SAMPLE_RATIO", /must be a number from 0 to 1, was x/],

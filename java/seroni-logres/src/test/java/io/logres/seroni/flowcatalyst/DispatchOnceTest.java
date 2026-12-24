@@ -58,14 +58,7 @@ class DispatchOnceTest {
     pg.reset();
     pg.execute("CREATE TABLE invoices_sent (job_id text NOT NULL)");
     platform = FakePlatform.start();
-    Files.writeString(
-        dir.resolve("application.yaml"),
-        """
-        database:
-          instances:
-            main: { url: %s, username: %s, password: %s }
-        """
-            .formatted(pg.jdbcUrl(), pg.username(), pg.password()));
+    pg.writeEnvFiles(dir, "main");
   }
 
   @AfterEach

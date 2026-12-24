@@ -147,15 +147,7 @@ class WorkflowTokensVectorTest {
     String dbName = "tokensvec_" + DB_SEQ.incrementAndGet();
     pg.createDatabase(dbName);
     String url = pg.jdbcUrl(dbName);
-    Files.writeString(
-        dir.resolve("application.yaml"),
-        """
-        database:
-          default: main
-          instances:
-            main: { url: %s, username: %s, password: %s }
-        """
-            .formatted(url, pg.username(), pg.password()));
+    pg.writeEnvFilesAt(dir, "main", url, "");
     AtomicReference<Instant> time = new AtomicReference<>(T0);
     List<String> out = new ArrayList<>();
     Def def = define(c.get("kind").asString());

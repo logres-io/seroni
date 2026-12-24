@@ -67,11 +67,11 @@ type result struct {
 	run     *fw.Running
 }
 
-// start declares the module, writes application.yaml and builds in a started application.
-func start(t *testing.T, yaml string, env map[string]string) (result, error) {
+// start declares the module, writes .env and builds in a started application.
+func start(t *testing.T, dotenv string, env map[string]string) (result, error) {
 	t.Helper()
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "application.yaml"), []byte(yaml), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte(dotenv), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	e := map[string]string{"APP_ENV": "test"}
@@ -227,28 +227,28 @@ func TestTheEngineSettingIsConfigurationWithItsDefaultAndRange(t *testing.T) {
 		_, err := start(t, "", map[string]string{"HTTP_CLIENT_MAX_CONNECTIONS_PER_HOST": bad})
 		mustContain(t, err, "http-client.max-connections-per-host")
 	}
-	_, err := start(t, "http-client:\n  max-connections-per-host: 2000\n", nil)
-	mustContain(t, err, "http-client.max-connections-per-host", "must be 1 to 1000", "application.yaml")
+	_, err := start(t, "HTTP_CLIENT_MAX_CONNECTIONS_PER_HOST=2000\n", nil)
+	mustContain(t, err, "http-client.max-connections-per-host", "must be 1 to 1000", ".env")
 }
 
 func TestAMisspeltHTTPClientKeyFailsAndEventLoopsIsNotAKey(t *testing.T) {
-	_, err := start(t, "http-client:\n  max-connection-per-host: 3\n", nil)
-	mustContain(t, err, "http-client.max-connection-per-host", "max-connections-per-host")
-	_, err = start(t, "http-client:\n  event-loops: 2\n", nil)
-	mustContain(t, err, "http-client.event-loops", "unknown")
+	_, err := start(t, "HTTP_CLIENT_MAX_CONNECTION_PER_HOST=3\n", nil)
+	mustContain(t, err, "HTTP_CLIENT_MAX_CONNECTION_PER_HOST", "HTTP_CLIENT_MAX_CONNECTIONS_PER_HOST")
+	_, err = start(t, "HTTP_CLIENT_EVENT_LOOPS=2\n", nil)
+	mustContain(t, err, "HTTP_CLIENT_EVENT_LOOPS", "unknown")
 }
 
 func TestRemovedHTTPClientsSectionFailsStartUpNamingRegister(t *testing.T) {
 	cases := map[string]string{
-		"http-clients.default":                     "http-clients:\n  default: billing\n",
-		"http-clients.instances.billing.base-url":  "http-clients:\n  instances:\n    billing:\n      base-url: https://billing.example.com\n",
-		"http-clients.instances.billing.auth.type": "http-clients:\n  instances:\n    billing:\n      auth:\n        type: bearer\n",
-		"http-clients.verbose":                     "http-clients:\n  verbose: true\n",
+		"HTTP_CLIENTS_DEFAULT":                     "HTTP_CLIENTS_DEFAULT=billing\n",
+		"HTTP_CLIENTS_INSTANCES_BILLING_BASE_URL":  "HTTP_CLIENTS_INSTANCES_BILLING_BASE_URL=https://billing.example.com\n",
+		"HTTP_CLIENTS_INSTANCES_BILLING_AUTH_TYPE": "HTTP_CLIENTS_INSTANCES_BILLING_AUTH_TYPE=bearer\n",
+		"HTTP_CLIENTS_VERBOSE":                     "HTTP_CLIENTS_VERBOSE=true\n",
 	}
-	for key, yaml := range cases {
-		t.Run(key, func(t *testing.T) {
-			_, err := start(t, yaml, nil)
-			mustContain(t, err, key, "moved to code", "clients.Register")
+	for name, dotenv := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, err := start(t, dotenv, nil)
+			mustContain(t, err, name, "moved to code", "clients.Register")
 		})
 	}
 }

@@ -1,5 +1,5 @@
 //! The locks demo as a library, so its test builds the same application `main` runs: three lock
-//! instances (database, Redis, memory) from `config/application.yaml`, a background loop gated by
+//! instances (database, Redis, memory) from `.env`, a background loop gated by
 //! the default lock, and a report of one `with_lock` per instance.
 
 use std::sync::{Arc, Mutex, PoisonError};
@@ -59,7 +59,7 @@ impl Journal {
 }
 
 /// The modules' handles.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct Declared {
     database: DatabaseDeclared,
     redis: RedisDeclared,
@@ -70,8 +70,8 @@ pub struct Declared {
 /// Adds the modules.
 pub fn declare(app: &mut AppBuilder) -> Declared {
     Declared {
-        database: app.module(DatabaseModule),
-        redis: app.module(RedisModule),
+        database: app.module(DatabaseModule::default()),
+        redis: app.module(RedisModule::with_instances(["default"])),
         _locks: app.module(LocksModule),
         redis_prefix: app.module(DemoSettingsModule),
     }

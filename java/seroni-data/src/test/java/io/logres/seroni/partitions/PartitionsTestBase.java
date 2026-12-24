@@ -162,20 +162,24 @@ abstract class PartitionsTestBase {
   }
 
   Started start(Cfg c) throws IOException {
-    String yaml =
-        """
-        database:
-          default: main
-          instances:
-            main: { url: "%s", username: %s, password: %s, pool: { max: %d, min-idle: 1 } }
-        """
-            .formatted(mainUrl == null ? pg.jdbcUrl() : mainUrl, pg.username(), pg.password(), poolMax);
+    String url = mainUrl == null ? pg.jdbcUrl() : mainUrl;
+    String pool = "_POOL_MAX=" + poolMax + "\nDATABASE_INSTANCES_%s_POOL_MIN_IDLE=1\n";
+    pg.writeEnvFilesAt(
+        dir,
+        "main",
+        url,
+        "DATABASE_INSTANCES_MAIN" + pool.formatted("MAIN")
+            + (otherDatabase
+                ? "DATABASE_INSTANCES_OTHER" + pool.formatted("OTHER")
+                    + "DATABASE_INSTANCES_OTHER_URL=" + pg.jdbcUrl("other") + "\n"
+                    + "DATABASE_INSTANCES_OTHER_USERNAME=" + pg.username() + "\n"
+                : ""));
     if (otherDatabase) {
-      yaml +=
-          "    other: { url: \"%s\", username: %s, password: %s, pool: { max: %d, min-idle: 1 } }\n"
-              .formatted(pg.jdbcUrl("other"), pg.username(), pg.password(), poolMax);
+      Files.writeString(
+          dir.resolve(".env.local"),
+          "DATABASE_INSTANCES_MAIN_PASSWORD=" + pg.password() + "\nDATABASE_INSTANCES_OTHER_PASSWORD="
+              + pg.password() + "\n");
     }
-    Files.writeString(dir.resolve("application.yaml"), yaml, StandardCharsets.UTF_8);
     App fw =
         App.create(
             "app",
@@ -184,7 +188,11 @@ abstract class PartitionsTestBase {
                 .environment(Map.of("APP_ENV", "test"))
                 .instantSource(clock)
                 .build());
-    Databases.declare(fw);
+    if (otherDatabase) {
+      Databases.declare(fw, "main", "other");
+    } else {
+      Databases.declare(fw, "main");
+    }
     if (c.store != null) {
       ObjectStores.declare(fw);
     }

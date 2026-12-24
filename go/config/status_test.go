@@ -18,7 +18,7 @@ func TestStatusesSayWhereEachValueCameFromAndShowOnlyWhatIsSafe(t *testing.T) {
 	config.Declare(d, config.String("svc.api-token", "Looks like a credential, is text."))
 	config.Declare(d, config.URL("svc.endpoint", "An endpoint."))
 	config.Declare(d, config.StringList("svc.tags", "Tags."))
-	dir := files(t, map[string]string{"application.yaml": "svc:\n  name: orders\n"})
+	dir := files(t, map[string]string{".env": "SVC_NAME=orders\n"})
 	v, problems := load(t, dir, map[string]string{
 		"SVC_KEY": "hunter2", "SVC_API_TOKEN": "tok-123", "SVC_ENDPOINT": "https://u:p@host.example:8443/v1?token=abc#frag", "SVC_TAGS": "a,b",
 	}, d.decls...)
@@ -33,7 +33,7 @@ func TestStatusesSayWhereEachValueCameFromAndShowOnlyWhatIsSafe(t *testing.T) {
 		withheld bool
 	}
 	wants := map[string]want{
-		"svc.name":      {config.StateSet, dir + "/application.yaml", "orders", true, false},
+		"svc.name":      {config.StateSet, dir + "/.env", "orders", true, false},
 		"svc.timeout":   {config.StateDefault, "default", "PT1M30S", true, false},
 		"svc.unset":     {config.StateUnset, "not set", "", false, false},
 		"svc.key":       {config.StateSet, "environment variable SVC_KEY", "", false, true},

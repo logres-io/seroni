@@ -25,24 +25,23 @@ const BEARER = "bearer-token-hunter3";
 const CLIENT_SECRET = "client-secret-hunter4";
 const clock = FakeClock.atIso("2026-12-17T10:00:00Z");
 
+// .env.local, which is where secrets go
 const BASE = [
-  "logres:",
-  "  base-url: https://platform.example.test",
-  "  application: orders",
-  "  client-id: orders-sa",
-  `  client-secret: ${CLIENT_SECRET}`,
-  "  receivers:",
-  `    signing-secret: ${SIGN}`,
+  "LOGRES_BASE_URL=https://platform.example.test",
+  "LOGRES_APPLICATION=orders",
+  "LOGRES_CLIENT_ID=orders-sa",
+  `LOGRES_CLIENT_SECRET=${CLIENT_SECRET}`,
+  `LOGRES_RECEIVERS_SIGNING_SECRET=${SIGN}`,
   "",
 ].join("\n");
 
 async function configure(
-  yaml: string,
+  dotenv: string,
   env: Record<string, string> = {},
 ): Promise<{ ok: true; configured: Configured; mod: FlowCatalystDeclared } | { ok: false; text: string; problems: number }> {
   const app = App.declare({
     name: "fctest",
-    fs: memoryFileSystem({ "config/application.yaml": yaml }),
+    fs: memoryFileSystem({ ".env.local": dotenv }),
     env: memoryEnvironment({ APP_ENV: "test", ...env }),
     logger: noopLogger(),
     clock,
@@ -94,8 +93,7 @@ describe("FlowCatalystModule", () => {
   });
 
   it("the receivers refuse an unsigned and a badly signed delivery, and accept a good signature", async () => {
-    const yaml = BASE.replace(`    signing-secret: ${SIGN}\n`, `    signing-secret: ${SIGN}\n    bearer-token: ${BEARER}\n    path: /hooks\n`);
-    const c = await configure(yaml);
+    const c = await configure(`${BASE}LOGRES_RECEIVERS_BEARER_TOKEN=${BEARER}\nLOGRES_RECEIVERS_PATH=/hooks\n`);
     if (!c.ok) return assert.fail(c.text);
     const built = c.mod.build(c.configured.boot, opts([]));
     if (!built.ok) return assert.fail(formatStartupError(built.error));
@@ -148,7 +146,7 @@ describe("FlowCatalystModule", () => {
   });
 
   it("require-signature defaults to true: with no signing secret every delivery is refused even before start-up refuses the handlers", async () => {
-    const c = await configure(BASE.replace(`    signing-secret: ${SIGN}\n`, "    path: /fc\n"));
+    const c = await configure(BASE.replace(`LOGRES_RECEIVERS_SIGNING_SECRET=${SIGN}\n`, "LOGRES_RECEIVERS_PATH=/fc\n"));
     if (!c.ok) return assert.fail(c.text);
     const built = c.mod.build(c.configured.boot, opts([]));
     if (!built.ok) return assert.fail(formatStartupError(built.error));
@@ -161,7 +159,7 @@ describe("FlowCatalystModule", () => {
   });
 
   it("require-signature false lets an unsigned delivery past the gate", async () => {
-    const c = await configure(BASE.replace("  receivers:\n", "  receivers:\n    require-signature: false\n"));
+    const c = await configure(`${BASE}LOGRES_RECEIVERS_REQUIRE_SIGNATURE=false\n`);
     if (!c.ok) return assert.fail(c.text);
     const built = c.mod.build(c.configured.boot, opts([]));
     if (!built.ok) return assert.fail(formatStartupError(built.error));
@@ -173,7 +171,7 @@ describe("FlowCatalystModule", () => {
     assert.equal(r.status, 400);
   });
 
-  it("env overrides YAML; the platform base URL and client reach the token endpoint", async () => {
+  it("env overrides the file; the platform base URL and client reach the token endpoint", async () => {
     const seen: string[] = [];
     const c = await configure(BASE, { LOGRES_APPLICATION: "billing" });
     if (!c.ok) return assert.fail(c.text);
@@ -187,7 +185,7 @@ describe("FlowCatalystModule", () => {
   });
 
   it("disabled: nothing is required, no routes, sync exits 2", async () => {
-    const c = await configure("logres:\n  enabled: false\n");
+    const c = await configure("LOGRES_ENABLED=false\n");
     if (!c.ok) return assert.fail(c.text);
     const built = c.mod.build(c.configured.boot, opts([]));
     assert.equal(built.ok, true);
@@ -213,23 +211,19 @@ describe("FlowCatalystModule", () => {
 
   it("refuses bad values: ranges, path, target URL, application; unknown key; never echoing a secret", async () => {
     const bad = [
-      "logres:",
-      "  base-url: ftp://x",
-      "  application: Orders",
-      "  client-id: sa",
-      `  client-secret: ${CLIENT_SECRET}`,
-      "  subscription-target-base-url: nope",
-      "  timeout: 0s",
-      "  outbox:",
-      "    stale-after: 0s",
-      "  receivers:",
-      "    path: hooks/",
-      "    job-lock-lease: 500ms",
-      "    completion-retry-delay: 2m",
-      "    dispatch-timeout: 0s",
-      "    dispatch:",
-      "      signing-secret: other-hunter5",
-      "  extra: 1",
+      "LOGRES_BASE_URL=ftp://x",
+      "LOGRES_APPLICATION=Orders",
+      "LOGRES_CLIENT_ID=sa",
+      `LOGRES_CLIENT_SECRET=${CLIENT_SECRET}`,
+      "LOGRES_SUBSCRIPTION_TARGET_BASE_URL=nope",
+      "LOGRES_TIMEOUT=0s",
+      "LOGRES_OUTBOX_STALE_AFTER=0s",
+      "LOGRES_RECEIVERS_PATH=hooks/",
+      "LOGRES_RECEIVERS_JOB_LOCK_LEASE=500ms",
+      "LOGRES_RECEIVERS_COMPLETION_RETRY_DELAY=2m",
+      "LOGRES_RECEIVERS_DISPATCH_TIMEOUT=0s",
+      "LOGRES_RECEIVERS_DISPATCH_SIGNING_SECRET=other-hunter5",
+      "LOGRES_EXTRA=1",
       "",
     ].join("\n");
     const c = await configure(bad);
@@ -240,19 +234,19 @@ describe("FlowCatalystModule", () => {
       assert.match(c.text, /logres\.receivers\.path' .*must be a path of literal segments/);
       assert.match(c.text, /receivers\.job-lock-lease' .*must be 1s to 24h/);
       assert.match(c.text, /receivers\.completion-retry-delay' .*must be 0s to 1m/);
-      assert.match(c.text, /logres\.extra' .*unknown key: component 'logres'/);
+      assert.match(c.text, /LOGRES_EXTRA: unknown setting; the closest declared names are LOGRES_/);
       assert.equal(c.text.includes(CLIENT_SECRET) || c.text.includes("hunter5"), false);
       assert.equal(c.problems >= 6, true);
     }
     const ok1 = await configure(
       bad
-        .replace("timeout: 0s", "timeout: 5s")
-        .replace("stale-after: 0s", "stale-after: 1m")
-        .replace("path: hooks/", "path: /fc")
-        .replace("job-lock-lease: 500ms", "job-lock-lease: 1s")
-        .replace("completion-retry-delay: 2m", "completion-retry-delay: 0s")
-        .replace("dispatch-timeout: 0s", "dispatch-timeout: 1s")
-        .replace("  extra: 1\n", ""),
+        .replace("LOGRES_TIMEOUT=0s", "LOGRES_TIMEOUT=5s")
+        .replace("LOGRES_OUTBOX_STALE_AFTER=0s", "LOGRES_OUTBOX_STALE_AFTER=1m")
+        .replace("LOGRES_RECEIVERS_PATH=hooks/", "LOGRES_RECEIVERS_PATH=/fc")
+        .replace("JOB_LOCK_LEASE=500ms", "JOB_LOCK_LEASE=1s")
+        .replace("COMPLETION_RETRY_DELAY=2m", "COMPLETION_RETRY_DELAY=0s")
+        .replace("DISPATCH_TIMEOUT=0s", "DISPATCH_TIMEOUT=1s")
+        .replace("LOGRES_EXTRA=1\n", ""),
     );
     if (!ok1.ok) return assert.fail(ok1.text);
     const built = ok1.mod.build(ok1.configured.boot, opts([]));

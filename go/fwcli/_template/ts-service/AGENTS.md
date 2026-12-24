@@ -9,7 +9,7 @@ Sample Title (`sample-app`) is a TypeScript service on the Seroni framework, mad
   `usecases.ts`, `api.ts` (typed operations in route groups), `pages.ts` (its pages), `admin.ts` (its
   admin section: operation and page), `review.ts` (the review timer's receiver), `module.ts` (its
   migrations). A second aggregate is a second folder beside it (skill `flowcatalyst-application-layout`).
-- `migrations/`, `config/`, `i18n/` (the pages' words), `test/`; `web/openapi.json` is generated.
+- `migrations/`, `i18n/` (the pages' words), `test/`; `.env` holds the settings of a developer's machine and the tests (`.env.example` lists every setting); `web/openapi.json` is generated.
 
 ## Commands
 
@@ -44,7 +44,7 @@ Sample Title (`sample-app`) is a TypeScript service on the Seroni framework, mad
 - SQL is `defineQueries` with named parameters, every write included, checked by `test/sql.test.ts`.
   Kysely is only for a read whose filters, sorting or paging vary, or a batch insert of a variable
   number of rows; a test runs each form. Never build SQL from text; never edit a released migration.
-- No secret in the repository, a log or an error: values come from the environment or `config/secrets.local.yaml` (only when `APP_ENV` is `local`
+- No secret in the repository, a log or an error: values come from the environment or the git-ignored `.env.local` (`.env` and `.env.local` are read only when `APP_ENV` is `local`
   or `test`). A revealed secret, protected value or signed URL never reaches a log, an error, a span or audit data (`secret-sink`).
 - Pages are built with `h()` and the kit (`@seroni/views`, escaped); raw HTML only through `raw()` (`raw-html`).
 - Types are stripped, not compiled: no `enum`, namespace or parameter property; relative imports end

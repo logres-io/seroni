@@ -49,7 +49,7 @@ class DeclarationCommandTest {
   }
 
   private App createApp() {
-    // a directory with no application.yaml and an environment with nothing in it
+    // a directory with no .env and an environment with nothing in it
     return App.create(
         "decl-test",
         AppOptions.builder().configDirectory(dir.resolve("absent")).environment(Map.of()).build());

@@ -585,9 +585,10 @@ class VertxHttpModuleTest {
   @Test
   void everyHttpKeyInAFileIsReadAndNoneFailsAsRemoved() throws Exception {
     java.nio.file.Files.writeString(
-        dir.resolve("application.yaml"),
-        "http:\n  port: 0\n  max-body-bytes: 100\n  request-timeout: 30s\n  shutdown-grace: 1s\n"
-            + "  metrics: { enabled: true, bearer-token: t }\n");
+        dir.resolve(".env"),
+        "HTTP_PORT=0\nHTTP_MAX_BODY_BYTES=100\nHTTP_REQUEST_TIMEOUT=30s\nHTTP_SHUTDOWN_GRACE=1s\n"
+            + "HTTP_METRICS_ENABLED=true\n");
+    java.nio.file.Files.writeString(dir.resolve(".env.local"), "HTTP_METRICS_BEARER_TOKEN=t\n");
     try (var app = Apps.start(dir, Map.of(), r -> r.post("/in", req -> Response.ok(Map.of("n", req.bodyBytes().length))))) {
       HttpResponse<String> r =
           client.send(
@@ -622,13 +623,12 @@ class VertxHttpModuleTest {
 
   @Test
   void aMisspeltKeyUnderHttpFailsStartUpListingTheKeys() throws Exception {
-    java.nio.file.Files.writeString(dir.resolve("application.yaml"), "http:\n  prot: 9090\n");
+    java.nio.file.Files.writeString(dir.resolve(".env"), "HTTP_PROT=9090\n");
     Throwable t = catchThrowable(() -> Apps.start(dir, Apps.env(), r -> {}).close());
     assertThat(t)
         .isInstanceOf(StartupException.class)
-        .hasMessageContaining("http.prot")
-        .hasMessageContaining("http.port")
-        .hasMessageContaining("http.request-timeout");
+        .hasMessageContaining("HTTP_PROT: unknown setting")
+        .hasMessageContaining("HTTP_PORT");
   }
 
   @Test

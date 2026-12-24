@@ -137,10 +137,10 @@ describe(`database pool (${RUNTIME_NAME})`, () => {
 });
 
 describe(`fw_db_pool_wait_duration_seconds (${RUNTIME_NAME})`, () => {
-  async function connect(yaml: string): Promise<{ dbs: Databases; metrics: MemoryMetrics }> {
+  async function connect(dotenv: string): Promise<{ dbs: Databases; metrics: MemoryMetrics }> {
     const app = App.declare({
       name: "pooltest",
-      fs: memoryFileSystem({ "config/application.yaml": yaml }),
+      fs: memoryFileSystem({ ".env": dotenv }),
       env: memoryEnvironment({ APP_ENV: "test" }),
       logger: noopLogger(),
     });
@@ -167,7 +167,7 @@ describe(`fw_db_pool_wait_duration_seconds (${RUNTIME_NAME})`, () => {
 
   it("times each statement's and each transaction's wait, a refused one included", async () => {
     const { dbs, metrics } = await connect(
-      `database:\n  instances:\n    main: { url: '${pg.baseUrl}', pool: { max: 1, min-idle: 0, connect-timeout: 250ms } }\n`,
+      `DATABASE_INSTANCES_MAIN_URL=${pg.baseUrl}\nDATABASE_INSTANCES_MAIN_POOL_MAX=1\nDATABASE_INSTANCES_MAIN_POOL_MIN_IDLE=0\nDATABASE_INSTANCES_MAIN_POOL_CONNECT_TIMEOUT=250ms\n`,
     );
     const db = dbs.defaultDb();
     const start = waits(metrics);
@@ -204,7 +204,7 @@ describe(`fw_db_pool_wait_duration_seconds (${RUNTIME_NAME})`, () => {
     target.hostname = "127.0.0.1";
     target.port = String(at.port);
     const { dbs, metrics } = await connect(
-      `database:\n  instances:\n    main: { url: '${target.toString()}', pool: { max: 2, min-idle: 0 } }\n`,
+      `DATABASE_INSTANCES_MAIN_URL=${target.toString()}\nDATABASE_INSTANCES_MAIN_POOL_MAX=2\nDATABASE_INSTANCES_MAIN_POOL_MIN_IDLE=0\n`,
     );
     const first = await dbs.defaultDb()._client.begin();
     const before = waits(metrics).sum;

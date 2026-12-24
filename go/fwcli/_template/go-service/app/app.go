@@ -38,9 +38,19 @@ const Application = "sample-app"
 // Title is the application's name as people read it.
 const Title = "Sample Title"
 
+// Defaults are the values that are the same in every deployment (env-files contract section 6): the
+// lowest source the application controls, below .env, .env.local and the environment, so a
+// deployment can still change each. Keys are those of `go run . config-schema`; a secret has no
+// default.
+var Defaults = map[string]string{
+	"logres.application": Application,
+}
+
 // NewApp returns the application. Tests pass options: the environment, the configuration
 // directory, the clock, the output.
-func NewApp(opts ...fw.Option) *fw.App { return fw.New(Application, opts...) }
+func NewApp(opts ...fw.Option) *fw.App {
+	return fw.New(Application, append([]fw.Option{fw.WithDefaults(Defaults)}, opts...)...)
+}
 
 // Declared is what the application declared.
 type Declared struct {

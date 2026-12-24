@@ -412,7 +412,8 @@ async fn postgres_end_to_end_use_cases_outbox_and_review_timer() {
     let platform_url = start_token_endpoint().await;
 
     let mut app = AppBuilder::new(AppName::of(APPLICATION_CODE))
-        .config_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/config"))
+        .defaults(sample_app::app::defaults())
+        .config_dir(env!("CARGO_MANIFEST_DIR"))
         .environment(Environment::from_pairs([
             ("APP_ENV", "test"),
             ("DATABASE_INSTANCES_MAIN_URL", db.jdbc_url.as_str()),

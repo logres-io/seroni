@@ -11,7 +11,7 @@ to this service. The rules for working in it, for people and coding agents, are 
 - `logres` for running against a local Logres platform.
 - Docker (or `FW_TEST_DATABASE_URL`) for running PostgreSQL integration tests via `seroni-test`.
 - `cargo-seroni` for `make check` (the module boundaries) and for checked SQL:
-  `cargo install --locked --git https://github.com/logres-io/seroni --tag rust-v0.14.0 cargo-seroni`.
+  `cargo install --locked --git https://github.com/logres-io/seroni --tag rust-v0.15.0 cargo-seroni`.
 - For changing migrations or checked SQL queries also `sqlx-cli` 0.8.6
   (`cargo install sqlx-cli --version 0.8.6 --locked --no-default-features --features rustls,postgres`).
   Ordinary builds need neither: `.cargo/config.toml` sets `SQLX_OFFLINE = "true"` and reads `.sqlx/`.
@@ -41,14 +41,15 @@ make run                           # APP_ENV=local, on http://localhost:18091
 
 `logres init --framework` creates the application, its service account, its login client (with
 `http://localhost:18091/auth/callback`) and a database `sample_app` in logres's PostgreSQL, and
-writes every value the service needs to `config/secrets.local.yaml` (git-ignored).
-`config/application-local.yaml` switches the platform on for `make run`. Run `make sync` once the
+writes every value the service needs to `.env.local` (git-ignored). `make run` switches the platform
+on (`LOGRES_ENABLED=true`); `.env` holds the settings that are not secrets, and `.env.example` shows
+every setting as a line. Run `make sync` once the
 platform is up: it sends the event types the use cases write and the roles (`sample-app:viewer`,
 `sample-app:editor`, `sample-app:admin`), which `make run` does not do. `cargo run -- sync --dry-run`
 prints what it would send.
 
-To use a PostgreSQL of your own instead, pass `--no-app-db` and set `database.instances.main.*` in
-`config/secrets.local.yaml` (the keys are in `config/secrets.local.example.yaml`).
+To use a PostgreSQL of your own instead, pass `--no-app-db` and set `DATABASE_INSTANCES_MAIN_URL`,
+`DATABASE_INSTANCES_MAIN_USERNAME` and `DATABASE_INSTANCES_MAIN_PASSWORD` in `.env.local`.
 
 ## On a platform environment
 

@@ -8,8 +8,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -93,9 +91,6 @@ func TestWorkflowAdminOperationsAndRBAC(t *testing.T) {
 	clock := fwtest.NewClock(time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC))
 
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "application.yaml"), []byte("database:\n  instances:\n    main:\n      url: set-by-test\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 
 	app := fw.New("orders",
 		fw.WithEnvironment(map[string]string{

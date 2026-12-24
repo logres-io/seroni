@@ -30,8 +30,8 @@ class KeyRulesTest {
     return createApp(Map.of());
   }
 
-  private void file(String name, String yaml) throws IOException {
-    Files.writeString(dir.resolve(name), yaml);
+  private void file(String name, String text) throws IOException {
+    Files.writeString(dir.resolve(name), text);
   }
 
   private static StartupException failure(App app) {
@@ -45,14 +45,15 @@ class KeyRulesTest {
   @Test
   void noServiceSettingIsARemovedKey() {
     // config-and-code contract, section 8: nothing under app, http or flowcatalyst is removed,
-    // and of a database or Redis instance section only driver
+    // and of a database or Redis instance section only the driver and the default (env-files
+    // contract, section 7)
     for (RemovedKey removed : KeyRules.frameworkRemovedKeys()) {
       String p = removed.pattern();
       for (String component : new String[] {"app", "http", "flowcatalyst"}) {
         assertThat(p).doesNotStartWith(component + ".").isNotEqualTo(component);
       }
       if (p.startsWith("database") || p.startsWith("redis")) {
-        assertThat(p).endsWith(".driver");
+        assertThat(p).matches("(database|redis)\\.(default|instances\\.\\*\\.driver)");
       }
     }
   }
@@ -60,32 +61,28 @@ class KeyRulesTest {
   @Test
   void aRemovedKeyInAFileFailsStartUpNamingWhereItWent() throws IOException {
     file(
-        "application.yaml",
+        ".env",
         """
-        locks:
-          default: main
-        secrets:
-          default: env
-        http-clients:
-          instances:
-            billing:
-              base-url: https://billing.example.com
+        LOCKS_DEFAULT=main
+        SECRETS_DEFAULT=env
+        HTTP_CLIENTS_INSTANCES_BILLING_BASE_URL=https://billing.example.com
+        DATABASE_DEFAULT=main
         """);
     StartupException e = failure(createApp());
     assertThat(e.problems())
-        .extracting(Problem::key)
-        .containsExactlyInAnyOrder("locks.default", "secrets.default", "http-clients.instances.billing.base-url");
-    assertThat(e.problems())
+        .extracting(Problem::message)
         .allSatisfy(
-            p ->
-                assertThat(p.message())
-                    .startsWith("moved to code: ")
+            m ->
+                assertThat(m)
+                    .contains("moved to code: ")
                     .contains("/framework/core/config/#migrating-older-configuration"));
+    assertThat(e.problems()).extracting(Problem::module).containsExactly("locks", "secrets", "http-client", "database");
     assertThat(e.getMessage())
-        .contains("Locks.builder().defaultStore(name)")
+        .contains("line 1: LOCKS_DEFAULT: moved to code: Locks.builder().defaultStore(name)")
         .contains("SecretResolver.builder(boot).defaultStore(name)")
         .contains("ServiceClients.register(ServiceOptions)")
-        .contains("application.yaml");
+        .contains("the first instance named in code")
+        .contains(".env");
   }
 
   @Test
@@ -102,21 +99,21 @@ class KeyRulesTest {
   }
 
   @Test
-  void aRemovedKeyOfAnUnlistedCapabilityStillFails() throws IOException {
-    file("application.yaml", "rate-limits:\n  default: api\n  instances:\n    api: { limit: 5, colour: red }\n");
+  void aRemovedKeyOfAnUnlistedCapabilityStillFailsInAFile() throws IOException {
+    file(".env", "RATE_LIMITS_DEFAULT=api\nRATE_LIMITS_INSTANCES_API_LIMIT=5\n");
     StartupException e = failure(createApp());
-    assertThat(e.problems())
-        .extracting(Problem::key)
-        .containsExactlyInAnyOrder("rate-limits.default", "rate-limits.instances.api.limit", "rate-limits.instances.api.colour");
+    assertThat(e.problems()).hasSize(2);
     assertThat(e.getMessage()).contains("MemoryRateLimiter.create");
   }
 
   @Test
-  void aWildcardIsExpandedWithTheInstanceNamesInTheFilesForTheEnvironment() throws IOException {
-    // an instance named only in a file (the key itself is not removed: the whole component is)
-    file("application.yaml", "rate-limits:\n  instances:\n    api: {}\n");
-    StartupException e =
-        failure(createApp(Map.of("RATE_LIMITS_INSTANCES_API_BURST", "4", "RATE_LIMITS_INSTANCES_OTHER_BURST", "4")));
+  void aWildcardIsExpandedWithTheInstanceNamesDeclaredForTheEnvironment() {
+    // an instance named only by a declared key (the key itself is not removed: the whole component is)
+    Setting<String> declared = Setting.string("rate-limits.instances.api.label");
+    App app =
+        createApp(Map.of("RATE_LIMITS_INSTANCES_API_BURST", "4", "RATE_LIMITS_INSTANCES_OTHER_BURST", "4"));
+    app.module("mine").declare(declared);
+    StartupException e = failure(app);
     assertThat(e.problems())
         .filteredOn(p -> p.source() != null && p.source().startsWith("environment"))
         .singleElement()
@@ -137,7 +134,7 @@ class KeyRulesTest {
   @Test
   void aKeyDeclaredByACapabilityIsNeverARemovedKey() throws IOException {
     Setting<Integer> own = Setting.integer("locks.default");
-    file("application.yaml", "locks:\n  default: 3\n");
+    file(".env", "LOCKS_DEFAULT=3\n");
     App app = createApp();
     app.module("mine").declare(own);
     try (Running<?> running = app.startAction(b -> {})) {
@@ -145,43 +142,30 @@ class KeyRulesTest {
     }
   }
 
-  @Test
-  void anEmptySectionAboveDeclaredKeysIsNotReported() throws IOException {
-    Setting<String> own = Setting.string("mail.name");
-    file("application.yaml", "app:\nmail:\n");
-    App app = createApp();
-    Declarer d = app.module("mine");
-    d.declare(own);
-    d.claimComponent("mail");
-    app.startAction(b -> {}).close();
-  }
-
   // ---- claimed components ------------------------------------------------------------------
 
   @Test
   void aMisspeltKeyUnderAClaimedComponentFailsStartUpListingTheDeclaredKeys() throws IOException {
-    file("application.yaml", "app:\n  shutdown:\n    drian: 5s\nother:\n  colour: green\n");
+    file(".env", "APP_SHUTDOWN_DRIAN=5s\nOTHER_COLOUR=green\n");
     StartupException e = failure(createApp());
     assertThat(e.problems()).singleElement().satisfies(p -> {
-      assertThat(p.key()).isEqualTo("app.shutdown.drian");
       assertThat(p.module()).isEqualTo("core");
-      assertThat(p.message()).contains("unknown key").contains("'app'").contains("app.shutdown.drain");
+      assertThat(p.message()).contains("unknown setting").contains("APP_SHUTDOWN_DRAIN");
     });
   }
 
   @Test
   void aDeclarerClaimsAComponentAndItsDeclaredKeysAreListed() throws IOException {
     Setting<String> host = Setting.string("mail.host");
-    file("application.yaml", "mail:\n  host: smtp\n  hots: smtp\n");
+    file(".env", "MAIL_HOST=smtp\nMAIL_HOTS=smtp\n");
     App app = createApp();
     Declarer mail = app.module("mail");
     mail.declare(host);
     mail.claimComponent("mail");
     StartupException e = failure(app);
     assertThat(e.problems()).singleElement().satisfies(p -> {
-      assertThat(p.key()).isEqualTo("mail.hots");
       assertThat(p.module()).isEqualTo("mail");
-      assertThat(p.message()).contains("mail.host");
+      assertThat(p.message()).contains("MAIL_HOTS").contains("MAIL_HOST");
     });
   }
 

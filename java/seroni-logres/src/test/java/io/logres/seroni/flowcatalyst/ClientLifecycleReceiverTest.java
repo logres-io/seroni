@@ -128,14 +128,7 @@ class ClientLifecycleReceiverTest {
     database = pg.jdbcUrl(name);
     Path appDir = dir.resolve("app" + apps.size());
     Files.createDirectories(appDir);
-    Files.writeString(
-        appDir.resolve("application.yaml"),
-        """
-        database:
-          instances:
-            main: { url: %s, username: %s, password: %s }
-        """
-            .formatted(database, pg.username(), pg.password()));
+    pg.writeEnvFilesAt(appDir, "main", database, "");
     Map<String, String> env =
         Receiving.env(
             platform,

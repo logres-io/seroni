@@ -81,14 +81,7 @@ class PlatformMeteringTest {
     platform.route("POST", PlatformMetering.CHECK_PATH, r -> answer.get());
     platform.respond(
         "meters", 200, "{\"created\":1,\"updated\":1,\"deleted\":0,\"syncedCodes\":[\"orders:fulfilment:shipment:dispatched\",\"orders:documents:document:pages-rendered\"]}");
-    Files.writeString(
-        dir.resolve("application.yaml"),
-        """
-        database:
-          instances:
-            main: { url: %s, username: %s, password: %s }
-        """
-            .formatted(pg.jdbcUrl(), pg.username(), pg.password()));
+    pg.writeEnvFiles(dir, "main");
   }
 
   @AfterEach

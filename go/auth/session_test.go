@@ -279,11 +279,11 @@ func TestTestingHelper(t *testing.T) {
 }
 
 func TestConfigKeysUnderAuthAreChecked(t *testing.T) {
-	_, err := startApp(t, config{files: "auth:\n  isuer: https://typo.example.com\n  idle-timeout: 1h\n"})
-	if err == nil || !strings.Contains(err.Error(), "auth.issuer") || !strings.Contains(err.Error(), "auth.isuer") {
+	_, err := startApp(t, config{files: "AUTH_ISUER=https://typo.example.com\nAUTH_IDLE_TIMEOUT=1h\n"})
+	if err == nil || !strings.Contains(err.Error(), "AUTH_ISSUER") || !strings.Contains(err.Error(), "AUTH_ISUER") {
 		t.Fatalf("%v", err)
 	}
-	if _, err := startApp(t, config{files: "auth:\n  client-id: from-file\n"}); err != nil {
+	if _, err := startApp(t, config{files: "AUTH_CLIENT_ID=from-file\n"}); err != nil {
 		t.Fatal(err)
 	}
 }

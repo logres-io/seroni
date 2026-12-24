@@ -10,7 +10,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * The type of a setting: how raw source text (or a YAML scalar or list) becomes a typed value.
+ * The type of a setting: how the text of a value (an environment variable, a line of a {@code .env} file, an application default) becomes a typed value.
  *
  * @param <T> the Java type of parsed values
  */
@@ -34,7 +34,7 @@ public sealed interface SettingType<T> {
   /** A URI. */
   UriType URI = new UriType();
 
-  /** A list of strings: a YAML list, or comma-separated text. */
+  /** A list of strings, written as comma-separated text. */
   StringListType STRING_LIST = new StringListType();
 
   /** A secret string. */
@@ -57,13 +57,13 @@ public sealed interface SettingType<T> {
   }
 
   /**
-   * Parses a raw source value.
+   * Parses the text of a value.
    *
-   * @param raw text from an environment variable, or a scalar or list from YAML
+   * @param raw the text, as a source gave it
    * @return the typed value
    * @throws ValueFormatException when the value does not have the expected shape
    */
-  T parse(Object raw) throws ValueFormatException;
+  T parse(String raw) throws ValueFormatException;
 
   /**
    * Narrows an already parsed value to this type's Java type.
@@ -81,8 +81,8 @@ public sealed interface SettingType<T> {
     }
 
     @Override
-    public String parse(Object raw) throws ValueFormatException {
-      return Parsing.scalarText(raw, describe());
+    public String parse(String raw) throws ValueFormatException {
+      return raw;
     }
 
     @Override
@@ -99,9 +99,9 @@ public sealed interface SettingType<T> {
     }
 
     @Override
-    public Integer parse(Object raw) throws ValueFormatException {
+    public Integer parse(String raw) throws ValueFormatException {
       try {
-        return Integer.valueOf(Parsing.scalarText(raw, describe()).strip());
+        return Integer.valueOf(raw.strip());
       } catch (NumberFormatException e) {
         throw new ValueFormatException(describe());
       }
@@ -121,9 +121,9 @@ public sealed interface SettingType<T> {
     }
 
     @Override
-    public Long parse(Object raw) throws ValueFormatException {
+    public Long parse(String raw) throws ValueFormatException {
       try {
-        return Long.valueOf(Parsing.scalarText(raw, describe()).strip());
+        return Long.valueOf(raw.strip());
       } catch (NumberFormatException e) {
         throw new ValueFormatException(describe());
       }
@@ -143,8 +143,8 @@ public sealed interface SettingType<T> {
     }
 
     @Override
-    public Boolean parse(Object raw) throws ValueFormatException {
-      String text = Parsing.scalarText(raw, describe()).strip();
+    public Boolean parse(String raw) throws ValueFormatException {
+      String text = raw.strip();
       if (text.equals("true")) {
         return Boolean.TRUE;
       }
@@ -170,8 +170,8 @@ public sealed interface SettingType<T> {
     }
 
     @Override
-    public Duration parse(Object raw) throws ValueFormatException {
-      String text = Parsing.scalarText(raw, describe()).strip();
+    public Duration parse(String raw) throws ValueFormatException {
+      String text = raw.strip();
       Matcher m = SIMPLE.matcher(text);
       if (m.matches()) {
         long n = Long.parseLong(m.group(1));
@@ -208,9 +208,9 @@ public sealed interface SettingType<T> {
     }
 
     @Override
-    public URI parse(Object raw) throws ValueFormatException {
+    public URI parse(String raw) throws ValueFormatException {
       try {
-        return new URI(Parsing.scalarText(raw, describe()).strip());
+        return new URI(raw.strip());
       } catch (URISyntaxException e) {
         throw new ValueFormatException(describe());
       }
@@ -244,8 +244,8 @@ public sealed interface SettingType<T> {
     }
 
     @Override
-    public E parse(Object raw) throws ValueFormatException {
-      String text = Parsing.scalarText(raw, describe()).strip().replace('-', '_');
+    public E parse(String raw) throws ValueFormatException {
+      String text = raw.strip().replace('-', '_');
       for (E v : values) {
         if (v.name().equalsIgnoreCase(text)) {
           return v;
@@ -269,22 +269,16 @@ public sealed interface SettingType<T> {
   record StringListType() implements SettingType<List<String>> {
     @Override
     public String describe() {
-      return "a list of strings (YAML list, or comma-separated text)";
+      return "a list of strings (comma-separated text)";
     }
 
     @Override
-    public List<String> parse(Object raw) throws ValueFormatException {
+    public List<String> parse(String raw) throws ValueFormatException {
       List<String> out = new ArrayList<>();
-      if (raw instanceof List<?> list) {
-        for (Object item : list) {
-          out.add(Parsing.scalarText(item, describe()));
-        }
-      } else {
-        String text = Parsing.scalarText(raw, describe()).strip();
-        if (!text.isEmpty()) {
-          for (String part : text.split(",", -1)) {
-            out.add(part.strip());
-          }
+      String text = raw.strip();
+      if (!text.isEmpty()) {
+        for (String part : text.split(",", -1)) {
+          out.add(part.strip());
         }
       }
       return List.copyOf(out);
@@ -313,8 +307,8 @@ public sealed interface SettingType<T> {
     }
 
     @Override
-    public Secret parse(Object raw) throws ValueFormatException {
-      return Secret.of(Parsing.scalarText(raw, describe()));
+    public Secret parse(String raw) throws ValueFormatException {
+      return Secret.of(raw);
     }
 
     @Override

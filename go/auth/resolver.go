@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -25,6 +26,38 @@ type ContextResolver struct {
 	// issuerWarned is set once a token whose audience is the issuer was let through on a resource
 	// route by the transition setting, so the WARN line is written once per process
 	issuerWarned atomic.Bool
+	unmapped     warnedPrincipals
+}
+
+// warnedPrincipals remembers whom [ContextResolver.warnUnmappedRoles] named, a thousand at most.
+type warnedPrincipals struct {
+	mu   sync.Mutex
+	seen map[string]struct{}
+}
+
+func (w *warnedPrincipals) first(id string) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if _, seen := w.seen[id]; seen || len(w.seen) >= 1000 {
+		return false
+	}
+	if w.seen == nil {
+		w.seen = map[string]struct{}{}
+	}
+	w.seen[id] = struct{}{}
+	return true
+}
+
+// warnUnmappedRoles explains the 403s to come, once for each principal: the platform leaves the
+// permissions out of a token that was requested without scopes, and only its roles remain.
+func (c *ContextResolver) warnUnmappedRoles(ctx context.Context, a Authenticated) {
+	if a.Source != SourceBearer || len(a.Permissions) > 0 || len(a.Principal.Scopes) > 0 || len(a.Principal.Roles) == 0 {
+		return
+	}
+	if c.unmapped.first(a.Principal.ID) {
+		c.log.WarnContext(ctx, "a bearer token has roles but gives no permissions here: the caller must ask for its permissions as scopes when it requests the token, or the application must map its roles",
+			"token_principal", a.Principal.ID, "token_roles", a.Principal.Roles)
+	}
 }
 
 // ClientGate decides, right after a request's Context is resolved, whether the application serves
@@ -95,6 +128,7 @@ func (c *ContextResolver) ResolveResource(r *http.Request, a httpfw.ResourceAudi
 // contextOf is the Context of an authenticated request, through the client lifecycle's gate.
 func (c *ContextResolver) contextOf(r *http.Request, a Authenticated) (fw.Context, error) {
 	stateOf(r).setAuthenticated(&a)
+	c.warnUnmappedRoles(r.Context(), a)
 	cx, err := c.authorities.context(a, r)
 	if err != nil {
 		return fw.Context{}, err

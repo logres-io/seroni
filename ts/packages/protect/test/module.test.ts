@@ -18,7 +18,7 @@ import { ProtectModule, ProtectedField, ProtectedValue, memoryKeyStore } from ".
 async function bootIn(appEnv: string): Promise<{ boot: Boot; mod: ReturnType<typeof ProtectModule.declare> }> {
   const app = App.declare({
     name: "protecttest",
-    fs: memoryFileSystem({ "config/application.yaml": "" }),
+    fs: memoryFileSystem({}),
     env: memoryEnvironment({ APP_ENV: appEnv }),
     logger: noopLogger(),
   });
@@ -53,7 +53,7 @@ describe("ProtectModule", () => {
     const { boot, mod } = await bootIn("test");
     const app = App.declare({
       name: "p2",
-      fs: memoryFileSystem({ "config/application.yaml": "" }),
+      fs: memoryFileSystem({}),
       env: memoryEnvironment({ APP_ENV: "test" }),
       logger: noopLogger(),
     });

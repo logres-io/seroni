@@ -12,7 +12,7 @@
 //	                       configuration or database; it is the Java service's document, byte for byte
 //	tickets-trial e2e      the browser end-to-end launcher: <app-port> <control-port> [--dist dir]
 //
-// Configuration is config/application.yaml (run from this directory); the environment overrides it.
+// Configuration is .env (run from this directory); the environment overrides it.
 package main
 
 import (

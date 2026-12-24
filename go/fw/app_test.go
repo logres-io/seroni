@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -378,15 +379,16 @@ func TestBootAccessors(t *testing.T) {
 	}
 }
 
-func TestStartupRefusesRemovedAndUnknownKeys(t *testing.T) {
+func TestStartupRefusesRemovedAndUnknownNames(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "application.yaml"),
-		[]byte("app:\n  shutdown:\n    drian: 1s\nlocks:\n  default: x\n  instances:\n    x: { driver: memory }\napp2: {}\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, ".env"),
+		[]byte("APP_SHUTDOWN_DRIAN=1s\nLOCKS_DEFAULT=x\nLOCKS_INSTANCES_X_DRIVER=memory\nAWS_PROFILE=dev\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	var logs bytes.Buffer
 	app := fw.New("demo", fw.WithEnvironment(map[string]string{"APP_ENV": "test"}), fw.WithConfigDir(dir),
-		fw.WithOutput(&bytes.Buffer{}, &bytes.Buffer{}))
+		fw.WithOutput(&bytes.Buffer{}, &bytes.Buffer{}), fw.WithLogger(slog.New(slog.NewTextHandler(&logs, nil))))
 	_, err := app.Start(t.Context(), func(context.Context, *fw.Boot) (fw.Serve, error) { return nil, nil })
 	se, ok := errors.AsType[*fw.StartupError](err)
 	if !ok {
@@ -394,17 +396,103 @@ func TestStartupRefusesRemovedAndUnknownKeys(t *testing.T) {
 	}
 	var texts []string
 	for _, p := range se.Problems {
-		texts = append(texts, p.Key+": "+p.Message)
+		texts = append(texts, p.Message)
 	}
 	joined := strings.Join(texts, "\n")
 	for _, want := range []string{
-		"app.shutdown.drian: unknown key: component 'app' belongs to module 'core', which reads only app.health.critical",
-		"locks.default: moved to code: locks.DefaultStore(name)",
-		"locks.instances.x.driver: moved to code: locks.Build(",
+		"line 1: APP_SHUTDOWN_DRIAN: unknown setting; the closest declared names are APP_SHUTDOWN_DRAIN",
+		"line 2: LOCKS_DEFAULT: moved to code: locks.DefaultStore(name)",
+		"line 3: LOCKS_INSTANCES_X_DRIVER: moved to code: locks.Build(",
 	} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("missing %q in\n%s", want, joined)
 		}
+	}
+}
+
+func TestDefaultsOfTheApplicationAreTheLowestSourceItControls(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("SVC_B=file\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	app := fw.New("demo", fw.WithEnvironment(map[string]string{"APP_ENV": "test", "SVC_A": "env"}), fw.WithConfigDir(dir),
+		fw.WithDefaults(map[string]string{"svc.a": "code", "svc.b": "code", "svc.c": "code", "app.shutdown.drain": "20s"}),
+		fw.WithOutput(&bytes.Buffer{}, &bytes.Buffer{}))
+	m := app.Module("svc")
+	a := config.Declare(m, config.String("svc.a", "").WithDefault("declared"))
+	b := config.Declare(m, config.String("svc.b", "").WithDefault("declared"))
+	c := config.Declare(m, config.String("svc.c", "").WithDefault("declared"))
+	r, err := app.Start(t.Context(), func(context.Context, *fw.Boot) (fw.Serve, error) { return nil, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	boot := r.Boot()
+	if a.Get(boot) != "env" || b.Get(boot) != "file" || c.Get(boot) != "code" || boot.ShutdownDrain() != 20*time.Second {
+		t.Errorf("a=%q b=%q c=%q drain=%v", a.Get(boot), b.Get(boot), c.Get(boot), boot.ShutdownDrain())
+	}
+	if err := r.Shutdown(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDefaultsForAnUnknownKeyOrASecretFailTheStart(t *testing.T) {
+	t.Parallel()
+	app := fw.New("demo", fw.WithEnvironment(map[string]string{"APP_ENV": "test"}), fw.WithConfigDir(t.TempDir()),
+		fw.WithDefaults(map[string]string{"svc.nope": "x", "svc.token": "x", "svc.n": "many"}),
+		fw.WithOutput(&bytes.Buffer{}, &bytes.Buffer{}))
+	m := app.Module("svc")
+	config.Declare(m, config.SecretValue("svc.token", ""))
+	config.Declare(m, config.Int("svc.n", "").WithDefault(1))
+	_, err := app.Start(t.Context(), func(context.Context, *fw.Boot) (fw.Serve, error) { return nil, nil })
+	if err == nil {
+		t.Fatal("want problems")
+	}
+	for _, want := range []string{
+		"key 'svc.nope' (from application defaults): unknown key: no module declares it",
+		"key 'svc.token' (from application defaults): secret setting 'svc.token' cannot have a default",
+		"key 'svc.n' (from application defaults): expected an integer, found 'many'",
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("missing %q in\n%v", want, err)
+		}
+	}
+}
+
+func TestAYAMLConfigurationFileFailsTheStartInEveryEnvironment(t *testing.T) {
+	t.Parallel()
+	for _, env := range []string{"local", "test", "prod"} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "application-"+env+".yaml"), []byte("svc: {}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		app := fw.New("demo", fw.WithEnvironment(map[string]string{"APP_ENV": env}), fw.WithConfigDir(dir),
+			fw.WithOutput(&bytes.Buffer{}, &bytes.Buffer{}))
+		_, err := app.Start(t.Context(), func(context.Context, *fw.Boot) (fw.Serve, error) { return nil, nil })
+		want := filepath.Join(dir, "application-"+env+".yaml") + " is no longer read: move its values to .env"
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("APP_ENV=%s: %v", env, err)
+		}
+	}
+}
+
+func TestNamesThatAreNotSettingsAreIgnoredWithOneWarning(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("AWS_PROFILE=dev\nHTTPS_PROXY=secret-proxy\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	app := fw.New("demo", fw.WithEnvironment(map[string]string{"APP_ENV": "test"}), fw.WithConfigDir(dir),
+		fw.WithOutput(&bytes.Buffer{}, &bytes.Buffer{}), fw.WithLogger(slog.New(slog.NewTextHandler(&logs, nil))))
+	r, err := app.Start(t.Context(), func(context.Context, *fw.Boot) (fw.Serve, error) { return nil, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = r.Shutdown() }()
+	out := logs.String()
+	if strings.Count(out, "level=WARN") != 1 || !strings.Contains(out, "AWS_PROFILE, HTTPS_PROXY") || strings.Contains(out, "secret-proxy") {
+		t.Errorf("log:\n%s", out)
 	}
 }
 
@@ -417,23 +505,27 @@ func TestMaxSeriesIsRangeChecked(t *testing.T) {
 	}
 }
 
-func TestInstancesAndClaimOnDeclarer(t *testing.T) {
+func TestClaimOnDeclarer(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "application.yaml"),
-		[]byte("things:\n  instances:\n    a: { url: u }\n    b: { url: v, extra: 1 }\nmine:\n  oops: 1\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("THINGS_INSTANCES_A_URL=u\nTHINGS_INSTANCES_B_EXTRA=1\nMINE_OOPS=1\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	app := fw.New("demo", fw.WithEnvironment(map[string]string{"APP_ENV": "test"}), fw.WithConfigDir(dir),
 		fw.WithOutput(&bytes.Buffer{}, &bytes.Buffer{}))
 	d := app.Module("things")
-	d.Instances("things", "Things", config.String("url", "").Required())
+	config.Declare(d, config.String("things.instances.a.url", "").Required())
+	config.Declare(d, config.String("things.instances.b.url", "").Required())
 	d.ClaimComponent("mine")
 	_, err := app.Start(t.Context(), func(context.Context, *fw.Boot) (fw.Serve, error) { return nil, nil })
 	if err == nil {
 		t.Fatal("want problems")
 	}
-	for _, want := range []string{"key 'things.instances.b.extra'", "unknown key for Things instance 'b'", "key 'mine.oops'", "component 'mine' belongs to module 'things'"} {
+	for _, want := range []string{
+		"THINGS_INSTANCES_B_EXTRA: unknown setting; the closest declared names are THINGS_INSTANCES_B_URL",
+		"MINE_OOPS: not a setting; no setting is declared under MINE_",
+		"key 'things.instances.b.url': missing required setting",
+	} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("missing %q in\n%v", want, err)
 		}

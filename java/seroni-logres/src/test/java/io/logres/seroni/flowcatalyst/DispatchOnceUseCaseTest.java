@@ -81,14 +81,7 @@ class DispatchOnceUseCaseTest {
   void setUp() throws IOException {
     pg.reset();
     platform = FakePlatform.start();
-    Files.writeString(
-        dir.resolve("application.yaml"),
-        """
-        database:
-          instances:
-            main: { url: %s, username: %s, password: %s }
-        """
-            .formatted(pg.jdbcUrl(), pg.username(), pg.password()));
+    pg.writeEnvFiles(dir, "main");
   }
 
   @AfterEach
