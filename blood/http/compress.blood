@@ -1,0 +1,76 @@
+/// Compressed answers (contract `server-rendered-ui.md`, section 12). Only gzip: Blood has no encoder for Brotli.
+namespace seroni.http
+
+/// Compresses pages, their changes, style sheets, scripts and drawings for whoever reads gzip. Put it last in the list of
+/// layers, so that it is around all the others. Every answer is compressed anew; nothing is kept.
+pub layer WithCompression: Api needs { Api } {
+    fn routes() -> Vec<Route> { inside_routes() }
+    fn handle(call: Call) -> http.Response fails { seroni.Error, Refused } {
+        compressed(inside_handle(call)?, call.head.header("accept-encoding") ?? "", call.head.header("if-none-match") ?? "")
+    }
+}
+priv fn inside_routes() -> Vec<Route> needs { Api } { Api.routes() }
+priv fn inside_handle(call: Call) -> http.Response needs { Api } fails { seroni.Error, Refused } { Api.handle(call)? }
+
+/// The answer for somebody who accepts these encodings, and has the files with the tags in `known`.
+fn compressed(move r: http.Response, accept: str, known: str) -> http.Response {
+    let kind = std.text.ascii_lower_str(r.content_type.split(";")[0].trim())
+    if kind != "text/html" && kind != "text/event-stream" && kind != "text/css" && kind != "text/javascript" && kind != "image/svg+xml" { return r }
+    // A part of a file is a part of what it is without compression.
+    if r.status == 206 || r.header("content-encoding") is .Some(_) { return r }
+    let out = varied(r)
+    if out.status == 204 || out.status == 304 || !accepts_gzip(accept) { return out }
+    // The compressed file is another one, so it has its own tag.
+    let tag = out.header("etag") ?? ""
+    let own = if tag.len() > 1 && tag.ends_with("\"") { "${tag[0..tag.len() - 1]}-gz\"" } else { tag.clone() }
+    if out.status == 200 && !own.is_empty() {
+        for t in known.split(",") {
+            if t.trim() != own { continue }
+            let same = http.Response.empty(304)
+            same.headers = out.headers.clone()
+            return same.with_header("ETag", own)
+        }
+    }
+    let small: Vec<u8> = []
+    let size: u64 = match out.body {
+        .Text(t) => {
+            let _ = std.compress.gzip.compress_into(std.bytes.of_str(t), mut small)
+            t.len()
+        }
+        .Bytes(b) => {
+            let _ = std.compress.gzip.compress_into(b, mut small)
+            b.len()
+        }
+        _ => return out
+    }
+    if small.len() >= size { return out }
+    out.body = .Bytes(move small)
+    if !own.is_empty() { out = out.with_header("ETag", own) }
+    out.with_header("Content-Encoding", "gzip")
+}
+
+priv fn varied(move r: http.Response) -> http.Response {
+    let there = r.header("vary") ?? ""
+    for v in there.split(",") {
+        let one = std.text.ascii_lower_str(v.trim())
+        if one == "*" || one == "accept-encoding" { return r }
+    }
+    r.with_added_header("Vary", "Accept-Encoding")
+}
+
+/// By RFC 9110, 12.5.3: `*` stands for what is not named, and `q=0` refuses.
+fn accepts_gzip(accept: str) -> bool {
+    let named: Option<f64> = .None
+    let any: f64 = 0.0
+    for part in accept.split(",") {
+        let words = part.split(";")
+        let q: f64 = 1.0
+        if words.len() > 1 {
+            let (at, param) = (words[1].find("=") catch { _ => 0 }, words[1].clone())
+            if at > 0 && std.text.ascii_lower_str(param[0..at].trim()) == "q" { q = std.num.parse_f64(param[at + 1..].trim()) catch { _ => continue } }
+        }
+        let name = std.text.ascii_lower_str(words[0].trim())
+        if name == "gzip" || name == "x-gzip" { named = .Some(q) } else if name == "*" { any = q }
+    }
+    (named ?? any) > 0.0
+}

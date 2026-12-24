@@ -155,6 +155,10 @@ Use one for work that waits for people, for other services or for days. For one 
   clients. A colour always gets a dark value too. Do not write a style sheet that overrides classes of the kit.
 - Never put a client's id or colours in an address or a `style` attribute.
 
+### Compression
+
+- `seroni.http.WithCompression` goes last in the inner `provide`, around every other layer. Do not compress in a handler.
+
 ### Texts
 
 - Write every text of a page as `seroni.i18n.word("app.key", [("name", value)])`, and add the key to both catalogs in

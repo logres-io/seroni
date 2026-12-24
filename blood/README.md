@@ -461,6 +461,11 @@ provide { seroni.i18n.Reader.Unknown } { provide { seroni.i18n.Words.Of(bundle, 
 - For what is wrong with a field use `problem(code, message)`: the text `validation.{code}`, or the message when there is none.
 - Answers in JSON stay in English, with their codes.
 
+### Compression
+
+`seroni.http.WithCompression`, last in the list of layers, sends pages, their changes, style sheets, scripts and SVG with gzip to
+every browser that takes it. It is off unless you provide it. Answers in JSON are left as they are, and so is a part of a file.
+
 ## Dispatch jobs
 
 A plan may carry dispatch jobs: `.dispatch(DispatchJob.new(code, target, payload))`. `scheduled_for` delays one,
@@ -746,7 +751,8 @@ A test provides `seroni.trace.Spans.None`.
 - **A plain `query` or `exec` is not measured**, and the database and the Redis are always called `main` in the metrics. A
   script on Redis is one `EVALSHA`, with the wait for a connection.
 - **A dropped metric is counted, not logged.** The other languages also warn once.
-- **Of pages, these are not built:** streams that the service holds itself, and compression. The page policy allows `'unsafe-eval'`, which Datastar needs.
+- **Of pages, these are not built:** streams that the service holds itself, Brotli (Blood has only a decoder), and
+  keeping a compressed file: each answer is compressed anew. The page policy allows `'unsafe-eval'`, which Datastar needs.
 - **Of object stores:** the routes behind the
   links of a store in memory or in a folder hold the whole body, so a value or a part has 64 MiB at most there unless the store
   says otherwise; links to S3 do not have this limit. Reading a value that is replaced meanwhile fails, where the other

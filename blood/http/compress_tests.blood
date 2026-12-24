@@ -1,0 +1,56 @@
+/// What is compressed, and for whom.
+namespace seroni.http.compress_test
+
+test "who accepts gzip" {
+    let wrong: Vec<str> = []
+    // Go's cases. Where Go chooses Brotli, somebody who also takes gzip gets that.
+    let cases: Vec<(str, bool)> = [
+        ("", false), ("identity", false), ("gzip", true), ("GZIP", true), ("x-gzip", true), ("br", false), ("gzip, deflate, br, zstd", true),
+        ("br;q=0, gzip", true), ("gzip;q=0", false), ("gzip; q=0.000", false), ("br;q=0.5, gzip;q=0.8", true), ("*", true), ("*;q=0", false),
+        ("br;q=0, *", true), ("deflate, zstd", false), ("gzip;q=nonsense, br;q=0.1", false), (" br ; q=1 ,gzip;q=0.9 ", true), ("gzip;q=0, *;q=0.5", false),
+    ]
+    for (accept, ok) in cases { if seroni.http.accepts_gzip(accept) != ok { wrong.push(accept.clone()) } }
+    assert wrong == []
+}
+
+priv fn page() -> http.Response { http.Response.text(200, std.text.repeat("<tr><td>row</td></tr>", 200)).with_content_type("text/html; charset=utf-8") }
+priv fn plain(r: http.Response) -> str {
+    match r.body {
+        .Bytes(b) => {
+            let out: Vec<u8> = []
+            let _ = std.compress.gzip.decompress_into(b, 1000000, mut out) catch { _ => 0 }
+            std.text.from_utf8_lossy(out)
+        }
+        .Text(t) => t.clone()
+        _ => ""
+    }
+}
+
+test "a page is compressed" {
+    let r = seroni.http.compressed(page(), "gzip, br", "")
+    assert r.header("content-encoding") == .Some("gzip") && r.header("vary") == .Some("Accept-Encoding") && r.header("etag") is .None
+    assert plain(r) == std.text.repeat("<tr><td>row</td></tr>", 200)
+    let r = seroni.http.compressed(page().with_header("Vary", "Origin"), "br", "")
+    assert r.header("content-encoding") is .None && plain(r) == plain(page())
+    assert seroni.http.compressed(page().with_header("Vary", "Origin, accept-encoding"), "gzip", "").header("vary") == .Some("Origin, accept-encoding")
+}
+
+test "a compressed file has a tag of its own" {
+    let r = seroni.http.compressed(page().with_header("ETag", "\"abc\"").with_header("Cache-Control", "private, no-cache"), "gzip", "\"abc-br\"")
+    assert r.status == 200 && r.header("etag") == .Some("\"abc-gz\"")
+    let r = seroni.http.compressed(page().with_header("ETag", "W/\"abc\"").with_header("Cache-Control", "private, no-cache"), "gzip", "\"x\", W/\"abc-gz\"")
+    assert r.status == 304 && r.header("etag") == .Some("W/\"abc-gz\"") && r.header("cache-control") == .Some("private, no-cache") && r.header("vary") == .Some("Accept-Encoding") && plain(r) == ""
+    // Who does not take gzip has no use for that tag.
+    assert seroni.http.compressed(page().with_header("ETag", "\"abc\""), "", "\"abc-gz\"").status == 200
+}
+
+test "what is left as it is" {
+    assert seroni.http.compressed(http.Response.text(200, std.text.repeat("a", 999)).with_content_type("application/json"), "gzip", "").header("vary") is .None
+    assert seroni.http.compressed(page().with_header("Content-Encoding", "br"), "gzip", "").header("content-encoding") == .Some("br")
+    let part = page()
+    part.status = 206
+    assert seroni.http.compressed(part, "gzip", "").header("content-encoding") is .None
+    // One that would not get smaller.
+    let r = seroni.http.compressed(http.Response.text(200, "a").with_content_type("text/html").with_header("ETag", "\"abc\""), "gzip", "")
+    assert r.header("content-encoding") is .None && r.header("etag") == .Some("\"abc\"") && r.header("vary") == .Some("Accept-Encoding")
+}

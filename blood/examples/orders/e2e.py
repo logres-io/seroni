@@ -5,7 +5,7 @@
 
 Needs openssl and psql. Exits 1 when a check fails.
 """
-import base64, hashlib, hmac, http.client, http.server, json, os, re, socketserver, subprocess, sys, tempfile, threading, time
+import base64, gzip, hashlib, hmac, http.client, http.server, json, os, re, socketserver, subprocess, sys, tempfile, threading, time
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 BINARY, DATABASE = os.path.abspath(sys.argv[1]), sys.argv[2]
@@ -228,7 +228,9 @@ try:
         c = http.client.HTTPConnection("127.0.0.1", PORT, timeout=15)
         c.request(method, path, body, {k.replace("_", "-"): v for k, v in headers.items()})
         r = c.getresponse()
-        r.text = r.read().decode()
+        body = r.read()
+        r.size = len(body)
+        r.text = (gzip.decompress(body) if r.headers["Content-Encoding"] == "gzip" else body).decode()
         c.close()
         return r
 
@@ -670,6 +672,12 @@ try:
     sheet = re.search(r'/fw-ui/client/theme[.]css[?]v=[0-9a-f]{12}', raw("GET", "/desk/orders", Authorization=mine).text)
     got = raw("GET", sheet.group(0) if sheet else "/none", Authorization=mine)
     check("a client has its own colours", (got.status, got.headers["Cache-Control"], got.text.split("}")[0]), (200, "private, max-age=31536000, immutable", ":root{--primary:#7c3aed;--primary-hover:#6d28d9;--radius-lg:2px"))
+    whole, small = raw("GET", "/desk/orders", Authorization=mine), raw("GET", "/desk/orders", Authorization=mine, Accept_Encoding="gzip, deflate, br")
+    check("a page is compressed for who reads gzip", (whole.headers["Content-Encoding"], small.headers["Content-Encoding"], small.headers["Vary"], small.text == whole.text, small.size * 3 < whole.size), (None, "gzip", "Accept-Encoding", True, True))
+    css = raw("GET", "/fw-ui/kit.css", Accept_Encoding="gzip")
+    again = raw("GET", "/fw-ui/kit.css", Accept_Encoding="gzip", If_None_Match=css.headers["ETag"])
+    check("and so is a file, with a tag of its own", (css.headers["Content-Encoding"], css.headers["ETag"][-4:], again.status, again.headers["ETag"] == css.headers["ETag"], again.size), ("gzip", '-gz"', 304, True, 0))
+    check("an answer in JSON is not", raw("GET", "/orders", Authorization=mine, Accept_Encoding="gzip").headers["Content-Encoding"], None)
     check("and another client has none", ("client/theme.css" in raw("GET", "/desk/orders", Authorization=other).text, raw("GET", "/fw-ui/client/theme.css", Authorization=other).status), (False, 404))
     check("without a script the question is a page", (lambda t: ('id="cancel-order"' in t, f'action="/desk/orders/{ids[0]}/cancel"' in t))(desk(f"/{ids[0]}/cancel")[2]), (True, True))
     check("and leads back to the list", (desk(f"/{ids[0]}/cancel", x="1")[:2], f'href="/desk/orders/{ids[0]}/cancel"' in desk()[2]), ((303, "/desk/orders"), False))
