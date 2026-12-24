@@ -5,6 +5,7 @@ namespace seroni.kit
 /// that is none) leaves a note, and `finish` fails with the first one: a half page is never sent.
 pub struct Html {
     priv buf: http.HtmlBuf,
+    priv empty: bool = true,
     priv wrong: Option<str>,
 }
 
@@ -20,30 +21,43 @@ pub fn text(s: str) -> Html {
 /// A piece without anything in it.
 pub fn nothing() -> Html { Html.new() }
 
-pub fn Html.text(mut h: Html, s: str) { h.buf.text(s) }
+pub fn Html.text(mut h: Html, s: str) {
+    if !s.is_empty() { h.empty = false }
+    h.buf.text(s)
+}
 
 /// Markup that the program wrote itself. Never give it what a request brought.
-pub fn Html.raw(mut h: Html, markup: str) { h.buf.raw(markup) }
+pub fn Html.raw(mut h: Html, markup: str) {
+    if !markup.is_empty() { h.empty = false }
+    h.buf.raw(markup)
+}
 
-pub fn Html.safe(mut h: Html, x: http.SafeHtml) { h.buf.safe(x) }
+pub fn Html.safe(mut h: Html, x: http.SafeHtml) {
+    h.empty = false
+    h.buf.safe(x)
+}
 
 pub fn Html.add(mut h: Html, move piece: Html) {
-    let Html { buf, wrong } = piece
+    let Html { buf, empty, wrong } = piece
+    if !empty { h.empty = false }
     h.buf.safe(buf.finish())
     if wrong is .Some(w) { h.refuse(w) }
 }
+
+/// Nothing was written into it. The components leave out the part that it is for.
+pub fn Html.is_empty(h: Html) -> bool { h.empty && h.wrong is .None }
 
 /// Makes `finish` fail. It keeps the first reason.
 pub fn Html.refuse(mut h: Html, why: str) { if h.wrong is .None { h.wrong = .Some(why.clone()) } }
 
 pub fn Html.finish(move h: Html) -> http.SafeHtml fails { seroni.Error } {
-    let Html { buf, wrong } = h
+    let Html { buf, wrong, .. } = h
     if wrong is .Some(w) { fail seroni.internal("BAD_PAGE", "a page has $w") }
     buf.finish()
 }
 
 /// `<tag`, for the attributes that follow, until `body` or `within`.
-pub fn Html.tag(mut h: Html, name: str) { h.buf.raw("<$name") }
+pub fn Html.tag(mut h: Html, name: str) { h.raw("<$name") }
 /// The `>` of a tag.
 pub fn Html.body(mut h: Html) { h.buf.raw(">") }
 pub fn Html.end(mut h: Html, name: str) { h.buf.raw("</$name>") }

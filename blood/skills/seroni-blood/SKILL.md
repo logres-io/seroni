@@ -124,6 +124,7 @@ Use one for work that waits for people, for other services or for days. For one 
 - Make pages with `seroni.kit.Html` and its components (`page_header`, `data_table`, `field`, `button`, ..): see `kit/*.blood` for the
   props, and `logres-workflows/admin_pages.blood` for whole pages. `finish()?` fails when something refused was put in. Add `WithKit`,
   `seroni.kit.STYLE` to `Site.styles`, and a layer of `seroni.pages.Frame` (`around.blood`) that calls `seroni.kit.dress`. Use only classes that are in `kit.css`, and icons that are in the sprite.
+- Ask before something that cannot be undone: `h.confirm(..)`, and a button with `attrs: seroni.kit.opens(id)`. Its route has `.forms()` and answers 303.
 - A page of your own is `site.answer(call, title, content)`; without the kit `content` is from `http.HtmlBuf`: `elem` and `text` escape,
   so never put a value in `raw`. To keep it up to date add `b.safe(site.listener(id, path, topics, ticket_path)?)`; the
   topics need a rule, or the ticket is refused and the page only asks every 15 seconds.

@@ -39,6 +39,8 @@ pub fn routes() -> Vec<seroni.http.Route> {
         orders.get("listOrders", "").describe("List orders")
             .query(seroni.http.int32("limit").or("100")).answers(200, seroni.http.model<OrderList>()),
         seroni.http.get("orderPage", "/orders/{id}/page", .Permission(READ)),
+        // The button on that page. A page's form needs no script.
+        seroni.http.post("cancelOnPage", "/orders/{id}/page/cancel", .Permission(CANCEL)).forms(),
         order.get("getOrder", "").describe("Read an order").answers(200, seroni.http.model<OrderView>()),
         orders.post("placeOrder", "", .Permission(PLACE)).describe("Place an order")
             .takes(seroni.http.model<NewOrder>()).answers(201, seroni.http.model<OrderView>())
@@ -81,7 +83,12 @@ pub layer OrdersApi(pool: sql.pg.Pool, platform: str, site: seroni.pages.Site, w
             "getOrder" => http.Response.json(200, view_of(one(mut lease.conn, call.param("id")?, cx)?))
             "orderPage" => {
                 let o = one(mut lease.conn, call.param("id")?, cx)?
-                site.answer(call, "Order ${o.id}", order_html(site, o, seroni.logres.workflows.latest_run(chasing, mut lease.conn, cx, CHASE, "order_id", o.id)?)?)?
+                site.answer(call, "Order ${o.id}", order_html(site, o, cx.may(CANCEL), if (seroni.pages.signal(call, "orderTab") ?? call.query("tab") ?? "") == "data" { "data" } else { "delivery" }, seroni.logres.workflows.latest_run(chasing, mut lease.conn, cx, CHASE, "order_id", o.id)?)?)?
+            }
+            "cancelOnPage" => {
+                let id = call.param("id")?
+                let _ = seroni.data.run<Order, CancelOrder>(mut lease.conn, cx, CancelOrder { id: id.clone(), reason: "cancelled on the page" }, retry)?
+                http.Response.empty(303).with_header("Location", "/orders/$id/page")
             }
             // The caller may see the order: only then a link is signed. It is short, because whoever has it can use it.
             "addPhoto" => {

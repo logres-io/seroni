@@ -79,6 +79,12 @@ pub fn Site.answer(s: Site, call: seroni.http.Call, title: str, content: http.Sa
 
 /// Whether Datastar sent the request, from a page that is open.
 pub fn from_open_page(head: seroni.http.Head) -> bool { head.header("datastar-request") == .Some("true") }
+/// What an open page holds under a signal, when it fetches with `@get`. It is what the reader's browser says: check it.
+pub fn signal(call: seroni.http.Call, name: str) -> Option<str> {
+    let sent = call.query("datastar") ?? return .None
+    let value: Option<str> = try { std.json.Cursor.new(sent).field(name)?.as_str()? }
+    value
+}
 
 /// Replaces the element with the same id in an open page. What did not change stays as it is.
 pub fn patch(move html: http.SafeHtml) -> http.Response {

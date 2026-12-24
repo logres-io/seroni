@@ -636,6 +636,13 @@ try:
     check("another client's page is not there", page("/" + run, abroad)[0], 404)
     def delivery(order): return raw("GET", f"/orders/{order}/page", Authorization=other).text
     check("an order's page says how far its delivery is", (re.search('<li aria-current="step"><span class="[^"]*">Waiting for the parcel</span></li>', delivery(stuck)) is not None, 'data-state="waiting"' in delivery(stuck), "orders:workflow:" + run in delivery(stuck)), (True, True, True))
+    buyer = json.loads(place("page-1").text)["id"]
+    reader = "Bearer " + token({"aud": ISSUER, "token_use": "api", "scope": "orders:sales:order:read", "clients": ["clt_8:quiet"]})
+    check("only who may cancel has the button", ['id="cancel-order"' in raw("GET", f"/orders/{buyer}/page", Authorization=x).text for x in (other, reader)], [True, False])
+    def on_page(bearer): return raw("POST", f"/orders/{buyer}/page/cancel", "", Authorization=bearer, Content_Type="application/x-www-form-urlencoded")
+    check("and only they can", on_page(reader).status, 403)
+    done = on_page(other)
+    check("the page cancels, and leads back", (done.status, done.headers["Location"], 'id="cancel-order"' in delivery(buyer), "&quot;CANCELLED&quot;" in delivery(buyer)), (303, f"/orders/{buyer}/page", False, True))
     check("and when it is over", 'data-state="completed"' in delivery(by_courier), True)
     trace, span = "4bf92f3577b34da6a3ce929d0e0e4736", "00f067aa0ba902b7"
     joined = raw("POST", "/orders", json.dumps({"customer": "Traced", "quantity": 1}), Authorization=other, Content_Type="application/json", traceparent=f"00-{trace}-{span}-01", tracestate="vendor=a")

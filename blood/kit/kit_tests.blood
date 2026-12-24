@@ -2,8 +2,8 @@
 namespace seroni.kit.kit_test
 
 /// The components of the kit that this port does not have yet.
-priv const NOT_YET: [str; 62] = [
-    "accordion", "alert-dialog", "autocomplete", "autocomplete-options", "avatar", "bar-chart", "calendar", "code-chips", "code-editor", "command-palette", "confirm-dialog", "context-menu", "context-region", "date-input", "date-range", "diagram", "dialog", "dirty-form", "drawer", "drawer-content", "dropdown-menu", "file-upload", "flash-banner", "flash-message", "flash-stack", "form-dialog", "hover-card", "json-block", "kbd", "legacy-button", "line-chart", "local-money", "local-number", "local-quantity", "long-run", "long-run-push", "markdown", "multi-select", "number-input", "pagination", "paginator", "password-input", "permission-denied-dialog", "pick-list", "progress", "push-listener", "radio-group", "row-actions", "search-select", "secret-ref-input", "sheet", "sparkline", "tab-list", "table-toolbar", "table-toolbar-state", "tabs", "tag-input", "time-input", "timeline", "toggle-group", "tooltip", "tree",
+priv const NOT_YET: [str; 44] = [
+    "autocomplete", "autocomplete-options", "bar-chart", "calendar", "code-chips", "code-editor", "command-palette", "context-menu", "context-region", "date-input", "date-range", "diagram", "dirty-form", "file-upload", "flash-banner", "flash-message", "flash-stack", "form-dialog", "legacy-button", "line-chart", "local-money", "local-number", "local-quantity", "long-run", "long-run-push", "markdown", "multi-select", "number-input", "paginator", "password-input", "permission-denied-dialog", "pick-list", "push-listener", "radio-group", "row-actions", "search-select", "secret-ref-input", "sparkline", "table-toolbar", "table-toolbar-state", "tag-input", "time-input", "toggle-group", "tree",
 ]
 
 /// The props of a fixture. It notes the names that were asked for, so a prop that nobody knows is found.
@@ -91,6 +91,43 @@ priv fn shell_of(mut p: Props) -> seroni.kit.Shell fails { std.json.Bad, Strange
         sign_out: p.str("signOutAction")?, sign_out_attrs: p.attrs("signOutAttrs")?, nav_open: p.str("navOpen")?, nav_scroll: p.count("navScroll")?,
         brand: seroni.kit.Brand { name: b.str("name")?, logo_url: b.str("logoUrl")?, logo_svg: b.str("logoSvg")?, logo_height: b.count("logoHeight", 32)? },
     }
+}
+
+priv fn slot(mut p: Props, name: str) -> seroni.kit.Html fails { std.json.Bad } {
+    let h = seroni.kit.Html.new()
+    h.raw(p.str(name)?)
+    h
+}
+/// The items of a component that has a slot for each.
+priv fn parts_of(mut p: Props, mut slots: Props, list: str, label: str) -> Vec<seroni.kit.Tab> fails { std.json.Bad } {
+    let out: Vec<seroni.kit.Tab> = []
+    for t in p.list(list)? {
+        let one = t.clone()
+        let value = one.str("value")?
+        let content = slot(mut slots, value)?
+        out.push(seroni.kit.Tab { label: one.str(label)?, value, content })
+    }
+    out
+}
+priv fn hidden_of(mut p: Props, name: str) -> Vec<seroni.kit.Hidden> fails { std.json.Bad } {
+    let out: Vec<seroni.kit.Hidden> = []
+    for t in p.list(name)? {
+        let one = t.clone()
+        out.push(seroni.kit.Hidden { name: one.str("name")?, value: one.str("value")?, attrs: one.attrs()? })
+    }
+    out
+}
+priv fn number_of(mut p: Props, name: str) -> Option<f64> fails { std.json.Bad } {
+    p.seen.push(name.clone())
+    if std.json.Cursor.new(p.src).get_field(name)? is .Some(x) { .Some(x.as_f64()?) } else { .None }
+}
+priv fn raw_of(mut p: Props, name: str) -> str fails { std.json.Bad } {
+    p.seen.push(name.clone())
+    std.text.from_utf8_lossy(std.json.Cursor.new(p.src).field(name)?.raw()?)
+}
+priv fn drawer_of(mut p: Props) -> seroni.kit.Drawer fails { std.json.Bad, Strange } {
+    let size: seroni.kit.DrawerSize = match p.str("size")? { "" => .Default, "wide" => .Wide, x => fail Strange { word: x.clone() } }
+    seroni.kit.Drawer { id: p.str("id")?, signal: p.str("signal")?, label: p.str("label")?, size, title: p.str("title")?, subtitle: p.str("subtitle")?, title_signal: p.str("titleSignal")?, subtitle_signal: p.str("subtitleSignal")?, body_id: p.str("bodyId")? }
 }
 
 priv fn draw(name: str, mut p: Props, mut slots: Props) -> Option<str> fails { std.json.Bad, Strange, seroni.Error } {
@@ -190,6 +227,56 @@ priv fn draw(name: str, mut p: Props, mut slots: Props) -> Option<str> fails { s
         "app-sidebar" => h.sidebar(shell_of(mut p)?)
         "user-menu" => h.user_menu(shell_of(mut p)?)
         "nav-flyouts" => h.fly_outs(shell_of(mut p)?)
+        "dialog" => {
+            let width: seroni.kit.DialogWidth = match p.str("width")? { "" => .Default, "narrow" => .Narrow, "wide" => .Wide, x => fail Strange { word: x.clone() } }
+            h.dialog(seroni.kit.Dialog { id: p.str("id")?, title: p.str("title")?, description: p.str("description")?, dark: p.str("mask")? == "dark", width, persistent: p.on("persistent")?, closable: p.on("closable")?, alert: p.str("role")? == "alertdialog", attrs: p.attrs()? }, inner, slot(mut slots, "footer")?)
+        }
+        "alert-dialog" => h.alert_dialog(seroni.kit.AlertDialog { id: p.str("id")?, title: p.str("title")?, message: p.str("message")?, cancel: p.str("cancelLabel", "Cancel")?, confirm: p.str("confirmLabel", "Confirm")?, harmless: p.str("confirmVariant")? == "primary", action: p.str("action")?, hidden: hidden_of(mut p, "hiddenFields")?, class: p.str("class")? })
+        "confirm-dialog" => {
+            let tone: seroni.kit.Tone = match p.str("tone")? { "" => .Default, "danger" => .Danger, "warn" => .Warn, x => fail Strange { word: x.clone() } }
+            h.confirm(seroni.kit.Confirm { id: p.str("id")?, action: p.str("action")?, title: p.str("title")?, message: p.str("message")?, confirm: p.str("confirmLabel")?, tone, hidden: hidden_of(mut p, "hidden")?, form_attrs: p.attrs("formAttrs")? })
+        }
+        "sheet" => {
+            let side: seroni.kit.Side = match p.str("side")? { "right" => .Right, "left" => .Left, "top" => .Top, "bottom" => .Bottom, x => fail Strange { word: x.clone() } }
+            h.sheet(seroni.kit.Sheet { id: p.str("id")?, side, title: p.str("title")?, description: p.str("description")? }, inner, slot(mut slots, "footer")?)
+        }
+        "drawer" => h.drawer(drawer_of(mut p)?, inner, slot(mut slots, "extras")?, slot(mut slots, "footer")?)
+        "drawer-content" => h.drawer_content(drawer_of(mut p)?, inner, slot(mut slots, "extras")?, slot(mut slots, "footer")?)
+        "tabs" => h.tabs(seroni.kit.Tabs { signal: p.str("signal")?, selected: p.str("selected")?, list_class: p.str("listClass")? }, parts_of(mut p, mut slots, "tabs", "label")?)
+        "tab-list" => h.tab_list(seroni.kit.TabList { id: p.str("id")?, signal: p.str("signal")?, label: p.str("label")?, selected: p.str("selected")?, param: p.str("param", "tab")?, list_class: p.str("listClass")?, class: p.str("class")? }, parts_of(mut p, mut slots, "tabs", "label")?)
+        "accordion" => h.accordion(seroni.kit.Accordion { name: p.str("name")?, open: p.str("open")?, class: p.str("class")? }, parts_of(mut p, mut slots, "items", "title")?)
+        "tooltip" => h.tooltip(p.str("id")?, p.str("text")?, slot(mut slots, "trigger")?, p.str("class")?)
+        "hover-card" => h.hover_card(p.str("id")?, slot(mut slots, "trigger")?, inner, p.str("class")?)
+        "dropdown-menu" => h.menu(seroni.kit.Menu { id: p.str("id")?, right: p.str("align")? == "right", class: p.str("class")? }, slot(mut slots, "trigger")?, slot(mut slots, "items")?)
+        "avatar" => {
+            let size: seroni.kit.AvatarSize = match p.str("size")? { "" => .Md, "sm" => .Sm, "lg" => .Lg, x => fail Strange { word: x.clone() } }
+            h.avatar(seroni.kit.Avatar { initials: p.str("initials")?, src: p.str("src")?, alt: p.str("alt")?, size, class: p.str("class")? })
+        }
+        "kbd" => {
+            p.seen.push("keys")
+            h.keys(std.json.decode<Vec<str>>(raw_of(mut p, "keys")?)?, p.str("class")?)
+        }
+        "progress" => h.progress(seroni.kit.Progress { value: number_of(mut p, "value")?, max: number_of(mut p, "max")? ?? 100.0, label: p.str("label")?, id: p.str("id")?, class: p.str("class")? })
+        "json-block" => h.json(raw_of(mut p, "value")?, p.str("class")?, p.attrs()?)
+        "timeline" => {
+            let all: Vec<seroni.kit.Event> = []
+            for e in p.list("items")? {
+                let one = e.clone()
+                let tone: seroni.kit.EventTone = match one.str("tone")? { "" => .Default, "default" => .Default, "success" => .Success, "info" => .Info, "warn" => .Warn, "danger" => .Danger, x => fail Strange { word: x.clone() } }
+                let value = one.str("value")?
+                let at: Option<std.time.Timestamp> = try std.time.parse_rfc3339(one.str("at")?)
+                all.push(seroni.kit.Event { title: one.str("title")?, at, date_only: one.on("dateOnly")?, meta: one.str("meta")?, description: one.str("description")?, icon: one.str("icon")?, tone, more: if value.is_empty() { seroni.kit.nothing() } else { slot(mut slots, value)? } })
+            }
+            h.timeline(p.str("label")?, all, p.str("class")?)
+        }
+        "pagination" => {
+            let items: Vec<seroni.kit.PageLink> = []
+            for e in p.list("items")? {
+                let one = e.clone()
+                items.push(if one.on("ellipsis")? { .Gap } else { .To { page: one.count("page")?, href: one.str("href")? } })
+            }
+            h.pages(seroni.kit.Pages { items, current: p.count("current")?, previous: p.str("prevHref")?, next: p.str("nextHref")?, filled: p.on("primaryCurrent")?, link_attrs: p.attrs("linkAttrs")? })
+        }
         _ => return .None
     }
     if p.unknown()? is .Some(x) { fail Strange { word: x } }
@@ -276,6 +363,8 @@ priv fn normal(src: str) -> Vec<str> {
                     value = plain(src[b..i].clone())
                 }
             }
+            // The other languages do not write it yet (`Html.stays_open`).
+            if name == "data-preserve-attr" { continue }
             if name == "style" && value.ends_with(";") { value = value[..value.len() - 1].trim() }
             all.push("$name=\"$value\"")
         }
@@ -444,4 +533,41 @@ test "a page in its shell, by the browser's cookies" {
 test "initials" {
     let names = ["Ada Lovelace", " ada  king lovelace ", "Ada", "", "Élan Vital"]
     assert [seroni.kit.initials(n) for n in names] == ["AL", "AL", "A", "?", "ÉV"]
+}
+
+test "what can be opened stays open when its page is fetched again" {
+    let h = seroni.kit.Html.new()
+    h.dialog(seroni.kit.Dialog { id: "a", title: "A" }, seroni.kit.nothing(), seroni.kit.nothing())
+    h.alert_dialog(seroni.kit.AlertDialog { id: "b", title: "B", message: "" })
+    h.confirm(seroni.kit.Confirm { id: "c", action: "/", title: "C", message: "", confirm: "Do" })
+    h.sheet(seroni.kit.Sheet { id: "d", title: "D" }, seroni.kit.nothing(), seroni.kit.nothing())
+    h.menu(seroni.kit.Menu { id: "e" }, seroni.kit.nothing(), seroni.kit.nothing())
+    h.accordion(seroni.kit.Accordion {}, [seroni.kit.Tab { value: "f", label: "F", content: seroni.kit.nothing() }])
+    let shown = h.finish()?.into_str()
+    assert shown.split("data-preserve-attr=\"open\"").len() == 7
+}
+
+test "what an expression names is a name" {
+    for (id, good) in [("ask", true), ("x'); alert(1); ('", false), ("", false)] {
+        let h = seroni.kit.Html.new()
+        h.button(seroni.kit.Button { attrs: seroni.kit.opens(id) }, seroni.kit.text("Ask"))
+        assert (try h.finish()) is .Ok(_) == good
+        let d = seroni.kit.Html.new()
+        d.dialog(seroni.kit.Dialog { id: id.clone(), title: "Ask" }, seroni.kit.nothing(), seroni.kit.nothing())
+        assert (try d.finish()) is .Ok(_) == good
+    }
+    for (signal, good) in [("selOrder", true), ("sel-order", false), ("a = 1; b", false), ("", false)] {
+        let h = seroni.kit.Html.new()
+        h.row(seroni.kit.Row { attrs: seroni.kit.opens_drawer(signal, "' + alert(1) + '") }, seroni.kit.nothing())
+        assert (try h.finish()) is .Ok(_) == good
+        let t = seroni.kit.Html.new()
+        t.tabs(seroni.kit.Tabs { signal: signal.clone() }, [seroni.kit.Tab { value: "a", label: "A", content: seroni.kit.nothing() }])
+        assert (try t.finish()) is .Ok(_) == good
+        let d = seroni.kit.Html.new()
+        d.drawer(seroni.kit.Drawer { signal: signal.clone(), label: "Order" }, seroni.kit.nothing(), seroni.kit.nothing(), seroni.kit.nothing())
+        assert (try d.finish()) is .Ok(_) == good
+    }
+    let t = seroni.kit.Html.new()
+    t.tabs(seroni.kit.Tabs { signal: "tab" }, [seroni.kit.Tab { value: "a'b", label: "A", content: seroni.kit.nothing() }])
+    assert (try t.finish()) is .Err(_)
 }

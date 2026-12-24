@@ -1,0 +1,189 @@
+/// Smaller things that show something: faces, keys, progress, JSON, what happened, numbered pages.
+namespace seroni.kit
+
+@derive(Copy, Eq, Show)
+pub enum AvatarSize { Sm, Md, Lg }
+pub struct Avatar {
+    pub initials: str,
+    /// An image over the initials. `alt` is empty when the name is beside it.
+    pub src: str = "",
+    pub alt: str = "",
+    pub size: AvatarSize = .Md,
+    pub class: str = "",
+}
+pub fn Html.avatar(mut h: Html, p: Avatar) {
+    h.raw("<span")
+    h.attr("class", classes("relative flex shrink-0 overflow-hidden rounded-full", match p.size { .Sm => "size-8 text-xs", .Md => "size-10 text-sm", .Lg => "size-12 text-base" }, p.class))
+    h.body()
+    if !p.src.is_empty() {
+        h.raw("<img")
+        h.link("src", p.src)
+        h.attr("alt", p.alt)
+        h.attr("class", "absolute inset-0 size-full object-cover")
+        h.body()
+    }
+    h.raw("<span")
+    h.attr("class", "flex size-full items-center justify-center bg-foreground/10 font-medium text-foreground select-none")
+    h.body()
+    h.text(p.initials)
+    h.raw("</span></span>")
+}
+
+priv const KEY: str = "inline-flex h-5 w-fit min-w-5 shrink-0 items-center justify-center gap-1 rounded-sm border border-border bg-foreground/5 px-1.5 font-sans text-xs font-medium text-muted-foreground"
+/// Keys that are pressed together.
+pub fn Html.keys(mut h: Html, all: Vec<str>, class: str = "") {
+    if all.is_empty() { h.refuse("no keys") }
+    if all.len() > 1 {
+        h.raw("<span")
+        h.attr("class", classes("inline-flex items-center gap-1 whitespace-nowrap", class))
+        h.body()
+    }
+    for k in all {
+        h.raw("<kbd")
+        h.attr("class", if all.len() > 1 { KEY.clone() } else { classes(KEY, class) })
+        h.body()
+        h.text(k)
+        h.raw("</kbd>")
+    }
+    if all.len() > 1 { h.raw("</span>") }
+}
+
+pub struct Progress {
+    /// Without it something goes on, and nobody knows how long.
+    pub value: Option<f64> = .None,
+    pub max: f64 = 100.0,
+    pub label: str,
+    pub id: str = "",
+    pub class: str = "",
+}
+pub fn Html.progress(mut h: Html, p: Progress) {
+    h.raw("<progress")
+    h.attr("class", classes("h-2 w-full appearance-none overflow-hidden rounded-full bg-foreground/10 [&::-webkit-progress-bar]:bg-transparent [&::-webkit-progress-value]:rounded-full [&::-webkit-progress-value]:bg-primary [&::-webkit-progress-value]:transition-all [&::-moz-progress-bar]:rounded-full [&::-moz-progress-bar]:bg-primary", p.class))
+    if !p.id.is_empty() { h.id("id", p.id) }
+    if p.value is .Some(v) { h.attr("value", number(v)) }
+    h.attr("max", number(p.max))
+    h.some("aria-label", p.label)
+    h.raw("></progress>")
+}
+priv fn number(n: f64) -> str { let s = "$n"; if s.ends_with(".0") { s[..s.len() - 2].clone() } else { s } }
+
+/// JSON over several lines. What is no JSON is shown as it is.
+pub fn Html.json(mut h: Html, json: str, class: str = "", attrs: Vec<(str, str)> = []) {
+    h.raw("<pre")
+    h.attr("class", classes("fc-json", class))
+    h.attrs(attrs)
+    h.body()
+    h.text(std.json.format_pretty(json) catch { _ => json.clone() })
+    h.raw("</pre>")
+}
+
+@derive(Copy, Eq, Show)
+pub enum EventTone { Default, Success, Info, Warn, Danger }
+pub struct Event {
+    pub title: str,
+    pub at: Option<std.time.Timestamp> = .None,
+    pub date_only: bool = false,
+    /// Who or what did it.
+    pub meta: str = "",
+    pub description: str = "",
+    pub icon: str = "",
+    pub tone: EventTone = .Default,
+    pub more: Html = nothing(),
+}
+/// What happened to one record, in the order given.
+pub fn Html.timeline(mut h: Html, label: str, move all: Vec<Event>, class: str = "") {
+    h.raw("<ol")
+    h.attr("class", classes("fc-timeline", class))
+    h.some("aria-label", label)
+    h.body()
+    all.reverse()
+    while true {
+        let event = all.pop() catch { _ => break }
+        let Event { title, at, date_only, meta, description, icon, tone, more } = event
+        h.raw("<li class=\"fc-timeline-item\"")
+        h.some("data-tone", match tone { .Default => "", .Success => "success", .Info => "info", .Warn => "warn", .Danger => "danger" })
+        h.raw("><span class=\"fc-timeline-marker\" aria-hidden=\"true\">")
+        if !icon.is_empty() { h.icon(icon, "size-4") }
+        h.raw("</span><div class=\"fc-timeline-content\"><p class=\"fc-timeline-title\">")
+        h.text(title)
+        h.raw("</p>")
+        if at is .Some(_) || !meta.is_empty() {
+            h.raw("<p class=\"fc-timeline-meta\">")
+            if at is .Some(t) {
+                h.local_time(t, date_only)
+                if !meta.is_empty() { h.text(" · ") }
+            }
+            h.text(meta)
+            h.raw("</p>")
+        }
+        if !description.is_empty() {
+            h.raw("<p class=\"fc-timeline-description\">")
+            h.text(description)
+            h.raw("</p>")
+        }
+        if !more.is_empty() {
+            h.raw("<div class=\"fc-timeline-body\">")
+            h.add(more)
+            h.raw("</div>")
+        }
+        h.raw("</div></li>")
+    }
+    h.raw("</ol>")
+}
+
+@derive(Eq, Show)
+pub enum PageLink { To { page: u64, href: str }, Gap }
+pub struct Pages {
+    pub items: Vec<PageLink>,
+    pub current: u64,
+    /// Empty when there is none.
+    pub previous: str = "",
+    pub next: str = "",
+    /// The current page in the primary colour.
+    pub filled: bool = false,
+    pub link_attrs: Vec<(str, str)> = [],
+}
+/// Links to numbered pages. For a list that grows, `pager` is better.
+pub fn Html.pages(mut h: Html, p: Pages) {
+    h.raw("<nav aria-label=\"pagination\" class=\"@container mx-auto flex w-full justify-center\"><ul class=\"flex flex-row flex-wrap items-center justify-center gap-1\"><li>")
+    h.step(p, p.previous, "Previous", false)
+    h.raw("</li>")
+    for it in p.items {
+        h.raw("<li>")
+        match it {
+            .Gap => {
+                h.raw("<span class=\"flex size-9 items-center justify-center text-muted-foreground\">")
+                h.icon("ellipsis", "size-4")
+                h.raw("<span class=\"sr-only\">More pages</span></span>")
+            }
+            .To { page, href } => {
+                h.raw("<a")
+                h.link("href", href)
+                if page == p.current { h.attr("aria-current", "page") }
+                h.attr("class", if page != p.current { button_classes(.Ghost, .Icon) } else { classes(button_classes(.Outline, .Icon), if p.filled { "[&]:border-primary [&]:bg-primary [&]:text-primary-foreground" } else { "" }) })
+                h.attrs(p.link_attrs)
+                h.raw(">$page</a>")
+            }
+        }
+        h.raw("</li>")
+    }
+    h.raw("<li>")
+    h.step(p, p.next, "Next", true)
+    h.raw("</li></ul></nav>")
+}
+priv fn Html.step(mut h: Html, p: Pages, href: str, label: str, after: bool) {
+    h.raw("<a")
+    if href.is_empty() {
+        h.attr("aria-disabled", "true")
+        h.attr("class", classes(button_classes(.Ghost, .Md), "pointer-events-none opacity-50"))
+    } else {
+        h.link("href", href)
+        h.attr("class", button_classes(.Ghost, .Md))
+        h.attrs(p.link_attrs)
+    }
+    h.body()
+    if !after { h.icon("chevron-left") }
+    h.raw("<span class=\"sr-only @xs:not-sr-only\">$label</span>")
+    if after { h.icon("chevron-right") }
+    h.raw("</a>")
+}

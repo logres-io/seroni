@@ -1,18 +1,30 @@
 /// The page of one order. It shows a change as soon as the push about it arrives.
 namespace orders
 
-priv fn order_html(site: seroni.pages.Site, o: Order, chased: Option<seroni.logres.workflows.AdminRun>) -> http.SafeHtml fails { seroni.Error } {
+priv fn order_html(site: seroni.pages.Site, o: Order, may_cancel: bool, tab: str, chased: Option<seroni.logres.workflows.AdminRun>) -> http.SafeHtml fails { seroni.Error } {
     let h = seroni.kit.Html.new()
     h.raw("<div class=\"flex flex-col gap-4\">")
-    h.page_header("Order ${o.id}", "${o.quantity} for ${o.customer}")
+    let actions = seroni.kit.Html.new()
+    if may_cancel && o.status == "PLACED" { actions.button(seroni.kit.Button { look: .DestructiveOutline, attrs: seroni.kit.opens("cancel-order") }, seroni.kit.text("Cancel order")) }
+    h.page_header_with("Order ${o.id}", "${o.quantity} for ${o.customer}", actions)
+    if may_cancel && o.status == "PLACED" {
+        h.confirm(seroni.kit.Confirm { id: "cancel-order", action: "/orders/${o.id}/page/cancel", title: "Cancel this order?", message: "The parcel will not be sent. This cannot be undone.", confirm: "Cancel the order", tone: .Danger })
+    }
     h.raw("<p role=\"status\">")
     h.badge(seroni.kit.Badge { look: match o.status { "SHIPPED" => .Success, "CANCELLED" => .Secondary, _ => .Info } }, seroni.kit.text(o.status))
     h.raw("</p>")
     let topics: Vec<str> = ["orders:order:${o.id}"]
+    let delivery = seroni.kit.Html.new()
     if chased is .Some(run) {
-        h.safe(seroni.logres.workflows.progress_html(run, "Delivery")?)
+        delivery.safe(seroni.logres.workflows.progress_html(run, "Delivery")?)
         topics.push(run.topic.clone())
     }
+    let data = seroni.kit.Html.new()
+    data.json(std.json.encode(view_of(o)))
+    h.tab_list(seroni.kit.TabList { id: "order", signal: "orderTab", label: "About the order", selected: tab.clone() }, [
+        seroni.kit.Tab { value: "delivery", label: "Delivery", content: delivery },
+        seroni.kit.Tab { value: "data", label: "Data", content: data },
+    ])
     h.safe(site.listener("order-live", "/orders/${o.id}/page", topics, "/api/push/ticket")?)
     h.raw("</div>")
     h.finish()?

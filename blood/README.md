@@ -301,8 +301,21 @@ site.answer(call, "Orders", h.finish()?)
 - Classes work only when they are in `kit.css`, which has what the components and the pages of the other languages use. Put
   others in a style sheet of your own.
 
-There are 40 of the 102 kinds of fixture: the shell, buttons, forms, tables, notices, cards, steps and what a list or a detail
-page needs. `NOT_YET` in `kit/kit_tests.blood` lists the others, among them dialogs, drawers and tabs.
+There are 58 of the 102 kinds of fixture: the shell, buttons, forms, tables, notices, cards, steps, dialogs, sheets, drawers,
+menus, tabs, timelines and what a list or a detail page needs. `NOT_YET` in `kit/kit_tests.blood` lists the others, among them the
+fields for dates, numbers and files, search in a select, charts and the messages after an action.
+
+A question before something is done is a `confirm`, and a button opens it:
+
+```blood
+h.button(seroni.kit.Button { attrs: seroni.kit.opens("cancel-order") }, seroni.kit.text("Cancel order"))
+h.confirm(seroni.kit.Confirm { id: "cancel-order", action: "/orders/${o.id}/page/cancel", title: "Cancel this order?", message: "This cannot be undone.", confirm: "Cancel the order", tone: .Danger })
+```
+
+The route that it posts to has `.forms()`. A dialog, a menu and an unfolded part stay open when a push makes the page fetch
+itself again: they have `data-preserve-attr`, which the other languages do not write yet. `tab_list` writes the selected tab
+to the address: give it `selected` from `seroni.pages.signal(call, "orderTab") ?? call.query("tab")`, so that neither a reload nor a
+push changes it.
 
 ### What is around a page
 
@@ -588,7 +601,7 @@ A test provides `seroni.trace.Spans.None`.
 - **A plain `query` or `exec` is not measured**, and the database and the Redis are always called `main` in the metrics. A
   script on Redis is one `EVALSHA`, with the wait for a connection.
 - **A dropped metric is counted, not logged.** The other languages also warn once.
-- **Of pages, these are not built:** 62 of the kit's 102 components, a theme of the application or of
+- **Of pages, these are not built:** 44 of the kit's 102 components, a theme of the application or of
   a client, the redirect of an open page whose session ended, flash messages, translations, streams that the service holds
   itself, and compression. The page policy allows `'unsafe-eval'`, which Datastar needs.
 - **Of object stores:** the routes behind the

@@ -1,0 +1,550 @@
+/// What lies over a page or unfolds in it: dialogs, sheets, drawers, menus, tips, tabs.
+///
+/// A signal is a name that Datastar keeps a value under, such as `selOrder`: letters and digits, one of its own on each page.
+namespace seroni.kit
+
+priv const OVERLAY: str = "fixed inset-0 z-50 size-full max-h-none max-w-none items-start justify-center overflow-y-auto bg-background/80 p-4 text-foreground backdrop-blur-sm open:flex opacity-0 open:opacity-100 starting:open:opacity-0 [transition:opacity_200ms_ease-out,display_200ms_allow-discrete]"
+priv const DARK_MASK: str = "[&]:w-screen [&]:bg-[rgb(15_23_42/0.4)] [&]:backdrop-blur-none backdrop:bg-transparent"
+priv const PANEL: str = "relative my-auto flex w-full max-w-lg flex-col gap-4 rounded-xl border border-border bg-card p-6 text-card-foreground shadow-sm scale-95 opacity-0 in-[[open]]:scale-100 in-[[open]]:opacity-100 starting:in-[[open]]:scale-95 starting:in-[[open]]:opacity-0 [transition:scale_200ms_ease-out,opacity_200ms_ease-out]"
+priv const PANEL_HEADER: str = "flex flex-col gap-1.5"
+priv const PANEL_TITLE: str = "text-lg leading-none font-semibold"
+priv const PANEL_TEXT: str = "text-sm text-muted-foreground"
+priv const PANEL_FOOTER: str = "flex flex-wrap items-center justify-end gap-2"
+priv const PANEL_CLOSE: str = "absolute top-3 right-3 [&]:size-8 [&]:rounded-full text-muted-foreground"
+priv const SHEET_OVERLAY: str = "fixed inset-0 z-50 size-full max-h-none max-w-none overflow-hidden bg-background/80 text-foreground backdrop-blur-sm open:flex opacity-0 open:opacity-100 starting:open:opacity-0 [transition:opacity_200ms_ease-out,display_200ms_allow-discrete]"
+priv const SHEET: str = "flex flex-col gap-4 overflow-y-auto border-border bg-card p-6 text-card-foreground shadow-sm [transition:translate_200ms_ease-out]"
+priv const ACC_ITEM: str = "group border-b border-border last:border-b-0 [interpolate-size:allow-keywords] [&::details-content]:h-0 [&::details-content]:overflow-hidden [&::details-content]:[transition:height_200ms_ease-out,content-visibility_200ms_allow-discrete] [&[open]::details-content]:h-auto"
+priv const ACC_TRIGGER: str = "flex w-full cursor-pointer list-none items-center justify-between gap-4 py-4 text-left text-sm font-medium outline-none transition-colors hover:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background [&::-webkit-details-marker]:hidden"
+priv const ACC_CHEVRON: str = "size-4 shrink-0 text-muted-foreground transition-transform duration-200 ease-out group-open:rotate-180"
+priv const ACC_CONTENT: str = "pb-4 text-sm text-muted-foreground"
+priv const TIP_WRAP: str = "group relative inline-flex"
+priv const TIP: str = "pointer-events-none invisible absolute bottom-full left-1/2 z-50 mb-2 -translate-x-1/2 rounded-md bg-foreground px-2.5 py-1 text-xs font-medium text-background opacity-0 shadow-sm whitespace-nowrap [transition:opacity_150ms_ease-out,visibility_150ms_allow-discrete] group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100"
+priv const HOVER: str = "flex flex-col gap-2 invisible absolute top-full left-0 z-50 mt-2 w-64 rounded-lg border border-border bg-popover p-4 text-popover-foreground opacity-0 shadow-sm [transition:opacity_150ms_ease-out_300ms,visibility_150ms_allow-discrete_300ms] group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100"
+priv const MENU: str = "group relative inline-block"
+priv const MENU_SUMMARY: str = "cursor-pointer list-none [&::-webkit-details-marker]:hidden"
+priv const MENU_PANEL: str = "absolute z-50 min-w-40 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-sm"
+priv const MENU_OUTSIDE: str = "el.open && !el.contains(evt.target) && (el.open = false)"
+priv const MENU_ESCAPE: str = "evt.key === 'Escape' && el.open && (el.open = false, el.querySelector('summary').focus())"
+priv const TAB: str = "inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-md px-3 py-1.5 text-sm font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background text-muted-foreground hover:bg-foreground/5 hover:text-foreground aria-[current=page]:bg-foreground/10 aria-[current=page]:text-foreground aria-[current=page]:hover:bg-foreground/10"
+priv const REAL_TAB: str = "inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-md px-3 py-1.5 text-sm font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background text-muted-foreground hover:bg-foreground/5 hover:text-foreground aria-selected:bg-foreground/10 aria-selected:text-foreground aria-selected:hover:bg-foreground/10"
+priv const TAB_KEYS: str = "const t = [...el.querySelectorAll('[role=tab]')]; const i = t.indexOf(document.activeElement); const k = evt.key; const n = k === 'ArrowRight' ? (i + 1) % t.length : k === 'ArrowLeft' ? (i - 1 + t.length) % t.length : k === 'Home' ? 0 : k === 'End' ? t.length - 1 : -1; if (i >= 0 && n >= 0) { evt.preventDefault(); t[n].focus(); t[n].click() }"
+
+/// Closes the dialog around the element.
+pub const CLOSE_DIALOG: str = "el.closest('dialog').close()"
+priv const LIGHT_DISMISS: str = "evt.target === el && el.close()"
+
+/// What the button that opens the dialog, sheet or confirmation of this id needs in its `attrs`.
+pub fn opens(id: str) -> Vec<(str, str)> {
+    // No attribute can have the first name, so a page with a wrong id is refused.
+    if !is_id(id) { return [("no id: $id", "")] }
+    [("data-on:click", "document.getElementById('$id').showModal()"), ("aria-haspopup", "dialog")]
+}
+/// What opens the drawer of this signal for one record: a row's `attrs`, for example.
+pub fn opens_drawer(signal: str, record: str) -> Vec<(str, str)> {
+    if !is_signal(signal) { return [("no signal: $signal", "")] }
+    [("data-record", record.clone()), ("data-on:click", "$$$signal = el.dataset.record")]
+}
+
+pub fn is_signal(name: str) -> bool {
+    if name.is_empty() || !letter(name.byte(0)) { return false }
+    for i in 0..name.len() { if !(letter(name.byte(i)) || digit(name.byte(i))) { return false } }
+    true
+}
+/// The signal in an expression. It refuses the page when the name is none.
+priv fn Html.signal(mut h: Html, name: str) -> str {
+    if !is_signal(name) { h.refuse("a signal '$name'") }
+    "$$$name"
+}
+/// `selUser` is `sel-user` in the name of an attribute.
+priv fn kebab(name: str) -> str {
+    let out = ""
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        let big = b >= 'A' && b <= 'Z'
+        if big && i > 0 && !(name.byte(i - 1) >= 'A' && name.byte(i - 1) <= 'Z') { out.push("-") }
+        std.text.push_byte(mut out, if big { b + 32 } else { b })
+    }
+    out
+}
+/// An id with something in front of it.
+priv fn Html.id_after(mut h: Html, name: str, before: str, id: str) {
+    if !is_id(id) { h.refuse("an id '$id'") }
+    h.attr(name, "$before$id")
+}
+/// A live page is fetched again while somebody reads it. Without this the new page takes `open` off a dialog, which then is
+/// not seen but still keeps every click from the page.
+priv fn Html.stays_open(mut h: Html) { h.attr("data-preserve-attr", "open") }
+priv fn Html.div(mut h: Html, class: str) {
+    h.tag("div")
+    h.attr("class", class)
+    h.body()
+}
+
+@derive(Copy, Eq, Show)
+pub enum DialogWidth { Default, Narrow, Wide }
+
+pub struct Dialog {
+    pub id: str,
+    pub title: str,
+    pub description: str = "",
+    /// A dark mask in place of a frosted one.
+    pub dark: bool = false,
+    pub width: DialogWidth = .Default,
+    /// A click beside it does not close it.
+    pub persistent: bool = false,
+    /// It has a cross.
+    pub closable: bool = false,
+    /// It interrupts: `alertdialog`. Make it `persistent` too.
+    pub alert: bool = false,
+    pub attrs: Vec<(str, str)> = [],
+}
+
+/// A window over the page. A button with `attrs: opens(id)` opens it.
+pub fn Html.dialog(mut h: Html, p: Dialog, move content: Html, move footer: Html) {
+    h.raw("<dialog")
+    h.stays_open()
+    h.id("id", p.id)
+    if p.alert { h.attr("role", "alertdialog") }
+    h.attr("aria-labelledby", "${p.id}-title")
+    if !p.description.is_empty() { h.attr("aria-describedby", "${p.id}-desc") }
+    if !p.persistent { h.attr("data-on:click", LIGHT_DISMISS) }
+    h.attr("class", if p.dark { classes(OVERLAY, DARK_MASK) } else { OVERLAY.clone() })
+    h.attrs(p.attrs)
+    h.body()
+    h.div(classes(PANEL, match p.width { .Default => "", .Narrow => "[&]:max-w-[450px]", .Wide => "[&]:max-w-[700px]" }))
+    h.panel_header(p.id, p.title, p.description, true)
+    if p.closable {
+        h.raw("<button type=\"button\"")
+        h.attr("class", classes(button_classes(.Ghost, .Icon), PANEL_CLOSE))
+        h.attr("aria-label", "Close")
+        h.attr("data-on:click", CLOSE_DIALOG)
+        h.body()
+        h.icon("x", "size-[1.1rem]")
+        h.raw("</button>")
+    }
+    h.add(content)
+    h.panel_footer(footer)
+    h.raw("</div></dialog>")
+}
+priv fn Html.panel_header(mut h: Html, id: str, title: str, description: str, named: bool) {
+    h.div(PANEL_HEADER)
+    h.raw("<h2")
+    h.attr("id", "$id-title")
+    h.attr("class", PANEL_TITLE)
+    h.body()
+    h.text(title)
+    h.raw("</h2>")
+    if !description.is_empty() {
+        h.raw("<p")
+        if named { h.attr("id", "$id-desc") }
+        h.attr("class", PANEL_TEXT)
+        h.body()
+        h.text(description)
+        h.raw("</p>")
+    }
+    h.raw("</div>")
+}
+priv fn Html.panel_footer(mut h: Html, move footer: Html) {
+    if footer.is_empty() { return }
+    h.div(PANEL_FOOTER)
+    h.add(footer)
+    h.raw("</div>")
+}
+
+pub struct Hidden { pub name: str, pub value: str, pub attrs: Vec<(str, str)> = [] }
+
+pub struct AlertDialog {
+    pub id: str,
+    pub title: str,
+    pub message: str,
+    pub cancel: str = "Cancel",
+    pub confirm: str = "Confirm",
+    /// The button that confirms is an ordinary one, not a red one.
+    pub harmless: bool = false,
+    /// Where the form in it posts to. Without it the caller puts the dialog in a form.
+    pub action: str = "",
+    pub hidden: Vec<Hidden> = [],
+    pub class: str = "",
+}
+/// A question that must be answered: a click beside it does nothing, and Cancel has the focus.
+pub fn Html.alert_dialog(mut h: Html, p: AlertDialog) {
+    h.raw("<dialog role=\"alertdialog\"")
+    h.stays_open()
+    h.id("id", p.id)
+    h.attr("aria-labelledby", "${p.id}-title")
+    h.attr("aria-describedby", "${p.id}-desc")
+    h.attr("class", classes(OVERLAY, p.class))
+    h.body()
+    h.div(PANEL)
+    h.panel_header(p.id, p.title, if p.message.is_empty() { " " } else { p.message.clone() }, true)
+    if !p.action.is_empty() {
+        h.raw("<form method=\"post\"")
+        h.link("action", p.action)
+        h.body()
+        h.hidden(p.hidden)
+    }
+    let foot = Html.new()
+    foot.raw("<button")
+    foot.attr("class", button_classes(.Ghost, .Md))
+    foot.raw(" type=\"button\" autofocus")
+    foot.attr("data-on:click", CLOSE_DIALOG)
+    foot.body()
+    foot.text(p.cancel)
+    foot.raw("</button><button")
+    foot.attr("class", button_classes(if p.harmless { .Primary } else { .Destructive }, .Md))
+    foot.raw(" type=\"submit\">")
+    foot.text(p.confirm)
+    foot.raw("</button>")
+    h.panel_footer(foot)
+    if !p.action.is_empty() { h.raw("</form>") }
+    h.raw("</div></dialog>")
+}
+priv fn Html.hidden(mut h: Html, all: Vec<Hidden>) {
+    for f in all {
+        h.raw("<input type=\"hidden\"")
+        h.attr("name", f.name)
+        h.attr("value", f.value)
+        h.attrs(f.attrs)
+        h.body()
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Tone { Default, Danger, Warn }
+
+pub struct Confirm {
+    pub id: str,
+    /// Where it posts to.
+    pub action: str,
+    pub title: str,
+    pub message: str,
+    pub confirm: str,
+    pub tone: Tone = .Default,
+    pub hidden: Vec<Hidden> = [],
+    pub form_attrs: Vec<(str, str)> = [],
+}
+/// Asks before it posts.
+pub fn Html.confirm(mut h: Html, p: Confirm) {
+    h.raw("<dialog")
+    h.stays_open()
+    h.id("id", p.id)
+    h.raw(" class=\"fc-dialog w-[28rem] max-w-[calc(100vw-2rem)]\" closedby=\"any\"")
+    h.attr("aria-labelledby", "${p.id}-title")
+    h.attr("data-on:click", LIGHT_DISMISS)
+    h.raw("><form method=\"post\"")
+    h.link("action", p.action)
+    h.attrs(p.form_attrs)
+    h.raw("><div class=\"fc-dialog-header\"><span")
+    h.attr("id", "${p.id}-title")
+    h.body()
+    h.text(p.title)
+    h.raw("</span></div><div class=\"fc-dialog-body flex items-start gap-3 text-subtle-foreground\">")
+    h.icon("triangle-alert", if p.tone == .Danger { "size-6 mt-0.5 shrink-0 text-red-600" } else { "size-6 mt-0.5 shrink-0 text-amber-600" })
+    h.raw("<p>")
+    h.text(p.message)
+    h.raw("</p></div>")
+    h.hidden(p.hidden)
+    h.raw("<div class=\"fc-dialog-footer\"><button type=\"button\" class=\"fc-btn fc-btn-text\" autofocus")
+    h.attr("data-on:click", CLOSE_DIALOG)
+    h.raw(">Cancel</button><button type=\"submit\"")
+    h.attr("class", match p.tone { .Default => "fc-btn fc-btn-primary", .Danger => "fc-btn fc-btn-danger", .Warn => "fc-btn fc-btn-warn" })
+    h.body()
+    h.text(p.confirm)
+    h.raw("</button></div></form></dialog>")
+}
+
+@derive(Copy, Eq, Show)
+pub enum Side { Right, Left, Top, Bottom }
+
+pub struct Sheet { pub id: str, pub side: Side = .Right, pub title: str, pub description: str = "", pub class: str = "" }
+/// A dialog at an edge of the window.
+pub fn Html.sheet(mut h: Html, p: Sheet, move content: Html, move footer: Html) {
+    h.raw("<dialog")
+    h.stays_open()
+    h.id("id", p.id)
+    h.attr("aria-labelledby", "${p.id}-title")
+    h.attr("data-on:click", LIGHT_DISMISS)
+    h.attr("class", SHEET_OVERLAY)
+    h.body()
+    h.div(classes(SHEET, match p.side {
+        .Right => "ml-auto h-full w-full max-w-sm border-l translate-x-full in-[[open]]:translate-x-0 starting:in-[[open]]:translate-x-full"
+        .Left => "mr-auto h-full w-full max-w-sm border-r -translate-x-full in-[[open]]:translate-x-0 starting:in-[[open]]:-translate-x-full"
+        .Top => "mb-auto max-h-full w-full border-b -translate-y-full in-[[open]]:translate-y-0 starting:in-[[open]]:-translate-y-full"
+        .Bottom => "mt-auto max-h-full w-full border-t translate-y-full in-[[open]]:translate-y-0 starting:in-[[open]]:translate-y-full"
+    }, p.class))
+    h.panel_header(p.id, p.title, p.description, false)
+    h.raw("<div class=\"flex-1\">")
+    h.add(content)
+    h.raw("</div>")
+    h.panel_footer(footer)
+    h.raw("</div></dialog>")
+}
+
+@derive(Copy, Eq, Show)
+pub enum DrawerSize { Default, Wide, TwoThirds }
+
+pub struct Drawer {
+    /// Holds the id of the record that is shown. Empty is closed. `opens_drawer` sets it.
+    pub signal: str,
+    /// What the drawer is, for screen readers.
+    pub label: str,
+    /// For a drawer whose content the server sends: it replaces what is inside, with `Html.drawer_content`.
+    pub id: str = "",
+    pub size: DrawerSize = .Default,
+    pub title: str = "",
+    pub subtitle: str = "",
+    /// A signal that holds the title, in place of one that is known.
+    pub title_signal: str = "",
+    pub subtitle_signal: str = "",
+    pub body_id: str = "",
+}
+/// One record beside its list, which stays usable. `extras` are beside the titles.
+pub fn Html.drawer(mut h: Html, p: Drawer, move content: Html, move extras: Html, move footer: Html) {
+    let s = h.signal(p.signal)
+    h.raw("<aside")
+    if !p.id.is_empty() { h.id("id", p.id) }
+    h.attr("class", match p.size { .Default => "fc-drawer", .Wide => "fc-drawer fc-drawer-wide", .TwoThirds => "fc-drawer fc-drawer-two-thirds" })
+    h.attr("role", "complementary")
+    h.attr("aria-label", p.label)
+    h.raw(" data-drawer style=\"display: none\"")
+    h.attr("data-show", "$s !== ''")
+    h.attr("data-on:keydown__window", "evt.key === 'Escape' && $s !== '' && !document.querySelector('dialog[open]:not([data-drawer]), [popover]:popover-open') && ($s = '')")
+    h.body()
+    h.drawer_content(p, content, extras, footer)
+    h.raw("</aside>")
+}
+/// Only what is inside the drawer.
+pub fn Html.drawer_content(mut h: Html, p: Drawer, move content: Html, move extras: Html, move footer: Html) {
+    let s = h.signal(p.signal)
+    h.raw("<button type=\"button\" class=\"fc-icon-btn absolute top-[1.1rem] right-[1.1rem] z-10\" aria-label=\"Close\"")
+    h.attr("data-on:click", "$s = ''")
+    h.body()
+    h.icon("x", "size-[1.2rem]")
+    h.raw("</button><header class=\"fc-drawer-header pr-14\"><div class=\"fc-drawer-titles\"><div class=\"min-w-0\"><h2")
+    if !p.id.is_empty() {
+        h.id("id", "${p.id}-title")
+        h.attr("tabindex", "-1")
+    }
+    h.attr("class", "fc-drawer-title")
+    if p.title_signal.is_empty() {
+        h.body()
+        h.text(p.title)
+    } else {
+        let t = h.signal(p.title_signal)
+        h.attr("data-text", t)
+        h.body()
+    }
+    h.raw("</h2>")
+    if !p.subtitle_signal.is_empty() {
+        let t = h.signal(p.subtitle_signal)
+        h.raw("<p class=\"fc-drawer-subtitle\"")
+        h.attr("data-text", t)
+        h.raw("></p>")
+    } else if !p.subtitle.is_empty() {
+        h.raw("<p class=\"fc-drawer-subtitle\">")
+        h.text(p.subtitle)
+        h.raw("</p>")
+    }
+    h.raw("</div>")
+    if !extras.is_empty() {
+        h.raw("<div class=\"flex shrink-0 items-center gap-2\">")
+        h.add(extras)
+        h.raw("</div>")
+    }
+    h.raw("</div></header><div")
+    h.some("id", p.body_id)
+    h.raw(" class=\"fc-drawer-body\">")
+    h.add(content)
+    h.raw("</div>")
+    if !footer.is_empty() {
+        h.raw("<div class=\"fc-drawer-footer\">")
+        h.add(footer)
+        h.raw("</div>")
+    }
+}
+
+/// `value` is an id, as `members`.
+pub struct Tab { pub value: str, pub label: str, pub content: Html }
+pub struct Tabs {
+    /// Holds the `value` of the tab that is shown.
+    pub signal: str,
+    /// Without it the first is shown.
+    pub selected: str = "",
+    pub list_class: str = "",
+    pub class: str = "",
+}
+/// Links that show one of several parts of a page.
+pub fn Html.tabs(mut h: Html, p: Tabs, move all: Vec<Tab>) {
+    let s = h.signal(p.signal)
+    let now = selected_of(p.selected, all)
+    h.tabs_begin(p.signal, now, p.class)
+    h.div(classes(TAB_ROW, p.list_class))
+    for t in all {
+        h.raw("<a")
+        h.id_after("href", "#${p.signal}-", t.value)
+        h.attr("class", TAB)
+        h.attr("data-attr:aria-current", "$s === '${t.value}' && 'page'")
+        h.attr("data-on:click__prevent", "$s = '${t.value}'")
+        h.body()
+        h.text(t.label)
+        h.raw("</a>")
+    }
+    h.raw("</div>")
+    all.reverse()
+    while true {
+        let tab = all.pop() catch { _ => break }
+        let Tab { value, content, .. } = tab
+        h.raw("<div")
+        h.attr("id", "${p.signal}-$value")
+        h.attr("data-show", "$s === '$value'")
+        if value != now { h.attr("style", "display: none") }
+        h.body()
+        h.add(content)
+        h.raw("</div>")
+    }
+    h.raw("</div>")
+}
+priv const TAB_ROW: str = "inline-flex w-fit items-center gap-1 rounded-lg border border-border p-1"
+priv fn selected_of(wanted: str, all: Vec<Tab>) -> str { if !wanted.is_empty() || all.is_empty() { wanted.clone() } else { all[0].value.clone() } }
+priv fn Html.tabs_begin(mut h: Html, signal: str, now: str, class: str) {
+    if !now.is_empty() && !is_id(now) { h.refuse("an id '$now'") }
+    h.raw("<div")
+    h.attr("class", classes("flex flex-col gap-4", class))
+    h.attr("data-signals:${if is_signal(signal) { kebab(signal) } else { "x" }}", "'$now'")
+    h.body()
+}
+
+pub struct TabList {
+    pub id: str,
+    pub signal: str,
+    /// What the tabs are of, for screen readers.
+    pub label: str,
+    /// The handler reads it from the query.
+    pub selected: str = "",
+    /// The part of the query that the selected tab is written to.
+    pub param: str = "tab",
+    pub list_class: str = "",
+    pub class: str = "",
+}
+/// Tabs for the keyboard and screen readers, with the selected one in the address.
+pub fn Html.tab_list(mut h: Html, p: TabList, move all: Vec<Tab>) {
+    let s = h.signal(p.signal)
+    let now = selected_of(p.selected, all)
+    if !is_id(p.id) || !is_id(p.param) { h.refuse("an id '${p.id}' or '${p.param}'") }
+    h.tabs_begin(p.signal, now, p.class)
+    h.raw("<div role=\"tablist\"")
+    h.attr("aria-label", p.label)
+    h.attr("class", classes(TAB_ROW, p.list_class))
+    h.attr("data-on:keydown", TAB_KEYS)
+    h.body()
+    for t in all {
+        let v = t.value.clone()
+        h.raw("<a role=\"tab\"")
+        h.id_after("id", "${p.id}-tab-", v)
+        h.attr("href", "?${p.param}=$v")
+        h.attr("aria-controls", "${p.id}-panel-$v")
+        h.attr("aria-selected", if v == now { "true" } else { "false" })
+        h.attr("tabindex", if v == now { "0" } else { "-1" })
+        h.attr("class", REAL_TAB)
+        h.attr("data-attr:aria-selected", "$s === '$v' ? 'true' : 'false'")
+        h.attr("data-attr:tabindex", "$s === '$v' ? 0 : -1")
+        h.attr("data-on:click__prevent", "$s = '$v'; const u = new URL(location.href); u.searchParams.set('${p.param}', '$v'); history.replaceState(null, '', u)")
+        h.body()
+        h.text(t.label)
+        h.raw("</a>")
+    }
+    h.raw("</div>")
+    all.reverse()
+    while true {
+        let tab = all.pop() catch { _ => break }
+        let Tab { value, content, .. } = tab
+        h.raw("<div role=\"tabpanel\"")
+        h.attr("id", "${p.id}-panel-$value")
+        h.attr("aria-labelledby", "${p.id}-tab-$value")
+        h.attr("tabindex", "0")
+        h.attr("data-show", "$s === '$value'")
+        if value != now { h.attr("style", "display: none") }
+        h.body()
+        h.add(content)
+        h.raw("</div>")
+    }
+    h.raw("</div>")
+}
+
+/// Parts that unfold. `Tab.value` names a part, and `Tab.label` is its title. With a `name` only one is open at a time.
+pub struct Accordion { pub name: str = "", pub open: str = "", pub class: str = "" }
+pub fn Html.accordion(mut h: Html, p: Accordion, move all: Vec<Tab>) {
+    h.div(classes("w-full", p.class))
+    all.reverse()
+    while true {
+        let part = all.pop() catch { _ => break }
+        let Tab { value, label, content } = part
+        h.raw("<details")
+        h.stays_open()
+        h.attr("class", ACC_ITEM)
+        h.some("name", p.name)
+        h.flag("open", !p.open.is_empty() && value == p.open)
+        h.raw("><summary")
+        h.attr("class", ACC_TRIGGER)
+        h.body()
+        h.text(label)
+        h.icon("chevron-down", ACC_CHEVRON)
+        h.raw("</summary>")
+        h.div(ACC_CONTENT)
+        h.add(content)
+        h.raw("</div></details>")
+    }
+    h.raw("</div>")
+}
+
+/// A label above its trigger, which must have `aria-describedby` with this id.
+pub fn Html.tooltip(mut h: Html, id: str, tip: str, move trigger: Html, class: str = "") {
+    h.raw("<span")
+    h.attr("class", classes(TIP_WRAP, class))
+    h.body()
+    h.add(trigger)
+    h.raw("<span")
+    h.id("id", id)
+    h.attr("role", "tooltip")
+    h.attr("class", TIP)
+    h.body()
+    h.text(tip)
+    h.raw("</span></span>")
+}
+/// More about its trigger, which must have `aria-describedby` with this id.
+pub fn Html.hover_card(mut h: Html, id: str, move trigger: Html, move content: Html, class: str = "") {
+    h.raw("<span")
+    h.attr("class", classes(TIP_WRAP, class))
+    h.body()
+    h.add(trigger)
+    h.raw("<span")
+    h.id("id", id)
+    h.attr("class", HOVER)
+    h.body()
+    h.add(content)
+    h.raw("</span></span>")
+}
+
+pub struct Menu {
+    pub id: str,
+    /// Its right edge is under that of the trigger.
+    pub right: bool = false,
+    pub class: str = "",
+}
+/// A menu under its trigger.
+pub fn Html.menu(mut h: Html, p: Menu, move trigger: Html, move items: Html) {
+    h.raw("<details")
+    h.stays_open()
+    h.id("id", p.id)
+    h.attr("class", classes(MENU, p.class))
+    h.attr("data-on:click__window", MENU_OUTSIDE)
+    h.attr("data-on:keydown__window", MENU_ESCAPE)
+    h.raw("><summary")
+    h.attr("class", MENU_SUMMARY)
+    h.body()
+    h.add(trigger)
+    h.raw("</summary>")
+    h.div(classes(MENU_PANEL, if p.right { "top-full right-0 mt-1" } else { "top-full left-0 mt-1" }))
+    h.add(items)
+    h.raw("</div></details>")
+}
