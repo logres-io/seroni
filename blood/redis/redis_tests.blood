@@ -114,3 +114,71 @@ test "a script is timed, and one that fails is counted" {
         assert shown.contains("fw_redis_command_errors_total{instance=\"main\",command=\"EVALSHA\"} 1\n")
     }
 }
+
+// As Go wrote it, after an operator changed three things.
+priv const OLD: str = r#"{"key":"old","valueType":"BOOL","description":"\"quoted\" é","lifecycle":"RELEASE","governance":"OPERATORS_ONLY","inCode":true,"killed":false,"salt":"old","overrides":{"clt_1":{"clientIdentifier":"acme","locked":true,"value":true}},"version":2,"updatedAt":"2026-12-24T12:00:00.123456Z"}"#
+priv const ROUTE: str = r#"{"key":"route","valueType":"ENUM","allowedValues":["short","fast"],"defaultEnum":"short","lifecycle":"RELEASE","governance":"CLIENT_MANAGED","inCode":true,"killed":true,"defaultValue":"fast","salt":"s2","rules":[{"id":"r1","clauses":[{"attribute":"attr.site","op":"in","values":["jhb"]}],"value":"short"}],"version":7,"updatedAt":"2026-12-24T12:00:00Z","later":{"b":1,"a":[]}}"#
+
+test "flags that other languages keep in Redis" {
+    provide { std.sys.Host, seroni.metrics.Metrics.Memory(seroni.flags.metrics(), 100), seroni.http.RequestLog.Quiet } {
+        let server = seroni.redis.Server.open(url())?
+        defer seroni.redis.Server.close(move server)
+        let admin = redis.Client.connect_url(url())?
+        defer admin.close()
+        let prefix = "${fresh()}flags:"
+        let (records, rev) = ("${prefix}flags", "${prefix}rev")
+        let route = seroni.flags.choice("route", ["short", "fast", "new"], "short").about("Which way.")
+        let photos = seroni.flags.toggle("photos", true).expose()
+        let all: Vec<seroni.flags.Flag> = [route.clone(), photos.clone()]
+        let old = seroni.flags.toggle("old", false)
+        let acme = seroni.flags.Who { client: "acme" }
+        provide { seroni.redis.FlagSource(server, prefix.clone()) } { provide { seroni.flags.Flags.Live(all) } {
+            // Nobody wrote anything yet.
+            seroni.flags.Flags.refresh()?
+            assert seroni.flags.Flags.revision() == "0" && seroni.flags.on_for(acme, photos)
+            let _ = admin.cmd_strs(["HSET", records.clone(), "old", OLD, "route", ROUTE])?
+            let _ = admin.cmd_strs(["SET", rev.clone(), "41"])?
+            seroni.flags.Flags.refresh()?
+            assert seroni.flags.on_for(acme, old) && seroni.flags.on_for(seroni.flags.Who { client: "clt_1" }, old) && !seroni.flags.on_for(seroni.flags.Who { client: "clt_2" }, old)
+            assert seroni.flags.Flags.answer(route, acme).reason == .Killed
+            seroni.redis.sync_flags(server, prefix, all)?
+            seroni.flags.Flags.refresh()?
+            assert seroni.flags.Flags.revision() == "42" && seroni.flags.on_for(acme, old) && seroni.flags.Flags.answer(route, acme).reason == .Killed
+            // Only what the code says is new, and what this version does not know stays too.
+            let now = admin.cmd_strs(["HGET", records.clone(), "route"])?.into_str()?
+            assert now.split(",\"updatedAt\"")[0] == r#"{"key":"route","valueType":"ENUM","lifecycle":"RELEASE","governance":"OPERATORS_ONLY","allowedValues":["short","fast","new"],"description":"Which way.","defaultEnum":"short","inCode":true,"killed":true,"defaultValue":"fast","salt":"s2","rules":[{"id":"r1","clauses":[{"attribute":"attr.site","op":"in","values":["jhb"]}],"value":"short"}],"version":7,"later":{"b":1,"a":[]}"#
+            let gone = std.json.Cursor.new(admin.cmd_strs(["HGET", records.clone(), "old"])?.into_str()?)
+            assert !gone.field("inCode")?.as_bool()? && gone.field("description")?.as_str()? == "\"quoted\" é" && gone.field("version")?.as_i64()? == 2
+            assert std.json.Cursor.new(admin.cmd_strs(["HGET", records.clone(), "photos"])?.into_str()?).field("defaultBool")?.as_bool()?
+            // Nothing was changed without a new revision, so nothing is read.
+            let _ = admin.cmd_strs(["HSET", records.clone(), "route", std.text.replace(now, "\"killed\":true", "\"killed\":false")])?
+            seroni.flags.Flags.refresh()?
+            assert seroni.flags.Flags.answer(route, acme).reason == .Killed
+            let _ = admin.cmd_strs(["INCR", rev.clone()])?
+            seroni.flags.Flags.refresh()?
+            assert seroni.flags.chosen_for(acme, route) == "fast" && seroni.flags.chosen_for(acme.clone().with("site", "jhb"), route) == "short"
+            // One that cannot be read changes nothing, and `sync` does not write over it.
+            let _ = admin.cmd_strs(["HSET", records.clone(), "odd", "{"])?
+            let _ = admin.cmd_strs(["INCR", rev.clone()])?
+            assert (try seroni.flags.Flags.refresh()) is .Err(_) && (try seroni.redis.sync_flags(server, prefix, all)) is .Err(_) && seroni.flags.chosen_for(acme, route) == "fast"
+            assert (seroni.metrics.Metrics.text() ?? "").contains("fw_flags_refresh_errors_total{driver=\"redis\"} 1\n")
+            let _ = admin.cmd_strs(["HDEL", records.clone(), "odd"])?
+        } }
+    }
+}
+
+test "copies that start together lose nothing that operators change meanwhile" {
+    provide { std.sys.Host, seroni.metrics.Metrics.None, std.tasks.PoolTasks } {
+        let server = seroni.redis.Server.open(url())?
+        defer seroni.redis.Server.close(move server)
+        let prefix = "${fresh()}flags:"
+        let admin = redis.Client.connect_url(url())?
+        defer admin.close()
+        let _ = admin.cmd_strs(["HSET", "${prefix}flags", "route", ROUTE])?
+        let flags: Vec<seroni.flags.Flag> = [seroni.flags.toggle("a", true), seroni.flags.toggle("route", true)]
+        let done = std.tasks.run_workers<bool>(5, |_k: u64| -> bool { (try seroni.redis.sync_flags(server, prefix, flags)) is .Ok(_) })
+        assert done == [true, true, true, true, true]
+        assert admin.cmd_strs(["GET", "${prefix}rev"])?.into_str()? == "5"
+        assert admin.cmd_strs(["HGET", "${prefix}flags", "route"])?.into_str()?.contains("\"killed\":true,\"defaultValue\":\"fast\"")
+    }
+}

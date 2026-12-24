@@ -18,7 +18,7 @@ writes, because the port is not released.
 | `idempotency-database` (`seroni.idempotency.database`) | `Idempotency-Key`s in PostgreSQL |
 | `locks`, `locks-database` | one holder at a time, with fencing tokens: in memory, or in the PostgreSQL table every language shares |
 | `flags` (`seroni.flags`), `flags-database` | feature flags: what the code declares, the rules by which an operator changes it, the PostgreSQL tables every language shares, and the API to change them |
-| `redis` (`seroni.redis`) | rate limits and locks that replicas share, in Redis or Valkey |
+| `redis` (`seroni.redis`) | rate limits, locks and feature flags that replicas share, in Redis or Valkey |
 | `logres` (`seroni.logres`) | what the platform sends: signed deliveries of events and jobs, work done once for each job, scheduled jobs, the definitions that `sync` sends, the service's own account; topics and tickets for push |
 | `logres-settings` (`seroni.logres.settings`) | the `push.*` and `workflow.*` settings |
 | `workflow` (`seroni.workflow`) | durable workflows in PostgreSQL: the states, their diagram, the engine, the repair |
@@ -534,6 +534,13 @@ never changes what operators set, and `Flags.refresh()`; it forks `keep_fresh(ev
 answered from memory. While the database is down they stay as they were; before the first read they are what the code says. A test
 provides `Flags.Pinned([("orders.parcel-photos", .On(false))])`.
 
+The flags can also be kept elsewhere: provide another source, and call its `sync_flags` in place of `database.sync`.
+
+- `seroni.redis.FlagSource(server, seroni.redis.FLAGS)` reads the records of the other languages in Redis. Give each service on
+  one Redis a prefix of its own, because `sync_flags` marks every flag that this service does not have as gone.
+- `seroni.logres.FlagSource(issuer, application)` reads them from Logres, where operators change them in its console. The service's
+  account needs the permissions there to read the snapshot and to sync the flags.
+
 `seroni.flags.database.WithAdmin(application, pool)` adds the routes under `/api/admin/flags` that show and change flags, with the
 permissions of `admin_permission(application, action)`. Whoever has `manage` and is an operator of the platform changes everything.
 Whoever has `manage-client` changes the flags declared with `for_clients_to_manage()`, for their own client and until an operator
@@ -681,7 +688,7 @@ A test provides `seroni.trace.Spans.None`.
   other languages wait for it. With `platform` both work.
 - **Of tracing, these are not built:** the `OTEL_*` variables as a second source of settings, and the server's address and name on a statement's span. The
   collector must speak plain HTTP or TLS 1.3.
-- **Of feature flags, these are not built:** pages to change them, the platform and Redis as their source, and waking up at a change:
+- **Of feature flags, these are not built:** pages to change them, the admin API for flags in Redis, and waking up at a change:
   a change holds when the snapshot is read again, after 30 seconds unless you say otherwise.
 - **A plain `query` or `exec` is not measured**, and the database and the Redis are always called `main` in the metrics. A
   script on Redis is one `EVALSHA`, with the wait for a connection.

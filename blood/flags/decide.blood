@@ -55,7 +55,9 @@ pub fn Snapshot.parse(text: str) -> Snapshot fails { std.json.Bad } {
     let list = all.opt_field("flags")? ?? return out
     while list.next_elem()? is .Some(f) {
         let s = State { key: f.field("key")?.as_str()?, killed: f.bool_or("killed", false)?, default: stored(f, "defaultValue")?, salt: f.str_or("salt", "")?, rules: rules(f, "rules")?, overrides: [], clients: Map.new() }
-        if f.opt_field("clientOverrides")? is .Some(found) {
+        // In Redis they have the shorter name.
+        let given: Option<std.json.Cursor> = if f.opt_field("clientOverrides")? is .Some(x) { .Some(x) } else { f.opt_field("overrides")? }
+        if given is .Some(found) {
             let clients = found
             let others: Vec<(str, u64)> = []
             while clients.next_field()? is .Some(c) {

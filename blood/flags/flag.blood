@@ -40,6 +40,20 @@ pub fn Flag.for_clients_to_manage(move f: Flag) -> Flag { f.client_managed = tru
 pub fn Flag.expose(move f: Flag) -> Flag { f.exposed = true; f }
 pub fn Flag.review(move f: Flag, day: str) -> Flag { f.review_after = day.clone(); f }
 
+/// What the stores and the platform are told of it, as the names and the JSON of an object's members. The default is not among
+/// them, because each has another place for it.
+pub fn Flag.members(f: Flag) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = [
+        ("key", std.json.encode(f.key)), ("valueType", if f.choices.is_empty() { "\"BOOL\"" } else { "\"ENUM\"" }),
+        ("lifecycle", "\"${f.lifecycle.text()}\""), ("governance", if f.client_managed { "\"CLIENT_MANAGED\"" } else { "\"OPERATORS_ONLY\"" }),
+    ]
+    if !f.choices.is_empty() { out.push(("allowedValues", std.json.encode(f.choices))) }
+    if !f.description.is_empty() { out.push(("description", std.json.encode(f.description))) }
+    if f.exposed { out.push(("exposeToClient", "true")) }
+    if !f.review_after.is_empty() { out.push(("reviewAfter", std.json.encode(f.review_after))) }
+    out
+}
+
 /// The switch that keeps every trace of the clients it is on for. `all_of` adds it to every service's flags; provide
 /// `Capturing` to have it obeyed. It does not run out: switch it off when done.
 pub fn tracing_capture() -> Flag {

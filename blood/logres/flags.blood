@@ -1,0 +1,39 @@
+/// Feature flags that operators change on the platform (flags contract section 5).
+namespace seroni.logres
+
+/// The flags of `application`, as the platform has them. Provide it for `seroni.flags.Flags.Live`.
+pub layer FlagSource(platform: str, application: str): seroni.flags.Source needs { ServiceAccount, http.Client } {
+    fn load(revision: str) -> Option<seroni.flags.Snapshot> fails { seroni.flags.Unavailable } {
+        let known = if revision.is_empty() { "" } else { "\"$revision\"" }
+        let (status, text) = ask_flags(http.ClientRequest.get("$platform/api/applications/$application/flags/snapshot"), known)?
+        if status == 304 { return .None }
+        .Some(seroni.flags.Snapshot.parse(text) catch { _ => fail no_flags("the snapshot is not one that this version can read") })
+    }
+    fn driver() -> str { "platform" }
+}
+
+/// Tells the platform which flags the code has. What operators changed stays. Run it at every start, or when you deploy.
+pub fn sync_flags(platform: str, application: str, flags: Vec<seroni.flags.Flag>) needs { ServiceAccount, http.Client } fails { seroni.flags.Unavailable } {
+    let all: Vec<str> = []
+    for f in flags {
+        let parts = ["\"$name\":$value" for (name, value) in f.members()]
+        parts.push("\"defaultValue\":${match f.default { .On(b) => std.json.encode(b), .Word(w) => std.json.encode(w) }}")
+        all.push("{${std.text.join(parts, ",")}}")
+    }
+    let _ = ask_flags(http.ClientRequest.post("$platform/api/applications/$application/flags/sync").with_text_body("{\"flags\":[${std.text.join(all, ",")}]}"), "")?
+}
+
+priv fn ask_flags(move r: http.ClientRequest, known: str) -> (u64, str) needs { ServiceAccount, http.Client } fails { seroni.flags.Unavailable } {
+    let token = ServiceAccount.token() catch { e => fail no_flags(e.why) }
+    let request = try {
+        let q = r.with_timeout(http.ClientTimeout { connect_ms: 10000, headers_ms: 10000, total_ms: 10000, idle_ms: 10000 })
+            .with_header("Content-Type", "application/json")?.with_header("Authorization", "Bearer $token")?
+        if known.is_empty() { q } else { q.with_header("If-None-Match", known)? }
+    } catch { _ => fail no_flags("the request cannot be written") }
+    let answer = http.Client.execute(request) catch { e => fail no_flags("$e") }
+    let status = answer.status.to_u64()
+    if status == 304 && !known.is_empty() { return (status, "") }
+    if status != 200 { fail no_flags("it answered $status") }
+    (status, std.text.from_utf8_lossy(answer.body.view_of()))
+}
+priv fn no_flags(why: str) -> seroni.flags.Unavailable { seroni.flags.Unavailable { why: "the platform: $why" } }

@@ -1,0 +1,40 @@
+/// The platform as the source of the flags, by the shapes of its OpenAPI document.
+namespace seroni.logres.flags_test
+
+test "flags of the platform" {
+    provide { std.sys.Host } { provide { seroni.http.RequestLog.Quiet, seroni.metrics.Metrics.None, seroni.logres.ServiceAccount.Fixed("svc"), http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let at = "/api/applications/orders/flags/snapshot"
+        let route = seroni.flags.choice("orders.route", ["short", "fast"], "short").about("Say \"which\".").for_clients_to_manage().review("2028-02-29")
+        let photos = seroni.flags.toggle("orders.photos", true).expose()
+        let all: Vec<seroni.flags.Flag> = [route.clone(), photos.clone()]
+        let acme = seroni.flags.Who { client: "acme" }
+        provide { seroni.logres.FlagSource("https://platform.test", "orders") } { provide { seroni.flags.Flags.Live(all) } {
+            http.ClientStubCtrl.on_get(at, 200, r#"{"application":"orders","revision":"17","flags":[{"key":"orders.route","valueType":"ENUM","killed":false,"defaultValue":null,"salt":"s","rules":[],"clientOverrides":{"clt_1":{"clientIdentifier":"acme","locked":false,"value":"fast","subRules":[]}}}]}"#)
+            seroni.flags.Flags.refresh()?
+            assert seroni.flags.chosen_for(acme, route) == "fast" && seroni.flags.chosen_for(seroni.flags.Who { client: "clt_2" }, route) == "short" && seroni.flags.on_for(acme, photos)
+            let first = http.ClientStubCtrl.requests()[0].clone()
+            assert first.url == "https://platform.test$at" && first.headers.get("authorization") == .Some("Bearer token-of-svc") && first.headers.get("if-none-match") is .None
+            // The same revision is not sent again.
+            http.ClientStubCtrl.clear_routes()
+            http.ClientStubCtrl.on_get(at, 304, "")
+            seroni.flags.Flags.refresh()?
+            assert http.ClientStubCtrl.requests()[1].headers.get("if-none-match") == .Some("\"17\"") && seroni.flags.Flags.revision() == "17"
+            // Whatever else it answers, they stay.
+            for (status, body) in [(200u16, "{"), (200u16, "[]"), (403u16, "{}"), (500u16, "never-shown")] {
+                http.ClientStubCtrl.clear_routes()
+                http.ClientStubCtrl.on_get(at, status, body)
+                match (try seroni.flags.Flags.refresh()) { .Ok(_) => { assert body == "taken" }, .Err(e) => { assert !e.why.contains("never") } }
+                assert seroni.flags.chosen_for(acme, route) == "fast"
+            }
+        } }
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.clear_requests()
+        http.ClientStubCtrl.on(http.Method.Post, .Exact { path: "/api/applications/orders/flags/sync" }, 200, "{}")
+        seroni.logres.sync_flags("https://platform.test", "orders", all)?
+        let sent = match http.ClientStubCtrl.requests()[0].body { .Text { data } => data.clone(), _ => "" }
+        assert sent == r#"{"flags":[{"key":"orders.route","valueType":"ENUM","lifecycle":"RELEASE","governance":"CLIENT_MANAGED","allowedValues":["short","fast"],"description":"Say \"which\".","reviewAfter":"2028-02-29","defaultValue":"short"},{"key":"orders.photos","valueType":"BOOL","lifecycle":"RELEASE","governance":"OPERATORS_ONLY","exposeToClient":true,"defaultValue":true}]}"#
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on(http.Method.Post, .Exact { path: "/api/applications/orders/flags/sync" }, 403, "{}")
+        assert (try seroni.logres.sync_flags("https://platform.test", "orders", all)) is .Err(_)
+    } }
+}
