@@ -43,7 +43,7 @@ priv fn view_of(o: Order) -> OrderView {
 
 pub layer OrdersApi(pool: sql.pg.Pool, platform: str): seroni.http.Api needs {
     seroni.logres.ServiceAccount, http.Client, seroni.http.RequestLog,
-    seroni.Ids, seroni.data.Phases, seroni.data.Modules, seroni.mail.Mailer, seroni.metrics.Metrics, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+    seroni.Ids, seroni.data.Phases, seroni.data.Modules, seroni.mail.Mailer, seroni.metrics.Metrics, seroni.trace.Spans, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
 } {
     fn routes() -> Vec<seroni.http.Route> { routes() }
 
@@ -59,18 +59,18 @@ pub layer OrdersApi(pool: sql.pg.Pool, platform: str): seroni.http.Api needs {
         let retry = seroni.data.ConflictPolicy.retry(3, 20)
         match call.route {
             "listOrders" => {
-                let rows = seroni.data.query(mut lease.conn, list(cx.client, call.query_int("limit") ?? 100)) catch { e => fail seroni.internal("DATABASE", "$e") }
+                let rows = seroni.data.query_in(mut lease.conn, cx, list(cx.client, call.query_int("limit") ?? 100)) catch { e => fail seroni.internal("DATABASE", "$e") }
                 let views: Vec<OrderView> = []
                 for r in rows { views.push(view_of(order_of(r) catch { e => fail seroni.data.bad_column(e) })) }
                 http.Response.json(200, OrderList { items: views })
             }
-            "getOrder" => http.Response.json(200, view_of(one(mut lease.conn, call.param("id")?, cx.client)?))
+            "getOrder" => http.Response.json(200, view_of(one(mut lease.conn, call.param("id")?, cx)?))
             "placeOrder" => {
                 let body: NewOrder = call.json()?
                 let id = seroni.new_id("ord")
                 let _ = seroni.data.run<(), PlaceOrder>(mut lease.conn, cx, PlaceOrder { id: id.clone(), run: seroni.workflow.new_run(), customer: body.customer.clone(), quantity: body.quantity, email: body.email.clone() }, seroni.data.ConflictPolicy.fail_fast())?
                 seroni.metrics.Metrics.count("orders_pieces_total", [], body.quantity.to_u64())
-                http.Response.json(201, view_of(one(mut lease.conn, id, cx.client)?)).with_header("Location", "/orders/$id")
+                http.Response.json(201, view_of(one(mut lease.conn, id, cx)?)).with_header("Location", "/orders/$id")
             }
             _ => {
                 // A device may have been revoked since its token was made.
@@ -78,14 +78,14 @@ pub layer OrdersApi(pool: sql.pg.Pool, platform: str): seroni.http.Api needs {
                 let body: Cancel = call.json()?
                 let id = call.param("id")?
                 let _ = seroni.data.run<Order, CancelOrder>(mut lease.conn, cx, CancelOrder { id: id.clone(), reason: body.reason.clone() }, retry)?
-                http.Response.json(200, view_of(one(mut lease.conn, id, cx.client)?))
+                http.Response.json(200, view_of(one(mut lease.conn, id, cx)?))
             }
         }
     }
 }
 
-priv fn one(mut db: pg.Conn, id: str, client: str) -> Order needs { std.sys.Net, std.sys.Poll } fails { seroni.Error } {
-    let rows = seroni.data.query(mut db, find(id, client)) catch { e => fail seroni.internal("DATABASE", "$e") }
+priv fn one(mut db: pg.Conn, id: str, cx: seroni.Context) -> Order needs { std.sys.Net, std.sys.Poll, seroni.trace.Spans } fails { seroni.Error } {
+    let rows = seroni.data.query_in(mut db, cx, find(id, cx.client)) catch { e => fail seroni.internal("DATABASE", "$e") }
     if rows.is_empty() { fail seroni.not_found("ORDER_NOT_FOUND", "There is no such order.") }
     order_of(rows[0]) catch { e => fail seroni.data.bad_column(e) }
 }

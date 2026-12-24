@@ -26,7 +26,7 @@ pub fn read_answer(wire: str) -> Answer {
 }
 
 /// Sends the bytes of one request to the provided `Api` and gives the bytes of the answer.
-pub fn send(wire: str) -> str needs { Api, Callers, CrossOrigin, Limiters, seroni.metrics.Metrics, KeptAnswers, RequestLog, seroni.Ids, std.sys.Clock } fails { http.RouteConflict } {
+pub fn send(wire: str) -> str needs { Api, Callers, CrossOrigin, Limiters, seroni.metrics.Metrics, seroni.trace.Spans, KeptAnswers, RequestLog, seroni.Ids, std.sys.Clock } fails { http.RouteConflict } {
     let out = std.bytes.Bytes.new()
     provide { Front(Api.routes()) } {
         let router = http.compile_app()?

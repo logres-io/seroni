@@ -3,7 +3,7 @@ namespace seroni.data
 
 /// For the runner.
 priv fn write_mail(mut tx: pg.Conn, cx: seroni.Context, o: seroni.mail.Outgoing, at: std.time.Timestamp)
-    needs { std.sys.Net, std.sys.Poll } fails { pg.Error } { insert_row(mut tx, cx, o.id, "MAIL", .None, o.item(), at)? }
+    needs { std.sys.Net, std.sys.Poll, seroni.trace.Spans } fails { pg.Error } { insert_row(mut tx, cx, o.id, "MAIL", .None, o.item(), at)? }
 
 /// Whether it went out, or was too late to be of use.
 @derive(Eq, Show)
@@ -13,7 +13,7 @@ pub enum Mailed { Sent, Expired }
 /// again. With the platform this writes a row, in the caller's transaction when one is open. A direct sender sends
 /// at once, so it is refused inside a transaction, which may still roll back.
 pub fn send_mail(mut db: pg.Conn, cx: seroni.Context, m: seroni.mail.Message) -> Mailed
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.Ids, seroni.mail.Mailer, seroni.metrics.Metrics } fails { seroni.Error } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.Ids, seroni.mail.Mailer, seroni.metrics.Metrics, seroni.trace.Spans } fails { seroni.Error } {
     if m.problem(seroni.mail.Mailer.types()) is .Some(why) { fail seroni.internal("INVALID_MAIL", why) }
     let o = seroni.mail.outgoing(cx, seroni.Ids.next(), m)
     if seroni.mail.Mailer.way() == .Row {

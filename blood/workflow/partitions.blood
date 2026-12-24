@@ -35,7 +35,7 @@ priv const CHILDREN: str = r"SELECT c.relname FROM pg_inherits i JOIN pg_class c
 pub fn prepare(mut db: pg.Conn) -> Vec<str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { seroni.Error } {
     let made: Vec<str> = []
     let first = monday(now().ns / 1000000)
-    let schemas = rows(mut db, sql("SELECT current_schema()"))?
+    let schemas = read(mut db, sql("SELECT current_schema()"))?
     let schema = schemas[0].text(0) catch { e => fail seroni.data.bad_column(e) }
     for table in PARTITIONED {
         let _ = db.simple_query("BEGIN; SET LOCAL lock_timeout = '5s'") catch { e => fail broken(e) }
@@ -47,16 +47,24 @@ pub fn prepare(mut db: pg.Conn) -> Vec<str> needs { std.sys.Net, std.sys.Poll, s
 }
 
 priv fn make_missing(mut tx: pg.Conn, schema: str, table: str, first: i64) -> Vec<str> needs { std.sys.Net, std.sys.Poll } fails { seroni.Error } {
-    let _ = rows(mut tx, sql(r"SELECT pg_advisory_xact_lock($1::bigint)").bind(lock_key(schema, table)))?
-    let have = [r.text(0) ?? "" for r in rows(mut tx, sql(CHILDREN).bind("\"$schema\".\"$table\""))?]
+    let _ = read(mut tx, sql(r"SELECT pg_advisory_xact_lock($1::bigint)").bind(lock_key(schema, table)))?
+    let have = [r.text(0) ?? "" for r in read(mut tx, sql(CHILDREN).bind("\"$schema\".\"$table\""))?]
     let made: Vec<str> = []
     for week in 0..(AHEAD + 1) {
         let start = first + week * WEEK_MS
         let name = partition_name(table, start)
         if have.contains(name) { continue }
         // A table of that name that is not a partition makes this fail, loudly.
-        let _ = change(mut tx, sql("CREATE TABLE \"$schema\".\"$name\" PARTITION OF \"$schema\".\"$table\" FOR VALUES FROM ('${id_bound("wfr", start)}') TO ('${id_bound("wfr", start + WEEK_MS)}')"))?
+        let _ = write(mut tx, sql("CREATE TABLE \"$schema\".\"$name\" PARTITION OF \"$schema\".\"$table\" FOR VALUES FROM ('${id_bound("wfr", start)}') TO ('${id_bound("wfr", start + WEEK_MS)}')"))?
         made.push(name)
     }
     made
+}
+
+/// Outside any run, so without spans.
+priv fn read(mut db: pg.Conn, s: seroni.data.Statement) -> Vec<seroni.data.Row> needs { std.sys.Net, std.sys.Poll } fails { seroni.Error } {
+    seroni.data.query(mut db, s) catch { e => fail broken(e) }
+}
+priv fn write(mut db: pg.Conn, s: seroni.data.Statement) -> i64 needs { std.sys.Net, std.sys.Poll } fails { seroni.Error } {
+    seroni.data.exec(mut db, s) catch { e => fail broken(e) }
 }

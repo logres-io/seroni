@@ -28,8 +28,7 @@ layer Said(move book: std.sync.Shared<std.sync.Mutex<Book>>): seroni.workflow.Jo
 }
 
 layer Kinds(move book: std.sync.Shared<std.sync.Mutex<Book>>, w: seroni.workflow.Workflows, pool: sql.pg.Pool): seroni.workflow.States needs {
-    seroni.workflow.Journal, seroni.metrics.Metrics, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.tasks.Tasks
-} {
+    seroni.workflow.Journal, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.tasks.Tasks } {
     let state: std.sync.Shared<std.sync.Mutex<Book>> = move book
     defer put_back(move state)
 
@@ -210,7 +209,7 @@ priv fn act(pool: sql.pg.Pool, step: seroni.data.ModuleStep)
     let lease = pool.acquire() catch { e => fail seroni.internal("POOL", "$e") }
     defer sql.pg.Pool.release(pool, move lease)
     let cx = seroni.Context { client: "acme", correlation: "corr-1", principal: .Some("usr_1") }
-    provide { seroni.data.Phases.Unwatched, seroni.mail.Mailer.None, seroni.metrics.Metrics.None, seroni.workflow.Steps(set()) } {
+    provide { seroni.data.Phases.Unwatched, seroni.mail.Mailer.None, seroni.metrics.Metrics.None, seroni.trace.Spans.None, seroni.workflow.Steps(set()) } {
         let _ = seroni.data.run<(), Act>(mut lease.conn, cx, Act { step: step.clone() }, seroni.data.ConflictPolicy.fail_fast())?
     }
 }
@@ -242,8 +241,7 @@ priv struct Desk { done: Vec<str> = [], held: Vec<(str, i64)> = [], answers: Vec
 priv fn wall_ms() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1000000 }
 
 priv fn deliver_one(pool: sql.pg.Pool, mut desk: Desk, j: Job, bare: bool) needs {
-    seroni.workflow.States, seroni.workflow.Journal, seroni.metrics.Metrics, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.tasks.Tasks
-} fails { seroni.Error } {
+    seroni.workflow.States, seroni.workflow.Journal, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.tasks.Tasks } fails { seroni.Error } {
     let cx = seroni.Context { client: j.client.clone(), correlation: if bare { "bare" } else { j.correlation.clone() }, principal: .Some("svc_workflowtest"), kind: "SERVICE" }
     if !bare { cx.execution = .Some(j.id.clone()) }
     let answer = seroni.workflow.deliver(set(), pool, cx, j.wake)?
@@ -253,8 +251,7 @@ priv fn deliver_one(pool: sql.pg.Pool, mut desk: Desk, j: Job, bare: bool) needs
 
 /// Delivers what is due until nothing is.
 priv fn run_due(pool: sql.pg.Pool, mut desk: Desk) needs {
-    seroni.workflow.States, seroni.workflow.Journal, seroni.metrics.Metrics, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.tasks.Tasks
-} fails { seroni.Error } {
+    seroni.workflow.States, seroni.workflow.Journal, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.tasks.Tasks } fails { seroni.Error } {
     loop {
         let any = false
         for j in jobs(pool)? {
@@ -358,9 +355,8 @@ priv struct Resumption { resume: Option<str> = .None, data: Option<Vote> = .None
 
 /// Applies one step of a vector run.
 priv fn play(pool: sql.pg.Pool, mut desk: Desk, run: str, step: str) needs {
-    seroni.workflow.States, seroni.workflow.Journal, seroni.metrics.Metrics, seroni.http.Hands, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock,
-    std.sys.Random, std.sys.TlsRoots, std.tasks.Tasks
-} fails { seroni.Error } {
+    seroni.workflow.States, seroni.workflow.Journal, seroni.metrics.Metrics, seroni.trace.Spans, seroni.http.Hands, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock,
+    std.sys.Random, std.sys.TlsRoots, std.tasks.Tasks } fails { seroni.Error } {
     if step == "run" { return run_due(pool, mut desk)? }
     if step.starts_with("advance:") { return seroni.http.Hands.turn(duration_ms(step[8..])) }
     if step == "resume" { return act(pool, seroni.workflow.resume("approval:k1", Approved { approved: true }))? }
@@ -405,7 +401,7 @@ priv fn differences(file: str, database: str) -> (Vec<str>, u64) needs {
         let run = seroni.workflow.new_run()
         let t0 = wall_ms()
         act(pool, seroni.workflow.start(kind, run, Nothing {}, N { n: 0 }).step())?
-        provide { Said(book.share()), seroni.metrics.Metrics.None } {
+        provide { Said(book.share()), seroni.metrics.Metrics.None, seroni.trace.Spans.None } {
             provide { Kinds(book.share(), set(), pool) } {
                 for step in std.json.decode<Vec<str>>(steps) catch { _ => fail seroni.internal("STEPS", steps) } {
                     play(pool, mut desk, run, step) catch { e => out.push("$name $step: ${e.code} ${e.message} ${e.cause}") }
@@ -465,7 +461,7 @@ test "tokens.json: how long a run holds a token, and what a signal does meanwhil
             let start = seroni.workflow.start(c.kind, run, Nothing {}, Got { got: [] })
             for t in c.claim { start.claims.push(t.clone()) }
             act(pool, start.step())?
-            provide { Said(book.share()), seroni.metrics.Metrics.None } { provide { Kinds(book.share(), set(), pool) } {
+            provide { Said(book.share()), seroni.metrics.Metrics.None, seroni.trace.Spans.None } { provide { Kinds(book.share(), set(), pool) } {
                 for s in c.steps {
                     if s.advance is .Some(d) { seroni.http.Hands.turn(duration_ms(d)) }
                     if s.deliver is .Some(_) { run_due(pool, mut desk)? }

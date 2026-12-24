@@ -1,0 +1,195 @@
+/// The cases of `go/trace/trace_test.go`.
+namespace seroni.trace
+
+const T: str = "4bf92f3577b34da6a3ce929d0e0e4736"
+const S: str = "00f067aa0ba902b7"
+
+service Hands { fn forward(ms: u64) }
+/// A clock that stands still until it is moved.
+layer Pinned: std.sys.Clock, Hands {
+    let at: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(1000000000)
+    fn now() -> u64 { at.load(.SeqCst) }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 1796288400000000000 + at.load(.SeqCst).to_i64() - 1000000000 } }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
+    fn sleep(d: std.time.Duration) { let _ = at.fetch_add(d.ns.to_u64(), .SeqCst) }
+    fn forward(ms: u64) { let _ = at.fetch_add(ms * 1000000, .SeqCst) }
+}
+
+fn caller(sampled: bool) -> seroni.Trace { seroni.Trace { trace_id: T.clone(), span_id: S.clone(), sampled, state: "vendor=a" } }
+fn none_kept() -> Rules { Rules { application: "orders", share: 0.0 } }
+fn all_kept() -> Rules { Rules { application: "orders", share: 1.0 } }
+fn names(spans: Vec<Span>) -> str { std.text.join([s.name.clone() for s in spans], " ") }
+
+test "a part is one tree, ended from the inside out" {
+    provide { Pinned, seroni.Ids.Sequence, seroni.metrics.Metrics.None } { provide { Outbound.Memory(100) } { provide { Spans.Recorded(all_kept()) } {
+        let root = Spans.root(.Server, "GET /orders", .ChildOf(caller(false)))
+        assert root.trace_id == T && root.span_id != S && root.sampled && root.state == "vendor=a"
+        let cx = seroni.Context { client: "acme", correlation: "c1", trace: .Some(root.clone()) }
+        describe(cx)
+        let inner = step(cx, "price order")
+        assert inner.client == "acme"
+        Hands.forward(5)
+        Spans.event(inner.trace, "retry", [int("attempt", 1)])
+        let left_open = Spans.start(inner.trace, .Client, "db SELECT")
+        Hands.forward(2)
+        // Its child is still open, and ends with it.
+        end_step(inner)
+        end_step(inner)
+        Spans.set(left_open, [text("late", "x")])
+        assert Outbound.waiting() == 0
+        Spans.end(cx.trace)
+        let spans = Outbound.take(10)
+        assert names(spans) == "db SELECT price order GET /orders"
+        assert spans[0].parent == spans[1].span_id && spans[1].parent == spans[2].span_id && spans[2].parent == S
+        assert spans[1].events == [Event { name: "retry", at: 1796288400005000000, attrs: [int("attempt", 1)] }]
+        assert spans[1].start == 1796288400000000000 && spans[1].end == 1796288400007000000 && spans[0].start == 1796288400005000000
+        assert spans[2].attrs == [text("fw.client", "acme"), text("fw.correlation_id", "c1")] && spans[0].attrs == []
+        // What comes after the end is recorded nowhere, and does no harm.
+        let after = Spans.start(cx.trace, .Internal, "after")
+        assert (after ?? caller(false)).part == 0 && (after ?? caller(false)).trace_id == T
+        Spans.end(after)
+        assert Outbound.waiting() == 0
+    } } }
+}
+
+test "what is kept, and what the services after it are told" {
+    let families = metrics()
+    provide { Pinned, seroni.Ids.Sequence, seroni.metrics.Metrics.Memory(families, 100) } { provide { Outbound.Memory(100) } { provide { Spans.Recorded(none_kept()) } {
+        // Nothing special, and a caller who says that it keeps the trace: anyone may say so.
+        let plain = Spans.root(.Server, "plain", .ChildOf(caller(true)))
+        assert !plain.sampled
+        Spans.end(.Some(plain))
+        assert Outbound.waiting() == 0
+
+        let slow = Spans.root(.Server, "slow", .New)
+        Hands.forward(2000)
+        Spans.end(.Some(slow))
+        assert names(Outbound.take(9)) == "slow"
+
+        let failing = Spans.root(.Server, "failing", .New)
+        let inner = Spans.start(.Some(failing.clone()), .Client, "call")
+        Spans.fail(inner, "answered 503", "503")
+        Spans.end(.Some(failing.clone()))
+        let spans = Outbound.take(9)
+        assert names(spans) == "call failing"
+        assert spans[0].failed && spans[0].message == "answered 503" && spans[0].attrs == [text("error.type", "503")] && !spans[1].failed
+
+        for why in [Kept.Caller, Kept.Asked, Kept.Capture] {
+            let first = Spans.root(.Server, "told", .New)
+            let kept = Spans.keep(.Some(first.clone()), why)
+            assert (kept ?? first).sampled && (kept ?? first).span_id == first.span_id
+            // Also when the old value is passed on.
+            assert (Spans.start(.Some(first.clone()), .Client, "after") ?? first).sampled
+            Spans.end(.Some(first))
+            assert names(Outbound.take(9)) == "after told"
+        }
+        let said = Spans.root(.Server, "said", .New)
+        assert !(Spans.keep(.Some(said.clone()), .Failed) ?? said).sampled
+        Spans.end(.Some(said))
+        assert Outbound.waiting() == 0
+        let shown = seroni.metrics.Metrics.text() ?? ""
+        for line in ["parts_total{kept=\"no\"} 2", "parts_total{kept=\"slow\"} 1", "parts_total{kept=\"error\"} 1", "parts_total{kept=\"caller\"} 1", "parts_total{kept=\"asked\"} 1", "parts_total{kept=\"capture\"} 1", "spans_total{result=\"not_kept\"} 2"] {
+            assert shown.contains("fw_tracing_$line\n")
+        }
+    } } }
+}
+
+test "a late delivery begins a trace that names its producer" {
+    provide { Pinned, seroni.Ids.Sequence, seroni.metrics.Metrics.None } { provide { Outbound.Memory(100) } { provide { Spans.Recorded(all_kept()) } {
+        let root = Spans.root(.Server, "late", .LinkedTo(caller(true)))
+        assert root.trace_id != T
+        Spans.end(.Some(root))
+        let spans = Outbound.take(1)
+        assert spans[0].link == .Some((T.clone(), S.clone())) && spans[0].parent == ""
+    } } }
+}
+
+test "the share is a rule of the trace id alone" {
+    // The low 63 bits decide, as in Go: 0xa3ce929d0e0e4736 >> 1 is 0.6399 of 2^63.
+    assert !in_share(T, 0.63) && in_share(T, 0.64) && in_share(T, 1.0) && !in_share(T, 0.0)
+    assert !in_share("0".repeat(32), 0.0) && in_share("0".repeat(32), 0.000001) && !in_share("f".repeat(32), 0.999999)
+}
+
+test "a part, a span and the queue are bounded" {
+    let rules = Rules { application: "orders", share: 1.0, max_spans: 3 }
+    let families = metrics()
+    provide { Pinned, seroni.Ids.Sequence, seroni.metrics.Metrics.Memory(families, 100) } { provide { Outbound.Memory(4) } { provide { Spans.Recorded(rules) } {
+        let root = Spans.root(.Server, "root", .New)
+        for i in 0..5 { Spans.end(Spans.start(.Some(root.clone()), .Internal, "s$i")) }
+        Spans.end(.Some(root.clone()))
+        let spans = Outbound.take(9)
+        assert names(spans) == "s0 s1 s2 root" && spans[3].attrs == [flag("fw.trace.truncated", true)]
+
+        let busy = Spans.root(.Server, "busy", .New)
+        for i in 0..40 {
+            Spans.set(.Some(busy.clone()), [int("k$i", i.to_i64())])
+            Spans.event(.Some(busy.clone()), "e", [])
+        }
+        Spans.set(.Some(busy.clone()), [int("k0", 7), text("k1", "é".repeat(150)), text(QUERY_TEXT, "x"), text("", "x")])
+        for _i in 0..3 { Spans.end(Spans.start(.Some(busy.clone()), .Internal, "x")) }
+        Spans.end(.Some(busy))
+        Spans.end(.Some(Spans.root(.Server, "no room", .New)))
+        let full = Outbound.take(9)
+        assert full.len() == 4 && full[3].attrs.len() == 32 && full[3].dropped_attrs == 9 && full[3].events.len() == 32 && full[3].dropped_events == 8
+        assert full[3].attrs[0] == int("k0", 7) && full[3].attrs[1] == text("k1", "é".repeat(100))
+        let shown = seroni.metrics.Metrics.text() ?? ""
+        assert shown.contains("{result=\"dropped_part_limit\"} 2\n") && shown.contains("{result=\"dropped_queue\"} 1\n")
+    } } }
+    let list: Vec<Attr> = []
+    assert put(mut list, [text(QUERY_TEXT, "x".repeat(5000)), text("a", "x${"é".repeat(150)}")]) == 0
+    assert list[0] == text(QUERY_TEXT, "x".repeat(4000)) && list[1] == text("a", "x${"é".repeat(99)}")
+}
+
+test "long work is decided in groups" {
+    provide { Pinned, seroni.Ids.Sequence, seroni.metrics.Metrics.None } { provide { Outbound.Memory(100) } { provide { Spans.Recorded(none_kept()) } {
+        let root = Spans.root(.Consumer, "job", .New)
+        let first = Spans.start(.Some(root.clone()), .Internal, "first")
+        Spans.fail(first, "it broke", "")
+        Hands.forward(600000)
+        Spans.end(first)
+        assert names(Outbound.take(9)) == "first"
+        Spans.end(Spans.start(.Some(root.clone()), .Internal, "second"))
+        assert Outbound.waiting() == 0
+        Spans.end(.Some(root))
+        assert names(Outbound.take(9)) == "second job"
+    } } }
+}
+
+test "without a record there are ids, and the share is still marked" {
+    provide { Pinned, seroni.Ids.Sequence, seroni.metrics.Metrics.None } { provide { Outbound.Memory(100) } {
+        provide { Spans.Recorded(Rules { application: "orders", share: 1.0, record: false }) } {
+            let root = Spans.root(.Server, "x", .New)
+            let child = Spans.start(.Some(root.clone()), .Internal, "y") ?? caller(false)
+            assert root.sampled && root.part == 0 && child.sampled && child.trace_id == root.trace_id && child.span_id != root.span_id
+            assert !Spans.statements()
+            Spans.end(.Some(root))
+        }
+        provide { Spans.None } {
+            let root = Spans.root(.Server, "x", .ChildOf(caller(true)))
+            assert root.trace_id == T && !root.sampled && (Spans.keep(.Some(root.clone()), .Caller) ?? root).sampled
+            assert Spans.start(.None, .Internal, "y") is .None && Spans.may_ask() is .None
+        }
+        assert Outbound.waiting() == 0
+    } }
+}
+
+test "an error of the service fails a span, and a refusal does not; neither says what was typed" {
+    provide { Pinned, seroni.Ids.Sequence, seroni.metrics.Metrics.None } { provide { Outbound.Memory(100) } { provide { Spans.Recorded(all_kept()) } {
+        let root: Option<seroni.Trace> = .Some(Spans.root(.Server, "x", .New))
+        let a = Spans.start(root, .Internal, "a")
+        failed_by(a, seroni.internal("DATABASE", "invalid input syntax: canary"))
+        let b = Spans.start(root, .Internal, "b")
+        failed_by(b, seroni.conflict("TAKEN", "canary is taken"))
+        Spans.end(root)
+        let spans = Outbound.take(9)
+        for s in spans { assert !"$s".contains("canary") }
+        assert spans[1].failed && spans[1].message == "DATABASE" && !spans[0].failed && spans[0].attrs == [text("fw.error.code", "TAKEN")]
+    } } }
+}
+
+test "rules that cannot be are refused" {
+    assert all_kept().problems() == []
+    let bad = Rules { application: "orders", share: 1.5, slow_ms: -1, max_spans: 0, max_age_ms: 5 }
+    assert bad.problems().len() == 4
+    assert (Rules { application: "orders", share: std.f64.NAN }).problems().len() == 1
+}

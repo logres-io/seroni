@@ -4,14 +4,14 @@ namespace orders
 priv const SUMMARY: str = "orders-summary"
 
 pub layer Jobs(pool: sql.pg.Pool): seroni.logres.JobHandlers needs {
-    std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+    std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, seroni.trace.Spans
 } {
     fn jobs() -> Vec<seroni.logres.Job> { [seroni.logres.Job { code: SUMMARY }] }
 
-    fn run(_cx: seroni.Context, _f: seroni.logres.Firing) -> Option<str> fails { seroni.Error } {
+    fn run(cx: seroni.Context, _f: seroni.logres.Firing) -> Option<str> fails { seroni.Error } {
         let lease = pool.acquire() catch { e => fail seroni.internal("DATABASE", "$e") }
         defer sql.pg.Pool.release(pool, move lease)
-        let rows = seroni.data.query(mut lease.conn, seroni.data.Statement.new("SELECT status, count(*) FROM orders GROUP BY status ORDER BY status")) catch { e => fail seroni.internal("DATABASE", "$e") }
+        let rows = seroni.data.query_in(mut lease.conn, cx, seroni.data.Statement.new("SELECT status, count(*) FROM orders GROUP BY status ORDER BY status")) catch { e => fail seroni.internal("DATABASE", "$e") }
         let parts: Vec<str> = []
         for r in rows {
             let status = r.text(0) catch { e => fail seroni.data.bad_column(e) }

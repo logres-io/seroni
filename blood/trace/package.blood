@@ -1,0 +1,11 @@
+/// Spans: what a piece of work did, step by step and how long each took, and which of it is worth keeping.
+Package {
+    name: "seroni.trace"
+    version: "0.1.0"
+    caps: [.Clock, .Random]
+    test_caps: [.Clock, .Random, .Fs, .Env, .Net, .Process, .Stdio, .Tty, .Scheduler]
+    deps: [
+        Dep { name: "seroni", caps: [.Clock, .Random] }
+        Dep { name: "seroni.metrics", caps: [] }
+    ]
+}

@@ -43,22 +43,25 @@ priv fn counted(mut n: Notes, run: Run, state: str, outcome: str) {
 
 /// Delivers a wake-up. It fails when the database does; the platform then sends the wake-up again.
 pub fn deliver(w: Workflows, pool: sql.pg.Pool, cx: seroni.Context, wake: Wake) -> Answer needs {
-    States, Journal, seroni.metrics.Metrics, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.tasks.Tasks
+    States, Journal, seroni.metrics.Metrics, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.tasks.Tasks, seroni.trace.Spans
 } fails { seroni.Error } {
+    seroni.trace.Spans.set(cx.trace, [seroni.trace.text("fw.workflow.id", wake.run)])
     let (retry_ms, _) = advance(w, pool, cx, wake)?
     Answer { retry_ms }
 }
 
 /// The pause before the next delivery, and whether the run moved.
 priv fn advance(w: Workflows, pool: sql.pg.Pool, cx: seroni.Context, wake: Wake) -> (i64, bool) needs {
-    States, Journal, seroni.metrics.Metrics, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.tasks.Tasks
+    States, Journal, seroni.metrics.Metrics, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.tasks.Tasks, seroni.trace.Spans
 } fails { seroni.Error } {
     let began = now()
     let any = false
     loop {
         let turn = visit(w, pool, cx, wake, began)?
         if turn is .Call(v) {
-            let result: Result<Next, Failed> = try call_in_time(cx, v)
+            let inner = enters(cx, v.step, v.state.kind)
+            let result: Result<Next, Failed> = try call_in_time(inner, v)
+            leaves(inner, result)
             turn = settle(w, pool, cx, v, result)?
         } else if turn is .Broke { visit: v, why } {
             turn = settle(w, pool, cx, v, .Err(why.clone()))?
@@ -73,45 +76,45 @@ priv fn advance(w: Workflows, pool: sql.pg.Pool, cx: seroni.Context, wake: Wake)
 
 /// One transaction. It commits unless the handler failed or is still to be called.
 priv fn visit(w: Workflows, pool: sql.pg.Pool, cx: seroni.Context, wake: Wake, began: std.time.Timestamp) -> Turn needs {
-    States, Journal, seroni.metrics.Metrics, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+    States, Journal, seroni.metrics.Metrics, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, seroni.trace.Spans
 } fails { seroni.Error } {
     let lease = pool.acquire() catch { e => fail seroni.internal("WORKFLOW", "$e") }
     defer sql.pg.Pool.release(pool, move lease)
-    let _ = lease.conn.simple_query("BEGIN ISOLATION LEVEL READ COMMITTED") catch { e => fail broken(e) }
+    let _ = seroni.data.command_in(mut lease.conn, cx, "BEGIN ISOLATION LEVEL READ COMMITTED") catch { e => fail broken(e) }
     let open = true
-    defer { if open { let _ = try lease.conn.simple_query("ROLLBACK") } }
+    defer { if open { let _ = try seroni.data.command_in(mut lease.conn, cx, "ROLLBACK") } }
     let notes = Notes {}
     let turn = in_state(w, mut lease.conn, cx, wake, began, mut notes)?
     if turn is .Call(_) || turn is .Broke { .. } { return turn }
-    commit(mut lease.conn)?
+    commit(mut lease.conn, cx)?
     open = false
     tell(notes)
     turn
 }
 
-priv fn commit(mut tx: pg.Conn) needs { std.sys.Net, std.sys.Poll } fails { seroni.Error } {
-    let done = tx.simple_query("COMMIT") catch { e => fail broken(e) }
-    if done[0].command_tag != "COMMIT" { fail seroni.internal("WORKFLOW", "the server answered ${done[0].command_tag} to COMMIT") }
+priv fn commit(mut tx: pg.Conn, cx: seroni.Context) needs { std.sys.Net, std.sys.Poll, seroni.trace.Spans } fails { seroni.Error } {
+    let done = seroni.data.command_in(mut tx, cx, "COMMIT") catch { e => fail broken(e) }
+    if done != "COMMIT" { fail seroni.internal("WORKFLOW", "the server answered $done to COMMIT") }
 }
 
-priv fn locked(mut tx: pg.Conn, run: str) -> bool needs { std.sys.Net, std.sys.Poll } fails { seroni.Error } {
-    let r = rows(mut tx, sql(LOCK_RUN).bind(run))?
+priv fn locked(mut tx: pg.Conn, cx: seroni.Context, run: str) -> bool needs { std.sys.Net, std.sys.Poll, seroni.trace.Spans } fails { seroni.Error } {
+    let r = rows(mut tx, cx, sql(LOCK_RUN).bind(run))?
     r[0].bool(0) catch { e => fail seroni.data.bad_column(e) }
 }
 
 /// Records what came of an attempt whose transaction is over, or that had none. The run may have moved on
 /// meanwhile, or have ended: another delivery decided the state then, and this outcome is dropped.
 priv fn settle(w: Workflows, pool: sql.pg.Pool, cx: seroni.Context, v: Visit, result: Result<Next, Failed>) -> Turn needs {
-    Journal, seroni.metrics.Metrics, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+    Journal, seroni.metrics.Metrics, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, seroni.trace.Spans
 } fails { seroni.Error } {
     let finished = now()
     let lease = pool.acquire() catch { e => fail seroni.internal("WORKFLOW", "$e") }
     defer sql.pg.Pool.release(pool, move lease)
-    let _ = lease.conn.simple_query("BEGIN ISOLATION LEVEL READ COMMITTED") catch { e => fail broken(e) }
+    let _ = seroni.data.command_in(mut lease.conn, cx, "BEGIN ISOLATION LEVEL READ COMMITTED") catch { e => fail broken(e) }
     let open = true
-    defer { if open { let _ = try lease.conn.simple_query("ROLLBACK") } }
-    if !locked(mut lease.conn, v.run.id)? { return .Stop { retry_ms: BUSY_MS, moved: false } }
-    let run = match read_run(mut lease.conn, v.run.id, v.run.client)? { .Some(r) => r.clone(), .None => return stay() }
+    defer { if open { let _ = try seroni.data.command_in(mut lease.conn, cx, "ROLLBACK") } }
+    if !locked(mut lease.conn, cx, v.run.id)? { return .Stop { retry_ms: BUSY_MS, moved: false } }
+    let run = match read_run(mut lease.conn, cx, v.run.id, v.run.client)? { .Some(r) => r.clone(), .None => return stay() }
     if is_ended(run.state) || run.transitions != v.run.transitions || run.current != v.run.current {
         Journal.line("workflow run=${run.id} moved on while ${v.run.current} ran; that outcome is dropped")
         return stay()
@@ -123,7 +126,7 @@ priv fn settle(w: Workflows, pool: sql.pg.Pool, cx: seroni.Context, v: Visit, re
         .Ok(next) => apply(w, mut lease.conn, cx, mut run, v, next, Cause {}, finished, mut notes)?
         .Err(why) => attempt_failed(w, mut lease.conn, cx, mut run, v, why, finished, mut notes)?
     }
-    commit(mut lease.conn)?
+    commit(mut lease.conn, cx)?
     open = false
     tell(notes)
     turn
@@ -161,12 +164,13 @@ priv fn fits(next: Next) -> Next fails { Failed } {
 
 /// From the lock to the state's handler.
 priv fn in_state(w: Workflows, mut tx: pg.Conn, cx: seroni.Context, wake: Wake, began: std.time.Timestamp, mut notes: Notes) -> Turn
-    needs { States, seroni.Ids, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { seroni.Error } {
-    if !locked(mut tx, wake.run)? { return .Stop { retry_ms: BUSY_MS, moved: false } }
-    let run = match read_run(mut tx, wake.run, cx.client)? { .Some(r) => r.clone(), .None => {
+    needs { States, seroni.Ids, std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.trace.Spans } fails { seroni.Error } {
+    if !locked(mut tx, cx, wake.run)? { return .Stop { retry_ms: BUSY_MS, moved: false } }
+    let run = match read_run(mut tx, cx, wake.run, cx.client)? { .Some(r) => r.clone(), .None => {
         notes.lines.push("warning workflow run=${wake.run} is none of client ${cx.client}'s; its wake-up is acknowledged")
         return stay()
     } }
+    seroni.trace.Spans.set(cx.trace, [seroni.trace.text("fw.workflow.kind", run.flow), seroni.trace.text("fw.workflow.state", run.state), seroni.trace.text("fw.workflow.current_state", run.current)])
     if is_ended(run.state) { return stay() }
     let at = now()
     if wake.deadline {
@@ -191,7 +195,7 @@ priv fn in_state(w: Workflows, mut tx: pg.Conn, cx: seroni.Context, wake: Wake, 
     if run.state == "QUEUED" {
         run.state = "RUNNING"
         run.started = .Some(at)
-        save(mut run, mut tx, 0, at)?
+        save(mut run, mut tx, cx, 0, at)?
         show(w, mut tx, cx, mut run, at, true)?
         notes.counts.push(("fw_workflow_started_total", [run.flow.clone()]))
         return .On
@@ -205,19 +209,32 @@ priv fn in_state(w: Workflows, mut tx: pg.Conn, cx: seroni.Context, wake: Wake, 
         return finish(w, mut tx, cx, mut run, Ending { state: "FAILED", code: MAX_TRANSITIONS, message: "Workflow exceeded its maximum number of transitions.", system: true }, at, mut notes)?
     }
     let state = match flow.state(run.current) { .Some(s) => s.clone(), .None => return finish(w, mut tx, cx, mut run, wrong(UNKNOWN_STATE, "State \"${run.current}\" is not defined."), at, mut notes)? }
-    let step = step_of(mut tx, run, state, at)?
+    let step = step_of(mut tx, cx, run, state, at)?
     let v = Visit { run: run.clone(), flow, state, step, started: at, began }
     match v.state.kind {
         .External => return .Call(v)
         .Wait => return in_wait(w, mut tx, cx, mut run, v, old, mut notes)?
         .Tx => {}
     }
-    let made: Result<Next, Failed> = try decided(mut tx, cx, v.step)
+    let inner = enters(cx, v.step, v.state.kind)
+    let made: Result<Next, Failed> = try decided(mut tx, inner, v.step)
+    leaves(inner, made)
     let next = match made { .Ok(n) => n.clone(), .Err(why) => return .Broke { visit: v, why: why.clone() } }
     let finished = now()
     notes.times.push(("fw_workflow_state_duration_seconds", [run.flow.clone(), run.current.clone()], finished.ns - at.ns))
     // Saves the wake-up too: a transaction holds it all.
     apply(w, mut tx, cx, mut run, v, next, Cause {}, finished, mut notes)?
+}
+
+/// The span of one call of a state's handler. Why it failed is in the log, not here: it may repeat the run's data.
+priv fn enters(cx: seroni.Context, s: Step, kind: StateKind) -> seroni.Context needs { seroni.trace.Spans } {
+    let inner = seroni.trace.step(cx, "workflow.state ${s.state}")
+    seroni.trace.Spans.set(inner.trace, [seroni.trace.text("fw.workflow.state_kind", kind.text()), seroni.trace.int("fw.workflow.attempt", s.attempt)])
+    inner
+}
+priv fn leaves(inner: seroni.Context, made: Result<Next, Failed>) needs { seroni.trace.Spans } {
+    if made is .Err(why) { seroni.trace.Spans.fail(inner.trace, "the state failed", why.code.clone() ?? "Failed") }
+    seroni.trace.end_step(inner)
 }
 
 priv fn decided(mut tx: pg.Conn, cx: seroni.Context, s: Step) -> Next needs { States } fails { Failed } {
@@ -230,9 +247,9 @@ priv fn whole(tx: pg.Conn) fails { Failed } {
     if !(tx.tx_status() is .InTx) { fail failed("a statement of the handler failed or ended its transaction, and the handler did not say so") }
 }
 
-priv fn step_of(mut tx: pg.Conn, run: Run, state: State, at: std.time.Timestamp) -> Step needs { std.sys.Net, std.sys.Poll } fails { seroni.Error } {
+priv fn step_of(mut tx: pg.Conn, cx: seroni.Context, run: Run, state: State, at: std.time.Timestamp) -> Step needs { std.sys.Net, std.sys.Poll, seroni.trace.Spans } fails { seroni.Error } {
     let attributes: Vec<seroni.data.Pair> = []
-    for r in rows(mut tx, sql(r"SELECT name, value FROM fw_workflow_attributes WHERE run_id = $1 AND client_id = $2 ORDER BY name").bind(run.id).bind(run.client))? {
+    for r in rows(mut tx, cx, sql(r"SELECT name, value FROM fw_workflow_attributes WHERE run_id = $1 AND client_id = $2 ORDER BY name").bind(run.id).bind(run.client))? {
         attributes.push(seroni.data.Pair { key: r.text(0) ?? "", value: r.text(1) ?? "" })
     }
     let last: Option<LastError> = .None
@@ -246,10 +263,10 @@ priv fn step_of(mut tx: pg.Conn, run: Run, state: State, at: std.time.Timestamp)
 
 /// The run is not due yet: a later delivery, or for a long pause the next wake-up on the way.
 priv fn wait_on(w: Workflows, mut tx: pg.Conn, cx: seroni.Context, mut run: Run, due: std.time.Timestamp, at: std.time.Timestamp) -> Turn
-    needs { seroni.Ids, std.sys.Net, std.sys.Poll } fails { seroni.Error } {
+    needs { seroni.Ids, std.sys.Net, std.sys.Poll, seroni.trace.Spans } fails { seroni.Error } {
     let left = ms_between(at, due)
     if left <= MOST_MS { return .Stop { retry_ms: again_in(left), moved: false } }
-    save(mut run, mut tx, 1, at)?
+    save(mut run, mut tx, cx, 1, at)?
     send(mut tx, cx, [wake_job(w, run.flow, run.id, run.seq, .Some(hop(w, at, due)))], at)?
     stay()
 }
@@ -268,7 +285,7 @@ priv const OPEN_WAIT: str = r"INSERT INTO fw_workflow_waits (
 
 /// A visit to a wait state: a signal that is stored, the end of its time, or the beginning of the wait.
 priv fn in_wait(w: Workflows, mut tx: pg.Conn, cx: seroni.Context, mut run: Run, v: Visit, old: bool, mut notes: Notes) -> Turn
-    needs { States, seroni.Ids, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { seroni.Error } {
+    needs { States, seroni.Ids, std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.trace.Spans } fails { seroni.Error } {
     let at = v.started
     let asked: Result<Wait, Failed> = try awaited(v.step)
     let wait = match asked { .Ok(a) => a.clone(), .Err(e) => {
@@ -286,7 +303,7 @@ priv fn in_wait(w: Workflows, mut tx: pg.Conn, cx: seroni.Context, mut run: Run,
         // Another delivery to a run that waits already writes nothing.
         let due = match run.wake { .Some(d) if wait.timeout is .Some(_) && !old => d, _ => return stay() }
         if at.ns < due.ns { return wait_on(w, mut tx, cx, mut run, due, at)? }
-        end_wait(mut tx, run.id, tokens, wait.keep_tokens, at)?
+        end_wait(mut tx, cx, run.id, tokens, wait.keep_tokens, at)?
         notes.times.push(("fw_workflow_wait_duration_seconds", [run.flow.clone(), run.current.clone()], at.ns - run.updated.ns))
         let t = match wait.timeout { .Some(t) => t.clone(), .None => return stay() }
         let next = Next { way: .To(t.to.clone()), data: t.data ?? run.data.clone() ?? "null" }
@@ -295,7 +312,7 @@ priv fn in_wait(w: Workflows, mut tx: pg.Conn, cx: seroni.Context, mut run: Run,
 
     let due: Option<std.time.Timestamp> = match wait.timeout { .Some(t) => .Some(t.at ?? later_by(at, t.after_ms)), .None => .None }
     for a in wait.signals {
-        let mine = change(mut tx, sql(OPEN_WAIT).bind(run.client).bind(a.token).bind(run.id).bind(run.current).bind_opt(text_at(due))
+        let mine = change(mut tx, cx, sql(OPEN_WAIT).bind(run.client).bind(a.token).bind(run.id).bind(run.current).bind_opt(text_at(due))
             .bind_opt(some_text(a.role)).bind_opt(some_text(a.principal)).bind_opt(some_text(a.label)).bind(seroni.instant_text(at)))?
         if mine == 0 { return finish(w, mut tx, cx, mut run, wrong(TOKEN_IN_USE, "Wait token \"${a.token}\" is owned by another active workflow."), at, mut notes)? }
     }
@@ -307,8 +324,8 @@ priv fn in_wait(w: Workflows, mut tx: pg.Conn, cx: seroni.Context, mut run: Run,
     run.stage = v.state.stage.clone()
     run.wake = due
     run.attempts = 0
-    note(mut run, mut tx, Line { state: run.current.clone(), kind: "WAIT", outcome: "WAIT", token: .Some(tokens[0].clone()), started: at, finished: at })?
-    save(mut run, mut tx, if due is .Some(_) { 1 } else { 0 }, at)?
+    note(mut run, mut tx, cx, Line { state: run.current.clone(), kind: "WAIT", outcome: "WAIT", token: .Some(tokens[0].clone()), started: at, finished: at })?
+    save(mut run, mut tx, cx, if due is .Some(_) { 1 } else { 0 }, at)?
     if due is .Some(d) { send(mut tx, cx, [wake_job(w, run.flow, run.id, run.seq, .Some(hop(w, at, d)))], at)? }
     show(w, mut tx, cx, mut run, at, true)?
     counted(mut notes, run, run.current, "wait")
@@ -324,17 +341,19 @@ priv fn awaited(s: Step) -> Wait needs { States } fails { Failed } {
 
 /// Takes the oldest signal that is stored for the wait, ends the wait and runs the signal's handler.
 priv fn take(w: Workflows, mut tx: pg.Conn, cx: seroni.Context, mut run: Run, v: Visit, wait: Wait, tokens: Vec<str>, mut notes: Notes) -> Option<Turn>
-    needs { States, seroni.Ids, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { seroni.Error } {
-    let found = rows(mut tx, sql(TAKE_SIGNAL).bind(run.id).bind(std.json.encode(tokens)))?
+    needs { States, seroni.Ids, std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.trace.Spans } fails { seroni.Error } {
+    let found = rows(mut tx, cx, sql(TAKE_SIGNAL).bind(run.id).bind(std.json.encode(tokens)))?
     if found.is_empty() { return .None }
     let r = found[0]
     let (signal, seq) = try { (Signal { token: r.text(0)?, payload: r.text(2)?, by: r.opt_text(3)? }, r.i64(1)?) } catch { e => fail seroni.data.bad_column(e) }
     let at = now()
     let when = seroni.instant_text(at)
-    let _ = change(mut tx, sql(r"UPDATE fw_workflow_resumes SET consumed_at = $4 WHERE run_id = $1 AND token = $2 AND seq = $3").bind(run.id).bind(signal.token).bind(seq).bind(when))?
-    end_wait(mut tx, run.id, tokens, wait.keep_tokens, at)?
+    let _ = change(mut tx, cx, sql(r"UPDATE fw_workflow_resumes SET consumed_at = $4 WHERE run_id = $1 AND token = $2 AND seq = $3").bind(run.id).bind(signal.token).bind(seq).bind(when))?
+    end_wait(mut tx, cx, run.id, tokens, wait.keep_tokens, at)?
     if run.state == "WAITING" { notes.times.push(("fw_workflow_wait_duration_seconds", [run.flow.clone(), run.current.clone()], at.ns - run.updated.ns)) }
-    let made: Result<Next, Failed> = try answered(mut tx, cx, v.step, signal)
+    let inner = enters(cx, v.step, v.state.kind)
+    let made: Result<Next, Failed> = try answered(mut tx, inner, v.step, signal)
+    leaves(inner, made)
     let next = match made { .Ok(n) => n.clone(), .Err(why) => return .Some(.Broke { visit: again(v), why: why.clone() }) }
     .Some(apply(w, mut tx, cx, mut run, v, next, Cause { token: .Some(signal.token.clone()), actor: signal.by.clone() }, now(), mut notes)?)
 }
@@ -353,15 +372,15 @@ priv fn answered(mut tx: pg.Conn, cx: seroni.Context, s: Step, signal: Signal) -
 /// The wait is over. Its tokens are let go and what else is stored for them is dropped, so that a stale answer never
 /// counts for a later wait; or the run keeps both. Two statements on purpose: the delete waits for a signal that
 /// is being written, and the update then sees it.
-priv fn end_wait(mut tx: pg.Conn, run: str, tokens: Vec<str>, keep: bool, at: std.time.Timestamp) needs { std.sys.Net, std.sys.Poll } fails { seroni.Error } {
+priv fn end_wait(mut tx: pg.Conn, cx: seroni.Context, run: str, tokens: Vec<str>, keep: bool, at: std.time.Timestamp) needs { std.sys.Net, std.sys.Poll, seroni.trace.Spans } fails { seroni.Error } {
     if keep {
-        let _ = change(mut tx, sql(r"UPDATE fw_workflow_waits SET waiting = FALSE, timeout_at = NULL, assignee_role = NULL, assignee_principal = NULL, label = NULL WHERE run_id = $1 AND waiting").bind(run))?
+        let _ = change(mut tx, cx, sql(r"UPDATE fw_workflow_waits SET waiting = FALSE, timeout_at = NULL, assignee_role = NULL, assignee_principal = NULL, label = NULL WHERE run_id = $1 AND waiting").bind(run))?
         return
     }
-    let gone = rows(mut tx, sql(r"DELETE FROM fw_workflow_waits WHERE run_id = $1 AND (token IN (SELECT jsonb_array_elements_text($2::jsonb)) OR waiting) RETURNING token").bind(run).bind(std.json.encode(tokens)))?
+    let gone = rows(mut tx, cx, sql(r"DELETE FROM fw_workflow_waits WHERE run_id = $1 AND (token IN (SELECT jsonb_array_elements_text($2::jsonb)) OR waiting) RETURNING token").bind(run).bind(std.json.encode(tokens)))?
     if gone.is_empty() { return }
     let names = [r.text(0) ?? "" for r in gone]
-    let _ = change(mut tx, sql(r"UPDATE fw_workflow_resumes SET consumed_at = $3 WHERE run_id = $1 AND token IN (SELECT jsonb_array_elements_text($2::jsonb)) AND consumed_at IS NULL")
+    let _ = change(mut tx, cx, sql(r"UPDATE fw_workflow_resumes SET consumed_at = $3 WHERE run_id = $1 AND token IN (SELECT jsonb_array_elements_text($2::jsonb)) AND consumed_at IS NULL")
         .bind(run).bind(std.json.encode(names)).bind(seroni.instant_text(at)))?
 }
 
@@ -369,7 +388,7 @@ priv fn may_go(s: State, to: str, timed_out: bool) -> bool { s.to.contains(to) |
 
 /// Writes where a state's handler sent the run.
 priv fn apply(w: Workflows, mut tx: pg.Conn, cx: seroni.Context, mut run: Run, v: Visit, next: Next, by: Cause, at: std.time.Timestamp, mut notes: Notes) -> Turn
-    needs { seroni.Ids, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { seroni.Error } {
+    needs { seroni.Ids, std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.trace.Spans } fails { seroni.Error } {
     let most = w.max_payload_bytes.to_u64()
     let output = if next.way is .Complete { output } { output.clone() } else { "" }
     if next.data.len() > most || output.len() > most {
@@ -380,7 +399,7 @@ priv fn apply(w: Workflows, mut tx: pg.Conn, cx: seroni.Context, mut run: Run, v
             notes.lines.push("warning workflow run=${run.id}: ${run.current} gave the attribute ${a.key}, which is malformed or longer than 255 bytes; dropped")
             continue
         }
-        let _ = change(mut tx, sql(SET_ATTRIBUTE).bind(run.id).bind(a.key).bind(run.client).bind(a.value).bind(seroni.instant_text(at)))?
+        let _ = change(mut tx, cx, sql(SET_ATTRIBUTE).bind(run.id).bind(a.key).bind(run.client).bind(a.value).bind(seroni.instant_text(at)))?
     }
     for e in next.events { if e.names() is .None { return finish(w, mut tx, cx, mut run, wrong(STEP_FAILED, "State failed permanently."), at, mut notes)? } }
     if !next.events.is_empty() { seroni.data.write_events(mut tx, cx, next.events, [], at) catch { e => fail broken(e) } }
@@ -395,7 +414,7 @@ priv fn apply(w: Workflows, mut tx: pg.Conn, cx: seroni.Context, mut run: Run, v
             run.data = .Some(next.data.clone())
             run.output = .Some(output.clone())
             line.outcome = "COMPLETED"
-            note(mut run, mut tx, line)?
+            note(mut run, mut tx, cx, line)?
             counted(mut notes, run, run.current, "completed")
             return finish(w, mut tx, cx, mut run, Ending { state: "COMPLETED" }, at, mut notes)?
         }
@@ -404,7 +423,7 @@ priv fn apply(w: Workflows, mut tx: pg.Conn, cx: seroni.Context, mut run: Run, v
             line.outcome = "FAILED"
             line.code = .Some(short_code(code))
             line.message = some_text(message)
-            note(mut run, mut tx, line)?
+            note(mut run, mut tx, cx, line)?
             counted(mut notes, run, run.current, "failed")
             return finish(w, mut tx, cx, mut run, Ending { state: "FAILED", code: short_code(code), message: message.clone() }, at, mut notes)?
         }
@@ -419,7 +438,7 @@ priv fn apply(w: Workflows, mut tx: pg.Conn, cx: seroni.Context, mut run: Run, v
     let sleeps = wake is .Some(_)
     line.outcome = if sleeps { "SLEEP" } else if by.timed_out { "TIMED_OUT" } else if by.token is .Some(_) { "RESUMED" } else { "GOTO" }
     line.next = .Some(to.clone())
-    note(mut run, mut tx, line)?
+    note(mut run, mut tx, cx, line)?
     counted(mut notes, run, run.current, "succeeded")
 
     let hands_over = sleeps || w.budget_ms == 0 || ms_between(v.began, at) >= w.budget_ms
@@ -430,7 +449,7 @@ priv fn apply(w: Workflows, mut tx: pg.Conn, cx: seroni.Context, mut run: Run, v
     run.code = .None
     run.step = .None
     run.message = .None
-    save(mut run, mut tx, if hands_over { 1 } else { 0 }, at)?
+    save(mut run, mut tx, cx, if hands_over { 1 } else { 0 }, at)?
     if hands_over {
         let due: Option<std.time.Timestamp> = match wake { .Some(d) => .Some(hop(w, at, d)), .None => .None }
         send(mut tx, cx, [wake_job(w, run.flow, run.id, run.seq, due)], at)?
@@ -450,7 +469,7 @@ priv fn short_code(code: str) -> str { if code.is_empty() || code.len() > 100 { 
 
 /// An attempt failed: another one after a pause, the state for that, or the end of the run.
 priv fn attempt_failed(w: Workflows, mut tx: pg.Conn, cx: seroni.Context, mut run: Run, v: Visit, why: Failed, at: std.time.Timestamp, mut notes: Notes) -> Turn
-    needs { seroni.Ids, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { seroni.Error } {
+    needs { seroni.Ids, std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.trace.Spans } fails { seroni.Error } {
     let fatal = why.code is .Some(_)
     let code = short_code(why.code.clone() ?? STEP_FAILED)
     let state = run.current.clone()
@@ -461,11 +480,11 @@ priv fn attempt_failed(w: Workflows, mut tx: pg.Conn, cx: seroni.Context, mut ru
         let pause = why.after_ms ?? 0
         let due = later_by(at, if pause > 0 { std.num.min(pause, YEAR_MS) } else { std.num.min(v.state.pause_ms(attempts), YEAR_MS) })
         line.outcome = "RETRY"
-        note(mut run, mut tx, line)?
+        note(mut run, mut tx, cx, line)?
         run.state = "RETRYING"
         run.attempts = attempts
         run.wake = .Some(due)
-        save(mut run, mut tx, 1, at)?
+        save(mut run, mut tx, cx, 1, at)?
         send(mut tx, cx, [wake_job(w, run.flow, run.id, run.seq, .Some(hop(w, at, due)))], at)?
         show(w, mut tx, cx, mut run, at, true)?
         counted(mut notes, run, state, "retry")
@@ -475,19 +494,19 @@ priv fn attempt_failed(w: Workflows, mut tx: pg.Conn, cx: seroni.Context, mut ru
     if !v.state.error_to.is_empty() && v.flow.state(v.state.error_to) is .Some(target) {
         line.next = .Some(target.name.clone())
         line.message = .Some("State failed permanently; entering compensation state.")
-        note(mut run, mut tx, line)?
+        note(mut run, mut tx, cx, line)?
         enter(mut run, target)
         run.code = .Some(code)
         run.step = .Some(state)
         run.message = .Some("State failed permanently.")
-        save(mut run, mut tx, 1, at)?
+        save(mut run, mut tx, cx, 1, at)?
         send(mut tx, cx, [wake_job(w, run.flow, run.id, run.seq, .None)], at)?
         show(w, mut tx, cx, mut run, at, true)?
         return moved()
     }
     let message = if fatal { "State failed permanently." } else { "State failed after exhausting retries." }
     line.message = .Some(message.clone())
-    note(mut run, mut tx, line)?
+    note(mut run, mut tx, cx, line)?
     run.attempts = attempts
     finish(w, mut tx, cx, mut run, wrong(code, message), at, mut notes)?
 }
@@ -497,14 +516,14 @@ priv struct Ending { state: str, code: str = "", message: str = "", actor: Optio
 priv fn wrong(code: str, message: str) -> Ending { Ending { state: "FAILED", code: code.clone(), message: message.clone() } }
 
 priv fn overdue(w: Workflows, mut tx: pg.Conn, cx: seroni.Context, mut run: Run, at: std.time.Timestamp, mut notes: Notes) -> Turn
-    needs { seroni.Ids, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { seroni.Error } {
+    needs { seroni.Ids, std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.trace.Spans } fails { seroni.Error } {
     finish(w, mut tx, cx, mut run, Ending { state: "FAILED", code: TIMED_OUT, message: "Workflow exceeded its overall deadline.", system: true }, at, mut notes)?
 }
 
 priv fn finish(w: Workflows, mut tx: pg.Conn, cx: seroni.Context, mut run: Run, end: Ending, at: std.time.Timestamp, mut notes: Notes) -> Turn
-    needs { seroni.Ids, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { seroni.Error } {
+    needs { seroni.Ids, std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.trace.Spans } fails { seroni.Error } {
     if end.system {
-        note(mut run, mut tx, Line {
+        note(mut run, mut tx, cx, Line {
             state: run.current.clone(), kind: "SYSTEM", outcome: end.state.clone(), code: some_text(end.code), message: some_text(end.message),
             actor: end.actor.clone(), started: at, finished: at,
         })?
@@ -521,12 +540,12 @@ priv fn finish(w: Workflows, mut tx: pg.Conn, cx: seroni.Context, mut run: Run, 
         run.data = .None
         run.output = .None
     }
-    save(mut run, mut tx, 0, at)?
-    let _ = change(mut tx, sql(r"DELETE FROM fw_workflow_unique_keys WHERE run_id = $1").bind(run.id))?
-    let _ = change(mut tx, sql(r"DELETE FROM fw_workflow_waits WHERE run_id = $1").bind(run.id))?
+    save(mut run, mut tx, cx, 0, at)?
+    let _ = change(mut tx, cx, sql(r"DELETE FROM fw_workflow_unique_keys WHERE run_id = $1").bind(run.id))?
+    let _ = change(mut tx, cx, sql(r"DELETE FROM fw_workflow_waits WHERE run_id = $1").bind(run.id))?
     if run.purge {
-        let _ = change(mut tx, sql(r"UPDATE fw_workflow_resumes SET payload = NULL WHERE run_id = $1").bind(run.id))?
-        let _ = change(mut tx, sql(r"UPDATE fw_workflow_transitions SET detail = NULL WHERE run_id = $1").bind(run.id))?
+        let _ = change(mut tx, cx, sql(r"UPDATE fw_workflow_resumes SET payload = NULL WHERE run_id = $1").bind(run.id))?
+        let _ = change(mut tx, cx, sql(r"UPDATE fw_workflow_transitions SET detail = NULL WHERE run_id = $1").bind(run.id))?
     }
     let own = cx.clone()
     own.correlation = run.correlation.clone()
@@ -557,7 +576,7 @@ priv fn ended(run: Run) -> str {
 
 /// Tells the pages that show the run. Without `always` no more often than `progress_ms`.
 priv fn show(w: Workflows, mut tx: pg.Conn, cx: seroni.Context, mut run: Run, at: std.time.Timestamp, always: bool)
-    needs { seroni.Ids, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { seroni.Error } {
+    needs { seroni.Ids, std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.trace.Spans } fails { seroni.Error } {
     if !w.pushes || (!always && run.pushed is .Some(last) && ms_between(last, at) < w.progress_ms) { return }
     let o = std.json.Writer.new()
     o.object({ mut o =>
@@ -570,5 +589,5 @@ priv fn show(w: Workflows, mut tx: pg.Conn, cx: seroni.Context, mut run: Run, at
     })
     seroni.data.publish(mut tx, cx, [seroni.data.Push { topic: "${w.application}:workflow:${run.id}", kind: "workflow.changed", data: o.finish() }])?
     run.pushed = .Some(at)
-    let _ = change(mut tx, sql(r"UPDATE fw_workflow_runs SET progress_pushed_at = $3 WHERE id = $1 AND client_id = $2").bind(run.id).bind(run.client).bind(seroni.instant_text(at)))?
+    let _ = change(mut tx, cx, sql(r"UPDATE fw_workflow_runs SET progress_pushed_at = $3 WHERE id = $1 AND client_id = $2").bind(run.id).bind(run.client).bind(seroni.instant_text(at)))?
 }

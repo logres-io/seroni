@@ -106,7 +106,13 @@ Use one for work that waits for people, for other services or for days. For one 
 ## Traces
 
 - Pass the `cx` you were given to `run` and `send_mail`; one you build yourself has no trace, so its rows have none.
-- Send `trace.headers()` of `cx.trace` with a call to another service. Never decide anything by a trace: anyone can send one.
+- Read with `query_in(mut db, cx, ..)` in a handler or job, and call another service with `seroni.http.send_out(cx, "name", "/path/{id}", request)`.
+  `query`, `exec` and a bare `http.Client` make no span and send no trace.
+- For a step worth seeing: `let inner = seroni.trace.step(cx, "price order")`, `defer seroni.trace.end_step(inner)`, and
+  give `inner` to what happens in it. The name is fixed text: no id in it.
+- Never put a name, an address, an amount or an error's message in a span. Ids and codes are fine.
+- `Spans` missing: add `seroni.trace.Spans` to `needs`; in a test provide `seroni.trace.Spans.None`.
+- Never decide anything by a trace: anyone can send one.
 
 ## When the compiler refuses
 

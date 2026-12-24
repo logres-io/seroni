@@ -1,0 +1,79 @@
+/// The span of a request, and of a call to another service.
+namespace seroni.http.trace_test
+
+layer Asked: seroni.http.Api {
+    fn routes() -> Vec<seroni.http.Route> { [seroni.http.get("one", "/orders/{id}", .Caller), seroni.http.get("bad", "/bad", .Public)] }
+    fn handle(call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } {
+        if call.route == "bad" { fail seroni.internal("DATABASE", "canary") }
+        http.Response.empty(204)
+    }
+}
+layer Known: seroni.http.Callers {
+    fn resolve(head: seroni.http.Head) -> seroni.http.Caller fails { seroni.http.Refused } {
+        let permissions: Vec<str> = if head.header("x-may") is .Some(p) { [p] } else { [] }
+        seroni.http.Caller { context: seroni.Context { client: "acme", correlation: "", principal: .Some("prn_1"), kind: head.header("x-kind") ?? "USER", permissions } }
+    }
+    fn sign_in() -> Option<str> { .None }
+    fn headers(_head: seroni.http.Head) -> Vec<(str, str)> { [] }
+}
+
+const T: str = "4bf92f3577b34da6a3ce929d0e0e4736"
+
+/// The status, the sampled flag that the answer tells, and the span that is kept.
+priv fn ask(target: str, headers: [str]) -> str
+    needs { seroni.http.Api, seroni.http.Callers, seroni.http.CrossOrigin, seroni.http.Limiters, seroni.metrics.Metrics, seroni.trace.Spans, seroni.trace.Outbound, seroni.http.KeptAnswers, seroni.http.RequestLog, seroni.Ids, std.sys.Clock } {
+    let wire = "$target HTTP/1.1\r\nHost: api.test\r\n"
+    for h in headers { wire.push("$h\r\n") }
+    let a = seroni.http.read_answer(seroni.http.send("$wire\r\n") ?? "HTTP/1.1 998 routes\r\n\r\n")
+    let flag = a.header("traceparent")
+    let out = "${a.status} ${if flag.ends_with("-01") { "kept" } else { "not" }}"
+    for s in seroni.trace.Outbound.take(10) {
+        out.push(" [${s.name}")
+        for x in s.attrs { if x.key == "http.route" || x.key == "fw.client" { if x.value is .Text(t) { out.push(" $t") } } }
+        if s.failed { out.push(" FAILED ${s.message}") }
+        out.push("]")
+        assert !"$s".contains("canary")
+    }
+    out
+}
+
+test "a request is one span, kept for the callers that may ask" {
+    provide { std.sys.Host, seroni.Ids.Live, seroni.http.RequestLog.Quiet, seroni.http.KeptAnswers.Nowhere, seroni.http.CrossOrigin.Off, seroni.http.Limiters.Memory(10), seroni.metrics.Metrics.None, Known, Asked } {
+        provide { seroni.trace.Outbound.Memory(100) } { provide { seroni.trace.Spans.Recorded(seroni.trace.Rules { application: "orders", share: 0.0 }) } {
+            let from = "traceparent: 00-$T-00f067aa0ba902b7-01"
+            assert ask("GET /orders/1", []) == "204 not"
+            // Anyone may say that a trace is kept: that alone keeps nothing. A service that is known may.
+            assert ask("GET /orders/1", [from.clone()]) == "204 not"
+            assert ask("GET /orders/1", [from.clone(), "X-Kind: SERVICE"]) == "204 kept [GET /orders/{id} acme /orders/{id}]"
+            assert ask("GET /orders/1", ["X-Trace-Keep: 1"]) == "204 not"
+            assert ask("GET /orders/1", ["X-Trace-Keep: 1", "X-May: orders:admin:tracing:capture"]) == "204 kept [GET /orders/{id} acme /orders/{id}]"
+            assert ask("GET /orders/1", ["X-Trace-Keep: 0", "X-May: orders:admin:tracing:capture"]) == "204 not"
+            // A failure is always kept, though the answer could no longer say so.
+            assert ask("GET /bad?key=canary", ["X-Trace-Keep: 1"]) == "500 not [GET /bad /bad FAILED answered 500]"
+            assert ask("GET /canary", []) == "404 not"
+        } }
+        provide { seroni.trace.Outbound.Memory(100) } { provide { seroni.trace.Spans.Recorded(seroni.trace.Rules { application: "orders", share: 1.0 }) } {
+            assert ask("GET /canary", []) == "404 kept [GET <unmatched> <unmatched>]"
+        } }
+    }
+}
+
+test "a call to another service is a step that carries the trace on" {
+    provide { std.sys.Host, seroni.Ids.Live, seroni.metrics.Metrics.None, seroni.trace.Outbound.Memory(100) } { provide { seroni.trace.Spans.Recorded(seroni.trace.Rules { application: "orders", share: 1.0 }) } {
+        let stub = http.ClientStubConfig.empty()
+        provide { http.Client.Stub(move stub) } {
+            http.ClientStubCtrl.on_get("/invoices/canary", 200, "")
+            http.ClientStubCtrl.on_get("/down", 503, "")
+            let cx = seroni.Context { client: "acme", correlation: "c", trace: .Some(seroni.trace.Spans.root(.Internal, "test", .New)) }
+            let _ = try seroni.http.send_out(cx, "billing", "/invoices/{id}", http.ClientRequest.get("https://billing.test/invoices/canary"))
+            let _ = try seroni.http.send_out(cx, "billing", "/down", http.ClientRequest.get("https://billing.test/down"))
+            seroni.trace.Spans.end(cx.trace)
+            let spans = seroni.trace.Outbound.take(10)
+            assert [s.name.clone() for s in spans] == ["GET billing", "GET billing", "test"]
+            assert spans[0].parent == spans[2].span_id && !spans[0].failed && spans[1].failed && spans[1].message == "answered 503"
+            assert !"$spans".contains("canary")
+            let sent = http.ClientStubCtrl.requests()
+            assert sent.len() == 2 && sent[0].headers.get("traceparent") == .Some("00-${spans[0].trace_id}-${spans[0].span_id}-01")
+        }
+    } }
+}

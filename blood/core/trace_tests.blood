@@ -50,9 +50,13 @@ test "a request joins its caller's trace, and a late delivery begins its own" {
     provide { seroni.Ids.Sequence } {
         let now = std.time.Timestamp { ns: 1796290200000000000 }
         for (state, joins) in [("", true), ("fw=t1796290200", true), ("fw=t1796286600,a=b", true), ("fw=t1796286599", false), ("fw=x", false), ("a=b,fw=t", false)] {
-            let t = seroni.Trace.enter([("traceparent", "00-$T-$S-01"), ("tracestate", state.clone())], now)
-            assert (t.trace_id == T) == joins && t.sampled == joins && t.span_id != S
+            let origin = seroni.Origin.of_headers([("traceparent", "00-$T-$S-01"), ("tracestate", state.clone())], now)
+            assert (origin is .ChildOf(_)) == joins && (origin is .LinkedTo(_)) != joins
+            let t = seroni.Trace.of_origin(origin)
+            // Anyone can send the flag, so it is not taken over here.
+            assert (t.trace_id == T) == joins && !t.sampled && t.span_id != S
             assert t.trace_id.len() == 32 && t.span_id.len() == 16
         }
     }
+    assert seroni.Origin.of_headers([], std.time.Timestamp { ns: 0 }) == .New
 }

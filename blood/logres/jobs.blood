@@ -135,7 +135,7 @@ priv const MOST: u64 = 10000
 
 /// Adds `POST {prefix}/scheduled-jobs` to the service's own routes. `serve_with_jobs` runs what comes in.
 pub layer WithJobs(receivers: Receivers): seroni.http.Api needs {
-    seroni.http.Api, JobHandlers, JobQueue, ServiceAccount, seroni.http.RequestLog, std.sys.Clock
+    seroni.http.Api, JobHandlers, JobQueue, ServiceAccount, seroni.http.RequestLog, seroni.trace.Spans, std.sys.Clock
 } {
     fn routes() -> Vec<seroni.http.Route> {
         let all = own_routes()
@@ -150,7 +150,7 @@ pub layer WithJobs(receivers: Receivers): seroni.http.Api needs {
 
 /// One firing, from its signature to its answer. The work is left to the queue.
 pub fn fired(r: Receivers, head: seroni.http.Head, body: std.bytes.Bytes, correlation: str, trace: Option<seroni.Trace> = .None) -> http.Response
-    needs { JobHandlers, JobQueue, ServiceAccount, seroni.http.RequestLog, std.sys.Clock } fails { seroni.http.Refused } {
+    needs { JobHandlers, JobQueue, ServiceAccount, seroni.http.RequestLog, seroni.trace.Spans, std.sys.Clock } fails { seroni.http.Refused } {
     let signing = match r.job_signing { .Some(s) => s, .None => r.signing }
     authenticate(signing, head, body)?
     let text = std.text.from_utf8_slice(body.view_of()) catch { _ => fail bad("the scheduled-job envelope is not text") }
@@ -163,7 +163,7 @@ pub fn fired(r: Receivers, head: seroni.http.Head, body: std.bytes.Bytes, correl
         fail seroni.http.Refused.new(404, "NOT_FOUND", "no handler for scheduled job ${firing.code}")
     }
     let cx = context_of(r, "_platform", firing.instance, own ?? "", correlation)?
-    cx.trace = trace.clone()
+    cx.trace = trusted(signing, head, trace)
     let named = "${firing.code} instance=${firing.instance}"
     if !JobQueue.offer(Due { cx, firing }) {
         seroni.http.RequestLog.line("error scheduled job $named was not taken: the service stops, or too many wait")
@@ -207,7 +207,7 @@ priv fn moment(name: str, text: str) -> std.time.Timestamp fails { Reject } {
 pub fn serve_with_jobs(at: seroni.http.Listen, times: JobTimes)
     needs {
         JobHandlers, JobQueue, JobReports, seroni.locks.Locks, seroni.http.Api, seroni.http.Callers, seroni.http.CrossOrigin, seroni.http.Limiters,
-        seroni.http.KeptAnswers, seroni.metrics.Metrics, seroni.http.RequestLog, seroni.Ids, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.tasks.Tasks
+        seroni.http.KeptAnswers, seroni.metrics.Metrics, seroni.trace.Spans, seroni.http.RequestLog, seroni.Ids, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.tasks.Tasks
     }
     fails { seroni.http.NoDocument } {
     let problems = job_problems(JobHandlers.jobs())
@@ -224,7 +224,7 @@ pub fn serve_with_jobs(at: seroni.http.Listen, times: JobTimes)
 /// Why it could not serve; nothing after an orderly stop.
 priv fn serve_then_stop(at: seroni.http.Listen) -> Vec<str>
     needs {
-        JobQueue, seroni.http.Api, seroni.http.Callers, seroni.http.CrossOrigin, seroni.http.Limiters, seroni.http.KeptAnswers, seroni.metrics.Metrics,
+        JobQueue, seroni.http.Api, seroni.http.Callers, seroni.http.CrossOrigin, seroni.http.Limiters, seroni.http.KeptAnswers, seroni.metrics.Metrics, seroni.trace.Spans,
         seroni.http.RequestLog, seroni.Ids, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.tasks.Tasks
     } {
     defer JobQueue.stop()
@@ -238,7 +238,7 @@ priv fn serve_then_stop(at: seroni.http.Listen) -> Vec<str>
 
 priv const LOOK: u64 = 100000000
 
-priv fn work(times: JobTimes) needs { JobHandlers, JobQueue, JobReports, seroni.locks.Locks, seroni.http.RequestLog, std.sys.Clock, std.tasks.Tasks } {
+priv fn work(times: JobTimes) needs { JobHandlers, JobQueue, JobReports, seroni.locks.Locks, seroni.http.RequestLog, seroni.trace.Spans, std.sys.Clock, std.tasks.Tasks } {
     loop {
         // What waits when the service stops is taken once more, to report that it did not run.
         let last = JobQueue.stopping()
@@ -252,16 +252,33 @@ priv fn work(times: JobTimes) needs { JobHandlers, JobQueue, JobReports, seroni.
 @derive(Copy, Eq, Show)
 priv enum End { Returned, TimedOut, LockLost, Stopping }
 
-/// Runs one firing to its end and reports it.
+/// Runs one firing to its end and reports it. The run is a trace of its own, which names the request that fired it.
 pub fn run_due(times: JobTimes, due: Due) needs {
+    JobHandlers, JobQueue, JobReports, seroni.locks.Locks, seroni.http.RequestLog, seroni.trace.Spans, std.sys.Clock, std.tasks.Tasks
+} {
+    let fired_by: seroni.Origin = match due.cx.trace { .Some(t) => .LinkedTo(t.clone()), .None => .New }
+    let kept = due.cx.trace is .Some(t) && t.sampled
+    let cx = due.cx.clone()
+    cx.trace = .Some(seroni.trace.Spans.root(.Consumer, "job ${due.firing.code}", fired_by))
+    if kept { cx.trace = seroni.trace.Spans.keep(cx.trace, .Caller) }
+    seroni.trace.describe(cx)
+    seroni.trace.Spans.set(cx.trace, [seroni.trace.text("fw.job.code", due.firing.code), seroni.trace.text("fw.job.instance_id", due.firing.instance)])
+    let outcome = run_traced(times, due, cx)
+    seroni.trace.Spans.set(cx.trace, [seroni.trace.text("fw.job.outcome", outcome)])
+    if outcome == "failure" { seroni.trace.Spans.fail(cx.trace, "the job failed", "") }
+    seroni.trace.Spans.end(cx.trace)
+}
+
+/// How it ended: `success`, `failure` or `skipped`.
+priv fn run_traced(times: JobTimes, due: Due, cx: seroni.Context) -> str needs {
     JobHandlers, JobQueue, JobReports, seroni.locks.Locks, seroni.http.RequestLog, std.sys.Clock, std.tasks.Tasks
 } {
     let f = due.firing
-    let named = "${f.code} instance=${f.instance} correlation=${due.cx.correlation}"
+    let named = "${f.code} instance=${f.instance} correlation=${cx.correlation}"
     let alone = !f.concurrent
     if alone && [j.code.clone() for j in JobHandlers.jobs() if j.overlaps].contains(f.code) {
         seroni.http.RequestLog.line("error scheduled job $named was not run: it takes no lock, and the platform asked for an exclusive run")
-        return report(times, f, "FAILURE", .Some("{\"skipped\":true,\"reason\":\"not-registered-for-exclusive-run\"}"))
+        { let _ = report(times, f, "FAILURE", .Some("{\"skipped\":true,\"reason\":\"not-registered-for-exclusive-run\"}")); return "skipped" }
     }
     if JobQueue.stopping() { return report(times, f, "FAILURE", .Some(error_of(STOPPING))) }
     let lease: Option<seroni.locks.Lease> = .None
@@ -274,7 +291,7 @@ pub fn run_due(times: JobTimes, due: Due) needs {
             .Some(l) => f.fence = .Some(l.fence)
             .None => {
                 seroni.http.RequestLog.line("scheduled job $named was skipped: another run holds its lock")
-                return report(times, f, "FAILURE", .Some("{\"skipped\":true,\"reason\":\"lock-held\"}"))
+                { let _ = report(times, f, "FAILURE", .Some("{\"skipped\":true,\"reason\":\"lock-held\"}")); return "skipped" }
             }
         }
     }
@@ -287,7 +304,7 @@ pub fn run_due(times: JobTimes, due: Due) needs {
     scope {
         let handler = fork {
             defer done.notify_all()
-            JobHandlers.run(due.cx, f)?
+            JobHandlers.run(cx, f)?
         }
         end = watch(times, done, mut lease, .Some(deadline))
         if end == .Returned {
@@ -296,14 +313,14 @@ pub fn run_due(times: JobTimes, due: Due) needs {
             std.tasks.Task.cancel(move handler)
             let why = match end { .TimedOut => "timed out after ${short(limit)}", .LockLost => LOST, _ => STOPPING }
             seroni.http.RequestLog.line("error scheduled job $named: $why")
-            report(times, f, "FAILURE", .Some(error_of(why)))
+            let _ = report(times, f, "FAILURE", .Some(error_of(why)))
             // The lock is kept until the handler returns: the next run must not start beside it.
             let _ = watch(times, done, mut lease, .None)
         }
     }
     std.sync.WaitFlag.close(move done)
     let kept = let_go(lease, named)
-    let ran = match result { .Some(r) => r, .None => return }
+    let ran = match result { .Some(r) => r, .None => return "failure" }
     if !kept {
         seroni.http.RequestLog.line("error scheduled job $named: $LOST")
         return report(times, f, "FAILURE", .Some(error_of(LOST)))
@@ -363,15 +380,18 @@ priv fn let_go(lease: Option<seroni.locks.Lease>, named: str) -> bool needs { se
 }
 
 /// Tells the platform how a run ended, when it wants to know: four times at most.
-priv fn report(times: JobTimes, f: Firing, status: str, result: Option<str>) needs { JobReports, seroni.http.RequestLog, std.sys.Clock } {
-    if !f.tracked { return }
+/// Tells the platform, when it wants to know. The answer is the status in lower case.
+priv fn report(times: JobTimes, f: Firing, status: str, result: Option<str>) -> str needs { JobReports, seroni.http.RequestLog, std.sys.Clock } {
+    let ended = std.text.ascii_lower_str(status)
+    if !f.tracked { return ended }
     let body = match result { .Some(json) => "{\"result\":${fitting(json)},\"status\":\"$status\"}", .None => "{\"status\":\"$status\"}" }
     let pause = times.retry_ms
     for attempt in 0..4 {
         if attempt > 0 { std.sys.Clock.sleep(std.time.millis(pause)); pause = pause * 2 }
-        if JobReports.complete(f.instance, body) { return }
+        if JobReports.complete(f.instance, body) { return ended }
     }
     seroni.http.RequestLog.line("error the end of scheduled job ${f.code} instance=${f.instance} could not be reported: $status")
+    ended
 }
 
 /// The result as the platform takes it: JSON, and not too much of it.

@@ -216,8 +216,8 @@ seroni.metrics.counter("orders_pieces_total", "Pieces ordered.", [])      // in 
 seroni.metrics.Metrics.count("orders_pieces_total", [], 3)
 ```
 
-`seroni.http.metrics()`, `seroni.data.metrics()`, `seroni.mail.metrics()` and `seroni.workflow.metrics()` are Seroni's own:
-requests, refusals of the limiter, runs of use cases, mails, workflows. The names and labels are those of the other languages, so one dashboard serves
+`seroni.http.metrics()`, `seroni.data.metrics()`, `seroni.mail.metrics()`, `seroni.workflow.metrics()` and
+`seroni.trace.metrics()` are Seroni's own: requests, refusals of the limiter, runs of use cases, mails, workflows, spans. The names and labels are those of the other languages, so one dashboard serves
 all. `seroni.metrics.problems` checks the ones you add. Recording never fails: what names no metric, has the wrong labels
 or is over `app.metrics.max-series` is dropped, and counted in `fw_metrics_dropped_series_total`.
 
@@ -227,11 +227,33 @@ or is over `app.metrics.max-series` is dropped, and counted in `fw_metrics_dropp
 
 Every answer has a `traceparent`, and so has every row of the outbox: a request joins the trace that its caller names, or
 begins one. `trace=` on the line of a request in the log is its id. The context of a handler or a job holds it
-(`cx.trace`); send `trace.headers()` with a call to another service, so that its work belongs to the same trace. A
-delivery more than an hour after its event begins a trace of its own.
+(`cx.trace`). A delivery more than an hour after its event begins a trace of its own. The Logres outbox poller does not
+pass a row's trace on yet, so a delivery begins a new one until it does; until then the correlation id joins the two.
 
-Only the ids travel. This port records no spans and sends nothing to a collector. The Logres outbox poller does not pass
-a row's trace on yet, so a delivery begins a new one until it does; until then the correlation id joins the two.
+**Spans.** With `tracing.exporter=otlp` and `tracing.otlp.endpoint` the service sends spans to an OpenTelemetry collector,
+as JSON. `log` prints them instead, for `local` and `test`. These are spans already: a request, a delivery, a firing, a
+use case and its repeats, a state of a workflow, a pass of the workflow repair, and each statement of a use case. Yours
+are one line each, and a step's `cx` goes to what happens in it:
+
+```
+let pricing = seroni.trace.step(cx, "price order")
+defer seroni.trace.end_step(pricing)
+let rows = seroni.data.query_in(mut db, pricing, statement)               // `query` and `exec` make no span
+let answer = seroni.http.send_out(pricing, "billing", "/invoices/{id}", request)   // carries the trace on
+```
+
+A request, delivery or run is kept or dropped whole, when it ends. It is kept when it failed (an answer of 5xx, an
+`Internal` error), took `tracing.slow-threshold` (2 s), or is in the share `tracing.sample-ratio` (a tenth). It is also
+kept when the caller sent `X-Trace-Keep: 1` and has the permission `{application}:admin:tracing:capture`, or when a
+signed delivery or a service account's token says that its trace is kept. `sampled` from anyone else is ignored.
+
+No value goes into a span: a statement's text has `?` for each one, an error is its code or `SQLSTATE`, never its
+message. Keep it so with `seroni.trace.Spans.set`: ids are fine, names, addresses and amounts are not.
+
+`main` provides `Outbound.Memory(tracing.room)` and `Spans.Recorded(tracing.rules)` from `seroni.trace.export.configured`,
+and forks `keep_sending(tracing.target, stop)` beside the server; see [`examples/orders/main.blood`](examples/orders/main.blood).
+Sending never holds a request up. A batch gets three tries; what is lost is counted in `fw_tracing_spans_total`.
+A test provides `seroni.trace.Spans.None`.
 
 ## How it differs from the other languages
 
@@ -303,12 +325,15 @@ a row's trace on yet, so a delivery begins a new one until it does; until then t
   `std.tasks.scope_cancelled()`.
 - **Old partitions of the workflows are not dropped.** `prepare` and the repair make those of this week and the next four.
   Detach and drop old ones yourself, once no run in them is active.
-- **Of workflows, these are not built:** the admin pages, signed webhook links for signals, the progress display, and
-  spans. Pages can listen to `seroni.workflow.topic_pattern`, which gets a push at every change.
+- **Of workflows, these are not built:** the admin pages, signed webhook links for signals, and the progress display.
+  Pages can listen to `seroni.workflow.topic_pattern`, which gets a push at every change.
 - **Firings wait in memory.** One that was answered and still waits when the process is killed does not run.
 - **A push holds 16384 bytes of data at most.** `push.max-data-bytes` is ignored, with a warning.
 - **A use case that joins a transaction cannot send mail directly.** With `smtp` or `custom` it is refused with
   `MAIL_IN_JOINED_RUN`, and `send_mail` in a transaction with `MAIL_IN_TRANSACTION`: the runner cannot see that commit. The
   other languages wait for it. With `platform` both work.
+- **Of tracing, these are not built:** the flag `tracing-capture` (there are no feature flags in this port), the health check,
+  the `OTEL_*` variables as a second source of settings, and the server's address and name on a statement's span. The
+  collector must speak plain HTTP or TLS 1.3.
 - **A dropped metric is counted, not logged.** The other languages also warn once.
-- Not built: MCP tools for AI agents (`mcp`), metrics of the database pool and of Redis, pages that listen to pushes (`<fc-push>`), push at start-up `sync`, the outcomes of mails (delivered, bounced), spans and their export, warnings about legacy setting names.
+- Not built: MCP tools for AI agents (`mcp`), metrics of the database pool and of Redis, pages that listen to pushes (`<fc-push>`), push at start-up `sync`, the outcomes of mails (delivered, bounced), warnings about legacy setting names.

@@ -4,6 +4,8 @@ Package {
     entry: "orders.main"
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Tty]
     deps: [
+        Dep { name: "seroni.trace", caps: [.Clock, .Random] }
+        Dep { name: "seroni.trace.export", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
         Dep { name: "seroni", caps: [.Clock, .Random] }
         Dep { name: "seroni.config", caps: [.Env, .Fs] }
         Dep { name: "seroni.data", caps: [.Clock, .Fs, .Net, .Random] }

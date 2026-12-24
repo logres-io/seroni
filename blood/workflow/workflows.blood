@@ -115,6 +115,6 @@ priv fn hop(w: Workflows, from: std.time.Timestamp, to: std.time.Timestamp) -> s
     if to.ns > most.ns { most } else { to }
 }
 priv fn send(mut tx: pg.Conn, cx: seroni.Context, jobs: [seroni.data.DispatchJob], at: std.time.Timestamp)
-    needs { std.sys.Net, std.sys.Poll, seroni.Ids } fails { seroni.Error } {
+    needs { std.sys.Net, std.sys.Poll, seroni.Ids, seroni.trace.Spans } fails { seroni.Error } {
     seroni.data.write_events(mut tx, cx, [], jobs, at) catch { e => fail broken(e) }
 }

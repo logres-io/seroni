@@ -1,0 +1,100 @@
+/// Sending what is kept, beside the service (tracing contract, section 8).
+namespace seroni.trace.export
+
+@derive(Eq, Show)
+pub struct NotSent { pub why: str }
+
+/// Sends one batch. Its own calls are not traced.
+pub shareable service Exporter { fn send(spans: [seroni.trace.Span]) fails { NotSent } }
+
+pub layer Exporter.Otlp(url: str, headers: Vec<(str, str)>, resource: Vec<seroni.trace.Attr>): Exporter needs { http.Client } {
+    fn send(spans: [seroni.trace.Span]) fails { NotSent } {
+        let request = http.ClientRequest.post(url).with_text_body(otlp(resource, spans))
+            .with_timeout(http.ClientTimeout { connect_ms: 10000, headers_ms: 10000, total_ms: 10000, idle_ms: 10000 })
+        for (name, value) in headers { request = request.with_header(name, value) catch { _ => fail NotSent { why: "a header is malformed" } } }
+        request = request.with_header("Content-Type", "application/json") catch { _ => fail NotSent { why: "a header is malformed" } }
+        // Neither the address nor the answer is repeated: a key may be in them.
+        let answer = http.Client.execute(request) catch { _ => fail NotSent { why: "the collector could not be reached" } }
+        if answer.status < 200 || answer.status > 299 { fail NotSent { why: "the collector answered ${answer.status}" } }
+    }
+}
+
+/// One line for each span, for development.
+pub layer Exporter.Printed: Exporter needs { std.sys.Stdio } {
+    fn send(spans: [seroni.trace.Span]) fails { NotSent } { for s in spans { std.sys.Stdio.eprintln(line_of(s)) } }
+}
+
+priv fn line_of(s: seroni.trace.Span) -> str {
+    let out = "span ${std.json.encode(s.name)} ms=${(s.end - s.start) / 1000000} trace=${s.trace_id} span=${s.span_id}"
+    if !s.parent.is_empty() { out.push(" parent=${s.parent}") }
+    if s.failed { out.push(" failed=${std.json.encode(s.message)}") }
+    for a in s.attrs {
+        let value = match a.value { .Text(t) => std.json.encode(t), .Int(i) => "$i", .Flag(f) => "$f", .Number(n) => "$n" }
+        out.push(" ${a.key}=$value")
+    }
+    out
+}
+
+pub struct Times {
+    pub every_ms: u64 = 5000,
+    /// Before the first repeat of an export that failed; twice that before the second.
+    pub backoff_ms: u64 = 500,
+}
+
+priv const BATCH: u64 = 512
+priv const LOOK_MS: u64 = 100
+
+/// Sends the spans that are kept until it is told to stop, and then what is left. Fork it beside the server, and tell it
+/// to stop after the server has returned, so that the last requests are sent too.
+pub fn keep_sending(target: Target, stop: std.sync.WaitFlag)
+    needs { seroni.trace.Outbound, seroni.metrics.Metrics, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Stdio, std.tasks.Tasks } {
+    match target {
+        .Nowhere => {}
+        .Printed => provide { Exporter.Printed } { keep_sending_with(Times {}, stop) }
+        .Collector { url, headers, resource } => {
+            // A collector is often a neighbour, reached without TLS.
+            let client = http.ClientFetchConfig.default()
+            client.allow_http = true
+            client.allow_private_ips = true
+            provide { http.DnsLookup } { provide { http.ClientFetch(client) } { provide { Exporter.Otlp(url.clone(), headers.clone(), resource.clone()) } { keep_sending_with(Times {}, stop) } } }
+        }
+    }
+}
+
+/// The same, with an `Exporter` of your own.
+pub fn keep_sending_with(times: Times, stop: std.sync.WaitFlag) needs { Exporter, seroni.trace.Outbound, seroni.metrics.Metrics, std.sys.Clock, std.sys.Stdio } {
+    let waited: u64 = 0
+    while !stop.wait_timeout(LOOK_MS * 1000000) {
+        waited += LOOK_MS
+        if waited < times.every_ms && seroni.trace.Outbound.waiting() < BATCH { continue }
+        waited = 0
+        drain(times)
+    }
+    drain(times)
+    let lost = seroni.trace.Outbound.waiting()
+    if lost > 0 { seroni.metrics.Metrics.count("fw_tracing_spans_total", ["dropped_send"], lost) }
+}
+
+priv fn drain(times: Times) needs { Exporter, seroni.trace.Outbound, seroni.metrics.Metrics, std.sys.Clock, std.sys.Stdio } {
+    loop {
+        let batch = seroni.trace.Outbound.take(BATCH)
+        if batch.is_empty() { return }
+        let sent = send_batch(times, batch)
+        seroni.metrics.Metrics.count("fw_tracing_spans_total", [if sent { "exported" } else { "dropped_send" }], batch.len())
+        // The collector is down: the rest waits for the next round.
+        if !sent { return }
+    }
+}
+
+priv fn send_batch(times: Times, batch: Vec<seroni.trace.Span>) -> bool needs { Exporter, seroni.metrics.Metrics, std.sys.Clock, std.sys.Stdio } {
+    let why = ""
+    for attempt in 0..3 {
+        if attempt > 0 { std.sys.Clock.sleep(std.time.millis((times.backoff_ms << (attempt - 1)).to_i64())) }
+        let began = std.sys.Clock.now()
+        let sent = try Exporter.send(batch)
+        seroni.metrics.Metrics.time("fw_tracing_export_duration_seconds", [], std.sys.Clock.now() - began)
+        match sent { .Ok(_) => return true, .Err(e) => why = e.why.clone() }
+    }
+    std.sys.Stdio.eprintln("warning ${batch.len()} spans were not exported: $why")
+    false
+}

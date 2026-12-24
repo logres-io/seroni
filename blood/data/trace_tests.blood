@@ -1,0 +1,104 @@
+/// The cases of `go/database/tracer_internal_test.go`, and the steps of a use case on a real database.
+namespace seroni.data.trace_test
+
+test "a statement is named by its own name or its first word" {
+    let cases: Vec<(str, str)> = [
+        (r"-- name: GetOrder :one
+SELECT id FROM orders WHERE id = $1", "GetOrder"), ("\n  -- name: list_open_orders :many\nSELECT 1", "list_open_orders"),
+        ("-- name: Bad-Name :one\nSELECT 1", "OTHER"), ("-- name: \nSELECT 1", "OTHER"), ("select id from orders", "SELECT"), (r"  INSERT INTO orders (id) VALUES ($1)", "INSERT"),
+        ("begin", "BEGIN"), ("commit", "COMMIT"), ("WITH x AS (SELECT 1) SELECT * FROM x", "WITH"), ("frobnicate the table", "OTHER"), ("", "OTHER"),
+        ("-- a comment first\nSELECT 1", "OTHER"),
+    ]
+    for (sql, want) in cases { assert seroni.data.statement_name(sql) == want }
+}
+
+test "values are cut out of a statement; names, placeholders and comments stay" {
+    let same = r"-- name: GetOrder :one
+SELECT id, col1 FROM orders WHERE client_id = $1 AND id = $2"
+    let cases: Vec<(str, str)> = [
+        (same.clone(), same.clone()),
+        ("SELECT * FROM users WHERE email = 'ada@example.com' AND status = 'it''s' AND age > 42 AND score = 3.14e-2", "SELECT * FROM users WHERE email = ? AND status = ? AND age > ? AND score = ?"),
+        (r#"SELECT "col_1" FROM t WHERE body = $$secret 'text'$$ AND tag = $q$hello$q$ AND raw = E'a\'b' AND bits = B'1010' AND hex = 0xdead"#, r#"SELECT "col_1" FROM t WHERE body = ? AND tag = ? AND raw = ? AND bits = ? AND hex = ?"#),
+        (r"SELECT $1::text, $2::int LIMIT 100 OFFSET 0", r"SELECT $1::text, $2::int LIMIT ? OFFSET ?"),
+        ("SELECT 'never closed", "SELECT ?"), (r"SELECT $a$never closed", "SELECT ?"), ("SELECT /* 1 /* 2 */ 'x' */ 3", "SELECT /* 1 /* 2 */ 'x' */ ?"), ("", ""),
+    ]
+    for (sql, want) in cases { assert seroni.data.scrubbed(sql) == want }
+}
+
+test "conformance trace canaries: no planted value is left in a statement" {
+    provide { std.sys.Host } {
+        let planted = std.json.Cursor.new(std.sys.Fs.read_text("../conformance/trace/canaries.json")?).field("canaries")?
+        for name in ["email", "identityNumber", "secretToken", "sqlStringLiteral", "sqlDollarLiteral", "sqlNumberLiteral", "queryParamSecret", "jsonBodyFragment", "filePathSecret", "dnsHostSecret"] {
+            let secret = planted.field(name)?.as_str()?
+            let written: Vec<str> = ["'$secret'", "E'$secret'", "$$$$$secret$$$$", "$$q$$$secret$$q$$"]
+            if name == "sqlNumberLiteral" { written.push(secret.clone()) }
+            for w in written { assert !seroni.data.scrubbed("SELECT * FROM t WHERE a = $w AND b = 1").contains(secret) }
+        }
+    }
+}
+
+struct Place { id: str }
+impl seroni.data.Command for Place {
+    fn name(cmd: Self) -> str { "place-order" }
+    fn validate(cmd: Self) fails { seroni.Error } {}
+    fn authorize(cmd: Self, cx: seroni.Context) fails { seroni.Error } {}
+    fn load(cmd: Self, cx: seroni.Context) -> Vec<seroni.data.Statement> { [seroni.data.Statement.new(r"SELECT id FROM things WHERE id = $1").bind(cmd.id)] }
+    fn audit_data(cmd: Self) -> Option<str> { .None }
+}
+impl seroni.data.UseCase<()> for Place {
+    fn loaded(cmd: Self, rows: [Vec<seroni.data.Row>]) -> () fails { seroni.Error } { if !rows[0].is_empty() { fail seroni.business_rule("TAKEN", "the id canary-person@example.test is taken") } }
+    fn authorize_loaded(cmd: Self, cx: seroni.Context, record: ()) fails { seroni.Error } {}
+    fn execute(cmd: Self, cx: seroni.Context, record: ()) -> seroni.data.Decision fails { seroni.Error } {
+        let event = seroni.data.Event { kind: "a:b:c:d", subject_id: "1", data: "{}" }
+        .Commit(seroni.data.Plan.new(event).insert("Thing", cmd.id, cx.client, seroni.data.Statement.new(r"INSERT INTO things (id) VALUES ($1)").bind(cmd.id)))
+    }
+}
+
+/// The spans that are waiting, each as `name<parent's name`, with what a reader looks for.
+priv fn tree() -> Vec<str> needs { seroni.trace.Outbound } {
+    let spans = seroni.trace.Outbound.take(100)
+    let out: Vec<str> = []
+    for s in spans {
+        let line = s.name.clone()
+        for p in spans { if p.span_id == s.parent { line.push("<${p.name}") } }
+        for a in s.attrs { if a.key == "fw.usecase.outcome" || a.key == "fw.usecase.code" || a.key == "db.response.status_code" { if a.value is .Text(t) { line.push(" $t") } } }
+        if s.failed { line.push(" FAILED ${s.message}") }
+        assert !"$s".contains("canary")
+        out.push(line)
+    }
+    out
+}
+
+test "a use case is a step, and its statements are steps in it" {
+    provide { std.sys.Host, seroni.Ids.Live, seroni.data.Phases.Unwatched, seroni.data.Modules.None, seroni.mail.Mailer.None, seroni.metrics.Metrics.None } {
+        let db = seroni.data.testdb.fresh("t_trace")?
+        defer pg.Conn.close(move db)
+        let _ = seroni.data.migrate(mut db, seroni.data.outbox_migrations())?
+        let _ = db.simple_query("CREATE TABLE things (id text PRIMARY KEY)")?
+        provide { seroni.trace.Outbound.Memory(100) } { provide { seroni.trace.Spans.Recorded(seroni.trace.Rules { application: "orders", share: 1.0 }) } {
+            let runs: Vec<(str, Vec<str>)> = [
+                ("canary-1", ["db SELECT<usecase place-order", "db BEGIN<usecase place-order", "db INSERT<usecase place-order", "db INSERT<usecase place-order", "db INSERT<usecase place-order", "db COMMIT<usecase place-order", "usecase place-order<test committed", "test"]),
+                ("canary-1", ["db SELECT<usecase place-order", "usecase place-order<test business_rule TAKEN", "test"]),
+            ]
+            for (id, want) in runs {
+                let cx = seroni.Context { client: "acme", correlation: "c", trace: .Some(seroni.trace.Spans.root(.Internal, "test", .New)) }
+                let _ = try seroni.data.run<(), Place>(mut db, cx, Place { id: id.clone() }, seroni.data.ConflictPolicy.retry(2, 0))
+                seroni.trace.Spans.end(cx.trace)
+                let got = tree()
+                assert std.text.join(got, "\n") == std.text.join(want, "\n")
+            }
+            // A broken constraint is an outcome; a statement that is wrong is a failure. Neither says a value.
+            let cx = seroni.Context { client: "acme", correlation: "c", trace: .Some(seroni.trace.Spans.root(.Internal, "test", .New)) }
+            let _ = try seroni.data.exec_in(mut db, cx, seroni.data.Statement.new("INSERT INTO things VALUES ('canary-1')"))
+            let _ = try seroni.data.query_in(mut db, cx, seroni.data.Statement.new("SELECT 'canary'::integer"))
+            seroni.trace.Spans.end(cx.trace)
+            assert tree() == ["db INSERT<test 23505", "db SELECT<test 22P02 FAILED SQLSTATE 22P02", "test"]
+        } }
+        provide { seroni.trace.Outbound.Memory(100) } { provide { seroni.trace.Spans.Recorded(seroni.trace.Rules { application: "orders", share: 1.0, statements: false }) } {
+            let cx = seroni.Context { client: "acme", correlation: "c", trace: .Some(seroni.trace.Spans.root(.Internal, "test", .New)) }
+            let _ = seroni.data.query_in(mut db, cx, seroni.data.Statement.new("SELECT 1"))?
+            seroni.trace.Spans.end(cx.trace)
+            assert tree() == ["test"]
+        } }
+    }
+}

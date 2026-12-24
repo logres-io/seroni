@@ -58,7 +58,7 @@ priv fn at_noon() -> std.time.Timestamp fails { std.Malformed } { std.time.parse
 
 /// Status, outcome, error, message and body of the answer, one after the other.
 priv fn send(head: seroni.http.Head, body: str) -> (u16, str, str)
-    needs { seroni.logres.Handlers, seroni.logres.ServiceAccount, seroni.http.RequestLog, std.sys.Clock } {
+    needs { seroni.logres.Handlers, seroni.logres.ServiceAccount, seroni.http.RequestLog, seroni.trace.Spans, std.sys.Clock } {
     let r = try seroni.logres.dispatch(receivers(), "", head, bytes_of(body), "made-here")
     let answer = match r { .Ok(a) => a.clone(), .Err(e) => e.response() }
     let text = match answer.body { .Text(t) => t.clone(), _ => "" }
@@ -67,7 +67,7 @@ priv fn send(head: seroni.http.Head, body: str) -> (u16, str, str)
 
 /// The answer to one firing.
 priv fn fire(r: seroni.logres.Receivers, head: seroni.http.Head, body: str) -> (u16, str, str)
-    needs { seroni.logres.JobHandlers, seroni.logres.JobQueue, seroni.logres.ServiceAccount, seroni.http.RequestLog, std.sys.Clock } {
+    needs { seroni.logres.JobHandlers, seroni.logres.JobQueue, seroni.logres.ServiceAccount, seroni.http.RequestLog, seroni.trace.Spans, std.sys.Clock } {
     let answer = match (try seroni.logres.fired(r, head, bytes_of(body), "made-here")) { .Ok(a) => a.clone(), .Err(e) => e.response() }
     let text = match answer.body { .Text(t) => t.clone(), _ => "" }
     (answer.status, "-", text)
@@ -110,7 +110,7 @@ test "conformance signature: every signature and every delivery" {
 }
 
 test "conformance dispatch: every delivery that Blood can answer" {
-    provide { std.sys.Host, seroni.http.RequestLog.Quiet, seroni.logres.ServiceAccount.Fixed("prn_1") } { provide { seroni.http.StoppedClock(at_noon()?) } {
+    provide { std.sys.Host, seroni.Ids.Live, seroni.trace.Spans.None, seroni.http.RequestLog.Quiet, seroni.logres.ServiceAccount.Fixed("prn_1") } { provide { seroni.http.StoppedClock(at_noon()?) } {
         let cases = std.json.Cursor.new(std.sys.Fs.read_text("../conformance/receivers/dispatch.json")?).field("cases")?
         let wrong: Vec<str> = []
         let ran: u64 = 0
@@ -165,7 +165,7 @@ test "conformance dispatch: every delivery that Blood can answer" {
 }
 
 test "conformance context: who acts, and that nothing runs without them" {
-    provide { std.sys.Host, seroni.http.RequestLog.Quiet } { provide { seroni.http.StoppedClock(at_noon()?) } {
+    provide { std.sys.Host, seroni.Ids.Live, seroni.trace.Spans.None, seroni.http.RequestLog.Quiet } { provide { seroni.http.StoppedClock(at_noon()?) } {
         let cases = std.json.Cursor.new(std.sys.Fs.read_text("../conformance/receivers/context.json")?).field("cases")?
         let wrong: Vec<str> = []
         let ran: u64 = 0
@@ -210,7 +210,7 @@ layer NoRoutes: seroni.http.Api {
 }
 
 test "the routes: none without a handler, and one for each named endpoint" {
-    provide { std.sys.Host, seroni.http.RequestLog.Quiet, seroni.logres.ServiceAccount.Fixed("prn_1"), NoRoutes } {
+    provide { std.sys.Host, seroni.Ids.Live, seroni.trace.Spans.None, seroni.http.RequestLog.Quiet, seroni.logres.ServiceAccount.Fixed("prn_1"), NoRoutes } {
         let r = receivers()
         r.endpoints = ["billing"]
         provide { Scripted([]) } { provide { seroni.logres.WithReceivers(r) } { assert seroni.http.Api.routes().is_empty() } }

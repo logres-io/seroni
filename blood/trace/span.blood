@@ -1,0 +1,71 @@
+/// What a span holds (tracing contract, sections 6.2 and 6.3).
+namespace seroni.trace
+
+@derive(Copy, Eq, Show)
+pub enum Kind { Internal, Server, Client, Producer, Consumer }
+
+@derive(Eq, Show)
+pub enum Value { Text(str), Int(i64), Flag(bool), Number(f64) }
+
+/// Something known about a span. Never a value of a statement, a body, a query string, a password or token, or an
+/// e-mail address. A name of your own begins with the application's.
+@derive(Eq, Show)
+pub struct Attr { pub key: str, pub value: Value }
+
+pub fn text(key: str, value: str) -> Attr { Attr { key: key.clone(), value: .Text(value.clone()) } }
+pub fn int(key: str, value: i64) -> Attr { Attr { key: key.clone(), value: .Int(value) } }
+pub fn flag(key: str, value: bool) -> Attr { Attr { key: key.clone(), value: .Flag(value) } }
+pub fn number(key: str, value: f64) -> Attr { Attr { key: key.clone(), value: .Number(value) } }
+
+@derive(Eq, Show)
+pub struct Event { pub name: str, pub at: i64, pub attrs: Vec<Attr> = [] }
+
+/// A finished span, as an exporter gets it. Times are nanoseconds since 1970.
+@derive(Eq, Show)
+pub struct Span {
+    pub trace_id: str,
+    pub span_id: str,
+    /// Empty for the first span of a trace.
+    pub parent: str = "",
+    pub state: str = "",
+    pub name: str,
+    pub kind: Kind = .Internal,
+    pub start: i64,
+    pub end: i64 = 0,
+    pub attrs: Vec<Attr> = [],
+    pub dropped_attrs: u64 = 0,
+    pub events: Vec<Event> = [],
+    pub dropped_events: u64 = 0,
+    /// The trace and the span of what led to this one, when it is no child of it.
+    pub link: Option<(str, str)> = .None,
+    pub failed: bool = false,
+    pub message: str = "",
+}
+
+pub const QUERY_TEXT: str = "db.query.text"
+priv const MOST_ATTRS: u64 = 32
+priv const MOST_EVENTS: u64 = 32
+priv const MOST_BYTES: u64 = 200
+priv const MOST_QUERY_BYTES: u64 = 4000
+
+/// Sets each attribute, in place of one of the same name. How many did not fit.
+priv fn put(mut list: Vec<Attr>, attrs: [Attr]) -> u64 {
+    let dropped: u64 = 0
+    for a in attrs {
+        if a.key.is_empty() { continue }
+        let value: Value = match a.value { .Text(t) => .Text(cut(t, if a.key == QUERY_TEXT { MOST_QUERY_BYTES } else { MOST_BYTES })), _ => a.value.clone() }
+        let known = false
+        for i in 0..list.len() { if list[i].key == a.key { list[i].value = value.clone(); known = true } }
+        if known { continue }
+        if list.len() >= MOST_ATTRS { dropped += 1 } else { list.push(Attr { key: a.key.clone(), value }) }
+    }
+    dropped
+}
+
+/// The first `most` bytes, and never half a character.
+priv fn cut(s: str, most: u64) -> str {
+    if s.len() <= most { return s.clone() }
+    let end = most
+    while end > 0 && s.byte(end) & 0xC0 == 0x80 { end -= 1 }
+    s[..end].clone()
+}

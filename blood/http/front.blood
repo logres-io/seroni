@@ -33,7 +33,7 @@ pub layer RequestLog.Stderr: RequestLog needs { std.sys.Stdio } { fn line(text: 
 pub layer RequestLog.Quiet: RequestLog { fn line(text: str) {} }
 
 /// The front of the provided `Api`. Give it the api's own routes: `Front(seroni.http.Api.routes())`.
-pub layer Front(move routes: Vec<Route>): http.App needs { Api, Callers, CrossOrigin, Limiters, seroni.metrics.Metrics, KeptAnswers, RequestLog, seroni.Ids, std.sys.Clock } {
+pub layer Front(move routes: Vec<Route>): http.App needs { Api, Callers, CrossOrigin, Limiters, seroni.metrics.Metrics, seroni.trace.Spans, KeptAnswers, RequestLog, seroni.Ids, std.sys.Clock } {
     let table: Vec<Route> = move routes
 
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
@@ -45,13 +45,16 @@ pub layer Front(move routes: Vec<Route>): http.App needs { Api, Callers, CrossOr
         let correlation = correlation_of(req)
         let code = ""
         let head = Head.of(req)
-        let trace = seroni.Trace.enter(head.headers, std.sys.Clock.wall())
+        // A path never becomes a label or a name: any caller can make up new ones.
+        let route = if req.pattern.is_empty() { "<unmatched>" } else { req.pattern.clone() }
+        let method = http.method_name(req.method())
+        let trace: Option<seroni.Trace> = .Some(seroni.trace.Spans.root(.Server, "$method $route", seroni.Origin.of_headers(head.headers, std.sys.Clock.wall())))
         let cross = CrossOrigin.answer(head)
         // Headers that every answer to this request carries, a refusal too.
         let extra = cross.headers.clone()
         for h in Callers.headers(head) { extra.push(h.clone()) }
         let response = if cross.preflight { http.Response.no_content() } else {
-            answer(table, req, head, correlation, trace, mut extra) catch {
+            answer(table, req, head, correlation, mut trace, mut extra) catch {
                 r => {
                     code = " code=${r.code}"
                     refusal(r, head)
@@ -60,16 +63,20 @@ pub layer Front(move routes: Vec<Route>): http.App needs { Api, Callers, CrossOr
         }
         for (name, value) in extra { response = response.with_added_header(name, value) }
         let ms = (std.sys.Clock.now() - started) / 1000000
-        // A path never becomes a label: any caller can make up new ones.
-        let route = if req.pattern.is_empty() { "<unmatched>" } else { req.pattern.clone() }
-        let method = http.method_name(req.method())
+        let named = names(trace)
+        seroni.trace.Spans.set(trace, [seroni.trace.text("http.request.method", method), seroni.trace.text("http.route", route), seroni.trace.int("http.response.status_code", response.status.to_i64())])
+        if response.status >= 500 { seroni.trace.Spans.fail(trace, "answered ${response.status}", "${response.status}") }
+        seroni.trace.Spans.end(trace)
         seroni.metrics.Metrics.count("fw_http_server_requests_total", [method.clone(), route.clone(), "${response.status}"], 1)
         seroni.metrics.Metrics.time("fw_http_server_request_duration_seconds", [method, route], std.sys.Clock.now() - started)
         let pattern = if req.pattern.is_empty() { "-" } else { req.pattern.clone() }
-        RequestLog.line("request method=${http.method_name(req.method())} route=$pattern status=${response.status} ms=$ms correlation=$correlation trace=${trace.trace_id}$code")
-        response.with_header("X-Content-Type-Options", "nosniff").with_header("X-Correlation-Id", correlation).with_header("traceparent", trace.parent())
+        RequestLog.line("request method=${http.method_name(req.method())} route=$pattern status=${response.status} ms=$ms correlation=$correlation trace=${named.trace_id}$code")
+        response.with_header("X-Content-Type-Options", "nosniff").with_header("X-Correlation-Id", correlation).with_header("traceparent", named.parent())
     }
 }
+
+/// A request always has a trace.
+priv fn names(trace: Option<seroni.Trace>) -> seroni.Trace { match trace { .Some(t) => t.clone(), .None => seroni.Trace { trace_id: "", span_id: "" } } }
 
 /// The answer of a refusal. A browser that opens a page without a session goes to the sign-in and back.
 priv fn refusal(r: Refused, head: Head) -> http.Response needs { Callers } {
@@ -89,18 +96,18 @@ priv fn correlation_of(req: http.Request) -> str needs { seroni.Ids } {
     seroni.Ids.next()
 }
 
-priv fn answer(table: Vec<Route>, req: http.Request, head: Head, correlation: str, trace: seroni.Trace, mut extra: Vec<(str, str)>) -> http.Response
-    needs { Api, Callers, Limiters, seroni.metrics.Metrics, KeptAnswers, RequestLog, std.sys.Clock } fails { Refused } {
+priv fn answer(table: Vec<Route>, req: http.Request, head: Head, correlation: str, mut trace: Option<seroni.Trace>, mut extra: Vec<(str, str)>) -> http.Response
+    needs { Api, Callers, Limiters, seroni.metrics.Metrics, seroni.trace.Spans, KeptAnswers, RequestLog, std.sys.Clock } fails { Refused } {
     if req.match_status == 405 { return other_method(req) }
     if req.match_status != 200 || req.route_id.to_u64() >= table.len() { fail Refused.new(404, "NOT_FOUND", "no route for this path") }
-    serve_route(table[req.route_id.to_u64()], req, head, correlation, trace, mut extra)?
+    serve_route(table[req.route_id.to_u64()], req, head, correlation, mut trace, mut extra)?
 }
 
-priv fn serve_route(route: Route, req: http.Request, sent: Head, correlation: str, trace: seroni.Trace, mut extra: Vec<(str, str)>) -> http.Response
-    needs { Api, Callers, Limiters, seroni.metrics.Metrics, KeptAnswers, RequestLog, std.sys.Clock } fails { Refused } {
+priv fn serve_route(route: Route, req: http.Request, sent: Head, correlation: str, mut trace: Option<seroni.Trace>, mut extra: Vec<(str, str)>) -> http.Response
+    needs { Api, Callers, Limiters, seroni.metrics.Metrics, seroni.trace.Spans, KeptAnswers, RequestLog, std.sys.Clock } fails { Refused } {
     let head = sent.clone()
     head.forms = route.forms
-    let context = admit(route, head, correlation, trace, mut extra)?
+    let context = admit(route, head, correlation, mut trace, mut extra)?
     if route.limit is .Some(l) { for h in check_limit(l, limit_key(l.by, head, context), .Default)? { extra.push(h.clone()) } }
     if req.body_bytes().len > route.max_body { fail Refused.new(413, "PAYLOAD_TOO_LARGE", "request body is too large") }
     let params = params_of(route, req)?
@@ -109,7 +116,7 @@ priv fn serve_route(route: Route, req: http.Request, sent: Head, correlation: st
     let body = std.bytes.Bytes.new()
     body.push_bytes(req.body_bytes())
     let call = Call {
-        route: route.id.clone(), correlation: correlation.clone(), trace: trace.clone(), head: head.clone(), context, content_type: req.header("content-type") ?? "",
+        route: route.id.clone(), correlation: correlation.clone(), trace: names(trace), head: head.clone(), context, content_type: req.header("content-type") ?? "",
         body, params, query,
     }
     try { if route.once { handle_once(call)? } else { Api.handle(call)? } } catch {
@@ -123,13 +130,18 @@ priv fn serve_route(route: Route, req: http.Request, sent: Head, correlation: st
 }
 
 /// Resolves the caller when the route wants one, and checks what the route asks of them.
-priv fn admit(route: Route, head: Head, correlation: str, trace: seroni.Trace, mut extra: Vec<(str, str)>) -> Option<seroni.Context> needs { Callers } fails { Refused } {
+priv fn admit(route: Route, head: Head, correlation: str, mut trace: Option<seroni.Trace>, mut extra: Vec<(str, str)>) -> Option<seroni.Context> needs { Callers, seroni.trace.Spans } fails { Refused } {
     if route.access == .Public { return .None }
     let caller = Callers.resolve(head)?
     for c in caller.cookies { extra.push(("Set-Cookie", c.clone())) }
     let cx = caller.context.clone()
     cx.correlation = correlation.clone()
-    cx.trace = .Some(trace.clone())
+    // Only who has been checked can have the request's spans kept: a service of the platform that keeps its own, and
+    // whoever holds the permission and asks.
+    if cx.kind == "SERVICE" && seroni.trace.said_kept(head.headers) { trace = seroni.trace.Spans.keep(trace, .Caller) }
+    if head.header("x-trace-keep") == .Some("1") && seroni.trace.Spans.may_ask() is .Some(p) && cx.may(p) { trace = seroni.trace.Spans.keep(trace, .Asked) }
+    cx.trace = trace.clone()
+    seroni.trace.describe(cx)
     match route.access {
         .Permission(p) => if !cx.may(p) { fail forbidden("this needs the permission $p") }
         .Operators => if cx.tier != .Some("ANCHOR") { fail forbidden("this is for platform operators only") }

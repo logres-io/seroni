@@ -5,6 +5,7 @@ Package {
     caps: [.Clock, .Net, .Random, .Stdio, .Scheduler, .Process, .Fs]
     test_caps: [.Clock, .Random, .Fs, .Env, .Net, .Process, .Stdio, .Tty, .Scheduler]
     deps: [
+        Dep { name: "seroni.trace", caps: [.Clock, .Random] }
         Dep { name: "seroni.metrics", caps: [] }
         Dep { name: "seroni", caps: [.Clock, .Random] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }

@@ -1,0 +1,97 @@
+/// The settings of tracing.
+namespace seroni.trace.export
+
+pub fn settings() -> Vec<seroni.config.Declared> {
+    [
+        of(seroni.config.choice("tracing.exporter", "Where the spans that are kept go: none (nothing is recorded), otlp, or log (only when APP_ENV is local or test).", ["none", "otlp", "log"]).or(.Text("none"))),
+        of(seroni.config.text("tracing.otlp.endpoint", "The collector's http or https URL; /v1/traces is used when it has no path. The exporter otlp needs it.")),
+        of(seroni.config.secret("tracing.otlp.headers", "Headers sent with every export: Name=value pairs, separated by commas.")),
+        of(seroni.config.text("tracing.sample-ratio", "The share of traces kept whatever happens in them, a number from 0 to 1.").or(.Text("0.1"))),
+        of(seroni.config.duration("tracing.slow-threshold", "A request, delivery or run that took at least this long is kept; 0 turns that off.").or(.Duration(2000000000))),
+        of(seroni.config.int("tracing.queue-size", "The most spans that wait to be sent; more are dropped, and counted.").or(.Int(2048))),
+        of(seroni.config.int("tracing.max-spans", "The most spans of one request, delivery or run; later ones are dropped, and counted.").or(.Int(512))),
+        of(seroni.config.duration("tracing.max-part-age", "How long the spans of one run are held before it is decided on those.").or(.Duration(600000000000))),
+        of(seroni.config.flag("tracing.database", "Whether each database statement is a span.").or(.Flag(true))),
+    ]
+}
+priv fn of(move s: seroni.config.Setting) -> seroni.config.Declared { seroni.config.Declared { module: "app", setting: s } }
+
+/// Where the spans go.
+pub enum Target { Nowhere, Printed, Collector { url: str, headers: Vec<(str, str)>, resource: Vec<seroni.trace.Attr> } }
+
+pub struct Tracing {
+    /// For `seroni.trace.Spans.Recorded`.
+    pub rules: seroni.trace.Rules,
+    /// For `seroni.trace.Outbound.Memory`.
+    pub room: u64,
+    /// For `keep_sending`.
+    pub target: Target,
+}
+
+@derive(Eq, Show)
+pub struct BadTracing { pub problems: Vec<str> }
+
+/// Reads those settings. `version` is the service's own, or an empty text.
+pub fn configured(values: seroni.config.Values, application: str, version: str) -> Tracing needs { seroni.Ids } fails { BadTracing } {
+    let problems: Vec<str> = []
+    let share = std.num.parse_f64((values.text("tracing.sample-ratio") ?? "0.1").trim()) catch { _ => -1.0 }
+    let rules = seroni.trace.Rules {
+        application: application.clone(), share, slow_ms: (values.duration("tracing.slow-threshold") ?? 2000000000) / 1000000,
+        max_age_ms: (values.duration("tracing.max-part-age") ?? 600000000000) / 1000000, statements: values.flag("tracing.database") ?? true,
+    }
+    let spans = values.int("tracing.max-spans") ?? 512
+    rules.max_spans = std.num.max(spans, 0).to_u64()
+    for p in rules.problems() { problems.push(p.clone()) }
+    let room = values.int("tracing.queue-size") ?? 2048
+    if room < 1 || room > 1000000 { problems.push("tracing.queue-size must be 1 to 1000000") }
+    let target: Target = .Nowhere
+    match values.text("tracing.exporter") ?? "none" {
+        "log" => {
+            if values.environment != "local" && values.environment != "test" { problems.push("tracing.exporter: log is only for APP_ENV local or test") }
+            target = .Printed
+        }
+        "otlp" => {
+            let given = values.text("tracing.otlp.endpoint") ?? ""
+            if given.is_empty() { problems.push("tracing.otlp.endpoint is required by tracing.exporter otlp") }
+            else if endpoint_of(given) is .Some(url) {
+                let resource: Vec<seroni.trace.Attr> = [
+                    seroni.trace.text("service.name", application), seroni.trace.text("deployment.environment.name", values.environment),
+                    seroni.trace.text("service.instance.id", seroni.Ids.next()),
+                ]
+                if !version.is_empty() { resource.push(seroni.trace.text("service.version", version)) }
+                let secret = match (try values.secret("tracing.otlp.headers")) { .Ok(s) => s.reveal(), .Err(_) => "" }
+                match headers_of(secret) {
+                    .Some(headers) => target = .Collector { url, headers, resource }
+                    .None => problems.push("tracing.otlp.headers must be Name=value pairs separated by commas")
+                }
+            } else { problems.push("tracing.otlp.endpoint must be an absolute http or https URL without a user, query or fragment") }
+        }
+        _ => rules.record = false
+    }
+    if !problems.is_empty() { fail BadTracing { problems } }
+    Tracing { rules, room: room.to_u64(), target }
+}
+
+/// The URL with the path that a collector has by default. The URL is not repeated in a message: it may hold a key.
+priv fn endpoint_of(given: str) -> Option<str> {
+    let rest = given.strip_prefix("https://") ?? given.strip_prefix("http://") ?? return .None
+    if given.contains("?") || given.contains("#") { return .None }
+    let slash = rest.find("/") ?? rest.len()
+    let host = rest[..slash]
+    if host.is_empty() || host.contains("@") || host.starts_with(":") { return .None }
+    let _ = http.parse_url(given) catch { _ => return .None }
+    if slash + 1 >= rest.len() { .Some("${given.strip_suffix("/") ?? given.clone()}/v1/traces") } else { .Some(given.clone()) }
+}
+
+priv fn headers_of(text: str) -> Option<Vec<(str, str)>> {
+    let out: Vec<(str, str)> = []
+    for pair in text.split(",") {
+        if pair.trim().is_empty() { continue }
+        let at = pair.find("=") ?? return .None
+        let name = pair[..at].trim()
+        let value = pair[at + 1..].trim()
+        if !http.is_valid_header(name, value) { return .None }
+        out.push((name.clone(), value.clone()))
+    }
+    .Some(out)
+}

@@ -61,7 +61,7 @@ test "a run is moved on by one delivery at a time, and a stale wake-up does noth
         defer std.sync.Shared.release_mutex(move book)
         let run = begin(pool, "p-tx")?
         let cx = seroni.Context { client: "acme", correlation: "c" }
-        provide { seroni.workflow.Journal.Silent, seroni.metrics.Metrics.None } { provide { Kinds(book.share(), set(), pool) } {
+        provide { seroni.workflow.Journal.Silent, seroni.metrics.Metrics.None, seroni.trace.Spans.None } { provide { Kinds(book.share(), set(), pool) } {
             {
                 let other = pool.acquire()?
                 defer sql.pg.Pool.release(pool, move other)
@@ -92,7 +92,7 @@ test "a handler that hides a failed statement is a failed attempt" {
         defer std.sync.Shared.release_mutex(move book)
         let _ = begin(pool, "swallows")?
         let desk = Desk {}
-        provide { seroni.workflow.Journal.Silent, seroni.metrics.Metrics.None } { provide { Kinds(book.share(), set(), pool) } { run_due(pool, mut desk)? } }
+        provide { seroni.workflow.Journal.Silent, seroni.metrics.Metrics.None, seroni.trace.Spans.None } { provide { Kinds(book.share(), set(), pool) } { run_due(pool, mut desk)? } }
         assert one(pool, "SELECT state || ' ' || state_attempts FROM fw_workflow_runs")? == "RETRYING 1"
     } } }
 }
@@ -115,7 +115,7 @@ test "a sleep of three weeks takes several wake-ups, and a purged run keeps no d
         let _ = begin(pool, "p-sleep")?
         let _ = ask(pool, seroni.data.Statement.new("UPDATE fw_workflow_runs SET purge_when_finished = TRUE"))?
         let desk = Desk {}
-        provide { seroni.workflow.Journal.Silent, seroni.metrics.Metrics.None, Napping(Naps { ms: 21 * 86400000, purge: true }) } {
+        provide { seroni.workflow.Journal.Silent, seroni.metrics.Metrics.None, seroni.trace.Spans.None, Napping(Naps { ms: 21 * 86400000, purge: true }) } {
             run_due(pool, mut desk)?
             assert one(pool, "SELECT string_agg(name || '=' || value, ',') FROM fw_workflow_attributes")? == "phase=asleep"
             for week in 1..4 {
@@ -137,7 +137,7 @@ test "the repair moves on what lost its wake-up, and nothing else" {
         let book = std.sync.Shared.new_mutex<Book>(Book {})
         defer std.sync.Shared.release_mutex(move book)
         let run = begin(pool, "p-wait")?
-        provide { seroni.workflow.Journal.Silent, seroni.metrics.Metrics.Memory(seroni.workflow.metrics(), 100) } { provide { Kinds(book.share(), set(), pool) } {
+        provide { seroni.workflow.Journal.Silent, seroni.metrics.Metrics.Memory(seroni.workflow.metrics(), 100), seroni.trace.Spans.None } { provide { Kinds(book.share(), set(), pool) } {
             assert seroni.workflow.repair(set(), pool, || -> bool { false })? == 0
             // Its first job never came.
             seroni.http.Hands.turn(121000)
@@ -166,7 +166,7 @@ test "with no time budget every state is a delivery of its own" {
         let w = set()
         w.budget_ms = 0
         let cx = seroni.Context { client: "acme", correlation: "c" }
-        provide { seroni.workflow.Journal.Silent, seroni.metrics.Metrics.None } { provide { Kinds(book.share(), w, pool) } {
+        provide { seroni.workflow.Journal.Silent, seroni.metrics.Metrics.None, seroni.trace.Spans.None } { provide { Kinds(book.share(), w, pool) } {
             let _ = seroni.workflow.deliver(w, pool, cx, seroni.workflow.Wake { run: run.clone(), seq: 1 })?
             assert one(pool, "SELECT current_state || dispatch_seq FROM fw_workflow_runs")? == "b2"
             // The first wake-up once more: the second one is on its way, and this one has nothing to do.

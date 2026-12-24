@@ -19,8 +19,8 @@ priv struct Overdue { run: str, client: str, flow: str, correlation: str, seq: i
 
 /// One pass: makes the partitions of the coming weeks, and moves on what is stranded. It gives how many runs that
 /// were; normally none. One instance at a time is enough, so hold a lock. `stop` ends a long pass early.
-pub fn repair(w: Workflows, pool: sql.pg.Pool, stop: || -> bool) -> u64 needs {
-    States, Journal, seroni.metrics.Metrics, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.tasks.Tasks
+pub fn repair(w: Workflows, pool: sql.pg.Pool, stop: || -> bool, trace: Option<seroni.Trace> = .None) -> u64 needs {
+    States, Journal, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.tasks.Tasks
 } fails { seroni.Error } {
     {
         let lease = pool.acquire() catch { e => fail seroni.internal("WORKFLOW", "$e") }
@@ -36,7 +36,7 @@ pub fn repair(w: Workflows, pool: sql.pg.Pool, stop: || -> bool) -> u64 needs {
             if stop() { return repaired }
             after = o.run.clone()
             let correlation = if seroni.is_client_id(o.correlation) { o.correlation.clone() } else { o.run.clone() }
-            let cx = seroni.Context { client: o.client.clone(), correlation, principal: .Some("svc_workflow_repair"), kind: "SERVICE" }
+            let cx = seroni.Context { client: o.client.clone(), correlation, principal: .Some("svc_workflow_repair"), kind: "SERVICE", trace: trace.clone() }
             let (_, moved) = advance(w, pool, cx, Wake { run: o.run.clone(), seq: o.seq }) catch { e => {
                 Journal.line("warning workflow run=${o.run} ${o.flow} could not be repaired, and is tried again at the next pass: ${e.code} ${if e.cause.is_empty() { e.message } else { e.cause }}")
                 continue
@@ -57,7 +57,7 @@ priv fn overdue_runs(pool: sql.pg.Pool, before: std.time.Timestamp, after: str) 
     defer sql.pg.Pool.release(pool, move lease)
     let s = sql(OVERDUE).bind(seroni.instant_text(before)).bind(after).bind(PAGE).bind(seroni.instant_text(later_by(before, -MAX_STEP_MS)))
     let out: Vec<Overdue> = []
-    for r in rows(mut lease.conn, s)? {
+    for r in read(mut lease.conn, s)? {
         out.push(try { Overdue { run: r.text(0)?, client: r.text(1)?, flow: r.text(2)?, correlation: r.text(3)?, seq: r.i64(4)? } } catch { e => fail seroni.data.bad_column(e) })
     }
     out

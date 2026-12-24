@@ -17,18 +17,18 @@ CREATE TABLE fw_dispatch_once (
 /// is whether it ran: `false` is a repeat. A failure undoes both, so the next delivery runs it again.
 pub fn run_once<L, C: seroni.data.Command + seroni.data.UseCase<L>>(
     mut db: pg.Conn, handler: str, d: Delivery, cx: seroni.Context, cmd: C, policy: seroni.data.ConflictPolicy,
-) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.Ids, seroni.data.Phases, seroni.data.Modules, seroni.mail.Mailer, seroni.metrics.Metrics } fails { seroni.Error } {
+) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.Ids, seroni.data.Phases, seroni.data.Modules, seroni.mail.Mailer, seroni.metrics.Metrics, seroni.trace.Spans } fails { seroni.Error } {
     if !is("[A-Za-z0-9._:-]{1,200}", handler) { fail seroni.internal("", "the handler name $handler is malformed") }
-    let _ = db.simple_query("BEGIN ISOLATION LEVEL READ COMMITTED") catch { e => fail seroni.internal("BEGIN", "$e") }
+    let _ = seroni.data.command_in(mut db, cx, "BEGIN ISOLATION LEVEL READ COMMITTED") catch { e => fail seroni.internal("BEGIN", "$e") }
     let open = true
-    defer { if open { let _ = try db.simple_query("ROLLBACK") } }
+    defer { if open { let _ = try seroni.data.command_in(mut db, cx, "ROLLBACK") } }
     // A second delivery at the same time waits here until the first one ends.
     let claim = seroni.data.Statement.new("INSERT INTO fw_dispatch_once (handler, job_id) VALUES ($$1, $$2) ON CONFLICT (handler, job_id) DO NOTHING").bind(handler).bind(d.job)
-    let mine = seroni.data.exec(mut db, claim) catch { e => fail seroni.internal("ONCE", "$e") }
+    let mine = seroni.data.exec_in(mut db, cx, claim) catch { e => fail seroni.internal("ONCE", "$e") }
     if mine == 0 { return false }
     let _ = seroni.data.run_joined<L, C>(mut db, cx, cmd, policy)?
-    let done = db.simple_query("COMMIT") catch { e => fail seroni.internal("COMMIT", "$e") }
-    if done[0].command_tag != "COMMIT" { fail seroni.internal("COMMIT", "the server answered ${done[0].command_tag}") }
+    let done = seroni.data.command_in(mut db, cx, "COMMIT") catch { e => fail seroni.internal("COMMIT", "$e") }
+    if done != "COMMIT" { fail seroni.internal("COMMIT", "the server answered $done") }
     open = false
     true
 }

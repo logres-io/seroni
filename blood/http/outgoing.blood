@@ -1,0 +1,25 @@
+/// Calls to other services, as steps of the work that makes them (tracing contract, sections 3 and 6.1).
+namespace seroni.http
+
+/// Sends `request` to `service` (a name of your own for it, as `billing`), with the trace of `cx`. `path` is the path
+/// with its placeholders, `/invoices/{id}`: the real one may hold what must not be in a trace. One call is one attempt.
+pub fn send_out(cx: seroni.Context, service: str, path: str, move request: http.ClientRequest) -> http.ClientResponse
+    needs { http.Client, seroni.trace.Spans } fails { http.ClientError } {
+    let method = http.method_name(request.method)
+    let inner = seroni.trace.inside(cx, .Client, "$method $service")
+    seroni.trace.Spans.set(inner.trace, [seroni.trace.text("http.request.method", method), seroni.trace.text("fw.http.service", service), seroni.trace.text("fw.http.path", path)])
+    if inner.trace is .Some(t) {
+        for (name, value) in t.headers() { request.headers.set(name, value) catch { _ => {} } }
+    }
+    let result = try http.Client.execute(request)
+    match result {
+        .Ok(answer) => {
+            seroni.trace.Spans.set(inner.trace, [seroni.trace.int("http.response.status_code", answer.status.to_i64())])
+            if answer.status >= 500 { seroni.trace.Spans.fail(inner.trace, "answered ${answer.status}", "${answer.status}") }
+        }
+        // The error can name an address.
+        .Err(_) => seroni.trace.Spans.fail(inner.trace, "no answer", "http.ClientError")
+    }
+    seroni.trace.end_step(inner)
+    match move result { .Ok(answer) => answer, .Err(e) => fail e }
+}

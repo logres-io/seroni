@@ -1,0 +1,104 @@
+/// The cases of `go/trace/export_test.go`, and the planted values of `conformance/trace/canaries.json`.
+namespace seroni.trace.export
+
+const T: str = "4bf92f3577b34da6a3ce929d0e0e4736"
+const S: str = "00f067aa0ba902b7"
+
+fn span(name: str) -> seroni.trace.Span { seroni.trace.Span { trace_id: T.clone(), span_id: S.clone(), name: name.clone(), start: 1, end: 2 } }
+
+test "the body is pinned, byte for byte as in Go" {
+    let child = seroni.trace.Span {
+        trace_id: T.clone(), span_id: "1111111111111111", parent: "2222222222222222", name: "db InsertOrder", kind: .Client, start: 1796288400000000000, end: 1796288400001500000,
+        attrs: [seroni.trace.text("error.type", "*errors.errorString")],
+        events: [seroni.trace.Event { name: "retry", at: 1796288400001500000, attrs: [seroni.trace.int("attempt", 1)] }], failed: true, message: "deadlock detected",
+    }
+    let root = seroni.trace.Span {
+        trace_id: T.clone(), span_id: "2222222222222222", name: "dispatch orders \"placed\"", kind: .Consumer, start: 1796288400000000000, end: 1796288400001500000,
+        attrs: [seroni.trace.text("fw.client", "acme"), seroni.trace.int("fw.dispatch.attempt", 2), seroni.trace.flag("fw.data_only", false), seroni.trace.number("ratio", 0.5)],
+        link: .Some((T.clone(), S.clone())),
+    }
+    let want = r#"{"resourceSpans":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"orders"}}]},"scopeSpans":[{"scope":{"name":"github.com/flowcatalyst/framework"},"spans":[{"traceId":"4bf92f3577b34da6a3ce929d0e0e4736","spanId":"1111111111111111","parentSpanId":"2222222222222222","name":"db InsertOrder","kind":3,"startTimeUnixNano":"1796288400000000000","endTimeUnixNano":"1796288400001500000","attributes":[{"key":"error.type","value":{"stringValue":"*errors.errorString"}}],"events":[{"timeUnixNano":"1796288400001500000","name":"retry","attributes":[{"key":"attempt","value":{"intValue":"1"}}]}],"status":{"code":2,"message":"deadlock detected"}},{"traceId":"4bf92f3577b34da6a3ce929d0e0e4736","spanId":"2222222222222222","name":"dispatch orders \"placed\"","kind":5,"startTimeUnixNano":"1796288400000000000","endTimeUnixNano":"1796288400001500000","attributes":[{"key":"fw.client","value":{"stringValue":"acme"}},{"key":"fw.dispatch.attempt","value":{"intValue":"2"}},{"key":"fw.data_only","value":{"boolValue":false}},{"key":"ratio","value":{"doubleValue":0.5}}],"links":[{"traceId":"4bf92f3577b34da6a3ce929d0e0e4736","spanId":"00f067aa0ba902b7"}]}]}]}]}"#
+    assert otlp([seroni.trace.text("service.name", "orders")], [child, root]) == want
+    let rest = span("x")
+    rest.state = "a=b"
+    rest.dropped_attrs = 2
+    rest.dropped_events = 3
+    rest.attrs = [seroni.trace.number("n", std.f64.NAN), seroni.trace.number("p", std.f64.INFINITY), seroni.trace.number("m", std.f64.NEG_INFINITY)]
+    let body = otlp([], [rest])
+    for want in ["\"traceState\":\"a=b\"", "\"droppedAttributesCount\":2", "\"droppedEventsCount\":3", "\"NaN\"", "\"Infinity\"", "\"-Infinity\""] { assert body.contains(want) }
+    let _ = std.json.Value.parse(body)?
+}
+
+service Took { fn batches() -> Vec<u64> }
+/// An exporter that refuses the first `down` batches.
+layer Flaky(down: u64): Exporter, Took {
+    let seen: std.sync.Shared<std.sync.Mutex<Vec<u64>>> = std.sync.Shared.new_mutex<Vec<u64>>([])
+    fn send(spans: [seroni.trace.Span]) fails { NotSent } {
+        let n = std.sync.Shared.with_mutex(seen, { mut s => { s.push(spans.len()); s.len() } })
+        if n <= down { fail NotSent { why: "the collector answered 503" } }
+    }
+    fn batches() -> Vec<u64> { std.sync.Shared.with_mutex(seen, { mut s => s.clone() }) }
+}
+
+test "batches of 512, two repeats, and what cannot be sent is counted" {
+    provide { std.sys.Host, std.tasks.PoolTasks, seroni.metrics.Metrics.Memory(seroni.trace.metrics(), 100) } { provide { seroni.trace.Outbound.Memory(2048) } {
+        let stop = std.sync.WaitFlag.new()
+        let times = Times { every_ms: 60000, backoff_ms: 1 }
+        provide { Flaky(2) } {
+            // A batch that is full goes at once, on its third try; what is left goes at the end.
+            seroni.trace.Outbound.offer([span("$i") for i in 0..600])
+            scope {
+                let sending = fork { keep_sending_with(times, stop) }
+                for _i in 0..200 { if seroni.trace.Outbound.waiting() == 0 { break }; std.sys.Clock.sleep(std.time.millis(10)) }
+                seroni.trace.Outbound.offer([span("last")])
+                stop.notify_all()
+                std.tasks.Task.join_ok(move sending)
+            }
+            assert Took.batches() == [512, 512, 512, 88, 1]
+        }
+        provide { Flaky(1000) } {
+            seroni.trace.Outbound.offer([span("$i") for i in 0..600])
+            keep_sending_with(times, stop)
+            assert Took.batches() == [512, 512, 512]
+        }
+        std.sync.WaitFlag.close(move stop)
+        let shown = seroni.metrics.Metrics.text() ?? ""
+        assert shown.contains("{result=\"exported\"} 601\n") && shown.contains("{result=\"dropped_send\"} 600\n") && shown.contains("fw_tracing_export_duration_seconds_count 8\n")
+    } }
+}
+
+fn given(env: str, pairs: Vec<(str, str)>) -> Tracing needs { seroni.Ids } fails { BadTracing } {
+    let own: Map<str, str> = Map.new()
+    own.insert("APP_ENV", env.clone())
+    for (k, v) in pairs { own.insert(k.clone(), v.clone()) }
+    let values = seroni.config.load(seroni.config.Sources { env: own }, settings(), seroni.config.Rules {}) catch { p => fail BadTracing { problems: [x.text() for x in p.list] } }
+    configured(values, "orders", "1.2")?
+}
+
+test "the settings" {
+    provide { std.sys.Host, seroni.Ids.Sequence } {
+        let plain = given("production", [])?
+        assert !plain.rules.record && plain.rules.share == 0.1 && plain.rules.slow_ms == 2000 && plain.rules.max_age_ms == 600000 && plain.rules.max_spans == 512 && plain.room == 2048 && plain.rules.statements
+        for (url, want) in [("http://collector:4318", "http://collector:4318/v1/traces"), ("https://c.test/", "https://c.test/v1/traces"), ("https://c.test/own/path", "https://c.test/own/path")] {
+            let t = given("production", [("TRACING_EXPORTER", "otlp"), ("TRACING_OTLP_ENDPOINT", url.clone()), ("TRACING_OTLP_HEADERS", "X-Key = a=b , Other=c"), ("TRACING_SAMPLE_RATIO", "1")])?
+            assert t.rules.record && t.rules.share == 1.0
+            match t.target {
+                .Collector { url: u, headers, resource } => {
+                    assert u == want && headers == [("X-Key", "a=b"), ("Other", "c")]
+                    assert [a.key.clone() for a in resource] == ["service.name", "deployment.environment.name", "service.instance.id", "service.version"]
+                }
+                _ => assert false
+            }
+        }
+        let refused: Vec<Vec<(str, str)>> = [
+            [("TRACING_EXPORTER", "log")], [("TRACING_EXPORTER", "otlp")], [("TRACING_SAMPLE_RATIO", "2")], [("TRACING_SAMPLE_RATIO", "some")], [("TRACING_QUEUE_SIZE", "0")], [("TRACING_MAX_SPANS", "-1")],
+            [("TRACING_MAX_PART_AGE", "1ms")], [("TRACING_SLOW_THRESHOLD", "25h")], [("TRACING_EXPORTER", "otlp"), ("TRACING_OTLP_ENDPOINT", "https://user:canary@c.test")],
+            [("TRACING_EXPORTER", "otlp"), ("TRACING_OTLP_ENDPOINT", "https://c.test/?key=canary")], [("TRACING_EXPORTER", "otlp"), ("TRACING_OTLP_ENDPOINT", "collector:4318")],
+            [("TRACING_EXPORTER", "otlp"), ("TRACING_OTLP_ENDPOINT", "http://c.test"), ("TRACING_OTLP_HEADERS", "canary")],
+        ]
+        for bad in refused {
+            match (try given("production", bad.clone())) { .Err(e) => { assert e.problems.len() == 1 && !e.problems[0].contains("canary") }, .Ok(_) => { assert "$bad" == "refused" } }
+        }
+        assert (try given("test", [("TRACING_EXPORTER", "log")])) is .Ok(_)
+    }
+}

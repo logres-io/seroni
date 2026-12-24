@@ -88,7 +88,7 @@ priv const EVENT_TYPE: str = "[A-Za-z0-9._:-]{1,255}"
 
 /// Adds the routes to the service's own.
 pub layer WithReceivers(receivers: Receivers): seroni.http.Api needs {
-    seroni.http.Api, Handlers, ServiceAccount, seroni.http.RequestLog, std.sys.Clock
+    seroni.http.Api, Handlers, ServiceAccount, seroni.http.RequestLog, seroni.trace.Spans, std.sys.Clock
 } {
     fn routes() -> Vec<seroni.http.Route> {
         let all = own_routes()
@@ -112,8 +112,9 @@ priv fn bad(message: str) -> seroni.http.Refused { seroni.http.Refused.new(400, 
 
 /// One delivery, from its signature to its answer.
 pub fn dispatch(r: Receivers, endpoint: str, head: seroni.http.Head, body: std.bytes.Bytes, correlation: str, trace: Option<seroni.Trace> = .None) -> http.Response
-    needs { Handlers, ServiceAccount, seroni.http.RequestLog, std.sys.Clock } fails { seroni.http.Refused } {
+    needs { Handlers, ServiceAccount, seroni.http.RequestLog, seroni.trace.Spans, std.sys.Clock } fails { seroni.http.Refused } {
     authenticate(r.signing, head, body)?
+    let around = trusted(r.signing, head, trace)
     let (d, cause) = delivery_of(head, body, endpoint)?
     match most_specific(Handlers.patterns(), d.event_type) {
         .Some(p) => d.pattern = p.clone()
@@ -124,20 +125,36 @@ pub fn dispatch(r: Receivers, endpoint: str, head: seroni.http.Head, body: std.b
     }
     let client = match d.client { .Some(c) => c.code.clone(), .None => "_platform" }
     let cx = context_of(r, client, d.job, cause ?? "", correlation)?
-    cx.trace = trace.clone()
+    cx.trace = seroni.trace.Spans.start(around, .Consumer, "dispatch ${if endpoint.is_empty() { "" } else { "$endpoint " }}${d.pattern}")
+    seroni.trace.describe(cx)
+    seroni.trace.Spans.set(cx.trace, [seroni.trace.text("fw.dispatch.job_id", d.job), seroni.trace.text("fw.dispatch.event_type", d.event_type)])
     let outcome = try { Handlers.receive(cx, d)? } catch {
         seroni.Error { kind, code, message, details, cause } => {
             let why = if cause.is_empty() { message } else { cause }
             seroni.http.RequestLog.line("error job=${d.job} type=${d.event_type} correlation=${cx.correlation} failed: ${kind.text()} $code $why")
+            seroni.trace.Spans.fail(cx.trace, "the handler failed", if code.is_empty() { kind.text() } else { code })
+            seroni.trace.end_step(cx)
             fail seroni.http.unavailable("the handler failed")
         }
         Reject { reason } => {
             seroni.http.RequestLog.line("warning job=${d.job} type=${d.event_type} correlation=${cx.correlation} was rejected: ${one_line(reason)}")
+            ended(cx.trace, "reject")
             return rejected(reason)
         }
     }
+    ended(cx.trace, match outcome { .Done => "ack", .Later { .. } => "defer" })
     let json = match outcome { .Done => "{\"ack\":true}", .Later { ms } => "{\"ack\":false,\"delaySeconds\":${(std.num.max(ms, 0) + 999) / 1000}}" }
     http.Response.text(200, json).with_content_type("application/json")
+}
+
+priv fn ended(span: Option<seroni.Trace>, result: str) needs { seroni.trace.Spans } {
+    seroni.trace.Spans.set(span, [seroni.trace.text("fw.dispatch.result", result)])
+    seroni.trace.Spans.end(span)
+}
+
+/// The request's span, which is kept when the platform keeps the trace. Without a signature anyone could say so.
+priv fn trusted(signing: Signing, head: seroni.http.Head, trace: Option<seroni.Trace>) -> Option<seroni.Trace> needs { seroni.trace.Spans } {
+    if signing.required && seroni.trace.said_kept(head.headers) { seroni.trace.Spans.keep(trace, .Caller) } else { trace.clone() }
 }
 
 /// Refuses what the platform did not sign.

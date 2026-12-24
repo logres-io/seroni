@@ -1,0 +1,321 @@
+/// Making spans, and deciding which are kept (tracing contract, sections 4, 6 and 7).
+///
+/// A span is a `seroni.Trace`: a value, passed on in `cx.trace` like the rest of the context. The spans that one
+/// process makes for one request, delivery or run are a part. All of a part is kept or none, and that is decided
+/// when its first span ends.
+namespace seroni.trace
+
+/// Why a part is kept, weakest first.
+@derive(Copy, Eq, Show)
+pub enum Kept { No, Share, Caller, Asked, Capture, Slow, Failed }
+
+pub fn Kept.text(k: Kept) -> str {
+    match k { .No => "no", .Share => "share", .Caller => "caller", .Asked => "asked", .Capture => "capture", .Slow => "slow", .Failed => "error" }
+}
+priv fn rank(k: Kept) -> u64 { match k { .No => 0, .Share => 1, .Caller => 2, .Asked => 3, .Capture => 4, .Slow => 5, .Failed => 6 } }
+
+/// Nothing here fails, and a span of `.None` does nothing.
+pub shareable service Spans default Spans.None {
+    /// The first span of a request, a delivery or a run.
+    fn root(kind: Kind, name: str, origin: seroni.Origin) -> seroni.Trace
+    /// A span inside another. End it; one that is still open when its parent ends is ended with it.
+    fn start(parent: Option<seroni.Trace>, kind: Kind, name: str) -> Option<seroni.Trace>
+    /// What is known about it, at most 32 things. See `Attr` for what must never be among them.
+    fn set(span: Option<seroni.Trace>, attrs: [Attr])
+    /// Something happened now.
+    fn event(span: Option<seroni.Trace>, name: str, attrs: [Attr])
+    /// Something unexpected went wrong, which keeps the part. A refusal by a rule is no failure. The message must be
+    /// safe to send: not the text of an error that may repeat what somebody typed.
+    fn fail(span: Option<seroni.Trace>, message: str, kind: str)
+    /// Keeps the part from now on, and says so to whoever is called after this. The answer is the span to go on with.
+    fn keep(span: Option<seroni.Trace>, why: Kept) -> Option<seroni.Trace>
+    fn end(span: Option<seroni.Trace>)
+    /// Whether statements are to be recorded as well.
+    fn statements() -> bool
+    /// The permission that lets a caller have its request kept, with `X-Trace-Keep: 1`.
+    fn may_ask() -> Option<str>
+}
+
+/// A span of your own inside `cx`: use the context it gives for the work, and end it with `end_step`.
+///
+///     let step = seroni.trace.step(cx, "price order")
+///     defer seroni.trace.end_step(step)
+pub fn step(cx: seroni.Context, name: str) -> seroni.Context needs { Spans } { inside(cx, .Internal, name) }
+pub fn end_step(cx: seroni.Context) needs { Spans } { Spans.end(cx.trace) }
+/// The same with a kind.
+pub fn inside(cx: seroni.Context, kind: Kind, name: str) -> seroni.Context needs { Spans } {
+    let inner = cx.clone()
+    inner.trace = Spans.start(cx.trace, kind, name)
+    inner
+}
+
+/// Marks a step as failed by `e`, when it is a bug or something was down. A refusal is only noted. Neither the
+/// message nor the cause goes along, because they may repeat what somebody typed.
+pub fn failed_by(span: Option<seroni.Trace>, e: seroni.Error) needs { Spans } {
+    if e.kind == .Internal { Spans.fail(span, e.code, "Internal") } else { Spans.set(span, [text("fw.error.code", e.code)]) }
+}
+
+/// Says who is at work, on a request's or a delivery's span. Ids only, never a name.
+pub fn describe(cx: seroni.Context) needs { Spans } {
+    let about: Vec<Attr> = [text("fw.client", cx.client), text("fw.correlation_id", cx.correlation)]
+    if cx.principal is .Some(p) { about.push(text("fw.principal", p)) }
+    if cx.application is .Some(a) { about.push(text("fw.application", a)) }
+    Spans.set(cx.trace, about)
+}
+
+/// Whether the headers say that the caller keeps its trace. Believe it only of a caller who has been checked.
+pub fn said_kept(headers: [(str, str)]) -> bool { match seroni.Trace.of_headers(headers) { .Some(t) => t.sampled, .None => false } }
+
+/// Records nothing. Every request still has its ids, and passes them on.
+pub layer Spans.None: Spans needs { seroni.Ids } {
+    fn root(_kind: Kind, _name: str, origin: seroni.Origin) -> seroni.Trace { seroni.Trace.of_origin(origin) }
+    fn start(parent: Option<seroni.Trace>, _kind: Kind, _name: str) -> Option<seroni.Trace> { bare(parent) }
+    fn set(_span: Option<seroni.Trace>, _attrs: [Attr]) {}
+    fn event(_span: Option<seroni.Trace>, _name: str, _attrs: [Attr]) {}
+    fn fail(_span: Option<seroni.Trace>, _message: str, _kind: str) {}
+    fn keep(span: Option<seroni.Trace>, _why: Kept) -> Option<seroni.Trace> { marked(span) }
+    fn end(_span: Option<seroni.Trace>) {}
+    fn statements() -> bool { false }
+    fn may_ask() -> Option<str> { .None }
+}
+
+/// A step of its own that is recorded nowhere.
+priv fn bare(parent: Option<seroni.Trace>) -> Option<seroni.Trace> needs { seroni.Ids } {
+    match parent {
+        .Some(p) => .Some(seroni.Trace { trace_id: p.trace_id.clone(), span_id: seroni.Ids.random_hex(8), sampled: p.sampled, state: p.state.clone() })
+        .None => .None
+    }
+}
+priv fn marked(span: Option<seroni.Trace>) -> Option<seroni.Trace> {
+    match span { .Some(s) => { let t = s.clone(); t.sampled = true; .Some(t) }, .None => .None }
+}
+
+pub struct Rules {
+    pub application: str,
+    /// The share of traces that are kept whatever happens in them, 0 to 1. Every service with the same share keeps
+    /// the same traces.
+    pub share: f64 = 0.1,
+    /// A part whose first span took at least this long is kept; 0 turns that off.
+    pub slow_ms: i64 = 2000,
+    pub max_spans: u64 = 512,
+    /// The spans of longer work are decided in groups, each this long.
+    pub max_age_ms: i64 = 600000,
+    pub statements: bool = true,
+    /// Without it nothing is recorded: requests have their ids, and the share is still marked for the services after.
+    pub record: bool = true,
+}
+
+pub fn Rules.problems(r: Rules) -> Vec<str> {
+    let out: Vec<str> = []
+    if !(r.share >= 0.0 && r.share <= 1.0) { out.push("tracing.sample-ratio must be a number from 0 to 1") }
+    if r.slow_ms < 0 || r.slow_ms > 86400000 { out.push("tracing.slow-threshold must be 0 to 24 hours") }
+    if r.max_spans < 1 || r.max_spans > 100000 { out.push("tracing.max-spans must be 1 to 100000") }
+    if r.max_age_ms < 1000 || r.max_age_ms > 86400000 { out.push("tracing.max-part-age must be 1 second to 24 hours") }
+    out
+}
+
+/// Whether the share alone keeps this trace. It depends on nothing else, so all services agree.
+pub fn in_share(trace_id: str, share: f64) -> bool {
+    if share >= 1.0 { return true }
+    if trace_id.len() != 32 { return false }
+    let low: u64 = 0
+    for i in 16..32 {
+        let c = trace_id.byte(i)
+        low = (low << 4) | (if c <= '9' { c - '0' } else { c - 'a' + 10 }).to_u64()
+    }
+    (low >> 1) < (share * 9223372036854775808.0).to_u64()
+}
+
+/// What this package records, for `seroni.metrics.Metrics.Memory`.
+pub fn metrics() -> Vec<seroni.metrics.Family> {
+    [
+        seroni.metrics.counter("fw_tracing_spans_total", "Spans by what became of them.", ["result"]),
+        seroni.metrics.counter("fw_tracing_parts_total", "Requests, deliveries and runs by why their spans were kept.", ["kept"]),
+        seroni.metrics.timer("fw_tracing_export_duration_seconds", "Time one export of spans took.", []),
+    ]
+}
+
+/// The spans that are kept wait here until they are sent.
+pub shareable service Outbound {
+    /// It never waits: what finds no room is dropped, and counted.
+    fn offer(move spans: Vec<Span>)
+    fn take(most: u64) -> Vec<Span>
+    fn waiting() -> u64
+}
+
+pub layer Outbound.Memory(room: u64): Outbound needs { seroni.metrics.Metrics } {
+    let all: std.sync.Shared<std.sync.Mutex<Vec<Span>>> = std.sync.Shared.new_mutex<Vec<Span>>([])
+
+    fn offer(move spans: Vec<Span>) {
+        let lost: u64 = std.sync.Shared.with_mutex(all, { mut a => {
+            let lost: u64 = 0
+            for s in spans { if a.len() < room { a.push(s.clone()) } else { lost += 1 } }
+            lost
+        } })
+        if lost > 0 { seroni.metrics.Metrics.count("fw_tracing_spans_total", ["dropped_queue"], lost) }
+    }
+    fn take(most: u64) -> Vec<Span> {
+        std.sync.Shared.with_mutex(all, { mut a => {
+            let n = std.num.min(most, a.len())
+            let first = [s.clone() for s in a[..n]]
+            a = [s.clone() for s in a[n..]]
+            first
+        } })
+    }
+    fn waiting() -> u64 { std.sync.Shared.with_mutex(all, { mut a => a.len() }) }
+}
+
+priv struct Part {
+    id: u64,
+    /// The strongest reason so far of those that are known while it runs.
+    why: Kept,
+    root: str,
+    began: u64,
+    group: u64,
+    open: Vec<Open>,
+    done: Vec<Span> = [],
+    dropped: u64 = 0,
+    failed: bool = false,
+}
+priv struct Open { span: Span, began: u64 }
+priv struct State { next: u64 = 1, parts: Vec<Part> = [] }
+priv struct Decided { why: Kept, spans: Vec<Span>, dropped: u64 }
+
+/// Records the spans of this process, and offers those worth keeping to `Outbound`.
+pub layer Spans.Recorded(rules: Rules): Spans needs { Outbound, seroni.metrics.Metrics, seroni.Ids, std.sys.Clock } {
+    let all: std.sync.Shared<std.sync.Mutex<State>> = std.sync.Shared.new_mutex<State>(State {})
+
+    fn root(kind: Kind, name: str, origin: seroni.Origin) -> seroni.Trace {
+        let t = seroni.Trace.of_origin(origin)
+        t.sampled = in_share(t.trace_id, rules.share)
+        if !rules.record { return t }
+        let now = std.sys.Clock.now()
+        let span = Span { trace_id: t.trace_id.clone(), span_id: t.span_id.clone(), state: t.state.clone(), name: name.clone(), kind, start: std.sys.Clock.wall().ns }
+        match origin {
+            .ChildOf(from) => span.parent = from.span_id.clone()
+            .LinkedTo(from) => span.link = .Some((from.trace_id.clone(), from.span_id.clone()))
+            .New => {}
+        }
+        t.part = std.sync.Shared.with_mutex(all, { mut s => {
+            let id = s.next
+            s.next += 1
+            s.parts.push(Part { id, why: if t.sampled { .Share } else { .No }, root: t.span_id.clone(), began: now, group: now, open: [Open { span, began: now }] })
+            id
+        } })
+        t
+    }
+    fn start(parent: Option<seroni.Trace>, kind: Kind, name: str) -> Option<seroni.Trace> {
+        let t = match bare(parent) { .Some(t) => t, .None => return .None }
+        let from = match parent { .Some(p) if p.part != 0 => p, _ => return .Some(t) }
+        let now = std.sys.Clock.now()
+        let span = Span {
+            trace_id: t.trace_id.clone(), span_id: t.span_id.clone(), parent: from.span_id.clone(), state: t.state.clone(), name: name.clone(), kind,
+            start: std.sys.Clock.wall().ns,
+        }
+        let why: Option<Kept> = std.sync.Shared.with_mutex(all, { mut s => {
+            let at = place(s, from.part) ?? return .None
+            s.parts[at].open.push(Open { span, began: now })
+            .Some(s.parts[at].why)
+        } })
+        // After the end of its part it is recorded nowhere.
+        if why is .Some(w) { t.part = from.part; t.sampled = w != .No }
+        .Some(t)
+    }
+    fn set(span: Option<seroni.Trace>, attrs: [Attr]) {
+        let t = match span { .Some(t) if t.part != 0 => t, _ => return }
+        std.sync.Shared.with_mutex(all, { mut s => {
+            let (p, o) = open_at(s, t) ?? return
+            s.parts[p].open[o].span.dropped_attrs += put(mut s.parts[p].open[o].span.attrs, attrs)
+        } })
+    }
+    fn event(span: Option<seroni.Trace>, name: str, attrs: [Attr]) {
+        let t = match span { .Some(t) if t.part != 0 => t, _ => return }
+        let now = std.sys.Clock.now()
+        std.sync.Shared.with_mutex(all, { mut s => {
+            let (p, o) = open_at(s, t) ?? return
+            if s.parts[p].open[o].span.events.len() >= MOST_EVENTS { s.parts[p].open[o].span.dropped_events += 1; return }
+            let list: Vec<Attr> = []
+            let _ = put(mut list, attrs)
+            let at = s.parts[p].open[o].span.start + since(s.parts[p].open[o].began, now)
+            s.parts[p].open[o].span.events.push(Event { name: name.clone(), at, attrs: list })
+        } })
+    }
+    fn fail(span: Option<seroni.Trace>, message: str, kind: str) {
+        let t = match span { .Some(t) if t.part != 0 => t, _ => return }
+        std.sync.Shared.with_mutex(all, { mut s => {
+            let (p, o) = open_at(s, t) ?? return
+            s.parts[p].failed = true
+            s.parts[p].open[o].span.failed = true
+            s.parts[p].open[o].span.message = cut(message, MOST_BYTES)
+            if !kind.is_empty() { s.parts[p].open[o].span.dropped_attrs += put(mut s.parts[p].open[o].span.attrs, [text("error.type", kind)]) }
+        } })
+    }
+    fn keep(span: Option<seroni.Trace>, why: Kept) -> Option<seroni.Trace> {
+        // Slowness and failure are found here, not said by others.
+        if why == .No || why == .Slow || why == .Failed { return span.clone() }
+        if span is .Some(t) && t.part != 0 {
+            std.sync.Shared.with_mutex(all, { mut s => {
+                let at = place(s, t.part) ?? return
+                if rank(why) > rank(s.parts[at].why) { s.parts[at].why = why }
+            } })
+        }
+        marked(span)
+    }
+    fn end(span: Option<seroni.Trace>) {
+        let t = match span { .Some(t) if t.part != 0 => t, _ => return }
+        let now = std.sys.Clock.now()
+        let decided: Option<Decided> = std.sync.Shared.with_mutex(all, { mut s => {
+            let (p, _) = open_at(s, t) ?? return .None
+            finish(mut s.parts[p], t.span_id, now, rules.max_spans)
+            let whole = t.span_id == s.parts[p].root
+            if !whole && since(s.parts[p].group, now) < rules.max_age_ms * 1000000 { return .None }
+            let slow = whole && rules.slow_ms > 0 && since(s.parts[p].began, now) >= rules.slow_ms * 1000000
+            let why: Kept = if s.parts[p].failed { .Failed } else if slow { .Slow } else { s.parts[p].why }
+            let d = Decided { why, spans: s.parts[p].done.clone(), dropped: s.parts[p].dropped }
+            if whole { let _ = s.parts.try_remove(p) } else {
+                s.parts[p].done = []
+                s.parts[p].dropped = 0
+                s.parts[p].group = now
+            }
+            .Some(d)
+        } })
+        let d = match decided { .Some(d) => d, .None => return }
+        seroni.metrics.Metrics.count("fw_tracing_parts_total", [d.why.text()], 1)
+        if d.dropped > 0 { seroni.metrics.Metrics.count("fw_tracing_spans_total", ["dropped_part_limit"], d.dropped) }
+        if d.why == .No { seroni.metrics.Metrics.count("fw_tracing_spans_total", ["not_kept"], d.spans.len()) } else { Outbound.offer(d.spans.clone()) }
+    }
+    fn statements() -> bool { rules.record && rules.statements }
+    fn may_ask() -> Option<str> { .Some("${rules.application}:admin:tracing:capture") }
+}
+
+priv fn since(from: u64, now: u64) -> i64 { if now > from { (now - from).to_i64() } else { 0 } }
+
+/// Few parts are open at once: one for each request or run that is under way.
+priv fn place(s: State, part: u64) -> Option<u64> {
+    for i in 0..s.parts.len() { if s.parts[i].id == part { return .Some(i) } }
+    .None
+}
+priv fn open_at(s: State, t: seroni.Trace) -> Option<(u64, u64)> {
+    let p = place(s, t.part) ?? return .None
+    for i in 0..s.parts[p].open.len() { if s.parts[p].open[i].span.span_id == t.span_id { return .Some((p, i)) } }
+    .None
+}
+
+/// Ends the span, after everything that is still open beneath it.
+priv fn finish(mut p: Part, span: str, now: u64, most: u64) {
+    let beneath: Vec<str> = [span.clone()]
+    // A parent is always opened before its children.
+    for o in p.open { if beneath.contains(o.span.parent) { beneath.push(o.span.span_id.clone()) } }
+    let left: Vec<Open> = []
+    let ended: Vec<Open> = []
+    for o in p.open { if beneath.contains(o.span.span_id) { ended.push(Open { span: o.span.clone(), began: o.began }) } else { left.push(Open { span: o.span.clone(), began: o.began }) } }
+    p.open = left
+    ended.reverse()
+    for o in ended {
+        let s = o.span.clone()
+        s.end = s.start + since(o.began, now)
+        let first = s.span_id == p.root
+        if first && p.dropped > 0 { s.dropped_attrs += put(mut s.attrs, [flag("fw.trace.truncated", true)]) }
+        if !first && p.done.len() >= most { p.dropped += 1 } else { p.done.push(s) }
+    }
+}

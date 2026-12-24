@@ -132,7 +132,7 @@ priv fn compare(case: std.json.Cursor, a: seroni.http.Answer, ran: Vec<str>) -> 
 }
 
 test "conformance http errors: every case but the panic" {
-    provide { std.sys.Host, seroni.Ids.Live, seroni.http.RequestLog.Quiet, seroni.http.CrossOrigin.Off, seroni.http.KeptAnswers.Nowhere, seroni.http.Limiters.Memory(1000), seroni.metrics.Metrics.None, Headers } {
+    provide { std.sys.Host, seroni.Ids.Live, seroni.http.RequestLog.Quiet, seroni.http.CrossOrigin.Off, seroni.http.KeptAnswers.Nowhere, seroni.http.Limiters.Memory(1000), seroni.metrics.Metrics.None, seroni.trace.Spans.None, Headers } {
         let doc = std.sys.Fs.read_text("../conformance/http/errors.json")?
         let list = std.json.Cursor.new(doc).field("cases")?
         let run: u64 = 0

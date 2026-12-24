@@ -47,6 +47,7 @@ class Device:
 
 
 codes, seen, reports, synced = {}, [], [], []
+batches = []
 twist = {"claims": {}, "break": False, "status": 200}
 
 
@@ -70,6 +71,10 @@ class Platform(http.server.BaseHTTPRequestHandler):
         self.answer(404, {})
 
     def do_POST(self):
+        if self.path == "/v1/traces":
+            sent = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            batches.append((self.headers["X-Collector-Key"], sent["resourceSpans"][0]["resource"]["attributes"], sent["resourceSpans"][0]["scopeSpans"][0]["spans"]))
+            return self.answer(503 if len(batches) == 1 else 200, {})
         if self.path == "/api/field-tokens/introspect":
             asked = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             if twist.get("live") == "down": return self.answer(500, {})
@@ -157,7 +162,8 @@ def check(what, got, want):
 
 env = {**os.environ, "APP_ENV": "local", "HTTP_PORT": str(PORT), "DATABASE_INSTANCES_MAIN_URL": DATABASE, "AUTH_ISSUER": ISSUER,
        "AUTH_CLIENT_ID": "app-1", "AUTH_CLIENT_SECRET": "s3cret/+", "AUTH_PUBLIC_BASE_URL": APP, "AUTH_PROXIES": "0", "AUTH_COOKIE_KEYS": "k1:" + b64(os.urandom(32)), "LOGRES_CLIENT_ID": "svc-1", "LOGRES_CLIENT_SECRET": "own", "LOGRES_RECEIVERS_SIGNING_SECRET": "whsec", "LOGRES_SUBSCRIPTION_TARGET_BASE_URL": APP,
-       "HTTP_CORS_ALLOWED_ORIGINS": "https://pages.test", "PUSH_TICKET_KEY": "k9:" + b64(os.urandom(32)), "MAIL_DRIVER": "platform", "HTTP_METRICS_ENABLED": "true", "HTTP_METRICS_BEARER_TOKEN": "never-kept-metrics"}
+       "HTTP_CORS_ALLOWED_ORIGINS": "https://pages.test", "PUSH_TICKET_KEY": "k9:" + b64(os.urandom(32)), "MAIL_DRIVER": "platform", "HTTP_METRICS_ENABLED": "true", "HTTP_METRICS_BEARER_TOKEN": "never-kept-metrics",
+       "TRACING_EXPORTER": "otlp", "TRACING_OTLP_ENDPOINT": ISSUER, "TRACING_OTLP_HEADERS": "X-Collector-Key=never-kept-key", "TRACING_SAMPLE_RATIO": "0"}
 log = open(os.path.join(work.name, "log"), "w+")
 service = subprocess.Popen([BINARY], env=env, cwd=work.name, stdout=log, stderr=log)
 try:
@@ -264,12 +270,12 @@ try:
     check("so is an event nobody handles", deliver("dj_3", kept, kind="warehouse:shipping:parcel:lost").status, 422)
     raw("POST", f"/orders/{kept}/cancel", json.dumps({"reason": "x"}), Authorization=other, Content_Type="application/json")
     check("a cancelled order is not shipped", (deliver("dj_4", kept).status, order_of(kept)["status"]), (422, "CANCELLED"))
-    def fire(instance, code="orders-summary", secret="whsec"):
+    def fire(instance, code="orders-summary", secret="whsec", **more):
         body = json.dumps({"jobId": "sj_1", "jobCode": code, "instanceId": instance, "firedAt": "2026-10-09T12:00:00Z", "triggerKind": "MANUAL", "tracksCompletion": True})
         at = str(int(time.time()))
-        return raw("POST", "/fc/scheduled-jobs", body, X_Logres_Signature=hmac.new(secret.encode(), (at + body).encode(), "sha256").hexdigest(), X_Logres_Timestamp=at)
+        return raw("POST", "/fc/scheduled-jobs", body, X_Logres_Signature=hmac.new(secret.encode(), (at + body).encode(), "sha256").hexdigest(), X_Logres_Timestamp=at, **more)
     check("a forged firing and an unknown job are refused", (fire("i0", secret="guess").status, fire("i0", code="other").status), (401, 404))
-    check("a firing is answered before it runs", (fire("i1").status, len(reports)), (202, 0))
+    check("a firing is answered before it runs", (fire("i1", traceparent=f"00-{'b' * 32}-00f067aa0ba902b7-01").status, len(reports)), (202, 0))
     for _ in range(60):
         if len(reports) == 2: break
         time.sleep(0.1)
@@ -412,12 +418,17 @@ try:
     trace, span = "4bf92f3577b34da6a3ce929d0e0e4736", "00f067aa0ba902b7"
     joined = raw("POST", "/orders", json.dumps({"customer": "Traced", "quantity": 1}), Authorization=other, Content_Type="application/json", traceparent=f"00-{trace}-{span}-01", tracestate="vendor=a")
     _, same, step, flags = joined.headers["traceparent"].split("-")
-    check("an order joins its caller's trace, as a step of its own", (same, step != span, flags), (trace, True, "01"))
+    check("an order joins its caller's trace, as a step of its own", (same, step != span, flags), (trace, True, "00"))
     traced = json.loads(joined.text)["id"]
     kept = json.loads(rows(f"SELECT headers FROM outbox_messages WHERE type = 'EVENT' AND payload LIKE '%.{traced}%'"))
-    check("its event carries the trace on", (kept["traceparent"], kept["tracestate"].split(",")[0][:4], kept["tracestate"].split(",")[1]), (joined.headers["traceparent"], "fw=t", "vendor=a"))
+    _, same, writer, _ = kept["traceparent"].split("-")
+    check("its event carries the trace on, from the step that wrote it", ((same, writer not in (step, span)), kept["tracestate"].split(",")[0][:4], kept["tracestate"].split(",")[1]), ((trace, True), "fw=t", "vendor=a"))
     check("the event's delivery is in the same trace", deliver("dj_t1", traced, **kept).headers["traceparent"].split("-")[1], trace)
     check("and so are the rows that it writes", rows(f"SELECT count(*) FROM outbox_messages WHERE payload LIKE '%{traced}%' AND headers->>'traceparent' LIKE '00-{trace}-%' AND type = 'PUSH'"), "1")
+    tracer = "Bearer " + token({"aud": ISSUER, "token_use": "api", "scope": "orders:order:* orders:admin:tracing:capture", "clients": ["clt_8:quiet"]})
+    asked = raw("POST", "/orders", json.dumps({"customer": "Asked", "quantity": 1}), Authorization=tracer, Content_Type="application/json", X_Trace_Keep="1").headers["traceparent"].split("-")
+    signed = deliver("dj_t3", json.loads(place("t-3").text)["id"], traceparent=f"00-{'a' * 32}-{span}-01").headers["traceparent"].split("-")
+    check("a trace is kept for who may ask, and for a signed delivery that is kept", (asked[3], signed[1]), ("01", "a" * 32))
     late = deliver("dj_t2", traced, traceparent=kept["traceparent"], tracestate=f"fw=t{int(time.time()) - 3700}")
     check("a delivery hours later is not", late.headers["traceparent"].split("-")[1] == trace, False)
     fresh = [raw("GET", p).headers["traceparent"] for p in ("/health", "/nowhere")]
@@ -449,6 +460,21 @@ try:
 finally:
     service.terminate()
     check("it stops cleanly", service.wait(20), 0)
+told = [s for _, _, spans in batches[1:] for s in spans]
+def spans_of(id):
+    """The spans of a trace, each as its name and its parent's."""
+    mine = [s for s in told if s["traceId"] == id]
+    names = {s["spanId"]: s["name"] for s in mine}
+    return [s["name"] + (" < " + names[s["parentSpanId"]] if s.get("parentSpanId") in names else "") for s in mine]
+check("the collector is told who sends", (batches[0][0], [a["value"]["stringValue"] for a in batches[0][1] if a["key"] in ("service.name", "deployment.environment.name")]), ("never-kept-key", ["orders", "local"]))
+check("a batch that it refused is sent again", batches[0][2] == batches[1][2], True)
+check("the trace that was asked for: a request, its use case, its statements", [x for x in spans_of(asked[1]) if not x.startswith("db ")] + [x for x in spans_of(asked[1]) if "COMMIT" in x],
+      ["usecase place-order < POST /orders", "POST /orders", "db COMMIT < usecase place-order"])
+check("the trace of a delivery", [x for x in spans_of("a" * 32) if not x.startswith("db ")], ["usecase ship-order < dispatch warehouse:shipping:parcel:sent", "dispatch warehouse:shipping:parcel:sent < POST /fc/dispatch", "POST /fc/dispatch"])
+check("a job is a trace of its own, linked to the firing that is kept", [([x["traceId"] for x in s.get("links", [])], s["traceId"] != "b" * 32, spans_of(s["traceId"])) for s in told if s["name"] == "job orders-summary"],
+      [(["b" * 32], True, ["db SELECT < job orders-summary", "job orders-summary"])])
+check("the others are not sent, unless they failed", [s["name"] for s in told if s["traceId"] == trace], [])
+check("nothing of an order, a mail or a person is in a span", [w for w in ("Asked", "Once", "Traced", "Ada", "@", "eyJ", "s3cret", "never-kept", traced) if w in json.dumps(told)], [])
 log.seek(0)
 text = log.read()
 check("a mail that failed is in the log, without its recipient", ("the server answered 550" in text, "refused@example.com" in text), (True, False))

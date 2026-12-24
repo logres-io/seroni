@@ -1,0 +1,52 @@
+/// OTLP over HTTP with JSON. The bytes are those of the other languages.
+namespace seroni.trace.export
+
+/// The body of one export.
+pub fn otlp(resource: [seroni.trace.Attr], spans: [seroni.trace.Span]) -> str {
+    let all = std.text.join([one(s) for s in spans], ",")
+    "{\"resourceSpans\":[{\"resource\":{\"attributes\":${attrs_of(resource)}},\"scopeSpans\":[{\"scope\":{\"name\":\"github.com/flowcatalyst/framework\"},\"spans\":[$all]}]}]}"
+}
+
+priv fn one(s: seroni.trace.Span) -> str {
+    let b = "{\"traceId\":\"${s.trace_id}\",\"spanId\":\"${s.span_id}\""
+    if !s.parent.is_empty() { b.push(",\"parentSpanId\":\"${s.parent}\"") }
+    if !s.state.is_empty() { b.push(",\"traceState\":${std.json.encode(s.state)}") }
+    let kind: u8 = match s.kind { .Internal => 1, .Server => 2, .Client => 3, .Producer => 4, .Consumer => 5 }
+    b.push(",\"name\":${std.json.encode(s.name)},\"kind\":$kind,\"startTimeUnixNano\":\"${s.start}\",\"endTimeUnixNano\":\"${s.end}\"")
+    if !s.attrs.is_empty() { b.push(",\"attributes\":${attrs_of(s.attrs)}") }
+    if s.dropped_attrs > 0 { b.push(",\"droppedAttributesCount\":${s.dropped_attrs}") }
+    if !s.events.is_empty() { b.push(",\"events\":[${std.text.join([event_of(e) for e in s.events], ",")}]") }
+    if s.dropped_events > 0 { b.push(",\"droppedEventsCount\":${s.dropped_events}") }
+    if s.link is .Some((trace, span)) { b.push(",\"links\":[{\"traceId\":\"$trace\",\"spanId\":\"$span\"}]") }
+    if s.failed {
+        b.push(",\"status\":{\"code\":2")
+        if !s.message.is_empty() { b.push(",\"message\":${std.json.encode(s.message)}") }
+        b.push("}")
+    }
+    b.push("}")
+    b
+}
+
+priv fn event_of(e: seroni.trace.Event) -> str {
+    let attrs = if e.attrs.is_empty() { "" } else { ",\"attributes\":${attrs_of(e.attrs)}" }
+    "{\"timeUnixNano\":\"${e.at}\",\"name\":${std.json.encode(e.name)}$attrs}"
+}
+
+priv fn attrs_of(list: [seroni.trace.Attr]) -> str {
+    let all = std.text.join(["{\"key\":${std.json.encode(a.key)},\"value\":{${value_of(a.value)}}}" for a in list], ",")
+    "[$all]"
+}
+
+/// A 64-bit integer is a text in OTLP's JSON, and so is a number that JSON has no way to write.
+priv fn value_of(v: seroni.trace.Value) -> str {
+    match v {
+        .Text(t) => "\"stringValue\":${std.json.encode(t)}"
+        .Int(i) => "\"intValue\":\"$i\""
+        .Flag(f) => "\"boolValue\":$f"
+        .Number(n) => {
+            if std.f64.is_nan(n) { return "\"doubleValue\":\"NaN\"" }
+            if !std.f64.is_finite(n) { return if n > 0.0 { "\"doubleValue\":\"Infinity\"" } else { "\"doubleValue\":\"-Infinity\"" } }
+            "\"doubleValue\":$n"
+        }
+    }
+}

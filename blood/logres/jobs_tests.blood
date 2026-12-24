@@ -81,7 +81,7 @@ priv fn receivers() -> seroni.logres.Receivers {
 }
 
 test "conformance scheduled jobs: every firing, its run and its reports" {
-    provide { std.sys.Host, std.tasks.PoolTasks, seroni.http.RequestLog.Quiet, seroni.logres.ServiceAccount.Fixed("prn_1"), seroni.logres.JobQueue.Memory(1) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, seroni.Ids.Live, seroni.trace.Spans.None, seroni.http.RequestLog.Quiet, seroni.logres.ServiceAccount.Fixed("prn_1"), seroni.logres.JobQueue.Memory(1) } {
         let cases = std.json.Cursor.new(std.sys.Fs.read_text("../conformance/receivers/scheduled-jobs.json")?).field("cases")?
         let noon = std.time.parse_rfc3339("2026-10-09T12:00:00Z")?
         let wrong: Vec<str> = []
@@ -135,7 +135,7 @@ test "conformance scheduled jobs: every firing, its run and its reports" {
 }
 
 test "a job that runs when the service stops is told so, and one that waits does not run" {
-    provide { std.sys.Host, std.tasks.PoolTasks, seroni.http.RequestLog.Quiet, seroni.logres.JobQueue.Memory(2), Played("hang", "", false, "free", 0) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, seroni.Ids.Live, seroni.trace.Spans.None, seroni.http.RequestLog.Quiet, seroni.logres.JobQueue.Memory(2), Played("hang", "", false, "free", 0) } {
         let one = seroni.logres.Due { cx: seroni.Context { client: "_platform", correlation: "c" }, firing: seroni.logres.Firing { job: "j", code: "nightly-export", instance: "i1", fired_at: std.sys.Clock.wall(), manual: false, tracked: true } }
         let start = std.sys.Clock.now()
         scope {

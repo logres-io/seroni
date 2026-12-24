@@ -132,7 +132,7 @@ priv fn pairs(mut o: std.json.Writer, name: str, list: [Pair]) {
 
 /// Writes the plan's events and then its dispatch jobs. Call it only inside the plan's transaction.
 pub fn write_events(mut tx: pg.Conn, cx: seroni.Context, events: [Event], jobs: [DispatchJob], at: std.time.Timestamp)
-    needs { std.sys.Net, std.sys.Poll, seroni.Ids } fails { pg.Error } {
+    needs { std.sys.Net, std.sys.Poll, seroni.Ids, seroni.trace.Spans } fails { pg.Error } {
     for e in events {
         let id = if e.id is .Some(given) { given.clone() } else { seroni.Ids.next() }
         insert_row(mut tx, cx, id, "EVENT", .Some(event_group(e)), event_payload(cx, e, id), at)?
@@ -144,17 +144,17 @@ pub fn write_events(mut tx: pg.Conn, cx: seroni.Context, events: [Event], jobs: 
 }
 
 pub fn write_audit(mut tx: pg.Conn, cx: seroni.Context, a: AuditEntry, at: std.time.Timestamp)
-    needs { std.sys.Net, std.sys.Poll, seroni.Ids } fails { pg.Error } {
+    needs { std.sys.Net, std.sys.Poll, seroni.Ids, seroni.trace.Spans } fails { pg.Error } {
     insert_row(mut tx, cx, seroni.Ids.next(), "AUDIT_LOG", .None, audit_payload(cx, a, at), at)?
 }
 
 priv fn insert_row(mut tx: pg.Conn, cx: seroni.Context, id: str, kind: str, group: Option<str>, payload: str, at: std.time.Timestamp)
-    needs { std.sys.Net, std.sys.Poll } fails { pg.Error } { insert_with(mut tx, INSERT_OUTBOX, cx, id, kind, group, payload, at)? }
+    needs { std.sys.Net, std.sys.Poll, seroni.trace.Spans } fails { pg.Error } { insert_with(mut tx, INSERT_OUTBOX, cx, id, kind, group, payload, at)? }
 
 priv fn insert_with(mut tx: pg.Conn, sql: str, cx: seroni.Context, id: str, kind: str, group: Option<str>, payload: str, at: std.time.Timestamp)
-    needs { std.sys.Net, std.sys.Poll } fails { pg.Error } {
+    needs { std.sys.Net, std.sys.Poll, seroni.trace.Spans } fails { pg.Error } {
     let now = seroni.instant_text(at)
     let s = Statement.new(sql).bind(id).bind(kind).bind_opt(group).bind(payload).bind(0i64)
         .bind(now).bind(now).bind(cx.client).bind(payload.len()).bind_opt(match cx.trace { .Some(t) => .Some(t.row(at)), .None => .None })
-    let _ = exec(mut tx, s)?
+    let _ = exec_in(mut tx, cx, s)?
 }

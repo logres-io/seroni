@@ -12,6 +12,19 @@ pub struct Trace {
     pub sampled: bool = false,
     /// What others passed along in `tracestate`.
     pub state: str = "",
+    /// The work of this process that it is recorded with; 0 when it is not recorded. See `seroni.trace.Spans`.
+    pub part: u64 = 0,
+}
+
+/// Where a piece of work comes from.
+@derive(Eq, Show)
+pub enum Origin {
+    /// It begins a trace.
+    New,
+    /// It is a step in the caller's trace.
+    ChildOf(Trace),
+    /// It begins a trace, and names the step of another one that led to it.
+    LinkedTo(Trace),
 }
 
 /// How long after its row was written a delivery still belongs to the trace that wrote it.
@@ -27,13 +40,21 @@ pub fn Trace.of_headers(headers: [(str, str)]) -> Option<Trace> {
     .Some(t)
 }
 
-/// A step of its own in the trace that `headers` name, or in a new one. A delivery that comes more than an hour
-/// after its row was written begins a new trace, so that no trace stays open for days.
-pub fn Trace.enter(headers: [(str, str)], now: std.time.Timestamp) -> Trace needs { Ids } {
-    if Trace.of_headers(headers) is .Some(from) && !too_late(from.state, now) {
-        return Trace { trace_id: from.trace_id.clone(), span_id: Ids.random_hex(8), sampled: from.sampled, state: from.state.clone() }
+/// Where a request comes from, by its headers. A delivery that comes more than an hour after its row was written
+/// begins a trace of its own, so that no trace stays open for days.
+pub fn Origin.of_headers(headers: [(str, str)], now: std.time.Timestamp) -> Origin {
+    match Trace.of_headers(headers) {
+        .Some(from) => if too_late(from.state, now) { .LinkedTo(from) } else { .ChildOf(from) }
+        .None => .New
     }
-    Trace { trace_id: Ids.random_hex(16), span_id: Ids.random_hex(8) }
+}
+
+/// The first step of a piece of work, with a new id. It is not marked as sampled: a caller who says so may be anyone.
+pub fn Trace.of_origin(origin: Origin) -> Trace needs { Ids } {
+    match origin {
+        .ChildOf(from) => Trace { trace_id: from.trace_id.clone(), span_id: Ids.random_hex(8), state: from.state.clone() }
+        _ => Trace { trace_id: Ids.random_hex(16), span_id: Ids.random_hex(8) }
+    }
 }
 
 pub fn Trace.parent(t: Trace) -> str { "00-${t.trace_id}-${t.span_id}-${if t.sampled { "01" } else { "00" }}" }

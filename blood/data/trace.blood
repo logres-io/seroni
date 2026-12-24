@@ -1,0 +1,147 @@
+/// The spans of statements (tracing contract, section 6.4): their text, never their values.
+namespace seroni.data
+
+/// `query`, as a step of the work in `cx`.
+pub fn query_in(mut db: pg.Conn, cx: seroni.Context, s: Statement) -> Vec<Row> needs { std.sys.Net, std.sys.Poll, seroni.trace.Spans } fails { pg.Error } {
+    let span = begins(cx.trace, s.sql)
+    let result: Result<Vec<Row>, pg.Error> = try query(mut db, s)
+    match move result { .Ok(rows) => { ends(span, .None); rows }, .Err(e) => { ends(span, .Some(e.clone())); fail e } }
+}
+
+/// `exec`, as a step of the work in `cx`.
+pub fn exec_in(mut db: pg.Conn, cx: seroni.Context, s: Statement) -> i64 needs { std.sys.Net, std.sys.Poll, seroni.trace.Spans } fails { pg.Error } {
+    let span = begins(cx.trace, s.sql)
+    let result: Result<i64, pg.Error> = try exec(mut db, s)
+    match result { .Ok(n) => { ends(span, .None); n }, .Err(e) => { ends(span, .Some(e.clone())); fail e.clone() } }
+}
+
+/// `BEGIN`, `COMMIT` and the like, as a step of the work in `cx`. The answer is the server's command tag.
+pub fn command_in(mut db: pg.Conn, cx: seroni.Context, sql: str) -> str needs { std.sys.Net, std.sys.Poll, seroni.trace.Spans } fails { pg.Error } {
+    let span = begins(cx.trace, sql)
+    let result = try db.simple_query(sql)
+    match result {
+        .Ok(done) => { ends(span, .None); if done.is_empty() { "" } else { done[0].command_tag.clone() } }
+        .Err(e) => { ends(span, .Some(e.clone())); fail e.clone() }
+    }
+}
+
+priv fn begins(parent: Option<seroni.Trace>, sql: str) -> Option<seroni.Trace> needs { seroni.trace.Spans } {
+    if parent is .None || !seroni.trace.Spans.statements() { return .None }
+    let span = seroni.trace.Spans.start(parent, .Client, "db ${statement_name(sql)}")
+    seroni.trace.Spans.set(span, [seroni.trace.text("db.system.name", "postgresql"), seroni.trace.text(seroni.trace.QUERY_TEXT, scrubbed(sql))])
+    span
+}
+
+/// The server's message can repeat a value, so the span has only its SQLSTATE. A conflict and a broken constraint are
+/// outcomes, not failures.
+priv fn ends(span: Option<seroni.Trace>, e: Option<pg.Error>) needs { seroni.trace.Spans } {
+    match e {
+        .Some(.Server(s)) => {
+            seroni.trace.Spans.set(span, [seroni.trace.text("db.response.status_code", s.code)])
+            if !s.code.starts_with("40") && !s.code.starts_with("23") { seroni.trace.Spans.fail(span, "SQLSTATE ${s.code}", "pg.Error") }
+        }
+        .Some(_) => seroni.trace.Spans.fail(span, "statement failed", "pg.Error")
+        .None => {}
+    }
+    seroni.trace.Spans.end(span)
+}
+
+priv const KEYWORDS: str = " SELECT INSERT UPDATE DELETE WITH MERGE BEGIN COMMIT ROLLBACK SAVEPOINT RELEASE START SET SHOW RESET LOCK COPY CALL DO CREATE ALTER DROP TRUNCATE COMMENT GRANT REVOKE LISTEN UNLISTEN NOTIFY EXPLAIN ANALYZE VACUUM PREPARE EXECUTE DEALLOCATE DECLARE FETCH CLOSE VALUES "
+
+/// The name in a `-- name: FindOrder` in front of the statement, else its first word: a name from code, never data.
+pub fn statement_name(sql: str) -> str {
+    let text = sql.trim()
+    if text.starts_with("-- name: ") {
+        let rest = text[9..]
+        let end: u64 = 0
+        while end < rest.len() && rest.byte(end) != ' ' && rest.byte(end) != '\n' && rest.byte(end) != '\r' && rest.byte(end) != '\t' { end += 1 }
+        for i in 0..end { if !in_word(rest.byte(i)) || rest.byte(i) >= 128 { return "OTHER" } }
+        return if end == 0 || end > 100 { "OTHER" } else { rest[..end].clone() }
+    }
+    let end: u64 = 0
+    while end < text.len() && in_word(text.byte(end)) { end += 1 }
+    let word = std.text.ascii_upper_str(text[..end].clone())
+    if !word.is_empty() && KEYWORDS.contains(" $word ") { word } else { "OTHER" }
+}
+
+priv fn digit(c: u8) -> bool { c >= '0' && c <= '9' }
+priv fn letter(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c >= 128 }
+priv fn in_word(c: u8) -> bool { digit(c) || letter(c) }
+
+/// The statement with `?` for every text and number that is written in it. Values belong in parameters; this is for
+/// when one is not. Placeholders, names and comments stay.
+pub fn scrubbed(sql: str) -> str {
+    let out = ""
+    let (i, kept) = (0u64, 0u64)
+    while i < sql.len() {
+        let c = sql.byte(i)
+        let next: u8 = if i + 1 < sql.len() { sql.byte(i + 1) } else { 0 }
+        let fresh = i == 0 || !in_word(sql.byte(i - 1))
+        if c == '-' && next == '-' {
+            while i < sql.len() && sql.byte(i) != '\n' { i += 1 }
+            continue
+        }
+        if c == '/' && next == '*' { i = after_comment(sql, i); continue }
+        if c == '"' { i = after_quote(sql, i + 1, '"', false); continue }
+        if c == '$' && digit(next) {
+            i += 1
+            while i < sql.len() && digit(sql.byte(i)) { i += 1 }
+            continue
+        }
+        let end: u64 = i
+        if c == '\'' { end = after_quote(sql, i + 1, '\'', false) }
+        else if fresh && next == '\'' && "eEbBxXnN".contains(sql[i..i + 1].clone()) { end = after_quote(sql, i + 2, '\'', c == 'e' || c == 'E') }
+        else if fresh && (c == 'u' || c == 'U') && next == '&' && i + 2 < sql.len() && sql.byte(i + 2) == '\'' { end = after_quote(sql, i + 3, '\'', false) }
+        else if c == '$' { end = after_dollars(sql, i) }
+        else if digit(c) && fresh && (i == 0 || sql.byte(i - 1) != '.') { end = after_number(sql, i) }
+        if end == i { i += 1; continue }
+        out.push(sql[kept..i])
+        out.push("?")
+        i = end
+        kept = end
+    }
+    out.push(sql[kept..])
+    out
+}
+
+/// Comments nest in PostgreSQL.
+priv fn after_comment(sql: str, start: u64) -> u64 {
+    let (i, depth) = (start + 2, 1u64)
+    while i < sql.len() && depth > 0 {
+        let two = i + 1 < sql.len()
+        if two && sql.byte(i) == '/' && sql.byte(i + 1) == '*' { depth += 1; i += 2 }
+        else if two && sql.byte(i) == '*' && sql.byte(i + 1) == '/' { depth -= 1; i += 2 }
+        else { i += 1 }
+    }
+    i
+}
+priv fn after_quote(sql: str, start: u64, quote: u8, escapes: bool) -> u64 {
+    let i = start
+    while i < sql.len() {
+        if escapes && sql.byte(i) == '\\' && i + 1 < sql.len() { i += 2; continue }
+        if sql.byte(i) != quote { i += 1; continue }
+        if i + 1 < sql.len() && sql.byte(i + 1) == quote { i += 2; continue }
+        return i + 1
+    }
+    sql.len()
+}
+/// After `$tag$ ... $tag$`; where it began when that is no quote.
+priv fn after_dollars(sql: str, start: u64) -> u64 {
+    let i = start + 1
+    while i < sql.len() && in_word(sql.byte(i)) { i += 1 }
+    if i >= sql.len() || sql.byte(i) != '$' { return start }
+    let tag = sql[start..i + 1].clone()
+    let at = sql[i + 1..].find(tag) ?? return sql.len()
+    i + 1 + at + tag.len()
+}
+/// Whole, with a fraction, an exponent or a base: whatever a number is written with.
+priv fn after_number(sql: str, start: u64) -> u64 {
+    let i = start
+    while i < sql.len() {
+        let c = sql.byte(i)
+        let signed = (c == '+' || c == '-') && (sql.byte(i - 1) == 'e' || sql.byte(i - 1) == 'E') && i + 1 < sql.len() && digit(sql.byte(i + 1))
+        if !in_word(c) && c != '.' && !signed { break }
+        i += 1
+    }
+    i
+}

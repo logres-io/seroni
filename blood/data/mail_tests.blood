@@ -40,7 +40,7 @@ priv fn release_log(move log: std.sync.Shared<std.sync.Mutex<Vec<str>>>) { std.s
 test "with the platform a mail is a row of the same transaction" {
     let log = std.sync.Shared.new_mutex<Vec<str>>([])
     defer std.sync.Shared.release_mutex(move log)
-    provide { std.sys.Host, seroni.Ids.Live, seroni.data.Phases.Unwatched, seroni.data.Modules.None, Noted(.Row, log.share(), true), seroni.metrics.Metrics.None } {
+    provide { std.sys.Host, seroni.Ids.Live, seroni.data.Phases.Unwatched, seroni.data.Modules.None, Noted(.Row, log.share(), true), seroni.metrics.Metrics.None, seroni.trace.Spans.None } {
         let db = seroni.data.testdb.fresh("t_mail_row")?
         defer pg.Conn.close(move db)
         let _ = seroni.data.migrate(mut db, seroni.data.outbox_migrations())?
@@ -61,7 +61,7 @@ test "with the platform a mail is a row of the same transaction" {
 test "a direct sender sends after the commit, and only where the commit can be seen" {
     let log = std.sync.Shared.new_mutex<Vec<str>>([])
     defer std.sync.Shared.release_mutex(move log)
-    provide { std.sys.Host, seroni.Ids.Live, seroni.data.Phases.Unwatched, seroni.data.Modules.None, Noted(.Direct, log.share(), false), seroni.metrics.Metrics.None } {
+    provide { std.sys.Host, seroni.Ids.Live, seroni.data.Phases.Unwatched, seroni.data.Modules.None, Noted(.Direct, log.share(), false), seroni.metrics.Metrics.None, seroni.trace.Spans.None } {
         let db = seroni.data.testdb.fresh("t_mail_direct")?
         defer pg.Conn.close(move db)
         let _ = seroni.data.migrate(mut db, seroni.data.outbox_migrations())?

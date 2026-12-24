@@ -167,7 +167,7 @@ layer ByHeader: seroni.http.Callers {
     fn headers(_head: seroni.http.Head) -> Vec<(str, str)> { [] }
 }
 priv fn call(line: str, headers: [str]) -> seroni.http.Answer
-    needs { seroni.http.Api, seroni.http.Callers, seroni.http.CrossOrigin, seroni.http.Limiters, seroni.metrics.Metrics, seroni.http.KeptAnswers, seroni.http.RequestLog, seroni.Ids, std.sys.Clock } {
+    needs { seroni.http.Api, seroni.http.Callers, seroni.http.CrossOrigin, seroni.http.Limiters, seroni.metrics.Metrics, seroni.trace.Spans, seroni.http.KeptAnswers, seroni.http.RequestLog, seroni.Ids, std.sys.Clock } {
     let wire = "$line HTTP/1.1\r\nHost: api.test\r\n"
     for h in headers { wire.push("$h\r\n") }
     seroni.http.read_answer(seroni.http.send("$wire\r\n") ?? "HTTP/1.1 998 routes\r\n\r\n")
@@ -177,7 +177,7 @@ priv fn rules(origins: [str]) -> seroni.http.Cors {
 }
 
 test "a route's limit: its headers on refusals too, and a budget for each client" {
-    provide { std.sys.Host, seroni.Ids.Live, seroni.http.RequestLog.Quiet, seroni.http.KeptAnswers.Nowhere, seroni.http.CrossOrigin.Off, seroni.http.Limiters.Memory(100), seroni.metrics.Metrics.None, ByHeader, Small } {
+    provide { std.sys.Host, seroni.Ids.Live, seroni.http.RequestLog.Quiet, seroni.http.KeptAnswers.Nowhere, seroni.http.CrossOrigin.Off, seroni.http.Limiters.Memory(100), seroni.metrics.Metrics.None, seroni.trace.Spans.None, ByHeader, Small } {
         let bad = call("GET /a", [])
         assert bad.status == 400 && bad.header("ratelimit-remaining") == "1"
         assert call("GET /a?n=1", []).status == 204
@@ -193,7 +193,7 @@ test "a route's limit: its headers on refusals too, and a budget for each client
 }
 
 test "cross-origin requests: allowed origins, preflights, and no credentials" {
-    provide { std.sys.Host, seroni.Ids.Live, seroni.http.RequestLog.Quiet, seroni.http.KeptAnswers.Nowhere, seroni.http.Limiters.Memory(100), seroni.metrics.Metrics.None, ByHeader, Small } {
+    provide { std.sys.Host, seroni.Ids.Live, seroni.http.RequestLog.Quiet, seroni.http.KeptAnswers.Nowhere, seroni.http.Limiters.Memory(100), seroni.metrics.Metrics.None, seroni.trace.Spans.None, ByHeader, Small } {
         provide { seroni.http.CrossOrigin.Allow(rules(["https://app.test"])) } {
             // Answered without a caller, and for a path that needs one.
             let pre = call("OPTIONS /mine", ["Origin: https://app.test", "Access-Control-Request-Method: GET"])
@@ -225,7 +225,7 @@ test "cross-origin requests: allowed origins, preflights, and no credentials" {
 }
 
 test "requests are counted by their pattern, and the endpoint wants its token" {
-    provide { std.sys.Host, seroni.Ids.Live, seroni.http.RequestLog.Quiet, seroni.http.KeptAnswers.Nowhere, seroni.http.CrossOrigin.Off, seroni.http.Limiters.Memory(100), seroni.metrics.Metrics.Memory(seroni.http.metrics(), 100), ByHeader, Small } {
+    provide { std.sys.Host, seroni.Ids.Live, seroni.http.RequestLog.Quiet, seroni.http.KeptAnswers.Nowhere, seroni.http.CrossOrigin.Off, seroni.http.Limiters.Memory(100), seroni.metrics.Metrics.Memory(seroni.http.metrics(), 100), seroni.trace.Spans.None, ByHeader, Small } {
         provide { seroni.http.WithMetrics(.Some("/metrics"), .Some("t")) } {
             for path in ["/a?n=1", "/a?n=1", "/a?n=1", "/x1", "/x2"] { let _ = call("GET $path", []) }
             assert call("GET /metrics", []).status == 401
